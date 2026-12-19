@@ -436,22 +436,45 @@ export async function sliceTurns(
   };
 }
 
+export interface ReplaceTurnsOptions {
+  /** Skip unchanged prefix turns `[0 .. startIndex - 1]` when conversation is already table-backed. */
+  startIndex?: number;
+  /** Previous turn count when known; skips trailing DELETE when `nextTurns.length >= previousCount`. */
+  previousCount?: number;
+  /** True when the conversation is already persisted in `ask_conversation_turns` (`turns_storage = 'table'`). */
+  alreadyInTable?: boolean;
+}
+
 /**
  * Replaces a conversation's turns inside a row-locked transaction in chunks of 500 (avoiding PG's 65,535 bind
  * parameter limit on giant 18k+ turn conversations and skipping identical rows via `IS DISTINCT FROM`).
+ * When `opts.alreadyInTable` and `opts.startIndex` are provided (e.g. tail-only append during session sync),
+ * only writes `[startIndex .. nextTurns.length - 1]` and skips untouched historical rows completely.
  */
 export async function replaceConversationTurnsTx(
   tx: DbOrTx,
   convId: string,
   nextTurns: Record<string, unknown>[],
   metaPatch?: Partial<typeof askConversations.$inferInsert>,
+  opts?: ReplaceTurnsOptions,
 ): Promise<number> {
-  await tx
-    .delete(askConversationTurns)
-    .where(and(eq(askConversationTurns.conversationId, convId), gte(askConversationTurns.turnIndex, nextTurns.length)));
+  const startIndex =
+    opts?.alreadyInTable && typeof opts.startIndex === "number" && opts.startIndex > 0
+      ? Math.min(Math.floor(opts.startIndex), nextTurns.length)
+      : 0;
+  const needsTailDelete =
+    !opts?.alreadyInTable ||
+    typeof opts.previousCount !== "number" ||
+    nextTurns.length < opts.previousCount;
+
+  if (needsTailDelete) {
+    await tx
+      .delete(askConversationTurns)
+      .where(and(eq(askConversationTurns.conversationId, convId), gte(askConversationTurns.turnIndex, nextTurns.length)));
+  }
 
   const fallbackIso = new Date().toISOString();
-  for (let i = 0; i < nextTurns.length; i += TURN_INSERT_CHUNK_SIZE) {
+  for (let i = startIndex; i < nextTurns.length; i += TURN_INSERT_CHUNK_SIZE) {
     const chunk = nextTurns.slice(i, i + TURN_INSERT_CHUNK_SIZE);
     const rows = chunk.map((turn, offset) => buildTurnInsertRow(convId, i + offset, turn, fallbackIso));
     await tx

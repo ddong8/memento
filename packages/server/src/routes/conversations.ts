@@ -58,7 +58,7 @@ conversationRoutes.get("/:doc_id/messages", async (c) => {
   const user = await currentUser(c);
   const { db, settings } = c.var.deps;
   const docId = pathUuid(c, "doc_id");
-  const offset = queryInt(c, "offset", 0, { ge: 0 });
+  const offset = queryInt(c, "offset", 0, { ge: 0, le: 100_000 });
   const limit = queryInt(c, "limit", 50, { ge: 1, le: 200 });
   const mids = await userMachineIds(db, user, settings);
 

@@ -10,6 +10,7 @@ import { pgToIso } from "../pytime";
 const RING_CAPACITY = 512;
 const MAX_PROVIDERS = 32;
 const OVERFLOW_PROVIDER = "_other";
+export const HTTP_DURATION_BUCKETS_MS = [5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000] as const;
 
 export interface LatencySummary {
   p50: number;
@@ -36,6 +37,11 @@ export interface MetricAnomaly {
 export interface MetricsMeta {
   podId?: string;
   buildSha?: string;
+  activeRuns?: number;
+  devicesOnline?: number;
+  clusterAvailable?: boolean;
+  redisConfigured?: boolean;
+  memoryUsage?: NodeJS.MemoryUsage;
 }
 
 export interface MetricsSnapshot {
@@ -172,6 +178,9 @@ export class MetricsRegistry {
   private httpRequests = 0;
   private http5xx = 0;
   private readonly httpLatencyMs = new LatencySeries();
+  private readonly httpDurationBuckets = new Float64Array(HTTP_DURATION_BUCKETS_MS.length);
+  private httpDurationSumMs = 0;
+  private httpDurationCount = 0;
 
   private getProviderSlot(provider: string): ProviderCounters {
     const clean = (provider || "unknown").trim().slice(0, 64) || "unknown";
@@ -264,6 +273,15 @@ export class MetricsRegistry {
     this.httpRequests++;
     if (status >= 500 && status < 600) this.http5xx++;
     this.httpLatencyMs.record(latencyMs);
+    if (Number.isFinite(latencyMs) && latencyMs >= 0) {
+      this.httpDurationSumMs += latencyMs;
+      this.httpDurationCount++;
+      for (let i = 0; i < HTTP_DURATION_BUCKETS_MS.length; i++) {
+        if (latencyMs <= HTTP_DURATION_BUCKETS_MS[i]!) {
+          this.httpDurationBuckets[i] = (this.httpDurationBuckets[i] ?? 0) + 1;
+        }
+      }
+    }
   }
 
   evaluateAnomalies(): MetricAnomaly[] {
@@ -475,6 +493,56 @@ export class MetricsRegistry {
     lines.push(`memento_http_api_status_5xx_total ${s.http_api.status_5xx}`);
     pushSummaryLines(lines, "memento_http_api_latency_ms", "HTTP API request latency in milliseconds", s.http_api.latency_ms);
 
+    lines.push("# HELP memento_http_api_request_duration_ms HTTP API request duration histogram in milliseconds");
+    lines.push("# TYPE memento_http_api_request_duration_ms histogram");
+    for (let i = 0; i < HTTP_DURATION_BUCKETS_MS.length; i++) {
+      lines.push(`memento_http_api_request_duration_ms_bucket{le="${HTTP_DURATION_BUCKETS_MS[i]!}"} ${this.httpDurationBuckets[i] ?? 0}`);
+    }
+    lines.push(`memento_http_api_request_duration_ms_bucket{le="+Inf"} ${this.httpDurationCount}`);
+    lines.push(`memento_http_api_request_duration_ms_sum ${Math.round(this.httpDurationSumMs * 100) / 100}`);
+    lines.push(`memento_http_api_request_duration_ms_count ${this.httpDurationCount}`);
+
+    const activeRuns = typeof meta?.activeRuns === "number" && Number.isFinite(meta.activeRuns)
+      ? Math.max(0, Math.floor(meta.activeRuns))
+      : s.sse.active_run_streams;
+    lines.push("# HELP memento_active_runs Active Ask runs on this replica");
+    lines.push("# TYPE memento_active_runs gauge");
+    lines.push(`memento_active_runs ${activeRuns}`);
+
+    const devicesOnline = typeof meta?.devicesOnline === "number" && Number.isFinite(meta.devicesOnline)
+      ? Math.max(0, Math.floor(meta.devicesOnline))
+      : s.device_ws.connected;
+    lines.push("# HELP memento_devices_online Currently connected online devices");
+    lines.push("# TYPE memento_devices_online gauge");
+    lines.push(`memento_devices_online ${devicesOnline}`);
+
+    const mem = meta?.memoryUsage ?? process.memoryUsage();
+    lines.push("# HELP memento_process_resident_memory_bytes Process resident set size in bytes");
+    lines.push("# TYPE memento_process_resident_memory_bytes gauge");
+    lines.push(`memento_process_resident_memory_bytes ${mem.rss}`);
+
+    lines.push("# HELP memento_process_heap_used_bytes Process V8 heap used in bytes");
+    lines.push("# TYPE memento_process_heap_used_bytes gauge");
+    lines.push(`memento_process_heap_used_bytes ${mem.heapUsed}`);
+
+    lines.push("# HELP memento_process_heap_total_bytes Process V8 heap total in bytes");
+    lines.push("# TYPE memento_process_heap_total_bytes gauge");
+    lines.push(`memento_process_heap_total_bytes ${mem.heapTotal}`);
+
+    lines.push("# HELP memento_process_external_memory_bytes Process external memory in bytes");
+    lines.push("# TYPE memento_process_external_memory_bytes gauge");
+    lines.push(`memento_process_external_memory_bytes ${mem.external}`);
+
+    const clusterAvail = meta?.clusterAvailable ? 1 : 0;
+    const redisCfg = meta?.redisConfigured ? 1 : 0;
+    lines.push("# HELP memento_cluster_available Whether Redis cluster coordination is currently available (1=up, 0=down/local)");
+    lines.push("# TYPE memento_cluster_available gauge");
+    lines.push(`memento_cluster_available ${clusterAvail}`);
+
+    lines.push("# HELP memento_cluster_redis_configured Whether external Redis cluster mode is configured (1=yes, 0=local)");
+    lines.push("# TYPE memento_cluster_redis_configured gauge");
+    lines.push(`memento_cluster_redis_configured ${redisCfg}`);
+
     lines.push("# HELP memento_anomalies_active Active metric anomaly count");
     lines.push("# TYPE memento_anomalies_active gauge");
     lines.push(`memento_anomalies_active ${s.anomalies.length}`);
@@ -512,10 +580,18 @@ export class MetricsRegistry {
     this.httpRequests = 0;
     this.http5xx = 0;
     this.httpLatencyMs.reset();
+    this.httpDurationBuckets.fill(0);
+    this.httpDurationSumMs = 0;
+    this.httpDurationCount = 0;
   }
 }
 
 export const metrics = new MetricsRegistry();
+
+/** Standard Prometheus Exposition text formatter (0.0.4) with HTTP histograms, runs, devices, memory & cluster gauges. */
+export function formatPrometheusMetrics(meta?: MetricsMeta): string {
+  return metrics.renderPrometheus(meta);
+}
 
 // ---------------------------------------------------------------------------
 // PostgreSQL persistence & cross-version trend aggregation

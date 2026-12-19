@@ -516,7 +516,7 @@ askRoutes.post("/", async (c) => {
       const [prevRow] = await deps.db
         .select({ config: askConversations.config, messageCount: askConversations.messageCount })
         .from(askConversations)
-        .where(eq(askConversations.id, reqConvId))
+        .where(and(eq(askConversations.id, reqConvId), eq(askConversations.userId, user.id)))
         .limit(1);
       if (prevRow) {
         prevConvFound = true;
@@ -789,8 +789,13 @@ askRoutes.post("/", async (c) => {
               .set({
                 config: sql`coalesce(${askConversations.config}, '{}'::jsonb) || ${patchJson}::jsonb` as unknown as typeof askConversations.$inferInsert.config,
               })
-              .where(and(eq(askConversations.id, convId),
-                sql`coalesce(${askConversations.config}->'_ai_compact', 'null'::jsonb) = ${JSON.stringify(rawCompactState)}::jsonb`));
+              .where(
+                and(
+                  eq(askConversations.id, convId),
+                  eq(askConversations.userId, user.id),
+                  sql`coalesce(${askConversations.config}->'_ai_compact', 'null'::jsonb) = ${JSON.stringify(rawCompactState)}::jsonb`,
+                ),
+              );
           },
         });
         while (true) {

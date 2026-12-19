@@ -36,7 +36,7 @@ searchRoutes.get("/", async (c) => {
   const deviceId = c.req.query("device_id") || null;
   const rawDays = c.req.query("days");
   const days = rawDays !== undefined ? queryInt(c, "days", 1, { ge: 1, le: 3650 }) : null;
-  const offset = queryInt(c, "offset", 0, { ge: 0 });
+  const offset = queryInt(c, "offset", 0, { ge: 0, le: 100_000 });
   const limit = queryInt(c, "limit", 20, { ge: 1, le: 100 });
   const semantic = parseQueryBool(c.req.query("semantic"), true);
 

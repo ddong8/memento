@@ -477,6 +477,16 @@ export class AskRunRegistry {
     this.draining = false;
   }
 
+  /** Number of non-terminal Ask runs currently active on this replica. */
+  localActiveCount(): number {
+    let n = 0;
+    for (const r of this.byId.values()) {
+      const s = r.summary();
+      if (!r.done && !s.cancelled) n++;
+    }
+    return n;
+  }
+
   bindDeps(deps: Deps): void {
     this.depsRef = deps;
     if (this.clusterWired) return;

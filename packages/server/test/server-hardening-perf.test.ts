@@ -56,6 +56,7 @@ function makeUser(overrides: Record<string, unknown> = {}) {
     llmSettings: {},
     collectSettings: {},
     pluginSettings: {},
+    tokenVersion: 1,
     createdAt: now,
     updatedAt: now,
     avatarUrl: null,
@@ -590,11 +591,20 @@ describe("P0/P1 Server Security, Streaming, Concurrency, Multi-Replica & Storage
     await expect(stat(staleUploadDir)).rejects.toThrow();
     expect(await readFile(freshSessFile, "utf8")).toBe("{}");
 
-    // 2) cleanupConversationMedia deletes unreferenced content-addressed pasted image, preserves shared one
+    // 2) cleanupConversationMedia deletes unreferenced content-addressed pasted image, preserves shared one via O(1) storage_object_refs
     const img1Url = await storeImageB64(settings, `data:image/png;base64,${Buffer.from("img-one-unique").toString("base64")}`);
     const img2Url = await storeImageB64(settings, `data:image/png;base64,${Buffer.from("img-two-shared").toString("base64")}`);
-    // DB returns [] for img1 (unreferenced -> delete), and [{ id: "other-conv" }] for img2 (shared -> keep)
-    const gcDb = makeQueueDb([[], [{ id: "other-conv" }]]);
+    const img1Key = storage.mediaKey(img1Url.slice(storage.MEDIA_IMAGE_PREFIX.length));
+    const img2Key = storage.mediaKey(img2Url.slice(storage.MEDIA_IMAGE_PREFIX.length));
+    const otherConvId = "22222222-2222-4222-8222-222222222222";
+    // Queue: (1) storage_object_refs finds img2 owned by otherConvId; (2) ask_conversations confirms otherConvId is live;
+    // (3) batched ask_conversation_turns returns [] for img1; (4) batched legacy turns returns [] for img1.
+    const gcDb = makeQueueDb([
+      [{ objectKey: img2Key, refType: "conversation", refId: otherConvId }],
+      [{ id: otherConvId }],
+      [],
+      [],
+    ]);
     const deletedCount = await cleanupConversationMedia(
       settings,
       [{ role: "user", content: "see images", images: [img1Url, img2Url] }],
@@ -602,8 +612,6 @@ describe("P0/P1 Server Security, Streaming, Concurrency, Multi-Replica & Storage
       { db: gcDb },
     );
     expect(deletedCount).toBe(1);
-    const img1Key = storage.mediaKey(img1Url.slice(storage.MEDIA_IMAGE_PREFIX.length));
-    const img2Key = storage.mediaKey(img2Url.slice(storage.MEDIA_IMAGE_PREFIX.length));
     expect((await storage.getBytes(settings, img1Key))[0]).toBeNull();
     expect((await storage.getBytes(settings, img2Key))[0]).not.toBeNull();
 

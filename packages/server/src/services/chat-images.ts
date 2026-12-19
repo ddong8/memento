@@ -1,12 +1,12 @@
 // Chat images persisted in object storage under /tmp/memento_images/<conv>/<name> (server/server/services/chat_images.py).
 import { randomUUID } from "node:crypto";
 
-import { eq, like, or } from "drizzle-orm";
+import { and, eq, like, ne, or, sql } from "drizzle-orm";
 
 import type { Settings } from "../config";
 import type { Db } from "../db/client";
-import { machines } from "../db/pulled/schema";
-import { getBytes, MEDIA_IMAGE_PREFIX, mediaKey, uploadBytes } from "./storage";
+import { askConversations, machines, storageObjectRefs } from "../db/pulled/schema";
+import { getBytes, MEDIA_IMAGE_PREFIX, mediaKey, mediaSignatureOk, uploadBytes } from "./storage";
 import { normalizeDeviceName } from "./user-filter";
 
 export const NAMED_IMAGES_FROM: readonly [number, number, number] = [1, 0, 125];
@@ -91,17 +91,67 @@ export async function loadChatImage(settings: Settings, userId: string, path: st
 
 const DATA_URL_IMG_RE = /^data:image\/([a-zA-Z0-9.+-]+);base64,(.+)$/s;
 
-async function loadMediaImage(settings: Settings, userId: string, raw: string): Promise<[Buffer, string] | null> {
+async function loadMediaImage(settings: Settings, db: Db, userId: string, raw: string): Promise<[Buffer, string] | null> {
   if (!raw.startsWith(MEDIA_IMAGE_PREFIX)) return null;
-  const path = raw.split("?", 1)[0]!;
+  const qIdx = raw.indexOf("?");
+  const path = qIdx >= 0 ? raw.slice(0, qIdx) : raw;
+  const rawKey = path.slice(MEDIA_IMAGE_PREFIX.length);
   let key: string;
   try {
-    key = mediaKey(path.slice(MEDIA_IMAGE_PREFIX.length));
+    key = mediaKey(rawKey);
   } catch {
     return null;
   }
-  const parts = key.split("/");
-  if (parts.length >= 4 && parts[1] === "u" && parts[2] !== userId) return null;
+
+  let signed = false;
+  if (qIdx >= 0) {
+    const sp = new URLSearchParams(raw.slice(qIdx + 1));
+    const exp = Number(sp.get("exp") ?? "");
+    const sig = sp.get("sig");
+    if (Number.isInteger(exp) && sig && mediaSignatureOk(settings.secretKey, rawKey, exp, sig)) {
+      signed = true;
+    }
+  }
+
+  if (!signed) {
+    const parts = key.split("/");
+    if (parts.length >= 4 && parts[1] === "u") {
+      if (parts[2] !== userId) return null;
+    } else {
+      const [refRow] = await db
+        .select({ objectKey: storageObjectRefs.objectKey })
+        .from(storageObjectRefs)
+        .where(and(eq(storageObjectRefs.objectKey, key), eq(storageObjectRefs.ownerUserId, userId)))
+        .limit(1);
+      if (!refRow) {
+        const shortKey = key.startsWith("images/") ? key.slice("images/".length) : key;
+        const fullPattern = `%${MEDIA_IMAGE_PREFIX}${key}%`;
+        const shortPattern = `%${MEDIA_IMAGE_PREFIX}${shortKey}%`;
+        const [convRow] = await db
+          .select({ id: askConversations.id })
+          .from(askConversations)
+          .where(
+            and(
+              eq(askConversations.userId, userId),
+              or(
+                sql`EXISTS (
+                  SELECT 1 FROM ask_conversation_turns t
+                  WHERE t.conversation_id = ${askConversations.id}
+                    AND (t.payload::text LIKE ${fullPattern} OR t.payload::text LIKE ${shortPattern})
+                )`,
+                and(
+                  ne(askConversations.turnsStorage, "table"),
+                  or(sql`${askConversations.turns}::text LIKE ${fullPattern}`, sql`${askConversations.turns}::text LIKE ${shortPattern}`),
+                ),
+              )!,
+            ),
+          )
+          .limit(1);
+        if (!convRow) return null;
+      }
+    }
+  }
+
   const [data, contentType] = await getBytes(settings, key);
   if (!data || !data.length) return null;
   const ext = key.split(".").pop()?.toLowerCase() ?? "";
@@ -128,7 +178,7 @@ export async function prepareAgentImages(
     let url = raw;
     if (!DATA_URL_IMG_RE.test(raw)) {
       const loaded =
-        (await loadMediaImage(settings, userId, raw).catch(() => null)) ??
+        (await loadMediaImage(settings, db, userId, raw).catch(() => null)) ??
         (await loadChatImage(settings, userId, raw).catch(() => null));
       if (!loaded) continue;
       url = `data:${loaded[1]};base64,${loaded[0].toString("base64")}`;

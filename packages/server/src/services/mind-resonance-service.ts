@@ -22,6 +22,7 @@ import {
 } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
 import { CODE_BLUEPRINT_TITLES, codeBlueprintPath, pickFreshest } from "./blueprint-pick";
+import { cluster, PREFIX } from "./cluster";
 import { callEmbeddingServer, resolveUserEmbeddingSettings } from "./embedding";
 import { findEntity } from "./entity-canon";
 import {
@@ -139,7 +140,51 @@ const userScenarioBuckets = new Map<string, Map<string, DynamicScenarioEntry>>()
 const userBucketLoadedAt = new Map<string, number>();
 const SCENARIO_RELOAD_MS = 600_000;
 const VECTOR_SCENARIO_MIN_COSINE = 0.58;
+export const SCENARIO_CACHE_BUST_CHANNEL = `${PREFIX}mind-resonance-scenarios-bust`;
 let reloadTimer: ReturnType<typeof setInterval> | null = null;
+
+/** Applies a cross-replica scenario cache mutation/invalidation received over cluster pub/sub. */
+export function handleScenarioCacheBustMessage(msg: Record<string, unknown>): boolean {
+  if (msg.origin === cluster.podId) return false;
+  const action = typeof msg.action === "string" ? msg.action : "";
+  const uid = typeof msg.userId === "string" && msg.userId ? msg.userId : null;
+  if (action === "register" && msg.scenario && typeof msg.scenario === "object") {
+    try {
+      const norm = normalizeScenario(msg.scenario as Record<string, unknown>);
+      const emb = Array.isArray(msg.embedding) ? (msg.embedding as number[]) : null;
+      const memId = typeof msg.memoryId === "string" ? msg.memoryId : undefined;
+      bucketFor(uid).set(norm.id, { scenario: norm, memoryId: memId, embedding: emb });
+      if (uid) userBucketLoadedAt.set(uid, Date.now());
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  if (action === "unregister" && typeof msg.scenarioId === "string" && msg.scenarioId) {
+    const b = userScenarioBuckets.get(uid || GLOBAL_BUCKET);
+    if (b) b.delete(msg.scenarioId);
+    return true;
+  }
+  if (action === "invalidate") {
+    if (uid) {
+      userScenarioBuckets.delete(uid);
+      userBucketLoadedAt.delete(uid);
+    } else {
+      for (const key of [...userScenarioBuckets.keys()]) {
+        if (key !== GLOBAL_BUCKET) {
+          userScenarioBuckets.delete(key);
+          userBucketLoadedAt.delete(key);
+        }
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
+cluster.on(SCENARIO_CACHE_BUST_CHANNEL, (_ch, msg) => {
+  handleScenarioCacheBustMessage(msg);
+});
 
 function bucketFor(userId?: string | null): Map<string, DynamicScenarioEntry> {
   const key = userId || GLOBAL_BUCKET;
@@ -200,7 +245,7 @@ function mergedEntriesForUser(userId?: string | null): DynamicScenarioEntry[] {
 
 export function registerScenario(
   scenario: Record<string, unknown>,
-  opts?: { userId?: string | null; memoryId?: string; embedding?: number[] | null },
+  opts?: { userId?: string | null; memoryId?: string; embedding?: number[] | null; broadcast?: boolean },
 ): DomainScenario {
   const norm = normalizeScenario(scenario);
   bucketFor(opts?.userId).set(norm.id, {
@@ -208,12 +253,52 @@ export function registerScenario(
     memoryId: opts?.memoryId,
     embedding: opts?.embedding ?? null,
   });
+  if (opts?.broadcast !== false) {
+    cluster.publish(SCENARIO_CACHE_BUST_CHANNEL, {
+      action: "register",
+      userId: opts?.userId ?? null,
+      scenario: norm,
+      memoryId: opts?.memoryId ?? null,
+      embedding: opts?.embedding ?? null,
+    });
+  }
   return norm;
 }
 
-export function unregisterScenario(scenarioId: string, userId?: string | null): boolean {
+export function unregisterScenario(
+  scenarioId: string,
+  userId?: string | null,
+  opts?: { broadcast?: boolean },
+): boolean {
   const b = userScenarioBuckets.get(userId || GLOBAL_BUCKET);
-  return b ? b.delete(scenarioId) : false;
+  const removed = b ? b.delete(scenarioId) : false;
+  if (opts?.broadcast !== false) {
+    cluster.publish(SCENARIO_CACHE_BUST_CHANNEL, {
+      action: "unregister",
+      userId: userId ?? null,
+      scenarioId,
+    });
+  }
+  return removed;
+}
+
+/** Drops in-process scenario cache for a user (or all users) and broadcasts invalidation to peer replicas. */
+export function invalidateScenarioCache(userId?: string | null, opts?: { broadcast?: boolean }): void {
+  const uid = userId || null;
+  if (uid) {
+    userScenarioBuckets.delete(uid);
+    userBucketLoadedAt.delete(uid);
+  } else {
+    for (const key of [...userScenarioBuckets.keys()]) {
+      if (key !== GLOBAL_BUCKET) {
+        userScenarioBuckets.delete(key);
+        userBucketLoadedAt.delete(key);
+      }
+    }
+  }
+  if (opts?.broadcast !== false) {
+    cluster.publish(SCENARIO_CACHE_BUST_CHANNEL, { action: "invalidate", userId: uid });
+  }
 }
 
 export function getAllScenarios(userId?: string | null): DomainScenario[] {

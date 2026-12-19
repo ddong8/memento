@@ -10,8 +10,52 @@ import type postgres from "postgres";
 
 // Hex 0x6D656D656E746F == "memento" (same advisory lock key as legacy Python migrations.py)
 export const MIGRATION_LOCK_ID = "30792277001925743";
-export const CURRENT_SCHEMA_VERSION = "20261219_011_metrics_snapshots";
+export const CURRENT_SCHEMA_VERSION = "20261219_012_metrics_and_token_version";
 export const ALTER_LOCK_TIMEOUT = "5s";
+
+/**
+ * PostgreSQL SQLSTATE codes that represent strictly idempotent DDL races ("already exists"):
+ * - 42701: duplicate_column
+ * - 42P07: duplicate_table (also raised for duplicate index/relation)
+ * - 42710: duplicate_object (duplicate constraint / extension / policy)
+ */
+export const IDEMPOTENT_DDL_ERROR_CODES = new Set<string>(["42701", "42P07", "42710"]);
+
+/**
+ * PostgreSQL SQLSTATE codes safe to ignore ONLY on `DROP ... IF EXISTS` statements:
+ * - 42704: undefined_object
+ * - 42P01: undefined_table
+ */
+export const IDEMPOTENT_DROP_ERROR_CODES = new Set<string>(["42704", "42P01"]);
+
+/** PostgreSQL SQLSTATE for optional feature unavailable (used ONLY for best-effort LZ4 toast compression). */
+export const FEATURE_NOT_SUPPORTED_CODE = "0A000";
+
+export function pgErrorCode(err: unknown): string {
+  if (!err || typeof err !== "object") return "";
+  const rec = err as { code?: unknown; cause?: { code?: unknown } };
+  if (typeof rec.code === "string") return rec.code;
+  if (rec.cause && typeof rec.cause.code === "string") return rec.cause.code;
+  return "";
+}
+
+function logMigrationEvent(level: "warn" | "error", event: string, fields: Record<string, unknown>): void {
+  const payload = JSON.stringify({ t: new Date().toISOString(), level, event, ...fields });
+  if (level === "error") console.error(payload);
+  else console.warn(payload);
+}
+
+function isSafeDropIfExists(stmt: string): boolean {
+  return /^\s*DROP\s+(?:TABLE|INDEX|CONSTRAINT|EXTENSION|TRIGGER|FUNCTION|VIEW|MATERIALIZED\s+VIEW)\s+(?:CONCURRENTLY\s+)?IF\s+EXISTS\b/i.test(stmt);
+}
+
+export function extractConcurrentIndexName(stmt: string): string | null {
+  const m =
+    /^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_$]*))\s+ON\b/i.exec(
+      stmt,
+    );
+  return m ? (m[1] ?? m[2] ?? null) : null;
+}
 
 function locateSchemaSql(): string {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -42,25 +86,147 @@ function cleanSchemaDump(raw: string): string {
     .join("\n");
 }
 
-async function execSavepoint(tx: postgres.Sql, spName: string, stmt: string): Promise<boolean> {
+export interface ExecSavepointOptions {
+  /** Extra PostgreSQL SQLSTATE codes permitted to be skipped for this specific statement (e.g. 0A000 for optional LZ4). */
+  extraAllowedCodes?: ReadonlySet<string>;
+  /** Original unwrapped DDL statement (when wrapped with SET LOCAL lock_timeout). */
+  rawStmt?: string;
+}
+
+export async function execSavepoint(
+  tx: postgres.Sql,
+  spName: string,
+  stmt: string,
+  opts?: ExecSavepointOptions,
+): Promise<boolean> {
+  const effectiveStmt = opts?.rawStmt ?? stmt;
   await tx.unsafe(`SAVEPOINT ${spName}`);
   try {
     await tx.unsafe(stmt);
     await tx.unsafe(`RELEASE SAVEPOINT ${spName}`);
     return true;
-  } catch {
+  } catch (err) {
     await tx.unsafe(`ROLLBACK TO SAVEPOINT ${spName}`);
     await tx.unsafe(`RELEASE SAVEPOINT ${spName}`);
-    return false;
+    const code = pgErrorCode(err);
+    const idempotentAllowed =
+      IDEMPOTENT_DDL_ERROR_CODES.has(code) ||
+      (isSafeDropIfExists(effectiveStmt) && IDEMPOTENT_DROP_ERROR_CODES.has(code)) ||
+      Boolean(opts?.extraAllowedCodes?.has(code));
+    if (idempotentAllowed) {
+      logMigrationEvent("warn", "migration_stmt_idempotent_skip", {
+        savepoint: spName,
+        code,
+        stmt: effectiveStmt.slice(0, 200),
+      });
+      return false;
+    }
+    logMigrationEvent("error", "migration_stmt_failed", {
+      savepoint: spName,
+      code: code || "UNKNOWN",
+      stmt: effectiveStmt.slice(0, 200),
+      err: err instanceof Error ? err.message : String(err),
+    });
+    throw err;
   }
 }
 
-async function execAlterWithLockTimeout(tx: postgres.Sql, spName: string, stmt: string): Promise<boolean> {
+export async function execAlterWithLockTimeout(
+  tx: postgres.Sql,
+  spName: string,
+  stmt: string,
+  opts?: ExecSavepointOptions,
+): Promise<boolean> {
   return execSavepoint(
     tx,
     spName,
     `SET LOCAL lock_timeout = '${ALTER_LOCK_TIMEOUT}'; ${stmt}; SET LOCAL lock_timeout TO DEFAULT`,
+    { ...opts, rawStmt: stmt },
   );
+}
+
+/**
+ * Inspect pg_index for an existing index of the same name in the current schema:
+ * - If it exists with `indisvalid = false` (a zombie index left behind by an aborted CONCURRENTLY build),
+ *   drop it via `DROP INDEX CONCURRENTLY IF EXISTS` before rebuilding.
+ * - Throws on any non-idempotent error so Phase 3 NEVER records schema_migrations after a failed index build.
+ */
+export async function ensureConcurrentIndex(sqlClient: postgres.Sql, stmt: string): Promise<void> {
+  const indexName = extractConcurrentIndexName(stmt);
+  if (indexName) {
+    const rows = await sqlClient<{ indisvalid: boolean }[]>`
+      SELECT i.indisvalid
+      FROM pg_index i
+      JOIN pg_class c ON c.oid = i.indexrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = current_schema() AND c.relname = ${indexName}
+      LIMIT 1
+    `;
+    const existing = rows[0];
+    if (existing && existing.indisvalid === false) {
+      const safeQuoted = `"${indexName.replaceAll('"', '""')}"`;
+      logMigrationEvent("warn", "migration_drop_invalid_index", { index: indexName });
+      try {
+        await sqlClient.unsafe(`DROP INDEX CONCURRENTLY IF EXISTS ${safeQuoted}`);
+      } catch (dropErr) {
+        const dropCode = pgErrorCode(dropErr);
+        if (!IDEMPOTENT_DROP_ERROR_CODES.has(dropCode)) {
+          logMigrationEvent("error", "migration_drop_invalid_index_failed", {
+            index: indexName,
+            code: dropCode || "UNKNOWN",
+            err: dropErr instanceof Error ? dropErr.message : String(dropErr),
+          });
+          throw dropErr;
+        }
+      }
+    }
+  }
+
+  try {
+    await sqlClient.unsafe(stmt);
+  } catch (err) {
+    const code = pgErrorCode(err);
+    if ((code === "42P07" || code === "42710") && indexName) {
+      // Only treat duplicate index race as idempotent if the existing index is actually valid.
+      const checkRows = await sqlClient<{ indisvalid: boolean }[]>`
+        SELECT i.indisvalid
+        FROM pg_index i
+        JOIN pg_class c ON c.oid = i.indexrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = current_schema() AND c.relname = ${indexName}
+        LIMIT 1
+      `;
+      if (checkRows[0]?.indisvalid === true) {
+        logMigrationEvent("warn", "migration_index_idempotent_skip", { index: indexName, code });
+        return;
+      }
+    }
+    logMigrationEvent("error", "migration_index_failed", {
+      index: indexName ?? "unknown",
+      code: code || "UNKNOWN",
+      stmt: stmt.slice(0, 200),
+      err: err instanceof Error ? err.message : String(err),
+    });
+    throw err;
+  }
+}
+
+export async function dropRedundantIndexConcurrently(sqlClient: postgres.Sql, stmt: string): Promise<void> {
+  try {
+    await sqlClient.unsafe(stmt);
+  } catch (err) {
+    const code = pgErrorCode(err);
+    if (isSafeDropIfExists(stmt) && IDEMPOTENT_DROP_ERROR_CODES.has(code)) {
+      logMigrationEvent("warn", "migration_drop_index_idempotent_skip", { code, stmt: stmt.slice(0, 200) });
+      return;
+    }
+    logMigrationEvent("error", "migration_drop_index_failed", {
+      code: code || "UNKNOWN",
+      stmt: stmt.slice(0, 200),
+      err: err instanceof Error ? err.message : String(err),
+    });
+    throw err;
+  }
 }
 
 export const IDEMPOTENT_TABLES: string[] = [
@@ -129,6 +295,7 @@ export const IDEMPOTENT_ALTERS: string[] = [
   "ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_settings JSONB NOT NULL DEFAULT '{}'",
   "ALTER TABLE users ADD COLUMN IF NOT EXISTS collect_settings JSONB NOT NULL DEFAULT '{}'",
   "ALTER TABLE users ADD COLUMN IF NOT EXISTS plugin_settings JSONB NOT NULL DEFAULT '{}'",
+  "ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1",
   "ALTER TABLE device_tasks ADD COLUMN IF NOT EXISTS alerts JSONB NOT NULL DEFAULT '[]'",
   "ALTER TABLE device_tasks ADD COLUMN IF NOT EXISTS events JSONB NOT NULL DEFAULT '[]'",
   "ALTER TABLE device_tasks ADD COLUMN IF NOT EXISTS session_id VARCHAR(128)",
@@ -310,7 +477,9 @@ export async function runAllMigrations(
       );
     }
 
-    // LZ4 toast compression on hot-rewritten columns (best-effort; skipped if Postgres lacks lz4)
+    // LZ4 toast compression on hot-rewritten columns (best-effort only when Postgres lacks LZ4 / 0A000;
+    // lock_timeout 55P03 and permission/syntax errors still fail loudly).
+    const lz4Allowed = new Set<string>([FEATURE_NOT_SUPPORTED_CODE]);
     for (let i = 0; i < LZ4_COLUMNS.length; i++) {
       const [table, col] = LZ4_COLUMNS[i]!;
       const [att] = await q<{ c: string | null }[]>`
@@ -318,7 +487,9 @@ export async function runAllMigrations(
         WHERE attrelid = ${table}::regclass AND attname = ${col}
       `;
       if (att && att.c !== "l") {
-        await execAlterWithLockTimeout(q, `sp_lz4_${i}`, `ALTER TABLE ${table} ALTER COLUMN ${col} SET COMPRESSION lz4`);
+        await execAlterWithLockTimeout(q, `sp_lz4_${i}`, `ALTER TABLE ${table} ALTER COLUMN ${col} SET COMPRESSION lz4`, {
+          extraAllowedCodes: lz4Allowed,
+        });
       }
     }
 
@@ -339,21 +510,14 @@ export async function runAllMigrations(
   if (alreadyApplied) return CURRENT_SCHEMA_VERSION;
 
   // Phase 2: Non-transactional concurrent index builds & redundant index drops (avoids table write locks).
-  // PostgreSQL forbids CREATE/DROP INDEX CONCURRENTLY inside transactions, and IF NOT EXISTS / IF EXISTS
-  // guarantees idempotency across replicas without needing session-level advisory locks.
+  // PostgreSQL forbids CREATE/DROP INDEX CONCURRENTLY inside transactions. Before each build, inspect
+  // pg_index.indisvalid = false to clean up any zombie invalid index left by an aborted build; any real
+  // build failure throws and aborts before Phase 3 so schema_migrations is never written prematurely.
   for (const stmt of IDEMPOTENT_INDEXES) {
-    try {
-      await sqlClient.unsafe(stmt);
-    } catch {
-      // Best-effort: e.g. optional extension unavailable or already exists under legacy signature.
-    }
+    await ensureConcurrentIndex(sqlClient, stmt);
   }
   for (const stmt of REDUNDANT_INDEX_DROPS) {
-    try {
-      await sqlClient.unsafe(stmt);
-    } catch {
-      // Best-effort cleanup of duplicate indexes.
-    }
+    await dropRedundantIndexConcurrently(sqlClient, stmt);
   }
 
   // Phase 3: Record schema version atomically under pg_advisory_xact_lock

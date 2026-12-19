@@ -7,7 +7,23 @@ import * as schema from "./pulled/schema";
 
 export type Db = ReturnType<typeof createDb>["db"];
 
-export function createDb(url: string, max = loadSettings().dbPoolSize) {
+export interface DbPoolTimeouts {
+  statementTimeoutMs?: number;
+  idleInTransactionTimeoutMs?: number;
+}
+
+export function buildDbConnectionParams(opts?: DbPoolTimeouts): Record<string, string> {
+  const s = loadSettings();
+  const statementTimeoutMs = opts?.statementTimeoutMs ?? s.dbStatementTimeoutMs;
+  const idleTxTimeoutMs = opts?.idleInTransactionTimeoutMs ?? s.dbIdleTxTimeoutMs;
+  return {
+    TimeZone: "UTC",
+    statement_timeout: String(Math.max(0, Math.floor(statementTimeoutMs))),
+    idle_in_transaction_session_timeout: String(Math.max(0, Math.floor(idleTxTimeoutMs))),
+  };
+}
+
+export function createDb(url: string, max = loadSettings().dbPoolSize, timeouts?: DbPoolTimeouts) {
   const sql = postgres(url, {
     max,
     // Long-running answers stream for minutes; never hold a transaction open while they do (Python's _signed_in)
@@ -15,8 +31,9 @@ export function createDb(url: string, max = loadSettings().dbPoolSize) {
     connect_timeout: 10,
     prepare: true,
     onnotice: () => {},
-    // timestamptz comes back as UTC text, turned into Python's isoformat by pytime.ts
-    connection: { TimeZone: "UTC" },
+    // timestamptz comes back as UTC text, turned into Python's isoformat by pytime.ts;
+    // enforce statement & idle-in-transaction timeouts so runaway queries/locks cannot starve the pool.
+    connection: buildDbConnectionParams(timeouts),
   });
   return { sql, db: drizzle(sql, { schema }) };
 }

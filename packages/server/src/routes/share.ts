@@ -534,7 +534,7 @@ shareRoutes.get("/public/:token/data", async (c) => {
 shareRoutes.get("/:token/views", async (c) => {
   const { db } = c.var.deps;
   const user = await currentUser(c);
-  const limit = queryInt(c, "limit", 100, { ge: 1, le: 1000 });
+  const limit = queryInt(c, "limit", 100, { ge: 1, le: 200 });
   const [link] = await db.select().from(shareLinks).where(eq(shareLinks.token, c.req.param("token"))).limit(1);
   if (!link || link.ownerUserId !== user.id) throw new HttpError(404, "Not Found");
   const rows = await db

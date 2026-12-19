@@ -37,6 +37,28 @@ const YAML_CACHE_MAX = 100;
 const SAFE_VERSION_RE = /^[vV]?\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]{1,32})?$/;
 
 const REDIS_RELEASE_PREFIX = "memento:update:gh_release:";
+const OFFICIAL_GITHUB_HOSTS = new Set(["api.github.com", "github.com", "uploads.github.com"]);
+
+/** True ONLY for official GitHub HTTPS origins; third-party mirrors (e.g. mirror.ghproxy.com) MUST NOT receive GITHUB_TOKEN. */
+export function isOfficialGithubUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === "https:" && OFFICIAL_GITHUB_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+export function buildGithubRequestHeaders(url: string, token: string, accept: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: accept,
+    "User-Agent": "Memento-Server-Updater/1.0",
+  };
+  if (token && isOfficialGithubUrl(url)) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
 
 function setYamlCache(key: string, time: number, bytes: Uint8Array, ttlSec: number): void {
   yamlCache.delete(key);
@@ -163,14 +185,10 @@ async function refreshGithubRelease(settings: Settings, redis?: Redis | null): P
       `https://api.github.com/repos/${repo}/releases/latest`,
       `https://mirror.ghproxy.com/https://api.github.com/repos/${repo}/releases/latest`,
     ];
-    const headers: Record<string, string> = {
-      Accept: "application/vnd.github.v3+json",
-      "User-Agent": "Memento-Server-Updater/1.0",
-    };
-    if (settings.githubToken) headers.Authorization = `Bearer ${settings.githubToken}`;
 
     for (const url of urls) {
       try {
+        const headers = buildGithubRequestHeaders(url, settings.githubToken, "application/vnd.github.v3+json");
         const resp = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
         if (resp.ok) {
           const data = (await resp.json()) as ReleaseData;
@@ -522,8 +540,7 @@ async function handleDownload(c: Context<AppEnv>, file: string, version: string 
     }
     if (matchedAsset?.url) {
       try {
-        const headers: Record<string, string> = { Accept: "application/octet-stream", "User-Agent": "Memento-Server-Updater/1.0" };
-        if (settings.githubToken) headers.Authorization = `Bearer ${settings.githubToken}`;
+        const headers = buildGithubRequestHeaders(matchedAsset.url, settings.githubToken, "application/octet-stream");
         const resp = await fetch(matchedAsset.url, { headers, signal: AbortSignal.timeout(10_000) });
         if (resp.ok) {
           const bytes = new Uint8Array(await resp.arrayBuffer());
@@ -542,15 +559,11 @@ async function handleDownload(c: Context<AppEnv>, file: string, version: string 
     }
   }
 
-  if (matchedAsset?.url && settings.githubToken) {
+  if (matchedAsset?.url && settings.githubToken && isOfficialGithubUrl(matchedAsset.url)) {
     try {
       const resp = await fetch(matchedAsset.url, {
         redirect: "manual",
-        headers: {
-          Accept: "application/octet-stream",
-          Authorization: `Bearer ${settings.githubToken}`,
-          "User-Agent": "Memento-Server-Updater/1.0",
-        },
+        headers: buildGithubRequestHeaders(matchedAsset.url, settings.githubToken, "application/octet-stream"),
         signal: AbortSignal.timeout(8000),
       });
       if ([301, 302, 303, 307, 308].includes(resp.status)) {

@@ -1,17 +1,16 @@
 // Phone push notifications: native APNs (HTTP/2 + Live Activity), Expo, Bark & ntfy (server/server/services/notify_service.py).
 import { createHash, createPrivateKey, randomUUID } from "node:crypto";
-import { lookup } from "node:dns/promises";
 import * as http2 from "node:http2";
-import { isIP } from "node:net";
 
-import { eq } from "drizzle-orm";
+import { eq, sql, type SQL } from "drizzle-orm";
 import type { Redis } from "ioredis";
 import { SignJWT } from "jose";
 
 import type { Settings } from "../config";
 import { withoutNul, type Db } from "../db/client";
 import { users } from "../db/pulled/schema";
-import { hostForCheck, isPublicIp } from "./public-address";
+import { hostForCheck, isLocalOrPrivateHostname, isPublicIp } from "./public-address";
+import { safeFetch } from "./safe-fetch";
 import { publishEvent } from "./sse";
 
 const RISKY_PUSHES_PER_TASK = 5;
@@ -58,28 +57,19 @@ export function maskPushUrl(raw: string | null | undefined): string | null {
 
 export { isPublicIp };
 
-async function isPublicHost(host: string): Promise<boolean> {
-  try {
-    if (isIP(host)) return isPublicIp(host);
-    const recs = await lookup(host, { all: true });
-    return recs.length > 0 && recs.every((r) => isPublicIp(r.address));
-  } catch {
-    return false;
-  }
-}
-
 export async function sendBark(
   pushUrl: string,
   title: string,
   body: string,
-  opts: { url?: string | null; level?: string } = {},
+  opts: { url?: string | null; level?: string; resolveDns?: (host: string) => Promise<string[]> } = {},
 ): Promise<boolean> {
   const parsed = parsePushUrl(pushUrl);
   if (!parsed) return false;
   const [provider, target, key] = parsed;
   const host = hostForCheck(new URL(target).hostname);
-  if (!(await isPublicHost(host))) return false;
+  if (isLocalOrPrivateHostname(host)) return false;
   const level = opts.level ?? "active";
+  const fetchOpts = { allowPrivate: false, rejectRedirects: true, ...(opts.resolveDns ? { resolveDns: opts.resolveDns } : {}) };
 
   if (provider === "ntfy") {
     const headers: Record<string, string> = {
@@ -89,13 +79,17 @@ export async function sendBark(
     };
     if (opts.url) headers.Click = opts.url;
     try {
-      const resp = await fetch(target, {
-        method: "POST",
-        body: Buffer.from(body, "utf8"),
-        headers,
-        redirect: "manual",
-        signal: AbortSignal.timeout(10_000),
-      });
+      const resp = await safeFetch(
+        target,
+        {
+          method: "POST",
+          body: Buffer.from(body, "utf8"),
+          headers,
+          signal: AbortSignal.timeout(10_000),
+        },
+        fetchOpts,
+      );
+      await resp.body?.cancel().catch(() => {});
       return resp.status === 200 || resp.status === 201;
     } catch {
       return false;
@@ -105,13 +99,17 @@ export async function sendBark(
   const payload: Record<string, unknown> = { device_key: key, title, body, group: "Memento", level };
   if (opts.url) payload.url = opts.url;
   try {
-    const resp = await fetch(`${target}/push`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      redirect: "manual",
-      signal: AbortSignal.timeout(10_000),
-    });
+    const resp = await safeFetch(
+      `${target}/push`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(10_000),
+      },
+      fetchOpts,
+    );
+    await resp.body?.cancel().catch(() => {});
     return resp.status === 200;
   } catch {
     return false;
@@ -357,33 +355,121 @@ export async function sendApnsLiveActivity(
   return delivered > 0;
 }
 
-async function pruneDeadTokens(db: Db, userId: string, dead: Set<string>) {
-  try {
-    const [u] = await db
+export interface NotifySettingsDelta {
+  set?: Record<string, unknown>;
+  unset?: string[];
+}
+
+const notifySettingsChains = new Map<string, Promise<unknown>>();
+
+function normalizePrefsObject(raw: unknown): Record<string, unknown> {
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? { ...(raw as Record<string, unknown>) } : {};
+}
+
+function applyDeltaInMemory(current: Record<string, unknown>, delta: NotifySettingsDelta): Record<string, unknown> {
+  const next = { ...current };
+  for (const k of delta.unset ?? []) delete next[k];
+  if (delta.set) Object.assign(next, delta.set);
+  return next;
+}
+
+/**
+ * Concurrency-safe update of `users.notify_settings` JSONB:
+ * - On real PostgreSQL (`db.transaction` available): locks the user row with `SELECT ... FOR UPDATE`
+ *   and applies an atomic JSONB merge/delete (`COALESCE(notify_settings, '{}'::jsonb) - ... || $patch::jsonb`)
+ *   so concurrent push-feed, device-token, live-activity, and settings writes NEVER clobber each other.
+ * - On minimal non-transactional unit-test DB mocks: serializes per user in-process and writes cleanly.
+ */
+export async function updateUserNotifySettings(
+  db: Db,
+  userId: string,
+  mutator: (current: Record<string, unknown>) => NotifySettingsDelta | null,
+): Promise<Record<string, unknown> | null> {
+  const run = async (): Promise<Record<string, unknown> | null> => {
+    const dbWithTx = db as Db & { transaction?: Db["transaction"] };
+    if (typeof dbWithTx.transaction === "function") {
+      return await dbWithTx.transaction(async (tx) => {
+        const sel = tx
+          .select({ notifySettings: users.notifySettings })
+          .from(users)
+          .where(eq(users.id, userId));
+        const lockable = sel as unknown as {
+          for?: (mode: "update") => { limit: (n: number) => Promise<Array<{ notifySettings: unknown }>> };
+          limit: (n: number) => Promise<Array<{ notifySettings: unknown }>>;
+        };
+        const [row] = await (typeof lockable.for === "function" ? lockable.for("update").limit(1) : lockable.limit(1));
+        if (!row) return null;
+        const current = normalizePrefsObject(row.notifySettings);
+        const delta = mutator(current);
+        if (!delta) return current;
+        const unsetKeys = (delta.unset ?? []).filter((k) => typeof k === "string" && k.length > 0);
+        const setObj = delta.set ? withoutNul(delta.set) : {};
+        const hasSet = Object.keys(setObj).length > 0;
+        if (!unsetKeys.length && !hasSet) return current;
+
+        let expr: SQL = sql`COALESCE(${users.notifySettings}, '{}'::jsonb)`;
+        for (const k of unsetKeys) {
+          expr = sql`(${expr} - ${k})`;
+        }
+        if (hasSet) {
+          expr = sql`(${expr} || ${JSON.stringify(setObj)}::jsonb)`;
+        }
+        await tx
+          .update(users)
+          .set({ notifySettings: expr as unknown as Record<string, unknown> })
+          .where(eq(users.id, userId));
+        return applyDeltaInMemory(current, delta);
+      });
+    }
+
+    // Minimal unit-test DB mock fallback (no `transaction` / `.for("update")`)
+    const [row] = await db
       .select({ id: users.id, notifySettings: users.notifySettings })
       .from(users)
       .where(eq(users.id, userId))
       .limit(1);
-    if (!u || !u.notifySettings || typeof u.notifySettings !== "object") return;
-    const prefs = { ...(u.notifySettings as Record<string, unknown>) };
-    let changed = false;
-    const actMap = { ...((prefs.live_activity_tokens as Record<string, string> | undefined) ?? {}) };
-    for (const [cid, tok] of Object.entries(actMap)) {
-      if (dead.has(tok)) {
-        delete actMap[cid];
+    if (!row) return null;
+    const current = normalizePrefsObject(row.notifySettings);
+    const delta = mutator(current);
+    if (!delta) return current;
+    const next = applyDeltaInMemory(current, delta);
+    await db.update(users).set({ notifySettings: withoutNul(next) }).where(eq(users.id, userId));
+    return next;
+  };
+
+  const prev = notifySettingsChains.get(userId) ?? Promise.resolve();
+  const nextPromise = prev.catch(() => {}).then(run);
+  notifySettingsChains.set(userId, nextPromise);
+  try {
+    return await nextPromise;
+  } finally {
+    if (notifySettingsChains.get(userId) === nextPromise) {
+      notifySettingsChains.delete(userId);
+    }
+  }
+}
+
+async function pruneDeadTokens(db: Db, userId: string, dead: Set<string>) {
+  try {
+    await updateUserNotifySettings(db, userId, (prefs) => {
+      let changed = false;
+      const set: Record<string, unknown> = {};
+      const actMap = { ...((prefs.live_activity_tokens as Record<string, string> | undefined) ?? {}) };
+      for (const [cid, tok] of Object.entries(actMap)) {
+        if (dead.has(tok)) {
+          delete actMap[cid];
+          changed = true;
+        }
+      }
+      if (changed) set.live_activity_tokens = actMap;
+      const startList = Array.isArray(prefs.live_activity_start_tokens) ? (prefs.live_activity_start_tokens as string[]) : [];
+      const nextStart = startList.filter((t) => !dead.has(t));
+      if (nextStart.length !== startList.length) {
+        set.live_activity_start_tokens = nextStart;
         changed = true;
       }
-    }
-    prefs.live_activity_tokens = actMap;
-    const startList = Array.isArray(prefs.live_activity_start_tokens) ? (prefs.live_activity_start_tokens as string[]) : [];
-    const nextStart = startList.filter((t) => !dead.has(t));
-    if (nextStart.length !== startList.length) {
-      prefs.live_activity_start_tokens = nextStart;
-      changed = true;
-    }
-    if (changed) {
-      await db.update(users).set({ notifySettings: withoutNul(prefs) }).where(eq(users.id, userId));
-    }
+      return changed ? { set } : null;
+    });
   } catch {
     /* ignore */
   }
@@ -507,11 +593,11 @@ export async function notifyUser(
     created_at: new Date().toISOString().replace("Z", "+00:00"),
   };
   if (user) {
-    const nextPrefs = { ...prefs };
-    const feed = Array.isArray(nextPrefs.recent_notifications) ? [...(nextPrefs.recent_notifications as unknown[])] : [];
-    feed.unshift(item);
-    nextPrefs.recent_notifications = feed.slice(0, 30);
-    await deps.db.update(users).set({ notifySettings: withoutNul(nextPrefs) }).where(eq(users.id, userId)).catch(() => {});
+    await updateUserNotifySettings(deps.db, userId, (current) => {
+      const feed = Array.isArray(current.recent_notifications) ? [...(current.recent_notifications as unknown[])] : [];
+      feed.unshift(item);
+      return { set: { recent_notifications: feed.slice(0, 30) } };
+    }).catch(() => {});
   }
   publishEvent("notification", item, userId);
 
@@ -662,16 +748,12 @@ export async function pushLiveActivityEvent(
       });
       if (conversationId in actMap) {
         try {
-          const fresh = await loadUser();
-          if (fresh && fresh.notifySettings && typeof fresh.notifySettings === "object") {
-            const fp = { ...(fresh.notifySettings as Record<string, unknown>) };
+          await updateUserNotifySettings(deps.db, userId, (fp) => {
             const fm = { ...((fp.live_activity_tokens as Record<string, string> | undefined) ?? {}) };
-            if (conversationId in fm) {
-              delete fm[conversationId];
-              fp.live_activity_tokens = fm;
-              await deps.db.update(users).set({ notifySettings: withoutNul(fp) }).where(eq(users.id, userId));
-            }
-          }
+            if (!(conversationId in fm)) return null;
+            delete fm[conversationId];
+            return { set: { live_activity_tokens: fm } };
+          });
         } catch {
           /* ignore */
         }

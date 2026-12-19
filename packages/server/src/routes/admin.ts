@@ -1,12 +1,13 @@
 // /api/admin: user management, invites, permissions, sync status & audit log (server/server/api/admin.py).
 import { randomBytes, randomUUID } from "node:crypto";
 
-import { and, asc, desc, eq, inArray, isNotNull, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { record as recordAudit } from "../audit";
-import { currentUser, requireRole } from "../auth/current-user";
+import { bumpUserTokenVersion, currentUser, noteTokenVersionBump, requireFullAuth, requireRole } from "../auth/current-user";
 import { auditRequest, type AppEnv } from "../context";
+import type { Db } from "../db/client";
 import {
   accessLogs,
   askConversations,
@@ -29,16 +30,25 @@ import { HttpError, normalizeUuid, pathUuid, queryInt } from "../http";
 import { optionalNullableString, parseJsonBody, parseQueryParams, queryIntSchema, uuidStringSchema, z } from "../lib/validate";
 import { pgToIso } from "../pytime";
 import { loadAllUserConversationTurns } from "../services/ask-store";
+import { askRuns } from "../services/ask-runs";
 import { cluster } from "../services/cluster";
-import { metrics, queryMetricsHistory } from "../services/metrics";
+import { formatPrometheusMetrics, metrics, queryMetricsHistory } from "../services/metrics";
+import { wsManager } from "../services/ws-manager";
 import { cleanupConversationMedia } from "../services/storage";
 import { getSystemSettingsView, updateSystemSettings } from "../services/system-settings";
-import { seesAll } from "../services/visibility";
 
 const VALID_ROLES = new Set(["pending", "viewer", "admin", "owner"]);
 const VALID_STATUSES = new Set(["pending", "active", "disabled"]);
 
 export const adminRoutes = new Hono<AppEnv>();
+
+// Cut collector_token -> exchange JWT -> admin API escalation at the router boundary:
+// ALL /api/admin/** routes require a full login JWT (never a collector_exchange token).
+adminRoutes.use("*", async (c, next) => {
+  await currentUser(c);
+  requireFullAuth(c);
+  await next();
+});
 
 const updateAdminUserBodySchema = z.object({
   role: optionalNullableString,
@@ -72,29 +82,35 @@ const metricsHistoryQuerySchema = z.object({
 adminRoutes.get("/users", async (c) => {
   const caller = await currentUser(c);
   requireRole(caller, "admin", "owner");
-  const { db, settings } = c.var.deps;
+  const { db } = c.var.deps;
   const rows = await db.select().from(users).orderBy(desc(users.createdAt));
-  const canSeeTokens = seesAll(caller, settings);
+  // Never expose another user's plaintext collector_token (prevents admin -> owner/user privilege escalation).
+  // Non-owners cannot view owner accounts' credentials and only ever see their own collector_token.
   return c.json(
-    rows.map((u) => ({
-      id: u.id,
-      email: u.email,
-      name: u.name,
-      role: u.role,
-      status: u.status,
-      collector_token: canSeeTokens || u.id === caller.id ? u.collectorToken : null,
-      created_at: pgToIso(u.createdAt),
-    })),
+    rows
+      .filter((u) => caller.role === "owner" || u.role !== "owner")
+      .map((u) => ({
+        id: u.id,
+        email: u.email,
+        name: u.name,
+        role: u.role,
+        status: u.status,
+        collector_token: u.id === caller.id ? u.collectorToken : null,
+        created_at: pgToIso(u.createdAt),
+      })),
   );
 });
 
 adminRoutes.post("/users/:user_id/approve", async (c) => {
   const admin = await currentUser(c);
   requireRole(admin, "admin", "owner");
-  const { db, settings } = c.var.deps;
+  const { db } = c.var.deps;
   const uid = pathUuid(c, "user_id");
   const [user] = await db.select().from(users).where(eq(users.id, uid)).limit(1);
   if (!user) throw new HttpError(404, "Not Found");
+  if (user.role === "owner" && admin.role !== "owner") {
+    throw new HttpError(403, "only owner can manage owner accounts");
+  }
   const nextRole = user.role === "pending" ? "viewer" : user.role;
   const nextToken = user.collectorToken || randomBytes(32).toString("hex");
   const [updated] = await db
@@ -107,7 +123,7 @@ adminRoutes.post("/users/:user_id/approve", async (c) => {
   return c.json({
     status: "approved",
     user_id: u.id,
-    collector_token: seesAll(admin, settings) ? u.collectorToken : null,
+    collector_token: u.id === admin.id ? u.collectorToken : null,
     role: u.role,
   });
 });
@@ -127,22 +143,47 @@ adminRoutes.put("/users/:user_id", async (c) => {
   const [user] = await db.select().from(users).where(eq(users.id, uid)).limit(1);
   if (!user) throw new HttpError(404, "Not Found");
 
-  if (status === "disabled" && user.role === "owner") {
+  // Explicitly forbid non-owners from modifying owner accounts (prevents demoting owner to viewer then disabling).
+  if (user.role === "owner" && caller.role !== "owner") {
+    throw new HttpError(403, "only owner can modify owner accounts");
+  }
+  // Forbid ordinary admin from modifying other admin accounts.
+  if (user.role === "admin" && user.id !== caller.id && caller.role !== "owner") {
+    throw new HttpError(403, "only owner can modify other admin accounts");
+  }
+
+  const removingOwnerPrivilege = user.role === "owner" && (status === "disabled" || (role !== null && role !== "owner"));
+  if (removingOwnerPrivilege) {
     const [other] = await db
       .select({ id: users.id })
       .from(users)
       .where(and(eq(users.role, "owner"), eq(users.status, "active"), ne(users.id, uid)))
       .limit(1);
-    if (!other) throw new HttpError(400, "cannot disable the last active owner");
+    if (!other) throw new HttpError(400, "cannot disable or demote the last active owner");
   }
 
   const before = { role: user.role, status: user.status };
+  const nextRole = role ?? user.role;
+  const nextStatus = status ?? user.status;
+  const shouldRevokeSessions = nextStatus === "disabled" || (role !== null && role !== user.role);
   const [updated] = await db
     .update(users)
-    .set({ role: role ?? user.role, status: status ?? user.status, updatedAt: new Date().toISOString() })
+    .set({
+      role: nextRole,
+      status: nextStatus,
+      ...(shouldRevokeSessions ? { tokenVersion: sql`COALESCE(${users.tokenVersion}, 1) + 1` } : {}),
+      updatedAt: new Date().toISOString(),
+    })
     .where(eq(users.id, uid))
     .returning();
   const u = updated ?? user;
+  if (shouldRevokeSessions) {
+    const bumped =
+      typeof updated?.tokenVersion === "number" && Number.isInteger(updated.tokenVersion)
+        ? updated.tokenVersion
+        : (user.tokenVersion ?? 1) + 1;
+    noteTokenVersionBump(uid, bumped);
+  }
   await recordAudit(db, caller, "admin.user.update", auditRequest(c), {
     targetUserId: u.id,
     detail: { email: u.email, before, after: { role: u.role, status: u.status } },
@@ -153,14 +194,35 @@ adminRoutes.put("/users/:user_id", async (c) => {
 adminRoutes.post("/users/:user_id/rotate-collector-token", async (c) => {
   const admin = await currentUser(c);
   requireRole(admin, "admin", "owner");
-  const { db, settings } = c.var.deps;
+  const { db } = c.var.deps;
   const uid = pathUuid(c, "user_id");
   const [user] = await db.select().from(users).where(eq(users.id, uid)).limit(1);
   if (!user) throw new HttpError(404, "Not Found");
+  if (admin.role !== "owner" && (user.role === "owner" || (user.role === "admin" && user.id !== admin.id))) {
+    throw new HttpError(403, "only owner can rotate collector token for owner or other admin accounts");
+  }
   const nextToken = randomBytes(32).toString("hex");
   await db.update(users).set({ collectorToken: nextToken, updatedAt: new Date().toISOString() }).where(eq(users.id, uid));
   await recordAudit(db, admin, "admin.user.rotate_token", auditRequest(c), { targetUserId: uid, detail: { email: user.email } });
-  return c.json({ status: "rotated", user_id: uid, collector_token: seesAll(admin, settings) ? nextToken : null });
+  return c.json({ status: "rotated", user_id: uid, collector_token: uid === admin.id ? nextToken : null });
+});
+
+adminRoutes.post("/users/:user_id/revoke-sessions", async (c) => {
+  const caller = await currentUser(c);
+  requireRole(caller, "admin", "owner");
+  const { db } = c.var.deps;
+  const uid = pathUuid(c, "user_id");
+  const [user] = await db.select().from(users).where(eq(users.id, uid)).limit(1);
+  if (!user) throw new HttpError(404, "Not Found");
+  if (caller.role !== "owner" && (user.role === "owner" || (user.role === "admin" && user.id !== caller.id))) {
+    throw new HttpError(403, "only owner can revoke sessions for owner or other admin accounts");
+  }
+  const nextVersion = await bumpUserTokenVersion(db, uid);
+  await recordAudit(db, caller, "admin.user.revoke_sessions", auditRequest(c), {
+    targetUserId: uid,
+    detail: { email: user.email, token_version: nextVersion },
+  });
+  return c.json({ status: "revoked", user_id: uid, token_version: nextVersion });
 });
 
 adminRoutes.post("/users/:user_id/transfer-ownership", async (c) => {
@@ -192,72 +254,105 @@ adminRoutes.delete("/users/:user_id", async (c) => {
   const uid = pathUuid(c, "user_id");
   if (uid === caller.id) throw new HttpError(400, "cannot delete yourself");
 
-  const [user] = await db.select().from(users).where(eq(users.id, uid)).limit(1);
-  if (!user) throw new HttpError(404, "Not Found");
-  if (user.role === "owner") {
-    const [other] = await db.select({ id: users.id }).from(users).where(and(eq(users.role, "owner"), ne(users.id, uid))).limit(1);
-    if (!other) throw new HttpError(400, "cannot delete the only owner");
-  }
-
-  const machineIds = (await db.select({ id: machines.id }).from(machines).where(eq(machines.userId, uid))).map((r) => r.id);
-  let docsDeleted = 0;
-  if (machineIds.length) {
-    const docIds = (await db.select({ id: documents.id }).from(documents).where(inArray(documents.machineId, machineIds))).map((r) => r.id);
-    docsDeleted = docIds.length;
-    for (let i = 0; i < docIds.length; i += 500) {
-      const batch = docIds.slice(i, i + 500);
-      await db.delete(accessLogs).where(inArray(accessLogs.documentId, batch));
-      await db.delete(conversationMessages).where(inArray(conversationMessages.documentId, batch));
-      await db.delete(documentVersions).where(inArray(documentVersions.documentId, batch));
-      await db.delete(documentEmbeddings).where(inArray(documentEmbeddings.documentId, batch));
-      await db.delete(knowledgeObservations).where(inArray(knowledgeObservations.sourceDocumentId, batch));
-      await db.delete(documents).where(inArray(documents.id, batch));
+  const deleted = await db.transaction(async (tx) => {
+    const txDb = tx as unknown as Db;
+    const [user] = await tx.select().from(users).where(eq(users.id, uid)).limit(1);
+    if (!user) throw new HttpError(404, "Not Found");
+    if (user.role === "owner") {
+      const [other] = await tx.select({ id: users.id }).from(users).where(and(eq(users.role, "owner"), ne(users.id, uid))).limit(1);
+      if (!other) throw new HttpError(400, "cannot delete the only owner");
     }
-    await db.delete(syncState).where(inArray(syncState.machineId, machineIds));
-    await db.delete(machines).where(inArray(machines.id, machineIds));
-  }
 
-  const entIds = (await db.select({ id: knowledgeEntities.id }).from(knowledgeEntities).where(eq(knowledgeEntities.userId, uid))).map((r) => r.id);
-  if (entIds.length) {
-    await db.delete(knowledgeRelations).where(or(inArray(knowledgeRelations.sourceId, entIds), inArray(knowledgeRelations.targetId, entIds)));
-    await db.delete(knowledgeObservations).where(inArray(knowledgeObservations.entityId, entIds));
-    await db.delete(knowledgeEntities).where(inArray(knowledgeEntities.id, entIds));
-  }
+    const machineIds = (await tx.select({ id: machines.id }).from(machines).where(eq(machines.userId, uid))).map((r) => r.id);
+    const affectedProjectIds = machineIds.length
+      ? (
+          await tx
+            .selectDistinct({ pid: documents.projectId })
+            .from(documents)
+            .where(and(inArray(documents.machineId, machineIds), isNotNull(documents.projectId)))
+        )
+          .map((r) => r.pid)
+          .filter((x): x is string => Boolean(x))
+      : [];
 
-  const linkedPids = (
-    await db.selectDistinct({ pid: documents.projectId }).from(documents).where(isNotNull(documents.projectId))
-  )
-    .map((r) => r.pid)
-    .filter((x): x is string => Boolean(x));
-  const orphanProjects = linkedPids.length
-    ? (await db.select({ id: projects.id }).from(projects).where(notInArray(projects.id, linkedPids))).map((r) => r.id)
-    : (await db.select({ id: projects.id }).from(projects)).map((r) => r.id);
-  if (orphanProjects.length) await db.delete(projects).where(inArray(projects.id, orphanProjects));
+    let docsDeleted = 0;
+    if (machineIds.length) {
+      const docIds = (await tx.select({ id: documents.id }).from(documents).where(inArray(documents.machineId, machineIds))).map((r) => r.id);
+      docsDeleted = docIds.length;
+      for (let i = 0; i < docIds.length; i += 500) {
+        const batch = docIds.slice(i, i + 500);
+        await tx.delete(accessLogs).where(inArray(accessLogs.documentId, batch));
+        await tx.delete(conversationMessages).where(inArray(conversationMessages.documentId, batch));
+        await tx.delete(documentVersions).where(inArray(documentVersions.documentId, batch));
+        await tx.delete(documentEmbeddings).where(inArray(documentEmbeddings.documentId, batch));
+        await tx.delete(knowledgeObservations).where(inArray(knowledgeObservations.sourceDocumentId, batch));
+        await tx.delete(documents).where(inArray(documents.id, batch));
+      }
+      await tx.delete(syncState).where(inArray(syncState.machineId, machineIds));
+      await tx.delete(machines).where(inArray(machines.id, machineIds));
+    }
 
-  // Collect turns from both `ask_conversation_turns` and legacy `ask_conversations.turns` BEFORE cascading delete.
-  const userConvTurns = await loadAllUserConversationTurns(db, uid);
-  await db.delete(askConversations).where(eq(askConversations.userId, uid));
+    const entIds = (await tx.select({ id: knowledgeEntities.id }).from(knowledgeEntities).where(eq(knowledgeEntities.userId, uid))).map((r) => r.id);
+    if (entIds.length) {
+      await tx.delete(knowledgeRelations).where(or(inArray(knowledgeRelations.sourceId, entIds), inArray(knowledgeRelations.targetId, entIds)));
+      await tx.delete(knowledgeObservations).where(inArray(knowledgeObservations.entityId, entIds));
+      await tx.delete(knowledgeEntities).where(inArray(knowledgeEntities.id, entIds));
+    }
 
-  await db.update(accessLogs).set({ userId: null }).where(eq(accessLogs.userId, uid));
-  await db.update(inviteCodes).set({ createdBy: null }).where(eq(inviteCodes.createdBy, uid));
-  await db.update(permissions).set({ grantedBy: null }).where(eq(permissions.grantedBy, uid));
-  await recordAudit(db, caller, "admin.user.delete", auditRequest(c), {
-    targetUserId: uid,
-    detail: { email: user.email, machines: machineIds.length, documents: docsDeleted },
+    // Only remove projects that were actually referenced by THIS user's deleted documents and now have zero remaining documents.
+    // Never sweep unrelated empty projects owned or created by other users.
+    let orphanProjects: string[] = [];
+    if (affectedProjectIds.length) {
+      const stillLinked = new Set(
+        (
+          await tx
+            .selectDistinct({ pid: documents.projectId })
+            .from(documents)
+            .where(inArray(documents.projectId, affectedProjectIds))
+        )
+          .map((r) => r.pid)
+          .filter((x): x is string => Boolean(x)),
+      );
+      orphanProjects = affectedProjectIds.filter((pid) => !stillLinked.has(pid));
+      if (orphanProjects.length) await tx.delete(projects).where(inArray(projects.id, orphanProjects));
+    }
+
+    // Collect turns from both `ask_conversation_turns` and legacy `ask_conversations.turns` BEFORE cascading delete.
+    const userConvTurns = await loadAllUserConversationTurns(txDb, uid);
+    await tx.delete(askConversations).where(eq(askConversations.userId, uid));
+
+    await tx.update(accessLogs).set({ userId: null }).where(eq(accessLogs.userId, uid));
+    await tx.update(inviteCodes).set({ createdBy: null }).where(eq(inviteCodes.createdBy, uid));
+    await tx.update(permissions).set({ grantedBy: null }).where(eq(permissions.grantedBy, uid));
+    await recordAudit(txDb, caller, "admin.user.delete", auditRequest(c), {
+      targetUserId: uid,
+      detail: { email: user.email, machines: machineIds.length, documents: docsDeleted },
+    });
+    await tx.delete(users).where(eq(users.id, uid));
+
+    return {
+      tokenVersion: user.tokenVersion ?? 1,
+      machinesDeleted: machineIds.length,
+      docsDeleted,
+      entitiesDeleted: entIds.length,
+      orphanedProjectsDeleted: orphanProjects.length,
+      userConvTurns,
+    };
   });
-  await db.delete(users).where(eq(users.id, uid));
 
-  if (userConvTurns.length) {
-    void Promise.allSettled(userConvTurns.map((turns) => cleanupConversationMedia(settings, turns, uid, { db }))).catch(() => {});
+  noteTokenVersionBump(uid, deleted.tokenVersion + 1);
+
+  if (deleted.userConvTurns.length) {
+    void Promise.allSettled(deleted.userConvTurns.map((turns) => cleanupConversationMedia(settings, turns, uid, { db }))).catch(() => {});
   }
 
   return c.json({
     status: "deleted",
     user_id: uid,
-    machines_deleted: machineIds.length,
-    documents_deleted: docsDeleted,
-    knowledge_entities_deleted: entIds.length,
-    orphaned_projects_deleted: orphanProjects.length,
+    machines_deleted: deleted.machinesDeleted,
+    documents_deleted: deleted.docsDeleted,
+    knowledge_entities_deleted: deleted.entitiesDeleted,
+    orphaned_projects_deleted: deleted.orphanedProjectsDeleted,
   });
 });
 
@@ -421,8 +516,8 @@ adminRoutes.get("/audit-log", async (c) => {
   const admin = await currentUser(c);
   requireRole(admin, "admin", "owner");
   const { db } = c.var.deps;
-  const limit = Math.max(1, Math.min(queryInt(c, "limit", 100), 500));
-  const offset = Math.max(0, queryInt(c, "offset", 0));
+  const limit = queryInt(c, "limit", 100, { ge: 1, le: 500 });
+  const offset = queryInt(c, "offset", 0, { ge: 0, le: 100_000 });
   const userIdRaw = c.req.query("user_id");
   const action = c.req.query("action");
   const auditOnly = (c.req.query("audit_only") ?? "").toLowerCase() === "true" || c.req.query("audit_only") === "1";
@@ -490,9 +585,17 @@ adminRoutes.put("/system-settings", async (c) => {
 adminRoutes.get("/metrics", async (c) => {
   const caller = await currentUser(c);
   requireRole(caller, "admin", "owner");
-  const meta = { podId: cluster.podId, buildSha: c.var.deps.settings.buildSha };
+  const { settings } = c.var.deps;
+  const meta = {
+    podId: cluster.podId,
+    buildSha: settings.buildSha,
+    activeRuns: askRuns.localActiveCount(),
+    devicesOnline: Math.max(wsManager.connectedIds().length, metrics.snapshot().device_ws.connected),
+    clusterAvailable: cluster.available,
+    redisConfigured: Boolean(settings.redisUrl),
+  };
   if ((c.req.query("format") || "").toLowerCase() === "prometheus") {
-    return new Response(metrics.renderPrometheus(meta), {
+    return new Response(formatPrometheusMetrics(meta), {
       status: 200,
       headers: { "content-type": "text/plain; version=0.0.4; charset=utf-8" },
     });

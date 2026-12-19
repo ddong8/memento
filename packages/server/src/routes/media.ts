@@ -1,8 +1,12 @@
 // /api/media: S3 or local-backed images, HTTP 206 video streaming, and general file attachments (server/server/api/media.py).
+import { and, eq, ne, or, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 
-import { currentUser } from "../auth/current-user";
+import { currentUser, type UserRow } from "../auth/current-user";
+import type { Settings } from "../config";
 import type { AppEnv } from "../context";
+import type { Db } from "../db/client";
+import { askConversations, storageObjectRefs } from "../db/pulled/schema";
 import { HttpError, parseJsonObject, queryOptionalInt } from "../http";
 import { parseByteRangeOrNull } from "../lib/byte-range";
 import * as rateLimit from "../rate-limit";
@@ -26,6 +30,7 @@ import {
   headFileObject,
   headVideoObject,
   MEDIA_FILE_PREFIX,
+  MEDIA_IMAGE_PREFIX,
   mediaKey,
   mediaSignatureOk,
   openRangeStream,
@@ -112,8 +117,65 @@ function wildcardKey(path: string, prefix: string): string {
   }
 }
 
+/**
+ * Enforces ownership on unsigned Bearer-authenticated media requests:
+ * - User-scoped paths (`<kind>/u/<userId>/...`): must match `user.id` unless `seesAll`.
+ * - Non-user-scoped paths (e.g. 2-segment content-addressed pasted images `images/<h2>/<sha256>.<ext>`):
+ *   MUST be backed by a matching ownership record in `storage_object_refs` or the caller's own `ask_conversations`.
+ */
+async function assertMediaObjectAccess(
+  db: Db,
+  settings: Settings,
+  user: UserRow,
+  normalizedKey: string,
+  label: "Image" | "Video" | "File",
+): Promise<void> {
+  if (seesAll(user, settings)) return;
+  const parts = normalizedKey.split("/");
+  if (parts.length >= 4 && parts[1] === "u") {
+    if (parts[2] === user.id) return;
+    throw new HttpError(403, `${label} access denied`);
+  }
+
+  const [refRow] = await db
+    .select({ objectKey: storageObjectRefs.objectKey })
+    .from(storageObjectRefs)
+    .where(and(eq(storageObjectRefs.objectKey, normalizedKey), eq(storageObjectRefs.ownerUserId, user.id)))
+    .limit(1);
+  if (refRow) return;
+
+  if (label === "Image" && normalizedKey.startsWith("images/")) {
+    const shortKey = normalizedKey.slice("images/".length);
+    const fullPattern = `%${MEDIA_IMAGE_PREFIX}${normalizedKey}%`;
+    const shortPattern = `%${MEDIA_IMAGE_PREFIX}${shortKey}%`;
+    const [convRow] = await db
+      .select({ id: askConversations.id })
+      .from(askConversations)
+      .where(
+        and(
+          eq(askConversations.userId, user.id),
+          or(
+            sql`EXISTS (
+              SELECT 1 FROM ask_conversation_turns t
+              WHERE t.conversation_id = ${askConversations.id}
+                AND (t.payload::text LIKE ${fullPattern} OR t.payload::text LIKE ${shortPattern})
+            )`,
+            and(
+              ne(askConversations.turnsStorage, "table"),
+              or(sql`${askConversations.turns}::text LIKE ${fullPattern}`, sql`${askConversations.turns}::text LIKE ${shortPattern}`),
+            ),
+          )!,
+        ),
+      )
+      .limit(1);
+    if (convRow) return;
+  }
+
+  throw new HttpError(403, `${label} access denied`);
+}
+
 mediaRoutes.get("/image/*", async (c) => {
-  const { settings } = c.var.deps;
+  const { db, settings } = c.var.deps;
   const key = wildcardKey(c.req.path, "/api/media/image/");
   const exp = queryOptionalInt(c, "exp");
   const sig = c.req.query("sig") ?? null;
@@ -129,10 +191,7 @@ mediaRoutes.get("/image/*", async (c) => {
     const auth = c.req.header("authorization");
     if (!auth) throw new HttpError(403, "Link expired or not signed");
     const user = await currentUser(c);
-    const parts = normalizedKey.split("/");
-    if (parts.length >= 4 && parts[1] === "u" && parts[2] !== user.id && !seesAll(user, settings)) {
-      throw new HttpError(403, "Image access denied");
-    }
+    await assertMediaObjectAccess(db, settings, user, normalizedKey, "Image");
   }
 
   const [data, contentType] = await getBytes(settings, normalizedKey);
@@ -153,7 +212,7 @@ mediaRoutes.get("/image/*", async (c) => {
 });
 
 mediaRoutes.get("/video/*", async (c) => {
-  const { settings } = c.var.deps;
+  const { db, settings } = c.var.deps;
   const key = wildcardKey(c.req.path, "/api/media/video/");
   const exp = queryOptionalInt(c, "exp");
   const sig = c.req.query("sig") ?? null;
@@ -170,10 +229,7 @@ mediaRoutes.get("/video/*", async (c) => {
     const auth = c.req.header("authorization");
     if (!auth) throw new HttpError(403, "Video link expired or not signed");
     const user = await currentUser(c);
-    const parts = normalizedKey.split("/");
-    if (parts.length >= 4 && parts[1] === "u" && parts[2] !== user.id && !seesAll(user, settings)) {
-      throw new HttpError(403, "Video access denied");
-    }
+    await assertMediaObjectAccess(db, settings, user, normalizedKey, "Video");
   }
 
   const [totalSize, contentType] = await headVideoObject(settings, normalizedKey);
@@ -352,7 +408,7 @@ mediaRoutes.delete("/upload/:uploadId", async (c) => {
 });
 
 async function handleServeFile(c: Context<AppEnv>, headOnly: boolean): Promise<Response> {
-  const { settings } = c.var.deps;
+  const { db, settings } = c.var.deps;
   const key = wildcardKey(c.req.path, "/api/media/file/");
   const exp = queryOptionalInt(c, "exp");
   const sig = c.req.query("sig") ?? null;
@@ -371,10 +427,7 @@ async function handleServeFile(c: Context<AppEnv>, headOnly: boolean): Promise<R
     const auth = c.req.header("authorization");
     if (!auth) throw new HttpError(403, "File link expired or not signed");
     const user = await currentUser(c);
-    const parts = normalizedKey.split("/");
-    if (parts.length >= 4 && parts[1] === "u" && parts[2] !== user.id && !seesAll(user, settings)) {
-      throw new HttpError(403, "File access denied");
-    }
+    await assertMediaObjectAccess(db, settings, user, normalizedKey, "File");
   }
 
   const [totalSize, rawContentType] = await headFileObject(settings, normalizedKey);

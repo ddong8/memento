@@ -32,6 +32,13 @@ CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;
 COMMENT ON EXTENSION vector IS 'vector data type and ivfflat and hnsw access methods';
 
 
+--
+-- Name: pg_trgm; Type: EXTENSION; Schema: -; Owner: -
+--
+
+CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;
+
+
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
@@ -1089,6 +1096,7 @@ CREATE TABLE public.users (
     avatar_settings jsonb DEFAULT '{}'::jsonb NOT NULL,
     collect_settings jsonb DEFAULT '{}'::jsonb NOT NULL,
     plugin_settings jsonb DEFAULT '{}'::jsonb NOT NULL,
+    token_version integer DEFAULT 1 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
@@ -1644,6 +1652,13 @@ ALTER TABLE ONLY public.users
 
 
 --
+-- Name: idx_access_logs_action; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_access_logs_action ON public.access_logs USING btree (action, created_at DESC);
+
+
+--
 -- Name: idx_access_logs_created_at; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1693,10 +1708,38 @@ CREATE INDEX idx_agent_plans_user_created ON public.agent_plans USING btree (use
 
 
 --
+-- Name: idx_ask_conv_agent_session; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_ask_conv_agent_session ON public.ask_conversations USING btree (((config ->> 'agent_session_id'::text))) WHERE ((config ->> 'agent_session_id'::text) IS NOT NULL);
+
+
+--
+-- Name: idx_ask_conv_doc_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_ask_conv_doc_id ON public.ask_conversations USING btree (((config ->> 'document_id'::text))) WHERE ((config ->> 'document_id'::text) IS NOT NULL);
+
+
+--
+-- Name: idx_ask_conv_origin_session; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_ask_conv_origin_session ON public.ask_conversations USING btree (((config ->> 'origin_session_id'::text))) WHERE ((config ->> 'origin_session_id'::text) IS NOT NULL);
+
+
+--
+-- Name: idx_ask_conv_session_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_ask_conv_session_id ON public.ask_conversations USING btree (((config ->> 'session_id'::text))) WHERE ((config ->> 'session_id'::text) IS NOT NULL);
+
+
+--
 -- Name: idx_ask_conv_user_device; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX idx_ask_conv_user_device ON public.ask_conversations USING btree (user_id, device_id, updated_at);
+CREATE INDEX idx_ask_conv_user_device ON public.ask_conversations USING btree (user_id, device_id, updated_at DESC);
 
 
 --
@@ -1742,6 +1785,13 @@ CREATE INDEX idx_conv_msg_removed_doc ON public.conversation_messages_removed US
 
 
 --
+-- Name: idx_conv_msg_role_ts; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_conv_msg_role_ts ON public.conversation_messages USING btree (role, "timestamp" DESC) WHERE ((role)::text = ANY ((ARRAY['user'::character varying, 'assistant'::character varying])::text[]));
+
+
+--
 -- Name: idx_conv_msg_timestamp; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1774,6 +1824,34 @@ CREATE INDEX idx_device_task_poll ON public.device_tasks USING btree (device_id,
 --
 
 CREATE INDEX idx_device_task_user ON public.device_tasks USING btree (user_id, created_at);
+
+
+--
+-- Name: idx_device_tasks_conv_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_device_tasks_conv_id ON public.device_tasks USING btree (((payload ->> 'conversation_id'::text))) WHERE ((payload ->> 'conversation_id'::text) IS NOT NULL);
+
+
+--
+-- Name: idx_device_tasks_parent_task; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_device_tasks_parent_task ON public.device_tasks USING btree (((payload ->> 'parent_task_id'::text))) WHERE ((payload ->> 'parent_task_id'::text) IS NOT NULL);
+
+
+--
+-- Name: idx_device_tasks_root_task; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_device_tasks_root_task ON public.device_tasks USING btree (((payload ->> 'root_task_id'::text))) WHERE ((payload ->> 'root_task_id'::text) IS NOT NULL);
+
+
+--
+-- Name: idx_device_tasks_status_created; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_device_tasks_status_created ON public.device_tasks USING btree (status, created_at) WHERE ((status)::text = ANY ((ARRAY['queued'::character varying, 'running'::character varying, 'still_running'::character varying, 'pending'::character varying, 'dispatched'::character varying])::text[]));
 
 
 --
@@ -1840,6 +1918,13 @@ CREATE INDEX idx_documents_metadata_session_id ON public.documents USING btree (
 
 
 --
+-- Name: idx_documents_path_trgm; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_documents_path_trgm ON public.documents USING gin (relative_path public.gin_trgm_ops);
+
+
+--
 -- Name: idx_documents_project_category; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1861,10 +1946,24 @@ CREATE INDEX idx_documents_synced_at ON public.documents USING btree (synced_at 
 
 
 --
+-- Name: idx_documents_title_trgm; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_documents_title_trgm ON public.documents USING gin (title public.gin_trgm_ops);
+
+
+--
 -- Name: idx_documents_tool_synced; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX idx_documents_tool_synced ON public.documents USING btree (tool_id, synced_at DESC);
+
+
+--
+-- Name: ix_documents_embedding_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_documents_embedding_due ON public.documents USING btree (embedding_status, embedding_next_at) WHERE ((embedding_status)::text = ANY ((ARRAY['pending'::character varying, 'failed'::character varying])::text[]));
 
 
 --
@@ -1879,6 +1978,34 @@ CREATE INDEX idx_dream_journal_user_date ON public.dream_journals USING btree (u
 --
 
 CREATE INDEX idx_entity_type ON public.knowledge_entities USING btree (entity_type);
+
+
+--
+-- Name: idx_knowledge_entities_name_trgm; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_knowledge_entities_name_trgm ON public.knowledge_entities USING gin (name public.gin_trgm_ops);
+
+
+--
+-- Name: idx_knowledge_entities_norm_name; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_knowledge_entities_norm_name ON public.knowledge_entities USING btree (user_id, regexp_replace(lower((name)::text), '[-_\s]+'::text, ''::text, 'g'::text));
+
+
+--
+-- Name: idx_knowledge_entities_search_trgm; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_knowledge_entities_search_trgm ON public.knowledge_entities USING gin ((((name)::text || ' '::text) || COALESCE(summary, ''::text)) public.gin_trgm_ops);
+
+
+--
+-- Name: idx_knowledge_obs_content_trgm; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_knowledge_obs_content_trgm ON public.knowledge_observations USING gin (content public.gin_trgm_ops);
 
 
 --
@@ -1921,6 +2048,20 @@ CREATE INDEX idx_machines_user_id ON public.machines USING btree (user_id);
 --
 
 CREATE INDEX idx_message_audit_outcome ON public.message_audit USING btree (outcome, checked_at);
+
+
+--
+-- Name: idx_observation_entity_observed; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_observation_entity_observed ON public.knowledge_observations USING btree (entity_id, observed_at DESC);
+
+
+--
+-- Name: idx_observation_entity_source; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_observation_entity_source ON public.knowledge_observations USING btree (entity_id, source_document_id);
 
 
 --
@@ -2015,6 +2156,13 @@ CREATE INDEX idx_user_memory_parent ON public.user_memories USING btree (user_id
 
 
 --
+-- Name: idx_user_memory_status; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_user_memory_status ON public.user_memories USING btree (user_id, status);
+
+
+--
 -- Name: idx_user_memory_tree_path; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -2075,6 +2223,13 @@ CREATE INDEX idx_metrics_snapshots_captured_at ON public.metrics_snapshots USING
 --
 
 CREATE INDEX idx_metrics_snapshots_build_sha ON public.metrics_snapshots USING btree (build_sha, captured_at DESC);
+
+
+--
+-- Name: ix_users_github_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX ix_users_github_id ON public.users USING btree (github_id) WHERE (github_id IS NOT NULL);
 
 
 --

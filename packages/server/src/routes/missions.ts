@@ -60,7 +60,7 @@ const INVALID_HTML = `<!DOCTYPE html>
 missionRoutes.get("", async (c) => {
   const user = await currentUser(c);
   const status = c.req.query("status");
-  const limit = queryInt(c, "limit", 20);
+  const limit = queryInt(c, "limit", 20, { ge: 1, le: 200 });
   const conds = [eq(agentMissions.userId, user.id)];
   if (status) conds.push(eq(agentMissions.status, status));
   const rows = await c.var.deps.db

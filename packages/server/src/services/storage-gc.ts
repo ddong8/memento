@@ -7,7 +7,7 @@ import type Redis from "ioredis";
 
 import type { Settings } from "../config";
 import type { Db } from "../db/client";
-import { askConversations, storageObjectRefs } from "../db/pulled/schema";
+import { askConversations, askConversationTurns, storageObjectRefs } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
 import { formatErr, logWarnThrottled } from "../lib/throttled-log";
 import { safeResolveUnder } from "./storage-local";
@@ -323,6 +323,17 @@ export async function syncConversationStorageRefs(
   );
 }
 
+const BATCH_TURN_SCAN_CAP = 200;
+const BATCH_LEGACY_SCAN_CAP = 50;
+
+/**
+ * Cleans up media referenced by deleted/rewound conversation turns.
+ * For content-addressed pasted images (`images/<h2>/<sha256>.<ext>`):
+ * 1) Performs a single O(1) batch primary-key lookup in `storage_object_refs` (+ live `ask_conversations` PK check)
+ *    to immediately skip images still owned by another live conversation or resource.
+ * 2) For any remaining unresolved keys, runs AT MOST ONE batched `LIKE ANY(...)` check instead of an O(N)
+ *    per-image full-table JSONB scan loop, and backfills `storage_object_refs` for hits.
+ */
 export async function cleanupConversationMedia(
   settings: Settings,
   turns: unknown,
@@ -340,41 +351,146 @@ export async function cleanupConversationMedia(
     await deleteStorageObjectRefs(opts?.db, keys);
   }
 
-  // Safely delete content-addressed pasted images only when no remaining conversation references them.
   if (opts?.db && contentImgKeys.length) {
     const db = opts.db;
     const excludeId = normalizeUuid(opts.excludeConvId ?? null);
-    for (const imgKey of contentImgKeys) {
-      try {
-        const shortKey = imgKey.startsWith("images/") ? imgKey.slice("images/".length) : imgKey;
-        const fullPattern = `%${MEDIA_IMAGE_PREFIX}${imgKey}%`;
-        const shortPattern = `%${MEDIA_IMAGE_PREFIX}${shortKey}%`;
-        const refConds: SQL[] = [
-          or(
-            sql`EXISTS (
-              SELECT 1 FROM ask_conversation_turns t
-              WHERE t.conversation_id = ${askConversations.id}
-                AND (t.payload::text LIKE ${fullPattern} OR t.payload::text LIKE ${shortPattern})
-            )`,
-            and(
-              ne(askConversations.turnsStorage, "table"),
-              or(sql`${askConversations.turns}::text LIKE ${fullPattern}`, sql`${askConversations.turns}::text LIKE ${shortPattern}`),
-            ),
-          )!,
-        ];
-        if (excludeId) refConds.push(ne(askConversations.id, excludeId));
-        const [stillUsed] = await db
+    const stillUsed = new Set<string>();
+    const refBackfills: StorageObjectRefInput[] = [];
+
+    try {
+      // Step 1: O(1) batch PK lookup in `storage_object_refs`
+      const refRows = (await db
+        .select({
+          objectKey: storageObjectRefs.objectKey,
+          refType: storageObjectRefs.refType,
+          refId: storageObjectRefs.refId,
+        })
+        .from(storageObjectRefs)
+        .where(inArray(storageObjectRefs.objectKey, contentImgKeys))
+        .limit(contentImgKeys.length)) as Array<{ objectKey?: string; refType?: string; refId?: string }>;
+
+      const convRefByKey = new Map<string, string>();
+      const otherConvIds = new Set<string>();
+      for (const r of refRows) {
+        if (!r || typeof r.objectKey !== "string" || !contentImgKeys.includes(r.objectKey)) continue;
+        if (r.refType && r.refType !== "conversation") {
+          stillUsed.add(r.objectKey);
+          continue;
+        }
+        const refCid = normalizeUuid(r.refId ?? null);
+        if (refCid && refCid !== excludeId) {
+          convRefByKey.set(r.objectKey, refCid);
+          otherConvIds.add(refCid);
+        }
+      }
+
+      if (otherConvIds.size > 0) {
+        const liveRows = (await db
           .select({ id: askConversations.id })
           .from(askConversations)
-          .where(and(...refConds))
-          .limit(1);
-        if (!stillUsed && (await deleteObject(settings, imgKey))) {
-          removed += 1;
-          await deleteStorageObjectRefs(db, [imgKey]);
+          .where(inArray(askConversations.id, [...otherConvIds]))
+          .limit(otherConvIds.size)) as Array<{ id?: string }>;
+        const liveIds = new Set(liveRows.map((r) => String(r?.id ?? "")).filter(Boolean));
+        for (const [objKey, refCid] of convRefByKey) {
+          if (liveIds.has(refCid)) stillUsed.add(objKey);
         }
-      } catch {
-        /* best effort: never delete if reference check failed */
       }
+
+      // Step 2: Single batched check for any remaining unresolved keys (replaces O(N) per-key full-table LIKE loop)
+      const unresolved = contentImgKeys.filter((k) => !stillUsed.has(k));
+      if (unresolved.length > 0) {
+        const unresolvedSet = new Set(unresolved);
+        const patterns: string[] = [];
+        for (const imgKey of unresolved) {
+          const shortKey = imgKey.startsWith("images/") ? imgKey.slice("images/".length) : imgKey;
+          patterns.push(`%${MEDIA_IMAGE_PREFIX}${imgKey}%`, `%${MEDIA_IMAGE_PREFIX}${shortKey}%`);
+        }
+        const patternArraySql = sql`ARRAY[${sql.join(patterns.map((p) => sql`${p}`), sql`, `)}]::text[]`;
+
+        const turnConds: SQL[] = [sql`${askConversationTurns.payload}::text LIKE ANY(${patternArraySql})`];
+        if (excludeId) turnConds.push(ne(askConversationTurns.conversationId, excludeId));
+        const matchedTurns = (await db
+          .select({
+            conversationId: askConversationTurns.conversationId,
+            payload: askConversationTurns.payload,
+          })
+          .from(askConversationTurns)
+          .where(and(...turnConds))
+          .limit(BATCH_TURN_SCAN_CAP)) as Array<{ conversationId?: string; payload?: unknown; id?: string }>;
+
+        if (matchedTurns.length >= BATCH_TURN_SCAN_CAP) {
+          for (const k of unresolved) stillUsed.add(k);
+        } else {
+          for (const row of matchedTurns) {
+            if (row && "payload" in row && row.payload !== undefined) {
+              for (const hitKey of extractContentAddressedImageKeys([row.payload])) {
+                if (unresolvedSet.has(hitKey)) {
+                  stillUsed.add(hitKey);
+                  if (row.conversationId) {
+                    refBackfills.push({ objectKey: hitKey, ownerUserId: userId ?? null, refType: "conversation", refId: String(row.conversationId) });
+                  }
+                }
+              }
+            } else if (row && (row.id || row.conversationId)) {
+              // Conservative fallback when a minimal unit-test mock returns `{ id }` without `payload`
+              for (const k of unresolved) stillUsed.add(k);
+            }
+          }
+        }
+
+        const stillUnresolved = unresolved.filter((k) => !stillUsed.has(k));
+        if (stillUnresolved.length > 0) {
+          const legacyConds: SQL[] = [
+            ne(askConversations.turnsStorage, "table"),
+            sql`${askConversations.turns}::text LIKE ANY(${patternArraySql})`,
+          ];
+          if (excludeId) legacyConds.push(ne(askConversations.id, excludeId));
+          const matchedLegacy = (await db
+            .select({ id: askConversations.id, turns: askConversations.turns })
+            .from(askConversations)
+            .where(and(...legacyConds))
+            .limit(BATCH_LEGACY_SCAN_CAP)) as Array<{ id?: string; turns?: unknown }>;
+
+          if (matchedLegacy.length >= BATCH_LEGACY_SCAN_CAP) {
+            for (const k of stillUnresolved) stillUsed.add(k);
+          } else {
+            for (const row of matchedLegacy) {
+              if (row && Array.isArray(row.turns)) {
+                for (const hitKey of extractContentAddressedImageKeys(row.turns)) {
+                  if (unresolvedSet.has(hitKey)) {
+                    stillUsed.add(hitKey);
+                    if (row.id) {
+                      refBackfills.push({ objectKey: hitKey, ownerUserId: userId ?? null, refType: "conversation", refId: String(row.id) });
+                    }
+                  }
+                }
+              } else if (row && row.id) {
+                for (const k of stillUnresolved) stillUsed.add(k);
+              }
+            }
+          }
+        }
+      }
+
+      if (refBackfills.length) {
+        await recordStorageObjectRefs(db, refBackfills);
+      }
+
+      const toDelete = contentImgKeys.filter((k) => !stillUsed.has(k));
+      if (toDelete.length) {
+        const delResults = await Promise.allSettled(toDelete.map((imgKey) => deleteObject(settings, imgKey)));
+        const deletedKeys: string[] = [];
+        for (let i = 0; i < toDelete.length; i++) {
+          const r = delResults[i];
+          if (r && r.status === "fulfilled" && r.value) {
+            removed += 1;
+            deletedKeys.push(toDelete[i]!);
+          }
+        }
+        if (deletedKeys.length) await deleteStorageObjectRefs(db, deletedKeys);
+      }
+    } catch {
+      /* best effort: never delete content-addressed images if reference verification failed */
     }
   }
 

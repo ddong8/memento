@@ -178,7 +178,7 @@ hierarchyRoutes.get("/devices/:deviceId/tools/:toolId/projects", async (c) => {
 hierarchyRoutes.get("/devices/:deviceId/tools/:toolId/files", async (c) => {
   const { db, settings } = c.var.deps;
   const user = await currentUser(c);
-  const offset = queryInt(c, "offset", 0, { ge: 0 });
+  const offset = queryInt(c, "offset", 0, { ge: 0, le: 100_000 });
   const limit = queryInt(c, "limit", 50, { ge: 1, le: 200 });
   const m = checkMachineAccess(await findMachine(db, c.req.param("deviceId")), user, settings);
   if (!m) return c.json({ total: 0, files: [] });

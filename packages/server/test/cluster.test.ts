@@ -123,10 +123,10 @@ describe.skipIf(!REDIS)("two replicas on one Redis", () => {
 });
 
 describe("one replica without Redis", () => {
-  it("keeps everything local", async () => {
+  it("keeps everything local when no Redis URL is configured", async () => {
     const c = new Cluster("solo");
     c.op("echo", async (p) => p);
-    await c.start("redis://127.0.0.1:1"); // nothing there
+    await c.start(""); // explicit single-process / MEMENTO_REDIS_URL=none mode
     expect(c.redis).toBeNull();
     expect(await c.call("solo", "echo", { x: 1 })).toEqual({ x: 1 });
     await expect(c.call("other", "echo", {})).rejects.toBeInstanceOf(ClusterUnavailable);
@@ -144,6 +144,18 @@ describe("one replica without Redis", () => {
     expect(await c.claim("askrun:x", 60, "solo/run1")).toBe(true);
     expect(await c.claim("askrun:x", 60, "solo/run2")).toBe(false);
     c.publish("x", { a: 1 }); // nothing to do
+    await c.stop();
+  }, 15_000);
+
+  it("fails closed on tryLock/mutex/holdLease when Redis is configured but unreachable (no split-brain fallback)", async () => {
+    const c = new Cluster("multi-replica-degraded");
+    await c.start("redis://127.0.0.1:1"); // configured multi-replica mode, Redis unreachable
+    expect(c.configured).toBe(true);
+    expect(c.available).toBe(false);
+    expect(await c.tryLock("scheduled-job", 60)).toBeNull();
+    expect(await c.mutex("scheduled-job", 60)).toBeNull();
+    expect(await c.holdLease("pulse", 60)).toBe(false);
+    expect(await c.claim("askrun:x", 60, "pod/run1")).toBe(false);
     await c.stop();
   }, 15_000);
 });

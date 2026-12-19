@@ -26,7 +26,7 @@ export function isLocalOrPrivateHostname(hostname: string): boolean {
 }
 
 export type PublicUrlCheck =
-  | { ok: true; url: URL; host: string }
+  | { ok: true; url: URL; host: string; addresses: string[] }
   | { ok: false; reason: string };
 
 /** Parse and synchronously reject non-http(s), loopback, private IP, single-label, and metadata hosts. */
@@ -46,7 +46,7 @@ export function checkPublicUrlSync(rawUrl: string): PublicUrlCheck {
   if (isLocalOrPrivateHostname(host)) {
     return { ok: false, reason: "禁止访问内网、回环或元数据地址" };
   }
-  return { ok: true, url: parsed, host };
+  return { ok: true, url: parsed, host, addresses: isIP(host) ? [host] : [] };
 }
 
 /** Full SSRF check: synchronous hostname/IP check + DNS resolution ensuring every resolved IP is public. */
@@ -64,7 +64,9 @@ export async function verifyPublicUrl(
     if (!addrs.length || !addrs.every(isPublicIp)) {
       return { ok: false, reason: "目标域名解析到私有或回环地址，已被安全策略拦截" };
     }
-    return sync;
+    const unique = [...new Set(addrs)];
+    unique.sort((a, b) => Number(a.includes(":")) - Number(b.includes(":")));
+    return { ...sync, addresses: unique };
   } catch {
     return { ok: false, reason: `无法解析目标域名: ${sync.host}` };
   }

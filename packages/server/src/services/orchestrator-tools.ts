@@ -40,6 +40,7 @@ import {
 } from "./mind-resonance-service";
 import { termsFor } from "./guidance-service";
 import { hostForCheck, isPublicIp } from "./public-address";
+import { safeFetch } from "./safe-fetch";
 import { addTodo, openTodos, parseDue } from "./todos";
 import { seesAll } from "./visibility";
 
@@ -738,18 +739,26 @@ export async function executeKnowledgeTool(
       const [ok, reason] = await isPublicUrl(rawUrl);
       if (!ok) return { output: `安全拦截：${reason}` };
       const maxChars = Math.min(20_000, Math.max(500, Number(args.max_chars ?? 8000)));
-      const resp = await fetch(rawUrl, {
-        headers: { "User-Agent": "MementoBot/1.0" },
-        redirect: "manual",
-        signal: AbortSignal.timeout(15_000),
-      });
+      const resp = await safeFetch(
+        rawUrl,
+        {
+          headers: { "User-Agent": "MementoBot/1.0" },
+          signal: AbortSignal.timeout(15_000),
+        },
+        { allowPrivate: false },
+      );
       if (resp.status >= 300 && resp.status < 400) {
         const loc = resp.headers.get("location");
+        await resp.body?.cancel().catch(() => {});
         if (loc) {
           const resolved = new URL(loc, rawUrl).toString();
           const [locOk, locReason] = await isPublicUrl(resolved);
           if (!locOk) return { output: `重定向被安全拦截：${locReason}` };
-          const r2 = await fetch(resolved, { headers: { "User-Agent": "MementoBot/1.0" }, redirect: "error", signal: AbortSignal.timeout(15_000) });
+          const r2 = await safeFetch(
+            resolved,
+            { headers: { "User-Agent": "MementoBot/1.0" }, signal: AbortSignal.timeout(15_000) },
+            { allowPrivate: false, rejectRedirects: true },
+          );
           const text2 = await r2.text();
           return { output: (r2.headers.get("content-type")?.includes("html") ? htmlToText(text2) : text2).slice(0, maxChars) };
         }

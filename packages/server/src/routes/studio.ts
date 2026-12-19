@@ -83,7 +83,13 @@ async function proxyJson(
   token: string,
   method: string,
   path: string,
-  opts: { payload?: unknown; params?: Record<string, string>; extraHeaders?: Record<string, string>; timeoutSec?: number; trustedDefault?: boolean } = {},
+  opts: {
+    trustedDefault: boolean;
+    payload?: unknown;
+    params?: Record<string, string>;
+    extraHeaders?: Record<string, string>;
+    timeoutSec?: number;
+  },
 ): Promise<unknown> {
   let url = `${base}${path}`;
   if (opts.params && Object.keys(opts.params).length) {
@@ -102,7 +108,7 @@ async function proxyJson(
         body: opts.payload !== undefined ? JSON.stringify(opts.payload) : undefined,
         signal: AbortSignal.timeout((opts.timeoutSec ?? 120) * 1000),
       },
-      { allowPrivate: opts.trustedDefault !== false },
+      { allowPrivate: opts.trustedDefault, rejectRedirects: true },
     );
   } catch (e) {
     if (e instanceof SsrfBlockedError) throw new HttpError(403, e.message);
@@ -113,14 +119,14 @@ async function proxyJson(
     if (err.cause?.code === "ECONNREFUSED" || /ECONNREFUSED|connect/i.test(String(err.message))) {
       throw new HttpError(503, "演播台正在更新或重启，通常 1 分钟内恢复，请稍后重试");
     }
-    throw new HttpError(502, `演播台引擎通信失败: ${err.message}`);
+    throw new HttpError(502, opts.trustedDefault ? `演播台引擎通信失败: ${err.message}` : "演播台引擎通信失败");
   }
 
   if (resp.status >= 300 && resp.status < 400) {
     await resp.body?.cancel().catch(() => {});
     throw new HttpError(502, `演播台引擎返回重定向 (HTTP ${resp.status})，已禁止自动跟随`);
   }
-  if (resp.status >= 400 && opts.trustedDefault === false) {
+  if (resp.status >= 400 && !opts.trustedDefault) {
     await resp.body?.cancel().catch(() => {});
     throw new HttpError(resp.status as ContentfulStatusCode, `HTTP ${resp.status}: ${summarizeUpstreamStatus(resp.status)}`);
   }
@@ -195,217 +201,218 @@ studioRoutes.get("/health", async (c) => {
     }
     return c.json({ online: true, installed: true, configured: true, filmkit_url: base, compute, error: "" });
   } catch (e) {
-    return c.json({ online: false, installed: true, configured: true, filmkit_url: base, compute: null, error: e instanceof SsrfBlockedError ? e.message : String(e) });
+    const safeErr = e instanceof SsrfBlockedError ? e.message : trustedDefault ? String(e) : "无法连接演播台引擎";
+    return c.json({ online: false, installed: true, configured: true, filmkit_url: base, compute: null, error: safeErr });
   }
 });
 
 studioRoutes.get("/compute/status", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "GET", "/api/studio/compute/status", { timeoutSec: 15 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "GET", "/api/studio/compute/status", { trustedDefault, timeoutSec: 15 }));
 });
 
 studioRoutes.get("/compute/account", async (c) => {
-  const { base, token } = await requireStudio(c);
+  const { base, token, trustedDefault } = await requireStudio(c);
   const refresh = (c.req.query("refresh") ?? "").toLowerCase() === "true" || c.req.query("refresh") === "1";
-  return c.json(await proxyJson(base, token, "GET", "/api/studio/compute/account", { params: { refresh: refresh ? "true" : "false" }, timeoutSec: 45 }));
+  return c.json(await proxyJson(base, token, "GET", "/api/studio/compute/account", { trustedDefault, params: { refresh: refresh ? "true" : "false" }, timeoutSec: 45 }));
 });
 
 studioRoutes.post("/compute/sessions/stop", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", "/api/studio/compute/sessions/stop", { payload: await readOptJson(c), timeoutSec: 150 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", "/api/studio/compute/sessions/stop", { trustedDefault, payload: await readOptJson(c), timeoutSec: 150 }));
 });
 
 studioRoutes.post("/compute/start", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", "/api/studio/compute/start", { payload: await readOptJson(c), timeoutSec: 30 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", "/api/studio/compute/start", { trustedDefault, payload: await readOptJson(c), timeoutSec: 30 }));
 });
 
 studioRoutes.post("/compute/stop", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", "/api/studio/compute/stop", { timeoutSec: 150 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", "/api/studio/compute/stop", { trustedDefault, timeoutSec: 150 }));
 });
 
 studioRoutes.post("/compute/extend", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", "/api/studio/compute/extend", { payload: await readOptJson(c), timeoutSec: 15 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", "/api/studio/compute/extend", { trustedDefault, payload: await readOptJson(c), timeoutSec: 15 }));
 });
 
 studioRoutes.post("/compute/bind", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", "/api/studio/compute/bind", { payload: await readOptJson(c), timeoutSec: 20 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", "/api/studio/compute/bind", { trustedDefault, payload: await readOptJson(c), timeoutSec: 20 }));
 });
 
 // ---- Projects, Characters, Voices & BGM ----
 studioRoutes.get("/presets", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "GET", "/api/studio/presets"));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "GET", "/api/studio/presets", { trustedDefault }));
 });
 
 studioRoutes.get("/projects", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "GET", "/api/studio/projects"));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "GET", "/api/studio/projects", { trustedDefault }));
 });
 
 studioRoutes.post("/projects", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", "/api/studio/projects", { payload: await readOptJson(c) }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", "/api/studio/projects", { trustedDefault, payload: await readOptJson(c) }));
 });
 
 studioRoutes.get("/projects/:pid", async (c) => {
-  const { base, token } = await requireStudio(c);
+  const { base, token, trustedDefault } = await requireStudio(c);
   const pid = checkId(c.req.param("pid"), "project_id");
-  const projsRes = (await proxyJson(base, token, "GET", "/api/studio/projects")) as { projects?: { id?: string }[] };
+  const projsRes = (await proxyJson(base, token, "GET", "/api/studio/projects", { trustedDefault })) as { projects?: { id?: string }[] };
   const proj = (projsRes.projects ?? []).find((p) => p.id === pid);
   if (!proj) throw new HttpError(404, "项目不存在");
-  const charsRes = (await proxyJson(base, token, "GET", `/api/studio/projects/${pid}/characters`)) as { characters?: unknown[] };
-  const epsRes = (await proxyJson(base, token, "GET", `/api/studio/projects/${pid}/episodes`)) as { episodes?: unknown[] };
+  const charsRes = (await proxyJson(base, token, "GET", `/api/studio/projects/${pid}/characters`, { trustedDefault })) as { characters?: unknown[] };
+  const epsRes = (await proxyJson(base, token, "GET", `/api/studio/projects/${pid}/episodes`, { trustedDefault })) as { episodes?: unknown[] };
   return c.json({ project: proj, characters: charsRes.characters ?? [], episodes: epsRes.episodes ?? [] });
 });
 
 studioRoutes.get("/projects/:pid/characters", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "GET", `/api/studio/projects/${checkId(c.req.param("pid"), "project_id")}/characters`));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "GET", `/api/studio/projects/${checkId(c.req.param("pid"), "project_id")}/characters`, { trustedDefault }));
 });
 
 studioRoutes.get("/projects/:pid/episodes", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "GET", `/api/studio/projects/${checkId(c.req.param("pid"), "project_id")}/episodes`));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "GET", `/api/studio/projects/${checkId(c.req.param("pid"), "project_id")}/episodes`, { trustedDefault }));
 });
 
 studioRoutes.delete("/projects/:pid", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "DELETE", `/api/studio/projects/${checkId(c.req.param("pid"), "project_id")}`));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "DELETE", `/api/studio/projects/${checkId(c.req.param("pid"), "project_id")}`, { trustedDefault }));
 });
 
 studioRoutes.post("/projects/:pid/characters", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", `/api/studio/projects/${checkId(c.req.param("pid"), "project_id")}/characters`, { payload: await readOptJson(c) }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", `/api/studio/projects/${checkId(c.req.param("pid"), "project_id")}/characters`, { trustedDefault, payload: await readOptJson(c) }));
 });
 
 studioRoutes.patch("/characters/:cid", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "PATCH", `/api/studio/characters/${checkId(c.req.param("cid"), "character_id")}`, { payload: await readOptJson(c) }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "PATCH", `/api/studio/characters/${checkId(c.req.param("cid"), "character_id")}`, { trustedDefault, payload: await readOptJson(c) }));
 });
 
 studioRoutes.delete("/characters/:cid", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "DELETE", `/api/studio/characters/${checkId(c.req.param("cid"), "character_id")}`));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "DELETE", `/api/studio/characters/${checkId(c.req.param("cid"), "character_id")}`, { trustedDefault }));
 });
 
 studioRoutes.get("/voices", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "GET", "/api/studio/voices"));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "GET", "/api/studio/voices", { trustedDefault }));
 });
 
 studioRoutes.post("/voices/preview", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", "/api/studio/voices/preview", { payload: await readOptJson(c), timeoutSec: 90 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", "/api/studio/voices/preview", { trustedDefault, payload: await readOptJson(c), timeoutSec: 90 }));
 });
 
 studioRoutes.get("/bgm", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "GET", "/api/studio/bgm"));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "GET", "/api/studio/bgm", { trustedDefault }));
 });
 
 studioRoutes.post("/bgm/generate", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", "/api/studio/bgm/generate", { payload: await readOptJson(c), timeoutSec: 240 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", "/api/studio/bgm/generate", { trustedDefault, payload: await readOptJson(c), timeoutSec: 240 }));
 });
 
 // ---- Episodes & Shots ----
 studioRoutes.post("/projects/:pid/episodes", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", `/api/studio/projects/${checkId(c.req.param("pid"), "project_id")}/episodes`, { payload: await readOptJson(c) }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", `/api/studio/projects/${checkId(c.req.param("pid"), "project_id")}/episodes`, { trustedDefault, payload: await readOptJson(c) }));
 });
 
 studioRoutes.get("/episodes/:eid", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "GET", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}`));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "GET", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}`, { trustedDefault }));
 });
 
 studioRoutes.patch("/episodes/:eid", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "PATCH", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}`, { payload: await readOptJson(c) }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "PATCH", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}`, { trustedDefault, payload: await readOptJson(c) }));
 });
 
 studioRoutes.post("/episodes/:eid/breakdown", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}/ai-breakdown`, { payload: await readOptJson(c), timeoutSec: 180 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}/ai-breakdown`, { trustedDefault, payload: await readOptJson(c), timeoutSec: 180 }));
 });
 
 studioRoutes.post("/episodes/:eid/sync-audio-durations", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}/sync-audio-durations`, { timeoutSec: 240 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}/sync-audio-durations`, { trustedDefault, timeoutSec: 240 }));
 });
 
 studioRoutes.post("/episodes/:eid/render", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}/render`, { timeoutSec: 60 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}/render`, { trustedDefault, timeoutSec: 60 }));
 });
 
 studioRoutes.post("/episodes/:eid/shots", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}/shots`, { payload: await readOptJson(c) }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}/shots`, { trustedDefault, payload: await readOptJson(c) }));
 });
 
 studioRoutes.patch("/shots/:sid", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "PATCH", `/api/studio/shots/${checkId(c.req.param("sid"), "shot_id")}`, { payload: await readOptJson(c) }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "PATCH", `/api/studio/shots/${checkId(c.req.param("sid"), "shot_id")}`, { trustedDefault, payload: await readOptJson(c) }));
 });
 
 studioRoutes.delete("/shots/:sid", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "DELETE", `/api/studio/shots/${checkId(c.req.param("sid"), "shot_id")}`));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "DELETE", `/api/studio/shots/${checkId(c.req.param("sid"), "shot_id")}`, { trustedDefault }));
 });
 
 studioRoutes.post("/shots/:sid/generate", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", `/api/studio/shots/${checkId(c.req.param("sid"), "shot_id")}/generate`, { payload: await readOptJson(c), timeoutSec: 240 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", `/api/studio/shots/${checkId(c.req.param("sid"), "shot_id")}/generate`, { trustedDefault, payload: await readOptJson(c), timeoutSec: 240 }));
 });
 
 studioRoutes.post("/shots/:sid/pick", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", `/api/studio/shots/${checkId(c.req.param("sid"), "shot_id")}/pick`, { payload: await readOptJson(c) }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", `/api/studio/shots/${checkId(c.req.param("sid"), "shot_id")}/pick`, { trustedDefault, payload: await readOptJson(c) }));
 });
 
 studioRoutes.post("/shots/:sid/tts-preview", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", `/api/studio/shots/${checkId(c.req.param("sid"), "shot_id")}/tts-preview`, { timeoutSec: 120 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", `/api/studio/shots/${checkId(c.req.param("sid"), "shot_id")}/tts-preview`, { trustedDefault, timeoutSec: 120 }));
 });
 
 studioRoutes.post("/shots/:sid/animate", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", `/api/studio/shots/${checkId(c.req.param("sid"), "shot_id")}/animate`, { timeoutSec: 600 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", `/api/studio/shots/${checkId(c.req.param("sid"), "shot_id")}/animate`, { trustedDefault, timeoutSec: 600 }));
 });
 
 studioRoutes.post("/shots/:sid/use-prev-last-frame", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", `/api/studio/shots/${checkId(c.req.param("sid"), "shot_id")}/use-prev-last-frame`, { timeoutSec: 60 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", `/api/studio/shots/${checkId(c.req.param("sid"), "shot_id")}/use-prev-last-frame`, { trustedDefault, timeoutSec: 60 }));
 });
 
 studioRoutes.post("/shots/:sid/lipsync", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", `/api/studio/shots/${checkId(c.req.param("sid"), "shot_id")}/lipsync`, { timeoutSec: 600 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", `/api/studio/shots/${checkId(c.req.param("sid"), "shot_id")}/lipsync`, { trustedDefault, timeoutSec: 600 }));
 });
 
 studioRoutes.post("/episodes/:eid/batch-generate", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}/batch-generate`, { payload: await readOptJson(c), timeoutSec: 30 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}/batch-generate`, { trustedDefault, payload: await readOptJson(c), timeoutSec: 30 }));
 });
 
 studioRoutes.post("/episodes/:eid/batch-animate", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}/batch-animate`, { payload: await readOptJson(c), timeoutSec: 30 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}/batch-animate`, { trustedDefault, payload: await readOptJson(c), timeoutSec: 30 }));
 });
 
 studioRoutes.get("/episodes/:eid/batch-status", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "GET", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}/batch-status`, { timeoutSec: 15 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "GET", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}/batch-status`, { trustedDefault, timeoutSec: 15 }));
 });
 
 studioRoutes.get("/tasks/:task_id", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "GET", `/api/tasks/${checkId(c.req.param("task_id"), "task_id")}`));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "GET", `/api/tasks/${checkId(c.req.param("task_id"), "task_id")}`, { trustedDefault }));
 });
 
 // ---- Asset & Video Streaming Proxies ----
@@ -476,9 +483,9 @@ studioRoutes.get("/tasks/:task_id/video", async (c) => {
 });
 
 studioRoutes.get("/episodes/:eid/stream-status", async (c) => {
-  const { base, token } = await requireStudio(c);
+  const { base, token, trustedDefault } = await requireStudio(c);
   try {
-    return c.json(await proxyJson(base, token, "GET", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}/stream-video`, { params: { check: "true" }, timeoutSec: 20 }));
+    return c.json(await proxyJson(base, token, "GET", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}/stream-video`, { trustedDefault, params: { check: "true" }, timeoutSec: 20 }));
   } catch (e) {
     if (e instanceof HttpError && e.status === 404) return c.json({ ready: false, variant: "" });
     throw e;
@@ -632,20 +639,21 @@ studioRoutes.post("/episodes/:eid/publish-to-chat", async (c) => {
 
 // ---- Settings, Story Confirm, Upscale & Multi-Platform Publish ----
 studioRoutes.get("/settings", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "GET", "/api/studio/settings", { timeoutSec: 15 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "GET", "/api/studio/settings", { trustedDefault, timeoutSec: 15 }));
 });
 
 studioRoutes.put("/settings", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "PUT", "/api/studio/settings", { payload: await readOptJson(c), timeoutSec: 15 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "PUT", "/api/studio/settings", { trustedDefault, payload: await readOptJson(c), timeoutSec: 15 }));
 });
 
 studioRoutes.post("/episodes/:eid/confirm-story", async (c) => {
-  const { base, token } = await requireStudio(c);
+  const { base, token, trustedDefault } = await requireStudio(c);
   const body = await readOptJson(c);
   return c.json(
     await proxyJson(base, token, "POST", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}/confirm-story`, {
+      trustedDefault,
       payload: Object.keys(body).length ? body : { confirmed: true },
       timeoutSec: 15,
     }),
@@ -653,59 +661,60 @@ studioRoutes.post("/episodes/:eid/confirm-story", async (c) => {
 });
 
 studioRoutes.post("/episodes/:eid/batch-upscale", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}/batch-upscale`, { payload: await readOptJson(c), timeoutSec: 30 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}/batch-upscale`, { trustedDefault, payload: await readOptJson(c), timeoutSec: 30 }));
 });
 
 studioRoutes.get("/publish/platforms", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "GET", "/api/studio/publish/platforms", { timeoutSec: 15 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "GET", "/api/studio/publish/platforms", { trustedDefault, timeoutSec: 15 }));
 });
 
 studioRoutes.post("/publish/agent/heartbeat", async (c) => {
-  const { base, token } = await requireAgentDevice(c);
-  return c.json(await proxyJson(base, token, "POST", "/api/studio/publish/agent/heartbeat", { payload: await readOptJson(c), timeoutSec: 15 }));
+  const { base, token, trustedDefault } = await requireAgentDevice(c);
+  return c.json(await proxyJson(base, token, "POST", "/api/studio/publish/agent/heartbeat", { trustedDefault, payload: await readOptJson(c), timeoutSec: 15 }));
 });
 
 studioRoutes.post("/publish/agent/claim", async (c) => {
-  const { base, token } = await requireAgentDevice(c);
-  return c.json(await proxyJson(base, token, "POST", "/api/studio/publish/agent/claim", { payload: await readOptJson(c), timeoutSec: 15 }));
+  const { base, token, trustedDefault } = await requireAgentDevice(c);
+  return c.json(await proxyJson(base, token, "POST", "/api/studio/publish/agent/claim", { trustedDefault, payload: await readOptJson(c), timeoutSec: 15 }));
 });
 
 studioRoutes.post("/publish/agent/report", async (c) => {
-  const { base, token } = await requireAgentDevice(c);
-  return c.json(await proxyJson(base, token, "POST", "/api/studio/publish/agent/report", { payload: await readOptJson(c), timeoutSec: 15 }));
+  const { base, token, trustedDefault } = await requireAgentDevice(c);
+  return c.json(await proxyJson(base, token, "POST", "/api/studio/publish/agent/report", { trustedDefault, payload: await readOptJson(c), timeoutSec: 15 }));
 });
 
 studioRoutes.post("/publish/agent/login", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", "/api/studio/publish/agent/login", { payload: await readOptJson(c), timeoutSec: 20 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", "/api/studio/publish/agent/login", { trustedDefault, payload: await readOptJson(c), timeoutSec: 20 }));
 });
 
 studioRoutes.get("/episodes/:eid/publish", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "GET", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}/publish`, { timeoutSec: 30 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "GET", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}/publish`, { trustedDefault, timeoutSec: 30 }));
 });
 
 studioRoutes.post("/episodes/:eid/publish/prepare", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}/publish/prepare`, { payload: await readOptJson(c), timeoutSec: 240 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}/publish/prepare`, { trustedDefault, payload: await readOptJson(c), timeoutSec: 240 }));
 });
 
 studioRoutes.patch("/publish/jobs/:jid", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "PATCH", `/api/studio/publish/jobs/${checkId(c.req.param("jid"), "job_id")}`, { payload: await readOptJson(c), timeoutSec: 30 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "PATCH", `/api/studio/publish/jobs/${checkId(c.req.param("jid"), "job_id")}`, { trustedDefault, payload: await readOptJson(c), timeoutSec: 30 }));
 });
 
 studioRoutes.delete("/publish/jobs/:jid", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "DELETE", `/api/studio/publish/jobs/${checkId(c.req.param("jid"), "job_id")}`, { timeoutSec: 30 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "DELETE", `/api/studio/publish/jobs/${checkId(c.req.param("jid"), "job_id")}`, { trustedDefault, timeoutSec: 30 }));
 });
 
 studioRoutes.post("/publish/jobs/:jid/dispatch", async (c) => {
-  const { base, token } = await requireStudio(c);
+  const { base, token, trustedDefault } = await requireStudio(c);
   return c.json(
     await proxyJson(base, token, "POST", `/api/studio/publish/jobs/${checkId(c.req.param("jid"), "job_id")}/dispatch`, {
+      trustedDefault,
       payload: await readOptJson(c),
       extraHeaders: publicAssetHeaders(c, base),
       timeoutSec: 30,
@@ -714,9 +723,10 @@ studioRoutes.post("/publish/jobs/:jid/dispatch", async (c) => {
 });
 
 studioRoutes.post("/episodes/:eid/publish/dispatch-batch", async (c) => {
-  const { base, token } = await requireStudio(c);
+  const { base, token, trustedDefault } = await requireStudio(c);
   return c.json(
     await proxyJson(base, token, "POST", `/api/studio/episodes/${checkId(c.req.param("eid"), "episode_id")}/publish/dispatch-batch`, {
+      trustedDefault,
       payload: await readOptJson(c),
       extraHeaders: publicAssetHeaders(c, base),
       timeoutSec: 60,
@@ -725,13 +735,13 @@ studioRoutes.post("/episodes/:eid/publish/dispatch-batch", async (c) => {
 });
 
 studioRoutes.get("/publish/jobs/:jid/sync", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "GET", `/api/studio/publish/jobs/${checkId(c.req.param("jid"), "job_id")}/sync`, { timeoutSec: 15 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "GET", `/api/studio/publish/jobs/${checkId(c.req.param("jid"), "job_id")}/sync`, { trustedDefault, timeoutSec: 15 }));
 });
 
 studioRoutes.post("/publish/jobs/:jid/confirm", async (c) => {
-  const { base, token } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", `/api/studio/publish/jobs/${checkId(c.req.param("jid"), "job_id")}/confirm`, { payload: {}, timeoutSec: 15 }));
+  const { base, token, trustedDefault } = await requireStudio(c);
+  return c.json(await proxyJson(base, token, "POST", `/api/studio/publish/jobs/${checkId(c.req.param("jid"), "job_id")}/confirm`, { trustedDefault, payload: {}, timeoutSec: 15 }));
 });
 
 studioRoutes.get("/episodes/:eid/publish/bundle.zip", async (c) => {

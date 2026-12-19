@@ -118,10 +118,12 @@ describe.skipIf(!TEST_DB)("/api/auth (against Postgres)", () => {
     expect(new Date(row!.updatedAt).getTime()).toBeGreaterThan(new Date(u.updatedAt).getTime());
   });
 
-  it("CORS answers the allowed origin with credentials; /health reports the build", async () => {
-    const pre = await ctx.app.request("/api/auth/login", { method: "OPTIONS", headers: { origin: "https://mem.example.com", "access-control-request-method": "POST", "access-control-request-headers": "content-type" } });
-    expect(pre.headers.get("access-control-allow-origin")).toBe("https://mem.example.com");
-    expect(pre.headers.get("access-control-allow-credentials")).toBe("true");
+  it("CORS answers allowed local/same-origin with credentials and rejects unconfigured cross-origin; /health reports the build", async () => {
+    const preLocal = await ctx.app.request("/api/auth/login", { method: "OPTIONS", headers: { origin: "http://localhost:3000", "access-control-request-method": "POST", "access-control-request-headers": "content-type" } });
+    expect(preLocal.headers.get("access-control-allow-origin")).toBe("http://localhost:3000");
+    expect(preLocal.headers.get("access-control-allow-credentials")).toBe("true");
+    const preForeign = await ctx.app.request("/api/auth/login", { method: "OPTIONS", headers: { origin: "https://evil.example.com", "access-control-request-method": "POST", "access-control-request-headers": "content-type" } });
+    expect(preForeign.headers.get("access-control-allow-origin")).toBeNull();
     expect((await (await ctx.app.request("/health")).json()) as Record<string, unknown>).toEqual({ status: "ok", version: "dev" });
   });
 });

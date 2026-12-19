@@ -2,7 +2,7 @@
 // Default OFF (MEMENTO_RERANK_ENABLED=false) because candidate passages are sent to the configured service.
 // Falls back cleanly to original hybrid ordering when unconfigured, timed out, rate-limited, or errored.
 import type { Settings } from "../config";
-import { modelEndpointViolation } from "./enterprise-policy";
+import { isExplicitlyAllowedModelHost, modelEndpointViolation } from "./enterprise-policy";
 import { isStandaloneMode, safeFetch } from "./safe-fetch";
 import { revealLlmSettings } from "./secret-box";
 
@@ -178,7 +178,10 @@ export async function rerankPassages<T extends RerankItem>(
   const timer = setTimeout(() => ctrl.abort(), settings.rerankTimeoutMs);
   const userCustom = isUserCustomRerank(settings);
   const maybeFull = settings as Partial<Settings>;
-  const allowPrivate = !userCustom || isStandaloneMode(maybeFull as Settings) || Boolean((maybeFull.allowedModelHosts || "").trim());
+  const allowPrivate =
+    !userCustom ||
+    isStandaloneMode(maybeFull as Settings) ||
+    isExplicitlyAllowedModelHost(endpoint, maybeFull as Pick<Settings, "allowedModelHosts">);
   try {
     const resp = await safeFetch(
       endpoint,

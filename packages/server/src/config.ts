@@ -32,6 +32,53 @@ function parsePositiveNumber(raw: string | undefined, fallback: number): number 
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
+function escapeRegexLiteral(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function extractOriginsFromCsv(raw: string): string[] {
+  const out: string[] = [];
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    try {
+      const u = new URL(trimmed);
+      if (u.protocol === "http:" || u.protocol === "https:") out.push(u.origin);
+    } catch {
+      /* ignore malformed entry */
+    }
+  }
+  return out;
+}
+
+/**
+ * Builds a safe default CORS origin regex allowing:
+ * - local dev / desktop standalone (`localhost`, `127.0.0.1`, `[::1]`, any port)
+ * - Capacitor / Ionic mobile WebViews and Electron `file://`
+ * - explicitly configured public / relay / LAN origins
+ * Same-origin requests are additionally accepted dynamically in `app.ts`.
+ */
+export function buildDefaultCorsOriginRegex(opts: {
+  publicUrl?: string;
+  relayPublicOrigin?: string;
+  lanUrls?: string;
+}): string {
+  const patterns: string[] = [
+    "https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::\\d+)?",
+    "(?:capacitor|ionic)://[^/]+",
+    "file://.*",
+  ];
+  const configured = new Set<string>([
+    ...extractOriginsFromCsv(opts.publicUrl ?? ""),
+    ...extractOriginsFromCsv(opts.relayPublicOrigin ?? ""),
+    ...extractOriginsFromCsv(opts.lanUrls ?? ""),
+  ]);
+  for (const origin of configured) {
+    patterns.push(escapeRegexLiteral(origin));
+  }
+  return patterns.join("|");
+}
+
 /** SQLAlchemy's URL (postgresql+asyncpg://) as a plain postgres:// URL. */
 export function plainDatabaseUrl(url: string): string {
   return url.replace(/^postgres(?:ql)?\+[a-z0-9]+:\/\//i, "postgres://").replace(/^postgresql:\/\//i, "postgres://");
@@ -43,6 +90,12 @@ export function loadSettings(env: Env = process.env) {
   const redisUrl = /^(none|off|disabled|local|memory)$/i.test(rawRedisUrl) ? "" : rawRedisUrl;
   const storageDir = s("storage_dir");
   const webUpstream = s("web_upstream").replace(/\/+$/, "");
+  const publicUrl = s("public_url").trim();
+  const relayPublicOrigin = s("relay_public_origin").trim().replace(/\/+$/, "");
+  const lanUrls = s("lan_urls");
+  const corsAllowOriginRegex =
+    s("cors_allow_origin_regex").trim() ||
+    buildDefaultCorsOriginRegex({ publicUrl, relayPublicOrigin, lanUrls });
   const isEmbeddedStandalone = !redisUrl && Boolean(storageDir || webUpstream);
   const rawEmbeddingServerUrl = env.MEMENTO_EMBEDDING_SERVER_URL?.trim();
   const embeddingServerUrl =
@@ -98,11 +151,17 @@ export function loadSettings(env: Env = process.env) {
     oidcAutoCreate: parseBool(s("oidc_auto_create"), true),
     oidcAdminGroup: s("oidc_admin_group"),
     scimToken: s("scim_token"),
-    publicUrl: s("public_url"),
+    publicUrl,
     /** Optional Next.js standalone upstream URL (e.g. http://127.0.0.1:38770) for single-port standalone mode */
     webUpstream,
-    /** Starlette matches the whole origin against it (re.fullmatch) */
-    corsAllowOriginRegex: s("cors_allow_origin_regex", ".*"),
+    /** Starlette matches the whole origin against it (re.fullmatch); defaults to safe local/mobile/configured origins */
+    corsAllowOriginRegex,
+    /** Trust X-Forwarded-For / X-Real-IP / CF-Connecting-IP even from non-private peer sockets (default false: only private/loopback proxies trusted) */
+    trustProxy: parseBool(s("trust_proxy"), false),
+    /** Optional Ed25519 PEM private key used to sign OTA project_blueprint.mjs downloads */
+    blueprintSigningKey: s("blueprint_signing_key").trim(),
+    /** Optional bearer token for Prometheus scraping at GET /api/metrics/prometheus */
+    metricsToken: s("metrics_token").trim(),
     // Studio / Updates
     studioFilmkitUrl: s("studio_filmkit_url", "http://127.0.0.1:8765"),
     studioFilmkitToken: s("studio_filmkit_token"),
@@ -112,7 +171,7 @@ export function loadSettings(env: Env = process.env) {
     updateCacheTtl: parseIntStrict(s("update_cache_ttl"), 300, "UPDATE_CACHE_TTL"),
     githubToken: env.GITHUB_TOKEN || env.GH_TOKEN || "",
     // LAN / WebRTC / APNs
-    lanUrls: s("lan_urls"),
+    lanUrls,
     stunUrls: s("stun_urls", "stun:stun.miwifi.com:3478,stun:stun.chat.bilibili.com:3478,stun:stun.cloudflare.com:3478"),
     apnsAuthKey: s("apns_auth_key"),
     apnsKeyId: s("apns_key_id", "JMF779PKS9"),
@@ -139,6 +198,8 @@ export function loadSettings(env: Env = process.env) {
     // Database, media cache, import/export, delegation & runner limits (converged from scattered process.env reads)
     skipDdlMigrations: parseBool(s("skip_ddl_migrations"), false),
     dbPoolSize: parseIntClamped(s("db_pool_size"), 20, 4),
+    dbStatementTimeoutMs: parseIntClamped(s("db_statement_timeout_ms"), 60_000, 0),
+    dbIdleTxTimeoutMs: parseIntClamped(s("db_idle_tx_timeout_ms"), 60_000, 0),
     mediaCacheMaxBytes: parseIntClamped(s("media_cache_max_bytes"), 5 * 1024 * 1024 * 1024, 64 * 1024 * 1024),
     importMaxUploadBytes: parseIntClamped(s("import_max_upload_bytes"), 100 * 1024 * 1024, 1024 * 1024),
     importMaxEntryBytes: parseIntClamped(s("import_max_entry_bytes"), 512 * 1024 * 1024, 1024 * 1024),
@@ -165,7 +226,7 @@ export function loadSettings(env: Env = process.env) {
     planMinQuota: parseIntClamped(s("plan_min_quota"), 10, 0),
     planQuotaMaxAge: parseIntClamped(s("plan_quota_max_age"), 60, 5),
     // Blind HTTPS reverse tunnel hardening (/api/relay)
-    relayPublicOrigin: s("relay_public_origin").trim().replace(/\/+$/, ""),
+    relayPublicOrigin,
     relayMaxTunnels: parseIntClamped(s("relay_max_tunnels"), 200, 1),
     relayMaxPendingPerTunnel: parseIntClamped(s("relay_max_pending_per_tunnel"), 64, 1),
     relayConnectRateLimitPerMin: parseIntClamped(s("relay_connect_rate_limit_per_min"), 30, 1),

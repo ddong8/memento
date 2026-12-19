@@ -1,9 +1,10 @@
-// /health (liveness & deploy version check), /health/ready (K8s readiness with draining + fast DB/Redis probe),
+// /health (liveness & deploy version check), /health/ready (K8s readiness with draining + fast DB/Redis/Cluster probe),
 // and /health/deep (full diagnostics including web upstream).
 import { sql } from "drizzle-orm";
 import { Hono } from "hono";
 
 import type { AppEnv } from "../context";
+import { cluster } from "../services/cluster";
 
 export const healthRoutes = new Hono<AppEnv>();
 
@@ -19,7 +20,7 @@ export function isServerDraining(): boolean {
 
 healthRoutes.get("/", async (c, next) => {
   if (c.var.deps.settings.webUpstream) return next();
-  return c.json({ name: "Memento", version: "0.1.0", docs: "/docs" });
+  return c.json({ name: "Memento", version: "0.1.0" });
 });
 
 healthRoutes.get("/health", (c) => c.json({ status: "ok", version: c.var.deps.settings.buildSha }));
@@ -42,8 +43,10 @@ healthRoutes.get("/health/ready", async (c) => {
         if (!r || (await r.ping()) !== "PONG") throw new Error("RedisUnavailable");
       },
     ]);
+    checks.cluster = cluster.available ? "ok" : "error: ClusterUnavailable";
   } else {
     checks.redis = "local";
+    checks.cluster = "local";
   }
   await Promise.all(
     probes.map(async ([name, probe]) => {
@@ -71,8 +74,10 @@ healthRoutes.get("/health/deep", async (c) => {
         if (!r || (await r.ping()) !== "PONG") throw new Error("RuntimeError");
       },
     ]);
+    checks.cluster = cluster.available ? "ok" : "error: ClusterUnavailable";
   } else {
     checks.redis = "local";
+    checks.cluster = "local";
   }
   if (settings.webUpstream) {
     probes.push([

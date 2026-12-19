@@ -366,14 +366,60 @@ export async function makeRoomFor(cacheDir: string, size: number, settings?: Pic
   return used <= budget;
 }
 
-export async function serverFile(cleanPath: string): Promise<string | null> {
-  if (!cleanPath.startsWith("/")) return null;
+export interface ServerFileAccessOptions {
+  /** Authenticated caller user ID. Required unless `allowSeesAll` is true. */
+  userId?: string | null;
+  /** True ONLY for privileged admin/owner with `seesAll(user, settings)` and NOT share links. */
+  allowSeesAll?: boolean;
+  /** Optional DB ownership verifier for `<root>/<convId>/...` directories. */
+  verifyConversationOwner?: (convId: string, userId: string) => Promise<boolean>;
+}
+
+export type ServerFileAccessResult =
+  | { status: "ok"; path: string }
+  | { status: "forbidden" }
+  | { status: "not_found" };
+
+function matchLexicalRootSegments(cleanPath: string): string[] | null {
+  const normalized = cleanPath.replace(/\\/g, "/");
+  for (const root of SERVER_FILE_ROOTS) {
+    const base = root.replace(/\\/g, "/").replace(/\/+$/, "") + "/";
+    if (normalized.startsWith(base)) {
+      return normalized.slice(base.length).split("/").filter(Boolean);
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves a local file under `SERVER_FILE_ROOTS` (`/data2/memento/images`, `/tmp/memento_images`,
+ * `/data2/memento/attachments`, `/tmp/memento_attachments`) WITH mandatory caller ownership verification:
+ * - Resolves symlinks via `realpath` before checking roots and ownership segments.
+ * - Default-deny if caller identity is missing.
+ * - Allows `<root>/u/<userId>/...`, `<root>/<userId>/...`, `<root>/<ownedConvId>/...` (DB-verified),
+ *   or privileged `allowSeesAll` callers.
+ * - Returns `{ status: "forbidden" }` when an existing local file belongs to another user (or targets another user's `u/<otherId>/` prefix).
+ */
+export async function resolveServerFileAccess(
+  cleanPath: string,
+  opts?: ServerFileAccessOptions,
+): Promise<ServerFileAccessResult> {
+  if (!cleanPath.startsWith("/")) return { status: "not_found" };
+
   let real: string;
   try {
     real = await realpath(cleanPath);
   } catch {
-    return null;
+    // Even if the file does not exist on local disk, block explicit cross-user `u/<otherUserId>/` probes.
+    if (!opts?.allowSeesAll) {
+      const lexical = matchLexicalRootSegments(cleanPath);
+      if (lexical && lexical.length >= 2 && lexical[0] === "u" && (!opts?.userId || lexical[1] !== opts.userId)) {
+        return { status: "forbidden" };
+      }
+    }
+    return { status: "not_found" };
   }
+
   for (const root of SERVER_FILE_ROOTS) {
     let base: string;
     try {
@@ -381,16 +427,52 @@ export async function serverFile(cleanPath: string): Promise<string | null> {
     } catch {
       base = root.replace(/[/\\]+$/, "") + sep;
     }
-    if (real.startsWith(base)) {
-      try {
-        const st = await stat(real);
-        if (st.isFile()) return real;
-      } catch {
-        /* ignore */
-      }
+    if (!real.startsWith(base)) continue;
+
+    try {
+      const st = await stat(real);
+      if (!st.isFile()) return { status: "not_found" };
+    } catch {
+      return { status: "not_found" };
     }
+
+    if (opts?.allowSeesAll) {
+      return { status: "ok", path: real };
+    }
+
+    const userId = opts?.userId ? String(opts.userId) : "";
+    if (!userId) {
+      return { status: "forbidden" };
+    }
+
+    const rel = real.slice(base.length);
+    const segments = rel.split(sep).filter(Boolean);
+
+    // 1) Explicit user-scoped subdirectory: <root>/u/<userId>/...
+    if (segments.length >= 3 && segments[0] === "u") {
+      return segments[1] === userId ? { status: "ok", path: real } : { status: "forbidden" };
+    }
+
+    // 2) Direct user-scoped subdirectory: <root>/<userId>/...
+    if (segments.length >= 2 && segments[0] === userId) {
+      return { status: "ok", path: real };
+    }
+
+    // 3) Conversation-scoped subdirectory: <root>/<convId>/... verified against ask_conversations(id, user_id)
+    if (segments.length >= 2 && opts?.verifyConversationOwner) {
+      const owned = await opts.verifyConversationOwner(segments[0]!, userId).catch(() => false);
+      if (owned) return { status: "ok", path: real };
+    }
+
+    return { status: "forbidden" };
   }
-  return null;
+
+  return { status: "not_found" };
+}
+
+export async function serverFile(cleanPath: string, opts?: ServerFileAccessOptions): Promise<string | null> {
+  const res = await resolveServerFileAccess(cleanPath, opts);
+  return res.status === "ok" ? res.path : null;
 }
 
 export async function backgroundPrefetchMedia(params: {

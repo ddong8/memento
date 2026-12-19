@@ -30,6 +30,7 @@ function makeUser(overrides: Partial<UserRow> = {}): UserRow {
     avatarSettings: {},
     collectSettings: {},
     pluginSettings: {},
+    tokenVersion: 1,
     createdAt: now,
     updatedAt: now,
     ...overrides,

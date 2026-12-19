@@ -8,7 +8,7 @@ import { currentUser } from "../auth/current-user";
 import { cacheDeletePrefix } from "../cache";
 import type { AppEnv, Deps } from "../context";
 import { documents, projects } from "../db/pulled/schema";
-import { HttpError, normalizeUuid, parseJsonObject, pathUuid, queryInt } from "../http";
+import { HttpError, MAX_PAGINATION_OFFSET, normalizeUuid, parseJsonObject, pathUuid, queryInt } from "../http";
 import * as biz from "../services/business-blueprint";
 import { cleanSourcePath } from "../services/ingest-service";
 import {
@@ -121,7 +121,7 @@ projectRoutes.patch("/:project_id", async (c) => {
 projectRoutes.get("/:project_id/timeline", async (c) => {
   const user = await currentUser(c);
   const pid = pathUuid(c, "project_id");
-  const offset = queryInt(c, "offset", 0, { ge: 0 });
+  const offset = queryInt(c, "offset", 0, { ge: 0, le: MAX_PAGINATION_OFFSET });
   const limit = queryInt(c, "limit", 50, { ge: 1, le: 200 });
   const category = c.req.query("category") || null;
   const order = c.req.query("order") || "desc";
@@ -137,7 +137,10 @@ projectRoutes.get("/:project_id/conversations", async (c) => {
   const pid = pathUuid(c, "project_id");
   const offsetParam = c.req.query("offset");
   const limitParam = c.req.query("limit");
-  const sessionOffset = offsetParam !== undefined ? queryInt(c, "offset", 0, { ge: 0 }) : queryInt(c, "session_offset", 0, { ge: 0 });
+  const sessionOffset =
+    offsetParam !== undefined
+      ? queryInt(c, "offset", 0, { ge: 0, le: MAX_PAGINATION_OFFSET })
+      : queryInt(c, "session_offset", 0, { ge: 0, le: MAX_PAGINATION_OFFSET });
   const sessionLimit = limitParam !== undefined ? queryInt(c, "limit", 10, { ge: 1, le: 100 }) : queryInt(c, "session_limit", 10, { ge: 1, le: 100 });
   const maxMessagesPerSession = queryInt(c, "max_messages_per_session", 0, { ge: 0, le: 10000 });
   const order = c.req.query("order") || "asc";

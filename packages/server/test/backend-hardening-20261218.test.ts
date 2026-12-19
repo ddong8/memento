@@ -141,14 +141,26 @@ class MemoryRedis {
   kv = new Map<string, string>();
   sets = new Map<string, Set<string>>();
   scanCalls = 0;
+  smembersCalls = 0;
+  saddCalls = 0;
+  incrCalls = 0;
   published: Array<{ ch: string; msg: string }> = [];
 
   async get(k: string): Promise<string | null> {
     return this.kv.get(k) ?? null;
   }
+  async mget(...keys: string[]): Promise<Array<string | null>> {
+    return keys.map((k) => this.kv.get(k) ?? null);
+  }
   async set(k: string, v: string): Promise<"OK"> {
     this.kv.set(k, v);
     return "OK";
+  }
+  async incr(k: string): Promise<number> {
+    this.incrCalls++;
+    const next = (Number(this.kv.get(k) ?? 0) || 0) + 1;
+    this.kv.set(k, String(next));
+    return next;
   }
   async del(...keys: string[]): Promise<number> {
     let n = 0;
@@ -158,6 +170,7 @@ class MemoryRedis {
     return n;
   }
   async sadd(k: string, ...members: string[]): Promise<number> {
+    this.saddCalls++;
     let s = this.sets.get(k);
     if (!s) {
       s = new Set();
@@ -180,6 +193,7 @@ class MemoryRedis {
     return n;
   }
   async smembers(k: string): Promise<string[]> {
+    this.smembersCalls++;
     return [...(this.sets.get(k) ?? [])];
   }
   async expire(): Promise<number> {
@@ -715,7 +729,7 @@ describe("Task 5: Table retention, migration lock_timeout, CONCURRENTLY & redund
 
   it("migrate.ts uses 5s lock_timeout, CONCURRENTLY on all indexes, drops 6 redundant indexes including summary_trgm, and keeps idx_doc_versions_doc_synced", async () => {
     expect(ALTER_LOCK_TIMEOUT).toBe("5s");
-    expect(CURRENT_SCHEMA_VERSION).toBe("20261219_011_metrics_snapshots");
+    expect(CURRENT_SCHEMA_VERSION).toBe("20261219_012_metrics_and_token_version");
     expect(IDEMPOTENT_TABLES.join("\n")).toContain("storage_object_refs");
     expect(IDEMPOTENT_TABLES.join("\n")).toContain("system_settings");
     expect(IDEMPOTENT_TABLES.join("\n")).toContain("metrics_snapshots");
@@ -744,7 +758,7 @@ describe("Task 5: Table retention, migration lock_timeout, CONCURRENTLY & redund
 // Task 6: Cache invalidation without SCAN & ingest post-commit batch flush
 // ============================================================================
 describe("Task 6: Redis cacheDeletePrefix without SCAN & post-commit ingest flush", () => {
-  it("cacheSet + cacheDeletePrefix clears matching keys via namespace index set and NEVER calls redis.scan", async () => {
+  it("cacheSet + cacheDeletePrefix invalidates via O(1) prefix epoch INCR and NEVER calls redis.scan/sadd/smembers", async () => {
     const r = new MemoryRedis();
     const redis = r as unknown as Redis;
     await cacheSet(redis, "ask_conv_list:u1:all:500:0", [{ id: 1 }], 60);
@@ -754,6 +768,9 @@ describe("Task 6: Redis cacheDeletePrefix without SCAN & post-commit ingest flus
     const removed = await cacheDeletePrefix(redis, "ask_conv_list:u1:");
     expect(removed).toBe(2);
     expect(r.scanCalls).toBe(0);
+    expect(r.saddCalls).toBe(0);
+    expect(r.smembersCalls).toBe(0);
+    expect(r.incrCalls).toBe(1);
     expect(await cacheGet(redis, "ask_conv_list:u1:all:500:0")).toBeNull();
     expect(await cacheGet(redis, "ask_conv_list:u2:all:500:0")).toEqual([{ id: 3 }]);
   });

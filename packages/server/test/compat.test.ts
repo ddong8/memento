@@ -50,10 +50,16 @@ describe("passwords", () => {
 });
 
 describe("client address", () => {
-  it("prefers X-Real-IP, then the first X-Forwarded-For, then the socket; normalizes like ipaddress", () => {
-    expect(clientIp(new Headers({ "x-real-ip": "1.2.3.4", "x-forwarded-for": "5.6.7.8" }), "9.9.9.9")).toBe("1.2.3.4");
-    expect(clientIp(new Headers({ "x-forwarded-for": " 5.6.7.8 , 10.0.0.1" }), "9.9.9.9")).toBe("5.6.7.8");
-    expect(clientIp(new Headers({ "x-real-ip": "garbage" }), "9.9.9.9")).toBe("9.9.9.9");
+  it("trusts proxy headers only from private/loopback peers or explicit trustProxy; ignores forged headers from public peers", () => {
+    // Trusted reverse proxy peers (loopback / RFC1918 / IPv4-mapped IPv6)
+    expect(clientIp(new Headers({ "x-real-ip": "1.2.3.4", "x-forwarded-for": "5.6.7.8" }), "127.0.0.1")).toBe("1.2.3.4");
+    expect(clientIp(new Headers({ "x-forwarded-for": " 5.6.7.8 , 10.0.0.1" }), "10.0.0.1")).toBe("5.6.7.8");
+    expect(clientIp(new Headers({ "cf-connecting-ip": "198.51.100.7", "x-real-ip": "1.2.3.4" }), "::ffff:10.42.0.5")).toBe("198.51.100.7");
+    expect(clientIp(new Headers({ "x-real-ip": "garbage" }), "10.0.0.1")).toBe("10.0.0.1");
+    // Untrusted public peer IP: ignores spoofed proxy headers and returns real socket peer
+    expect(clientIp(new Headers({ "x-real-ip": "1.2.3.4", "x-forwarded-for": "5.6.7.8" }), "9.9.9.9")).toBe("9.9.9.9");
+    // Explicit trustProxy override
+    expect(clientIp(new Headers({ "x-real-ip": "1.2.3.4" }), "9.9.9.9", { trustProxy: true })).toBe("1.2.3.4");
     expect(clientIp(new Headers(), null)).toBeNull();
     expect(normalizeIp("2001:DB8:0:0:0:0:0:1")).toBe("2001:db8::1");
   });

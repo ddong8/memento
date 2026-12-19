@@ -630,30 +630,89 @@ export async function runDreamingPipeline(
 
 const backfillStatusMem = new Map<string, Record<string, unknown>>();
 const BACKFILL_KEY = `${PREFIX}dream-backfill:`;
+const MAX_BACKFILL_STATUS_MEM = 2000;
 export const BACKFILL_LOCK = "dream-backfill:";
+/** Max allowed silence/lease duration while in `running` state without an active cluster lock before self-healing. */
+export const BACKFILL_LEASE_TIMEOUT_MS = 30 * 60_000;
 
-export async function getBackfillStatus(userId: string): Promise<Record<string, unknown>> {
+function parseStatusTimestampMs(status: Record<string, unknown>): number | null {
+  for (const field of ["updated_at", "started_at"] as const) {
+    const raw = status[field];
+    if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+    if (typeof raw === "string" && raw.trim()) {
+      const parsed = Date.parse(raw);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+  }
+  return null;
+}
+
+export async function getBackfillStatus(
+  userId: string,
+  opts?: { nowMs?: number; leaseTimeoutMs?: number },
+): Promise<Record<string, unknown>> {
   let status = backfillStatusMem.get(userId);
-  if (status && status.status === "running") return status;
+  let fromRedis = false;
   const r = cluster.redis;
   if (r) {
     try {
       const raw = await r.get(BACKFILL_KEY + userId);
-      if (raw) status = JSON.parse(raw) as Record<string, unknown>;
+      if (raw) {
+        const remote = JSON.parse(raw) as Record<string, unknown>;
+        const localTs = status ? (parseStatusTimestampMs(status) ?? 0) : -1;
+        const remoteTs = parseStatusTimestampMs(remote) ?? 0;
+        if (!status || remoteTs >= localTs || (status.status === "running" && remote.status !== "running")) {
+          status = remote;
+          fromRedis = true;
+        }
+      }
     } catch {
       /* ignore */
     }
   }
   if (!status) return { status: "idle" };
-  if (status.status === "running" && !(await cluster.locked(BACKFILL_LOCK + userId))) {
-    return { status: "error", error: "回填所在的服务实例已重启，回填中断，可以重新发起" };
+  if (status.status === "running") {
+    const nowMs = opts?.nowMs ?? Date.now();
+    const leaseMs = Math.max(1_000, opts?.leaseTimeoutMs ?? BACKFILL_LEASE_TIMEOUT_MS);
+    const lastTs = parseStatusTimestampMs(status);
+    const expired = lastTs !== null && nowMs - lastTs > leaseMs;
+    const lockActive = await cluster.locked(BACKFILL_LOCK + userId);
+    if ((fromRedis && !lockActive) || (expired && !lockActive)) {
+      const healed: Record<string, unknown> = {
+        status: "error",
+        stale: true,
+        recovered_at: new Date(nowMs).toISOString(),
+        error: expired
+          ? "回填任务超过租约时间且无活跃锁，已自动重置，可以重新发起"
+          : "回填所在的服务实例已重启，回填中断，可以重新发起",
+      };
+      setBackfillStatus(userId, healed);
+      return healed;
+    }
   }
   return status;
 }
 
 export function setBackfillStatus(userId: string, status: Record<string, unknown>): void {
-  backfillStatusMem.set(userId, status);
-  const blob = JSON.stringify(status);
+  const nowIso = new Date().toISOString();
+  const prev = backfillStatusMem.get(userId);
+  const next: Record<string, unknown> = { ...status };
+  if (next.status === "running") {
+    if (!next.started_at) {
+      next.started_at = prev?.status === "running" && prev.started_at ? prev.started_at : nowIso;
+    }
+    if (!next.updated_at) next.updated_at = nowIso;
+  } else if (!next.updated_at) {
+    next.updated_at = nowIso;
+  }
+  backfillStatusMem.delete(userId);
+  backfillStatusMem.set(userId, next);
+  while (backfillStatusMem.size > MAX_BACKFILL_STATUS_MEM) {
+    const oldest = backfillStatusMem.keys().next().value;
+    if (oldest === undefined) break;
+    backfillStatusMem.delete(oldest);
+  }
+  const blob = JSON.stringify(next);
   cluster.write((r) => r.set(BACKFILL_KEY + userId, blob, "EX", 7 * 86400));
 }
 

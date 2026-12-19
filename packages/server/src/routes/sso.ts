@@ -281,7 +281,10 @@ ssoRoutes.get("/callback", async (c) => {
     return fail(err || "sso_failed");
   }
   await recordAudit(db, user, "auth.sso.login", auditRequest(c));
-  const token = await createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm);
+  const tv = typeof user.tokenVersion === "number" && Number.isInteger(user.tokenVersion) && user.tokenVersion >= 1 ? user.tokenVersion : 1;
+  const token = await createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm, {
+    tokenVersion: tv,
+  });
   const nextPath = sanitizeNext(data.next);
   return c.redirect(`${frontendBase(settings)}/auth/callback#token=${token}&next=${encodeURIComponent(nextPath)}`, 302);
 });

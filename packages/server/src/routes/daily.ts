@@ -190,7 +190,7 @@ dailyRoutes.get("/:dateStr/messages", async (c) => {
   const { db, settings } = c.var.deps;
   const user = await currentUser(c);
   const dateStr = c.req.param("dateStr");
-  const offset = queryInt(c, "offset", 0, { ge: 0 });
+  const offset = queryInt(c, "offset", 0, { ge: 0, le: 100_000 });
   const limit = queryInt(c, "limit", 100, { ge: 1, le: 500 });
   const tzOffset = queryInt(c, "tz_offset", 0);
 

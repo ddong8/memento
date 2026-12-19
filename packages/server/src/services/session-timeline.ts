@@ -9,7 +9,7 @@ import { cacheDeletePrefix } from "../cache";
 import { withoutNul, type Db } from "../db/client";
 import { askConversations, conversationMessages, documents, machines } from "../db/pulled/schema";
 import { pgToIso, pgMs } from "../pytime";
-import { loadConversationTurns, replaceConversationTurnsTx } from "./ask-store";
+import { loadConversationTurns, replaceConversationTurnsTx, TURNS_STORAGE_TABLE } from "./ask-store";
 import { isJunkOrUuidTitle, stripInjectedContext } from "./ingest-service";
 import { isAgentInjectedMessage, stripMementoContext } from "./injected-context";
 import { stripHallucinatedSystemMessages } from "./reply-sanitize";
@@ -875,6 +875,41 @@ function combineGroups(a: { ms: number; idx: number; turns: TimelineTurn[] }, b:
   return { ms: Math.min(a.ms, b.ms), idx: a.idx, turns: [user, ...replies] };
 }
 
+function firstTurnDiffIndex(prev: TimelineTurn[], next: TimelineTurn[]): number {
+  const minLen = Math.min(prev.length, next.length);
+  for (let i = 0; i < minLen; i++) {
+    if (prev[i] === next[i]) continue;
+    try {
+      if (JSON.stringify(prev[i]) === JSON.stringify(next[i])) continue;
+    } catch {
+      /* treat non-serializable mismatch as changed */
+    }
+    return i;
+  }
+  return minLen;
+}
+
+function computeTimelineMerge(currentTurns: TimelineTurn[], incoming: TimelineTurn[]): {
+  merged: TimelineTurn[];
+  changed: boolean;
+  diffStart: number;
+} {
+  if (!incoming.length) {
+    return { merged: currentTurns, changed: false, diffStart: currentTurns.length };
+  }
+  const mergedRaw = mergeSession(currentTurns, incoming);
+  const normalized = normalizeTimeline(mergedRaw.turns);
+  const slimmed = slimOlderTurnsForStorage(normalized.turns);
+  const merged = slimmed.turns;
+  const rawChanged = mergedRaw.changed || normalized.changed || slimmed.changed;
+  if (!rawChanged) {
+    return { merged: currentTurns, changed: false, diffStart: currentTurns.length };
+  }
+  const diffStart = firstTurnDiffIndex(currentTurns, merged);
+  const changed = diffStart < currentTurns.length || merged.length !== currentTurns.length;
+  return { merged, changed, diffStart };
+}
+
 export async function syncConversation(
   db: Db,
   convId: string,
@@ -887,6 +922,9 @@ export async function syncConversation(
       title: askConversations.title,
       userId: askConversations.userId,
       config: askConversations.config,
+      turnsStorage: askConversations.turnsStorage,
+      messageCount: askConversations.messageCount,
+      updatedAt: askConversations.updatedAt,
     })
     .from(askConversations)
     .where(eq(askConversations.id, convId))
@@ -944,8 +982,8 @@ export async function syncConversation(
     return false;
   }
 
-  // Fetch immutable source messages outside the row lock, then lock `ask_conversations` FOR UPDATE
-  // so concurrent `appendConversationTurns` writes are never overwritten.
+  // Fetch source messages & pre-compute turn merge OUTSIDE the `FOR UPDATE` row lock so the lock
+  // window only covers snapshot verification and tail-diff persistence (not full-turn read + CPU merge).
   const rows = await db
     .select({
       lineNumber: conversationMessages.lineNumber,
@@ -963,6 +1001,19 @@ export async function syncConversation(
   const incoming = rows.length ? messagesToTurns(rows, docToolId) : [];
   const hash = docHash || createHash("sha1").update(String(rows.length)).digest("hex");
 
+  const preSnapshot = {
+    turnsStorage: conv.turnsStorage,
+    messageCount: conv.messageCount,
+    updatedAt: conv.updatedAt,
+    timelineHash: cfg._timeline_hash,
+  };
+  let preloadedTurns: TimelineTurn[] | null = null;
+  let precomputed: { merged: TimelineTurn[]; changed: boolean; diffStart: number } | null = null;
+  if (incoming.length) {
+    preloadedTurns = (await loadConversationTurns(db, convId, conv.turnsStorage)) as TimelineTurn[];
+    precomputed = computeTimelineMerge(preloadedTurns, incoming);
+  }
+
   const outcome = await db.transaction(async (tx) => {
     const [locked] = await tx
       .select({
@@ -970,6 +1021,8 @@ export async function syncConversation(
         userId: askConversations.userId,
         config: askConversations.config,
         turnsStorage: askConversations.turnsStorage,
+        messageCount: askConversations.messageCount,
+        updatedAt: askConversations.updatedAt,
       })
       .from(askConversations)
       .where(eq(askConversations.id, convId))
@@ -992,15 +1045,33 @@ export async function syncConversation(
       return { changed: false, titleUpdated: false, title: null as string | null, userId: locked.userId };
     }
 
-    const currentTurns = (await loadConversationTurns(tx, convId, locked.turnsStorage)) as TimelineTurn[];
-    let merged = currentTurns;
+    let merged: TimelineTurn[] = [];
     let changed = false;
+    let diffStart = 0;
+    let prevCount = locked.messageCount ?? 0;
+
     if (incoming.length) {
-      const mergedRaw = mergeSession(currentTurns, incoming);
-      const normalized = normalizeTimeline(mergedRaw.turns);
-      const slimmed = slimOlderTurnsForStorage(normalized.turns);
-      merged = slimmed.turns;
-      changed = mergedRaw.changed || normalized.changed || slimmed.changed;
+      const snapshotStillValid =
+        precomputed !== null &&
+        preloadedTurns !== null &&
+        locked.turnsStorage === preSnapshot.turnsStorage &&
+        locked.messageCount === preSnapshot.messageCount &&
+        locked.updatedAt === preSnapshot.updatedAt &&
+        latestCfg._timeline_hash === preSnapshot.timelineHash;
+
+      if (snapshotStillValid) {
+        merged = precomputed!.merged;
+        changed = precomputed!.changed;
+        diffStart = precomputed!.diffStart;
+        prevCount = preloadedTurns!.length;
+      } else {
+        const currentTurns = (await loadConversationTurns(tx, convId, locked.turnsStorage)) as TimelineTurn[];
+        const res = computeTimelineMerge(currentTurns, incoming);
+        merged = res.merged;
+        changed = res.changed;
+        diffStart = res.diffStart;
+        prevCount = currentTurns.length;
+      }
     }
 
     const nextCfg: Record<string, unknown> = {
@@ -1023,7 +1094,11 @@ export async function syncConversation(
 
     if (changed) {
       patch.updatedAt = new Date().toISOString();
-      await replaceConversationTurnsTx(tx, convId, merged, patch);
+      await replaceConversationTurnsTx(tx, convId, merged, patch, {
+        startIndex: diffStart,
+        previousCount: prevCount,
+        alreadyInTable: locked.turnsStorage === TURNS_STORAGE_TABLE,
+      });
     } else {
       await tx.update(askConversations).set(patch).where(eq(askConversations.id, convId));
     }

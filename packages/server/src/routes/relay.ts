@@ -24,7 +24,11 @@ relayRoutes.get("/health", (c) =>
 relayRoutes.all("/t/:tunnelId", async (c) => {
   const tunnelId = c.req.param("tunnelId");
   const u = new URL(c.req.url);
-  return relayTunnels.forwardHttp(tunnelId, c.req.raw, `/${u.search}`);
+  const peerAddress = c.env?.incoming ? (c.env.incoming.socket?.remoteAddress ?? null) : undefined;
+  return relayTunnels.forwardHttp(tunnelId, c.req.raw, `/${u.search}`, {
+    peerAddress,
+    trustProxy: c.var.deps.settings.trustProxy,
+  });
 });
 
 relayRoutes.all("/t/:tunnelId/*", async (c) => {
@@ -39,7 +43,11 @@ relayRoutes.all("/t/:tunnelId/*", async (c) => {
     subPath = u.pathname.slice(prefix.length) || "/";
   }
   if (!subPath.startsWith("/")) subPath = `/${subPath}`;
-  return relayTunnels.forwardHttp(tunnelId, c.req.raw, `${subPath}${u.search}`);
+  const peerAddress = c.env?.incoming ? (c.env.incoming.socket?.remoteAddress ?? null) : undefined;
+  return relayTunnels.forwardHttp(tunnelId, c.req.raw, `${subPath}${u.search}`, {
+    peerAddress,
+    trustProxy: c.var.deps.settings.trustProxy,
+  });
 });
 
 export function attachRelayWebSocket(server: HttpServer, settings?: Settings): WebSocketServer {

@@ -817,7 +817,7 @@ memoryRoutes.delete("/core/:memory_id", async (c) => {
 memoryRoutes.get("/dreams", async (c) => {
   const user = await currentUser(c);
   const limit = queryInt(c, "limit", 20, { ge: 1, le: 100 });
-  const offset = queryInt(c, "offset", 0, { ge: 0 });
+  const offset = queryInt(c, "offset", 0, { ge: 0, le: 100_000 });
   const journals = await c.var.deps.db
     .select()
     .from(dreamJournals)

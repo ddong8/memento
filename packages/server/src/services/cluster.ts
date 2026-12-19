@@ -17,6 +17,8 @@ export type ChannelHandler = (channel: string, msg: Record<string, unknown>) => 
 
 const MAX_LOCAL_LOCKS = 5000;
 const MAX_SHARED_DICT_ENTRIES = 10_000;
+const SHARED_DICT_PRUNE_BATCH = 500;
+const SHARED_DICT_PRUNE_INTERVAL_MS = 60_000;
 
 const LUA_TRANSFER = `if redis.call("get", KEYS[1]) ~= ARGV[1] then return 0 end
 redis.call("set", KEYS[1], ARGV[2], "EX", ARGV[3])
@@ -64,6 +66,7 @@ export class Cluster {
   readonly podId: string;
   private cmd: Redis | null = null;
   private sub: Redis | null = null;
+  private redisConfigured = false;
   available = false;
   private ops = new Map<string, OpHandler>();
   private channels = new Map<string, ChannelHandler>();
@@ -87,6 +90,15 @@ export class Cluster {
 
   get redis(): Redis | null {
     return this.available ? this.cmd : null;
+  }
+
+  /** True when external Redis has been configured or attached (multi-replica mode: locks MUST fail closed). */
+  get configured(): boolean {
+    return this.redisConfigured || this.cmd !== null;
+  }
+
+  private isRedisMode(): boolean {
+    return this.redisConfigured || this.cmd !== null;
   }
 
   /**
@@ -131,20 +143,35 @@ export class Cluster {
   }
 
   async start(redisUrl: string): Promise<void> {
-    if (!redisUrl) return;
+    const trimmed = (redisUrl || "").trim();
+    if (!trimmed) {
+      this.redisConfigured = false;
+      return;
+    }
+    this.redisConfigured = true;
     try {
-      const cmd = new Redis(redisUrl, { maxRetriesPerRequest: 2, connectTimeout: 3000, enableOfflineQueue: true });
+      const cmd = new Redis(trimmed, { maxRetriesPerRequest: 2, connectTimeout: 3000, enableOfflineQueue: true });
       cmd.on("error", (err) => {
         logWarnThrottled("cluster:cmd-error", "Cluster Redis cmd connection error", { err: formatErr(err) });
       });
       await cmd.ping();
-      const sub = new Redis(redisUrl, { maxRetriesPerRequest: null, connectTimeout: 3000 });
+      const sub = new Redis(trimmed, { maxRetriesPerRequest: null, connectTimeout: 3000 });
       sub.on("error", (err) => {
         logWarnThrottled("cluster:sub-error", "Cluster Redis sub connection error", { err: formatErr(err) });
       });
       this.cmd = cmd;
       this.sub = sub;
       this.available = true;
+
+      cmd.on("ready", () => {
+        if (this.cmd === cmd) this.available = true;
+      });
+      cmd.on("close", () => {
+        if (this.cmd === cmd) this.available = false;
+      });
+      cmd.on("end", () => {
+        if (this.cmd === cmd) this.available = false;
+      });
 
       sub.on("message", (channel, raw) => this.dispatch("message", channel, "", raw));
       sub.on("pmessage", (pattern, channel, raw) => this.dispatch("pmessage", channel, pattern, raw));
@@ -192,6 +219,7 @@ export class Cluster {
     }
     this.owned.clear();
     this.available = false;
+    this.redisConfigured = false;
     await Promise.allSettled([this.sub?.quit(), this.cmd?.quit()]);
     this.sub = null;
     this.cmd = null;
@@ -320,7 +348,8 @@ export class Cluster {
     const val = value || this.podId;
     const held = this.owned.get(key);
     if (held && held[1] !== val) return false;
-    if (this.available && this.cmd) {
+    if (this.isRedisMode()) {
+      if (!this.available || !this.cmd) return false;
       try {
         const ok = await this.cmd.set(PREFIX + key, val, "EX", ttl, "NX");
         if (!ok && (await this.cmd.get(PREFIX + key)) !== val) return false;
@@ -411,13 +440,17 @@ export class Cluster {
 
   async tryLock(name: string, ttlSeconds: number): Promise<string | null> {
     const token = randomUUID().replaceAll("-", "");
-    if (!this.available || !this.cmd) return this.tryLocalLock(name, token, ttlSeconds);
+    if (!this.isRedisMode()) return this.tryLocalLock(name, token, ttlSeconds);
+    if (!this.available || !this.cmd) {
+      logWarnThrottled("cluster:lock-unavailable", "Cluster Redis unavailable; failing closed on tryLock to prevent split-brain", { name });
+      return null;
+    }
     try {
       const ok = await this.cmd.set(`${PREFIX}lock:${name}`, token, "PX", Math.round(ttlSeconds * 1000), "NX");
       return ok ? token : null;
     } catch (err) {
-      logWarnThrottled("cluster:lock-fallback", "Redis tryLock failed; falling back to local lock", { name, err: formatErr(err) });
-      return this.tryLocalLock(name, token, ttlSeconds);
+      logWarnThrottled("cluster:lock-failed", "Redis tryLock failed; failing closed to prevent split-brain", { name, err: formatErr(err) });
+      return null;
     }
   }
 
@@ -496,12 +529,17 @@ export class Cluster {
   }
 
   async holdLease(name: string, ttlSeconds = 120): Promise<boolean> {
-    if (!this.available || !this.cmd) return true;
+    if (!this.isRedisMode()) return true;
+    if (!this.available || !this.cmd) {
+      logWarnThrottled("cluster:lease-unavailable", "Cluster Redis unavailable; failing closed on holdLease to prevent split-brain", { name });
+      return false;
+    }
     const key = `${PREFIX}lease:${name}`;
     try {
       const ok = await this.cmd.eval(LUA_HOLD_LEASE, 1, key, this.podId, String(Math.max(100, Math.round(ttlSeconds * 1000))));
       return Number(ok) === 1;
-    } catch {
+    } catch (err) {
+      logWarnThrottled("cluster:lease-failed", "Redis holdLease failed; failing closed to prevent split-brain", { name, err: formatErr(err) });
       return false;
     }
   }
@@ -520,8 +558,12 @@ export class Cluster {
 
 export class SharedDict<T = unknown> {
   readonly data = new Map<string, T>();
+  private readonly timestamps = new Map<string, number>();
   private readonly key: string;
+  private readonly indexKey: string;
   private readonly channel: string;
+  private writesSincePrune = 0;
+  private lastPruneAt = 0;
 
   constructor(
     private readonly cl: Cluster,
@@ -530,51 +572,147 @@ export class SharedDict<T = unknown> {
     private readonly maxEntries = MAX_SHARED_DICT_ENTRIES,
   ) {
     this.key = `${PREFIX}dict:${name}`;
+    this.indexKey = `${PREFIX}dict:${name}:ts`;
     this.channel = `${PREFIX}dict-set:${name}`;
     cl.on(this.channel, (_ch, msg) => {
       if (msg.origin === cl.podId) return;
       const keys = Array.isArray(msg.keys) ? msg.keys : [];
-      for (const k of keys) if (typeof k === "string" && k) this.putLocal(k, msg.value as T);
+      const ts = typeof msg.ts === "number" && Number.isFinite(msg.ts) ? msg.ts : Date.now();
+      for (const k of keys) if (typeof k === "string" && k) this.putLocal(k, msg.value as T, ts);
     });
     cl.onStart(async () => {
       const r = cl.redis;
       if (!r) return;
+      const nowMs = Date.now();
+      await this.pruneRedis(r, nowMs).catch(() => {});
       const all = await r.hgetall(this.key);
-      for (const [k, blob] of Object.entries(all)) {
+      const entries = Object.entries(all);
+      const keepStart = entries.length > this.maxEntries ? entries.length - this.maxEntries : 0;
+      const droppedKeys: string[] = [];
+      for (let i = 0; i < entries.length; i++) {
+        const [k, blob] = entries[i]!;
+        if (i < keepStart) {
+          droppedKeys.push(k);
+          continue;
+        }
         if (this.data.has(k)) continue;
         try {
-          this.putLocal(k, JSON.parse(blob) as T);
+          this.putLocal(k, JSON.parse(blob) as T, nowMs);
         } catch {
           /* ignore */
+        }
+      }
+      if (droppedKeys.length && typeof r.hdel === "function") {
+        for (let i = 0; i < droppedKeys.length; i += SHARED_DICT_PRUNE_BATCH) {
+          await r.hdel(this.key, ...droppedKeys.slice(i, i + SHARED_DICT_PRUNE_BATCH)).catch(() => {});
         }
       }
     });
   }
 
-  private putLocal(k: string, value: T): void {
+  private pruneLocalExpired(nowMs: number): void {
+    if (this.ttl <= 0) return;
+    const cutoff = nowMs - this.ttl * 1000;
+    for (const [k, ts] of this.timestamps) {
+      if (ts < cutoff) {
+        this.timestamps.delete(k);
+        this.data.delete(k);
+      }
+    }
+  }
+
+  private putLocal(k: string, value: T, nowMs = Date.now()): void {
+    this.pruneLocalExpired(nowMs);
     this.data.delete(k);
+    this.timestamps.delete(k);
     this.data.set(k, value);
+    this.timestamps.set(k, nowMs);
     while (this.data.size > this.maxEntries) {
       const oldest = this.data.keys().next().value;
       if (oldest === undefined) break;
       this.data.delete(oldest);
+      this.timestamps.delete(oldest);
     }
   }
 
-  set(keys: Iterable<string | null | undefined>, value: T): void {
+  /** Removes expired and over-capacity fields from the backing Redis Hash using the companion `:ts` sorted set. */
+  async pruneRedis(r: Redis | null = this.cl.redis, nowMs = Date.now()): Promise<number> {
+    if (!r) return 0;
+    if (
+      typeof r.zrangebyscore !== "function" ||
+      typeof r.zcard !== "function" ||
+      typeof r.zrange !== "function" ||
+      typeof r.hdel !== "function" ||
+      typeof r.zrem !== "function"
+    ) {
+      return 0;
+    }
+    let removed = 0;
+    const cutoff = nowMs - this.ttl * 1000;
+    if (this.ttl > 0) {
+      const expired = await r.zrangebyscore(this.indexKey, "-inf", cutoff, "LIMIT", 0, SHARED_DICT_PRUNE_BATCH);
+      if (expired.length) {
+        const pipe = r.pipeline();
+        pipe.hdel(this.key, ...expired);
+        pipe.zrem(this.indexKey, ...expired);
+        await pipe.exec();
+        for (const k of expired) {
+          const localTs = this.timestamps.get(k);
+          if (localTs === undefined || localTs <= cutoff) {
+            this.data.delete(k);
+            this.timestamps.delete(k);
+          }
+        }
+        removed += expired.length;
+      }
+    }
+    const total = Number(await r.zcard(this.indexKey));
+    if (total > this.maxEntries) {
+      const overflow = Math.min(total - this.maxEntries, SHARED_DICT_PRUNE_BATCH);
+      const oldest = await r.zrange(this.indexKey, 0, overflow - 1);
+      if (oldest.length) {
+        const pipe = r.pipeline();
+        pipe.hdel(this.key, ...oldest);
+        pipe.zrem(this.indexKey, ...oldest);
+        await pipe.exec();
+        removed += oldest.length;
+      }
+    }
+    this.lastPruneAt = nowMs;
+    this.writesSincePrune = 0;
+    return removed;
+  }
+
+  set(keys: Iterable<string | null | undefined>, value: T, nowMs = Date.now()): void {
     const clean = [...new Set([...keys].filter((k): k is string => Boolean(k)))];
     if (!clean.length) return;
-    for (const k of clean) this.putLocal(k, value);
+    for (const k of clean) this.putLocal(k, value, nowMs);
     if (this.cl.available) {
-      this.cl.publish(this.channel, { keys: clean, value });
+      this.cl.publish(this.channel, { keys: clean, value, ts: nowMs });
       const blob = JSON.stringify(value);
       const mapping: Record<string, string> = {};
-      for (const k of clean) mapping[k] = blob;
+      const zargs: (string | number)[] = [];
+      for (const k of clean) {
+        mapping[k] = blob;
+        zargs.push(nowMs, k);
+      }
+      this.writesSincePrune += clean.length;
+      const pruneEvery = Math.min(50, Math.max(1, Math.floor(this.maxEntries / 2)));
+      const shouldPrune =
+        this.writesSincePrune >= pruneEvery ||
+        nowMs - this.lastPruneAt >= SHARED_DICT_PRUNE_INTERVAL_MS;
       this.cl.write(async (r) => {
         const pipe = r.pipeline();
         pipe.hset(this.key, mapping);
         pipe.expire(this.key, this.ttl);
+        if (typeof (pipe as unknown as { zadd?: unknown }).zadd === "function") {
+          pipe.zadd(this.indexKey, ...zargs);
+          pipe.expire(this.indexKey, this.ttl);
+        }
         await pipe.exec();
+        if (shouldPrune) {
+          await this.pruneRedis(r, nowMs).catch(() => {});
+        }
       });
     }
   }

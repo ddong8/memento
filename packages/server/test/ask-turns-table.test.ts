@@ -417,7 +417,7 @@ function makeConv(id: string, overrides: Partial<FakeConvRow> = {}): FakeConvRow
 
 describe("Wave 2 ask_conversation_turns split-table schema & migration contracts", () => {
   it("bumps CURRENT_SCHEMA_VERSION and defines idempotent DDL without touching legacy ask_conversations.turns data", () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe("20261219_011_metrics_snapshots");
+    expect(CURRENT_SCHEMA_VERSION).toBe("20261219_012_metrics_and_token_version");
 
     const tableDdl = IDEMPOTENT_TABLES.join("\n");
     expect(tableDdl).toContain("CREATE TABLE IF NOT EXISTS ask_conversation_turns");
@@ -754,10 +754,10 @@ describe("Wave 2 ask_conversation_turns storage helpers (in-memory behavioral DB
       } as unknown as Db;
 
       await cleanupConversationMedia(settings, [{ role: "user", content: "img", images: [imgUrl] }], "11111111-1111-4111-8111-111111111111", { db: spyDb });
-      expect(capturedWheres).toHaveLength(1);
-      expect(capturedWheres[0]).toContain("ask_conversation_turns");
-      expect(capturedWheres[0]).toContain("turns_storage");
-      expect(capturedWheres[0]).toContain("turns");
+      // Step 1 checks storage_object_refs PK index first, Step 2 falls back to batched ask_conversation_turns check
+      expect(capturedWheres.length).toBeGreaterThanOrEqual(2);
+      expect(capturedWheres[0]).toContain("object_key");
+      expect(capturedWheres[1]).toContain("payload");
 
       // Also verify cleanupOrphanUploadedFiles queries both tables
       const uid = "11111111-1111-4111-8111-111111111111";

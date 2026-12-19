@@ -11,7 +11,7 @@ import { documents, machines, users } from "../db/pulled/schema";
 import { HttpError, parseJsonObject } from "../http";
 import { getSystemDefaultLlmInfo } from "../services/ai-provider";
 import { embedPendingDocuments, embedTexts, isEmbeddingConfigured, markUserCustomEmbedding } from "../services/embedding";
-import { modelEndpointViolation } from "../services/enterprise-policy";
+import { isExplicitlyAllowedModelHost, modelEndpointViolation } from "../services/enterprise-policy";
 import { isSameOrigin, verifyPublicUrl } from "../services/public-address";
 import { isRerankConfigured, markUserCustomRerank, rerankPassages, resolveRerankApiKey, resolveRerankEndpoint } from "../services/rerank";
 import { isStandaloneMode, safeFetch, SsrfBlockedError, summarizeUpstreamStatus } from "../services/safe-fetch";
@@ -331,12 +331,16 @@ llmRoutes.put("/", async (c) => {
   if (policyErr) throw new HttpError(403, policyErr);
 
   const standaloneMode = isStandaloneMode(settings);
-  const hasAllowlist = Boolean((settings.allowedModelHosts || "").trim());
-  if (!standaloneMode && !hasAllowlist) {
+  if (!standaloneMode) {
     const sysDef = getSystemDefaultLlmInfo(settings);
     const baseUrlStr = String(data.base_url ?? "");
     const existingBase = String(existing.base_url ?? "").trim().replace(/\/+$/, "");
-    if (baseUrlStr && !isSameOrigin(baseUrlStr, sysDef.base_url) && (Boolean(data.custom_enabled) || baseUrlStr !== existingBase)) {
+    if (
+      baseUrlStr &&
+      !isSameOrigin(baseUrlStr, sysDef.base_url) &&
+      !isExplicitlyAllowedModelHost(baseUrlStr, settings) &&
+      (Boolean(data.custom_enabled) || baseUrlStr !== existingBase)
+    ) {
       const checked = await verifyPublicUrl(baseUrlStr);
       if (!checked.ok) {
         throw new HttpError(403, `模型接口地址被安全策略拦截: ${checked.reason}（如需允许内网地址，请在 MEMENTO_ALLOWED_MODEL_HOSTS 中显式配置白名单）`);
@@ -344,7 +348,12 @@ llmRoutes.put("/", async (c) => {
     }
     const fbUrlStr = String(data.fallback_base_url ?? "");
     const existingFb = String(existing.fallback_base_url ?? "").trim().replace(/\/+$/, "");
-    if (fbUrlStr && !isSameOrigin(fbUrlStr, sysDef.base_url) && (Boolean(data.fallback_enabled) || fbUrlStr !== existingFb)) {
+    if (
+      fbUrlStr &&
+      !isSameOrigin(fbUrlStr, sysDef.base_url) &&
+      !isExplicitlyAllowedModelHost(fbUrlStr, settings) &&
+      (Boolean(data.fallback_enabled) || fbUrlStr !== existingFb)
+    ) {
       const checked = await verifyPublicUrl(fbUrlStr);
       if (!checked.ok) {
         throw new HttpError(403, `备用模型接口地址被安全策略拦截: ${checked.reason}（如需允许内网地址，请在 MEMENTO_ALLOWED_MODEL_HOSTS 中显式配置白名单）`);
@@ -424,9 +433,9 @@ llmRoutes.post("/test", async (c) => {
   if (!baseUrl) return c.json({ ok: false, success: false, error: "未指定 API Base URL，请填写端点地址或选择上方服务商预设", latency_ms: 0 });
   if (!model) return c.json({ ok: false, success: false, error: "未指定模型名称，请填写或选择测试的模型", latency_ms: 0 });
 
-  // When MEMENTO_ALLOWED_MODEL_HOSTS is not explicitly configured (and not embedded standalone), block private/loopback/metadata SSRF targets.
-  const hasAllowlist = Boolean((settings.allowedModelHosts || "").trim());
-  const allowPrivate = hasAllowlist || usedSystemDefault || isStandaloneMode(settings);
+  // Only allow private/loopback/metadata targets when the URL's exact hostname matches MEMENTO_ALLOWED_MODEL_HOSTS
+  // (or system default / embedded standalone).
+  const allowPrivate = isExplicitlyAllowedModelHost(baseUrl, settings) || usedSystemDefault || isStandaloneMode(settings);
   if (!allowPrivate) {
     const checked = await verifyPublicUrl(baseUrl);
     if (!checked.ok) {
@@ -577,9 +586,9 @@ llmRoutes.put("/retrieval", async (c) => {
     const policyErr = modelEndpointViolation({ rerank_api_url: apiUrl }, settings);
     if (policyErr) throw new HttpError(403, policyErr);
     const standaloneMode = isStandaloneMode(settings);
-    const hasAllowlist = Boolean((settings.allowedModelHosts || "").trim());
-    if (enabled && apiUrl && !hasAllowlist && !standaloneMode) {
-      const checked = await verifyPublicUrl(resolveRerankEndpoint(apiUrl));
+    const rerankEndpoint = apiUrl ? resolveRerankEndpoint(apiUrl) : "";
+    if (enabled && rerankEndpoint && !standaloneMode && !isExplicitlyAllowedModelHost(rerankEndpoint, settings)) {
+      const checked = await verifyPublicUrl(rerankEndpoint);
       if (!checked.ok) {
         throw new HttpError(403, `重排接口地址被安全策略拦截: ${checked.reason}（如需允许内网地址，请在 MEMENTO_ALLOWED_MODEL_HOSTS 中显式配置白名单）`);
       }
@@ -609,8 +618,7 @@ llmRoutes.put("/retrieval", async (c) => {
     const policyErr = modelEndpointViolation({ embedding_api_url: apiUrl }, settings);
     if (policyErr) throw new HttpError(403, policyErr);
     const standaloneMode = isStandaloneMode(settings);
-    const hasAllowlist = Boolean((settings.allowedModelHosts || "").trim());
-    if (enabled && apiUrl && !hasAllowlist && !standaloneMode) {
+    if (enabled && apiUrl && !standaloneMode && !isExplicitlyAllowedModelHost(apiUrl, settings)) {
       const checked = await verifyPublicUrl(apiUrl);
       if (!checked.ok) {
         throw new HttpError(403, `向量接口地址被安全策略拦截: ${checked.reason}（如需允许内网地址，请在 MEMENTO_ALLOWED_MODEL_HOSTS 中显式配置白名单）`);
@@ -685,8 +693,7 @@ llmRoutes.post("/retrieval/test-rerank", async (c) => {
 
   const endpoint = resolveRerankEndpoint(rawUrl);
   const standaloneMode = isStandaloneMode(settings);
-  const hasAllowlist = Boolean((settings.allowedModelHosts || "").trim());
-  if (!hasAllowlist && !standaloneMode) {
+  if (!standaloneMode && !isExplicitlyAllowedModelHost(endpoint, settings)) {
     const checked = await verifyPublicUrl(endpoint);
     if (!checked.ok) {
       return c.json({
@@ -764,8 +771,7 @@ llmRoutes.post("/retrieval/test-embedding", async (c) => {
   if (policyErr) return c.json({ ok: false, success: false, error: policyErr, latency_ms: 0 });
 
   const standaloneMode = isStandaloneMode(settings);
-  const hasAllowlist = Boolean((settings.allowedModelHosts || "").trim());
-  if (!hasAllowlist && !standaloneMode) {
+  if (!standaloneMode && !isExplicitlyAllowedModelHost(rawUrl, settings)) {
     const checked = await verifyPublicUrl(rawUrl);
     if (!checked.ok) {
       return c.json({

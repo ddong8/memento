@@ -529,9 +529,12 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
   const cid = normalizeUuid(c.req.param("conv_id"));
   if (!cid) throw new HttpError(400, "Invalid conversation ID");
 
-  const limit = queryInt(c, "limit", 0, { ge: 0, le: 5000 });
+  const limit = queryInt(c, "limit", 0, { ge: 0, le: 500 });
   const beforeRaw = c.req.query("before");
-  const before = beforeRaw !== undefined && beforeRaw !== "" && Number.isFinite(Number(beforeRaw)) ? Math.max(0, Math.trunc(Number(beforeRaw))) : null;
+  const before =
+    beforeRaw !== undefined && beforeRaw !== "" && Number.isFinite(Number(beforeRaw))
+      ? Math.max(0, Math.min(1_000_000, Math.trunc(Number(beforeRaw))))
+      : null;
 
   if (before === null) {
     // Run sequentially: both use <1ms zero-TOAST metadata prechecks on the hot path, avoiding concurrent config overwrites.
@@ -1142,7 +1145,7 @@ askConversationRoutes.delete("/conversations/:conv_id", async (c) => {
 
   await bustConvList(deps, user.id);
   // Best-effort cleanup of orphan media objects owned by the deleted conversation.
-  void cleanupConversationMedia(deps.settings, turnsForCleanup, user.id, { db: deps.db }).catch((err) => {
+  void cleanupConversationMedia(deps.settings, turnsForCleanup, user.id, { db: deps.db, excludeConvId: cid }).catch((err) => {
     console.warn("[ask-conversations] media cleanup warning:", (err as Error).message);
   });
   return c.json({ ok: true });

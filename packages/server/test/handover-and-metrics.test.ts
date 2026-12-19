@@ -46,6 +46,7 @@ function makeUser(overrides: Record<string, unknown> = {}) {
     llmSettings: {},
     collectSettings: {},
     pluginSettings: {},
+    tokenVersion: 1,
     createdAt: now,
     updatedAt: now,
     avatarUrl: null,

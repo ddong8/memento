@@ -34,6 +34,7 @@ import { lifeRoutes } from "./routes/life";
 import { llmRoutes } from "./routes/llm";
 import { mediaRoutes } from "./routes/media";
 import { memoryRoutes } from "./routes/memory";
+import { metricsRoutes } from "./routes/metrics";
 import { missionRoutes } from "./routes/missions";
 import { notifyRoutes } from "./routes/notify";
 import { planRoutes } from "./routes/plans";
@@ -224,7 +225,31 @@ export function createApp(deps: Deps) {
     // Which server answered: the deploy job checks the migrated paths are live on this build
     c.header("x-memento-server", `ts ${deps.settings.buildSha}`);
   });
-  app.use("*", cors({ origin: (origin) => (origin && originRe.test(origin) ? origin : null), credentials: true, allowMethods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"], allowHeaders: [], maxAge: 600 }));
+  app.use(
+    "*",
+    cors({
+      origin: (origin, c) => {
+        if (!origin) return null;
+        if (originRe.test(origin)) return origin;
+        const reqHost = c.req.header("host")?.trim();
+        if (reqHost) {
+          try {
+            const u = new URL(origin);
+            if ((u.protocol === "http:" || u.protocol === "https:") && u.host.toLowerCase() === reqHost.toLowerCase()) {
+              return origin;
+            }
+          } catch {
+            /* ignore malformed origin */
+          }
+        }
+        return null;
+      },
+      credentials: true,
+      allowMethods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+      allowHeaders: [],
+      maxAge: 600,
+    }),
+  );
   // Collectors gzip what they upload: inflated here so every route reads plain JSON
   app.use("*", gzipRequest());
   app.use("*", async (c, next) => {
@@ -232,10 +257,11 @@ export function createApp(deps: Deps) {
     return compress({ threshold: 1000 })(c, next);
   });
   app.use("*", async (c, next) => {
-    // Skip automatic ETag on streams, /api/devices, /api/ask/conversations/:id, and proxied web pages
+    // Skip automatic ETag on streams, /api/devices, /api/ask/conversations/:id, /api/metrics/prometheus, and proxied web pages
     if (
       skipStreamMiddleware(c.req.path) ||
       c.req.path === "/api/devices" ||
+      c.req.path === "/api/metrics/prometheus" ||
       c.req.path.startsWith("/api/ask/conversations/") ||
       (webUpstream && !isServerOwnedPath(c.req.path))
     ) {
@@ -249,6 +275,7 @@ export function createApp(deps: Deps) {
   app.route("/api/auth", authRoutes);
   app.route("/api/scim/v2", scimRoutes);
   app.route("/api/admin", adminRoutes);
+  app.route("/api/metrics", metricsRoutes);
   app.route("/api/todos", todoRoutes);
   app.route("/api/tools", toolRoutes);
   app.route("/api/public", publicRoutes);

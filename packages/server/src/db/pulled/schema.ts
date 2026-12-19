@@ -39,6 +39,7 @@ export const users = pgTable("users", {
 	avatarSettings: jsonb("avatar_settings").default({}).notNull(),
 	collectSettings: jsonb("collect_settings").default({}).notNull(),
 	pluginSettings: jsonb("plugin_settings").default({}).notNull(),
+	tokenVersion: integer("token_version").default(1).notNull(),
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 }, (table) => [

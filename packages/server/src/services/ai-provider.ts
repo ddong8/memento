@@ -3,7 +3,7 @@ import type { Redis } from "ioredis";
 
 import { loadSettings, type Settings } from "../config";
 import { reasonForException, reasonForStatus, recordCall } from "./ai-health";
-import { modelEndpointViolation } from "./enterprise-policy";
+import { isExplicitlyAllowedModelHost, modelEndpointViolation } from "./enterprise-policy";
 import { metrics } from "./metrics";
 import { isStandaloneMode, safeFetch, safeUpstreamErrorSummary, SsrfBlockedError } from "./safe-fetch";
 import { revealLlmSettings } from "./secret-box";
@@ -217,11 +217,12 @@ export async function callChatCompletion(
       if (switchOffThinking) reqBody.thinking = { type: "disabled" };
 
       const started = performance.now();
-      const allowPrivate = !p.userCustom || isStandaloneMode(settings) || Boolean((settings.allowedModelHosts || "").trim());
+      const endpoint = `${p.baseUrl}/chat/completions`;
+      const allowPrivate = !p.userCustom || isStandaloneMode(settings) || isExplicitlyAllowedModelHost(endpoint, settings);
       let resp: Response;
       try {
         resp = await safeFetch(
-          `${p.baseUrl}/chat/completions`,
+          endpoint,
           {
             method: "POST",
             headers: { Authorization: `Bearer ${p.apiKey}`, "Content-Type": "application/json" },
@@ -348,13 +349,14 @@ export async function* streamChatCompletion(
     const began = performance.now();
     let streamRetries = 0;
 
-    const allowPrivate = !p.userCustom || isStandaloneMode(settings) || Boolean((settings.allowedModelHosts || "").trim());
+    const endpoint = `${p.baseUrl}/chat/completions`;
+    const allowPrivate = !p.userCustom || isStandaloneMode(settings) || isExplicitlyAllowedModelHost(endpoint, settings);
     while (streamRetries <= 2) {
       try {
         const timeoutSig = AbortSignal.timeout(timeoutMs);
         const signal = opts.signal ? AbortSignal.any([opts.signal, timeoutSig]) : timeoutSig;
         const resp = await safeFetch(
-          `${p.baseUrl}/chat/completions`,
+          endpoint,
           {
             method: "POST",
             headers: { Authorization: `Bearer ${p.apiKey}`, "Content-Type": "application/json" },

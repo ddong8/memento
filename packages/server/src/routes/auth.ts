@@ -6,8 +6,8 @@ import { and, eq, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 
 import { record } from "../audit";
-import { currentUser, type UserRow } from "../auth/current-user";
-import { createAccessToken } from "../auth/jwt";
+import { bumpUserTokenVersion, currentUser, noteTokenVersionBump, requireFullAuth, type UserRow } from "../auth/current-user";
+import { createAccessToken, type TokenScope } from "../auth/jwt";
 import { hashPassword, verifyPassword } from "../auth/password";
 import { cacheGet, cacheSet } from "../cache";
 import type { Settings } from "../config";
@@ -35,9 +35,34 @@ export const WECHAT_TICKET_MAX_PER_IP = 30;
 export const WECHAT_TICKET_WINDOW = 600;
 export const WECHAT_POLL_MAX_PER_IP = 180;
 export const WECHAT_POLL_WINDOW = 600;
+export const WECHAT_CHALLENGE_FAIL_MAX_PER_IP = 20;
 export const WECHAT_TICKETS_MAX = 2000;
 const FIRST_USER_LOCK_KEY = 728391041;
 const WECHAT_MAX_SKEW_SECONDS = 300;
+const WECHAT_CHALLENGE_COOKIE = "memento_wx_challenge";
+
+function readCookie(cookieHeader: string | undefined, name: string): string | null {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx < 0) continue;
+    if (part.slice(0, idx).trim() === name) {
+      const val = part.slice(idx + 1).trim();
+      return val || null;
+    }
+  }
+  return null;
+}
+
+function isHttpsRequest(c: Context<AppEnv>): boolean {
+  const proto = (c.req.header("x-forwarded-proto") ?? "").split(",", 1)[0]?.trim().toLowerCase();
+  if (proto === "https") return true;
+  return c.req.url.startsWith("https://");
+}
+
+function normalizeTokenVersion(raw: unknown): number {
+  return typeof raw === "number" && Number.isInteger(raw) && raw >= 1 ? raw : 1;
+}
 
 const AUTH_RESPONSE_USER_COLUMNS = {
   id: users.id,
@@ -122,6 +147,7 @@ function verifyGhState(secretKey: string, state: string): string | null {
 interface PairCodeRecord {
   user_id: string;
   role: string;
+  scope?: TokenScope;
   expires_at: number;
 }
 const pairCodes = new Map<string, PairCodeRecord>();
@@ -184,6 +210,7 @@ interface WechatTicket {
   openid: string | null;
   created_at: number;
   completed_at?: number;
+  challenge?: string;
 }
 const wechatTickets = new Map<string, WechatTicket>();
 
@@ -378,6 +405,7 @@ authRoutes.post("/login", async (c) => {
       role: users.role,
       status: users.status,
       hashedPassword: users.hashedPassword,
+      tokenVersion: users.tokenVersion,
     })
     .from(users)
     .where(eq(users.email, req.email))
@@ -393,7 +421,9 @@ authRoutes.post("/login", async (c) => {
 
   await rateLimit.reset(redis, accountKey);
   await record(db, user, "auth.login", auditRequest(c));
-  const token = await createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm);
+  const token = await createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm, {
+    tokenVersion: normalizeTokenVersion(user.tokenVersion),
+  });
   return c.json({ access_token: token, token_type: "bearer", user_id: user.id, role: user.role });
 });
 
@@ -401,9 +431,63 @@ authRoutes.post("/refresh", async (c) => {
   const { settings } = c.var.deps;
   const user = await currentUser(c);
   if (user.status !== "active") throw new HttpError(403, "Account not active");
-  const token = await createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm);
+  const scope = c.get("tokenScope") ?? "full";
+  const token = await createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm, {
+    tokenVersion: normalizeTokenVersion(user.tokenVersion),
+    scope,
+  });
   return c.json({ access_token: token, token_type: "bearer", user_id: user.id, role: user.role });
 });
+
+authRoutes.post("/logout", async (c) => {
+  const { db } = c.var.deps;
+  const user = await currentUser(c);
+  const nextVersion = await bumpUserTokenVersion(db, user.id);
+  await record(db, user, "auth.logout", auditRequest(c), { detail: { token_version: nextVersion } });
+  return c.json({ status: "logged_out", token_version: nextVersion });
+});
+
+async function handleChangePassword(c: Context<AppEnv>) {
+  const { db, settings } = c.var.deps;
+  const user = await currentUser(c);
+  requireFullAuth(c);
+  if (user.status !== "active") throw new HttpError(403, "Account not active");
+  const req = await jsonBody(c, ["new_password"] as const, ["current_password"] as const);
+  if (req.new_password.length < 8 || req.new_password.length > 128) {
+    throw new HttpError(400, "Password length must be between 8 and 128 characters");
+  }
+  const [existing] = await db
+    .select({ hashedPassword: users.hashedPassword, tokenVersion: users.tokenVersion })
+    .from(users)
+    .where(eq(users.id, user.id))
+    .limit(1);
+  if (!existing) throw new HttpError(401, "User not found or inactive");
+  if (existing.hashedPassword) {
+    if (!req.current_password || !(await verifyPassword(req.current_password, existing.hashedPassword))) {
+      throw new HttpError(401, "Invalid current password");
+    }
+  }
+  const nextHash = await hashPassword(req.new_password);
+  const [updated] = await db
+    .update(users)
+    .set({
+      hashedPassword: nextHash,
+      tokenVersion: sql`COALESCE(${users.tokenVersion}, 1) + 1`,
+      updatedAt: new Date().toISOString(),
+    })
+    .where(eq(users.id, user.id))
+    .returning({ tokenVersion: users.tokenVersion });
+  const nextVersion = normalizeTokenVersion(updated?.tokenVersion ?? normalizeTokenVersion(existing.tokenVersion) + 1);
+  noteTokenVersionBump(user.id, nextVersion);
+  await record(db, user, "auth.password_change", auditRequest(c), { detail: { token_version: nextVersion } });
+  const token = await createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm, {
+    tokenVersion: nextVersion,
+  });
+  return c.json({ status: "updated", access_token: token, token_type: "bearer", token_version: nextVersion });
+}
+
+authRoutes.post("/me/password", handleChangePassword);
+authRoutes.put("/me/password", handleChangePassword);
 
 authRoutes.post("/token-exchange", async (c) => {
   const { settings, db } = c.var.deps;
@@ -417,13 +501,13 @@ authRoutes.post("/token-exchange", async (c) => {
     throw new HttpError(401, "X-Collector-Token header required");
   }
   let [user] = await db
-    .select({ id: users.id, role: users.role, status: users.status })
+    .select({ id: users.id, role: users.role, status: users.status, tokenVersion: users.tokenVersion })
     .from(users)
     .where(eq(users.collectorToken, given))
     .limit(1);
   if (!user && safeEqual(given, settings.collectorToken)) {
     [user] = await db
-      .select({ id: users.id, role: users.role, status: users.status })
+      .select({ id: users.id, role: users.role, status: users.status, tokenVersion: users.tokenVersion })
       .from(users)
       .where(and(eq(users.role, "owner"), eq(users.status, "active")))
       .limit(1);
@@ -432,8 +516,19 @@ authRoutes.post("/token-exchange", async (c) => {
     await rateLimit.hit(redis, ipKey, TOKEN_EXCHANGE_WINDOW);
     throw new HttpError(401, "Invalid collector token");
   }
-  const token = await createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm);
-  return c.json({ access_token: token, token_type: "bearer", user_id: user.id, role: user.role });
+  // Decouple collector_token from administrative privileges: exchanged JWTs carry explicit `collector_exchange` scope
+  // so normal desktop/MCP/daemon APIs work seamlessly while /api/admin/** and sensitive mutations are refused.
+  const token = await createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm, {
+    tokenVersion: normalizeTokenVersion(user.tokenVersion),
+    scope: "collector_exchange",
+  });
+  return c.json({
+    access_token: token,
+    token_type: "bearer",
+    user_id: user.id,
+    role: user.role,
+    scope: "collector_exchange",
+  });
 });
 
 // ---- One-Time QR Pairing (Desktop standalone <-> Mobile App) ----
@@ -445,6 +540,7 @@ authRoutes.post("/pair/create", async (c) => {
   await storePairCode(c, code, {
     user_id: user.id,
     role: user.role,
+    scope: c.get("tokenScope") ?? "full",
     expires_at: Date.now() + PAIR_CODE_TTL_SECONDS * 1000,
   });
   return c.json({ code, expires_in: PAIR_CODE_TTL_SECONDS });
@@ -470,13 +566,20 @@ authRoutes.post("/pair/claim", async (c) => {
     throw new HttpError(401, "配对码无效或已过期，请在桌面端刷新二维码后重试");
   }
 
-  const [user] = await db.select(AUTH_RESPONSE_USER_COLUMNS).from(users).where(eq(users.id, rec.user_id)).limit(1);
+  const [user] = await db
+    .select({ ...AUTH_RESPONSE_USER_COLUMNS, tokenVersion: users.tokenVersion })
+    .from(users)
+    .where(eq(users.id, rec.user_id))
+    .limit(1);
   if (!user || user.status !== "active") {
     throw new HttpError(403, "Account not active");
   }
 
   await record(db, user, "auth.pair_claim", auditRequest(c));
-  const token = await createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm);
+  const token = await createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm, {
+    tokenVersion: normalizeTokenVersion(user.tokenVersion),
+    scope: rec.scope ?? "full",
+  });
   return c.json({
     access_token: token,
     token_type: "bearer",
@@ -547,7 +650,7 @@ authRoutes.get("/github/callback", async (c) => {
   const email = verifiedEmail || String(ghUser.email ?? "").trim() || null;
   if (!email) return fail("github_oauth_failed");
 
-  const ghCols = { id: users.id, email: users.email, role: users.role, status: users.status } as const;
+  const ghCols = { id: users.id, email: users.email, role: users.role, status: users.status, tokenVersion: users.tokenVersion } as const;
   let [user] = await db.select(ghCols).from(users).where(eq(users.githubId, ghId)).limit(1);
   if (!user && verifiedEmail) {
     const [byEmail] = await db.select(ghCols).from(users).where(eq(users.email, verifiedEmail)).limit(1);
@@ -592,7 +695,9 @@ authRoutes.get("/github/callback", async (c) => {
   if (!settings.passwordLogin && user.role !== "owner") return fail("sso_required");
 
   await record(db, user, "auth.github.login", auditRequest(c));
-  const token = await createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm);
+  const token = await createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm, {
+    tokenVersion: normalizeTokenVersion(user.tokenVersion),
+  });
   return c.redirect(`${frontend}/auth/callback#token=${token}&next=${encodeURIComponent(nextPath)}`, 302);
 });
 
@@ -748,14 +853,23 @@ authRoutes.get("/wechat/ticket", async (c) => {
     code = String(randomInt(100000, 1000000));
     if (!(await getTicketData(c, code))) break;
   }
-  await setTicketData(c, code, { status: "pending", openid: null, created_at: Date.now() / 1000 }, 300);
-  return c.json({ ticket: code, expires_in: 300 });
+  // Bind every 6-digit login code to a high-entropy 192-bit client challenge/nonce so third-party
+  // race-condition pollers guessing a 6-digit code can never hijack the resulting JWT.
+  const challenge = randomBytes(24).toString("base64url");
+  await setTicketData(c, code, { status: "pending", openid: null, created_at: Date.now() / 1000, challenge }, 300);
+  const secureFlag = isHttpsRequest(c) ? "; Secure" : "";
+  c.header(
+    "Set-Cookie",
+    `${WECHAT_CHALLENGE_COOKIE}=${challenge}; Path=/api/auth/wechat; Max-Age=300; HttpOnly; SameSite=Lax${secureFlag}`,
+  );
+  return c.json({ ticket: code, challenge, nonce: challenge, expires_in: 300 });
 });
 
 authRoutes.get("/wechat/poll", async (c) => {
   c.header("Cache-Control", "no-cache, no-store, must-revalidate");
   const redis = c.var.deps.redis();
-  const ipKey = `wechat_poll:ip:${requestIp(c) || "unknown"}`;
+  const ip = requestIp(c) || "unknown";
+  const ipKey = `wechat_poll:ip:${ip}`;
   await rateLimit.check(redis, ipKey, WECHAT_POLL_MAX_PER_IP);
   await rateLimit.hit(redis, ipKey, WECHAT_POLL_WINDOW);
 
@@ -764,6 +878,24 @@ authRoutes.get("/wechat/poll", async (c) => {
   const data = await getTicketData(c, ticket);
   if (!data) return c.json({ status: "not_found" });
   if (Date.now() / 1000 - (data.created_at || 0) > 300) return c.json({ status: "expired" });
+
+  // Require matching client challenge/nonce (via query param, header, or same-origin HttpOnly cookie)
+  // BEFORE revealing status or consuming the ticket.
+  if (data.challenge) {
+    const failKey = `wechat_poll_challenge_fail:ip:${ip}`;
+    await rateLimit.check(redis, failKey, WECHAT_CHALLENGE_FAIL_MAX_PER_IP);
+    const providedChallenge =
+      c.req.query("challenge") ||
+      c.req.query("nonce") ||
+      c.req.header("x-wechat-challenge") ||
+      c.req.header("x-wechat-nonce") ||
+      readCookie(c.req.header("cookie"), WECHAT_CHALLENGE_COOKIE);
+    if (!providedChallenge || !safeEqual(providedChallenge, data.challenge)) {
+      await rateLimit.hit(redis, failKey, WECHAT_POLL_WINDOW);
+      throw new HttpError(403, "Invalid or missing ticket challenge");
+    }
+  }
+
   if (data.status !== "success" || !data.openid) return c.json({ status: "pending" });
 
   // Atomically consume the completed ticket BEFORE issuing any JWT so concurrent polls cannot mint duplicate tokens.
@@ -772,7 +904,7 @@ authRoutes.get("/wechat/poll", async (c) => {
 
   const { db, settings } = c.var.deps;
   const openid = consumed.openid;
-  const wxCols = { id: users.id, role: users.role, status: users.status } as const;
+  const wxCols = { id: users.id, role: users.role, status: users.status, tokenVersion: users.tokenVersion } as const;
   let [user] = await db.select(wxCols).from(users).where(eq(users.wechatOpenid, openid)).limit(1);
   if (!user) {
     const regMode = await resolveEffectiveRegistrationMode(db, settings, c.var.deps.redis());
@@ -812,6 +944,10 @@ authRoutes.get("/wechat/poll", async (c) => {
   if (user.status !== "active") return c.json({ status: "account_disabled", detail: "账号已被停用" });
   if (!settings.passwordLogin && user.role !== "owner") return c.json({ status: "sso_required", detail: "请使用企业账号登录" });
 
-  const token = await createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm);
+  const secureFlag = isHttpsRequest(c) ? "; Secure" : "";
+  c.header("Set-Cookie", `${WECHAT_CHALLENGE_COOKIE}=; Path=/api/auth/wechat; Max-Age=0; HttpOnly; SameSite=Lax${secureFlag}`);
+  const token = await createAccessToken(user.id, user.role, settings.secretKey, settings.accessTokenExpireMinutes, settings.algorithm, {
+    tokenVersion: normalizeTokenVersion(user.tokenVersion),
+  });
   return c.json({ status: "success", access_token: token, user_id: user.id, role: user.role });
 });

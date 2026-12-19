@@ -15,6 +15,7 @@ import { auditRequest, type AppEnv, type Deps } from "../context";
 import type { Db } from "../db/client";
 import {
   accessLogs,
+  askConversations,
   conversationMessages,
   documentEmbeddings,
   documents,
@@ -28,7 +29,7 @@ import {
   syncState,
   users,
 } from "../db/pulled/schema";
-import { HttpError, assertRemoteExec, pathUuid, queryOptionalInt, queryRequiredString, requiredHeader } from "../http";
+import { HttpError, assertRemoteExec, normalizeUuid, pathUuid, queryOptionalInt, queryRequiredString, requiredHeader } from "../http";
 import { optionalNullableString, parseJsonBody, z } from "../lib/validate";
 import { pgToIso } from "../pytime";
 import { loadChatImage, storageKey as chatImageStorageKey } from "../services/chat-images";
@@ -59,7 +60,7 @@ import {
   prefetchReserved,
   recordNegativeStat,
   rememberKnownCache,
-  serverFile,
+  resolveServerFileAccess,
   setCachedStat,
   setInitialChunk,
 } from "../services/device-media-cache";
@@ -380,6 +381,23 @@ async function invalidateDeviceCaches(deps: Deps, userId: string): Promise<void>
   await Promise.all(prefixes.map((p) => cacheDeletePrefix(r, p)));
 }
 
+function conversationOwnerVerifier(db: Db) {
+  return async (convId: string, userId: string): Promise<boolean> => {
+    const validConvId = normalizeUuid(convId);
+    if (!validConvId) return false;
+    try {
+      const [row] = await db
+        .select({ id: askConversations.id })
+        .from(askConversations)
+        .where(and(eq(askConversations.id, validConvId), eq(askConversations.userId, userId)))
+        .limit(1);
+      return Boolean(row);
+    } catch {
+      return false;
+    }
+  };
+}
+
 async function statOnDevices(
   deps: Deps,
   user: UserRow,
@@ -390,14 +408,20 @@ async function statOnDevices(
   cleanPath: string,
   allowSeesAll = true,
 ): Promise<[Record<string, unknown>, string]> {
-  let st = await wsManager.requestFileStat(devToken, cleanPath);
-  const errMsg = String(st.error ?? "").toLowerCase();
-  if (!st.exists && (errMsg.includes("not found") || errMsg.includes("enoent"))) return [st, devToken];
-  if (!st.exists && deviceId !== devToken) st = await wsManager.requestFileStat(deviceId, cleanPath);
-  if (!st.exists && targetMachine?.name) st = await wsManager.requestFileStat(targetMachine.name, cleanPath);
+  const canSeeAll = allowSeesAll && seesAll(user, deps.settings);
+  let st: Record<string, unknown> = { exists: false, error: "offline" };
+  const canProbeDirect = canSeeAll || Boolean(targetMachine && (mids === null || mids.includes(targetMachine.id)));
+  if (canProbeDirect && devToken && devToken !== "auto") {
+    st = await wsManager.requestFileStat(devToken, cleanPath);
+    const errMsg = String(st.error ?? "").toLowerCase();
+    if (!st.exists && (errMsg.includes("not found") || errMsg.includes("enoent"))) return [st, devToken];
+    if (!st.exists && canSeeAll && deviceId !== devToken && deviceId !== "auto") {
+      st = await wsManager.requestFileStat(deviceId, cleanPath);
+    }
+    if (!st.exists && targetMachine?.name) st = await wsManager.requestFileStat(targetMachine.name, cleanPath);
+  }
 
   if (!st.exists && (deviceId === "auto" || !targetMachine)) {
-    const canSeeAll = allowSeesAll && seesAll(user, deps.settings);
     const machineList = canSeeAll
       ? await deps.db.select().from(machines)
       : mids && mids.length
@@ -804,22 +828,33 @@ async function authorizedMachine(c: { var: { deps: Deps }; req: { path: string; 
 }
 
 deviceRoutes.get("/:device_id/files/locate", async (c) => {
+  const { db, settings } = c.var.deps;
   const user = await currentUser(c);
   const deviceId = c.req.param("device_id");
   const pathParam = queryRequiredString(c, "path");
   const { targetMachine, mids } = await authorizedMachine(c, deviceId, user);
+  const allowSeesAll = seesAll(user, settings);
+  if (!allowSeesAll && deviceId !== "auto" && (!targetMachine || (mids !== null && !mids.includes(targetMachine.id)))) {
+    throw new HttpError(403, "Device access denied");
+  }
   const cleanPath = cleanDevicePath(pathParam);
   const userScope = userCacheScope(user);
   const devScope = targetMachine?.collectorTokenHash || deviceId;
 
   if (
-    (await serverFile(cleanPath)) ||
-    lookupKnownCache(userScope, devScope, cleanPath) !== null ||
-    (chatImageStorageKey(user.id, cleanPath) && (await loadChatImage(c.var.deps.settings, user.id, cleanPath))) ||
-    (chatAttachmentRefKey(user.id, cleanPath) && (await headChatAttachment(c.var.deps.settings, user.id, cleanPath)))
+    (chatImageStorageKey(user.id, cleanPath) && (await loadChatImage(settings, user.id, cleanPath))) ||
+    (chatAttachmentRefKey(user.id, cleanPath) && (await headChatAttachment(settings, user.id, cleanPath))) ||
+    lookupKnownCache(userScope, devScope, cleanPath) !== null
   ) {
     return c.json({ local: true });
   }
+  const srvRes = await resolveServerFileAccess(cleanPath, {
+    userId: user.id,
+    allowSeesAll,
+    verifyConversationOwner: conversationOwnerVerifier(db),
+  });
+  if (srvRes.status === "forbidden") throw new HttpError(403, "File access denied");
+  if (srvRes.status === "ok") return c.json({ local: true });
   const cached = await getCachedStat(cleanPath, userScope);
   if (cached && cached[0] > 0) {
     const sharedKey = diskCacheKey(userScope, cached[1], cleanPath, cached[0]);
@@ -922,6 +957,7 @@ async function handleStreamDeviceFile(c: Context<AppEnv>, filenameParam?: string
   const mids = await userMachineIds(db, user, settings);
   const allowSeesAll = !isShareAccess && seesAll(user, settings);
   if (!allowSeesAll) {
+    if (deviceId !== "auto" && !targetMachine) throw new HttpError(403, "Device access denied");
     if (targetMachine && mids !== null && !mids.includes(targetMachine.id)) throw new HttpError(403, "Device access denied");
     if (isShareAccess && (!targetMachine || (mids !== null && !mids.includes(targetMachine.id)))) {
       throw new HttpError(403, "Device access denied");
@@ -976,8 +1012,18 @@ async function handleStreamDeviceFile(c: Context<AppEnv>, filenameParam?: string
   let cacheKey = "";
   let totalSize = 0;
 
-  let srvCopy = await serverFile(cleanPath);
-  if (!srvCopy && cleanPath.includes("_720p")) srvCopy = await serverFile(cleanPath.replace("_720p", ""));
+  const serverAccessOpts = {
+    userId: user.id,
+    allowSeesAll,
+    verifyConversationOwner: conversationOwnerVerifier(db),
+  };
+  let srvRes = await resolveServerFileAccess(cleanPath, serverAccessOpts);
+  if (srvRes.status === "forbidden") throw new HttpError(403, "File access denied");
+  if (srvRes.status === "not_found" && cleanPath.includes("_720p")) {
+    srvRes = await resolveServerFileAccess(cleanPath.replace("_720p", ""), serverAccessOpts);
+    if (srvRes.status === "forbidden") throw new HttpError(403, "File access denied");
+  }
+  const srvCopy = srvRes.status === "ok" ? srvRes.path : null;
   let isLocal = srvCopy !== null;
   let isSharedCache = false;
   if (srvCopy) cleanPath = srvCopy;
@@ -1064,7 +1110,7 @@ async function handleStreamDeviceFile(c: Context<AppEnv>, filenameParam?: string
       cluster.spawn(() =>
         backgroundPrefetchMedia({
           devToken,
-          deviceId,
+          deviceId: allowSeesAll ? deviceId : devToken,
           targetMachineName: targetMachine?.name ?? null,
           cleanPath: rawCleanPath,
           totalSize,
@@ -1117,7 +1163,9 @@ async function handleStreamDeviceFile(c: Context<AppEnv>, filenameParam?: string
   let initialHandled = false;
   const fetchChunk = async (offset: number, length: number): Promise<Buffer | null> => {
     let ch = await wsManager.requestFileChunk(finalDevToken, streamPath, offset, length);
-    if ((!ch || !ch.length) && deviceId !== finalDevToken) ch = await wsManager.requestFileChunk(deviceId, streamPath, offset, length);
+    if ((!ch || !ch.length) && allowSeesAll && deviceId !== finalDevToken && deviceId !== "auto") {
+      ch = await wsManager.requestFileChunk(deviceId, streamPath, offset, length);
+    }
     if ((!ch || !ch.length) && finalTargetName) ch = await wsManager.requestFileChunk(finalTargetName, streamPath, offset, length);
     return ch;
   };

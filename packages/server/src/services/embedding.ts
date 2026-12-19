@@ -9,7 +9,7 @@ import type { Settings } from "../config";
 import type { Db } from "../db/client";
 import { conversationMessages, documentEmbeddings, documents, machines, users } from "../db/pulled/schema";
 import { cluster } from "./cluster";
-import { modelEndpointViolation } from "./enterprise-policy";
+import { isExplicitlyAllowedModelHost, modelEndpointViolation } from "./enterprise-policy";
 import { metrics } from "./metrics";
 import { isStandaloneMode, safeFetch } from "./safe-fetch";
 import { revealLlmSettings } from "./secret-box";
@@ -214,7 +214,6 @@ async function embedBatch(settings: Settings, batch: string[], timeoutMs: number
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   const userCustom = isUserCustomEmbedding(settings);
-  const allowPrivate = !userCustom || isStandaloneMode(settings) || Boolean((settings.allowedModelHosts || "").trim());
   try {
     if (settings.embeddingProvider === "openai") {
       const headers: Record<string, string> = { "content-type": "application/json" };
@@ -224,6 +223,7 @@ async function embedBatch(settings: Settings, batch: string[], timeoutMs: number
       const endpoint = /\/embeddings$/i.test(settings.embeddingApiUrl)
         ? settings.embeddingApiUrl
         : `${settings.embeddingApiUrl}/embeddings`;
+      const allowPrivate = !userCustom || isStandaloneMode(settings) || isExplicitlyAllowedModelHost(endpoint, settings);
       const resp = await safeFetch(
         endpoint,
         {
@@ -250,6 +250,7 @@ async function embedBatch(settings: Settings, batch: string[], timeoutMs: number
     const endpoint = /\/embed$/i.test(settings.embeddingServerUrl)
       ? settings.embeddingServerUrl
       : `${settings.embeddingServerUrl}/embed`;
+    const allowPrivate = !userCustom || isStandaloneMode(settings) || isExplicitlyAllowedModelHost(endpoint, settings);
     const resp = await safeFetch(
       endpoint,
       {

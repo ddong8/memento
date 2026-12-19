@@ -107,6 +107,7 @@ describe("standalone webUpstream proxy", () => {
       version: "standalone-test",
       db: "ok",
       redis: "local",
+      cluster: "local",
       web: "ok",
     });
 

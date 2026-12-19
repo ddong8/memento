@@ -1,6 +1,6 @@
 // /api/profile: resident profile review/publish, device injection, avatar, blueprints & account deletion
 // (server/server/api/profile.py).
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createPrivateKey, randomUUID, sign } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
@@ -61,7 +61,21 @@ const MCP_TOOLS = new Set(["claude_code", "codex", "antigravity", "cursor"]);
 const CODE_BLUEPRINT_CLIENT = [1, 0, 134] as const;
 const LEGACY_GENERATOR = "project_blueprint.v20261123.mjs";
 const BP_GENERATOR_VERSION_RE = /^(?:(?:export\s+)?(?:const|let|var)\s+)?BLUEPRINT_SCRIPT_VERSION\s*=\s*(\d+)/m;
-const bpGeneratorCache = new Map<string, [number, { version: number; hash: string; content: string }]>();
+const bpGeneratorCache = new Map<string, [number, { version: number; hash: string; sha256: string; content: string }]>();
+
+/** Signs UTF-8 blueprint script content using an Ed25519 PEM private key (`MEMENTO_BLUEPRINT_SIGNING_KEY`). */
+export function signBlueprintContent(content: string, privateKeyPem?: string): string | null {
+  const rawPem = (privateKeyPem ?? process.env.MEMENTO_BLUEPRINT_SIGNING_KEY ?? "").trim();
+  if (!rawPem) return null;
+  try {
+    const normalizedPem = rawPem.includes("\\n") ? rawPem.replace(/\\n/g, "\n") : rawPem;
+    const keyObj = createPrivateKey(normalizedPem.trim());
+    if (keyObj.asymmetricKeyType !== "ed25519") return null;
+    return sign(null, Buffer.from(content, "utf8"), keyObj).toString("base64");
+  } catch {
+    return null;
+  }
+}
 
 function profileOut(p: UserProfileRow | null) {
   if (!p) return null;
@@ -129,7 +143,7 @@ function wantsLegacyGenerator(collectorVersion: string | null | undefined): bool
   return false;
 }
 
-function getBlueprintGeneratorBundle(legacy = false): { version: number; hash: string; content: string } | null {
+function getBlueprintGeneratorBundle(legacy = false): { version: number; hash: string; sha256: string; content: string } | null {
   const name = legacy ? `legacy/${LEGACY_GENERATOR}` : "project_blueprint.mjs";
   const here = dirname(fileURLToPath(import.meta.url));
   const candidates = [
@@ -146,10 +160,11 @@ function getBlueprintGeneratorBundle(legacy = false): { version: number; hash: s
     const hit = bpGeneratorCache.get(found);
     if (hit && hit[0] === mtime) return hit[1];
     const content = readFileSync(found, "utf8");
-    const hash = createHash("sha256").update(content, "utf8").digest("hex").slice(0, 16);
+    const sha256 = createHash("sha256").update(content, "utf8").digest("hex");
+    const hash = sha256.slice(0, 16);
     const vm = BP_GENERATOR_VERSION_RE.exec(content);
     const version = vm ? Number(vm[1]) : 1;
-    const bundle = { version, hash, content };
+    const bundle = { version, hash, sha256, content };
     bpGeneratorCache.set(found, [mtime, bundle]);
     return bundle;
   } catch {
@@ -234,7 +249,17 @@ profileRoutes.get("/blueprint-generator", async (c) => {
   const ver = c.req.header("x-collector-version") ?? null;
   const bundle = getBlueprintGeneratorBundle(wantsLegacyGenerator(ver));
   if (!bundle) throw new HttpError(404, "Blueprint generator not found on server");
-  return c.json(bundle);
+  const signingKey = c.var.deps.settings.blueprintSigningKey || process.env.MEMENTO_BLUEPRINT_SIGNING_KEY || "";
+  const signature = signBlueprintContent(bundle.content, signingKey);
+  c.header("X-Blueprint-SHA256", bundle.sha256);
+  if (signature) c.header("X-Blueprint-Signature", signature);
+  return c.json({
+    version: bundle.version,
+    hash: bundle.hash,
+    sha256: bundle.sha256,
+    ...(signature ? { signature } : {}),
+    content: bundle.content,
+  });
 });
 
 profileRoutes.get("/injection", async (c) => {
@@ -275,7 +300,7 @@ profileRoutes.get("/injection", async (c) => {
     targets: profileTargets(machine),
     guards: { completion_evidence: guardTools(user, machine) },
     blueprint: { auto: blueprintAutoEnabled(user) },
-    blueprint_generator: bpBundle ? { version: bpBundle.version, hash: bpBundle.hash } : null,
+    blueprint_generator: bpBundle ? { version: bpBundle.version, hash: bpBundle.hash, sha256: bpBundle.sha256 } : null,
   };
   await cacheSet(redis, cacheKey, res, 60).catch(() => {});
   return c.json(res);

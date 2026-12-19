@@ -208,7 +208,11 @@ export async function ownedScheduledTask(db: Db, user: UserRow, sid: string): Pr
 
 let schedulerTimer: NodeJS.Timeout | null = null;
 
-export function startScheduledTaskRunner(db: Db, settings?: { remoteExec: boolean }): void {
+export function startScheduledTaskRunner(
+  db: Db,
+  settings?: { remoteExec: boolean; enableScheduler?: boolean },
+): void {
+  if (settings?.enableScheduler === false) return;
   if (schedulerTimer) return;
   const tick = async () => {
     try {
@@ -220,6 +224,10 @@ export function startScheduledTaskRunner(db: Db, settings?: { remoteExec: boolea
   };
   schedulerTimer = setInterval(() => void tick(), 60_000);
   schedulerTimer.unref?.();
+}
+
+export function isScheduledTaskRunnerActive(): boolean {
+  return schedulerTimer !== null;
 }
 
 export async function stopScheduledTaskRunner(): Promise<void> {

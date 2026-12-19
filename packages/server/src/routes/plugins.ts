@@ -16,6 +16,7 @@ import {
   serverHasStudioEngine,
 } from "../services/plugins";
 import { isSameOrigin, verifyPublicUrl } from "../services/public-address";
+import { safeFetch, SsrfBlockedError } from "../services/safe-fetch";
 import { reveal } from "../services/secret-box";
 import { asObj } from "../utils/common";
 
@@ -130,13 +131,17 @@ pluginRoutes.post("/:pluginId/test", async (c) => {
     let base: string;
     let token: string;
     const useServerDefault = Boolean(merged.use_server_default && serverHasStudioEngine(settings));
+    let trustedDefault = false;
     if (useServerDefault) {
       base = (settings.studioFilmkitUrl || "").trim().replace(/\/+$/, "");
       token = (settings.studioFilmkitToken || "").trim();
+      trustedDefault = true;
     } else {
       base = String(merged.filmkit_url ?? "").trim().replace(/\/+$/, "");
       token = typeof merged.filmkit_token === "string" && merged.filmkit_token ? reveal(merged.filmkit_token, settings) : "";
-      if (!isSameOrigin(base, settings.studioFilmkitUrl)) {
+      if (isSameOrigin(base, settings.studioFilmkitUrl)) {
+        trustedDefault = true;
+      } else {
         const checked = await verifyPublicUrl(base);
         if (!checked.ok) {
           return c.json({ ok: false, latency_ms: 0, message: `演播台地址被安全策略拦截: ${checked.reason}` });
@@ -145,7 +150,7 @@ pluginRoutes.post("/:pluginId/test", async (c) => {
     }
     const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
     try {
-      const r = await fetch(`${base}/health`, { headers, redirect: "manual", signal: AbortSignal.timeout(8000) });
+      const r = await safeFetch(`${base}/health`, { headers, signal: AbortSignal.timeout(8000) }, { allowPrivate: trustedDefault });
       await r.body?.cancel().catch(() => {});
       const ms = Math.floor(performance.now() - t0);
       if (r.status === 200) return c.json({ ok: true, latency_ms: ms, message: `演播台引擎连接正常 (${ms} ms)` });
@@ -155,6 +160,7 @@ pluginRoutes.post("/:pluginId/test", async (c) => {
       return c.json({ ok: false, latency_ms: ms, message: `演播台引擎返回 HTTP ${r.status}` });
     } catch (e) {
       const ms = Math.floor(performance.now() - t0);
+      if (e instanceof SsrfBlockedError) return c.json({ ok: false, latency_ms: ms, message: e.message });
       const isTimeout = (e as Error)?.name === "TimeoutError" || (e as Error)?.name === "AbortError";
       return c.json({ ok: false, latency_ms: ms, message: isTimeout ? "演播台引擎连接超时" : "无法连接演播台引擎" });
     }
@@ -169,10 +175,10 @@ pluginRoutes.post("/:pluginId/test", async (c) => {
     const token = typeof merged.api_token === "string" && merged.api_token ? reveal(merged.api_token, settings) : "";
     const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
     try {
-      let r = await fetch(`${base}/health`, { headers, redirect: "manual", signal: AbortSignal.timeout(8000) });
+      let r = await safeFetch(`${base}/health`, { headers, signal: AbortSignal.timeout(8000) }, { allowPrivate: false });
       if (r.status === 404) {
         await r.body?.cancel().catch(() => {});
-        r = await fetch(`${base}/`, { headers, redirect: "manual", signal: AbortSignal.timeout(8000) });
+        r = await safeFetch(`${base}/`, { headers, signal: AbortSignal.timeout(8000) }, { allowPrivate: false });
       }
       await r.body?.cancel().catch(() => {});
       const ms = Math.floor(performance.now() - t0);
@@ -183,6 +189,7 @@ pluginRoutes.post("/:pluginId/test", async (c) => {
       return c.json({ ok: false, latency_ms: ms, message: `服务异常返回 HTTP ${r.status}` });
     } catch (e) {
       const ms = Math.floor(performance.now() - t0);
+      if (e instanceof SsrfBlockedError) return c.json({ ok: false, latency_ms: ms, message: e.message });
       const isTimeout = (e as Error)?.name === "TimeoutError" || (e as Error)?.name === "AbortError";
       return c.json({ ok: false, latency_ms: ms, message: isTimeout ? "推送服务连接超时" : "无法连接推送服务" });
     }

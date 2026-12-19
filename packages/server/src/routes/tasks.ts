@@ -776,7 +776,7 @@ taskRoutes.get("", async (c) => {
   const status = c.req.query("status");
   const parentTaskId = c.req.query("parent_task_id");
   const runningOnly = c.req.query("running_only") === "1" || c.req.query("running_only") === "true";
-  const limit = Math.min(queryInt(c, "limit", 50), 200);
+  const limit = queryInt(c, "limit", 50, { ge: 1, le: 200 });
 
   const conds = [];
   if (!seesAll(user, settings)) conds.push(eq(deviceTasks.userId, user.id));

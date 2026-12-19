@@ -142,6 +142,8 @@ export async function jsonBody<R extends string, O extends string>(
 }
 
 /** An integer query parameter with FastAPI's Query(default, ge=, le=) checks and 422s. */
+export const MAX_PAGINATION_OFFSET = 100_000;
+
 export function queryInt(c: Context, name: string, fallback: number, bounds: { ge?: number; le?: number } = {}): number {
   const raw = c.req.query(name);
   if (raw === undefined) return fallback;

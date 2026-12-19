@@ -72,7 +72,7 @@ planRoutes.post("", async (c) => {
 
 planRoutes.get("", async (c) => {
   const user = await currentUser(c);
-  const limit = Math.max(1, Math.min(queryInt(c, "limit", 30), 100));
+  const limit = queryInt(c, "limit", 30, { ge: 1, le: 100 });
   const rows = await c.var.deps.db
     .select()
     .from(agentPlans)

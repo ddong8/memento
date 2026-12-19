@@ -20,6 +20,7 @@ import type { Duplex } from "node:stream";
 
 import { WebSocket, WebSocketServer } from "ws";
 
+import { extractClientIpFromNodeHeaders, isTrustedProxyIp } from "../client-ip";
 import { loadSettings, type Settings } from "../config";
 import { readBoundedBody } from "../gzip-request";
 import { cluster, OWN_TTL, PREFIX } from "./cluster";
@@ -139,6 +140,7 @@ export interface RelayTunnelOptions {
   maxPendingPerTunnel?: number;
   remotePendingTtlMs?: number;
   connectRateLimitPerMin?: number;
+  trustProxy?: boolean;
 }
 
 export class RelayCapacityError extends Error {
@@ -148,17 +150,10 @@ export class RelayCapacityError extends Error {
   }
 }
 
-function extractUpgradeIp(req: IncomingMessage): string {
-  const cf = req.headers["cf-connecting-ip"];
-  if (typeof cf === "string" && cf.trim()) return cf.trim();
-  const xff = req.headers["x-forwarded-for"];
-  if (typeof xff === "string" && xff.trim()) {
-    const first = xff.split(",", 1)[0]?.trim();
-    if (first) return first;
-  }
-  const xri = req.headers["x-real-ip"];
-  if (typeof xri === "string" && xri.trim()) return xri.trim();
-  return req.socket?.remoteAddress || "unknown";
+export function extractUpgradeIp(req: IncomingMessage, opts?: { trustProxy?: boolean }): string {
+  const peer = req.socket?.remoteAddress ?? null;
+  const ip = extractClientIpFromNodeHeaders(req.headers, peer, opts);
+  return ip || peer || "unknown";
 }
 
 export interface RelayClusterLike {
@@ -196,11 +191,16 @@ function normalizeOriginHost(raw: string): string {
   }
 }
 
-function requestIncomingHost(req: Request): string {
-  const xfh = req.headers.get("x-forwarded-host");
-  if (xfh && xfh.trim()) {
-    const first = xfh.split(",", 1)[0]?.trim();
-    if (first) return normalizeOriginHost(first);
+function requestIncomingHost(req: Request, opts?: { peerAddress?: string | null; trustProxy?: boolean }): string {
+  const allowForwarded =
+    opts?.trustProxy === true ||
+    (opts?.peerAddress !== undefined ? isTrustedProxyIp(opts.peerAddress) : true);
+  if (allowForwarded) {
+    const xfh = req.headers.get("x-forwarded-host");
+    if (xfh && xfh.trim()) {
+      const first = xfh.split(",", 1)[0]?.trim();
+      if (first) return normalizeOriginHost(first);
+    }
   }
   const host = req.headers.get("host");
   if (host && host.trim()) return normalizeOriginHost(host);
@@ -219,24 +219,29 @@ export class RelayTunnelManager {
   private maxPendingPerTunnel: number;
   private remotePendingTtlMs: number;
   private connectRateLimitPerMin: number;
+  private trustProxy: boolean;
 
   constructor(
     private readonly cl: RelayClusterLike = cluster,
     opts: RelayTunnelOptions = {},
   ) {
+    const loaded = loadSettings();
     this.resChannel = `${PREFIX}relay-res:${this.cl.podId}`;
-    this.publicOrigin = (opts.publicOrigin ?? loadSettings().relayPublicOrigin ?? "").trim().replace(/\/+$/, "");
+    this.publicOrigin = (opts.publicOrigin ?? loaded.relayPublicOrigin ?? "").trim().replace(/\/+$/, "");
     this.publicOriginHost = normalizeOriginHost(this.publicOrigin);
     this.maxTunnels = Math.max(1, opts.maxTunnels ?? RELAY_DEFAULT_MAX_TUNNELS);
     this.maxPendingPerTunnel = Math.max(1, opts.maxPendingPerTunnel ?? RELAY_DEFAULT_MAX_PENDING_PER_TUNNEL);
     this.remotePendingTtlMs = Math.max(1000, opts.remotePendingTtlMs ?? RELAY_REMOTE_PENDING_TTL_MS);
     this.connectRateLimitPerMin = Math.max(1, opts.connectRateLimitPerMin ?? RELAY_CONNECT_RATE_LIMIT_MAX);
+    this.trustProxy = opts.trustProxy ?? loaded.trustProxy;
     this.bindCluster();
   }
 
   /** Apply runtime settings (e.g. from loadSettings at server boot). */
   configure(
-    opts: RelayTunnelOptions | Pick<Settings, "relayPublicOrigin" | "relayMaxTunnels" | "relayMaxPendingPerTunnel" | "relayConnectRateLimitPerMin">,
+    opts:
+      | RelayTunnelOptions
+      | Pick<Settings, "relayPublicOrigin" | "relayMaxTunnels" | "relayMaxPendingPerTunnel" | "relayConnectRateLimitPerMin" | "trustProxy">,
   ): void {
     if ("relayPublicOrigin" in opts) {
       this.publicOrigin = (opts.relayPublicOrigin || "").trim().replace(/\/+$/, "");
@@ -244,6 +249,7 @@ export class RelayTunnelManager {
       this.maxTunnels = Math.max(1, opts.relayMaxTunnels || RELAY_DEFAULT_MAX_TUNNELS);
       this.maxPendingPerTunnel = Math.max(1, opts.relayMaxPendingPerTunnel || RELAY_DEFAULT_MAX_PENDING_PER_TUNNEL);
       this.connectRateLimitPerMin = Math.max(1, opts.relayConnectRateLimitPerMin || RELAY_CONNECT_RATE_LIMIT_MAX);
+      this.trustProxy = Boolean(opts.trustProxy);
       return;
     }
     if (opts.publicOrigin !== undefined) {
@@ -254,6 +260,7 @@ export class RelayTunnelManager {
     if (opts.maxPendingPerTunnel !== undefined) this.maxPendingPerTunnel = Math.max(1, opts.maxPendingPerTunnel);
     if (opts.remotePendingTtlMs !== undefined) this.remotePendingTtlMs = Math.max(1000, opts.remotePendingTtlMs);
     if (opts.connectRateLimitPerMin !== undefined) this.connectRateLimitPerMin = Math.max(1, opts.connectRateLimitPerMin);
+    if (opts.trustProxy !== undefined) this.trustProxy = Boolean(opts.trustProxy);
   }
 
   get configuredPublicOrigin(): string {
@@ -668,7 +675,12 @@ export class RelayTunnelManager {
   }
 
   /** Forward an incoming HTTP/SSE request to the connected desktop (local pod or peer replica). */
-  async forwardHttp(tunnelId: string, req: Request, forwardPath: string): Promise<Response> {
+  async forwardHttp(
+    tunnelId: string,
+    req: Request,
+    forwardPath: string,
+    forwardOpts?: { peerAddress?: string | null; trustProxy?: boolean },
+  ): Promise<Response> {
     if (!isValidTunnelId(tunnelId)) {
       return new Response(JSON.stringify({ detail: "Invalid tunnel ID", code: "invalid_tunnel" }), {
         status: 400,
@@ -715,7 +727,11 @@ export class RelayTunnelManager {
 
     const reqId = randomUUID().replaceAll("-", "");
     const targetOwner = ownerPod;
-    const isIsolatedOrigin = Boolean(this.publicOriginHost && requestIncomingHost(req) === this.publicOriginHost);
+    const isIsolatedOrigin = Boolean(
+      this.publicOriginHost &&
+        requestIncomingHost(req, { peerAddress: forwardOpts?.peerAddress, trustProxy: forwardOpts?.trustProxy ?? this.trustProxy }) ===
+          this.publicOriginHost,
+    );
 
     return new Promise<Response>((resolve) => {
       const releaseSlot = () => {
@@ -873,7 +889,7 @@ export class RelayTunnelManager {
       const rawUrl = req.url || "/";
       const pathname = new URL(rawUrl, "http://localhost").pathname;
       if (pathname !== "/api/relay/connect") return;
-      const clientIp = extractUpgradeIp(req);
+      const clientIp = extractUpgradeIp(req, { trustProxy: this.trustProxy });
       if (!this.allowConnectFromIp(clientIp)) {
         try {
           socket.write("HTTP/1.1 429 Too Many Requests\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nToo many relay connect attempts");

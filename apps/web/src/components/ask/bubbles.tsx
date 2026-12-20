@@ -268,6 +268,7 @@ function OriginChip({ origin }: { origin: string }) {
 export function cleanUserMessage(raw: string): string {
   if (!raw) return "";
   return raw
+    .replace(/^\[只在这里改代码\] 代码在「[^\n]+」上[\s\S]*?(?:不要在这台执行机上安装依赖、跑测试或构建。(?:\s*\r?\n-{3,}\s*(?:\r?\n+|$))?|\r?\n-{3,}\s*(?:\r?\n+|$))\s*/g, "")
     .replace(/^【用户上传了图片[\s\S]*?提示:[^\n]*\n*/g, "")
     .replace(/【用户上传了图片[\s\S]*?】/g, "")
     .replace(/^【用户上传了附件[\s\S]*?提示:[^\n]*(?:\n注意:[^\n]*(?:\n```[\s\S]*?```)?)?\n*/g, "")

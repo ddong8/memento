@@ -112,16 +112,21 @@ export function safeDecodePbtxtString(s: string): string {
 }
 
 export function stripInjectedContext(content: string): string {
-  let res = stripMementoContext(content);
-  for (const pat of INJECTED_CONTEXT_RES) {
-    const next = res.replace(pat, "");
-    if (next !== res) {
-      res = next;
-      break;
+  let res = content;
+  for (let pass = 0; pass < 8; pass++) {
+    const before = res;
+    res = stripMementoContext(res);
+    for (const pat of INJECTED_CONTEXT_RES) {
+      const next = res.replace(pat, "");
+      if (next !== res) {
+        res = next;
+        break;
+      }
     }
+    if (res.startsWith("用户: ")) res = res.slice(4);
+    else if (res.startsWith("用户：")) res = res.slice(3);
+    if (res === before) break;
   }
-  if (res.startsWith("用户: ")) res = res.slice(4);
-  else if (res.startsWith("用户：")) res = res.slice(3);
   return res;
 }
 

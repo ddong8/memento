@@ -42,6 +42,10 @@ describe("ExecutionCard & Ask Bubble Visual Beautification & Sanitization", () =
 
       const sysMsg = "<SYSTEM_MESSAGE>Session resumed</SYSTEM_MESSAGE>请帮我排查问题";
       expect(cleanUserMessage(sysMsg)).toBe("请帮我排查问题");
+
+      const execWrapped =
+        "[只在这里改代码] 代码在「Mac」上，你在另一台设备（执行机）上它的副本里工作：\n5) 不要在这台执行机上安装依赖、跑测试或构建。\n\n---\n\n都优化好了吗";
+      expect(cleanUserMessage(execWrapped)).toBe("都优化好了吗");
     });
 
     it("handles plain text without modifications", () => {

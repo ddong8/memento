@@ -23,8 +23,13 @@ describe("agents' injected instructions", () => {
     expect(isAgentInjectedMessage(AGENTS_OLD)).toBe(true);
     expect(isAgentInjectedMessage("<user_instructions>\n规则\n</user_instructions>")).toBe(true);
     expect(isAgentInjectedMessage("<environment_context>\n<cwd>/x</cwd>\n</environment_context>")).toBe(true);
+    expect(isAgentInjectedMessage("【完成守门员交付前拦截】你刚才修改了文件并宣称已完成")).toBe(true);
+    expect(isAgentInjectedMessage("<command-args></command-args>")).toBe(true);
+    expect(isAgentInjectedMessage("<task-notification>\ndone\n</task-notification>")).toBe(true);
+    expect(isAgentInjectedMessage("<local-command-stdout>ok</local-command-stdout>")).toBe(true);
     expect(isAgentInjectedMessage("这个项目是做什么的")).toBe(false);
     expect(isAgentInjectedMessage("帮我看看 AGENTS.md instructions 这段怎么写")).toBe(false);
+    expect(isAgentInjectedMessage("帮我查一下【完成守门员交付前拦截】的触发条件")).toBe(false);
   });
 
   it("drops them when parsing a Codex session", () => {
@@ -66,6 +71,55 @@ describe("conversations synced from a session", () => {
       "codex",
     );
     expect(turns.filter((t) => t.role === "user").map((t) => t.content)).toEqual(["这个项目是做什么的", "在吗"]);
+  });
+
+  it("strips image, attachment, and remote source-exec wrappers stacked in any order", () => {
+    const img1 =
+      "【用户上传了图片 #1】\n本地文件路径: /tmp/memento_images/conv-1/image_abc_1.webp\n提示: 你可以使用视觉/文件查看工具（如 Read / view_file）直接读取该文件进行图像分析。";
+    const img2 =
+      "【用户上传了图片 #2】\r\n本地文件路径: C:\\Users\\me\\tmp\\image_abc_2.png\r\n提示: 你可以使用视觉/文件查看工具（如 Read / view_file）直接读取该文件进行图像分析。";
+    const att =
+      "【用户上传了附件 #1（文档）】\n文件名: spec.pdf (12 KB, application/pdf)\n本地文件路径: /tmp/memento_attachments/conv-1/spec.pdf\n提示: 请用工具读取该文件。\n注意: 目标设备客户端版本较旧，已附带提取后的文本内容：\n```\nhello\n```";
+    const execHint = [
+      "[只在这里改代码] 代码在「haixingdeMac-mini」上，你在另一台设备（执行机）上它的副本里工作。这台执行机只用来读和改代码，其余操作全部在「haixingdeMac-mini」上做：",
+      "1) 测试一律用 `memento-source`。",
+      "5) 不要在这台执行机上安装依赖、跑测试或构建。",
+    ].join("\n");
+
+    expect(stripMementoContext(`${img1}\n\n这个怎么有两条线啊`)).toBe("这个怎么有两条线啊");
+    expect(stripMementoContext(`${img1}\n\n${img2}\n\n对比两张图`)).toBe("对比两张图");
+    expect(stripMementoContext(`${att}\n\n总结这份文档`)).toBe("总结这份文档");
+    expect(stripMementoContext(`${execHint}\n\n---\n\n都优化好了吗`)).toBe("都优化好了吗");
+    expect(
+      stripInjectedContext(`<memento_context>\n${MIND}\n</memento_context>\n\n${execHint}\n\n---\n\n${img1}\n\n${att}\n\n最终问题`),
+    ).toBe("最终问题");
+    // Real user question mentioning brackets must remain untouched
+    expect(stripMementoContext("请问 [只在这里改代码] 的逻辑在哪里")).toBe("请问 [只在这里改代码] 的逻辑在哪里");
+  });
+
+  it("drops completion-guard intercept prompts even when wrapped behind source-exec hint", () => {
+    const execHint =
+      "[只在这里改代码] 代码在「Mac」上，你在另一台设备（执行机）上它的副本里工作：\n5) 不要在这台执行机上安装依赖、跑测试或构建。\n\n---\n\n";
+    const guardPrompt = `${execHint}【完成守门员交付前拦截】你刚才的回复宣称已完成/修复，但最后一次验证命令执行失败。`;
+    const turns = messagesToTurns(
+      [
+        row(1, "user", "修一下构建"),
+        row(2, "assistant", "修好了"),
+        row(3, "user", guardPrompt),
+        row(4, "assistant", "已重跑验证并确认通过"),
+      ] as never,
+      "codex",
+    );
+    expect(turns.filter((t) => t.role === "user").map((t) => t.content)).toEqual(["修一下构建"]);
+    const norm = normalizeTimeline([
+      { role: "user", content: "修一下构建", created_at: "2026-12-20T01:00:00Z" },
+      { role: "assistant", content: "修好了", created_at: "2026-12-20T01:01:00Z" },
+      { role: "user", content: guardPrompt, created_at: "2026-12-20T01:01:05Z", line_number: 3 },
+    ] as never);
+    expect(norm.turns.map((t) => [t.role, t.content])).toEqual([
+      ["user", "修一下构建"],
+      ["assistant", "修好了"],
+    ]);
   });
 
   it("conversations that already have them are cleaned on the next sync", () => {

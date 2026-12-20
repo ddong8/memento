@@ -11,7 +11,7 @@ import { askConversations, askConversationTurns } from "../db/pulled/schema";
 import { logServerDiagIfUnexpected } from "../diag-log";
 import { signTurnAttachments, type ChatAttachment } from "./chat-attachments";
 import { isJunkOrUuidTitle } from "./ingest-service";
-import { dropCopiesOfRun, stepsToToolCalls, type TimelineTurn } from "./session-timeline";
+import { dropCopiesOfRun, normalizeTimeline, stepsToToolCalls, type TimelineTurn } from "./session-timeline";
 import { signMediaUrl, signVideoLinksInText, syncConversationStorageRefs } from "./storage";
 import { slimHistoricalToolCall } from "./turn-slim";
 
@@ -326,8 +326,17 @@ export async function appendConversationTurns(
     const tailPayloads = tailDesc.map((r) => normalizeTurnObj(r.payload) as TimelineTurn);
     const droppedTail = dropCopiesOfRun(tailPayloads, opts.question, opts.answer, Number.isFinite(startMs) ? startMs : null);
     const hadSessionCopy = droppedTail.length < tailPayloads.length;
+    const lastTailMs = droppedTail.reduce<number | null>((acc, t) => {
+      const ms = Date.parse(String(t.created_at ?? ""));
+      return Number.isFinite(ms) && (acc === null || ms > acc) ? ms : acc;
+    }, null);
+    const needsTailReorder = tailDesc.length > 0 && lastTailMs !== null && Number.isFinite(startMs) && lastTailMs > startMs + 2000;
+    const rewriteTail = hadSessionCopy || needsTailReorder;
+    const probeTailLen = needsTailReorder
+      ? normalizeTimeline([...droppedTail, userTurn, buildAssistTurn([])]).turns.length
+      : droppedTail.length + 2;
 
-    const newTotal = hadSessionCopy ? tailDesc[0]!.turnIndex + droppedTail.length + 2 : totalTurns + 2;
+    const newTotal = rewriteTail ? tailDesc[0]!.turnIndex + probeTailLen : totalTurns + 2;
 
     const newKeepRichFrom = Math.max(0, newTotal - RICH_RECENT_TURNS);
     const boundaryPatches: { turnIndex: number; slimmed: TimelineTurn }[] = [];
@@ -369,9 +378,11 @@ export async function appendConversationTurns(
           .where(and(eq(askConversationTurns.conversationId, convId), eq(askConversationTurns.turnIndex, p.turnIndex)));
       }
 
-      if (hadSessionCopy) {
+      if (rewriteTail) {
         const tailStartIdx = tailDesc[0]!.turnIndex;
-        const nextTail = [...droppedTail, userTurn, assistTurn];
+        const nextTail = needsTailReorder
+          ? normalizeTimeline([...droppedTail, userTurn, assistTurn]).turns
+          : [...droppedTail, userTurn, assistTurn];
         const nextEndIdx = tailStartIdx + nextTail.length;
         await tx
           .delete(askConversationTurns)

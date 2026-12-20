@@ -169,7 +169,6 @@ export async function runCloseStaleTasks(deps: SchedulerDeps) {
     .select()
     .from(deviceTasks)
     .where(and(inArray(deviceTasks.status, ["queued", "running", "still_running"]), isNull(deviceTasks.finishedAt), lt(deviceTasks.createdAt, cutoffIso)));
-  const redisConfigured = Boolean(deps.settings?.redisUrl);
   let closed = 0;
   const nowIso = new Date(nowMs).toISOString();
   for (const t of openTasks) {
@@ -177,9 +176,9 @@ export async function runCloseStaleTasks(deps: SchedulerDeps) {
     let lastActivityMs: number | null = null;
     let activeRun = false;
     if (t.status === "running") {
-      // Fail safe: if cluster Redis is configured but temporarily disconnected, skip reaping running tasks
-      // rather than assuming they are unwatched and killing healthy multi-hour tasks.
-      if (redisConfigured && !cluster.available) continue;
+      // Fail safe: when cluster Redis is started/configured (`cluster.configured`) but temporarily
+      // disconnected (`!cluster.available`), skip reaping running tasks rather than falsely killing them.
+      if (cluster.configured && !cluster.available) continue;
       try {
         watched = await wsManager.isWatched(t.id);
         if (!watched) {

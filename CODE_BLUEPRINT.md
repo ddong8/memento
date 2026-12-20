@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `908e3c07` · Updated: `2026-12-20`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `874f2dca` · Updated: `2026-12-20`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 406 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 386 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `908e3c07` (2026-12-20): chore(deploy): 升级 filmkit 镜像至 v3.6.0
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-BLUEPRINT`, `R-ENT-DEPLOY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-CI-KUSTOMIZE-PINNED`, `R-DEPLOY-AFTER-CI`, `R-DEPLOY-BUMP-RACE`
+- 最近改动 (Latest): `874f2dca` (2026-12-20): fix(memento): 消除问答输入框双横线并彻底根治长任务 3 小时误杀中断，准备 v1.0.226
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-TRACK-BACKGROUND`, `R-STOP-ALL-AGENTS`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-APP-NAME`, `R-REPLY-RULES-LAST`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L773-L790 |
 | 9. Recent Architectural Evolutions | L792-L799 |
 | 10. Key Environment Variables & Configuration | L801-L813 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L815-L822 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L815-L823 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -759,16 +759,16 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (13 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (12 commits)
 - [`packages/daemon/assets/agy_acp.mjs`](packages/daemon/assets/agy_acp.mjs) (10 commits)
-- [`CHANGELOG.md`](CHANGELOG.md) (7 commits)
+- [`CHANGELOG.md`](CHANGELOG.md) (8 commits)
+- [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (8 commits)
 - [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (7 commits)
-- [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (7 commits)
 - [`apps/web/src/lib/api-client.ts`](apps/web/src/lib/api-client.ts) (6 commits)
 - [`apps/web/src/lib/i18n/zh-CN.ts`](apps/web/src/lib/i18n/zh-CN.ts) (6 commits)
 - [`packages/server/src/services/guard-service.ts`](packages/server/src/services/guard-service.ts) (6 commits)
+- [`packages/server/src/services/scheduler.ts`](packages/server/src/services/scheduler.ts) (6 commits)
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (5 commits)
-- [`apps/web/src/lib/i18n/en-US.ts`](apps/web/src/lib/i18n/en-US.ts) (5 commits)
 
 ## 8. Development & Verification Commands
 
@@ -791,12 +791,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `874f2dca` (2026-12-20): fix(memento): 消除问答输入框双横线并彻底根治长任务 3 小时误杀中断，准备 v1.0.226
 - `908e3c07` (2026-12-20): chore(deploy): 升级 filmkit 镜像至 v3.6.0
 - `51ae4b4d` (2026-12-20): chore(memento): 自动化 PITR 每日基础备份、升级 Hono 5/ESLint 10/GitHub Actions 并收敛 Dependabot 规则，准备 v1.0.225
 - `2973ad99` (2026-12-20): test(web): 消除 auth-lifecycle E2E 登出后同页导航竞态
 - `7eccbb46` (2026-12-20): perf(memento): 加速媒体索引查询、启用 WAL 归档、拆解全栈热点并扩充 E2E 与黄金回归库，准备 v1.0.224
 - `81fcd820` (2026-12-19): fix(daemon): 修复 Antigravity 幽灵后台任务误挂载与一次性定时器漏收尾，准备 v1.0.223
-- `77c70c56` (2026-12-19): fix(memento): 修复后台任务跟踪、子任务终态判定与媒体下载续签，准备 v1.0.222
 
 ## 10. Key Environment Variables & Configuration
 
@@ -819,6 +819,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `874f2dca` fix(memento): 消除问答输入框双横线并彻底根治长任务 3 小时误杀中断，准备 v1.0.226 → `R-TRACK-BACKGROUND`, `R-STOP-ALL-AGENTS`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-APP-NAME`, `R-REPLY-RULES-LAST`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`, `R-SESSION-HISTORY`, `R-AUTO-DEVICE`, `R-PG-TIMESTAMPS`, `R-DEVICE-RECONNECT-WAIT`, `R-ALL-TYPESCRIPT`, `R-LATEX-MATH`, `R-SERVER-SECURITY-HARDENING`, `R-LONG-AGENT-ACTIVITY-TIMEOUT`, `S-CLIENT-VERSION`
 - `51ae4b4d` chore(memento): 自动化 PITR 每日基础备份、升级 Hono 5/ESLint 10/GitHub Actions 并收敛 Dependabo → `F-BLUEPRINT`, `R-ENT-DEPLOY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-CI-KUSTOMIZE-PINNED`, `R-DEPLOY-AFTER-CI`, `R-DEPLOY-BUMP-RACE`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`
 
 ---

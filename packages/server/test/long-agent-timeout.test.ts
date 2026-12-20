@@ -343,8 +343,9 @@ describe("long-running agent activity-based timeouts & stale reaper protection",
 
     wsManager.touchTaskActivity(activeByHeartbeatId, Date.now());
     try {
-      // Redis configured + cluster unavailable -> fail-safe skip ALL running tasks (closed === 0)
+      // Cluster Redis started (`configured === true`) + temporarily unavailable -> fail-safe skip ALL running tasks
       const prevAvail = cluster.available;
+      const cfgSpy = vi.spyOn(cluster, "configured", "get").mockReturnValue(true);
       cluster.available = false;
       try {
         const skipped = await runCloseStaleTasks({
@@ -355,6 +356,7 @@ describe("long-running agent activity-based timeouts & stale reaper protection",
         expect(skipped).toEqual({ open: 2, closed: 0 });
         expect(updatedIds).toEqual([]);
       } finally {
+        cfgSpy.mockRestore();
         cluster.available = prevAvail;
       }
 

@@ -1,26 +1,25 @@
 {
-  "version": "1.0.225",
-  "title": "Memento v1.0.225",
-  "release_notes_version": "1.0.226",
+  "version": "1.0.226",
+  "title": "Memento v1.0.226",
   "release_notes": "1) 消除桌面端收起配置栏时问答输入框上方出现双横线的界面瑕疵，桌面与移动端均统一为单分割线。\n2) 彻底根治长任务运行至 3 小时左右被服务端定时清理误杀的问题：新增设备 25s WS 心跳活跃任务上报与跨副本活动时间戳续期、发版交接期间保留 Redis 监听租约、以及 Redis 暂不可用时的 fail-safe 保护。",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.225-win-x64.zip",
-      "size": 224618940,
-      "sha256": "00eeb5cc273390729e0a5790b23d084311d17c8a2f86ce9860967aa70a01058d",
-      "sha512": "j2HapbXT6+J1IaMjwMnbeOvKb4pcx8Ov9U9+ArxfM+O/AFUKfIF/Estjm4Xum802Pk5FKHH246bk/WiZk/d48g=="
+      "asset_name": "Memento-1.0.226-win-x64.zip",
+      "size": 224620346,
+      "sha256": "0b55829b9ea91b044a9a03c28cea60480558b6b189dc31761d7ae73eb651a071",
+      "sha512": "oyx6oXkusKDf91aMNWkQ1KetjxTqvjASi0S8DYWJOCPxzHjv0wLkvhl7C81rybEl1rGf9JcBhSHuQGsqZI62EQ=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.225-mac-arm64.zip",
-      "size": 215205128,
-      "sha256": "9bbf9841e9cb029fe76bad0795c966d6aaea0b078eb5d340f8da45e5e33d3941",
-      "sha512": "qJluYGZ8751mKDWtMW8cpq0bRIsZetC9rBTGZTcFzshJGsJV4cRrvehJjNekID9VHqr272+LwS3sKWDKNdm6Jw=="
+      "asset_name": "Memento-1.0.226-mac-arm64.zip",
+      "size": 215205958,
+      "sha256": "e1a7abe46475225fff159a35acc8561fc321c5475d7ad25b148ab4d9c502ae1f",
+      "sha512": "Me5gfFJ5tdrOB75FTw6EWVjOfYgfw68A2FJykscx2KtSifMmAdZisWGHjlGZrYrRCgUaGOg12lamNrgraITCAg=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.225-linux-x64.tar.gz",
-      "size": 187493187,
-      "sha256": "9c880bd9a5582114bb7326a2c358537f668c387e470073abeb4e855c87bea9d1",
-      "sha512": "JV3hn9yNTI6J4g0jHY80KDRMZ/Z1YsXWV2QHMOdLJ5KA3smsqy3giBiO95KEML+3A5bxJrsvxaHAMINCw9qd5Q=="
+      "asset_name": "Memento-1.0.226-linux-x64.tar.gz",
+      "size": 187497281,
+      "sha256": "24fca6cec8d26f8cfb889a9672f713c18e66adaaf52261f1843ef7a82c3bf6bb",
+      "sha512": "uHvr32XvEPqtRCvAGBRqKVM7tSwvxCEQDLYO2GBpR+6rv3eo8rKmo6Bi7YrnOapv21kgMBy+w6w4oaU8uajP+w=="
     }
   }
 }

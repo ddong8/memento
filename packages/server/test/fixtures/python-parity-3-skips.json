@@ -302,5 +302,13 @@
  "services.storage_service.media_url_epoch": {
   "why": "TS 将媒体签名 URL 有效期从 7~14 天收紧至 12~24 小时（MEDIA_URL_PERIOD=12h）以降低链接泄露风险",
   "kind": "intended"
+ },
+ "services.guard_service.guard_enabled": {
+  "why": "2026-12-20 按用户要求将完成守门员由默认开启改为默认关闭（opt-in），避免误报拦截与破坏任务正常结束；新行为已由 guard-injection-routes.test.ts、python-parity-2.test.ts 与 self-evolution.test.ts 覆盖",
+  "kind": "intended"
+ },
+ "services.guard_service.guard_tools": {
+  "why": "2026-12-20 按用户要求将完成守门员由默认开启改为默认关闭（opt-in），避免误报拦截与破坏任务正常结束；新行为已由 guard-injection-routes.test.ts、python-parity-2.test.ts 与 self-evolution.test.ts 覆盖",
+  "kind": "intended"
  }
 }

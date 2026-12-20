@@ -148,7 +148,7 @@ describe.skipIf(!TEST_DB)("P5 learning, health & 21 scheduled jobs", () => {
     const guardResp = await ctx.app.request("/api/learning/guard", { headers: auth });
     expect(guardResp.status).toBe(200);
     const guardBody = (await guardResp.json()) as { enabled: boolean; stats: { claims: number } };
-    expect(guardBody.enabled).toBe(true);
+    expect(guardBody.enabled).toBe(false);
     expect(guardBody.stats.claims).toBe(1);
 
     const revResp = await ctx.app.request("/api/learning/reviews", { headers: auth });

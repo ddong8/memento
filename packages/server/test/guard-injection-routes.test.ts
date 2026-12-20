@@ -31,11 +31,14 @@ describe.skipIf(!TEST_DB)("the profile injection and device status (Postgres)", 
     return { u, collector, jwt, injection, report, status, settings };
   };
 
-  it("the injection carries the guard's tools, and switching the guard off reaches the device at once", async () => {
+  it("the guard is off by default, and toggling it on/off reaches the device at once", async () => {
     const s = await setup({ morning_brief_time: "08:00" });
-    expect(((await s.injection()).guards as { completion_evidence: string[] }).completion_evidence).toEqual(["claude_code", "codex"]);
-    const res = await ctx.app.request("/api/learning/guard", { method: "PUT", headers: s.jwt, body: JSON.stringify({ enabled: false }) });
-    expect(await res.json()).toEqual({ enabled: false });
+    expect(((await s.injection()).guards as { completion_evidence: string[] }).completion_evidence).toEqual([]);
+    const onRes = await ctx.app.request("/api/learning/guard", { method: "PUT", headers: s.jwt, body: JSON.stringify({ enabled: true }) });
+    expect(await onRes.json()).toEqual({ enabled: true });
+    expect(((await s.injection()).guards as { completion_evidence: string[] }).completion_evidence).toEqual(["claude_code", "codex"]); // cache busted
+    const offRes = await ctx.app.request("/api/learning/guard", { method: "PUT", headers: s.jwt, body: JSON.stringify({ enabled: false }) });
+    expect(await offRes.json()).toEqual({ enabled: false });
     expect(await s.settings()).toEqual({ morning_brief_time: "08:00", completion_guard: false }); // other settings kept
     expect(((await s.injection()).guards as { completion_evidence: string[] }).completion_evidence).toEqual([]); // cache busted
   });

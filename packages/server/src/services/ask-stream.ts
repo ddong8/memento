@@ -21,7 +21,6 @@ import { detectCrossOsCwdError } from "./device-dirs";
 import { deliverTask } from "./device-dispatch";
 import type { MachineRow } from "./device-merge";
 import { deviceHasFeature } from "./device-reports";
-import { guardEnabled } from "./guard-service";
 import { dedupeMindResonanceBlocks } from "./mind-resonance-service";
 import { createTaskDeadline, deviceEnvBlock, ORPHAN_STOPPED, resolveDeviceForUser, stopOrphanedAgentTasks } from "./orchestrator";
 import { getPublishedProfileContent, replyRulesBlock } from "./profile-read";
@@ -40,7 +39,6 @@ import {
   TRANSIENT_LINE_RE,
   type AskStreamEvent,
 } from "./ask-stream/formatting";
-import { runDirectGuardAndAutoVerify } from "./ask-stream/guard-verify";
 import { buildRawTaskResult, persistDirectAgentRun, runResponse } from "./ask-stream/persistence";
 import { buildMindResonanceAppend, buildPreRunNoticeFrames, prepareCrossDeviceSession } from "./ask-stream/session-prep";
 import {
@@ -422,25 +420,6 @@ export async function* directAgentStream(
       cleanSummary: cleanAgentSummary,
       formatContinuedNote: continuedNote,
     });
-    if (action === "agent" && !cancelled && !detached && guardEnabled(user)) {
-      const guardGen = runDirectGuardAndAutoVerify(deps, user, {
-        machine, deviceId, deviceName, action, binary, cwd: opts.cwd, timeoutSeconds: opts.timeoutSeconds,
-        runArgs, finalSid, summaryText: summaryTextFinal, resultDict, liveEvents: evState.liveEvents,
-        streamError, signal, buildResultFromRaw, cleanSummary: cleanAgentSummary, formatContinuedNote: continuedNote,
-      });
-      for (;;) {
-        const step = await guardGen.next();
-        if (step.done) {
-          summaryTextFinal = step.value.summaryText;
-          cancelled = cancelled || step.value.cancelled;
-          detached = detached || step.value.detached;
-          extraToolCalls.push(...step.value.extraToolCalls);
-          if (detached) return;
-          break;
-        }
-        yield step.value;
-      }
-    }
     yield `data: ${JSON.stringify({ type: "delta", text: summaryTextFinal })}\n\n`;
   } finally {
     await persist();

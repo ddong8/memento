@@ -4,7 +4,6 @@ import { BrandMark } from "@/components/aurora/BrandMark";
 import { Icon } from "@/components/aurora/Icon";
 import { Chip } from "@/components/aurora/primitives";
 import { SmoothToggle } from "@/components/aurora/SmoothToggle";
-import CompletionGuard from "@/components/persona/CompletionGuard";
 import { api, type ProfileDevice, type ProfileState } from "@/lib/api-client";
 import { fmt, useI18n } from "@/lib/i18n";
 import { formatTime, TARGET_META } from "@/lib/persona/sections";
@@ -167,10 +166,6 @@ export function PersonaMatrixTab({
             )}
           </div>
         ))}
-      </div>
-
-      <div className="mt-3">
-        <CompletionGuard />
       </div>
     </>
   );

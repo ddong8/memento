@@ -10,9 +10,9 @@
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L982 |
-| 4. 状态归属 | L984-L1034 |
-| 自动核对 (Auto Check) | L1037-L1208 |
+| 3. 业务规则 | L130-L983 |
+| 4. 状态归属 | L985-L1035 |
+| 自动核对 (Auto Check) | L1038-L1209 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -709,10 +709,11 @@
 - 禁止: `/"@tauri-apps\//` @ `apps/desktop/package.json`, `apps/web/package.json`, `apps/mobile/package.json`, `packages/daemon/package.json`; `/^\s*flutter:/` @ `apps/`
 
 ### R-SELF-EVOLVE 越用越了解用户、能自进化
-- 来源: CLAUDE.md（memento）「希望工具越用越了解用户、能自进化」；记忆「越用越聪明核查（10-27）」；用户 2026-12-18「目前是最优的吗，做到了越用越聪明吗」「全部优化」
-- 说明: 纠正当场学习并跟踪是否学会，每晚复盘（dreaming）沉淀规则、避坑和技能，检索评测集每周回归（每天检查、缺了次日补跑、失败推送）。只有用户亲手打的话才算用户原话：memento 自己发给智能体的提示词（业务蓝图生成、执行机前言、续接桌面会话的前文历史）和 Antigravity 生图子任务的派活与回报不算纠正、不进提问数（11-23 查实上周 82 次纠正里 28 次是前者；11-24 查实 14 天里 378 条是后者）；没被用过也没再遇到的坑 30 天后休眠，持续负反馈且 60 天未强化的自动规则同样休眠退场。2026-12-18 完成全链路 P0-P2 自进化升级：1) 注入纯净化：Antigravity ACP 续接不再通过 `systemPrompt.append` 累加重复心领神会与回复约束，顽固红线按场景/项目过滤跨领域噪音，所有规则/技能/摘要按语义句界截断不劈半句，图谱剔除零信息空壳实体；2) 混合语义指引召回：规则、避坑、技能、图谱接入单次复用 query embedding 语义加权与可选 rerank；3) 细粒度因果归因与指引评测：会话复盘显式标注实际用到与噪音条目并按因果加减权，检索评测同步统计避坑/技能命中率、空壳图谱率与注入精度；4) 直连完成守门员支持交付前自动补验闭环（同会话最多自动追问 1 次，可配置 `guard_auto_verify` 开关）；5) 周度学习评估自动诊断高频再犯规矩并生成可执行强化重写反哺记忆（14 天冷却防循环）；6) 常驻画像支持同节近义重复合并与模糊替换防止僵尸规则残留。
-- 代码: `packages/server/src/services/correction-service.ts`, `packages/server/src/services/dreaming-service.ts`, `packages/server/src/services/dreaming-voice.ts#cleanUserVoice`, `packages/server/src/services/eval-service.ts#evaluateGuidanceQuality`, `packages/server/src/services/guidance-service.ts#truncateAtSentenceBoundary`, `packages/server/src/services/mind-resonance-service.ts#isStubbornRuleRelevant`, `packages/server/src/services/mind-resonance-service.ts#isNonEmptyGraphEntity`, `packages/server/src/services/retrospective-service.ts#resolveFineGrainedAttribution`, `packages/server/src/services/guard-service.ts#shouldTriggerDirectGuardAutoVerify`, `packages/server/src/services/learning-eval-service.ts#remediateStubbornRules`, `packages/server/src/services/profile-read.ts#isNearDuplicateRule`, `packages/server/src/services/memory-lifecycle.ts#sweepDormant`, `packages/server/src/services/scheduler.ts#runEvaluateLearning`, `packages/daemon/src/agy-acp-runner/session-setup.ts#buildAcpSessionParams`
+- 来源: CLAUDE.md（memento）「希望工具越用越了解用户、能自进化」；记忆「越用越聪明核查（10-27）」；用户 2026-12-18「目前是最优的吗，做到了越用越聪明吗」「全部优化」；用户 2026-12-20「不想要这个（完成守门员提醒），确保任务能真实准确的结束就好了」
+- 说明: 纠正当场学习并跟踪是否学会，每晚复盘（dreaming）沉淀规则、避坑和技能，检索评测集每周回归（每天检查、缺了次日补跑、失败推送）。只有用户亲手打的话才算用户原话：memento 自己发给智能体的提示词（业务蓝图生成、执行机前言、续接桌面会话的前文历史）和 Antigravity 生图子任务的派活与回报不算纠正、不进提问数（11-23 查实上周 82 次纠正里 28 次是前者；11-24 查实 14 天里 378 条是后者）；没被用过也没再遇到的坑 30 天后休眠，持续负反馈且 60 天未强化的自动规则同样休眠退场。2026-12-18 完成全链路 P0-P2 自进化升级：1) 注入纯净化：Antigravity ACP 续接不再通过 `systemPrompt.append` 累加重复心领神会与回复约束，顽固红线按场景/项目过滤跨领域噪音，所有规则/技能/摘要按语义句界截断不劈半句，图谱剔除零信息空壳实体；2) 混合语义指引召回：规则、避坑、技能、图谱接入单次复用 query embedding 语义加权与可选 rerank；3) 细粒度因果归因与指引评测：会话复盘显式标注实际用到与噪音条目并按因果加减权，检索评测同步统计避坑/技能命中率、空壳图谱率与注入精度；4) 完成守门员与自动补验默认关闭（2026-12-20 按用户要求移除直连 Agent 的交付前二次拦截与底部提醒条、停止默认向设备下发 Stop Hook，避免误报阻塞并确保任务真实准确结束）；5) 周度学习评估自动诊断高频再犯规矩并生成可执行强化重写反哺记忆（14 天冷却防循环）；6) 常驻画像支持同节近义重复合并与模糊替换防止僵尸规则残留。
+- 代码: `packages/server/src/services/correction-service.ts`, `packages/server/src/services/dreaming-service.ts`, `packages/server/src/services/dreaming-voice.ts#cleanUserVoice`, `packages/server/src/services/eval-service.ts#evaluateGuidanceQuality`, `packages/server/src/services/guidance-service.ts#truncateAtSentenceBoundary`, `packages/server/src/services/mind-resonance-service.ts#isStubbornRuleRelevant`, `packages/server/src/services/mind-resonance-service.ts#isNonEmptyGraphEntity`, `packages/server/src/services/retrospective-service.ts#resolveFineGrainedAttribution`, `packages/server/src/services/guard-service.ts#shouldTriggerDirectGuardAutoVerify`, `packages/server/src/services/ask-stream.ts#directAgentStream`, `packages/server/src/services/learning-eval-service.ts#remediateStubbornRules`, `packages/server/src/services/profile-read.ts#isNearDuplicateRule`, `packages/server/src/services/memory-lifecycle.ts#sweepDormant`, `packages/server/src/services/scheduler.ts#runEvaluateLearning`, `packages/daemon/src/agy-acp-runner/session-setup.ts#buildAcpSessionParams`
 - 测试: `packages/server/test/p5.test.ts#handles learning corrections, check, reviews, evals, outcomes, pitfalls, guard & health overview`, `packages/server/test/p5.test.ts#verifies pure logic helpers (profile lines, pitfall filters, blueprint parsing, eval scoring, health assess)`, `packages/server/test/self-evolution.test.ts#purifies Mind Resonance injection: sentence-boundary truncation, cross-domain stubborn filtering, and empty graph entity exclusion`, `packages/server/test/self-evolution.test.ts#performs fine-grained causal attribution for injected memories & skills instead of session-wide bundling`, `packages/server/test/self-evolution.test.ts#supports pre-delivery direct completion guard auto-verify gating and prompt synthesis`, `packages/server/test/self-evolution.test.ts#builds guidance eval probes, diagnoses stubborn rules for auto-remediation, and preserves full stubborn statements`, `packages/server/test/self-evolution.test.ts#deduplicates near-identical resident profile rules without merging distinct numbers/specs and fuzzily replaces rephrased rules`, `packages/daemon/test/agy-acp-modules.test.ts#only attaches systemPrompt.append on new ACP sessions and extracts live steering delta on resume`
+- 禁止: `runDirectGuardAndAutoVerify` @ `packages/server/src/services/ask-stream.ts`
 - 要求: `GENERATED_PROMPT_RE` @ `packages/server/src/services/dreaming-voice.ts`; `SUBAGENT_IMAGE_REPORT_RE` @ `packages/server/src/services/dreaming-voice.ts`; `GENERATED_PROMPT_SQL_RE` @ `packages/server/src/services/learning-eval-service.ts`; `SUBAGENT_IMAGE_SQL_RE` @ `packages/server/src/services/learning-eval-service.ts`; `isStubbornRuleRelevant(` @ `packages/server/src/services/mind-resonance-service.ts`; `buildAcpSessionParams(` @ `packages/daemon/src/agy-acp-runner/main.ts`
 
 ### R-PLAN-THEN-FINISH 规划周全后一次性全部完成，追求好用，界面高级精致
@@ -1152,7 +1153,7 @@
 | `R-DEPLOY-AFTER-CI` | 部署流水线必须等 CI 通过 | 1/1 | 1/1 | 1/1 | ✅ 约定 |
 | `R-DEPLOY-BUMP-RACE` | 回写镜像 tag 撞车时在最新 main 上重来，不把线上退回旧提交 | 1/1 | 3/3 | 1/1 | ✅ |
 | `R-ALL-TYPESCRIPT` | 客户端全 TypeScript，Electron + React，不混入 Flutter、Tauri 等框架 | 2/2 | — | 2/2 | ✅ |
-| `R-SELF-EVOLVE` | 越用越了解用户、能自进化 | 14/14 | 8/8 | 6/6 | ✅ |
+| `R-SELF-EVOLVE` | 越用越了解用户、能自进化 | 15/15 | 8/8 | 7/7 | ✅ |
 | `R-PLAN-THEN-FINISH` | 规划周全后一次性全部完成，追求好用，界面高级精致 | — | — | — | ✅ 约定 |
 | `R-UI-COMMERCIAL` | 界面像成熟商业产品：统一外壳、平实文案、不用 emoji 当图标 | 5/5 | 5/5 | 9/9 | ✅ |
 | `R-LOGIN-PERSIST` | 客户端登录永久记住 | 3/3 | — | 1/1 | ✅ |

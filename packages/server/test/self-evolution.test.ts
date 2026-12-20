@@ -582,19 +582,30 @@ describe("self-evolution upgrades", () => {
     expect(fb.posSkills).toEqual(["sk1", "sk2"]);
   });
 
-  it("supports pre-delivery direct completion guard auto-verify gating and prompt synthesis", () => {
+  it("supports pre-delivery direct completion guard auto-verify gating and prompt synthesis", async () => {
     const blockedNoEv = evaluateDirectAgentCompletionGuard("已经全部修复完成并上线生效！", [
       { kind: "tool", name: "edit_file", detail: "src/app.ts", status: "done" },
     ]);
     expect(blockedNoEv?.blocked).toBe(true);
 
-    expect(guardAutoVerifyEnabled({ proactiveSettings: null })).toBe(true);
+    // Opt-in by default: disabled unless explicitly enabled by user settings
+    expect(guardAutoVerifyEnabled({ proactiveSettings: null })).toBe(false);
+    expect(guardAutoVerifyEnabled({ proactiveSettings: { completion_guard: true } })).toBe(false);
+    expect(guardAutoVerifyEnabled({ proactiveSettings: { completion_guard: true, guard_auto_verify: true } })).toBe(true);
     expect(guardAutoVerifyEnabled({ proactiveSettings: { guard_auto_verify: false } })).toBe(false);
     expect(guardAutoVerifyEnabled({ proactiveSettings: { completion_guard: false, guard_auto_verify: true } })).toBe(false);
 
+    const optInUser = { proactiveSettings: { completion_guard: true, guard_auto_verify: true } };
     expect(
       shouldTriggerDirectGuardAutoVerify({
         user: { proactiveSettings: null },
+        guardRes: blockedNoEv,
+        sessionId: "sid-123",
+      }),
+    ).toBe(false);
+    expect(
+      shouldTriggerDirectGuardAutoVerify({
+        user: optInUser,
         guardRes: blockedNoEv,
         sessionId: "sid-123",
       }),
@@ -602,7 +613,7 @@ describe("self-evolution upgrades", () => {
     // Never loop on retry, missing session, aborted, or user opt-out
     expect(
       shouldTriggerDirectGuardAutoVerify({
-        user: { proactiveSettings: null },
+        user: optInUser,
         guardRes: blockedNoEv,
         sessionId: "sid-123",
         alreadyRetried: true,
@@ -610,14 +621,14 @@ describe("self-evolution upgrades", () => {
     ).toBe(false);
     expect(
       shouldTriggerDirectGuardAutoVerify({
-        user: { proactiveSettings: null },
+        user: optInUser,
         guardRes: blockedNoEv,
         sessionId: "",
       }),
     ).toBe(false);
     expect(
       shouldTriggerDirectGuardAutoVerify({
-        user: { proactiveSettings: { guard_auto_verify: false } },
+        user: { proactiveSettings: { completion_guard: true, guard_auto_verify: false } },
         guardRes: blockedNoEv,
         sessionId: "sid-123",
       }),
@@ -626,6 +637,11 @@ describe("self-evolution upgrades", () => {
     const prompt = buildGuardAutoVerifyPrompt(blockedNoEv!);
     expect(prompt).toContain("完成守门员交付前拦截");
     expect(prompt).toContain("部署或上线");
+
+    // Direct agent stream must finish cleanly without pre-delivery guard interception or warning banner
+    const { readFileSync } = await import("node:fs");
+    const askStreamSrc = readFileSync(new URL("../src/services/ask-stream.ts", import.meta.url), "utf8");
+    expect(askStreamSrc).not.toContain("runDirectGuardAndAutoVerify");
   });
 
   it("builds guidance eval probes, diagnoses stubborn rules for auto-remediation, and preserves full stubborn statements", () => {

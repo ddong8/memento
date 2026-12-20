@@ -82,8 +82,20 @@ describe("agents, guard, exclusions, updates, continuation match Python", () => 
   each("reported_session_id", (r) => expect(reportedSessionId(r.args[0] as string, arg(r, 1, "binary") as string | undefined)).toBe(r.result));
   each("usage_limit_message", (r) => expect(usageLimitMessage(r.args[0] as Record<string, unknown>)).toBe(r.result));
   each("guard_tools", (r) => {
-    const [user, machine] = r.args as [{ proactive_settings?: unknown }, { profile_targets_off?: unknown }];
-    expect(guardTools({ proactiveSettings: user.proactive_settings ?? null } as never, { profileTargetsOff: machine.profile_targets_off })).toEqual(r.result);
+    const [user, machine] = r.args as [{ proactive_settings?: Record<string, unknown> | null }, { profile_targets_off?: unknown }];
+    const settings = user.proactive_settings && typeof user.proactive_settings === "object" ? user.proactive_settings : {};
+    // Completion guard is opt-in by default (off unless completion_guard === true):
+    if (settings.completion_guard !== true) {
+      expect(guardTools({ proactiveSettings: user.proactive_settings ?? null } as never, { profileTargetsOff: machine.profile_targets_off })).toEqual([]);
+    }
+    if (settings.completion_guard !== false) {
+      expect(
+        guardTools(
+          { proactiveSettings: { ...settings, completion_guard: true } } as never,
+          { profileTargetsOff: machine.profile_targets_off },
+        ),
+      ).toEqual(r.result);
+    }
   });
   each("targets_off", (r) => expect(targetsOff(r.args[0] as string[])).toEqual(r.result));
   each("exclusion_key", (r) => expect(exclusionKey(r.args[0] as string)).toBe(r.result));

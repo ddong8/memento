@@ -45,7 +45,7 @@ export function guardEnabled(user: Pick<UserRow, "proactiveSettings">): boolean 
   const s = user.proactiveSettings && typeof user.proactiveSettings === "object" && !Array.isArray(user.proactiveSettings)
     ? (user.proactiveSettings as Record<string, unknown>)
     : {};
-  return s[SETTING] !== false;
+  return s[SETTING] === true;
 }
 
 export function guardAutoVerifyEnabled(user: Pick<UserRow, "proactiveSettings">): boolean {
@@ -53,7 +53,7 @@ export function guardAutoVerifyEnabled(user: Pick<UserRow, "proactiveSettings">)
   const s = user.proactiveSettings && typeof user.proactiveSettings === "object" && !Array.isArray(user.proactiveSettings)
     ? (user.proactiveSettings as Record<string, unknown>)
     : {};
-  return s[AUTO_VERIFY_SETTING] !== false;
+  return s[AUTO_VERIFY_SETTING] === true;
 }
 
 export function shouldTriggerDirectGuardAutoVerify(opts: {

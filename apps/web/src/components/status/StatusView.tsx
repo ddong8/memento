@@ -735,7 +735,6 @@ function Outcomes({ outcomes, onScored }: { outcomes: Obj; onScored: () => void 
   const latest = outcomes.latest ? obj(outcomes.latest) : null;
   const trend = list(outcomes.trend);
   const regressed = outcomes.regression != null ? String(obj(outcomes.regression).metric) : null;
-  const guard = obj(latest?.guard);
   const stubborn = list(latest?.stubborn);
   const fixed = (v: unknown, digits = 1) => (typeof v === "number" ? v.toFixed(digits) : "—");
 
@@ -771,7 +770,6 @@ function Outcomes({ outcomes, onScored }: { outcomes: Obj; onScored: () => void 
                 color: regressed === "week_per_rule" ? DANGER : undefined,
               },
               { label: h.rulesNeverAgain, value: `${num(latest.rules_never_again)}/${num(latest.rules)}` },
-              ...(num(guard.claims) > 0 ? [{ label: h.uncheckedClaims, value: percent(guard.unchecked_rate) }] : []),
             ]}
           />
           <Hint>{h.outcomesIntro}</Hint>

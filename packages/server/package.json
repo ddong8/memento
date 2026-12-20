@@ -20,7 +20,7 @@
     "@types/ws": "^8.18.2",
     "drizzle-kit": "^0.31.11",
     "esbuild": "^0.28.2",
-    "eslint": "^9.39.5",
+    "eslint": "^10.17.0",
     "typescript": "^5.9.0",
     "typescript-eslint": "^8.76.0",
     "vitest": "^5.1.2"
@@ -34,7 +34,7 @@
     "croner": "^11.1.0",
     "drizzle-orm": "^0.45.4",
     "fflate": "^0.8.4",
-    "hono": "^4.13.23",
+    "hono": "^5.0.3",
     "ioredis": "^6.2.0",
     "jose": "^6.3.1",
     "postgres": "^4.3.0",

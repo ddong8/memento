@@ -12,23 +12,24 @@ updates:
     open-pull-requests-limit: 6
     commit-message:
       prefix: "chore(deps)"
-    # Keep runtime-coupled majors pinned so Dependabot doesn't generate broken standalone major PRs:
+    # Keep runtime-coupled majors & Expo SDK-locked native minors pinned so Dependabot doesn't generate
+    # broken PRs:
     # - @types/node stays on Node 22.x (runtime engines >=22, Docker node:22-alpine)
-    # - Expo / React Native SDK upgrades must be coordinated together via Expo SDK upgrade
+    # - Expo / React Native SDK upgrades must be coordinated together via `npx expo install`
     # - Electron & TypeScript major bumps are planned intentionally across the monorepo
     ignore:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
       - dependency-name: "expo"
-        update-types: ["version-update:semver-major"]
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
       - dependency-name: "expo-*"
-        update-types: ["version-update:semver-major"]
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
       - dependency-name: "@expo/*"
-        update-types: ["version-update:semver-major"]
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
       - dependency-name: "react-native"
-        update-types: ["version-update:semver-major"]
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
       - dependency-name: "react-native-*"
-        update-types: ["version-update:semver-major"]
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
       - dependency-name: "electron"
         update-types: ["version-update:semver-major"]
       - dependency-name: "typescript"
@@ -94,12 +95,13 @@ updates:
     open-pull-requests-limit: 4
     commit-message:
       prefix: "chore(docker)"
-    # Keep Docker images on LTS Node 22.x and Python 3.11.x majors; allow patch/digest updates only.
+    # Keep Docker images on LTS Node 22.x and Python 3.12.x (torch==2.6.0 wheel compat);
+    # allow patch/digest updates only.
     ignore:
       - dependency-name: "node"
         update-types: ["version-update:semver-major"]
       - dependency-name: "python"
-        update-types: ["version-update:semver-major"]
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       docker-base-images:
         patterns:

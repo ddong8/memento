@@ -43,12 +43,12 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # npm cache on Linux only: a run for a tag can only restore caches saved on main, and only CI
       # on Linux saves one there. On macOS/Windows each release just stored ~170 MB that no later
       # release could read, crowding the repository's 10 GB of caches.
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           package-manager-cache: ${{ matrix.os == 'ubuntu-latest' }}
@@ -72,7 +72,7 @@ jobs:
       - name: Cache prebuilt pgvector (Windows)
         id: pgvector-cache
         if: runner.os == 'Windows'
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: packages/server/embedded/out/win32-x64
           key: win32-x64-pgvector-${{ env.EMBEDDED_PG }}-${{ env.PGVECTOR_VERSION }}-${{ hashFiles('packages/server/embedded/build-pgvector.ps1', 'packages/server/embedded/cmd-noautorun.c') }}
@@ -276,7 +276,7 @@ jobs:
           ' "$pgNative"
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: electron-${{ matrix.name }}
           path: |
@@ -291,7 +291,7 @@ jobs:
           retention-days: 2
 
       - name: Upload standalone server archive
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: standalone-${{ matrix.name }}
           path: |
@@ -319,18 +319,18 @@ jobs:
       tag: ${{ steps.release_meta.outputs.tag }}
     steps:
       - name: Checkout repo for version metadata update
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
 
       # scripts/release-metadata.mts runs as TypeScript directly, which needs Node 22.18+
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           package-manager-cache: false
 
       - name: Download desktop artifacts
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: electron-*
           path: dist
@@ -423,7 +423,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: standalone-*
           path: standalone
@@ -442,7 +442,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: android-apk
           path: apk

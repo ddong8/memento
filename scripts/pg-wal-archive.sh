@@ -4,6 +4,7 @@
 #   KUBECONFIG=~/.kube/config-nas.yaml bash scripts/pg-wal-archive.sh --status
 #   KUBECONFIG=~/.kube/config-nas.yaml bash scripts/pg-wal-archive.sh --enable
 #   KUBECONFIG=~/.kube/config-nas.yaml bash scripts/pg-wal-archive.sh --basebackup
+#   KUBECONFIG=~/.kube/config-nas.yaml bash scripts/pg-wal-archive.sh --basebackup-if-stale [hours=20]
 #   KUBECONFIG=~/.kube/config-nas.yaml bash scripts/pg-wal-archive.sh --prune [hours=48]
 #   KUBECONFIG=~/.kube/config-nas.yaml bash scripts/pg-wal-archive.sh --verify
 set -euo pipefail
@@ -15,6 +16,7 @@ WAL_DIR="/var/lib/postgresql/data/wal_archive"
 BASEBACKUP_DIR="/var/lib/postgresql/data/pitr_base"
 MIN_FREE_KB="${MEMENTO_WAL_MIN_FREE_KB:-20971520}" # 20 GB safety floor
 RETENTION_HOURS="${2:-48}"
+STALE_HOURS="${2:-20}"
 
 kc() {
   KUBECONFIG="${KUBECONFIG_PATH}" kubectl -n "${NAMESPACE}" "$@"
@@ -98,17 +100,47 @@ take_basebackup() {
     echo "[pg-wal] ERROR: Free space (${free_kb} KB) below safety floor (${MIN_FREE_KB} KB)." >&2
     exit 1
   fi
-  local stamp dest
+  local stamp dest tmp_dest
   stamp=$(date +%Y%m%d-%H%M%S)
   dest="${BASEBACKUP_DIR}/base-${stamp}"
+  tmp_dest="${BASEBACKUP_DIR}/.base-${stamp}.tmp"
   echo "[pg-wal] Taking compressed PITR basebackup to ${dest}..."
   pg_exec sh -c "
     set -eu
-    mkdir -p '${dest}' && chmod 700 '${dest}'
-    pg_basebackup -U postgres -D '${dest}' -Ft -z -X fetch --checkpoint=fast --label='memento-pitr-${stamp}'
+    trap 'rm -rf \"${tmp_dest}\"' EXIT
+    mkdir -p '${BASEBACKUP_DIR}' '${tmp_dest}'
+    chmod 700 '${BASEBACKUP_DIR}' '${tmp_dest}'
+    pg_basebackup -U postgres -D '${tmp_dest}' -Ft -z -X fetch --checkpoint=fast --label='memento-pitr-${stamp}'
+    test -s '${tmp_dest}/base.tar.gz' && test -s '${tmp_dest}/backup_manifest'
+    chown -R postgres:postgres '${tmp_dest}'
+    mv '${tmp_dest}' '${dest}'
+    trap - EXIT
     ls -1dt '${BASEBACKUP_DIR}'/base-* | tail -n +3 | xargs -r rm -rf
     ls -lh '${dest}'
   "
+}
+
+basebackup_if_stale() {
+  local hours="${STALE_HOURS:-20}"
+  local mins=$(( hours * 60 ))
+  local fresh
+  fresh=$(pg_exec sh -c "
+    if [ -d '${BASEBACKUP_DIR}' ]; then
+      for d in \$(ls -1dt '${BASEBACKUP_DIR}'/base-* 2>/dev/null); do
+        if [ -s \"\$d/base.tar.gz\" ] && [ -s \"\$d/backup_manifest\" ]; then
+          if [ -n \"\$(find \"\$d/backup_manifest\" -mmin -${mins} 2>/dev/null)\" ]; then
+            echo \"\$d\"
+            exit 0
+          fi
+        fi
+      done
+    fi
+  ")
+  if [ -n "${fresh}" ]; then
+    echo "[pg-wal] Latest valid PITR basebackup (${fresh}) is within ${hours}h; skipping."
+    return 0
+  fi
+  take_basebackup
 }
 
 prune_wal() {
@@ -128,10 +160,11 @@ case "${1:---status}" in
   --status) show_status ;;
   --enable) enable_archiving ;;
   --basebackup) take_basebackup ;;
+  --basebackup-if-stale) basebackup_if_stale ;;
   --prune) prune_wal ;;
   --verify) verify_archiving ;;
   *)
-    echo "Usage: $0 [--status|--enable|--basebackup|--prune [hours]|--verify]" >&2
+    echo "Usage: $0 [--status|--enable|--basebackup|--basebackup-if-stale [hours]|--prune [hours]|--verify]" >&2
     exit 2
     ;;
 esac

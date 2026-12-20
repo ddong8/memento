@@ -4,6 +4,12 @@
 
 ---
 
+## v1.0.225 (2026-12-20 PITR 每日自动基础备份、Hono 5 安全升级与依赖工具链治理)
+
+- 容灾与备份自动化：增强 scripts/pg-wal-archive.sh 支持原子化 PITR 基础备份校验与 --basebackup-if-stale 幂等刷新，接入每日 05:10 定时备份任务自动维护 72h WAL 窗口内的可恢复基础备份。
+- 安全与框架升级：升级后端 Hono 至 5.0.3（修复 TrieRouter 参数路由与多 Content-Type 校验器两项安全公告），升级采集端 @lydell/node-pty 至 1.2.0-beta.19，升级全仓 ESLint 至 10.17.0 与 @types/react 19.3.4。
+- CI 与依赖治理：升级全部 GitHub Actions 工作流至最新 SHA 锁定版本（Node 24 运行时），embedding 基础镜像升级至 python:3.12.16-slim，并在 Dependabot 规则中锁定 Python 3.12 与 Expo SDK 兼容小版本避免破坏性 PR。
+
 ## v1.0.224 (2026-12-20 数据库慢查询加速、WAL 容灾、全栈模块拆解与 E2E 守护)
 
 - 数据库与容灾：新增 ask_conversation_turns 局部媒体索引（媒体反查实测提速 87 倍：1208ms -> 13.8ms）及 storage_object_refs 写穿回填，裁剪 documents 冗余大列读取；启用生产 Postgres WAL 连续归档与压缩 PITR 基础备份。

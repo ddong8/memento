@@ -269,7 +269,7 @@ export async function fetchGraphEntities(
     ]);
 
     let fallbackRows: (typeof knowledgeEntities.$inferSelect)[] = [];
-    if (!trgmTerms.length && shortTerms.length && shortNormRows.length < limitEntities) {
+    if (shortTerms.length && trgmRows.length === 0 && shortNormRows.length < limitEntities) {
       const shortPattern = shortTerms.map(escapeRegex).join("|");
       fallbackRows = await db
         .select()

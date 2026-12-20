@@ -344,6 +344,16 @@ describe("Task 2a: fetchGraphEntities splits trigram-safe vs short terms with ze
     expect(capB.wheres[1]!.sql).toContain("~*");
     expect(capB.wheres[1]!.params).toContain("性能");
     expect(resB.map((r) => r.name)).toEqual(["pg_trgm 性能指南"]);
+
+    // Case C: mixed terms where trgmTerms returns 0 rows and shortNorm returns 0 rows (e.g. "memento" + "部署" -> "部署流水线")
+    const capC = { wheres: [] as { sql: string; params: unknown[] }[], executes: [] as { sql: string; params: unknown[] }[] };
+    const e4 = makeEntityRow("e4", "部署流水线", "GitOps 部署");
+    const dbC = makeSelectDb([[], [], [e4], [], []], capC);
+    const resC = await fetchGraphEntities(dbC, { id: USER_ID }, ["memento", "部署"], 4);
+    expect(capC.wheres.length).toBe(5); // trgm + norm_name + fallback(~* '部署') + obs + rel
+    expect(capC.wheres[2]!.sql).toContain('"knowledge_entities"."stale_at" is null');
+    expect(capC.wheres[2]!.params).toContain("部署");
+    expect(resC.map((r) => r.name)).toEqual(["部署流水线"]);
   });
 });
 

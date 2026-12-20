@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `bdfdfd37` · Updated: `2026-12-20`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `4c5d3b8b` · Updated: `2026-12-20`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 406 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 390 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `f6db99d8` (2026-12-20): fix(ask): 默认关闭完成守门员并移除直连任务交付前拦截与提醒条
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-COMPACT`, `R-NO-STDERR`, `R-CLAUDE-RESUME-IN-PLACE`, `R-REPLY-RULES-LAST`, `R-SESSION-HISTORY`, `R-AUTO-DEVICE`, `R-DEVICE-RECONNECT-WAIT`, `R-SELF-EVOLVE`
+- 最近改动 (Latest): `4c5d3b8b` (2026-12-20): perf(memento): 全栈性能优化（补齐删除消息迁移表、图谱/向量查询提速、清理冗余索引、/ask 减重与桌面后台降耗），准备 v1.0.227
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-ASK`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-CONFIG-LOCK`, `R-SHOW-TIMES`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -765,10 +765,10 @@ flowchart TD
 - [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (8 commits)
 - [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (7 commits)
 - [`packages/server/src/services/guard-service.ts`](packages/server/src/services/guard-service.ts) (7 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (6 commits)
+- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (6 commits)
 - [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (6 commits)
 - [`packages/server/src/services/scheduler.ts`](packages/server/src/services/scheduler.ts) (6 commits)
-- [`packages/server/test/self-evolution.test.ts`](packages/server/test/self-evolution.test.ts) (6 commits)
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (5 commits)
 
 ## 8. Development & Verification Commands
 
@@ -791,12 +791,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `4c5d3b8b` (2026-12-20): perf(memento): 全栈性能优化（补齐删除消息迁移表、图谱/向量查询提速、清理冗余索引、/ask 减重与桌面后台降耗），准备 v1.0.227
 - `f6db99d8` (2026-12-20): fix(ask): 默认关闭完成守门员并移除直连任务交付前拦截与提醒条
 - `a8d9803d` (2026-12-20): fix(server): 避免 Darwin 设备名误判为 Windows 并保护跨设备源码路径
 - `7270e999` (2026-12-20): fix(ask): 补齐对话配置锁定前后端强防线与文档事实源校准，根治跨项目设备串台
 - `3ce4d001` (2026-12-20): chore(deploy): 升级 filmkit 镜像至 v3.7.0
 - `5ec76dd3` (2026-12-20): fix(server): 彻底根治会话时间线乱序与带图/附件/执行机前缀重复气泡（TIMELINE_FMT_VERSION=10）
-- `926d5951` (2026-12-20): fix(server): 以 cluster.configured 判定多副本 Redis 降级保护，修复单进程数据库测试误跳过清理
 
 ## 10. Key Environment Variables & Configuration
 
@@ -819,9 +819,9 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `4c5d3b8b` perf(memento): 全栈性能优化（补齐删除消息迁移表、图谱/向量查询提速、清理冗余索引、/ask 减重与桌面后台降耗），准备 v1.0.227 → `F-ASK`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-CONFIG-LOCK`, `R-SHOW-TIMES`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-USER-BLUEPRINT-BUSINESS`, `R-DOCS-WRITE-LIGHT`, `R-ALL-TYPESCRIPT`, `R-SELF-EVOLVE`, `R-MENU-KEEPALIVE`, `R-THINKING-FULL`, `R-LATEX-MATH`, `R-ASK-TURNS-TABLE`, `S-RUN-STATE`, `S-CLIENT-VERSION`
 - `f6db99d8` fix(ask): 默认关闭完成守门员并移除直连任务交付前拦截与提醒条 → `T-COMPACT`, `R-NO-STDERR`, `R-CLAUDE-RESUME-IN-PLACE`, `R-REPLY-RULES-LAST`, `R-SESSION-HISTORY`, `R-AUTO-DEVICE`, `R-DEVICE-RECONNECT-WAIT`, `R-SELF-EVOLVE`
 - `7270e999` fix(ask): 补齐对话配置锁定前后端强防线与文档事实源校准，根治跨项目设备串台 → `F-DELETE`, `R-CONFIG-LOCK`, `R-TURN-SLIM`, `R-DEVICE-LIVE-STATUS`, `R-AI-TARGET-DEVICE`, `R-CONTEXT-BAR`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-ASK-ESC-NO-STOP`, `S-CONV-LIST`
-- `5ec76dd3` fix(server): 彻底根治会话时间线乱序与带图/附件/执行机前缀重复气泡（TIMELINE_FMT_VERSION=10） → `R-SESSION-TIMELINE`, `R-TURN-SLIM`, `R-SESSION-HISTORY`, `R-INJECTED-NOT-USER`, `R-RUN-NOT-COPIED-MIDWAY`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

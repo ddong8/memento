@@ -21,6 +21,7 @@ import { reloadIfNewBuild, watchForNewBuild } from "@/lib/build-update";
 import { consumePendingServerSwitchModal } from "@/lib/server-endpoint";
 import { isTrustedMessageOrigin, resolveSafeInternalUrl } from "@/lib/navigation-security";
 import { logWebDiag } from "@/lib/diag-log";
+import { bindPageVisibilityAttribute } from "@/lib/page-visibility";
 import { readLastAskConversationId, setLastAskConversationId } from "@/lib/ask/last-conversation";
 
 const CommandPalette = dynamic(() => import("@/components/CommandPalette"), { ssr: false });
@@ -132,6 +133,9 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
   const handleSetLocale = useCallback((l: Locale) => {
     publishLocale(l);
   }, []);
+
+  // Pause CSS animations via html[data-page-hidden="1"] whenever the tab/WebView is hidden
+  useEffect(() => bindPageVisibilityAttribute(), []);
 
   // Register PWA Service Worker for cache-first static asset delivery
   useEffect(() => {

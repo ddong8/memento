@@ -9,12 +9,12 @@ import {
   formatReplyForCopy,
   splitReplyWithFollowUps,
 } from "@/lib/ask/followups";
-import { memo,useEffect,useMemo,useRef,useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { useI18n } from "@/lib/i18n";
 import { Icon, type IconName } from "@/components/aurora/Icon";
 import { Glass } from "@/components/aurora/primitives";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
-import { ExecutionTabs } from "@/components/ExecutionCard";
 import {
   type ChatAttachment,
   type ChatAttachmentKind,
@@ -26,15 +26,28 @@ import {
   originLabel,
   parseTurnContent,
 } from "@/lib/ask/turns";
-import { ImageViewerModal } from "@/components/viewers/ImageViewerModal";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
 import { api, getApiBase } from "@/lib/api-client";
 import { useMediaInspector, useMediaInspectorOpen } from "@/components/viewers/MediaInspectorContext";
 import { detectMediaType } from "@/components/viewers/media-utils";
 import { applyMediaSessionMetadata } from "@/components/viewers/media-session";
-import { shareMediaFile } from "@/lib/media-share";
 import { SiWechat } from "@/components/icons/BrandIcons";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
+
+const ExecutionTabs = dynamic(
+  () => import("@/components/ExecutionCard").then((m) => m.ExecutionTabs),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="my-2 h-10 rounded-[11px] border border-[var(--aurora-border)] bg-[var(--aurora-thinking-header)]" />
+    ),
+  },
+);
+
+const ImageViewerModal = dynamic(
+  () => import("@/components/viewers/ImageViewerModal").then((m) => m.ImageViewerModal),
+  { ssr: false },
+);
 
 /** Formats thinking elapsed seconds concisely (`11.8s`, `12m 05s`, `1h 02m 05s`). */
 export function formatThinkingElapsed(seconds: number): string {
@@ -67,13 +80,51 @@ function ThinkingDurationMeta({ isLive, charCount, startedAt }: { isLive?: boole
       } else if (startedMs !== null && startedMs <= now && startedMs < startTimeRef.current) {
         startTimeRef.current = startedMs;
       }
-      setElapsedSec(Math.max(0, (Date.now() - startTimeRef.current) / 1000));
-      const interval = setInterval(() => {
+      const syncElapsed = () => {
         if (startTimeRef.current) {
           setElapsedSec(Math.max(0, (Date.now() - startTimeRef.current) / 1000));
         }
-      }, 250);
-      return () => clearInterval(interval);
+      };
+      syncElapsed();
+      let interval: ReturnType<typeof setInterval> | null = null;
+      const stopTimer = () => {
+        if (interval !== null) {
+          clearInterval(interval);
+          interval = null;
+        }
+      };
+      const startTimer = () => {
+        if (typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden")) {
+          stopTimer();
+          return;
+        }
+        if (interval !== null) return;
+        interval = setInterval(() => {
+          if (typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden")) {
+            stopTimer();
+            return;
+          }
+          syncElapsed();
+        }, 250);
+      };
+      const onVisibilityChange = () => {
+        if (typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden")) {
+          stopTimer();
+        } else {
+          syncElapsed();
+          startTimer();
+        }
+      };
+      startTimer();
+      if (typeof document !== "undefined") {
+        document.addEventListener("visibilitychange", onVisibilityChange);
+      }
+      return () => {
+        stopTimer();
+        if (typeof document !== "undefined") {
+          document.removeEventListener("visibilitychange", onVisibilityChange);
+        }
+      };
     } else if (startTimeRef.current && finalDuration === null) {
       setFinalDuration(Math.max(0.1, (Date.now() - startTimeRef.current) / 1000));
     }
@@ -380,7 +431,7 @@ export const UserBubble = memo(function UserBubble({
                   }}
                 />
                 <div className="absolute inset-0 bg-black/25 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center text-white pointer-events-none">
-                  <span className="p-2 rounded-full bg-black/60 backdrop-blur-md shadow-md transform scale-90 group-hover/img:scale-100 transition-transform">
+                  <span className="p-2 rounded-full bg-black/75 shadow-md transform scale-90 group-hover/img:scale-100 transition-transform">
                     <Icon name="maximize" size={16} className="text-white" />
                   </span>
                 </div>
@@ -514,13 +565,15 @@ export const UserBubble = memo(function UserBubble({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          void shareMediaFile({
-                            url: dlHref || href,
-                            filename: att.name,
-                            mimeType: att.mime,
-                            title: att.name,
-                            preferWeChat: true,
-                          });
+                          void import("@/lib/media-share").then(({ shareMediaFile }) =>
+                            shareMediaFile({
+                              url: dlHref || href,
+                              filename: att.name,
+                              mimeType: att.mime,
+                              title: att.name,
+                              preferWeChat: true,
+                            }),
+                          );
                         }}
                         aria-label="发给微信或分享文件"
                         className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg text-[#07C160] hover:bg-[#07C160]/12 transition-colors cursor-pointer shrink-0"
@@ -1144,7 +1197,7 @@ export const AssistantBubble = memo(function AssistantBubble({
                 height: 8,
                 borderRadius: "50%",
                 background: "var(--aurora-accent)",
-                animation: "pulse 1s infinite",
+                animation: isCurrentlyStreaming ? "pulse 1s infinite" : "none",
               }}
             />
             {t.ask.thinking}

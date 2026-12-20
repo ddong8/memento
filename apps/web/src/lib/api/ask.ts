@@ -14,7 +14,14 @@ import { apiFetch, fresh, invalidateApiCache, post, type FetchOptions } from "./
 // back up), spread over a second or more on a phone: within this long they share one request. What
 // changes a run (a pushed ask_run, one started or stopped here) forgets it first.
 const RUN_STATUS_SHARE_MS = 2_000;
-let _runsShared: { at: number; recent: number; promise: Promise<AskRunSummary[]> } | null = null;
+interface SharedRunsEntry {
+  startedAt: number;
+  resolvedAt: number | null;
+  recent: number;
+  promise: Promise<AskRunSummary[]>;
+  data?: AskRunSummary[];
+}
+let _runsShared: SharedRunsEntry | null = null;
 const _runShared = new Map<string, { at: number; promise: Promise<AskRunStatus> }>();
 
 /** The next ask for the run list and this conversation's run (every one's, without an id) goes to the server. */
@@ -46,23 +53,48 @@ function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
 
 const RESUME_FETCH_TIMEOUT_MS = 8_000;
 
+function projectRunsForRecent(
+  runs: AskRunSummary[],
+  requestedRecent: number,
+  sourceRecent: number,
+): AskRunSummary[] {
+  if (requestedRecent === 0 && sourceRecent > 0 && Array.isArray(runs)) {
+    return runs.filter((r) => !r.done);
+  }
+  return runs;
+}
+
 /** Runs going, and those finished in the last `recentSeconds`. A shared answer may reach further back. */
 function listAskRunsShared(recentSeconds: number, opts?: { force?: boolean; timeoutMs?: number }): Promise<AskRunSummary[]> {
   const now = Date.now();
   const shared = _runsShared;
-  if (!opts?.force && shared && shared.recent >= recentSeconds && now - shared.at < RUN_STATUS_SHARE_MS) {
-    return shared.promise;
+  if (!opts?.force && shared && shared.recent >= recentSeconds) {
+    if (shared.resolvedAt !== null) {
+      if (now - shared.resolvedAt < RUN_STATUS_SHARE_MS) {
+        return Promise.resolve(projectRunsForRecent(shared.data ?? [], recentSeconds, shared.recent));
+      }
+    } else if (now - shared.startedAt < RUN_STATUS_SHARE_MS) {
+      return shared.promise.then((runs) => projectRunsForRecent(runs, recentSeconds, shared.recent));
+    }
   }
   const promise = fresh<AskRunSummary[]>(`/api/ask/runs${recentSeconds > 0 ? `?recent=${recentSeconds}` : ""}`, {
     timeoutMs: opts?.timeoutMs ?? RESUME_FETCH_TIMEOUT_MS,
     dedupInflight: !opts?.force,
   });
-  const entry = { at: now, recent: recentSeconds, promise };
+  const entry: SharedRunsEntry = { startedAt: now, resolvedAt: null, recent: recentSeconds, promise };
   _runsShared = entry;
-  // A failure isn't shared: the next ask tries again
-  promise.catch(() => {
-    if (_runsShared === entry) _runsShared = null;
-  });
+  promise.then(
+    (runs) => {
+      if (_runsShared === entry) {
+        entry.resolvedAt = Date.now();
+        entry.data = runs;
+      }
+    },
+    () => {
+      // A failure isn't shared: the next ask tries again
+      if (_runsShared === entry) _runsShared = null;
+    },
+  );
   return promise;
 }
 

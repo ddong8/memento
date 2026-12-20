@@ -215,7 +215,7 @@ export function MermaidBlock({ code, className }: MermaidBlockProps) {
         <div className="flex items-center justify-between flex-wrap gap-2 px-3.5 py-2 bg-[var(--aurora-chip)] border-b border-[var(--aurora-border)] text-xs text-[var(--aurora-fg3)] select-none">
           <div className="flex items-center gap-2">
             <span className="font-semibold flex items-center gap-1.5 text-[var(--aurora-accent)]">
-              <span className="w-2 h-2 rounded-full bg-[var(--aurora-accent)] animate-pulse" />
+              <span className={`w-2 h-2 rounded-full bg-[var(--aurora-accent)] ${loading ? "animate-pulse" : ""}`} />
               MERMAID 图表
             </span>
 

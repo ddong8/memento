@@ -213,6 +213,7 @@ export function buildMainWindowBaseOptions(opts: {
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
+      backgroundThrottling: true,
     },
   };
 }
@@ -281,6 +282,56 @@ export function setupWindowRevealFallback(created: BrowserWindow, fallbackMs: nu
   fallbackTimer = setTimeout(reveal, fallbackMs);
   fallbackTimer.unref?.();
   return reveal;
+}
+
+export function syncWindowInactiveAttribute(w: BrowserWindow | undefined, inactive: boolean): void {
+  if (!w || w.isDestroyed()) return;
+  const wc = w.webContents;
+  if (!wc || wc.isDestroyed()) return;
+  const script = inactive
+    ? 'document.documentElement.setAttribute("data-desktop-inactive","1");true;'
+    : 'document.documentElement.removeAttribute("data-desktop-inactive");true;';
+  try {
+    void wc.executeJavaScript(script).catch(() => {});
+  } catch {
+    // Window or webContents may be tearing down or still initializing; did-finish-load re-syncs cleanly.
+  }
+}
+
+/**
+ * Toggles `data-desktop-inactive="1"` on the renderer's `<html>` element whenever the Electron window
+ * is hidden (e.g. minimized to tray), minimized, or blurred, and clears it immediately on show/restore/focus
+ * so Chromium's GPU compositor pauses infinite CSS animations in the background.
+ */
+export function bindWindowActivityThrottling(w: BrowserWindow): () => void {
+  const markInactive = () => syncWindowInactiveAttribute(w, true);
+  const markActive = () => syncWindowInactiveAttribute(w, false);
+  const syncCurrentState = () => {
+    if (w.isDestroyed()) return;
+    const inactive = !w.isVisible() || w.isMinimized() || !w.isFocused();
+    syncWindowInactiveAttribute(w, inactive);
+  };
+
+  w.on("hide", markInactive);
+  w.on("minimize", markInactive);
+  w.on("blur", markInactive);
+  w.on("show", markActive);
+  w.on("restore", markActive);
+  w.on("focus", markActive);
+  w.webContents?.on("did-finish-load", syncCurrentState);
+
+  return () => {
+    if (w.isDestroyed()) return;
+    w.removeListener("hide", markInactive);
+    w.removeListener("minimize", markInactive);
+    w.removeListener("blur", markInactive);
+    w.removeListener("show", markActive);
+    w.removeListener("restore", markActive);
+    w.removeListener("focus", markActive);
+    if (w.webContents && !w.webContents.isDestroyed()) {
+      w.webContents.removeListener("did-finish-load", syncCurrentState);
+    }
+  };
 }
 
 export function popupContextMenuItems(w: BrowserWindow | undefined, items: readonly ContextMenuTemplateEntry[]): void {

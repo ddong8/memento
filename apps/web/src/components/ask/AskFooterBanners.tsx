@@ -1,8 +1,10 @@
 "use client";
 
 import { memo } from "react";
-import AiContextBar from "@/components/ask/AiContextBar";
+import dynamic from "next/dynamic";
 import { AskVoiceRecordingBanner } from "@/components/ask/AskFooterParts";
+
+const AiContextBar = dynamic(() => import("@/components/ask/AiContextBar"), { ssr: false });
 import {
   AttachedImagesPreview,
   BackgroundTasksBanner,
@@ -82,7 +84,7 @@ export const AskFooterBanners = memo(function AskFooterBanners({
         onRetryFile={onRetryFile}
       />
 
-      {executionMode === "ai" && (
+      {executionMode === "ai" && (turnCount > 0 || Boolean(aiContext?.has_checkpoint)) && (
         <AiContextBar
           stats={aiContext}
           turnCount={turnCount}

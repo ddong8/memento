@@ -12,8 +12,15 @@ import {
 import type { OpenGitDiffEventDetail } from "@/lib/ask/git-review";
 import type { ExecutionMode, Source, Turn } from "@/lib/ask/turns";
 import type { Translations } from "@/lib/i18n/zh-CN";
-import { ShortcutsDialog } from "@/components/ask/ShortcutsDialog";
-import { SourcesDrawer } from "@/components/ask/SourcesDrawer";
+
+const ShortcutsDialog = dynamic(
+  () => import("@/components/ask/ShortcutsDialog").then((m) => m.ShortcutsDialog),
+  { ssr: false },
+);
+const SourcesDrawer = dynamic(
+  () => import("@/components/ask/SourcesDrawer").then((m) => m.SourcesDrawer),
+  { ssr: false },
+);
 
 const ShareModal = dynamic(
   () => import("@/components/ShareModal").then((m) => m.ShareModal),
@@ -181,7 +188,7 @@ export function AskOverlays({
         />
       )}
 
-      <ShortcutsDialog open={shortcutsOpen} onClose={onCloseShortcuts} isZh={isZh} />
+      {shortcutsOpen && <ShortcutsDialog open={shortcutsOpen} onClose={onCloseShortcuts} isZh={isZh} />}
 
       {gitDiffOpen && (
         <GitDiffDrawer

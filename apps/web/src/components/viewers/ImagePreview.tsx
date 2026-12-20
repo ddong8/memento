@@ -1,9 +1,14 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import { Icon } from "@/components/aurora/Icon";
-import { ImageViewerModal } from "./ImageViewerModal";
 import { resolveMediaUrl, useDirectSrc } from "./media-utils";
+
+const ImageViewerModal = dynamic(
+  () => import("./ImageViewerModal").then((m) => m.ImageViewerModal),
+  { ssr: false },
+);
 
 export interface ImagePreviewProps {
   src: string;
@@ -82,7 +87,7 @@ export function ImagePreview({ src, alt, className = "", variant = "inline", ful
         }
       />
       <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white pointer-events-none">
-        <span className="p-2.5 rounded-full bg-black/70 backdrop-blur-md shadow-lg transform scale-90 group-hover:scale-100 transition-transform">
+        <span className="p-2.5 rounded-full bg-black/75 shadow-lg transform scale-90 group-hover:scale-100 transition-transform">
           <Icon name="zoom_in" size={16} />
         </span>
       </div>
@@ -102,25 +107,27 @@ export function ImagePreview({ src, alt, className = "", variant = "inline", ful
         imageBox
       )}
 
-      <ImageViewerModal
-        images={[
-          {
-            src: playUrl ?? resolved.playUrl,
-            fallbackSrc:
-              resolved.relayUrl && resolved.relayUrl !== (playUrl ?? resolved.playUrl)
-                ? resolved.relayUrl
-                : playUrl && playUrl !== resolved.playUrl
-                  ? resolved.playUrl
-                  : undefined,
-            downloadUrl: resolved.relayUrl || resolved.downloadUrl || playUrl || resolved.playUrl,
-            localPath: resolved.localPath,
-            alt: displayTitle,
-            title: displayTitle,
-          },
-        ]}
-        isOpen={isOpen}
-        onClose={() => setIsOpen(false)}
-      />
+      {isOpen && (
+        <ImageViewerModal
+          images={[
+            {
+              src: playUrl ?? resolved.playUrl,
+              fallbackSrc:
+                resolved.relayUrl && resolved.relayUrl !== (playUrl ?? resolved.playUrl)
+                  ? resolved.relayUrl
+                  : playUrl && playUrl !== resolved.playUrl
+                    ? resolved.playUrl
+                    : undefined,
+              downloadUrl: resolved.relayUrl || resolved.downloadUrl || playUrl || resolved.playUrl,
+              localPath: resolved.localPath,
+              alt: displayTitle,
+              title: displayTitle,
+            },
+          ]}
+          isOpen={isOpen}
+          onClose={() => setIsOpen(false)}
+        />
+      )}
     </>
   );
 }

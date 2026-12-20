@@ -3,10 +3,15 @@
 import { compatibleEffort, effortChoices } from "@/lib/ask/reasoning-effort";
 
 import { memo, useMemo, useState, useSyncExternalStore, type Dispatch, type RefObject, type SetStateAction } from "react";
+import dynamic from "next/dynamic";
 
 import { Icon } from "@/components/aurora/Icon";
-import { RemoteDirectoryPickerModal } from "@/components/ask/RemoteDirectoryPickerModal";
 import { CustomSelect, type CustomSelectOption } from "@/components/ui/CustomSelect";
+
+const RemoteDirectoryPickerModal = dynamic(
+  () => import("@/components/ask/RemoteDirectoryPickerModal").then((m) => m.RemoteDirectoryPickerModal),
+  { ssr: false },
+);
 import { desktop } from "@/lib/desktop";
 import type { AgentCapabilities, AgentQuotasResponse, AskConversationSummary, DeviceSummary, ProjectSummary, RemoteDirectoryRoot } from "@/lib/api-client";
 import { isCliAgentMode } from "@/lib/ask/agent-modes";
@@ -963,7 +968,7 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
         </div>
       )}
 
-      {pickerDecision.mode === "remote" && (
+      {pickerDecision.mode === "remote" && remotePickerOpen && (
         <RemoteDirectoryPickerModal
           open={remotePickerOpen}
           deviceId={pickerDecision.deviceId}

@@ -395,20 +395,25 @@ export async function keywordPassagesForDocs(
   if (!docs.length || !terms.length) return out;
 
   const docIds = docs.map((d) => d.id);
+  const docIdsLit = `{${docIds.join(",")}}`;
   const hitExpr = sql.join(
-    terms.map((t) => sql`(CASE WHEN strpos(lower(chunk_text), ${t}) > 0 THEN ${t.length * t.length}::int ELSE 0 END)`),
+    terms.map((t) => sql`(CASE WHEN strpos(lc, ${t}) > 0 THEN ${t.length * t.length}::int ELSE 0 END)`),
     sql` + `,
   );
 
-  // 1) Full matching chunks from document_embeddings
+  // 1) Full matching chunks from document_embeddings (single-pass lower() + stable ANY(uuid[]) plan)
   const chunkRows = (await db.execute(sql`
     SELECT document_id, chunk_index, chunk_text FROM (
       SELECT document_id, chunk_index, chunk_text,
              row_number() OVER (PARTITION BY document_id ORDER BY hits DESC, chunk_index ASC) AS rn
       FROM (
         SELECT document_id, chunk_index, chunk_text, (${hitExpr}) AS hits
-        FROM document_embeddings
-        WHERE document_id IN (${sql.join(docIds.map((id) => sql`${id}::uuid`), sql`, `)})
+        FROM (
+          SELECT document_id, chunk_index, chunk_text, lower(chunk_text) AS lc
+          FROM document_embeddings
+          WHERE document_id = ANY(${docIdsLit}::uuid[])
+          OFFSET 0
+        ) base
       ) scored
       WHERE hits > 0
     ) ranked
@@ -426,8 +431,9 @@ export async function keywordPassagesForDocs(
   // 2) Unembedded / non-chunk-matched conversation docs: check conversation_messages directly
   const missingConv = docs.filter((d) => !out.has(d.id) && d.category === "conversation");
   if (missingConv.length) {
+    const missingConvLit = `{${missingConv.map((d) => d.id).join(",")}}`;
     const msgHitExpr = sql.join(
-      terms.map((t) => sql`(CASE WHEN strpos(lower(content), ${t}) > 0 THEN ${t.length * t.length}::int ELSE 0 END)`),
+      terms.map((t) => sql`(CASE WHEN strpos(lc, ${t}) > 0 THEN ${t.length * t.length}::int ELSE 0 END)`),
       sql` + `,
     );
     const msgRows = (await db.execute(sql`
@@ -436,12 +442,16 @@ export async function keywordPassagesForDocs(
                row_number() OVER (PARTITION BY document_id ORDER BY hits DESC, line_number ASC) AS rn
         FROM (
           SELECT document_id, line_number, role, content, (${msgHitExpr}) AS hits
-          FROM conversation_messages
-          WHERE document_id IN (${sql.join(missingConv.map((d) => sql`${d.id}::uuid`), sql`, `)})
-            AND role IN ('user', 'assistant')
-            AND content NOT LIKE '[Result]%'
-            AND content NOT LIKE '[Tool:%'
-            AND content NOT LIKE '{"tool_use_id"%'
+          FROM (
+            SELECT document_id, line_number, role, content, lower(content) AS lc
+            FROM conversation_messages
+            WHERE document_id = ANY(${missingConvLit}::uuid[])
+              AND role IN ('user', 'assistant')
+              AND content NOT LIKE '[Result]%'
+              AND content NOT LIKE '[Tool:%'
+              AND content NOT LIKE '{"tool_use_id"%'
+            OFFSET 0
+          ) base
         ) scored
         WHERE hits > 0
       ) ranked
@@ -479,11 +489,12 @@ export async function keywordPassagesForDocs(
 
   // 4) Targeted Postgres-side window extraction for matches past char 4000 (never pulls full content into Node)
   if (needDbWindow.length) {
+    const needDbWindowLit = `{${needDbWindow.map((d) => d.id).join(",")}}`;
     const posExpr =
       terms.length === 1
-        ? sql`strpos(lower(coalesce(content, '')), ${terms[0]!})`
+        ? sql`strpos(lc, ${terms[0]!})`
         : sql`coalesce(${sql.join(
-            terms.map((t) => sql`NULLIF(strpos(lower(coalesce(content, '')), ${t}), 0)`),
+            terms.map((t) => sql`NULLIF(strpos(lc, ${t}), 0)`),
             sql`, `,
           )}, 0)`;
     const windowSize = CHUNK_SIZE + 800;
@@ -492,8 +503,12 @@ export async function keywordPassagesForDocs(
              CASE WHEN pos > 0 THEN substr(content, GREATEST(1, pos - ${FALLBACK_EXCERPT_LEAD + 200}), ${windowSize}) ELSE NULL END AS excerpt
       FROM (
         SELECT id, content, (${posExpr}) AS pos
-        FROM documents
-        WHERE id IN (${sql.join(needDbWindow.map((d) => sql`${d.id}::uuid`), sql`, `)})
+        FROM (
+          SELECT id, content, lower(coalesce(content, '')) AS lc
+          FROM documents
+          WHERE id = ANY(${needDbWindowLit}::uuid[])
+          OFFSET 0
+        ) base
       ) sub
       WHERE pos > 0
     `)) as unknown as { id: string; excerpt: string | null }[];
@@ -1032,12 +1047,13 @@ export async function retrieveDocuments(
   const cachedMsgs = new Map<string, [string, string][]>();
   if (convIds.length) {
     try {
+      const convIdsLit = `{${convIds.join(",")}}`;
       const rows = (await db.execute(sql`
         SELECT document_id, role, content FROM (
           SELECT document_id, role, content,
                  row_number() OVER (PARTITION BY document_id ORDER BY line_number) AS rn
           FROM conversation_messages
-          WHERE document_id IN (${sql.join(convIds.map((id) => sql`${id}::uuid`), sql`, `)})
+          WHERE document_id = ANY(${convIdsLit}::uuid[])
             AND role IN ('user', 'assistant')
         ) sub
         WHERE rn <= 4

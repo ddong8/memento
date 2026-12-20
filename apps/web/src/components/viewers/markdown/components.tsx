@@ -13,6 +13,7 @@ import { renderMarkdownCode } from "./MediaBlocks";
 export interface MarkdownComponentsParams {
   compactText: boolean;
   inheritFontSize: boolean;
+  isStreaming: boolean;
   inspectorActions: MediaInspectorActions | null;
   math: MathPlugins | null;
   m: Translations["markdown"];
@@ -21,6 +22,7 @@ export interface MarkdownComponentsParams {
 export function buildMarkdownComponents({
   compactText,
   inheritFontSize,
+  isStreaming,
   inspectorActions,
   math,
   m,
@@ -120,7 +122,7 @@ export function buildMarkdownComponents({
         const icon = statusMatch[1]!;
         const text = (statusMatch[2] || statusMatch[3])!.trim();
         if (text.length > 0 && text.length < 240) {
-          return <StatusStepItem icon={icon} text={text} />;
+          return <StatusStepItem icon={icon} text={text} isStreaming={isStreaming} />;
         }
       }
 

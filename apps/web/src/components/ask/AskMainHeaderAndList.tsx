@@ -1,10 +1,15 @@
 "use client";
 
 import type { Dispatch, MutableRefObject, RefObject, SetStateAction } from "react";
+import dynamic from "next/dynamic";
 import { insertShortcut } from "@/components/ask/AskEmptyState";
 import { AskMessageList } from "@/components/ask/AskMessageList";
 import { AskTopBar } from "@/components/ask/AskTopBar";
-import { MultiSelectShareBar } from "@/components/ask/MultiSelectShareBar";
+
+const MultiSelectShareBar = dynamic(
+  () => import("@/components/ask/MultiSelectShareBar").then((m) => m.MultiSelectShareBar),
+  { ssr: false },
+);
 import type { ActiveStreamingTurnStore } from "@/components/ask/ActiveStreamingTurnBubble";
 import type { AskComposerHandle } from "@/components/ask/AskComposer";
 import type { useAskConversationActions } from "@/components/ask/useAskConversationActions";

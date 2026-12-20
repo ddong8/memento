@@ -10,7 +10,7 @@ import type postgres from "postgres";
 
 // Hex 0x6D656D656E746F == "memento" (same advisory lock key as legacy Python migrations.py)
 export const MIGRATION_LOCK_ID = "30792277001925743";
-export const CURRENT_SCHEMA_VERSION = "20261219_013_ask_turns_media_refs_idx";
+export const CURRENT_SCHEMA_VERSION = "20261220_014_conv_removed_trgm_vacuum";
 export const ALTER_LOCK_TIMEOUT = "5s";
 
 /**
@@ -238,6 +238,19 @@ export const IDEMPOTENT_TABLES: string[] = [
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (conversation_id, turn_index)
   )`,
+  `CREATE TABLE IF NOT EXISTS conversation_messages_removed (
+    id BIGINT PRIMARY KEY,
+    document_id UUID NOT NULL,
+    line_number INTEGER NOT NULL,
+    message_type VARCHAR(50),
+    role VARCHAR(50),
+    content TEXT NOT NULL,
+    metadata JSONB NOT NULL,
+    "timestamp" TIMESTAMPTZ,
+    created_at TIMESTAMPTZ,
+    removed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    reason VARCHAR(50) NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS storage_object_refs (
     object_key TEXT PRIMARY KEY,
     owner_user_id UUID,
@@ -330,6 +343,8 @@ export const IDEMPOTENT_ALTERS: string[] = [
   "ALTER TABLE documents SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02)",
   "ALTER TABLE ask_conversations SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02)",
   "ALTER TABLE ask_conversation_turns SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02)",
+  "ALTER TABLE document_pending_deltas SET (autovacuum_vacuum_threshold = 20, autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_threshold = 20, autovacuum_analyze_scale_factor = 0.05)",
+  "ALTER TABLE knowledge_entities SET (autovacuum_analyze_scale_factor = 0.02)",
 ];
 
 export const IDEMPOTENT_INDEXES: string[] = [
@@ -351,12 +366,12 @@ export const IDEMPOTENT_INDEXES: string[] = [
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_conv_msg_doc_dialogue ON conversation_messages (document_id, line_number) WHERE role IN ('user', 'assistant')",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_conv_msg_chat_ts ON conversation_messages (\"timestamp\", document_id) WHERE role IN ('user', 'assistant') AND content NOT LIKE '[Result]%' AND content NOT LIKE '[Tool:%' AND \"timestamp\" IS NOT NULL",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_conv_msg_role_ts ON conversation_messages (role, timestamp DESC) WHERE role IN ('user', 'assistant')",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_conv_msg_removed_doc ON conversation_messages_removed (document_id)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_tool_synced ON documents (tool_id, synced_at DESC)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_project_synced ON documents (project_id, synced_at DESC)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_project_category ON documents (project_id, category)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_title_trgm ON documents USING gin (title gin_trgm_ops)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_path_trgm ON documents USING gin (relative_path gin_trgm_ops)",
-  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_knowledge_entities_name_trgm ON knowledge_entities USING gin (name gin_trgm_ops)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_knowledge_entities_search_trgm ON knowledge_entities USING gin ((name || ' ' || coalesce(summary, '')) gin_trgm_ops)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_knowledge_entities_norm_name ON knowledge_entities (user_id, regexp_replace(lower(name), '[-_\\s]+', '', 'g'))",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_device_tasks_user_active ON device_tasks (user_id, created_at DESC) WHERE status IN ('queued', 'running', 'still_running', 'pending', 'dispatched')",
@@ -376,13 +391,12 @@ export const IDEMPOTENT_INDEXES: string[] = [
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ask_conv_user_device ON ask_conversations (user_id, device_id, updated_at DESC)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ask_conv_turns_storage_legacy ON ask_conversations (updated_at DESC) WHERE turns_storage <> 'table'",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ask_turns_media_refs ON ask_conversation_turns (conversation_id, turn_index) WHERE ((payload->'images') IS NOT NULL OR (payload->'attachments') IS NOT NULL OR (payload->'files') IS NOT NULL OR position('/api/media/' in coalesce(payload->>'content', '')) > 0)",
-  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_knowledge_obs_content_trgm ON knowledge_observations USING gin (content gin_trgm_ops)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_device_tasks_status_created ON device_tasks (status, created_at) WHERE status IN ('queued', 'running', 'still_running', 'pending', 'dispatched')",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_device_tasks_conv_id ON device_tasks (((payload->>'conversation_id'))) WHERE (payload->>'conversation_id') IS NOT NULL",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_device_tasks_parent_task ON device_tasks (((payload->>'parent_task_id'))) WHERE (payload->>'parent_task_id') IS NOT NULL",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_device_tasks_root_task ON device_tasks (((payload->>'root_task_id'))) WHERE (payload->>'root_task_id') IS NOT NULL",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_access_logs_action ON access_logs (action, created_at DESC)",
-  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_doc_embedding_hnsw_half ON document_embeddings USING hnsw (CAST(embedding AS HALFVEC(1024)) halfvec_cosine_ops) WITH (m = 16, ef_construction = 64)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_doc_embedding_hnsw_half ON document_embeddings USING hnsw (embedding halfvec_cosine_ops) WITH (m = 16, ef_construction = 64)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_storage_object_refs_owner_ref ON storage_object_refs (owner_user_id, ref_type, ref_id)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_storage_object_refs_ref ON storage_object_refs (ref_type, ref_id)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_metrics_snapshots_captured_at ON metrics_snapshots (captured_at DESC)",
@@ -396,6 +410,8 @@ export const IDEMPOTENT_INDEXES: string[] = [
 // - ix_user_memories_tree_path: covered by idx_user_memory_tree_path (user_id, tree_path)
 // - idx_user_memories_embedding_hnsw: unused HNSW index on small user_memories table (queried per user via idx_user_memory_status)
 // - idx_knowledge_entities_summary_trgm: duplicate 18MB GIN index superseded by idx_knowledge_entities_search_trgm ((name || ' ' || coalesce(summary, '')))
+// - idx_knowledge_entities_name_trgm: redundant 2.8MB GIN index superseded by idx_knowledge_entities_search_trgm + idx_knowledge_entities_norm_name
+// - idx_knowledge_obs_content_trgm: unused 28MB GIN index on knowledge_observations.content
 export const REDUNDANT_INDEX_DROPS: string[] = [
   "DROP INDEX CONCURRENTLY IF EXISTS ix_users_wechat_openid",
   "DROP INDEX CONCURRENTLY IF EXISTS idx_observation_entity",
@@ -403,6 +419,8 @@ export const REDUNDANT_INDEX_DROPS: string[] = [
   "DROP INDEX CONCURRENTLY IF EXISTS ix_user_memories_tree_path",
   "DROP INDEX CONCURRENTLY IF EXISTS idx_user_memories_embedding_hnsw",
   "DROP INDEX CONCURRENTLY IF EXISTS idx_knowledge_entities_summary_trgm",
+  "DROP INDEX CONCURRENTLY IF EXISTS idx_knowledge_entities_name_trgm",
+  "DROP INDEX CONCURRENTLY IF EXISTS idx_knowledge_obs_content_trgm",
 ];
 
 const LZ4_COLUMNS: [string, string][] = [
@@ -540,6 +558,7 @@ export async function checkSchemaReady(sqlClient: postgres.Sql): Promise<boolean
   await sqlClient`SELECT 1 FROM machines LIMIT 1`;
   await sqlClient`SELECT 1 FROM users LIMIT 1`;
   await sqlClient`SELECT 1 FROM ask_conversation_turns LIMIT 1`;
+  await sqlClient`SELECT 1 FROM conversation_messages_removed LIMIT 1`;
   await sqlClient`SELECT 1 FROM storage_object_refs LIMIT 1`;
   await sqlClient`SELECT 1 FROM system_settings LIMIT 1`;
   await sqlClient`SELECT 1 FROM metrics_snapshots LIMIT 1`;

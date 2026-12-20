@@ -727,9 +727,10 @@ describe("Task 5: Table retention, migration lock_timeout, CONCURRENTLY & redund
     expect(SCHEDULED_JOBS.some((j) => j.name === "daily-table-retention")).toBe(true);
   });
 
-  it("migrate.ts uses 5s lock_timeout, CONCURRENTLY on all indexes, drops 6 redundant indexes including summary_trgm, and keeps idx_doc_versions_doc_synced", async () => {
+  it("migrate.ts uses 5s lock_timeout, CONCURRENTLY on all indexes, drops 8 redundant indexes including summary/name/obs_content trgm, and keeps idx_doc_versions_doc_synced & idx_documents_title_trgm", async () => {
     expect(ALTER_LOCK_TIMEOUT).toBe("5s");
-    expect(CURRENT_SCHEMA_VERSION).toBe("20261219_013_ask_turns_media_refs_idx");
+    expect(CURRENT_SCHEMA_VERSION).toBe("20261220_014_conv_removed_trgm_vacuum");
+    expect(IDEMPOTENT_TABLES.join("\n")).toContain("conversation_messages_removed");
     expect(IDEMPOTENT_TABLES.join("\n")).toContain("storage_object_refs");
     expect(IDEMPOTENT_TABLES.join("\n")).toContain("system_settings");
     expect(IDEMPOTENT_TABLES.join("\n")).toContain("metrics_snapshots");
@@ -739,7 +740,9 @@ describe("Task 5: Table retention, migration lock_timeout, CONCURRENTLY & redund
     }
     const idxJoined = IDEMPOTENT_INDEXES.join("\n");
     expect(idxJoined).toContain("idx_doc_versions_doc_synced");
+    expect(idxJoined).toContain("idx_documents_title_trgm");
     expect(idxJoined).toContain("idx_knowledge_entities_search_trgm");
+    expect(idxJoined).toContain("idx_conv_msg_removed_doc");
     for (const dropped of [
       "ix_users_wechat_openid",
       "idx_observation_entity",
@@ -747,6 +750,8 @@ describe("Task 5: Table retention, migration lock_timeout, CONCURRENTLY & redund
       "ix_user_memories_tree_path",
       "idx_user_memories_embedding_hnsw",
       "idx_knowledge_entities_summary_trgm",
+      "idx_knowledge_entities_name_trgm",
+      "idx_knowledge_obs_content_trgm",
     ]) {
       expect(idxJoined).not.toContain(` ${dropped} `);
       expect(REDUNDANT_INDEX_DROPS.join("\n")).toContain(`DROP INDEX CONCURRENTLY IF EXISTS ${dropped}`);

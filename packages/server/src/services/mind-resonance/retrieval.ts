@@ -2,7 +2,7 @@
 // pitfalls, stubborn rules, project resolution, and online graph observations.
 import { randomUUID } from "node:crypto";
 
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
 import { cacheDeletePrefix, cacheGet, cacheSet } from "../../cache";
@@ -20,7 +20,7 @@ import {
 import { logServerDiagIfUnexpected } from "../../diag-log";
 import { normalizeUuid } from "../../http";
 import { pgMs } from "../../pytime";
-import { findEntity } from "../entity-canon";
+import { findEntity, normName } from "../entity-canon";
 import { cosineVecSim, feedbackMultiplier, score, termsFor, touchRecalled, trackInjectedMemories } from "../guidance-service";
 import { getPublishedProfile } from "../profile-read";
 import { splitProfileScopes } from "../profile-scopes";
@@ -196,6 +196,29 @@ export function isNonEmptyGraphEntity(ent: {
   );
 }
 
+// pg_trgm extracts trigrams for unanchored `~*` only from contiguous runs of >= 3 word chars;
+// any shorter branch inside an alternation (`|`) disables idx_knowledge_entities_search_trgm and forces a full scan.
+const TRGM_SAFE_TERM_RE = /[\p{L}\p{N}]{3,}/u;
+
+export function splitGraphSearchTerms(
+  terms: string[],
+  targetProject?: string | null,
+): { trgmTerms: string[]; shortTerms: string[] } {
+  const valid = terms.slice(0, 12).map((t) => t.trim()).filter(Boolean);
+  const raw = valid.length ? valid : targetProject?.trim() ? [targetProject.trim()] : [];
+  const trgmTerms: string[] = [];
+  const shortTerms: string[] = [];
+  for (const t of raw) {
+    if (TRGM_SAFE_TERM_RE.test(t)) trgmTerms.push(t);
+    else shortTerms.push(t);
+  }
+  return { trgmTerms, shortTerms };
+}
+
+function toPgTextArray(values: readonly string[]): string {
+  return `{${values.map((v) => `"${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`).join(",")}}`;
+}
+
 export async function fetchGraphEntities(
   db: Db,
   user: { id: string; llmSettings?: unknown },
@@ -207,24 +230,72 @@ export async function fetchGraphEntities(
 ) {
   const rk = rankTerms ?? terms;
   const out: { name: string; type: string; summary: string; observations: string[]; relations: string[] }[] = [];
-  const valid = terms.slice(0, 12).map((t) => t.trim()).filter(Boolean);
-  if (!valid.length && !targetProject) return out;
+  const { trgmTerms, shortTerms } = splitGraphSearchTerms(terms, targetProject);
+  if (!trgmTerms.length && !shortTerms.length) return out;
   try {
-    const regexPattern = valid.length ? valid.map(escapeRegex).join("|") : escapeRegex(targetProject || "");
-    const entRows = await db
-      .select()
-      .from(knowledgeEntities)
-      .where(
-        and(
-          eq(knowledgeEntities.userId, user.id),
-          sql`(knowledge_entities.name || ' ' || coalesce(knowledge_entities.summary, '')) ~* ${regexPattern}`,
-        ),
-      )
-      .orderBy(
-        sql`CASE WHEN ${knowledgeEntities.name} ~* ${regexPattern} THEN 0 ELSE 1 END`,
-        desc(knowledgeEntities.updatedAt),
-      )
-      .limit(ENTITY_CANDIDATES);
+    const trgmPattern = trgmTerms.length ? trgmTerms.map(escapeRegex).join("|") : "";
+    const shortNorms = [...new Set(shortTerms.map((t) => normName(t)).filter(Boolean))];
+
+    const [trgmRows, shortNormRows] = await Promise.all([
+      trgmPattern
+        ? db
+            .select()
+            .from(knowledgeEntities)
+            .where(
+              and(
+                eq(knowledgeEntities.userId, user.id),
+                sql`(knowledge_entities.name || ' ' || coalesce(knowledge_entities.summary, '')) ~* ${trgmPattern}`,
+              ),
+            )
+            .orderBy(
+              sql`CASE WHEN ${knowledgeEntities.name} ~* ${trgmPattern} THEN 0 ELSE 1 END`,
+              desc(knowledgeEntities.updatedAt),
+            )
+            .limit(ENTITY_CANDIDATES)
+        : Promise.resolve([] as (typeof knowledgeEntities.$inferSelect)[]),
+      shortNorms.length
+        ? db
+            .select()
+            .from(knowledgeEntities)
+            .where(
+              and(
+                eq(knowledgeEntities.userId, user.id),
+                sql`regexp_replace(lower(${knowledgeEntities.name}), '[-_\\s]+', '', 'g') = ANY(${toPgTextArray(shortNorms)}::text[])`,
+              ),
+            )
+            .orderBy(desc(knowledgeEntities.updatedAt))
+            .limit(Math.max(limitEntities * 3, 24))
+        : Promise.resolve([] as (typeof knowledgeEntities.$inferSelect)[]),
+    ]);
+
+    let fallbackRows: (typeof knowledgeEntities.$inferSelect)[] = [];
+    if (!trgmTerms.length && shortTerms.length && shortNormRows.length < limitEntities) {
+      const shortPattern = shortTerms.map(escapeRegex).join("|");
+      fallbackRows = await db
+        .select()
+        .from(knowledgeEntities)
+        .where(
+          and(
+            eq(knowledgeEntities.userId, user.id),
+            isNull(knowledgeEntities.staleAt),
+            sql`(knowledge_entities.name || ' ' || coalesce(knowledge_entities.summary, '')) ~* ${shortPattern}`,
+          ),
+        )
+        .orderBy(
+          sql`CASE WHEN ${knowledgeEntities.name} ~* ${shortPattern} THEN 0 ELSE 1 END`,
+          desc(knowledgeEntities.updatedAt),
+        )
+        .limit(ENTITY_CANDIDATES);
+    }
+
+    const seenIds = new Set<string>();
+    const entRows: (typeof knowledgeEntities.$inferSelect)[] = [];
+    for (const row of [...shortNormRows, ...trgmRows, ...fallbackRows]) {
+      if (!seenIds.has(row.id)) {
+        seenIds.add(row.id);
+        entRows.push(row);
+      }
+    }
 
     const nowMs = Date.now();
     const affinity = (ent: typeof knowledgeEntities.$inferSelect) => {

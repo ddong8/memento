@@ -17,10 +17,10 @@ import { UserMenu } from "@/components/UserMenu";
 import { desktop, type DesktopUpdateProgress } from "@/lib/desktop";
 import { useIsClient, useIsDesktopApp, useIsMacDesktop } from "@/hooks/useClientEnv";
 import { useSidebar } from "@/lib/sidebar-context";
-import pkg from "../../../package.json";
+import { version as WEB_PKG_VERSION } from "../../../package.json";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
-const WEB_VERSION = `v${(pkg as { version: string }).version}`;
+const WEB_VERSION = `v${WEB_PKG_VERSION}`;
 
 export function parseMobileAppVersion(userAgent: string | null | undefined): string | null {
   if (!userAgent) return null;

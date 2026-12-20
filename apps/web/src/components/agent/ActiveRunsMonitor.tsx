@@ -9,6 +9,7 @@ import { useAuth } from "@/lib/auth-context";
 import { sendLocalNotification } from "@/lib/native-notify";
 import { onLiveEvent, onLiveStatus, useLiveConnected } from "@/lib/live-events";
 import { ACTIVE_CHAT_CHANGE_EVENT, readLastAskConversationId, setLastAskConversationId } from "@/lib/ask/last-conversation";
+import { broadcastActiveRunsUpdate } from "@/lib/ask/active-runs-sync";
 import { postNativeLiveActivityBridge } from "@/lib/ask/live-activity";
 import { fmt, useI18n } from "@/lib/i18n";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
@@ -221,14 +222,50 @@ export default function ActiveRunsMonitor() {
     (r) => r.done && !dismissedNotificationIds.has(r.conversation_id)
   );
 
-  // Local ticker every 1000ms for smooth elapsed seconds updates (only active when needed and visible)
+  // Local ticker every 1000ms for smooth elapsed seconds updates (pauses cleanly while hidden)
   useEffect(() => {
     if (!hasActiveRuns && !hasVisibleNotifications) return;
-    const timer = setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      setNow(Date.now());
-    }, 1000);
-    return () => clearInterval(timer);
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const isHidden = () =>
+      typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden");
+    const stop = () => {
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+    const start = () => {
+      if (isHidden()) {
+        stop();
+        return;
+      }
+      if (timer !== null) return;
+      timer = setInterval(() => {
+        if (isHidden()) {
+          stop();
+          return;
+        }
+        setNow(Date.now());
+      }, 1000);
+    };
+    const onVisibilityChange = () => {
+      if (isHidden()) {
+        stop();
+      } else {
+        setNow(Date.now());
+        start();
+      }
+    };
+    start();
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+    return () => {
+      stop();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+    };
   }, [hasActiveRuns, hasVisibleNotifications]);
 
   // Brief local guard so a run that just ended locally doesn't flash back to "running" during a poll race,
@@ -305,13 +342,7 @@ export default function ActiveRunsMonitor() {
       activeIdsRef.current = currentActiveIds;
       setNow(Date.now());
       setRuns(sanitizedData);
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(
-          new CustomEvent("memento_active_runs_update", {
-            detail: { conversation_ids: Array.from(currentActiveIds) },
-          })
-        );
-      }
+      broadcastActiveRunsUpdate(Array.from(currentActiveIds));
     } catch (err) {
       logWebDiagIfUnexpected("ActiveRunsMonitor:ActiveRunsMonitor", err);
     }
@@ -347,13 +378,7 @@ export default function ActiveRunsMonitor() {
       if (convId) {
         setBoundedMap(locallyFinishedMapRef.current, convId, Date.now());
         activeIdsRef.current.delete(convId);
-        if (typeof window !== "undefined") {
-          window.dispatchEvent(
-            new CustomEvent("memento_active_runs_update", {
-              detail: { conversation_ids: Array.from(activeIdsRef.current) },
-            })
-          );
-        }
+        broadcastActiveRunsUpdate(Array.from(activeIdsRef.current));
         const alreadyNotified = notifiedConvIdsRef.current.has(convId);
         addBoundedSet(notifiedConvIdsRef.current, convId);
         const isActivelyWatching = isWatching(convId);
@@ -388,13 +413,7 @@ export default function ActiveRunsMonitor() {
       if (convId) {
         locallyFinishedMapRef.current.delete(convId);
         addBoundedSet(activeIdsRef.current, convId);
-        if (typeof window !== "undefined") {
-          window.dispatchEvent(
-            new CustomEvent("memento_active_runs_update", {
-              detail: { conversation_ids: Array.from(activeIdsRef.current) },
-            })
-          );
-        }
+        broadcastActiveRunsUpdate(Array.from(activeIdsRef.current));
         notifiedConvIdsRef.current.delete(convId);
         seenFinishedWhileVisibleRef.current.delete(convId);
         const existingTimer = completedNoticeTimerRef.current.get(convId);
@@ -492,9 +511,9 @@ export default function ActiveRunsMonitor() {
     // isn't news by itself, and its coming back fetches already (above)
 
     // Starts, steps and ends are pushed (above) and the elapsed time ticks locally, so with the push
-    // connection up the poll is only a fallback: 15 s while a run is going, 2 minutes idle. Without
+    // connection up the poll is only a fallback: 45 s while a run is going, 2 minutes idle. Without
     // it, 2 s keeps a running run's step current and 30 s catches one starting.
-    const intervalTime = hasActiveRuns ? (live ? 15_000 : 2000) : live ? 120_000 : 30000;
+    const intervalTime = hasActiveRuns ? (live ? 45_000 : 2000) : live ? 120_000 : 30000;
     const interval = setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       void fetchRuns();
@@ -549,13 +568,7 @@ export default function ActiveRunsMonitor() {
         activeIdsRef.current = nextActiveIds;
         setNow(Date.now());
         setRuns(sanitizedRecent);
-        if (typeof window !== "undefined") {
-          window.dispatchEvent(
-            new CustomEvent("memento_active_runs_update", {
-              detail: { conversation_ids: Array.from(nextActiveIds) },
-            })
-          );
-        }
+        broadcastActiveRunsUpdate(Array.from(nextActiveIds));
         const finishedWhileHidden = sanitizedRecent.find((r) => {
           if (!r.done || r.cancelled || !r.conversation_id) return false;
           if (seenFinishedWhileVisibleRef.current.has(r.conversation_id)) return false;

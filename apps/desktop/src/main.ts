@@ -79,6 +79,7 @@ import {
 import {
   applyWindowMaterialTo,
   bindMergedTitleBarResize,
+  bindWindowActivityThrottling,
   buildMainWindowBaseOptions,
   clearWebCacheOnNewVersion,
   findSavedCollectorConfigFile,
@@ -347,6 +348,7 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
   }
 
   bindMergedTitleBarResize(win, updateTitleBarOverlay);
+  bindWindowActivityThrottling(win);
 
   // Native context menu for text copying, pasting, and selection in Desktop app
   win.webContents.on("context-menu", (_e, params) => {

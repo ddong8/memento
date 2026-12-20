@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { AskConversationSummary } from "@/lib/api-client";
-import { downloadConversationMarkdown } from "@/lib/ask/export-markdown";
 import {
   answeredQuestionEntries,
   deliveredFollowUpEntries,
@@ -171,7 +170,9 @@ export function useAskTurnSelection({
     if (!turns || turns.length === 0) return;
     const activeConv = conversations.find((c) => c.id === activeConversationIdRef.current);
     const title = activeConv?.title || (turns[0]?.content ? turns[0].content.trim().slice(0, 30) : "Memento 执行研报");
-    downloadConversationMarkdown(turns, { title, executionMode, selectedDevice });
+    void import("@/lib/ask/export-markdown").then(({ downloadConversationMarkdown }) => {
+      downloadConversationMarkdown(turns, { title, executionMode, selectedDevice });
+    });
   }, [turns, conversations, activeConversationIdRef, executionMode, selectedDevice]);
 
   return {

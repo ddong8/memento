@@ -2,7 +2,7 @@
 import { pgMs } from "../pytime";
 import { createHash } from "node:crypto";
 
-import { and, desc, eq, inArray, isNull, like, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
 import type { UserRow } from "../auth/current-user";
@@ -10,8 +10,6 @@ import { cacheGet, cacheSet } from "../cache";
 import type { Db } from "../db/client";
 import {
   documents,
-  knowledgeEntities,
-  knowledgeObservations,
   knowledgeRelations,
   machines,
   projects,
@@ -323,28 +321,43 @@ export async function buildUserBlueprint(db: Db, redis: Redis | null, user: User
     }
   }
 
-  const [mems, ents, profileRow] = await Promise.all([
+  const [mems, entRows, profileRow] = await Promise.all([
     db
       .select({ content: userMemories.content })
       .from(userMemories)
       .where(and(eq(userMemories.userId, user.id), eq(userMemories.status, "active"), eq(userMemories.isFolder, false)))
       .orderBy(desc(userMemories.recallCount), desc(userMemories.confidence), desc(userMemories.updatedAt))
       .limit(120),
-    db
-      .select({
-        name: knowledgeEntities.name,
-        entityType: knowledgeEntities.entityType,
-        summary: knowledgeEntities.summary,
-        n: sql<number>`count(${knowledgeObservations.id})`.mapWith(Number),
-      })
-      .from(knowledgeEntities)
-      .leftJoin(knowledgeObservations, eq(knowledgeObservations.entityId, knowledgeEntities.id))
-      .where(and(eq(knowledgeEntities.userId, user.id), isNull(knowledgeEntities.staleAt), notInArray(knowledgeEntities.entityType, ["file", "person"])))
-      .groupBy(knowledgeEntities.id)
-      .orderBy(desc(sql`count(${knowledgeObservations.id})`))
-      .limit(150),
+    // Pre-aggregate observation counts over entity_id only so PG uses Index-Only Scan on idx_observation_entity_observed
+    // instead of joining & scanning full knowledge_observations heap rows before GROUP BY ke.id.
+    db.execute(sql`
+      WITH target_entities AS (
+        SELECT id, name, entity_type, summary
+        FROM knowledge_entities
+        WHERE user_id = ${user.id}::uuid
+          AND stale_at IS NULL
+          AND entity_type NOT IN ('file', 'person')
+      ),
+      obs_counts AS (
+        SELECT ko.entity_id, count(*)::int AS cnt
+        FROM knowledge_observations ko
+        WHERE ko.entity_id IN (SELECT id FROM target_entities)
+        GROUP BY ko.entity_id
+      )
+      SELECT te.name, te.entity_type, te.summary, COALESCE(oc.cnt, 0)::int AS n
+      FROM target_entities te
+      LEFT JOIN obs_counts oc ON oc.entity_id = te.id
+      ORDER BY COALESCE(oc.cnt, 0) DESC
+      LIMIT 150
+    `),
     getPublishedProfile(db, user),
   ]);
+  const ents = (entRows as unknown as { name: string; entity_type: string; summary: string | null; n: number }[]).map((e) => ({
+    name: String(e.name),
+    entityType: String(e.entity_type),
+    summary: e.summary ?? null,
+    n: Number(e.n ?? 0),
+  }));
 
   const profileText = profileRow?.content ?? "";
   const scopes = profileText ? splitProfileScopes(profileText) : null;

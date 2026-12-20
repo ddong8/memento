@@ -409,12 +409,13 @@ export async function widenHnswScan(db: Db, rows: number): Promise<void> {
 export async function chunkCounts(db: Db, documentIds: string[]): Promise<Map<string, number>> {
   const out = new Map<string, number>();
   if (!documentIds.length) return out;
+  const docIdsLit = `{${documentIds.join(",")}}`;
   const rows = (await db.execute(sql`
     SELECT d.id, (
       SELECT de.chunk_index FROM document_embeddings de
       WHERE de.document_id = d.id ORDER BY de.chunk_index DESC LIMIT 1
     ) AS last_idx
-    FROM documents d WHERE d.id IN (${sql.join(documentIds.map((id) => sql`${id}::uuid`), sql`, `)})
+    FROM documents d WHERE d.id = ANY(${docIdsLit}::uuid[])
   `)) as unknown as { id: string; last_idx: number | null }[];
   for (const r of rows) out.set(String(r.id), Number(r.last_idx ?? 0) + 1);
   return out;
@@ -449,7 +450,8 @@ export async function semanticDocumentHits(
   }
   if (opts.mids !== null && opts.mids !== undefined) {
     if (!opts.mids.length) return [];
-    conds.push(sql`d.machine_id IN (${sql.join(opts.mids.map((id) => sql`${id}::uuid`), sql`, `)})`);
+    const midsLit = `{${opts.mids.join(",")}}`;
+    conds.push(sql`d.machine_id = ANY(${midsLit}::uuid[])`);
   }
   const joinSql = needJoin ? sql`JOIN documents d ON de.document_id = d.id` : sql``;
   const whereSql = conds.length ? sql`WHERE ${sql.join(conds, sql` AND `)}` : sql``;
@@ -462,7 +464,7 @@ export async function semanticDocumentHits(
       FROM document_embeddings de
       ${joinSql}
       ${whereSql}
-      ORDER BY (de.embedding::halfvec(${sql.raw(String(EMBEDDING_INDEX_DIM))}) <=> ${vecLit}::halfvec(${sql.raw(String(EMBEDDING_INDEX_DIM))})) ASC
+      ORDER BY (de.embedding <=> ${vecLit}::halfvec(${sql.raw(String(EMBEDDING_INDEX_DIM))})) ASC
       LIMIT ${size}
     `)) as unknown as { document_id: string; chunk_id: string; dist: number }[];
     return rows.map((r) => ({ documentId: String(r.document_id), chunkId: String(r.chunk_id), dist: Number(r.dist) }));
@@ -492,7 +494,8 @@ export async function semanticChunkHits(
   }
   if (opts.mids !== null && opts.mids !== undefined) {
     if (!opts.mids.length) return { chunks: [], docHits: [] };
-    conds.push(sql`d.machine_id IN (${sql.join(opts.mids.map((id) => sql`${id}::uuid`), sql`, `)})`);
+    const midsLit = `{${opts.mids.join(",")}}`;
+    conds.push(sql`d.machine_id = ANY(${midsLit}::uuid[])`);
   }
   const joinSql = needJoin ? sql`JOIN documents d ON de.document_id = d.id` : sql``;
   const whereSql = conds.length ? sql`WHERE ${sql.join(conds, sql` AND `)}` : sql``;
@@ -505,7 +508,7 @@ export async function semanticChunkHits(
       FROM document_embeddings de
       ${joinSql}
       ${whereSql}
-      ORDER BY (de.embedding::halfvec(${sql.raw(String(EMBEDDING_INDEX_DIM))}) <=> ${vecLit}::halfvec(${sql.raw(String(EMBEDDING_INDEX_DIM))})) ASC
+      ORDER BY (de.embedding <=> ${vecLit}::halfvec(${sql.raw(String(EMBEDDING_INDEX_DIM))})) ASC
       LIMIT ${size}
     `)) as unknown as { document_id: string; chunk_id: string; chunk_index: number; dist: number }[];
     return rows.map((r) => ({

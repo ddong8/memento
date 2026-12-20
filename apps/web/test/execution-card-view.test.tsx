@@ -147,19 +147,19 @@ describe("execution card output", () => {
     expect(buttons.some((b) => b.getAttribute("aria-label")?.includes("复制输出"))).toBe(false);
   });
 
-  it("opens ImageViewerModal when clicking a pending attached image thumbnail without triggering on remove", () => {
+  it("opens ImageViewerModal when clicking a pending attached image thumbnail without triggering on remove", async () => {
     const onRemove = vi.fn();
     const images = [
       { id: "img-1", name: "shot-1.png", dataUrl: "data:image/png;base64,iVBORw0KGgo=", size: 1024 },
       { id: "img-2", name: "shot-2.png", dataUrl: "data:image/png;base64,iVBORw0KGgo=", size: 2048 },
     ];
-    act(() => {
+    await act(async () => {
       root.render(<AttachedImagesPreview attachedImages={images} isZh={true} onRemove={onRemove} />);
     });
 
     const removeBtn = container.querySelector('button[aria-label="移除图片"]') as HTMLButtonElement | null;
     expect(removeBtn).toBeTruthy();
-    act(() => {
+    await act(async () => {
       removeBtn!.click();
     });
     expect(onRemove).toHaveBeenCalledWith("img-1");
@@ -167,8 +167,9 @@ describe("execution card output", () => {
 
     const previewBtn = container.querySelector('button[aria-label="放大查看图片 shot-2.png"]') as HTMLButtonElement | null;
     expect(previewBtn).toBeTruthy();
-    act(() => {
+    await act(async () => {
       previewBtn!.click();
+      await vi.dynamicImportSettled();
     });
     expect(document.body.textContent).toContain("shot-2.png");
     expect(document.body.textContent).toContain("2 / 2");

@@ -1,7 +1,8 @@
 {
   "version": "1.0.226",
   "title": "Memento v1.0.226",
-  "release_notes": "1) 消除桌面端收起配置栏时问答输入框上方出现双横线的界面瑕疵，桌面与移动端均统一为单分割线。\n2) 彻底根治长任务运行至 3 小时左右被服务端定时清理误杀的问题：新增设备 25s WS 心跳活跃任务上报与跨副本活动时间戳续期、发版交接期间保留 Redis 监听租约、以及 Redis 暂不可用时的 fail-safe 保护。",
+  "release_notes_version": "1.0.227",
+  "release_notes": "1) 桌面端显式启用后台节流并在窗口隐藏/失焦时自动暂停无限 CSS 动画，大幅降低常驻 GPU/渲染进程 CPU 占用。\n2) 问答页 /ask 首屏 JS 路由体积缩减 21.5%（gzip -20.3%，懒加载关闭态弹窗与重型预览/Mermaid 模块），同时收敛 /api/ask/runs 重复轮询并接入跨组件广播同步。\n3) 服务端与数据库全套性能优化：补齐 conversation_messages_removed 迁移消除文件上传 500 重试空耗，修复知识图谱 2 字短词检索退化为全表扫描（提速 8x+），优化热门实体与向量分片查询，清理 31MB 冗余 GIN 索引并为演播台算力账户接口增加 30s 缓存合流。",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.226-win-x64.zip",

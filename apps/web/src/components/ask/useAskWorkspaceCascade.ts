@@ -214,8 +214,25 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
   const [heartbeatNow, setHeartbeatNow] = useState<number>(() => Date.now());
 
   useEffect(() => {
-    const timer = setInterval(() => setHeartbeatNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
+    const tick = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      setHeartbeatNow(Date.now());
+    };
+    const timer = setInterval(tick, 30_000);
+    const onVis = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        setHeartbeatNow(Date.now());
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVis);
+    }
+    return () => {
+      clearInterval(timer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVis);
+      }
+    };
   }, []);
 
   const reloadCapabilities = useCallback(

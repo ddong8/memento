@@ -1988,13 +1988,6 @@ CREATE INDEX idx_entity_type ON public.knowledge_entities USING btree (entity_ty
 
 
 --
--- Name: idx_knowledge_entities_name_trgm; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_knowledge_entities_name_trgm ON public.knowledge_entities USING gin (name public.gin_trgm_ops);
-
-
---
 -- Name: idx_knowledge_entities_norm_name; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -2006,13 +1999,6 @@ CREATE INDEX idx_knowledge_entities_norm_name ON public.knowledge_entities USING
 --
 
 CREATE INDEX idx_knowledge_entities_search_trgm ON public.knowledge_entities USING gin ((((name)::text || ' '::text) || COALESCE(summary, ''::text)) public.gin_trgm_ops);
-
-
---
--- Name: idx_knowledge_obs_content_trgm; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_knowledge_obs_content_trgm ON public.knowledge_observations USING gin (content public.gin_trgm_ops);
 
 
 --

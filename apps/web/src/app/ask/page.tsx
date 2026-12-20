@@ -15,7 +15,6 @@ import {
   useMediaInspector,
   useMediaInspectorActions,
 } from "@/components/viewers/MediaInspectorContext";
-import { SessionResumeBanner } from "@/components/ask/SessionResumeBanner";
 import { OfflineCapsule } from "@/components/ask/StatusCapsules";
 import { ActiveStreamingTurnStore, findWaitingQuestionInTurns } from "@/components/ask/ActiveStreamingTurnBubble";
 import { ActiveWaitingQuestionBanner } from "@/components/ask/AskInputBanners";
@@ -107,6 +106,11 @@ const ConditionalMediaInspectorPanel = memo(function ConditionalMediaInspectorPa
 
 const AgentQuotaPopover = dynamic(
   () => import("@/components/quota/AgentQuotaPopover").then((m) => m.AgentQuotaPopover),
+  { ssr: false },
+);
+
+const SessionResumeBanner = dynamic(
+  () => import("@/components/ask/SessionResumeBanner").then((m) => m.SessionResumeBanner),
   { ssr: false },
 );
 

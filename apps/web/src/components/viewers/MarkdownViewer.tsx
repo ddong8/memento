@@ -225,7 +225,7 @@ const MarkdownViewerInner = memo(function MarkdownViewerInner({
   const components = useMemo<Components>(() => {
     const mediaCtx = { baseDir, compactMedia, compactText, inspectorActions, m };
     return {
-      ...buildMarkdownComponents({ compactText, inheritFontSize, inspectorActions, math, m }),
+      ...buildMarkdownComponents({ compactText, inheritFontSize, isStreaming, inspectorActions, math, m }),
       img: (props) =>
         renderMarkdownImage(props, mediaCtx, (cleanHref) => {
           const isDuplicate = renderedVideosRef.current.has(cleanHref);
@@ -239,7 +239,7 @@ const MarkdownViewerInner = memo(function MarkdownViewerInner({
           return isDuplicate;
         }),
     };
-  }, [compactMedia, compactText, inheritFontSize, inspectorActions, baseDir, math, m]);
+  }, [compactMedia, compactText, inheritFontSize, isStreaming, inspectorActions, baseDir, math, m]);
 
   const streamingBlocks = useMemo(
     () => (isStreaming ? splitMarkdownBlocksForStreaming(formattedContent) : null),

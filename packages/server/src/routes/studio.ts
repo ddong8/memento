@@ -33,6 +33,77 @@ export const studioRoutes = new Hono<AppEnv>();
 
 const SAFE_ID_RE = /^[A-Za-z0-9_\-.:]{1,80}$/;
 
+export const COMPUTE_ACCOUNT_CACHE_TTL_MS = 30_000;
+export const COMPUTE_ACCOUNT_CACHE_MAX = 64;
+
+interface ComputeAccountCacheEntry {
+  data: unknown;
+  expiresAt: number;
+}
+
+const computeAccountCache = new Map<string, ComputeAccountCacheEntry>();
+const computeAccountInflight = new Map<string, Promise<unknown>>();
+const computeAccountEpoch = new Map<string, number>();
+
+function computeAccountCacheKey(userId: string, base: string): string {
+  return `${userId}\0${base}`;
+}
+
+function getComputeAccountCache(key: string, now = Date.now()): unknown | undefined {
+  const entry = computeAccountCache.get(key);
+  if (!entry) return undefined;
+  if (entry.expiresAt <= now) {
+    computeAccountCache.delete(key);
+    return undefined;
+  }
+  // Touch key for LRU eviction order
+  computeAccountCache.delete(key);
+  computeAccountCache.set(key, entry);
+  return entry.data;
+}
+
+function setComputeAccountCache(key: string, data: unknown, now = Date.now()): void {
+  computeAccountCache.delete(key);
+  if (computeAccountCache.size >= COMPUTE_ACCOUNT_CACHE_MAX) {
+    for (const [k, v] of computeAccountCache) {
+      if (v.expiresAt <= now) computeAccountCache.delete(k);
+    }
+    while (computeAccountCache.size >= COMPUTE_ACCOUNT_CACHE_MAX) {
+      const oldest = computeAccountCache.keys().next().value;
+      if (oldest === undefined) break;
+      computeAccountCache.delete(oldest);
+    }
+  }
+  computeAccountCache.set(key, { data, expiresAt: now + COMPUTE_ACCOUNT_CACHE_TTL_MS });
+}
+
+function bumpComputeAccountEpoch(key: string): number {
+  const next = (computeAccountEpoch.get(key) ?? 0) + 1;
+  computeAccountEpoch.set(key, next);
+  if (computeAccountEpoch.size > COMPUTE_ACCOUNT_CACHE_MAX * 4) {
+    const oldest = computeAccountEpoch.keys().next().value;
+    if (oldest !== undefined) computeAccountEpoch.delete(oldest);
+  }
+  return next;
+}
+
+function invalidateComputeAccountCache(userId: string, base: string): void {
+  const key = computeAccountCacheKey(userId, base);
+  computeAccountCache.delete(key);
+  computeAccountInflight.delete(key);
+  bumpComputeAccountEpoch(key);
+}
+
+export function clearComputeAccountCacheForTests(): void {
+  computeAccountCache.clear();
+  computeAccountInflight.clear();
+  computeAccountEpoch.clear();
+}
+
+export function getComputeAccountCacheSizeForTests(): number {
+  return computeAccountCache.size;
+}
+
 function checkId(value: string, label = "id"): string {
   if (!SAFE_ID_RE.test(value || "")) throw new HttpError(400, `非法的 ${label}`);
   return value;
@@ -219,34 +290,87 @@ studioRoutes.get("/compute/status", async (c) => {
 });
 
 studioRoutes.get("/compute/account", async (c) => {
-  const { base, token, trustedDefault } = await requireStudio(c);
+  const { user, base, token, trustedDefault } = await requireStudio(c);
   const refresh = (c.req.query("refresh") ?? "").toLowerCase() === "true" || c.req.query("refresh") === "1";
-  return c.json(await proxyJson(base, token, "GET", "/api/studio/compute/account", { trustedDefault, params: { refresh: refresh ? "true" : "false" }, timeoutSec: 45 }));
+  const key = computeAccountCacheKey(user.id, base);
+
+  if (!refresh) {
+    const cached = getComputeAccountCache(key);
+    if (cached !== undefined) return c.json(cached);
+    const inflight = computeAccountInflight.get(key);
+    if (inflight) return c.json(await inflight);
+  }
+
+  const epoch = refresh ? bumpComputeAccountEpoch(key) : (computeAccountEpoch.get(key) ?? 0);
+  const reqPromise = proxyJson(base, token, "GET", "/api/studio/compute/account", {
+    trustedDefault,
+    params: { refresh: refresh ? "true" : "false" },
+    timeoutSec: 45,
+  }).then((data) => {
+    if ((computeAccountEpoch.get(key) ?? 0) === epoch) {
+      setComputeAccountCache(key, data);
+    }
+    return data;
+  });
+
+  computeAccountInflight.set(key, reqPromise);
+  try {
+    return c.json(await reqPromise);
+  } finally {
+    if (computeAccountInflight.get(key) === reqPromise) {
+      computeAccountInflight.delete(key);
+    }
+  }
 });
 
 studioRoutes.post("/compute/sessions/stop", async (c) => {
-  const { base, token, trustedDefault } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", "/api/studio/compute/sessions/stop", { trustedDefault, payload: await readOptJson(c), timeoutSec: 150 }));
+  const { user, base, token, trustedDefault } = await requireStudio(c);
+  invalidateComputeAccountCache(user.id, base);
+  try {
+    return c.json(await proxyJson(base, token, "POST", "/api/studio/compute/sessions/stop", { trustedDefault, payload: await readOptJson(c), timeoutSec: 150 }));
+  } finally {
+    invalidateComputeAccountCache(user.id, base);
+  }
 });
 
 studioRoutes.post("/compute/start", async (c) => {
-  const { base, token, trustedDefault } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", "/api/studio/compute/start", { trustedDefault, payload: await readOptJson(c), timeoutSec: 30 }));
+  const { user, base, token, trustedDefault } = await requireStudio(c);
+  invalidateComputeAccountCache(user.id, base);
+  try {
+    return c.json(await proxyJson(base, token, "POST", "/api/studio/compute/start", { trustedDefault, payload: await readOptJson(c), timeoutSec: 30 }));
+  } finally {
+    invalidateComputeAccountCache(user.id, base);
+  }
 });
 
 studioRoutes.post("/compute/stop", async (c) => {
-  const { base, token, trustedDefault } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", "/api/studio/compute/stop", { trustedDefault, timeoutSec: 150 }));
+  const { user, base, token, trustedDefault } = await requireStudio(c);
+  invalidateComputeAccountCache(user.id, base);
+  try {
+    return c.json(await proxyJson(base, token, "POST", "/api/studio/compute/stop", { trustedDefault, timeoutSec: 150 }));
+  } finally {
+    invalidateComputeAccountCache(user.id, base);
+  }
 });
 
 studioRoutes.post("/compute/extend", async (c) => {
-  const { base, token, trustedDefault } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", "/api/studio/compute/extend", { trustedDefault, payload: await readOptJson(c), timeoutSec: 15 }));
+  const { user, base, token, trustedDefault } = await requireStudio(c);
+  invalidateComputeAccountCache(user.id, base);
+  try {
+    return c.json(await proxyJson(base, token, "POST", "/api/studio/compute/extend", { trustedDefault, payload: await readOptJson(c), timeoutSec: 15 }));
+  } finally {
+    invalidateComputeAccountCache(user.id, base);
+  }
 });
 
 studioRoutes.post("/compute/bind", async (c) => {
-  const { base, token, trustedDefault } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "POST", "/api/studio/compute/bind", { trustedDefault, payload: await readOptJson(c), timeoutSec: 20 }));
+  const { user, base, token, trustedDefault } = await requireStudio(c);
+  invalidateComputeAccountCache(user.id, base);
+  try {
+    return c.json(await proxyJson(base, token, "POST", "/api/studio/compute/bind", { trustedDefault, payload: await readOptJson(c), timeoutSec: 20 }));
+  } finally {
+    invalidateComputeAccountCache(user.id, base);
+  }
 });
 
 // ---- Projects, Characters, Voices & BGM ----

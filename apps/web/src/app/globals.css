@@ -474,6 +474,17 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   to   { transform: rotate(360deg); }
 }
 
+/* Pause all CSS animations when the tab is hidden or the Electron window is inactive/minimized/blurred
+   so Chromium's GPU compositor drops to ~0% CPU in the background. */
+html[data-page-hidden="1"] *,
+html[data-page-hidden="1"] *::before,
+html[data-page-hidden="1"] *::after,
+html[data-desktop-inactive="1"] *,
+html[data-desktop-inactive="1"] *::before,
+html[data-desktop-inactive="1"] *::after {
+  animation-play-state: paused !important;
+}
+
 .overflow-wrap-anywhere {
   overflow-wrap: anywhere;
   word-break: break-word;
@@ -933,6 +944,12 @@ html[data-client="desktop"][data-os="windows"] [data-image-viewer-topbar] {
   -webkit-backdrop-filter: none;
   border: 1px solid var(--aurora-border-strong);
   box-shadow: var(--aurora-card-shadow);
+}
+/* Assistant bubbles sit over a flat solid canvas; skip redundant per-bubble GPU blur readback layers */
+.ask-assistant-bubble-card {
+  background: var(--aurora-surface-solid);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 .ask-footer-card:focus-within {
   border-color: color-mix(in srgb, var(--aurora-accent) 42%, var(--aurora-border-strong));

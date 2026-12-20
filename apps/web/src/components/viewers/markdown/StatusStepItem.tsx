@@ -13,7 +13,7 @@ const ICON_STOP = "\u23F9";
 const ICON_EMPTY = "\u{1F233}";
 const ICON_FAIL = "\u274C";
 
-export function StatusStepItem({ icon, text }: { icon: string; text: string }) {
+export function StatusStepItem({ icon, text, isStreaming = false }: { icon: string; text: string; isStreaming?: boolean }) {
   let iconName: IconName = "info";
   let fgColor = "var(--aurora-fg2)";
   let bgColor = "var(--aurora-chip)";
@@ -33,7 +33,7 @@ export function StatusStepItem({ icon, text }: { icon: string; text: string }) {
     bgColor = "var(--aurora-info-soft)";
     borderColor = "color-mix(in srgb, var(--aurora-info) 30%, transparent)";
     iconColor = "var(--aurora-info)";
-    pulse = true;
+    pulse = isStreaming;
   } else if (icon === ICON_CHECK) {
     iconName = "check";
     fgColor = "var(--aurora-success)";

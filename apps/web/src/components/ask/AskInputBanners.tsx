@@ -1,11 +1,16 @@
 "use client";
 
 import { memo, useCallback, useMemo, useState, useSyncExternalStore, type RefObject } from "react";
+import dynamic from "next/dynamic";
 import { Icon, type IconName } from "@/components/aurora/Icon";
 import type { ActiveStreamingTurnStore, ActiveWaitingQuestion } from "@/components/ask/ActiveStreamingTurnBubble";
-import { ImageViewerModal } from "@/components/viewers/ImageViewerModal";
 import type { FollowUp } from "@/lib/ask/followups";
 import { formatAttachmentSize, type ChatAttachmentKind } from "@/lib/ask/turns";
+
+const ImageViewerModal = dynamic(
+  () => import("@/components/viewers/ImageViewerModal").then((m) => m.ImageViewerModal),
+  { ssr: false },
+);
 
 export interface AttachedImageItem {
   id: string;
@@ -605,9 +610,9 @@ export const WaitingQuestionBanner = memo(function WaitingQuestionBanner({
         gap: 8,
         cursor: "pointer",
       }}
-      className="animate-pulse"
     >
       <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0, flex: 1 }}>
+        <span className="w-2 h-2 rounded-full bg-[#D97706] animate-pulse shrink-0" aria-hidden="true" />
         <span style={{ color: "#D97706", display: "flex", flexShrink: 0 }}>
           <Icon name="message" size={14} />
         </span>

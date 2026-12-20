@@ -1,13 +1,25 @@
 "use client";
 
 import { useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import dynamic from "next/dynamic";
 import type { ExtraProps } from "react-markdown";
-import { MermaidBlock } from "../MermaidBlock";
 import { Icon } from "@/components/aurora/Icon";
 import { fmt, useI18n } from "@/lib/i18n";
 import { triggerHapticFeedback } from "@/lib/native-notify";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 import type { ElementLike } from "./normalize";
+
+const MermaidBlock = dynamic(
+  () => import("../MermaidBlock").then((m) => m.MermaidBlock),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="not-prose my-3 rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] p-6 flex items-center justify-center text-xs text-[var(--aurora-fg3)] min-h-[120px]">
+        <span>正在加载 Mermaid 图表...</span>
+      </div>
+    ),
+  },
+);
 
 export function PreBlock({ children, ...props }: ComponentProps<"pre"> & ExtraProps) {
   const { t } = useI18n();

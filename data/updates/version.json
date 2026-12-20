@@ -1,26 +1,25 @@
 {
-  "version": "1.0.226",
-  "title": "Memento v1.0.226",
-  "release_notes_version": "1.0.227",
+  "version": "1.0.227",
+  "title": "Memento v1.0.227",
   "release_notes": "1) 桌面端显式启用后台节流并在窗口隐藏/失焦时自动暂停无限 CSS 动画，大幅降低常驻 GPU/渲染进程 CPU 占用。\n2) 问答页 /ask 首屏 JS 路由体积缩减 21.5%（gzip -20.3%，懒加载关闭态弹窗与重型预览/Mermaid 模块），同时收敛 /api/ask/runs 重复轮询并接入跨组件广播同步。\n3) 服务端与数据库全套性能优化：补齐 conversation_messages_removed 迁移消除文件上传 500 重试空耗，修复知识图谱 2 字短词检索退化为全表扫描（提速 8x+），优化热门实体与向量分片查询，清理 31MB 冗余 GIN 索引并为演播台算力账户接口增加 30s 缓存合流。",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.226-win-x64.zip",
-      "size": 224620346,
-      "sha256": "0b55829b9ea91b044a9a03c28cea60480558b6b189dc31761d7ae73eb651a071",
-      "sha512": "oyx6oXkusKDf91aMNWkQ1KetjxTqvjASi0S8DYWJOCPxzHjv0wLkvhl7C81rybEl1rGf9JcBhSHuQGsqZI62EQ=="
+      "asset_name": "Memento-1.0.227-win-x64.zip",
+      "size": 223151766,
+      "sha256": "b35afe651d82032e9923cd164836a9e41463459f107b45e6f622fd2abf61ea52",
+      "sha512": "8K9mG+GZA4B4jTaY5mFds09e8k0vIFDJWCA43ZL8Jv9SzKSMntXul/7zBtb2nwXkY2SuG5OqvHrYYEZ1MH7PXg=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.226-mac-arm64.zip",
-      "size": 215205958,
-      "sha256": "e1a7abe46475225fff159a35acc8561fc321c5475d7ad25b148ab4d9c502ae1f",
-      "sha512": "Me5gfFJ5tdrOB75FTw6EWVjOfYgfw68A2FJykscx2KtSifMmAdZisWGHjlGZrYrRCgUaGOg12lamNrgraITCAg=="
+      "asset_name": "Memento-1.0.227-mac-arm64.zip",
+      "size": 213724869,
+      "sha256": "c4946e47063e322445c535f839b16ee98ce4dbdf61b9b48fd9a4c504c774ec87",
+      "sha512": "9n2lqnyxRLwdw3OVq5uBNAEyvQNTKv+xVpvReU03+9L1DHj0JzbUwC6fhDsa0OdG6zqw+5rykvnTICM9+OXLqA=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.226-linux-x64.tar.gz",
-      "size": 187497281,
-      "sha256": "24fca6cec8d26f8cfb889a9672f713c18e66adaaf52261f1843ef7a82c3bf6bb",
-      "sha512": "uHvr32XvEPqtRCvAGBRqKVM7tSwvxCEQDLYO2GBpR+6rv3eo8rKmo6Bi7YrnOapv21kgMBy+w6w4oaU8uajP+w=="
+      "asset_name": "Memento-1.0.227-linux-x64.tar.gz",
+      "size": 186103972,
+      "sha256": "63f87969ac119e61e035ffbb40bdaed7b87e4fb247a9e393c33c7076c2d29ece",
+      "sha512": "G6Ij5xNtx7hbpgG+EGd+CPEQ6hzVGqwXleQGavwWJstMCYfzh6Mt2hygLpNm3hUKJoSOBwmOsCttSLxVa+IX1A=="
     }
   }
 }

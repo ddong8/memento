@@ -184,13 +184,15 @@ export default function ConversationPage() {
         </div>
       )}
       <ConversationViewer documentId={docId} totalMessages={meta.message_count} artifacts={plans} />
-      <ShareModal
-        open={shareOpen}
-        onClose={() => setShareOpen(false)}
-        kind="conversation"
-        targetId={docId}
-        title={meta.title || meta.relative_path || "会话分享"}
-      />
+      {shareOpen && (
+        <ShareModal
+          open={shareOpen}
+          onClose={() => setShareOpen(false)}
+          kind="conversation"
+          targetId={docId}
+          title={meta.title || meta.relative_path || "会话分享"}
+        />
+      )}
     </div>
   );
 }

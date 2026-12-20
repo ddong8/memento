@@ -11,7 +11,10 @@ import { useTheme, type Skin } from "@/lib/theme-context";
 import { Icon } from "@/components/aurora/Icon";
 import { useIsDesktopApp } from "@/hooks/useClientEnv";
 import { openServerSwitchModal } from "@/lib/api-client";
-import { openMobileConnect, useStandaloneMobileConnect } from "@/components/server/MobileConnectModal";
+import { openMobileConnect, useStandaloneMobileConnect } from "@/components/server/mobile-connect-trigger";
+import { roleLabel } from "@/lib/role-label";
+
+export { roleLabel };
 
 type IconName = Parameters<typeof Icon>[0]["name"];
 
@@ -355,10 +358,6 @@ export function UserMenu({ variant = "sidebar", collapsed = false, onNavClick }:
 }
 
 /** Roles in plain words: "owner" read as an untranslated leftover. */
-export function roleLabel(role: string | undefined): string {
-  return ({ owner: "所有者", admin: "管理员", member: "成员", user: "成员", viewer: "只读" } as Record<string, string>)[role || ""] || role || "";
-}
-
 const SKINS: { id: Skin; label: string }[] = [
   { id: "aurora", label: "极光" },
   { id: "arc", label: "纸感" },

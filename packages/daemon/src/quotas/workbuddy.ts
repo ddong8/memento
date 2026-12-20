@@ -8,8 +8,20 @@ import { discoverWorkbuddyGateway, isWorkbuddyInstalled, workbuddyAuthDir, workb
 import { workbuddyProductModels } from "../workbuddy-models.js";
 import type { QuotaModelItem, ToolQuotaInfo } from "./types.js";
 
+const workbuddyQuotaInFlight = new Map<string, Promise<ToolQuotaInfo>>();
+
 /** Probe Tencent WorkBuddy for active account & local gateway info. */
 export async function probeWorkbuddyQuota(home = homeDir()): Promise<ToolQuotaInfo> {
+  const existing = workbuddyQuotaInFlight.get(home);
+  if (existing) return existing;
+  const task = probeWorkbuddyQuotaOnce(home).finally(() => {
+    if (workbuddyQuotaInFlight.get(home) === task) workbuddyQuotaInFlight.delete(home);
+  });
+  workbuddyQuotaInFlight.set(home, task);
+  return task;
+}
+
+async function probeWorkbuddyQuotaOnce(home: string): Promise<ToolQuotaInfo> {
   try {
     if (!isWorkbuddyInstalled(home)) {
       return {

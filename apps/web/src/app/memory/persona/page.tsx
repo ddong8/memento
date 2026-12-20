@@ -16,23 +16,12 @@ import {
 import { Icon } from "@/components/aurora/Icon";
 import { Glass } from "@/components/aurora/primitives";
 import CognitiveCompass from "@/components/memory/CognitiveCompass";
-import CartoonPersonaStage from "@/components/persona/CartoonPersonaStage";
 import type { PersonaDimension } from "@/components/persona/DigitalTwinAvatar3D";
-import LearnedCorrections from "@/components/persona/LearnedCorrections";
-import { PersonaBlueprintTab } from "@/components/persona-page/PersonaBlueprintTab";
 import { PersonaHeaderBar } from "@/components/persona-page/PersonaHeaderBar";
-import { PersonaMatrixTab } from "@/components/persona-page/PersonaMatrixTab";
 import {
   PersonaMobileKpiStrip,
   PersonaPanelTabsBar,
 } from "@/components/persona-page/PersonaPanelChrome";
-import {
-  PersonaEvolutionTab,
-  PersonaPrivilegesTab,
-} from "@/components/persona-page/PersonaPrivilegesEvolutionTabs";
-import { PersonaRulesTab } from "@/components/persona-page/PersonaRulesTab";
-import { PersonaSandboxTab } from "@/components/persona-page/PersonaSandboxTab";
-import { PersonaSourceTab } from "@/components/persona-page/PersonaSourceTab";
 import { PersonaStageOverlay } from "@/components/persona-page/PersonaStageOverlay";
 import { usePersonaData } from "@/components/persona-page/usePersonaData";
 
@@ -41,8 +30,59 @@ const DigitalTwinAvatar3D = dynamic(
   { ssr: false },
 );
 
+const CartoonPersonaStage = dynamic(
+  () => import("@/components/persona/CartoonPersonaStage"),
+  { ssr: false },
+);
+
 const AvatarOnboardingModal = dynamic(
   () => import("@/components/persona/AvatarOnboardingModal"),
+  { ssr: false },
+);
+
+const LearnedCorrections = dynamic(
+  () => import("@/components/persona/LearnedCorrections"),
+  { ssr: false },
+);
+
+const PersonaBlueprintTab = dynamic(
+  () => import("@/components/persona-page/PersonaBlueprintTab").then((m) => m.PersonaBlueprintTab),
+  { ssr: false },
+);
+
+const PersonaMatrixTab = dynamic(
+  () => import("@/components/persona-page/PersonaMatrixTab").then((m) => m.PersonaMatrixTab),
+  { ssr: false },
+);
+
+const PersonaEvolutionTab = dynamic(
+  () =>
+    import("@/components/persona-page/PersonaPrivilegesEvolutionTabs").then(
+      (m) => m.PersonaEvolutionTab,
+    ),
+  { ssr: false },
+);
+
+const PersonaPrivilegesTab = dynamic(
+  () =>
+    import("@/components/persona-page/PersonaPrivilegesEvolutionTabs").then(
+      (m) => m.PersonaPrivilegesTab,
+    ),
+  { ssr: false },
+);
+
+const PersonaRulesTab = dynamic(
+  () => import("@/components/persona-page/PersonaRulesTab").then((m) => m.PersonaRulesTab),
+  { ssr: false },
+);
+
+const PersonaSandboxTab = dynamic(
+  () => import("@/components/persona-page/PersonaSandboxTab").then((m) => m.PersonaSandboxTab),
+  { ssr: false },
+);
+
+const PersonaSourceTab = dynamic(
+  () => import("@/components/persona-page/PersonaSourceTab").then((m) => m.PersonaSourceTab),
   { ssr: false },
 );
 

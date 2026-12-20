@@ -1,5 +1,6 @@
 import { findAntigravityLanguageServer } from "./antigravity.js";
 import { homeDir } from "./config.js";
+import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { withAgySilentEnv } from "./exec-env.js";
 import { clearModelLimit, defaultModel, limitedModels, modelFamily, type LimitAgent } from "./model-limits.js";
 import {
@@ -8,6 +9,7 @@ import {
   probeAntigravityCliQuota as probeAntigravityCliQuotaImpl,
   probeAntigravityQuota as probeAntigravityQuotaImpl,
   quotaGroups as quotaGroupsImpl,
+  resetAntigravityCliQuotaState,
 } from "./quotas/antigravity.js";
 import {
   agedClaudeUsage,
@@ -41,6 +43,7 @@ export {
   probeCodexQuota,
   probeWorkbuddyQuota,
   readCodexRateLimits,
+  resetAntigravityCliQuotaState,
   resetCodexRateLimits,
   usableClaudeAccessToken,
   type AgyCliQuotaDeps,
@@ -105,12 +108,62 @@ export function probeAntigravityQuota(
 }
 
 const QUOTAS_REPORT_CACHE_TTL_MS = 15_000;
+const REFRESH_WAVE_COALESCE_MS = 50;
 let cachedQuotasReport: { report: DeviceQuotasReport; expiresAt: number; home: string } | null = null;
 const probeAllInFlight = new Map<string, Promise<DeviceQuotasReport>>();
+const refreshWaveListeners = new Map<string, Set<() => void>>();
+const refreshWaveTimers = new Map<string, NodeJS.Timeout>();
 
 /** Clears cached aggregated quota report (for tests and background refresh invalidation). */
 export function resetQuotasReportCache(): void {
   cachedQuotasReport = null;
+}
+
+/**
+ * Registers an `onRefreshed` callback for a home directory and returns a wave-coalesced trigger.
+ * Multiple tool refreshes completing in the same wave collapse into a single callback invocation.
+ */
+export function registerQuotaRefreshWaveListener(
+  home: string,
+  listener: () => void,
+  coalesceMs = REFRESH_WAVE_COALESCE_MS,
+): () => void {
+  let listeners = refreshWaveListeners.get(home);
+  if (!listeners) {
+    listeners = new Set();
+    refreshWaveListeners.set(home, listeners);
+  }
+  listeners.add(listener);
+  return () => triggerQuotaRefreshWave(home, coalesceMs);
+}
+
+/** Coalesces back-to-back background refresh completions on `home` into one wave notification. */
+export function triggerQuotaRefreshWave(home: string, coalesceMs = REFRESH_WAVE_COALESCE_MS): void {
+  const existing = refreshWaveTimers.get(home);
+  if (existing) clearTimeout(existing);
+  const timer = setTimeout(() => {
+    refreshWaveTimers.delete(home);
+    cachedQuotasReport = null;
+    const listeners = refreshWaveListeners.get(home);
+    refreshWaveListeners.delete(home);
+    if (!listeners || listeners.size === 0) return;
+    for (const fn of listeners) {
+      try {
+        fn();
+      } catch (err) {
+        logDaemonDiagIfUnexpected("quotas.refreshWaveListener", err);
+      }
+    }
+  }, Math.max(0, coalesceMs));
+  timer.unref?.();
+  refreshWaveTimers.set(home, timer);
+}
+
+/** Cancels all pending refresh wave timers and clears registered listeners (for tests/shutdown). */
+export function resetQuotaRefreshWaves(): void {
+  for (const timer of refreshWaveTimers.values()) clearTimeout(timer);
+  refreshWaveTimers.clear();
+  refreshWaveListeners.clear();
 }
 
 registerQuotasReportCacheResetter(resetQuotasReportCache);
@@ -120,13 +173,17 @@ export async function probeAllQuotas(
   home = homeDir(),
   options?: { force?: boolean; nonBlocking?: boolean; onRefreshed?: () => void },
 ): Promise<DeviceQuotasReport> {
+  const waveTrigger = options?.onRefreshed ? registerQuotaRefreshWaveListener(home, options.onRefreshed) : undefined;
   const now = Date.now();
   if (!options?.force && cachedQuotasReport && cachedQuotasReport.home === home && cachedQuotasReport.expiresAt > now) {
     return cachedQuotasReport.report;
   }
 
   const key = `${home}\0${options?.force ? "force" : options?.nonBlocking ? "nb" : "std"}`;
-  const existing = probeAllInFlight.get(key) ?? (!options?.force ? probeAllInFlight.get(`${home}\0force`) : undefined);
+  const existing =
+    probeAllInFlight.get(key) ??
+    (!options?.force ? probeAllInFlight.get(`${home}\0force`) : undefined) ??
+    (!options?.force && options?.nonBlocking ? probeAllInFlight.get(`${home}\0std`) : undefined);
   if (existing) return existing;
 
   const task = (async (): Promise<DeviceQuotasReport> => {
@@ -135,7 +192,7 @@ export async function probeAllQuotas(
         probeAntigravityCliQuota(home, {
           force: options?.force,
           nonBlocking: options?.nonBlocking,
-          onRefreshed: options?.onRefreshed,
+          onRefreshed: waveTrigger,
         }),
       ),
       probeClaudeCodeQuota(home),

@@ -250,19 +250,23 @@ learningRoutes.get("/check", async (c) => {
   const cached = await cacheGet(r, cacheKey);
   if (cached !== null) return c.json(cached);
 
-  const g = await guidanceFor(deps.db, user, action, project, query, { settings: deps.settings, redis: r });
   let res: unknown;
   if (format === "markdown") {
+    const [g, resOutcome] = await Promise.all([
+      guidanceFor(deps.db, user, action, project, query, { settings: deps.settings, redis: r }),
+      senseResonance(deps.db, r, user, { query: query ?? undefined, project, action, settings: deps.settings })
+        .then((value) => ({ ok: true as const, value }))
+        .catch(() => ({ ok: false as const })),
+    ]);
     const baseMd = renderGuidance(g);
-    try {
-      const resObj = await senseResonance(deps.db, r, user, { query: query ?? undefined, project, action, settings: deps.settings });
-      const fullMd = enrichCheckRulesResult(baseMd, resObj);
-      res = { markdown: fullMd, guidance: g, resonance: resObj };
-    } catch {
+    if (resOutcome.ok) {
+      const fullMd = enrichCheckRulesResult(baseMd, resOutcome.value);
+      res = { markdown: fullMd, guidance: g, resonance: resOutcome.value };
+    } else {
       res = { markdown: baseMd };
     }
   } else {
-    res = g;
+    res = await guidanceFor(deps.db, user, action, project, query, { settings: deps.settings, redis: r });
   }
   await cacheSet(r, cacheKey, res, 30);
   return c.json(res);

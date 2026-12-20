@@ -128,13 +128,15 @@ export default function DailyDetailPage() {
           </div>
         }
       />
-      <ShareModal
-        open={shareOpen}
-        onClose={() => setShareOpen(false)}
-        kind="daily"
-        targetId={dateStr}
-        title={dateStr}
-      />
+      {shareOpen && (
+        <ShareModal
+          open={shareOpen}
+          onClose={() => setShareOpen(false)}
+          kind="daily"
+          targetId={dateStr}
+          title={dateStr}
+        />
+      )}
 
       {aiSummary && (
         <Glass padding={22} radius={22} style={{ marginBottom: 18 }}>

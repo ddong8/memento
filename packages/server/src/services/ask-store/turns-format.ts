@@ -46,38 +46,62 @@ function capEventRecord(ev: unknown): unknown {
   return out;
 }
 
-export function sanitizeToolCallEntry(tc: Record<string, unknown>): Record<string, unknown> {
-  const copy: Record<string, unknown> = { ...tc };
-  if (copy.args && typeof copy.args === "object" && !Array.isArray(copy.args)) {
-    const args = { ...(copy.args as Record<string, unknown>) };
-    if ("images" in args) {
-      if (Array.isArray(args.images)) {
-        args.images = args.images.map((_, i) => `<image attachment ${i + 1}>`);
-      } else {
-        delete args.images;
-      }
-    }
-    if ("attachments" in args) {
-      if (Array.isArray(args.attachments)) {
-        args.attachments = args.attachments.map((item) => {
-          if (!item || typeof item !== "object") return item;
-          const a = item as Record<string, unknown>;
-          return {
-            ...(a.id ? { id: a.id } : {}),
-            ...(a.name ? { name: a.name } : {}),
-            ...(a.disk_name ? { disk_name: a.disk_name } : {}),
-            ...(a.mime ? { mime: a.mime } : {}),
-            ...(typeof a.size === "number" ? { size: a.size } : {}),
-            ...(a.kind ? { kind: a.kind } : {}),
-          };
-        });
-      } else {
-        delete args.attachments;
-      }
-    }
-    copy.args = args;
+const ATTACHMENT_ALLOWED_KEYS = new Set(["id", "name", "disk_name", "mime", "size", "kind"]);
+
+function isAlreadySanitizedAttachment(item: unknown): boolean {
+  if (!item || typeof item !== "object") return true;
+  if (Array.isArray(item)) return false;
+  for (const [k, v] of Object.entries(item as Record<string, unknown>)) {
+    if (!ATTACHMENT_ALLOWED_KEYS.has(k)) return false;
+    if (k === "size" ? typeof v !== "number" : !v) return false;
   }
-  return copy;
+  return true;
+}
+
+export function sanitizeToolCallEntry(tc: Record<string, unknown>): Record<string, unknown> {
+  const rawArgs = tc.args;
+  if (!rawArgs || typeof rawArgs !== "object" || Array.isArray(rawArgs)) return tc;
+  const origArgs = rawArgs as Record<string, unknown>;
+  const hasImages = "images" in origArgs;
+  const hasAttachments = "attachments" in origArgs;
+  if (!hasImages && !hasAttachments) return tc;
+
+  const imagesAlreadyClean =
+    !hasImages ||
+    (Array.isArray(origArgs.images) &&
+      origArgs.images.every((v, i) => v === `<image attachment ${i + 1}>`));
+  const attachmentsAlreadyClean =
+    !hasAttachments ||
+    (Array.isArray(origArgs.attachments) && origArgs.attachments.every(isAlreadySanitizedAttachment));
+  if (imagesAlreadyClean && attachmentsAlreadyClean) return tc;
+
+  const args = { ...origArgs };
+  if (hasImages && !imagesAlreadyClean) {
+    if (Array.isArray(args.images)) {
+      args.images = args.images.map((_, i) => `<image attachment ${i + 1}>`);
+    } else {
+      delete args.images;
+    }
+  }
+  if (hasAttachments && !attachmentsAlreadyClean) {
+    if (Array.isArray(args.attachments)) {
+      args.attachments = args.attachments.map((item) => {
+        if (!item || typeof item !== "object") return item;
+        const a = item as Record<string, unknown>;
+        return {
+          ...(a.id ? { id: a.id } : {}),
+          ...(a.name ? { name: a.name } : {}),
+          ...(a.disk_name ? { disk_name: a.disk_name } : {}),
+          ...(a.mime ? { mime: a.mime } : {}),
+          ...(typeof a.size === "number" ? { size: a.size } : {}),
+          ...(a.kind ? { kind: a.kind } : {}),
+        };
+      });
+    } else {
+      delete args.attachments;
+    }
+  }
+  return { ...tc, args };
 }
 
 export function compactToolCallForStorage(tc: Record<string, unknown>): Record<string, unknown> {

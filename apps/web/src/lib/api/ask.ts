@@ -149,12 +149,17 @@ export const askApi = {
     const q = params.toString() ? `?${params.toString()}` : "";
     return apiFetch<AskConversationSummary[]>(`/api/ask/conversations${q}`, opts);
   },
-  getAskConversation: (id: string, limit?: number, opts?: FetchOptions & { before?: number }) => {
+  getAskConversation: (id: string, limit = 40, opts?: FetchOptions & { before?: number }) => {
     const params = new URLSearchParams();
     if (limit && limit > 0) params.set("limit", String(limit));
     if (opts?.before !== undefined && opts.before !== null) params.set("before", String(opts.before));
     const qs = params.toString() ? `?${params.toString()}` : "";
-    return apiFetch<AskConversationDetail>(`/api/ask/conversations/${id}${qs}`, { skipCache: true, ...opts });
+    return apiFetch<AskConversationDetail>(`/api/ask/conversations/${id}${qs}`, {
+      skipCache: true,
+      useEtag: true,
+      dedupInflight: true,
+      ...opts,
+    });
   },
   updateAskConversation: (
     id: string,

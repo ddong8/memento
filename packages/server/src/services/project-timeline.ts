@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { and, count, desc, eq, ilike, inArray, isNull, lte, max, min, notLike, or, sql, type SQL } from "drizzle-orm";
 
 import type { UserRow } from "../auth/current-user";
-import { cacheGet, cacheSet } from "../cache";
+import { cacheGet, cacheSet, getLocalKeyEpochToken } from "../cache";
 import type { Deps } from "../context";
 import { conversationMessages, documents, projects, tools } from "../db/pulled/schema";
 import { HttpError } from "../http";
@@ -279,6 +279,32 @@ export interface ProjectConversationsOptions {
   asOfIso?: string | null;
 }
 
+export const PROJECT_CONV_L1_TTL_SEC = 15;
+export const PROJECT_CONV_REDIS_TTL_SEC = 60;
+
+const projectConvInflight = new Map<string, Promise<unknown>>();
+
+export function clearProjectConversationsInflightForTests(): void {
+  projectConvInflight.clear();
+}
+
+export function projectConversationsCacheKey(
+  userId: string,
+  projectId: string,
+  opts: ProjectConversationsOptions = {},
+): string {
+  const conversationId = opts.conversationId ?? null;
+  const sessionOffset = conversationId ? 0 : (opts.sessionOffset ?? 0);
+  const sessionLimit = opts.sessionLimit ?? 10;
+  const maxMessagesPerSession = opts.maxMessagesPerSession ?? 0;
+  const order = opts.order ?? "asc";
+  const deviceId = opts.deviceId ?? null;
+  const artifactsFlag = opts.artifacts ?? true;
+  const asOfKey = opts.asOfIso || "live";
+  const devKey = deviceId || "all";
+  return `project:conv:v3:${userId}:${projectId}:${devKey}:${sessionOffset}:${sessionLimit}:${maxMessagesPerSession}:${order}:${asOfKey}:${artifactsFlag ? 1 : 0}:${conversationId || ""}`;
+}
+
 export async function getProjectConversationsData(
   deps: Deps,
   user: UserRow,
@@ -287,44 +313,62 @@ export async function getProjectConversationsData(
 ) {
   const { db, settings } = deps;
   const redis = deps.redis();
-  let sessionOffset = opts.sessionOffset ?? 0;
+  const conversationId = opts.conversationId ?? null;
+  const sessionOffset = conversationId ? 0 : (opts.sessionOffset ?? 0);
   const sessionLimit = opts.sessionLimit ?? 10;
   const maxMessagesPerSession = opts.maxMessagesPerSession ?? 0;
   const order = opts.order ?? "asc";
   const deviceId = opts.deviceId ?? null;
   const artifactsFlag = opts.artifacts ?? true;
-  const conversationId = opts.conversationId ?? null;
   const asOfIso = opts.asOfIso ?? null;
 
-  const mids = await userMachineIds(db, user, settings);
-  const [project] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
-  if (!project) throw new HttpError(404, "Not Found");
-
-  let targetMid: string | null = null;
-  let targetMachine: MachineRow | null = null;
-  if (deviceId && !["auto", "ask_only", "all"].includes(deviceId)) {
-    targetMachine = await findMachineByIdOrHash(db, settings, deviceId, user);
-    if (targetMachine) {
-      targetMid = targetMachine.id;
-    } else {
-      return {
-        project: { id: project.id, slug: project.slug, title: project.title, source_path: "" },
-        total_sessions: 0,
-        session_offset: sessionOffset,
-        session_limit: sessionLimit,
-        order,
-        sessions: [],
-      };
-    }
-  }
-
-  const asOfKey = asOfIso || "live";
-  const devKey = deviceId || "all";
-  const cacheKey = `project:conv:v3:${user.id}:${projectId}:${devKey}:${sessionOffset}:${sessionLimit}:${maxMessagesPerSession}:${order}:${asOfKey}:${artifactsFlag ? 1 : 0}:${conversationId || ""}`;
-  const cached = await cacheGet(redis, cacheKey);
+  // Check L1 + Redis cache BEFORE issuing any PostgreSQL metadata/project/machine queries.
+  const cacheKey = projectConversationsCacheKey(user.id, projectId, {
+    sessionOffset,
+    sessionLimit,
+    maxMessagesPerSession,
+    order,
+    deviceId,
+    artifacts: artifactsFlag,
+    conversationId,
+    asOfIso,
+  });
+  const cached = await cacheGet(redis, cacheKey, PROJECT_CONV_L1_TTL_SEC);
   if (cached != null) return cached;
 
-  await reconcileProjectDocuments(db, project, targetMid);
+  const epochBefore = getLocalKeyEpochToken(cacheKey);
+  const inflightKey = `${cacheKey}@${epochBefore}`;
+  const existing = projectConvInflight.get(inflightKey);
+  if (existing) return existing;
+
+  const compute = async () => {
+    const needsMachineLookup = Boolean(deviceId && !["auto", "ask_only", "all"].includes(deviceId));
+    const [mids, projRows, resolvedMachine] = await Promise.all([
+      userMachineIds(db, user, settings),
+      db.select().from(projects).where(eq(projects.id, projectId)).limit(1),
+      needsMachineLookup ? findMachineByIdOrHash(db, settings, deviceId!, user) : Promise.resolve(null),
+    ]);
+    const project = projRows[0];
+    if (!project) throw new HttpError(404, "Not Found");
+
+    let targetMid: string | null = null;
+    const targetMachine: MachineRow | null = resolvedMachine;
+    if (needsMachineLookup) {
+      if (targetMachine) {
+        targetMid = targetMachine.id;
+      } else {
+        return {
+          project: { id: project.id, slug: project.slug, title: project.title, source_path: "" },
+          total_sessions: 0,
+          session_offset: sessionOffset,
+          session_limit: sessionLimit,
+          order,
+          sessions: [],
+        };
+      }
+    }
+
+    await reconcileProjectDocuments(db, project, targetMid);
 
   const convConds: SQL[] = [
     eq(documents.projectId, projectId),
@@ -528,64 +572,56 @@ export async function getProjectConversationsData(
   });
 
   const filteredMain = conversationId ? mainConvs.filter((d) => d.id === conversationId) : mainConvs;
-  if (conversationId) sessionOffset = 0;
   const totalSessions = filteredMain.length;
   const pageConvs = filteredMain.slice(sessionOffset, sessionOffset + sessionLimit);
-  const devRefs = await deviceIndex(db, settings, user);
 
   const docsNeedingTitle = pageConvs.filter((d) => {
     const md = (d.metadata && typeof d.metadata === "object" ? d.metadata : {}) as Record<string, unknown>;
     return isJunkOrUuidTitle(d.title, typeof md.session_id === "string" ? md.session_id : null) || !d.title?.trim();
   });
-  const docContents = new Map<string, string>();
-  if (docsNeedingTitle.length) {
-    const cRows = await db
-      .select({ id: documents.id, snippet: sql<string>`substr(${documents.content}, 1, 65536)` })
-      .from(documents)
-      .where(inArray(documents.id, docsNeedingTitle.map((d) => d.id)));
-    for (const r of cRows) docContents.set(r.id, r.snippet || "");
-  }
-
-  const plansBySession = new Map<string, { id: string; title: string | null; relativePath: string; fileSizeBytes: number; content: string | null }[]>();
-  if (artifactsFlag) {
-    const pConds: SQL[] = [eq(documents.projectId, projectId), eq(documents.category, "plan")];
-    if (targetMid !== null) pConds.push(eq(documents.machineId, targetMid));
-    else {
-      const mf = machineFilter(mids, documents.machineId);
-      if (mf) pConds.push(mf);
-    }
-    const pRows = await db
-      .select({
-        id: documents.id,
-        title: documents.title,
-        relativePath: documents.relativePath,
-        metadata: documents.metadata,
-        fileSizeBytes: documents.fileSizeBytes,
-        content: sql<string | null>`substr(${documents.content}, 1, 5000)`,
-      })
-      .from(documents)
-      .where(and(...pConds));
-    for (const p of pRows) {
-      if (isExportNoise(p.relativePath)) continue;
-      const md = (p.metadata && typeof p.metadata === "object" ? p.metadata : {}) as Record<string, unknown>;
-      const sid = typeof md.session_id === "string" ? md.session_id : "";
-      if (sid) {
-        const arr = plansBySession.get(sid) ?? [];
-        arr.push(p);
-        plansBySession.set(sid, arr);
-      }
-    }
-  }
 
   const neededIds: string[] = [];
   for (const d of pageConvs) {
     neededIds.push(d.id);
     for (const ch of subagentMap.get(d.relativePath) ?? []) neededIds.push(ch.id);
   }
+
+  const backfillIds = pageConvs
+    .filter((d) => {
+      const md = (d.metadata && typeof d.metadata === "object" ? d.metadata : {}) as Record<string, unknown>;
+      return d.toolId === "claude_code" && !("context_tokens" in md);
+    })
+    .slice(0, 10)
+    .map((d) => d.id);
+
+  // Batch prefetch Antigravity annotations & subagent parent titles upfront (eliminates per-session N+1 queries)
+  const pageSessionIds = new Map<string, string>();
+  const agyAnnSids = new Set<string>();
+  const parentLookupSids = new Set<string>();
+  for (const d of pageConvs) {
+    const md = (d.metadata && typeof d.metadata === "object" ? d.metadata : {}) as Record<string, unknown>;
+    let sid =
+      (typeof md.session_id === "string" && md.session_id) ||
+      (typeof md.cascade_id === "string" && md.cascade_id) ||
+      (d.relativePath ? d.relativePath.split("/").pop()!.split(".")[0]! : d.id);
+    if ((!sid || sid === "transcript") && d.relativePath.includes("brain/")) {
+      const bm = /brain\/([0-9a-fA-F-]+)\//.exec(d.relativePath);
+      if (bm) sid = bm[1]!;
+    }
+    pageSessionIds.set(d.id, sid);
+    if (d.toolId === "antigravity" && sid) agyAnnSids.add(sid);
+    if (typeof md.parent_session_id === "string" && md.parent_session_id) parentLookupSids.add(md.parent_session_id);
+  }
+
+  const docContents = new Map<string, string>();
+  const plansBySession = new Map<string, { id: string; title: string | null; relativePath: string; fileSizeBytes: number; content: string | null }[]>();
   const msgsByDoc = new Map<string, Record<string, unknown>[]>();
   const shownByDoc = new Map<string, number>();
+  const annBySid = new Map<string, { title: string | null; content: string | null }>();
+  const parentTitleBySid = new Map<string, string>();
 
-  if (neededIds.length) {
+  const loadMessages = async () => {
+    if (!neededIds.length) return;
     const pushRow = (r: {
       documentId: string;
       role: string | null;
@@ -728,80 +764,96 @@ export async function getProjectConversationsData(
         for (const list of msgsByDoc.values()) list.reverse();
       }
     }
-  }
+  };
 
-  // Backfill Claude Code context_tokens from tail if missing
-  const backfillIds = pageConvs
-    .filter((d) => {
-      const md = (d.metadata && typeof d.metadata === "object" ? d.metadata : {}) as Record<string, unknown>;
-      return d.toolId === "claude_code" && !("context_tokens" in md);
-    })
-    .slice(0, 10)
-    .map((d) => d.id);
-  if (backfillIds.length) {
-    const tails = await db
-      .select({ id: documents.id, tail: sql<string | null>`right(${documents.content}, 2000000)` })
-      .from(documents)
-      .where(inArray(documents.id, backfillIds));
-    const foundById = new Map(tails.map((r) => [r.id, sessionActivity(r.tail || "")]));
-    for (const d of pageConvs) {
-      const f = foundById.get(d.id);
-      if (f && Object.keys(f).length) {
-        const merged = { ...((d.metadata && typeof d.metadata === "object" ? d.metadata : {}) as Record<string, unknown>), ...f };
-        d.metadata = merged;
+  // Run all mutually independent page enrichment queries concurrently on cache miss.
+  const [devRefs, codebaseBlueprint] = await Promise.all([
+    deviceIndex(db, settings, user),
+    resolveCodebaseBlueprint(deps, project, mids),
+    (async () => {
+      if (!docsNeedingTitle.length) return;
+      const cRows = await db
+        .select({ id: documents.id, snippet: sql<string>`substr(${documents.content}, 1, 65536)` })
+        .from(documents)
+        .where(inArray(documents.id, docsNeedingTitle.map((d) => d.id)));
+      for (const r of cRows) docContents.set(r.id, r.snippet || "");
+    })(),
+    (async () => {
+      if (!artifactsFlag) return;
+      const pConds: SQL[] = [eq(documents.projectId, projectId), eq(documents.category, "plan")];
+      if (targetMid !== null) pConds.push(eq(documents.machineId, targetMid));
+      else {
+        const mf = machineFilter(mids, documents.machineId);
+        if (mf) pConds.push(mf);
       }
-    }
-  }
-
-  // Batch prefetch Antigravity annotations & subagent parent titles upfront (eliminates per-session N+1 queries)
-  const pageSessionIds = new Map<string, string>();
-  const agyAnnSids = new Set<string>();
-  const parentLookupSids = new Set<string>();
-  for (const d of pageConvs) {
-    const md = (d.metadata && typeof d.metadata === "object" ? d.metadata : {}) as Record<string, unknown>;
-    let sid =
-      (typeof md.session_id === "string" && md.session_id) ||
-      (typeof md.cascade_id === "string" && md.cascade_id) ||
-      (d.relativePath ? d.relativePath.split("/").pop()!.split(".")[0]! : d.id);
-    if ((!sid || sid === "transcript") && d.relativePath.includes("brain/")) {
-      const bm = /brain\/([0-9a-fA-F-]+)\//.exec(d.relativePath);
-      if (bm) sid = bm[1]!;
-    }
-    pageSessionIds.set(d.id, sid);
-    if (d.toolId === "antigravity" && sid) agyAnnSids.add(sid);
-    if (typeof md.parent_session_id === "string" && md.parent_session_id) parentLookupSids.add(md.parent_session_id);
-  }
-
-  const annBySid = new Map<string, { title: string | null; content: string | null }>();
-  if (agyAnnSids.size) {
-    const annConds = [...agyAnnSids].map((s) => sql`${documents.relativePath} LIKE ${`%annotations/${s}.pbtxt`}`);
-    const annRows = await db
-      .select({ relativePath: documents.relativePath, title: documents.title, content: documents.content })
-      .from(documents)
-      .where(and(eq(documents.toolId, "antigravity"), eq(documents.category, "state"), or(...annConds)!));
-    for (const row of annRows) {
-      const m = /annotations\/([^/]+)\.pbtxt$/.exec(row.relativePath || "");
-      if (m && m[1] && !annBySid.has(m[1])) {
-        annBySid.set(m[1], { title: row.title, content: row.content });
+      const pRows = await db
+        .select({
+          id: documents.id,
+          title: documents.title,
+          relativePath: documents.relativePath,
+          metadata: documents.metadata,
+          fileSizeBytes: documents.fileSizeBytes,
+          content: sql<string | null>`substr(${documents.content}, 1, 5000)`,
+        })
+        .from(documents)
+        .where(and(...pConds));
+      for (const p of pRows) {
+        if (isExportNoise(p.relativePath)) continue;
+        const md = (p.metadata && typeof p.metadata === "object" ? p.metadata : {}) as Record<string, unknown>;
+        const sid = typeof md.session_id === "string" ? md.session_id : "";
+        if (sid) {
+          const arr = plansBySession.get(sid) ?? [];
+          arr.push(p);
+          plansBySession.set(sid, arr);
+        }
       }
-    }
-  }
-
-  const parentTitleBySid = new Map<string, string>();
-  if (parentLookupSids.size) {
-    const pSids = [...parentLookupSids];
-    const pRows = await db
-      .select({ toolId: documents.toolId, title: documents.title, metadata: documents.metadata, relativePath: documents.relativePath })
-      .from(documents)
-      .where(sql`${documents.metadata}->>'session_id' IN (${sql.join(pSids.map((s) => sql`${s}`), sql`, `)})`);
-    for (const r of pRows) {
-      const md = (r.metadata && typeof r.metadata === "object" ? r.metadata : {}) as Record<string, unknown>;
-      const ps = typeof md.session_id === "string" ? md.session_id : "";
-      if (ps && r.title && !parentTitleBySid.has(`${r.toolId}:${ps}`)) {
-        parentTitleBySid.set(`${r.toolId}:${ps}`, r.title);
+    })(),
+    loadMessages(),
+    (async () => {
+      if (!backfillIds.length) return;
+      const tails = await db
+        .select({ id: documents.id, tail: sql<string | null>`right(${documents.content}, 2000000)` })
+        .from(documents)
+        .where(inArray(documents.id, backfillIds));
+      const foundById = new Map(tails.map((r) => [r.id, sessionActivity(r.tail || "")]));
+      for (const d of pageConvs) {
+        const f = foundById.get(d.id);
+        if (f && Object.keys(f).length) {
+          const merged = { ...((d.metadata && typeof d.metadata === "object" ? d.metadata : {}) as Record<string, unknown>), ...f };
+          d.metadata = merged;
+        }
       }
-    }
-  }
+    })(),
+    (async () => {
+      if (!agyAnnSids.size) return;
+      const annConds = [...agyAnnSids].map((s) => sql`${documents.relativePath} LIKE ${`%annotations/${s}.pbtxt`}`);
+      const annRows = await db
+        .select({ relativePath: documents.relativePath, title: documents.title, content: documents.content })
+        .from(documents)
+        .where(and(eq(documents.toolId, "antigravity"), eq(documents.category, "state"), or(...annConds)!));
+      for (const row of annRows) {
+        const m = /annotations\/([^/]+)\.pbtxt$/.exec(row.relativePath || "");
+        if (m && m[1] && !annBySid.has(m[1])) {
+          annBySid.set(m[1], { title: row.title, content: row.content });
+        }
+      }
+    })(),
+    (async () => {
+      if (!parentLookupSids.size) return;
+      const pSids = [...parentLookupSids];
+      const pRows = await db
+        .select({ toolId: documents.toolId, title: documents.title, metadata: documents.metadata, relativePath: documents.relativePath })
+        .from(documents)
+        .where(sql`${documents.metadata}->>'session_id' IN (${sql.join(pSids.map((s) => sql`${s}`), sql`, `)})`);
+      for (const r of pRows) {
+        const md = (r.metadata && typeof r.metadata === "object" ? r.metadata : {}) as Record<string, unknown>;
+        const ps = typeof md.session_id === "string" ? md.session_id : "";
+        if (ps && r.title && !parentTitleBySid.has(`${r.toolId}:${ps}`)) {
+          parentTitleBySid.set(`${r.toolId}:${ps}`, r.title);
+        }
+      }
+    })(),
+  ]);
 
   const sessions: Record<string, unknown>[] = [];
   for (const d of pageConvs) {
@@ -968,7 +1020,6 @@ export async function getProjectConversationsData(
     sourcePath = cleanSourcePath(project.sourcePath) || "";
   }
 
-  const codebaseBlueprint = await resolveCodebaseBlueprint(deps, project, mids);
   const payload = {
     project: { id: project.id, slug: project.slug, title: project.title, source_path: sourcePath },
     codebase_blueprint: codebaseBlueprint,
@@ -978,6 +1029,19 @@ export async function getProjectConversationsData(
     order,
     sessions,
   };
-  await cacheSet(redis, cacheKey, payload, 300);
+  if (getLocalKeyEpochToken(cacheKey) === epochBefore) {
+    await cacheSet(redis, cacheKey, payload, PROJECT_CONV_REDIS_TTL_SEC);
+  }
   return payload;
+  };
+
+  const promise = compute();
+  projectConvInflight.set(inflightKey, promise);
+  try {
+    return await promise;
+  } finally {
+    if (projectConvInflight.get(inflightKey) === promise) {
+      projectConvInflight.delete(inflightKey);
+    }
+  }
 }

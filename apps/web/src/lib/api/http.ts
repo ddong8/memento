@@ -15,6 +15,8 @@ import type { Json } from "../api-types";
 export interface FetchOptions extends RequestInit {
   token?: string;
   skipCache?: boolean;
+  /** Send If-None-Match / honor HTTP 304 ETag cache even when skipCache is true (e.g. getAskConversation). */
+  useEtag?: boolean;
   /** Coalesce simultaneous in-flight GETs even when skipCache is true (used by fresh() / quotas mount bursts). */
   dedupInflight?: boolean;
   timeoutMs?: number;
@@ -75,7 +77,7 @@ export function invalidateApiCache(prefix?: string) {
 }
 
 export async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promise<T> {
-  const { token, skipCache, dedupInflight, timeoutMs, ...init } = opts;
+  const { token, skipCache, useEtag, dedupInflight, timeoutMs, ...init } = opts;
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(init.headers as Record<string, string>),
@@ -114,7 +116,8 @@ export async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promis
   }
 
   const reqEpoch = _cacheEpoch;
-  const etagEntry = isGet && !skipCache ? _etagCache.get(fullUrl) : undefined;
+  const shouldUseEtag = isGet && (useEtag ?? !skipCache);
+  const etagEntry = shouldUseEtag ? _etagCache.get(fullUrl) : undefined;
   if (etagEntry?.etag && !headers["If-None-Match"]) {
     headers["If-None-Match"] = etagEntry.etag;
   }

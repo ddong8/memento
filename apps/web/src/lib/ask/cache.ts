@@ -2,7 +2,16 @@ import type { AgentSessionItem } from "./sessions";
 import { api,AskConversationSummary,ProjectSummary,type AskConversationDetail,type AgentQuotasResponse } from "@/lib/api-client";
 import type { AgentCapabilities } from "@/lib/api-client";
 import { isConcreteDevice } from "@/lib/ask/devices";
-import { LAST_ASK_CONV_KEY, readLastAskConversationId, setLastAskConversationId } from "@/lib/ask/last-conversation";
+import { readLastAskConversationId, setLastAskConversationId } from "@/lib/ask/last-conversation";
+import {
+  CONVERSATIONS_CACHE_KEY,
+  LEGACY_SNAPSHOT_KEY,
+  QUOTAS_CACHE_KEY,
+  RECENT_TURNS_CACHE_KEY,
+  SNAPSHOT_KEY,
+  clearAskLocalStorageKeys,
+  registerAskCacheCleanup,
+} from "@/lib/ask/cache-reset";
 import { clearAllRunningTurnSnapshots } from "@/lib/ask/run-snapshot";
 import { ExecutionMode,Turn } from "@/lib/ask/turns";
 import { LruMap } from "@/lib/lru-map";
@@ -209,8 +218,7 @@ export interface LocalConvSnapshot {
   updatedAt: number;
 }
 
-export const SNAPSHOT_KEY = "memento_last_conv_snapshot_v2";
-const LEGACY_SNAPSHOT_KEY = "memento_last_conv_snapshot";
+export { SNAPSHOT_KEY };
 
 // localStorage is synchronous and what goes in here is large (whole conversations with their tool
 // output): serializing it where a conversation opens or a run ends held the page up for a moment.
@@ -408,9 +416,7 @@ const projectsMemoryCache = new LruMap<string, ProjectSummary[]>(MAX_METADATA_ME
 const sessionsMemoryCache = new LruMap<string, ProjectSession[]>(MAX_METADATA_MEMORY_CACHE);
 const pendingPrefetchIds = new Set<string>();
 
-export const CONVERSATIONS_CACHE_KEY = "memento_cached_ask_convs";
-export const QUOTAS_CACHE_KEY = "memento_agent_quotas_cache";
-export const RECENT_TURNS_CACHE_KEY = "memento_recent_conv_turns_cache_v1";
+export { CONVERSATIONS_CACHE_KEY, QUOTAS_CACHE_KEY, RECENT_TURNS_CACHE_KEY };
 
 const memoryCacheResetters = new Set<() => void>();
 
@@ -422,32 +428,7 @@ export function registerAskMemoryCacheResetter(fn: () => void): () => void {
   };
 }
 
-const USER_LOCAL_STORAGE_EXACT_KEYS = [
-  SNAPSHOT_KEY,
-  LEGACY_SNAPSHOT_KEY,
-  CONVERSATIONS_CACHE_KEY,
-  RECENT_TURNS_CACHE_KEY,
-  QUOTAS_CACHE_KEY,
-  LAST_ASK_CONV_KEY,
-  "memento_last_route",
-  "memento_last_menu_route",
-  "memento_pending_jump_conv_id",
-  "memento_last_device",
-  "memento_last_execution_mode",
-];
-
-const USER_LOCAL_STORAGE_PREFIXES = [
-  "memento_cached_projs_v2_",
-  "memento_cached_sess_v2_",
-  "memento_caps_v2_",
-  `${QUOTAS_CACHE_KEY}_`,
-];
-
-/**
- * Clear all module-level Ask memory caches, pending timers/writes, and user-scoped localStorage keys.
- * Invoked on logout, account switch, or server switch to prevent cross-account data bleed.
- */
-export function clearAllAskCaches(): void {
+function clearAskMemoryCaches(): void {
   pendingWrites.clear();
   flushScheduled = false;
   for (const timer of prefetchTimers.values()) {
@@ -468,33 +449,17 @@ export function clearAllAskCaches(): void {
       logWebDiagIfUnexpected("cache:clearAllAskCaches", err);
     }
   }
+}
 
-  if (typeof window === "undefined") return;
-  try {
-    for (const k of USER_LOCAL_STORAGE_EXACT_KEYS) {
-      localStorage.removeItem(k);
-    }
-    const keysToRemove: string[] = [];
-    if (typeof localStorage.length === "number" && typeof localStorage.key === "function") {
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && USER_LOCAL_STORAGE_PREFIXES.some((prefix) => k.startsWith(prefix))) {
-          keysToRemove.push(k);
-        }
-      }
-    } else {
-      for (const k of Object.keys(localStorage)) {
-        if (USER_LOCAL_STORAGE_PREFIXES.some((prefix) => k.startsWith(prefix))) {
-          keysToRemove.push(k);
-        }
-      }
-    }
-    for (const k of keysToRemove) {
-      localStorage.removeItem(k);
-    }
-  } catch (err) {
-    logWebDiagIfUnexpected("cache:clearAllAskCaches:L502", err);
-  }
+registerAskCacheCleanup(clearAskMemoryCaches);
+
+/**
+ * Clear all module-level Ask memory caches, pending timers/writes, and user-scoped localStorage keys.
+ * Invoked on logout, account switch, or server switch to prevent cross-account data bleed.
+ */
+export function clearAllAskCaches(): void {
+  clearAskMemoryCaches();
+  clearAskLocalStorageKeys();
 }
 
 type RecentConvEntry = { id: string; turns: Turn[]; config: CachedConversationConfig; updatedAt: number };

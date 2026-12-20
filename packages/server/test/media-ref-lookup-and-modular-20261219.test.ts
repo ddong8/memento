@@ -209,17 +209,17 @@ describe("Task 1: idx_ask_turns_media_refs partial index & shared media-ref-look
     expect(hit.wheres).toHaveLength(1);
     expect(hit.inserts).toHaveLength(0);
 
-    // 2) storage_object_refs miss + partial-indexed fallback hit -> write-through with ON CONFLICT DO NOTHING
+    // 2) storage_object_refs miss + partial-indexed fallback hit -> write-through with ON CONFLICT DO NOTHING (and skips legacy turns_storage scan)
     const fallbackHit = makeSpyDb([[], [{ id: convId }]]);
     expect(await hasUserMediaObjectRef(fallbackHit.db, { userId: uid, normalizedKey: key, allowConversationFallback: true })).toBe(true);
     expect(fallbackHit.wheres).toHaveLength(2);
     const fallbackSql = fallbackHit.wheres[1]!.text;
-    expect(fallbackSql).toContain("ask_conversation_turns t");
-    expect(fallbackSql).toContain("t.payload->'images') IS NOT NULL");
-    expect(fallbackSql).toContain("t.payload->'attachments') IS NOT NULL");
-    expect(fallbackSql).toContain("t.payload->'files') IS NOT NULL");
-    expect(fallbackSql).toContain("position('/api/media/' in coalesce(t.payload->>'content', '')) > 0");
-    expect(fallbackSql).toContain("turns_storage");
+    expect(fallbackSql).toContain('"ask_conversation_turns"."payload"');
+    expect(fallbackSql).toContain("->'images') IS NOT NULL");
+    expect(fallbackSql).toContain("->'attachments') IS NOT NULL");
+    expect(fallbackSql).toContain("->'files') IS NOT NULL");
+    expect(fallbackSql).toContain("position('/api/media/' in coalesce(\"ask_conversation_turns\".\"payload\"->>'content', '')) > 0");
+    expect(fallbackSql).not.toContain("turns_storage");
     expect(fallbackHit.inserts).toHaveLength(1);
     expect(fallbackHit.inserts[0]!.conflictCalled).toBe(true);
     expect(fallbackHit.inserts[0]!.values).toEqual({
@@ -330,9 +330,9 @@ describe("Task 1: idx_ask_turns_media_refs partial index & shared media-ref-look
       const chatFallbackWhere = gcSpy.wheres.find(
         (w) => w.text.includes("ask_conversation_turns") && w.params.some((p) => String(p).includes("image_1.png")),
       );
-      expect(fileFallbackWhere?.text).toContain("t.payload->'images') IS NOT NULL");
+      expect(fileFallbackWhere?.text).toContain("->'images') IS NOT NULL");
       expect(chatFallbackWhere?.params).toContain(convId);
-      expect(chatFallbackWhere?.text).not.toContain("t.payload->'images') IS NOT NULL");
+      expect(chatFallbackWhere?.text).not.toContain("->'images') IS NOT NULL");
 
       // 3) Direct findConversationReferencingPatterns honors conversationId + ownerUserId scoping
       const directSpy = makeSpyDb([[{ id: convId }]]);

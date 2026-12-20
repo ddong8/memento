@@ -54,16 +54,17 @@ export async function syncJsonlFile(
     // instead of repeating it on every 512KB slice.
     let cachedHead: string[] | undefined;
     let baseMeta: Record<string, unknown> | undefined;
+    // Reuse one fixed 512 KB read buffer across slices so catching up on multi-hundred-MB logs never churns allocations.
+    const readBuf = Buffer.allocUnsafe(Math.min(MAX_BATCH, Math.max(1, size0 - offset)));
     while (!ctx.isDisposed()) {
       const size = (await handle.stat()).size;
       if (size <= pos) break;
-      const want = Math.min(MAX_BATCH, size - pos);
-      const buf = Buffer.alloc(want);
-      const { bytesRead } = await handle.read(buf, 0, want, pos);
+      const want = Math.min(readBuf.length, size - pos);
+      const { bytesRead } = await handle.read(readBuf, 0, want, pos);
       if (!bytesRead) break;
       // Whole lines only: half of a line goes up now and the rest with the next slice, neither half
       // parses, and the server loses that message for good
-      let slice: Buffer = buf.subarray(0, bytesRead);
+      let slice: Buffer = readBuf.subarray(0, bytesRead);
       let consumed = bytesRead;
       const reachesEnd = pos + bytesRead >= size;
       const nl = slice.lastIndexOf(10);
@@ -165,16 +166,20 @@ export async function syncWholeFilesBatch(ctx: SyncFilesContext, items: [string,
   let attempted = false;
   const flush = async () => {
     if (!group.length) return;
-    const batch = group;
+    const metas = group.map((g) => ({ file: g.file, mtime: g.mtime, contentLen: g.doc.content.length }));
+    let docs: IngestDocument[] | null = group.map((g) => g.doc);
     group = [];
     bytes = 0;
     attempted = true;
-    const results = batch.length === 1 ? [await ctx.ingest.ingestDocument(batch[0]!.doc)] : await ctx.ingest.ingestBatch(batch.map((g) => g.doc));
+    const req = docs.length === 1 ? ctx.ingest.ingestDocument(docs[0]!).then((r) => [r]) : ctx.ingest.ingestBatch(docs);
+    // Release unsanitized content strings immediately so they can be GC'd while awaiting the HTTP response.
+    docs = null;
+    const results = await req;
     // The server down or the request turned down: it waits once (the files alone, when turned
     // down). One file failing in a batch the rest of which went in goes with the next scan.
     const whole = results.every((r) => !r?.ok);
     let waited = false;
-    batch.forEach((g, i) => {
+    metas.forEach((g, i) => {
       const r = results[i] ?? { ok: false, retryable: true };
       if (!r.ok) {
         const wait = whole && (r.retryable === false || !waited);
@@ -182,7 +187,7 @@ export async function syncWholeFilesBatch(ctx: SyncFilesContext, items: [string,
         ctx.queue.recordFailed(g.file, r, wait);
         return;
       }
-      ctx.queue.recordUploaded(g.file, g.doc.content.length);
+      ctx.queue.recordUploaded(g.file, g.contentLen);
       ctx.state.mtimes.set(g.file, g.mtime);
       ctx.state.mtimesDirty = true;
     });

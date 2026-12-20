@@ -949,6 +949,7 @@ function AskPageContent() {
       handleCodeDeviceChange: stableHandleCodeDeviceChange,
       handleSelectProject: cascade.handleSelectProject,
       handleSelectSession,
+      refreshSessionsOnOpen: cascade.refreshSessionsOnOpen,
       reloadCapabilities: cascade.reloadCapabilities,
       persistCurrentConfig,
       takeOverCascade: selection.takeOverCascade,

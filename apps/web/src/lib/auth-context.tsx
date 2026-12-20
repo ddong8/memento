@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { api, invalidateApiCache, UserInfo } from "./api-client";
-import { clearAllAskCaches } from "./ask/cache";
+import { clearRegisteredAskCaches } from "./ask/cache-reset";
 import { desktop } from "./desktop";
 import { logWebDiagIfUnexpected } from "./diag-log";
 import { resetLiveEvents, wakeLiveEvents } from "./live-events";
@@ -29,7 +29,7 @@ export function resetUserSessionState(): void {
   clearMediaTicket();
   invalidateApiCache();
   resetLiveEvents();
-  clearAllAskCaches();
+  clearRegisteredAskCaches();
   void clearVideoCache();
 }
 

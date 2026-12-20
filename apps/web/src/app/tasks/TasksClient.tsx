@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { api, DeviceTask, DeviceSummary, getApiBase, authFetch } from "@/lib/api-client";
 import { logWebDiag } from "@/lib/diag-log";
@@ -8,7 +9,8 @@ import { useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
 import { Btn, Chip, Glass, GhostInput, Skeleton, TopBar } from "@/components/aurora/primitives";
 import { CustomSelect } from "@/components/ui/CustomSelect";
-import MarkdownViewer from "@/components/viewers/MarkdownViewer";
+
+const MarkdownViewer = dynamic(() => import("@/components/viewers/MarkdownViewer"), { ssr: false });
 
 const TERMINAL = new Set(["succeeded", "failed", "timeout", "cancelled"]);
 // Poll while anything is still in flight. The device reports back over its

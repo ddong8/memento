@@ -3,7 +3,7 @@
 import { and, count, desc, eq, ilike, inArray, not, notInArray, notLike, or, sql, type SQL } from "drizzle-orm";
 
 import type { UserRow } from "../auth/current-user";
-import { cacheGet, cacheSet } from "../cache";
+import { cacheGet, cacheSet, getLocalKeyEpochToken } from "../cache";
 import type { Deps } from "../context";
 import {
   documents,
@@ -16,6 +16,7 @@ import { HttpError } from "../http";
 import { pgToIso } from "../pytime";
 import { codeBlueprintPath, isCodeBlueprintPath } from "./blueprint-pick";
 import * as biz from "./business-blueprint";
+import { cluster } from "./cluster";
 import type { MachineRow } from "./device-merge";
 import { cleanSourcePath, ensureProject, IGNORE_PROJECT_NAMES, isJunkProject } from "./ingest-service";
 import { keysOf, matchAnyExclusion as matchAny } from "./project-exclusion";
@@ -87,6 +88,15 @@ export async function businessBlueprintFields(
   return out;
 }
 
+export const PROJECTS_LIST_L1_TTL_SEC = 15;
+export const PROJECTS_LIST_REDIS_TTL_SEC = 60;
+
+const projectsListInflight = new Map<string, Promise<unknown>>();
+
+export function clearProjectsListInflightForTests(): void {
+  projectsListInflight.clear();
+}
+
 export async function listUserProjectsData(
   deps: Deps,
   user: UserRow,
@@ -98,48 +108,64 @@ export async function listUserProjectsData(
 
   const cacheKey = `projects:list:v2:${user.id}:${toolId || "all"}:${deviceId || "all"}`;
   if (!sync) {
-    const cached = await cacheGet(redis, cacheKey);
+    const cached = await cacheGet(redis, cacheKey, PROJECTS_LIST_L1_TTL_SEC);
     if (cached != null) return cached;
   }
 
-  const mids = await userMachineIds(db, user, settings);
-  let targetMachine: MachineRow | null = null;
-  if (deviceId && !["auto", "ask_only", "all"].includes(deviceId)) {
-    targetMachine = await findMachineByIdOrHash(db, settings, deviceId, user);
-    if (!targetMachine) return [];
+  const epochBefore = getLocalKeyEpochToken(cacheKey);
+  const inflightKey = !sync ? `${cacheKey}@${epochBefore}` : null;
+  if (inflightKey) {
+    const existing = projectsListInflight.get(inflightKey);
+    if (existing) return existing;
   }
 
-  await consolidateProjectsIfNeeded(db, sync);
+  const compute = async () => {
+    const needsMachineLookup = Boolean(deviceId && !["auto", "ask_only", "all"].includes(deviceId));
+    const [mids, targetMachine] = await Promise.all([
+      userMachineIds(db, user, settings),
+      needsMachineLookup ? findMachineByIdOrHash(db, settings, deviceId!, user) : Promise.resolve(null),
+    ]);
+    if (needsMachineLookup && !targetMachine) return [];
 
-  const scope = deviceDocScope(targetMachine, mids);
-  const joinCond = scope ? and(eq(documents.projectId, projects.id), scope) : eq(documents.projectId, projects.id);
-  const whereConds: SQL[] = [
-    notInArray(projects.title, [...IGNORE_PROJECT_NAMES]),
-    notLike(projects.slug, "%/file:"),
-    notLike(projects.slug, "%/file"),
-  ];
-  if (toolId) whereConds.push(eq(projects.toolId, toolId));
+    if (sync) {
+      await consolidateProjectsIfNeeded(db, true);
+    } else {
+      cluster.spawn(() => consolidateProjectsIfNeeded(db, false));
+    }
 
-  const docCountExpr = count(documents.id);
-  const rows = await db
-    .select({ project: projects, docCount: docCountExpr })
-    .from(projects)
-    .leftJoin(documents, joinCond)
-    .where(and(...whereConds))
-    .groupBy(projects.id)
-    .having(sql`count(${documents.id}) > 0`)
-    .orderBy(desc(projects.updatedAt));
+    const scope = deviceDocScope(targetMachine, mids);
+    const joinCond = scope ? and(eq(documents.projectId, projects.id), scope) : eq(documents.projectId, projects.id);
+    const whereConds: SQL[] = [
+      notInArray(projects.title, [...IGNORE_PROJECT_NAMES]),
+      notLike(projects.slug, "%/file:"),
+      notLike(projects.slug, "%/file"),
+    ];
+    if (toolId) whereConds.push(eq(projects.toolId, toolId));
 
-  const index = await deviceIndex(db, settings, user);
-  const placements = await projectPlacements(
-    db,
-    rows.map((r) => r.project.id),
-    scope,
-  );
-  const discovered = await discoveredProjects(db, targetMachine, mids, toolId);
-  const targetRef: DeviceRef | null = targetMachine
-    ? { deviceId: targetMachine.collectorTokenHash || targetMachine.id, name: targetMachine.name }
-    : null;
+    const docCountExpr = count(documents.id);
+    const [{ rows, placements }, index, discovered] = await Promise.all([
+      (async () => {
+        const projRows = await db
+          .select({ project: projects, docCount: docCountExpr })
+          .from(projects)
+          .leftJoin(documents, joinCond)
+          .where(and(...whereConds))
+          .groupBy(projects.id)
+          .having(sql`count(${documents.id}) > 0`)
+          .orderBy(desc(projects.updatedAt));
+        const pl = await projectPlacements(
+          db,
+          projRows.map((r) => r.project.id),
+          scope,
+        );
+        return { rows: projRows, placements: pl };
+      })(),
+      deviceIndex(db, settings, user),
+      discoveredProjects(db, targetMachine, mids, toolId),
+    ]);
+    const targetRef: DeviceRef | null = targetMachine
+      ? { deviceId: targetMachine.collectorTokenHash || targetMachine.id, name: targetMachine.name }
+      : null;
 
   const entry = (p: typeof projects.$inferSelect, path: string, cnt: number, devicesList: unknown[]) => ({
     id: p.id,
@@ -226,8 +252,22 @@ export async function listUserProjectsData(
 
   const skip = keysOf(user);
   const filtered = skip.length ? items.filter((it) => !matchAny(skip, it.title)) : items;
-  if (!sync) await cacheSet(redis, cacheKey, filtered, 300);
+  if (!sync && getLocalKeyEpochToken(cacheKey) === epochBefore) {
+    await cacheSet(redis, cacheKey, filtered, PROJECTS_LIST_REDIS_TTL_SEC);
+  }
   return filtered;
+  };
+
+  if (!inflightKey) return compute();
+  const promise = compute();
+  projectsListInflight.set(inflightKey, promise);
+  try {
+    return await promise;
+  } finally {
+    if (projectsListInflight.get(inflightKey) === promise) {
+      projectsListInflight.delete(inflightKey);
+    }
+  }
 }
 
 const INLINE_CATS = new Set(["identity", "memory", "plan", "learning", "note"]);

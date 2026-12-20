@@ -1,7 +1,8 @@
 {
   "version": "1.0.227",
   "title": "Memento v1.0.227",
-  "release_notes": "1) 桌面端显式启用后台节流并在窗口隐藏/失焦时自动暂停无限 CSS 动画，大幅降低常驻 GPU/渲染进程 CPU 占用。\n2) 问答页 /ask 首屏 JS 路由体积缩减 21.5%（gzip -20.3%，懒加载关闭态弹窗与重型预览/Mermaid 模块），同时收敛 /api/ask/runs 重复轮询并接入跨组件广播同步。\n3) 服务端与数据库全套性能优化：补齐 conversation_messages_removed 迁移消除文件上传 500 重试空耗，修复知识图谱 2 字短词检索退化为全表扫描（提速 8x+），优化热门实体与向量分片查询，清理 31MB 冗余 GIN 索引并为演播台算力账户接口增加 30s 缓存合流。",
+  "release_notes_version": "1.0.228",
+  "release_notes": "1) 守护进程全面降耗与稳态加固：修复并发配额 1ms 内重复推送风暴（波次合并 + 200ms 防抖 + 签名去重）；将 312MB CLI 二进制探测、68MB 转录扫描与大文件同步改为 256KB 单缓冲流式扫描，彻底消除瞬时 GB 级内存尖峰（内存增量降至约 4MB）。\n2) 服务端全链路加速：为 /api/projects 与 /api/projects/:id/conversations 增加短 TTL 缓存、并发合流与前置零查库 ETag 304；大幅优化长会话 /api/ask/conversations/:id 尾延迟与懒克隆瘦身；并行化 /api/learning/check 规则与共鸣检索并引入查询向量短缓存；演播台算力账户接口升级为 Stale-While-Revalidate，同时清理 SSE 断连与 APNs HTTP/2 瞬态告警。\n3) 前端全站极速瘦身与轮询收敛：/api/projects/:id/conversations 高频重拉风暴收敛并支持展开会话菜单即时刷新；问答会话详情默认分页（limit=40）与 ETag 304 保护；全站布局 JS 缩减 26.7% gz，/profile、/documents/[id]、/tasks、/memory/persona、/memory、/skills 首屏 JS 缩减 45%~57% gz。",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.227-win-x64.zip",

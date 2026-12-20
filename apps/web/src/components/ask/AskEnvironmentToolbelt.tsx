@@ -74,6 +74,7 @@ export interface ToolbeltActions {
   handleCodeDeviceChange: (next: string) => void;
   handleSelectProject: (projId: string, customProjects?: ProjectSummary[], explicitDev?: string) => Promise<void>;
   handleSelectSession: (sid: string) => Promise<void>;
+  refreshSessionsOnOpen?: () => void;
   reloadCapabilities: (manual?: boolean) => Promise<void>;
   persistCurrentConfig: (patch: Record<string, unknown>) => void;
   takeOverCascade: () => void;
@@ -126,6 +127,7 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
     handleCodeDeviceChange,
     handleSelectProject,
     handleSelectSession,
+    refreshSessionsOnOpen,
     reloadCapabilities,
     persistCurrentConfig,
     takeOverCascade,
@@ -890,6 +892,7 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
             <CustomSelect
               value={selectedSessionId}
               disabled={loadingSessions || configLocked}
+              onOpen={refreshSessionsOnOpen}
               onChange={(val) => {
                 if (!configLockedRef.current) void handleSelectSession(val);
               }}

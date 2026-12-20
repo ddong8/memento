@@ -8,11 +8,23 @@ import { logWebDiag } from "@/lib/diag-log";
 import { type EntityDetail, fetchEntityDetail, findEntityDetail, type MemoryGet, parseScenario } from "@/lib/memory-entity";
 import { Icon } from "@/components/aurora/Icon";
 import { Btn, Glass, Skeleton } from "@/components/aurora/primitives";
-import MarkdownViewer from "@/components/viewers/MarkdownViewer";
-import MemorySearch from "@/components/memory/MemorySearch";
-import DreamingPanel from "@/components/memory/DreamingPanel";
 import CognitiveCompass from "@/components/memory/CognitiveCompass";
 import type { GalaxyNode, GalaxyEdge } from "@/components/memory/MemoryGalaxy3D";
+
+const MarkdownViewer = dynamic(
+  () => import("@/components/viewers/MarkdownViewer"),
+  { ssr: false }
+);
+
+const MemorySearch = dynamic(
+  () => import("@/components/memory/MemorySearch"),
+  { ssr: false }
+);
+
+const DreamingPanel = dynamic(
+  () => import("@/components/memory/DreamingPanel"),
+  { ssr: false }
+);
 
 const ShareModal = dynamic(
   () => import("@/components/ShareModal").then((m) => m.ShareModal),
@@ -86,6 +98,7 @@ export default function MemoryPage() {
 
   // Navigation tab for Right Wing
   const [activeTab, setActiveTab] = useState<"tree" | "entity" | "dreaming" | "search" | "markdown">("tree");
+  const [searchVisited, setSearchVisited] = useState(false);
 
   // Profile & stats
   const [, setProfileState] = useState<ProfileState | null>(() => cachedMemoryData?.profileState ?? null);
@@ -835,7 +848,10 @@ export default function MemoryPage() {
                       <button
                         key={tb.id}
                         type="button"
-                        onClick={() => setActiveTab(tb.id)}
+                        onClick={() => {
+                          if (tb.id === "search") setSearchVisited(true);
+                          setActiveTab(tb.id);
+                        }}
                         className={`px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all border flex items-center gap-1.5 cursor-pointer shrink-0 ${
                           activeTab === tb.id
                             ? "bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] border-[var(--aurora-accent)]/30 font-semibold"
@@ -1369,9 +1385,11 @@ export default function MemoryPage() {
             )}
 
             {/* ── TAB 4: 向量检索 (Search View) ── */}
-            <div hidden={activeTab !== "search"} className="min-w-0">
-              <MemorySearch onEntity={handleJumpToEntity} />
-            </div>
+            {searchVisited && (
+              <div hidden={activeTab !== "search"} className="min-w-0">
+                <MemorySearch onEntity={handleJumpToEntity} />
+              </div>
+            )}
 
             {/* ── TAB 5: MEMORY.md 全文原件 (Markdown View) ── */}
             {activeTab === "markdown" && (
@@ -1430,13 +1448,15 @@ export default function MemoryPage() {
         )}
       </div>
 
-      <ShareModal
-        open={shareOpen}
-        onClose={() => setShareOpen(false)}
-        kind="memory"
-        targetId="all"
-        title="分享知识图谱"
-      />
+      {shareOpen && (
+        <ShareModal
+          open={shareOpen}
+          onClose={() => setShareOpen(false)}
+          kind="memory"
+          targetId="all"
+          title="分享知识图谱"
+        />
+      )}
     </div>
   );
 }

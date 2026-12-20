@@ -3,8 +3,8 @@ import { loadPty } from "./terminal.js";
 import { allAcpAgents } from "./acp-runner/protocol.js";
 import { readCachedAcpModels } from "./acp.js";
 import { loadConfig } from "./config.js";
-import { createReadStream, existsSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { mkdir, open, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { join } from "node:path";
 
@@ -92,34 +92,89 @@ export function claudeSlugsIn(text: string, into: Set<string>): void {
   }
 }
 
-const scanCache = new Map<string, string[]>();
+const CLAUDE_SLUG_NEEDLE = Buffer.from("claude-", "latin1");
+const SCAN_CHUNK_BYTES = 256 * 1024;
+const SCAN_BOUNDARY_BYTES = 256;
+const MAX_SCAN_CACHE_ENTRIES = 32;
 
-/** Scans a file in slices (the native binary is hundreds of MB) and caches by path, size and mtime. */
-async function scanFile(path: string): Promise<string[]> {
+const scanCache = new Map<string, string[]>();
+const scanInFlight = new Map<string, Promise<string[]>>();
+
+/**
+ * Scans a file in bounded 256 KB slices (avoiding V8 Large Object Space spikes on 300+ MB native binaries),
+ * skipping string decoding on chunks that don't contain `claude-`, deduplicating symlinks/hardlinks by inode
+ * and coalescing concurrent scans in flight.
+ */
+export async function scanClaudeSlugsFromFile(
+  path: string,
+  opts?: { chunkBytes?: number; bypassCache?: boolean },
+): Promise<string[]> {
+  let canonical = path;
+  try {
+    canonical = realpathSync(path);
+  } catch (err) {
+    logDaemonDiagIfUnexpected("capabilities.scanFile.realpath", err, { path });
+  }
   let key: string;
   try {
-    const st = statSync(path);
-    key = `${path}:${st.size}:${st.mtimeMs}`;
+    const st = statSync(canonical);
+    if (!st.isFile()) return [];
+    key = st.ino ? `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}` : `${canonical}:${st.size}:${st.mtimeMs}`;
   } catch {
     return [];
   }
-  const hit = scanCache.get(key);
-  if (hit) return hit;
-  const found = new Set<string>();
-  let carry = "";
-  await new Promise<void>((resolve) => {
-    const stream = createReadStream(path, { highWaterMark: 8 * 1024 * 1024 });
-    stream.on("data", (chunk) => {
-      const text = carry + (chunk as Buffer).toString("latin1");
-      claudeSlugsIn(text, found);
-      carry = text.slice(-256);
-    });
-    stream.on("end", () => resolve());
-    stream.on("error", () => resolve());
+  if (!opts?.bypassCache) {
+    const hit = scanCache.get(key);
+    if (hit) return hit;
+    const pending = scanInFlight.get(key);
+    if (pending) return pending;
+  }
+
+  const chunkBytes = Math.max(512, opts?.chunkBytes ?? SCAN_CHUNK_BYTES);
+  const run = (async (): Promise<string[]> => {
+    const found = new Set<string>();
+    let carry = "";
+    const buf = Buffer.allocUnsafe(chunkBytes);
+    let fh: Awaited<ReturnType<typeof open>> | undefined;
+    try {
+      fh = await open(canonical, "r");
+      for (;;) {
+        const { bytesRead } = await fh.read(buf, 0, chunkBytes, null);
+        if (bytesRead <= 0) break;
+        const chunk = buf.subarray(0, bytesRead);
+        const headLen = Math.min(SCAN_BOUNDARY_BYTES, bytesRead);
+        if (carry.length > 0) {
+          const boundary = carry + chunk.subarray(0, headLen).toString("latin1");
+          if (boundary.includes("claude-")) claudeSlugsIn(boundary, found);
+        }
+        if (chunk.indexOf(CLAUDE_SLUG_NEEDLE) !== -1) {
+          claudeSlugsIn(chunk.toString("latin1"), found);
+        }
+        carry =
+          bytesRead >= SCAN_BOUNDARY_BYTES
+            ? chunk.subarray(bytesRead - SCAN_BOUNDARY_BYTES).toString("latin1")
+            : (carry + chunk.toString("latin1")).slice(-SCAN_BOUNDARY_BYTES);
+      }
+    } catch {
+      // Unreadable or vanished file mid-scan; return any slugs already extracted.
+    } finally {
+      await fh?.close().catch(() => {});
+    }
+    const slugs = [...found];
+    if (!opts?.bypassCache) {
+      if (!scanCache.has(key) && scanCache.size >= MAX_SCAN_CACHE_ENTRIES) {
+        const oldest = scanCache.keys().next().value;
+        if (oldest !== undefined) scanCache.delete(oldest);
+      }
+      scanCache.set(key, slugs);
+    }
+    return slugs;
+  })().finally(() => {
+    if (scanInFlight.get(key) === run) scanInFlight.delete(key);
   });
-  const slugs = [...found];
-  scanCache.set(key, slugs);
-  return slugs;
+
+  if (!opts?.bypassCache) scanInFlight.set(key, run);
+  return run;
 }
 
 const FALLBACK_CLAUDE = [
@@ -271,15 +326,15 @@ async function claudeCapabilities(claudePath: string, home: string): Promise<Rec
   const targets = new Set<string>();
   for (const p of candidates) {
     if (!existsSync(p)) continue;
-    targets.add(p);
     try {
       targets.add(realpathSync(p));
     } catch (err) {
       logDaemonDiagIfUnexpected("capabilities.realpathClaudeBin", err, { path: p });
+      targets.add(p);
     }
   }
   const discovered = new Set<string>();
-  for (const t of targets) for (const s of await scanFile(t)) discovered.add(s);
+  for (const t of targets) for (const s of await scanClaudeSlugsFromFile(t)) discovered.add(s);
   const slugs = discovered.size ? [...discovered].sort((a, b) => claudeModelRank(a) - claudeModelRank(b)) : FALLBACK_CLAUDE;
   for (const slug of slugs) {
     if (seen.has(slug)) continue;
@@ -781,76 +836,87 @@ export async function probeEnvironmentFingerprint(home = homeDir()): Promise<Rec
 }
 
 let cachedCapabilities: { caps: Capabilities; expiresAt: number; home: string } | null = null;
+const capabilitiesInFlight = new Map<string, Promise<Capabilities>>();
 
 export async function probeCapabilities(home = homeDir(), options?: { force?: boolean }): Promise<Capabilities> {
   const now = Date.now();
   if (!options?.force && cachedCapabilities && cachedCapabilities.home === home && cachedCapabilities.expiresAt > now) {
     return cachedCapabilities.caps;
   }
-  if (options?.force) {
-    resetExecutionEnvironmentCache();
-  }
-  // Prepare WorkBuddy CLI wrappers BEFORE executionEnvironment() populates PATH cache, so newly created
-  // ~/.workbuddy/bin and %LOCALAPPDATA%\workbuddy\bin directories are never missed on first boot.
-  const workbuddyInstalled = isWorkbuddyInstalled(home);
-  if (workbuddyInstalled) {
-    await ensureWorkbuddyCliInstalled(home);
-  }
-  const env = await executionEnvironment({ refresh: Boolean(options?.force) });
-  const caps: Capabilities = {};
-  const claude = await findExecutable(["claude", "claude-code"], env);
-  if (claude) {
-    const info = await claudeCapabilities(claude, home);
-    caps.claude = info;
-    caps.claude_code = info;
-  }
-  const codex = await findExecutable(["codex", "codex-cli"], env);
-  if (codex) caps.codex = await codexCapabilities(codex, home);
-  const agy = await antigravityExecutable(home);
-  if (agy) {
-    caps.antigravity = await antigravityCapabilities(agy, home);
-  }
-  const wbExtraDirs = [
-    join(home, ".workbuddy", "bin"),
-    join(home, "AppData", "Local", "workbuddy", "bin"),
-    join(home, ".local", "bin"),
-  ];
-  const wb = await findExecutable(["workbuddy_cli.mjs", "workbuddy.cmd", "workbuddy", "codebuddy"], env, undefined, wbExtraDirs);
-  if (wb && workbuddyInstalled) {
-    caps.workbuddy = await workbuddyCapabilities(wb, home);
-  }
-  // Agent Client Protocol agents (built-in OpenCode/Gemini/Cursor/Kiro/Copilot + user custom_acp_agents from collector.json).
-  let customAcp: ReturnType<typeof allAcpAgents> = [];
-  try {
-    const cfg = await loadConfig({ home });
-    customAcp = allAcpAgents(cfg.customAcpAgents);
-  } catch {
-    customAcp = allAcpAgents();
-  }
-  const acpFound = await Promise.all(customAcp.map(async (a) => [a, await findExecutable(a.bins, env)] as const));
-  for (const [a, path] of acpFound) {
-    if (!path) continue;
-    const cached = readCachedAcpModels(a.id, home);
-    const models = [
-      { id: "", name: `默认模型（跟随 ${a.label} 配置）`, desc: "" },
-      ...(cached?.models ?? []),
+  const key = `${home}\0${options?.force ? "force" : "std"}`;
+  const existing = capabilitiesInFlight.get(key) ?? (!options?.force ? capabilitiesInFlight.get(`${home}\0force`) : undefined);
+  if (existing) return existing;
+
+  const task = (async (): Promise<Capabilities> => {
+    if (options?.force) {
+      resetExecutionEnvironmentCache();
+    }
+    // Prepare WorkBuddy CLI wrappers BEFORE executionEnvironment() populates PATH cache, so newly created
+    // ~/.workbuddy/bin and %LOCALAPPDATA%\workbuddy\bin directories are never missed on first boot.
+    const workbuddyInstalled = isWorkbuddyInstalled(home);
+    if (workbuddyInstalled) {
+      await ensureWorkbuddyCliInstalled(home);
+    }
+    const env = await executionEnvironment({ refresh: Boolean(options?.force) });
+    const caps: Capabilities = {};
+    const claude = await findExecutable(["claude", "claude-code"], env);
+    if (claude) {
+      const info = await claudeCapabilities(claude, home);
+      caps.claude = info;
+      caps.claude_code = info;
+    }
+    const codex = await findExecutable(["codex", "codex-cli"], env);
+    if (codex) caps.codex = await codexCapabilities(codex, home);
+    const agy = await antigravityExecutable(home);
+    if (agy) {
+      caps.antigravity = await antigravityCapabilities(agy, home);
+    }
+    const wbExtraDirs = [
+      join(home, ".workbuddy", "bin"),
+      join(home, "AppData", "Local", "workbuddy", "bin"),
+      join(home, ".local", "bin"),
     ];
-    caps[a.id] = {
-      tool: a.id,
-      label: a.label,
-      protocol: "acp",
-      path,
-      models,
-      default_model: cached?.defaultModel ?? "",
-      supports_effort: false,
-      effort_options: [],
-    };
-  }
-  try {
-    caps.environment = await probeEnvironmentFingerprint(home);
-  } catch (err) {
-    logDaemonDiagIfUnexpected("capabilities.probeEnvironment", err);
-  }
-  cachedCapabilities = { caps, expiresAt: now + 15000, home };
-  return caps;
+    const wb = await findExecutable(["workbuddy_cli.mjs", "workbuddy.cmd", "workbuddy", "codebuddy"], env, undefined, wbExtraDirs);
+    if (wb && workbuddyInstalled) {
+      caps.workbuddy = await workbuddyCapabilities(wb, home);
+    }
+    // Agent Client Protocol agents (built-in OpenCode/Gemini/Cursor/Kiro/Copilot + user custom_acp_agents from collector.json).
+    let customAcp: ReturnType<typeof allAcpAgents> = [];
+    try {
+      const cfg = await loadConfig({ home });
+      customAcp = allAcpAgents(cfg.customAcpAgents);
+    } catch {
+      customAcp = allAcpAgents();
+    }
+    const acpFound = await Promise.all(customAcp.map(async (a) => [a, await findExecutable(a.bins, env)] as const));
+    for (const [a, path] of acpFound) {
+      if (!path) continue;
+      const cached = readCachedAcpModels(a.id, home);
+      const models = [
+        { id: "", name: `默认模型（跟随 ${a.label} 配置）`, desc: "" },
+        ...(cached?.models ?? []),
+      ];
+      caps[a.id] = {
+        tool: a.id,
+        label: a.label,
+        protocol: "acp",
+        path,
+        models,
+        default_model: cached?.defaultModel ?? "",
+        supports_effort: false,
+        effort_options: [],
+      };
+    }
+    try {
+      caps.environment = await probeEnvironmentFingerprint(home);
+    } catch (err) {
+      logDaemonDiagIfUnexpected("capabilities.probeEnvironment", err);
+    }
+    cachedCapabilities = { caps, expiresAt: Date.now() + 15000, home };
+    return caps;
+  })().finally(() => {
+    if (capabilitiesInFlight.get(key) === task) capabilitiesInFlight.delete(key);
+  });
+  capabilitiesInFlight.set(key, task);
+  return task;
 }

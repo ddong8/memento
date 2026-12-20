@@ -288,6 +288,7 @@ conversationRoutes.patch("/:doc_id", async (c) => {
   if (doc.projectId) {
     await cacheDeletePrefix(r, `project:conv:${user.id}:${doc.projectId}:`);
     await cacheDeletePrefix(r, `project:conv:v2:${user.id}:${doc.projectId}:`);
+    await cacheDeletePrefix(r, `project:conv:v3:${user.id}:${doc.projectId}:`);
     await cacheDeletePrefix(r, `project:timeline:${user.id}:${doc.projectId}:`);
   }
   await cacheDeletePrefix(r, `projects:list:${user.id}:`);

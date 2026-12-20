@@ -772,12 +772,36 @@ describe("Wave 2 ask_conversation_turns storage helpers (in-memory behavioral DB
       const gcRes = await cleanupOrphanUploadedFiles(spyDb, settings, 24 * 3600_000, 10);
       expect(gcRes.scanned).toBe(1);
       expect(gcRes.deleted).toBe(0);
-      // First checks storage_object_refs PK index, then falls back to ask_conversation_turns + legacy turns
+      // First checks storage_object_refs PK index, then queries ask_conversation_turns directly via idx_ask_turns_media_refs
       expect(capturedWheres.length).toBeGreaterThanOrEqual(2);
-      const legacyWhere = capturedWheres.find((w) => w.includes("ask_conversation_turns")) ?? "";
-      expect(legacyWhere).toContain("ask_conversation_turns");
-      expect(legacyWhere).toContain("turns_storage");
-      expect(legacyWhere).toContain("turns");
+      const turnWhere = capturedWheres.find((w) => w.includes("payload")) ?? "";
+      expect(turnWhere).toContain("payload");
+      expect(turnWhere).toContain("->'images') IS NOT NULL");
+
+      // When ask_conversation_turns misses AND legacy rows exist, falls back to ask_conversations.turns (turns_storage <> 'table')
+      const legacyWheres: string[] = [];
+      let legacyStep = 0;
+      const legacySpyDb = {
+        select: () => {
+          const step = legacyStep++;
+          // 0: storage_object_refs miss, 1: ask_conversation_turns miss, 2: hasLegacyJsonbConversations hit, 3: legacy turns hit
+          const res = step <= 1 ? [] : [{ id: "legacy-ref" }];
+          const chain: Record<string, unknown> = {
+            from: () => chain,
+            where: (cond: unknown) => {
+              legacyWheres.push(flattenSql(cond).text);
+              return chain;
+            },
+            limit: () => Promise.resolve(res),
+          };
+          return chain;
+        },
+      } as unknown as Db;
+      const gcLegacyRes = await cleanupOrphanUploadedFiles(legacySpyDb, settings, 24 * 3600_000, 10, { skipBackfill: true });
+      expect(gcLegacyRes.scanned).toBe(1);
+      expect(gcLegacyRes.deleted).toBe(0);
+      expect(legacyWheres.some((w) => w.includes("payload") && w.includes("->'images') IS NOT NULL"))).toBe(true);
+      expect(legacyWheres.some((w) => w.includes("turns_storage") && w.includes("turns"))).toBe(true);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

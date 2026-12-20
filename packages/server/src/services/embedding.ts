@@ -41,13 +41,31 @@ export const POOL_PER_DOC = 20;
 export const POOL_MAX = 1000;
 export const EMBEDDING_INDEX_DIM = 1024;
 
-const QUERY_CACHE_MAX_SIZE = 512;
+export const QUERY_L1_CACHE_MAX_SIZE = 256;
+export const QUERY_L1_CACHE_TTL_MS = 60_000;
 const QUERY_REDIS_TTL = 3 * 86400;
+const SINGLE_QUERY_MAX_CHARS = 2000;
 const ENDPOINT_COOLDOWN_MAX = 256;
 const DIMENSIONS_CAPABLE_MODEL_RE = /(?:text-embedding-[34]|text-embedding-v[34])/i;
 
-const queryEmbedCache = new Map<string, number[]>();
+interface QueryEmbedCacheEntry {
+  vec: number[];
+  expiresAt: number;
+}
+
+const queryEmbedCache = new Map<string, QueryEmbedCacheEntry>();
+const queryEmbedInflight = new Map<string, Promise<number[] | null>>();
 const endpointDownUntil = new Map<string, number>();
+
+export function clearQueryEmbedCacheForTests(): void {
+  queryEmbedCache.clear();
+  queryEmbedInflight.clear();
+  endpointDownUntil.clear();
+}
+
+export function getQueryEmbedCacheSizeForTests(): number {
+  return queryEmbedCache.size;
+}
 
 function embeddingEndpointKey(settings: Pick<Settings, "embeddingProvider" | "embeddingApiUrl" | "embeddingServerUrl" | "embeddingModel">): string {
   return settings.embeddingProvider === "openai"
@@ -168,34 +186,74 @@ export function toVectorLiteral(vec: number[]): string {
   return `[${vec.join(",")}]`;
 }
 
-function queryCacheKey(model: string, q: string): string {
-  const h = createHash("sha1").update(q, "utf8").digest("hex");
-  return `emb:q:v1:${model}:${h}`;
+export function normalizeEmbeddingQueryText(q: string): string {
+  return q.trim().replace(/\s+/g, " ");
 }
 
-function memCacheKey(settings: Pick<Settings, "embeddingProvider" | "embeddingModel">, q: string): string {
-  return `${settings.embeddingProvider}:${settings.embeddingModel}\0${q}`;
+function embeddingBaseUrl(
+  settings: Pick<Settings, "embeddingProvider" | "embeddingApiUrl" | "embeddingServerUrl">,
+): string {
+  const raw = settings.embeddingProvider === "openai" ? settings.embeddingApiUrl : settings.embeddingServerUrl;
+  return (raw || "").trim().replace(/\/+$/, "");
 }
 
-function rememberQuery(key: string, vec: number[]): void {
-  if (queryEmbedCache.size >= QUERY_CACHE_MAX_SIZE) {
-    const first = queryEmbedCache.keys().next().value;
-    if (first !== undefined) queryEmbedCache.delete(first);
+function memCacheKey(
+  settings: Pick<Settings, "embeddingProvider" | "embeddingModel" | "embeddingApiUrl" | "embeddingServerUrl">,
+  normalizedQuery: string,
+): string {
+  return `${settings.embeddingProvider}\0${settings.embeddingModel}\0${embeddingBaseUrl(settings)}\0${normalizedQuery}`;
+}
+
+function queryCacheKey(
+  settings: Pick<Settings, "embeddingProvider" | "embeddingModel" | "embeddingApiUrl" | "embeddingServerUrl">,
+  normalizedQuery: string,
+): string {
+  const h = createHash("sha1").update(memCacheKey(settings, normalizedQuery), "utf8").digest("hex");
+  return `emb:q:v2:${settings.embeddingModel}:${h}`;
+}
+
+function l1GetQuery(key: string, now = Date.now()): number[] | null {
+  const hit = queryEmbedCache.get(key);
+  if (!hit) return null;
+  if (hit.expiresAt <= now) {
+    queryEmbedCache.delete(key);
+    return null;
   }
-  queryEmbedCache.set(key, vec);
+  // Touch LRU recency order
+  queryEmbedCache.delete(key);
+  queryEmbedCache.set(key, hit);
+  return [...hit.vec];
 }
 
-async function cachedQueryVector(redis: Redis | null, settings: Settings, q: string): Promise<number[] | null> {
-  const mk = memCacheKey(settings, q);
-  const hit = queryEmbedCache.get(mk);
-  if (hit) return [...hit];
-  const packed = await cacheGet(redis, queryCacheKey(settings.embeddingModel, q));
+function rememberQuery(key: string, vec: number[], now = Date.now()): void {
+  if (!vec.length) return;
+  queryEmbedCache.delete(key);
+  if (queryEmbedCache.size >= QUERY_L1_CACHE_MAX_SIZE) {
+    for (const [k, entry] of queryEmbedCache) {
+      if (entry.expiresAt <= now) queryEmbedCache.delete(k);
+    }
+    while (queryEmbedCache.size >= QUERY_L1_CACHE_MAX_SIZE) {
+      const oldest = queryEmbedCache.keys().next().value;
+      if (oldest === undefined) break;
+      queryEmbedCache.delete(oldest);
+    }
+  }
+  queryEmbedCache.set(key, { vec: [...vec], expiresAt: now + QUERY_L1_CACHE_TTL_MS });
+}
+
+async function cachedQueryVector(redis: Redis | null, settings: Settings, normalizedQuery: string): Promise<number[] | null> {
+  const mk = memCacheKey(settings, normalizedQuery);
+  const hit = l1GetQuery(mk);
+  if (hit) return hit;
+  if (!redis) return null;
+  const packed = await cacheGet(redis, queryCacheKey(settings, normalizedQuery), 15);
   if (typeof packed !== "string") return null;
   try {
     const raw = Buffer.from(packed, "base64");
-    if (raw.length !== EMBEDDING_INDEX_DIM * 4) return null;
-    const vec: number[] = new Array(EMBEDDING_INDEX_DIM);
-    for (let i = 0; i < EMBEDDING_INDEX_DIM; i++) vec[i] = raw.readFloatLE(i * 4);
+    const expectedDim = settings.embeddingDim || EMBEDDING_INDEX_DIM;
+    if (raw.length !== expectedDim * 4) return null;
+    const vec: number[] = new Array(expectedDim);
+    for (let i = 0; i < expectedDim; i++) vec[i] = raw.readFloatLE(i * 4);
     rememberQuery(mk, vec);
     return [...vec];
   } catch {
@@ -203,11 +261,13 @@ async function cachedQueryVector(redis: Redis | null, settings: Settings, q: str
   }
 }
 
-async function storeQueryVector(redis: Redis | null, settings: Settings, q: string, vec: number[]): Promise<void> {
-  rememberQuery(memCacheKey(settings, q), vec);
+async function storeQueryVector(redis: Redis | null, settings: Settings, normalizedQuery: string, vec: number[]): Promise<void> {
+  if (!vec.length) return;
+  rememberQuery(memCacheKey(settings, normalizedQuery), vec);
+  if (!redis) return;
   const buf = Buffer.allocUnsafe(vec.length * 4);
   for (let i = 0; i < vec.length; i++) buf.writeFloatLE(vec[i]!, i * 4);
-  await cacheSet(redis, queryCacheKey(settings.embeddingModel, q), buf.toString("base64"), QUERY_REDIS_TTL);
+  await cacheSet(redis, queryCacheKey(settings, normalizedQuery), buf.toString("base64"), QUERY_REDIS_TTL);
 }
 
 async function embedBatch(settings: Settings, batch: string[], timeoutMs: number): Promise<number[][]> {
@@ -310,6 +370,16 @@ export function isEmbeddingConfigured(settings: Settings): boolean {
   return Boolean(settings.embeddingServerUrl);
 }
 
+export async function embedQuery(
+  settings: Settings,
+  redis: Redis | null,
+  text: string,
+  timeoutSec = 30,
+): Promise<number[] | null> {
+  const vecs = await callEmbeddingServer(settings, redis, [text], timeoutSec);
+  return vecs?.[0] ?? null;
+}
+
 export async function callEmbeddingServer(
   settings: Settings,
   redis: Redis | null,
@@ -317,11 +387,53 @@ export async function callEmbeddingServer(
   timeoutSec = 120,
 ): Promise<number[][] | null> {
   if (!isEmbeddingConfigured(settings)) return null;
-  const isSingleQuery = texts.length === 1 && texts[0]!.length <= 500;
+  const singleRaw = texts.length === 1 ? texts[0]! : "";
+  const normSingle = texts.length === 1 && singleRaw.length <= SINGLE_QUERY_MAX_CHARS ? normalizeEmbeddingQueryText(singleRaw) : "";
+  const isSingleQuery = Boolean(normSingle);
+
   if (isSingleQuery) {
-    const cached = await cachedQueryVector(redis, settings, texts[0]!);
+    const cached = await cachedQueryVector(redis, settings, normSingle);
     if (cached) return [cached];
+
+    const mk = memCacheKey(settings, normSingle);
+    const inflight = queryEmbedInflight.get(mk);
+    if (inflight) {
+      const shared = await inflight;
+      return shared ? [[...shared]] : null;
+    }
+
+    const epKey = embeddingEndpointKey(settings);
+    if ((endpointDownUntil.get(epKey) ?? 0) > Date.now() && !process.env.VITEST) {
+      return null;
+    }
+
+    const reqPromise = (async (): Promise<number[] | null> => {
+      try {
+        const vecs = await embedTexts(settings, [normSingle], timeoutSec);
+        const vec = vecs[0];
+        if (!vec || !vec.length || vec.length !== settings.embeddingDim) {
+          return null;
+        }
+        endpointDownUntil.delete(epKey);
+        await storeQueryVector(redis, settings, normSingle, vec);
+        return vec;
+      } catch {
+        markEndpointDown(epKey);
+        return null;
+      }
+    })();
+
+    queryEmbedInflight.set(mk, reqPromise);
+    try {
+      const vec = await reqPromise;
+      return vec ? [[...vec]] : null;
+    } finally {
+      if (queryEmbedInflight.get(mk) === reqPromise) {
+        queryEmbedInflight.delete(mk);
+      }
+    }
   }
+
   const epKey = embeddingEndpointKey(settings);
   if ((endpointDownUntil.get(epKey) ?? 0) > Date.now() && !process.env.VITEST) {
     return null;
@@ -332,9 +444,6 @@ export async function callEmbeddingServer(
       return null;
     }
     endpointDownUntil.delete(epKey);
-    if (isSingleQuery && vecs.length === 1) {
-      await storeQueryVector(redis, settings, texts[0]!, vecs[0]!);
-    }
     return vecs;
   } catch {
     markEndpointDown(epKey);

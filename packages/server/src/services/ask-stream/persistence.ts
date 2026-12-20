@@ -255,21 +255,33 @@ export async function runResponse(
   }
 
   const encoder = new TextEncoder();
+  let closed = false;
   const body = new ReadableStream<Uint8Array>({
     async start(controller) {
       try {
         for await (const frame of run.stream(0, opts.signal)) {
+          if (closed || opts.signal?.aborted) break;
           controller.enqueue(encoder.encode(frame));
         }
       } catch (diagErr) {
-        logServerDiagIfUnexpected("ask-stream.start.L1517", diagErr);
+        logServerDiagIfUnexpected("ask-stream.start.L1517", diagErr, undefined, {
+          extraExpectedCodes: ["ERR_INVALID_STATE"],
+        });
       } finally {
-        try {
-          controller.close();
-        } catch (diagErr) {
-          logServerDiagIfUnexpected("ask-stream.start.L1522", diagErr);
+        if (!closed) {
+          closed = true;
+          try {
+            controller.close();
+          } catch (diagErr) {
+            logServerDiagIfUnexpected("ask-stream.start.L1522", diagErr, undefined, {
+              extraExpectedCodes: ["ERR_INVALID_STATE"],
+            });
+          }
         }
       }
+    },
+    cancel() {
+      closed = true;
     },
   });
 

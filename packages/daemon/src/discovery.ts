@@ -1,5 +1,5 @@
 import { createReadStream, existsSync, readdirSync, statSync } from "node:fs";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { open, readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { StringDecoder } from "node:string_decoder";
@@ -360,10 +360,13 @@ export async function scanStateVscdbStream(
   };
 
   let carry = "";
-  const stream = createReadStream(dbPath, { highWaterMark: chunkBytes });
+  const buf = Buffer.allocUnsafe(chunkBytes);
+  const fh = await open(dbPath, "r");
   try {
-    for await (const rawChunk of stream) {
-      const piece = decoder.write(rawChunk as Buffer);
+    for (;;) {
+      const { bytesRead } = await fh.read(buf, 0, chunkBytes, null);
+      if (bytesRead <= 0) break;
+      const piece = decoder.write(buf.subarray(0, bytesRead));
       const windowText = carry + piece;
       scanWindow(windowText);
       carry = windowText.length > overlapChars ? windowText.slice(-overlapChars) : windowText;
@@ -373,7 +376,7 @@ export async function scanStateVscdbStream(
       scanWindow(carry + tail);
     }
   } finally {
-    stream.destroy();
+    await fh.close().catch(() => {});
   }
 }
 

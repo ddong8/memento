@@ -13,6 +13,7 @@ import { hostForCheck, isLocalOrPrivateHostname, isPublicIp } from "./public-add
 import { safeFetch } from "./safe-fetch";
 import { publishEvent } from "./sse";
 import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
+import { formatErr, logWarnThrottled } from "../lib/throttled-log";
 
 const RISKY_PUSHES_PER_TASK = 5;
 const RISKY_KEY = "risky-pushes:";
@@ -143,23 +144,178 @@ async function getApnsJwt(settings: Settings): Promise<string | null> {
   }
 }
 
-function http2PostJson(host: string, path: string, headers: Record<string, string>, body: unknown, timeoutMs = 8000): Promise<{ status: number; text: string }> {
+const APNS_IDLE_TIMEOUT_MS = 4 * 60_000;
+
+interface PooledApnsSession {
+  session: http2.ClientHttp2Session;
+  activeStreams: number;
+  idleTimer: ReturnType<typeof setTimeout> | null;
+}
+
+const apnsSessionPool = new Map<string, PooledApnsSession>();
+type ApnsConnectFn = (authority: string) => http2.ClientHttp2Session;
+let apnsConnectFn: ApnsConnectFn = (authority) => http2.connect(authority);
+
+export function setApnsConnectForTests(fn: ApnsConnectFn | null): void {
+  apnsConnectFn = fn ?? ((authority) => http2.connect(authority));
+}
+
+export function isRetryableApnsTransportError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { code?: unknown; message?: unknown };
+  const code = typeof e.code === "string" ? e.code : "";
+  const msg = typeof e.message === "string" ? e.message : "";
+  if (
+    code === "ERR_HTTP2_STREAM_CANCEL" ||
+    code === "ERR_HTTP2_GOAWAY_SESSION" ||
+    code === "ERR_HTTP2_INVALID_SESSION" ||
+    code === "ERR_HTTP2_SESSION_ERROR" ||
+    code === "ECONNRESET" ||
+    code === "EPIPE" ||
+    code === "ETIMEDOUT"
+  ) {
+    return true;
+  }
+  return /pending stream has been canceled|goaway|session has been destroyed|stream closed|apns timeout/i.test(msg);
+}
+
+function isApnsSessionUsable(entry: PooledApnsSession | undefined): entry is PooledApnsSession {
+  return Boolean(entry && !entry.session.closed && !entry.session.destroyed);
+}
+
+function evictApnsSession(host: string, expected?: PooledApnsSession, destroy = false): void {
+  const cur = apnsSessionPool.get(host);
+  if (!cur || (expected && cur !== expected)) return;
+  apnsSessionPool.delete(host);
+  if (cur.idleTimer) {
+    clearTimeout(cur.idleTimer);
+    cur.idleTimer = null;
+  }
+  try {
+    if (destroy) {
+      cur.session.destroy();
+    } else if (!cur.session.closed && !cur.session.destroyed) {
+      cur.session.close();
+    }
+  } catch (err) {
+    logServerDiagIfUnexpected("notify.apns.evictClose", err, { host }, {
+      extraExpectedCodes: ["ERR_HTTP2_INVALID_SESSION", "ERR_HTTP2_SESSION_ERROR"],
+    });
+  }
+}
+
+function armApnsIdleTimer(host: string, entry: PooledApnsSession): void {
+  if (entry.idleTimer) clearTimeout(entry.idleTimer);
+  if (entry.activeStreams > 0) {
+    entry.idleTimer = null;
+    return;
+  }
+  entry.session.unref?.();
+  entry.idleTimer = setTimeout(() => {
+    if (entry.activeStreams === 0) {
+      evictApnsSession(host, entry, false);
+    }
+  }, APNS_IDLE_TIMEOUT_MS);
+  entry.idleTimer.unref?.();
+}
+
+function getOrCreateApnsSession(host: string): PooledApnsSession {
+  const existing = apnsSessionPool.get(host);
+  if (isApnsSessionUsable(existing)) {
+    if (existing.idleTimer) {
+      clearTimeout(existing.idleTimer);
+      existing.idleTimer = null;
+    }
+    return existing;
+  }
+  if (existing) evictApnsSession(host, existing, true);
+
+  const session = apnsConnectFn(`https://${host}`);
+  const entry: PooledApnsSession = { session, activeStreams: 0, idleTimer: null };
+  apnsSessionPool.set(host, entry);
+
+  session.on("error", () => evictApnsSession(host, entry, true));
+  session.on("goaway", () => evictApnsSession(host, entry, false));
+  session.on("close", () => evictApnsSession(host, entry, false));
+  session.on("frameError", () => evictApnsSession(host, entry, true));
+  return entry;
+}
+
+export function closeApnsSessionsForTests(): void {
+  for (const host of [...apnsSessionPool.keys()]) {
+    evictApnsSession(host, undefined, true);
+  }
+  apnsConnectFn = (authority) => http2.connect(authority);
+}
+
+export function getApnsPoolSizeForTests(): number {
+  return apnsSessionPool.size;
+}
+
+function http2PostJsonOnce(
+  host: string,
+  path: string,
+  headers: Record<string, string>,
+  body: unknown,
+  timeoutMs = 8000,
+): Promise<{ status: number; text: string }> {
   return new Promise((resolve, reject) => {
-    const client = http2.connect(`https://${host}`);
+    const entry = getOrCreateApnsSession(host);
+    const { session } = entry;
+    entry.activeStreams++;
+    session.ref?.();
+
     let done = false;
-    const finish = (err: Error | null, res?: { status: number; text: string }) => {
+    let req: http2.ClientHttp2Stream | null = null;
+
+    const cleanup = (evictDestroy: boolean) => {
+      entry.activeStreams = Math.max(0, entry.activeStreams - 1);
+      if (evictDestroy || session.closed || session.destroyed) {
+        evictApnsSession(host, entry, evictDestroy);
+      } else {
+        armApnsIdleTimer(host, entry);
+      }
+    };
+
+    const finish = (err: Error | null, res?: { status: number; text: string }, evictDestroy = false) => {
       if (done) return;
       done = true;
-      client.close();
+      clearTimeout(timer);
+      session.off("error", onSessionError);
+      session.off("close", onSessionClose);
+      cleanup(evictDestroy);
       if (err) reject(err);
       else resolve(res!);
     };
-    const timer = setTimeout(() => finish(new Error("APNs timeout")), timeoutMs);
-    client.on("error", (e) => {
-      clearTimeout(timer);
-      finish(e);
-    });
-    const req = client.request({ ":method": "POST", ":path": path, "content-type": "application/json", ...headers });
+
+    const onSessionError = (e: Error) => {
+      finish(e, undefined, true);
+    };
+    const onSessionClose = () => {
+      finish(Object.assign(new Error("APNs HTTP/2 session closed"), { code: "ERR_HTTP2_INVALID_SESSION" }), undefined, false);
+    };
+    session.on("error", onSessionError);
+    session.on("close", onSessionClose);
+
+    const timer = setTimeout(() => {
+      try {
+        req?.close(http2.constants.NGHTTP2_CANCEL);
+      } catch (err) {
+        logServerDiagIfUnexpected("notify.apns.timeoutCancel", err, { host }, {
+          extraExpectedCodes: ["ERR_HTTP2_INVALID_STREAM", "ERR_HTTP2_INVALID_SESSION"],
+        });
+      }
+      finish(Object.assign(new Error("APNs timeout"), { code: "ETIMEDOUT" }), undefined, true);
+    }, timeoutMs);
+    timer.unref?.();
+
+    try {
+      req = session.request({ ":method": "POST", ":path": path, "content-type": "application/json", ...headers });
+    } catch (e) {
+      finish(e instanceof Error ? e : new Error(String(e)), undefined, true);
+      return;
+    }
+
     let status = 0;
     const chunks: Buffer[] = [];
     req.on("response", (h) => {
@@ -167,15 +323,45 @@ function http2PostJson(host: string, path: string, headers: Record<string, strin
     });
     req.on("data", (d: Buffer) => chunks.push(d));
     req.on("end", () => {
-      clearTimeout(timer);
-      finish(null, { status, text: Buffer.concat(chunks).toString("utf8") });
+      finish(null, { status, text: Buffer.concat(chunks).toString("utf8") }, false);
+    });
+    req.on("aborted", () => {
+      finish(Object.assign(new Error("APNs HTTP/2 stream aborted"), { code: "ERR_HTTP2_STREAM_CANCEL" }), undefined, true);
     });
     req.on("error", (e) => {
-      clearTimeout(timer);
-      finish(e);
+      finish(e instanceof Error ? e : new Error(String(e)), undefined, isRetryableApnsTransportError(e));
     });
     req.end(JSON.stringify(body));
   });
+}
+
+async function postApnsJsonWithRetry(
+  postFn: typeof http2PostJsonOnce,
+  host: string,
+  path: string,
+  headers: Record<string, string>,
+  body: unknown,
+  timeoutMs = 8000,
+): Promise<{ status: number; text: string }> {
+  try {
+    return await postFn(host, path, headers, body, timeoutMs);
+  } catch (err) {
+    if (!isRetryableApnsTransportError(err)) throw err;
+    if (postFn === http2PostJsonOnce) {
+      evictApnsSession(host, undefined, true);
+    }
+    return await postFn(host, path, headers, body, timeoutMs);
+  }
+}
+
+export async function http2PostJson(
+  host: string,
+  path: string,
+  headers: Record<string, string>,
+  body: unknown,
+  timeoutMs = 8000,
+): Promise<{ status: number; text: string }> {
+  return postApnsJsonWithRetry(http2PostJsonOnce, host, path, headers, body, timeoutMs);
 }
 
 function filterApnsTokens(tokens: string[]): string[] {
@@ -317,7 +503,7 @@ export async function sendApnsLiveActivity(
   const hosts = settings.apnsProduction
     ? ["api.push.apple.com", "api.sandbox.push.apple.com"]
     : ["api.sandbox.push.apple.com", "api.push.apple.com"];
-  const postJson = opts.postJson ?? http2PostJson;
+  const postFn = opts.postJson ?? http2PostJsonOnce;
   let delivered = 0;
   const dead = new Set<string>();
   for (const tok of valid) {
@@ -325,7 +511,7 @@ export async function sendApnsLiveActivity(
     let tokenDead = false;
     for (const host of hosts) {
       try {
-        const res = await postJson(host, `/3/device/${tok}`, headers, { aps }, 8000);
+        const res = await postApnsJsonWithRetry(postFn, host, `/3/device/${tok}`, headers, { aps }, 8000);
         if (res.status === 200) {
           delivered++;
           tokenDelivered = true;
@@ -336,14 +522,25 @@ export async function sendApnsLiveActivity(
           tokenDead = true;
           continue;
         }
+        if (res.status === 403 && res.text.includes("ExpiredProviderToken") && settings.apnsKeyId) {
+          apnsJwtCache.delete(settings.apnsKeyId);
+        }
         console.warn(
           `[apns-live-activity] host=${host} event=${event} status=${res.status} tok=${tok.slice(0, 8)}... body=${res.text.slice(0, 160)}`,
         );
         break;
       } catch (err) {
-        console.warn(
-          `[apns-live-activity] host=${host} event=${event} tok=${tok.slice(0, 8)}... error=${err instanceof Error ? err.message : String(err)}`,
-        );
+        if (isRetryableApnsTransportError(err)) {
+          logWarnThrottled(`apns-live-activity:transport:${host}`, `[apns-live-activity] transient HTTP/2 transport error on ${host}`, {
+            event,
+            tok: `${tok.slice(0, 8)}...`,
+            err: formatErr(err),
+          });
+        } else {
+          console.warn(
+            `[apns-live-activity] host=${host} event=${event} tok=${tok.slice(0, 8)}... error=${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
       }
     }
     if (!tokenDelivered && tokenDead) {

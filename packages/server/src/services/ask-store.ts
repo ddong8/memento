@@ -15,156 +15,112 @@ import { dropCopiesOfRun, normalizeTimeline, stepsToToolCalls, type TimelineTurn
 import { signMediaUrl, signVideoLinksInText, syncConversationStorageRefs } from "./storage";
 import { slimHistoricalToolCall } from "./turn-slim";
 
+import { DEFAULT_TITLE } from "./ask-store/config-and-session";
 import {
-  DEFAULT_TITLE,
-  getOrCreateConversation,
-  inferConversationConfig,
-  inferConversationConfigDetail,
-  isConversationTopologyLocked,
-  reconcileConversationConfigFromBinding,
-  reconcileSession,
-  reconcileSessionDevice,
-  resolveConcreteDeviceForConv,
-  sanitizeLockedConversationPatch,
-  sessionHome,
-} from "./ask-store/config-and-session";
-import {
-  fillStoppedTurn,
-  recordStoppedOrphans,
-  recoverFinishedTaskHook,
-  recoverOrphanedTasksForConv,
-} from "./ask-store/recovery";
-import {
-  buildToolCallFromDeviceTask,
-  compactToolCallForStorage,
-  extractRealAssistantContent,
-  extractThinkingFromEvents,
-  keepInline,
-  MAX_INLINE_IMAGE_CHARS,
-  mergeCheckedTaskIds,
-  RECENT_FULL_TURNS,
-  RICH_RECENT_TURNS,
-  sanitizeToolCallEntry,
-  slimToolCallEntry,
-  storeImages,
+  compactToolCallForStorage, keepInline, mergeCheckedTaskIds, RECENT_FULL_TURNS, RICH_RECENT_TURNS,
+  sanitizeToolCallEntry, slimToolCallEntry, storeImages,
 } from "./ask-store/turns-format";
 import {
-  ASK_CONV_META_COLUMNS,
-  ASK_TURNS_BACKFILL_EMPTY_STREAK,
-  ASK_TURNS_BACKFILL_SKIP_WINDOW_MS,
-  backfillAskConversationTurns,
-  backfillAskConversationTurnsWithFastPath,
-  buildTurnInsertRow,
-  ensureConvTableBackedTx,
-  ensureTurnsInTableTx,
-  fetchAskUserTurnsSince,
-  isTableBackedTurns,
-  loadAllUserConversationTurns,
-  loadConversationTurns,
-  loadTurnsMapForConversations,
-  markConversationTableBackedTx,
-  normalizeTurnObj,
-  partitionByTurnsStorage,
-  replaceConversationTurnsTx,
-  resetAskTurnsBackfillCache,
-  sliceTurns,
-  storedTurnCount,
-  tailTurns,
-  truncateConversationTurnsTx,
-  turnCount,
-  TURNS_STORAGE_JSONB,
-  TURNS_STORAGE_TABLE,
-  type AskConversationMeta,
-  type AskConversationRow,
-  type AskUserTurnSnippet,
-  type DbOrTx,
-  type DbTx,
-  type ReplaceTurnsOptions,
+  ASK_CONV_META_COLUMNS, buildTurnInsertRow, ensureConvTableBackedTx, markConversationTableBackedTx, normalizeTurnObj,
 } from "./ask-store/turns-table";
 
 export {
-  ASK_CONV_META_COLUMNS,
-  ASK_TURNS_BACKFILL_EMPTY_STREAK,
-  ASK_TURNS_BACKFILL_SKIP_WINDOW_MS,
-  backfillAskConversationTurns,
-  backfillAskConversationTurnsWithFastPath,
-  buildToolCallFromDeviceTask,
-  compactToolCallForStorage,
-  ensureConvTableBackedTx,
-  ensureTurnsInTableTx,
-  extractRealAssistantContent,
-  extractThinkingFromEvents,
-  fetchAskUserTurnsSince,
-  fillStoppedTurn,
-  getOrCreateConversation,
-  inferConversationConfig,
-  inferConversationConfigDetail,
-  isConversationTopologyLocked,
-  isTableBackedTurns,
-  loadAllUserConversationTurns,
-  loadConversationTurns,
-  loadTurnsMapForConversations,
-  MAX_INLINE_IMAGE_CHARS,
-  partitionByTurnsStorage,
-  reconcileConversationConfigFromBinding,
-  reconcileSession,
-  sanitizeLockedConversationPatch,
-  reconcileSessionDevice,
-  recordStoppedOrphans,
-  recoverFinishedTaskHook,
-  recoverOrphanedTasksForConv,
-  replaceConversationTurnsTx,
-  resetAskTurnsBackfillCache,
-  resolveConcreteDeviceForConv,
-  sanitizeToolCallEntry,
-  sessionHome,
-  sliceTurns,
-  storedTurnCount,
-  storeImages,
-  tailTurns,
-  truncateConversationTurnsTx,
-  turnCount,
-  TURNS_STORAGE_JSONB,
-  TURNS_STORAGE_TABLE,
-};
-export type { AskConversationMeta, AskConversationRow, AskUserTurnSnippet, DbOrTx, DbTx, ReplaceTurnsOptions };
+  getOrCreateConversation, inferConversationConfig, inferConversationConfigDetail, isConversationTopologyLocked,
+  reconcileConversationConfigFromBinding, reconcileSession, reconcileSessionDevice, resolveConcreteDeviceForConv,
+  sanitizeLockedConversationPatch, sessionHome,
+} from "./ask-store/config-and-session";
+export { fillStoppedTurn, recordStoppedOrphans, recoverFinishedTaskHook, recoverOrphanedTasksForConv } from "./ask-store/recovery";
+export {
+  buildToolCallFromDeviceTask, compactToolCallForStorage, extractRealAssistantContent, extractThinkingFromEvents,
+  MAX_INLINE_IMAGE_CHARS, sanitizeToolCallEntry, storeImages,
+} from "./ask-store/turns-format";
+export {
+  ASK_CONV_META_COLUMNS, ASK_TURNS_BACKFILL_EMPTY_STREAK, ASK_TURNS_BACKFILL_SKIP_WINDOW_MS,
+  backfillAskConversationTurns, backfillAskConversationTurnsWithFastPath, buildTurnInsertRow,
+  ensureConvTableBackedTx, ensureTurnsInTableTx, fetchAskUserTurnsSince, isTableBackedTurns,
+  loadAllUserConversationTurns, loadConversationTurns, loadTurnsMapForConversations, partitionByTurnsStorage,
+  replaceConversationTurnsTx, resetAskTurnsBackfillCache, sliceTurns, storedTurnCount, tailTurns,
+  truncateConversationTurnsTx, turnCount, TURNS_STORAGE_JSONB, TURNS_STORAGE_TABLE,
+  type AskConversationMeta, type AskConversationRow, type AskUserTurnSnippet, type DbOrTx, type DbTx, type ReplaceTurnsOptions,
+} from "./ask-store/turns-table";
 
 const TAIL_DEDUP_WINDOW = 20;
 
-export function sanitizeTurnsForResponse(turns: unknown, secretKey?: string, opts: { slimOlder?: boolean } = {}): TimelineTurn[] {
+export function sanitizeTurnsForResponse(
+  turns: unknown,
+  secretKey?: string,
+  opts: { slimOlder?: boolean; offset?: number; totalTurns?: number } = {},
+): TimelineTurn[] {
   if (!Array.isArray(turns)) return [];
-  const valid = turns.filter((t): t is TimelineTurn => Boolean(t && typeof t === "object"));
-  const slimBefore = opts.slimOlder ? Math.max(0, valid.length - RECENT_FULL_TURNS) : 0;
+  const valid: TimelineTurn[] = [];
+  for (let i = 0; i < turns.length; i++) {
+    const t = turns[i];
+    if (t && typeof t === "object") valid.push(t as TimelineTurn);
+  }
+  const offset = typeof opts.offset === "number" && opts.offset > 0 ? opts.offset : 0;
+  const effectiveTotal =
+    typeof opts.totalTurns === "number" && opts.totalTurns >= offset + valid.length ? opts.totalTurns : offset + valid.length;
+  const slimBeforeGlobal = opts.slimOlder ? Math.max(0, effectiveTotal - RECENT_FULL_TURNS) : 0;
+
   return valid.map((t, idx) => {
-    const out: TimelineTurn = { ...t };
-    const isOlder = idx < slimBefore;
-    if (Array.isArray(out.images)) {
-      const imgs = out.images
-        .filter((img): img is string => typeof img === "string" && (isOlder ? !img.startsWith("data:") : keepInline(img)))
-        .slice(0, 12);
-      out.images = secretKey ? imgs.map((img) => signMediaUrl(img, secretKey)) : imgs;
+    let out: TimelineTurn | null = null;
+    const ensureOut = () => (out ??= { ...t });
+    const isOlder = opts.slimOlder ? offset + idx < slimBeforeGlobal : false;
+
+    if (Array.isArray(t.images)) {
+      const rawImgs = t.images;
+      let imgsChanged = false;
+      const imgs: string[] = [];
+      for (let i = 0; i < rawImgs.length && imgs.length < 12; i++) {
+        const img = rawImgs[i];
+        if (typeof img !== "string" || !(isOlder ? !img.startsWith("data:") : keepInline(img))) {
+          imgsChanged = true;
+          continue;
+        }
+        const signed = secretKey ? signMediaUrl(img, secretKey) : img;
+        if (signed !== img) imgsChanged = true;
+        imgs.push(signed);
+      }
+      if (imgsChanged || imgs.length !== rawImgs.length) {
+        ensureOut().images = imgs;
+      }
     }
-    if (Array.isArray(out.attachments) && out.attachments.length) {
-      out.attachments = signTurnAttachments(out.attachments, secretKey) as unknown as Record<string, unknown>[];
+
+    if (Array.isArray(t.attachments) && t.attachments.length) {
+      ensureOut().attachments = signTurnAttachments(t.attachments, secretKey) as unknown as Record<string, unknown>[];
     }
-    if (secretKey && typeof out.content === "string") {
-      out.content = signVideoLinksInText(out.content, secretKey);
+
+    let turnContent = typeof t.content === "string" ? t.content : "";
+    if (secretKey && typeof t.content === "string") {
+      const signedContent = signVideoLinksInText(t.content, secretKey);
+      if (signedContent !== t.content) {
+        ensureOut().content = signedContent;
+        turnContent = signedContent;
+      }
     }
-    if (Array.isArray(out.toolCalls) && out.toolCalls.length) {
-      out.toolCalls = out.toolCalls.map((tc) => {
+
+    if (Array.isArray(t.toolCalls) && t.toolCalls.length) {
+      let callsChanged = false;
+      const nextCalls = t.toolCalls.map((tc) => {
         if (!tc || typeof tc !== "object") return tc;
         const clean = sanitizeToolCallEntry(tc as Record<string, unknown>);
-        return isOlder ? slimHistoricalToolCall(clean, typeof out.content === "string" ? out.content : "") : clean;
+        const finalTc = isOlder ? slimHistoricalToolCall(clean, turnContent) : clean;
+        if (finalTc !== tc) callsChanged = true;
+        return finalTc;
       });
-    } else if (Array.isArray(out.steps) && out.steps.length) {
-      const built = stepsToToolCalls(out.steps, {
+      if (callsChanged) {
+        ensureOut().toolCalls = nextCalls;
+      }
+    } else if (Array.isArray(t.steps) && t.steps.length) {
+      const built = stepsToToolCalls(t.steps, {
         idPrefix: `legacy_${idx}`,
-        origin: typeof out.execution_mode === "string" && out.execution_mode ? out.execution_mode : "agent",
-        stdout: typeof out.content === "string" ? out.content : "",
+        origin: typeof t.execution_mode === "string" && t.execution_mode ? t.execution_mode : "agent",
+        stdout: turnContent,
       });
-      out.toolCalls = isOlder ? built.map((tc) => slimHistoricalToolCall(tc, typeof out.content === "string" ? out.content : "")) : built;
+      ensureOut().toolCalls = isOlder ? built.map((tc) => slimHistoricalToolCall(tc, turnContent)) : built;
     }
-    return out;
+
+    return out ?? t;
   });
 }
 

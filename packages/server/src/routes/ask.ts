@@ -382,21 +382,29 @@ askRoutes.get("/conversations/:conv_id/stream", async (c) => {
   if (!run || run.userId !== user.id) throw new HttpError(404, "no run");
 
   const encoder = new TextEncoder();
+  let closed = false;
   const body = new ReadableStream<Uint8Array>({
     async start(controller) {
       try {
         for await (const frame of run.stream(after, c.req.raw.signal)) {
+          if (closed || c.req.raw.signal.aborted) break;
           controller.enqueue(encoder.encode(frame));
         }
       } catch (diagErr) {
-        logServerDiagIfUnexpected("ask.start.L397", diagErr);
+        logServerDiagIfUnexpected("ask.start.L397", diagErr, undefined, { extraExpectedCodes: ["ERR_INVALID_STATE"] });
       } finally {
-        try {
-          controller.close();
-        } catch (diagErr) {
-          logServerDiagIfUnexpected("ask.start.L402", diagErr, undefined, { extraExpectedCodes: ["ERR_INVALID_STATE"] });
+        if (!closed) {
+          closed = true;
+          try {
+            controller.close();
+          } catch (diagErr) {
+            logServerDiagIfUnexpected("ask.start.L402", diagErr, undefined, { extraExpectedCodes: ["ERR_INVALID_STATE"] });
+          }
         }
       }
+    },
+    cancel() {
+      closed = true;
     },
   });
   return new Response(body, { status: 200, headers: SSE_HEADERS });

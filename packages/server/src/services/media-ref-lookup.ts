@@ -3,7 +3,7 @@
 import { and, eq, ne, or, sql, type SQL } from "drizzle-orm";
 
 import type { Db } from "../db/client";
-import { askConversations, storageObjectRefs } from "../db/pulled/schema";
+import { askConversations, askConversationTurns, storageObjectRefs } from "../db/pulled/schema";
 import { logServerDiagIfUnexpected } from "../diag-log";
 import { normalizeUuid } from "../http";
 import { MEDIA_IMAGE_PREFIX } from "./storage-signing";
@@ -76,9 +76,45 @@ export interface FindConversationRefOptions {
   useMediaPartialIndex?: boolean;
 }
 
+const LEGACY_TURNS_CACHE_TTL_MS = 60_000;
+const legacyTurnsCache = new WeakMap<object, { hasLegacy: boolean; expiresAt: number; gen: number }>();
+let legacyTurnsCacheGen = 0;
+
+export function resetLegacyTurnsCacheForTests(): void {
+  legacyTurnsCacheGen += 1;
+}
+
 /**
- * Fallback lookup against `ask_conversation_turns` (constrained by `idx_ask_turns_media_refs` when applicable)
- * and legacy `ask_conversations.turns` (`turns_storage <> 'table'`).
+ * Checks via partial index `idx_ask_conv_turns_storage_legacy` (`WHERE turns_storage <> 'table'`)
+ * whether any legacy JSONB conversations still exist. Result is cached per DB handle for 60 s so
+ * once all conversations live in `ask_conversation_turns`, fallback lookups never touch `ask_conversations.turns`.
+ */
+export async function hasLegacyJsonbConversations(db: Db): Promise<boolean> {
+  const now = Date.now();
+  const cached = legacyTurnsCache.get(db as object);
+  if (cached && cached.gen === legacyTurnsCacheGen && cached.expiresAt > now) {
+    return cached.hasLegacy;
+  }
+  const [row] = await db
+    .select({ id: askConversations.id })
+    .from(askConversations)
+    .where(ne(askConversations.turnsStorage, "table"))
+    .limit(1);
+  const hasLegacy = Boolean(row?.id);
+  legacyTurnsCache.set(db as object, {
+    hasLegacy,
+    expiresAt: now + LEGACY_TURNS_CACHE_TTL_MS,
+    gen: legacyTurnsCacheGen,
+  });
+  return hasLegacy;
+}
+
+/**
+ * Two-phase fallback lookup:
+ * 1) Queries `ask_conversation_turns` directly — when `useMediaPartialIndex` is enabled, PostgreSQL drives
+ *    straight off `idx_ask_turns_media_refs` without an `OR` against `ask_conversations.turns`.
+ * 2) Only on miss AND when `hasLegacyJsonbConversations(db)` confirms `turns_storage <> 'table'` rows exist,
+ *    queries legacy `ask_conversations.turns` using `idx_ask_conv_turns_storage_legacy`.
  * Returns the first referencing conversation ID, or `null` if none matched.
  */
 export async function findConversationReferencingPatterns(
@@ -90,38 +126,52 @@ export async function findConversationReferencingPatterns(
 
   const turnLikeExpr =
     patterns.length === 1
-      ? sql`t.payload::text LIKE ${patterns[0]}`
-      : sql`(${sql.join(
-          patterns.map((p) => sql`t.payload::text LIKE ${p}`),
-          sql` OR `,
-        )})`;
+      ? sql`${askConversationTurns.payload}::text LIKE ${patterns[0]}`
+      : or(...patterns.map((p) => sql`${askConversationTurns.payload}::text LIKE ${p}`))!;
 
-  const turnFilterExpr = opts.useMediaPartialIndex
-    ? sql`${askTurnsMediaRefPredicateForAlias("t")} AND ${turnLikeExpr}`
-    : turnLikeExpr;
+  const turnConds: SQL[] = [];
+  if (opts.conversationId) {
+    turnConds.push(eq(askConversationTurns.conversationId, opts.conversationId));
+  }
+  if (opts.useMediaPartialIndex) {
+    turnConds.push(askTurnsMediaRefPredicateForColumn(askConversationTurns.payload));
+  }
+  turnConds.push(turnLikeExpr);
+  if (opts.ownerUserId) {
+    turnConds.push(
+      sql`EXISTS (
+        SELECT 1 FROM ask_conversations c
+        WHERE c.id = ${askConversationTurns.conversationId}
+          AND c.user_id = ${opts.ownerUserId}::uuid
+      )`,
+    );
+  }
+
+  const [turnRow] = await db
+    .select({ id: askConversationTurns.conversationId })
+    .from(askConversationTurns)
+    .where(and(...turnConds))
+    .limit(1);
+  if (turnRow?.id) return String(turnRow.id);
+
+  // Skip legacy `ask_conversations.turns::text LIKE` completely when no legacy rows exist.
+  if (!(await hasLegacyJsonbConversations(db))) {
+    return null;
+  }
 
   const legacyJsonLikeExpr =
     patterns.length === 1
       ? sql`${askConversations.turns}::text LIKE ${patterns[0]}`
       : or(...patterns.map((p) => sql`${askConversations.turns}::text LIKE ${p}`))!;
 
-  const conds: SQL[] = [
-    or(
-      sql`EXISTS (
-        SELECT 1 FROM ask_conversation_turns t
-        WHERE t.conversation_id = ${askConversations.id}
-          AND ${turnFilterExpr}
-      )`,
-      and(ne(askConversations.turnsStorage, "table"), legacyJsonLikeExpr),
-    )!,
-  ];
-  if (opts.ownerUserId) conds.unshift(eq(askConversations.userId, opts.ownerUserId));
-  if (opts.conversationId) conds.unshift(eq(askConversations.id, opts.conversationId));
+  const legacyConds: SQL[] = [ne(askConversations.turnsStorage, "table"), legacyJsonLikeExpr];
+  if (opts.ownerUserId) legacyConds.unshift(eq(askConversations.userId, opts.ownerUserId));
+  if (opts.conversationId) legacyConds.unshift(eq(askConversations.id, opts.conversationId));
 
   const [convRow] = await db
     .select({ id: askConversations.id })
     .from(askConversations)
-    .where(and(...conds))
+    .where(and(...legacyConds))
     .limit(1);
 
   return convRow?.id ? String(convRow.id) : null;

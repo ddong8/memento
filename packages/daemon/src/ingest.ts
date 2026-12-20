@@ -76,6 +76,10 @@ export class IngestClient {
   ) {}
 
   updateConfig(config: CollectorConfig): void {
+    if (config.serverUrl !== this.config.serverUrl) {
+      this.gzipConfirmed = false;
+      this.plainUntil = 0;
+    }
     this.config = config;
   }
 
@@ -96,19 +100,43 @@ export class IngestClient {
 
   /** Until when bodies go plain: the server turned a compressed one down */
   private plainUntil = 0;
+  /** Once any compressed request succeeds against this server, we drop the uncompressed JSON string before awaiting I/O. */
+  private gzipConfirmed = false;
+
+  private async encodeBody(body: unknown): Promise<{ payload: string | Uint8Array; compressed: boolean }> {
+    const json = JSON.stringify(body);
+    if (json.length < COMPRESS_FROM) {
+      return { payload: json, compressed: false };
+    }
+    const gz = await gzipAsync(json);
+    return { payload: new Uint8Array(gz.buffer, gz.byteOffset, gz.byteLength), compressed: true };
+  }
 
   private async request(path: string, init: { method?: string; body?: unknown; timeoutMs?: number } = {}): Promise<Response> {
     const method = init.method ?? "GET";
-    const json = init.body !== undefined ? JSON.stringify(init.body) : undefined;
     const timeoutMs = init.timeoutMs ?? 20_000;
-    if (json === undefined || json.length < COMPRESS_FROM || Date.now() < this.plainUntil) {
-      return this.send(path, method, json, false, timeoutMs);
+    if (init.body === undefined) {
+      return this.sendPayload(path, method, undefined, false, timeoutMs);
     }
-    const res = await this.send(path, method, json, true, timeoutMs);
-    if (!UNREAD_BODY.has(res.status)) return res;
+    const plainOnly = Date.now() < this.plainUntil;
+    if (this.gzipConfirmed && !plainOnly) {
+      // Steady state: compress in an inner scope so the uncompressed JSON string can be GC'd before the network round-trip.
+      const { payload, compressed } = await this.encodeBody(init.body);
+      return this.sendPayload(path, method, payload, compressed, timeoutMs);
+    }
+    const json = JSON.stringify(init.body);
+    if (json.length < COMPRESS_FROM || plainOnly) {
+      return this.sendPayload(path, method, json, false, timeoutMs);
+    }
+    const gz = await gzipAsync(json);
+    const res = await this.sendPayload(path, method, new Uint8Array(gz.buffer, gz.byteOffset, gz.byteLength), true, timeoutMs);
+    if (!UNREAD_BODY.has(res.status)) {
+      this.gzipConfirmed = true;
+      return res;
+    }
     // Turned down before it was read, maybe: plain once more, and plain for an hour if that passes
     await res.text().catch(() => "");
-    const plain = await this.send(path, method, json, false, timeoutMs);
+    const plain = await this.sendPayload(path, method, json, false, timeoutMs);
     if (!UNREAD_BODY.has(plain.status)) {
       this.plainUntil = Date.now() + 3_600_000;
       this.log("Server can't read compressed uploads: sending them plain for an hour");
@@ -116,13 +144,18 @@ export class IngestClient {
     return plain;
   }
 
-  private async send(path: string, method: string, json: string | undefined, compressed: boolean, timeoutMs: number): Promise<Response> {
+  private async sendPayload(
+    path: string,
+    method: string,
+    body: string | Uint8Array | undefined,
+    compressed: boolean,
+    timeoutMs: number,
+  ): Promise<Response> {
     const headers: Record<string, string> = {
       ...this.headers,
-      ...(json !== undefined ? { "Content-Type": "application/json" } : {}),
+      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       ...(compressed ? { "Content-Encoding": "gzip" } : {}),
     };
-    const body = json !== undefined && compressed ? new Uint8Array(await gzipAsync(json)) : json;
     const lan = this.route?.target();
     if (lan?.host) {
       try {

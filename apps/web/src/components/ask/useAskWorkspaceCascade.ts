@@ -36,6 +36,12 @@ import {
   isDeviceOnline,
   projectPathOn,
 } from "@/lib/ask/devices";
+import {
+  createFileSyncRefreshScheduler,
+  FILE_SYNC_COOLDOWN_MS,
+  FILE_SYNC_DEBOUNCE_MS,
+  type FileSyncRefreshScheduler,
+} from "@/lib/ask/file-sync-throttle";
 import { inferConfigFromTurns } from "@/lib/ask/infer-turn-config";
 import {
   fetchLatestSessionMessages,
@@ -412,23 +418,27 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
     };
   }, [selectedSessionId, sessions, executionMode, sessionCostTick, setCompactMode, setSessionCosts]);
 
-  // Background refresh when a conversation transcript file syncs for the active agent tool
+  // Background refresh when a conversation transcript file syncs for the active agent tool.
+  // Throttled with 15s cooldown + visibility deferral + targeted per-project cache invalidation
+  // to avoid hammering GET /api/projects/:id/conversations on every streaming delta.
+  const folderDevRef = useRef(folderDev);
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    folderDevRef.current = folderDev;
+  }, [folderDev]);
+  const fileSyncSchedulerRef = useRef<FileSyncRefreshScheduler | null>(null);
+  useEffect(() => {
     let alive = true;
-    onConversationFileSyncedRef.current = (toolId: string) => {
-      const currentMode = executionModeRef.current;
-      if (AGENT_TOOL_ID[currentMode] !== toolId) return;
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => {
-        timer = null;
+    const scheduler = createFileSyncRefreshScheduler({
+      debounceMs: FILE_SYNC_DEBOUNCE_MS,
+      cooldownMs: FILE_SYNC_COOLDOWN_MS,
+      onRefresh: (toolId) => {
         if (!alive) return;
         const modeNow = executionModeRef.current;
         if (AGENT_TOOL_ID[modeNow] !== toolId) return;
         const projId = selectedProjectIdRef.current;
         const dev = selectedDeviceRef.current;
-        invalidateApiCache("/api/projects");
         if (projId) {
+          invalidateApiCache(`/api/projects/${projId}/conversations`);
           void api
             .getProjectConversations(projId, 0, 50, "desc", dev, SESSION_PICKER_LIST)
             .then((res) => {
@@ -439,31 +449,51 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
               saveCachedSessions(projId, dev, sessList);
             })
             .catch((err) => { logWebDiagIfUnexpected("useAskWorkspaceCascade:useAskWorkspaceCascade", err); });
-        } else if (configLockedRef.current || streamingRef.current || cwdRef.current.trim()) {
-          const listDev = folderDev(dev);
-          void api
-            .listProjects(toolId, listDev)
-            .then((list) => {
-              if (!alive || !Array.isArray(list)) return;
-              setProjects(list);
-              saveCachedProjects(toolId, listDev, list);
-            })
-            .catch((err) => { logWebDiagIfUnexpected("useAskWorkspaceCascade:useAskWorkspaceCascade:L433", err); });
         } else {
-          void loadProjectsRef.current?.(modeNow, dev);
+          invalidateApiCache(`/api/projects?tool_id=${toolId}`);
+          if (configLockedRef.current || streamingRef.current || cwdRef.current.trim()) {
+            const listDev = folderDevRef.current(dev);
+            void api
+              .listProjects(toolId, listDev)
+              .then((list) => {
+                if (!alive || !Array.isArray(list)) return;
+                setProjects(list);
+                saveCachedProjects(toolId, listDev, list);
+              })
+              .catch((err) => { logWebDiagIfUnexpected("useAskWorkspaceCascade:useAskWorkspaceCascade:L433", err); });
+          } else {
+            void loadProjectsRef.current?.(modeNow, dev);
+          }
         }
-      }, 1000);
+      },
+    });
+    fileSyncSchedulerRef.current = scheduler;
+    onConversationFileSyncedRef.current = (toolId: string) => {
+      const currentMode = executionModeRef.current;
+      if (AGENT_TOOL_ID[currentMode] !== toolId) return;
+      scheduler.notify(toolId);
     };
+    const onVisChange = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        scheduler.onVisibilityVisible();
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisChange);
+    }
     return () => {
       alive = false;
       onConversationFileSyncedRef.current = null;
-      if (timer) clearTimeout(timer);
+      fileSyncSchedulerRef.current = null;
+      scheduler.dispose();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisChange);
+      }
     };
   }, [
     configLockedRef,
     cwdRef,
     executionModeRef,
-    folderDev,
     loadProjectsRef,
     onConversationFileSyncedRef,
     selectedDeviceRef,
@@ -472,6 +502,12 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
     setSessions,
     streamingRef,
   ]);
+
+  const refreshSessionsOnOpen = useCallback(() => {
+    const toolId = AGENT_TOOL_ID[executionModeRef.current];
+    if (!toolId || !selectedProjectIdRef.current) return;
+    fileSyncSchedulerRef.current?.flushNow(toolId);
+  }, [executionModeRef, selectedProjectIdRef]);
 
   const handleSelectProject = useCallback(
     async (projId: string, customProjects?: ProjectSummary[], explicitDev?: string) => {
@@ -807,7 +843,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
         const matchedAskConv = conversations.find((c) => c.config?.session_id === sid || c.id === sid);
         if (matchedAskConv) {
           openSessionConversation(matchedAskConv.id);
-          void loadConversation(matchedAskConv.id);
+          void loadConversation(matchedAskConv.id, { limit: 40 });
         }
         return;
       }
@@ -1044,6 +1080,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
     isRefreshingCaps,
     reloadCapabilities,
     reloadCapabilitiesRef,
+    refreshSessionsOnOpen,
     handleSelectProject,
     performDeviceChange,
     performCodeDeviceChange,

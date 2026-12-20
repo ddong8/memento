@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, cp, mkdir, readdir, readFile, rename, stat, unlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, copyFile, cp, mkdir, open, readdir, readFile, rename, stat, unlink, utimes, writeFile } from "node:fs/promises";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -806,10 +806,27 @@ async function startGateway(
     throw new Error(`WorkBuddy gateway did not start${spawnError ? `: ${spawnError.message}` : ""}`);
   }
 
+  const readBoundedGatewayLog = async (maxBytes = 64 * 1024): Promise<string> => {
+    let fh: Awaited<ReturnType<typeof open>> | undefined;
+    try {
+      fh = await open(logPath, "r");
+      const { size } = await fh.stat();
+      const len = Math.min(size, maxBytes);
+      if (len <= 0) return "";
+      const buf = Buffer.allocUnsafe(len);
+      const { bytesRead } = await fh.read(buf, 0, len, size - len);
+      return buf.subarray(0, bytesRead).toString("utf8");
+    } catch {
+      return "";
+    } finally {
+      await fh?.close().catch(() => {});
+    }
+  };
+
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 300));
-    const banner = parseGatewayBanner(await readFile(logPath, "utf8").catch(() => ""));
+    const banner = parseGatewayBanner(await readBoundedGatewayLog());
     if (banner) {
       const now = Date.now();
       const gw: MementoWorkbuddyGateway = {
@@ -833,7 +850,7 @@ async function startGateway(
   } catch (err) {
     logDaemonDiagIfUnexpected("workbuddy.killPid", err, { pid });
   }
-  const detail = summarizeGatewayLog(await readFile(logPath, "utf8").catch(() => ""));
+  const detail = summarizeGatewayLog(await readBoundedGatewayLog());
   throw new Error(`WorkBuddy gateway did not come up (see ${logPath})${detail ? `: ${detail}` : ""}`);
 }
 
@@ -1109,9 +1126,9 @@ export async function atomicCopyFile(
   if (dstSt?.isFile() && dstSt.size === srcSt.size && dstSt.mtimeMs >= srcSt.mtimeMs - 0.5 && dstSt.mtimeMs - srcSt.mtimeMs <= 1.5) {
     return false;
   }
-  const data = await readFile(from);
   const tmp = `${to}.memento-${process.pid}-${Date.now()}.tmp`;
-  await writeFile(tmp, data);
+  // OS-level copyFile streams/clones without buffering multi-hundred-MB session transcripts into JS RAM.
+  await copyFile(from, tmp);
   const doRename = opts?.renameImpl ?? rename;
   const platform = opts?.platform ?? process.platform;
   try {
@@ -1120,7 +1137,7 @@ export async function atomicCopyFile(
     await unlink(tmp).catch(() => {});
     const code = (err as NodeJS.ErrnoException | undefined)?.code;
     if (platform === "win32" && (code === "EPERM" || code === "EBUSY" || code === "EACCES")) {
-      await writeFile(to, data);
+      await copyFile(from, to);
     } else {
       throw err;
     }

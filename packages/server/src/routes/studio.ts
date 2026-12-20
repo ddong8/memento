@@ -34,12 +34,19 @@ export const studioRoutes = new Hono<AppEnv>();
 const SAFE_ID_RE = /^[A-Za-z0-9_\-.:]{1,80}$/;
 
 export const COMPUTE_ACCOUNT_CACHE_TTL_MS = 30_000;
+export const COMPUTE_ACCOUNT_STALE_TTL_MS = 300_000;
 export const COMPUTE_ACCOUNT_CACHE_MAX = 64;
 
 interface ComputeAccountCacheEntry {
   data: unknown;
-  expiresAt: number;
+  freshUntil: number;
+  staleUntil: number;
 }
+
+type ComputeAccountCacheHit =
+  | { state: "miss" }
+  | { state: "fresh"; data: unknown }
+  | { state: "stale"; data: unknown };
 
 const computeAccountCache = new Map<string, ComputeAccountCacheEntry>();
 const computeAccountInflight = new Map<string, Promise<unknown>>();
@@ -49,24 +56,25 @@ function computeAccountCacheKey(userId: string, base: string): string {
   return `${userId}\0${base}`;
 }
 
-function getComputeAccountCache(key: string, now = Date.now()): unknown | undefined {
+function getComputeAccountCacheState(key: string, now = Date.now()): ComputeAccountCacheHit {
   const entry = computeAccountCache.get(key);
-  if (!entry) return undefined;
-  if (entry.expiresAt <= now) {
+  if (!entry) return { state: "miss" };
+  if (entry.staleUntil <= now) {
     computeAccountCache.delete(key);
-    return undefined;
+    return { state: "miss" };
   }
   // Touch key for LRU eviction order
   computeAccountCache.delete(key);
   computeAccountCache.set(key, entry);
-  return entry.data;
+  if (entry.freshUntil > now) return { state: "fresh", data: entry.data };
+  return { state: "stale", data: entry.data };
 }
 
 function setComputeAccountCache(key: string, data: unknown, now = Date.now()): void {
   computeAccountCache.delete(key);
   if (computeAccountCache.size >= COMPUTE_ACCOUNT_CACHE_MAX) {
     for (const [k, v] of computeAccountCache) {
-      if (v.expiresAt <= now) computeAccountCache.delete(k);
+      if (v.staleUntil <= now) computeAccountCache.delete(k);
     }
     while (computeAccountCache.size >= COMPUTE_ACCOUNT_CACHE_MAX) {
       const oldest = computeAccountCache.keys().next().value;
@@ -74,7 +82,41 @@ function setComputeAccountCache(key: string, data: unknown, now = Date.now()): v
       computeAccountCache.delete(oldest);
     }
   }
-  computeAccountCache.set(key, { data, expiresAt: now + COMPUTE_ACCOUNT_CACHE_TTL_MS });
+  computeAccountCache.set(key, {
+    data,
+    freshUntil: now + COMPUTE_ACCOUNT_CACHE_TTL_MS,
+    staleUntil: now + COMPUTE_ACCOUNT_STALE_TTL_MS,
+  });
+}
+
+function startComputeAccountFetch(
+  key: string,
+  base: string,
+  token: string,
+  trustedDefault: boolean,
+  refresh: boolean,
+): Promise<unknown> {
+  const epoch = refresh ? bumpComputeAccountEpoch(key) : (computeAccountEpoch.get(key) ?? 0);
+  const reqPromise = proxyJson(base, token, "GET", "/api/studio/compute/account", {
+    trustedDefault,
+    params: { refresh: refresh ? "true" : "false" },
+    timeoutSec: 45,
+  }).then((data) => {
+    if ((computeAccountEpoch.get(key) ?? 0) === epoch) {
+      setComputeAccountCache(key, data);
+    }
+    return data;
+  });
+  computeAccountInflight.set(key, reqPromise);
+  void reqPromise.then(
+    () => {
+      if (computeAccountInflight.get(key) === reqPromise) computeAccountInflight.delete(key);
+    },
+    () => {
+      if (computeAccountInflight.get(key) === reqPromise) computeAccountInflight.delete(key);
+    },
+  );
+  return reqPromise;
 }
 
 function bumpComputeAccountEpoch(key: string): number {
@@ -295,32 +337,24 @@ studioRoutes.get("/compute/account", async (c) => {
   const key = computeAccountCacheKey(user.id, base);
 
   if (!refresh) {
-    const cached = getComputeAccountCache(key);
-    if (cached !== undefined) return c.json(cached);
+    const hit = getComputeAccountCacheState(key);
+    if (hit.state === "fresh") {
+      return c.json(hit.data);
+    }
+    if (hit.state === "stale") {
+      if (!computeAccountInflight.has(key)) {
+        // Stale-While-Revalidate: serve stale immediately and coalesce a single background refresh.
+        void startComputeAccountFetch(key, base, token, trustedDefault, false).catch((err) => {
+          logServerDiagIfUnexpected("studio.computeAccount.swrRefresh", err);
+        });
+      }
+      return c.json(hit.data);
+    }
     const inflight = computeAccountInflight.get(key);
     if (inflight) return c.json(await inflight);
   }
 
-  const epoch = refresh ? bumpComputeAccountEpoch(key) : (computeAccountEpoch.get(key) ?? 0);
-  const reqPromise = proxyJson(base, token, "GET", "/api/studio/compute/account", {
-    trustedDefault,
-    params: { refresh: refresh ? "true" : "false" },
-    timeoutSec: 45,
-  }).then((data) => {
-    if ((computeAccountEpoch.get(key) ?? 0) === epoch) {
-      setComputeAccountCache(key, data);
-    }
-    return data;
-  });
-
-  computeAccountInflight.set(key, reqPromise);
-  try {
-    return c.json(await reqPromise);
-  } finally {
-    if (computeAccountInflight.get(key) === reqPromise) {
-      computeAccountInflight.delete(key);
-    }
-  }
+  return c.json(await startComputeAccountFetch(key, base, token, trustedDefault, refresh));
 });
 
 studioRoutes.post("/compute/sessions/stop", async (c) => {

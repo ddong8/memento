@@ -210,7 +210,7 @@ function agyTokenUsable(token: AgyCliToken | undefined, now = Date.now()): token
 }
 
 let agyModelsCache: { home: string; at: number; models: AgyModel[] } | undefined;
-let agyModelsInFlight: Promise<AgyModel[] | undefined> | undefined;
+const agyModelsInFlight = new Map<string, Promise<AgyModel[] | undefined>>();
 
 /**
  * The models the CLI offers, its default first (Gemini 4 and the like are built into it; Google's model API
@@ -223,26 +223,26 @@ async function agyCliModelList(home: string, force = false): Promise<AgyModel[] 
   if (agyModelsCache && agyModelsCache.home === home && now - agyModelsCache.at < minTtl) {
     return agyModelsCache.models;
   }
-  if (agyModelsInFlight) return agyModelsInFlight;
-  agyModelsInFlight = (async () => {
-    try {
-      const bin = await officialAgyCli(home);
-      if (!bin) return agyModelsCache?.home === home ? agyModelsCache.models : undefined;
-      const models = await listAgyModels(bin, await executionEnvironment());
-      if (models.length) {
-        agyModelsCache = { home, at: Date.now(), models };
-        return models;
-      }
-      return agyModelsCache?.home === home ? agyModelsCache.models : undefined;
-    } finally {
-      agyModelsInFlight = undefined;
+  const existing = agyModelsInFlight.get(home);
+  if (existing) return existing;
+  const task = (async () => {
+    const bin = await officialAgyCli(home);
+    if (!bin) return agyModelsCache?.home === home ? agyModelsCache.models : undefined;
+    const models = await listAgyModels(bin, await executionEnvironment());
+    if (models.length) {
+      agyModelsCache = { home, at: Date.now(), models };
+      return models;
     }
-  })();
-  return agyModelsInFlight;
+    return agyModelsCache?.home === home ? agyModelsCache.models : undefined;
+  })().finally(() => {
+    if (agyModelsInFlight.get(home) === task) agyModelsInFlight.delete(home);
+  });
+  agyModelsInFlight.set(home, task);
+  return task;
 }
 
 let agyUsageCache: { home: string; at: number; ok: boolean; summary: AgyQuotaSummaryRaw | undefined } | undefined;
-let agyUsageInFlight: Promise<AgyQuotaSummaryRaw | undefined> | undefined;
+const agyUsageInFlight = new Map<string, Promise<AgyQuotaSummaryRaw | undefined>>();
 
 /**
  * The quota groups `agy -p /usage --output-format json` reports, in retrieveUserQuotaSummary's shape
@@ -295,26 +295,26 @@ async function agyCliUsage(
   if (agyUsageCache && agyUsageCache.home === home && now - agyUsageCache.at < minTtl) {
     return agyUsageCache.summary;
   }
-  if (agyUsageInFlight) return agyUsageInFlight;
-  agyUsageInFlight = (async () => {
-    try {
-      const bin = await officialAgyCli(home);
-      if (!bin) return agyUsageCache?.home === home && agyUsageCache.ok ? agyUsageCache.summary : undefined;
-      const env = await executionEnvironment();
-      const stdout = await runUsageCommand(bin, env);
-      const summary = agyUsageSummary(stdout);
-      if (summary) {
-        agyUsageCache = { home, at: Date.now(), ok: true, summary };
-        return summary;
-      }
-      const prev = agyUsageCache?.home === home && agyUsageCache.ok && Date.now() - agyUsageCache.at < 5 * 60_000 ? agyUsageCache.summary : undefined;
-      agyUsageCache = { home, at: Date.now(), ok: false, summary: prev };
-      return prev;
-    } finally {
-      agyUsageInFlight = undefined;
+  const existing = agyUsageInFlight.get(home);
+  if (existing) return existing;
+  const task = (async () => {
+    const bin = await officialAgyCli(home);
+    if (!bin) return agyUsageCache?.home === home && agyUsageCache.ok ? agyUsageCache.summary : undefined;
+    const env = await executionEnvironment();
+    const stdout = await runUsageCommand(bin, env);
+    const summary = agyUsageSummary(stdout);
+    if (summary) {
+      agyUsageCache = { home, at: Date.now(), ok: true, summary };
+      return summary;
     }
-  })();
-  return agyUsageInFlight;
+    const prev = agyUsageCache?.home === home && agyUsageCache.ok && Date.now() - agyUsageCache.at < 5 * 60_000 ? agyUsageCache.summary : undefined;
+    agyUsageCache = { home, at: Date.now(), ok: false, summary: prev };
+    return prev;
+  })().finally(() => {
+    if (agyUsageInFlight.get(home) === task) agyUsageInFlight.delete(home);
+  });
+  agyUsageInFlight.set(home, task);
+  return task;
 }
 
 async function agyCliAccessToken(home: string): Promise<{ token: string; email?: string; models?: AgyModel[] } | undefined> {
@@ -488,6 +488,17 @@ async function writeAgyCliDiskCache(home: string, usage: AgyQuotaSummaryRaw | un
 }
 
 const agyBgRefreshInFlight = new Map<string, Promise<void>>();
+const agyBgRefreshListeners = new Map<string, Set<() => void>>();
+
+/** Clears cached Antigravity CLI usage/models state and pending refresh listeners (for tests). */
+export function resetAntigravityCliQuotaState(): void {
+  agyModelsCache = undefined;
+  agyUsageCache = undefined;
+  agyModelsInFlight.clear();
+  agyUsageInFlight.clear();
+  agyBgRefreshInFlight.clear();
+  agyBgRefreshListeners.clear();
+}
 
 function hasAntigravityHomeData(home: string): boolean {
   return existsSync(join(home, ".gemini", "antigravity-cli")) || existsSync(join(home, ".gemini", "antigravity"));
@@ -534,7 +545,7 @@ export async function probeAntigravityCliQuota(
     usage = rawUsage;
     usageCapturedAt = reuseMemUsage ? agyUsageCache!.at : agyUsageCache?.home === home && agyUsageCache.ok ? agyUsageCache.at : Date.now();
     if (!modelList?.length) modelList = nonBlocking && agyModelsCache?.home === home ? agyModelsCache.models : await readModels(home, force);
-    if (usage) void writeAgyCliDiskCache(home, usage, modelList);
+    if (usage) await writeAgyCliDiskCache(home, usage, modelList);
     if (!available && !quota && !usage) {
       return { tool: "antigravity", name: "Google Antigravity", available: false, error: "无法读取 Antigravity 额度（agy 命令行）" };
     }
@@ -551,26 +562,44 @@ export async function probeAntigravityCliQuota(
       usageCapturedAt = memUsage?.at ?? disk?.updated_at ?? 0;
       modelList = memModels ?? disk?.models;
       const ageMs = memUsage ? Date.now() - memUsage.at : disk ? Date.now() - disk.updated_at : Infinity;
-      if ((!usage || ageMs >= 60_000) && !agyBgRefreshInFlight.has(home)) {
-        const bgTask = Promise.all([readUsage(home, false), readModels(home, false)])
-          .then(async ([freshUsage, freshModels]) => {
-            if (!freshUsage) return;
-            await writeAgyCliDiskCache(home, freshUsage, freshModels);
-            invalidateQuotasReportCache();
-            options?.onRefreshed?.();
-          })
-          .catch(() => {})
-          .finally(() => {
-            if (agyBgRefreshInFlight.get(home) === bgTask) agyBgRefreshInFlight.delete(home);
-          });
-        agyBgRefreshInFlight.set(home, bgTask);
+      const needsRefresh = !usage || ageMs >= 60_000;
+      if (needsRefresh || agyBgRefreshInFlight.has(home)) {
+        if (options?.onRefreshed) {
+          let listeners = agyBgRefreshListeners.get(home);
+          if (!listeners) {
+            listeners = new Set();
+            agyBgRefreshListeners.set(home, listeners);
+          }
+          listeners.add(options.onRefreshed);
+        }
+        if (!agyBgRefreshInFlight.has(home)) {
+          const bgTask = Promise.all([readUsage(home, false), readModels(home, false)])
+            .then(async ([freshUsage, freshModels]) => {
+              if (!freshUsage) return;
+              await writeAgyCliDiskCache(home, freshUsage, freshModels);
+              invalidateQuotasReportCache();
+              const listeners = agyBgRefreshListeners.get(home);
+              agyBgRefreshListeners.delete(home);
+              if (listeners) {
+                for (const fn of listeners) fn();
+              }
+            })
+            .catch(() => {})
+            .finally(() => {
+              if (agyBgRefreshInFlight.get(home) === bgTask) {
+                agyBgRefreshInFlight.delete(home);
+                agyBgRefreshListeners.delete(home);
+              }
+            });
+          agyBgRefreshInFlight.set(home, bgTask);
+        }
       }
       if (!usage) return undefined;
     } else {
       [usage, modelList] = await Promise.all([readUsage(home, force), readModels(home, force)]);
       if (usage) {
         usageCapturedAt = agyUsageCache?.home === home && agyUsageCache.ok ? agyUsageCache.at : Date.now();
-        void writeAgyCliDiskCache(home, usage, modelList);
+        await writeAgyCliDiskCache(home, usage, modelList);
       } else {
         const disk = await readAgyCliDiskCache(home);
         if (disk?.usage) {

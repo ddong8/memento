@@ -539,39 +539,41 @@ export async function guidanceFor(
 
   let qVec: number[] | null = null;
   const semanticSimById = new Map<string, number>();
-  if (opts?.settings && cleanQuery.length >= 4) {
-    try {
-      const effEmbed = resolveUserEmbeddingSettings(opts.settings, user);
-      const vecs = await callEmbeddingServer(effEmbed, opts.redis ?? null, [cleanQuery.slice(0, 500)], 3);
-      qVec = vecs?.[0] ?? null;
-      if (qVec?.length) {
-        const nears = await nearestMemories(db, user.id, qVec, {
-          categories: [...ALWAYS_ON, "pitfall", "project", "architecture"],
-          limit: 16,
-          minSim: 0.45,
-        });
-        for (const n of nears) {
-          const emb = Array.isArray(n.embedding) ? (n.embedding as number[]) : null;
-          const sim = emb?.length ? cosineVecSim(qVec, emb) : 0.6;
-          if (sim >= 0.45) semanticSimById.set(n.id, sim);
-        }
-      }
-    } catch (diagErr) {
-      logServerDiagIfUnexpected("guidance-service.guidanceFor.L558", diagErr);
-    }
-  }
-
-  const memories = await db
-    .select()
-    .from(userMemories)
-    .where(
-      and(
-        eq(userMemories.userId, user.id),
-        eq(userMemories.status, ACTIVE),
-        eq(userMemories.isFolder, false),
-        inArray(userMemories.category, [...ALWAYS_ON, "pitfall", "project", "architecture"]),
+  const [memories] = await Promise.all([
+    db
+      .select()
+      .from(userMemories)
+      .where(
+        and(
+          eq(userMemories.userId, user.id),
+          eq(userMemories.status, ACTIVE),
+          eq(userMemories.isFolder, false),
+          inArray(userMemories.category, [...ALWAYS_ON, "pitfall", "project", "architecture"]),
+        ),
       ),
-    );
+    (async () => {
+      if (!opts?.settings || cleanQuery.length < 4) return;
+      try {
+        const effEmbed = resolveUserEmbeddingSettings(opts.settings, user);
+        const vecs = await callEmbeddingServer(effEmbed, opts.redis ?? null, [cleanQuery.slice(0, 500)], 3);
+        qVec = vecs?.[0] ?? null;
+        if (qVec?.length) {
+          const nears = await nearestMemories(db, user.id, qVec, {
+            categories: [...ALWAYS_ON, "pitfall", "project", "architecture"],
+            limit: 16,
+            minSim: 0.45,
+          });
+          for (const n of nears) {
+            const emb = Array.isArray(n.embedding) ? (n.embedding as number[]) : null;
+            const sim = emb?.length ? cosineVecSim(qVec, emb) : 0.6;
+            if (sim >= 0.45) semanticSimById.set(n.id, sim);
+          }
+        }
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("guidance-service.guidanceFor.L558", diagErr);
+      }
+    })(),
+  ]);
 
   const rules: [number, UserMemoryRow][] = [];
   const pitfalls: [number, UserMemoryRow][] = [];

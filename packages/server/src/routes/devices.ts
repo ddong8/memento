@@ -378,6 +378,8 @@ async function invalidateDeviceCaches(deps: Deps, userId: string): Promise<void>
     `projects:list:v2:${userId}`,
     `project:conv:${userId}:`,
     `project:conv:v2:${userId}:`,
+    `project:conv:v3:${userId}:`,
+    `project:timeline:${userId}:`,
   ];
   await Promise.all(prefixes.map((p) => cacheDeletePrefix(r, p)));
 }

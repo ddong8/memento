@@ -15,7 +15,7 @@ import { executionEnvironment, resetExecutionEnvironmentCache } from "./exec-env
 import { deliverGitChanges, getGitDiff, restoreGitCheckpoint } from "./git-checkpoint.js";
 import { TaskWorktree } from "./worktree.js";
 import { P2PHost } from "./p2p.js";
-import { probeAllQuotas } from "./quotas.js";
+import { probeAllQuotas, type DeviceQuotasReport } from "./quotas.js";
 import { hostFetch, streamHostDownload, type ServerRoute } from "./server-route.js";
 import { exportClaudeSession, exportCodexSession, exportWorkbuddySession, renameLocalSession } from "./session-sync.js";
 import { cancelSourceExec, commitOnSource, execOnSource, execStatus, noteExecState, readOnSource, sourceCommandsActive, writeOnSource } from "./source-exec.js";
@@ -37,12 +37,63 @@ const REROUTE_CLOSE_GRACE_MS = 3_000;
 const PROBE_TIMEOUT_MS = 4_000;
 /** Re-probe and report quotas every 12 pings (~5 minutes). */
 const QUOTA_EVERY_PINGS = 12;
+/** Trailing debounce window to coalesce bursts of background quota refresh callbacks. */
+const QUOTA_DEBOUNCE_MS = 200;
+/** Minimum spacing between background refresh quota pushes. */
+const QUOTA_PUSH_COOLDOWN_MS = 1_500;
+/** Skip identical non-explicit quota payloads within this short window (5-min heartbeats always refresh). */
+const QUOTA_DEDUP_WINDOW_MS = 30_000;
+/** Bound concurrent `file_chunk_req` reads so parallel 8 MB buffers cannot spike RSS. */
+const MAX_FILE_CHUNK_CONCURRENCY = 4;
+/** Cap total serialized byte weight held in offline `pendingOutbox` (never drops `task_finished`). */
+const MAX_PENDING_OUTBOX_BYTES = 16 * 1024 * 1024;
+/** Ephemeral RPC responses & reconnect-refreshed snapshots that must not bloat `pendingOutbox` while offline. */
+const NON_QUEUED_OFFLINE_TYPES = new Set([
+  "ping",
+  "pong",
+  "file_chunk_resp",
+  "file_stat_resp",
+  "preview_resp",
+  "fs_resp",
+  "p2p_answer",
+  "git_resp",
+  "term_open_resp",
+  "agent_login_resp",
+  "agent_quotas",
+  "agent_capabilities",
+]);
+
+function quotaPayloadSignature(report: DeviceQuotasReport): string {
+  return JSON.stringify(report.tools, (key, value) => (key === "captured_at" ? undefined : value));
+}
+
+function estimateOutboxBytes(message: Record<string, unknown>): number {
+  let bytes = 64;
+  for (const [k, v] of Object.entries(message)) {
+    bytes += k.length + 4;
+    if (typeof v === "string") bytes += v.length;
+    else if (typeof v === "number" || typeof v === "boolean") bytes += 8;
+    else if (v && typeof v === "object") {
+      try {
+        bytes += JSON.stringify(v).length;
+      } catch {
+        bytes += 128;
+      }
+    }
+  }
+  return bytes;
+}
 
 export interface WsTimingOptions {
   pingIntervalMs?: number;
   staleTimeoutMs?: number;
   rerouteCloseGraceMs?: number;
   probeTimeoutMs?: number;
+  quotaDebounceMs?: number;
+  quotaPushCooldownMs?: number;
+  quotaDedupWindowMs?: number;
+  probeQuotas?: typeof probeAllQuotas;
+  probeCapabilities?: typeof probeCapabilities;
 }
 
 export interface WsProbeResult {
@@ -87,13 +138,34 @@ export class WsTaskClient {
   private readonly staleTimeoutMs: number;
   private readonly rerouteCloseGraceMs: number;
   private readonly probeTimeoutMs: number;
+  private readonly quotaDebounceMs: number;
+  private readonly quotaPushCooldownMs: number;
+  private readonly quotaDedupWindowMs: number;
+  private readonly probeQuotasFn: typeof probeAllQuotas;
+  private readonly probeCapabilitiesFn: typeof probeCapabilities;
   private commandsPending: (() => void) | undefined;
   private unauthorized: (() => Promise<boolean>) | undefined;
   /** Requests this device made to the server (ws_relay), waiting for its ws_relay_reply. */
   private readonly relayWaiting = new Map<string, { resolve: (r: Record<string, unknown>) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
   private pendingPatchTimer: NodeJS.Timeout | undefined;
+  private pendingPatchInitialTimer: NodeJS.Timeout | undefined;
+  private reportingCapabilities: Promise<void> | null = null;
+  private reportingCapabilitiesIsForce = false;
+  private pendingCapabilitiesForce = false;
   private reportingQuotas: Promise<void> | null = null;
+  private activeQuotaRun: { force: boolean; nonBlocking: boolean; explicit: boolean; allowRefreshCallback: boolean } | null = null;
+  private pendingQuotaRun: { force: boolean; nonBlocking: boolean; explicit: boolean; allowRefreshCallback: boolean } | null = null;
+  private quotaRefreshTimer: NodeJS.Timeout | undefined;
   private lastQuotaPushAt = 0;
+  private lastQuotaPayloadSig: string | null = null;
+  private lastQuotaPayloadSentAt = 0;
+  private pendingOutboxBytes = 0;
+  private activeFileChunkReads = 0;
+  private readonly fileChunkWaiters: Array<() => void> = [];
+  /** Stable bound listener so `quotas.ts` wave coalescer deduplicates it by reference. */
+  private readonly onQuotasRefreshed = (): void => {
+    this.scheduleQuotaRefreshPush();
+  };
   /** Agent CLI sign-ins driven from the web page (a server nobody sits at). */
   private readonly logins = new AgentLogins(() => void this.reportCapabilities(true));
   /** Terminals the web app opened on this device */
@@ -109,6 +181,11 @@ export class WsTaskClient {
     this.staleTimeoutMs = timings?.staleTimeoutMs ?? PONG_STALE_MS;
     this.rerouteCloseGraceMs = timings?.rerouteCloseGraceMs ?? REROUTE_CLOSE_GRACE_MS;
     this.probeTimeoutMs = timings?.probeTimeoutMs ?? PROBE_TIMEOUT_MS;
+    this.quotaDebounceMs = timings?.quotaDebounceMs ?? QUOTA_DEBOUNCE_MS;
+    this.quotaPushCooldownMs = timings?.quotaPushCooldownMs ?? QUOTA_PUSH_COOLDOWN_MS;
+    this.quotaDedupWindowMs = timings?.quotaDedupWindowMs ?? QUOTA_DEDUP_WINDOW_MS;
+    this.probeQuotasFn = timings?.probeQuotas ?? probeAllQuotas;
+    this.probeCapabilitiesFn = timings?.probeCapabilities ?? probeCapabilities;
     this.runner = new TaskRunner((m) => this.sendJson(m), log);
     this.runner.relay = this.relay;
     this.runner.fetchServerFile = (urlPath) => this.fetchServerFile(urlPath);
@@ -407,14 +484,27 @@ export class WsTaskClient {
     if (!this.connected) return;
     await Promise.all([
       this.reportCapabilities(true),
-      this.reportQuotas({ force: true, nonBlocking: true }),
+      this.reportQuotas({ force: true, nonBlocking: true, explicit: true }),
     ]);
+  }
+
+  private clearSessionTimers(): void {
+    clearInterval(this.pingTimer);
+    this.pingTimer = undefined;
+    clearTimeout(this.quotaRefreshTimer);
+    this.quotaRefreshTimer = undefined;
+    clearTimeout(this.pendingPatchInitialTimer);
+    this.pendingPatchInitialTimer = undefined;
+    this.pendingQuotaRun = null;
+    this.pendingCapabilitiesForce = false;
+    this.lastQuotaPayloadSig = null;
   }
 
   dispose(): void {
     this.disposed = true;
-    clearInterval(this.pingTimer);
+    this.clearSessionTimers();
     clearInterval(this.pendingPatchTimer);
+    this.pendingPatchTimer = undefined;
     this.failRelays("守护进程正在退出");
     this.ws?.close();
     this.wakeUp?.();
@@ -446,7 +536,7 @@ export class WsTaskClient {
       } catch (e) {
         this.log(`WebSocket disconnected or failed: ${e instanceof Error ? e.message : e}`);
       } finally {
-        clearInterval(this.pingTimer);
+        this.clearSessionTimers();
         this.ws = undefined;
         this.failRelays("和服务器的连接断开了");
         this.onConnection(false);
@@ -537,7 +627,8 @@ export class WsTaskClient {
           this.log(`Handshake verified by server (${String(data.device_name ?? "")})`);
           this.flushPendingOutbox();
           this.reportRunningTasks();
-          void this.reportQuotas();
+          this.lastQuotaPayloadSig = null;
+          void this.reportQuotas({ explicit: true });
           this.schedulePendingPatches();
           // Immediately drain any offline commands (e.g. queued session_rename / resync) upon reconnect
           this.commandsPending?.();
@@ -718,26 +809,28 @@ export class WsTaskClient {
 
   private enqueuePending(message: Record<string, unknown>): void {
     const type = String(message.type ?? "");
-    if (!type || type === "ping" || type === "pong") return;
+    if (!type || NON_QUEUED_OFFLINE_TYPES.has(type)) return;
 
     // Idempotent deduplication: avoid duplicate chunks on reconnect
     if (type === "task_chunk" && message.task_id && message.seq !== undefined) {
       const exists = this.pendingOutbox.some(
-        (m) => m.type === "task_chunk" && m.task_id === message.task_id && m.seq === message.seq
+        (m) => m.type === "task_chunk" && m.task_id === message.task_id && m.seq === message.seq,
       );
-      if (!exists) {
-        this.pendingOutbox.push(message);
-      }
-    } else {
-      this.pendingOutbox.push(message);
+      if (exists) return;
     }
-    if (this.pendingOutbox.length > 1000) {
-      // Keep queue bounded; never drop task_finished
+    this.pendingOutbox.push(message);
+    this.pendingOutboxBytes += estimateOutboxBytes(message);
+
+    while (this.pendingOutbox.length > 1000 || (this.pendingOutboxBytes > MAX_PENDING_OUTBOX_BYTES && this.pendingOutbox.length > 1)) {
+      // Keep queue bounded in both count and byte weight; never drop task_finished
       const dropIdx = this.pendingOutbox.findIndex((m) => m.type !== "task_finished");
-      if (dropIdx !== -1) {
-        this.pendingOutbox.splice(dropIdx, 1);
+      if (dropIdx === -1) {
+        if (this.pendingOutbox.length <= 1000) break;
+        const dropped = this.pendingOutbox.shift();
+        if (dropped) this.pendingOutboxBytes = Math.max(0, this.pendingOutboxBytes - estimateOutboxBytes(dropped));
       } else {
-        this.pendingOutbox.shift();
+        const [dropped] = this.pendingOutbox.splice(dropIdx, 1);
+        if (dropped) this.pendingOutboxBytes = Math.max(0, this.pendingOutboxBytes - estimateOutboxBytes(dropped));
       }
     }
   }
@@ -756,19 +849,18 @@ export class WsTaskClient {
       return;
     }
 
-    // Preserve strict FIFO order: if there are pending messages, enqueue and flush
-    if (this.pendingOutbox.length > 0) {
-      this.enqueuePending(message);
-      this.flushPendingOutbox();
-      return;
-    }
-
+    // Preserve strict FIFO order: flush pending messages before sending new frames on an open socket
     if (ws?.readyState === WebSocket.OPEN) {
-      try {
-        ws.send(JSON.stringify(message));
-        return;
-      } catch (e) {
-        this.log(`Failed to send frame: ${e instanceof Error ? e.message : e}`);
+      if (this.pendingOutbox.length > 0) {
+        this.flushPendingOutbox();
+      }
+      if (this.pendingOutbox.length === 0) {
+        try {
+          ws.send(JSON.stringify(message));
+          return;
+        } catch (e) {
+          this.log(`Failed to send frame: ${e instanceof Error ? e.message : e}`);
+        }
       }
     }
     // Queue critical task messages if socket is not open (e.g. during network or VPN switch)
@@ -799,15 +891,17 @@ export class WsTaskClient {
     if (ws?.readyState !== WebSocket.OPEN) return;
     this.log(`Flushing ${this.pendingOutbox.length} queued messages after reconnect...`);
     while (this.pendingOutbox.length > 0) {
-      const msg = this.pendingOutbox[0];
+      const msg = this.pendingOutbox[0]!;
       try {
         ws.send(JSON.stringify(msg));
         this.pendingOutbox.shift();
+        this.pendingOutboxBytes = Math.max(0, this.pendingOutboxBytes - estimateOutboxBytes(msg));
       } catch (e) {
         this.log(`Failed flushing queued message: ${e instanceof Error ? e.message : e}`);
         break;
       }
     }
+    if (this.pendingOutbox.length === 0) this.pendingOutboxBytes = 0;
   }
 
   private startPing(): void {
@@ -832,49 +926,140 @@ export class WsTaskClient {
   }
 
   private async reportCapabilities(force = false): Promise<void> {
-    try {
-      const capabilities = await probeCapabilities(undefined, { force });
-      this.sendJson({ type: "agent_capabilities", capabilities });
-      this.log(`Reported agent capabilities: ${Object.keys(capabilities).join(", ")}`);
-    } catch (e) {
-      this.log(`Capability probe failed: ${e instanceof Error ? e.message : e}`);
+    if (this.disposed) return;
+    if (this.reportingCapabilities) {
+      if (force && !this.reportingCapabilitiesIsForce) {
+        this.pendingCapabilitiesForce = true;
+      }
+      return this.reportingCapabilities;
     }
+
+    let currentForce = force;
+    const run = (async () => {
+      while (!this.disposed) {
+        this.reportingCapabilitiesIsForce = currentForce;
+        try {
+          const capabilities = await this.probeCapabilitiesFn(undefined, { force: currentForce });
+          if (this.disposed || !this.connected) break;
+          this.sendJson({ type: "agent_capabilities", capabilities });
+          this.log(`Reported agent capabilities: ${Object.keys(capabilities).join(", ")}`);
+        } catch (e) {
+          this.log(`Capability probe failed: ${e instanceof Error ? e.message : e}`);
+        }
+        if (!this.pendingCapabilitiesForce || this.disposed || !this.connected) break;
+        this.pendingCapabilitiesForce = false;
+        currentForce = true;
+      }
+    })().finally(() => {
+      this.reportingCapabilitiesIsForce = false;
+      this.pendingCapabilitiesForce = false;
+      if (this.reportingCapabilities === run) this.reportingCapabilities = null;
+    });
+    this.reportingCapabilities = run;
+    return run;
   }
 
-  private async reportQuotas(options?: { force?: boolean; nonBlocking?: boolean; allowRefreshCallback?: boolean }): Promise<void> {
-    if (!options?.force && this.reportingQuotas) return this.reportingQuotas;
+  /**
+   * Coalesces bursts of background quota refresh callbacks behind a single trailing debounce timer
+   * and respects `quotaPushCooldownMs` so concurrent tool refreshes never trigger a WS push storm.
+   */
+  private scheduleQuotaRefreshPush(): void {
+    if (this.disposed || !this.connected) return;
+    if (this.quotaRefreshTimer) {
+      clearTimeout(this.quotaRefreshTimer);
+      this.quotaRefreshTimer = undefined;
+    }
+    const elapsed = Date.now() - this.lastQuotaPushAt;
+    const cooldownRemaining = Math.max(0, this.quotaPushCooldownMs - elapsed);
+    const delayMs = Math.max(this.quotaDebounceMs, cooldownRemaining);
+    const arm = (waitMs: number) => {
+      this.quotaRefreshTimer = setTimeout(() => {
+        this.quotaRefreshTimer = undefined;
+        if (this.disposed || !this.connected) return;
+        const rem = this.quotaPushCooldownMs - (Date.now() - this.lastQuotaPushAt);
+        if (rem > 0) {
+          arm(rem);
+          return;
+        }
+        void this.reportQuotas({ force: true, nonBlocking: true, allowRefreshCallback: false, explicit: false });
+      }, waitMs);
+      this.quotaRefreshTimer.unref?.();
+    };
+    arm(delayMs);
+  }
+
+  private async reportQuotas(options?: {
+    force?: boolean;
+    nonBlocking?: boolean;
+    allowRefreshCallback?: boolean;
+    explicit?: boolean;
+  }): Promise<void> {
+    if (this.disposed) return;
+    const force = Boolean(options?.force);
+    const nonBlocking = options?.nonBlocking ?? true;
+    const blocking = !nonBlocking;
+    const explicit = options?.explicit ?? (force && blocking);
     const allowRefreshCallback = options?.allowRefreshCallback ?? true;
-    const run = (async () => {
-      try {
-        const nonBlocking = options?.nonBlocking ?? true;
-        const report = await probeAllQuotas(undefined, {
-          force: options?.force,
-          nonBlocking,
-          onRefreshed:
-            nonBlocking && allowRefreshCallback
-              ? () => {
-                  if (!this.connected) return;
-                  if (Date.now() - this.lastQuotaPushAt < 1_500) return;
-                  void this.reportQuotas({ force: true, nonBlocking: true, allowRefreshCallback: false });
-                }
-              : undefined,
-        });
-        this.lastQuotaPushAt = Date.now();
-        this.sendJson({ type: "agent_quotas", quotas: report });
-        const activeTools = Object.entries(report.tools)
-          .filter(([, quota]) => quota?.available)
-          .map(([k]) => k);
-        this.log(`Reported agent quotas for tools: ${activeTools.join(", ")}`);
-      } catch (e) {
-        this.log(`Quota probe failed: ${e instanceof Error ? e.message : e}`);
+
+    if (this.reportingQuotas) {
+      const active = this.activeQuotaRun;
+      const alreadyCovered =
+        !force || (Boolean(active?.force) && (!blocking || active?.nonBlocking === false));
+      if (alreadyCovered) {
+        if (explicit && active) active.explicit = true;
+      } else {
+        this.pendingQuotaRun = {
+          force: (this.pendingQuotaRun?.force ?? false) || force,
+          nonBlocking: (this.pendingQuotaRun?.nonBlocking ?? true) && nonBlocking,
+          explicit: (this.pendingQuotaRun?.explicit ?? false) || explicit,
+          allowRefreshCallback: (this.pendingQuotaRun?.allowRefreshCallback ?? false) || allowRefreshCallback,
+        };
       }
-    })();
-    if (!options?.force) {
-      this.reportingQuotas = run.finally(() => {
-        if (this.reportingQuotas === run) this.reportingQuotas = null;
-      });
       return this.reportingQuotas;
     }
+
+    let current = { force, nonBlocking, explicit, allowRefreshCallback };
+    const run = (async () => {
+      while (!this.disposed) {
+        this.activeQuotaRun = current;
+        // Stamp push start immediately so overlapping onRefreshed callbacks see an active cooldown window
+        this.lastQuotaPushAt = Date.now();
+        try {
+          const report = await this.probeQuotasFn(undefined, {
+            force: current.force,
+            nonBlocking: current.nonBlocking,
+            onRefreshed: current.nonBlocking && current.allowRefreshCallback ? this.onQuotasRefreshed : undefined,
+          });
+          if (this.disposed || !this.connected) break;
+          const now = Date.now();
+          this.lastQuotaPushAt = now;
+          const sig = quotaPayloadSignature(report);
+          const isDuplicate =
+            !current.explicit &&
+            this.lastQuotaPayloadSig === sig &&
+            now - this.lastQuotaPayloadSentAt < this.quotaDedupWindowMs;
+          if (!isDuplicate) {
+            this.lastQuotaPayloadSig = sig;
+            this.lastQuotaPayloadSentAt = now;
+            this.sendJson({ type: "agent_quotas", quotas: report });
+            const activeTools = Object.entries(report.tools)
+              .filter(([, quota]) => quota?.available)
+              .map(([k]) => k);
+            this.log(`Reported agent quotas for tools: ${activeTools.join(", ")}`);
+          }
+        } catch (e) {
+          this.log(`Quota probe failed: ${e instanceof Error ? e.message : e}`);
+        }
+        if (!this.pendingQuotaRun || this.disposed || !this.connected) break;
+        current = this.pendingQuotaRun;
+        this.pendingQuotaRun = null;
+      }
+    })().finally(() => {
+      this.activeQuotaRun = null;
+      this.pendingQuotaRun = null;
+      if (this.reportingQuotas === run) this.reportingQuotas = null;
+    });
+    this.reportingQuotas = run;
     return run;
   }
 
@@ -897,28 +1082,53 @@ export class WsTaskClient {
     }
   }
 
+  private async withFileChunkSlot<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.activeFileChunkReads >= MAX_FILE_CHUNK_CONCURRENCY) {
+      await new Promise<void>((resolve) => this.fileChunkWaiters.push(resolve));
+    }
+    this.activeFileChunkReads++;
+    try {
+      return await fn();
+    } finally {
+      this.activeFileChunkReads--;
+      const next = this.fileChunkWaiters.shift();
+      if (next) next();
+    }
+  }
+
   private async handleFileChunk(reqId: string, rawPath: string, offset: number, length: number): Promise<void> {
     const path = deviceFilePath(rawPath);
-    let handle: Awaited<ReturnType<typeof open>> | undefined;
-    try {
-      assertPathAllowed(path);
-      assertNotSensitivePath(path);
-      handle = await open(path, "r");
-      const buffer = Buffer.alloc(Math.max(0, Math.min(length, 8 * 1024 * 1024)));
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset);
-      this.sendJson({ type: "file_chunk_resp", req_id: reqId, data_b64: buffer.subarray(0, bytesRead).toString("base64"), bytes_read: bytesRead });
-    } catch (e) {
-      const missing = (e as NodeJS.ErrnoException).code === "ENOENT";
-      this.sendJson({ type: "file_chunk_resp", req_id: reqId, error: missing ? `File not found: ${path}` : e instanceof Error ? e.message : String(e) });
-    } finally {
-      await handle?.close().catch(() => {});
-    }
+    await this.withFileChunkSlot(async () => {
+      let handle: Awaited<ReturnType<typeof open>> | undefined;
+      try {
+        assertPathAllowed(path);
+        assertNotSensitivePath(path);
+        handle = await open(path, "r");
+        const st = await handle.stat();
+        const safeOffset = Math.max(0, Math.trunc(offset));
+        const remaining = Math.max(0, st.size - safeOffset);
+        const want = Math.max(0, Math.min(length, 8 * 1024 * 1024, remaining));
+        const buffer = want > 0 ? Buffer.allocUnsafe(want) : Buffer.alloc(0);
+        const { bytesRead } = want > 0 ? await handle.read(buffer, 0, want, safeOffset) : { bytesRead: 0 };
+        this.sendJson({ type: "file_chunk_resp", req_id: reqId, data_b64: buffer.subarray(0, bytesRead).toString("base64"), bytes_read: bytesRead });
+      } catch (e) {
+        const missing = (e as NodeJS.ErrnoException).code === "ENOENT";
+        this.sendJson({ type: "file_chunk_resp", req_id: reqId, error: missing ? `File not found: ${path}` : e instanceof Error ? e.message : String(e) });
+      } finally {
+        await handle?.close().catch(() => {});
+      }
+    });
   }
 
   /** Changes another device made to code on this one, which couldn't be delivered then: sent now and every 5 minutes. */
   private schedulePendingPatches(): void {
     const flush = () => void flushPendingPatches(this.relay, this.log).catch(() => {});
-    setTimeout(flush, 5_000).unref?.();
+    if (this.pendingPatchInitialTimer) clearTimeout(this.pendingPatchInitialTimer);
+    this.pendingPatchInitialTimer = setTimeout(() => {
+      this.pendingPatchInitialTimer = undefined;
+      if (this.connected) flush();
+    }, 5_000);
+    this.pendingPatchInitialTimer.unref?.();
     if (!this.pendingPatchTimer) {
       this.pendingPatchTimer = setInterval(() => this.connected && flush(), 5 * 60_000);
       this.pendingPatchTimer.unref?.();

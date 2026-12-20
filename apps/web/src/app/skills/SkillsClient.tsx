@@ -7,10 +7,14 @@ import { api } from "@/lib/api-client";
 import { fmt, useI18n } from "@/lib/i18n";
 import { Btn, Glass } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
-import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import CognitiveCompass from "@/components/memory/CognitiveCompass";
 import type { SkillItem } from "@/components/skills/SkillMatrix3D";
 import { useVisibilityPoll } from "@/hooks/useVisibilityPoll";
+
+const MarkdownViewer = dynamic(
+  () => import("@/components/viewers/MarkdownViewer"),
+  { ssr: false }
+);
 
 const SkillMatrix3D = dynamic(
   () => import("@/components/skills/SkillMatrix3D"),

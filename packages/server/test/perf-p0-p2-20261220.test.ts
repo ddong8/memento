@@ -29,7 +29,7 @@ import {
 import {
   clearComputeAccountCacheForTests,
   COMPUTE_ACCOUNT_CACHE_MAX,
-  COMPUTE_ACCOUNT_CACHE_TTL_MS,
+  COMPUTE_ACCOUNT_STALE_TTL_MS,
   getComputeAccountCacheSizeForTests,
 } from "../src/routes/studio";
 import { keywordPassagesForDocs, type DocCandidate } from "../src/services/ask-retrieval";
@@ -744,8 +744,8 @@ describe("Task 4: GET /api/studio/compute/account bounded 30s cache, inflight co
     expect(await rAfterRefresh.json()).toEqual({ balance: 88, source: "refreshed" });
     expect(fetchCalls).toBe(2);
 
-    // 4) After 30s TTL expires, upstream error (503) is NOT cached and next retry succeeds
-    fakeNow += COMPUTE_ACCOUNT_CACHE_TTL_MS + 100;
+    // 4) After the 5-minute SWR stale window expires, upstream error (503) is NOT cached and next retry succeeds
+    fakeNow += COMPUTE_ACCOUNT_STALE_TTL_MS + 100;
     const rErr = await app.request("/api/studio/compute/account", { headers });
     expect(rErr.status).toBe(503);
     expect(fetchCalls).toBe(3);

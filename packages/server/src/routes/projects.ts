@@ -1,8 +1,10 @@
 // /api/projects: browse projects, timelines, conversations, markdown export & blueprints
 // (server/server/api/projects.py). Heavy query & aggregation logic lives in
 // services/project-overview.ts and services/project-timeline.ts.
+import { createHash } from "node:crypto";
+
 import { and, eq, inArray } from "drizzle-orm";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 
 import { currentUser } from "../auth/current-user";
 import { cacheDeletePrefix } from "../cache";
@@ -20,11 +22,35 @@ import {
 } from "../services/project-overview";
 import { getProjectConversationsData, getProjectTimelineData } from "../services/project-timeline";
 import { seesAll, userMachineIds } from "../services/visibility";
+import { matchesEtag } from "../utils/common";
 import { logServerDiagIfUnexpected } from "../diag-log";
 
 export { businessBlueprintFields, getProjectConversationsData };
 
 export const projectRoutes = new Hono<AppEnv>();
+
+const payloadEtagCache = new WeakMap<object, { json: string; etag: string }>();
+
+function respondWithCachedEtag(c: Context<AppEnv>, payload: unknown): Response {
+  if (payload && typeof payload === "object") {
+    let entry = payloadEtagCache.get(payload);
+    if (!entry) {
+      const json = JSON.stringify(payload);
+      const etag = `"${createHash("sha1").update(json, "utf8").digest("hex")}"`;
+      entry = { json, etag };
+      payloadEtagCache.set(payload, entry);
+    }
+    if (matchesEtag(c.req.header("if-none-match"), entry.etag)) {
+      return c.body(null, 304, { ETag: entry.etag, "Cache-Control": "private, no-cache" });
+    }
+    return c.body(entry.json, 200, {
+      "Content-Type": "application/json; charset=UTF-8",
+      ETag: entry.etag,
+      "Cache-Control": "private, no-cache",
+    });
+  }
+  return c.json(payload);
+}
 
 async function bustProjectCache(deps: Deps, projectId?: string | null, userId?: string | null): Promise<void> {
   const redis = deps.redis();
@@ -60,7 +86,8 @@ projectRoutes.get("", async (c) => {
   const toolId = c.req.query("tool_id") || null;
   const deviceId = c.req.query("device_id") || null;
   const sync = (c.req.query("sync") ?? "").toLowerCase() === "true" || c.req.query("sync") === "1";
-  return c.json(await listUserProjectsData(c.var.deps, user, { toolId, deviceId, sync }));
+  const data = await listUserProjectsData(c.var.deps, user, { toolId, deviceId, sync });
+  return respondWithCachedEtag(c, data);
 });
 
 // ---- GET /api/projects/:project_id ----
@@ -109,7 +136,7 @@ projectRoutes.patch("/:project_id", async (c) => {
     const [row] = await deps.db.update(projects).set(patch).where(eq(projects.id, pid)).returning();
     if (row) updated = row;
   }
-  await bustProjectCache(deps, pid, user.id);
+  await bustProjectCache(deps, pid, seesAll(user, deps.settings) ? null : user.id);
   return c.json({
     id: updated.id,
     slug: updated.slug,
@@ -156,17 +183,16 @@ projectRoutes.get("/:project_id/conversations", async (c) => {
   if (convIdRaw && !conversationId) {
     throw new HttpError(422, [{ type: "uuid_parsing", loc: ["query", "conversation_id"], msg: "invalid uuid", input: convIdRaw }]);
   }
-  return c.json(
-    await getProjectConversationsData(c.var.deps, user, pid, {
-      sessionOffset,
-      sessionLimit,
-      maxMessagesPerSession,
-      order,
-      deviceId,
-      artifacts,
-      conversationId,
-    }),
-  );
+  const data = await getProjectConversationsData(c.var.deps, user, pid, {
+    sessionOffset,
+    sessionLimit,
+    maxMessagesPerSession,
+    order,
+    deviceId,
+    artifacts,
+    conversationId,
+  });
+  return respondWithCachedEtag(c, data);
 });
 
 // ---- GET /api/projects/:project_id/export.md ----

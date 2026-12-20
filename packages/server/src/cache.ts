@@ -82,6 +82,10 @@ function localEpochTokenForKey(key: string): string {
   return formatEpochToken(chain.map((p) => localPrefixEpochs.get(p) ?? 0));
 }
 
+export function getLocalKeyEpochToken(key: string): string {
+  return localEpochTokenForKey(key);
+}
+
 async function resolveRedisEpochToken(redis: Redis, key: string): Promise<string> {
   const chain = prefixChain(key);
   const epKeys = chain.map(epochRedisKey);

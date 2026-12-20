@@ -7,12 +7,25 @@ import { api, type DocumentDetail } from "@/lib/api-client";
 import { useI18n } from "@/lib/i18n";
 import { locatePassage } from "@/lib/passage-anchor";
 import { recordTiming } from "@/lib/workspace-timing";
-import MarkdownViewer from "@/components/viewers/MarkdownViewer";
-import { AudioPlayer, VideoPlayer } from "@/components/viewers/MediaPreview";
 import { detectMediaType } from "@/components/viewers/media-utils";
 import { CategoryIcon, ToolGlyph } from "@/components/aurora/Icon";
 import { Chip, Glass } from "@/components/aurora/primitives";
 import BacklinksPanel from "@/components/BacklinksPanel";
+
+const MarkdownViewer = dynamic(() => import("@/components/viewers/MarkdownViewer"), {
+  ssr: false,
+  loading: () => <div className="p-4 text-xs text-[var(--aurora-fg3)]">...</div>,
+});
+
+const AudioPlayer = dynamic(
+  () => import("@/components/viewers/MediaPreview").then((m) => m.AudioPlayer),
+  { ssr: false },
+);
+
+const VideoPlayer = dynamic(
+  () => import("@/components/viewers/MediaPreview").then((m) => m.VideoPlayer),
+  { ssr: false },
+);
 
 const ConfigViewer = dynamic(() => import("@/components/viewers/ConfigViewer"), {
   ssr: false,

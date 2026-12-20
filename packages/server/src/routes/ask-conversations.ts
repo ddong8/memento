@@ -325,27 +325,28 @@ askConversationRoutes.get("/conversations", async (c) => {
     conds.push(inArray(askConversations.deviceId, [...matchVals]));
   }
 
-  const rows = await deps.db
-    .select({
-      id: askConversations.id,
-      title: askConversations.title,
-      createdAt: askConversations.createdAt,
-      updatedAt: askConversations.updatedAt,
-      deviceId: askConversations.deviceId,
-      cwd: askConversations.cwd,
-      config: askConversations.config,
-      messageCount: askConversations.messageCount,
-    })
-    .from(askConversations)
-    .where(and(...conds))
-    .orderBy(
-      sql`CASE WHEN (${askConversations.config}->>'pinned') = 'true' THEN 0 ELSE 1 END`,
-      desc(askConversations.updatedAt),
-    )
-    .limit(limit)
-    .offset(offset);
-
-  const { projIdMap, projSlugMap, projSlugToId, projPathMap, machMap, machRowsSummary } = await getProjectAndMachineMaps(deps, user);
+  const [rows, { projIdMap, projSlugMap, projSlugToId, projPathMap, machMap, machRowsSummary }] = await Promise.all([
+    deps.db
+      .select({
+        id: askConversations.id,
+        title: askConversations.title,
+        createdAt: askConversations.createdAt,
+        updatedAt: askConversations.updatedAt,
+        deviceId: askConversations.deviceId,
+        cwd: askConversations.cwd,
+        config: askConversations.config,
+        messageCount: askConversations.messageCount,
+      })
+      .from(askConversations)
+      .where(and(...conds))
+      .orderBy(
+        sql`CASE WHEN (${askConversations.config}->>'pinned') = 'true' THEN 0 ELSE 1 END`,
+        desc(askConversations.updatedAt),
+      )
+      .limit(limit)
+      .offset(offset),
+    getProjectAndMachineMaps(deps, user),
+  ]);
 
   const outItems = rows.map((r) => {
     const cfg = { ...((r.config && typeof r.config === "object" ? r.config : {}) as Record<string, unknown>) };
@@ -489,21 +490,23 @@ askConversationRoutes.post("/conversations/ensure-by-session", async (c) => {
 
   const convWithSample = { ...conv, turns: rawTurns };
   const cfg = inferConversationConfig(convWithSample);
-  const resolved = await resolveConcreteDeviceForConv(deps.db, user, typeof body.device_id === "string" ? body.device_id : null, convWithSample);
+  const projIdFinal = String(cfg.project_id ?? (typeof body.project_id === "string" ? body.project_id : ""));
+  const [resolved, projTitleFinal] = await Promise.all([
+    resolveConcreteDeviceForConv(deps.db, user, typeof body.device_id === "string" ? body.device_id : null, convWithSample),
+    lookupProjectTitle(deps.db, projIdFinal),
+  ]);
   if (resolved.deviceId && !["auto", "ask_only", "all"].includes(resolved.deviceId)) {
     cfg.device_id = resolved.deviceId;
     if (conv.deviceId !== resolved.deviceId) {
       await deps.db.update(askConversations).set({ deviceId: resolved.deviceId, config: sql`${askConversations.config} || ${JSON.stringify({ device_id: resolved.deviceId })}::jsonb` }).where(eq(askConversations.id, conv.id));
     }
   }
-  const projIdFinal = String(cfg.project_id ?? (typeof body.project_id === "string" ? body.project_id : ""));
-  const projTitleFinal = await lookupProjectTitle(deps.db, projIdFinal);
   await bustConvList(deps, user.id);
 
   return c.json({
     id: String(conv.id),
     title: conv.title,
-    turns: sanitizeTurnsForResponse(rawTurns, deps.settings.secretKey, { slimOlder: true }),
+    turns: sanitizeTurnsForResponse(rawTurns, deps.settings.secretKey, { slimOlder: true, offset, totalTurns }),
     total_turns: totalTurns,
     has_more: hasMore,
     offset,
@@ -592,26 +595,29 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
       }
     }
 
-    const msgs = await deps.db
-      .select({
-        lineNumber: conversationMessages.lineNumber,
-        role: conversationMessages.role,
-        messageType: conversationMessages.messageType,
-        content: conversationMessages.content,
-        metadata: conversationMessages.metadata,
-        timestamp: conversationMessages.timestamp,
-      })
-      .from(conversationMessages)
-      .where(eq(conversationMessages.documentId, doc.id))
-      .orderBy(asc(conversationMessages.lineNumber));
+    const [msgs, machRows, projTitle] = await Promise.all([
+      deps.db
+        .select({
+          lineNumber: conversationMessages.lineNumber,
+          role: conversationMessages.role,
+          messageType: conversationMessages.messageType,
+          content: conversationMessages.content,
+          metadata: conversationMessages.metadata,
+          timestamp: conversationMessages.timestamp,
+        })
+        .from(conversationMessages)
+        .where(eq(conversationMessages.documentId, doc.id))
+        .orderBy(asc(conversationMessages.lineNumber)),
+      doc.machineId
+        ? deps.db.select().from(machines).where(eq(machines.id, doc.machineId)).limit(1)
+        : Promise.resolve([]),
+      lookupProjectTitle(deps.db, doc.projectId),
+    ]);
 
     const initTurns = sanitizeTurnsForResponse(messagesToTurns(msgs, doc.toolId || "agent"), deps.settings.secretKey);
     const meta = (doc.metadata && typeof doc.metadata === "object" ? doc.metadata : {}) as Record<string, unknown>;
-    let convDev: string | null = null;
-    if (doc.machineId) {
-      const [m] = await deps.db.select().from(machines).where(eq(machines.id, doc.machineId)).limit(1);
-      if (m) convDev = m.collectorTokenHash || m.name;
-    }
+    const m = machRows[0];
+    const convDev: string | null = m ? m.collectorTokenHash || m.name : null;
     const modeMap: Record<string, string> = {
       claude_code: "claude",
       codex: "codex",
@@ -631,7 +637,6 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
       cwd: String(meta.project_path || meta.cwd || ""),
       device_id: convDev || "",
     };
-    const projTitle = await lookupProjectTitle(deps.db, doc.projectId);
     return c.json({
       id: String(doc.id),
       title: doc.title || "历史会话",
@@ -669,27 +674,80 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
     return c.body(null, 304, { ETag: etag, "Cache-Control": "private, no-cache" });
   }
 
-  let rawTurns: HistoryTurn[] = [];
-  let hasMore = false;
-  let offset = 0;
-  if (before !== null) {
-    const pageLimit = limit > 0 ? limit : 60;
-    const sliced = await sliceTurns(deps.db, cid, before, pageLimit, conv.turnsStorage);
-    rawTurns = sliced.turns;
-    hasMore = sliced.hasMore;
-    offset = Math.max(0, before - rawTurns.length);
-  } else if (limit > 0 && totalTurns > limit) {
-    rawTurns = await tailTurns(deps.db, cid, limit, conv.turnsStorage);
-    hasMore = totalTurns > rawTurns.length;
-    offset = Math.max(0, totalTurns - rawTurns.length);
+  const loadTurnsForGet = async (): Promise<{ rawTurns: HistoryTurn[]; hasMore: boolean; offset: number }> => {
+    if (before !== null) {
+      const pageLimit = limit > 0 ? limit : 60;
+      const sliced = await sliceTurns(deps.db, cid, before, pageLimit, conv.turnsStorage);
+      return {
+        rawTurns: sliced.turns,
+        hasMore: sliced.hasMore,
+        offset: Math.max(0, before - sliced.turns.length),
+      };
+    }
+    if (limit > 0 && totalTurns > limit) {
+      const tailed = await tailTurns(deps.db, cid, limit, conv.turnsStorage);
+      return {
+        rawTurns: tailed,
+        hasMore: totalTurns > tailed.length,
+        offset: Math.max(0, totalTurns - tailed.length),
+      };
+    }
+    const all = (await loadConversationTurns(deps.db, cid, conv.turnsStorage)) as unknown as HistoryTurn[];
+    return { rawTurns: all, hasMore: false, offset: 0 };
+  };
+
+  // Overlap independent post-ETag reads with loading large turn payloads:
+  // when conv.config already has complete non-ai mode/session/device/cwd, `inferConversationConfig`
+  // does not inspect turns at all, so reconcile + project title + machine maps all run in parallel.
+  const storedCfgObj =
+    conv.config && typeof conv.config === "object" && !Array.isArray(conv.config)
+      ? (conv.config as Record<string, unknown>)
+      : {};
+  const canPreReconcile = Boolean(
+    storedCfgObj.execution_mode &&
+      storedCfgObj.execution_mode !== "ai" &&
+      storedCfgObj.session_id &&
+      (storedCfgObj.device_id || conv.deviceId) &&
+      (storedCfgObj.cwd || conv.cwd),
+  );
+
+  let rawTurns: HistoryTurn[];
+  let hasMore: boolean;
+  let offset: number;
+  let healed: Awaited<ReturnType<typeof reconcileConversationConfigFromBinding>>;
+  let machMap: Record<string, string>;
+  let machRowsSummary: { id: string; name: string; clean_name: string }[];
+  let projTitleVal: string | null;
+
+  if (canPreReconcile) {
+    const preRawCfg = inferConversationConfig({ deviceId: conv.deviceId, cwd: conv.cwd, config: conv.config, turns: [] });
+    const preProjId = String(preRawCfg.project_id ?? "");
+    const [turnsRes, healedRes, mapsRes, preProjTitle] = await Promise.all([
+      loadTurnsForGet(),
+      reconcileConversationConfigFromBinding(deps.db, conv, preRawCfg),
+      getProjectAndMachineMaps(deps, user),
+      lookupProjectTitle(deps.db, preProjId),
+    ]);
+    rawTurns = turnsRes.rawTurns;
+    hasMore = turnsRes.hasMore;
+    offset = turnsRes.offset;
+    healed = healedRes;
+    machMap = mapsRes.machMap;
+    machRowsSummary = mapsRes.machRowsSummary;
+    const healedProjId = String(healed.config.project_id ?? "");
+    projTitleVal = healedProjId === preProjId ? preProjTitle : await lookupProjectTitle(deps.db, healedProjId);
   } else {
-    rawTurns = (await loadConversationTurns(deps.db, cid, conv.turnsStorage)) as unknown as HistoryTurn[];
-    hasMore = false;
-    offset = 0;
+    const [turnsRes, mapsRes] = await Promise.all([loadTurnsForGet(), getProjectAndMachineMaps(deps, user)]);
+    rawTurns = turnsRes.rawTurns;
+    hasMore = turnsRes.hasMore;
+    offset = turnsRes.offset;
+    machMap = mapsRes.machMap;
+    machRowsSummary = mapsRes.machRowsSummary;
+    const rawCfg = inferConversationConfig({ deviceId: conv.deviceId, cwd: conv.cwd, config: conv.config, turns: rawTurns });
+    healed = await reconcileConversationConfigFromBinding(deps.db, conv, rawCfg);
+    projTitleVal = await lookupProjectTitle(deps.db, String(healed.config.project_id ?? ""));
   }
 
-  const rawCfg = inferConversationConfig({ deviceId: conv.deviceId, cwd: conv.cwd, config: conv.config, turns: rawTurns });
-  const healed = await reconcileConversationConfigFromBinding(deps.db, conv, rawCfg);
   const cfg = healed.config;
   const effectiveDeviceId = healed.deviceId;
   const effectiveCwd = healed.cwd;
@@ -699,10 +757,12 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
     });
   }
 
-  const convTurns = sanitizeTurnsForResponse(rawTurns, deps.settings.secretKey, { slimOlder: true });
+  const convTurns = sanitizeTurnsForResponse(rawTurns, deps.settings.secretKey, {
+    slimOlder: true,
+    offset,
+    totalTurns,
+  });
   const projIdVal = String(cfg.project_id ?? "");
-  const projTitleVal = await lookupProjectTitle(deps.db, projIdVal);
-  const { machMap, machRowsSummary } = await getProjectAndMachineMaps(deps, user);
   const effCwd = String(effectiveCwd || cfg.cwd || "").trim();
   const devNameVal = resolveFriendlyDeviceName(effectiveDeviceId, cfg, effCwd, machMap, machRowsSummary);
 
@@ -869,6 +929,9 @@ askConversationRoutes.patch("/conversations/:conv_id", async (c) => {
             .update(documents)
             .set({ title: newTitle.slice(0, 200), updatedAt: new Date().toISOString() })
             .where(and(...docConds));
+          await cacheDeletePrefix(deps.redis(), `project:conv:v3:${user.id}:`).catch((diagErr) => {
+            logServerDiagIfUnexpected("ask-conversations.patch.bustProjectConv", diagErr);
+          });
         }
         const home = await sessionHome(deps.db, user, deps.settings, sid);
         const targetMachine =
@@ -1052,7 +1115,7 @@ askConversationRoutes.post("/conversations/:conv_id/handoff", async (c) => {
       createdAt: nowIso,
       updatedAt: nowIso,
     })
-    .returning();
+    .returning(ASK_CONV_META_COLUMNS);
   await bustConvList(deps, user.id);
 
   const projTitleVal = await lookupProjectTitle(deps.db, effProjectId);

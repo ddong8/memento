@@ -78,7 +78,7 @@ export const projectsApi = {
     deviceId?: string,
     /** messagesPerSession keeps only each session's latest few (0 = all);
      *  artifacts=false skips the plan/task documents the session picker never shows */
-    opts: { messagesPerSession?: number; artifacts?: boolean } = {},
+    opts: { messagesPerSession?: number; artifacts?: boolean; skipCache?: boolean } = {},
   ) => {
     const params = new URLSearchParams({
       session_offset: String(offset),
@@ -92,31 +92,38 @@ export const projectsApi = {
     }
     if (opts.messagesPerSession) params.set("max_messages_per_session", String(opts.messagesPerSession));
     if (opts.artifacts === false) params.set("artifacts", "false");
-    return apiFetch<{
-      project: { id: string; slug: string; title: string; source_path: string };
-      sessions: Array<{
-        session_id: string;
-        title: string;
-        conversation_id: string;
-        timestamp: string;
-        message_count: number;
-        file_size_bytes?: number;
-        estimated_tokens?: number;
-        compact_recommended?: boolean;
-        resume?: SessionResumeCost | null;
-        /** The device the session ran on, as the device list names it */
-        device_id?: string | null;
-        device_name?: string | null;
-        messages?: Array<{
-          role: string;
-          content: string;
-          timestamp?: string;
-          raw_type?: string;
-          subagent_name?: string;
-        }>;
-      }>;
-      total_sessions: number;
-    }>(`/api/projects/${projectId}/conversations?${params}`);
+    const path = `/api/projects/${projectId}/conversations?${params}`;
+    const keyPrefix = opts.skipCache ? "fresh" : "get";
+    return dedupeFetch(
+      `${keyPrefix}:${getApiBase()}${path}`,
+      () =>
+        apiFetch<{
+          project: { id: string; slug: string; title: string; source_path: string };
+          sessions: Array<{
+            session_id: string;
+            title: string;
+            conversation_id: string;
+            timestamp: string;
+            message_count: number;
+            file_size_bytes?: number;
+            estimated_tokens?: number;
+            compact_recommended?: boolean;
+            resume?: SessionResumeCost | null;
+            /** The device the session ran on, as the device list names it */
+            device_id?: string | null;
+            device_name?: string | null;
+            messages?: Array<{
+              role: string;
+              content: string;
+              timestamp?: string;
+              raw_type?: string;
+              subagent_name?: string;
+            }>;
+          }>;
+          total_sessions: number;
+        }>(path, opts.skipCache ? { skipCache: true, dedupInflight: true } : undefined),
+      opts.skipCache ? 0 : 3_000,
+    );
   },
   getSessionStats: (sessionId: string) =>
     apiFetch<{

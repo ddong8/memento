@@ -18,6 +18,8 @@ export interface CustomSelectOption {
 interface CustomSelectProps {
   value: string;
   onChange: (value: string) => void;
+  /** Optional callback fired right as the dropdown menu opens (e.g. on-demand session list refresh). */
+  onOpen?: () => void;
   options: CustomSelectOption[];
   placeholder?: string;
   ariaLabel?: string;
@@ -44,6 +46,7 @@ const DOT_COLORS: Record<NonNullable<CustomSelectOption["dot"]>, string> = {
 export function CustomSelect({
   value,
   onChange,
+  onOpen,
   options,
   placeholder = "请选择",
   ariaLabel,
@@ -139,6 +142,7 @@ export function CustomSelect({
       setQuery("");
       computePosition();
       setOpen(true);
+      onOpen?.();
     }
   };
 

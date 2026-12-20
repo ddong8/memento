@@ -90,6 +90,10 @@ export class FileWatcher {
   private readonly scannedStats = new Map<string, { mtimeMs: number; size: number }>();
   /** Per-target-dir set of watched files from the last scan, used to prune deleted/unwatched keys from `scannedStats`. */
   private readonly scannedByDir = new Map<string, Set<string>>();
+  /** Bounded concurrency directory scan queue so periodic rescans never walk 10+ tool roots simultaneously. */
+  private readonly scanQueue: Array<[string, string]> = [];
+  private readonly queuedScanDirs = new Set<string>();
+  private readonly activeScanDirs = new Set<string>();
   private rescan: NodeJS.Timeout | undefined;
   private targets = new Map<string, string>();
   private disposed = false;
@@ -163,7 +167,7 @@ export class FileWatcher {
     this.reconcileTimer.unref?.();
     for (const [dir, toolId] of targets) {
       this.watchDir(dir, toolId);
-      void this.scan(dir, toolId);
+      this.scheduleScan(dir, toolId);
     }
     this.ensureSqliteAcpWatchers();
     this.ensureNativeTitleWatchers();
@@ -187,7 +191,7 @@ export class FileWatcher {
         this.log(`Watching newly appeared ${toolId} directory: ${dir}`);
       }
     }
-    for (const [dir, toolId] of this.targets) void this.scan(dir, toolId);
+    for (const [dir, toolId] of this.targets) this.scheduleScan(dir, toolId);
     this.ensureSqliteAcpWatchers();
     for (const [dbPath, toolId] of this.sqliteTargets) void this.syncSqliteAcp(toolId, dbPath);
     this.ensureNativeTitleWatchers();
@@ -205,7 +209,7 @@ export class FileWatcher {
     this.uploadQueue.clearAllFailures();
     await this.state.saveOffsets(true);
     this.log("Resync: re-uploading all watched files");
-    for (const [dir, toolId] of this.targets) void this.scan(dir, toolId);
+    for (const [dir, toolId] of this.targets) this.scheduleScan(dir, toolId);
     for (const [dbPath, toolId] of this.sqliteTargets) void this.syncSqliteAcp(toolId, dbPath, { force: true });
     this.maybeHealAntigravity(true);
   }
@@ -255,6 +259,8 @@ export class FileWatcher {
     if (this.reconcileInterval) clearInterval(this.reconcileInterval);
     for (const t of this.sqliteDebounce.values()) clearTimeout(t);
     this.sqliteDebounce.clear();
+    this.scanQueue.length = 0;
+    this.queuedScanDirs.clear();
     this.uploadQueue.dispose();
     for (const w of this.watchers) w.close();
     await this.state.saveOffsets(true);
@@ -379,11 +385,33 @@ export class FileWatcher {
       });
       w.on("error", (e) => {
         this.handleWatchError(dir, e, w);
-        void this.scan(dir, toolId);
+        this.scheduleScan(dir, toolId);
       });
       this.watchers.push(w);
     } catch (e) {
       this.handleWatchError(dir, e);
+    }
+  }
+
+  /** Queues a directory scan with bounded concurrency (max 2) and deduplicates already-queued/running dirs. */
+  private scheduleScan(dir: string, toolId: string): void {
+    if (this.disposed || this.queuedScanDirs.has(dir) || this.activeScanDirs.has(dir)) return;
+    this.queuedScanDirs.add(dir);
+    this.scanQueue.push([dir, toolId]);
+    this.drainScanQueue();
+  }
+
+  private drainScanQueue(): void {
+    const MAX_CONCURRENT_SCANS = 2;
+    while (!this.disposed && this.activeScanDirs.size < MAX_CONCURRENT_SCANS && this.scanQueue.length > 0) {
+      const [dir, toolId] = this.scanQueue.shift()!;
+      this.queuedScanDirs.delete(dir);
+      if (this.activeScanDirs.has(dir)) continue;
+      this.activeScanDirs.add(dir);
+      void this.scan(dir, toolId).finally(() => {
+        this.activeScanDirs.delete(dir);
+        this.drainScanQueue();
+      });
     }
   }
 

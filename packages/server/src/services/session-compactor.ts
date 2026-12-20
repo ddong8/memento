@@ -63,9 +63,15 @@ export function estimateTokens(text: string): number {
   if (!text) return 0;
   let cjk = 0;
   let total = 0;
-  for (const ch of text) {
+  const len = text.length;
+  for (let i = 0; i < len; i++) {
+    const code = text.charCodeAt(i);
     total++;
-    const code = ch.codePointAt(0)!;
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i++;
+      continue;
+    }
     if ((code >= 0x4e00 && code <= 0x9fff) || (code >= 0x3040 && code <= 0x30ff) || (code >= 0xac00 && code <= 0xd7af)) cjk++;
   }
   const other = total - cjk;

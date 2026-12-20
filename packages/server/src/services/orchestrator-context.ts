@@ -63,7 +63,8 @@ export function estimateMessageTokens(msg: Record<string, unknown>): number {
   let tokens = 6; // structural framing overhead
   const content = msg.content;
   if (typeof content === "string") {
-    tokens += estimateTokens(content.replace(BASE64_IMAGE_RE, "[image]"));
+    const cleaned = content.includes("data:image/") ? content.replace(BASE64_IMAGE_RE, "[image]") : content;
+    tokens += estimateTokens(cleaned);
   } else if (Array.isArray(content)) {
     for (const part of content) {
       if (!part || typeof part !== "object") continue;
@@ -85,7 +86,7 @@ export function estimateMessageTokens(msg: Record<string, unknown>): number {
         tokens += estimateTokens(String(c.name ?? ""));
         if (c.args) {
           try {
-            tokens += estimateTokens(pyJson(c.args).slice(0, 1200));
+            tokens += estimateTokens(pyJsonPrefix(c.args, 1200));
           } catch (diagErr) {
             logServerDiagIfUnexpected("orchestrator-context.estimateMessageTokens.L88", diagErr);
           }
@@ -101,9 +102,70 @@ export function estimateMessageTokens(msg: Record<string, unknown>): number {
   return tokens;
 }
 
-/** json.dumps(v, ensure_ascii=False): ", " and ": " between items, as the Python estimate measured */
-function pyJson(v: unknown): string {
-  return JSON.stringify(v, null, 1).replace(/\n\s*/g, " ").replace(/\[ /g, "[").replace(/ \]/g, "]").replace(/\{ /g, "{").replace(/ \}/g, "}");
+/** Bounded Python-style `json.dumps(v, ensure_ascii=False)` prefix: stops at `maxChars` instead of serializing multi-MB payloads. */
+function pyJsonPrefix(v: unknown, maxChars: number): string {
+  let out = "";
+  const seen = new WeakSet<object>();
+
+  const write = (val: unknown): void => {
+    if (out.length >= maxChars) return;
+    if (val === null) {
+      out += "null";
+      return;
+    }
+    const t = typeof val;
+    if (t === "boolean") {
+      out += val ? "true" : "false";
+      return;
+    }
+    if (t === "number") {
+      out += Number.isFinite(val as number) ? String(val) : "null";
+      return;
+    }
+    if (t === "string") {
+      const s = val as string;
+      const remaining = maxChars - out.length;
+      out += JSON.stringify(s.length > remaining ? s.slice(0, remaining) : s);
+      return;
+    }
+    if (t !== "object") return;
+    const obj = val as Record<string, unknown>;
+    if (typeof (obj as { toJSON?: unknown }).toJSON === "function") {
+      write((obj as { toJSON: () => unknown }).toJSON());
+      return;
+    }
+    if (seen.has(obj)) throw new TypeError("Converting circular structure to JSON");
+    seen.add(obj);
+    if (Array.isArray(obj)) {
+      out += "[";
+      for (let i = 0; i < obj.length && out.length < maxChars; i++) {
+        if (i > 0) out += ", ";
+        const item = obj[i];
+        if (item === undefined || typeof item === "function" || typeof item === "symbol") {
+          out += "null";
+        } else {
+          write(item);
+        }
+      }
+      if (out.length < maxChars) out += "]";
+    } else {
+      out += "{";
+      let first = true;
+      for (const [k, child] of Object.entries(obj)) {
+        if (out.length >= maxChars) break;
+        if (child === undefined || typeof child === "function" || typeof child === "symbol") continue;
+        if (!first) out += ", ";
+        first = false;
+        out += `${JSON.stringify(k)}: `;
+        write(child);
+      }
+      if (out.length < maxChars) out += "}";
+    }
+    seen.delete(obj);
+  };
+
+  write(v);
+  return out.length > maxChars ? out.slice(0, maxChars) : out;
 }
 
 export function estimateMessagesTokens(messages: Record<string, unknown>[]): number {
@@ -347,12 +409,21 @@ export function buildAiContextStats(
     covered = 0;
     summary = "";
   }
-  const activeTurns = turns.slice(Math.max(0, covered - offset));
-  const asMessages = (list: HistoryTurn[]) => list as unknown as Record<string, unknown>[];
-  const estTokens = estimateMessagesTokens(asMessages(activeTurns)) + (summary ? estimateTokens(summary) : 0);
-  const rawTokens = estimateMessagesTokens(asMessages(turns));
+  const activeStart = Math.max(0, covered - offset);
+  let rawTokens = 0;
+  let activeTokens = 0;
   let totalChars = summary.length;
-  for (const t of activeTurns) totalChars += String(t.content || "").length;
+  for (let i = 0; i < turns.length; i++) {
+    const t = turns[i]!;
+    const tk = estimateMessageTokens(t as unknown as Record<string, unknown>);
+    rawTokens += tk;
+    if (i >= activeStart) {
+      activeTokens += tk;
+      totalChars += String(t.content || "").length;
+    }
+  }
+  const estTokens = activeTokens + (summary ? estimateTokens(summary) : 0);
+  const activeCount = Math.max(0, turns.length - activeStart);
   const usagePct = Math.min(100, Math.round((estTokens / AI_CONTEXT_WINDOW_TOKENS) * 1000) / 10);
   const status = estTokens > AI_HISTORY_BUDGET_TOKENS ? "overflow_risk" : estTokens > AI_HISTORY_AUTO_COMPACT_TOKENS * 0.7 ? "heavy" : "normal";
   return {
@@ -368,7 +439,7 @@ export function buildAiContextStats(
     compact_recommended: status !== "normal",
     conversation_id: convId,
     message_count: totalTurns,
-    active_message_count: activeTurns.length,
+    active_message_count: activeCount,
     covered_turns: covered,
     has_summary: Boolean(summary),
     summary_chars: summary.length,

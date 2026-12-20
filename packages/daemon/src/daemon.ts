@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { open, readFile, stat } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, join } from "node:path";
 
@@ -52,6 +52,8 @@ const COMMAND_POLL_MS = 30_000;
 const HEARTBEAT_MS = 2 * 60_000;
 /** Lines of the app's log file sent with upload_logs (the server keeps 600 in all). */
 const DEVICE_LOG_FILE_LINES = 400;
+/** Max trailing bytes read from desktop-daemon.log so multi-tens-of-MB logs never load whole into RAM. */
+const DEVICE_LOG_TAIL_BYTES = 256 * 1024;
 const WORKBUDDY_GATEWAY_SWEEP_MS = 5 * 60_000;
 const LOG_LIMIT = 200;
 
@@ -468,11 +470,26 @@ export class Daemon extends EventEmitter {
    */
   async uploadLogs(): Promise<void> {
     let fileLines: string[] = [];
+    let handle: Awaited<ReturnType<typeof open>> | undefined;
     try {
-      const text = await readFile(join(mementoDir(homeDir()), "logs", "desktop-daemon.log"), "utf8");
-      fileLines = text.split("\n").filter(Boolean).slice(-DEVICE_LOG_FILE_LINES);
+      handle = await open(join(mementoDir(homeDir()), "logs", "desktop-daemon.log"), "r");
+      const { size } = await handle.stat();
+      const readLen = Math.min(size, DEVICE_LOG_TAIL_BYTES);
+      if (readLen > 0) {
+        const start = size - readLen;
+        const buf = Buffer.allocUnsafe(readLen);
+        const { bytesRead } = await handle.read(buf, 0, readLen, start);
+        let text = buf.subarray(0, bytesRead).toString("utf8");
+        if (start > 0) {
+          const nl = text.indexOf("\n");
+          if (nl !== -1) text = text.slice(nl + 1);
+        }
+        fileLines = text.split("\n").filter(Boolean).slice(-DEVICE_LOG_FILE_LINES);
+      }
     } catch (err) {
       logDaemonDiagIfUnexpected("daemon.uploadLogs.readAppLog", err);
+    } finally {
+      await handle?.close().catch(() => {});
     }
     const lines = [...fileLines, "---- daemon (this run) ----", ...this.logs];
     const ok = await this.ingest?.uploadDeviceLog(lines);

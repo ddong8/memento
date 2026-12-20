@@ -136,26 +136,49 @@ export async function readLongLine(
   const chunks: Buffer[] = [];
   let kept = 0;
   let pos = offset;
+  let head: Buffer | null = null;
   let tail: Buffer = Buffer.alloc(0);
+  let lastByte = -1;
+  const keepTail = 32 * 1024;
   while (pos < size) {
-    const buf = Buffer.alloc(Math.min(4 * MAX_BATCH, size - pos));
-    const { bytesRead } = await handle.read(buf, 0, buf.length, pos);
+    const want = Math.min(MAX_BATCH, size - pos);
+    const buf = Buffer.allocUnsafe(want);
+    const { bytesRead } = await handle.read(buf, 0, want, pos);
     if (!bytesRead) break;
     const part = buf.subarray(0, bytesRead);
     const nl = part.indexOf(10);
     const piece = nl === -1 ? part : part.subarray(0, nl + 1);
-    if (kept + piece.length <= MAX_WHOLE_LINE) {
-      chunks.push(piece);
+    if (piece.length > 0) lastByte = piece[piece.length - 1]!;
+    if (head === null && kept + piece.length <= MAX_WHOLE_LINE) {
+      chunks.push(piece.length === buf.length ? buf : Buffer.from(piece));
       kept += piece.length;
     } else {
-      tail = Buffer.concat([tail, piece]).subarray(-32 * 1024);
+      if (head === null) {
+        // Past MAX_WHOLE_LINE: retain only the leading MAX_LINE bytes and immediately release accumulated chunks.
+        const headPieces: Buffer[] = [];
+        let need = MAX_LINE;
+        for (const c of chunks) {
+          if (need <= 0) break;
+          headPieces.push(c.length > need ? c.subarray(0, need) : c);
+          need -= Math.min(c.length, need);
+        }
+        head = Buffer.from(Buffer.concat(headPieces));
+        chunks.length = 0;
+      }
+      // Copy trailing 32 KB into a standalone Buffer so larger read slabs are never retained.
+      if (piece.length >= keepTail) {
+        tail = Buffer.from(piece.subarray(piece.length - keepTail));
+      } else {
+        const combined = Buffer.concat([tail, piece]);
+        tail = combined.length > keepTail ? Buffer.from(combined.subarray(combined.length - keepTail)) : combined;
+      }
     }
     pos += piece.length;
     if (nl !== -1) break;
   }
-  const ended = chunks.length > 0 && (chunks[chunks.length - 1]!.at(-1) === 10 || tail.at(-1) === 10);
+  const ended = lastByte === 10;
   if (!ended && !(toEof && pos > offset)) return null;
-  const bytes = tail.length ? Buffer.concat([chunks[0]!.subarray(0, MAX_LINE), Buffer.from("\n"), tail]) : Buffer.concat(chunks);
+  const bytes = head !== null ? Buffer.concat([head, Buffer.from("\n"), tail]) : Buffer.concat(chunks, kept);
   return { bytes, consumed: pos - offset };
 }
 

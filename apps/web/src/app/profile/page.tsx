@@ -1,9 +1,10 @@
 "use client";
 
-import { roleLabel } from "@/components/UserMenu";
+import dynamic from "next/dynamic";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
+import { roleLabel } from "@/lib/role-label";
 import { useAuth } from "@/lib/auth-context";
 import { logWebDiag } from "@/lib/diag-log";
 import { fmt, useI18n } from "@/lib/i18n";
@@ -11,14 +12,45 @@ import { api, getApiBase, openServerSwitchModal } from "@/lib/api-client";
 import { desktop } from "@/lib/desktop";
 import { Btn, Chip, Glass, SectionLabel, GhostInput, Skeleton } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
-import NotifySettings from "@/components/notify/NotifySettings";
-import { openMobileConnect, useStandaloneMobileConnect } from "@/components/server/MobileConnectModal";
-import { DevicesView } from "@/components/devices/DevicesView";
-import { CollectorView } from "@/components/collector/CollectorView";
-import { StatusView } from "@/components/status/StatusView";
-import { ProactiveAgentView } from "@/components/profile/ProactiveAgentView";
-import { LifeRhythmView } from "@/components/life/LifeRhythmView";
-import { LLMSettingsView } from "@/components/profile/LLMSettingsView";
+import { openMobileConnect, useStandaloneMobileConnect } from "@/components/server/mobile-connect-trigger";
+
+function ProfileTabFallback() {
+  return (
+    <div className="space-y-4">
+      <Skeleton width="100%" height={180} radius={20} />
+      <Skeleton width="100%" height={140} radius={20} />
+    </div>
+  );
+}
+
+const NotifySettings = dynamic(() => import("@/components/notify/NotifySettings"), {
+  ssr: false,
+  loading: () => <Skeleton width="100%" height={120} radius={20} />,
+});
+const DevicesView = dynamic(
+  () => import("@/components/devices/DevicesView").then((m) => m.DevicesView),
+  { ssr: false, loading: ProfileTabFallback },
+);
+const CollectorView = dynamic(
+  () => import("@/components/collector/CollectorView").then((m) => m.CollectorView),
+  { ssr: false, loading: ProfileTabFallback },
+);
+const StatusView = dynamic(
+  () => import("@/components/status/StatusView").then((m) => m.StatusView),
+  { ssr: false, loading: ProfileTabFallback },
+);
+const ProactiveAgentView = dynamic(
+  () => import("@/components/profile/ProactiveAgentView").then((m) => m.ProactiveAgentView),
+  { ssr: false, loading: ProfileTabFallback },
+);
+const LifeRhythmView = dynamic(
+  () => import("@/components/life/LifeRhythmView").then((m) => m.LifeRhythmView),
+  { ssr: false, loading: ProfileTabFallback },
+);
+const LLMSettingsView = dynamic(
+  () => import("@/components/profile/LLMSettingsView").then((m) => m.LLMSettingsView),
+  { ssr: false, loading: ProfileTabFallback },
+);
 
 type TabKey = "proactive" | "llm" | "life" | "account" | "devices" | "collector" | "health" | "admin";
 

@@ -209,8 +209,20 @@ const CLAUDE_MODEL_ALIASES: Array<{ label: string; model_id: string }> = [
   { label: "opusplan（规划用 Opus，执行用 Sonnet）", model_id: "opusplan" },
 ];
 
+const claudeQuotaInFlight = new Map<string, Promise<ToolQuotaInfo>>();
+
 /** Probe Claude Code for active subscription & account info with real usage utilization. */
 export async function probeClaudeCodeQuota(home = homeDir()): Promise<ToolQuotaInfo> {
+  const existing = claudeQuotaInFlight.get(home);
+  if (existing) return existing;
+  const task = probeClaudeCodeQuotaOnce(home).finally(() => {
+    if (claudeQuotaInFlight.get(home) === task) claudeQuotaInFlight.delete(home);
+  });
+  claudeQuotaInFlight.set(home, task);
+  return task;
+}
+
+async function probeClaudeCodeQuotaOnce(home: string): Promise<ToolQuotaInfo> {
   try {
     const own = home === homeDir();
     const claudeDir = (own && process.env.CLAUDE_CONFIG_DIR) || join(home, ".claude");

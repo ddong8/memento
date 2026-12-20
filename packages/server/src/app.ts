@@ -258,11 +258,13 @@ export function createApp(deps: Deps) {
     return compress({ threshold: 1000 })(c, next);
   });
   app.use("*", async (c, next) => {
-    // Skip automatic ETag on streams, /api/devices, /api/ask/conversations/:id, /api/metrics/prometheus, and proxied web pages
+    // Skip automatic ETag on streams, /api/devices, /api/ask/conversations/:id, /api/projects (list & conversations manage their own early ETag 304), /api/metrics/prometheus, and proxied web pages
     if (
       skipStreamMiddleware(c.req.path) ||
       c.req.path === "/api/devices" ||
       c.req.path === "/api/metrics/prometheus" ||
+      c.req.path === "/api/projects" ||
+      /^\/api\/projects\/[^/]+\/conversations$/.test(c.req.path) ||
       c.req.path.startsWith("/api/ask/conversations/") ||
       (webUpstream && !isServerOwnedPath(c.req.path))
     ) {

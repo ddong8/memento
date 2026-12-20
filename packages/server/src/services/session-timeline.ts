@@ -1458,6 +1458,9 @@ export async function syncNativeSessionTitle(
     if (convsUpdated > 0 && redis) {
       await cacheDeletePrefix(redis, `ask_conv_list:${opts.userId}:`).catch((diagErr) => { logServerDiagIfUnexpected("session-timeline.syncNativeSessionTitle.L1173", diagErr); });
     }
+    if (updatedDocs.length > 0 && redis) {
+      await cacheDeletePrefix(redis, `project:conv:v3:${opts.userId}:`).catch((diagErr) => { logServerDiagIfUnexpected("session-timeline.syncNativeSessionTitle.projectConvBust", diagErr); });
+    }
   }
   return { docsUpdated: updatedDocs.length, convsUpdated };
 }

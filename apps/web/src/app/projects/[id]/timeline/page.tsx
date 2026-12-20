@@ -175,13 +175,15 @@ export default function ProjectTimelinePage() {
       {!loading && sessions.length === 0 && (
         <div className="aurora-card" style={{ textAlign: "center", padding: 40, color: "var(--aurora-fg4)", fontSize: 13 }}>{t.timeline.noEvents}</div>
       )}
-      <ShareModal
-        open={shareOpen}
-        onClose={() => setShareOpen(false)}
-        kind="timeline"
-        targetId={projectId}
-        title={data?.project?.title || ""}
-      />
+      {shareOpen && (
+        <ShareModal
+          open={shareOpen}
+          onClose={() => setShareOpen(false)}
+          kind="timeline"
+          targetId={projectId}
+          title={data?.project?.title || ""}
+        />
+      )}
     </div>
   );
 }

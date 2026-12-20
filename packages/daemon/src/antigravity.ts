@@ -812,6 +812,60 @@ function closeTranscript(fd: number): void {
   }
 }
 
+const BG_SCAN_CHUNK_BYTES = 256 * 1024;
+const TAILER_CHUNK_BYTES = 2 * 1024 * 1024;
+const MAX_TAILER_STEP_SOURCES = 4_000;
+
+/**
+ * Streams a transcript file in bounded chunks (256 KB) and feeds each JSONL record into
+ * `AgyBackgroundState` without loading multi-tens-of-MB `transcript_full.jsonl` files whole into RAM.
+ */
+export function openBackgroundTasksFromFile(
+  filePath: string,
+  since: number,
+  parentId?: string,
+  childEnded?: (id: string) => boolean,
+  chunkBytes = BG_SCAN_CHUNK_BYTES,
+): string[] {
+  const state = new AgyBackgroundState();
+  const feedLine = (line: string) => {
+    if (!line.trim()) return;
+    let step: unknown;
+    try {
+      step = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (step && typeof step === "object" && !Array.isArray(step)) {
+      state.feed(step as Record<string, unknown>, since, parentId);
+    }
+  };
+  const fd = openSync(filePath, "r");
+  try {
+    const buf = Buffer.allocUnsafe(Math.max(4096, chunkBytes));
+    const decoder = new StringDecoder("utf8");
+    let remainder = "";
+    for (;;) {
+      const n = readSync(fd, buf, 0, buf.length, null);
+      if (n <= 0) break;
+      const chunk = remainder + decoder.write(buf.subarray(0, n));
+      let start = 0;
+      for (;;) {
+        const nl = chunk.indexOf("\n", start);
+        if (nl === -1) break;
+        feedLine(chunk.slice(start, nl));
+        start = nl + 1;
+      }
+      remainder = chunk.slice(start);
+    }
+    const tail = remainder + decoder.end();
+    if (tail) feedLine(tail);
+  } finally {
+    closeTranscript(fd);
+  }
+  return state.openIds(childEnded);
+}
+
 /**
  * The background tasks a run of Google's agy CLI in conversation `conversationId` left running
  * (see openBackgroundTasks); undefined when its transcript can't be read.
@@ -828,7 +882,7 @@ export function agyCliOpenBackgroundTasks(
     const logs = join(home, ".gemini", subdir, "brain", conversationId, ".system_generated", "logs");
     for (const name of ["transcript_full.jsonl", "transcript.jsonl"]) {
       try {
-        return openBackgroundTasks(readFileSync(join(logs, name), "utf8"), since, conversationId, id => childTranscriptEnded(id, home));
+        return openBackgroundTasksFromFile(join(logs, name), since, conversationId, (id) => childTranscriptEnded(id, home));
       } catch (err) {
         logDaemonDiagIfUnexpected("antigravity.readBgTranscript", err, { file: name });
       }
@@ -902,7 +956,7 @@ export class AgyCliTranscriptTailer {
         let fd: number | undefined;
         try {
           fd = openSync(file, "r");
-          const buf = Buffer.allocUnsafe(Math.min(info.size - cursor.offset, 2 * 1024 * 1024));
+          const buf = Buffer.allocUnsafe(Math.min(info.size - cursor.offset, TAILER_CHUNK_BYTES));
           const read = readSync(fd, buf, 0, buf.length, cursor.offset);
           if (read <= 0) continue;
           cursor.offset += read;
@@ -933,6 +987,10 @@ export class AgyCliTranscriptTailer {
                 const key = [row.step_index, row.type, row.status, row.created_at, calls].join(":");
                 const previous = this.stepSources.get(key);
                 if (previous && previous !== name) continue;
+                if (!this.stepSources.has(key) && this.stepSources.size >= MAX_TAILER_STEP_SOURCES) {
+                  const oldest = this.stepSources.keys().next().value;
+                  if (oldest !== undefined) this.stepSources.delete(oldest);
+                }
                 this.stepSources.set(key, name);
               }
               steps.push(row);

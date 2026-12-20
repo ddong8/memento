@@ -11,11 +11,8 @@ import { I18nProvider, useI18n } from "@/lib/i18n/provider";
 import { isLocale } from "@/lib/i18n/loader";
 import type { Locale } from "@/lib/i18n/types";
 import { SidebarProvider, useSidebar } from "@/lib/sidebar-context";
-import Sidebar from "@/components/layout/Sidebar";
-import Header from "@/components/layout/Header";
 import RouteKeepAlive from "@/components/layout/RouteKeepAlive";
 import { AuroraBackdrop } from "@/components/aurora/AuroraBackdrop";
-import ActiveRunsMonitor from "@/components/agent/ActiveRunsMonitor";
 import { GlobalDialogHost } from "@/components/ui/ConfirmDialog";
 import { reloadIfNewBuild, watchForNewBuild } from "@/lib/build-update";
 import { consumePendingServerSwitchModal } from "@/lib/server-endpoint";
@@ -27,6 +24,11 @@ import { readLastAskConversationId, setLastAskConversationId } from "@/lib/ask/l
 const CommandPalette = dynamic(() => import("@/components/CommandPalette"), { ssr: false });
 const ServerSwitchModal = dynamic(() => import("@/components/server/ServerSwitchModal"), { ssr: false });
 const MobileConnectModal = dynamic(() => import("@/components/server/MobileConnectModal"), { ssr: false });
+// Authenticated-only chrome: dynamically split so public landing ("/"), "/auth/*", and "/s/*"
+// never download Sidebar, UserMenu, Header, or ActiveRunsMonitor in their initial JS bundle.
+const Sidebar = dynamic(() => import("@/components/layout/Sidebar"), { ssr: false });
+const Header = dynamic(() => import("@/components/layout/Header"), { ssr: false });
+const ActiveRunsMonitor = dynamic(() => import("@/components/agent/ActiveRunsMonitor"), { ssr: false });
 
 const SERVER_LOCALE: Locale = "zh-CN";
 
@@ -151,11 +153,9 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
       <I18nProvider locale={locale} onLocaleChange={handleSetLocale}>
         <DocumentLocaleSync pathname={pathname} />
         <AuthProvider>
-          <PluginProvider>
-            <AuroraBackdrop />
-            <GlobalDialogHost />
-            <AppShell>{children}</AppShell>
-          </PluginProvider>
+          <AuroraBackdrop />
+          <GlobalDialogHost />
+          <AppShell>{children}</AppShell>
         </AuthProvider>
       </I18nProvider>
     </ThemeProvider>
@@ -380,18 +380,20 @@ function AppShell({ children }: { children: React.ReactNode }) {
       {!isAuthedApp ? (
         <main className="min-h-dvh">{children}</main>
       ) : (
-        <SidebarProvider>
-          <DeviceProvider>
-            {/* Global Cmd/Ctrl+K search. Inside DeviceProvider (it reads the device
-                filter) and inside the authed branch, so it never mounts on the
-                landing or public share pages. */}
-            {commandPaletteMounted && <CommandPalette initialOpen />}
-            <ActiveRunsMonitor />
-            <AppShellInner sidebarOpen={sidebarOpen} setSidebarOpen={setSidebarOpen}>
-              {children}
-            </AppShellInner>
-          </DeviceProvider>
-        </SidebarProvider>
+        <PluginProvider>
+          <SidebarProvider>
+            <DeviceProvider>
+              {/* Global Cmd/Ctrl+K search. Inside DeviceProvider (it reads the device
+                  filter) and inside the authed branch, so it never mounts on the
+                  landing or public share pages. */}
+              {commandPaletteMounted && <CommandPalette initialOpen />}
+              <ActiveRunsMonitor />
+              <AppShellInner sidebarOpen={sidebarOpen} setSidebarOpen={setSidebarOpen}>
+                {children}
+              </AppShellInner>
+            </DeviceProvider>
+          </SidebarProvider>
+        </PluginProvider>
       )}
     </>
   );

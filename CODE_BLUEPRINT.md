@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `4c5d3b8b` · Updated: `2026-12-20`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `eb39fa32` · Updated: `2026-12-20`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 406 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 390 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `4c5d3b8b` (2026-12-20): perf(memento): 全栈性能优化（补齐删除消息迁移表、图谱/向量查询提速、清理冗余索引、/ask 减重与桌面后台降耗），准备 v1.0.227
+- 最近改动 (Latest): `eb39fa32` (2026-12-20): fix(server): 图谱长词命中 0 行时允许短词回落检索，确保 2 字中文关键词零召回损失
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-ASK`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-CONFIG-LOCK`, `R-SHOW-TIMES`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -759,7 +759,7 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (12 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (11 commits)
 - [`packages/daemon/assets/agy_acp.mjs`](packages/daemon/assets/agy_acp.mjs) (9 commits)
 - [`CHANGELOG.md`](CHANGELOG.md) (8 commits)
 - [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (8 commits)
@@ -791,12 +791,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `eb39fa32` (2026-12-20): fix(server): 图谱长词命中 0 行时允许短词回落检索，确保 2 字中文关键词零召回损失
 - `4c5d3b8b` (2026-12-20): perf(memento): 全栈性能优化（补齐删除消息迁移表、图谱/向量查询提速、清理冗余索引、/ask 减重与桌面后台降耗），准备 v1.0.227
 - `f6db99d8` (2026-12-20): fix(ask): 默认关闭完成守门员并移除直连任务交付前拦截与提醒条
 - `a8d9803d` (2026-12-20): fix(server): 避免 Darwin 设备名误判为 Windows 并保护跨设备源码路径
 - `7270e999` (2026-12-20): fix(ask): 补齐对话配置锁定前后端强防线与文档事实源校准，根治跨项目设备串台
 - `3ce4d001` (2026-12-20): chore(deploy): 升级 filmkit 镜像至 v3.7.0
-- `5ec76dd3` (2026-12-20): fix(server): 彻底根治会话时间线乱序与带图/附件/执行机前缀重复气泡（TIMELINE_FMT_VERSION=10）
 
 ## 10. Key Environment Variables & Configuration
 

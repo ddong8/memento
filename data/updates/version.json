@@ -1,7 +1,8 @@
 {
   "version": "1.0.225",
   "title": "Memento v1.0.225",
-  "release_notes": "1) 生产数据库 PITR 基础备份接入每日定时刷新与原子校验，与 72h WAL 连续归档形成全自动任意时间点恢复闭环。\n2) 升级服务端 Hono 至 5.0.3（修复两项安全公告）、采集端 node-pty 至 1.2.0-beta.19、全仓 ESLint 10.17.0 与最新 SHA 锁定 GitHub Actions。\n3) embedding 镜像升级至 python:3.12.16-slim，并在 Dependabot 中锁定 Python 3.12 与 Expo SDK 兼容版本避免破坏性更新。",
+  "release_notes_version": "1.0.226",
+  "release_notes": "1) 消除桌面端收起配置栏时问答输入框上方出现双横线的界面瑕疵，桌面与移动端均统一为单分割线。\n2) 彻底根治长任务运行至 3 小时左右被服务端定时清理误杀的问题：新增设备 25s WS 心跳活跃任务上报与跨副本活动时间戳续期、发版交接期间保留 Redis 监听租约、以及 Redis 暂不可用时的 fail-safe 保护。",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.225-win-x64.zip",

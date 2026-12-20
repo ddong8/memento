@@ -228,6 +228,7 @@ export async function runOnDevice(
     .returning();
 
   const streamQ = await wsManager.subscribeTask(taskId);
+  let detached = false;
   try {
     const { sent: delivered } = await deliverTask(db, task!, machine, { waitForReconnect: true });
     if (!delivered) return { status: "failed", task_id: taskId, error: `设备「${machine.name}」当前离线或无法连接。` };
@@ -237,6 +238,7 @@ export async function runOnDevice(
     const deadline = createTaskDeadline({ action: opts.action, timeoutMs: timeoutSec * 1000 });
     while (!deadline.expired()) {
       if (isDetached(opts.signal)) {
+        detached = true;
         return { status: "detached", task_id: taskId, device_id: deviceId, device_name: machine.name, action: opts.action, events: liveEvents.slice(-800) };
       }
       if (opts.signal?.aborted) {
@@ -295,7 +297,7 @@ export async function runOnDevice(
       events: liveEvents.slice(-800),
     };
   } finally {
-    await wsManager.unsubscribeTask(taskId);
+    await wsManager.unsubscribeTask(taskId, { keepClusterClaim: detached });
   }
 }
 

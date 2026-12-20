@@ -822,7 +822,8 @@ export class WsTaskClient {
         this.terminateStaleSocket(ws, `内网 WebSocket 心跳超时（${Math.round(idleMs / 1000)}s 无响应）`);
         return;
       }
-      this.sendJson({ type: "ping" });
+      const activeTaskIds = this.runner.activeTaskIds;
+      this.sendJson(activeTaskIds.length > 0 ? { type: "ping", running_task_ids: activeTaskIds } : { type: "ping" });
       if (++count % QUOTA_EVERY_PINGS === 0) {
         void this.reportCapabilities();
         void this.reportQuotas();

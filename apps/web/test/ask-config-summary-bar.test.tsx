@@ -39,10 +39,13 @@ describe("ask settings summary bar", () => {
     document.body.appendChild(host);
     const root = createRoot(host);
     await act(async () => root.render(<AskConfigSummaryBar {...props} />));
+    const rootEl = host.firstElementChild as HTMLElement;
     const text = host.textContent || "";
     expect(text).toContain("Claude Code");
     expect(text).toContain("opus-5-5");
-    await act(async () => (host.firstElementChild as HTMLElement).click());
+    // Divider belongs solely to `.ask-compose-row` (border-top); summary bar must not draw a second line.
+    expect(rootEl.style.borderBottom).toBe("");
+    await act(async () => rootEl.click());
     expect(toggle).toHaveBeenCalled();
     act(() => root.unmount());
   });

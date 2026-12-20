@@ -235,7 +235,8 @@ export async function runTaskProcess(spec: RunSpec, timeoutSeconds: number, hook
 
   const armStallWatchdog = () => {
     if (stallTimer) clearTimeout(stallTimer);
-    // If process runs for 5 minutes with zero output, send a progress heartbeat alert
+    // Emit a periodic progress heartbeat every 5 minutes of quiet execution so multi-hour silent
+    // background tasks keep server activity timestamps fresh until completion.
     stallTimer = setTimeout(() => {
       if (exited || stopped()) return;
       const bgCount = Math.max(agyIdleBackgroundCount, parser?.activeBackgroundTasks.size ?? 0);
@@ -244,7 +245,9 @@ export async function runTaskProcess(spec: RunSpec, timeoutSeconds: number, hook
           ? `后台任务运行中（当前 ${bgCount} 个），主回复已输出，等待结果后自动继续`
           : "进程正在静默运行中（超过 5 分钟无新输出，可能处于深度计算或等待输入）",
       );
+      armStallWatchdog();
     }, 300_000);
+    stallTimer.unref?.();
   };
 
   // Activity-based watchdog: refreshed whenever process produces stdout/stderr, disabled if timeoutSeconds <= 0

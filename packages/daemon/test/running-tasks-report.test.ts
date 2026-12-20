@@ -42,4 +42,25 @@ describe("what the daemon runs, reported after a (re)connect", () => {
     expect(report!.uptime_ms as number).toBeGreaterThan(0);
     client.dispose();
   });
+
+  it("includes active running_task_ids in periodic WS ping frames so long multi-hour tasks stay alive on server", async () => {
+    const client = new WsTaskClient(config, () => {}, () => {}, { pingIntervalMs: 20, staleTimeoutMs: 5_000 });
+    const frames: Record<string, unknown>[] = [];
+    (client as unknown as { ws: unknown }).ws = {
+      readyState: 1,
+      send: (s: string) => frames.push(JSON.parse(s)),
+      close: () => {},
+      removeAllListeners: () => {},
+      terminate: () => {},
+    };
+    (client as unknown as { lastActivityAt: number }).lastActivityAt = Date.now();
+    (client.runner as unknown as { accepted: Set<string> }).accepted.add("t-long-3h");
+    (client as unknown as { startPing: () => void }).startPing();
+    await new Promise((r) => setTimeout(r, 45));
+    client.dispose();
+
+    const pingWithTasks = frames.find((f) => f.type === "ping" && Array.isArray(f.running_task_ids));
+    expect(pingWithTasks).toBeDefined();
+    expect(pingWithTasks!.running_task_ids).toEqual(["t-long-3h"]);
+  });
 });

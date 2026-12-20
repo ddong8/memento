@@ -6,6 +6,7 @@ import { and, eq, inArray, isNull, lt } from "drizzle-orm";
 import { deviceTasks } from "../db/pulled/schema";
 import { formatErr, logErrorThrottled } from "../lib/throttled-log";
 import { pgMs } from "../pytime";
+import { CLAIM_PREFIX } from "./ask-run-remote";
 import { cluster } from "./cluster";
 import { mergeDue } from "./content-staging";
 import { runAllUsersNightlyDreaming } from "./dreaming-service";
@@ -120,9 +121,9 @@ const TZ = "Asia/Shanghai";
 
 // 12) close-stale-tasks (9,19,29,39,49,59 * * * *)
 export function overdueTaskReason(
-  t: { status: string; createdAt: string | null; dispatchedAt: string | null; timeoutSeconds: number | null },
+  t: { action?: string | null; status: string; createdAt: string | null; dispatchedAt: string | null; timeoutSeconds: number | null },
   nowMs = Date.now(),
-  opts?: { watched?: boolean },
+  opts?: { watched?: boolean; lastActivityMs?: number | null; activeRun?: boolean },
 ): string | null {
   const graceMs = 3600_000;
   const openEndedMs = 24 * 3600_000;
@@ -134,13 +135,26 @@ export function overdueTaskReason(
     return nowMs - createdMs > openEndedMs ? "后台任务超过 24 小时没有新的回报，已由服务端结束跟踪" : null;
   }
   const startedMs = pgMs(t.dispatchedAt || t.createdAt) ?? nowMs;
-  // Active tasks with a live watcher (directAgentStream / runOnDevice) use activity-based timeouts:
-  // never prematurely reap them at timeout + 1h wall clock; only enforce the 24h absolute ceiling.
-  if (opts?.watched) {
-    const maxWallMs = Math.max(openEndedMs, t.timeoutSeconds && t.timeoutSeconds > 0 ? t.timeoutSeconds * 1000 + graceMs : openEndedMs);
+  const budgetMs = t.timeoutSeconds && t.timeoutSeconds > 0 ? t.timeoutSeconds * 1000 : openEndedMs;
+  const maxWallMs = Math.max(openEndedMs, t.timeoutSeconds && t.timeoutSeconds > 0 ? budgetMs + graceMs : openEndedMs);
+  // Active tasks with a live watcher or an active/handing-over conversation run use activity-based
+  // timeouts: never prematurely reap them at timeout + 1h wall clock; only enforce the 24h ceiling.
+  if (opts?.watched || opts?.activeRun) {
     return nowMs - startedMs > maxWallMs ? "长任务已持续超过 24 小时上限，已由服务端结束跟踪" : null;
   }
-  const budgetMs = t.timeoutSeconds && t.timeoutSeconds > 0 ? t.timeoutSeconds * 1000 : openEndedMs;
+  // If the device recently reported task activity (task_chunk / agent_event / task_progress / WS ping
+  // running_task_ids), measure silence from lastActivityMs instead of wall-clock startedMs so multi-hour
+  // tasks (>3h) are never falsely reaped during rolling deploys, handover windows, or async dispatch.
+  const isAgent = !t.action || t.action === "agent";
+  if (isAgent && typeof opts?.lastActivityMs === "number" && Number.isFinite(opts.lastActivityMs) && opts.lastActivityMs > startedMs) {
+    if (nowMs - startedMs > maxWallMs) {
+      return "长任务已持续超过 24 小时上限，已由服务端结束跟踪";
+    }
+    if (nowMs - opts.lastActivityMs <= budgetMs + graceMs) {
+      return null;
+    }
+    return "超过超时时间仍未收到设备回报（设备可能已离线或重启），已由服务端结束";
+  }
   if (nowMs - startedMs > budgetMs + graceMs) {
     return "超过超时时间仍未收到设备回报（设备可能已离线或重启），已由服务端结束";
   }
@@ -155,16 +169,38 @@ export async function runCloseStaleTasks(deps: SchedulerDeps) {
     .select()
     .from(deviceTasks)
     .where(and(inArray(deviceTasks.status, ["queued", "running", "still_running"]), isNull(deviceTasks.finishedAt), lt(deviceTasks.createdAt, cutoffIso)));
+  const redisConfigured = Boolean(deps.settings?.redisUrl);
   let closed = 0;
   const nowIso = new Date(nowMs).toISOString();
   for (const t of openTasks) {
-    const watched = t.status === "running" ? await wsManager.isWatched(t.id).catch(() => false) : false;
-    const reason = overdueTaskReason(t, nowMs, { watched });
+    let watched = false;
+    let lastActivityMs: number | null = null;
+    let activeRun = false;
+    if (t.status === "running") {
+      // Fail safe: if cluster Redis is configured but temporarily disconnected, skip reaping running tasks
+      // rather than assuming they are unwatched and killing healthy multi-hour tasks.
+      if (redisConfigured && !cluster.available) continue;
+      try {
+        watched = await wsManager.isWatched(t.id);
+        if (!watched) {
+          lastActivityMs = await wsManager.getTaskActivityMs(t.id);
+          const pl = t.payload && typeof t.payload === "object" && !Array.isArray(t.payload) ? (t.payload as Record<string, unknown>) : null;
+          const convId = typeof pl?.conversation_id === "string" ? pl.conversation_id.trim() : "";
+          if (convId) {
+            activeRun = (await cluster.owner(CLAIM_PREFIX + convId)) !== null;
+          }
+        }
+      } catch {
+        // Transient Redis/cluster read error: fail safe and retry on the next 10-minute tick.
+        continue;
+      }
+    }
+    const reason = overdueTaskReason(t, nowMs, { watched, lastActivityMs, activeRun });
     if (!reason) continue;
     await deps.db
       .update(deviceTasks)
       .set({ status: "timeout", error: t.error ? `${t.error}\n${reason}` : reason, finishedAt: nowIso })
-      .where(eq(deviceTasks.id, t.id));
+      .where(and(eq(deviceTasks.id, t.id), isNull(deviceTasks.finishedAt), inArray(deviceTasks.status, ["queued", "running", "still_running"])));
     closed++;
   }
   return { open: openTasks.length, closed };

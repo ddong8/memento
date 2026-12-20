@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { UserRow } from "../src/auth/current-user";
 import type { Deps } from "../src/context";
+import { askRuns } from "../src/services/ask-runs";
 import * as askStore from "../src/services/ask-store";
 import { directAgentStream } from "../src/services/ask-stream";
+import { cluster } from "../src/services/cluster";
 import { createTaskDeadline, MAX_AGENT_WALL_MS } from "../src/services/orchestrator";
 import { overdueTaskReason, runCloseStaleTasks } from "../src/services/scheduler";
 import { wsManager } from "../src/services/ws-manager";
@@ -269,5 +271,100 @@ describe("long-running agent activity-based timeouts & stale reaper protection",
     expect(finishedOutput).toContain('"status":"succeeded"');
     expect(finishedOutput).toContain("全部通过");
     expect(finishedOutput).not.toContain('"status":"timeout"');
+  });
+
+  it("overdueTaskReason & runCloseStaleTasks protect unwatched multi-hour agent tasks with live device activity, active conversation runs, handover claims, or Redis outage", async () => {
+    const mk = (ageMs: number, timeoutSeconds = 7200, action = "agent") => ({
+      action,
+      status: "running",
+      createdAt: new Date(NOW - ageMs).toISOString(),
+      dispatchedAt: new Date(NOW - ageMs).toISOString(),
+      timeoutSeconds,
+    });
+
+    // 1) Unwatched 4-hour agent task with fresh device activity (1 minute ago) -> SPARED!
+    expect(overdueTaskReason(mk(4 * 3600_000), NOW, { watched: false, lastActivityMs: NOW - 60_000 })).toBeNull();
+    // 2) Unwatched 4-hour agent task whose conversation still holds an active/handing-over run claim -> SPARED!
+    expect(overdueTaskReason(mk(4 * 3600_000), NOW, { watched: false, activeRun: true })).toBeNull();
+    // 3) Unwatched 10-hour agent task with last activity 3.5 hours ago (> 2h + 1h silence) -> REAPED!
+    expect(overdueTaskReason(mk(10 * 3600_000), NOW, { watched: false, lastActivityMs: NOW - 3.5 * 3600_000 })).toContain("超过超时时间");
+    // 4) Unwatched 25-hour agent task even with fresh activity -> hits 24h ceiling cleanly!
+    expect(overdueTaskReason(mk(25 * 3600_000), NOW, { watched: false, lastActivityMs: NOW - 60_000 })).toContain("24 小时");
+    // 5) Shell task ignores lastActivityMs and keeps strict wall-clock reaping!
+    expect(overdueTaskReason(mk(4 * 3600_000, 600, "shell"), NOW, { watched: false, lastActivityMs: NOW - 10_000 })).toBeTruthy();
+
+    // 6) unsubscribeTask({ keepClusterClaim: true }) preserves cluster claim during rolling handover
+    const handoverTaskId = "66666666-6666-4666-8666-666666666666";
+    const disownSpy = vi.spyOn(cluster, "disown").mockResolvedValue();
+    const forgetSpy = vi.spyOn(cluster, "forget").mockImplementation(() => {});
+    await wsManager.subscribeTask(handoverTaskId);
+    await wsManager.unsubscribeTask(handoverTaskId, { keepClusterClaim: true });
+    expect(forgetSpy).toHaveBeenCalledWith(`taskwait:${handoverTaskId}`);
+    expect(disownSpy).not.toHaveBeenCalled();
+
+    // 7) runCloseStaleTasks spares an unwatched 4h agent task that has recent touchTaskActivity,
+    //    and fails safe (skips reaping running tasks) when Redis is configured but temporarily unavailable.
+    const activeByHeartbeatId = "77777777-7777-4777-8777-777777777777";
+    const deadTaskId = "88888888-8888-4888-8888-888888888888";
+    const fourHoursAgo = new Date(Date.now() - 4 * 3600_000).toISOString();
+    const openRows = [
+      { id: activeByHeartbeatId, action: "agent", status: "running", createdAt: fourHoursAgo, dispatchedAt: fourHoursAgo, timeoutSeconds: 7200, error: null, payload: {} },
+      { id: deadTaskId, action: "agent", status: "running", createdAt: fourHoursAgo, dispatchedAt: fourHoursAgo, timeoutSeconds: 7200, error: null, payload: {} },
+    ];
+    const updatedIds: string[] = [];
+    const extractIds = (node: unknown): string[] => {
+      if (!node || typeof node !== "object") return [];
+      const out: string[] = [];
+      const chunks = (node as { queryChunks?: unknown[] }).queryChunks;
+      if (Array.isArray(chunks)) {
+        for (const ch of chunks) {
+          if (ch && typeof ch === "object" && "value" in ch && typeof (ch as { value?: unknown }).value === "string") {
+            out.push((ch as { value: string }).value);
+          } else {
+            out.push(...extractIds(ch));
+          }
+        }
+      }
+      return out;
+    };
+    const fakeDb = {
+      select: () => ({ from: () => ({ where: async () => openRows }) }),
+      update: () => ({
+        set: () => ({
+          where: async (cond: unknown) => {
+            for (const v of extractIds(cond)) {
+              if (v === activeByHeartbeatId || v === deadTaskId) updatedIds.push(v);
+            }
+            return [];
+          },
+        }),
+      }),
+    };
+
+    wsManager.touchTaskActivity(activeByHeartbeatId, Date.now());
+    try {
+      // Redis configured + cluster unavailable -> fail-safe skip ALL running tasks (closed === 0)
+      const prevAvail = cluster.available;
+      cluster.available = false;
+      try {
+        const skipped = await runCloseStaleTasks({
+          db: fakeDb as never,
+          settings: { redisUrl: "redis://127.0.0.1:6379" } as never,
+          redis: () => null,
+        });
+        expect(skipped).toEqual({ open: 2, closed: 0 });
+        expect(updatedIds).toEqual([]);
+      } finally {
+        cluster.available = prevAvail;
+      }
+
+      // Single-process / healthy mode -> spares activeByHeartbeatId (live touchTaskActivity), reaps only deadTaskId
+      const res = await runCloseStaleTasks({ db: fakeDb as never, settings: {} as never, redis: () => null });
+      expect(res).toEqual({ open: 2, closed: 1 });
+      expect(updatedIds).toEqual([deadTaskId]);
+    } finally {
+      wsManager.clearTaskActivity(activeByHeartbeatId);
+    }
+    expect(typeof askRuns.isDraining).toBe("function");
   });
 });

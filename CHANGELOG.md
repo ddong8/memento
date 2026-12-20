@@ -4,6 +4,11 @@
 
 ---
 
+## v1.0.226 (2026-12-20 消除对话输入框双横线、彻底根治长任务 3 小时误杀中断)
+
+- 问答界面细节：移除 AskConfigSummaryBar 冗余下边框并统一 .ask-compose-row 顶部单分割线，消除桌面端收起配置栏时输入框上方出现两条横线的问题（桌面/移动端折叠与展开态均保持单线一致）。
+- 长任务 3 小时防误杀闭环：服务端 wsManager 对任务流事件、running_tasks 与设备 25s WS ping 携带的 running_task_ids 统一节流刷新跨副本活动时间戳（taskact，4 小时 TTL）；滚动发版交接退出（detached）时保留 Redis taskwait 租约不提前删除；close-stale-tasks 综合核验监听态、活动时间戳与会话活跃认领（Redis 暂不可用时 fail-safe 跳过），并升级 daemon 静默心跳为周期续报与异步 start_agent_task 默认 7200s 预算，彻底消除长任务在 3 小时（2h+1h）被定时清理误掐断的问题。
+
 ## v1.0.225 (2026-12-20 PITR 每日自动基础备份、Hono 5 安全升级与依赖工具链治理)
 
 - 容灾与备份自动化：增强 scripts/pg-wal-archive.sh 支持原子化 PITR 基础备份校验与 --basebackup-if-stale 幂等刷新，接入每日 05:10 定时备份任务自动维护 72h WAL 窗口内的可恢复基础备份。

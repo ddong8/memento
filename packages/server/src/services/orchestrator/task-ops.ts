@@ -97,7 +97,8 @@ export async function startTaskOnDevice(
       sysAppend = `【目标设备就绪环境指纹画像】\n${envSummary}`;
     }
   }
-  const timeoutSec = Math.min(7200, Math.max(30, opts.timeoutSeconds ?? (action === "shell" ? 300 : 1800)));
+  const maxTimeoutSec = action === "agent" ? 86400 : 3600;
+  const timeoutSec = Math.min(maxTimeoutSec, Math.max(30, opts.timeoutSeconds ?? (action === "shell" ? 300 : 7200)));
   const taskId = randomUUID();
   const payload: Record<string, unknown> = {
     ...(action === "shell"

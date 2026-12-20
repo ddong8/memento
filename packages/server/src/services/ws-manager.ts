@@ -9,6 +9,10 @@ import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const DEVICE = "device:";
 export const TASK_WAITER = "taskwait:";
+export const TASK_ACTIVITY = `${PREFIX}taskact:`;
+export const TASK_ACTIVITY_TTL_S = 4 * 3600;
+const TASK_ACTIVITY_WRITE_INTERVAL_MS = 30_000;
+const MAX_TASK_ACTIVITY_ENTRIES = 5000;
 export const CANCEL_LATER = `${PREFIX}cancel-later:`;
 export const CANCEL_LATER_TTL = 86400;
 export const PRESENCE = `${PREFIX}presence`;
@@ -106,6 +110,7 @@ export class DeviceConnectionManager {
   private readonly pendingFileRequests = new Map<string, PendingReq>();
   private remote = new Map<string, string>();
   private readonly remoteTasks = new Map<string, { pod: string; expiresAt: number }>();
+  private readonly taskActivityLocal = new Map<string, { at: number; writtenAt: number }>();
   private readonly cancelLater = new Map<string, Set<string>>();
   private touched: Set<string> | null = null;
   private refresher: NodeJS.Timeout | null = null;
@@ -259,6 +264,11 @@ export class DeviceConnectionManager {
 
   isOnline(deviceId: string): boolean {
     return this.hasDevice(deviceId);
+  }
+
+  async isOnlineAsync(deviceId: string): Promise<boolean> {
+    if (this.hasDevice(deviceId)) return true;
+    return (await this.cl.owner(DEVICE + deviceId)) !== null;
   }
 
   hasOnlineDevices(): boolean {
@@ -479,17 +489,65 @@ export class DeviceConnectionManager {
     return q;
   }
 
-  async unsubscribeTask(taskId: string): Promise<void> {
+  async unsubscribeTask(taskId: string, opts?: { keepClusterClaim?: boolean }): Promise<void> {
     const q = this.taskQueues.get(taskId);
     this.taskQueues.delete(taskId);
     q?.close();
     this.taskConnections.delete(taskId);
     this.remoteTasks.delete(taskId);
+    if (opts?.keepClusterClaim) {
+      // Rolling handover: stop renewing locally without deleting the Redis key so the 60s TTL
+      // shields the task from stale-reaper until the adopting replica calls subscribeTask().
+      this.cl.forget(TASK_WAITER + taskId);
+      return;
+    }
     await this.cl.disown(TASK_WAITER + taskId);
   }
 
   async isWatched(taskId: string): Promise<boolean> {
     return this.taskQueues.has(taskId) || (await this.cl.owner(TASK_WAITER + taskId)) !== null;
+  }
+
+  /** Records live device activity for a running task (in-memory + throttled Redis TTL) across all replicas. */
+  touchTaskActivity(taskId: string, nowMs = Date.now()): void {
+    if (!taskId) return;
+    const prev = this.taskActivityLocal.get(taskId);
+    const shouldWrite = !prev || nowMs - prev.writtenAt >= TASK_ACTIVITY_WRITE_INTERVAL_MS;
+    if (!prev && this.taskActivityLocal.size >= MAX_TASK_ACTIVITY_ENTRIES) {
+      const oldestKey = this.taskActivityLocal.keys().next().value;
+      if (oldestKey) this.taskActivityLocal.delete(oldestKey);
+    }
+    this.taskActivityLocal.set(taskId, {
+      at: Math.max(nowMs, prev?.at ?? 0),
+      writtenAt: shouldWrite ? nowMs : (prev?.writtenAt ?? nowMs),
+    });
+    if (shouldWrite) {
+      const r = this.cl.redis;
+      if (r) {
+        void r.set(TASK_ACTIVITY + taskId, String(nowMs), "EX", TASK_ACTIVITY_TTL_S).catch((diagErr) => {
+          logServerDiagIfUnexpected("ws-manager.touchTaskActivity", diagErr);
+        });
+      }
+    }
+  }
+
+  clearTaskActivity(taskId: string): void {
+    this.taskActivityLocal.delete(taskId);
+  }
+
+  async getTaskActivityMs(taskId: string): Promise<number | null> {
+    let best = this.taskActivityLocal.get(taskId)?.at ?? null;
+    const r = this.cl.redis;
+    if (r) {
+      const raw = await r.get(TASK_ACTIVITY + taskId);
+      if (raw) {
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          best = best === null ? parsed : Math.max(best, parsed);
+        }
+      }
+    }
+    return best;
   }
 
   private push(taskId: string, event: Record<string, unknown>): void {
@@ -508,24 +566,29 @@ export class DeviceConnectionManager {
   }
 
   pushChunk(taskId: string, stream: string, text: string, seq?: number | null): void {
+    this.touchTaskActivity(taskId);
     const evt: Record<string, unknown> = { type: "task_chunk", task_id: taskId, stream, text };
     if (seq !== undefined && seq !== null) evt.seq = seq;
     this.push(taskId, evt);
   }
 
   pushAlert(taskId: string, alert: Record<string, unknown>): void {
+    this.touchTaskActivity(taskId);
     this.push(taskId, { type: "task_alert", task_id: taskId, alert });
   }
 
   pushEvent(taskId: string, event: Record<string, unknown>): void {
+    this.touchTaskActivity(taskId);
     this.push(taskId, { type: "task_event", task_id: taskId, event });
   }
 
   pushProgress(taskId: string, status: string): void {
+    this.touchTaskActivity(taskId);
     this.push(taskId, { type: "task_progress", task_id: taskId, status });
   }
 
   pushFinished(taskId: string, result: Record<string, unknown>): void {
+    this.clearTaskActivity(taskId);
     this.taskConnections.delete(taskId);
     this.remoteTasks.delete(taskId);
     this.push(taskId, { type: "task_finished", task_id: taskId, result });

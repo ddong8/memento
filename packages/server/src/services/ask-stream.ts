@@ -400,7 +400,7 @@ export async function* directAgentStream(
         const tailFlushed = flushChunk();
         if (tailFlushed) yield tailFlushed;
       } finally {
-        if (taskId) await wsManager.unsubscribeTask(taskId);
+        if (taskId) await wsManager.unsubscribeTask(taskId, { keepClusterClaim: detached });
       }
 
       if (!resultDict && !cancelled && !detached && !streamError && taskId) {

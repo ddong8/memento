@@ -505,6 +505,12 @@ export async function handleDeviceWsConnection(
       const msgType = String(data.type ?? "");
       if (msgType === "ping") {
         if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "pong" }));
+        if (Array.isArray(data.running_task_ids)) {
+          for (const rawTid of data.running_task_ids.slice(0, 64)) {
+            const tid = typeof rawTid === "string" ? rawTid.trim() : "";
+            if (tid) wsManager.touchTaskActivity(tid);
+          }
+        }
         const nowMono = performance.now();
         if (nowMono - (lastWsHeartbeat.get(machine.id) ?? 0) >= HEARTBEAT_WRITE_EVERY_MS) {
           lastWsHeartbeat.set(machine.id, nowMono);
@@ -574,6 +580,12 @@ export async function handleDeviceWsConnection(
       } else if (FILE_RESP_TYPES.has(msgType)) {
         wsManager.handleFileResponse(data);
       } else if (msgType === "running_tasks") {
+        if (Array.isArray(data.task_ids)) {
+          for (const rawTid of data.task_ids.slice(0, 64)) {
+            const tid = typeof rawTid === "string" ? rawTid.trim() : "";
+            if (tid) wsManager.touchTaskActivity(tid);
+          }
+        }
         cluster.spawn(async () => {
           await settleLostTasks(deps, realDeviceId, data);
         });

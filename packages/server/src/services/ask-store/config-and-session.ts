@@ -167,14 +167,15 @@ function isPosixPath(p: string): boolean {
   return p.trim().startsWith("/");
 }
 
-function machineLooksWindows(name: string | null | undefined): boolean {
-  const s = (name || "").toLowerCase();
-  return s.includes("win") || s.includes("desktop-");
-}
-
 function machineLooksPosix(name: string | null | undefined): boolean {
   const s = (name || "").toLowerCase();
-  return s.includes("darwin") || s.includes("mac") || s.includes("linux");
+  return s.includes("darwin") || s.includes("macos") || s.includes("macbook") || s.includes("mac-mini") || s.includes("linux");
+}
+
+function machineLooksWindows(name: string | null | undefined): boolean {
+  const s = (name || "").toLowerCase();
+  if (machineLooksPosix(s)) return false;
+  return /\bwindows\b|\bwin32\b|\bwin64\b|desktop-/.test(s);
 }
 
 function normalizePathForMatch(p: string | null | undefined): string {
@@ -262,7 +263,10 @@ export async function reconcileConversationConfigFromBinding(
 
         // If cwd is missing or contradicts the bound device's OS (e.g. D:/... on macOS), heal from latest matching device_task
         const curCwd = nonEmptyStr(nextCwd) || nonEmptyStr(nextCfg.cwd);
+        const sourceDev = nonEmptyStr(nextCfg.source_device_id);
+        const hasRemoteCodeDevice = Boolean(sourceDev && docDev && sourceDev !== docDev);
         const osMismatch =
+          !hasRemoteCodeDevice &&
           Boolean(docMachine && curCwd) &&
           ((machineLooksPosix(docMachine?.name) && isWindowsPath(curCwd)) ||
             (machineLooksWindows(docMachine?.name) && isPosixPath(curCwd)));

@@ -123,7 +123,7 @@ describe.skipIf(!TEST_DB)("R-CONFIG-LOCK server PATCH guard & document binding s
     const macId = crypto.randomUUID();
     const winId = crypto.randomUUID();
     await ctx.db.insert(machines).values([
-      { id: macId, userId: user.id, name: "Mac-mini (Darwin)", collectorTokenHash: "tok-mac-mini" },
+      { id: macId, userId: user.id, name: "haixingdeMac-mini.local (Darwin)", collectorTokenHash: "tok-mac-mini" },
       { id: winId, userId: user.id, name: "DESKTOP-WIN (Windows)", collectorTokenHash: "tok-win-pc" },
     ]);
 
@@ -316,5 +316,65 @@ describe.skipIf(!TEST_DB)("R-CONFIG-LOCK server PATCH guard & document binding s
     const elnDetail = (await elnGetRes.json()) as Record<string, unknown>;
     expect(elnDetail.project_id).toBe(elnProjId);
     expect(elnDetail.cwd).toBe("D:/dev/2026/1016/aiphacas-eln");
+
+    // 4) Negative guard: "(Darwin)" contains substring "win" — must NEVER be classified as Windows
+    // and must NEVER overwrite a valid POSIX cwd from an older/stray device_task
+    const macSafeSid = crypto.randomUUID();
+    const macSafeDocId = crypto.randomUUID();
+    const macSafeConvId = crypto.randomUUID();
+    await ctx.db.insert(documents).values({
+      id: macSafeDocId,
+      machineId: macId,
+      projectId: filmkitProjId,
+      toolId: "antigravity",
+      category: "conversation",
+      relativePath: `antigravity/brain/${macSafeSid}/transcript.jsonl`,
+      title: "Mac POSIX 路径保护",
+      contentType: "jsonl",
+      contentHash: "hash-mac-safe-1",
+      fileSizeBytes: 64,
+      metadata: { session_id: macSafeSid },
+      visibility: "private",
+      needsReview: false,
+      embeddingStatus: "pending",
+      embeddingAttempts: 0,
+      knowledgeStatus: "pending",
+      knowledgeAttempts: 0,
+    });
+    await ctx.db.insert(deviceTasks).values({
+      id: crypto.randomUUID(),
+      userId: user.id,
+      deviceId: "tok-mac-mini",
+      machineId: macId,
+      action: "agent",
+      status: "succeeded",
+      sessionId: macSafeSid,
+      timeoutSeconds: 600,
+      payload: {
+        conversation_id: macSafeConvId,
+        cwd: "/Users/haixingdong/dev/other-temp-dir",
+        binary: "agy",
+      },
+    });
+    await ctx.db.insert(askConversations).values({
+      id: macSafeConvId,
+      userId: user.id,
+      title: "Mac POSIX 路径保护",
+      deviceId: "tok-mac-mini",
+      cwd: "/Users/haixingdong/dev/filmkit",
+      messageCount: 4,
+      turns: [],
+      config: {
+        execution_mode: "antigravity",
+        project_id: filmkitProjId,
+        session_id: macSafeSid,
+        agent_session_id: macSafeSid,
+        document_id: macSafeDocId,
+      },
+    });
+    const macSafeRes = await ctx.app.request(`/api/ask/conversations/${macSafeConvId}`, { headers: auth });
+    expect(macSafeRes.status).toBe(200);
+    const macSafeDetail = (await macSafeRes.json()) as Record<string, unknown>;
+    expect(macSafeDetail.cwd).toBe("/Users/haixingdong/dev/filmkit");
   });
 });

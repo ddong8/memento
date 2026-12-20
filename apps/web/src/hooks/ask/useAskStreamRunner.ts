@@ -479,10 +479,10 @@ export function useAskStreamRunner(params: UseAskStreamRunnerParams) {
           const patchCfg: Record<string, unknown> = { compact_mode: false };
           if (evtResult?.session_reset) {
             setSelectedSessionId("");
-            patchCfg.session_id = "";
           } else if (newSid && typeof newSid === "string") {
             setSelectedSessionId(newSid);
             patchCfg.session_id = newSid;
+            patchCfg._allowFillSession = true;
           }
           if (resDevRaw && typeof resDevRaw === "string" && !["auto", "ask_only", "all"].includes(resDevRaw.toLowerCase())) {
             const normResDev = normalizeDeviceId(resDevRaw);

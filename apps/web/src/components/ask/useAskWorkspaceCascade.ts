@@ -458,6 +458,8 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
 
   const handleSelectProject = useCallback(
     async (projId: string, customProjects?: ProjectSummary[], explicitDev?: string) => {
+      // Never mutate project/device/cwd/session on a conversation that already has turns (R-CONFIG-LOCK)
+      if (configLockedRef.current || turnsRef.current.length > 0) return;
       const isSameProj = projId === selectedProjectIdRef.current;
       setSelectedProjectId(projId);
       selectedProjectIdRef.current = projId;
@@ -527,6 +529,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
     },
     [
       codeDeviceRef,
+      configLockedRef,
       devices,
       executionModeRef,
       folderDev,
@@ -546,11 +549,13 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
       setSelectedSessionId,
       setSessions,
       setShowCwd,
+      turnsRef,
     ],
   );
 
   const performDeviceChange = useCallback(
     (newDev: string) => {
+      if (configLockedRef.current || turnsRef.current.length > 0) return;
       takeOverCascade();
       setSelectedDevice(newDev);
       selectedDeviceRef.current = newDev;
@@ -588,6 +593,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
     },
     [
       codeDeviceRef,
+      configLockedRef,
       cwdRef,
       executionModeRef,
       loadConversations,
@@ -606,11 +612,13 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
       setSessions,
       setShowCwd,
       takeOverCascade,
+      turnsRef,
     ],
   );
 
   const performCodeDeviceChange = useCallback(
     (next: string) => {
+      if (configLockedRef.current || turnsRef.current.length > 0) return;
       takeOverCascade();
       setCodeDevice(next);
       codeDeviceRef.current = next;
@@ -629,6 +637,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
     },
     [
       codeDeviceRef,
+      configLockedRef,
       cwdRef,
       executionModeRef,
       loadProjectsRef,
@@ -645,11 +654,13 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
       setSessions,
       setShowCwd,
       takeOverCascade,
+      turnsRef,
     ],
   );
 
   const performSelectMode = useCallback(
     (mode: ExecutionMode) => {
+      if (configLockedRef.current || turnsRef.current.length > 0) return;
       takeOverCascade();
       ++sessionsReqRef.current;
       setExecutionMode(mode);
@@ -673,6 +684,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
       void loadProjectsRef.current?.(mode, dev, prevTitle);
     },
     [
+      configLockedRef,
       executionModeRef,
       loadProjectsRef,
       persistCurrentConfig,
@@ -688,6 +700,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
       setSelectedSessionId,
       setSessions,
       takeOverCascade,
+      turnsRef,
     ],
   );
 
@@ -982,7 +995,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
     if (flippedOnline) {
       refreshQuotasNowRef.current?.();
       void reloadCapabilitiesRef.current?.(false);
-      if (!isRestoringRef.current && projectsRef.current.length === 0) {
+      if (!isRestoringRef.current && !configLockedRef.current && turnsRef.current.length === 0 && projectsRef.current.length === 0) {
         const modeNow = executionModeRef.current;
         if (modeNow === "ai") {
           void api
@@ -997,6 +1010,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
       }
     }
   }, [
+    configLockedRef,
     executionModeRef,
     isCurrentDevOnline,
     isRestoringRef,
@@ -1006,6 +1020,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
     refreshQuotasNowRef,
     selectedDeviceRef,
     setProjects,
+    turnsRef,
   ]);
 
   return {

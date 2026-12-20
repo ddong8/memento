@@ -68,7 +68,7 @@ vi.mock("@/lib/native-notify", () => ({
   sendLocalNotification: vi.fn(),
 }));
 
-import { conversationConfigLocked } from "../src/lib/ask/config-lock";
+import { conversationConfigLocked, filterLockedConfigPatch } from "../src/lib/ask/config-lock";
 import { clearAllAskCaches } from "../src/lib/ask/cache";
 import { AskEnvironmentToolbelt, type AskEnvironmentToolbeltProps } from "../src/components/ask/AskEnvironmentToolbelt";
 import { SessionResumeBanner } from "../src/components/ask/SessionResumeBanner";
@@ -402,5 +402,43 @@ describe("a started conversation keeps its agent, device, project and session", 
       newChatBtn!.click();
     });
     expect(host.querySelector('[role="note"]')).toBeNull();
+  });
+
+  it("strips locked topology fields from config patches while preserving model, effort, and explicit provider switches", () => {
+    const dirtyProjectPatch = {
+      project_id: "proj-easywork",
+      session_id: "",
+      cwd: "D:/dev/2026/0123/favorite_chat/easywork-copilot",
+      device_id: "win-1",
+      execution_mode: "codex",
+      source_device_id: "win-1",
+    };
+
+    // Unlocked blank chat allows all fields freely
+    expect(filterLockedConfigPatch(dirtyProjectPatch, false)).toEqual(dirtyProjectPatch);
+
+    // Locked conversation strips all topology fields so post-stream/async cascades cannot corrupt DB
+    expect(filterLockedConfigPatch(dirtyProjectPatch, true)).toEqual({});
+
+    // Allowed fields (model/effort/permission_mode/worktree/pinned/compact_mode) pass through even when locked
+    expect(
+      filterLockedConfigPatch(
+        { ...dirtyProjectPatch, model: "gemini-4-neon-xhigh", effort: "high", compact_mode: false },
+        true,
+      ),
+    ).toEqual({ model: "gemini-4-neon-xhigh", effort: "high", compact_mode: false });
+
+    // Non-empty session fill from tool_result is allowed, but empty session_id is still blocked
+    expect(
+      filterLockedConfigPatch({ session_id: "real-sid-1", _allowFillSession: true, compact_mode: false }, true),
+    ).toEqual({ session_id: "real-sid-1", compact_mode: false });
+    expect(
+      filterLockedConfigPatch({ session_id: "", _allowFillSession: true, compact_mode: false }, true),
+    ).toEqual({ compact_mode: false });
+
+    // Explicit in-thread provider switch passes through intact
+    expect(
+      filterLockedConfigPatch({ provider_switch: true, execution_mode: "codex", session_id: "", model: "gpt-5.4" }, true),
+    ).toEqual({ provider_switch: true, execution_mode: "codex", session_id: "", model: "gpt-5.4" });
   });
 });

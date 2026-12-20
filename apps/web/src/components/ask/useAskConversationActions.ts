@@ -23,6 +23,7 @@ import {
   type CachedAskState,
 } from "@/lib/ask/cache";
 import { cascadeOf, type Cascade } from "@/lib/ask/cascade";
+import { filterLockedConfigPatch } from "@/lib/ask/config-lock";
 import {
   agentBrandColor,
   effectiveConversationMode,
@@ -171,22 +172,34 @@ export function useAskConversationActions(params: UseAskConversationActionsParam
   const warmedAskRef = useRef(false);
   const pendingConfigPatchRef = useRef<{ convId: string; patch: Record<string, unknown> } | null>(null);
 
+  const clearPendingConfigPatch = useCallback(() => {
+    pendingConfigPatchRef.current = null;
+  }, []);
+
   const persistCurrentConfig = useCallback(
     (patch: Record<string, unknown>) => {
       const convId = activeConversationIdRef.current;
       if (!convId || isRestoringRef.current) return;
-      const normalizedPatch: Record<string, unknown> = { ...patch };
-      if ("execution_mode" in patch && !("executionMode" in patch)) {
-        normalizedPatch.executionMode = patch.execution_mode;
-      } else if ("executionMode" in patch && !("execution_mode" in patch)) {
-        normalizedPatch.execution_mode = patch.executionMode;
+      // Enforce R-CONFIG-LOCK synchronously from turnsRef so locked topology fields can never
+      // be queued during streaming or flushed to the wrong conversation after streaming ends.
+      const locked = turnsRef.current.length > 0;
+      const safePatch = filterLockedConfigPatch(patch, locked);
+      if (Object.keys(safePatch).length === 0) return;
+
+      const normalizedPatch: Record<string, unknown> = { ...safePatch };
+      if ("execution_mode" in safePatch && !("executionMode" in safePatch)) {
+        normalizedPatch.executionMode = safePatch.execution_mode;
+      } else if ("executionMode" in safePatch && !("execution_mode" in safePatch)) {
+        normalizedPatch.execution_mode = safePatch.executionMode;
       }
       setConversations((prev) =>
         prev.map((c) =>
           c.id === convId
             ? {
                 ...c,
-                ...(typeof patch.device_id === "string" && patch.device_id ? { device_id: patch.device_id } : {}),
+                ...(typeof safePatch.device_id === "string" && safePatch.device_id ? { device_id: safePatch.device_id } : {}),
+                ...(typeof safePatch.cwd === "string" ? { cwd: safePatch.cwd || null } : {}),
+                ...(typeof safePatch.project_id === "string" ? { project_id: safePatch.project_id || null } : {}),
                 config: { ...(c.config || {}), ...normalizedPatch },
               }
             : c,
@@ -196,13 +209,13 @@ export function useAskConversationActions(params: UseAskConversationActionsParam
         const pending = pendingConfigPatchRef.current;
         pendingConfigPatchRef.current = {
           convId,
-          patch: { ...(pending?.convId === convId ? pending.patch : {}), ...patch },
+          patch: { ...(pending?.convId === convId ? pending.patch : {}), ...safePatch },
         };
         return;
       }
-      api.updateAskConversation(convId, patch).catch((err) => { logWebDiagIfUnexpected("useAskConversationActions:useAskConversationActions", err); });
+      api.updateAskConversation(convId, safePatch).catch((err) => { logWebDiagIfUnexpected("useAskConversationActions:useAskConversationActions", err); });
     },
-    [activeConversationIdRef, isRestoringRef, setConversations, streamingRef],
+    [activeConversationIdRef, isRestoringRef, setConversations, streamingRef, turnsRef],
   );
 
   useEffect(() => {
@@ -210,8 +223,11 @@ export function useAskConversationActions(params: UseAskConversationActionsParam
     const pending = pendingConfigPatchRef.current;
     if (!pending) return;
     pendingConfigPatchRef.current = null;
-    api.updateAskConversation(pending.convId, pending.patch).catch((err) => { logWebDiagIfUnexpected("useAskConversationActions:useAskConversationActions:L212", err); });
-  }, [streaming]);
+    if (pending.convId !== activeConversationIdRef.current) return;
+    const safePatch = filterLockedConfigPatch(pending.patch, turnsRef.current.length > 0);
+    if (Object.keys(safePatch).length === 0) return;
+    api.updateAskConversation(pending.convId, safePatch).catch((err) => { logWebDiagIfUnexpected("useAskConversationActions:useAskConversationActions:L212", err); });
+  }, [activeConversationIdRef, streaming, turnsRef]);
 
   const loadConversations = useCallback(
     async (filterDev?: string, opts?: { force?: boolean }) => {
@@ -254,6 +270,7 @@ export function useAskConversationActions(params: UseAskConversationActionsParam
   );
 
   const performStartNewChat = useCallback(() => {
+    pendingConfigPatchRef.current = null;
     takeOverCascade();
     isNewChatModeRef.current = true;
     detachStream();
@@ -521,6 +538,7 @@ export function useAskConversationActions(params: UseAskConversationActionsParam
 
   return {
     persistCurrentConfig,
+    clearPendingConfigPatch,
     loadConversations,
     performStartNewChat,
     renameConversation,

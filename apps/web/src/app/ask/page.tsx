@@ -270,7 +270,7 @@ function AskPageContent() {
     isZh,
   });
   const { quotasData, setQuotasData, refreshQuotasNowRef, conversationActiveTool, conversationRecentTools } = quotas;
-  const { persistCurrentConfig, loadConversations, activeConversation, displayConvTitle } = convActions;
+  const { persistCurrentConfig, clearPendingConfigPatch, loadConversations, activeConversation, displayConvTitle } = convActions;
 
   const quotaModelId = useMemo(() => {
     if (selectedModel) return selectedModel;
@@ -323,6 +323,7 @@ function AskPageContent() {
         selection.activeConversationIdRef.current && selection.activeConversationIdRef.current !== id,
       );
       if (rt.streamingRef.current && !options?.force && !isSwitchingDifferentConv) return;
+      clearPendingConfigPatch();
       rt.beginLoadConversation(id);
       const limitToUse = options?.limit !== undefined ? options.limit : 40;
       const preserveScroll = options?.preserveScroll ?? false;
@@ -401,6 +402,7 @@ function AskPageContent() {
     },
     [
       applyCachedCascade,
+      clearPendingConfigPatch,
       detachStream,
       flushingFollowUpsRef,
       followUpsRef,
@@ -705,14 +707,17 @@ function AskPageContent() {
       }
       const devToUse = targetDev !== undefined ? targetDev : selection.selectedDeviceRef.current;
       const listDev = selection.folderDev(devToUse);
+      const startConvId = selection.activeConversationIdRef.current;
       selection.setProjects(getCachedProjects(toolId, listDev));
       try {
         let list = (await api.listProjects(toolId, listDev)) || [];
         if (ticket !== selection.projectsReqRef.current) return;
+        let usedCrossToolFallback = false;
         if (list.length === 0) {
           const fallbackAll = (await api.listProjects(undefined, listDev)) || [];
           if (ticket !== selection.projectsReqRef.current) return;
           list = fallbackAll.filter((p) => p.tool_id !== "obsidian");
+          usedCrossToolFallback = true;
         }
         const curProjId = selection.selectedProjectIdRef.current;
         const isRestoringRef = selection.isRestoringRef;
@@ -729,13 +734,23 @@ function AskPageContent() {
         }
         selection.setProjects(list);
         saveCachedProjects(toolId, listDev, list);
-        if (isRestoringRef.current || configLockedRef.current) return;
+        // Abort auto-selection if restoring, locked (sync turnsRef check), switched conversation,
+        // or if the list came from an unfiltered cross-tool fallback (never auto-pick another tool's project).
+        if (
+          isRestoringRef.current ||
+          configLockedRef.current ||
+          rt.turnsRef.current.length > 0 ||
+          selection.activeConversationIdRef.current !== startConvId ||
+          usedCrossToolFallback
+        ) {
+          return;
+        }
 
         let target = matchProjectTarget(list, curProjId, preferredTitle, selection.projectsRef.current);
         if (
           !target &&
           shouldAutoSelectDefaultProject({
-            configLocked: configLockedRef.current,
+            configLocked: configLockedRef.current || rt.turnsRef.current.length > 0,
             isRestoring: isRestoringRef.current,
             currentProjectId: curProjId,
             currentCwd: selection.cwdRef.current,
@@ -762,13 +777,13 @@ function AskPageContent() {
       } catch (e) {
         if (ticket !== selection.projectsReqRef.current) return;
         console.error("Failed to load projects:", e);
-        if (!selection.isRestoringRef.current) {
+        if (!selection.isRestoringRef.current && !configLockedRef.current && rt.turnsRef.current.length === 0) {
           selection.setProjects([]);
           clearProject();
         }
       }
     },
-    [cascade, persistCurrentConfig, selection],
+    [cascade, persistCurrentConfig, rt.turnsRef, selection],
   );
   useLayoutEffect(() => {
     rt.syncHandlers({

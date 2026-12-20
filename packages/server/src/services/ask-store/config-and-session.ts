@@ -6,7 +6,8 @@ import { and, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import type { UserRow } from "../../auth/current-user";
 import type { Settings } from "../../config";
 import { withoutNul, type Db } from "../../db/client";
-import { askConversations, documents, machines } from "../../db/pulled/schema";
+import { askConversations, deviceTasks, documents, machines, projects } from "../../db/pulled/schema";
+import { logServerDiagIfUnexpected } from "../../diag-log";
 import { normalizeUuid } from "../../http";
 import { asObj as asPlainObj } from "../../utils/common";
 import { cleanSessionId, reportedSessionId } from "../agent-ids";
@@ -26,8 +27,322 @@ export const DEFAULT_TITLE = "新对话";
 /** A saved "" model / effort / project / session is a choice (the CLI's own default): only filled when never saved */
 const EMPTY_IS_A_CHOICE = new Set(["model", "effort", "project_id", "session_id", "source_device_id"]);
 const NO_DEVICE = new Set(["", "auto", "ask_only", "all"]);
+const LOCKED_TOPOLOGY_KEYS = ["execution_mode", "project_id", "session_id", "source_device_id", "device_id", "cwd"] as const;
 
 const asObj = (v: unknown): Record<string, unknown> => asPlainObj(v, { parseJsonString: true });
+
+const isConcreteDev = (v: unknown): boolean => typeof v === "string" && Boolean(v.trim()) && !NO_DEVICE.has(v.trim().toLowerCase());
+const nonEmptyStr = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+
+/**
+ * A conversation that already has turns or a concrete bound session/document keeps its
+ * agent, device, code device, project, session, and folder fixed (R-CONFIG-LOCK).
+ */
+export function isConversationTopologyLocked(conv: {
+  messageCount?: number | null;
+  config?: unknown;
+}): boolean {
+  if (Number(conv.messageCount ?? 0) > 0) return true;
+  const cfg = asObj(conv.config);
+  if (cleanSessionId(cfg.agent_session_id)) return true;
+  if (normalizeUuid(typeof cfg.document_id === "string" ? cfg.document_id : null)) return true;
+  return false;
+}
+
+/**
+ * Enforces R-CONFIG-LOCK on server-side conversation updates (PATCH & getOrCreateConversation):
+ * - Unlocked conversations (0 turns, no bound session/document) may freely set any field.
+ * - Locked conversations still allow model, effort, permission_mode, worktree, compact_mode, title, pinned,
+ *   and filling previously missing topology fields (e.g. device_id was empty/"auto", cwd/project_id was empty),
+ *   but reject mutating or clearing already-bound device_id, cwd, project_id, execution_mode, source_device_id,
+ *   or session_id unless `allowProviderSwitch` is explicitly set (in-thread provider handoff).
+ */
+export function sanitizeLockedConversationPatch(
+  existing: {
+    messageCount?: number | null;
+    deviceId?: string | null;
+    cwd?: string | null;
+    config?: unknown;
+  },
+  incoming: {
+    deviceId?: string | null;
+    cwd?: string | null;
+    configDelta?: Record<string, unknown>;
+  },
+  opts: { allowProviderSwitch?: boolean } = {},
+): {
+  deviceId: string | null | undefined;
+  cwd: string | null | undefined;
+  configDelta: Record<string, unknown>;
+  blockedFields: string[];
+} {
+  const delta = { ...(incoming.configDelta || {}) };
+  let nextDeviceId = incoming.deviceId;
+  let nextCwd = incoming.cwd;
+  const blockedFields: string[] = [];
+
+  if (!isConversationTopologyLocked(existing)) {
+    return { deviceId: nextDeviceId, cwd: nextCwd, configDelta: delta, blockedFields };
+  }
+
+  const prevCfg = asObj(existing.config);
+  const allowSwitch = Boolean(opts.allowProviderSwitch);
+  const existingDev = isConcreteDev(existing.deviceId)
+    ? nonEmptyStr(existing.deviceId)
+    : isConcreteDev(prevCfg.device_id)
+      ? nonEmptyStr(prevCfg.device_id)
+      : "";
+  const existingCwd = nonEmptyStr(existing.cwd) || nonEmptyStr(prevCfg.cwd);
+  const existingProj = nonEmptyStr(prevCfg.project_id);
+  const existingMode = nonEmptyStr(prevCfg.execution_mode).toLowerCase();
+  const existingSourceDev = nonEmptyStr(prevCfg.source_device_id);
+  const existingSid = cleanSessionId(prevCfg.session_id) || cleanSessionId(prevCfg.agent_session_id) || "";
+
+  if (!allowSwitch && existingDev) {
+    if (nextDeviceId !== undefined && nonEmptyStr(nextDeviceId) !== existingDev) {
+      nextDeviceId = undefined;
+      blockedFields.push("device_id");
+    }
+    if ("device_id" in delta && nonEmptyStr(delta.device_id) !== existingDev) {
+      delete delta.device_id;
+      if (!blockedFields.includes("device_id")) blockedFields.push("device_id");
+    }
+  }
+
+  if (!allowSwitch && existingCwd) {
+    if (nextCwd !== undefined && nonEmptyStr(nextCwd) !== existingCwd) {
+      nextCwd = undefined;
+      blockedFields.push("cwd");
+    }
+    if ("cwd" in delta && nonEmptyStr(delta.cwd) !== existingCwd) {
+      delete delta.cwd;
+      if (!blockedFields.includes("cwd")) blockedFields.push("cwd");
+    }
+  }
+
+  if (!allowSwitch && existingProj && "project_id" in delta && nonEmptyStr(delta.project_id) !== existingProj) {
+    delete delta.project_id;
+    blockedFields.push("project_id");
+  }
+
+  if (
+    !allowSwitch &&
+    existingMode &&
+    existingMode !== "ai" &&
+    "execution_mode" in delta &&
+    nonEmptyStr(delta.execution_mode).toLowerCase() !== existingMode
+  ) {
+    delete delta.execution_mode;
+    blockedFields.push("execution_mode");
+  }
+
+  if (!allowSwitch && existingSourceDev && "source_device_id" in delta && nonEmptyStr(delta.source_device_id) !== existingSourceDev) {
+    delete delta.source_device_id;
+    blockedFields.push("source_device_id");
+  }
+
+  if (!allowSwitch && existingSid && "session_id" in delta) {
+    const incomingSid = nonEmptyStr(delta.session_id);
+    if (!incomingSid || incomingSid !== existingSid) {
+      delete delta.session_id;
+      blockedFields.push("session_id");
+    }
+  }
+
+  // Strip any camelCase alias for locked keys if blocked
+  for (const k of LOCKED_TOPOLOGY_KEYS) {
+    if (k === "execution_mode" && blockedFields.includes("execution_mode") && "executionMode" in delta) {
+      delete delta.executionMode;
+    }
+  }
+
+  return { deviceId: nextDeviceId, cwd: nextCwd, configDelta: delta, blockedFields };
+}
+
+function isWindowsPath(p: string): boolean {
+  return /^[a-zA-Z]:[\\/]/.test(p.trim());
+}
+
+function isPosixPath(p: string): boolean {
+  return p.trim().startsWith("/");
+}
+
+function machineLooksWindows(name: string | null | undefined): boolean {
+  const s = (name || "").toLowerCase();
+  return s.includes("win") || s.includes("desktop-");
+}
+
+function machineLooksPosix(name: string | null | undefined): boolean {
+  const s = (name || "").toLowerCase();
+  return s.includes("darwin") || s.includes("mac") || s.includes("linux");
+}
+
+function normalizePathForMatch(p: string | null | undefined): string {
+  return (p || "").trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+}
+
+function pathMatchesProject(cwd: string, projSourcePath: string | null | undefined): boolean {
+  const normCwd = normalizePathForMatch(cwd);
+  const normProj = normalizePathForMatch(projSourcePath);
+  if (!normCwd || !normProj) return false;
+  return normCwd === normProj || normCwd.startsWith(`${normProj}/`);
+}
+
+/**
+ * Reconciles a conversation's stored device/project/cwd/session against its authoritative bound
+ * session document & device tasks. Repairs historical drift (such as a dirty PATCH clearing
+ * session_id or pointing a Mac/filmkit conversation at a Windows/easywork-copilot project)
+ * and persists the healed metadata back without touching `updated_at`.
+ */
+export async function reconcileConversationConfigFromBinding(
+  db: Db,
+  conv: {
+    id: string;
+    deviceId: string | null;
+    cwd: string | null;
+    config: unknown;
+  },
+  cfg: Record<string, unknown>,
+): Promise<{ deviceId: string | null; cwd: string | null; config: Record<string, unknown>; repaired: boolean }> {
+  const nextCfg = { ...cfg };
+  let nextDev = conv.deviceId;
+  let nextCwd = conv.cwd;
+  let repaired = false;
+
+  // 1) Heal cleared session_id when authoritative agent_session_id is still present on the same conversation
+  const agentSid = cleanSessionId(nextCfg.agent_session_id);
+  const curSid = cleanSessionId(nextCfg.session_id);
+  if (!curSid && agentSid) {
+    nextCfg.session_id = agentSid;
+    repaired = true;
+  }
+
+  const effectiveSid = cleanSessionId(nextCfg.session_id) || agentSid;
+  const docId = normalizeUuid(typeof nextCfg.document_id === "string" ? nextCfg.document_id : null);
+  const mode = nonEmptyStr(nextCfg.execution_mode).toLowerCase();
+  const expectedTool = MODE_TOOL[mode] || null;
+
+  if (docId || effectiveSid) {
+    try {
+      const docWhere = docId
+        ? eq(documents.id, docId)
+        : and(
+            ...(expectedTool ? [eq(documents.toolId, expectedTool)] : []),
+            or(
+              sql`${documents.metadata}->>'session_id' = ${effectiveSid!}`,
+              sql`${documents.metadata}->>'cascade_id' = ${effectiveSid!}`,
+            ),
+          );
+      const [docRow] = await db
+        .select({
+          id: documents.id,
+          toolId: documents.toolId,
+          projectId: documents.projectId,
+          machineId: documents.machineId,
+        })
+        .from(documents)
+        .where(docWhere)
+        .orderBy(desc(documents.syncedAt))
+        .limit(1);
+
+      // Only reconcile when the bound document belongs to the conversation's own tool (never clobber an explicit cross-tool handoff)
+      if (docRow && (!expectedTool || !docRow.toolId || docRow.toolId === expectedTool)) {
+        let docMachine: MachineRow | null = null;
+        if (docRow.machineId) {
+          const [m] = await db.select().from(machines).where(eq(machines.id, docRow.machineId)).limit(1);
+          docMachine = await resolveMerged(db, m);
+        }
+        const docDev = docMachine?.collectorTokenHash || null;
+        const deviceWasDrifted = Boolean(docDev && nextDev !== docDev);
+        if (deviceWasDrifted && docDev) {
+          nextDev = docDev;
+          nextCfg.device_id = docDev;
+          repaired = true;
+        }
+
+        // If cwd is missing or contradicts the bound device's OS (e.g. D:/... on macOS), heal from latest matching device_task
+        const curCwd = nonEmptyStr(nextCwd) || nonEmptyStr(nextCfg.cwd);
+        const osMismatch =
+          Boolean(docMachine && curCwd) &&
+          ((machineLooksPosix(docMachine?.name) && isWindowsPath(curCwd)) ||
+            (machineLooksWindows(docMachine?.name) && isPosixPath(curCwd)));
+        if (!curCwd || osMismatch || deviceWasDrifted) {
+          const taskConds = [sql`${deviceTasks.payload}->>'conversation_id' = ${conv.id}`];
+          if (docDev) taskConds.push(eq(deviceTasks.deviceId, docDev));
+          const [taskRow] = await db
+            .select({
+              cwd: sql<string | null>`${deviceTasks.payload}->>'cwd'`,
+            })
+            .from(deviceTasks)
+            .where(and(...taskConds, sql`coalesce(${deviceTasks.payload}->>'cwd', '') != ''`))
+            .orderBy(desc(deviceTasks.createdAt))
+            .limit(1);
+          const taskCwd = nonEmptyStr(taskRow?.cwd);
+          const taskCwdMatchesOs =
+            !docMachine ||
+            !(
+              (machineLooksPosix(docMachine.name) && isWindowsPath(taskCwd)) ||
+              (machineLooksWindows(docMachine.name) && isPosixPath(taskCwd))
+            );
+          if (taskCwd && taskCwdMatchesOs && taskCwd !== curCwd) {
+            nextCwd = taskCwd;
+            nextCfg.cwd = taskCwd;
+            repaired = true;
+          }
+        }
+
+        // Heal project_id safely: fill when empty, or overwrite only when current project is dangling,
+        // belongs to a conflicting tool, was drifted with a wrong device, or contradicts effective cwd
+        // while docRow.projectId matches it (avoiding clobbering valid same-tool projects when sync mis-tagged doc.project_id).
+        const curProjId = nonEmptyStr(nextCfg.project_id);
+        const docProjId = docRow.projectId || "";
+        if (docProjId && curProjId !== docProjId) {
+          let shouldHealProject = !curProjId;
+          if (!shouldHealProject) {
+            const curProjUuid = normalizeUuid(curProjId);
+            const lookupIds = [docProjId, ...(curProjUuid ? [curProjUuid] : [])];
+            const projRows = await db
+              .select({ id: projects.id, toolId: projects.toolId, sourcePath: projects.sourcePath })
+              .from(projects)
+              .where(inArray(projects.id, lookupIds));
+            const curProj = curProjUuid ? projRows.find((p) => p.id === curProjUuid) : undefined;
+            const docProj = projRows.find((p) => p.id === docProjId);
+            const effectiveCwd = nonEmptyStr(nextCwd) || nonEmptyStr(nextCfg.cwd);
+            const curMatchesCwd = Boolean(curProj?.sourcePath && effectiveCwd && pathMatchesProject(effectiveCwd, curProj.sourcePath));
+            const docMatchesCwd = Boolean(docProj?.sourcePath && effectiveCwd && pathMatchesProject(effectiveCwd, docProj.sourcePath));
+            const crossToolConflict = Boolean(expectedTool && curProj?.toolId && curProj.toolId !== expectedTool);
+            if (!curProj || crossToolConflict || (deviceWasDrifted && !curMatchesCwd) || (effectiveCwd && !curMatchesCwd && docMatchesCwd)) {
+              shouldHealProject = true;
+            }
+          }
+          if (shouldHealProject) {
+            nextCfg.project_id = docProjId;
+            repaired = true;
+          }
+        }
+      }
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("config-and-session.reconcileConversationConfigFromBinding.lookup", diagErr);
+    }
+  }
+
+  if (repaired) {
+    const dbPatch: Partial<typeof askConversations.$inferInsert> = {
+      config: withoutNul(nextCfg),
+    };
+    if (nextDev !== conv.deviceId) dbPatch.deviceId = nextDev;
+    if (nextCwd !== conv.cwd) dbPatch.cwd = nextCwd;
+    await db
+      .update(askConversations)
+      .set(dbPatch)
+      .where(eq(askConversations.id, conv.id))
+      .catch((diagErr) => {
+        logServerDiagIfUnexpected("config-and-session.reconcileConversationConfigFromBinding.persist", diagErr);
+      });
+  }
+
+  return { deviceId: nextDev, cwd: nextCwd, config: nextCfg, repaired };
+}
 
 export function inferConversationConfigDetail(
   conv: { deviceId?: string | null; cwd?: string | null; config?: unknown; turns?: unknown },
@@ -175,6 +490,7 @@ export async function getOrCreateConversation(
     cwd?: string | null;
     config?: Record<string, unknown> | null;
     includeTurns?: boolean;
+    allowProviderSwitch?: boolean;
   } = {},
 ): Promise<AskConversationMeta> {
   const cid = normalizeUuid(opts.conversationId);
@@ -185,14 +501,23 @@ export async function getOrCreateConversation(
       .where(and(eq(askConversations.id, cid), eq(askConversations.userId, user.id)))
       .limit(1);
     if (existing) {
+      const guarded = sanitizeLockedConversationPatch(
+        existing,
+        {
+          deviceId: opts.deviceId ?? undefined,
+          cwd: opts.cwd ?? undefined,
+          configDelta: opts.config ?? {},
+        },
+        { allowProviderSwitch: opts.allowProviderSwitch },
+      );
       const nextCfg = {
         ...((existing.config && typeof existing.config === "object" ? existing.config : {}) as Record<string, unknown>),
-        ...(opts.config || {}),
+        ...guarded.configDelta,
       };
       const patch: Partial<typeof askConversations.$inferInsert> = {};
-      if (opts.deviceId && opts.deviceId !== existing.deviceId) patch.deviceId = opts.deviceId.slice(0, 255);
-      if (opts.cwd && opts.cwd !== existing.cwd) patch.cwd = opts.cwd.slice(0, 500);
-      if (opts.config && Object.keys(opts.config).length) patch.config = withoutNul(nextCfg);
+      if (guarded.deviceId && guarded.deviceId !== existing.deviceId) patch.deviceId = guarded.deviceId.slice(0, 255);
+      if (guarded.cwd && guarded.cwd !== existing.cwd) patch.cwd = guarded.cwd.slice(0, 500);
+      if (Object.keys(guarded.configDelta).length) patch.config = withoutNul(nextCfg);
       let row = existing;
       if (Object.keys(patch).length) {
         const [updated] = await db

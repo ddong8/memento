@@ -19,8 +19,10 @@ import {
   getOrCreateConversation,
   inferConversationConfig,
   loadConversationTurns,
+  reconcileConversationConfigFromBinding,
   recoverOrphanedTasksForConv,
   resolveConcreteDeviceForConv,
+  sanitizeLockedConversationPatch,
   sanitizeTurnsForResponse,
   sessionHome,
   sliceTurns,
@@ -686,13 +688,23 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
     offset = 0;
   }
 
-  const cfg = inferConversationConfig({ deviceId: conv.deviceId, cwd: conv.cwd, config: conv.config, turns: rawTurns });
+  const rawCfg = inferConversationConfig({ deviceId: conv.deviceId, cwd: conv.cwd, config: conv.config, turns: rawTurns });
+  const healed = await reconcileConversationConfigFromBinding(deps.db, conv, rawCfg);
+  const cfg = healed.config;
+  const effectiveDeviceId = healed.deviceId;
+  const effectiveCwd = healed.cwd;
+  if (healed.repaired) {
+    await bustConvList(deps, user.id).catch((diagErr) => {
+      logServerDiagIfUnexpected("ask-conversations.get.reconcileBust", diagErr);
+    });
+  }
+
   const convTurns = sanitizeTurnsForResponse(rawTurns, deps.settings.secretKey, { slimOlder: true });
   const projIdVal = String(cfg.project_id ?? "");
   const projTitleVal = await lookupProjectTitle(deps.db, projIdVal);
   const { machMap, machRowsSummary } = await getProjectAndMachineMaps(deps, user);
-  const effCwd = String(conv.cwd || cfg.cwd || "").trim();
-  const devNameVal = resolveFriendlyDeviceName(conv.deviceId, cfg, effCwd, machMap, machRowsSummary);
+  const effCwd = String(effectiveCwd || cfg.cwd || "").trim();
+  const devNameVal = resolveFriendlyDeviceName(effectiveDeviceId, cfg, effCwd, machMap, machRowsSummary);
 
   const aiCtx = buildAiContextStats(cid, rawTurns, (cfg[CHECKPOINT_CONFIG_KEY] as CompactState | undefined) ?? null, offset);
   if (totalTurns > rawTurns.length) (aiCtx as Record<string, unknown>).total_turns = totalTurns;
@@ -710,9 +722,9 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
     total_turns: totalTurns,
     has_more: hasMore,
     offset,
-    device_id: conv.deviceId,
+    device_id: effectiveDeviceId,
     device_name: devNameVal,
-    cwd: conv.cwd,
+    cwd: effectiveCwd,
     execution_mode: cfg.execution_mode || "ai",
     model: cfg.model || "",
     effort: cfg.effort || "",
@@ -740,7 +752,14 @@ askConversationRoutes.patch("/conversations/:conv_id", async (c) => {
 
   const cond = and(eq(askConversations.id, cid), eq(askConversations.userId, user.id));
   const [conv] = await deps.db
-    .select({ id: askConversations.id, title: askConversations.title, deviceId: askConversations.deviceId, cwd: askConversations.cwd, config: askConversations.config })
+    .select({
+      id: askConversations.id,
+      title: askConversations.title,
+      deviceId: askConversations.deviceId,
+      cwd: askConversations.cwd,
+      config: askConversations.config,
+      messageCount: askConversations.messageCount,
+    })
     .from(askConversations)
     .where(cond)
     .limit(1);
@@ -748,28 +767,53 @@ askConversationRoutes.patch("/conversations/:conv_id", async (c) => {
 
   const prevCfg = (conv.config && typeof conv.config === "object" ? conv.config : {}) as Record<string, unknown>;
   const prevPinned = Boolean(prevCfg.pinned);
-  const delta: Record<string, unknown> = {};
-  if (body.config && typeof body.config === "object" && !Array.isArray(body.config)) Object.assign(delta, body.config);
-  delete delta[CHECKPOINT_CONFIG_KEY];
+  const rawDelta: Record<string, unknown> = {};
+  if (body.config && typeof body.config === "object" && !Array.isArray(body.config)) Object.assign(rawDelta, body.config);
+  delete rawDelta[CHECKPOINT_CONFIG_KEY];
   for (const k of ["execution_mode", "model", "effort", "project_id", "session_id", "worktree", "source_device_id", "compact_mode", "pinned"] as const) {
-    if (body[k] !== undefined && body[k] !== null) delta[k] = body[k];
+    if (body[k] !== undefined && body[k] !== null) rawDelta[k] = body[k];
   }
-  if (typeof body.permission_mode === "string") delta.permission_mode = normalizePermissionMode(body.permission_mode);
+  if (typeof body.permission_mode === "string") rawDelta.permission_mode = normalizePermissionMode(body.permission_mode);
 
-  const nonNullKeys = Object.keys(body).filter((k) => body[k] !== undefined && body[k] !== null);
-  const isPinOnlyPatch = nonNullKeys.length === 1 && nonNullKeys[0] === "pinned";
+  const allowProviderSwitch = body.provider_switch === true;
+  const guarded = sanitizeLockedConversationPatch(
+    conv,
+    {
+      deviceId: typeof body.device_id === "string" ? body.device_id.trim() || null : undefined,
+      cwd: typeof body.cwd === "string" ? body.cwd.trim() || null : undefined,
+      configDelta: rawDelta,
+    },
+    { allowProviderSwitch },
+  );
+  const delta = guarded.configDelta;
+
+  const newTitle = typeof body.title === "string" ? body.title.trim().slice(0, 500) : null;
+  if (newTitle !== null && newTitle) {
+    delta._synced_doc_title = newTitle.slice(0, 200);
+  }
+
+  const hasEffectiveChange =
+    newTitle !== null ||
+    guarded.deviceId !== undefined ||
+    guarded.cwd !== undefined ||
+    Object.keys(delta).length > 0;
+  if (!hasEffectiveChange) {
+    return c.json({ ok: true, config: prevCfg });
+  }
+
+  const effectiveKeys = [
+    ...(newTitle !== null ? ["title"] : []),
+    ...(guarded.deviceId !== undefined ? ["device_id"] : []),
+    ...(guarded.cwd !== undefined ? ["cwd"] : []),
+    ...Object.keys(delta),
+  ];
+  const isPinOnlyPatch = effectiveKeys.length === 1 && effectiveKeys[0] === "pinned";
   const patch: Partial<typeof askConversations.$inferInsert> = {
     ...(isPinOnlyPatch ? {} : { updatedAt: new Date().toISOString() }),
   };
-  const newTitle = typeof body.title === "string" ? body.title.trim().slice(0, 500) : null;
-  if (newTitle !== null) {
-    patch.title = newTitle;
-    if (newTitle) {
-      delta._synced_doc_title = newTitle.slice(0, 200);
-    }
-  }
-  if (typeof body.device_id === "string") patch.deviceId = body.device_id.trim() || null;
-  if (typeof body.cwd === "string") patch.cwd = body.cwd.trim() || null;
+  if (newTitle !== null) patch.title = newTitle;
+  if (guarded.deviceId !== undefined) patch.deviceId = guarded.deviceId;
+  if (guarded.cwd !== undefined) patch.cwd = guarded.cwd;
 
   const [updated] = await deps.db.update(askConversations).set({
     ...patch,

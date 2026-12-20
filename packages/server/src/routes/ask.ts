@@ -534,12 +534,14 @@ askRoutes.post("/", async (c) => {
     }
   }
 
+  const allowProviderSwitch = Boolean(prevExecutionMode && prevExecutionMode !== executionMode);
   const conv = await getOrCreateConversation(deps.db, user, {
     conversationId: reqConvId,
     title: question.slice(0, 60),
     deviceId: deviceIdRaw || null,
     cwd,
     config: reqConfig,
+    allowProviderSwitch,
   });
   const convId = conv.id;
   const convTitle = conv.title;

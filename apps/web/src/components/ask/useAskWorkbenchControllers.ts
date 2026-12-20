@@ -181,6 +181,7 @@ export function useAskWorkbenchControllers(params: UseAskWorkbenchControllersPar
       setSelectedEffort(opts.targetEffort || "");
       setSelectedSessionId("");
       persistCurrentConfig({
+        provider_switch: true,
         execution_mode: nextMode,
         ...(opts.targetDeviceId ? { device_id: opts.targetDeviceId } : {}),
         model: opts.targetModel || "",

@@ -9,3 +9,39 @@ export function conversationConfigLocked(turns: readonly unknown[]): boolean {
   return turns.length > 0;
 }
 
+const LOCKED_TOPOLOGY_FIELDS = new Set([
+  "execution_mode",
+  "executionMode",
+  "device_id",
+  "cwd",
+  "project_id",
+  "session_id",
+  "source_device_id",
+]);
+
+/**
+ * Strips locked topology fields from a config PATCH when the conversation already has turns
+ * (R-CONFIG-LOCK), preventing async cascades or post-stream deferred patches from overwriting
+ * a started conversation's device, project, folder, agent, or session.
+ * Explicit in-thread provider switches (`provider_switch: true`) pass through intact.
+ */
+export function filterLockedConfigPatch(
+  patch: Record<string, unknown>,
+  locked: boolean,
+): Record<string, unknown> {
+  const allowFillSession = patch._allowFillSession === true;
+  const isProviderSwitch = patch.provider_switch === true;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(patch)) {
+    if (k === "_allowFillSession") continue;
+    if (locked && !isProviderSwitch && LOCKED_TOPOLOGY_FIELDS.has(k)) {
+      if (allowFillSession && k === "session_id" && typeof v === "string" && v.trim()) {
+        out[k] = v.trim();
+      }
+      continue;
+    }
+    out[k] = v;
+  }
+  return out;
+}
+

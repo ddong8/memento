@@ -1,26 +1,25 @@
 {
-  "version": "1.0.224",
-  "title": "Memento v1.0.224",
-  "release_notes_version": "1.0.225",
+  "version": "1.0.225",
+  "title": "Memento v1.0.225",
   "release_notes": "1) 生产数据库 PITR 基础备份接入每日定时刷新与原子校验，与 72h WAL 连续归档形成全自动任意时间点恢复闭环。\n2) 升级服务端 Hono 至 5.0.3（修复两项安全公告）、采集端 node-pty 至 1.2.0-beta.19、全仓 ESLint 10.17.0 与最新 SHA 锁定 GitHub Actions。\n3) embedding 镜像升级至 python:3.12.16-slim，并在 Dependabot 中锁定 Python 3.12 与 Expo SDK 兼容版本避免破坏性更新。",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.224-win-x64.zip",
-      "size": 224623335,
-      "sha256": "df024c2af70a0c704eb808169458da2bac2883b3c7187e290a8bfd18fbcec64c",
-      "sha512": "UCd4UBuP+zeObke8RZMcx/OE7JDdLAYB7Y4gi0CjI0bmiuBIw+ZLi5trQqJSB0fDK0Fyfhsr4kEZRvymWva8Dw=="
+      "asset_name": "Memento-1.0.225-win-x64.zip",
+      "size": 224618940,
+      "sha256": "00eeb5cc273390729e0a5790b23d084311d17c8a2f86ce9860967aa70a01058d",
+      "sha512": "j2HapbXT6+J1IaMjwMnbeOvKb4pcx8Ov9U9+ArxfM+O/AFUKfIF/Estjm4Xum802Pk5FKHH246bk/WiZk/d48g=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.224-mac-arm64.zip",
-      "size": 215209216,
-      "sha256": "2b9380d60ea3f35b4b7d18c2401f43216194cfd03a24314504a12cc01b91002f",
-      "sha512": "Ba74l85rfJ9cMgMf6wqZa+iQe3qDhwmzDQzzMsKpb49SuLcGdpv5bmzVmUjk9v6UkYjalMZqu8NAC4PFS/naXw=="
+      "asset_name": "Memento-1.0.225-mac-arm64.zip",
+      "size": 215205128,
+      "sha256": "9bbf9841e9cb029fe76bad0795c966d6aaea0b078eb5d340f8da45e5e33d3941",
+      "sha512": "qJluYGZ8751mKDWtMW8cpq0bRIsZetC9rBTGZTcFzshJGsJV4cRrvehJjNekID9VHqr272+LwS3sKWDKNdm6Jw=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.224-linux-x64.tar.gz",
-      "size": 187493849,
-      "sha256": "4788bb6f1e31978fe5f04526ad44d02462d3ecf1c3ef472a48a1aa57fb17c46e",
-      "sha512": "jeGsPoVqvAPSxpWC0X8HPp5T63PrM3DR9IFt0I47JSFKfmgljUJql3iqbZaZLW2J+y1h31DX1IWyVwF4FdNAyw=="
+      "asset_name": "Memento-1.0.225-linux-x64.tar.gz",
+      "size": 187493187,
+      "sha256": "9c880bd9a5582114bb7326a2c358537f668c387e470073abeb4e855c87bea9d1",
+      "sha512": "JV3hn9yNTI6J4g0jHY80KDRMZ/Z1YsXWV2QHMOdLJ5KA3smsqy3giBiO95KEML+3A5bxJrsvxaHAMINCw9qd5Q=="
     }
   }
 }

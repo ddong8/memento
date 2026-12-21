@@ -44,7 +44,14 @@ vi.mock("@/lib/theme-context", () => ({ ThemeProvider: ({ children }: { children
 vi.mock("@/components/layout/Header", () => ({ default: () => <header data-testid="header" /> }));
 vi.mock("@/components/agent/ActiveRunsMonitor", () => ({ default: () => null }));
 vi.mock("@/components/ui/ConfirmDialog", () => ({ GlobalDialogHost: () => null }));
-vi.mock("@/lib/build-update", () => ({ watchForNewBuild: () => () => {}, reloadIfNewBuild: () => {} }));
+vi.mock("@/lib/build-update", () => ({
+  watchForNewBuild: () => () => {},
+  reloadIfNewBuild: () => {},
+  installChunkErrorRecovery: () => () => {},
+  isChunkLoadError: () => false,
+  recoverFromChunkError: async () => false,
+  clearSwStaticCacheBeforeReload: () => {},
+}));
 vi.mock("@/hooks/useClientEnv", () => ({ useIsDesktopApp: () => false, useIsMacDesktop: () => false, useIsClient: () => true }));
 vi.mock("@/lib/desktop", () => ({ desktop: () => null }));
 vi.mock("@/components/UserMenu", () => ({ UserMenu: () => <div data-testid="user-menu" /> }));

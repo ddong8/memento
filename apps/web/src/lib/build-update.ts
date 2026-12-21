@@ -10,28 +10,207 @@
  *
  * It doesn't reload over text the user is writing: then it waits for them to move to another page, or
  * for the next check with the box empty.
+ *
+ * It also guards against white-screen crashes from stale Webpack / Turbopack / Next.js chunks across
+ * rolling deploys: global script/CSS/dynamic-import failure listeners + ErrorBoundary hooks trigger a
+ * loop-safe, offline-aware automatic recovery reload after clearing the Service Worker static cache.
  */
 
 const CHECK_EVERY_MS = 60_000;
+const CHUNK_RELOAD_GUARD_KEY = "memento_chunk_reload_guard";
+const CHUNK_RELOAD_COOLDOWN_MS = 30_000;
+const CHUNK_RELOAD_WINDOW_MS = 120_000;
+const CHUNK_RELOAD_MAX_IN_WINDOW = 2;
+
+const CHUNK_ERROR_PATTERNS: RegExp[] = [
+  /\bChunkLoadError\b/i,
+  /loading\s+(?:css\s+)?chunk\b[^\n]*failed/i,
+  /failed\s+to\s+fetch\s+dynamically\s+imported\s+module/i,
+  /importing\s+a\s+module\s+script\s+failed/i,
+  /error\s+loading\s+dynamically\s+imported\s+module/i,
+  /unable\s+to\s+preload\s+css/i,
+];
 
 let stale = false;
 let currentBuildId = "";
+let memoryReloadTimestamps: number[] = [];
+let activeProbe: Promise<BuildProbeResult> | null = null;
+
+interface BuildProbeResult {
+  reachable: boolean;
+  isNewBuild: boolean;
+}
+
+function isOffline(): boolean {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
+}
+
+function matchesChunkErrorText(text: string): boolean {
+  if (!text) return false;
+  return CHUNK_ERROR_PATTERNS.some((pattern) => pattern.test(text));
+}
+
+function isChunkLoadErrorAtDepth(err: unknown, depth: number): boolean {
+  if (!err || depth > 3) return false;
+  if (typeof err === "string") {
+    return matchesChunkErrorText(err);
+  }
+  if (typeof err !== "object") return false;
+
+  const rec = err as {
+    name?: unknown;
+    message?: unknown;
+    code?: unknown;
+    type?: unknown;
+    cause?: unknown;
+    error?: unknown;
+    reason?: unknown;
+  };
+
+  if (typeof rec.name === "string" && (rec.name === "ChunkLoadError" || matchesChunkErrorText(rec.name))) {
+    return true;
+  }
+  if (rec.code === "CSS_CHUNK_LOAD_FAILED" || rec.type === "CSS_CHUNK_LOAD_FAILED") {
+    return true;
+  }
+  if (typeof rec.message === "string" && matchesChunkErrorText(rec.message)) {
+    return true;
+  }
+  if (rec.cause && isChunkLoadErrorAtDepth(rec.cause, depth + 1)) {
+    return true;
+  }
+  if (rec.error && isChunkLoadErrorAtDepth(rec.error, depth + 1)) {
+    return true;
+  }
+  if (rec.reason && isChunkLoadErrorAtDepth(rec.reason, depth + 1)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Accurately detects Webpack / Turbopack / Next.js / Chrome / Firefox / Safari chunk and dynamic
+ * import failures while returning false for normal application, runtime, or API network errors.
+ */
+export function isChunkLoadError(err: unknown): boolean {
+  return isChunkLoadErrorAtDepth(err, 0);
+}
+
+/**
+ * Best-effort, non-blocking message instructing the active Service Worker to clear its static
+ * chunk cache immediately before reloading the window.
+ */
+export function clearSwStaticCacheBeforeReload(): void {
+  if (typeof navigator === "undefined") return;
+  try {
+    navigator.serviceWorker?.controller?.postMessage({ type: "memento-clear-static-cache" });
+  } catch {
+    return;
+  }
+}
+
+function reloadWindowSafely(): boolean {
+  if (typeof window === "undefined" || isOffline()) return false;
+  clearSwStaticCacheBeforeReload();
+  window.location.reload();
+  return true;
+}
+
+function readReloadTimestamps(now: number): number[] {
+  let rawList: unknown = [];
+  if (typeof window !== "undefined") {
+    try {
+      const storage = window.sessionStorage;
+      if (storage) {
+        const raw = storage.getItem(CHUNK_RELOAD_GUARD_KEY);
+        rawList = raw ? JSON.parse(raw) : [];
+      } else {
+        rawList = memoryReloadTimestamps;
+      }
+    } catch {
+      rawList = memoryReloadTimestamps;
+    }
+  }
+  if (!Array.isArray(rawList)) return [];
+  return rawList
+    .filter((ts): ts is number => typeof ts === "number" && Number.isFinite(ts))
+    .filter((ts) => ts <= now + 5_000 && now - ts < CHUNK_RELOAD_WINDOW_MS)
+    .sort((a, b) => a - b);
+}
+
+function canAutoReloadForChunk(now: number): boolean {
+  const recent = readReloadTimestamps(now);
+  if (recent.length >= CHUNK_RELOAD_MAX_IN_WINDOW) return false;
+  const last = recent[recent.length - 1];
+  if (last !== undefined && now - last < CHUNK_RELOAD_COOLDOWN_MS) return false;
+  return true;
+}
+
+function recordChunkReload(now: number): void {
+  const next = [...readReloadTimestamps(now), now].slice(-CHUNK_RELOAD_MAX_IN_WINDOW);
+  memoryReloadTimestamps = next;
+  if (typeof window !== "undefined") {
+    try {
+      window.sessionStorage?.setItem(CHUNK_RELOAD_GUARD_KEY, JSON.stringify(next));
+    } catch {
+      return;
+    }
+  }
+}
+
+function parseBuildProbeResponse(res: Response, current: string, text: string): BuildProbeResult {
+  const contentType = (res.headers?.get("content-type") || "").toLowerCase();
+  if (contentType.includes("text/html")) return { reachable: false, isNewBuild: false };
+  const latest = text.trim();
+  if (latest.startsWith("<")) return { reachable: false, isNewBuild: false };
+  const validBuildId = /^[\w.-]{1,64}$/.test(latest);
+  if (!validBuildId && latest !== "") return { reachable: false, isNewBuild: false };
+  const isNewBuild = Boolean(current && validBuildId && latest !== current);
+  if (isNewBuild) {
+    stale = true;
+  }
+  return { reachable: true, isNewBuild };
+}
+
+function fetchBuildProbe(current: string): Promise<BuildProbeResult> {
+  if (isOffline()) return Promise.resolve({ reachable: false, isNewBuild: false });
+  if (activeProbe) return activeProbe;
+
+  const probePromise = (async (): Promise<BuildProbeResult> => {
+    try {
+      const res = await fetch(`/build-id?_bc=${Date.now()}`, { cache: "no-store" });
+      if (!res.ok) return { reachable: false, isNewBuild: false };
+      const text = await res.text();
+      return parseBuildProbeResponse(res, current, text);
+    } catch {
+      return { reachable: false, isNewBuild: false };
+    }
+  })();
+
+  activeProbe = probePromise;
+  void probePromise.finally(() => {
+    if (activeProbe === probePromise) {
+      activeProbe = null;
+    }
+  });
+  return probePromise;
+}
 
 async function probeBuild(current: string): Promise<boolean> {
-  if (!current) return false;
+  if (!current || isOffline()) return false;
   if (!stale) {
     try {
       const res = await fetch(`/build-id?_bc=${Date.now()}`, { cache: "no-store" });
       if (!res.ok) return false;
-      const latest = (await res.text()).trim();
-      stale = /^[\w.-]{1,64}$/.test(latest) && latest !== current;
+      const text = await res.text();
+      const probe = parseBuildProbeResponse(res, current, text);
+      if (!probe.reachable) return false;
     } catch {
       return false;
     }
   }
-  if (stale && !writing()) {
-    window.location.reload();
-    return true;
+  if (stale && !writing() && !isOffline()) {
+    return reloadWindowSafely();
   }
   return false;
 }
@@ -71,9 +250,103 @@ export function checkForNewBuildNow(): Promise<boolean> {
   return probeBuild(current);
 }
 
+/**
+ * Loop-safe, offline-aware automatic recovery for ChunkLoadError / dynamic import failures.
+ * Allows at most 1 automatic reload per 30 seconds and at most 2 within 120 seconds via sessionStorage.
+ */
+export async function recoverFromChunkError(
+  err: unknown,
+  opts?: { forceEvenIfWriting?: boolean },
+): Promise<boolean> {
+  if (!isChunkLoadError(err)) return false;
+  if (typeof window === "undefined" || isOffline()) return false;
+  if (!canAutoReloadForChunk(Date.now())) return false;
+
+  const current = currentBuildId || (process.env.MEMENTO_BUILD_ID ?? "");
+  const probe = await fetchBuildProbe(current);
+  if (!probe.reachable || isOffline()) return false;
+  if (writing() && opts?.forceEvenIfWriting !== true) return false;
+
+  const reloadNow = Date.now();
+  if (!canAutoReloadForChunk(reloadNow)) return false;
+  recordChunkReload(reloadNow);
+  return reloadWindowSafely();
+}
+
+function isNextChunkAssetUrl(url: string): boolean {
+  if (!url) return false;
+  return url.includes("/_next/static/chunks/") || url.includes("/_next/static/css/");
+}
+
+/**
+ * Installs global capture-phase resource/script error and unhandledrejection listeners
+ * that automatically recover from stale Next.js / Turbopack / Webpack chunk failures.
+ */
+export function installChunkErrorRecovery(): () => void {
+  if (typeof window === "undefined") return () => {};
+
+  const onError = (event: Event) => {
+    const errEvent = event as ErrorEvent;
+    if (errEvent.error && isChunkLoadError(errEvent.error)) {
+      void recoverFromChunkError(errEvent.error);
+      return;
+    }
+    if (typeof errEvent.message === "string" && isChunkLoadError(errEvent.message)) {
+      void recoverFromChunkError(new Error(errEvent.message));
+      return;
+    }
+
+    const target = event.target as
+      | { tagName?: string; src?: string; href?: string; getAttribute?: (name: string) => string | null }
+      | null;
+    const tag = target?.tagName?.toUpperCase();
+    if (tag === "SCRIPT") {
+      const src = target?.src || target?.getAttribute?.("src") || "";
+      if (isNextChunkAssetUrl(src)) {
+        void recoverFromChunkError(new Error(`Loading chunk failed: ${src}`));
+      }
+    } else if (tag === "LINK") {
+      const href = target?.href || target?.getAttribute?.("href") || "";
+      if (isNextChunkAssetUrl(href)) {
+        void recoverFromChunkError(new Error(`Loading CSS chunk failed: ${href}`));
+      }
+    }
+  };
+
+  const onRejection = (event: PromiseRejectionEvent) => {
+    if (isChunkLoadError(event.reason)) {
+      void recoverFromChunkError(event.reason);
+    }
+  };
+
+  window.addEventListener("error", onError, true);
+  window.addEventListener("unhandledrejection", onRejection);
+  return () => {
+    window.removeEventListener("error", onError, true);
+    window.removeEventListener("unhandledrejection", onRejection);
+  };
+}
+
 /** Called on moving to another page: a new build seen while the user was writing loads now. */
 export function reloadIfNewBuild(): void {
-  if (stale && !writing()) window.location.reload();
+  if (stale && !writing() && !isOffline()) {
+    reloadWindowSafely();
+  }
+}
+
+/** Reset module state and sessionStorage guard for deterministic unit tests. */
+export function resetBuildUpdateStateForTests(): void {
+  stale = false;
+  currentBuildId = "";
+  memoryReloadTimestamps = [];
+  activeProbe = null;
+  if (typeof window !== "undefined") {
+    try {
+      window.sessionStorage?.removeItem(CHUNK_RELOAD_GUARD_KEY);
+    } catch {
+      return;
+    }
+  }
 }
 
 /** Text in a box the user may still send or save: the focused field, or any non-empty textarea. */

@@ -1,7 +1,8 @@
 {
   "version": "1.0.229",
   "title": "Memento v1.0.229",
-  "release_notes": "1) 修复任务运行态判定一致性与演播台高可用：全链路统一校验 device_tasks.finished_at，根除历史已完成 still_running 任务混入运行中列表或阻塞主动执事步骤；将演播台算力账户升级为跨副本共享 Redis + L1 双层 SWR 缓存（45 分钟窗口），并在 filmkit 重建窗口对代理发布心跳与领单温和退避以消除 503 告警。\n2) 守护进程与执行机全链路优化：修复 Linux 执行机自更新与引导脚本未先构建 @memento/core 导致的升级失败；为蓝图/画像/技能三类高频轮询补齐前后端 ETag 304 零流量缓存；加速 WebRTC P2P ICE 候选收集早退（p95 降至亚秒级）并静默 macOS 进程组 EPERM 良性噪音。\n3) 数据库生命周期、可观测性与安全工程提效：新增 sync_state 自动清理调优、document_versions 每日有界保留裁剪与定时重任务结构化日志；清零生产依赖 npm audit 告警，服务端单测提速 6.3 倍并完成超长核心模块拆分。",
+  "release_notes_version": "1.0.230",
+  "release_notes": "1) 桌面端渲染与 GPU 崩溃自愈体系：新增 render-process-gone 分级自愈（350ms/1.5s 清缓存/3s 清缓存，60 秒滑窗熔断至离线恢复页）、unresponsive 15 秒宽限自动恢复与 child-process-gone GPU 崩溃即时重绘及跨重启软件渲染降级（7 天或升级后自动恢复）。\n2) 桌面端 5xx/失败盲区与主动白屏看门狗：补齐主框架 HTTP 502/503/504 自动重试、空 URL/about:blank 恢复及休眠唤醒/切回窗口后的双探针只读空 DOM 巡检自愈，彻底消除运行中停留在空白页面的风险。\n3) 前端全局 ChunkLoadError 自愈与 Service Worker 加固：接入全局脚本/CSS/动态模块加载失败捕获与防死循环自动刷新，Sidebar/Header/弹窗及应用外壳全量 ErrorBoundary 隔离；Service Worker 升级至 memento-static-v5（220 条缓存上限、HTML 误缓存拦截与断网零未处理异常）；受保护路由鉴权过渡态改用主题骨架壳层，消除切页与重启白屏闪烁。",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.229-win-x64.zip",

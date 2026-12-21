@@ -126,10 +126,10 @@ export function buildTitleBarOverlay(dark: boolean, width?: number): Electron.Ti
 
 export function applyWindowMaterialTo(
   w: BrowserWindow | undefined,
-  opts: { backgroundColor: string; glassEnabled: boolean },
+  opts: { backgroundColor: string; glassEnabled: boolean; hardwareAccelerationDisabled?: boolean },
 ): void {
   if (!w || w.isDestroyed()) return;
-  const glass = NATIVE_GLASS_SUPPORTED && opts.glassEnabled;
+  const glass = NATIVE_GLASS_SUPPORTED && opts.glassEnabled && !opts.hardwareAccelerationDisabled;
   if (process.platform === "darwin") {
     try {
       w.setVibrancy(null);
@@ -185,8 +185,9 @@ export function buildMainWindowBaseOptions(opts: {
   backgroundColor: string;
   dark: boolean;
   glassEnabled: boolean;
+  hardwareAccelerationDisabled?: boolean;
 }): Omit<Electron.BrowserWindowConstructorOptions, "show"> {
-  const useNativeGlass = NATIVE_GLASS_SUPPORTED && opts.glassEnabled;
+  const useNativeGlass = NATIVE_GLASS_SUPPORTED && opts.glassEnabled && !opts.hardwareAccelerationDisabled;
   return {
     width: 1280,
     height: 860,
@@ -299,11 +300,29 @@ export function syncWindowInactiveAttribute(w: BrowserWindow | undefined, inacti
 }
 
 /**
+ * Requests a compositor repaint on a visible BrowserWindow after a GPU process reset so
+ * stale blank surfaces refresh cleanly (no-op when unsupported or destroyed).
+ */
+export function invalidateWindowSurface(w: BrowserWindow | undefined): boolean {
+  if (!w || w.isDestroyed()) return false;
+  const wc = w.webContents;
+  if (!wc || wc.isDestroyed() || typeof wc.invalidate !== "function") return false;
+  try {
+    wc.invalidate();
+    return true;
+  } catch (err) {
+    logDesktopDiagIfUnexpected("window_chrome.invalidate_surface", err);
+    return false;
+  }
+}
+
+/**
  * Toggles `data-desktop-inactive="1"` on the renderer's `<html>` element whenever the Electron window
  * is hidden (e.g. minimized to tray), minimized, or blurred, and clears it immediately on show/restore/focus
  * so Chromium's GPU compositor pauses infinite CSS animations in the background.
  */
 export function bindWindowActivityThrottling(w: BrowserWindow): () => void {
+  let disposed = false;
   const markInactive = () => syncWindowInactiveAttribute(w, true);
   const markActive = () => syncWindowInactiveAttribute(w, false);
   const syncCurrentState = () => {
@@ -312,15 +331,9 @@ export function bindWindowActivityThrottling(w: BrowserWindow): () => void {
     syncWindowInactiveAttribute(w, inactive);
   };
 
-  w.on("hide", markInactive);
-  w.on("minimize", markInactive);
-  w.on("blur", markInactive);
-  w.on("show", markActive);
-  w.on("restore", markActive);
-  w.on("focus", markActive);
-  w.webContents?.on("did-finish-load", syncCurrentState);
-
-  return () => {
+  const unbind = () => {
+    if (disposed) return;
+    disposed = true;
     if (w.isDestroyed()) return;
     w.removeListener("hide", markInactive);
     w.removeListener("minimize", markInactive);
@@ -328,10 +341,22 @@ export function bindWindowActivityThrottling(w: BrowserWindow): () => void {
     w.removeListener("show", markActive);
     w.removeListener("restore", markActive);
     w.removeListener("focus", markActive);
+    w.removeListener("closed", unbind);
     if (w.webContents && !w.webContents.isDestroyed()) {
       w.webContents.removeListener("did-finish-load", syncCurrentState);
     }
   };
+
+  w.on("hide", markInactive);
+  w.on("minimize", markInactive);
+  w.on("blur", markInactive);
+  w.on("show", markActive);
+  w.on("restore", markActive);
+  w.on("focus", markActive);
+  w.once("closed", unbind);
+  w.webContents?.on("did-finish-load", syncCurrentState);
+
+  return unbind;
 }
 
 export function popupContextMenuItems(w: BrowserWindow | undefined, items: readonly ContextMenuTemplateEntry[]): void {

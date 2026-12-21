@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { ErrorFallbackView } from "@/components/aurora/ErrorBoundary";
+import { isChunkLoadError, recoverFromChunkError } from "@/lib/build-update";
 
 export default function AppError({
   error,
@@ -11,6 +12,9 @@ export default function AppError({
   reset: () => void;
 }) {
   useEffect(() => {
+    if (isChunkLoadError(error)) {
+      void recoverFromChunkError(error, { forceEvenIfWriting: true });
+    }
     console.error("[AppError]", error);
   }, [error]);
 

@@ -1,0 +1,1000 @@
+import { powerMonitor as electronPowerMonitor, type BrowserWindow, type Details, type RenderProcessGoneDetails } from "electron";
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { logDesktopDiagIfUnexpected } from "./diag-log";
+
+export const GPU_FALLBACK_FILENAME = "gpu-fallback.json";
+export const GPU_CRASH_WINDOW_MS = 10 * 60 * 1_000;
+export const GPU_CRASH_THRESHOLD = 2;
+export const GPU_FALLBACK_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
+
+export const RECOVERY_WINDOW_MS = 60_000;
+export const MAX_AUTO_RECOVERIES_PER_WINDOW = 3;
+export const RENDERER_CRASH_DELAYS_MS = [350, 1_500, 3_000] as const;
+export const UNRESPONSIVE_GRACE_MS = 15_000;
+
+export const HTTP_5XX_RETRY_DELAY_MS = 1_500;
+export const HTTP_5XX_WINDOW_MS = 30_000;
+export const HTTP_5XX_MAX_CONSECUTIVE_RETRIES = 2;
+
+export const DID_FAIL_LOAD_RETRY_DELAY_MS = 1_000;
+export const DID_FAIL_LOAD_RETRY_WINDOW_MS = 30_000;
+
+export const BLANK_PROBE_COOLDOWN_MS = 10_000;
+export const BLANK_PROBE_TIMEOUT_MS = 1_500;
+export const BLANK_CONFIRM_DELAY_MS = 1_500;
+export const RESUME_BLANK_CHECK_DELAY_MS = 1_800;
+export const DID_FINISH_LOAD_BLANK_CHECK_DELAY_MS = 3_000;
+export const WINDOW_ACTIVATE_BLANK_CHECK_DELAY_MS = 300;
+export const GPU_RESET_BLANK_CHECK_DELAY_MS = 1_200;
+export const CLEAR_CACHE_TIMEOUT_MS = 3_000;
+
+const CLOCK_SKEW_TOLERANCE_MS = 60_000;
+
+export interface GpuFallbackState {
+  disableHardwareAcceleration: boolean;
+  appVersion: string;
+  updatedAt: number;
+  recentCrashTimestamps?: number[];
+}
+
+export interface GpuCrashRecordResult {
+  crashCount: number;
+  fallbackEnabled: boolean;
+  newlyEnabled: boolean;
+  persisted: boolean;
+}
+
+export interface StartupGpuAppLike {
+  getPath(name: "userData"): string;
+  getVersion(): string;
+  disableHardwareAcceleration(): void;
+  commandLine: {
+    appendSwitch(switchName: string): void;
+  };
+}
+
+export interface GpuChildProcessAppLike {
+  getPath(name: "userData"): string;
+  getVersion(): string;
+  on(event: "child-process-gone", listener: (event: Electron.Event, details: Details) => void): unknown;
+  removeListener(event: "child-process-gone", listener: (event: Electron.Event, details: Details) => void): unknown;
+}
+
+export interface PowerMonitorLike {
+  on(event: "resume", listener: () => void): unknown;
+  removeListener(event: "resume", listener: () => void): unknown;
+}
+
+export interface BlankDomSnapshot {
+  readyState: string;
+  hasShell: boolean;
+  textLen: number;
+  elementCount: number;
+  hasBusy: boolean;
+}
+
+export type BlankScreenCheckOutcome =
+  | "skipped"
+  | "in-flight"
+  | "cooldown"
+  | "non-app-url"
+  | "aborted"
+  | "healthy"
+  | "transient-blank"
+  | "recovered-blank-url"
+  | "recovered-blank-dom";
+
+export const BLANK_DOM_PROBE_SCRIPT = `(() => {
+  try {
+    const readyState = String(document.readyState || "");
+    const hasShell = Boolean(document.querySelector('[data-memento-shell]'));
+    const hasBusy = Boolean(document.querySelector('[aria-busy="true"], [role="progressbar"]'));
+    const rawText = (document.body && (document.body.innerText || document.body.textContent)) || "";
+    const textLen = rawText.trim().length;
+    let elementCount = 0;
+    if (readyState === "complete" && !hasShell && !hasBusy && textLen === 0 && document.body) {
+      const candidates = document.body.querySelectorAll('canvas,svg,img,video,iframe,input,textarea,button,a,main > *');
+      for (let nodeIndex = 0; nodeIndex < candidates.length; nodeIndex++) {
+        const element = candidates[nodeIndex];
+        if (!element || typeof element.getBoundingClientRect !== "function") continue;
+        const style = typeof window.getComputedStyle === "function" ? window.getComputedStyle(element) : null;
+        if (style && (style.display === "none" || style.visibility === "hidden" || style.opacity === "0")) continue;
+        const rect = element.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          elementCount++;
+          break;
+        }
+      }
+    }
+    return { readyState, hasShell, textLen, elementCount, hasBusy };
+  } catch {
+    return null;
+  }
+})()`;
+
+/** Returns true when a Chromium child process exit reason represents an abnormal termination (ignores clean-exit). */
+export function isAbnormalChildProcessReason(reason: string | undefined | null): boolean {
+  return typeof reason === "string" && reason.length > 0 && reason !== "clean-exit";
+}
+
+/** Returns true when a `child-process-gone` event represents an abnormal GPU process crash/exit. */
+export function isAbnormalGpuProcessGone(details: Pick<Details, "type" | "reason"> | null | undefined): boolean {
+  return Boolean(details && details.type === "GPU" && isAbnormalChildProcessReason(details.reason));
+}
+
+export function isBlankOrEmptyUrl(url: string | undefined | null): boolean {
+  const trimmed = (url ?? "").trim();
+  return trimmed.length === 0 || trimmed === "about:blank";
+}
+
+export function isBlankDomSnapshot(snapshot: unknown): boolean {
+  if (!snapshot || typeof snapshot !== "object") return false;
+  const candidate = snapshot as Partial<BlankDomSnapshot>;
+  return (
+    candidate.readyState === "complete" &&
+    candidate.hasShell === false &&
+    candidate.hasBusy === false &&
+    typeof candidate.textLen === "number" &&
+    candidate.textLen === 0 &&
+    typeof candidate.elementCount === "number" &&
+    candidate.elementCount === 0
+  );
+}
+
+export function getGpuFallbackFilePath(userDataDir: string): string {
+  return join(userDataDir, GPU_FALLBACK_FILENAME);
+}
+
+export function readGpuFallbackState(filePath: string): GpuFallbackState | null {
+  if (!existsSync(filePath)) return null;
+  try {
+    const raw = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const record = raw as Record<string, unknown>;
+    if (typeof record.disableHardwareAcceleration !== "boolean") return null;
+    if (typeof record.appVersion !== "string" || !record.appVersion.trim()) return null;
+    if (typeof record.updatedAt !== "number" || !Number.isFinite(record.updatedAt)) return null;
+    const recentCrashTimestamps = Array.isArray(record.recentCrashTimestamps)
+      ? record.recentCrashTimestamps.filter((ts): ts is number => typeof ts === "number" && Number.isFinite(ts))
+      : undefined;
+    return {
+      disableHardwareAcceleration: record.disableHardwareAcceleration,
+      appVersion: record.appVersion.trim(),
+      updatedAt: record.updatedAt,
+      ...(recentCrashTimestamps ? { recentCrashTimestamps } : {}),
+    };
+  } catch (err) {
+    logDesktopDiagIfUnexpected("recovery.read_gpu_fallback", err, undefined, { ignoreSyntaxError: true });
+    return null;
+  }
+}
+
+export function writeGpuFallbackState(filePath: string, state: GpuFallbackState): boolean {
+  try {
+    mkdirSync(dirname(filePath), { recursive: true });
+    const tmpFile = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+    writeFileSync(tmpFile, JSON.stringify(state, null, 2) + "\n", "utf8");
+    renameSync(tmpFile, filePath);
+    return true;
+  } catch (err) {
+    logDesktopDiagIfUnexpected("recovery.write_gpu_fallback", err);
+    return false;
+  }
+}
+
+function clearGpuFallbackFileBestEffort(filePath: string): void {
+  try {
+    if (existsSync(filePath)) unlinkSync(filePath);
+  } catch (err) {
+    logDesktopDiagIfUnexpected("recovery.clear_gpu_fallback", err);
+  }
+}
+
+/**
+ * Checks whether software rendering fallback should be enabled for this launch.
+ * Auto-expires and cleans up the guard file when the app version changes or after 7 days.
+ */
+export function shouldDisableHardwareAcceleration(opts: {
+  userDataDir: string;
+  appVersion: string;
+  now?: number;
+  ttlMs?: number;
+}): boolean {
+  const filePath = getGpuFallbackFilePath(opts.userDataDir);
+  const state = readGpuFallbackState(filePath);
+  if (!state) return false;
+  const now = opts.now ?? Date.now();
+  const ttlMs = opts.ttlMs ?? GPU_FALLBACK_TTL_MS;
+  const expiredByVersion = state.appVersion !== opts.appVersion;
+  const expiredByAge = state.updatedAt <= 0 || now - state.updatedAt >= ttlMs;
+  if (expiredByVersion || expiredByAge) {
+    clearGpuFallbackFileBestEffort(filePath);
+    return false;
+  }
+  return state.disableHardwareAcceleration;
+}
+
+/**
+ * Records an abnormal GPU process crash timestamp. If `>= 2` crashes happen within 10 minutes
+ * on the same app version, persists `{ disableHardwareAcceleration: true, appVersion, updatedAt }`.
+ */
+export function recordGpuProcessCrash(opts: {
+  userDataDir: string;
+  appVersion: string;
+  now?: number;
+  windowMs?: number;
+  threshold?: number;
+  ttlMs?: number;
+}): GpuCrashRecordResult {
+  const filePath = getGpuFallbackFilePath(opts.userDataDir);
+  const now = opts.now ?? Date.now();
+  const windowMs = opts.windowMs ?? GPU_CRASH_WINDOW_MS;
+  const threshold = opts.threshold ?? GPU_CRASH_THRESHOLD;
+  const ttlMs = opts.ttlMs ?? GPU_FALLBACK_TTL_MS;
+
+  const existing = readGpuFallbackState(filePath);
+  const sameVersion = existing && existing.appVersion === opts.appVersion;
+  const existingWithinTtl = Boolean(sameVersion && existing.updatedAt > 0 && now - existing.updatedAt < ttlMs);
+  const wasEnabled = Boolean(existingWithinTtl && existing?.disableHardwareAcceleration);
+
+  const priorTimestamps = sameVersion && existing?.recentCrashTimestamps ? existing.recentCrashTimestamps : [];
+  const recentTimestamps = [...priorTimestamps, now].filter(
+    (ts) => now - ts <= windowMs && ts <= now + CLOCK_SKEW_TOLERANCE_MS,
+  );
+
+  const fallbackEnabled = wasEnabled || recentTimestamps.length >= threshold;
+  const newlyEnabled = !wasEnabled && fallbackEnabled;
+  const persisted = writeGpuFallbackState(filePath, {
+    disableHardwareAcceleration: fallbackEnabled,
+    appVersion: opts.appVersion,
+    updatedAt: now,
+    recentCrashTimestamps: recentTimestamps,
+  });
+
+  return {
+    crashCount: recentTimestamps.length,
+    fallbackEnabled,
+    newlyEnabled,
+    persisted,
+  };
+}
+
+/**
+ * Must run at the very top of Electron `main.ts` BEFORE `app.whenReady()`.
+ * Safely checks `gpu-fallback.json` in `userData` and either disables hardware acceleration
+ * or appends GPU rasterization / zero-copy flags.
+ */
+export function applyStartupHardwareAccelerationPolicy(
+  appLike: StartupGpuAppLike,
+  opts?: { now?: number; ttlMs?: number },
+): { softwareFallback: boolean } {
+  let softwareFallback = false;
+  try {
+    const userDataDir = appLike.getPath("userData");
+    const appVersion = appLike.getVersion();
+    softwareFallback = shouldDisableHardwareAcceleration({
+      userDataDir,
+      appVersion,
+      now: opts?.now,
+      ttlMs: opts?.ttlMs,
+    });
+  } catch (err) {
+    logDesktopDiagIfUnexpected("recovery.startup_gpu_policy_read", err);
+    softwareFallback = false;
+  }
+
+  if (softwareFallback) {
+    try {
+      appLike.disableHardwareAcceleration();
+      console.warn("[desktop:recovery] Hardware acceleration disabled due to repeated GPU crashes on this version.");
+    } catch (err) {
+      logDesktopDiagIfUnexpected("recovery.disable_hardware_acceleration", err);
+    }
+    return { softwareFallback: true };
+  }
+
+  appLike.commandLine.appendSwitch("enable-gpu-rasterization");
+  appLike.commandLine.appendSwitch("enable-zero-copy");
+  return { softwareFallback: false };
+}
+
+export interface GpuProcessGoneRecoveryDeps {
+  isQuitting: () => boolean;
+  isSwitchingServer: () => boolean;
+  getWindow: () => BrowserWindow | undefined;
+  getRecoveryController: () => Pick<RendererRecoveryController, "scheduleBlankScreenCheck"> | null | undefined;
+  invalidateWindow?: (w: BrowserWindow | undefined) => boolean;
+  now?: () => number;
+  blankCheckDelayMs?: number;
+}
+
+/**
+ * Monitors `app.on("child-process-gone")` for abnormal GPU crashes, persists crash history for next-launch
+ * software fallback, invalidates the visible renderer frame, and schedules a gentle blank-screen check.
+ */
+export function bindGpuProcessGoneRecovery(appLike: GpuChildProcessAppLike, deps: GpuProcessGoneRecoveryDeps): () => void {
+  const nowFn = deps.now ?? (() => Date.now());
+  const delayMs = deps.blankCheckDelayMs ?? GPU_RESET_BLANK_CHECK_DELAY_MS;
+
+  const onChildProcessGone = (_event: Electron.Event, details: Details) => {
+    if (!isAbnormalGpuProcessGone(details)) return;
+
+    let crashInfo: GpuCrashRecordResult | null = null;
+    try {
+      crashInfo = recordGpuProcessCrash({
+        userDataDir: appLike.getPath("userData"),
+        appVersion: appLike.getVersion(),
+        now: nowFn(),
+      });
+    } catch (err) {
+      logDesktopDiagIfUnexpected("recovery.gpu_crash_record", err);
+    }
+
+    logDesktopDiagIfUnexpected(
+      "recovery.gpu_process_gone",
+      new Error(`GPU process gone: ${details.reason}`),
+      {
+        reason: details.reason,
+        exitCode: details.exitCode,
+        crashCount: crashInfo?.crashCount ?? 1,
+        fallbackEnabled: crashInfo?.fallbackEnabled ?? false,
+      },
+      { windowMs: 0 },
+    );
+
+    if (deps.isQuitting() || deps.isSwitchingServer()) return;
+    const w = deps.getWindow();
+    if (!w || w.isDestroyed() || !w.isVisible() || w.isMinimized()) return;
+
+    if (deps.invalidateWindow) {
+      deps.invalidateWindow(w);
+    } else {
+      const wc = w.webContents;
+      if (wc && !wc.isDestroyed() && typeof wc.invalidate === "function") {
+        try {
+          wc.invalidate();
+        } catch (err) {
+          logDesktopDiagIfUnexpected("recovery.gpu_invalidate", err);
+        }
+      }
+    }
+
+    deps.getRecoveryController()?.scheduleBlankScreenCheck("gpu-process-gone", delayMs, { bypassCooldown: true });
+  };
+
+  appLike.on("child-process-gone", onChildProcessGone);
+  return () => {
+    appLike.removeListener("child-process-gone", onChildProcessGone);
+  };
+}
+
+async function clearSessionCacheBestEffort(w: BrowserWindow, timeoutMs = CLEAR_CACHE_TIMEOUT_MS): Promise<void> {
+  if (w.isDestroyed()) return;
+  const wc = w.webContents;
+  if (!wc || wc.isDestroyed()) return;
+  const session = wc.session;
+  if (!session || typeof session.clearCache !== "function") return;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    await Promise.race([
+      Promise.resolve(session.clearCache()),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  } catch (err) {
+    logDesktopDiagIfUnexpected("recovery.clear_cache", err);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export interface RendererRecoveryDeps {
+  isQuitting: () => boolean;
+  isSwitchingServer: () => boolean;
+  isCurrentServerUrl: (url: string) => boolean;
+  recoverWindowToCurrentServer: () => void;
+  loadOfflinePage: () => Promise<void>;
+  powerMonitor?: PowerMonitorLike | null;
+  now?: () => number;
+  recoveryWindowMs?: number;
+  maxAutoRecoveries?: number;
+  unresponsiveGraceMs?: number;
+  http5xxRetryDelayMs?: number;
+  http5xxWindowMs?: number;
+  http5xxMaxRetries?: number;
+  didFailLoadRetryDelayMs?: number;
+  didFailLoadRetryWindowMs?: number;
+  blankProbeCooldownMs?: number;
+  blankProbeTimeoutMs?: number;
+  blankConfirmDelayMs?: number;
+  resumeCheckDelayMs?: number;
+  didFinishLoadCheckDelayMs?: number;
+  windowActivateCheckDelayMs?: number;
+}
+
+/**
+ * Per-BrowserWindow crash, hang, HTTP 5xx, load-failure, and active blank-screen self-healing controller.
+ * All listeners and timers are disposed automatically when the window closes.
+ */
+export class RendererRecoveryController {
+  private disposed = false;
+  private wasInactiveOrHidden: boolean;
+  private recoveryTimestamps: number[] = [];
+  private http5xxTimestamps: number[] = [];
+  private failLoadRetryCount = 0;
+  private lastFailLoadRetryAt: number | null = null;
+  private lastMainFrameHttpStatus: number | null = null;
+  private lastProbeAt: number | null = null;
+  private probeInFlight = false;
+
+  private crashRecoveryTimer: ReturnType<typeof setTimeout> | null = null;
+  private unresponsiveTimer: ReturnType<typeof setTimeout> | null = null;
+  private http5xxRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private failLoadRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private blankCheckTimer: ReturnType<typeof setTimeout> | null = null;
+  private blankCheckFireAt = 0;
+  private blankCheckPendingBypassCooldown = false;
+  private blankConfirmTimer: ReturnType<typeof setTimeout> | null = null;
+  private blankConfirmResolve: ((proceed: boolean) => void) | null = null;
+
+  private readonly powerMonitor: PowerMonitorLike | null;
+  private readonly now: () => number;
+  private readonly recoveryWindowMs: number;
+  private readonly maxAutoRecoveries: number;
+  private readonly unresponsiveGraceMs: number;
+  private readonly http5xxRetryDelayMs: number;
+  private readonly http5xxWindowMs: number;
+  private readonly http5xxMaxRetries: number;
+  private readonly didFailLoadRetryDelayMs: number;
+  private readonly didFailLoadRetryWindowMs: number;
+  private readonly blankProbeCooldownMs: number;
+  private readonly blankProbeTimeoutMs: number;
+  private readonly blankConfirmDelayMs: number;
+  private readonly resumeCheckDelayMs: number;
+  private readonly didFinishLoadCheckDelayMs: number;
+  private readonly windowActivateCheckDelayMs: number;
+
+  constructor(
+    private readonly win: BrowserWindow,
+    private readonly deps: RendererRecoveryDeps,
+  ) {
+    this.powerMonitor = deps.powerMonitor === undefined ? electronPowerMonitor : deps.powerMonitor;
+    this.now = deps.now ?? (() => Date.now());
+    this.recoveryWindowMs = deps.recoveryWindowMs ?? RECOVERY_WINDOW_MS;
+    this.maxAutoRecoveries = deps.maxAutoRecoveries ?? MAX_AUTO_RECOVERIES_PER_WINDOW;
+    this.unresponsiveGraceMs = deps.unresponsiveGraceMs ?? UNRESPONSIVE_GRACE_MS;
+    this.http5xxRetryDelayMs = deps.http5xxRetryDelayMs ?? HTTP_5XX_RETRY_DELAY_MS;
+    this.http5xxWindowMs = deps.http5xxWindowMs ?? HTTP_5XX_WINDOW_MS;
+    this.http5xxMaxRetries = deps.http5xxMaxRetries ?? HTTP_5XX_MAX_CONSECUTIVE_RETRIES;
+    this.didFailLoadRetryDelayMs = deps.didFailLoadRetryDelayMs ?? DID_FAIL_LOAD_RETRY_DELAY_MS;
+    this.didFailLoadRetryWindowMs = deps.didFailLoadRetryWindowMs ?? DID_FAIL_LOAD_RETRY_WINDOW_MS;
+    this.blankProbeCooldownMs = deps.blankProbeCooldownMs ?? BLANK_PROBE_COOLDOWN_MS;
+    this.blankProbeTimeoutMs = deps.blankProbeTimeoutMs ?? BLANK_PROBE_TIMEOUT_MS;
+    this.blankConfirmDelayMs = deps.blankConfirmDelayMs ?? BLANK_CONFIRM_DELAY_MS;
+    this.resumeCheckDelayMs = deps.resumeCheckDelayMs ?? RESUME_BLANK_CHECK_DELAY_MS;
+    this.didFinishLoadCheckDelayMs = deps.didFinishLoadCheckDelayMs ?? DID_FINISH_LOAD_BLANK_CHECK_DELAY_MS;
+    this.windowActivateCheckDelayMs = deps.windowActivateCheckDelayMs ?? WINDOW_ACTIVATE_BLANK_CHECK_DELAY_MS;
+
+    this.wasInactiveOrHidden = false;
+    this.bindEvents();
+  }
+
+  private isWindowGone(): boolean {
+    return this.win.isDestroyed() || !this.win.webContents || this.win.webContents.isDestroyed();
+  }
+
+  private bindEvents(): void {
+    this.win.webContents.on("render-process-gone", this.onRenderProcessGone);
+    this.win.webContents.on("did-navigate", this.onDidNavigate);
+    this.win.webContents.on("did-fail-load", this.onDidFailLoad);
+    this.win.webContents.on("did-finish-load", this.onDidFinishLoad);
+
+    this.win.on("unresponsive", this.onUnresponsive);
+    this.win.on("responsive", this.onResponsive);
+    this.win.on("hide", this.onWindowInactive);
+    this.win.on("minimize", this.onWindowInactive);
+    this.win.on("blur", this.onWindowInactive);
+    this.win.on("show", this.onWindowShow);
+    this.win.on("restore", this.onWindowRestore);
+    this.win.on("focus", this.onWindowFocus);
+    this.win.once("closed", this.onWindowClosed);
+
+    if (this.powerMonitor) {
+      try {
+        this.powerMonitor.on("resume", this.onPowerResume);
+      } catch (err) {
+        logDesktopDiagIfUnexpected("recovery.power_monitor_bind", err);
+      }
+    }
+  }
+
+  private clearTimer(handle: ReturnType<typeof setTimeout> | null): null {
+    if (handle) clearTimeout(handle);
+    return null;
+  }
+
+  private cancelBlankConfirm(): void {
+    this.blankConfirmTimer = this.clearTimer(this.blankConfirmTimer);
+    if (this.blankConfirmResolve) {
+      const resolve = this.blankConfirmResolve;
+      this.blankConfirmResolve = null;
+      resolve(false);
+    }
+  }
+
+  private cancelTransientNavigationTimers(): void {
+    this.http5xxRetryTimer = this.clearTimer(this.http5xxRetryTimer);
+    this.failLoadRetryTimer = this.clearTimer(this.failLoadRetryTimer);
+  }
+
+  private cancelBlankTimers(): void {
+    this.blankCheckTimer = this.clearTimer(this.blankCheckTimer);
+    this.blankCheckFireAt = 0;
+    this.blankCheckPendingBypassCooldown = false;
+    this.cancelBlankConfirm();
+  }
+
+  private consumeRecoverySlot(now: number): number | null {
+    this.recoveryTimestamps = this.recoveryTimestamps.filter((ts) => now - ts < this.recoveryWindowMs);
+    if (this.recoveryTimestamps.length >= this.maxAutoRecoveries) {
+      return null;
+    }
+    this.recoveryTimestamps.push(now);
+    return this.recoveryTimestamps.length;
+  }
+
+  private executeRecoveryAction(clearCache: boolean): void {
+    if (this.disposed || this.isWindowGone() || this.deps.isQuitting() || this.deps.isSwitchingServer()) return;
+    if (!clearCache) {
+      this.deps.recoverWindowToCurrentServer();
+      return;
+    }
+    void clearSessionCacheBestEffort(this.win).finally(() => {
+      if (this.disposed || this.isWindowGone() || this.deps.isQuitting() || this.deps.isSwitchingServer()) return;
+      this.deps.recoverWindowToCurrentServer();
+    });
+  }
+
+  private triggerRateLimitedRecovery(opts: { trigger: string; clearCache?: boolean; useCrashBackoff?: boolean }): boolean {
+    if (this.disposed || this.isWindowGone() || this.deps.isQuitting() || this.deps.isSwitchingServer()) return false;
+    const slot = this.consumeRecoverySlot(this.now());
+    if (slot === null) {
+      logDesktopDiagIfUnexpected(
+        "recovery.circuit_breaker_tripped",
+        new Error(`Auto-recovery rate limit exceeded (${opts.trigger})`),
+        { trigger: opts.trigger, maxAutoRecoveries: this.maxAutoRecoveries, windowMs: this.recoveryWindowMs },
+        { windowMs: 1_000 },
+      );
+      this.crashRecoveryTimer = this.clearTimer(this.crashRecoveryTimer);
+      this.cancelTransientNavigationTimers();
+      this.cancelBlankTimers();
+      void this.deps.loadOfflinePage().catch(() => {});
+      return false;
+    }
+
+    const delayMs = opts.useCrashBackoff
+      ? (RENDERER_CRASH_DELAYS_MS[slot - 1] ?? RENDERER_CRASH_DELAYS_MS[RENDERER_CRASH_DELAYS_MS.length - 1] ?? 3_000)
+      : 0;
+    const shouldClearCache = opts.useCrashBackoff ? slot >= 2 : Boolean(opts.clearCache);
+
+    if (delayMs <= 0) {
+      this.executeRecoveryAction(shouldClearCache);
+      return true;
+    }
+
+    this.crashRecoveryTimer = this.clearTimer(this.crashRecoveryTimer);
+    this.crashRecoveryTimer = setTimeout(() => {
+      this.crashRecoveryTimer = null;
+      this.executeRecoveryAction(shouldClearCache);
+    }, delayMs);
+    this.crashRecoveryTimer.unref?.();
+    return true;
+  }
+
+  private readonly onRenderProcessGone = (_event: Electron.Event, details: RenderProcessGoneDetails): void => {
+    this.unresponsiveTimer = this.clearTimer(this.unresponsiveTimer);
+    if (this.disposed || this.deps.isQuitting()) return;
+    if (!details || details.reason === "clean-exit") return;
+
+    logDesktopDiagIfUnexpected(
+      "recovery.render_process_gone",
+      new Error(`Renderer process gone: ${details.reason}`),
+      { reason: details.reason, exitCode: details.exitCode },
+      { windowMs: 0 },
+    );
+
+    this.lastMainFrameHttpStatus = null;
+    this.cancelTransientNavigationTimers();
+    this.cancelBlankTimers();
+    this.triggerRateLimitedRecovery({ trigger: `render-process-gone:${details.reason}`, useCrashBackoff: true });
+  };
+
+  private readonly onUnresponsive = (): void => {
+    if (this.disposed || this.isWindowGone() || this.deps.isQuitting() || this.deps.isSwitchingServer()) return;
+    if (this.unresponsiveTimer) return;
+    this.unresponsiveTimer = setTimeout(() => {
+      this.unresponsiveTimer = null;
+      if (
+        this.disposed ||
+        this.isWindowGone() ||
+        this.deps.isQuitting() ||
+        this.deps.isSwitchingServer() ||
+        !this.win.isVisible() ||
+        this.win.isMinimized()
+      ) {
+        return;
+      }
+      logDesktopDiagIfUnexpected(
+        "recovery.renderer_unresponsive",
+        new Error(`Renderer remained unresponsive for ${this.unresponsiveGraceMs}ms`),
+        { graceMs: this.unresponsiveGraceMs },
+        { windowMs: 5_000 },
+      );
+      this.triggerRateLimitedRecovery({ trigger: "unresponsive", clearCache: false });
+    }, this.unresponsiveGraceMs);
+    this.unresponsiveTimer.unref?.();
+  };
+
+  private readonly onResponsive = (): void => {
+    this.unresponsiveTimer = this.clearTimer(this.unresponsiveTimer);
+  };
+
+  private readonly onDidNavigate = (_event: Electron.Event, url: string, httpResponseCode: number): void => {
+    this.lastMainFrameHttpStatus = Number.isFinite(httpResponseCode) ? httpResponseCode : null;
+
+    if (url.startsWith("file:")) {
+      this.cancelTransientNavigationTimers();
+      this.cancelBlankTimers();
+      return;
+    }
+
+    if (httpResponseCode >= 200 && httpResponseCode < 400) {
+      this.http5xxTimestamps = [];
+      this.http5xxRetryTimer = this.clearTimer(this.http5xxRetryTimer);
+      this.failLoadRetryCount = 0;
+      this.lastFailLoadRetryAt = null;
+      this.failLoadRetryTimer = this.clearTimer(this.failLoadRetryTimer);
+      return;
+    }
+
+    if (this.disposed || this.deps.isQuitting() || this.deps.isSwitchingServer()) return;
+    if (!this.deps.isCurrentServerUrl(url) || httpResponseCode < 500) return;
+
+    logDesktopDiagIfUnexpected(
+      "recovery.http_5xx",
+      new Error(`Main frame navigated to HTTP ${httpResponseCode}`),
+      { httpResponseCode },
+      { windowMs: 2_000 },
+    );
+
+    const now = this.now();
+    this.http5xxTimestamps = this.http5xxTimestamps.filter((ts) => now - ts < this.http5xxWindowMs);
+    this.http5xxRetryTimer = this.clearTimer(this.http5xxRetryTimer);
+    this.cancelBlankTimers();
+
+    if (this.http5xxTimestamps.length < this.http5xxMaxRetries) {
+      this.http5xxTimestamps.push(now);
+      this.http5xxRetryTimer = setTimeout(() => {
+        this.http5xxRetryTimer = null;
+        if (this.disposed || this.isWindowGone() || this.deps.isQuitting() || this.deps.isSwitchingServer()) return;
+        this.deps.recoverWindowToCurrentServer();
+      }, this.http5xxRetryDelayMs);
+      this.http5xxRetryTimer.unref?.();
+      return;
+    }
+
+    void this.deps.loadOfflinePage().catch(() => {});
+  };
+
+  private readonly onDidFailLoad = (
+    _event: Electron.Event,
+    errorCode: number,
+    errorDescription: string,
+    validatedURL: string,
+    isMainFrame: boolean,
+  ): void => {
+    if (this.disposed || this.deps.isQuitting() || this.deps.isSwitchingServer()) return;
+    if (!isMainFrame || errorCode === -3) return;
+    const blankUrl = isBlankOrEmptyUrl(validatedURL);
+    if (!this.deps.isCurrentServerUrl(validatedURL) && !blankUrl) return;
+    this.lastMainFrameHttpStatus = null;
+
+    logDesktopDiagIfUnexpected(
+      "recovery.did_fail_load",
+      new Error(`Main frame load failed (${errorCode}): ${errorDescription || "unknown"}`),
+      { errorCode, blankUrl },
+      { windowMs: 2_000 },
+    );
+
+    const now = this.now();
+    if (this.lastFailLoadRetryAt !== null && now - this.lastFailLoadRetryAt >= this.didFailLoadRetryWindowMs) {
+      this.failLoadRetryCount = 0;
+      this.lastFailLoadRetryAt = null;
+    }
+
+    this.failLoadRetryTimer = this.clearTimer(this.failLoadRetryTimer);
+    if (this.failLoadRetryCount < 1) {
+      this.failLoadRetryCount += 1;
+      this.lastFailLoadRetryAt = now;
+      this.failLoadRetryTimer = setTimeout(() => {
+        this.failLoadRetryTimer = null;
+        if (this.disposed || this.isWindowGone() || this.deps.isQuitting() || this.deps.isSwitchingServer()) return;
+        const currentUrl = (this.win.webContents.getURL() ?? "").trim();
+        if (currentUrl.startsWith("file:")) return;
+        this.deps.recoverWindowToCurrentServer();
+      }, this.didFailLoadRetryDelayMs);
+      this.failLoadRetryTimer.unref?.();
+      return;
+    }
+
+    void this.deps.loadOfflinePage().catch(() => {});
+  };
+
+  private readonly onDidFinishLoad = (): void => {
+    if (this.disposed || this.isWindowGone() || this.deps.isQuitting() || this.deps.isSwitchingServer()) return;
+    const cur = (this.win.webContents.getURL() ?? "").trim();
+    if (cur.startsWith("file:")) {
+      this.cancelTransientNavigationTimers();
+      this.cancelBlankTimers();
+      return;
+    }
+    if (this.lastMainFrameHttpStatus !== null && this.lastMainFrameHttpStatus >= 500) {
+      return;
+    }
+    if (this.deps.isCurrentServerUrl(cur)) {
+      this.failLoadRetryCount = 0;
+      this.lastFailLoadRetryAt = null;
+      this.scheduleBlankScreenCheck("did-finish-load", this.didFinishLoadCheckDelayMs);
+    } else if (isBlankOrEmptyUrl(cur)) {
+      this.scheduleBlankScreenCheck("did-finish-load", this.didFinishLoadCheckDelayMs);
+    }
+  };
+
+  private readonly onWindowInactive = (): void => {
+    this.wasInactiveOrHidden = true;
+  };
+
+  private handleWindowActivated(trigger: "show" | "restore" | "focus"): void {
+    if (!this.wasInactiveOrHidden) return;
+    if (this.disposed || this.isWindowGone() || this.deps.isQuitting() || this.deps.isSwitchingServer()) return;
+    if (!this.win.isVisible() || this.win.isMinimized()) return;
+    this.wasInactiveOrHidden = false;
+    this.scheduleBlankScreenCheck(trigger, this.windowActivateCheckDelayMs);
+  }
+
+  private readonly onWindowShow = (): void => {
+    this.handleWindowActivated("show");
+  };
+
+  private readonly onWindowRestore = (): void => {
+    this.handleWindowActivated("restore");
+  };
+
+  private readonly onWindowFocus = (): void => {
+    this.handleWindowActivated("focus");
+  };
+
+  private readonly onPowerResume = (): void => {
+    if (this.disposed || this.isWindowGone() || this.deps.isQuitting() || this.deps.isSwitchingServer()) return;
+    this.scheduleBlankScreenCheck("power-resume", this.resumeCheckDelayMs);
+  };
+
+  private readonly onWindowClosed = (): void => {
+    this.dispose();
+  };
+
+  /**
+   * Schedules a debounced blank-screen check. Preserves any later pending settle window
+   * (e.g., a 3s did-finish-load hydration grace isn't cut short by a 300ms focus event).
+   */
+  scheduleBlankScreenCheck(trigger: string, delayMs: number, opts?: { bypassCooldown?: boolean }): void {
+    if (this.disposed || this.isWindowGone() || this.deps.isQuitting() || this.deps.isSwitchingServer()) return;
+    const now = this.now();
+    const safeDelay = Math.max(0, delayMs);
+    const desiredFireAt = now + safeDelay;
+    const bypassCooldown = Boolean(opts?.bypassCooldown) || this.blankCheckPendingBypassCooldown;
+    const effectiveDelay =
+      this.blankCheckTimer && this.blankCheckFireAt > desiredFireAt ? this.blankCheckFireAt - now : safeDelay;
+
+    this.blankCheckTimer = this.clearTimer(this.blankCheckTimer);
+    this.blankCheckFireAt = now + effectiveDelay;
+    this.blankCheckPendingBypassCooldown = bypassCooldown;
+    this.blankCheckTimer = setTimeout(() => {
+      const shouldBypass = this.blankCheckPendingBypassCooldown;
+      this.blankCheckTimer = null;
+      this.blankCheckFireAt = 0;
+      this.blankCheckPendingBypassCooldown = false;
+      void this.checkAndHealBlankScreen(trigger, { bypassCooldown: shouldBypass });
+    }, effectiveDelay);
+    this.blankCheckTimer.unref?.();
+  }
+
+  private async runDomBlankProbe(): Promise<BlankDomSnapshot | null> {
+    if (this.disposed || this.isWindowGone()) return null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const result = await Promise.race([
+        this.win.webContents.executeJavaScript(BLANK_DOM_PROBE_SCRIPT),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), this.blankProbeTimeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+      if (!result || typeof result !== "object") return null;
+      return result as BlankDomSnapshot;
+    } catch {
+      return null;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  private waitForBlankConfirmation(): Promise<boolean> {
+    this.cancelBlankConfirm();
+    return new Promise<boolean>((resolve) => {
+      this.blankConfirmResolve = resolve;
+      this.blankConfirmTimer = setTimeout(() => {
+        this.blankConfirmTimer = null;
+        this.blankConfirmResolve = null;
+        resolve(true);
+      }, this.blankConfirmDelayMs);
+      this.blankConfirmTimer.unref?.();
+    });
+  }
+
+  /**
+   * Probes whether the active visible window is stuck on an empty/`about:blank` URL or a completely empty DOM.
+   * Requires TWO consecutive blank DOM probes separated by 1,500ms before clearing cache & recovering.
+   */
+  async checkAndHealBlankScreen(
+    trigger: string,
+    opts?: { bypassCooldown?: boolean },
+  ): Promise<BlankScreenCheckOutcome> {
+    if (
+      this.disposed ||
+      this.deps.isQuitting() ||
+      this.deps.isSwitchingServer() ||
+      this.isWindowGone() ||
+      !this.win.isVisible() ||
+      this.win.isMinimized() ||
+      (typeof this.win.webContents.isLoadingMainFrame === "function" && this.win.webContents.isLoadingMainFrame())
+    ) {
+      return "skipped";
+    }
+    if (this.probeInFlight) return "in-flight";
+
+    const now = this.now();
+    if (!opts?.bypassCooldown && this.lastProbeAt !== null && now - this.lastProbeAt < this.blankProbeCooldownMs) {
+      return "cooldown";
+    }
+
+    const cur = (this.win.webContents.getURL() ?? "").trim();
+    if (isBlankOrEmptyUrl(cur)) {
+      this.lastProbeAt = now;
+      logDesktopDiagIfUnexpected(
+        "recovery.blank_url_detected",
+        new Error(`Window stranded on blank URL (${trigger})`),
+        { trigger, url: cur || "<empty>" },
+        { windowMs: 5_000 },
+      );
+      this.triggerRateLimitedRecovery({ trigger: `blank-url:${trigger}`, clearCache: false });
+      return "recovered-blank-url";
+    }
+
+    if (!this.deps.isCurrentServerUrl(cur)) {
+      return "non-app-url";
+    }
+
+    this.probeInFlight = true;
+    this.lastProbeAt = now;
+    try {
+      const firstSnapshot = await this.runDomBlankProbe();
+      if (
+        this.disposed ||
+        this.deps.isQuitting() ||
+        this.deps.isSwitchingServer() ||
+        this.isWindowGone() ||
+        !this.win.isVisible() ||
+        this.win.isMinimized()
+      ) {
+        return "aborted";
+      }
+      if (!isBlankDomSnapshot(firstSnapshot)) {
+        return "healthy";
+      }
+
+      const confirmedWait = await this.waitForBlankConfirmation();
+      if (
+        !confirmedWait ||
+        this.disposed ||
+        this.deps.isQuitting() ||
+        this.deps.isSwitchingServer() ||
+        this.isWindowGone() ||
+        !this.win.isVisible() ||
+        this.win.isMinimized()
+      ) {
+        return "aborted";
+      }
+
+      const secondUrl = (this.win.webContents.getURL() ?? "").trim();
+      if (isBlankOrEmptyUrl(secondUrl)) {
+        this.lastProbeAt = this.now();
+        this.triggerRateLimitedRecovery({ trigger: `blank-url:${trigger}`, clearCache: false });
+        return "recovered-blank-url";
+      }
+      if (!this.deps.isCurrentServerUrl(secondUrl)) {
+        return "non-app-url";
+      }
+
+      const secondSnapshot = await this.runDomBlankProbe();
+      if (
+        this.disposed ||
+        this.deps.isQuitting() ||
+        this.deps.isSwitchingServer() ||
+        this.isWindowGone() ||
+        !this.win.isVisible() ||
+        this.win.isMinimized()
+      ) {
+        return "aborted";
+      }
+      if (!isBlankDomSnapshot(secondSnapshot)) {
+        return "transient-blank";
+      }
+
+      this.lastProbeAt = this.now();
+      logDesktopDiagIfUnexpected(
+        "recovery.blank_dom_confirmed",
+        new Error(`Blank DOM confirmed twice (${trigger})`),
+        { trigger },
+        { windowMs: 5_000 },
+      );
+      this.triggerRateLimitedRecovery({ trigger: `blank-dom:${trigger}`, clearCache: true });
+      return "recovered-blank-dom";
+    } finally {
+      this.probeInFlight = false;
+    }
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+
+    this.crashRecoveryTimer = this.clearTimer(this.crashRecoveryTimer);
+    this.unresponsiveTimer = this.clearTimer(this.unresponsiveTimer);
+    this.cancelTransientNavigationTimers();
+    this.cancelBlankTimers();
+
+    if (this.powerMonitor) {
+      try {
+        this.powerMonitor.removeListener("resume", this.onPowerResume);
+      } catch (err) {
+        logDesktopDiagIfUnexpected("recovery.power_monitor_unbind", err);
+      }
+    }
+
+    if (!this.win.isDestroyed()) {
+      this.win.removeListener("unresponsive", this.onUnresponsive);
+      this.win.removeListener("responsive", this.onResponsive);
+      this.win.removeListener("hide", this.onWindowInactive);
+      this.win.removeListener("minimize", this.onWindowInactive);
+      this.win.removeListener("blur", this.onWindowInactive);
+      this.win.removeListener("show", this.onWindowShow);
+      this.win.removeListener("restore", this.onWindowRestore);
+      this.win.removeListener("focus", this.onWindowFocus);
+      this.win.removeListener("closed", this.onWindowClosed);
+      if (this.win.webContents && !this.win.webContents.isDestroyed()) {
+        this.win.webContents.removeListener("render-process-gone", this.onRenderProcessGone);
+        this.win.webContents.removeListener("did-navigate", this.onDidNavigate);
+        this.win.webContents.removeListener("did-fail-load", this.onDidFailLoad);
+        this.win.webContents.removeListener("did-finish-load", this.onDidFinishLoad);
+      }
+    }
+  }
+}
+
+export function bindRendererRecovery(win: BrowserWindow, deps: RendererRecoveryDeps): RendererRecoveryController {
+  return new RendererRecoveryController(win, deps);
+}

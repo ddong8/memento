@@ -201,10 +201,12 @@ export function showOrRestoreWindow(opts: {
   if (w.isMinimized()) w.restore();
   w.show();
   w.focus();
-  // Self-heal if the window was somehow stranded on an outdated non-app HTTP(S) origin
+  // Self-heal if the window was stranded on an empty/about:blank page or outdated non-app HTTP(S) origin
   if (!opts.isSwitchingServer()) {
-    const cur = w.webContents.getURL();
-    if (/^https?:\/\//i.test(cur) && !opts.isCurrentServerUrl(cur)) {
+    const cur = (w.webContents.getURL() ?? "").trim();
+    if (!cur || cur === "about:blank") {
+      opts.recoverWindowToCurrentServer();
+    } else if (/^https?:\/\//i.test(cur) && !opts.isCurrentServerUrl(cur)) {
       try {
         if (new URL(cur).hostname.toLowerCase() !== "github.com") {
           opts.recoverWindowToCurrentServer();

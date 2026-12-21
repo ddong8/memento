@@ -341,7 +341,7 @@ describe("frosted glass architecture", () => {
 
     // 2) Service worker static caching bypasses icon paths
     const sw = readStatic("apps/web/public/sw.js");
-    expect(sw).toContain('CACHE_NAME = "memento-static-v4"');
+    expect(sw).toContain('CACHE_NAME = "memento-static-v5"');
     expect(sw).toContain("BYPASS_ICON_PATH");
     expect(sw).toContain("memento-artwork");
 

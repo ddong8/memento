@@ -2,7 +2,7 @@
   "expo": {
     "name": "Memento",
     "slug": "memento",
-    "version": "1.0.229",
+    "version": "1.0.230",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "primaryColor": "#6246C9",

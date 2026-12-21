@@ -45,6 +45,10 @@ vi.mock("@/components/ui/ConfirmDialog", () => ({ GlobalDialogHost: () => null }
 vi.mock("@/lib/build-update", () => ({
   watchForNewBuild: () => () => {},
   reloadIfNewBuild: () => {},
+  installChunkErrorRecovery: () => () => {},
+  isChunkLoadError: () => false,
+  recoverFromChunkError: async () => false,
+  clearSwStaticCacheBeforeReload: () => {},
 }));
 
 vi.mock("@/lib/auth-context", async (importOriginal) => {

@@ -1,6 +1,11 @@
 "use client";
 
 import { useEffect } from "react";
+import {
+  clearSwStaticCacheBeforeReload,
+  isChunkLoadError,
+  recoverFromChunkError,
+} from "@/lib/build-update";
 
 export default function GlobalError({
   error,
@@ -9,12 +14,23 @@ export default function GlobalError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const isChunkError = isChunkLoadError(error);
+
   useEffect(() => {
+    if (isChunkError) {
+      void recoverFromChunkError(error, { forceEvenIfWriting: true });
+    }
     console.error("[GlobalError]", error);
-  }, [error]);
+  }, [error, isChunkError]);
 
   const isEn =
     typeof document !== "undefined" && (document.documentElement?.lang || "").toLowerCase().startsWith("en");
+
+  const handleReload = () => {
+    if (typeof window === "undefined") return;
+    clearSwStaticCacheBeforeReload();
+    window.location.reload();
+  };
 
   return (
     <html lang={isEn ? "en" : "zh"}>
@@ -34,6 +50,8 @@ export default function GlobalError({
       >
         <div
           role="alert"
+          data-memento-shell="error"
+          data-chunk-error={isChunkError ? "true" : undefined}
           style={{
             width: "100%",
             maxWidth: 440,
@@ -45,12 +63,22 @@ export default function GlobalError({
           }}
         >
           <h1 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>
-            {isEn ? "Application encountered an error" : "应用遇到意外错误"}
+            {isChunkError
+              ? isEn
+                ? "App update detected, reloading to recover..."
+                : "检测到界面版本更新，正在自动刷新恢复…"
+              : isEn
+                ? "Application encountered an error"
+                : "应用遇到意外错误"}
           </h1>
           <p style={{ margin: "10px 0 0", fontSize: 14, lineHeight: 1.6, color: "var(--aurora-fg3, #5E5873)" }}>
-            {isEn
-              ? "A critical rendering error occurred. Try recovering or reloading the app."
-              : "界面渲染时遇到严重异常，你可以尝试恢复当前视图或重新加载应用。"}
+            {isChunkError
+              ? isEn
+                ? "A newer version of the app was deployed. If the page does not refresh automatically, click below to reload now."
+                : "服务端已发布新版本资源，系统正在自动刷新恢复；如未自动刷新，请点击立即刷新。"
+              : isEn
+                ? "A critical rendering error occurred. Try recovering or reloading the app."
+                : "界面渲染时遇到严重异常，你可以尝试恢复当前视图或重新加载应用。"}
           </p>
           {error?.message && (
             <pre
@@ -71,19 +99,50 @@ export default function GlobalError({
             </pre>
           )}
           <div style={{ marginTop: 18, display: "flex", gap: 10, flexWrap: "wrap" }}>
+            {isChunkError && (
+              <button
+                type="button"
+                onClick={handleReload}
+                style={{
+                  border: 0,
+                  borderRadius: 10,
+                  backgroundColor: "var(--aurora-accent, #7C3AED)",
+                  color: "#FFFFFF",
+                  padding: "9px 16px",
+                  fontSize: 13.5,
+                  fontWeight: 500,
+                  cursor: "pointer",
+                }}
+              >
+                {isEn ? "Reload now" : "立即刷新"}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => reset()}
-              style={{
-                border: 0,
-                borderRadius: 10,
-                backgroundColor: "var(--aurora-accent, #7C3AED)",
-                color: "#FFFFFF",
-                padding: "9px 16px",
-                fontSize: 13.5,
-                fontWeight: 500,
-                cursor: "pointer",
-              }}
+              style={
+                isChunkError
+                  ? {
+                      border: "1px solid var(--aurora-border-strong, rgba(24, 18, 42, 0.14))",
+                      borderRadius: 10,
+                      backgroundColor: "var(--aurora-chip, rgba(24, 18, 42, 0.05))",
+                      color: "var(--aurora-fg1, #18122A)",
+                      padding: "9px 16px",
+                      fontSize: 13.5,
+                      fontWeight: 500,
+                      cursor: "pointer",
+                    }
+                  : {
+                      border: 0,
+                      borderRadius: 10,
+                      backgroundColor: "var(--aurora-accent, #7C3AED)",
+                      color: "#FFFFFF",
+                      padding: "9px 16px",
+                      fontSize: 13.5,
+                      fontWeight: 500,
+                      cursor: "pointer",
+                    }
+              }
             >
               {isEn ? "Retry" : "重试"}
             </button>

@@ -1,15 +1,21 @@
 import { app, BrowserWindow, globalShortcut, ipcMain, nativeTheme, net, powerMonitor, shell, Tray } from "electron";
 import { autoUpdater } from "electron-updater";
 import { consumeInstall, expectInstall } from "./install-receipt";
+import {
+  applyStartupHardwareAccelerationPolicy,
+  bindGpuProcessGoneRecovery,
+  bindRendererRecovery,
+  type RendererRecoveryController,
+} from "./desktop-renderer-recovery";
 import { join } from "node:path";
 
 // Lock application display name across macOS menu bar, dock and notification center
 app.name = "Memento";
 app.setName("Memento");
 
-// Hardware accelerated rendering & smooth composite layers
-app.commandLine.appendSwitch("enable-gpu-rasterization");
-app.commandLine.appendSwitch("enable-zero-copy");
+// Hardware accelerated rendering & smooth composite layers (auto-falls back to software rendering
+// after repeated GPU crashes on this version; expires after 7 days or app upgrade).
+const startupGraphics = applyStartupHardwareAccelerationPolicy(app);
 
 import { DEFAULT_SERVER_URL, loadConfig, managedPolicy, readLocalApiInfo, saveConfig, type CollectorConfig } from "@memento/daemon";
 
@@ -84,6 +90,7 @@ import {
   clearWebCacheOnNewVersion,
   findSavedCollectorConfigFile,
   hasSavedCollectorConfig,
+  invalidateWindowSurface,
   popupContextMenuItems,
   RecentOriginTracker,
   resolveEmbeddedBundleDir,
@@ -136,6 +143,8 @@ let config: CollectorConfig;
 let themeListenerInstalled = false;
 let desktopThemePreference: DesktopThemePreference = "system";
 let updateController: DesktopUpdateController | null = null;
+let rendererRecovery: RendererRecoveryController | null = null;
+let disposeGpuRecovery: (() => void) | null = null;
 let shuttingDownServices = false;
 /** An update downloaded and waiting: the tray offers to restart into it; installs on its own when idle. */
 let pendingUpdate: { version: string; install: () => Promise<void> } | null = null;
@@ -183,7 +192,7 @@ async function detachWindowForSwitch(targetUrl: string, switchingToEmbedded: boo
 }
 
 function recoverWindowToCurrentServer(): void {
-  if (recoveringWindowOrigin || switchingServer || !win || win.isDestroyed()) return;
+  if (recoveringWindowOrigin || switchingServer || quitting || !win || win.isDestroyed()) return;
   recoveringWindowOrigin = true;
   void loadApp()
     .catch(() => {})
@@ -311,7 +320,11 @@ function showAppMessageBox(
 }
 
 function applyWindowMaterial(target?: BrowserWindow): void {
-  applyWindowMaterialTo(target ?? win, { backgroundColor: solidWindowBg(), glassEnabled: isGlassEnabled() });
+  applyWindowMaterialTo(target ?? win, {
+    backgroundColor: solidWindowBg(),
+    glassEnabled: isGlassEnabled(),
+    hardwareAccelerationDisabled: startupGraphics.softwareFallback,
+  });
 }
 
 function updateTitleBarOverlay(): void {
@@ -326,6 +339,7 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
       backgroundColor: solidWindowBg(),
       dark: isDarkWindowTheme(),
       glassEnabled: isGlassEnabled(),
+      hardwareAccelerationDisabled: startupGraphics.softwareFallback,
     }),
     // Always construct hidden and reveal on ready-to-show (+ safety fallback) to eliminate white/dark flash.
     show: false,
@@ -381,11 +395,20 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
   });
   win.webContents.on("did-navigate-in-page", () => void adoptWebLoginAndRoute());
   win.webContents.on("did-finish-load", () => void adoptWebLoginAndRoute());
-  win.webContents.on("did-fail-load", (_e, code, _desc, url, isMainFrame) => {
-    if (switchingServer) return;
-    if (isMainFrame && code !== -3 && isCurrentServerUrl(url)) {
-      void loadOfflinePage();
-    }
+
+  rendererRecovery?.dispose();
+  const recovery = bindRendererRecovery(created, {
+    isQuitting: () => quitting,
+    isSwitchingServer: () => switchingServer,
+    isCurrentServerUrl,
+    recoverWindowToCurrentServer,
+    loadOfflinePage,
+    powerMonitor,
+  });
+  rendererRecovery = recovery;
+  created.once("closed", () => {
+    if (win === created) win = undefined;
+    if (rendererRecovery === recovery) rendererRecovery = null;
   });
 
   win.on("close", (event) => {
@@ -807,6 +830,13 @@ registerMementoMediaScheme();
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  disposeGpuRecovery = bindGpuProcessGoneRecovery(app, {
+    isQuitting: () => quitting,
+    isSwitchingServer: () => switchingServer,
+    getWindow: () => win,
+    getRecoveryController: () => rendererRecovery,
+    invalidateWindow: invalidateWindowSurface,
+  });
   app.on("second-instance", () => showWindow());
   app.on("before-quit", (event) => {
     if (updateController?.handleBeforeQuit(() => event.preventDefault())) return;
@@ -822,6 +852,10 @@ if (!app.requestSingleInstanceLock()) {
       clearInterval(daemonWatchdogTimer);
       daemonWatchdogTimer = null;
     }
+    rendererRecovery?.dispose();
+    rendererRecovery = null;
+    disposeGpuRecovery?.();
+    disposeGpuRecovery = null;
     notificationController.stop();
     updateController?.dispose();
     disposeFrontmostAppWatcher();

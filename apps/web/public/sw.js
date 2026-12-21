@@ -1,6 +1,8 @@
 // Memento PWA Service Worker — High performance cache-first for static assets
-const CACHE_NAME = "memento-static-v4";
+const CACHE_NAME = "memento-static-v5";
+const MAX_STATIC_CACHE_ENTRIES = 220;
 const STATIC_EXTENSIONS = /\.(?:js|css|woff2?|ttf|png|jpe?g|webp|svg|ico)$/i;
+const JS_OR_CSS_EXTENSION = /\.(?:js|mjs|css)$/i;
 const BYPASS_ICON_PATH = /^\/(?:favicon|apple-touch-icon|memento-artwork|pwa-|notification-badge)/i;
 
 self.addEventListener("install", () => {
@@ -18,6 +20,37 @@ self.addEventListener("activate", (event) => {
     ).then(() => self.clients.claim())
   );
 });
+
+self.addEventListener("message", (event) => {
+  const data = event && event.data;
+  if (data && data.type === "memento-clear-static-cache") {
+    const clearPromise = caches.delete(CACHE_NAME).catch(() => false);
+    if (typeof event.waitUntil === "function") {
+      event.waitUntil(clearPromise);
+    }
+  }
+});
+
+async function trimStaticCache(cache) {
+  try {
+    const keys = await cache.keys();
+    if (keys.length <= MAX_STATIC_CACHE_ENTRIES) return;
+    const excess = keys.length - MAX_STATIC_CACHE_ENTRIES;
+    await Promise.all(keys.slice(0, excess).map((req) => cache.delete(req)));
+  } catch {
+    return;
+  }
+}
+
+function shouldCacheStaticResponse(pathname, response) {
+  if (!response || response.status !== 200) return false;
+  if (response.type !== "basic" && response.type !== "default") return false;
+  if (JS_OR_CSS_EXTENSION.test(pathname)) {
+    const contentType = (response.headers && response.headers.get("content-type")) || "";
+    if (contentType.toLowerCase().includes("text/html")) return false;
+  }
+  return true;
+}
 
 // Files the page fetches straight from a device over WebRTC (src/lib/p2p.ts): the page holds the data
 // channel, so each read is handed to it and its bytes come back as the response (206 for ranges).
@@ -68,16 +101,22 @@ self.addEventListener("fetch", (event) => {
   // 2. Cache-First for static assets (Next.js chunks, fonts, artwork, webp)
   if (STATIC_EXTENSIONS.test(url.pathname) || url.pathname.startsWith("/_next/static/")) {
     event.respondWith(
-      caches.match(event.request).then((cached) => {
-        if (cached) return cached;
-        return fetch(event.request).then((response) => {
-          if (response && response.status === 200 && response.type === "basic") {
-            const clone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone)).catch(() => {});
-          }
-          return response;
-        });
-      })
+      caches
+        .match(event.request)
+        .then((cached) => {
+          if (cached) return cached;
+          return fetch(event.request).then((response) => {
+            if (url.origin === self.location.origin && shouldCacheStaticResponse(url.pathname, response)) {
+              const clone = response.clone();
+              caches
+                .open(CACHE_NAME)
+                .then((cache) => cache.put(event.request, clone).then(() => trimStaticCache(cache)))
+                .catch(() => undefined);
+            }
+            return response;
+          });
+        })
+        .catch(() => Response.error())
     );
   }
 });

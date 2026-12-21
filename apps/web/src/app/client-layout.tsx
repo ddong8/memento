@@ -14,7 +14,8 @@ import { SidebarProvider, useSidebar } from "@/lib/sidebar-context";
 import RouteKeepAlive from "@/components/layout/RouteKeepAlive";
 import { AuroraBackdrop } from "@/components/aurora/AuroraBackdrop";
 import { GlobalDialogHost } from "@/components/ui/ConfirmDialog";
-import { reloadIfNewBuild, watchForNewBuild } from "@/lib/build-update";
+import { ErrorBoundary } from "@/components/aurora/ErrorBoundary";
+import { installChunkErrorRecovery, reloadIfNewBuild, watchForNewBuild } from "@/lib/build-update";
 import { consumePendingServerSwitchModal } from "@/lib/server-endpoint";
 import { isTrustedMessageOrigin, resolveSafeInternalUrl } from "@/lib/navigation-security";
 import { logWebDiag } from "@/lib/diag-log";
@@ -139,6 +140,9 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
   // Pause CSS animations via html[data-page-hidden="1"] whenever the tab/WebView is hidden
   useEffect(() => bindPageVisibilityAttribute(), []);
 
+  // Catch ChunkLoadError / failed Next.js chunk scripts & CSS / rejected dynamic imports globally
+  useEffect(() => installChunkErrorRecovery(), []);
+
   // Register PWA Service Worker for cache-first static asset delivery
   useEffect(() => {
     if (typeof window !== "undefined" && "serviceWorker" in navigator) {
@@ -155,7 +159,9 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
         <AuthProvider>
           <AuroraBackdrop />
           <GlobalDialogHost />
-          <AppShell>{children}</AppShell>
+          <ErrorBoundary variant="page" label="AppShell">
+            <AppShell>{children}</AppShell>
+          </ErrorBoundary>
         </AuthProvider>
       </I18nProvider>
     </ThemeProvider>
@@ -191,10 +197,14 @@ function AppShellInner({
   }, [setSidebarOpen]);
 
   return (
-    <div className={`min-h-dvh ${isAskRoute ? "h-[100dvh] overflow-hidden" : ""}`}>
-      <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+    <div data-memento-shell="1" className={`min-h-dvh ${isAskRoute ? "h-[100dvh] overflow-hidden" : ""}`}>
+      <ErrorBoundary label="Sidebar" variant="inline" className="fixed left-3 top-3 z-40 max-w-xs">
+        <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+      </ErrorBoundary>
       <div className={`memento-main-pane transition-[margin-left] duration-200 ease-in-out ${collapsed ? "lg:ml-[68px]" : "lg:ml-60"} relative z-0 ${isAskRoute ? "h-full overflow-hidden" : ""}`}>
-        <Header onMenuToggle={() => setSidebarOpen((v) => !v)} className={isAskRoute ? "hidden" : "flex"} />
+        <ErrorBoundary label="Header" variant="inline" className={isAskRoute ? "hidden" : "mx-3 mt-2"}>
+          <Header onMenuToggle={() => setSidebarOpen((v) => !v)} className={isAskRoute ? "hidden" : "flex"} />
+        </ErrorBoundary>
         <main
           className={
             isAskRoute
@@ -206,6 +216,81 @@ function AppShellInner({
         >
           <RouteKeepAlive key={user?.id ?? "anon"}>{children}</RouteKeepAlive>
         </main>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Public routes that intentionally render without the authenticated app chrome when logged out
+ * (or always, for landing/share/auth pages). Protected app routes instead show a theme-aware
+ * loading shell during auth verification / redirect-to-login transitions to prevent white flashes.
+ */
+export function isPublicRoutePath(pathname: string | null): boolean {
+  if (!pathname) return true;
+  return (
+    pathname === "/" ||
+    pathname === "/s" ||
+    pathname.startsWith("/s/") ||
+    pathname === "/auth" ||
+    pathname.startsWith("/auth/") ||
+    pathname === "/privacy" ||
+    pathname.startsWith("/privacy/") ||
+    pathname === "/support" ||
+    pathname.startsWith("/support/")
+  );
+}
+
+function AuthTransitionShell() {
+  return (
+    <div
+      data-memento-shell="loading"
+      aria-busy="true"
+      className="min-h-dvh w-full overflow-x-hidden flex"
+      style={{ background: "var(--aurora-bg)" }}
+    >
+      <aside
+        aria-hidden="true"
+        className="hidden lg:flex w-60 shrink-0 flex-col justify-between p-4 border-r"
+        style={{
+          borderColor: "var(--aurora-border)",
+          background: "var(--aurora-surface-mute)",
+        }}
+      >
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center gap-2.5 px-1 py-1">
+            <div className="aurora-skeleton h-7 w-7 rounded-lg" />
+            <div className="aurora-skeleton h-4 w-24 rounded-md" />
+          </div>
+          <div className="mt-2 flex flex-col gap-2">
+            <div className="aurora-skeleton h-9 w-full rounded-xl" />
+            <div className="aurora-skeleton h-9 w-full rounded-xl" />
+            <div className="aurora-skeleton h-9 w-11/12 rounded-xl" />
+            <div className="aurora-skeleton h-9 w-5/6 rounded-xl" />
+          </div>
+        </div>
+        <div className="flex items-center gap-2.5 px-1 pt-3 border-t" style={{ borderColor: "var(--aurora-border)" }}>
+          <div className="aurora-skeleton h-8 w-8 rounded-full" />
+          <div className="flex flex-1 flex-col gap-2">
+            <div className="aurora-skeleton h-3 w-20 rounded" />
+            <div className="aurora-skeleton h-3 w-28 rounded" />
+          </div>
+        </div>
+      </aside>
+
+      <div className="flex-1 min-w-0 flex flex-col p-4 sm:p-6 gap-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="aurora-skeleton h-7 w-40 rounded-lg" />
+          <div className="flex items-center gap-2">
+            <div className="aurora-skeleton h-7 w-20 rounded-lg" />
+            <div className="aurora-skeleton h-7 w-7 rounded-lg" />
+          </div>
+        </div>
+        <div className="flex-1 flex flex-col gap-3 max-w-3xl w-full mx-auto pt-4">
+          <div className="aurora-skeleton h-16 w-full rounded-2xl" />
+          <div className="aurora-skeleton h-28 w-full rounded-2xl" />
+          <div className="aurora-skeleton h-20 w-4/5 rounded-2xl" />
+        </div>
       </div>
     </div>
   );
@@ -237,6 +322,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
 
   const isAuthedApp = isAuthedAppLayout(pathname, loading, token);
+  const isPublicRoute = isPublicRoutePath(pathname);
 
   // Lazy-mount global modals only when actually invoked (reduces initial JS payload)
   useEffect(() => {
@@ -375,10 +461,24 @@ function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <>
-      {serverSwitchMounted && <ServerSwitchModal initialOpen />}
-      {mobileConnectMounted && <MobileConnectModal initialOpen />}
+      {serverSwitchMounted && (
+        <ErrorBoundary label="ServerSwitchModal" fallback={null}>
+          <ServerSwitchModal initialOpen />
+        </ErrorBoundary>
+      )}
+      {mobileConnectMounted && (
+        <ErrorBoundary label="MobileConnectModal" fallback={null}>
+          <MobileConnectModal initialOpen />
+        </ErrorBoundary>
+      )}
       {!isAuthedApp ? (
-        <main className="min-h-dvh">{children}</main>
+        isPublicRoute ? (
+          <main className="min-h-dvh" data-memento-shell="public">
+            {children}
+          </main>
+        ) : (
+          <AuthTransitionShell />
+        )
       ) : (
         <PluginProvider>
           <SidebarProvider>
@@ -386,8 +486,14 @@ function AppShell({ children }: { children: React.ReactNode }) {
               {/* Global Cmd/Ctrl+K search. Inside DeviceProvider (it reads the device
                   filter) and inside the authed branch, so it never mounts on the
                   landing or public share pages. */}
-              {commandPaletteMounted && <CommandPalette initialOpen />}
-              <ActiveRunsMonitor />
+              {commandPaletteMounted && (
+                <ErrorBoundary label="CommandPalette" fallback={null}>
+                  <CommandPalette initialOpen />
+                </ErrorBoundary>
+              )}
+              <ErrorBoundary label="ActiveRunsMonitor" fallback={null}>
+                <ActiveRunsMonitor />
+              </ErrorBoundary>
               <AppShellInner sidebarOpen={sidebarOpen} setSidebarOpen={setSidebarOpen}>
                 {children}
               </AppShellInner>

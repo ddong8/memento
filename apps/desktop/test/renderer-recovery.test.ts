@@ -1,0 +1,821 @@
+import { EventEmitter } from "node:events";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("electron", () => ({
+  app: {
+    getVersion: () => "1.0.229",
+    isPackaged: false,
+    getPath: () => tmpdir(),
+  },
+  BrowserWindow: class {},
+  dialog: { showMessageBox: vi.fn(async () => ({ response: 0, checkboxChecked: false })) },
+  Menu: class {
+    items: unknown[] = [];
+    append(item: unknown) {
+      this.items.push(item);
+    }
+    popup() {}
+  },
+  MenuItem: class {},
+  nativeImage: {
+    createFromPath: () => ({ isEmpty: () => true }),
+  },
+  powerMonitor: {
+    on: vi.fn(),
+    removeListener: vi.fn(),
+  },
+  shell: { openExternal: vi.fn() },
+  utilityProcess: { fork: vi.fn() },
+}));
+
+import { showOrRestoreWindow } from "../src/desktop-navigation";
+import {
+  applyStartupHardwareAccelerationPolicy,
+  bindGpuProcessGoneRecovery,
+  bindRendererRecovery,
+  BLANK_CONFIRM_DELAY_MS,
+  BLANK_DOM_PROBE_SCRIPT,
+  BLANK_PROBE_COOLDOWN_MS,
+  BLANK_PROBE_TIMEOUT_MS,
+  DID_FAIL_LOAD_RETRY_DELAY_MS,
+  DID_FINISH_LOAD_BLANK_CHECK_DELAY_MS,
+  getGpuFallbackFilePath,
+  GPU_CRASH_WINDOW_MS,
+  GPU_FALLBACK_TTL_MS,
+  GPU_RESET_BLANK_CHECK_DELAY_MS,
+  HTTP_5XX_RETRY_DELAY_MS,
+  isAbnormalGpuProcessGone,
+  isBlankDomSnapshot,
+  readGpuFallbackState,
+  recordGpuProcessCrash,
+  RECOVERY_WINDOW_MS,
+  RENDERER_CRASH_DELAYS_MS,
+  RESUME_BLANK_CHECK_DELAY_MS,
+  shouldDisableHardwareAcceleration,
+  UNRESPONSIVE_GRACE_MS,
+  WINDOW_ACTIVATE_BLANK_CHECK_DELAY_MS,
+  type BlankDomSnapshot,
+  type GpuChildProcessAppLike,
+  type PowerMonitorLike,
+  type StartupGpuAppLike,
+} from "../src/desktop-renderer-recovery";
+import { buildMainWindowBaseOptions, invalidateWindowSurface } from "../src/desktop-window-chrome";
+
+const APP_ORIGIN = "https://mem.ihasy.com";
+const isCurrentServer = (url: string) => url.startsWith(APP_ORIGIN);
+
+const BLANK_SNAPSHOT: BlankDomSnapshot = {
+  readyState: "complete",
+  hasShell: false,
+  textLen: 0,
+  elementCount: 0,
+  hasBusy: false,
+};
+
+const HEALTHY_SNAPSHOT: BlankDomSnapshot = {
+  readyState: "complete",
+  hasShell: true,
+  textLen: 42,
+  elementCount: 5,
+  hasBusy: false,
+};
+
+function createFakeWindow(opts?: {
+  url?: string;
+  visible?: boolean;
+  minimized?: boolean;
+  focused?: boolean;
+  destroyed?: boolean;
+  wcDestroyed?: boolean;
+  loadingMainFrame?: boolean;
+  execImpl?: (script: string) => Promise<unknown>;
+  clearCacheImpl?: () => Promise<void>;
+}) {
+  const winEmitter = new EventEmitter();
+  const wcEmitter = new EventEmitter();
+  let url = opts?.url ?? `${APP_ORIGIN}/ask`;
+  let visible = opts?.visible ?? true;
+  let minimized = opts?.minimized ?? false;
+  let focused = opts?.focused ?? true;
+  let destroyed = opts?.destroyed ?? false;
+  let wcDestroyed = opts?.wcDestroyed ?? false;
+  let loadingMainFrame = opts?.loadingMainFrame ?? false;
+
+  const executeJavaScript = vi.fn(opts?.execImpl ?? (async () => HEALTHY_SNAPSHOT));
+  const clearCache = vi.fn(opts?.clearCacheImpl ?? (async () => {}));
+  const invalidate = vi.fn();
+
+  const webContents = Object.assign(wcEmitter, {
+    getURL: () => url,
+    isDestroyed: () => wcDestroyed,
+    isLoadingMainFrame: () => loadingMainFrame,
+    executeJavaScript,
+    invalidate,
+    session: { clearCache },
+  });
+
+  const win = Object.assign(winEmitter, {
+    isDestroyed: () => destroyed,
+    isVisible: () => visible,
+    isMinimized: () => minimized,
+    isFocused: () => focused,
+    restore: vi.fn(),
+    show: vi.fn(() => {
+      visible = true;
+    }),
+    focus: vi.fn(() => {
+      focused = true;
+    }),
+    webContents,
+  });
+
+  return {
+    win: win as unknown as Electron.BrowserWindow,
+    winEmitter,
+    wcEmitter,
+    executeJavaScript,
+    clearCache,
+    invalidate,
+    setState(next: {
+      url?: string;
+      visible?: boolean;
+      minimized?: boolean;
+      focused?: boolean;
+      destroyed?: boolean;
+      wcDestroyed?: boolean;
+      loadingMainFrame?: boolean;
+    }) {
+      if (next.url !== undefined) url = next.url;
+      if (next.visible !== undefined) visible = next.visible;
+      if (next.minimized !== undefined) minimized = next.minimized;
+      if (next.focused !== undefined) focused = next.focused;
+      if (next.destroyed !== undefined) destroyed = next.destroyed;
+      if (next.wcDestroyed !== undefined) wcDestroyed = next.wcDestroyed;
+      if (next.loadingMainFrame !== undefined) loadingMainFrame = next.loadingMainFrame;
+    },
+  };
+}
+
+describe("Desktop Electron white-screen & crash self-healing", () => {
+  const tmpDirs: string[] = [];
+  const mkTmp = () => {
+    const dir = mkdtempSync(join(tmpdir(), "memento-recovery-"));
+    tmpDirs.push(dir);
+    return dir;
+  };
+
+  afterEach(() => {
+    vi.useRealTimers();
+    while (tmpDirs.length > 0) {
+      rmSync(tmpDirs.pop()!, { recursive: true, force: true });
+    }
+  });
+
+  describe("1) GPU crash persistence & safe startup hardware-acceleration fallback", () => {
+    it("persists software fallback after >= 2 abnormal GPU crashes within 10m and auto-expires after 7 days or app upgrade", () => {
+      const userDataDir = mkTmp();
+      const t0 = Date.parse("2026-12-21T06:00:00.000Z");
+
+      expect(isAbnormalGpuProcessGone({ type: "GPU", reason: "crashed" })).toBe(true);
+      expect(isAbnormalGpuProcessGone({ type: "GPU", reason: "oom" })).toBe(true);
+      expect(isAbnormalGpuProcessGone({ type: "GPU", reason: "launch-failed" })).toBe(true);
+      expect(isAbnormalGpuProcessGone({ type: "GPU", reason: "killed" })).toBe(true);
+      expect(isAbnormalGpuProcessGone({ type: "GPU", reason: "clean-exit" })).toBe(false);
+      expect(isAbnormalGpuProcessGone({ type: "Utility", reason: "crashed" })).toBe(false);
+
+      // 1st GPU crash alone must NOT disable hardware acceleration
+      const first = recordGpuProcessCrash({ userDataDir, appVersion: "1.0.229", now: t0 });
+      expect(first.crashCount).toBe(1);
+      expect(first.fallbackEnabled).toBe(false);
+      expect(shouldDisableHardwareAcceleration({ userDataDir, appVersion: "1.0.229", now: t0 + 1_000 })).toBe(false);
+
+      // Crash outside the 10-minute window resets the rolling count
+      const staleSecond = recordGpuProcessCrash({
+        userDataDir,
+        appVersion: "1.0.229",
+        now: t0 + GPU_CRASH_WINDOW_MS + 1_000,
+      });
+      expect(staleSecond.crashCount).toBe(1);
+      expect(staleSecond.fallbackEnabled).toBe(false);
+
+      // 2nd crash within 10 minutes trips hardware-acceleration fallback
+      const trippedAt = t0 + GPU_CRASH_WINDOW_MS + 30_000;
+      const tripped = recordGpuProcessCrash({
+        userDataDir,
+        appVersion: "1.0.229",
+        now: trippedAt,
+      });
+      expect(tripped.crashCount).toBe(2);
+      expect(tripped.fallbackEnabled).toBe(true);
+      expect(tripped.newlyEnabled).toBe(true);
+
+      const persisted = readGpuFallbackState(getGpuFallbackFilePath(userDataDir));
+      expect(persisted?.disableHardwareAcceleration).toBe(true);
+      expect(persisted?.appVersion).toBe("1.0.229");
+      expect(persisted?.updatedAt).toBe(trippedAt);
+
+      // Next launch on same version within 7 days disables hardware acceleration and skips GPU switches
+      const disableSpy = vi.fn();
+      const switchSpy = vi.fn();
+      const appMock: StartupGpuAppLike = {
+        getPath: () => userDataDir,
+        getVersion: () => "1.0.229",
+        disableHardwareAcceleration: disableSpy,
+        commandLine: { appendSwitch: switchSpy },
+      };
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const res = applyStartupHardwareAccelerationPolicy(appMock, { now: trippedAt + 60_000 });
+        expect(res.softwareFallback).toBe(true);
+        expect(disableSpy).toHaveBeenCalledTimes(1);
+        expect(switchSpy).not.toHaveBeenCalled();
+      } finally {
+        warnSpy.mockRestore();
+      }
+
+      // Auto-expires after 7 days and cleans up the file
+      expect(
+        shouldDisableHardwareAcceleration({
+          userDataDir,
+          appVersion: "1.0.229",
+          now: trippedAt + GPU_FALLBACK_TTL_MS + 1,
+        }),
+      ).toBe(false);
+      expect(existsSync(getGpuFallbackFilePath(userDataDir))).toBe(false);
+
+      // Auto-expires immediately upon app upgrade
+      recordGpuProcessCrash({ userDataDir, appVersion: "1.0.229", now: t0 });
+      recordGpuProcessCrash({ userDataDir, appVersion: "1.0.229", now: t0 + 5_000 });
+      expect(shouldDisableHardwareAcceleration({ userDataDir, appVersion: "1.0.229", now: t0 + 10_000 })).toBe(true);
+
+      disableSpy.mockClear();
+      switchSpy.mockClear();
+      const upgradedApp: StartupGpuAppLike = {
+        getPath: () => userDataDir,
+        getVersion: () => "1.0.230",
+        disableHardwareAcceleration: disableSpy,
+        commandLine: { appendSwitch: switchSpy },
+      };
+      const upgradedRes = applyStartupHardwareAccelerationPolicy(upgradedApp, { now: t0 + 20_000 });
+      expect(upgradedRes.softwareFallback).toBe(false);
+      expect(disableSpy).not.toHaveBeenCalled();
+      expect(switchSpy).toHaveBeenCalledWith("enable-gpu-rasterization");
+      expect(switchSpy).toHaveBeenCalledWith("enable-zero-copy");
+      expect(existsSync(getGpuFallbackFilePath(userDataDir))).toBe(false);
+    });
+
+    it("handles child-process-gone GPU crashes by recording state, invalidating visible window, and scheduling blank check", () => {
+      const userDataDir = mkTmp();
+      const appEmitter = new EventEmitter();
+      const fakeApp = Object.assign(appEmitter, {
+        getPath: () => userDataDir,
+        getVersion: () => "1.0.229",
+      }) as unknown as GpuChildProcessAppLike;
+
+      const fakeWin = createFakeWindow({ visible: true, minimized: false });
+      const scheduleBlankScreenCheck = vi.fn();
+      let switching = false;
+      let nowMs = 1_000_000;
+
+      const dispose = bindGpuProcessGoneRecovery(fakeApp, {
+        isQuitting: () => false,
+        isSwitchingServer: () => switching,
+        getWindow: () => fakeWin.win,
+        getRecoveryController: () => ({ scheduleBlankScreenCheck }),
+        invalidateWindow: invalidateWindowSurface,
+        now: () => nowMs,
+      });
+
+      // Clean GPU exit and Utility crashes are completely ignored
+      appEmitter.emit("child-process-gone", {}, { type: "GPU", reason: "clean-exit", exitCode: 0 });
+      appEmitter.emit("child-process-gone", {}, { type: "Utility", reason: "crashed", exitCode: 1 });
+      expect(fakeWin.invalidate).not.toHaveBeenCalled();
+      expect(scheduleBlankScreenCheck).not.toHaveBeenCalled();
+
+      // Abnormal GPU crash #1 -> invalidates visible frame & schedules gentle blank check
+      appEmitter.emit("child-process-gone", {}, { type: "GPU", reason: "crashed", exitCode: 139 });
+      expect(fakeWin.invalidate).toHaveBeenCalledTimes(1);
+      expect(scheduleBlankScreenCheck).toHaveBeenCalledWith("gpu-process-gone", GPU_RESET_BLANK_CHECK_DELAY_MS, {
+        bypassCooldown: true,
+      });
+      expect(shouldDisableHardwareAcceleration({ userDataDir, appVersion: "1.0.229", now: nowMs + 500 })).toBe(false);
+
+      // Abnormal GPU crash #2 during switchingServer -> still persists fallback, skips window refresh
+      nowMs += 10_000;
+      switching = true;
+      appEmitter.emit("child-process-gone", {}, { type: "GPU", reason: "oom", exitCode: 137 });
+      expect(fakeWin.invalidate).toHaveBeenCalledTimes(1);
+      expect(scheduleBlankScreenCheck).toHaveBeenCalledTimes(1);
+      expect(shouldDisableHardwareAcceleration({ userDataDir, appVersion: "1.0.229", now: nowMs + 500 })).toBe(true);
+
+      // Disposal removes listener cleanly
+      dispose();
+      switching = false;
+      appEmitter.emit("child-process-gone", {}, { type: "GPU", reason: "killed", exitCode: 9 });
+      expect(fakeWin.invalidate).toHaveBeenCalledTimes(1);
+
+      // Window chrome options safely disable native glass in software fallback mode
+      const winOpts = buildMainWindowBaseOptions({
+        staticDir: join(__dirname, "..", "static"),
+        baseDir: join(__dirname, "..", "dist"),
+        backgroundColor: "#10121B",
+        dark: true,
+        glassEnabled: true,
+        hardwareAccelerationDisabled: true,
+      });
+      expect(winOpts.backgroundColor).toBe("#10121B");
+    });
+
+    it("falls back gracefully to normal GPU switches if getPath('userData') throws before ready", () => {
+      const switchSpy = vi.fn();
+      const disableSpy = vi.fn();
+      const brokenApp: StartupGpuAppLike = {
+        getPath: () => {
+          throw new Error("userData unavailable");
+        },
+        getVersion: () => "1.0.229",
+        disableHardwareAcceleration: disableSpy,
+        commandLine: { appendSwitch: switchSpy },
+      };
+      const res = applyStartupHardwareAccelerationPolicy(brokenApp);
+      expect(res.softwareFallback).toBe(false);
+      expect(disableSpy).not.toHaveBeenCalled();
+      expect(switchSpy).toHaveBeenCalledWith("enable-gpu-rasterization");
+      expect(switchSpy).toHaveBeenCalledWith("enable-zero-copy");
+    });
+  });
+
+  describe("2) Renderer crash auto-recovery & unresponsive grace period", () => {
+    it("applies backoff (350ms -> 1500ms+clearCache -> 3000ms+clearCache) and trips circuit breaker to offline.html on 4th crash in 60s", async () => {
+      vi.useFakeTimers();
+      const fake = createFakeWindow();
+      const pm = new EventEmitter() as unknown as PowerMonitorLike;
+      const recover = vi.fn();
+      const loadOffline = vi.fn(async () => {});
+      let quitting = false;
+
+      const ctrl = bindRendererRecovery(fake.win, {
+        isQuitting: () => quitting,
+        isSwitchingServer: () => false,
+        isCurrentServerUrl: isCurrentServer,
+        recoverWindowToCurrentServer: recover,
+        loadOfflinePage: loadOffline,
+        powerMonitor: pm,
+      });
+
+      // clean-exit is ignored
+      fake.wcEmitter.emit("render-process-gone", {}, { reason: "clean-exit", exitCode: 0 });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(recover).not.toHaveBeenCalled();
+      expect(loadOffline).not.toHaveBeenCalled();
+
+      // Attempt 1: 350ms, no clearCache
+      fake.wcEmitter.emit("render-process-gone", {}, { reason: "crashed", exitCode: 11 });
+      await vi.advanceTimersByTimeAsync(RENDERER_CRASH_DELAYS_MS[0] - 50);
+      expect(recover).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(60);
+      expect(recover).toHaveBeenCalledTimes(1);
+      expect(fake.clearCache).not.toHaveBeenCalled();
+
+      // Attempt 2: 1,500ms + clearCache
+      fake.wcEmitter.emit("render-process-gone", {}, { reason: "oom", exitCode: 137 });
+      await vi.advanceTimersByTimeAsync(RENDERER_CRASH_DELAYS_MS[1] - 50);
+      expect(recover).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(60);
+      expect(fake.clearCache).toHaveBeenCalledTimes(1);
+      expect(recover).toHaveBeenCalledTimes(2);
+
+      // Attempt 3: 3,000ms + clearCache
+      fake.wcEmitter.emit("render-process-gone", {}, { reason: "crashed", exitCode: 6 });
+      await vi.advanceTimersByTimeAsync(RENDERER_CRASH_DELAYS_MS[2] - 50);
+      expect(recover).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(60);
+      expect(fake.clearCache).toHaveBeenCalledTimes(2);
+      expect(recover).toHaveBeenCalledTimes(3);
+
+      // Attempt 4 within 60s -> circuit breaker trips to offline.html immediately
+      fake.wcEmitter.emit("render-process-gone", {}, { reason: "crashed", exitCode: 6 });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(loadOffline).toHaveBeenCalledTimes(1);
+      expect(recover).toHaveBeenCalledTimes(3);
+
+      // After 60s sliding window expires, auto-recovery is available again
+      await vi.advanceTimersByTimeAsync(RECOVERY_WINDOW_MS + 100);
+      fake.wcEmitter.emit("render-process-gone", {}, { reason: "crashed", exitCode: 11 });
+      await vi.advanceTimersByTimeAsync(RENDERER_CRASH_DELAYS_MS[0] + 10);
+      expect(recover).toHaveBeenCalledTimes(4);
+
+      // Ignored while quitting
+      quitting = true;
+      fake.wcEmitter.emit("render-process-gone", {}, { reason: "crashed", exitCode: 11 });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(recover).toHaveBeenCalledTimes(4);
+
+      ctrl.dispose();
+    });
+
+    it("cancels unresponsive 15s grace timer on responsive/render-process-gone/closed and recovers when still hung after 15s", async () => {
+      vi.useFakeTimers();
+      const fake = createFakeWindow({ visible: true, minimized: false });
+      const pm = new EventEmitter() as unknown as PowerMonitorLike;
+      const recover = vi.fn();
+      const loadOffline = vi.fn(async () => {});
+
+      const ctrl = bindRendererRecovery(fake.win, {
+        isQuitting: () => false,
+        isSwitchingServer: () => false,
+        isCurrentServerUrl: isCurrentServer,
+        recoverWindowToCurrentServer: recover,
+        loadOfflinePage: loadOffline,
+        powerMonitor: pm,
+      });
+
+      // Responsive before 15s cancels recovery
+      fake.winEmitter.emit("unresponsive");
+      await vi.advanceTimersByTimeAsync(UNRESPONSIVE_GRACE_MS - 1_000);
+      fake.winEmitter.emit("responsive");
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(recover).not.toHaveBeenCalled();
+
+      // Hidden window after 15s does not recover
+      fake.winEmitter.emit("unresponsive");
+      fake.setState({ visible: false });
+      await vi.advanceTimersByTimeAsync(UNRESPONSIVE_GRACE_MS + 50);
+      expect(recover).not.toHaveBeenCalled();
+
+      // Visible window still hung after 15s triggers recovery
+      fake.setState({ visible: true, minimized: false });
+      fake.winEmitter.emit("unresponsive");
+      await vi.advanceTimersByTimeAsync(UNRESPONSIVE_GRACE_MS - 100);
+      expect(recover).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(150);
+      expect(recover).toHaveBeenCalledTimes(1);
+
+      // render-process-gone cancels any pending unresponsive timer
+      fake.winEmitter.emit("unresponsive");
+      await vi.advanceTimersByTimeAsync(5_000);
+      fake.wcEmitter.emit("render-process-gone", {}, { reason: "clean-exit", exitCode: 0 });
+      await vi.advanceTimersByTimeAsync(UNRESPONSIVE_GRACE_MS + 1_000);
+      expect(recover).toHaveBeenCalledTimes(1);
+
+      ctrl.dispose();
+    });
+  });
+
+  describe("3) HTTP 5xx error page recovery & did-fail-load blind-spot fixes", () => {
+    it("retries HTTP 502/503/504 up to 2 times within 30s, loads offline.html on 3rd, and resets counter on 2xx/3xx", async () => {
+      vi.useFakeTimers();
+      const fake = createFakeWindow();
+      const pm = new EventEmitter() as unknown as PowerMonitorLike;
+      const recover = vi.fn();
+      const loadOffline = vi.fn(async () => {});
+
+      const ctrl = bindRendererRecovery(fake.win, {
+        isQuitting: () => false,
+        isSwitchingServer: () => false,
+        isCurrentServerUrl: isCurrentServer,
+        recoverWindowToCurrentServer: recover,
+        loadOfflinePage: loadOffline,
+        powerMonitor: pm,
+      });
+
+      // 1st 502 -> retries after 1,500ms
+      fake.wcEmitter.emit("did-navigate", {}, `${APP_ORIGIN}/ask`, 502, "Bad Gateway");
+      await vi.advanceTimersByTimeAsync(HTTP_5XX_RETRY_DELAY_MS - 50);
+      expect(recover).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(60);
+      expect(recover).toHaveBeenCalledTimes(1);
+
+      // 2nd 503 -> retries after 1,500ms
+      fake.wcEmitter.emit("did-navigate", {}, `${APP_ORIGIN}/ask`, 503, "Service Unavailable");
+      await vi.advanceTimersByTimeAsync(HTTP_5XX_RETRY_DELAY_MS + 10);
+      expect(recover).toHaveBeenCalledTimes(2);
+      expect(loadOffline).not.toHaveBeenCalled();
+
+      // 3rd consecutive 504 within 30s -> falls back directly to offline.html
+      fake.wcEmitter.emit("did-navigate", {}, `${APP_ORIGIN}/ask`, 504, "Gateway Timeout");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(loadOffline).toHaveBeenCalledTimes(1);
+      expect(recover).toHaveBeenCalledTimes(2);
+
+      // A successful 200 resets the consecutive 5xx counter
+      fake.wcEmitter.emit("did-navigate", {}, `${APP_ORIGIN}/ask`, 200, "OK");
+      fake.wcEmitter.emit("did-navigate", {}, `${APP_ORIGIN}/ask`, 502, "Bad Gateway");
+      await vi.advanceTimersByTimeAsync(HTTP_5XX_RETRY_DELAY_MS + 10);
+      expect(recover).toHaveBeenCalledTimes(3);
+      expect(loadOffline).toHaveBeenCalledTimes(1);
+
+      // Foreign origins with 5xx are ignored
+      fake.wcEmitter.emit("did-navigate", {}, "https://github.com/login", 502, "Bad Gateway");
+      await vi.advanceTimersByTimeAsync(HTTP_5XX_RETRY_DELAY_MS + 100);
+      expect(recover).toHaveBeenCalledTimes(3);
+
+      ctrl.dispose();
+    });
+
+    it("handles did-fail-load for empty URL, about:blank, and current server URL with 1 transient retry before offline.html", async () => {
+      vi.useFakeTimers();
+      const fake = createFakeWindow({ url: "about:blank" });
+      const pm = new EventEmitter() as unknown as PowerMonitorLike;
+      const recover = vi.fn();
+      const loadOffline = vi.fn(async () => {});
+
+      const ctrl = bindRendererRecovery(fake.win, {
+        isQuitting: () => false,
+        isSwitchingServer: () => false,
+        isCurrentServerUrl: isCurrentServer,
+        recoverWindowToCurrentServer: recover,
+        loadOfflinePage: loadOffline,
+        powerMonitor: pm,
+      });
+
+      // ERR_ABORTED (-3), subframes, and foreign URLs are ignored
+      fake.wcEmitter.emit("did-fail-load", {}, -3, "ERR_ABORTED", `${APP_ORIGIN}/ask`, true);
+      fake.wcEmitter.emit("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", `${APP_ORIGIN}/ask`, false);
+      fake.wcEmitter.emit("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", "https://github.com/login", true);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(recover).not.toHaveBeenCalled();
+      expect(loadOffline).not.toHaveBeenCalled();
+
+      // 1st failure on about:blank -> retries once after 1,000ms
+      fake.wcEmitter.emit("did-fail-load", {}, -102, "ERR_CONNECTION_REFUSED", "about:blank", true);
+      await vi.advanceTimersByTimeAsync(DID_FAIL_LOAD_RETRY_DELAY_MS - 50);
+      expect(recover).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(60);
+      expect(recover).toHaveBeenCalledTimes(1);
+      expect(loadOffline).not.toHaveBeenCalled();
+
+      // 2nd failure (empty URL) within retry window -> falls back directly to offline.html
+      fake.wcEmitter.emit("did-fail-load", {}, -102, "ERR_CONNECTION_REFUSED", "", true);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(loadOffline).toHaveBeenCalledTimes(1);
+      expect(recover).toHaveBeenCalledTimes(1);
+
+      // Successful load resets retry allowance; navigating to file://offline.html cancels pending retry
+      fake.setState({ url: `${APP_ORIGIN}/ask` });
+      fake.wcEmitter.emit("did-navigate", {}, `${APP_ORIGIN}/ask`, 200, "OK");
+      fake.wcEmitter.emit("did-fail-load", {}, -106, "ERR_INTERNET_DISCONNECTED", `${APP_ORIGIN}/ask`, true);
+      fake.setState({ url: "file:///app/static/offline.html" });
+      fake.wcEmitter.emit("did-navigate", {}, "file:///app/static/offline.html", -1, "");
+      await vi.advanceTimersByTimeAsync(DID_FAIL_LOAD_RETRY_DELAY_MS + 500);
+      expect(recover).toHaveBeenCalledTimes(1);
+
+      ctrl.dispose();
+    });
+  });
+
+  describe("4) Active blank-screen watchdog, showOrRestoreWindow about:blank self-heal, and disposal", () => {
+    it("recovers stranded empty/about:blank URLs in showOrRestoreWindow unless switchingServer is active", () => {
+      const recover = vi.fn();
+      const blankWin = createFakeWindow({ url: "about:blank" });
+
+      showOrRestoreWindow({
+        getWindow: () => blankWin.win,
+        createWindow: vi.fn(),
+        navigateApp: vi.fn(async () => {}),
+        isSwitchingServer: () => false,
+        isCurrentServerUrl: isCurrentServer,
+        recoverWindowToCurrentServer: recover,
+      });
+      expect(recover).toHaveBeenCalledTimes(1);
+
+      blankWin.setState({ url: "" });
+      showOrRestoreWindow({
+        getWindow: () => blankWin.win,
+        createWindow: vi.fn(),
+        navigateApp: vi.fn(async () => {}),
+        isSwitchingServer: () => false,
+        isCurrentServerUrl: isCurrentServer,
+        recoverWindowToCurrentServer: recover,
+      });
+      expect(recover).toHaveBeenCalledTimes(2);
+
+      // Never interferes while switchingServer is true
+      showOrRestoreWindow({
+        getWindow: () => blankWin.win,
+        createWindow: vi.fn(),
+        navigateApp: vi.fn(async () => {}),
+        isSwitchingServer: () => true,
+        isCurrentServerUrl: isCurrentServer,
+        recoverWindowToCurrentServer: recover,
+      });
+      expect(recover).toHaveBeenCalledTimes(2);
+    });
+
+    it("requires two consecutive blank DOM probes separated by 1,500ms with zero false positives", async () => {
+      vi.useFakeTimers();
+
+      // Direct snapshot classification checks
+      expect(isBlankDomSnapshot(BLANK_SNAPSHOT)).toBe(true);
+      expect(isBlankDomSnapshot({ ...BLANK_SNAPSHOT, readyState: "interactive" })).toBe(false);
+      expect(isBlankDomSnapshot({ ...BLANK_SNAPSHOT, hasShell: true })).toBe(false);
+      expect(isBlankDomSnapshot({ ...BLANK_SNAPSHOT, hasBusy: true })).toBe(false);
+      expect(isBlankDomSnapshot({ ...BLANK_SNAPSHOT, textLen: 1 })).toBe(false);
+      expect(isBlankDomSnapshot({ ...BLANK_SNAPSHOT, elementCount: 1 })).toBe(false);
+      expect(isBlankDomSnapshot(null)).toBe(false);
+      expect(BLANK_DOM_PROBE_SCRIPT).toContain("[data-memento-shell]");
+      expect(BLANK_DOM_PROBE_SCRIPT).toContain('[aria-busy="true"], [role="progressbar"]');
+
+      // Actually execute BLANK_DOM_PROBE_SCRIPT against mock DOM objects to verify probe JS logic
+      const evalProbe = (mockDoc: Record<string, unknown>, mockWin: Record<string, unknown> = {}) => {
+        const fn = new Function("document", "window", `return ${BLANK_DOM_PROBE_SCRIPT};`);
+        return fn(mockDoc, mockWin) as BlankDomSnapshot | null;
+      };
+      const makeNode = (opts: { width: number; height: number; display?: string; visibility?: string; opacity?: string }) => ({
+        getBoundingClientRect: () => ({ width: opts.width, height: opts.height }),
+        _style: {
+          display: opts.display ?? "block",
+          visibility: opts.visibility ?? "visible",
+          opacity: opts.opacity ?? "1",
+        },
+      });
+      const mockGetComputedStyle = (el: { _style?: Record<string, string> }) => el._style ?? {};
+
+      // Empty DOM with only hidden/zero-size nodes -> detected as blank
+      expect(
+        isBlankDomSnapshot(
+          evalProbe(
+            {
+              readyState: "complete",
+              querySelector: () => null,
+              body: {
+                innerText: "   \n ",
+                querySelectorAll: () => [
+                  makeNode({ width: 100, height: 40, display: "none" }),
+                  makeNode({ width: 100, height: 40, visibility: "hidden" }),
+                  makeNode({ width: 100, height: 40, opacity: "0" }),
+                  makeNode({ width: 0, height: 0 }),
+                ],
+              },
+            },
+            { getComputedStyle: mockGetComputedStyle },
+          ),
+        ),
+      ).toBe(true);
+
+      // Visible interactive/media element even without text -> NOT blank
+      expect(
+        isBlankDomSnapshot(
+          evalProbe(
+            {
+              readyState: "complete",
+              querySelector: () => null,
+              body: {
+                innerText: "",
+                querySelectorAll: () => [makeNode({ width: 24, height: 24 })],
+              },
+            },
+            { getComputedStyle: mockGetComputedStyle },
+          ),
+        ),
+      ).toBe(false);
+
+      // Shell marker present -> NOT blank
+      expect(
+        isBlankDomSnapshot(
+          evalProbe({
+            readyState: "complete",
+            querySelector: (sel: string) => (sel.includes("data-memento-shell") ? {} : null),
+            body: { innerText: "", querySelectorAll: () => [] },
+          }),
+        ),
+      ).toBe(false);
+
+      // Busy progress indicator present -> NOT blank
+      expect(
+        isBlankDomSnapshot(
+          evalProbe({
+            readyState: "complete",
+            querySelector: (sel: string) => (sel.includes("aria-busy") ? {} : null),
+            body: { innerText: "", querySelectorAll: () => [] },
+          }),
+        ),
+      ).toBe(false);
+
+      // Scenario A: 1st probe blank, 2nd probe after 1,500ms hydrated -> ZERO false positive!
+      const snapshotsA: Array<BlankDomSnapshot | null> = [BLANK_SNAPSHOT, HEALTHY_SNAPSHOT];
+      const fakeA = createFakeWindow({
+        url: `${APP_ORIGIN}/ask`,
+        execImpl: async () => snapshotsA.shift() ?? HEALTHY_SNAPSHOT,
+      });
+      const pmA = new EventEmitter() as unknown as PowerMonitorLike;
+      const recoverA = vi.fn();
+      const loadOfflineA = vi.fn(async () => {});
+
+      const ctrlA = bindRendererRecovery(fakeA.win, {
+        isQuitting: () => false,
+        isSwitchingServer: () => false,
+        isCurrentServerUrl: isCurrentServer,
+        recoverWindowToCurrentServer: recoverA,
+        loadOfflinePage: loadOfflineA,
+        powerMonitor: pmA,
+      });
+
+      const outcomePromiseA = ctrlA.checkAndHealBlankScreen("test-transient");
+      await vi.advanceTimersByTimeAsync(BLANK_CONFIRM_DELAY_MS + 20);
+      expect(await outcomePromiseA).toBe("transient-blank");
+      expect(fakeA.executeJavaScript).toHaveBeenCalledTimes(2);
+      expect(fakeA.clearCache).not.toHaveBeenCalled();
+      expect(recoverA).not.toHaveBeenCalled();
+
+      // Scenario B: executeJavaScript hangs past 1,500ms timeout -> NOT treated as blank (no false positive)
+      await vi.advanceTimersByTimeAsync(BLANK_PROBE_COOLDOWN_MS + 100);
+      fakeA.executeJavaScript.mockImplementationOnce(() => new Promise(() => {}));
+      const timeoutOutcomePromise = ctrlA.checkAndHealBlankScreen("test-timeout");
+      await vi.advanceTimersByTimeAsync(BLANK_PROBE_TIMEOUT_MS + 20);
+      expect(await timeoutOutcomePromise).toBe("healthy");
+      expect(recoverA).not.toHaveBeenCalled();
+
+      // Scenario C: Two consecutive blank probes -> clearCache() + recoverWindowToCurrentServer()
+      await vi.advanceTimersByTimeAsync(BLANK_PROBE_COOLDOWN_MS + 100);
+      fakeA.executeJavaScript.mockImplementation(async () => BLANK_SNAPSHOT);
+      const blankPromise = ctrlA.checkAndHealBlankScreen("test-confirmed-blank");
+      await vi.advanceTimersByTimeAsync(BLANK_CONFIRM_DELAY_MS + 20);
+      expect(await blankPromise).toBe("recovered-blank-dom");
+      expect(fakeA.clearCache).toHaveBeenCalledTimes(1);
+      expect(recoverA).toHaveBeenCalledTimes(1);
+
+      // Cooldown prevents re-probing within 10s
+      expect(await ctrlA.checkAndHealBlankScreen("test-cooldown")).toBe("cooldown");
+
+      ctrlA.dispose();
+    });
+
+    it("triggers blank-screen checks on powerMonitor resume (1800ms), inactive->focus, did-finish-load (3000ms), and cleans up on closed", async () => {
+      vi.useFakeTimers();
+      const fake = createFakeWindow({
+        url: `${APP_ORIGIN}/ask`,
+        execImpl: async () => BLANK_SNAPSHOT,
+      });
+      const pmEmitter = new EventEmitter();
+      const recover = vi.fn();
+      const loadOffline = vi.fn(async () => {});
+
+      bindRendererRecovery(fake.win, {
+        isQuitting: () => false,
+        isSwitchingServer: () => false,
+        isCurrentServerUrl: isCurrentServer,
+        recoverWindowToCurrentServer: recover,
+        loadOfflinePage: loadOffline,
+        powerMonitor: pmEmitter as unknown as PowerMonitorLike,
+      });
+
+      // 1) powerMonitor resume waits 1,800ms then confirms 2 blank probes (1,500ms apart) -> recover #1
+      pmEmitter.emit("resume");
+      await vi.advanceTimersByTimeAsync(RESUME_BLANK_CHECK_DELAY_MS - 100);
+      expect(fake.executeJavaScript).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(150 + BLANK_CONFIRM_DELAY_MS + 50);
+      expect(fake.clearCache).toHaveBeenCalledTimes(1);
+      expect(recover).toHaveBeenCalledTimes(1);
+
+      // 2) Focus without preceding blur/hide does nothing; blur -> focus after cooldown probes & recovers (#2)
+      await vi.advanceTimersByTimeAsync(BLANK_PROBE_COOLDOWN_MS + 100);
+      fake.executeJavaScript.mockClear();
+      fake.winEmitter.emit("focus");
+      await vi.advanceTimersByTimeAsync(WINDOW_ACTIVATE_BLANK_CHECK_DELAY_MS + 500);
+      expect(fake.executeJavaScript).not.toHaveBeenCalled();
+
+      fake.winEmitter.emit("blur");
+      fake.winEmitter.emit("focus");
+      await vi.advanceTimersByTimeAsync(WINDOW_ACTIVATE_BLANK_CHECK_DELAY_MS + BLANK_CONFIRM_DELAY_MS + 100);
+      expect(recover).toHaveBeenCalledTimes(2);
+
+      // 3) did-finish-load on about:blank waits 3,000ms and recovers immediately (#3)
+      await vi.advanceTimersByTimeAsync(BLANK_PROBE_COOLDOWN_MS + 100);
+      fake.setState({ url: "about:blank" });
+      fake.wcEmitter.emit("did-finish-load");
+      await vi.advanceTimersByTimeAsync(DID_FINISH_LOAD_BLANK_CHECK_DELAY_MS - 100);
+      expect(recover).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(150);
+      expect(recover).toHaveBeenCalledTimes(3);
+
+      // 4) 4th recovery within 60s window trips circuit breaker to offline.html
+      await vi.advanceTimersByTimeAsync(BLANK_PROBE_COOLDOWN_MS + 100);
+      fake.winEmitter.emit("hide");
+      fake.winEmitter.emit("show");
+      await vi.advanceTimersByTimeAsync(WINDOW_ACTIVATE_BLANK_CHECK_DELAY_MS + 50);
+      expect(loadOffline).toHaveBeenCalledTimes(1);
+      expect(recover).toHaveBeenCalledTimes(3);
+
+      // 5) Closing the window disposes ALL listeners (including powerMonitor) & timers with zero leaks
+      expect(pmEmitter.listenerCount("resume")).toBe(1);
+      fake.winEmitter.emit("closed");
+      expect(pmEmitter.listenerCount("resume")).toBe(0);
+      expect(fake.winEmitter.listenerCount("unresponsive")).toBe(0);
+      expect(fake.winEmitter.listenerCount("focus")).toBe(0);
+      expect(fake.wcEmitter.listenerCount("render-process-gone")).toBe(0);
+      expect(fake.wcEmitter.listenerCount("did-navigate")).toBe(0);
+      expect(fake.wcEmitter.listenerCount("did-fail-load")).toBe(0);
+      expect(fake.wcEmitter.listenerCount("did-finish-load")).toBe(0);
+
+      // Emitting events after closed does nothing
+      fake.executeJavaScript.mockClear();
+      pmEmitter.emit("resume");
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(fake.executeJavaScript).not.toHaveBeenCalled();
+    });
+  });
+});

@@ -1,26 +1,25 @@
 {
-  "version": "1.0.230",
-  "title": "Memento v1.0.230",
-  "release_notes_version": "1.0.231",
+  "version": "1.0.231",
+  "title": "Memento v1.0.231",
   "release_notes": "1) 桌面端 GPU 合成层防静默白屏加固：移除强行绕过 Chromium 驱动黑名单的实验性 --enable-zero-copy / --enable-gpu-rasterization 开关，改用 Electron/Chromium 官方默认硬件加速（保留连续 GPU 崩溃自动降级软件渲染）；并在系统休眠唤醒、外接显示器变更与窗口从托盘/后台恢复时主动刷新合成器表面。\n2) 恢复通道防死锁与卡死强杀兜底：为 loadAppUrlWithRetry 增加 25 秒导航超时保护与 stop() 中断，避免半开网络永久锁死恢复通道；渲染进程连续无响应超时自动升级为 forcefullyCrashRenderer() 重建进程；补齐前台常开窗口 120 秒低频看门狗与 SPA 页内导航白屏巡检。\n3) 前端鉴权唤醒防卡死与静态清单全量拦截：为 /api/auth/me（8s）与 /api/auth/refresh（10s）增加请求超时，防止休眠唤醒半开连接导致长期停留骨架屏；未登录跳转增加 4 秒硬跳转兜底；全局 ChunkLoadError 拦截范围扩展至全部 /_next/static/*.js/.mjs/.css 静态资源。",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.230-win-x64.zip",
-      "size": 223232550,
-      "sha256": "51ac5e8093c00e80d1ddb7d679f80ab367172655ad4fa852585fdfdd3d0606ac",
-      "sha512": "RiAparh7gyiEZgwSzzIPkY96MkJweG+G4BhknQQcirNnpUZT2vu8NUd4e5p7s8boqs9iAXbw1S6VXeP19zr1WA=="
+      "asset_name": "Memento-1.0.231-win-x64.zip",
+      "size": 223233438,
+      "sha256": "b898404cbbfec6dc8d672811de95f313b8fbfffa2987f931ef57dcdc5e6747f4",
+      "sha512": "xcMGSidMgl3/BHy7VAfIjlI8QRs3eO/mbqvpMLat2SSTRga/TV8ipRfmdTo7sYI9yIMCUsDSvJdh06LIfe4P+Q=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.230-mac-arm64.zip",
-      "size": 213803320,
-      "sha256": "2e4b3afcfe920b741de1e7fe90deb928f2fcba211c2c17f08f685bbdb3ed47e8",
-      "sha512": "enoKdnQs20/Qizhic9zoiEsDLgkQofh+xh0iI/fobVn9A4bR3Kbk05hv8i/oOE2lRrFrnWFIGBlC13SkNlNSyA=="
+      "asset_name": "Memento-1.0.231-mac-arm64.zip",
+      "size": 213806165,
+      "sha256": "f471ad54a6e899817d57c5b679ffd823be58b709e829cfb1c5aec5faff374063",
+      "sha512": "iGXctvzNyiueGayyW4l2kJkv2B9cYEJ3t2Su7Q/pR7fed7IogZCLtlhpO2CZY+ZfL/3kJPUzeSvT3uXHQ5sXiA=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.230-linux-x64.tar.gz",
-      "size": 186027333,
-      "sha256": "aca2857e2a51cf85238382fed1839c8b0d65d120b043c2bba6420128383cb84f",
-      "sha512": "E4DRcTAF1t3PXlQ0B1TWlMABmtNvf0JUXfjeBwFP8ek5eb2p3Hq/WFrq0KYj4r7tQv8bh5CgbivfNeOCHNPmHA=="
+      "asset_name": "Memento-1.0.231-linux-x64.tar.gz",
+      "size": 186031384,
+      "sha256": "df37b09ac453fa45ea5c5f795bbdd790075308f30ffa382b60c3f214c979972f",
+      "sha512": "hcRcNM6/rsEfEQqZXAtPwmF59D4llm/H4kkwOnAGBg36NZDSJTf93W7HU1FsLGweMe3xnukpvDjXsmM78RqErw=="
     }
   }
 }

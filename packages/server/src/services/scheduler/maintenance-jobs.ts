@@ -97,8 +97,57 @@ export async function runAskTurnsBackfill(
   });
 }
 
+export const DOC_VERSIONS_RETENTION_DAYS = 30;
+export const DOC_VERSIONS_KEEP_PER_DOC = 20;
+export const DOC_VERSIONS_PRUNE_LIMIT = 5000;
+
+/**
+ * Safe, bounded `document_versions` retention pruner: deletes excess historical rows ONLY when BOTH
+ * older than `retentionDays` (default 30 days) AND ranked beyond the latest `keepPerDoc` versions
+ * (default 20) of that `document_id`, capped at `limit` rows (default 5000) per run so locks/WAL stay tiny.
+ */
+export async function pruneOldDocumentVersions(
+  deps: Pick<SchedulerDeps, "db">,
+  opts?: {
+    keepPerDoc?: number;
+    retentionDays?: number;
+    limit?: number;
+  },
+): Promise<{ deleted: number; keep_per_doc: number; retention_days: number; limit: number }> {
+  const keepPerDoc = Math.max(1, Math.trunc(opts?.keepPerDoc ?? DOC_VERSIONS_KEEP_PER_DOC));
+  const retentionDays = Math.max(1, Math.trunc(opts?.retentionDays ?? DOC_VERSIONS_RETENTION_DAYS));
+  const limit = Math.max(1, Math.min(50_000, Math.trunc(opts?.limit ?? DOC_VERSIONS_PRUNE_LIMIT)));
+
+  const deleted = (await deps.db.execute(sql`
+    WITH ranked AS (
+      SELECT id,
+             synced_at,
+             row_number() OVER (PARTITION BY document_id ORDER BY synced_at DESC, id DESC) AS rn
+      FROM document_versions
+    ),
+    doomed AS (
+      SELECT id FROM ranked
+      WHERE synced_at < now() - (${retentionDays} * interval '1 day')
+        AND rn > ${keepPerDoc}
+      LIMIT ${limit}
+    )
+    DELETE FROM document_versions dv
+    USING doomed
+    WHERE dv.id = doomed.id
+    RETURNING dv.id
+  `)) as unknown as { id: string }[];
+
+  const count = Array.isArray(deleted) ? deleted.length : 0;
+  return {
+    deleted: count,
+    keep_per_doc: keepPerDoc,
+    retention_days: retentionDays,
+    limit,
+  };
+}
+
 // 24) daily-table-retention (35 4 * * *) — trims heavy blobs on >30d terminal device_tasks,
-// prunes >50 and >90d document_versions, and removes >30d metrics_snapshots rows.
+// prunes >20 and >30d document_versions (bounded to 5000 rows/run), and removes >30d metrics_snapshots rows.
 export async function runDailyTableRetention(
   deps: SchedulerDeps,
   opts?: {
@@ -108,22 +157,26 @@ export async function runDailyTableRetention(
     metricsDays?: number;
     taskBatchSize?: number;
     versionBatchSize?: number;
+    versionLimit?: number;
     metricsBatchSize?: number;
     maxBatches?: number;
   },
 ): Promise<{ tasks_trimmed: number; document_versions_deleted: number; metrics_snapshots_deleted: number }> {
   const taskDays = Math.max(7, opts?.taskDays ?? 30);
-  const versionKeepPerDoc = Math.max(10, opts?.versionKeepPerDoc ?? 50);
-  const versionDays = Math.max(30, opts?.versionDays ?? 90);
+  const versionKeepPerDoc = Math.max(1, opts?.versionKeepPerDoc ?? DOC_VERSIONS_KEEP_PER_DOC);
+  const versionDays = Math.max(1, opts?.versionDays ?? DOC_VERSIONS_RETENTION_DAYS);
   const metricsDays = Math.max(7, opts?.metricsDays ?? 30);
   const taskBatchSize = Math.max(10, opts?.taskBatchSize ?? 200);
-  const versionBatchSize = Math.max(10, opts?.versionBatchSize ?? 500);
   const metricsBatchSize = Math.max(10, opts?.metricsBatchSize ?? 1000);
   const maxBatches = Math.max(1, opts?.maxBatches ?? 10);
+  const versionLimit = Math.max(
+    1,
+    opts?.versionLimit ??
+      (opts?.versionBatchSize !== undefined ? opts.versionBatchSize * maxBatches : DOC_VERSIONS_PRUNE_LIMIT),
+  );
 
   const nowMs = Date.now();
   const taskCutoffIso = new Date(nowMs - taskDays * 86400_000).toISOString();
-  const verCutoffIso = new Date(nowMs - versionDays * 86400_000).toISOString();
   const metricsCutoffIso = new Date(nowMs - metricsDays * 86400_000).toISOString();
 
   let tasksTrimmed = 0;
@@ -131,7 +184,7 @@ export async function runDailyTableRetention(
     const trimmed = (await deps.db.execute(sql`
       WITH doomed AS (
         SELECT id FROM device_tasks
-        WHERE status IN ('succeeded', 'failed', 'timeout', 'cancelled')
+        WHERE (status IN ('succeeded', 'failed', 'timeout', 'cancelled') OR (status = 'still_running' AND finished_at IS NOT NULL))
           AND coalesce(finished_at, created_at) < ${taskCutoffIso}::timestamptz
           AND (
             jsonb_array_length(coalesce(events, '[]'::jsonb)) > 0
@@ -156,30 +209,12 @@ export async function runDailyTableRetention(
     if (count < taskBatchSize) break;
   }
 
-  let docVersionsDeleted = 0;
-  for (let i = 0; i < maxBatches; i++) {
-    const deleted = (await deps.db.execute(sql`
-      WITH ranked AS (
-        SELECT id,
-               synced_at,
-               row_number() OVER (PARTITION BY document_id ORDER BY synced_at DESC, id DESC) AS rn
-        FROM document_versions
-      ),
-      doomed AS (
-        SELECT id FROM ranked
-        WHERE rn > ${versionKeepPerDoc}
-          AND synced_at < ${verCutoffIso}::timestamptz
-        LIMIT ${versionBatchSize}
-      )
-      DELETE FROM document_versions dv
-      USING doomed
-      WHERE dv.id = doomed.id
-      RETURNING dv.id
-    `)) as unknown as { id: string }[];
-    const count = Array.isArray(deleted) ? deleted.length : 0;
-    docVersionsDeleted += count;
-    if (count < versionBatchSize) break;
-  }
+  const prunedVersions = await pruneOldDocumentVersions(deps, {
+    keepPerDoc: versionKeepPerDoc,
+    retentionDays: versionDays,
+    limit: versionLimit,
+  });
+  const docVersionsDeleted = prunedVersions.deleted;
 
   let metricsSnapshotsDeleted = 0;
   for (let i = 0; i < maxBatches; i++) {

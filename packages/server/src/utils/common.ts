@@ -1,5 +1,5 @@
 // Shared pure helpers consolidated across server routes and services.
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 
 import type { Context } from "hono";
 
@@ -38,6 +38,37 @@ export function matchesEtag(ifNoneMatch: string | null | undefined, etag: string
     if (norm === target || raw === etag) return true;
   }
   return false;
+}
+
+const payloadEtagMemo = new WeakMap<object, { json: string; etag: string }>();
+
+/**
+ * Deterministic SHA-1 ETag response helper with RFC 9110 weak/strong `If-None-Match` `304 Not Modified` short-circuit.
+ * Memoizes serialized JSON + ETag per object reference so L1 cache hits avoid redundant `JSON.stringify` + hashing.
+ */
+export function respondWithEtag(
+  c: Context<AppEnv>,
+  payload: unknown,
+  opts?: { allow304?: boolean },
+): Response {
+  if (payload && typeof payload === "object") {
+    let entry = payloadEtagMemo.get(payload);
+    if (!entry) {
+      const json = JSON.stringify(payload);
+      const etag = `"${createHash("sha1").update(json, "utf8").digest("hex")}"`;
+      entry = { json, etag };
+      payloadEtagMemo.set(payload, entry);
+    }
+    if (opts?.allow304 !== false && matchesEtag(c.req.header("if-none-match"), entry.etag)) {
+      return c.body(null, 304, { ETag: entry.etag, "Cache-Control": "private, no-cache" });
+    }
+    return c.body(entry.json, 200, {
+      "Content-Type": "application/json; charset=UTF-8",
+      ETag: entry.etag,
+      "Cache-Control": "private, no-cache",
+    });
+  }
+  return c.json(payload);
 }
 
 /** Resolve the external HTTP origin (`scheme://host`) for a request, honoring `publicUrl` and reverse-proxy headers. */

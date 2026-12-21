@@ -22,6 +22,7 @@ import {
   type SkillRow,
 } from "../services/skills";
 import { logServerDiagIfUnexpected } from "../diag-log";
+import { respondWithEtag } from "../utils/common";
 
 export const skillRoutes = new Hono<AppEnv>();
 
@@ -132,12 +133,12 @@ skillRoutes.get("/injection", async (c) => {
 
   const cacheKey = `skills_injection:${user.id}:${deviceId}`;
   const cached = await cacheGet(redis, cacheKey).catch(() => null);
-  if (cached && typeof cached === "object") return c.json(cached);
+  if (cached && typeof cached === "object") return respondWithEtag(c, cached);
 
   const machine = await ownMachine(db, user, deviceId);
   const res = await injectionFor(db, user, machine);
   await cacheSet(redis, cacheKey, res, 60).catch((diagErr) => { logServerDiagIfUnexpected("skills.top.L138", diagErr); });
-  return c.json(res);
+  return respondWithEtag(c, res);
 });
 
 skillRoutes.post("/injection/status", async (c) => {

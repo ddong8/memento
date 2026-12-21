@@ -946,7 +946,8 @@ CREATE TABLE public.sync_state (
     last_end_offset bigint,
     excluded_project character varying(255),
     last_synced_at timestamp with time zone
-);
+)
+WITH (autovacuum_vacuum_threshold='50', autovacuum_vacuum_scale_factor='0.05', autovacuum_analyze_threshold='50', autovacuum_analyze_scale_factor='0.05');
 
 
 --

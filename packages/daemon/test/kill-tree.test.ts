@@ -1,6 +1,7 @@
 import { spawn, type execFile } from "node:child_process";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { resetDaemonDiagState, setDaemonDiagSink } from "../src/diag-log.js";
 import { getWindowsDescendantPids, killProcessTree, resetWmicCache } from "../src/exec-env.js";
 
 function isAlive(pid: number): boolean {
@@ -13,6 +14,12 @@ function isAlive(pid: number): boolean {
 }
 
 describe("process tree management", () => {
+  afterEach(() => {
+    setDaemonDiagSink(null);
+    resetDaemonDiagState();
+    vi.restoreAllMocks();
+  });
+
   it("safely handles invalid PIDs without throwing", async () => {
     await expect(killProcessTree(undefined)).resolves.toBeUndefined();
     await expect(killProcessTree(-1)).resolves.toBeUndefined();
@@ -103,4 +110,48 @@ describe("process tree management", () => {
     },
     10_000,
   );
+
+  it("silences routine EPERM and ESRCH on process-tree.killGroup while still logging unexpected error codes", async () => {
+    const diagLines: string[] = [];
+    setDaemonDiagSink((line) => diagLines.push(line));
+
+    const fakeExec = ((_file: string, _args: readonly string[], _opts: unknown, cb: (err: Error | null, stdout: string, stderr: string) => void) => {
+      cb(null, "", "");
+      return {} as ReturnType<typeof execFile>;
+    }) as unknown as typeof execFile;
+
+    // 1. EPERM on process.kill(-pid, sig) when target is not a process group leader must stay silent
+    const killSpy = vi.spyOn(process, "kill").mockImplementation(((pid: number, sig?: string | number) => {
+      if (sig === 0) {
+        const esrch = Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+        throw esrch;
+      }
+      if (pid < 0) {
+        const eperm = Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+        throw eperm;
+      }
+      return true;
+    }) as typeof process.kill);
+
+    await killProcessTree(42424, { platform: "darwin", graceMs: 0, execFileImpl: fakeExec });
+    expect(killSpy).toHaveBeenCalledWith(-42424, "SIGTERM");
+    expect(killSpy).toHaveBeenCalledWith(42424, "SIGTERM");
+    expect(diagLines).toHaveLength(0);
+
+    // 2. Unexpected error code (e.g. EINVAL) on process-tree.killGroup still logs a diagnostic
+    killSpy.mockImplementation(((pid: number, sig?: string | number) => {
+      if (sig === 0) {
+        throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+      }
+      if (pid < 0) {
+        throw Object.assign(new Error("kill EINVAL"), { code: "EINVAL" });
+      }
+      return true;
+    }) as typeof process.kill);
+
+    await killProcessTree(42425, { platform: "darwin", graceMs: 0, execFileImpl: fakeExec });
+    expect(diagLines).toHaveLength(1);
+    expect(diagLines[0]).toContain("key=process-tree.killGroup");
+    expect(diagLines[0]).toContain("code=EINVAL");
+  });
 });

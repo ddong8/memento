@@ -258,12 +258,15 @@ export function createApp(deps: Deps) {
     return compress({ threshold: 1000 })(c, next);
   });
   app.use("*", async (c, next) => {
-    // Skip automatic ETag on streams, /api/devices, /api/ask/conversations/:id, /api/projects (list & conversations manage their own early ETag 304), /api/metrics/prometheus, and proxied web pages
+    // Skip automatic ETag on streams, /api/devices, /api/ask/conversations/:id, /api/projects, daemon injection/blueprint endpoints (which manage their own deterministic ETag 304), /api/metrics/prometheus, and proxied web pages
     if (
       skipStreamMiddleware(c.req.path) ||
       c.req.path === "/api/devices" ||
       c.req.path === "/api/metrics/prometheus" ||
       c.req.path === "/api/projects" ||
+      c.req.path === "/api/profile/blueprint" ||
+      c.req.path === "/api/profile/injection" ||
+      c.req.path === "/api/skills/injection" ||
       /^\/api\/projects\/[^/]+\/conversations$/.test(c.req.path) ||
       c.req.path.startsWith("/api/ask/conversations/") ||
       (webUpstream && !isServerOwnedPath(c.req.path))

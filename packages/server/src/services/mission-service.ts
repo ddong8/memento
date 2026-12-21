@@ -326,7 +326,7 @@ export async function stepMission(deps: Deps, initial: AgentMissionRow): Promise
   const activeTaskId = typeof ctx.active_device_task_id === "string" ? normalizeUuid(ctx.active_device_task_id) : null;
   if (activeTaskId) {
     const [devTask] = await db.select().from(deviceTasks).where(eq(deviceTasks.id, activeTaskId)).limit(1);
-    if (devTask && OPEN_TASK_STATUSES.has(devTask.status)) return false;
+    if (devTask && !devTask.finishedAt && OPEN_TASK_STATUSES.has(devTask.status)) return false;
     if (devTask) {
       const output = devTask.stdout || devTask.stderr || devTask.error || "";
       const isAgent = devTask.action === "agent";

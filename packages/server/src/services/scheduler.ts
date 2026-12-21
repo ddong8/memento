@@ -30,6 +30,10 @@ import {
   runReviewSessions,
 } from "./scheduler/learning-jobs";
 import {
+  DOC_VERSIONS_KEEP_PER_DOC,
+  DOC_VERSIONS_PRUNE_LIMIT,
+  DOC_VERSIONS_RETENTION_DAYS,
+  pruneOldDocumentVersions,
   resetAskTurnsBackfillCache,
   runAskTurnsBackfill,
   runAuditRetention,
@@ -43,6 +47,10 @@ import type { JobSpec, SchedulerDeps } from "./scheduler/types";
 import { wsManager } from "./ws-manager";
 
 export {
+  DOC_VERSIONS_KEEP_PER_DOC,
+  DOC_VERSIONS_PRUNE_LIMIT,
+  DOC_VERSIONS_RETENTION_DAYS,
+  pruneOldDocumentVersions,
   resetAskTurnsBackfillCache,
   runAskTurnsBackfill,
   runAuditRetention,
@@ -235,6 +243,74 @@ export const SCHEDULED_JOBS: JobSpec[] = [
   { name: "metrics-anomaly-check", cron: "*/5 * * * *", leaseSeconds: 60, perReplica: true, run: (d) => runMetricsAnomalyCheck(d) },
 ];
 
+export const SCHEDULER_SLOW_JOB_LOG_MS = 1000;
+
+export function shouldLogScheduledJob(
+  spec: Pick<JobSpec, "heavy">,
+  durationMs: number,
+  failed: boolean,
+): boolean {
+  return Boolean(spec.heavy) || failed || durationMs >= SCHEDULER_SLOW_JOB_LOG_MS;
+}
+
+function summarizeJobOutcome(outcome: unknown): unknown {
+  if (outcome === undefined || outcome === null) return undefined;
+  if (typeof outcome === "number" || typeof outcome === "boolean") return outcome;
+  if (typeof outcome === "string") return outcome.slice(0, 200);
+  if (typeof outcome === "object" && !Array.isArray(outcome)) {
+    const compact: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(outcome as Record<string, unknown>).slice(0, 12)) {
+      if (v === null || typeof v === "number" || typeof v === "boolean") compact[k] = v;
+      else if (typeof v === "string") compact[k] = v.slice(0, 160);
+      else if (Array.isArray(v)) compact[`${k}_count`] = v.length;
+    }
+    if (Object.keys(compact).length) return compact;
+  }
+  return undefined;
+}
+
+/**
+ * Runs a single scheduled job with timing and emits a concise structured JSON log line ONLY when
+ * `spec.heavy === true`, when the job threw an error, or when execution took `>= 1000` ms.
+ */
+export async function executeScheduledJob(
+  job: JobSpec,
+  deps: SchedulerDeps,
+  nowMs: () => number = () => performance.now(),
+): Promise<{ ok: boolean; durationMs: number }> {
+  const started = nowMs();
+  let failed = false;
+  let errMsg = "";
+  let summary: unknown;
+  try {
+    const outcome = await job.run(deps);
+    summary = summarizeJobOutcome(outcome);
+  } catch (e) {
+    failed = true;
+    errMsg = formatErr(e);
+    logErrorThrottled(`scheduler:job:${job.name}`, `scheduled job ${job.name} failed`, {
+      job: job.name,
+      err: errMsg,
+    });
+  } finally {
+    const durationMs = Math.max(0, Math.round(nowMs() - started));
+    if (shouldLogScheduledJob(job, durationMs, failed)) {
+      const entry: Record<string, unknown> = {
+        t: new Date().toISOString(),
+        kind: "cron",
+        job: job.name,
+        ok: !failed,
+        ms: durationMs,
+      };
+      if (job.heavy) entry.heavy = true;
+      if (summary !== undefined) entry.result = summary;
+      if (failed) entry.err = errMsg;
+      console.log(JSON.stringify(entry));
+    }
+  }
+  return { ok: !failed, durationMs: Math.max(0, Math.round(nowMs() - started)) };
+}
+
 export class Scheduler {
   private tasks: Cron[] = [];
   private running = new Set<string>();
@@ -257,13 +333,8 @@ export class Scheduler {
           if (!lock) return;
           let failed = false;
           try {
-            await job.run(deps);
-          } catch (e) {
-            failed = true;
-            logErrorThrottled(`scheduler:job:${job.name}`, `scheduled job ${job.name} failed`, {
-              job: job.name,
-              err: formatErr(e),
-            });
+            const res = await executeScheduledJob(job, deps);
+            failed = !res.ok;
           } finally {
             // Keep a minimum 5s dedup window after normal completion so clock-skewed replicas never double-run fast jobs;
             // release immediately on failure so recovery isn't blocked.
@@ -272,14 +343,7 @@ export class Scheduler {
         };
         void (async () => {
           if (job.perReplica) {
-            try {
-              await job.run(deps);
-            } catch (e) {
-              logErrorThrottled(`scheduler:job:${job.name}`, `scheduled job ${job.name} failed`, {
-                job: job.name,
-                err: formatErr(e),
-              });
-            }
+            await executeScheduledJob(job, deps);
             return;
           }
           if (job.heavy) {

@@ -1,7 +1,10 @@
 // /api/studio: gateway proxy to filmkit studio engine, streaming media/videos & publish-to-chat
 // (server/server/api/studio.py).
+import { createHash } from "node:crypto";
+
 import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
+import type { Redis } from "ioredis";
 
 import {
   currentUser,
@@ -33,14 +36,30 @@ export const studioRoutes = new Hono<AppEnv>();
 
 const SAFE_ID_RE = /^[A-Za-z0-9_\-.:]{1,80}$/;
 
-export const COMPUTE_ACCOUNT_CACHE_TTL_MS = 30_000;
-export const COMPUTE_ACCOUNT_STALE_TTL_MS = 300_000;
+export const COMPUTE_ACCOUNT_CACHE_TTL_MS = 60_000;
+export const COMPUTE_ACCOUNT_STALE_TTL_MS = 45 * 60_000;
 export const COMPUTE_ACCOUNT_CACHE_MAX = 64;
+const COMPUTE_ACCOUNT_REDIS_TTL_S = Math.ceil(COMPUTE_ACCOUNT_STALE_TTL_MS / 1000);
+const COMPUTE_ACCOUNT_EPOCH_TTL_S = 7 * 86_400;
 
 interface ComputeAccountCacheEntry {
   data: unknown;
+  cachedAt: number;
   freshUntil: number;
   staleUntil: number;
+  epoch: number;
+}
+
+interface ComputeAccountRedisEnvelope {
+  data: unknown;
+  cachedAt: number;
+  epoch: number;
+}
+
+interface ComputeAccountRedisKeys {
+  dataKey: string;
+  epochKey: string;
+  bustPrefix: string;
 }
 
 type ComputeAccountCacheHit =
@@ -56,21 +75,85 @@ function computeAccountCacheKey(userId: string, base: string): string {
   return `${userId}\0${base}`;
 }
 
-function getComputeAccountCacheState(key: string, now = Date.now()): ComputeAccountCacheHit {
-  const entry = computeAccountCache.get(key);
-  if (!entry) return { state: "miss" };
-  if (entry.staleUntil <= now) {
-    computeAccountCache.delete(key);
-    return { state: "miss" };
-  }
-  // Touch key for LRU eviction order
-  computeAccountCache.delete(key);
-  computeAccountCache.set(key, entry);
-  if (entry.freshUntil > now) return { state: "fresh", data: entry.data };
-  return { state: "stale", data: entry.data };
+function computeAccountRedisKeys(userId: string, base: string): ComputeAccountRedisKeys {
+  const baseHash = createHash("sha1").update(base, "utf8").digest("hex").slice(0, 16);
+  const bustPrefix = `studio:compute_account:${userId}:${baseHash}`;
+  return {
+    dataKey: bustPrefix,
+    epochKey: `studio:compute_account_ep:${userId}:${baseHash}`,
+    bustPrefix,
+  };
 }
 
-function setComputeAccountCache(key: string, data: unknown, now = Date.now()): void {
+function setLocalComputeAccountEpoch(key: string, nextEpoch: number): number {
+  const prev = computeAccountEpoch.get(key) ?? 0;
+  const next = Math.max(prev, Math.floor(nextEpoch));
+  computeAccountEpoch.delete(key);
+  computeAccountEpoch.set(key, next);
+  if (computeAccountEpoch.size > COMPUTE_ACCOUNT_CACHE_MAX * 4) {
+    const oldest = computeAccountEpoch.keys().next().value;
+    if (oldest !== undefined) computeAccountEpoch.delete(oldest);
+  }
+  return next;
+}
+
+function bumpLocalComputeAccountEpoch(key: string): number {
+  return setLocalComputeAccountEpoch(key, (computeAccountEpoch.get(key) ?? 0) + 1);
+}
+
+function parseEpochValue(raw: string | null | undefined): number {
+  const n = Number(raw ?? 0);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
+
+async function readComputeAccountEpoch(
+  redis: Redis | null,
+  key: string,
+  rKeys: ComputeAccountRedisKeys,
+): Promise<number> {
+  const local = computeAccountEpoch.get(key) ?? 0;
+  if (!redis) return local;
+  try {
+    const remote = parseEpochValue(await redis.get(rKeys.epochKey));
+    return remote > local ? setLocalComputeAccountEpoch(key, remote) : local;
+  } catch (err) {
+    logServerDiagIfUnexpected("studio.computeAccount.readEpoch", err);
+    return local;
+  }
+}
+
+async function syncEpochBumpToRedis(
+  redis: Redis | null,
+  key: string,
+  rKeys: ComputeAccountRedisKeys,
+  minEpoch: number,
+): Promise<number> {
+  let target = setLocalComputeAccountEpoch(key, minEpoch);
+  if (!redis) return target;
+  try {
+    if (typeof redis.incr === "function") {
+      const remoteNext = parseEpochValue(String(await redis.incr(rKeys.epochKey)));
+      if (remoteNext > target) {
+        target = setLocalComputeAccountEpoch(key, remoteNext);
+      } else if (remoteNext < target) {
+        await redis.set(rKeys.epochKey, String(target), "EX", COMPUTE_ACCOUNT_EPOCH_TTL_S);
+      } else if (typeof redis.expire === "function") {
+        await redis.expire(rKeys.epochKey, COMPUTE_ACCOUNT_EPOCH_TTL_S).catch((diagErr) => {
+          logServerDiagIfUnexpected("studio.computeAccount.epochExpire", diagErr);
+        });
+      }
+    } else {
+      const cur = parseEpochValue(await redis.get(rKeys.epochKey));
+      target = setLocalComputeAccountEpoch(key, Math.max(target, cur + 1));
+      await redis.set(rKeys.epochKey, String(target), "EX", COMPUTE_ACCOUNT_EPOCH_TTL_S);
+    }
+  } catch (err) {
+    logServerDiagIfUnexpected("studio.computeAccount.bumpEpoch", err);
+  }
+  return target;
+}
+
+function setComputeAccountCacheL1(key: string, data: unknown, cachedAt: number, epoch: number, now = Date.now()): void {
   computeAccountCache.delete(key);
   if (computeAccountCache.size >= COMPUTE_ACCOUNT_CACHE_MAX) {
     for (const [k, v] of computeAccountCache) {
@@ -84,29 +167,124 @@ function setComputeAccountCache(key: string, data: unknown, now = Date.now()): v
   }
   computeAccountCache.set(key, {
     data,
-    freshUntil: now + COMPUTE_ACCOUNT_CACHE_TTL_MS,
-    staleUntil: now + COMPUTE_ACCOUNT_STALE_TTL_MS,
+    cachedAt,
+    freshUntil: cachedAt + COMPUTE_ACCOUNT_CACHE_TTL_MS,
+    staleUntil: cachedAt + COMPUTE_ACCOUNT_STALE_TTL_MS,
+    epoch,
   });
 }
 
-function startComputeAccountFetch(
+async function getComputeAccountCacheState(
+  redis: Redis | null,
   key: string,
+  rKeys: ComputeAccountRedisKeys,
+  now = Date.now(),
+): Promise<ComputeAccountCacheHit> {
+  const l1Entry = computeAccountCache.get(key);
+  if (!redis) {
+    if (!l1Entry) return { state: "miss" };
+    if (l1Entry.staleUntil <= now || l1Entry.epoch !== (computeAccountEpoch.get(key) ?? 0)) {
+      computeAccountCache.delete(key);
+      return { state: "miss" };
+    }
+    computeAccountCache.delete(key);
+    computeAccountCache.set(key, l1Entry);
+    return l1Entry.freshUntil > now ? { state: "fresh", data: l1Entry.data } : { state: "stale", data: l1Entry.data };
+  }
+
+  if (l1Entry) {
+    if (l1Entry.staleUntil <= now) {
+      computeAccountCache.delete(key);
+    } else {
+      const currentEpoch = await readComputeAccountEpoch(redis, key, rKeys);
+      if (l1Entry.epoch === currentEpoch) {
+        computeAccountCache.delete(key);
+        computeAccountCache.set(key, l1Entry);
+        return l1Entry.freshUntil > now ? { state: "fresh", data: l1Entry.data } : { state: "stale", data: l1Entry.data };
+      }
+      computeAccountCache.delete(key);
+    }
+  }
+
+  try {
+    const [rawData, rawEpoch] =
+      typeof redis.mget === "function"
+        ? await redis.mget(rKeys.dataKey, rKeys.epochKey)
+        : await Promise.all([redis.get(rKeys.dataKey), redis.get(rKeys.epochKey)]);
+    const remoteEpoch = parseEpochValue(rawEpoch);
+    const currentEpoch =
+      remoteEpoch > (computeAccountEpoch.get(key) ?? 0)
+        ? setLocalComputeAccountEpoch(key, remoteEpoch)
+        : (computeAccountEpoch.get(key) ?? 0);
+    if (!rawData) return { state: "miss" };
+    const parsed = JSON.parse(rawData) as Partial<ComputeAccountRedisEnvelope>;
+    const cachedAt = typeof parsed.cachedAt === "number" && Number.isFinite(parsed.cachedAt) ? parsed.cachedAt : Number.NaN;
+    const entryEpoch = typeof parsed.epoch === "number" && Number.isFinite(parsed.epoch) ? Math.floor(parsed.epoch) : -1;
+    if (!Number.isFinite(cachedAt) || entryEpoch !== currentEpoch || cachedAt + COMPUTE_ACCOUNT_STALE_TTL_MS <= now) {
+      return { state: "miss" };
+    }
+    setComputeAccountCacheL1(key, parsed.data, cachedAt, entryEpoch, now);
+    return cachedAt + COMPUTE_ACCOUNT_CACHE_TTL_MS > now
+      ? { state: "fresh", data: parsed.data }
+      : { state: "stale", data: parsed.data };
+  } catch (err) {
+    logServerDiagIfUnexpected("studio.computeAccount.redisRead", err);
+    return { state: "miss" };
+  }
+}
+
+function startComputeAccountFetch(
+  redis: Redis | null,
+  key: string,
+  rKeys: ComputeAccountRedisKeys,
   base: string,
   token: string,
   trustedDefault: boolean,
   refresh: boolean,
 ): Promise<unknown> {
-  const epoch = refresh ? bumpComputeAccountEpoch(key) : (computeAccountEpoch.get(key) ?? 0);
-  const reqPromise = proxyJson(base, token, "GET", "/api/studio/compute/account", {
-    trustedDefault,
-    params: { refresh: refresh ? "true" : "false" },
-    timeoutSec: 45,
-  }).then((data) => {
-    if ((computeAccountEpoch.get(key) ?? 0) === epoch) {
-      setComputeAccountCache(key, data);
+  const initialLocalEpoch = refresh ? bumpLocalComputeAccountEpoch(key) : (computeAccountEpoch.get(key) ?? 0);
+  const reqPromise = (async () => {
+    let fetchEpoch = initialLocalEpoch;
+    let invalidatedBeforeStart = false;
+    if (redis) {
+      if (refresh) {
+        fetchEpoch = await syncEpochBumpToRedis(redis, key, rKeys, initialLocalEpoch);
+      } else {
+        const current = await readComputeAccountEpoch(redis, key, rKeys);
+        if ((computeAccountEpoch.get(key) ?? 0) !== initialLocalEpoch && current !== initialLocalEpoch) {
+          // If local was bumped by a concurrent mutation on this pod while reading Redis, do not allow stale writeback
+          const localNow = computeAccountEpoch.get(key) ?? 0;
+          if (localNow > initialLocalEpoch && localNow > current) invalidatedBeforeStart = true;
+        }
+        fetchEpoch = current;
+      }
+    }
+    const data = await proxyJson(base, token, "GET", "/api/studio/compute/account", {
+      trustedDefault,
+      params: { refresh: refresh ? "true" : "false" },
+      timeoutSec: 45,
+    });
+    if (invalidatedBeforeStart || (computeAccountEpoch.get(key) ?? 0) !== fetchEpoch) {
+      return data;
+    }
+    if (redis) {
+      const latestEpoch = await readComputeAccountEpoch(redis, key, rKeys);
+      if (latestEpoch !== fetchEpoch || (computeAccountEpoch.get(key) ?? 0) !== fetchEpoch) {
+        return data;
+      }
+    }
+    const cachedAt = Date.now();
+    setComputeAccountCacheL1(key, data, cachedAt, fetchEpoch, cachedAt);
+    if (redis) {
+      const ttlSeconds = Math.max(1, COMPUTE_ACCOUNT_REDIS_TTL_S);
+      await redis
+        .set(rKeys.dataKey, JSON.stringify({ data, cachedAt, epoch: fetchEpoch } satisfies ComputeAccountRedisEnvelope), "EX", ttlSeconds)
+        .catch((err) => {
+          logServerDiagIfUnexpected("studio.computeAccount.redisWrite", err);
+        });
     }
     return data;
-  });
+  })();
   computeAccountInflight.set(key, reqPromise);
   void reqPromise.then(
     () => {
@@ -119,21 +297,24 @@ function startComputeAccountFetch(
   return reqPromise;
 }
 
-function bumpComputeAccountEpoch(key: string): number {
-  const next = (computeAccountEpoch.get(key) ?? 0) + 1;
-  computeAccountEpoch.set(key, next);
-  if (computeAccountEpoch.size > COMPUTE_ACCOUNT_CACHE_MAX * 4) {
-    const oldest = computeAccountEpoch.keys().next().value;
-    if (oldest !== undefined) computeAccountEpoch.delete(oldest);
-  }
-  return next;
-}
-
-function invalidateComputeAccountCache(userId: string, base: string): void {
+async function invalidateComputeAccountCache(redis: Redis | null, userId: string, base: string): Promise<void> {
   const key = computeAccountCacheKey(userId, base);
+  const rKeys = computeAccountRedisKeys(userId, base);
   computeAccountCache.delete(key);
   computeAccountInflight.delete(key);
-  bumpComputeAccountEpoch(key);
+  const localNext = bumpLocalComputeAccountEpoch(key);
+  if (!redis) return;
+  await Promise.allSettled([
+    syncEpochBumpToRedis(redis, key, rKeys, localNext),
+    typeof redis.del === "function"
+      ? redis.del(rKeys.dataKey).catch((err) => {
+          logServerDiagIfUnexpected("studio.computeAccount.redisDel", err);
+        })
+      : Promise.resolve(),
+    cacheDeletePrefix(redis, rKeys.bustPrefix).catch((err) => {
+      logServerDiagIfUnexpected("studio.computeAccount.bustPrefix", err);
+    }),
+  ]);
 }
 
 export function clearComputeAccountCacheForTests(): void {
@@ -333,18 +514,20 @@ studioRoutes.get("/compute/status", async (c) => {
 
 studioRoutes.get("/compute/account", async (c) => {
   const { user, base, token, trustedDefault } = await requireStudio(c);
+  const redis = c.var.deps.redis();
   const refresh = (c.req.query("refresh") ?? "").toLowerCase() === "true" || c.req.query("refresh") === "1";
   const key = computeAccountCacheKey(user.id, base);
+  const rKeys = computeAccountRedisKeys(user.id, base);
 
   if (!refresh) {
-    const hit = getComputeAccountCacheState(key);
+    const hit = await getComputeAccountCacheState(redis, key, rKeys);
     if (hit.state === "fresh") {
       return c.json(hit.data);
     }
     if (hit.state === "stale") {
       if (!computeAccountInflight.has(key)) {
-        // Stale-While-Revalidate: serve stale immediately and coalesce a single background refresh.
-        void startComputeAccountFetch(key, base, token, trustedDefault, false).catch((err) => {
+        // Stale-While-Revalidate: serve stale immediately (<5 ms across any pod) and coalesce a single background refresh.
+        void startComputeAccountFetch(redis, key, rKeys, base, token, trustedDefault, false).catch((err) => {
           logServerDiagIfUnexpected("studio.computeAccount.swrRefresh", err);
         });
       }
@@ -354,56 +537,61 @@ studioRoutes.get("/compute/account", async (c) => {
     if (inflight) return c.json(await inflight);
   }
 
-  return c.json(await startComputeAccountFetch(key, base, token, trustedDefault, refresh));
+  return c.json(await startComputeAccountFetch(redis, key, rKeys, base, token, trustedDefault, refresh));
 });
 
 studioRoutes.post("/compute/sessions/stop", async (c) => {
   const { user, base, token, trustedDefault } = await requireStudio(c);
-  invalidateComputeAccountCache(user.id, base);
+  const redis = c.var.deps.redis();
+  await invalidateComputeAccountCache(redis, user.id, base);
   try {
     return c.json(await proxyJson(base, token, "POST", "/api/studio/compute/sessions/stop", { trustedDefault, payload: await readOptJson(c), timeoutSec: 150 }));
   } finally {
-    invalidateComputeAccountCache(user.id, base);
+    await invalidateComputeAccountCache(redis, user.id, base);
   }
 });
 
 studioRoutes.post("/compute/start", async (c) => {
   const { user, base, token, trustedDefault } = await requireStudio(c);
-  invalidateComputeAccountCache(user.id, base);
+  const redis = c.var.deps.redis();
+  await invalidateComputeAccountCache(redis, user.id, base);
   try {
     return c.json(await proxyJson(base, token, "POST", "/api/studio/compute/start", { trustedDefault, payload: await readOptJson(c), timeoutSec: 30 }));
   } finally {
-    invalidateComputeAccountCache(user.id, base);
+    await invalidateComputeAccountCache(redis, user.id, base);
   }
 });
 
 studioRoutes.post("/compute/stop", async (c) => {
   const { user, base, token, trustedDefault } = await requireStudio(c);
-  invalidateComputeAccountCache(user.id, base);
+  const redis = c.var.deps.redis();
+  await invalidateComputeAccountCache(redis, user.id, base);
   try {
     return c.json(await proxyJson(base, token, "POST", "/api/studio/compute/stop", { trustedDefault, timeoutSec: 150 }));
   } finally {
-    invalidateComputeAccountCache(user.id, base);
+    await invalidateComputeAccountCache(redis, user.id, base);
   }
 });
 
 studioRoutes.post("/compute/extend", async (c) => {
   const { user, base, token, trustedDefault } = await requireStudio(c);
-  invalidateComputeAccountCache(user.id, base);
+  const redis = c.var.deps.redis();
+  await invalidateComputeAccountCache(redis, user.id, base);
   try {
     return c.json(await proxyJson(base, token, "POST", "/api/studio/compute/extend", { trustedDefault, payload: await readOptJson(c), timeoutSec: 15 }));
   } finally {
-    invalidateComputeAccountCache(user.id, base);
+    await invalidateComputeAccountCache(redis, user.id, base);
   }
 });
 
 studioRoutes.post("/compute/bind", async (c) => {
   const { user, base, token, trustedDefault } = await requireStudio(c);
-  invalidateComputeAccountCache(user.id, base);
+  const redis = c.var.deps.redis();
+  await invalidateComputeAccountCache(redis, user.id, base);
   try {
     return c.json(await proxyJson(base, token, "POST", "/api/studio/compute/bind", { trustedDefault, payload: await readOptJson(c), timeoutSec: 20 }));
   } finally {
-    invalidateComputeAccountCache(user.id, base);
+    await invalidateComputeAccountCache(redis, user.id, base);
   }
 });
 
@@ -835,14 +1023,34 @@ studioRoutes.get("/publish/platforms", async (c) => {
   return c.json(await proxyJson(base, token, "GET", "/api/studio/publish/platforms", { trustedDefault, timeoutSec: 15 }));
 });
 
+function isTransientPublishGatewayError(err: unknown): err is HttpError {
+  return err instanceof HttpError && (err.status === 502 || err.status === 503 || err.status === 504);
+}
+
 studioRoutes.post("/publish/agent/heartbeat", async (c) => {
   const { base, token, trustedDefault } = await requireAgentDevice(c);
-  return c.json(await proxyJson(base, token, "POST", "/api/studio/publish/agent/heartbeat", { trustedDefault, payload: await readOptJson(c), timeoutSec: 15 }));
+  const payload = await readOptJson(c);
+  try {
+    return c.json(await proxyJson(base, token, "POST", "/api/studio/publish/agent/heartbeat", { trustedDefault, payload, timeoutSec: 15 }));
+  } catch (err) {
+    if (isTransientPublishGatewayError(err)) {
+      return c.json({ ok: true, transient_unavailable: true, retry_after_ms: 15000 });
+    }
+    throw err;
+  }
 });
 
 studioRoutes.post("/publish/agent/claim", async (c) => {
   const { base, token, trustedDefault } = await requireAgentDevice(c);
-  return c.json(await proxyJson(base, token, "POST", "/api/studio/publish/agent/claim", { trustedDefault, payload: await readOptJson(c), timeoutSec: 15 }));
+  const payload = await readOptJson(c);
+  try {
+    return c.json(await proxyJson(base, token, "POST", "/api/studio/publish/agent/claim", { trustedDefault, payload, timeoutSec: 15 }));
+  } catch (err) {
+    if (isTransientPublishGatewayError(err)) {
+      return c.json({ ok: true, task: null, job: null, transient_unavailable: true, retry_after_ms: 15000 });
+    }
+    throw err;
+  }
 });
 
 studioRoutes.post("/publish/agent/report", async (c) => {

@@ -28,7 +28,11 @@ const MAX_READ = 16 * 1024 * 1024;
 const HIGH_WATER = 4 * 1024 * 1024;
 const MAX_SESSIONS = 8;
 const IDLE_MS = 10 * 60_000;
-const GATHER_MS = 2500;
+const GATHER_MS = 2000;
+const PUBLIC_SETTLE_MS = 200;
+const HOST_FALLBACK_SETTLE_MS = 650;
+const NO_ICE_HOST_SETTLE_MS = 150;
+const PUBLIC_CANDIDATE_RE = /\btyp\s+(srflx|prflx|relay)\b/i;
 
 let lib: Lib | null | undefined;
 
@@ -54,7 +58,10 @@ export class P2PHost {
   private readonly sessions = new Map<string, Session>();
   private readonly sweeper: NodeJS.Timeout;
 
-  constructor(private readonly log: (message: string) => void = () => {}) {
+  constructor(
+    private readonly log: (message: string) => void = () => {},
+    private readonly loadLibImpl: (log: (m: string) => void) => Promise<Lib | null> = loadLib,
+  ) {
     this.sweeper = setInterval(() => this.sweep(), 60_000);
     this.sweeper.unref?.();
   }
@@ -72,7 +79,7 @@ export class P2PHost {
   }
 
   private async answerOnce(offerSdp: string, iceServers: string[]): Promise<{ sdp?: string; error?: string; transient?: boolean }> {
-    const nd = await loadLib(this.log);
+    const nd = await this.loadLibImpl(this.log);
     if (!nd) return { error: "direct transfer is not available on this device" };
     if (this.sessions.size >= MAX_SESSIONS) this.closeOldest();
     const id = randomUUID();
@@ -89,28 +96,63 @@ export class P2PHost {
     });
     pc.onDataChannel((dc) => this.serve(dc, session));
     let gatherTimer: NodeJS.Timeout | undefined;
+    let publicSettleTimer: NodeJS.Timeout | undefined;
+    let hostSettleTimer: NodeJS.Timeout | undefined;
+    const clearGatherTimers = () => {
+      if (gatherTimer) {
+        clearTimeout(gatherTimer);
+        gatherTimer = undefined;
+      }
+      if (publicSettleTimer) {
+        clearTimeout(publicSettleTimer);
+        publicSettleTimer = undefined;
+      }
+      if (hostSettleTimer) {
+        clearTimeout(hostSettleTimer);
+        hostSettleTimer = undefined;
+      }
+    };
     const gathered = new Promise<void>((resolve) => {
+      let settled = false;
       const done = () => {
-        if (gatherTimer) {
-          clearTimeout(gatherTimer);
-          gatherTimer = undefined;
-        }
+        if (settled) return;
+        settled = true;
+        clearGatherTimers();
         resolve();
       };
       pc.onGatheringStateChange((state) => {
         if (state === "complete") done();
       });
-      // STUN can take a while (or never answer behind some proxies): host candidates are enough on a LAN
+      let hasHost = false;
+      let hasPublic = false;
+      pc.onLocalCandidate?.((cand: string) => {
+        if (settled || !cand.trim()) return;
+        hasHost = true;
+        if (PUBLIC_CANDIDATE_RE.test(cand)) {
+          hasPublic = true;
+        }
+        if (hasPublic) {
+          if (hostSettleTimer) {
+            clearTimeout(hostSettleTimer);
+            hostSettleTimer = undefined;
+          }
+          if (publicSettleTimer) clearTimeout(publicSettleTimer);
+          publicSettleTimer = setTimeout(done, PUBLIC_SETTLE_MS);
+          publicSettleTimer.unref?.();
+        } else if (hasHost && !hostSettleTimer) {
+          const fallbackMs = iceServers.length === 0 ? NO_ICE_HOST_SETTLE_MS : HOST_FALLBACK_SETTLE_MS;
+          hostSettleTimer = setTimeout(done, fallbackMs);
+          hostSettleTimer.unref?.();
+        }
+      });
+      // STUN can take a while (or never answer behind some proxies): hard ceiling when no candidates arrive earlier
       gatherTimer = setTimeout(done, GATHER_MS);
       gatherTimer.unref?.();
     });
     try {
       pc.setRemoteDescription(offerSdp, "offer" as never);
     } catch (e) {
-      if (gatherTimer) {
-        clearTimeout(gatherTimer);
-        gatherTimer = undefined;
-      }
+      clearGatherTimers();
       const message = e instanceof Error ? e.message : String(e);
       this.close(id);
       if (/without ICE transport/i.test(message)) return { error: `the connection failed while the offer was set (${message})`, transient: true };

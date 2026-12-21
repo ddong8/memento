@@ -74,6 +74,7 @@ export function summarizeTaskRow(t: typeof deviceTasks.$inferSelect) {
     action: t.action,
     status: t.status,
     exit_code: t.exitCode,
+    finished_at: t.finishedAt,
     error: t.error,
     stderr: t.stderr,
     events,

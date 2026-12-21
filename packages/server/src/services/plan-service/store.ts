@@ -1,7 +1,7 @@
 // Plan persistence, LLM planning/finalization, step completion & user plan actions.
 import { randomUUID } from "node:crypto";
 
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 
 import type { UserRow } from "../../auth/current-user";
 import type { Deps } from "../../context";
@@ -252,16 +252,17 @@ export async function finalizePlan(deps: Deps, planId: string): Promise<void> {
   }
 }
 
-async function cancelDeviceTask(db: Db, taskId: string | null | undefined): Promise<void> {
+/** @internal exported for tests */
+export async function cancelDeviceTask(db: Db, taskId: string | null | undefined): Promise<void> {
   const tid = normalizeUuid(taskId);
   if (!tid) return;
   const [t] = await db.select().from(deviceTasks).where(eq(deviceTasks.id, tid)).limit(1);
-  if (!t || ["succeeded", "failed", "timeout", "cancelled"].includes(t.status)) return;
+  if (!t || Boolean(t.finishedAt) || ["succeeded", "failed", "timeout", "cancelled"].includes(t.status)) return;
   await wsManager.sendCancel(t.deviceId, tid);
   await db
     .update(deviceTasks)
     .set({ status: "cancelled", finishedAt: nowIso() })
-    .where(and(eq(deviceTasks.id, tid), inArray(deviceTasks.status, ["queued", "running", "still_running"])));
+    .where(and(eq(deviceTasks.id, tid), isNull(deviceTasks.finishedAt), inArray(deviceTasks.status, ["queued", "running", "still_running"])));
 }
 
 export async function createPlanRow(

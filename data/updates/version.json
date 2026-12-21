@@ -1,7 +1,8 @@
 {
   "version": "1.0.228",
   "title": "Memento v1.0.228",
-  "release_notes": "1) 守护进程全面降耗与稳态加固：修复并发配额 1ms 内重复推送风暴（波次合并 + 200ms 防抖 + 签名去重）；将 312MB CLI 二进制探测、68MB 转录扫描与大文件同步改为 256KB 单缓冲流式扫描，彻底消除瞬时 GB 级内存尖峰（内存增量降至约 4MB）。\n2) 服务端全链路加速：为 /api/projects 与 /api/projects/:id/conversations 增加短 TTL 缓存、并发合流与前置零查库 ETag 304；大幅优化长会话 /api/ask/conversations/:id 尾延迟与懒克隆瘦身；并行化 /api/learning/check 规则与共鸣检索并引入查询向量短缓存；演播台算力账户接口升级为 Stale-While-Revalidate，同时清理 SSE 断连与 APNs HTTP/2 瞬态告警。\n3) 前端全站极速瘦身与轮询收敛：/api/projects/:id/conversations 高频重拉风暴收敛并支持展开会话菜单即时刷新；问答会话详情默认分页（limit=40）与 ETag 304 保护；全站布局 JS 缩减 26.7% gz，/profile、/documents/[id]、/tasks、/memory/persona、/memory、/skills 首屏 JS 缩减 45%~57% gz。",
+  "release_notes_version": "1.0.229",
+  "release_notes": "1) 修复任务运行态判定一致性与演播台高可用：全链路统一校验 device_tasks.finished_at，根除历史已完成 still_running 任务混入运行中列表或阻塞主动执事步骤；将演播台算力账户升级为跨副本共享 Redis + L1 双层 SWR 缓存（45 分钟窗口），并在 filmkit 重建窗口对代理发布心跳与领单温和退避以消除 503 告警。\n2) 守护进程与执行机全链路优化：修复 Linux 执行机自更新与引导脚本未先构建 @memento/core 导致的升级失败；为蓝图/画像/技能三类高频轮询补齐前后端 ETag 304 零流量缓存；加速 WebRTC P2P ICE 候选收集早退（p95 降至亚秒级）并静默 macOS 进程组 EPERM 良性噪音。\n3) 数据库生命周期、可观测性与安全工程提效：新增 sync_state 自动清理调优、document_versions 每日有界保留裁剪与定时重任务结构化日志；清零生产依赖 npm audit 告警，服务端单测提速 6.3 倍并完成超长核心模块拆分。",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.228-win-x64.zip",

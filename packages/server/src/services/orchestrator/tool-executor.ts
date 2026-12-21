@@ -1,5 +1,5 @@
 // Tool call router & live-streaming batch runner for the orchestrator agent loop.
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 
 import type { UserRow } from "../../auth/current-user";
 import type { Deps } from "../../context";
@@ -10,7 +10,7 @@ import { executeKnowledgeTool, READ_ONLY_TOOL_NAMES } from "../orchestrator-tool
 import { seesAll } from "../visibility";
 import { wsManager } from "../ws-manager";
 import { lookupUserDevice, summarizeTaskRow } from "./device-helpers";
-import { REPEAT_TOOL_LIMIT, TERMINAL_TASK_STATUSES, type AgentLoopEvent } from "./schemas";
+import { REPEAT_TOOL_LIMIT, type AgentLoopEvent } from "./schemas";
 import { diagnoseAgent, startTaskOnDevice, waitForTasks } from "./task-ops";
 
 export interface ParsedToolCall {
@@ -151,7 +151,12 @@ export async function executeOrchestratorToolCall(
       if (m) conds.push(eq(deviceTasks.deviceId, m.collectorTokenHash || m.name));
     }
     if (c.args.running_only === true) {
-      conds.push(inArray(deviceTasks.status, ["queued", "running", "still_running", "pending", "dispatched"]));
+      conds.push(
+        and(
+          inArray(deviceTasks.status, ["queued", "running", "still_running", "pending", "dispatched"]),
+          isNull(deviceTasks.finishedAt),
+        )!,
+      );
     } else if (typeof c.args.status === "string" && c.args.status.trim()) {
       conds.push(eq(deviceTasks.status, c.args.status.trim()));
     }
@@ -193,9 +198,12 @@ export async function executeOrchestratorToolCall(
       const errObj = { ok: false, error: `未找到任务 ${tid}` };
       return { id: c.id, name: c.name, args: c.args, output: JSON.stringify(errObj), resultObj: errObj };
     }
-    await wsManager.sendCancel(task.deviceId, String(task.id));
-    if (!TERMINAL_TASK_STATUSES.has(task.status)) {
-      await db.update(deviceTasks).set({ status: "cancelled", error: "Cancelled by orchestrator", finishedAt: new Date().toISOString() }).where(eq(deviceTasks.id, tid));
+    if (!task.finishedAt && !["succeeded", "failed", "cancelled", "timeout"].includes(task.status)) {
+      await wsManager.sendCancel(task.deviceId, String(task.id));
+      await db
+        .update(deviceTasks)
+        .set({ status: "cancelled", error: "Cancelled by orchestrator", finishedAt: new Date().toISOString() })
+        .where(and(eq(deviceTasks.id, tid), isNull(deviceTasks.finishedAt)));
     }
     const { cancelDescendantTasks } = await import("../../routes/tasks");
     const cancelledChildren = await cancelDescendantTasks(db, user, settings, String(task.id));

@@ -1,6 +1,6 @@
 // Shared constants, types, pure handover helpers, Redis mirror/replay/handover utilities, and RemoteRun
 // extracted from ask-runs.ts so rolling handover and cross-replica streaming stay modular and testable.
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
 import type { UserRow } from "../auth/current-user";
@@ -690,6 +690,7 @@ export async function cancelDeviceTasksInDb(deps: Deps, convId: string, userId: 
         eq(deviceTasks.userId, userId),
         sql`${deviceTasks.payload}->>'conversation_id' = ${convId}`,
         inArray(deviceTasks.status, ACTIVE_TASK_STATUSES),
+        isNull(deviceTasks.finishedAt),
       ),
     )
     .orderBy(desc(deviceTasks.createdAt))
@@ -698,10 +699,11 @@ export async function cancelDeviceTasksInDb(deps: Deps, convId: string, userId: 
   const cancelledIds: string[] = [];
   const nowIso = new Date().toISOString();
   for (const task of activeRows) {
+    if (task.finishedAt) continue;
     await db
       .update(deviceTasks)
       .set({ status: "cancelled", error: "Cancelled by user", finishedAt: nowIso })
-      .where(eq(deviceTasks.id, task.id));
+      .where(and(eq(deviceTasks.id, task.id), isNull(deviceTasks.finishedAt)));
     cancelledIds.push(task.id);
     const sent = await wsManager.sendCancel(task.deviceId, task.id);
     if (!sent) wsManager.cancelWhenBack(task.deviceId, task.id);

@@ -2,9 +2,10 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { executorSourceRoot, updateOnce } from "../src/self-update.js";
+import { buildDaemon, executorSourceRoot, updateOnce, type Run } from "../src/self-update.js";
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "init.defaultBranch=main", ...args], { cwd, stdio: "pipe" }).toString();
@@ -79,5 +80,57 @@ describe("executor self-update", () => {
     expect(executorSourceRoot({}, self, home)).toBeUndefined();
     expect(executorSourceRoot({ INVOCATION_ID: "x", MEMENTO_AUTO_UPDATE: "0" }, self, home)).toBeUndefined();
     expect(executorSourceRoot({ INVOCATION_ID: "x" }, join(upstream, "packages", "daemon", "dist", "self-update.js"), home)).toBeUndefined();
+  });
+
+  it("buildDaemon builds @memento/core before @memento/daemon and @memento/mcp", async () => {
+    const calls: Array<{ cmd: string; args: string[]; opts?: { cwd?: string; timeout?: number } }> = [];
+    const fakeRun: Run = async (cmd, args, opts) => {
+      calls.push({ cmd, args, opts });
+      return "";
+    };
+    await buildDaemon("/tmp/memento.next", fakeRun);
+
+    expect(calls).toEqual([
+      {
+        cmd: "npm",
+        args: ["ci", "--no-audit", "--no-fund", "--loglevel=error", "-w", "@memento/daemon", "-w", "@memento/core", "-w", "@memento/mcp", "--include-workspace-root"],
+        opts: { cwd: "/tmp/memento.next", timeout: 15 * 60_000 },
+      },
+      {
+        cmd: "npm",
+        args: ["run", "build", "-w", "@memento/core"],
+        opts: { cwd: "/tmp/memento.next", timeout: 5 * 60_000 },
+      },
+      {
+        cmd: "npm",
+        args: ["run", "build", "-w", "@memento/daemon", "-w", "@memento/mcp"],
+        opts: { cwd: "/tmp/memento.next", timeout: 10 * 60_000 },
+      },
+    ]);
+
+    // If @memento/core fails to build, @memento/daemon and @memento/mcp build must not run
+    const failingCalls: string[] = [];
+    const failOnCore: Run = async (cmd, args) => {
+      const line = `${cmd} ${args.join(" ")}`;
+      failingCalls.push(line);
+      if (args.includes("build") && args.includes("@memento/core")) {
+        throw new Error("core build failed");
+      }
+      return "";
+    };
+    await expect(buildDaemon("/tmp/memento.next", failOnCore)).rejects.toThrow("core build failed");
+    expect(failingCalls).toHaveLength(2);
+  });
+
+  it("deploy/bootstrap/executor.sh builds @memento/core before @memento/daemon and @memento/mcp", () => {
+    const scriptPath = resolve(import.meta.dirname, "../../../deploy/bootstrap/executor.sh");
+    const script = readFileSync(scriptPath, "utf8");
+    const ciIdx = script.indexOf("npm ci --no-audit --no-fund");
+    const coreBuildIdx = script.indexOf("npm run build -w @memento/core");
+    const daemonMcpBuildIdx = script.indexOf("npm run build -w @memento/daemon -w @memento/mcp");
+
+    expect(ciIdx).toBeGreaterThan(0);
+    expect(coreBuildIdx).toBeGreaterThan(ciIdx);
+    expect(daemonMcpBuildIdx).toBeGreaterThan(coreBuildIdx);
   });
 });

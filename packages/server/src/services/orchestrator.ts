@@ -3,7 +3,7 @@
 // Submodules live under `./orchestrator/` (schemas, device-helpers, task-ops, tool-executor, loop-helpers).
 import { randomUUID } from "node:crypto";
 
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 
 import type { UserRow } from "../auth/current-user";
 import type { Deps } from "../context";
@@ -243,7 +243,10 @@ export async function runOnDevice(
       }
       if (opts.signal?.aborted) {
         await wsManager.sendCancel(deviceId, taskId);
-        await db.update(deviceTasks).set({ status: "cancelled", error: "Cancelled by user", finishedAt: new Date().toISOString() }).where(eq(deviceTasks.id, taskId));
+        await db
+          .update(deviceTasks)
+          .set({ status: "cancelled", error: "Cancelled by user", finishedAt: new Date().toISOString() })
+          .where(and(eq(deviceTasks.id, taskId), isNull(deviceTasks.finishedAt)));
         return { status: "cancelled", task_id: taskId, device_id: deviceId, device_name: machine.name, action: opts.action, error: "Cancelled by user", events: liveEvents.slice(-800) };
       }
       const remainingMs = deadline.remainingMs();

@@ -1596,7 +1596,7 @@ function killProcessTree(proc, options) {
       try {
         process.kill(-pid, sig);
       } catch (err2) {
-        logDaemonDiagIfUnexpected("process-tree.killGroup", err2, { pid, sig });
+        logDaemonDiagIfUnexpected("process-tree.killGroup", err2, { pid, sig }, { extraExpectedCodes: ["EPERM"] });
       }
       if (exited()) return;
       try {

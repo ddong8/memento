@@ -51,6 +51,7 @@ import { INJECTION_TARGETS, profileTargets, targetsOff } from "../services/profi
 import { deviceProjects } from "../services/project-placement";
 import { devicePitfalls } from "../services/retrospective-service";
 import { buildUserBlueprint } from "../services/user-blueprint-service";
+import { respondWithEtag } from "../utils/common";
 import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const profileRoutes = new Hono<AppEnv>();
@@ -242,7 +243,8 @@ profileRoutes.post("/mcp/status", async (c) => {
 profileRoutes.get("/blueprint", async (c) => {
   const user = await currentUserOrCollector(c);
   const refresh = (c.req.query("refresh") ?? "").toLowerCase() === "true" || c.req.query("refresh") === "1";
-  return c.json(await buildUserBlueprint(c.var.deps.db, c.var.deps.redis(), user, refresh));
+  const payload = await buildUserBlueprint(c.var.deps.db, c.var.deps.redis(), user, refresh);
+  return respondWithEtag(c, payload, { allow304: !refresh });
 });
 
 profileRoutes.get("/blueprint-generator", async (c) => {
@@ -281,7 +283,7 @@ profileRoutes.get("/injection", async (c) => {
 
   const cacheKey = `profile_injection:${user.id}:${deviceId}:${verHeader || ""}`;
   const cached = await cacheGet(redis, cacheKey);
-  if (cached && typeof cached === "object") return c.json(cached);
+  if (cached && typeof cached === "object") return respondWithEtag(c, cached);
 
   const machine = await ownedMachine(deps, user, deviceId);
   const legacyBp = wantsLegacyGenerator(verHeader || machine.collectorVersion);
@@ -304,7 +306,7 @@ profileRoutes.get("/injection", async (c) => {
     blueprint_generator: bpBundle ? { version: bpBundle.version, hash: bpBundle.hash, sha256: bpBundle.sha256 } : null,
   };
   await cacheSet(redis, cacheKey, res, 60).catch((diagErr) => { logServerDiagIfUnexpected("profile.top.L305", diagErr); });
-  return c.json(res);
+  return respondWithEtag(c, res);
 });
 
 profileRoutes.post("/injection/status", async (c) => {

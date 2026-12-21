@@ -284,7 +284,7 @@ export function killProcessTree(proc: ChildProcess | number | undefined, options
       try {
         process.kill(-pid, sig);
       } catch (err) {
-        logDaemonDiagIfUnexpected("process-tree.killGroup", err, { pid, sig });
+        logDaemonDiagIfUnexpected("process-tree.killGroup", err, { pid, sig }, { extraExpectedCodes: ["EPERM"] });
       }
       if (exited()) return;
       try {

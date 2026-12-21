@@ -10,7 +10,7 @@ import type postgres from "postgres";
 
 // Hex 0x6D656D656E746F == "memento" (same advisory lock key as legacy Python migrations.py)
 export const MIGRATION_LOCK_ID = "30792277001925743";
-export const CURRENT_SCHEMA_VERSION = "20261220_014_conv_removed_trgm_vacuum";
+export const CURRENT_SCHEMA_VERSION = "20261221_015_sync_state_autovacuum";
 export const ALTER_LOCK_TIMEOUT = "5s";
 
 /**
@@ -344,6 +344,7 @@ export const IDEMPOTENT_ALTERS: string[] = [
   "ALTER TABLE ask_conversations SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02)",
   "ALTER TABLE ask_conversation_turns SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02)",
   "ALTER TABLE document_pending_deltas SET (autovacuum_vacuum_threshold = 20, autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_threshold = 20, autovacuum_analyze_scale_factor = 0.05)",
+  "ALTER TABLE sync_state SET (autovacuum_vacuum_threshold = 50, autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_threshold = 50, autovacuum_analyze_scale_factor = 0.05)",
   "ALTER TABLE knowledge_entities SET (autovacuum_analyze_scale_factor = 0.02)",
 ];
 

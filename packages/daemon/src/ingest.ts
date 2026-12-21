@@ -62,12 +62,20 @@ const gzipAsync = promisify(gzip);
 const COMPRESS_FROM = 8 * 1024;
 /** What a server from before compressed bodies answers one (it can't parse it) */
 const UNREAD_BODY = new Set([400, 415, 422]);
+/** Max cached ETag entries per IngestClient for periodic GET polls. */
+const MAX_ETAG_CACHE_ENTRIES = 16;
+
+function cloneCachedJson<T>(value: T): T {
+  if (value === null || typeof value !== "object") return value;
+  return structuredClone(value);
+}
 
 type Log = (message: string) => void;
 
 /** HTTP calls a device makes as itself (collector token + device id), not as the user. */
 export class IngestClient {
   private route: ServerRoute | undefined;
+  private readonly etagCache = new Map<string, { etag: string; value: unknown }>();
 
   constructor(
     private config: CollectorConfig,
@@ -79,6 +87,9 @@ export class IngestClient {
     if (config.serverUrl !== this.config.serverUrl) {
       this.gzipConfirmed = false;
       this.plainUntil = 0;
+    }
+    if (config.serverUrl !== this.config.serverUrl || config.token !== this.config.token) {
+      this.etagCache.clear();
     }
     this.config = config;
   }
@@ -112,31 +123,34 @@ export class IngestClient {
     return { payload: new Uint8Array(gz.buffer, gz.byteOffset, gz.byteLength), compressed: true };
   }
 
-  private async request(path: string, init: { method?: string; body?: unknown; timeoutMs?: number } = {}): Promise<Response> {
+  private async request(
+    path: string,
+    init: { method?: string; body?: unknown; timeoutMs?: number; headers?: Record<string, string> } = {},
+  ): Promise<Response> {
     const method = init.method ?? "GET";
     const timeoutMs = init.timeoutMs ?? 20_000;
     if (init.body === undefined) {
-      return this.sendPayload(path, method, undefined, false, timeoutMs);
+      return this.sendPayload(path, method, undefined, false, timeoutMs, init.headers);
     }
     const plainOnly = Date.now() < this.plainUntil;
     if (this.gzipConfirmed && !plainOnly) {
       // Steady state: compress in an inner scope so the uncompressed JSON string can be GC'd before the network round-trip.
       const { payload, compressed } = await this.encodeBody(init.body);
-      return this.sendPayload(path, method, payload, compressed, timeoutMs);
+      return this.sendPayload(path, method, payload, compressed, timeoutMs, init.headers);
     }
     const json = JSON.stringify(init.body);
     if (json.length < COMPRESS_FROM || plainOnly) {
-      return this.sendPayload(path, method, json, false, timeoutMs);
+      return this.sendPayload(path, method, json, false, timeoutMs, init.headers);
     }
     const gz = await gzipAsync(json);
-    const res = await this.sendPayload(path, method, new Uint8Array(gz.buffer, gz.byteOffset, gz.byteLength), true, timeoutMs);
+    const res = await this.sendPayload(path, method, new Uint8Array(gz.buffer, gz.byteOffset, gz.byteLength), true, timeoutMs, init.headers);
     if (!UNREAD_BODY.has(res.status)) {
       this.gzipConfirmed = true;
       return res;
     }
     // Turned down before it was read, maybe: plain once more, and plain for an hour if that passes
     await res.text().catch(() => "");
-    const plain = await this.sendPayload(path, method, json, false, timeoutMs);
+    const plain = await this.sendPayload(path, method, json, false, timeoutMs, init.headers);
     if (!UNREAD_BODY.has(plain.status)) {
       this.plainUntil = Date.now() + 3_600_000;
       this.log("Server can't read compressed uploads: sending them plain for an hour");
@@ -150,11 +164,13 @@ export class IngestClient {
     body: string | Uint8Array | undefined,
     compressed: boolean,
     timeoutMs: number,
+    extraHeaders?: Record<string, string>,
   ): Promise<Response> {
     const headers: Record<string, string> = {
       ...this.headers,
       ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       ...(compressed ? { "Content-Encoding": "gzip" } : {}),
+      ...extraHeaders,
     };
     const lan = this.route?.target();
     if (lan?.host) {
@@ -458,10 +474,34 @@ export class IngestClient {
     }
   }
 
+  private storeEtagEntry(path: string, etag: string, value: unknown): void {
+    this.etagCache.delete(path);
+    if (this.etagCache.size >= MAX_ETAG_CACHE_ENTRIES) {
+      const oldest = this.etagCache.keys().next().value;
+      if (oldest !== undefined) this.etagCache.delete(oldest);
+    }
+    this.etagCache.set(path, { etag, value: cloneCachedJson(value) });
+  }
+
   private async getJson<T>(path: string): Promise<T | null> {
     try {
-      const res = await this.request(path);
-      return res.ok ? ((await res.json()) as T) : null;
+      const cached = this.etagCache.get(path);
+      const res = await this.request(path, cached ? { headers: { "If-None-Match": cached.etag } } : undefined);
+      if (res.status === 304) {
+        if (!cached) return null;
+        this.etagCache.delete(path);
+        this.etagCache.set(path, cached);
+        return cloneCachedJson(cached.value) as T;
+      }
+      if (!res.ok) return null;
+      const parsed = (await res.json()) as T;
+      const etag = res.headers.get("etag")?.trim();
+      if (etag) {
+        this.storeEtagEntry(path, etag, parsed);
+      } else {
+        this.etagCache.delete(path);
+      }
+      return parsed;
     } catch {
       return null;
     }

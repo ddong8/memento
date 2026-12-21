@@ -122,6 +122,7 @@ export function classifyAgentFailure(result: Record<string, unknown> | null | un
     };
   }
   const status = String(result.status ?? "");
+  const finishedAtSet = Boolean(result.finished_at ?? result.finishedAt);
   const waiting = findWaitingQuestion(result.events);
   if ((status === "running" || status === "queued" || status === "still_running") && waiting) {
     return {
@@ -135,10 +136,14 @@ export function classifyAgentFailure(result: Record<string, unknown> | null | un
       waiting_question: waiting,
     };
   }
-  if (status === "succeeded" && (result.exit_code === null || result.exit_code === undefined || Number(result.exit_code) === 0)) {
+  const cleanExit = result.exit_code === null || result.exit_code === undefined || Number(result.exit_code) === 0;
+  if (status === "succeeded" && cleanExit) {
     return { category: "none", retryable: false, summary: "任务执行成功", suggested_actions: [] };
   }
-  if (status === "running" || status === "queued" || status === "still_running") {
+  if (status === "still_running" && finishedAtSet && cleanExit) {
+    return { category: "none", retryable: false, summary: "任务执行完成（含后台任务）", suggested_actions: [] };
+  }
+  if (status === "running" || status === "queued" || (status === "still_running" && !finishedAtSet)) {
     return { category: "none", retryable: false, summary: `任务仍在运行中 (${status})`, suggested_actions: [] };
   }
   if (status === "cancelled") {

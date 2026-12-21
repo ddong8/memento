@@ -44,6 +44,7 @@ const defaultRun: Run = (cmd, args, opts) =>
 /** How executor.sh builds the daemon. */
 export async function buildDaemon(dir: string, run: Run = defaultRun): Promise<void> {
   await run("npm", ["ci", "--no-audit", "--no-fund", "--loglevel=error", "-w", "@memento/daemon", "-w", "@memento/core", "-w", "@memento/mcp", "--include-workspace-root"], { cwd: dir, timeout: 15 * 60_000 });
+  await run("npm", ["run", "build", "-w", "@memento/core"], { cwd: dir, timeout: 5 * 60_000 });
   await run("npm", ["run", "build", "-w", "@memento/daemon", "-w", "@memento/mcp"], { cwd: dir, timeout: 10 * 60_000 });
 }
 

@@ -252,15 +252,17 @@ export async function cancelDescendantTasks(db: Db, user: UserRow, settings: Set
     const conds = [
       sql`(${deviceTasks.payload}->>'parent_task_id' = ${cur} OR ${deviceTasks.payload}->>'root_task_id' = ${cur})`,
       inArray(deviceTasks.status, activeStatuses),
+      isNull(deviceTasks.finishedAt),
     ];
     if (!seesAll(user, settings)) conds.push(eq(deviceTasks.userId, user.id));
     const children = await db
-      .select({ id: deviceTasks.id, deviceId: deviceTasks.deviceId })
+      .select({ id: deviceTasks.id, deviceId: deviceTasks.deviceId, finishedAt: deviceTasks.finishedAt })
       .from(deviceTasks)
       .where(and(...conds))
       .limit(50);
 
     for (const ch of children) {
+      if (ch.finishedAt) continue;
       const cid = String(ch.id);
       if (seen.has(cid)) continue;
       seen.add(cid);
@@ -268,7 +270,7 @@ export async function cancelDescendantTasks(db: Db, user: UserRow, settings: Set
       await db
         .update(deviceTasks)
         .set({ status: "cancelled", error: "Parent task cancelled", finishedAt: nowIso })
-        .where(eq(deviceTasks.id, ch.id));
+        .where(and(eq(deviceTasks.id, ch.id), isNull(deviceTasks.finishedAt)));
       cancelled.push(cid);
       queue.push(cid);
     }
@@ -794,8 +796,14 @@ taskRoutes.get("", async (c) => {
   const conds = [];
   if (!seesAll(user, settings)) conds.push(eq(deviceTasks.userId, user.id));
   if (deviceId) conds.push(eq(deviceTasks.deviceId, deviceId));
-  if (runningOnly) conds.push(inArray(deviceTasks.status, ["queued", "running", "still_running", "pending", "dispatched"]));
-  else if (status) conds.push(eq(deviceTasks.status, status));
+  if (runningOnly) {
+    conds.push(
+      and(
+        inArray(deviceTasks.status, ["queued", "running", "still_running", "pending", "dispatched"]),
+        isNull(deviceTasks.finishedAt),
+      )!,
+    );
+  } else if (status) conds.push(eq(deviceTasks.status, status));
   if (parentTaskId) conds.push(sql`${deviceTasks.payload}->>'parent_task_id' = ${parentTaskId}`);
 
   const rows = await db
@@ -846,7 +854,7 @@ taskRoutes.post("/:task_id/cancel", async (c) => {
   if (!task || (!seesAll(user, c.var.deps.settings) && task.userId !== user.id)) {
     throw new HttpError(404, "Not Found");
   }
-  if (["succeeded", "failed", "timeout", "cancelled"].includes(task.status)) {
+  if (["succeeded", "failed", "timeout", "cancelled"].includes(task.status) || Boolean(task.finishedAt)) {
     const cancelledChildren = await cancelDescendantTasks(c.var.deps.db, user, c.var.deps.settings, String(task.id));
     return c.json({ ...serializeTask(task), ...(cancelledChildren.length ? { cancelled_children: cancelledChildren } : {}) });
   }
@@ -854,7 +862,7 @@ taskRoutes.post("/:task_id/cancel", async (c) => {
   const [updated] = await c.var.deps.db
     .update(deviceTasks)
     .set({ status: "cancelled", finishedAt: new Date().toISOString() })
-    .where(eq(deviceTasks.id, tid))
+    .where(and(eq(deviceTasks.id, tid), isNull(deviceTasks.finishedAt)))
     .returning();
   const cancelledChildren = await cancelDescendantTasks(c.var.deps.db, user, c.var.deps.settings, String(task.id));
   return c.json({ ...serializeTask(updated ?? task), ...(cancelledChildren.length ? { cancelled_children: cancelledChildren } : {}) });

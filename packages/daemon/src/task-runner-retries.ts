@@ -438,6 +438,7 @@ export interface TaskOutcomeInput {
   binary: string;
   isAntigravity: boolean;
   officialAgy: boolean;
+  isAgyAcp?: boolean;
   agyAcpAppDataDir: AntigravityAppDataDir | undefined;
   isRunnerTask: boolean;
   startedAt: number;
@@ -466,7 +467,7 @@ export interface TaskOutcome {
 
 /** Evaluates final stdout/stderr, session id, quota/login errors, and still-running status after all runs finish. */
 export function evaluateTaskOutcome(input: TaskOutcomeInput): TaskOutcome {
-  const { taskId, action, binary, isAntigravity, officialAgy, agyAcpAppDataDir, isRunnerTask, startedAt, exitCode, out, runFrom, parser, log, notice } =
+  const { taskId, action, binary, isAntigravity, officialAgy, isAgyAcp, agyAcpAppDataDir, isRunnerTask, startedAt, exitCode, out, runFrom, parser, log, notice } =
     input;
   const errScan = `${out.stderr}\n${parser?.errors ?? ""}`;
   const lastErrors = `${out.stderr.slice(runFrom)}\n${parser?.errors ?? ""}`;
@@ -491,9 +492,13 @@ export function evaluateTaskOutcome(input: TaskOutcomeInput): TaskOutcome {
   const streamErrors = parser?.errors.trim() ?? "";
   const timedOut = exitCode === TIMED_OUT;
   const hasStillRunningTag = out.stdout.includes("STATUS_STILL_RUNNING") || fullErr.includes("STATUS_STILL_RUNNING");
-  // Google's agy CLI: its conversation's transcript says which background tasks ended. Its stream and the
-  // agent's words don't (2026-11-19: both tasks of a run on vps3 exited 0 and it still read as left running).
-  const agyOpen = officialAgy && parser?.sessionId
+  // Google's agy CLI in legacy print mode (`agy -p`, non-ACP): its conversation's transcript says which
+  // background tasks ended because stream-json stdout doesn't reliably report endings (2026-11-19).
+  // In ACP mode (`agy_acp.mjs`), the runner tracks live ACP `tool_call_update` + transcript + SQLite Cascade
+  // state directly and emits `background` snapshots + `[STATUS_STILL_RUNNING: ...]` if any daemon or open
+  // background task actually remains on exit; never override a clean ACP exit with lossy transcript replay
+  // (2026-12-21: Antigravity silently cancels TimerCondition timers via ACP without writing a transcript end line).
+  const agyOpen = officialAgy && !isAgyAcp && parser?.sessionId
     ? (parser instanceof AgyCliStreamParser ? parser.transcriptOpenIds : undefined)
       ?? agyCliOpenBackgroundTasks(parser.sessionId, startedAt, undefined, agyAcpAppDataDir)
     : undefined;

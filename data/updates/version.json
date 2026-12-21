@@ -1,7 +1,8 @@
 {
   "version": "1.0.232",
   "title": "Memento v1.0.232",
-  "release_notes": "1) 消除切回应用时的重复焦点重绘与 Mica/磁盘风暴（Windows/macOS/Linux）：ThemeProvider 与桌面端 app:set-theme / app:set-glass / applyWindowMaterialTo 全链路幂等去重，切回窗口不再重复重置 Windows 11 Mica 材质或高频写盘；移除常规切回窗口与虚拟显示器变更时的非 OSR webContents.invalidate() 调用。\n2) 消除后台遮挡窗口误判卡死导致的切回整页刷新（Windows/macOS/Linux）：unresponsive 与前台白屏看门狗仅在窗口真实获焦时生效，卡死恢复前先执行 3 秒 JS 活性探测确认未恢复才重载，同时窗口激活白屏巡检延后至 1.5 秒并把所有自愈事件写入桌面端日志便于溯源。\n3) 消除发版元数据提交触发的全端误刷新（Windows/macOS/Linux/iOS/Android/Web）：部署流水线在非前端改动时不再重建 web 镜像（避免 MEMENTO_BUILD_ID 无故变化）；watchForNewBuild 移除冗余 focus 监听、对切回前台探测增加 30 秒节流，并在 AI 流式回答进行中禁止打断刷新。",
+  "release_notes_version": "1.0.233",
+  "release_notes": "1) 修复 Antigravity 任务正常结束后仍误报「智能体结束时还有它启动的后台任务没有跑完」：ACP 通道（agy_acp.mjs）正常退出时直接信任实时 ACP 协议与后台快照终态（仅在真实存在 IsDaemon 常驻进程或仍有未结束后台任务时才标 still_running），不再被落盘 transcript 回放反向覆盖。\n2) 修复 Antigravity 定时巡检（schedule）附带 TimerCondition（any 或指定 sender ID）在收到匹配消息提前静默取消时未写入结束记录导致的幽灵后台任务误判，同步覆盖服务重启清空通知（sender=system）。",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.232-win-x64.zip",

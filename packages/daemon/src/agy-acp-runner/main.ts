@@ -1,3 +1,4 @@
+import { normalizeTimerCondition } from "../agy-background.js";
 import { isSubagentLaunch } from "../agy-subagent.js";
 // Memento's Antigravity ACP runner: drives Google's `agy acp --stdio` (JSON-RPC 2.0)
 // instead of `agy -p --output-format stream-json`, giving:
@@ -394,10 +395,16 @@ function pollParentTranscript(): void {
     if ((type === "SYSTEM_MESSAGE" || (type === "GENERIC" && statusRaw !== "RUNNING")) && content) {
       const msgIsCancel = isCancelOutput(content);
       const bgRes = bg.completeFromSystemMessage(content, msgIsCancel, type === "SYSTEM_MESSAGE");
-      const subEnded = type === "SYSTEM_MESSAGE" ? subagents.completeFromSystemMessage(content) : 0;
+      let subEnded = 0;
+      if (bgRes.serverRestart) {
+        subEnded = subagents.size;
+        if (subEnded > 0) subagents.killAll();
+      } else if (type === "SYSTEM_MESSAGE") {
+        subEnded = subagents.completeFromSystemMessage(content);
+      }
       const asyncFinished = bgRes.asyncFinished || subEnded > 0;
       const endedCount = bgRes.endedCount + subEnded;
-      const cancelledCount = bgRes.cancelledCount + (msgIsCancel ? subEnded : 0);
+      const cancelledCount = bgRes.cancelledCount + (msgIsCancel || bgRes.serverRestart ? subEnded : 0);
 
       if (asyncFinished) {
         const allCancelled = endedCount > 0 && cancelledCount === endedCount;
@@ -423,6 +430,7 @@ function pollParentTranscript(): void {
         wakeupError = errMsg;
       }
     } else if (type === "PLANNER_RESPONSE" && source === "MODEL" && statusRaw === "DONE") {
+      bg.resetPendingTimerConditions();
       const calls = Array.isArray(step.tool_calls) ? step.tool_calls.filter(isObj) : [];
       for (const rawCall of calls) {
         const cname = str(rawCall.name);
@@ -433,6 +441,10 @@ function pollParentTranscript(): void {
             role: str(cargs.TypeName) || undefined,
             detail: str(cargs.Prompt) || undefined,
           });
+        } else if (cname === "schedule") {
+          const isCron = Boolean(str(cargs.CronExpression).trim());
+          const isDaemon = cargs.IsDaemon === true || str(cargs.IsDaemon).toLowerCase() === "true";
+          if (!isCron && !isDaemon) bg.queueTimerCondition(cargs.TimerCondition);
         } else if (cname === "manage_task" && ["kill", "stop", "cancel"].includes(str(cargs.Action).toLowerCase())) {
           bg.removeByTarget(str(cargs.TaskId));
         } else if (cname === "manage_subagents") {
@@ -570,10 +582,12 @@ function handleToolUpdate(upd: Json): void {
   }
 
   const isTerminal = status === "completed" || status === "failed" || status === "cancelled" || status === "canceled";
+  const isCron = name === "schedule" && Boolean(str(toolArgs.CronExpression).trim());
+  const isDaemon = toolArgs.IsDaemon === true || toolArgs.isDaemon === true;
+  const timerCondition = name === "schedule" && !isCron && !isDaemon ? normalizeTimerCondition(toolArgs.TimerCondition) : undefined;
   markActivity(true);
   if (!isTerminal) {
-    const isDaemon = toolArgs.IsDaemon === true || toolArgs.isDaemon === true;
-    if (!bg.trackRunningTool(toolCallId, name, detail, isDaemon)) return;
+    if (!bg.trackRunningTool(toolCallId, name, detail, isDaemon, timerCondition)) return;
     if (awaitingWakeup) {
       wakeupSeenRunning = true;
       wakeupDoneConfirmed = false;
@@ -588,8 +602,7 @@ function handleToolUpdate(upd: Json): void {
   // Guard: if a tool reports "completed" immediately upon returning a background task ID (without an end marker),
   // keep it tracked as a live background task instead of dropping it prematurely.
   if (status === "completed" && rawText && !hasBackgroundEndMarker(rawText)) {
-    const isDaemon = toolArgs.IsDaemon === true || toolArgs.isDaemon === true;
-    if (bg.tryAttachImmediateBgLaunch(toolCallId, name, detail, isDaemon, rawText)) return;
+    if (bg.tryAttachImmediateBgLaunch(toolCallId, name, detail, isDaemon, rawText, timerCondition)) return;
   }
 
   const { wasBackgrounded, wasDaemon, removedNonDaemonBg } = bg.completeTool(toolCallId, name, detail, status, rawText);

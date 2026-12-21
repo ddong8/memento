@@ -110,4 +110,82 @@ describe("background tasks left running by an Antigravity run", () => {
     expect(openBackgroundTasks(jsonl(invoke1, invokeRes1, invoke2, invokeRes2, sub1Reply), since)).toEqual([sub2]);
     expect(openBackgroundTasks(jsonl(invoke1, invokeRes1, invoke2, invokeRes2, sub1Reply, killSub2), since)).toEqual([]);
   });
+
+  it("clears schedule timers cancelled silently via TimerCondition ('any' or sender ID) and on server restart notice", () => {
+    const schedAny = {
+      step_index: 600,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-11-19T04:31:00Z",
+      tool_calls: [{ name: "schedule", args: JSON.stringify({ DurationSeconds: "480", Prompt: "巡检", TimerCondition: "any" }) }],
+    };
+    const timerAny = {
+      step_index: 601,
+      source: "MODEL",
+      type: "GENERIC",
+      status: "RUNNING",
+      created_at: "2026-11-19T04:31:01Z",
+      content: `Created At: 2026-11-19T04:31:01Z\nTool is running as a background task with task id: ${CID}/task-601\nTask Description: Timer: 8m, Prompt: 巡检`,
+    };
+    const schedNever = {
+      step_index: 602,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-11-19T04:31:02Z",
+      tool_calls: [{ name: "schedule", args: JSON.stringify({ DurationSeconds: "600", Prompt: "独立定时", TimerCondition: "never" }) }],
+    };
+    const timerNever = {
+      step_index: 603,
+      source: "MODEL",
+      type: "GENERIC",
+      status: "RUNNING",
+      created_at: "2026-11-19T04:31:03Z",
+      content: `Created At: 2026-11-19T04:31:03Z\nTool is running as a background task with task id: ${CID}/task-603\nTask Description: Timer: 10m, Prompt: 独立定时`,
+    };
+    const cmd = started(604, "2026-11-19T04:31:04Z");
+    const schedSender = {
+      step_index: 605,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-11-19T04:31:05Z",
+      tool_calls: [{ name: "schedule", args: JSON.stringify({ DurationSeconds: "1800", Prompt: "盯604", TimerCondition: `${CID}/task-604` }) }],
+    };
+    const timerSender = {
+      step_index: 606,
+      source: "MODEL",
+      type: "GENERIC",
+      status: "RUNNING",
+      created_at: "2026-11-19T04:31:06Z",
+      content: `Created At: 2026-11-19T04:31:06Z\nTool is running as a background task with task id: ${CID}/task-606\nTask Description: Timer: 30m, Prompt: 盯604`,
+    };
+    const cmdProgress = {
+      step_index: 607,
+      source: "SYSTEM",
+      type: "SYSTEM_MESSAGE",
+      status: "DONE",
+      created_at: "2026-11-19T04:35:00Z",
+      content: `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-19T04:35:00Z sender=${CID}/task-604 priority=MESSAGE_PRIORITY_HIGH content=Background command is still running after 240s\n</SYSTEM_MESSAGE>`,
+    };
+    // Progress message from task-604 cancels BOTH timerAny (condition=any) AND timerSender (condition=task-604),
+    // while keeping task-604 itself AND timerNever (condition=never) open.
+    expect(
+      openBackgroundTasks(jsonl(schedAny, timerAny, schedNever, timerNever, cmd, schedSender, timerSender, cmdProgress), since),
+    ).toEqual([`${CID}/task-603`, `${CID}/task-604`]);
+
+    // Server restart notice from sender=system clears all remaining tasks & timers.
+    const restart = {
+      step_index: 608,
+      source: "SYSTEM",
+      type: "SYSTEM_MESSAGE",
+      status: "DONE",
+      created_at: "2026-11-19T04:36:00Z",
+      content: `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-19T04:36:00Z sender=system priority=MESSAGE_PRIORITY_LOW content=[Notice] All your subagents and background tasks have been stopped due to server restart.\n</SYSTEM_MESSAGE>`,
+    };
+    expect(
+      openBackgroundTasks(jsonl(schedAny, timerAny, schedNever, timerNever, cmd, schedSender, timerSender, cmdProgress, restart), since),
+    ).toEqual([]);
+  });
 });

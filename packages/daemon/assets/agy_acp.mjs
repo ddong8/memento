@@ -50,10 +50,6 @@ function childFinalStep(step) {
   if (step.status === "DONE" && (!Array.isArray(step.tool_calls) || !step.tool_calls.length)) return "done";
 }
 
-// packages/daemon/src/agy-acp-runner/main.ts
-import { join as join3 } from "node:path";
-import { createInterface as createInterface2 } from "node:readline";
-
 // packages/daemon/src/diag-log.ts
 var DEFAULT_DIAG_WINDOW_MS = 5 * 60 * 1e3;
 var MAX_THROTTLE_KEYS = 512;
@@ -206,6 +202,89 @@ function logDaemonDiagIfUnexpected(key, err2, context, opts) {
   return logDaemonDiag(key, err2, context, opts);
 }
 
+// packages/daemon/src/agy-background.ts
+var isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+function unwrapTranscriptArgs(raw) {
+  let obj = {};
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      if (isObject(parsed)) obj = parsed;
+    } catch {
+      return {};
+    }
+  } else if (isObject(raw)) {
+    obj = { ...raw };
+  }
+  for (const [k, v] of Object.entries(obj)) {
+    if (typeof v === "string" && v.length >= 2 && v.startsWith('"') && v.endsWith('"')) {
+      try {
+        const inner = JSON.parse(v);
+        if (typeof inner === "string") obj[k] = inner;
+      } catch (err2) {
+        logDaemonDiagIfUnexpected("agent-stream.unwrapJsonArg", err2, void 0, { ignoreSyntaxError: true });
+      }
+    }
+  }
+  return obj;
+}
+var AGY_BG_STARTED = /^(?:\s*(?:Created|Completed) At:[^\n]*\n)*\s*(?:Tool is running as a background task with task id|Command running in background with ID|Task running in background with ID):\s*((?:[\w-]+\/)?task-\d+)/i;
+var AGY_SERVER_RESTART_NOTICE = /All your subagents and background tasks have been stopped due to server restart/i;
+var STILL_RUNNING = /^(?:Background (?:command|task) is still running\b|Task ["']?[^"'\n]+["']? is still running\b|Status:\s*RUNNING\b)/i;
+var FAILED = /was cancel(?:l)?ed|timer cancel(?:l)?ed|status:\s*(?:cancelled|canceled|failed|error)\b|failed with result|command exited with code -?[1-9]\d*\b|tool execution was cancel(?:l)?ed|task "[^"]+" cancel(?:l)?ed/i;
+var DONE = /finished with result|command exited with code|timer fired|status:\s*done\b|\btask finished\b/i;
+function extractSystemMessageSender(content) {
+  return /(?:^|\s)sender=([^\s\]]+)/.exec(content)?.[1];
+}
+function normalizeTimerCondition(raw) {
+  const cond = String(raw ?? "").trim();
+  if (!cond || cond.toLowerCase() === "never") return void 0;
+  return cond;
+}
+function matchesTimerCondition(condition, sender, timerId) {
+  if (!condition || !sender || sender.toLowerCase() === "system") return false;
+  if (sameBackgroundTask(timerId, sender)) return false;
+  if (condition.toLowerCase() === "any") return true;
+  return sameBackgroundTask(condition, sender);
+}
+function hasBackgroundEndMarker(content) {
+  return FAILED.test(content) || DONE.test(content);
+}
+function parseBackgroundStart(content) {
+  const m = AGY_BG_STARTED.exec(content);
+  if (!m?.[1]) return null;
+  const fullId = m[1].trim();
+  const shortId = fullId.split("/").pop();
+  const description = /(?:^|\n)Task Description:\s*(.+)/i.exec(content)?.[1]?.trim() || void 0;
+  return { fullId, shortId, description };
+}
+function sameBackgroundTask(id, target) {
+  return id === target || !target.includes("/") && id.endsWith("/" + target) || !id.includes("/") && target.endsWith("/" + id);
+}
+function backgroundEnd(content, id, system) {
+  if (!content || content.includes("File Path: `") || content.includes("The following changes were made by the ")) return;
+  const sender = system ? /(?:^|\s)sender=([^\s\]]+)/.exec(content)?.[1] : void 0;
+  if (sender) {
+    if (!sameBackgroundTask(id, sender)) return;
+    const body = (/\bcontent=([\s\S]*)/i.exec(content)?.[1] ?? content).replace(/<\/SYSTEM_MESSAGE>\s*$/i, "").trim();
+    if (STILL_RUNNING.test(body)) return;
+    if (FAILED.test(body)) return "failed";
+    if (DONE.test(body)) return "done";
+    return body ? "done" : void 0;
+  }
+  const ids = [...content.matchAll(/(?:[\w-]+\/)?\btask-\d+\b/g)];
+  const index = ids.findIndex((match) => sameBackgroundTask(id, match[0]));
+  if (index < 0) return;
+  const next = ids.slice(index + 1).find((match) => !sameBackgroundTask(id, match[0]));
+  if (index > 0 || next) content = content.slice(ids[index].index, next?.index);
+  if (FAILED.test(content)) return "failed";
+  if (DONE.test(content)) return "done";
+}
+
+// packages/daemon/src/agy-acp-runner/main.ts
+import { join as join3 } from "node:path";
+import { createInterface as createInterface2 } from "node:readline";
+
 // packages/daemon/src/agy-acp-runner/helpers.ts
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -272,70 +351,6 @@ function sqliteRows(path, sql, params = [], timeout = 3e3) {
   } catch {
     return void 0;
   }
-}
-
-// packages/daemon/src/agy-background.ts
-var isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
-function unwrapTranscriptArgs(raw) {
-  let obj = {};
-  if (typeof raw === "string") {
-    try {
-      const parsed = JSON.parse(raw);
-      if (isObject(parsed)) obj = parsed;
-    } catch {
-      return {};
-    }
-  } else if (isObject(raw)) {
-    obj = { ...raw };
-  }
-  for (const [k, v] of Object.entries(obj)) {
-    if (typeof v === "string" && v.length >= 2 && v.startsWith('"') && v.endsWith('"')) {
-      try {
-        const inner = JSON.parse(v);
-        if (typeof inner === "string") obj[k] = inner;
-      } catch (err2) {
-        logDaemonDiagIfUnexpected("agent-stream.unwrapJsonArg", err2, void 0, { ignoreSyntaxError: true });
-      }
-    }
-  }
-  return obj;
-}
-var AGY_BG_STARTED = /^(?:\s*(?:Created|Completed) At:[^\n]*\n)*\s*(?:Tool is running as a background task with task id|Command running in background with ID|Task running in background with ID):\s*((?:[\w-]+\/)?task-\d+)/i;
-var STILL_RUNNING = /^(?:Background (?:command|task) is still running\b|Task ["']?[^"'\n]+["']? is still running\b|Status:\s*RUNNING\b)/i;
-var FAILED = /was cancel(?:l)?ed|timer cancel(?:l)?ed|status:\s*(?:cancelled|canceled|failed|error)\b|failed with result|command exited with code -?[1-9]\d*\b|tool execution was cancel(?:l)?ed|task "[^"]+" cancel(?:l)?ed/i;
-var DONE = /finished with result|command exited with code|timer fired|status:\s*done\b|\btask finished\b/i;
-function hasBackgroundEndMarker(content) {
-  return FAILED.test(content) || DONE.test(content);
-}
-function parseBackgroundStart(content) {
-  const m = AGY_BG_STARTED.exec(content);
-  if (!m?.[1]) return null;
-  const fullId = m[1].trim();
-  const shortId = fullId.split("/").pop();
-  const description = /(?:^|\n)Task Description:\s*(.+)/i.exec(content)?.[1]?.trim() || void 0;
-  return { fullId, shortId, description };
-}
-function sameBackgroundTask(id, target) {
-  return id === target || !target.includes("/") && id.endsWith("/" + target) || !id.includes("/") && target.endsWith("/" + id);
-}
-function backgroundEnd(content, id, system) {
-  if (!content || content.includes("File Path: `") || content.includes("The following changes were made by the ")) return;
-  const sender = system ? /(?:^|\s)sender=([^\s\]]+)/.exec(content)?.[1] : void 0;
-  if (sender) {
-    if (!sameBackgroundTask(id, sender)) return;
-    const body = (/\bcontent=([\s\S]*)/i.exec(content)?.[1] ?? content).replace(/<\/SYSTEM_MESSAGE>\s*$/i, "").trim();
-    if (STILL_RUNNING.test(body)) return;
-    if (FAILED.test(body)) return "failed";
-    if (DONE.test(body)) return "done";
-    return body ? "done" : void 0;
-  }
-  const ids = [...content.matchAll(/(?:[\w-]+\/)?\btask-\d+\b/g)];
-  const index = ids.findIndex((match) => sameBackgroundTask(id, match[0]));
-  if (index < 0) return;
-  const next = ids.slice(index + 1).find((match) => !sameBackgroundTask(id, match[0]));
-  if (index > 0 || next) content = content.slice(ids[index].index, next?.index);
-  if (FAILED.test(content)) return "failed";
-  if (DONE.test(content)) return "done";
 }
 
 // packages/daemon/src/agy-acp-runner/helpers.ts
@@ -1018,6 +1033,13 @@ var BackgroundTaskTracker = class {
   completedTools = /* @__PURE__ */ new Set();
   activeBgTasks = /* @__PURE__ */ new Map();
   taskLogSizes = /* @__PURE__ */ new Map();
+  pendingTimerConditions = [];
+  resetPendingTimerConditions() {
+    this.pendingTimerConditions.length = 0;
+  }
+  queueTimerCondition(raw) {
+    this.pendingTimerConditions.push(normalizeTimerCondition(raw));
+  }
   hasPendingTimer(now = Date.now()) {
     for (const bg2 of this.activeBgTasks.values()) {
       if (!bg2.isDaemon && bg2.timerDue !== void 0 && now < bg2.timerDue + this.deps.timerWakeGraceMs) {
@@ -1121,12 +1143,16 @@ var BackgroundTaskTracker = class {
     }
     const secs = timerSeconds(content);
     const due = secs !== void 0 ? (Number.isFinite(createdAt) ? createdAt : Date.now()) + secs * 1e3 : void 0;
+    const isTimer = Boolean(bg2.description && /^Timer:/i.test(bg2.description)) || secs !== void 0;
+    const pendingCond = isTimer ? this.pendingTimerConditions.shift() : void 0;
+    const timerCondition = matchedTool?.timerCondition ?? pendingCond;
     this.activeBgTasks.set(bg2.fullId, {
       shortId: bg2.shortId,
       description: bg2.description || matchedTool?.detail || bg2.shortId,
       toolCallId: matchedTool?.id,
       isDaemon: matchedTool?.isDaemon,
-      timerDue: due
+      timerDue: due,
+      ...timerCondition ? { timerCondition } : {}
     });
     if (matchedTool) {
       matchedTool.backgrounded = true;
@@ -1150,7 +1176,7 @@ ${cleanToolOutput(content)}`
    * Records a non-terminal tool update. Returns `false` if the tool is already backgrounded
    * so the caller preserves its background state without reverting to `"running"`.
    */
-  trackRunningTool(toolCallId, name, detail, isDaemon) {
+  trackRunningTool(toolCallId, name, detail, isDaemon, timerCondition) {
     const existing = this.inProgressTools.get(toolCallId);
     if (existing?.backgrounded) return false;
     if (!existing) {
@@ -1159,9 +1185,12 @@ ${cleanToolOutput(content)}`
         name,
         detail,
         isDaemon,
+        ...timerCondition ? { timerCondition } : {},
         backgrounded: false,
         startedAt: Date.now()
       });
+    } else if (timerCondition && !existing.timerCondition) {
+      existing.timerCondition = timerCondition;
     }
     if (!this.emittedTools.has(toolCallId)) {
       this.emittedTools.add(toolCallId);
@@ -1173,7 +1202,7 @@ ${cleanToolOutput(content)}`
    * Guard for async tools that report `status="completed"` immediately upon returning a
    * background task ID (without an end marker): keeps them tracked as live background tasks.
    */
-  tryAttachImmediateBgLaunch(toolCallId, name, detail, isDaemon, rawText) {
+  tryAttachImmediateBgLaunch(toolCallId, name, detail, isDaemon, rawText, timerCondition) {
     let open = this.inProgressTools.get(toolCallId);
     const effectiveName = open?.name || name;
     if (!isAsyncToolName(effectiveName)) return false;
@@ -1185,10 +1214,13 @@ ${cleanToolOutput(content)}`
         name: effectiveName,
         detail,
         isDaemon,
+        ...timerCondition ? { timerCondition } : {},
         backgrounded: false,
         startedAt: Date.now()
       };
       this.inProgressTools.set(toolCallId, open);
+    } else if (timerCondition && !open.timerCondition) {
+      open.timerCondition = timerCondition;
     }
     this.attachBackgroundTask(bgStart, rawText, Date.now(), open);
     return true;
@@ -1222,6 +1254,56 @@ ${cleanToolOutput(content)}`
     let asyncFinished = false;
     let endedCount = 0;
     let cancelledCount = 0;
+    const sender = system ? extractSystemMessageSender(content) : void 0;
+    if (system && sender?.toLowerCase() === "system" && AGY_SERVER_RESTART_NOTICE.test(content)) {
+      let changed = false;
+      for (const [fullId, bg2] of [...this.activeBgTasks]) {
+        this.activeBgTasks.delete(fullId);
+        changed = true;
+        if (!bg2.isDaemon) {
+          asyncFinished = true;
+          endedCount++;
+          cancelledCount++;
+        }
+        if (bg2.toolCallId) {
+          const open = this.inProgressTools.get(bg2.toolCallId);
+          if (open) {
+            this.inProgressTools.delete(bg2.toolCallId);
+            this.completedTools.add(bg2.toolCallId);
+            this.deps.emit({
+              kind: "tool",
+              id: open.id,
+              name: open.name,
+              detail: open.detail,
+              status: "failed",
+              output: cleanToolOutput(content)
+            });
+          }
+        }
+      }
+      for (const [tid, open] of [...this.inProgressTools]) {
+        if (!open.backgrounded) continue;
+        this.inProgressTools.delete(tid);
+        this.completedTools.add(tid);
+        changed = true;
+        if (!open.isDaemon) {
+          asyncFinished = true;
+          endedCount++;
+          cancelledCount++;
+        }
+        this.deps.emit({
+          kind: "tool",
+          id: open.id,
+          name: open.name,
+          detail: open.detail,
+          status: "failed",
+          output: cleanToolOutput(content)
+        });
+      }
+      this.pendingTimerConditions.length = 0;
+      if (changed) this.deps.onSnapshotChange();
+      return { asyncFinished, endedCount, cancelledCount, serverRestart: true };
+    }
     for (const [fullId, bg2] of [...this.activeBgTasks]) {
       const result = backgroundEnd(content, fullId, system);
       if (result) {
@@ -1249,6 +1331,30 @@ ${cleanToolOutput(content)}`
         }
         this.deps.onSnapshotChange();
       }
+    }
+    if (system && sender && sender.toLowerCase() !== "system") {
+      let timerCancelled = false;
+      for (const [fullId, bg2] of [...this.activeBgTasks]) {
+        if (!matchesTimerCondition(bg2.timerCondition, sender, fullId)) continue;
+        this.activeBgTasks.delete(fullId);
+        timerCancelled = true;
+        if (bg2.toolCallId) {
+          const open = this.inProgressTools.get(bg2.toolCallId);
+          if (open) {
+            this.inProgressTools.delete(bg2.toolCallId);
+            this.completedTools.add(bg2.toolCallId);
+            this.deps.emit({
+              kind: "tool",
+              id: open.id,
+              name: open.name,
+              detail: open.detail,
+              status: "done",
+              output: "定时器因收到匹配消息已提前取消。"
+            });
+          }
+        }
+      }
+      if (timerCancelled) this.deps.onSnapshotChange();
     }
     return { asyncFinished, endedCount, cancelledCount };
   }
@@ -2463,10 +2569,16 @@ function pollParentTranscript() {
     if ((type === "SYSTEM_MESSAGE" || type === "GENERIC" && statusRaw !== "RUNNING") && content) {
       const msgIsCancel = isCancelOutput(content);
       const bgRes = bg.completeFromSystemMessage(content, msgIsCancel, type === "SYSTEM_MESSAGE");
-      const subEnded = type === "SYSTEM_MESSAGE" ? subagents.completeFromSystemMessage(content) : 0;
+      let subEnded = 0;
+      if (bgRes.serverRestart) {
+        subEnded = subagents.size;
+        if (subEnded > 0) subagents.killAll();
+      } else if (type === "SYSTEM_MESSAGE") {
+        subEnded = subagents.completeFromSystemMessage(content);
+      }
       const asyncFinished = bgRes.asyncFinished || subEnded > 0;
       const endedCount = bgRes.endedCount + subEnded;
-      const cancelledCount = bgRes.cancelledCount + (msgIsCancel ? subEnded : 0);
+      const cancelledCount = bgRes.cancelledCount + (msgIsCancel || bgRes.serverRestart ? subEnded : 0);
       if (asyncFinished) {
         const allCancelled = endedCount > 0 && cancelledCount === endedCount;
         if (idx >= 0) {
@@ -2489,6 +2601,7 @@ function pollParentTranscript() {
         wakeupError = errMsg;
       }
     } else if (type === "PLANNER_RESPONSE" && source === "MODEL" && statusRaw === "DONE") {
+      bg.resetPendingTimerConditions();
       const calls = Array.isArray(step.tool_calls) ? step.tool_calls.filter(isObj) : [];
       for (const rawCall of calls) {
         const cname = str(rawCall.name);
@@ -2499,6 +2612,10 @@ function pollParentTranscript() {
             role: str(cargs.TypeName) || void 0,
             detail: str(cargs.Prompt) || void 0
           });
+        } else if (cname === "schedule") {
+          const isCron = Boolean(str(cargs.CronExpression).trim());
+          const isDaemon = cargs.IsDaemon === true || str(cargs.IsDaemon).toLowerCase() === "true";
+          if (!isCron && !isDaemon) bg.queueTimerCondition(cargs.TimerCondition);
         } else if (cname === "manage_task" && ["kill", "stop", "cancel"].includes(str(cargs.Action).toLowerCase())) {
           bg.removeByTarget(str(cargs.TaskId));
         } else if (cname === "manage_subagents") {
@@ -2603,10 +2720,12 @@ function handleToolUpdate(upd) {
     return;
   }
   const isTerminal = status === "completed" || status === "failed" || status === "cancelled" || status === "canceled";
+  const isCron = name === "schedule" && Boolean(str(toolArgs.CronExpression).trim());
+  const isDaemon = toolArgs.IsDaemon === true || toolArgs.isDaemon === true;
+  const timerCondition = name === "schedule" && !isCron && !isDaemon ? normalizeTimerCondition(toolArgs.TimerCondition) : void 0;
   markActivity(true);
   if (!isTerminal) {
-    const isDaemon = toolArgs.IsDaemon === true || toolArgs.isDaemon === true;
-    if (!bg.trackRunningTool(toolCallId, name, detail, isDaemon)) return;
+    if (!bg.trackRunningTool(toolCallId, name, detail, isDaemon, timerCondition)) return;
     if (awaitingWakeup) {
       wakeupSeenRunning = true;
       wakeupDoneConfirmed = false;
@@ -2616,8 +2735,7 @@ function handleToolUpdate(upd) {
   }
   const rawText = extractAcpToolOutput(upd.rawOutput, upd.content);
   if (status === "completed" && rawText && !hasBackgroundEndMarker(rawText)) {
-    const isDaemon = toolArgs.IsDaemon === true || toolArgs.isDaemon === true;
-    if (bg.tryAttachImmediateBgLaunch(toolCallId, name, detail, isDaemon, rawText)) return;
+    if (bg.tryAttachImmediateBgLaunch(toolCallId, name, detail, isDaemon, rawText, timerCondition)) return;
   }
   const { wasBackgrounded, wasDaemon, removedNonDaemonBg } = bg.completeTool(toolCallId, name, detail, status, rawText);
   if (name === "manage_task" && ["kill", "stop", "cancel"].includes(str(toolArgs.Action).toLowerCase())) {

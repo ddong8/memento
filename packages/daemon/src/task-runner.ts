@@ -717,6 +717,7 @@ export class TaskRunner {
         binary,
         isAntigravity,
         officialAgy,
+        isAgyAcp: Boolean(agyAcp),
         agyAcpAppDataDir: agyAcp?.appDataDir,
         isRunnerTask: this.runnerTasks.has(taskId),
         startedAt,

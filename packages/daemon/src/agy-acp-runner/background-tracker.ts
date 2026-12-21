@@ -2,7 +2,14 @@
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-import { backgroundEnd, sameBackgroundTask } from "../agy-background.js";
+import {
+  AGY_SERVER_RESTART_NOTICE,
+  backgroundEnd,
+  extractSystemMessageSender,
+  matchesTimerCondition,
+  normalizeTimerCondition,
+  sameBackgroundTask,
+} from "../agy-background.js";
 import { logDaemonDiagIfUnexpected } from "../diag-log.js";
 import {
   cleanToolOutput,
@@ -19,6 +26,7 @@ export interface OpenTool {
   name: string;
   detail: string;
   isDaemon: boolean;
+  timerCondition?: string;
   backgrounded: boolean;
   taskId?: string;
   startedAt: number;
@@ -30,6 +38,7 @@ export interface ActiveBgTask {
   toolCallId?: string;
   isDaemon?: boolean;
   timerDue?: number;
+  timerCondition?: string;
 }
 
 export interface BackgroundTrackerDeps {
@@ -51,8 +60,17 @@ export class BackgroundTaskTracker {
   readonly completedTools = new Set<string>();
   readonly activeBgTasks = new Map<string, ActiveBgTask>();
   readonly taskLogSizes = new Map<string, number>();
+  private readonly pendingTimerConditions: Array<string | undefined> = [];
 
   constructor(private readonly deps: BackgroundTrackerDeps) {}
+
+  resetPendingTimerConditions(): void {
+    this.pendingTimerConditions.length = 0;
+  }
+
+  queueTimerCondition(raw: unknown): void {
+    this.pendingTimerConditions.push(normalizeTimerCondition(raw));
+  }
 
   hasPendingTimer(now = Date.now()): boolean {
     for (const bg of this.activeBgTasks.values()) {
@@ -172,12 +190,16 @@ export class BackgroundTaskTracker {
     }
     const secs = timerSeconds(content);
     const due = secs !== undefined ? (Number.isFinite(createdAt) ? createdAt : Date.now()) + secs * 1000 : undefined;
+    const isTimer = Boolean(bg.description && /^Timer:/i.test(bg.description)) || secs !== undefined;
+    const pendingCond = isTimer ? this.pendingTimerConditions.shift() : undefined;
+    const timerCondition = matchedTool?.timerCondition ?? pendingCond;
     this.activeBgTasks.set(bg.fullId, {
       shortId: bg.shortId,
       description: bg.description || matchedTool?.detail || bg.shortId,
       toolCallId: matchedTool?.id,
       isDaemon: matchedTool?.isDaemon,
       timerDue: due,
+      ...(timerCondition ? { timerCondition } : {}),
     });
     if (matchedTool) {
       matchedTool.backgrounded = true;
@@ -202,7 +224,7 @@ export class BackgroundTaskTracker {
    * Records a non-terminal tool update. Returns `false` if the tool is already backgrounded
    * so the caller preserves its background state without reverting to `"running"`.
    */
-  trackRunningTool(toolCallId: string, name: string, detail: string, isDaemon: boolean): boolean {
+  trackRunningTool(toolCallId: string, name: string, detail: string, isDaemon: boolean, timerCondition?: string): boolean {
     const existing = this.inProgressTools.get(toolCallId);
     if (existing?.backgrounded) return false;
     if (!existing) {
@@ -211,9 +233,12 @@ export class BackgroundTaskTracker {
         name,
         detail,
         isDaemon,
+        ...(timerCondition ? { timerCondition } : {}),
         backgrounded: false,
         startedAt: Date.now(),
       });
+    } else if (timerCondition && !existing.timerCondition) {
+      existing.timerCondition = timerCondition;
     }
     if (!this.emittedTools.has(toolCallId)) {
       this.emittedTools.add(toolCallId);
@@ -232,6 +257,7 @@ export class BackgroundTaskTracker {
     detail: string,
     isDaemon: boolean,
     rawText: string,
+    timerCondition?: string,
   ): boolean {
     let open = this.inProgressTools.get(toolCallId);
     const effectiveName = open?.name || name;
@@ -244,10 +270,13 @@ export class BackgroundTaskTracker {
         name: effectiveName,
         detail,
         isDaemon,
+        ...(timerCondition ? { timerCondition } : {}),
         backgrounded: false,
         startedAt: Date.now(),
       };
       this.inProgressTools.set(toolCallId, open);
+    } else if (timerCondition && !open.timerCondition) {
+      open.timerCondition = timerCondition;
     }
     this.attachBackgroundTask(bgStart, rawText, Date.now(), open);
     return true;
@@ -293,10 +322,60 @@ export class BackgroundTaskTracker {
     content: string,
     msgIsCancel: boolean,
     system = true,
-  ): { asyncFinished: boolean; endedCount: number; cancelledCount: number } {
+  ): { asyncFinished: boolean; endedCount: number; cancelledCount: number; serverRestart?: boolean } {
     let asyncFinished = false;
     let endedCount = 0;
     let cancelledCount = 0;
+    const sender = system ? extractSystemMessageSender(content) : undefined;
+    if (system && sender?.toLowerCase() === "system" && AGY_SERVER_RESTART_NOTICE.test(content)) {
+      let changed = false;
+      for (const [fullId, bg] of [...this.activeBgTasks]) {
+        this.activeBgTasks.delete(fullId);
+        changed = true;
+        if (!bg.isDaemon) {
+          asyncFinished = true;
+          endedCount++;
+          cancelledCount++;
+        }
+        if (bg.toolCallId) {
+          const open = this.inProgressTools.get(bg.toolCallId);
+          if (open) {
+            this.inProgressTools.delete(bg.toolCallId);
+            this.completedTools.add(bg.toolCallId);
+            this.deps.emit({
+              kind: "tool",
+              id: open.id,
+              name: open.name,
+              detail: open.detail,
+              status: "failed",
+              output: cleanToolOutput(content),
+            });
+          }
+        }
+      }
+      for (const [tid, open] of [...this.inProgressTools]) {
+        if (!open.backgrounded) continue;
+        this.inProgressTools.delete(tid);
+        this.completedTools.add(tid);
+        changed = true;
+        if (!open.isDaemon) {
+          asyncFinished = true;
+          endedCount++;
+          cancelledCount++;
+        }
+        this.deps.emit({
+          kind: "tool",
+          id: open.id,
+          name: open.name,
+          detail: open.detail,
+          status: "failed",
+          output: cleanToolOutput(content),
+        });
+      }
+      this.pendingTimerConditions.length = 0;
+      if (changed) this.deps.onSnapshotChange();
+      return { asyncFinished, endedCount, cancelledCount, serverRestart: true };
+    }
     for (const [fullId, bg] of [...this.activeBgTasks]) {
       const result = backgroundEnd(content, fullId, system);
       if (result) {
@@ -324,6 +403,30 @@ export class BackgroundTaskTracker {
         }
         this.deps.onSnapshotChange();
       }
+    }
+    if (system && sender && sender.toLowerCase() !== "system") {
+      let timerCancelled = false;
+      for (const [fullId, bg] of [...this.activeBgTasks]) {
+        if (!matchesTimerCondition(bg.timerCondition, sender, fullId)) continue;
+        this.activeBgTasks.delete(fullId);
+        timerCancelled = true;
+        if (bg.toolCallId) {
+          const open = this.inProgressTools.get(bg.toolCallId);
+          if (open) {
+            this.inProgressTools.delete(bg.toolCallId);
+            this.completedTools.add(bg.toolCallId);
+            this.deps.emit({
+              kind: "tool",
+              id: open.id,
+              name: open.name,
+              detail: open.detail,
+              status: "done",
+              output: "定时器因收到匹配消息已提前取消。",
+            });
+          }
+        }
+      }
+      if (timerCancelled) this.deps.onSnapshotChange();
     }
     return { asyncFinished, endedCount, cancelledCount };
   }

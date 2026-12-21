@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `61010d4b` · Updated: `2026-12-21`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `2cbdfb35` · Updated: `2026-12-21`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 406 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 397 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `4a2dc3b6` (2026-12-21): fix(memento): 封堵剩余白屏盲区（移除实验性GPU零拷贝开关与唤醒合成器重绘、导航超时防死锁、卡死强杀、前台看门狗与鉴权超时），准备 v1.0.231
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-LOGIN-PERSIST`, `R-MEDIA-VIEW`, `S-CLIENT-VERSION`, `R-MENU-KEEPALIVE`
+- 最近改动 (Latest): `87ebf591` (2026-12-21): fix(memento): 消除切回应用重复刷新（焦点主题/Mica幂等去重、获焦校验与卡死JS活性探测、移除非OSR invalidate与非前端改动免重建web），准备 v1.0.232
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-CI-KUSTOMIZE-PINNED`, `R-DEPLOY-AFTER-CI`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -761,14 +761,14 @@ flowchart TD
 
 - [`packages/daemon/assets/agy_acp.mjs`](packages/daemon/assets/agy_acp.mjs) (10 commits)
 - [`CHANGELOG.md`](CHANGELOG.md) (8 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (8 commits)
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (8 commits)
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (7 commits)
+- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (7 commits)
 - [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (7 commits)
 - [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (7 commits)
-- [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (7 commits)
-- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (6 commits)
 - [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (6 commits)
 - [`packages/server/src/routes/ask.ts`](packages/server/src/routes/ask.ts) (6 commits)
+- [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (6 commits)
 
 ## 8. Development & Verification Commands
 
@@ -791,12 +791,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `87ebf591` (2026-12-21): fix(memento): 消除切回应用重复刷新（焦点主题/Mica幂等去重、获焦校验与卡死JS活性探测、移除非OSR invalidate与非前端改动免重建web），准备 v1.0.232
 - `4a2dc3b6` (2026-12-21): fix(memento): 封堵剩余白屏盲区（移除实验性GPU零拷贝开关与唤醒合成器重绘、导航超时防死锁、卡死强杀、前台看门狗与鉴权超时），准备 v1.0.231
 - `7f5f3703` (2026-12-21): fix(memento): 根治客户端运行中白屏（桌面端渲染/GPU崩溃自愈、5xx与空DOM巡检、Web全局ChunkLoadError恢复与SW加固），准备 v1.0.230
 - `1f995882` (2026-12-21): test(server): 修复算力账户 SWR 单测固定历史时钟导致跨整点 JWT 过期
 - `09ee33c4` (2026-12-21): perf(memento): 第三轮全栈治理（修复 still_running 状态一致性与执行机自更新构建顺序、算力跨副本 Redis SWR、采集轮询 ETag 304、P2P 加速与依赖漏洞清零），准备 v1.0.229
 - `3ca248f6` (2026-12-21): chore(deploy): 升级 filmkit 镜像至 v3.8.0
-- `5fe06c7f` (2026-12-20): perf(memento): 第二轮全栈深度性能优化（项目会话缓存与早退304、长会话尾延迟与并行检索、守护进程配额波次合并与流式降内存、前端全站拆包瘦身），准备 v1.0.228
 
 ## 10. Key Environment Variables & Configuration
 
@@ -819,8 +819,8 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `87ebf591` fix(memento): 消除切回应用重复刷新（焦点主题/Mica幂等去重、获焦校验与卡死JS活性探测、移除非OSR invalidate与非前端改动免重建w → `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-CI-KUSTOMIZE-PINNED`, `R-DEPLOY-AFTER-CI`, `R-DEPLOY-BUMP-RACE`, `R-ALL-TYPESCRIPT`, `R-ASK-ESC-NO-STOP`, `S-CLIENT-VERSION`
 - `4a2dc3b6` fix(memento): 封堵剩余白屏盲区（移除实验性GPU零拷贝开关与唤醒合成器重绘、导航超时防死锁、卡死强杀、前台看门狗与鉴权超时），准备 v1.0.23 → `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-LOGIN-PERSIST`, `R-MEDIA-VIEW`, `S-CLIENT-VERSION`
-- `7f5f3703` fix(memento): 根治客户端运行中白屏（桌面端渲染/GPU崩溃自愈、5xx与空DOM巡检、Web全局ChunkLoadError恢复与SW加固），准备 → `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`, `R-OFFLINE-RECOVERY`, `S-CLIENT-VERSION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

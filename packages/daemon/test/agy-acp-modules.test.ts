@@ -436,6 +436,65 @@ describe("BackgroundTaskTracker and AskQuestionBridge", () => {
     expect(bg.hasOpenNonDaemon()).toBe(false);
   });
 
+  it("cancels TimerCondition timers on matching SYSTEM_MESSAGE and clears open tasks on server restart notice", () => {
+    const events: Json[] = [];
+    let snapshots = 0;
+    const bg = new BackgroundTaskTracker({
+      cliBrainRoot: tmpRoot,
+      timerWakeGraceMs: 5000,
+      emit: (ev) => events.push(ev),
+      onSnapshotChange: () => {
+        snapshots++;
+      },
+      onLeaveWakeup: () => {},
+      onActivity: () => {},
+    });
+
+    bg.trackRunningTool("call_sched_any", "schedule", "480s 后：巡检", false, "any");
+    bg.tryAttachImmediateBgLaunch(
+      "call_sched_any",
+      "schedule",
+      "480s 后：巡检",
+      false,
+      "Created At: 2026-12-21T20:56:02+08:00\nTool is running as a background task with task id: cid/task-3749\nTask Description: Timer: 8m, Prompt: 巡检",
+      "any",
+    );
+    bg.trackRunningTool("call_cmd", "run_command", "pytest", false);
+    bg.tryAttachImmediateBgLaunch(
+      "call_cmd",
+      "run_command",
+      "pytest",
+      false,
+      "Created At: 2026-12-21T20:58:30+08:00\nTool is running as a background task with task id: cid/task-3758\nTask Description: pytest",
+    );
+    expect(bg.activeBgTasks.size).toBe(2);
+
+    const res = bg.completeFromSystemMessage(
+      '<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-21T12:58:44Z sender=cid/task-3758 priority=MESSAGE_PRIORITY_HIGH content=Task id "cid/task-3758" finished with result:\nCommand exited with code 0.\n</SYSTEM_MESSAGE>',
+      false,
+    );
+    expect(res).toEqual({ asyncFinished: true, endedCount: 1, cancelledCount: 0 });
+    expect(bg.activeBgTasks.size).toBe(0);
+    expect(bg.hasOpenNonDaemon()).toBe(false);
+    expect(snapshots).toBeGreaterThan(0);
+
+    // Server restart notice clears all remaining timers & background tasks
+    bg.queueTimerCondition("never");
+    bg.attachBackgroundTask(
+      { fullId: "cid/task-9000", shortId: "task-9000", description: "Timer: 10m, Prompt: wait" },
+      "Task Description: Timer: 10m, Prompt: wait",
+      Date.now(),
+    );
+    expect(bg.activeBgTasks.size).toBe(1);
+    const restarted = bg.completeFromSystemMessage(
+      "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-21T13:22:09Z sender=system priority=MESSAGE_PRIORITY_LOW content=[Notice] All your subagents and background tasks have been stopped due to server restart.\n</SYSTEM_MESSAGE>",
+      false,
+    );
+    expect(restarted).toEqual({ asyncFinished: true, endedCount: 1, cancelledCount: 1, serverRestart: true });
+    expect(bg.activeBgTasks.size).toBe(0);
+    expect(bg.hasOpenNonDaemon()).toBe(false);
+  });
+
   it("batches multi-question ask_question cards and suppresses fallback text while open", () => {
     const events: Json[] = [];
     const bridge = new AskQuestionBridge((ev) => events.push(ev));

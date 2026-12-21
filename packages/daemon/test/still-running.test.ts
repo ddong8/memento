@@ -1,6 +1,10 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { detectStillRunning } from "../src/task-runner.js";
-import { ClaudeStreamParser, CodexStreamParser } from "../src/agent-stream.js";
+import { evaluateTaskOutcome } from "../src/task-runner-retries.js";
+import { ClaudeStreamParser, CodexStreamParser, UniversalStreamParser } from "../src/agent-stream.js";
 
 describe("detectStillRunning", () => {
   it("detects Antigravity active background task", () => {
@@ -93,5 +97,105 @@ Tool is running as a background task with task id: eebfe902/task-73
 已彻底解决此前后台任务已启动或正在后台运行时提前退出的问题。
 `;
     expect(detectStillRunning(stdout, "", undefined, 0)).toBe(false);
+  });
+
+  it("trusts clean Antigravity ACP exit instead of overriding with stale transcript rows, while keeping genuine daemons and active snapshots", () => {
+    const tmpHome = mkdtempSync(join(tmpdir(), "eval-agy-acp-"));
+    const prevHome = process.env.HOME;
+    const prevUserProfile = process.env.USERPROFILE;
+    const sid = "a4a7f9c5-6ebe-4320-b86a-e92697a15efa";
+    try {
+      const logsDir = join(tmpHome, ".gemini", "antigravity", "brain", sid, ".system_generated", "logs");
+      mkdirSync(logsDir, { recursive: true });
+      const nowIso = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+      writeFileSync(
+        join(logsDir, "transcript.jsonl"),
+        JSON.stringify({
+          step_index: 3860,
+          source: "MODEL",
+          type: "GENERIC",
+          status: "RUNNING",
+          created_at: nowIso,
+          content: `Created At: ${nowIso}\nTool is running as a background task with task id: ${sid}/task-3860\nTask Description: Timer: 12m, Prompt: 巡检`,
+        }) + "\n",
+      );
+      process.env.HOME = tmpHome;
+      process.env.USERPROFILE = tmpHome;
+
+      // 1) Clean ACP exit: background snapshot cleared -> must NOT be marked still_running
+      const cleanParser = new UniversalStreamParser({ sessionFromStdout: false });
+      cleanParser.feed(JSON.stringify({ type: "memento_event", event: { kind: "session", session_id: sid } }));
+      cleanParser.feed(JSON.stringify({ type: "memento_event", event: { kind: "background", tasks: [{ id: "task-3860" }] } }));
+      cleanParser.feed(JSON.stringify({ type: "memento_event", event: { kind: "background", tasks: [] } }));
+      cleanParser.feed(JSON.stringify({ type: "memento_event", event: { kind: "text", text: "全部完成。" } }));
+
+      const cleanOutcome = evaluateTaskOutcome({
+        taskId: "t-clean",
+        action: "agent",
+        binary: "antigravity",
+        isAntigravity: true,
+        officialAgy: true,
+        isAgyAcp: true,
+        agyAcpAppDataDir: "antigravity",
+        isRunnerTask: true,
+        startedAt: Date.now() - 5000,
+        exitCode: 0,
+        out: { stdout: "", stderr: `session id: ${sid}\n` },
+        runFrom: 0,
+        parser: cleanParser,
+        log: () => {},
+        notice: () => {},
+      });
+      expect(cleanOutcome.isStillRunning).toBe(false);
+
+      // 2) ACP exit with genuine daemon tag [STATUS_STILL_RUNNING] -> still_running stays true
+      const daemonOutcome = evaluateTaskOutcome({
+        taskId: "t-daemon",
+        action: "agent",
+        binary: "antigravity",
+        isAntigravity: true,
+        officialAgy: true,
+        isAgyAcp: true,
+        agyAcpAppDataDir: "antigravity",
+        isRunnerTask: true,
+        startedAt: Date.now() - 5000,
+        exitCode: 0,
+        out: { stdout: "", stderr: `session id: ${sid}\n[STATUS_STILL_RUNNING: tasks=dev-server]\n` },
+        runFrom: 0,
+        parser: cleanParser,
+        log: () => {},
+        notice: () => {},
+      });
+      expect(daemonOutcome.isStillRunning).toBe(true);
+
+      // 3) ACP exit while UniversalStreamParser still has open background task -> still_running stays true
+      const openParser = new UniversalStreamParser({ sessionFromStdout: false });
+      openParser.feed(JSON.stringify({ type: "memento_event", event: { kind: "session", session_id: sid } }));
+      openParser.feed(JSON.stringify({ type: "memento_event", event: { kind: "background", tasks: [{ id: "task-3860" }] } }));
+      const openOutcome = evaluateTaskOutcome({
+        taskId: "t-open",
+        action: "agent",
+        binary: "antigravity",
+        isAntigravity: true,
+        officialAgy: true,
+        isAgyAcp: true,
+        agyAcpAppDataDir: "antigravity",
+        isRunnerTask: true,
+        startedAt: Date.now() - 5000,
+        exitCode: 0,
+        out: { stdout: "", stderr: `session id: ${sid}\n` },
+        runFrom: 0,
+        parser: openParser,
+        log: () => {},
+        notice: () => {},
+      });
+      expect(openOutcome.isStillRunning).toBe(true);
+    } finally {
+      if (prevHome === undefined) delete process.env.HOME;
+      else process.env.HOME = prevHome;
+      if (prevUserProfile === undefined) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = prevUserProfile;
+      rmSync(tmpHome, { recursive: true, force: true });
+    }
   });
 });

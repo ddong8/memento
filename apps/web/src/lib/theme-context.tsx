@@ -46,6 +46,9 @@ const SKIN_CHROME: Record<
   },
 };
 
+let lastSentDesktopTheme: string | null = null;
+let lastSentDesktopGlass: boolean | null = null;
+
 function applyAttrs(skin: Skin, theme: Theme, glass: boolean) {
   if (typeof document === "undefined") return;
   document.documentElement.setAttribute("data-skin", skin);
@@ -83,15 +86,29 @@ function applyAttrs(skin: Skin, theme: Theme, glass: boolean) {
   }
   meta.content = surface;
 
-  // The desktop app: what the system draws (title bar on Windows, macOS vibrancy, scroll bars, menus)
+  // The desktop app: what the system draws (title bar on Windows, macOS vibrancy, scroll bars, menus).
+  // Deduplicate IPC writes so routine window focus / wake events never re-apply Windows 11 Mica or rewrite prefs to disk.
   const dt = window.mementoDesktop;
   document.documentElement.setAttribute("data-native-glass", dt?.nativeGlass ? "1" : "0");
   // Not chosen in the app: "system", so the page keeps seeing the system's changes (Electron's
   // prefers-color-scheme follows nativeTheme.themeSource)
   let chosen: string | null = null;
   try { chosen = localStorage.getItem("dr_theme"); } catch (err) { logWebDiagIfUnexpected("theme-context:applyAttrs", err); }
-  void dt?.setTheme?.(chosen === "light" || chosen === "dark" ? theme : "system")?.catch?.((err) => { logWebDiagIfUnexpected("theme-context:applyAttrs:L92", err); });
-  void dt?.setGlass?.(glass)?.catch?.((err) => { logWebDiagIfUnexpected("theme-context:applyAttrs:L93", err); });
+  const desiredDesktopTheme: "light" | "dark" | "system" = chosen === "light" || chosen === "dark" ? theme : "system";
+  if (dt?.setTheme && lastSentDesktopTheme !== desiredDesktopTheme) {
+    lastSentDesktopTheme = desiredDesktopTheme;
+    void dt.setTheme(desiredDesktopTheme)?.catch?.((err) => {
+      lastSentDesktopTheme = null;
+      logWebDiagIfUnexpected("theme-context:applyAttrs:L92", err);
+    });
+  }
+  if (dt?.setGlass && lastSentDesktopGlass !== glass) {
+    lastSentDesktopGlass = glass;
+    void dt.setGlass(glass)?.catch?.((err) => {
+      lastSentDesktopGlass = null;
+      logWebDiagIfUnexpected("theme-context:applyAttrs:L93", err);
+    });
+  }
 
   const bridge = window.ReactNativeWebView;
   if (bridge?.postMessage) {

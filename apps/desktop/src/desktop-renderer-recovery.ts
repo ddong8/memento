@@ -17,7 +17,8 @@ export const GPU_FALLBACK_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
 export const RECOVERY_WINDOW_MS = 60_000;
 export const MAX_AUTO_RECOVERIES_PER_WINDOW = 3;
 export const RENDERER_CRASH_DELAYS_MS = [350, 1_500, 3_000] as const;
-export const UNRESPONSIVE_GRACE_MS = 15_000;
+export const UNRESPONSIVE_GRACE_MS = 25_000;
+export const UNRESPONSIVE_PING_TIMEOUT_MS = 3_000;
 
 export const HTTP_5XX_RETRY_DELAY_MS = 1_500;
 export const HTTP_5XX_WINDOW_MS = 30_000;
@@ -31,10 +32,10 @@ export const BLANK_PROBE_TIMEOUT_MS = 1_500;
 export const BLANK_CONFIRM_DELAY_MS = 1_500;
 export const RESUME_BLANK_CHECK_DELAY_MS = 1_800;
 export const DID_FINISH_LOAD_BLANK_CHECK_DELAY_MS = 3_000;
-export const WINDOW_ACTIVATE_BLANK_CHECK_DELAY_MS = 300;
-export const DISPLAY_CHANGE_BLANK_CHECK_DELAY_MS = 800;
+export const WINDOW_ACTIVATE_BLANK_CHECK_DELAY_MS = 1_500;
+export const DISPLAY_CHANGE_BLANK_CHECK_DELAY_MS = 1_200;
 export const GPU_RESET_BLANK_CHECK_DELAY_MS = 1_200;
-export const FOREGROUND_BLANK_WATCHDOG_MS = 120_000;
+export const FOREGROUND_BLANK_WATCHDOG_MS = 300_000;
 export const CLEAR_CACHE_TIMEOUT_MS = 3_000;
 
 const CLOCK_SKEW_TOLERANCE_MS = 60_000;
@@ -321,6 +322,7 @@ export interface GpuProcessGoneRecoveryDeps {
   getWindow: () => BrowserWindow | undefined;
   getRecoveryController: () => Pick<RendererRecoveryController, "scheduleBlankScreenCheck"> | null | undefined;
   invalidateWindow?: (w: BrowserWindow | undefined) => boolean;
+  onDiagnostic?: (line: string) => void;
   now?: () => number;
   blankCheckDelayMs?: number;
 }
@@ -357,6 +359,9 @@ export function bindGpuProcessGoneRecovery(appLike: GpuChildProcessAppLike, deps
         fallbackEnabled: crashInfo?.fallbackEnabled ?? false,
       },
       { windowMs: 0 },
+    );
+    deps.onDiagnostic?.(
+      `[recovery] gpu_process_gone reason=${details.reason} exitCode=${details.exitCode} crashCount=${crashInfo?.crashCount ?? 1} fallback=${crashInfo?.fallbackEnabled ?? false}`,
     );
 
     if (deps.isQuitting() || deps.isSwitchingServer()) return;
@@ -416,10 +421,12 @@ export interface RendererRecoveryDeps {
   powerMonitor?: PowerMonitorLike | null;
   screen?: ScreenLike | null;
   invalidateWindow?: (w: BrowserWindow | undefined) => boolean;
+  onDiagnostic?: (line: string) => void;
   now?: () => number;
   recoveryWindowMs?: number;
   maxAutoRecoveries?: number;
   unresponsiveGraceMs?: number;
+  unresponsivePingTimeoutMs?: number;
   http5xxRetryDelayMs?: number;
   http5xxWindowMs?: number;
   http5xxMaxRetries?: number;
@@ -468,6 +475,7 @@ export class RendererRecoveryController {
   private readonly recoveryWindowMs: number;
   private readonly maxAutoRecoveries: number;
   private readonly unresponsiveGraceMs: number;
+  private readonly unresponsivePingTimeoutMs: number;
   private readonly http5xxRetryDelayMs: number;
   private readonly http5xxWindowMs: number;
   private readonly http5xxMaxRetries: number;
@@ -492,6 +500,7 @@ export class RendererRecoveryController {
     this.recoveryWindowMs = deps.recoveryWindowMs ?? RECOVERY_WINDOW_MS;
     this.maxAutoRecoveries = deps.maxAutoRecoveries ?? MAX_AUTO_RECOVERIES_PER_WINDOW;
     this.unresponsiveGraceMs = deps.unresponsiveGraceMs ?? UNRESPONSIVE_GRACE_MS;
+    this.unresponsivePingTimeoutMs = deps.unresponsivePingTimeoutMs ?? UNRESPONSIVE_PING_TIMEOUT_MS;
     this.http5xxRetryDelayMs = deps.http5xxRetryDelayMs ?? HTTP_5XX_RETRY_DELAY_MS;
     this.http5xxWindowMs = deps.http5xxWindowMs ?? HTTP_5XX_WINDOW_MS;
     this.http5xxMaxRetries = deps.http5xxMaxRetries ?? HTTP_5XX_MAX_CONSECUTIVE_RETRIES;
@@ -514,19 +523,35 @@ export class RendererRecoveryController {
     return this.win.isDestroyed() || !this.win.webContents || this.win.webContents.isDestroyed();
   }
 
-  private invalidateSurfaceBestEffort(): void {
-    if (this.disposed || this.isWindowGone() || !this.win.isVisible() || this.win.isMinimized()) return;
-    if (this.deps.invalidateWindow) {
-      this.deps.invalidateWindow(this.win);
-      return;
+  private isWindowActiveForeground(): boolean {
+    if (this.isWindowGone() || !this.win.isVisible() || this.win.isMinimized()) return false;
+    return typeof this.win.isFocused === "function" ? this.win.isFocused() : true;
+  }
+
+  private logRecovery(line: string): void {
+    try {
+      this.deps.onDiagnostic?.(`[recovery] ${line}`);
+    } catch {
+      // Never let diagnostic logging throw during recovery.
     }
-    const wc = this.win.webContents;
-    if (typeof wc.invalidate === "function") {
-      try {
-        wc.invalidate();
-      } catch (err) {
-        logDesktopDiagIfUnexpected("recovery.invalidate_surface", err);
-      }
+  }
+
+  private async isRendererResponsiveNow(): Promise<boolean> {
+    if (this.disposed || this.isWindowGone()) return false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const res = await Promise.race([
+        this.win.webContents.executeJavaScript("1"),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), this.unresponsivePingTimeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+      return res === 1;
+    } catch {
+      return false;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 
@@ -571,9 +596,7 @@ export class RendererRecoveryController {
           this.disposed ||
           this.deps.isQuitting() ||
           this.deps.isSwitchingServer() ||
-          this.isWindowGone() ||
-          !this.win.isVisible() ||
-          this.win.isMinimized()
+          !this.isWindowActiveForeground()
         ) {
           return;
         }
@@ -640,6 +663,7 @@ export class RendererRecoveryController {
         { trigger: opts.trigger, maxAutoRecoveries: this.maxAutoRecoveries, windowMs: this.recoveryWindowMs },
         { windowMs: 1_000 },
       );
+      this.logRecovery(`circuit_breaker_tripped trigger=${opts.trigger} max=${this.maxAutoRecoveries}/${this.recoveryWindowMs}ms`);
       this.crashRecoveryTimer = this.clearTimer(this.crashRecoveryTimer);
       this.cancelTransientNavigationTimers();
       this.cancelBlankTimers();
@@ -651,6 +675,7 @@ export class RendererRecoveryController {
       ? (RENDERER_CRASH_DELAYS_MS[slot - 1] ?? RENDERER_CRASH_DELAYS_MS[RENDERER_CRASH_DELAYS_MS.length - 1] ?? 3_000)
       : 0;
     const shouldClearCache = opts.useCrashBackoff ? slot >= 2 : Boolean(opts.clearCache);
+    this.logRecovery(`trigger=${opts.trigger} slot=${slot} delayMs=${delayMs} clearCache=${shouldClearCache}`);
 
     if (delayMs <= 0) {
       this.executeRecoveryAction(shouldClearCache);
@@ -678,6 +703,7 @@ export class RendererRecoveryController {
       { reason: details.reason, exitCode: details.exitCode },
       { windowMs: 0 },
     );
+    this.logRecovery(`render_process_gone reason=${details.reason} exitCode=${details.exitCode}`);
 
     this.lastMainFrameHttpStatus = null;
     this.cancelTransientNavigationTimers();
@@ -686,52 +712,66 @@ export class RendererRecoveryController {
   };
 
   private readonly onUnresponsive = (): void => {
-    if (this.disposed || this.isWindowGone() || this.deps.isQuitting() || this.deps.isSwitchingServer()) return;
+    if (this.disposed || !this.isWindowActiveForeground() || this.deps.isQuitting() || this.deps.isSwitchingServer()) return;
     if (this.unresponsiveTimer) return;
     this.unresponsiveTimer = setTimeout(() => {
       this.unresponsiveTimer = null;
       if (
         this.disposed ||
-        this.isWindowGone() ||
         this.deps.isQuitting() ||
         this.deps.isSwitchingServer() ||
-        !this.win.isVisible() ||
-        this.win.isMinimized()
+        !this.isWindowActiveForeground()
       ) {
         return;
       }
-      this.consecutiveUnresponsiveCount += 1;
-      const attempt = this.consecutiveUnresponsiveCount;
-      logDesktopDiagIfUnexpected(
-        "recovery.renderer_unresponsive",
-        new Error(`Renderer remained unresponsive for ${this.unresponsiveGraceMs}ms`),
-        { graceMs: this.unresponsiveGraceMs, attempt },
-        { windowMs: 5_000 },
-      );
-
-      // 2nd+ consecutive hang means a same-origin navigation couldn't unblock a wedged JS thread:
-      // terminate the deadlocked renderer so `render-process-gone` spawns a clean process (or trips breaker).
-      const wc = this.win.webContents as Electron.WebContents & {
-        forcefullyCrashRenderer?: () => void;
-        stop?: () => void;
-      };
-      if (attempt >= 2 && typeof wc.forcefullyCrashRenderer === "function") {
-        try {
-          wc.forcefullyCrashRenderer();
+      void (async () => {
+        // Verify with a lightweight JS liveness ping before reloading so a renderer that already
+        // finished waking from OS background throttling is never reloaded unnecessarily.
+        const alive = await this.isRendererResponsiveNow();
+        if (
+          alive ||
+          this.disposed ||
+          this.deps.isQuitting() ||
+          this.deps.isSwitchingServer() ||
+          !this.isWindowActiveForeground()
+        ) {
+          if (alive) this.consecutiveUnresponsiveCount = 0;
           return;
-        } catch (err) {
-          logDesktopDiagIfUnexpected("recovery.forcefully_crash_renderer", err);
         }
-      }
+        this.consecutiveUnresponsiveCount += 1;
+        const attempt = this.consecutiveUnresponsiveCount;
+        logDesktopDiagIfUnexpected(
+          "recovery.renderer_unresponsive",
+          new Error(`Renderer remained unresponsive for ${this.unresponsiveGraceMs}ms`),
+          { graceMs: this.unresponsiveGraceMs, attempt },
+          { windowMs: 5_000 },
+        );
+        this.logRecovery(`renderer_unresponsive graceMs=${this.unresponsiveGraceMs} attempt=${attempt}`);
 
-      if (typeof wc.stop === "function") {
-        try {
-          wc.stop();
-        } catch (err) {
-          logDesktopDiagIfUnexpected("recovery.unresponsive_stop", err);
+        // 2nd+ consecutive hang means a same-origin navigation couldn't unblock a wedged JS thread:
+        // terminate the deadlocked renderer so `render-process-gone` spawns a clean process (or trips breaker).
+        const wc = this.win.webContents as Electron.WebContents & {
+          forcefullyCrashRenderer?: () => void;
+          stop?: () => void;
+        };
+        if (attempt >= 2 && typeof wc.forcefullyCrashRenderer === "function") {
+          try {
+            wc.forcefullyCrashRenderer();
+            return;
+          } catch (err) {
+            logDesktopDiagIfUnexpected("recovery.forcefully_crash_renderer", err);
+          }
         }
-      }
-      this.triggerRateLimitedRecovery({ trigger: "unresponsive", clearCache: false });
+
+        if (typeof wc.stop === "function") {
+          try {
+            wc.stop();
+          } catch (err) {
+            logDesktopDiagIfUnexpected("recovery.unresponsive_stop", err);
+          }
+        }
+        this.triggerRateLimitedRecovery({ trigger: "unresponsive", clearCache: false });
+      })();
     }, this.unresponsiveGraceMs);
     this.unresponsiveTimer.unref?.();
   };
@@ -770,6 +810,7 @@ export class RendererRecoveryController {
       { httpResponseCode },
       { windowMs: 2_000 },
     );
+    this.logRecovery(`http_5xx status=${httpResponseCode}`);
 
     const now = this.now();
     this.http5xxTimestamps = this.http5xxTimestamps.filter((ts) => now - ts < this.http5xxWindowMs);
@@ -809,6 +850,7 @@ export class RendererRecoveryController {
       { errorCode, blankUrl },
       { windowMs: 2_000 },
     );
+    this.logRecovery(`did_fail_load code=${errorCode} blankUrl=${blankUrl}`);
 
     const now = this.now();
     if (this.lastFailLoadRetryAt !== null && now - this.lastFailLoadRetryAt >= this.didFailLoadRetryWindowMs) {
@@ -872,9 +914,6 @@ export class RendererRecoveryController {
     if (this.disposed || this.isWindowGone() || this.deps.isQuitting() || this.deps.isSwitchingServer()) return;
     if (!this.win.isVisible() || this.win.isMinimized()) return;
     this.wasInactiveOrHidden = false;
-    if (trigger === "show" || trigger === "restore") {
-      this.invalidateSurfaceBestEffort();
-    }
     this.scheduleBlankScreenCheck(trigger, this.windowActivateCheckDelayMs);
   }
 
@@ -892,14 +931,12 @@ export class RendererRecoveryController {
 
   private readonly onPowerResume = (): void => {
     if (this.disposed || this.isWindowGone() || this.deps.isQuitting() || this.deps.isSwitchingServer()) return;
-    this.invalidateSurfaceBestEffort();
     this.scheduleBlankScreenCheck("power-resume", this.resumeCheckDelayMs);
   };
 
   private readonly onDisplayChanged = (): void => {
-    if (this.disposed || this.isWindowGone() || this.deps.isQuitting() || this.deps.isSwitchingServer()) return;
-    if (!this.win.isVisible() || this.win.isMinimized()) return;
-    this.invalidateSurfaceBestEffort();
+    if (this.disposed || this.deps.isQuitting() || this.deps.isSwitchingServer()) return;
+    if (!this.isWindowActiveForeground()) return;
     this.scheduleBlankScreenCheck("display-changed", this.displayChangeCheckDelayMs);
   };
 
@@ -1001,6 +1038,7 @@ export class RendererRecoveryController {
         { trigger, url: cur || "<empty>" },
         { windowMs: 5_000 },
       );
+      this.logRecovery(`blank_url trigger=${trigger} url=${cur || "<empty>"}`);
       this.triggerRateLimitedRecovery({ trigger: `blank-url:${trigger}`, clearCache: false });
       return "recovered-blank-url";
     }
@@ -1072,6 +1110,7 @@ export class RendererRecoveryController {
         { trigger },
         { windowMs: 5_000 },
       );
+      this.logRecovery(`blank_dom_confirmed trigger=${trigger}`);
       this.triggerRateLimitedRecovery({ trigger: `blank-dom:${trigger}`, clearCache: true });
       return "recovered-blank-dom";
     } finally {

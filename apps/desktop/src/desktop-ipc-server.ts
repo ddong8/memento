@@ -92,6 +92,9 @@ export function registerAppMiscIpc(handle: IpcHandleRegistrar, deps: AppMiscIpcD
   }));
   handle("app:set-glass", async (_e, enabled: unknown) => {
     const next = enabled !== false;
+    if (next === deps.isGlassEnabled()) {
+      return { enabled: next, nativeGlass: NATIVE_GLASS_SUPPORTED };
+    }
     const updated = { ...deps.getConfig(), glassEnabled: next };
     deps.setConfig(updated);
     deps.applyWindowMaterial();

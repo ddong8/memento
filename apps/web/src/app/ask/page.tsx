@@ -973,7 +973,10 @@ function AskPageContent() {
   ].filter((m) => !configLocked || m.id === executionMode);
 
   return (
-    <div className="w-full flex h-full rounded-none border-0 bg-[var(--aurora-bg)] overflow-hidden relative">
+    <div
+      data-ask-streaming={streaming ? "1" : undefined}
+      className="w-full flex h-full rounded-none border-0 bg-[var(--aurora-bg)] overflow-hidden relative"
+    >
       <OfflineCapsule offline={isOffline} recovered={offlineRecovered} />
 
       <div className="ask-center-pane flex-1 flex flex-col h-full min-w-0 overflow-hidden relative bg-transparent">

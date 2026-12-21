@@ -406,6 +406,7 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
     powerMonitor,
     screen,
     invalidateWindow: invalidateWindowSurface,
+    onDiagnostic: (line) => daemon.log(line),
   });
   rendererRecovery = recovery;
   created.once("closed", () => {
@@ -723,6 +724,9 @@ function setupIpc(): void {
   // The page's light/dark choice for what the system draws: the title bar (Windows), scroll bars, menus, dialogs
   handle("app:set-theme", (_e, theme: unknown) => {
     const next = normalizeDesktopTheme(theme);
+    if (next === desktopThemePreference && nativeTheme.themeSource === next) {
+      return nativeTheme.themeSource;
+    }
     desktopThemePreference = next;
     nativeTheme.themeSource = next;
     try {
@@ -838,6 +842,7 @@ if (!app.requestSingleInstanceLock()) {
     getWindow: () => win,
     getRecoveryController: () => rendererRecovery,
     invalidateWindow: invalidateWindowSurface,
+    onDiagnostic: (line) => daemon.log(line),
   });
   app.on("second-instance", () => showWindow());
   app.on("before-quit", (event) => {

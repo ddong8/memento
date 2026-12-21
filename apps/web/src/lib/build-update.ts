@@ -17,6 +17,7 @@
  */
 
 const CHECK_EVERY_MS = 60_000;
+const VISIBILITY_PROBE_COOLDOWN_MS = 30_000;
 const CHUNK_RELOAD_GUARD_KEY = "memento_chunk_reload_guard";
 const CHUNK_RELOAD_COOLDOWN_MS = 30_000;
 const CHUNK_RELOAD_WINDOW_MS = 120_000;
@@ -218,23 +219,26 @@ async function probeBuild(current: string): Promise<boolean> {
 export function watchForNewBuild(current: string = process.env.MEMENTO_BUILD_ID ?? ""): () => void {
   if (typeof window === "undefined" || !current) return () => {}; // dev or a build without the commit
   currentBuildId = current;
+  let lastVisibilityCheckAt = 0;
   const check = () => {
     if (document.visibilityState === "hidden") return;
     void probeBuild(current);
   };
   const onVisible = () => {
-    if (document.visibilityState === "visible") check();
+    if (document.visibilityState !== "visible") return;
+    const now = Date.now();
+    if (lastVisibilityCheckAt > 0 && now - lastVisibilityCheckAt < VISIBILITY_PROBE_COOLDOWN_MS) return;
+    lastVisibilityCheckAt = now;
+    check();
   };
   const onPageShow = (e: PageTransitionEvent) => {
-    if (e.persisted) check();
+    if (e.persisted) onVisible();
   };
   const timer = setInterval(check, CHECK_EVERY_MS);
-  window.addEventListener("focus", check);
   document.addEventListener("visibilitychange", onVisible);
   window.addEventListener("pageshow", onPageShow);
   return () => {
     clearInterval(timer);
-    window.removeEventListener("focus", check);
     document.removeEventListener("visibilitychange", onVisible);
     window.removeEventListener("pageshow", onPageShow);
   };
@@ -350,8 +354,9 @@ export function resetBuildUpdateStateForTests(): void {
   }
 }
 
-/** Text in a box the user may still send or save: the focused field, or any non-empty textarea. */
+/** Text in a box the user may still send or save, or an active streaming AI answer. */
 function writing(): boolean {
+  if (typeof document !== "undefined" && document.querySelector('[data-ask-streaming="1"]')) return true;
   const el = document.activeElement as HTMLElement | null;
   if (el?.isContentEditable && el.textContent?.trim()) return true;
   if (el instanceof HTMLInputElement && !NOT_TYPED.has(el.type) && el.value.trim()) return true;

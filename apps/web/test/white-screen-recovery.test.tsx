@@ -942,6 +942,41 @@ describe("4) Auth-transition skeleton shell vs public routes", () => {
       expect(authSrc).toMatch(/getMe:[\s\S]*timeoutMs:\s*8_000/);
       const authCtxSrc = readFileSync(resolve(__dirname, "../src/lib/auth-context.tsx"), "utf8");
       expect(authCtxSrc).toContain('window.location.replace("/auth/login")');
+
+      // Verify watchForNewBuild does NOT reload on routine Alt+Tab focus or while an AI response is streaming
+      reloadMock.mockClear();
+      const fetchSpy = vi.fn(async () => new Response("new-build-id-2", { status: 200, headers: { "content-type": "text/plain" } }));
+      vi.stubGlobal("fetch", fetchSpy);
+      resetBuildUpdateStateForTests();
+      const stopWatch = watchForNewBuild("old-build-id");
+      try {
+        window.dispatchEvent(new Event("focus"));
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(fetchSpy).not.toHaveBeenCalled();
+        expect(reloadMock).not.toHaveBeenCalled();
+
+        // While streaming is active, visibilitychange marks stale without interrupting the stream
+        document.body.innerHTML = '<div data-ask-streaming="1"></div>';
+        Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(reloadMock).not.toHaveBeenCalled();
+
+        // Rapid second visibilitychange within 30s cooldown does not spam /build-id
+        document.dispatchEvent(new Event("visibilitychange"));
+        await Promise.resolve();
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+        // Once streaming finishes, route change reloadIfNewBuild reloads cleanly
+        document.body.innerHTML = "";
+        reloadIfNewBuild();
+        expect(reloadMock).toHaveBeenCalledTimes(1);
+      } finally {
+        stopWatch();
+      }
     } finally {
       vi.useRealTimers();
     }

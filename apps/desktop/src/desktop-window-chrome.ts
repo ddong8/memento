@@ -124,16 +124,21 @@ export function buildTitleBarOverlay(dark: boolean, width?: number): Electron.Ti
   };
 }
 
+const appliedWindowMaterial = new WeakMap<BrowserWindow, string>();
+
 export function applyWindowMaterialTo(
   w: BrowserWindow | undefined,
   opts: { backgroundColor: string; glassEnabled: boolean; hardwareAccelerationDisabled?: boolean },
 ): void {
   if (!w || w.isDestroyed()) return;
   const glass = NATIVE_GLASS_SUPPORTED && opts.glassEnabled && !opts.hardwareAccelerationDisabled;
+  const materialKey = `${process.platform}:${opts.backgroundColor}:${glass ? "1" : "0"}`;
+  if (appliedWindowMaterial.get(w) === materialKey) return;
   if (process.platform === "darwin") {
     try {
       w.setVibrancy(null);
       w.setBackgroundColor(opts.backgroundColor);
+      appliedWindowMaterial.set(w, materialKey);
     } catch (err) {
       logDesktopDiagIfUnexpected("window_chrome.apply_material_darwin", err);
     }
@@ -145,6 +150,7 @@ export function applyWindowMaterialTo(
       // never flashes a transparent black rectangle before first paint.
       w.setBackgroundColor(opts.backgroundColor);
       w.setBackgroundMaterial(glass ? "mica" : "none");
+      appliedWindowMaterial.set(w, materialKey);
     } catch (err) {
       logDesktopDiagIfUnexpected("window_chrome.apply_material_win11", err);
     }
@@ -152,6 +158,7 @@ export function applyWindowMaterialTo(
   }
   try {
     w.setBackgroundColor(opts.backgroundColor);
+    appliedWindowMaterial.set(w, materialKey);
   } catch (err) {
     logDesktopDiagIfUnexpected("window_chrome.apply_background", err);
   }

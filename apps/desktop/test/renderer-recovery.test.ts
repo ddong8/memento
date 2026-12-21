@@ -62,6 +62,7 @@ import {
   RESUME_BLANK_CHECK_DELAY_MS,
   shouldDisableHardwareAcceleration,
   UNRESPONSIVE_GRACE_MS,
+  UNRESPONSIVE_PING_TIMEOUT_MS,
   WINDOW_ACTIVATE_BLANK_CHECK_DELAY_MS,
   type BlankDomSnapshot,
   type GpuChildProcessAppLike,
@@ -69,7 +70,7 @@ import {
   type ScreenLike,
   type StartupGpuAppLike,
 } from "../src/desktop-renderer-recovery";
-import { buildMainWindowBaseOptions, invalidateWindowSurface } from "../src/desktop-window-chrome";
+import { applyWindowMaterialTo, buildMainWindowBaseOptions, invalidateWindowSurface } from "../src/desktop-window-chrome";
 
 const APP_ORIGIN = "https://mem.ihasy.com";
 const isCurrentServer = (url: string) => url.startsWith(APP_ORIGIN);
@@ -431,12 +432,24 @@ describe("Desktop Electron white-screen & crash self-healing", () => {
       ctrl.dispose();
     });
 
-    it("cancels unresponsive 15s grace timer on responsive/render-process-gone/closed and recovers when still hung after 15s", async () => {
+    it("ignores occluded/unfocused unresponsive events, skips reload if JS liveness ping replies, and escalates genuine deadlocks", async () => {
       vi.useFakeTimers();
-      const fake = createFakeWindow({ visible: true, minimized: false });
+      let pingResult: "hang" | "alive" = "hang";
+      const fake = createFakeWindow({
+        visible: true,
+        minimized: false,
+        focused: true,
+        execImpl: (script) => {
+          if (script === "1") {
+            return pingResult === "alive" ? Promise.resolve(1) : new Promise(() => {});
+          }
+          return Promise.resolve(HEALTHY_SNAPSHOT);
+        },
+      });
       const pm = new EventEmitter() as unknown as PowerMonitorLike;
       const recover = vi.fn();
       const loadOffline = vi.fn(async () => {});
+      const diagLines: string[] = [];
 
       const ctrl = bindRendererRecovery(fake.win, {
         isQuitting: () => false,
@@ -445,41 +458,50 @@ describe("Desktop Electron white-screen & crash self-healing", () => {
         recoverWindowToCurrentServer: recover,
         loadOfflinePage: loadOffline,
         powerMonitor: pm,
+        onDiagnostic: (line) => diagLines.push(line),
       });
 
-      // Responsive before 15s cancels recovery
+      // Responsive before grace window cancels recovery
       fake.winEmitter.emit("unresponsive");
       await vi.advanceTimersByTimeAsync(UNRESPONSIVE_GRACE_MS - 1_000);
       fake.winEmitter.emit("responsive");
       await vi.advanceTimersByTimeAsync(5_000);
       expect(recover).not.toHaveBeenCalled();
 
-      // Hidden window after 15s does not recover
+      // Occluded/unfocused window (common on Windows when behind another app) must NOT trigger reload
+      fake.setState({ visible: true, minimized: false, focused: false });
       fake.winEmitter.emit("unresponsive");
-      fake.setState({ visible: false });
-      await vi.advanceTimersByTimeAsync(UNRESPONSIVE_GRACE_MS + 50);
+      await vi.advanceTimersByTimeAsync(UNRESPONSIVE_GRACE_MS + UNRESPONSIVE_PING_TIMEOUT_MS + 100);
       expect(recover).not.toHaveBeenCalled();
 
-      // Visible window still hung after 15s stops current load and triggers recovery (1st attempt)
-      fake.setState({ visible: true, minimized: false });
+      // Focused window whose renderer already unblocked (JS ping returns 1) must NOT trigger reload
+      pingResult = "alive";
+      fake.setState({ visible: true, minimized: false, focused: true });
+      fake.winEmitter.emit("unresponsive");
+      await vi.advanceTimersByTimeAsync(UNRESPONSIVE_GRACE_MS + 100);
+      expect(recover).not.toHaveBeenCalled();
+
+      // Focused window genuinely hung (JS ping also times out) stops current load and recovers (1st attempt)
+      pingResult = "hang";
       fake.winEmitter.emit("unresponsive");
       await vi.advanceTimersByTimeAsync(UNRESPONSIVE_GRACE_MS - 100);
       expect(recover).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(150);
+      await vi.advanceTimersByTimeAsync(100 + UNRESPONSIVE_PING_TIMEOUT_MS + 50);
       expect(fake.stop).toHaveBeenCalledTimes(1);
       expect(recover).toHaveBeenCalledTimes(1);
       expect(fake.forcefullyCrashRenderer).not.toHaveBeenCalled();
+      expect(diagLines.some((l) => l.includes("renderer_unresponsive"))).toBe(true);
 
-      // 2nd consecutive unresponsive timeout escalates to forcefullyCrashRenderer() to break JS deadlocks
+      // 2nd consecutive genuine deadlock escalates to forcefullyCrashRenderer() to break JS deadlocks
       fake.winEmitter.emit("unresponsive");
-      await vi.advanceTimersByTimeAsync(UNRESPONSIVE_GRACE_MS + 50);
+      await vi.advanceTimersByTimeAsync(UNRESPONSIVE_GRACE_MS + UNRESPONSIVE_PING_TIMEOUT_MS + 50);
       expect(fake.forcefullyCrashRenderer).toHaveBeenCalledTimes(1);
 
       // render-process-gone resets consecutive counter and cancels any pending unresponsive timer
       fake.winEmitter.emit("unresponsive");
       await vi.advanceTimersByTimeAsync(5_000);
       fake.wcEmitter.emit("render-process-gone", {}, { reason: "clean-exit", exitCode: 0 });
-      await vi.advanceTimersByTimeAsync(UNRESPONSIVE_GRACE_MS + 1_000);
+      await vi.advanceTimersByTimeAsync(UNRESPONSIVE_GRACE_MS + UNRESPONSIVE_PING_TIMEOUT_MS + 1_000);
       expect(recover).toHaveBeenCalledTimes(1);
       expect(fake.forcefullyCrashRenderer).toHaveBeenCalledTimes(1);
 
@@ -840,16 +862,18 @@ describe("Desktop Electron white-screen & crash self-healing", () => {
       expect(fake.executeJavaScript).not.toHaveBeenCalled();
     });
 
-    it("invalidates compositor on wake/display-change/show, catches foreground & in-page blanks, and bounds hung loadURL with timeout", async () => {
+    it("avoids non-OSR invalidate() on routine show/display changes, deduplicates window material, catches foreground blanks only when focused, and bounds hung loadURL", async () => {
       vi.useFakeTimers();
       const fake = createFakeWindow({
         url: `${APP_ORIGIN}/ask`,
+        focused: true,
         execImpl: async () => BLANK_SNAPSHOT,
       });
       const pmEmitter = new EventEmitter();
       const screenEmitter = new EventEmitter();
       const recover = vi.fn();
       const loadOffline = vi.fn(async () => {});
+      const diagLines: string[] = [];
 
       const ctrl = bindRendererRecovery(fake.win, {
         isQuitting: () => false,
@@ -860,21 +884,23 @@ describe("Desktop Electron white-screen & crash self-healing", () => {
         powerMonitor: pmEmitter as unknown as PowerMonitorLike,
         screen: screenEmitter as unknown as ScreenLike,
         invalidateWindow: invalidateWindowSurface,
+        onDiagnostic: (line) => diagLines.push(line),
         foregroundWatchdogMs: FOREGROUND_BLANK_WATCHDOG_MS,
       });
 
-      // 1) display-metrics-changed immediately invalidates compositor surface and triggers blank check
+      // 1) display-metrics-changed while focused triggers blank check without non-OSR invalidate()
       screenEmitter.emit("display-metrics-changed");
-      expect(fake.invalidate).toHaveBeenCalledTimes(1);
+      expect(fake.invalidate).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(DISPLAY_CHANGE_BLANK_CHECK_DELAY_MS + BLANK_CONFIRM_DELAY_MS + 50);
       expect(recover).toHaveBeenCalledTimes(1);
+      expect(diagLines.some((l) => l.includes("blank_dom_confirmed"))).toBe(true);
 
-      // 2) hide -> show invalidates compositor surface immediately
+      // 2) hide -> show does NOT call non-OSR invalidate()
       await vi.advanceTimersByTimeAsync(BLANK_PROBE_COOLDOWN_MS + 100);
       fake.executeJavaScript.mockImplementation(async () => HEALTHY_SNAPSHOT);
       fake.winEmitter.emit("hide");
       fake.winEmitter.emit("show");
-      expect(fake.invalidate).toHaveBeenCalledTimes(2);
+      expect(fake.invalidate).not.toHaveBeenCalled();
 
       // 3) did-navigate-in-page triggers blank check after settle delay
       await vi.advanceTimersByTimeAsync(BLANK_PROBE_COOLDOWN_MS + 100);
@@ -883,8 +909,13 @@ describe("Desktop Electron white-screen & crash self-healing", () => {
       await vi.advanceTimersByTimeAsync(DID_FINISH_LOAD_BLANK_CHECK_DELAY_MS + BLANK_CONFIRM_DELAY_MS + 50);
       expect(recover).toHaveBeenCalledTimes(2);
 
-      // 4) Continuous foreground window (never blurred/hidden) is caught by 120s foreground watchdog
-      await vi.advanceTimersByTimeAsync(RECOVERY_WINDOW_MS + FOREGROUND_BLANK_WATCHDOG_MS + BLANK_CONFIRM_DELAY_MS + 100);
+      // 4) Unfocused/occluded window is skipped by foreground watchdog; focused window is caught
+      fake.setState({ focused: false });
+      await vi.advanceTimersByTimeAsync(FOREGROUND_BLANK_WATCHDOG_MS + BLANK_CONFIRM_DELAY_MS + 100);
+      expect(recover).toHaveBeenCalledTimes(2);
+
+      fake.setState({ focused: true });
+      await vi.advanceTimersByTimeAsync(FOREGROUND_BLANK_WATCHDOG_MS + BLANK_CONFIRM_DELAY_MS + 100);
       expect(recover).toHaveBeenCalledTimes(3);
 
       // Dispose unbinds screen listeners & foreground watchdog cleanly
@@ -893,7 +924,23 @@ describe("Desktop Electron white-screen & crash self-healing", () => {
       expect(screenEmitter.listenerCount("display-metrics-changed")).toBe(0);
       expect(fake.wcEmitter.listenerCount("did-navigate-in-page")).toBe(0);
 
-      // 5) loadAppUrlWithRetry bounds a hung w.loadURL() with timeout, calls stop(), and falls back to offline.html
+      // 5) applyWindowMaterialTo deduplicates identical background/material calls on the same window
+      const setBg = vi.fn();
+      const setVib = vi.fn();
+      const setMat = vi.fn();
+      const matWin = {
+        isDestroyed: () => false,
+        setBackgroundColor: setBg,
+        setVibrancy: setVib,
+        setBackgroundMaterial: setMat,
+      } as unknown as Electron.BrowserWindow;
+      applyWindowMaterialTo(matWin, { backgroundColor: "#F7F9FC", glassEnabled: true });
+      applyWindowMaterialTo(matWin, { backgroundColor: "#F7F9FC", glassEnabled: true });
+      expect(setBg).toHaveBeenCalledTimes(1);
+      applyWindowMaterialTo(matWin, { backgroundColor: "#10121B", glassEnabled: true });
+      expect(setBg).toHaveBeenCalledTimes(2);
+
+      // 6) loadAppUrlWithRetry bounds a hung w.loadURL() with timeout, calls stop(), and falls back to offline.html
       const hungWin = createFakeWindow({ url: `${APP_ORIGIN}/ask` });
       hungWin.loadURL.mockImplementation(() => new Promise<void>(() => {}));
       const offlineFallback = vi.fn(async () => {});

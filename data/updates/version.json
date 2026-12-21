@@ -1,7 +1,8 @@
 {
   "version": "1.0.231",
   "title": "Memento v1.0.231",
-  "release_notes": "1) 桌面端 GPU 合成层防静默白屏加固：移除强行绕过 Chromium 驱动黑名单的实验性 --enable-zero-copy / --enable-gpu-rasterization 开关，改用 Electron/Chromium 官方默认硬件加速（保留连续 GPU 崩溃自动降级软件渲染）；并在系统休眠唤醒、外接显示器变更与窗口从托盘/后台恢复时主动刷新合成器表面。\n2) 恢复通道防死锁与卡死强杀兜底：为 loadAppUrlWithRetry 增加 25 秒导航超时保护与 stop() 中断，避免半开网络永久锁死恢复通道；渲染进程连续无响应超时自动升级为 forcefullyCrashRenderer() 重建进程；补齐前台常开窗口 120 秒低频看门狗与 SPA 页内导航白屏巡检。\n3) 前端鉴权唤醒防卡死与静态清单全量拦截：为 /api/auth/me（8s）与 /api/auth/refresh（10s）增加请求超时，防止休眠唤醒半开连接导致长期停留骨架屏；未登录跳转增加 4 秒硬跳转兜底；全局 ChunkLoadError 拦截范围扩展至全部 /_next/static/*.js/.mjs/.css 静态资源。",
+  "release_notes_version": "1.0.232",
+  "release_notes": "1) 消除切回应用时的重复焦点重绘与 Mica/磁盘风暴（Windows/macOS/Linux）：ThemeProvider 与桌面端 app:set-theme / app:set-glass / applyWindowMaterialTo 全链路幂等去重，切回窗口不再重复重置 Windows 11 Mica 材质或高频写盘；移除常规切回窗口与虚拟显示器变更时的非 OSR webContents.invalidate() 调用。\n2) 消除后台遮挡窗口误判卡死导致的切回整页刷新（Windows/macOS/Linux）：unresponsive 与前台白屏看门狗仅在窗口真实获焦时生效，卡死恢复前先执行 3 秒 JS 活性探测确认未恢复才重载，同时窗口激活白屏巡检延后至 1.5 秒并把所有自愈事件写入桌面端日志便于溯源。\n3) 消除发版元数据提交触发的全端误刷新（Windows/macOS/Linux/iOS/Android/Web）：部署流水线在非前端改动时不再重建 web 镜像（避免 MEMENTO_BUILD_ID 无故变化）；watchForNewBuild 移除冗余 focus 监听、对切回前台探测增加 30 秒节流，并在 AI 流式回答进行中禁止打断刷新。",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.231-win-x64.zip",

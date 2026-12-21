@@ -28,6 +28,12 @@ on:
       - ".dockerignore"
       - ".github/workflows/deploy.yml"
   workflow_dispatch:
+    inputs:
+      force_rebuild:
+        description: "Force rebuild server and web images even if their inputs did not change"
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: deploy-${{ github.ref }}
@@ -56,6 +62,7 @@ jobs:
       - id: diff
         env:
           EVENT: ${{ github.event_name }}
+          FORCE_REBUILD: ${{ inputs.force_rebuild == true }}
         run: |
           SERVER_PATHS="packages/server :(exclude)packages/server/embedded :(exclude)packages/server/test packages/core scripts/project_blueprint.mjs scripts/legacy deploy/bootstrap data/updates package.json package-lock.json .dockerignore .github/workflows/deploy.yml"
           WEB_PATHS="apps/web packages/core package.json package-lock.json .dockerignore .github/workflows/deploy.yml"
@@ -65,8 +72,8 @@ jobs:
           changed() {
             local image=$1; shift
             local base; base=$(deployed_tag "$image"); base="${base#ts-}"
-            if [ "$EVENT" != "push" ] || [ -z "$base" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
-              echo "$image: 全部构建(线上 tag: ${base:-无})" >&2; echo true; return
+            if [ "$FORCE_REBUILD" = "true" ] || [ -z "$base" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+              echo "$image: 全部构建(线上 tag: ${base:-无}, force=$FORCE_REBUILD)" >&2; echo true; return
             fi
             if git diff --quiet "$base" HEAD -- "$@"; then
               echo "$image: 线上 $base 之后没有改动,不构建" >&2; echo false

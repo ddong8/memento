@@ -101,6 +101,35 @@ export async function detachWindowToBootingPage(
   await runWithTimeout(() => finalWin.loadURL("about:blank"), 1_500);
 }
 
+export const LOAD_URL_TIMEOUT_MS = 25_000;
+export const OFFLINE_FALLBACK_TIMEOUT_MS = 5_000;
+
+async function loadUrlWithTimeout(w: BrowserWindow, url: string, timeoutMs: number): Promise<void> {
+  if (timeoutMs <= 0) {
+    await w.loadURL(url);
+    return;
+  }
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      try {
+        if (!w.isDestroyed() && w.webContents && !w.webContents.isDestroyed() && typeof w.webContents.stop === "function") {
+          w.webContents.stop();
+        }
+      } catch {
+        // best-effort cancel of hung navigation
+      }
+      reject(new Error(`loadURL timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+    timer.unref?.();
+  });
+  try {
+    await Promise.race([w.loadURL(url), timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function loadAppUrlWithRetry(opts: {
   getWindow: () => BrowserWindow | undefined;
   target?: string;
@@ -110,6 +139,7 @@ export async function loadAppUrlWithRetry(opts: {
   handoffUrl: (route: string) => Promise<string | undefined>;
   isCurrentServerUrl: (url: string) => boolean;
   loadOfflinePage: () => Promise<void>;
+  loadTimeoutMs?: number;
 }): Promise<void> {
   const initial = opts.getWindow();
   if (!initial || initial.isDestroyed()) return;
@@ -119,11 +149,12 @@ export async function loadAppUrlWithRetry(opts: {
     hasToken: opts.hasToken,
   });
   const url = (await opts.handoffUrl(route)) ?? `${opts.serverOrigin()}${route}`;
+  const loadTimeoutMs = opts.loadTimeoutMs ?? LOAD_URL_TIMEOUT_MS;
   for (let attempt = 0; attempt < 3; attempt++) {
     const w = opts.getWindow();
     if (!w || w.isDestroyed()) return;
     try {
-      await w.loadURL(url);
+      await loadUrlWithTimeout(w, url, loadTimeoutMs);
       return;
     } catch (err) {
       const current = opts.getWindow();
@@ -139,7 +170,7 @@ export async function loadAppUrlWithRetry(opts: {
       break;
     }
   }
-  await opts.loadOfflinePage().catch(() => {});
+  await runWithTimeout(() => opts.loadOfflinePage(), OFFLINE_FALLBACK_TIMEOUT_MS).catch(() => {});
 }
 
 export async function navigateWindowToPath(opts: {

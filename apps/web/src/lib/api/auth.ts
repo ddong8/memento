@@ -26,7 +26,7 @@ export const authApi = {
       method: "POST",
       body: JSON.stringify({ email, password }),
     }),
-  getMe: (token: string) => apiFetch<UserInfo>("/api/auth/me", { token }),
+  getMe: (token: string) => apiFetch<UserInfo>("/api/auth/me", { token, timeoutMs: 8_000 }),
   updateProfile: (token: string, data: { name?: string | null; avatar_url?: string | null }) =>
     apiFetch<UserInfo>("/api/auth/me", {
       method: "PATCH",
@@ -60,6 +60,7 @@ export const authApi = {
     apiFetch<TokenResponse>("/api/auth/refresh", {
       method: "POST",
       token,
+      timeoutMs: 10_000,
       ...(refreshToken ? { body: JSON.stringify({ refresh_token: refreshToken }) } : {}),
     }),
   logout: (token: string) =>

@@ -13,6 +13,7 @@ import {
   _getToken,
   clearStoredRefreshToken,
   getStoredRefreshToken,
+  isServerSwitchingInProgress,
   setStoredRefreshToken,
   subscribeAuthSessionChange,
   trySingleFlightRefresh,
@@ -294,10 +295,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Redirect to login if not authenticated and not on a public page.
   // /s/<token> is a share URL — recipient has no account, must stay public.
+  // Also arm a 4s hard-navigation fallback in case a stale App Router RSC transition stalls.
   useEffect(() => {
     const isSharePrefix = pathname.startsWith("/s/") || pathname === "/s";
     if (!loading && !token && !PUBLIC_PATHS.includes(pathname) && !isSharePrefix) {
       router.replace("/auth/login");
+      const fallbackTimer = window.setTimeout(() => {
+        if (isServerSwitchingInProgress()) return;
+        const curPath = window.location.pathname;
+        if (!PUBLIC_PATHS.includes(curPath) && !curPath.startsWith("/s/") && curPath !== "/s") {
+          window.location.replace("/auth/login");
+        }
+      }, 4_000);
+      return () => window.clearTimeout(fallbackTimer);
     }
   }, [loading, token, pathname, router]);
 

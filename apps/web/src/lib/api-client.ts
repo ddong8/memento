@@ -72,6 +72,7 @@ export const api = {
     apiFetch<TokenResponse>("/api/auth/refresh", {
       method: "POST",
       token,
+      timeoutMs: 10_000,
       ...(refreshToken ? { body: JSON.stringify({ refresh_token: refreshToken }) } : {}),
     }),
   updateAskConversation: (

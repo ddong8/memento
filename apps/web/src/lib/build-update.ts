@@ -275,7 +275,8 @@ export async function recoverFromChunkError(
 
 function isNextChunkAssetUrl(url: string): boolean {
   if (!url) return false;
-  return url.includes("/_next/static/chunks/") || url.includes("/_next/static/css/");
+  if (url.includes("/_next/static/chunks/") || url.includes("/_next/static/css/")) return true;
+  return url.includes("/_next/static/") && /\.(?:js|mjs|css)(?:[?#]|$)/i.test(url);
 }
 
 /**

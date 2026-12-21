@@ -1,7 +1,8 @@
 {
   "version": "1.0.230",
   "title": "Memento v1.0.230",
-  "release_notes": "1) 桌面端渲染与 GPU 崩溃自愈体系：新增 render-process-gone 分级自愈（350ms/1.5s 清缓存/3s 清缓存，60 秒滑窗熔断至离线恢复页）、unresponsive 15 秒宽限自动恢复与 child-process-gone GPU 崩溃即时重绘及跨重启软件渲染降级（7 天或升级后自动恢复）。\n2) 桌面端 5xx/失败盲区与主动白屏看门狗：补齐主框架 HTTP 502/503/504 自动重试、空 URL/about:blank 恢复及休眠唤醒/切回窗口后的双探针只读空 DOM 巡检自愈，彻底消除运行中停留在空白页面的风险。\n3) 前端全局 ChunkLoadError 自愈与 Service Worker 加固：接入全局脚本/CSS/动态模块加载失败捕获与防死循环自动刷新，Sidebar/Header/弹窗及应用外壳全量 ErrorBoundary 隔离；Service Worker 升级至 memento-static-v5（220 条缓存上限、HTML 误缓存拦截与断网零未处理异常）；受保护路由鉴权过渡态改用主题骨架壳层，消除切页与重启白屏闪烁。",
+  "release_notes_version": "1.0.231",
+  "release_notes": "1) 桌面端 GPU 合成层防静默白屏加固：移除强行绕过 Chromium 驱动黑名单的实验性 --enable-zero-copy / --enable-gpu-rasterization 开关，改用 Electron/Chromium 官方默认硬件加速（保留连续 GPU 崩溃自动降级软件渲染）；并在系统休眠唤醒、外接显示器变更与窗口从托盘/后台恢复时主动刷新合成器表面。\n2) 恢复通道防死锁与卡死强杀兜底：为 loadAppUrlWithRetry 增加 25 秒导航超时保护与 stop() 中断，避免半开网络永久锁死恢复通道；渲染进程连续无响应超时自动升级为 forcefullyCrashRenderer() 重建进程；补齐前台常开窗口 120 秒低频看门狗与 SPA 页内导航白屏巡检。\n3) 前端鉴权唤醒防卡死与静态清单全量拦截：为 /api/auth/me（8s）与 /api/auth/refresh（10s）增加请求超时，防止休眠唤醒半开连接导致长期停留骨架屏；未登录跳转增加 4 秒硬跳转兜底；全局 ChunkLoadError 拦截范围扩展至全部 /_next/static/*.js/.mjs/.css 静态资源。",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.230-win-x64.zip",

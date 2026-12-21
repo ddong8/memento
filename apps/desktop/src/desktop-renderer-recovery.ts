@@ -1,4 +1,10 @@
-import { powerMonitor as electronPowerMonitor, type BrowserWindow, type Details, type RenderProcessGoneDetails } from "electron";
+import {
+  powerMonitor as electronPowerMonitor,
+  screen as electronScreen,
+  type BrowserWindow,
+  type Details,
+  type RenderProcessGoneDetails,
+} from "electron";
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { logDesktopDiagIfUnexpected } from "./diag-log";
@@ -26,7 +32,9 @@ export const BLANK_CONFIRM_DELAY_MS = 1_500;
 export const RESUME_BLANK_CHECK_DELAY_MS = 1_800;
 export const DID_FINISH_LOAD_BLANK_CHECK_DELAY_MS = 3_000;
 export const WINDOW_ACTIVATE_BLANK_CHECK_DELAY_MS = 300;
+export const DISPLAY_CHANGE_BLANK_CHECK_DELAY_MS = 800;
 export const GPU_RESET_BLANK_CHECK_DELAY_MS = 1_200;
+export const FOREGROUND_BLANK_WATCHDOG_MS = 120_000;
 export const CLEAR_CACHE_TIMEOUT_MS = 3_000;
 
 const CLOCK_SKEW_TOLERANCE_MS = 60_000;
@@ -64,6 +72,14 @@ export interface GpuChildProcessAppLike {
 export interface PowerMonitorLike {
   on(event: "resume", listener: () => void): unknown;
   removeListener(event: "resume", listener: () => void): unknown;
+}
+
+export interface ScreenLike {
+  on(event: "display-metrics-changed" | "display-added" | "display-removed", listener: (...args: unknown[]) => void): unknown;
+  removeListener(
+    event: "display-metrics-changed" | "display-added" | "display-removed",
+    listener: (...args: unknown[]) => void,
+  ): unknown;
 }
 
 export interface BlankDomSnapshot {
@@ -262,8 +278,10 @@ export function recordGpuProcessCrash(opts: {
 
 /**
  * Must run at the very top of Electron `main.ts` BEFORE `app.whenReady()`.
- * Safely checks `gpu-fallback.json` in `userData` and either disables hardware acceleration
- * or appends GPU rasterization / zero-copy flags.
+ * Safely checks `gpu-fallback.json` in `userData` and disables hardware acceleration after repeated
+ * GPU crashes. Otherwise relies on Chromium's tested default hardware acceleration & GPU blocklist
+ * (avoiding forced experimental `--enable-zero-copy` / `--enable-gpu-rasterization` switches that
+ * can trigger silent blank compositor IOSurfaces on macOS after wake or display changes).
  */
 export function applyStartupHardwareAccelerationPolicy(
   appLike: StartupGpuAppLike,
@@ -294,8 +312,6 @@ export function applyStartupHardwareAccelerationPolicy(
     return { softwareFallback: true };
   }
 
-  appLike.commandLine.appendSwitch("enable-gpu-rasterization");
-  appLike.commandLine.appendSwitch("enable-zero-copy");
   return { softwareFallback: false };
 }
 
@@ -398,6 +414,8 @@ export interface RendererRecoveryDeps {
   recoverWindowToCurrentServer: () => void;
   loadOfflinePage: () => Promise<void>;
   powerMonitor?: PowerMonitorLike | null;
+  screen?: ScreenLike | null;
+  invalidateWindow?: (w: BrowserWindow | undefined) => boolean;
   now?: () => number;
   recoveryWindowMs?: number;
   maxAutoRecoveries?: number;
@@ -411,8 +429,10 @@ export interface RendererRecoveryDeps {
   blankProbeTimeoutMs?: number;
   blankConfirmDelayMs?: number;
   resumeCheckDelayMs?: number;
+  displayChangeCheckDelayMs?: number;
   didFinishLoadCheckDelayMs?: number;
   windowActivateCheckDelayMs?: number;
+  foregroundWatchdogMs?: number;
 }
 
 /**
@@ -424,6 +444,7 @@ export class RendererRecoveryController {
   private wasInactiveOrHidden: boolean;
   private recoveryTimestamps: number[] = [];
   private http5xxTimestamps: number[] = [];
+  private consecutiveUnresponsiveCount = 0;
   private failLoadRetryCount = 0;
   private lastFailLoadRetryAt: number | null = null;
   private lastMainFrameHttpStatus: number | null = null;
@@ -439,8 +460,10 @@ export class RendererRecoveryController {
   private blankCheckPendingBypassCooldown = false;
   private blankConfirmTimer: ReturnType<typeof setTimeout> | null = null;
   private blankConfirmResolve: ((proceed: boolean) => void) | null = null;
+  private foregroundWatchdogTimer: ReturnType<typeof setInterval> | null = null;
 
   private readonly powerMonitor: PowerMonitorLike | null;
+  private readonly screen: ScreenLike | null;
   private readonly now: () => number;
   private readonly recoveryWindowMs: number;
   private readonly maxAutoRecoveries: number;
@@ -454,14 +477,17 @@ export class RendererRecoveryController {
   private readonly blankProbeTimeoutMs: number;
   private readonly blankConfirmDelayMs: number;
   private readonly resumeCheckDelayMs: number;
+  private readonly displayChangeCheckDelayMs: number;
   private readonly didFinishLoadCheckDelayMs: number;
   private readonly windowActivateCheckDelayMs: number;
+  private readonly foregroundWatchdogMs: number;
 
   constructor(
     private readonly win: BrowserWindow,
     private readonly deps: RendererRecoveryDeps,
   ) {
     this.powerMonitor = deps.powerMonitor === undefined ? electronPowerMonitor : deps.powerMonitor;
+    this.screen = deps.screen === undefined ? (electronScreen ?? null) : deps.screen;
     this.now = deps.now ?? (() => Date.now());
     this.recoveryWindowMs = deps.recoveryWindowMs ?? RECOVERY_WINDOW_MS;
     this.maxAutoRecoveries = deps.maxAutoRecoveries ?? MAX_AUTO_RECOVERIES_PER_WINDOW;
@@ -475,8 +501,10 @@ export class RendererRecoveryController {
     this.blankProbeTimeoutMs = deps.blankProbeTimeoutMs ?? BLANK_PROBE_TIMEOUT_MS;
     this.blankConfirmDelayMs = deps.blankConfirmDelayMs ?? BLANK_CONFIRM_DELAY_MS;
     this.resumeCheckDelayMs = deps.resumeCheckDelayMs ?? RESUME_BLANK_CHECK_DELAY_MS;
+    this.displayChangeCheckDelayMs = deps.displayChangeCheckDelayMs ?? DISPLAY_CHANGE_BLANK_CHECK_DELAY_MS;
     this.didFinishLoadCheckDelayMs = deps.didFinishLoadCheckDelayMs ?? DID_FINISH_LOAD_BLANK_CHECK_DELAY_MS;
     this.windowActivateCheckDelayMs = deps.windowActivateCheckDelayMs ?? WINDOW_ACTIVATE_BLANK_CHECK_DELAY_MS;
+    this.foregroundWatchdogMs = deps.foregroundWatchdogMs ?? FOREGROUND_BLANK_WATCHDOG_MS;
 
     this.wasInactiveOrHidden = false;
     this.bindEvents();
@@ -486,9 +514,26 @@ export class RendererRecoveryController {
     return this.win.isDestroyed() || !this.win.webContents || this.win.webContents.isDestroyed();
   }
 
+  private invalidateSurfaceBestEffort(): void {
+    if (this.disposed || this.isWindowGone() || !this.win.isVisible() || this.win.isMinimized()) return;
+    if (this.deps.invalidateWindow) {
+      this.deps.invalidateWindow(this.win);
+      return;
+    }
+    const wc = this.win.webContents;
+    if (typeof wc.invalidate === "function") {
+      try {
+        wc.invalidate();
+      } catch (err) {
+        logDesktopDiagIfUnexpected("recovery.invalidate_surface", err);
+      }
+    }
+  }
+
   private bindEvents(): void {
     this.win.webContents.on("render-process-gone", this.onRenderProcessGone);
     this.win.webContents.on("did-navigate", this.onDidNavigate);
+    this.win.webContents.on("did-navigate-in-page", this.onDidNavigateInPage);
     this.win.webContents.on("did-fail-load", this.onDidFailLoad);
     this.win.webContents.on("did-finish-load", this.onDidFinishLoad);
 
@@ -508,6 +553,33 @@ export class RendererRecoveryController {
       } catch (err) {
         logDesktopDiagIfUnexpected("recovery.power_monitor_bind", err);
       }
+    }
+
+    if (this.screen && typeof this.screen.on === "function") {
+      try {
+        this.screen.on("display-metrics-changed", this.onDisplayChanged);
+        this.screen.on("display-added", this.onDisplayChanged);
+        this.screen.on("display-removed", this.onDisplayChanged);
+      } catch (err) {
+        logDesktopDiagIfUnexpected("recovery.screen_bind", err);
+      }
+    }
+
+    if (this.foregroundWatchdogMs > 0) {
+      this.foregroundWatchdogTimer = setInterval(() => {
+        if (
+          this.disposed ||
+          this.deps.isQuitting() ||
+          this.deps.isSwitchingServer() ||
+          this.isWindowGone() ||
+          !this.win.isVisible() ||
+          this.win.isMinimized()
+        ) {
+          return;
+        }
+        void this.checkAndHealBlankScreen("foreground-watchdog");
+      }, this.foregroundWatchdogMs);
+      this.foregroundWatchdogTimer.unref?.();
     }
   }
 
@@ -596,6 +668,7 @@ export class RendererRecoveryController {
 
   private readonly onRenderProcessGone = (_event: Electron.Event, details: RenderProcessGoneDetails): void => {
     this.unresponsiveTimer = this.clearTimer(this.unresponsiveTimer);
+    this.consecutiveUnresponsiveCount = 0;
     if (this.disposed || this.deps.isQuitting()) return;
     if (!details || details.reason === "clean-exit") return;
 
@@ -627,12 +700,37 @@ export class RendererRecoveryController {
       ) {
         return;
       }
+      this.consecutiveUnresponsiveCount += 1;
+      const attempt = this.consecutiveUnresponsiveCount;
       logDesktopDiagIfUnexpected(
         "recovery.renderer_unresponsive",
         new Error(`Renderer remained unresponsive for ${this.unresponsiveGraceMs}ms`),
-        { graceMs: this.unresponsiveGraceMs },
+        { graceMs: this.unresponsiveGraceMs, attempt },
         { windowMs: 5_000 },
       );
+
+      // 2nd+ consecutive hang means a same-origin navigation couldn't unblock a wedged JS thread:
+      // terminate the deadlocked renderer so `render-process-gone` spawns a clean process (or trips breaker).
+      const wc = this.win.webContents as Electron.WebContents & {
+        forcefullyCrashRenderer?: () => void;
+        stop?: () => void;
+      };
+      if (attempt >= 2 && typeof wc.forcefullyCrashRenderer === "function") {
+        try {
+          wc.forcefullyCrashRenderer();
+          return;
+        } catch (err) {
+          logDesktopDiagIfUnexpected("recovery.forcefully_crash_renderer", err);
+        }
+      }
+
+      if (typeof wc.stop === "function") {
+        try {
+          wc.stop();
+        } catch (err) {
+          logDesktopDiagIfUnexpected("recovery.unresponsive_stop", err);
+        }
+      }
       this.triggerRateLimitedRecovery({ trigger: "unresponsive", clearCache: false });
     }, this.unresponsiveGraceMs);
     this.unresponsiveTimer.unref?.();
@@ -640,18 +738,21 @@ export class RendererRecoveryController {
 
   private readonly onResponsive = (): void => {
     this.unresponsiveTimer = this.clearTimer(this.unresponsiveTimer);
+    this.consecutiveUnresponsiveCount = 0;
   };
 
   private readonly onDidNavigate = (_event: Electron.Event, url: string, httpResponseCode: number): void => {
     this.lastMainFrameHttpStatus = Number.isFinite(httpResponseCode) ? httpResponseCode : null;
 
     if (url.startsWith("file:")) {
+      this.consecutiveUnresponsiveCount = 0;
       this.cancelTransientNavigationTimers();
       this.cancelBlankTimers();
       return;
     }
 
     if (httpResponseCode >= 200 && httpResponseCode < 400) {
+      this.consecutiveUnresponsiveCount = 0;
       this.http5xxTimestamps = [];
       this.http5xxRetryTimer = this.clearTimer(this.http5xxRetryTimer);
       this.failLoadRetryCount = 0;
@@ -753,6 +854,15 @@ export class RendererRecoveryController {
     }
   };
 
+  private readonly onDidNavigateInPage = (_event: Electron.Event, url: string, isMainFrame: boolean): void => {
+    if (!isMainFrame || this.disposed || this.isWindowGone() || this.deps.isQuitting() || this.deps.isSwitchingServer()) {
+      return;
+    }
+    if (this.deps.isCurrentServerUrl(url)) {
+      this.scheduleBlankScreenCheck("did-navigate-in-page", this.didFinishLoadCheckDelayMs);
+    }
+  };
+
   private readonly onWindowInactive = (): void => {
     this.wasInactiveOrHidden = true;
   };
@@ -762,6 +872,9 @@ export class RendererRecoveryController {
     if (this.disposed || this.isWindowGone() || this.deps.isQuitting() || this.deps.isSwitchingServer()) return;
     if (!this.win.isVisible() || this.win.isMinimized()) return;
     this.wasInactiveOrHidden = false;
+    if (trigger === "show" || trigger === "restore") {
+      this.invalidateSurfaceBestEffort();
+    }
     this.scheduleBlankScreenCheck(trigger, this.windowActivateCheckDelayMs);
   }
 
@@ -779,7 +892,15 @@ export class RendererRecoveryController {
 
   private readonly onPowerResume = (): void => {
     if (this.disposed || this.isWindowGone() || this.deps.isQuitting() || this.deps.isSwitchingServer()) return;
+    this.invalidateSurfaceBestEffort();
     this.scheduleBlankScreenCheck("power-resume", this.resumeCheckDelayMs);
+  };
+
+  private readonly onDisplayChanged = (): void => {
+    if (this.disposed || this.isWindowGone() || this.deps.isQuitting() || this.deps.isSwitchingServer()) return;
+    if (!this.win.isVisible() || this.win.isMinimized()) return;
+    this.invalidateSurfaceBestEffort();
+    this.scheduleBlankScreenCheck("display-changed", this.displayChangeCheckDelayMs);
   };
 
   private readonly onWindowClosed = (): void => {
@@ -964,6 +1085,10 @@ export class RendererRecoveryController {
 
     this.crashRecoveryTimer = this.clearTimer(this.crashRecoveryTimer);
     this.unresponsiveTimer = this.clearTimer(this.unresponsiveTimer);
+    if (this.foregroundWatchdogTimer) {
+      clearInterval(this.foregroundWatchdogTimer);
+      this.foregroundWatchdogTimer = null;
+    }
     this.cancelTransientNavigationTimers();
     this.cancelBlankTimers();
 
@@ -972,6 +1097,16 @@ export class RendererRecoveryController {
         this.powerMonitor.removeListener("resume", this.onPowerResume);
       } catch (err) {
         logDesktopDiagIfUnexpected("recovery.power_monitor_unbind", err);
+      }
+    }
+
+    if (this.screen && typeof this.screen.removeListener === "function") {
+      try {
+        this.screen.removeListener("display-metrics-changed", this.onDisplayChanged);
+        this.screen.removeListener("display-added", this.onDisplayChanged);
+        this.screen.removeListener("display-removed", this.onDisplayChanged);
+      } catch (err) {
+        logDesktopDiagIfUnexpected("recovery.screen_unbind", err);
       }
     }
 
@@ -988,6 +1123,7 @@ export class RendererRecoveryController {
       if (this.win.webContents && !this.win.webContents.isDestroyed()) {
         this.win.webContents.removeListener("render-process-gone", this.onRenderProcessGone);
         this.win.webContents.removeListener("did-navigate", this.onDidNavigate);
+        this.win.webContents.removeListener("did-navigate-in-page", this.onDidNavigateInPage);
         this.win.webContents.removeListener("did-fail-load", this.onDidFailLoad);
         this.win.webContents.removeListener("did-finish-load", this.onDidFinishLoad);
       }

@@ -896,4 +896,54 @@ describe("4) Auth-transition skeleton shell vs public routes", () => {
     expect(host.querySelector('[data-memento-shell="loading"]')).toBeNull();
     expect(host.querySelector('[data-testid="protected-page"]')?.textContent).toBe("secret-memory");
   });
+
+  it("recovers when any /_next/static/* JS/CSS manifest fails to load and bounds authApi.getMe with a timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      const storage = createMemoryStorage();
+      vi.stubGlobal("sessionStorage", storage);
+      resetBuildUpdateStateForTests();
+      setOnline(true);
+
+      const reloadMock = vi.fn();
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: {
+          ...window.location,
+          origin: "https://mem.ihasy.com",
+          pathname: "/ask",
+          search: "",
+          reload: reloadMock,
+        },
+      });
+
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response("new-build-id", { status: 200, headers: { "content-type": "text/plain" } })),
+      );
+
+      const uninstall = installChunkErrorRecovery();
+      try {
+        const script = document.createElement("script");
+        script.setAttribute("src", "/_next/static/0AHtXfJp4alkKspsdPn8o/_buildManifest.js");
+        document.head.appendChild(script);
+        script.dispatchEvent(new Event("error", { bubbles: false }));
+        await Promise.resolve();
+        await Promise.resolve();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(reloadMock).toHaveBeenCalledTimes(1);
+        script.remove();
+      } finally {
+        uninstall();
+      }
+
+      // Verify authApi.getMe passes an AbortSignal timeout (guards against wake-from-sleep hung sockets)
+      const authSrc = readFileSync(resolve(__dirname, "../src/lib/api/auth.ts"), "utf8");
+      expect(authSrc).toMatch(/getMe:[\s\S]*timeoutMs:\s*8_000/);
+      const authCtxSrc = readFileSync(resolve(__dirname, "../src/lib/auth-context.tsx"), "utf8");
+      expect(authCtxSrc).toContain('window.location.replace("/auth/login")');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

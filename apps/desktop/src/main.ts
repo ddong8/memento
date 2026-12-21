@@ -1,4 +1,4 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, nativeTheme, net, powerMonitor, shell, Tray } from "electron";
+import { app, BrowserWindow, globalShortcut, ipcMain, nativeTheme, net, powerMonitor, screen, shell, Tray } from "electron";
 import { autoUpdater } from "electron-updater";
 import { consumeInstall, expectInstall } from "./install-receipt";
 import {
@@ -404,6 +404,8 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
     recoverWindowToCurrentServer,
     loadOfflinePage,
     powerMonitor,
+    screen,
+    invalidateWindow: invalidateWindowSurface,
   });
   rendererRecovery = recovery;
   created.once("closed", () => {

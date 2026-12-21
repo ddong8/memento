@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `1c5ebe10` · Updated: `2026-12-21`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `c3d86bbd` · Updated: `2026-12-21`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 406 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 397 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `1f995882` (2026-12-21): test(server): 修复算力账户 SWR 单测固定历史时钟导致跨整点 JWT 过期
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-RESUME`, `F-CLIENT-UPGRADE`, `R-STOP-ALL-AGENTS`, `R-SESSION-TIMELINE`, `R-UPGRADE-SAFE`, `R-APP-NAME`, `R-TURN-SLIM`, `R-PYTHON-PARITY`
+- 最近改动 (Latest): `7f5f3703` (2026-12-21): fix(memento): 根治客户端运行中白屏（桌面端渲染/GPU崩溃自愈、5xx与空DOM巡检、Web全局ChunkLoadError恢复与SW加固），准备 v1.0.230
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`, `R-OFFLINE-RECOVERY`, `S-CLIENT-VERSION`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -762,13 +762,13 @@ flowchart TD
 - [`packages/daemon/assets/agy_acp.mjs`](packages/daemon/assets/agy_acp.mjs) (10 commits)
 - [`CHANGELOG.md`](CHANGELOG.md) (8 commits)
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (8 commits)
-- [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (8 commits)
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (7 commits)
 - [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (7 commits)
 - [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (7 commits)
-- [`packages/server/src/services/guard-service.ts`](packages/server/src/services/guard-service.ts) (7 commits)
-- [`packages/server/src/services/scheduler.ts`](packages/server/src/services/scheduler.ts) (7 commits)
+- [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) (7 commits)
 - [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (6 commits)
+- [`packages/server/src/routes/ask.ts`](packages/server/src/routes/ask.ts) (6 commits)
+- [`packages/server/src/services/guard-service.ts`](packages/server/src/services/guard-service.ts) (6 commits)
 
 ## 8. Development & Verification Commands
 
@@ -791,12 +791,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `7f5f3703` (2026-12-21): fix(memento): 根治客户端运行中白屏（桌面端渲染/GPU崩溃自愈、5xx与空DOM巡检、Web全局ChunkLoadError恢复与SW加固），准备 v1.0.230
 - `1f995882` (2026-12-21): test(server): 修复算力账户 SWR 单测固定历史时钟导致跨整点 JWT 过期
 - `09ee33c4` (2026-12-21): perf(memento): 第三轮全栈治理（修复 still_running 状态一致性与执行机自更新构建顺序、算力跨副本 Redis SWR、采集轮询 ETag 304、P2P 加速与依赖漏洞清零），准备 v1.0.229
 - `3ca248f6` (2026-12-21): chore(deploy): 升级 filmkit 镜像至 v3.8.0
 - `5fe06c7f` (2026-12-20): perf(memento): 第二轮全栈深度性能优化（项目会话缓存与早退304、长会话尾延迟与并行检索、守护进程配额波次合并与流式降内存、前端全站拆包瘦身），准备 v1.0.228
 - `5e27fd04` (2026-12-20): perf(server): 消除热门实体聚合 CTE 嵌套循环，改为单次 Index-Only Scan 聚合（48.9ms→16.7ms）
-- `eb39fa32` (2026-12-20): fix(server): 图谱长词命中 0 行时允许短词回落检索，确保 2 字中文关键词零召回损失
 
 ## 10. Key Environment Variables & Configuration
 
@@ -819,7 +819,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
-- `09ee33c4` perf(memento): 第三轮全栈治理（修复 still_running 状态一致性与执行机自更新构建顺序、算力跨副本 Redis SWR、采集轮询 ET → `F-RESUME`, `F-CLIENT-UPGRADE`, `R-STOP-ALL-AGENTS`, `R-SESSION-TIMELINE`, `R-UPGRADE-SAFE`, `R-APP-NAME`, `R-TURN-SLIM`, `R-PYTHON-PARITY`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-SESSION-HISTORY`, `R-INJECTED-NOT-USER`, `R-DEVICE-RECONNECT-WAIT`, `R-RUN-NOT-COPIED-MIDWAY`, `R-GZIP-UPLOAD`, `R-DOCS-WRITE-LIGHT`, `R-ALL-TYPESCRIPT`, `R-ALL-AGENTS-BIDIRECTIONAL`, `R-WORKBUDDY-WIN-LAYOUT`, `R-ASK-TURNS-TABLE`, `S-AGENT-SESSION`, `S-CLIENT-VERSION`
+- `7f5f3703` fix(memento): 根治客户端运行中白屏（桌面端渲染/GPU崩溃自愈、5xx与空DOM巡检、Web全局ChunkLoadError恢复与SW加固），准备 → `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`, `R-OFFLINE-RECOVERY`, `S-CLIENT-VERSION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

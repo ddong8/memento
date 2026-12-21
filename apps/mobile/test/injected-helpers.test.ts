@@ -299,17 +299,17 @@ describe("native shell helpers injected into the web view", () => {
     // 1) Matching origin on /ask writes dr_token and custom relay server before page JS executes
     const relayScript = buildWebViewAuthBootstrapScript({
       origin: "https://mem.ihasy.com/",
-      token: "jwt-direct-123",
+      token: "test-direct-token",
       customApiBase: "https://mem.ihasy.com/api/relay/t/t_abc",
     });
     const askStore = runWith(relayScript, { origin: "https://mem.ihasy.com", pathname: "/ask" });
-    expect(askStore.get("dr_token")).toBe("jwt-direct-123");
+    expect(askStore.get("dr_token")).toBe("test-direct-token");
     expect(askStore.get("memento_custom_server")).toBe("https://mem.ihasy.com/api/relay/t/t_abc");
 
     // 2) Null customApiBase clears stale memento_custom_server while preserving dr_token write
     const cloudScript = buildWebViewAuthBootstrapScript({
       origin: "https://mem.ihasy.com",
-      token: "jwt-cloud-456",
+      token: "test-cloud-token",
       customApiBase: null,
     });
     const cloudStore = runWith(
@@ -317,7 +317,7 @@ describe("native shell helpers injected into the web view", () => {
       { origin: "https://mem.ihasy.com", pathname: "/ask" },
       { memento_custom_server: "https://stale.example" },
     );
-    expect(cloudStore.get("dr_token")).toBe("jwt-cloud-456");
+    expect(cloudStore.get("dr_token")).toBe("test-cloud-token");
     expect(cloudStore.has("memento_custom_server")).toBe(false);
 
     // 3) Cross-origin page never receives dr_token or server overrides

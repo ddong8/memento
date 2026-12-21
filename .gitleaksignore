@@ -1,56 +1,62 @@
-# Verified false-positive Gitleaks fingerprints audited against git history (run 50780330228).
+# Verified false-positive Gitleaks fingerprints audited against git history (runs 50780330228 & 50828520698).
 # Every entry below was individually inspected via `git show <commit>:<file>` and confirmed to be
-# a synthetic unit-test fixture, an ephemeral CI test value, or a public OAuth 2.0 PKCE client_id.
-# NEVER add real credentials here.
+# a synthetic unit-test fixture, an ephemeral CI test value, a public OAuth 2.0 PKCE client_id,
+# or a descriptive comment in an earlier revision of this file.
+# NEVER add real credentials here, and NEVER quote literal token/key examples in comments below.
 
-# --- Unit test synthetic fixtures (apps/web, apps/desktop, packages/*, historical server/mobile tests) ---
-# Synthetic share URL slug "abcdefgh234567"
+# --- Unit test synthetic fixtures (apps/web, apps/desktop, apps/mobile, packages/*, historical server/mobile tests) ---
+# Synthetic share URL slug fixture
 9c737a7512b4872497cb0476b4f32be3ae7684ce:apps/web/test/share-page-and-media-share.test.ts:generic-api-key:166
 # Synthetic fake JWT for MCP diagnostic log redaction test
 0a6ace689462cda13eeff422e2d2a5bd53c3fe4e:packages/mcp/test/diag-log.test.ts:jwt:53
-# Synthetic collectorToken, test password, and fake JWT for server security/diag tests
+# Synthetic collector token, test password, and fake JWT for server security/diag tests
 2ea451a8217bd2188bf2996b49d1d91d1239f036:packages/server/test/server-security-diag-modular-20261219.test.ts:generic-api-key:50
 2ea451a8217bd2188bf2996b49d1d91d1239f036:packages/server/test/server-security-diag-modular-20261219.test.ts:generic-api-key:434
 2ea451a8217bd2188bf2996b49d1d91d1239f036:packages/server/test/server-security-diag-modular-20261219.test.ts:jwt:505
-# Synthetic apiKey "sk-1234567890abcdef" for core diag-log redaction test
+# Synthetic API key fixture for core diag-log redaction test
 84f9359e54a4ed837cdf139db88186a4fde1d978:packages/core/test/diag-log.test.ts:generic-api-key:26
-# Synthetic collectorToken "owner-ctok-123" for token-exchange test
+# Synthetic collector token fixture for token-exchange test
 647ef2bafc5a25ea3b32108a7c6b2a488275b96a:packages/server/test/security-p0-20261219.test.ts:generic-api-key:267
-# Synthetic apiKey and fake JWT for daemon diag-log redaction test
+# Synthetic API key and fake JWT for daemon diag-log redaction test
 2bdc234ed8456c3160467b16a6e211e0d84554d0:packages/daemon/test/diag-log.test.ts:generic-api-key:124
 2bdc234ed8456c3160467b16a6e211e0d84554d0:packages/daemon/test/diag-log.test.ts:jwt:118
-# Synthetic collector token "collector-secret-0123456789abcdef" for handover/metrics test
+# Synthetic collector token fixture for handover/metrics test
 f49c688ca94e5084845b73aba19b4090d2422e2b:packages/server/test/handover-and-metrics.test.ts:generic-api-key:23
-# Synthetic rerank API keys ("sk-rerank-98765432", "sk-rr-1234567890") for retrieval settings tests
+# Synthetic rerank API key fixtures for retrieval settings tests
 48b1ed028bb8072c090634e7e058bfe95808dcbe:packages/server/test/retrieval-settings.test.ts:generic-api-key:72
 48b1ed028bb8072c090634e7e058bfe95808dcbe:packages/server/test/retrieval-settings.test.ts:generic-api-key:173
-# Synthetic search marker string "x-deep-marker-88421" (not a credential)
+# Synthetic search marker string (not a credential)
 69ff55c57a6045ddac6e46f72cde85b3ff673fbd:packages/server/test/memory-search-quality.test.ts:generic-api-key:279
 # Synthetic test HMAC secret & collector token for hardening/perf test
 7ad803a2716a0b739237d5197069b5cfe65dcbb9:packages/server/test/server-hardening-perf.test.ts:generic-api-key:35
 7ad803a2716a0b739237d5197069b5cfe65dcbb9:packages/server/test/server-hardening-perf.test.ts:generic-api-key:40
 # Synthetic test HMAC secret for chat attachments test
 ff311b93f253f89110dd0e7035ae6e0761448b8d:packages/server/test/chat-attachments.test.ts:generic-api-key:30
-# RFC 6455 §1.3 specification example Sec-WebSocket-Key ("the sample nonce")
+# RFC 6455 §1.3 specification example Sec-WebSocket-Key nonce
 469efea94ecd8c92c1ee684317e3bc1612b97289:apps/desktop/test/mobile-connect.test.ts:generic-api-key:300
-# Synthetic collector token "collector-secret-0123456789abcdef" for permissions/security tests
+# Synthetic collector token fixture for permissions/security tests
 469efea94ecd8c92c1ee684317e3bc1612b97289:packages/server/test/permissions-and-tools.test.ts:generic-api-key:102
 469efea94ecd8c92c1ee684317e3bc1612b97289:packages/server/test/security-and-hardening.test.ts:generic-api-key:38
-# Synthetic API key "sk-1234567890abcd" for LLM settings route test
+# Synthetic API key fixture for LLM settings route test
 0ef147501af5837e0a39baf74b39096ef940de00:packages/server/test/p1-batch2.test.ts:generic-api-key:72
-# Synthetic Python-compat test JWTs signed with "test-secret-for-compat"
+# Synthetic Python-compat test JWTs signed with throwaway test secret
 0527da5204d0b719e95d6b8d7701f581711300f5:packages/server/test/compat.test.ts:jwt:13
 0527da5204d0b719e95d6b8d7701f581711300f5:packages/server/test/compat.test.ts:jwt:15
-# Historical Python plugin test fixture "wx-key-123456" against example.com
+# Historical Python plugin test fixture against example.com
 7a8bd1742caa7b4f8a51d2071da1aacd8586e1b7:server/tests/test_plugins.py:generic-api-key:104
-# Synthetic GitHub PAT "ghp_123456789012345678901234567890123456" for sanitizer regex tests
+# Synthetic GitHub PAT fixture for sanitizer regex tests
 d897f81448c47fc51f590ab806536c903d035fed:packages/daemon/test/sanitizer.test.ts:github-pat:14
 bde294461dcb664280e9ce5dd23b36fe2a1ed4ab:mobile/test/collector/sanitizer_test.dart:github-pat:17
+# Synthetic auth bootstrap test fixture in mobile unit test (commit 9532b0e3)
+9532b0e3f7e600e4a58c5a30ca8ccffe3e7b16b9:apps/mobile/test/injected-helpers.test.ts:generic-api-key:302
+# Descriptive comments in initial revision of .gitleaksignore (commit 9532b0e3)
+9532b0e3f7e600e4a58c5a30ca8ccffe3e7b16b9:.gitleaksignore:github-pat:46
+9532b0e3f7e600e4a58c5a30ca8ccffe3e7b16b9:.gitleaksignore:generic-api-key:51
 
 # --- Ephemeral CI test environment variable (throwaway local postgres service) ---
-# MEMENTO_SECRET_KEY: ci-migrate-secret-0123456789abcdef
+# Ephemeral CI migration test key in workflow
 05e94ed6c06afa2a19b287081dae24fc6dfd0b1e:.github/workflows/ci.yml:generic-api-key:53
 
 # --- Public non-secret OAuth 2.0 PKCE client_id in historical commit (removed from HEAD) ---
-# Claude Code CLI public OAuth client_id "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
+# Claude Code CLI public OAuth PKCE client_id
 c2e9c38b67ef620d6f1067b80b84296cddda2c09:packages/daemon/src/quotas.ts:generic-api-key:211

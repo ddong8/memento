@@ -596,13 +596,13 @@ describe("2. GET /api/studio/compute/account shared Redis + L1 SWR & publish age
     expect(COMPUTE_ACCOUNT_CACHE_TTL_MS).toBe(60_000);
     expect(COMPUTE_ACCOUNT_STALE_TTL_MS).toBe(45 * 60_000);
 
-    let fakeNow = Date.parse("2026-12-21T03:00:00.000Z");
+    const user = makeUser();
+    const jwt = await createAccessToken(user.id, user.role, SECRET, 120, "HS256", { tokenVersion: 1 });
+    let fakeNow = Date.now();
     vi.spyOn(Date, "now").mockImplementation(() => fakeNow);
 
     const sharedRedis = makeFakeRedis(() => fakeNow);
-    const user = makeUser();
     const app = makeStudioApp(user, sharedRedis);
-    const jwt = await createAccessToken(user.id, user.role, SECRET, 60, "HS256", { tokenVersion: 1 });
     const headers = { Authorization: `Bearer ${jwt}`, "content-type": "application/json" };
 
     let upstreamAccountCalls = 0;

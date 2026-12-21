@@ -151,14 +151,49 @@ function proxyToWebUpstream(req: Request, upstreamBase: string): Promise<Respons
               resolve(new Response(null, { status, headers: outHeaders }));
               return;
             }
+            let streamClosed = false;
+            const cleanup = () => {
+              if (streamClosed) return;
+              streamClosed = true;
+              upRes.destroy();
+            };
             const stream = new ReadableStream<Uint8Array>({
               start(controller) {
-                upRes.on("data", (chunk: Buffer) => controller.enqueue(new Uint8Array(chunk)));
-                upRes.on("end", () => controller.close());
-                upRes.on("error", (err) => controller.error(err));
+                upRes.on("data", (chunk: Buffer) => {
+                  if (streamClosed) return;
+                  try {
+                    controller.enqueue(new Uint8Array(chunk));
+                    if (controller.desiredSize !== null && controller.desiredSize <= 0) {
+                      upRes.pause();
+                    }
+                  } catch {
+                    cleanup();
+                  }
+                });
+                upRes.on("end", () => {
+                  if (streamClosed) return;
+                  streamClosed = true;
+                  try {
+                    controller.close();
+                  } catch (diagErr) {
+                    logServerDiagIfUnexpected("app.proxyToWebUpstream.end", diagErr, undefined, { extraExpectedCodes: ["ERR_INVALID_STATE"] });
+                  }
+                });
+                upRes.on("error", (err) => {
+                  if (streamClosed) return;
+                  streamClosed = true;
+                  try {
+                    controller.error(err);
+                  } catch (diagErr) {
+                    logServerDiagIfUnexpected("app.proxyToWebUpstream.error", diagErr, undefined, { extraExpectedCodes: ["ERR_INVALID_STATE"] });
+                  }
+                });
+              },
+              pull() {
+                if (!streamClosed) upRes.resume();
               },
               cancel() {
-                upRes.destroy();
+                cleanup();
               },
             });
             resolve(new Response(stream, { status, headers: outHeaders }));

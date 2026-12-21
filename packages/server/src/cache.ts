@@ -274,29 +274,145 @@ export async function cacheDeletePrefix(redis: Redis | null, prefix: string): Pr
   return Math.max(l1Removed, 1);
 }
 
+/**
+ * Pipelined batch prefix invalidation: bumps all unique prefix epochs in ONE Redis pipeline
+ * and emits a SINGLE aggregated `PUBLISH` on `L1_BUST_CHANNEL` (instead of N serial round-trips).
+ */
+export async function cacheDeletePrefixes(redis: Redis | null, prefixes: Iterable<string>): Promise<number> {
+  const rawList = [...new Set([...prefixes].filter((p): p is string => typeof p === "string" && p.length > 0))];
+  if (!rawList.length) return 0;
+
+  let l1Removed = 0;
+  const normByRaw = new Map<string, string>();
+  const uniqueNorms: string[] = [];
+  const normSet = new Set<string>();
+  const exactKeys: string[] = [];
+
+  for (const p of rawList) {
+    l1Removed += l1DeletePrefix(p);
+    const norm = normalizePrefix(p);
+    normByRaw.set(p, norm);
+    if (norm && !normSet.has(norm)) {
+      normSet.add(norm);
+      uniqueNorms.push(norm);
+    }
+    if (!p.endsWith(":")) exactKeys.push(p);
+  }
+
+  if (!redis) {
+    for (const norm of uniqueNorms) {
+      setLocalPrefixEpoch(norm, getLocalPrefixEpoch(norm) + 1);
+    }
+    return l1Removed;
+  }
+
+  const nextEpochs = new Map<string, number>();
+  for (const norm of uniqueNorms) {
+    nextEpochs.set(norm, getLocalPrefixEpoch(norm) + 1);
+  }
+
+  try {
+    if (typeof redis.pipeline === "function" && uniqueNorms.length > 0) {
+      const pipe = redis.pipeline();
+      for (const norm of uniqueNorms) {
+        const epKey = epochRedisKey(norm);
+        pipe.incr(epKey);
+        pipe.expire(epKey, EPOCH_TTL_SECONDS);
+      }
+      if (exactKeys.length) {
+        pipe.del(...exactKeys);
+      }
+      const results = (await pipe.exec()) ?? [];
+      for (let i = 0; i < uniqueNorms.length; i++) {
+        const norm = uniqueNorms[i]!;
+        const [err, val] = results[i * 2] ?? [];
+        const parsed = !err ? Number(val ?? 0) : 0;
+        const next = Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : (getLocalPrefixEpoch(norm) + 1);
+        nextEpochs.set(norm, next);
+        setLocalPrefixEpoch(norm, next);
+      }
+    } else {
+      for (const norm of uniqueNorms) {
+        const next = await bumpRedisPrefixEpoch(redis, norm);
+        nextEpochs.set(norm, next);
+        setLocalPrefixEpoch(norm, next);
+      }
+      if (exactKeys.length && typeof redis.del === "function") {
+        await redis.del(...exactKeys).catch((diagErr) => { logServerDiagIfUnexpected("cache.cacheDeletePrefixes.del", diagErr); });
+      }
+    }
+  } catch (err) {
+    for (const [norm, next] of nextEpochs) {
+      setLocalPrefixEpoch(norm, next);
+    }
+    logWarnThrottled("cache:delete-prefixes", "Redis cacheDeletePrefixes pipeline failed", { count: rawList.length, err: formatErr(err) });
+  }
+
+  try {
+    if (rawList.length === 1) {
+      const prefix = rawList[0]!;
+      const normPrefix = normByRaw.get(prefix) ?? "";
+      await redis.publish(
+        L1_BUST_CHANNEL,
+        JSON.stringify({ prefix, epochPrefix: normPrefix, epoch: nextEpochs.get(normPrefix) ?? 1, origin: ORIGIN }),
+      );
+    } else {
+      const items = rawList.map((prefix) => {
+        const normPrefix = normByRaw.get(prefix) ?? "";
+        return { prefix, epochPrefix: normPrefix, epoch: nextEpochs.get(normPrefix) ?? 1 };
+      });
+      await redis.publish(
+        L1_BUST_CHANNEL,
+        JSON.stringify({ prefixes: items, origin: ORIGIN }),
+      );
+    }
+  } catch (err) {
+    logWarnThrottled("cache:bust-pub", "Redis L1 bust publish failed", { err: formatErr(err) });
+  }
+  return Math.max(l1Removed, rawList.length);
+}
+
 /** Handles one incoming `L1_BUST_CHANNEL` message from a peer replica (exported for unit tests). */
 export function handleBustMessage(raw: string): boolean {
   try {
-    const msg = JSON.parse(raw) as { prefix?: unknown; epochPrefix?: unknown; epoch?: unknown; origin?: unknown };
+    const msg = JSON.parse(raw) as {
+      prefix?: unknown;
+      epochPrefix?: unknown;
+      epoch?: unknown;
+      prefixes?: unknown;
+      origin?: unknown;
+    };
     if (msg.origin === ORIGIN) return false;
     let applied = false;
-    if (typeof msg.prefix === "string" && msg.prefix) {
-      l1DeletePrefix(msg.prefix);
-      applied = true;
-    }
-    const epPrefix =
-      typeof msg.epochPrefix === "string" && msg.epochPrefix
-        ? normalizePrefix(msg.epochPrefix)
-        : typeof msg.prefix === "string" && msg.prefix
-          ? normalizePrefix(msg.prefix)
-          : "";
-    if (epPrefix) {
-      const targetEpoch =
-        typeof msg.epoch === "number" && Number.isFinite(msg.epoch) && msg.epoch > 0
-          ? Math.floor(msg.epoch)
-          : getLocalPrefixEpoch(epPrefix) + 1;
-      setLocalPrefixEpoch(epPrefix, targetEpoch);
-      applied = true;
+    const applyOne = (prefix: unknown, epochPrefix: unknown, epoch: unknown) => {
+      if (typeof prefix === "string" && prefix) {
+        l1DeletePrefix(prefix);
+        applied = true;
+      }
+      const epPrefix =
+        typeof epochPrefix === "string" && epochPrefix
+          ? normalizePrefix(epochPrefix)
+          : typeof prefix === "string" && prefix
+            ? normalizePrefix(prefix)
+            : "";
+      if (epPrefix) {
+        const targetEpoch =
+          typeof epoch === "number" && Number.isFinite(epoch) && epoch > 0
+            ? Math.floor(epoch)
+            : getLocalPrefixEpoch(epPrefix) + 1;
+        setLocalPrefixEpoch(epPrefix, targetEpoch);
+        applied = true;
+      }
+    };
+    if (Array.isArray(msg.prefixes)) {
+      for (const item of msg.prefixes) {
+        if (item && typeof item === "object") {
+          const rec = item as { prefix?: unknown; epochPrefix?: unknown; epoch?: unknown };
+          applyOne(rec.prefix, rec.epochPrefix, rec.epoch);
+        }
+      }
+    } else {
+      applyOne(msg.prefix, msg.epochPrefix, msg.epoch);
     }
     return applied;
   } catch {

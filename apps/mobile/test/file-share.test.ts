@@ -7,6 +7,7 @@ vi.mock("react-native", () => ({
 }));
 
 import {
+  pickLruEvictionTargets,
   resolveShareableFileUrl,
   sanitizeMobileShareFilename,
   shouldAttachMobileAuthHeader,
@@ -65,5 +66,37 @@ describe("mobile native file share helpers & Android FileProvider plugin", () =>
     const twice = withAndroidFileShare.patchMainApplicationKotlin(once);
     expect(once).toContain("add(MementoFileSharePackage())");
     expect(twice).toBe(once);
+  });
+
+  it("evicts oldest cached files by ascending modificationTime for true LRU behavior", () => {
+    const entries = [
+      { name: "newest.mp4", modificationTime: 5000 },
+      { name: "mid.pdf", modificationTime: 3000 },
+      { name: "missing-mtime.png", modificationTime: null },
+      { name: "oldest.mp3", modificationTime: 1000 },
+      { name: "recent.jpg", modificationTime: 4000 },
+    ];
+
+    // Below cache cap -> evict nothing
+    expect(pickLruEvictionTargets(entries, 6)).toEqual([]);
+
+    // At cap (5 entries, cap 5) -> evict 1 oldest entry to make room for incoming file
+    expect(pickLruEvictionTargets(entries, 5).map((e) => e.name)).toEqual(["missing-mtime.png"]);
+
+    // Over cap (5 entries, cap 3) -> evict 3 oldest entries in ascending modificationTime order
+    expect(pickLruEvictionTargets(entries, 3).map((e) => e.name)).toEqual([
+      "missing-mtime.png",
+      "oldest.mp3",
+      "mid.pdf",
+    ]);
+
+    // Input array is never mutated in place
+    expect(entries.map((e) => e.name)).toEqual([
+      "newest.mp4",
+      "mid.pdf",
+      "missing-mtime.png",
+      "oldest.mp3",
+      "recent.jpg",
+    ]);
   });
 });

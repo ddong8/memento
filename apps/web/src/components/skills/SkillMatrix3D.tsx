@@ -1,7 +1,49 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import * as THREE from "three";
+import {
+  ACESFilmicToneMapping,
+  AdditiveBlending,
+  AmbientLight,
+  BufferAttribute,
+  BufferGeometry,
+  CanvasTexture,
+  CircleGeometry,
+  Clock,
+  Color,
+  CylinderGeometry,
+  DirectionalLight,
+  DodecahedronGeometry,
+  DoubleSide,
+  Float32BufferAttribute,
+  FogExp2,
+  Group,
+  IcosahedronGeometry,
+  LineBasicMaterial,
+  LineSegments,
+  LinearFilter,
+  MathUtils,
+  Mesh,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  OctahedronGeometry,
+  PerspectiveCamera,
+  PointLight,
+  Points,
+  PointsMaterial,
+  Raycaster,
+  RingGeometry,
+  Scene,
+  Sprite,
+  SpriteMaterial,
+  TorusGeometry,
+  Vector2,
+  Vector3,
+  WebGLRenderer,
+} from "three";
+import type {
+  Texture,
+} from "three";
 import { Icon } from "@/components/aurora/Icon";
 import { ErrorBoundary } from "@/components/aurora/ErrorBoundary";
 import { LruMap } from "@/lib/lru-map";
@@ -40,15 +82,15 @@ const TERMINAL_TARGETS = [
 
 // 模块级 2D Canvas 纹理 LRU 缓存池（有界上限 + 淘汰自动 dispose GPU 纹理）
 const MAX_SKILL_TEXTURE_CACHE = 300;
-const skillTextTextureCache = new LruMap<string, THREE.CanvasTexture>(MAX_SKILL_TEXTURE_CACHE, (tex) => tex.dispose());
-const terminalLabelTextureCache = new LruMap<string, THREE.CanvasTexture>(MAX_SKILL_TEXTURE_CACHE, (tex) => tex.dispose());
+const skillTextTextureCache = new LruMap<string, CanvasTexture>(MAX_SKILL_TEXTURE_CACHE, (tex) => tex.dispose());
+const terminalLabelTextureCache = new LruMap<string, CanvasTexture>(MAX_SKILL_TEXTURE_CACHE, (tex) => tex.dispose());
 let activeSkillMatrixInstances = 0;
 
 /** Create crisp 3D text billboard sprite for skill cores */
 /** Skill names shown all the time; the others appear on hover / selection. */
 const SKILL_LABELS = 10;
 
-function createSkillTextSprite(title: string, version: number, isPublished: boolean): THREE.Sprite {
+function createSkillTextSprite(title: string, version: number, isPublished: boolean): Sprite {
   const displayTitle = title.length > 10 ? title.slice(0, 9) + "…" : title;
   const cacheKey = `${displayTitle}|${version}|${isPublished ? 1 : 0}`;
   let texture = skillTextTextureCache.get(cacheKey);
@@ -91,25 +133,25 @@ function createSkillTextSprite(title: string, version: number, isPublished: bool
       ctx.fillText(`${displayTitle} · v${version}`, 134, 32);
     }
 
-    texture = new THREE.CanvasTexture(canvas);
-    texture.minFilter = THREE.LinearFilter;
-    texture.magFilter = THREE.LinearFilter;
+    texture = new CanvasTexture(canvas);
+    texture.minFilter = LinearFilter;
+    texture.magFilter = LinearFilter;
     texture.generateMipmaps = false;
     skillTextTextureCache.set(cacheKey, texture);
   }
 
-  const spriteMat = new THREE.SpriteMaterial({
+  const spriteMat = new SpriteMaterial({
     map: texture,
     transparent: true,
     depthWrite: false,
   });
-  const sprite = new THREE.Sprite(spriteMat);
+  const sprite = new Sprite(spriteMat);
   sprite.scale.set(1.55, 0.39, 1);
   return sprite;
 }
 
 /** Create 3D floating nameplate sprite for the 5 terminal altars */
-function createTerminalLabelSprite(label: string, colorHex: string): THREE.Sprite {
+function createTerminalLabelSprite(label: string, colorHex: string): Sprite {
   const cacheKey = `${label}|${colorHex}`;
   let texture = terminalLabelTextureCache.get(cacheKey);
 
@@ -143,33 +185,33 @@ function createTerminalLabelSprite(label: string, colorHex: string): THREE.Sprit
       ctx.fillText(label, 102, 24);
     }
 
-    texture = new THREE.CanvasTexture(canvas);
-    texture.minFilter = THREE.LinearFilter;
-    texture.magFilter = THREE.LinearFilter;
+    texture = new CanvasTexture(canvas);
+    texture.minFilter = LinearFilter;
+    texture.magFilter = LinearFilter;
     texture.generateMipmaps = false;
     terminalLabelTextureCache.set(cacheKey, texture);
   }
 
-  const spriteMat = new THREE.SpriteMaterial({
+  const spriteMat = new SpriteMaterial({
     map: texture,
     transparent: true,
     depthWrite: false,
   });
-  const sprite = new THREE.Sprite(spriteMat);
+  const sprite = new Sprite(spriteMat);
   sprite.scale.set(1.22, 0.31, 1);
   return sprite;
 }
 
 interface SkillSceneContext {
-  skillRoot: THREE.Group;
-  skillMeshMap: Map<string, THREE.Mesh>;
-  skillShellMap: Map<string, THREE.Mesh>;
-  skillMeshList: THREE.Mesh[];
+  skillRoot: Group;
+  skillMeshMap: Map<string, Mesh>;
+  skillShellMap: Map<string, Mesh>;
+  skillMeshList: Mesh[];
   sharedGeos: {
-    oct: THREE.OctahedronGeometry;
-    dodec: THREE.DodecahedronGeometry;
-    icosa: THREE.IcosahedronGeometry;
-    cage: THREE.IcosahedronGeometry;
+    oct: OctahedronGeometry;
+    dodec: DodecahedronGeometry;
+    icosa: IcosahedronGeometry;
+    cage: IcosahedronGeometry;
   };
 }
 
@@ -237,95 +279,95 @@ function SkillMatrix3DInner({
       (window.innerWidth < 768 || /Mobi|Android|iPhone/i.test(navigator.userAgent));
 
     // 1. Scene, Camera, Renderer
-    const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x060814, 0.036);
+    const scene = new Scene();
+    scene.fog = new FogExp2(0x060814, 0.036);
 
-    const camera = new THREE.PerspectiveCamera(44, width / height, 0.1, 100);
+    const camera = new PerspectiveCamera(44, width / height, 0.1, 100);
     camera.position.set(0, 5.0, 11.0);
 
-    const renderer = new THREE.WebGLRenderer({
+    const renderer = new WebGLRenderer({
       antialias: !isMobile,
       alpha: true,
       powerPreference: isMobile ? "low-power" : "default",
     });
     renderer.setSize(width, height);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMapping = ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.3;
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
 
     // 2. Lights
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.78);
+    const ambientLight = new AmbientLight(0xffffff, 0.78);
     scene.add(ambientLight);
 
-    const centerPointLight = new THREE.PointLight(0x8b5cf6, 3.8, 24);
+    const centerPointLight = new PointLight(0x8b5cf6, 3.8, 24);
     centerPointLight.position.set(0, 2.2, 0);
     scene.add(centerPointLight);
 
-    const blueDirLight = new THREE.DirectionalLight(0x38bdf8, 1.35);
+    const blueDirLight = new DirectionalLight(0x38bdf8, 1.35);
     blueDirLight.position.set(4, 10, 6);
     scene.add(blueDirLight);
 
-    const warmRimLight = new THREE.DirectionalLight(0xf59e0b, 0.8);
+    const warmRimLight = new DirectionalLight(0xf59e0b, 0.8);
     warmRimLight.position.set(-5, 6, -5);
     scene.add(warmRimLight);
 
     // 3. Radial Holographic Astrolabe Floor
-    const astrolabeGroup = new THREE.Group();
+    const astrolabeGroup = new Group();
     astrolabeGroup.position.y = -0.04;
     scene.add(astrolabeGroup);
 
-    const baseDiscGeo = new THREE.CircleGeometry(4.8, 64);
-    const baseDiscMat = new THREE.MeshBasicMaterial({
+    const baseDiscGeo = new CircleGeometry(4.8, 64);
+    const baseDiscMat = new MeshBasicMaterial({
       color: 0x0b1024,
       transparent: true,
       opacity: 0.45,
-      side: THREE.DoubleSide,
+      side: DoubleSide,
     });
-    const baseDisc = new THREE.Mesh(baseDiscGeo, baseDiscMat);
+    const baseDisc = new Mesh(baseDiscGeo, baseDiscMat);
     baseDisc.rotation.x = -Math.PI / 2;
     astrolabeGroup.add(baseDisc);
 
-    const outerRingGeo = new THREE.RingGeometry(4.16, 4.24, 96);
-    const outerRingMat = new THREE.MeshBasicMaterial({
+    const outerRingGeo = new RingGeometry(4.16, 4.24, 96);
+    const outerRingMat = new MeshBasicMaterial({
       color: 0x8b5cf6,
-      side: THREE.DoubleSide,
+      side: DoubleSide,
       transparent: true,
       opacity: 0.42,
-      blending: THREE.AdditiveBlending,
+      blending: AdditiveBlending,
     });
-    const platformRing = new THREE.Mesh(outerRingGeo, outerRingMat);
+    const platformRing = new Mesh(outerRingGeo, outerRingMat);
     platformRing.rotation.x = Math.PI / 2;
     astrolabeGroup.add(platformRing);
 
-    const midRingGeo = new THREE.RingGeometry(2.18, 2.23, 72);
-    const midRingMat = new THREE.MeshBasicMaterial({
+    const midRingGeo = new RingGeometry(2.18, 2.23, 72);
+    const midRingMat = new MeshBasicMaterial({
       color: 0x38bdf8,
-      side: THREE.DoubleSide,
+      side: DoubleSide,
       transparent: true,
       opacity: 0.32,
-      blending: THREE.AdditiveBlending,
+      blending: AdditiveBlending,
     });
-    const midRing = new THREE.Mesh(midRingGeo, midRingMat);
+    const midRing = new Mesh(midRingGeo, midRingMat);
     midRing.rotation.x = Math.PI / 2;
     astrolabeGroup.add(midRing);
 
-    const innerHubGeo = new THREE.RingGeometry(0.65, 0.78, 48);
-    const innerHubMat = new THREE.MeshBasicMaterial({
+    const innerHubGeo = new RingGeometry(0.65, 0.78, 48);
+    const innerHubMat = new MeshBasicMaterial({
       color: 0x10b981,
-      side: THREE.DoubleSide,
+      side: DoubleSide,
       transparent: true,
       opacity: 0.45,
-      blending: THREE.AdditiveBlending,
+      blending: AdditiveBlending,
     });
-    const innerHubRing = new THREE.Mesh(innerHubGeo, innerHubMat);
+    const innerHubRing = new Mesh(innerHubGeo, innerHubMat);
     innerHubRing.rotation.x = Math.PI / 2;
     astrolabeGroup.add(innerHubRing);
 
     // Ambient floating dust around the skill matrix
     const dustCount = isMobile ? 120 : 200;
-    const dustGeo = new THREE.BufferGeometry();
+    const dustGeo = new BufferGeometry();
     const dustPos = new Float32Array(dustCount * 3);
     for (let i = 0; i < dustCount; i++) {
       const r = 1.0 + Math.random() * 5.2;
@@ -334,77 +376,77 @@ function SkillMatrix3DInner({
       dustPos[i * 3 + 1] = Math.random() * 3.6;
       dustPos[i * 3 + 2] = Math.sin(a) * r;
     }
-    dustGeo.setAttribute("position", new THREE.BufferAttribute(dustPos, 3));
-    const dustMat = new THREE.PointsMaterial({
+    dustGeo.setAttribute("position", new BufferAttribute(dustPos, 3));
+    const dustMat = new PointsMaterial({
       color: 0x93c5fd,
       size: 0.08,
       transparent: true,
       opacity: 0.55,
-      blending: THREE.AdditiveBlending,
+      blending: AdditiveBlending,
     });
-    const dustPoints = new THREE.Points(dustGeo, dustMat);
+    const dustPoints = new Points(dustGeo, dustMat);
     scene.add(dustPoints);
 
     // 4. 5 Terminal Energy Altars
-    const terminalAltarGroup = new THREE.Group();
+    const terminalAltarGroup = new Group();
     scene.add(terminalAltarGroup);
 
-    const altarPositions: THREE.Vector3[] = [];
-    const altarBeacons: THREE.Mesh[] = [];
-    const altarPillars: THREE.MeshBasicMaterial[] = [];
+    const altarPositions: Vector3[] = [];
+    const altarBeacons: Mesh[] = [];
+    const altarPillars: MeshBasicMaterial[] = [];
     const railPoints: number[] = [];
     const railColors: number[] = [];
 
-    const sharedAltarGeo = new THREE.CylinderGeometry(0.56, 0.68, 0.24, 32);
-    const sharedRimGeo = new THREE.TorusGeometry(0.57, 0.028, 16, 48);
-    const sharedPillarGeo = new THREE.CylinderGeometry(0.38, 0.5, 1.35, 24, 1, true);
-    const sharedBeaconGeo = new THREE.OctahedronGeometry(0.18, 0);
+    const sharedAltarGeo = new CylinderGeometry(0.56, 0.68, 0.24, 32);
+    const sharedRimGeo = new TorusGeometry(0.57, 0.028, 16, 48);
+    const sharedPillarGeo = new CylinderGeometry(0.38, 0.5, 1.35, 24, 1, true);
+    const sharedBeaconGeo = new OctahedronGeometry(0.18, 0);
 
     TERMINAL_TARGETS.forEach((target, idx) => {
       const angle = (idx / TERMINAL_TARGETS.length) * Math.PI * 2;
       const radius = 4.2;
-      const pos = new THREE.Vector3(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
+      const pos = new Vector3(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
       altarPositions.push(pos);
 
       railPoints.push(0, 0.01, 0, pos.x, 0.01, pos.z);
-      const tc = new THREE.Color(target.color);
+      const tc = new Color(target.color);
       railColors.push(0.55, 0.36, 0.96, tc.r, tc.g, tc.b);
 
-      const altarMat = new THREE.MeshStandardMaterial({
+      const altarMat = new MeshStandardMaterial({
         color: 0x0f172a,
         roughness: 0.3,
         metalness: 0.85,
       });
-      const altarMesh = new THREE.Mesh(sharedAltarGeo, altarMat);
+      const altarMesh = new Mesh(sharedAltarGeo, altarMat);
       altarMesh.position.copy(pos);
 
-      const rimMat = new THREE.MeshBasicMaterial({ color: target.color });
-      const rimMesh = new THREE.Mesh(sharedRimGeo, rimMat);
+      const rimMat = new MeshBasicMaterial({ color: target.color });
+      const rimMesh = new Mesh(sharedRimGeo, rimMat);
       rimMesh.rotation.x = Math.PI / 2;
       rimMesh.position.y = 0.13;
       altarMesh.add(rimMesh);
 
-      const pillarMat = new THREE.MeshBasicMaterial({
+      const pillarMat = new MeshBasicMaterial({
         color: target.color,
         transparent: true,
         opacity: 0.12,
-        side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
+        side: DoubleSide,
+        blending: AdditiveBlending,
         depthWrite: false,
       });
-      const pillarMesh = new THREE.Mesh(sharedPillarGeo, pillarMat);
+      const pillarMesh = new Mesh(sharedPillarGeo, pillarMat);
       pillarMesh.position.y = 0.78;
       altarMesh.add(pillarMesh);
       altarPillars.push(pillarMat);
 
-      const beaconMat = new THREE.MeshStandardMaterial({
+      const beaconMat = new MeshStandardMaterial({
         color: target.color,
         emissive: target.color,
         emissiveIntensity: 0.8,
         roughness: 0.2,
         metalness: 0.8,
       });
-      const beaconMesh = new THREE.Mesh(sharedBeaconGeo, beaconMat);
+      const beaconMesh = new Mesh(sharedBeaconGeo, beaconMat);
       beaconMesh.position.y = 0.48;
       altarMesh.add(beaconMesh);
       altarBeacons.push(beaconMesh);
@@ -416,32 +458,32 @@ function SkillMatrix3DInner({
       terminalAltarGroup.add(altarMesh);
     });
 
-    const railGeo = new THREE.BufferGeometry();
-    railGeo.setAttribute("position", new THREE.Float32BufferAttribute(railPoints, 3));
-    railGeo.setAttribute("color", new THREE.Float32BufferAttribute(railColors, 3));
-    const railMat = new THREE.LineBasicMaterial({
+    const railGeo = new BufferGeometry();
+    railGeo.setAttribute("position", new Float32BufferAttribute(railPoints, 3));
+    railGeo.setAttribute("color", new Float32BufferAttribute(railColors, 3));
+    const railMat = new LineBasicMaterial({
       vertexColors: true,
       transparent: true,
       opacity: 0.45,
-      blending: THREE.AdditiveBlending,
+      blending: AdditiveBlending,
     });
-    const railLines = new THREE.LineSegments(railGeo, railMat);
+    const railLines = new LineSegments(railGeo, railMat);
     astrolabeGroup.add(railLines);
 
     // 5. Skill Polyhedral Cores Root Group & Shared Geometries
-    const skillRoot = new THREE.Group();
+    const skillRoot = new Group();
     scene.add(skillRoot);
 
     const sharedGeos = {
-      oct: new THREE.OctahedronGeometry(0.4),
-      dodec: new THREE.DodecahedronGeometry(0.37),
-      icosa: new THREE.IcosahedronGeometry(0.35),
-      cage: new THREE.IcosahedronGeometry(0.5, 1),
+      oct: new OctahedronGeometry(0.4),
+      dodec: new DodecahedronGeometry(0.37),
+      icosa: new IcosahedronGeometry(0.35),
+      cage: new IcosahedronGeometry(0.5, 1),
     };
 
-    const skillMeshMap = new Map<string, THREE.Mesh>();
-    const skillShellMap = new Map<string, THREE.Mesh>();
-    const skillMeshList: THREE.Mesh[] = [];
+    const skillMeshMap = new Map<string, Mesh>();
+    const skillShellMap = new Map<string, Mesh>();
+    const skillMeshList: Mesh[] = [];
 
     sceneCtxRef.current = {
       skillRoot,
@@ -452,25 +494,25 @@ function SkillMatrix3DInner({
     };
 
     // 6. Injection Energy Beams & Flowing Photon Stream to 5 Terminals
-    const beamGeo = new THREE.BufferGeometry();
+    const beamGeo = new BufferGeometry();
     const beamPositions = new Float32Array(TERMINAL_TARGETS.length * 6);
-    beamGeo.setAttribute("position", new THREE.BufferAttribute(beamPositions, 3));
-    const beamMat = new THREE.LineBasicMaterial({
+    beamGeo.setAttribute("position", new BufferAttribute(beamPositions, 3));
+    const beamMat = new LineBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
       opacity: 0.22,
-      blending: THREE.AdditiveBlending,
+      blending: AdditiveBlending,
     });
-    const beamLines = new THREE.LineSegments(beamGeo, beamMat);
+    const beamLines = new LineSegments(beamGeo, beamMat);
     scene.add(beamLines);
 
     const pulsesPerTerminal = 3;
     const streamParticleCount = TERMINAL_TARGETS.length * pulsesPerTerminal;
-    const streamGeo = new THREE.BufferGeometry();
+    const streamGeo = new BufferGeometry();
     const streamPositions = new Float32Array(streamParticleCount * 3);
     const streamColors = new Float32Array(streamParticleCount * 3);
     TERMINAL_TARGETS.forEach((t, tIdx) => {
-      const c = new THREE.Color(t.color);
+      const c = new Color(t.color);
       for (let k = 0; k < pulsesPerTerminal; k++) {
         const idx = (tIdx * pulsesPerTerminal + k) * 3;
         streamColors[idx] = c.r;
@@ -478,17 +520,17 @@ function SkillMatrix3DInner({
         streamColors[idx + 2] = c.b;
       }
     });
-    streamGeo.setAttribute("position", new THREE.BufferAttribute(streamPositions, 3));
-    streamGeo.setAttribute("color", new THREE.BufferAttribute(streamColors, 3));
-    const streamMat = new THREE.PointsMaterial({
+    streamGeo.setAttribute("position", new BufferAttribute(streamPositions, 3));
+    streamGeo.setAttribute("color", new BufferAttribute(streamColors, 3));
+    const streamMat = new PointsMaterial({
       size: 0.2,
       vertexColors: true,
       transparent: true,
       opacity: 0.9,
-      blending: THREE.AdditiveBlending,
+      blending: AdditiveBlending,
       depthWrite: false,
     });
-    const streamPoints = new THREE.Points(streamGeo, streamMat);
+    const streamPoints = new Points(streamGeo, streamMat);
     scene.add(streamPoints);
 
     // 7. Interactive Controls & Responsive Spherical Camera with Smooth Damping
@@ -506,8 +548,8 @@ function SkillMatrix3DInner({
       return Math.max(baseRadius, Math.min(34, requiredRadius));
     };
 
-    const raycaster = new THREE.Raycaster();
-    const mouse = new THREE.Vector2();
+    const raycaster = new Raycaster();
+    const mouse = new Vector2();
     let isDragging = false;
     let isMouseActive = false;
     let prevMousePos = { x: 0, y: 0 };
@@ -515,8 +557,8 @@ function SkillMatrix3DInner({
     const initRadius = getOptimalRadius(width, height);
     const targetSpherical = { radius: initRadius, theta: 0, phi: DEFAULT_PHI };
     const currentSpherical = { radius: initRadius, theta: 0, phi: DEFAULT_PHI };
-    const targetCameraTarget = new THREE.Vector3(0, DEFAULT_TARGET_Y, 0);
-    const currentCameraTarget = new THREE.Vector3(0, DEFAULT_TARGET_Y, 0);
+    const targetCameraTarget = new Vector3(0, DEFAULT_TARGET_Y, 0);
+    const currentCameraTarget = new Vector3(0, DEFAULT_TARGET_Y, 0);
 
     const updateCameraFromSpherical = () => {
       camera.position.x =
@@ -587,11 +629,11 @@ function SkillMatrix3DInner({
       const intersects = raycaster.intersectObjects(skillMeshList, false);
 
       if (intersects.length > 0) {
-        const hit = intersects[0].object as THREE.Mesh;
+        const hit = intersects[0].object as Mesh;
         const skill = hit.userData.skill as SkillItem;
         if (skill && onSelectSkillRef.current) {
           onSelectSkillRef.current(skill);
-          const worldPos = new THREE.Vector3();
+          const worldPos = new Vector3();
           hit.getWorldPosition(worldPos);
           targetCameraTarget.copy(worldPos);
           targetSpherical.radius = 8.4;
@@ -666,11 +708,11 @@ function SkillMatrix3DInner({
             raycaster.setFromCamera(mouse, camera);
             const intersects = raycaster.intersectObjects(skillMeshList, false);
             if (intersects.length > 0) {
-              const hit = intersects[0].object as THREE.Mesh;
+              const hit = intersects[0].object as Mesh;
               const skill = hit.userData.skill as SkillItem;
               if (skill && onSelectSkillRef.current) {
                 onSelectSkillRef.current(skill);
-                const worldPos = new THREE.Vector3();
+                const worldPos = new Vector3();
                 hit.getWorldPosition(worldPos);
                 targetCameraTarget.copy(worldPos);
                 targetSpherical.radius = 8.4;
@@ -705,12 +747,12 @@ function SkillMatrix3DInner({
     // 8. 零空转渲染循环：当页面隐藏或切走时彻底停止 requestAnimationFrame，切回时瞬时唤醒
     let animId = 0;
     let isLoopRunning = false;
-    const clock = new THREE.Clock();
+    const clock = new Clock();
     let isPageVisible = !document.hidden;
     let isElementIntersecting = true;
     let lastFrameTime = 0;
 
-    const tempWorldOrigin = new THREE.Vector3(0, 1.4, 0);
+    const tempWorldOrigin = new Vector3(0, 1.4, 0);
 
     const animate = (now?: number) => {
       if (!isPageVisible || !isElementIntersecting || isPausedRef.current) {
@@ -739,9 +781,9 @@ function SkillMatrix3DInner({
       const elapsed = clock.getElapsedTime();
 
       currentCameraTarget.lerp(targetCameraTarget, 0.08);
-      currentSpherical.theta = THREE.MathUtils.lerp(currentSpherical.theta, targetSpherical.theta, 0.14);
-      currentSpherical.phi = THREE.MathUtils.lerp(currentSpherical.phi, targetSpherical.phi, 0.14);
-      currentSpherical.radius = THREE.MathUtils.lerp(currentSpherical.radius, targetSpherical.radius, 0.12);
+      currentSpherical.theta = MathUtils.lerp(currentSpherical.theta, targetSpherical.theta, 0.14);
+      currentSpherical.phi = MathUtils.lerp(currentSpherical.phi, targetSpherical.phi, 0.14);
+      currentSpherical.radius = MathUtils.lerp(currentSpherical.radius, targetSpherical.radius, 0.12);
       updateCameraFromSpherical();
 
       if (isRotatingRef.current && !isDragging) {
@@ -757,7 +799,7 @@ function SkillMatrix3DInner({
         beacon.position.y = 0.48 + Math.sin(elapsed * 2.6 + idx) * 0.05;
       });
       altarPillars.forEach((pMat, idx) => {
-        const basicMat = pMat as THREE.MeshBasicMaterial;
+        const basicMat = pMat as MeshBasicMaterial;
         basicMat.opacity = hasSelected
           ? 0.22 + Math.sin(elapsed * 5 + idx) * 0.08
           : 0.1 + Math.sin(elapsed * 2.2 + idx) * 0.03;
@@ -778,8 +820,8 @@ function SkillMatrix3DInner({
 
         const isSelected = selectedSlugRef.current === slug;
         const isHovered = hoveredSlugRef.current === slug;
-        const mat = mesh.material as THREE.MeshStandardMaterial;
-        const label = mesh.userData.label as THREE.Sprite | undefined;
+        const mat = mesh.material as MeshStandardMaterial;
+        const label = mesh.userData.label as Sprite | undefined;
         if (label) label.visible = isSelected || isHovered || (!hasSelected && !hoveredSlugRef.current && labelSlugsRef.current.has(slug));
 
         if (isSelected || isHovered) {
@@ -792,8 +834,8 @@ function SkillMatrix3DInner({
         }
       });
 
-      const beamPosAttr = beamGeo.getAttribute("position") as THREE.BufferAttribute;
-      const streamPosAttr = streamGeo.getAttribute("position") as THREE.BufferAttribute;
+      const beamPosAttr = beamGeo.getAttribute("position") as BufferAttribute;
+      const streamPosAttr = streamGeo.getAttribute("position") as BufferAttribute;
       const streamSpeed = hasSelected ? 0.85 : 0.38;
 
       altarPositions.forEach((altarPos, aIdx) => {
@@ -825,7 +867,7 @@ function SkillMatrix3DInner({
         const intersects = raycaster.intersectObjects(skillMeshList, false);
 
         if (intersects.length > 0) {
-          const hit = intersects[0].object as THREE.Mesh;
+          const hit = intersects[0].object as Mesh;
           const skill = hit.userData.skill as SkillItem;
           hoveredSlugRef.current = skill.slug || null;
           setHoveredSkill(skill);
@@ -918,7 +960,7 @@ function SkillMatrix3DInner({
       activeSkillMatrixInstances = Math.max(0, activeSkillMatrixInstances - 1);
       const sharedTextures =
         activeSkillMatrixInstances > 0
-          ? new Set<THREE.Texture>([...skillTextTextureCache.values(), ...terminalLabelTextureCache.values()])
+          ? new Set<Texture>([...skillTextTextureCache.values(), ...terminalLabelTextureCache.values()])
           : undefined;
       disposeThreeScene(scene, renderer, { skipTextures: sharedTextures });
       sharedGeos.oct.dispose();
@@ -944,7 +986,7 @@ function SkillMatrix3DInner({
       const child = skillRoot.children[0];
       skillRoot.remove(child);
       child.traverse((obj) => {
-        const mat = (obj as THREE.Mesh | THREE.Sprite).material;
+        const mat = (obj as Mesh | Sprite).material;
         if (mat) {
           if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
           else mat.dispose();
@@ -970,7 +1012,7 @@ function SkillMatrix3DInner({
       const angle = (idx / M) * Math.PI * 2;
       const radius = 2.2;
       const yOffset = 1.45 + Math.sin(idx * 1.5) * 0.38;
-      const pos = new THREE.Vector3(Math.cos(angle) * radius, yOffset, Math.sin(angle) * radius);
+      const pos = new Vector3(Math.cos(angle) * radius, yOffset, Math.sin(angle) * radius);
 
       const isPub = skill.status === "published";
       const coreColor = isPub ? 0x10b981 : 0xf59e0b;
@@ -978,7 +1020,7 @@ function SkillMatrix3DInner({
       const geo =
         idx % 3 === 0 ? sharedGeos.oct : idx % 3 === 1 ? sharedGeos.dodec : sharedGeos.icosa;
 
-      const mat = new THREE.MeshStandardMaterial({
+      const mat = new MeshStandardMaterial({
         color: coreColor,
         emissive: coreColor,
         emissiveIntensity: 0.6,
@@ -986,18 +1028,18 @@ function SkillMatrix3DInner({
         metalness: 0.78,
       });
 
-      const mesh = new THREE.Mesh(geo, mat);
+      const mesh = new Mesh(geo, mat);
       mesh.position.copy(pos);
       mesh.userData = { skill, initialY: yOffset };
 
-      const cageMat = new THREE.MeshBasicMaterial({
+      const cageMat = new MeshBasicMaterial({
         color: coreColor,
         wireframe: true,
         transparent: true,
         opacity: 0.28,
-        blending: THREE.AdditiveBlending,
+        blending: AdditiveBlending,
       });
-      const cageMesh = new THREE.Mesh(sharedGeos.cage, cageMat);
+      const cageMesh = new Mesh(sharedGeos.cage, cageMat);
       mesh.add(cageMesh);
       if (skill.slug) {
         skillShellMap.set(skill.slug, cageMesh);

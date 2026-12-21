@@ -157,7 +157,8 @@ async function firstCwd(dir: string): Promise<string | undefined> {
   }
   for (const f of entries) {
     if (!f.endsWith(".jsonl")) continue;
-    const rl = createInterface({ input: createReadStream(join(dir, f), { encoding: "utf8" }) });
+    const stream = createReadStream(join(dir, f), { encoding: "utf8" });
+    const rl = createInterface({ input: stream });
     let n = 0;
     try {
       for await (const line of rl) {
@@ -172,6 +173,7 @@ async function firstCwd(dir: string): Promise<string | undefined> {
       }
     } finally {
       rl.close();
+      stream.destroy();
     }
   }
   return undefined;
@@ -234,7 +236,8 @@ async function collectRecentJsonlFiles(rootDir: string, limit = 80, maxDepth = 4
 }
 
 async function firstCodexCwd(filePath: string): Promise<string | undefined> {
-  const rl = createInterface({ input: createReadStream(filePath, { encoding: "utf8" }) });
+  const stream = createReadStream(filePath, { encoding: "utf8" });
+  const rl = createInterface({ input: stream });
   let n = 0;
   try {
     for await (const line of rl) {
@@ -250,6 +253,7 @@ async function firstCodexCwd(filePath: string): Promise<string | undefined> {
     }
   } finally {
     rl.close();
+    stream.destroy();
   }
   return undefined;
 }

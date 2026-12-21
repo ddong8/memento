@@ -146,20 +146,34 @@ export async function senseResonance(
 
   const effSettings = opts.settings ? resolveUserEmbeddingSettings(opts.settings, user as { llmSettings?: unknown }) : undefined;
   const semanticQuery = [project, topicAction, qText].filter(Boolean).join(" ").trim();
-  const [matchedInit, queryVector] = await Promise.all([
-    detectScenarioForUser(db, effSettings, redis, user.id, termsFor(topicAction, qText), `${qText} ${topicAction || ""}`),
+  const queryVector =
     effSettings && semanticQuery.length >= 4
-      ? callEmbeddingServer(effSettings, redis, [semanticQuery.slice(0, 500)], 3)
+      ? await callEmbeddingServer(effSettings, redis, [semanticQuery.slice(0, 500)], 3)
           .then((vecs) => vecs?.[0] ?? null)
           .catch((err) => {
             logServerDiagIfUnexpected("mindResonance.senseResonance.embedQuery", err);
             return null;
           })
-      : Promise.resolve(null as number[] | null),
-  ]);
-  let matched = matchedInit;
+      : null;
+  let matched = await detectScenarioForUser(
+    db,
+    effSettings,
+    redis,
+    user.id,
+    termsFor(topicAction, qText),
+    `${qText} ${topicAction || ""}`,
+    { queryVector },
+  );
   if (matched.scenario.id === "general_engineering" && project) {
-    matched = await detectScenarioForUser(db, effSettings, redis, user.id, terms, `${qText} ${project} ${topicAction || ""}`);
+    matched = await detectScenarioForUser(
+      db,
+      effSettings,
+      redis,
+      user.id,
+      terms,
+      `${qText} ${project} ${topicAction || ""}`,
+      { queryVector },
+    );
   }
   const scenario = matched.scenario;
   if (matched.memoryId) {

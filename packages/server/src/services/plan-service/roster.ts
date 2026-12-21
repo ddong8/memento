@@ -32,6 +32,7 @@ import {
 } from "./types";
 
 const quotaAsked = new Map<string, number>();
+const MAX_QUOTA_ASKED = 500;
 
 export function modelRoster(
   agent: string,
@@ -306,7 +307,18 @@ export async function refreshQuotas(deps: Deps, deviceIds: string[], user: UserR
     const at = parseMs(rep.updated_at);
     if (at && nowSec - at / 1000 < QUOTA_MAX_AGE_SEC) continue;
     if (nowSec - (quotaAsked.get(dev) ?? 0) < QUOTA_MAX_AGE_SEC) continue;
+    quotaAsked.delete(dev);
     quotaAsked.set(dev, nowSec);
+    if (quotaAsked.size > MAX_QUOTA_ASKED) {
+      for (const [k, ts] of quotaAsked) {
+        if (nowSec - ts >= QUOTA_MAX_AGE_SEC * 2) quotaAsked.delete(k);
+      }
+      while (quotaAsked.size > MAX_QUOTA_ASKED) {
+        const oldest = quotaAsked.keys().next().value;
+        if (oldest === undefined) break;
+        quotaAsked.delete(oldest);
+      }
+    }
     try {
       if (await wsManager.sendJson(dev, { type: "get_agent_quotas" })) asked.push([dev, rep.updated_at]);
     } catch (diagErr) {

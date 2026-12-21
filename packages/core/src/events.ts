@@ -45,8 +45,8 @@ export type TaskEvent = { at?: string } & (
   | { kind: "error"; message: string }
   /** Claude Code summarized the context so far: auto at the compact window, or a /compact */
   | { kind: "compact"; trigger?: string; pre_tokens?: number }
-  /** A follow-up the user sent to a running task: sent, too late, or not supported by that agent. */
-  | { kind: "steer"; text: string; status: "sent" | "late" | "unsupported" }
+  /** A follow-up the user sent to a running task: sent/delivered, queued for next turn, too late, or not supported by that agent. */
+  | { kind: "steer"; text: string; status: "sent" | "queued" | "delivered" | "late" | "unsupported" }
   /** The background tasks (shells, subagents) still running, the whole list each time it changes; the run lasts until they end */
   | { kind: "background"; tasks: Array<{ id: string; description?: string }> }
   | {
@@ -92,6 +92,7 @@ export type TaskEvent = { at?: string } & (
       direct_bytes?: number;
       seconds?: number;
       files?: Array<{ path: string; status?: string }>;
+      left_behind?: Array<{ path: string; size: number }>;
       patch_path?: string;
       error?: string;
       commits?: Array<{ sha: string; subject: string }>;
@@ -113,6 +114,7 @@ export type TaskEvent = { at?: string } & (
       question: string;
       options?: Array<TaskQuestionOption | string>;
       is_multi_select?: boolean;
+      approval?: boolean;
       status?: "waiting" | "answered";
       answer?: string;
     }
@@ -143,6 +145,7 @@ export interface TaskResult {
   stdout?: string;
   stderr?: string;
   error?: string | null;
+  error_type?: string | null;
   note?: string;
   session_id?: string | null;
   session_reset?: boolean;

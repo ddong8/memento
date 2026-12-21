@@ -1,7 +1,7 @@
 // Which of several devices' copies of a project's code blueprint describes the newest code
 // (server/server/services/blueprint_pick.py).
 import { pgMs } from "../pytime";
-import { eq, like, or, type SQL } from "drizzle-orm";
+import { eq, or, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 
 export const CODE_BLUEPRINT_FILE = "CODE_BLUEPRINT.md";
@@ -13,7 +13,11 @@ export function codeBlueprintPath(col: AnyPgColumn, leaf?: string | null): SQL {
   if (leaf !== undefined && leaf !== null) {
     return or(...CODE_BLUEPRINT_FILES.map((name) => eq(col, `${leaf}/${name}`)))!;
   }
-  return or(...CODE_BLUEPRINT_FILES.flatMap((name) => [eq(col, name), like(col, `%/${name}`)]))!;
+  return sql`(${col} = 'CODE_BLUEPRINT.md' OR ${col} LIKE '%/CODE_BLUEPRINT.md' OR ${col} = 'PROJECT_BLUEPRINT.md' OR ${col} LIKE '%/PROJECT_BLUEPRINT.md')`;
+}
+
+export function businessBlueprintPath(col: AnyPgColumn): SQL {
+  return sql`(${col} = 'BUSINESS_BLUEPRINT.md' OR ${col} LIKE '%/BUSINESS_BLUEPRINT.md')`;
 }
 
 export function isCodeBlueprintPath(path: string | null | undefined): boolean {

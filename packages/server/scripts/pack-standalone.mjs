@@ -6,7 +6,7 @@
  *
  * Expects apps/desktop/dist-embedded/ to be built first (`MEMENTO_BUNDLE_EMBEDDED=1 npm run build -w @memento/desktop`).
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -48,11 +48,39 @@ if (process.platform !== "win32") {
   checkSymlinks(STAGE);
 }
 
+function find7z() {
+  for (const candidate of ["7z", "C:\\Program Files\\7-Zip\\7z.exe"]) {
+    const res = spawnSync(candidate, ["i"], { stdio: "ignore", windowsHide: true });
+    if (!res.error && res.status === 0) return candidate;
+  }
+  return null;
+}
+
+function findBsdtar() {
+  const sysTar = join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
+  for (const candidate of [sysTar, "tar"]) {
+    const res = spawnSync(candidate, ["--version"], { encoding: "utf8", windowsHide: true });
+    if (!res.error && res.status === 0 && /bsdtar/i.test(`${res.stdout ?? ""}${res.stderr ?? ""}`)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 if (process.platform === "win32") {
+  const stageName = `memento-standalone-${PLAT}`;
   writeFileSync(join(STAGE, "start.cmd"), "@echo off\r\nnode \"%~dp0standalone.mjs\" %*\r\n");
-  const zipPath = join(OUT_ROOT, `memento-standalone-${PLAT}.zip`);
+  const zipPath = join(OUT_ROOT, `${stageName}.zip`);
   rmSync(zipPath, { force: true });
-  execFileSync("powershell", ["-NoProfile", "-Command", `Compress-Archive -Path '${STAGE}' -DestinationPath '${zipPath}'`], { stdio: "inherit" });
+  const sevenZip = find7z();
+  const bsdtar = sevenZip ? null : findBsdtar();
+  if (sevenZip) {
+    execFileSync(sevenZip, ["a", "-tzip", "-mx=5", "-mmt=on", zipPath, stageName], { cwd: OUT_ROOT, stdio: "inherit" });
+  } else if (bsdtar) {
+    execFileSync(bsdtar, ["-a", "-cf", zipPath, "-C", OUT_ROOT, stageName], { stdio: "inherit" });
+  } else {
+    execFileSync("powershell", ["-NoProfile", "-Command", `Compress-Archive -Path '${STAGE}' -DestinationPath '${zipPath}'`], { stdio: "inherit" });
+  }
   console.log(`[pack-standalone] ${zipPath} (${(statSync(zipPath).size / 1024 / 1024).toFixed(1)} MB)`);
 } else {
   const startSh = join(STAGE, "start.sh");

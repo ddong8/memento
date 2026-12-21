@@ -21,6 +21,8 @@ export interface DesktopNotificationControllerDeps {
   isWindowActive: () => boolean;
   isQuitting: () => boolean;
   showNotification: (title: string, body: string, targetUrl?: string) => void;
+  /** Optional hook invoked when SSE or feed polling receives 401/403 so callers can invalidate cached JWTs. */
+  onAuthRejected?: () => void;
   fetchImpl?: typeof fetch;
   nowIso?: () => string;
   streamWatchdogMs?: number;
@@ -52,8 +54,11 @@ export class DesktopNotificationController {
   private generation = 0;
   private notifyStartedAt: string;
   private lastSeenNotifyTime: string;
+  private lastEventId: string | null = null;
   private readonly notifiedDesktopIds = new Set<string>();
   private live = false;
+  private authPaused = false;
+  private wakeStreamWait: (() => void) | null = null;
   private currentDelay = 10_000;
 
   private readonly fetchImpl: typeof fetch;
@@ -77,6 +82,8 @@ export class DesktopNotificationController {
   getState(): {
     running: boolean;
     live: boolean;
+    authPaused: boolean;
+    lastEventId: string | null;
     notifyStartedAt: string;
     lastSeenNotifyTime: string;
     notifiedCount: number;
@@ -84,16 +91,81 @@ export class DesktopNotificationController {
     return {
       running: !this.stopped,
       live: this.live,
+      authPaused: this.authPaused,
+      lastEventId: this.lastEventId,
       notifyStartedAt: this.notifyStartedAt,
       lastSeenNotifyTime: this.lastSeenNotifyTime,
       notifiedCount: this.notifiedDesktopIds.size,
     };
   }
 
+  private triggerStreamWake(): void {
+    const wake = this.wakeStreamWait;
+    this.wakeStreamWait = null;
+    wake?.();
+  }
+
+  private waitUntilAuthUpdated(signal: AbortSignal): Promise<void> {
+    if (signal.aborted || !this.authPaused) return Promise.resolve();
+    return new Promise((resolve) => {
+      const finish = () => {
+        if (this.wakeStreamWait === finish) this.wakeStreamWait = null;
+        signal.removeEventListener("abort", finish);
+        resolve();
+      };
+      this.wakeStreamWait = finish;
+      signal.addEventListener("abort", finish, { once: true });
+    });
+  }
+
+  private sleepWakeable(ms: number, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return Promise.resolve();
+    return new Promise((resolve) => {
+      const finish = () => {
+        clearTimeout(timer);
+        if (this.wakeStreamWait === finish) this.wakeStreamWait = null;
+        signal.removeEventListener("abort", finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, ms);
+      timer.unref?.();
+      this.wakeStreamWait = finish;
+      signal.addEventListener("abort", finish, { once: true });
+    });
+  }
+
+  private pauseForAuthRejection(): void {
+    if (!this.authPaused) {
+      this.authPaused = true;
+      this.deps.onAuthRejected?.();
+    }
+    if (this.pollTimer) {
+      clearTimeout(this.pollTimer);
+      this.pollTimer = null;
+    }
+  }
+
+  /**
+   * Called when `auth:signed-in` or a fresh JWT update arrives from the renderer.
+   * Resumes SSE streaming and feed polling immediately after a 401/403 pause or initial signed-out wait.
+   */
+  notifyAuthUpdated(): void {
+    const wasPaused = this.authPaused;
+    this.authPaused = false;
+    this.triggerStreamWake();
+    if (this.stopped || this.deps.isQuitting()) return;
+    if (wasPaused || !this.live) {
+      this.currentDelay = 10_000;
+      this.scheduleNext(this.generation, 0);
+    }
+  }
+
   stop(): void {
     this.stopped = true;
     this.generation += 1;
     this.live = false;
+    this.authPaused = false;
+    this.triggerStreamWake();
     if (this.pollTimer) {
       clearTimeout(this.pollTimer);
       this.pollTimer = null;
@@ -111,6 +183,7 @@ export class DesktopNotificationController {
   restart(): void {
     this.stop();
     this.notifiedDesktopIds.clear();
+    this.lastEventId = null;
     const freshNow = this.nowIso();
     this.notifyStartedAt = freshNow;
     this.lastSeenNotifyTime = freshNow;
@@ -123,6 +196,7 @@ export class DesktopNotificationController {
   start(): void {
     if (!this.stopped || this.deps.isQuitting()) return;
     this.stopped = false;
+    this.authPaused = false;
     const gen = ++this.generation;
     const lifecycleCtrl = new AbortController();
     this.streamAbort = lifecycleCtrl;
@@ -134,7 +208,7 @@ export class DesktopNotificationController {
 
   /** Called from EVERY BrowserWindow's `focus` listener (including recreated windows). */
   onWindowFocus(): void {
-    if (this.stopped || this.deps.isQuitting() || this.live) return;
+    if (this.stopped || this.deps.isQuitting() || this.live || this.authPaused) return;
     this.currentDelay = 10_000;
     this.scheduleNext(this.generation, 150);
   }
@@ -161,11 +235,11 @@ export class DesktopNotificationController {
   }
 
   private async poll(gen: number): Promise<void> {
-    if (this.stopped || this.generation !== gen || this.deps.isQuitting()) return;
+    if (this.stopped || this.generation !== gen || this.deps.isQuitting() || this.authPaused) return;
     let hasNewItems = false;
     try {
       const jwt = await this.deps.getAuthToken();
-      if (this.stopped || this.generation !== gen) return;
+      if (this.stopped || this.generation !== gen || this.authPaused) return;
       if (!jwt) {
         this.scheduleNext(gen, this.noTokenRetryMs);
         return;
@@ -176,6 +250,10 @@ export class DesktopNotificationController {
         signal: AbortSignal.timeout(8_000),
       });
       if (this.stopped || this.generation !== gen) return;
+      if (res.status === 401 || res.status === 403) {
+        this.pauseForAuthRejection();
+        return;
+      }
       if (res.ok) {
         const items = (await res.json()) as DesktopFeedItem[];
         if (Array.isArray(items)) {
@@ -197,16 +275,23 @@ export class DesktopNotificationController {
     } catch {
       this.currentDelay = 30_000;
     }
-    this.scheduleNext(gen, this.currentDelay);
+    if (!this.authPaused) {
+      this.scheduleNext(gen, this.currentDelay);
+    }
   }
 
   private async runStreamLoop(gen: number, lifecycleCtrl: AbortController): Promise<void> {
     let delay = this.initialReconnectDelayMs;
     while (!this.stopped && this.generation === gen && !lifecycleCtrl.signal.aborted && !this.deps.isQuitting()) {
+      if (this.authPaused) {
+        await this.waitUntilAuthUpdated(lifecycleCtrl.signal);
+        delay = this.initialReconnectDelayMs;
+        continue;
+      }
       const jwt = await this.deps.getAuthToken();
       if (this.stopped || this.generation !== gen || lifecycleCtrl.signal.aborted) break;
       if (!jwt) {
-        await sleepAbortable(this.noTokenRetryMs, lifecycleCtrl.signal);
+        await this.sleepWakeable(this.noTokenRetryMs, lifecycleCtrl.signal);
         continue;
       }
       const ctrl = new AbortController();
@@ -218,44 +303,68 @@ export class DesktopNotificationController {
         watchdog = setTimeout(() => ctrl.abort(), this.streamWatchdogMs);
         watchdog.unref?.();
       };
+      let authRejected = false;
       try {
         arm();
+        const headers: Record<string, string> = {
+          Authorization: `Bearer ${jwt}`,
+          Accept: "text/event-stream",
+        };
+        if (this.lastEventId) {
+          headers["Last-Event-ID"] = this.lastEventId;
+        }
         const res = await this.fetchImpl(`${this.deps.getServerOrigin()}/api/events/stream`, {
-          headers: { Authorization: `Bearer ${jwt}`, Accept: "text/event-stream" },
+          headers,
           signal: ctrl.signal,
         });
-        if (!res.ok || !res.body) throw new Error(`events ${res.status}`);
-        delay = this.initialReconnectDelayMs;
-        if (this.generation === gen && !this.stopped) {
-          this.live = true;
-          // Each time the stream comes (back) up, catch up on what was sent while it was down
-          this.scheduleNext(gen, 0);
-        }
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buf = "";
-        while (!this.stopped && this.generation === gen && !ctrl.signal.aborted) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          arm();
-          buf += decoder.decode(value, { stream: true });
-          let sepIdx: number;
-          while ((sepIdx = buf.indexOf("\n\n")) !== -1) {
-            const block = buf.slice(0, sepIdx);
-            buf = buf.slice(sepIdx + 2);
-            const data = block
-              .split("\n")
-              .filter((l) => l.startsWith("data:"))
-              .map((l) => l.slice(5).trimStart())
-              .join("\n");
-            if (!data) continue;
-            try {
-              const ev = JSON.parse(data) as { type?: string; data?: DesktopFeedItem };
-              if (ev.type === "notification" && ev.data && this.generation === gen && !this.stopped) {
-                this.showFeedItem(ev.data);
+        if (res.status === 401 || res.status === 403) {
+          authRejected = true;
+          this.pauseForAuthRejection();
+        } else if (!res.ok || !res.body) {
+          throw new Error(`events ${res.status}`);
+        } else {
+          delay = this.initialReconnectDelayMs;
+          if (this.generation === gen && !this.stopped) {
+            this.live = true;
+            // Each time the stream comes (back) up, catch up on what was sent while it was down
+            this.scheduleNext(gen, 0);
+          }
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buf = "";
+          while (!this.stopped && this.generation === gen && !ctrl.signal.aborted) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            arm();
+            buf += decoder.decode(value, { stream: true });
+            let sepIdx: number;
+            while ((sepIdx = buf.indexOf("\n\n")) !== -1) {
+              const block = buf.slice(0, sepIdx);
+              buf = buf.slice(sepIdx + 2);
+              let blockEventId: string | null = null;
+              const dataLines: string[] = [];
+              for (const rawLine of block.split("\n")) {
+                const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+                if (line.startsWith("id:")) {
+                  const candidate = line.slice(3).trim();
+                  if (candidate && !candidate.includes("\0")) blockEventId = candidate;
+                } else if (line.startsWith("data:")) {
+                  dataLines.push(line.slice(5).trimStart());
+                }
               }
-            } catch (parseErr) {
-              logDesktopDiagIfUnexpected("notify.sse_parse_event", parseErr, undefined, { ignoreSyntaxError: true });
+              if (blockEventId) {
+                this.lastEventId = blockEventId;
+              }
+              const data = dataLines.join("\n");
+              if (!data) continue;
+              try {
+                const ev = JSON.parse(data) as { type?: string; data?: DesktopFeedItem };
+                if (ev.type === "notification" && ev.data && this.generation === gen && !this.stopped) {
+                  this.showFeedItem(ev.data);
+                }
+              } catch (parseErr) {
+                logDesktopDiagIfUnexpected("notify.sse_parse_event", parseErr, undefined, { ignoreSyntaxError: true });
+              }
             }
           }
         }
@@ -269,6 +378,10 @@ export class DesktopNotificationController {
         }
       }
       if (this.stopped || this.generation !== gen || lifecycleCtrl.signal.aborted || this.deps.isQuitting()) break;
+      if (authRejected || this.authPaused) {
+        delay = this.initialReconnectDelayMs;
+        continue;
+      }
       delay = Math.min(delay * 2, this.maxReconnectDelayMs);
       await sleepAbortable(delay, lifecycleCtrl.signal);
     }

@@ -1,13 +1,25 @@
 import { app, BrowserWindow, dialog, Menu, MenuItem, nativeImage, utilityProcess } from "electron";
+import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, release as osRelease } from "node:os";
 import { join } from "node:path";
 import { logDesktopDiagIfUnexpected } from "./diag-log";
 import type { EmbeddedProcessHandle } from "./embedded-server";
-import { hasConfiguredServer, type ContextMenuTemplateEntry } from "./helpers";
+import { hasConfiguredServer, normalizeWindowBounds, type ContextMenuTemplateEntry, type WindowBounds } from "./helpers";
 
 /** Fallback delay before revealing a hidden-at-construct window if ready-to-show never fires. */
 export const SHOW_WINDOW_FALLBACK_MS = 1_200;
+export const DEFAULT_WINDOW_WIDTH = 1280;
+export const DEFAULT_WINDOW_HEIGHT = 860;
+export const MIN_WINDOW_WIDTH = 380;
+export const MIN_WINDOW_HEIGHT = 520;
+
+export interface ScreenRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 
 /**
  * Windows: no system title bar above the app's own top bar (like VS Code, Teams, the new Outlook). The
@@ -52,6 +64,46 @@ export class RecentOriginTracker {
   }
 }
 
+/**
+ * Hard-kill a child process tree by PID when graceful shutdown timed out:
+ * POSIX sends `SIGKILL`, Windows runs hidden `taskkill /PID <pid> /T /F`.
+ */
+export function forceKillPid(
+  pid: number | undefined,
+  platform: NodeJS.Platform = process.platform,
+  deps: {
+    killFn?: (pid: number, signal: NodeJS.Signals | number) => void;
+    spawnFn?: typeof spawn;
+  } = {},
+): boolean {
+  if (!pid || !Number.isInteger(pid) || pid <= 0) return false;
+  if (platform === "win32") {
+    try {
+      const spawnImpl = deps.spawnFn ?? spawn;
+      const killer = spawnImpl("taskkill", ["/PID", String(pid), "/T", "/F"], {
+        windowsHide: true,
+        stdio: "ignore",
+      });
+      killer.on?.("error", (err) => {
+        logDesktopDiagIfUnexpected("window_chrome.force_kill_win32", err, { pid });
+      });
+      killer.unref?.();
+      return true;
+    } catch (err) {
+      logDesktopDiagIfUnexpected("window_chrome.force_kill_win32", err, { pid });
+      return false;
+    }
+  }
+  try {
+    const killImpl = deps.killFn ?? process.kill;
+    killImpl(pid, "SIGKILL");
+    return true;
+  } catch (err) {
+    logDesktopDiagIfUnexpected("window_chrome.force_kill_posix", err, { pid }, { extraExpectedCodes: ["ESRCH"] });
+    return false;
+  }
+}
+
 /** Zero-Docker embedded server process spawner via Electron utilityProcess. */
 export function spawnEmbeddedServerProcess(
   entry: string,
@@ -60,6 +112,16 @@ export function spawnEmbeddedServerProcess(
   cwd?: string,
 ): EmbeddedProcessHandle {
   const child = utilityProcess.fork(entry, [], { cwd, env, stdio: "pipe" });
+  let childPid: number | undefined = child.pid;
+  let exited = false;
+  child.on("spawn", () => {
+    if (typeof child.pid === "number" && child.pid > 0) {
+      childPid = child.pid;
+    }
+  });
+  child.on("exit", () => {
+    exited = true;
+  });
   const forward = (buf: Buffer) => {
     for (const line of buf.toString("utf8").split(/[\r\n]+/)) {
       const t = line.trim();
@@ -74,6 +136,17 @@ export function spawnEmbeddedServerProcess(
         child.kill();
       } catch (err) {
         logDesktopDiagIfUnexpected("window_chrome.kill_embedded_child", err);
+      }
+    },
+    forceKill: () => {
+      if (exited) return;
+      const pid = child.pid ?? childPid;
+      if (!forceKillPid(pid)) {
+        try {
+          child.kill();
+        } catch (err) {
+          logDesktopDiagIfUnexpected("window_chrome.force_kill_fallback", err);
+        }
       }
     },
     onExit: (cb) => {
@@ -186,6 +259,158 @@ export function bindMergedTitleBarResize(w: BrowserWindow, onBreakpointCross: ()
   });
 }
 
+function pickTargetWorkArea(
+  saved: WindowBounds | undefined,
+  workAreas: readonly ScreenRect[],
+  primaryWorkArea?: ScreenRect,
+): ScreenRect | undefined {
+  if (!workAreas.length) return primaryWorkArea;
+  if (saved && saved.x !== undefined && saved.y !== undefined) {
+    let bestArea: ScreenRect | undefined;
+    let bestOverlap = 0;
+    for (const area of workAreas) {
+      const overlapX = Math.max(0, Math.min(saved.x + saved.width, area.x + area.width) - Math.max(saved.x, area.x));
+      const overlapY = Math.max(0, Math.min(saved.y + saved.height, area.y + area.height) - Math.max(saved.y, area.y));
+      const overlap = overlapX * overlapY;
+      if (overlap > bestOverlap) {
+        bestOverlap = overlap;
+        bestArea = area;
+      }
+    }
+    if (bestArea) return bestArea;
+  }
+  return primaryWorkArea ?? workAreas[0];
+}
+
+/**
+ * Clamp persisted window bounds against available displays' `workArea` rects so the window
+ * never restores off-screen (e.g. after unplugging a secondary monitor) or larger than the display.
+ */
+export function clampWindowBoundsToWorkAreas(
+  saved: WindowBounds | undefined,
+  workAreas: readonly ScreenRect[],
+  primaryWorkArea?: ScreenRect,
+): WindowBounds {
+  const targetArea = pickTargetWorkArea(saved, workAreas, primaryWorkArea);
+  if (!targetArea) {
+    return {
+      width: saved ? Math.max(MIN_WINDOW_WIDTH, Math.round(saved.width)) : DEFAULT_WINDOW_WIDTH,
+      height: saved ? Math.max(MIN_WINDOW_HEIGHT, Math.round(saved.height)) : DEFAULT_WINDOW_HEIGHT,
+      ...(saved && saved.x !== undefined && saved.y !== undefined ? { x: Math.round(saved.x), y: Math.round(saved.y) } : {}),
+    };
+  }
+
+  const maxW = Math.max(MIN_WINDOW_WIDTH, Math.round(targetArea.width));
+  const maxH = Math.max(MIN_WINDOW_HEIGHT, Math.round(targetArea.height));
+  const width = Math.min(maxW, Math.max(MIN_WINDOW_WIDTH, Math.round(saved?.width ?? DEFAULT_WINDOW_WIDTH)));
+  const height = Math.min(maxH, Math.max(MIN_WINDOW_HEIGHT, Math.round(saved?.height ?? DEFAULT_WINDOW_HEIGHT)));
+
+  if (!saved || saved.x === undefined || saved.y === undefined) {
+    return { width, height };
+  }
+
+  const minX = Math.round(targetArea.x);
+  const maxX = Math.round(targetArea.x) + Math.max(0, Math.round(targetArea.width) - width);
+  const minY = Math.round(targetArea.y);
+  const maxY = Math.round(targetArea.y) + Math.max(0, Math.round(targetArea.height) - height);
+  const x = Math.min(maxX, Math.max(minX, Math.round(saved.x)));
+  const y = Math.min(maxY, Math.max(minY, Math.round(saved.y)));
+  return { width, height, x, y };
+}
+
+/**
+ * Persists normal (non-minimized, non-maximized, non-fullscreen) window bounds debounced on resize/move.
+ */
+export function bindWindowBoundsPersistence(
+  w: BrowserWindow,
+  onSave: (bounds: WindowBounds) => void,
+  debounceMs = 400,
+): () => void {
+  let timer: NodeJS.Timeout | null = null;
+  let disposed = false;
+
+  const scheduleSave = () => {
+    if (disposed || w.isDestroyed()) return;
+    if (w.isMinimized() || w.isMaximized() || (typeof w.isFullScreen === "function" && w.isFullScreen())) {
+      return;
+    }
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      if (disposed || w.isDestroyed()) return;
+      if (w.isMinimized() || w.isMaximized() || (typeof w.isFullScreen === "function" && w.isFullScreen())) {
+        return;
+      }
+      const raw = typeof w.getNormalBounds === "function" ? w.getNormalBounds() : w.getBounds();
+      const normalized = normalizeWindowBounds(raw);
+      if (normalized) onSave(normalized);
+    }, debounceMs);
+    timer.unref?.();
+  };
+
+  const unbind = () => {
+    if (disposed) return;
+    disposed = true;
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (!w.isDestroyed()) {
+      w.removeListener("resize", scheduleSave);
+      w.removeListener("move", scheduleSave);
+      w.removeListener("closed", unbind);
+    }
+  };
+
+  w.on("resize", scheduleSave);
+  w.on("move", scheduleSave);
+  w.once("closed", unbind);
+  return unbind;
+}
+
+/**
+ * Hide a window cleanly to tray. On macOS, calling `hide()` while in native full-screen leaves
+ * a black empty Space behind; exit full-screen first and hide on `leave-full-screen` (with a
+ * short fallback timer so hiding never stalls if macOS drops the event).
+ */
+export function hideWindowToTray(
+  w: BrowserWindow | undefined,
+  platform: NodeJS.Platform = process.platform,
+  fallbackMs = 800,
+): void {
+  if (!w || w.isDestroyed()) return;
+  if (platform === "darwin" && typeof w.isFullScreen === "function" && w.isFullScreen()) {
+    let hidden = false;
+    let fallbackTimer: NodeJS.Timeout | null = null;
+    const finishHide = () => {
+      if (hidden) return;
+      hidden = true;
+      if (fallbackTimer) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      if (!w.isDestroyed()) {
+        w.removeListener("leave-full-screen", finishHide);
+        w.hide();
+      }
+    };
+    const clearOnClosed = () => {
+      hidden = true;
+      if (fallbackTimer) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+    };
+    w.once("leave-full-screen", finishHide);
+    w.once("closed", clearOnClosed);
+    fallbackTimer = setTimeout(finishHide, fallbackMs);
+    fallbackTimer.unref?.();
+    w.setFullScreen(false);
+    return;
+  }
+  w.hide();
+}
+
 export function buildMainWindowBaseOptions(opts: {
   staticDir: string;
   baseDir: string;
@@ -193,13 +418,17 @@ export function buildMainWindowBaseOptions(opts: {
   dark: boolean;
   glassEnabled: boolean;
   hardwareAccelerationDisabled?: boolean;
+  bounds?: WindowBounds;
 }): Omit<Electron.BrowserWindowConstructorOptions, "show"> {
   const useNativeGlass = NATIVE_GLASS_SUPPORTED && opts.glassEnabled && !opts.hardwareAccelerationDisabled;
+  const width = opts.bounds?.width ?? DEFAULT_WINDOW_WIDTH;
+  const height = opts.bounds?.height ?? DEFAULT_WINDOW_HEIGHT;
   return {
-    width: 1280,
-    height: 860,
-    minWidth: 380,
-    minHeight: 520,
+    width,
+    height,
+    ...(opts.bounds?.x !== undefined && opts.bounds?.y !== undefined ? { x: opts.bounds.x, y: opts.bounds.y } : {}),
+    minWidth: MIN_WINDOW_WIDTH,
+    minHeight: MIN_WINDOW_HEIGHT,
     title: "Memento",
     icon: getWindowIcon(opts.staticDir),
     // Solid theme-matched canvas across macOS, Windows 11 and Linux (eliminates Windows 11 transparent black frame before paint).
@@ -210,7 +439,7 @@ export function buildMainWindowBaseOptions(opts: {
         }
       : {}),
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : MERGED_TITLE_BAR ? "hidden" : "default",
-    ...(MERGED_TITLE_BAR ? { titleBarOverlay: buildTitleBarOverlay(opts.dark, 1280) } : {}),
+    ...(MERGED_TITLE_BAR ? { titleBarOverlay: buildTitleBarOverlay(opts.dark, width) } : {}),
     trafficLightPosition: process.platform === "darwin" ? { x: 18, y: 18 } : undefined,
     // Windows / Linux: the default File-Edit-View menu adds nothing to the web UI and its
     // bottom edge shows as a dark line under it. Hidden, it still answers Alt and its shortcuts.

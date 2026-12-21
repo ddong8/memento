@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+
 import type { UploadResult } from "../ingest.js";
 import {
   BACKOFF_MAX_MS,
@@ -26,6 +28,9 @@ export interface UploadQueueCallbacks {
  * Dual-lane priority upload queue (live changed files preempt backlog scan/resync files),
  * per-file/global exponential backoff, large-file debounce throttling, and collection telemetry.
  */
+/** Upper bound on per-file tracking maps so deleted or virtual entries cannot grow unboundedly. */
+const MAX_TRACKED_FILES = 10_000;
+
 export class UploadQueue {
   private readonly failures = new Map<string, number>();
   /** When a file the server turned down may go again */
@@ -112,9 +117,43 @@ export class UploadQueue {
     this.retryAt.delete(file);
   }
 
+  /** Drops all per-file tracking state for a disappeared or unwatched file. */
+  forgetFile(file: string): void {
+    this.failures.delete(file);
+    this.retryAt.delete(file);
+    this.lastUpload.delete(file);
+    const pending = this.debounce.get(file);
+    if (pending) {
+      clearTimeout(pending);
+      this.debounce.delete(file);
+    }
+  }
+
+  /** Prunes stale entries for files that no longer exist on disk. */
+  pruneMissing(exists: (p: string) => boolean = existsSync): void {
+    const fileGone = (key: string): boolean => {
+      const hashIdx = key.indexOf("#");
+      const diskPath = hashIdx > 0 ? key.slice(0, hashIdx) : key;
+      return !exists(diskPath);
+    };
+    for (const f of [...this.failures.keys()]) if (fileGone(f)) this.failures.delete(f);
+    for (const f of [...this.retryAt.keys()]) if (fileGone(f)) this.retryAt.delete(f);
+    for (const f of [...this.lastUpload.keys()]) if (fileGone(f)) this.lastUpload.delete(f);
+  }
+
+  private trimMap<V>(map: Map<string, V>): void {
+    while (map.size > MAX_TRACKED_FILES) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
+
   recordUploaded(file: string, bytes: number): void {
     const now = Date.now();
+    this.lastUpload.delete(file);
     this.lastUpload.set(file, now);
+    this.trimMap(this.lastUpload);
     this.lastUploadAt = now;
     this.failures.delete(file);
     this.retryAt.delete(file);
@@ -130,14 +169,18 @@ export class UploadQueue {
    */
   recordFailed(file: string, result: UploadResult, wait = true): number {
     const fails = (this.failures.get(file) ?? 0) + 1;
+    this.failures.delete(file);
     this.failures.set(file, fails);
+    this.trimMap(this.failures);
     this.lastError = { message: result.error ?? "upload failed", at: Date.now() };
     if (!wait) return fails;
     if (result.retryable !== false) {
       this.retryableFailures++;
       this.backoffUntil = Date.now() + Math.min(BACKOFF_MIN_MS * 2 ** (this.retryableFailures - 1), BACKOFF_MAX_MS);
     } else {
+      this.retryAt.delete(file);
       this.retryAt.set(file, Date.now() + Math.min(FILE_BACKOFF_MIN_MS * 2 ** (fails - 1), FILE_BACKOFF_MAX_MS));
+      this.trimMap(this.retryAt);
     }
     return fails;
   }

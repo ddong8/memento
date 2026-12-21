@@ -1,7 +1,7 @@
 // BUSINESS_BLUEPRINT.md parser, rule coverage, resolution & generation dispatch (server/server/services/business_blueprint.py).
 import { randomUUID } from "node:crypto";
 
-import { and, desc, eq, inArray, isNotNull, like, or, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, or, type SQL } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
 import type { UserRow } from "../auth/current-user";
@@ -9,7 +9,7 @@ import type { Deps } from "../context";
 import { withoutNul, type Db } from "../db/client";
 import { deviceTasks, documents, machines, projects } from "../db/pulled/schema";
 import * as aiHealth from "./ai-health";
-import { codeBlueprintPath, pickFreshest } from "./blueprint-pick";
+import { businessBlueprintPath, codeBlueprintPath, pickFreshest } from "./blueprint-pick";
 import { deliverTask } from "./device-dispatch";
 import { getPublishedProfileContent } from "./profile-read";
 import { normScopeName, splitProfileScopes } from "./profile-scopes";
@@ -136,7 +136,7 @@ export async function resolveBusinessBlueprint(
     }
   }
   const whereParts: SQL[] = [
-    or(eq(documents.relativePath, BUSINESS_FILE), like(documents.relativePath, `%/${BUSINESS_FILE}`))!,
+    businessBlueprintPath(documents.relativePath),
     or(...conds)!,
   ];
   const mf = machineFilter(mids, documents.machineId);

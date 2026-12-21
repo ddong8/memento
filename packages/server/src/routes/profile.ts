@@ -63,6 +63,7 @@ const MCP_TOOLS = new Set(["claude_code", "codex", "antigravity", "cursor"]);
 const CODE_BLUEPRINT_CLIENT = [1, 0, 134] as const;
 const LEGACY_GENERATOR = "project_blueprint.v20261123.mjs";
 const BP_GENERATOR_VERSION_RE = /^(?:(?:export\s+)?(?:const|let|var)\s+)?BLUEPRINT_SCRIPT_VERSION\s*=\s*(\d+)/m;
+const MAX_BP_GENERATOR_CACHE = 16;
 const bpGeneratorCache = new Map<string, [number, { version: number; hash: string; sha256: string; content: string }]>();
 
 /** Signs UTF-8 blueprint script content using an Ed25519 PEM private key (`MEMENTO_BLUEPRINT_SIGNING_KEY`). */
@@ -167,7 +168,13 @@ function getBlueprintGeneratorBundle(legacy = false): { version: number; hash: s
     const vm = BP_GENERATOR_VERSION_RE.exec(content);
     const version = vm ? Number(vm[1]) : 1;
     const bundle = { version, hash, sha256, content };
+    bpGeneratorCache.delete(found);
     bpGeneratorCache.set(found, [mtime, bundle]);
+    while (bpGeneratorCache.size > MAX_BP_GENERATOR_CACHE) {
+      const oldest = bpGeneratorCache.keys().next().value;
+      if (oldest === undefined) break;
+      bpGeneratorCache.delete(oldest);
+    }
     return bundle;
   } catch {
     return null;

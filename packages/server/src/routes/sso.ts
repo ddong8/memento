@@ -17,6 +17,7 @@ import { requestOrigin, safeEqual } from "../utils/common";
 
 const STATE_TTL = 600;
 const DISCOVERY_TTL = 3600;
+const MAX_OIDC_CACHE = 64;
 const oidcCache = new Map<string, [number, Record<string, unknown>]>();
 
 export function oidcEnabled(settings: Pick<Settings, "oidcIssuer" | "oidcClientId" | "oidcClientSecret">): boolean {
@@ -42,7 +43,18 @@ async function fetchJsonCached(url: string, key: string): Promise<Record<string,
   const resp = await fetch(url, { signal: AbortSignal.timeout(15_000) });
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   const data = (await resp.json()) as Record<string, unknown>;
+  oidcCache.delete(key);
   oidcCache.set(key, [now, data]);
+  if (oidcCache.size > MAX_OIDC_CACHE) {
+    for (const [k, [ts]] of oidcCache) {
+      if (now - ts >= DISCOVERY_TTL) oidcCache.delete(k);
+    }
+    while (oidcCache.size > MAX_OIDC_CACHE) {
+      const oldest = oidcCache.keys().next().value;
+      if (oldest === undefined) break;
+      oidcCache.delete(oldest);
+    }
+  }
   return data;
 }
 

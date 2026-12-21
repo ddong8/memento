@@ -48,12 +48,48 @@ const SKIN_CHROME: Record<
 
 let lastSentDesktopTheme: string | null = null;
 let lastSentDesktopGlass: boolean | null = null;
+let lastDesktopBridgeRef: unknown = null;
+let lastAppliedThemeKey: string | null = null;
+let lastComputedChrome: {
+  surface: string;
+  pageBg: string;
+  border: string;
+  accent: string;
+  accentSoft: string;
+  fg: string;
+} | null = null;
+let lastSentMobileThemeSig: string | null = null;
+let lastMobileBridgeRef: unknown = null;
+
+export function resetThemeSyncStateForTests() {
+  lastSentDesktopTheme = null;
+  lastSentDesktopGlass = null;
+  lastDesktopBridgeRef = null;
+  lastAppliedThemeKey = null;
+  lastComputedChrome = null;
+  lastSentMobileThemeSig = null;
+  lastMobileBridgeRef = null;
+}
+
+function setAttrIfChanged(el: HTMLElement, name: string, value: string): boolean {
+  if (el.getAttribute(name) === value) return false;
+  el.setAttribute(name, value);
+  return true;
+}
 
 function applyAttrs(skin: Skin, theme: Theme, glass: boolean) {
   if (typeof document === "undefined") return;
-  document.documentElement.setAttribute("data-skin", skin);
-  document.documentElement.setAttribute("data-theme", theme);
-  document.documentElement.setAttribute("data-glass", glass ? "on" : "off");
+  const root = document.documentElement;
+  const dt = window.mementoDesktop;
+  const glassVal = glass ? "on" : "off";
+  const nativeGlassVal = dt?.nativeGlass ? "1" : "0";
+
+  let attrsChanged = false;
+  if (setAttrIfChanged(root, "data-skin", skin)) attrsChanged = true;
+  if (setAttrIfChanged(root, "data-theme", theme)) attrsChanged = true;
+  if (setAttrIfChanged(root, "data-glass", glassVal)) attrsChanged = true;
+  if (setAttrIfChanged(root, "data-native-glass", nativeGlassVal)) attrsChanged = true;
+
   // Keep the official Memento App Icon across all skins (query version busts edge cache)
   const href = "/favicon-aurora.svg?v=4";
   let link = document.querySelector<HTMLLinkElement>("link[rel~='icon'][data-skin-icon]");
@@ -66,17 +102,26 @@ function applyAttrs(skin: Skin, theme: Theme, glass: boolean) {
   }
   if (link.href !== location.origin + href) link.href = href;
 
-  // Sync theme-color and native shell status bar + bottom tab bar with the exact active skin tokens
+  // Sync theme-color and native shell status bar + bottom tab bar with the exact active skin tokens.
+  // Skip redundant getComputedStyle() reads when focus/app_active fires with unchanged skin/theme/glass.
   const isDark = theme === "dark";
-  const fallback = SKIN_CHROME[skin]?.[theme] ?? SKIN_CHROME.aurora[theme];
-  const cs = typeof window !== "undefined" ? window.getComputedStyle(document.documentElement) : null;
-  const pickVar = (name: string, fb: string) => cs?.getPropertyValue(name)?.trim() || fb;
-  const surface = pickVar("--aurora-surface-solid", fallback.surface);
-  const pageBg = pickVar("--aurora-bg", fallback.pageBg);
-  const border = pickVar("--aurora-border-strong", fallback.border);
-  const accent = pickVar("--aurora-accent", fallback.accent);
-  const accentSoft = pickVar("--aurora-accent-soft", fallback.accentSoft);
-  const fg = pickVar("--aurora-fg2", fallback.fg);
+  const themeKey = `${skin}|${theme}|${glassVal}|${nativeGlassVal}`;
+  let chrome = lastComputedChrome;
+  if (attrsChanged || themeKey !== lastAppliedThemeKey || !chrome) {
+    const fallback = SKIN_CHROME[skin]?.[theme] ?? SKIN_CHROME.aurora[theme];
+    const cs = typeof window !== "undefined" ? window.getComputedStyle(root) : null;
+    const pickVar = (name: string, fb: string) => cs?.getPropertyValue(name)?.trim() || fb;
+    chrome = {
+      surface: pickVar("--aurora-surface-solid", fallback.surface),
+      pageBg: pickVar("--aurora-bg", fallback.pageBg),
+      border: pickVar("--aurora-border-strong", fallback.border),
+      accent: pickVar("--aurora-accent", fallback.accent),
+      accentSoft: pickVar("--aurora-accent-soft", fallback.accentSoft),
+      fg: pickVar("--aurora-fg2", fallback.fg),
+    };
+    lastAppliedThemeKey = themeKey;
+    lastComputedChrome = chrome;
+  }
 
   let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   if (!meta) {
@@ -84,12 +129,17 @@ function applyAttrs(skin: Skin, theme: Theme, glass: boolean) {
     meta.name = "theme-color";
     document.head.appendChild(meta);
   }
-  meta.content = surface;
+  if (meta.content !== chrome.surface) {
+    meta.content = chrome.surface;
+  }
 
   // The desktop app: what the system draws (title bar on Windows, macOS vibrancy, scroll bars, menus).
   // Deduplicate IPC writes so routine window focus / wake events never re-apply Windows 11 Mica or rewrite prefs to disk.
-  const dt = window.mementoDesktop;
-  document.documentElement.setAttribute("data-native-glass", dt?.nativeGlass ? "1" : "0");
+  if (dt !== lastDesktopBridgeRef) {
+    lastDesktopBridgeRef = dt;
+    lastSentDesktopTheme = null;
+    lastSentDesktopGlass = null;
+  }
   // Not chosen in the app: "system", so the page keeps seeing the system's changes (Electron's
   // prefers-color-scheme follows nativeTheme.themeSource)
   let chosen: string | null = null;
@@ -112,22 +162,28 @@ function applyAttrs(skin: Skin, theme: Theme, glass: boolean) {
 
   const bridge = window.ReactNativeWebView;
   if (bridge?.postMessage) {
-    try {
-      bridge.postMessage(
-        JSON.stringify({
-          type: "theme",
-          bg: surface,
-          pageBg,
-          surface,
-          border,
-          accent,
-          accentSoft,
-          fg,
-          dark: isDark,
-          glass,
-        }),
-      );
-    } catch (err) { logWebDiagIfUnexpected("theme-context:applyAttrs:L112", err); }
+    const mobilePayload = JSON.stringify({
+      type: "theme",
+      bg: chrome.surface,
+      pageBg: chrome.pageBg,
+      surface: chrome.surface,
+      border: chrome.border,
+      accent: chrome.accent,
+      accentSoft: chrome.accentSoft,
+      fg: chrome.fg,
+      dark: isDark,
+      glass,
+    });
+    if (bridge !== lastMobileBridgeRef || lastSentMobileThemeSig !== mobilePayload) {
+      try {
+        bridge.postMessage(mobilePayload);
+        lastMobileBridgeRef = bridge;
+        lastSentMobileThemeSig = mobilePayload;
+      } catch (err) {
+        lastSentMobileThemeSig = null;
+        logWebDiagIfUnexpected("theme-context:applyAttrs:L112", err);
+      }
+    }
   }
 }
 

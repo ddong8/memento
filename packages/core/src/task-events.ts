@@ -160,6 +160,8 @@ export function taskToolLabel(name: string | undefined, locale?: string): string
 export function steerNote(status: string | undefined, locale?: string): string {
   if (resolveCoreLocale(locale) === "en") {
     switch (status) {
+      case "queued":
+        return "Queued; will be sent once this turn finishes";
       case "late":
         return "Missed this turn; will send automatically when it finishes";
       case "unsupported":
@@ -169,6 +171,8 @@ export function steerNote(status: string | undefined, locale?: string): string {
     }
   }
   switch (status) {
+    case "queued":
+      return "已排队，这轮结束后自动发送";
     case "late":
       return "没赶上这一轮，这轮结束后自动接着发";
     case "unsupported":

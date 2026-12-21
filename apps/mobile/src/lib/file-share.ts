@@ -19,7 +19,21 @@ export interface NativeFileShareResult {
 }
 
 const SHARE_CACHE_SUBDIR = "share_cache";
-const MAX_MOBILE_CACHED_FILES = 12;
+export const MAX_MOBILE_CACHED_FILES = 12;
+
+/**
+ * Select the oldest cache entries to evict (strictly ascending by `modificationTime`)
+ * before writing a new file so the cache stays capped at `maxCachedFiles`.
+ */
+export function pickLruEvictionTargets<T extends { modificationTime?: number | null }>(
+  entries: readonly T[],
+  maxCachedFiles = MAX_MOBILE_CACHED_FILES,
+): T[] {
+  if (maxCachedFiles <= 0) return [...entries];
+  if (entries.length < maxCachedFiles) return [];
+  const sorted = [...entries].sort((a, b) => (a.modificationTime ?? 0) - (b.modificationTime ?? 0));
+  return sorted.slice(0, sorted.length - maxCachedFiles + 1);
+}
 
 export function sanitizeMobileShareFilename(rawName?: string, fallbackUrl?: string): string {
   let candidate = (rawName || "").trim();
@@ -96,13 +110,11 @@ export async function shareRemoteFileNatively(req: NativeFileShareRequest): Prom
     // Best-effort LRU cache cap so repeated large video shares do not exhaust device storage
     try {
       const existing = cacheDir.list().filter((entry): entry is InstanceType<typeof fsMod.File> => entry instanceof fsMod.File);
-      if (existing.length >= MAX_MOBILE_CACHED_FILES) {
-        for (const old of existing.slice(0, existing.length - MAX_MOBILE_CACHED_FILES + 1)) {
-          try {
-            old.delete();
-          } catch (err) {
-            logMobileDiagIfUnexpected("file_share.cache_evict_item", err);
-          }
+      for (const old of pickLruEvictionTargets(existing, MAX_MOBILE_CACHED_FILES)) {
+        try {
+          old.delete();
+        } catch (err) {
+          logMobileDiagIfUnexpected("file_share.cache_evict_item", err);
         }
       }
     } catch (err) {

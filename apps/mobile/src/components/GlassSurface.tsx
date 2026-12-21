@@ -3,6 +3,8 @@ import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from "reac
 import { BlurView } from "expo-blur";
 import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
 
+import { parseCssRgbColor } from "../lib/webview-bridge";
+
 export type MobileGlassMode = "solid" | "liquid-glass" | "ios-blur" | "android-blur";
 
 /**
@@ -30,30 +32,27 @@ export function resolveMobileGlassMode(
 /** Converts #RGB, #RRGGBB, or rgb()/rgba() to rgba(r, g, b, alpha) so native bars match web CSS tokens 1:1. */
 export function withAlpha(color: string, alpha: number): string {
   const c = (color || "").trim();
-  const hex3 = /^#([0-9a-f]{3})$/i.exec(c);
-  if (hex3) {
-    const [r, g, b] = hex3[1].split("").map((ch) => parseInt(ch + ch, 16));
-    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-  }
-  const hex6 = /^#([0-9a-f]{6})$/i.exec(c);
-  if (hex6) {
-    const n = parseInt(hex6[1], 16);
-    return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
-  }
-  const rgb = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(c);
-  if (rgb) {
-    return `rgba(${rgb[1]}, ${rgb[2]}, ${rgb[3]}, ${alpha})`;
-  }
-  return c;
+  const parsed = parseCssRgbColor(c);
+  if (!parsed) return c;
+  return `rgba(${parsed[0]}, ${parsed[1]}, ${parsed[2]}, ${alpha})`;
+}
+
+let cachedLiquidGlassAvailable: boolean | null = null;
+
+/** @internal Exposed for unit tests to reset cached iOS Liquid Glass availability. */
+export function resetLiquidGlassAvailabilityCacheForTest(): void {
+  cachedLiquidGlassAvailable = null;
 }
 
 function safeIsLiquidGlassAvailable(): boolean {
   if (Platform.OS !== "ios") return false;
+  if (cachedLiquidGlassAvailable !== null) return cachedLiquidGlassAvailable;
   try {
-    return Boolean(isLiquidGlassAvailable());
+    cachedLiquidGlassAvailable = Boolean(isLiquidGlassAvailable());
   } catch {
-    return false;
+    cachedLiquidGlassAvailable = false;
   }
+  return cachedLiquidGlassAvailable;
 }
 
 export interface GlassSurfaceProps {
@@ -82,7 +81,7 @@ export function GlassSurface({
   style,
   children,
 }: GlassSurfaceProps) {
-  const mode = resolveMobileGlassMode(Platform.OS, safeIsLiquidGlassAvailable(), enabled);
+  const mode = resolveMobileGlassMode(Platform.OS, enabled ? safeIsLiquidGlassAvailable() : false, enabled);
   const baseSurface = surfaceColor || (dark ? "#15131F" : "#FFFFFF");
   const borderColor = borderProp || (dark ? "rgba(255, 255, 255, 0.14)" : "rgba(24, 18, 42, 0.145)");
   const specularTop = dark ? "rgba(255, 255, 255, 0.10)" : "rgba(255, 255, 255, 0.85)";

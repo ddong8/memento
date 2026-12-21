@@ -324,4 +324,55 @@ describe("answering an offer", () => {
       vi.useRealTimers();
     }
   });
+
+  it("pullDirect settles ICE gathering early on onLocalCandidate instead of waiting full GATHER_MS", async () => {
+    vi.useFakeTimers();
+    try {
+      let onCand: ((cand: string, mid: string) => void) | undefined;
+      let signalCalled = false;
+      class FakePullPc {
+        onGatheringStateChange() {}
+        onLocalCandidate(cb: (cand: string, mid: string) => void) {
+          onCand = cb;
+        }
+        createDataChannel() {
+          return {
+            onOpen: () => {},
+            onError: () => {},
+            onClosed: () => {},
+            onMessage: () => {},
+            sendMessage: () => {},
+          };
+        }
+        localDescription() {
+          return { sdp: "v=0 fake-offer", type: "offer" };
+        }
+        setRemoteDescription() {}
+        close() {}
+      }
+
+      const pullPromise = pullDirect({
+        size: 10,
+        iceServers: ["stun:stun.example.com:3478"],
+        signal: async () => {
+          signalCalled = true;
+          throw new Error("stop-after-offer");
+        },
+        write: async () => {},
+        loadLibImpl: async () => ({ PeerConnection: FakePullPc }) as unknown as typeof nodeDataChannel,
+      }).catch((e: unknown) => e);
+
+      await vi.advanceTimersByTimeAsync(20);
+      onCand!("a=candidate:1 1 UDP 1694498815 203.0.113.9 51000 typ srflx raddr 192.168.1.5 rport 51000", "0");
+      await vi.advanceTimersByTimeAsync(150);
+      expect(signalCalled).toBe(false);
+      await vi.advanceTimersByTimeAsync(60);
+      expect(signalCalled).toBe(true);
+      const err = await pullPromise;
+      expect(err).toBeInstanceOf(DirectPullError);
+      expect((err as DirectPullError).message).toContain("stop-after-offer");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

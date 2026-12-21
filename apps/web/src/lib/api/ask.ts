@@ -31,6 +31,12 @@ export function forgetRunStatus(conversationId?: string): void {
   else _runShared.clear();
 }
 
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("memento_api_base_changed", () => {
+    forgetRunStatus();
+  });
+}
+
 function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
   const aborted = () => new DOMException("Aborted", "AbortError");

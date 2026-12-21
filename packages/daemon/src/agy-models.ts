@@ -15,7 +15,9 @@ export interface AgyModel {
 }
 
 // "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 58h12m23s."
-const QUOTA = /Individual quota reached[^\n"]*/i;
+// "⚠ 5-hour third-party usage limit reached. Please try again later. Resets in 1h59m13s."
+const QUOTA =
+  /(?:Individual quota reached|(?:5-hour|weekly|third-party)\s+[^\n"]*usage limit reached|quota exhausted)[^\n"]*/i;
 
 /** The CLI's quota message, from a run's errors; undefined for any other failure (no capacity is not quota). */
 export function agyQuotaMessage(errors: string): string | undefined {
@@ -65,6 +67,7 @@ export function isExhausted(model: string, now = Date.now()): boolean {
 /** For tests. */
 export function resetAgyQuotaState(): void {
   resetModelLimits();
+  listed = undefined;
 }
 
 /**
@@ -75,17 +78,17 @@ export function nextAgyModel(models: AgyModel[], failed: string, effort = "", no
   return nextModel("antigravity", models, failed, effort, now);
 }
 
-let listed: { at: number; models: AgyModel[] } | undefined;
+let listed: { cli: string; at: number; models: AgyModel[] } | undefined;
 
 /** The models this account can use, from `agy models` (cached one hour; empty when it fails). */
 export async function listAgyModels(cli: string, env: NodeJS.ProcessEnv): Promise<AgyModel[]> {
-  if (listed && Date.now() - listed.at < 3_600_000 && listed.models.length) return listed.models;
+  if (listed && listed.cli === cli && Date.now() - listed.at < 3_600_000 && listed.models.length) return listed.models;
   const text = await new Promise<string>((resolve) => {
     execFile(cli, ["models"], { env: withAgySilentEnv(env), timeout: 30_000, windowsHide: true, maxBuffer: 1 << 20 }, (_e, stdout) =>
       resolve(String(stdout ?? "")),
     );
   });
   const models = parseAgyModels(text);
-  if (models.length) listed = { at: Date.now(), models };
+  if (models.length) listed = { cli, at: Date.now(), models };
   return models;
 }

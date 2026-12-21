@@ -12,8 +12,13 @@ import {
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
-export { clampPagination };
+import { readBoundedBody } from "./gzip-request";
+
+export { clampPagination, readBoundedBody };
 export type { PaginationClampOptions, PaginationParams, ResolvedPagination };
+
+export const DEFAULT_JSON_BODY_MAX_BYTES = 4 * 1024 * 1024;
+export const INGEST_JSON_BODY_MAX_BYTES = 64 * 1024 * 1024;
 
 export class HttpError extends Error {
   constructor(
@@ -89,9 +94,32 @@ export function pathUuid(c: Context, name: string): string {
   return norm;
 }
 
-/** Parse a JSON object body (required), raising FastAPI-compatible 422 on invalid JSON or non-object. */
-export async function parseJsonObject(c: Context): Promise<Record<string, unknown>> {
+function defaultJsonBodyMaxBytes(c: Context): number {
+  const path = c.req.path ?? "";
+  return path === "/api/ingest" || path.startsWith("/api/ingest/")
+    ? INGEST_JSON_BODY_MAX_BYTES
+    : DEFAULT_JSON_BODY_MAX_BYTES;
+}
+
+async function readJsonTextBounded(c: Context, maxBytes?: number): Promise<string> {
+  const limit = maxBytes ?? defaultJsonBodyMaxBytes(c);
+  if (c.req.raw) {
+    const buf = await readBoundedBody(c.req.raw, limit);
+    if (buf === null) {
+      throw new HttpError(413, `Request body too large (max ${Math.round(limit / (1024 * 1024))} MB)`);
+    }
+    return new TextDecoder("utf-8").decode(buf);
+  }
   const text = await c.req.text();
+  if (Buffer.byteLength(text, "utf8") > limit) {
+    throw new HttpError(413, `Request body too large (max ${Math.round(limit / (1024 * 1024))} MB)`);
+  }
+  return text;
+}
+
+/** Parse a JSON object body (required), raising FastAPI-compatible 422 on invalid JSON or non-object. */
+export async function parseJsonObject(c: Context, opts?: { maxBytes?: number }): Promise<Record<string, unknown>> {
+  const text = await readJsonTextBounded(c, opts?.maxBytes);
   let body: unknown;
   try {
     body = JSON.parse(text);
@@ -106,8 +134,8 @@ export async function parseJsonObject(c: Context): Promise<Record<string, unknow
 }
 
 /** Parse an optional JSON object body (empty body -> null). */
-export async function parseOptionalJsonObject(c: Context): Promise<Record<string, unknown> | null> {
-  const text = await c.req.text();
+export async function parseOptionalJsonObject(c: Context, opts?: { maxBytes?: number }): Promise<Record<string, unknown> | null> {
+  const text = await readJsonTextBounded(c, opts?.maxBytes);
   if (!text.trim()) return null;
   let body: unknown;
   try {

@@ -1,4 +1,21 @@
-import * as THREE from "three";
+import {
+  ACESFilmicToneMapping,
+  Clock,
+  Color,
+  MathUtils,
+  PerspectiveCamera,
+  Vector2,
+  Vector3,
+  WebGLRenderer,
+} from "three";
+import type {
+  AnimationClip,
+  AnimationMixer,
+  BufferAttribute,
+  Group,
+  Mesh,
+  Object3D,
+} from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { AvatarSettings } from "@/lib/api-client";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
@@ -35,28 +52,28 @@ export function mountAvatarStageRuntime({
   const initialConfig = getCameraConfig(width, height, "full");
   const stage = createAvatarStageScene(isMobile, stateRef.current.avatarSettings);
 
-  const camera = new THREE.PerspectiveCamera(initialConfig.fov, width / height, 0.1, 100);
+  const camera = new PerspectiveCamera(initialConfig.fov, width / height, 0.1, 100);
   camera.position.set(...initialConfig.pos);
-  const cameraTarget = new THREE.Vector3(0, initialConfig.targetY, 0);
+  const cameraTarget = new Vector3(0, initialConfig.targetY, 0);
   camera.lookAt(cameraTarget);
 
-  const renderer = new THREE.WebGLRenderer({
+  const renderer = new WebGLRenderer({
     antialias: !isMobile,
     alpha: true,
     powerPreference: isMobile ? "low-power" : "default",
   });
   renderer.setSize(width, height);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMapping = ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.38;
   container.appendChild(renderer.domElement);
 
   let isDisposed = false;
-  let currentModel: THREE.Group | null = null;
+  let currentModel: Group | null = null;
   let currentLoadedKey: string | null = null;
-  let activeMixer: THREE.AnimationMixer | null = null;
+  let activeMixer: AnimationMixer | null = null;
   let cartoonAvatar: CartoonAvatar | null = null;
-  let bones: Record<string, THREE.Object3D> = {};
+  let bones: Record<string, Object3D> = {};
 
   const loadAvatarModel = (lookKeyNow: string) => {
     if (isDisposed) return;
@@ -108,7 +125,7 @@ export function mountAvatarStageRuntime({
     }
 
     const modelUrl = "/models/avatar_agent.glb";
-    const applyLoaded = (sourceScene: THREE.Group, animations: THREE.AnimationClip[]) => {
+    const applyLoaded = (sourceScene: Group, animations: AnimationClip[]) => {
       if (isDisposed || currentLoadedKey !== lookKeyNow) return;
       const attached = attachClonedGltfModel({ sourceScene, animations, stage });
       currentModel = attached.model;
@@ -129,8 +146,8 @@ export function mountAvatarStageRuntime({
       (gltf) => {
         if (isDisposed) {
           gltf.scene.traverse((obj) => {
-            if ((obj as THREE.Mesh).geometry) (obj as THREE.Mesh).geometry.dispose();
-            const mat = (obj as THREE.Mesh).material;
+            if ((obj as Mesh).geometry) (obj as Mesh).geometry.dispose();
+            const mat = (obj as Mesh).material;
             if (mat) {
               if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
               else mat.dispose();
@@ -157,7 +174,7 @@ export function mountAvatarStageRuntime({
   window.addEventListener("memento:switch-avatar-gender", handleGenderSwitch);
   loadAvatarModel(avatarLookKey(stateRef.current.avatarSettings));
 
-  const mouse = new THREE.Vector2();
+  const mouse = new Vector2();
   let isDragging = false;
   let prevMouseX = 0;
   let targetRotationY = 0;
@@ -203,9 +220,9 @@ export function mountAvatarStageRuntime({
     camTransition.active = false;
     const newZ = Math.max(1.2, Math.min(6.5, camera.position.z + e.deltaY * 0.004));
     camera.position.z = newZ;
-    const t = THREE.MathUtils.clamp((newZ - 1.8) / (4.2 - 1.8), 0, 1);
-    cameraTarget.y = THREE.MathUtils.lerp(1.38, 0.98, t);
-    camera.position.y = THREE.MathUtils.lerp(1.45, 1.08, t);
+    const t = MathUtils.clamp((newZ - 1.8) / (4.2 - 1.8), 0, 1);
+    cameraTarget.y = MathUtils.lerp(1.38, 0.98, t);
+    camera.position.y = MathUtils.lerp(1.45, 1.08, t);
   };
 
   container.style.touchAction = "none";
@@ -253,9 +270,9 @@ export function mountAvatarStageRuntime({
       );
       const newZ = Math.max(1.2, Math.min(6.5, initialCamZ * (initialPinchDist / (currentDist || 1))));
       camera.position.z = newZ;
-      const t = THREE.MathUtils.clamp((newZ - 1.8) / (4.2 - 1.8), 0, 1);
-      cameraTarget.y = THREE.MathUtils.lerp(1.38, 0.98, t);
-      camera.position.y = THREE.MathUtils.lerp(1.45, 1.08, t);
+      const t = MathUtils.clamp((newZ - 1.8) / (4.2 - 1.8), 0, 1);
+      cameraTarget.y = MathUtils.lerp(1.38, 0.98, t);
+      camera.position.y = MathUtils.lerp(1.45, 1.08, t);
     }
   };
 
@@ -277,11 +294,11 @@ export function mountAvatarStageRuntime({
 
   let animId = 0;
   let isLoopRunning = false;
-  const clock = new THREE.Clock();
+  const clock = new Clock();
   let isPageVisible = !document.hidden;
   let isElementIntersecting = true;
-  const currentColor = new THREE.Color(0xef4444);
-  const targetColor = new THREE.Color(0xef4444);
+  const currentColor = new Color(0xef4444);
+  const targetColor = new Color(0xef4444);
   const currentPose = {
     head: { x: 0, y: 0, z: 0 },
     spine: { x: 0, y: 0, z: 0 },
@@ -322,7 +339,7 @@ export function mountAvatarStageRuntime({
     const breath = Math.sin(elapsed * 2.2);
 
     if (s.pulseIntensity > 1.0) {
-      s.pulseIntensity = THREE.MathUtils.lerp(s.pulseIntensity, 1.0, 0.05);
+      s.pulseIntensity = MathUtils.lerp(s.pulseIntensity, 1.0, 0.05);
     }
 
     let nodAngle = 0;
@@ -346,7 +363,7 @@ export function mountAvatarStageRuntime({
     stage.innerRuneRing.rotation.z = -elapsed * 0.55;
     stage.stageVeilMat.opacity = 0.07 + Math.sin(elapsed * 2.2) * 0.03;
 
-    const mindPosAttr = stage.mindParticleGeo.getAttribute("position") as THREE.BufferAttribute;
+    const mindPosAttr = stage.mindParticleGeo.getAttribute("position") as BufferAttribute;
     const boost = s.pulseIntensity;
     for (let i = 0; i < stage.mindParticleCount; i++) {
       const d = stage.mindParticleData[i]!;
@@ -358,23 +375,23 @@ export function mountAvatarStageRuntime({
 
     const targetPose = s.isIntercept ? TRAIT_POSES.intercept : TRAIT_POSES[activeDim] || TRAIT_POSES.all;
     const lerpSpeed = 0.07;
-    currentPose.head.x = THREE.MathUtils.lerp(currentPose.head.x, targetPose.head.x, lerpSpeed);
-    currentPose.head.y = THREE.MathUtils.lerp(currentPose.head.y, targetPose.head.y, lerpSpeed);
-    currentPose.head.z = THREE.MathUtils.lerp(currentPose.head.z, targetPose.head.z, lerpSpeed);
-    currentPose.spine.x = THREE.MathUtils.lerp(currentPose.spine.x, targetPose.spine.x, lerpSpeed);
-    currentPose.spine2.x = THREE.MathUtils.lerp(currentPose.spine2.x, targetPose.spine2.x, lerpSpeed);
-    currentPose.rightArm.x = THREE.MathUtils.lerp(currentPose.rightArm.x, targetPose.rightArm.x, lerpSpeed);
-    currentPose.rightArm.y = THREE.MathUtils.lerp(currentPose.rightArm.y, targetPose.rightArm.y, lerpSpeed);
-    currentPose.rightArm.z = THREE.MathUtils.lerp(currentPose.rightArm.z, targetPose.rightArm.z, lerpSpeed);
-    currentPose.rightForeArm.x = THREE.MathUtils.lerp(currentPose.rightForeArm.x, targetPose.rightForeArm.x, lerpSpeed);
-    currentPose.rightForeArm.y = THREE.MathUtils.lerp(currentPose.rightForeArm.y, targetPose.rightForeArm.y, lerpSpeed);
-    currentPose.rightForeArm.z = THREE.MathUtils.lerp(currentPose.rightForeArm.z, targetPose.rightForeArm.z, lerpSpeed);
-    currentPose.leftArm.x = THREE.MathUtils.lerp(currentPose.leftArm.x, targetPose.leftArm.x, lerpSpeed);
-    currentPose.leftArm.y = THREE.MathUtils.lerp(currentPose.leftArm.y, targetPose.leftArm.y, lerpSpeed);
-    currentPose.leftArm.z = THREE.MathUtils.lerp(currentPose.leftArm.z, targetPose.leftArm.z, lerpSpeed);
-    currentPose.leftForeArm.x = THREE.MathUtils.lerp(currentPose.leftForeArm.x, targetPose.leftForeArm.x, lerpSpeed);
-    currentPose.leftForeArm.y = THREE.MathUtils.lerp(currentPose.leftForeArm.y, targetPose.leftForeArm.y, lerpSpeed);
-    currentPose.leftForeArm.z = THREE.MathUtils.lerp(currentPose.leftForeArm.z, targetPose.leftForeArm.z, lerpSpeed);
+    currentPose.head.x = MathUtils.lerp(currentPose.head.x, targetPose.head.x, lerpSpeed);
+    currentPose.head.y = MathUtils.lerp(currentPose.head.y, targetPose.head.y, lerpSpeed);
+    currentPose.head.z = MathUtils.lerp(currentPose.head.z, targetPose.head.z, lerpSpeed);
+    currentPose.spine.x = MathUtils.lerp(currentPose.spine.x, targetPose.spine.x, lerpSpeed);
+    currentPose.spine2.x = MathUtils.lerp(currentPose.spine2.x, targetPose.spine2.x, lerpSpeed);
+    currentPose.rightArm.x = MathUtils.lerp(currentPose.rightArm.x, targetPose.rightArm.x, lerpSpeed);
+    currentPose.rightArm.y = MathUtils.lerp(currentPose.rightArm.y, targetPose.rightArm.y, lerpSpeed);
+    currentPose.rightArm.z = MathUtils.lerp(currentPose.rightArm.z, targetPose.rightArm.z, lerpSpeed);
+    currentPose.rightForeArm.x = MathUtils.lerp(currentPose.rightForeArm.x, targetPose.rightForeArm.x, lerpSpeed);
+    currentPose.rightForeArm.y = MathUtils.lerp(currentPose.rightForeArm.y, targetPose.rightForeArm.y, lerpSpeed);
+    currentPose.rightForeArm.z = MathUtils.lerp(currentPose.rightForeArm.z, targetPose.rightForeArm.z, lerpSpeed);
+    currentPose.leftArm.x = MathUtils.lerp(currentPose.leftArm.x, targetPose.leftArm.x, lerpSpeed);
+    currentPose.leftArm.y = MathUtils.lerp(currentPose.leftArm.y, targetPose.leftArm.y, lerpSpeed);
+    currentPose.leftArm.z = MathUtils.lerp(currentPose.leftArm.z, targetPose.leftArm.z, lerpSpeed);
+    currentPose.leftForeArm.x = MathUtils.lerp(currentPose.leftForeArm.x, targetPose.leftForeArm.x, lerpSpeed);
+    currentPose.leftForeArm.y = MathUtils.lerp(currentPose.leftForeArm.y, targetPose.leftForeArm.y, lerpSpeed);
+    currentPose.leftForeArm.z = MathUtils.lerp(currentPose.leftForeArm.z, targetPose.leftForeArm.z, lerpSpeed);
 
     if (activeMixer) activeMixer.update(delta);
 
@@ -468,12 +485,12 @@ export function mountAvatarStageRuntime({
     if (s.isRotating && !isDragging) {
       targetRotationY += 0.005;
     }
-    stage.avatarGroup.rotation.y = THREE.MathUtils.lerp(stage.avatarGroup.rotation.y, targetRotationY, 0.14);
+    stage.avatarGroup.rotation.y = MathUtils.lerp(stage.avatarGroup.rotation.y, targetRotationY, 0.14);
 
     if (camTransition.active) {
-      camera.position.z = THREE.MathUtils.lerp(camera.position.z, camTransition.targetZ, 0.12);
-      camera.position.y = THREE.MathUtils.lerp(camera.position.y, camTransition.targetCamY, 0.12);
-      cameraTarget.y = THREE.MathUtils.lerp(cameraTarget.y, camTransition.targetY, 0.12);
+      camera.position.z = MathUtils.lerp(camera.position.z, camTransition.targetZ, 0.12);
+      camera.position.y = MathUtils.lerp(camera.position.y, camTransition.targetCamY, 0.12);
+      cameraTarget.y = MathUtils.lerp(cameraTarget.y, camTransition.targetY, 0.12);
       if (
         Math.abs(camera.position.z - camTransition.targetZ) < 0.01 &&
         Math.abs(camera.position.y - camTransition.targetCamY) < 0.01 &&

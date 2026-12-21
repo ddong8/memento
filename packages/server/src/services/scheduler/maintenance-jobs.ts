@@ -1,10 +1,10 @@
 // Maintenance, retention, storage GC, health & observability scheduled jobs.
 import { gzipSync } from "node:zlib";
 
-import { and, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 
 import { loadSettings } from "../../config";
-import { accessLogs, users } from "../../db/pulled/schema";
+import { users } from "../../db/pulled/schema";
 import { formatErr, logWarnThrottled } from "../../lib/throttled-log";
 import * as aiHealth from "../ai-health";
 import { backfillAskConversationTurnsWithFastPath, resetAskTurnsBackfillCache } from "../ask-store";
@@ -188,8 +188,8 @@ export async function runDailyTableRetention(
           AND coalesce(finished_at, created_at) < ${taskCutoffIso}::timestamptz
           AND (
             jsonb_array_length(coalesce(events, '[]'::jsonb)) > 0
-            OR length(coalesce(stdout, '')) > 500
-            OR length(coalesce(stderr, '')) > 500
+            OR (length(coalesce(stdout, '')) > 500 AND right(coalesce(stdout, ''), 10) <> '…[trimmed]')
+            OR (length(coalesce(stderr, '')) > 500 AND right(coalesce(stderr, ''), 10) <> '…[trimmed]')
             OR (payload ? 'system_prompt_append')
           )
         LIMIT ${taskBatchSize}
@@ -197,8 +197,8 @@ export async function runDailyTableRetention(
       UPDATE device_tasks t
       SET
         events = '[]'::jsonb,
-        stdout = CASE WHEN length(coalesce(t.stdout, '')) > 500 THEN left(t.stdout, 500) || '…[trimmed]' ELSE t.stdout END,
-        stderr = CASE WHEN length(coalesce(t.stderr, '')) > 500 THEN left(t.stderr, 500) || '…[trimmed]' ELSE t.stderr END,
+        stdout = CASE WHEN length(coalesce(t.stdout, '')) > 500 AND right(coalesce(t.stdout, ''), 10) <> '…[trimmed]' THEN left(t.stdout, 490) || '…[trimmed]' ELSE t.stdout END,
+        stderr = CASE WHEN length(coalesce(t.stderr, '')) > 500 AND right(coalesce(t.stderr, ''), 10) <> '…[trimmed]' THEN left(t.stderr, 490) || '…[trimmed]' ELSE t.stderr END,
         payload = CASE WHEN t.payload ? 'system_prompt_append' THEN t.payload - 'system_prompt_append' ELSE t.payload END
       FROM doomed
       WHERE t.id = doomed.id
@@ -288,12 +288,33 @@ export async function runHealthCheck(deps: SchedulerDeps): Promise<{ alerted: nu
   return { alerted, balance_alerted: balanceAlerted };
 }
 
-// 11) audit-retention (20 4 * * *)
-export async function runAuditRetention(deps: SchedulerDeps) {
+// 11) audit-retention (20 4 * * *) — bounded batch DELETE to avoid large single-tx locks/WAL bursts
+export async function runAuditRetention(
+  deps: SchedulerDeps,
+  opts?: { batchSize?: number; maxBatches?: number },
+) {
   const days = deps.settings.auditRetentionDays;
   if (!days || days <= 0) return { kept: "all" };
+  const batchSize = Math.max(100, Math.min(50_000, Math.trunc(opts?.batchSize ?? 5000)));
+  const maxBatches = Math.max(1, Math.min(200, Math.trunc(opts?.maxBatches ?? 20)));
   const cutoffIso = new Date(Date.now() - days * 86400_000).toISOString();
-  const removed = (await deps.db.delete(accessLogs).where(lt(accessLogs.createdAt, cutoffIso)).returning({ id: accessLogs.id })).length;
+  let removed = 0;
+  for (let i = 0; i < maxBatches; i++) {
+    const deleted = (await deps.db.execute(sql`
+      WITH doomed AS (
+        SELECT id FROM access_logs
+        WHERE created_at < ${cutoffIso}::timestamptz
+        LIMIT ${batchSize}
+      )
+      DELETE FROM access_logs a
+      USING doomed
+      WHERE a.id = doomed.id
+      RETURNING a.id
+    `)) as unknown as { id: string }[];
+    const count = Array.isArray(deleted) ? deleted.length : 0;
+    removed += count;
+    if (count < batchSize) break;
+  }
   return { removed, days };
 }
 

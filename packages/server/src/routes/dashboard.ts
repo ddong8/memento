@@ -20,7 +20,7 @@ dashboardRoutes.get("/", async (c) => {
   const redis = c.var.deps.redis();
   const user = await currentUser(c);
   const deviceId = c.req.query("device_id") || null;
-  const tzOffset = queryInt(c, "tz_offset", 0);
+  const tzOffset = Math.max(-840, Math.min(840, queryInt(c, "tz_offset", 0)));
 
   const cacheKey = `dashboard:${user.id}:${deviceId || "all"}:${tzOffset}`;
   const cached = await cacheGet(redis, cacheKey);

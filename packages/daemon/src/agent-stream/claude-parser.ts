@@ -1,5 +1,6 @@
 import {
   AgentStreamParser,
+  appendCappedText,
   clip,
   clipOutput,
   decode,
@@ -66,7 +67,7 @@ export class ClaudeStreamParser extends AgentStreamParser {
 
   override tracksBackgroundTasks = true;
   private result: string | undefined;
-  private readonly texts: string[] = [];
+  private combinedTexts = "";
   private readonly asks: PendingAsk[] = [];
   private readonly approvals: PendingApproval[] = [];
   /** Tools the user allowed for the rest of this run ("本次都允许") */
@@ -85,12 +86,12 @@ export class ClaudeStreamParser extends AgentStreamParser {
   rejectedLimit: { type?: string; resetsAt?: number } | undefined;
 
   get finalText(): string | undefined {
-    const combinedTexts = this.texts.map((t) => t.trim()).filter(Boolean).join("\n\n").trim();
+    const combinedTexts = this.combinedTexts.trim();
     const res = this.result?.trim();
     if (!combinedTexts) return res || undefined;
     if (!res) return combinedTexts;
     if (combinedTexts.includes(res)) return combinedTexts;
-    return `${combinedTexts}\n\n${res}`;
+    return appendCappedText(combinedTexts, res, "\n\n");
   }
 
   private readonly endedTasks = new Set<string>();
@@ -258,7 +259,7 @@ export class ClaudeStreamParser extends AgentStreamParser {
             if (block.type === "text" && String(block.text ?? "").trim()) {
               const text = String(block.text);
               if (!parentToolUseId) {
-                this.texts.push(text);
+                this.combinedTexts = appendCappedText(this.combinedTexts, text.trim(), "\n\n");
                 events.push({ kind: "text", text });
               }
             } else if (block.type === "thinking" && String(block.thinking ?? "").trim()) {
@@ -408,7 +409,7 @@ export class ClaudeStreamParser extends AgentStreamParser {
         this.resultFailed = d.is_error === true;
         this.queuedTurns = num(d.queued_turn_count) ?? 0;
         if (d.session_id != null) this.sessionId = String(d.session_id);
-        if (typeof d.result === "string") this.result = d.result;
+        if (typeof d.result === "string") this.result = appendCappedText("", d.result);
         this.isStillRunning = this.activeBackgroundTasks.size > 0;
         if (d.is_error === true) {
           const message = String(d.result ?? d.subtype ?? "error");

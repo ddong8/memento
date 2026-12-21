@@ -542,4 +542,106 @@ describe("MCP tools & resources comprehensive coverage", () => {
     expect(textOf(res)).toContain("重新登录");
     expect(textOf(res)).not.toContain("No conversation memories");
   });
+
+  it("enforces memory_blueprint max_chars & recent_convs=0 on section/business queries, caches projects & skills, bounds search fallback & identity, and skips re-polling terminal tasks in task_wait_all", async () => {
+    const calls: string[] = [];
+    let task2Polls = 0;
+    const bigSection = "## 3. Architecture\n" + "Detailed module description line.\n".repeat(400);
+    const bigBp = `# Code Blueprint: demo\n\n## 0. 速览\n- ok\n\n${bigSection}`;
+    const bigIdentity = "Identity policy line.\n".repeat(2500);
+    const hugeSnippet = "fallback snippet content ".repeat(500);
+    const fetchImpl = makeStubFetch(
+      {
+        "GET /api/projects": () => ({ body: [{ id: "p1", title: "Demo", slug: "demo", tool_id: "claude_code", document_count: 3 }] }),
+        "GET /api/projects/p1/blueprint": () => ({
+          body: {
+            project: { title: "Demo", tool_id: "claude_code" },
+            codebase_blueprint: bigBp,
+            business_blueprint: "# Business Blueprint: demo\n<!-- memento:business-index:start -->\n- 规则 1\n<!-- memento:business-index:end -->\n## 3. 业务规则\n- R1\n",
+          },
+        }),
+        "GET /api/skills": () => ({
+          body: { published: [{ slug: "deploy-flow", title: "Deploy Flow", description: "CI release", skill_md: "# Deploy Steps" }] },
+        }),
+        "GET /api/memory/semantic": () => ({ body: { results: [] } }),
+        "GET /api/search": () => ({
+          body: {
+            results: [
+              { id: "d1", title: "Big Hit 1", tool_id: "codex", relative_path: "a.jsonl", snippet: hugeSnippet },
+              { id: "d2", title: "Big Hit 2", tool_id: "codex", relative_path: "b.jsonl", snippet: hugeSnippet },
+              { id: "d3", title: "Big Hit 3", tool_id: "codex", relative_path: "c.jsonl", snippet: hugeSnippet },
+            ],
+          },
+        }),
+        "GET /api/tools/claude_code/files": () => ({
+          body: [
+            { id: "id-1", title: "AGENTS.md" },
+            { id: "id-2", title: "SOUL.md" },
+          ],
+        }),
+        "GET /api/documents/id-1": () => ({ body: { id: "id-1", title: "AGENTS.md", content: bigIdentity } }),
+        "GET /api/documents/id-2": () => ({ body: { id: "id-2", title: "SOUL.md", content: bigIdentity } }),
+        "GET /api/tasks/t-done": () => ({
+          body: { id: "t-done", status: "succeeded", action: "agent", payload: { binary: "claude" }, stdout: "A".repeat(3800), events: [] },
+        }),
+        "GET /api/tasks/t-running": () => {
+          task2Polls++;
+          return {
+            body: {
+              id: "t-running",
+              status: task2Polls >= 2 ? "succeeded" : "running",
+              action: "agent",
+              payload: { binary: "codex" },
+              stdout: "B".repeat(3800),
+              events: [],
+            },
+          };
+        },
+      },
+      { calls },
+    );
+
+    const client = await connect(new RemoteClient("http://m", "ct-1", undefined, fetchImpl));
+
+    // 1. memory_blueprint passes recent_convs=0 for section="3" and section="business", and respects max_chars
+    const bpSec = textOf(
+      await client.callTool({ name: "memory_blueprint", arguments: { project_name: "Demo", section: "3", max_chars: 1200 } }),
+    );
+    expect(bpSec.length).toBeLessThanOrEqual(1400);
+    expect(bpSec).toContain("字符预算截断");
+    expect(calls).toContain("GET http://m/api/projects/p1/blueprint?recent_convs=0");
+
+    await client.callTool({ name: "memory_blueprint", arguments: { project_name: "Demo", section: "business" } });
+    expect(calls.filter((c) => c === "GET http://m/api/projects/p1/blueprint?recent_convs=0")).toHaveLength(2);
+
+    // 2. memory_project_map reuses cachedProjects (no second /api/projects hit!)
+    const projMap = textOf(await client.callTool({ name: "memory_project_map", arguments: {} }));
+    expect(projMap).toContain("Demo");
+    expect(calls.filter((c) => c.endsWith("/api/projects"))).toHaveLength(1);
+
+    // 3. memory_skill reuses 30s TTL cache
+    expect(textOf(await client.callTool({ name: "memory_skill", arguments: {} }))).toContain("deploy-flow");
+    expect(textOf(await client.callTool({ name: "memory_skill", arguments: { query: "deploy" } }))).toContain("# Deploy Steps");
+    expect(calls.filter((c) => c.endsWith("/api/skills"))).toHaveLength(1);
+
+    // 4. memory_search fallback clamps oversized snippets & honors max_tokens
+    const searchOut = textOf(await client.callTool({ name: "memory_search", arguments: { query: "fallback", limit: 3, max_tokens: 400 } }));
+    expect(searchOut.length).toBeLessThan(2200);
+    expect(searchOut).toContain("max_tokens=400");
+
+    // 5. memory://identity/{tool} bounds oversized response cleanly
+    const idRes = await client.readResource({ uri: "memory://identity/claude_code" });
+    const idBody = (idRes.contents[0] as { text: string }).text;
+    expect(idBody.length).toBeLessThanOrEqual(32_500);
+    expect(idBody).toContain("## AGENTS.md");
+    expect(idBody).toContain("memory_open");
+
+    // 6. task_wait_all does not re-poll terminal task IDs on subsequent iterations
+    const waitOut = textOf(
+      await client.callTool({ name: "task_wait_all", arguments: { task_ids: ["t-done", "t-running"], mode: "all", wait_seconds: 10 } }),
+    );
+    expect(waitOut).toContain("Tasks (2/2 finished)");
+    expect(calls.filter((c) => c.endsWith("/api/tasks/t-done"))).toHaveLength(1);
+    expect(calls.filter((c) => c.endsWith("/api/tasks/t-running"))).toHaveLength(2);
+  }, 15_000);
 });

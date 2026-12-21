@@ -24,3 +24,13 @@ packages/*/node_modules
 packages/*/dist
 apps/desktop
 apps/mobile
+# Tests, non-server packages, embedded-pg build scripts, and docs never enter server/web images;
+# excluding them avoids busting Docker build layer caches on unrelated edits.
+packages/server/test
+packages/server/embedded
+packages/core/test
+apps/web/test
+apps/web/e2e
+packages/daemon
+packages/mcp
+docs

@@ -406,10 +406,14 @@ export class RemoteClient {
           }),
         idempotent,
       );
-    let res = await send(await this.ensureJwt({ skipConfigRefresh: true }));
+    const usedJwt = await this.ensureJwt({ skipConfigRefresh: true });
+    let res = await send(usedJwt);
     if (res.status === 401) {
       await res.body?.cancel().catch(() => {});
-      this.jwt = undefined; // expired or server switched: exchange again once (re-checking configLoader)
+      // Only invalidate the cached JWT if no concurrent request has already refreshed it.
+      if (this.jwt === usedJwt) {
+        this.jwt = undefined;
+      }
       res = await send(await this.ensureJwt());
     }
     if (!res.ok) {

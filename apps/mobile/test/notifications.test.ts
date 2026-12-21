@@ -34,8 +34,10 @@ vi.mock("react-native", () => ({
 }));
 
 describe("mobile notifications (entitlement safety & real push tokens only)", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks();
+    const { resetNotifyDedupeForTest } = await import("../src/lib/notifications");
+    resetNotifyDedupeForTest();
     getPermissionsAsync.mockResolvedValue({ status: "undetermined" });
     requestPermissionsAsync.mockResolvedValue({ status: "granted" });
     scheduleNotificationAsync.mockResolvedValue("notif-id");
@@ -106,5 +108,31 @@ describe("mobile notifications (entitlement safety & real push tokens only)", ()
     getPermissionsAsync.mockResolvedValue({ status: "granted" });
     await triggerLocalNotification("新消息 4", "权限开启后的消息");
     expect(scheduleNotificationAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it("delivers foreground notifications once and suppresses duplicates by title/body or dedupeId within the window", async () => {
+    const { markAsNotified, triggerLocalNotification } = await import("../src/lib/notifications");
+    getPermissionsAsync.mockResolvedValue({ status: "granted" });
+
+    // First foreground delivery succeeds and reaches Notifications.scheduleNotificationAsync
+    await triggerLocalNotification("构建完成", "Android APK 已发布", { url: "/tasks/1" }, "feed-101");
+    expect(scheduleNotificationAsync).toHaveBeenCalledTimes(1);
+
+    // Duplicate title + body within the dedupe window is suppressed even without dedupeId
+    await triggerLocalNotification("构建完成", "Android APK 已发布", { url: "/tasks/1" });
+    expect(scheduleNotificationAsync).toHaveBeenCalledTimes(1);
+
+    // Duplicate dedupeId within the dedupe window is suppressed even if copy differs slightly
+    await triggerLocalNotification("构建已完成", "APK 发布成功", { url: "/tasks/1" }, "feed-101");
+    expect(scheduleNotificationAsync).toHaveBeenCalledTimes(1);
+
+    // Distinct notification with a new dedupeId delivers normally
+    await triggerLocalNotification("代码审查就绪", "PR #42 已通过检查", { url: "/ask?id=42" }, "feed-102");
+    expect(scheduleNotificationAsync).toHaveBeenCalledTimes(2);
+
+    // Notifications already seen via remote push / silent cursor advance are suppressed by dedupeId
+    markAsNotified("远端推送", "后台已展示", "apns-999");
+    await triggerLocalNotification("远端推送", "后台已展示", { url: "/inbox" }, "apns-999");
+    expect(scheduleNotificationAsync).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import { AUDIT_ACTION_LABELS, auditSummary } from "@/lib/audit-labels";
 import { useAuth } from "@/lib/auth-context";
 import { logWebDiag } from "@/lib/diag-log";
@@ -11,7 +12,18 @@ import { Btn, Chip, Glass, Skeleton, TopBar } from "@/components/aurora/primitiv
 import { TokenDisplay } from "@/components/TokenDisplay";
 import { confirmDialog } from "@/components/ui/ConfirmDialog";
 import { CustomSelect } from "@/components/ui/CustomSelect";
-import { AdminMetricsPanel } from "@/components/admin/AdminMetricsPanel";
+
+const AdminMetricsPanel = dynamic(
+  () => import("@/components/admin/AdminMetricsPanel").then((m) => m.AdminMetricsPanel),
+  {
+    ssr: false,
+    loading: () => (
+      <Glass padding={6} radius={20}>
+        <AdminRowsSkeleton count={4} />
+      </Glass>
+    ),
+  },
+);
 
 // ──────────────────────────────────────────────────────────────────────────
 // Shared types

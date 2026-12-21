@@ -1,7 +1,8 @@
 {
   "version": "1.0.233",
   "title": "Memento v1.0.233",
-  "release_notes": "1) 修复 Antigravity 任务正常结束后仍误报「智能体结束时还有它启动的后台任务没有跑完」：ACP 通道（agy_acp.mjs）正常退出时直接信任实时 ACP 协议与后台快照终态（仅在真实存在 IsDaemon 常驻进程或仍有未结束后台任务时才标 still_running），不再被落盘 transcript 回放反向覆盖。\n2) 修复 Antigravity 定时巡检（schedule）附带 TimerCondition（any 或指定 sender ID）在收到匹配消息提前静默取消时未写入结束记录导致的幽灵后台任务误判，同步覆盖服务重启清空通知（sender=system）。",
+  "release_notes_version": "1.0.234",
+  "release_notes": "1) 服务端与数据库深度性能优化及安全加固：修复每日表清理 510>500 死循环，消除直连流式输出 20ms 全列查库，新增对话统计与蓝图路径部分索引消除 30 万次顺序扫描；SSE/代理流补全异常与背压保护，Redis 消除全键 SCAN 与 writeChain 队头阻塞，git-review 与设备登录全量接入远程执行总开关与防软链越界校验。\n2) Web/Desktop/Mobile 全端缺陷修复与体验跃升：修复 AskPage 核心 Hook 重渲染轮询重置、补齐 Web 与 Mobile 3 条桥接协议、SW 保护视频缓存并按需拆包 MediaInspector/Office/Admin；桌面端修复 macOS 更新校验失败 quitting 死锁、更新重启自动避让运行中智能体任务、支持 macOS 静默自启/窗口尺寸持久化与低开销前台采样；移动端修复前台通知双重去重丢弃、跳过 handoff 二次重载、清理 3 个零使用原生 C++ 依赖并开启 Android R8 压缩。\n3) Daemon/Core/MCP 与发版提速：补齐 Antigravity 第三方 5h/周额度识别与自动切换、修复 IdleCompactor 崩溃风险与进程树清理、加速跨设备工作区索引与 P2P 早结算及 SQLite 增量采集、修复 MCP 401 并发刷新竞态并限制返回体积；优化元数据时免重跑 7 项 CI 与 Windows 多维打包加速。",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.233-win-x64.zip",

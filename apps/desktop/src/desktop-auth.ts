@@ -102,6 +102,85 @@ export async function loginWithPasswordForJwt(
   }
 }
 
+export interface WebTokenCacheDeps {
+  getWindow: () => BrowserWindow | undefined;
+  getServerOrigin: () => string;
+  isCurrentServerUrl: (url: string) => boolean;
+  onTokenUpdated?: (token: string) => void;
+}
+
+/**
+ * Main-process cache for the renderer's `localStorage.getItem("dr_token")` JWT.
+ * Refreshed on auth (`auth:signed-in`) and page load/navigation (`did-finish-load`, `did-navigate-in-page`)
+ * so background pollers (SSE notifications, app usage sync) never wake a throttled/hidden Chromium renderer.
+ */
+export class WebTokenCache {
+  private token: string | null = null;
+  private origin: string | null = null;
+  private invalidated = false;
+
+  constructor(private readonly deps: WebTokenCacheDeps) {}
+
+  /** Return the cached JWT for the active server origin without waking the renderer. */
+  getCached(): string | null {
+    const currentOrigin = this.deps.getServerOrigin();
+    if (this.invalidated || this.origin !== currentOrigin) return null;
+    return this.token;
+  }
+
+  /**
+   * Read the JWT from the active window (when on the current server origin) and update the cache.
+   * Triggers `onTokenUpdated` when a fresh non-empty token arrives or replaces a previous/invalidated one.
+   */
+  async refreshFromWindow(): Promise<string | null> {
+    const w = this.deps.getWindow();
+    const currentOrigin = this.deps.getServerOrigin();
+    if (!w || w.isDestroyed()) return this.getCached();
+    if (!this.deps.isCurrentServerUrl(w.webContents.getURL())) return this.getCached();
+    try {
+      const raw = (await w.webContents.executeJavaScript('localStorage.getItem("dr_token")', true)) as unknown;
+      const next = typeof raw === "string" && raw.trim() ? raw.trim() : null;
+      const prev = this.origin === currentOrigin ? this.token : null;
+      const wasInvalidated = this.invalidated;
+      this.origin = currentOrigin;
+      this.token = next;
+      this.invalidated = false;
+      if (next && (next !== prev || wasInvalidated)) {
+        this.deps.onTokenUpdated?.(next);
+      }
+      return next;
+    } catch {
+      return this.getCached();
+    }
+  }
+
+  /**
+   * Return the cached JWT if available; optionally falls back to a live renderer read for foreground
+   * user-initiated IPC calls (`allowRendererRead: true`), while background callers stay strictly zero-wakeup.
+   */
+  async get(opts: { allowRendererRead?: boolean } = {}): Promise<string | null> {
+    const cached = this.getCached();
+    if (cached) return cached;
+    if (opts.allowRendererRead) {
+      return this.refreshFromWindow();
+    }
+    return null;
+  }
+
+  /** Mark the cached token invalid (e.g. after 401/403) until fresh auth or page navigation updates it. */
+  invalidate(): void {
+    this.token = null;
+    this.invalidated = true;
+  }
+
+  /** Wipe cached token across server switches so credentials never cross server origins. */
+  clear(): void {
+    this.token = null;
+    this.origin = null;
+    this.invalidated = false;
+  }
+}
+
 export interface WebLoginAdopterDeps {
   getConfig: () => CollectorConfig;
   setConfig: (next: CollectorConfig) => void;

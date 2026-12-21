@@ -654,15 +654,17 @@ async function documentTextForEmbed(db: Db, docId: string, category: string): Pr
 
 async function finishEmbed(db: Db, docId: string, status: string, seenSyncedAt: string): Promise<void> {
   const now = new Date().toISOString();
-  await db
-    .update(documents)
-    .set({ embeddedAt: now, embeddingAttempts: 0, embeddingNextAt: null })
-    .where(eq(documents.id, docId));
-  await db
-    .update(documents)
-    .set({ embeddingStatus: status })
-    .where(and(eq(documents.id, docId), eq(documents.syncedAt, seenSyncedAt)));
+  await db.execute(sql`
+    UPDATE documents
+    SET embedded_at = ${now}::timestamptz,
+        embedding_attempts = 0,
+        embedding_next_at = NULL,
+        embedding_status = CASE WHEN synced_at = ${seenSyncedAt}::timestamptz THEN ${status} ELSE embedding_status END
+    WHERE id = ${docId}::uuid
+  `);
 }
+
+const CHUNK_UPSERT_BATCH = 64;
 
 export async function embedDocument(
   db: Db,
@@ -691,6 +693,7 @@ export async function embedDocument(
   const todo = changedChunks(chunks, stored);
 
   let sent = 0;
+  const dimRaw = sql.raw(String(EMBEDDING_INDEX_DIM));
   for (let start = 0; start < todo.length; start += SLICE) {
     if (deadlineMs !== undefined && performance.now() >= deadlineMs) {
       return { status: "partial", sent };
@@ -700,15 +703,22 @@ export async function embedDocument(
     if (vecs[0] && vecs[0].length !== settings.embeddingDim) {
       throw new Error(`embedding dim ${vecs[0].length}, expected ${settings.embeddingDim}`);
     }
-    for (let k = 0; k < idx.length; k++) {
-      const ci = idx[k]!;
-      const lit = toVectorLiteral(vecs[k]!);
-      await db.execute(sql`
-        INSERT INTO document_embeddings (id, document_id, chunk_index, chunk_text, embedding)
-        VALUES (${randomUUID()}::uuid, ${doc.id}::uuid, ${ci}, ${chunks[ci]!}, ${lit}::halfvec(${sql.raw(String(EMBEDDING_INDEX_DIM))}))
-        ON CONFLICT (document_id, chunk_index)
-        DO UPDATE SET chunk_text = EXCLUDED.chunk_text, embedding = EXCLUDED.embedding
-      `);
+    for (let off = 0; off < idx.length; off += CHUNK_UPSERT_BATCH) {
+      const sliceEnd = Math.min(off + CHUNK_UPSERT_BATCH, idx.length);
+      const tuples: SQL[] = [];
+      for (let k = off; k < sliceEnd; k++) {
+        const ci = idx[k]!;
+        const lit = toVectorLiteral(vecs[k]!);
+        tuples.push(sql`(${randomUUID()}::uuid, ${doc.id}::uuid, ${ci}, ${chunks[ci]!}, ${lit}::halfvec(${dimRaw}))`);
+      }
+      if (tuples.length) {
+        await db.execute(sql`
+          INSERT INTO document_embeddings (id, document_id, chunk_index, chunk_text, embedding)
+          VALUES ${sql.join(tuples, sql`, `)}
+          ON CONFLICT (document_id, chunk_index)
+          DO UPDATE SET chunk_text = EXCLUDED.chunk_text, embedding = EXCLUDED.embedding
+        `);
+      }
     }
     sent += idx.length;
   }
@@ -726,30 +736,46 @@ export async function embedDocument(
 
 export async function embedPendingDocuments(db: Db, settings: Settings, budgetSeconds = 50): Promise<Record<string, unknown>> {
   const stats: Record<string, unknown> = { embedded: 0, skipped: 0, partial: 0, failed: 0, chunks: 0 };
-  const globalConfigured = isEmbeddingConfigured(settings);
-
-  // Check if any user configured personal embedding (critical for standalone desktop mode where global env is unset)
-  const userSettingsCache = new Map<string, Settings>();
-  let anyUserConfigured = false;
-  try {
-    const userRows = await db.select({ id: users.id, llmSettings: users.llmSettings }).from(users);
-    for (const u of userRows) {
-      const eff = resolveUserEmbeddingSettings(settings, u);
-      userSettingsCache.set(u.id, eff);
-      if (isEmbeddingConfigured(eff)) anyUserConfigured = true;
-    }
-  } catch (diagErr) {
-    logServerDiagIfUnexpected("embedding.embedPendingDocuments.L628", diagErr);
-  }
-
-  if (!globalConfigured && !anyUserConfigured) return { ...stats, unconfigured: true };
-  if (globalConfigured && !anyUserConfigured && (endpointDownUntil.get(embeddingEndpointKey(settings)) ?? 0) > Date.now() && !process.env.VITEST) {
-    return { ...stats, cooldown: true };
-  }
   const deadline = performance.now() + budgetSeconds * 1000;
   const lock = await cluster.mutex("embedding:sweep-pending", Math.max(60, budgetSeconds + 15));
   if (!lock) return { ...stats, busy: true };
   try {
+    // Cheap due-work probe BEFORE loading/decrypting every user's `llm_settings`
+    const probeNowIso = new Date().toISOString();
+    const probeQuietIso = new Date(Date.now() - QUIET_SECONDS * 1000).toISOString();
+    const probeWaitIso = new Date(Date.now() - MAX_WAIT_SECONDS * 1000).toISOString();
+    const probeRows = (await db.execute(sql`
+      SELECT 1 AS ok
+      FROM documents
+      WHERE embedding_status IN ('pending', 'failed')
+        AND category IN (${sql.join(EMBED_CATEGORIES.map((c) => sql`${c}`), sql`, `)})
+        AND (embedding_next_at IS NULL OR embedding_next_at <= ${probeNowIso}::timestamptz)
+        AND (synced_at <= ${probeQuietIso}::timestamptz OR embedded_at IS NULL OR embedded_at <= ${probeWaitIso}::timestamptz)
+      LIMIT 1
+    `)) as unknown as { ok: number }[];
+    if (!probeRows.length) return stats;
+
+    const globalConfigured = isEmbeddingConfigured(settings);
+
+    // Check if any user configured personal embedding (critical for standalone desktop mode where global env is unset)
+    const userSettingsCache = new Map<string, Settings>();
+    let anyUserConfigured = false;
+    try {
+      const userRows = await db.select({ id: users.id, llmSettings: users.llmSettings }).from(users);
+      for (const u of userRows) {
+        const eff = resolveUserEmbeddingSettings(settings, u);
+        userSettingsCache.set(u.id, eff);
+        if (isEmbeddingConfigured(eff)) anyUserConfigured = true;
+      }
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("embedding.embedPendingDocuments.L628", diagErr);
+    }
+
+    if (!globalConfigured && !anyUserConfigured) return { ...stats, unconfigured: true };
+    if (globalConfigured && !anyUserConfigured && (endpointDownUntil.get(embeddingEndpointKey(settings)) ?? 0) > Date.now() && !process.env.VITEST) {
+      return { ...stats, cooldown: true };
+    }
+
     const machineOwnerCache = new Map<string, string | null>();
     const loadOwner = async (machineId: string | null): Promise<Settings> => {
       if (!machineId) return settings;

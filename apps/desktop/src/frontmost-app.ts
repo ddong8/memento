@@ -6,9 +6,11 @@ import { normalizeDesktopAppName } from "./helpers";
 
 const execFileAsync = promisify(execFile);
 
-/** Sample active foreground app every 15s (stats are reported in whole minutes, >=10s threshold). */
-export const ACTIVE_APP_SAMPLE_MS = 15_000;
+/** Sample active foreground app every 30s (stats are reported in whole minutes, >=10s threshold). */
+export const ACTIVE_APP_SAMPLE_MS = 30_000;
 export const ACTIVE_APP_SAMPLE_SEC = ACTIVE_APP_SAMPLE_MS / 1000;
+/** Backoff duration (5 min) when platform frontmost-app tools are missing or unsupported (e.g. Wayland). */
+export const FRONTMOST_UNAVAILABLE_BACKOFF_MS = 5 * 60_000;
 
 export const WINDOWS_FRONTMOST_PS_SCRIPT = `
 Add-Type @"
@@ -263,6 +265,10 @@ export class WindowsFrontmostAppWatcher {
 }
 
 let windowsWatcher: WindowsFrontmostAppWatcher | null = null;
+let macLsappinfoUnavailableUntil = 0;
+let linuxXpropUnavailableUntil = 0;
+let linuxXdotoolUnavailableUntil = 0;
+let linuxProbeUnavailableUntil = 0;
 
 export function disposeFrontmostAppWatcher(): void {
   if (windowsWatcher) {
@@ -271,33 +277,98 @@ export function disposeFrontmostAppWatcher(): void {
   }
 }
 
-export async function getFrontmostAppName(platform: NodeJS.Platform = process.platform): Promise<string | null> {
-  if (platform === "darwin") {
-    try {
-      const script = `tell application "System Events"
-        set f to first application process whose frontmost is true
-        return (name of f) & ":::" & (bundle identifier of f)
-      end tell`;
-      const { stdout } = await execFileAsync("osascript", ["-e", script], { timeout: 3000 });
-      const trimmed = (stdout || "").trim();
-      if (!trimmed) return null;
-      const [rawName, bundleId] = trimmed.split(":::");
-      let name = (rawName || "").trim();
-      if (bundleId === "com.google.antigravity" || name === "Antigravity") name = "Antigravity";
-      else if (bundleId?.includes("workbuddy") || name.toLowerCase().includes("workbuddy")) name = "WorkBuddy";
-      else if (bundleId === "com.microsoft.VSCode" || name === "Code") name = "VS Code";
-      else if (bundleId === "com.google.Chrome") name = "Google Chrome";
-      else if (bundleId === "com.tencent.xinWeChat") name = "微信";
-      else if (bundleId === "com.apple.Terminal") name = "Terminal";
-      else if (bundleId === "com.googlecode.iterm2") name = "iTerm2";
-      else if (bundleId === "com.electron.memento" || bundleId === "com.ihasy.memento.desktop") name = "Memento";
-      else if (bundleId === "com.apple.Safari") name = "Safari";
-      else if (bundleId === "com.todesktop.230313mzl4w4u92" || name.toLowerCase().includes("cursor")) name = "Cursor";
-      else if (bundleId === "com.electron.lark" || bundleId === "com.bytedance.feishu") name = "飞书";
+export function resetFrontmostAppProbeStateForTests(): void {
+  macLsappinfoUnavailableUntil = 0;
+  linuxXpropUnavailableUntil = 0;
+  linuxXdotoolUnavailableUntil = 0;
+  linuxProbeUnavailableUntil = 0;
+}
 
-      const res = normalizeDesktopAppName(name);
-      return res || null;
+function unescapeLsappinfoQuoted(raw: string): string {
+  return raw.replace(/\\(["\\])/g, "$1").trim();
+}
+
+/** Parse `lsappinfo info -only name,bundleID <asn>` stdout into display name and bundle identifier. */
+export function parseMacLsappinfoOutput(output: string): { name: string; bundleId: string } {
+  const nameMatch = /"(?:LSDisplayName|name)"\s*=\s*"((?:\\.|[^"\\])*)"/i.exec(output);
+  const bundleMatch = /"(?:CFBundleIdentifier|bundleID)"\s*=\s*"((?:\\.|[^"\\])*)"/i.exec(output);
+  return {
+    name: nameMatch?.[1] ? unescapeLsappinfoQuoted(nameMatch[1]) : "",
+    bundleId: bundleMatch?.[1] ? unescapeLsappinfoQuoted(bundleMatch[1]) : "",
+  };
+}
+
+/** Normalize macOS display name + bundle ID into canonical app usage name. */
+export function resolveMacFrontmostAppName(rawName: string, bundleId: string): string | null {
+  let name = (rawName || "").trim();
+  const bid = (bundleId || "").trim();
+  if (bid === "com.google.antigravity" || name === "Antigravity") name = "Antigravity";
+  else if (bid.includes("workbuddy") || name.toLowerCase().includes("workbuddy")) name = "WorkBuddy";
+  else if (bid === "com.microsoft.VSCode" || name === "Code") name = "VS Code";
+  else if (bid === "com.google.Chrome") name = "Google Chrome";
+  else if (bid === "com.tencent.xinWeChat") name = "微信";
+  else if (bid === "com.apple.Terminal") name = "Terminal";
+  else if (bid === "com.googlecode.iterm2") name = "iTerm2";
+  else if (bid === "com.electron.memento" || bid === "com.ihasy.memento.desktop") name = "Memento";
+  else if (bid === "com.apple.Safari") name = "Safari";
+  else if (bid === "com.todesktop.230313mzl4w4u92" || name.toLowerCase().includes("cursor")) name = "Cursor";
+  else if (bid === "com.electron.lark" || bid === "com.bytedance.feishu") name = "飞书";
+
+  const res = normalizeDesktopAppName(name);
+  return res || null;
+}
+
+/** Parse `xprop -root _NET_ACTIVE_WINDOW` stdout for the focused X11 window ID. */
+export function parseXpropActiveWindowId(output: string): string | null {
+  const match = /window id #\s*(0x[0-9a-f]+)/i.exec(output);
+  const id = match?.[1]?.trim();
+  if (!id || /^0x0+$/i.test(id)) return null;
+  return id;
+}
+
+/** Parse `xprop -id <id> WM_CLASS` stdout for the application class name (last quoted string). */
+export function parseXpropWmClass(output: string): string | null {
+  const matches = [...output.matchAll(/"((?:\\.|[^"\\])*)"/g)];
+  const last = matches[matches.length - 1]?.[1];
+  return last ? last.replace(/\\(["\\])/g, "$1").trim() || null : null;
+}
+
+export type FrontmostExecFileFn = (
+  file: string,
+  args: readonly string[],
+  options?: { timeout?: number },
+) => Promise<{ stdout: string }>;
+
+export interface FrontmostAppQueryOptions {
+  execFileFn?: FrontmostExecFileFn;
+  now?: () => number;
+  env?: NodeJS.ProcessEnv;
+}
+
+export async function getFrontmostAppName(
+  platform: NodeJS.Platform = process.platform,
+  opts: FrontmostAppQueryOptions = {},
+): Promise<string | null> {
+  const runExec: FrontmostExecFileFn =
+    opts.execFileFn ??
+    (async (file, args, options) => {
+      const res = await execFileAsync(file, [...args], { ...options, encoding: "utf8" });
+      return { stdout: res.stdout };
+    });
+  const now = opts.now ?? Date.now;
+
+  if (platform === "darwin") {
+    const t = now();
+    if (t < macLsappinfoUnavailableUntil) return null;
+    try {
+      const { stdout: asnOut } = await runExec("lsappinfo", ["front"], { timeout: 2_000 });
+      const asn = (asnOut || "").trim();
+      if (!asn || asn === "[ NULL ]") return null;
+      const { stdout: infoOut } = await runExec("lsappinfo", ["info", "-only", "name,bundleID", asn], { timeout: 2_000 });
+      const { name, bundleId } = parseMacLsappinfoOutput(infoOut || "");
+      return resolveMacFrontmostAppName(name, bundleId);
     } catch {
+      macLsappinfoUnavailableUntil = now() + FRONTMOST_UNAVAILABLE_BACKOFF_MS;
       return null;
     }
   }
@@ -313,26 +384,59 @@ export async function getFrontmostAppName(platform: NodeJS.Platform = process.pl
     }
   }
   if (platform === "linux") {
-    try {
-      // 1. Try X11 / XWayland active window via xprop
-      const script = `
-        win_id=$(xprop -root _NET_ACTIVE_WINDOW 2>/dev/null | awk -F'# ' '{print $2}')
-        if [ -n "$win_id" ] && [ "$win_id" != "0x0" ]; then
-          xprop -id "$win_id" WM_CLASS 2>/dev/null | awk -F'"' '{print $(NF-1)}'
-        fi
-      `;
-      const { stdout } = await execFileAsync("sh", ["-c", script], { timeout: 2000 });
-      const raw = (stdout || "").trim();
-      if (raw) {
-        return normalizeDesktopAppName(raw) || null;
-      }
-      // 2. Fallback to xdotool
-      const { stdout: xdoOut } = await execFileAsync("xdotool", ["getwindowfocus", "getwindowname"], { timeout: 1500 });
-      const xdoRaw = (xdoOut || "").trim();
-      return xdoRaw ? normalizeDesktopAppName(xdoRaw) || null : null;
-    } catch {
+    const env = opts.env ?? process.env;
+    const hasDisplay = Boolean(env.DISPLAY?.trim());
+    const hasWayland = Boolean(env.WAYLAND_DISPLAY?.trim());
+    // Pure Wayland (no XWayland DISPLAY) or headless Linux: X11 tools cannot inspect focused window.
+    if (!hasDisplay) {
       return null;
     }
+    const t = now();
+    if (t < linuxProbeUnavailableUntil) {
+      return null;
+    }
+
+    let xpropAttempted = false;
+    let xpropFailed = false;
+    if (t >= linuxXpropUnavailableUntil) {
+      xpropAttempted = true;
+      try {
+        const { stdout: rootOut } = await runExec("xprop", ["-root", "_NET_ACTIVE_WINDOW"], { timeout: 1_500 });
+        const winId = parseXpropActiveWindowId(rootOut || "");
+        if (winId) {
+          const { stdout: clsOut } = await runExec("xprop", ["-id", winId, "WM_CLASS"], { timeout: 1_500 });
+          const raw = parseXpropWmClass(clsOut || "");
+          if (raw) {
+            return normalizeDesktopAppName(raw) || null;
+          }
+        }
+      } catch {
+        xpropFailed = true;
+        linuxXpropUnavailableUntil = now() + FRONTMOST_UNAVAILABLE_BACKOFF_MS;
+      }
+    }
+
+    let xdotoolFailed = false;
+    if (t >= linuxXdotoolUnavailableUntil) {
+      try {
+        const { stdout: xdoOut } = await runExec("xdotool", ["getwindowfocus", "getwindowname"], { timeout: 1_500 });
+        const xdoRaw = (xdoOut || "").trim();
+        if (xdoRaw) {
+          return normalizeDesktopAppName(xdoRaw) || null;
+        }
+      } catch {
+        xdotoolFailed = true;
+        linuxXdotoolUnavailableUntil = now() + FRONTMOST_UNAVAILABLE_BACKOFF_MS;
+      }
+    }
+
+    // Both probes unavailable or empty under Wayland/XWayland: back off for 5 minutes to avoid child-process storms.
+    const bothUnavailable =
+      now() < linuxXpropUnavailableUntil && now() < linuxXdotoolUnavailableUntil;
+    if (bothUnavailable || (hasWayland && (xpropAttempted || xpropFailed || xdotoolFailed))) {
+      linuxProbeUnavailableUntil = now() + FRONTMOST_UNAVAILABLE_BACKOFF_MS;
+    }
+    return null;
   }
   return null;
 }

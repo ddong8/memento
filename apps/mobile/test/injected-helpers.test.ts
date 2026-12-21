@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { INJECTED_CLIENT_HELPERS, tabBarInsetScript, VIEWPORT_META_CONTENT } from "../src/lib/injected-client-helpers";
+import {
+  buildWebViewAuthBootstrapScript,
+  INJECTED_CLIENT_HELPERS,
+  tabBarInsetScript,
+  VIEWPORT_META_CONTENT,
+} from "../src/lib/injected-client-helpers";
 
 /** The document-start helper script, as the web view receives it. */
 function helperScript(): string {
@@ -273,5 +278,57 @@ describe("native shell helpers injected into the web view", () => {
     expect(css).not.toContain("font-size: 13.5px !important");
     expect(css).toContain("data-compact-input");
     expect(css).toContain("data-compact-filter");
+  });
+
+  it("buildWebViewAuthBootstrapScript seeds dr_token and memento_custom_server only on matching origin and skips auth login/register", () => {
+    const runWith = (
+      script: string,
+      location: { origin: string; pathname: string },
+      initialStorage: Record<string, string> = {},
+    ) => {
+      const store = new Map<string, string>(Object.entries(initialStorage));
+      const localStorage = {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, v),
+        removeItem: (k: string) => store.delete(k),
+      };
+      new Function("window", "localStorage", script)({ location }, localStorage);
+      return store;
+    };
+
+    // 1) Matching origin on /ask writes dr_token and custom relay server before page JS executes
+    const relayScript = buildWebViewAuthBootstrapScript({
+      origin: "https://mem.ihasy.com/",
+      token: "jwt-direct-123",
+      customApiBase: "https://mem.ihasy.com/api/relay/t/t_abc",
+    });
+    const askStore = runWith(relayScript, { origin: "https://mem.ihasy.com", pathname: "/ask" });
+    expect(askStore.get("dr_token")).toBe("jwt-direct-123");
+    expect(askStore.get("memento_custom_server")).toBe("https://mem.ihasy.com/api/relay/t/t_abc");
+
+    // 2) Null customApiBase clears stale memento_custom_server while preserving dr_token write
+    const cloudScript = buildWebViewAuthBootstrapScript({
+      origin: "https://mem.ihasy.com",
+      token: "jwt-cloud-456",
+      customApiBase: null,
+    });
+    const cloudStore = runWith(
+      cloudScript,
+      { origin: "https://mem.ihasy.com", pathname: "/ask" },
+      { memento_custom_server: "https://stale.example" },
+    );
+    expect(cloudStore.get("dr_token")).toBe("jwt-cloud-456");
+    expect(cloudStore.has("memento_custom_server")).toBe(false);
+
+    // 3) Cross-origin page never receives dr_token or server overrides
+    const foreignStore = runWith(relayScript, { origin: "https://evil.example", pathname: "/ask" });
+    expect(foreignStore.has("dr_token")).toBe(false);
+    expect(foreignStore.has("memento_custom_server")).toBe(false);
+
+    // 4) Auth login/register pages never get dr_token written back during explicit sign-out transitions
+    const loginStore = runWith(relayScript, { origin: "https://mem.ihasy.com", pathname: "/auth/login" });
+    expect(loginStore.has("dr_token")).toBe(false);
+    const registerStore = runWith(relayScript, { origin: "https://mem.ihasy.com", pathname: "/auth/register" });
+    expect(registerStore.has("dr_token")).toBe(false);
   });
 });

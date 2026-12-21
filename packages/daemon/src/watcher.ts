@@ -197,6 +197,7 @@ export class FileWatcher {
     this.ensureNativeTitleWatchers();
     this.nativeTitleSyncer.syncIfChanged();
     this.maybeHealAntigravity();
+    this.uploadQueue.pruneMissing();
   }
 
   /** Forget what was uploaded and send everything again (the server's "resync" command). */
@@ -303,7 +304,11 @@ export class FileWatcher {
    * between slices once a file that just changed is waiting, and goes on before the rest of the backlog.
    */
   async syncFile(file: string, toolId: string, fromBacklog = false): Promise<boolean> {
-    if (!existsSync(file)) return false;
+    if (!existsSync(file)) {
+      this.uploadQueue.forgetFile(file);
+      this.scannedStats.delete(file);
+      return false;
+    }
     if (!isJsonl(file)) return syncWholeFilesBatch(this.syncCtx(), [[file, toolId]]);
     return syncJsonlFile(this.syncCtx(), file, toolId, relativePathFor(file, toolId, this.config.extraWatchDirs), fromBacklog);
   }
@@ -452,7 +457,10 @@ export class FileWatcher {
         const prevSet = this.scannedByDir.get(dir);
         if (prevSet) {
           for (const oldFile of prevSet) {
-            if (!seen.has(oldFile)) this.scannedStats.delete(oldFile);
+            if (!seen.has(oldFile)) {
+              this.scannedStats.delete(oldFile);
+              this.uploadQueue.forgetFile(oldFile);
+            }
           }
         }
         this.scannedByDir.set(dir, seen);

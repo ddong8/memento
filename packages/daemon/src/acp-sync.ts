@@ -138,8 +138,12 @@ export function findOpenCodeDb(
   return openCodeDbCandidates(home, platform, env).find((p) => existsSync(p)) ?? null;
 }
 
-/** Reads all non-empty sessions from OpenCode's SQLite DB (`opencode.db`, read-only). */
-export function readOpenCodeSessions(dbPath: string): ExtractedAcpSession[] {
+/**
+ * Reads non-empty sessions from OpenCode's SQLite DB (`opencode.db`, read-only).
+ * When `knownUpdatedMs` is supplied (`sessionId -> updatedMs`), unchanged sessions are skipped
+ * before issuing N+1 message/part child queries and JSON parsing.
+ */
+export function readOpenCodeSessions(dbPath: string, knownUpdatedMs?: ReadonlyMap<string, number>): ExtractedAcpSession[] {
   const db = openReadOnlySqlite(dbPath);
   if (!db) return [];
   try {
@@ -208,9 +212,10 @@ export function readOpenCodeSessions(dbPath: string): ExtractedAcpSession[] {
     for (const s of sessions) {
       const sid = String(s.id ?? "").trim();
       if (!sid) continue;
+      const updatedMs = toEpochMs(s.updated_at);
+      if (updatedMs > 0 && knownUpdatedMs?.get(sid) === updatedMs) continue;
       const cwd = typeof s.directory === "string" && s.directory.trim() ? s.directory.trim() : undefined;
       const rawTitle = typeof s.title === "string" && s.title.trim() ? s.title.trim() : undefined;
-      const updatedMs = toEpochMs(s.updated_at);
       const msgs = msgStmt.all(sid);
       const lines: string[] = [];
       let derivedTitle = rawTitle;
@@ -364,8 +369,12 @@ function extractKiroAssistantEntries(asstEntry: Record<string, unknown>, ts: str
   }
 }
 
-/** Reads all non-empty conversations from Kiro CLI's SQLite DB (`data.sqlite3`, read-only). */
-export function readKiroSessions(dbPath: string): ExtractedAcpSession[] {
+/**
+ * Reads non-empty conversations from Kiro CLI's SQLite DB (`data.sqlite3`, read-only).
+ * When `knownUpdatedMs` is supplied (`sessionId -> updatedMs`), unchanged rows skip fetching
+ * and parsing huge JSON `value` blobs.
+ */
+export function readKiroSessions(dbPath: string, knownUpdatedMs?: ReadonlyMap<string, number>): ExtractedAcpSession[] {
   const db = openReadOnlySqlite(dbPath);
   if (!db) return [];
   try {
@@ -375,23 +384,47 @@ export function readKiroSessions(dbPath: string): ExtractedAcpSession[] {
     const cols = columnSet(db, tbl);
     if (!cols.has("value")) return [];
 
-    const selectCols = [
-      cols.has("key") ? "key" : "'' AS key",
-      cols.has("conversation_id") ? "conversation_id" : "'' AS conversation_id",
-      "value",
-      cols.has("updated_at") ? "updated_at" : cols.has("created_at") ? "created_at AS updated_at" : "0 AS updated_at",
-    ].join(", ");
+    const keyExpr = cols.has("key") ? "key" : "'' AS key";
+    const convIdExpr = cols.has("conversation_id") ? "conversation_id" : "'' AS conversation_id";
+    const updExpr = cols.has("updated_at") ? "updated_at" : cols.has("created_at") ? "created_at AS updated_at" : "0 AS updated_at";
     const orderBy = cols.has("updated_at") ? "ORDER BY updated_at DESC" : "";
-    const rows = db.prepare(`SELECT ${selectCols} FROM ${tbl} ${orderBy} LIMIT 500`).all();
+
+    let rows: Record<string, unknown>[];
+    let valStmt: ReturnType<SqliteDbLike["prepare"]> | null = null;
+    const canPreFilter = Boolean(
+      knownUpdatedMs && knownUpdatedMs.size > 0 && cols.has("conversation_id") && (cols.has("updated_at") || cols.has("created_at")),
+    );
+    if (canPreFilter) {
+      const metaRows = db.prepare(`SELECT ${keyExpr}, ${convIdExpr}, ${updExpr} FROM ${tbl} ${orderBy} LIMIT 500`).all();
+      const missingId = metaRows.some((r) => !String(r.conversation_id ?? "").trim());
+      if (missingId) {
+        rows = db.prepare(`SELECT ${keyExpr}, ${convIdExpr}, value, ${updExpr} FROM ${tbl} ${orderBy} LIMIT 500`).all();
+      } else {
+        rows = metaRows.filter((r) => {
+          const sid = String(r.conversation_id ?? "").trim();
+          const upd = toEpochMs(r.updated_at);
+          return !(sid && upd > 0 && knownUpdatedMs!.get(sid) === upd);
+        });
+        if (!rows.length) return [];
+        valStmt = db.prepare(`SELECT value FROM ${tbl} WHERE conversation_id = ? LIMIT 1`);
+      }
+    } else {
+      rows = db.prepare(`SELECT ${keyExpr}, ${convIdExpr}, value, ${updExpr} FROM ${tbl} ${orderBy} LIMIT 500`).all();
+    }
 
     const results: ExtractedAcpSession[] = [];
     for (const row of rows) {
-      const state = parseJsonSafe(row.value);
+      const rowSid = String(row.conversation_id || "").trim();
+      const rowUpdatedMs = toEpochMs(row.updated_at);
+      if (rowSid && rowUpdatedMs > 0 && knownUpdatedMs?.get(rowSid) === rowUpdatedMs) continue;
+      const rawValue = valStmt ? valStmt.get(rowSid)?.value : row.value;
+      const state = parseJsonSafe(rawValue);
       if (!state) continue;
-      const sid = String(row.conversation_id || state.conversation_id || state.id || "").trim();
+      const sid = rowSid || String(state.conversation_id || state.id || "").trim();
       if (!sid) continue;
+      const updatedMs = rowUpdatedMs || toEpochMs(state.updated_at || state.created_at);
+      if (updatedMs > 0 && knownUpdatedMs?.get(sid) === updatedMs) continue;
       const cwd = String(row.key || state.workspace_path || "").trim() || undefined;
-      const updatedMs = toEpochMs(row.updated_at || state.updated_at || state.created_at);
       const lines: string[] = [];
       let title: string | undefined = typeof state.title === "string" && state.title.trim() ? state.title.trim() : undefined;
 

@@ -1,6 +1,6 @@
 // Direct agent SSE streaming facade: 20ms chunk coalescing, session reconciliation & handover resume
 // (server/server/services/ask_stream.py).
-// Submodules live under `./ask-stream/` (formatting, session-prep, stream-helpers, guard-verify, persistence).
+// Submodules live under `./ask-stream/` (formatting, session-prep, stream-helpers, persistence).
 import { randomUUID } from "node:crypto";
 
 import { eq } from "drizzle-orm";
@@ -333,6 +333,7 @@ export async function* directAgentStream(
       const timeoutMs = (opts.timeoutSeconds && opts.timeoutSeconds > 0 ? opts.timeoutSeconds : action === "agent" ? 7200 : 120) * 1000;
       const deadline = createTaskDeadline({ action, timeoutMs, startedAtMs: startedAt >= Date.UTC(2020, 0, 1) ? startedAt : Date.now() });
       let lastPingAt = Date.now();
+      let lastDbPollAt = Date.now();
 
       const flushChunk = (): string | null => {
         if (!evState.pendingChunk || !evState.pendingChunk.text) return null;
@@ -367,14 +368,32 @@ export async function* directAgentStream(
             if (ft) yield ft;
             const fc = flushChunk();
             if (fc) yield fc;
-            const [fresh] = await db.select().from(deviceTasks).where(eq(deviceTasks.id, taskId)).limit(1);
-            if (fresh?.finishedAt) {
-              resultDict = buildResultFromRaw(rawResultFromTaskRow(fresh), evState.liveEvents);
-              yield `data: ${JSON.stringify({ type: "tool_result", task_id: taskId, tool_call_id: callId, result: resultDict })}\n\n`;
-              break;
+            const nowMs = Date.now();
+            if (ft || fc) {
+              if (nowMs - lastPingAt >= 15_000) {
+                lastPingAt = nowMs;
+                yield 'data: {"type":"ping"}\n\n';
+              }
+              continue;
             }
-            if (Date.now() - lastPingAt >= 15_000) {
-              lastPingAt = Date.now();
+            if (nowMs - lastDbPollAt >= 10_000) {
+              lastDbPollAt = nowMs;
+              const [probe] = await db
+                .select({ finishedAt: deviceTasks.finishedAt })
+                .from(deviceTasks)
+                .where(eq(deviceTasks.id, taskId))
+                .limit(1);
+              if (probe?.finishedAt) {
+                const [fresh] = await db.select().from(deviceTasks).where(eq(deviceTasks.id, taskId)).limit(1);
+                if (fresh?.finishedAt) {
+                  resultDict = buildResultFromRaw(rawResultFromTaskRow(fresh), evState.liveEvents);
+                  yield `data: ${JSON.stringify({ type: "tool_result", task_id: taskId, tool_call_id: callId, result: resultDict })}\n\n`;
+                  break;
+                }
+              }
+            }
+            if (nowMs - lastPingAt >= 15_000) {
+              lastPingAt = nowMs;
               yield 'data: {"type":"ping"}\n\n';
             }
             continue;

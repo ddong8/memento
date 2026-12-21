@@ -300,6 +300,7 @@ interface PartReceipt {
 }
 
 const SAFE_SESSION_ID_RE = /^[a-f0-9]{16,64}$/i;
+const MAX_MEMORY_UPLOAD_SESSIONS = 256;
 const memoryUploadSessions = new Map<string, { session: MultipartUploadSession; parts: Map<number, PartReceipt> }>();
 let lastMultipartSweepAt = 0;
 
@@ -341,7 +342,13 @@ async function saveUploadSession(
   for (const [k, v] of memoryUploadSessions.entries()) {
     if (v.session.createdAt < cutoff) memoryUploadSessions.delete(k);
   }
+  memoryUploadSessions.delete(session.sessionId);
   memoryUploadSessions.set(session.sessionId, { session, parts: new Map() });
+  while (memoryUploadSessions.size > MAX_MEMORY_UPLOAD_SESSIONS) {
+    const oldest = memoryUploadSessions.keys().next().value;
+    if (oldest === undefined) break;
+    memoryUploadSessions.delete(oldest);
+  }
 }
 
 async function loadUploadSession(

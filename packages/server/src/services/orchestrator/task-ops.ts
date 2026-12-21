@@ -193,8 +193,23 @@ export async function waitForTasks(
   const waitSec = Math.min(600, Math.max(1, opts.waitSeconds ?? 120));
   const deadline = Date.now() + waitSec * 1000;
 
-  const loadRows = async () => {
-    const rows = await db.select().from(deviceTasks).where(inArray(deviceTasks.id, validIds));
+  const loadMetaRows = async () => {
+    const rows = await db
+      .select({
+        id: deviceTasks.id,
+        userId: deviceTasks.userId,
+        status: deviceTasks.status,
+        finishedAt: deviceTasks.finishedAt,
+        hasWaitingQuestion: sql<boolean>`EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(${deviceTasks.events}, '[]'::jsonb)) ev WHERE ev->>'kind' = 'question' AND (ev->>'status' IS NULL OR ev->>'status' = 'waiting'))`,
+      })
+      .from(deviceTasks)
+      .where(inArray(deviceTasks.id, validIds));
+    return rows.filter((r) => seesAll(user, settings) || r.userId === user.id);
+  };
+
+  const loadFullRows = async (ids: string[]) => {
+    if (!ids.length) return [];
+    const rows = await db.select().from(deviceTasks).where(inArray(deviceTasks.id, ids));
     return rows.filter((r) => seesAll(user, settings) || r.userId === user.id);
   };
 
@@ -202,6 +217,12 @@ export async function waitForTasks(
   const liveQuestions = new Map<string, { id: string; question: string; options: string[] }>();
   const finishedLive = new Set<string>();
   const stopPumps: boolean[] = [false];
+  let wakeLoop: (() => void) | null = null;
+  const triggerWake = () => {
+    const fn = wakeLoop;
+    wakeLoop = null;
+    fn?.();
+  };
 
   for (const tid of validIds) {
     const q = await wsManager.subscribeTask(tid);
@@ -215,7 +236,10 @@ export async function waitForTasks(
           const inner = ev.event as Record<string, unknown>;
           if (inner.kind === "question" && (inner.status === "waiting" || inner.status === undefined || inner.status === null)) {
             const qObj = findWaitingQuestion([inner]);
-            if (qObj) liveQuestions.set(tid, qObj);
+            if (qObj) {
+              liveQuestions.set(tid, qObj);
+              triggerWake();
+            }
           }
           opts.onEvent?.({ type: "task_event", task_id: tid, event: inner });
         } else if (t === "task_chunk") {
@@ -226,6 +250,7 @@ export async function waitForTasks(
           opts.onEvent?.({ type: "task_alert", task_id: tid, alert: ev.alert });
         } else if (t === "task_finished" || t === "task_result") {
           finishedLive.add(tid);
+          triggerWake();
           break;
         }
       }
@@ -234,38 +259,57 @@ export async function waitForTasks(
 
   try {
     for (;;) {
-      const rows = await loadRows();
-      const summaries = rows.map((r) => {
-        const s = summarizeTaskRow(r);
-        if (!s.waiting_question && liveQuestions.has(s.task_id) && !TERMINAL_TASK_STATUSES.has(s.status)) {
-          s.waiting_question = liveQuestions.get(s.task_id)!;
-          s.diagnosis = classifyAgentFailure({
-            action: r.action,
-            status: s.status,
-            events: [{ kind: "question", status: "waiting", ...s.waiting_question }],
-          });
-        }
-        return s;
-      });
-      const doneCount = summaries.filter((s) => TERMINAL_TASK_STATUSES.has(s.status) || finishedLive.has(s.task_id)).length;
-      const waitingCount = summaries.filter((s) => Boolean(s.waiting_question) && !TERMINAL_TASK_STATUSES.has(s.status)).length;
+      const metaRows = await loadMetaRows();
+      const doneCount = metaRows.filter((r) => TERMINAL_TASK_STATUSES.has(r.status) || Boolean(r.finishedAt) || finishedLive.has(r.id)).length;
+      const waitingCount = metaRows.filter(
+        (r) =>
+          !TERMINAL_TASK_STATUSES.has(r.status) &&
+          !r.finishedAt &&
+          (liveQuestions.has(r.id) || Boolean(r.hasWaitingQuestion)),
+      ).length;
       const ready =
         opts.signal?.aborted ||
         waitingCount > 0 ||
         (mode === "any" && doneCount > 0) ||
-        (mode === "all" && summaries.length > 0 && doneCount >= summaries.length) ||
+        (mode === "all" && metaRows.length > 0 && doneCount >= metaRows.length) ||
         Date.now() >= deadline;
       if (ready) {
+        const rows = await loadFullRows(metaRows.map((r) => r.id));
+        const summaries = rows.map((r) => {
+          const s = summarizeTaskRow(r);
+          if (!s.waiting_question && liveQuestions.has(s.task_id) && !TERMINAL_TASK_STATUSES.has(s.status)) {
+            s.waiting_question = liveQuestions.get(s.task_id)!;
+            s.diagnosis = classifyAgentFailure({
+              action: r.action,
+              status: s.status,
+              events: [{ kind: "question", status: "waiting", ...s.waiting_question }],
+            });
+          }
+          return s;
+        });
+        const finalDone = summaries.filter((s) => TERMINAL_TASK_STATUSES.has(s.status) || finishedLive.has(s.task_id)).length;
+        const finalWaiting = summaries.filter((s) => Boolean(s.waiting_question) && !TERMINAL_TASK_STATUSES.has(s.status)).length;
         return {
           mode,
-          done_count: doneCount,
-          pending_count: Math.max(0, summaries.length - doneCount),
-          waiting_question_count: waitingCount,
-          timed_out_waiting: Date.now() >= deadline && doneCount < summaries.length && waitingCount === 0,
+          done_count: finalDone,
+          pending_count: Math.max(0, summaries.length - finalDone),
+          waiting_question_count: finalWaiting,
+          timed_out_waiting: Date.now() >= deadline && finalDone < summaries.length && finalWaiting === 0,
           tasks: summaries,
         };
       }
-      await new Promise((r) => setTimeout(r, Math.min(1500, Math.max(250, deadline - Date.now()))));
+      await new Promise<void>((resolve) => {
+        const ms = Math.min(1500, Math.max(250, deadline - Date.now()));
+        const timer = setTimeout(() => {
+          if (wakeLoop === onWake) wakeLoop = null;
+          resolve();
+        }, ms);
+        const onWake = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        wakeLoop = onWake;
+      });
     }
   } finally {
     stopPumps[0] = true;

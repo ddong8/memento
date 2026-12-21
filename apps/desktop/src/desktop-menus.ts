@@ -218,9 +218,22 @@ export function createTrayIcon(staticDir: string): Electron.NativeImage {
   return icon.isEmpty() ? nativeImage.createEmpty() : icon;
 }
 
-export function getOpenAtLoginSetting(hiddenArg: string): boolean {
-  if (process.platform === "linux") return false;
-  if (process.platform === "win32") {
+type DarwinLoginItemSettings = Electron.Settings & { openAsHidden?: boolean };
+type DarwinLoginItemResult = Electron.LoginItemSettings & { wasOpenedAsHidden?: boolean };
+
+export function isMacOpenedSilentlyAtLogin(platform: NodeJS.Platform = process.platform): boolean {
+  if (platform !== "darwin") return false;
+  try {
+    const settings = app.getLoginItemSettings() as DarwinLoginItemResult;
+    return Boolean(settings.wasOpenedAtLogin || settings.wasOpenedAsHidden);
+  } catch {
+    return false;
+  }
+}
+
+export function getOpenAtLoginSetting(hiddenArg: string, platform: NodeJS.Platform = process.platform): boolean {
+  if (platform === "linux") return false;
+  if (platform === "win32") {
     return app.getLoginItemSettings({
       path: process.execPath,
       args: [hiddenArg],
@@ -229,15 +242,28 @@ export function getOpenAtLoginSetting(hiddenArg: string): boolean {
   return app.getLoginItemSettings().openAtLogin;
 }
 
-export function setOpenAtLoginSetting(open: boolean, hiddenArg: string, onUpdated: () => void): boolean {
-  if (process.platform === "linux") return false;
-  app.setLoginItemSettings({
-    openAtLogin: open,
-    path: process.execPath,
-    args: [hiddenArg],
-  });
+export function setOpenAtLoginSetting(
+  open: boolean,
+  hiddenArg: string,
+  onUpdated: () => void,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (platform === "linux") return false;
+  if (platform === "darwin") {
+    const macSettings: DarwinLoginItemSettings = {
+      openAtLogin: open,
+      openAsHidden: true,
+    };
+    app.setLoginItemSettings(macSettings);
+  } else {
+    app.setLoginItemSettings({
+      openAtLogin: open,
+      path: process.execPath,
+      args: [hiddenArg],
+    });
+  }
   onUpdated();
-  return getOpenAtLoginSetting(hiddenArg);
+  return getOpenAtLoginSetting(hiddenArg, platform);
 }
 
 export function registerDesktopGlobalShortcuts(opts: {

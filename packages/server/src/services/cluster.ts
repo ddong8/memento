@@ -20,6 +20,8 @@ const MAX_LOCAL_LOCKS = 5000;
 const MAX_SHARED_DICT_ENTRIES = 10_000;
 const SHARED_DICT_PRUNE_BATCH = 500;
 const SHARED_DICT_PRUNE_INTERVAL_MS = 60_000;
+const MAX_WRITE_CHAIN_PENDING = 4096;
+const OWNER_INDEX_PREFIX = `${PREFIX}own-idx:`;
 
 const LUA_TRANSFER = `if redis.call("get", KEYS[1]) ~= ARGV[1] then return 0 end
 redis.call("set", KEYS[1], ARGV[2], "EX", ARGV[3])
@@ -79,6 +81,8 @@ export class Cluster {
   private onStopHooks: (() => Promise<void>)[] = [];
   private hbTimer: NodeJS.Timeout | null = null;
   private writeChain: Promise<void> = Promise.resolve();
+  private pendingWrites = 0;
+  private backgroundTasks = new Set<Promise<void>>();
 
   constructor(podId?: string) {
     this.podId = podId || `ts-${process.env.HOSTNAME || hostname()}-${randomUUID().replaceAll("-", "").slice(0, 6)}`;
@@ -236,17 +240,41 @@ export class Cluster {
 
   write(fn: (r: Redis) => Promise<unknown>): void {
     if (!this.available || !this.cmd) return;
+    if (this.pendingWrites >= MAX_WRITE_CHAIN_PENDING) {
+      logWarnThrottled("cluster:write-chain-overflow", "Cluster writeChain cap reached; dropping oldest overflow write", {
+        pending: this.pendingWrites,
+        cap: MAX_WRITE_CHAIN_PENDING,
+      });
+      return;
+    }
     const r = this.cmd;
+    this.pendingWrites++;
     this.writeChain = this.writeChain
       .then(async () => {
         if (!this.available) return;
         await fn(r);
       })
-      .catch((diagErr) => { logServerDiagIfUnexpected("cluster.write.L239", diagErr); });
+      .catch((diagErr) => { logServerDiagIfUnexpected("cluster.write.L239", diagErr); })
+      .finally(() => {
+        this.pendingWrites = Math.max(0, this.pendingWrites - 1);
+      });
+  }
+
+  trackBackground(promise: Promise<unknown>): void {
+    const tracked = Promise.resolve(promise)
+      .then(() => undefined)
+      .catch((diagErr) => { logServerDiagIfUnexpected("cluster.background", diagErr); })
+      .finally(() => {
+        this.backgroundTasks.delete(tracked);
+      });
+    this.backgroundTasks.add(tracked);
   }
 
   async flush(): Promise<void> {
     await this.writeChain.catch((diagErr) => { logServerDiagIfUnexpected("cluster.flush.L248", diagErr); });
+    while (this.backgroundTasks.size > 0) {
+      await Promise.allSettled([...this.backgroundTasks]);
+    }
   }
 
   private dispatch(type: "message" | "pmessage", channel: string, pattern: string, raw: string) {
@@ -337,11 +365,29 @@ export class Cluster {
     }
   }
 
+  private ownerIndexKey(key: string): string | null {
+    const colon = key.indexOf(":");
+    if (colon <= 0) return null;
+    return `${OWNER_INDEX_PREFIX}${key.slice(0, colon + 1)}`;
+  }
+
+  private async indexOwner(key: string, val: string, ttl: number): Promise<void> {
+    if (!this.available || !this.cmd) return;
+    const idxKey = this.ownerIndexKey(key);
+    if (!idxKey) return;
+    const exp = Date.now() + ttl * 1000;
+    const pipe = this.cmd.pipeline();
+    pipe.hset(idxKey, key, JSON.stringify({ v: val, exp }));
+    pipe.expire(idxKey, Math.max(ttl * 2, 300));
+    await pipe.exec().catch((diagErr) => { logServerDiagIfUnexpected("cluster.indexOwner", diagErr); });
+  }
+
   async own(key: string, ttl = OWN_TTL, value?: string): Promise<void> {
     const val = value || this.podId;
     this.owned.set(key, [ttl, val]);
     if (this.available && this.cmd) {
       await this.cmd.set(PREFIX + key, val, "EX", ttl).catch((diagErr) => { logServerDiagIfUnexpected("cluster.own.L343", diagErr); });
+      await this.indexOwner(key, val, ttl);
     }
   }
 
@@ -357,6 +403,7 @@ export class Cluster {
       } catch {
         return false;
       }
+      await this.indexOwner(key, val, ttl);
     }
     this.owned.set(key, [ttl, val]);
     return true;
@@ -367,6 +414,7 @@ export class Cluster {
     if (this.available && this.cmd) {
       const changed = await this.cmd.eval(LUA_TRANSFER, 1, PREFIX + key, expected, next, String(ttl)).catch(() => 0);
       if (changed !== 1) return false;
+      await this.indexOwner(key, next, ttl);
     } else if (this.owned.get(key)?.[1] !== expected) return false;
     this.owned.set(key, [ttl, next]);
     return true;
@@ -395,6 +443,45 @@ export class Cluster {
   async owners(keyPrefix: string): Promise<Record<string, string>> {
     if (!this.available || !this.cmd) return {};
     const out: Record<string, string> = {};
+    // Fast O(N_owners) path via dedicated Redis Hash registry (eliminates 15s full-keyspace SCAN)
+    const colon = keyPrefix.indexOf(":");
+    if (colon > 0 && colon === keyPrefix.length - 1 && typeof this.cmd.hgetall === "function") {
+      const idxKey = `${OWNER_INDEX_PREFIX}${keyPrefix}`;
+      const raw = await this.cmd.hgetall(idxKey);
+      const entries = Object.entries(raw);
+      if (!entries.length) return out;
+      const nowMs = Date.now();
+      const liveKeys: string[] = [];
+      const staleKeys: string[] = [];
+      for (const [k, blob] of entries) {
+        if (!k.startsWith(keyPrefix)) {
+          staleKeys.push(k);
+          continue;
+        }
+        try {
+          const parsed = JSON.parse(blob) as { v?: unknown; exp?: unknown };
+          const exp = typeof parsed.exp === "number" ? parsed.exp : 0;
+          if (exp > 0 && exp <= nowMs) {
+            staleKeys.push(k);
+            continue;
+          }
+          liveKeys.push(k);
+        } catch {
+          staleKeys.push(k);
+        }
+      }
+      if (liveKeys.length) {
+        const vals = await this.cmd.mget(...liveKeys.map((k) => PREFIX + k));
+        for (let i = 0; i < liveKeys.length; i++) {
+          if (vals[i]) out[liveKeys[i]!] = vals[i]!;
+          else staleKeys.push(liveKeys[i]!);
+        }
+      }
+      if (staleKeys.length && typeof this.cmd.hdel === "function") {
+        void this.cmd.hdel(idxKey, ...staleKeys).catch((diagErr) => { logServerDiagIfUnexpected("cluster.owners.prune", diagErr); });
+      }
+      return out;
+    }
     let cursor = "0";
     const keys: string[] = [];
     do {
@@ -417,7 +504,13 @@ export class Cluster {
 
   private async delIfMine(key: string, value: string): Promise<void> {
     if (!this.cmd) return;
-    await this.cmd.eval(LUA_DEL_IF_MINE, 1, PREFIX + key, value);
+    const deleted = await this.cmd.eval(LUA_DEL_IF_MINE, 1, PREFIX + key, value);
+    if (Number(deleted) === 1) {
+      const idxKey = this.ownerIndexKey(key);
+      if (idxKey && typeof this.cmd.hdel === "function") {
+        await this.cmd.hdel(idxKey, key).catch((diagErr) => { logServerDiagIfUnexpected("cluster.delIfMine.hdel", diagErr); });
+      }
+    }
   }
 
   private async heartbeat(): Promise<void> {
@@ -425,15 +518,41 @@ export class Cluster {
     try {
       const entries = [...this.owned.entries()];
       const pipe = this.cmd.pipeline();
+      const nowMs = Date.now();
       for (const [key, [ttl, value]] of entries) {
         // Compare and renew atomically. A stale heartbeat must not recreate a released claim.
         pipe.eval(key.startsWith("askrun:") ? LUA_RENEW_LOCK : LUA_HOLD_LEASE, 1, PREFIX + key, value, String(ttl * 1000));
       }
       const results = await pipe.exec();
+      const renewedIndexes = new Map<string, { fields: Record<string, string>; maxTtl: number }>();
       results?.forEach(([error, renewed], i) => {
         const [key, snapshot] = entries[i]!;
-        if (!error && renewed === 0 && this.owned.get(key) === snapshot) this.owned.delete(key);
+        if (!error && renewed === 0 && this.owned.get(key) === snapshot) {
+          this.owned.delete(key);
+          return;
+        }
+        if (!error && Number(renewed) === 1) {
+          const idxKey = this.ownerIndexKey(key);
+          if (idxKey) {
+            const [ttl, value] = snapshot;
+            let bucket = renewedIndexes.get(idxKey);
+            if (!bucket) {
+              bucket = { fields: {}, maxTtl: 300 };
+              renewedIndexes.set(idxKey, bucket);
+            }
+            bucket.fields[key] = JSON.stringify({ v: value, exp: nowMs + ttl * 1000 });
+            bucket.maxTtl = Math.max(bucket.maxTtl, ttl * 2);
+          }
+        }
       });
+      if (renewedIndexes.size) {
+        const idxPipe = this.cmd.pipeline();
+        for (const [idxKey, { fields, maxTtl }] of renewedIndexes) {
+          idxPipe.hset(idxKey, fields);
+          idxPipe.expire(idxKey, maxTtl);
+        }
+        await idxPipe.exec().catch((diagErr) => { logServerDiagIfUnexpected("cluster.heartbeat.idx", diagErr); });
+      }
     } catch (diagErr) {
       logServerDiagIfUnexpected("cluster.heartbeat.L436", diagErr);
     }
@@ -565,6 +684,8 @@ export class SharedDict<T = unknown> {
   private readonly channel: string;
   private writesSincePrune = 0;
   private lastPruneAt = 0;
+  private pruningRedis = false;
+  private prunePending = false;
 
   constructor(
     private readonly cl: Cluster,
@@ -684,6 +805,31 @@ export class SharedDict<T = unknown> {
     return removed;
   }
 
+  private schedulePrune(r: Redis, nowMs: number): void {
+    this.lastPruneAt = nowMs;
+    this.writesSincePrune = 0;
+    if (this.pruningRedis) {
+      this.prunePending = true;
+      return;
+    }
+    this.pruningRedis = true;
+    const task = (async () => {
+      let ts = nowMs;
+      try {
+        do {
+          this.prunePending = false;
+          await this.pruneRedis(r, ts);
+          ts = Math.max(ts, this.lastPruneAt);
+        } while (this.prunePending && this.cl.available);
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("cluster.set.L714", diagErr);
+      } finally {
+        this.pruningRedis = false;
+      }
+    })();
+    this.cl.trackBackground(task);
+  }
+
   set(keys: Iterable<string | null | undefined>, value: T, nowMs = Date.now()): void {
     const clean = [...new Set([...keys].filter((k): k is string => Boolean(k)))];
     if (!clean.length) return;
@@ -702,6 +848,10 @@ export class SharedDict<T = unknown> {
       const shouldPrune =
         this.writesSincePrune >= pruneEvery ||
         nowMs - this.lastPruneAt >= SHARED_DICT_PRUNE_INTERVAL_MS;
+      if (shouldPrune) {
+        this.writesSincePrune = 0;
+        this.lastPruneAt = nowMs;
+      }
       this.cl.write(async (r) => {
         const pipe = r.pipeline();
         pipe.hset(this.key, mapping);
@@ -711,9 +861,7 @@ export class SharedDict<T = unknown> {
           pipe.expire(this.indexKey, this.ttl);
         }
         await pipe.exec();
-        if (shouldPrune) {
-          await this.pruneRedis(r, nowMs).catch((diagErr) => { logServerDiagIfUnexpected("cluster.set.L714", diagErr); });
-        }
+        if (shouldPrune) this.schedulePrune(r, nowMs);
       });
     }
   }

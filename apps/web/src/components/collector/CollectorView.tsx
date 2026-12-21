@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useVisibilityPoll } from "@/hooks/useVisibilityPoll";
 import { desktop, mcpSnippets, type CollectStats, type DaemonState, type DesktopInfo, type MementoDesktop } from "@/lib/desktop";
 import { fmt, useI18n } from "@/lib/i18n";
 import { formatBytes } from "@/lib/constants";
@@ -26,24 +27,41 @@ export function CollectorView({ hideTopBar = false }: { hideTopBar?: boolean }) 
   const [notice, setNotice] = useState<string | null>(null);
   const logRef = useRef<HTMLPreElement>(null);
 
+  const refreshDaemonStatus = useCallback(() => {
+    if (!bridge) return;
+    return bridge.daemon
+      .status()
+      .then(setState)
+      .catch((err) => {
+        logWebDiagIfUnexpected("CollectorView:refresh", err);
+      });
+  }, [bridge]);
+
   useEffect(() => {
     const d = bridge;
     if (!d) return;
-    const refresh = () => d.daemon.status().then(setState).catch((err) => { logWebDiagIfUnexpected("CollectorView:refresh", err); });
-    refresh();
+    void refreshDaemonStatus();
     d.daemon.logs().then(setLogs).catch((err) => { logWebDiagIfUnexpected("CollectorView:CollectorView", err); });
     d.info().then(setInfo).catch((err) => { logWebDiagIfUnexpected("CollectorView:CollectorView:L34", err); });
     const offStatus = d.daemon.onStatus((status) => setState((s) => (s ? { ...s, status } : s)));
-    const offMode = d.daemon.onMode(() => refresh());
+    const offMode = d.daemon.onMode(() => void refreshDaemonStatus());
     const offLog = d.daemon.onLog((line) => setLogs((l) => [...l.slice(-299), line]));
-    const timer = setInterval(refresh, 15_000);
     return () => {
       offStatus();
       offMode();
       offLog();
-      clearInterval(timer);
     };
-  }, [bridge]);
+  }, [bridge, refreshDaemonStatus]);
+
+  useVisibilityPoll(
+    () => refreshDaemonStatus(),
+    {
+      intervalMs: 15_000,
+      enabled: Boolean(bridge),
+      immediate: false,
+      tickOnVisible: true,
+    },
+  );
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });

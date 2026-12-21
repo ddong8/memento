@@ -1,6 +1,7 @@
 import { AgyBackgroundState, unwrapTranscriptArgs } from "../agy-background.js";
 import {
   AgentStreamParser,
+  appendCappedText,
   clip,
   clipOutput,
   decode,
@@ -116,7 +117,7 @@ export function agyToolOutput(content: string): string {
  *   {"event":"result","result":{conversation_id, status: SUCCESS|ERROR|…, response, error?, duration_seconds, num_turns, usage}}
  */
 export class AgyCliStreamParser extends AgentStreamParser {
-  private messages: string[] = [];
+  private combinedMessages = "";
   /** agent_response text so far, by step. */
   private deltas = new Map<number, string>();
   private response = "";
@@ -155,7 +156,7 @@ export class AgyCliStreamParser extends AgentStreamParser {
   }
 
   get finalText(): string | undefined {
-    return this.response.trim() || this.messages.join("\n\n").trim() || undefined;
+    return this.response.trim() || this.combinedMessages.trim() || undefined;
   }
 
   private session(id: unknown): AgentEvent[] {
@@ -219,7 +220,7 @@ export class AgyCliStreamParser extends AgentStreamParser {
       if (statusRaw === "DONE" && content.trim() && !this.emittedTextSteps.has(index)) {
         this.emittedTextSteps.add(index);
         this.deltas.delete(index);
-        this.messages.push(content.trim());
+        this.combinedMessages = appendCappedText(this.combinedMessages, content.trim(), "\n\n");
         events.push({ kind: "text", text: content.trim() });
       }
       return events;
@@ -289,13 +290,13 @@ export class AgyCliStreamParser extends AgentStreamParser {
       const index = num(u.step_index) ?? -1;
       const done = u.state === "DONE";
       if (u.step_type === "agent_response") {
-        const text = (this.deltas.get(index) ?? "") + (str(u.text_delta) ?? "");
+        const text = appendCappedText(this.deltas.get(index) ?? "", str(u.text_delta) ?? "");
         this.deltas.set(index, text);
         if (done) {
           this.deltas.delete(index);
           if (text.trim() && !this.emittedTextSteps.has(index)) {
             this.emittedTextSteps.add(index);
-            this.messages.push(text.trim());
+            this.combinedMessages = appendCappedText(this.combinedMessages, text.trim(), "\n\n");
             events.push({ kind: "text", text: text.trim() });
           }
         }
@@ -344,7 +345,7 @@ export class AgyCliStreamParser extends AgentStreamParser {
       const r = d.result;
       events.push(...this.session(r.conversation_id));
       const response = str(r.response)?.trim();
-      if (response) this.response = response;
+      if (response) this.response = appendCappedText("", response);
       const error = str(r.error)?.trim();
       if (r.status !== "SUCCESS" && error) {
         this.addError(error);

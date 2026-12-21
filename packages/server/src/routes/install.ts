@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { Hono, type Context } from "hono";
 
+import { isTrustedProxyIp } from "../client-ip";
 import type { AppEnv } from "../context";
 
 export const installRoutes = new Hono<AppEnv>();
@@ -39,10 +40,19 @@ async function serveScript(c: Context, name: string, mediaType: string) {
   });
 }
 
-function publicBase(c: Context): string {
+export function publicBase(c: Context<AppEnv>): string {
   const url = new URL(c.req.url);
-  const proto = (c.req.header("x-forwarded-proto") ?? "").split(",", 1)[0]!.trim() || url.protocol.replace(/:$/, "");
-  const rawHost = (c.req.header("x-forwarded-host") ?? "").split(",", 1)[0]!.trim() || c.req.header("host") || "";
+  const peerAddr = c.env?.incoming?.socket?.remoteAddress;
+  const allowForwarded =
+    Boolean(c.var.deps?.settings?.trustProxy) ||
+    (peerAddr !== undefined ? isTrustedProxyIp(peerAddr) : true);
+  const proto =
+    (allowForwarded ? (c.req.header("x-forwarded-proto") ?? "").split(",", 1)[0]!.trim() : "") ||
+    url.protocol.replace(/:$/, "");
+  const rawHost =
+    (allowForwarded ? (c.req.header("x-forwarded-host") ?? "").split(",", 1)[0]!.trim() : "") ||
+    c.req.header("host") ||
+    "";
   const host = [...rawHost].filter((ch) => /[a-zA-Z0-9.\-:[\]]/.test(ch)).join("");
   if ((proto !== "http" && proto !== "https") || !host) return "";
   return `${proto}://${host}`;

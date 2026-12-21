@@ -49,6 +49,69 @@ async function loadLib(log: (m: string) => void): Promise<Lib | null> {
   return lib;
 }
 
+function waitForIceGathering(
+  pc: PeerConnection,
+  iceServers: readonly string[],
+): { promise: Promise<void>; cancel: () => void } {
+  let gatherTimer: NodeJS.Timeout | undefined;
+  let publicSettleTimer: NodeJS.Timeout | undefined;
+  let hostSettleTimer: NodeJS.Timeout | undefined;
+  const clearTimers = () => {
+    if (gatherTimer) {
+      clearTimeout(gatherTimer);
+      gatherTimer = undefined;
+    }
+    if (publicSettleTimer) {
+      clearTimeout(publicSettleTimer);
+      publicSettleTimer = undefined;
+    }
+    if (hostSettleTimer) {
+      clearTimeout(hostSettleTimer);
+      hostSettleTimer = undefined;
+    }
+  };
+  let settled = false;
+  let resolveDone!: () => void;
+  const done = () => {
+    if (settled) return;
+    settled = true;
+    clearTimers();
+    resolveDone();
+  };
+  const promise = new Promise<void>((resolve) => {
+    resolveDone = resolve;
+    pc.onGatheringStateChange((state) => {
+      if (state === "complete") done();
+    });
+    let hasHost = false;
+    let hasPublic = false;
+    pc.onLocalCandidate?.((cand: string) => {
+      if (settled || !cand.trim()) return;
+      hasHost = true;
+      if (PUBLIC_CANDIDATE_RE.test(cand)) {
+        hasPublic = true;
+      }
+      if (hasPublic) {
+        if (hostSettleTimer) {
+          clearTimeout(hostSettleTimer);
+          hostSettleTimer = undefined;
+        }
+        if (publicSettleTimer) clearTimeout(publicSettleTimer);
+        publicSettleTimer = setTimeout(done, PUBLIC_SETTLE_MS);
+        publicSettleTimer.unref?.();
+      } else if (hasHost && !hostSettleTimer) {
+        const fallbackMs = iceServers.length === 0 ? NO_ICE_HOST_SETTLE_MS : HOST_FALLBACK_SETTLE_MS;
+        hostSettleTimer = setTimeout(done, fallbackMs);
+        hostSettleTimer.unref?.();
+      }
+    });
+    // STUN can take a while (or never answer behind some proxies): hard ceiling when no candidates arrive earlier
+    gatherTimer = setTimeout(done, GATHER_MS);
+    gatherTimer.unref?.();
+  });
+  return { promise, cancel: clearTimers };
+}
+
 interface Session {
   pc: PeerConnection;
   lastActive: number;
@@ -95,70 +158,17 @@ export class P2PHost {
       if (state === "closed" || state === "failed") this.close(id);
     });
     pc.onDataChannel((dc) => this.serve(dc, session));
-    let gatherTimer: NodeJS.Timeout | undefined;
-    let publicSettleTimer: NodeJS.Timeout | undefined;
-    let hostSettleTimer: NodeJS.Timeout | undefined;
-    const clearGatherTimers = () => {
-      if (gatherTimer) {
-        clearTimeout(gatherTimer);
-        gatherTimer = undefined;
-      }
-      if (publicSettleTimer) {
-        clearTimeout(publicSettleTimer);
-        publicSettleTimer = undefined;
-      }
-      if (hostSettleTimer) {
-        clearTimeout(hostSettleTimer);
-        hostSettleTimer = undefined;
-      }
-    };
-    const gathered = new Promise<void>((resolve) => {
-      let settled = false;
-      const done = () => {
-        if (settled) return;
-        settled = true;
-        clearGatherTimers();
-        resolve();
-      };
-      pc.onGatheringStateChange((state) => {
-        if (state === "complete") done();
-      });
-      let hasHost = false;
-      let hasPublic = false;
-      pc.onLocalCandidate?.((cand: string) => {
-        if (settled || !cand.trim()) return;
-        hasHost = true;
-        if (PUBLIC_CANDIDATE_RE.test(cand)) {
-          hasPublic = true;
-        }
-        if (hasPublic) {
-          if (hostSettleTimer) {
-            clearTimeout(hostSettleTimer);
-            hostSettleTimer = undefined;
-          }
-          if (publicSettleTimer) clearTimeout(publicSettleTimer);
-          publicSettleTimer = setTimeout(done, PUBLIC_SETTLE_MS);
-          publicSettleTimer.unref?.();
-        } else if (hasHost && !hostSettleTimer) {
-          const fallbackMs = iceServers.length === 0 ? NO_ICE_HOST_SETTLE_MS : HOST_FALLBACK_SETTLE_MS;
-          hostSettleTimer = setTimeout(done, fallbackMs);
-          hostSettleTimer.unref?.();
-        }
-      });
-      // STUN can take a while (or never answer behind some proxies): hard ceiling when no candidates arrive earlier
-      gatherTimer = setTimeout(done, GATHER_MS);
-      gatherTimer.unref?.();
-    });
+    const gather = waitForIceGathering(pc, iceServers);
     try {
       pc.setRemoteDescription(offerSdp, "offer" as never);
     } catch (e) {
-      clearGatherTimers();
+      gather.cancel();
       const message = e instanceof Error ? e.message : String(e);
       this.close(id);
       if (/without ICE transport/i.test(message)) return { error: `the connection failed while the offer was set (${message})`, transient: true };
       return { error: `bad offer: ${message}` };
     }
-    await gathered;
+    await gather.promise;
     const local = pc.localDescription();
     if (!local?.sdp) {
       this.close(id);
@@ -318,8 +328,10 @@ export async function pullDirect(o: {
   log?: (message: string) => void;
   /** How long the data channel may take to open (default PULL_OPEN_MS); tests on a loaded CI runner give more */
   openTimeoutMs?: number;
+  /** Override node-datachannel loader (primarily for unit tests). */
+  loadLibImpl?: (log: (m: string) => void) => Promise<Lib | null>;
 }): Promise<number> {
-  const nd = await loadLib(o.log ?? (() => {}));
+  const nd = await (o.loadLibImpl ?? loadLib)(o.log ?? (() => {}));
   if (!nd) throw new DirectPullError("direct transfer is not available on this device", 0);
   let pc: PeerConnection;
   try {
@@ -328,24 +340,11 @@ export async function pullDirect(o: {
     throw new DirectPullError(`could not open a peer connection: ${e instanceof Error ? e.message : e}`, 0);
   }
   let written = 0;
-  let gatherTimer: NodeJS.Timeout | undefined;
+  let gather: { promise: Promise<void>; cancel: () => void } | undefined;
   let openTimer: NodeJS.Timeout | undefined;
   let idleTimer: NodeJS.Timeout | undefined;
   try {
-    const gathered = new Promise<void>((resolve) => {
-      const done = () => {
-        if (gatherTimer) {
-          clearTimeout(gatherTimer);
-          gatherTimer = undefined;
-        }
-        resolve();
-      };
-      pc.onGatheringStateChange((state) => {
-        if (state === "complete") done();
-      });
-      gatherTimer = setTimeout(done, GATHER_MS);
-      gatherTimer.unref?.();
-    });
+    gather = waitForIceGathering(pc, o.iceServers);
     const dc = pc.createDataChannel("files");
     // Track open/error lazily and only start the PULL_OPEN_MS timer once we actually await the channel,
     // preventing UnhandledPromiseRejection if signaling fails before waitOpen() is reached.
@@ -381,7 +380,7 @@ export async function pullDirect(o: {
         openTimer.unref?.();
       });
     };
-    await gathered;
+    await gather.promise;
     const offer = pc.localDescription();
     if (!offer?.sdp) throw new Error("no offer was generated");
     const answer = await o.signal(offer.sdp);
@@ -449,7 +448,7 @@ export async function pullDirect(o: {
   } catch (e) {
     throw new DirectPullError(e instanceof Error ? e.message : String(e), written);
   } finally {
-    if (gatherTimer) clearTimeout(gatherTimer);
+    gather?.cancel();
     if (openTimer) clearTimeout(openTimer);
     if (idleTimer) clearTimeout(idleTimer);
     try {

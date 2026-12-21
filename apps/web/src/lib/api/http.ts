@@ -76,6 +76,14 @@ export function invalidateApiCache(prefix?: string) {
   for (const k of _freshInflight.keys()) if (k.startsWith(prefix) || k.includes(prefix)) _freshInflight.delete(k);
 }
 
+// Clear stale cached responses, ETags, and in-flight entries immediately when Mobile WebView
+// switches API route (LAN / Tailscale / Relay) so subsequent requests target the new getApiBase().
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("memento_api_base_changed", () => {
+    invalidateApiCache();
+  });
+}
+
 export async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promise<T> {
   const { token, skipCache, useEtag, dedupInflight, timeoutMs, ...init } = opts;
   const headers: Record<string, string> = {

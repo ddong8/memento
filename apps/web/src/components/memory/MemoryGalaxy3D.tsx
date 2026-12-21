@@ -1,7 +1,49 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import * as THREE from "three";
+import {
+  ACESFilmicToneMapping,
+  AdditiveBlending,
+  AmbientLight,
+  BufferAttribute,
+  BufferGeometry,
+  CanvasTexture,
+  Clock,
+  Color,
+  DirectionalLight,
+  DodecahedronGeometry,
+  DoubleSide,
+  Float32BufferAttribute,
+  FogExp2,
+  Group,
+  IcosahedronGeometry,
+  LineBasicMaterial,
+  LineSegments,
+  LinearFilter,
+  MathUtils,
+  Mesh,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  OctahedronGeometry,
+  PerspectiveCamera,
+  PointLight,
+  Points,
+  PointsMaterial,
+  Raycaster,
+  RingGeometry,
+  Scene,
+  SphereGeometry,
+  Sprite,
+  SpriteMaterial,
+  TorusGeometry,
+  Vector2,
+  Vector3,
+  WebGLRenderer,
+} from "three";
+import type {
+  Object3D,
+  Texture,
+} from "three";
 import { Icon } from "@/components/aurora/Icon";
 import { ErrorBoundary } from "@/components/aurora/ErrorBoundary";
 import { disposeThreeScene } from "@/lib/three-dispose";
@@ -54,7 +96,7 @@ const TYPE_COLOR_HEX: Record<string, string> = {
 };
 
 // Module-level CanvasTexture cache to avoid redrawing 2D canvases & re-uploading textures on filter/tab switch
-const galaxyTextTextureCache = new Map<string, THREE.CanvasTexture>();
+const galaxyTextTextureCache = new Map<string, CanvasTexture>();
 let activeMemoryGalaxyInstances = 0;
 
 /** Entity types as shown in the legend */
@@ -66,7 +108,7 @@ const TYPE_LABEL: Record<string, string> = {
 const LABEL_HUBS = 16;
 
 /** Create text canvas sprite for crisp 3D labels with neon type dot & glass pill */
-function createTextSprite(text: string, colorHex: string): THREE.Sprite {
+function createTextSprite(text: string, colorHex: string): Sprite {
   const truncated = text.length > 11 ? text.slice(0, 10) + "…" : text;
   const cacheKey = `${truncated}_${colorHex}`;
   let texture = galaxyTextTextureCache.get(cacheKey);
@@ -108,9 +150,9 @@ function createTextSprite(text: string, colorHex: string): THREE.Sprite {
       ctx.fillText(truncated, 134, 32);
     }
 
-    texture = new THREE.CanvasTexture(canvas);
-    texture.minFilter = THREE.LinearFilter;
-    texture.magFilter = THREE.LinearFilter;
+    texture = new CanvasTexture(canvas);
+    texture.minFilter = LinearFilter;
+    texture.magFilter = LinearFilter;
     texture.generateMipmaps = false;
 
     if (galaxyTextTextureCache.size > 600) {
@@ -123,20 +165,20 @@ function createTextSprite(text: string, colorHex: string): THREE.Sprite {
     galaxyTextTextureCache.set(cacheKey, texture);
   }
 
-  const spriteMat = new THREE.SpriteMaterial({
+  const spriteMat = new SpriteMaterial({
     map: texture,
     transparent: true,
     depthWrite: false,
   });
-  const sprite = new THREE.Sprite(spriteMat);
+  const sprite = new Sprite(spriteMat);
   sprite.scale.set(1.48, 0.37, 1);
   return sprite;
 }
 
 interface EdgePulsePair {
-  p1: THREE.Vector3;
-  p2: THREE.Vector3;
-  c: THREE.Color;
+  p1: Vector3;
+  p2: Vector3;
+  c: Color;
   speed: number;
   phase: number;
 }
@@ -168,16 +210,16 @@ function MemoryGalaxy3DInner({
   const hoveredNodeIdRef = useRef<string | null>(null);
 
   // Scene refs shared between the one-time WebGL setup effect and the lightweight data-sync effect
-  const galaxyRootRef = useRef<THREE.Group | null>(null);
-  const nodeMeshMapRef = useRef<Map<string, THREE.Mesh>>(new Map());
-  const nodeMeshListRef = useRef<THREE.Mesh[]>([]);
+  const galaxyRootRef = useRef<Group | null>(null);
+  const nodeMeshMapRef = useRef<Map<string, Mesh>>(new Map());
+  const nodeMeshListRef = useRef<Mesh[]>([]);
   const adjacencyMapRef = useRef<Map<string, Set<string>>>(new Map());
   // Nodes whose label always shows: the best connected few. Every label at once was an unreadable
   // pile; the rest show for the node in focus and its neighbors.
   const hubLabelIdsRef = useRef<Set<string>>(new Set());
-  const pulseGeoRef = useRef<THREE.BufferGeometry | null>(null);
+  const pulseGeoRef = useRef<BufferGeometry | null>(null);
   const validEdgePairsRef = useRef<EdgePulsePair[]>([]);
-  const focusRingMeshRef = useRef<THREE.Mesh | null>(null);
+  const focusRingMeshRef = useRef<Mesh | null>(null);
 
   // Filtered nodes
   const activeNodes = useMemo(() => {
@@ -230,43 +272,43 @@ function MemoryGalaxy3DInner({
       (window.innerWidth < 768 || /Mobi|Android|iPhone/i.test(navigator.userAgent));
 
     // 1. Scene, Camera, Renderer
-    const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x04060f, 0.032);
+    const scene = new Scene();
+    scene.fog = new FogExp2(0x04060f, 0.032);
 
-    const camera = new THREE.PerspectiveCamera(50, lastW / lastH, 0.1, 100);
+    const camera = new PerspectiveCamera(50, lastW / lastH, 0.1, 100);
     camera.position.set(0, 4.5, 11);
 
-    const renderer = new THREE.WebGLRenderer({
+    const renderer = new WebGLRenderer({
       antialias: !isMobile,
       alpha: true,
       powerPreference: isMobile ? "low-power" : "default",
     });
     renderer.setSize(lastW, lastH);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMapping = ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.3;
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
 
     // 2. Lights
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.78);
+    const ambientLight = new AmbientLight(0xffffff, 0.78);
     scene.add(ambientLight);
 
-    const centerPointLight = new THREE.PointLight(0x8b5cf6, 4.2, 28);
+    const centerPointLight = new PointLight(0x8b5cf6, 4.2, 28);
     centerPointLight.position.set(0, 0, 0);
     scene.add(centerPointLight);
 
-    const topLight = new THREE.DirectionalLight(0x38bdf8, 1.35);
+    const topLight = new DirectionalLight(0x38bdf8, 1.35);
     topLight.position.set(5, 12, 8);
     scene.add(topLight);
 
-    const rimLight = new THREE.DirectionalLight(0xec4899, 0.85);
+    const rimLight = new DirectionalLight(0xec4899, 0.85);
     rimLight.position.set(-6, -8, -5);
     scene.add(rimLight);
 
     // 3. Cosmic Dust & Starfield Particles
     const starCount = isMobile ? 220 : 360;
-    const starGeometry = new THREE.BufferGeometry();
+    const starGeometry = new BufferGeometry();
     const starPositions = new Float32Array(starCount * 3);
     const starColors = new Float32Array(starCount * 3);
 
@@ -278,27 +320,27 @@ function MemoryGalaxy3DInner({
       starPositions[i * 3 + 1] = radius * Math.sin(phi) * Math.sin(theta);
       starPositions[i * 3 + 2] = radius * Math.cos(phi);
 
-      const c = new THREE.Color().setHSL(0.56 + Math.random() * 0.28, 0.78, 0.82);
+      const c = new Color().setHSL(0.56 + Math.random() * 0.28, 0.78, 0.82);
       starColors[i * 3] = c.r;
       starColors[i * 3 + 1] = c.g;
       starColors[i * 3 + 2] = c.b;
     }
-    starGeometry.setAttribute("position", new THREE.BufferAttribute(starPositions, 3));
-    starGeometry.setAttribute("color", new THREE.BufferAttribute(starColors, 3));
-    const starMaterial = new THREE.PointsMaterial({
+    starGeometry.setAttribute("position", new BufferAttribute(starPositions, 3));
+    starGeometry.setAttribute("color", new BufferAttribute(starColors, 3));
+    const starMaterial = new PointsMaterial({
       size: 0.11,
       vertexColors: true,
       transparent: true,
       opacity: 0.82,
-      blending: THREE.AdditiveBlending,
+      blending: AdditiveBlending,
     });
-    const starField = new THREE.Points(starGeometry, starMaterial);
+    const starField = new Points(starGeometry, starMaterial);
     scene.add(starField);
 
     // 4. Central Cognitive Core (多层全息外脑记忆母星)
-    const coreGroup = new THREE.Group();
-    const coreGeo = new THREE.IcosahedronGeometry(0.86, 2);
-    const coreMat = new THREE.MeshStandardMaterial({
+    const coreGroup = new Group();
+    const coreGeo = new IcosahedronGeometry(0.86, 2);
+    const coreMat = new MeshStandardMaterial({
       color: 0x8b5cf6,
       emissive: 0x6d28d9,
       emissiveIntensity: 0.95,
@@ -306,57 +348,57 @@ function MemoryGalaxy3DInner({
       metalness: 0.85,
       wireframe: true,
     });
-    const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+    const coreMesh = new Mesh(coreGeo, coreMat);
     coreGroup.add(coreMesh);
 
-    const innerGeo = new THREE.SphereGeometry(0.54, 24, 24);
-    const innerMat = new THREE.MeshBasicMaterial({
+    const innerGeo = new SphereGeometry(0.54, 24, 24);
+    const innerMat = new MeshBasicMaterial({
       color: 0xd8b4fe,
       transparent: true,
       opacity: 0.92,
     });
-    const innerNucleus = new THREE.Mesh(innerGeo, innerMat);
+    const innerNucleus = new Mesh(innerGeo, innerMat);
     coreGroup.add(innerNucleus);
 
-    const haloGeo = new THREE.RingGeometry(1.06, 1.14, 64);
-    const haloMat = new THREE.MeshBasicMaterial({
+    const haloGeo = new RingGeometry(1.06, 1.14, 64);
+    const haloMat = new MeshBasicMaterial({
       color: 0xa855f7,
-      side: THREE.DoubleSide,
+      side: DoubleSide,
       transparent: true,
       opacity: 0.55,
-      blending: THREE.AdditiveBlending,
+      blending: AdditiveBlending,
     });
-    const haloRing = new THREE.Mesh(haloGeo, haloMat);
+    const haloRing = new Mesh(haloGeo, haloMat);
     haloRing.rotation.x = Math.PI / 2;
     coreGroup.add(haloRing);
 
-    const tiltedOrbitGeo = new THREE.TorusGeometry(1.32, 0.014, 16, 80);
-    const tiltedOrbitMat = new THREE.MeshBasicMaterial({
+    const tiltedOrbitGeo = new TorusGeometry(1.32, 0.014, 16, 80);
+    const tiltedOrbitMat = new MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
       opacity: 0.45,
-      blending: THREE.AdditiveBlending,
+      blending: AdditiveBlending,
     });
-    const tiltedOrbitRing = new THREE.Mesh(tiltedOrbitGeo, tiltedOrbitMat);
+    const tiltedOrbitRing = new Mesh(tiltedOrbitGeo, tiltedOrbitMat);
     tiltedOrbitRing.rotation.set(Math.PI / 3, Math.PI / 6, 0);
     coreGroup.add(tiltedOrbitRing);
 
     scene.add(coreGroup);
 
     // 5. Galaxy Root Group (populated dynamically by Effect 2 without recreating WebGLRenderer)
-    const galaxyRoot = new THREE.Group();
+    const galaxyRoot = new Group();
     scene.add(galaxyRoot);
     galaxyRootRef.current = galaxyRoot;
 
     // Single shared focus halo ring for hovered/selected node (saves 200 draw calls/frame)
-    const focusRingGeo = new THREE.TorusGeometry(0.45, 0.015, 16, 48);
-    const focusRingMat = new THREE.MeshBasicMaterial({
+    const focusRingGeo = new TorusGeometry(0.45, 0.015, 16, 48);
+    const focusRingMat = new MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
       opacity: 0.85,
-      blending: THREE.AdditiveBlending,
+      blending: AdditiveBlending,
     });
-    const focusRingMesh = new THREE.Mesh(focusRingGeo, focusRingMat);
+    const focusRingMesh = new Mesh(focusRingGeo, focusRingMat);
     focusRingMesh.rotation.x = Math.PI / 2.2;
     focusRingMesh.visible = false;
     galaxyRoot.add(focusRingMesh);
@@ -374,8 +416,8 @@ function MemoryGalaxy3DInner({
       return Math.max(baseRadius, Math.min(28, requiredRadius));
     };
 
-    const raycaster = new THREE.Raycaster();
-    const mouse = new THREE.Vector2();
+    const raycaster = new Raycaster();
+    const mouse = new Vector2();
     let isDragging = false;
     let isMouseActive = false;
     let prevMousePos = { x: 0, y: 0 };
@@ -383,8 +425,8 @@ function MemoryGalaxy3DInner({
     const initialRadius = getOptimalRadius(lastW, lastH);
     const targetSpherical = { radius: initialRadius, theta: 0, phi: Math.PI / 2.8 };
     const currentSpherical = { radius: initialRadius, theta: 0, phi: Math.PI / 2.8 };
-    const targetCameraTarget = new THREE.Vector3(0, 0, 0);
-    const currentCameraTarget = new THREE.Vector3(0, 0, 0);
+    const targetCameraTarget = new Vector3(0, 0, 0);
+    const currentCameraTarget = new Vector3(0, 0, 0);
 
     const updateCameraFromSpherical = () => {
       camera.position.x =
@@ -454,11 +496,11 @@ function MemoryGalaxy3DInner({
       const intersects = raycaster.intersectObjects(nodeMeshListRef.current, false);
 
       if (intersects.length > 0) {
-        const hit = intersects[0].object as THREE.Mesh;
+        const hit = intersects[0].object as Mesh;
         const node = hit.userData.node as GalaxyNode;
         if (node && onSelectNodeRef.current) {
           onSelectNodeRef.current(node);
-          const worldPos = new THREE.Vector3();
+          const worldPos = new Vector3();
           hit.getWorldPosition(worldPos);
           targetCameraTarget.copy(worldPos);
           targetSpherical.radius = 7.2;
@@ -524,11 +566,11 @@ function MemoryGalaxy3DInner({
             raycaster.setFromCamera(mouse, camera);
             const intersects = raycaster.intersectObjects(nodeMeshListRef.current, false);
             if (intersects.length > 0) {
-              const hit = intersects[0].object as THREE.Mesh;
+              const hit = intersects[0].object as Mesh;
               const node = hit.userData.node as GalaxyNode;
               if (node && onSelectNodeRef.current) {
                 onSelectNodeRef.current(node);
-                const worldPos = new THREE.Vector3();
+                const worldPos = new Vector3();
                 hit.getWorldPosition(worldPos);
                 targetCameraTarget.copy(worldPos);
                 targetSpherical.radius = 7.2;
@@ -555,7 +597,7 @@ function MemoryGalaxy3DInner({
     // 7. True Zero-Overhead Render Loop (completely stops rAF when paused, occluded, or idle on mobile)
     let animId = 0;
     let isLoopRunning = false;
-    const clock = new THREE.Clock();
+    const clock = new Clock();
     let isPageVisible = !document.hidden;
     let isElementIntersecting = true;
     let lastActiveMs = performance.now();
@@ -598,9 +640,9 @@ function MemoryGalaxy3DInner({
 
       // Smooth Camera Damping & Fly-to Lerp
       currentCameraTarget.lerp(targetCameraTarget, 0.08);
-      currentSpherical.theta = THREE.MathUtils.lerp(currentSpherical.theta, targetSpherical.theta, 0.14);
-      currentSpherical.phi = THREE.MathUtils.lerp(currentSpherical.phi, targetSpherical.phi, 0.14);
-      currentSpherical.radius = THREE.MathUtils.lerp(currentSpherical.radius, targetSpherical.radius, 0.12);
+      currentSpherical.theta = MathUtils.lerp(currentSpherical.theta, targetSpherical.theta, 0.14);
+      currentSpherical.phi = MathUtils.lerp(currentSpherical.phi, targetSpherical.phi, 0.14);
+      currentSpherical.radius = MathUtils.lerp(currentSpherical.radius, targetSpherical.radius, 0.12);
       updateCameraFromSpherical();
 
       // Slow Galaxy Rotation
@@ -622,7 +664,7 @@ function MemoryGalaxy3DInner({
       const pulseGeo = pulseGeoRef.current;
       const validEdgePairs = validEdgePairsRef.current;
       if (pulseGeo && validEdgePairs.length > 0) {
-        const posAttr = pulseGeo.getAttribute("position") as THREE.BufferAttribute | undefined;
+        const posAttr = pulseGeo.getAttribute("position") as BufferAttribute | undefined;
         if (posAttr) {
           const speedBoost = dreamingActiveRef.current ? 2.4 : 1.0;
           for (let i = 0; i < validEdgePairs.length; i++) {
@@ -649,7 +691,7 @@ function MemoryGalaxy3DInner({
         const intersects = raycaster.intersectObjects(nodeMeshListRef.current, false);
 
         if (intersects.length > 0) {
-          const hit = intersects[0].object as THREE.Mesh;
+          const hit = intersects[0].object as Mesh;
           const node = hit.userData.node as GalaxyNode;
           hoveredNodeIdRef.current = node.id;
           setHoveredNode(node);
@@ -680,9 +722,9 @@ function MemoryGalaxy3DInner({
       nodeMeshMapRef.current.forEach((mesh, id) => {
         const isPrimary = selectedNodeIdRef.current === id || hoveredNodeIdRef.current === id;
         const isNeighbor = connectedSet ? connectedSet.has(id) : false;
-        const mat = mesh.material as THREE.MeshStandardMaterial;
+        const mat = mesh.material as MeshStandardMaterial;
         const shouldShowLabel = isPrimary || isNeighbor || (!focusId && hubLabelIdsRef.current.has(id));
-        let label = mesh.userData.label as THREE.Sprite | undefined;
+        let label = mesh.userData.label as Sprite | undefined;
         if (shouldShowLabel && !label && mesh.userData.node) {
           const n = mesh.userData.node as GalaxyNode;
           const colorHex = TYPE_COLOR_HEX[n.type] || TYPE_COLOR_HEX.default;
@@ -786,7 +828,7 @@ function MemoryGalaxy3DInner({
       }
       activeMemoryGalaxyInstances = Math.max(0, activeMemoryGalaxyInstances - 1);
       const sharedTextures =
-        activeMemoryGalaxyInstances > 0 ? new Set<THREE.Texture>(galaxyTextTextureCache.values()) : undefined;
+        activeMemoryGalaxyInstances > 0 ? new Set<Texture>(galaxyTextTextureCache.values()) : undefined;
       disposeThreeScene(scene, renderer, { skipTextures: sharedTextures });
       if (activeMemoryGalaxyInstances === 0) {
         for (const tex of galaxyTextTextureCache.values()) {
@@ -804,7 +846,7 @@ function MemoryGalaxy3DInner({
     if (!galaxyRoot) return;
 
     // Clear previous dynamic children (except shared focusRingMesh)
-    const toRemove: THREE.Object3D[] = [];
+    const toRemove: Object3D[] = [];
     galaxyRoot.children.forEach((child) => {
       if (child !== focusRingMesh) {
         toRemove.push(child);
@@ -813,7 +855,7 @@ function MemoryGalaxy3DInner({
     toRemove.forEach((obj) => {
       galaxyRoot.remove(obj);
       obj.traverse((sub) => {
-        const mat = (sub as THREE.Mesh | THREE.Sprite).material;
+        const mat = (sub as Mesh | Sprite).material;
         if (mat) {
           if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
           else mat.dispose();
@@ -821,17 +863,17 @@ function MemoryGalaxy3DInner({
       });
     });
 
-    const nodeMeshMap = new Map<string, THREE.Mesh>();
-    const nodeMeshList: THREE.Mesh[] = [];
-    const nodePositionMap = new Map<string, THREE.Vector3>();
+    const nodeMeshMap = new Map<string, Mesh>();
+    const nodeMeshList: Mesh[] = [];
+    const nodePositionMap = new Map<string, Vector3>();
     const adjacencyMap = new Map<string, Set<string>>();
 
     // Shared geometries across all nodes of the same type (massive memory & init speedup)
-    const sharedGeos: Record<string, THREE.BufferGeometry> = {
-      project: new THREE.DodecahedronGeometry(0.32),
-      rule: new THREE.OctahedronGeometry(0.29),
-      technology: new THREE.IcosahedronGeometry(0.27),
-      default: new THREE.SphereGeometry(0.24, 18, 18),
+    const sharedGeos: Record<string, BufferGeometry> = {
+      project: new DodecahedronGeometry(0.32),
+      rule: new OctahedronGeometry(0.29),
+      technology: new IcosahedronGeometry(0.27),
+      default: new SphereGeometry(0.24, 18, 18),
     };
 
     const N = Math.max(activeNodes.length, 1);
@@ -850,7 +892,7 @@ function MemoryGalaxy3DInner({
       else if (node.type === "rule") dist = 2.8;
       else if (node.type === "tool") dist = 3.8;
 
-      const pos = new THREE.Vector3(
+      const pos = new Vector3(
         Math.cos(theta) * radiusAtY * dist,
         y * (dist * 0.85),
         Math.sin(theta) * radiusAtY * dist
@@ -860,7 +902,7 @@ function MemoryGalaxy3DInner({
       const colorVal = TYPE_COLORS[node.type] || TYPE_COLORS.default;
       const geo = sharedGeos[node.type] || sharedGeos.default;
 
-      const mat = new THREE.MeshStandardMaterial({
+      const mat = new MeshStandardMaterial({
         color: colorVal,
         emissive: colorVal,
         emissiveIntensity: 0.52,
@@ -868,7 +910,7 @@ function MemoryGalaxy3DInner({
         metalness: 0.78,
       });
 
-      const mesh = new THREE.Mesh(geo, mat);
+      const mesh = new Mesh(geo, mat);
       mesh.position.copy(pos);
       mesh.userData = { node, baseY: pos.y, phase: idx * 0.7 };
 
@@ -890,8 +932,8 @@ function MemoryGalaxy3DInner({
 
         linePositions.push(p1.x, p1.y, p1.z, p2.x, p2.y, p2.z);
 
-        const c1 = new THREE.Color(0x38bdf8);
-        const c2 = new THREE.Color(0xa855f7);
+        const c1 = new Color(0x38bdf8);
+        const c2 = new Color(0xa855f7);
         lineColors.push(c1.r, c1.g, c1.b, c2.r, c2.g, c2.b);
 
         validEdgePairs.push({
@@ -904,14 +946,14 @@ function MemoryGalaxy3DInner({
       }
     });
 
-    const coreOrigin = new THREE.Vector3(0, 0, 0);
+    const coreOrigin = new Vector3(0, 0, 0);
     activeNodes.forEach((node, idx) => {
       if (node.type === "project" || node.type === "rule") {
         const p = nodePositionMap.get(node.id);
         if (p) {
           linePositions.push(0, 0, 0, p.x, p.y, p.z);
-          const cCore = new THREE.Color(0x8b5cf6);
-          const cNode = new THREE.Color(TYPE_COLORS[node.type] || 0x38bdf8);
+          const cCore = new Color(0x8b5cf6);
+          const cNode = new Color(TYPE_COLORS[node.type] || 0x38bdf8);
           lineColors.push(cCore.r, cCore.g, cCore.b, cNode.r, cNode.g, cNode.b);
           validEdgePairs.push({
             p1: coreOrigin,
@@ -924,20 +966,20 @@ function MemoryGalaxy3DInner({
       }
     });
 
-    const linesGeo = new THREE.BufferGeometry();
-    linesGeo.setAttribute("position", new THREE.Float32BufferAttribute(linePositions, 3));
-    linesGeo.setAttribute("color", new THREE.Float32BufferAttribute(lineColors, 3));
-    const linesMat = new THREE.LineBasicMaterial({
+    const linesGeo = new BufferGeometry();
+    linesGeo.setAttribute("position", new Float32BufferAttribute(linePositions, 3));
+    linesGeo.setAttribute("color", new Float32BufferAttribute(lineColors, 3));
+    const linesMat = new LineBasicMaterial({
       vertexColors: true,
       transparent: true,
       opacity: 0.38,
-      blending: THREE.AdditiveBlending,
+      blending: AdditiveBlending,
     });
-    const linesMesh = new THREE.LineSegments(linesGeo, linesMat);
+    const linesMesh = new LineSegments(linesGeo, linesMat);
     galaxyRoot.add(linesMesh);
 
     const pulseCount = validEdgePairs.length;
-    const pulseGeo = new THREE.BufferGeometry();
+    const pulseGeo = new BufferGeometry();
     const pulsePositions = new Float32Array(pulseCount * 3);
     const pulseColors = new Float32Array(pulseCount * 3);
     validEdgePairs.forEach((pair, idx) => {
@@ -945,17 +987,17 @@ function MemoryGalaxy3DInner({
       pulseColors[idx * 3 + 1] = pair.c.g;
       pulseColors[idx * 3 + 2] = pair.c.b;
     });
-    pulseGeo.setAttribute("position", new THREE.BufferAttribute(pulsePositions, 3));
-    pulseGeo.setAttribute("color", new THREE.BufferAttribute(pulseColors, 3));
-    const pulseMat = new THREE.PointsMaterial({
+    pulseGeo.setAttribute("position", new BufferAttribute(pulsePositions, 3));
+    pulseGeo.setAttribute("color", new BufferAttribute(pulseColors, 3));
+    const pulseMat = new PointsMaterial({
       size: 0.16,
       vertexColors: true,
       transparent: true,
       opacity: 0.9,
-      blending: THREE.AdditiveBlending,
+      blending: AdditiveBlending,
       depthWrite: false,
     });
-    const pulsePoints = new THREE.Points(pulseGeo, pulseMat);
+    const pulsePoints = new Points(pulseGeo, pulseMat);
     galaxyRoot.add(pulsePoints);
 
     nodeMeshMapRef.current = nodeMeshMap;

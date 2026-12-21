@@ -253,6 +253,26 @@ true;`;
 export const INJECTED_CLIENT_HELPERS = buildInjectedClientHelpersScript();
 
 /**
+ * Build the document-start auth & custom-server bootstrap script injected BEFORE page scripts execute.
+ * Strictly guards writes to the configured `origin` (never leaks `dr_token` to third-party origins)
+ * and skips `/auth/login` & `/auth/register` so explicit sign-out transitions are never overwritten.
+ */
+export function buildWebViewAuthBootstrapScript(opts: {
+  origin: string;
+  token: string | null;
+  customApiBase: string | null;
+}): string {
+  const normalizedOrigin = opts.origin.trim().replace(/\/+$/, "");
+  const serverOp = opts.customApiBase
+    ? `localStorage.setItem("memento_custom_server",${JSON.stringify(opts.customApiBase)});`
+    : `localStorage.removeItem("memento_custom_server");`;
+  const tokenOp = opts.token
+    ? `if(!/^\\/auth\\/(?:login|register)(?:\\/|$)/.test(window.location.pathname||"")){localStorage.setItem("dr_token",${JSON.stringify(opts.token)});}`
+    : "";
+  return `(function(){try{if(!window.location||window.location.origin!==${JSON.stringify(normalizedOrigin)})return;${serverOp}${tokenOp}}catch(e){void e;}})();`;
+}
+
+/**
  * Publishes the floating tab bar's layout to the page (and re-marks `<html>` in case the
  * document-start script ran before `<html>` existed). Safe to run at any point of the page's life.
  */

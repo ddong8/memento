@@ -99,6 +99,7 @@ interface PendingReq {
 }
 
 const MAX_REMOTE_TASKS = 5000;
+const MAX_TASK_CONNECTIONS = 5000;
 const REMOTE_TASK_TTL_MS = 24 * 3600 * 1000;
 const MAX_CANCEL_LATER_DEVICES = 500;
 const MAX_CANCEL_LATER_PER_DEVICE = 500;
@@ -374,7 +375,15 @@ export class DeviceConnectionManager {
     try {
       await wsSendJson(ws, { type: "task_dispatch", task });
       const tid = String(task.id ?? "");
-      if (tid) this.taskConnections.set(tid, ws);
+      if (tid) {
+        this.taskConnections.delete(tid);
+        this.taskConnections.set(tid, ws);
+        while (this.taskConnections.size > MAX_TASK_CONNECTIONS) {
+          const oldest = this.taskConnections.keys().next().value;
+          if (oldest === undefined) break;
+          this.taskConnections.delete(oldest);
+        }
+      }
       return true;
     } catch {
       await this.unregister(deviceId, ws);

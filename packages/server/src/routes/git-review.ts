@@ -10,7 +10,8 @@ import type { Settings } from "../config";
 import type { AppEnv, Deps } from "../context";
 import { withoutNul, type Db } from "../db/client";
 import { askConversations, userMemories } from "../db/pulled/schema";
-import { HttpError, normalizeUuid, parseJsonObject } from "../http";
+import { assertRemoteExec, HttpError, normalizeUuid, parseJsonObject } from "../http";
+import * as rateLimit from "../rate-limit";
 import { callPlainChat } from "../services/ai-provider";
 import { cluster } from "../services/cluster";
 import type { MachineRow } from "../services/device-merge";
@@ -732,36 +733,47 @@ async function watchPrChecks(deps: Deps, user: UserRow, deviceId: string, cwd: s
   const key = `memento:prwatch:${user.id}:${deviceId}:${cwd}:${num}`;
   const tok = await cluster.tryLock(key, Math.trunc(maxWaitSec) + 300);
   if (!tok) return "already";
-  const deadline = performance.now() + maxWaitSec * 1000;
-  let title = `PR #${num}`;
-  while (performance.now() < deadline) {
-    let pr: Record<string, unknown>;
-    try {
-      pr = jsonOr502(await runGh(deps, user, deviceId, cwd, `pr view ${num} --json number,title,url,statusCheckRollup`)) as Record<string, unknown>;
-    } catch (e) {
-      if (e instanceof HttpError && (e.status === 503 || e.status === 504)) {
-        await new Promise((r) => setTimeout(r, intervalSec * 1000));
-        continue;
+  try {
+    const deadline = performance.now() + maxWaitSec * 1000;
+    let title = `PR #${num}`;
+    while (performance.now() < deadline) {
+      let pr: Record<string, unknown>;
+      try {
+        pr = jsonOr502(await runGh(deps, user, deviceId, cwd, `pr view ${num} --json number,title,url,statusCheckRollup`)) as Record<string, unknown>;
+      } catch (e) {
+        if (e instanceof HttpError && (e.status === 503 || e.status === 504)) {
+          await new Promise((r) => setTimeout(r, intervalSec * 1000));
+          continue;
+        }
+        return "error";
       }
-      return "error";
-    }
-    title = `PR #${num} ${String(pr.title ?? "")}`.trim();
-    const checks = summarizeChecks(pr.statusCheckRollup as Record<string, unknown>[] | undefined);
-    if (checks.state === "success" || checks.state === "failure" || checks.state === "none") {
-      if (checks.state === "success") {
-        await notifyUser(deps, user.id, "task_done", "CI 通过", `${title}：${checks.passed} 项检查全部通过`, { url: pr.url ? String(pr.url) : null });
-      } else if (checks.state === "failure") {
-        await notifyUser(deps, user.id, "risky", "CI 失败", `${title}：${checks.failed} 项检查失败`, { url: pr.url ? String(pr.url) : null });
+      title = `PR #${num} ${String(pr.title ?? "")}`.trim();
+      const checks = summarizeChecks(pr.statusCheckRollup as Record<string, unknown>[] | undefined);
+      if (checks.state === "success" || checks.state === "failure" || checks.state === "none") {
+        if (checks.state === "success") {
+          await notifyUser(deps, user.id, "task_done", "CI 通过", `${title}：${checks.passed} 项检查全部通过`, { url: pr.url ? String(pr.url) : null });
+        } else if (checks.state === "failure") {
+          await notifyUser(deps, user.id, "risky", "CI 失败", `${title}：${checks.failed} 项检查失败`, { url: pr.url ? String(pr.url) : null });
+        }
+        return checks.state;
       }
-      return checks.state;
+      await new Promise((r) => setTimeout(r, intervalSec * 1000));
     }
-    await new Promise((r) => setTimeout(r, intervalSec * 1000));
+    await notifyUser(deps, user.id, "task_done", "CI 还没跑完", `${title}：等了 ${Math.trunc(maxWaitSec / 3600)} 小时，停止盯了`);
+    return "timeout";
+  } finally {
+    await cluster.unlock(key, tok).catch((diagErr) => {
+      logServerDiagIfUnexpected("git-review.watchPrChecks.unlock", diagErr);
+    });
   }
-  await notifyUser(deps, user.id, "task_done", "CI 还没跑完", `${title}：等了 ${Math.trunc(maxWaitSec / 3600)} 小时，停止盯了`);
-  return "timeout";
 }
 
 export const gitReviewRoutes = new Hono<AppEnv>();
+
+gitReviewRoutes.use("*", async (c, next) => {
+  assertRemoteExec(c.var.deps.settings);
+  await next();
+});
 
 gitReviewRoutes.post("/diff", async (c) => {
   const user = await currentUser(c);
@@ -784,6 +796,7 @@ export async function restoreCheckpointOnDevice(
   cwd: string,
   targetRef: string,
 ): Promise<Record<string, unknown>> {
+  assertRemoteExec(deps.settings);
   const ref = targetRef.trim();
   if (!SAFE_CHECKPOINT_REF_RE.test(ref)) {
     throw new HttpError(400, "仅允许回滚到 Memento 隐藏检查点（refs/memento/checkpoints/...）");
@@ -966,6 +979,9 @@ gitReviewRoutes.post("/deliver", async (c) => {
 
 gitReviewRoutes.post("/suggest-message", async (c) => {
   const user = await currentUser(c);
+  const rlKey = `git_suggest_msg:user:${user.id}`;
+  await rateLimit.check(c.var.deps.redis(), rlKey, 20);
+  await rateLimit.hit(c.var.deps.redis(), rlKey, 60);
   const body = await parseJsonObject(c);
   const diff = await computeGitDiff(c.var.deps, user, {
     deviceId: reqStr(body, "device_id"),
@@ -1285,6 +1301,44 @@ gitReviewRoutes.post("/files/read", async (c) => {
   return c.json({ ok: true, path: relPath, binary: false, size: buf.length, content: buf.toString("utf8") });
 });
 
+/**
+ * Builds the device shell command for `/api/git/files/write`.
+ * Validates ancestor realpath BEFORE creating any directory and rejects writing through symlinks/junctions
+ * anywhere along the path or at the target file.
+ */
+export function buildSafeFileWriteCmd(relPath: string, b64: string, windows: boolean): string {
+  if (windows) {
+    return [
+      `$root = (Resolve-Path -LiteralPath .).Path.TrimEnd('\\','/');`,
+      `$target = [System.IO.Path]::GetFullPath((Join-Path $root ${psQuote(relPath)}));`,
+      `if (-not ($target.Equals($root, [System.StringComparison]::OrdinalIgnoreCase) -or $target.StartsWith($root + '\\', [System.StringComparison]::OrdinalIgnoreCase))) { Write-Error 'OUT_OF_ROOT'; exit 2 }`,
+      `$segs = ${psQuote(relPath)}.Split('/') | Where-Object { $_ };`,
+      `$cur = $root;`,
+      `foreach ($seg in $segs) { $cur = Join-Path $cur $seg; if (Test-Path -LiteralPath $cur) { $it = Get-Item -LiteralPath $cur -Force; if (($it.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { Write-Error 'SYMLINK_FORBIDDEN'; exit 2 }; $rp = (Resolve-Path -LiteralPath $cur).Path.TrimEnd('\\','/'); if (-not ($rp.Equals($root, [System.StringComparison]::OrdinalIgnoreCase) -or $rp.StartsWith($root + '\\', [System.StringComparison]::OrdinalIgnoreCase))) { Write-Error 'OUT_OF_ROOT'; exit 2 } } }`,
+      `$dir = Split-Path -Parent $target; if ($dir) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }`,
+      `if (Test-Path -LiteralPath $target) { $ti = Get-Item -LiteralPath $target -Force; if (($ti.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { Write-Error 'SYMLINK_FORBIDDEN'; exit 2 } }`,
+      `[System.IO.File]::WriteAllBytes($target, [Convert]::FromBase64String(${psQuote(b64)})); Write-Output 'OK'`,
+    ].join(" ");
+  }
+  const posixScript = [
+    'const fs=require("fs"),p=require("path");',
+    'const root=fs.realpathSync(process.cwd());',
+    'const target=p.resolve(root,process.argv[1]);',
+    'if(target!==root&&!target.startsWith(root+p.sep)){process.stderr.write("OUT_OF_ROOT");process.exit(2);}',
+    'const parent=p.dirname(target);',
+    'let anc=parent;while(!fs.existsSync(anc)){const up=p.dirname(anc);if(up===anc)break;anc=up;}',
+    'const realAnc=fs.realpathSync(anc);',
+    'if(realAnc!==root&&!realAnc.startsWith(root+p.sep)){process.stderr.write("OUT_OF_ROOT");process.exit(2);}',
+    'let cur=root;for(const seg of process.argv[1].split("/").filter(Boolean)){cur=p.join(cur,seg);try{const lst=fs.lstatSync(cur);if(lst.isSymbolicLink()){process.stderr.write("SYMLINK_FORBIDDEN");process.exit(2);}}catch(e){if(e&&e.code!=="ENOENT")throw e;break;}}',
+    'fs.mkdirSync(parent,{recursive:true});',
+    'const realParent=fs.realpathSync(parent);',
+    'if(realParent!==root&&!realParent.startsWith(root+p.sep)){process.stderr.write("OUT_OF_ROOT");process.exit(2);}',
+    'try{if(fs.lstatSync(target).isSymbolicLink()){process.stderr.write("SYMLINK_FORBIDDEN");process.exit(2);}}catch(e){if(e&&e.code!=="ENOENT")throw e;}',
+    'fs.writeFileSync(target,Buffer.from(process.argv[2],"base64"));process.stdout.write("OK");',
+  ].join("");
+  return `node -e ${shQuote(posixScript)} ${shQuote(relPath)} ${shQuote(b64)}`;
+}
+
 gitReviewRoutes.post("/files/write", async (c) => {
   const user = await currentUser(c);
   const body = await parseJsonObject(c);
@@ -1297,19 +1351,17 @@ gitReviewRoutes.post("/files/write", async (c) => {
   const b64 = contentBuf.toString("base64");
   const [machine, candidates] = await resolveDevice(c.var.deps.db, c.var.deps.settings, deviceId, user);
   const windows = isWindowsDevice(machine, user, c.var.deps.settings, cwd);
-  const cmd = windows
-    ? [
-        `$root = (Resolve-Path -LiteralPath .).Path.TrimEnd('\\','/');`,
-        `$target = [System.IO.Path]::GetFullPath((Join-Path $root ${psQuote(relPath)}));`,
-        `if (-not ($target.Equals($root, [System.StringComparison]::OrdinalIgnoreCase) -or $target.StartsWith($root + '\\', [System.StringComparison]::OrdinalIgnoreCase))) { Write-Error 'OUT_OF_ROOT'; exit 2 }`,
-        `$dir = Split-Path -Parent $target; if ($dir) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }`,
-        `[System.IO.File]::WriteAllBytes($target, [Convert]::FromBase64String(${psQuote(b64)})); Write-Output 'OK'`,
-      ].join(" ")
-    : `node -e 'const fs=require("fs"),p=require("path");const root=fs.realpathSync(process.cwd());const target=p.resolve(root,process.argv[1]);const parent=p.dirname(target);fs.mkdirSync(parent,{recursive:true});const realParent=fs.realpathSync(parent);if(realParent!==root&&!realParent.startsWith(root+p.sep)){process.stderr.write("OUT_OF_ROOT");process.exit(2);}fs.writeFileSync(target,Buffer.from(process.argv[2],"base64"));process.stdout.write("OK");' ${shQuote(relPath)} ${shQuote(b64)}`;
+  const cmd = buildSafeFileWriteCmd(relPath, b64, windows);
   const [code, out, err, transport] = await runEphemeralShell(candidates, cwd, cmd, 25);
   if (transport === "offline") throw new HttpError(503, "目标设备当前不在线");
   if (transport === "timeout") throw new HttpError(504, "保存文件超时");
-  if (code !== 0) throw new HttpError(400, (err || out).trim().slice(0, 300) || "保存文件失败");
+  if (code !== 0) {
+    const msg = (err || out).trim();
+    if (msg.includes("OUT_OF_ROOT") || msg.includes("SYMLINK_FORBIDDEN")) {
+      throw new HttpError(403, "不允许通过符号链接或向工作区外写入文件");
+    }
+    throw new HttpError(400, msg.slice(0, 300) || "保存文件失败");
+  }
   return c.json({ ok: true, path: relPath, size: contentBuf.length });
 });
 
@@ -1333,6 +1385,9 @@ gitReviewRoutes.post("/pr/merge", async (c) => {
 
 gitReviewRoutes.post("/pr/watch-checks", async (c) => {
   const user = await currentUser(c);
+  const rlKey = `git_watch_checks:user:${user.id}`;
+  await rateLimit.check(c.var.deps.redis(), rlKey, 15);
+  await rateLimit.hit(c.var.deps.redis(), rlKey, 60);
   const body = await parseJsonObject(c);
   const deviceId = reqStr(body, "device_id");
   const cwd = reqStr(body, "cwd");

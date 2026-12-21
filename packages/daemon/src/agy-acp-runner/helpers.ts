@@ -324,9 +324,40 @@ export function isFailedToolOutput(content: string): boolean {
 }
 
 export function isTransientAgyError(message: string): boolean {
+  if (/\b(?:Individual quota reached|usage limit reached|quota exhausted)\b/i.test(message)) {
+    return false;
+  }
   return /\b(?:attempt\s+\d+|503|429|502|504|UNAVAILABLE|RESOURCE_EXHAUSTED|DEADLINE_EXCEEDED|ECONNRESET|ETIMEDOUT|overloaded|rate limit|No capacity|temporarily unavailable)\b/i.test(
     message,
   );
+}
+
+const STANDALONE_AGY_QUOTA_HEAD_RE =
+  /^(?:(?:⚠\uFE0F?|⚠️|❌|error:|warning:)\s*)*(?:(?:RESOURCE_EXHAUSTED(?:\s*\(code\s*\d+\))?:\s*)?(?:Individual quota reached|(?:5-hour|weekly|third-party)\s+[^\n"]*usage limit reached|quota exhausted)[^\n"]*)/i;
+const QUOTA_TAIL_LINE_RE =
+  /^(?:Resets in\s+\S|Please (?:try again|upgrade|wait)\b|Switch to another model\b|AGY_ERROR:|You can switch\b|Upgrade your\b)/i;
+
+/**
+ * Detects when `agy acp` emits an unambiguous standalone Antigravity quota-limit banner as
+ * assistant text (e.g. `⚠ 5-hour third-party usage limit reached... Resets in ...`) instead of
+ * returning a JSON-RPC error, returning the normalized single-line quota message or undefined.
+ */
+export function detectStandaloneAgyQuotaBanner(text: string): string | undefined {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 500) return undefined;
+  const lines = trimmed
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (!lines.length || lines.length > 3) return undefined;
+  if (!STANDALONE_AGY_QUOTA_HEAD_RE.test(lines[0]!)) return undefined;
+  for (let i = 1; i < lines.length; i++) {
+    if (!QUOTA_TAIL_LINE_RE.test(lines[i]!)) return undefined;
+  }
+  return lines
+    .join(" ")
+    .replace(/^(?:(?:⚠\uFE0F?|⚠️|❌|error:|warning:)\s*)+/i, "")
+    .trim();
 }
 
 const STREAM_PREAMBLE = "The following is a <SYSTEM_MESSAGE> not actually sent by the user.";

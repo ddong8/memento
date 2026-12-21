@@ -159,7 +159,7 @@ afterEach(() => {
 // ============================================================================
 describe("Task 1 & Task 3: migration P0 conversation_messages_removed, redundant GIN drops, and autovacuum tuning", () => {
   it("creates conversation_messages_removed table + idx_conv_msg_removed_doc idempotently and verifies in checkSchemaReady", async () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe("20261221_015_sync_state_autovacuum");
+    expect(CURRENT_SCHEMA_VERSION).toBe("20261221_016_chat_blueprint_indexes");
 
     const tblSql = IDEMPOTENT_TABLES.find((s) => s.includes("conversation_messages_removed"));
     expect(tblSql).toBeTruthy();

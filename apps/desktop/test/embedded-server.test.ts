@@ -9,6 +9,7 @@ import {
   buildEmbeddedEnv,
   buildPgExecEnv,
   cleanupStalePostmasterPid,
+  EMBEDDED_CHILD_MAX_OLD_SPACE_MB,
   EmbeddedServer,
   hasPgvectorInstalled,
   installBundledPgvector,
@@ -18,6 +19,7 @@ import {
   migrateServerData,
   pruneOldBackups,
   rotateLogIfNeeded,
+  withMaxOldSpaceSize,
   type EmbeddedHealthSnapshot,
   type EmbeddedProcessHandle,
 } from "../src/embedded-server";
@@ -982,6 +984,76 @@ process.on("SIGTERM", () => {
     } finally {
       await emb.stop().catch(() => {});
       await new Promise<void>((r) => blocker.close(() => r()));
+    }
+  });
+
+  it("caps embedded web and api V8 heap via NODE_OPTIONS without clobbering existing flags", async () => {
+    expect(EMBEDDED_CHILD_MAX_OLD_SPACE_MB).toBe(512);
+    expect(withMaxOldSpaceSize(undefined)).toBe("--max-old-space-size=512");
+    expect(withMaxOldSpaceSize("")).toBe("--max-old-space-size=512");
+    expect(withMaxOldSpaceSize("--dns-result-order=ipv4first")).toBe("--dns-result-order=ipv4first --max-old-space-size=512");
+    expect(withMaxOldSpaceSize("--max-old-space-size=1024 --enable-source-maps")).toBe("--max-old-space-size=1024 --enable-source-maps");
+    expect(withMaxOldSpaceSize("--max_old_space_size=768")).toBe("--max_old_space_size=768");
+
+    const bundle = mkTmp();
+    const dataDir = mkTmp();
+    mkdirSync(join(bundle, "server"), { recursive: true });
+    mkdirSync(join(bundle, "web", "apps", "web"), { recursive: true });
+    mkdirSync(join(bundle, "embedded-pg", "native", "bin"), { recursive: true });
+    mkdirSync(join(bundle, "embedded-pg", "native", "share", "postgresql", "extension"), { recursive: true });
+    writeFileSync(join(bundle, "server", "main.mjs"), "// fake");
+    writeFileSync(join(bundle, "web", "apps", "web", "server.js"), "// fake");
+    writeFileSync(join(bundle, "embedded-pg", "native", "bin", process.platform === "win32" ? "pg_ctl.exe" : "pg_ctl"), "");
+    writeFileSync(join(bundle, "embedded-pg", "native", "share", "postgresql", "extension", "vector.control"), "");
+
+    const spawnedEnvs: Array<{ entry: string; nodeOptions?: string }> = [];
+    const activeServers: Server[] = [];
+    const emb = new EmbeddedServer({
+      bundleDir: bundle,
+      dataDir,
+      port: 0,
+      pgHealthCheckIntervalMs: 0,
+      runFileFn: async (bin, args) => {
+        if (bin.includes("initdb")) writeFileSync(join(dataDir, "pg", "PG_VERSION"), "16\n");
+        if (args.includes("status")) return { code: 3, out: "stopped" };
+        return { code: 0, out: "ok" };
+      },
+      spawnServer: (entry, env) => {
+        spawnedEnvs.push({ entry, nodeOptions: env.NODE_OPTIONS });
+        const port = Number(env.PORT || env.MEMENTO_PORT);
+        const srv = createServer((req, res) => {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ status: "ok", url: req.url }));
+        });
+        srv.listen(port, "127.0.0.1");
+        activeServers.push(srv);
+        let exitCb: ((code: number | null) => void) | undefined;
+        return {
+          kill: () => {
+            srv.close();
+            srv.closeAllConnections?.();
+            exitCb?.(0);
+          },
+          onExit: (cb) => {
+            exitCb = cb;
+          },
+        };
+      },
+    });
+
+    try {
+      const started = await emb.start();
+      expect(started.ok).toBe(true);
+      expect(spawnedEnvs).toHaveLength(2);
+      for (const spawned of spawnedEnvs) {
+        expect(spawned.nodeOptions).toContain("--max-old-space-size=");
+      }
+    } finally {
+      await emb.stop().catch(() => {});
+      for (const s of activeServers) {
+        s.close();
+        s.closeAllConnections?.();
+      }
     }
   });
 });

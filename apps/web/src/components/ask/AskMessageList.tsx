@@ -49,48 +49,37 @@ function readListGapPx(): number {
   return typeof window !== "undefined" && window.innerWidth < 640 ? 8 : 16;
 }
 
+interface ObservedSlotMeta {
+  turnKey: string;
+  turnIndex: number;
+  applyIntrinsicHeight: boolean;
+}
+
 interface MeasuredTurnSlotProps {
   turnKey: string;
   turnIndex: number;
-  onMeasure: (key: string, index: number, height: number, el: HTMLDivElement) => void;
+  applyIntrinsicHeight: boolean;
+  observeSlot: (el: HTMLDivElement, meta: ObservedSlotMeta) => void;
+  unobserveSlot: (el: HTMLDivElement) => void;
   children: ReactNode;
 }
 
 const MeasuredTurnSlot = memo(function MeasuredTurnSlot({
   turnKey,
   turnIndex,
-  onMeasure,
+  applyIntrinsicHeight,
+  observeSlot,
+  unobserveSlot,
   children,
 }: MeasuredTurnSlotProps) {
   const slotRef = useRef<HTMLDivElement | null>(null);
-  const onMeasureRef = useRef(onMeasure);
-  useLayoutEffect(() => {
-    onMeasureRef.current = onMeasure;
-  });
 
   useLayoutEffect(() => {
     const el = slotRef.current;
     if (!el) return;
-    const initial = Math.round(el.getBoundingClientRect().height || el.offsetHeight || 0);
-    if (initial > 0) {
-      onMeasureRef.current(turnKey, turnIndex, initial, el);
-    }
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      const raw =
-        entry?.borderBoxSize?.[0]?.blockSize ??
-        entry?.contentRect?.height ??
-        el.getBoundingClientRect().height ??
-        0;
-      const rounded = Math.round(raw);
-      if (rounded > 0) {
-        onMeasureRef.current(turnKey, turnIndex, rounded, el);
-      }
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [turnKey, turnIndex]);
+    observeSlot(el, { turnKey, turnIndex, applyIntrinsicHeight });
+    return () => unobserveSlot(el);
+  }, [turnKey, turnIndex, applyIntrinsicHeight, observeSlot, unobserveSlot]);
 
   return (
     <div ref={slotRef} data-turn-index={turnIndex} data-virtual-mounted="true" className="min-w-0 max-w-full">
@@ -476,6 +465,75 @@ export function AskMessageList({
     ],
   );
 
+  const handleTurnMeasureRef = useRef(handleTurnMeasure);
+  useLayoutEffect(() => {
+    handleTurnMeasureRef.current = handleTurnMeasure;
+  });
+
+  // Single shared ResizeObserver for all mounted turn rows in this list (eliminates N*2 observers).
+  const slotMetaMapRef = useRef<Map<Element, ObservedSlotMeta>>(new Map());
+  const sharedRowObserverRef = useRef<ResizeObserver | null>(null);
+
+  const getSharedRowObserver = useCallback((): ResizeObserver | null => {
+    if (typeof ResizeObserver === "undefined") return null;
+    if (!sharedRowObserverRef.current) {
+      sharedRowObserverRef.current = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const el = entry.target as HTMLDivElement;
+          const meta = slotMetaMapRef.current.get(el);
+          if (!meta) continue;
+          const raw =
+            entry.borderBoxSize?.[0]?.blockSize ??
+            entry.contentRect?.height ??
+            el.getBoundingClientRect().height ??
+            0;
+          const rounded = Math.round(raw);
+          if (rounded > 0) {
+            handleTurnMeasureRef.current(meta.turnKey, meta.turnIndex, rounded, el);
+            if (meta.applyIntrinsicHeight && rounded > 20) {
+              const rowEl = el.firstElementChild as HTMLElement | null;
+              if (rowEl) rowEl.style.containIntrinsicBlockSize = `${rounded}px`;
+            }
+          }
+        }
+      });
+    }
+    return sharedRowObserverRef.current;
+  }, []);
+
+  const observeSlot = useCallback(
+    (el: HTMLDivElement, meta: ObservedSlotMeta) => {
+      const initial = Math.round(el.getBoundingClientRect().height || el.offsetHeight || 0);
+      if (initial > 0) {
+        handleTurnMeasureRef.current(meta.turnKey, meta.turnIndex, initial, el);
+        if (meta.applyIntrinsicHeight && initial > 20) {
+          const rowEl = el.firstElementChild as HTMLElement | null;
+          if (rowEl) rowEl.style.containIntrinsicBlockSize = `${initial}px`;
+        }
+      }
+      const alreadyTracked = slotMetaMapRef.current.has(el);
+      slotMetaMapRef.current.set(el, meta);
+      if (!alreadyTracked) {
+        getSharedRowObserver()?.observe(el);
+      }
+    },
+    [getSharedRowObserver],
+  );
+
+  const unobserveSlot = useCallback((el: HTMLDivElement) => {
+    slotMetaMapRef.current.delete(el);
+    sharedRowObserverRef.current?.unobserve(el);
+  }, []);
+
+  useEffect(() => {
+    const metaMap = slotMetaMapRef.current;
+    return () => {
+      sharedRowObserverRef.current?.disconnect();
+      sharedRowObserverRef.current = null;
+      metaMap.clear();
+    };
+  }, []);
+
   const expandEarlierLocalTurns = useCallback(
     (step = 12) => {
       const el = chatScrollRef.current;
@@ -574,6 +632,7 @@ export function AskMessageList({
       const prevUser =
         turn.role === "assistant" && i > 0 && turns[i - 1]?.role === "user" ? turns[i - 1] : undefined;
       const isLast = i === turns.length - 1;
+      const isNearEnd = i >= turns.length - 3;
       const row = (
         <ConnectedAskTurnRow
           selectionStore={turnSelectionStore}
@@ -581,7 +640,8 @@ export function AskMessageList({
           index={i}
           prevUser={prevUser}
           isLast={isLast}
-          isNearEnd={i >= turns.length - 3 || virtualized}
+          isNearEnd={isNearEnd}
+          virtualized={virtualized}
           streaming={isLast && streaming}
           isReconnecting={isLast && isReconnecting}
           onToggleSelect={onToggleSelectTurn}
@@ -594,7 +654,14 @@ export function AskMessageList({
       );
 
       return (
-        <MeasuredTurnSlot key={stableKey} turnKey={stableKey} turnIndex={i} onMeasure={handleTurnMeasure}>
+        <MeasuredTurnSlot
+          key={stableKey}
+          turnKey={stableKey}
+          turnIndex={i}
+          applyIntrinsicHeight={!virtualized && !isNearEnd}
+          observeSlot={observeSlot}
+          unobserveSlot={unobserveSlot}
+        >
           {row}
         </MeasuredTurnSlot>
       );
@@ -614,7 +681,8 @@ export function AskMessageList({
     onRetryLastTurn,
     onToggleSelectTurn,
     onShareAssistantTurn,
-    handleTurnMeasure,
+    observeSlot,
+    unobserveSlot,
     t,
   ]);
 

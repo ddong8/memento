@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useRef, useSyncExternalStore } from "react";
+import { memo, useSyncExternalStore } from "react";
 
 import { Icon } from "@/components/aurora/Icon";
 import { AssistantBubble, UserBubble, type AssistantBubbleProps } from "@/components/ask/bubbles";
@@ -52,6 +52,8 @@ export interface AskTurnRowProps {
   isLast: boolean;
   /** Among the last three: drawn always; earlier rows let the browser skip off-screen layout */
   isNearEnd: boolean;
+  /** True when parent list virtualization is active (omits redundant content-visibility: auto). */
+  virtualized?: boolean;
   streaming: boolean;
   isReconnecting: boolean;
   selectMode: boolean;
@@ -71,6 +73,7 @@ export const AskTurnRow = memo(function AskTurnRow({
   prevUser,
   isLast,
   isNearEnd,
+  virtualized = false,
   streaming,
   isReconnecting,
   selectMode,
@@ -82,35 +85,10 @@ export const AskTurnRow = memo(function AskTurnRow({
   onShareTurn,
   t,
 }: AskTurnRowProps) {
-  const rowRef = useRef<HTMLDivElement | null>(null);
-
-  // Measure real rendered height and write back to contain-intrinsic-block-size so
-  // content-visibility: auto rows never cause scrollbar jump when scrolling rapidly upward.
-  useEffect(() => {
-    const el = rowRef.current;
-    if (!el || isNearEnd || typeof ResizeObserver === "undefined") return;
-    let rafId = 0;
-    const ro = new ResizeObserver((entries) => {
-      const h = entries[0]?.borderBoxSize?.[0]?.blockSize ?? entries[0]?.contentRect?.height ?? 0;
-      if (h > 20) {
-        if (rafId) cancelAnimationFrame(rafId);
-        rafId = requestAnimationFrame(() => {
-          el.style.containIntrinsicBlockSize = `${Math.round(h)}px`;
-        });
-      }
-    });
-    ro.observe(el);
-    return () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      ro.disconnect();
-    };
-  }, [isNearEnd]);
-
   return (
     <div
-      ref={rowRef}
       className={selectMode ? "flex items-start gap-2.5 my-1.5 transition-colors group/turn-row" : ""}
-      style={!isNearEnd ? { contentVisibility: "auto", containIntrinsicSize: "0 140px" } : undefined}
+      style={!isNearEnd && !virtualized ? { contentVisibility: "auto", containIntrinsicSize: "0 140px" } : undefined}
     >
       {selectMode && (
         <div

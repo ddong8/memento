@@ -14,7 +14,8 @@ self.addEventListener("activate", (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys.map((k) => {
-          if (k !== CACHE_NAME) return caches.delete(k);
+          // Only purge outdated static asset caches; explicitly preserve user media caches such as "memento-video-cache-v1".
+          if (k !== CACHE_NAME && k.startsWith("memento-static-")) return caches.delete(k);
         })
       )
     ).then(() => self.clients.claim())

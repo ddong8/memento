@@ -445,6 +445,12 @@ export function cancelSourceExec(taskId: string, execId = ""): number {
   const now = Date.now();
   for (const [id, at] of stopped) if (now - at > STOPPED_KEEP_MS) stopped.delete(id);
   stopped.set(key, now);
+  if (!execId && taskId) {
+    const suffix = `|${taskId}`;
+    for (const slotKey of [...lastSlot.keys()]) {
+      if (slotKey.endsWith(suffix)) lastSlot.delete(slotKey);
+    }
+  }
   const children = running.get(key);
   if (!children) return 0;
   for (const child of children) killProcessTree(child);
@@ -582,19 +588,50 @@ export function checkDir(root: string, home = homeDir(), slot = 0): string {
 export const MAX_CHECKOUTS = 4;
 const busySlots = new Map<string, Set<number>>();
 const slotWaiters = new Map<string, Array<() => void>>();
+const MAX_LAST_SLOTS = 256;
+const LAST_SLOT_KEEP_MS = 2 * 3_600_000;
 /** The checkout a task used last: its next command goes there again, and `get` looks there first. */
-const lastSlot = new Map<string, number>();
+const lastSlot = new Map<string, { slot: number; at: number }>();
+
+function getLastSlot(root: string, taskId: string): number | undefined {
+  if (!taskId) return undefined;
+  const key = `${root}|${taskId}`;
+  const entry = lastSlot.get(key);
+  if (!entry) return undefined;
+  if (Date.now() - entry.at > LAST_SLOT_KEEP_MS) {
+    lastSlot.delete(key);
+    return undefined;
+  }
+  return entry.slot;
+}
+
+function recordLastSlot(root: string, taskId: string, slot: number): void {
+  if (!taskId) return;
+  const now = Date.now();
+  const key = `${root}|${taskId}`;
+  lastSlot.delete(key);
+  lastSlot.set(key, { slot, at: now });
+  for (const [k, v] of lastSlot) {
+    if (now - v.at > LAST_SLOT_KEEP_MS) lastSlot.delete(k);
+    else break;
+  }
+  while (lastSlot.size > MAX_LAST_SLOTS) {
+    const oldest = lastSlot.keys().next().value;
+    if (oldest === undefined) break;
+    lastSlot.delete(oldest);
+  }
+}
 
 async function acquireCheckout(root: string, taskId: string): Promise<{ index: number; release: () => void }> {
   for (;;) {
     const busy = busySlots.get(root) ?? new Set<number>();
     busySlots.set(root, busy);
-    const pref = taskId ? lastSlot.get(`${root}|${taskId}`) : undefined;
+    const pref = getLastSlot(root, taskId);
     const order = [...(pref !== undefined ? [pref] : []), ...Array.from({ length: MAX_CHECKOUTS }, (_, i) => i)];
     const index = order.find((i) => !busy.has(i));
     if (index !== undefined) {
       busy.add(index);
-      if (taskId) lastSlot.set(`${root}|${taskId}`, index);
+      recordLastSlot(root, taskId, index);
       let released = false;
       return {
         index,
@@ -604,6 +641,7 @@ async function acquireCheckout(root: string, taskId: string): Promise<{ index: n
           busy.delete(index);
           const waiting = slotWaiters.get(root) ?? [];
           slotWaiters.delete(root);
+          if (busy.size === 0 && waiting.length === 0) busySlots.delete(root);
           for (const wake of waiting) wake();
         },
       };
@@ -931,7 +969,7 @@ async function inCheckout(
   file: string,
   home?: string,
 ): Promise<{ path: string; checkoutRoot: string }> {
-  const pref = taskId ? lastSlot.get(`${root}|${taskId}`) : undefined;
+  const pref = getLastSlot(root, taskId);
   const at = (slot: number) => {
     const checkoutRoot = checkDir(root, home, slot);
     return { checkoutRoot, path: resolve(checkoutRoot, rel, file) };

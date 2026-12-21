@@ -126,6 +126,7 @@ import {
   isTrustedWebViewOrigin,
   MEMENTO_WEBVIEW_STATIC_PROPS,
   nextMonotonicLiveActivitySeq,
+  parseCssRgbColor,
   parseDeepLinkNavigation,
   PRIVILEGED_BRIDGE_TYPES,
   resolveNotifyFeedPollIntervalMs,
@@ -423,13 +424,42 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(weixinIntents).toHaveLength(1);
     expect(weixinIntents[0]!.action[0]!.$["android:name"]).toBe("android.intent.action.VIEW");
 
-    const mobilePkg = JSON.parse(readFileSync(join(__dirname, "../package.json"), "utf8")) as { version: string };
+    const mobilePkg = JSON.parse(readFileSync(join(__dirname, "../package.json"), "utf8")) as {
+      version: string;
+      dependencies?: Record<string, string>;
+    };
     expect(appJson.expo.version).toBe(mobilePkg.version);
+    // Unused heavy C++ native dependencies must remain excluded to reduce binary size & build time
+    expect(mobilePkg.dependencies?.["react-native-reanimated"]).toBeUndefined();
+    expect(mobilePkg.dependencies?.["react-native-worklets"]).toBeUndefined();
+    expect(mobilePkg.dependencies?.["react-native-gesture-handler"]).toBeUndefined();
 
-    // Splash, theme, FaceID, and notification colors match unified design tokens
+    // Splash, theme, and notification colors match unified design tokens; unused FaceID string removed
     expect(appJson.expo.primaryColor).toBe("#6246C9");
     expect(appJson.expo.android?.adaptiveIcon?.backgroundColor).toBe("#6246C9");
-    expect(appJson.expo.ios?.infoPlist?.NSFaceIDUsageDescription).toBe("用于通过面容 ID 快速解锁 Memento");
+    expect(appJson.expo.ios?.infoPlist?.NSFaceIDUsageDescription).toBeUndefined();
+
+    // Android R8 minification & resource shrinking + ProGuard keep rules are configured via expo-build-properties
+    const buildPropsPlugin = appJson.expo.plugins?.find((p) => Array.isArray(p) && p[0] === "expo-build-properties") as
+      | [
+          string,
+          {
+            android?: {
+              enableMinifyInReleaseBuilds?: boolean;
+              enableShrinkResourcesInReleaseBuilds?: boolean;
+              extraProguardRules?: string;
+            };
+          },
+        ]
+      | undefined;
+    expect(buildPropsPlugin?.[1]?.android?.enableMinifyInReleaseBuilds).toBe(true);
+    expect(buildPropsPlugin?.[1]?.android?.enableShrinkResourcesInReleaseBuilds).toBe(true);
+    const proguard = buildPropsPlugin?.[1]?.android?.extraProguardRules ?? "";
+    expect(proguard).toContain("com.ihasy.memento.**");
+    expect(proguard).toContain("com.reactnativecommunity.webview.**");
+    expect(proguard).toContain("@android.webkit.JavascriptInterface");
+    expect(proguard).toContain("expo.modules.**");
+    expect(proguard).toContain("-dontwarn okhttp3.**");
 
     const splashPlugin = appJson.expo.plugins?.find((p) => Array.isArray(p) && p[0] === "expo-splash-screen") as
       | [string, { backgroundColor?: string; dark?: { backgroundColor?: string } }]
@@ -452,7 +482,7 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
       if (existsSync(infoPlistPath)) {
         const infoPlist = readFileSync(infoPlistPath, "utf8");
         expect(infoPlist).toMatch(/<key>CFBundleShortVersionString<\/key>\s*<string>\d+\.\d+\.\d+<\/string>/);
-        expect(infoPlist).toContain("用于通过面容 ID 快速解锁 Memento");
+        expect(infoPlist).not.toContain("NSFaceIDUsageDescription");
       }
       const appDelegatePath = join(__dirname, "../ios/Memento/AppDelegate.swift");
       if (existsSync(appDelegatePath)) {
@@ -524,10 +554,25 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(computeTabBarInset({ insetBottom: 34, keyboardVisible: true, platform: "ios" })).toBe(0);
     expect(computeTabBarInset({ insetBottom: 34, keyboardVisible: false, hidden: true, platform: "ios" })).toBe(0);
 
+    expect(parseCssRgbColor("#fff")).toEqual([255, 255, 255]);
+    expect(parseCssRgbColor("#15131F")).toEqual([21, 19, 31]);
+    expect(parseCssRgbColor("rgba(98, 70, 201, 0.4)")).toEqual([98, 70, 201]);
+    expect(parseCssRgbColor("invalid")).toBeNull();
+
     expect(blendColorWithBlack("#FFFFFF", 0.55)).toBe("#737373");
     expect(blendColorWithBlack("#15131F", 0.5)).toBe("#0b0a10");
     expect(blendColorWithBlack("rgb(200, 100, 50)", 0.5)).toBe("#643219");
     expect(blendColorWithBlack("invalid", 0.55)).toBe("#09080E");
+
+    // WebShell invariants: SSE starts unhealthy until Web confirms, direct /ask cold start, unified AppState listener
+    const webShellSrc = readFileSync(join(__dirname, "../src/app/index.tsx"), "utf8");
+    expect(webShellSrc).toContain("webSseHealthyRef = useRef(false)");
+    expect(webShellSrc).not.toContain("webSseHealthyRef = useRef(true)");
+    expect(webShellSrc).not.toContain("webSseHealthyRef.current = true;");
+    expect(webShellSrc).not.toContain("/auth/handoff#token=");
+    expect(webShellSrc).not.toContain('AppState.addEventListener("change"');
+    expect(webShellSrc).toContain("subscribeForegroundResume");
+    expect(webShellSrc).toContain("hideSplashOnce()");
 
     // Theme tokens align with design palette (light #F7F9FC, dark #10121B, brand #6246C9)
     expect(getTheme("light").bg).toBe("#F7F9FC");

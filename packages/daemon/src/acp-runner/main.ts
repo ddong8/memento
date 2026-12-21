@@ -90,10 +90,11 @@ async function terminateAgentTree(force = false): Promise<void> {
     logDaemonDiagIfUnexpected("acp-runner.endAgentStdin", err);
   }
   if (!agent.pid) return;
-  // On Windows `.cmd` shims can exit while grandchildren stay alive; on Unix the process group
-  // (`-pid`) may still hold child processes even after the leader exits.
-  const target = agent.exitCode === null && agent.signalCode === null ? agent : agent.pid;
-  await killProcessTree(target, { graceMs: 600, force });
+  // On Unix the process group (`-pid`) may still hold child processes even after the leader exits;
+  // pass `groupOnly: true` once the child has exited to avoid signalling a reused PID.
+  const alive = agent.exitCode === null && agent.signalCode === null;
+  const target = alive ? agent : agent.pid;
+  await killProcessTree(target, { graceMs: 600, force, ...(alive ? {} : { groupOnly: true }) });
 }
 
 async function terminateAndExit(code: number, force = false): Promise<never> {

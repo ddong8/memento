@@ -2,7 +2,7 @@
 import { pgMs } from "../pytime";
 import { createHash } from "node:crypto";
 
-import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
 import type { UserRow } from "../auth/current-user";
@@ -17,8 +17,8 @@ import {
   users,
 } from "../db/pulled/schema";
 import { deviceOs } from "./agent-ids";
-import { blueprintCopy, CODE_BLUEPRINT_TITLES, codeBlueprintPath, codeBlueprintTitle, isFresher, type BlueprintCopy } from "./blueprint-pick";
-import { BUSINESS_FILE, checkSummary, parseEntries } from "./business-blueprint";
+import { blueprintCopy, businessBlueprintPath, CODE_BLUEPRINT_TITLES, codeBlueprintPath, codeBlueprintTitle, isFresher, type BlueprintCopy } from "./blueprint-pick";
+import { checkSummary, parseEntries } from "./business-blueprint";
 import { cluster } from "./cluster";
 import { getPublishedProfile } from "./profile-read";
 import { splitProfileScopes } from "./profile-scopes";
@@ -251,7 +251,7 @@ export async function buildUserBlueprint(db: Db, redis: Redis | null, user: User
   const projectMap = new Map<string, Record<string, unknown>>();
   const idToKey = new Map<string, string>();
   if (machineIds.length) {
-    const workCond = sql`NOT (${codeBlueprintPath(documents.relativePath)} OR ${documents.relativePath} LIKE ${`%/${BUSINESS_FILE}`})`;
+    const workCond = sql`NOT (${codeBlueprintPath(documents.relativePath)} OR ${businessBlueprintPath(documents.relativePath)})`;
     const projRows = await db
       .select({
         id: projects.id,
@@ -309,7 +309,7 @@ export async function buildUserBlueprint(db: Db, redis: Redis | null, user: User
     const bizDocs = await db
       .select({ projectId: documents.projectId, relativePath: documents.relativePath, content: documents.content })
       .from(documents)
-      .where(and(inArray(documents.machineId, machineIds), like(documents.relativePath, `%/${BUSINESS_FILE}`)))
+      .where(and(inArray(documents.machineId, machineIds), businessBlueprintPath(documents.relativePath)))
       .orderBy(desc(documents.syncedAt))
       .limit(500);
     for (const d of bizDocs) {

@@ -5,7 +5,7 @@ import { currentUser, type UserRow } from "../auth/current-user";
 import type { Settings } from "../config";
 import type { AppEnv } from "../context";
 import type { Db } from "../db/client";
-import { HttpError, parseJsonObject, queryOptionalInt } from "../http";
+import { HttpError, parseJsonObject, queryOptionalInt, readBoundedBody } from "../http";
 import { parseByteRangeOrNull } from "../lib/byte-range";
 import * as rateLimit from "../rate-limit";
 import {
@@ -349,11 +349,11 @@ mediaRoutes.put("/upload/:uploadId/part/:partNumber", async (c) => {
   if (Number.isFinite(contentLen) && contentLen > MAX_UPLOAD_PART_BYTES + 1024 * 1024) {
     throw new HttpError(413, "单个分片大小超过上限");
   }
-  const raw = await c.req.arrayBuffer();
-  const data = Buffer.from(raw);
-  if (data.length > MAX_UPLOAD_PART_BYTES) {
+  const raw = await readBoundedBody(c.req.raw, MAX_UPLOAD_PART_BYTES);
+  if (raw === null) {
     throw new HttpError(413, "单个分片大小超过上限");
   }
+  const data = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
   const receipt = await uploadAttachmentPart(settings, redis(), user.id, uploadId, partNumber, data);
   return c.json(receipt, 200);
 });

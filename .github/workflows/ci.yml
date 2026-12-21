@@ -270,7 +270,8 @@ jobs:
           npm run typecheck -w web
           npm run lint -w web
           npm run test -w web
-          npm run build -w web
+          # @memento/core was already built above for typecheck/test; run next build directly to avoid a duplicate core prebuild
+          npx -w web next build
 
   e2e-playwright:
     name: e2e · web (Playwright real browser)
@@ -289,13 +290,37 @@ jobs:
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
 
-      - name: Build @memento/core and web
+      - name: Next.js cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/apps/web/.next/cache
+          key: ${{ runner.os }}-nextjs-${{ hashFiles('**/package-lock.json') }}-${{ hashFiles('apps/web/**.[jt]s', 'apps/web/**.[jt]sx') }}
+          restore-keys: |
+            ${{ runner.os }}-nextjs-${{ hashFiles('**/package-lock.json') }}-
+
+      - name: Build web (prebuild builds @memento/core)
+        run: npm run build -w web
+
+      - name: Resolve Playwright version
+        id: pw-version
         run: |
-          npm run build -w @memento/core
-          npm run build -w web
+          PW_VER=$(node -p 'require(require.resolve("@playwright/test/package.json", { paths: [process.cwd(), "apps/web"] })).version')
+          echo "version=$PW_VER" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-chromium-${{ steps.pw-version.outputs.version }}
 
       - name: Install Chromium for Playwright
+        if: steps.pw-cache.outputs.cache-hit != 'true'
         run: npx -w web playwright install --with-deps chromium
+
+      - name: Install Playwright OS deps (cache hit)
+        if: steps.pw-cache.outputs.cache-hit == 'true'
+        run: npx -w web playwright install-deps chromium
 
       - name: Run Playwright E2E suite
         run: npm run test:e2e -w web

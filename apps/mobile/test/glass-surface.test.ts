@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   os: "ios" as "ios" | "android" | "web",
   liquidGlassAvailable: false,
+  liquidGlassProbeSpy: vi.fn(),
 }));
 
 vi.mock("react-native", () => ({
@@ -26,10 +27,18 @@ vi.mock("expo-blur", () => ({
 
 vi.mock("expo-glass-effect", () => ({
   GlassView: "GlassView",
-  isLiquidGlassAvailable: () => state.liquidGlassAvailable,
+  isLiquidGlassAvailable: () => {
+    state.liquidGlassProbeSpy();
+    return state.liquidGlassAvailable;
+  },
 }));
 
-import { GlassSurface, resolveMobileGlassMode, withAlpha } from "../src/components/GlassSurface";
+import {
+  GlassSurface,
+  resetLiquidGlassAvailabilityCacheForTest,
+  resolveMobileGlassMode,
+  withAlpha,
+} from "../src/components/GlassSurface";
 import { INJECTED_CLIENT_HELPERS, tabBarInsetScript } from "../src/lib/injected-client-helpers";
 import { matchTabForPath } from "../src/lib/webview-bridge";
 
@@ -44,6 +53,8 @@ describe("mobile native glass surface", () => {
   beforeEach(() => {
     state.os = "ios";
     state.liquidGlassAvailable = false;
+    state.liquidGlassProbeSpy.mockClear();
+    resetLiquidGlassAvailabilityCacheForTest();
   });
 
   it("selects liquid glass on iOS 26+, BlurView on older iOS & Android, and solid when disabled", () => {
@@ -78,6 +89,7 @@ describe("mobile native glass surface", () => {
     // 2) iOS 26+ Liquid Glass -> GlassView with glassEffectStyle="clear" (never "regular", never opacity: 0)
     state.os = "ios";
     state.liquidGlassAvailable = true;
+    resetLiquidGlassAvailabilityCacheForTest();
     const liquidEl = GlassSurface({
       enabled: true,
       dark: true,
@@ -106,6 +118,7 @@ describe("mobile native glass surface", () => {
 
     // 3) Older iOS -> native BlurView without Android blurTarget
     state.liquidGlassAvailable = false;
+    resetLiquidGlassAvailabilityCacheForTest();
     const iosBlurEl = GlassSurface({
       enabled: true,
       dark: false,
@@ -162,5 +175,18 @@ describe("mobile native glass surface", () => {
     expect(INJECTED_CLIENT_HELPERS).toContain("memento-glass-tabbar");
     expect(INJECTED_CLIENT_HELPERS).toContain("--aurora-surface-solid");
     expect(tabBarInsetScript({ inset: 76, compact: false, side: 0, bottom: 8 })).toContain("--memento-tabbar-inset");
+  });
+
+  it("caches iOS isLiquidGlassAvailable probe at module level across renders", () => {
+    state.os = "ios";
+    state.liquidGlassAvailable = true;
+    resetLiquidGlassAvailabilityCacheForTest();
+    state.liquidGlassProbeSpy.mockClear();
+
+    GlassSurface({ enabled: true, dark: false, children: "first" });
+    GlassSurface({ enabled: true, dark: true, children: "second" });
+    GlassSurface({ enabled: false, dark: false, children: "third" });
+
+    expect(state.liquidGlassProbeSpy).toHaveBeenCalledTimes(1);
   });
 });

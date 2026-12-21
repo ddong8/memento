@@ -111,8 +111,9 @@ if (settings.enableScheduler) {
   startProactivePulse(deps);
   startPlanRunner(deps);
 } else {
-  // Online api-ts replicas (MEMENTO_ENABLE_SCHEDULER=false) skip all background cron jobs
-  // and run ONLY lightweight perReplica local metrics persistence (`metrics-anomaly-check`).
+  // Online api-ts replicas (MEMENTO_ENABLE_SCHEDULER=false) skip background cron jobs,
+  // running only perReplica local metrics persistence and dynamic scenario reloader.
+  startDynamicScenarioReloader(db);
   scheduler.start(deps);
 }
 

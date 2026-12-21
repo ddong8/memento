@@ -24,7 +24,13 @@ Notifications.setNotificationHandler({
 });
 
 // Sliding-window deduplication across remote APNs, Expo pushes, feed polling, and bridge (60 seconds)
-export const { isRecentlyNotified, markAsNotified } = createNotifyDedupe();
+const notifyDedupe = createNotifyDedupe();
+export const { isRecentlyNotified, markAsNotified } = notifyDedupe;
+
+/** @internal Exposed for unit tests to clear in-memory notification dedupe history. */
+export function resetNotifyDedupeForTest(): void {
+  notifyDedupe.clear();
+}
 
 // Only prompt once per app session when OS notification permission is denied so users are never spammed by repeated Alerts.
 let hasPromptedForNotificationPermission = false;
@@ -62,17 +68,19 @@ export function isValidPushToken(token: string | null | undefined): token is str
 
 /**
  * Trigger an immediate native system notification with sound and banner on device.
+ * Deduplicates by `dedupeId` (when provided) or `title + body` within the sliding window.
  */
 export async function triggerLocalNotification(
   title: string,
   body: string,
   data?: Record<string, unknown>,
+  dedupeId?: string | null,
 ): Promise<void> {
   if (Platform.OS === "web") return;
-  if (isRecentlyNotified(title, body)) {
+  if (isRecentlyNotified(title, body, dedupeId)) {
     return;
   }
-  markAsNotified(title, body);
+  markAsNotified(title, body, dedupeId);
   try {
     const { status: existingStatus } = await Notifications.getPermissionsAsync();
     let finalStatus = existingStatus;

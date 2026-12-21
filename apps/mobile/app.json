@@ -2,7 +2,7 @@
   "expo": {
     "name": "Memento",
     "slug": "memento",
-    "version": "1.0.233",
+    "version": "1.0.234",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "primaryColor": "#6246C9",
@@ -18,7 +18,6 @@
         "tinted": "./assets/icon-tinted.png"
       },
       "infoPlist": {
-        "NSFaceIDUsageDescription": "用于通过面容 ID 快速解锁 Memento",
         "NSMicrophoneUsageDescription": "Memento 需要使用麦克风以支持语音吩咐与实时听写功能。",
         "NSSpeechRecognitionUsageDescription": "Memento 需要语音识别权限以将您的语音吩咐实时转录为文字。",
         "NSPhotoLibraryUsageDescription": "Memento 需要访问相册以选取照片生成专属卡通数字孪生形象或更换头像。",
@@ -77,6 +76,16 @@
           "dark": {
             "image": "./assets/splash-icon.png",
             "backgroundColor": "#10121B"
+          }
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableMinifyInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true,
+            "extraProguardRules": "-keep class com.ihasy.memento.** { *; }\n-keep class com.reactnativecommunity.webview.** { *; }\n-keepclassmembers class * { @android.webkit.JavascriptInterface <methods>; }\n-keep class expo.modules.** { *; }\n-keep class com.facebook.react.turbomodule.** { *; }\n-keep class androidx.core.content.FileProvider { *; }\n-dontwarn okhttp3.**\n-dontwarn okio.**\n-dontwarn javax.annotation.**\n-dontwarn org.conscrypt.**\n-dontwarn org.bouncycastle.**\n-dontwarn org.openjsse.**"
           }
         }
       ],

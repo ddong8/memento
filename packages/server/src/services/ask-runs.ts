@@ -19,7 +19,7 @@ import { cluster, OWN_TTL } from "./cluster";
 import { DETACH_DEVICE_TASK } from "./detach";
 import { metrics } from "./metrics";
 import { normalizeLiveActivityEngine, pushLiveActivityEvent } from "./notify";
-import { signMediaUrl } from "./storage";
+import { mediaUrlEpoch, signMediaUrl } from "./storage";
 import { logServerDiagIfUnexpected } from "../diag-log";
 
 export { isPingFrame, parseSseData, reconstructHandoverState, RemoteRun, shouldDeferSiblingAdopt } from "./ask-run-remote";
@@ -87,6 +87,10 @@ export class AskRun {
   private finalized = false;
   private lastStepEventMs = 0;
   private lastIndexRefreshMs = 0;
+  private lastMetaMirrorMs = 0;
+  private signedMediaEpoch = -1;
+  private signedImagesCache: string[] = [];
+  private signedAttachmentsCache: ChatAttachment[] | undefined;
   private frameBase = 0;
   anchorToolCallFrame: string | null = null;
   private anchorMirrored = false;
@@ -159,14 +163,27 @@ export class AskRun {
     };
   }
 
+  private signedMedia(): { images: string[]; attachments: ChatAttachment[] | undefined } {
+    const ep = mediaUrlEpoch();
+    if (ep !== this.signedMediaEpoch) {
+      this.signedMediaEpoch = ep;
+      this.signedImagesCache = this.images.map((i) => signMediaUrl(i, this.deps.settings.secretKey));
+      this.signedAttachmentsCache = this.attachments.length
+        ? signTurnAttachments(this.attachments, this.deps.settings.secretKey)
+        : undefined;
+    }
+    return { images: this.signedImagesCache, attachments: this.signedAttachmentsCache };
+  }
+
   summary(): RunSummary {
     const elapsed = Math.round(((this.finishedAt ?? nowSec()) - this.startedAt) * 10) / 10;
+    const { images, attachments } = this.signedMedia();
     return {
       conversation_id: this.conversationId,
       title: this.title || (this.question ? this.question.slice(0, 40) : ""),
       question: this.question,
-      images: this.images.map((i) => signMediaUrl(i, this.deps.settings.secretKey)),
-      ...(this.attachments.length ? { attachments: signTurnAttachments(this.attachments, this.deps.settings.secretKey) } : {}),
+      images,
+      ...(attachments ? { attachments } : {}),
       execution_mode: this.executionMode,
       model: this.model,
       device_name: this.deviceName,
@@ -217,24 +234,11 @@ export class AskRun {
     } else this.replay.push(frame);
     const seq = this.frameBase + this.replay.length;
     const before = `${this.stepType}|${this.currentStep}`;
-    const state = {
-      title: this.title,
-      checkpoint: this.checkpoint,
-      stepType: this.stepType,
-      currentStep: this.currentStep,
-      stepCount: this.stepCount,
-      lastToolName: this.lastToolName,
-    };
+    const state = { title: this.title, checkpoint: this.checkpoint, stepType: this.stepType, currentStep: this.currentStep, stepCount: this.stepCount, lastToolName: this.lastToolName };
     const inspected = rm.inspectRunFrame(state, frame);
-    this.title = state.title;
-    this.checkpoint = state.checkpoint;
-    this.stepType = state.stepType;
-    this.currentStep = state.currentStep;
-    this.stepCount = state.stepCount;
-    this.lastToolName = state.lastToolName;
+    Object.assign(this, { title: state.title, checkpoint: state.checkpoint, stepType: state.stepType, currentStep: state.currentStep, stepCount: state.stepCount, lastToolName: state.lastToolName });
     if (!this.anchorToolCallFrame) {
-      if (rm.isToolCallFrame(frame)) this.anchorToolCallFrame = rm.stripFrameIdPrefix(frame);
-      else this.anchorToolCallFrame = rm.buildAnchorToolCallFrame(this.checkpoint);
+      this.anchorToolCallFrame = rm.isToolCallFrame(frame) ? rm.stripFrameIdPrefix(frame) : rm.buildAnchorToolCallFrame(this.checkpoint);
     }
     const anchorToMirror = this.anchorToolCallFrame && !this.anchorMirrored ? this.anchorToolCallFrame : null;
     if (anchorToMirror) this.anchorMirrored = true;
@@ -248,44 +252,35 @@ export class AskRun {
       this.lastIslandPushMs = nowMs;
       void pushLiveActivityEvent(this.deps, this.userId, this.conversationId, "update", this.liveActivityPayload(inspected.liveActivityStatus, this.currentStep));
     }
-    if (!this.done && `${this.stepType}|${this.currentStep}` !== before && (nowMs - this.lastStepEventMs >= 1800 || ["tool", "background", "error"].includes(this.stepType))) {
+    const stateChanged = `${this.stepType}|${this.currentStep}` !== before;
+    if (!this.done && stateChanged && (nowMs - this.lastStepEventMs >= 1800 || ["tool", "background", "error"].includes(this.stepType))) {
       this.lastStepEventMs = nowMs;
       rm.publishStepSummary(this.userId, this.summary());
     }
     const shouldRefreshIndex = this.status === "running" && nowMs - this.lastIndexRefreshMs >= rm.INDEX_REFRESH_MS;
     if (shouldRefreshIndex) this.lastIndexRefreshMs = nowMs;
+    const shouldMirrorMeta = stateChanged || Boolean(anchorToMirror) || shouldRefreshIndex || this.done || nowMs - this.lastMetaMirrorMs >= 1000;
+    if (shouldMirrorMeta) this.lastMetaMirrorMs = nowMs;
     rm.mirrorRunFrame({
-      runId: this.runId,
-      conversationId: this.conversationId,
-      userId: this.userId,
-      requestId: this.requestId,
-      startedAt: this.startedAt,
-      lastActiveAt: this.lastActiveAt,
-      seq,
-      frame,
-      summaryJson: JSON.stringify(this.summary()),
-      shouldRefreshIndex,
-      isCurrentLocal: shouldRefreshIndex && this.registry.getLocalForConv(this.conversationId) === this,
+      runId: this.runId, conversationId: this.conversationId, userId: this.userId, requestId: this.requestId,
+      startedAt: this.startedAt, lastActiveAt: this.lastActiveAt, seq, frame,
+      summaryJson: shouldMirrorMeta ? JSON.stringify(this.summary()) : null,
+      shouldRefreshIndex, isCurrentLocal: shouldRefreshIndex && this.registry.getLocalForConv(this.conversationId) === this,
       anchorToolCall: anchorToMirror,
     });
     this.notifyWaiters();
   }
 
   private mirrorMeta(refreshFramesTtl = false): void {
-    if (this.status === "running") this.lastIndexRefreshMs = Date.now();
+    const nowMs = Date.now();
+    this.lastMetaMirrorMs = nowMs;
+    if (this.status === "running") this.lastIndexRefreshMs = nowMs;
     rm.mirrorRunMeta({
-      runId: this.runId,
-      conversationId: this.conversationId,
-      userId: this.userId,
-      requestId: this.requestId,
-      startedAt: this.startedAt,
-      lastActiveAt: this.lastActiveAt,
-      status: this.status,
-      done: this.done,
+      runId: this.runId, conversationId: this.conversationId, userId: this.userId, requestId: this.requestId,
+      startedAt: this.startedAt, lastActiveAt: this.lastActiveAt, status: this.status, done: this.done,
       summaryJson: JSON.stringify(this.summary()),
       isCurrentLocal: this.registry.getLocalForConv(this.conversationId) === this,
-      refreshFramesTtl,
-      anchorToolCall: this.anchorToolCallFrame,
+      refreshFramesTtl, anchorToolCall: this.anchorToolCallFrame,
     });
   }
 
@@ -363,18 +358,9 @@ export class AskRun {
       rm.notifyRunEnded(
         this.deps,
         {
-          userId: this.userId,
-          conversationId: this.conversationId,
-          status: endStatus,
-          stepCount: this.stepCount,
-          lastToolName: this.lastToolName,
-          startedAt: this.startedAt,
-          finishedAt: this.finishedAt,
-          title: this.title,
-          question: this.question,
-          executionMode: this.executionMode,
-          model: this.model,
-          deviceName: this.deviceName,
+          userId: this.userId, conversationId: this.conversationId, status: endStatus,
+          stepCount: this.stepCount, lastToolName: this.lastToolName, startedAt: this.startedAt, finishedAt: this.finishedAt,
+          title: this.title, question: this.question, executionMode: this.executionMode, model: this.model, deviceName: this.deviceName,
         },
         () => void this.registry.drainFollowupsIfAny(this.conversationId, this.userId),
       );
@@ -630,7 +616,8 @@ export class AskRunRegistry {
         void r.set(rm.K_CUR + remote.conversationId, remote.runId, "EX", rm.MIRROR_TTL_S, "NX").catch((diagErr) => { logServerDiagIfUnexpected("ask-runs.readRemoteMeta.L629", diagErr); });
       }
       return remote;
-    } catch {
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("ask-runs.readRemoteMeta", diagErr, { runId });
       return null;
     }
   }

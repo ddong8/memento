@@ -24,7 +24,7 @@ import { HttpError, normalizeUuid, parseJsonObject, queryInt } from "../http";
 import { pgToIso, pyDateFromIso } from "../pytime";
 import * as rateLimit from "../rate-limit";
 import { lookupGeoIp } from "../services/geoip";
-import { ASK_CONV_META_COLUMNS, loadConversationTurns } from "../services/ask-store";
+import { ASK_CONV_META_COLUMNS, loadTurnsMapForConversations } from "../services/ask-store";
 import { canViewDocument } from "../services/permissions";
 import { signMediaUrl, signVideoLinksInText } from "../services/storage";
 import { signTurnAttachments } from "../services/chat-attachments";
@@ -35,6 +35,8 @@ import { getProjectConversationsData } from "./projects";
 export const shareRoutes = new Hono<AppEnv>();
 
 const VALID_KINDS = ["timeline", "daily", "memory", "conversation"] as const;
+const MAX_SHARE_CONVERSATIONS = 50;
+const MAX_SHARE_EXPIRES_DAYS = 3650;
 const B32_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567";
 
 function genToken(): string {
@@ -204,6 +206,9 @@ shareRoutes.post("", async (c) => {
     }
   } else if (kind === "conversation") {
     const parsedTargets = parseConversationTargets(targetId);
+    if (parsedTargets.length > MAX_SHARE_CONVERSATIONS) {
+      throw new HttpError(400, `最多一次分享 ${MAX_SHARE_CONVERSATIONS} 条对话`);
+    }
     const convIds = [...new Set(parsedTargets.map(([cid]) => cid))];
     const askRows = await db
       .select({ id: askConversations.id })
@@ -250,8 +255,9 @@ shareRoutes.post("", async (c) => {
   }
 
   let expiresAt: string | null = null;
-  if (typeof body.expires_in_days === "number" && body.expires_in_days > 0) {
-    expiresAt = new Date(Date.now() + body.expires_in_days * 86400_000).toISOString();
+  if (typeof body.expires_in_days === "number" && Number.isFinite(body.expires_in_days) && body.expires_in_days > 0) {
+    const clampedDays = Math.min(MAX_SHARE_EXPIRES_DAYS, body.expires_in_days);
+    expiresAt = new Date(Date.now() + clampedDays * 86400_000).toISOString();
   }
 
   let token = "";
@@ -423,7 +429,7 @@ shareRoutes.get("/public/:token/data", async (c) => {
   }
 
   if (link.kind === "conversation") {
-    const parsedTargets = parseConversationTargets(link.targetId);
+    const parsedTargets = parseConversationTargets(link.targetId).slice(0, MAX_SHARE_CONVERSATIONS);
     if (!parsedTargets.length) throw new HttpError(404, "no conversations in share");
     const convIds = parsedTargets.map(([cid]) => cid);
     const askRows = await db
@@ -431,6 +437,7 @@ shareRoutes.get("/public/:token/data", async (c) => {
       .from(askConversations)
       .where(and(inArray(askConversations.id, convIds), eq(askConversations.userId, owner.id)));
     const askMap = new Map(askRows.map((x) => [x.id, x]));
+    const askTurnsMap = askRows.length ? await loadTurnsMapForConversations(db, askRows) : new Map<string, Record<string, unknown>[]>();
 
     const remIds = convIds.filter((cid) => !askMap.has(cid));
     const docMap = new Map<string, typeof documents.$inferSelect>();
@@ -454,7 +461,7 @@ shareRoutes.get("/public/:token/data", async (c) => {
     for (const [cid, turnIndices] of parsedTargets) {
       const askConv = askMap.get(cid);
       if (askConv) {
-        const rawTurns = await loadConversationTurns(db, askConv.id, askConv.turnsStorage);
+        const rawTurns = askTurnsMap.get(askConv.id) ?? [];
         let effective = turnIndices;
         if (turnIndices && rawTurns.length > 100 && link.title && link.title.includes("提问：")) {
           const targetPrompt = link.title.split("提问：", 2)[1]!.trim().replace(/\.\.\.$/, "").slice(0, 24);

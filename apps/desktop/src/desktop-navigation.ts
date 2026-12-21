@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { CollectorConfig } from "@memento/daemon";
 import type { DaemonHost } from "./daemon-host";
 import { reconcileDaemonAfterSwitch } from "./desktop-auth";
+import { hideWindowToTray } from "./desktop-window-chrome";
 import { logDesktopDiagIfUnexpected } from "./diag-log";
 import { classifyWillNavigate, describeServerConfigSource, isSameLocalOrigin, resolveDefaultDesktopRoute, resolveSameOriginAppPath, resolveStartupMode } from "./helpers";
 import type { LocalServer } from "./local-server";
@@ -261,7 +262,7 @@ export function toggleButlerView(opts: {
     return;
   }
   if (w.isVisible() && w.isFocused()) {
-    w.hide();
+    hideWindowToTray(w);
     return;
   }
   if (w.isMinimized()) w.restore();
@@ -383,6 +384,7 @@ export async function runDesktopStartupMode(opts: {
   saveConfig: (cfg: CollectorConfig) => Promise<void>;
   createWindow: (show: boolean, winOpts?: { deferLoad?: boolean }) => void;
   bootEmbeddedAndLoad: () => Promise<void>;
+  onDaemonReady?: () => void;
 }): Promise<void> {
   const embeddedUrl = opts.localServer.embedded.url();
   const cfg = opts.getConfig();
@@ -406,8 +408,19 @@ export async function runDesktopStartupMode(opts: {
     return;
   }
   opts.createWindow(!opts.hidden);
-  if (cfg.token) await opts.daemon.start(cfg.serverUrl);
-  else opts.daemon.setNoToken();
+  if (cfg.token) {
+    // Launch daemon non-blocking so an unresponsive external daemon probe/kill cannot delay updater/notifications/tracker.
+    void opts.daemon
+      .start(cfg.serverUrl)
+      .catch((err) => {
+        logDesktopDiagIfUnexpected("navigation.startup_daemon_start", err);
+      })
+      .finally(() => {
+        opts.onDaemonReady?.();
+      });
+  } else {
+    opts.daemon.setNoToken();
+  }
 }
 
 export interface PerformServerSwitchDeps {

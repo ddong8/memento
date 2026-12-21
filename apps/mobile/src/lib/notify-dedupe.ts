@@ -24,5 +24,9 @@ export function createNotifyDedupe(windowMs = 60_000, now: () => number = Date.n
     }
   }
 
-  return { isRecentlyNotified, markAsNotified };
+  function clear(): void {
+    notified.clear();
+  }
+
+  return { isRecentlyNotified, markAsNotified, clear };
 }

@@ -638,6 +638,21 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
       return;
     }
 
+    // Scenario 12: Standalone 5-hour third-party quota banner on claude-opus-5-5-high with stopReason="end_turn"
+    if (text === "第三方5小时额度触发切换") {
+      if (activeModel.startsWith("claude-opus")) {
+        update({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "⚠ 5-hour third-party usage limit reached. Please try again later. Resets in 1h59m13s." },
+        });
+        send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 10 } } });
+        return;
+      }
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "已切换到可用模型继续完成：" + activeModel } });
+      send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn", usage: { inputTokens: 20, outputTokens: 12 } } });
+      return;
+    }
+
     send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 2 } } });
   }
 });
@@ -1220,4 +1235,25 @@ it.skipIf(process.platform === "win32")(
     expect(fullInit?.argv).toContain("--dangerously-skip-permissions");
   },
   20_000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "detects standalone 5-hour third-party quota banners in agy acp and triggers automatic model fallback instead of reporting succeeded",
+  async () => {
+    const { isExhausted, resetAgyQuotaState } = await import("../src/agy-models.js");
+    resetAgyQuotaState();
+    try {
+      const { done, chunks } = await runAcpTask("acp-quota-3p-5h", {
+        prompt: "第三方5小时额度触发切换",
+        model: "claude-opus-5-5-high",
+      });
+      expect(done, `${done.error}\n${done.stderr}`).toMatchObject({ status: "succeeded", session_id: CID });
+      expect(chunks.join("")).toContain("已切换到可用模型继续完成：gemini-4-neon-high");
+      expect(String(done.stderr)).toContain("模型切换");
+      expect(isExhausted("claude-opus-5-5-high")).toBe(true);
+    } finally {
+      resetAgyQuotaState();
+    }
+  },
+  25_000,
 );

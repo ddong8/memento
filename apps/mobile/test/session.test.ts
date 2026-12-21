@@ -8,6 +8,7 @@ import {
   pickOptimisticStandaloneRoute,
   refreshStoredToken,
   runColdStartBackgroundTasks,
+  runForegroundResumePipeline,
   serializeBoundedSnapshot,
   serializeSnapshotPayload,
   shouldRefreshTokenOnResume,
@@ -238,5 +239,68 @@ describe("mobile session helpers (timeout, refresh, bounded SecureStore snapshot
     expect(bytes).toBeGreaterThan(MAX_SECURE_SNAPSHOT_BYTES);
     expect(bytes).toBeLessThanOrEqual(MAX_FILE_SNAPSHOT_BYTES);
     expect((JSON.parse(payload!) as unknown[]).length).toBe(25);
+  });
+
+  it("runForegroundResumePipeline reprobes route before refreshing token so Wi-Fi to 4G never blocks on dead LAN", async () => {
+    const order: string[] = [];
+    const relayUrl = "https://mem.ihasy.com/api/relay/t/t_abcdefghijklmnopqrstuv";
+    let currentApi = "http://192.168.1.50:8770";
+
+    const refreshToken = vi.fn(async (targetApi: string) => {
+      order.push(`refresh:${targetApi}`);
+      return "fresh-4g-jwt";
+    });
+    const syncNative = vi.fn(async (targetApi: string, tok: string) => {
+      order.push(`sync:${targetApi}:${tok}`);
+    });
+    const onComplete = vi.fn((event: { apiBase: string; token: string | null }) => {
+      order.push(`wake:${event.apiBase}:${event.token}`);
+    });
+
+    const result = await runForegroundResumePipeline({
+      hasStandaloneProfile: true,
+      getCurrentApiBase: () => currentApi,
+      reprobeRoute: async () => {
+        order.push("reprobe");
+        currentApi = relayUrl;
+        return {
+          mode: "relay",
+          webOrigin: "https://mem.ihasy.com",
+          apiBase: relayUrl,
+          customApiBase: relayUrl,
+        };
+      },
+      refreshToken,
+      syncNativeCredentials: syncNative,
+      onComplete,
+    });
+
+    // Strictly ordered: reprobe -> refresh against freshly resolved relay (never dead LAN) -> sync Keychain -> wake WebShell
+    expect(order).toEqual([
+      "reprobe",
+      `refresh:${relayUrl}`,
+      `sync:${relayUrl}:fresh-4g-jwt`,
+      `wake:${relayUrl}:fresh-4g-jwt`,
+    ]);
+    expect(refreshToken).not.toHaveBeenCalledWith("http://192.168.1.50:8770");
+    expect(result.apiBase).toBe(relayUrl);
+    expect(result.token).toBe("fresh-4g-jwt");
+
+    // Non-standalone mode skips reprobeRoute and refreshes against active cloud apiBase; 401 (null token) skips native sync
+    const reprobeSpy = vi.fn();
+    const syncSpy = vi.fn();
+    const completeSpy = vi.fn();
+    const cloudResult = await runForegroundResumePipeline({
+      hasStandaloneProfile: false,
+      getCurrentApiBase: () => "https://mem.ihasy.com/",
+      reprobeRoute: reprobeSpy,
+      refreshToken: async () => null,
+      syncNativeCredentials: syncSpy,
+      onComplete: completeSpy,
+    });
+    expect(reprobeSpy).not.toHaveBeenCalled();
+    expect(syncSpy).not.toHaveBeenCalled();
+    expect(cloudResult).toEqual({ apiBase: "https://mem.ihasy.com", token: null, route: null });
+    expect(completeSpy).toHaveBeenCalledWith(cloudResult);
   });
 });

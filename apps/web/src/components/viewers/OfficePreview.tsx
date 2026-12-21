@@ -70,7 +70,8 @@ export function OfficePreview({ url, ext, fullscreen = false }: { url: string; e
     (async () => {
       try {
         const bytes = await fetchBytes(url);
-        const f = unzipOffice(bytes);
+        const f = await unzipOffice(bytes);
+        if (!active) return;
         const m: Model =
           kind === "docx" ? { kind, doc: parseDocx(f) } : kind === "pptx" ? { kind, deck: parsePptx(f) } : { kind: "xlsx", book: parseXlsx(f) };
         if (active) {

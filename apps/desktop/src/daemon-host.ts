@@ -22,6 +22,18 @@ const sameServer = (a: string | undefined, b: string | undefined) => {
 
 export type DaemonMode = "starting" | "running" | "external" | "stopped" | "no-token" | "crashed";
 
+/** Extract active agent task count from daemon `/status` payloads (`runningTasks` / `activeTasks`). */
+export function extractActiveTaskCount(status: unknown): number {
+  if (!status || typeof status !== "object") return 0;
+  const rec = status as { runningTasks?: unknown; activeTasks?: unknown; active_tasks?: unknown };
+  if (Array.isArray(rec.runningTasks)) return rec.runningTasks.length;
+  if (typeof rec.runningTasks === "number" && Number.isFinite(rec.runningTasks)) return Math.max(0, Math.floor(rec.runningTasks));
+  if (Array.isArray(rec.activeTasks)) return rec.activeTasks.length;
+  if (typeof rec.activeTasks === "number" && Number.isFinite(rec.activeTasks)) return Math.max(0, Math.floor(rec.activeTasks));
+  if (typeof rec.active_tasks === "number" && Number.isFinite(rec.active_tasks)) return Math.max(0, Math.floor(rec.active_tasks));
+  return 0;
+}
+
 export interface DaemonHostOptions {
   externalStopTimeoutMs?: number;
   sseReconnectBaseMs?: number;
@@ -51,6 +63,7 @@ export class DaemonHost extends EventEmitter {
   private logWritesSinceRotateCheck = 0;
   private readonly externalStopTimeoutMs: number;
   private readonly sseReconnectBaseMs: number;
+  private lastKnownActiveTasks = 0;
 
   mode: DaemonMode = "stopped";
   private readonly logs: string[] = [];
@@ -63,6 +76,9 @@ export class DaemonHost extends EventEmitter {
 
   private setMode(mode: DaemonMode): void {
     this.mode = mode;
+    if (mode === "stopped" || mode === "no-token" || mode === "crashed") {
+      this.lastKnownActiveTasks = 0;
+    }
     this.emit("mode", mode);
   }
 
@@ -223,14 +239,16 @@ export class DaemonHost extends EventEmitter {
     }
   }
 
-  private async fetchStatus(info: LocalApiInfo): Promise<{ serverUrl?: string; running?: boolean } | null> {
+  private async fetchStatus(info: LocalApiInfo): Promise<{ serverUrl?: string; running?: boolean; runningTasks?: unknown } | null> {
     try {
       const res = await fetch(`http://127.0.0.1:${info.port}/status`, {
         headers: { Authorization: `Bearer ${info.token}` },
         signal: AbortSignal.timeout(4_000),
       });
       if (!res.ok) return null;
-      return (await res.json()) as { serverUrl?: string; running?: boolean };
+      const body = (await res.json()) as { serverUrl?: string; running?: boolean; runningTasks?: unknown };
+      this.lastKnownActiveTasks = extractActiveTaskCount(body);
+      return body;
     } catch {
       return null;
     }
@@ -299,7 +317,7 @@ export class DaemonHost extends EventEmitter {
    * it was on before (the user, 2026-12-03: "从单机版切回服务器版，本机显示设备离线").
    */
   async ensure(serverUrl: string): Promise<void> {
-    if (this.ensuring || this.mode === "crashed") return;
+    if (this.ensuring || this.mode === "crashed" || this.startingPromise) return;
     this.ensuring = true;
     this.lastExpectedServerUrl = serverUrl;
     try {
@@ -507,7 +525,11 @@ export class DaemonHost extends EventEmitter {
           const data = /^data: (.+)$/m.exec(frame)?.[1];
           if (!event || !data) continue;
           try {
-            this.emit(event, JSON.parse(data));
+            const parsed: unknown = JSON.parse(data);
+            if (event === "status") {
+              this.lastKnownActiveTasks = extractActiveTaskCount(parsed);
+            }
+            this.emit(event, parsed);
           } catch (err) {
             logDesktopDiagIfUnexpected("daemon.sse_parse_frame", err, { event }, { ignoreSyntaxError: true });
           }
@@ -520,16 +542,37 @@ export class DaemonHost extends EventEmitter {
   }
 
   /** A call to the daemon's loopback API. */
-  async call(method: "GET" | "POST", path: string): Promise<unknown> {
+  async call(method: "GET" | "POST", path: string, timeoutMs = 60_000): Promise<unknown> {
     const info: LocalApiInfo | undefined = await readLocalApiInfo();
     if (!info) throw new Error("本机守护进程没有运行");
     const res = await fetch(`http://127.0.0.1:${info.port}${path}`, {
       method,
       headers: { Authorization: `Bearer ${info.token}` },
-      signal: AbortSignal.timeout(60_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) throw new Error(`守护进程返回 ${res.status}`);
-    return res.json();
+    const body: unknown = await res.json();
+    if (method === "GET" && path === "/status") {
+      this.lastKnownActiveTasks = extractActiveTaskCount(body);
+    }
+    return body;
+  }
+
+  /**
+   * Number of active agent tasks currently running in the local daemon.
+   * Queries `/status` with a bounded timeout and falls back to the last SSE-reported active task count
+   * when the daemon is momentarily unresponsive while running (preventing false-zero restarts mid-task).
+   */
+  async activeTaskCount(timeoutMs = 5_000): Promise<number> {
+    if (this.mode === "stopped" || this.mode === "no-token" || this.mode === "crashed") {
+      return 0;
+    }
+    try {
+      const status = await this.call("GET", "/status", timeoutMs);
+      return extractActiveTaskCount(status);
+    } catch {
+      return this.mode === "running" || this.mode === "external" ? this.lastKnownActiveTasks : 0;
+    }
   }
 
   async stop(): Promise<void> {

@@ -315,4 +315,48 @@ describe("desktop daemon host", () => {
       server.closeAllConnections?.();
     }
   });
+
+  it("extractActiveTaskCount and activeTaskCount read live /status and fall back to SSE-reported count on transient /status failure", async () => {
+    const { DaemonHost, extractActiveTaskCount } = await import("../src/daemon-host");
+    expect(extractActiveTaskCount({ runningTasks: ["t1", "t2"] })).toBe(2);
+    expect(extractActiveTaskCount({ activeTasks: 3 })).toBe(3);
+    expect(extractActiveTaskCount({ active_tasks: 1 })).toBe(1);
+    expect(extractActiveTaskCount(null)).toBe(0);
+
+    let failStatus = false;
+    const server: Server = createServer((req, res) => {
+      if (req.url === "/status") {
+        if (failStatus) {
+          res.writeHead(503);
+          res.end();
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ running: true, runningTasks: ["task-a", "task-b"] }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    const port = (server.address() as { port: number }).port;
+    writeFileSync(join(home, ".memento", "daemon.json"), JSON.stringify({ port, token: "t", pid: process.pid }));
+
+    const host = new DaemonHost();
+    try {
+      expect(await host.activeTaskCount(500)).toBe(0); // stopped daemon reports 0
+      host.mode = "running";
+      expect(await host.activeTaskCount(500)).toBe(2);
+
+      // Transient /status failure while daemon is running preserves last known active task count
+      failStatus = true;
+      expect(await host.activeTaskCount(500)).toBe(2);
+
+      // Once stopped, cached active count resets to 0
+      host.setNoToken();
+      expect(await host.activeTaskCount(500)).toBe(0);
+    } finally {
+      server.close();
+    }
+  });
 });

@@ -8,11 +8,13 @@ import { isPairingDeepLink, subscribePairingDeepLink } from "./deeplink";
 import { logMobileDiagIfUnexpected } from "./diag-log";
 import { registerForPushNotificationsAsync, syncPushTokenToServer, unregisterPushTokenFromServer } from "./notifications";
 import {
+  type ForegroundResumeEvent,
   NATIVE_CREDENTIAL_KEYCHAIN_SERVICE,
   NATIVE_TOKEN_KEYCHAIN_KEY,
   pickOptimisticStandaloneRoute,
   refreshStoredToken,
   runColdStartBackgroundTasks,
+  runForegroundResumePipeline,
   serializeSnapshotPayload,
   shouldRefreshTokenOnResume,
   SNAPSHOT_DIR_NAME,
@@ -171,6 +173,8 @@ interface Session {
   pairFromUrl(rawUrl: string): Promise<void>;
   reprobeRoute(): Promise<ResolvedRoute | null>;
   refreshSessionToken(opts?: { force?: boolean; apiBaseOverride?: string; timeoutMs?: number }): Promise<string | null>;
+  subscribeForegroundResume(listener: (event: ForegroundResumeEvent) => void): () => void;
+  subscribeAppBackground(listener: () => void): () => void;
   signOut(opts?: SignOutOptions): Promise<void>;
   expireAuthSession(): Promise<void>;
   switchServer(server: string, resetAuth?: boolean): Promise<void>;
@@ -199,7 +203,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   profileRef.current = standaloneProfile;
   const lastTokenRefreshAtRef = useRef<number>(0);
   const refreshInFlightRef = useRef<Promise<string | null> | null>(null);
+  const resumeInFlightRef = useRef<Promise<void> | null>(null);
+  const foregroundResumeListenersRef = useRef<Set<(event: ForegroundResumeEvent) => void>>(new Set());
+  const appBackgroundListenersRef = useRef<Set<() => void>>(new Set());
   const expireAuthSessionRef = useRef<() => Promise<void>>(async () => {});
+
+  const subscribeForegroundResume = useCallback((listener: (event: ForegroundResumeEvent) => void) => {
+    foregroundResumeListenersRef.current.add(listener);
+    return () => {
+      foregroundResumeListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const subscribeAppBackground = useCallback((listener: () => void) => {
+    appBackgroundListenersRef.current.add(listener);
+    return () => {
+      appBackgroundListenersRef.current.delete(listener);
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -382,25 +403,60 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const hasToken = Boolean(token);
 
-  // On returning to foreground, re-probe standalone route (if paired), proactively refresh the 24h JWT
-  // (throttled to 30m), write back to native Keychain, and then trigger native Live Activity sync (eliminating 401 race).
+  // Single unified foreground/background lifecycle pipeline:
+  // On leaving foreground, pause native fallback pollers; on returning to foreground, execute strictly:
+  // 1) re-probe standalone route (if paired) -> 2) refresh 24h JWT against the freshly resolved reachable apiBase
+  // -> 3) sync credentials to native Keychain -> 4) notify WebShell to inject token & dispatch memento_app_active.
   useEffect(() => {
     if (!ready || !hasToken) return;
+    let cancelled = false;
     let lastState = AppState.currentState;
     const sub = AppState.addEventListener("change", (nextState: AppStateStatus) => {
-      if (lastState !== "active" && nextState === "active") {
-        void (async () => {
-          const resolved = profileRef.current ? await reprobeRoute() : null;
-          const targetApi = resolved?.apiBase ?? apiBaseRef.current;
-          const freshToken = await refreshSessionToken({ apiBaseOverride: targetApi });
-          if (freshToken) {
-            await syncCredentialsToNative(targetApi, freshToken, { triggerSync: true });
-          }
-        })();
-      }
+      if (cancelled) return;
+      const wasActive = lastState === "active";
       lastState = nextState;
+
+      if (nextState !== "active") {
+        for (const listener of appBackgroundListenersRef.current) {
+          try {
+            listener();
+          } catch (err) {
+            logMobileDiagIfUnexpected("session.app_background_listener", err);
+          }
+        }
+        return;
+      }
+
+      if (!wasActive && !resumeInFlightRef.current) {
+        const task = (async () => {
+          await runForegroundResumePipeline({
+            hasStandaloneProfile: Boolean(profileRef.current),
+            getCurrentApiBase: () => apiBaseRef.current,
+            reprobeRoute,
+            refreshToken: (targetApi) => refreshSessionToken({ apiBaseOverride: targetApi, timeoutMs: 5_000 }),
+            syncNativeCredentials: (targetApi, freshToken) =>
+              syncCredentialsToNative(targetApi, freshToken, { triggerSync: true }),
+            onComplete: (event) => {
+              if (cancelled) return;
+              for (const listener of foregroundResumeListenersRef.current) {
+                try {
+                  listener(event);
+                } catch (err) {
+                  logMobileDiagIfUnexpected("session.foreground_resume_listener", err);
+                }
+              }
+            },
+          });
+        })().finally(() => {
+          if (resumeInFlightRef.current === task) {
+            resumeInFlightRef.current = null;
+          }
+        });
+        resumeInFlightRef.current = task;
+      }
     });
     return () => {
+      cancelled = true;
       sub.remove();
     };
   }, [ready, hasToken, reprobeRoute, refreshSessionToken]);
@@ -635,6 +691,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       pairFromUrl,
       reprobeRoute,
       refreshSessionToken,
+      subscribeForegroundResume,
+      subscribeAppBackground,
       signOut,
       expireAuthSession,
       switchServer,
@@ -655,6 +713,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       pairFromUrl,
       reprobeRoute,
       refreshSessionToken,
+      subscribeForegroundResume,
+      subscribeAppBackground,
       signOut,
       expireAuthSession,
       switchServer,

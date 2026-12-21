@@ -25,22 +25,43 @@ import { desktop } from "@/lib/desktop";
 import { showInAppToast } from "@/lib/native-notify";
 import { usePlugins } from "@/lib/plugins-context";
 import { useSidebar } from "@/lib/sidebar-context";
-import { MarkdownDocViewer } from "./MarkdownDocViewer";
+import { ImagePreview } from "./ImagePreview";
 import { useMediaInspector, type MediaItem } from "./MediaInspectorContext";
-import { AudioPlayer, ImagePreview, MediaAttachmentCard, VideoPlayer } from "./MediaPreview";
 import { getFilenameFromUrl, resolveMediaUrl } from "./media-utils";
 import type { WeChatPluginConfig } from "./WeChatPublishModal";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
+
+const viewerLoadingFallback = () => (
+  <div className="w-full h-48 flex items-center justify-center text-xs text-[var(--aurora-fg3)]">
+    ...
+  </div>
+);
+
+const VideoPlayer = dynamic(
+  () => import("./VideoPlayer").then((m) => m.VideoPlayer),
+  { ssr: false, loading: viewerLoadingFallback },
+);
+
+const AudioPlayer = dynamic(
+  () => import("./AudioPlayer").then((m) => m.AudioPlayer),
+  { ssr: false, loading: viewerLoadingFallback },
+);
+
+const MarkdownDocViewer = dynamic(
+  () => import("./MarkdownDocViewer").then((m) => m.MarkdownDocViewer),
+  { ssr: false, loading: viewerLoadingFallback },
+);
+
+const MediaAttachmentCard = dynamic(
+  () => import("./MediaPreview").then((m) => m.MediaAttachmentCard),
+  { ssr: false, loading: viewerLoadingFallback },
+);
 
 const OfficeDocViewer = dynamic(
   () => import("./OfficeDocViewer").then((m) => m.OfficeDocViewer),
   {
     ssr: false,
-    loading: () => (
-      <div className="w-full h-48 flex items-center justify-center text-xs text-[var(--aurora-fg3)]">
-        ...
-      </div>
-    ),
+    loading: viewerLoadingFallback,
   },
 );
 

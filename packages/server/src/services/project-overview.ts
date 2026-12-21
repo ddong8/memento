@@ -62,8 +62,9 @@ export async function businessBlueprintFields(
   project: typeof projects.$inferSelect,
   mids: string[] | null,
   user: UserRow | null,
+  preloadedCode?: [string, string | null, Record<string, unknown>] | null,
 ) {
-  const code = await biz.codebaseBlueprintCopy(deps.db, project, mids);
+  const code = preloadedCode !== undefined ? preloadedCode : await biz.codebaseBlueprintCopy(deps.db, project, mids);
   let found: [string, string | null] | null = null;
   try {
     found = await biz.resolveBusinessBlueprint(deps.db, project, mids, code ? code[1] : null);
@@ -290,7 +291,12 @@ export async function getProjectDetailData(deps: Deps, user: UserRow, projectId:
       title: documents.title,
       fileSizeBytes: documents.fileSizeBytes,
       syncedAt: documents.syncedAt,
-      ...(includeContent ? { content: documents.content, aiSummary: documents.aiSummary } : {}),
+      ...(includeContent
+        ? {
+            content: sql<string | null>`CASE WHEN ${documents.category} IN ('identity', 'memory', 'plan', 'learning', 'note') THEN ${documents.content} ELSE NULL END`,
+            aiSummary: sql<string | null>`CASE WHEN ${documents.category} IN ('identity', 'memory', 'plan', 'learning', 'note') THEN ${documents.aiSummary} ELSE NULL END`,
+          }
+        : {}),
     })
     .from(documents)
     .where(and(...docConds))
@@ -315,8 +321,9 @@ export async function getProjectDetailData(deps: Deps, user: UserRow, projectId:
   });
 
   const cleanPath = cleanSourcePath(project.sourcePath);
-  const codebaseBlueprint = await resolveCodebaseBlueprint(deps, project, mids);
-  const bizFields = await businessBlueprintFields(deps, project, mids, user);
+  const codeCopy = await biz.codebaseBlueprintCopy(deps.db, project, mids);
+  const codebaseBlueprint = codeCopy ? codeCopy[0] : null;
+  const bizFields = await businessBlueprintFields(deps, project, mids, user, codeCopy);
 
   return {
     id: project.id,
@@ -350,9 +357,18 @@ async function loadProjectKnowledgeContext(
   mids: string[] | null,
 ) {
   const { db } = deps;
-  const entConds: SQL[] = [or(ilike(knowledgeEntities.name, `%${project.title}%`), ilike(knowledgeEntities.name, `%${project.slug}%`))!];
+  const keys = [...new Set([project.title, project.slug].map((v) => (v || "").trim()).filter(Boolean))];
+  const trgmConds = keys.map((k) => sql`(${knowledgeEntities.name} || ' ' || coalesce(${knowledgeEntities.summary}, '')) ILIKE ${`%${k}%`}`);
+  const nameConds = keys.map((k) => ilike(knowledgeEntities.name, `%${k}%`));
+  const entConds: SQL[] = [];
+  if (trgmConds.length) {
+    entConds.push(trgmConds.length === 1 ? trgmConds[0]! : or(...trgmConds)!);
+    entConds.push(nameConds.length === 1 ? nameConds[0]! : or(...nameConds)!);
+  }
   if (mids !== null) entConds.push(eq(knowledgeEntities.userId, user.id));
-  const entities = await db.select().from(knowledgeEntities).where(and(...entConds)).limit(20);
+  const entities = keys.length
+    ? await db.select().from(knowledgeEntities).where(and(...entConds)).limit(20)
+    : [];
   const entIds = entities.map((e) => e.id);
 
   const observationsByEntity = new Map<string, (typeof knowledgeObservations.$inferSelect)[]>();
@@ -609,8 +625,9 @@ export async function getProjectBlueprintData(deps: Deps, user: UserRow, project
   }
 
   const { entities, observationsByEntity, relationsByEntity } = await loadProjectKnowledgeContext(deps, project, user, mids);
-  const codebaseBlueprint = await resolveCodebaseBlueprint(deps, project, mids);
-  const bizFields = await businessBlueprintFields(deps, project, mids, user);
+  const codeCopy = await biz.codebaseBlueprintCopy(deps.db, project, mids);
+  const codebaseBlueprint = codeCopy ? codeCopy[0] : null;
+  const bizFields = await businessBlueprintFields(deps, project, mids, user, codeCopy);
 
   const payload = {
     project: {

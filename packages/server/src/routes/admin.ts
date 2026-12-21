@@ -240,11 +240,15 @@ adminRoutes.post("/users/:user_id/transfer-ownership", async (c) => {
   if (!target) throw new HttpError(404, "Not Found");
   if (target.status !== "active") throw new HttpError(400, "target user must be active");
 
-  await db.update(users).set({ role: "owner", updatedAt: new Date().toISOString() }).where(eq(users.id, uid));
-  await db.update(users).set({ role: keepSelfAs, updatedAt: new Date().toISOString() }).where(eq(users.id, caller.id));
-  await recordAudit(db, caller, "admin.owner.transfer", auditRequest(c), {
-    targetUserId: target.id,
-    detail: { email: target.email, caller_role: keepSelfAs },
+  await db.transaction(async (tx) => {
+    const txDb = tx as unknown as Db;
+    const nowIso = new Date().toISOString();
+    await tx.update(users).set({ role: "owner", updatedAt: nowIso }).where(eq(users.id, uid));
+    await tx.update(users).set({ role: keepSelfAs, updatedAt: nowIso }).where(eq(users.id, caller.id));
+    await recordAudit(txDb, caller, "admin.owner.transfer", auditRequest(c), {
+      targetUserId: target.id,
+      detail: { email: target.email, caller_role: keepSelfAs },
+    });
   });
   return c.json({ status: "transferred", new_owner: target.id, caller_role: keepSelfAs });
 });

@@ -4,6 +4,8 @@ import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import type { AskConversationDetail, AskRunStatus } from "@/lib/api-client";
 import type { useAskSelectionState } from "@/hooks/ask/useAskSelectionState";
 import type { useAskRuntimeRefs } from "@/hooks/ask/useAskRuntimeRefs";
+
+export type AskSelectionHandles = ReturnType<typeof useAskSelectionState>["handles"];
 import {
   conversationTurnsCache,
   getCachedProjects,
@@ -23,7 +25,7 @@ import { reconcileLoadedRunAndFollowUps } from "@/components/ask/useAskConversat
 export function applyCascadeSnapshotToSelection(
   c: Cascade,
   mode: ExecutionMode,
-  selection: ReturnType<typeof useAskSelectionState>,
+  selection: AskSelectionHandles,
   normalizeDeviceId: (devStr?: string | null) => string,
 ): void {
   const dev = usableDevice(normalizeDeviceId(c.device) || "auto", selection.devicesRef.current);
@@ -55,7 +57,7 @@ export async function commitLoadedConversation(params: {
   runStatusOk: boolean;
   preserveScroll: boolean;
   gen: number;
-  selection: ReturnType<typeof useAskSelectionState>;
+  selection: AskSelectionHandles;
   rt: ReturnType<typeof useAskRuntimeRefs>;
   followUpsRef: MutableRefObject<FollowUp[]>;
   flushingFollowUpsRef: MutableRefObject<boolean>;

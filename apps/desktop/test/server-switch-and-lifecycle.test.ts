@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,8 +14,10 @@ vi.mock("electron", () => ({
 }));
 
 import type { DaemonHost } from "../src/daemon-host";
-import { executeLocalServerMigration } from "../src/desktop-ipc-server";
-import { performServerSwitch, shutdownDesktopServices } from "../src/desktop-navigation";
+import { WebTokenCache } from "../src/desktop-auth";
+import { executeLocalServerMigration, registerDaemonIpc } from "../src/desktop-ipc-server";
+import { performServerSwitch, runDesktopStartupMode, shutdownDesktopServices } from "../src/desktop-navigation";
+import type { LocalServer } from "../src/local-server";
 import { DesktopNotificationController } from "../src/notification-controller";
 import { normalizeServerProfileKey, ServerProfileStore } from "../src/server-profiles";
 
@@ -303,5 +306,266 @@ describe("desktop server profile persistence, notification SSE restart & lifecyc
       }),
     );
     expect(migRes.ok).toBe(true);
+  });
+
+  it("skips daemon:log-event IPC forwarding while window is hidden or minimized while keeping daemon logs intact", async () => {
+    const fakeDaemon = Object.assign(new EventEmitter(), {
+      mode: "running" as const,
+      recentLogs: [] as string[],
+      call: vi.fn(async () => ({ logs: ["line-1", "line-2"] })),
+    });
+    const sendSpy = vi.fn();
+    let visible = false;
+    let minimized = false;
+    const fakeWin = {
+      isDestroyed: () => false,
+      isVisible: () => visible,
+      isMinimized: () => minimized,
+      webContents: { send: sendSpy },
+    } as unknown as Electron.BrowserWindow;
+
+    const handlers = new Map<string, (e: Electron.IpcMainInvokeEvent, ...args: unknown[]) => unknown>();
+    registerDaemonIpc(
+      (channel, fn) => {
+        handlers.set(channel, fn);
+      },
+      {
+        daemon: fakeDaemon as unknown as DaemonHost,
+        getWindow: () => fakeWin,
+        refreshTray: vi.fn(),
+      },
+    );
+
+    // Hidden window: log event is NOT forwarded via IPC, buffer remains intact
+    fakeDaemon.recentLogs.push("hidden-log");
+    fakeDaemon.emit("log", "hidden-log");
+    expect(sendSpy).not.toHaveBeenCalled();
+
+    // Visible but minimized window: still skipped
+    visible = true;
+    minimized = true;
+    fakeDaemon.recentLogs.push("minimized-log");
+    fakeDaemon.emit("log", "minimized-log");
+    expect(sendSpy).not.toHaveBeenCalled();
+
+    // Visible & unminimized: forwarded cleanly
+    minimized = false;
+    fakeDaemon.recentLogs.push("visible-log");
+    fakeDaemon.emit("log", "visible-log");
+    expect(sendSpy).toHaveBeenCalledTimes(1);
+    expect(sendSpy).toHaveBeenCalledWith("daemon:log-event", "visible-log");
+
+    // Opening /collector still gets full history via daemon:logs
+    const logs = await handlers.get("daemon:logs")!({} as Electron.IpcMainInvokeEvent);
+    expect(logs).toEqual(["line-1", "line-2"]);
+  });
+
+  it("sends Last-Event-ID on SSE reconnect, pauses retries on 401/403 until notifyAuthUpdated, and caches JWT in main process without waking throttled renderer", async () => {
+    const encoder = new TextEncoder();
+    let currentJwt: string | null = "jwt-initial";
+    let rejectAuth = false;
+    const streamHeaders: Array<Record<string, string>> = [];
+    const streamControllers: ReadableStreamDefaultController<Uint8Array>[] = [];
+    let feedCalls = 0;
+
+    const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const hdrs = (init?.headers ?? {}) as Record<string, string>;
+      if (url.includes("/api/events/stream")) {
+        streamHeaders.push({ ...hdrs });
+        if (rejectAuth) {
+          return new Response("unauthorized", { status: 401 });
+        }
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            streamControllers.push(controller);
+            init?.signal?.addEventListener(
+              "abort",
+              () => {
+                try {
+                  controller.close();
+                } catch {
+                  /* ignore */
+                }
+              },
+              { once: true },
+            );
+          },
+        });
+        return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+      }
+      if (url.includes("/api/notify/feed")) {
+        feedCalls += 1;
+        if (rejectAuth) return new Response("unauthorized", { status: 401 });
+        return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const onAuthRejected = vi.fn();
+    const ctrl = new DesktopNotificationController({
+      getServerOrigin: () => "https://mem.ihasy.com",
+      getAuthToken: async () => currentJwt,
+      isWindowActive: () => false,
+      isQuitting: () => false,
+      showNotification: vi.fn(),
+      onAuthRejected,
+      fetchImpl: fakeFetch,
+      initialReconnectDelayMs: 20,
+      maxReconnectDelayMs: 40,
+      noTokenRetryMs: 20,
+    });
+
+    try {
+      ctrl.start();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(streamHeaders).toHaveLength(1);
+      expect(streamHeaders[0]!["Last-Event-ID"]).toBeUndefined();
+
+      // Emit an SSE frame carrying `id:` and close the stream to trigger reconnect
+      streamControllers[0]!.enqueue(
+        encoder.encode(
+          `id: 1766300001.123456\nevent: notification\ndata: ${JSON.stringify({
+            type: "notification",
+            data: { id: "ev-1", title: "T", body: "B", created_at: "2099-01-01T00:00:00.000Z" },
+          })}\n\n`,
+        ),
+      );
+      await new Promise((r) => setTimeout(r, 20));
+      expect(ctrl.getState().lastEventId).toBe("1766300001.123456");
+
+      streamControllers[0]!.close();
+      await new Promise((r) => setTimeout(r, 60));
+      expect(streamHeaders.length).toBeGreaterThanOrEqual(2);
+      expect(streamHeaders[1]!["Last-Event-ID"]).toBe("1766300001.123456");
+
+      // Trigger 401 on reconnect -> controller must pause ALL retries until notifyAuthUpdated()
+      rejectAuth = true;
+      streamControllers[1]!.close();
+      await new Promise((r) => setTimeout(r, 80));
+      expect(ctrl.getState().authPaused).toBe(true);
+      expect(onAuthRejected).toHaveBeenCalledTimes(1);
+      const streamCountWhenPaused = streamHeaders.length;
+      const feedCountWhenPaused = feedCalls;
+
+      // Waiting multiple reconnect windows must NOT issue more 401 requests (even onWindowFocus)
+      ctrl.onWindowFocus();
+      await new Promise((r) => setTimeout(r, 120));
+      expect(streamHeaders.length).toBe(streamCountWhenPaused);
+      expect(feedCalls).toBe(feedCountWhenPaused);
+
+      // Fresh sign-in wakes the stream & poller immediately
+      rejectAuth = false;
+      currentJwt = "jwt-refreshed";
+      ctrl.notifyAuthUpdated();
+      await new Promise((r) => setTimeout(r, 50));
+      expect(ctrl.getState().authPaused).toBe(false);
+      expect(streamHeaders.length).toBeGreaterThan(streamCountWhenPaused);
+      expect(streamHeaders.at(-1)?.Authorization).toBe("Bearer jwt-refreshed");
+    } finally {
+      ctrl.stop();
+    }
+
+    // WebTokenCache: background reads never invoke executeJavaScript; refreshes only on page load/auth
+    let storedJwt: string | null = "jwt-cached-1";
+    let origin = "https://mem.ihasy.com";
+    const execSpy = vi.fn(async () => storedJwt);
+    const fakeWin = {
+      isDestroyed: () => false,
+      webContents: {
+        getURL: () => `${origin}/ask`,
+        executeJavaScript: execSpy,
+      },
+    } as unknown as Electron.BrowserWindow;
+    const onTokenUpdated = vi.fn();
+
+    const cache = new WebTokenCache({
+      getWindow: () => fakeWin,
+      getServerOrigin: () => origin,
+      isCurrentServerUrl: (u) => u.startsWith(origin),
+      onTokenUpdated,
+    });
+
+    // Before initial hydration, background read returns null without waking renderer
+    expect(await cache.get({ allowRendererRead: false })).toBeNull();
+    expect(execSpy).not.toHaveBeenCalled();
+
+    // did-finish-load / auth refreshes cache once and notifies listeners
+    expect(await cache.refreshFromWindow()).toBe("jwt-cached-1");
+    expect(execSpy).toHaveBeenCalledTimes(1);
+    expect(onTokenUpdated).toHaveBeenCalledWith("jwt-cached-1");
+
+    // Repeated background reads hit cache with ZERO renderer wakeups
+    expect(await cache.get({ allowRendererRead: false })).toBe("jwt-cached-1");
+    expect(await cache.get({ allowRendererRead: true })).toBe("jwt-cached-1");
+    expect(execSpy).toHaveBeenCalledTimes(1);
+
+    // 401 invalidation drops cached token without waking renderer
+    cache.invalidate();
+    expect(await cache.get({ allowRendererRead: false })).toBeNull();
+    expect(execSpy).toHaveBeenCalledTimes(1);
+
+    // Fresh sign-in re-hydrates and re-fires onTokenUpdated even if same token or new token
+    storedJwt = "jwt-cached-2";
+    expect(await cache.refreshFromWindow()).toBe("jwt-cached-2");
+    expect(onTokenUpdated).toHaveBeenCalledWith("jwt-cached-2");
+
+    // Server switch clears cached credentials across origins
+    origin = "http://127.0.0.1:8770";
+    expect(await cache.get({ allowRendererRead: false })).toBeNull();
+    cache.clear();
+    expect(cache.getCached()).toBeNull();
+  });
+
+  it("runDesktopStartupMode does not block startup on an unresponsive daemon.start()", async () => {
+    let resolveDaemonStart!: () => void;
+    const daemonStartPromise = new Promise<void>((r) => {
+      resolveDaemonStart = r;
+    });
+    const fakeDaemon = {
+      start: vi.fn(() => daemonStartPromise),
+      setNoToken: vi.fn(),
+    } as unknown as DaemonHost;
+    const fakeLocalServer = {
+      embedded: {
+        url: () => "http://127.0.0.1:8770",
+        isAvailable: () => false,
+      },
+    } as unknown as LocalServer;
+
+    const createWindow = vi.fn();
+    const onDaemonReady = vi.fn();
+    let cfg: CollectorConfig = { serverUrl: "https://mem.ihasy.com", token: "tok-1" } as CollectorConfig;
+
+    // Must resolve immediately even though daemon.start() is still hung for seconds
+    const settled = await Promise.race([
+      runDesktopStartupMode({
+        hidden: false,
+        managedServerUrl: undefined,
+        hasSavedServerConfig: true,
+        envServerUrl: undefined,
+        localServer: fakeLocalServer,
+        daemon: fakeDaemon,
+        getConfig: () => cfg,
+        setConfig: (next) => {
+          cfg = next;
+        },
+        saveConfig: async () => {},
+        createWindow,
+        bootEmbeddedAndLoad: async () => {},
+        onDaemonReady,
+      }).then(() => "resolved"),
+      new Promise<string>((r) => setTimeout(() => r("timed-out"), 150)),
+    ]);
+
+    expect(settled).toBe("resolved");
+    expect(createWindow).toHaveBeenCalledWith(true);
+    expect(fakeDaemon.start).toHaveBeenCalledWith("https://mem.ihasy.com");
+    expect(onDaemonReady).not.toHaveBeenCalled();
+
+    // Once daemon.start() finishes later, onDaemonReady fires
+    resolveDaemonStart();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(onDaemonReady).toHaveBeenCalledTimes(1);
   });
 });

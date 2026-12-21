@@ -268,4 +268,57 @@ describe("RemoteClient authentication & fallback behavior", () => {
     mode = "timeout";
     expect(await remote.search("q2")).toEqual([{ title: "Fallback-timeout" }]);
   });
+
+  it("prevents concurrent 401 token-exchange cascades by only clearing jwt when it matches the failed token", async () => {
+    let exchangeCount = 0;
+    let firstJwtServed = false;
+    const fakeFetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
+      const url = new URL(String(input));
+      const headers = new Headers(init.headers);
+      if (url.pathname === "/api/auth/token-exchange") {
+        exchangeCount++;
+        await new Promise((r) => setTimeout(r, 20));
+        return Response.json({ access_token: `jwt-${exchangeCount}` });
+      }
+      const auth = headers.get("authorization");
+      if (url.pathname === "/api/warm") {
+        firstJwtServed = true;
+        return Response.json({ warm: true });
+      }
+      if (auth === "Bearer jwt-1") {
+        // Stagger 401 arrival so some requests fail during the refresh and others fail AFTER jwt-2 is already cached!
+        const delayMs = url.pathname.endsWith("/slow") ? 60 : 5;
+        await new Promise((r) => setTimeout(r, delayMs));
+        return new Response("expired", { status: 401 });
+      }
+      if (auth === "Bearer jwt-2") {
+        return Response.json({ ok: url.pathname });
+      }
+      return new Response("unexpected jwt", { status: 401 });
+    }) as typeof fetch;
+
+    const remote = new RemoteClient("https://mem.example", "ct-valid", undefined, fakeFetch);
+    // Prime jwt-1
+    expect(await remote.get("/api/warm")).toEqual({ warm: true });
+    expect(firstJwtServed).toBe(true);
+    expect(exchangeCount).toBe(1);
+
+    // Fire 5 concurrent requests using now-expired jwt-1 (mix of fast and slow 401 arrivals)
+    const results = await Promise.all([
+      remote.get("/api/r1"),
+      remote.get("/api/r2"),
+      remote.get("/api/r3"),
+      remote.get("/api/r4/slow"),
+      remote.get("/api/r5/slow"),
+    ]);
+    expect(results).toEqual([
+      { ok: "/api/r1" },
+      { ok: "/api/r2" },
+      { ok: "/api/r3" },
+      { ok: "/api/r4/slow" },
+      { ok: "/api/r5/slow" },
+    ]);
+    // Only ONE refresh exchange (jwt-2) occurred across all 5 concurrent 401s!
+    expect(exchangeCount).toBe(2);
+  });
 });

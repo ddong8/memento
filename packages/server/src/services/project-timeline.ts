@@ -1,7 +1,7 @@
 // Project timeline & multi-session conversation aggregation extracted from routes/projects.ts.
 import { randomUUID } from "node:crypto";
 
-import { and, count, desc, eq, ilike, inArray, isNull, lte, max, min, notLike, or, sql, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, ilike, inArray, isNull, lte, max, min, or, sql, type SQL } from "drizzle-orm";
 
 import type { UserRow } from "../auth/current-user";
 import { cacheGet, cacheSet, getLocalKeyEpochToken } from "../cache";
@@ -193,7 +193,7 @@ export async function getProjectTimelineData(
     const cntRows = await db
       .select({ did: conversationMessages.documentId, n: count() })
       .from(conversationMessages)
-      .where(and(inArray(conversationMessages.documentId, convIdArr), inArray(conversationMessages.role, ["user", "assistant"])))
+      .where(and(inArray(conversationMessages.documentId, convIdArr), sql`${conversationMessages.role} IN ('user', 'assistant')`))
       .groupBy(conversationMessages.documentId);
     for (const r of cntRows) msgCounts.set(r.did, Number(r.n ?? 0));
 
@@ -223,7 +223,11 @@ export async function getProjectTimelineData(
   const planPreviews = new Map<string, string>();
   if (pagePlanIds.size) {
     const pRows = await db
-      .select({ id: documents.id, category: documents.category, content: documents.content })
+      .select({
+        id: documents.id,
+        category: documents.category,
+        content: sql<string | null>`left(${documents.content}, 500)`,
+      })
       .from(documents)
       .where(inArray(documents.id, [...pagePlanIds]));
     for (const r of pRows) {
@@ -731,9 +735,9 @@ export async function getProjectConversationsData(
     } else {
       const msgConds: SQL[] = [
         inArray(conversationMessages.documentId, neededIds),
-        inArray(conversationMessages.role, ["user", "assistant"]),
-        notLike(conversationMessages.content, "[Result]%"),
-        notLike(conversationMessages.content, "[Tool:%"),
+        sql`${conversationMessages.role} IN ('user', 'assistant')`,
+        sql`${conversationMessages.content} NOT LIKE '[Result]%'`,
+        sql`${conversationMessages.content} NOT LIKE '[Tool:%'`,
         sql`NOT (${conversationMessages.role} = 'user' AND ${conversationMessages.content} LIKE '{"tool_use_id"%')`,
       ];
       if (asOfIso) msgConds.push(or(isNull(conversationMessages.timestamp), lte(conversationMessages.timestamp, asOfIso))!);

@@ -23,7 +23,7 @@ describe("app usage tracker", () => {
     const { t } = tracker();
     await t.sample();
     await t.sample();
-    expect(t.secondsByDay["2026-12-09"]).toEqual({ Code: 30 });
+    expect(t.secondsByDay["2026-12-09"]).toEqual({ Code: 60 });
     const idle = tracker({ idle: 300 });
     await idle.t.sample();
     expect(idle.t.secondsByDay).toEqual({});
@@ -74,6 +74,6 @@ describe("app usage tracker", () => {
     await t.sample();
     await t.sync(true);
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(t.secondsByDay["2026-12-09"]).toEqual({ Code: 15 });
+    expect(t.secondsByDay["2026-12-09"]).toEqual({ Code: 30 });
   });
 });

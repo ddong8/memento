@@ -89,12 +89,34 @@ export function nativeTitleStoreSignature(home = homeDir()): string {
   return parts.join("|");
 }
 
+class TrackedMap<K, V> extends Map<K, V> {
+  constructor(private readonly onMutate: () => void) {
+    super();
+  }
+
+  override set(key: K, value: V): this {
+    if (!this.has(key) || this.get(key) !== value) this.onMutate();
+    return super.set(key, value);
+  }
+
+  override delete(key: K): boolean {
+    const removed = super.delete(key);
+    if (removed) this.onMutate();
+    return removed;
+  }
+
+  override clear(): void {
+    if (this.size > 0) this.onMutate();
+    super.clear();
+  }
+}
+
 /**
  * Persists incremental byte offsets (`offsets.json`), whole-file modification times (`synced-mtimes.json`),
  * and SQLite ACP sync stamps (`sqlite-synced.json`) with debounced, serialized atomic writes.
  */
 export class WatcherStateStore {
-  readonly offsets = new Map<string, number>();
+  readonly offsets: Map<string, number>;
   readonly mtimes = new Map<string, number>();
   readonly sqliteSynced = new Map<string, string>();
   offsetsDirty = false;
@@ -108,6 +130,9 @@ export class WatcherStateStore {
   private readonly sqliteSyncedPath: string;
 
   constructor(home: string) {
+    this.offsets = new TrackedMap<string, number>(() => {
+      this.offsetsDirty = true;
+    });
     this.offsetsPath = join(home, ".memento", "offsets.json");
     this.mtimesPath = join(home, ".memento", "synced-mtimes.json");
     this.sqliteSyncedPath = join(home, ".memento", "sqlite-synced.json");
@@ -130,7 +155,7 @@ export class WatcherStateStore {
           }
           this.offsets.set(k, Math.trunc(v));
         }
-        if (pruned > 0) this.offsetsDirty = true;
+        this.offsetsDirty = pruned > 0;
         loaded = true;
         break;
       } catch (err) {
@@ -205,22 +230,28 @@ export class WatcherStateStore {
   }
 
   private async writeOffsets(): Promise<void> {
+    if (!this.offsetsDirty && !this.mtimesDirty && !this.sqliteSyncedDirty) return;
+    const writeOff = this.offsetsDirty;
+    const writeMt = this.mtimesDirty;
+    const writeSq = this.sqliteSyncedDirty;
     try {
       await mkdir(dirname(this.offsetsPath), { recursive: true });
-      this.offsetsDirty = false;
-      await writeWhole(this.offsetsPath, JSON.stringify(Object.fromEntries(this.offsets)));
-      if (this.mtimesDirty) {
+      if (writeOff) {
+        this.offsetsDirty = false;
+        await writeWhole(this.offsetsPath, JSON.stringify(Object.fromEntries(this.offsets)));
+      }
+      if (writeMt) {
         this.mtimesDirty = false;
         await writeWhole(this.mtimesPath, JSON.stringify(Object.fromEntries(this.mtimes)));
       }
-      if (this.sqliteSyncedDirty) {
+      if (writeSq) {
         this.sqliteSyncedDirty = false;
         await writeWhole(this.sqliteSyncedPath, JSON.stringify(Object.fromEntries(this.sqliteSynced)));
       }
     } catch {
-      this.offsetsDirty = true;
-      this.mtimesDirty = true; // try again on the next slice
-      if (this.sqliteSynced.size > 0) this.sqliteSyncedDirty = true;
+      if (writeOff) this.offsetsDirty = true;
+      if (writeMt) this.mtimesDirty = true; // try again on the next slice
+      if (writeSq) this.sqliteSyncedDirty = true;
     }
   }
 }

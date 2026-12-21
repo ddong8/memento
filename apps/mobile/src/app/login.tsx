@@ -17,6 +17,7 @@ import { Button, MementoMark, Note } from "../components/ui";
 import { describeError, fetchWithTimeout } from "../lib/api";
 import { logMobileDiagIfUnexpected } from "../lib/diag-log";
 import { DEFAULT_SERVER, useSession } from "../lib/session";
+import { hideSplashOnce } from "../lib/splash";
 import { radius, useTheme } from "../lib/theme";
 
 const PASSCODE_FONT_FAMILY = Platform.select({ ios: "Menlo", android: "monospace", default: "monospace" });
@@ -51,6 +52,10 @@ export default function LoginScreen() {
   const fetchingRef = useRef<boolean>(false);
 
   const baseServer = (server.trim() || DEFAULT_SERVER).replace(/\/+$/, "");
+
+  useEffect(() => {
+    hideSplashOnce();
+  }, []);
 
   // Fetch ticket
   const fetchNewTicket = useCallback(async () => {

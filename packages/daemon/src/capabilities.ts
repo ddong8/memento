@@ -859,36 +859,52 @@ export async function probeCapabilities(home = homeDir(), options?: { force?: bo
     }
     const env = await executionEnvironment({ refresh: Boolean(options?.force) });
     const caps: Capabilities = {};
-    const claude = await findExecutable(["claude", "claude-code"], env);
-    if (claude) {
-      const info = await claudeCapabilities(claude, home);
-      caps.claude = info;
-      caps.claude_code = info;
-    }
-    const codex = await findExecutable(["codex", "codex-cli"], env);
-    if (codex) caps.codex = await codexCapabilities(codex, home);
-    const agy = await antigravityExecutable(home);
-    if (agy) {
-      caps.antigravity = await antigravityCapabilities(agy, home);
-    }
     const wbExtraDirs = [
       join(home, ".workbuddy", "bin"),
       join(home, "AppData", "Local", "workbuddy", "bin"),
       join(home, ".local", "bin"),
     ];
-    const wb = await findExecutable(["workbuddy_cli.mjs", "workbuddy.cmd", "workbuddy", "codebuddy"], env, undefined, wbExtraDirs);
-    if (wb && workbuddyInstalled) {
-      caps.workbuddy = await workbuddyCapabilities(wb, home);
+    // Run independent agent capability probes & environment fingerprinting concurrently
+    const [claudeInfo, codexInfo, agyInfo, wbInfo, acpFound, envFingerprint] = await Promise.all([
+      (async () => {
+        const claude = await findExecutable(["claude", "claude-code"], env);
+        return claude ? claudeCapabilities(claude, home) : undefined;
+      })(),
+      (async () => {
+        const codex = await findExecutable(["codex", "codex-cli"], env);
+        return codex ? codexCapabilities(codex, home) : undefined;
+      })(),
+      (async () => {
+        const agy = await antigravityExecutable(home);
+        return agy ? antigravityCapabilities(agy, home) : undefined;
+      })(),
+      (async () => {
+        if (!workbuddyInstalled) return undefined;
+        const wb = await findExecutable(["workbuddy_cli.mjs", "workbuddy.cmd", "workbuddy", "codebuddy"], env, undefined, wbExtraDirs);
+        return wb ? workbuddyCapabilities(wb, home) : undefined;
+      })(),
+      (async () => {
+        let customAcp: ReturnType<typeof allAcpAgents> = [];
+        try {
+          const cfg = await loadConfig({ home });
+          customAcp = allAcpAgents(cfg.customAcpAgents);
+        } catch {
+          customAcp = allAcpAgents();
+        }
+        return Promise.all(customAcp.map(async (a) => [a, await findExecutable(a.bins, env)] as const));
+      })(),
+      probeEnvironmentFingerprint(home).catch((err) => {
+        logDaemonDiagIfUnexpected("capabilities.probeEnvironment", err);
+        return undefined;
+      }),
+    ]);
+    if (claudeInfo) {
+      caps.claude = claudeInfo;
+      caps.claude_code = claudeInfo;
     }
-    // Agent Client Protocol agents (built-in OpenCode/Gemini/Cursor/Kiro/Copilot + user custom_acp_agents from collector.json).
-    let customAcp: ReturnType<typeof allAcpAgents> = [];
-    try {
-      const cfg = await loadConfig({ home });
-      customAcp = allAcpAgents(cfg.customAcpAgents);
-    } catch {
-      customAcp = allAcpAgents();
-    }
-    const acpFound = await Promise.all(customAcp.map(async (a) => [a, await findExecutable(a.bins, env)] as const));
+    if (codexInfo) caps.codex = codexInfo;
+    if (agyInfo) caps.antigravity = agyInfo;
+    if (wbInfo) caps.workbuddy = wbInfo;
     for (const [a, path] of acpFound) {
       if (!path) continue;
       const cached = readCachedAcpModels(a.id, home);
@@ -907,10 +923,8 @@ export async function probeCapabilities(home = homeDir(), options?: { force?: bo
         effort_options: [],
       };
     }
-    try {
-      caps.environment = await probeEnvironmentFingerprint(home);
-    } catch (err) {
-      logDaemonDiagIfUnexpected("capabilities.probeEnvironment", err);
+    if (envFingerprint) {
+      caps.environment = envFingerprint;
     }
     cachedCapabilities = { caps, expiresAt: Date.now() + 15000, home };
     return caps;

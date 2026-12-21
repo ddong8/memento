@@ -21,8 +21,8 @@ describe("parseXml", () => {
 });
 
 describe("docx", () => {
-  it("reads headings, runs, numbered lists, tables and pictures", () => {
-    const files = pkg({
+  it("reads headings, runs, numbered lists, tables and pictures", async () => {
+    const files = await pkg({
       "word/document.xml": `<w:document ${W}><w:body>
         <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>报告</w:t></w:r></w:p>
         <w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">粗 </w:t></w:r><w:hyperlink r:id="rLink"><w:r><w:t>链接</w:t></w:r></w:hyperlink></w:p>
@@ -44,14 +44,15 @@ describe("docx", () => {
     expect(((blocks[4] as Extract<DocBlock, { kind: "table" }>).rows[0]![1]![0] as Extract<DocBlock, { kind: "p" }>).runs[0]!.text).toBe("B1");
     expect(blocks[5]).toEqual({ kind: "image", part: "word/media/image1.png", width: 100, height: 50 });
   });
-  it("says what's wrong with a file that isn't one", () => {
-    expect(() => parseDocx(pkg({ "x.xml": "<x/>" }))).toThrow(/Word/);
+  it("says what's wrong with a file that isn't one", async () => {
+    const files = await pkg({ "x.xml": "<x/>" });
+    expect(() => parseDocx(files)).toThrow(/Word/);
   });
 });
 
 describe("xlsx", () => {
-  it("reads sheets with shared strings, inline strings, booleans and dates", () => {
-    const files = pkg({
+  it("reads sheets with shared strings, inline strings, booleans and dates", async () => {
+    const files = await pkg({
       "xl/workbook.xml": `<workbook xmlns:r="r"><sheets><sheet name="数据" sheetId="1" r:id="rId1"/><sheet name="空" sheetId="2" r:id="rId2"/></sheets></workbook>`,
       "xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>`,
       "xl/sharedStrings.xml": `<sst><si><t>名称</t></si><si><r><t>富</t></r><r><t>文本</t></r></si></sst>`,
@@ -81,9 +82,9 @@ describe("xlsx", () => {
 });
 
 describe("pptx", () => {
-  it("places shapes on the slide, takes a placeholder's box from its layout, reads pictures, tables and notes", () => {
+  it("places shapes on the slide, takes a placeholder's box from its layout, reads pictures, tables and notes", async () => {
     const P = 'xmlns:p="p" xmlns:a="a" xmlns:r="r"';
-    const files = pkg({
+    const files = await pkg({
       "ppt/presentation.xml": `<p:presentation ${P}><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>`,
       "ppt/_rels/presentation.xml.rels": `<Relationships><Relationship Id="rId2" Target="slides/slide1.xml"/></Relationships>`,
       "ppt/slides/slide1.xml": `<p:sld ${P}><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="112233"/></a:solidFill></p:bgPr></p:bg><p:spTree>

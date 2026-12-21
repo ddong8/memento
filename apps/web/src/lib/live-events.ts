@@ -43,6 +43,7 @@ let lastDataAt = 0;
 let hiddenAt = 0;
 let connectStartedAt = 0;
 let wakeTriggered = false;
+let apiBaseChangedTriggered = false;
 
 // Server sends an initial keepalive on open: 12s without headers means a dead/frozen socket.
 const OPEN_TIMEOUT_MS = 12_000;
@@ -106,6 +107,7 @@ export function stopLiveEvents(): void {
   lastDataAt = 0;
   hiddenAt = 0;
   wakeTriggered = false;
+  apiBaseChangedTriggered = false;
   retryDelay = 2_000;
   lastEventId = null;
   if (active) {
@@ -127,6 +129,13 @@ export function resetLiveEvents(): void {
 function setConnected(value: boolean): void {
   if (connected === value) return;
   connected = value;
+  if (typeof window !== "undefined" && typeof window.ReactNativeWebView?.postMessage === "function") {
+    try {
+      window.ReactNativeWebView.postMessage(JSON.stringify({ type: "sse_status", connected: value }));
+    } catch (err) {
+      logWebDiagIfUnexpected("live-events:setConnected:mobile-bridge", err);
+    }
+  }
   for (const h of statusHandlers) {
     try {
       h(value);
@@ -244,12 +253,24 @@ function ensureStarted(): void {
   const onPassiveWake = () => wake("passive");
   const onAppResumeWake = () => wake("app_resume");
   const onRouteWake = () => wake("route");
+  const onApiBaseChanged = () => {
+    if (stopped) return;
+    retryDelay = 2_000;
+    if (abort) {
+      wakeTriggered = true;
+      apiBaseChangedTriggered = true;
+      abort.abort();
+      return;
+    }
+    reconnectSoon(0);
+  };
   document.addEventListener("visibilitychange", onPassiveWake);
   window.addEventListener("online", onPassiveWake);
   window.addEventListener("focus", onPassiveWake);
   window.addEventListener("blur", markHidden);
   window.addEventListener("memento_app_active", onAppResumeWake);
   window.addEventListener("memento_wake_stream", onRouteWake);
+  window.addEventListener("memento_api_base_changed", onApiBaseChanged);
   void connect();
 }
 
@@ -353,8 +374,10 @@ async function connect(): Promise<void> {
   // Wake-triggered abort reopens immediately (no backoff); otherwise a connection that was up a while
   // reopens fast, while one that failed straight away backs off up to a minute.
   const woke = wakeTriggered;
+  const apiBaseSwitched = apiBaseChangedTriggered;
   wakeTriggered = false;
-  if (woke && document.visibilityState !== "hidden") {
+  apiBaseChangedTriggered = false;
+  if (woke && (apiBaseSwitched || document.visibilityState !== "hidden")) {
     retryDelay = 2_000;
     reconnectSoon(0);
     return;

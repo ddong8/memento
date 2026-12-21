@@ -202,133 +202,150 @@ export async function extractKnowledgeFromDocument(
       return 0;
     }
 
-    await db.delete(knowledgeObservations).where(eq(knowledgeObservations.sourceDocumentId, doc.id));
-    let count = 0;
-    const entityMap = new Map<string, typeof knowledgeEntities.$inferSelect>();
-    const goneNotes: [typeof knowledgeEntities.$inferSelect, string][] = [];
-    const nowIso = new Date().toISOString();
-    const observedAtIso = pgToIso(doc.sourceModifiedAt || doc.syncedAt) ?? nowIso;
+    return await db.transaction(async (tx) => {
+      const tdb = tx as unknown as Db;
+      await tdb.delete(knowledgeObservations).where(eq(knowledgeObservations.sourceDocumentId, doc.id));
+      let count = 0;
+      const entityMap = new Map<string, typeof knowledgeEntities.$inferSelect>();
+      const goneNotes: [typeof knowledgeEntities.$inferSelect, string][] = [];
+      const nowIso = new Date().toISOString();
+      const observedAtIso = pgToIso(doc.sourceModifiedAt || doc.syncedAt) ?? nowIso;
 
-    const entities = Array.isArray(parsed.entities) ? (parsed.entities as Record<string, unknown>[]) : [];
-    for (const e of entities) {
-      if (!e || typeof e !== "object") continue;
-      const name = String(e.name ?? "").trim();
-      const etype = String(e.type ?? "concept").trim() || "concept";
-      const sum = e.summary ? String(e.summary).trim() : null;
-      if (!name) continue;
-      const existing = userId ? await findEntity(db, userId, name, etype) : null;
-      if (existing) {
-        const nextSum = summaryUpdate(existing.summary, sum, Boolean(existing.staleAt));
-        if (nextSum) {
-          await db
-            .update(knowledgeEntities)
-            .set({ summary: nextSum, staleAt: null, staleReason: null, updatedAt: nowIso })
-            .where(eq(knowledgeEntities.id, existing.id));
-          existing.summary = nextSum;
-        } else if (sum && isGone(sum) && !isGone(existing.summary)) {
-          goneNotes.push([existing, sum]);
+      const entities = Array.isArray(parsed.entities) ? (parsed.entities as Record<string, unknown>[]) : [];
+      for (const e of entities) {
+        if (!e || typeof e !== "object") continue;
+        const name = String(e.name ?? "").trim();
+        const etype = String(e.type ?? "concept").trim() || "concept";
+        const sum = e.summary ? String(e.summary).trim() : null;
+        if (!name) continue;
+        const existing = userId ? await findEntity(tdb, userId, name, etype) : null;
+        if (existing) {
+          const nextSum = summaryUpdate(existing.summary, sum, Boolean(existing.staleAt));
+          if (nextSum) {
+            await tdb
+              .update(knowledgeEntities)
+              .set({ summary: nextSum, staleAt: null, staleReason: null, updatedAt: nowIso })
+              .where(eq(knowledgeEntities.id, existing.id));
+            existing.summary = nextSum;
+          } else if (sum && isGone(sum) && !isGone(existing.summary)) {
+            goneNotes.push([existing, sum]);
+          }
+          entityMap.set(name, existing);
+        } else {
+          const [created] = await tdb
+            .insert(knowledgeEntities)
+            .values(
+              withoutNul({
+                id: randomUUID(),
+                userId,
+                name,
+                entityType: etype,
+                summary: sum,
+                aliases: [],
+                createdAt: nowIso,
+                updatedAt: nowIso,
+              }),
+            )
+            .onConflictDoNothing()
+            .returning();
+          if (created) {
+            entityMap.set(name, created);
+            count++;
+          } else if (userId) {
+            const refetched = await findEntity(tdb, userId, name, etype);
+            if (refetched) entityMap.set(name, refetched);
+          }
         }
-        entityMap.set(name, existing);
-      } else {
-        const [created] = await db
-          .insert(knowledgeEntities)
-          .values(
-            withoutNul({
-              id: randomUUID(),
-              userId,
-              name,
-              entityType: etype,
-              summary: sum,
-              aliases: [],
-              createdAt: nowIso,
-              updatedAt: nowIso,
-            }),
+      }
+
+      const relations = Array.isArray(parsed.relations) ? (parsed.relations as Record<string, unknown>[]) : [];
+      for (const r of relations) {
+        if (!r || typeof r !== "object") continue;
+        const source = entityMap.get(String(r.source ?? ""));
+        const target = entityMap.get(String(r.target ?? ""));
+        const relType = String(r.type ?? "related").trim() || "related";
+        if (!source || !target || source.id === target.id) continue;
+        const [existingRel] = await tdb
+          .select()
+          .from(knowledgeRelations)
+          .where(
+            and(
+              eq(knowledgeRelations.sourceId, source.id),
+              eq(knowledgeRelations.targetId, target.id),
+              eq(knowledgeRelations.relationType, relType),
+            ),
           )
-          .returning();
-        if (created) {
-          entityMap.set(name, created);
-          count++;
+          .limit(1);
+        if (existingRel) {
+          await tdb
+            .update(knowledgeRelations)
+            .set({ strength: (existingRel.strength ?? 1) + 1 })
+            .where(eq(knowledgeRelations.id, existingRel.id));
+        } else {
+          const inserted = await tdb
+            .insert(knowledgeRelations)
+            .values({
+              id: randomUUID(),
+              sourceId: source.id,
+              targetId: target.id,
+              relationType: relType,
+              strength: 1.0,
+            })
+            .onConflictDoNothing()
+            .returning({ id: knowledgeRelations.id });
+          if (inserted.length) count++;
         }
       }
-    }
 
-    const relations = Array.isArray(parsed.relations) ? (parsed.relations as Record<string, unknown>[]) : [];
-    for (const r of relations) {
-      if (!r || typeof r !== "object") continue;
-      const source = entityMap.get(String(r.source ?? ""));
-      const target = entityMap.get(String(r.target ?? ""));
-      const relType = String(r.type ?? "related").trim() || "related";
-      if (!source || !target || source.id === target.id) continue;
-      const [existingRel] = await db
-        .select()
-        .from(knowledgeRelations)
-        .where(
-          and(
-            eq(knowledgeRelations.sourceId, source.id),
-            eq(knowledgeRelations.targetId, target.id),
-            eq(knowledgeRelations.relationType, relType),
-          ),
-        )
-        .limit(1);
-      if (existingRel) {
-        await db
-          .update(knowledgeRelations)
-          .set({ strength: (existingRel.strength ?? 1) + 1 })
-          .where(eq(knowledgeRelations.id, existingRel.id));
-      } else {
-        await db.insert(knowledgeRelations).values({
-          id: randomUUID(),
-          sourceId: source.id,
-          targetId: target.id,
-          relationType: relType,
-          strength: 1.0,
-        });
-        count++;
+      const observations = Array.isArray(parsed.observations) ? (parsed.observations as Record<string, unknown>[]) : [];
+      const obsValues: (typeof knowledgeObservations.$inferInsert)[] = [];
+      for (const o of observations) {
+        if (!o || typeof o !== "object") continue;
+        const entity = entityMap.get(String(o.entity ?? ""));
+        const obsText = String(o.content ?? "").trim();
+        if (!entity || !obsText) continue;
+        obsValues.push(
+          withoutNul({
+            id: randomUUID(),
+            entityId: entity.id,
+            content: obsText,
+            sourceDocumentId: doc.id,
+            observedAt: observedAtIso,
+          }),
+        );
       }
-    }
+      for (const [entity, note] of goneNotes) {
+        obsValues.push(
+          withoutNul({
+            id: randomUUID(),
+            entityId: entity.id,
+            content: note,
+            sourceDocumentId: doc.id,
+            observedAt: observedAtIso,
+          }),
+        );
+      }
+      if (obsValues.length) {
+        const insertedObs = await tdb
+          .insert(knowledgeObservations)
+          .values(obsValues)
+          .onConflictDoNothing()
+          .returning({ id: knowledgeObservations.id });
+        count += insertedObs.length;
+      }
 
-    const observations = Array.isArray(parsed.observations) ? (parsed.observations as Record<string, unknown>[]) : [];
-    for (const o of observations) {
-      if (!o || typeof o !== "object") continue;
-      const entity = entityMap.get(String(o.entity ?? ""));
-      const obsText = String(o.content ?? "").trim();
-      if (!entity || !obsText) continue;
-      await db.insert(knowledgeObservations).values(
-        withoutNul({
-          id: randomUUID(),
-          entityId: entity.id,
-          content: obsText,
-          sourceDocumentId: doc.id,
-          observedAt: observedAtIso,
-        }),
-      );
-      count++;
-    }
-
-    for (const [entity, note] of goneNotes) {
-      await db.insert(knowledgeObservations).values(
-        withoutNul({
-          id: randomUUID(),
-          entityId: entity.id,
-          content: note,
-          sourceDocumentId: doc.id,
-          observedAt: observedAtIso,
-        }),
-      );
-      count++;
-    }
-
-    const [fresh] = await db.select({ metadata: documents.metadata }).from(documents).where(eq(documents.id, doc.id)).limit(1);
-    const mergedMeta = {
-      ...(fresh?.metadata && typeof fresh.metadata === "object" ? (fresh.metadata as Record<string, unknown>) : {}),
-      _graph_hash: contentHash,
-      _graph_at: Date.now() / 1000,
-    };
-    await db
-      .update(documents)
-      .set({ metadata: mergedMeta, knowledgeStatus: "ok", knowledgeAttempts: 0 })
-      .where(eq(documents.id, doc.id));
-    return count;
+      const [fresh] = await tdb.select({ metadata: documents.metadata }).from(documents).where(eq(documents.id, doc.id)).limit(1);
+      const mergedMeta = {
+        ...(fresh?.metadata && typeof fresh.metadata === "object" ? (fresh.metadata as Record<string, unknown>) : {}),
+        _graph_hash: contentHash,
+        _graph_at: Date.now() / 1000,
+      };
+      await tdb
+        .update(documents)
+        .set({ metadata: mergedMeta, knowledgeStatus: "ok", knowledgeAttempts: 0 })
+        .where(eq(documents.id, doc.id));
+      return count;
+    });
   } finally {
     await lock.release();
   }
@@ -395,91 +412,93 @@ export async function deduplicateAndPruneGraph(
       if (!bestSummary && d.summary) bestSummary = d.summary;
     }
 
-    // Re-point observations to canonical entity
-    await db
-      .update(knowledgeObservations)
-      .set({ entityId: canonical.id })
-      .where(inArray(knowledgeObservations.entityId, dupeIds));
+    await db.transaction(async (tx) => {
+      // Re-point observations to canonical entity
+      await tx
+        .update(knowledgeObservations)
+        .set({ entityId: canonical.id })
+        .where(inArray(knowledgeObservations.entityId, dupeIds));
 
-    // Re-point relations while collapsing duplicate edges & eliminating self-loops
-    const rels = await db
-      .select()
-      .from(knowledgeRelations)
-      .where(inArray(knowledgeRelations.sourceId, dupeIds));
-    for (const rel of rels) {
-      const nextSource = canonical.id;
-      const nextTarget = dupeIds.includes(rel.targetId) ? canonical.id : rel.targetId;
-      if (nextSource === nextTarget) {
-        await db.delete(knowledgeRelations).where(eq(knowledgeRelations.id, rel.id));
-        continue;
-      }
-      const [existing] = await db
+      // Re-point relations while collapsing duplicate edges & eliminating self-loops
+      const rels = await tx
         .select()
         .from(knowledgeRelations)
-        .where(
-          and(
-            eq(knowledgeRelations.sourceId, nextSource),
-            eq(knowledgeRelations.targetId, nextTarget),
-            eq(knowledgeRelations.relationType, rel.relationType),
-          ),
-        )
-        .limit(1);
-      if (existing && existing.id !== rel.id) {
-        await db
-          .update(knowledgeRelations)
-          .set({ strength: (existing.strength ?? 1) + (rel.strength ?? 1) })
-          .where(eq(knowledgeRelations.id, existing.id));
-        await db.delete(knowledgeRelations).where(eq(knowledgeRelations.id, rel.id));
-      } else {
-        await db
-          .update(knowledgeRelations)
-          .set({ sourceId: nextSource, targetId: nextTarget })
-          .where(eq(knowledgeRelations.id, rel.id));
+        .where(inArray(knowledgeRelations.sourceId, dupeIds));
+      for (const rel of rels) {
+        const nextSource = canonical.id;
+        const nextTarget = dupeIds.includes(rel.targetId) ? canonical.id : rel.targetId;
+        if (nextSource === nextTarget) {
+          await tx.delete(knowledgeRelations).where(eq(knowledgeRelations.id, rel.id));
+          continue;
+        }
+        const [existing] = await tx
+          .select()
+          .from(knowledgeRelations)
+          .where(
+            and(
+              eq(knowledgeRelations.sourceId, nextSource),
+              eq(knowledgeRelations.targetId, nextTarget),
+              eq(knowledgeRelations.relationType, rel.relationType),
+            ),
+          )
+          .limit(1);
+        if (existing && existing.id !== rel.id) {
+          await tx
+            .update(knowledgeRelations)
+            .set({ strength: (existing.strength ?? 1) + (rel.strength ?? 1) })
+            .where(eq(knowledgeRelations.id, existing.id));
+          await tx.delete(knowledgeRelations).where(eq(knowledgeRelations.id, rel.id));
+        } else {
+          await tx
+            .update(knowledgeRelations)
+            .set({ sourceId: nextSource, targetId: nextTarget })
+            .where(eq(knowledgeRelations.id, rel.id));
+        }
       }
-    }
 
-    const incomingRels = await db
-      .select()
-      .from(knowledgeRelations)
-      .where(inArray(knowledgeRelations.targetId, dupeIds));
-    for (const rel of incomingRels) {
-      const nextSource = dupeIds.includes(rel.sourceId) ? canonical.id : rel.sourceId;
-      const nextTarget = canonical.id;
-      if (nextSource === nextTarget) {
-        await db.delete(knowledgeRelations).where(eq(knowledgeRelations.id, rel.id));
-        continue;
-      }
-      const [existing] = await db
+      const incomingRels = await tx
         .select()
         .from(knowledgeRelations)
-        .where(
-          and(
-            eq(knowledgeRelations.sourceId, nextSource),
-            eq(knowledgeRelations.targetId, nextTarget),
-            eq(knowledgeRelations.relationType, rel.relationType),
-          ),
-        )
-        .limit(1);
-      if (existing && existing.id !== rel.id) {
-        await db
-          .update(knowledgeRelations)
-          .set({ strength: (existing.strength ?? 1) + (rel.strength ?? 1) })
-          .where(eq(knowledgeRelations.id, existing.id));
-        await db.delete(knowledgeRelations).where(eq(knowledgeRelations.id, rel.id));
-      } else {
-        await db
-          .update(knowledgeRelations)
-          .set({ sourceId: nextSource, targetId: nextTarget })
-          .where(eq(knowledgeRelations.id, rel.id));
+        .where(inArray(knowledgeRelations.targetId, dupeIds));
+      for (const rel of incomingRels) {
+        const nextSource = dupeIds.includes(rel.sourceId) ? canonical.id : rel.sourceId;
+        const nextTarget = canonical.id;
+        if (nextSource === nextTarget) {
+          await tx.delete(knowledgeRelations).where(eq(knowledgeRelations.id, rel.id));
+          continue;
+        }
+        const [existing] = await tx
+          .select()
+          .from(knowledgeRelations)
+          .where(
+            and(
+              eq(knowledgeRelations.sourceId, nextSource),
+              eq(knowledgeRelations.targetId, nextTarget),
+              eq(knowledgeRelations.relationType, rel.relationType),
+            ),
+          )
+          .limit(1);
+        if (existing && existing.id !== rel.id) {
+          await tx
+            .update(knowledgeRelations)
+            .set({ strength: (existing.strength ?? 1) + (rel.strength ?? 1) })
+            .where(eq(knowledgeRelations.id, existing.id));
+          await tx.delete(knowledgeRelations).where(eq(knowledgeRelations.id, rel.id));
+        } else {
+          await tx
+            .update(knowledgeRelations)
+            .set({ sourceId: nextSource, targetId: nextTarget })
+            .where(eq(knowledgeRelations.id, rel.id));
+        }
       }
-    }
 
-    await db
-      .update(knowledgeEntities)
-      .set({ summary: bestSummary, aliases: [...aliasSet], updatedAt: nowIso })
-      .where(eq(knowledgeEntities.id, canonical.id));
+      await tx
+        .update(knowledgeEntities)
+        .set({ summary: bestSummary, aliases: [...aliasSet], updatedAt: nowIso })
+        .where(eq(knowledgeEntities.id, canonical.id));
 
-    await db.delete(knowledgeEntities).where(inArray(knowledgeEntities.id, dupeIds));
+      await tx.delete(knowledgeEntities).where(inArray(knowledgeEntities.id, dupeIds));
+    });
     groupsMerged++;
     duplicatesRemoved += dupeIds.length;
   }

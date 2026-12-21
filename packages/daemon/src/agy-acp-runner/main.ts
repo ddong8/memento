@@ -21,6 +21,7 @@ import {
   acpToolDetail,
   buildAgyAcpFlags,
   clip,
+  detectStandaloneAgyQuotaBanner,
   extractAcpToolOutput,
   HallucinatedSystemMessageFilter,
   hasBackgroundEndMarker,
@@ -120,6 +121,7 @@ let totalCachedReadTokens = 0;
 let totalOutputTokens = 0;
 let hasEmittedText = false;
 let textEndsWithNewline = true;
+let currentTurnText = "";
 const streamTextFilter = new HallucinatedSystemMessageFilter();
 
 // Wakeup state machine (active after inFlightPrompts === 0 and background tasks/subagents finish)
@@ -214,6 +216,9 @@ function fail(message: string, code = 1): void {
 
 function emitFilteredText(raw: string, isWakeupChunk = false): void {
   if (!raw) return;
+  if (currentTurnText.length < 1024) {
+    currentTurnText += raw.slice(0, 1024 - currentTurnText.length);
+  }
   let chunk = raw;
   if (hasEmittedText && !textEndsWithNewline && isWakeupChunk && !wakeupEmittedText && !chunk.startsWith("\n")) {
     chunk = `\n\n${chunk}`;
@@ -283,6 +288,7 @@ function markActivity(isStreamEvent = false): void {
 
 function enterWakeup(triggerStepIdx?: number, wasCancel = false): void {
   flushStreamFilter(true);
+  currentTurnText = "";
   const now = Date.now();
   awaitingWakeup = true;
   wakeupStartedAt = now;
@@ -704,6 +710,7 @@ function sendPrompt(text: string, isSteer = false): void {
     return;
   }
   flushStreamFilter(true);
+  if (inFlightPrompts === 0) currentTurnText = "";
   if (hasEmittedText && !textEndsWithNewline) {
     emit({ kind: "text_delta", text: "\n\n" });
     textEndsWithNewline = true;
@@ -727,6 +734,29 @@ function sendPrompt(text: string, isSteer = false): void {
         if (typeof usage.inputTokens === "number") totalInputTokens += usage.inputTokens;
         if (typeof usage.cachedReadTokens === "number") totalCachedReadTokens += usage.cachedReadTokens;
         if (typeof usage.outputTokens === "number") totalOutputTokens += usage.outputTokens;
+      }
+      flushStreamFilter(false);
+      const stopReason = str(res.stopReason).trim();
+      const resErr = isObj(res.error)
+        ? str(res.error.message) || JSON.stringify(res.error)
+        : str(res.error) || str(res.message);
+      const standaloneQuota = detectStandaloneAgyQuotaBanner(currentTurnText);
+      const resQuota = resErr ? detectStandaloneAgyQuotaBanner(resErr) : undefined;
+      const isQuotaStop =
+        /quota|rate_?limit|resource_exhausted/i.test(stopReason) ||
+        Boolean(
+          stopReason &&
+            !["end_turn", "max_tokens", "max_turn_requests", "cancelled", "canceled"].includes(stopReason.toLowerCase()) &&
+            resQuota,
+        );
+      if (standaloneQuota || isQuotaStop) {
+        const quotaMsg =
+          standaloneQuota ||
+          resQuota ||
+          (resErr && !isTransientAgyError(resErr) ? resErr : "") ||
+          `Antigravity quota exhausted (stopReason=${stopReason})`;
+        fail(quotaMsg, 1);
+        return;
       }
       // Pull any transcript entries written just before end_turn (e.g. background task / subagent launch)
       pollParentTranscript();

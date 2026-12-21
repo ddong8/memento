@@ -95,10 +95,10 @@ const MediaInspectorPanel = dynamic(
   { ssr: false },
 );
 
-/** Only mounts the dynamic MediaInspectorPanel chunk once opened or when the conversation has media. */
+/** Only mounts the dynamic MediaInspectorPanel chunk once the user actually opens an active media item. */
 const ConditionalMediaInspectorPanel = memo(function ConditionalMediaInspectorPanel() {
   const inspector = useMediaInspector();
-  if (!inspector || (!inspector.isOpen && inspector.mediaList.length === 0)) {
+  if (!inspector || !inspector.isOpen || !inspector.activeMedia) {
     return null;
   }
   return <MediaInspectorPanel />;
@@ -161,6 +161,7 @@ function AskPageContent() {
   });
 
   const selection = useAskSelectionState({ askCache, initSnap, idParam, deviceParam, modeParam });
+  const selectionHandles = selection.handles;
   const {
     selectedDevice,
     executionMode,
@@ -274,7 +275,17 @@ function AskPageContent() {
     isZh,
   });
   const { quotasData, setQuotasData, refreshQuotasNowRef, conversationActiveTool, conversationRecentTools } = quotas;
-  const { persistCurrentConfig, clearPendingConfigPatch, loadConversations, activeConversation, displayConvTitle } = convActions;
+  const { scrollConversationToBottom } = scrollGestures;
+  const {
+    persistCurrentConfig,
+    clearPendingConfigPatch,
+    loadConversations,
+    performStartNewChat,
+    performTogglePinConversation,
+    performDeleteConversation,
+    activeConversation,
+    displayConvTitle,
+  } = convActions;
 
   const quotaModelId = useMemo(() => {
     if (selectedModel) return selectedModel;
@@ -293,12 +304,12 @@ function AskPageContent() {
     summarizeModeQuota(quotasData, mode, executionMode, currentModelQuota);
 
   const normalizeDeviceId = useCallback(
-    (devStr?: string | null) => normalizeDeviceIdFromList(devStr, selection.devicesRef.current),
-    [selection.devicesRef],
+    (devStr?: string | null) => normalizeDeviceIdFromList(devStr, selectionHandles.devicesRef.current),
+    [selectionHandles.devicesRef],
   );
   const applyCachedCascade = useCallback(
-    (c: Cascade, mode: ExecutionMode) => applyCascadeSnapshotToSelection(c, mode, selection, normalizeDeviceId),
-    [normalizeDeviceId, selection],
+    (c: Cascade, mode: ExecutionMode) => applyCascadeSnapshotToSelection(c, mode, selectionHandles, normalizeDeviceId),
+    [normalizeDeviceId, selectionHandles],
   );
 
   const { upsertConversationSummary, restoreCascade, loadEarlierHistoryTurns } = useAskConversationLoader({
@@ -324,14 +335,14 @@ function AskPageContent() {
     async (id: string, options?: { limit?: number; preserveScroll?: boolean; force?: boolean }) => {
       if (!id) return;
       const isSwitchingDifferentConv = Boolean(
-        selection.activeConversationIdRef.current && selection.activeConversationIdRef.current !== id,
+        selectionHandles.activeConversationIdRef.current && selectionHandles.activeConversationIdRef.current !== id,
       );
       if (rt.streamingRef.current && !options?.force && !isSwitchingDifferentConv) return;
       clearPendingConfigPatch();
       rt.beginLoadConversation(id);
       const limitToUse = options?.limit !== undefined ? options.limit : 40;
       const preserveScroll = options?.preserveScroll ?? false;
-      const gen = selection.beginRestore();
+      const gen = selectionHandles.beginRestore();
       replaceAskUrl(rt.hiddenUrlRef, `/ask?id=${id}`);
       setLastAskConversationId(id);
       try {
@@ -342,17 +353,17 @@ function AskPageContent() {
         const forceRunCheck = Boolean(options?.force || isSwitchingDifferentConv);
         if (forceRunCheck) forgetRunStatus(id);
         streamingTurnStoreRef.current.set(null);
-        selection.setHistoryOpen(false);
-        selection.setSourcesOpen(false);
+        selectionHandles.setHistoryOpen(false);
+        selectionHandles.setSourcesOpen(false);
         hydrateCachedConversationForLoad({
-          ...selection,
+          ...selectionHandles,
           id,
           preserveScroll,
           turnsRef: rt.turnsRef,
           pendingScrollToBottomRef: rt.pendingScrollToBottomRef,
           setTurns,
           applyCachedCascade,
-          scrollConversationToBottom: scrollGestures.scrollConversationToBottom,
+          scrollConversationToBottom,
         });
 
         const data = await api.getAskConversation(id, limitToUse);
@@ -372,7 +383,7 @@ function AskPageContent() {
           runStatusOk,
           preserveScroll,
           gen,
-          selection,
+          selection: selectionHandles,
           rt,
           followUpsRef,
           flushingFollowUpsRef,
@@ -383,7 +394,7 @@ function AskPageContent() {
           setTurns,
           setStreaming,
           setInput,
-          scrollConversationToBottom: scrollGestures.scrollConversationToBottom,
+          scrollConversationToBottom,
           restoreCascade,
         });
       } catch (e) {
@@ -393,7 +404,7 @@ function AskPageContent() {
             await recoverFromDeletedConversation404({
               id,
               deletedIds: deletedConversationIds,
-              removeConversation: (cid) => selection.setConversations((prev) => prev.filter((c) => c.id !== cid)),
+              removeConversation: (cid) => selectionHandles.setConversations((prev) => prev.filter((c) => c.id !== cid)),
               isStillCurrent: () => rt.lastRestoredIdRef.current === id,
               loadNext: (nextId) => void rt.loadConversationRef.current(nextId, { limit: 40 }),
               startNewChat: () => rt.startNewChatRef.current(),
@@ -401,7 +412,7 @@ function AskPageContent() {
           }
         }
       } finally {
-        selection.endRestore(gen);
+        selectionHandles.endRestore(gen);
       }
     },
     [
@@ -413,22 +424,22 @@ function AskPageContent() {
       replaceAskUrlWithRef,
       restoreCascade,
       rt,
-      scrollGestures,
-      selection,
+      scrollConversationToBottom,
+      selectionHandles,
       setInput,
       setTurns,
       upsertConversationSummary,
     ],
   );
-  const startNewChat = useCallback(() => convActions.performStartNewChat(), [convActions]);
+  const startNewChat = useCallback(() => performStartNewChat(), [performStartNewChat]);
 
   const togglePinConversation = useCallback(
-    (e: React.MouseEvent, id: string, currentPinned?: boolean) => convActions.performTogglePinConversation(e, id, currentPinned),
-    [convActions],
+    (e: React.MouseEvent, id: string, currentPinned?: boolean) => performTogglePinConversation(e, id, currentPinned),
+    [performTogglePinConversation],
   );
   const deleteConversation = useCallback(
-    (e: React.MouseEvent, id: string) => convActions.performDeleteConversation(e, id, startNewChat),
-    [convActions, startNewChat],
+    (e: React.MouseEvent, id: string) => performDeleteConversation(e, id, startNewChat),
+    [performDeleteConversation, startNewChat],
   );
   const openFromHistory = useCallback((id: string) => void loadConversation(id, { force: true }), [loadConversation]);
 
@@ -437,16 +448,16 @@ function AskPageContent() {
     () =>
       startDevicePolling({
         fetch: () => api.getDevicesFresh(),
-        current: () => selection.devicesRef.current,
-        apply: (list) => selection.applyPolledDevices(list),
+        current: () => selectionHandles.devicesRef.current,
+        apply: (list) => selectionHandles.applyPolledDevices(list),
         visible: () => (typeof document === "undefined" || document.visibilityState === "visible") && askShown(),
-        shouldPollFast: createDeviceWarmupGuard({ localDeviceId: () => selection.localDesktopDeviceIdRef.current }),
+        shouldPollFast: createDeviceWarmupGuard({ localDeviceId: () => selectionHandles.localDesktopDeviceIdRef.current }),
         subscribe: (trigger) =>
           subscribeDeviceWakeups(trigger, {
-            onLocalDeviceId: (id) => selection.applyLocalDesktopDeviceId(id),
+            onLocalDeviceId: (id) => selectionHandles.applyLocalDesktopDeviceId(id),
           }),
       }),
-    [selection],
+    [selectionHandles],
   );
 
   // Keep the bottom in view as message content or footer size changes
@@ -497,7 +508,7 @@ function AskPageContent() {
         engine?: string | null;
       },
     ) => {
-      const liveCtx = selection.getLiveActivityContext();
+      const liveCtx = selectionHandles.getLiveActivityContext();
       const cid = patch.conversationId || liveCtx.activeConversationId;
       if (!cid) return;
       const meta = resolveLiveActivityMeta({
@@ -523,7 +534,7 @@ function AskPageContent() {
         startedAtEpoch: patch.startedAtEpoch,
       });
     },
-    [rt, selection],
+    [rt, selectionHandles],
   );
 
   const handleStreamTerminalEvent = useCallback((evt: RunStreamEvent) => {
@@ -560,13 +571,13 @@ function AskPageContent() {
     setStreaming(false);
     setIsReconnecting(false);
     applyStopRunSideEffects({
-      convId: selection.getActiveConversationId(),
+      convId: selectionHandles.getActiveConversationId(),
       cache: askCache,
       clearSnapshot: clearRunningTurnSnapshot,
       postLiveActivityEnd: (convId) =>
         postNativeLiveActivity("end", { conversationId: convId, status: "cancelled", currentStep: t.ask.stoppedStep }),
     });
-  }, [postNativeLiveActivity, rt, selection, t.ask.stoppedStep]);
+  }, [postNativeLiveActivity, rt, selectionHandles, t.ask.stoppedStep]);
 
   const sendWithText = useCallback(
     async (
@@ -673,20 +684,22 @@ function AskPageContent() {
     isZh,
   });
 
+  const cascadeActions = cascade.actions;
+
   useEffect(() => {
-    const offCaps = onLiveEvent("device_capabilities", () => void cascade.reloadCapabilitiesRef.current?.(false));
+    const offCaps = onLiveEvent("device_capabilities", () => void cascadeActions.reloadCapabilitiesRef.current?.(false));
     const offDisc = onLiveEvent("device_discovery", () => {
       invalidateApiCache("/api/projects");
       refreshProjectsAfterDiscovery({
-        isRestoring: selection.isRestoringRef.current,
+        isRestoring: selectionHandles.isRestoringRef.current,
         configLocked: configLockedRef.current,
         streaming: rt.streamingRef.current,
-        modeNow: selection.executionModeRef.current,
-        selectedProjectId: selection.selectedProjectIdRef.current,
-        cwd: selection.cwdRef.current,
-        selectedDevice: selection.selectedDeviceRef.current,
-        folderDev: selection.folderDev,
-        setProjects: selection.setProjects,
+        modeNow: selectionHandles.executionModeRef.current,
+        selectedProjectId: selectionHandles.selectedProjectIdRef.current,
+        cwd: selectionHandles.cwdRef.current,
+        selectedDevice: selectionHandles.selectedDeviceRef.current,
+        folderDev: selectionHandles.folderDev,
+        setProjects: selectionHandles.setProjects,
         saveCachedProjects,
         reloadProjectsForMode: (m, d) => rt.loadProjectsRef.current?.(m, d),
       });
@@ -695,48 +708,48 @@ function AskPageContent() {
       offCaps();
       offDisc();
     };
-  }, [cascade.reloadCapabilitiesRef, rt.loadProjectsRef, rt.streamingRef, selection]);
+  }, [cascadeActions.reloadCapabilitiesRef, rt.loadProjectsRef, rt.streamingRef, selectionHandles]);
 
   const loadProjectsForMode = useCallback(
     async (mode: ExecutionMode, targetDev?: string, preferredTitle?: string) => {
       const toolId = AGENT_TOOL_ID[mode];
-      const ticket = selection.nextProjectsTicket();
-      const clearProject = selection.clearSelectedProjectAndSessions;
+      const ticket = selectionHandles.nextProjectsTicket();
+      const clearProject = selectionHandles.clearSelectedProjectAndSessions;
       if (!toolId) {
-        if (!selection.isRestoringRef.current) {
-          selection.setProjects([]);
+        if (!selectionHandles.isRestoringRef.current) {
+          selectionHandles.setProjects([]);
           clearProject();
         }
         return;
       }
-      const devToUse = targetDev !== undefined ? targetDev : selection.selectedDeviceRef.current;
-      const listDev = selection.folderDev(devToUse);
-      const startConvId = selection.activeConversationIdRef.current;
-      selection.setProjects(getCachedProjects(toolId, listDev));
+      const devToUse = targetDev !== undefined ? targetDev : selectionHandles.selectedDeviceRef.current;
+      const listDev = selectionHandles.folderDev(devToUse);
+      const startConvId = selectionHandles.activeConversationIdRef.current;
+      selectionHandles.setProjects(getCachedProjects(toolId, listDev));
       try {
         let list = (await api.listProjects(toolId, listDev)) || [];
-        if (ticket !== selection.projectsReqRef.current) return;
+        if (ticket !== selectionHandles.projectsReqRef.current) return;
         let usedCrossToolFallback = false;
         if (list.length === 0) {
           const fallbackAll = (await api.listProjects(undefined, listDev)) || [];
-          if (ticket !== selection.projectsReqRef.current) return;
+          if (ticket !== selectionHandles.projectsReqRef.current) return;
           list = fallbackAll.filter((p) => p.tool_id !== "obsidian");
           usedCrossToolFallback = true;
         }
-        const curProjId = selection.selectedProjectIdRef.current;
-        const isRestoringRef = selection.isRestoringRef;
+        const curProjId = selectionHandles.selectedProjectIdRef.current;
+        const isRestoringRef = selectionHandles.isRestoringRef;
         if (isRestoringRef.current && curProjId) {
           const merged = await fetchRestoredProjectFallback(
             list,
             curProjId,
-            () => ticket === selection.projectsReqRef.current,
-            (title) => selection.applySelectedProjectTitle(title),
+            () => ticket === selectionHandles.projectsReqRef.current,
+            (title) => selectionHandles.applySelectedProjectTitle(title),
             isUuidOrHash,
           );
           if (!merged) return;
           list = merged;
         }
-        selection.setProjects(list);
+        selectionHandles.setProjects(list);
         saveCachedProjects(toolId, listDev, list);
         // Abort auto-selection if restoring, locked (sync turnsRef check), switched conversation,
         // or if the list came from an unfiltered cross-tool fallback (never auto-pick another tool's project).
@@ -744,20 +757,20 @@ function AskPageContent() {
           isRestoringRef.current ||
           configLockedRef.current ||
           rt.turnsRef.current.length > 0 ||
-          selection.activeConversationIdRef.current !== startConvId ||
+          selectionHandles.activeConversationIdRef.current !== startConvId ||
           usedCrossToolFallback
         ) {
           return;
         }
 
-        let target = matchProjectTarget(list, curProjId, preferredTitle, selection.projectsRef.current);
+        let target = matchProjectTarget(list, curProjId, preferredTitle, selectionHandles.projectsRef.current);
         if (
           !target &&
           shouldAutoSelectDefaultProject({
             configLocked: configLockedRef.current || rt.turnsRef.current.length > 0,
             isRestoring: isRestoringRef.current,
             currentProjectId: curProjId,
-            currentCwd: selection.cwdRef.current,
+            currentCwd: selectionHandles.cwdRef.current,
             concreteDevice: isConcreteDevice(devToUse),
           })
         ) {
@@ -769,25 +782,25 @@ function AskPageContent() {
           curProjId,
           devToUse,
           listDev,
-          currentCwd: selection.cwdRef.current,
-          onSelectProject: (id, l, d) => void cascade.handleSelectProject(id, l, d),
-          setCwd: selection.setCwd,
-          setShowCwd: selection.setShowCwd,
+          currentCwd: selectionHandles.cwdRef.current,
+          onSelectProject: (id, l, d) => void cascadeActions.handleSelectProject(id, l, d),
+          setCwd: selectionHandles.setCwd,
+          setShowCwd: selectionHandles.setShowCwd,
           clearProject,
           persistCleared: () => persistCurrentConfig({ project_id: "", session_id: "", cwd: "" }),
           resolvePath: projectPathOn,
           isWithin: pathWithin,
         });
       } catch (e) {
-        if (ticket !== selection.projectsReqRef.current) return;
+        if (ticket !== selectionHandles.projectsReqRef.current) return;
         console.error("Failed to load projects:", e);
-        if (!selection.isRestoringRef.current && !configLockedRef.current && rt.turnsRef.current.length === 0) {
-          selection.setProjects([]);
+        if (!selectionHandles.isRestoringRef.current && !configLockedRef.current && rt.turnsRef.current.length === 0) {
+          selectionHandles.setProjects([]);
           clearProject();
         }
       }
     },
-    [cascade, persistCurrentConfig, rt.turnsRef, selection],
+    [cascadeActions, persistCurrentConfig, rt.turnsRef, selectionHandles],
   );
   useLayoutEffect(() => {
     rt.syncHandlers({
@@ -826,14 +839,14 @@ function AskPageContent() {
   const handleSelectSession = useCallback(
     async (sid: string) => {
       const openSessionConversation = (id: string) => {
-        selection.activateSessionConversationId(id);
+        selectionHandles.activateSessionConversationId(id);
         rt.markSessionConversationOpened(id);
         replaceAskUrl(rt.hiddenUrlRef, `/ask?id=${id}`);
         setLastAskConversationId(id);
       };
-      await cascade.performSelectSession(sid, openSessionConversation);
+      await cascadeActions.performSelectSession(sid, openSessionConversation);
     },
-    [cascade, rt, selection],
+    [cascadeActions, rt, selectionHandles],
   );
 
   useEffect(() => {
@@ -842,60 +855,96 @@ function AskPageContent() {
     }
   }, [qParam, rt, sendWithText, streaming]);
 
-  // Global keyboard shortcuts
+  // Global keyboard shortcuts (reads latest overlay/handler snapshot via ref so listener never tears down)
+  const shortcutCtxRef = useRef({
+    quotaOpen,
+    shareModalOpen: turnSel.shareModalOpen,
+    shortcutsOpen: selection.shortcutsOpen,
+    gitDiffOpen: workbench.gitDiffOpen,
+    handoffOpen: workbench.handoffOpen,
+    sourcesOpen: selection.sourcesOpen,
+    historyOpen: selection.historyOpen,
+    streaming,
+    startNewChat,
+    handleExportMarkdown: turnSel.handleExportMarkdown,
+    setGitDiffInit: workbench.setGitDiffInit,
+    setGitDiffOpen: workbench.setGitDiffOpen,
+    persistCurrentConfig,
+    stopRun,
+    isZh,
+  });
+  useLayoutEffect(() => {
+    shortcutCtxRef.current = {
+      quotaOpen,
+      shareModalOpen: turnSel.shareModalOpen,
+      shortcutsOpen: selection.shortcutsOpen,
+      gitDiffOpen: workbench.gitDiffOpen,
+      handoffOpen: workbench.handoffOpen,
+      sourcesOpen: selection.sourcesOpen,
+      historyOpen: selection.historyOpen,
+      streaming,
+      startNewChat,
+      handleExportMarkdown: turnSel.handleExportMarkdown,
+      setGitDiffInit: workbench.setGitDiffInit,
+      setGitDiffOpen: workbench.setGitDiffOpen,
+      persistCurrentConfig,
+      stopRun,
+      isZh,
+    };
+  });
+
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const executionModeRef = selection.executionModeRef;
-    const setGitDiffInit = workbench.setGitDiffInit;
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       if (!askShown()) return;
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      const cur = shortcutCtxRef.current;
       const hasOpenOverlay =
-        quotaOpen ||
-        turnSel.shareModalOpen ||
-        selection.shortcutsOpen ||
-        workbench.gitDiffOpen ||
-        workbench.handoffOpen ||
-        selection.sourcesOpen ||
+        cur.quotaOpen ||
+        cur.shareModalOpen ||
+        cur.shortcutsOpen ||
+        cur.gitDiffOpen ||
+        cur.handoffOpen ||
+        cur.sourcesOpen ||
         hasBlockingAskOverlay();
       const action = resolveAskShortcut(e, {
-        historyOpen: selection.historyOpen,
-        canStop: streaming && Boolean(rt.abortRef.current),
-        permissionModes: supportsPermissionModes(executionModeRef.current),
+        historyOpen: cur.historyOpen,
+        canStop: cur.streaming && Boolean(rt.abortRef.current),
+        permissionModes: supportsPermissionModes(selectionHandles.executionModeRef.current),
         hasOpenOverlay,
       });
       if (!action) return;
       e.preventDefault();
       runAskShortcutAction(action, {
-        startNewChat,
-        handleExportMarkdown: turnSel.handleExportMarkdown,
-        toggleHistory: () => selection.setHistoryOpen((prev) => !prev),
-        closeHistory: () => selection.setHistoryOpen(false),
+        startNewChat: cur.startNewChat,
+        handleExportMarkdown: cur.handleExportMarkdown,
+        toggleHistory: () => selectionHandles.setHistoryOpen((prev) => !prev),
+        closeHistory: () => selectionHandles.setHistoryOpen(false),
         openTerminal: () => {
-          setGitDiffInit({ tab: "terminal" });
-          workbench.setGitDiffOpen(true);
+          cur.setGitDiffInit({ tab: "terminal" });
+          cur.setGitDiffOpen(true);
         },
         openGit: () => {
-          setGitDiffInit(null);
-          workbench.setGitDiffOpen(true);
+          cur.setGitDiffInit(null);
+          cur.setGitDiffOpen(true);
         },
-        setPermissionMode: selection.setPermissionMode,
-        persistPermissionMode: (next) => persistCurrentConfig({ permission_mode: next }),
-        stopRun,
-        toggleShortcuts: () => selection.setShortcutsOpen((v) => !v),
+        setPermissionMode: selectionHandles.setPermissionMode,
+        persistPermissionMode: (next) => cur.persistCurrentConfig({ permission_mode: next }),
+        stopRun: cur.stopRun,
+        toggleShortcuts: () => selectionHandles.setShortcutsOpen((v) => !v),
         focusComposer: () => composerRef.current?.focus(),
-        isZh,
+        isZh: cur.isZh,
       });
     };
     window.addEventListener("keydown", handleGlobalKeyDown);
     return () => window.removeEventListener("keydown", handleGlobalKeyDown);
-  }, [composerRef, isZh, persistCurrentConfig, quotaOpen, rt.abortRef, selection, startNewChat, stopRun, streaming, turnSel, workbench]);
+  }, [composerRef, rt.abortRef, selectionHandles]);
 
   // Expose global task cancellation for Native App / Live Activity bridge
   useEffect(() => {
     if (typeof window === "undefined") return;
     window.__memento_stop_task = (convId?: string) => {
-      const targetId = convId || selection.activeConversationIdRef.current;
+      const targetId = convId || selectionHandles.activeConversationIdRef.current;
       if (targetId) {
         postNativeLiveActivity("end", { conversationId: targetId, status: "cancelled", currentStep: t.ask.stoppedStep });
         api.cancelAskRun(targetId).catch((err) => {
@@ -909,7 +958,7 @@ function AskPageContent() {
       delete window.__memento_stop_task;
       // Never end Live Activity on effect cleanup: runs outlive the page (R-RUN-OUTLIVES-PAGE)
     };
-  }, [postNativeLiveActivity, rt, selection, t.ask.stoppedStep]);
+  }, [postNativeLiveActivity, rt, selectionHandles, t.ask.stoppedStep]);
 
   useDesktopSnapshots({ setAttachedImages: attachments.setAttachedImages, composerRef, isZh });
 
@@ -947,25 +996,25 @@ function AskPageContent() {
     () => ({
       handleDeviceChange: stableHandleDeviceChange,
       handleCodeDeviceChange: stableHandleCodeDeviceChange,
-      handleSelectProject: cascade.handleSelectProject,
+      handleSelectProject: cascadeActions.handleSelectProject,
       handleSelectSession,
-      refreshSessionsOnOpen: cascade.refreshSessionsOnOpen,
-      reloadCapabilities: cascade.reloadCapabilities,
+      refreshSessionsOnOpen: cascadeActions.refreshSessionsOnOpen,
+      reloadCapabilities: cascadeActions.reloadCapabilities,
       persistCurrentConfig,
-      takeOverCascade: selection.takeOverCascade,
-      setCwd: selection.setCwd,
-      setShowCwd: selection.setShowCwd,
-      pinDeviceForCwd: cascade.pinDeviceForCwd,
-      setWorktreeMode: selection.setWorktreeMode,
-      setSelectedProjectId: selection.setSelectedProjectId,
-      setSelectedSessionId: selection.setSelectedSessionId,
-      setSessions: selection.setSessions,
-      setSelectedModel: selection.setSelectedModel,
-      setSelectedEffort: selection.setSelectedEffort,
-      setIsCustomModel: selection.setIsCustomModel,
-      setPermissionMode: selection.setPermissionMode,
+      takeOverCascade: selectionHandles.takeOverCascade,
+      setCwd: selectionHandles.setCwd,
+      setShowCwd: selectionHandles.setShowCwd,
+      pinDeviceForCwd: cascadeActions.pinDeviceForCwd,
+      setWorktreeMode: selectionHandles.setWorktreeMode,
+      setSelectedProjectId: selectionHandles.setSelectedProjectId,
+      setSelectedSessionId: selectionHandles.setSelectedSessionId,
+      setSessions: selectionHandles.setSessions,
+      setSelectedModel: selectionHandles.setSelectedModel,
+      setSelectedEffort: selectionHandles.setSelectedEffort,
+      setIsCustomModel: selectionHandles.setIsCustomModel,
+      setPermissionMode: selectionHandles.setPermissionMode,
     }),
-    [stableHandleDeviceChange, stableHandleCodeDeviceChange, cascade, handleSelectSession, persistCurrentConfig, selection],
+    [stableHandleDeviceChange, stableHandleCodeDeviceChange, cascadeActions, handleSelectSession, persistCurrentConfig, selectionHandles],
   );
 
   const availableModes = [

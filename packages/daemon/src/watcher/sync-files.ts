@@ -93,7 +93,14 @@ export async function syncJsonlFile(
         cachedHead = pos > 0 ? await readHead(handle) : lines;
       }
       pos += consumed;
-      if (!lines.length) continue;
+      if (!lines.length) {
+        if (pos >= size) {
+          offset = pos;
+          ctx.state.offsets.set(file, offset);
+          ctx.state.offsetsDirty = true;
+        }
+        continue;
+      }
       if (!baseMeta) {
         baseMeta = sessionMetadata(file, toolId, relPath, lines, ctx.home, cachedHead);
       } else if (toolId === "claude_code" || toolId === "workbuddy") {
@@ -197,7 +204,10 @@ export async function syncWholeFilesBatch(ctx: SyncFilesContext, items: [string,
     let s: Awaited<ReturnType<typeof stat>>;
     let content: string;
     try {
-      if (!existsSync(file)) continue;
+      if (!existsSync(file)) {
+        ctx.queue.forgetFile(file);
+        continue;
+      }
       s = await stat(file);
       if (ctx.state.mtimes.get(file) === s.mtimeMs) continue;
       if (s.size > 20 * 1024 * 1024) {
@@ -251,7 +261,18 @@ export async function syncSqliteAcpStore(
   if (!opts?.force && sig && ctx.sqliteDbSignatures.get(dbPath) === sig) {
     return 0;
   }
-  const sessions = toolId === "opencode" ? readOpenCodeSessions(dbPath) : readKiroSessions(dbPath);
+  const prefix = `${toolId}:`;
+  const knownUpdatedMs = new Map<string, number>();
+  for (const [key, stamp] of ctx.state.sqliteSynced) {
+    if (!key.startsWith(prefix)) continue;
+    const sid = key.slice(prefix.length);
+    const colon = stamp.indexOf(":");
+    if (!sid || colon <= 0) continue;
+    const ms = Number(stamp.slice(0, colon));
+    if (Number.isFinite(ms) && ms > 0) knownUpdatedMs.set(sid, ms);
+  }
+  const sessions =
+    toolId === "opencode" ? readOpenCodeSessions(dbPath, knownUpdatedMs) : readKiroSessions(dbPath, knownUpdatedMs);
   let uploaded = 0;
   let failed = 0;
   for (const s of sessions) {

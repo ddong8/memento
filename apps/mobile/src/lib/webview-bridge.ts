@@ -8,6 +8,7 @@ export interface OfflineSnapshotItem {
 
 export interface WebViewBridgeMessage {
   type?: string;
+  id?: string;
   bg?: string;
   pageBg?: string;
   surface?: string;
@@ -111,6 +112,7 @@ export const MEMENTO_WEBVIEW_STATIC_PROPS = {
   keyboardDisplayRequiresUserAction: false,
   hideKeyboardAccessoryView: true,
   allowsInlineMediaPlayback: true,
+  injectedJavaScriptBeforeContentLoadedForMainFrameOnly: true,
   mediaCapturePermissionGrantType: "prompt" as const,
 };
 
@@ -150,40 +152,37 @@ export function computeTabBarInset(opts: {
   return height + computeTabBarBottom(opts.insetBottom, opts.platform) + TAB_BAR_TOP_CLEARANCE;
 }
 
+/** Parse `#RGB`, `#RRGGBB`, or `rgb()/rgba()` CSS color strings into an `[r, g, b]` tuple. */
+export function parseCssRgbColor(color: string): [number, number, number] | null {
+  const c = (color || "").trim();
+  const hex3 = /^#([0-9a-f]{3})$/i.exec(c);
+  if (hex3) {
+    const [r, g, b] = hex3[1].split("").map((ch) => parseInt(ch + ch, 16));
+    return [r!, g!, b!];
+  }
+  const hex6 = /^#([0-9a-f]{6})$/i.exec(c);
+  if (hex6) {
+    const n = parseInt(hex6[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  const rgb = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(c);
+  if (rgb) {
+    return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+  }
+  return null;
+}
+
 /**
  * Blend a CSS color (`#RGB`, `#RRGGBB`, `rgb()`, `rgba()`) with black by `ratio` (0..1)
  * so the native status-bar safe area dims in sync when a WebView modal/drawer backdrop opens.
  */
 export function blendColorWithBlack(color: string, ratio = 0.55): string {
   const factor = Math.max(0, Math.min(1, 1 - ratio));
-  const c = (color || "").trim();
-  let r: number | null = null;
-  let g: number | null = null;
-  let b: number | null = null;
-
-  const hex3 = /^#([0-9a-f]{3})$/i.exec(c);
-  if (hex3) {
-    [r, g, b] = hex3[1].split("").map((ch) => parseInt(ch + ch, 16));
-  } else {
-    const hex6 = /^#([0-9a-f]{6})$/i.exec(c);
-    if (hex6) {
-      const n = parseInt(hex6[1], 16);
-      r = (n >> 16) & 255;
-      g = (n >> 8) & 255;
-      b = n & 255;
-    } else {
-      const rgb = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(c);
-      if (rgb) {
-        r = Number(rgb[1]);
-        g = Number(rgb[2]);
-        b = Number(rgb[3]);
-      }
-    }
-  }
-
-  if (r === null || g === null || b === null) {
+  const parsed = parseCssRgbColor(color);
+  if (!parsed) {
     return "#09080E";
   }
+  const [r, g, b] = parsed;
   const toHex = (v: number) => Math.round(Math.max(0, Math.min(255, v * factor))).toString(16).padStart(2, "0");
   return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
 }

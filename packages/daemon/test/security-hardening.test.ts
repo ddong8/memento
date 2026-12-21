@@ -483,6 +483,16 @@ describe("P0-11a: Enterprise MDM policy enforcement across managed-policy, p2p, 
         expect(byReq("r-fstat")).toMatchObject({ type: "file_stat_resp", exists: false });
         expect(String(byReq("r-fstat")?.error)).toContain("敏感凭据");
         expect(String(byReq("r-fchunk")?.error)).toContain("敏感凭据");
+
+        // 9. git_worktree_merge_req & git_worktree_cleanup_req blocked by taskRefusal("agent") when remote_tasks="none"
+        resetManagedPolicy(parseManagedPolicy(JSON.stringify({ remote_tasks: "none", allowed_roots: [allowed] })));
+        dispatch({ type: "git_worktree_merge_req", req_id: "r-wt-merge", worktree_path: repoDir });
+        dispatch({ type: "git_worktree_cleanup_req", req_id: "r-wt-clean", worktree_path: repoDir });
+        await new Promise((r) => setTimeout(r, 40));
+        expect(byReq("r-wt-merge")).toMatchObject({ type: "git_resp", ok: false });
+        expect(String(byReq("r-wt-merge")?.error)).toBeTruthy();
+        expect(byReq("r-wt-clean")).toMatchObject({ type: "git_resp", ok: false });
+        expect(String(byReq("r-wt-clean")?.error)).toBeTruthy();
       } finally {
         client.dispose();
       }

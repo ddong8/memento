@@ -3,6 +3,8 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type Dispatch,
@@ -241,35 +243,51 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
     };
   }, []);
 
+  const capsSyncRef = useRef({ executionMode, selectedDevice, selectedModel, isCustomModel, isZh });
+  const sessionsRef = useRef(sessions);
+  const conversationsRef = useRef(conversations);
+  useLayoutEffect(() => {
+    capsSyncRef.current = { executionMode, selectedDevice, selectedModel, isCustomModel, isZh };
+    sessionsRef.current = sessions;
+    conversationsRef.current = conversations;
+  });
+
   const reloadCapabilities = useCallback(
     async (manual = false) => {
-      if (executionMode === "ai" || executionMode === "shell") {
+      const {
+        executionMode: curMode,
+        selectedDevice: curDevice,
+        selectedModel: curModel,
+        isCustomModel: curCustom,
+        isZh: curZh,
+      } = capsSyncRef.current;
+      if (curMode === "ai" || curMode === "shell") {
         setCapabilities(null);
         return;
       }
-      const immediate = getImmediateCapabilities(executionMode, selectedDevice);
+      const immediate = getImmediateCapabilities(curMode, curDevice);
       if (immediate) {
         setCapabilities(immediate);
       }
       if (manual) {
         setIsRefreshingCaps(true);
         showInAppToast(
-          isZh ? "已即时同步最新模型" : "Models Synced",
-          isZh
+          curZh ? "已即时同步最新模型" : "Models Synced",
+          curZh
             ? `已就绪 ${immediate?.models?.length || 0} 个可用模型 (零延迟)`
             : `Ready with ${immediate?.models?.length || 0} models`,
         );
       }
       const ticket = ++capsReqRef.current;
       try {
-        const data = await api.getAgentCapabilities(executionMode, selectedDevice, manual);
+        const data = await api.getAgentCapabilities(curMode, curDevice, manual);
         if (ticket !== capsReqRef.current) return;
         if (data) {
-          saveCapabilitiesCache(executionMode, selectedDevice, data);
+          saveCapabilitiesCache(curMode, curDevice, data);
           setCapabilities(data);
-          if (!isCustomModel) {
-            const hasModel = (data.models || []).some((m) => m.id === selectedModel);
-            if (!hasModel && selectedModel !== "") {
+          if (!curCustom) {
+            const hasModel = (data.models || []).some((m) => m.id === curModel);
+            if (!hasModel && curModel !== "") {
               setSelectedModel("");
             }
           }
@@ -278,8 +296,8 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
         console.warn("Failed to load agent capabilities:", err);
         if (manual && !immediate) {
           showInAppToast(
-            isZh ? "模型列表已刷新" : "Refreshed",
-            isZh ? "已加载默认推荐模型列表" : "Default model list loaded",
+            curZh ? "模型列表已刷新" : "Refreshed",
+            curZh ? "已加载默认推荐模型列表" : "Default model list loaded",
           );
         }
       } finally {
@@ -288,7 +306,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
         }
       }
     },
-    [capsReqRef, executionMode, isCustomModel, isZh, selectedDevice, selectedModel, setCapabilities, setSelectedModel],
+    [capsReqRef, setCapabilities, setSelectedModel],
   );
 
   const reloadCapabilitiesRef = useRef<((manual?: boolean) => Promise<void>) | null>(null);
@@ -537,7 +555,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
       let dev = explicitDev !== undefined ? explicitDev : selectedDeviceRef.current;
       let pinned = false;
       if (!isConcreteDevice(dev) && dev !== "ask_only") {
-        const home = homeDeviceOf(proj, devices);
+        const home = homeDeviceOf(proj, devicesRef.current);
         if (home) {
           dev = home.device_id;
           setSelectedDevice(dev);
@@ -583,7 +601,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
     [
       codeDeviceRef,
       configLockedRef,
-      devices,
+      devicesRef,
       executionModeRef,
       folderDev,
       isRestoringRef,
@@ -823,7 +841,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
         }
         return;
       }
-      const targetSession = sessions.find((s) => (s.session_id || s.conversation_id) === sid);
+      const targetSession = sessionsRef.current.find((s) => (s.session_id || s.conversation_id) === sid);
       const ranOn = targetSession?.device_id ? normalizeDeviceId(targetSession.device_id) : "";
       if (isConcreteDevice(ranOn) && ranOn !== selectedDeviceRef.current) {
         setSelectedDevice(ranOn);
@@ -840,7 +858,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
         setShowCwd(Boolean(folder));
       }
       if (!targetSession) {
-        const matchedAskConv = conversations.find((c) => c.config?.session_id === sid || c.id === sid);
+        const matchedAskConv = conversationsRef.current.find((c) => c.config?.session_id === sid || c.id === sid);
         if (matchedAskConv) {
           openSessionConversation(matchedAskConv.id);
           void loadConversation(matchedAskConv.id, { limit: 40 });
@@ -863,7 +881,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
 
       if (superseded()) return;
       detachStream();
-      const matchedAskConv = conversations.find((c) => c.config?.session_id === sid || c.id === sid);
+      const matchedAskConv = conversationsRef.current.find((c) => c.config?.session_id === sid || c.id === sid);
       const applySessionConversationDetail = (detail: AskConversationDetail): boolean => {
         const detailTurns = (detail.turns || []) as Turn[];
         setHasMoreTurns(Boolean(detail.has_more));
@@ -940,7 +958,6 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
       attachRunRef,
       cascadeGenRef,
       codeDeviceRef,
-      conversations,
       cwdRef,
       detachStream,
       executionModeRef,
@@ -953,7 +970,6 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
       scrollConversationToBottom,
       selectedDeviceRef,
       selectedProjectIdRef,
-      sessions,
       setCodeDevice,
       setCompactMode,
       setCwd,
@@ -1076,7 +1092,32 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
     turnsRef,
   ]);
 
+  const actions = useMemo(
+    () => ({
+      reloadCapabilities,
+      reloadCapabilitiesRef,
+      refreshSessionsOnOpen,
+      handleSelectProject,
+      performDeviceChange,
+      performCodeDeviceChange,
+      performSelectMode,
+      pinDeviceForCwd,
+      performSelectSession,
+    }),
+    [
+      reloadCapabilities,
+      refreshSessionsOnOpen,
+      handleSelectProject,
+      performDeviceChange,
+      performCodeDeviceChange,
+      performSelectMode,
+      pinDeviceForCwd,
+      performSelectSession,
+    ],
+  );
+
   return {
+    actions,
     isRefreshingCaps,
     reloadCapabilities,
     reloadCapabilitiesRef,

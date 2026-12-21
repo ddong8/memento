@@ -73,8 +73,10 @@ const failed = (what: string, e: unknown): Text => ({
 });
 
 const LIST_CACHE_TTL_MS = 15_000;
+const SKILL_CACHE_TTL_MS = 30_000;
 const projectsCache = new WeakMap<RemoteClient, { baseUrl: string; at: number; items: Json[] }>();
 const devicesCache = new WeakMap<RemoteClient, { baseUrl: string; at: number; items: Json[] }>();
+const skillsCache = new WeakMap<RemoteClient, { baseUrl: string; at: number; items: Json[] }>();
 
 async function cachedProjects(remote: RemoteClient): Promise<Json[]> {
   const now = Date.now();
@@ -91,6 +93,15 @@ async function cachedDevices(remote: RemoteClient, force = false): Promise<Json[
   if (!force && hit && hit.baseUrl === remote.baseUrl && now - hit.at < LIST_CACHE_TTL_MS) return hit.items;
   const items = await remote.get<Json[]>("/api/devices");
   devicesCache.set(remote, { baseUrl: remote.baseUrl, at: now, items });
+  return items;
+}
+
+async function cachedSkills(remote: RemoteClient): Promise<Json[]> {
+  const now = Date.now();
+  const hit = skillsCache.get(remote);
+  if (hit && hit.baseUrl === remote.baseUrl && now - hit.at < SKILL_CACHE_TTL_MS) return hit.items;
+  const items = arr((await remote.get<Json>("/api/skills")).published);
+  skillsCache.set(remote, { baseUrl: remote.baseUrl, at: now, items });
   return items;
 }
 
@@ -170,6 +181,11 @@ const DOC_OPENING_CHARS = 400;
 const DEFAULT_OPEN_MAX_CHARS = 24_000;
 const DEFAULT_CONVERSATION_MAX_CHARS = 32_000;
 const DEFAULT_CONTEXT_MAX_CHARS = 24_000;
+const DEFAULT_BLUEPRINT_MAX_CHARS = 24_000;
+const DEFAULT_SEARCH_MAX_TOKENS = 4_000;
+const MAX_SEARCH_SNIPPET_CHARS = 3_000;
+const MAX_WAIT_ALL_REPORT_CHARS = 32_000;
+const DEFAULT_IDENTITY_MAX_CHARS = 32_000;
 
 /** The whole lines of `md` that fit in `max` characters (at least the first line, cut). */
 function opening(md: string, max: number): string {
@@ -384,17 +400,42 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION, op
         try {
           const results = await remote.search(query, limit ?? 5, tool_filter, days, max_tokens);
           if (!results.length) return text("No matching memories found.");
-          return text(
-            results
-              .map(
-                (r, i) =>
-                  `## Result ${i + 1}: ${s(r.title) || s(r.relative_path) || "Untitled"} (${s(r.tool_id)})\n` +
-                  `**Source**: ${s(r.relative_path)}\n**Date**: ${day(r.happened_at || r.synced_at)}\n` +
-                  (r.id ? `**Doc id**: \`${s(r.id)}\`\n` : "") +
-                  `\n${s(r.snippet)}\n`,
-              )
-              .join("\n---\n\n"),
-          );
+          const tokenBudget = max_tokens ?? DEFAULT_SEARCH_MAX_TOKENS;
+          const charBudget = Math.max(400, tokenBudget * 4);
+          const rendered: string[] = [];
+          let usedChars = 0;
+          let truncated = false;
+          const sepLen = "\n---\n\n".length;
+
+          for (let i = 0; i < results.length; i++) {
+            const r = results[i]!;
+            const header =
+              `## Result ${i + 1}: ${s(r.title) || s(r.relative_path) || "Untitled"} (${s(r.tool_id)})\n` +
+              `**Source**: ${s(r.relative_path)}\n**Date**: ${day(r.happened_at || r.synced_at)}\n` +
+              (r.id ? `**Doc id**: \`${s(r.id)}\`\n` : "");
+            const rawSnippet = s(r.snippet);
+            const remainingBudget = charBudget - usedChars - (rendered.length > 0 ? sepLen : 0) - header.length - 4;
+            if (rendered.length > 0 && remainingBudget < 80) {
+              truncated = true;
+              break;
+            }
+            const snippetCap = Math.min(MAX_SEARCH_SNIPPET_CHARS, Math.max(120, remainingBudget));
+            const clipped = rawSnippet.length > snippetCap ? `${opening(rawSnippet, snippetCap)}…` : rawSnippet;
+            if (rawSnippet.length > snippetCap) truncated = true;
+            const block = `${header}\n${clipped}\n`;
+            rendered.push(block);
+            usedChars += (rendered.length > 1 ? sepLen : 0) + block.length;
+            if (usedChars >= charBudget && i + 1 < results.length) {
+              truncated = true;
+              break;
+            }
+          }
+
+          let out = rendered.join("\n---\n\n");
+          if (truncated) {
+            out += `\n\n_已按 max_tokens=${tokenBudget} 预算截断（显示 ${rendered.length}/${results.length} 条）；如需查看完整原文请调用 \`memory_open(doc_id)\`。_`;
+          }
+          return text(out);
         } catch (e) {
           return failed("Search failed", e);
         }
@@ -500,22 +541,29 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION, op
           section: nonEmptyString(100)
             .optional()
             .describe('"summary" (default), "all", section numbers ("3","4,6.5"), or "business"/"business:3"/"business:all"'),
+          max_chars: z.number().int().min(200).max(200_000).optional().describe("Char budget (default 24000)"),
         },
       },
-      async ({ project_name, recent_conversations = 10, section = "summary" }) => {
+      async ({ project_name, recent_conversations = 10, section = "summary", max_chars = DEFAULT_BLUEPRINT_MAX_CHARS }) => {
+        const budget = Math.max(200, Math.floor(max_chars));
+        const capOutput = (raw: string): string => {
+          if (raw.length <= budget) return raw;
+          const trimmed = opening(raw, Math.max(100, budget - 180));
+          return `${trimmed}\n\n_蓝图输出已按 ${budget} 字符预算截断（原文共 ${raw.length} 字符）；请传更精确的 \`section\`（如 "3" / "business:3"）或增大 \`max_chars\` 查看更多。_`;
+        };
         const wantBusiness = /^business/i.test(section.trim());
         const onlySections = !wantBusiness && !["summary", "all", "full", ""].includes(section.trim().toLowerCase());
         if (["me", "user", "global", "个人", "用户", "user_blueprint"].includes(project_name.trim().toLowerCase())) {
           try {
             const ubp = await remote.get<Json>("/api/profile/blueprint");
             const md = s(ubp.markdown);
-            if (md) return text(blueprintSection(md, section));
+            if (md) return text(capOutput(blueprintSection(md, section)));
             const localMd = readLocalUserBlueprint();
-            if (localMd) return text(blueprintSection(localMd, section));
+            if (localMd) return text(capOutput(blueprintSection(localMd, section)));
             return text("No user blueprint found yet (neither on the server nor at ~/.memento/USER_BLUEPRINT.md).");
           } catch (e) {
             const localMd = readLocalUserBlueprint();
-            if (localMd) return text(blueprintSection(localMd, section));
+            if (localMd) return text(capOutput(blueprintSection(localMd, section)));
             return failed("User blueprint fetch failed", e);
           }
         }
@@ -528,7 +576,10 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION, op
         if (!match) return text(`No project found matching '${project_name}'.`);
         let bp: Json;
         try {
-          bp = await remote.get<Json>(`/api/projects/${encodeURIComponent(s(match.id))}/blueprint`, { recent_convs: recent_conversations });
+          const effectiveRecentConvs = wantBusiness || onlySections ? 0 : recent_conversations;
+          bp = await remote.get<Json>(`/api/projects/${encodeURIComponent(s(match.id))}/blueprint`, {
+            recent_convs: effectiveRecentConvs,
+          });
         } catch (e) {
           return failed("Blueprint fetch failed", e);
         }
@@ -561,12 +612,12 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION, op
         }
         const uncovered = arr(bp.business_uncovered_rules).map((r) => s(r));
         if (wantBusiness) {
-          if (businessBp) return text(`${out[0]}\n\n${businessSection(businessBp, section, uncovered)}`);
+          if (businessBp) return text(capOutput(`${out[0]}\n\n${businessSection(businessBp, section, uncovered)}`));
           const rules = uncovered.length ? `\n\n用户给这个项目定的规则（${uncovered.length} 条）：\n${uncovered.map((r) => `- ${r}`).join("\n")}` : "";
-          return text(`${out[0]}\n\nNo BUSINESS_BLUEPRINT.md for this project yet (the project page can send an agent to write one; or run \`project_blueprint.mjs --business-init\` in the repo).${rules}`);
+          return text(capOutput(`${out[0]}\n\nNo BUSINESS_BLUEPRINT.md for this project yet (the project page can send an agent to write one; or run \`project_blueprint.mjs --business-init\` in the repo).${rules}`));
         }
         if (onlySections) {
-          return text(codebaseBp ? `${out[0]}\n\n${blueprintSection(codebaseBp, section)}` : `${out[0]}\n\nNo codebase blueprint for this project yet.`);
+          return text(capOutput(codebaseBp ? `${out[0]}\n\n${blueprintSection(codebaseBp, section)}` : `${out[0]}\n\nNo codebase blueprint for this project yet.`));
         }
         if (codebaseBp) {
           out.push("## Living Codebase Architecture Blueprint", "", blueprintSection(codebaseBp, section), "");
@@ -622,7 +673,7 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION, op
             if (c.ai_summary) out.push("", s(c.ai_summary));
           }
         }
-        return text(out.join("\n"));
+        return text(capOutput(out.join("\n")));
       },
     );
 
@@ -851,7 +902,7 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION, op
       },
       async () => {
         try {
-          const projects = await remote.get<Json[]>("/api/projects");
+          const projects = await cachedProjects(remote);
           if (!projects.length) return text("No projects currently tracked in Memento.");
           return text(
             [
@@ -948,7 +999,7 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION, op
       },
       async ({ query }) => {
         try {
-          const skills = arr((await remote.get<Json>("/api/skills")).published);
+          const skills = await cachedSkills(remote);
           if (!skills.length) return text("No published skills yet.");
           if (!query) return text(skills.map((sk) => `- \`${s(sk.slug)}\` ${s(sk.title)}: ${s(sk.description)}`).join("\n"));
           const best = bestSkill(skills, query);
@@ -1293,30 +1344,38 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION, op
           const latest = new Map<string, Json>();
           let consecutiveErrors = 0;
           for (;;) {
-            const settled = await Promise.allSettled(ids.map((id) => remote.get<Json>(`/api/tasks/${encodeURIComponent(id)}`)));
-            let anyError: unknown = null;
-            let okCount = 0;
-            settled.forEach((res, i) => {
-              if (res.status === "fulfilled") {
-                latest.set(ids[i]!, res.value);
-                okCount++;
-              } else {
-                anyError = res.reason;
-              }
+            const pendingIds = ids.filter((id) => {
+              const cur = latest.get(id);
+              return !cur || !TERMINAL.has(s(cur.status));
             });
-            if (okCount === 0 && anyError) {
-              consecutiveErrors++;
-              if (consecutiveErrors >= 3 || Date.now() >= deadline) throw anyError;
-              await new Promise((r) => setTimeout(r, Math.min(1500, Math.max(200, deadline - Date.now()))));
-              continue;
-            }
-            consecutiveErrors = 0;
-            if (latest.size < ids.length) {
-              if (Date.now() >= deadline) {
-                if (anyError) throw anyError;
-              } else {
+            if (pendingIds.length > 0) {
+              const settled = await Promise.allSettled(
+                pendingIds.map((id) => remote.get<Json>(`/api/tasks/${encodeURIComponent(id)}`)),
+              );
+              let anyError: unknown = null;
+              let okCount = 0;
+              settled.forEach((res, i) => {
+                if (res.status === "fulfilled") {
+                  latest.set(pendingIds[i]!, res.value);
+                  okCount++;
+                } else {
+                  anyError = res.reason;
+                }
+              });
+              if (okCount === 0 && anyError) {
+                consecutiveErrors++;
+                if (consecutiveErrors >= 3 || Date.now() >= deadline) throw anyError;
                 await new Promise((r) => setTimeout(r, Math.min(1500, Math.max(200, deadline - Date.now()))));
                 continue;
+              }
+              consecutiveErrors = 0;
+              if (latest.size < ids.length) {
+                if (Date.now() >= deadline) {
+                  if (anyError) throw anyError;
+                } else {
+                  await new Promise((r) => setTimeout(r, Math.min(1500, Math.max(200, deadline - Date.now()))));
+                  continue;
+                }
               }
             }
             const rows = ids.map((id) => latest.get(id)).filter((r): r is Json => Boolean(r));
@@ -1324,7 +1383,21 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION, op
             const asking = rows.some((t) => !TERMINAL.has(s(t.status)) && arr(t.events).some((e) => e.kind === "question" && (e.status === "waiting" || !e.status)));
             const ready = asking || (waitMode === "any" && done > 0) || (waitMode === "all" && done >= ids.length) || Date.now() >= deadline;
             if (ready) {
-              return text(`# Tasks (${done}/${rows.length} finished${asking ? ", waiting for reply" : ""})\n\n${rows.map(taskReport).join("\n\n---\n\n")}`);
+              const header = `# Tasks (${done}/${rows.length} finished${asking ? ", waiting for reply" : ""})`;
+              const reports = rows.map((t) => ({ id: s(t.id), body: taskReport(t) }));
+              const joined = `${header}\n\n${reports.map((r) => r.body).join("\n\n---\n\n")}`;
+              if (joined.length <= MAX_WAIT_ALL_REPORT_CHARS) return text(joined);
+              const perCap = Math.max(400, Math.floor((MAX_WAIT_ALL_REPORT_CHARS - header.length - 260) / Math.max(1, reports.length)));
+              const capped = reports.map((r) =>
+                r.body.length <= perCap
+                  ? r.body
+                  : `${opening(r.body, Math.max(200, perCap - 100))}\n… _(已截断；调用 \`task_status(task_id="${r.id}")\` 查看完整输出)_`,
+              );
+              const combined = `${header}\n\n${capped.join("\n\n---\n\n")}`;
+              if (combined.length <= MAX_WAIT_ALL_REPORT_CHARS) return text(combined);
+              return text(
+                `${opening(combined, MAX_WAIT_ALL_REPORT_CHARS - 140)}\n\n_合并报告已按 ${MAX_WAIT_ALL_REPORT_CHARS} 字符上限截断；请使用 \`task_status(task_id)\` 查看单个任务完整输出。_`,
+              );
             }
             await new Promise((r) => setTimeout(r, Math.min(3000, Math.max(250, deadline - Date.now()))));
           }
@@ -1544,22 +1617,42 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION, op
         const files = await remote.get<Json[]>(`/api/tools/${encodeURIComponent(toolName)}/files`, { category: "identity" });
         if (!files.length) return `No identity files found for ${toolName}.`;
         const settled = await Promise.allSettled(files.map((f) => remote.get<Json>(`/api/documents/${encodeURIComponent(s(f.id))}`)));
-        const parts: string[] = [];
+        const docs: Array<{ id: string; title: string; content: string }> = [];
         const errors: string[] = [];
-        for (const r of settled) {
+        settled.forEach((r, idx) => {
           if (r.status === "fulfilled") {
-            parts.push(`## ${s(r.value.title)}\n\n${s(r.value.content) || "(empty)"}`);
+            docs.push({
+              id: s(r.value.id) || s(files[idx]?.id),
+              title: s(r.value.title),
+              content: s(r.value.content) || "(empty)",
+            });
           } else {
             errors.push(r.reason instanceof Error ? r.reason.message : String(r.reason));
           }
-        }
-        if (!parts.length && errors.length) {
+        });
+        if (!docs.length && errors.length) {
           throw new Error(errors.slice(0, 3).join("; "));
         }
+        const rawParts = docs.map((d) => `## ${d.title}\n\n${d.content}`);
         if (errors.length) {
-          parts.push(`_Warning: failed to load ${errors.length} identity file(s): ${errors.slice(0, 2).join("; ")}_`);
+          rawParts.push(`_Warning: failed to load ${errors.length} identity file(s): ${errors.slice(0, 2).join("; ")}_`);
         }
-        return parts.join("\n\n---\n\n");
+        const joined = rawParts.join("\n\n---\n\n");
+        if (joined.length <= DEFAULT_IDENTITY_MAX_CHARS) return joined;
+        const perDocCap = Math.max(400, Math.floor((DEFAULT_IDENTITY_MAX_CHARS - 300) / Math.max(1, docs.length)));
+        const boundedParts = docs.map((d) => {
+          const head = `## ${d.title}\n\n`;
+          const bodyCap = Math.max(200, perDocCap - head.length - 80);
+          if (d.content.length <= bodyCap) return `${head}${d.content}`;
+          const hint = d.id ? `调用 \`memory_open(doc_id="${d.id}")\` 查看全文` : "原文已截断";
+          return `${head}${opening(d.content, bodyCap)}\n… _(${hint}，原文共 ${d.content.length} 字符)_`;
+        });
+        if (errors.length) {
+          boundedParts.push(`_Warning: failed to load ${errors.length} identity file(s): ${errors.slice(0, 2).join("; ")}_`);
+        }
+        const bounded = boundedParts.join("\n\n---\n\n");
+        if (bounded.length <= DEFAULT_IDENTITY_MAX_CHARS) return bounded;
+        return `${opening(bounded, DEFAULT_IDENTITY_MAX_CHARS - 120)}\n\n_输出已按 ${DEFAULT_IDENTITY_MAX_CHARS} 字符上限截断；请调用 \`memory_open(doc_id)\` 读取单个文件全文。_`;
       }),
   );
 

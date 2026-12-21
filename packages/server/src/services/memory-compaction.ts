@@ -2,13 +2,13 @@
 // (server/server/services/memory_compaction.py).
 import { randomUUID } from "node:crypto";
 
-import { and, asc, eq, inArray, lt } from "drizzle-orm";
+import { and, asc, eq, inArray, lt, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
 import type { UserRow } from "../auth/current-user";
 import { loadSettings, type Settings } from "../config";
 import { withoutNul, type Db } from "../db/client";
-import { knowledgeEntities, knowledgeObservations, knowledgeRelations, users } from "../db/pulled/schema";
+import { knowledgeEntities, knowledgeObservations, users } from "../db/pulled/schema";
 import { callPlainChat, getAiProviders } from "./ai-provider";
 import { logServerDiagIfUnexpected } from "../diag-log";
 
@@ -115,27 +115,64 @@ export async function compactEntity(
   return oldIds.length - merged.length;
 }
 
-export async function compactStaleRelations(db: Db): Promise<number> {
-  const deleted = await db
-    .delete(knowledgeRelations)
-    .where(lt(knowledgeRelations.strength, 1.5))
-    .returning({ id: knowledgeRelations.id });
-  return deleted.length;
+export async function compactStaleRelations(
+  db: Db,
+  opts?: { batchSize?: number; maxBatches?: number },
+): Promise<number> {
+  const batchSize = Math.max(100, Math.min(20_000, Math.trunc(opts?.batchSize ?? 2000)));
+  const maxBatches = Math.max(1, Math.min(50, Math.trunc(opts?.maxBatches ?? 10)));
+  let total = 0;
+  for (let i = 0; i < maxBatches; i++) {
+    const deleted = (await db.execute(sql`
+      WITH doomed AS (
+        SELECT id FROM knowledge_relations
+        WHERE strength < 1.5
+        LIMIT ${batchSize}
+      )
+      DELETE FROM knowledge_relations kr
+      USING doomed
+      WHERE kr.id = doomed.id
+      RETURNING kr.id
+    `)) as unknown as { id: string }[];
+    const count = Array.isArray(deleted) ? deleted.length : 0;
+    total += count;
+    if (count < batchSize) break;
+  }
+  return total;
 }
 
 export async function runCompaction(db: Db, settings: Settings, redis: Redis | null) {
-  const entities = await db.select().from(knowledgeEntities).orderBy(asc(knowledgeEntities.updatedAt));
-  const ownerRows = await db.select().from(users);
-  const owners = new Map(ownerRows.map((u) => [u.id, u]));
+  const cutoffIso = new Date(Date.now() - COMPACTION_AGE_DAYS * 86400_000).toISOString();
+  const candidateRows = (await db.execute(sql`
+    SELECT entity_id
+    FROM knowledge_observations
+    WHERE observed_at < ${cutoffIso}::timestamptz
+    GROUP BY entity_id
+    HAVING count(*) >= ${MIN_OBSERVATIONS_TO_COMPACT}
+  `)) as unknown as { entity_id: string }[];
+  const candidateIds = candidateRows.map((r) => String(r.entity_id)).filter(Boolean);
 
   let totalRemoved = 0;
   let entitiesCompacted = 0;
-  for (const entity of entities) {
-    const owner = entity.userId ? owners.get(entity.userId) ?? null : null;
-    const removed = await compactEntity(db, settings, redis, entity, owner);
-    if (removed > 0) {
-      totalRemoved += removed;
-      entitiesCompacted++;
+  if (candidateIds.length) {
+    const entities = await db
+      .select()
+      .from(knowledgeEntities)
+      .where(inArray(knowledgeEntities.id, candidateIds))
+      .orderBy(asc(knowledgeEntities.updatedAt));
+    const ownerIds = [...new Set(entities.map((e) => e.userId).filter((id): id is string => Boolean(id)))];
+    const ownerRows = ownerIds.length
+      ? await db.select().from(users).where(inArray(users.id, ownerIds))
+      : [];
+    const owners = new Map(ownerRows.map((u) => [u.id, u]));
+
+    for (const entity of entities) {
+      const owner = entity.userId ? owners.get(entity.userId) ?? null : null;
+      const removed = await compactEntity(db, settings, redis, entity, owner);
+      if (removed > 0) {
+        totalRemoved += removed;
+        entitiesCompacted++;
+      }
     }
   }
   const weakRemoved = await compactStaleRelations(db);

@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, lstat, mkdir, readdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
-import { basename, dirname, join, normalize, sep } from "node:path";
+import { chmod, copyFile, lstat, mkdir, readdir, readFile, rm, stat, unlink, utimes, writeFile } from "node:fs/promises";
+import { basename, dirname, join, normalize, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
 
@@ -101,11 +101,51 @@ async function withTempIndex<T>(home: string | undefined, fn: (indexFile: string
   }
 }
 
+/**
+ * Seeds a temporary index from `start`. When `start` matches HEAD, `.git/index` exists, and no
+ * changes are staged (`git diff --cached --quiet`), copies `.git/index` (preserving its mtime for
+ * git's racy-git check) so `git add -A` reuses the file stat cache instead of re-hashing every tracked file.
+ */
+async function seedTempIndex(
+  root: string,
+  env: NodeJS.ProcessEnv | undefined,
+  indexFile: string,
+  start: string,
+): Promise<void> {
+  const e = identityEnv(env, indexFile);
+  let copied = false;
+  try {
+    const isHead =
+      start === "HEAD" ||
+      (await git(["rev-parse", "--verify", "-q", "HEAD^{commit}"], root, env)).stdout.trim() === start;
+    if (isHead) {
+      const idxPathRaw = env?.GIT_INDEX_FILE || (await git(["rev-parse", "--git-path", "index"], root, env)).stdout.trim();
+      const realIndex = idxPathRaw ? resolve(root, idxPathRaw) : "";
+      if (realIndex && existsSync(realIndex)) {
+        const staged = await git(["diff", "--cached", "--quiet"], root, env);
+        if (staged.code === 0) {
+          const st = await stat(realIndex);
+          if (st.isFile()) {
+            await copyFile(realIndex, indexFile);
+            await utimes(indexFile, st.atime, st.mtime);
+            copied = true;
+          }
+        }
+      }
+    }
+  } catch {
+    copied = false;
+  }
+  if (!copied) {
+    await gitOk(["read-tree", start], root, e);
+  }
+}
+
 /** The tree of the working directory as it is: tracked files with their edits, plus untracked ones .gitignore lets in (but not `leave`). */
 async function workingTree(root: string, env: NodeJS.ProcessEnv | undefined, home: string | undefined, start: string, leave: readonly string[] = []): Promise<string> {
   return withTempIndex(home, async (index) => {
     const e = identityEnv(env, index);
-    await gitOk(["read-tree", start], root, e);
+    await seedTempIndex(root, env, index, start);
     await gitOk(["add", "-A", "--", "."], root, e);
     if (leave.length) {
       // Out of the temporary index only: the files stay where they are on disk, untouched
@@ -434,7 +474,7 @@ export async function applyWorkspacePatch(
   if (patch.length) {
     const put = await withTempIndex(home, async (index) => {
       const e = identityEnv(env, index);
-      await gitOk(["read-tree", head], root, e);
+      await seedTempIndex(root, env, index, head);
       await gitOk(["add", "-A", "--", "."], root, e);
       const now = (await gitOk(["write-tree"], root, e)).trim();
       const r = await git(["apply", "--cached", "--binary", patchPath], root, e);

@@ -32,28 +32,58 @@ jobs:
         include:
           - name: macOS
             os: macos-latest
+            platform: darwin-arm64
             args: --mac
           - name: Windows
             os: windows-latest
+            platform: win32-x64
             args: --win
           - name: Linux
             os: ubuntu-latest
+            platform: linux-x64
             args: --linux
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
+      - name: Exclude build directories from Windows Defender
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          try {
+            $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, "C:\npm\cache") | Where-Object { $_ }
+            Add-MpPreference -ExclusionPath $paths
+            Write-Host "Excluded from Windows Defender: $($paths -join ', ')"
+          } catch {
+            Write-Host "Skipping Defender exclusion (restricted runner): $_"
+          }
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # npm cache on Linux only: a run for a tag can only restore caches saved on main, and only CI
-      # on Linux saves one there. On macOS/Windows each release just stored ~170 MB that no later
-      # release could read, crowding the repository's 10 GB of caches.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
-          package-manager-cache: ${{ matrix.os == 'ubuntu-latest' }}
-          cache: ${{ matrix.os == 'ubuntu-latest' && 'npm' || '' }}
-          cache-dependency-path: package-lock.json
+          package-manager-cache: false
+
+      - name: Resolve npm cache info (Linux / Windows)
+        id: npm-cache
+        if: matrix.os == 'ubuntu-latest' || matrix.os == 'windows-latest'
+        shell: bash
+        run: |
+          echo "dir=$(npm config get cache | tr -d '\r')" >> "$GITHUB_OUTPUT"
+          echo "arch=$(node -p 'process.arch' | tr -d '\r')" >> "$GITHUB_OUTPUT"
+
+      # Read-only npm cache restore from main (warmed by ci.yml on Linux and ts-windows-unit on Windows).
+      # actions/cache/restore prevents tag builds from saving unreadable tag-scoped caches on miss, while
+      # matching the exact key prefix actions/setup-node saves on main.
+      - name: Restore npm cache (read-only from main)
+        if: matrix.os == 'ubuntu-latest' || matrix.os == 'windows-latest'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.npm-cache.outputs.dir }}
+          key: node-cache-${{ runner.os }}-${{ steps.npm-cache.outputs.arch }}-npm-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            node-cache-${{ runner.os }}-${{ steps.npm-cache.outputs.arch }}-npm-
 
       - name: Install
         run: npm ci --workspace @memento/desktop --workspace @memento/daemon --workspace @memento/mcp --workspace @memento/core --workspace @memento/server --workspace web --include-workspace-root
@@ -69,13 +99,14 @@ jobs:
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
-      - name: Cache prebuilt pgvector (Windows)
+      # Restore prebuilt pgvector cached on main by embedded-pg.yml (works across tags).
+      # On miss, Windows falls back to building below and macOS/Linux fall back inside stage-embedded.mjs.
+      - name: Restore prebuilt pgvector (${{ matrix.platform }})
         id: pgvector-cache
-        if: runner.os == 'Windows'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: packages/server/embedded/out/win32-x64
-          key: win32-x64-pgvector-${{ env.EMBEDDED_PG }}-${{ env.PGVECTOR_VERSION }}-${{ hashFiles('packages/server/embedded/build-pgvector.ps1', 'packages/server/embedded/cmd-noautorun.c') }}
+          path: packages/server/embedded/out/${{ matrix.platform }}
+          key: ${{ matrix.platform }}-pgvector-${{ env.EMBEDDED_PG }}-${{ env.PGVECTOR_VERSION }}-${{ hashFiles('packages/server/embedded/build-pgvector.sh', 'packages/server/embedded/build-pgvector.ps1', 'packages/server/embedded/cmd-noautorun.c') }}
 
       - name: PostgreSQL 16 headers (Windows)
         if: runner.os == 'Windows' && steps.pgvector-cache.outputs.cache-hit != 'true'
@@ -99,6 +130,17 @@ jobs:
       - name: Stage embedded PostgreSQL 16 + pgvector
         run: node packages/server/embedded/stage-embedded.mjs
 
+      - name: Restore Next.js cache (Linux, read-only from main)
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/apps/web/.next/cache
+          key: ${{ runner.os }}-nextjs-${{ hashFiles('**/package-lock.json') }}-${{ hashFiles('apps/web/**.[jt]s', 'apps/web/**.[jt]sx') }}
+          restore-keys: |
+            ${{ runner.os }}-nextjs-${{ hashFiles('**/package-lock.json') }}-
+
+      # Build web natively per OS because Next.js standalone traces platform-native @img/sharp-*.node binaries.
+      # `npm run build -w web` runs its `prebuild` (`npm run build -w @memento/core`) automatically.
       - name: Build bundled web & desktop single-installer
         shell: bash
         env:
@@ -106,7 +148,6 @@ jobs:
           GIT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          npm run build -w @memento/core
           npm run build -w web
           npm run build -w @memento/desktop
           node packages/server/scripts/pack-standalone.mjs

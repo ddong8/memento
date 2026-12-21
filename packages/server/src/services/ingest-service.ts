@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, isNull, like, or, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
-import { cacheDeletePrefix } from "../cache";
+import { cacheDeletePrefixes } from "../cache";
 import type { Db } from "../db/client";
 import { conversationMessages, documents, documentVersions, projects, syncState, tools } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
@@ -549,6 +549,7 @@ export interface IngestSideEffects {
   events: Array<{ type: string; payload: Record<string, unknown>; userId: string | null }>;
   timelineSyncs: Map<string, string>; // docId -> sid
   touchToolIds: Set<string>;
+  touchProjectIds: Set<string>;
 }
 
 export function createIngestSideEffects(): IngestSideEffects {
@@ -557,15 +558,30 @@ export function createIngestSideEffects(): IngestSideEffects {
     events: [],
     timelineSyncs: new Map(),
     touchToolIds: new Set(),
+    touchProjectIds: new Set(),
   };
 }
 
 const TOOL_LAST_SYNC_TOUCH_MS = 60_000;
+const PROJECT_UPDATED_TOUCH_MS = 60_000;
+const MAX_TOUCH_TRACK_ENTRIES = 2000;
 const lastToolSyncTouch = new Map<string, number>();
+const lastProjectUpdatedTouch = new Map<string, number>();
+
+function recordTouch(map: Map<string, number>, id: string, nowMs: number): void {
+  map.delete(id);
+  map.set(id, nowMs);
+  while (map.size > MAX_TOUCH_TRACK_ENTRIES) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
 
 /**
- * Flushes cache invalidations, SSE events, timeline syncs, and throttled `tools.last_sync_at` touches
- * AFTER the ingest DB transaction commits (eliminating Redis I/O inside DB tx & hot `tools` row locks).
+ * Flushes cache invalidations, SSE events, timeline syncs, and throttled `tools.last_sync_at` /
+ * `projects.updated_at` touches AFTER the ingest DB transaction commits (eliminating Redis I/O inside
+ * DB tx & hot `tools`/`projects` row locks).
  */
 export async function flushIngestSideEffects(
   db: Db,
@@ -577,18 +593,29 @@ export async function flushIngestSideEffects(
   for (const tid of fx.touchToolIds) {
     const prev = lastToolSyncTouch.get(tid) ?? 0;
     if (nowMs - prev >= TOOL_LAST_SYNC_TOUCH_MS) {
-      lastToolSyncTouch.set(tid, nowMs);
+      recordTouch(lastToolSyncTouch, tid, nowMs);
       staleToolIds.push(tid);
     }
   }
-  if (staleToolIds.length) {
+  const staleProjectIds: string[] = [];
+  for (const pid of fx.touchProjectIds) {
+    const prev = lastProjectUpdatedTouch.get(pid) ?? 0;
+    if (nowMs - prev >= PROJECT_UPDATED_TOUCH_MS) {
+      recordTouch(lastProjectUpdatedTouch, pid, nowMs);
+      staleProjectIds.push(pid);
+    }
+  }
+  if (staleToolIds.length || staleProjectIds.length) {
     const nowIso = new Date(nowMs).toISOString();
-    await Promise.allSettled(
-      staleToolIds.map((tid) => db.update(tools).set({ lastSyncAt: nowIso }).where(eq(tools.id, tid))),
-    );
+    await Promise.allSettled([
+      ...staleToolIds.map((tid) => db.update(tools).set({ lastSyncAt: nowIso }).where(eq(tools.id, tid))),
+      ...staleProjectIds.map((pid) => db.update(projects).set({ updatedAt: nowIso }).where(eq(projects.id, pid))),
+    ]);
   }
   if (fx.cachePrefixes.size) {
-    await Promise.allSettled([...fx.cachePrefixes].map((p) => cacheDeletePrefix(redis, p)));
+    await cacheDeletePrefixes(redis, fx.cachePrefixes).catch((diagErr) => {
+      logServerDiagIfUnexpected("ingest-service.flushIngestSideEffects.cache", diagErr);
+    });
   }
   for (const ev of fx.events) {
     publishEventThrottled(ev.type, ev.payload, ev.userId);
@@ -1086,6 +1113,8 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
     `);
   }
 
+  const postDocPatch: Partial<typeof documents.$inferInsert> = {};
+
   // Antigravity annotation propagates title to parent conversation
   if (toolId === "antigravity" && relativePath.includes("annotations")) {
     const annSid = String(metadata.session_id || relativePath.split("/").pop()!.replace(".pbtxt", "")).trim();
@@ -1107,13 +1136,9 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
         .where(and(eq(documents.toolId, "antigravity"), eq(documents.category, "conversation"), or(sql`${documents.metadata}->>'session_id' = ${annSid}`, like(documents.relativePath, `%${annSid}%`))));
       if (finalTitle !== annTitle) {
         finalTitle = annTitle;
-        await db.update(documents).set({ title: annTitle }).where(eq(documents.id, docId));
+        postDocPatch.title = annTitle;
       }
     }
-  }
-
-  if (finalProjectId) {
-    await db.update(projects).set({ updatedAt: sql`now()` }).where(eq(projects.id, finalProjectId));
   }
 
   // Extract conversation messages
@@ -1132,15 +1157,15 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
       const aiCand = extractLatestAiTitle(content);
       if (aiCand && !isJunkOrUuidTitle(aiCand, sid)) {
         finalTitle = aiCand;
-        await db.update(documents).set({ title: aiCand }).where(eq(documents.id, docId));
+        postDocPatch.title = aiCand;
       } else if (isJunkOrUuidTitle(finalTitle, sid)) {
         const cand = extractCustomTitle(content, sid) || (userMsgs.length ? titleFromUserMessages(userMsgs, sid) : null);
         if (cand) {
           finalTitle = cand;
-          await db.update(documents).set({ title: cand }).where(eq(documents.id, docId));
+          postDocPatch.title = cand;
         }
       }
-      // Codex history / first_user_message supplement
+      // Codex history / first_user_message supplement (batched insert with onConflictDoNothing)
       const userHistory = Array.isArray(finalMeta.user_history) ? finalMeta.user_history : [];
       if (userHistory.length) {
         const existingRows = await db
@@ -1148,7 +1173,7 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
           .from(conversationMessages)
           .where(and(eq(conversationMessages.documentId, docId), eq(conversationMessages.role, "user")));
         const existingTexts = new Set(existingRows.map((r) => r.content));
-        let injected = 0;
+        const toInsert: (typeof conversationMessages.$inferInsert)[] = [];
         for (const entry of userHistory) {
           if (!entry || typeof entry !== "object") continue;
           const rec = entry as Record<string, unknown>;
@@ -1156,16 +1181,18 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
           const tsEpoch = Number(rec.ts ?? 0);
           if (!text || existingTexts.has(text)) continue;
           existingTexts.add(text);
-          await db.insert(conversationMessages).values({
+          toInsert.push({
             documentId: docId,
-            lineNumber: -1000 + injected,
+            lineNumber: -1000 + toInsert.length,
             messageType: "history_user_message",
             role: "user",
             content: text.replaceAll("\u0000", ""),
             metadata: {},
             timestamp: tsEpoch ? new Date(tsEpoch * 1000).toISOString() : null,
           });
-          injected++;
+        }
+        if (toInsert.length) {
+          await db.insert(conversationMessages).values(toInsert).onConflictDoNothing();
         }
       } else if (typeof finalMeta.first_user_message === "string" && finalMeta.first_user_message.trim()) {
         const [exUser] = await db
@@ -1174,15 +1201,18 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
           .where(and(eq(conversationMessages.documentId, docId), eq(conversationMessages.role, "user")))
           .limit(1);
         if (!exUser) {
-          await db.insert(conversationMessages).values({
-            documentId: docId,
-            lineNumber: 0,
-            messageType: "first_user_message",
-            role: "user",
-            content: finalMeta.first_user_message.trim().replaceAll("\u0000", ""),
-            metadata: {},
-            timestamp: prevSourceMod || nowIso,
-          });
+          await db
+            .insert(conversationMessages)
+            .values({
+              documentId: docId,
+              lineNumber: 0,
+              messageType: "first_user_message",
+              role: "user",
+              content: finalMeta.first_user_message.trim().replaceAll("\u0000", ""),
+              metadata: {},
+              timestamp: prevSourceMod || nowIso,
+            })
+            .onConflictDoNothing();
         }
       }
     }
@@ -1190,7 +1220,10 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
 
   const nextSourceMod = computeSourceTime(prevSourceMod, category, timestamp, latestMsg, now, created);
   if (nextSourceMod !== undefined) {
-    await db.update(documents).set({ sourceModifiedAt: nextSourceMod }).where(eq(documents.id, docId));
+    postDocPatch.sourceModifiedAt = nextSourceMod;
+  }
+  if (Object.keys(postDocPatch).length) {
+    await db.update(documents).set(postDocPatch).where(eq(documents.id, docId));
   }
 
   // Tool stats: avoid full `SELECT COUNT(*)` + hot `UPDATE tools` row-lock contention on every delta ingest.
@@ -1203,7 +1236,7 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
         totalFiles: sql`coalesce(${tools.totalFiles}, 0) + 1`,
       })
       .where(eq(tools.id, toolId));
-    lastToolSyncTouch.set(toolId, now.getTime());
+    recordTouch(lastToolSyncTouch, toolId, now.getTime());
   }
 
   // Sync state
@@ -1211,6 +1244,7 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
 
   const fx = params.sideEffects ?? createIngestSideEffects();
   if (!created) fx.touchToolIds.add(toolId);
+  if (finalProjectId) fx.touchProjectIds.add(finalProjectId);
 
   // Collect user cache prefixes to invalidate post-commit
   if (userId) {

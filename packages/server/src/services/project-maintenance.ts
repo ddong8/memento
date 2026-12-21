@@ -16,6 +16,7 @@ import {
 } from "./ingest-service";
 
 const lastReconcileTime = new Map<string, number>();
+const MAX_RECONCILE_TRACK = 1000;
 const RECONCILE_COOLDOWN_SEC = 120;
 let lastConsolidationTime = 0;
 const CONSOLIDATION_INTERVAL_SEC = 600;
@@ -170,7 +171,18 @@ export async function reconcileProjectDocuments(
   const now = Date.now() / 1000;
   const last = lastReconcileTime.get(targetProject.id) ?? 0;
   if (!force && now - last < RECONCILE_COOLDOWN_SEC) return 0;
+  lastReconcileTime.delete(targetProject.id);
   lastReconcileTime.set(targetProject.id, now);
+  if (lastReconcileTime.size > MAX_RECONCILE_TRACK) {
+    for (const [k, ts] of lastReconcileTime) {
+      if (now - ts >= RECONCILE_COOLDOWN_SEC) lastReconcileTime.delete(k);
+    }
+    while (lastReconcileTime.size > MAX_RECONCILE_TRACK) {
+      const oldest = lastReconcileTime.keys().next().value;
+      if (oldest === undefined) break;
+      lastReconcileTime.delete(oldest);
+    }
+  }
   if (!force && !(await cluster.tryLock(`reconcile:${targetProject.id}`, RECONCILE_COOLDOWN_SEC))) return 0;
 
   try {

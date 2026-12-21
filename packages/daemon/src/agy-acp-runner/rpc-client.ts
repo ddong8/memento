@@ -202,12 +202,17 @@ export class AcpStdioClient {
         clearTimeout(graceTimer);
         graceTimer = undefined;
       }
-      const target = proc.exitCode === null && proc.signalCode === null ? proc : proc.pid;
+      const alive = proc.exitCode === null && proc.signalCode === null;
+      const target = alive ? proc : proc.pid;
       if (!target) {
         done();
         return;
       }
-      void killProcessTree(target, force ? { force: true } : { graceMs: 150 }).finally(done);
+      const killOpts = {
+        ...(force ? { force: true } : { graceMs: 150 }),
+        ...(alive ? {} : { groupOnly: true }),
+      };
+      void killProcessTree(target, killOpts).finally(done);
     };
     if (proc.exitCode !== null || proc.signalCode !== null) {
       sweepTree(true);

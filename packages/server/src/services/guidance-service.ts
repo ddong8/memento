@@ -86,6 +86,7 @@ export interface SessionInjectionRecord {
 }
 
 const INJECTED_FALLBACK = new Map<string, { ids: string[]; expiresAt: number }>();
+const INJECTED_FALLBACK_MAX = 500;
 const SESSION_INJECTED_FALLBACK = new Map<string, { rec: SessionInjectionRecord; expiresAt: number }>();
 const SESSION_FALLBACK_MAX = 400;
 /** 48h TTL so nightly 02:20 session reviews always attribute daytime injected memories & skills. */
@@ -151,7 +152,19 @@ export async function trackInjectedMemories(
       logServerDiagIfUnexpected("guidance-service.trackInjectedMemories.L149", diagErr);
     }
   }
-  INJECTED_FALLBACK.set(key, { ids: merged, expiresAt: Date.now() + INJECTED_TTL_SEC * 1000 });
+  const now = Date.now();
+  if (INJECTED_FALLBACK.size >= INJECTED_FALLBACK_MAX) {
+    for (const [k, v] of INJECTED_FALLBACK) {
+      if (v.expiresAt < now) INJECTED_FALLBACK.delete(k);
+    }
+  }
+  INJECTED_FALLBACK.delete(key);
+  INJECTED_FALLBACK.set(key, { ids: merged, expiresAt: now + INJECTED_TTL_SEC * 1000 });
+  while (INJECTED_FALLBACK.size > INJECTED_FALLBACK_MAX) {
+    const oldest = INJECTED_FALLBACK.keys().next().value;
+    if (oldest === undefined) break;
+    INJECTED_FALLBACK.delete(oldest);
+  }
 }
 
 export async function getRecentlyInjectedMemoryIds(redis: Redis | null, userId: string): Promise<string[]> {

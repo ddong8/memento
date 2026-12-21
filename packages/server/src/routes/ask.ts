@@ -7,7 +7,7 @@ import { currentUser, type UserRow } from "../auth/current-user";
 import type { AppEnv, Deps } from "../context";
 import { withoutNul } from "../db/client";
 import { askConversations } from "../db/pulled/schema";
-import { HttpError, parseJsonObject, queryInt } from "../http";
+import { HttpError, parseJsonObject, pathUuid, queryInt } from "../http";
 import * as rateLimit from "../rate-limit";
 import { addFollowup, peekFollowups, popFollowups, removeFollowup } from "../services/ask-followups";
 import { buildMessages, classifyContinuation } from "../services/ask-prompt";
@@ -412,15 +412,16 @@ askRoutes.get("/conversations/:conv_id/stream", async (c) => {
 
 askRoutes.post("/conversations/:conv_id/followups", async (c) => {
   const user = await currentUser(c);
-  const convId = c.req.param("conv_id");
+  const convId = pathUuid(c, "conv_id");
   const body = await parseJsonObject(c);
   const text = String(body.text ?? "");
+  if (text.length > 50_000) throw new HttpError(400, "追问内容过长（最多 50000 字符）");
   return c.json({ queued: await addFollowup(user.id, convId, text) });
 });
 
 askRoutes.get("/conversations/:conv_id/followups", async (c) => {
   const user = await currentUser(c);
-  const convId = c.req.param("conv_id");
+  const convId = pathUuid(c, "conv_id");
   const takeRaw = (c.req.query("take") || "").toLowerCase();
   const take = takeRaw === "true" || takeRaw === "1" || takeRaw === "yes";
   const items = take ? await popFollowups(user.id, convId) : await peekFollowups(user.id, convId);
@@ -429,7 +430,7 @@ askRoutes.get("/conversations/:conv_id/followups", async (c) => {
 
 askRoutes.delete("/conversations/:conv_id/followups", async (c) => {
   const user = await currentUser(c);
-  const convId = c.req.param("conv_id");
+  const convId = pathUuid(c, "conv_id");
   const body = await parseJsonObject(c);
   const text = String(body.text ?? "");
   return c.json({ removed: await removeFollowup(user.id, convId, text) });
@@ -459,6 +460,9 @@ askRoutes.get("/agent/capabilities", async (c) => {
 
 const ASK_RATE_LIMIT_MAX = 60;
 const ASK_RATE_LIMIT_WINDOW = 60;
+const ASK_MAX_QUESTION_CHARS = 200_000;
+const ASK_MAX_IMAGES = 16;
+const ASK_JSON_MAX_BYTES = 16 * 1024 * 1024;
 const AI_TAIL_TURNS_LIMIT = 40;
 
 askRoutes.post("/", async (c) => {
@@ -468,10 +472,17 @@ askRoutes.post("/", async (c) => {
   const rlKey = `ask:user:${user.id}`;
   await rateLimit.check(redis, rlKey, ASK_RATE_LIMIT_MAX);
   await rateLimit.hit(redis, rlKey, ASK_RATE_LIMIT_WINDOW);
-  const body = await parseJsonObject(c);
-  const images = Array.isArray(body.images) ? body.images.filter((x): x is string => typeof x === "string") : [];
+  const body = await parseJsonObject(c, { maxBytes: ASK_JSON_MAX_BYTES });
+  const rawImages = Array.isArray(body.images) ? body.images.filter((x): x is string => typeof x === "string") : [];
+  if (rawImages.length > ASK_MAX_IMAGES) {
+    throw new HttpError(400, `单次提问最多附带 ${ASK_MAX_IMAGES} 张图片`);
+  }
+  const images = rawImages;
   const attachments = normalizeTurnAttachments(body.attachments, user.id, resolveMaxAttachmentBytes(deps.settings));
   const rawQuestion = String(body.question ?? "").trim();
+  if (rawQuestion.length > ASK_MAX_QUESTION_CHARS) {
+    throw new HttpError(413, `提问内容超过上限（最多 ${ASK_MAX_QUESTION_CHARS} 字符）`);
+  }
   const question =
     rawQuestion ||
     (attachments.length > 0

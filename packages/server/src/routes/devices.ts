@@ -4,7 +4,7 @@ import { loadDeviceLog } from "../services/device-logs";
 import { stat } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 
-import { and, desc, eq, inArray, isNull, ne, notInArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 
 import { record as recordAudit } from "../audit";
@@ -325,10 +325,7 @@ export async function purgeDeviceData(
         .where(
           and(
             eq(knowledgeEntities.userId, machine.userId),
-            notInArray(
-              knowledgeEntities.id,
-              tx.select({ entityId: knowledgeObservations.entityId }).from(knowledgeObservations).where(sql`${knowledgeObservations.entityId} IS NOT NULL`),
-            ),
+            sql`NOT EXISTS (SELECT 1 FROM knowledge_observations ko WHERE ko.entity_id = ${knowledgeEntities.id})`,
           ),
         );
       orphanEntityIds = orphanEntities.map((e) => e.id);
@@ -779,24 +776,31 @@ deviceRoutes.delete("/:device_db_id/purge", async (c) => {
   return c.json({ status: "purged", device_id: deviceDbId, name: machine.name, ...stats });
 });
 
+const ALLOWED_DEVICE_COMMANDS = new Set(["resync", "rediscover", "upload_logs", "resync_files", "session_rename"]);
+
 // 5. Queue command to device
 deviceRoutes.post("/:device_db_id/command", async (c) => {
   const user = await currentUser(c);
   const deviceDbId = pathUuid(c, "device_db_id");
-  const action = c.req.query("action") || "resync";
+  const action = (c.req.query("action") || "resync").trim();
+  if (!ALLOWED_DEVICE_COMMANDS.has(action)) {
+    throw new HttpError(400, `Unsupported device command action: ${action}`);
+  }
   const machine = await verifyDeviceOwnership(c.var.deps.db, c.var.deps.settings, deviceDbId, user);
 
   if (action === "resync") {
-    const docRows = await c.var.deps.db.select({ id: documents.id }).from(documents).where(eq(documents.machineId, deviceDbId));
-    const docIds = docRows.map((r) => r.id);
-    for (let i = 0; i < docIds.length; i += 500) {
-      const batch = docIds.slice(i, i + 500);
-      await c.var.deps.db.delete(documentEmbeddings).where(inArray(documentEmbeddings.documentId, batch));
-      await c.var.deps.db.delete(knowledgeObservations).where(inArray(knowledgeObservations.sourceDocumentId, batch));
-    }
-    if (docIds.length) {
-      await c.var.deps.db.execute(sql`UPDATE documents SET metadata = metadata - '_graph_hash' WHERE machine_id = ${deviceDbId}::uuid AND metadata ? '_graph_hash'`);
-    }
+    await c.var.deps.db.transaction(async (tx) => {
+      const docRows = await tx.select({ id: documents.id }).from(documents).where(eq(documents.machineId, deviceDbId));
+      const docIds = docRows.map((r) => r.id);
+      for (let i = 0; i < docIds.length; i += 500) {
+        const batch = docIds.slice(i, i + 500);
+        await tx.delete(documentEmbeddings).where(inArray(documentEmbeddings.documentId, batch));
+        await tx.delete(knowledgeObservations).where(inArray(knowledgeObservations.sourceDocumentId, batch));
+      }
+      if (docIds.length) {
+        await tx.execute(sql`UPDATE documents SET metadata = metadata - '_graph_hash' WHERE machine_id = ${deviceDbId}::uuid AND metadata ? '_graph_hash'`);
+      }
+    });
   }
 
   const cmdId = await enqueueCommand(machine.collectorTokenHash, action);
@@ -892,6 +896,7 @@ deviceRoutes.post("/:device_id/p2p/offer", async (c) => {
 });
 
 deviceRoutes.post("/:device_db_id/agent-login", async (c) => {
+  assertRemoteExec(c.var.deps.settings);
   const user = await currentUser(c);
   const deviceDbId = pathUuid(c, "device_db_id");
   const body = await parseJsonBody(c, agentLoginBodySchema);

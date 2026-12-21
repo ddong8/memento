@@ -195,12 +195,13 @@ describe("desktop updater (standalone feed, quit install, safe macOS script)", (
         idleInstallSeconds: 300,
         isQuitting: () => false,
         markQuitting: () => order.push("markQuitting"),
+        unmarkQuitting: vi.fn(),
         prepareForExit: async () => {
           order.push("prepareForExit:start");
           await new Promise((r) => setTimeout(r, 10));
           order.push("prepareForExit:done");
         },
-        installMac: vi.fn(async () => {}),
+        installMac: vi.fn(async () => true),
         onPendingUpdateChange: vi.fn(),
       });
 
@@ -444,7 +445,7 @@ describe("desktop updater (standalone feed, quit install, safe macOS script)", (
       .mockResolvedValueOnce({ response: 0 })
       .mockResolvedValueOnce({ response: 1 })
       .mockResolvedValueOnce({ response: 1 });
-    const installMac = vi.fn(async () => {});
+    const installMac = vi.fn(async () => true);
     const openExternal = vi.fn();
     let quitting = false;
 
@@ -468,6 +469,9 @@ describe("desktop updater (standalone feed, quit install, safe macOS script)", (
       isQuitting: () => quitting,
       markQuitting: () => {
         quitting = true;
+      },
+      unmarkQuitting: () => {
+        quitting = false;
       },
       prepareForExit: async () => {},
       installMac,
@@ -542,8 +546,9 @@ describe("desktop updater (standalone feed, quit install, safe macOS script)", (
       idleInstallSeconds: 300,
       isQuitting: () => false,
       markQuitting: vi.fn(),
+      unmarkQuitting: vi.fn(),
       prepareForExit: async () => {},
-      installMac: async () => {},
+      installMac: async () => true,
       onPendingUpdateChange: vi.fn(),
     });
 
@@ -648,8 +653,9 @@ describe("desktop updater (standalone feed, quit install, safe macOS script)", (
       idleInstallSeconds: 300,
       isQuitting: () => false,
       markQuitting: vi.fn(),
+      unmarkQuitting: vi.fn(),
       prepareForExit: async () => {},
-      installMac: async () => {},
+      installMac: async () => true,
       onPendingUpdateChange: vi.fn(),
       onProgress: (p) => progressEvents.push(p),
     });
@@ -716,8 +722,9 @@ describe("desktop updater (standalone feed, quit install, safe macOS script)", (
       idleInstallSeconds: 300,
       isQuitting: () => false,
       markQuitting: vi.fn(),
+      unmarkQuitting: vi.fn(),
       prepareForExit: async () => {},
-      installMac: async () => {},
+      installMac: async () => true,
       onPendingUpdateChange: vi.fn(),
       onProgress: (p) => progressEvents.push(p),
     });
@@ -738,5 +745,270 @@ describe("desktop updater (standalone feed, quit install, safe macOS script)", (
     expect(showMessageBox.mock.calls[1]?.[0]?.buttons).toEqual(["好"]);
 
     controller.dispose();
+  });
+
+  it("resets quitting and installInProgress, broadcasts error, notifies user, and allows retries when macOS install fails integrity check or throws", async () => {
+    const fakeUpdater = new FakeAutoUpdater();
+    fakeUpdater.checkMock.mockResolvedValue({ isUpdateAvailable: true });
+    fakeUpdater.downloadMock.mockResolvedValue(undefined);
+
+    let quitting = false;
+    const progressEvents: DesktopUpdateProgress[] = [];
+    const notifications: Array<{ title: string; body: string }> = [];
+    const pendingUpdates: Array<{ version: string; install: () => Promise<void> } | null> = [];
+    const refreshTray = vi.fn();
+    const installMac = vi
+      .fn<(info: DownloadedUpdateInfo, opts?: { relaunch?: boolean }) => Promise<boolean>>()
+      .mockResolvedValueOnce(false) // 1st attempt: integrity failure returns false
+      .mockRejectedValueOnce(new Error("sha512 checksum mismatch")) // 2nd attempt: throws
+      .mockResolvedValueOnce(true); // 3rd attempt: clean retry succeeds
+
+    const controller = new DesktopUpdateController({
+      platform: "darwin",
+      isPackaged: () => true,
+      getVersion: () => "1.0.232",
+      getServerUrl: () => "https://mem.ihasy.com",
+      getOfficialServerUrl: () => DEFAULT_OFFICIAL_SERVER_URL,
+      autoUpdater: fakeUpdater,
+      showMessageBox: vi.fn().mockResolvedValue({ response: 1 }),
+      showNotification: (title, body) => notifications.push({ title, body }),
+      openExternal: vi.fn(),
+      setProgressBar: vi.fn(),
+      setTrayTooltip: vi.fn(),
+      refreshTray,
+      runningAgentTasks: async () => 0,
+      getSystemIdleTime: () => 0,
+      isWindowFocused: () => true,
+      idleInstallSeconds: 300,
+      isQuitting: () => quitting,
+      markQuitting: () => {
+        quitting = true;
+      },
+      unmarkQuitting: () => {
+        quitting = false;
+      },
+      prepareForExit: async () => {},
+      installMac,
+      onPendingUpdateChange: (next) => pendingUpdates.push(next),
+      onProgress: (p) => progressEvents.push(p),
+    });
+
+    controller.init(0);
+    await new Promise((r) => setTimeout(r, 10));
+
+    // 1) macOS install returns false -> must NOT remain deadlocked in quitting=true or installInProgress=true
+    fakeUpdater.emit("update-downloaded", { version: "1.0.233", downloadedFile: "/tmp/bad.zip" });
+    await new Promise((r) => setTimeout(r, 10));
+    const ok1 = await controller.installDownloadedUpdate();
+    expect(ok1).toBe(false);
+    expect(quitting).toBe(false);
+    expect(controller.isInstalling).toBe(false);
+    expect(controller.hasDownloadedUpdate).toBe(false);
+    expect(pendingUpdates.at(-1)).toBeNull();
+    expect(progressEvents.at(-1)).toMatchObject({ status: "error", version: "1.0.233" });
+    expect(notifications.at(-1)?.title).toBe("更新安装失败");
+
+    // 2) macOS install throws -> must recover cleanly as well
+    fakeUpdater.emit("update-downloaded", { version: "1.0.233", downloadedFile: "/tmp/bad2.zip" });
+    await new Promise((r) => setTimeout(r, 10));
+    const ok2 = await controller.installDownloadedUpdate();
+    expect(ok2).toBe(false);
+    expect(quitting).toBe(false);
+    expect(controller.isInstalling).toBe(false);
+    expect(progressEvents.at(-1)).toEqual({
+      status: "error",
+      version: "1.0.233",
+      message: "更新包完整性校验未通过，建议重新下载（CHECKSUM）",
+    });
+
+    // 3) Subsequent valid download installs cleanly (no deadlock!)
+    fakeUpdater.emit("update-downloaded", { version: "1.0.234", downloadedFile: "/tmp/good.zip" });
+    await new Promise((r) => setTimeout(r, 10));
+    const ok3 = await controller.installDownloadedUpdate();
+    expect(ok3).toBe(true);
+    expect(quitting).toBe(true);
+    expect(installMac).toHaveBeenCalledTimes(3);
+
+    controller.dispose();
+  });
+
+  it("defers automatic and non-force update installs while agent tasks are running, and allows explicit force override", async () => {
+    vi.useFakeTimers();
+    try {
+      const fakeUpdater = new FakeAutoUpdater();
+      fakeUpdater.checkMock.mockResolvedValue({ isUpdateAvailable: false });
+      fakeUpdater.downloadMock.mockResolvedValue(undefined);
+
+      let activeTasks = 2;
+      let quitting = false;
+      let pendingInstall: (() => Promise<void>) | null = null;
+      const showMessageBox = vi.fn();
+      const showNotification = vi.fn();
+      const installMac = vi.fn(async () => true);
+
+      const controller = new DesktopUpdateController({
+        platform: "darwin",
+        isPackaged: () => true,
+        getVersion: () => "1.0.232",
+        getServerUrl: () => "https://mem.ihasy.com",
+        getOfficialServerUrl: () => DEFAULT_OFFICIAL_SERVER_URL,
+        autoUpdater: fakeUpdater,
+        showMessageBox,
+        showNotification,
+        openExternal: vi.fn(),
+        setProgressBar: vi.fn(),
+        setTrayTooltip: vi.fn(),
+        refreshTray: vi.fn(),
+        runningAgentTasks: async () => activeTasks,
+        getSystemIdleTime: () => 600,
+        isWindowFocused: () => false,
+        idleInstallSeconds: 300,
+        isQuitting: () => quitting,
+        markQuitting: () => {
+          quitting = true;
+        },
+        unmarkQuitting: () => {
+          quitting = false;
+        },
+        prepareForExit: async () => {},
+        installMac,
+        onPendingUpdateChange: (next) => {
+          pendingInstall = next?.install ?? null;
+        },
+      });
+
+      controller.init(0);
+      await vi.advanceTimersByTimeAsync(10);
+
+      fakeUpdater.emit("update-downloaded", { version: "1.0.233", downloadedFile: "/tmp/ok.zip" });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(pendingInstall).toBeTypeOf("function");
+
+      // 1) Automatic install trigger while 2 tasks are running: MUST NOT silently restart or pop dialog
+      const autoRes = await controller.installDownloadedUpdate({ automatic: true });
+      expect(autoRes).toBe(false);
+      expect(quitting).toBe(false);
+      expect(controller.isInstalling).toBe(false);
+      expect(installMac).not.toHaveBeenCalled();
+      expect(showMessageBox).not.toHaveBeenCalled();
+
+      // 2) Tray/user non-force install trigger while 2 tasks are running: shows clear dialog; "稍后" (2) aborts cleanly
+      showMessageBox.mockResolvedValueOnce({ response: 2 });
+      await pendingInstall!();
+      expect(showMessageBox).toHaveBeenCalledTimes(1);
+      expect(showMessageBox.mock.calls[0]?.[0]?.detail).toContain("当前有 2 个智能体任务正在运行");
+      expect(quitting).toBe(false);
+      expect(installMac).not.toHaveBeenCalled();
+
+      // 3) Tray/user selects "任务结束后再安装" (0): defers cleanly, then installs once tasks reach 0
+      showMessageBox.mockResolvedValueOnce({ response: 0 });
+      await pendingInstall!();
+      expect(quitting).toBe(false);
+      expect(installMac).not.toHaveBeenCalled();
+      expect(showNotification).toHaveBeenCalledWith("任务结束后自动更新", expect.stringContaining("2 个任务"));
+
+      // Still 1 task running -> deferred timer must NOT restart yet
+      activeTasks = 1;
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(installMac).not.toHaveBeenCalled();
+
+      // Tasks finished (0) -> deferred timer installs automatically
+      activeTasks = 0;
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(installMac).toHaveBeenCalledTimes(1);
+      expect(quitting).toBe(true);
+
+      // 4) Explicit force override bypasses running tasks guard immediately
+      quitting = false;
+      activeTasks = 3;
+      installMac.mockClear();
+      showMessageBox.mockClear();
+      const ctrlForce = new DesktopUpdateController({
+        platform: "darwin",
+        isPackaged: () => true,
+        getVersion: () => "1.0.232",
+        getServerUrl: () => "https://mem.ihasy.com",
+        getOfficialServerUrl: () => DEFAULT_OFFICIAL_SERVER_URL,
+        autoUpdater: fakeUpdater,
+        showMessageBox,
+        showNotification,
+        openExternal: vi.fn(),
+        setProgressBar: vi.fn(),
+        setTrayTooltip: vi.fn(),
+        refreshTray: vi.fn(),
+        runningAgentTasks: async () => activeTasks,
+        getSystemIdleTime: () => 0,
+        isWindowFocused: () => true,
+        idleInstallSeconds: 300,
+        isQuitting: () => quitting,
+        markQuitting: () => {
+          quitting = true;
+        },
+        unmarkQuitting: () => {
+          quitting = false;
+        },
+        prepareForExit: async () => {},
+        installMac,
+        onPendingUpdateChange: vi.fn(),
+      });
+      ctrlForce.init(0);
+      await vi.advanceTimersByTimeAsync(10);
+      fakeUpdater.emit("update-downloaded", { version: "1.0.234", downloadedFile: "/tmp/ok2.zip" });
+      await vi.advanceTimersByTimeAsync(10);
+
+      // Dialog "立即强制重启" (response: 1) also overrides and restarts
+      showMessageBox.mockResolvedValueOnce({ response: 1 });
+      const forcedViaDialog = await ctrlForce.installDownloadedUpdate();
+      expect(forcedViaDialog).toBe(true);
+      expect(showMessageBox).toHaveBeenCalledTimes(1);
+      expect(installMac).toHaveBeenCalledTimes(1);
+
+      // Direct `{ force: true }` skips dialog entirely
+      quitting = false;
+      installMac.mockClear();
+      showMessageBox.mockClear();
+      const ctrlDirectForce = new DesktopUpdateController({
+        platform: "darwin",
+        isPackaged: () => true,
+        getVersion: () => "1.0.232",
+        getServerUrl: () => "https://mem.ihasy.com",
+        getOfficialServerUrl: () => DEFAULT_OFFICIAL_SERVER_URL,
+        autoUpdater: fakeUpdater,
+        showMessageBox,
+        showNotification,
+        openExternal: vi.fn(),
+        setProgressBar: vi.fn(),
+        setTrayTooltip: vi.fn(),
+        refreshTray: vi.fn(),
+        runningAgentTasks: async () => activeTasks,
+        getSystemIdleTime: () => 0,
+        isWindowFocused: () => true,
+        idleInstallSeconds: 300,
+        isQuitting: () => quitting,
+        markQuitting: () => {
+          quitting = true;
+        },
+        unmarkQuitting: () => {
+          quitting = false;
+        },
+        prepareForExit: async () => {},
+        installMac,
+        onPendingUpdateChange: vi.fn(),
+      });
+      ctrlDirectForce.init(0);
+      await vi.advanceTimersByTimeAsync(10);
+      fakeUpdater.emit("update-downloaded", { version: "1.0.235", downloadedFile: "/tmp/ok3.zip" });
+      await vi.advanceTimersByTimeAsync(10);
+      const directForced = await ctrlDirectForce.installDownloadedUpdate({ force: true });
+      expect(directForced).toBe(true);
+      expect(showMessageBox).not.toHaveBeenCalled();
+      expect(installMac).toHaveBeenCalledTimes(1);
+
+      controller.dispose();
+      ctrlForce.dispose();
+      ctrlDirectForce.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

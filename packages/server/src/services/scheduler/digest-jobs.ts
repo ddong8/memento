@@ -1,9 +1,9 @@
 // Content & indexing scheduled jobs: daily digest, knowledge retry, title backfill, tsvector backfill.
 import { randomUUID } from "node:crypto";
 
-import { and, asc, desc, eq, gte, inArray, isNull, lt, notLike, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, notLike, sql, type SQL } from "drizzle-orm";
 
-import { conversationMessages, dailySummaries, documents, documentSearch } from "../../db/pulled/schema";
+import { conversationMessages, dailySummaries, documents } from "../../db/pulled/schema";
 import { generateDailySummaryFromDigests } from "../ai-summary";
 import { extractKnowledgeFromDocument } from "../graph-service";
 import {
@@ -257,7 +257,7 @@ export async function runTitleBackfill(deps: SchedulerDeps): Promise<{ scanned: 
   return { scanned, healed };
 }
 
-// 19) tsvector-backfill (25 4 * * *)
+// 19) tsvector-backfill (25 4 * * *) — batched multi-row INSERT per 100-doc chunk
 export async function runTsvectorBackfill(deps: SchedulerDeps) {
   let total = 0;
   let updated = 0;
@@ -270,14 +270,19 @@ export async function runTsvectorBackfill(deps: SchedulerDeps) {
       LIMIT 100
     `)) as unknown as { id: string; title: string | null; content: string | null }[];
     if (!rows.length) break;
+    const tuples: SQL[] = [];
     for (const r of rows) {
       total++;
       const tsvInput = tokenizeForIndex(`${r.title || ""} ${r.content || ""}`);
-      await deps.db
-        .insert(documentSearch)
-        .values({ documentId: String(r.id), contentTsv: sql`to_tsvector('simple', ${tsvInput})` as unknown as string })
-        .onConflictDoNothing({ target: documentSearch.documentId });
-      updated++;
+      tuples.push(sql`(${String(r.id)}::uuid, to_tsvector('simple', ${tsvInput}))`);
+    }
+    if (tuples.length) {
+      await deps.db.execute(sql`
+        INSERT INTO document_search (document_id, content_tsv)
+        VALUES ${sql.join(tuples, sql`, `)}
+        ON CONFLICT (document_id) DO NOTHING
+      `);
+      updated += tuples.length;
     }
   }
   return { scanned: total, updated };

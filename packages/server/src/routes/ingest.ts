@@ -6,7 +6,7 @@ import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import type { Redis } from "ioredis";
 
-import { cacheDeletePrefix } from "../cache";
+import { cacheDeletePrefixes } from "../cache";
 import { verifyCollectorToken } from "../auth/current-user";
 import { loadSettings } from "../config";
 import type { AppEnv } from "../context";
@@ -373,7 +373,9 @@ ingestRoutes.post("/discovery", async (c) => {
       `projects:list:v2:${user.id}:`,
       `dashboard:${user.id}:`,
     ];
-    await Promise.all(bustPrefixes.map((p) => cacheDeletePrefix(r, p).catch(() => 0)));
+    await cacheDeletePrefixes(r, bustPrefixes).catch((diagErr) => {
+      logServerDiagIfUnexpected("ingest.discovery.cacheBust", diagErr);
+    });
     publishEvent(
       "device_discovery",
       {
@@ -492,33 +494,42 @@ ingestRoutes.post("/sync-titles", async (c) => {
   const devicePlatform = c.req.header("x-device-platform") ?? "unknown";
   const body = await parseJsonObject(c);
   const rawItems = Array.isArray(body.items) ? body.items.slice(0, 200) : [];
-  const machine = await ensureDevice(db, deviceId, deviceName, devicePlatform, user.id);
-  let docsUpdated = 0;
-  let convsUpdated = 0;
-  const r = redis();
-  for (const item of rawItems) {
-    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-    const rec = item as Record<string, unknown>;
-    const toolId = typeof rec.tool === "string" ? rec.tool.trim().toLowerCase() : "";
-    const sessionId = typeof rec.session_id === "string" ? rec.session_id.trim() : "";
-    const title = typeof rec.title === "string" ? rec.title.trim() : "";
-    if (!toolId || !sessionId || !title) continue;
-    const res = await syncNativeSessionTitle(db, r, {
-      userId: user.id,
-      machineId: machine.id,
-      toolId,
-      sessionId,
-      title,
-    });
-    docsUpdated += res.docsUpdated;
-    convsUpdated += res.convsUpdated;
-  }
-  if (docsUpdated > 0 && user.id) {
-    await cacheDeletePrefix(r, `project:conv:${user.id}:`).catch((diagErr) => { logServerDiagIfUnexpected("ingest.top.L516", diagErr); });
-    await cacheDeletePrefix(r, `project:conv:v2:${user.id}:`).catch((diagErr) => { logServerDiagIfUnexpected("ingest.top.L517", diagErr); });
-    await cacheDeletePrefix(r, `project:conv:v3:${user.id}:`).catch((diagErr) => { logServerDiagIfUnexpected("ingest.top.L518", diagErr); });
-  }
-  return c.json({ ok: true, docs_updated: docsUpdated, convs_updated: convsUpdated });
+
+  return withIngestSlot(async () => {
+    const machine = await ensureDevice(db, deviceId, deviceName, devicePlatform, user.id);
+    let docsUpdated = 0;
+    let convsUpdated = 0;
+    const r = redis();
+    for (const item of rawItems) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const rec = item as Record<string, unknown>;
+      const toolId = typeof rec.tool === "string" ? rec.tool.trim().toLowerCase() : "";
+      const sessionId = typeof rec.session_id === "string" ? rec.session_id.trim() : "";
+      const title = typeof rec.title === "string" ? rec.title.trim() : "";
+      if (!toolId || !sessionId || !title) continue;
+      const res = await syncNativeSessionTitle(db, r, {
+        userId: user.id,
+        machineId: machine.id,
+        toolId,
+        sessionId,
+        title,
+        skipCacheBust: true,
+      });
+      docsUpdated += res.docsUpdated;
+      convsUpdated += res.convsUpdated;
+    }
+    if ((docsUpdated > 0 || convsUpdated > 0) && user.id) {
+      const prefixes: string[] = [];
+      if (convsUpdated > 0) prefixes.push(`ask_conv_list:${user.id}:`);
+      if (docsUpdated > 0) {
+        prefixes.push(`project:conv:${user.id}:`, `project:conv:v2:${user.id}:`, `project:conv:v3:${user.id}:`);
+      }
+      await cacheDeletePrefixes(r, prefixes).catch((diagErr) => {
+        logServerDiagIfUnexpected("ingest.top.L516", diagErr);
+      });
+    }
+    return c.json({ ok: true, docs_updated: docsUpdated, convs_updated: convsUpdated });
+  });
 });
 
 ingestRoutes.get("/lan-hello", (c) => {

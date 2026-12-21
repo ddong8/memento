@@ -24,6 +24,27 @@ export function clip(text: string, max: number): string {
 
 export const firstLine = (text: string): string => text.trim().split("\n")[0] ?? "";
 
+/** Maximum accumulated text characters retained per stream parser (2 MB; preserves head + tail beyond this). */
+export const MAX_PARSER_TEXT_CHARS = 2_000_000;
+const MAX_PARSER_ERROR_CHARS = 256_000;
+const PARSER_TRUNCATE_MARKER = "\n\n... [输出超过内存上限，已自动折叠中间部分并保留头尾] ...\n\n";
+
+/**
+ * Appends `chunk` to `current` with an optional `separator` while enforcing a character ceiling.
+ * Once `limit` is exceeded, compacts to ~90% of `limit` keeping 40% head and 60% tail so long-running
+ * tasks cannot grow V8 heap unboundedly and consecutive small chunks avoid re-slicing on every write.
+ */
+export function appendCappedText(current: string, chunk: string, separator = "", limit = MAX_PARSER_TEXT_CHARS): string {
+  if (!chunk) return current;
+  const combined = current ? (separator ? `${current}${separator}${chunk}` : `${current}${chunk}`) : chunk;
+  if (combined.length <= limit) return combined;
+  const budget = Math.max(200, limit - PARSER_TRUNCATE_MARKER.length);
+  const target = Math.max(200, Math.floor(budget * 0.9));
+  const headLen = Math.floor(target * 0.4);
+  const tailLen = target - headLen;
+  return `${combined.slice(0, headLen)}${PARSER_TRUNCATE_MARKER}${combined.slice(-tailLen)}`;
+}
+
 /** Most of a tool's output a step keeps: the head plus the tail, where errors and summaries end up. */
 export const TOOL_OUTPUT_HEAD = 1200;
 export const TOOL_OUTPUT_TAIL = 600;
@@ -144,6 +165,6 @@ export abstract class AgentStreamParser {
   }
 
   protected addError(message: string): void {
-    this.errors += `${message}\n`;
+    this.errors = appendCappedText(this.errors, `${message}\n`, "", MAX_PARSER_ERROR_CHARS);
   }
 }

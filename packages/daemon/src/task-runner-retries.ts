@@ -187,6 +187,11 @@ export interface RetryContext {
 export async function runAgentRecoveryRetries(state: RetryState, ctx: RetryContext): Promise<void> {
   const errScan = () => `${ctx.out.stderr}\n${state.parser?.errors ?? ""}`;
   const lastErrors = () => `${ctx.out.stderr.slice(ctx.getRunFrom())}\n${state.parser?.errors ?? ""}`;
+  const runAgy = (o: Omit<Parameters<typeof antigravityArgs>[0], "official">) => {
+    const spec = ctx.agyRun(o);
+    state.parser = spec.parser;
+    return ctx.run(spec);
+  };
   if (state.officialAgy && !state.model && state.parser?.model) noteDefaultModel(state.parser.model);
 
   // Retry 0.1: the Antigravity app's language server turned the runner away (no CSRF token for other
@@ -220,9 +225,7 @@ export async function runAgentRecoveryRetries(state: RetryState, ctx: RetryConte
       `\n⚡ [模型切换] ${failed || "默认模型"} 的额度用完了${reset ? `（约 ${Math.ceil(reset / 3_600_000)} 小时后恢复）` : ""}，改用 ${next.label} 继续。\n\n`,
     );
     state.agyModel = next.id;
-    state.exitCode = await ctx.run(
-      ctx.agyRun({ sessionId: ctx.sessionId, model: state.agyModel, effort: ctx.effort, timeoutSeconds: ctx.timeoutSeconds, prompt: state.prompt }),
-    );
+    state.exitCode = await runAgy({ sessionId: ctx.sessionId, model: state.agyModel, effort: ctx.effort, timeoutSeconds: ctx.timeoutSeconds, prompt: state.prompt });
   }
 
   // Retry 0.42: the Antigravity app's model ran out of quota (each has its own; the default heavy model
@@ -236,7 +239,7 @@ export async function runAgentRecoveryRetries(state: RetryState, ctx: RetryConte
         `\n⚡ [模型切换] ${state.model || "默认模型"} 的额度用完了${reset ? `（约 ${Math.ceil(reset / 3_600_000)} 小时后恢复）` : ""}，改用 ${tier.toUpperCase()} 档位继续。\n\n`,
       );
       state.model = tier;
-      state.exitCode = await ctx.run(ctx.agyRun({ model: state.model, effort: ctx.effort, timeoutSeconds: ctx.timeoutSeconds, prompt: state.prompt }));
+      state.exitCode = await runAgy({ model: state.model, effort: ctx.effort, timeoutSeconds: ctx.timeoutSeconds, prompt: state.prompt });
       if (state.exitCode === 0 || !agyQuotaMessage(lastErrors())) break;
     }
   }
@@ -312,7 +315,7 @@ export async function runAgentRecoveryRetries(state: RetryState, ctx: RetryConte
     }
   }
 
-  // Retry 0.5: Antigravity model capacity unavailable (503 / RESOURCE_EXHAUSTED): fallback tier
+  // Retry 0.5: Antigravity model capacity unavailable (503 / RESOURCE_EXHAUSTED): fallback model / tier
   if (
     state.exitCode !== 0 &&
     ctx.isAntigravity &&
@@ -320,20 +323,45 @@ export async function runAgentRecoveryRetries(state: RetryState, ctx: RetryConte
     /No capacity available|UNAVAILABLE.*503|RESOURCE_EXHAUSTED|code 503/i.test(lastErrors()) &&
     !agyQuotaMessage(lastErrors())
   ) {
-    const currentModel = (state.model || "").toLowerCase();
-    // The runner's tiers; Google's CLI names its models differently, so it falls back to its default
-    const fallbackModel = state.officialAgy ? "" : currentModel.includes("pro") ? "flash_lite" : "pro";
-    ctx.notice(
-      `\n⚡ [模型容灾降级] 检测到当前模型容量不足 (503 No capacity)，已自动切换至 ${fallbackModel ? `${fallbackModel.toUpperCase()} 档位` : "默认模型"}全新会话无缝重试...\n\n`,
-    );
-    state.exitCode = await ctx.run(ctx.agyRun({ model: fallbackModel, effort: ctx.effort, timeoutSeconds: ctx.timeoutSeconds, prompt: state.prompt }));
+    if (state.officialAgy) {
+      const errs = lastErrors();
+      const models = await listAgyModels(state.agyAcp?.agy ?? state.exe, state.env);
+      const failed = state.agyModel || state.parser?.model || models[0]?.id || "";
+      if (!state.agyModel && failed) noteDefaultModel(failed);
+      const quota = agyQuotaMessage(errs) ?? (/RESOURCE_EXHAUSTED/i.test(errs) && quotaResetMs(errs) ? errs.trim() : undefined);
+      if (quota && failed) {
+        noteQuotaExhausted(failed, quota);
+        ctx.reportModelLimits();
+      }
+      const next = nextAgyModel(models, failed, ctx.effort);
+      if (next) {
+        ctx.notice(
+          `\n⚡ [模型容灾降级] 检测到当前模型容量不足 (${failed || "默认模型"})，已自动切换至 ${next.label} 无缝重试...\n\n`,
+        );
+        state.agyModel = next.id;
+        state.exitCode = await runAgy({ sessionId: ctx.sessionId, model: state.agyModel, effort: ctx.effort, timeoutSeconds: ctx.timeoutSeconds, prompt: state.prompt });
+      } else if (!models.length && state.agyModel) {
+        ctx.notice(
+          `\n⚡ [模型容灾降级] 检测到当前模型容量不足 (503 No capacity)，已自动切换至默认模型全新会话无缝重试...\n\n`,
+        );
+        state.agyModel = "";
+        state.exitCode = await runAgy({ model: "", effort: ctx.effort, timeoutSeconds: ctx.timeoutSeconds, prompt: state.prompt });
+      }
+    } else {
+      const currentModel = (state.model || "").toLowerCase();
+      const fallbackModel = currentModel.includes("pro") ? "flash_lite" : "pro";
+      ctx.notice(
+        `\n⚡ [模型容灾降级] 检测到当前模型容量不足 (503 No capacity)，已自动切换至 ${fallbackModel.toUpperCase()} 档位全新会话无缝重试...\n\n`,
+      );
+      state.exitCode = await runAgy({ model: fallbackModel, effort: ctx.effort, timeoutSeconds: ctx.timeoutSeconds, prompt: state.prompt });
+    }
   }
 
   // Retry 0.6: Google's CLI doesn't know the model (memento's tier names, or one it dropped): its default
   if (state.exitCode !== 0 && state.officialAgy && state.model && !ctx.isCancelled() && /invalid model selection|not recognized as a known model|unknown model id/i.test(errScan())) {
     ctx.notice(`\n⚡ [模型自适应] agy 不认识模型 ${state.model}，已改用它的默认模型重试...\n\n`);
     state.agyModel = "";
-    state.exitCode = await ctx.run(ctx.agyRun({ sessionId: ctx.sessionId, effort: ctx.effort, timeoutSeconds: ctx.timeoutSeconds, prompt: state.prompt }));
+    state.exitCode = await runAgy({ sessionId: ctx.sessionId, effort: ctx.effort, timeoutSeconds: ctx.timeoutSeconds, prompt: state.prompt });
   }
 
   // Retry 1: the ChatGPT app holds the Codex session's writer lock, so fork it instead.
@@ -424,7 +452,7 @@ export async function runAgentRecoveryRetries(state: RetryState, ctx: RetryConte
         const desktopCtx = antigravityDesktopTranscriptContext(ctx.sessionId);
         if (desktopCtx) state.prompt = `${desktopCtx}\n【当前用户指令】\n${state.prompt}`;
       }
-      state.exitCode = await ctx.run(ctx.agyRun({ model: state.agyModel, effort: ctx.effort, timeoutSeconds: ctx.timeoutSeconds, prompt: state.prompt }));
+      state.exitCode = await runAgy({ model: state.agyModel, effort: ctx.effort, timeoutSeconds: ctx.timeoutSeconds, prompt: state.prompt });
     } else {
       state.parser = new UniversalStreamParser();
       state.exitCode = await ctx.run({ args: [...(state.model ? ["--model", state.model] : []), "-p", state.prompt], parser: state.parser });
@@ -479,15 +507,10 @@ export function evaluateTaskOutcome(input: TaskOutcomeInput): TaskOutcome {
   const loginHint = exitCode !== 0 ? agentLoginHint(binary, errScan) : undefined;
   if (loginHint) notice(`\n🔑 [登录失效] ${loginHint}\n`);
 
-  let fullOut = out.stdout.trim();
   const fullErr = stripRuntimeWarnings(out.stderr).trim();
   // A structured run's answer includes all intermediate thoughts and final conclusions from the parser
   const answer = parser?.finalText?.trim();
-  if (answer) {
-    fullOut = answer;
-  } else {
-    fullOut = smartTruncateOutput(fullOut);
-  }
+  const fullOut = smartTruncateOutput(answer || out.stdout.trim());
   const safeErr = smartTruncateOutput(fullErr, 80_000, 20_000, 60_000);
   const streamErrors = parser?.errors.trim() ?? "";
   const timedOut = exitCode === TIMED_OUT;

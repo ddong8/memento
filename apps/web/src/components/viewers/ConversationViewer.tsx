@@ -361,7 +361,7 @@ function ConversationViewerContent({
       </div>
 
       {/* 右侧媒体独立视窗（桌面端并列第三栏，平板/手机滑出抽屉） */}
-      {(inspector?.isOpen || (inspector?.mediaList.length ?? 0) > 0) && <MediaInspectorPanel />}
+      {inspector?.isOpen && inspector.activeMedia && <MediaInspectorPanel />}
     </div>
   );
 }

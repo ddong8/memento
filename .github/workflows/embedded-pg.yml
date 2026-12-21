@@ -40,6 +40,14 @@ jobs:
           node-version: "22"
           package-manager-cache: false
 
+      - name: Check pgvector cache on main
+        id: pgvector-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/server/embedded/out/${{ matrix.platform }}
+          key: ${{ matrix.platform }}-pgvector-${{ env.EMBEDDED_PG }}-${{ env.PGVECTOR_VERSION }}-${{ hashFiles('packages/server/embedded/build-pgvector.sh', 'packages/server/embedded/build-pgvector.ps1', 'packages/server/embedded/cmd-noautorun.c') }}
+          lookup-only: true
+
       - name: Build (macOS / Linux)
         if: runner.os != 'Windows'
         run: packages/server/embedded/build-pgvector.sh
@@ -70,6 +78,13 @@ jobs:
           npm init -y >/dev/null
           npm i --no-audit --no-fund "embedded-postgres@${EMBEDDED_PG}"
           node "$GITHUB_WORKSPACE/packages/server/embedded/verify.mjs" "$GITHUB_WORKSPACE/packages/server/embedded/out/${{ matrix.platform }}"
+
+      - name: Save pgvector cache (shared with Desktop Release tag builds)
+        if: steps.pgvector-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/server/embedded/out/${{ matrix.platform }}
+          key: ${{ matrix.platform }}-pgvector-${{ env.EMBEDDED_PG }}-${{ env.PGVECTOR_VERSION }}-${{ hashFiles('packages/server/embedded/build-pgvector.sh', 'packages/server/embedded/build-pgvector.ps1', 'packages/server/embedded/cmd-noautorun.c') }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

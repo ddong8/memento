@@ -277,15 +277,22 @@ export async function runOnDevice(
           });
         }
       } else {
-        const [fresh] = await db.select().from(deviceTasks).where(eq(deviceTasks.id, taskId)).limit(1);
-        if (fresh?.finishedAt) {
-          const events = Array.isArray(fresh.events) && fresh.events.length ? fresh.events.slice(-800) : liveEvents.slice(-800);
-          return markUsageLimit({
-            task_id: taskId, device_id: deviceId, device_name: machine.name, action: opts.action,
-            ...(opts.binary ? { binary: opts.binary } : {}), status: fresh.status, exit_code: fresh.exitCode,
-            stdout: fresh.stdout || "", stderr: fresh.stderr || "", error: fresh.error, session_id: fresh.sessionId,
-            alerts: Array.isArray(fresh.alerts) ? fresh.alerts : [], events,
-          });
+        const [probe] = await db
+          .select({ id: deviceTasks.id, status: deviceTasks.status, finishedAt: deviceTasks.finishedAt })
+          .from(deviceTasks)
+          .where(eq(deviceTasks.id, taskId))
+          .limit(1);
+        if (probe?.finishedAt) {
+          const [fresh] = await db.select().from(deviceTasks).where(eq(deviceTasks.id, taskId)).limit(1);
+          if (fresh?.finishedAt) {
+            const events = Array.isArray(fresh.events) && fresh.events.length ? fresh.events.slice(-800) : liveEvents.slice(-800);
+            return markUsageLimit({
+              task_id: taskId, device_id: deviceId, device_name: machine.name, action: opts.action,
+              ...(opts.binary ? { binary: opts.binary } : {}), status: fresh.status, exit_code: fresh.exitCode,
+              stdout: fresh.stdout || "", stderr: fresh.stderr || "", error: fresh.error, session_id: fresh.sessionId,
+              alerts: Array.isArray(fresh.alerts) ? fresh.alerts : [], events,
+            });
+          }
         }
       }
     }

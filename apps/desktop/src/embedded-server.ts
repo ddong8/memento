@@ -125,6 +125,23 @@ const PG_CTL_BIN = process.platform === "win32" ? "pg_ctl.exe" : "pg_ctl";
 const INITDB_BIN = process.platform === "win32" ? "initdb.exe" : "initdb";
 export const PG_LOG_MAX_BYTES = 5 * 1024 * 1024;
 export const MAX_BACKUP_KEEP = 5;
+export const EMBEDDED_CHILD_MAX_OLD_SPACE_MB = 512;
+
+/**
+ * Append `--max-old-space-size=<maxMb>` to `NODE_OPTIONS` without clobbering existing flags
+ * or overriding a caller-configured `--max-old-space-size` / `--max_old_space_size` setting.
+ */
+export function withMaxOldSpaceSize(
+  existingNodeOptions: string | undefined,
+  maxMb: number = EMBEDDED_CHILD_MAX_OLD_SPACE_MB,
+): string {
+  const trimmed = (existingNodeOptions ?? "").trim();
+  if (/(?:^|\s)--max[-_]old[-_]space[-_]size(?:=|\s|$)/i.test(trimmed)) {
+    return trimmed;
+  }
+  const flag = `--max-old-space-size=${maxMb}`;
+  return trimmed ? `${trimmed} ${flag}` : flag;
+}
 
 /**
  * Build child env for initdb / pg_ctl:
@@ -1122,6 +1139,7 @@ export class EmbeddedServer {
           NODE_ENV: "production",
           HOSTNAME: "127.0.0.1",
           PORT: String(webPort),
+          NODE_OPTIONS: withMaxOldSpaceSize(process.env.NODE_OPTIONS),
         };
         this.spawnManaged(
           {
@@ -1152,6 +1170,7 @@ export class EmbeddedServer {
         progress("启动 Memento 内置服务端…");
         const procEnv: NodeJS.ProcessEnv = { ...process.env };
         for (const [k, v] of envMap) procEnv[k] = v;
+        procEnv.NODE_OPTIONS = withMaxOldSpaceSize(procEnv.NODE_OPTIONS);
         this.spawnManaged(
           {
             role: "api",

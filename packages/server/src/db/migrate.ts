@@ -10,7 +10,7 @@ import type postgres from "postgres";
 
 // Hex 0x6D656D656E746F == "memento" (same advisory lock key as legacy Python migrations.py)
 export const MIGRATION_LOCK_ID = "30792277001925743";
-export const CURRENT_SCHEMA_VERSION = "20261221_015_sync_state_autovacuum";
+export const CURRENT_SCHEMA_VERSION = "20261221_016_chat_blueprint_indexes";
 export const ALTER_LOCK_TIMEOUT = "5s";
 
 /**
@@ -365,6 +365,7 @@ export const IDEMPOTENT_INDEXES: string[] = [
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_conv_msg_timestamp ON conversation_messages (timestamp)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_conv_msg_doc_ts ON conversation_messages (document_id, timestamp)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_conv_msg_doc_dialogue ON conversation_messages (document_id, line_number) WHERE role IN ('user', 'assistant')",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_conv_msg_doc_chat ON conversation_messages (document_id, line_number) WHERE role IN ('user', 'assistant') AND content NOT LIKE '[Result]%' AND content NOT LIKE '[Tool:%'",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_conv_msg_chat_ts ON conversation_messages (\"timestamp\", document_id) WHERE role IN ('user', 'assistant') AND content NOT LIKE '[Result]%' AND content NOT LIKE '[Tool:%' AND \"timestamp\" IS NOT NULL",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_conv_msg_role_ts ON conversation_messages (role, timestamp DESC) WHERE role IN ('user', 'assistant')",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_conv_msg_removed_doc ON conversation_messages_removed (document_id)",
@@ -373,6 +374,7 @@ export const IDEMPOTENT_INDEXES: string[] = [
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_project_category ON documents (project_id, category)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_title_trgm ON documents USING gin (title gin_trgm_ops)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_path_trgm ON documents USING gin (relative_path gin_trgm_ops)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_blueprint_paths ON documents (project_id, machine_id, relative_path) WHERE relative_path = 'CODE_BLUEPRINT.md' OR relative_path LIKE '%/CODE_BLUEPRINT.md' OR relative_path = 'PROJECT_BLUEPRINT.md' OR relative_path LIKE '%/PROJECT_BLUEPRINT.md' OR relative_path = 'BUSINESS_BLUEPRINT.md' OR relative_path LIKE '%/BUSINESS_BLUEPRINT.md'",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_knowledge_entities_search_trgm ON knowledge_entities USING gin ((name || ' ' || coalesce(summary, '')) gin_trgm_ops)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_knowledge_entities_norm_name ON knowledge_entities (user_id, regexp_replace(lower(name), '[-_\\s]+', '', 'g'))",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_device_tasks_user_active ON device_tasks (user_id, created_at DESC) WHERE status IN ('queued', 'running', 'still_running', 'pending', 'dispatched')",

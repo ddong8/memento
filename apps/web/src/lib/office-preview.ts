@@ -6,7 +6,8 @@
  * viewer renders: a document's paragraphs, headings, lists, tables and pictures; a workbook's sheets; a
  * deck's slides with each shape where it is on the slide. Pure functions, no DOM: they run in tests too.
  */
-import { unzipSync } from "fflate";
+import { unzip } from "fflate";
+export { officeKind, type OfficeKind } from "./office-kind";
 
 // ---------- XML ----------
 
@@ -150,8 +151,13 @@ export function textOf(n: XNode | undefined): string {
 
 export type OfficeFiles = Record<string, Uint8Array>;
 
-export function unzipOffice(data: Uint8Array): OfficeFiles {
-  return unzipSync(data);
+export function unzipOffice(data: Uint8Array): Promise<OfficeFiles> {
+  return new Promise<OfficeFiles>((resolve, reject) => {
+    unzip(data, (err, files) => {
+      if (err) reject(err);
+      else resolve(files);
+    });
+  });
 }
 
 const utf8 = new TextDecoder("utf-8");
@@ -736,14 +742,4 @@ function slideParagraphs(body: XNode, bulleted = false): SlideParagraph[] {
 }
 
 // ---------- which ----------
-
-export type OfficeKind = "docx" | "pptx" | "xlsx";
-
-/** The formats read here; the older binary ones (doc, ppt, xls, key …) aren't. */
-export function officeKind(ext: string): OfficeKind | null {
-  const e = ext.toLowerCase();
-  if (e === "docx" || e === "docm" || e === "dotx") return "docx";
-  if (e === "pptx" || e === "pptm" || e === "potx" || e === "ppsx") return "pptx";
-  if (e === "xlsx" || e === "xlsm" || e === "xltx") return "xlsx";
-  return null;
-}
+// Re-exported at top of module from ./office-kind for lightweight callers.

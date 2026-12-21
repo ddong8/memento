@@ -1,4 +1,4 @@
-// Which app is in front, sampled every 15 seconds while the user is active, summed per day and sent to the
+// Which app is in front, sampled every 30 seconds while the user is active, summed per day and sent to the
 // server's life rhythm (POST /api/life/rhythm). Split out of main.ts.
 import { logDesktopDiagIfUnexpected } from "./diag-log";
 import { ACTIVE_APP_SAMPLE_MS, ACTIVE_APP_SAMPLE_SEC } from "./frontmost-app";
@@ -62,7 +62,9 @@ export class AppUsageTracker {
   start(): void {
     if (this.sampleTimer) return;
     this.sampleTimer = setInterval(() => void this.sample(), ACTIVE_APP_SAMPLE_MS);
+    this.sampleTimer.unref?.();
     this.syncTimer = setInterval(() => void this.sync(), 60_000);
+    this.syncTimer.unref?.();
   }
 
   stop(): void {

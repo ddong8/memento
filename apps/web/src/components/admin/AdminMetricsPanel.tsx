@@ -12,6 +12,7 @@ import { useI18n, fmt } from "@/lib/i18n";
 import { Icon, type IconName } from "@/components/aurora/Icon";
 import { Btn, Chip, Glass, Skeleton } from "@/components/aurora/primitives";
 import { AdminMetricsHistorySection } from "@/components/admin/AdminMetricsHistorySection";
+import { useVisibilityPoll } from "@/hooks/useVisibilityPoll";
 
 type Flash = (tone: "ok" | "err", text: string) => void;
 
@@ -138,13 +139,15 @@ export function AdminMetricsPanel({ flash }: { flash: Flash }) {
     };
   }, [flash, t.admin.metricsLoadError]);
 
-  useEffect(() => {
-    if (!autoRefresh || unsupported) return;
-    const id = setInterval(() => {
-      void loadMetrics({ silent: true });
-    }, AUTO_REFRESH_MS);
-    return () => clearInterval(id);
-  }, [autoRefresh, unsupported, loadMetrics]);
+  useVisibilityPoll(
+    () => loadMetrics({ silent: true }),
+    {
+      intervalMs: AUTO_REFRESH_MS,
+      enabled: autoRefresh && !unsupported,
+      immediate: false,
+      tickOnVisible: true,
+    },
+  );
 
   const prometheusUrl = useMemo(() => {
     const base = getApiBase();

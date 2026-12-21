@@ -896,6 +896,7 @@ export async function bootstrapMemoriesFromKnowledgeGraph(
     obs_counts AS (
       SELECT ko.entity_id, count(*)::int AS cnt
       FROM knowledge_observations ko
+      WHERE ko.entity_id IN (SELECT id FROM target_entities)
       GROUP BY ko.entity_id
     )
     SELECT te.name, te.entity_type, te.summary, COALESCE(oc.cnt, 0)::int AS cnt

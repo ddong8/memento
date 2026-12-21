@@ -54,6 +54,8 @@ jobs:
       targets: ${{ steps.diff.outputs.targets }}
       server: ${{ steps.diff.outputs.server }}
       web: ${{ steps.diff.outputs.web }}
+      metadata_only: ${{ steps.diff.outputs.metadata_only }}
+      parent_code_sha: ${{ steps.diff.outputs.parent_code_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -83,6 +85,19 @@ jobs:
           }
           server=$(changed memento-server $SERVER_PATHS)
           web=$(changed memento-web $WEB_PATHS)
+          server_base=$(deployed_tag memento-server); server_base="${server_base#ts-}"
+          metadata_only=false
+          parent_code_sha=""
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$FORCE_REBUILD" != "true" ] && [ "$server" = "true" ] && [ "$web" = "false" ] && [ -n "$server_base" ] && git cat-file -e "${server_base}^{commit}" 2>/dev/null; then
+            changed_files=$(git diff --name-only "$server_base" HEAD -- . ':(exclude)deploy/k8s/kustomization.yaml')
+            if [ -n "$changed_files" ] && ! printf '%s\n' "$changed_files" | grep -qv '^data/updates/'; then
+              parent_code_sha=$(git log -n 1 --format="%H" HEAD -- . ':(exclude)data/updates' ':(exclude)deploy/k8s/kustomization.yaml')
+              if [ -n "$parent_code_sha" ]; then
+                metadata_only=true
+                echo "metadata_only=true (only data/updates/* changed since $server_base; parent_code_sha=$parent_code_sha)" >&2
+              fi
+            fi
+          fi
           targets=$(jq -cn --argjson s "$server" --argjson w "$web" '[
             (if $s then {name: "server", file: "packages/server/Dockerfile", image: "memento-server"} else empty end),
             (if $w then {name: "web", file: "apps/web/Dockerfile", image: "memento-web"} else empty end)
@@ -91,29 +106,78 @@ jobs:
             echo "server=$server"
             echo "web=$web"
             echo "targets=$targets"
+            echo "metadata_only=$metadata_only"
+            echo "parent_code_sha=$parent_code_sha"
           } >> "$GITHUB_OUTPUT"
 
   manual-ci:
-    if: github.event_name == 'workflow_dispatch'
+    needs: [changes]
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      needs.changes.outputs.targets != '[]' &&
+      needs.changes.outputs.metadata_only != 'true'
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
 
   wait-ci:
-    needs: manual-ci
+    needs: [changes, manual-ci]
     if: >-
       !cancelled() &&
+      needs.changes.result == 'success' &&
+      needs.changes.outputs.targets != '[]' &&
       (github.event_name == 'push' ||
-       (github.event_name == 'workflow_dispatch' && needs.manual-ci.result == 'success'))
+       (github.event_name == 'workflow_dispatch' &&
+        (needs.manual-ci.result == 'success' ||
+         (needs.changes.outputs.metadata_only == 'true' && needs.manual-ci.result == 'skipped'))))
     name: wait for CI
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
+      contents: read
       actions: read
     steps:
       - name: Confirm dispatch CI
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && needs.changes.outputs.metadata_only != 'true'
         run: echo "Reusable CI passed for $GITHUB_SHA"
+
+      - name: Checkout for release metadata check
+        if: github.event_name == 'workflow_dispatch' && needs.changes.outputs.metadata_only == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: Setup Node for release metadata check
+        if: github.event_name == 'workflow_dispatch' && needs.changes.outputs.metadata_only == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Verify release metadata & parent commit CI
+        if: github.event_name == 'workflow_dispatch' && needs.changes.outputs.metadata_only == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PARENT_SHA: ${{ needs.changes.outputs.parent_code_sha }}
+        run: |
+          node scripts/release-metadata.mts verify
+          if [ -z "$PARENT_SHA" ]; then
+            echo "::error::Missing parent_code_sha for metadata-only deploy."
+            exit 1
+          fi
+          echo "Verifying CI passed on parent non-metadata commit $PARENT_SHA..."
+          status_json=$(gh run list --repo "${{ github.repository }}" --workflow "CI" --commit "$PARENT_SHA" --limit 20 --json status,conclusion --jq '[.[] | select(.conclusion != "cancelled")][0] // empty')
+          if [ -z "$status_json" ]; then
+            echo "::error::No CI run found for parent commit $PARENT_SHA. Aborting metadata-only deploy."
+            exit 1
+          fi
+          s=$(echo "$status_json" | jq -r .status)
+          c=$(echo "$status_json" | jq -r .conclusion)
+          if [ "$s" != "completed" ] || [ "$c" != "success" ]; then
+            echo "::error::Parent commit $PARENT_SHA CI is status=$s conclusion=$c (expected completed/success). Aborting."
+            exit 1
+          fi
+          echo "Release metadata verified and parent commit $PARENT_SHA passed CI!"
       - name: Wait for CI workflow on this commit to pass
         if: github.event_name == 'push'
         env:

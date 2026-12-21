@@ -1,5 +1,6 @@
 import {
   AgentStreamParser,
+  appendCappedText,
   clip,
   clipOutput,
   decode,
@@ -40,7 +41,7 @@ export function codexCommand(raw: string): string {
 export class CodexStreamParser extends AgentStreamParser {
   override tracksBackgroundTasks = true;
   private lastError = "";
-  private messages: string[] = [];
+  private combinedMessages = "";
   private readonly subagents = new Map<string, { name: string; status: "running" | "done" | "failed" }>();
   private readonly snapshots = new Set<string>();
   private readonly pendingSpawns = new Set<string>();
@@ -81,7 +82,7 @@ export class CodexStreamParser extends AgentStreamParser {
   }
 
   get finalText(): string | undefined {
-    return this.messages.join("\n\n").trim() || undefined;
+    return this.combinedMessages.trim() || undefined;
   }
 
   feed(line: string): AgentEvent[] | null {
@@ -127,7 +128,7 @@ export class CodexStreamParser extends AgentStreamParser {
               if (subThreadId) {
                 events.push({ kind: "subagent", id: subThreadId, output: clipOutput(msg) });
               } else {
-                this.messages.push(msg);
+                this.combinedMessages = appendCappedText(this.combinedMessages, msg, "\n\n");
                 events.push({ kind: "text", text: msg });
               }
             }

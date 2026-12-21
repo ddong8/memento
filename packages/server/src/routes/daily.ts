@@ -11,16 +11,21 @@ import { withoutNul } from "../db/client";
 import { conversationMessages, dailySummaries, documents } from "../db/pulled/schema";
 import { HttpError, queryInt } from "../http";
 import { pgToIso, pyDateFromIso } from "../pytime";
+import * as rateLimit from "../rate-limit";
 import { generateDailySummaryFromDigests } from "../services/ai-summary";
 import { CHAT_MESSAGE_SQL } from "../services/pulse";
 import { seesAll, userMachineIds } from "../services/visibility";
 
 export const dailyRoutes = new Hono<AppEnv>();
 
+function clampTzOffset(raw: number): number {
+  return Math.max(-840, Math.min(840, raw));
+}
+
 function dayBoundsUtc(dateIso: string, tzOffset: number): [string, string] {
   // tzOffset: JS getTimezoneOffset() (e.g. -480 for UTC+8) -> local = UTC - tzOffset min -> UTC = local + tzOffset min
   const [y, m, d] = dateIso.split("-").map(Number) as [number, number, number];
-  const shiftMs = tzOffset * 60_000;
+  const shiftMs = clampTzOffset(tzOffset) * 60_000;
   const start = new Date(Date.UTC(y, m - 1, d) + shiftMs);
   const end = new Date(Date.UTC(y, m - 1, d + 1) + shiftMs);
   return [start.toISOString(), end.toISOString()];
@@ -136,7 +141,7 @@ dailyRoutes.get("/", async (c) => {
   const redis = c.var.deps.redis();
   const user = await currentUser(c);
   const days = queryInt(c, "days", 365, { ge: 1, le: 3650 });
-  const tzOffset = queryInt(c, "tz_offset", 0);
+  const tzOffset = clampTzOffset(queryInt(c, "tz_offset", 0));
 
   const cacheKey = `daily:dates:${user.id}:${days}:${tzOffset}`;
   const cached = await cacheGet(redis, cacheKey);
@@ -182,7 +187,7 @@ dailyRoutes.get("/", async (c) => {
 
 dailyRoutes.get("/:dateStr", async (c) => {
   const user = await currentUser(c);
-  const tzOffset = queryInt(c, "tz_offset", 0);
+  const tzOffset = clampTzOffset(queryInt(c, "tz_offset", 0));
   return c.json(await getDailyData(c.var.deps, user, c.req.param("dateStr"), tzOffset));
 });
 
@@ -192,7 +197,7 @@ dailyRoutes.get("/:dateStr/messages", async (c) => {
   const dateStr = c.req.param("dateStr");
   const offset = queryInt(c, "offset", 0, { ge: 0, le: 100_000 });
   const limit = queryInt(c, "limit", 100, { ge: 1, le: 500 });
-  const tzOffset = queryInt(c, "tz_offset", 0);
+  const tzOffset = clampTzOffset(queryInt(c, "tz_offset", 0));
 
   const targetDate = pyDateFromIso(dateStr);
   if (!targetDate || dateStr.length !== 10) throw new HttpError(400, "Invalid date format");
@@ -299,6 +304,9 @@ dailyRoutes.post("/:dateStr/generate-summary", async (c) => {
   const { db, settings } = c.var.deps;
   const redis = c.var.deps.redis();
   const user = await currentUser(c);
+  const rlKey = `daily_generate_summary:user:${user.id}`;
+  await rateLimit.check(redis, rlKey, 10);
+  await rateLimit.hit(redis, rlKey, 60);
   const dateStr = c.req.param("dateStr");
   const targetDate = pyDateFromIso(dateStr);
   if (!targetDate || dateStr.length !== 10) throw new HttpError(400, "Invalid date format");

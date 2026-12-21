@@ -851,4 +851,49 @@ describe("Multi-agent & subagent streams", () => {
     const res = univ.feed(JSON.stringify({ kind: "subagent", id: "swarm:worker-1", name: "worker-1", agent_type: "swarm", detail: "构建模块 A", status: "running" }));
     expect(res).toEqual([{ kind: "subagent", id: "swarm:worker-1", name: "worker-1", agent_type: "swarm", detail: "构建模块 A", status: "running" }]);
   });
+
+  it("caps accumulated text buffers in all 4 stream parsers at MAX_PARSER_TEXT_CHARS while preserving head and tail", async () => {
+    const { MAX_PARSER_TEXT_CHARS } = await import("../src/agent-stream/common.js");
+    const block = "x".repeat(450_000);
+
+    const univ = new UniversalStreamParser({ sessionFromStdout: false });
+    univ.feed(JSON.stringify({ type: "memento_event", event: { kind: "text_delta", text: "HEAD_UNIV\n" } }));
+    for (let i = 0; i < 6; i++) {
+      univ.feed(JSON.stringify({ type: "memento_event", event: { kind: "text_delta", text: block } }));
+    }
+    univ.feed(JSON.stringify({ type: "memento_event", event: { kind: "text_delta", text: "\nTAIL_UNIV" } }));
+    expect(univ.finalText!.length).toBeLessThanOrEqual(MAX_PARSER_TEXT_CHARS);
+    expect(univ.finalText).toContain("HEAD_UNIV");
+    expect(univ.finalText).toContain("TAIL_UNIV");
+
+    const claude = new ClaudeStreamParser();
+    claude.feed(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "HEAD_CLAUDE" }] } }));
+    for (let i = 0; i < 6; i++) {
+      claude.feed(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: block }] } }));
+    }
+    claude.feed(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "TAIL_CLAUDE" }] } }));
+    expect(claude.finalText!.length).toBeLessThanOrEqual(MAX_PARSER_TEXT_CHARS);
+    expect(claude.finalText).toContain("HEAD_CLAUDE");
+    expect(claude.finalText).toContain("TAIL_CLAUDE");
+
+    const codex = new CodexStreamParser();
+    codex.feed(JSON.stringify({ type: "item.completed", item: { id: "m0", type: "agent_message", text: "HEAD_CODEX" } }));
+    for (let i = 0; i < 6; i++) {
+      codex.feed(JSON.stringify({ type: "item.completed", item: { id: `m${i + 1}`, type: "agent_message", text: block } }));
+    }
+    codex.feed(JSON.stringify({ type: "item.completed", item: { id: "m9", type: "agent_message", text: "TAIL_CODEX" } }));
+    expect(codex.finalText!.length).toBeLessThanOrEqual(MAX_PARSER_TEXT_CHARS);
+    expect(codex.finalText).toContain("HEAD_CODEX");
+    expect(codex.finalText).toContain("TAIL_CODEX");
+
+    const agy = new AgyCliStreamParser();
+    agy.feed(JSON.stringify({ event: "step_update", step_update: { step_index: 1, state: "DONE", step_type: "agent_response", text_delta: "HEAD_AGY" } }));
+    for (let i = 0; i < 6; i++) {
+      agy.feed(JSON.stringify({ event: "step_update", step_update: { step_index: i + 2, state: "DONE", step_type: "agent_response", text_delta: block } }));
+    }
+    agy.feed(JSON.stringify({ event: "step_update", step_update: { step_index: 99, state: "DONE", step_type: "agent_response", text_delta: "TAIL_AGY" } }));
+    expect(agy.finalText!.length).toBeLessThanOrEqual(MAX_PARSER_TEXT_CHARS);
+    expect(agy.finalText).toContain("HEAD_AGY");
+    expect(agy.finalText).toContain("TAIL_AGY");
+  });
 });

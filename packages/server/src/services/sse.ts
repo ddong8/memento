@@ -16,6 +16,8 @@ const MAX_STEP_CONVS_PER_USER = 20;
 const MAX_USER_BUCKETS = 500;
 const MAX_QUEUE = 100;
 
+const MAX_CONNS_PER_USER = 24;
+
 interface Subscriber {
   userId: string;
   push: (ev: SseEvent | null) => void;
@@ -29,7 +31,34 @@ interface ReplayBucket {
   steps: Map<string, SseEvent>;
 }
 
-const subscribers = new Set<Subscriber>();
+const subscribersByUser = new Map<string, Set<Subscriber>>();
+let totalSubscribers = 0;
+
+function addSubscriber(sub: Subscriber): void {
+  let set = subscribersByUser.get(sub.userId);
+  if (!set) {
+    set = new Set<Subscriber>();
+    subscribersByUser.set(sub.userId, set);
+  }
+  while (set.size >= MAX_CONNS_PER_USER) {
+    const oldest = set.values().next().value;
+    if (!oldest) break;
+    set.delete(oldest);
+    totalSubscribers = Math.max(0, totalSubscribers - 1);
+    oldest.push(null);
+  }
+  set.add(sub);
+  totalSubscribers++;
+  metrics.setActiveEventStreams(totalSubscribers);
+}
+
+function removeSubscriber(sub: Subscriber): void {
+  const set = subscribersByUser.get(sub.userId);
+  if (!set || !set.delete(sub)) return;
+  if (set.size === 0) subscribersByUser.delete(sub.userId);
+  totalSubscribers = Math.max(0, totalSubscribers - 1);
+  metrics.setActiveEventStreams(totalSubscribers);
+}
 const globalBucket: ReplayBucket = { critical: [], steps: new Map() };
 const userBuckets = new Map<string, ReplayBucket>();
 let lastPublishedTs = 0;
@@ -92,11 +121,18 @@ function collectBacklog(userId: string, floor: number): SseEvent[] {
 
 function deliver(userId: string | null, event: SseEvent): void {
   recordEvent(userId, event);
-  for (const sub of [...subscribers]) {
-    if (userId !== null && sub.userId !== userId) continue;
+  const targets: Subscriber[] = [];
+  if (userId !== null) {
+    const bucket = subscribersByUser.get(userId);
+    if (bucket) targets.push(...bucket);
+  } else {
+    for (const bucket of subscribersByUser.values()) {
+      targets.push(...bucket);
+    }
+  }
+  for (const sub of targets) {
     if (sub.size() >= MAX_QUEUE) {
-      subscribers.delete(sub);
-      metrics.setActiveEventStreams(subscribers.size);
+      removeSubscriber(sub);
       sub.push(null);
       continue;
     }
@@ -194,11 +230,19 @@ export function parseEventId(value: string | null | undefined): number | null {
 }
 
 export function closeAllSseStreams(): void {
-  for (const sub of [...subscribers]) {
-    subscribers.delete(sub);
+  const all: Subscriber[] = [];
+  for (const bucket of subscribersByUser.values()) all.push(...bucket);
+  subscribersByUser.clear();
+  totalSubscribers = 0;
+  metrics.setActiveEventStreams(0);
+  for (const sub of all) {
     sub.push(null);
   }
-  metrics.setActiveEventStreams(subscribers.size);
+}
+
+export function _subscriberCountForTests(userId?: string): number {
+  if (userId !== undefined) return subscribersByUser.get(userId)?.size ?? 0;
+  return totalSubscribers;
 }
 
 export function subscribeStream(userId: string, since: number | null, signal?: AbortSignal): ReadableStream<Uint8Array> {
@@ -220,8 +264,7 @@ export function subscribeStream(userId: string, since: number | null, signal?: A
     },
     size: () => queue.length,
   };
-  subscribers.add(sub);
-  metrics.setActiveEventStreams(subscribers.size);
+  addSubscriber(sub);
 
   let closed = false;
   let keepaliveTimer: NodeJS.Timeout | null = null;
@@ -230,8 +273,7 @@ export function subscribeStream(userId: string, since: number | null, signal?: A
     if (closed) return;
     closed = true;
     signal?.removeEventListener("abort", cleanup);
-    subscribers.delete(sub);
-    metrics.setActiveEventStreams(subscribers.size);
+    removeSubscriber(sub);
     if (keepaliveTimer) {
       clearInterval(keepaliveTimer);
       keepaliveTimer = null;
@@ -244,47 +286,69 @@ export function subscribeStream(userId: string, since: number | null, signal?: A
   };
   signal?.addEventListener("abort", cleanup);
 
-  return new ReadableStream<Uint8Array>({
-    async start(controller) {
-      const send = (ev: SseEvent) => {
-        if (!closed) controller.enqueue(encoder.encode(formatSse(ev)));
-      };
-      send({ type: "keepalive", data: {}, timestamp: Date.now() / 1000 });
-      for (const ev of backlog) send(ev);
-
-      keepaliveTimer = setInterval(() => {
-        if (!closed) send({ type: "keepalive", data: {}, timestamp: Date.now() / 1000 });
-      }, 30_000);
-      keepaliveTimer.unref?.();
-
-      try {
-        while (!closed) {
-          if (!queue.length) {
-            await new Promise<void>((r) => {
-              wake = r;
-            });
+  return new ReadableStream<Uint8Array>(
+    {
+      async start(controller) {
+        const safeClose = () => {
+          try {
+            controller.close();
+          } catch (diagErr) {
+            logServerDiagIfUnexpected("sse.start.L278", diagErr, undefined, { extraExpectedCodes: ["ERR_INVALID_STATE"] });
           }
-          while (queue.length && !closed) {
-            const ev = queue.shift()!;
-            if (ev === null) {
-              cleanup();
-              controller.close();
-              return;
-            }
-            send(ev);
+        };
+        const send = (ev: SseEvent): boolean => {
+          if (closed) return false;
+          if (controller.desiredSize !== null && controller.desiredSize <= 0) {
+            if (ev.type === "keepalive") return true;
+            cleanup();
+            safeClose();
+            return false;
           }
+          try {
+            controller.enqueue(encoder.encode(formatSse(ev)));
+            return true;
+          } catch (diagErr) {
+            logServerDiagIfUnexpected("sse.send.enqueue", diagErr, undefined, { extraExpectedCodes: ["ERR_INVALID_STATE"] });
+            cleanup();
+            return false;
+          }
+        };
+        send({ type: "keepalive", data: {}, timestamp: Date.now() / 1000 });
+        for (const ev of backlog) {
+          if (!send(ev)) break;
         }
+
+        keepaliveTimer = setInterval(() => {
+          if (!closed) send({ type: "keepalive", data: {}, timestamp: Date.now() / 1000 });
+        }, 30_000);
+        keepaliveTimer.unref?.();
+
         try {
-          controller.close();
-        } catch (diagErr) {
-          logServerDiagIfUnexpected("sse.start.L278", diagErr, undefined, { extraExpectedCodes: ["ERR_INVALID_STATE"] });
+          while (!closed) {
+            if (!queue.length) {
+              await new Promise<void>((r) => {
+                wake = r;
+              });
+            }
+            while (queue.length && !closed) {
+              const ev = queue.shift()!;
+              if (ev === null) {
+                cleanup();
+                safeClose();
+                return;
+              }
+              if (!send(ev)) return;
+            }
+          }
+          safeClose();
+        } finally {
+          cleanup();
         }
-      } finally {
+      },
+      cancel() {
         cleanup();
-      }
+      },
     },
-    cancel() {
-      cleanup();
-    },
-  });
+    { highWaterMark: MAX_QUEUE },
+  );
 }

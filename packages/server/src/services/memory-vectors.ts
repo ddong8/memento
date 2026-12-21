@@ -1,5 +1,5 @@
 // Vector embeddings & cosine nearest-neighbor search for UserMemory (server/server/services/memory_vectors.py).
-import { and, desc, eq, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, notInArray, sql, type SQL } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
 import type { Settings } from "../config";
@@ -32,19 +32,28 @@ export async function embedMemories(
     const part = todo.slice(start, start + EMBED_BATCH);
     const vectors = await callEmbeddingServer(settings, redis, part.map(memoryText), timeoutSec);
     if (!vectors || vectors.length !== part.length) break;
+    const tuples: SQL[] = [];
+    const byId = new Map<string, { mem: UserMemoryRow; vec: number[] }>();
     for (let i = 0; i < part.length; i++) {
       const mem = part[i]!;
       const vec = vectors[i];
       if (!vec?.length) continue;
       const lit = toVectorLiteral(vec);
-      const updated = (await db.execute(sql`
-        UPDATE user_memories
-        SET embedding = ${lit}::vector, updated_at = updated_at
-        WHERE id = ${mem.id}::uuid AND content = ${mem.content}
-        RETURNING id
-      `)) as unknown as { id: string }[];
-      if (updated.length) {
-        (mem as { embedding: number[] | null }).embedding = vec;
+      tuples.push(sql`(${mem.id}::uuid, ${mem.content}, ${lit}::vector)`);
+      byId.set(mem.id, { mem, vec });
+    }
+    if (!tuples.length) continue;
+    const updated = (await db.execute(sql`
+      UPDATE user_memories AS m
+      SET embedding = v.emb, updated_at = m.updated_at
+      FROM (VALUES ${sql.join(tuples, sql`, `)}) AS v(id, content, emb)
+      WHERE m.id = v.id AND m.content = v.content
+      RETURNING m.id
+    `)) as unknown as { id: string }[];
+    for (const row of updated) {
+      const entry = byId.get(String(row.id));
+      if (entry) {
+        (entry.mem as { embedding: number[] | null }).embedding = entry.vec;
         done++;
       }
     }

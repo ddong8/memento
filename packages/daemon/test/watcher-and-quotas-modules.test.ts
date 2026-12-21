@@ -194,4 +194,79 @@ describe("decomposed quotas submodules & diag-log integration", () => {
     expect(lines[0]).toContain("key=acp-runner.unwrapWindowsCmd");
     expect(lines[0]).toContain("code=EACCES");
   });
+
+  it("skips rewriting offsets.json when !offsetsDirty, advances offset past trailing blank lines, and prunes disappeared files from UploadQueue", async () => {
+    const { stat: statAsync, utimes: utimesAsync, appendFile } = await import("node:fs/promises");
+    const home = await mkdtemp(join(tmpdir(), "watcher-hygiene-"));
+    dirs.push(home);
+
+    // 1. WatcherStateStore skips rewriting offsets.json when only mtimesDirty is set
+    const store = new WatcherStateStore(home);
+    const alive = join(home, "alive.jsonl");
+    await writeFile(alive, '{"type":"user","message":{"role":"user","content":"hi"}}\n', "utf8");
+    store.offsets.set(alive, 10);
+    await store.saveOffsets(true);
+    const offsetsPath = join(home, ".memento", "offsets.json");
+    const oldTime = new Date(Date.now() - 60_000);
+    await utimesAsync(offsetsPath, oldTime, oldTime);
+    const mtimeBefore = (await statAsync(offsetsPath)).mtimeMs;
+
+    store.mtimes.set(alive, 999);
+    store.mtimesDirty = true;
+    expect(store.offsetsDirty).toBe(false);
+    await store.saveOffsets(true);
+    const mtimeAfter = (await statAsync(offsetsPath)).mtimeMs;
+    expect(mtimeAfter).toBe(mtimeBefore);
+
+    // 2. syncJsonlFile advances offset past trailing blank lines at EOF so periodic scans stop re-reading
+    const { FileWatcher } = await import("../src/watcher.js");
+    const { existsSync } = await import("node:fs");
+    const projDir = join(home, ".claude", "projects", "-tmp-demo");
+    await mkdir(projDir, { recursive: true });
+    const logFile = join(projDir, "s.jsonl");
+    const line1 = `${JSON.stringify({ type: "user", cwd: "/tmp/demo", message: { role: "user", content: "one" } })}\n`;
+    await writeFile(logFile, line1, "utf8");
+    let uploads = 0;
+    const fakeIngest = {
+      ingestDocument: async () => {
+        uploads++;
+        return { ok: true };
+      },
+      ingestBatch: async () => [],
+      reconcile: async () => null,
+    } as unknown as import("../src/ingest.js").IngestClient;
+    const watcher = new FileWatcher(
+      { serverUrl: "http://127.0.0.1:1", token: "tok", deviceId: "d1", deviceName: "dev", platform: "Darwin", extraWatchDirs: [] },
+      fakeIngest,
+      () => {},
+      home,
+    );
+    await watcher.syncFile(logFile, "claude_code");
+    expect(uploads).toBe(1);
+    await appendFile(logFile, "\n\n\n");
+    const finalSize = (await statAsync(logFile)).size;
+    await watcher.syncFile(logFile, "claude_code");
+    expect(uploads).toBe(1); // no empty upload sent
+    expect((watcher as unknown as { state: WatcherStateStore }).state.offsets.get(logFile)).toBe(finalSize);
+    await watcher.dispose();
+
+    // 3. UploadQueue.forgetFile & pruneMissing clean up tracking maps when files disappear
+    const q = new UploadQueue({
+      isDisposed: () => true,
+      syncFile: async () => false,
+      syncWholeFiles: async () => false,
+      log: () => {},
+    });
+    const ghostA = join(home, "ghost-a.jsonl");
+    const ghostB = join(home, "ghost-b.jsonl");
+    q.recordFailed(ghostA, { ok: false, retryable: false, error: "bad" });
+    q.recordUploaded(ghostB, 100);
+    expect(q.hasFailure(ghostA)).toBe(true);
+    expect(q.lastUpload.has(ghostB)).toBe(true);
+    q.forgetFile(ghostA);
+    expect(q.hasFailure(ghostA)).toBe(false);
+    q.pruneMissing(existsSync);
+    expect(q.lastUpload.has(ghostB)).toBe(false);
+    q.dispose();
+  });
 });

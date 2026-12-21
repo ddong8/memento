@@ -1466,6 +1466,11 @@ export class WsTaskClient {
   private async handleGitWorktreeMerge(data: Record<string, unknown>): Promise<void> {
     const reqId = String(data.req_id ?? "");
     try {
+      const refusal = taskRefusal("agent");
+      if (refusal) {
+        this.sendJson({ type: "git_resp", req_id: reqId, ok: false, error: refusal });
+        return;
+      }
       const worktreePath = assertPathAllowed(deviceFilePath(String(data.worktree_path ?? "")));
       const repoRoot = data.repo_root ? assertPathAllowed(deviceFilePath(String(data.repo_root))) : undefined;
       const strategyRaw = String(data.strategy ?? "merge");
@@ -1493,6 +1498,11 @@ export class WsTaskClient {
   private async handleGitWorktreeCleanup(data: Record<string, unknown>): Promise<void> {
     const reqId = String(data.req_id ?? "");
     try {
+      const refusal = taskRefusal("agent");
+      if (refusal) {
+        this.sendJson({ type: "git_resp", req_id: reqId, ok: false, error: refusal });
+        return;
+      }
       const worktreePath = assertPathAllowed(deviceFilePath(String(data.worktree_path ?? "")));
       const repoRoot = data.repo_root ? assertPathAllowed(deviceFilePath(String(data.repo_root))) : undefined;
       const res = await TaskWorktree.cleanup(

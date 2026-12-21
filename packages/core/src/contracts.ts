@@ -387,6 +387,7 @@ export interface LimitedModelDto {
   model: string;
   until: string;
   message: string;
+  since?: string;
 }
 
 export interface ToolQuotaDetailsDto {

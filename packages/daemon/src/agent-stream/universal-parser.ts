@@ -1,11 +1,11 @@
 import { logDaemonDiagIfUnexpected } from "../diag-log.js";
-import { AgentStreamParser, cleanSessionId, isObject, type AgentEvent, type Json } from "./common.js";
+import { AgentStreamParser, appendCappedText, cleanSessionId, isObject, type AgentEvent, type Json } from "./common.js";
 
 export class UniversalStreamParser extends AgentStreamParser {
   /** Memento runners emit structured background snapshots; never infer lifecycle from prose. */
   override tracksBackgroundTasks = true;
   private lastText = "";
-  private plainTexts: string[] = [];
+  private plainText = "";
   /**
    * Whether stdout says which session runs. Not for memento's runners (Antigravity, WorkBuddy): they
    * report it on stderr, and their stdout is the agent's answer and tool output, which can quote anything.
@@ -21,11 +21,11 @@ export class UniversalStreamParser extends AgentStreamParser {
 
   get finalText(): string | undefined {
     const fromEvents = this.lastText.trim();
-    const fromPlain = this.plainTexts.map((t) => t.trim()).filter(Boolean).join("\n\n").trim();
+    const fromPlain = this.plainText.trim();
     if (fromEvents && fromPlain) {
       if (fromPlain.includes(fromEvents)) return fromPlain;
       if (fromEvents.includes(fromPlain)) return fromEvents;
-      return `${fromPlain}\n\n${fromEvents}`;
+      return appendCappedText(fromPlain, fromEvents, "\n\n");
     }
     return fromEvents || fromPlain || undefined;
   }
@@ -33,7 +33,6 @@ export class UniversalStreamParser extends AgentStreamParser {
   feed(line: string): AgentEvent[] | null {
     const raw = line.trim();
     if (!raw) {
-      this.plainTexts.push("");
       return null;
     }
 
@@ -61,9 +60,9 @@ export class UniversalStreamParser extends AgentStreamParser {
               return [];
             }
             if (ev.kind === "text_delta" && typeof ev.text === "string") {
-              this.lastText += ev.text;
+              this.lastText = appendCappedText(this.lastText, ev.text);
             } else if (ev.kind === "text" && typeof ev.text === "string") {
-              this.lastText += (this.lastText ? "\n\n" : "") + ev.text;
+              this.lastText = appendCappedText(this.lastText, ev.text, "\n\n");
             } else if (ev.kind === "session") {
               const sid = cleanSessionId(ev.session_id);
               if (sid) this.sessionId = sid;
@@ -82,7 +81,7 @@ export class UniversalStreamParser extends AgentStreamParser {
           if (d.kind === "question" || d.kind === "tool" || d.kind === "subagent" || d.kind === "steer" || d.kind === "text" || d.kind === "thinking") {
             const ev = d as AgentEvent;
             if (ev.kind === "text" && typeof ev.text === "string") {
-              this.lastText += (this.lastText ? "\n\n" : "") + ev.text;
+              this.lastText = appendCappedText(this.lastText, ev.text, "\n\n");
             }
             return [ev];
           }
@@ -159,7 +158,7 @@ export class UniversalStreamParser extends AgentStreamParser {
     }
 
     if (!/^(?:⚡|⏳|⏹️|❓|(?:session|conversation|thread)[ _-]id:)/i.test(raw)) {
-      this.plainTexts.push(line);
+      this.plainText = appendCappedText(this.plainText, raw, "\n\n");
     }
     return null;
   }

@@ -198,6 +198,19 @@ function renderAdmin(container: HTMLElement, locale: Locale = "zh-CN") {
   return root;
 }
 
+async function openMetricsTab(tabButton: HTMLButtonElement) {
+  await act(async () => {
+    tabButton.click();
+    await vi.dynamicImportSettled();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
 describe("admin key-path observability metrics API and panel", () => {
   const originalFetch = globalThis.fetch;
   const store = new Map<string, string>();
@@ -295,11 +308,7 @@ describe("admin key-path observability metrics API and panel", () => {
       );
       expect(metricsTab).toBeTruthy();
 
-      await act(async () => {
-        metricsTab!.click();
-        await Promise.resolve();
-        await Promise.resolve();
-      });
+      await openMetricsTab(metricsTab!);
 
       expect(metricsCallCount).toBe(1);
       expect(container.querySelector('[data-testid="metrics-healthy-banner"]')).toBeTruthy();
@@ -391,11 +400,7 @@ describe("admin key-path observability metrics API and panel", () => {
       const metricsTab = [...container.querySelectorAll("button")].find(
         (b) => b.textContent?.trim() === "运行观测",
       );
-      await act(async () => {
-        metricsTab!.click();
-        await Promise.resolve();
-        await Promise.resolve();
-      });
+      await openMetricsTab(metricsTab!);
 
       const banner = container.querySelector('[data-testid="metrics-anomaly-banner"]');
       expect(banner).toBeTruthy();
@@ -432,11 +437,7 @@ describe("admin key-path observability metrics API and panel", () => {
       const metricsTab = [...container.querySelectorAll("button")].find(
         (b) => b.textContent?.trim() === "运行观测",
       );
-      await act(async () => {
-        metricsTab!.click();
-        await Promise.resolve();
-        await Promise.resolve();
-      });
+      await openMetricsTab(metricsTab!);
 
       expect(container.textContent).toContain("当前服务端尚未启用运行观测接口");
     } finally {
@@ -493,11 +494,7 @@ describe("admin key-path observability metrics API and panel", () => {
       const metricsTab = [...container.querySelectorAll("button")].find(
         (b) => b.textContent?.trim() === "运行观测",
       );
-      await act(async () => {
-        metricsTab!.click();
-        await Promise.resolve();
-        await Promise.resolve();
-      });
+      await openMetricsTab(metricsTab!);
 
       const section = container.querySelector('[data-testid="admin-metrics-history-section"]');
       expect(section).toBeTruthy();
@@ -546,11 +543,7 @@ describe("admin key-path observability metrics API and panel", () => {
       const metricsTab = [...enContainer.querySelectorAll("button")].find(
         (b) => b.textContent?.trim() === "Metrics",
       );
-      await act(async () => {
-        metricsTab!.click();
-        await Promise.resolve();
-        await Promise.resolve();
-      });
+      await openMetricsTab(metricsTab!);
       const section = enContainer.querySelector('[data-testid="admin-metrics-history-section"]');
       expect(section?.textContent).toContain("Cross-Version Performance Trends");
       expect(section?.textContent).toContain("Current");
@@ -591,11 +584,7 @@ describe("admin key-path observability metrics API and panel", () => {
         const metricsTab = [...container.querySelectorAll("button")].find(
           (b) => b.textContent?.trim() === "运行观测",
         );
-        await act(async () => {
-          metricsTab!.click();
-          await Promise.resolve();
-          await Promise.resolve();
-        });
+        await openMetricsTab(metricsTab!);
 
         // Live metrics remain healthy and intact
         expect(container.querySelector('[data-testid="metric-card-http"]')).toBeTruthy();

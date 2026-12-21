@@ -33,6 +33,7 @@ import {
 import type { ConversationMutationTracker } from "@/lib/ask/conversation-mutations";
 import { nextMessage, type FollowUp } from "@/lib/ask/followups";
 import { setLastAskConversationId } from "@/lib/ask/last-conversation";
+import { postMobileConversationsSnapshot } from "@/lib/ask/mobile-snapshot";
 import { defaultPermissionMode, normalizePermissionMode, type PermissionMode } from "@/lib/ask/permission-mode";
 import { clearRunningTurnSnapshot } from "@/lib/ask/run-snapshot";
 import { isJunkSessionTitle, type AgentSessionItem } from "@/lib/ask/sessions";
@@ -246,6 +247,7 @@ export function useAskConversationActions(params: UseAskConversationActionsParam
         );
         setConversations(safeList);
         saveCachedConversations(safeList);
+        postMobileConversationsSnapshot(safeList);
 
         if (typeof window !== "undefined" && window.innerWidth >= 1024) {
           const prefetchRecent = () => {

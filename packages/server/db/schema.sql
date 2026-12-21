@@ -1772,6 +1772,13 @@ CREATE INDEX idx_conv_msg_chat_ts ON public.conversation_messages USING btree ("
 
 
 --
+-- Name: idx_conv_msg_doc_chat; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_conv_msg_doc_chat ON public.conversation_messages USING btree (document_id, line_number) WHERE (((role)::text = ANY ((ARRAY['user'::character varying, 'assistant'::character varying])::text[])) AND (content !~~ '[Result]%'::text) AND (content !~~ '[Tool:%'::text));
+
+
+--
 -- Name: idx_conv_msg_doc_dialogue; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1888,6 +1895,13 @@ CREATE INDEX idx_doc_versions_doc_synced ON public.document_versions USING btree
 --
 
 CREATE INDEX idx_document_search_tsv ON public.document_search USING gin (content_tsv);
+
+
+--
+-- Name: idx_documents_blueprint_paths; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_documents_blueprint_paths ON public.documents USING btree (project_id, machine_id, relative_path) WHERE (((relative_path)::text = 'CODE_BLUEPRINT.md'::text) OR ((relative_path)::text ~~ '%/CODE_BLUEPRINT.md'::text) OR ((relative_path)::text = 'PROJECT_BLUEPRINT.md'::text) OR ((relative_path)::text ~~ '%/PROJECT_BLUEPRINT.md'::text) OR ((relative_path)::text = 'BUSINESS_BLUEPRINT.md'::text) OR ((relative_path)::text ~~ '%/BUSINESS_BLUEPRINT.md'::text));
 
 
 --

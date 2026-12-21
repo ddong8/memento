@@ -727,10 +727,19 @@ export interface UpdateControllerDeps {
   idleInstallSeconds: number;
   isQuitting: () => boolean;
   markQuitting: () => void;
+  unmarkQuitting: () => void;
   prepareForExit: () => Promise<void>;
-  installMac: (info: DownloadedUpdateInfo, opts?: { relaunch?: boolean }) => Promise<void>;
+  installMac: (info: DownloadedUpdateInfo, opts?: { relaunch?: boolean }) => Promise<boolean>;
   onPendingUpdateChange: (pending: { version: string; install: () => Promise<void> } | null) => void;
   onProgress?: (progress: DesktopUpdateProgress) => void;
+}
+
+export interface InstallUpdateOptions {
+  relaunch?: boolean;
+  /** Bypass the active-agent-task safeguard (e.g. user explicitly chose "立即强制重启"). */
+  force?: boolean;
+  /** True for background/idle automatic triggers: defers silently without popping a modal dialog. */
+  automatic?: boolean;
 }
 
 /**
@@ -893,19 +902,105 @@ export class DesktopUpdateController {
     }
   }
 
-  async installDownloadedUpdate(opts: { relaunch?: boolean } = {}): Promise<void> {
-    if (!this.downloadedInfo || this.installInProgress) return;
-    this.installInProgress = true;
+  private async safeRunningAgentTasks(): Promise<number> {
+    try {
+      const n = await this.deps.runningAgentTasks();
+      return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  private scheduleInstallAfterTasks(
+    info: DownloadedUpdateInfo,
+    opts: { relaunch: boolean; notify: boolean; running?: number },
+  ): void {
+    if (opts.notify) {
+      const countText = opts.running && opts.running > 0 ? `还有 ${opts.running} 个任务在运行，` : "还有智能体任务在运行，";
+      this.deps.showNotification("任务结束后自动更新", `${countText}结束后将自动重启到 Memento ${info.version}`);
+    }
     this.clearIdleTimer();
-    this.deps.markQuitting();
+    this.updateWhenIdleTimer = setInterval(() => {
+      if (this.deps.isQuitting() || this.installInProgress) return;
+      void this.safeRunningAgentTasks().then((n) => {
+        if (n !== 0 || this.deps.isQuitting() || this.installInProgress) return;
+        this.clearIdleTimer();
+        void this.installDownloadedUpdate({ relaunch: opts.relaunch, automatic: true });
+      });
+    }, 15_000);
+    this.updateWhenIdleTimer.unref?.();
+  }
+
+  private recoverFromFailedInstall(info: DownloadedUpdateInfo, message: string): void {
+    this.installInProgress = false;
+    this.downloadedInfo = null;
+    this.deps.unmarkQuitting();
+    this.deps.onPendingUpdateChange(null);
+    this.deps.setProgressBar(-1);
+    this.deps.refreshTray();
+    this.emitProgress({ status: "error", version: String(info.version), message });
+    this.deps.showNotification("更新安装失败", message);
+  }
+
+  async installDownloadedUpdate(opts: InstallUpdateOptions = {}): Promise<boolean> {
+    if (!this.downloadedInfo || this.installInProgress) return false;
+    this.installInProgress = true;
     const info = this.downloadedInfo;
     const relaunch = opts.relaunch !== false;
+
+    if (!opts.force) {
+      const running = await this.safeRunningAgentTasks();
+      if (running > 0) {
+        this.installInProgress = false;
+        if (opts.automatic) {
+          this.scheduleInstallAfterTasks(info, { relaunch, notify: false, running });
+          return false;
+        }
+        const { response } = await this.deps.showMessageBox({
+          type: "warning",
+          buttons: ["任务结束后再安装", "立即强制重启", "稍后"],
+          defaultId: 0,
+          cancelId: 2,
+          message: `当前有 ${running} 个智能体任务正在运行`,
+          detail: `当前有 ${running} 个智能体任务正在运行，重启升级会中断任务；可选择稍后任务结束后再安装或立即强制重启。`,
+        });
+        if (response === 1) {
+          return this.installDownloadedUpdate({ ...opts, force: true });
+        }
+        if (response === 0) {
+          this.scheduleInstallAfterTasks(info, { relaunch, notify: true, running });
+        }
+        return false;
+      }
+    }
+
+    this.clearIdleTimer();
+    this.deps.markQuitting();
     this.emitProgress({ status: "installing", version: String(info.version) });
     if (this.deps.platform === "darwin") {
-      await this.deps.installMac(info, { relaunch });
+      try {
+        const installed = await this.deps.installMac(info, { relaunch });
+        if (!installed) {
+          this.recoverFromFailedInstall(
+            info,
+            `Memento ${info.version} 更新包完整性校验未通过或安装未完成，已取消重启，请重新检查更新或从官网下载。`,
+          );
+          return false;
+        }
+        return true;
+      } catch (err) {
+        this.recoverFromFailedInstall(info, formatUpdaterError(err));
+        return false;
+      }
     } else {
-      await runWithTimeout(this.deps.prepareForExit, INSTALL_SHUTDOWN_TIMEOUT_MS);
-      this.deps.autoUpdater.quitAndInstall(true, relaunch);
+      try {
+        await runWithTimeout(this.deps.prepareForExit, INSTALL_SHUTDOWN_TIMEOUT_MS);
+        this.deps.autoUpdater.quitAndInstall(true, relaunch);
+        return true;
+      } catch (err) {
+        this.recoverFromFailedInstall(info, formatUpdaterError(err));
+        return false;
+      }
     }
   }
 
@@ -1016,7 +1111,9 @@ export class DesktopUpdateController {
     this.downloadingVersion = null;
     this.lastDownloadPercent = 100;
     this.deps.setProgressBar(-1);
-    const install = () => this.installDownloadedUpdate();
+    const install = async () => {
+      await this.installDownloadedUpdate();
+    };
     this.deps.onPendingUpdateChange({ version, install });
     this.deps.refreshTray();
     this.emitProgress({ status: "downloaded", version, percent: 100 });
@@ -1032,10 +1129,10 @@ export class DesktopUpdateController {
         const idle = this.deps.getSystemIdleTime();
         const focused = this.deps.isWindowFocused();
         if (idle < this.deps.idleInstallSeconds || focused) return;
-        void this.deps.runningAgentTasks().then((n) => {
+        void this.safeRunningAgentTasks().then((n) => {
           if (n !== 0 || this.deps.isQuitting() || this.installInProgress) return;
           this.clearIdleTimer();
-          void install();
+          void this.installDownloadedUpdate({ automatic: true });
         });
       }, 60_000);
       this.updateWhenIdleTimer.unref?.();
@@ -1046,7 +1143,7 @@ export class DesktopUpdateController {
   }
 
   async promptInstallDownloaded(info: DownloadedUpdateInfo): Promise<void> {
-    const running = await this.deps.runningAgentTasks();
+    const running = await this.safeRunningAgentTasks();
     if (running === 0) {
       const { response } = await this.deps.showMessageBox({
         type: "info",
@@ -1061,27 +1158,18 @@ export class DesktopUpdateController {
     }
 
     const { response } = await this.deps.showMessageBox({
-      type: "info",
-      buttons: ["任务结束后重启", "立即重启", "稍后"],
+      type: "warning",
+      buttons: ["任务结束后重启", "立即强制重启", "稍后"],
       defaultId: 0,
       cancelId: 2,
       message: `Memento ${info.version} 已下载`,
-      detail: `本机还有 ${running} 个智能体任务在运行，现在重启会中断它们的回复。选“任务结束后重启”会在它们都结束后自动重启到新版本。`,
+      detail: `当前有 ${running} 个智能体任务正在运行，重启升级会中断任务；可选择稍后任务结束后再安装或立即强制重启。`,
     });
 
     if (response === 1) {
-      await this.installDownloadedUpdate();
+      await this.installDownloadedUpdate({ force: true });
     } else if (response === 0) {
-      this.deps.showNotification("任务结束后自动更新", `还有 ${running} 个任务在运行，结束后重启到 Memento ${info.version}`);
-      this.clearIdleTimer();
-      this.updateWhenIdleTimer = setInterval(() => {
-        void this.deps.runningAgentTasks().then((n) => {
-          if (n !== 0 || this.deps.isQuitting() || this.installInProgress) return;
-          this.clearIdleTimer();
-          void this.installDownloadedUpdate();
-        });
-      }, 15_000);
-      this.updateWhenIdleTimer.unref?.();
+      this.scheduleInstallAfterTasks(info, { relaunch: true, notify: true, running });
     }
   }
 }

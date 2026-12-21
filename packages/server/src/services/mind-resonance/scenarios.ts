@@ -102,6 +102,7 @@ interface DynamicScenarioEntry {
 }
 
 const GLOBAL_BUCKET = "__global__";
+const MAX_USER_SCENARIO_BUCKETS = 500;
 const userScenarioBuckets = new Map<string, Map<string, DynamicScenarioEntry>>();
 const userBucketLoadedAt = new Map<string, number>();
 const SCENARIO_RELOAD_MS = 600_000;
@@ -109,13 +110,40 @@ const VECTOR_SCENARIO_MIN_COSINE = 0.58;
 export const SCENARIO_CACHE_BUST_CHANNEL = `${PREFIX}mind-resonance-scenarios-bust`;
 let reloadTimer: ReturnType<typeof setInterval> | null = null;
 
+function pruneUserScenarioBuckets(): void {
+  const limit = MAX_USER_SCENARIO_BUCKETS + (userScenarioBuckets.has(GLOBAL_BUCKET) ? 1 : 0);
+  if (userScenarioBuckets.size <= limit) return;
+  for (const key of userScenarioBuckets.keys()) {
+    if (key === GLOBAL_BUCKET) continue;
+    userScenarioBuckets.delete(key);
+    userBucketLoadedAt.delete(key);
+    if (userScenarioBuckets.size <= limit) break;
+  }
+}
+
+function setUserScenarioBucket(uid: string, bucket: Map<string, DynamicScenarioEntry>, loadedAtMs?: number): void {
+  userScenarioBuckets.delete(uid);
+  userScenarioBuckets.set(uid, bucket);
+  if (loadedAtMs !== undefined) {
+    userBucketLoadedAt.delete(uid);
+    userBucketLoadedAt.set(uid, loadedAtMs);
+  }
+  pruneUserScenarioBuckets();
+}
+
 function bucketFor(userId?: string | null): Map<string, DynamicScenarioEntry> {
   const key = userId || GLOBAL_BUCKET;
   let b = userScenarioBuckets.get(key);
-  if (!b) {
-    b = new Map();
-    userScenarioBuckets.set(key, b);
+  if (b) {
+    if (key !== GLOBAL_BUCKET) {
+      userScenarioBuckets.delete(key);
+      userScenarioBuckets.set(key, b);
+    }
+    return b;
   }
+  b = new Map();
+  userScenarioBuckets.set(key, b);
+  if (key !== GLOBAL_BUCKET) pruneUserScenarioBuckets();
   return b;
 }
 
@@ -317,8 +345,7 @@ export async function loadDynamicScenariosFromDb(db: Db, userId?: string | null)
 
     const nowMs = Date.now();
     if (userId) {
-      userScenarioBuckets.set(userId, nextByUser.get(userId) ?? new Map());
-      userBucketLoadedAt.set(userId, nowMs);
+      setUserScenarioBucket(userId, nextByUser.get(userId) ?? new Map(), nowMs);
     } else {
       // Replace all per-user buckets while keeping GLOBAL_BUCKET untouched for explicit registerScenario calls
       for (const key of [...userScenarioBuckets.keys()]) {
@@ -328,8 +355,7 @@ export async function loadDynamicScenariosFromDb(db: Db, userId?: string | null)
         }
       }
       for (const [uid, b] of nextByUser) {
-        userScenarioBuckets.set(uid, b);
-        userBucketLoadedAt.set(uid, nowMs);
+        setUserScenarioBucket(uid, b, nowMs);
       }
     }
   } catch (err) {
@@ -419,6 +445,7 @@ export async function detectScenarioForUser(
   userId: string,
   terms: string[],
   rawText: string,
+  opts?: { queryVector?: number[] | null },
 ): Promise<{ scenario: DomainScenario; memoryId?: string }> {
   const lastLoad = userBucketLoadedAt.get(userId) ?? 0;
   if (!lastLoad || Date.now() - lastLoad > SCENARIO_RELOAD_MS) {
@@ -450,12 +477,15 @@ export async function detectScenarioForUser(
   }
 
   // Hybrid vector routing: if user has embedded dynamic scenarios and settings are provided,
-  // score semantic similarity to rescue misses where user phrasing differs from stored keywords.
+  // reuse caller-provided `queryVector` when available to avoid redundant embedding HTTP calls.
   const embeddedEntries = entries.filter((e) => e.embedding && e.embedding.length > 0);
-  if (settings && embeddedEntries.length > 0 && rawText.trim().length >= 4) {
+  if (embeddedEntries.length > 0 && (opts?.queryVector?.length || (settings && rawText.trim().length >= 4))) {
     try {
-      const vecs = await callEmbeddingServer(settings, redis, [rawText.slice(0, 400)], 2);
-      const qVec = vecs?.[0];
+      let qVec = opts?.queryVector?.length ? opts.queryVector : undefined;
+      if (!qVec && settings) {
+        const vecs = await callEmbeddingServer(settings, redis, [rawText.slice(0, 400)], 2);
+        qVec = vecs?.[0];
+      }
       if (qVec?.length) {
         let bestVecEntry: DynamicScenarioEntry | null = null;
         let bestSim = 0;

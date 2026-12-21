@@ -6,6 +6,7 @@ import { basename, dirname, join } from "node:path";
 import { homeDir } from "../config.js";
 import { logDaemonDiagIfUnexpected } from "../diag-log.js";
 import { executionEnvironment } from "../exec-env.js";
+import { killProcessTree } from "../process-tree.js";
 import { discoverWorkbuddyGateway, resolveWorkbuddyLiteCli, type WorkbuddyLiteCli } from "./discovery.js";
 import {
   canonicalDir,
@@ -259,11 +260,7 @@ async function startGateway(
     }
     if (!pidAlive(pid)) break;
   }
-  try {
-    process.kill(pid);
-  } catch (err) {
-    logDaemonDiagIfUnexpected("workbuddy.killPid", err, { pid });
-  }
+  await killProcessTree(pid, { graceMs: 500 });
   const detail = summarizeGatewayLog(await readBoundedGatewayLog());
   throw new Error(`WorkBuddy gateway did not come up (see ${logPath})${detail ? `: ${detail}` : ""}`);
 }
@@ -299,36 +296,7 @@ async function killGateway(gw: MementoWorkbuddyGateway, cli: Pick<WorkbuddyLiteC
   const cmdNorm = process.platform === "win32" ? cmd.toLowerCase() : cmd;
   const entryNorm = process.platform === "win32" ? expectedEntry.toLowerCase() : expectedEntry;
   if (!cmdNorm.includes("--serve") || !cmdNorm.includes(entryNorm)) return true;
-  if (process.platform === "win32") {
-    const killedViaTaskkill = await new Promise<boolean>((resolve) => {
-      execFile("taskkill", ["/F", "/T", "/PID", String(gw.pid)], { windowsHide: true, timeout: 5000 }, (err) => {
-        resolve(!err);
-      });
-    });
-    if (!killedViaTaskkill && pidAlive(gw.pid)) {
-      try {
-        process.kill(gw.pid, "SIGKILL");
-      } catch (err) {
-        logDaemonDiagIfUnexpected("workbuddy.stopGateway.winSigkill", err, { pid: gw.pid });
-      }
-    }
-    for (let i = 0; i < 10 && pidAlive(gw.pid); i++) await new Promise((r) => setTimeout(r, 50));
-    return !pidAlive(gw.pid);
-  }
-  try {
-    process.kill(gw.pid, "SIGTERM");
-  } catch {
-    return !pidAlive(gw.pid);
-  }
-  for (let i = 0; i < 10 && pidAlive(gw.pid); i++) await new Promise((r) => setTimeout(r, 100));
-  if (pidAlive(gw.pid)) {
-    try {
-      process.kill(gw.pid, "SIGKILL");
-    } catch (err) {
-      logDaemonDiagIfUnexpected("workbuddy.stopGateway.posixSigkill", err, { pid: gw.pid });
-    }
-    for (let i = 0; i < 10 && pidAlive(gw.pid); i++) await new Promise((r) => setTimeout(r, 50));
-  }
+  await killProcessTree(gw.pid, { graceMs: 1000 });
   return !pidAlive(gw.pid);
 }
 

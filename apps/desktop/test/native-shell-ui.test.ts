@@ -12,6 +12,9 @@ const chromeMocks = vi.hoisted(() => ({
   ipcRemoveListener: vi.fn(),
   menuTemplates: [] as Array<Electron.MenuItemConstructorOptions[]>,
   setApplicationMenu: vi.fn(),
+  getLoginItemSettings: vi.fn(() => ({ openAtLogin: true, wasOpenedAtLogin: false })),
+  setLoginItemSettings: vi.fn(),
+  utilityProcessFork: vi.fn(),
   showMessageBox: vi.fn(async () => ({ response: 0, checkboxChecked: false })),
 }));
 
@@ -21,8 +24,8 @@ vi.mock("electron", () => ({
     isPackaged: false,
     getPath: () => tmpdir(),
     setAboutPanelOptions: vi.fn(),
-    getLoginItemSettings: () => ({ openAtLogin: false }),
-    setLoginItemSettings: vi.fn(),
+    getLoginItemSettings: chromeMocks.getLoginItemSettings,
+    setLoginItemSettings: chromeMocks.setLoginItemSettings,
     dock: { setMenu: vi.fn() },
   },
   BrowserWindow: class {},
@@ -48,7 +51,7 @@ vi.mock("electron", () => ({
   },
   Notification: { isSupported: () => false },
   powerMonitor: { getSystemIdleTime: () => 0 },
-  utilityProcess: { fork: vi.fn() },
+  utilityProcess: { fork: chromeMocks.utilityProcessFork },
   desktopCapturer: { getSources: vi.fn(async () => []) },
 }));
 
@@ -56,15 +59,22 @@ import {
   buildTrayContextMenu,
   DESKTOP_NAV_ITEMS,
   installAppMenu,
+  isMacOpenedSilentlyAtLogin,
+  setOpenAtLoginSetting,
   SWITCH_SERVER_MENU_LABEL,
 } from "../src/desktop-menus";
 import { openMobileConnectFromTrayFlow } from "../src/desktop-shell-actions";
 import {
   applyWindowMaterialTo,
+  bindWindowBoundsPersistence,
   buildMainWindowBaseOptions,
+  clampWindowBoundsToWorkAreas,
+  forceKillPid,
+  hideWindowToTray,
   setupWindowRevealFallback,
   SHOW_WINDOW_FALLBACK_MS,
   showNativeMessageBox,
+  spawnEmbeddedServerProcess,
 } from "../src/desktop-window-chrome";
 import { buildContextMenuItems, loadDesktopPrefs, resolveWindowBackgroundColor, saveDesktopPrefs } from "../src/helpers";
 
@@ -286,5 +296,173 @@ describe("desktop native shell UI polish contracts", () => {
 
     await exposed.localServer.bootUseCloud("https://custom.example.com");
     expect(chromeMocks.ipcInvoke).toHaveBeenCalledWith("boot:use-cloud", "https://custom.example.com");
+  });
+
+  it("configures macOS openAsHidden login item, wires embedded forceKill, exits macOS full-screen before hiding, and persists clamped window bounds", async () => {
+    // 1) macOS silent open-at-login uses openAsHidden: true; Windows keeps path + --hidden args
+    chromeMocks.setLoginItemSettings.mockClear();
+    const onUpdated = vi.fn();
+    setOpenAtLoginSetting(true, "--hidden", onUpdated, "darwin");
+    expect(chromeMocks.setLoginItemSettings).toHaveBeenCalledWith({ openAtLogin: true, openAsHidden: true });
+    expect(onUpdated).toHaveBeenCalledTimes(1);
+
+    chromeMocks.setLoginItemSettings.mockClear();
+    setOpenAtLoginSetting(true, "--hidden", onUpdated, "win32");
+    expect(chromeMocks.setLoginItemSettings).toHaveBeenCalledWith({
+      openAtLogin: true,
+      path: process.execPath,
+      args: ["--hidden"],
+    });
+
+    chromeMocks.getLoginItemSettings.mockReturnValueOnce({ openAtLogin: true, wasOpenedAtLogin: true });
+    expect(isMacOpenedSilentlyAtLogin("darwin")).toBe(true);
+    chromeMocks.getLoginItemSettings.mockReturnValueOnce({
+      openAtLogin: true,
+      wasOpenedAtLogin: false,
+      wasOpenedAsHidden: true,
+    } as ReturnType<typeof chromeMocks.getLoginItemSettings>);
+    expect(isMacOpenedSilentlyAtLogin("darwin")).toBe(true);
+    chromeMocks.getLoginItemSettings.mockReturnValueOnce({ openAtLogin: true, wasOpenedAtLogin: false });
+    expect(isMacOpenedSilentlyAtLogin("darwin")).toBe(false);
+    expect(isMacOpenedSilentlyAtLogin("win32")).toBe(false);
+
+    // 2) Embedded server forceKill uses SIGKILL on POSIX and hidden taskkill /PID /T /F on Windows
+    const posixKill = vi.fn();
+    expect(forceKillPid(43210, "darwin", { killFn: posixKill })).toBe(true);
+    expect(posixKill).toHaveBeenCalledWith(43210, "SIGKILL");
+
+    const winSpawn = vi.fn(() => ({ on: vi.fn(), unref: vi.fn() }));
+    expect(
+      forceKillPid(9876, "win32", {
+        spawnFn: winSpawn as unknown as typeof import("node:child_process").spawn,
+      }),
+    ).toBe(true);
+    expect(winSpawn).toHaveBeenCalledWith(
+      "taskkill",
+      ["/PID", "9876", "/T", "/F"],
+      expect.objectContaining({ windowsHide: true, stdio: "ignore" }),
+    );
+
+    const fakeChild = Object.assign(new EventEmitter(), {
+      pid: undefined as number | undefined,
+      stdout: new EventEmitter(),
+      stderr: new EventEmitter(),
+      kill: vi.fn(),
+    });
+    chromeMocks.utilityProcessFork.mockReturnValueOnce(fakeChild);
+    const handle = spawnEmbeddedServerProcess("entry.js", {}, () => {});
+    expect(handle.forceKill).toBeTypeOf("function");
+    fakeChild.pid = 777777;
+    fakeChild.emit("spawn");
+    fakeChild.emit("exit", 0);
+    // After child exited, forceKill must be a safe no-op (never kills a recycled PID)
+    handle.forceKill?.();
+    expect(fakeChild.kill).not.toHaveBeenCalled();
+
+    // 3) macOS fullscreen hide exits full-screen first and hides on leave-full-screen (with fallback timer)
+    vi.useFakeTimers();
+    try {
+      const fsEmitter = new EventEmitter();
+      const setFullScreen = vi.fn();
+      const hide = vi.fn();
+      const fsWin = Object.assign(fsEmitter, {
+        isDestroyed: () => false,
+        isFullScreen: () => true,
+        setFullScreen,
+        hide,
+      }) as unknown as Electron.BrowserWindow;
+
+      hideWindowToTray(fsWin, "darwin", 500);
+      expect(setFullScreen).toHaveBeenCalledWith(false);
+      expect(hide).not.toHaveBeenCalled();
+      fsEmitter.emit("leave-full-screen");
+      expect(hide).toHaveBeenCalledTimes(1);
+      // Fallback timer must not trigger a second hide
+      await vi.advanceTimersByTimeAsync(600);
+      expect(hide).toHaveBeenCalledTimes(1);
+
+      // If leave-full-screen never fires, short fallback timer still hides the window
+      hide.mockClear();
+      setFullScreen.mockClear();
+      hideWindowToTray(fsWin, "darwin", 300);
+      expect(setFullScreen).toHaveBeenCalledWith(false);
+      await vi.advanceTimersByTimeAsync(310);
+      expect(hide).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // 4) Window bounds clamping & debounced persistence + desktop-prefs round-trip
+    const primary = { x: 0, y: 25, width: 1440, height: 875 };
+    const secondary = { x: 1440, y: 0, width: 1920, height: 1080 };
+    // Unplugged monitor coords (x=5000, y=2000) & oversized window clamp cleanly into primary workArea
+    expect(clampWindowBoundsToWorkAreas({ x: 5000, y: 2000, width: 2000, height: 1200 }, [primary], primary)).toEqual({
+      x: 0,
+      y: 25,
+      width: 1440,
+      height: 875,
+    });
+    // Window positioned on connected secondary monitor stays on secondary monitor
+    expect(clampWindowBoundsToWorkAreas({ x: 1600, y: 100, width: 1200, height: 800 }, [primary, secondary], primary)).toEqual({
+      x: 1600,
+      y: 100,
+      width: 1200,
+      height: 800,
+    });
+
+    const optsWithBounds = buildMainWindowBaseOptions({
+      staticDir: join(root, "static"),
+      baseDir: join(root, "dist"),
+      backgroundColor: "#10121B",
+      dark: true,
+      glassEnabled: true,
+      bounds: { x: 120, y: 80, width: 1100, height: 760 },
+    });
+    expect(optsWithBounds).toMatchObject({ x: 120, y: 80, width: 1100, height: 760 });
+
+    const dir = mkdtempSync(join(tmpdir(), "memento-bounds-prefs-"));
+    try {
+      const prefsPath = join(dir, "desktop-prefs.json");
+      saveDesktopPrefs(prefsPath, { themeSource: "dark", windowBounds: { x: 120, y: 80, width: 1100, height: 760 } });
+      expect(loadDesktopPrefs(prefsPath)).toEqual({
+        themeSource: "dark",
+        windowBounds: { x: 120, y: 80, width: 1100, height: 760 },
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+
+    vi.useFakeTimers();
+    try {
+      const bEmitter = new EventEmitter();
+      let maximized = false;
+      const savedList: Array<{ width: number; height: number; x?: number; y?: number }> = [];
+      const bWin = Object.assign(bEmitter, {
+        isDestroyed: () => false,
+        isMinimized: () => false,
+        isMaximized: () => maximized,
+        isFullScreen: () => false,
+        getNormalBounds: () => ({ x: 200, y: 120, width: 1180, height: 780 }),
+        getBounds: () => ({ x: 200, y: 120, width: 1180, height: 780 }),
+      }) as unknown as Electron.BrowserWindow;
+
+      const unbind = bindWindowBoundsPersistence(bWin, (b) => savedList.push(b), 200);
+      bEmitter.emit("resize");
+      bEmitter.emit("move");
+      bEmitter.emit("resize");
+      await vi.advanceTimersByTimeAsync(150);
+      expect(savedList).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(savedList).toEqual([{ x: 200, y: 120, width: 1180, height: 780 }]);
+
+      // Maximized resize is ignored
+      maximized = true;
+      bEmitter.emit("resize");
+      await vi.advanceTimersByTimeAsync(250);
+      expect(savedList).toHaveLength(1);
+      unbind();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

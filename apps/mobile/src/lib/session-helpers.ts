@@ -283,3 +283,44 @@ export async function runColdStartBackgroundTasks(opts: ColdStartBackgroundOptio
 
   await Promise.allSettled([routePromise, refreshPromise]);
 }
+
+export interface ForegroundResumeEvent {
+  apiBase: string;
+  token: string | null;
+  route: ResolvedRoute | null;
+}
+
+export interface ForegroundResumePipelineOptions {
+  hasStandaloneProfile: boolean;
+  getCurrentApiBase: () => string;
+  reprobeRoute: () => Promise<ResolvedRoute | null>;
+  refreshToken: (targetApiBase: string) => Promise<string | null>;
+  syncNativeCredentials: (targetApiBase: string, token: string) => Promise<void> | void;
+  onComplete: (event: ForegroundResumeEvent) => Promise<void> | void;
+}
+
+/**
+ * Unified foreground resume pipeline executed in strict order:
+ * 1) Re-probe standalone route (LAN > Tailscale > Relay) when paired so Wi-Fi -> 4G switches
+ *    never waste 5 seconds hitting a dead LAN IP.
+ * 2) Refresh the 24h JWT against the freshly resolved reachable `apiBase`.
+ * 3) Sync updated credentials to the native Keychain/Live Activity layer.
+ * 4) Notify `WebShell` to inject the updated token and dispatch `memento_app_active`.
+ */
+export async function runForegroundResumePipeline(
+  opts: ForegroundResumePipelineOptions,
+): Promise<ForegroundResumeEvent> {
+  const resolved = opts.hasStandaloneProfile ? await opts.reprobeRoute().catch(() => null) : null;
+  const targetApi = (resolved?.apiBase ?? opts.getCurrentApiBase()).replace(/\/+$/, "");
+  const freshToken = await opts.refreshToken(targetApi);
+  if (freshToken) {
+    await opts.syncNativeCredentials(targetApi, freshToken);
+  }
+  const event: ForegroundResumeEvent = {
+    apiBase: targetApi,
+    token: freshToken,
+    route: resolved,
+  };
+  await opts.onComplete(event);
+  return event;
+}

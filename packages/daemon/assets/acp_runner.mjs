@@ -681,8 +681,9 @@ async function terminateAgentTree(force = false) {
     logDaemonDiagIfUnexpected("acp-runner.endAgentStdin", err);
   }
   if (!agent.pid) return;
-  const target = agent.exitCode === null && agent.signalCode === null ? agent : agent.pid;
-  await killProcessTree(target, { graceMs: 600, force });
+  const alive = agent.exitCode === null && agent.signalCode === null;
+  const target = alive ? agent : agent.pid;
+  await killProcessTree(target, { graceMs: 600, force, ...alive ? {} : { groupOnly: true } });
 }
 async function terminateAndExit(code, force = false) {
   if (exiting) return new Promise(() => {

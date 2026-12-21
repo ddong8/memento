@@ -6,7 +6,7 @@ WORKDIR /repo
 COPY package.json package-lock.json ./
 COPY packages/core/package.json packages/core/
 COPY apps/web/package.json apps/web/
-RUN npm ci --workspace web --workspace @memento/core --include-workspace-root
+RUN npm ci --workspace web --workspace @memento/core --include-workspace-root --ignore-scripts --no-audit --no-fund
 
 COPY packages/core packages/core
 COPY apps/web apps/web

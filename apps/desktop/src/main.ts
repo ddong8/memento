@@ -28,6 +28,7 @@ import {
   exchangeCollectorTokenForHandoff,
   HANDOFF_TIMEOUT_MS,
   syncLastRouteFromWindow,
+  WebTokenCache,
 } from "./desktop-auth";
 import {
   ensureEmbeddedServerForSwitch,
@@ -55,6 +56,7 @@ import {
   getOpenAtLoginSetting,
   installAppMenu,
   installDockMenu,
+  isMacOpenedSilentlyAtLogin,
   registerDesktopGlobalShortcuts,
   setOpenAtLoginSetting,
   SWITCH_SERVER_MENU_LABEL,
@@ -86,10 +88,13 @@ import {
   applyWindowMaterialTo,
   bindMergedTitleBarResize,
   bindWindowActivityThrottling,
+  bindWindowBoundsPersistence,
   buildMainWindowBaseOptions,
+  clampWindowBoundsToWorkAreas,
   clearWebCacheOnNewVersion,
   findSavedCollectorConfigFile,
   hasSavedCollectorConfig,
+  hideWindowToTray,
   invalidateWindowSurface,
   popupContextMenuItems,
   RecentOriginTracker,
@@ -114,6 +119,7 @@ import {
   resolveWindowBackgroundColor,
   saveDesktopPrefs,
   type DesktopThemePreference,
+  type WindowBounds,
 } from "./helpers";
 import { guardLocalFileAccess } from "./local-file-guard";
 import { LocalServer } from "./local-server";
@@ -142,6 +148,7 @@ let daemonWatchdogTimer: NodeJS.Timeout | null = null;
 let config: CollectorConfig;
 let themeListenerInstalled = false;
 let desktopThemePreference: DesktopThemePreference = "system";
+let savedWindowBounds: WindowBounds | undefined;
 let updateController: DesktopUpdateController | null = null;
 let rendererRecovery: RendererRecoveryController | null = null;
 let disposeGpuRecovery: (() => void) | null = null;
@@ -214,7 +221,10 @@ async function switchToStandaloneFromRecovery(): Promise<{ ok: boolean; error?: 
     serverProfiles,
     recordPreviousOrigins: () => recentPreviousOrigins.record(serverOrigins()),
     detachWindowForSwitch,
-    restartNotifications: () => notificationController.restart(),
+    restartNotifications: () => {
+      webTokenCache.clear();
+      notificationController.restart();
+    },
     daemon,
     refreshTray,
     getWindow: () => win,
@@ -251,15 +261,21 @@ async function handoffUrl(next: string): Promise<string | undefined> {
   });
 }
 
-/** The web session's JWT, once the user has signed in in the window. */
+const webTokenCache = new WebTokenCache({
+  getWindow: () => win,
+  getServerOrigin: () => serverOrigin(),
+  isCurrentServerUrl,
+  onTokenUpdated: () => notificationController.notifyAuthUpdated(),
+});
+
+/** The web session's JWT (cached in main process; foreground IPC calls may read renderer when uncached). */
 async function webToken(): Promise<string | null> {
-  if (!win || win.isDestroyed()) return null;
-  if (!isCurrentServerUrl(win.webContents.getURL())) return null;
-  try {
-    return (await win.webContents.executeJavaScript('localStorage.getItem("dr_token")', true)) as string | null;
-  } catch {
-    return null;
-  }
+  return webTokenCache.get({ allowRendererRead: true });
+}
+
+/** Zero-wakeup cached JWT getter for background pollers (SSE notifications, app usage sync). */
+async function cachedWebToken(): Promise<string | null> {
+  return webTokenCache.get({ allowRendererRead: false });
 }
 
 const adoptWebLoginInternal = createWebLoginAdopter({
@@ -280,6 +296,7 @@ async function adoptWebLogin(directCollectorToken?: string): Promise<void> {
 }
 
 async function adoptWebLoginAndRoute(): Promise<void> {
+  await webTokenCache.refreshFromWindow();
   await syncLastRouteFromWindow({
     getWindow: () => win,
     isSwitchingServer: () => switchingServer,
@@ -312,6 +329,17 @@ const isGlassEnabled = (): boolean => config?.glassEnabled !== false;
 const isDarkWindowTheme = (): boolean => resolveEffectiveDarkTheme(desktopThemePreference, nativeTheme.shouldUseDarkColors);
 const solidWindowBg = (): string => resolveWindowBackgroundColor(isDarkWindowTheme());
 
+function persistDesktopPrefs(): void {
+  try {
+    saveDesktopPrefs(desktopPrefsPath(), {
+      themeSource: desktopThemePreference,
+      ...(savedWindowBounds ? { windowBounds: savedWindowBounds } : {}),
+    });
+  } catch (err) {
+    logDesktopDiagIfUnexpected("main.save_desktop_prefs", err);
+  }
+}
+
 function showAppMessageBox(
   options: Electron.MessageBoxOptions,
   parentWindow?: BrowserWindow | null,
@@ -332,6 +360,16 @@ function updateTitleBarOverlay(): void {
 }
 
 function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
+  let restoredBounds: WindowBounds | undefined;
+  if (savedWindowBounds) {
+    try {
+      const workAreas = screen.getAllDisplays().map((d) => d.workArea);
+      const primaryWorkArea = screen.getPrimaryDisplay()?.workArea;
+      restoredBounds = clampWindowBoundsToWorkAreas(savedWindowBounds, workAreas, primaryWorkArea);
+    } catch {
+      restoredBounds = savedWindowBounds;
+    }
+  }
   const created = new BrowserWindow({
     ...buildMainWindowBaseOptions({
       staticDir,
@@ -340,6 +378,7 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
       dark: isDarkWindowTheme(),
       glassEnabled: isGlassEnabled(),
       hardwareAccelerationDisabled: startupGraphics.softwareFallback,
+      bounds: restoredBounds,
     }),
     // Always construct hidden and reveal on ready-to-show (+ safety fallback) to eliminate white/dark flash.
     show: false,
@@ -363,6 +402,10 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
 
   bindMergedTitleBarResize(win, updateTitleBarOverlay);
   bindWindowActivityThrottling(win);
+  bindWindowBoundsPersistence(win, (bounds) => {
+    savedWindowBounds = bounds;
+    persistDesktopPrefs();
+  });
 
   // Native context menu for text copying, pasting, and selection in Desktop app
   win.webContents.on("context-menu", (_e, params) => {
@@ -418,19 +461,22 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
     // Closing the window keeps Memento in the tray; quit from the tray menu.
     if (!quitting) {
       event.preventDefault();
-      win?.hide();
+      hideWindowToTray(win);
     }
   });
 
   win.on("minimize", () => {
     // macOS: 点击黄色最小化按钮时直接隐藏至托盘菜单栏，符合“Mac 客户端要支持最小化到托盘”的铁律
     if (process.platform === "darwin") {
-      win?.hide();
+      hideWindowToTray(win);
     }
   });
 
   win.on("focus", () => {
     if (switchingServer || !win || win.isDestroyed()) return;
+    if (notificationController.getState().authPaused || !webTokenCache.getCached()) {
+      void webTokenCache.refreshFromWindow();
+    }
     notificationController.onWindowFocus();
     if (!isCurrentServerUrl(win.webContents.getURL())) return;
     // 切换回桌面端窗口时，立即向 web 发出应用激活事件（各模块均统一监听 memento_app_active，避免双事件重复唤醒）
@@ -487,14 +533,15 @@ function showNotification(title: string, body: string, targetUrl?: string): void
 
 const notificationController = new DesktopNotificationController({
   getServerOrigin: () => serverOrigin(),
-  getAuthToken: () => webToken(),
+  getAuthToken: () => cachedWebToken(),
   isWindowActive: () => Boolean(win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused()),
   isQuitting: () => quitting,
   showNotification: (title, body, targetUrl) => showNotification(title, body, targetUrl),
+  onAuthRejected: () => webTokenCache.invalidate(),
 });
 
 const appUsage = createDesktopAppUsageTracker({
-  getWebToken: webToken,
+  getWebToken: cachedWebToken,
   getConfig: () => config,
   getServerOrigin: serverOrigin,
 });
@@ -599,8 +646,8 @@ async function checkForUpdates(manual: boolean): Promise<void> {
   if (updateController) await updateController.checkForUpdates(manual);
 }
 
-async function installMacUpdate(info: DownloadedUpdateInfo, opts?: { relaunch?: boolean }): Promise<void> {
-  await performMacUpdateInstall(info, {
+async function installMacUpdate(info: DownloadedUpdateInfo, opts?: { relaunch?: boolean }): Promise<boolean> {
+  return performMacUpdateInstall(info, {
     homeDir: app.getPath("home"),
     tempDir: app.getPath("temp"),
     execPath: process.execPath,
@@ -613,14 +660,9 @@ async function installMacUpdate(info: DownloadedUpdateInfo, opts?: { relaunch?: 
   });
 }
 
-/** Agent tasks running on this device now (0 when the daemon can't be asked: nothing to wait for then). */
+/** Agent tasks running on this device now (0 when the daemon can't be asked and no active tasks were reported). */
 async function runningAgentTasks(): Promise<number> {
-  try {
-    const st = (await daemon.call("GET", "/status")) as { runningTasks?: unknown } | null;
-    return Array.isArray(st?.runningTasks) ? st.runningTasks.length : 0;
-  } catch {
-    return 0;
-  }
+  return daemon.activeTaskCount();
 }
 
 function setupUpdater(): void {
@@ -652,6 +694,9 @@ function setupUpdater(): void {
     isQuitting: () => quitting,
     markQuitting: () => {
       quitting = true;
+    },
+    unmarkQuitting: () => {
+      quitting = false;
     },
     prepareForExit: shutdownBackgroundServices,
     installMac: installMacUpdate,
@@ -699,7 +744,10 @@ async function doSwitchServer(cleanUrl: string, resetAuth: boolean): Promise<voi
         daemon,
         getWindow: () => win,
       }),
-    restartNotifications: () => notificationController.restart(),
+    restartNotifications: () => {
+      webTokenCache.clear();
+      notificationController.restart();
+    },
     daemon,
     refreshTray,
     getWindow: () => win,
@@ -717,7 +765,9 @@ function setupIpc(): void {
     });
 
   handle("auth:signed-in", async (_e, collectorToken: unknown) => {
+    await webTokenCache.refreshFromWindow();
     await adoptWebLogin(typeof collectorToken === "string" ? collectorToken : undefined);
+    notificationController.notifyAuthUpdated();
     return { ok: true };
   });
   handle("dialog:pick-directory", (e, rawDefaultPath: unknown) => pickDirectoryWithDialog(e, win, rawDefaultPath));
@@ -729,11 +779,7 @@ function setupIpc(): void {
     }
     desktopThemePreference = next;
     nativeTheme.themeSource = next;
-    try {
-      saveDesktopPrefs(desktopPrefsPath(), { themeSource: next });
-    } catch (err) {
-      logDesktopDiagIfUnexpected("main.save_desktop_prefs", err);
-    }
+    persistDesktopPrefs();
     updateTitleBarOverlay();
     applyWindowMaterial();
     return nativeTheme.themeSource;
@@ -886,9 +932,10 @@ if (!app.requestSingleInstanceLock()) {
     });
 
     if (process.platform === "win32") app.setAppUserModelId("com.ihasy.memento.desktop");
-    // Restore persisted theme preference BEFORE creating BrowserWindow so initial backgroundColor matches with zero flash.
+    // Restore persisted theme & window bounds BEFORE creating BrowserWindow so initial geometry/background match with zero flash.
     const savedPrefs = loadDesktopPrefs(desktopPrefsPath());
     desktopThemePreference = savedPrefs.themeSource;
+    savedWindowBounds = savedPrefs.windowBounds;
     nativeTheme.themeSource = desktopThemePreference;
 
     config = await loadConfig();
@@ -912,9 +959,9 @@ if (!app.requestSingleInstanceLock()) {
     });
     registerDesktopGlobalShortcuts({ toggleButler: toggleButlerWindow, captureSnapshot: captureDesktopSnapshotAndAttach });
 
-    // Only start hidden if explicitly passed --hidden (e.g. silent auto-start at boot).
+    // Start hidden if passed --hidden (Windows/manual) or opened automatically as a macOS Login Item.
     await runDesktopStartupMode({
-      hidden: process.argv.includes(HIDDEN_ARG),
+      hidden: process.argv.includes(HIDDEN_ARG) || isMacOpenedSilentlyAtLogin(),
       managedServerUrl: managedPolicy().serverUrl,
       hasSavedServerConfig: hasSavedCollectorConfig(),
       envServerUrl: process.env.MEMENTO_SERVER_URL,
@@ -927,6 +974,7 @@ if (!app.requestSingleInstanceLock()) {
       saveConfig,
       createWindow,
       bootEmbeddedAndLoad,
+      onDaemonReady: refreshTray,
     });
     refreshTray();
     setupUpdater();

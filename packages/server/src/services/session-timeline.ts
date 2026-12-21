@@ -236,20 +236,32 @@ export async function syncConversation(
   let docToolId = "agent";
 
   if (!docId && sid) {
-    const conds = [
-      eq(documents.category, "conversation"),
-      sql`(${documents.metadata}->>'session_id' = ${sid} OR ${documents.metadata}->>'cascade_id' = ${sid} OR ${documents.relativePath} LIKE ${`%${sid}%`})`,
-    ];
+    const baseConds = [eq(documents.category, "conversation")];
     if (conv.userId) {
       const mids = (await db.select({ id: machines.id }).from(machines).where(eq(machines.userId, conv.userId))).map((m) => m.id);
-      if (mids.length) conds.push(inArray(documents.machineId, mids));
+      if (mids.length) baseConds.push(inArray(documents.machineId, mids));
     }
-    const [doc] = await db
+    // Split 3-way OR into exact indexed lookup first (hits idx_documents_metadata_session_id / cascade_id),
+    // falling back to relative_path LIKE only on miss so Postgres avoids seq scans.
+    let [doc] = await db
       .select({ id: documents.id, title: documents.title, contentHash: documents.contentHash, toolId: documents.toolId })
       .from(documents)
-      .where(and(...conds))
+      .where(
+        and(
+          ...baseConds,
+          or(sql`${documents.metadata}->>'session_id' = ${sid}`, sql`${documents.metadata}->>'cascade_id' = ${sid}`),
+        ),
+      )
       .orderBy(desc(documents.syncedAt))
       .limit(1);
+    if (!doc) {
+      [doc] = await db
+        .select({ id: documents.id, title: documents.title, contentHash: documents.contentHash, toolId: documents.toolId })
+        .from(documents)
+        .where(and(...baseConds, sql`${documents.relativePath} LIKE ${`%${sid}%`}`))
+        .orderBy(desc(documents.syncedAt))
+        .limit(1);
+    }
     if (doc) {
       docId = doc.id;
       docTitle = doc.title;
@@ -424,6 +436,7 @@ export async function syncNativeSessionTitle(
     toolId: string;
     sessionId: string;
     title: string;
+    skipCacheBust?: boolean;
   },
 ): Promise<{ docsUpdated: number; convsUpdated: number }> {
   const sid = opts.sessionId.trim();
@@ -466,10 +479,10 @@ export async function syncNativeSessionTitle(
       convsUpdated++;
       publishEvent("ask_conversation_synced", { conversation_id: conv.id, title: cleanTitle }, opts.userId);
     }
-    if (convsUpdated > 0 && redis) {
+    if (!opts.skipCacheBust && convsUpdated > 0 && redis) {
       await cacheDeletePrefix(redis, `ask_conv_list:${opts.userId}:`).catch((diagErr) => { logServerDiagIfUnexpected("session-timeline.syncNativeSessionTitle.L1173", diagErr); });
     }
-    if (updatedDocs.length > 0 && redis) {
+    if (!opts.skipCacheBust && updatedDocs.length > 0 && redis) {
       await cacheDeletePrefix(redis, `project:conv:v3:${opts.userId}:`).catch((diagErr) => { logServerDiagIfUnexpected("session-timeline.syncNativeSessionTitle.projectConvBust", diagErr); });
     }
   }
@@ -487,7 +500,8 @@ export async function syncQuietly(
     // the next sync after it merges anything else (2026-12-04)
     if (await runningInConversation(convId)) return false;
     return await syncConversation(db, convId, opts);
-  } catch {
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("session-timeline.syncQuietly", diagErr, { convId });
     return false;
   }
 }

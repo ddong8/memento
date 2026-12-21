@@ -1,15 +1,13 @@
 // Collaborative multi-agent plans facade: step execution, DAG scheduling & cluster runner lifecycle
 // (server/server/services/plan_service.py).
-// Submodules live under `./plan-service/` (types, roster, steps, store).
+// Submodules live under `./plan-service/` (types, roster, steps, store, watch).
 import { eq, inArray } from "drizzle-orm";
 
 import type { UserRow } from "../auth/current-user";
 import type { Deps } from "../context";
 import type { Db } from "../db/client";
-import { agentPlans, deviceTasks, users } from "../db/pulled/schema";
+import { agentPlans, users } from "../db/pulled/schema";
 import { logServerDiag } from "../diag-log";
-import { normalizeUuid } from "../http";
-import { markUsageLimit } from "./agent-limits";
 import { cluster } from "./cluster";
 import { DETACH_DEVICE_TASK } from "./detach";
 import { runOnDevice } from "./orchestrator";
@@ -73,6 +71,7 @@ import {
   type RecoveryCandidate,
   type SnapshotDevice,
 } from "./plan-service/types";
+import { watchTask } from "./plan-service/watch";
 
 export {
   agentBinary,
@@ -159,42 +158,6 @@ export async function runStep(deps: Deps, planId: string, sid: string, attempt: 
   await recorded;
   if (signal.aborted && signal.reason === DETACH_DEVICE_TASK) return;
   await finishStep(deps.db, planId, sid, attempt, result);
-}
-
-async function watchTask(deps: Deps, planId: string, sid: string, attempt: number, taskId: string, signal: AbortSignal): Promise<void> {
-  const tid = normalizeUuid(taskId);
-  if (!tid) {
-    await finishStep(deps.db, planId, sid, attempt, { status: "failed", error: "任务号无效" });
-    return;
-  }
-  while (!signal.aborted) {
-    const [t] = await deps.db.select().from(deviceTasks).where(eq(deviceTasks.id, tid)).limit(1);
-    if (!t) {
-      await finishStep(deps.db, planId, sid, attempt, { status: "failed", error: "设备任务不见了" });
-      return;
-    }
-    if (["succeeded", "failed", "timeout", "cancelled", "still_running"].includes(t.status)) {
-      await finishStep(
-        deps.db,
-        planId,
-        sid,
-        attempt,
-        markUsageLimit({ action: "agent", status: t.status, exit_code: t.exitCode, stdout: t.stdout, stderr: t.stderr, error: t.error, events: t.events ?? [], session_id: t.sessionId }),
-      );
-      return;
-    }
-    const createdMs = parseMs(t.createdAt) ?? Date.now();
-    if (t.status === "queued" && !t.dispatchedAt && Date.now() - createdMs > LOST_DISPATCH_MS) {
-      await finishStep(deps.db, planId, sid, attempt, { status: "failed", error: "任务没有送到设备" });
-      return;
-    }
-    const limitMs = ((t.timeoutSeconds || 0) + 900) * 1000;
-    if (t.timeoutSeconds && Date.now() - createdMs > limitMs) {
-      await finishStep(deps.db, planId, sid, attempt, { status: "timeout", error: "设备超过时限没有回报结果" });
-      return;
-    }
-    await new Promise((r) => setTimeout(r, TICK_MS));
-  }
 }
 
 function spawnLocal(key: string, fn: (signal: AbortSignal) => Promise<void>): void {

@@ -166,11 +166,17 @@ describe("universal ACP native session discovery, watching & metadata extraction
     expect(ocSessions[0]).toMatchObject({ toolId: "opencode", sessionId: "ses_oc_1", title: "OpenCode 对话", project: "oc-repo" });
     expect(ocSessions[0]!.content).toContain("检查构建脚本");
     expect(ocSessions[0]!.content).toContain("构建脚本正常");
+    // Known updatedMs skips unchanged OpenCode sessions cleanly without re-querying children
+    expect(readOpenCodeSessions(ocDbPath, new Map([["ses_oc_1", 1700000005000]]))).toEqual([]);
+    expect(readOpenCodeSessions(ocDbPath, new Map([["ses_oc_1", 1700000004000]]))).toHaveLength(1);
 
     const kiroSessions = readKiroSessions(kiroDbPath);
     expect(kiroSessions).toHaveLength(1);
     expect(kiroSessions[0]).toMatchObject({ toolId: "kiro", sessionId: "kiro-conv-1", title: "帮我查一下 Kiro 配置", project: "kiro-repo" });
     expect(kiroSessions[0]!.content).toContain("已经查到配置");
+    // Known updatedMs skips unchanged Kiro rows before fetching/parsing JSON blobs
+    expect(readKiroSessions(kiroDbPath, new Map([["kiro-conv-1", 1700000010000]]))).toEqual([]);
+    expect(readKiroSessions(kiroDbPath, new Map([["kiro-conv-1", 1700000009000]]))).toHaveLength(1);
 
     expect((await discoverOpenCode({ home, platform: "linux" }))?.projects).toEqual([{ name: "oc-repo", path: "/Users/me/dev/oc-repo" }]);
     expect((await discoverKiroCli({ home, platform: "linux" }))?.projects).toEqual([{ name: "kiro-repo", path: "/Users/me/dev/kiro-repo" }]);

@@ -439,12 +439,36 @@ export function describeServerConfigSource(opts: {
 
 export type DesktopThemePreference = "light" | "dark" | "system";
 
+export interface WindowBounds {
+  width: number;
+  height: number;
+  x?: number;
+  y?: number;
+}
+
 export interface DesktopPrefs {
   themeSource: DesktopThemePreference;
+  windowBounds?: WindowBounds;
 }
 
 export function normalizeDesktopTheme(raw: unknown): DesktopThemePreference {
   return raw === "dark" || raw === "light" ? raw : "system";
+}
+
+export function normalizeWindowBounds(raw: unknown): WindowBounds | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const rec = raw as Record<string, unknown>;
+  const width = typeof rec.width === "number" && Number.isFinite(rec.width) ? Math.round(rec.width) : NaN;
+  const height = typeof rec.height === "number" && Number.isFinite(rec.height) ? Math.round(rec.height) : NaN;
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 380 || height < 520 || width > 16384 || height > 16384) {
+    return undefined;
+  }
+  const hasX = typeof rec.x === "number" && Number.isFinite(rec.x) && Math.abs(rec.x) < 100_000;
+  const hasY = typeof rec.y === "number" && Number.isFinite(rec.y) && Math.abs(rec.y) < 100_000;
+  if (hasX && hasY) {
+    return { width, height, x: Math.round(rec.x as number), y: Math.round(rec.y as number) };
+  }
+  return { width, height };
 }
 
 export function resolveEffectiveDarkTheme(themeSource: DesktopThemePreference, systemDark: boolean): boolean {
@@ -461,7 +485,9 @@ export function loadDesktopPrefs(filePath: string): DesktopPrefs {
   if (!filePath || !existsSync(filePath)) return { themeSource: "system" };
   try {
     const parsed = JSON.parse(readFileSync(filePath, "utf8")) as Record<string, unknown> | null;
-    return { themeSource: normalizeDesktopTheme(parsed?.themeSource) };
+    const themeSource = normalizeDesktopTheme(parsed?.themeSource);
+    const windowBounds = normalizeWindowBounds(parsed?.windowBounds);
+    return windowBounds ? { themeSource, windowBounds } : { themeSource };
   } catch {
     return { themeSource: "system" };
   }
@@ -469,7 +495,9 @@ export function loadDesktopPrefs(filePath: string): DesktopPrefs {
 
 export function saveDesktopPrefs(filePath: string, prefs: DesktopPrefs): void {
   if (!filePath) return;
-  const normalized: DesktopPrefs = { themeSource: normalizeDesktopTheme(prefs.themeSource) };
+  const themeSource = normalizeDesktopTheme(prefs.themeSource);
+  const windowBounds = normalizeWindowBounds(prefs.windowBounds);
+  const normalized: DesktopPrefs = windowBounds ? { themeSource, windowBounds } : { themeSource };
   const dir = dirname(filePath);
   mkdirSync(dir, { recursive: true });
   const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;

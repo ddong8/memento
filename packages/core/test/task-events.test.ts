@@ -166,4 +166,21 @@ describe("task events", () => {
     expect(formatTokenCount(342_668, "zh")).toBe("34 万");
     expect(steerNote("late", "zh")).toBe("没赶上这一轮，这轮结束后自动接着发");
   });
+
+  it("handles queued and delivered steer statuses and typed event extensions cleanly", () => {
+    expect(steerNote("queued", "zh")).toContain("已排队");
+    expect(steerNote("delivered", "zh")).toContain("已送达");
+    expect(steerNote("queued", "en-US")).toContain("Queued");
+    expect(/[\u4e00-\u9fff]/.test(steerNote("queued", "en-US"))).toBe(false);
+    expect(steerNote("delivered", "en-US")).toContain("Delivered");
+    expect(/[\u4e00-\u9fff]/.test(steerNote("delivered", "en-US"))).toBe(false);
+
+    const events: TaskEvent[] = [
+      { kind: "steer", text: "补充要求", status: "queued" },
+      { kind: "steer", text: "补充要求2", status: "delivered" },
+      { kind: "question", id: "q1", question: "允许命令?", approval: true, status: "waiting" },
+      { kind: "workspace", status: "synced", left_behind: [{ path: "big.bin", size: 99_000_000 }] },
+    ];
+    expect(events).toHaveLength(4);
+  });
 });

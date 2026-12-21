@@ -630,9 +630,25 @@ function isFailedToolOutput(content) {
   return /(?:^|\n)\s*(?:The )?command exited with code [1-9]\d*\.?|\bStatus:\s*(?:ERROR|FAILED)\b|failed with result/i.test(content);
 }
 function isTransientAgyError(message) {
+  if (/\b(?:Individual quota reached|usage limit reached|quota exhausted)\b/i.test(message)) {
+    return false;
+  }
   return /\b(?:attempt\s+\d+|503|429|502|504|UNAVAILABLE|RESOURCE_EXHAUSTED|DEADLINE_EXCEEDED|ECONNRESET|ETIMEDOUT|overloaded|rate limit|No capacity|temporarily unavailable)\b/i.test(
     message
   );
+}
+var STANDALONE_AGY_QUOTA_HEAD_RE = /^(?:(?:⚠\uFE0F?|⚠️|❌|error:|warning:)\s*)*(?:(?:RESOURCE_EXHAUSTED(?:\s*\(code\s*\d+\))?:\s*)?(?:Individual quota reached|(?:5-hour|weekly|third-party)\s+[^\n"]*usage limit reached|quota exhausted)[^\n"]*)/i;
+var QUOTA_TAIL_LINE_RE = /^(?:Resets in\s+\S|Please (?:try again|upgrade|wait)\b|Switch to another model\b|AGY_ERROR:|You can switch\b|Upgrade your\b)/i;
+function detectStandaloneAgyQuotaBanner(text) {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 500) return void 0;
+  const lines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length || lines.length > 3) return void 0;
+  if (!STANDALONE_AGY_QUOTA_HEAD_RE.test(lines[0])) return void 0;
+  for (let i = 1; i < lines.length; i++) {
+    if (!QUOTA_TAIL_LINE_RE.test(lines[i])) return void 0;
+  }
+  return lines.join(" ").replace(/^(?:(?:⚠\uFE0F?|⚠️|❌|error:|warning:)\s*)+/i, "").trim();
 }
 var STREAM_PREAMBLE = "The following is a <SYSTEM_MESSAGE> not actually sent by the user.";
 var STREAM_OPEN_TAG = "<SYSTEM_MESSAGE>";
@@ -1901,12 +1917,17 @@ var AcpStdioClient = class {
         clearTimeout(graceTimer);
         graceTimer = void 0;
       }
-      const target = proc.exitCode === null && proc.signalCode === null ? proc : proc.pid;
+      const alive = proc.exitCode === null && proc.signalCode === null;
+      const target = alive ? proc : proc.pid;
       if (!target) {
         done();
         return;
       }
-      void killProcessTree(target, force ? { force: true } : { graceMs: 150 }).finally(done);
+      const killOpts = {
+        ...force ? { force: true } : { graceMs: 150 },
+        ...alive ? {} : { groupOnly: true }
+      };
+      void killProcessTree(target, killOpts).finally(done);
     };
     if (proc.exitCode !== null || proc.signalCode !== null) {
       sweepTree(true);
@@ -2330,6 +2351,7 @@ var totalCachedReadTokens = 0;
 var totalOutputTokens = 0;
 var hasEmittedText = false;
 var textEndsWithNewline = true;
+var currentTurnText = "";
 var streamTextFilter = new HallucinatedSystemMessageFilter();
 var awaitingWakeup = false;
 var wakeupStartedAt = 0;
@@ -2409,6 +2431,9 @@ function fail(message, code = 1) {
 }
 function emitFilteredText(raw, isWakeupChunk = false) {
   if (!raw) return;
+  if (currentTurnText.length < 1024) {
+    currentTurnText += raw.slice(0, 1024 - currentTurnText.length);
+  }
   let chunk = raw;
   if (hasEmittedText && !textEndsWithNewline && isWakeupChunk && !wakeupEmittedText && !chunk.startsWith("\n")) {
     chunk = `
@@ -2474,6 +2499,7 @@ function markActivity(isStreamEvent = false) {
 }
 function enterWakeup(triggerStepIdx, wasCancel = false) {
   flushStreamFilter(true);
+  currentTurnText = "";
   const now = Date.now();
   awaitingWakeup = true;
   wakeupStartedAt = now;
@@ -2823,6 +2849,7 @@ function sendPrompt(text, isSteer = false) {
     return;
   }
   flushStreamFilter(true);
+  if (inFlightPrompts === 0) currentTurnText = "";
   if (hasEmittedText && !textEndsWithNewline) {
     emit({ kind: "text_delta", text: "\n\n" });
     textEndsWithNewline = true;
@@ -2843,6 +2870,19 @@ function sendPrompt(text, isSteer = false) {
       if (typeof usage.inputTokens === "number") totalInputTokens += usage.inputTokens;
       if (typeof usage.cachedReadTokens === "number") totalCachedReadTokens += usage.cachedReadTokens;
       if (typeof usage.outputTokens === "number") totalOutputTokens += usage.outputTokens;
+    }
+    flushStreamFilter(false);
+    const stopReason = str(res.stopReason).trim();
+    const resErr = isObj(res.error) ? str(res.error.message) || JSON.stringify(res.error) : str(res.error) || str(res.message);
+    const standaloneQuota = detectStandaloneAgyQuotaBanner(currentTurnText);
+    const resQuota = resErr ? detectStandaloneAgyQuotaBanner(resErr) : void 0;
+    const isQuotaStop = /quota|rate_?limit|resource_exhausted/i.test(stopReason) || Boolean(
+      stopReason && !["end_turn", "max_tokens", "max_turn_requests", "cancelled", "canceled"].includes(stopReason.toLowerCase()) && resQuota
+    );
+    if (standaloneQuota || isQuotaStop) {
+      const quotaMsg = standaloneQuota || resQuota || (resErr && !isTransientAgyError(resErr) ? resErr : "") || `Antigravity quota exhausted (stopReason=${stopReason})`;
+      fail(quotaMsg, 1);
+      return;
     }
     pollParentTranscript();
     subagents.pollSubagents();

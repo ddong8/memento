@@ -53,8 +53,15 @@ export function registerDaemonIpc(handle: IpcHandleRegistrar, deps: DaemonIpcDep
     const w = deps.getWindow();
     if (w && !w.isDestroyed()) w.webContents.send(channel, payload);
   };
+  const forwardIfVisible = (channel: string) => (payload: unknown) => {
+    const w = deps.getWindow();
+    if (w && !w.isDestroyed() && w.isVisible() && !w.isMinimized()) {
+      w.webContents.send(channel, payload);
+    }
+  };
   deps.daemon.on("status", forward("daemon:status-event"));
-  deps.daemon.on("log", forward("daemon:log-event"));
+  // Skip live log IPC churn while hidden/minimized; DaemonHost keeps recentLogs intact so /collector reads full history via daemon:logs.
+  deps.daemon.on("log", forwardIfVisible("daemon:log-event"));
   deps.daemon.on("mode", (mode: DaemonMode) => {
     deps.refreshTray();
     forward("daemon:mode-event")({ mode, label: daemonModeLabel(mode) });

@@ -121,4 +121,67 @@ describe("idle compaction", () => {
     await new Promise((r) => setTimeout(r, 300));
     expect(logs).toEqual([]);
   });
+
+  it("handles missing binary ENOENT in IdleCompactor.fire() without crashing the process", async () => {
+    const s = join(tmp, "s-enoent.jsonl");
+    writeFileSync(s, entry("2.1.322") + "\n");
+    const logs: string[] = [];
+    const c = new IdleCompactor((m) => logs.push(m), { afterMs: 50, home: join(tmp, "home"), findSession: async () => s });
+    await c.schedule({
+      sessionId: "s-enoent",
+      cwd: tmp,
+      exe: join(tmp, "definitely-missing-claude-binary"),
+      env: {},
+      contextTokens: 300_000,
+    });
+    await new Promise((r) => setTimeout(r, 400));
+    expect(logs.some((l) => l.includes("s-enoent") && l.includes("failed to start"))).toBe(true);
+    c.dispose();
+  });
+
+  it.skipIf(isWin)("cancelling an active IdleCompactor kills the detached compaction process tree including grandchildren", async () => {
+    const home = join(tmp, "home-tree");
+    const gcPidFile = join(tmp, "gc.pid");
+    const exe = join(tmp, "fake-claude-slow.mjs");
+    writeFileSync(
+      exe,
+      `#!${process.execPath}
+import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+const gc = spawn(process.execPath, ["-e", "setInterval(() => {}, 60000)"], { stdio: "ignore" });
+writeFileSync(${JSON.stringify(gcPidFile)}, String(gc.pid));
+setInterval(() => {}, 60000);
+`,
+    );
+    chmodSync(exe, 0o755);
+    const s = join(tmp, "s-tree.jsonl");
+    writeFileSync(s, entry("2.1.322") + "\n");
+    const logs: string[] = [];
+    const c = new IdleCompactor((m) => logs.push(m), { afterMs: 30, home, findSession: async () => s });
+    await c.schedule({ sessionId: "s-tree", cwd: tmp, exe, env: { PATH: process.env.PATH ?? "" }, contextTokens: 300_000 });
+
+    const { existsSync, readFileSync } = await import("node:fs");
+    for (let i = 0; i < 60 && !existsSync(gcPidFile); i++) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(existsSync(gcPidFile)).toBe(true);
+    const gcPid = Number(readFileSync(gcPidFile, "utf8").trim());
+    expect(gcPid).toBeGreaterThan(0);
+
+    c.cancel("s-tree");
+    const alive = (pid: number) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    for (let i = 0; i < 40 && alive(gcPid); i++) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(alive(gcPid)).toBe(false);
+    expect(logs.some((l) => l.includes("s-tree") && l.includes("stopped"))).toBe(true);
+    c.dispose();
+  }, 15_000);
 });

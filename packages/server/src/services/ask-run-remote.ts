@@ -568,7 +568,7 @@ export function mirrorRunFrame(args: {
   lastActiveAt: number;
   seq: number;
   frame: string;
-  summaryJson: string;
+  summaryJson: string | null;
   shouldRefreshIndex: boolean;
   isCurrentLocal: boolean;
   anchorToolCall?: string | null;
@@ -576,14 +576,16 @@ export function mirrorRunFrame(args: {
   cluster.write(async (r) => {
     const pipe = r.pipeline();
     pipe.xadd(K_FRAMES + args.runId, "MAXLEN", "~", String(MAX_FRAMES), `0-${args.seq}`, "f", args.frame);
-    pipe.hset(K_META + args.runId, {
-      pod: cluster.podId,
-      summary: args.summaryJson,
-      active_at: String(args.lastActiveAt),
-      ...(args.anchorToolCall ? { anchor_tool_call: args.anchorToolCall } : {}),
-    });
-    pipe.expire(K_META + args.runId, MIRROR_TTL_S);
-    pipe.expire(K_FRAMES + args.runId, MIRROR_TTL_S);
+    if (args.summaryJson !== null || args.anchorToolCall) {
+      pipe.hset(K_META + args.runId, {
+        pod: cluster.podId,
+        ...(args.summaryJson !== null ? { summary: args.summaryJson } : {}),
+        active_at: String(args.lastActiveAt),
+        ...(args.anchorToolCall ? { anchor_tool_call: args.anchorToolCall } : {}),
+      });
+      pipe.expire(K_META + args.runId, MIRROR_TTL_S);
+      pipe.expire(K_FRAMES + args.runId, MIRROR_TTL_S);
+    }
     if (args.shouldRefreshIndex) {
       if (args.isCurrentLocal) pipe.set(K_CUR + args.conversationId, args.runId, "EX", MIRROR_TTL_S);
       pipe.zadd(K_USER + args.userId, String(args.startedAt), args.runId);
@@ -1034,7 +1036,8 @@ export class RemoteRun {
         const parsed = JSON.parse(raw) as RunSummary;
         Object.assign(this.summaryData, parsed);
         if (parsed.done) return;
-      } catch {
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("ask-run-remote.waitDone", diagErr, { runId: this.runId }, { ignoreSyntaxError: true });
         return;
       }
       await new Promise((res) => setTimeout(res, 100));
@@ -1112,7 +1115,10 @@ export class RemoteRun {
             }
           }
         }
-      } catch {
+      } catch (diagErr) {
+        if (!signal?.aborted) {
+          logServerDiagIfUnexpected("ask-run-remote.readFrames", diagErr, { runId: this.runId });
+        }
         return;
       }
     }

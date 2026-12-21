@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { homeDir } from "./config.js";
 import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { prepareCommand } from "./exec-env.js";
+import { killProcessTree } from "./process-tree.js";
 
 /**
  * Keeping a resumed Claude Code session on its prompt cache, as Claude Code itself does.
@@ -197,7 +198,7 @@ export class IdleCompactor {
     const proc = this.compacting.get(sessionId);
     if (proc) {
       this.compacting.delete(sessionId);
-      proc.kill();
+      void killProcessTree(proc);
       this.log(`Idle compaction of ${sessionId} stopped: a run of it started`);
     }
   }
@@ -224,8 +225,15 @@ export class IdleCompactor {
       ...(job.model ? ["--model", job.model] : []),
     ];
     const prep = await prepareCommand(job.exe, args);
-    const proc = spawn(prep.executable, prep.args, { cwd: job.cwd, env: job.env, windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+    const proc = spawn(prep.executable, prep.args, {
+      cwd: job.cwd,
+      env: job.env,
+      detached: process.platform !== "win32",
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "ignore"],
+    });
     this.compacting.set(job.sessionId, proc);
+    let spawnError: Error | undefined;
     let tail = "";
     let result: { pre?: number; post?: number; ok?: boolean } = {};
     proc.stdout?.on("data", (b: Buffer) => {
@@ -248,13 +256,31 @@ export class IdleCompactor {
       }
     });
     proc.stdin?.on("error", () => {});
-    proc.stdin?.write(`${JSON.stringify({ type: "user", message: { role: "user", content: "/compact" } })}\n`);
-    const killer = setTimeout(() => proc.kill(), 10 * 60_000);
+    const killer = setTimeout(() => {
+      void killProcessTree(proc);
+    }, 10 * 60_000);
     killer.unref?.();
-    await new Promise<void>((resolve) => proc.on("close", () => resolve()));
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      proc.once("error", (err) => {
+        spawnError = err;
+        done();
+      });
+      proc.once("close", done);
+      proc.stdin?.write(`${JSON.stringify({ type: "user", message: { role: "user", content: "/compact" } })}\n`);
+    });
     clearTimeout(killer);
     if (this.compacting.get(job.sessionId) !== proc) return; // stopped for a run
     this.compacting.delete(job.sessionId);
+    if (spawnError) {
+      this.log(`Idle compaction of ${job.sessionId} failed to start: ${spawnError.message}`);
+      return;
+    }
     this.log(
       result.pre
         ? `Idle compaction of ${job.sessionId}: ${result.pre} → ${result.post ?? "?"} tokens, before its cache ran out`

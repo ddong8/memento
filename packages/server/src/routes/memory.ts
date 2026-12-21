@@ -2,7 +2,7 @@
 // (server/server/api/memory.py).
 import { randomUUID } from "node:crypto";
 
-import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, notInArray, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { currentUser } from "../auth/current-user";
@@ -22,6 +22,7 @@ import {
 import { HttpError, normalizeUuid, pathUuid, queryInt } from "../http";
 import { optionalNullableString, parseJsonBody, z } from "../lib/validate";
 import { pgToIso } from "../pytime";
+import * as rateLimit from "../rate-limit";
 import { DEFAULT_SEARCH_MAX_TOKENS, documentHappenedAt, retrieveMemoryPassages } from "../services/ask-retrieval";
 import { cluster } from "../services/cluster";
 import { exportCoreMemoryMarkdown } from "../services/dreaming-core";
@@ -76,6 +77,7 @@ async function bustUserMemoryCache(deps: Deps, userId: string): Promise<void> {
     cacheDeletePrefix(redis, `memory:tree:${userId}:`),
     cacheDeletePrefix(redis, `memory:core:${userId}:`),
     cacheDeletePrefix(redis, `memory:stats:${userId}:`),
+    cacheDeletePrefix(redis, `memory:tiers:${userId}:`),
     cacheDeletePrefix(redis, `memory:markdown:${userId}:`),
     cacheDeletePrefix(redis, `learning:check:${userId}:`),
     cacheDeletePrefix(redis, `project:blueprint:${userId}:`),
@@ -292,7 +294,14 @@ memoryRoutes.get("/search", async (c) => {
   }));
 
   if (results.length < limit) {
-    const obsConds: SQL[] = [ilike(knowledgeObservations.content, pattern)];
+    const recentObsCutoffIso = new Date(Date.now() - 180 * 86400_000).toISOString();
+    const obsConds: SQL[] = [
+      ilike(knowledgeObservations.content, pattern),
+      gte(knowledgeObservations.observedAt, recentObsCutoffIso),
+      admin
+        ? sql`${knowledgeObservations.entityId} IN (SELECT id FROM knowledge_entities ORDER BY updated_at DESC LIMIT 500)`
+        : sql`${knowledgeObservations.entityId} IN (SELECT id FROM knowledge_entities WHERE user_id = ${user.id}::uuid ORDER BY updated_at DESC LIMIT 500)`,
+    ];
     if (!admin) obsConds.push(eq(knowledgeEntities.userId, user.id));
     const obs = await db
       .select({ id: knowledgeObservations.id, content: knowledgeObservations.content, observedAt: knowledgeObservations.observedAt, entityName: knowledgeEntities.name })
@@ -403,20 +412,15 @@ memoryRoutes.post("/vacuum", async (c) => {
   const user = await currentUser(c);
   const admin = seesAll(user, settings);
 
-  const obsEntRows = await db
-    .selectDistinct({ eid: knowledgeObservations.entityId })
-    .from(knowledgeObservations)
-    .where(isNotNull(knowledgeObservations.entityId));
-  const usedIds = obsEntRows.map((r) => r.eid);
-
-  const conds: SQL[] = [];
-  if (usedIds.length) conds.push(notInArray(knowledgeEntities.id, usedIds));
+  const conds: SQL[] = [
+    sql`NOT EXISTS (SELECT 1 FROM knowledge_observations ko WHERE ko.entity_id = ${knowledgeEntities.id})`,
+  ];
   if (!admin) conds.push(eq(knowledgeEntities.userId, user.id));
   const orphanIds = (
     await db
       .select({ id: knowledgeEntities.id })
       .from(knowledgeEntities)
-      .where(conds.length ? and(...conds) : undefined)
+      .where(and(...conds))
   ).map((r) => r.id);
 
   let relsDeleted = 0;
@@ -436,19 +440,30 @@ memoryRoutes.post("/vacuum", async (c) => {
 // ---- GET /api/memory/tiers ----
 memoryRoutes.get("/tiers", async (c) => {
   const { db, settings } = c.var.deps;
+  const redis = c.var.deps.redis();
   const user = await currentUser(c);
   const admin = seesAll(user, settings);
+  const cacheKey = `memory:tiers:${user.id}:${admin ? "True" : "False"}`;
+  const cached = await cacheGet(redis, cacheKey);
+  if (cached != null) return c.json(cached);
 
   const [[l1], [ds], [msg], [core], [ent], [drm]] = await Promise.all([
     db.select({ n: count() }).from(askConversations).where(admin ? undefined : eq(askConversations.userId, user.id)),
     db.select({ n: count() }).from(dailySummaries).where(admin ? undefined : or(eq(dailySummaries.userId, user.id), isNull(dailySummaries.userId))),
-    db.select({ n: count() }).from(conversationMessages).where(admin ? undefined : sql`${conversationMessages.documentId} IN ${userDocIdsSq(user.id)}`),
+    db
+      .select({ n: count() })
+      .from(conversationMessages)
+      .where(
+        admin
+          ? undefined
+          : sql`EXISTS (SELECT 1 FROM documents d JOIN machines m ON m.id = d.machine_id WHERE d.id = ${conversationMessages.documentId} AND m.user_id = ${user.id}::uuid)`,
+      ),
     db.select({ n: count() }).from(userMemories).where(admin ? undefined : eq(userMemories.userId, user.id)),
     db.select({ n: count() }).from(knowledgeEntities).where(admin ? undefined : eq(knowledgeEntities.userId, user.id)),
     db.select({ n: count() }).from(dreamJournals).where(admin ? undefined : eq(dreamJournals.userId, user.id)),
   ]);
 
-  return c.json({
+  const payload = {
     l1_working: {
       tier_name: "L1 短期工作记忆 (Working Memory)",
       conversations: Number(l1?.n ?? 0),
@@ -467,7 +482,9 @@ memoryRoutes.get("/tiers", async (c) => {
       dream_journals: Number(drm?.n ?? 0),
       description: "自动做梦萃取与用户维护的核心开发铁律 (MEMORY.md)",
     },
-  });
+  };
+  await cacheSet(redis, cacheKey, payload, 60);
+  return c.json(payload);
 });
 
 // ---- L3 Core Memory ----
@@ -860,12 +877,16 @@ memoryRoutes.get("/dreams/:dream_id", async (c) => {
 
 memoryRoutes.post("/dream", async (c) => {
   const { db, settings } = c.var.deps;
+  const redis = c.var.deps.redis();
   const user = await currentUser(c);
+  const rlKey = `memory_dream:user:${user.id}`;
+  await rateLimit.check(redis, rlKey, 5);
+  await rateLimit.hit(redis, rlKey, 300);
   const body = await parseJsonBody(c, runDreamBodySchema, { allowEmpty: true });
   const daysBack = typeof body.days_back === "number" ? body.days_back : 1;
   const startDate = body.start_date ? body.start_date : null;
   const endDate = body.end_date ? body.end_date : null;
-  const journal = await runDreamingPipeline(db, settings, c.var.deps.redis(), user, {
+  const journal = await runDreamingPipeline(db, settings, redis, user, {
     daysBack,
     startDate,
     endDate,
@@ -887,7 +908,11 @@ memoryRoutes.get("/dream/backfill/status", async (c) => {
 
 memoryRoutes.post("/dream/backfill", async (c) => {
   const deps = c.var.deps;
+  const redis = deps.redis();
   const user = await currentUser(c);
+  const rlKey = `memory_dream_backfill:user:${user.id}`;
+  await rateLimit.check(redis, rlKey, 3);
+  await rateLimit.hit(redis, rlKey, 600);
   const body = await parseJsonBody(c, dreamBackfillBodySchema, { allowEmpty: true });
   const chunkDays = typeof body.chunk_days === "number" ? body.chunk_days : 3;
   const maxChunks = typeof body.max_chunks === "number" ? body.max_chunks : 30;
@@ -918,6 +943,10 @@ memoryRoutes.post("/dream/backfill", async (c) => {
 
 memoryRoutes.post("/bootstrap", async (c) => {
   const { db, settings } = c.var.deps;
+  const redis = c.var.deps.redis();
   const user = await currentUser(c);
-  return c.json(await bootstrapMemoriesFromKnowledgeGraph(db, settings, c.var.deps.redis(), user));
+  const rlKey = `memory_bootstrap:user:${user.id}`;
+  await rateLimit.check(redis, rlKey, 3);
+  await rateLimit.hit(redis, rlKey, 600);
+  return c.json(await bootstrapMemoriesFromKnowledgeGraph(db, settings, redis, user));
 });

@@ -6,7 +6,6 @@ import {
   ActivityIndicator,
   Alert,
   AppState,
-  type AppStateStatus,
   BackHandler,
   Keyboard,
   type KeyboardEvent,
@@ -41,9 +40,15 @@ import {
   subscribeDeepLinkTarget,
 } from "../lib/deeplink";
 import { shareRemoteFileNatively } from "../lib/file-share";
-import { INJECTED_CLIENT_HELPERS, tabBarInsetScript, type TabBarLayout } from "../lib/injected-client-helpers";
-import { isRecentlyNotified, markAsNotified, triggerLocalNotification } from "../lib/notifications";
+import {
+  buildWebViewAuthBootstrapScript,
+  INJECTED_CLIENT_HELPERS,
+  tabBarInsetScript,
+  type TabBarLayout,
+} from "../lib/injected-client-helpers";
+import { markAsNotified, triggerLocalNotification } from "../lib/notifications";
 import { loadLocalSnapshot, saveLocalSnapshot, SNAPSHOT_CONVOS_KEY, useSession } from "../lib/session";
+import { hideSplashOnce } from "../lib/splash";
 import { routeModeLabel } from "../lib/standalone-route";
 import { getTheme, useTheme } from "../lib/theme";
 import {
@@ -118,7 +123,8 @@ export default function WebShell() {
     expireAuthSession,
     switchServer,
     reprobeRoute,
-    refreshSessionToken,
+    subscribeForegroundResume,
+    subscribeAppBackground,
   } = useSession();
   const web = useRef<WebView<object>>(null);
   const blurTargetRef = useRef<ComponentRef<typeof View> | null>(null);
@@ -130,7 +136,7 @@ export default function WebShell() {
   const webViewErroredRef = useRef(false);
   const loadHadErrorRef = useRef(false);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const webSseHealthyRef = useRef(true);
+  const webSseHealthyRef = useRef(false);
   const lastNativeSseHealthyRef = useRef<boolean | null>(null);
   const pendingProcessRecoveryRef = useRef(false);
   const recoveringWebViewRef = useRef(false);
@@ -221,20 +227,21 @@ export default function WebShell() {
   const originRef = useRef(origin);
   originRef.current = origin;
   const activeApiBase = useMemo(() => (apiBase || origin).replace(/\/+$/, ""), [apiBase, origin]);
-  const customApiBaseRef = useRef<string | null>(customApiBase);
-  customApiBaseRef.current = customApiBase;
   const tokenRef = useRef<string | null>(token);
   tokenRef.current = token;
   const hasToken = Boolean(token);
-  // Sign the page in with the app's token (plus optional same-origin relay API base), then land directly on /ask.
+  // Load /ask directly and seed `dr_token` + `memento_custom_server` via `injectedJavaScriptBeforeContentLoaded`
+  // so cold start eliminates the redundant `/auth/handoff` Next.js page load and redirect.
   // Keep `customApiBase` and in-place refreshed `token` values out of WebView remount dependencies so
   // channel updates and 24h foreground token refreshes never destroy an active chat or draft.
   const start = useMemo(() => {
-    const currentToken = tokenRef.current;
-    if (!hasToken || !currentToken) return null;
-    const apiParam = encodeURIComponent(customApiBaseRef.current ?? "clear");
-    return `${origin}/auth/handoff#token=${encodeURIComponent(currentToken)}&api=${apiParam}&next=%2Fask`;
+    if (!hasToken) return null;
+    return `${origin}/ask`;
   }, [origin, hasToken]);
+  const authBootstrapScript = useMemo(
+    () => buildWebViewAuthBootstrapScript({ origin, token, customApiBase }),
+    [origin, token, customApiBase],
+  );
   const customApiBootstrapScript = useMemo(() => {
     if (customApiBase) {
       return `(function(){try{localStorage.setItem("memento_custom_server",${JSON.stringify(customApiBase)});}catch(e){void e;}})();`;
@@ -242,12 +249,19 @@ export default function WebShell() {
     return `(function(){try{localStorage.removeItem("memento_custom_server");}catch(e){void e;}})();`;
   }, [customApiBase]);
 
+  // Dismiss native splash as soon as auth resolves to signed-out (redirecting to /login).
+  useEffect(() => {
+    if (ready && (!token || !start)) {
+      hideSplashOnce();
+    }
+  }, [ready, token, start]);
+
   // Reset loaded, error, and theme state whenever the WebView truly remounts for a different origin
   useEffect(() => {
     initialLoadedRef.current = false;
     webViewErroredRef.current = false;
     loadHadErrorRef.current = false;
-    webSseHealthyRef.current = true;
+    webSseHealthyRef.current = false;
     syncWebSseHealthToNative(false);
     clearReconnectTimer();
     setInitialLoaded(false);
@@ -276,6 +290,7 @@ export default function WebShell() {
   const recoverWebViewProcess = useCallback(() => {
     initialLoadedRef.current = false;
     webViewErroredRef.current = true;
+    webSseHealthyRef.current = false;
     syncWebSseHealthToNative(false);
     setInitialLoaded(false);
     setWebViewErrored(true);
@@ -448,7 +463,7 @@ export default function WebShell() {
 
   // Real-time server notification synchronization & instant native popups
   // Uses server-issued `created_at` cursor exclusively, throttles to 60s while foreground WebView SSE is healthy,
-  // and refreshes 24h JWT before waking WebView streams on foreground resume.
+  // and subscribes to SessionProvider's unified foreground resume pipeline (route reprobe -> token refresh -> wake).
   useEffect(() => {
     if (!ready || !hasToken) return;
     let cancelled = false;
@@ -456,13 +471,14 @@ export default function WebShell() {
     let serverCursor: string | null = null;
     let cursorInitialized = false;
 
-    const fetchFeed = async (suppressPopup = false) => {
+    const fetchFeed = async (suppressPopup = false, apiBaseOverride?: string) => {
       const activeToken = tokenRef.current;
       if (!activeToken) return;
+      const targetBase = (apiBaseOverride || activeApiBase).replace(/\/+$/, "");
       try {
         const query = serverCursor ? `?since=${encodeURIComponent(serverCursor)}` : "";
         const res = await fetchWithTimeout(
-          `${activeApiBase}/api/notify/feed${query}`,
+          `${targetBase}/api/notify/feed${query}`,
           { headers: { Authorization: `Bearer ${activeToken}` } },
           8_000,
         );
@@ -479,11 +495,7 @@ export default function WebShell() {
             markAsNotified(item.title, item.body, item.id);
             continue;
           }
-          if (isRecentlyNotified(item.title, item.body, item.id)) {
-            continue;
-          }
-          markAsNotified(item.title, item.body, item.id);
-          await triggerLocalNotification(item.title, item.body, { url: item.url });
+          await triggerLocalNotification(item.title, item.body, { url: item.url }, item.id);
         }
       } catch (err) {
         logMobileDiagIfUnexpected("notify.feed_poll", err);
@@ -521,33 +533,37 @@ export default function WebShell() {
       scheduleNext();
     }
 
-    const appStateSub = AppState.addEventListener("change", (state: AppStateStatus) => {
+    const unsubResume = subscribeForegroundResume((event) => {
       if (cancelled) return;
-      if (state === "active") {
-        if (pendingProcessRecoveryRef.current) {
+      if (pendingProcessRecoveryRef.current) {
+        const nextOrigin = event.route?.webOrigin
+          ? (event.route.webOrigin.match(/^https?:\/\/[^/]+/i)?.[0] ?? event.route.webOrigin)
+          : originRef.current;
+        if (nextOrigin !== originRef.current) {
+          pendingProcessRecoveryRef.current = false;
+        } else {
           recoverWebViewProcessRef.current();
         }
-        void (async () => {
-          // Proactively refresh the 24h token (throttled >30m) and push into WebView BEFORE firing memento_app_active
-          const freshToken = await refreshSessionToken({ apiBaseOverride: activeApiBase, timeoutMs: 5_000 });
-          if (cancelled) return;
-          if (freshToken && web.current && initialLoadedRef.current) {
-            web.current.injectJavaScript(
-              `(function(){try{localStorage.setItem("dr_token",${JSON.stringify(freshToken)});}catch(e){void e;}})();true;`,
-            );
-          }
-          // Silently advance server cursor on resume so APNs notifications received while backgrounded aren't replayed.
-          void fetchFeed(true);
-          scheduleNext();
-          // Immediately wake any sleeping streams or background polling in WebView (all wake listeners subscribe to memento_app_active)
-          web.current?.injectJavaScript("window.dispatchEvent(new Event('memento_app_active')); true;");
-          if (pendingUrlRef.current) {
-            const u = pendingUrlRef.current;
-            pendingUrlRef.current = null;
-            handleUrlRef.current(u);
-          }
-        })();
-      } else if (timer) {
+      }
+      if (event.token && web.current && initialLoadedRef.current) {
+        web.current.injectJavaScript(
+          `(function(){try{localStorage.setItem("dr_token",${JSON.stringify(event.token)});}catch(e){void e;}})();true;`,
+        );
+      }
+      // Silently advance server cursor on resume so APNs notifications received while backgrounded aren't replayed.
+      void fetchFeed(true, event.apiBase);
+      scheduleNext();
+      // Immediately wake any sleeping streams or background polling in WebView (all wake listeners subscribe to memento_app_active)
+      web.current?.injectJavaScript("window.dispatchEvent(new Event('memento_app_active')); true;");
+      if (pendingUrlRef.current) {
+        const u = pendingUrlRef.current;
+        pendingUrlRef.current = null;
+        handleUrlRef.current(u);
+      }
+    });
+
+    const unsubBackground = subscribeAppBackground(() => {
+      if (timer) {
         clearTimeout(timer);
         timer = null;
       }
@@ -557,9 +573,10 @@ export default function WebShell() {
       cancelled = true;
       rescheduleFeedPollRef.current = null;
       if (timer) clearTimeout(timer);
-      appStateSub.remove();
+      unsubResume();
+      unsubBackground();
     };
-  }, [ready, hasToken, activeApiBase, refreshSessionToken]);
+  }, [ready, hasToken, activeApiBase, subscribeForegroundResume, subscribeAppBackground]);
 
   const onMessage = useCallback(
     (e: WebViewMessageEvent) => {
@@ -631,12 +648,10 @@ export default function WebShell() {
             void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
           }
         } else if (msg.type === "notify" && msg.title) {
-          if (!isRecentlyNotified(msg.title, msg.body || "")) {
-            markAsNotified(msg.title, msg.body || "");
-            const extraData = msg.data && !Array.isArray(msg.data) ? msg.data : {};
-            const notifData: Record<string, unknown> = { ...extraData, ...(msg.url ? { url: msg.url } : {}) };
-            void triggerLocalNotification(msg.title, msg.body || "", notifData);
-          }
+          const extraData = msg.data && !Array.isArray(msg.data) ? msg.data : {};
+          const notifData: Record<string, unknown> = { ...extraData, ...(msg.url ? { url: msg.url } : {}) };
+          const dedupeId = typeof msg.id === "string" && msg.id.trim() ? msg.id.trim() : undefined;
+          void triggerLocalNotification(msg.title, msg.body || "", notifData, dedupeId);
         } else if (msg.type === "share" && (msg.url || msg.text)) {
           const targetUrl = msg.url || "";
           const targetTitle = msg.title || "Memento";
@@ -856,7 +871,7 @@ export default function WebShell() {
           source={{ uri: start }}
           style={{ flex: 1, backgroundColor: pageBg }}
           applicationNameForUserAgent={USER_AGENT_SUFFIX}
-          injectedJavaScriptBeforeContentLoaded={`${customApiBootstrapScript}\n${INJECTED_CLIENT_HELPERS}\n${tabBarInsetScript(tabBarLayout)}`}
+          injectedJavaScriptBeforeContentLoaded={`${authBootstrapScript}\n${INJECTED_CLIENT_HELPERS}\n${tabBarInsetScript(tabBarLayout)}`}
           onMessage={onMessage}
           onNavigationStateChange={onNavigation}
           onShouldStartLoadWithRequest={onShouldStart}
@@ -869,20 +884,24 @@ export default function WebShell() {
           onError={() => {
             loadHadErrorRef.current = true;
             webViewErroredRef.current = true;
+            webSseHealthyRef.current = false;
             syncWebSseHealthToNative(false);
             setWebViewErrored(true);
             clearReconnectTimer();
             setReconnecting(false);
             setOverlayState(null);
             rescheduleFeedPollRef.current?.();
+            hideSplashOnce();
           }}
           onHttpError={(e) => {
             if ((e.nativeEvent?.statusCode ?? 0) >= 500 && !initialLoadedRef.current && e.nativeEvent.url?.split("#")[0] === start?.split("#")[0]) {
               loadHadErrorRef.current = true;
               setWebViewErrored(true);
               webViewErroredRef.current = true;
+              webSseHealthyRef.current = false;
               syncWebSseHealthToNative(false);
               rescheduleFeedPollRef.current?.();
+              hideSplashOnce();
             }
           }}
           webviewDebuggingEnabled={__DEV__}
@@ -890,18 +909,21 @@ export default function WebShell() {
             if (loadHadErrorRef.current) {
               clearReconnectTimer();
               setReconnecting(false);
+              hideSplashOnce();
               return;
             }
             const loadedUrl = e.nativeEvent?.url || "";
             if (loadedUrl.includes("/auth/handoff")) return;
             initialLoadedRef.current = true;
             webViewErroredRef.current = false;
+            // Only report healthy to native once Web has explicitly confirmed `{ type: "sse_status", connected: true }`.
             syncWebSseHealthToNative(webSseHealthyRef.current);
             setWebViewErrored(false);
             clearReconnectTimer();
             setReconnecting(false);
             setInitialLoaded(true);
             rescheduleFeedPollRef.current?.();
+            hideSplashOnce();
             web.current?.injectJavaScript(
               tabBarInsetScript(tabBarLayout),
             );

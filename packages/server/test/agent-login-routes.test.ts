@@ -20,7 +20,7 @@ describe.skipIf(!TEST_DB)("signing agents in on a device (Postgres)", () => {
   let auth: Record<string, string>;
   let deviceId: string;
   beforeAll(async () => {
-    ctx = await setupApp();
+    ctx = await setupApp({ MEMENTO_REMOTE_EXEC: "1" });
     const u = await addUser(ctx.db);
     const [m] = await ctx.db.insert(machines).values({ id: crypto.randomUUID(), name: "vps3 (Linux)", collectorTokenHash: "tok-vps3", userId: u.id }).returning();
     deviceId = m!.id;

@@ -9,7 +9,7 @@ import { authFetch, isOwnUrl } from "@/lib/api-client";
 import { desktop } from "@/lib/desktop";
 import { fileDevice, onThisDevice } from "@/lib/file-devices";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
-import { officeKind } from "@/lib/office-preview";
+import { officeKind } from "@/lib/office-kind";
 import { directFetch, viaRelay } from "@/lib/p2p";
 import type { MediaItem } from "./MediaInspectorContext";
 import { isLocalFilePath, resolveMediaUrl, safeDecodePath, useDirectSrc } from "./media-utils";

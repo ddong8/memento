@@ -1,26 +1,25 @@
 {
-  "version": "1.0.232",
-  "title": "Memento v1.0.232",
-  "release_notes_version": "1.0.233",
+  "version": "1.0.233",
+  "title": "Memento v1.0.233",
   "release_notes": "1) 修复 Antigravity 任务正常结束后仍误报「智能体结束时还有它启动的后台任务没有跑完」：ACP 通道（agy_acp.mjs）正常退出时直接信任实时 ACP 协议与后台快照终态（仅在真实存在 IsDaemon 常驻进程或仍有未结束后台任务时才标 still_running），不再被落盘 transcript 回放反向覆盖。\n2) 修复 Antigravity 定时巡检（schedule）附带 TimerCondition（any 或指定 sender ID）在收到匹配消息提前静默取消时未写入结束记录导致的幽灵后台任务误判，同步覆盖服务重启清空通知（sender=system）。",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.232-win-x64.zip",
-      "size": 223235338,
-      "sha256": "68652f244cba51d9605c1e3db83d18ce6fdc631d4bb3b21f2dee3f3df56d38c7",
-      "sha512": "iXjS+Glh7QpmgeC9EckfbfJHQUc4EkxI1MtQ9eYtO37vTEmxS+2IV11g/E+3WIOL8HVxKKTH9cSdVujcZwaGhQ=="
+      "asset_name": "Memento-1.0.233-win-x64.zip",
+      "size": 223238302,
+      "sha256": "59f2bcb859ec72885abd73c852b9489a37e0bc28d8d128d1ea62d4a9b8ad72de",
+      "sha512": "DKBSDShqBMFkg78O/G+ecwrn5oOiMKR/TQFJa+jZCp6KyWqUT4vedEQTpr0Jz5+ZqKnAuDz9gUhglCXFbQjofw=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.232-mac-arm64.zip",
-      "size": 213806190,
-      "sha256": "21f46f34f703ad911c1a3b0e3ac78053a9dd2d20030e9673bd71b986617ed9e5",
-      "sha512": "jHJ6DMbreT+EkxrAk819G5VjFsikxkuLA2ZWlPRSxs3FmKcACLQcNxZcJZxHAGSCwVhHx/RiabgbWi82x5Esig=="
+      "asset_name": "Memento-1.0.233-mac-arm64.zip",
+      "size": 213809852,
+      "sha256": "9f7822afd796bc87a80454ee2b4d5f19c01c13bc70283d02b15bf28971b0929c",
+      "sha512": "1MoyJ4wYxyHnMCkPBDE7gUdNz7+iuvYwwRVcNLE3wOUeijtKiJGh+qIA2pIUBQA7xkQKWB+u4iaopNkHZbh8LQ=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.232-linux-x64.tar.gz",
-      "size": 186030502,
-      "sha256": "837c79082dd707b0890af6c47700d6be5dad760c6d51aa63f9edb0ef480646e1",
-      "sha512": "A7l/sKiTYoTeUXGx0bZh0D5WE7+pixbqV/ZLOKh/lYusD+4zk2HWXizVSuSM+AA+ri19BKNqdf49LWVWPz/Jng=="
+      "asset_name": "Memento-1.0.233-linux-x64.tar.gz",
+      "size": 186036456,
+      "sha256": "e217bfe752093e99055230478b92e5cf20654c43086fd7949f7173103ee69853",
+      "sha512": "lLP3PQ6QUFk3fT/yJEmBm4qGDv57dBt0vhsozehXHsECAmOt5JD09M4cif/cbZBCcf+/b8fFHZKpOReMQTLSnw=="
     }
   }
 }

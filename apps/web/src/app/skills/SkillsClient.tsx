@@ -717,7 +717,7 @@ export default function SkillsPage() {
               {/* 5 端全息实时注入基座状态指示 */}
               <div className="px-3.5 py-2 bg-[var(--aurora-surface)] border-b border-[var(--aurora-border)] flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-mono shrink-0">
                 <span className="text-[var(--aurora-fg2)] flex items-center gap-1.5 shrink-0">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-success)]" />
                   5 端热注入就绪
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5">

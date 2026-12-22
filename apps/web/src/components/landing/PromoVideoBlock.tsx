@@ -234,10 +234,10 @@ export function PromoVideoBlock() {
       id="video"
       style={{
         width: "100%",
-        background: "#161920",
-        color: "#F8FAFC",
-        borderTop: "1px solid rgba(255, 255, 255, 0.08)",
-        borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
+        background: "#1C1C1E",
+        color: "#F5F5F7",
+        borderTop: "1px solid rgba(255, 255, 255, 0.10)",
+        borderBottom: "1px solid rgba(255, 255, 255, 0.10)",
         padding: "clamp(56px, 7vw, 88px) 20px",
       }}
     >
@@ -259,7 +259,7 @@ export function PromoVideoBlock() {
                 margin: 0,
                 fontSize: "clamp(26px, 3.6vw, 38px)",
                 fontWeight: 700,
-                color: "#F1F5F9",
+                color: "#F5F5F7",
                 letterSpacing: "-0.035em",
                 lineHeight: 1.15,
               }}
@@ -270,7 +270,7 @@ export function PromoVideoBlock() {
               style={{
                 margin: "10px 0 0",
                 fontSize: 15,
-                color: "#94A3B8",
+                color: "#B6B6BC",
                 lineHeight: 1.55,
               }}
             >
@@ -284,7 +284,7 @@ export function PromoVideoBlock() {
               alignItems: "center",
               gap: 16,
               fontSize: 13.5,
-              color: "#94A3B8",
+              color: "#B6B6BC",
               fontVariantNumeric: "tabular-nums",
             }}
           >
@@ -299,7 +299,7 @@ export function PromoVideoBlock() {
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 5,
-                color: "#6BB4FF",
+                color: "#70BCFF",
                 textDecoration: "none",
                 fontWeight: 500,
               }}
@@ -316,7 +316,7 @@ export function PromoVideoBlock() {
             borderRadius: 18,
             overflow: "hidden",
             border: "1px solid rgba(255, 255, 255, 0.12)",
-            background: "#1E222B",
+            background: "#242426",
             boxShadow: "0 32px 90px -24px rgba(0, 0, 0, 0.72)",
           }}
         >
@@ -326,7 +326,7 @@ export function PromoVideoBlock() {
               position: "relative",
               width: "100%",
               aspectRatio: "16 / 9",
-              background: "#161920",
+              background: "#161618",
               overflow: "hidden",
             }}
           >
@@ -407,7 +407,7 @@ export function PromoVideoBlock() {
                 height: "100%",
                 display: "block",
                 objectFit: "contain",
-                background: "#161920",
+                background: "#161618",
               }}
             />
 
@@ -465,14 +465,14 @@ export function PromoVideoBlock() {
                     gap: 8,
                     padding: "9px 16px",
                     borderRadius: 999,
-                    background: "rgba(22, 25, 32, 0.86)",
+                    background: "rgba(28, 28, 30, 0.88)",
                     border: "1px solid rgba(255, 255, 255, 0.14)",
-                    color: "#F8FAFC",
+                    color: "#F5F5F7",
                     fontSize: 13,
                     fontWeight: 500,
                   }}
                 >
-                  <Icon name="refresh" size={14} className="animate-spin" style={{ color: "#6BB4FF" }} />
+                  <Icon name="refresh" size={14} className="animate-spin" style={{ color: "#70BCFF" }} />
                   <span>
                     {sourceIndex > 0
                       ? isEn
@@ -497,9 +497,9 @@ export function PromoVideoBlock() {
                   pointerEvents: "none",
                   padding: "7px 14px",
                   borderRadius: 999,
-                  background: "rgba(22, 25, 32, 0.88)",
-                  border: "1px solid rgba(64, 156, 255, 0.32)",
-                  color: "#F8FAFC",
+                  background: "rgba(28, 28, 30, 0.90)",
+                  border: "1px solid rgba(112, 188, 255, 0.34)",
+                  color: "#F5F5F7",
                   fontSize: 12.5,
                   whiteSpace: "nowrap",
                 }}
@@ -513,8 +513,8 @@ export function PromoVideoBlock() {
                 style={{
                   position: "absolute",
                   inset: 0,
-                  background: "rgba(22, 25, 32, 0.92)",
-                  color: "#F8FAFC",
+                  background: "rgba(28, 28, 30, 0.92)",
+                  color: "#F5F5F7",
                   display: "flex",
                   flexDirection: "column",
                   alignItems: "center",
@@ -524,7 +524,7 @@ export function PromoVideoBlock() {
                   textAlign: "center",
                 }}
               >
-                <Icon name="alert_circle" size={24} style={{ color: "#409CFF" }} />
+                <Icon name="alert_circle" size={24} style={{ color: "#70BCFF" }} />
                 <p style={{ margin: 0, fontSize: 14, maxWidth: 380, lineHeight: 1.55 }}>
                   {t.landing.video_load_error}
                 </p>
@@ -548,7 +548,7 @@ export function PromoVideoBlock() {
                       padding: "7px 12px",
                       borderRadius: 8,
                       border: "1px solid rgba(255, 255, 255, 0.16)",
-                      color: "#E2E8F0",
+                      color: "#E5E5EA",
                       fontSize: 13,
                       textDecoration: "none",
                     }}
@@ -604,17 +604,17 @@ export function PromoVideoBlock() {
                       fontVariantNumeric: "tabular-nums",
                     }}
                   >
-                    <span style={{ fontWeight: 600, color: isActive ? "#6BB4FF" : "#94A3B8" }}>
+                    <span style={{ fontWeight: 600, color: isActive ? "#70BCFF" : "#B6B6BC" }}>
                       {ch.index} · {isEn ? ch.enLabel : ch.zhLabel}
                     </span>
-                    <span style={{ color: "#94A3B8" }}>{formatPromoTime(ch.start)}</span>
+                    <span style={{ color: "#B6B6BC" }}>{formatPromoTime(ch.start)}</span>
                   </div>
                   <span
                     style={{
                       width: "100%",
                       fontSize: 13.5,
                       fontWeight: isActive ? 600 : 500,
-                      color: isActive ? "#FFFFFF" : "#CBD5E1",
+                      color: isActive ? "#FFFFFF" : "#E5E5EA",
                       overflow: "hidden",
                       textOverflow: "ellipsis",
                       whiteSpace: "nowrap",

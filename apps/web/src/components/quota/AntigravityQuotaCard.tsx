@@ -100,13 +100,13 @@ export function AntigravityQuotaCard({
           {agy?.available ? (
             deviceOffline ? (
               <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-warn)] shrink-0" />
                 <span>{agy?.plan_name || "Google AI Pro"}</span>
                 <span className="text-[10px] font-normal opacity-80 hidden sm:inline">{qt.offlineCache}</span>
               </span>
             ) : (
               <span className="quota-badge-blue px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
-                <span className={`w-1.5 h-1.5 rounded-full ${isStaleLive ? "bg-amber-500" : "bg-emerald-500"} shrink-0`} />
+                <span className={`w-1.5 h-1.5 rounded-full ${isStaleLive ? "bg-[var(--aurora-warn)]" : "bg-[var(--aurora-success)]"} shrink-0`} />
                 <span>{agy?.plan_name || "Google AI Pro"}</span>
                 <span className="text-[10px] font-normal opacity-75 hidden sm:inline">
                   {isStaleLive ? qt.cached : qt.online}
@@ -114,8 +114,11 @@ export function AntigravityQuotaCard({
               </span>
             )
           ) : (
-            <span className="quota-badge-neutral px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 text-red-500">
-              <span className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
+            <span
+              className="quota-badge-neutral px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              style={{ color: "var(--aurora-danger)" }}
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-danger)] shrink-0" />
               {qt.notStarted}
             </span>
           )}
@@ -197,7 +200,7 @@ export function AntigravityQuotaCard({
                     <div key={bucket.label} style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
                       <span style={{ fontSize: 11, color: "var(--aurora-fg3)" }}>{bucket.label}</span>
                       <div style={{ display: "flex", alignItems: "baseline", gap: 6 }}>
-                        <span style={{ fontSize: 13, fontWeight: 700, color: used > 85 ? "#EF4444" : "var(--aurora-fg1)" }}>
+                        <span style={{ fontSize: 13, fontWeight: 700, color: used > 85 ? "var(--aurora-danger)" : "var(--aurora-fg1)" }}>
                           {fmt(qt.usedPercent, { used })}
                         </span>
                         <span style={{ fontSize: 11, color: "var(--aurora-fg3)" }}>

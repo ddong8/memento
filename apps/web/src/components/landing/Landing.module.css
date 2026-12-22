@@ -3,14 +3,14 @@
   --muted: var(--aurora-fg3);
   --paper: var(--aurora-surface-solid);
   --line: var(--aurora-border);
-  --accent: #0071E3;
+  --accent: #0066CC;
   --tint: color-mix(in srgb, var(--accent) 8%, var(--paper));
   --gutter: clamp(20px, 5vw, 64px);
   --bar: 74px;
   color: var(--ink);
   padding-top: var(--bar);
 }
-:global([data-theme="dark"]) .page { --accent: #409CFF; }
+:global([data-theme="dark"]) .page { --accent: #70BCFF; }
 .page section { scroll-margin-top: var(--bar); }
 .page h2 { text-wrap: balance; }
 .page button { cursor: pointer; }
@@ -144,7 +144,7 @@
   color: var(--accent);
   border-color: var(--line);
   background: var(--paper);
-  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.06);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.06);
 }
 .options button[aria-pressed="false"] svg { opacity: .36; }
 .tourCopy p { font-size: 15px; line-height: 1.75; min-height: 5.25em; }
@@ -153,7 +153,7 @@
   display: block;
   width: 100%;
   border-radius: 16px;
-  box-shadow: 0 24px 48px -22px rgba(15, 23, 42, 0.25), 0 0 0 1px var(--line);
+  box-shadow: 0 24px 48px -22px rgba(0, 0, 0, 0.25), 0 0 0 1px var(--line);
   overflow: hidden;
   background: var(--paper);
 }
@@ -174,7 +174,7 @@
 .preview:hover span { color: var(--accent); }
 .stats { flex-wrap: wrap; justify-content: center; gap: 5px 18px; margin-top: 20px; color: var(--muted); font-size: 13px; }
 .zoom { margin: auto; background: transparent; overflow: visible; max-width: 96vw; max-height: 92dvh; }
-.zoom::backdrop { background: rgba(15, 23, 42, 0.85); }
+.zoom::backdrop { background: rgba(0, 0, 0, 0.84); }
 .zoom img { max-height: 92dvh; object-fit: contain; border-radius: 12px; }
 .zoom button { width: 44px; height: 44px; }
 @media (max-width: 1050px) {
@@ -187,7 +187,7 @@
     inset: 100% 0 auto;
     background: var(--paper);
     padding: 10px var(--gutter) 18px;
-    box-shadow: 0 12px 24px rgba(15, 23, 42, 0.08);
+    box-shadow: 0 12px 24px rgba(0, 0, 0, 0.08);
     gap: 0;
     max-height: calc(100dvh - var(--bar));
     overflow: auto;
@@ -280,10 +280,10 @@
   background: rgba(255, 255, 255, 0.025);
 }
 .downloadTile:hover {
-  background: rgba(64, 156, 255, 0.15);
+  background: rgba(112, 188, 255, 0.15);
 }
 .downloadAction {
-  color: rgba(241, 245, 249, 0.76);
+  color: rgba(245, 245, 247, 0.78);
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -292,5 +292,5 @@
   transition: color 150ms ease;
 }
 .downloadTile:hover .downloadAction {
-  color: #6BB4FF;
+  color: #70BCFF;
 }

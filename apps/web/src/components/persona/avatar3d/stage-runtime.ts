@@ -1,8 +1,10 @@
 import {
   ACESFilmicToneMapping,
+  AdditiveBlending,
   Clock,
   Color,
   MathUtils,
+  NormalBlending,
   PerspectiveCamera,
   Vector2,
   Vector3,
@@ -28,6 +30,7 @@ import type { StageMutableState } from "./types";
 export interface AvatarStageController {
   ensureLoopRunning: () => void;
   applyAvatarAppearance: (settings: AvatarSettings | null | undefined) => void;
+  setDarkMode: (isDark: boolean) => void;
   dispose: () => void;
 }
 
@@ -36,11 +39,13 @@ export function mountAvatarStageRuntime({
   stateRef,
   createCartoonFigure,
   onViewModeChange,
+  isDark = true,
 }: {
   container: HTMLDivElement;
   stateRef: { current: StageMutableState };
   createCartoonFigure: (settings: AvatarSettings | null | undefined) => CartoonAvatar;
   onViewModeChange: (mode: "full" | "close") => void;
+  isDark?: boolean;
 }): AvatarStageController {
   const width = container.clientWidth || 600;
   const height = container.clientHeight || 500;
@@ -50,7 +55,7 @@ export function mountAvatarStageRuntime({
 
   let currentCamMode: "full" | "close" = "full";
   const initialConfig = getCameraConfig(width, height, "full");
-  const stage = createAvatarStageScene(isMobile, stateRef.current.avatarSettings);
+  const stage = createAvatarStageScene(isMobile, stateRef.current.avatarSettings, isDark);
 
   const camera = new PerspectiveCamera(initialConfig.fov, width / height, 0.1, 100);
   camera.position.set(...initialConfig.pos);
@@ -626,5 +631,34 @@ export function mountAvatarStageRuntime({
     disposeThreeScene(stage.scene, renderer);
   };
 
-  return { ensureLoopRunning, applyAvatarAppearance, dispose };
+  const setDarkMode = (dark: boolean) => {
+    const blending = dark ? AdditiveBlending : NormalBlending;
+    stage.pedestalMat.color.setHex(dark ? 0x1c1c1e : 0xe5e5ea);
+    stage.pedestalMat.metalness = dark ? 0.72 : 0.25;
+    stage.pedestalMat.roughness = dark ? 0.28 : 0.36;
+    stage.pedestalMat.needsUpdate = true;
+
+    stage.pedestalRingMat.opacity = dark ? 0.75 : 0.65;
+    stage.pedestalRingMat.blending = blending;
+    stage.pedestalRingMat.needsUpdate = true;
+
+    stage.innerRuneRingMat.color.setHex(dark ? 0x64d2ff : 0x0071a4);
+    stage.innerRuneRingMat.opacity = dark ? 0.45 : 0.38;
+    stage.innerRuneRingMat.blending = blending;
+    stage.innerRuneRingMat.needsUpdate = true;
+
+    stage.stageVeilMat.color.setHex(dark ? 0x0284c7 : 0x0071e3);
+    stage.stageVeilMat.opacity = dark ? 0.09 : 0.055;
+    stage.stageVeilMat.blending = blending;
+    stage.stageVeilMat.needsUpdate = true;
+
+    stage.mindParticleMat.color.setHex(dark ? 0x0d9488 : 0x0071a4);
+    stage.mindParticleMat.opacity = dark ? 0.75 : 0.48;
+    stage.mindParticleMat.blending = blending;
+    stage.mindParticleMat.needsUpdate = true;
+
+    ensureLoopRunning();
+  };
+
+  return { ensureLoopRunning, applyAvatarAppearance, setDarkMode, dispose };
 }

@@ -110,7 +110,7 @@ export function InspectorStatusBadge({
   );
   if (isCurrentlyInspected) {
     return (
-      <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-medium shrink-0">
+      <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--aurora-success-soft)] text-[var(--aurora-success)] font-medium shrink-0">
         {activeText}
       </span>
     );
@@ -155,7 +155,7 @@ export function VideoInspectorCard({
       <Icon name="film" size={14} className="text-[var(--aurora-accent)] shrink-0" />
       <span className="font-medium truncate max-w-[240px]">{label}</span>
       {isCurrentlyInspected && (
-        <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-medium">
+        <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--aurora-success-soft)] text-[var(--aurora-success)] font-medium">
           {activeBadgeText}
         </span>
       )}
@@ -361,7 +361,7 @@ export function renderMarkdownLink(
         aria-label={`${m.previewInWorkbench.replace(" ↗", "")}: ${label}`}
         className="not-prose my-2 inline-flex items-center gap-2.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)] text-xs text-[var(--aurora-fg1)] transition-[border-color,box-shadow,transform] hover:border-[var(--aurora-accent)] hover:shadow-md active:scale-[0.98] cursor-pointer select-none group/doc max-w-full text-left"
       >
-        <Icon name="file_text" size={14} className="text-amber-500 shrink-0" />
+        <Icon name="file_text" size={14} className="text-[var(--aurora-warn)] shrink-0" />
         <span className="font-semibold truncate max-w-[200px] sm:max-w-[280px] text-[var(--aurora-fg1)] group-hover/doc:text-[var(--aurora-accent)] transition-colors">
           {label}
         </span>

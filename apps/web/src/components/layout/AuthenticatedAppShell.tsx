@@ -58,13 +58,15 @@ function AppShellInner({
     return () => window.removeEventListener("memento_toggle_sidebar", handleToggle);
   }, [setSidebarOpen]);
 
+  const isGroupedRoute = !isAskRoute && !isStageRoute;
+
   return (
     <div data-memento-shell="1" className={`min-h-dvh ${isAskRoute ? "h-[100dvh] overflow-hidden" : ""}`}>
       <ErrorBoundary label="Sidebar" variant="inline" className="fixed left-3 top-3 z-40 max-w-xs">
         <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
       </ErrorBoundary>
       <div
-        className={`memento-main-pane transition-[margin-left] duration-200 ease-in-out ${collapsed ? "lg:ml-[68px]" : "lg:ml-60"} relative z-0 ${isAskRoute ? "h-full overflow-hidden" : ""}`}
+        className={`memento-main-pane transition-[margin-left] duration-200 ease-in-out ${collapsed ? "lg:ml-[68px]" : "lg:ml-60"} relative z-0 ${isAskRoute ? "h-full overflow-hidden" : isGroupedRoute ? "memento-grouped-main min-h-dvh" : ""}`}
       >
         <ErrorBoundary label="Header" variant="inline" className={isAskRoute ? "hidden" : "mx-3 mt-2"}>
           <Header onMenuToggle={() => setSidebarOpen((v) => !v)} className={isAskRoute ? "hidden" : "flex"} />
@@ -75,7 +77,7 @@ function AppShellInner({
               ? "p-0 h-full overflow-hidden"
               : isStageRoute
                 ? "memento-scroll-main memento-stage-main pt-[calc(3.5rem+env(safe-area-inset-top,0px))] px-3 pb-2 sm:pt-[calc(4rem+env(safe-area-inset-top,0px))] sm:px-5 sm:pb-5 md:pt-[calc(4rem+env(safe-area-inset-top,0px))] md:px-7 md:pb-6"
-                : "memento-scroll-main pt-[calc(3.5rem+env(safe-area-inset-top,0px))] px-3 pb-4 sm:pt-[calc(4rem+env(safe-area-inset-top,0px))] sm:px-5 sm:pb-5 md:pt-[calc(4rem+env(safe-area-inset-top,0px))] md:px-7 md:pb-6"
+                : "memento-scroll-main memento-grouped-main min-h-dvh pt-[calc(3.5rem+env(safe-area-inset-top,0px))] px-3 pb-4 sm:pt-[calc(4rem+env(safe-area-inset-top,0px))] sm:px-5 sm:pb-5 md:pt-[calc(4rem+env(safe-area-inset-top,0px))] md:px-7 md:pb-6"
           }
         >
           <RouteKeepAlive key={user?.id ?? "anon"}>{children}</RouteKeepAlive>

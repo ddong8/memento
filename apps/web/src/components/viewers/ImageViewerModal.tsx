@@ -402,7 +402,7 @@ export function ImageViewerModal({
         {/* Left: Title & Index Badge */}
         <div className="flex items-center gap-2 min-w-0 flex-1 max-w-[calc(100%-136px)] sm:max-w-md bg-white/10 hover:bg-white/15 backdrop-blur-xl border border-white/15 px-3 py-1.5 rounded-2xl shadow-lg transition-colors">
           {normalizedList.length > 1 && (
-            <span className="text-xs font-mono font-semibold px-2 py-0.5 rounded-full bg-white text-neutral-950 shrink-0 shadow-xs">
+            <span className="text-xs font-mono font-semibold px-2 py-0.5 rounded-full bg-white text-[#1D1D1F] shrink-0 shadow-xs">
               {currentIndex + 1} / {normalizedList.length}
             </span>
           )}
@@ -477,7 +477,7 @@ export function ImageViewerModal({
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/90 hover:text-white hover:bg-red-500/80 transition-all active:scale-95"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/90 hover:text-white hover:bg-[var(--aurora-danger)]/80 transition-all active:scale-95"
             aria-label="关闭预览"
           >
             <Icon name="close" size={16} />
@@ -542,7 +542,7 @@ export function ImageViewerModal({
             onClick={(e) => e.stopPropagation()}
             className="flex flex-col items-center justify-center p-6 sm:p-8 rounded-2xl bg-white/10 backdrop-blur-xl border border-white/15 text-center max-w-sm mx-4 shadow-2xl animate-in fade-in zoom-in-95 duration-200"
           >
-            <span className="p-3.5 rounded-full bg-amber-500/20 text-amber-300 mb-3 shadow-inner"><Icon name="image" size={22} /></span>
+            <span className="p-3.5 rounded-full bg-[var(--aurora-warn)]/20 text-[var(--aurora-warn)] mb-3 shadow-inner"><Icon name="image" size={22} /></span>
             <p className="text-white font-semibold text-sm mb-1">{currentItem.title || "图片资源无法访问"}</p>
             <p className="text-white/60 text-xs font-mono break-all mb-3 px-2 line-clamp-2">{activeSrc}</p>
             <p className="text-white/40 text-[11.5px] leading-relaxed mb-4">

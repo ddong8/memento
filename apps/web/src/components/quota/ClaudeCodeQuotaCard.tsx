@@ -89,13 +89,13 @@ export function ClaudeCodeQuotaCard({
           {claude?.available ? (
             deviceOffline ? (
               <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-warn)] shrink-0" />
                 <span>{claude?.plan_name || "Claude Pro"}</span>
                 <span className="text-[10px] font-normal opacity-80 hidden sm:inline">{qt.offlineCache}</span>
               </span>
             ) : (
               <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
-                <span className={`w-1.5 h-1.5 rounded-full ${isStaleLive ? "bg-amber-500" : "bg-emerald-500"} shrink-0`} />
+                <span className={`w-1.5 h-1.5 rounded-full ${isStaleLive ? "bg-[var(--aurora-warn)]" : "bg-[var(--aurora-success)]"} shrink-0`} />
                 <span>{claude?.plan_name || "Claude Pro"}</span>
                 <span className="text-[10px] font-normal opacity-75 hidden sm:inline">
                   {isStaleLive ? qt.cached : qt.authorized}
@@ -103,8 +103,11 @@ export function ClaudeCodeQuotaCard({
               </span>
             )
           ) : (
-            <span className="quota-badge-neutral px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 text-red-500">
-              <span className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
+            <span
+              className="quota-badge-neutral px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              style={{ color: "var(--aurora-danger)" }}
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-danger)] shrink-0" />
               {qt.notDetected}
             </span>
           )}
@@ -128,9 +131,9 @@ export function ClaudeCodeQuotaCard({
                     <div
                       style={{
                         fontSize: 11.5,
-                        color: "#EF4444",
-                        background: "rgba(239, 68, 68, 0.12)",
-                        border: "1px solid rgba(239, 68, 68, 0.3)",
+                        color: "var(--aurora-danger)",
+                        background: "var(--aurora-danger-soft)",
+                        border: "1px solid color-mix(in srgb, var(--aurora-danger) 30%, transparent)",
                         padding: "6px 10px",
                         borderRadius: 6,
                         display: "flex",
@@ -174,7 +177,7 @@ export function ClaudeCodeQuotaCard({
                           style={{
                             fontSize: 13,
                             fontWeight: 700,
-                            color: sevenDay != null && sevenDay > 85 ? "#EF4444" : "var(--aurora-fg1)",
+                            color: sevenDay != null && sevenDay > 85 ? "var(--aurora-danger)" : "var(--aurora-fg1)",
                           }}
                         >
                           {sevenDay != null ? fmt(qt.usedPercent, { used: sevenDay }) : "-"}
@@ -199,7 +202,7 @@ export function ClaudeCodeQuotaCard({
                           style={{
                             fontSize: 13,
                             fontWeight: 700,
-                            color: fiveHour != null && fiveHour > 85 ? "#EF4444" : "var(--aurora-fg1)",
+                            color: fiveHour != null && fiveHour > 85 ? "var(--aurora-danger)" : "var(--aurora-fg1)",
                           }}
                         >
                           {fiveHour != null ? fmt(qt.usedPercent, { used: fiveHour }) : "-"}

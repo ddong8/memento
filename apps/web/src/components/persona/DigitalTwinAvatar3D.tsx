@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ErrorBoundary } from "@/components/aurora/ErrorBoundary";
 import type { AvatarSettings } from "@/lib/api-client";
+import { useTheme } from "@/lib/theme-context";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 import { buildCartoonAvatar } from "./CartoonAvatar3D";
 import { getPresetById } from "./avatarPresets";
@@ -75,6 +76,14 @@ function DigitalTwinAvatar3DInner({
   onToggle3D,
   className = "",
 }: DigitalTwinAvatar3DProps) {
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
+  const isDarkRef = useRef(isDark);
+  useEffect(() => {
+    isDarkRef.current = isDark;
+    controllerRef.current?.setDarkMode(isDark);
+  }, [isDark]);
+
   const containerRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<AvatarStageController | null>(null);
 
@@ -162,6 +171,7 @@ function DigitalTwinAvatar3DInner({
       stateRef: stageStateRef,
       createCartoonFigure: createCartoonFigureFromSettings,
       onViewModeChange: handleViewModeChange,
+      isDark: isDarkRef.current,
     });
     controllerRef.current = ctrl;
     return () => {
@@ -172,11 +182,14 @@ function DigitalTwinAvatar3DInner({
 
   return (
     <div
-      className={`relative w-full h-full min-h-0 rounded-3xl overflow-hidden select-none border border-[var(--aurora-border)] bg-[#0B0D18] shadow-2xl flex flex-col justify-between ${className}`}
+      className={`relative w-full h-full min-h-0 rounded-3xl overflow-hidden select-none border border-[var(--aurora-border)] ${
+        isDark ? "bg-[#141416] shadow-2xl" : "bg-[#F5F5F7] shadow-sm"
+      } flex flex-col justify-between ${className}`}
     >
       <div ref={containerRef} className="absolute inset-0 cursor-grab active:cursor-grabbing z-0 touch-none" />
 
       <AvatarStageHud
+        isDark={isDark}
         activeDimension={activeDimension}
         onSelectDimension={onSelectDimension}
         ruleStats={ruleStats}

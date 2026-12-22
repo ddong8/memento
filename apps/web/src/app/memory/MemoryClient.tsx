@@ -145,12 +145,12 @@ export function areMemoryTreesEqual(
 
 const TYPE_COLORS: Record<string, string> = {
   project: "#10B981",
-  technology: "#38BDF8",
-  concept: "#0284C7",
+  technology: "#0071E3",
+  concept: "#0D9488",
   tool: "#F59E0B",
   rule: "#EF4444",
-  person: "#EC4899",
-  default: "#94A3B8",
+  person: "#0071A4",
+  default: "#8E8E93",
 };
 
 const CATEGORY_COLORS: Record<string, string> = {

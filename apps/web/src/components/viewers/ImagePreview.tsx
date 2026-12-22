@@ -43,11 +43,11 @@ export function ImagePreview({ src, alt, className = "", variant = "inline", ful
   if (loadError) {
     const errorCard = (
       <div className={`${isStage ? "" : "my-2"} inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)]/40 text-xs text-[var(--aurora-fg2)] ${className}`}>
-        <span className="text-amber-400 shrink-0"><Icon name="image" size={14} /></span>
+        <span className="text-[var(--aurora-warn)] shrink-0"><Icon name="image" size={14} /></span>
         <span className="font-mono text-xs truncate max-w-[240px] text-[var(--aurora-fg1)]">
           {displayTitle}
         </span>
-        <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 font-medium shrink-0">
+        <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--aurora-warn-soft)] text-[var(--aurora-warn)] font-medium shrink-0">
           文件不存在或离线
         </span>
       </div>

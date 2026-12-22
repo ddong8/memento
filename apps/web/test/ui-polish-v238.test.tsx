@@ -141,17 +141,21 @@ describe("v1.0.238 UI, UX & Palette Polish", () => {
 
   it("separates center canvas from sidebar surfaces and neutralizes primary/nav/avatar chrome across Aurora/Arc/Baseline", () => {
     const css = readSrc("app/globals.css");
-    // Aurora Light: sunlit white canvas vs tinted sidebar, luminous Apple blue CTA & send button
+    // Aurora Light: Apple Studio Daylight canvas (#FFFFFF) vs grouped/sidebar (#F5F5F7), Apple Blue CTA & send button
     expect(css).toContain("--aurora-bg: #FFFFFF;");
-    expect(css).toContain("--aurora-sidebar: #F8FAFC;");
+    expect(css).toContain("--aurora-bg-grouped: #F5F5F7;");
+    expect(css).toContain("--aurora-sidebar: #F5F5F7;");
+    expect(css).toContain("--aurora-accent: #0066CC;");
     expect(css).toContain("--aurora-primary-grad: #0071E3;");
     expect(css).toContain("--aurora-send-bg: #0071E3;");
     expect(css).toContain("--aurora-nav-active-bg:");
     expect(css).toContain("--aurora-avatar-bg:");
 
-    // Aurora Dark: lifted canvas (#161920) vs deeper sidebar (#111318) and crisp Apple blue send button
-    expect(css).toContain("--aurora-bg: #161920;");
-    expect(css).toContain("--aurora-sidebar: #111318;");
+    // Aurora Dark: Apple macOS Graphite Dark canvas (#1C1C1E) vs grouped/sidebar (#161618) and crisp Apple blue send button
+    expect(css).toContain("--aurora-bg: #1C1C1E;");
+    expect(css).toContain("--aurora-bg-grouped: #161618;");
+    expect(css).toContain("--aurora-sidebar: #161618;");
+    expect(css).toContain("--aurora-accent: #70BCFF;");
     expect(css).toContain("--aurora-send-bg: #0071E3;");
     expect(css).toContain("--aurora-send-fg: #FFFFFF;");
 
@@ -316,7 +320,7 @@ describe("v1.0.238 UI, UX & Palette Polish", () => {
   it("renames aurora skin display label to 现代 across UserMenu & CommandPalette, unifies all 3 skins, fixes FollowUpBubble, asksummary container query, Windows inspector actions, and secondary pages", () => {
     const css = readSrc("app/globals.css");
     // 1) All 3 skins use crisp tinted user bubbles (no dull gray washout) + container queries & Windows compact inspector bar
-    expect(css).toContain("--aurora-user-bubble: #EAF3FF;");
+    expect(css).toContain("--aurora-user-bubble: #EAF4FF;");
     expect(css).toContain("--aurora-user-bubble: #FDF3EA;");
     expect(css).toContain("--aurora-primary-grad: #C85103;");
     expect(css).toContain("--aurora-user-bubble: #ECFDF5;");

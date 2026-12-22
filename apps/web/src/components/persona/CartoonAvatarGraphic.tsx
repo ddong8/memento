@@ -32,7 +32,7 @@ export default function CartoonAvatarGraphic({
           height: size,
           border: `2px solid ${color}`,
           boxShadow: showGlow ? `0 0 24px ${color}40, 0 0 10px ${color}20` : undefined,
-          background: "#121524",
+          background: "#1C1C1E",
         }}
       >
         <img
@@ -59,7 +59,7 @@ export default function CartoonAvatarGraphic({
         height: size,
         border: `2px solid ${color}`,
         boxShadow: showGlow ? `0 0 24px ${color}35, 0 0 12px ${color}20` : undefined,
-        background: "#121524",
+        background: "#1C1C1E",
       }}
     >
       <svg
@@ -80,7 +80,7 @@ export default function CartoonAvatarGraphic({
         </defs>
 
         {/* 1. 背景圆底与科技线 */}
-        <circle cx="50" cy="50" r="48" fill="#15192D" />
+        <circle cx="50" cy="50" r="48" fill="#242426" />
         <circle
           cx="50"
           cy="50"
@@ -105,14 +105,14 @@ export default function CartoonAvatarGraphic({
             {/* 脸部 */}
             <ellipse cx="50" cy="46" rx="17" ry="19" fill="#FED7AA" />
             {/* 极客短发 */}
-            <path d="M30 42 C30 28, 42 22, 50 22 C62 22, 70 28, 70 42 C66 32, 60 30, 50 30 C40 30, 34 33, 30 42 Z" fill="#0F172A" />
+            <path d="M30 42 C30 28, 42 22, 50 22 C62 22, 70 28, 70 42 C66 32, 60 30, 50 30 C40 30, 34 33, 30 42 Z" fill="#1D1D1F" />
             <path d="M32 36 C38 28, 48 26, 68 34 C64 28, 56 24, 46 25 Z" fill="#1E293B" />
             {/* 眼睛与知性黑框眼镜 */}
-            <rect x="36" y="42" width="11" height="8" rx="2.5" fill="none" stroke="#0F172A" strokeWidth="1.8" />
-            <rect x="53" y="42" width="11" height="8" rx="2.5" fill="none" stroke="#0F172A" strokeWidth="1.8" />
-            <line x1="47" y1="46" x2="53" y2="46" stroke="#0F172A" strokeWidth="1.8" />
-            <circle cx="41.5" cy="46" r="1.5" fill="#0F172A" />
-            <circle cx="58.5" cy="46" r="1.5" fill="#0F172A" />
+            <rect x="36" y="42" width="11" height="8" rx="2.5" fill="none" stroke="#1D1D1F" strokeWidth="1.8" />
+            <rect x="53" y="42" width="11" height="8" rx="2.5" fill="none" stroke="#1D1D1F" strokeWidth="1.8" />
+            <line x1="47" y1="46" x2="53" y2="46" stroke="#1D1D1F" strokeWidth="1.8" />
+            <circle cx="41.5" cy="46" r="1.5" fill="#1D1D1F" />
+            <circle cx="58.5" cy="46" r="1.5" fill="#1D1D1F" />
             {/* 嘴巴微笑 */}
             <path d="M46 56 Q50 59 54 56" fill="none" stroke="#9A3412" strokeWidth="1.2" strokeLinecap="round" />
             {/* 全息代码环 */}
@@ -124,7 +124,7 @@ export default function CartoonAvatarGraphic({
           // ── 赛博男：霓虹目镜、高领机能、战术短发 ──
           <g>
             {/* 机能装 */}
-            <path d="M20 92 C22 70, 36 66, 50 66 C64 66, 78 70, 80 92 Z" fill="#0F172A" />
+            <path d="M20 92 C22 70, 36 66, 50 66 C64 66, 78 70, 80 92 Z" fill="#1D1D1F" />
             <path d="M38 68 L50 78 L62 68 Z" fill={color} opacity="0.3" />
             {/* 高领 */}
             <path d="M42 56 L58 56 L56 68 L44 68 Z" fill="#1E293B" stroke={color} strokeWidth="0.8" />
@@ -184,8 +184,8 @@ export default function CartoonAvatarGraphic({
             <circle cx="42" cy="45" r="5" fill="none" stroke="#1E3A5F" strokeWidth="1.4" />
             <circle cx="58" cy="45" r="5" fill="none" stroke="#1E3A5F" strokeWidth="1.4" />
             <line x1="47" y1="45" x2="53" y2="45" stroke="#1E3A5F" strokeWidth="1.4" />
-            <circle cx="42" cy="45" r="1.5" fill="#0F172A" />
-            <circle cx="58" cy="45" r="1.5" fill="#0F172A" />
+            <circle cx="42" cy="45" r="1.5" fill="#1D1D1F" />
+            <circle cx="58" cy="45" r="1.5" fill="#1D1D1F" />
             {/* 甜美微笑 */}
             <path d="M46 56 Q50 59 54 56" fill="none" stroke="#E11D48" strokeWidth="1.2" strokeLinecap="round" />
           </g>

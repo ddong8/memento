@@ -73,7 +73,7 @@ export function WorkbenchBlock() {
       id="workbench"
       style={{
         width: "100%",
-        background: "var(--aurora-surface-mute)",
+        background: "var(--aurora-bg-grouped)",
         borderTop: "1px solid var(--aurora-border)",
         borderBottom: "1px solid var(--aurora-border)",
         padding: "clamp(60px, 7.5vw, 88px) 20px",
@@ -146,7 +146,7 @@ export function WorkbenchBlock() {
                     border: 0,
                     background: isActive ? "var(--aurora-surface-solid)" : "transparent",
                     color: isActive ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
-                    boxShadow: isActive ? "0 1px 3px rgba(15, 23, 42, 0.08)" : "none",
+                    boxShadow: isActive ? "0 1px 3px rgba(0, 0, 0, 0.08)" : "none",
                     whiteSpace: "nowrap",
                     flexShrink: 0,
                     transition: "background-color 150ms ease, color 150ms ease",
@@ -167,7 +167,7 @@ export function WorkbenchBlock() {
             overflow: "hidden",
             background: "var(--aurora-surface-solid)",
             border: "1px solid var(--aurora-border-strong)",
-            boxShadow: "0 24px 64px -28px rgba(15, 23, 42, 0.16)",
+            boxShadow: "0 24px 64px -28px rgba(0, 0, 0, 0.16)",
           }}
         >
           <div
@@ -209,8 +209,8 @@ export function WorkbenchBlock() {
                 <div
                   style={{
                     borderRadius: 12,
-                    background: "#161920",
-                    color: "#E2E8F0",
+                    background: "#1C1C1E",
+                    color: "#E5E5EA",
                     border: "1px solid rgba(255, 255, 255, 0.1)",
                     overflow: "hidden",
                   }}
@@ -229,16 +229,16 @@ export function WorkbenchBlock() {
                     }}
                   >
                     <div style={{ display: "inline-flex", alignItems: "center", gap: 10, fontFamily: "var(--font-mono)" }}>
-                      <span style={{ color: "#6BB4FF", fontWeight: 600 }}>worktree/feat-qr</span>
-                      <span style={{ color: "#34D399", fontWeight: 600 }}>+42</span>
-                      <span style={{ color: "#F87171", fontWeight: 600 }}>-8</span>
+                      <span style={{ color: "#70BCFF", fontWeight: 600 }}>worktree/feat-qr</span>
+                      <span style={{ color: "#34D860", fontWeight: 600 }}>+42</span>
+                      <span style={{ color: "#FF8C82", fontWeight: 600 }}>-8</span>
                     </div>
                     <div style={{ display: "inline-flex", alignItems: "center", gap: 14, fontSize: 12.5 }}>
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 5, color: "#34D399", fontWeight: 500 }}>
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 5, color: "#34D860", fontWeight: 500 }}>
                         <Icon name="check" size={13} />
                         {isEn ? "CI Checks Passing" : "CI 校验通过"}
                       </span>
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 5, color: "#94A3B8" }}>
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 5, color: "#B6B6BC" }}>
                         <Icon name="rotate" size={13} />
                         {isEn ? "Checkpoint #3 Ready" : "检查点 #3 可一键 Rewind"}
                       </span>
@@ -253,10 +253,10 @@ export function WorkbenchBlock() {
                       className="border-b md:border-b-0 md:border-r"
                       style={{ padding: "14px 16px", borderColor: "rgba(255, 255, 255, 0.08)", overflowX: "auto" }}
                     >
-                      <div style={{ color: "#94A3B8", marginBottom: 8 }}>
+                      <div style={{ color: "#B6B6BC", marginBottom: 8 }}>
                         {isEn ? "Before · HEAD" : "修改前 · HEAD"}
                       </div>
-                      <div style={{ color: "#CBD5E1", padding: "1px 8px" }}>
+                      <div style={{ color: "#E5E5EA", padding: "1px 8px" }}>
                         {"const maxSize = 50 * 1024 * 1024;"}
                       </div>
                       <div style={{ color: "#FCA5A5", background: "rgba(239, 68, 68, 0.16)", padding: "1px 8px", borderRadius: 4, marginTop: 3 }}>
@@ -267,10 +267,10 @@ export function WorkbenchBlock() {
                       </div>
                     </div>
                     <div style={{ padding: "14px 16px", overflowX: "auto" }}>
-                      <div style={{ color: "#94A3B8", marginBottom: 8 }}>
+                      <div style={{ color: "#B6B6BC", marginBottom: 8 }}>
                         {isEn ? "After · Worktree" : "修改后 · Worktree"}
                       </div>
-                      <div style={{ color: "#CBD5E1", padding: "1px 8px" }}>
+                      <div style={{ color: "#E5E5EA", padding: "1px 8px" }}>
                         {"const maxSize = 500 * 1024 * 1024;"}
                       </div>
                       <div style={{ color: "#6EE7B7", background: "rgba(16, 185, 129, 0.16)", padding: "1px 8px", borderRadius: 4, marginTop: 3 }}>

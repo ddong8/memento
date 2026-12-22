@@ -34,22 +34,22 @@ export function PersonaHeaderBar({
   return (
     <div className="flex items-center justify-between gap-2 pb-1 border-b border-[var(--aurora-border)] shrink-0">
       <div className="hidden sm:flex items-center gap-2 min-w-0">
-        <div className="w-7 h-7 rounded-xl flex items-center justify-center bg-[rgba(236,72,153,0.12)] text-[#EC4899] shadow-xs shrink-0">
+        <div className="w-7 h-7 rounded-xl flex items-center justify-center bg-[var(--aurora-success-soft)] text-[var(--aurora-success)] shadow-xs shrink-0">
           <Icon name="user" size={16} />
         </div>
         <div className="flex items-center gap-1.5 min-w-0">
           <h1 className="text-xs sm:text-base font-bold text-[var(--aurora-fg1)] tracking-tight truncate">
             {p.pageTitle}
           </h1>
-          <span className="text-[11px] px-2 py-0.5 rounded-full font-medium bg-[rgba(16,185,129,0.12)] text-[#10B981] hidden md:flex items-center gap-1 font-mono shrink-0">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] breathing-glow-emerald" />
+          <span className="text-[11px] px-2 py-0.5 rounded-full font-medium bg-[var(--aurora-success-soft)] text-[var(--aurora-success)] hidden md:flex items-center gap-1 font-mono shrink-0">
+            <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-success)] breathing-glow-emerald" />
             {fmt(p.syncedToolsBadge, { version, count: 5 })}
           </span>
         </div>
       </div>
 
       <div className="flex sm:hidden items-center gap-1.5 text-[11px] font-mono text-[var(--aurora-fg3)] min-w-0 truncate">
-        <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] shrink-0" />
+        <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-success)] shrink-0" />
         <span className="truncate">
           v{version} · Lv.{level}
         </span>

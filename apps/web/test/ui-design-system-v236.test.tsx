@@ -80,9 +80,9 @@ describe("Memento v1.0.236 design system, skins & prose invariants", () => {
     expect(css).toContain(".prose h3 { margin: 0.5rem 0 0.2rem; font-size: 15px;");
     expect(css).toContain(".prose h4 { margin: 0.45rem 0 0.2rem; font-size: 14px;");
 
-    // Mobile Aurora Dark surface aligns with #1E222B status bar
+    // Mobile Aurora Dark surface aligns with #242426 status bar
     expect(css).not.toContain("rgba(21, 19, 31, 0.94)");
-    expect(css).toContain("rgba(30, 34, 43, 0.94)");
+    expect(css).toContain("rgba(36, 36, 38, 0.94)");
 
     // Mobile iOS zoom 16px rule excludes compact Ask footer controls
     expect(css).toContain(".ask-footer-extras");
@@ -109,6 +109,7 @@ describe("Memento v1.0.236 design system, skins & prose invariants", () => {
     for (const skin of skins) {
       const block = extractSkinBlock(css, skin.selector);
       const bg = readHexVar(block, "--aurora-bg");
+      const bgGrouped = readHexVar(block, "--aurora-bg-grouped");
       const surface = readHexVar(block, "--aurora-surface-solid");
       const fg4 = readHexVar(block, "--aurora-fg4");
       const primary = readHexVar(block, "--aurora-primary-grad");
@@ -117,6 +118,7 @@ describe("Memento v1.0.236 design system, skins & prose invariants", () => {
 
       expect(contrastRatio(fg4, surface), `${skin.name} fg4 vs surface`).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(fg4, bg), `${skin.name} fg4 vs bg`).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(fg4, bgGrouped), `${skin.name} fg4 vs bg-grouped`).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(primary, "#FFFFFF"), `${skin.name} primary btn vs #FFFFFF`).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(codeFg, codeBg), `${skin.name} codeFg vs codeBg`).toBeGreaterThanOrEqual(4.5);
     }
@@ -170,7 +172,8 @@ describe("Memento v1.0.236 design system, skins & prose invariants", () => {
     expect(inspectorSrc).not.toMatch(/>\s*\.\.\.\s*</);
 
     const landingCss = readSrc("components/landing/Landing.module.css");
-    expect(landingCss).toContain("--accent: #0071E3;");
+    expect(landingCss).toContain("--accent: #0066CC;");
+    expect(landingCss).toContain("--accent: #70BCFF;");
     expect(landingCss).not.toContain("#6641dc");
 
     for (const rel of [

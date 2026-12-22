@@ -669,9 +669,9 @@ export function MarkdownDocViewer({
               "--aurora-chip": "rgba(20, 24, 36, 0.05)",
               "--aurora-surface": "#FFFFFF",
               "--aurora-surface-solid": "#FFFFFF",
-              "--aurora-surface-mute": "#F4F6FA",
+              "--aurora-surface-mute": "#F5F5F7",
               "--aurora-code-surface": "#ECEFF5",
-              "--aurora-code-bg": "#F4F6FA",
+              "--aurora-code-bg": "#F5F5F7",
               "--aurora-code-fg": "#1E2433",
               "--aurora-success": "#058240",
               "--aurora-success-soft": "rgba(5, 130, 64, 0.10)",
@@ -767,7 +767,7 @@ export function MarkdownDocViewer({
                 <div
                   className="mx-5 my-2 rounded-2xl overflow-hidden shadow-md relative text-white p-4 min-h-[140px] flex flex-col justify-end shrink-0 border border-black/5"
                   style={{
-                    background: coverUrl ? undefined : "#0F172A",
+                    background: coverUrl ? undefined : "#1D1D1F",
                     boxShadow: `0 10px 25px -5px ${activeTheme.color}22`,
                   }}
                 >
@@ -805,7 +805,7 @@ export function MarkdownDocViewer({
                 "--aurora-border": "rgba(20, 24, 36, 0.1)",
                 "--aurora-border-strong": "rgba(20, 24, 36, 0.16)",
                 "--aurora-surface-solid": "#FFFFFF",
-                "--aurora-surface-mute": "#F8FAFC",
+                "--aurora-surface-mute": "#F5F5F7",
                 "--aurora-fg1": "#141824",
                 "--aurora-fg2": "#333C4F",
                 "--aurora-fg3": "#525D73",

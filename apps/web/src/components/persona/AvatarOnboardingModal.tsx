@@ -21,13 +21,13 @@ interface AvatarOnboardingModalProps {
 }
 
 const THEME_COLORS = [
-  { name: "星海蓝", color: "#2563EB" },
-  { name: "电光青", color: "#06B6D4" },
+  { name: "苹果蓝", color: "#0071E3" },
+  { name: "天青色", color: "#0071A4" },
   { name: "耀世金", color: "#FACC15" },
-  { name: "电光粉", color: "#EC4899" },
-  { name: "翡翠绿", color: "#10B981" },
-  { name: "猩红守卫", color: "#EF4444" },
-  { name: "曜石黑金", color: "#F59E0B" },
+  { name: "珊瑚红", color: "#E14B5A" },
+  { name: "翡翠绿", color: "#007D4F" },
+  { name: "猩红守卫", color: "#D70015" },
+  { name: "琥珀金", color: "#C85103" },
 ];
 
 const subscribeNoop = () => () => {};
@@ -460,11 +460,11 @@ export default function AvatarOnboardingModal({
                   onClick={() => handleGenderChange("female")}
                   className={`w-full p-4 sm:p-5 rounded-2xl border cursor-pointer transition-all flex flex-col items-center text-center gap-2.5 sm:gap-3 relative group ${
                     gender === "female"
-                      ? "bg-[#EC4899]/10 border-[#EC4899] ring-1 ring-[#EC4899]/40"
+                      ? "bg-[#E14B5A]/10 border-[#E14B5A] ring-1 ring-[#E14B5A]/40"
                       : "bg-[var(--aurora-surface)] border-[var(--aurora-border)] hover:border-[var(--aurora-border-strong)] hover:bg-[var(--aurora-chip)]"
                   }`}
                 >
-                  <span className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-[#EC4899]/15 text-[#EC4899] flex items-center justify-center">
+                  <span className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-[#E14B5A]/15 text-[#E14B5A] flex items-center justify-center">
                     <Icon name="sparkles" size={26} />
                   </span>
                   <span className="block">
@@ -474,10 +474,10 @@ export default function AvatarOnboardingModal({
                     </span>
                   </span>
                   <span className="flex flex-wrap gap-1 justify-center mt-auto">
-                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#EC4899]/12 text-[#EC4899]">
+                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#E14B5A]/12 text-[#E14B5A]">
                       #算法极客姬
                     </span>
-                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#EC4899]/12 text-[#EC4899]">
+                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#E14B5A]/12 text-[#E14B5A]">
                       #赛博特工
                     </span>
                   </span>
@@ -547,7 +547,7 @@ export default function AvatarOnboardingModal({
                     }`}
                   >
                     <span>上传照片 AI 定制</span>
-                    <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-[#EC4899]/15 text-[#EC4899] leading-none">
+                    <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] leading-none">
                       AI 多模态
                     </span>
                   </button>

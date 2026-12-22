@@ -461,7 +461,7 @@ export default function PersonaPage() {
             <Icon
               name="chevron_left"
               size={14}
-              className="text-[#EC4899] group-hover:-translate-x-0.5 transition-transform"
+              className="text-[var(--aurora-success)] group-hover:-translate-x-0.5 transition-transform"
             />
             <span className="font-semibold tracking-wide">{p.expandConsole}</span>
           </button>

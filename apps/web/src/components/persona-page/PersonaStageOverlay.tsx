@@ -110,7 +110,7 @@ export function PersonaStageOverlay({
 
         <div className="px-3.5 py-1.5 bg-[var(--aurora-surface)] border-b border-[var(--aurora-border)] flex items-center justify-between text-[11px] font-mono shrink-0">
           <span className="text-[var(--aurora-fg2)] flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+            <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-success)]" />
             {p.overlaySynced5}
           </span>
           <span className="text-[var(--aurora-fg4)]">{p.overlayClickHint}</span>

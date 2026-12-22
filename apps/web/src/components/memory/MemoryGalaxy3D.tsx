@@ -24,6 +24,7 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
+  NormalBlending,
   OctahedronGeometry,
   PerspectiveCamera,
   PointLight,
@@ -46,6 +47,7 @@ import type {
 } from "three";
 import { Icon } from "@/components/aurora/Icon";
 import { ErrorBoundary } from "@/components/aurora/ErrorBoundary";
+import { useTheme } from "@/lib/theme-context";
 import { disposeThreeScene } from "@/lib/three-dispose";
 
 export interface GalaxyNode {
@@ -77,23 +79,53 @@ interface MemoryGalaxy3DProps {
   className?: string;
 }
 
-const TYPE_COLORS: Record<string, number> = {
+const DARK_TYPE_COLORS: Record<string, number> = {
   project: 0x10b981,    // 翡翠绿 · 核心项目
   technology: 0x38bdf8, // 天青蓝 · 技术栈
-  concept: 0x0284c7,    // 天青蓝 · 核心概念
+  concept: 0x0ec7a8,    // 青碧绿 · 核心概念
   tool: 0xf59e0b,       // 琥珀金 · 工具链
   rule: 0xef4444,       // 猩红 · 绝对铁律
+  person: 0x0ea5e9,     // 蔚海蓝 · 人物实体
   default: 0x94a3b8,    // 银灰 · 通用实体
 };
 
-const TYPE_COLOR_HEX: Record<string, string> = {
+const LIGHT_TYPE_COLORS: Record<string, number> = {
+  project: 0x007d4f,    // 深翠绿 · 核心项目
+  technology: 0x0071e3, // Apple 蓝 · 技术栈
+  concept: 0x0d9488,    // 青碧色 · 核心概念
+  tool: 0xad5200,       // 琥珀棕 · 工具链
+  rule: 0xd70015,       // 猩红 · 绝对铁律
+  person: 0x0071a4,     // 深海蓝 · 人物实体
+  default: 0x6e6e73,    // 中性灰 · 通用实体
+};
+
+const DARK_TYPE_COLOR_HEX: Record<string, string> = {
   project: "#10B981",
   technology: "#38BDF8",
-  concept: "#0284C7",
+  concept: "#0EC7A8",
   tool: "#F59E0B",
   rule: "#EF4444",
+  person: "#0EA5E9",
   default: "#94A3B8",
 };
+
+const LIGHT_TYPE_COLOR_HEX: Record<string, string> = {
+  project: "#007D4F",
+  technology: "#0071E3",
+  concept: "#0D9488",
+  tool: "#AD5200",
+  rule: "#D70015",
+  person: "#0071A4",
+  default: "#6E6E73",
+};
+
+function getTypeColors(isDark: boolean): Record<string, number> {
+  return isDark ? DARK_TYPE_COLORS : LIGHT_TYPE_COLORS;
+}
+
+function getTypeColorHex(isDark: boolean): Record<string, string> {
+  return isDark ? DARK_TYPE_COLOR_HEX : LIGHT_TYPE_COLOR_HEX;
+}
 
 // Module-level CanvasTexture cache to avoid redrawing 2D canvases & re-uploading textures on filter/tab switch
 const galaxyTextTextureCache = new Map<string, CanvasTexture>();
@@ -115,10 +147,10 @@ function resolveSansFontFamily(): string {
   return '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif';
 }
 
-/** Create text canvas sprite for crisp 3D labels with neon type dot & glass pill */
-function createTextSprite(text: string, colorHex: string): Sprite {
+/** Create text canvas sprite for crisp 3D labels with type dot & frosted glass pill */
+function createTextSprite(text: string, colorHex: string, isDark: boolean): Sprite {
   const truncated = text.length > 11 ? text.slice(0, 10) + "…" : text;
-  const cacheKey = `${truncated}_${colorHex}`;
+  const cacheKey = `${truncated}_${colorHex}_${isDark ? "d" : "l"}`;
   let texture = galaxyTextTextureCache.get(cacheKey);
 
   if (!texture) {
@@ -129,25 +161,25 @@ function createTextSprite(text: string, colorHex: string): Sprite {
     if (ctx) {
       ctx.clearRect(0, 0, 256, 64);
 
-      // Clean solid dark pill background
-      ctx.fillStyle = "rgba(10, 14, 28, 0.90)";
+      // Theme-aware Apple neutral pill background
+      ctx.fillStyle = isDark ? "rgba(28, 28, 30, 0.90)" : "rgba(255, 255, 255, 0.94)";
       ctx.beginPath();
       ctx.roundRect(12, 12, 232, 40, 20);
       ctx.fill();
 
-      // Glowing border stroke
+      // Accent border stroke
       ctx.strokeStyle = colorHex;
       ctx.lineWidth = 1.8;
       ctx.stroke();
 
-      // Left neon indicator dot
+      // Left indicator dot
       ctx.fillStyle = colorHex;
       ctx.beginPath();
       ctx.arc(28, 32, 4.5, 0, Math.PI * 2);
       ctx.fill();
 
       // High contrast crisp text using root system --font-sans stack
-      ctx.fillStyle = "#F8FAFC";
+      ctx.fillStyle = isDark ? "#F5F5F7" : "#1D1D1F";
       ctx.font = `bold 18px ${resolveSansFontFamily()}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -201,6 +233,10 @@ function MemoryGalaxy3DInner({
   isPaused = false,
   className = "",
 }: MemoryGalaxy3DProps) {
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
+  const typeColorHex = getTypeColorHex(isDark);
+
   const containerRef = useRef<HTMLDivElement>(null);
   const [hoveredNode, setHoveredNode] = useState<GalaxyNode | null>(null);
   const [isRotating, setIsRotating] = useState(true);
@@ -258,14 +294,17 @@ function MemoryGalaxy3DInner({
     if (!isPaused) {
       ensureLoopRunningRef.current?.();
     }
-  }, [isPaused, isPanelCollapsed, selectedNodeId, filterType, dreamingActive, nodes.length]);
+  }, [isPaused, isPanelCollapsed, selectedNodeId, filterType, dreamingActive, nodes.length, isDark]);
 
-  // Effect 1: Initialize WebGLRenderer, Scene, Camera, Lights & Controls ONCE on mount
+  // Effect 1: Initialize WebGLRenderer, Scene, Camera, Lights & Controls (rebuilds cleanly on theme change)
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
     activeMemoryGalaxyInstances += 1;
+    const typeColors = getTypeColors(isDark);
+    const paletteHex = getTypeColorHex(isDark);
+    const stageBlending = isDark ? AdditiveBlending : NormalBlending;
 
     let lastW = container.clientWidth || 600;
     let lastH = container.clientHeight || 500;
@@ -277,7 +316,7 @@ function MemoryGalaxy3DInner({
 
     // 1. Scene, Camera, Renderer
     const scene = new Scene();
-    scene.fog = new FogExp2(0x04060f, 0.032);
+    scene.fog = new FogExp2(isDark ? 0x141416 : 0xf5f5f7, isDark ? 0.030 : 0.022);
 
     const camera = new PerspectiveCamera(50, lastW / lastH, 0.1, 100);
     camera.position.set(0, 4.5, 11);
@@ -290,27 +329,27 @@ function MemoryGalaxy3DInner({
     renderer.setSize(lastW, lastH);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
     renderer.toneMapping = ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.3;
+    renderer.toneMappingExposure = isDark ? 1.25 : 1.12;
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
 
-    // 2. Lights
-    const ambientLight = new AmbientLight(0xffffff, 0.78);
+    // 2. Studio Lights (Apple Porcelain Light vs Neutral Graphite Dark)
+    const ambientLight = new AmbientLight(0xffffff, isDark ? 0.78 : 1.35);
     scene.add(ambientLight);
 
-    const centerPointLight = new PointLight(0x38bdf8, 4.2, 28);
+    const centerPointLight = new PointLight(isDark ? 0x38bdf8 : 0x0071e3, isDark ? 3.8 : 2.2, 28);
     centerPointLight.position.set(0, 0, 0);
     scene.add(centerPointLight);
 
-    const topLight = new DirectionalLight(0x38bdf8, 1.35);
+    const topLight = new DirectionalLight(isDark ? 0x70bcff : 0xffffff, isDark ? 1.35 : 1.65);
     topLight.position.set(5, 12, 8);
     scene.add(topLight);
 
-    const rimLight = new DirectionalLight(0xec4899, 0.85);
+    const rimLight = new DirectionalLight(isDark ? 0x0d9488 : 0xe2e8f0, isDark ? 0.78 : 0.95);
     rimLight.position.set(-6, -8, -5);
     scene.add(rimLight);
 
-    // 3. Cosmic Dust & Starfield Particles
+    // 3. Cosmic Dust & Ambient Studio Particles
     const starCount = isMobile ? 220 : 360;
     const starGeometry = new BufferGeometry();
     const starPositions = new Float32Array(starCount * 3);
@@ -324,7 +363,9 @@ function MemoryGalaxy3DInner({
       starPositions[i * 3 + 1] = radius * Math.sin(phi) * Math.sin(theta);
       starPositions[i * 3 + 2] = radius * Math.cos(phi);
 
-      const c = new Color().setHSL(0.52 + Math.random() * 0.11, 0.78, 0.82);
+      const c = isDark
+        ? new Color().setHSL(0.54 + Math.random() * 0.07, 0.72, 0.80)
+        : new Color().setHSL(0.56 + Math.random() * 0.05, 0.16, 0.56 + Math.random() * 0.14);
       starColors[i * 3] = c.r;
       starColors[i * 3 + 1] = c.g;
       starColors[i * 3 + 2] = c.b;
@@ -332,11 +373,11 @@ function MemoryGalaxy3DInner({
     starGeometry.setAttribute("position", new BufferAttribute(starPositions, 3));
     starGeometry.setAttribute("color", new BufferAttribute(starColors, 3));
     const starMaterial = new PointsMaterial({
-      size: 0.11,
+      size: isDark ? 0.11 : 0.095,
       vertexColors: true,
       transparent: true,
-      opacity: 0.82,
-      blending: AdditiveBlending,
+      opacity: isDark ? 0.78 : 0.42,
+      blending: stageBlending,
     });
     const starField = new Points(starGeometry, starMaterial);
     scene.add(starField);
@@ -345,11 +386,11 @@ function MemoryGalaxy3DInner({
     const coreGroup = new Group();
     const coreGeo = new IcosahedronGeometry(0.86, 2);
     const coreMat = new MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x0284c7,
-      emissiveIntensity: 0.95,
-      roughness: 0.18,
-      metalness: 0.85,
+      color: isDark ? 0x38bdf8 : 0x0071e3,
+      emissive: isDark ? 0x0284c7 : 0x0066cc,
+      emissiveIntensity: isDark ? 0.92 : 0.28,
+      roughness: isDark ? 0.18 : 0.24,
+      metalness: isDark ? 0.85 : 0.52,
       wireframe: true,
     });
     const coreMesh = new Mesh(coreGeo, coreMat);
@@ -357,20 +398,20 @@ function MemoryGalaxy3DInner({
 
     const innerGeo = new SphereGeometry(0.54, 24, 24);
     const innerMat = new MeshBasicMaterial({
-      color: 0x7dd3fc,
+      color: isDark ? 0x7dd3fc : 0x0071e3,
       transparent: true,
-      opacity: 0.92,
+      opacity: isDark ? 0.92 : 0.86,
     });
     const innerNucleus = new Mesh(innerGeo, innerMat);
     coreGroup.add(innerNucleus);
 
     const haloGeo = new RingGeometry(1.06, 1.14, 64);
     const haloMat = new MeshBasicMaterial({
-      color: 0x2563eb,
+      color: isDark ? 0x0071e3 : 0x8e8e93,
       side: DoubleSide,
       transparent: true,
-      opacity: 0.55,
-      blending: AdditiveBlending,
+      opacity: isDark ? 0.52 : 0.34,
+      blending: stageBlending,
     });
     const haloRing = new Mesh(haloGeo, haloMat);
     haloRing.rotation.x = Math.PI / 2;
@@ -378,10 +419,10 @@ function MemoryGalaxy3DInner({
 
     const tiltedOrbitGeo = new TorusGeometry(1.32, 0.014, 16, 80);
     const tiltedOrbitMat = new MeshBasicMaterial({
-      color: 0x38bdf8,
+      color: isDark ? 0x38bdf8 : 0x0071e3,
       transparent: true,
-      opacity: 0.45,
-      blending: AdditiveBlending,
+      opacity: isDark ? 0.45 : 0.36,
+      blending: stageBlending,
     });
     const tiltedOrbitRing = new Mesh(tiltedOrbitGeo, tiltedOrbitMat);
     tiltedOrbitRing.rotation.set(Math.PI / 3, Math.PI / 6, 0);
@@ -397,10 +438,10 @@ function MemoryGalaxy3DInner({
     // Single shared focus halo ring for hovered/selected node (saves 200 draw calls/frame)
     const focusRingGeo = new TorusGeometry(0.45, 0.015, 16, 48);
     const focusRingMat = new MeshBasicMaterial({
-      color: 0x38bdf8,
+      color: isDark ? 0x38bdf8 : 0x0071e3,
       transparent: true,
       opacity: 0.85,
-      blending: AdditiveBlending,
+      blending: stageBlending,
     });
     const focusRingMesh = new Mesh(focusRingGeo, focusRingMat);
     focusRingMesh.rotation.x = Math.PI / 2.2;
@@ -718,7 +759,7 @@ function MemoryGalaxy3DInner({
         focusRingMesh.position.copy(focusMesh.position);
         focusRingMesh.rotation.z = elapsed * 2.2;
         const focusNode = focusMesh.userData.node as GalaxyNode | undefined;
-        focusRingMat.color.setHex((focusNode && TYPE_COLORS[focusNode.type]) || 0x38bdf8);
+        focusRingMat.color.setHex((focusNode && typeColors[focusNode.type]) || (isDark ? 0x38bdf8 : 0x0071e3));
       } else {
         focusRingMesh.visible = false;
       }
@@ -731,8 +772,8 @@ function MemoryGalaxy3DInner({
         let label = mesh.userData.label as Sprite | undefined;
         if (shouldShowLabel && !label && mesh.userData.node) {
           const n = mesh.userData.node as GalaxyNode;
-          const colorHex = TYPE_COLOR_HEX[n.type] || TYPE_COLOR_HEX.default;
-          label = createTextSprite(n.name, colorHex);
+          const colorHex = paletteHex[n.type] || paletteHex.default;
+          label = createTextSprite(n.name, colorHex, isDark);
           label.position.set(0, 0.48, 0);
           mesh.add(label);
           mesh.userData.label = label;
@@ -741,16 +782,16 @@ function MemoryGalaxy3DInner({
 
         if (isPrimary) {
           mesh.scale.setScalar(1.38 + Math.sin(elapsed * 4.5) * 0.14);
-          mat.emissiveIntensity = 1.35;
+          mat.emissiveIntensity = isDark ? 1.35 : 0.55;
         } else if (isNeighbor) {
           mesh.scale.setScalar(1.14 + Math.sin(elapsed * 3.2) * 0.06);
-          mat.emissiveIntensity = 0.85;
+          mat.emissiveIntensity = isDark ? 0.85 : 0.36;
         } else if (focusId) {
           mesh.scale.setScalar(0.92);
-          mat.emissiveIntensity = 0.28;
+          mat.emissiveIntensity = isDark ? 0.28 : 0.08;
         } else {
           mesh.scale.setScalar(1.0);
-          mat.emissiveIntensity = 0.52;
+          mat.emissiveIntensity = isDark ? 0.52 : 0.18;
         }
       });
 
@@ -830,6 +871,8 @@ function MemoryGalaxy3DInner({
       if (renderer.domElement && container.contains(renderer.domElement)) {
         container.removeChild(renderer.domElement);
       }
+      galaxyRootRef.current = null;
+      focusRingMeshRef.current = null;
       activeMemoryGalaxyInstances = Math.max(0, activeMemoryGalaxyInstances - 1);
       const sharedTextures =
         activeMemoryGalaxyInstances > 0 ? new Set<Texture>(galaxyTextTextureCache.values()) : undefined;
@@ -841,13 +884,15 @@ function MemoryGalaxy3DInner({
         galaxyTextTextureCache.clear();
       }
     };
-  }, []);
+  }, [isDark]);
 
   // Effect 2: Lightweight Data Sync (rebuilds nodes & edges inside galaxyRoot without recreating WebGLRenderer)
   useEffect(() => {
     const galaxyRoot = galaxyRootRef.current;
     const focusRingMesh = focusRingMeshRef.current;
     if (!galaxyRoot) return;
+    const typeColors = getTypeColors(isDark);
+    const stageBlending = isDark ? AdditiveBlending : NormalBlending;
 
     // Clear previous dynamic children (except shared focusRingMesh)
     const toRemove: Object3D[] = [];
@@ -903,15 +948,15 @@ function MemoryGalaxy3DInner({
       );
       nodePositionMap.set(node.id, pos);
 
-      const colorVal = TYPE_COLORS[node.type] || TYPE_COLORS.default;
+      const colorVal = typeColors[node.type] || typeColors.default;
       const geo = sharedGeos[node.type] || sharedGeos.default;
 
       const mat = new MeshStandardMaterial({
         color: colorVal,
         emissive: colorVal,
-        emissiveIntensity: 0.52,
-        roughness: 0.22,
-        metalness: 0.78,
+        emissiveIntensity: isDark ? 0.52 : 0.18,
+        roughness: isDark ? 0.22 : 0.26,
+        metalness: isDark ? 0.78 : 0.38,
       });
 
       const mesh = new Mesh(geo, mat);
@@ -936,14 +981,19 @@ function MemoryGalaxy3DInner({
 
         linePositions.push(p1.x, p1.y, p1.z, p2.x, p2.y, p2.z);
 
-        const c1 = new Color(0x38bdf8);
-        const c2 = new Color(0x0284c7);
+        const c1 = new Color(isDark ? 0x38bdf8 : 0x8e8e93);
+        const c2 = new Color(isDark ? 0x0284c7 : 0x94a3b8);
         lineColors.push(c1.r, c1.g, c1.b, c2.r, c2.g, c2.b);
 
+        const pulseColor = isDark
+          ? idx % 2 === 0
+            ? c1
+            : c2
+          : new Color(idx % 2 === 0 ? 0x0071e3 : 0x0071a4);
         validEdgePairs.push({
           p1,
           p2,
-          c: idx % 2 === 0 ? c1 : c2,
+          c: pulseColor,
           speed: 0.35 + (idx % 5) * 0.08,
           phase: (idx * 0.23) % 1,
         });
@@ -956,8 +1006,8 @@ function MemoryGalaxy3DInner({
         const p = nodePositionMap.get(node.id);
         if (p) {
           linePositions.push(0, 0, 0, p.x, p.y, p.z);
-          const cCore = new Color(0x38bdf8);
-          const cNode = new Color(TYPE_COLORS[node.type] || 0x38bdf8);
+          const cCore = new Color(isDark ? 0x38bdf8 : 0x0071e3);
+          const cNode = new Color(typeColors[node.type] || (isDark ? 0x38bdf8 : 0x0071e3));
           lineColors.push(cCore.r, cCore.g, cCore.b, cNode.r, cNode.g, cNode.b);
           validEdgePairs.push({
             p1: coreOrigin,
@@ -976,8 +1026,8 @@ function MemoryGalaxy3DInner({
     const linesMat = new LineBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: 0.38,
-      blending: AdditiveBlending,
+      opacity: isDark ? 0.38 : 0.36,
+      blending: stageBlending,
     });
     const linesMesh = new LineSegments(linesGeo, linesMat);
     galaxyRoot.add(linesMesh);
@@ -994,11 +1044,11 @@ function MemoryGalaxy3DInner({
     pulseGeo.setAttribute("position", new BufferAttribute(pulsePositions, 3));
     pulseGeo.setAttribute("color", new BufferAttribute(pulseColors, 3));
     const pulseMat = new PointsMaterial({
-      size: 0.16,
+      size: isDark ? 0.16 : 0.14,
       vertexColors: true,
       transparent: true,
-      opacity: 0.9,
-      blending: AdditiveBlending,
+      opacity: isDark ? 0.9 : 0.82,
+      blending: stageBlending,
       depthWrite: false,
     });
     const pulsePoints = new Points(pulseGeo, pulseMat);
@@ -1018,11 +1068,13 @@ function MemoryGalaxy3DInner({
       pulseGeo.dispose();
       Object.values(sharedGeos).forEach((g) => g.dispose());
     };
-  }, [activeNodes, activeEdges]);
+  }, [activeNodes, activeEdges, isDark]);
 
   return (
     <div
-      className={`relative w-full h-full min-h-0 rounded-3xl overflow-hidden select-none border border-[var(--aurora-border)] bg-[#0B0D18] shadow-2xl flex flex-col justify-between ${className}`}
+      className={`relative w-full h-full min-h-0 rounded-3xl overflow-hidden select-none border border-[var(--aurora-border)] transition-colors duration-300 flex flex-col justify-between ${
+        isDark ? "bg-[#141416] shadow-2xl" : "bg-[#F5F5F7] shadow-sm"
+      } ${className}`}
     >
       {/* 3D WebGL Canvas */}
       <div ref={containerRef} className="absolute inset-0 cursor-grab active:cursor-grabbing z-0 touch-none" />
@@ -1031,37 +1083,59 @@ function MemoryGalaxy3DInner({
       <div className="relative z-10 p-2 sm:p-3.5 flex items-center justify-between pointer-events-none gap-1 sm:gap-2 flex-nowrap overflow-hidden">
         {/* Left: Galaxy Badge & Filter Type Pills */}
         <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
-          <div className="flex items-center gap-1.5 bg-black/75 px-2 sm:px-3 py-1 sm:py-1.5 rounded-full border border-white/10 shadow-lg pointer-events-auto shrink-0">
-            <div className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-[#38BDF8] ${dreamingActive ? "animate-pulse" : ""}`} />
-            <span className="text-[11px] sm:text-xs font-bold text-white tracking-wide">
-              
+          <div
+            className={`flex items-center gap-1.5 px-2 sm:px-3 py-1 sm:py-1.5 rounded-full backdrop-blur-md border pointer-events-auto shrink-0 ${
+              isDark
+                ? "bg-[#1C1C1E]/88 border-white/12 text-[#F5F5F7] shadow-lg"
+                : "bg-white/88 border-black/10 text-[#1D1D1F] shadow-sm"
+            }`}
+          >
+            <div
+              className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full ${
+                isDark ? "bg-[#70BCFF]" : "bg-[#0071E3]"
+              } ${dreamingActive ? "animate-pulse" : ""}`}
+            />
+            <span className="text-[11px] sm:text-xs font-bold tracking-wide">
               <span className="hidden sm:inline">知识图谱 · </span>
               {activeNodes.length}
             </span>
           </div>
 
           {onFilterChange && (
-            <div className="flex items-center gap-0.5 sm:gap-1 bg-black/60 backdrop-blur-md p-0.5 sm:p-1 rounded-full border border-white/10 overflow-x-auto scrollbar-none pointer-events-auto max-w-[130px] sm:max-w-[280px]">
+            <div
+              className={`flex items-center gap-0.5 sm:gap-1 backdrop-blur-md p-0.5 sm:p-1 rounded-full border overflow-x-auto scrollbar-none pointer-events-auto max-w-[130px] sm:max-w-[280px] ${
+                isDark
+                  ? "bg-[#1C1C1E]/88 border-white/12"
+                  : "bg-white/88 border-black/10 shadow-sm"
+              }`}
+            >
               {[
-                { id: "", label: "全部", color: "#38BDF8" },
-                { id: "project", label: "核心工程", color: "#10B981" },
-                { id: "technology", label: "技术栈", color: "#38BDF8" },
-                { id: "concept", label: "概念", color: "#0284C7" },
-                { id: "rule", label: "铁律", color: "#EF4444" },
-              ].map((f) => (
-                <button
-                  key={f.id}
-                  onClick={() => onFilterChange(f.id)}
-                  style={{
-                    backgroundColor: filterType === f.id ? `${f.color}40` : "transparent",
-                    borderColor: filterType === f.id ? f.color : "transparent",
-                    color: filterType === f.id ? "#FFFFFF" : "rgba(255,255,255,0.7)",
-                  }}
-                  className="px-1.5 sm:px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-medium border transition-all hover:text-white shrink-0 whitespace-nowrap"
-                >
-                  {f.label}
-                </button>
-              ))}
+                { id: "", label: "全部" },
+                { id: "project", label: "核心工程" },
+                { id: "technology", label: "技术栈" },
+                { id: "concept", label: "概念" },
+                { id: "rule", label: "铁律" },
+              ].map((f) => {
+                const isActive = filterType === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => onFilterChange(f.id)}
+                    className={`px-1.5 sm:px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-medium border transition-all shrink-0 whitespace-nowrap cursor-pointer ${
+                      isActive
+                        ? isDark
+                          ? "bg-[#70BCFF]/18 text-[#70BCFF] border-[#70BCFF]/35 font-semibold"
+                          : "bg-[#0071E3]/12 text-[#0066CC] border-[#0071E3]/30 font-semibold"
+                        : isDark
+                          ? "bg-transparent border-transparent text-[#F5F5F7]/70 hover:text-[#F5F5F7]"
+                          : "bg-transparent border-transparent text-[#1D1D1F]/70 hover:text-[#1D1D1F]"
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
@@ -1073,8 +1147,12 @@ function MemoryGalaxy3DInner({
             onClick={() => setIsRotating((v) => !v)}
             className={`h-8 sm:h-auto px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border flex items-center gap-1 cursor-pointer ${
               isRotating
-                ? "bg-[#0284C7]/30 text-[#7DD3FC] border-[#0284C7]/50 shadow-xs"
-                : "bg-black/50 text-white/70 border-white/10 hover:text-white"
+                ? isDark
+                  ? "bg-[#70BCFF]/18 text-[#70BCFF] border-[#70BCFF]/35 shadow-xs"
+                  : "bg-[#0071E3]/12 text-[#0066CC] border-[#0071E3]/30 shadow-xs"
+                : isDark
+                  ? "bg-[#1C1C1E]/88 text-[#F5F5F7]/75 border-white/12 hover:text-[#F5F5F7]"
+                  : "bg-white/88 text-[#1D1D1F]/75 border-black/10 hover:text-[#1D1D1F] shadow-sm"
             }`}
             aria-label={isRotating ? "暂停星云自转" : "开启星云自转"}
           >
@@ -1090,7 +1168,11 @@ function MemoryGalaxy3DInner({
               }
               resetCameraRef.current?.();
             }}
-            className="h-8 sm:h-auto px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium backdrop-blur-md border bg-black/50 text-white/70 border-white/10 hover:text-white flex items-center gap-1 cursor-pointer"
+            className={`h-8 sm:h-auto px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium backdrop-blur-md border flex items-center gap-1 transition-all cursor-pointer ${
+              isDark
+                ? "bg-[#1C1C1E]/88 text-[#F5F5F7]/75 border-white/12 hover:text-[#F5F5F7]"
+                : "bg-white/88 text-[#1D1D1F]/75 border-black/10 hover:text-[#1D1D1F] shadow-sm"
+            }`}
             aria-label="重置视角对焦"
           >
             <Icon name="target" size={12} />
@@ -1101,7 +1183,11 @@ function MemoryGalaxy3DInner({
             <button
               type="button"
               onClick={onToggleCollapse}
-              className="h-8 sm:h-auto px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-black/70 hover:bg-black/90 backdrop-blur-md border border-white/20 text-white flex items-center gap-1 shadow-md transition-all active:scale-95 cursor-pointer"
+              className={`h-8 sm:h-auto px-2.5 py-1 rounded-xl text-[11px] font-semibold backdrop-blur-md border flex items-center gap-1 transition-all active:scale-95 cursor-pointer ${
+                isDark
+                  ? "bg-[#1C1C1E]/90 hover:bg-[#2C2C2E] border-white/15 text-[#F5F5F7] shadow-md"
+                  : "bg-white/92 hover:bg-white border-black/12 text-[#1D1D1F] shadow-sm"
+              }`}
               aria-label={isPanelCollapsed ? "打开知识准则管理面板" : "让知识图谱铺满"}
             >
               <Icon name={isPanelCollapsed ? "sidebar" : "maximize"} size={12} />
@@ -1114,7 +1200,11 @@ function MemoryGalaxy3DInner({
             <button
               type="button"
               onClick={onToggleFullscreen}
-              className="hidden sm:inline-flex p-1.5 rounded-xl text-white/80 bg-black/65 hover:bg-black/90 backdrop-blur-md border border-white/20 hover:text-white shadow-md transition-all cursor-pointer"
+              className={`hidden sm:inline-flex p-1.5 rounded-xl backdrop-blur-md border transition-all cursor-pointer ${
+                isDark
+                  ? "text-[#F5F5F7]/80 bg-[#1C1C1E]/88 hover:bg-[#2C2C2E] border-white/15 hover:text-[#F5F5F7] shadow-md"
+                  : "text-[#1D1D1F]/75 bg-white/88 hover:bg-white border-black/10 hover:text-[#1D1D1F] shadow-sm"
+              }`}
               aria-label="显示器物理全屏"
             >
               <Icon name="command" size={12} />
@@ -1126,10 +1216,16 @@ function MemoryGalaxy3DInner({
       {/* Hover Inspection Capsule Banner */}
       {hoveredNode && (
         <div className="relative z-20 self-center pointer-events-none px-4 mb-2 animate-in fade-in zoom-in-95 duration-150">
-          <div className="backdrop-blur-xl px-4 py-2 rounded-2xl border border-[var(--aurora-accent)] bg-black/85 text-white shadow-[0_0_25px_rgba(56,189,248,0.35)] flex items-center gap-2.5 max-w-[420px]">
+          <div
+            className={`backdrop-blur-xl px-4 py-2 rounded-2xl border flex items-center gap-2.5 max-w-[420px] ${
+              isDark
+                ? "border-[#70BCFF]/40 bg-[#1C1C1E]/92 text-[#F5F5F7] shadow-2xl"
+                : "border-[#0071E3]/30 bg-white/94 text-[#1D1D1F] shadow-lg"
+            }`}
+          >
             <span
               className="w-2.5 h-2.5 rounded-full shrink-0"
-              style={{ backgroundColor: TYPE_COLOR_HEX[hoveredNode.type] || "#fff" }}
+              style={{ backgroundColor: typeColorHex[hoveredNode.type] || typeColorHex.default }}
             />
             <div className="min-w-0">
               <div className="flex items-center gap-2">
@@ -1137,20 +1233,28 @@ function MemoryGalaxy3DInner({
                 <span
                   className="text-[11px] font-mono uppercase px-1.5 py-0.5 rounded-md font-bold leading-none"
                   style={{
-                    backgroundColor: `${TYPE_COLOR_HEX[hoveredNode.type]}25`,
-                    color: TYPE_COLOR_HEX[hoveredNode.type],
+                    backgroundColor: `${typeColorHex[hoveredNode.type] || typeColorHex.default}${isDark ? "28" : "18"}`,
+                    color: typeColorHex[hoveredNode.type] || typeColorHex.default,
                   }}
                 >
                   {hoveredNode.type}
                 </span>
               </div>
               {hoveredNode.summary && (
-                <p className="text-[10px] text-white/70 truncate mt-0.5 max-w-[280px]">
+                <p
+                  className={`text-[10px] truncate mt-0.5 max-w-[280px] ${
+                    isDark ? "text-[#F5F5F7]/70" : "text-[#6E6E73]"
+                  }`}
+                >
                   {hoveredNode.summary}
                 </p>
               )}
             </div>
-            <span className="text-[9px] font-mono text-[var(--aurora-accent)] ml-auto shrink-0 hidden sm:inline">
+            <span
+              className={`text-[9px] font-mono ml-auto shrink-0 hidden sm:inline ${
+                isDark ? "text-[#70BCFF]" : "text-[#0066CC]"
+              }`}
+            >
               点击对焦 →
             </span>
           </div>
@@ -1160,12 +1264,24 @@ function MemoryGalaxy3DInner({
       {/* Bottom Floating Legend Dock */}
       <div className="relative z-10 pb-3 px-3 flex justify-center pointer-events-auto">
         {/* Labels never wrap: on a phone the chips were squeezed into one character per line */}
-        <div className="max-w-full bg-black/65 backdrop-blur-xl border border-white/10 rounded-2xl p-1 shadow-2xl flex items-center gap-1 sm:gap-1.5 overflow-x-auto scrollbar-none text-[10px] font-medium whitespace-nowrap">
-          <span className="text-white/40 px-2 shrink-0 hidden sm:inline">图例：</span>
-          {Object.entries(TYPE_COLOR_HEX).map(([k, hex]) => (
+        <div
+          className={`max-w-full backdrop-blur-md border rounded-2xl p-1 flex items-center gap-1 sm:gap-1.5 overflow-x-auto scrollbar-none text-[10px] font-medium whitespace-nowrap ${
+            isDark
+              ? "bg-[#1C1C1E]/88 border-white/12 shadow-2xl"
+              : "bg-white/88 border-black/10 shadow-sm"
+          }`}
+        >
+          <span className={`px-2 shrink-0 hidden sm:inline ${isDark ? "text-[#F5F5F7]/50" : "text-[#6E6E73]"}`}>
+            图例：
+          </span>
+          {Object.entries(typeColorHex).map(([k, hex]) => (
             <div
               key={k}
-              className="shrink-0 px-1.5 sm:px-2 py-0.5 rounded-lg flex items-center gap-1 sm:gap-1.5 bg-white/5 border border-white/10 text-white/80"
+              className={`shrink-0 px-1.5 sm:px-2 py-0.5 rounded-lg flex items-center gap-1 sm:gap-1.5 border ${
+                isDark
+                  ? "bg-white/6 border-white/10 text-[#F5F5F7]/85"
+                  : "bg-black/[0.04] border-black/8 text-[#1D1D1F]/85"
+              }`}
             >
               <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: hex }} />
               <span>{TYPE_LABEL[k] || k}</span>

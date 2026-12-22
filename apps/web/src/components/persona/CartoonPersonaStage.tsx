@@ -160,7 +160,7 @@ export default function CartoonPersonaStage({
         {/* 形象标签与签名 */}
         <div className="mt-3 sm:mt-4 text-center z-10 max-w-sm px-2">
           <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/5 border border-white/10 text-[11px] text-white/80">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+            <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-success)]/90" />
             <span>2D 模式</span>
           </div>
         </div>

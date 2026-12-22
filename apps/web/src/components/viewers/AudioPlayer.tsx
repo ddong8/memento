@@ -195,7 +195,7 @@ export function AudioPlayer({ src, title, downloadUrl, className = "" }: AudioPl
             className="p-1.5 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors"
             aria-label="复制链接"
           >
-            {copied ? <Icon name="check" size={14} className="text-emerald-500" /> : <Icon name="copy" size={14} />}
+            {copied ? <Icon name="check" size={14} className="text-[var(--aurora-success)]" /> : <Icon name="copy" size={14} />}
           </button>
           <a
             href={finalDownloadUrl || undefined}

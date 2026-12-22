@@ -247,7 +247,7 @@ export function LifeRhythmView() {
                 variant="glass"
                 onClick={handleClearData}
                 disabled={clearing}
-                className="text-xs py-1.5 text-rose-500 hover:text-rose-600"
+                className="text-xs py-1.5 text-[var(--aurora-danger)] hover:opacity-85"
               >
                 {clearing ? "清空中..." : "清空数据"}
               </Btn>
@@ -281,9 +281,9 @@ export function LifeRhythmView() {
           <div
             className="mt-4 p-3 rounded-xl text-xs font-medium transition-all"
             style={{
-              background: feedback.error ? "rgba(239, 68, 68, 0.1)" : "rgba(16, 185, 129, 0.1)",
-              color: feedback.error ? "#EF4444" : "#10B981",
-              border: `1px solid ${feedback.error ? "rgba(239, 68, 68, 0.25)" : "rgba(16, 185, 129, 0.25)"}`,
+              background: feedback.error ? "var(--aurora-danger-soft)" : "var(--aurora-success-soft)",
+              color: feedback.error ? "var(--aurora-danger)" : "var(--aurora-success)",
+              border: `1px solid ${feedback.error ? "color-mix(in srgb, var(--aurora-danger) 25%, transparent)" : "color-mix(in srgb, var(--aurora-success) 25%, transparent)"}`,
             }}
           >
             {feedback.text}
@@ -363,8 +363,8 @@ export function LifeRhythmView() {
                     <span className="w-2.5 h-2.5 rounded-full bg-[var(--aurora-send-bg)] inline-block" /> 生产力工作 (
                     {currentDay.productive_minutes}m)
                   </span>
-                  <span className="flex items-center gap-1.5 text-amber-500">
-                    <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" /> 社交娱乐 (
+                  <span className="flex items-center gap-1.5 text-[var(--aurora-warn)]">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[var(--aurora-warn)] inline-block" /> 社交娱乐 (
                     {currentDay.distraction_minutes}m)
                   </span>
                 </div>
@@ -382,7 +382,7 @@ export function LifeRhythmView() {
                   <div
                     style={{
                       width: `${(currentDay.distraction_minutes / currentDay.total_screen_minutes) * 100}%`,
-                      background: "#F59E0B",
+                      background: "var(--aurora-warn)",
                     }}
                   />
                 </div>

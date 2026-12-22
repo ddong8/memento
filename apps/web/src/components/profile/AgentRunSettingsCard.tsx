@@ -43,7 +43,7 @@ export function AgentRunSettingsCard() {
   return (
     <Glass className="p-6 space-y-4">
       <div className="flex items-center gap-2">
-        <Icon name="sparkles" size={16} style={{ color: "#10B981" }} />
+        <Icon name="sparkles" size={16} style={{ color: "var(--aurora-success)" }} />
         <SectionLabel>Claude Code 运行方式</SectionLabel>
       </div>
       <p className="text-xs text-[var(--aurora-fg3)] leading-relaxed">
@@ -73,7 +73,7 @@ export function AgentRunSettingsCard() {
           size="sm"
         />
       </div>
-      {error && <div className="text-xs text-red-500">{error}</div>}
+      {error && <div className="text-xs text-[var(--aurora-danger)]">{error}</div>}
     </Glass>
   );
 }

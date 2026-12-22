@@ -33,16 +33,16 @@ const SKIN_CHROME: Record<
   Record<Theme, { surface: string; pageBg: string; border: string; accent: string; accentSoft: string; fg: string }>
 > = {
   aurora: {
-    light: { surface: "#FFFFFF", pageBg: "#FFFFFF", border: "rgba(15, 23, 42, 0.135)", accent: "#0071E3", accentSoft: "rgba(0, 113, 227, 0.085)", fg: "#334155" },
-    dark: { surface: "#1E222B", pageBg: "#161920", border: "rgba(255, 255, 255, 0.17)", accent: "#409CFF", accentSoft: "rgba(64, 156, 255, 0.14)", fg: "#D8E1EC" },
+    light: { surface: "#FFFFFF", pageBg: "#FFFFFF", border: "rgba(0, 0, 0, 0.145)", accent: "#0066CC", accentSoft: "rgba(0, 113, 227, 0.09)", fg: "#424245" },
+    dark: { surface: "#242426", pageBg: "#1C1C1E", border: "rgba(255, 255, 255, 0.18)", accent: "#70BCFF", accentSoft: "rgba(112, 188, 255, 0.15)", fg: "#E5E5EA" },
   },
   arc: {
-    light: { surface: "#FFFFFF", pageBg: "#FFFFFF", border: "rgba(0, 0, 0, 0.13)", accent: "#C85103", accentSoft: "rgba(200, 81, 3, 0.085)", fg: "#3D3832" },
-    dark: { surface: "#201E1B", pageBg: "#161513", border: "rgba(255, 255, 255, 0.13)", accent: "#FF9F43", accentSoft: "rgba(255, 159, 67, 0.14)", fg: "#D6D1C9" },
+    light: { surface: "#FFFFFF", pageBg: "#FFFFFF", border: "rgba(0, 0, 0, 0.13)", accent: "#BA4A00", accentSoft: "rgba(200, 81, 3, 0.085)", fg: "#433D36" },
+    dark: { surface: "#23211E", pageBg: "#1A1917", border: "rgba(255, 255, 255, 0.13)", accent: "#FFB05C", accentSoft: "rgba(255, 176, 92, 0.15)", fg: "#E6E1D9" },
   },
   baseline: {
-    light: { surface: "#FFFFFF", pageBg: "#FFFFFF", border: "rgba(15, 23, 42, 0.16)", accent: "#047857", accentSoft: "rgba(4, 120, 87, 0.085)", fg: "#2D423A" },
-    dark: { surface: "#1B2421", pageBg: "#131917", border: "rgba(148, 163, 184, 0.28)", accent: "#34D399", accentSoft: "rgba(52, 211, 153, 0.14)", fg: "#CBE0D8" },
+    light: { surface: "#FFFFFF", pageBg: "#FFFFFF", border: "rgba(15, 27, 23, 0.15)", accent: "#047857", accentSoft: "rgba(4, 120, 87, 0.085)", fg: "#31453D" },
+    dark: { surface: "#202824", pageBg: "#171D1A", border: "rgba(255, 255, 255, 0.18)", accent: "#4ADE9F", accentSoft: "rgba(74, 222, 159, 0.15)", fg: "#DCECE5" },
   },
 };
 

@@ -105,7 +105,7 @@ export function OfficePreview({ url, ext, fullscreen = false }: { url: string; e
 
   if (error) {
     return (
-      <div className="p-6 text-center text-xs text-red-400 bg-red-500/10 rounded-xl border border-red-500/20">
+      <div className="p-6 text-center text-xs text-[var(--aurora-danger)] bg-[var(--aurora-danger-soft)] rounded-xl border border-[var(--aurora-danger)]/25">
         <p className="font-semibold mb-1">文档读取失败</p>
         <p className="opacity-80 font-mono text-[11px]">{error}</p>
       </div>
@@ -132,7 +132,7 @@ function DocxView({ doc, images, className }: { doc: DocxModel; images: Record<s
     <div className={`w-full overflow-auto rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] ${className}`}>
       <article
         className="mx-auto my-4 max-w-[760px] shadow-md px-6 sm:px-12 py-10 text-[14px] leading-[1.75] select-text rounded-lg"
-        style={{ backgroundColor: "#FFFFFF", color: "#141824" }}
+        style={{ backgroundColor: "#FFFFFF", color: "#141824", "--aurora-accent": "#0066CC" } as React.CSSProperties}
       >
         {doc.blocks.length ? (
           doc.blocks.map((b, i) => <DocBlockView key={i} block={b} images={images} />)
@@ -191,7 +191,7 @@ function DocBlockView({ block, images }: { block: DocBlock; images: Record<strin
       whiteSpace: "pre-wrap",
     };
     return r.href ? (
-      <a key={i} href={r.href} target="_blank" rel="noopener noreferrer" style={style} className="text-blue-600 underline">
+      <a key={i} href={r.href} target="_blank" rel="noopener noreferrer" style={style} className="text-[var(--aurora-accent)] underline">
         {r.text}
       </a>
     ) : (

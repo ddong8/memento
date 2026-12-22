@@ -15,6 +15,7 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
+  NormalBlending,
   OctahedronGeometry,
   PointLight,
   Points,
@@ -65,9 +66,11 @@ export interface AvatarStageSceneObjects {
   scene: Scene;
   avatarGroup: Group;
   spotlight: SpotLight;
+  pedestalMat: MeshStandardMaterial;
   pedestalRing: Mesh;
   pedestalRingMat: MeshBasicMaterial;
   innerRuneRing: Mesh;
+  innerRuneRingMat: MeshBasicMaterial;
   stageVeilMat: MeshBasicMaterial;
   mindParticleCount: number;
   mindParticleGeo: BufferGeometry;
@@ -95,6 +98,7 @@ export interface AvatarStageSceneObjects {
 export function createAvatarStageScene(
   isMobile: boolean,
   avatarSettings?: AvatarSettings | null,
+  isDark = true,
 ): AvatarStageSceneObjects {
   const scene = new Scene();
 
@@ -123,19 +127,26 @@ export function createAvatarStageScene(
   avatarGroup.position.set(0, 0, 0);
   scene.add(avatarGroup);
 
+  const pedestalMat = new MeshStandardMaterial(
+    isDark
+      ? { color: 0x1c1c1e, metalness: 0.72, roughness: 0.28 }
+      : { color: 0xe5e5ea, metalness: 0.25, roughness: 0.36 },
+  );
   const pedestal = new Mesh(
     new CylinderGeometry(0.76, 0.88, 0.045, 64),
-    new MeshStandardMaterial({ color: 0x0f172a, metalness: 0.88, roughness: 0.18 }),
+    pedestalMat,
   );
   pedestal.position.set(0, 0.02, 0);
   avatarGroup.add(pedestal);
 
+  const stageBlending = isDark ? AdditiveBlending : NormalBlending;
+
   const pedestalRingMat = new MeshBasicMaterial({
-    color: 0x2563eb,
+    color: 0x0071e3,
     side: DoubleSide,
     transparent: true,
-    opacity: 0.75,
-    blending: AdditiveBlending,
+    opacity: isDark ? 0.75 : 0.65,
+    blending: stageBlending,
   });
   const pedestalRing = new Mesh(new RingGeometry(0.7, 0.745, 64), pedestalRingMat);
   pedestalRing.rotation.x = -Math.PI / 2;
@@ -143,11 +154,11 @@ export function createAvatarStageScene(
   avatarGroup.add(pedestalRing);
 
   const innerRuneRingMat = new MeshBasicMaterial({
-    color: 0x38bdf8,
+    color: isDark ? 0x64d2ff : 0x0071a4,
     side: DoubleSide,
     transparent: true,
-    opacity: 0.45,
-    blending: AdditiveBlending,
+    opacity: isDark ? 0.45 : 0.38,
+    blending: stageBlending,
   });
   const innerRuneRing = new Mesh(new RingGeometry(0.46, 0.49, 32), innerRuneRingMat);
   innerRuneRing.rotation.x = -Math.PI / 2;
@@ -155,11 +166,11 @@ export function createAvatarStageScene(
   avatarGroup.add(innerRuneRing);
 
   const stageVeilMat = new MeshBasicMaterial({
-    color: 0x0284c7,
+    color: isDark ? 0x0284c7 : 0x0071e3,
     transparent: true,
-    opacity: 0.09,
+    opacity: isDark ? 0.09 : 0.055,
     side: DoubleSide,
-    blending: AdditiveBlending,
+    blending: stageBlending,
     depthWrite: false,
   });
   const stageVeil = new Mesh(new CylinderGeometry(0.76, 0.74, 0.42, 48, 1, true), stageVeilMat);
@@ -181,11 +192,11 @@ export function createAvatarStageScene(
   }
   mindParticleGeo.setAttribute("position", new BufferAttribute(mindParticlePos, 3));
   const mindParticleMat = new PointsMaterial({
-    color: 0x0d9488,
+    color: isDark ? 0x0d9488 : 0x0071a4,
     size: 0.036,
     transparent: true,
-    opacity: 0.75,
-    blending: AdditiveBlending,
+    opacity: isDark ? 0.75 : 0.48,
+    blending: stageBlending,
     depthWrite: false,
   });
   const mindParticles = new Points(mindParticleGeo, mindParticleMat);
@@ -287,19 +298,19 @@ export function createAvatarStageScene(
 
   const ring1 = new Mesh(
     new TorusGeometry(1.05, 0.005, 16, 80),
-    new MeshBasicMaterial({ color: 0x2563eb, transparent: true, opacity: 0.4 }),
+    new MeshBasicMaterial({ color: 0x0071e3, transparent: true, opacity: 0.4 }),
   );
   ring1.rotation.x = Math.PI / 2.4;
   auraGroup.add(ring1);
 
   const ring2 = new Mesh(
     new TorusGeometry(1.35, 0.004, 16, 100),
-    new MeshBasicMaterial({ color: 0x06b6d4, transparent: true, opacity: 0.35 }),
+    new MeshBasicMaterial({ color: 0x0071a4, transparent: true, opacity: 0.35 }),
   );
   ring2.rotation.x = Math.PI / 2.1;
   auraGroup.add(ring2);
 
-  const toolColors = [0x0d9488, 0x3b82f6, 0x10b981, 0xf59e0b, 0xec4899];
+  const toolColors = [0x0d9488, 0x0071e3, 0x007d4f, 0xc85103, 0xd70015];
   const satellites: Mesh[] = [];
   for (let i = 0; i < 5; i++) {
     const sat = new Mesh(
@@ -314,9 +325,11 @@ export function createAvatarStageScene(
     scene,
     avatarGroup,
     spotlight,
+    pedestalMat,
     pedestalRing,
     pedestalRingMat,
     innerRuneRing,
+    innerRuneRingMat,
     stageVeilMat,
     mindParticleCount,
     mindParticleGeo,

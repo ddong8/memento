@@ -450,7 +450,7 @@ function PluginsContent() {
                     type="button"
                     disabled={busyId === plugin.id}
                     onClick={() => void handleUninstall(plugin)}
-                    className="text-xs px-2.5 py-1.5 rounded-lg text-[var(--aurora-fg3)] hover:text-red-500 hover:bg-red-500/10 transition-colors cursor-pointer"
+                    className="text-xs px-2.5 py-1.5 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-danger)] hover:bg-[var(--aurora-danger-soft)] transition-colors cursor-pointer"
                   >
                     卸载
                   </button>
@@ -538,10 +538,10 @@ function PluginsContent() {
                   <div className="flex items-center justify-between gap-2">
                     <label className="text-xs font-medium text-[var(--aurora-fg1)]">
                       {field.label}
-                      {field.required && <span className="text-red-500 ml-1">*</span>}
+                      {field.required && <span className="text-[var(--aurora-danger)] ml-1">*</span>}
                     </label>
                     {hasSavedSecret && (
-                      <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
+                      <span className="text-[11px] font-mono text-[var(--aurora-success)]">
                         已加密保存 ({maskedSecret})
                       </span>
                     )}

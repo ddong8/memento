@@ -26,6 +26,7 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
+  NormalBlending,
   OctahedronGeometry,
   PerspectiveCamera,
   PointLight,
@@ -47,6 +48,7 @@ import type {
 import { Icon } from "@/components/aurora/Icon";
 import { ErrorBoundary } from "@/components/aurora/ErrorBoundary";
 import { LruMap } from "@/lib/lru-map";
+import { useTheme } from "@/lib/theme-context";
 import { disposeThreeScene } from "@/lib/three-dispose";
 
 export interface SkillItem {
@@ -73,11 +75,11 @@ interface SkillMatrix3DProps {
 
 const TERMINAL_TARGETS = [
   { id: "claude_code", label: "Claude Code", color: 0xd97706, colorHex: "#D97706" },
-  { id: "antigravity", label: "Antigravity", color: 0x3b82f6, colorHex: "#3B82F6" },
-  { id: "codex", label: "Codex", color: 0x10b981, colorHex: "#10B981" },
-  { id: "workbuddy", label: "WorkBuddy", color: 0x0ec7a8, colorHex: "#0EC7A8" },
-  { id: "openclaw", label: "OpenClaw", color: 0x0ea5e9, colorHex: "#0EA5E9" },
-  { id: "hermes", label: "Hermes", color: 0xec4899, colorHex: "#EC4899" },
+  { id: "antigravity", label: "Antigravity", color: 0x0071e3, colorHex: "#0071E3" },
+  { id: "codex", label: "Codex", color: 0x007d4f, colorHex: "#007D4F" },
+  { id: "workbuddy", label: "WorkBuddy", color: 0x0d9488, colorHex: "#0D9488" },
+  { id: "openclaw", label: "OpenClaw", color: 0x0071a4, colorHex: "#0071A4" },
+  { id: "hermes", label: "Hermes", color: 0xd70015, colorHex: "#D70015" },
 ];
 
 // 模块级 2D Canvas 纹理 LRU 缓存池（有界上限 + 淘汰自动 dispose GPU 纹理）
@@ -98,9 +100,9 @@ function resolveSansFontFamily(): string {
   return '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif';
 }
 
-function createSkillTextSprite(title: string, version: number, isPublished: boolean): Sprite {
+function createSkillTextSprite(title: string, version: number, isPublished: boolean, isDark: boolean): Sprite {
   const displayTitle = title.length > 10 ? title.slice(0, 9) + "…" : title;
-  const cacheKey = `${displayTitle}|${version}|${isPublished ? 1 : 0}`;
+  const cacheKey = `${displayTitle}|${version}|${isPublished ? 1 : 0}|${isDark ? "d" : "l"}`;
   let texture = skillTextTextureCache.get(cacheKey);
 
   if (!texture) {
@@ -111,25 +113,27 @@ function createSkillTextSprite(title: string, version: number, isPublished: bool
     if (ctx) {
       ctx.clearRect(0, 0, 256, 64);
 
-      // Clean solid dark pill with status accent
-      ctx.fillStyle = "rgba(10, 14, 28, 0.92)";
+      // Theme-aware Apple glass pill background
+      ctx.fillStyle = isDark ? "rgba(28, 28, 30, 0.90)" : "rgba(255, 255, 255, 0.94)";
       ctx.beginPath();
       ctx.roundRect(8, 10, 240, 44, 22);
       ctx.fill();
 
-      const accentHex = isPublished ? "#10B981" : "#F59E0B";
+      const accentHex = isPublished
+        ? (isDark ? "#34C759" : "#007D4F")
+        : (isDark ? "#F59E0B" : "#AD5200");
       ctx.strokeStyle = accentHex;
       ctx.lineWidth = 1.8;
       ctx.stroke();
 
-      // Status glowing dot
+      // Status dot
       ctx.fillStyle = accentHex;
       ctx.beginPath();
       ctx.arc(25, 32, 4.5, 0, Math.PI * 2);
       ctx.fill();
 
       // Text content using root system --font-sans stack
-      ctx.fillStyle = "#F8FAFC";
+      ctx.fillStyle = isDark ? "#F5F5F7" : "#1D1D1F";
       ctx.font = `bold 16px ${resolveSansFontFamily()}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -154,9 +158,9 @@ function createSkillTextSprite(title: string, version: number, isPublished: bool
   return sprite;
 }
 
-/** Create 3D floating nameplate sprite for the 5 terminal altars */
-function createTerminalLabelSprite(label: string, colorHex: string): Sprite {
-  const cacheKey = `${label}|${colorHex}`;
+/** Create 3D floating nameplate sprite for the terminal altars */
+function createTerminalLabelSprite(label: string, colorHex: string, isDark: boolean): Sprite {
+  const cacheKey = `${label}|${colorHex}|${isDark ? "d" : "l"}`;
   let texture = terminalLabelTextureCache.get(cacheKey);
 
   if (!texture) {
@@ -167,7 +171,7 @@ function createTerminalLabelSprite(label: string, colorHex: string): Sprite {
     if (ctx) {
       ctx.clearRect(0, 0, 192, 48);
 
-      ctx.fillStyle = "rgba(8, 11, 24, 0.85)";
+      ctx.fillStyle = isDark ? "rgba(28, 28, 30, 0.90)" : "rgba(255, 255, 255, 0.94)";
       ctx.beginPath();
       ctx.roundRect(10, 8, 172, 32, 16);
       ctx.fill();
@@ -181,7 +185,7 @@ function createTerminalLabelSprite(label: string, colorHex: string): Sprite {
       ctx.arc(24, 24, 3.8, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = "#E2E8F0";
+      ctx.fillStyle = isDark ? "#F5F5F7" : "#1D1D1F";
       ctx.font = `bold 14px ${resolveSansFontFamily()}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -228,6 +232,9 @@ function SkillMatrix3DInner({
   isPaused = false,
   className = "",
 }: SkillMatrix3DProps) {
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
+
   const containerRef = useRef<HTMLDivElement>(null);
   const [hoveredSkill, setHoveredSkill] = useState<SkillItem | null>(null);
   const [isRotating, setIsRotating] = useState(true);
@@ -265,13 +272,14 @@ function SkillMatrix3DInner({
       lastInteractionTimeRef.current = Date.now();
       ensureLoopRunningRef.current();
     }
-  }, [effectivePaused, skills, selectedSlug, isRotating]);
+  }, [effectivePaused, skills, selectedSlug, isRotating, isDark]);
 
-  // 1. 仅在组件挂载时创建一次 WebGLRenderer 与基础星盘底座，绝不随 skills 数据变化销毁重建
+  // 1. 创建 WebGLRenderer 与基础星盘底座（仅在挂载或明暗主题切换时重建，绝不随 skills 数据变化销毁重建）
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
     activeSkillMatrixInstances += 1;
+    const stageBlending = isDark ? AdditiveBlending : NormalBlending;
 
     const width = container.clientWidth || 600;
     const height = container.clientHeight || 460;
@@ -283,7 +291,7 @@ function SkillMatrix3DInner({
 
     // 1. Scene, Camera, Renderer
     const scene = new Scene();
-    scene.fog = new FogExp2(0x060814, 0.036);
+    scene.fog = new FogExp2(isDark ? 0x141416 : 0xf5f5f7, isDark ? 0.032 : 0.024);
 
     const camera = new PerspectiveCamera(44, width / height, 0.1, 100);
     camera.position.set(0, 5.0, 11.0);
@@ -296,23 +304,23 @@ function SkillMatrix3DInner({
     renderer.setSize(width, height);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
     renderer.toneMapping = ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.3;
+    renderer.toneMappingExposure = isDark ? 1.25 : 1.12;
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
 
-    // 2. Lights
-    const ambientLight = new AmbientLight(0xffffff, 0.78);
+    // 2. Studio Lights (Apple Porcelain Light vs Neutral Graphite Dark)
+    const ambientLight = new AmbientLight(0xffffff, isDark ? 0.78 : 1.38);
     scene.add(ambientLight);
 
-    const centerPointLight = new PointLight(0x38bdf8, 3.8, 24);
+    const centerPointLight = new PointLight(isDark ? 0x38bdf8 : 0x0071e3, isDark ? 3.6 : 2.0, 24);
     centerPointLight.position.set(0, 2.2, 0);
     scene.add(centerPointLight);
 
-    const blueDirLight = new DirectionalLight(0x38bdf8, 1.35);
+    const blueDirLight = new DirectionalLight(isDark ? 0x70bcff : 0xffffff, isDark ? 1.35 : 1.65);
     blueDirLight.position.set(4, 10, 6);
     scene.add(blueDirLight);
 
-    const warmRimLight = new DirectionalLight(0xf59e0b, 0.8);
+    const warmRimLight = new DirectionalLight(isDark ? 0xd97706 : 0xe2e8f0, isDark ? 0.75 : 0.88);
     warmRimLight.position.set(-5, 6, -5);
     scene.add(warmRimLight);
 
@@ -323,9 +331,9 @@ function SkillMatrix3DInner({
 
     const baseDiscGeo = new CircleGeometry(4.8, 64);
     const baseDiscMat = new MeshBasicMaterial({
-      color: 0x0b1024,
+      color: isDark ? 0x1c1c1e : 0xe5e5ea,
       transparent: true,
-      opacity: 0.45,
+      opacity: isDark ? 0.68 : 0.62,
       side: DoubleSide,
     });
     const baseDisc = new Mesh(baseDiscGeo, baseDiscMat);
@@ -334,11 +342,11 @@ function SkillMatrix3DInner({
 
     const outerRingGeo = new RingGeometry(4.16, 4.24, 96);
     const outerRingMat = new MeshBasicMaterial({
-      color: 0x0ea5e9,
+      color: 0x0071e3,
       side: DoubleSide,
       transparent: true,
-      opacity: 0.42,
-      blending: AdditiveBlending,
+      opacity: isDark ? 0.45 : 0.34,
+      blending: stageBlending,
     });
     const platformRing = new Mesh(outerRingGeo, outerRingMat);
     platformRing.rotation.x = Math.PI / 2;
@@ -346,11 +354,11 @@ function SkillMatrix3DInner({
 
     const midRingGeo = new RingGeometry(2.18, 2.23, 72);
     const midRingMat = new MeshBasicMaterial({
-      color: 0x38bdf8,
+      color: isDark ? 0x38bdf8 : 0x8e8e93,
       side: DoubleSide,
       transparent: true,
-      opacity: 0.32,
-      blending: AdditiveBlending,
+      opacity: isDark ? 0.30 : 0.32,
+      blending: stageBlending,
     });
     const midRing = new Mesh(midRingGeo, midRingMat);
     midRing.rotation.x = Math.PI / 2;
@@ -358,11 +366,11 @@ function SkillMatrix3DInner({
 
     const innerHubGeo = new RingGeometry(0.65, 0.78, 48);
     const innerHubMat = new MeshBasicMaterial({
-      color: 0x10b981,
+      color: isDark ? 0x10b981 : 0x007d4f,
       side: DoubleSide,
       transparent: true,
-      opacity: 0.45,
-      blending: AdditiveBlending,
+      opacity: isDark ? 0.45 : 0.36,
+      blending: stageBlending,
     });
     const innerHubRing = new Mesh(innerHubGeo, innerHubMat);
     innerHubRing.rotation.x = Math.PI / 2;
@@ -381,16 +389,16 @@ function SkillMatrix3DInner({
     }
     dustGeo.setAttribute("position", new BufferAttribute(dustPos, 3));
     const dustMat = new PointsMaterial({
-      color: 0x93c5fd,
-      size: 0.08,
+      color: isDark ? 0x93c5fd : 0x8e8e93,
+      size: isDark ? 0.08 : 0.075,
       transparent: true,
-      opacity: 0.55,
-      blending: AdditiveBlending,
+      opacity: isDark ? 0.50 : 0.36,
+      blending: stageBlending,
     });
     const dustPoints = new Points(dustGeo, dustMat);
     scene.add(dustPoints);
 
-    // 4. 5 Terminal Energy Altars
+    // 4. Terminal Energy Altars
     const terminalAltarGroup = new Group();
     scene.add(terminalAltarGroup);
 
@@ -404,6 +412,7 @@ function SkillMatrix3DInner({
     const sharedRimGeo = new TorusGeometry(0.57, 0.028, 16, 48);
     const sharedPillarGeo = new CylinderGeometry(0.38, 0.5, 1.35, 24, 1, true);
     const sharedBeaconGeo = new OctahedronGeometry(0.18, 0);
+    const railCenterColor = new Color(isDark ? 0x38bdf8 : 0x8e8e93);
 
     TERMINAL_TARGETS.forEach((target, idx) => {
       const angle = (idx / TERMINAL_TARGETS.length) * Math.PI * 2;
@@ -413,12 +422,12 @@ function SkillMatrix3DInner({
 
       railPoints.push(0, 0.01, 0, pos.x, 0.01, pos.z);
       const tc = new Color(target.color);
-      railColors.push(0.22, 0.74, 0.97, tc.r, tc.g, tc.b);
+      railColors.push(railCenterColor.r, railCenterColor.g, railCenterColor.b, tc.r, tc.g, tc.b);
 
       const altarMat = new MeshStandardMaterial({
-        color: 0x0f172a,
-        roughness: 0.3,
-        metalness: 0.85,
+        color: isDark ? 0x2c2c2e : 0xffffff,
+        roughness: 0.32,
+        metalness: isDark ? 0.82 : 0.28,
       });
       const altarMesh = new Mesh(sharedAltarGeo, altarMat);
       altarMesh.position.copy(pos);
@@ -432,9 +441,9 @@ function SkillMatrix3DInner({
       const pillarMat = new MeshBasicMaterial({
         color: target.color,
         transparent: true,
-        opacity: 0.12,
+        opacity: isDark ? 0.12 : 0.14,
         side: DoubleSide,
-        blending: AdditiveBlending,
+        blending: stageBlending,
         depthWrite: false,
       });
       const pillarMesh = new Mesh(sharedPillarGeo, pillarMat);
@@ -445,16 +454,16 @@ function SkillMatrix3DInner({
       const beaconMat = new MeshStandardMaterial({
         color: target.color,
         emissive: target.color,
-        emissiveIntensity: 0.8,
-        roughness: 0.2,
-        metalness: 0.8,
+        emissiveIntensity: isDark ? 0.85 : 0.25,
+        roughness: isDark ? 0.2 : 0.24,
+        metalness: isDark ? 0.8 : 0.42,
       });
       const beaconMesh = new Mesh(sharedBeaconGeo, beaconMat);
       beaconMesh.position.y = 0.48;
       altarMesh.add(beaconMesh);
       altarBeacons.push(beaconMesh);
 
-      const labelSprite = createTerminalLabelSprite(target.label, target.colorHex);
+      const labelSprite = createTerminalLabelSprite(target.label, target.colorHex, isDark);
       labelSprite.position.set(0, 0.92, 0);
       altarMesh.add(labelSprite);
 
@@ -467,8 +476,8 @@ function SkillMatrix3DInner({
     const railMat = new LineBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: 0.45,
-      blending: AdditiveBlending,
+      opacity: isDark ? 0.42 : 0.38,
+      blending: stageBlending,
     });
     const railLines = new LineSegments(railGeo, railMat);
     astrolabeGroup.add(railLines);
@@ -496,15 +505,15 @@ function SkillMatrix3DInner({
       sharedGeos,
     };
 
-    // 6. Injection Energy Beams & Flowing Photon Stream to 5 Terminals
+    // 6. Injection Energy Beams & Flowing Photon Stream to Terminals
     const beamGeo = new BufferGeometry();
     const beamPositions = new Float32Array(TERMINAL_TARGETS.length * 6);
     beamGeo.setAttribute("position", new BufferAttribute(beamPositions, 3));
     const beamMat = new LineBasicMaterial({
-      color: 0x38bdf8,
+      color: isDark ? 0x38bdf8 : 0x0071e3,
       transparent: true,
-      opacity: 0.22,
-      blending: AdditiveBlending,
+      opacity: isDark ? 0.22 : 0.26,
+      blending: stageBlending,
     });
     const beamLines = new LineSegments(beamGeo, beamMat);
     scene.add(beamLines);
@@ -526,11 +535,11 @@ function SkillMatrix3DInner({
     streamGeo.setAttribute("position", new BufferAttribute(streamPositions, 3));
     streamGeo.setAttribute("color", new BufferAttribute(streamColors, 3));
     const streamMat = new PointsMaterial({
-      size: 0.2,
+      size: isDark ? 0.2 : 0.18,
       vertexColors: true,
       transparent: true,
-      opacity: 0.9,
-      blending: AdditiveBlending,
+      opacity: isDark ? 0.9 : 0.85,
+      blending: stageBlending,
       depthWrite: false,
     });
     const streamPoints = new Points(streamGeo, streamMat);
@@ -804,8 +813,8 @@ function SkillMatrix3DInner({
       altarPillars.forEach((pMat, idx) => {
         const basicMat = pMat as MeshBasicMaterial;
         basicMat.opacity = hasSelected
-          ? 0.22 + Math.sin(elapsed * 5 + idx) * 0.08
-          : 0.1 + Math.sin(elapsed * 2.2 + idx) * 0.03;
+          ? (isDark ? 0.22 + Math.sin(elapsed * 5 + idx) * 0.08 : 0.20 + Math.sin(elapsed * 5 + idx) * 0.06)
+          : (isDark ? 0.10 + Math.sin(elapsed * 2.2 + idx) * 0.03 : 0.11 + Math.sin(elapsed * 2.2 + idx) * 0.03);
       });
 
       tempWorldOrigin.set(0, 1.4 + Math.sin(elapsed * 2) * 0.08, 0);
@@ -829,11 +838,11 @@ function SkillMatrix3DInner({
 
         if (isSelected || isHovered) {
           mesh.scale.setScalar(1.32 + Math.sin(elapsed * 5) * 0.1);
-          mat.emissiveIntensity = 1.35;
+          mat.emissiveIntensity = isDark ? 1.35 : 0.55;
           mesh.getWorldPosition(tempWorldOrigin);
         } else {
           mesh.scale.setScalar(1.0);
-          mat.emissiveIntensity = 0.58;
+          mat.emissiveIntensity = isDark ? 0.58 : 0.22;
         }
       });
 
@@ -862,8 +871,8 @@ function SkillMatrix3DInner({
 
       beamMat.opacity =
         selectedSlugRef.current || hoveredSlugRef.current
-          ? 0.65 + Math.sin(elapsed * 8) * 0.22
-          : 0.16;
+          ? (isDark ? 0.65 + Math.sin(elapsed * 8) * 0.22 : 0.58 + Math.sin(elapsed * 8) * 0.16)
+          : (isDark ? 0.16 : 0.24);
 
       if (!isMobile && isMouseActive) {
         raycaster.setFromCamera(mouse, camera);
@@ -975,7 +984,7 @@ function SkillMatrix3DInner({
         terminalLabelTextureCache.clearAndEvict();
       }
     };
-  }, []);
+  }, [isDark]);
 
   // 2. 轻量级技能核数据同步：仅更新 skillRoot 内的多面体节点，不触碰 WebGLRenderer
   useEffect(() => {
@@ -983,6 +992,7 @@ function SkillMatrix3DInner({
     if (!ctx) return;
 
     const { skillRoot, skillMeshMap, skillShellMap, skillMeshList, sharedGeos } = ctx;
+    const stageBlending = isDark ? AdditiveBlending : NormalBlending;
 
     // 清理旧技能核材质（几何体与缓存贴图均共享复用）
     while (skillRoot.children.length > 0) {
@@ -1018,7 +1028,9 @@ function SkillMatrix3DInner({
       const pos = new Vector3(Math.cos(angle) * radius, yOffset, Math.sin(angle) * radius);
 
       const isPub = skill.status === "published";
-      const coreColor = isPub ? 0x10b981 : 0xf59e0b;
+      const coreColor = isPub
+        ? (isDark ? 0x10b981 : 0x007d4f)
+        : (isDark ? 0xf59e0b : 0xad5200);
 
       const geo =
         idx % 3 === 0 ? sharedGeos.oct : idx % 3 === 1 ? sharedGeos.dodec : sharedGeos.icosa;
@@ -1026,9 +1038,9 @@ function SkillMatrix3DInner({
       const mat = new MeshStandardMaterial({
         color: coreColor,
         emissive: coreColor,
-        emissiveIntensity: 0.6,
-        roughness: 0.22,
-        metalness: 0.78,
+        emissiveIntensity: isDark ? 0.58 : 0.22,
+        roughness: isDark ? 0.22 : 0.26,
+        metalness: isDark ? 0.78 : 0.38,
       });
 
       const mesh = new Mesh(geo, mat);
@@ -1039,8 +1051,8 @@ function SkillMatrix3DInner({
         color: coreColor,
         wireframe: true,
         transparent: true,
-        opacity: 0.28,
-        blending: AdditiveBlending,
+        opacity: isDark ? 0.28 : 0.24,
+        blending: stageBlending,
       });
       const cageMesh = new Mesh(sharedGeos.cage, cageMat);
       mesh.add(cageMesh);
@@ -1051,7 +1063,8 @@ function SkillMatrix3DInner({
       const sprite = createSkillTextSprite(
         skill.title || skill.slug || "未命名技能",
         skill.version || 1,
-        isPub
+        isPub,
+        isDark
       );
       sprite.position.set(0, 0.62, 0);
       mesh.add(sprite);
@@ -1070,11 +1083,13 @@ function SkillMatrix3DInner({
         .slice(0, SKILL_LABELS)
         .map((k) => k.slug as string),
     );
-  }, [skills]);
+  }, [skills, isDark]);
 
   return (
     <div
-      className={`relative w-full h-full min-h-0 rounded-3xl overflow-hidden select-none border border-[var(--aurora-border)] bg-[#0B0D18] shadow-2xl flex flex-col justify-between ${className}`}
+      className={`relative w-full h-full min-h-0 rounded-3xl overflow-hidden select-none border border-[var(--aurora-border)] transition-colors duration-300 flex flex-col justify-between ${
+        isDark ? "bg-[#141416] shadow-2xl" : "bg-[#F5F5F7] shadow-sm"
+      } ${className}`}
     >
       {/* 3D WebGL Canvas */}
       <div ref={containerRef} className="absolute inset-0 cursor-grab active:cursor-grabbing z-0 touch-none" />
@@ -1083,17 +1098,36 @@ function SkillMatrix3DInner({
       <div className="relative z-10 p-2 sm:p-3.5 flex items-center justify-between pointer-events-none gap-1 sm:gap-2 flex-nowrap overflow-hidden">
         {/* Left: Skill Matrix Badge & 5-End Link Indicator */}
         <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
-          <div className="flex items-center gap-1.5 bg-black/65 backdrop-blur-xl px-2 sm:px-3 py-1 sm:py-1.5 rounded-full border border-white/10 shadow-lg pointer-events-auto shrink-0">
-            <div className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-[#F59E0B] animate-pulse" />
-            <span className="text-[11px] sm:text-xs font-bold text-white tracking-wide">
-              
+          <div
+            className={`flex items-center gap-1.5 backdrop-blur-md px-2 sm:px-3 py-1 sm:py-1.5 rounded-full border pointer-events-auto shrink-0 ${
+              isDark
+                ? "bg-[#1C1C1E]/88 border-white/12 text-[#F5F5F7] shadow-lg"
+                : "bg-white/88 border-black/10 text-[#1D1D1F] shadow-sm"
+            }`}
+          >
+            <div
+              className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full animate-pulse ${
+                isDark ? "bg-[#F59E0B]" : "bg-[#AD5200]"
+              }`}
+            />
+            <span className="text-[11px] sm:text-xs font-bold tracking-wide">
               <span className="hidden sm:inline">技能图谱 · </span>
               {skills.length}
             </span>
           </div>
 
-          <div className="flex items-center gap-1 bg-black/60 backdrop-blur-md px-2 py-0.5 sm:py-1 rounded-full border border-white/10 text-[9px] sm:text-[10px] font-medium text-white/80 pointer-events-auto shrink-0">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] breathing-glow-emerald" />
+          <div
+            className={`flex items-center gap-1 backdrop-blur-md px-2 py-0.5 sm:py-1 rounded-full border text-[9px] sm:text-[10px] font-medium pointer-events-auto shrink-0 ${
+              isDark
+                ? "bg-[#1C1C1E]/88 border-white/12 text-[#F5F5F7]/80"
+                : "bg-white/88 border-black/10 text-[#1D1D1F]/80 shadow-sm"
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full breathing-glow-emerald ${
+                isDark ? "bg-[#34C759]" : "bg-[#007D4F]"
+              }`}
+            />
             <span className="hidden sm:inline">已同步到 5 个工具</span>
             <span className="sm:hidden">5端热注</span>
           </div>
@@ -1106,8 +1140,12 @@ function SkillMatrix3DInner({
             onClick={() => setIsRotating((v) => !v)}
             className={`h-8 sm:h-auto px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border flex items-center gap-1 cursor-pointer ${
               isRotating
-                ? "bg-[#3B82F6]/30 text-[#93C5FD] border-[#3B82F6]/50 shadow-xs"
-                : "bg-black/50 text-white/70 border-white/10 hover:text-white"
+                ? isDark
+                  ? "bg-[#70BCFF]/18 text-[#70BCFF] border-[#70BCFF]/35 shadow-xs"
+                  : "bg-[#0071E3]/12 text-[#0066CC] border-[#0071E3]/30 shadow-xs"
+                : isDark
+                  ? "bg-[#1C1C1E]/88 text-[#F5F5F7]/75 border-white/12 hover:text-[#F5F5F7]"
+                  : "bg-white/88 text-[#1D1D1F]/75 border-black/10 hover:text-[#1D1D1F] shadow-sm"
             }`}
             aria-label={isRotating ? "暂停科技树自转" : "开启科技树自转"}
           >
@@ -1123,7 +1161,11 @@ function SkillMatrix3DInner({
               }
               resetCameraRef.current?.();
             }}
-            className="h-8 sm:h-auto px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium backdrop-blur-md border bg-black/50 text-white/70 border-white/10 hover:text-white flex items-center gap-1 cursor-pointer"
+            className={`h-8 sm:h-auto px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium backdrop-blur-md border flex items-center gap-1 transition-all cursor-pointer ${
+              isDark
+                ? "bg-[#1C1C1E]/88 text-[#F5F5F7]/75 border-white/12 hover:text-[#F5F5F7]"
+                : "bg-white/88 text-[#1D1D1F]/75 border-black/10 hover:text-[#1D1D1F] shadow-sm"
+            }`}
             aria-label="重置技能对焦"
           >
             <Icon name="target" size={12} />
@@ -1134,7 +1176,11 @@ function SkillMatrix3DInner({
             <button
               type="button"
               onClick={onToggleCollapse}
-              className="h-8 sm:h-auto px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-black/70 hover:bg-black/90 backdrop-blur-md border border-white/20 text-white flex items-center gap-1 shadow-md transition-all active:scale-95 cursor-pointer"
+              className={`h-8 sm:h-auto px-2.5 py-1 rounded-xl text-[11px] font-semibold backdrop-blur-md border flex items-center gap-1 transition-all active:scale-95 cursor-pointer ${
+                isDark
+                  ? "bg-[#1C1C1E]/90 hover:bg-[#2C2C2E] border-white/15 text-[#F5F5F7] shadow-md"
+                  : "bg-white/92 hover:bg-white border-black/12 text-[#1D1D1F] shadow-sm"
+              }`}
               aria-label={isPanelCollapsed ? "打开技能管理面板" : "让技能图谱铺满"}
             >
               <Icon name={isPanelCollapsed ? "sidebar" : "maximize"} size={12} />
@@ -1147,7 +1193,11 @@ function SkillMatrix3DInner({
             <button
               type="button"
               onClick={onToggleFullscreen}
-              className="hidden sm:inline-flex p-1.5 rounded-xl text-white/80 bg-black/65 hover:bg-black/90 backdrop-blur-md border border-white/20 hover:text-white shadow-md transition-all cursor-pointer"
+              className={`hidden sm:inline-flex p-1.5 rounded-xl backdrop-blur-md border transition-all cursor-pointer ${
+                isDark
+                  ? "text-[#F5F5F7]/80 bg-[#1C1C1E]/88 hover:bg-[#2C2C2E] border-white/15 hover:text-[#F5F5F7] shadow-md"
+                  : "text-[#1D1D1F]/75 bg-white/88 hover:bg-white border-black/10 hover:text-[#1D1D1F] shadow-sm"
+              }`}
               aria-label="显示器物理全屏"
             >
               <Icon name="command" size={12} />
@@ -1159,10 +1209,22 @@ function SkillMatrix3DInner({
       {/* Hover Inspection Capsule */}
       {hoveredSkill && (
         <div className="relative z-20 self-center pointer-events-none px-4 mb-2 animate-in fade-in zoom-in-95 duration-150">
-          <div className="backdrop-blur-xl px-4 py-2 rounded-2xl border border-[var(--aurora-accent)] bg-black/85 text-white shadow-[0_0_25px_rgba(59,130,246,0.4)] flex items-center gap-2.5 max-w-[420px]">
+          <div
+            className={`backdrop-blur-xl px-4 py-2 rounded-2xl border flex items-center gap-2.5 max-w-[420px] ${
+              isDark
+                ? "border-[#70BCFF]/40 bg-[#1C1C1E]/92 text-[#F5F5F7] shadow-2xl"
+                : "border-[#0071E3]/30 bg-white/94 text-[#1D1D1F] shadow-lg"
+            }`}
+          >
             <span
               className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                hoveredSkill.status === "published" ? "bg-[#10B981]" : "bg-[#F59E0B]"
+                hoveredSkill.status === "published"
+                  ? isDark
+                    ? "bg-[#34C759]"
+                    : "bg-[#007D4F]"
+                  : isDark
+                    ? "bg-[#F59E0B]"
+                    : "bg-[#AD5200]"
               }`}
             />
             <div className="min-w-0">
@@ -1173,20 +1235,32 @@ function SkillMatrix3DInner({
                 <span
                   className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md font-bold leading-none ${
                     hoveredSkill.status === "published"
-                      ? "bg-[#10B981]/25 text-[#10B981]"
-                      : "bg-[#F59E0B]/25 text-[#F59E0B]"
+                      ? isDark
+                        ? "bg-[#34C759]/20 text-[#34C759]"
+                        : "bg-[#007D4F]/12 text-[#007D4F]"
+                      : isDark
+                        ? "bg-[#F59E0B]/20 text-[#F59E0B]"
+                        : "bg-[#AD5200]/12 text-[#AD5200]"
                   }`}
                 >
                   v{hoveredSkill.version || 1} · {hoveredSkill.status === "published" ? "生产可用" : "草稿孵化"}
                 </span>
               </div>
               {hoveredSkill.description && (
-                <p className="text-[10px] text-white/70 truncate mt-0.5 max-w-[280px]">
+                <p
+                  className={`text-[10px] truncate mt-0.5 max-w-[280px] ${
+                    isDark ? "text-[#F5F5F7]/70" : "text-[#6E6E73]"
+                  }`}
+                >
                   {hoveredSkill.description}
                 </p>
               )}
             </div>
-            <span className="text-[9px] font-mono text-[#38BDF8] ml-auto shrink-0 hidden sm:inline">
+            <span
+              className={`text-[9px] font-mono ml-auto shrink-0 hidden sm:inline ${
+                isDark ? "text-[#70BCFF]" : "text-[#0066CC]"
+              }`}
+            >
               点击注入 5 端 →
             </span>
           </div>
@@ -1196,12 +1270,24 @@ function SkillMatrix3DInner({
       {/* Bottom Floating Terminals & Legend Dock */}
       <div className="relative z-10 pb-2.5 sm:pb-3 px-2.5 sm:px-3 flex justify-center pointer-events-auto">
         {/* Single-row horizontal scroll on phones keeps height constant so the floating hint never collides */}
-        <div className="max-w-full bg-black/65 backdrop-blur-xl border border-white/10 rounded-2xl p-1 sm:p-1.5 shadow-2xl flex flex-nowrap items-center gap-1 sm:gap-2 overflow-x-auto scrollbar-none text-[10px] font-medium whitespace-nowrap">
-          <span className="text-white/40 px-1 shrink-0 hidden sm:inline">已接入：</span>
+        <div
+          className={`max-w-full backdrop-blur-md border rounded-2xl p-1 sm:p-1.5 flex flex-nowrap items-center gap-1 sm:gap-2 overflow-x-auto scrollbar-none text-[10px] font-medium whitespace-nowrap ${
+            isDark
+              ? "bg-[#1C1C1E]/88 border-white/12 shadow-2xl"
+              : "bg-white/88 border-black/10 shadow-sm"
+          }`}
+        >
+          <span className={`px-1 shrink-0 hidden sm:inline ${isDark ? "text-[#F5F5F7]/50" : "text-[#6E6E73]"}`}>
+            已接入：
+          </span>
           {TERMINAL_TARGETS.map((t) => (
             <div
               key={t.id}
-              className="shrink-0 px-1.5 sm:px-2 py-0.5 rounded-lg flex items-center gap-1 sm:gap-1.5 bg-white/5 border border-white/10 text-white/85"
+              className={`shrink-0 px-1.5 sm:px-2 py-0.5 rounded-lg flex items-center gap-1 sm:gap-1.5 border ${
+                isDark
+                  ? "bg-white/6 border-white/10 text-[#F5F5F7]/85"
+                  : "bg-black/[0.04] border-black/8 text-[#1D1D1F]/85"
+              }`}
             >
               <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: t.colorHex }} />
               <span>{t.label}</span>

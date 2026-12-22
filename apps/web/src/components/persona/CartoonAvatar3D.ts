@@ -352,9 +352,9 @@ export function buildCartoonAvatar(look: CartoonLook, preset?: AvatarPreset): Ca
   const hairMat = toon(recipe.hairColor);
   const streakMat = toon(theme);
   const pants = toon(recipe.outfit === "suit" ? shade(outfit, -0.28) : "#2a3142");
-  const shoe = toon("#F1F5F9");
+  const shoe = toon("#F5F5F7");
   const sole = toon(theme);
-  const white = toon("#F8FAFC");
+  const white = toon("#F5F5F7");
   const dark = toon("#141824");
 
   /** A mesh with an ink outline (inverted hull) */
@@ -688,17 +688,17 @@ export function buildCartoonAvatar(look: CartoonLook, preset?: AvatarPreset): Ca
     face.add(band);
   }
   if (recipe.catHeadphones) {
-    const band = at(part(new TorusGeometry(headR * 1.08, 0.018, 10, 40, Math.PI), toon("#f8fafc"), 0.03), 0, 0.02, -0.01);
+    const band = at(part(new TorusGeometry(headR * 1.08, 0.018, 10, 40, Math.PI), toon("#F5F5F7"), 0.03), 0, 0.02, -0.01);
     face.add(band);
     for (const side of [-1, 1]) {
-      const cup = at(part(new CylinderGeometry(0.075, 0.075, 0.06, 22), toon("#f8fafc"), 0.03), side * headR * 1.06, -0.02, 0);
+      const cup = at(part(new CylinderGeometry(0.075, 0.075, 0.06, 22), toon("#F5F5F7"), 0.03), side * headR * 1.06, -0.02, 0);
       cup.rotation.z = Math.PI / 2;
       face.add(cup);
       // The cup is turned on its side: its outer face is local -y on the right, +y on the left
       const light = at(new Mesh(keep(new CircleGeometry(0.045, 20)), glow(theme)), 0, -side * 0.032, 0);
       light.rotation.x = side > 0 ? Math.PI / 2 : -Math.PI / 2;
       cup.add(light);
-      const ear = at(part(new ConeGeometry(0.06, 0.12, 4), toon("#f8fafc"), 0.03), side * 0.17, 0.25, 0);
+      const ear = at(part(new ConeGeometry(0.06, 0.12, 4), toon("#F5F5F7"), 0.03), side * 0.17, 0.25, 0);
       ear.rotation.z = -side * 0.35;
       face.add(ear);
       const inner = at(new Mesh(keep(new ConeGeometry(0.035, 0.07, 4)), glow(theme, 0.9)), 0, -0.01, 0.025);

@@ -10,8 +10,8 @@
 // 9. Zero native <select> elements (use CustomSelect for consistent desktop/mobile styling).
 // 10. Zero redundant native DOM title= hover tooltips (use aria-label for icon buttons; iframe title allowed for a11y).
 // 11. Zero dark-mode low-contrast solid semantic/accent backgrounds paired with white foreground text (WCAG AA >= 4.5:1).
-// 12. Strict repo-wide mathematical HSL purple-hue guard across all .ts/.tsx/.css files in apps/web/src (minimal brand-only allowlist).
-// 13. Mathematical WCAG 2.1 AA (>= 4.5:1) contrast guard across all 6 skins×themes plus 3-skin accent differentiation & Aurora accent/info separation.
+// 12. Strict repo-wide mathematical HSL purple-hue & neon-pink (#EC4899) guard across all .ts/.tsx/.css files in apps/web/src (minimal brand-only allowlist).
+// 13. Mathematical WCAG 2.1 AA (>= 4.5:1) + APCA perceptual contrast (|Lc| >= 60 / >= 55 danger / >= 70 white on primary) guard across all 6 skins×themes on bg, bg-grouped & surface-solid, plus Display P3 oklch() & prefers-contrast: more checks.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -244,6 +244,7 @@ describe("UI polish guard", () => {
     const rgbRe = /\brgba?\(\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})(?:\s*[,/]\s*[\d.]+%?)?\s*\)/gi;
     const twPurpleRe =
       /\b(?:bg|text|border|ring|from|via|to|fill|stroke|shadow|accent|decoration|outline)-(?:purple|violet|indigo|fuchsia)-\d{2,3}\b/g;
+    const neonPinkRe = /(?<![0-9a-fA-F])#ec4899\b|\b0xec4899\b|\brgba?\(\s*236\s*[,\s]\s*72\s*[,\s]\s*153\b/gi;
 
     const rgbToHsl = (r: number, g: number, b: number): [number, number, number] => {
       const rn = r / 255;
@@ -289,6 +290,10 @@ describe("UI polish guard", () => {
           hits.push(`${rel}:${i + 1} [tw:${m[0]}]: ${t.slice(0, 95)}`);
         }
 
+        for (const m of line.matchAll(neonPinkRe)) {
+          hits.push(`${rel}:${i + 1} [neon-pink:${m[0]}]: ${t.slice(0, 95)}`);
+        }
+
         for (const m of line.matchAll(hexRe)) {
           const hex = m[1]!;
           const bad = checkRgb(
@@ -318,8 +323,12 @@ describe("UI polish guard", () => {
     expect(hits, hits.join("\n")).toEqual([]);
   });
 
-  it("enforces WCAG 2.1 AA >= 4.5:1 across all 6 skins×themes and keeps 3-skin accents & Aurora info semantically distinct", () => {
+  it("enforces WCAG 2.1 AA >= 4.5:1 and APCA perceptual contrast across all 6 skins×themes on bg/bg-grouped/surface plus Display P3 oklch() and prefers-contrast: more", () => {
     const css = readFileSync(join(SRC, "app/globals.css"), "utf8");
+
+    expect(css).toContain("@media (color-gamut: p3)");
+    expect(css).toMatch(/@media\s*\(color-gamut:\s*p3\)[\s\S]*oklch\(/);
+    expect(css).toContain("@media (prefers-contrast: more)");
 
     const extractBlock = (selector: string): string => {
       const idx = css.indexOf(selector);
@@ -348,11 +357,19 @@ describe("UI polish guard", () => {
       return map;
     };
 
-    const relativeLuminance = (hex: string): number => {
+    const hexToRgb = (hex: string): [number, number, number] => {
       const clean = hex.trim().replace(/^#/, "");
       const full = clean.length === 3 ? clean.split("").map((c) => c + c).join("") : clean;
-      const [r, g, b] = [0, 2, 4].map((offset) => {
-        const channel = parseInt(full.slice(offset, offset + 2), 16) / 255;
+      return [
+        parseInt(full.slice(0, 2), 16),
+        parseInt(full.slice(2, 4), 16),
+        parseInt(full.slice(4, 6), 16),
+      ];
+    };
+
+    const relativeLuminance = (hex: string): number => {
+      const [r, g, b] = hexToRgb(hex).map((v) => {
+        const channel = v / 255;
         return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
       });
       return 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -362,6 +379,32 @@ describe("UI polish guard", () => {
       const la = relativeLuminance(hexA);
       const lb = relativeLuminance(hexB);
       return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+    };
+
+    // APCA-W3 0.0.98G-4g perceptual lightness contrast (Lc)
+    const sRGBtoY = (hex: string): number => {
+      const [r, g, b] = hexToRgb(hex);
+      return (
+        0.2126729 * (r / 255) ** 2.4 +
+        0.7151522 * (g / 255) ** 2.4 +
+        0.0721750 * (b / 255) ** 2.4
+      );
+    };
+
+    const apcaLc = (txtHex: string, bgHex: string): number => {
+      let yTxt = sRGBtoY(txtHex);
+      let yBg = sRGBtoY(bgHex);
+      const blkThrs = 0.022;
+      const blkClmp = 1.414;
+      if (yTxt < blkThrs) yTxt += (blkThrs - yTxt) ** blkClmp;
+      if (yBg < blkThrs) yBg += (blkThrs - yBg) ** blkClmp;
+      if (Math.abs(yBg - yTxt) < 0.0005) return 0;
+      if (yBg > yTxt) {
+        const sapc = (yBg ** 0.56 - yTxt ** 0.57) * 1.14;
+        return sapc < 0.1 ? 0 : (sapc - 0.027) * 100;
+      }
+      const sapc = (yBg ** 0.65 - yTxt ** 0.62) * 1.14;
+      return sapc > -0.1 ? 0 : (sapc + 0.027) * 100;
     };
 
     const baseSemantic: Record<"light" | "dark", Map<string, string>> = {
@@ -402,28 +445,43 @@ describe("UI polish guard", () => {
       resolved.set(key, merged);
 
       const bg = merged.get("--aurora-bg");
+      const bgGrouped = merged.get("--aurora-bg-grouped");
       const surface = merged.get("--aurora-surface-solid");
       const primary = merged.get("--aurora-primary-grad");
       expect(bg, `${key} missing --aurora-bg`).toBeDefined();
+      expect(bgGrouped, `${key} missing --aurora-bg-grouped`).toBeDefined();
       expect(surface, `${key} missing --aurora-surface-solid`).toBeDefined();
       expect(primary, `${key} missing --aurora-primary-grad`).toBeDefined();
+
+      const canvases = [
+        ["--aurora-bg", bg!],
+        ["--aurora-bg-grouped", bgGrouped!],
+        ["--aurora-surface-solid", surface!],
+      ] as const;
 
       for (const token of fgTokens) {
         const val = merged.get(token);
         expect(val, `${key} missing ${token}`).toBeDefined();
-        const vsBg = contrastRatio(val!, bg!);
-        const vsSurface = contrastRatio(val!, surface!);
-        if (vsBg < 4.5) {
-          contrastFailures.push(`${key} ${token}(${val}) vs --aurora-bg(${bg}) = ${vsBg.toFixed(2)}:1 < 4.5:1`);
-        }
-        if (vsSurface < 4.5) {
-          contrastFailures.push(`${key} ${token}(${val}) vs --aurora-surface-solid(${surface}) = ${vsSurface.toFixed(2)}:1 < 4.5:1`);
+        const minLc = token === "--aurora-danger" ? 55 : 60;
+        for (const [canvasName, canvasHex] of canvases) {
+          const cr = contrastRatio(val!, canvasHex);
+          if (cr < 4.5) {
+            contrastFailures.push(`${key} ${token}(${val}) vs ${canvasName}(${canvasHex}) = ${cr.toFixed(2)}:1 < 4.5:1`);
+          }
+          const lc = Math.abs(apcaLc(val!, canvasHex));
+          if (lc < minLc) {
+            contrastFailures.push(`${key} ${token}(${val}) vs ${canvasName}(${canvasHex}) = APCA |Lc| ${lc.toFixed(1)} < ${minLc}`);
+          }
         }
       }
 
       const whiteOnPrimary = contrastRatio("#FFFFFF", primary!);
       if (whiteOnPrimary < 4.5) {
         contrastFailures.push(`${key} #FFFFFF vs --aurora-primary-grad(${primary}) = ${whiteOnPrimary.toFixed(2)}:1 < 4.5:1`);
+      }
+      const whiteOnPrimaryLc = Math.abs(apcaLc("#FFFFFF", primary!));
+      if (whiteOnPrimaryLc < 70) {
+        contrastFailures.push(`${key} #FFFFFF vs --aurora-primary-grad(${primary}) = APCA |Lc| ${whiteOnPrimaryLc.toFixed(1)} < 70`);
       }
     }
 

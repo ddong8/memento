@@ -654,16 +654,16 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(webShellSrc).toMatch(/frozenBeforeContentLoadedScript = useMemo\([\s\S]*?\}, \[origin, hasToken\]\);/);
     expect(webShellSrc).toContain("hideSplashOnce()");
 
-    // Theme tokens align with refined design palette (light #FFFFFF, dark #161920, Apple sky blue #0071E3/#409CFF, semantic info)
+    // Theme tokens align with Apple-inspired design palette (light #FFFFFF, dark #1C1C1E, Apple blue #0066CC/#0071E3/#70BCFF, semantic info)
     expect(getTheme("light").bg).toBe("#FFFFFF");
-    expect(getTheme("dark").bg).toBe("#161920");
-    expect(getTheme("light").accent).toBe("#0071E3");
+    expect(getTheme("dark").bg).toBe("#1C1C1E");
+    expect(getTheme("light").accent).toBe("#0066CC");
     expect(getTheme("light").accentPrimary).toBe("#0071E3");
-    expect(getTheme("light").success).toBe("#0A7B56");
-    expect(getTheme("dark").accent).toBe("#409CFF");
+    expect(getTheme("light").success).toBe("#007D4F");
+    expect(getTheme("dark").accent).toBe("#70BCFF");
     expect(getTheme("dark").accentPrimary).toBe("#0071E3");
-    expect(getTheme("light").info).toBe("#027A9E");
-    expect(getTheme("dark").info).toBe("#38BDF8");
+    expect(getTheme("light").info).toBe("#0071A4");
+    expect(getTheme("dark").info).toBe("#64D2FF");
   });
 
   it("recovers from offline error-page deadlock on foreground resume and probes /health gently after fast retries exhaust", async () => {
@@ -904,18 +904,18 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     ).toEqual({ bg: blendColorWithBlack("#FFFFFF", 0.55), statusBarIsLight: true });
     expect(
       resolveStatusBarSpacerBg({
-        baseTopBarBg: "#1E222B",
+        baseTopBarBg: "#242426",
         dark: true,
         overlayState: { active: true, bg: "transparent" },
       }),
-    ).toEqual({ bg: blendColorWithBlack("#1E222B", 0.45), statusBarIsLight: true });
+    ).toEqual({ bg: blendColorWithBlack("#242426", 0.45), statusBarIsLight: true });
     expect(
       resolveStatusBarSpacerBg({
-        baseTopBarBg: "#1E222B",
+        baseTopBarBg: "#242426",
         dark: true,
         overlayState: null,
       }),
-    ).toEqual({ bg: "#1E222B", statusBarIsLight: true });
+    ).toEqual({ bg: "#242426", statusBarIsLight: true });
 
     // WebShell wires overlay-driven TabBar hiding, status-bar spacer resolution, and cold-start theme hydration
     const webShellSrc = readFileSync(join(__dirname, "../src/app/index.tsx"), "utf8");
@@ -928,13 +928,13 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
 
   it("round-trips persisted Web theme snapshot via file storage and rejects corrupt or transparent payloads", async () => {
     const sample: PersistedThemeSnapshot = {
-      bg: "#1E222B",
-      pageBg: "#161920",
-      surface: "#1E222B",
-      border: "rgba(255, 255, 255, 0.16)",
-      accent: "#409CFF",
-      accentSoft: "rgba(64, 156, 255, 0.14)",
-      fg: "#D8E1EC",
+      bg: "#242426",
+      pageBg: "#1C1C1E",
+      surface: "#242426",
+      border: "rgba(255, 255, 255, 0.18)",
+      accent: "#70BCFF",
+      accentSoft: "rgba(112, 188, 255, 0.15)",
+      fg: "#E5E5EA",
       dark: true,
       glass: false,
     };

@@ -47,9 +47,9 @@ export default function CognitiveCompass({ currentTab, variant = "full", avatarG
       tagline: "知识储备库",
       desc: "AI 记住了什么 · 项目事实、架构准则与经验拓扑",
       icon: "brain" as const,
-      color: "#0284C7",
-      bgSoft: "rgba(2, 132, 199, 0.08)",
-      borderSoft: "rgba(2, 132, 199, 0.24)",
+      color: "#0066CC",
+      bgSoft: "rgba(0, 113, 227, 0.09)",
+      borderSoft: "rgba(0, 113, 227, 0.24)",
       badge: summaryStats?.memoryCount !== undefined ? `${summaryStats.memoryCount} 条核心沉淀` : "分层知识树",
     },
     {
@@ -59,9 +59,9 @@ export default function CognitiveCompass({ currentTab, variant = "full", avatarG
       tagline: "行为与铁律",
       desc: "AI 怎么为你做事 · 沟通习惯、避坑准则与跨端热注入",
       icon: "user" as const,
-      color: "#EC4899",
-      bgSoft: "rgba(236, 72, 153, 0.08)",
-      borderSoft: "rgba(236, 72, 153, 0.24)",
+      color: "#007D4F",
+      bgSoft: "rgba(0, 125, 79, 0.09)",
+      borderSoft: "rgba(0, 125, 79, 0.24)",
       badge: summaryStats?.personaVersion
         ? `v${summaryStats.personaVersion} · 已守护 ${summaryStats.syncedTargetsCount ?? 5} 终端`
         : "全域 AI 规则同步",
@@ -73,9 +73,9 @@ export default function CognitiveCompass({ currentTab, variant = "full", avatarG
       tagline: "特长与工具箱",
       desc: "AI 会执行什么 · 自动化工作流、专属执行脚本与 SOP",
       icon: "zap" as const,
-      color: "#F59E0B",
-      bgSoft: "rgba(245, 158, 11, 0.08)",
-      borderSoft: "rgba(245, 158, 11, 0.24)",
+      color: "#AD5200",
+      bgSoft: "rgba(173, 82, 0, 0.09)",
+      borderSoft: "rgba(173, 82, 0, 0.24)",
       badge: summaryStats?.skillsCount !== undefined ? `${summaryStats.skillsCount} 个自进化技能` : "标准化能力",
     },
   ];

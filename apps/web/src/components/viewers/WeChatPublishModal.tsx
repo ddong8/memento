@@ -25,10 +25,10 @@ export interface WeChatPublishModalProps {
 }
 
 const THEMES = [
-  { id: "tech", name: "科技蓝调", color: "#2563eb", desc: "商务沉稳，适合技术与分析文章" },
-  { id: "emerald", name: "墨绿雅致", color: "#059669", desc: "自然清新，适合生活与深度思考" },
-  { id: "minimalist", name: "黑白极简", color: "#1e293b", desc: "现代高冷，排版紧凑有力" },
-  { id: "red", name: "中国红韵", color: "#dc2626", desc: "喜庆醒目，适合重要通告与节日" },
+  { id: "tech", name: "科技蓝调", color: "#0066CC", desc: "商务沉稳，适合技术与分析文章" },
+  { id: "emerald", name: "墨绿雅致", color: "#007D4F", desc: "自然清新，适合生活与深度思考" },
+  { id: "minimalist", name: "黑白极简", color: "#1D1D1F", desc: "现代高冷，排版紧凑有力" },
+  { id: "red", name: "中国红韵", color: "#D70015", desc: "喜庆醒目，适合重要通告与节日" },
 ];
 
 function extractTitleAndDigest(md: string, fallbackTitle?: string, siteOrigin?: string): { title: string; digest: string; firstImage?: string } {

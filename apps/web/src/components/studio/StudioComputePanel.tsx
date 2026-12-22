@@ -175,7 +175,7 @@ export function StudioComputePanel({
     border: "1px solid transparent",
   } as const;
   const flatDangerBtnStyle = {
-    background: "#DC2626",
+    background: "#D70015",
     backgroundImage: "none",
     color: "#fff",
     border: "1px solid transparent",

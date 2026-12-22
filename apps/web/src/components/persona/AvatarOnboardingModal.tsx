@@ -52,8 +52,8 @@ export default function AvatarOnboardingModal({
   );
   const [customPhotoUrl, setCustomPhotoUrl] = useState<string>(() => currentSettings?.custom_photo_url || "");
   const [nickname, setNickname] = useState<string>(() => currentSettings?.nickname || "极客孪生");
-  const [themeColor, setThemeColor] = useState<string>(() => currentSettings?.theme_color || "#2563EB");
-  const [outfitColor, setOutfitColor] = useState<string>(() => currentSettings?.outfit_color || "#0F766E");
+  const [themeColor, setThemeColor] = useState<string>(() => currentSettings?.theme_color || "#0071E3");
+  const [outfitColor, setOutfitColor] = useState<string>(() => currentSettings?.outfit_color || "#0071A4");
   const [features, setFeatures] = useState<string[]>(
     () => currentSettings?.features || ["黑框眼镜", "连帽卫衣", "代码全息环"],
   );
@@ -85,8 +85,8 @@ export default function AvatarOnboardingModal({
         currentSettings.preset_id || (currentSettings.gender === "female" ? "cyber_female" : "geek_male"),
       );
       setNickname(currentSettings.nickname || "极客孪生");
-      setThemeColor(currentSettings.theme_color || "#2563EB");
-      setOutfitColor(currentSettings.outfit_color || "#0F766E");
+      setThemeColor(currentSettings.theme_color || "#0071E3");
+      setOutfitColor(currentSettings.outfit_color || "#0071A4");
       setFeatures(currentSettings.features || ["全栈极客", "黑框眼镜", "代码全息环"]);
       if (currentSettings.custom_photo_url) {
         setCustomPhotoUrl(currentSettings.custom_photo_url);
@@ -157,8 +157,8 @@ export default function AvatarOnboardingModal({
           nickname: nickname.trim() || "极客孪生",
           avatar_url: customPhotoUrl || undefined,
           custom_photo_url: customPhotoUrl || undefined,
-          theme_color: themeColor || "#2563EB",
-          outfit_color: outfitColor || "#0F766E",
+          theme_color: themeColor || "#0071E3",
+          outfit_color: outfitColor || "#0071A4",
           features: features && features.length > 0 ? features : ["全栈极客", "黑框眼镜", "全息代码环"],
           updated_at: new Date().toISOString(),
         };
@@ -430,11 +430,11 @@ export default function AvatarOnboardingModal({
                   onClick={() => handleGenderChange("male")}
                   className={`w-full p-4 sm:p-5 rounded-2xl border cursor-pointer transition-all flex flex-col items-center text-center gap-2.5 sm:gap-3 relative group ${
                     gender === "male"
-                      ? "bg-[#3B82F6]/10 border-[#3B82F6] ring-1 ring-[#3B82F6]/40"
+                      ? "bg-[var(--aurora-accent-soft)] border-[var(--aurora-accent)] ring-1 ring-[var(--aurora-accent)]/40"
                       : "bg-[var(--aurora-surface)] border-[var(--aurora-border)] hover:border-[var(--aurora-border-strong)] hover:bg-[var(--aurora-chip)]"
                   }`}
                 >
-                  <span className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-[#3B82F6]/15 text-[#3B82F6] flex items-center justify-center">
+                  <span className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] flex items-center justify-center">
                     <Icon name="user" size={26} />
                   </span>
                   <span className="block">
@@ -444,10 +444,10 @@ export default function AvatarOnboardingModal({
                     </span>
                   </span>
                   <span className="flex flex-wrap gap-1 justify-center mt-auto">
-                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#3B82F6]/12 text-[#3B82F6]">
+                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)]">
                       #极客全栈
                     </span>
-                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#3B82F6]/12 text-[#3B82F6]">
+                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)]">
                       #工程架构
                     </span>
                   </span>
@@ -490,11 +490,11 @@ export default function AvatarOnboardingModal({
                   onClick={() => handleGenderChange("agent")}
                   className={`w-full p-4 sm:p-5 rounded-2xl border cursor-pointer transition-all flex flex-col items-center text-center gap-2.5 sm:gap-3 relative group ${
                     gender === "agent"
-                      ? "bg-[var(--aurora-accent-soft)] border-[var(--aurora-accent)] ring-1 ring-[var(--aurora-accent)]/40"
+                      ? "bg-[var(--aurora-info-soft)] border-[var(--aurora-info)] ring-1 ring-[var(--aurora-info)]/40"
                       : "bg-[var(--aurora-surface)] border-[var(--aurora-border)] hover:border-[var(--aurora-border-strong)] hover:bg-[var(--aurora-chip)]"
                   }`}
                 >
-                  <span className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] flex items-center justify-center">
+                  <span className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-[var(--aurora-info-soft)] text-[var(--aurora-info)] flex items-center justify-center">
                     <Icon name="brain" size={26} />
                   </span>
                   <span className="block">
@@ -504,10 +504,10 @@ export default function AvatarOnboardingModal({
                     </span>
                   </span>
                   <span className="flex flex-wrap gap-1 justify-center mt-auto">
-                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)]">
+                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--aurora-info-soft)] text-[var(--aurora-info)]">
                       #脑核哨兵
                     </span>
-                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)]">
+                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--aurora-info-soft)] text-[var(--aurora-info)]">
                       #量子超体
                     </span>
                   </span>
@@ -661,7 +661,7 @@ export default function AvatarOnboardingModal({
                             更换其他照片
                           </button>
                           <span className="text-[var(--aurora-border-strong)]">|</span>
-                          <span className="text-xs text-[#10B981] font-mono">
+                          <span className="text-xs text-[var(--aurora-success)] font-mono">
                             照片已加载就绪
                           </span>
                         </div>
@@ -834,7 +834,14 @@ export default function AvatarOnboardingModal({
                           style={{ backgroundColor: tc.color }}
                           aria-label={tc.name}
                         >
-                          {themeColor === tc.color && <Icon name="check" size={11} strokeWidth={3} style={{ color: "#111" }} />}
+                          {themeColor === tc.color && (
+                            <Icon
+                              name="check"
+                              size={11}
+                              strokeWidth={3}
+                              style={{ color: tc.color === "#FACC15" ? "#1D1D1F" : "#FFFFFF" }}
+                            />
+                          )}
                         </button>
                       ))}
                     </div>

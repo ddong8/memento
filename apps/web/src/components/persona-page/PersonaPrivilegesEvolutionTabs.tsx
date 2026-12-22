@@ -24,7 +24,7 @@ export function PersonaPrivilegesTab({
             <h3 className="text-xs sm:text-sm font-bold text-[var(--aurora-fg1)]">
               {p.privilegesTitle}
             </h3>
-            <span className="text-[11px] font-mono px-2 py-0.5 rounded-full font-bold bg-[#3B82F6]/15 text-[#3B82F6] border border-[#3B82F6]/30">
+            <span className="text-[11px] font-mono px-2 py-0.5 rounded-full font-bold bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] border border-[var(--aurora-accent-border)]">
               {p.privilegesRange}
             </span>
           </div>
@@ -71,7 +71,7 @@ export function PersonaPrivilegesTab({
                   <span
                     className={`text-[11px] font-mono px-2 py-0.5 rounded-full font-semibold ${
                       isUnlocked
-                        ? "bg-[#10B981]/15 text-[#10B981]"
+                        ? "bg-[var(--aurora-success-soft)] text-[var(--aurora-success)]"
                         : "bg-[var(--aurora-chip)] text-[var(--aurora-fg4)]"
                     }`}
                   >
@@ -120,7 +120,7 @@ export function PersonaEvolutionTab({
 
   return (
     <div className="space-y-3">
-      <div className="p-3 rounded-2xl border border-[#D97706]/30 bg-[var(--aurora-surface-solid)] flex items-center justify-between gap-3 flex-wrap">
+      <div className="p-3 rounded-2xl border border-[var(--aurora-warn)]/30 bg-[var(--aurora-surface-solid)] flex items-center justify-between gap-3 flex-wrap">
         <div>
           <div className="flex items-center gap-1.5">
             <Icon name="sparkles" size={15} />
@@ -178,7 +178,7 @@ export function PersonaEvolutionTab({
                         {item.date}
                       </span>
                       {isToday && (
-                        <span className="text-[11px] px-1.5 py-0.5 rounded-full font-bold bg-[#10B981]/20 text-[#10B981] leading-none">
+                        <span className="text-[11px] px-1.5 py-0.5 rounded-full font-bold bg-[var(--aurora-success-soft)] text-[var(--aurora-success)] leading-none">
                           {p.evoTodayBadge}
                         </span>
                       )}

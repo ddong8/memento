@@ -302,8 +302,8 @@ export function mountAvatarStageRuntime({
   const clock = new Clock();
   let isPageVisible = !document.hidden;
   let isElementIntersecting = true;
-  const currentColor = new Color(0x0284c7);
-  const targetColor = new Color(0x0284c7);
+  const currentColor = new Color(0x0071e3);
+  const targetColor = new Color(0x0071e3);
   const currentPose = {
     head: { x: 0, y: 0, z: 0 },
     spine: { x: 0, y: 0, z: 0 },
@@ -354,7 +354,7 @@ export function mountAvatarStageRuntime({
     }
 
     const activeDim = s.activeDimension;
-    targetColor.setHex(DIM_COLORS[activeDim] ?? 0x2563eb);
+    targetColor.setHex(DIM_COLORS[activeDim] ?? 0x0071e3);
     currentColor.lerp(targetColor, 0.08);
 
     stage.haloMat.color.copy(currentColor);
@@ -647,7 +647,7 @@ export function mountAvatarStageRuntime({
     stage.innerRuneRingMat.blending = blending;
     stage.innerRuneRingMat.needsUpdate = true;
 
-    stage.stageVeilMat.color.setHex(dark ? 0x0284c7 : 0x0071e3);
+    stage.stageVeilMat.color.setHex(dark ? 0x70bcff : 0x0071e3);
     stage.stageVeilMat.opacity = dark ? 0.09 : 0.055;
     stage.stageVeilMat.blending = blending;
     stage.stageVeilMat.needsUpdate = true;

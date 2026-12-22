@@ -137,7 +137,7 @@ export function PersonaMobileKpiStrip({
         </div>
       </div>
       <div className="px-2 py-2 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-center min-w-0">
-        <div className="text-sm font-bold text-[#10B981] font-mono tabular-nums leading-tight">
+        <div className="text-sm font-bold text-[var(--aurora-success)] font-mono tabular-nums leading-tight">
           {fmt(p.kpiMobileDays, { days: evolutionData.activeDays })}
         </div>
         <div className="text-[11px] text-[var(--aurora-fg3)] truncate mt-0.5">

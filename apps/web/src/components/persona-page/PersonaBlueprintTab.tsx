@@ -180,7 +180,7 @@ export function PersonaBlueprintTab({
                 <div
                   key={b.id}
                   onClick={() => onTriggerSynapse(fmt(p.bpBusinessSynapse, { name: b.name }), "project")}
-                  className="p-3 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] hover:border-[#10B981] transition-all cursor-pointer space-y-1.5"
+                  className="p-3 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] hover:border-[var(--aurora-success)] transition-all cursor-pointer space-y-1.5"
                 >
                   <div className="text-xs font-bold text-[var(--aurora-fg1)]">{b.name}</div>
                   <p className="text-[11px] text-[var(--aurora-fg2)] leading-relaxed">{b.scenarios}</p>
@@ -189,7 +189,7 @@ export function PersonaBlueprintTab({
                       {b.projects.map((proj) => (
                         <span
                           key={proj}
-                          className="text-[11px] font-mono px-1.5 py-0.5 rounded-md bg-[#10B981]/12 text-[#10B981] border border-[#10B981]/30"
+                          className="text-[11px] font-mono px-1.5 py-0.5 rounded-md bg-[var(--aurora-success-soft)] text-[var(--aurora-success)] border border-[var(--aurora-success)]/30"
                         >
                           {proj}
                         </span>
@@ -217,7 +217,7 @@ export function PersonaBlueprintTab({
                       {cat.items.map((it) => (
                         <span
                           key={it}
-                          className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-[#F59E0B]/12 text-[#D97706] border border-[#F59E0B]/30 font-medium"
+                          className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-[var(--aurora-warn-soft)] text-[var(--aurora-warn)] border border-[var(--aurora-warn)]/30 font-medium"
                         >
                           {it}
                         </span>

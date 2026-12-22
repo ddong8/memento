@@ -28,6 +28,7 @@ function Wrap({ children, wide }: { children: React.ReactNode; wide?: boolean })
         justifyContent: "center",
         padding: "calc(56px + env(safe-area-inset-top, 0px)) 20px calc(24px + env(safe-area-inset-bottom, 0px))",
         position: "relative",
+        background: "var(--aurora-bg-grouped)",
       }}
     >
       <div className="app-region-drag" aria-hidden="true" style={{ position: "fixed", top: 0, left: 0, right: 0, height: 48, zIndex: 10 }} />

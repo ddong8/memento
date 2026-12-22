@@ -3,11 +3,11 @@
 import type { ExecutionMode } from "./turns";
 
 export const ACP_MODES = [
-  { id: "opencode", label: "OpenCode", color: "#F59E0B" },
+  { id: "opencode", label: "OpenCode", color: "var(--aurora-warn)" },
   { id: "gemini", label: "Gemini CLI", color: "#4285F4" },
-  { id: "cursor", label: "Cursor", color: "#3B82F6" },
+  { id: "cursor", label: "Cursor", color: "var(--aurora-accent)" },
   { id: "kiro", label: "Kiro", color: "#9B5DE5" },
-  { id: "copilot", label: "Copilot CLI", color: "#22C55E" },
+  { id: "copilot", label: "Copilot CLI", color: "var(--aurora-success)" },
 ] as const satisfies readonly { id: ExecutionMode; label: string; color: string }[];
 
 export type AcpMode = (typeof ACP_MODES)[number]["id"];
@@ -63,7 +63,7 @@ export function acpModesFor(installed: readonly string[] | undefined, current: s
         .split(/[-_]+/)
         .map((p) => (p ? p[0]!.toUpperCase() + p.slice(1) : ""))
         .join(" "),
-      color: "#2563EB",
+      color: "var(--aurora-accent)",
       custom: true,
     });
   }

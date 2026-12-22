@@ -291,7 +291,16 @@ export default function Dashboard() {
                 <button
                   type="submit"
                   disabled={!askPrompt.trim()}
-                  className="aurora-btn aurora-btn-sm disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98]"
+                  className="aurora-btn aurora-btn-sm disabled:cursor-not-allowed active:scale-[0.98]"
+                  style={
+                    askPrompt.trim()
+                      ? undefined
+                      : {
+                          background: "var(--aurora-chip)",
+                          color: "var(--aurora-fg4)",
+                          boxShadow: "none",
+                        }
+                  }
                 >
                   <span>{t.dashboard.send}</span>
                   <Icon name="arrow_right" size={12.5} />
@@ -525,8 +534,10 @@ export default function Dashboard() {
           <pre
             style={{
               display: "block",
-              background: "#111827",
-              color: "#34D399",
+              background: "var(--aurora-code-bg)",
+              color: "var(--aurora-code-fg)",
+              border: "1px solid var(--aurora-border)",
+              boxShadow: "var(--aurora-code-shadow)",
               borderRadius: 12,
               padding: 14,
               fontSize: 12,
@@ -575,8 +586,8 @@ function DeviceOnlineBadge({
         fontWeight: 500,
         padding: "2px 8px",
         borderRadius: 9999,
-        background: isOnline ? "rgba(16,185,129,0.12)" : "var(--aurora-chip)",
-        color: isOnline ? "#10B981" : "var(--aurora-fg4)",
+        background: isOnline ? "var(--aurora-success-soft)" : "var(--aurora-chip)",
+        color: isOnline ? "var(--aurora-success)" : "var(--aurora-fg4)",
       }}
     >
       <span

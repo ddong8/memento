@@ -330,8 +330,8 @@ function shade(hex: string, amount: number): Color {
 
 export function buildCartoonAvatar(look: CartoonLook, preset?: AvatarPreset): CartoonAvatar {
   const recipe = recipeFor(look);
-  const theme = look.themeColor || preset?.themeColor || "#2563EB";
-  const outfit = look.outfitColor || preset?.outfitColor || "#0F766E";
+  const theme = look.themeColor || preset?.themeColor || "#0071E3";
+  const outfit = look.outfitColor || preset?.outfitColor || "#0071A4";
 
   const disposables: { dispose(): void }[] = [];
   const keep = <T extends { dispose(): void }>(x: T): T => {

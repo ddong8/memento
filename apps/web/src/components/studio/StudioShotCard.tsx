@@ -77,7 +77,7 @@ export function StudioShotCard({
             )}
             <span
               className="absolute left-2 top-2 rounded-md px-2 py-0.5 text-[11px] font-semibold"
-              style={{ background: "rgba(15,23,42,0.78)", color: "#FFFFFF" }}
+              style={{ background: "rgba(0, 0, 0, 0.72)", color: "#FFFFFF" }}
             >
               #{shot.sort_order} {isClip ? st.clipTag : st.stillTag}
             </span>
@@ -135,9 +135,9 @@ export function StudioShotCard({
               disabled={!!busyAction || !shot.dialogue}
               className="rounded-lg px-2 py-1.5 text-[11px] font-medium"
               style={{
-                background: shot.lip_sync ? "var(--aurora-accent)" : "var(--aurora-chip)",
-                border: `1px solid ${shot.lip_sync ? "var(--aurora-accent)" : "var(--aurora-border)"}`,
-                color: shot.lip_sync ? "#FFFFFF" : "var(--aurora-fg1)",
+                background: shot.lip_sync ? "var(--aurora-send-bg)" : "var(--aurora-chip)",
+                border: `1px solid ${shot.lip_sync ? "var(--aurora-send-bg)" : "var(--aurora-border)"}`,
+                color: shot.lip_sync ? "var(--aurora-send-fg)" : "var(--aurora-fg1)",
                 cursor: "pointer",
                 opacity: !shot.dialogue ? 0.5 : 1,
               }}

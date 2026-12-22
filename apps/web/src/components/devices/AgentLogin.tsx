@@ -134,10 +134,10 @@ export function AgentLoginModal({ device, onClose }: { device: { id: string; nam
 
   const badge = (s?: LoginState) => {
     if (!s) return { text: "…", color: "var(--aurora-fg4)" };
-    if (s.state === "logged_in") return { text: t.devices.loginStateIn, color: "#34d399" };
+    if (s.state === "logged_in") return { text: t.devices.loginStateIn, color: "var(--aurora-success)" };
     if (s.state === "missing") return { text: t.devices.loginStateMissing, color: "var(--aurora-fg4)" };
     if (s.state === "unsupported") return { text: t.devices.loginStateUnsupported, color: "var(--aurora-fg4)" };
-    return { text: t.devices.loginStateOut, color: "#fbbf24" };
+    return { text: t.devices.loginStateOut, color: "var(--aurora-warn)" };
   };
 
   return (
@@ -147,7 +147,7 @@ export function AgentLoginModal({ device, onClose }: { device: { id: string; nam
         position: "fixed",
         inset: 0,
         zIndex: 90,
-        background: "rgba(10,8,20,0.65)",
+        background: "rgba(0, 0, 0, 0.56)",
         backdropFilter: "blur(6px)",
         display: "flex",
         alignItems: "center",
@@ -177,7 +177,7 @@ export function AgentLoginModal({ device, onClose }: { device: { id: string; nam
               <Skeleton width="100%" height={68} radius={14} />
             </div>
           )}
-          {error && <div style={{ fontSize: 13, color: "#f87171" }}>{error}</div>}
+          {error && <div style={{ fontSize: 13, color: "var(--aurora-danger)" }}>{error}</div>}
 
           {!loading && !error && (
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -218,7 +218,7 @@ export function AgentLoginModal({ device, onClose }: { device: { id: string; nam
 
                     {s?.state === "missing" && <div style={{ fontSize: 12, color: "var(--aurora-fg4)" }}>{t.devices.loginMissingHint}</div>}
                     {s?.detail && !isWaiting && s.state !== "logged_in" && (
-                      <div style={{ fontSize: 12, color: s.state === "failed" ? "#f87171" : "var(--aurora-fg4)" }}>{s.detail}</div>
+                      <div style={{ fontSize: 12, color: s.state === "failed" ? "var(--aurora-danger)" : "var(--aurora-fg4)" }}>{s.detail}</div>
                     )}
                     {a.id === "agy" && s?.state === "logged_out" && (
                       <div style={{ fontSize: 12, color: "var(--aurora-fg4)" }}>{t.devices.loginAgyHint}</div>
@@ -234,7 +234,7 @@ export function AgentLoginModal({ device, onClose }: { device: { id: string; nam
                             {t.devices.loginCopyLink}
                           </Btn>
                           {left !== null && (
-                            <span style={{ fontSize: 12, color: left < 20 ? "#fbbf24" : "var(--aurora-fg4)", marginLeft: "auto" }}>
+                            <span style={{ fontSize: 12, color: left < 20 ? "var(--aurora-warn)" : "var(--aurora-fg4)", marginLeft: "auto" }}>
                               {fmt(t.devices.loginLeft, { s: String(left) })}
                             </span>
                           )}
@@ -252,7 +252,7 @@ export function AgentLoginModal({ device, onClose }: { device: { id: string; nam
                                   color: "var(--aurora-fg1)",
                                   padding: "6px 12px",
                                   borderRadius: 10,
-                                  background: "rgba(255,255,255,0.06)",
+                                  background: "var(--aurora-chip)",
                                 }}
                               >
                                 {s.user_code}
@@ -295,7 +295,7 @@ export function AgentLoginModal({ device, onClose }: { device: { id: string; nam
                         )}
                       </>
                     )}
-                    {isWaiting && expired && <div style={{ fontSize: 12, color: "#fbbf24" }}>{t.devices.loginExpired}</div>}
+                    {isWaiting && expired && <div style={{ fontSize: 12, color: "var(--aurora-warn)" }}>{t.devices.loginExpired}</div>}
                   </div>
                 );
               })}

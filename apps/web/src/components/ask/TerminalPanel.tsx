@@ -60,10 +60,10 @@ export function TerminalPanel({ deviceId, cwd, isZh }: { deviceId: string; cwd: 
       const styles = getComputedStyle(document.documentElement);
       const cssVar = (name: string, fallback: string) => styles.getPropertyValue(name).trim() || fallback;
       const resolvedMono = cssVar("--font-mono", "var(--font-mono)");
-      const codeBg = cssVar("--aurora-code-bg", "#111827");
-      const codeFg = cssVar("--aurora-code-fg", "#F5F5F2");
-      const accent = cssVar("--aurora-accent", "#2563EB");
-      const selectionBg = cssVar("--aurora-accent-soft", "rgba(37, 99, 235, 0.25)");
+      const codeBg = cssVar("--aurora-code-bg", "#1C1C1E");
+      const codeFg = cssVar("--aurora-code-fg", "#F5F5F7");
+      const accent = cssVar("--aurora-accent", "#0071E3");
+      const selectionBg = cssVar("--aurora-accent-soft", "rgba(0, 113, 227, 0.25)");
       const term = new Terminal({
         fontFamily: resolvedMono,
         fontSize: 12.5,

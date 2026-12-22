@@ -186,7 +186,7 @@ export function LocalServerCard({
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <span style={{ fontSize: 13.5, fontWeight: 600, color: "var(--aurora-fg1)" }}>单机模式</span>
             {st?.running && (
-              <span style={{ fontSize: 10.5, padding: "1px 6px", borderRadius: 4, background: "rgba(16,185,129,0.14)", color: "#10B981", fontWeight: 600 }}>
+              <span style={{ fontSize: 10.5, padding: "1px 6px", borderRadius: 4, background: "var(--aurora-success-soft)", color: "var(--aurora-success)", fontWeight: 600 }}>
                 运行中
               </span>
             )}
@@ -204,10 +204,10 @@ export function LocalServerCard({
         </div>
       )}
       {error && (
-        <div style={{ fontSize: 12, color: "#DC2626", whiteSpace: "pre-wrap", wordBreak: "break-word", lineHeight: 1.5 }}>{error}</div>
+        <div style={{ fontSize: 12, color: "var(--aurora-danger)", whiteSpace: "pre-wrap", wordBreak: "break-word", lineHeight: 1.5 }}>{error}</div>
       )}
       {migrateMsg && (
-        <div style={{ fontSize: 12, color: "#10B981", whiteSpace: "pre-wrap", wordBreak: "break-word", lineHeight: 1.5 }}>{migrateMsg}</div>
+        <div style={{ fontSize: 12, color: "var(--aurora-success)", whiteSpace: "pre-wrap", wordBreak: "break-word", lineHeight: 1.5 }}>{migrateMsg}</div>
       )}
 
       {showMobileConnect && using && hasMobileConnect && (
@@ -324,7 +324,7 @@ function btn(primary: boolean): React.CSSProperties {
     fontWeight: 600,
     cursor: "pointer",
     border: primary ? "none" : "1px solid var(--aurora-border)",
-    background: primary ? "var(--aurora-accent)" : "transparent",
-    color: primary ? "#fff" : "var(--aurora-fg2)",
+    background: primary ? "var(--aurora-send-bg)" : "transparent",
+    color: primary ? "var(--aurora-send-fg)" : "var(--aurora-fg2)",
   };
 }

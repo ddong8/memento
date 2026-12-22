@@ -82,11 +82,11 @@ export function PersonaRulesTab({
           onClick={() => onChangePriorityFilter("P0")}
           className={`px-2.5 py-1 rounded-lg font-mono transition-all flex items-center gap-1.5 border shrink-0 whitespace-nowrap cursor-pointer ${
             priorityFilter === "P0"
-              ? "bg-[#EF4444]/15 text-[#EF4444] border-[#EF4444]/50 font-bold shadow-2xs"
-              : "bg-[var(--aurora-surface-solid)] border-[var(--aurora-border)] text-[#EF4444]/85"
+              ? "bg-[var(--aurora-danger-soft)] text-[var(--aurora-danger)] border-[var(--aurora-danger)]/50 font-bold shadow-2xs"
+              : "bg-[var(--aurora-surface-solid)] border-[var(--aurora-border)] text-[var(--aurora-danger)]/85"
           }`}
         >
-          <span className="w-1.5 h-1.5 rounded-full bg-[#EF4444]" />
+          <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-danger)]" />
           <span>{fmt(p.filterP0, { count: priorityCounts.p0 })}</span>
         </button>
         <button
@@ -94,8 +94,8 @@ export function PersonaRulesTab({
           onClick={() => onChangePriorityFilter("P1")}
           className={`px-2.5 py-1 rounded-lg font-mono transition-all flex items-center gap-1.5 border shrink-0 whitespace-nowrap cursor-pointer ${
             priorityFilter === "P1"
-              ? "bg-[#F59E0B]/15 text-[#D97706] border-[#F59E0B]/50 font-bold shadow-2xs"
-              : "bg-[var(--aurora-surface-solid)] border-[var(--aurora-border)] text-[#D97706]/85"
+              ? "bg-[var(--aurora-warn-soft)] text-[var(--aurora-warn)] border-[var(--aurora-warn)]/50 font-bold shadow-2xs"
+              : "bg-[var(--aurora-surface-solid)] border-[var(--aurora-border)] text-[var(--aurora-warn)]/85"
           }`}
         >
           <span>{fmt(p.filterP1, { count: priorityCounts.p1 })}</span>
@@ -105,8 +105,8 @@ export function PersonaRulesTab({
           onClick={() => onChangePriorityFilter("P2")}
           className={`px-2.5 py-1 rounded-lg font-mono transition-all flex items-center gap-1.5 border shrink-0 whitespace-nowrap cursor-pointer ${
             priorityFilter === "P2"
-              ? "bg-[#10B981]/15 text-[#059669] border-[#10B981]/50 font-bold shadow-2xs"
-              : "bg-[var(--aurora-surface-solid)] border-[var(--aurora-border)] text-[#059669]/85"
+              ? "bg-[var(--aurora-success-soft)] text-[var(--aurora-success)] border-[var(--aurora-success)]/50 font-bold shadow-2xs"
+              : "bg-[var(--aurora-surface-solid)] border-[var(--aurora-border)] text-[var(--aurora-success)]/85"
           }`}
         >
           <span>{fmt(p.filterP2, { count: priorityCounts.p2 })}</span>
@@ -116,9 +116,9 @@ export function PersonaRulesTab({
           onClick={() =>
             onRunRedlinePreset(SANDBOX_PRESETS[0].prompt, SANDBOX_PRESETS[0].scenario)
           }
-          className="ml-auto text-[11px] font-mono px-2.5 py-1 rounded-lg bg-[var(--aurora-surface-solid)] hover:bg-[#EF4444]/12 text-[#EF4444] border border-[#EF4444]/35 flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer"
+          className="ml-auto text-[11px] font-mono px-2.5 py-1 rounded-lg bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-danger-soft)] text-[var(--aurora-danger)] border border-[var(--aurora-danger)]/35 flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer"
         >
-          <span className="w-1.5 h-1.5 rounded-full bg-[#EF4444]" />
+          <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-danger)]" />
           <span>{p.verifyRedline}</span>
         </button>
       </div>
@@ -133,7 +133,7 @@ export function PersonaRulesTab({
               <div className="flex items-center gap-2 min-w-0">
                 <div
                   className="w-6 h-6 rounded-lg flex items-center justify-center shadow-xs shrink-0"
-                  style={{ backgroundColor: `${sec.accent}16`, color: sec.accent }}
+                  style={{ backgroundColor: `color-mix(in srgb, ${sec.accent} 12%, transparent)`, color: sec.accent }}
                 >
                   <Icon name={sec.icon} size={13} />
                 </div>
@@ -143,13 +143,13 @@ export function PersonaRulesTab({
                   </h3>
                   <span
                     className="text-[11px] font-mono px-1.5 py-0.5 rounded-full font-medium"
-                    style={{ backgroundColor: `${sec.accent}15`, color: sec.accent }}
+                    style={{ backgroundColor: `color-mix(in srgb, ${sec.accent} 12%, transparent)`, color: sec.accent }}
                   >
                     {sec.badge}
                   </span>
                   <span
                     className="text-[11px] font-mono px-2 py-0.5 rounded-full border border-[var(--aurora-border)] hidden sm:inline-flex items-center gap-1"
-                    style={{ backgroundColor: `${sec.accent}10`, color: sec.accent }}
+                    style={{ backgroundColor: `color-mix(in srgb, ${sec.accent} 9%, transparent)`, color: sec.accent }}
                   >
                     <span>{p.posePrefix}</span>
                     <strong className="font-semibold">{poseByDim(sec.dimension)}</strong>
@@ -216,9 +216,9 @@ export function PersonaRulesTab({
                 const priorityBorderColor = isSelected
                   ? "var(--aurora-accent)"
                   : isP0
-                    ? "#EF4444"
+                    ? "var(--aurora-danger)"
                     : isP1
-                      ? "#F59E0B"
+                      ? "var(--aurora-warn)"
                       : sec.accent;
 
                 return (
@@ -241,15 +241,15 @@ export function PersonaRulesTab({
                           {itemIdx + 1})
                         </span>
                         {isP0 ? (
-                          <span className="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded-md bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30 leading-none">
+                          <span className="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded-md bg-[var(--aurora-danger-soft)] text-[var(--aurora-danger)] border border-[var(--aurora-danger)]/30 leading-none">
                             {p.badgeP0}
                           </span>
                         ) : isP1 ? (
-                          <span className="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded-md bg-[#F59E0B]/15 text-[#D97706] border border-[#F59E0B]/30 leading-none">
+                          <span className="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded-md bg-[var(--aurora-warn-soft)] text-[var(--aurora-warn)] border border-[var(--aurora-warn)]/30 leading-none">
                             {p.badgeP1}
                           </span>
                         ) : (
-                          <span className="text-[11px] font-mono font-medium px-1.5 py-0.5 rounded-md bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30 leading-none">
+                          <span className="text-[11px] font-mono font-medium px-1.5 py-0.5 rounded-md bg-[var(--aurora-success-soft)] text-[var(--aurora-success)] border border-[var(--aurora-success)]/30 leading-none">
                             {p.badgeP2}
                           </span>
                         )}

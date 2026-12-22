@@ -84,7 +84,7 @@ function StepCard({
                 : undefined,
         boxShadow:
           step.status === "running"
-            ? "0 0 0 1px var(--aurora-border-strong), 0 6px 18px -8px rgba(15, 23, 42, 0.14)"
+            ? "0 0 0 1px var(--aurora-border-strong), 0 6px 18px -8px rgba(0, 0, 0, 0.14)"
             : undefined,
       }}
     >
@@ -193,8 +193,8 @@ function StepCard({
             marginTop: 6,
             color:
               step.workspace?.status === "applied" || step.workspace?.status === "unchanged"
-                ? "#10B981"
-                : "#D97706",
+                ? "var(--aurora-success)"
+                : "var(--aurora-warn)",
           }}
         >
           {ws}
@@ -205,7 +205,7 @@ function StepCard({
           style={{
             fontSize: 12,
             marginTop: 6,
-            color: step.status === "pending" ? "var(--aurora-fg3)" : "#DC2626",
+            color: step.status === "pending" ? "var(--aurora-fg3)" : "var(--aurora-danger)",
             lineHeight: 1.5,
             wordBreak: "break-word",
           }}
@@ -597,7 +597,9 @@ export default function PlanPage() {
               radius={16}
               style={{
                 border: `1px solid ${
-                  plan.status === "succeeded" ? "rgba(16,185,129,0.35)" : "rgba(245,158,11,0.35)"
+                  plan.status === "succeeded"
+                    ? "color-mix(in srgb, var(--aurora-success) 35%, transparent)"
+                    : "color-mix(in srgb, var(--aurora-warn) 35%, transparent)"
                 }`,
               }}
             >

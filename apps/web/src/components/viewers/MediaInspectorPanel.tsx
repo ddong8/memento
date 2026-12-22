@@ -729,7 +729,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
             ? "bg-[var(--aurora-nav-active-bg)] text-[var(--aurora-nav-active-fg)] border-[var(--aurora-border-strong)]"
             : "border-transparent bg-transparent text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]/75 hover:border-[var(--aurora-border)]"
         }`}
-        style={isCurrent ? { boxShadow: "var(--aurora-rim-top), 0 1px 2px rgba(15, 23, 42, 0.06)" } : undefined}
+        style={isCurrent ? { boxShadow: "var(--aurora-rim-top), 0 1px 2px rgba(0, 0, 0, 0.06)" } : undefined}
       >
         <span className="shrink-0 flex items-center justify-center">
           {getItemIcon(item.type)}
@@ -825,7 +825,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 <>
                   <div
                     className="inspector-pager h-8 box-border inline-flex items-center gap-0.5 px-0.5 rounded-[9px] border border-[var(--aurora-border-strong)] bg-[var(--aurora-surface-solid)] shrink-0"
-                    style={{ boxShadow: "var(--aurora-rim-top), 0 1px 2px rgba(15, 23, 42, 0.06)" }}
+                    style={{ boxShadow: "var(--aurora-rim-top), 0 1px 2px rgba(0, 0, 0, 0.06)" }}
                   >
                     <button
                       type="button"

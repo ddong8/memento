@@ -123,6 +123,7 @@ export default function LoginPage() {
         justifyContent: "center",
         padding: "calc(56px + env(safe-area-inset-top, 0px)) 20px calc(24px + env(safe-area-inset-bottom, 0px))",
         position: "relative",
+        background: "var(--aurora-bg-grouped)",
       }}
     >
       <div className="app-region-drag" aria-hidden="true" style={{ position: "fixed", top: 0, left: 0, right: 0, height: 48, zIndex: 10 }} />
@@ -202,7 +203,7 @@ export default function LoginPage() {
                 borderRadius: 8,
                 border: "none",
                 cursor: "pointer",
-                boxShadow: effectiveTab === "wechat" ? "0 1px 3px rgba(15,23,42,0.08)" : "none",
+                boxShadow: effectiveTab === "wechat" ? "0 1px 3px rgba(0, 0, 0, 0.08)" : "none",
                 transition: "background-color 150ms ease, color 150ms ease, box-shadow 150ms ease",
               }}
             >
@@ -227,7 +228,7 @@ export default function LoginPage() {
                 borderRadius: 8,
                 border: "none",
                 cursor: "pointer",
-                boxShadow: effectiveTab === "password" ? "0 1px 3px rgba(15,23,42,0.08)" : "none",
+                boxShadow: effectiveTab === "password" ? "0 1px 3px rgba(0, 0, 0, 0.08)" : "none",
                 transition: "background-color 150ms ease, color 150ms ease, box-shadow 150ms ease",
               }}
             >

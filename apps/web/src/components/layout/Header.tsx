@@ -41,6 +41,16 @@ export default function Header({ onMenuToggle, className = "" }: { onMenuToggle:
   }, [isMacDesktop]);
 
   const needsMacTrafficLightPad = isMacDesktop && !macFullScreen;
+  const isStageRoute = Boolean(
+    pathname &&
+      (pathname === "/memory" ||
+        pathname === "/memory/persona" ||
+        pathname.startsWith("/memory/persona/") ||
+        pathname === "/skills" ||
+        pathname.startsWith("/skills/")),
+  );
+  const isAskRoute = Boolean(pathname && (pathname === "/ask" || pathname.startsWith("/ask/")));
+  const isGroupedRoute = !isAskRoute && !isStageRoute;
 
   const pageMeta = (() => {
     if (!pathname) return { title: t.app.title, icon: "sparkles" as const };
@@ -72,15 +82,13 @@ export default function Header({ onMenuToggle, className = "" }: { onMenuToggle:
 
   return (
     <header
-      className={`memento-glass-chrome memento-glass-bar pt-[env(safe-area-inset-top,0px)] h-[calc(2.75rem+env(safe-area-inset-top,0px))] sm:h-[calc(3rem+env(safe-area-inset-top,0px))] flex items-center justify-between ${
+      data-grouped={isGroupedRoute ? "1" : "0"}
+      className={`memento-header-bar memento-glass-bar pt-[env(safe-area-inset-top,0px)] h-[calc(2.75rem+env(safe-area-inset-top,0px))] sm:h-[calc(3rem+env(safe-area-inset-top,0px))] flex items-center justify-between ${
         needsMacTrafficLightPad
           ? "pl-[86px] pr-3 sm:pr-5 md:pr-7 lg:pl-7"
           : "px-3 sm:px-5 md:px-7"
       } fixed top-0 left-0 ${collapsed ? "lg:left-[68px]" : "lg:left-60"} right-0 z-20 transition-[left] duration-200 ease-in-out ${isDesktopApp ? "app-region-drag" : ""} ${className}`}
       style={{
-        background: "var(--aurora-bg)",
-        backdropFilter: "var(--aurora-blur)",
-        WebkitBackdropFilter: "var(--aurora-blur)",
         borderBottom: "1px solid var(--aurora-border)",
       }}
     >

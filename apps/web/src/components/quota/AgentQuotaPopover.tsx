@@ -308,7 +308,7 @@ export function AgentQuotaPopover({
           display: "flex",
           flexDirection: "column",
           overflow: "hidden",
-          boxShadow: "0 24px 56px -12px rgba(15, 23, 42, 0.34), 0 4px 14px -4px rgba(15, 23, 42, 0.12)",
+          boxShadow: "0 24px 56px -12px rgba(0, 0, 0, 0.34), 0 4px 14px -4px rgba(0, 0, 0, 0.12)",
           border: "1px solid var(--aurora-border-strong)",
           background: "var(--aurora-surface-solid)",
           zIndex: 10,

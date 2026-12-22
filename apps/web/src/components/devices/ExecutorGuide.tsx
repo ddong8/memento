@@ -113,8 +113,8 @@ export function ExecutorGuide() {
             <pre
               style={{
                 margin: 0,
-                background: "#111827",
-                color: "#34D399",
+                background: "#1C1C1E",
+                color: "#34D860",
                 borderRadius: 12,
                 padding: "14px 96px 14px 14px",
                 fontSize: 12,
@@ -132,7 +132,7 @@ export function ExecutorGuide() {
               </Btn>
             </div>
           </div>
-          {token === "" && <div style={{ fontSize: 12, color: "#F59E0B" }}>{t.devices.executorNoToken}</div>}
+          {token === "" && <div style={{ fontSize: 12, color: "var(--aurora-warn)" }}>{t.devices.executorNoToken}</div>}
           <div style={{ fontSize: 12, lineHeight: 1.6, color: "var(--aurora-fg4)" }}>{t.devices.executorNote}</div>
         </div>
       )}

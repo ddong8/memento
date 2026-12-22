@@ -717,22 +717,22 @@ export const ChatBubble = memo(function ChatBubble({
                   borderRadius: 999,
                   background:
                     msg.status === "failed" || (typeof msg.exit_code === "number" && msg.exit_code !== 0)
-                      ? "rgba(239, 68, 68, 0.12)"
+                      ? "var(--aurora-danger-soft)"
                       : msg.status === "running"
-                      ? "rgba(59, 130, 246, 0.12)"
-                      : "rgba(16, 185, 129, 0.12)",
+                      ? "var(--aurora-accent-soft)"
+                      : "var(--aurora-success-soft)",
                   color:
                     msg.status === "failed" || (typeof msg.exit_code === "number" && msg.exit_code !== 0)
-                      ? "#EF4444"
+                      ? "var(--aurora-danger)"
                       : msg.status === "running"
-                      ? "#3B82F6"
-                      : "#10B981",
+                      ? "var(--aurora-accent)"
+                      : "var(--aurora-success)",
                   border: `1px solid ${
                     msg.status === "failed" || (typeof msg.exit_code === "number" && msg.exit_code !== 0)
-                      ? "rgba(239, 68, 68, 0.25)"
+                      ? "color-mix(in srgb, var(--aurora-danger) 28%, transparent)"
                       : msg.status === "running"
-                      ? "rgba(59, 130, 246, 0.25)"
-                      : "rgba(16, 185, 129, 0.25)"
+                      ? "color-mix(in srgb, var(--aurora-accent) 28%, transparent)"
+                      : "color-mix(in srgb, var(--aurora-success) 28%, transparent)"
                   }`,
                 }}
               >
@@ -759,7 +759,7 @@ export const ChatBubble = memo(function ChatBubble({
                 cursor: "pointer",
                 padding: "2px 6px",
                 borderRadius: 4,
-                color: copied ? "#10B981" : "var(--aurora-fg4)",
+                color: copied ? "var(--aurora-success)" : "var(--aurora-fg4)",
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 4,
@@ -778,10 +778,10 @@ export const ChatBubble = memo(function ChatBubble({
                 marginBottom: 6,
                 padding: "4px 8px",
                 borderRadius: 6,
-                background: "rgba(239, 68, 68, 0.08)",
-                border: "1px solid rgba(239, 68, 68, 0.2)",
+                background: "var(--aurora-danger-soft)",
+                border: "1px solid color-mix(in srgb, var(--aurora-danger) 24%, transparent)",
                 fontSize: 11,
-                color: "#EF4444",
+                color: "var(--aurora-danger)",
                 fontFamily: "var(--font-mono)",
               }}
             >

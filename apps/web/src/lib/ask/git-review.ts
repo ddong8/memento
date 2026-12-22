@@ -182,7 +182,7 @@ export const HANDOFF_MODE_OPTIONS: HandoffModeOption[] = [
     id: "ai",
     label: "AI 编排",
     enLabel: "AI Orchestrator",
-    accent: "#2563EB",
+    accent: "#0071E3",
     descZh: "跨设备调度与全量记忆工具编排",
     descEn: "Cross-device & memory orchestration",
   },

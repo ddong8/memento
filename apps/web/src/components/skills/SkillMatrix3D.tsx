@@ -74,7 +74,7 @@ interface SkillMatrix3DProps {
 }
 
 const TERMINAL_TARGETS = [
-  { id: "claude_code", label: "Claude Code", color: 0xd97706, colorHex: "#D97706" },
+  { id: "claude_code", label: "Claude Code", color: 0xc85103, colorHex: "#C85103" },
   { id: "antigravity", label: "Antigravity", color: 0x0071e3, colorHex: "#0071E3" },
   { id: "codex", label: "Codex", color: 0x007d4f, colorHex: "#007D4F" },
   { id: "workbuddy", label: "WorkBuddy", color: 0x0d9488, colorHex: "#0D9488" },
@@ -120,8 +120,8 @@ function createSkillTextSprite(title: string, version: number, isPublished: bool
       ctx.fill();
 
       const accentHex = isPublished
-        ? (isDark ? "#34C759" : "#007D4F")
-        : (isDark ? "#F59E0B" : "#AD5200");
+        ? (isDark ? "#34D860" : "#007D4F")
+        : (isDark ? "#FFB340" : "#AD5200");
       ctx.strokeStyle = accentHex;
       ctx.lineWidth = 1.8;
       ctx.stroke();
@@ -312,7 +312,7 @@ function SkillMatrix3DInner({
     const ambientLight = new AmbientLight(0xffffff, isDark ? 0.78 : 1.38);
     scene.add(ambientLight);
 
-    const centerPointLight = new PointLight(isDark ? 0x38bdf8 : 0x0071e3, isDark ? 3.6 : 2.0, 24);
+    const centerPointLight = new PointLight(isDark ? 0x70bcff : 0x0071e3, isDark ? 3.6 : 2.0, 24);
     centerPointLight.position.set(0, 2.2, 0);
     scene.add(centerPointLight);
 
@@ -320,7 +320,7 @@ function SkillMatrix3DInner({
     blueDirLight.position.set(4, 10, 6);
     scene.add(blueDirLight);
 
-    const warmRimLight = new DirectionalLight(isDark ? 0xd97706 : 0xe2e8f0, isDark ? 0.75 : 0.88);
+    const warmRimLight = new DirectionalLight(isDark ? 0xffb340 : 0xe5e5ea, isDark ? 0.75 : 0.88);
     warmRimLight.position.set(-5, 6, -5);
     scene.add(warmRimLight);
 
@@ -354,7 +354,7 @@ function SkillMatrix3DInner({
 
     const midRingGeo = new RingGeometry(2.18, 2.23, 72);
     const midRingMat = new MeshBasicMaterial({
-      color: isDark ? 0x38bdf8 : 0x8e8e93,
+      color: isDark ? 0x64d2ff : 0x8e8e93,
       side: DoubleSide,
       transparent: true,
       opacity: isDark ? 0.30 : 0.32,
@@ -366,7 +366,7 @@ function SkillMatrix3DInner({
 
     const innerHubGeo = new RingGeometry(0.65, 0.78, 48);
     const innerHubMat = new MeshBasicMaterial({
-      color: isDark ? 0x10b981 : 0x007d4f,
+      color: isDark ? 0x34d860 : 0x007d4f,
       side: DoubleSide,
       transparent: true,
       opacity: isDark ? 0.45 : 0.36,
@@ -389,7 +389,7 @@ function SkillMatrix3DInner({
     }
     dustGeo.setAttribute("position", new BufferAttribute(dustPos, 3));
     const dustMat = new PointsMaterial({
-      color: isDark ? 0x93c5fd : 0x8e8e93,
+      color: isDark ? 0x70bcff : 0x8e8e93,
       size: isDark ? 0.08 : 0.075,
       transparent: true,
       opacity: isDark ? 0.50 : 0.36,
@@ -412,7 +412,7 @@ function SkillMatrix3DInner({
     const sharedRimGeo = new TorusGeometry(0.57, 0.028, 16, 48);
     const sharedPillarGeo = new CylinderGeometry(0.38, 0.5, 1.35, 24, 1, true);
     const sharedBeaconGeo = new OctahedronGeometry(0.18, 0);
-    const railCenterColor = new Color(isDark ? 0x38bdf8 : 0x8e8e93);
+    const railCenterColor = new Color(isDark ? 0x64d2ff : 0x8e8e93);
 
     TERMINAL_TARGETS.forEach((target, idx) => {
       const angle = (idx / TERMINAL_TARGETS.length) * Math.PI * 2;
@@ -510,7 +510,7 @@ function SkillMatrix3DInner({
     const beamPositions = new Float32Array(TERMINAL_TARGETS.length * 6);
     beamGeo.setAttribute("position", new BufferAttribute(beamPositions, 3));
     const beamMat = new LineBasicMaterial({
-      color: isDark ? 0x38bdf8 : 0x0071e3,
+      color: isDark ? 0x70bcff : 0x0071e3,
       transparent: true,
       opacity: isDark ? 0.22 : 0.26,
       blending: stageBlending,
@@ -1029,8 +1029,8 @@ function SkillMatrix3DInner({
 
       const isPub = skill.status === "published";
       const coreColor = isPub
-        ? (isDark ? 0x10b981 : 0x007d4f)
-        : (isDark ? 0xf59e0b : 0xad5200);
+        ? (isDark ? 0x34d860 : 0x007d4f)
+        : (isDark ? 0xffb340 : 0xad5200);
 
       const geo =
         idx % 3 === 0 ? sharedGeos.oct : idx % 3 === 1 ? sharedGeos.dodec : sharedGeos.icosa;
@@ -1107,7 +1107,7 @@ function SkillMatrix3DInner({
           >
             <div
               className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full animate-pulse ${
-                isDark ? "bg-[#F59E0B]" : "bg-[#AD5200]"
+                isDark ? "bg-[#FFB340]" : "bg-[#AD5200]"
               }`}
             />
             <span className="text-[11px] sm:text-xs font-bold tracking-wide">
@@ -1125,7 +1125,7 @@ function SkillMatrix3DInner({
           >
             <span
               className={`w-1.5 h-1.5 rounded-full breathing-glow-emerald ${
-                isDark ? "bg-[#34C759]" : "bg-[#007D4F]"
+                isDark ? "bg-[#34D860]" : "bg-[#007D4F]"
               }`}
             />
             <span className="hidden sm:inline">已同步到 5 个工具</span>
@@ -1220,10 +1220,10 @@ function SkillMatrix3DInner({
               className={`w-2.5 h-2.5 rounded-full shrink-0 ${
                 hoveredSkill.status === "published"
                   ? isDark
-                    ? "bg-[#34C759]"
+                    ? "bg-[#34D860]"
                     : "bg-[#007D4F]"
                   : isDark
-                    ? "bg-[#F59E0B]"
+                    ? "bg-[#FFB340]"
                     : "bg-[#AD5200]"
               }`}
             />
@@ -1236,10 +1236,10 @@ function SkillMatrix3DInner({
                   className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md font-bold leading-none ${
                     hoveredSkill.status === "published"
                       ? isDark
-                        ? "bg-[#34C759]/20 text-[#34C759]"
+                        ? "bg-[#34D860]/20 text-[#34D860]"
                         : "bg-[#007D4F]/12 text-[#007D4F]"
                       : isDark
-                        ? "bg-[#F59E0B]/20 text-[#F59E0B]"
+                        ? "bg-[#FFB340]/20 text-[#FFB340]"
                         : "bg-[#AD5200]/12 text-[#AD5200]"
                   }`}
                 >

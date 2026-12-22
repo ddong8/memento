@@ -42,7 +42,7 @@ export function PersonaMatrixTab({
             <span className="font-bold text-xs sm:text-sm text-[var(--aurora-fg1)]">
               {p.matrixTitle}
             </span>
-            <span className="text-[11px] font-medium text-[#10B981] bg-[rgba(16,185,129,0.12)] px-2 py-0.5 rounded-full">
+            <span className="text-[11px] font-medium text-[var(--aurora-success)] bg-[var(--aurora-success-soft)] px-2 py-0.5 rounded-full">
               {p.matrixGuardBadge}
             </span>
           </div>
@@ -126,8 +126,8 @@ export function PersonaMatrixTab({
                         </span>
                       </div>
                       {on && !absent && (
-                        <span className="flex items-center gap-1 text-[11px] text-[#10B981] font-medium bg-[rgba(16,185,129,0.12)] px-1.5 py-0.5 rounded-full">
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+                        <span className="flex items-center gap-1 text-[11px] text-[var(--aurora-success)] font-medium bg-[var(--aurora-success-soft)] px-1.5 py-0.5 rounded-full">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-success)]" />
                           {p.matrixInjected}
                         </span>
                       )}

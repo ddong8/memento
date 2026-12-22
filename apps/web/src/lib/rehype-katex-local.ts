@@ -126,7 +126,7 @@ export function renderKatexHtml(
   tex: string,
   displayMode: boolean,
   macros: Readonly<Record<string, string>>,
-  errorColor = "var(--aurora-danger, #DC2626)",
+  errorColor = "var(--aurora-danger, #D70015)",
 ): string {
   try {
     return katex.renderToString(tex, {

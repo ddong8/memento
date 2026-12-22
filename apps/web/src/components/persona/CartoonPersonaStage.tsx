@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import CartoonAvatarGraphic from "./CartoonAvatarGraphic";
 import { Icon } from "@/components/aurora/Icon";
 import type { AvatarSettings } from "@/lib/api-client";
+import { useTheme } from "@/lib/theme-context";
 
 interface CartoonPersonaStageProps {
   activeDimension: string;
@@ -43,10 +44,15 @@ export default function CartoonPersonaStage({
   onToggle3D,
   className = "",
 }: CartoonPersonaStageProps) {
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
   const presetId = avatarSettings?.preset_id || "geek_male";
   const customPhotoUrl = avatarSettings?.custom_photo_url || null;
-  const themeColor = avatarSettings?.theme_color || "#2563EB";
+  const themeColor = avatarSettings?.theme_color || "#0071E3";
   const [avatarSize, setAvatarSize] = useState(210);
+  const hudPillBg = isDark
+    ? "bg-[#1C1C1E]/80 border-white/14 text-[#F5F5F7] hover:bg-[#2C2C2E]/90"
+    : "bg-white/90 border-black/10 text-[#1D1D1F] hover:bg-white shadow-sm";
 
   useEffect(() => {
     const syncSize = () => {
@@ -59,7 +65,9 @@ export default function CartoonPersonaStage({
 
   return (
     <div
-      className={`relative w-full h-full min-h-0 rounded-3xl overflow-hidden select-none border border-[var(--aurora-border)] bg-[#0B0D18] shadow-2xl flex flex-col justify-between ${className}`}
+      className={`relative w-full h-full min-h-0 rounded-3xl overflow-hidden select-none border border-[var(--aurora-border)] ${
+        isDark ? "bg-[#141416] shadow-2xl" : "bg-[#F5F5F7] shadow-sm"
+      } flex flex-col justify-between ${className}`}
     >
       {/* 顶部状态栏与模式控制 Dock */}
       <div className="relative z-10 p-2.5 sm:p-4 flex items-center justify-between gap-1.5 sm:gap-2 flex-nowrap overflow-hidden pointer-events-auto">
@@ -67,7 +75,7 @@ export default function CartoonPersonaStage({
           <button
             type="button"
             onClick={onOpenAvatarCustomizer}
-            className="px-2.5 py-1 rounded-xl text-xs font-semibold backdrop-blur-md border border-white/20 bg-white/10 hover:bg-white/20 text-white flex items-center gap-1.5 transition-all shadow-md active:scale-95 cursor-pointer"
+            className={`px-2.5 py-1 rounded-xl text-xs font-semibold backdrop-blur-md border flex items-center gap-1.5 transition-all shadow-xs active:scale-95 cursor-pointer ${hudPillBg}`}
             aria-label="定制个人专属卡通立绘与性格特征"
           >
             <Icon name="user" size={13} />
@@ -81,7 +89,11 @@ export default function CartoonPersonaStage({
           <button
             type="button"
             onClick={onToggle3D}
-            className="px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-semibold transition-all backdrop-blur-md border bg-[#3186FF]/20 hover:bg-[#3186FF]/35 text-[#60A5FA] border-[#3186FF]/40 flex items-center gap-1 shadow-md active:scale-95 cursor-pointer"
+            className={`px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-semibold transition-all backdrop-blur-md border flex items-center gap-1 shadow-xs active:scale-95 cursor-pointer ${
+              isDark
+                ? "bg-[#70BCFF]/20 hover:bg-[#70BCFF]/30 text-[#70BCFF] border-[#70BCFF]/40"
+                : "bg-[#0071E3]/12 hover:bg-[#0071E3]/20 text-[#0066CC] border-[#0071E3]/30"
+            }`}
             aria-label="开启 3D 全息舞台"
           >
             <Icon name="cube" size={13} />
@@ -93,7 +105,11 @@ export default function CartoonPersonaStage({
               type="button"
               onClick={onSparkEvolution}
               aria-label="激发今日心智进化共鸣"
-              className="px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border bg-[#F59E0B]/18 hover:bg-[#F59E0B]/28 text-[#F59E0B] border-[#F59E0B]/40 flex items-center gap-1 shadow-md cursor-pointer"
+              className={`px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border flex items-center gap-1 shadow-xs cursor-pointer ${
+                isDark
+                  ? "bg-[#FFB340]/18 hover:bg-[#FFB340]/28 text-[#FFB340] border-[#FFB340]/38"
+                  : "bg-[#AD5200]/10 hover:bg-[#AD5200]/18 text-[#AD5200] border-[#AD5200]/30"
+              }`}
             >
               <Icon name="lightning" size={13} />
               <span className="hidden sm:inline">共鸣</span>
@@ -104,7 +120,7 @@ export default function CartoonPersonaStage({
             <button
               type="button"
               onClick={onToggleCollapse}
-              className="h-8 sm:h-auto px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-black/70 hover:bg-black/90 backdrop-blur-md border border-white/20 text-white flex items-center gap-1 shadow-md transition-all active:scale-95 cursor-pointer"
+              className={`h-8 sm:h-auto px-2.5 py-1 rounded-xl text-[11px] font-semibold backdrop-blur-md border flex items-center gap-1 shadow-xs transition-all active:scale-95 cursor-pointer ${hudPillBg}`}
               aria-label={isPanelCollapsed ? "打开右侧管理面板" : "铺满整屏"}
             >
               <Icon name={isPanelCollapsed ? "sidebar" : "maximize"} size={13} />
@@ -117,7 +133,7 @@ export default function CartoonPersonaStage({
             <button
               type="button"
               onClick={onToggleFullscreen}
-              className="hidden sm:inline-flex p-1.5 rounded-xl text-white/80 bg-black/65 hover:bg-black/90 backdrop-blur-md border border-white/20 hover:text-white shadow-md transition-all cursor-pointer"
+              className={`hidden sm:inline-flex p-1.5 rounded-xl backdrop-blur-md border shadow-xs transition-all cursor-pointer ${hudPillBg}`}
               aria-label="物理全屏"
             >
               <Icon name="command" size={12} />
@@ -159,21 +175,36 @@ export default function CartoonPersonaStage({
 
         {/* 形象标签与签名 */}
         <div className="mt-3 sm:mt-4 text-center z-10 max-w-sm px-2">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/5 border border-white/10 text-[11px] text-white/80">
-            <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-success)]/90" />
+          <div
+            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] ${
+              isDark
+                ? "bg-[#1C1C1E]/80 border-white/12 text-[#F5F5F7]/85"
+                : "bg-white/90 border-black/10 text-[#424245]"
+            }`}
+          >
+            <span
+              className="w-1.5 h-1.5 rounded-full"
+              style={{ backgroundColor: isDark ? "#34D860" : "#007D4F" }}
+            />
             <span>2D 模式</span>
           </div>
         </div>
       </div>
 
       {/* 底部五维心智神经特征快捷锚点 (点击下钻至对应心智分类) */}
-      <div className="relative z-10 p-2 sm:p-3 flex items-center justify-start sm:justify-center gap-1.5 sm:gap-2 overflow-x-auto scrollbar-none bg-black/40 backdrop-blur-md border-t border-white/10">
+      <div
+        className={`relative z-10 p-2 sm:p-3 flex items-center justify-start sm:justify-center gap-1.5 sm:gap-2 overflow-x-auto scrollbar-none backdrop-blur-md border-t ${
+          isDark
+            ? "bg-[#1C1C1E]/75 border-white/12"
+            : "bg-white/85 border-black/8"
+        }`}
+      >
         {[
-          { id: "brain", label: "铁律", count: ruleStats.ironLaws, color: "#EF4444" },
-          { id: "communication", label: "沟通风格", count: ruleStats.communication, color: "#06B6D4" },
-          { id: "tech", label: "架构偏好", count: ruleStats.tech, color: "#F59E0B" },
-          { id: "execution", label: "工作习惯", count: ruleStats.execution, color: "#10B981" },
-          { id: "project", label: "项目专属", count: ruleStats.project, color: "#0284C7" },
+          { id: "brain", label: "铁律", count: ruleStats.ironLaws, color: "#D70015" },
+          { id: "communication", label: "沟通风格", count: ruleStats.communication, color: "#0071A4" },
+          { id: "tech", label: "架构偏好", count: ruleStats.tech, color: "#AD5200" },
+          { id: "execution", label: "工作习惯", count: ruleStats.execution, color: "#007D4F" },
+          { id: "project", label: "项目专属", count: ruleStats.project, color: "#0071E3" },
         ].map((item) => {
           const isSelected = activeDimension === item.id;
           return (
@@ -183,12 +214,15 @@ export default function CartoonPersonaStage({
               onClick={() => onSelectDimension(item.id)}
               className={`shrink-0 whitespace-nowrap px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all flex items-center gap-1 border cursor-pointer ${
                 isSelected
-                  ? "bg-white/20 border-white text-white font-bold shadow-md"
-                  : "bg-white/5 border-white/10 text-white/75 hover:text-white hover:bg-white/10"
+                  ? "text-white font-bold shadow-sm"
+                  : isDark
+                    ? "bg-white/6 border-white/12 text-[#F5F5F7]/80 hover:text-[#F5F5F7] hover:bg-white/12"
+                    : "bg-black/[0.04] border-black/8 text-[#424245] hover:text-[#1D1D1F] hover:bg-black/[0.08]"
               }`}
+              style={isSelected ? { backgroundColor: item.color, borderColor: item.color } : undefined}
             >
               <span>{item.label}</span>
-              <span className="opacity-70 text-[11px]">({item.count})</span>
+              <span className="opacity-75 text-[11px]">({item.count})</span>
             </button>
           );
         })}

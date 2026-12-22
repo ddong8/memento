@@ -163,7 +163,7 @@ export default function PersonaPage() {
       </div>
 
       {vm.error && (
-        <Glass padding={8} radius={10} className="shrink-0" style={{ color: "#DC2626", fontSize: 11 }}>
+        <Glass padding={8} radius={10} className="shrink-0" style={{ color: "var(--aurora-danger)", fontSize: 11 }}>
           {vm.error}
         </Glass>
       )}
@@ -288,7 +288,7 @@ export default function PersonaPage() {
                   </div>
                   <div className="text-right">
                     <div className="text-[10px] text-[var(--aurora-fg4)]">{p.kpiTodayAbsorb}</div>
-                    <div className="text-xs font-bold text-[#10B981] font-mono mt-0.5">
+                    <div className="text-xs font-bold text-[var(--aurora-success)] font-mono mt-0.5">
                       +{vm.evolutionData.todayDocs || 1}{" "}
                       <span className="text-[10px] font-normal text-[var(--aurora-fg3)]">
                         {p.kpiItemsUnit}

@@ -138,7 +138,7 @@ export function Features() {
               overflow: "hidden",
               border: "1px solid var(--aurora-border-strong)",
               background: "var(--aurora-surface-solid)",
-              boxShadow: "0 24px 64px -26px rgba(15, 23, 42, 0.22)",
+              boxShadow: "0 24px 64px -26px rgba(0, 0, 0, 0.22)",
             }}
           >
             <img
@@ -159,7 +159,7 @@ export function Features() {
               maxWidth: 196,
               borderRadius: 22,
               padding: 5,
-              background: "#131620",
+              background: "#1C1C1E",
               border: "1px solid rgba(255, 255, 255, 0.16)",
               boxShadow: "0 24px 48px -12px rgba(0, 0, 0, 0.45)",
             }}
@@ -191,7 +191,7 @@ export function Features() {
               overflow: "hidden",
               border: "1px solid var(--aurora-border-strong)",
               background: "var(--aurora-surface-solid)",
-              boxShadow: "0 24px 64px -26px rgba(15, 23, 42, 0.22)",
+              boxShadow: "0 24px 64px -26px rgba(0, 0, 0, 0.22)",
             }}
           >
             <img

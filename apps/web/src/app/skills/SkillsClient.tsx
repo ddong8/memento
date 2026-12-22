@@ -405,7 +405,7 @@ export default function SkillsPage() {
           {/* Card Header */}
           <div className="flex items-start justify-between gap-2.5 pb-2.5 mb-2.5 border-b border-[var(--aurora-border)] min-w-0">
             <div className="flex items-center gap-2 min-w-0 flex-1">
-              <div className="w-7 h-7 rounded-xl flex items-center justify-center bg-[rgba(245,158,11,0.12)] text-[#F59E0B] shrink-0">
+              <div className="w-7 h-7 rounded-xl flex items-center justify-center bg-[var(--aurora-warn-soft)] text-[var(--aurora-warn)] shrink-0">
                 <Icon name="zap" size={15} />
               </div>
               <div className="min-w-0 flex-1">
@@ -458,7 +458,7 @@ export default function SkillsPage() {
               <div className="font-semibold text-[var(--aurora-warn)] mb-1">发现新版技能演进建议：</div>
               <p className="text-[var(--aurora-fg3)]">{str(update.reason)}</p>
               {showUpdate === id && (
-                <div className="mt-2 pt-2 border-t border-[rgba(217,119,6,0.2)] prose max-w-none text-xs">
+                <div className="mt-2 pt-2 border-t border-[var(--aurora-warn)]/25 prose max-w-none text-xs">
                   <MarkdownViewer content={str(update.body)} />
                 </div>
               )}
@@ -566,21 +566,21 @@ export default function SkillsPage() {
           ───────────────────────────────────────────────────────────── */}
       <div className="flex items-center justify-between gap-2 pb-1 border-b border-[var(--aurora-border)] shrink-0">
         <div className="hidden sm:flex items-center gap-2 min-w-0">
-          <div className="w-7 h-7 rounded-xl flex items-center justify-center bg-[rgba(245,158,11,0.12)] text-[#F59E0B] shadow-xs shrink-0">
+          <div className="w-7 h-7 rounded-xl flex items-center justify-center bg-[var(--aurora-warn-soft)] text-[var(--aurora-warn)] shadow-xs shrink-0">
             <Icon name="zap" size={16} />
           </div>
           <div className="flex items-center gap-1.5 min-w-0">
             <h1 className="text-xs sm:text-base font-bold text-[var(--aurora-fg1)] tracking-tight truncate">
               技能进化
             </h1>
-            <span className="text-[11px] px-2 py-0.5 rounded-full font-medium bg-[rgba(16,185,129,0.12)] text-[#10B981] hidden md:flex items-center gap-1 font-mono shrink-0">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+            <span className="text-[11px] px-2 py-0.5 rounded-full font-medium bg-[var(--aurora-success-soft)] text-[var(--aurora-success)] hidden md:flex items-center gap-1 font-mono shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-success)]" />
               已同步到 5 个工具
             </span>
           </div>
         </div>
         <div className="flex sm:hidden items-center gap-1.5 text-[11px] font-mono text-[var(--aurora-fg3)] min-w-0 truncate">
-          <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] shrink-0" />
+          <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-success)] shrink-0" />
           <span className="truncate">{published.length} 活跃 · {drafts.length} 草稿</span>
         </div>
 
@@ -613,7 +613,7 @@ export default function SkillsPage() {
       </div>
 
       {error && (
-        <Glass padding={8} radius={10} className="shrink-0" style={{ color: "#DC2626", fontSize: 11 }}>
+        <Glass padding={8} radius={10} className="shrink-0" style={{ color: "var(--aurora-danger)", fontSize: 11 }}>
           {error}
         </Glass>
       )}
@@ -824,12 +824,12 @@ export default function SkillsPage() {
                 <div className="p-2 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] flex items-center justify-between">
                   <div>
                     <div className="text-[11px] text-[var(--aurora-fg3)]">活跃上线技能</div>
-                    <div className="text-xs font-bold text-[#10B981] font-mono mt-0.5 tabular-nums">
+                    <div className="text-xs font-bold text-[var(--aurora-success)] font-mono mt-0.5 tabular-nums">
                       {published.length} <span className="text-[11px] font-normal text-[var(--aurora-fg3)]">个</span>
                     </div>
                   </div>
                   <div className="text-right">
-                    <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[rgba(16,185,129,0.1)] text-[#10B981]">
+                    <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-success-soft)] text-[var(--aurora-success)]">
                       Agent Skill
                     </span>
                   </div>
@@ -839,12 +839,12 @@ export default function SkillsPage() {
                 <div className="p-2 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] flex items-center justify-between">
                   <div>
                     <div className="text-[11px] text-[var(--aurora-fg3)]">待审草稿与演进</div>
-                    <div className="text-xs font-bold text-[#F59E0B] font-mono mt-0.5 tabular-nums">
+                    <div className="text-xs font-bold text-[var(--aurora-warn)] font-mono mt-0.5 tabular-nums">
                       {drafts.length} <span className="text-[11px] font-normal text-[var(--aurora-fg3)]">个</span>
                     </div>
                   </div>
                   <div className="text-right">
-                    <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[rgba(245,158,11,0.1)] text-[#F59E0B]">
+                    <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-warn-soft)] text-[var(--aurora-warn)]">
                       会话挖掘
                     </span>
                   </div>
@@ -939,11 +939,11 @@ export default function SkillsPage() {
             {/* Mobile compact single-row 3-column KPI strip inside scroll flow */}
             <div className="grid grid-cols-3 gap-1.5 lg:hidden">
               <div className="px-2.5 py-2 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-center min-w-0">
-                <div className="text-sm font-bold text-[#10B981] font-mono tabular-nums leading-tight">{published.length}</div>
+                <div className="text-sm font-bold text-[var(--aurora-success)] font-mono tabular-nums leading-tight">{published.length}</div>
                 <div className="text-[11px] text-[var(--aurora-fg3)] truncate mt-0.5">活跃技能</div>
               </div>
               <div className="px-2.5 py-2 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-center min-w-0">
-                <div className="text-sm font-bold text-[#F59E0B] font-mono tabular-nums leading-tight">{drafts.length}</div>
+                <div className="text-sm font-bold text-[var(--aurora-warn)] font-mono tabular-nums leading-tight">{drafts.length}</div>
                 <div className="text-[11px] text-[var(--aurora-fg3)] truncate mt-0.5">演进草稿</div>
               </div>
               <div className="px-2.5 py-2 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-center min-w-0">
@@ -1125,7 +1125,7 @@ export default function SkillsPage() {
             className="hidden lg:flex absolute right-4 top-1/2 -translate-y-1/2 z-30 px-3.5 py-2 rounded-2xl bg-[var(--aurora-surface-solid)]/95 hover:bg-[var(--aurora-surface-solid)] backdrop-blur-xl border border-[var(--aurora-border-strong)] text-[var(--aurora-fg1)] shadow-xl transition-all items-center gap-2 group text-xs font-mono animate-in slide-in-from-right duration-300 hover:scale-105 cursor-pointer"
             aria-label="展开右侧技能与 SOP 中枢"
           >
-            <Icon name="chevron_left" size={14} className="text-[#F59E0B] group-hover:-translate-x-0.5 transition-transform" />
+            <Icon name="chevron_left" size={14} className="text-[var(--aurora-warn)] group-hover:-translate-x-0.5 transition-transform" />
             <span className="font-semibold tracking-wide">展开控制台</span>
           </button>
         )}

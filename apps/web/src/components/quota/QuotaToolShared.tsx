@@ -24,11 +24,11 @@ export function QuotaToolErrorAlert({ message }: { message: string }) {
     <div
       style={{
         fontSize: 12,
-        color: "#EF4444",
-        background: "rgba(239, 68, 68, 0.08)",
+        color: "var(--aurora-danger)",
+        background: "var(--aurora-danger-soft)",
         padding: "8px 12px",
         borderRadius: 8,
-        border: "1px solid rgba(239, 68, 68, 0.2)",
+        border: "1px solid color-mix(in srgb, var(--aurora-danger) 24%, transparent)",
       }}
     >
       {message}

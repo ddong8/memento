@@ -408,8 +408,8 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
           <pre
             style={{
               display: "block",
-              background: "#111827",
-              color: "#34D399",
+              background: "#1C1C1E",
+              color: "#34D860",
               borderRadius: 12,
               padding: 14,
               fontSize: 12,
@@ -467,8 +467,8 @@ node packages/daemon/dist/cli.js install-service`}
                             fontWeight: 500,
                             padding: "2px 8px",
                             borderRadius: 9999,
-                            background: "rgba(148, 163, 184, 0.15)",
-                            border: "1px solid rgba(148, 163, 184, 0.2)",
+                            background: "var(--aurora-chip)",
+                            border: "1px solid var(--aurora-border)",
                           }}
                         >
                           {t.devices.archivedBadge}
@@ -480,11 +480,11 @@ node packages/daemon/dist/cli.js install-service`}
                             alignItems: "center",
                             gap: 5,
                             fontSize: 11,
-                            color: isOnline ? "#10B981" : "var(--aurora-fg4)",
+                            color: isOnline ? "var(--aurora-success)" : "var(--aurora-fg4)",
                             fontWeight: 500,
                             padding: "2px 9px",
                             borderRadius: 9999,
-                            background: isOnline ? "rgba(16,185,129,0.12)" : "var(--aurora-chip)",
+                            background: isOnline ? "var(--aurora-success-soft)" : "var(--aurora-chip)",
                           }}
                         >
                           <span
@@ -492,8 +492,8 @@ node packages/daemon/dist/cli.js install-service`}
                               width: 6,
                               height: 6,
                               borderRadius: 9999,
-                              background: isOnline ? "#10B981" : "var(--aurora-fg4)",
-                              boxShadow: isOnline ? "0 0 8px #10B981" : "none",
+                              background: isOnline ? "var(--aurora-success)" : "var(--aurora-fg4)",
+                              boxShadow: isOnline ? "0 0 8px color-mix(in srgb, var(--aurora-success) 55%, transparent)" : "none",
                             }}
                           />
                           {isOnline ? t.online : timeAgo(d.last_heartbeat)}
@@ -517,7 +517,7 @@ node packages/daemon/dist/cli.js install-service`}
                           {versionBehind(d.collector_version, latestVersion) && (
                             <span
                               data-testid="device-update-pending"
-                              style={{ fontSize: 11, padding: "1px 6px", borderRadius: 4, background: "rgba(217,119,6,0.12)", color: "#D97706", fontWeight: 600 }}
+                              style={{ fontSize: 11, padding: "1px 6px", borderRadius: 4, background: "var(--aurora-warn-soft)", color: "var(--aurora-warn)", fontWeight: 600 }}
                             >
                               待升级 v{latestVersion}
                             </span>
@@ -592,7 +592,7 @@ node packages/daemon/dist/cli.js install-service`}
                         {fmt(t.devices.audit, { checked: d.audit.checked, ok: d.audit.ok })}
                         {d.audit.repaired > 0 && <> · {fmt(t.devices.auditRepaired, { n: d.audit.repaired })}</>}
                         {d.audit.needs_repair > 0 && (
-                          <span style={{ color: "#F59E0B" }}>
+                          <span style={{ color: "var(--aurora-warn)" }}>
                             {" · "}
                             {fmt(t.devices.auditNeedsRepair, { n: d.audit.needs_repair, missing: d.audit.missing, duplicates: d.audit.duplicates })}
                           </span>
@@ -604,7 +604,7 @@ node packages/daemon/dist/cli.js install-service`}
                         {(d.collect.queued ?? 0) > 0 && fmt(t.devices.collectBacklog, { n: d.collect.queued ?? 0 })}
                         {(d.collect.queued ?? 0) > 0 && (d.collect.failing ?? 0) > 0 && " · "}
                         {(d.collect.failing ?? 0) > 0 && (
-                          <span style={{ color: "#EF4444" }}>{fmt(t.devices.collectFailing, { n: d.collect.failing ?? 0 })}</span>
+                          <span style={{ color: "var(--aurora-danger)" }}>{fmt(t.devices.collectFailing, { n: d.collect.failing ?? 0 })}</span>
                         )}
                       </span>
                     )}
@@ -674,7 +674,7 @@ node packages/daemon/dist/cli.js install-service`}
             position: "fixed",
             inset: 0,
             zIndex: 90,
-            background: "rgba(10, 14, 24, 0.65)",
+            background: "rgba(0, 0, 0, 0.56)",
             backdropFilter: "blur(6px)",
             display: "flex",
             alignItems: "center",
@@ -743,14 +743,14 @@ node packages/daemon/dist/cli.js install-service`}
                   style={{
                     padding: 16,
                     borderRadius: 14,
-                    background: "rgba(239, 68, 68, 0.05)",
-                    border: "1px solid rgba(239, 68, 68, 0.2)",
+                    background: "var(--aurora-danger-soft)",
+                    border: "1px solid color-mix(in srgb, var(--aurora-danger) 24%, transparent)",
                     display: "flex",
                     flexDirection: "column",
                     gap: 8,
                   }}
                 >
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600, fontSize: 14, color: "#EF4444" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600, fontSize: 14, color: "var(--aurora-danger)" }}>
                     <Icon name="trash" size={16} />
                     <span>{t.devices.purgeAllData}</span>
                   </div>
@@ -761,7 +761,7 @@ node packages/daemon/dist/cli.js install-service`}
                     <Btn
                       size="sm"
                       variant="ghost"
-                      style={{ color: "#EF4444", borderColor: "rgba(239, 68, 68, 0.3)" }}
+                      style={{ color: "var(--aurora-danger)", borderColor: "color-mix(in srgb, var(--aurora-danger) 32%, transparent)" }}
                       onClick={() => handlePurgeAllData(modalTarget)}
                       disabled={actionBusy}
                     >
@@ -802,7 +802,7 @@ function McpStatusLine({ results, t }: { results: Record<string, string>; t: Ret
       <span>
         {t.devices.mcpTitle}
         {shown.map(([tool, r], i) => (
-          <span key={tool} style={r.startsWith("error") ? { color: "#EF4444" } : undefined}>
+          <span key={tool} style={r.startsWith("error") ? { color: "var(--aurora-danger)" } : undefined}>
             {i > 0 && " · "}
             {MCP_TOOL_LABELS[tool] ?? tool} {label(r)}
           </span>
@@ -820,14 +820,14 @@ function McpStatusLine({ results, t }: { results: Record<string, string>; t: Ret
 function BlueprintStatusLine({ bp, t }: { bp: NonNullable<Device["blueprint"]>; t: ReturnType<typeof useI18n>["t"] }) {
   if (!bp.enabled) return <span>{t.devices.blueprintOff}</span>;
   const failedTotal = bp.failed_total ?? bp.failed.length;
-  if (!bp.runtime && !bp.python && failedTotal > 0) return <span style={{ color: "#EF4444" }}>{t.devices.blueprintNoPython}</span>;
+  if (!bp.runtime && !bp.python && failedTotal > 0) return <span style={{ color: "var(--aurora-danger)" }}>{t.devices.blueprintNoPython}</span>;
   return (
     <>
       <span>
         {fmt(t.devices.blueprintKept, { n: bp.ok + bp.no_hooks })}
         {bp.no_hooks > 0 && <> · {fmt(t.devices.blueprintNoHooks, { n: bp.no_hooks })}</>}
         {failedTotal > 0 && (
-          <span style={{ color: "#EF4444" }}>
+          <span style={{ color: "var(--aurora-danger)" }}>
             {" · "}
             {fmt(t.devices.blueprintFailed, { n: failedTotal })}
           </span>

@@ -20,14 +20,14 @@ export function StudioNoticeBar({
       radius={12}
       style={{
         marginBottom: 14,
-        borderColor: notice.ok ? "var(--aurora-accent)" : "#DC2626",
+        borderColor: notice.ok ? "var(--aurora-accent)" : "var(--aurora-danger)",
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
         gap: 10,
       }}
     >
-      <span style={{ fontSize: 13, color: notice.ok ? "var(--aurora-fg1)" : "#DC2626" }}>
+      <span style={{ fontSize: 13, color: notice.ok ? "var(--aurora-fg1)" : "var(--aurora-danger)" }}>
         {notice.text}
       </span>
       <button
@@ -55,7 +55,7 @@ export function StudioOfflineBanner({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
           <div className="flex items-center gap-2 text-sm font-semibold" style={{ color: "var(--aurora-fg1)" }}>
-            <Icon name="alert" size={16} style={{ color: "#D97706" }} />
+            <Icon name="alert" size={16} style={{ color: "var(--aurora-warn)" }} />
             <span>{st.engineOfflineTitle}</span>
           </div>
           <p className="mt-1 text-xs leading-relaxed" style={{ color: "var(--aurora-fg3)" }}>

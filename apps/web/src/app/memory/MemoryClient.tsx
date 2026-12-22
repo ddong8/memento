@@ -144,24 +144,24 @@ export function areMemoryTreesEqual(
 }
 
 const TYPE_COLORS: Record<string, string> = {
-  project: "#10B981",
+  project: "#007D4F",
   technology: "#0071E3",
   concept: "#0D9488",
-  tool: "#F59E0B",
-  rule: "#EF4444",
+  tool: "#AD5200",
+  rule: "#D70015",
   person: "#0071A4",
-  default: "#8E8E93",
+  default: "#6E6E73",
 };
 
 const CATEGORY_COLORS: Record<string, string> = {
-  project: "#10b981",
-  architecture: "#38bdf8",
-  rule: "#ef4444",
-  rules: "#ef4444",
-  tools: "#f59e0b",
-  tool: "#f59e0b",
-  preference: "#e11d48",
-  general: "#64748b",
+  project: "#007D4F",
+  architecture: "#0071E3",
+  rule: "#D70015",
+  rules: "#D70015",
+  tools: "#AD5200",
+  tool: "#AD5200",
+  preference: "#E14B5A",
+  general: "#6E6E73",
 };
 
 export default function MemoryPage() {
@@ -520,15 +520,15 @@ export default function MemoryPage() {
           ───────────────────────────────────────────────────────────── */}
       <div className="flex items-center justify-between gap-2 pb-1 border-b border-[var(--aurora-border)] shrink-0">
         <div className="hidden sm:flex items-center gap-2 min-w-0">
-          <div className="w-7 h-7 rounded-xl flex items-center justify-center bg-[rgba(56,189,248,0.12)] text-[#38BDF8] shadow-xs shrink-0">
+          <div className="w-7 h-7 rounded-xl flex items-center justify-center bg-[var(--aurora-info-soft)] text-[var(--aurora-info)] shadow-xs shrink-0">
             <Icon name="layers" size={16} />
           </div>
           <div className="flex items-center gap-1.5 min-w-0">
             <h1 className="text-xs sm:text-base font-bold text-[var(--aurora-fg1)] tracking-tight truncate">
               长期记忆
             </h1>
-            <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-[rgba(16,185,129,0.12)] text-[#10B981] hidden md:flex items-center gap-1 font-mono shrink-0">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] breathing-glow-emerald" />
+            <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-[var(--aurora-success-soft)] text-[var(--aurora-success)] hidden md:flex items-center gap-1 font-mono shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-success)] breathing-glow-emerald" />
               {nodes.length || stats?.entities || 0} 实体 · {edges.length || stats?.relations || 0} 关联
             </span>
           </div>
@@ -639,7 +639,7 @@ export default function MemoryPage() {
                 <div className="flex items-center gap-2 min-w-0 pr-2">
                   <span
                     className="w-2.5 h-2.5 rounded-full shrink-0 shadow-xs"
-                    style={{ backgroundColor: TYPE_COLORS[selectedEntity.type] || "#38BDF8" }}
+                    style={{ backgroundColor: TYPE_COLORS[selectedEntity.type] || TYPE_COLORS.default }}
                   />
                   <h3 className="text-xs sm:text-sm font-bold text-[var(--aurora-fg1)] font-mono truncate">
                     {selectedEntity.name}
@@ -864,12 +864,12 @@ export default function MemoryPage() {
                 <div className="p-2 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] flex items-center justify-between">
                   <div>
                     <div className="text-[11px] text-[var(--aurora-fg3)]">长效准则库</div>
-                    <div className="text-xs font-bold text-[#10B981] font-mono mt-0.5 tabular-nums">
+                    <div className="text-xs font-bold text-[var(--aurora-success)] font-mono mt-0.5 tabular-nums">
                       {totalLeaves || 0} <span className="text-[11px] font-normal text-[var(--aurora-fg3)]">条</span>
                     </div>
                   </div>
                   <div className="text-right">
-                    <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[rgba(16,185,129,0.1)] text-[#10B981]">
+                    <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-success-soft)] text-[var(--aurora-success)]">
                       分层索引
                     </span>
                   </div>
@@ -879,12 +879,12 @@ export default function MemoryPage() {
                 <div className="p-2 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] flex items-center justify-between">
                   <div>
                     <div className="text-[11px] text-[var(--aurora-fg3)]">知识星晶实体</div>
-                    <div className="text-xs font-bold text-[#38BDF8] font-mono mt-0.5 tabular-nums">
+                    <div className="text-xs font-bold text-[var(--aurora-info)] font-mono mt-0.5 tabular-nums">
                       {nodes.length || stats?.entities || 0} <span className="text-[11px] font-normal text-[var(--aurora-fg3)]">星晶</span>
                     </div>
                   </div>
                   <div className="text-right">
-                    <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[rgba(56,189,248,0.1)] text-[#38BDF8]">
+                    <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-info-soft)] text-[var(--aurora-info)]">
                       {edges.length || stats?.relations || 0} 关联
                     </span>
                   </div>
@@ -983,11 +983,11 @@ export default function MemoryPage() {
             {/* Mobile compact single-row 3-column KPI strip inside scroll flow so it scrolls away naturally */}
             <div className="grid grid-cols-3 gap-1.5 lg:hidden">
               <div className="px-2.5 py-2 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-center min-w-0">
-                <div className="text-sm font-bold text-[#10B981] font-mono tabular-nums leading-tight">{totalLeaves || 0}</div>
+                <div className="text-sm font-bold text-[var(--aurora-success)] font-mono tabular-nums leading-tight">{totalLeaves || 0}</div>
                 <div className="text-[11px] text-[var(--aurora-fg3)] truncate mt-0.5">长效准则</div>
               </div>
               <div className="px-2.5 py-2 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-center min-w-0">
-                <div className="text-sm font-bold text-[#38BDF8] font-mono tabular-nums leading-tight">{nodes.length || stats?.entities || 0}</div>
+                <div className="text-sm font-bold text-[var(--aurora-info)] font-mono tabular-nums leading-tight">{nodes.length || stats?.entities || 0}</div>
                 <div className="text-[11px] text-[var(--aurora-fg3)] truncate mt-0.5">星晶 · {edges.length || stats?.relations || 0} 链</div>
               </div>
               <div className="px-2.5 py-2 rounded-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-center min-w-0">
@@ -1003,11 +1003,11 @@ export default function MemoryPage() {
                 <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 text-[11px]">
                   {[
                     { id: null, label: "全部维度", color: "var(--aurora-fg2)" },
-                    { id: "project", label: "核心工程", color: "#10b981" },
-                    { id: "architecture", label: "架构决策", color: "#38bdf8" },
-                    { id: "rules", label: "工程铁律", color: "#f59e0b" },
-                    { id: "tools", label: "工具中台", color: "#fb923c" },
-                    { id: "preference", label: "偏好习惯", color: "#e11d48" },
+                    { id: "project", label: "核心工程", color: "var(--aurora-success)" },
+                    { id: "architecture", label: "架构决策", color: "var(--aurora-info)" },
+                    { id: "rules", label: "工程铁律", color: "var(--aurora-danger)" },
+                    { id: "tools", label: "工具中台", color: "var(--aurora-warn)" },
+                    { id: "preference", label: "偏好习惯", color: "var(--aurora-accent)" },
                   ].map((dim) => {
                     const selected = selectedDimension === dim.id;
                     return (
@@ -1020,7 +1020,9 @@ export default function MemoryPage() {
                         }}
                         style={{
                           borderColor: selected ? dim.color : "var(--aurora-border)",
-                          backgroundColor: selected ? `${dim.color}22` : "var(--aurora-surface-solid)",
+                          backgroundColor: selected
+                            ? `color-mix(in srgb, ${dim.color} 14%, transparent)`
+                            : "var(--aurora-surface-solid)",
                         }}
                         className="flex items-center gap-1 px-2.5 py-1 rounded-lg border font-medium whitespace-nowrap shrink-0 transition-all hover:border-[var(--aurora-border-strong)] cursor-pointer"
                       >
@@ -1065,7 +1067,7 @@ export default function MemoryPage() {
                           />
                           <span
                             className="w-2 h-2 rounded-full shrink-0"
-                            style={{ backgroundColor: CATEGORY_COLORS[rootNode.category] || "#64748B" }}
+                            style={{ backgroundColor: CATEGORY_COLORS[rootNode.category] || CATEGORY_COLORS.general }}
                           />
                           <span className="text-xs font-bold text-[var(--aurora-fg1)] font-mono truncate">
                             {rootNode.title || rootNode.name}
@@ -1111,7 +1113,7 @@ export default function MemoryPage() {
                             >
                               <div className="flex items-start justify-between gap-2 min-w-0">
                                 <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-[#38BDF8] shrink-0" />
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-info)] shrink-0" />
                                   <span className="text-xs font-semibold text-[var(--aurora-fg1)] group-hover:text-[var(--aurora-accent)] transition-colors truncate min-w-0">
                                     {displayTitle}
                                   </span>
@@ -1181,7 +1183,7 @@ export default function MemoryPage() {
                         <div className="flex items-center gap-2 flex-wrap min-w-0">
                           <span
                             className="w-3 h-3 rounded-full shadow-xs shrink-0"
-                            style={{ backgroundColor: TYPE_COLORS[selectedEntity.type] || "#38BDF8" }}
+                            style={{ backgroundColor: TYPE_COLORS[selectedEntity.type] || TYPE_COLORS.default }}
                           />
                           <h2 className="text-sm font-bold text-[var(--aurora-fg1)] font-mono break-all">
                             {selectedEntity.name}
@@ -1397,7 +1399,7 @@ export default function MemoryPage() {
                                 <div className="flex items-center gap-1.5 truncate">
                                   <span
                                     className="w-2 h-2 rounded-full shrink-0"
-                                    style={{ backgroundColor: TYPE_COLORS[node.type] || "#38BDF8" }}
+                                    style={{ backgroundColor: TYPE_COLORS[node.type] || TYPE_COLORS.default }}
                                   />
                                   <span className="text-xs font-bold text-[var(--aurora-fg1)] group-hover:text-[var(--aurora-accent)] truncate">
                                     {node.name}
@@ -1514,7 +1516,7 @@ export default function MemoryPage() {
             className="hidden lg:flex absolute right-4 top-1/2 -translate-y-1/2 z-30 px-3.5 py-2 rounded-2xl bg-[var(--aurora-surface-solid)]/95 hover:bg-[var(--aurora-surface-solid)] backdrop-blur-xl border border-[var(--aurora-border-strong)] text-[var(--aurora-fg1)] shadow-xl transition-all items-center gap-2 group text-xs font-mono animate-in slide-in-from-right duration-300 hover:scale-105 cursor-pointer"
             aria-label="展开右侧知识准则中枢"
           >
-            <Icon name="chevron_left" size={14} className="text-[#38BDF8] group-hover:-translate-x-0.5 transition-transform" />
+            <Icon name="chevron_left" size={14} className="text-[var(--aurora-accent)] group-hover:-translate-x-0.5 transition-transform" />
             <span className="font-semibold tracking-wide">展开控制台</span>
           </button>
         )}

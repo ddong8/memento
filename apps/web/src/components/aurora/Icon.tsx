@@ -148,7 +148,7 @@ export const TOOL_HUE: Record<string, { h: number; bg: string }> = {
   codex:       { h: 160, bg: "#10A37F" },
   antigravity: { h: 220, bg: "#161925" },
   workbuddy:   { h: 165, bg: "#0D9F85" },
-  gemini:      { h: 217, bg: "#2563EB" },
+  gemini:      { h: 217, bg: "#4285F4" },
   opencode:    { h: 145, bg: "#15803D" },
   kiro:        { h: 263, bg: "#7C3AED" },
   copilot:     { h: 262, bg: "#6E40C9" },
@@ -156,8 +156,8 @@ export const TOOL_HUE: Record<string, { h: number; bg: string }> = {
   cursor:      { h: 220, bg: "#14161F" },
   windsurf:    { h: 170, bg: "#0D9488" },
   vscode:      { h: 210, bg: "#007ACC" },
-  hermes:      { h: 200, bg: "#0284C7" },
-  workspace:   { h: 201, bg: "#0284C7" },
+  hermes:      { h: 200, bg: "#0071A4" },
+  workspace:   { h: 201, bg: "#0071E3" },
 };
 
 const PLATFORM_ICON_NAME: Record<string, IconName> = {
@@ -190,7 +190,7 @@ export function ToolGlyph({ id, size = 36 }: { id: string; size?: number }) {
           justifyContent: "center",
           position: "relative",
           overflow: "hidden",
-          boxShadow: "0 1px 2px rgba(15, 23, 42, 0.14)",
+          boxShadow: "0 1px 2px rgba(0, 0, 0, 0.14)",
           flexShrink: 0,
           color: "#fff",
         }}

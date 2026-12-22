@@ -113,7 +113,7 @@ export function PreBlock({ children, ...props }: ComponentProps<"pre"> & ExtraPr
   return (
     <div
       className="not-prose relative group/code my-3 rounded-xl overflow-hidden border border-[var(--aurora-border)] bg-[var(--aurora-code-bg)]"
-      style={{ boxShadow: "var(--aurora-code-shadow, 0 1px 2px rgba(15, 23, 42, 0.04))" }}
+      style={{ boxShadow: "var(--aurora-code-shadow, 0 1px 2px rgba(0, 0, 0, 0.04))" }}
     >
       <div className="flex items-center justify-between flex-wrap gap-1.5 px-3.5 py-1.5 bg-[var(--aurora-code-surface)] border-b border-[var(--aurora-border)] text-[11px] text-[var(--aurora-fg3)] font-mono select-none">
         <div className="flex items-center gap-2">

@@ -109,15 +109,15 @@ export function createAvatarStageScene(
   frontKey.position.set(0.4, 2.2, 2.8);
   scene.add(frontKey);
 
-  const fillLight = new DirectionalLight(0xdbeafe, 1.4);
+  const fillLight = new DirectionalLight(0xe5f0ff, 1.4);
   fillLight.position.set(-1.6, 1.6, 1.8);
   scene.add(fillLight);
 
-  const rimLight = new PointLight(0x0284c7, 3.2, 8);
+  const rimLight = new PointLight(0x0071e3, 3.2, 8);
   rimLight.position.set(-2.0, 2.0, -1.0);
   scene.add(rimLight);
 
-  const spotlight = new SpotLight(0x06b6d4, 3.0, 10, Math.PI / 4, 0.4);
+  const spotlight = new SpotLight(0x0071a4, 3.0, 10, Math.PI / 4, 0.4);
   spotlight.position.set(0, 3.2, 1.5);
   spotlight.target.position.set(0, 1.2, 0);
   scene.add(spotlight);
@@ -166,7 +166,7 @@ export function createAvatarStageScene(
   avatarGroup.add(innerRuneRing);
 
   const stageVeilMat = new MeshBasicMaterial({
-    color: isDark ? 0x0284c7 : 0x0071e3,
+    color: isDark ? 0x70bcff : 0x0071e3,
     transparent: true,
     opacity: isDark ? 0.09 : 0.055,
     side: DoubleSide,
@@ -206,13 +206,13 @@ export function createAvatarStageScene(
   avatarGroup.add(solidMannequin);
 
   const solidHumanMat = new MeshStandardMaterial({
-    color: avatarSettings?.outfit_color ? new Color(avatarSettings.outfit_color) : 0x2563eb,
+    color: avatarSettings?.outfit_color ? new Color(avatarSettings.outfit_color) : 0x0071e3,
     metalness: avatarSettings?.gender === "agent" ? 0.92 : 0.7,
     roughness: avatarSettings?.gender === "agent" ? 0.15 : 0.25,
-    emissive: 0x0f766e,
+    emissive: 0x0071a4,
     emissiveIntensity: 0.2,
   });
-  const jointMat = new MeshStandardMaterial({ color: 0x0284c7, metalness: 0.85, roughness: 0.2 });
+  const jointMat = new MeshStandardMaterial({ color: 0x0071a4, metalness: 0.85, roughness: 0.2 });
 
   const solidHead = new Mesh(new SphereGeometry(0.18, 32, 24), solidHumanMat);
   solidHead.scale.set(0.9, 1.15, 0.95);
@@ -262,7 +262,7 @@ export function createAvatarStageScene(
   solidMannequin.add(legL, legR);
 
   const haloMat = new MeshBasicMaterial({
-    color: avatarSettings?.theme_color ? new Color(avatarSettings.theme_color) : 0xef4444,
+    color: avatarSettings?.theme_color ? new Color(avatarSettings.theme_color) : 0xd70015,
     transparent: true,
     opacity: 0.9,
   });
@@ -271,18 +271,18 @@ export function createAvatarStageScene(
   haloMesh.position.set(0, 1.84, 0);
   avatarGroup.add(haloMesh);
 
-  const chestMat = new MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.95 });
+  const chestMat = new MeshBasicMaterial({ color: 0xc85103, transparent: true, opacity: 0.95 });
   const chestCore = new Mesh(new OctahedronGeometry(0.038, 1), chestMat);
   chestCore.position.set(0, 1.25, 0.14);
   avatarGroup.add(chestCore);
 
-  const soundWaveMat = new MeshBasicMaterial({ color: 0x06b6d4, transparent: true, opacity: 0.0 });
+  const soundWaveMat = new MeshBasicMaterial({ color: 0x0071a4, transparent: true, opacity: 0.0 });
   const soundWave = new Mesh(new RingGeometry(0.06, 0.08, 32), soundWaveMat);
   soundWave.position.set(0, 1.48, 0.15);
   avatarGroup.add(soundWave);
 
   const scanRingMat = new MeshBasicMaterial({
-    color: 0x10b981,
+    color: 0x007d4f,
     transparent: true,
     opacity: 0.0,
     side: DoubleSide,

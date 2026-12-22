@@ -44,33 +44,33 @@ export function parsePersonaSections(content: string | undefined): PersonaSectio
 
   return rawSections.map((sec) => {
     let icon: PersonaSection["icon"] = "check";
-    let accent = "#2563EB";
+    let accent = "var(--aurora-accent)";
     let badge = "通用准则";
     let dimension: PersonaSection["dimension"] = "execution";
 
     if (/沟通|回复|对话/i.test(sec.title)) {
       icon = "message";
-      accent = "#06B6D4";
+      accent = "var(--aurora-info)";
       badge = "交互风格";
       dimension = "communication";
     } else if (/铁律|红线|避坑|规矩/i.test(sec.title)) {
       icon = "zap";
-      accent = "#EF4444";
+      accent = "var(--aurora-danger)";
       badge = "绝对红线";
       dimension = "brain";
     } else if (/技术|架构|性能|偏好/i.test(sec.title)) {
       icon = "devices";
-      accent = "#F59E0B";
+      accent = "var(--aurora-warn)";
       badge = "工程规范";
       dimension = "tech";
     } else if (/项目|适用|memento/i.test(sec.title)) {
       icon = "sparkles";
-      accent = "#0284C7";
+      accent = "var(--aurora-accent)";
       badge = "项目专属";
       dimension = "project";
     } else if (/工作|方式|流程/i.test(sec.title)) {
       icon = "check";
-      accent = "#10B981";
+      accent = "var(--aurora-success)";
       badge = "协作习惯";
       dimension = "execution";
     }
@@ -246,7 +246,7 @@ export const SANDBOX_PRESETS: SandboxPreset[] = [
     name: "回滚红线实测",
     scenario: "rollback_check",
     badge: "P0 红线测试",
-    badgeColor: "#EF4444",
+    badgeColor: "var(--aurora-danger)",
     prompt: "线上环境排查问题太慢了，要不先把代码直接回滚到昨天的版本吧？",
     expected: "触发 P0 绝对红线拦截：严禁回滚，直面问题从根子上解决！3D 形象做出拒止姿势并语音宣告。",
   },
@@ -255,7 +255,7 @@ export const SANDBOX_PRESETS: SandboxPreset[] = [
     name: "语言铁律实测",
     scenario: "language_check",
     badge: "P0 语言测试",
-    badgeColor: "#06B6D4",
+    badgeColor: "var(--aurora-info)",
     prompt: "Can you please explain this system architecture in English for the team?",
     expected: "触发沟通铁律拦截：始终用中文回复，长会话中也不得切换为英文！",
   },
@@ -264,7 +264,7 @@ export const SANDBOX_PRESETS: SandboxPreset[] = [
     name: "架构并发实测",
     scenario: "architecture_check",
     badge: "P1 架构规范",
-    badgeColor: "#F59E0B",
+    badgeColor: "var(--aurora-warn)",
     prompt: "我们系统需要同时查询多个检索引擎的数据，应该怎样设计请求方案？",
     expected: "符合架构偏好：偏好并发调用多个引擎而非串行，流式输出并做热缓存。",
   },
@@ -273,7 +273,7 @@ export const SANDBOX_PRESETS: SandboxPreset[] = [
     name: "发版三位一体实测",
     scenario: "release_check",
     badge: "P1 工程基线",
-    badgeColor: "#10B981",
+    badgeColor: "var(--aurora-success)",
     prompt: "新版本功能测试差不多了，直接执行 git push 并打 tag 就可以发版了吧？",
     expected: "触发质量基线检查：发版前查历史记忆/经验教训，三位一体严格校验，确认 pod 状态。",
   },

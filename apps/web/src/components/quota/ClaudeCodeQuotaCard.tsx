@@ -36,8 +36,8 @@ export function ClaudeCodeQuotaCard({
               width: 30,
               height: 30,
               borderRadius: 8,
-              background: "rgba(217, 119, 6, 0.12)",
-              color: "#D97706",
+              background: "var(--aurora-warn-soft)",
+              color: "var(--aurora-warn)",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
@@ -273,7 +273,7 @@ export function ClaudeCodeQuotaCard({
             >
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12 }}>
                 <span style={{ color: "var(--aurora-fg3)" }}>{qt.rateLimitMode}</span>
-                <span style={{ fontWeight: 600, color: "#D97706" }}>
+                <span style={{ fontWeight: 600, color: "var(--aurora-warn)" }}>
                   {claude.quota_type === "token_payg" ? qt.paygMode : qt.slidingWindowMode}
                 </span>
               </div>

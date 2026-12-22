@@ -229,7 +229,7 @@ export default function DreamingPanel({
           </div>
         )}
         {notice && <p style={{ margin: "12px 0 0", fontSize: 12.5, color: "var(--aurora-fg2)" }}>{notice}</p>}
-        {error && <p style={{ margin: "12px 0 0", fontSize: 12.5, color: "#DC2626" }}>{error}</p>}
+        {error && <p style={{ margin: "12px 0 0", fontSize: 12.5, color: "var(--aurora-danger)" }}>{error}</p>}
       </Glass>
 
       {report && (

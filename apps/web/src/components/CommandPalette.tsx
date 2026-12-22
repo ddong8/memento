@@ -646,14 +646,14 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
             <span
               style={{
                 fontSize: 11.5,
-                color: "#10b981",
+                color: "var(--aurora-success)",
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 4,
                 padding: "2px 8px",
                 borderRadius: 6,
-                background: "rgba(16, 185, 129, 0.12)",
-                border: "1px solid rgba(16, 185, 129, 0.25)",
+                background: "var(--aurora-success-soft)",
+                border: "1px solid color-mix(in srgb, var(--aurora-success) 28%, transparent)",
               }}
             >
               <Icon name="check" size={12} />

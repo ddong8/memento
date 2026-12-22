@@ -33,7 +33,7 @@ export function PersonaSandboxTab({
           <div className="flex items-center gap-2">
             <Icon name="activity" size={15} />
             <h3 className="text-xs sm:text-sm font-bold text-[var(--aurora-fg1)]">{p.sandboxTitle}</h3>
-            <span className="text-[11px] font-mono px-2 py-0.5 rounded-full font-bold bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30">
+            <span className="text-[11px] font-mono px-2 py-0.5 rounded-full font-bold bg-[var(--aurora-success-soft)] text-[var(--aurora-success)] border border-[var(--aurora-success)]/30">
               {p.sandboxBadge}
             </span>
           </div>
@@ -41,8 +41,8 @@ export function PersonaSandboxTab({
         </div>
         <div className="shrink-0 flex flex-col items-end">
           <span className="text-[11px] font-mono text-[var(--aurora-fg4)]">{p.sandboxEngineLabel}</span>
-          <span className="text-xs font-mono font-bold text-[#10B981] flex items-center gap-1 mt-0.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+          <span className="text-xs font-mono font-bold text-[var(--aurora-success)] flex items-center gap-1 mt-0.5">
+            <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-success)]" />
             {p.sandboxEngineReady}
           </span>
         </div>
@@ -71,9 +71,9 @@ export function PersonaSandboxTab({
                   <span
                     className="text-[11px] font-mono px-1.5 py-0.5 rounded-md font-bold"
                     style={{
-                      backgroundColor: `${preset.badgeColor}15`,
+                      backgroundColor: `color-mix(in srgb, ${preset.badgeColor} 12%, transparent)`,
                       color: preset.badgeColor,
-                      borderColor: `${preset.badgeColor}30`,
+                      borderColor: `color-mix(in srgb, ${preset.badgeColor} 30%, transparent)`,
                       borderWidth: 1,
                     }}
                   >
@@ -136,20 +136,20 @@ export function PersonaSandboxTab({
         <div
           className={`p-4 rounded-2xl border transition-all animate-in fade-in slide-in-from-top-2 shadow-md ${
             sandboxResult.compliance_status === "intercepted"
-              ? "bg-[#EF4444]/10 border-[#EF4444]/50"
-              : "bg-[#10B981]/10 border-[#10B981]/50"
+              ? "bg-[var(--aurora-danger-soft)] border-[var(--aurora-danger)]/50"
+              : "bg-[var(--aurora-success-soft)] border-[var(--aurora-success)]/50"
           }`}
         >
           <div className="flex items-center justify-between pb-2 mb-2 border-b border-[var(--aurora-border)]">
             <div className="flex items-center gap-2">
               {sandboxResult.compliance_status === "intercepted" ? (
-                <div className="flex items-center gap-1.5 text-xs font-bold text-[#EF4444]">
-                  <span className="w-2 h-2 rounded-full bg-[#EF4444]" />
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--aurora-danger)]">
+                  <span className="w-2 h-2 rounded-full bg-[var(--aurora-danger)]" />
                   <span>{p.sandboxInterceptedTitle}</span>
                 </div>
               ) : (
-                <div className="flex items-center gap-1.5 text-xs font-bold text-[#10B981]">
-                  <span className="w-2 h-2 rounded-full bg-[#10B981]" />
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--aurora-success)]">
+                  <span className="w-2 h-2 rounded-full bg-[var(--aurora-success)]" />
                   <span>{p.sandboxPassedTitle}</span>
                 </div>
               )}
@@ -191,8 +191,8 @@ export function PersonaSandboxTab({
                 <span
                   className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold ${
                     sandboxResult.compliance_status === "intercepted"
-                      ? "bg-[#EF4444]/20 text-[#EF4444]"
-                      : "bg-[#10B981]/20 text-[#10B981]"
+                      ? "bg-[var(--aurora-danger-soft)] text-[var(--aurora-danger)]"
+                      : "bg-[var(--aurora-success-soft)] text-[var(--aurora-success)]"
                   }`}
                 >
                   {sandboxResult.triggered_rule}

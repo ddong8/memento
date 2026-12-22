@@ -364,7 +364,7 @@ function PluginsContent() {
                         background: "var(--aurora-accent-soft)",
                         color: "var(--aurora-accent)",
                         border: "1px solid var(--aurora-accent-border)",
-                        boxShadow: "var(--aurora-rim-top), 0 2px 6px -2px rgba(15, 23, 42, 0.08)",
+                        boxShadow: "var(--aurora-rim-top), 0 2px 6px -2px rgba(0, 0, 0, 0.08)",
                       }}
                     >
                       <Icon name={iconName} size={20} />

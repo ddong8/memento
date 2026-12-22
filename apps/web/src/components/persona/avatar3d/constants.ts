@@ -12,13 +12,13 @@ export function avatarLookKey(s?: AvatarSettings | null): string {
 }
 
 export const DIM_COLORS: Record<PersonaDimension, number> = {
-  brain: 0xef4444,
-  communication: 0x06b6d4,
-  tech: 0xf59e0b,
-  execution: 0x10b981,
-  project: 0x0284c7,
-  evolution: 0xfacc15,
-  all: 0x2563eb,
+  brain: 0xd70015,
+  communication: 0x0071a4,
+  tech: 0xc85103,
+  execution: 0x007d4f,
+  project: 0x0071e3,
+  evolution: 0xffb340,
+  all: 0x0071e3,
 };
 
 export const TRAIT_POSES: Record<string, BonePose> = {
@@ -131,7 +131,7 @@ export function buildDimensionsConfig(ruleStats: PersonaRuleStats) {
       label: "脑核 · 绝对红线",
       shortLabel: "铁律",
       gestureHint: "抚眉凝神",
-      color: "#EF4444",
+      color: "#D70015",
       count: ruleStats.ironLaws,
     },
     {
@@ -139,7 +139,7 @@ export function buildDimensionsConfig(ruleStats: PersonaRuleStats) {
       label: "喉核 · 交互沟通",
       shortLabel: "沟通",
       gestureHint: "述职手势",
-      color: "#06B6D4",
+      color: "#0071A4",
       count: ruleStats.communication,
     },
     {
@@ -147,7 +147,7 @@ export function buildDimensionsConfig(ruleStats: PersonaRuleStats) {
       label: "心核 · 架构偏好",
       shortLabel: "架构",
       gestureHint: "全息操控",
-      color: "#F59E0B",
+      color: "#AD5200",
       count: ruleStats.tech,
     },
     {
@@ -155,7 +155,7 @@ export function buildDimensionsConfig(ruleStats: PersonaRuleStats) {
       label: "肢端 · 工作习惯",
       shortLabel: "习惯",
       gestureHint: "沉稳抱胸",
-      color: "#10B981",
+      color: "#007D4F",
       count: ruleStats.execution,
     },
     {
@@ -163,7 +163,7 @@ export function buildDimensionsConfig(ruleStats: PersonaRuleStats) {
       label: "靶向 · 项目规范",
       shortLabel: "项目",
       gestureHint: "托举晶核",
-      color: "#0284C7",
+      color: "#0071E3",
       count: ruleStats.project,
     },
   ];

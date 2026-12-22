@@ -235,12 +235,12 @@ export function agentBrandColor(agent: Pick<ConversationAgentInfo, "brandId" | "
     case "workbuddy":
       return "#0EC7A8";
     case "cursor":
-      return "#3B82F6";
+      return "var(--aurora-accent)";
     default:
       if (agent.id === "gemini") return "#4285F4";
-      if (agent.id === "opencode") return "#F59E0B";
+      if (agent.id === "opencode") return "var(--aurora-warn)";
       if (agent.id === "kiro") return "#9B5DE5";
-      if (agent.id === "copilot") return "#22C55E";
+      if (agent.id === "copilot") return "var(--aurora-success)";
       return agent.id === "shell" ? "#38BDF8" : "var(--aurora-accent)";
   }
 }

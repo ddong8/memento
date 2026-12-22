@@ -201,7 +201,7 @@ export default function TaskPage() {
             <Glass
               padding="clamp(14px, 3vw, 20px)"
               radius={16}
-              style={{ border: "1px solid rgba(245,158,11,0.35)" }}
+              style={{ border: "1px solid color-mix(in srgb, var(--aurora-warn) 35%, transparent)" }}
             >
               <div
                 style={{
@@ -214,24 +214,24 @@ export default function TaskPage() {
                   fontSize: 14,
                 }}
               >
-                <Icon name="lock" size={14} style={{ color: "#F59E0B" }} />{" "}
+                <Icon name="lock" size={14} style={{ color: "var(--aurora-warn)" }} />{" "}
                 {fmt(tk.alertsHeader, { count: alerts.length })}
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {alerts.map((a, i) => {
                   const isCritical = a.level === "critical";
                   const isWarn = a.level === "warn";
-                  const toneColor = isCritical ? "#EF4444" : isWarn ? "#38BDF8" : "#F59E0B";
+                  const toneColor = isCritical ? "var(--aurora-danger)" : isWarn ? "var(--aurora-info)" : "var(--aurora-warn)";
                   const bgTone = isCritical
-                    ? "rgba(239, 68, 68, 0.08)"
+                    ? "var(--aurora-danger-soft)"
                     : isWarn
-                      ? "rgba(56, 189, 248, 0.08)"
-                      : "rgba(245, 158, 11, 0.08)";
+                      ? "var(--aurora-info-soft)"
+                      : "var(--aurora-warn-soft)";
                   const borderTone = isCritical
-                    ? "rgba(239, 68, 68, 0.28)"
+                    ? "color-mix(in srgb, var(--aurora-danger) 28%, transparent)"
                     : isWarn
-                      ? "rgba(56, 189, 248, 0.28)"
-                      : "rgba(245, 158, 11, 0.28)";
+                      ? "color-mix(in srgb, var(--aurora-info) 28%, transparent)"
+                      : "color-mix(in srgb, var(--aurora-warn) 28%, transparent)";
                   const levelTag = isCritical
                     ? tk.levelCritical
                     : isWarn

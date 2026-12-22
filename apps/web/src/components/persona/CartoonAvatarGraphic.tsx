@@ -98,7 +98,7 @@ export default function CartoonAvatarGraphic({
           <g>
             {/* 卫衣身体 */}
             <path d="M22 92 C24 72, 38 68, 50 68 C62 68, 76 72, 78 92 Z" fill={preset.outfitColor} />
-            <path d="M42 70 L50 82 L58 70 Z" fill="#1E293B" />
+            <path d="M42 70 L50 82 L58 70 Z" fill="#1C1C1E" />
             <circle cx="50" cy="74" r="1.5" fill={color} />
             {/* 脖子 */}
             <rect x="44" y="58" width="12" height="12" rx="3" fill="#FBCFE8" opacity="0.9" />
@@ -106,7 +106,7 @@ export default function CartoonAvatarGraphic({
             <ellipse cx="50" cy="46" rx="17" ry="19" fill="#FED7AA" />
             {/* 极客短发 */}
             <path d="M30 42 C30 28, 42 22, 50 22 C62 22, 70 28, 70 42 C66 32, 60 30, 50 30 C40 30, 34 33, 30 42 Z" fill="#1D1D1F" />
-            <path d="M32 36 C38 28, 48 26, 68 34 C64 28, 56 24, 46 25 Z" fill="#1E293B" />
+            <path d="M32 36 C38 28, 48 26, 68 34 C64 28, 56 24, 46 25 Z" fill="#2C2C2E" />
             {/* 眼睛与知性黑框眼镜 */}
             <rect x="36" y="42" width="11" height="8" rx="2.5" fill="none" stroke="#1D1D1F" strokeWidth="1.8" />
             <rect x="53" y="42" width="11" height="8" rx="2.5" fill="none" stroke="#1D1D1F" strokeWidth="1.8" />
@@ -127,11 +127,11 @@ export default function CartoonAvatarGraphic({
             <path d="M20 92 C22 70, 36 66, 50 66 C64 66, 78 70, 80 92 Z" fill="#1D1D1F" />
             <path d="M38 68 L50 78 L62 68 Z" fill={color} opacity="0.3" />
             {/* 高领 */}
-            <path d="M42 56 L58 56 L56 68 L44 68 Z" fill="#1E293B" stroke={color} strokeWidth="0.8" />
+            <path d="M42 56 L58 56 L56 68 L44 68 Z" fill="#2C2C2E" stroke={color} strokeWidth="0.8" />
             {/* 脸部 */}
-            <ellipse cx="50" cy="46" rx="16" ry="18" fill="#FDE68A" />
+            <ellipse cx="50" cy="46" rx="16" ry="18" fill="#F6D2BB" />
             {/* 凌厉短发与电光挑染 */}
-            <path d="M32 40 C32 26, 44 20, 56 22 C68 24, 70 34, 68 44 C65 32, 58 28, 48 28 Z" fill="#18181B" />
+            <path d="M32 40 C32 26, 44 20, 56 22 C68 24, 70 34, 68 44 C65 32, 58 28, 48 28 Z" fill="#1D1D1F" />
             <path d="M40 24 L48 34 L54 26 Z" fill={color} />
             {/* 赛博战术目镜 */}
             <rect x="33" y="42" width="34" height="7" rx="3.5" fill={color} filter={`url(#glow-${presetId})`} opacity="0.9" />
@@ -145,7 +145,7 @@ export default function CartoonAvatarGraphic({
           // ── 精英男：科技西服领带、偏分发型 ──
           <g>
             {/* 西服 */}
-            <path d="M22 92 C24 72, 38 68, 50 68 C62 68, 76 72, 78 92 Z" fill="#1E293B" />
+            <path d="M22 92 C24 72, 38 68, 50 68 C62 68, 76 72, 78 92 Z" fill="#2C2C2E" />
             <polygon points="50,68 44,82 50,92 56,82" fill={color} />
             {/* 脸与发型 */}
             <rect x="44" y="58" width="12" height="12" fill="#FED7AA" />
@@ -163,7 +163,7 @@ export default function CartoonAvatarGraphic({
         {presetId === "vitality_male" && (
           // ── 元气男：活力微卷短发、运动连帽 ──
           <g>
-            <path d="M22 92 C24 70, 38 66, 50 66 C62 66, 76 70, 78 92 Z" fill="#EA580C" />
+            <path d="M22 92 C24 70, 38 66, 50 66 C62 66, 76 70, 78 92 Z" fill="#C85103" />
             <circle cx="50" cy="46" r="17" fill="#FFEDD5" />
             <path d="M30 40 C30 24, 46 20, 68 26 C72 36, 68 46, 66 46 C60 32, 48 30, 36 36 Z" fill="#7C2D12" />
             <path d="M42 22 Q48 16 54 24" stroke={color} strokeWidth="3" fill="none" strokeLinecap="round" />
@@ -177,7 +177,7 @@ export default function CartoonAvatarGraphic({
           // ── 算法姬：知性平光镜、及肩短发、休闲卫衣 ──
           <g>
             <path d="M24 92 C26 72, 38 68, 50 68 C62 68, 74 72, 76 92 Z" fill={preset.outfitColor} />
-            <ellipse cx="50" cy="47" rx="15" ry="17" fill="#FEE2E2" />
+            <ellipse cx="50" cy="47" rx="15" ry="17" fill="#FADBD0" />
             {/* 知性短发 */}
             <path d="M30 46 C28 30, 40 22, 50 22 C60 22, 72 30, 70 46 C74 58, 68 64, 66 64 C64 48, 62 32, 50 32 C38 32, 36 48, 34 64 C32 64, 26 58, 30 46 Z" fill="#3B2820" />
             {/* 秀气黑框眼镜 */}
@@ -194,7 +194,7 @@ export default function CartoonAvatarGraphic({
         {presetId === "cyber_female" && (
           // ── 赛博特工女：电光粉挑染、高领机能风衣、全域感知耳麦 ──
           <g>
-            <path d="M22 92 C24 70, 36 66, 50 66 C64 66, 76 70, 78 92 Z" fill="#18181B" />
+            <path d="M22 92 C24 70, 36 66, 50 66 C64 66, 76 70, 78 92 Z" fill="#1C1C1E" />
             <path d="M44 56 L56 56 L54 68 L46 68 Z" fill="#BE185D" />
             <ellipse cx="50" cy="46" rx="15" ry="17" fill="#FCE7F3" />
             {/* 挑染短发 */}
@@ -215,12 +215,12 @@ export default function CartoonAvatarGraphic({
           <g>
             <path d="M24 92 C26 72, 38 68, 50 68 C62 68, 74 72, 76 92 Z" fill="#064E3B" />
             <polygon points="50,68 45,80 50,88 55,80" fill={color} />
-            <ellipse cx="50" cy="46" rx="15" ry="17" fill="#FEF3C7" />
+            <ellipse cx="50" cy="46" rx="15" ry="17" fill="#F9DEC9" />
             {/* 及肩利落发型 */}
             <path d="M30 42 C30 26, 44 20, 58 22 C70 24, 72 36, 70 60 C66 44, 60 30, 48 30 C36 30, 32 44, 30 60 Z" fill="#1C1917" />
             <circle cx="42" cy="45" r="1.8" fill="#1C1917" />
             <circle cx="58" cy="45" r="1.8" fill="#1C1917" />
-            <path d="M46 56 Q50 58 54 56" fill="none" stroke="#047857" strokeWidth="1.3" strokeLinecap="round" />
+            <path d="M46 56 Q50 58 54 56" fill="none" stroke="#A3483A" strokeWidth="1.3" strokeLinecap="round" />
           </g>
         )}
 
@@ -245,13 +245,13 @@ export default function CartoonAvatarGraphic({
         {presetId === "ai_sentinel" && (
           // ── 智能体哨兵：重装机甲浮空头盔、猩红单眼 ──
           <g>
-            <path d="M22 92 L36 68 L64 68 L78 92 Z" fill="#18181B" stroke="#EF4444" strokeWidth="1.2" />
+            <path d="M22 92 L36 68 L64 68 L78 92 Z" fill="#1C1C1E" stroke="#D70015" strokeWidth="1.2" />
             {/* 机械头部装甲 */}
-            <polygon points="50,22 68,36 64,62 36,62 32,36" fill="#27272A" stroke="#EF4444" strokeWidth="1.5" />
+            <polygon points="50,22 68,36 64,62 36,62 32,36" fill="#2C2C2E" stroke="#D70015" strokeWidth="1.5" />
             {/* 核心猩红防御光眼 */}
-            <rect x="38" y="44" width="24" height="6" rx="3" fill="#EF4444" filter={`url(#glow-${presetId})`} />
+            <rect x="38" y="44" width="24" height="6" rx="3" fill="#D70015" filter={`url(#glow-${presetId})`} />
             <circle cx="50" cy="47" r="2.5" fill="#FFFFFF" />
-            <circle cx="50" cy="50" r="38" fill="none" stroke="#EF4444" strokeWidth="1" strokeDasharray="6 3" />
+            <circle cx="50" cy="50" r="38" fill="none" stroke="#D70015" strokeWidth="1" strokeDasharray="6 3" />
           </g>
         )}
 
@@ -264,8 +264,8 @@ export default function CartoonAvatarGraphic({
             <circle cx="50" cy="48" r="18" fill={color} filter={`url(#glow-${presetId})`} opacity="0.95" />
             <circle cx="50" cy="48" r="10" fill="#FFFFFF" />
             {/* 双重轨道环 */}
-            <ellipse cx="50" cy="48" rx="30" ry="12" fill="none" stroke="#FACC15" strokeWidth="1.4" transform="rotate(-25 50 48)" />
-            <ellipse cx="50" cy="48" rx="30" ry="12" fill="none" stroke="#38BDF8" strokeWidth="1.4" transform="rotate(35 50 48)" />
+            <ellipse cx="50" cy="48" rx="30" ry="12" fill="none" stroke="#FFB340" strokeWidth="1.4" transform="rotate(-25 50 48)" />
+            <ellipse cx="50" cy="48" rx="30" ry="12" fill="none" stroke="#64D2FF" strokeWidth="1.4" transform="rotate(35 50 48)" />
           </g>
         )}
       </svg>

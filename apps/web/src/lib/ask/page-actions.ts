@@ -147,7 +147,7 @@ export function buildAllAskModeOptions(
       brandId: undefined,
       color: m.color,
     })),
-    { id: "shell", label: labels.modeShell || "Shell 终端", icon: "terminal", color: "#38BDF8" },
+    { id: "shell", label: labels.modeShell || "Shell 终端", icon: "terminal", color: "var(--aurora-info)" },
   ];
 }
 

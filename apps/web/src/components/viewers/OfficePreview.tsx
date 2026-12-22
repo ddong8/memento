@@ -137,7 +137,7 @@ function DocxView({ doc, images, className }: { doc: DocxModel; images: Record<s
         {doc.blocks.length ? (
           doc.blocks.map((b, i) => <DocBlockView key={i} block={b} images={images} />)
         ) : (
-          <p style={{ color: "#64748B" }}>（空文档）</p>
+          <p style={{ color: "#6E6E73" }}>（空文档）</p>
         )}
       </article>
     </div>
@@ -169,7 +169,7 @@ function DocBlockView({ block, images }: { block: DocBlock; images: Record<strin
             {block.rows.map((row, r) => (
               <tr key={r}>
                 {row.map((cell, c) => (
-                  <td key={c} className="border px-2 py-1 align-top" style={{ borderColor: "#CBD5E1" }}>
+                  <td key={c} className="border px-2 py-1 align-top" style={{ borderColor: "#E5E5EA" }}>
                     {cell.map((b, k) => (
                       <DocBlockView key={k} block={b} images={images} />
                     ))}
@@ -212,7 +212,7 @@ function DocBlockView({ block, images }: { block: DocBlock; images: Record<strin
   if (block.list) {
     return (
       <p className="my-1 flex gap-2" style={{ paddingLeft: `${block.list.level * 1.5 + 0.5}em`, ...align }}>
-        <span className="shrink-0" style={{ color: "#64748B" }}>{block.list.ordered ? `${block.list.number ?? 1}.` : ["•", "◦", "▪"][block.list.level % 3]}</span>
+        <span className="shrink-0" style={{ color: "#6E6E73" }}>{block.list.ordered ? `${block.list.number ?? 1}.` : ["•", "◦", "▪"][block.list.level % 3]}</span>
         <span>{runs}</span>
       </p>
     );
@@ -271,7 +271,7 @@ function SlideShapeView({ shape, images, slideWidth }: { shape: SlideShape; imag
   if (shape.kind === "table") {
     return (
       <div style={{ ...pos, fontSize: pt(12), overflow: "hidden" }}>
-        <table className="w-full h-full border-collapse" style={{ color: "#141824" }}>
+        <table className="w-full h-full border-collapse" style={{ color: "#1D1D1F" }}>
           <tbody>
             {shape.rows.map((row, r) => (
               <tr key={r}>
@@ -280,8 +280,8 @@ function SlideShapeView({ shape, images, slideWidth }: { shape: SlideShape; imag
                     key={k}
                     className={`border px-[0.4em] py-[0.2em] whitespace-pre-wrap ${r === 0 ? "font-semibold" : ""}`}
                     style={{
-                      borderColor: "#94A3B8",
-                      backgroundColor: r === 0 ? "#F4F6FA" : undefined,
+                      borderColor: "#C7C7CC",
+                      backgroundColor: r === 0 ? "#F5F5F7" : undefined,
                     }}
                   >
                     {c}
@@ -305,7 +305,7 @@ function SlideShapeView({ shape, images, slideWidth }: { shape: SlideShape; imag
         justifyContent: shape.anchor === "middle" ? "center" : shape.anchor === "bottom" ? "flex-end" : "flex-start",
         padding: `${pt(4)} ${pt(7)}`,
         overflow: "hidden",
-        color: "#1f2937",
+        color: "#1D1D1F",
         lineHeight: 1.2,
       }}
     >

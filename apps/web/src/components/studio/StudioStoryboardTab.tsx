@@ -190,7 +190,7 @@ export function StudioStoryboardTab({
                   })}
             </span>
             {batchState.errors?.length > 0 && (
-              <span style={{ color: "#DC2626" }}>{batchState.errors[0]}</span>
+              <span style={{ color: "var(--aurora-danger)" }}>{batchState.errors[0]}</span>
             )}
           </div>
         )}

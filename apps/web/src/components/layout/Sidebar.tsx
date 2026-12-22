@@ -867,26 +867,19 @@ const NavRow = memo(function NavRow({
       onTouchStart={handleMouseEnter}
       aria-label={collapsed ? label + (badge ? ` (${badge})` : "") : undefined}
       aria-current={active ? "page" : undefined}
-      className={`group flex items-center relative select-none border transition-[background-color,color,border-color,box-shadow] duration-150 ${
+      className={`group flex items-center relative select-none border transition-[background-color,color,border-color] duration-150 ${
         collapsed ? "justify-center py-2 px-0 mx-2 my-0.5" : "justify-start py-1.5 px-3 mx-2 my-0.5"
       } rounded-lg ${
         active
-          ? "bg-[var(--aurora-nav-active-bg)] border-[var(--aurora-accent-border)] text-[var(--aurora-nav-active-fg)] font-semibold"
+          ? "bg-[var(--aurora-nav-active-bg)] border-transparent text-[var(--aurora-nav-active-fg)] font-semibold"
           : "border-transparent text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] font-normal"
       }`}
       style={{
         letterSpacing: "-0.01em",
         fontSize: 13,
         textDecoration: "none",
-        boxShadow: active ? "var(--aurora-rim-top, none)" : undefined,
       }}
     >
-      {active && !collapsed && (
-        <span
-          aria-hidden="true"
-          className="absolute left-0 top-1/2 -translate-y-1/2 h-4 w-[3px] rounded-full bg-[var(--aurora-accent)] pointer-events-none"
-        />
-      )}
       <div style={{ position: "relative", display: "flex", alignItems: "center", justifyContent: "center" }}>
         <Icon
           name={icon}

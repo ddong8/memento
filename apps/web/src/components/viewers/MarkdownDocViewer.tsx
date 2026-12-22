@@ -23,10 +23,10 @@ const WeChatPublishModal = dynamic(
 );
 
 const THEME_OPTIONS = [
-  { id: "tech", name: "科技蓝", color: "#2563eb", desc: "商务沉稳技术风" },
-  { id: "emerald", name: "墨绿雅致", color: "#059669", desc: "自然清新雅致风" },
-  { id: "minimalist", name: "黑白极简", color: "#1e293b", desc: "现代高冷极简风" },
-  { id: "red", name: "中国红韵", color: "#dc2626", desc: "喜庆醒目红韵风" },
+  { id: "tech", name: "科技蓝", color: "#0066CC", desc: "商务沉稳技术风" },
+  { id: "emerald", name: "墨绿雅致", color: "#007D4F", desc: "自然清新雅致风" },
+  { id: "minimalist", name: "黑白极简", color: "#1D1D1F", desc: "现代高冷极简风" },
+  { id: "red", name: "中国红韵", color: "#D70015", desc: "喜庆醒目红韵风" },
 ];
 
 export interface MarkdownDocViewerProps {
@@ -656,27 +656,27 @@ export function MarkdownDocViewer({
           {/* iPhone 16 Pro 机身模拟容器 — 强制浅色纸张 CSS 变量，避免深色模式下白纸白字 */}
           <div
             data-code-theme="light"
-            className="w-full max-w-[375px] rounded-[48px] overflow-hidden border-[8px] border-[#1E2433] shadow-[0_25px_60px_-15px_rgba(0,0,0,0.7)] flex flex-col transition-shadow"
+            className="w-full max-w-[375px] rounded-[48px] overflow-hidden border-[8px] border-[#1D1D1F] shadow-[0_25px_60px_-15px_rgba(0,0,0,0.7)] flex flex-col transition-shadow"
             style={{
               backgroundColor: "#FFFFFF",
-              color: "#141824",
-              "--aurora-fg1": "#141824",
-              "--aurora-fg2": "#333C4F",
-              "--aurora-fg3": "#525D73",
-              "--aurora-fg4": "#5C677E",
-              "--aurora-border": "rgba(20, 24, 36, 0.1)",
-              "--aurora-border-strong": "rgba(20, 24, 36, 0.16)",
-              "--aurora-chip": "rgba(20, 24, 36, 0.05)",
+              color: "#1D1D1F",
+              "--aurora-fg1": "#1D1D1F",
+              "--aurora-fg2": "#424245",
+              "--aurora-fg3": "#515154",
+              "--aurora-fg4": "#6E6E73",
+              "--aurora-border": "rgba(0, 0, 0, 0.08)",
+              "--aurora-border-strong": "rgba(0, 0, 0, 0.145)",
+              "--aurora-chip": "rgba(0, 0, 0, 0.048)",
               "--aurora-surface": "#FFFFFF",
               "--aurora-surface-solid": "#FFFFFF",
               "--aurora-surface-mute": "#F5F5F7",
-              "--aurora-code-surface": "#ECEFF5",
+              "--aurora-code-surface": "#EFF0F3",
               "--aurora-code-bg": "#F5F5F7",
-              "--aurora-code-fg": "#1E2433",
-              "--aurora-success": "#058240",
-              "--aurora-success-soft": "rgba(5, 130, 64, 0.10)",
-              "--aurora-info": "#1D4ED8",
-              "--aurora-info-soft": "rgba(29, 78, 216, 0.085)",
+              "--aurora-code-fg": "#1D1D1F",
+              "--aurora-success": "#007D4F",
+              "--aurora-success-soft": "rgba(0, 125, 79, 0.09)",
+              "--aurora-info": "#0066CC",
+              "--aurora-info-soft": "rgba(0, 113, 227, 0.09)",
               "--aurora-accent": activeTheme.color,
               "--aurora-accent-soft": `${activeTheme.color}18`,
             } as CSSProperties}
@@ -687,7 +687,7 @@ export function MarkdownDocViewer({
               {/* 微灵动岛 */}
               <div className="w-24 h-5 bg-black rounded-full flex items-center justify-end pr-2 gap-1.5 shadow-sm">
                 <span className="w-2 h-2 rounded-full bg-[#07C160]/80 animate-pulse" />
-                <span className="w-2.5 h-2.5 rounded-full bg-[#141824] border border-[#242B3D]" />
+                <span className="w-2.5 h-2.5 rounded-full bg-[#1C1C1E] border border-[#2C2C2E]" />
               </div>
               <div className="flex items-center gap-1.5 text-xs">
                 <span>5G</span>
@@ -751,8 +751,8 @@ export function MarkdownDocViewer({
                 }}
                 className="px-2.5 py-1 rounded-full text-[11px] font-semibold border text-white shadow-xs shrink-0 transition-transform active:scale-95 cursor-pointer"
                 style={{
-                  backgroundColor: followed ? "#64748b" : activeTheme.color,
-                  borderColor: followed ? "#64748b" : activeTheme.color,
+                  backgroundColor: followed ? "#6E6E73" : activeTheme.color,
+                  borderColor: followed ? "#6E6E73" : activeTheme.color,
                 }}
               >
                 {followed ? "已关注" : "+ 关注"}
@@ -798,19 +798,19 @@ export function MarkdownDocViewer({
             {/* 文章正文 (微信官方标准排版：白底深灰字，14px，1.8行高，强制浅色语义变量防暗色透白字) */}
             <div
               ref={docContainerRef}
-              className="px-5 py-3 overflow-y-auto max-h-[580px] text-[14px] leading-[1.8] text-[#141824] bg-[#ffffff] font-sans select-text text-left max-w-none"
+              className="px-5 py-3 overflow-y-auto max-h-[580px] text-[14px] leading-[1.8] text-[#1D1D1F] bg-[#ffffff] font-sans select-text text-left max-w-none"
               style={{
                 "--aurora-accent": activeTheme.color,
                 "--aurora-accent-soft": `${activeTheme.color}18`,
-                "--aurora-border": "rgba(20, 24, 36, 0.1)",
-                "--aurora-border-strong": "rgba(20, 24, 36, 0.16)",
+                "--aurora-border": "rgba(0, 0, 0, 0.08)",
+                "--aurora-border-strong": "rgba(0, 0, 0, 0.145)",
                 "--aurora-surface-solid": "#FFFFFF",
                 "--aurora-surface-mute": "#F5F5F7",
-                "--aurora-fg1": "#141824",
-                "--aurora-fg2": "#333C4F",
-                "--aurora-fg3": "#525D73",
-                "--aurora-fg4": "#5C677E",
-                "--aurora-chip": "rgba(20, 24, 36, 0.05)",
+                "--aurora-fg1": "#1D1D1F",
+                "--aurora-fg2": "#424245",
+                "--aurora-fg3": "#515154",
+                "--aurora-fg4": "#6E6E73",
+                "--aurora-chip": "rgba(0, 0, 0, 0.048)",
               } as CSSProperties}
             >
               <MarkdownViewer content={content} baseDir={docDir} stripBoldMarkers={false} />

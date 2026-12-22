@@ -80,13 +80,13 @@ interface MemoryGalaxy3DProps {
 }
 
 const DARK_TYPE_COLORS: Record<string, number> = {
-  project: 0x10b981,    // 翡翠绿 · 核心项目
-  technology: 0x38bdf8, // 天青蓝 · 技术栈
+  project: 0x34d860,    // 翡翠绿 · 核心项目
+  technology: 0x70bcff, // Apple 蓝 · 技术栈
   concept: 0x0ec7a8,    // 青碧绿 · 核心概念
-  tool: 0xf59e0b,       // 琥珀金 · 工具链
-  rule: 0xef4444,       // 猩红 · 绝对铁律
-  person: 0x0ea5e9,     // 蔚海蓝 · 人物实体
-  default: 0x94a3b8,    // 银灰 · 通用实体
+  tool: 0xffb340,       // 琥珀金 · 工具链
+  rule: 0xff8c82,       // 猩红 · 绝对铁律
+  person: 0x64d2ff,     // 蔚海蓝 · 人物实体
+  default: 0x8e8e93,    // 中性灰 · 通用实体
 };
 
 const LIGHT_TYPE_COLORS: Record<string, number> = {
@@ -100,13 +100,13 @@ const LIGHT_TYPE_COLORS: Record<string, number> = {
 };
 
 const DARK_TYPE_COLOR_HEX: Record<string, string> = {
-  project: "#10B981",
-  technology: "#38BDF8",
+  project: "#34D860",
+  technology: "#70BCFF",
   concept: "#0EC7A8",
-  tool: "#F59E0B",
-  rule: "#EF4444",
-  person: "#0EA5E9",
-  default: "#94A3B8",
+  tool: "#FFB340",
+  rule: "#FF8C82",
+  person: "#64D2FF",
+  default: "#8E8E93",
 };
 
 const LIGHT_TYPE_COLOR_HEX: Record<string, string> = {
@@ -337,7 +337,7 @@ function MemoryGalaxy3DInner({
     const ambientLight = new AmbientLight(0xffffff, isDark ? 0.78 : 1.35);
     scene.add(ambientLight);
 
-    const centerPointLight = new PointLight(isDark ? 0x38bdf8 : 0x0071e3, isDark ? 3.8 : 2.2, 28);
+    const centerPointLight = new PointLight(isDark ? 0x70bcff : 0x0071e3, isDark ? 3.8 : 2.2, 28);
     centerPointLight.position.set(0, 0, 0);
     scene.add(centerPointLight);
 
@@ -345,7 +345,7 @@ function MemoryGalaxy3DInner({
     topLight.position.set(5, 12, 8);
     scene.add(topLight);
 
-    const rimLight = new DirectionalLight(isDark ? 0x0d9488 : 0xe2e8f0, isDark ? 0.78 : 0.95);
+    const rimLight = new DirectionalLight(isDark ? 0x0d9488 : 0xe5e5ea, isDark ? 0.78 : 0.95);
     rimLight.position.set(-6, -8, -5);
     scene.add(rimLight);
 
@@ -386,8 +386,8 @@ function MemoryGalaxy3DInner({
     const coreGroup = new Group();
     const coreGeo = new IcosahedronGeometry(0.86, 2);
     const coreMat = new MeshStandardMaterial({
-      color: isDark ? 0x38bdf8 : 0x0071e3,
-      emissive: isDark ? 0x0284c7 : 0x0066cc,
+      color: isDark ? 0x70bcff : 0x0071e3,
+      emissive: isDark ? 0x0071e3 : 0x0066cc,
       emissiveIntensity: isDark ? 0.92 : 0.28,
       roughness: isDark ? 0.18 : 0.24,
       metalness: isDark ? 0.85 : 0.52,
@@ -398,7 +398,7 @@ function MemoryGalaxy3DInner({
 
     const innerGeo = new SphereGeometry(0.54, 24, 24);
     const innerMat = new MeshBasicMaterial({
-      color: isDark ? 0x7dd3fc : 0x0071e3,
+      color: isDark ? 0x64d2ff : 0x0071e3,
       transparent: true,
       opacity: isDark ? 0.92 : 0.86,
     });
@@ -419,7 +419,7 @@ function MemoryGalaxy3DInner({
 
     const tiltedOrbitGeo = new TorusGeometry(1.32, 0.014, 16, 80);
     const tiltedOrbitMat = new MeshBasicMaterial({
-      color: isDark ? 0x38bdf8 : 0x0071e3,
+      color: isDark ? 0x64d2ff : 0x0071e3,
       transparent: true,
       opacity: isDark ? 0.45 : 0.36,
       blending: stageBlending,
@@ -438,7 +438,7 @@ function MemoryGalaxy3DInner({
     // Single shared focus halo ring for hovered/selected node (saves 200 draw calls/frame)
     const focusRingGeo = new TorusGeometry(0.45, 0.015, 16, 48);
     const focusRingMat = new MeshBasicMaterial({
-      color: isDark ? 0x38bdf8 : 0x0071e3,
+      color: isDark ? 0x70bcff : 0x0071e3,
       transparent: true,
       opacity: 0.85,
       blending: stageBlending,
@@ -759,7 +759,7 @@ function MemoryGalaxy3DInner({
         focusRingMesh.position.copy(focusMesh.position);
         focusRingMesh.rotation.z = elapsed * 2.2;
         const focusNode = focusMesh.userData.node as GalaxyNode | undefined;
-        focusRingMat.color.setHex((focusNode && typeColors[focusNode.type]) || (isDark ? 0x38bdf8 : 0x0071e3));
+        focusRingMat.color.setHex((focusNode && typeColors[focusNode.type]) || (isDark ? 0x70bcff : 0x0071e3));
       } else {
         focusRingMesh.visible = false;
       }
@@ -981,8 +981,8 @@ function MemoryGalaxy3DInner({
 
         linePositions.push(p1.x, p1.y, p1.z, p2.x, p2.y, p2.z);
 
-        const c1 = new Color(isDark ? 0x38bdf8 : 0x8e8e93);
-        const c2 = new Color(isDark ? 0x0284c7 : 0x94a3b8);
+        const c1 = new Color(isDark ? 0x64d2ff : 0x8e8e93);
+        const c2 = new Color(isDark ? 0x0071e3 : 0xaeaeb2);
         lineColors.push(c1.r, c1.g, c1.b, c2.r, c2.g, c2.b);
 
         const pulseColor = isDark
@@ -1006,8 +1006,8 @@ function MemoryGalaxy3DInner({
         const p = nodePositionMap.get(node.id);
         if (p) {
           linePositions.push(0, 0, 0, p.x, p.y, p.z);
-          const cCore = new Color(isDark ? 0x38bdf8 : 0x0071e3);
-          const cNode = new Color(typeColors[node.type] || (isDark ? 0x38bdf8 : 0x0071e3));
+          const cCore = new Color(isDark ? 0x70bcff : 0x0071e3);
+          const cNode = new Color(typeColors[node.type] || (isDark ? 0x70bcff : 0x0071e3));
           lineColors.push(cCore.r, cCore.g, cCore.b, cNode.r, cNode.g, cNode.b);
           validEdgePairs.push({
             p1: coreOrigin,

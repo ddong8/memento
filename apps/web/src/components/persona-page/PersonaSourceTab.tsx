@@ -68,12 +68,12 @@ export function PersonaSourceTab({
                 <div className="mb-2.5 p-2 rounded-xl bg-[var(--aurora-chip)] border border-[var(--aurora-border)] text-xs font-mono">
                   <div className="font-bold text-[var(--aurora-fg1)] mb-1">{p.sourceDiffLabel}</div>
                   {diff.added.map((l) => (
-                    <div key={`+${l}`} className="text-[#10B981]">
+                    <div key={`+${l}`} className="text-[var(--aurora-success)]">
                       + {l.slice(2)}
                     </div>
                   ))}
                   {diff.removed.map((l) => (
-                    <div key={`-${l}`} className="text-[#DC2626] line-through">
+                    <div key={`-${l}`} className="text-[var(--aurora-danger)] line-through">
                       − {l.slice(2)}
                     </div>
                   ))}

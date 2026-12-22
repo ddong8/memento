@@ -191,7 +191,7 @@ export const BackgroundTasksBanner = memo(function BackgroundTasksBanner({
         borderRadius: 12,
         border: "1px solid var(--aurora-border)",
         background: "var(--aurora-surface-solid)",
-        boxShadow: "var(--aurora-rim-top, none), 0 1px 3px rgba(15, 23, 42, 0.04)",
+        boxShadow: "var(--aurora-rim-top, none), 0 1px 3px rgba(0, 0, 0, 0.04)",
         overflow: "hidden",
       }}
     >

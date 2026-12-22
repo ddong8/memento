@@ -191,7 +191,7 @@ export function UserMenu({ variant = "sidebar", collapsed = false, onNavClick }:
                 width: 8,
                 height: 8,
                 borderRadius: 9999,
-                background: "#10B981",
+                background: "var(--aurora-success)",
                 border: "2px solid var(--aurora-sidebar)",
               }}
             />
@@ -371,10 +371,16 @@ const THEME_OPTIONS: { id: "light" | "dark"; label: string }[] = [
   { id: "dark", label: "深色" },
 ];
 
-const SKINS: { id: Skin; label: string }[] = [
-  { id: "aurora", label: "现代" },
-  { id: "arc", label: "纸感" },
-  { id: "baseline", label: "经典" },
+interface SegmentOption {
+  id: string;
+  label: string;
+  dot?: string;
+}
+
+const SKINS: { id: Skin; label: string; dot: string }[] = [
+  { id: "aurora", label: "现代", dot: "#0071E3" },
+  { id: "arc", label: "纸感", dot: "#C85103" },
+  { id: "baseline", label: "经典", dot: "#047857" },
 ];
 
 const GLASS_OPTIONS: { id: string; label: string }[] = [
@@ -383,7 +389,7 @@ const GLASS_OPTIONS: { id: string; label: string }[] = [
 ];
 
 /** A setting picked in place: its name, then a precision recessed segmented control. */
-function SegmentRow({ label, value, options, onChange }: { label: string; value: string; options: { id: string; label: string }[]; onChange: (id: string) => void }) {
+function SegmentRow({ label, value, options, onChange }: { label: string; value: string; options: SegmentOption[]; onChange: (id: string) => void }) {
   return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
       <span style={{ fontSize: 12, color: "var(--aurora-fg2)", fontWeight: 500 }}>{label}</span>
@@ -406,12 +412,26 @@ function SegmentRow({ label, value, options, onChange }: { label: string; value:
               onClick={() => onChange(o.id)}
               className="memento-segmented-pill active:scale-[0.98]"
               style={{
-                padding: "3px 9px",
+                padding: o.dot ? "3px 8px" : "3px 9px",
                 fontSize: 11.5,
                 borderRadius: 7,
+                gap: o.dot ? 4.5 : 5,
               }}
             >
-              {o.label}
+              {o.dot && (
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: 9999,
+                    background: o.dot,
+                    flexShrink: 0,
+                    boxShadow: "inset 0 0 0 0.5px rgba(0, 0, 0, 0.16)",
+                  }}
+                />
+              )}
+              <span>{o.label}</span>
             </button>
           );
         })}
@@ -422,7 +442,7 @@ function SegmentRow({ label, value, options, onChange }: { label: string; value:
 
 interface Segment {
   value: string;
-  options: { id: string; label: string }[];
+  options: SegmentOption[];
   onChange: (id: string) => void;
 }
 
@@ -726,7 +746,7 @@ function UserMenuPanel({
           <Icon name="server" size={14} />
           {labels.server}
         </button>
-        <button type="button" role="menuitem" onClick={onLogout} className="um-btn um-danger active:scale-[0.98]" style={footBtn("#DC2626")}>
+        <button type="button" role="menuitem" onClick={onLogout} className="um-btn um-danger active:scale-[0.98]" style={footBtn("var(--aurora-danger)")}>
           <Icon name="log_out" size={14} />
           {labels.logout}
         </button>
@@ -735,15 +755,14 @@ function UserMenuPanel({
         .um-card-hover { transition: background-color 150ms ease, border-color 150ms ease, transform 120ms ease; }
         .um-card-hover:hover { border-color: var(--aurora-border-strong) !important; background-color: var(--aurora-chip) !important; }
         .um-tile { transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease, box-shadow 150ms ease; }
-        .um-tile:hover { background-color: var(--aurora-bg) !important; border-color: var(--aurora-border-strong) !important; transform: translateY(-1px); box-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.12); }
+        .um-tile:hover { background-color: var(--aurora-bg) !important; border-color: var(--aurora-border-strong) !important; transform: translateY(-1px); box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.10); }
         .um-tile:active { transform: scale(0.98); }
         .um-tile:hover .um-tile-icon { background-color: var(--aurora-surface-solid) !important; border-color: var(--aurora-border-strong) !important; color: var(--aurora-fg1) !important; }
         .um-card-hover:focus-visible, .um-tile:focus-visible, .um-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--aurora-accent) 55%, transparent); outline-offset: 1px; }
         .um-btn { transition: background-color 150ms ease, border-color 150ms ease, transform 120ms ease; }
         .um-btn:hover { background-color: var(--aurora-bg) !important; border-color: var(--aurora-border-strong) !important; }
-        .um-danger:hover { background-color: rgba(220, 38, 38, 0.08) !important; border-color: rgba(220, 38, 38, 0.30) !important; }
+        .um-danger:hover { background-color: var(--aurora-danger-soft) !important; border-color: color-mix(in srgb, var(--aurora-danger) 30%, transparent) !important; }
         html[data-theme="dark"] .um-tile:hover { box-shadow: 0 6px 16px -4px rgba(0, 0, 0, 0.42); }
-        html[data-theme="dark"] .um-danger { color: #F87171 !important; }
       `}</style>
     </div>,
     document.body,

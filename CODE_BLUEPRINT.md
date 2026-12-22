@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `6e895848` · Updated: `2026-12-22`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `a739965d` · Updated: `2026-12-22`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 407 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 418 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `6e895848` (2026-12-22): feat(ui): 引入 Apple 旗舰级配色体系、APCA 校准、广色域适配与全端 3D 浅色舞台 (v1.0.248)
+- 最近改动 (Latest): `a739965d` (2026-12-22): fix(web): 调整 DigitalTwinAvatar3D 主题同步 effect 顺序通过 react-hooks/immutability 检查
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-PERSONA-ONBOARD`, `R-OFFLINE-RECOVERY`, `R-DEVICE-LIVE-STATUS`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L773-L790 |
 | 9. Recent Architectural Evolutions | L792-L799 |
 | 10. Key Environment Variables & Configuration | L801-L813 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L815-L824 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L815-L823 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -761,14 +761,14 @@ flowchart TD
 
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (12 commits)
 - [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (12 commits)
-- [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (11 commits)
 - [`apps/web/src/components/viewers/MermaidBlock.tsx`](apps/web/src/components/viewers/MermaidBlock.tsx) (11 commits)
-- [`apps/desktop/test/native-shell-ui.test.ts`](apps/desktop/test/native-shell-ui.test.ts) (10 commits)
-- [`apps/mobile/test/glass-surface.test.ts`](apps/mobile/test/glass-surface.test.ts) (10 commits)
+- [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (10 commits)
 - [`apps/web/src/lib/theme-context.tsx`](apps/web/src/lib/theme-context.tsx) (10 commits)
-- [`apps/desktop/src/helpers.ts`](apps/desktop/src/helpers.ts) (9 commits)
 - [`apps/desktop/static/booting.html`](apps/desktop/static/booting.html) (9 commits)
 - [`apps/desktop/static/offline.html`](apps/desktop/static/offline.html) (9 commits)
+- [`apps/desktop/test/native-shell-ui.test.ts`](apps/desktop/test/native-shell-ui.test.ts) (9 commits)
+- [`apps/mobile/test/glass-surface.test.ts`](apps/mobile/test/glass-surface.test.ts) (9 commits)
+- [`apps/web/src/components/viewers/MediaInspectorPanel.tsx`](apps/web/src/components/viewers/MediaInspectorPanel.tsx) (9 commits)
 
 ## 8. Development & Verification Commands
 
@@ -791,12 +791,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `a739965d` (2026-12-22): fix(web): 调整 DigitalTwinAvatar3D 主题同步 effect 顺序通过 react-hooks/immutability 检查
 - `6e895848` (2026-12-22): feat(ui): 引入 Apple 旗舰级配色体系、APCA 校准、广色域适配与全端 3D 浅色舞台 (v1.0.248)
 - `1c9cb4b0` (2026-12-22): chore(k8s): 升级 filmkit 生产演播台镜像至 v4.9.2
 - `b407b309` (2026-12-22): style(design): 全端升级日光纯白与Apple晴空蓝明亮高级体系、点亮侧栏/气泡/发送键并重拍官网实景（v1.0.247）
 - `e970cf5c` (2026-12-22): style(theme): 全端升级曜石钛灰与雾霭钢蓝静奢质感配色、同步象牙青铜金与墨玉绿并重拍官网实景（v1.0.246）
 - `0b3dc3a3` (2026-12-22): style(design): 三套皮肤人格分化与全端深海青体系升级、全仓WCAG对比度守门、语义色收口及官网实景重拍（v1.0.245）
-- `bf764702` (2026-12-22): style(theme): 全端彻底去紫并统一默认现代皮肤为冷岩灰钴蓝体系、重构官网主视觉与升级全仓色相守门（v1.0.244）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -821,7 +821,6 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 - `6e895848` feat(ui): 引入 Apple 旗舰级配色体系、APCA 校准、广色域适配与全端 3D 浅色舞台 (v1.0.248) → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-PERSONA-ONBOARD`, `R-OFFLINE-RECOVERY`
 - `b407b309` style(design): 全端升级日光纯白与Apple晴空蓝明亮高级体系、点亮侧栏/气泡/发送键并重拍官网实景（v1.0.247） → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-ALL-TYPESCRIPT`, `R-LATEX-MATH`, `R-OFFLINE-RECOVERY`
-- `e970cf5c` style(theme): 全端升级曜石钛灰与雾霭钢蓝静奢质感配色、同步象牙青铜金与墨玉绿并重拍官网实景（v1.0.246） → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-LATEX-MATH`, `R-OFFLINE-RECOVERY`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

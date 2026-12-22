@@ -92,7 +92,7 @@ export function MobileConnectPanel({ onClose }: MobileConnectPanelProps) {
   const qrSvg = useMemo(() => {
     if (!pairUrl) return "";
     try {
-      return encodeQrSvg(pairUrl, { ecc: "L", quietZone: 3, fg: "#141824", bg: "#FFFFFF" });
+      return encodeQrSvg(pairUrl, { ecc: "L", quietZone: 3, fg: "#1D1D1F", bg: "#FFFFFF" });
     } catch {
       return "";
     }
@@ -231,7 +231,7 @@ export function MobileConnectPanel({ onClose }: MobileConnectPanelProps) {
             height: 172,
             borderRadius: 12,
             background: "#FFFFFF",
-            border: "1px solid rgba(20, 24, 36, 0.12)",
+            border: "1px solid rgba(0, 0, 0, 0.12)",
             padding: 8,
             display: "flex",
             alignItems: "center",
@@ -241,7 +241,7 @@ export function MobileConnectPanel({ onClose }: MobileConnectPanelProps) {
           }}
         >
           {loading ? (
-            <span style={{ fontSize: 12, color: "#64748B" }}>生成二维码…</span>
+            <span style={{ fontSize: 12, color: "#6E6E73" }}>生成二维码…</span>
           ) : qrSvg ? (
             <>
               <div
@@ -257,7 +257,7 @@ export function MobileConnectPanel({ onClose }: MobileConnectPanelProps) {
                     position: "absolute",
                     padding: "6px 12px",
                     borderRadius: 8,
-                    border: "1px solid rgba(20, 24, 36, 0.16)",
+                    border: "1px solid rgba(0, 0, 0, 0.16)",
                     boxShadow: "0 4px 12px rgba(0, 0, 0, 0.18)",
                     fontSize: 12,
                     fontWeight: 600,
@@ -269,7 +269,7 @@ export function MobileConnectPanel({ onClose }: MobileConnectPanelProps) {
               )}
             </>
           ) : (
-            <span style={{ fontSize: 12, color: "#64748B", textAlign: "center", padding: 8 }}>
+            <span style={{ fontSize: 12, color: "#6E6E73", textAlign: "center", padding: 8 }}>
               {status?.enabled === false ? "手机连接已关闭" : "点击刷新生成二维码"}
             </span>
           )}

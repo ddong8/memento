@@ -89,7 +89,7 @@ export default function CompletionGuard() {
     }
   };
 
-  if (!data) return error ? <p className="text-[11px] text-[#DC2626]">{error}</p> : null;
+  if (!data) return error ? <p className="text-[11px] text-[var(--aurora-danger)]">{error}</p> : null;
   const s = data.stats;
   const rate = s.unchecked_rate == null ? "—" : `${Math.round(s.unchecked_rate * 100)}%`;
 
@@ -125,7 +125,7 @@ export default function CompletionGuard() {
         </button>
       </div>
 
-      {error && <p className="text-[11px] text-[#DC2626]">{error}</p>}
+      {error && <p className="text-[11px] text-[var(--aurora-danger)]">{error}</p>}
 
       {data.devices.length > 0 && (
         <div className="space-y-1.5">

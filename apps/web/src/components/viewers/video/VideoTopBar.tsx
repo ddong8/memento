@@ -101,7 +101,7 @@ export function VideoTopBar({
             <span className="text-[11px] font-medium hidden xs:inline">{vp.back}</span>
           </button>
         )}
-        <span className="flex items-center justify-center w-6 h-6 rounded-lg bg-[var(--aurora-accent)]/20 text-[var(--aurora-accent)] text-xs shrink-0">
+        <span className="flex items-center justify-center w-6 h-6 rounded-lg bg-white/15 text-white/90 text-xs shrink-0">
           <Icon name="video" size={14} />
         </span>
         <span className="text-xs font-medium text-white/90 truncate tracking-wide min-w-0 flex-1">
@@ -169,11 +169,11 @@ export function VideoTopBar({
               aria-label={isPlayingInInspector ? vp.inspectorActiveAria : vp.inspectorOpenAria}
               className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs transition-colors ${
                 isPlayingInInspector
-                  ? "bg-[var(--aurora-accent)] text-white shadow-xs font-semibold"
+                  ? "bg-white text-neutral-950 hover:bg-white/90 shadow-xs font-semibold"
                   : "text-white/80 hover:text-white hover:bg-white/10"
               }`}
             >
-              <Icon name="sidebar" size={14} className="text-sky-300" />
+              <Icon name="sidebar" size={14} className={isPlayingInInspector ? "text-neutral-950" : "text-sky-300"} />
               <span className="text-[11px]">{vp.inspectorShort}</span>
             </button>
           )}
@@ -192,7 +192,7 @@ export function VideoTopBar({
               aria-label={showTranscript ? vp.collapseTranscript : vp.expandTranscript}
               className={`p-1.5 rounded-lg transition-colors text-xs flex items-center gap-1 ${
                 showTranscript
-                  ? "bg-[var(--aurora-accent)] text-white shadow-xs font-semibold"
+                  ? "bg-white text-neutral-950 hover:bg-white/90 shadow-xs font-semibold"
                   : "text-white/70 hover:text-white hover:bg-white/10"
               }`}
             >
@@ -244,7 +244,7 @@ export function VideoTopBar({
           target="_blank"
           rel="noopener noreferrer"
           aria-label={vp.downloadOriginal}
-          className="memento-touch-target flex items-center gap-1 min-h-[32px] px-2.5 py-1 rounded-lg bg-[var(--aurora-accent)] hover:bg-[var(--aurora-accent-hover,var(--aurora-accent))] text-white text-[11px] font-medium transition-colors shadow-sm shrink-0"
+          className="memento-touch-target flex items-center gap-1 min-h-[32px] px-2.5 py-1 rounded-lg bg-white hover:bg-white/90 text-neutral-950 text-[11px] font-semibold transition-colors shadow-sm shrink-0"
         >
           <Icon name="download" size={14} />
           <span className="hidden xs:inline">{vp.downloadOriginal}</span>

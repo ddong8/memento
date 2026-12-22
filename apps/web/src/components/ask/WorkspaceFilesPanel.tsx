@@ -237,7 +237,7 @@ export function WorkspaceFilesPanel({ deviceId, cwd, isZh, onSendToAgent }: Work
                         type="button"
                         disabled={saving || draftContent === fileContent}
                         onClick={() => void handleSave()}
-                        className="px-2.5 py-1 rounded-lg text-[12px] font-semibold text-white bg-[var(--aurora-accent)] disabled:opacity-50 cursor-pointer"
+                        className="px-2.5 py-1 rounded-lg text-[12px] font-semibold bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-bg-hover)] disabled:opacity-50 disabled:hover:bg-[var(--aurora-send-bg)] transition-colors cursor-pointer"
                       >
                         {saving ? (isZh ? "保存中…" : "Saving…") : isZh ? "保存到设备" : "Save"}
                       </button>
@@ -318,7 +318,7 @@ export function WorkspaceFilesPanel({ deviceId, cwd, isZh, onSendToAgent }: Work
                               type="button"
                               disabled={!commentText.trim()}
                               onClick={handleSendLineComment}
-                              className="px-2.5 py-1 rounded-lg text-[12px] font-semibold text-white bg-[var(--aurora-accent)] disabled:opacity-50 cursor-pointer"
+                              className="px-2.5 py-1 rounded-lg text-[12px] font-semibold bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-bg-hover)] disabled:opacity-50 disabled:hover:bg-[var(--aurora-send-bg)] transition-colors cursor-pointer"
                             >
                               {isZh ? "发送给智能体" : "Send to Agent"}
                             </button>

@@ -358,7 +358,7 @@ export default function AvatarOnboardingModal({
             >
               <span
                 className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] ${
-                  step === 1 ? "bg-[var(--aurora-accent)] text-white font-bold" : "bg-[var(--aurora-chip)] text-[var(--aurora-fg3)]"
+                  step === 1 ? "bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] font-bold" : "bg-[var(--aurora-chip)] text-[var(--aurora-fg3)]"
                 }`}
               >
                 1
@@ -377,7 +377,7 @@ export default function AvatarOnboardingModal({
             >
               <span
                 className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] ${
-                  step === 2 ? "bg-[var(--aurora-accent)] text-white font-bold" : "bg-[var(--aurora-chip)] text-[var(--aurora-fg3)]"
+                  step === 2 ? "bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] font-bold" : "bg-[var(--aurora-chip)] text-[var(--aurora-fg3)]"
                 }`}
               >
                 2
@@ -396,7 +396,7 @@ export default function AvatarOnboardingModal({
             >
               <span
                 className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] ${
-                  step === 3 ? "bg-[var(--aurora-accent)] text-white font-bold" : "bg-[var(--aurora-chip)] text-[var(--aurora-fg3)]"
+                  step === 3 ? "bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] font-bold" : "bg-[var(--aurora-chip)] text-[var(--aurora-fg3)]"
                 }`}
               >
                 3
@@ -620,8 +620,7 @@ export default function AvatarOnboardingModal({
 
                         {isSelected && (
                           <span
-                            className="absolute top-2.5 right-2.5 w-4 h-4 rounded-full flex items-center justify-center text-[10px]"
-                            style={{ backgroundColor: preset.themeColor, color: "#fff" }}
+                            className="absolute top-2.5 right-2.5 w-4 h-4 rounded-full flex items-center justify-center text-[10px] bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)]"
                           >
                             <Icon name="check" size={10} strokeWidth={3} />
                           </span>
@@ -679,7 +678,7 @@ export default function AvatarOnboardingModal({
                         <button
                           type="button"
                           onClick={() => fileInputRef.current?.click()}
-                          className="mt-2 px-4 py-2 rounded-xl bg-[var(--aurora-accent)] text-white font-bold text-xs hover:opacity-90 transition-all shadow-sm cursor-pointer"
+                          className="mt-2 px-4 py-2 rounded-xl bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-bg-hover)] font-bold text-xs transition-all shadow-sm cursor-pointer"
                         >
                           从本地相册选择照片
                         </button>
@@ -704,11 +703,11 @@ export default function AvatarOnboardingModal({
                           type="button"
                           onClick={handleRunAiAnalysis}
                           disabled={isAnalyzingPhoto}
-                          className="px-3.5 py-1.5 rounded-xl bg-[var(--aurora-accent)] hover:opacity-90 text-white font-bold text-xs transition-all flex items-center gap-1.5 shrink-0 disabled:opacity-50 cursor-pointer"
+                          className="px-3.5 py-1.5 rounded-xl bg-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)] text-[var(--aurora-send-fg)] font-bold text-xs transition-all flex items-center gap-1.5 shrink-0 disabled:opacity-50 cursor-pointer"
                         >
                           {isAnalyzingPhoto ? (
                             <>
-                              <span className="w-3.5 h-3.5 rounded-full border-2 border-white/25 border-t-white animate-spin" />
+                              <span className="w-3.5 h-3.5 rounded-full border-2 border-current/25 border-t-current animate-spin" />
                               <span>解析分析中...</span>
                             </>
                           ) : (
@@ -735,7 +734,7 @@ export default function AvatarOnboardingModal({
                           onClick={() => setAvatarMode("custom_photo")}
                           className={`px-3 py-1.5 rounded-xl transition-all cursor-pointer ${
                             avatarMode === "custom_photo"
-                              ? "bg-[var(--aurora-accent)] text-white font-bold"
+                              ? "bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] font-bold"
                               : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] bg-[var(--aurora-chip)]"
                           }`}
                         >
@@ -746,7 +745,7 @@ export default function AvatarOnboardingModal({
                           onClick={() => setAvatarMode("preset")}
                           className={`px-3 py-1.5 rounded-xl transition-all cursor-pointer ${
                             avatarMode === "preset"
-                              ? "bg-[var(--aurora-accent)] text-white font-bold"
+                              ? "bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] font-bold"
                               : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] bg-[var(--aurora-chip)]"
                           }`}
                         >
@@ -924,7 +923,7 @@ export default function AvatarOnboardingModal({
               <button
                 type="button"
                 onClick={() => setStep((s) => (s + 1) as 1 | 2 | 3)}
-                className="px-5 py-2.5 rounded-xl text-xs font-bold bg-[var(--aurora-accent)] text-white hover:opacity-90 transition-all flex items-center gap-1.5 shadow-sm cursor-pointer"
+                className="px-5 py-2.5 rounded-xl text-xs font-bold bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-bg-hover)] transition-all flex items-center gap-1.5 shadow-sm cursor-pointer"
               >
                 <span>下一步</span>
                 <span>→</span>
@@ -934,14 +933,11 @@ export default function AvatarOnboardingModal({
                 type="button"
                 onClick={handleSaveAvatar}
                 disabled={isSaving}
-                className="px-6 py-2.5 rounded-xl text-xs font-bold text-white transition-all flex items-center gap-2 shadow-sm disabled:opacity-50 cursor-pointer"
-                style={{
-                  backgroundColor: themeColor,
-                }}
+                className="px-6 py-2.5 rounded-xl text-xs font-bold bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-bg-hover)] transition-all flex items-center gap-2 shadow-sm disabled:opacity-50 cursor-pointer"
               >
                 {isSaving ? (
                   <>
-                    <span className="w-3.5 h-3.5 rounded-full border-2 border-white/25 border-t-white animate-spin" />
+                    <span className="w-3.5 h-3.5 rounded-full border-2 border-current/25 border-t-current animate-spin" />
                     <span>正在同步认知孪生神经...</span>
                   </>
                 ) : (

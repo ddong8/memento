@@ -190,7 +190,7 @@ export function GitScopeAndWorktreeBars({
               type="button"
               disabled={wtBusy !== ""}
               onClick={onMergeWorktree}
-              className="px-2.5 py-1 rounded-lg text-[11.5px] font-semibold text-white bg-[var(--aurora-accent)] disabled:opacity-50 cursor-pointer"
+              className="px-2.5 py-1 rounded-lg text-[11.5px] font-semibold bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-bg-hover)] disabled:opacity-50 disabled:hover:bg-[var(--aurora-send-bg)] transition-colors cursor-pointer"
             >
               {wtBusy === "merge" ? gd.wtMerging : gd.wtMergeToMain}
             </button>
@@ -244,8 +244,7 @@ export function GitScopeAndWorktreeBars({
               type="button"
               onClick={onRestoreCheckpoint}
               disabled={restoring}
-              className="px-3 py-1.5 rounded-lg text-[12px] font-semibold text-white cursor-pointer disabled:opacity-60"
-              style={{ background: "var(--aurora-warn)", border: "none" }}
+              className="px-3 py-1.5 rounded-lg text-[12px] font-semibold bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-bg-hover)] transition-colors cursor-pointer disabled:opacity-60 disabled:hover:bg-[var(--aurora-send-bg)] border-0"
             >
               {restoring ? gd.restoring : gd.confirmRevert}
             </button>

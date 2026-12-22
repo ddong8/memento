@@ -99,7 +99,7 @@ export const AskTurnRow = memo(function AskTurnRow({
           <div
             className={`w-5 h-5 rounded-md border flex items-center justify-center transition-colors ${
               selected
-                ? "bg-[var(--aurora-accent)] border-[var(--aurora-accent)] text-white shadow-sm"
+                ? "bg-[var(--aurora-send-bg)] border-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] shadow-sm"
                 : "border-[var(--aurora-border-strong)] bg-[var(--aurora-chip)] hover:border-[var(--aurora-accent)] text-transparent"
             }`}
           >

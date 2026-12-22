@@ -818,7 +818,7 @@ export default function MemoryPage() {
                       setIsPanelCollapsed(false);
                       setActiveTab("entity");
                     }}
-                    className="px-2.5 py-1.5 rounded-lg bg-[var(--aurora-accent)] text-white hover:opacity-90 transition-all flex items-center gap-1 shadow-sm cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-lg bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-bg-hover)] transition-all flex items-center gap-1 shadow-sm cursor-pointer"
                     aria-label="展开右侧完整管理面板"
                   >
                     <Icon name="edit" size={11} />

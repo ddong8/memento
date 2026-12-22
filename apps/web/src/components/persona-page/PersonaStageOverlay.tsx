@@ -196,7 +196,7 @@ export function PersonaStageOverlay({
           <button
             type="button"
             onClick={onOpenEditor}
-            className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--aurora-accent)] text-white hover:opacity-90 transition-all flex items-center gap-1 shadow-sm cursor-pointer"
+            className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-bg-hover)] transition-all flex items-center gap-1 shadow-sm cursor-pointer"
           >
             <Icon name="edit" size={12} />
             <span>{p.openInEditor}</span>

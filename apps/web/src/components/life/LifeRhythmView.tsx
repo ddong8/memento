@@ -341,7 +341,7 @@ export function LifeRhythmView() {
 
               <div className="p-3.5 rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)]">
                 <div className="text-[11px] text-[var(--aurora-fg4)] mb-1">睡眠时长</div>
-                <div className="text-base font-bold text-indigo-500 dark:text-indigo-400 font-mono">
+                <div className="text-base font-bold text-[var(--aurora-info)] font-mono">
                   {currentDay.sleep_hours ? `${currentDay.sleep_hours} 小时` : "未知"}
                 </div>
               </div>
@@ -416,8 +416,8 @@ export function LifeRhythmView() {
                               fontSize: 9.5,
                               padding: "1px 5px",
                               borderRadius: 4,
-                              background: isWork ? "rgba(59,130,246,0.15)" : "rgba(245,158,11,0.15)",
-                              color: isWork ? "#60A5FA" : "#FBBF24",
+                              background: isWork ? "var(--aurora-info-soft)" : "var(--aurora-warn-soft)",
+                              color: isWork ? "var(--aurora-info)" : "var(--aurora-warn)",
                             }}
                           >
                             {isWork ? "生产力" : app.category === "social" ? "社交" : "娱乐"}

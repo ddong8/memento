@@ -74,7 +74,7 @@ export default function MemorySearch({ onEntity }: { onEntity: (name: string) =>
             className="w-full min-w-0 bg-transparent py-2.5 text-base text-[var(--aurora-fg1)] outline-none sm:text-sm"
             onChange={event => setQuery(event.target.value)} />
         </label>
-        <button type="submit" className="shrink-0 rounded-xl bg-[var(--aurora-accent)] px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50" disabled={!query.trim() || Boolean(loading && search.query === query.trim())}>检索</button>
+        <button type="submit" className="shrink-0 rounded-xl bg-[var(--aurora-send-bg)] px-4 py-2.5 text-sm font-medium text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-bg-hover)] transition-colors cursor-pointer disabled:opacity-50" disabled={!query.trim() || Boolean(loading && search.query === query.trim())}>检索</button>
       </form>
       <div role="status" className={label + " [overflow-wrap:anywhere]"}>
         {!search ? "输入项目名、问题或关键词，查看相关记忆和原始对话。" :

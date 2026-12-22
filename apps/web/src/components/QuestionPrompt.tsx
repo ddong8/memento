@@ -328,12 +328,12 @@ export function QuestionPrompt({ questionEvent, taskId, disabled, onAnswered }: 
                           width: 16,
                           height: 16,
                           borderRadius: 4,
-                          border: `1.5px solid ${isSelected ? "var(--aurora-accent)" : "var(--aurora-border-strong)"}`,
-                          background: isSelected ? "var(--aurora-accent)" : "transparent",
+                          border: `1.5px solid ${isSelected ? "var(--aurora-send-bg)" : "var(--aurora-border-strong)"}`,
+                          background: isSelected ? "var(--aurora-send-bg)" : "transparent",
                           display: "flex",
                           alignItems: "center",
                           justifyContent: "center",
-                          color: "#fff",
+                          color: "var(--aurora-send-fg)",
                           flexShrink: 0,
                         }}
                       >
@@ -361,6 +361,7 @@ export function QuestionPrompt({ questionEvent, taskId, disabled, onAnswered }: 
                   type="button"
                   disabled={disabled || submitting || selectedMulti.length === 0}
                   onClick={handleMultiSubmit}
+                  className="bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-bg-hover)] disabled:opacity-60 disabled:hover:bg-[var(--aurora-send-bg)] transition-colors"
                   style={{
                     alignSelf: "flex-end",
                     display: "inline-flex",
@@ -371,10 +372,7 @@ export function QuestionPrompt({ questionEvent, taskId, disabled, onAnswered }: 
                     fontSize: 12,
                     fontWeight: 500,
                     border: "none",
-                    background: "var(--aurora-accent)",
-                    color: "#fff",
                     cursor: disabled || submitting || selectedMulti.length === 0 ? "default" : "pointer",
-                    opacity: disabled || submitting || selectedMulti.length === 0 ? 0.6 : 1,
                   }}
                 >
                   {submitting ? (isZh ? "提交中..." : "Submitting...") : (isZh ? "确认选择" : "Confirm Selection")}

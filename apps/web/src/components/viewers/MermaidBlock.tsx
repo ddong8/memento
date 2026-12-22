@@ -315,7 +315,7 @@ export function MermaidBlock({ code, className }: MermaidBlockProps) {
                 onClick={() => setViewMode("diagram")}
                 className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors ${
                   viewMode === "diagram"
-                    ? "bg-[var(--aurora-primary-grad)] text-white shadow-sm"
+                    ? "bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] shadow-sm"
                     : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)]"
                 }`}
               >
@@ -326,7 +326,7 @@ export function MermaidBlock({ code, className }: MermaidBlockProps) {
                 onClick={() => setViewMode("code")}
                 className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors ${
                   viewMode === "code"
-                    ? "bg-[var(--aurora-primary-grad)] text-white shadow-sm"
+                    ? "bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] shadow-sm"
                     : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)]"
                 }`}
               >
@@ -400,7 +400,7 @@ export function MermaidBlock({ code, className }: MermaidBlockProps) {
         {viewMode === "code" || error ? (
           <div className="p-4 bg-[var(--aurora-code-surface)] font-mono text-xs overflow-x-auto text-[var(--aurora-fg2)]">
             {error && (
-              <div className="mb-3 p-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-300 text-xs flex items-center gap-2">
+              <div className="mb-3 p-2.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-warn-soft)] text-[var(--aurora-warn)] text-xs flex items-center gap-2">
                 <Icon name="alert" size={14} className="shrink-0" />
                 <span>图表语法未闭合或存在解析异常，已自动切换为源码模式展示：</span>
               </div>
@@ -445,7 +445,7 @@ export function MermaidBlock({ code, className }: MermaidBlockProps) {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-2">
-              <span className="font-semibold text-purple-400">Mermaid 沉浸图表全屏视窗</span>
+              <span className="font-semibold text-white">Mermaid 沉浸图表全屏视窗</span>
             </div>
             <div className="flex items-center gap-2">
               <button

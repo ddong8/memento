@@ -325,9 +325,9 @@ export function renderMarkdownLink(
     const label = typeof children === "string" ? children : getFilenameFromUrl(href);
     return (
       <div className="not-prose my-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-chip)]/40 text-xs text-[var(--aurora-fg2)]">
-        <span className="font-bold text-indigo-400">CC</span>
+        <span className="font-bold text-[var(--aurora-info)]">CC</span>
         <span className="font-mono text-[11px] truncate max-w-[200px]">{label}</span>
-        <span className="text-[10px] px-1 py-0.5 rounded bg-indigo-500/15 text-indigo-400">{m.syncSubtitle}</span>
+        <span className="text-[10px] px-1 py-0.5 rounded bg-[var(--aurora-info-soft)] text-[var(--aurora-info)]">{m.syncSubtitle}</span>
       </div>
     );
   }

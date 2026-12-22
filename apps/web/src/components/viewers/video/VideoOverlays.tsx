@@ -99,7 +99,7 @@ export function VideoOverlays({
       {/* Breakpoint Resume Notice Banner */}
       {resumeNotice && (
         <div className="absolute top-14 left-4 z-30 flex items-center gap-2 px-3 py-1.5 rounded-xl bg-black/85 border border-white/20 text-white text-xs backdrop-blur-md shadow-2xl animate-in fade-in slide-in-from-top-2 duration-300">
-          <span className="text-[var(--aurora-accent)] font-medium">
+          <span className="text-white font-medium">
             {fmt(vp.resumeNoticeText, { time: formatTime(resumeNotice.pos) })}
           </span>
           <button
@@ -145,7 +145,7 @@ export function VideoOverlays({
             </span>
             <div className="w-24 h-1.5 rounded-full bg-white/20 overflow-hidden">
               <div
-                className="h-full bg-[var(--aurora-accent)] rounded-full transition-[width] duration-75"
+                className="h-full bg-white rounded-full transition-[width] duration-75"
                 style={{ width: `${Math.max(0, Math.min(100, gestureOverlay.value))}%` }}
               />
             </div>
@@ -157,7 +157,7 @@ export function VideoOverlays({
       {/* Auto Recovery / Reconnect Banner */}
       {isRecovering && (
         <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/60 pointer-events-none z-25 backdrop-blur-xs">
-          <div className="w-9 h-9 border-3 border-[var(--aurora-accent)]/30 border-t-[var(--aurora-accent)] rounded-full animate-spin mb-2" />
+          <div className="w-9 h-9 border-3 border-white/25 border-t-white rounded-full animate-spin mb-2" />
           <div className="text-white text-xs font-medium">{fmt(vp.recoveringStream, { count: retryCount })}</div>
         </div>
       )}
@@ -191,7 +191,7 @@ export function VideoOverlays({
       {/* Loading Spinner */}
       {isLoading && !hasError && !isRecovering && (
         <div className="absolute inset-0 flex items-center justify-center bg-black/40 pointer-events-none z-10 backdrop-blur-xs">
-          <div className="w-10 h-10 border-3 border-[var(--aurora-accent)]/30 border-t-[var(--aurora-accent)] rounded-full animate-spin" />
+          <div className="w-10 h-10 border-3 border-white/25 border-t-white rounded-full animate-spin" />
         </div>
       )}
 
@@ -210,8 +210,8 @@ export function VideoOverlays({
                 onEnterFullscreenAndPlay();
               }}
             >
-              <div className="w-7 h-7 rounded-full bg-[var(--aurora-accent)] flex items-center justify-center text-white shadow-sm shrink-0">
-                <Icon name="play" size={14} className="ml-0.5 fill-white" />
+              <div className="w-7 h-7 rounded-full bg-white flex items-center justify-center text-neutral-950 shadow-sm shrink-0">
+                <Icon name="play" size={14} className="ml-0.5 fill-current" />
               </div>
               <span className="text-xs font-semibold tracking-wide select-none whitespace-nowrap">
                 {vp.clickExpandFullscreen}
@@ -236,9 +236,9 @@ export function VideoOverlays({
               <button
                 type="button"
                 onClick={onExternalOpen}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--aurora-accent)] text-white text-xs font-medium hover:opacity-90 transition-opacity shadow-sm"
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white text-neutral-950 text-xs font-semibold hover:bg-white/90 transition-colors shadow-sm"
               >
-                <Icon name="play" size={16} className="fill-white" />
+                <Icon name="play" size={16} className="fill-current" />
                 <span>{vp.openSystemPlayer}</span>
               </button>
             )}

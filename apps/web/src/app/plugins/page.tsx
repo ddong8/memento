@@ -289,8 +289,8 @@ function PluginsContent() {
                 onClick={() => setFilter(tab.id)}
                 className="px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer"
                 style={{
-                  background: active ? "var(--aurora-accent)" : "transparent",
-                  color: active ? "#FFFFFF" : "var(--aurora-fg2)",
+                  background: active ? "var(--aurora-send-bg)" : "transparent",
+                  color: active ? "var(--aurora-send-fg)" : "var(--aurora-fg2)",
                 }}
               >
                 {tab.label}
@@ -308,9 +308,9 @@ function PluginsContent() {
         <div
           className="mb-5 px-4 py-3 rounded-xl text-xs sm:text-sm flex items-center justify-between gap-3"
           style={{
-            background: notice.kind === "ok" ? "rgba(5, 150, 105, 0.10)" : "rgba(220, 38, 38, 0.10)",
-            border: `1px solid ${notice.kind === "ok" ? "rgba(5, 150, 105, 0.28)" : "rgba(220, 38, 38, 0.28)"}`,
-            color: notice.kind === "ok" ? "#059669" : "#DC2626",
+            background: notice.kind === "ok" ? "var(--aurora-success-soft)" : "var(--aurora-danger-soft)",
+            border: `1px solid ${notice.kind === "ok" ? "color-mix(in srgb, var(--aurora-success) 28%, transparent)" : "color-mix(in srgb, var(--aurora-danger) 28%, transparent)"}`,
+            color: notice.kind === "ok" ? "var(--aurora-success)" : "var(--aurora-danger)",
           }}
         >
           <span>{notice.text}</span>
@@ -495,7 +495,7 @@ function PluginsContent() {
                 type="checkbox"
                 checked={enabledDraft}
                 onChange={(e) => setEnabledDraft(e.target.checked)}
-                className="w-4 h-4 accent-[var(--aurora-accent)] cursor-pointer"
+                className="w-4 h-4 accent-[var(--aurora-send-bg)] cursor-pointer"
               />
             </label>
 
@@ -519,7 +519,7 @@ function PluginsContent() {
                       onChange={(e) =>
                         setFormState((prev) => ({ ...prev, [field.key]: e.target.checked }))
                       }
-                      className="mt-1 w-4 h-4 accent-[var(--aurora-accent)] cursor-pointer shrink-0"
+                      className="mt-1 w-4 h-4 accent-[var(--aurora-send-bg)] cursor-pointer shrink-0"
                     />
                   </label>
                 );
@@ -569,9 +569,9 @@ function PluginsContent() {
               <div
                 className="px-3.5 py-2.5 rounded-xl text-xs flex items-center gap-2"
                 style={{
-                  background: testResult.ok ? "rgba(5, 150, 105, 0.10)" : "rgba(220, 38, 38, 0.10)",
-                  border: `1px solid ${testResult.ok ? "rgba(5, 150, 105, 0.28)" : "rgba(220, 38, 38, 0.28)"}`,
-                  color: testResult.ok ? "#059669" : "#DC2626",
+                  background: testResult.ok ? "var(--aurora-success-soft)" : "var(--aurora-danger-soft)",
+                  border: `1px solid ${testResult.ok ? "color-mix(in srgb, var(--aurora-success) 28%, transparent)" : "color-mix(in srgb, var(--aurora-danger) 28%, transparent)"}`,
+                  color: testResult.ok ? "var(--aurora-success)" : "var(--aurora-danger)",
                 }}
               >
                 <Icon name={testResult.ok ? "check" : "alert"} size={14} />

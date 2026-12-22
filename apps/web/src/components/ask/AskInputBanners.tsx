@@ -710,14 +710,13 @@ export const SuggestedDevicePill = memo(function SuggestedDevicePill({
       <button
         type="button"
         onClick={() => onSwitch(suggestedDevice.device.device_id)}
+        className="bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-bg-hover)] transition-colors"
         style={{
           padding: "2px 9px",
           borderRadius: 6,
           fontSize: 11.5,
           fontWeight: 600,
-          border: "1px solid var(--aurora-accent)",
-          background: "var(--aurora-accent)",
-          color: "#fff",
+          border: "none",
           cursor: "pointer",
           flexShrink: 0,
         }}

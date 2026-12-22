@@ -503,11 +503,11 @@ function InlineArtifact({ artifact }: { artifact: Artifact }) {
               <div
                 style={{
                   width: 28, height: 28, borderRadius: 8,
-                  background: "var(--aurora-accent)",
+                  background: "var(--aurora-send-bg)",
                   display: "flex", alignItems: "center", justifyContent: "center",
                 }}
               >
-                <Icon name="file_text" size={13} style={{ color: "#fff" }} />
+                <Icon name="file_text" size={13} style={{ color: "var(--aurora-send-fg)" }} />
               </div>
               <span style={{ fontSize: 13, fontWeight: 500, color: "var(--aurora-fg1)", letterSpacing: "-0.01em" }}>
                 {artifact.title}

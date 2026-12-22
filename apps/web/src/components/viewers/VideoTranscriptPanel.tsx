@@ -31,7 +31,7 @@ export function VideoTranscriptPanel({
     >
       <div className="flex items-center justify-between px-3.5 py-3 border-b border-white/10 shrink-0">
         <div className="flex items-center gap-2 text-white">
-          <Icon name="file_text" size={16} className="text-[var(--aurora-accent)]" />
+          <Icon name="file_text" size={16} className="text-white/85" />
           <span className="text-xs font-semibold">{vp.transcriptTitle}</span>
           <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/10 text-white/60">
             {fmt(vp.transcriptCount, { count: cues.length })}
@@ -80,13 +80,13 @@ export function VideoTranscriptPanel({
               onClick={() => onJumpToCue(cue.start)}
               className={`w-full text-left p-2 rounded-lg text-xs transition-colors flex flex-col gap-0.5 ${
                 isActive
-                  ? "bg-[var(--aurora-accent)]/20 border border-[var(--aurora-accent)]/40 text-white shadow-xs"
+                  ? "bg-white/15 border border-white/25 text-white shadow-xs"
                   : "hover:bg-white/5 text-white/75 hover:text-white border border-transparent"
               }`}
             >
-              <div className="flex items-center justify-between text-[10px] font-mono opacity-60">
-                <span>{formatTime(cue.start)}</span>
-                {isActive && <span className="text-[var(--aurora-accent)] font-bold">{vp.transcriptNowPlaying}</span>}
+              <div className="flex items-center justify-between text-[10px] font-mono">
+                <span className="text-white/60">{formatTime(cue.start)}</span>
+                {isActive && <span className="text-white font-semibold">{vp.transcriptNowPlaying}</span>}
               </div>
               <div className="line-clamp-2 leading-relaxed tracking-wide">{cue.text}</div>
             </button>

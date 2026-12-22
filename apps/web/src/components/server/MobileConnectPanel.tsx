@@ -158,7 +158,13 @@ export function MobileConnectPanel({ onClose }: MobileConnectPanelProps) {
           : "已关闭";
 
   const relayDotColor =
-    status?.relayState === "connected" ? "#10B981" : status?.relayState === "connecting" ? "#D97706" : status?.relayState === "error" ? "#DC2626" : "var(--aurora-fg4)";
+    status?.relayState === "connected"
+      ? "var(--aurora-success)"
+      : status?.relayState === "connecting"
+        ? "var(--aurora-warn)"
+        : status?.relayState === "error"
+          ? "var(--aurora-danger)"
+          : "var(--aurora-fg4)";
 
   return (
     <div
@@ -207,9 +213,9 @@ export function MobileConnectPanel({ onClose }: MobileConnectPanelProps) {
             padding: "8px 10px",
             borderRadius: 8,
             fontSize: 12,
-            color: "#DC2626",
-            background: "rgba(220, 38, 38, 0.1)",
-            border: "1px solid rgba(220, 38, 38, 0.24)",
+            color: "var(--aurora-danger)",
+            background: "var(--aurora-danger-soft)",
+            border: "1px solid color-mix(in srgb, var(--aurora-danger) 30%, transparent)",
             lineHeight: 1.5,
           }}
         >
@@ -246,13 +252,13 @@ export function MobileConnectPanel({ onClose }: MobileConnectPanelProps) {
                 <button
                   type="button"
                   onClick={() => void generatePair()}
+                  className="bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-bg-hover)] transition-colors"
                   style={{
                     position: "absolute",
                     padding: "6px 12px",
                     borderRadius: 8,
-                    border: "none",
-                    background: "var(--aurora-accent)",
-                    color: "#FFFFFF",
+                    border: "1px solid rgba(20, 18, 30, 0.16)",
+                    boxShadow: "0 4px 12px rgba(0, 0, 0, 0.18)",
                     fontSize: 12,
                     fontWeight: 600,
                     cursor: "pointer",
@@ -281,6 +287,7 @@ export function MobileConnectPanel({ onClose }: MobileConnectPanelProps) {
               type="button"
               onClick={() => void generatePair()}
               disabled={loading || busyAction !== null}
+              className="hover:opacity-90 disabled:opacity-50 transition-opacity"
               style={actionBtn(false)}
             >
               刷新二维码{countdown > 0 ? ` (${countdown}s)` : ""}
@@ -289,6 +296,7 @@ export function MobileConnectPanel({ onClose }: MobileConnectPanelProps) {
               type="button"
               onClick={() => void handleCopy()}
               disabled={!pairUrl || countdown === 0}
+              className="hover:opacity-90 disabled:opacity-50 transition-opacity"
               style={actionBtn(true)}
             >
               {copied ? "已复制配对链接" : "复制配对链接"}
@@ -312,7 +320,7 @@ export function MobileConnectPanel({ onClose }: MobileConnectPanelProps) {
           <div style={channelRowStyle}>
             <div style={{ minWidth: 0, flex: 1 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <span style={dot(status.lanRunning ? "#10B981" : "var(--aurora-fg4)")} />
+                <span style={dot(status.lanRunning ? "var(--aurora-success)" : "var(--aurora-fg4)")} />
                 <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--aurora-fg1)" }}>局域网直连（同 Wi-Fi 优先）</span>
               </div>
               <div style={{ fontSize: 11, color: "var(--aurora-fg3)", marginTop: 2, fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -325,7 +333,7 @@ export function MobileConnectPanel({ onClose }: MobileConnectPanelProps) {
                 checked={status.enabled && status.lanEnabled}
                 disabled={busyAction !== null}
                 onChange={(e) => void toggleSetting({ enabled: true, lanEnabled: e.target.checked })}
-                style={{ accentColor: "var(--aurora-accent)", cursor: "pointer" }}
+                style={{ accentColor: "var(--aurora-send-bg)", cursor: "pointer" }}
               />
               <span>开启</span>
             </label>
@@ -349,7 +357,7 @@ export function MobileConnectPanel({ onClose }: MobileConnectPanelProps) {
                 checked={status.enabled && status.relayEnabled}
                 disabled={busyAction !== null}
                 onChange={(e) => void toggleSetting({ enabled: true, relayEnabled: e.target.checked })}
-                style={{ accentColor: "var(--aurora-accent)", cursor: "pointer" }}
+                style={{ accentColor: "var(--aurora-send-bg)", cursor: "pointer" }}
               />
               <span>开启</span>
             </label>
@@ -360,7 +368,7 @@ export function MobileConnectPanel({ onClose }: MobileConnectPanelProps) {
             <div style={channelRowStyle}>
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <span style={dot(status.tailscale.serveUrl ? "#10B981" : "#D97706")} />
+                  <span style={dot(status.tailscale.serveUrl ? "var(--aurora-success)" : "var(--aurora-warn)")} />
                   <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--aurora-fg1)" }}>Tailscale Serve 私有直连</span>
                 </div>
                 <div style={{ fontSize: 11, color: "var(--aurora-fg3)", marginTop: 2, fontFamily: "var(--font-mono)" }}>
@@ -449,7 +457,7 @@ function actionBtn(primary: boolean): React.CSSProperties {
     fontWeight: 600,
     cursor: "pointer",
     border: primary ? "none" : "1px solid var(--aurora-border)",
-    background: primary ? "var(--aurora-accent)" : "var(--aurora-chip)",
-    color: primary ? "#FFFFFF" : "var(--aurora-fg1)",
+    background: primary ? "var(--aurora-send-bg)" : "var(--aurora-chip)",
+    color: primary ? "var(--aurora-send-fg)" : "var(--aurora-fg1)",
   };
 }

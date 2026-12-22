@@ -245,9 +245,9 @@ function UsersTab({ headers, flash, isOwner, selfId }: { headers: Headers; flash
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               <div style={{
                 width: 32, height: 32, borderRadius: 9999,
-                background: "var(--aurora-accent)",
+                background: "var(--aurora-send-bg)",
                 display: "flex", alignItems: "center", justifyContent: "center",
-                color: "#fff", fontSize: 12, fontWeight: 700,
+                color: "var(--aurora-send-fg)", fontSize: 12, fontWeight: 700,
               }}>
                 {(u.name || u.email)[0]?.toUpperCase()}
               </div>
@@ -1268,8 +1268,8 @@ function SystemSettingsTab({ flash }: { flash: Flash }) {
                             width: 42,
                             height: 24,
                             borderRadius: 9999,
-                            border: "1px solid var(--aurora-border)",
-                            background: Boolean(rawVal) ? "var(--aurora-accent)" : "var(--aurora-chip)",
+                            border: Boolean(rawVal) ? "1px solid transparent" : "1px solid var(--aurora-border-strong)",
+                            background: Boolean(rawVal) ? "var(--aurora-send-bg)" : "var(--aurora-chip)",
                             cursor: saving || isResetting ? "not-allowed" : "pointer",
                             padding: 2,
                             transition: "background-color 150ms ease",
@@ -1281,7 +1281,7 @@ function SystemSettingsTab({ flash }: { flash: Flash }) {
                               width: 18,
                               height: 18,
                               borderRadius: 9999,
-                              background: "#FFFFFF",
+                              background: Boolean(rawVal) ? "var(--aurora-send-fg)" : "var(--aurora-surface-solid)",
                               boxShadow: "0 1px 2px rgba(0,0,0,0.2)",
                               transform: Boolean(rawVal) ? "translateX(18px)" : "translateX(0px)",
                               transition: "transform 150ms ease",

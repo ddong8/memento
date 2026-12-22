@@ -219,7 +219,7 @@ export function PullRequestsPanel({
                 type="button"
                 disabled={busy !== ""}
                 onClick={() => void merge("rebase")}
-                className="px-3 py-1.5 rounded-lg text-[12.5px] font-semibold text-white bg-[var(--aurora-accent)] disabled:opacity-60 cursor-pointer"
+                className="px-3 py-1.5 rounded-lg text-[12.5px] font-semibold bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-bg-hover)] disabled:opacity-60 disabled:hover:bg-[var(--aurora-send-bg)] transition-colors cursor-pointer"
                 aria-label={isZh ? "变基合并，保持历史线性" : "Rebase and merge (linear history)"}
               >
                 {busy === "merge" ? (isZh ? "合并中…" : "Merging…") : isZh ? "变基合并" : "Rebase & merge"}
@@ -258,7 +258,7 @@ export function PullRequestsPanel({
                 disabled={busy !== ""}
                 onClick={() => void fixFailedCheck(firstFailed)}
                 data-testid="pr-fix-failed-ci"
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[12.5px] font-semibold text-white bg-[var(--aurora-danger)] disabled:opacity-60 cursor-pointer"
+                className="aurora-btn-danger inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[12.5px] font-semibold text-white transition-colors disabled:opacity-60 cursor-pointer"
               >
                 <Icon name={busy === "fix_ci" ? "refresh" : "zap"} size={13} className={busy === "fix_ci" ? "animate-spin" : ""} />
                 {busy === "fix_ci" ? (isZh ? "拉取失败日志中…" : "Fetching CI logs…") : isZh ? "拉取失败 CI 日志交给智能体修" : "Fix failing CI with Agent"}

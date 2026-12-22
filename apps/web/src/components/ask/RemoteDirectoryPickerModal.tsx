@@ -379,7 +379,7 @@ export function RemoteDirectoryPickerModal({
               <button
                 type="button"
                 onClick={handleJumpPath}
-                className="aurora-btn aurora-btn-sm h-8 px-2.5 text-[12px] bg-[var(--aurora-accent)] text-white border-transparent shrink-0"
+                className="inline-flex items-center justify-center h-8 px-2.5 rounded-lg text-[12px] font-medium bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-bg-hover)] transition-colors cursor-pointer shrink-0"
               >
                 {isZh ? "前往" : "Go"}
               </button>
@@ -506,7 +506,7 @@ export function RemoteDirectoryPickerModal({
                   type="button"
                   disabled={!newDirName.trim() || createBusy}
                   onClick={() => void handleCreateDir()}
-                  className="inline-flex items-center justify-center h-8 px-3 rounded-lg text-[12px] font-medium bg-[var(--aurora-accent)] text-white disabled:opacity-50 shrink-0"
+                  className="inline-flex items-center justify-center h-8 px-3 rounded-lg text-[12px] font-medium bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-bg-hover)] disabled:opacity-50 disabled:hover:bg-[var(--aurora-send-bg)] transition-colors cursor-pointer shrink-0"
                 >
                   {createBusy ? (isZh ? "创建中…" : "Creating…") : isZh ? "创建并进入" : "Create"}
                 </button>
@@ -551,7 +551,7 @@ export function RemoteDirectoryPickerModal({
                 <button
                   type="button"
                   onClick={() => void loadDir(currentPath || initialPath, showHidden, false)}
-                  className="h-8 px-3 rounded-lg text-[12px] font-medium bg-[var(--aurora-accent)] text-white"
+                  className="h-8 px-3 rounded-lg text-[12px] font-medium bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-bg-hover)] transition-colors cursor-pointer"
                 >
                   {isZh ? "重试" : "Retry"}
                 </button>
@@ -637,7 +637,7 @@ export function RemoteDirectoryPickerModal({
                 onSelect(currentPath);
                 onClose();
               }}
-              className="inline-flex items-center gap-1.5 h-8 px-4 rounded-lg text-[12px] font-medium bg-[var(--aurora-accent)] text-white disabled:opacity-45"
+              className="inline-flex items-center gap-1.5 h-8 px-4 rounded-lg text-[12px] font-medium bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-bg-hover)] disabled:opacity-45 disabled:hover:bg-[var(--aurora-send-bg)] transition-colors cursor-pointer"
             >
               <Icon name="check" size={13} />
               <span>{isZh ? "选择此目录" : "Select This Folder"}</span>

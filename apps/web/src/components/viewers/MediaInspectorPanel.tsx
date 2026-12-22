@@ -482,7 +482,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
       case "markdown":
         return <Icon name="file_text" size={14} className="text-amber-400" />;
       case "subtitle":
-        return <Icon name="file_text" size={14} className="text-indigo-400" />;
+        return <Icon name="file_text" size={14} className="text-[var(--aurora-info)]" />;
       case "presentation":
         return <Icon name="sliders" size={14} className="text-orange-400" />;
       case "spreadsheet":

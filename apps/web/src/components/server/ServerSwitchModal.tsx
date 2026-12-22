@@ -297,12 +297,12 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
                   width: 38,
                   height: 38,
                   borderRadius: 12,
-                  background: "var(--aurora-primary-grad)",
+                  background: "var(--aurora-send-bg)",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  boxShadow: "0 4px 14px -2px rgba(124, 58, 237, 0.4)",
-                  color: "#fff",
+                  boxShadow: "var(--aurora-btn-shadow)",
+                  color: "var(--aurora-send-fg)",
                   flexShrink: 0,
                 }}
               >
@@ -347,9 +347,9 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
                 borderRadius: 10,
                 fontSize: 12.5,
                 fontWeight: 500,
-                background: statusMsg.tone === "success" ? "rgba(16,185,129,0.12)" : "rgba(239,68,68,0.14)",
-                color: statusMsg.tone === "success" ? "#10B981" : "#DC2626",
-                border: `1px solid ${statusMsg.tone === "success" ? "rgba(16,185,129,0.25)" : "rgba(239,68,68,0.25)"}`,
+                background: statusMsg.tone === "success" ? "var(--aurora-success-soft)" : "var(--aurora-danger-soft)",
+                color: statusMsg.tone === "success" ? "var(--aurora-success)" : "var(--aurora-danger)",
+                border: `1px solid ${statusMsg.tone === "success" ? "color-mix(in srgb, var(--aurora-success) 30%, transparent)" : "color-mix(in srgb, var(--aurora-danger) 30%, transparent)"}`,
                 display: "flex",
                 alignItems: "center",
                 gap: 8,
@@ -377,8 +377,8 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
                     width: 8,
                     height: 8,
                     borderRadius: 9999,
-                    background: currentLatency?.ok ? "#10B981" : currentLatency?.error ? "#DC2626" : "#D97706",
-                    boxShadow: currentLatency?.ok ? "0 0 8px #10B981" : "none",
+                    background: currentLatency?.ok ? "var(--aurora-success)" : currentLatency?.error ? "var(--aurora-danger)" : "var(--aurora-warn)",
+                    boxShadow: currentLatency?.ok ? "0 0 8px color-mix(in srgb, var(--aurora-success) 60%, transparent)" : "none",
                   }}
                 />
                 <span style={{ fontSize: 12, fontWeight: 600, color: "var(--aurora-fg3)", textTransform: "uppercase", letterSpacing: "0.03em" }}>
@@ -411,7 +411,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
                     style={{
                       fontSize: 11.5,
                       fontFamily: "var(--font-mono)",
-                      color: currentLatency.ok ? "#10B981" : "#DC2626",
+                      color: currentLatency.ok ? "var(--aurora-success)" : "var(--aurora-danger)",
                     }}
                   >
                     {currentLatency.loading
@@ -476,7 +476,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
                       {s.officialCloud}
                     </span>
                     {currentServer === DEFAULT_OFFICIAL_SERVER && (
-                      <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 4, background: "var(--aurora-accent)", color: "#fff", fontWeight: 600 }}>
+                      <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 4, background: "var(--aurora-send-bg)", color: "var(--aurora-send-fg)", fontWeight: 600 }}>
                         {s.currentActive}
                       </span>
                     )}
@@ -511,7 +511,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
                       {s.localDev}
                     </span>
                     {currentServer === DEFAULT_LOCAL_SERVER && (
-                      <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 4, background: "var(--aurora-accent)", color: "#fff", fontWeight: 600 }}>
+                      <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 4, background: "var(--aurora-send-bg)", color: "var(--aurora-send-fg)", fontWeight: 600 }}>
                         {s.currentActive}
                       </span>
                     )}
@@ -576,10 +576,10 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
                     width: 7,
                     height: 7,
                     borderRadius: 9999,
-                    background: latencies[customInput.trim()].ok ? "#10B981" : "#DC2626",
+                    background: latencies[customInput.trim()].ok ? "var(--aurora-success)" : "var(--aurora-danger)",
                   }}
                 />
-                <span style={{ color: latencies[customInput.trim()].ok ? "#10B981" : "#DC2626" }}>
+                <span style={{ color: latencies[customInput.trim()].ok ? "var(--aurora-success)" : "var(--aurora-danger)" }}>
                   {latencies[customInput.trim()].ok
                     ? `连通正常 · 延迟 ${latencies[customInput.trim()].ms}ms`
                     : `连通异常: ${latencies[customInput.trim()].error || s.connectFailed}`}
@@ -695,7 +695,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
                 type="checkbox"
                 checked={resetAuth}
                 onChange={(e) => setResetAuth(e.target.checked)}
-                style={{ cursor: "pointer", accentColor: "var(--aurora-accent)" }}
+                style={{ cursor: "pointer", accentColor: "var(--aurora-send-bg)" }}
               />
               <span>{s.clearAuth}</span>
             </label>

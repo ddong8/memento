@@ -460,8 +460,7 @@ export function GitDiffDrawer({
           >
             <div className="flex items-center gap-2 text-[12.5px] text-[var(--aurora-fg1)]">
               <span
-                className="w-5 h-5 rounded-full inline-flex items-center justify-center text-[11px] font-bold text-white"
-                style={{ background: "var(--aurora-accent)" }}
+                className="w-5 h-5 rounded-full inline-flex items-center justify-center text-[11px] font-bold bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)]"
               >
                 {data.comments.length}
               </span>

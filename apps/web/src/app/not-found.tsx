@@ -27,8 +27,7 @@ export default function NotFound() {
         <div className="mt-6 flex items-center justify-center gap-2.5">
           <Link
             href="/ask"
-            className="rounded-lg px-4 py-2 text-sm font-medium text-white"
-            style={{ background: "var(--aurora-accent)" }}
+            className="rounded-lg px-4 py-2 text-sm font-medium bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-bg-hover)] transition-colors"
           >
             回到 AI 执事
           </Link>

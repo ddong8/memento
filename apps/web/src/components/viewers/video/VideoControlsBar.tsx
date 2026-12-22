@@ -140,7 +140,7 @@ export function VideoControlsBar({
             style={{ width: `${Math.min(100, Math.max(0, bufferedProgress))}%` }}
           />
           <div
-            className="absolute left-0 top-0 bottom-0 bg-[var(--aurora-accent)] rounded-full transition-[width]"
+            className="absolute left-0 top-0 bottom-0 bg-white rounded-full transition-[width]"
             style={{ width: `${(currentTime / (duration || 1)) * 100}%` }}
           />
           {duration > 0 && abLoop.a !== null && (
@@ -173,7 +173,7 @@ export function VideoControlsBar({
           value={currentTime}
           onChange={onSeek}
           aria-label={vp.playbackProgress}
-          className="relative z-10 w-full h-8 appearance-none bg-transparent accent-[var(--aurora-accent)] cursor-pointer"
+          className="relative z-10 w-full h-8 appearance-none bg-transparent accent-white cursor-pointer"
         />
       </div>
 
@@ -183,7 +183,7 @@ export function VideoControlsBar({
           <button
             type="button"
             onClick={onTogglePlay}
-            className="memento-touch-target flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-lg text-white hover:text-[var(--aurora-accent)] hover:bg-white/10 transition-colors shrink-0"
+            className="memento-touch-target flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-lg text-white hover:text-white hover:bg-white/15 transition-colors shrink-0"
             aria-label={isPlaying ? vp.pause : vp.play}
           >
             {isPlaying ? <Icon name="pause" size={16} /> : <Icon name="play" size={16} />}
@@ -225,7 +225,7 @@ export function VideoControlsBar({
               value={isMuted ? 0 : volume}
               onChange={onVolumeChange}
               aria-label={vp.volume}
-              className="w-14 h-1 rounded-lg appearance-none bg-white/30 accent-[var(--aurora-accent)] cursor-pointer"
+              className="w-14 h-1 rounded-lg appearance-none bg-white/30 accent-white cursor-pointer"
             />
             <button
               type="button"
@@ -265,8 +265,8 @@ export function VideoControlsBar({
                   <button
                     type="button"
                     onClick={() => onQualityChange("1080p")}
-                    className={`px-3 py-1.5 text-left text-xs hover:bg-[var(--aurora-accent)]/20 transition-colors flex items-center justify-between gap-2 ${
-                      quality === "1080p" ? "text-[var(--aurora-accent)] font-semibold" : "text-white/80"
+                    className={`px-3 py-1.5 text-left text-xs hover:bg-white/15 hover:text-white transition-colors flex items-center justify-between gap-2 ${
+                      quality === "1080p" ? "bg-white/15 text-white font-semibold" : "text-white/75"
                     }`}
                   >
                     <span>1080P {vp.qualityOriginal}</span>
@@ -275,8 +275,8 @@ export function VideoControlsBar({
                   <button
                     type="button"
                     onClick={() => onQualityChange("720p")}
-                    className={`px-3 py-1.5 text-left text-xs hover:bg-[var(--aurora-accent)]/20 transition-colors flex items-center justify-between gap-2 ${
-                      quality === "720p" ? "text-[var(--aurora-accent)] font-semibold" : "text-white/80"
+                    className={`px-3 py-1.5 text-left text-xs hover:bg-white/15 hover:text-white transition-colors flex items-center justify-between gap-2 ${
+                      quality === "720p" ? "bg-white/15 text-white font-semibold" : "text-white/75"
                     }`}
                   >
                     <span>720P {vp.qualitySmooth}</span>
@@ -303,8 +303,8 @@ export function VideoControlsBar({
                     key={r}
                     type="button"
                     onClick={() => onChangeRate(r)}
-                    className={`px-3 py-1.5 text-left text-xs hover:bg-[var(--aurora-accent)]/20 transition-colors ${
-                      playbackRate === r ? "text-[var(--aurora-accent)] font-semibold" : "text-white/80"
+                    className={`px-3 py-1.5 text-left text-xs hover:bg-white/15 hover:text-white transition-colors ${
+                      playbackRate === r ? "bg-white/15 text-white font-semibold" : "text-white/75"
                     }`}
                   >
                     {r}x
@@ -321,8 +321,8 @@ export function VideoControlsBar({
               aria-label={subtitlesVisible ? vp.disableSubtitles : vp.enableSubtitles}
               className={`hidden sm:inline-block px-2 py-0.5 rounded text-[11px] font-bold font-mono transition-colors ${
                 subtitlesVisible
-                  ? "bg-[var(--aurora-accent)] text-white shadow-xs"
-                  : "bg-white/10 hover:bg-white/20 text-white/60"
+                  ? "bg-white text-neutral-950 font-semibold hover:bg-white/90 shadow-xs"
+                  : "bg-white/10 hover:bg-white/20 text-white/70"
               }`}
             >
               CC
@@ -377,7 +377,7 @@ export function VideoControlsBar({
             onClick={onCycleFitMode}
             aria-label={vp.switchFitAria}
             className={`hidden md:block p-1.5 rounded-lg transition-colors ${
-              fitMode !== "contain" ? "text-[var(--aurora-accent)] bg-white/10" : "text-white/80 hover:text-white hover:bg-white/10"
+              fitMode !== "contain" ? "bg-white/20 border border-white/25 text-white" : "text-white/80 hover:text-white hover:bg-white/10"
             }`}
           >
             <Icon name="layers" size={16} />
@@ -402,14 +402,14 @@ export function VideoControlsBar({
               aria-label={isLandscapeRotated ? vp.switchPortrait : vp.switchLandscape}
               className={`memento-touch-target flex min-h-[36px] min-w-[36px] sm:min-h-[32px] sm:min-w-[32px] items-center justify-center gap-1 px-2 rounded-lg transition-colors shrink-0 ${
                 isLandscapeRotated
-                  ? "text-[var(--aurora-accent)] bg-white/20 font-semibold"
+                  ? "bg-white text-neutral-950 hover:bg-white/90 font-semibold"
                   : "text-white/85 hover:text-white hover:bg-white/10"
               }`}
             >
               <Icon
                 name="rotate"
                 size={16}
-                className={`transition-transform duration-300 ${isLandscapeRotated ? "rotate-90 text-[var(--aurora-accent)]" : ""}`}
+                className={`transition-transform duration-300 ${isLandscapeRotated ? "rotate-90" : ""}`}
               />
               <span className="text-[10px] hidden sm:inline">
                 {isLandscapeRotated ? vp.portraitShort : vp.landscapeShort}

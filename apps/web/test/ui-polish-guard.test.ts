@@ -9,6 +9,8 @@
 // 8. Single vector icon system (zero react-icons/fi imports; use internal <Icon>).
 // 9. Zero native <select> elements (use CustomSelect for consistent desktop/mobile styling).
 // 10. Zero redundant native DOM title= hover tooltips (use aria-label for icon buttons; iframe title allowed for a11y).
+// 11. Zero dark-mode low-contrast solid semantic/accent backgrounds paired with white foreground text (WCAG AA >= 4.5:1).
+// 12. Zero hardcoded Tailwind purple/indigo/violet utility classes in general UI components (use semantic design tokens).
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -201,6 +203,43 @@ describe("UI polish guard", () => {
         if (/\bsm:opacity-0\b[^\n"]*\bsm:group-hover:opacity-100\b/.test(line)) {
           hits.push(`${rel}:${i + 1}: ${line.trim().slice(0, 90)}`);
         }
+      });
+    }
+    expect(hits, hits.join("\n")).toEqual([]);
+  });
+
+  it("never pairs solid --aurora-{accent,warn,danger,success,info} backgrounds with white text (prevents dark-mode WCAG AA contrast failure)", () => {
+    const hits: string[] = [];
+    const solidBgRe =
+      /bg-\[var\(--aurora-(?:accent|warn|danger|success|info)\)\](?!\/)|background(?:Color|-color)?:\s*["']?var\(--aurora-(?:accent|warn|danger|success|info)\)/;
+    const whiteFgRe = /\btext-white\b|color:\s*["']?(?:#fff(?:fff)?|white)\b/i;
+    for (const f of files(SRC, /\.(tsx|ts|css)$/)) {
+      const rel = f.slice(SRC.length + 1).replaceAll("\\", "/");
+      const lines = readFileSync(f, "utf8").split("\n");
+      lines.forEach((line, i) => {
+        const t = line.trim();
+        if (t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")) return;
+        if (!solidBgRe.test(line)) return;
+        const ctx = lines.slice(Math.max(0, i - 2), Math.min(lines.length, i + 4)).join(" ");
+        if (whiteFgRe.test(ctx)) {
+          hits.push(`${rel}:${i + 1}: ${t.slice(0, 95)}`);
+        }
+      });
+    }
+    expect(hits, hits.join("\n")).toEqual([]);
+  });
+
+  it("avoids hardcoded Tailwind purple/indigo/violet utility colors in general UI components", () => {
+    const hits: string[] = [];
+    const colorRe = /\b(?:bg|text)-(?:purple|indigo|violet)-[456]00\b/;
+    const allowFileRe = /(?:MementoMark|Persona|Galaxy|SkillMatrix|Landing|theme)/;
+    for (const f of files(SRC)) {
+      const rel = f.slice(SRC.length + 1).replaceAll("\\", "/");
+      if (allowFileRe.test(rel)) continue;
+      readFileSync(f, "utf8").split("\n").forEach((line, i) => {
+        const t = line.trim();
+        if (t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")) return;
+        if (colorRe.test(line)) hits.push(`${rel}:${i + 1}: ${t.slice(0, 95)}`);
       });
     }
     expect(hits, hits.join("\n")).toEqual([]);

@@ -233,12 +233,11 @@ export function PreviewPanel({
               type="button"
               data-testid="preview-design-toggle"
               onClick={() => setDesignMode((v) => !v)}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11.5px] font-semibold cursor-pointer border"
-              style={{
-                background: designMode ? "var(--aurora-accent)" : "var(--aurora-chip)",
-                color: designMode ? "#fff" : "var(--aurora-fg2)",
-                borderColor: designMode ? "var(--aurora-accent)" : "var(--aurora-border)",
-              }}
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11.5px] font-semibold cursor-pointer border transition-colors ${
+                designMode
+                  ? "bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] border-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)]"
+                  : "bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] border-[var(--aurora-border)] hover:text-[var(--aurora-fg1)]"
+              }`}
               aria-label={isZh ? "开启后点击页面任意元素，自动提取选择器与样式发给智能体" : "Click any element to send its DOM/CSS to the agent"}
             >
               <Icon name="sparkles" size={11.5} />
@@ -317,7 +316,7 @@ export function PreviewPanel({
               <button
                 type="button"
                 onClick={handleSendPicked}
-                className="px-3 py-1.5 rounded-lg text-[12px] font-semibold text-white bg-[var(--aurora-accent)] shrink-0 cursor-pointer"
+                className="px-3 py-1.5 rounded-lg text-[12px] font-semibold bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-bg-hover)] transition-colors shrink-0 cursor-pointer"
               >
                 {isZh ? "发给智能体改" : "Send to Agent"}
               </button>

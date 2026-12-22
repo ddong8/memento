@@ -419,8 +419,8 @@ function XlsxView({ book, className }: { book: XlsxModel; className: string }) {
               key={i}
               type="button"
               onClick={() => setSheet(i)}
-              className={`px-2.5 py-1 rounded-md text-[11px] whitespace-nowrap cursor-pointer ${
-                i === sheet ? "bg-[var(--aurora-accent)] text-white font-semibold" : "text-[var(--aurora-fg2)] hover:bg-[var(--aurora-chip)]"
+              className={`px-2.5 py-1 rounded-md text-[11px] whitespace-nowrap cursor-pointer transition-colors ${
+                i === sheet ? "bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] font-semibold" : "text-[var(--aurora-fg2)] hover:bg-[var(--aurora-chip)]"
               }`}
             >
               {sh.name}

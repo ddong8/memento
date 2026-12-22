@@ -864,20 +864,19 @@ const ExecutionCard = memo(function ExecutionCard({
                       e.stopPropagation();
                       inspector.openMediaByUrl(discoveredMedia[0].url, discoveredMedia[0].title, null, device);
                     }}
+                    className="bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-bg-hover)] transition-colors"
                     style={{
                       display: "inline-flex",
                       alignItems: "center",
                       gap: 4,
                       padding: "4px 12px",
                       borderRadius: 8,
-                      background: "var(--aurora-accent)",
-                      color: "#fff",
                       fontSize: 11.5,
                       fontWeight: 600,
                       border: "none",
                       cursor: "pointer",
                       flexShrink: 0,
-                      boxShadow: "0 2px 8px color-mix(in srgb, var(--aurora-accent) 28%, transparent)",
+                      boxShadow: "var(--aurora-btn-shadow)",
                     }}
                   >
                     <span>应用内打开</span>
@@ -1060,12 +1059,11 @@ const ExecutionCard = memo(function ExecutionCard({
                       const sid = result?.session_id || (args?.session_id as string) || "";
                       onSmartCompactAndRetry(sid);
                     }}
+                    className="bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-bg-hover)] transition-colors"
                     style={{
                       display: "inline-flex",
                       alignItems: "center",
                       gap: 6,
-                      background: "var(--aurora-warn)",
-                      color: "#fff",
                       border: "none",
                       borderRadius: 6,
                       padding: "6px 14px",
@@ -1104,12 +1102,11 @@ const ExecutionCard = memo(function ExecutionCard({
                     e.stopPropagation();
                     onSmartCompactAndRetry((args?.session_id as string) || "");
                   }}
+                  className="bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-bg-hover)] transition-colors"
                   style={{
                     display: "inline-flex",
                     alignItems: "center",
                     gap: 6,
-                    background: "var(--aurora-warn)",
-                    color: "#fff",
                     border: "none",
                     borderRadius: 6,
                     padding: "5px 12px",
@@ -1158,19 +1155,17 @@ const ExecutionCard = memo(function ExecutionCard({
                     );
                   }
                 }}
+                className="aurora-btn-danger text-white transition-colors"
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
                   gap: 5,
-                  background: "var(--aurora-danger)",
-                  color: "#fff",
                   border: "none",
                   borderRadius: 6,
                   padding: "5px 12px",
                   fontSize: 11.5,
                   fontWeight: 600,
                   cursor: "pointer",
-                  transition: "opacity 0.15s ease",
                 }}
                 aria-label="自动将此报错交给执事分析并尝试自动修复"
               >

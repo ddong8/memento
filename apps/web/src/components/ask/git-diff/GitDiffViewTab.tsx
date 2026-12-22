@@ -174,8 +174,7 @@ export function GitDiffViewTab({
               <span className="max-w-[160px] truncate">{shortName}</span>
               {cCount > 0 && (
                 <span
-                  className="px-1 rounded-full text-[10px] font-bold"
-                  style={{ background: "var(--aurora-accent)", color: "#fff" }}
+                  className="px-1 rounded-full text-[10px] font-bold bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)]"
                 >
                   {cCount}
                 </span>
@@ -230,8 +229,7 @@ export function GitDiffViewTab({
                   <span className="flex items-center gap-1.5 shrink-0">
                     {cCount > 0 && (
                       <span
-                        className="px-1 rounded text-[10px] font-bold"
-                        style={{ background: "var(--aurora-accent)", color: "#fff" }}
+                        className="px-1 rounded text-[10px] font-bold bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)]"
                       >
                         {cCount}
                       </span>

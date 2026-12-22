@@ -402,7 +402,7 @@ export function ImageViewerModal({
         {/* Left: Title & Index Badge */}
         <div className="flex items-center gap-2 min-w-0 flex-1 max-w-[calc(100%-136px)] sm:max-w-md bg-white/10 hover:bg-white/15 backdrop-blur-xl border border-white/15 px-3 py-1.5 rounded-2xl shadow-lg transition-colors">
           {normalizedList.length > 1 && (
-            <span className="text-xs font-mono font-semibold px-2 py-0.5 rounded-full bg-[var(--aurora-accent)] text-white shrink-0 shadow-xs">
+            <span className="text-xs font-mono font-semibold px-2 py-0.5 rounded-full bg-white text-neutral-950 shrink-0 shadow-xs">
               {currentIndex + 1} / {normalizedList.length}
             </span>
           )}
@@ -612,7 +612,7 @@ export function ImageViewerModal({
                   }}
                   className={`relative w-11 h-11 sm:w-13 sm:h-13 rounded-xl overflow-hidden border-2 transition-all shrink-0 ${
                     isActive
-                      ? "border-[var(--aurora-accent)] ring-2 ring-[var(--aurora-accent)]/50 scale-105 opacity-100"
+                      ? "border-white ring-2 ring-white/40 scale-105 opacity-100"
                       : "border-transparent opacity-50 hover:opacity-85 hover:border-white/30"
                   }`}
                 >

@@ -169,13 +169,13 @@ export function StudioComputePanel({
     : statusMeta[st] || statusMeta.offline;
 
   const flatPrimaryBtnStyle = {
-    background: "var(--aurora-accent)",
+    background: "var(--aurora-send-bg)",
     backgroundImage: "none",
-    color: "#fff",
+    color: "var(--aurora-send-fg)",
     border: "1px solid transparent",
   } as const;
   const flatDangerBtnStyle = {
-    background: "var(--aurora-danger)",
+    background: "#DC2626",
     backgroundImage: "none",
     color: "#fff",
     border: "1px solid transparent",

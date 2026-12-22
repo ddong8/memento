@@ -36,7 +36,7 @@ function OfficeInline({ url, ext, fullscreen = false, onOpenNative }: { url: str
         <button
           type="button"
           onClick={onOpenNative}
-          className="mt-1 px-3 py-1.5 rounded-lg bg-[var(--aurora-accent)] text-white text-[11px] font-medium cursor-pointer"
+          className="mt-1 px-3 py-1.5 rounded-lg bg-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)] text-[var(--aurora-send-fg)] text-[11px] font-medium transition-colors cursor-pointer"
         >
           用系统应用打开
         </button>
@@ -405,7 +405,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                   type="button"
                   onClick={() => setViewEngine("embed")}
                   className={`px-2 py-1 rounded-md transition-all cursor-pointer ${
-                    viewEngine === "embed" ? "bg-[var(--aurora-accent)] text-white font-semibold" : "text-white/70 hover:text-white"
+                    viewEngine === "embed" ? "bg-white text-neutral-950 font-semibold" : "text-white/70 hover:text-white"
                   }`}
                 >
                   原生
@@ -415,7 +415,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                     type="button"
                     onClick={() => setViewEngine("office")}
                     className={`px-2 py-1 rounded-md transition-all cursor-pointer ${
-                      viewEngine === "office" ? "bg-[var(--aurora-accent)] text-white font-semibold" : "text-white/70 hover:text-white"
+                      viewEngine === "office" ? "bg-white text-neutral-950 font-semibold" : "text-white/70 hover:text-white"
                     }`}
                   >
                     微软
@@ -431,7 +431,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               aria-label={isDocLandscape ? "切换回竖屏" : "横屏满屏放映"}
               className={`px-2.5 py-1.5 rounded-lg flex items-center gap-1.5 text-xs font-medium transition-all cursor-pointer ${
                 isDocLandscape
-                  ? "bg-[var(--aurora-accent)] text-white font-semibold shadow-xs"
+                  ? "bg-white text-neutral-950 font-semibold shadow-xs hover:bg-white/90"
                   : "bg-white/15 hover:bg-white/25 text-white"
               }`}
             >
@@ -442,7 +442,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
             <a
               href={resolved.downloadUrl}
               download={displayTitle}
-              className="px-2.5 py-1.5 rounded-lg bg-[var(--aurora-accent)] text-white text-xs font-semibold flex items-center gap-1 hover:opacity-90 transition-opacity cursor-pointer"
+              className="px-2.5 py-1.5 rounded-lg bg-white text-neutral-950 text-xs font-semibold flex items-center gap-1 hover:bg-white/90 transition-colors cursor-pointer"
             >
               <Icon name="download" size={14} />
               <span className="hidden sm:inline">下载</span>
@@ -525,7 +525,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
             <button
               type="button"
               onClick={handleOpenNative}
-              className="text-[var(--aurora-accent)] hover:underline flex items-center gap-1 font-medium cursor-pointer"
+              className="text-white hover:text-white/80 hover:underline flex items-center gap-1 font-medium cursor-pointer"
             >
               <Icon name="external_link" size={12} />
               <span>系统应用打开</span>
@@ -587,7 +587,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
             <a
               href={resolved.downloadUrl}
               download={displayTitle}
-              className="px-2.5 py-1 rounded-lg bg-[var(--aurora-accent)] text-white text-[11px] font-medium flex items-center gap-1 hover:opacity-90 transition-opacity"
+              className="px-2.5 py-1 rounded-lg bg-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)] text-[var(--aurora-send-fg)] text-[11px] font-medium flex items-center gap-1 transition-colors"
             >
               <Icon name="download" size={12} />
               <span>下载</span>
@@ -605,8 +605,8 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
             <span className="p-2.5 rounded-full bg-white/10 text-rose-400 animate-pulse">
               <Icon name="maximize" size={20} />
             </span>
-            <span className="text-[var(--aurora-fg1)] font-semibold">正在全屏放映视窗中查看</span>
-            <span className="text-[var(--aurora-fg3)] text-[11px]">底层渲染已自动挂起以节省内存与网络带宽</span>
+            <span className="text-white font-semibold">正在全屏放映视窗中查看</span>
+            <span className="text-white/75 text-[11px]">底层渲染已自动挂起以节省内存与网络带宽</span>
             <button
               type="button"
               onClick={() => {
@@ -675,7 +675,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
             <a
               href={resolved.downloadUrl}
               download={displayTitle}
-              className="px-2.5 py-1 rounded-lg bg-[var(--aurora-accent)] text-white text-[11px] font-medium flex items-center gap-1 hover:opacity-90 transition-opacity"
+              className="px-2.5 py-1 rounded-lg bg-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)] text-[var(--aurora-send-fg)] text-[11px] font-medium flex items-center gap-1 transition-colors"
             >
               <Icon name="download" size={12} />
               <span>导出</span>
@@ -740,8 +740,8 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
             <span className="p-2.5 rounded-full bg-white/10 text-emerald-400 animate-pulse">
               <Icon name="maximize" size={20} />
             </span>
-            <span className="text-[var(--aurora-fg1)] font-semibold">正在全屏数据看板中查看</span>
-            <span className="text-[var(--aurora-fg3)] text-[11px]">底层渲染已自动挂起以节省内存与算力</span>
+            <span className="text-white font-semibold">正在全屏数据看板中查看</span>
+            <span className="text-white/75 text-[11px]">底层渲染已自动挂起以节省内存与算力</span>
             <button
               type="button"
               onClick={() => {
@@ -815,7 +815,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               <a
                 href={resolved.downloadUrl}
                 download={displayTitle}
-                className="px-3 py-1.5 rounded-lg bg-[var(--aurora-accent)] text-white text-[11px] font-medium"
+                className="px-3 py-1.5 rounded-lg bg-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)] text-[var(--aurora-send-fg)] text-[11px] font-medium transition-colors"
               >
                 下载原件
               </a>
@@ -897,13 +897,13 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
           <span className="font-semibold text-[var(--aurora-fg1)]">应用内视窗</span>
         </div>
         <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-          <div className="flex items-center gap-1 bg-black/20 p-0.5 rounded-lg border border-white/5">
+          <div className="flex items-center gap-1 bg-[var(--aurora-surface-mute)] p-0.5 rounded-lg border border-[var(--aurora-border)]">
             <button
               type="button"
               onClick={() => setViewEngine("embed")}
               className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-all cursor-pointer ${
                 viewEngine === "embed"
-                  ? "bg-[var(--aurora-accent)] text-white shadow-xs font-semibold"
+                  ? "bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] shadow-xs font-semibold"
                   : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)]"
               }`}
             >
@@ -915,7 +915,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 onClick={() => setViewEngine("office")}
                 className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-all cursor-pointer ${
                   viewEngine === "office"
-                    ? "bg-[var(--aurora-accent)] text-white shadow-xs font-semibold"
+                    ? "bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] shadow-xs font-semibold"
                     : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)]"
                 }`}
               >
@@ -927,7 +927,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               onClick={() => setViewEngine("meta")}
               className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-all cursor-pointer ${
                 viewEngine === "meta"
-                  ? "bg-[var(--aurora-accent)] text-white shadow-xs font-semibold"
+                  ? "bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] shadow-xs font-semibold"
                   : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)]"
               }`}
             >
@@ -975,11 +975,11 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
             </div>
           ) : (
             <div className="w-full h-[280px] flex flex-col items-center justify-center bg-black/60 text-white gap-2 text-xs">
-              <span className="p-2.5 rounded-full bg-white/10 text-[var(--aurora-accent)] animate-pulse">
+              <span className="p-2.5 rounded-full bg-white/10 text-white animate-pulse">
                 <Icon name="maximize" size={20} />
               </span>
-              <span className="text-[var(--aurora-fg1)] font-semibold">正在全屏沉浸放映视窗中呈现</span>
-              <span className="text-[var(--aurora-fg3)] text-[11px]">底层渲染已自动挂起以节省内存与网络带宽</span>
+              <span className="text-white font-semibold">正在全屏沉浸放映视窗中呈现</span>
+              <span className="text-white/75 text-[11px]">底层渲染已自动挂起以节省内存与网络带宽</span>
               <button
                 type="button"
                 onClick={() => {
@@ -1035,11 +1035,11 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
             />
           ) : (
             <div className="w-full h-[280px] flex flex-col items-center justify-center bg-black/60 text-white gap-2 text-xs">
-              <span className="p-2.5 rounded-full bg-white/10 text-[var(--aurora-accent)] animate-pulse">
+              <span className="p-2.5 rounded-full bg-white/10 text-white animate-pulse">
                 <Icon name="maximize" size={20} />
               </span>
-              <span className="text-[var(--aurora-fg1)] font-semibold">正在全屏沉浸放映视窗中呈现</span>
-              <span className="text-[var(--aurora-fg3)] text-[11px]">底层渲染已自动挂起以节省内存与网络带宽</span>
+              <span className="text-white font-semibold">正在全屏沉浸放映视窗中呈现</span>
+              <span className="text-white/75 text-[11px]">底层渲染已自动挂起以节省内存与网络带宽</span>
               <button
                 type="button"
                 onClick={() => {
@@ -1102,7 +1102,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                   <span>{copied ? "已复制" : "复制绝对路径"}</span>
                 </button>
               </div>
-              <div className="p-2 rounded-lg bg-black/30 border border-white/5 font-mono text-[11px] text-[var(--aurora-fg2)] break-all select-all">
+              <div className="p-2 rounded-lg bg-[var(--aurora-code-bg)] border border-[var(--aurora-border)] font-mono text-[11px] text-[var(--aurora-code-fg)] break-all select-all">
                 {resolved.localPath}
               </div>
             </div>
@@ -1119,7 +1119,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
         <button
           type="button"
           onClick={handleOpenNative}
-          className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--aurora-accent)] hover:opacity-90 active:scale-[0.98] text-white text-xs font-semibold shadow-md transition-all cursor-pointer"
+          className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)] active:scale-[0.98] text-[var(--aurora-send-fg)] text-xs font-semibold shadow-md transition-all cursor-pointer"
         >
           <Icon name="external_link" size={16} />
           <span>在系统默认应用中打开</span>

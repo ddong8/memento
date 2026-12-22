@@ -147,7 +147,7 @@ export function MediaAttachmentCard({ url, title }: MediaAttachmentCardProps) {
           download={displayTitle}
           target="_blank"
           rel="noopener noreferrer"
-          className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--aurora-accent)] hover:opacity-90 text-white text-xs font-medium transition-all shrink-0"
+          className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)] text-[var(--aurora-send-fg)] text-xs font-medium transition-all shrink-0"
         >
           <Icon name="download" size={14} />
           <span>下载</span>

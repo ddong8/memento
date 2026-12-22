@@ -436,7 +436,7 @@ export const ChatBubble = memo(function ChatBubble({
     } catch (err) { logWebDiagIfUnexpected("ConversationViewer:op", err, undefined, { ignoreSyntaxError: true }); }
   }
 
-  // User — right aligned, violet gradient.
+  // User — right aligned, clean neutral user bubble matching Ask UserBubble.
   // OpenClaw subagent sessions inject a synthetic "user" message at the top
   // that starts with `[Subagent Context]` — it's the parent agent's task
   // dispatch, not a human chat. Render these as a gray "子任务派发" card
@@ -528,24 +528,15 @@ export const ChatBubble = memo(function ChatBubble({
             style={{
               padding: "12px 16px",
               borderRadius: "20px 20px 6px 20px",
-              background: "var(--aurora-accent)",
-              color: "#fff",
+              background: "var(--aurora-user-bubble)",
+              color: "var(--aurora-fg1)",
+              border: "1px solid var(--aurora-user-bubble-border)",
               fontSize: 14,
               lineHeight: 1.65,
               letterSpacing: 0,
               wordBreak: "break-word",
               overflowWrap: "anywhere",
-              boxShadow: "0 6px 18px -6px color-mix(in srgb, var(--aurora-accent) 50%, transparent)",
-              ...({
-                "--aurora-fg1": "#FFFFFF",
-                "--aurora-fg2": "rgba(255,255,255,0.92)",
-                "--aurora-fg3": "rgba(255,255,255,0.8)",
-                "--aurora-fg4": "rgba(255,255,255,0.72)",
-                "--aurora-accent": "#FFFFFF",
-                "--aurora-chip": "rgba(255,255,255,0.16)",
-                "--aurora-border": "rgba(255,255,255,0.26)",
-                "--aurora-border-strong": "rgba(255,255,255,0.36)",
-              } as React.CSSProperties),
+              boxShadow: "var(--aurora-bubble-bevel)",
             }}
           >
             <div className={isLong && !expanded ? "max-h-[260px] overflow-hidden" : ""}>
@@ -561,9 +552,9 @@ export const ChatBubble = memo(function ChatBubble({
                   paddingTop: 6,
                   width: "100%",
                   textAlign: "left",
-                  borderTop: expanded ? "none" : "1px solid rgba(255,255,255,0.25)",
+                  borderTop: expanded ? "none" : "1px solid var(--aurora-border)",
                   fontSize: 11.5,
-                  color: "rgba(255,255,255,0.9)",
+                  color: "var(--aurora-accent)",
                   background: "transparent",
                   borderLeft: 0,
                   borderRight: 0,
@@ -896,7 +887,7 @@ function ArtifactBubble({ artifact }: { artifact: Artifact }) {
             border: "1px solid var(--aurora-border)",
             borderRadius: 14,
             overflow: "hidden",
-            background: "var(--aurora-accent-soft)",
+            background: "var(--aurora-chip)",
           }}
         >
           <button
@@ -917,11 +908,12 @@ function ArtifactBubble({ artifact }: { artifact: Artifact }) {
               <div
                 style={{
                   width: 28, height: 28, borderRadius: 8,
-                  background: "var(--aurora-accent)",
+                  background: "var(--aurora-send-bg)",
+                  color: "var(--aurora-send-fg)",
                   display: "flex", alignItems: "center", justifyContent: "center",
                 }}
               >
-                <Icon name="file_text" size={13} style={{ color: "#fff" }} />
+                <Icon name="file_text" size={13} />
               </div>
               <span style={{ fontSize: 13, fontWeight: 500, color: "var(--aurora-fg1)", letterSpacing: "-0.01em" }}>
                 {artifact.title}

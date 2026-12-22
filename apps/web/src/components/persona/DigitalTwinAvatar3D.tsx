@@ -79,10 +79,6 @@ function DigitalTwinAvatar3DInner({
   const { theme } = useTheme();
   const isDark = theme === "dark";
   const isDarkRef = useRef(isDark);
-  useEffect(() => {
-    isDarkRef.current = isDark;
-    controllerRef.current?.setDarkMode(isDark);
-  }, [isDark]);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<AvatarStageController | null>(null);
@@ -179,6 +175,11 @@ function DigitalTwinAvatar3DInner({
       ctrl.dispose();
     };
   }, [handleViewModeChange]);
+
+  useEffect(() => {
+    isDarkRef.current = isDark;
+    controllerRef.current?.setDarkMode(isDark);
+  }, [isDark]);
 
   return (
     <div

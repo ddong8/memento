@@ -21,8 +21,9 @@ import os
 import signal
 import socket
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 # A search query (one short text) used to wait behind whole ingest batches
 # (10 chunks x 2000 chars, ~25 s on CPU). Now bulk requests are encoded a few
@@ -31,7 +32,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 # encodes on CPU only fight over the same cores.
 URGENT_MAX_TEXTS = 2
 URGENT_MAX_CHARS = 2000
-BULK_SLICE = 1
+DEFAULT_BULK_SLICE_CPU = 4
+DEFAULT_BULK_SLICE_GPU = 16
+BULK_SLICE = DEFAULT_BULK_SLICE_CPU
 
 # BGE-M3 supports up to 8192 tokens. Roughly cap text at 32000 chars (~8k tokens).
 MAX_TEXT_CHARS = 32000
@@ -39,6 +42,8 @@ MAX_TEXT_CHARS = 32000
 DEFAULT_MAX_BODY_BYTES = 4 * 1024 * 1024  # 4 MiB
 DEFAULT_MAX_TEXTS = 256
 DEFAULT_MAX_QUEUE = 64
+DEFAULT_MAX_WORKERS = 64
+DEFAULT_REQUEST_TIMEOUT_SEC = 30.0
 
 
 class QueueFullError(RuntimeError):
@@ -55,6 +60,16 @@ def _int_env(name: str, default: int, minimum: int = 1) -> int:
         return default
 
 
+def _float_env(name: str, default: float, minimum: float = 0.5) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(minimum, float(raw))
+    except ValueError:
+        return default
+
+
 def max_body_bytes() -> int:
     return _int_env("MEMENTO_EMBEDDING_MAX_BODY_BYTES", DEFAULT_MAX_BODY_BYTES, 1024)
 
@@ -65,6 +80,28 @@ def max_texts_per_request() -> int:
 
 def max_queue_depth() -> int:
     return _int_env("MEMENTO_EMBEDDING_MAX_QUEUE", DEFAULT_MAX_QUEUE, 1)
+
+
+def max_worker_threads() -> int:
+    return _int_env("MEMENTO_EMBEDDING_MAX_WORKERS", DEFAULT_MAX_WORKERS, 2)
+
+
+def request_socket_timeout() -> float:
+    return _float_env("MEMENTO_EMBEDDING_SOCKET_TIMEOUT", DEFAULT_REQUEST_TIMEOUT_SEC, 0.5)
+
+
+def bulk_slice() -> int:
+    raw = os.environ.get("MEMENTO_EMBEDDING_BULK_SLICE", "").strip()
+    if raw:
+        try:
+            return max(1, int(raw))
+        except ValueError:
+            pass
+    forced = os.environ.get("MEMENTO_EMBEDDING_DEVICE", "").strip().lower()
+    active_dev = _device if _device else forced
+    if active_dev in ("cuda", "mps"):
+        return DEFAULT_BULK_SLICE_GPU
+    return DEFAULT_BULK_SLICE_CPU
 
 
 def auth_token() -> str:
@@ -171,39 +208,86 @@ def encode(texts: list[str]) -> list[list[float]]:
     if is_urgent(texts):
         return _encode_slices(texts, len(texts), urgent=True)
     with _turns.turn():
-        return _encode_slices(texts, BULK_SLICE, urgent=False)
+        return _encode_slices(texts, bulk_slice(), urgent=False)
 
 
-class DualStackHTTPServer(ThreadingHTTPServer):
-    """Listen on both IPv4 and IPv6 when binding `::`."""
-    address_family = socket.AF_INET6
-    daemon_threads = True
+class BoundedThreadingHTTPServer(HTTPServer):
+    """HTTPServer backed by a bounded worker pool so connection bursts never spawn unbounded threads."""
+
     allow_reuse_address = True
+    request_queue_size = 128
+
+    def __init__(self, server_address, RequestHandlerClass, max_workers: int | None = None):
+        self.max_workers = max(2, max_workers if max_workers is not None else max_worker_threads())
+        self._worker_slots = threading.BoundedSemaphore(self.max_workers)
+        self._pool = ThreadPoolExecutor(max_workers=self.max_workers, thread_name_prefix="embed-worker")
+        super().__init__(server_address, RequestHandlerClass)
+
+    def _run_request(self, request, client_address):
+        try:
+            self.finish_request(request, client_address)
+        except Exception:
+            self.handle_error(request, client_address)
+        finally:
+            try:
+                self.shutdown_request(request)
+            finally:
+                self._worker_slots.release()
+
+    def process_request(self, request, client_address):
+        if not self._worker_slots.acquire(blocking=False):
+            try:
+                request.sendall(
+                    b"HTTP/1.1 503 Service Unavailable\r\n"
+                    b"Content-Type: application/json\r\n"
+                    b"Content-Length: 31\r\n"
+                    b"Connection: close\r\n\r\n"
+                    b'{"error":"server worker busy"}'
+                )
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            self._pool.submit(self._run_request, request, client_address)
+        except RuntimeError:
+            self._worker_slots.release()
+            self.shutdown_request(request)
+
+    def server_close(self):
+        super().server_close()
+        self._pool.shutdown(wait=False, cancel_futures=True)
+
+
+class DualStackHTTPServer(BoundedThreadingHTTPServer):
+    """Listen on both IPv4 and IPv6 when binding `::`."""
+
+    address_family = socket.AF_INET6
 
     def server_bind(self):
         self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
         super().server_bind()
 
 
-class IPv4HTTPServer(ThreadingHTTPServer):
-    daemon_threads = True
-    allow_reuse_address = True
+class IPv4HTTPServer(BoundedThreadingHTTPServer):
+    pass
 
 
-def create_server(host: str, port: int) -> ThreadingHTTPServer:
+def create_server(host: str, port: int, max_workers: int | None = None) -> BoundedThreadingHTTPServer:
     if ":" in host:
-        return DualStackHTTPServer((host, port), Handler)
-    return IPv4HTTPServer((host, port), Handler)
+        return DualStackHTTPServer((host, port), Handler, max_workers=max_workers)
+    return IPv4HTTPServer((host, port), Handler, max_workers=max_workers)
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 logger = logging.getLogger("embedding_server")
 
 _model = None
+_device = ""
 
 
 def _load_model(model_name: str):
-    global _model
+    global _model, _device
     import torch
     forced = os.environ.get("MEMENTO_EMBEDDING_DEVICE", "").strip().lower()
     if forced in ("cpu", "cuda", "mps"):
@@ -212,7 +296,8 @@ def _load_model(model_name: str):
         device = "cuda"
     else:
         device = "cpu"
-    logger.info("Loading %s on %s ...", model_name, device)
+    _device = device
+    logger.info("Loading %s on %s (bulk_slice=%d) ...", model_name, device, bulk_slice())
     from sentence_transformers import SentenceTransformer
     _model = SentenceTransformer(model_name, device=device)
     logger.info("Model loaded: %s (dim=%d, device=%s)", model_name, _model.get_sentence_embedding_dimension(), device)
@@ -232,36 +317,42 @@ def _is_authorized(header_value: str | None) -> bool:
 
 
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def setup(self):
+        self.timeout = request_socket_timeout()
+        super().setup()
+
     def do_POST(self):
         if self.path != "/embed":
-            self._json_response({"error": "not found"}, status=404)
+            self._json_response({"error": "not found"}, status=404, force_close=True)
             return
         if _shutting_down.is_set():
-            self._json_response({"error": "server shutting down"}, status=503)
+            self._json_response({"error": "server shutting down"}, status=503, force_close=True)
             return
         if not _is_authorized(self.headers.get("Authorization")):
-            self._json_response({"error": "unauthorized"}, status=401)
+            self._json_response({"error": "unauthorized"}, status=401, force_close=True)
             return
 
         raw_length = self.headers.get("Content-Length")
         try:
             length = int(raw_length) if raw_length is not None else -1
         except ValueError:
-            self._json_response({"error": "invalid content-length"}, status=400)
+            self._json_response({"error": "invalid content-length"}, status=400, force_close=True)
             return
         if length < 0:
-            self._json_response({"error": "content-length required"}, status=411)
+            self._json_response({"error": "content-length required"}, status=411, force_close=True)
             return
         limit_bytes = max_body_bytes()
         if length > limit_bytes:
-            self._json_response({"error": "payload too large"}, status=413)
+            self._json_response({"error": "payload too large"}, status=413, force_close=True)
             return
 
         try:
             raw_body = self.rfile.read(length)
             body = json.loads(raw_body)
         except Exception:
-            self._json_response({"error": "invalid json body"}, status=400)
+            self._json_response({"error": "invalid json body"}, status=400, force_close=True)
             return
 
         if not isinstance(body, dict):
@@ -293,24 +384,35 @@ class Handler(BaseHTTPRequestHandler):
             self._json_response({"error": "embedding queue full"}, status=503)
         except Exception as exc:
             logger.exception("Embedding request failed: %s", exc)
-            self._json_response({"error": "internal server error"}, status=500)
+            self._json_response({"error": "internal server error"}, status=500, force_close=True)
 
     def do_GET(self):
         if self.path == "/health":
-            status = 503 if _shutting_down.is_set() else 200
+            draining = _shutting_down.is_set()
+            status = 503 if draining else 200
             self._json_response(
-                {"status": "draining" if _shutting_down.is_set() else "ok", "model": _model is not None},
+                {"status": "draining" if draining else "ok", "model": _model is not None},
                 status=status,
+                force_close=draining,
             )
         else:
             self._json_response({"error": "not found"}, status=404)
 
-    def _json_response(self, data, status: int = 200):
+    def _json_response(self, data, status: int = 200, force_close: bool = False):
         body = json.dumps(data).encode("utf-8")
+        want_close = force_close or _shutting_down.is_set() or (
+            self.headers.get("Connection", "").strip().lower() == "close"
+        )
+        if want_close:
+            self.close_connection = True
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
+        if want_close:
+            self.send_header("Connection", "close")
+        else:
+            self.send_header("Connection", "keep-alive")
         self.end_headers()
         self.wfile.write(body)
 
@@ -318,7 +420,7 @@ class Handler(BaseHTTPRequestHandler):
         logger.info(format, *args)
 
 
-def install_signal_handlers(server: ThreadingHTTPServer) -> None:
+def install_signal_handlers(server: BoundedThreadingHTTPServer) -> None:
     def _handle_stop(signum, _frame):
         if _shutting_down.is_set():
             return

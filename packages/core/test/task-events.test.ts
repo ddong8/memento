@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  MAX_MERGED_TASK_EVENTS,
   formatTokenCount,
   mergeTaskEvent,
   resolveCoreLocale,
@@ -182,5 +183,51 @@ describe("task events", () => {
       { kind: "workspace", status: "synced", left_behind: [{ path: "big.bin", size: 99_000_000 }] },
     ];
     expect(events).toHaveLength(4);
+  });
+
+  it("skips high-frequency thinking/text/text_delta events and coalesces singleton usage/session events in place", () => {
+    let events: TaskEvent[] = [];
+    events = mergeTaskEvent(events, { kind: "session", session_id: "s-1", model: "claude" });
+    const afterSession = events;
+    // Non-timeline streaming deltas are ignored without copying/bloating the array
+    events = mergeTaskEvent(events, { kind: "thinking", text: "pondering..." });
+    events = mergeTaskEvent(events, { kind: "text", text: "draft" });
+    events = mergeTaskEvent(events, { kind: "text_delta", text: "chunk" });
+    expect(events).toBe(afterSession);
+    expect(events).toHaveLength(1);
+
+    // Coalescing session & usage in place avoids duplicate entries
+    events = mergeTaskEvent(events, { kind: "usage", input_tokens: 1000, cost_usd: 0.01 });
+    events = mergeTaskEvent(events, { kind: "tool", id: "t1", name: "Read", status: "running" });
+    events = mergeTaskEvent(events, { kind: "session", session_id: "s-1", model: "claude-latest" });
+    events = mergeTaskEvent(events, { kind: "usage", input_tokens: 5000, cost_usd: 0.05, duration_ms: 4000 });
+    expect(events).toHaveLength(3);
+    expect(events[0]).toEqual({ kind: "session", session_id: "s-1", model: "claude-latest" });
+    expect(events[1]).toEqual({ kind: "usage", input_tokens: 5000, cost_usd: 0.05, duration_ms: 4000 });
+    expect(events[2]).toMatchObject({ kind: "tool", id: "t1" });
+  });
+
+  it("bounds merged events to MAX_MERGED_TASK_EVENTS while preserving pinned question/approval/subagent/summary events", () => {
+    let events: TaskEvent[] = [];
+    events = mergeTaskEvent(events, { kind: "session", session_id: "s-keep" });
+    events = mergeTaskEvent(events, { kind: "question", id: "q-keep", question: "允许执行？", approval: true, status: "waiting" });
+    events = mergeTaskEvent(events, { kind: "subagent", id: "sub-keep", name: "helper", status: "running" });
+    events = mergeTaskEvent(events, { kind: "usage", input_tokens: 12_000, cost_usd: 0.02 });
+    events = mergeTaskEvent(events, { kind: "checkpoint", id: "cp-keep", status: "created" });
+
+    for (let i = 0; i < MAX_MERGED_TASK_EVENTS + 120; i++) {
+      events = mergeTaskEvent(events, { kind: "tool", id: `tool-${i}`, name: "Read", status: "done" });
+    }
+
+    expect(events).toHaveLength(MAX_MERGED_TASK_EVENTS);
+    // Pinned events survive trimming
+    expect(events.some((e) => e.kind === "session" && e.session_id === "s-keep")).toBe(true);
+    expect(events.some((e) => e.kind === "question" && e.id === "q-keep")).toBe(true);
+    expect(events.some((e) => e.kind === "subagent" && e.id === "sub-keep")).toBe(true);
+    expect(events.some((e) => e.kind === "usage" && e.input_tokens === 12_000)).toBe(true);
+    expect(events.some((e) => e.kind === "checkpoint" && e.id === "cp-keep")).toBe(true);
+    // Oldest ordinary tools were dropped, newest retained
+    expect(events.some((e) => e.kind === "tool" && e.id === "tool-0")).toBe(false);
+    expect(events.some((e) => e.kind === "tool" && e.id === `tool-${MAX_MERGED_TASK_EVENTS + 119}`)).toBe(true);
   });
 });

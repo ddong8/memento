@@ -166,15 +166,17 @@ export interface MaterializeAttachmentsOptions {
   prompt: string;
   taskId: string;
   conversationId: string;
-  downloadServerFile?: (urlPath: string, destPath: string) => Promise<number>;
-  fetchServerFile?: (urlPath: string) => Promise<Buffer>;
+  downloadServerFile?: (urlPath: string, destPath: string, signal?: AbortSignal) => Promise<number>;
+  fetchServerFile?: (urlPath: string, signal?: AbortSignal) => Promise<Buffer>;
+  signal?: AbortSignal;
   log: (message: string) => void;
 }
 
 /** Materializes uploaded general attachments (audio, docs, video, code, archives) on the local device. */
 export async function materializeTaskAttachments(opts: MaterializeAttachmentsOptions): Promise<string> {
-  const { payload, taskId, conversationId, downloadServerFile, fetchServerFile, log } = opts;
+  const { payload, taskId, conversationId, downloadServerFile, fetchServerFile, signal, log } = opts;
   let { prompt } = opts;
+  if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error("任务已取消");
   if (!Array.isArray(payload.attachments) || payload.attachments.length === 0) return prompt;
 
   const convId =
@@ -196,6 +198,7 @@ export async function materializeTaskAttachments(opts: MaterializeAttachmentsOpt
     let cursor = 0;
     const worker = async () => {
       while (cursor < rawList.length) {
+        if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error("任务已取消");
         const idx = cursor++;
         const item = rawList[idx]!;
         const given = String(item.disk_name ?? "");
@@ -207,16 +210,17 @@ export async function materializeTaskAttachments(opts: MaterializeAttachmentsOpt
             if (bytes.length > 0) writeFileSync(destPath, bytes);
             else failedNames.push(String(item.name || safeDisk));
           } else if (typeof item.url === "string" && item.url && downloadServerFile) {
-            const written = await downloadServerFile(item.url, destPath);
+            const written = await downloadServerFile(item.url, destPath, signal);
             if (written <= 0) failedNames.push(String(item.name || safeDisk));
           } else if (typeof item.url === "string" && item.url && fetchServerFile) {
-            const bytes = await fetchServerFile(item.url);
+            const bytes = await fetchServerFile(item.url, signal);
             if (bytes && bytes.length > 0) writeFileSync(destPath, bytes);
             else failedNames.push(String(item.name || safeDisk));
           } else {
             failedNames.push(String(item.name || safeDisk));
           }
         } catch (err) {
+          if (signal?.aborted) throw err;
           log(`Failed to download attachment ${safeDisk}: ${err instanceof Error ? err.message : String(err)}`);
           failedNames.push(String(item.name || safeDisk));
         }
@@ -224,6 +228,7 @@ export async function materializeTaskAttachments(opts: MaterializeAttachmentsOpt
     };
     await Promise.all(Array.from({ length: Math.min(concurrency, rawList.length) }, () => worker()));
   } catch (err) {
+    if (signal?.aborted) throw err;
     log(`Failed to materialize local file attachments: ${err instanceof Error ? err.message : String(err)}`);
   }
   if (failedNames.length > 0) {

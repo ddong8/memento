@@ -38,9 +38,11 @@ export async function prepareTaskWorkspace(opts: {
   relay: Relay | undefined;
   eventLogs: Map<string, AgentEventLog>;
   emitEvent: (taskId: string, event: AgentEvent) => void;
+  signal?: AbortSignal;
   log: (message: string) => void;
 }): Promise<PreparedWorkspaceResult> {
-  const { taskId, action, payload, cwdText, relay, eventLogs, emitEvent, log } = opts;
+  const { taskId, action, payload, cwdText, relay, eventLogs, emitEvent, signal, log } = opts;
+  if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error("任务已取消");
   const wsSpec = action === "agent" ? parseWorkspaceSpec(payload.workspace) : undefined;
   let wsRun: WorkspaceRun | undefined;
   let workDir: string | undefined;
@@ -53,9 +55,11 @@ export async function prepareTaskWorkspace(opts: {
       wsRun = await prepareWorkspace(wsSpec, relay, {
         env: await executionEnvironment(),
         emit: (e) => emitEvent(taskId, e),
+        signal,
       });
       workDir = wsRun.mirror.workDir;
     } catch (e) {
+      if (signal?.aborted) throw e;
       const reason = e instanceof Error ? e.message : String(e);
       emitEvent(taskId, { kind: "workspace", status: "failed", source: wsSpec.sourceName, error: reason });
       return {
@@ -105,6 +109,8 @@ export async function prepareTaskWorkspace(opts: {
     };
   }
 
+  if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error("任务已取消");
+
   if (workDir && !payload.worktree && !wsRun) {
     await refreshRepoBlueprintBeforeRun(workDir, log);
   }
@@ -125,11 +131,13 @@ export async function prepareTaskPromptAndEnv(opts: {
   wsRun: WorkspaceRun | undefined;
   ensureSourceExec: () => SourceExecBridge;
   setEditOnly: (info: { command: string; source: string }) => void;
-  downloadServerFile?: (urlPath: string, destPath: string) => Promise<number>;
-  fetchServerFile?: (urlPath: string) => Promise<Buffer>;
+  downloadServerFile?: (urlPath: string, destPath: string, signal?: AbortSignal) => Promise<number>;
+  fetchServerFile?: (urlPath: string, signal?: AbortSignal) => Promise<Buffer>;
+  signal?: AbortSignal;
   log: (message: string) => void;
 }): Promise<{ env0: NodeJS.ProcessEnv; prompt: string; sysAppend: string }> {
-  const { taskId, action, payload, binary, workDir, sessionId, convEnvId, rawSysAppend, wsRun, log } = opts;
+  const { taskId, action, payload, binary, workDir, sessionId, convEnvId, rawSysAppend, wsRun, signal, log } = opts;
+  if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error("任务已取消");
   const env0: NodeJS.ProcessEnv = {
     MEMENTO_TASK_ID: taskId,
     MEMENTO_DELEGATION_DEPTH: String(
@@ -171,6 +179,7 @@ export async function prepareTaskPromptAndEnv(opts: {
     conversationId: convEnvId,
     downloadServerFile: opts.downloadServerFile,
     fetchServerFile: opts.fetchServerFile,
+    signal,
     log,
   });
 

@@ -25,6 +25,7 @@ import { logServerDiagIfUnexpected } from "../diag-log";
 import { respondWithEtag } from "../utils/common";
 
 export const skillRoutes = new Hono<AppEnv>();
+export const SKILLS_INJECTION_CACHE_TTL_SEC = 600;
 
 const EDIT_FIELDS = ["title", "description", "body", "slug", "project"] as const;
 
@@ -137,7 +138,7 @@ skillRoutes.get("/injection", async (c) => {
 
   const machine = await ownMachine(db, user, deviceId);
   const res = await injectionFor(db, user, machine);
-  await cacheSet(redis, cacheKey, res, 60).catch((diagErr) => { logServerDiagIfUnexpected("skills.top.L138", diagErr); });
+  await cacheSet(redis, cacheKey, res, SKILLS_INJECTION_CACHE_TTL_SEC).catch((diagErr) => { logServerDiagIfUnexpected("skills.top.L138", diagErr); });
   return respondWithEtag(c, res);
 });
 

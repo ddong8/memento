@@ -172,6 +172,7 @@ export async function prepareClaudeAgentLaunch(opts: {
   idleCompactor: IdleCompactor;
   skipLimitedModel: SkipLimitedModelFn;
   runCrossDeviceFetch: CrossDeviceFetchRunner;
+  signal?: AbortSignal;
   log: (message: string) => void;
 }): Promise<{
   exe: string;
@@ -182,6 +183,7 @@ export async function prepareClaudeAgentLaunch(opts: {
   stdinPrompt: string;
 }> {
   let { exe, model } = opts;
+  if (opts.signal?.aborted) throw opts.signal.reason instanceof Error ? opts.signal.reason : new Error("任务已取消");
   const settings: Record<string, unknown> = {};
   if (opts.effort) settings.effortLevel = opts.effort;
   // Background memory consolidation (auto-dream) never runs as sdk-cli but would under memento's own name;
@@ -197,7 +199,7 @@ export async function prepareClaudeAgentLaunch(opts: {
   if (opts.sessionId && opts.sessionHome && opts.workDir) {
     const targetDir = opts.workDir;
     await opts.runCrossDeviceFetch(opts.taskId, "Session", opts.sessionId, opts.sessionHome, (relay) =>
-      fetchClaudeSession({ sessionId: opts.sessionId, sourceDeviceId: opts.sessionHome, workDir: targetDir, relay }),
+      fetchClaudeSession({ sessionId: opts.sessionId, sourceDeviceId: opts.sessionHome, workDir: targetDir, relay, signal: opts.signal }),
     );
   }
   if (opts.sessionId) {
@@ -434,9 +436,11 @@ export async function resolveTaskLaunchSpec(opts: {
   acquireWorkbuddyGateway: (workDir: string | undefined) => Promise<{ gateway: WorkbuddyGatewayHandle | null; error?: string }>;
   onWorkbuddyGatewayError: (error: string) => void;
   emitEvent: (taskId: string, event: AgentEvent) => void;
+  signal?: AbortSignal;
   log: (message: string) => void;
 }): Promise<ResolveLaunchResult> {
   const { task, binary, env0 } = opts;
+  if (opts.signal?.aborted) throw opts.signal.reason instanceof Error ? opts.signal.reason : new Error("任务已取消");
   const taskId = task.id;
   let { workDir, model } = opts;
 
@@ -467,6 +471,7 @@ export async function resolveTaskLaunchSpec(opts: {
   }
 
   const resolvedAgent = await resolveAgentExecutable(binary);
+  if (opts.signal?.aborted) throw opts.signal.reason instanceof Error ? opts.signal.reason : new Error("任务已取消");
   if (!resolvedAgent.executable) {
     return { ok: false, missingError: resolvedAgent.missingError };
   }
@@ -522,6 +527,7 @@ export async function resolveTaskLaunchSpec(opts: {
       idleCompactor: opts.idleCompactor,
       skipLimitedModel: opts.skipLimitedModel,
       runCrossDeviceFetch: opts.runCrossDeviceFetch,
+      signal: opts.signal,
       log: opts.log,
     });
     ({ exe, args, model, claudeSettings, parser, stdinPrompt } = launched);

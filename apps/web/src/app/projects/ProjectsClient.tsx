@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useI18n } from "@/lib/i18n";
-import { getApiBase, authFetch } from "@/lib/api-client";
+import { api, type DeviceSummary } from "@/lib/api-client";
+import { useDevice } from "@/lib/device-context";
 import { logWebDiag } from "@/lib/diag-log";
 import { onLiveEvent } from "@/lib/live-events";
 import { useRouteShown } from "@/components/layout/RouteKeepAlive";
@@ -54,35 +55,35 @@ export default function ProjectsPage() {
   const [loaded, setLoaded] = useState(false);
   const [filterTool, setFilterTool] = useState("");
   const [filterDevice, setFilterDevice] = useState("");
-  const [devices, setDevices] = useState<Array<{ id: string; name: string; device_id: string }>>([]);
+  const { devices: contextDevices } = useDevice();
+  const [fetchedDevices, setFetchedDevices] = useState<DeviceSummary[] | null>(null);
+  const devices = fetchedDevices ?? contextDevices;
   const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [showScratch, setShowScratch] = useState(false);
 
-  const fetchDevicesList = useCallback(() => {
-    authFetch(`${getApiBase()}/api/devices`, { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d) => setDevices(Array.isArray(d) ? d : []))
+  const fetchDevicesList = useCallback((preferFresh = false) => {
+    const req = preferFresh ? api.getDevicesFresh() : api.getDevices();
+    req
+      .then((d) => setFetchedDevices(Array.isArray(d) ? d : []))
       .catch((err) => {
         logWebDiag("projects.fetch_devices_failed", err);
       });
   }, []);
 
   const fetchProjectsList = useCallback(() => {
-    const params = new URLSearchParams();
-    if (filterTool) params.set("tool_id", filterTool);
-    if (filterDevice) params.set("device_id", filterDevice);
-    const url = params.toString() ? `${getApiBase()}/api/projects?${params}` : `${getApiBase()}/api/projects`;
-    authFetch(url, { cache: "no-store" })
-      .then((r) => r.json())
-      .then((data) => setProjects(Array.isArray(data) ? data : []))
+    api
+      .listProjects(filterTool || undefined, filterDevice || undefined)
+      .then((data) => setProjects(Array.isArray(data) ? (data as ProjectItem[]) : []))
       .catch(console.error)
       .finally(() => setLoaded(true));
   }, [filterTool, filterDevice]);
 
   useEffect(() => {
-    fetchDevicesList();
-  }, [fetchDevicesList]);
+    if (contextDevices.length === 0) {
+      fetchDevicesList(false);
+    }
+  }, [contextDevices.length, fetchDevicesList]);
 
   useEffect(() => {
     fetchProjectsList();
@@ -90,11 +91,11 @@ export default function ProjectsPage() {
 
   useEffect(() => {
     const offDisc = onLiveEvent("device_discovery", () => {
-      fetchDevicesList();
+      fetchDevicesList(true);
       fetchProjectsList();
     });
     const offStatus = onLiveEvent("device_status", () => {
-      fetchDevicesList();
+      fetchDevicesList(true);
       fetchProjectsList();
     });
     return () => {
@@ -104,7 +105,7 @@ export default function ProjectsPage() {
   }, [fetchDevicesList, fetchProjectsList]);
 
   useRouteShown(() => {
-    fetchDevicesList();
+    fetchDevicesList(true);
     fetchProjectsList();
   });
 

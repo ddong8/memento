@@ -153,7 +153,15 @@ function ThinkingDurationMeta({ isLive, charCount, startedAt }: { isLive?: boole
 /** Fast check for simple user prompts that need no full micromark/remark AST pass. */
 const PLAIN_USER_TEXT_UNSAFE_RE = /[`*_~$[\]#<>|\\]|https?:\/\/|^\s*[-+•·]\s|^\s*\d+[.)]\s|(?:^|[\s"'(])(?:\/|[a-zA-Z]:[/\\])\S+\.\w{2,5}/m;
 
-export function ThinkingBlock({ thinking, isLive, startedAt }: { thinking: string; isLive?: boolean; startedAt?: string }) {
+export const ThinkingBlock = memo(function ThinkingBlock({
+  thinking,
+  isLive,
+  startedAt,
+}: {
+  thinking: string;
+  isLive?: boolean;
+  startedAt?: string;
+}) {
   const { t } = useI18n();
   const [userToggled, setUserToggled] = useState<boolean>(false);
   const [manualExpanded, setManualExpanded] = useState<boolean>(false);
@@ -257,7 +265,7 @@ export function ThinkingBlock({ thinking, isLive, startedAt }: { thinking: strin
 
     </>
   );
-}
+});
 export interface UserBubbleProps {
   index: number;
   content: string;

@@ -1,12 +1,12 @@
 // /api/tools: AI tools and their files, optionally for one device (api/tools.py); /api/public/stats.
-import { and, count, countDistinct, desc, eq, inArray, isNull, ne, type SQL } from "drizzle-orm";
+import { and, count, countDistinct, desc, eq, ilike, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { currentUser } from "../auth/current-user";
 import { cacheGet, cacheSet } from "../cache";
 import type { AppEnv } from "../context";
-import { conversationMessages, documents, machines, tools } from "../db/pulled/schema";
-import { queryInt } from "../http";
+import { conversationMessages, documents, machines, projects, tools } from "../db/pulled/schema";
+import { queryInt, queryOptionalInt } from "../http";
 import { pgToIso } from "../pytime";
 import { documentHappenedAt } from "../services/ask-retrieval";
 import { machineFilter, userMachineIds } from "../services/visibility";
@@ -87,11 +87,40 @@ toolRoutes.get("/:toolId/files", async (c) => {
   const { db, settings } = c.var.deps;
   const user = await currentUser(c);
   const offset = queryInt(c, "offset", 0, { ge: 0, le: 100_000 });
-  const limit = queryInt(c, "limit", 50, { ge: 1, le: 200 });
+  const limit = queryInt(c, "limit", 50, { ge: 1, le: 500 });
+  const days = queryOptionalInt(c, "days", { ge: 1, le: 3650 });
+  const projectRaw = (c.req.query("project") || "").trim();
   const toolId = c.req.param("toolId");
   const category = c.req.query("category") || null;
   const deviceId = c.req.query("device_id") || null;
   const mids = await userMachineIds(db, user, settings);
+
+  const conds: (SQL | undefined)[] = [
+    eq(documents.toolId, toolId),
+    category ? eq(documents.category, category) : undefined,
+    deviceId ? ofDevice(db, deviceId) : undefined,
+    machineFilter(mids, documents.machineId),
+  ];
+  if (days !== null) {
+    const cutoff = new Date(Date.now() - days * 86_400_000).toISOString();
+    conds.push(sql`coalesce(${documents.sourceModifiedAt}, ${documents.syncedAt}) >= ${cutoff}::timestamptz`);
+  }
+  if (projectRaw) {
+    const escaped = projectRaw.replace(/[%_\\]/g, (ch) => `\\${ch}`);
+    const pat = `%${escaped}%`;
+    const matchedProjects = db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(or(ilike(projects.title, pat), ilike(projects.slug, pat)));
+    conds.push(
+      or(
+        inArray(documents.projectId, matchedProjects),
+        ilike(documents.relativePath, pat),
+        ilike(documents.title, pat),
+      ),
+    );
+  }
+
   const docs = await db
     .select({
       id: documents.id,
@@ -106,7 +135,7 @@ toolRoutes.get("/:toolId/files", async (c) => {
       machineId: documents.machineId,
     })
     .from(documents)
-    .where(and(eq(documents.toolId, toolId), category ? eq(documents.category, category) : undefined, deviceId ? ofDevice(db, deviceId) : undefined, machineFilter(mids, documents.machineId)))
+    .where(and(...conds))
     .orderBy(desc(documents.syncedAt))
     .offset(offset)
     .limit(limit);

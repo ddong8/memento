@@ -50,7 +50,13 @@ jobs:
         shell: pwsh
         run: |
           try {
-            $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, "C:\npm\cache") | Where-Object { $_ }
+            $paths = @(
+              $env:GITHUB_WORKSPACE,
+              $env:RUNNER_TEMP,
+              "C:\npm\cache",
+              "$env:LOCALAPPDATA\electron",
+              "$env:LOCALAPPDATA\electron-builder"
+            ) | Where-Object { $_ }
             Add-MpPreference -ExclusionPath $paths
             Write-Host "Excluded from Windows Defender: $($paths -join ', ')"
           } catch {
@@ -84,6 +90,40 @@ jobs:
           key: node-cache-${{ runner.os }}-${{ steps.npm-cache.outputs.arch }}-npm-${{ hashFiles('package-lock.json') }}
           restore-keys: |
             node-cache-${{ runner.os }}-${{ steps.npm-cache.outputs.arch }}-npm-
+
+      - name: Resolve Windows build cache paths & versions
+        id: win-cache
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $electronVer = (node -p "require('./package-lock.json').packages['node_modules/electron']?.version || require('./apps/desktop/package.json').devDependencies.electron").Trim()
+          $ebVer = (node -p "require('./package-lock.json').packages['node_modules/electron-builder']?.version || require('./apps/desktop/package.json').devDependencies['electron-builder']").Trim()
+          @(
+            "electron_dir=$env:LOCALAPPDATA\electron\Cache"
+            "eb_dir=$env:LOCALAPPDATA\electron-builder\Cache"
+            "electron_ver=$electronVer"
+            "eb_ver=$ebVer"
+          ) | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      # Restore/save Electron binary (~115 MB) BEFORE npm ci so both electron postinstall and electron-builder hit cache.
+      - name: Cache Electron binary (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.win-cache.outputs.electron_dir }}
+          key: ${{ runner.os }}-electron-${{ steps.win-cache.outputs.electron_ver }}
+          restore-keys: |
+            ${{ runner.os }}-electron-
+
+      # Restore/save electron-builder tools (nsis / winCodeSign) across Windows release builds.
+      - name: Cache electron-builder tools (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.win-cache.outputs.eb_dir }}
+          key: ${{ runner.os }}-electron-builder-${{ steps.win-cache.outputs.eb_ver }}
+          restore-keys: |
+            ${{ runner.os }}-electron-builder-
 
       - name: Install
         run: npm ci --workspace @memento/desktop --workspace @memento/daemon --workspace @memento/mcp --workspace @memento/core --workspace @memento/server --workspace web --include-workspace-root
@@ -127,7 +167,16 @@ jobs:
           Enter-VsDevShell -VsInstallPath $vsPath -HostArch amd64 -Arch amd64 -SkipAutomaticLocation
           packages/server/embedded/build-pgvector.ps1
 
+      - name: Cache embedded PostgreSQL package (${{ matrix.platform }})
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/server/embedded/.cache/${{ matrix.platform }}
+          key: ${{ matrix.platform }}-embedded-pg-${{ env.EMBEDDED_PG }}
+
       - name: Stage embedded PostgreSQL 16 + pgvector
+        env:
+          # Keep packages/server/embedded/.cache intact for actions/cache post-save
+          MEMENTO_KEEP_EMBEDDED_CACHE: "1"
         run: node packages/server/embedded/stage-embedded.mjs
 
       - name: Restore Next.js cache (Linux, read-only from main)
@@ -138,6 +187,17 @@ jobs:
           key: ${{ runner.os }}-nextjs-${{ hashFiles('**/package-lock.json') }}-${{ hashFiles('apps/web/**.[jt]s', 'apps/web/**.[jt]sx') }}
           restore-keys: |
             ${{ runner.os }}-nextjs-${{ hashFiles('**/package-lock.json') }}-
+            ${{ runner.os }}-nextjs-
+
+      - name: Cache Next.js build (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/apps/web/.next/cache
+          key: ${{ runner.os }}-nextjs-${{ hashFiles('**/package-lock.json') }}-${{ hashFiles('apps/web/**.[jt]s', 'apps/web/**.[jt]sx') }}
+          restore-keys: |
+            ${{ runner.os }}-nextjs-${{ hashFiles('**/package-lock.json') }}-
+            ${{ runner.os }}-nextjs-
 
       # Build web natively per OS because Next.js standalone traces platform-native @img/sharp-*.node binaries.
       # `npm run build -w web` runs its `prebuild` (`npm run build -w @memento/core`) automatically.

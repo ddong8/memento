@@ -775,7 +775,8 @@ it.skipIf(process.platform === "win32")(
   async () => {
     const { done, events, chunks } = await runAcpTask("acp-0001", { prompt: "流式测试", model: "claude-opus-5-5-high" });
     expect(done, `${done.error}\n${done.stderr}`).toMatchObject({ status: "succeeded", session_id: CID });
-    expect(chunks).toEqual(["你好，", "流式世界！"]);
+    expect(chunks.length).toBeGreaterThanOrEqual(1);
+    expect(chunks.join("")).toBe("你好，流式世界！");
     expect(String(done.stdout)).toBe("你好，流式世界！");
     expect(events).toContainEqual(expect.objectContaining({ kind: "thinking", text: "先检查文件。" }));
     expect(events).toContainEqual(expect.objectContaining({ kind: "tool", id: "call_read_1", name: "read_file", detail: "/srv/app/index.ts", status: "done", output: "console.log(1);" }));

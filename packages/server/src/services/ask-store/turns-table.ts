@@ -462,6 +462,62 @@ export async function replaceConversationTurnsTx(
   return nextTurns.length;
 }
 
+export interface ReplaceTailTurnsOptions {
+  /** Index within `nextTail` from which rows changed (skip unchanged prefix of the tail). */
+  startIndex?: number;
+  /** Length of the tail slice prior to merge; triggers trailing DELETE only when tail shrunk. */
+  previousTailLen?: number;
+}
+
+/**
+ * Persists an incremental tail merge `[baseIndex .. baseIndex + nextTail.length - 1]` into
+ * `ask_conversation_turns` without loading or rewriting historical prefix turns `[0 .. baseIndex - 1]`.
+ */
+export async function replaceTailTurnsTx(
+  tx: DbOrTx,
+  convId: string,
+  baseIndex: number,
+  nextTail: Record<string, unknown>[],
+  metaPatch?: Partial<typeof askConversations.$inferInsert>,
+  opts?: ReplaceTailTurnsOptions,
+): Promise<number> {
+  const safeBase = Math.max(0, Math.floor(baseIndex));
+  const localStart =
+    typeof opts?.startIndex === "number" && opts.startIndex > 0
+      ? Math.min(Math.floor(opts.startIndex), nextTail.length)
+      : 0;
+  const totalAfter = safeBase + nextTail.length;
+  const needsTailDelete =
+    typeof opts?.previousTailLen !== "number" || nextTail.length < opts.previousTailLen;
+
+  if (needsTailDelete) {
+    await tx
+      .delete(askConversationTurns)
+      .where(and(eq(askConversationTurns.conversationId, convId), gte(askConversationTurns.turnIndex, totalAfter)));
+  }
+
+  const fallbackIso = new Date().toISOString();
+  for (let i = localStart; i < nextTail.length; i += TURN_INSERT_CHUNK_SIZE) {
+    const chunk = nextTail.slice(i, i + TURN_INSERT_CHUNK_SIZE);
+    const rows = chunk.map((turn, offset) => buildTurnInsertRow(convId, safeBase + i + offset, turn, fallbackIso));
+    await tx
+      .insert(askConversationTurns)
+      .values(rows)
+      .onConflictDoUpdate({
+        target: [askConversationTurns.conversationId, askConversationTurns.turnIndex],
+        set: {
+          role: sql`excluded.role`,
+          payload: sql`excluded.payload`,
+          createdAt: sql`excluded.created_at`,
+        },
+        setWhere: sql`${askConversationTurns.payload} IS DISTINCT FROM excluded.payload OR ${askConversationTurns.role} IS DISTINCT FROM excluded.role`,
+      });
+  }
+
+  await markConversationTableBackedTx(tx, convId, totalAfter, metaPatch);
+  return totalAfter;
+}
+
 export async function truncateConversationTurnsTx(
   tx: DbOrTx,
   convId: string,

@@ -159,7 +159,7 @@ afterEach(() => {
 // ============================================================================
 describe("Task 1 & Task 3: migration P0 conversation_messages_removed, redundant GIN drops, and autovacuum tuning", () => {
   it("creates conversation_messages_removed table + idx_conv_msg_removed_doc idempotently and verifies in checkSchemaReady", async () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe("20261221_016_chat_blueprint_indexes");
+    expect(CURRENT_SCHEMA_VERSION).toBe("20261222_017_perf_indexes_and_hot_tuning");
 
     const tblSql = IDEMPOTENT_TABLES.find((s) => s.includes("conversation_messages_removed"));
     expect(tblSql).toBeTruthy();
@@ -213,7 +213,7 @@ describe("Task 1 & Task 3: migration P0 conversation_messages_removed, redundant
     expect(dropsJoined).toContain("DROP INDEX CONCURRENTLY IF EXISTS idx_knowledge_entities_name_trgm");
 
     expect(altersJoined).toContain(
-      "ALTER TABLE document_pending_deltas SET (autovacuum_vacuum_threshold = 20, autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_threshold = 20, autovacuum_analyze_scale_factor = 0.05)",
+      "ALTER TABLE document_pending_deltas SET (autovacuum_vacuum_threshold = 5, autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_threshold = 20, autovacuum_analyze_scale_factor = 0.05)",
     );
     expect(altersJoined).toContain("ALTER TABLE knowledge_entities SET (autovacuum_analyze_scale_factor = 0.02)");
 
@@ -255,7 +255,7 @@ describe("Task 1 & Task 3: migration P0 conversation_messages_removed, redundant
       executedUnsafe.some(
         (s) =>
           s.includes(`SET LOCAL lock_timeout = '${ALTER_LOCK_TIMEOUT}'`) &&
-          s.includes("ALTER TABLE document_pending_deltas SET (autovacuum_vacuum_threshold = 20"),
+          s.includes("ALTER TABLE document_pending_deltas SET (autovacuum_vacuum_threshold = 5"),
       ),
     ).toBe(true);
     expect(
@@ -298,15 +298,18 @@ describe("Task 2a: fetchGraphEntities splits trigram-safe vs short terms with ze
     const captured = { wheres: [] as { sql: string; params: unknown[] }[], executes: [] as { sql: string; params: unknown[] }[] };
 
     // Call order:
-    // 1) trgmQuery -> [e1, e2] (overlapping e2 to test dedup)
-    // 2) shortNormQuery -> [e2]
-    // 3) knowledgeObservations -> []
-    // 4) knowledgeRelations -> []
-    const db = makeSelectDb([[e1, e2], [e2], [], []], captured);
+    // select 1) trgmQuery -> [e1, e2] (overlapping e2 to test dedup)
+    // select 2) shortNormQuery -> [e2]
+    // execute 1) LATERAL knowledge_observations -> []
+    // select 3) knowledgeRelations -> []
+    const db = makeSelectDb([[e1, e2], [e2], []], captured);
     const res = await fetchGraphEntities(db, { id: USER_ID }, ["memento", "性能"], 4);
 
-    // Only 2 entity queries (no 3rd fallback regex query!), plus obs & rel = 4 total selects
-    expect(captured.wheres.length).toBe(4);
+    // Only 2 entity queries (no 3rd fallback regex query!), plus rel select + LATERAL obs execute
+    expect(captured.wheres.length).toBe(3);
+    expect(captured.executes.length).toBe(1);
+    expect(captured.executes[0]!.sql).toContain("CROSS JOIN LATERAL");
+    expect(captured.executes[0]!.sql).toContain("LIMIT 2");
     const trgmWhere = captured.wheres[0]!;
     expect(trgmWhere.sql).toContain("(knowledge_entities.name || ' ' || coalesce(knowledge_entities.summary, '')) ~*");
     expect(trgmWhere.params).toContain("memento");
@@ -321,38 +324,54 @@ describe("Task 2a: fetchGraphEntities splits trigram-safe vs short terms with ze
     expect(res.map((r) => r.name).sort()).toEqual(["memento", "性能"]);
   });
 
-  it("short-only terms skip fallback ~* when norm_name already reaches limitEntities, and fall back with stale_at IS NULL when under limit", async () => {
+  it("short-only terms skip fallback ~* when norm_name already reaches limitEntities, and fall back with stale_at IS NULL bounded to top 500 when under limit", async () => {
     const e1 = makeEntityRow("e1", "性能", "系统性能指标");
     const e2 = makeEntityRow("e2", "AI", "智能体框架");
 
     // Case A: shortNorm hits >= limitEntities (2 >= 2) -> NO fallback regex scan
     const capA = { wheres: [] as { sql: string; params: unknown[] }[], executes: [] as { sql: string; params: unknown[] }[] };
-    const dbA = makeSelectDb([[e1, e2], [], []], capA);
+    const dbA = makeSelectDb([[e1, e2], []], capA);
     const resA = await fetchGraphEntities(dbA, { id: USER_ID }, ["性能", "AI"], 2);
-    expect(capA.wheres.length).toBe(3); // norm_name + obs + rel (no fallback)
+    expect(capA.wheres.length).toBe(2); // norm_name + rel (no fallback)
+    expect(capA.executes.length).toBe(1); // LATERAL obs only
     expect(capA.wheres[0]!.sql).toContain("regexp_replace(lower");
     expect(resA.length).toBe(2);
 
-    // Case B: shortNorm hits < limitEntities (0 < 4) -> runs fallback ~* WITH stale_at IS NULL
+    // Case B: shortNorm hits < limitEntities (0 < 4) -> runs bounded LIMIT 500 fallback ~* WITH stale_at IS NULL
     const capB = { wheres: [] as { sql: string; params: unknown[] }[], executes: [] as { sql: string; params: unknown[] }[] };
     const e3 = makeEntityRow("e3", "pg_trgm 性能指南", "性能调优索引");
-    const dbB = makeSelectDb([[], [e3], [], []], capB);
+    const dbB = makeSelectDb([[], []], capB);
+    (dbB as unknown as { execute: (expr: unknown) => Promise<unknown[]> }).execute = (expr: unknown) => {
+      const compiled = compileSql(expr);
+      capB.executes.push(compiled);
+      return Promise.resolve(capB.executes.length === 1 ? [e3] : []);
+    };
     const resB = await fetchGraphEntities(dbB, { id: USER_ID }, ["性能"], 4);
-    expect(capB.wheres.length).toBe(4); // norm_name + fallback(~* + stale_at IS NULL) + obs + rel
+    expect(capB.wheres.length).toBe(2); // norm_name + rel
+    expect(capB.executes.length).toBe(2); // bounded fallback + LATERAL obs
     expect(capB.wheres[0]!.sql).toContain("regexp_replace(lower");
-    expect(capB.wheres[1]!.sql).toContain('"knowledge_entities"."stale_at" is null');
-    expect(capB.wheres[1]!.sql).toContain("~*");
-    expect(capB.wheres[1]!.params).toContain("性能");
+    expect(capB.executes[0]!.sql).toContain("ORDER BY updated_at DESC");
+    expect(capB.executes[0]!.sql).toContain("LIMIT 500");
+    expect(capB.executes[0]!.sql).toContain("stale_at IS NULL");
+    expect(capB.executes[0]!.sql).toContain("~*");
+    expect(capB.executes[0]!.params).toContain("性能");
     expect(resB.map((r) => r.name)).toEqual(["pg_trgm 性能指南"]);
 
     // Case C: mixed terms where trgmTerms returns 0 rows and shortNorm returns 0 rows (e.g. "memento" + "部署" -> "部署流水线")
     const capC = { wheres: [] as { sql: string; params: unknown[] }[], executes: [] as { sql: string; params: unknown[] }[] };
     const e4 = makeEntityRow("e4", "部署流水线", "GitOps 部署");
-    const dbC = makeSelectDb([[], [], [e4], [], []], capC);
+    const dbC = makeSelectDb([[], [], []], capC);
+    (dbC as unknown as { execute: (expr: unknown) => Promise<unknown[]> }).execute = (expr: unknown) => {
+      const compiled = compileSql(expr);
+      capC.executes.push(compiled);
+      return Promise.resolve(capC.executes.length === 1 ? [e4] : []);
+    };
     const resC = await fetchGraphEntities(dbC, { id: USER_ID }, ["memento", "部署"], 4);
-    expect(capC.wheres.length).toBe(5); // trgm + norm_name + fallback(~* '部署') + obs + rel
-    expect(capC.wheres[2]!.sql).toContain('"knowledge_entities"."stale_at" is null');
-    expect(capC.wheres[2]!.params).toContain("部署");
+    expect(capC.wheres.length).toBe(3); // trgm + norm_name + rel
+    expect(capC.executes.length).toBe(2); // bounded fallback + LATERAL obs
+    expect(capC.executes[0]!.sql).toContain("LIMIT 500");
+    expect(capC.executes[0]!.sql).toContain("stale_at IS NULL");
+    expect(capC.executes[0]!.params).toContain("部署");
     expect(resC.map((r) => r.name)).toEqual(["部署流水线"]);
   });
 });

@@ -88,14 +88,12 @@ export function invalidateDedupeKey(prefix?: string): void {
     inflight.clear();
     return;
   }
+  // Keep in-flight entries intact on prefix invalidations: bumping invalidationEpoch already
+  // prevents the older in-flight response from writing into ttlCache, while preserving inflight
+  // coalesces concurrent identical GETs without wrapping a stale promise under the new epoch.
   for (const key of ttlCache.keys()) {
     if (key.startsWith(prefix) || key.includes(prefix)) {
       ttlCache.delete(key);
-    }
-  }
-  for (const key of inflight.keys()) {
-    if (key.startsWith(prefix) || key.includes(prefix)) {
-      inflight.delete(key);
     }
   }
 }

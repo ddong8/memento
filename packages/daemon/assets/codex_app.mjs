@@ -7,8 +7,10 @@
 //
 // stdin, one line each: {"type":"memento_answer","question_id":..,"answer":..} answers a question it printed;
 // any other text answers the oldest open question, or else is steered into the running turn.
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
+
+const STARTUP_RPC_TIMEOUT_MS = Number(process.env.MEMENTO_CODEX_RPC_TIMEOUT_MS) || 60_000;
 
 const argv = process.argv.slice(2);
 const args = { codex: process.env.MEMENTO_CODEX_BIN || "codex", cwd: "", resume: "", fork: false, model: "", effort: "", timeout: 0, permission: "full", prompt: "" };
@@ -31,7 +33,7 @@ for (let i = 0; i < argv.length; i++) {
 const out = (obj) => process.stdout.write(`${JSON.stringify(obj)}\n`);
 const fail = (message, code = 1) => {
   process.stderr.write(`${message}\n`);
-  shutdown(code);
+  void shutdown(code);
 };
 
 // Without the flag Codex refuses request_user_input outside Plan mode ("unavailable in Default mode").
@@ -41,25 +43,66 @@ const fail = (message, code = 1) => {
 const viaShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(args.codex);
 const serverArgs = ["app-server", "--enable", "default_mode_request_user_input"];
 const server = viaShell
-  ? spawn(`"${args.codex}" ${serverArgs.join(" ")}`, { cwd: args.cwd || undefined, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, shell: true })
-  : spawn(args.codex, serverArgs, { cwd: args.cwd || undefined, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
-server.on("error", (e) => fail(`Codex app-server failed to start: ${e.message}`));
+  ? spawn(`"${args.codex}" ${serverArgs.join(" ")}`, { cwd: args.cwd || undefined, stdio: ["pipe", "pipe", "pipe"], detached: true, windowsHide: true, shell: true })
+  : spawn(args.codex, serverArgs, { cwd: args.cwd || undefined, stdio: ["pipe", "pipe", "pipe"], detached: true, windowsHide: true });
+// Eliminate unhandled EPIPE crashes when turn/steer or turn/interrupt writes race with server exit.
+server.stdin?.on("error", () => {});
+
+let serverExited = false;
+const serverExitWaiters = [];
+const notifyServerExited = () => {
+  serverExited = true;
+  for (const resolve of serverExitWaiters.splice(0)) resolve();
+};
+
+server.on("error", (e) => {
+  notifyServerExited();
+  fail(`Codex app-server failed to start: ${e.message}`);
+});
 server.on("exit", (code) => {
+  notifyServerExited();
+  for (const [, w] of pending) {
+    if (w.timer) clearTimeout(w.timer);
+    w.reject(new Error(`Codex app-server exited (${code ?? "signal"})`));
+  }
+  pending.clear();
   if (!finished && !exiting) fail(`Codex app-server exited (${code ?? "signal"}) before the turn finished`);
-  else if (!exiting) shutdown(code ?? 1);
+  else if (!exiting) void shutdown(code ?? 1);
 });
 server.stderr.on("data", (c) => process.stderr.write(c));
 
+function writeServer(payload) {
+  if (!server.stdin || server.stdin.destroyed || !server.stdin.writable) return false;
+  try {
+    server.stdin.write(`${JSON.stringify(payload)}\n`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 let nextId = 1;
 const pending = new Map();
-function request(method, params) {
+function request(method, params, timeoutMs = 0) {
   const id = nextId++;
-  server.stdin.write(`${JSON.stringify({ id, method, params })}\n`);
-  return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+  if (!writeServer({ id, method, params })) {
+    return Promise.reject(new Error(`Codex app-server stdin closed before sending ${method}`));
+  }
+  return new Promise((resolve, reject) => {
+    const entry = { resolve, reject, timer: undefined };
+    if (timeoutMs > 0) {
+      entry.timer = setTimeout(() => {
+        if (!pending.delete(id)) return;
+        reject(new Error(`Codex app-server RPC "${method}" timed out after ${Math.round(timeoutMs / 1000)}s`));
+      }, timeoutMs);
+      entry.timer.unref?.();
+    }
+    pending.set(id, entry);
+  });
 }
-const notify = (method, params) => server.stdin.write(`${JSON.stringify(params === undefined ? { method } : { method, params })}\n`);
-const respond = (id, result) => server.stdin.write(`${JSON.stringify({ id, result })}\n`);
-const respondError = (id, message) => server.stdin.write(`${JSON.stringify({ id, error: { code: -32601, message } })}\n`);
+const notify = (method, params) => writeServer(params === undefined ? { method } : { method, params });
+const respond = (id, result) => writeServer({ id, result });
+const respondError = (id, message) => writeServer({ id, error: { code: -32601, message } });
 
 let threadId = "";
 let turnId = "";
@@ -268,14 +311,14 @@ function onNotification(msg) {
       finished = true;
       if (p.turn?.status === "failed" || p.turn?.error) {
         out({ type: "turn.failed", error: { message: p.turn?.error?.message ?? "turn failed" } });
-        shutdown(1);
+        void shutdown(1);
       } else {
         out({ type: "turn.completed", usage: totalUsage() });
-        if (p.turn?.status === "interrupted") shutdown(130);
+        if (p.turn?.status === "interrupted") void shutdown(130);
         // The daemon closes stdin after its stream parser has also seen the last child finish.
         // Keep the server connected for child events arriving after the root's final answer.
-        else if (process.env.MEMENTO_CODEX_DRAIN_CHILDREN !== "1" || process.stdin.readableEnded) shutdown(0);
-        else process.stdin.once("end", () => shutdown(0));
+        else if (process.env.MEMENTO_CODEX_DRAIN_CHILDREN !== "1" || process.stdin.readableEnded) void shutdown(0);
+        else process.stdin.once("end", () => void shutdown(0));
       }
       return;
     }
@@ -293,6 +336,7 @@ createInterface({ input: server.stdout, crlfDelay: Infinity }).on("line", (line)
   if (msg.id != null && pending.has(msg.id)) {
     const w = pending.get(msg.id);
     pending.delete(msg.id);
+    if (w.timer) clearTimeout(w.timer);
     if (msg.error) w.reject(new Error(msg.error.message ?? JSON.stringify(msg.error)));
     else w.resolve(msg.result);
     return;
@@ -333,27 +377,100 @@ function steer(text) {
   });
 }
 
+function waitServerExit(ms) {
+  if (serverExited) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      const idx = serverExitWaiters.indexOf(onExit);
+      if (idx >= 0) serverExitWaiters.splice(idx, 1);
+      resolve(ok);
+    };
+    const onExit = () => finish(true);
+    serverExitWaiters.push(onExit);
+    const timer = setTimeout(() => finish(serverExited), ms);
+    timer.unref?.();
+  });
+}
+
+function isPosixGroupAlive(pgid) {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === "EPERM";
+  }
+}
+
+async function killServerTree() {
+  const pid = server.pid;
+  if (!pid || pid <= 0) return;
+  if (process.platform === "win32") {
+    await new Promise((resolve) => {
+      try {
+        execFile("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true, timeout: 5000 }, () => resolve());
+      } catch {
+        resolve();
+      }
+    });
+    if (!serverExited) {
+      try {
+        server.kill("SIGKILL");
+      } catch {}
+    }
+    return;
+  }
+  const signalTree = (sig) => {
+    try {
+      process.kill(-pid, sig);
+    } catch {}
+    if (!serverExited) {
+      try {
+        server.kill(sig);
+      } catch {}
+    }
+  };
+  signalTree("SIGTERM");
+  const graceDeadline = Date.now() + 500;
+  while ((!serverExited || isPosixGroupAlive(pid)) && Date.now() < graceDeadline) {
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  if (!serverExited || isPosixGroupAlive(pid)) {
+    signalTree("SIGKILL");
+    const killDeadline = Date.now() + 250;
+    while ((!serverExited || isPosixGroupAlive(pid)) && Date.now() < killDeadline) {
+      await new Promise((r) => setTimeout(r, 30));
+    }
+  }
+}
+
 let exiting = false;
-function shutdown(code) {
+async function shutdown(code) {
   if (exiting) return;
   exiting = true;
   try {
-    server.stdin.end();
+    server.stdin?.end();
   } catch {}
-  setTimeout(() => {
-    try {
-      server.kill();
-    } catch {}
-    process.exit(code);
-  }, 300);
+  await waitServerExit(300);
+  // When the daemon is draining background jobs after a clean code-0 turn completion and the app-server
+  // itself already exited cleanly on stdin EOF, let task-runner-process.ts finish tracking any detached
+  // background shell commands; in every other case tear down the entire process tree before exiting.
+  const keepDaemonDrainedBg = code === 0 && process.env.MEMENTO_CODEX_DRAIN_CHILDREN === "1" && serverExited;
+  if (!keepDaemonDrainedBg) {
+    await killServerTree();
+  }
+  process.exit(code);
 }
 
 async function interruptAndExit(code, note) {
   if (note) process.stderr.write(note);
   if (threadId && turnId && !finished) {
-    await Promise.race([request("turn/interrupt", { threadId, turnId }).catch(() => {}), new Promise((r) => setTimeout(r, 600))]);
+    await Promise.race([request("turn/interrupt", { threadId, turnId }, 600).catch(() => {}), new Promise((r) => setTimeout(r, 600))]);
   }
-  shutdown(code);
+  await shutdown(code);
 }
 process.on("SIGINT", () => void interruptAndExit(130, "\n⏹️ [收到终止信号 (SIGINT)，已主动停止 Codex 任务]\n"));
 process.on("SIGTERM", () => void interruptAndExit(130, "\n⏹️ [收到终止信号 (SIGTERM)，已主动停止 Codex 任务]\n"));
@@ -366,7 +483,11 @@ function codexPermissionPolicy(mode) {
 
 async function main() {
   if (!args.prompt) return fail("Error: no prompt given");
-  await request("initialize", { clientInfo: { name: "memento", title: "Memento", version: process.env.MEMENTO_DESKTOP_VERSION || "0.0.0" }, capabilities: null });
+  await request(
+    "initialize",
+    { clientInfo: { name: "memento", title: "Memento", version: process.env.MEMENTO_DESKTOP_VERSION || "0.0.0" }, capabilities: null },
+    STARTUP_RPC_TIMEOUT_MS,
+  );
   notify("initialized");
 
   // Full access (the default): unattended, as `codex exec --dangerously-bypass-approvals-and-sandbox` did.
@@ -382,23 +503,29 @@ async function main() {
   };
   let started;
   try {
-    if (args.resume && args.fork) started = await request("thread/fork", { threadId: args.resume, ...common });
-    else if (args.resume) started = await request("thread/resume", { threadId: args.resume, ...common });
-    else started = await request("thread/start", common);
+    if (args.resume && args.fork) started = await request("thread/fork", { threadId: args.resume, ...common }, STARTUP_RPC_TIMEOUT_MS);
+    else if (args.resume) started = await request("thread/resume", { threadId: args.resume, ...common }, STARTUP_RPC_TIMEOUT_MS);
+    else started = await request("thread/start", common, STARTUP_RPC_TIMEOUT_MS);
   } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    if (/timed out/i.test(message)) return fail(`Error: ${message}`);
     // The daemon starts a fresh session when it sees a resume fail with "thread not found"
-    return fail(args.resume ? `Error: failed to resume thread ${args.resume}: thread not found (${e.message})` : `Error: ${e.message}`);
+    return fail(args.resume ? `Error: failed to resume thread ${args.resume}: thread not found (${message})` : `Error: ${message}`);
   }
   threadId = started?.thread?.id ?? "";
   if (!threadId) return fail("Error: Codex app-server returned no thread");
   out({ type: "thread.started", thread_id: threadId, ...(started?.model ? { model: started.model } : {}) });
 
-  const turn = await request("turn/start", {
-    threadId,
-    input: [{ type: "text", text: args.prompt, text_elements: [] }],
-    ...(args.effort ? { effort: args.effort } : {}),
-    ...(args.model ? { model: args.model } : {}),
-  });
+  const turn = await request(
+    "turn/start",
+    {
+      threadId,
+      input: [{ type: "text", text: args.prompt, text_elements: [] }],
+      ...(args.effort ? { effort: args.effort } : {}),
+      ...(args.model ? { model: args.model } : {}),
+    },
+    STARTUP_RPC_TIMEOUT_MS,
+  );
   turnId = turn?.turn?.id ?? "";
   for (const text of earlySteers.splice(0)) steer(text);
   if (args.timeout > 0) {

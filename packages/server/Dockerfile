@@ -8,7 +8,7 @@ COPY packages/server/package.json packages/server/
 RUN npm ci --workspace @memento/core --workspace @memento/server --include-workspace-root --ignore-scripts --no-audit --no-fund
 COPY packages/core packages/core
 COPY packages/server packages/server
-RUN npm run build -w @memento/core && npm run build -w @memento/server
+RUN NODE_ENV=production npm run build -w @memento/core && NODE_ENV=production npm run build -w @memento/server && rm -f packages/server/dist/*.map
 
 # One bundled file + native @node-rs/jieba binding (~6 MB)
 FROM node:22-alpine
@@ -25,4 +25,4 @@ ARG GIT_SHA=dev
 ENV MEMENTO_BUILD_SHA=${GIT_SHA}
 USER node
 EXPOSE 8000
-CMD ["node", "--enable-source-maps", "dist/main.mjs"]
+CMD ["node", "dist/main.mjs"]

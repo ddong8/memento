@@ -226,7 +226,15 @@ documentRoutes.get("/:docId", async (c) => {
     category: doc.category,
     content_type: doc.contentType,
     title: doc.title,
-    content: await withPending(db, doc.id, "content" in doc ? (doc.content as string | null) : null),
+    content:
+      doc.category === "conversation"
+        ? await withPending(db, doc.id, "content" in doc ? (doc.content as string | null) : null, {
+            category: doc.category,
+            redis: c.var.deps.redis(),
+          })
+        : "content" in doc
+          ? (doc.content as string | null)
+          : null,
     content_hash: doc.contentHash,
     file_size_bytes: doc.fileSizeBytes,
     metadata: "metadata" in doc ? doc.metadata : {},

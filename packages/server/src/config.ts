@@ -195,6 +195,7 @@ export function loadSettings(env: Env = process.env) {
     embeddingServerUrl,
     embeddingApiUrl: s("embedding_api_url", "https://api.siliconflow.cn/v1").replace(/\/+$/, ""),
     embeddingApiKey: s("embedding_api_key"),
+    embeddingAuthToken: s("embedding_auth_token").trim(),
     embeddingModel: s("embedding_model", "BAAI/bge-m3"),
     // Optional cross-encoder reranker (default OFF: candidate passages are sent to the configured endpoint)
     rerankEnabled: parseBool(s("rerank_enabled"), false),

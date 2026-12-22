@@ -16,7 +16,7 @@ x-server: &server
   depends_on:
     postgres: { condition: service_healthy }
     redis: { condition: service_healthy }
-    minio: { condition: service_started }
+    minio: { condition: service_healthy }
 
 services:
   postgres:
@@ -28,7 +28,11 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     command: >
       postgres
-      -c max_connections=200
+      -c max_connections=${POSTGRES_MAX_CONNECTIONS:-200}
+      -c shared_buffers=${POSTGRES_SHARED_BUFFERS:-512MB}
+      -c work_mem=${POSTGRES_WORK_MEM:-16MB}
+      -c maintenance_work_mem=${POSTGRES_MAINTENANCE_WORK_MEM:-256MB}
+      -c random_page_cost=${POSTGRES_RANDOM_PAGE_COST:-1.1}
       -c idle_in_transaction_session_timeout=60000
       -c statement_timeout=120000
       -c log_lock_waits=on
@@ -43,7 +47,14 @@ services:
   redis:
     image: ${REDIS_IMAGE:-redis:7-alpine}
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - "${REDIS_MAXMEMORY:-256mb}"
+      - --maxmemory-policy
+      - "${REDIS_MAXMEMORY_POLICY:-allkeys-lru}"
     volumes:
       - redisdata:/data
     healthcheck:
@@ -64,6 +75,12 @@ services:
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
     volumes:
       - miniodata:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
 
   api:
     <<: *server

@@ -14,6 +14,7 @@ export const MAX_SECURE_SNAPSHOT_BYTES = 1800;
 export const MAX_FILE_SNAPSHOT_BYTES = 256 * 1024;
 export const COLD_START_REFRESH_TIMEOUT_MS = 8_000;
 export const FOREGROUND_TOKEN_REFRESH_INTERVAL_MS = 30 * 60 * 1000;
+export const ROUTE_UPGRADE_POLL_INTERVAL_MS = 60_000;
 
 /** Dedicated Keychain service shared between Expo SecureStore (JS) and iOS Live Activity native code. */
 export const NATIVE_CREDENTIAL_KEYCHAIN_SERVICE = "com.ihasy.memento.native";
@@ -323,4 +324,62 @@ export async function runForegroundResumePipeline(
   };
   await opts.onComplete(event);
   return event;
+}
+
+export interface ForegroundOnlyIntervalOptions {
+  intervalMs: number;
+  isActive: () => boolean;
+  onTick: () => void;
+  subscribeForeground: (cb: () => void) => () => void;
+  subscribeBackground: (cb: () => void) => () => void;
+  setIntervalFn?: typeof setInterval;
+  clearIntervalFn?: typeof clearInterval;
+}
+
+/**
+ * Manage a repeating interval that only exists while the app is foregrounded:
+ * completely clears the underlying timer when entering background (zero background JS timer wakeups)
+ * and restarts cleanly upon returning to foreground.
+ */
+export function startForegroundOnlyInterval(opts: ForegroundOnlyIntervalOptions): () => void {
+  const setInt = opts.setIntervalFn ?? setInterval;
+  const clearInt = opts.clearIntervalFn ?? clearInterval;
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let disposed = false;
+
+  const stop = () => {
+    if (timer !== null) {
+      clearInt(timer);
+      timer = null;
+    }
+  };
+
+  const start = () => {
+    if (disposed || timer !== null || !opts.isActive()) return;
+    timer = setInt(() => {
+      if (disposed || !opts.isActive()) {
+        stop();
+        return;
+      }
+      opts.onTick();
+    }, opts.intervalMs);
+  };
+
+  if (opts.isActive()) {
+    start();
+  }
+
+  const unsubBg = opts.subscribeBackground(() => {
+    stop();
+  });
+  const unsubFg = opts.subscribeForeground(() => {
+    start();
+  });
+
+  return () => {
+    disposed = true;
+    stop();
+    unsubBg();
+    unsubFg();
+  };
 }

@@ -167,15 +167,20 @@ export class AskStream {
     const id = this.conversationId;
     this.detach();
     if (!id) return;
+    const controller = typeof AbortSignal?.timeout === "function" ? undefined : new AbortController();
+    const timer = controller ? setTimeout(() => controller.abort(), 10_000) : undefined;
     try {
       await this.fetchImpl(`${this.base}/api/ask/conversations/${encodeURIComponent(id)}/cancel`, {
         method: "POST",
         headers: this.headers(false),
         ...(this.options.credentials ? { credentials: this.options.credentials } : {}),
+        signal: controller ? controller.signal : AbortSignal.timeout(10_000),
       });
     } catch (err) {
       // Already finished, or unreachable: nothing left to stop from here.
       coreDiagLogger.logIfUnexpected("ask-stream.stop", err, { conversationId: id });
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 
@@ -231,6 +236,9 @@ export class AskStream {
           }
           if (!response.ok) throw new AskStreamError(describeStatus(response.status, this.locale), response.status);
           done = await this.consume(response);
+          if (!done && !this.cancelled && !this.conversationId) {
+            throw new AskStreamError(describePrematureEnd(this.locale), undefined, true);
+          }
           break;
         } catch (e) {
           if (this.cancelled) return;
@@ -470,6 +478,12 @@ function describeOpenTimeout(locale: CoreLocale): string {
   return locale === "en"
     ? "Connection to the server timed out. Please try again."
     : "连接服务器超时，请稍候重试";
+}
+
+function describePrematureEnd(locale: CoreLocale): string {
+  return locale === "en"
+    ? "Connection closed before the server confirmed the request. Please try again."
+    : "服务器确认请求前连接意外中断，请稍候重试";
 }
 
 function describeStatus(status: number, locale: CoreLocale = "zh"): string {

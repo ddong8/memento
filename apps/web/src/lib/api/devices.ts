@@ -65,7 +65,17 @@ export const devicesApi = {
     if (forceRefresh) {
       params.set("fresh", "1");
     }
-    return apiFetch<AgentCapabilities>(`/api/ask/capabilities?${params}`, { skipCache: forceRefresh });
+    const path = `/api/ask/capabilities?${params}`;
+    const keyPrefix = forceRefresh ? "fresh" : "get";
+    return dedupeFetch(
+      `${keyPrefix}:${getApiBase()}${path}`,
+      () =>
+        apiFetch<AgentCapabilities>(path, {
+          skipCache: forceRefresh,
+          dedupInflight: true,
+        }),
+      forceRefresh ? 0 : 3_000,
+    );
   },
 
   getAgentQuotas: (deviceId?: string, opts?: { skipCache?: boolean }) => {

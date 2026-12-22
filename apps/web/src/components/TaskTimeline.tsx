@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, type CSSProperties, type ReactNode } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { formatTokenCount, steerNote, taskRunSummary, taskToolKind, taskToolLabel, type TaskEvent, type TaskToolKind } from "@memento/core";
 import type { FileDevice } from "@/lib/file-devices";
 import { fmt, useI18n } from "@/lib/i18n";
@@ -112,17 +112,7 @@ export function isRenderableTimelineEvent(e: TaskEvent): boolean {
   }
 }
 
-/**
- * The steps of a structured agent run (Claude Code, Codex): tool calls as they
- * happen, follow-ups, the worktree it ran in, and what it cost.
- */
-export default function TaskTimeline({
-  events,
-  running,
-  taskId,
-  device,
-  onUserInteract,
-}: {
+interface TaskTimelineProps {
   events: readonly TaskEvent[];
   running: boolean;
   taskId?: string;
@@ -130,7 +120,33 @@ export default function TaskTimeline({
   device?: FileDevice;
   /** Called when the user interacts with timeline controls so parent ExecutionCard does not auto-collapse mid-stream. */
   onUserInteract?: () => void;
-}) {
+}
+
+function areTaskTimelinePropsEqual(prev: TaskTimelineProps, next: TaskTimelineProps): boolean {
+  return (
+    prev.events === next.events &&
+    prev.running === next.running &&
+    prev.taskId === next.taskId &&
+    prev.device?.id === next.device?.id &&
+    prev.device?.name === next.device?.name
+  );
+}
+
+/**
+ * The steps of a structured agent run (Claude Code, Codex): tool calls as they
+ * happen, follow-ups, the worktree it ran in, and what it cost.
+ */
+const TaskTimeline = memo(function TaskTimeline({
+  events,
+  running,
+  taskId,
+  device,
+  onUserInteract,
+}: TaskTimelineProps) {
+  const onUserInteractRef = useRef(onUserInteract);
+  useLayoutEffect(() => {
+    onUserInteractRef.current = onUserInteract;
+  });
   const { t, locale } = useI18n();
   const isZh = locale === "zh-CN";
   const tl = t.taskRun;
@@ -172,19 +188,39 @@ export default function TaskTimeline({
     }
 
     // Filter out running `source_exec` entries that already have a later finished entry for the same command
-    // so they don't inflate `rows.length` or occupy slots in the collapsed window.
-    const topRows = rawTopRows.filter((e, idx) => {
-      if (e.kind !== "source_exec" || e.status !== "running") return true;
-      const cmd = (e as { command?: string }).command;
-      return !rawTopRows.slice(idx + 1).some(
-        (later) => later.kind === "source_exec" && (later as { command?: string }).command === cmd && later.status !== "running",
-      );
-    });
+    // in O(N) via a single reverse scan so they don't inflate `rows.length` or occupy collapsed slots.
+    const latestFinishedSourceExec = new Map<string, number>();
+    for (let i = rawTopRows.length - 1; i >= 0; i--) {
+      const e = rawTopRows[i]!;
+      if (e.kind === "source_exec" && e.status !== "running") {
+        const cmd = str((e as { command?: string }).command);
+        if (!latestFinishedSourceExec.has(cmd)) {
+          latestFinishedSourceExec.set(cmd, i);
+        }
+      }
+    }
+    const topRows =
+      latestFinishedSourceExec.size === 0
+        ? rawTopRows
+        : rawTopRows.filter((e, idx) => {
+            if (e.kind !== "source_exec" || e.status !== "running") return true;
+            const cmd = str((e as { command?: string }).command);
+            const finishedIdx = latestFinishedSourceExec.get(cmd);
+            return finishedIdx === undefined || finishedIdx <= idx;
+          });
 
     return { rows: topRows, subagentChildren: childrenMap };
   }, [events]);
 
-  const kept = [...events].reverse().find((e) => e.kind === "worktree" && e.status === "kept") as (TaskEvent & Record<string, unknown>) | undefined;
+  const kept = useMemo(() => {
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i];
+      if (e && e.kind === "worktree" && e.status === "kept") {
+        return e as TaskEvent & Record<string, unknown>;
+      }
+    }
+    return undefined;
+  }, [events]);
   const hasUsageSummary = useMemo(
     () =>
       events.some(
@@ -368,7 +404,7 @@ export default function TaskTimeline({
           aria-disabled={!output || undefined}
           onClick={() => {
             if (!output) return;
-            onUserInteract?.();
+            onUserInteractRef.current?.();
             setOpenTool(open ? null : id);
           }}
           style={{
@@ -560,7 +596,7 @@ export default function TaskTimeline({
         const isExpanded = expandedSubagents[subId] ?? (status === "running" && hasBody);
         const toggle = () => {
           if (!hasBody) return;
-          onUserInteract?.();
+          onUserInteractRef.current?.();
           setExpandedSubagents((prev) => ({ ...prev, [subId]: !isExpanded }));
         };
 
@@ -970,7 +1006,7 @@ export default function TaskTimeline({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              onUserInteract?.();
+              onUserInteractRef.current?.();
               setShowAll((v) => !v);
             }}
             style={{ background: "none", border: 0, cursor: "pointer", fontSize: 12, color: "var(--aurora-accent)", flexShrink: 0 }}
@@ -1013,5 +1049,7 @@ export default function TaskTimeline({
       )}
     </div>
   );
-}
+}, areTaskTimelinePropsEqual);
+
+export default TaskTimeline;
 

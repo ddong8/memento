@@ -97,14 +97,21 @@ export async function consolidateProjectsIfNeeded(db: Db, force = false): Promis
       }
     }
 
-    // Adopt orphaned conversation docs
+    // Adopt orphaned conversation docs (bounded to recent 7d & 500 rows, projecting only metadata->>'project_hash')
+    const recentSynced = sql`${documents.syncedAt} >= now() - interval '7 days'`;
     const orphaned = await db
-      .select({ id: documents.id, toolId: documents.toolId, metadata: documents.metadata, relativePath: documents.relativePath })
+      .select({
+        id: documents.id,
+        toolId: documents.toolId,
+        projectHash: sql<string | null>`${documents.metadata}->>'project_hash'`,
+        relativePath: documents.relativePath,
+      })
       .from(documents)
-      .where(and(isNull(documents.projectId), eq(documents.category, "conversation")));
+      .where(and(isNull(documents.projectId), eq(documents.category, "conversation"), recentSynced))
+      .orderBy(desc(documents.syncedAt))
+      .limit(500);
     for (const od of orphaned) {
-      const md = od.metadata && typeof od.metadata === "object" ? (od.metadata as Record<string, unknown>) : null;
-      let pCand = typeof md?.project_hash === "string" ? md.project_hash : "";
+      let pCand = typeof od.projectHash === "string" ? od.projectHash : "";
       if (!pCand && od.relativePath.startsWith("projects/")) {
         const parts = od.relativePath.split("/");
         if (parts.length >= 3) pCand = parts[1]!;
@@ -120,30 +127,33 @@ export async function consolidateProjectsIfNeeded(db: Db, force = false): Promis
       }
     }
 
-    // Auto-heal misassigned conversation documents
+    // Auto-heal misassigned conversation documents (bounded to recent 7d & 500 rows,
+    // projecting only `metadata->>'project_hash'` and `metadata->>'project_path'`).
     const misassigned = await db
       .select({
         docId: documents.id,
         docToolId: documents.toolId,
-        metadata: documents.metadata,
+        projectHash: sql<string | null>`${documents.metadata}->>'project_hash'`,
+        projectPath: sql<string | null>`${documents.metadata}->>'project_path'`,
         curProjId: projects.id,
         curProjSlug: projects.slug,
         curProjTitle: projects.title,
       })
       .from(documents)
       .innerJoin(projects, eq(documents.projectId, projects.id))
-      .where(and(eq(documents.category, "conversation"), isNotNull(documents.metadata)));
+      .where(and(eq(documents.category, "conversation"), isNotNull(documents.metadata), recentSynced))
+      .orderBy(desc(documents.syncedAt))
+      .limit(500);
 
     for (const row of misassigned) {
-      const md = row.metadata && typeof row.metadata === "object" ? (row.metadata as Record<string, unknown>) : null;
-      if (!md) continue;
-      let pCand = typeof md.project_hash === "string" ? md.project_hash : "";
-      if (!pCand && typeof md.project_path === "string" && md.project_path) {
-        pCand = md.project_path.replaceAll("\\", "/").replace(/\/+$/, "").split("/").pop() || "";
+      let pCand = typeof row.projectHash === "string" ? row.projectHash : "";
+      const projectPath = typeof row.projectPath === "string" ? row.projectPath : "";
+      if (!pCand && projectPath) {
+        pCand = projectPath.replaceAll("\\", "/").replace(/\/+$/, "").split("/").pop() || "";
       }
       if (!pCand) continue;
       const prettified = prettifyProjectName(String(pCand)).replace(/^[-"'` ]+|[-"'` ]+$/g, "");
-      if (!prettified || isInvalidProjectName(prettified) || isJunkProject(prettified, typeof md.project_path === "string" ? md.project_path : null)) {
+      if (!prettified || isInvalidProjectName(prettified) || isJunkProject(prettified, projectPath || null)) {
         continue;
       }
       const curSlugName = (row.curProjSlug.split("/").pop() || "").toLowerCase();

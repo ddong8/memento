@@ -97,6 +97,26 @@ export function sanitizeMermaidSvg(rawSvg: string): string {
   return String(purifier.sanitize(rawSvg, MERMAID_DOMPURIFY_CONFIG));
 }
 
+// Module-level once-per-theme init cache + promise queue so multiple Mermaid diagrams mounting
+// simultaneously never race on Mermaid's global config or DOM render state.
+let initializedTheme: "dark" | "light" | null = null;
+let mermaidRenderQueue: Promise<unknown> = Promise.resolve();
+
+function enqueueMermaidRender<T>(task: () => Promise<T>): Promise<T> {
+  const next = mermaidRenderQueue.then(task, task);
+  mermaidRenderQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
+/** Reset module-level Mermaid initialization cache and render queue (for tests). */
+export function resetMermaidRuntimeForTests(): void {
+  initializedTheme = null;
+  mermaidRenderQueue = Promise.resolve();
+}
+
 export function MermaidBlock({ code, className }: MermaidBlockProps) {
   const { theme } = useTheme();
   const rawId = useId().replace(/[^a-zA-Z0-9]/g, "");
@@ -126,41 +146,50 @@ export function MermaidBlock({ code, className }: MermaidBlockProps) {
       setError(null);
 
       try {
-        const mermaid = (await import("mermaid")).default;
-        const isDark = theme === "dark";
+        const renderedSvg = await enqueueMermaidRender(async () => {
+          if (isCancelled) return "";
+          const mermaid = (await import("mermaid")).default;
+          const isDark = theme === "dark";
+          const themeKey: "dark" | "light" = isDark ? "dark" : "light";
 
-        mermaid.initialize({
-          startOnLoad: false,
-          securityLevel: "strict",
-          theme: isDark ? "dark" : "default",
-          themeVariables: isDark
-            ? {
-                primaryColor: "#7C3AED",
-                primaryTextColor: "#F1F1F5",
-                primaryBorderColor: "#A78BFA",
-                lineColor: "#9CA3AF",
-                secondaryColor: "#1E1E2E",
-                tertiaryColor: "#181825",
-                fontFamily: "var(--font-sans)",
-              }
-            : {
-                primaryColor: "#8B5CF6",
-                primaryTextColor: "#111827",
-                primaryBorderColor: "#7C3AED",
-                lineColor: "#4B5563",
-                secondaryColor: "#F3F4F6",
-                tertiaryColor: "#E5E7EB",
-                fontFamily: "var(--font-sans)",
-              },
+          if (initializedTheme !== themeKey) {
+            mermaid.initialize({
+              startOnLoad: false,
+              securityLevel: "strict",
+              theme: isDark ? "dark" : "default",
+              themeVariables: isDark
+                ? {
+                    primaryColor: "#7C3AED",
+                    primaryTextColor: "#F1F1F5",
+                    primaryBorderColor: "#A78BFA",
+                    lineColor: "#9CA3AF",
+                    secondaryColor: "#1E1E2E",
+                    tertiaryColor: "#181825",
+                    fontFamily: "var(--font-sans)",
+                  }
+                : {
+                    primaryColor: "#8B5CF6",
+                    primaryTextColor: "#111827",
+                    primaryBorderColor: "#7C3AED",
+                    lineColor: "#4B5563",
+                    secondaryColor: "#F3F4F6",
+                    tertiaryColor: "#E5E7EB",
+                    fontFamily: "var(--font-sans)",
+                  },
+            });
+            initializedTheme = themeKey;
+          }
+
+          // Clean any residual elements with this ID from earlier renders
+          const existing = document.getElementById(diagramId);
+          if (existing) existing.remove();
+
+          const { svg } = await mermaid.render(diagramId, code.trim());
+          return svg;
         });
 
-        // Clean any residual elements with this ID from earlier renders
-        const existing = document.getElementById(diagramId);
-        if (existing) existing.remove();
-
-        const { svg } = await mermaid.render(diagramId, code.trim());
-        if (!isCancelled) {
-          setSvgHtml(sanitizeMermaidSvg(svg));
+        if (!isCancelled && renderedSvg) {
+          setSvgHtml(sanitizeMermaidSvg(renderedSvg));
           setLoading(false);
           setError(null);
         }

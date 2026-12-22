@@ -2,6 +2,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
 
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { collectorConfigPath } from "../src/cli.js";
@@ -137,7 +139,21 @@ describe("memento MCP", () => {
         }),
       ),
     );
-    const me = textOf(await client.callTool({ name: "memory_blueprint", arguments: { project_name: "me" } }));
+    const emptyHome = mkdtempSync(join(tmpdir(), "mcp-server-test-home-"));
+    const prevHome = process.env.HOME;
+    const prevProfile = process.env.USERPROFILE;
+    process.env.HOME = emptyHome;
+    process.env.USERPROFILE = emptyHome;
+    let me = "";
+    try {
+      me = textOf(await client.callTool({ name: "memory_blueprint", arguments: { project_name: "me" } }));
+    } finally {
+      if (prevHome === undefined) delete process.env.HOME;
+      else process.env.HOME = prevHome;
+      if (prevProfile === undefined) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = prevProfile;
+      rmSync(emptyHome, { recursive: true, force: true });
+    }
     expect(me).toContain("- 主攻：AI");
     expect(me).not.toContain("很长的内容");
     const full = textOf(await client.callTool({ name: "memory_blueprint", arguments: { project_name: "demo" } }));

@@ -146,7 +146,7 @@ describe("Task 1: idx_ask_turns_media_refs partial index & shared media-ref-look
   });
 
   it("aligns partial index DDL across media-ref-lookup.ts, migrate.ts, and db/schema.sql with PostgreSQL IMMUTABLE predicate", async () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe("20261221_016_chat_blueprint_indexes");
+    expect(CURRENT_SCHEMA_VERSION).toBe("20261222_017_perf_indexes_and_hot_tuning");
     expect(IDEMPOTENT_INDEXES).toContain(IDX_ASK_TURNS_MEDIA_REFS_SQL);
     expect(IDX_ASK_TURNS_MEDIA_REFS_SQL).toContain("CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_ask_turns_media_refs");
     expect(IDX_ASK_TURNS_MEDIA_REFS_SQL).toContain("ON ask_conversation_turns (conversation_id, turn_index)");

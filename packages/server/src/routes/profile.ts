@@ -56,6 +56,7 @@ import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const profileRoutes = new Hono<AppEnv>();
 
+export const PROFILE_INJECTION_CACHE_TTL_SEC = 600;
 const ONLINE_WINDOW_MS = 180_000;
 const BLUEPRINT_AUTO_SETTING = "blueprint_auto";
 const PITFALLS_SETTING = "profile_pitfalls";
@@ -312,7 +313,7 @@ profileRoutes.get("/injection", async (c) => {
     blueprint: { auto: blueprintAutoEnabled(user) },
     blueprint_generator: bpBundle ? { version: bpBundle.version, hash: bpBundle.hash, sha256: bpBundle.sha256 } : null,
   };
-  await cacheSet(redis, cacheKey, res, 60).catch((diagErr) => { logServerDiagIfUnexpected("profile.top.L305", diagErr); });
+  await cacheSet(redis, cacheKey, res, PROFILE_INJECTION_CACHE_TTL_SEC).catch((diagErr) => { logServerDiagIfUnexpected("profile.top.L305", diagErr); });
   return respondWithEtag(c, res);
 });
 

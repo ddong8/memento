@@ -120,6 +120,59 @@ class EmbeddingServerTests(unittest.TestCase):
         status, _, _ = self._request("POST", "/embed", body=body)
         self.assertEqual(status, 503)
 
+    def test_bulk_slice_defaults_by_device_and_env_override(self) -> None:
+        old_dev = srv._device
+        try:
+            srv._device = "cpu"
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("MEMENTO_EMBEDDING_BULK_SLICE", None)
+                self.assertEqual(srv.bulk_slice(), 4)
+            srv._device = "cuda"
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("MEMENTO_EMBEDDING_BULK_SLICE", None)
+                self.assertEqual(srv.bulk_slice(), 16)
+            srv._device = "mps"
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("MEMENTO_EMBEDDING_BULK_SLICE", None)
+                self.assertEqual(srv.bulk_slice(), 16)
+            with mock.patch.dict(os.environ, {"MEMENTO_EMBEDDING_BULK_SLICE": "8"}):
+                self.assertEqual(srv.bulk_slice(), 8)
+        finally:
+            srv._device = old_dev
+
+    def test_http11_keep_alive_reuses_single_socket_with_content_length(self) -> None:
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            conn.request("GET", "/health")
+            r1 = conn.getresponse()
+            raw1 = r1.read().decode("utf-8")
+            self.assertEqual(r1.status, 200)
+            self.assertEqual(r1.version, 11)
+            self.assertEqual(r1.getheader("Connection"), "keep-alive")
+            self.assertEqual(int(r1.getheader("Content-Length") or "0"), len(raw1.encode("utf-8")))
+            sock1 = conn.sock
+
+            body = json.dumps({"texts": ["keep", "alive"]}).encode("utf-8")
+            conn.request("POST", "/embed", body=body, headers={"Content-Type": "application/json", "Content-Length": str(len(body))})
+            r2 = conn.getresponse()
+            raw2 = r2.read().decode("utf-8")
+            self.assertEqual(r2.status, 200)
+            self.assertEqual(r2.version, 11)
+            self.assertIs(conn.sock, sock1)
+            self.assertEqual(json.loads(raw2), {"embeddings": [[4.0, 1.0], [5.0, 1.0]]})
+        finally:
+            conn.close()
+
+    def test_socket_timeout_and_bounded_worker_pool(self) -> None:
+        self.assertEqual(srv.request_socket_timeout(), 30.0)
+        with mock.patch.dict(os.environ, {"MEMENTO_EMBEDDING_SOCKET_TIMEOUT": "12.5"}):
+            self.assertEqual(srv.request_socket_timeout(), 12.5)
+        bounded = srv.create_server("127.0.0.1", 0, max_workers=4)
+        try:
+            self.assertEqual(bounded.max_workers, 4)
+        finally:
+            bounded.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

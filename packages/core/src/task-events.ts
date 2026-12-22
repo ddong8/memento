@@ -1,11 +1,60 @@
 import type { TaskEvent } from "./events.js";
 import { resolveCoreLocale, type CoreLocale } from "./locale.js";
 
+export const MAX_MERGED_TASK_EVENTS = 500;
+
+function isPinnedTaskEvent(e: TaskEvent): boolean {
+  if (e.kind === "question" || e.kind === "subagent") return true;
+  if (e.kind === "background" || e.kind === "usage" || e.kind === "session") return true;
+  if (e.kind === "checkpoint" || e.kind === "worktree" || e.kind === "workspace") return true;
+  if (e.kind === "tool" && e.status === "background") return true;
+  return false;
+}
+
+function trimMergedTaskEvents(list: TaskEvent[], limit = MAX_MERGED_TASK_EVENTS): TaskEvent[] {
+  if (list.length <= limit) return list;
+  const toDrop = list.length - limit;
+  let dropped = 0;
+  const kept: TaskEvent[] = [];
+  for (const e of list) {
+    if (dropped < toDrop && !isPinnedTaskEvent(e)) {
+      dropped++;
+      continue;
+    }
+    kept.push(e);
+  }
+  if (kept.length <= limit) return kept;
+  // Extreme case where pinned events alone exceed the cap: keep active/waiting questions, approvals,
+  // running subagents, and singleton summaries first.
+  const overflow = kept.length - limit;
+  let removed = 0;
+  const bounded: TaskEvent[] = [];
+  for (const e of kept) {
+    const mustKeep =
+      (e.kind === "question" && (e.status === "waiting" || !e.status || e.approval === true)) ||
+      (e.kind === "subagent" && (e.status === "running" || !e.status)) ||
+      e.kind === "usage" ||
+      e.kind === "session" ||
+      e.kind === "background";
+    if (removed < overflow && !mustKeep) {
+      removed++;
+      continue;
+    }
+    bounded.push(e);
+  }
+  return bounded.length <= limit ? bounded : bounded.slice(-limit);
+}
+
 /**
  * A tool step arrives as "running" and again when it's done; keep one row per
- * tool id, updated in place. Other events are appended.
+ * tool id, updated in place. High-frequency non-timeline deltas (`thinking`, `text`,
+ * `text_delta`) are skipped, singleton status events (`usage`, `session`, `background`)
+ * coalesce in place, and the list stays bounded while preserving pinned/question/subagent/approval events.
  */
 export function mergeTaskEvent(events: readonly TaskEvent[], event: TaskEvent): TaskEvent[] {
+  if (event.kind === "thinking" || event.kind === "text" || event.kind === "text_delta") {
+    return Array.isArray(events) ? (events as TaskEvent[]) : [...events];
+  }
   if ((event.kind === "tool" || event.kind === "question" || event.kind === "subagent" || event.kind === "checkpoint") && event.id) {
     const i = events.findIndex((e) => e.kind === event.kind && e.id === event.id);
     if (i >= 0) {
@@ -13,9 +62,18 @@ export function mergeTaskEvent(events: readonly TaskEvent[], event: TaskEvent): 
       return [...events.slice(0, i), merged, ...events.slice(i + 1)];
     }
   }
+  if (event.kind === "usage" || event.kind === "session") {
+    const i = events.findIndex((e) => e.kind === event.kind);
+    if (i >= 0) {
+      const merged = { ...events[i], ...event } as TaskEvent;
+      return [...events.slice(0, i), merged, ...events.slice(i + 1)];
+    }
+  }
   // A snapshot of what's still running in the background: the latest one replaces the last
-  if (event.kind === "background") return [...events.filter((e) => e.kind !== "background"), event];
-  return [...events, event];
+  if (event.kind === "background") {
+    return trimMergedTaskEvents([...events.filter((e) => e.kind !== "background"), event]);
+  }
+  return trimMergedTaskEvents([...events, event]);
 }
 
 /** 3,640 万 / 1.2 亿 / 8,500 (or 36.4M / 1.2B / 8,500 in English): a token count the way the run summary shows it. */

@@ -18,7 +18,7 @@ import {
 } from "./antigravity.js";
 import { ensureProjectBlueprint } from "./blueprint-auto.js";
 import { isModelLimited, nextModel, type LimitAgent, type ModelChoice } from "./model-limits.js";
-import { probeAllQuotas } from "./quotas.js";
+import { invalidateCodexRateLimitsCache, probeAllQuotas } from "./quotas.js";
 import { homeDir } from "./config.js";
 import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { executionEnvironment, killProcessTree, withExeDirOnPath } from "./exec-env.js";
@@ -78,6 +78,10 @@ import {
   prepareTaskWorkspace,
 } from "./task-runner/workspace-prep.js";
 
+/** Coalesce rapid streaming task_chunk frames per (taskId, stream) before sending over WS. */
+const CHUNK_FLUSH_MS = 40;
+const CHUNK_FLUSH_BYTES = 16 * 1024;
+
 export class TaskRunner {
   private readonly running = new Map<string, ChildProcess>();
   private readonly taskPids = new Map<string, number>();
@@ -97,8 +101,14 @@ export class TaskRunner {
   /** Post-task delayed cleanup timers, unref'd and cleared on dispose. */
   private readonly cleanupTimers = new Set<NodeJS.Timeout>();
   private readonly cancelledTasks = new Set<string>();
+  /** Task-level AbortControllers covering both pre-run preparation (workspace/session/attachment downloads) and execution. */
+  private readonly taskControllers = new Map<string, AbortController>();
   private readonly processControllers = new Map<string, AbortController>();
   private readonly logBuffer = new TaskLogBuffer();
+  private readonly pendingChunks = new Map<
+    string,
+    { taskId: string; stream: "stdout" | "stderr"; text: string; timer?: NodeJS.Timeout }
+  >();
   private readonly gatewayPool: WorkbuddyGatewayPool;
   private hookBridge: HookBridge | undefined;
   /** The agent's `memento-source`: its commands run on the device the code is on. */
@@ -112,9 +122,9 @@ export class TaskRunner {
   /** Requests to the server over this device's connection: fetching code that lives on another device. */
   relay: Relay | undefined;
   /** Downloads a server-hosted file (e.g. signed `/api/media/file/...` chat attachment) over the configured server route. */
-  fetchServerFile: ((urlPath: string) => Promise<Buffer>) | undefined;
+  fetchServerFile: ((urlPath: string, signal?: AbortSignal) => Promise<Buffer>) | undefined;
   /** Streams a server-hosted file straight to `destPath` on disk (preferred for large attachments up to 500 MB+). */
-  downloadServerFile: ((urlPath: string, destPath: string) => Promise<number>) | undefined;
+  downloadServerFile: ((urlPath: string, destPath: string, signal?: AbortSignal) => Promise<number>) | undefined;
 
   constructor(
     private readonly send: Send,
@@ -124,11 +134,71 @@ export class TaskRunner {
     this.idleCompactor = new IdleCompactor((m) => this.log(m), { findSession: (id) => findClaudeSession(id) });
   }
 
-  sendChunk(taskId: string, stream: "stdout" | "stderr", text: string): TaskChunkMessage {
+  private emitChunkNow(taskId: string, stream: "stdout" | "stderr", text: string): TaskChunkMessage {
     const cancelled = this.cancelledTasks.has(taskId);
     const msg = this.logBuffer.nextChunk(taskId, stream, text, !cancelled);
     if (!cancelled) this.send(msg as unknown as Record<string, unknown>);
     return msg;
+  }
+
+  private flushChunkKey(key: string): void {
+    const entry = this.pendingChunks.get(key);
+    if (!entry) return;
+    if (entry.timer) clearTimeout(entry.timer);
+    this.pendingChunks.delete(key);
+    if (!entry.text) return;
+    this.emitChunkNow(entry.taskId, entry.stream, entry.text);
+  }
+
+  /** Flushes pending batched chunks for a task (or one stream) immediately, preserving arrival order. */
+  flushTaskChunks(taskId: string, stream?: "stdout" | "stderr"): void {
+    if (stream) {
+      this.flushChunkKey(`${taskId}\0${stream}`);
+      return;
+    }
+    const prefix = `${taskId}\0`;
+    for (const key of [...this.pendingChunks.keys()]) {
+      if (key.startsWith(prefix)) this.flushChunkKey(key);
+    }
+  }
+
+  private clearPendingChunks(taskId?: string): void {
+    if (!taskId) {
+      for (const entry of this.pendingChunks.values()) {
+        if (entry.timer) clearTimeout(entry.timer);
+      }
+      this.pendingChunks.clear();
+      return;
+    }
+    const prefix = `${taskId}\0`;
+    for (const [key, entry] of [...this.pendingChunks.entries()]) {
+      if (!key.startsWith(prefix)) continue;
+      if (entry.timer) clearTimeout(entry.timer);
+      this.pendingChunks.delete(key);
+    }
+  }
+
+  /** Coalesces rapid streaming output chunks per `(taskId, stream)` behind a 40ms / 16KB buffer. */
+  enqueueChunk(taskId: string, stream: "stdout" | "stderr", text: string): void {
+    if (!text || this.cancelledTasks.has(taskId)) return;
+    const key = `${taskId}\0${stream}`;
+    let entry = this.pendingChunks.get(key);
+    if (!entry) {
+      entry = { taskId, stream, text: "" };
+      this.pendingChunks.set(key, entry);
+    }
+    entry.text += text;
+    if (entry.text.length >= CHUNK_FLUSH_BYTES) {
+      this.flushChunkKey(key);
+    } else if (!entry.timer) {
+      entry.timer = setTimeout(() => this.flushChunkKey(key), CHUNK_FLUSH_MS);
+      entry.timer.unref?.();
+    }
+  }
+
+  sendChunk(taskId: string, stream: "stdout" | "stderr", text: string): TaskChunkMessage {
+    this.flushTaskChunks(taskId, stream);
+    return this.emitChunkNow(taskId, stream, text);
   }
 
   getBufferedChunks(taskId: string, fromSeq = 1): TaskChunkMessage[] {
@@ -142,6 +212,7 @@ export class TaskRunner {
   }
 
   clearTaskLogBuffer(taskId: string): void {
+    this.clearPendingChunks(taskId);
     this.logBuffer.clear(taskId);
   }
 
@@ -173,16 +244,21 @@ export class TaskRunner {
 
   emitEvent(taskId: string, event: AgentEvent): void {
     if (this.cancelledTasks.has(taskId)) return;
+    this.flushTaskChunks(taskId);
     const row = this.eventLogs.get(taskId)?.add(event) ?? { ...event, at: new Date().toISOString() };
     this.send({ type: "agent_event", task_id: taskId, event: row });
   }
 
   cancel(taskId: string): boolean {
     if (this.cancelledTasks.has(taskId)) return true;
+    // Flush buffered stream chunks into logBuffer before marking cancelled so stdoutSoFar is complete
+    // and no chunk timer can ever fire after task_finished.
+    this.flushTaskChunks(taskId);
     const proc = this.running.get(taskId);
     const pid = this.taskPids.get(taskId) ?? proc?.pid;
     this.log(`Cancelling task ${taskId} (proc running: ${Boolean(proc)}, pid: ${pid})`);
     this.cancelledTasks.add(taskId);
+    this.taskControllers.get(taskId)?.abort(new Error("任务已由用户手动停止"));
     const controller = this.processControllers.get(taskId);
     controller?.abort();
     this.answerers.delete(taskId);
@@ -253,6 +329,12 @@ export class TaskRunner {
   }
 
   dispose(): void {
+    this.clearPendingChunks();
+    for (const [taskId, controller] of this.taskControllers) {
+      this.cancelledTasks.add(taskId);
+      controller.abort(new Error("守护进程正在退出"));
+    }
+    this.taskControllers.clear();
     for (const [taskId, controller] of this.processControllers) {
       this.cancelledTasks.add(taskId);
       controller.abort();
@@ -311,7 +393,7 @@ export class TaskRunner {
         this.running.set(taskId, proc);
         if (proc.pid) this.taskPids.set(taskId, proc.pid);
       },
-      onChunk: (stream, text) => this.sendChunk(taskId, stream, text),
+      onChunk: (stream, text) => this.enqueueChunk(taskId, stream, text),
       onEvent: (event) => this.emitEvent(taskId, event),
       onProgress: (status) => this.send({ type: "task_progress", task_id: taskId, status }),
       onSessionId: (sid, overwrite) => {
@@ -331,6 +413,7 @@ export class TaskRunner {
       },
       registerAnswerer: (fn) => this.answerers.set(taskId, fn),
     }).finally(() => {
+      this.flushTaskChunks(taskId);
       if (this.processControllers.get(taskId) === controller) this.processControllers.delete(taskId);
     });
   }
@@ -413,6 +496,15 @@ export class TaskRunner {
       return;
     }
 
+    const taskController = new AbortController();
+    this.taskControllers.set(taskId, taskController);
+    const taskSignal = taskController.signal;
+    if (this.cancelledTasks.has(taskId)) {
+      taskController.abort(new Error("任务已由用户手动停止"));
+      this.taskControllers.delete(taskId);
+      return;
+    }
+
     let wsSpec: WorkspaceSpec | undefined;
     let wsRun: WorkspaceRun | undefined;
     let workDir: string | undefined;
@@ -422,6 +514,7 @@ export class TaskRunner {
     let checkpointFinished = false;
     let wbDesktopSync: WorkbuddyDesktopSyncHandle | undefined;
     let runStarted = false;
+    let isCodexTask = false;
 
     try {
       const prepared = await prepareTaskWorkspace({
@@ -432,9 +525,12 @@ export class TaskRunner {
         relay: this.relay,
         eventLogs: this.eventLogs,
         emitEvent: (tid, ev) => this.emitEvent(tid, ev),
+        signal: taskSignal,
         log: this.log,
       });
+      if (taskSignal.aborted || this.cancelledTasks.has(taskId)) return;
       if (!prepared.ok) {
+        this.flushTaskChunks(taskId);
         this.send(prepared.finishedMessage);
         return;
       }
@@ -442,6 +538,7 @@ export class TaskRunner {
 
       const startedAt = Date.now();
       const binary = (text("binary") || "claude").toLowerCase();
+      isCodexTask = binary.includes("codex");
       const convEnvId = text("conversation_id");
       const askedSession = text("session_id").trim();
       let sessionId = cleanSessionId(askedSession) ?? "";
@@ -467,8 +564,10 @@ export class TaskRunner {
         setEditOnly: (info) => this.editOnly.set(taskId, info),
         downloadServerFile: this.downloadServerFile,
         fetchServerFile: this.fetchServerFile,
+        signal: taskSignal,
         log: this.log,
       });
+      if (taskSignal.aborted || this.cancelledTasks.has(taskId)) return;
       const { env0, sysAppend } = initialPrep;
       let { prompt } = initialPrep;
 
@@ -506,7 +605,7 @@ export class TaskRunner {
         runCrossDeviceFetch: (tid, label, sid, home, fn) => this.runCrossDeviceSessionFetch(tid, label, sid, home, fn),
         fetchCodexRemote: (targetDir) =>
           this.runCrossDeviceSessionFetch(taskId, "Codex session", sessionId, sessionHome, (relay) =>
-            fetchCodexSession({ sessionId, sourceDeviceId: sessionHome, workDir: targetDir, relay }),
+            fetchCodexSession({ sessionId, sourceDeviceId: sessionHome, workDir: targetDir, relay, signal: taskSignal }),
           ),
         fetchWorkbuddyRemote: (targetDir, isNativeCodebuddy) =>
           this.runCrossDeviceSessionFetch(taskId, "WorkBuddy session", sessionId, sessionHome, (relay) =>
@@ -517,6 +616,7 @@ export class TaskRunner {
               relay,
               title: text("title").trim() || extractUserTitleFromText(text("user_question") || prompt),
               targetRoot: isNativeCodebuddy ? join(homeDir(), ".codebuddy", "projects") : undefined,
+              signal: taskSignal,
             }),
           ),
         acquireWorkbuddyGateway: (dir) => this.workbuddyGateway(taskId, dir, sessionId),
@@ -524,9 +624,12 @@ export class TaskRunner {
           env0.MEMENTO_WORKBUDDY_GATEWAY_ERROR = gatewayError;
         },
         emitEvent: (tid, ev) => this.emitEvent(tid, ev),
+        signal: taskSignal,
         log: this.log,
       });
+      if (taskSignal.aborted || this.cancelledTasks.has(taskId)) return;
       if (!launch.ok) {
+        this.flushTaskChunks(taskId);
         this.send(taskFinishedMessage({ taskId, status: "failed", exitCode: 1, error: launch.missingError }));
         wsRun?.release();
         wsRun = undefined;
@@ -535,6 +638,7 @@ export class TaskRunner {
 
       let { exe, args, model, agyRunner, parser } = launch;
       const { wbRunner, codex, acpExe, workbuddyManagedCwd, isAntigravity, stdinPrompt, claudeSettings, consoleEncoding, shellVerbatim } = launch;
+      if (codex) isCodexTask = true;
       ({ workDir, worktree, turnCheckpoint } = launch);
       if (launch.steeringMode === "claude") this.claudeTasks.add(taskId);
       else if (launch.steeringMode === "runner") this.runnerTasks.add(taskId);
@@ -587,13 +691,17 @@ export class TaskRunner {
 
       if (isAntigravity) {
         const ag = await discoverAntigravityEnv();
+        if (taskSignal.aborted || this.cancelledTasks.has(taskId)) return;
         const cli = ag ? undefined : await ensureOfficialAgyCli();
+        if (taskSignal.aborted || this.cancelledTasks.has(taskId)) return;
         if (ag) {
           Object.assign(env, ag);
         } else if (cli) {
           this.log(`Task ${taskId}: Antigravity app not reachable, using Google's agy CLI at ${cli}`);
           ({ args, parser } = await toOfficialCli(cli));
+          if (taskSignal.aborted || this.cancelledTasks.has(taskId)) return;
         } else {
+          this.flushTaskChunks(taskId);
           this.send(taskFinishedMessage({ taskId, status: "failed", exitCode: 1, error: ANTIGRAVITY_CLI_INSTALL_HELP }));
           return;
         }
@@ -770,6 +878,7 @@ export class TaskRunner {
           .catch(() => {});
       }
 
+      this.flushTaskChunks(taskId);
       this.send(
         buildFinalTaskFinishedMessage({
           taskId,
@@ -782,6 +891,7 @@ export class TaskRunner {
       );
     } catch (e) {
       if (!this.cancelledTasks.has(taskId)) {
+        this.flushTaskChunks(taskId);
         const message = e instanceof Error ? e.message : String(e);
         this.send(
           taskFinishedMessage({
@@ -794,6 +904,11 @@ export class TaskRunner {
         );
       }
     } finally {
+      this.clearPendingChunks(taskId);
+      if (this.taskControllers.get(taskId) === taskController) this.taskControllers.delete(taskId);
+      if (runStarted && isCodexTask) {
+        invalidateCodexRateLimitsCache();
+      }
       this.outputs.delete(taskId);
       this.eventLogs.delete(taskId);
       this.claudeTasks.delete(taskId);

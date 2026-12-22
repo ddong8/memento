@@ -2,7 +2,7 @@
 // pitfalls, stubborn rules, project resolution, and online graph observations.
 import { randomUUID } from "node:crypto";
 
-import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
 import { cacheDeletePrefix, cacheGet, cacheSet } from "../../cache";
@@ -271,21 +271,25 @@ export async function fetchGraphEntities(
     let fallbackRows: (typeof knowledgeEntities.$inferSelect)[] = [];
     if (shortTerms.length && trgmRows.length === 0 && shortNormRows.length < limitEntities) {
       const shortPattern = shortTerms.map(escapeRegex).join("|");
-      fallbackRows = await db
-        .select()
-        .from(knowledgeEntities)
-        .where(
-          and(
-            eq(knowledgeEntities.userId, user.id),
-            isNull(knowledgeEntities.staleAt),
-            sql`(knowledge_entities.name || ' ' || coalesce(knowledge_entities.summary, '')) ~* ${shortPattern}`,
-          ),
+      // Bound 2-char fallback regex scan to user's top 500 most recently updated entities
+      // using idx_knowledge_entities_user_updated (user_id, updated_at DESC).
+      fallbackRows = (await db.execute(sql`
+        WITH recent AS (
+          SELECT id, user_id, name, entity_type, summary, aliases, stale_at, stale_reason, created_at, updated_at
+          FROM knowledge_entities
+          WHERE user_id = ${user.id}::uuid
+          ORDER BY updated_at DESC
+          LIMIT 500
         )
-        .orderBy(
-          sql`CASE WHEN ${knowledgeEntities.name} ~* ${shortPattern} THEN 0 ELSE 1 END`,
-          desc(knowledgeEntities.updatedAt),
-        )
-        .limit(ENTITY_CANDIDATES);
+        SELECT id, user_id AS "userId", name, entity_type AS "entityType", summary, aliases,
+               stale_at AS "staleAt", stale_reason AS "staleReason",
+               created_at AS "createdAt", updated_at AS "updatedAt"
+        FROM recent
+        WHERE stale_at IS NULL
+          AND (name || ' ' || coalesce(summary, '')) ~* ${shortPattern}
+        ORDER BY CASE WHEN name ~* ${shortPattern} THEN 0 ELSE 1 END, updated_at DESC
+        LIMIT ${ENTITY_CANDIDATES}
+      `)) as unknown as (typeof knowledgeEntities.$inferSelect)[];
     }
 
     const seenIds = new Set<string>();
@@ -317,13 +321,20 @@ export async function fetchGraphEntities(
 
     const entIds = sortedEnts.map((e) => e.id);
     const obsMap = new Map<string, string[]>(entIds.map((id) => [id, []]));
-    const obsRows = await db
-      .select({ eid: knowledgeObservations.entityId, content: knowledgeObservations.content })
-      .from(knowledgeObservations)
-      .where(inArray(knowledgeObservations.entityId, entIds))
-      .orderBy(desc(knowledgeObservations.observedAt));
+    const entIdsLit = `{${entIds.join(",")}}`;
+    const obsRows = (await db.execute(sql`
+      SELECT o.entity_id, o.content, o.observed_at
+      FROM unnest(${entIdsLit}::uuid[]) AS e(id)
+      CROSS JOIN LATERAL (
+        SELECT entity_id, content, observed_at
+        FROM knowledge_observations
+        WHERE entity_id = e.id
+        ORDER BY observed_at DESC
+        LIMIT 2
+      ) o
+    `)) as unknown as { entity_id: string; content: string | null; observed_at: string | null }[];
     for (const r of obsRows) {
-      const list = obsMap.get(r.eid);
+      const list = obsMap.get(String(r.entity_id));
       if (list && list.length < 2 && r.content?.trim()) list.push(r.content.trim());
     }
 

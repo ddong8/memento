@@ -39,9 +39,9 @@ export {
   backfillAskConversationTurns, backfillAskConversationTurnsWithFastPath, buildTurnInsertRow,
   ensureConvTableBackedTx, ensureTurnsInTableTx, fetchAskUserTurnsSince, isTableBackedTurns,
   loadAllUserConversationTurns, loadConversationTurns, loadTurnsMapForConversations, partitionByTurnsStorage,
-  replaceConversationTurnsTx, resetAskTurnsBackfillCache, sliceTurns, storedTurnCount, tailTurns,
+  replaceConversationTurnsTx, replaceTailTurnsTx, resetAskTurnsBackfillCache, sliceTurns, storedTurnCount, tailTurns,
   truncateConversationTurnsTx, turnCount, TURNS_STORAGE_JSONB, TURNS_STORAGE_TABLE,
-  type AskConversationMeta, type AskConversationRow, type AskUserTurnSnippet, type DbOrTx, type DbTx, type ReplaceTurnsOptions,
+  type AskConversationMeta, type AskConversationRow, type AskUserTurnSnippet, type DbOrTx, type DbTx, type ReplaceTailTurnsOptions, type ReplaceTurnsOptions,
 } from "./ask-store/turns-table";
 
 const TAIL_DEDUP_WINDOW = 20;

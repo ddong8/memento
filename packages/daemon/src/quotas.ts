@@ -17,9 +17,17 @@ import {
   claudeCredentialService,
   claudePlanTier,
   probeClaudeCodeQuota,
+  resetClaudeQuotaCache,
   usableClaudeAccessToken,
+  type ClaudeQuotaOptions,
 } from "./quotas/claude.js";
-import { codexQuotaFromLimits, probeCodexQuota, readCodexRateLimits, resetCodexRateLimits } from "./quotas/codex.js";
+import {
+  codexQuotaFromLimits,
+  invalidateCodexRateLimitsCache,
+  probeCodexQuota,
+  readCodexRateLimits,
+  resetCodexRateLimits,
+} from "./quotas/codex.js";
 import { registerQuotasReportCacheResetter, runQuotaCommand } from "./quotas/helpers.js";
 import type {
   AgyCliQuotaDeps,
@@ -39,15 +47,18 @@ export {
   claudeCredentialService,
   claudePlanTier,
   codexQuotaFromLimits,
+  invalidateCodexRateLimitsCache,
   probeClaudeCodeQuota,
   probeCodexQuota,
   probeWorkbuddyQuota,
   readCodexRateLimits,
   resetAntigravityCliQuotaState,
+  resetClaudeQuotaCache,
   resetCodexRateLimits,
   usableClaudeAccessToken,
   type AgyCliQuotaDeps,
   type AgyQuotaSummaryRaw,
+  type ClaudeQuotaOptions,
   type CodexRateLimits,
   type DeviceQuotasReport,
   type QuotaModelItem,
@@ -195,8 +206,8 @@ export async function probeAllQuotas(
           onRefreshed: waveTrigger,
         }),
       ),
-      probeClaudeCodeQuota(home),
-      probeCodexQuota(home),
+      probeClaudeCodeQuota(home, { force: options?.force }),
+      probeCodexQuota(home, { force: options?.force }),
       probeWorkbuddyQuota(home),
     ]);
 

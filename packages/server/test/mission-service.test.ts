@@ -39,7 +39,7 @@ describe.skipIf(!TEST_DB)("background missions (Postgres)", () => {
   let ctx: Awaited<ReturnType<typeof setupApp>>;
   let deps: never;
   beforeAll(async () => {
-    ctx = await setupApp();
+    ctx = await setupApp({ MEMENTO_REMOTE_EXEC: "1" });
     deps = { settings: ctx.settings, db: ctx.db, redis: () => null } as never;
   });
   afterAll(async () => {

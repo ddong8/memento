@@ -30,7 +30,7 @@ export const CHUNK_SIZE = 2000;
 export const CHUNK_OVERLAP = 200;
 export const MAX_CHUNKS = 20_000;
 export const EMBED_CATEGORIES = ["conversation", "memory", "learning", "plan", "identity", "note", "skill", "document"] as const;
-export const QUIET_SECONDS = 120;
+export const QUIET_SECONDS = 300;
 export const MAX_WAIT_SECONDS = 1800;
 export const SLICE = 128;
 export const MAX_BACKOFF_MINUTES = 360;
@@ -107,6 +107,7 @@ export function resolveUserEmbeddingSettings(
       ...settings,
       embeddingProvider: "local",
       embeddingServerUrl: apiUrl,
+      embeddingAuthToken: String(rec.api_key ?? "").trim() || settings.embeddingAuthToken,
       embeddingModel: String(rec.model ?? "").trim() || settings.embeddingModel,
     });
   }
@@ -312,11 +313,14 @@ async function embedBatch(settings: Settings, batch: string[], timeoutMs: number
       ? settings.embeddingServerUrl
       : `${settings.embeddingServerUrl}/embed`;
     const allowPrivate = !userCustom || isStandaloneMode(settings) || isExplicitlyAllowedModelHost(endpoint, settings);
+    const localHeaders: Record<string, string> = { "content-type": "application/json" };
+    const authToken = (settings.embeddingAuthToken || "").trim();
+    if (authToken) localHeaders.authorization = `Bearer ${authToken}`;
     const resp = await safeFetch(
       endpoint,
       {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: localHeaders,
         body: JSON.stringify({ texts: batch }),
         signal: ctrl.signal,
       },
@@ -666,6 +670,12 @@ async function finishEmbed(db: Db, docId: string, status: string, seenSyncedAt: 
 
 const CHUNK_UPSERT_BATCH = 64;
 
+function toPgTextArray(values: readonly string[]): string {
+  return `{${values
+    .map((v) => `"${v.replaceAll("\u0000", "").replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`)
+    .join(",")}}`;
+}
+
 export async function embedDocument(
   db: Db,
   settings: Settings,
@@ -705,18 +715,37 @@ export async function embedDocument(
     }
     for (let off = 0; off < idx.length; off += CHUNK_UPSERT_BATCH) {
       const sliceEnd = Math.min(off + CHUNK_UPSERT_BATCH, idx.length);
-      const tuples: SQL[] = [];
+      const ids: string[] = [];
+      const docIds: string[] = [];
+      const chunkIdxs: number[] = [];
+      const chunkTextArr: string[] = [];
+      const vecLits: string[] = [];
       for (let k = off; k < sliceEnd; k++) {
         const ci = idx[k]!;
-        const lit = toVectorLiteral(vecs[k]!);
-        tuples.push(sql`(${randomUUID()}::uuid, ${doc.id}::uuid, ${ci}, ${chunks[ci]!}, ${lit}::halfvec(${dimRaw}))`);
+        ids.push(randomUUID());
+        docIds.push(doc.id);
+        chunkIdxs.push(ci);
+        chunkTextArr.push(chunks[ci]!);
+        vecLits.push(toVectorLiteral(vecs[k]!));
       }
-      if (tuples.length) {
+      if (ids.length) {
+        const idsLit = `{${ids.join(",")}}`;
+        const docIdsLit = `{${docIds.join(",")}}`;
+        const chunkIdxsLit = `{${chunkIdxs.join(",")}}`;
+        const chunkTextsLit = toPgTextArray(chunkTextArr);
+        const vecsLit = toPgTextArray(vecLits);
         await db.execute(sql`
           INSERT INTO document_embeddings (id, document_id, chunk_index, chunk_text, embedding)
-          VALUES ${sql.join(tuples, sql`, `)}
+          SELECT * FROM unnest(
+            ${idsLit}::uuid[],
+            ${docIdsLit}::uuid[],
+            ${chunkIdxsLit}::int[],
+            ${chunkTextsLit}::text[],
+            ${vecsLit}::halfvec(${dimRaw})[]
+          ) AS t(id, document_id, chunk_index, chunk_text, embedding)
           ON CONFLICT (document_id, chunk_index)
           DO UPDATE SET chunk_text = EXCLUDED.chunk_text, embedding = EXCLUDED.embedding
+          WHERE document_embeddings.chunk_text IS DISTINCT FROM EXCLUDED.chunk_text
         `);
       }
     }

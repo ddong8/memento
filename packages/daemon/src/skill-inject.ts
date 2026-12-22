@@ -88,12 +88,15 @@ export async function applySkillInjection(options: {
   const dirs = options.dirs ?? defaultSkillDirs();
   const statePath = options.statePath ?? join(mementoDir(), "skill_inject.json");
   const state = await loadState(statePath);
+  const beforeState = JSON.stringify(state);
   const released: Owned = { ...(state[RELEASED] ?? {}) };
+  let releasedChanged = false;
   const backupDir = join(dirname(statePath), "backups", "skills");
   const results: Record<string, string> = {};
 
   for (const [key, target] of Object.entries(dirs)) {
     const owned: Owned = { ...(state[key] ?? {}) };
+    let ownedChanged = false;
     const wanted = options.targets.includes(key) ? options.skills : [];
     if (!wanted.length && !Object.keys(owned).length) continue;
     const installed = target.toolHomes.some((d) => existsSync(d));
@@ -126,7 +129,9 @@ export async function applySkillInjection(options: {
               replaced = olderCopy(current, skill, mine.version);
               if (replaced === null) {
                 delete owned[name]; // edited by hand after we wrote it: the user's now
+                ownedChanged = true;
                 released[label] = { hash: skillHash(current), version: mine.version };
+                releasedChanged = true;
                 results[label] = "kept: edited locally";
                 continue;
               }
@@ -138,12 +143,14 @@ export async function applySkillInjection(options: {
               await mkdir(backupDir, { recursive: true });
               await writeFile(join(backupDir, `${key}-${name}-v${replaced}-${Date.now()}.md`), current);
             }
-          } else {
+          } else if (released[label]) {
             delete released[label]; // gone from disk: no longer the user's copy
+            releasedChanged = true;
           }
           await mkdir(dirname(file), { recursive: true });
           await writeFile(file, content);
           owned[name] = { hash: skillHash(content), version: skill.version };
+          ownedChanged = true;
           results[label] = replaced !== null ? `replaced: older Memento copy v${replaced}` : mine ? "updated" : "written";
         } catch (e) {
           results[label] = `error: ${e instanceof Error ? e.message : e}`.slice(0, 200);
@@ -169,6 +176,7 @@ export async function applySkillInjection(options: {
           }
         }
         delete owned[name];
+        ownedChanged = true;
       } catch (e) {
         results[label] = `error: ${e instanceof Error ? e.message : e}`.slice(0, 200);
       }
@@ -176,16 +184,26 @@ export async function applySkillInjection(options: {
 
     // A handed-over copy stops being tracked once the skill is no longer published here.
     for (const label of Object.keys(released)) {
-      if (label.startsWith(`${key}/`) && !wantedNames.has(label.slice(key.length + 1))) delete released[label];
+      if (label.startsWith(`${key}/`) && !wantedNames.has(label.slice(key.length + 1))) {
+        delete released[label];
+        releasedChanged = true;
+      }
     }
 
-    if (Object.keys(owned).length) state[key] = owned;
-    else delete state[key];
+    if (ownedChanged) {
+      if (Object.keys(owned).length) state[key] = owned;
+      else delete state[key];
+    }
   }
-  if (Object.keys(released).length) state[RELEASED] = released;
-  else delete state[RELEASED];
+  if (releasedChanged) {
+    if (Object.keys(released).length) state[RELEASED] = released;
+    else delete state[RELEASED];
+  }
 
-  await mkdir(dirname(statePath), { recursive: true });
-  await writeFile(statePath, JSON.stringify(state, null, 2));
+  const stateChanged = JSON.stringify(state) !== beforeState;
+  if (stateChanged) {
+    await mkdir(dirname(statePath), { recursive: true });
+    await writeFile(statePath, JSON.stringify(state, null, 2));
+  }
   return results;
 }

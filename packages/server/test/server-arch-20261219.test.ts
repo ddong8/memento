@@ -150,7 +150,7 @@ describe("Task 2: Metrics snapshot persistence & cross-version trend history API
   });
 
   it("defines metrics_snapshots DDL & indexes in migrate.ts and db/schema.sql", () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe("20261221_016_chat_blueprint_indexes");
+    expect(CURRENT_SCHEMA_VERSION).toBe("20261222_017_perf_indexes_and_hot_tuning");
     expect(IDEMPOTENT_TABLES.join("\n")).toContain("CREATE TABLE IF NOT EXISTS metrics_snapshots");
     const idxSql = IDEMPOTENT_INDEXES.join("\n");
     expect(idxSql).toContain("idx_metrics_snapshots_captured_at ON metrics_snapshots (captured_at DESC)");

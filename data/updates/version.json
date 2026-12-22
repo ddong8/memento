@@ -1,7 +1,8 @@
 {
   "version": "1.0.234",
   "title": "Memento v1.0.234",
-  "release_notes": "1) 服务端与数据库深度性能优化及安全加固：修复每日表清理 510>500 死循环，消除直连流式输出 20ms 全列查库，新增对话统计与蓝图路径部分索引消除 30 万次顺序扫描；SSE/代理流补全异常与背压保护，Redis 消除全键 SCAN 与 writeChain 队头阻塞，git-review 与设备登录全量接入远程执行总开关与防软链越界校验。\n2) Web/Desktop/Mobile 全端缺陷修复与体验跃升：修复 AskPage 核心 Hook 重渲染轮询重置、补齐 Web 与 Mobile 3 条桥接协议、SW 保护视频缓存并按需拆包 MediaInspector/Office/Admin；桌面端修复 macOS 更新校验失败 quitting 死锁、更新重启自动避让运行中智能体任务、支持 macOS 静默自启/窗口尺寸持久化与低开销前台采样；移动端修复前台通知双重去重丢弃、跳过 handoff 二次重载、清理 3 个零使用原生 C++ 依赖并开启 Android R8 压缩。\n3) Daemon/Core/MCP 与发版提速：补齐 Antigravity 第三方 5h/周额度识别与自动切换、修复 IdleCompactor 崩溃风险与进程树清理、加速跨设备工作区索引与 P2P 早结算及 SQLite 增量采集、修复 MCP 401 并发刷新竞态并限制返回体积；优化元数据时免重跑 7 项 CI 与 Windows 多维打包加速。",
+  "release_notes_version": "1.0.235",
+  "release_notes": "1) 服务端、数据库与向量服务深度提速及安全加固：修复大文件流 etag 整包缓冲 OOM 隐患，补齐 MEMENTO_REMOTE_EXEC=0 对蓝图生成/任务/计划的全部拦截并将任务审批升级为确认页 POST；上线迁移 017 补齐知识图谱索引、message_audit 极小部分索引与 fillfactor=80、LZ4 压缩，会话时间线改增量追加合并并优化短词检索与批量向量写入，Embedding 服务支持批量切片与 HTTP/1.1 Keep-Alive。\n2) Web、Desktop 与 Mobile 全端减重及稳定性跃升：消除 /ask 冷启重复 capabilities/quotas 请求与长会话 O(N²) 渲染膨胀，彻底移除 19.2MB sharp/libvips 并拆分 rehype-raw 与代码高亮；桌面端裁剪 49MB 无用语言包与 8.2MB sourcemap、开启构建压缩并跳过冷启动 handoff 二次加载；移动端修复断网超 18 秒卡死错误页、修复 iOS 后台轮询反加速与软键盘重建脚本，开启 Android APK .so/bundle 压缩与 R8 优化。\n3) Daemon、Core、MCP 与 CI/K8s 全链路加速：修复 AskStream 首包断流与 codex_app 孤儿进程/EPIPE/启动超时，消除空闲 HTTP 心跳与 304 磁盘哈希风暴，为流式 chunk 加 40ms 合帧并优化 Quotas 缓存与 MCP memory_recall 下推过滤；修复 embedded-pg 缓存命中重编与 CI 临时库提速，完善 K8s HPA/连接池/限流源 IP 与监控网络策略。",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.234-win-x64.zip",

@@ -410,7 +410,36 @@ export interface CachedConversationConfig {
 // Module-level in-memory LRU caches for true zero-latency instant navigation and bounded heap usage
 const MAX_CONVERSATION_TURNS_CACHE = 30;
 const MAX_METADATA_MEMORY_CACHE = 50;
-export const conversationTurnsCache = new LruMap<string, { turns: Turn[]; config?: CachedConversationConfig }>(MAX_CONVERSATION_TURNS_CACHE);
+
+type CachedConvEntry = { turns: Turn[]; config?: CachedConversationConfig };
+type RecentConvEntry = { id: string; turns: Turn[]; config: CachedConversationConfig; updatedAt: number };
+const RECENT_CONVS_KEPT = 10;
+// Lazily hydrated on first cache read (not at module evaluation time) to prevent hydration stalls.
+let recentConvEntries: RecentConvEntry[] = [];
+let recentTurnsHydrated = false;
+
+class LazyRecentTurnsCache extends LruMap<string, CachedConvEntry> {
+  hasInMemory(key: string): boolean {
+    return super.has(key);
+  }
+  setRaw(key: string, value: CachedConvEntry): this {
+    return super.set(key, value);
+  }
+  override get(key: string): CachedConvEntry | undefined {
+    ensureRecentConvTurnsHydrated();
+    return super.get(key);
+  }
+  override has(key: string): boolean {
+    ensureRecentConvTurnsHydrated();
+    return super.has(key);
+  }
+  override delete(key: string): boolean {
+    ensureRecentConvTurnsHydrated();
+    return super.delete(key);
+  }
+}
+
+export const conversationTurnsCache = new LazyRecentTurnsCache(MAX_CONVERSATION_TURNS_CACHE);
 const capabilitiesMemoryCache = new LruMap<string, AgentCapabilities>(MAX_METADATA_MEMORY_CACHE);
 const projectsMemoryCache = new LruMap<string, ProjectSummary[]>(MAX_METADATA_MEMORY_CACHE);
 const sessionsMemoryCache = new LruMap<string, ProjectSession[]>(MAX_METADATA_MEMORY_CACHE);
@@ -441,6 +470,7 @@ function clearAskMemoryCaches(): void {
   projectsMemoryCache.clear();
   sessionsMemoryCache.clear();
   recentConvEntries = [];
+  recentTurnsHydrated = false;
   clearAllRunningTurnSnapshots();
   for (const reset of memoryCacheResetters) {
     try {
@@ -462,11 +492,6 @@ export function clearAllAskCaches(): void {
   clearAskLocalStorageKeys();
 }
 
-type RecentConvEntry = { id: string; turns: Turn[]; config: CachedConversationConfig; updatedAt: number };
-const RECENT_CONVS_KEPT = 10;
-// The list as stored, read once: parsing it again for every conversation opened was the cost
-let recentConvEntries: RecentConvEntry[] = [];
-
 function loadRecentConvTurnsIntoMemory() {
   if (typeof window === "undefined") return;
   try {
@@ -476,8 +501,12 @@ function loadRecentConvTurnsIntoMemory() {
       if (Array.isArray(list)) {
         for (const item of list) {
           if (item && typeof item.id === "string" && Array.isArray(item.turns)) {
-            conversationTurnsCache.set(item.id, { turns: item.turns, config: item.config });
-            recentConvEntries.push(item);
+            if (!conversationTurnsCache.hasInMemory(item.id)) {
+              conversationTurnsCache.setRaw(item.id, { turns: item.turns, config: item.config });
+            }
+            if (!recentConvEntries.some((existing) => existing.id === item.id)) {
+              recentConvEntries.push(item);
+            }
           }
         }
       }
@@ -485,7 +514,9 @@ function loadRecentConvTurnsIntoMemory() {
   } catch (err) { logWebDiagIfUnexpected("cache:loadRecentConvTurnsIntoMemory", err, undefined, { ignoreSyntaxError: true }); }
 }
 
-if (typeof window !== "undefined") {
+function ensureRecentConvTurnsHydrated(): void {
+  if (recentTurnsHydrated) return;
+  recentTurnsHydrated = true;
   loadRecentConvTurnsIntoMemory();
 }
 
@@ -496,6 +527,7 @@ export function saveToRecentConvTurnsCache(
 ) {
   if (!id || !Array.isArray(turns) || turns.length === 0) return;
   try {
+    ensureRecentConvTurnsHydrated();
     const d = data ?? undefined;
     const config: CachedConversationConfig = {
       executionMode: (d?.execution_mode || d?.config?.execution_mode) as ExecutionMode | undefined,
@@ -551,12 +583,14 @@ export function saveToRecentConvTurnsCache(
  */
 export function forgetConversation(id: string) {
   if (!id) return;
+  ensureRecentConvTurnsHydrated();
   conversationTurnsCache.delete(id);
   if (typeof window === "undefined") return;
   if (recentConvEntries.some((item) => item.id === id)) {
     recentConvEntries = recentConvEntries.filter((item) => item.id !== id);
     writeLater(RECENT_TURNS_CACHE_KEY, () => JSON.stringify(recentConvEntries));
   }
+  if (pendingWrites.has(CONVERSATIONS_CACHE_KEY)) flushAskCacheWrites();
   try {
     const list = JSON.parse(localStorage.getItem(CONVERSATIONS_CACHE_KEY) || "[]");
     if (Array.isArray(list)) localStorage.setItem(CONVERSATIONS_CACHE_KEY, JSON.stringify(list.filter((c: { id?: string }) => c?.id !== id)));
@@ -678,6 +712,7 @@ export function saveCachedSessions(projectId: string, deviceId: string | undefin
 
 export function getCachedConversations(): AskConversationSummary[] {
   if (typeof window === "undefined") return [];
+  if (pendingWrites.has(CONVERSATIONS_CACHE_KEY)) flushAskCacheWrites();
   try {
     const raw = localStorage.getItem(CONVERSATIONS_CACHE_KEY);
     if (raw) {
@@ -690,9 +725,8 @@ export function getCachedConversations(): AskConversationSummary[] {
 
 export function saveCachedConversations(list: AskConversationSummary[]) {
   if (typeof window === "undefined") return;
-  try {
-    localStorage.setItem(CONVERSATIONS_CACHE_KEY, JSON.stringify(list.slice(0, 500)));
-  } catch (err) { logWebDiagIfUnexpected("cache:saveCachedConversations", err); }
+  const trimmed = list.slice(0, 500);
+  writeLater(CONVERSATIONS_CACHE_KEY, () => JSON.stringify(trimmed));
 }
 
 export function getLocalCachedQuotas(deviceId?: string): AgentQuotasResponse | null {

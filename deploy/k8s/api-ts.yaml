@@ -72,6 +72,9 @@ spec:
           env:
             - name: NODE_OPTIONS
               value: "--max-old-space-size=1536"
+            # maxReplicas(6) * 12 + api-worker(6) = 78 < 100 (PostgreSQL max_connections)
+            - name: MEMENTO_DB_POOL_SIZE
+              value: "12"
             - name: MEMENTO_SKIP_DDL_MIGRATIONS
               value: "1"
             # 后台 26 个定时任务（以及主动执事/协作任务调度）已由独立的 api-worker Deployment 承担，在线 API 副本仅处理 HTTP/WebSocket 与每副本轻量指标采集。
@@ -115,7 +118,7 @@ spec:
             preStop:
               sleep: { seconds: 10 }
           resources:
-            requests: { cpu: 250m, memory: 512Mi }
+            requests: { cpu: 250m, memory: 1Gi }
             limits: { cpu: "2", memory: 2Gi }
           volumeMounts:
             - name: media-cache
@@ -171,6 +174,9 @@ spec:
     name: api-ts
   minReplicas: 2
   maxReplicas: 6
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
   metrics:
     - type: Resource
       resource:
@@ -182,5 +188,5 @@ spec:
       resource:
         name: memory
         target:
-          type: Utilization
-          averageUtilization: 80
+          type: AverageValue
+          averageValue: 1200Mi

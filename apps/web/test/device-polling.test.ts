@@ -3,7 +3,8 @@ import React, { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { getDevicesFreshMock, getAgentQuotasMock, authFetchMock, invalidateApiCacheSpy } = vi.hoisted(() => ({
+const { getDevicesMock, getDevicesFreshMock, getAgentQuotasMock, authFetchMock, invalidateApiCacheSpy } = vi.hoisted(() => ({
+  getDevicesMock: vi.fn(),
   getDevicesFreshMock: vi.fn(),
   getAgentQuotasMock: vi.fn(),
   authFetchMock: vi.fn(),
@@ -33,7 +34,7 @@ vi.mock("@/lib/api-client", async (importOriginal) => {
     api: {
       ...actual.api,
       getDevicesFresh: (...args: unknown[]) => getDevicesFreshMock(...args),
-      getDevices: vi.fn(async () => []),
+      getDevices: (...args: unknown[]) => getDevicesMock(...args),
       getAgentQuotas: (...args: unknown[]) => getAgentQuotasMock(...args),
       listAskConversations: vi.fn(async () => []),
       listAskRuns: vi.fn(async () => []),
@@ -108,8 +109,11 @@ describe("ask page device polling", () => {
       unobserve() {}
       disconnect() {}
     });
+    getDevicesMock.mockReset().mockResolvedValue([
+      { id: "d1", device_id: "mac-local", name: "Mac", online: false, last_heartbeat: null, document_count: 0, tools: [], created_at: "2026-12-01T00:00:00Z" },
+    ]);
     getDevicesFreshMock.mockReset().mockResolvedValue([
-      { id: "d1", device_id: "mac-local", name: "Mac", online: false, last_heartbeat: null, document_count: 0 },
+      { id: "d1", device_id: "mac-local", name: "Mac", online: false, last_heartbeat: null, document_count: 0, tools: [], created_at: "2026-12-01T00:00:00Z" },
     ]);
     getAgentQuotasMock.mockReset().mockResolvedValue({ tools: {}, device_online: true });
     invalidateApiCacheSpy.mockReset();
@@ -320,25 +324,28 @@ describe("ask page device polling", () => {
     offStatus();
     realLiveMod.resetLiveEvents();
 
-    // 2) DevicesView starts fast polling and re-fetches on route shown
+    // 2) DevicesView fetches via api.getDevices/getDevicesFresh (no raw authFetch) and starts fast polling
     const host = document.createElement("div");
     document.body.appendChild(host);
     const root = createRoot(host);
     try {
       authFetchMock.mockClear();
+      getDevicesMock.mockClear();
+      getDevicesFreshMock.mockClear();
       await act(async () => {
         root.render(React.createElement(DevicesView));
       });
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
       });
-      const initialAuthFetches = authFetchMock.mock.calls.length;
-      expect(initialAuthFetches).toBeGreaterThanOrEqual(1);
+      expect(authFetchMock).not.toHaveBeenCalled();
+      expect(getDevicesMock.mock.calls.length + getDevicesFreshMock.mock.calls.length).toBeGreaterThanOrEqual(1);
+      const initialFreshCalls = getDevicesFreshMock.mock.calls.length;
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(FAST_POLL_MS + 50);
       });
-      expect(authFetchMock.mock.calls.length).toBeGreaterThan(initialAuthFetches);
+      expect(getDevicesFreshMock.mock.calls.length).toBeGreaterThan(initialFreshCalls);
 
       // 3) Sidebar subscribes to device wakeups and refreshes via getDevicesFresh
       getDevicesFreshMock.mockClear();

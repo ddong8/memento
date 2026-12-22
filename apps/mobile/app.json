@@ -2,7 +2,7 @@
   "expo": {
     "name": "Memento",
     "slug": "memento",
-    "version": "1.0.234",
+    "version": "1.0.235",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "primaryColor": "#6246C9",
@@ -85,13 +85,19 @@
           "android": {
             "enableMinifyInReleaseBuilds": true,
             "enableShrinkResourcesInReleaseBuilds": true,
-            "extraProguardRules": "-keep class com.ihasy.memento.** { *; }\n-keep class com.reactnativecommunity.webview.** { *; }\n-keepclassmembers class * { @android.webkit.JavascriptInterface <methods>; }\n-keep class expo.modules.** { *; }\n-keep class com.facebook.react.turbomodule.** { *; }\n-keep class androidx.core.content.FileProvider { *; }\n-dontwarn okhttp3.**\n-dontwarn okio.**\n-dontwarn javax.annotation.**\n-dontwarn org.conscrypt.**\n-dontwarn org.bouncycastle.**\n-dontwarn org.openjsse.**"
+            "useLegacyPackaging": true,
+            "enableBundleCompression": true,
+            "gifEnabled": false,
+            "webpEnabled": false,
+            "webpAnimated": false,
+            "extraProguardRules": "-keep class com.ihasy.memento.** { *; }\n-keep class com.reactnativecommunity.webview.** { *; }\n-keepclassmembers class * { @android.webkit.JavascriptInterface <methods>; }\n-keepclassmembers class * { @com.facebook.react.bridge.ReactMethod <methods>; }\n-keep class expo.modules.** { *; }\n-keep class com.facebook.react.turbomodule.** { *; }\n-keep class androidx.core.content.FileProvider { *; }\n-dontwarn okhttp3.**\n-dontwarn okio.**\n-dontwarn javax.annotation.**\n-dontwarn org.conscrypt.**\n-dontwarn org.bouncycastle.**\n-dontwarn org.openjsse.**"
           }
         }
       ],
       "./plugins/withLiveActivity.js",
       "./plugins/withAndroidSecurityAndQueries.js",
-      "./plugins/withAndroidFileShare.js"
+      "./plugins/withAndroidFileShare.js",
+      "./plugins/withAndroidReleaseOptimize.js"
     ],
     "scheme": "memento",
     "experiments": {

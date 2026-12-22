@@ -9,6 +9,7 @@ import { cacheDeletePrefixes } from "../cache";
 import type { Db } from "../db/client";
 import { conversationMessages, documents, documentVersions, projects, syncState, tools } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
+import { pgMs } from "../pytime";
 import { sessionActivity } from "./claude-session";
 import * as contentStaging from "./content-staging";
 import { jsonSessionMessagesToStore, messagesToStore, type StoredMessage } from "./conversation-parser";
@@ -564,9 +565,15 @@ export function createIngestSideEffects(): IngestSideEffects {
 
 const TOOL_LAST_SYNC_TOUCH_MS = 60_000;
 const PROJECT_UPDATED_TOUCH_MS = 60_000;
+export const DOC_VERSION_THROTTLE_MS = 30 * 60_000;
 const MAX_TOUCH_TRACK_ENTRIES = 2000;
 const lastToolSyncTouch = new Map<string, number>();
 const lastProjectUpdatedTouch = new Map<string, number>();
+const lastDocVersionWrite = new Map<string, number>();
+
+export function resetDocVersionThrottleForTests(): void {
+  lastDocVersionWrite.clear();
+}
 
 function recordTouch(map: Map<string, number>, id: string, nowMs: number): void {
   map.delete(id);
@@ -1032,7 +1039,7 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
     if (existing.category !== category && existing.category === "conversation") patch.category = category;
     if ((EMBED_CATEGORIES as readonly string[]).includes(category)) patch.embeddingStatus = "pending";
 
-    let staged = mode === "delta" && existing.category === "conversation" && (await contentStaging.shouldStage(db, docId));
+    let staged = mode === "delta" && existing.category === "conversation" && (await contentStaging.shouldStage(db, docId, redis));
     let current: string | null = null;
     if (mode === "delta" && !staged) {
       const [cRow] = await db.select({ content: documents.content }).from(documents).where(eq(documents.id, docId)).limit(1);
@@ -1040,7 +1047,7 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
       staged = existing.category === "conversation" && contentStaging.pastIndex(current);
     }
     if (staged) {
-      await contentStaging.stageDelta(db, docId, content);
+      await contentStaging.stageDelta(db, docId, content, redis);
       indexUnchanged = true;
       indexBody = null;
     } else if (mode === "delta") {
@@ -1052,7 +1059,9 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
     } else {
       patch.content = content;
       patch.contentS3Key = null;
-      await contentStaging.dropPending(db, docId);
+      if (existing.category === "conversation") {
+        await contentStaging.dropPending(db, docId, { category: existing.category, redis });
+      }
       indexBody = content;
     }
 
@@ -1092,7 +1101,17 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
       }
     }
     await db.update(documents).set(patch).where(eq(documents.id, docId));
-    await db.insert(documentVersions).values({ documentId: docId, contentHash, fileSizeBytes: fileSize });
+    // Skip delta churn in `document_versions` and throttle frequent full-file updates to >= 30 min per doc.
+    if (mode !== "delta") {
+      const nowMs = now.getTime();
+      const prevLocalMs = lastDocVersionWrite.get(docId) ?? 0;
+      const prevSyncedMs = existing.syncedAt ? (pgMs(existing.syncedAt) ?? 0) : 0;
+      const lastVerMs = Math.max(prevLocalMs, prevSyncedMs);
+      if (nowMs - lastVerMs >= DOC_VERSION_THROTTLE_MS) {
+        recordTouch(lastDocVersionWrite, docId, nowMs);
+        await db.insert(documentVersions).values({ documentId: docId, contentHash, fileSizeBytes: fileSize });
+      }
+    }
   }
 
   // Full-text index upsert

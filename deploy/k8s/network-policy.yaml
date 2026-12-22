@@ -1,6 +1,7 @@
 # Least-privilege NetworkPolicies for the memento namespace.
 # Protects Stateful data stores (postgres/redis/minio) from cross-namespace access while
-# keeping Traefik ingress (kube-system), internal service mesh, and outbound APIs working.
+# keeping Traefik ingress (kube-system), Prometheus scraping (monitoring -> api-ts:8000),
+# internal service mesh, and outbound APIs working.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -55,3 +56,22 @@ spec:
           port: 3000
         - protocol: TCP
           port: 8765
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-monitoring-scrape-to-api-ts
+spec:
+  podSelector:
+    matchLabels:
+      app: api-ts
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 8000

@@ -72,6 +72,33 @@ function cloneCachedJson<T>(value: T): T {
 
 type Log = (message: string) => void;
 
+export interface ConditionalJsonResult<T> {
+  data: T | null;
+  notModified: boolean;
+}
+
+export interface ProfileInjectionPayload {
+  version?: number | null;
+  block?: string | null;
+  targets?: string[];
+  /** Tools the completion check (guard.ts) is on for. */
+  guards?: { completion_evidence?: string[] };
+  /** The user's automatic-blueprint switch; `auto: false` takes back hooks and generated files. */
+  blueprint?: { auto?: boolean } | null;
+  /** The server's living blueprint generator (scripts/project_blueprint.mjs), for OTA sync. */
+  blueprint_generator?: { version?: number; hash?: string } | null;
+}
+
+export interface UserBlueprintPayload {
+  hash?: string;
+  markdown?: string;
+}
+
+export interface SkillInjectionPayload {
+  skills?: Record<string, unknown>[];
+  targets?: string[];
+}
+
 /** HTTP calls a device makes as itself (collector token + device id), not as the user. */
 export class IngestClient {
   private route: ServerRoute | undefined;
@@ -377,18 +404,13 @@ export class IngestClient {
   }
 
   /** The published profile block and the tools this device carries it in; null when unreachable. */
-  async fetchProfileInjection(): Promise<{
-    version?: number | null;
-    block?: string | null;
-    targets?: string[];
-    /** Tools the completion check (guard.ts) is on for. */
-    guards?: { completion_evidence?: string[] };
-    /** The user's automatic-blueprint switch; `auto: false` takes back hooks and generated files. */
-    blueprint?: { auto?: boolean } | null;
-    /** The server's living blueprint generator (scripts/project_blueprint.mjs), for OTA sync. */
-    blueprint_generator?: { version?: number; hash?: string } | null;
-  } | null> {
-    return this.getJson("/api/profile/injection");
+  async fetchProfileInjection(): Promise<ProfileInjectionPayload | null> {
+    return this.getJson<ProfileInjectionPayload>("/api/profile/injection");
+  }
+
+  /** Conditional profile injection fetch exposing HTTP 304 `notModified` metadata. */
+  async fetchProfileInjectionConditional(): Promise<ConditionalJsonResult<ProfileInjectionPayload>> {
+    return this.getJsonConditional<ProfileInjectionPayload>("/api/profile/injection");
   }
 
   /** Fetch the server's project_blueprint.mjs when it is newer than ours, preserving integrity headers. */
@@ -430,11 +452,13 @@ export class IngestClient {
   }
 
   /** Fetch the synthesized User Cognitive & Domain Blueprint (USER_BLUEPRINT.md) from the server. */
-  async fetchUserBlueprint(): Promise<{
-    hash?: string;
-    markdown?: string;
-  } | null> {
-    return this.getJson("/api/profile/blueprint");
+  async fetchUserBlueprint(): Promise<UserBlueprintPayload | null> {
+    return this.getJson<UserBlueprintPayload>("/api/profile/blueprint");
+  }
+
+  /** Conditional user blueprint fetch exposing HTTP 304 `notModified` metadata. */
+  async fetchUserBlueprintConditional(): Promise<ConditionalJsonResult<UserBlueprintPayload>> {
+    return this.getJsonConditional<UserBlueprintPayload>("/api/profile/blueprint");
   }
 
   async reportProfileInjection(version: number | null | undefined, results: Record<string, string>): Promise<void> {
@@ -442,8 +466,13 @@ export class IngestClient {
   }
 
   /** Published skills and the tools whose skills folders get them; null when unreachable. */
-  async fetchSkillInjection(): Promise<{ skills?: Record<string, unknown>[]; targets?: string[] } | null> {
-    return this.getJson("/api/skills/injection");
+  async fetchSkillInjection(): Promise<SkillInjectionPayload | null> {
+    return this.getJson<SkillInjectionPayload>("/api/skills/injection");
+  }
+
+  /** Conditional skill injection fetch exposing HTTP 304 `notModified` metadata. */
+  async fetchSkillInjectionConditional(): Promise<ConditionalJsonResult<SkillInjectionPayload>> {
+    return this.getJsonConditional<SkillInjectionPayload>("/api/skills/injection");
   }
 
   async reportSkillInjection(results: Record<string, string>): Promise<void> {
@@ -483,17 +512,17 @@ export class IngestClient {
     this.etagCache.set(path, { etag, value: cloneCachedJson(value) });
   }
 
-  private async getJson<T>(path: string): Promise<T | null> {
+  async getJsonConditional<T>(path: string): Promise<ConditionalJsonResult<T>> {
     try {
       const cached = this.etagCache.get(path);
       const res = await this.request(path, cached ? { headers: { "If-None-Match": cached.etag } } : undefined);
       if (res.status === 304) {
-        if (!cached) return null;
+        if (!cached) return { data: null, notModified: true };
         this.etagCache.delete(path);
         this.etagCache.set(path, cached);
-        return cloneCachedJson(cached.value) as T;
+        return { data: cloneCachedJson(cached.value) as T, notModified: true };
       }
-      if (!res.ok) return null;
+      if (!res.ok) return { data: null, notModified: false };
       const parsed = (await res.json()) as T;
       const etag = res.headers.get("etag")?.trim();
       if (etag) {
@@ -501,10 +530,14 @@ export class IngestClient {
       } else {
         this.etagCache.delete(path);
       }
-      return parsed;
+      return { data: parsed, notModified: false };
     } catch {
-      return null;
+      return { data: null, notModified: false };
     }
+  }
+
+  private async getJson<T>(path: string): Promise<T | null> {
+    return (await this.getJsonConditional<T>(path)).data;
   }
 }
 

@@ -34,10 +34,68 @@ export function resetNotifyDedupeForTest(): void {
 
 // Only prompt once per app session when OS notification permission is denied so users are never spammed by repeated Alerts.
 let hasPromptedForNotificationPermission = false;
+// Per-process caches avoiding redundant native IPC on every local notification:
+// - Once permission is confirmed "granted", skip repeated getPermissionsAsync() calls;
+//   if previously not granted, still re-check so enabling permissions in Settings works immediately.
+// - Once Android's "default" notification channel is configured in this process, skip repeated setNotificationChannelAsync().
+let cachedNotificationPermissionGranted = false;
+let cachedAndroidDefaultChannelReady = false;
+let androidDefaultChannelInFlight: Promise<void> | null = null;
 
 /** @internal Exposed for unit tests to reset per-session notification permission prompt state. */
 export function resetNotificationPermissionPromptForTest(): void {
   hasPromptedForNotificationPermission = false;
+  cachedNotificationPermissionGranted = false;
+}
+
+/** @internal Exposed for unit tests to reset per-process notification permission and channel caches. */
+export function resetNotificationCacheForTest(): void {
+  cachedNotificationPermissionGranted = false;
+  cachedAndroidDefaultChannelReady = false;
+  androidDefaultChannelInFlight = null;
+}
+
+async function ensureNotificationPermissionGranted(): Promise<boolean> {
+  if (cachedNotificationPermissionGranted) {
+    return true;
+  }
+  const { status: existingStatus } = await Notifications.getPermissionsAsync();
+  let finalStatus = existingStatus;
+  if (existingStatus !== "granted") {
+    const { status } = await Notifications.requestPermissionsAsync({
+      ios: IOS_NOTIFICATION_PERMISSIONS,
+    });
+    finalStatus = status;
+  }
+  if (finalStatus === "granted") {
+    cachedNotificationPermissionGranted = true;
+    hasPromptedForNotificationPermission = false;
+    return true;
+  }
+  return false;
+}
+
+async function ensureAndroidDefaultChannel(): Promise<void> {
+  if (Platform.OS !== "android" || cachedAndroidDefaultChannelReady) {
+    return;
+  }
+  if (!androidDefaultChannelInFlight) {
+    androidDefaultChannelInFlight = Notifications.setNotificationChannelAsync("default", {
+      name: "Memento 通知",
+      importance: Notifications.AndroidImportance.MAX,
+      vibrationPattern: [0, 250, 250, 250],
+      lightColor: "#6246C9",
+      enableVibrate: true,
+      showBadge: true,
+    })
+      .then(() => {
+        cachedAndroidDefaultChannelReady = true;
+      })
+      .finally(() => {
+        androidDefaultChannelInFlight = null;
+      });
+  }
+  await androidDefaultChannelInFlight;
 }
 
 // Automatically record any incoming remote (APNs / Expo) notification
@@ -82,15 +140,8 @@ export async function triggerLocalNotification(
   }
   markAsNotified(title, body, dedupeId);
   try {
-    const { status: existingStatus } = await Notifications.getPermissionsAsync();
-    let finalStatus = existingStatus;
-    if (existingStatus !== "granted") {
-      const { status } = await Notifications.requestPermissionsAsync({
-        ios: IOS_NOTIFICATION_PERMISSIONS,
-      });
-      finalStatus = status;
-    }
-    if (finalStatus !== "granted") {
+    const granted = await ensureNotificationPermissionGranted();
+    if (!granted) {
       if (!hasPromptedForNotificationPermission) {
         hasPromptedForNotificationPermission = true;
         Alert.alert(
@@ -104,18 +155,8 @@ export async function triggerLocalNotification(
       }
       return;
     }
-    hasPromptedForNotificationPermission = false;
 
-    if (Platform.OS === "android") {
-      await Notifications.setNotificationChannelAsync("default", {
-        name: "Memento 通知",
-        importance: Notifications.AndroidImportance.MAX,
-        vibrationPattern: [0, 250, 250, 250],
-        lightColor: "#6246C9",
-        enableVibrate: true,
-        showBadge: true,
-      });
-    }
+    await ensureAndroidDefaultChannel();
 
     await Notifications.scheduleNotificationAsync({
       content: {
@@ -141,24 +182,10 @@ export async function triggerLocalNotification(
 export async function registerForPushNotificationsAsync(): Promise<string | null> {
   if (Platform.OS === "web") return null;
 
-  if (Platform.OS === "android") {
-    await Notifications.setNotificationChannelAsync("default", {
-      name: "Memento 通知",
-      importance: Notifications.AndroidImportance.MAX,
-      vibrationPattern: [0, 250, 250, 250],
-      lightColor: "#6246C9",
-    });
-  }
+  await ensureAndroidDefaultChannel();
 
-  const { status: existingStatus } = await Notifications.getPermissionsAsync();
-  let finalStatus = existingStatus;
-  if (existingStatus !== "granted") {
-    const { status } = await Notifications.requestPermissionsAsync({
-      ios: IOS_NOTIFICATION_PERMISSIONS,
-    });
-    finalStatus = status;
-  }
-  if (finalStatus !== "granted") {
+  const granted = await ensureNotificationPermissionGranted();
+  if (!granted) {
     return null;
   }
 

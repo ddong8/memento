@@ -145,15 +145,18 @@ export async function auditDocument(db: Db, docId: string, repair: boolean): Pro
 }
 
 async function requestResyncs(db: Db, redis: Redis, limit = 500): Promise<number> {
+  // Predicate aligns directly with partial index `idx_message_audit_resync_pending`.
   const rows = (await db.execute(sql`
     SELECT a.document_id, d.machine_id, d.tool_id, d.relative_path
     FROM message_audit a
     JOIN documents d ON d.id = a.document_id
     JOIN machines m ON m.id = d.machine_id
-    WHERE (a.detail->>'truncated' IS NOT NULL OR a.detail->>'unvouched' IS NOT NULL
-           OR a.detail->>'ahead' IS NOT NULL
-           OR (a.outcome = 'too_big' AND EXISTS (SELECT 1 FROM conversation_messages cm WHERE cm.document_id = a.document_id)))
-      AND a.detail->>'resync_requested_at' IS NULL
+    WHERE a.detail->>'resync_requested_at' IS NULL
+      AND (a.detail ?| array['truncated','unvouched','ahead'] OR a.outcome = 'too_big')
+      AND (
+        a.detail ?| array['truncated','unvouched','ahead']
+        OR EXISTS (SELECT 1 FROM conversation_messages cm WHERE cm.document_id = a.document_id)
+      )
       AND m.collect_status->>'reported_at' IS NOT NULL
     ORDER BY a.checked_at
     LIMIT ${limit}
@@ -179,13 +182,12 @@ async function requestResyncs(db: Db, redis: Redis, limit = 500): Promise<number
       continue;
     }
     const nowIso = new Date().toISOString().replace("Z", "+00:00");
-    for (const f of files) {
-      await db.execute(sql`
-        UPDATE message_audit
-        SET detail = detail || jsonb_build_object('resync_requested_at', CAST(${nowIso} AS text))
-        WHERE document_id = ${f.docId}::uuid
-      `);
-    }
+    const docIdsLit = `{${files.map((f) => f.docId).join(",")}}`;
+    await db.execute(sql`
+      UPDATE message_audit
+      SET detail = detail || jsonb_build_object('resync_requested_at', CAST(${nowIso} AS text))
+      WHERE document_id = ANY(${docIdsLit}::uuid[])
+    `);
     asked += files.length;
   }
   return asked;

@@ -3,7 +3,10 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
-import { getApiBase, authFetch, api, type ProfileState } from "@/lib/api-client";
+import { getApiBase, api, type ProfileState } from "@/lib/api-client";
+import { apiFetch } from "@/lib/api/http";
+import { dedupeFetch } from "@/lib/request-dedupe";
+import { registerAskCacheCleanup } from "@/lib/ask/cache-reset";
 import { logWebDiag } from "@/lib/diag-log";
 import { type EntityDetail, fetchEntityDetail, findEntityDetail, type MemoryGet, parseScenario } from "@/lib/memory-entity";
 import { Icon } from "@/components/aurora/Icon";
@@ -47,6 +50,30 @@ interface CachedMemoryData {
 
 let cachedMemoryData: CachedMemoryData | null = null;
 
+function ensureCachedMemoryData(): CachedMemoryData {
+  if (!cachedMemoryData) {
+    cachedMemoryData = {
+      nodes: [],
+      edges: [],
+      stats: null,
+      profileState: null,
+      memoryTree: [],
+      markdownContent: "",
+    };
+  }
+  return cachedMemoryData;
+}
+
+/** Clear module-level memory page cache on logout, account switch, or API base switch. */
+export function clearMemoryClientCache(): void {
+  cachedMemoryData = null;
+}
+
+registerAskCacheCleanup(clearMemoryClientCache);
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("memento_api_base_changed", clearMemoryClientCache);
+}
+
 interface MemoryStats {
   entities: number;
   relations: number;
@@ -55,9 +82,23 @@ interface MemoryStats {
   entity_types: Record<string, number>;
 }
 
-const getMemory: MemoryGet = (path) => authFetch(`${getApiBase()}${path}`);
+const getMemory: MemoryGet = async (path) => {
+  try {
+    const data = await dedupeFetch(
+      `get:${getApiBase()}${path}`,
+      () => apiFetch<unknown>(path),
+      5_000,
+    );
+    return new Response(JSON.stringify(data), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  } catch {
+    return new Response(null, { status: 500 });
+  }
+};
 
-interface MemoryTreeNode {
+export interface MemoryTreeNode {
   id: string;
   name: string;
   title?: string;
@@ -69,6 +110,37 @@ interface MemoryTreeNode {
   confidence?: number;
   source?: string;
   children?: MemoryTreeNode[];
+}
+
+/** Lightweight structural equality check for core memory trees (avoids JSON.stringify allocations). */
+export function areMemoryTreesEqual(
+  a: readonly MemoryTreeNode[],
+  b: readonly MemoryTreeNode[],
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (
+      x.id !== y.id ||
+      x.name !== y.name ||
+      x.title !== y.title ||
+      x.category !== y.category ||
+      x.tree_path !== y.tree_path ||
+      x.is_folder !== y.is_folder ||
+      x.key !== y.key ||
+      x.content !== y.content ||
+      x.confidence !== y.confidence ||
+      x.source !== y.source
+    ) {
+      return false;
+    }
+    const xc = x.children ?? [];
+    const yc = y.children ?? [];
+    if (!areMemoryTreesEqual(xc, yc)) return false;
+  }
+  return true;
 }
 
 const TYPE_COLORS: Record<string, string> = {
@@ -174,16 +246,17 @@ export default function MemoryPage() {
   // 1. Load Tree Data when selectedDimension changes
   useEffect(() => {
     let cancelled = false;
-    const param = selectedDimension ? `?category=${selectedDimension}` : "";
-    authFetch(`${getApiBase()}/api/memory/core/tree${param}`)
-      .then((res) => res.json())
+    const param = selectedDimension ? `?category=${encodeURIComponent(selectedDimension)}` : "";
+    const path = `/api/memory/core/tree${param}`;
+    dedupeFetch(
+      `get:${getApiBase()}${path}`,
+      () => apiFetch<{ tree?: MemoryTreeNode[] }>(path),
+      5_000,
+    )
       .then((data) => {
         if (cancelled) return;
-        const tree: MemoryTreeNode[] = data.tree || [];
-        setMemoryTree((prev) => {
-          if (JSON.stringify(prev) === JSON.stringify(tree)) return prev;
-          return tree;
-        });
+        const tree: MemoryTreeNode[] = data?.tree || [];
+        setMemoryTree((prev) => (areMemoryTreesEqual(prev, tree) ? prev : tree));
         const paths = new Set<string>();
         tree.forEach((r) => {
           if (r.tree_path) paths.add(r.tree_path);
@@ -193,18 +266,7 @@ export default function MemoryPage() {
         });
         setExpandedPaths(paths);
         if (!selectedDimension) {
-          if (cachedMemoryData) {
-            cachedMemoryData.memoryTree = tree;
-          } else {
-            cachedMemoryData = {
-              nodes: [],
-              edges: [],
-              stats: null,
-              profileState: null,
-              memoryTree: tree,
-              markdownContent: "",
-            };
-          }
+          ensureCachedMemoryData().memoryTree = tree;
         }
       })
       .catch((err) => {
@@ -221,18 +283,22 @@ export default function MemoryPage() {
   // 2. Load Graph Data (with Shallow Diffing to Avoid Recreating WebGL Scene)
   useEffect(() => {
     let cancelled = false;
-    const params = filterType ? `?entity_type=${filterType}&limit=200` : "?limit=200";
-    authFetch(`${getApiBase()}/api/memory/graph${params}`)
-      .then((res) => res.json())
+    const params = filterType ? `?entity_type=${encodeURIComponent(filterType)}&limit=200` : "?limit=200";
+    const path = `/api/memory/graph${params}`;
+    dedupeFetch(
+      `get:${getApiBase()}${path}`,
+      () => apiFetch<{ nodes?: GalaxyNode[]; edges?: GalaxyEdge[] }>(path),
+      5_000,
+    )
       .then((data) => {
         if (cancelled) return;
-        const graphNodes: GalaxyNode[] = (data.nodes || []).map((n: GalaxyNode) => ({
+        const graphNodes: GalaxyNode[] = (data?.nodes || []).map((n: GalaxyNode) => ({
           id: String(n.id),
           name: n.name || "未命名节点",
           type: n.type || "default",
           summary: n.summary || null,
         }));
-        const graphEdges: GalaxyEdge[] = (data.edges || []).map((e: GalaxyEdge) => ({
+        const graphEdges: GalaxyEdge[] = (data?.edges || []).map((e: GalaxyEdge) => ({
           source: String(e.source),
           target: String(e.target),
           type: e.type || "relates_to",
@@ -270,19 +336,9 @@ export default function MemoryPage() {
         });
 
         if (!filterType) {
-          if (cachedMemoryData) {
-            cachedMemoryData.nodes = graphNodes;
-            cachedMemoryData.edges = graphEdges;
-          } else {
-            cachedMemoryData = {
-              nodes: graphNodes,
-              edges: graphEdges,
-              stats: null,
-              profileState: null,
-              memoryTree: [],
-              markdownContent: "",
-            };
-          }
+          const entry = ensureCachedMemoryData();
+          entry.nodes = graphNodes;
+          entry.edges = graphEdges;
         }
       })
       .catch((err) => {
@@ -293,15 +349,19 @@ export default function MemoryPage() {
     };
   }, [filterType]);
 
-  // 3. Initial Mount: stats, profile, and MEMORY.md
+  // 3. Initial Mount: stats & profile (MEMORY.md is lazy-loaded only when the markdown tab opens)
   useEffect(() => {
     let cancelled = false;
-    authFetch(`${getApiBase()}/api/memory/stats`)
-      .then((r) => r.json())
+    const statsPath = "/api/memory/stats";
+    dedupeFetch(
+      `get:${getApiBase()}${statsPath}`,
+      () => apiFetch<MemoryStats>(statsPath),
+      5_000,
+    )
       .then((s) => {
         if (cancelled) return;
         setStats(s);
-        if (cachedMemoryData) cachedMemoryData.stats = s;
+        ensureCachedMemoryData().stats = s;
       })
       .catch((err) => {
         logWebDiag("memory.stats_load_failed", err);
@@ -311,20 +371,32 @@ export default function MemoryPage() {
       .then((p) => {
         if (cancelled) return;
         setProfileState(p);
-        if (cachedMemoryData) cachedMemoryData.profileState = p;
+        ensureCachedMemoryData().profileState = p;
       })
       .catch((err) => {
         logWebDiag("memory.profile_load_failed", err);
       });
-    authFetch(`${getApiBase()}/api/memory/core/markdown`)
-      .then((res) => res.json())
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // 4. Lazy-load MEMORY.md only when the user actually opens the markdown tab
+  useEffect(() => {
+    if (activeTab !== "markdown") return;
+    if (cachedMemoryData?.markdownContent) return;
+    let cancelled = false;
+    const path = "/api/memory/core/markdown";
+    dedupeFetch(
+      `get:${getApiBase()}${path}`,
+      () => apiFetch<{ markdown?: string } | string>(path),
+      5_000,
+    )
       .then((data) => {
         if (cancelled) return;
-        const md = data.markdown || data || "";
+        const md = typeof data === "string" ? data : (data?.markdown || "");
         setMarkdownContent(md);
-        if (cachedMemoryData) {
-          cachedMemoryData.markdownContent = md;
-        }
+        ensureCachedMemoryData().markdownContent = md;
       })
       .catch(() => {
         if (!cancelled) setMarkdownContent("未能获取 MEMORY.md 全文");
@@ -335,7 +407,7 @@ export default function MemoryPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [activeTab]);
 
   // 5. Select & Fetch Entity Detail
   const handleSelectNode = async (node: GalaxyNode | null) => {

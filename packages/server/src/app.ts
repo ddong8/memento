@@ -61,7 +61,7 @@ import { accessLogEnabled, logLine, shouldLogRequest } from "./access-log";
 import { metrics } from "./services/metrics";
 import { logServerDiagIfUnexpected } from "./diag-log";
 
-function skipStreamMiddleware(path: string): boolean {
+export function skipStreamMiddleware(path: string): boolean {
   return (
     path === "/api/events/stream" ||
     path === "/api/ask" ||
@@ -69,7 +69,11 @@ function skipStreamMiddleware(path: string): boolean {
     path.startsWith("/api/media/upload/") ||
     path.startsWith("/api/media/file/") ||
     path.startsWith("/api/media/video/") ||
+    path.startsWith("/api/media/image/") ||
     path.startsWith("/api/media/public/") ||
+    path === "/api/data/export" ||
+    path === "/api/system/update/download" ||
+    (path.startsWith("/api/system/update/") && path !== "/api/system/update/check") ||
     path.endsWith("/stream") ||
     path.includes("/files/stream") ||
     path.startsWith("/api/preview/t/") ||

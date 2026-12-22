@@ -38,10 +38,19 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
     let toolName: String?
   }
 
+  private struct DefaultsSnapshot: Equatable {
+    let server: String
+    let credSyncTs: String
+    let webSseHealthy: Bool
+    let rawQueue: String
+    let rawCmd: String
+  }
+
   private let logger = Logger(subsystem: "com.ihasy.memento", category: "LiveActivity")
   private let stateLock = NSLock()
   private var lastHandledCmdSeq: Int64 = 0
   private var lastHandledCmdTs: Double = 0
+  private var lastDefaultsSnapshot: DefaultsSnapshot?
   private var observedActivityIds = Set<String>()
   private var replacingActivityIds = Set<String>()
   private var lastContentByActivityId: [String: CachedContentSignature] = [:]
@@ -53,11 +62,15 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
   private var isSyncingRuns = false
   private var commandQueue: [[String: Any]] = []
   private var isDrainingCommands = false
+  private var isForegroundActive = false
   private var pollTimer: Timer?
   private var currentPollIntervalSec: TimeInterval = 0
 
   public override init() {
     super.init()
+    if Thread.isMainThread {
+      isForegroundActive = UIApplication.shared.applicationState == .active
+    }
     purgeStalePersistedCommands()
     NotificationCenter.default.addObserver(
       self,
@@ -87,9 +100,32 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
     return (isActive && sseHealthy) ? Self.pollIntervalSseHealthySec : Self.pollIntervalFallbackSec
   }
 
+  private func stopPollTimer() {
+    let apply = { [weak self] in
+      guard let self = self else { return }
+      self.pollTimer?.invalidate()
+      self.pollTimer = nil
+      self.currentPollIntervalSec = 0
+    }
+    if Thread.isMainThread {
+      apply()
+    } else {
+      DispatchQueue.main.async(execute: apply)
+    }
+  }
+
   private func reschedulePollTimerIfNeeded() {
     let apply = { [weak self] in
       guard let self = self else { return }
+      self.stateLock.lock()
+      let activeFlag = self.isForegroundActive
+      self.stateLock.unlock()
+      guard activeFlag && UIApplication.shared.applicationState == .active else {
+        self.pollTimer?.invalidate()
+        self.pollTimer = nil
+        self.currentPollIntervalSec = 0
+        return
+      }
       let desired = self.desiredPollIntervalSec()
       if self.pollTimer != nil && self.currentPollIntervalSec == desired {
         return
@@ -196,13 +232,19 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
   }
 
   @objc private func onAppDidBecomeActive() {
+    stateLock.lock()
+    isForegroundActive = true
+    stateLock.unlock()
     reschedulePollTimerIfNeeded()
     // Avoid racing JS refreshSessionToken with an expired JWT on foreground resume;
     // JS refreshes/validates the token, persists to Keychain, and signals sync via memento_cred_sync_ts.
   }
 
   @objc private func onAppWillResignActive() {
-    reschedulePollTimerIfNeeded()
+    stateLock.lock()
+    isForegroundActive = false
+    stateLock.unlock()
+    stopPollTimer()
     // Give any in-flight command queue drain or token upload a brief background execution window
     // so swiping out of the app right after starting a task never truncates Activity.request / token upload.
     var bgTaskId: UIBackgroundTaskIdentifier = .invalid
@@ -489,48 +531,71 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
   }
 
   @objc private func onDefaultsChanged() {
-    reschedulePollTimerIfNeeded()
-
     let defaults = UserDefaults.standard
-    if let server = defaults.string(forKey: "memento_server"),
-       !server.isEmpty,
-       let syncTs = defaults.string(forKey: "memento_cred_sync_ts"),
-       !syncTs.isEmpty,
-       let token = readAuthToken(),
-       !token.isEmpty {
-      let credKey = "\\(server)|\\(token)|\\(syncTs)"
-      var shouldSync = false
-      stateLock.lock()
-      if lastSyncedCredKey != credKey {
-        lastSyncedCredKey = credKey
-        shouldSync = true
-      }
+    let server = defaults.string(forKey: "memento_server") ?? ""
+    let syncTs = defaults.string(forKey: "memento_cred_sync_ts") ?? ""
+    let webSseHealthy = defaults.bool(forKey: "memento_web_sse_healthy")
+    let rawQueue = defaults.string(forKey: "memento_live_activity_queue") ?? ""
+    let rawCmd = defaults.string(forKey: "memento_live_activity_cmd") ?? ""
+
+    // Cheap dirty check before touching Keychain IPC or JSON parsing on unrelated UserDefaults broadcasts.
+    let snapshot = DefaultsSnapshot(
+      server: server,
+      credSyncTs: syncTs,
+      webSseHealthy: webSseHealthy,
+      rawQueue: rawQueue,
+      rawCmd: rawCmd
+    )
+    stateLock.lock()
+    let prev = lastDefaultsSnapshot
+    if prev == snapshot {
       stateLock.unlock()
-      if shouldSync {
-        flushCachedPushToStartTokenIfReady()
-        syncWithActiveServerRuns()
+      return
+    }
+    lastDefaultsSnapshot = snapshot
+    stateLock.unlock()
+
+    if prev == nil || prev?.webSseHealthy != webSseHealthy {
+      reschedulePollTimerIfNeeded()
+    }
+
+    if !server.isEmpty && !syncTs.isEmpty && (prev?.server != server || prev?.credSyncTs != syncTs) {
+      if let token = readAuthToken(), !token.isEmpty {
+        let credKey = "\\(server)|\\(token)|\\(syncTs)"
+        var shouldSync = false
+        stateLock.lock()
+        if lastSyncedCredKey != credKey {
+          lastSyncedCredKey = credKey
+          shouldSync = true
+        }
+        stateLock.unlock()
+        if shouldSync {
+          flushCachedPushToStartTokenIfReady()
+          syncWithActiveServerRuns()
+        }
       }
     }
 
-    if let rawQueue = defaults.string(forKey: "memento_live_activity_queue"),
-       !rawQueue.isEmpty,
-       let data = rawQueue.data(using: .utf8),
-       let items = try? JSONSerialization.jsonObject(with: data, options: []) as? [[String: Any]] {
-      var accepted: [[String: Any]] = []
-      for item in items {
-        if acceptAndRecordCommand(item) {
-          accepted.append(item)
+    if !rawQueue.isEmpty {
+      if prev?.rawQueue != rawQueue,
+         let data = rawQueue.data(using: .utf8),
+         let items = try? JSONSerialization.jsonObject(with: data, options: []) as? [[String: Any]] {
+        var accepted: [[String: Any]] = []
+        for item in items {
+          if acceptAndRecordCommand(item) {
+            accepted.append(item)
+          }
         }
-      }
-      if !accepted.isEmpty {
-        enqueueCommands(accepted)
+        if !accepted.isEmpty {
+          enqueueCommands(accepted)
+        }
       }
       return
     }
 
-    guard let raw = defaults.string(forKey: "memento_live_activity_cmd"),
-          !raw.isEmpty,
-          let data = raw.data(using: .utf8),
+    guard !rawCmd.isEmpty,
+          prev?.rawCmd != rawCmd,
+          let data = rawCmd.data(using: .utf8),
           let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] else {
       return
     }
@@ -850,4 +915,7 @@ function withLiveActivityPlugin(config) {
   return config;
 }
 
-module.exports = createRunOncePlugin(withLiveActivityPlugin, PKG_NAME, PKG_VERSION);
+const plugin = createRunOncePlugin(withLiveActivityPlugin, PKG_NAME, PKG_VERSION);
+plugin.MANAGER_SWIFT = MANAGER_SWIFT;
+
+module.exports = plugin;

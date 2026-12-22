@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fmt, useI18n } from "@/lib/i18n";
 import { useNow } from "@/lib/use-now";
-import { getApiBase, authFetch } from "@/lib/api-client";
+import { api, authFetch, getApiBase, invalidateApiCache } from "@/lib/api-client";
+import { apiFetch } from "@/lib/api/http";
+import { dedupeFetch, invalidateDedupeKey } from "@/lib/request-dedupe";
 import { createDeviceWarmupGuard, startDevicePolling, subscribeDeviceWakeups } from "@/lib/ask/device-polling";
 import { onLiveEvent } from "@/lib/live-events";
 import { useRouteShown } from "@/components/layout/RouteKeepAlive";
@@ -52,6 +54,20 @@ export interface Device {
 }
 
 const MCP_TOOL_LABELS: Record<string, string> = { claude_code: "Claude Code", codex: "Codex", antigravity: "Antigravity", cursor: "Cursor" };
+const DISCOVERY_CONCURRENCY = 3;
+const UPDATE_CHECK_TTL_MS = 5 * 60_000;
+const DISCOVERY_CACHE_TTL_MS = 30_000;
+
+/** Detect the desktop update platform for the current browser; returns null on mobile or unknown environments. */
+export function detectDeviceUpdatePlatform(): "darwin" | "windows" | "linux" | null {
+  if (typeof navigator === "undefined") return null;
+  const ua = (navigator.userAgent || "").toLowerCase();
+  if (/iphone|ipad|ipod|android/.test(ua)) return null;
+  if (ua.includes("win")) return "windows";
+  if (ua.includes("mac")) return "darwin";
+  if (ua.includes("linux")) return "linux";
+  return null;
+}
 
 /** a < b, comparing dotted numbers (1.0.175 < 1.0.179). */
 export function versionBehind(a: string | null | undefined, b: string | null | undefined): boolean {
@@ -97,16 +113,29 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
   const [loaded, setLoaded] = useState(false);
   // The latest release, to mark devices still on an older one (they install it by themselves when idle)
   const [latestVersion, setLatestVersion] = useState<string | null>(null);
+  const hasVersionedDevice = devices.some(
+    (d) => !d.is_archived && Boolean(d.collector_version) && !d.collector_version!.startsWith("node-"),
+  );
   useEffect(() => {
+    if (!hasVersionedDevice || latestVersion) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    const plat = detectDeviceUpdatePlatform();
+    if (!plat) return;
     let alive = true;
-    authFetch(`${getApiBase()}/api/system/update/check?platform=windows&version=0.0.0`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j: { latest_version?: string } | null) => alive && j?.latest_version && setLatestVersion(j.latest_version))
+    const path = `/api/system/update/check?platform=${encodeURIComponent(plat)}&version=0.0.0`;
+    dedupeFetch(
+      `get:${getApiBase()}${path}`,
+      () => apiFetch<{ latest_version?: string }>(path),
+      UPDATE_CHECK_TTL_MS,
+    )
+      .then((j) => {
+        if (alive && j?.latest_version) setLatestVersion(j.latest_version);
+      })
       .catch((err) => { logWebDiagIfUnexpected("DevicesView:DevicesView", err); });
     return () => {
       alive = false;
     };
-  }, []);
+  }, [hasVersionedDevice, latestVersion]);
   const [discoveries, setDiscoveries] = useState<Record<string, Record<string, { root?: string }>>>({});
   const { t, locale } = useI18n();
   const timeAgo = useTimeAgo(t);
@@ -121,39 +150,96 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
   const devicesRef = useRef<Device[]>([]);
   const localDesktopDeviceIdRef = useRef<string | null>(null);
   const discoveriesRef = useRef<Record<string, Record<string, { root?: string }>>>({});
+  const fetchedDiscoveryIdsRef = useRef<Set<string>>(new Set());
+  const pendingDiscoveryIdsRef = useRef<Set<string>>(new Set());
+  const discoveryQueueRef = useRef<string[]>([]);
+  const activeDiscoveryCountRef = useRef<number>(0);
+  const mountedRef = useRef<boolean>(true);
 
-  const fetchDiscoveryForDevice = useCallback((deviceRowId: string) => {
-    authFetch(`${getApiBase()}/api/devices/${deviceRowId}/discovery`, { cache: "no-store" })
-      .then((r) => r.json())
-      .then((disc) => {
-        const tools = disc.tools || {};
-        discoveriesRef.current = { ...discoveriesRef.current, [deviceRowId]: tools };
-        setDiscoveries((prev) => ({ ...prev, [deviceRowId]: tools }));
-      })
-      .catch((err) => { logWebDiagIfUnexpected("DevicesView:DevicesView:L132", err); });
+  useEffect(() => {
+    mountedRef.current = true;
+    const pendingIds = pendingDiscoveryIdsRef.current;
+    return () => {
+      mountedRef.current = false;
+      discoveryQueueRef.current = [];
+      pendingIds.clear();
+    };
   }, []);
 
-  const applyDevices = useCallback((devs: Device[]) => {
-    devicesRef.current = devs;
-    setDevices(devs);
-    setLoaded(true);
-    for (const d of devs) {
-      const cached = discoveriesRef.current[d.id];
-      if (!cached || Object.keys(cached).length === 0) {
-        fetchDiscoveryForDevice(d.id);
+  const pumpDiscoveryQueue = useCallback(() => {
+    const pump = () => {
+      while (
+        mountedRef.current &&
+        activeDiscoveryCountRef.current < DISCOVERY_CONCURRENCY &&
+        discoveryQueueRef.current.length > 0
+      ) {
+        const deviceRowId = discoveryQueueRef.current.shift()!;
+        activeDiscoveryCountRef.current += 1;
+        const path = `/api/devices/${encodeURIComponent(deviceRowId)}/discovery`;
+        dedupeFetch(
+          `get:${getApiBase()}${path}`,
+          () => apiFetch<{ tools?: Record<string, { root?: string }> }>(path),
+          DISCOVERY_CACHE_TTL_MS,
+        )
+          .then((disc) => {
+            fetchedDiscoveryIdsRef.current.add(deviceRowId);
+            const tools = disc?.tools || {};
+            discoveriesRef.current = { ...discoveriesRef.current, [deviceRowId]: tools };
+            if (mountedRef.current) {
+              setDiscoveries((prev) => ({ ...prev, [deviceRowId]: tools }));
+            }
+          })
+          .catch((err) => { logWebDiagIfUnexpected("DevicesView:DevicesView:L132", err); })
+          .finally(() => {
+            pendingDiscoveryIdsRef.current.delete(deviceRowId);
+            activeDiscoveryCountRef.current = Math.max(0, activeDiscoveryCountRef.current - 1);
+            pump();
+          });
       }
-    }
-  }, [fetchDiscoveryForDevice]);
+    };
+    pump();
+  }, []);
 
-  const fetchDevicesList = useCallback(async (includeArch: boolean): Promise<Device[]> => {
-    const r = await authFetch(`${getApiBase()}/api/devices?include_archived=${includeArch}`, { cache: "no-store" });
-    const devs = (await r.json()) as Device[];
+  const enqueueDiscoveryFetches = useCallback(
+    (devs: Device[]) => {
+      for (const d of devs) {
+        if (d.is_archived) continue;
+        if (fetchedDiscoveryIdsRef.current.has(d.id) || pendingDiscoveryIdsRef.current.has(d.id)) continue;
+        pendingDiscoveryIdsRef.current.add(d.id);
+        discoveryQueueRef.current.push(d.id);
+      }
+      pumpDiscoveryQueue();
+    },
+    [pumpDiscoveryQueue],
+  );
+
+  const applyDevices = useCallback(
+    (devs: Device[]) => {
+      devicesRef.current = devs;
+      setDevices(devs);
+      setLoaded(true);
+      enqueueDiscoveryFetches(devs);
+    },
+    [enqueueDiscoveryFetches],
+  );
+
+  const fetchDevicesList = useCallback(async (includeArch: boolean, preferFresh = true): Promise<Device[]> => {
+    if (!includeArch) {
+      const devs = (await (preferFresh ? api.getDevicesFresh() : api.getDevices())) as unknown as Device[];
+      return Array.isArray(devs) ? devs : [];
+    }
+    const path = "/api/devices?include_archived=true";
+    const devs = await dedupeFetch(
+      `${preferFresh ? "fresh" : "get"}:${getApiBase()}${path}`,
+      () => apiFetch<Device[]>(path, preferFresh ? { skipCache: true, dedupInflight: true } : undefined),
+      preferFresh ? 0 : 3_000,
+    );
     return Array.isArray(devs) ? devs : [];
   }, []);
 
   const fetchDevices = useCallback(
-    (includeArch: boolean = showArchived) => {
-      fetchDevicesList(includeArch)
+    (includeArch: boolean = showArchived, preferFresh = false) => {
+      fetchDevicesList(includeArch, preferFresh)
         .then((devs) => applyDevices(devs))
         .catch((err) => {
           console.error(err);
@@ -164,9 +250,9 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
   );
 
   useEffect(() => {
-    fetchDevices(showArchived);
+    fetchDevices(showArchived, false);
     const stopPolling = startDevicePolling({
-      fetch: () => fetchDevicesList(showArchived),
+      fetch: () => fetchDevicesList(showArchived, true),
       current: () => devicesRef.current,
       apply: applyDevices,
       shouldPollFast: createDeviceWarmupGuard({
@@ -180,20 +266,23 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
         }),
     });
     const offDiscovery = onLiveEvent("device_discovery", () => {
+      invalidateDedupeKey("/discovery");
+      invalidateApiCache("/discovery");
       discoveriesRef.current = {};
-      for (const d of devicesRef.current) {
-        fetchDiscoveryForDevice(d.id);
-      }
+      fetchedDiscoveryIdsRef.current.clear();
+      pendingDiscoveryIdsRef.current.clear();
+      discoveryQueueRef.current = [];
+      enqueueDiscoveryFetches(devicesRef.current);
     });
     return () => {
       stopPolling();
       offDiscovery();
     };
-  }, [applyDevices, fetchDevices, fetchDevicesList, fetchDiscoveryForDevice, showArchived]);
+  }, [applyDevices, enqueueDiscoveryFetches, fetchDevices, fetchDevicesList, showArchived]);
 
   // /devices stays mounted via RouteKeepAlive: refresh immediately whenever the user switches back to it
   useRouteShown(() => {
-    fetchDevices(showArchived);
+    fetchDevices(showArchived, true);
   });
 
   const handleUnbindKeepData = async (d: Device) => {
@@ -204,6 +293,7 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
         const msg = await res.text();
         throw new Error(msg || `HTTP ${res.status}`);
       }
+      invalidateApiCache("/api/devices");
       if (showArchived) {
         setDevices((prev) => prev.map((x) => (x.id === d.id ? { ...x, is_archived: true, online: false } : x)));
       } else {
@@ -229,6 +319,7 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
         const msg = await res.text();
         throw new Error(msg || `HTTP ${res.status}`);
       }
+      invalidateApiCache("/api/devices");
       setDevices((prev) => prev.filter((x) => x.id !== d.id));
       setModalTarget(null);
     } catch (e: unknown) {
@@ -250,6 +341,7 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
         const msg = await res.text();
         throw new Error(msg || `HTTP ${res.status}`);
       }
+      invalidateApiCache("/api/devices");
       setDevices((prev) => prev.map((x) => (x.id === d.id ? { ...x, is_archived: false } : x)));
     } catch (e: unknown) {
       await alertDialog({

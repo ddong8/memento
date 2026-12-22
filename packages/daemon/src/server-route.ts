@@ -113,9 +113,12 @@ export class ServerRoute {
  */
 export function hostFetch(
   url: string,
-  init: { method?: string; headers?: Record<string, string>; body?: string | Uint8Array; timeoutMs?: number },
+  init: { method?: string; headers?: Record<string, string>; body?: string | Uint8Array; timeoutMs?: number; signal?: AbortSignal },
   host: string,
 ): Promise<Response> {
+  if (init.signal?.aborted) {
+    return Promise.reject(init.signal.reason instanceof Error ? init.signal.reason : new Error("LAN request aborted"));
+  }
   const u = new URL(url);
   return new Promise((resolve, reject) => {
     const req = http.request(
@@ -134,8 +137,12 @@ export function hostFetch(
       (res) => {
         const chunks: Buffer[] = [];
         res.on("data", (c: Buffer) => chunks.push(c));
-        res.on("error", reject);
+        res.on("error", (err) => {
+          init.signal?.removeEventListener("abort", onAbort);
+          reject(err);
+        });
         res.on("end", () => {
+          init.signal?.removeEventListener("abort", onAbort);
           const status = res.statusCode ?? 502;
           const headers = new Headers();
           for (const [k, v] of Object.entries(res.headers)) if (v !== undefined) headers.set(k, Array.isArray(v) ? v.join(", ") : v);
@@ -144,8 +151,13 @@ export function hostFetch(
         });
       },
     );
+    const onAbort = () => req.destroy(init.signal?.reason instanceof Error ? init.signal.reason : new Error("LAN request aborted"));
+    init.signal?.addEventListener("abort", onAbort, { once: true });
     req.on("timeout", () => req.destroy(new Error("LAN request timed out")));
-    req.on("error", reject);
+    req.on("error", (err) => {
+      init.signal?.removeEventListener("abort", onAbort);
+      reject(err);
+    });
     if (init.body !== undefined) req.write(init.body);
     req.end();
   });
@@ -157,19 +169,24 @@ export function hostFetch(
  */
 export function streamHostDownload(
   url: string,
-  init: { headers?: Record<string, string>; idleTimeoutMs?: number; maxBytes: number },
+  init: { headers?: Record<string, string>; idleTimeoutMs?: number; maxBytes: number; signal?: AbortSignal },
   host: string,
   destPath: string,
 ): Promise<number> {
+  if (init.signal?.aborted) {
+    return Promise.reject(init.signal.reason instanceof Error ? init.signal.reason : new Error("LAN download aborted"));
+  }
   const u = new URL(url);
   const idleTimeoutMs = init.idleTimeoutMs ?? 60_000;
   const tmpPath = `${destPath}.tmp.${randomBytes(4).toString("hex")}`;
   return new Promise((resolve, reject) => {
     let settled = false;
     let ws: ReturnType<typeof createWriteStream> | null = null;
+    const cleanupSignal = () => init.signal?.removeEventListener("abort", onAbort);
     const fail = (err: Error) => {
       if (settled) return;
       settled = true;
+      cleanupSignal();
       try {
         ws?.destroy();
       } catch (err) {
@@ -228,6 +245,7 @@ export function streamHostDownload(
               .then(() => {
                 if (settled) return;
                 settled = true;
+                cleanupSignal();
                 resolve(written);
               })
               .catch((err) => fail(err instanceof Error ? err : new Error(String(err))));
@@ -235,6 +253,12 @@ export function streamHostDownload(
         });
       },
     );
+    const onAbort = () => {
+      const err = init.signal?.reason instanceof Error ? init.signal.reason : new Error("LAN download aborted");
+      req.destroy(err);
+      fail(err);
+    };
+    init.signal?.addEventListener("abort", onAbort, { once: true });
     req.on("timeout", () => {
       req.destroy(new Error("LAN download timed out"));
     });

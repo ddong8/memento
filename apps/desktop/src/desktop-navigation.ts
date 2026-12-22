@@ -138,6 +138,8 @@ export async function loadAppUrlWithRetry(opts: {
   hasToken: boolean;
   serverOrigin: () => string;
   handoffUrl: (route: string) => Promise<string | undefined>;
+  skipHandoff?: boolean;
+  onDirectLoad?: (route: string) => void;
   isCurrentServerUrl: (url: string) => boolean;
   loadOfflinePage: () => Promise<void>;
   loadTimeoutMs?: number;
@@ -149,7 +151,16 @@ export async function loadAppUrlWithRetry(opts: {
     lastRoute: opts.lastRoute,
     hasToken: opts.hasToken,
   });
-  const url = (await opts.handoffUrl(route)) ?? `${opts.serverOrigin()}${route}`;
+  const shouldSkipHandoff = Boolean(opts.skipHandoff) || !opts.hasToken || route === "/auth/login";
+  let url: string;
+  if (shouldSkipHandoff) {
+    if (opts.hasToken && route !== "/auth/login") {
+      opts.onDirectLoad?.(route);
+    }
+    url = `${opts.serverOrigin()}${route}`;
+  } else {
+    url = (await opts.handoffUrl(route)) ?? `${opts.serverOrigin()}${route}`;
+  }
   const loadTimeoutMs = opts.loadTimeoutMs ?? LOAD_URL_TIMEOUT_MS;
   for (let attempt = 0; attempt < 3; attempt++) {
     const w = opts.getWindow();
@@ -580,6 +591,7 @@ export async function performStandaloneRecoverySwitch(
 
 /** Gracefully stops background services on quit, skipping embedded PG stop when embedded mode was never activated in this session. */
 export async function shutdownDesktopServices(deps: {
+  flushPendingRoute?: () => Promise<unknown>;
   stopNotifications: () => void;
   disposeFrontmostWatcher: () => void;
   stopMobileConnect: () => Promise<unknown>;
@@ -591,6 +603,9 @@ export async function shutdownDesktopServices(deps: {
   deps.stopNotifications();
   deps.disposeFrontmostWatcher();
   const tasks: Promise<unknown>[] = [deps.stopMobileConnect().catch(() => {})];
+  if (deps.flushPendingRoute) {
+    tasks.push(deps.flushPendingRoute().catch(() => {}));
+  }
   if (deps.daemonMode === "running" || deps.daemonMode === "starting") {
     tasks.push(deps.stopDaemon().catch(() => {}));
   }

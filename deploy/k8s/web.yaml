@@ -35,6 +35,9 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
+          env:
+            - name: NODE_OPTIONS
+              value: "--max-old-space-size=384"
           ports:
             - containerPort: 3000
           startupProbe:

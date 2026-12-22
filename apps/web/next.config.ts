@@ -8,6 +8,25 @@ const repoRoot = path.join(__dirname, "../..");
 const nextConfig: NextConfig = {
   output: "standalone",
   outputFileTracingRoot: repoRoot,
+  outputFileTracingExcludes: {
+    "*": [
+      "node_modules/sharp/**",
+      "node_modules/@img/**",
+      "**/node_modules/sharp/**",
+      "**/node_modules/@img/**",
+      "../../node_modules/sharp/**",
+      "../../node_modules/@img/**",
+    ],
+    "next-server": [
+      "node_modules/sharp/**",
+      "node_modules/@img/**",
+      "**/node_modules/sharp/**",
+      "**/node_modules/@img/**",
+      "../../node_modules/sharp/**",
+      "../../node_modules/@img/**",
+    ],
+  },
+  images: { unoptimized: true },
   turbopack: { root: repoRoot },
   compress: true,
   poweredByHeader: false,

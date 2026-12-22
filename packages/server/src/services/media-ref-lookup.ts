@@ -6,7 +6,7 @@ import type { Db } from "../db/client";
 import { askConversations, askConversationTurns, storageObjectRefs } from "../db/pulled/schema";
 import { logServerDiagIfUnexpected } from "../diag-log";
 import { normalizeUuid } from "../http";
-import { MEDIA_IMAGE_PREFIX } from "./storage-signing";
+import { MEDIA_FILE_PREFIX, MEDIA_IMAGE_PREFIX, MEDIA_VIDEO_PREFIX } from "./storage-signing";
 
 /**
  * Exact PostgreSQL IMMUTABLE predicate used by partial index `idx_ask_turns_media_refs`
@@ -69,10 +69,36 @@ export function buildImageMediaPatterns(normalizedKey: string): string[] {
   return fullPattern === shortPattern ? [fullPattern] : [fullPattern, shortPattern];
 }
 
+/**
+ * Builds lookup `LIKE` patterns for any media object key (`images/`, `files/u/`, `videos/u/`,
+ * `chat-images/`, `chat-attachments/`).
+ */
+export function buildMediaRefPatterns(normalizedKey: string): string[] {
+  if (normalizedKey.startsWith("chat-images/")) {
+    const parts = normalizedKey.split("/");
+    const tail = parts.slice(2).join("/");
+    return tail ? [`%${tail}%`] : [];
+  }
+  if (normalizedKey.startsWith("chat-attachments/")) {
+    const parts = normalizedKey.split("/");
+    const tail = parts.slice(2).join("/").replace(/\.ref$/i, "");
+    return tail ? [`%${tail}%`] : [];
+  }
+  if (normalizedKey.startsWith("files/u/")) {
+    return [`%${MEDIA_FILE_PREFIX}${normalizedKey}%`];
+  }
+  if (normalizedKey.startsWith("videos/u/")) {
+    return [`%${MEDIA_VIDEO_PREFIX}${normalizedKey}%`];
+  }
+  return buildImageMediaPatterns(normalizedKey);
+}
+
 export interface FindConversationRefOptions {
   patterns: string[];
   ownerUserId?: string | null;
   conversationId?: string | null;
+  /** Optional raw storage key; when `chat-images/` or `chat-attachments/`, auto-extracts `conversationId` for PK lookup. */
+  objectKey?: string | null;
   useMediaPartialIndex?: boolean;
 }
 
@@ -124,14 +150,18 @@ export async function findConversationReferencingPatterns(
   const patterns = opts.patterns.filter(Boolean);
   if (!patterns.length) return null;
 
+  const scopedConvId =
+    opts.conversationId ?? (opts.objectKey ? extractChatScopedConversationId(opts.objectKey) : null);
+
   const turnLikeExpr =
     patterns.length === 1
       ? sql`${askConversationTurns.payload}::text LIKE ${patterns[0]}`
       : or(...patterns.map((p) => sql`${askConversationTurns.payload}::text LIKE ${p}`))!;
 
   const turnConds: SQL[] = [];
-  if (opts.conversationId) {
-    turnConds.push(eq(askConversationTurns.conversationId, opts.conversationId));
+  if (scopedConvId) {
+    // Hits composite PK `(conversation_id, turn_index)` directly instead of an unindexed full-table LIKE scan.
+    turnConds.push(eq(askConversationTurns.conversationId, scopedConvId));
   }
   if (opts.useMediaPartialIndex) {
     turnConds.push(askTurnsMediaRefPredicateForColumn(askConversationTurns.payload));
@@ -166,7 +196,7 @@ export async function findConversationReferencingPatterns(
 
   const legacyConds: SQL[] = [ne(askConversations.turnsStorage, "table"), legacyJsonLikeExpr];
   if (opts.ownerUserId) legacyConds.unshift(eq(askConversations.userId, opts.ownerUserId));
-  if (opts.conversationId) legacyConds.unshift(eq(askConversations.id, opts.conversationId));
+  if (scopedConvId) legacyConds.unshift(eq(askConversations.id, scopedConvId));
 
   const [convRow] = await db
     .select({ id: askConversations.id })
@@ -237,10 +267,13 @@ export async function hasUserMediaObjectRef(db: Db, opts: HasUserMediaObjectRefO
 
   if (!allowConversationFallback) return false;
 
-  const patterns = buildImageMediaPatterns(normalizedKey);
+  const scopedConvId = extractChatScopedConversationId(normalizedKey);
+  const patterns = buildMediaRefPatterns(normalizedKey);
   const convId = await findConversationReferencingPatterns(db, {
     patterns,
     ownerUserId: userId,
+    conversationId: scopedConvId,
+    objectKey: normalizedKey,
     useMediaPartialIndex: isPartialMediaIndexCoveredKey(normalizedKey),
   });
   if (!convId) return false;

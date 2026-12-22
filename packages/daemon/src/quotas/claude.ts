@@ -78,10 +78,43 @@ async function readClaudeCredentials(env: NodeJS.ProcessEnv): Promise<unknown> {
   }
 }
 
-async function getClaudeLogin(): Promise<{ token?: string; subscription?: string }> {
-  const creds = await readClaudeCredentials(await executionEnvironment());
-  const sub = (creds as { claudeAiOauth?: { subscriptionType?: unknown } } | undefined)?.claudeAiOauth?.subscriptionType;
-  return { token: usableClaudeAccessToken(creds), subscription: typeof sub === "string" && sub ? sub : undefined };
+interface CachedClaudeLogin {
+  token: string;
+  subscription?: string;
+  expiresAt?: number;
+  cachedAt: number;
+}
+
+const CLAUDE_LOGIN_NO_EXPIRY_TTL_MS = 15 * 60_000;
+let cachedClaudeLogin: CachedClaudeLogin | undefined;
+
+async function getClaudeLogin(
+  force = false,
+  readCreds?: () => Promise<unknown>,
+): Promise<{ token?: string; subscription?: string; fromCache: boolean }> {
+  const now = Date.now();
+  if (!force && cachedClaudeLogin) {
+    const valid =
+      cachedClaudeLogin.expiresAt !== undefined
+        ? cachedClaudeLogin.expiresAt - 60_000 > now
+        : now - cachedClaudeLogin.cachedAt < CLAUDE_LOGIN_NO_EXPIRY_TTL_MS;
+    if (valid) {
+      return { token: cachedClaudeLogin.token, subscription: cachedClaudeLogin.subscription, fromCache: true };
+    }
+    cachedClaudeLogin = undefined;
+  }
+  const creds = readCreds ? await readCreds() : await readClaudeCredentials(await executionEnvironment());
+  const oauth = (creds as { claudeAiOauth?: Record<string, unknown> } | undefined)?.claudeAiOauth;
+  const sub = typeof oauth?.subscriptionType === "string" && oauth.subscriptionType ? oauth.subscriptionType : undefined;
+  const token = usableClaudeAccessToken(creds, now);
+  const rawExp = oauth?.expiresAt ?? oauth?.accessTokenExpiresAt;
+  const expiresAt = typeof rawExp === "number" && Number.isFinite(rawExp) ? rawExp : undefined;
+  if (token) {
+    cachedClaudeLogin = { token, subscription: sub, expiresAt, cachedAt: now };
+  } else {
+    cachedClaudeLogin = undefined;
+  }
+  return { token, subscription: sub, fromCache: false };
 }
 
 /**
@@ -100,27 +133,28 @@ export function claudePlanTier(subscription?: string, rateTier?: string): string
 }
 
 /** The last live usage read, kept so a failed read (an expired token, a slow network) still shows it. */
-let lastClaudeUsage: { usage: ClaudeUsage; at: number; account?: string } | undefined;
+let lastClaudeUsage: { usage: ClaudeUsage; at: number; account?: string; home?: string } | undefined;
 const CLAUDE_USAGE_TTL = 60_000;
 
-function claudeUsageFile(): string {
-  return join(homeDir(), ".memento", "claude-usage.json");
+function claudeUsageFile(home = homeDir()): string {
+  return join(home, ".memento", "claude-usage.json");
 }
 
-async function rememberClaudeUsage(usage: ClaudeUsage, account?: string): Promise<void> {
-  lastClaudeUsage = { usage, at: Date.now(), account };
+async function rememberClaudeUsage(usage: ClaudeUsage, account?: string, home = homeDir()): Promise<void> {
+  lastClaudeUsage = { usage, at: Date.now(), account, home };
   try {
-    await mkdir(join(homeDir(), ".memento"), { recursive: true });
-    await writeFile(claudeUsageFile(), JSON.stringify(lastClaudeUsage));
+    await mkdir(join(home, ".memento"), { recursive: true });
+    await writeFile(claudeUsageFile(home), JSON.stringify({ usage, at: lastClaudeUsage.at, account }));
   } catch (err) {
     logDaemonDiagIfUnexpected("quotas.saveClaudeUsage", err);
   }
 }
 
-async function rememberedClaudeUsage(account?: string): Promise<{ usage: ClaudeUsage; at: number } | undefined> {
-  if (!lastClaudeUsage) {
+async function rememberedClaudeUsage(account?: string, home = homeDir()): Promise<{ usage: ClaudeUsage; at: number } | undefined> {
+  if (!lastClaudeUsage || (lastClaudeUsage.home && lastClaudeUsage.home !== home)) {
     try {
-      lastClaudeUsage = JSON.parse(await readFile(claudeUsageFile(), "utf8")) as { usage: ClaudeUsage; at: number; account?: string };
+      const parsed = JSON.parse(await readFile(claudeUsageFile(home), "utf8")) as { usage: ClaudeUsage; at: number; account?: string };
+      lastClaudeUsage = { ...parsed, home };
     } catch {
       return undefined;
     }
@@ -128,6 +162,13 @@ async function rememberedClaudeUsage(account?: string): Promise<{ usage: ClaudeU
   const saved = lastClaudeUsage;
   if (!saved?.usage || (account && saved.account && saved.account !== account)) return undefined;
   return saved;
+}
+
+/** Clears cached Claude login token and remembered usage (for tests). */
+export function resetClaudeQuotaCache(): void {
+  cachedClaudeLogin = undefined;
+  lastClaudeUsage = undefined;
+  claudeQuotaInFlight.clear();
 }
 
 /** A remembered read brought up to now: a window whose reset time has passed starts over at 0. */
@@ -209,22 +250,40 @@ const CLAUDE_MODEL_ALIASES: Array<{ label: string; model_id: string }> = [
   { label: "opusplan（规划用 Opus，执行用 Sonnet）", model_id: "opusplan" },
 ];
 
+export interface ClaudeQuotaOptions {
+  /** Bypass 60s usage cache and in-memory token cache for immediate refresh. */
+  force?: boolean;
+  /** Optional dependency overrides (primarily for unit tests). */
+  deps?: {
+    readCredentials?: () => Promise<unknown>;
+    fetchLiveUsage?: (token: string) => Promise<ClaudeUsage | undefined>;
+  };
+}
+
 const claudeQuotaInFlight = new Map<string, Promise<ToolQuotaInfo>>();
 
 /** Probe Claude Code for active subscription & account info with real usage utilization. */
-export async function probeClaudeCodeQuota(home = homeDir()): Promise<ToolQuotaInfo> {
-  const existing = claudeQuotaInFlight.get(home);
+export async function probeClaudeCodeQuota(home = homeDir(), options?: ClaudeQuotaOptions): Promise<ToolQuotaInfo> {
+  if (options?.deps) {
+    return probeClaudeCodeQuotaOnce(home, options);
+  }
+  const force = Boolean(options?.force);
+  const key = `${home}\0${force ? "force" : "std"}`;
+  const existing = claudeQuotaInFlight.get(key) ?? (!force ? claudeQuotaInFlight.get(`${home}\0force`) : undefined);
   if (existing) return existing;
-  const task = probeClaudeCodeQuotaOnce(home).finally(() => {
-    if (claudeQuotaInFlight.get(home) === task) claudeQuotaInFlight.delete(home);
+  const task = probeClaudeCodeQuotaOnce(home, options).finally(() => {
+    if (claudeQuotaInFlight.get(key) === task) claudeQuotaInFlight.delete(key);
   });
-  claudeQuotaInFlight.set(home, task);
+  claudeQuotaInFlight.set(key, task);
   return task;
 }
 
-async function probeClaudeCodeQuotaOnce(home: string): Promise<ToolQuotaInfo> {
+async function probeClaudeCodeQuotaOnce(home: string, options?: ClaudeQuotaOptions): Promise<ToolQuotaInfo> {
   try {
     const own = home === homeDir();
+    const useLive = own || Boolean(options?.deps);
+    const force = Boolean(options?.force);
+    const fetchLiveUsage = options?.deps?.fetchLiveUsage ?? fetchAnthropicLiveUsage;
     const claudeDir = (own && process.env.CLAUDE_CONFIG_DIR) || join(home, ".claude");
     const cJsonCandidates = own && process.env.CLAUDE_CONFIG_DIR
       ? [join(claudeDir, ".claude.json"), join(home, ".claude.json")]
@@ -250,30 +309,51 @@ async function probeClaudeCodeQuotaOnce(home: string): Promise<ToolQuotaInfo> {
     }
 
     const oauth = d.oauthAccount || {};
-    const login = own ? await getClaudeLogin() : {};
-    const token = login.token;
     const account: string | undefined = oauth.accountUuid || undefined;
 
-    // 1. 优先尝试直接调用 Anthropic 官方实时 /api/oauth/usage 端点获取 100% 鲜活数据（一分钟内复用上次结果）
+    // 1. 优先检查 60s 内存/本地缓存（跳过 getClaudeLogin 避免在 macOS 上频繁拉起 /usr/bin/security），
+    //    force=true 时强制跳过缓存直接调用 Anthropic 官方实时 /api/oauth/usage 端点
     let liveUsage: ClaudeUsage | undefined;
     let rememberedAt: number | undefined;
-    const recent = own ? await rememberedClaudeUsage(account) : undefined;
-    if (recent && Date.now() - recent.at < CLAUDE_USAGE_TTL) {
+    let login: { token?: string; subscription?: string; fromCache: boolean } = {
+      token: cachedClaudeLogin?.token,
+      subscription: cachedClaudeLogin?.subscription,
+      fromCache: true,
+    };
+    const recent = useLive ? await rememberedClaudeUsage(account, home) : undefined;
+    if (!force && recent && Date.now() - recent.at < CLAUDE_USAGE_TTL) {
       liveUsage = recent.usage;
-    } else if (token) {
-      liveUsage = await fetchAnthropicLiveUsage(token);
-      if (liveUsage && (liveUsage.seven_day || liveUsage.five_hour)) await rememberClaudeUsage(liveUsage, account);
-      if (liveUsage && (liveUsage.error === "unauthorized" || liveUsage.statusCode === 401)) {
-        return {
-          tool: "claude_code",
-          name: "Claude Code",
-          available: false,
-          logged_in: false,
-          account_email: oauth.accountEmailAddress,
-          error: "Claude Code 登录已失效 (401 凭据过期)，请在终端运行 claude 重新登录",
-        };
+    } else if (useLive) {
+      login = await getClaudeLogin(force, options?.deps?.readCredentials);
+      let token = login.token;
+      if (token) {
+        liveUsage = await fetchLiveUsage(token);
+        if (liveUsage && (liveUsage.error === "unauthorized" || liveUsage.statusCode === 401) && login.fromCache) {
+          // Cached access token may have been rotated by Claude Code CLI; re-read keychain once.
+          cachedClaudeLogin = undefined;
+          login = await getClaudeLogin(true, options?.deps?.readCredentials);
+          if (login.token && login.token !== token) {
+            token = login.token;
+            liveUsage = await fetchLiveUsage(token);
+          }
+        }
+        if (liveUsage && (liveUsage.seven_day || liveUsage.five_hour)) {
+          await rememberClaudeUsage(liveUsage, account, home);
+        }
+        if (liveUsage && (liveUsage.error === "unauthorized" || liveUsage.statusCode === 401)) {
+          cachedClaudeLogin = undefined;
+          return {
+            tool: "claude_code",
+            name: "Claude Code",
+            available: false,
+            logged_in: false,
+            account_email: oauth.accountEmailAddress,
+            error: "Claude Code 登录已失效 (401 凭据过期)，请在终端运行 claude 重新登录",
+          };
+        }
       }
     }
+    const token = useLive ? login.token : undefined;
 
     let ut: ClaudeUsage = {};
     let isStaleCache = false;
@@ -406,7 +486,7 @@ async function probeClaudeCodeQuotaOnce(home: string): Promise<ToolQuotaInfo> {
       }
     }
 
-    if (oauth.accountUuid || d.userID || token || hasApiKey) {
+    if (oauth.accountUuid || d.userID || token || hasApiKey || Boolean(liveUsage)) {
       return {
         tool: "claude_code",
         name: "Claude Code",

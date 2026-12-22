@@ -58,6 +58,9 @@ spec:
           env:
             - name: NODE_OPTIONS
               value: "--max-old-space-size=1536"
+            # api-ts maxReplicas(6) * 12 + api-worker(6) = 78 < 100 (PostgreSQL max_connections)
+            - name: MEMENTO_DB_POOL_SIZE
+              value: "6"
             - name: MEMENTO_SKIP_DDL_MIGRATIONS
               value: "1"
             - name: MEMENTO_ENABLE_SCHEDULER

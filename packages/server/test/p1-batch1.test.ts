@@ -186,7 +186,7 @@ describe.skipIf(!TEST_DB)("P1 batch 1 routes (against Postgres)", () => {
     const d2 = crypto.randomUUID();
     await db.insert(documents).values([
       {
-        id: d1, toolId: "claude_code", machineId: m1, relativePath: "a.md", category: "memory", contentType: "md",
+        id: d1, toolId: "claude_code", machineId: m1, relativePath: "a.jsonl", category: "conversation", contentType: "jsonl",
         title: "Doc A", content: "part1", contentHash: "h1", fileSizeBytes: 5, metadata: { k: 1 }, visibility: "private",
         needsReview: false, embeddingStatus: "done", embeddingAttempts: 0, knowledgeStatus: "done", knowledgeAttempts: 0,
       },

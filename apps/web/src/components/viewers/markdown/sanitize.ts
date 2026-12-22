@@ -10,10 +10,21 @@ export type PluginList = NonNullable<MarkdownOptions["rehypePlugins"]>;
 export type RemarkPluginList = NonNullable<MarkdownOptions["remarkPlugins"]>;
 export type SanitizeSchema = import("rehype-sanitize").Options;
 
-export type RehypeExtras = {
+export type RawSanitizePlugins = {
   raw: () => ReturnType<typeof import("rehype-raw").default>;
   sanitize: () => ReturnType<typeof import("rehype-sanitize").default>;
-  highlight: () => ReturnType<typeof import("rehype-highlight").default>;
+  plugins: PluginList;
+};
+
+export type HighlightPlugins = {
+  highlight: () => ReturnType<typeof import("./highlight").createFocusedHighlightTransformer>;
+  plugins: PluginList;
+};
+
+export type RehypeExtras = {
+  raw: RawSanitizePlugins["raw"];
+  sanitize: RawSanitizePlugins["sanitize"];
+  highlight: HighlightPlugins["highlight"];
   pluginsRaw: PluginList;
   pluginsHighlight: PluginList;
   pluginsBoth: PluginList;
@@ -147,42 +158,124 @@ export function buildMarkdownSanitizeSchema(base: SanitizeSchema): SanitizeSchem
   };
 }
 
+let rawSanitizePlugins: RawSanitizePlugins | null = null;
+let rawSanitizeLoading: Promise<RawSanitizePlugins> | null = null;
+
+let highlightPlugins: HighlightPlugins | null = null;
+let highlightLoading: Promise<HighlightPlugins> | null = null;
+
 let rehypeExtras: RehypeExtras | null = null;
 let rehypeExtrasLoading: Promise<RehypeExtras> | null = null;
 
 export const loadOptionalStyle = (loader: () => Promise<unknown>): Promise<unknown> =>
   typeof window === "undefined" ? Promise.resolve() : loader().catch(() => undefined);
 
-export function loadRehypeExtras(): Promise<RehypeExtras> {
-  rehypeExtrasLoading ??= Promise.all([
+/** Independently load `rehype-raw` + `rehype-sanitize` without downloading the syntax highlighter. */
+export function loadRawSanitize(): Promise<RawSanitizePlugins> {
+  rawSanitizeLoading ??= Promise.all([
     import("rehype-raw"),
     import("rehype-sanitize"),
-    import("rehype-highlight"),
-    loadOptionalStyle(() => import("highlight.js/styles/github-dark.min.css")),
   ]).then(
-    ([rawMod, sanitizeMod, highlightMod]) => {
+    ([rawMod, sanitizeMod]) => {
       const rawTransformer = rawMod.default();
       const sanitizeTransformer = sanitizeMod.default(buildMarkdownSanitizeSchema(sanitizeMod.defaultSchema));
-      const highlightTransformer = highlightMod.default();
       const raw = () => rawTransformer;
       const sanitize = () => sanitizeTransformer;
-      const highlight = () => highlightTransformer;
-      rehypeExtras = {
+      rawSanitizePlugins = {
         raw,
         sanitize,
+        plugins: [raw, sanitize],
+      };
+      return rawSanitizePlugins;
+    },
+    (err) => {
+      rawSanitizeLoading = null; // a chunk lost to a deploy loads again on the next mount
+      throw err;
+    },
+  );
+  return rawSanitizeLoading;
+}
+
+/** Independently load the focused `highlight.js` HAST transformer + CSS without pulling `rehype-raw`. */
+export function loadHighlight(): Promise<HighlightPlugins> {
+  highlightLoading ??= Promise.all([
+    import("./highlight"),
+    loadOptionalStyle(() => import("highlight.js/styles/github-dark.min.css")),
+  ]).then(
+    ([highlightMod]) => {
+      const highlightTransformer = highlightMod.createFocusedHighlightTransformer();
+      const highlight = () => highlightTransformer;
+      highlightPlugins = {
         highlight,
-        pluginsRaw: [raw, sanitize],
-        pluginsHighlight: [highlight],
-        pluginsBoth: [raw, sanitize, highlight],
+        plugins: [highlight],
+      };
+      return highlightPlugins;
+    },
+    (err) => {
+      highlightLoading = null; // a chunk lost to a deploy loads again on the next mount
+      throw err;
+    },
+  );
+  return highlightLoading;
+}
+
+/** Convenience loader that resolves both `loadRawSanitize()` and `loadHighlight()` (backwards-compatible). */
+export function loadRehypeExtras(): Promise<RehypeExtras> {
+  rehypeExtrasLoading ??= Promise.all([loadRawSanitize(), loadHighlight()]).then(
+    ([rawSanitize, hl]) => {
+      rehypeExtras = {
+        raw: rawSanitize.raw,
+        sanitize: rawSanitize.sanitize,
+        highlight: hl.highlight,
+        pluginsRaw: rawSanitize.plugins,
+        pluginsHighlight: hl.plugins,
+        pluginsBoth: [rawSanitize.raw, rawSanitize.sanitize, hl.highlight],
       };
       return rehypeExtras;
     },
     (err) => {
-      rehypeExtrasLoading = null; // a chunk lost to a deploy loads again on the next mount
+      rehypeExtrasLoading = null;
       throw err;
     },
   );
   return rehypeExtrasLoading;
+}
+
+export function useRawSanitize(needed: boolean): RawSanitizePlugins | null {
+  const [loaded, setLoaded] = useState(rawSanitizePlugins);
+  useEffect(() => {
+    if (!needed || loaded) return;
+    let alive = true;
+    loadRawSanitize().then(
+      (x) => alive && setLoaded(x),
+      () => {
+        // Stale open windows can hit 404 on old lazy chunks after a web rollout; self-heal via /build-id.
+        void checkForNewBuildNow();
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [needed, loaded]);
+  return needed ? (loaded ?? rawSanitizePlugins) : null;
+}
+
+export function useHighlight(needed: boolean): HighlightPlugins | null {
+  const [loaded, setLoaded] = useState(highlightPlugins);
+  useEffect(() => {
+    if (!needed || loaded) return;
+    let alive = true;
+    loadHighlight().then(
+      (x) => alive && setLoaded(x),
+      () => {
+        void checkForNewBuildNow();
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [needed, loaded]);
+  return needed ? (loaded ?? highlightPlugins) : null;
 }
 
 export function useRehypeExtras(needed: boolean): RehypeExtras | null {
@@ -193,7 +286,6 @@ export function useRehypeExtras(needed: boolean): RehypeExtras | null {
     loadRehypeExtras().then(
       (x) => alive && setExtras(x),
       () => {
-        // Stale open windows can hit 404 on old lazy chunks after a web rollout; self-heal via /build-id.
         void checkForNewBuildNow();
       },
     );
@@ -202,4 +294,14 @@ export function useRehypeExtras(needed: boolean): RehypeExtras | null {
     };
   }, [needed, extras]);
   return needed ? (extras ?? rehypeExtras) : null;
+}
+
+/** Reset cached module singletons (for unit tests verifying independent chunk loading). */
+export function resetRehypeLoadersForTests(): void {
+  rawSanitizePlugins = null;
+  rawSanitizeLoading = null;
+  highlightPlugins = null;
+  highlightLoading = null;
+  rehypeExtras = null;
+  rehypeExtrasLoading = null;
 }

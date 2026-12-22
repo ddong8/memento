@@ -60,20 +60,22 @@ export function seedApiEtagCache<T>(path: string, etag: string, data: T) {
   _etagCache.set(urlKey, { etag, data });
 }
 
+function inflightKeyFor(fullUrl: string, jwt: string | null | undefined): string {
+  return jwt ? `${fullUrl}\0${jwt}` : fullUrl;
+}
+
 export function invalidateApiCache(prefix?: string) {
   _cacheEpoch += 1;
   invalidateDedupeKey(prefix);
+  // Bump _cacheEpoch so stale in-flight responses cannot populate fresh cache, while keeping
+  // _inflight / _freshInflight entries intact to prevent duplicate concurrent identical GETs.
   if (!prefix) {
     _cache.clear();
     _etagCache.clear();
-    _inflight.clear();
-    _freshInflight.clear();
     return;
   }
   for (const k of _cache.keys()) if (k.startsWith(prefix) || k.includes(prefix)) _cache.delete(k);
   for (const k of _etagCache.keys()) if (k.startsWith(prefix) || k.includes(prefix)) _etagCache.delete(k);
-  for (const k of _inflight.keys()) if (k.startsWith(prefix) || k.includes(prefix)) _inflight.delete(k);
-  for (const k of _freshInflight.keys()) if (k.startsWith(prefix) || k.includes(prefix)) _freshInflight.delete(k);
 }
 
 // Clear stale cached responses, ETags, and in-flight entries immediately when Mobile WebView
@@ -106,7 +108,8 @@ export async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promis
   const fullUrl = `${base}${path}`;
   const isGet = method === "GET";
   const cacheKey = isGet && !skipCache ? fullUrl : null;
-  const freshKey = isGet && skipCache && dedupInflight && !init.signal ? fullUrl : null;
+  const inflightKey = inflightKeyFor(fullUrl, jwt);
+  const freshKey = isGet && skipCache && dedupInflight && !init.signal ? inflightKey : null;
 
   if (cacheKey) {
     const hit = _cache.get(cacheKey);
@@ -114,9 +117,9 @@ export async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promis
       if (Date.now() - hit.ts < CACHE_TTL_MS) return hit.data as T;
       _cache.delete(cacheKey);
     }
-    const pendingFresh = _freshInflight.get(cacheKey) as Promise<T> | undefined;
+    const pendingFresh = _freshInflight.get(inflightKey) as Promise<T> | undefined;
     if (pendingFresh) return pendingFresh;
-    const pending = _inflight.get(cacheKey) as Promise<T> | undefined;
+    const pending = _inflight.get(inflightKey) as Promise<T> | undefined;
     if (pending) return pending;
   } else if (freshKey) {
     const pendingFresh = _freshInflight.get(freshKey) as Promise<T> | undefined;
@@ -200,9 +203,9 @@ export async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promis
   })();
 
   if (cacheKey) {
-    _inflight.set(cacheKey, run);
+    _inflight.set(inflightKey, run);
     const cleanup = () => {
-      if (_inflight.get(cacheKey) === run) _inflight.delete(cacheKey);
+      if (_inflight.get(inflightKey) === run) _inflight.delete(inflightKey);
     };
     run.then(cleanup, cleanup);
   } else if (freshKey) {
@@ -221,9 +224,12 @@ export function invalidateProfileCache() {
 
 export function fresh<T>(path: string, opts: FetchOptions = {}): Promise<T> {
   const fullUrl = `${getApiBase()}${path}`;
+  const isPublic = path.startsWith("/api/public/");
+  const jwt = isPublic ? undefined : (opts.token || _getToken());
+  const inflightKey = inflightKeyFor(fullUrl, jwt);
   // Reuse an already in-flight fresh GET for the same URL instead of aborting/duplicating it;
   // only drop stale cached entries when starting a brand-new network refresh.
-  if (!_freshInflight.has(fullUrl)) {
+  if (!_freshInflight.has(inflightKey)) {
     _cache.delete(fullUrl);
     _etagCache.delete(fullUrl);
   }

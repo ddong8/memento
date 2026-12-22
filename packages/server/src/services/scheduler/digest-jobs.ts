@@ -1,7 +1,7 @@
 // Content & indexing scheduled jobs: daily digest, knowledge retry, title backfill, tsvector backfill.
 import { randomUUID } from "node:crypto";
 
-import { and, asc, desc, eq, gte, inArray, isNull, lt, notLike, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, notLike, sql, type SQL } from "drizzle-orm";
 
 import { conversationMessages, dailySummaries, documents } from "../../db/pulled/schema";
 import { generateDailySummaryFromDigests } from "../ai-summary";
@@ -114,12 +114,22 @@ export async function runDailyDigest(deps: SchedulerDeps, offsetDays = 0): Promi
   return { date: dateStr, generated };
 }
 
-// 7) knowledge-retry (2,17,32,47 * * * *)
+// 7) knowledge-retry (2,17,32,47 * * * *) — explicit projection skips TOASTed `rendered_html`,
+//    and literal predicate aligns with partial index `idx_documents_knowledge_status`.
 export async function runKnowledgeRetry(deps: SchedulerDeps): Promise<Record<string, number>> {
   const docs = await deps.db
-    .select()
+    .select({
+      id: documents.id,
+      content: documents.content,
+      category: documents.category,
+      metadata: documents.metadata,
+      machineId: documents.machineId,
+      knowledgeAttempts: documents.knowledgeAttempts,
+      sourceModifiedAt: documents.sourceModifiedAt,
+      syncedAt: documents.syncedAt,
+    })
     .from(documents)
-    .where(and(inArray(documents.knowledgeStatus, ["failed", "pending"]), lt(documents.knowledgeAttempts, 5)))
+    .where(sql`${documents.knowledgeStatus} IN ('failed', 'pending') AND ${documents.knowledgeAttempts} < 5`)
     .limit(8);
   let retried = 0;
   let recovered = 0;

@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { api, DeviceTask, DeviceSummary, getApiBase, authFetch } from "@/lib/api-client";
+import { api, DeviceTask, DeviceSummary } from "@/lib/api-client";
+import { useDevice } from "@/lib/device-context";
 import { logWebDiag } from "@/lib/diag-log";
 import { useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
@@ -32,8 +33,11 @@ export default function TasksPage() {
   }, [router]);
 
   const { t } = useI18n();
-  const [devices, setDevices] = useState<DeviceSummary[]>([]);
-  const [deviceId, setDeviceId] = useState("");
+  const { devices: contextDevices } = useDevice();
+  const [fetchedDevices, setFetchedDevices] = useState<DeviceSummary[]>([]);
+  const devices = contextDevices.length > 0 ? (contextDevices as DeviceSummary[]) : fetchedDevices;
+  const [selectedDeviceId, setDeviceId] = useState("");
+  const deviceId = selectedDeviceId || devices[0]?.device_id || "";
   const [action, setAction] = useState<"shell" | "agent">("shell");
   const [command, setCommand] = useState("");
   const [cwd, setCwd] = useState("");
@@ -46,14 +50,20 @@ export default function TasksPage() {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    authFetch(`${getApiBase()}/api/devices`)
-      .then((r) => r.json())
-      .then((d: DeviceSummary[]) => {
-        setDevices(d || []);
-        if (d?.length) setDeviceId((prev) => prev || d[0].device_id);
+    if (contextDevices.length > 0) return;
+    let cancelled = false;
+    api
+      .getDevices()
+      .then((d) => {
+        if (!cancelled) setFetchedDevices(Array.isArray(d) ? d : []);
       })
-      .catch(() => setDevices([]));
-  }, []);
+      .catch(() => {
+        if (!cancelled) setFetchedDevices([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [contextDevices.length]);
 
   const refresh = useCallback(async () => {
     try {

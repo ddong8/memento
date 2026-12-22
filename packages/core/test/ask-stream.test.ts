@@ -516,4 +516,89 @@ describe("AskStream", () => {
     expect(httpErrors).toHaveLength(1);
     expect(httpErrors[0]![0]).toBe(409);
   });
+
+  it("retries with the same request_id when the stream closes prematurely before conversation_id arrives", async () => {
+    const server = fakeServer([
+      // Clean EOF before any conversation_id or terminal event
+      () => sse([": keepalive\n\n"]),
+      () => sse([frame(1, { type: "conversation_id", id: "c-recovered" }), frame(2, { type: "delta", text: "ok" }), frame(3, { type: "done" })]),
+    ]);
+    const { events, stream } = await run((o) => AskStream.ask({ question: "retry me" }, o), server.fetch);
+    expect(server.calls).toHaveLength(2);
+    expect(JSON.parse(server.calls[0]!.body!).request_id).toBe(JSON.parse(server.calls[1]!.body!).request_id);
+    expect(events.map((e) => e.type)).toEqual(["conversation_id", "delta", "done"]);
+    expect(stream.conversation).toBe("c-recovered");
+  });
+
+  it("retries idle-timed-out streams before conversation_id and surfaces a clear error when attempts exhaust", async () => {
+    for (const locale of ["zh", "en-US"] as const) {
+      const server = fakeServer([
+        (_c, signal) => {
+          const res = sse([": ping\n\n"], true);
+          signal?.addEventListener("abort", () => res.body?.cancel().catch(() => {}));
+          return res;
+        },
+        () => sse([]),
+      ]);
+      const events: AskStreamEvent[] = [];
+      await new Promise<void>((resolve) => {
+        AskStream.ask(
+          { question: "hi" },
+          {
+            baseUrl: "https://mem.example/",
+            token: "test-ask-token",
+            locale,
+            fetch: server.fetch,
+            idleTimeoutMs: 30,
+            maxAskAttempts: 2,
+            sleep: async () => {},
+            onEvent: (e) => events.push(e),
+            onDone: () => resolve(),
+          },
+        );
+      });
+      expect(server.calls).toHaveLength(2);
+      expect(events).toHaveLength(1);
+      expect(events[0]!.type).toBe("error");
+      const msg = (events[0] as { message: string }).message;
+      expect(msg.length).toBeGreaterThan(0);
+      if (locale === "en-US") {
+        expect(/[\u4e00-\u9fff]/.test(msg)).toBe(false);
+      }
+    }
+  });
+
+  it("attaches a timeout AbortSignal to /cancel fetch in stop()", async () => {
+    let cancelInit: RequestInit | undefined;
+    let activeStream: AskStream | undefined;
+    const customFetch: FetchLike = async (url, init) => {
+      if (url.endsWith("/cancel")) {
+        cancelInit = init;
+        return new Response("{}", { status: 200 });
+      }
+      return sse([frame(1, { type: "conversation_id", id: "c-stop" })], true);
+    };
+    const donePromise = new Promise<void>((resolve) => {
+      activeStream = AskStream.ask(
+        { question: "hi" },
+        {
+          baseUrl: "https://mem.example/",
+          token: "test-stop-token",
+          fetch: customFetch,
+          sleep: async () => {},
+          onEvent: (e) => {
+            if (e.type === "conversation_id") {
+              void activeStream?.stop();
+            }
+          },
+          onDone: () => resolve(),
+        },
+      );
+    });
+    await donePromise;
+    // Wait a tick for stop()'s cancel fetch to run
+    await new Promise((r) => setTimeout(r, 10));
+    expect(cancelInit?.method).toBe("POST");
+    expect(cancelInit?.signal).toBeInstanceOf(AbortSignal);
+  });
 });

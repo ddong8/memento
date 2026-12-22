@@ -328,11 +328,19 @@ export async function pullDirect(o: {
   log?: (message: string) => void;
   /** How long the data channel may take to open (default PULL_OPEN_MS); tests on a loaded CI runner give more */
   openTimeoutMs?: number;
+  /** Optional abort signal: cancelling closes the peer connection and aborts the direct transfer promptly. */
+  abortSignal?: AbortSignal;
   /** Override node-datachannel loader (primarily for unit tests). */
   loadLibImpl?: (log: (m: string) => void) => Promise<Lib | null>;
 }): Promise<number> {
+  if (o.abortSignal?.aborted) {
+    throw new DirectPullError("the direct transfer was cancelled", 0);
+  }
   const nd = await (o.loadLibImpl ?? loadLib)(o.log ?? (() => {}));
   if (!nd) throw new DirectPullError("direct transfer is not available on this device", 0);
+  if (o.abortSignal?.aborted) {
+    throw new DirectPullError("the direct transfer was cancelled", 0);
+  }
   let pc: PeerConnection;
   try {
     pc = new nd.PeerConnection(`memento-pull-${randomUUID().slice(0, 8)}`, { iceServers: o.iceServers });
@@ -343,6 +351,17 @@ export async function pullDirect(o: {
   let gather: { promise: Promise<void>; cancel: () => void } | undefined;
   let openTimer: NodeJS.Timeout | undefined;
   let idleTimer: NodeJS.Timeout | undefined;
+  let abortHook: (() => void) | undefined;
+  const onAbort = () => {
+    gather?.cancel();
+    abortHook?.();
+    try {
+      pc.close();
+    } catch {
+      // ignore close errors on abort
+    }
+  };
+  o.abortSignal?.addEventListener("abort", onAbort, { once: true });
   try {
     gather = waitForIceGathering(pc, o.iceServers);
     const dc = pc.createDataChannel("files");
@@ -361,6 +380,7 @@ export async function pullDirect(o: {
       notifyError?.(dcError);
     });
     const waitOpen = (): Promise<void> => {
+      if (o.abortSignal?.aborted) return Promise.reject(new Error("the direct transfer was cancelled"));
       if (dcError) return Promise.reject(dcError);
       if (dcOpened) return Promise.resolve();
       return new Promise<void>((resolve, reject) => {
@@ -371,19 +391,23 @@ export async function pullDirect(o: {
           }
           notifyOpen = undefined;
           notifyError = undefined;
+          abortHook = undefined;
           if (err) reject(err);
           else resolve();
         };
         notifyOpen = () => settle();
         notifyError = (e) => settle(e);
+        abortHook = () => settle(new Error("the direct transfer was cancelled"));
         openTimer = setTimeout(() => settle(new Error("no direct path to the other device")), o.openTimeoutMs ?? PULL_OPEN_MS);
         openTimer.unref?.();
       });
     };
     await gather.promise;
+    if (o.abortSignal?.aborted) throw new Error("the direct transfer was cancelled");
     const offer = pc.localDescription();
     if (!offer?.sdp) throw new Error("no offer was generated");
     const answer = await o.signal(offer.sdp);
+    if (o.abortSignal?.aborted) throw new Error("the direct transfer was cancelled");
     const path = answer.path || o.path;
     if (!answer.sdp || !path) throw new Error("the other device gave no answer");
     pc.setRemoteDescription(answer.sdp, "answer" as never);
@@ -392,6 +416,7 @@ export async function pullDirect(o: {
     // One read per window (the host serves at most MAX_READ a request); frames come in order
     let id = 0;
     while (written < o.size) {
+      if (o.abortSignal?.aborted) throw new Error("the direct transfer was cancelled");
       id += 1;
       const start = written;
       const end = Math.min(o.size, start + MAX_READ) - 1;
@@ -401,6 +426,7 @@ export async function pullDirect(o: {
         const finish = (err?: Error) => {
           if (settled) return;
           settled = true;
+          abortHook = undefined;
           if (idleTimer) {
             clearTimeout(idleTimer);
             idleTimer = undefined;
@@ -408,6 +434,7 @@ export async function pullDirect(o: {
           if (err) reject(err);
           else resolve();
         };
+        abortHook = () => finish(new Error("the direct transfer was cancelled"));
         const touch = () => {
           if (settled) return;
           if (idleTimer) clearTimeout(idleTimer);
@@ -448,6 +475,8 @@ export async function pullDirect(o: {
   } catch (e) {
     throw new DirectPullError(e instanceof Error ? e.message : String(e), written);
   } finally {
+    o.abortSignal?.removeEventListener("abort", onAbort);
+    abortHook = undefined;
     gather?.cancel();
     if (openTimer) clearTimeout(openTimer);
     if (idleTimer) clearTimeout(idleTimer);

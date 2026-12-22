@@ -15,7 +15,7 @@ describe.skipIf(!TEST_DB)("business blueprints (Postgres)", () => {
   let ctx: Awaited<ReturnType<typeof setupApp>>;
   let deps: never;
   beforeAll(async () => {
-    ctx = await setupApp();
+    ctx = await setupApp({ MEMENTO_REMOTE_EXEC: "1" });
     deps = { settings: ctx.settings, db: ctx.db, redis: () => null } as never;
     await ctx.db.insert(tools).values({ id: "claude_code", displayName: "Claude Code", totalFiles: 0, totalSizeBytes: 0 }).onConflictDoNothing();
   });

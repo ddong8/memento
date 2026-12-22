@@ -105,7 +105,10 @@ export async function extractKnowledgeFromDocument(
   db: Db,
   settings: Settings,
   redis: Redis | null,
-  doc: typeof documents.$inferSelect,
+  doc: Pick<
+    typeof documents.$inferSelect,
+    "id" | "content" | "category" | "metadata" | "machineId" | "knowledgeAttempts" | "sourceModifiedAt" | "syncedAt"
+  >,
   explicitUserId?: string | null,
 ): Promise<number> {
   if (!doc.content || doc.content.length < 200 || !GRAPH_CATEGORIES.has(doc.category)) {
@@ -369,28 +372,63 @@ export async function deduplicateAndPruneGraph(
   const nowMs = opts.nowMs ?? Date.now();
   const nowIso = new Date(nowMs).toISOString();
 
-  // 1) Find case-insensitive duplicate entity groups for this user
-  const dupGroups = (await db.execute(sql`
-    SELECT lower(btrim(name)) AS norm_name, count(*)::int AS cnt
-    FROM knowledge_entities
-    WHERE user_id = ${userId}::uuid
-    GROUP BY lower(btrim(name))
-    HAVING count(*) > 1
-    ORDER BY count(*) DESC
-    LIMIT ${maxGroups}
-  `)) as unknown as { norm_name: string; cnt: number }[];
+  // 1) Single batched CTE fetch for case-insensitive duplicate entity groups + observation counts
+  //    using `idx_knowledge_entities_norm_name` (eliminates up to 200 sequential per-group scans).
+  type DupMemberRow = {
+    norm_name: string;
+    id: string;
+    name: string;
+    summary: string | null;
+    aliases: unknown;
+    created_at: string;
+    obs_cnt: number;
+  };
+  const dupMemberRows = (await db.execute(sql`
+    WITH dup_groups AS (
+      SELECT lower(btrim(name)) AS norm_name,
+             array_agg(DISTINCT regexp_replace(lower(name), '[-_\\s]+', '', 'g')) AS idx_keys,
+             count(*)::int AS cnt
+      FROM knowledge_entities
+      WHERE user_id = ${userId}::uuid
+      GROUP BY lower(btrim(name))
+      HAVING count(*) > 1
+      ORDER BY count(*) DESC
+      LIMIT ${maxGroups}
+    ),
+    target_keys AS (
+      SELECT DISTINCT unnest(idx_keys) AS k FROM dup_groups
+    ),
+    candidate_entities AS (
+      SELECT e.id, e.name, e.summary, e.aliases, e.created_at, lower(btrim(e.name)) AS norm_name
+      FROM knowledge_entities e
+      JOIN dup_groups g ON lower(btrim(e.name)) = g.norm_name
+      WHERE e.user_id = ${userId}::uuid
+        AND regexp_replace(lower(e.name), '[-_\\s]+', '', 'g') = ANY(SELECT k FROM target_keys)
+    ),
+    obs_counts AS (
+      SELECT entity_id, count(*)::int AS obs_cnt
+      FROM knowledge_observations
+      WHERE entity_id IN (SELECT id FROM candidate_entities)
+      GROUP BY entity_id
+    )
+    SELECT c.norm_name, c.id, c.name, c.summary, c.aliases, c.created_at,
+           coalesce(oc.obs_cnt, 0)::int AS obs_cnt
+    FROM candidate_entities c
+    LEFT JOIN obs_counts oc ON oc.entity_id = c.id
+    ORDER BY c.norm_name, obs_cnt DESC, c.created_at ASC
+  `)) as unknown as DupMemberRow[];
+
+  const membersByNorm = new Map<string, DupMemberRow[]>();
+  for (const row of dupMemberRows) {
+    const list = membersByNorm.get(row.norm_name) ?? [];
+    list.push(row);
+    membersByNorm.set(row.norm_name, list);
+  }
 
   let groupsMerged = 0;
   let duplicatesRemoved = 0;
 
-  for (const grp of dupGroups) {
-    const members = (await db.execute(sql`
-      SELECT e.id, e.name, e.summary, e.aliases, e.created_at,
-             (SELECT count(*)::int FROM knowledge_observations o WHERE o.entity_id = e.id) AS obs_cnt
-      FROM knowledge_entities e
-      WHERE e.user_id = ${userId}::uuid AND lower(btrim(e.name)) = ${grp.norm_name}
-      ORDER BY obs_cnt DESC, e.created_at ASC
-    `)) as unknown as { id: string; name: string; summary: string | null; aliases: unknown; created_at: string; obs_cnt: number }[];
+  for (const members of membersByNorm.values()) {
     if (members.length < 2) continue;
 
     const canonical = members[0]!;

@@ -36,6 +36,7 @@ export default defineConfig({
   test: hasSharedExternalServices
     ? {
         root: here,
+        globalSetup: ["test/global-setup.ts"],
         exclude: ["dist/**", "node_modules/**"],
         projects: [
           {
@@ -56,6 +57,7 @@ export default defineConfig({
               exclude: ["dist/**", "node_modules/**"],
               pool: "forks",
               fileParallelism: false,
+              maxWorkers: 1,
             },
           },
         ],

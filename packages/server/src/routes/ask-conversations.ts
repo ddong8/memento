@@ -9,7 +9,7 @@ import { currentUser, type UserRow } from "../auth/current-user";
 import { cacheDeletePrefix, cacheGet, cacheSet } from "../cache";
 import type { AppEnv, Deps } from "../context";
 import { withoutNul, type Db } from "../db/client";
-import { askConversations, conversationMessages, documents, machines, projects } from "../db/pulled/schema";
+import { askConversations, askConversationTurns, conversationMessages, documents, machines, projects, storageObjectRefs } from "../db/pulled/schema";
 import { HttpError, normalizeUuid, parseJsonObject, queryInt } from "../http";
 import { pgToIso } from "../pytime";
 import { askRuns } from "../services/ask-runs";
@@ -35,6 +35,7 @@ import {
 import { enqueueCommand } from "./devices";
 import { resolveMerged } from "../services/device-merge";
 import { isInvalidProjectName, isJunkOrUuidTitle } from "../services/ingest-service";
+import { askTurnsMediaRefPredicateForColumn } from "../services/media-ref-lookup";
 import { buildAiContextStats, compactAiConversation, type CompactState, type HistoryTurn } from "../services/orchestrator-context";
 import { messagesToTurns, syncQuietly } from "../services/session-timeline";
 import { publishEvent } from "../services/sse";
@@ -1243,8 +1244,23 @@ askConversationRoutes.delete("/conversations/:conv_id", async (c) => {
     .limit(1);
   if (!existing) throw new HttpError(404, "Conversation not found");
 
-  // Load turns BEFORE delete (ON DELETE CASCADE removes `ask_conversation_turns` rows).
-  const turnsForCleanup = await loadConversationTurns(deps.db, cid, existing.turnsStorage);
+  // Query `storage_object_refs` (O(1) ref index) + only media-bearing turns via partial index
+  // `idx_ask_turns_media_refs` BEFORE delete (avoiding full `loadConversationTurns` on text-heavy chats).
+  const [refRows, turnsForCleanup] = await Promise.all([
+    deps.db
+      .select({ objectKey: storageObjectRefs.objectKey })
+      .from(storageObjectRefs)
+      .where(and(eq(storageObjectRefs.refType, "conversation"), eq(storageObjectRefs.refId, cid))),
+    existing.turnsStorage === TURNS_STORAGE_TABLE
+      ? deps.db
+          .select({ payload: askConversationTurns.payload })
+          .from(askConversationTurns)
+          .where(and(eq(askConversationTurns.conversationId, cid), askTurnsMediaRefPredicateForColumn(askConversationTurns.payload)))
+          .then((rows) => rows.map((r) => r.payload))
+      : loadConversationTurns(deps.db, cid, existing.turnsStorage),
+  ]);
+  const refKeys = refRows.map((r) => r.objectKey).filter(Boolean);
+
   const deleted = await deps.db
     .delete(askConversations)
     .where(cond)
@@ -1253,9 +1269,15 @@ askConversationRoutes.delete("/conversations/:conv_id", async (c) => {
 
   await bustConvList(deps, user.id);
   // Best-effort cleanup of orphan media objects owned by the deleted conversation.
-  void cleanupConversationMedia(deps.settings, turnsForCleanup, user.id, { db: deps.db, excludeConvId: cid }).catch((err) => {
-    console.warn("[ask-conversations] media cleanup warning:", (err as Error).message);
-  });
+  if (turnsForCleanup.length || refKeys.length) {
+    void cleanupConversationMedia(deps.settings, turnsForCleanup, user.id, {
+      db: deps.db,
+      excludeConvId: cid,
+      extraKeys: refKeys,
+    }).catch((err) => {
+      console.warn("[ask-conversations] media cleanup warning:", (err as Error).message);
+    });
+  }
   return c.json({ ok: true });
 });
 

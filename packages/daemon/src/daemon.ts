@@ -50,6 +50,12 @@ export interface DaemonStatus {
 const COMMAND_POLL_MS = 30_000;
 // Also how the server learns how collection is going here (backlog, failures), shown on the devices page
 const HEARTBEAT_MS = 2 * 60_000;
+/** While WS is connected and remoteExecKey is held, idle HTTP heartbeats only run every 15 minutes unless collect stats changed. */
+const HEARTBEAT_IDLE_WS_MS = 15 * 60_000;
+/** Gentle self-heal cadence for local profile/skill/blueprint reconciliation when server returns HTTP 304. */
+const SELF_HEAL_RECONCILE_MS = 60 * 60_000;
+/** Cache local workspace Git repo discovery for 30 minutes between scans. */
+const REPO_DISCOVERY_TTL_MS = 30 * 60_000;
 /** Lines of the app's log file sent with upload_logs (the server keeps 600 in all). */
 const DEVICE_LOG_FILE_LINES = 400;
 /** Max trailing bytes read from desktop-daemon.log so multi-tens-of-MB logs never load whole into RAM. */
@@ -87,6 +93,15 @@ export class Daemon extends EventEmitter {
   private syncing = false;
   private commandPollTimer: NodeJS.Timeout | null = null;
   private blueprintHashes = new Map<string, string>();
+  private blueprintFileStats = new Map<string, { mtimeMs: number; size: number; hash: string }>();
+  private lastRepoDiscoveryAt = 0;
+  private cachedLocalGitRepos: { name: string; path: string }[] = [];
+  private lastHttpHeartbeatAt = 0;
+  private lastHeartbeatCollectSig: string | undefined;
+  private lastProfileReconcileAt = 0;
+  private lastSkillReconcileAt = 0;
+  private lastUserBlueprintReconcileAt = 0;
+  private lastMcpReconcileAt = 0;
   /** The automatic-blueprint switch last applied (undefined until the first profile sync). */
   private blueprintAuto: boolean | undefined;
   private blueprintCycle: Promise<boolean> | undefined;
@@ -144,6 +159,8 @@ export class Daemon extends EventEmitter {
     // leaving standalone /api/agent/quotas and device status showing offline right after switching servers.
     this.log(`Connecting to server ${config.serverUrl}...`);
     config = (await this.adoptExecKey(await ingest.sendHeartbeat())) ?? config;
+    this.lastHttpHeartbeatAt = Date.now();
+    this.lastHeartbeatCollectSig = undefined;
     if (!this.running) return;
 
     let hadDisconnect = false;
@@ -184,8 +201,10 @@ export class Daemon extends EventEmitter {
     this.timers.push(
       setInterval(() => {
         // Remote execution turned on after this started: the key comes with a later heartbeat, and the task
-        // socket (refused without one, retried with backoff) connects with it at its next attempt
-        void ingest.sendHeartbeat(this.watcher?.stats()).then((key) => this.adoptExecKey(key));
+        // socket (refused without one, retried with backoff) connects with it at its next attempt.
+        // While WS is online and remoteExecKey is present, skip redundant idle HTTP heartbeats until
+        // collect status actually changes or 15 minutes have elapsed.
+        void this.maybeSendPeriodicHeartbeat().catch(() => {});
         this.notify();
       }, HEARTBEAT_MS),
     );
@@ -218,6 +237,26 @@ export class Daemon extends EventEmitter {
     this.notify();
   }
 
+  /** Sends periodic HTTP heartbeat only when WS is offline, remoteExecKey is missing, collect stats changed, or >=15m elapsed. */
+  async maybeSendPeriodicHeartbeat(now = Date.now()): Promise<boolean> {
+    const ingest = this.ingest;
+    if (!ingest) return false;
+    const stats = this.watcher?.stats();
+    const sig = JSON.stringify(stats ?? null);
+    const wsHealthy = this.online && Boolean(this.ws?.connected);
+    const hasExecKey = Boolean(this.config?.remoteExecKey);
+    const unchanged = this.lastHeartbeatCollectSig !== undefined && sig === this.lastHeartbeatCollectSig;
+    const withinIdleWindow = this.lastHttpHeartbeatAt > 0 && now - this.lastHttpHeartbeatAt < HEARTBEAT_IDLE_WS_MS;
+    if (wsHealthy && hasExecKey && unchanged && withinIdleWindow) {
+      return false;
+    }
+    this.lastHttpHeartbeatAt = now;
+    this.lastHeartbeatCollectSig = sig;
+    const key = await ingest.sendHeartbeat(stats);
+    await this.adoptExecKey(key);
+    return true;
+  }
+
   /** Takes a remote-exec key a heartbeat returned; the new config when it was a new key, else null. */
   private async adoptExecKey(key: string | undefined): Promise<CollectorConfig | null> {
     if (!this.config) return null;
@@ -248,6 +287,15 @@ export class Daemon extends EventEmitter {
     this.ingest = undefined;
     this.running = false;
     this.online = false;
+    this.lastHttpHeartbeatAt = 0;
+    this.lastHeartbeatCollectSig = undefined;
+    this.lastProfileReconcileAt = 0;
+    this.lastSkillReconcileAt = 0;
+    this.lastUserBlueprintReconcileAt = 0;
+    this.lastMcpReconcileAt = 0;
+    this.lastRepoDiscoveryAt = 0;
+    this.cachedLocalGitRepos = [];
+    this.blueprintFileStats.clear();
     setDaemonDiagForwarder(null);
     this.notify();
     this.log("Daemon stopped.");
@@ -256,6 +304,7 @@ export class Daemon extends EventEmitter {
   /** Discover tools again and tell the server (after installing a tool, say). */
   async rediscover(): Promise<void> {
     resetExecutionEnvironmentCache();
+    this.lastRepoDiscoveryAt = 0;
     this.tools = await discoverAll();
     if (this.blueprintAuto) this.startBlueprintCycle();
     await this.ingest?.reportDiscovery(this.tools);
@@ -296,6 +345,7 @@ export class Daemon extends EventEmitter {
       if (previous === undefined && !existsSync(join(mementoDir(homeDir()), "blueprint_repos"))) return;
       await this.blueprintCycle;
       this.blueprintHashes.clear();
+      this.blueprintFileStats.clear();
       await removeAllProjectBlueprints(this.log);
       await this.reportBlueprintPass([]);
       return;
@@ -343,8 +393,12 @@ export class Daemon extends EventEmitter {
         }
       }
     }
-    const localGitRepos = await discoverLocalGitRepositories();
-    for (const repo of localGitRepos) {
+    const now = Date.now();
+    if (force || this.lastRepoDiscoveryAt === 0 || now - this.lastRepoDiscoveryAt >= REPO_DISCOVERY_TTL_MS) {
+      this.cachedLocalGitRepos = await discoverLocalGitRepositories();
+      this.lastRepoDiscoveryAt = now;
+    }
+    for (const repo of this.cachedLocalGitRepos) {
       addCandidate("claude_code", repo.name, repo.path);
     }
 
@@ -358,11 +412,20 @@ export class Daemon extends EventEmitter {
       // and agents, its check refreshed by the same generator run)
       for (const file of ["CODE_BLUEPRINT.md", "BUSINESS_BLUEPRINT.md"]) {
         const bpFile = join(gitRoot, file);
-        if (!existsSync(bpFile)) continue;
+        let st: Awaited<ReturnType<typeof stat>>;
+        try {
+          st = await stat(bpFile);
+        } catch {
+          continue;
+        }
+        const cachedStat = this.blueprintFileStats.get(bpFile);
+        if (cachedStat && cachedStat.mtimeMs === st.mtimeMs && cachedStat.size === st.size) {
+          if (this.blueprintHashes.get(bpFile) === cachedStat.hash) continue;
+        }
         const content = await readFile(bpFile, "utf8");
         const hash = contentHash(content);
+        this.blueprintFileStats.set(bpFile, { mtimeMs: st.mtimeMs, size: st.size, hash });
         if (this.blueprintHashes.get(bpFile) === hash) continue;
-        const st = await stat(bpFile);
         // Named after the repo folder, as the server and MCP look projects up by the path's last segment
         const name = basename(gitRoot);
         const res = await this.ingest.ingestDocument({
@@ -528,50 +591,83 @@ export class Daemon extends EventEmitter {
     return verdict;
   }
 
-  async syncProfileAndSkills(): Promise<void> {
+  async syncProfileAndSkills(now = Date.now()): Promise<void> {
     const ingest = this.ingest;
     if (!ingest || this.syncing) return;
     this.syncing = true;
     // Profile targets also get the memento-memory MCP entry; without the profile only broken ones are repaired
     let mcpAdd: string[] = [];
+    let profileReconciled = false;
     try {
-      const profile = await ingest.fetchProfileInjection();
+      const profileRes = await ingest.fetchProfileInjectionConditional();
+      const profile = profileRes.data;
       if (profile) {
         mcpAdd = (profile.targets ?? []).filter((t) => (MCP_ADD_TOOLS as readonly string[]).includes(t));
-        const results = await applyProfileInjection({ version: profile.version, block: profile.block, targets: profile.targets ?? [] });
-        for (const [tool, outcome] of Object.entries(results)) if (outcome !== "unchanged") this.log(`Profile ${tool}: ${outcome}`);
-        if (!sameReport(results, this.lastProfileReport)) {
-          await ingest.reportProfileInjection(profile.version, results);
-          this.lastProfileReport = results;
+        const needProfileReconcile =
+          !profileRes.notModified ||
+          this.lastProfileReconcileAt === 0 ||
+          now - this.lastProfileReconcileAt >= SELF_HEAL_RECONCILE_MS;
+        if (needProfileReconcile) {
+          profileReconciled = true;
+          this.lastProfileReconcileAt = now;
+          const results = await applyProfileInjection({ version: profile.version, block: profile.block, targets: profile.targets ?? [] });
+          for (const [tool, outcome] of Object.entries(results)) if (outcome !== "unchanged") this.log(`Profile ${tool}: ${outcome}`);
+          if (!sameReport(results, this.lastProfileReport)) {
+            await ingest.reportProfileInjection(profile.version, results);
+            this.lastProfileReport = results;
+          }
+          const wanted = (profile.guards?.completion_evidence ?? []).filter((t): t is GuardTool => (GUARD_TOOLS as readonly string[]).includes(t));
+          this.guardTools = new Set(wanted);
+          const guards = await applyGuards({ tools: wanted });
+          for (const [tool, outcome] of Object.entries(guards)) if (outcome !== "unchanged") this.log(`Completion check ${tool}: ${outcome}`);
+          if (!sameReport(guards, this.lastGuardReport)) {
+            await ingest.reportGuardStatus(guards);
+            this.lastGuardReport = guards;
+          }
+          await this.applyBlueprintSwitch(ingest, profile);
         }
-        const wanted = (profile.guards?.completion_evidence ?? []).filter((t): t is GuardTool => (GUARD_TOOLS as readonly string[]).includes(t));
-        this.guardTools = new Set(wanted);
-        const guards = await applyGuards({ tools: wanted });
-        for (const [tool, outcome] of Object.entries(guards)) if (outcome !== "unchanged") this.log(`Completion check ${tool}: ${outcome}`);
-        if (!sameReport(guards, this.lastGuardReport)) {
-          await ingest.reportGuardStatus(guards);
-          this.lastGuardReport = guards;
-        }
-        await this.applyBlueprintSwitch(ingest, profile);
-        const userBp = await ingest.fetchUserBlueprint();
-        if (await syncLocalUserBlueprint(userBp?.markdown)) {
-          this.log("User cognitive & domain blueprint synced to ~/.memento/USER_BLUEPRINT.md");
+        const userBpRes = await ingest.fetchUserBlueprintConditional();
+        const needUserBpReconcile =
+          Boolean(userBpRes.data?.markdown) &&
+          (!userBpRes.notModified ||
+            this.lastUserBlueprintReconcileAt === 0 ||
+            now - this.lastUserBlueprintReconcileAt >= SELF_HEAL_RECONCILE_MS);
+        if (needUserBpReconcile) {
+          this.lastUserBlueprintReconcileAt = now;
+          if (await syncLocalUserBlueprint(userBpRes.data?.markdown)) {
+            this.log("User cognitive & domain blueprint synced to ~/.memento/USER_BLUEPRINT.md");
+          }
         }
       }
-      const skills = await ingest.fetchSkillInjection();
+      const skillsRes = await ingest.fetchSkillInjectionConditional();
+      const skills = skillsRes.data;
       if (skills) {
-        const results = await applySkillInjection({ skills: skills.skills ?? [], targets: skills.targets ?? [] });
-        for (const [what, outcome] of Object.entries(results)) if (outcome !== "unchanged") this.log(`Skill ${what}: ${outcome}`);
-        if (!sameReport(results, this.lastSkillReport)) {
-          await ingest.reportSkillInjection(results);
-          this.lastSkillReport = results;
+        const needSkillReconcile =
+          !skillsRes.notModified ||
+          this.lastSkillReconcileAt === 0 ||
+          now - this.lastSkillReconcileAt >= SELF_HEAL_RECONCILE_MS;
+        if (needSkillReconcile) {
+          this.lastSkillReconcileAt = now;
+          const results = await applySkillInjection({ skills: skills.skills ?? [], targets: skills.targets ?? [] });
+          for (const [what, outcome] of Object.entries(results)) if (outcome !== "unchanged") this.log(`Skill ${what}: ${outcome}`);
+          if (!sameReport(results, this.lastSkillReport)) {
+            await ingest.reportSkillInjection(results);
+            this.lastSkillReport = results;
+          }
         }
       }
     } catch (e) {
       this.log(`Profile/skill sync skipped: ${e instanceof Error ? e.message : e}`);
     }
     try {
-      await this.syncMcpRegistration(ingest, mcpAdd);
+      const needMcpReconcile =
+        profileReconciled ||
+        this.lastMcpReconcileAt === 0 ||
+        now - this.lastMcpReconcileAt >= SELF_HEAL_RECONCILE_MS;
+      if (needMcpReconcile) {
+        this.lastMcpReconcileAt = now;
+        await this.syncMcpRegistration(ingest, mcpAdd);
+      }
     } catch (e) {
       this.log(`MCP registration skipped: ${e instanceof Error ? e.message : e}`);
     } finally {

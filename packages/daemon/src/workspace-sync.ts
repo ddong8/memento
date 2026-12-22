@@ -92,6 +92,39 @@ function takeSlot(spec: WorkspaceSpec, home?: string): { base: string; release: 
 /** Smaller bundles aren't worth setting up a direct channel for. */
 const DIRECT_MIN = 1024 * 1024;
 
+function abortError(signal: AbortSignal): Error {
+  return signal.reason instanceof Error ? signal.reason : new Error("任务已取消");
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw abortError(signal);
+}
+
+function relayWithSignal(
+  relay: Relay,
+  op: string,
+  body: Record<string, unknown>,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  if (!signal) return relay(op, body, timeoutMs);
+  if (signal.aborted) return Promise.reject(abortError(signal));
+  return new Promise<Record<string, unknown>>((resolve, reject) => {
+    const onAbort = () => reject(abortError(signal));
+    signal.addEventListener("abort", onAbort, { once: true });
+    relay(op, body, timeoutMs).then(
+      (res) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(res);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 /**
  * The bundle, straight from the source over a direct (WebRTC) channel when one can be opened (same
  * LAN, IPv6, a punched NAT: the server's public entry is only a few Mbps), else (or for whatever
@@ -103,7 +136,9 @@ async function download(
   size: number,
   home?: string,
   iceServers?: string[],
+  signal?: AbortSignal,
 ): Promise<{ file: string; direct: number }> {
+  throwIfAborted(signal);
   const dir = join(home ?? homeDir(), ".memento", "tmp");
   await mkdir(dir, { recursive: true });
   const file = join(dir, `ws-${randomBytes(6).toString("hex")}.bundle`);
@@ -116,19 +151,23 @@ async function download(
         offset = await pullDirect({
           size,
           iceServers,
+          abortSignal: signal,
           signal: async (sdp) => {
-            const r = await relay("p2p", { token, sdp }, 30_000);
+            const r = await relayWithSignal(relay, "p2p", { token, sdp }, 30_000, signal);
             return { sdp: String(r.sdp ?? ""), path: String(r.path ?? "") };
           },
           write: (data, at) => handle.write(data, 0, data.length, at),
         });
       } catch (e) {
+        throwIfAborted(signal);
         offset = e instanceof DirectPullError ? e.written : 0;
       }
       direct = offset;
     }
     while (offset < size) {
-      const r = await relay("chunk", { token, offset, length: Math.min(CHUNK, size - offset) }, 120_000);
+      throwIfAborted(signal);
+      const r = await relayWithSignal(relay, "chunk", { token, offset, length: Math.min(CHUNK, size - offset) }, 120_000, signal);
+      throwIfAborted(signal);
       const data = Buffer.from(String(r.data_b64 ?? ""), "base64");
       if (!data.length) throw new WorkspaceError("源设备代码包读取中断");
       await handle.write(data, 0, data.length, offset);
@@ -176,20 +215,27 @@ function exportInfo(
 export async function prepareWorkspace(
   spec: WorkspaceSpec,
   relay: Relay,
-  options: { env?: NodeJS.ProcessEnv; home?: string; emit?: (e: AgentEvent) => void } = {},
+  options: { env?: NodeJS.ProcessEnv; home?: string; emit?: (e: AgentEvent) => void; signal?: AbortSignal } = {},
 ): Promise<WorkspaceRun> {
-  const { env, home, emit } = options;
+  const { env, home, emit, signal } = options;
+  throwIfAborted(signal);
   const slot = takeSlot(spec, home);
   try {
     const started = Date.now();
     let have = await mirrorHave(slot.base, env);
     for (let attempt = 0; ; attempt++) {
-      const info = exportInfo(await relay("export", { source_device_id: spec.sourceDeviceId, path: spec.sourcePath, have }, 180_000));
+      throwIfAborted(signal);
+      const info = exportInfo(
+        await relayWithSignal(relay, "export", { source_device_id: spec.sourceDeviceId, path: spec.sourcePath, have }, 180_000, signal),
+      );
       let bundle: string | undefined;
       let direct = 0;
       try {
-        if (!info.upToDate) ({ file: bundle, direct } = await download(relay, info.token, info.size, home, info.iceServers));
+        throwIfAborted(signal);
+        if (!info.upToDate) ({ file: bundle, direct } = await download(relay, info.token, info.size, home, info.iceServers, signal));
+        throwIfAborted(signal);
         const mirror = await prepareMirror(slot.base, info, bundle, { env });
+        throwIfAborted(signal);
         emit?.({
           kind: "workspace",
           status: "synced",
@@ -204,7 +250,7 @@ export async function prepareWorkspace(
         return { spec, mirror, release: slot.release };
       } catch (e) {
         // The clone lacks commits the bundle builds on (lost, or never fetched): ask for everything once
-        if (e instanceof WorkspaceError && e.code === "missing_base" && attempt === 0) {
+        if (!signal?.aborted && e instanceof WorkspaceError && e.code === "missing_base" && attempt === 0) {
           have = [];
           continue;
         }

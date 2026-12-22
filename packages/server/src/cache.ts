@@ -22,7 +22,37 @@ const EPOCH_TTL_SECONDS = 30 * 86400;
 
 const l1 = new Map<string, { value: unknown; exp: number; epochToken: string }>();
 const localPrefixEpochs = new Map<string, number>();
+const syncedPrefixes = new Set<string>();
+let pubsubReady = false;
+let pubsubGeneration = 0;
 const now = () => performance.now() / 1000;
+
+function markPrefixSynced(normPrefix: string): void {
+  const clean = normalizePrefix(normPrefix);
+  if (!clean) return;
+  syncedPrefixes.delete(clean);
+  syncedPrefixes.add(clean);
+  while (syncedPrefixes.size > MAX_LOCAL_EPOCHS) {
+    const oldest = syncedPrefixes.keys().next().value;
+    if (oldest === undefined) break;
+    syncedPrefixes.delete(oldest);
+  }
+}
+
+export function getPubsubReadyForTests(): boolean {
+  return pubsubReady;
+}
+
+export function setPubsubReadyForTests(ready: boolean): void {
+  if (ready) {
+    pubsubGeneration++;
+    syncedPrefixes.clear();
+    pubsubReady = true;
+  } else {
+    pubsubReady = false;
+    syncedPrefixes.clear();
+  }
+}
 
 function normalizePrefix(prefix: string): string {
   return prefix.replace(/:+$/, "");
@@ -88,6 +118,13 @@ export function getLocalKeyEpochToken(key: string): string {
 
 async function resolveRedisEpochToken(redis: Redis, key: string): Promise<string> {
   const chain = prefixChain(key);
+  // Fast-path: when Pub/Sub is actively subscribed and every ancestor prefix in this key's chain
+  // has been bootstrapped during the current uninterrupted subscription generation, rely on
+  // Pub/Sub-maintained `localPrefixEpochs` and skip the redundant Redis `MGET` roundtrip.
+  if (pubsubReady && chain.every((p) => syncedPrefixes.has(p))) {
+    return formatEpochToken(chain.map((p) => localPrefixEpochs.get(p) ?? 0));
+  }
+  const genBefore = pubsubGeneration;
   const epKeys = chain.map(epochRedisKey);
   let rawValues: Array<string | null>;
   if (typeof redis.mget === "function") {
@@ -101,6 +138,9 @@ async function resolveRedisEpochToken(redis: Redis, key: string): Promise<string
     const parsed = Number.isFinite(remoteVal) && remoteVal > 0 ? Math.floor(remoteVal) : 0;
     const merged = parsed > 0 ? setLocalPrefixEpoch(chain[i]!, parsed) : (localPrefixEpochs.get(chain[i]!) ?? 0);
     epochs.push(merged);
+  }
+  if (pubsubReady && pubsubGeneration === genBefore) {
+    for (const p of chain) markPrefixSynced(p);
   }
   return formatEpochToken(epochs);
 }
@@ -155,6 +195,8 @@ export function l1DeletePrefix(prefix: string): number {
 export function l1ClearForTests(): void {
   l1.clear();
   localPrefixEpochs.clear();
+  syncedPrefixes.clear();
+  pubsubReady = false;
 }
 
 export async function cacheGet(redis: Redis | null, key: string, l1TtlSeconds = 3): Promise<unknown> {
@@ -424,8 +466,27 @@ export function handleBustMessage(raw: string): boolean {
 export function listenForBusts(url: string): Redis | null {
   if (!url) return null;
   const sub = new Redis(url, { maxRetriesPerRequest: null, connectTimeout: 3000 });
-  sub.on("error", () => {});
-  sub.on("ready", () => void sub.subscribe(L1_BUST_CHANNEL).catch((diagErr) => { logServerDiagIfUnexpected("cache.listenForBusts.L307", diagErr); }));
+  const markDisconnected = () => {
+    pubsubReady = false;
+    syncedPrefixes.clear();
+  };
+  sub.on("error", markDisconnected);
+  sub.on("close", markDisconnected);
+  sub.on("end", markDisconnected);
+  sub.on("reconnecting", markDisconnected);
+  sub.on("ready", () => {
+    void sub
+      .subscribe(L1_BUST_CHANNEL)
+      .then(() => {
+        pubsubGeneration++;
+        syncedPrefixes.clear();
+        pubsubReady = true;
+      })
+      .catch((diagErr) => {
+        markDisconnected();
+        logServerDiagIfUnexpected("cache.listenForBusts.L307", diagErr);
+      });
+  });
   sub.on("message", (_channel: string, raw: string) => {
     handleBustMessage(raw);
   });

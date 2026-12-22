@@ -340,12 +340,36 @@ export function withToolResult(turn: Turn, evt: RunStreamEvent): Turn {
   return { ...turn, toolCalls: calls };
 }
 
+const STREAMING_DELTA_EVENT_KINDS = new Set(["thinking", "text", "text_delta"]);
+
 /** One agent event (tool use, thinking, background tasks...) of a device task: into its call's log; thinking text also to the reply's. */
 export function withTaskEvent(turn: Turn, evt: RunStreamEvent & { event: TaskEvent }): Turn {
   const event = evt.event;
-  const calls = [...(turn.toolCalls || [])];
-  let idx = evt.task_id ? calls.findIndex((c) => c.result?.task_id === evt.task_id) : -1;
-  if (idx === -1 && evt.tool_call_id) idx = calls.findIndex((c) => c.id === evt.tool_call_id);
+  let nextThinking = turn.thinking;
+  if (event.kind === "thinking" && event.text && !(turn.thinking || "").endsWith(event.text)) {
+    nextThinking =
+      (turn.thinking || "") + (turn.thinking && !turn.thinking.endsWith("\n") && !event.text.startsWith("\n") ? "\n" : "") + event.text;
+  }
+
+  const existingCalls = turn.toolCalls || [];
+  let idx = evt.task_id ? existingCalls.findIndex((c) => c.result?.task_id === evt.task_id) : -1;
+  if (idx === -1 && evt.tool_call_id) idx = existingCalls.findIndex((c) => c.id === evt.tool_call_id);
+
+  // Pure streaming deltas (`thinking`, `text`, `text_delta`) are never rendered by TaskTimeline.
+  // Skip mergeTaskEvent / cloning tc.result.events so prev.events (and toolCalls when a host card
+  // already exists) remain referentially stable across every streaming token.
+  if (STREAMING_DELTA_EVENT_KINDS.has(event.kind)) {
+    if (idx >= 0) {
+      return nextThinking === turn.thinking ? turn : { ...turn, thinking: nextThinking };
+    }
+    const synthetic = buildSyntheticDeviceCall(evt, "agent");
+    if (!synthetic) {
+      return nextThinking === turn.thinking ? turn : { ...turn, thinking: nextThinking };
+    }
+    return { ...turn, toolCalls: [...existingCalls, synthetic], thinking: nextThinking };
+  }
+
+  const calls = [...existingCalls];
   if (idx === -1) {
     const synthetic = buildSyntheticDeviceCall(evt, "agent");
     if (synthetic) {
@@ -369,11 +393,6 @@ export function withTaskEvent(turn: Turn, evt: RunStreamEvent & { event: TaskEve
         events: mergeTaskEvent(prev.events ?? [], event),
       },
     };
-  }
-  let nextThinking = turn.thinking;
-  if (event.kind === "thinking" && event.text && !(turn.thinking || "").endsWith(event.text)) {
-    nextThinking =
-      (turn.thinking || "") + (turn.thinking && !turn.thinking.endsWith("\n") && !event.text.startsWith("\n") ? "\n" : "") + event.text;
   }
   return { ...turn, toolCalls: calls, thinking: nextThinking };
 }

@@ -10,7 +10,7 @@ import type postgres from "postgres";
 
 // Hex 0x6D656D656E746F == "memento" (same advisory lock key as legacy Python migrations.py)
 export const MIGRATION_LOCK_ID = "30792277001925743";
-export const CURRENT_SCHEMA_VERSION = "20261221_016_chat_blueprint_indexes";
+export const CURRENT_SCHEMA_VERSION = "20261222_017_perf_indexes_and_hot_tuning";
 export const ALTER_LOCK_TIMEOUT = "5s";
 
 /**
@@ -229,6 +229,34 @@ export async function dropRedundantIndexConcurrently(sqlClient: postgres.Sql, st
   }
 }
 
+/**
+ * Drops an existing partial index concurrently when its predicate is missing a required tightening clause
+ * (e.g. upgrading `idx_documents_knowledge_status` to add `AND knowledge_attempts < 5`) so Phase 2
+ * recreates it cleanly without blocking writes.
+ */
+export async function dropPartialIndexIfPredicateStale(
+  sqlClient: postgres.Sql,
+  indexName: string,
+  requiredPredicateFragment: string,
+): Promise<boolean> {
+  const rows = await sqlClient<{ def: string | null }[]>`
+    SELECT pg_get_indexdef(c.oid) AS def
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = current_schema() AND c.relname = ${indexName} AND c.relkind = 'i'
+    LIMIT 1
+  `;
+  const def = rows[0]?.def ?? "";
+  if (!def || def.includes(requiredPredicateFragment)) return false;
+  const safeQuoted = `"${indexName.replaceAll('"', '""')}"`;
+  logMigrationEvent("warn", "migration_recreate_stale_partial_index", {
+    index: indexName,
+    missing: requiredPredicateFragment,
+  });
+  await dropRedundantIndexConcurrently(sqlClient, `DROP INDEX CONCURRENTLY IF EXISTS ${safeQuoted}`);
+  return true;
+}
+
 export const IDEMPOTENT_TABLES: string[] = [
   `CREATE TABLE IF NOT EXISTS ask_conversation_turns (
     conversation_id UUID NOT NULL REFERENCES ask_conversations(id) ON DELETE CASCADE,
@@ -343,16 +371,17 @@ export const IDEMPOTENT_ALTERS: string[] = [
   "ALTER TABLE documents SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02)",
   "ALTER TABLE ask_conversations SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02)",
   "ALTER TABLE ask_conversation_turns SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02)",
-  "ALTER TABLE document_pending_deltas SET (autovacuum_vacuum_threshold = 20, autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_threshold = 20, autovacuum_analyze_scale_factor = 0.05)",
+  "ALTER TABLE document_pending_deltas SET (autovacuum_vacuum_threshold = 5, autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_threshold = 20, autovacuum_analyze_scale_factor = 0.05)",
   "ALTER TABLE sync_state SET (autovacuum_vacuum_threshold = 50, autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_threshold = 50, autovacuum_analyze_scale_factor = 0.05)",
   "ALTER TABLE knowledge_entities SET (autovacuum_analyze_scale_factor = 0.02)",
+  "ALTER TABLE message_audit SET (fillfactor = 80, autovacuum_vacuum_scale_factor = 0.05)",
 ];
 
 export const IDEMPOTENT_INDEXES: string[] = [
   "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS ix_users_oidc_subject ON users (oidc_subject) WHERE oidc_subject IS NOT NULL",
   "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS ix_users_github_id ON users (github_id) WHERE github_id IS NOT NULL",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_documents_embedding_due ON documents (embedding_status, embedding_next_at) WHERE embedding_status IN ('pending', 'failed')",
-  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_knowledge_status ON documents (knowledge_status) WHERE knowledge_status IN ('failed', 'pending')",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_knowledge_status ON documents (knowledge_status) WHERE knowledge_status IN ('failed', 'pending') AND knowledge_attempts < 5",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_access_logs_created_at ON access_logs (created_at DESC)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_machine_synced ON documents (machine_id, synced_at DESC)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_document_search_tsv ON document_search USING gin (content_tsv)",
@@ -377,6 +406,11 @@ export const IDEMPOTENT_INDEXES: string[] = [
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_documents_blueprint_paths ON documents (project_id, machine_id, relative_path) WHERE relative_path = 'CODE_BLUEPRINT.md' OR relative_path LIKE '%/CODE_BLUEPRINT.md' OR relative_path = 'PROJECT_BLUEPRINT.md' OR relative_path LIKE '%/PROJECT_BLUEPRINT.md' OR relative_path = 'BUSINESS_BLUEPRINT.md' OR relative_path LIKE '%/BUSINESS_BLUEPRINT.md'",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_knowledge_entities_search_trgm ON knowledge_entities USING gin ((name || ' ' || coalesce(summary, '')) gin_trgm_ops)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_knowledge_entities_norm_name ON knowledge_entities (user_id, regexp_replace(lower(name), '[-_\\s]+', '', 'g'))",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_knowledge_entities_user_updated ON knowledge_entities (user_id, updated_at DESC)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_knowledge_entities_user_type ON knowledge_entities (user_id, entity_type)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_knowledge_obs_observed_at ON knowledge_observations (observed_at DESC)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_message_audit_needs_work ON message_audit (outcome, checked_at) WHERE outcome IN ('needs_repair', 'error', 'too_big')",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_message_audit_resync_pending ON message_audit (checked_at) WHERE detail->>'resync_requested_at' IS NULL AND (detail ?| array['truncated','unvouched','ahead'] OR outcome = 'too_big')",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_device_tasks_user_active ON device_tasks (user_id, created_at DESC) WHERE status IN ('queued', 'running', 'still_running', 'pending', 'dispatched')",
   // Kept: sole index on document_versions.document_id (used by device/project purge, export, and daily retention pruning)
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_doc_versions_doc_synced ON document_versions (document_id, synced_at DESC)",
@@ -424,15 +458,18 @@ export const REDUNDANT_INDEX_DROPS: string[] = [
   "DROP INDEX CONCURRENTLY IF EXISTS idx_knowledge_entities_summary_trgm",
   "DROP INDEX CONCURRENTLY IF EXISTS idx_knowledge_entities_name_trgm",
   "DROP INDEX CONCURRENTLY IF EXISTS idx_knowledge_obs_content_trgm",
+  "DROP INDEX CONCURRENTLY IF EXISTS idx_message_audit_outcome",
 ];
 
-const LZ4_COLUMNS: [string, string][] = [
+export const LZ4_COLUMNS: [string, string][] = [
   ["documents", "content"],
   ["document_search", "content_tsv"],
   ["documents", "rendered_html"],
   ["ask_conversations", "turns"],
   ["ask_conversation_turns", "payload"],
   ["conversation_messages", "content"],
+  ["document_pending_deltas", "content"],
+  ["document_embeddings", "chunk_text"],
 ];
 
 export async function runAllMigrations(
@@ -535,6 +572,7 @@ export async function runAllMigrations(
   // PostgreSQL forbids CREATE/DROP INDEX CONCURRENTLY inside transactions. Before each build, inspect
   // pg_index.indisvalid = false to clean up any zombie invalid index left by an aborted build; any real
   // build failure throws and aborts before Phase 3 so schema_migrations is never written prematurely.
+  await dropPartialIndexIfPredicateStale(sqlClient, "idx_documents_knowledge_status", "knowledge_attempts");
   for (const stmt of IDEMPOTENT_INDEXES) {
     await ensureConcurrentIndex(sqlClient, stmt);
   }

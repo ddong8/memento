@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { api, DailyDate } from "@/lib/api-client";
+import { registerAskCacheCleanup } from "@/lib/ask/cache-reset";
 import { useI18n } from "@/lib/i18n";
 import { Btn, Glass, Skeleton, TopBar, SectionLabel } from "@/components/aurora/primitives";
 import { ToolGlyph } from "@/components/aurora/Icon";
@@ -58,6 +59,16 @@ function buildMonthGrid(
 }
 
 let cachedDailyDates: DailyDate[] | null = null;
+
+/** Clear module-level daily dates cache on logout, account switch, or API base switch. */
+export function clearDailyClientCache(): void {
+  cachedDailyDates = null;
+}
+
+registerAskCacheCleanup(clearDailyClientCache);
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("memento_api_base_changed", clearDailyClientCache);
+}
 
 export default function DailyPage() {
   const [allDates, setAllDates] = useState<DailyDate[]>(() => cachedDailyDates || []);

@@ -13,12 +13,14 @@ case "$os-$arch" in
 esac
 out="$here/out/$plat"; rm -rf "$out"; mkdir -p "$out/lib" "$out/extension"
 work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
 curl -fsSL "https://github.com/pgvector/pgvector/archive/refs/tags/v${VERSION}.tar.gz" | tar xz -C "$work"
 src="$work/pgvector-${VERSION}"
 if [ "$os" = Darwin ]; then
+  export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
   brew list postgresql@16 >/dev/null 2>&1 || brew install postgresql@16
   # OPTFLAGS="": no -march=native, the binary runs on any Mac of this architecture
-  make -C "$src" PG_CONFIG="$(brew --prefix postgresql@16)/bin/pg_config" OPTFLAGS=""
+  make -j"$(sysctl -n hw.ncpu)" -C "$src" PG_CONFIG="$(brew --prefix postgresql@16)/bin/pg_config" OPTFLAGS=""
   cp "$src/vector.dylib" "$out/lib/"
 else
   # Old glibc on purpose (Rocky Linux 8: 2.28, maintained until 2029): a library built against a newer one won't
@@ -31,7 +33,7 @@ else
     dnf -q -y upgrade libgcc libgomp >/dev/null || true
     dnf -q -y install --nobest gcc make redhat-rpm-config postgresql16-devel >/dev/null
     # with_llvm=no: no JIT bitcode (needs clang, and the embedded server has no JIT anyway)
-    make PG_CONFIG=/usr/pgsql-16/bin/pg_config OPTFLAGS="" with_llvm=no
+    make -j"$(nproc)" PG_CONFIG=/usr/pgsql-16/bin/pg_config OPTFLAGS="" with_llvm=no
     ldd --version | head -1'
   cp "$src/vector.so" "$out/lib/"
 fi

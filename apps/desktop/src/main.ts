@@ -24,10 +24,13 @@ const defaultServerUrl = (): string => managedPolicy().serverUrl || DEFAULT_SERV
 
 import { DaemonHost } from "./daemon-host";
 import {
+  bindExplicitSignOutMonitor,
+  ColdStartHandoffCoordinator,
   createWebLoginAdopter,
+  DebouncedRouteSaver,
   exchangeCollectorTokenForHandoff,
+  handleDesktopPageNavigation,
   HANDOFF_TIMEOUT_MS,
-  syncLastRouteFromWindow,
   WebTokenCache,
 } from "./desktop-auth";
 import {
@@ -149,6 +152,7 @@ let config: CollectorConfig;
 let themeListenerInstalled = false;
 let desktopThemePreference: DesktopThemePreference = "system";
 let savedWindowBounds: WindowBounds | undefined;
+let savedLastAuthOrigin: string | undefined;
 let updateController: DesktopUpdateController | null = null;
 let rendererRecovery: RendererRecoveryController | null = null;
 let disposeGpuRecovery: (() => void) | null = null;
@@ -157,6 +161,12 @@ let shuttingDownServices = false;
 let pendingUpdate: { version: string; install: () => Promise<void> } | null = null;
 
 const serverProfiles = new ServerProfileStore();
+const authHandoff = new ColdStartHandoffCoordinator();
+const routeSaver = new DebouncedRouteSaver({
+  getConfig: () => config,
+  saveConfig,
+  serverProfiles,
+});
 const daemon = new DaemonHost();
 const embeddedBundleDir = resolveEmbeddedBundleDir(__dirname);
 const localServer = new LocalServer(join(__dirname, "local-server"), undefined, process.platform, spawnEmbeddedServerProcess, embeddedBundleDir);
@@ -222,7 +232,12 @@ async function switchToStandaloneFromRecovery(): Promise<{ ok: boolean; error?: 
     recordPreviousOrigins: () => recentPreviousOrigins.record(serverOrigins()),
     detachWindowForSwitch,
     restartNotifications: () => {
+      routeSaver.cancel();
       webTokenCache.clear();
+      if (authHandoff.resetForServerSwitch(serverOrigin(), { clearPersistedAuth: !config?.token })) {
+        savedLastAuthOrigin = authHandoff.getLastAuthOrigin();
+        persistDesktopPrefs();
+      }
       notificationController.restart();
     },
     daemon,
@@ -295,12 +310,23 @@ async function adoptWebLogin(directCollectorToken?: string): Promise<void> {
   await adoptWebLoginInternal(directCollectorToken);
 }
 
-async function adoptWebLoginAndRoute(): Promise<void> {
-  await webTokenCache.refreshFromWindow();
-  await syncLastRouteFromWindow({
+function syncPersistedAuthOrigin(next: string | undefined): void {
+  if (savedLastAuthOrigin === next) return;
+  savedLastAuthOrigin = next;
+  persistDesktopPrefs();
+}
+
+async function onPageNavigation(source: "in-page" | "finish-load", navigatedUrl?: string): Promise<void> {
+  await handleDesktopPageNavigation({
+    source,
+    navigatedUrl,
     getWindow: () => win,
     isSwitchingServer: () => switchingServer,
     isCurrentServerUrl,
+    getServerOrigin: serverOrigin,
+    daemonMode: daemon.mode,
+    webTokenCache,
+    authHandoff,
     adoptWebLogin: () => adoptWebLogin(),
     getConfig: () => config,
     setConfig: (next) => {
@@ -308,10 +334,19 @@ async function adoptWebLoginAndRoute(): Promise<void> {
     },
     saveConfig,
     serverProfiles,
+    routeSaver,
+    handoffUrl,
+    loadUrl: async (url) => {
+      if (win && !win.isDestroyed()) {
+        await win.loadURL(url);
+      }
+    },
+    onAuthOriginChanged: syncPersistedAuthOrigin,
   });
 }
 
 async function loadApp(target?: string): Promise<void> {
+  const origin = serverOrigin();
   await loadAppUrlWithRetry({
     getWindow: () => win,
     target,
@@ -319,6 +354,8 @@ async function loadApp(target?: string): Promise<void> {
     hasToken: Boolean(config.token),
     serverOrigin,
     handoffUrl,
+    skipHandoff: authHandoff.canSkipHandoff(origin) || authHandoff.isExplicitlySignedOut(origin),
+    onDirectLoad: (route) => authHandoff.noteDirectLoad(origin, route),
     isCurrentServerUrl,
     loadOfflinePage,
   });
@@ -334,6 +371,7 @@ function persistDesktopPrefs(): void {
     saveDesktopPrefs(desktopPrefsPath(), {
       themeSource: desktopThemePreference,
       ...(savedWindowBounds ? { windowBounds: savedWindowBounds } : {}),
+      ...(savedLastAuthOrigin ? { lastAuthOrigin: savedLastAuthOrigin } : {}),
     });
   } catch (err) {
     logDesktopDiagIfUnexpected("main.save_desktop_prefs", err);
@@ -436,8 +474,20 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
       void shell.openExternal(url);
     }
   });
-  win.webContents.on("did-navigate-in-page", () => void adoptWebLoginAndRoute());
-  win.webContents.on("did-finish-load", () => void adoptWebLoginAndRoute());
+  bindExplicitSignOutMonitor(created.webContents.session, {
+    isAllowedLogoutUrl: (url) => Boolean(config) && serverOrigins().some((origin) => urlMatchesOrigin(url, origin)),
+    onExplicitSignOut: () => {
+      webTokenCache.invalidate();
+      if (config && authHandoff.markExplicitSignOut(serverOrigin())) {
+        syncPersistedAuthOrigin(authHandoff.getLastAuthOrigin());
+      }
+    },
+  });
+
+  win.webContents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
+    if (isMainFrame) void onPageNavigation("in-page", url);
+  });
+  win.webContents.on("did-finish-load", () => void onPageNavigation("finish-load"));
 
   rendererRecovery?.dispose();
   const recovery = bindRendererRecovery(created, {
@@ -458,6 +508,7 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
   });
 
   win.on("close", (event) => {
+    void routeSaver.flush();
     // Closing the window keeps Memento in the tray; quit from the tray menu.
     if (!quitting) {
       event.preventDefault();
@@ -632,6 +683,7 @@ async function shutdownBackgroundServices(): Promise<void> {
   if (shuttingDownServices) return;
   shuttingDownServices = true;
   await shutdownDesktopServices({
+    flushPendingRoute: () => routeSaver.flush(),
     stopNotifications: () => notificationController.stop(),
     disposeFrontmostWatcher: () => disposeFrontmostAppWatcher(),
     stopMobileConnect: () => mobileConnect.stop(),
@@ -745,7 +797,12 @@ async function doSwitchServer(cleanUrl: string, resetAuth: boolean): Promise<voi
         getWindow: () => win,
       }),
     restartNotifications: () => {
+      routeSaver.cancel();
       webTokenCache.clear();
+      if (authHandoff.resetForServerSwitch(serverOrigin(), { clearPersistedAuth: !config?.token })) {
+        savedLastAuthOrigin = authHandoff.getLastAuthOrigin();
+        persistDesktopPrefs();
+      }
       notificationController.restart();
     },
     daemon,
@@ -767,6 +824,9 @@ function setupIpc(): void {
   handle("auth:signed-in", async (_e, collectorToken: unknown) => {
     await webTokenCache.refreshFromWindow();
     await adoptWebLogin(typeof collectorToken === "string" ? collectorToken : undefined);
+    if (authHandoff.markAuthenticated(serverOrigin(), { explicitSignIn: true })) {
+      syncPersistedAuthOrigin(authHandoff.getLastAuthOrigin());
+    }
     notificationController.notifyAuthUpdated();
     return { ok: true };
   });
@@ -892,6 +952,7 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.on("second-instance", () => showWindow());
   app.on("before-quit", (event) => {
+    void routeSaver.flush();
     if (updateController?.handleBeforeQuit(() => event.preventDefault())) return;
     quitting = true;
   });
@@ -916,7 +977,8 @@ if (!app.requestSingleInstanceLock()) {
     void appUsage.sync(true);
     const needDaemonStop = daemon.mode === "running" || daemon.mode === "starting";
     const needEmbeddedStop = localServer.embedded.isActive();
-    if (!shuttingDownServices && (needDaemonStop || needEmbeddedStop)) {
+    const needRouteFlush = routeSaver.hasPendingOrFlushing();
+    if (!shuttingDownServices && (needDaemonStop || needEmbeddedStop || needRouteFlush)) {
       event.preventDefault();
       void runWithTimeout(() => shutdownBackgroundServices(), 10_000).finally(() => app.exit(0));
     } else if (!shuttingDownServices) {
@@ -936,6 +998,10 @@ if (!app.requestSingleInstanceLock()) {
     const savedPrefs = loadDesktopPrefs(desktopPrefsPath());
     desktopThemePreference = savedPrefs.themeSource;
     savedWindowBounds = savedPrefs.windowBounds;
+    savedLastAuthOrigin = savedPrefs.lastAuthOrigin;
+    if (savedLastAuthOrigin) {
+      authHandoff.markAuthenticated(savedLastAuthOrigin);
+    }
     nativeTheme.themeSource = desktopThemePreference;
 
     config = await loadConfig();

@@ -8,7 +8,6 @@ import type { Deps } from "../context";
 import {
   documents,
   knowledgeEntities,
-  knowledgeObservations,
   knowledgeRelations,
   projects,
 } from "../db/pulled/schema";
@@ -371,19 +370,26 @@ async function loadProjectKnowledgeContext(
     : [];
   const entIds = entities.map((e) => e.id);
 
-  const observationsByEntity = new Map<string, (typeof knowledgeObservations.$inferSelect)[]>();
+  const observationsByEntity = new Map<string, { entityId: string; content: string; observedAt: string | null }[]>();
   const relationsByEntity = new Map<
     string,
     { relationType: string; targetName: string; targetType: string }[]
   >();
 
   if (entIds.length) {
+    const entIdsLit = `{${entIds.join(",")}}`;
     const [obsRows, relRows] = await Promise.all([
-      db
-        .select()
-        .from(knowledgeObservations)
-        .where(inArray(knowledgeObservations.entityId, entIds))
-        .orderBy(desc(knowledgeObservations.observedAt)),
+      db.execute(sql`
+        SELECT o.entity_id, o.content, o.observed_at
+        FROM unnest(${entIdsLit}::uuid[]) AS e(id)
+        CROSS JOIN LATERAL (
+          SELECT entity_id, content, observed_at
+          FROM knowledge_observations
+          WHERE entity_id = e.id
+          ORDER BY observed_at DESC
+          LIMIT 2
+        ) o
+      `) as unknown as Promise<{ entity_id: string; content: string; observed_at: string | null }[]>,
       db
         .select({
           sourceId: knowledgeRelations.sourceId,
@@ -397,9 +403,10 @@ async function loadProjectKnowledgeContext(
     ]);
 
     for (const o of obsRows) {
-      const arr = observationsByEntity.get(o.entityId) ?? [];
-      arr.push(o);
-      observationsByEntity.set(o.entityId, arr);
+      const eid = String(o.entity_id);
+      const arr = observationsByEntity.get(eid) ?? [];
+      arr.push({ entityId: eid, content: String(o.content ?? ""), observedAt: o.observed_at ? String(o.observed_at) : null });
+      observationsByEntity.set(eid, arr);
     }
     for (const r of relRows) {
       const arr = relationsByEntity.get(r.sourceId) ?? [];

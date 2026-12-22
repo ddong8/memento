@@ -489,6 +489,11 @@ async function writeAgyCliDiskCache(home: string, usage: AgyQuotaSummaryRaw | un
 
 const agyBgRefreshInFlight = new Map<string, Promise<void>>();
 const agyBgRefreshListeners = new Map<string, Set<() => void>>();
+const AGY_CLOUDCODE_META_TTL_MS = 15 * 60_000;
+const agyCloudcodeMetaCache = new Map<
+  string,
+  { at: number; token: string; assist?: AgyLoadCodeAssistRaw; available?: AgyAvailableModelsRaw }
+>();
 
 /** Clears cached Antigravity CLI usage/models state and pending refresh listeners (for tests). */
 export function resetAntigravityCliQuotaState(): void {
@@ -498,6 +503,7 @@ export function resetAntigravityCliQuotaState(): void {
   agyUsageInFlight.clear();
   agyBgRefreshInFlight.clear();
   agyBgRefreshListeners.clear();
+  agyCloudcodeMetaCache.clear();
 }
 
 function hasAntigravityHomeData(home: string): boolean {
@@ -531,15 +537,32 @@ export async function probeAntigravityCliQuota(
 
   if (login) {
     const reuseMemUsage = nonBlocking && agyUsageCache?.home === home && agyUsageCache.ok;
+    const now = Date.now();
+    const cachedMeta = !force ? agyCloudcodeMetaCache.get(home) : undefined;
+    const metaFresh = Boolean(cachedMeta && cachedMeta.token === login.token && now - cachedMeta.at < AGY_CLOUDCODE_META_TTL_MS);
+    const hasAssistCache = metaFresh && cachedMeta!.assist !== undefined;
+    const hasAvailableCache = metaFresh && cachedMeta!.available !== undefined;
     const [rawAssist, rawAvailable, rawQuota, rawSummary, rawUsage] = await Promise.all([
-      fetchCloudcode("loadCodeAssist", login.token, { metadata: { ideType: "ANTIGRAVITY" } }),
-      fetchCloudcode("fetchAvailableModels", login.token, {}),
+      hasAssistCache
+        ? Promise.resolve(cachedMeta!.assist)
+        : fetchCloudcode("loadCodeAssist", login.token, { metadata: { ideType: "ANTIGRAVITY" } }),
+      hasAvailableCache
+        ? Promise.resolve(cachedMeta!.available)
+        : fetchCloudcode("fetchAvailableModels", login.token, {}),
       fetchCloudcode("retrieveUserQuota", login.token, {}),
       fetchCloudcode("retrieveUserQuotaSummary", login.token, {}),
       reuseMemUsage ? Promise.resolve(agyUsageCache!.summary) : readUsage(home, force),
     ]);
     assist = rawAssist as AgyLoadCodeAssistRaw | undefined;
     available = rawAvailable as AgyAvailableModelsRaw | undefined;
+    if (assist !== undefined || available !== undefined) {
+      agyCloudcodeMetaCache.set(home, {
+        at: metaFresh && hasAssistCache && hasAvailableCache ? cachedMeta!.at : Date.now(),
+        token: login.token,
+        ...(assist !== undefined ? { assist } : {}),
+        ...(available !== undefined ? { available } : {}),
+      });
+    }
     quota = rawQuota as AgyRetrieveQuotaRaw | undefined;
     summary = rawSummary as AgyQuotaSummaryRaw | undefined;
     usage = rawUsage;

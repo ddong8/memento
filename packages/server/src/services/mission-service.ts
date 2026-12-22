@@ -200,6 +200,7 @@ async function dispatchMissionTask(
   timeoutSec: number,
   step: Record<string, unknown>,
 ): Promise<boolean> {
+  if (!deps.settings.remoteExec) return false;
   const now = new Date();
   const nowIso = now.toISOString();
   const what = action === "shell" ? "执行命令" : "交给智能体";
@@ -261,6 +262,7 @@ async function dispatchRemoteShell(
   deviceHint?: string | null,
   machineList?: MachineRow[],
 ): Promise<boolean> {
+  if (!deps.settings.remoteExec) return false;
   const [list, target] = await pickMachine(deps.db, user.id, deviceHint, machineList);
   return dispatchMissionTask(deps, mission, user, list, target, "shell", { command }, SHELL_TIMEOUT_SECONDS, {
     type: "exec_shell",
@@ -279,6 +281,7 @@ async function dispatchAgent(
   deviceHint?: string | null,
   machineList?: MachineRow[],
 ): Promise<boolean> {
+  if (!deps.settings.remoteExec) return false;
   const ctx = asObj(mission.context);
   const sessionId = String(ctx.agent_session_id || "") || null;
   const sessionMachine = String(ctx.agent_machine_id || "") || null;
@@ -438,6 +441,7 @@ ${JSON.stringify(steps.slice(-5), null, 2)}
 
   const reason = String(decision?.reason || "");
   const deviceHint = String(decision?.device_id || "").trim() || null;
+  if (!settings.remoteExec) return false;
   const proactive = asObj(user.proactiveSettings);
   const autoApproveWarn = proactive.auto_approve_safe !== false;
 
@@ -506,6 +510,7 @@ export async function approveMission(
   token: string | null | undefined,
   userId: string | null | undefined,
 ): Promise<boolean> {
+  if (!deps.settings.remoteExec) return false;
   const [mission] = await deps.db.select().from(agentMissions).where(eq(agentMissions.id, missionId)).limit(1);
   if (!mission || mission.status !== "waiting_approval") return false;
   const tokenValid = Boolean(token && mission.approvalToken && safeEqual(token, mission.approvalToken));

@@ -8,6 +8,7 @@ import type { UserRow } from "../auth/current-user";
 import type { Deps } from "../context";
 import { withoutNul, type Db } from "../db/client";
 import { deviceTasks, documents, machines, projects } from "../db/pulled/schema";
+import { assertRemoteExec } from "../http";
 import * as aiHealth from "./ai-health";
 import { businessBlueprintPath, codeBlueprintPath, pickFreshest } from "./blueprint-pick";
 import { deliverTask } from "./device-dispatch";
@@ -243,6 +244,7 @@ export async function dispatchGeneration(
   mids: string[] | null,
   opts: { binary?: string; model?: string } = {},
 ) {
+  assertRemoteExec(deps.settings);
   const { db } = deps;
   const redis = deps.redis();
   const code = await codebaseBlueprintCopy(db, project, mids);
@@ -310,6 +312,7 @@ export function needsGeneration(existingText: string | null, rules: string[]): b
 }
 
 export async function autoGenerateBusinessBlueprints(deps: Deps, user: UserRow, limit = AUTO_PER_PASS): Promise<string[]> {
+  if (!deps.settings.remoteExec) return [];
   const proactive = user.proactiveSettings && typeof user.proactiveSettings === "object" ? (user.proactiveSettings as Record<string, unknown>) : {};
   if (proactive.blueprint_auto === false) return [];
   const own = (await deps.db.select({ id: machines.id }).from(machines).where(eq(machines.userId, user.id))).map((m) => m.id);

@@ -25,10 +25,16 @@ jobs:
         env:
           POSTGRES_PASSWORD: test
           POSTGRES_DB: memento
+          # Skip initdb fsync for the ephemeral CI database
+          POSTGRES_INITDB_ARGS: "--nosync"
         ports: ["5432:5432"]
+        # Mount PGDATA in RAM (tmpfs) on the ephemeral runner; runtime WAL durability flags
+        # (fsync / synchronous_commit / full_page_writes) are relaxed via ALTER SYSTEM + pg_reload_conf below
+        # because GitHub Actions `options` passes flags to `docker create`, not container CMD.
         options: >-
+          --tmpfs /var/lib/postgresql/data:rw,noexec,nosuid,size=1g
           --health-cmd "pg_isready -U postgres -d memento"
-          --health-interval 5s --health-timeout 5s --health-retries 20
+          --health-interval 2s --health-timeout 5s --health-retries 30
       redis:
         image: redis:7-alpine
         ports: ["6379:6379"]
@@ -51,6 +57,36 @@ jobs:
           npm run typecheck -w @memento/server
           npm run lint -w @memento/server
           npm run build -w @memento/server
+
+      - name: tune ephemeral CI Postgres for speed
+        env:
+          MEMENTO_DATABASE_URL: postgres://postgres:test@localhost:5432/memento
+        run: |
+          node --input-type=module - <<'EOF'
+          import postgres from "postgres";
+
+          const sql = postgres(process.env.MEMENTO_DATABASE_URL, { max: 1, onnotice: () => {} });
+          try {
+            await sql.unsafe("ALTER SYSTEM SET fsync = 'off'");
+            await sql.unsafe("ALTER SYSTEM SET synchronous_commit = 'off'");
+            await sql.unsafe("ALTER SYSTEM SET full_page_writes = 'off'");
+            await sql.unsafe("SELECT pg_reload_conf()");
+          } finally {
+            await sql.end({ timeout: 5 });
+          }
+
+          const verify = postgres(process.env.MEMENTO_DATABASE_URL, { max: 1, onnotice: () => {} });
+          try {
+            const rows = await verify`
+              SELECT name, setting FROM pg_settings
+              WHERE name IN ('fsync', 'synchronous_commit', 'full_page_writes')
+              ORDER BY name
+            `;
+            console.log("[ci-pg-tune]", rows.map((r) => `${r.name}=${r.setting}`).join(", "));
+          } finally {
+            await verify.end({ timeout: 5 });
+          }
+          EOF
 
       - name: standalone migrate CLI & full table/index integrity on empty database
         env:

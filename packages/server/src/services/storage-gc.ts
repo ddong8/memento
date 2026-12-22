@@ -345,10 +345,27 @@ export async function cleanupConversationMedia(
   settings: Settings,
   turns: unknown,
   userId?: string | null,
-  opts?: { db?: Db; excludeConvId?: string | null },
+  opts?: { db?: Db; excludeConvId?: string | null; extraKeys?: string[] },
 ): Promise<number> {
-  const keys = extractConversationMediaKeys(turns, userId);
-  const contentImgKeys = opts?.db ? extractContentAddressedImageKeys(turns) : [];
+  const keySet = new Set(extractConversationMediaKeys(turns, userId));
+  const contentImgSet = new Set(opts?.db ? extractContentAddressedImageKeys(turns) : []);
+  if (Array.isArray(opts?.extraKeys) && opts.extraKeys.length) {
+    const safeUid = userId ? String(userId).replace(/[^A-Za-z0-9_-]/g, "") : "";
+    for (const rawKey of opts.extraKeys) {
+      const k = String(rawKey || "").replace(/^\/+/, "").trim();
+      if (!k || k.includes("..") || k.includes("\x00")) continue;
+      if (CONTENT_ADDRESSED_IMG_RE.test(k)) {
+        if (opts?.db) contentImgSet.add(k);
+      } else if (
+        (safeUid && (k.startsWith(`videos/u/${safeUid}/`) || k.startsWith(`images/u/${safeUid}/`) || k.startsWith(`files/u/${safeUid}/`))) ||
+        (userId && (k.startsWith(`chat-images/${userId}/`) || k.startsWith(`chat-attachments/${userId}/`)))
+      ) {
+        keySet.add(k);
+      }
+    }
+  }
+  const keys = [...keySet];
+  const contentImgKeys = [...contentImgSet];
   if (!keys.length && !contentImgKeys.length) return 0;
 
   let removed = 0;

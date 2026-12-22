@@ -563,7 +563,7 @@ describe("1. device_tasks still_running terminal-vs-active consistency & sync_st
   });
 
   it("includes sync_state autovacuum tuning in migrate.ts & db/schema.sql and bumps CURRENT_SCHEMA_VERSION", () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe("20261221_016_chat_blueprint_indexes");
+    expect(CURRENT_SCHEMA_VERSION).toBe("20261222_017_perf_indexes_and_hot_tuning");
     expect(IDEMPOTENT_ALTERS).toContain(
       "ALTER TABLE sync_state SET (autovacuum_vacuum_threshold = 50, autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_threshold = 50, autovacuum_analyze_scale_factor = 0.05)",
     );
@@ -1141,11 +1141,13 @@ describe("4. api-worker cron observability & bounded pruneOldDocumentVersions", 
     const res = await pruneOldDocumentVersions({ db: simDb });
     expect(res).toEqual({
       deleted: 5,
+      batches: 1,
       keep_per_doc: 20,
       retention_days: 30,
       limit: 5000,
     });
     expect(capturedQueries).toHaveLength(1);
+    expect(capturedQueries[0]!.sql).toContain("candidate_docs AS");
     expect(capturedQueries[0]!.sql).toContain("row_number() OVER (PARTITION BY document_id ORDER BY synced_at DESC");
     expect(capturedQueries[0]!.sql).toContain("DELETE FROM document_versions");
     expect(capturedQueries[0]!.params).toEqual([30, 20, 5000]);

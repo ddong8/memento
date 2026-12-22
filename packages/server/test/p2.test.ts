@@ -135,6 +135,7 @@ describe.skipIf(!TEST_DB)("P2 routes (against Postgres)", () => {
     const ctx = await setupApp({
       MEMENTO_LAN_URLS: "http://192.168.1.10:8000",
       MEMENTO_REMOTE_EXEC: "1",
+      MEMENTO_TRUST_PROXY: "1",
       MEMENTO_EMBEDDING_SERVER_URL: "http://127.0.0.1:1",
     });
     cleanups.push(() => ctx.sql.end());

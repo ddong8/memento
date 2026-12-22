@@ -198,14 +198,21 @@ export function queryInt(c: Context, name: string, fallback: number, bounds: { g
   return n;
 }
 
-/** Optional integer query parameter: undefined when absent, 422 when non-integer. */
-export function queryOptionalInt(c: Context, name: string): number | null {
+/** Optional integer query parameter: null when absent, 422 when non-integer or out of bounds. */
+export function queryOptionalInt(c: Context, name: string, bounds: { ge?: number; le?: number } = {}): number | null {
   const raw = c.req.query(name);
   if (raw === undefined) return null;
   if (!/^\s*[+-]?\d+\s*$/.test(raw)) {
     throw new HttpError(422, [{ type: "int_parsing", loc: ["query", name], msg: "Input should be a valid integer, unable to parse string as an integer", input: raw }]);
   }
-  return Number(raw.trim());
+  const n = Number(raw.trim());
+  if (bounds.ge !== undefined && n < bounds.ge) {
+    throw new HttpError(422, [{ type: "greater_than_equal", loc: ["query", name], msg: `Input should be greater than or equal to ${bounds.ge}`, input: raw, ctx: { ge: bounds.ge } }]);
+  }
+  if (bounds.le !== undefined && n > bounds.le) {
+    throw new HttpError(422, [{ type: "less_than_equal", loc: ["query", name], msg: `Input should be less than or equal to ${bounds.le}`, input: raw, ctx: { le: bounds.le } }]);
+  }
+  return n;
 }
 
 /** Required string query parameter with FastAPI Query(..., min_length=, max_length=) 422s. */

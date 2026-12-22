@@ -92,15 +92,32 @@ describe("events applied to the reply", () => {
     expect(t.toolCalls?.[0]?.result?.status).toBe("failed");
   });
 
-  it("logs a task event on its call and adds thinking text once", () => {
-    const calls = [{ id: "a", name: "run_on_device", result: { task_id: "t1" } }] as Turn["toolCalls"];
+  it("logs a task event on its call, adds thinking text once, and preserves events identity on streaming deltas", () => {
+    const existingEvents = [{ kind: "tool", id: "tool-0", name: "Read", status: "done" }] as never[];
+    const calls = [{ id: "a", name: "run_on_device", args: {}, result: { task_id: "t1", events: existingEvents } }] as Turn["toolCalls"];
+    const base = reply(calls);
     const evt = { type: "task_event", task_id: "t1", event: { kind: "thinking", text: "step 1" } } as never;
-    let t = withTaskEvent(reply(calls), evt);
+    let t = withTaskEvent(base, evt);
+    const afterFirstThinking = t;
     t = withTaskEvent(t, evt);
+    expect(t).toBe(afterFirstThinking);
     expect(t.thinking).toBe("step 1");
     t = withTaskEvent(t, { type: "task_event", task_id: "t1", event: { kind: "thinking", text: "step 2" } } as never);
     expect(t.thinking).toBe("step 1\nstep 2");
-    expect(t.toolCalls?.[0]?.result?.events?.length).toBeGreaterThan(0);
+    // Pure streaming deltas (`thinking`, `text`, `text_delta`) must preserve prev.events and toolCalls references
+    expect(t.toolCalls).toBe(calls);
+    expect(t.toolCalls?.[0]?.result?.events).toBe(existingEvents);
+    const afterTextDelta = withTaskEvent(t, { type: "task_event", task_id: "t1", event: { kind: "text_delta", text: "hi" } } as never);
+    expect(afterTextDelta).toBe(t);
+    expect(afterTextDelta.toolCalls?.[0]?.result?.events).toBe(existingEvents);
+
+    // Non-delta timeline events still merge into result.events
+    const afterTool = withTaskEvent(t, {
+      type: "task_event",
+      task_id: "t1",
+      event: { kind: "tool", id: "tool-1", name: "Edit", status: "done" },
+    } as never);
+    expect(afterTool.toolCalls?.[0]?.result?.events).toHaveLength(2);
   });
 
   it("self-heals missing initial tool_call during truncated mid-stream replay so process and stdout are never dropped", () => {

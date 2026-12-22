@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import Image from "next/image";
 import type { WechatTicketPayload } from "@memento/core";
 import { api } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
@@ -286,13 +285,16 @@ export function WechatLoginSection() {
           overflow: "hidden",
         }}
       >
-        <Image
+        <img
           src="/wechat-qrcode.png"
           alt="公众号二维码"
           width={156}
           height={156}
-          priority
+          decoding="async"
+          fetchPriority="high"
           style={{
+            width: 156,
+            height: 156,
             borderRadius: 12,
             opacity: status === "expired" ? 0.2 : 1,
             filter: status === "expired" ? "blur(3px)" : "none",

@@ -69,14 +69,18 @@ function dirBytes(dir) {
 function ensureEmbeddedPgCache() {
   const pkgName = `@embedded-postgres/${PG_PLAT}`;
   const cachedNative = join(CACHE_DIR, "node_modules", ...pkgName.split("/"), "native");
-  if (existsSync(join(cachedNative, "bin", PG_CTL_BIN))) {
+  const versionStamp = join(CACHE_DIR, ".embedded-pg-version");
+  const stampOk = !existsSync(versionStamp) || readFileSync(versionStamp, "utf8").trim() === EMBEDDED_PG_VERSION;
+  if (stampOk && existsSync(join(cachedNative, "bin", PG_CTL_BIN))) {
+    if (!existsSync(versionStamp)) {
+      writeFileSync(versionStamp, `${EMBEDDED_PG_VERSION}\n`);
+    }
     console.log(`[stage-embedded] using cached ${pkgName}@${EMBEDDED_PG_VERSION}`);
     return cachedNative;
   }
+  rmSync(CACHE_DIR, { recursive: true, force: true });
   mkdirSync(CACHE_DIR, { recursive: true });
-  if (!existsSync(join(CACHE_DIR, "package.json"))) {
-    writeFileSync(join(CACHE_DIR, "package.json"), JSON.stringify({ name: "memento-embedded-pg-cache", private: true }) + "\n");
-  }
+  writeFileSync(join(CACHE_DIR, "package.json"), JSON.stringify({ name: "memento-embedded-pg-cache", private: true }) + "\n");
   console.log(`[stage-embedded] installing ${pkgName}@${EMBEDDED_PG_VERSION} ...`);
   const npmBin = IS_WIN ? "npm.cmd" : "npm";
   // Do NOT pass --ignore-scripts: @embedded-postgres/linux-* runs postinstall hydrate-symlinks.js
@@ -88,6 +92,7 @@ function ensureEmbeddedPgCache() {
   if (!existsSync(join(cachedNative, "bin", PG_CTL_BIN))) {
     throw new Error(`Expected ${join(cachedNative, "bin", PG_CTL_BIN)} after installing ${pkgName}`);
   }
+  writeFileSync(versionStamp, `${EMBEDDED_PG_VERSION}\n`);
   return cachedNative;
 }
 
@@ -178,17 +183,17 @@ function main() {
     cpSync(src, dst, { recursive: true, dereference: false, verbatimSymlinks: true });
   }
 
-  // Remove static archives & debug symbols if any
+  // Remove build-only artifacts (static archives, LLVM JIT bitcode, libtool files & debug symbols)
   const pruneExtras = (dir) => {
     for (const ent of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, ent.name);
       if (ent.isDirectory()) {
-        if (ent.name === "pgxs" || ent.name === "pkgconfig") {
+        if (ent.name === "pgxs" || ent.name === "pkgconfig" || ent.name === "bitcode") {
           rmSync(full, { recursive: true, force: true });
           continue;
         }
         pruneExtras(full);
-      } else if (/\.(a|pdb|lib)$/i.test(ent.name)) {
+      } else if (/\.(a|la|pdb|lib)$/i.test(ent.name)) {
         rmSync(full, { force: true });
       }
     }
@@ -279,7 +284,8 @@ function main() {
   const totalMb = (dirBytes(STAGED_NATIVE) / 1024 / 1024).toFixed(1);
   const savedMb = ((saved + savedPg) / 1024 / 1024).toFixed(1);
   const relOut = relative(process.cwd(), STAGED_NATIVE);
-  if (process.env.CI === "true" || process.argv.includes("--clean-cache")) {
+  const keepCache = process.env.MEMENTO_KEEP_EMBEDDED_CACHE === "1" || process.argv.includes("--keep-cache");
+  if ((!keepCache && process.env.CI === "true") || process.argv.includes("--clean-cache")) {
     rmSync(CACHE_DIR, { recursive: true, force: true });
   }
   console.log(`[stage-embedded] ready: ${relOut} (${totalMb} MB uncompressed, deduplicated ${savedMb} MB, pgvector installed)`);

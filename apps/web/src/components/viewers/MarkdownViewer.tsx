@@ -15,18 +15,34 @@ import {
   INLINE_HTML_RE,
   REMARK_PLUGINS,
   buildMarkdownSanitizeSchema,
+  loadHighlight,
   loadOptionalStyle,
+  loadRawSanitize,
   loadRehypeExtras,
-  useRehypeExtras,
+  useHighlight,
+  useRawSanitize,
   type MathPlugins,
   type PluginList,
   type RemarkPluginList,
 } from "./markdown/sanitize";
-import { normalizePlainMarkdownProse, splitMarkdownBlocksForStreaming } from "./markdown/normalize";
+import {
+  advanceStreamingMarkdownNormalization,
+  normalizePlainMarkdownProse,
+  splitMarkdownBlocksForStreaming,
+  type StreamingMarkdownNormState,
+} from "./markdown/normalize";
 import { buildMarkdownComponents } from "./markdown/components";
 import { renderMarkdownImage, renderMarkdownLink } from "./markdown/MediaBlocks";
 
-export { stripTransientStatusPrefix, buildMarkdownSanitizeSchema, loadRehypeExtras, splitMarkdownBlocksForStreaming };
+export {
+  stripTransientStatusPrefix,
+  buildMarkdownSanitizeSchema,
+  loadRawSanitize,
+  loadHighlight,
+  loadRehypeExtras,
+  splitMarkdownBlocksForStreaming,
+  advanceStreamingMarkdownNormalization,
+};
 
 interface MarkdownViewerProps {
   content: string;
@@ -153,8 +169,10 @@ const MarkdownViewerInner = memo(function MarkdownViewerInner({
   // eslint-disable-next-line react-hooks/refs
   renderedVideosRef.current.clear();
 
-  // 流式渲染节流：在 SSE 高频传输时将 DOM 重构频率约束在 50ms 一次，大幅降低主线程 CPU 开销
-  const [throttledContent, setThrottledContent] = useState<string>(content);
+  // 流式渲染节流 + 增量块缓存：50ms 节流期间仅对末尾活跃块执行正则与公式归一化，已闭合前置块直接复用缓存
+  const [streamingNorm, setStreamingNorm] = useState<StreamingMarkdownNormState | null>(() =>
+    isStreaming ? advanceStreamingMarkdownNormalization(null, content) : null,
+  );
   const pendingContentRef = useRef<string>(content);
   const throttleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -171,7 +189,7 @@ const MarkdownViewerInner = memo(function MarkdownViewerInner({
     if (!throttleTimerRef.current) {
       throttleTimerRef.current = setTimeout(() => {
         throttleTimerRef.current = null;
-        setThrottledContent(pendingContentRef.current);
+        setStreamingNorm((prev) => advanceStreamingMarkdownNormalization(prev, pendingContentRef.current));
       }, 50);
     }
   }, [content, isStreaming]);
@@ -184,43 +202,57 @@ const MarkdownViewerInner = memo(function MarkdownViewerInner({
     };
   }, []);
 
-  const activeContent = isStreaming ? throttledContent : content;
-  const { content: formattedContent, hasMath } = useMemo(
-    () => normalizeMarkdownContent(activeContent, isStreaming),
-    [activeContent, isStreaming],
+  const staticNormalized = useMemo(
+    () => (isStreaming ? null : normalizeMarkdownContent(content, false)),
+    [content, isStreaming],
   );
+  const fallbackStreaming = useMemo(
+    () => (isStreaming && !streamingNorm ? advanceStreamingMarkdownNormalization(null, content) : null),
+    [content, isStreaming, streamingNorm],
+  );
+  const activeStreaming = isStreaming ? (streamingNorm ?? fallbackStreaming) : null;
+  const formattedContent = staticNormalized ? staticNormalized.content : "";
+  const streamingBlocks = activeStreaming ? activeStreaming.blocks : null;
+  const hasMath = activeStreaming ? activeStreaming.hasMath : (staticNormalized?.hasMath ?? false);
 
   const baseProse = compactText ? "prose-compact" : "prose";
   const shouldHighlight = !isStreaming && content.length <= 60_000;
-  const hasInlineHtml = useMemo(() => INLINE_HTML_RE.test(formattedContent), [formattedContent]);
+  const hasInlineHtml = useMemo(
+    () => (activeStreaming ? activeStreaming.hasInlineHtml : INLINE_HTML_RE.test(formattedContent)),
+    [activeStreaming, formattedContent],
+  );
   const hasCodeFence = useMemo(
-    () => formattedContent.includes("```") || formattedContent.includes("~~~"),
-    [formattedContent],
+    () => shouldHighlight && (formattedContent.includes("```") || formattedContent.includes("~~~")),
+    [shouldHighlight, formattedContent],
   );
   const needsRaw = hasInlineHtml;
   const needsMath = hasMath;
   const needsHighlight = shouldHighlight && hasCodeFence;
-  const needsExtras = needsRaw || needsHighlight;
 
-  const extras = useRehypeExtras(needsExtras);
+  const rawSanitize = useRawSanitize(needsRaw);
+  const hl = useHighlight(needsHighlight);
   const math = useMathPlugins(needsMath);
   const remarkPlugins = needsMath && math ? math.remarkPlugins : REMARK_PLUGINS;
   const rehypePlugins = useMemo<PluginList>(() => {
     // Order matters: raw parses HTML first, sanitize immediately scrubs the parsed HAST before
-    // math.katex marks formulas and rehype-highlight emits hljs classes.
+    // math.katex marks formulas and focused syntax highlighting emits hljs classes.
     if (!needsMath || !math) {
-      if (!extras) return EMPTY_REHYPE_PLUGINS;
-      if (needsRaw && needsHighlight) return extras.pluginsBoth;
-      if (needsRaw) return extras.pluginsRaw;
-      if (needsHighlight) return extras.pluginsHighlight;
+      if (needsRaw && needsHighlight) {
+        if (rawSanitize && hl) return [rawSanitize.raw, rawSanitize.sanitize, hl.highlight];
+        if (rawSanitize) return rawSanitize.plugins;
+        if (hl) return hl.plugins;
+        return EMPTY_REHYPE_PLUGINS;
+      }
+      if (needsRaw) return rawSanitize ? rawSanitize.plugins : EMPTY_REHYPE_PLUGINS;
+      if (needsHighlight) return hl ? hl.plugins : EMPTY_REHYPE_PLUGINS;
       return EMPTY_REHYPE_PLUGINS;
     }
     const list: PluginList = [];
-    if (needsRaw && extras) list.push(extras.raw, extras.sanitize);
+    if (needsRaw && rawSanitize) list.push(rawSanitize.raw, rawSanitize.sanitize);
     list.push(math.katex);
-    if (needsHighlight && extras) list.push(extras.highlight);
+    if (needsHighlight && hl) list.push(hl.highlight);
     return list;
-  }, [needsRaw, needsMath, needsHighlight, extras, math]);
+  }, [needsRaw, needsMath, needsHighlight, rawSanitize, hl, math]);
 
   const components = useMemo<Components>(() => {
     const mediaCtx = { baseDir, compactMedia, compactText, inspectorActions, m };
@@ -241,11 +273,8 @@ const MarkdownViewerInner = memo(function MarkdownViewerInner({
     };
   }, [compactMedia, compactText, inheritFontSize, isStreaming, inspectorActions, baseDir, math, m]);
 
-  const streamingBlocks = useMemo(
-    () => (isStreaming ? splitMarkdownBlocksForStreaming(formattedContent) : null),
-    [isStreaming, formattedContent],
-  );
-  const skipHtml = needsRaw && !extras;
+  const skipHtml = needsRaw && !rawSanitize;
+  const singleContent = streamingBlocks ? (streamingBlocks[0] ?? "") : formattedContent;
 
   return (
     <div
@@ -281,7 +310,7 @@ const MarkdownViewerInner = memo(function MarkdownViewerInner({
           skipHtml={skipHtml}
           components={components}
         >
-          {formattedContent}
+          {singleContent}
         </ReactMarkdown>
       )}
     </div>

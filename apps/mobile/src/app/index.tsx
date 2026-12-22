@@ -59,6 +59,7 @@ import {
   computeTabBarInset,
   extractNotificationTargetUrl,
   FULL_TAB_BAR_HEIGHT,
+  handleWebShellForegroundResume,
   isAllowedExternalUrl,
   isAllowedTopFrameBuiltInUrl,
   isTrustedWebViewOrigin,
@@ -67,7 +68,9 @@ import {
   nextMonotonicLiveActivitySeq,
   parseDeepLinkNavigation,
   PRIVILEGED_BRIDGE_TYPES,
+  probeOriginReachable,
   resolveNotifyFeedPollIntervalMs,
+  startOfflineRecoveryTimer,
   type MobileTabId,
   type OfflineSnapshotItem,
   type ServerFeedItem,
@@ -140,7 +143,9 @@ export default function WebShell() {
   const lastNativeSseHealthyRef = useRef<boolean | null>(null);
   const pendingProcessRecoveryRef = useRef(false);
   const recoveringWebViewRef = useRef(false);
+  const recoveryAttempts = useRef(0);
   const rescheduleFeedPollRef = useRef<(() => void) | null>(null);
+  const reconnectWebViewRef = useRef<(opts?: { force?: boolean }) => void>(() => {});
 
   const syncWebSseHealthToNative = useCallback((healthy: boolean) => {
     if (Platform.OS !== "ios") return;
@@ -229,6 +234,8 @@ export default function WebShell() {
   const activeApiBase = useMemo(() => (apiBase || origin).replace(/\/+$/, ""), [apiBase, origin]);
   const tokenRef = useRef<string | null>(token);
   tokenRef.current = token;
+  const customApiBaseRef = useRef<string | null>(customApiBase);
+  customApiBaseRef.current = customApiBase;
   const hasToken = Boolean(token);
   // Load /ask directly and seed `dr_token` + `memento_custom_server` via `injectedJavaScriptBeforeContentLoaded`
   // so cold start eliminates the redundant `/auth/handoff` Next.js page load and redirect.
@@ -238,10 +245,6 @@ export default function WebShell() {
     if (!hasToken) return null;
     return `${origin}/ask`;
   }, [origin, hasToken]);
-  const authBootstrapScript = useMemo(
-    () => buildWebViewAuthBootstrapScript({ origin, token, customApiBase }),
-    [origin, token, customApiBase],
-  );
   const customApiBootstrapScript = useMemo(() => {
     if (customApiBase) {
       return `(function(){try{localStorage.setItem("memento_custom_server",${JSON.stringify(customApiBase)});}catch(e){void e;}})();`;
@@ -262,6 +265,7 @@ export default function WebShell() {
     webViewErroredRef.current = false;
     loadHadErrorRef.current = false;
     webSseHealthyRef.current = false;
+    recoveryAttempts.current = 0;
     syncWebSseHealthToNative(false);
     clearReconnectTimer();
     setInitialLoaded(false);
@@ -292,6 +296,7 @@ export default function WebShell() {
     webViewErroredRef.current = true;
     webSseHealthyRef.current = false;
     syncWebSseHealthToNative(false);
+    rescheduleFeedPollRef.current?.();
     setInitialLoaded(false);
     setWebViewErrored(true);
     setOverlayState(null);
@@ -462,8 +467,8 @@ export default function WebShell() {
   );
 
   // Real-time server notification synchronization & instant native popups
-  // Uses server-issued `created_at` cursor exclusively, throttles to 60s while foreground WebView SSE is healthy,
-  // and subscribes to SessionProvider's unified foreground resume pipeline (route reprobe -> token refresh -> wake).
+  // Uses server-issued `created_at` cursor exclusively, widens to 300s while foreground WebView SSE is confirmed healthy
+  // (immediately resuming 15s fallback if SSE drops), and subscribes to SessionProvider's unified foreground resume pipeline.
   useEffect(() => {
     if (!ready || !hasToken) return;
     let cancelled = false;
@@ -535,16 +540,20 @@ export default function WebShell() {
 
     const unsubResume = subscribeForegroundResume((event) => {
       if (cancelled) return;
-      if (pendingProcessRecoveryRef.current) {
-        const nextOrigin = event.route?.webOrigin
-          ? (event.route.webOrigin.match(/^https?:\/\/[^/]+/i)?.[0] ?? event.route.webOrigin)
-          : originRef.current;
-        if (nextOrigin !== originRef.current) {
+      handleWebShellForegroundResume({
+        pendingProcessRecovery: pendingProcessRecoveryRef.current,
+        webViewErrored: webViewErroredRef.current,
+        currentOrigin: originRef.current,
+        nextRouteWebOrigin: event.route?.webOrigin,
+        clearPendingProcessRecovery: () => {
           pendingProcessRecoveryRef.current = false;
-        } else {
-          recoverWebViewProcessRef.current();
-        }
-      }
+        },
+        recoverWebViewProcess: () => recoverWebViewProcessRef.current(),
+        resetRecoveryAttempts: () => {
+          recoveryAttempts.current = 0;
+        },
+        reconnect: () => reconnectWebViewRef.current({ force: true }),
+      });
       if (event.token && web.current && initialLoadedRef.current) {
         web.current.injectJavaScript(
           `(function(){try{localStorage.setItem("dr_token",${JSON.stringify(event.token)});}catch(e){void e;}})();true;`,
@@ -739,51 +748,84 @@ export default function WebShell() {
     [activeApiBase, origin, switchServer, syncWebSseHealthToNative],
   );
 
-  const handleReconnect = useCallback(() => {
-    if (reconnecting) return;
-    setReconnecting(true);
-    loadHadErrorRef.current = false;
-    clearReconnectTimer();
-    reconnectTimerRef.current = setTimeout(() => {
-      reconnectTimerRef.current = null;
-      setReconnecting(false);
-    }, 15_000);
-    const beforeOrigin = originRef.current;
-    void (async () => {
-      try {
-        if (standaloneProfile) {
-          const resolved = await reprobeRoute();
-          const nextOrigin = resolved?.webOrigin
-            ? (resolved.webOrigin.match(/^https?:\/\/[^/]+/i)?.[0] ?? resolved.webOrigin)
-            : beforeOrigin;
-          if (nextOrigin === beforeOrigin) {
+  const reconnectWebView = useCallback(
+    (opts?: { force?: boolean }) => {
+      if (reconnecting && !opts?.force) return;
+      setReconnecting(true);
+      loadHadErrorRef.current = false;
+      clearReconnectTimer();
+      reconnectTimerRef.current = setTimeout(() => {
+        reconnectTimerRef.current = null;
+        setReconnecting(false);
+      }, 15_000);
+      const beforeOrigin = originRef.current;
+      void (async () => {
+        try {
+          if (standaloneProfile) {
+            const resolved = await reprobeRoute();
+            const nextOrigin = resolved?.webOrigin
+              ? (resolved.webOrigin.match(/^https?:\/\/[^/]+/i)?.[0] ?? resolved.webOrigin)
+              : beforeOrigin;
+            if (nextOrigin === beforeOrigin) {
+              web.current?.reload();
+            }
+          } else {
             web.current?.reload();
           }
-        } else {
-          web.current?.reload();
+        } catch {
+          clearReconnectTimer();
+          setReconnecting(false);
         }
-      } catch {
-        clearReconnectTimer();
-        setReconnecting(false);
-      }
-    })();
-  }, [reconnecting, standaloneProfile, reprobeRoute, clearReconnectTimer]);
+      })();
+    },
+    [reconnecting, standaloneProfile, reprobeRoute, clearReconnectTimer],
+  );
+  reconnectWebViewRef.current = reconnectWebView;
+
+  const handleReconnect = useCallback(() => {
+    reconnectWebView();
+  }, [reconnectWebView]);
 
   // Retry failed top-level loads only. Never tear down a healthy page for a failed subresource.
-  const recoveryAttempts = useRef(0);
+  // Runs 3 fast retries (2.5s / 5s / 10s), then falls back to a gentle foreground-only 15s /health probe
+  // so returning from an elevator or subway auto-recovers without a manual tap.
   useEffect(() => {
     if (!webViewErrored) {
       recoveryAttempts.current = 0;
       return;
     }
-    if (reconnecting || recoveryAttempts.current >= 3) return;
-    const timer = setTimeout(() => {
-      if (AppState.currentState !== "active" || !webViewErroredRef.current || recoveringWebViewRef.current) return;
-      recoveryAttempts.current += 1;
-      handleReconnect();
-    }, 2500 * 2 ** recoveryAttempts.current);
-    return () => clearTimeout(timer);
-  }, [webViewErrored, reconnecting, handleReconnect]);
+    if (reconnecting) return;
+    const stopRecovery = startOfflineRecoveryTimer({
+      getRecoveryAttempts: () => recoveryAttempts.current,
+      incrementRecoveryAttempts: () => {
+        recoveryAttempts.current += 1;
+      },
+      resetRecoveryAttempts: () => {
+        recoveryAttempts.current = 0;
+      },
+      isForegroundActive: () => AppState.currentState === "active",
+      isErrored: () => webViewErroredRef.current,
+      isRecovering: () => recoveringWebViewRef.current,
+      probeReachable: async () => {
+        if (await probeOriginReachable(originRef.current)) return true;
+        if (standaloneProfile) {
+          for (const alt of [standaloneProfile.tsUrl, standaloneProfile.relayApiUrl]) {
+            if (!alt) continue;
+            if (await probeOriginReachable(alt)) return true;
+          }
+        }
+        return false;
+      },
+      reconnect: handleReconnect,
+    });
+    const unsubBg = subscribeAppBackground(() => {
+      stopRecovery();
+    });
+    return () => {
+      stopRecovery();
+      unsubBg();
+    };
+  }, [webViewErrored, reconnecting, handleReconnect, subscribeAppBackground, standaloneProfile]);
 
   const handleEscapeToLogin = useCallback(() => {
     Alert.alert(
@@ -825,6 +867,22 @@ export default function WebShell() {
     }),
     [insets.bottom, keyboardVisible, webViewErrored, tabBarBottom],
   );
+
+  const tabBarLayoutRef = useRef<TabBarLayout>(tabBarLayout);
+  tabBarLayoutRef.current = tabBarLayout;
+
+  // Freeze document-start bootstrap script per origin so soft-keyboard `tabBarLayout` updates,
+  // 24h JWT refreshes, or `customApiBase` updates NEVER send a 10KB string across the RN bridge
+  // to tear down & rebuild native WKUserScript (all dynamic updates flow through `injectJavaScript`).
+  const frozenBeforeContentLoadedScript = useMemo(() => {
+    if (!hasToken) return "";
+    const bootstrap = buildWebViewAuthBootstrapScript({
+      origin,
+      token: tokenRef.current,
+      customApiBase: customApiBaseRef.current,
+    });
+    return `${bootstrap}\n${INJECTED_CLIENT_HELPERS}\n${tabBarInsetScript(tabBarLayoutRef.current)}`;
+  }, [origin, hasToken]);
 
   useEffect(() => {
     if (!initialLoaded || !web.current) return;
@@ -871,7 +929,7 @@ export default function WebShell() {
           source={{ uri: start }}
           style={{ flex: 1, backgroundColor: pageBg }}
           applicationNameForUserAgent={USER_AGENT_SUFFIX}
-          injectedJavaScriptBeforeContentLoaded={`${authBootstrapScript}\n${INJECTED_CLIENT_HELPERS}\n${tabBarInsetScript(tabBarLayout)}`}
+          injectedJavaScriptBeforeContentLoaded={frozenBeforeContentLoadedScript}
           onMessage={onMessage}
           onNavigationStateChange={onNavigation}
           onShouldStartLoadWithRequest={onShouldStart}

@@ -66,7 +66,10 @@ export interface UseAskConversationLoaderParams {
   userCancelledRef: MutableRefObject<boolean>;
   pendingScrollToBottomRef: MutableRefObject<boolean>;
   loadConversationRef: MutableRefObject<
-    (id: string, options?: { limit?: number; preserveScroll?: boolean; force?: boolean }) => Promise<void>
+    (
+      id: string,
+      options?: { limit?: number; preserveScroll?: boolean; force?: boolean; prefetched?: Promise<AskConversationDetail> },
+    ) => Promise<void>
   >;
   loadConversationsRef: MutableRefObject<(filterDev?: string, opts?: { force?: boolean }) => Promise<void>>;
   attachRunRef: MutableRefObject<
@@ -314,10 +317,20 @@ export function useAskConversationLoader(params: UseAskConversationLoaderParams)
         }
       }
 
+      // Wait for initial devices hydration BEFORE committing mode/device/model state so
+      // React commits all cascade updates in one synchronous batch (1 render, 1 capabilities fetch).
+      if (isConcreteDevice(targetDev) && devicesRef.current.length === 0 && devicesLoadedRef.current) {
+        await devicesLoadedRef.current;
+        if (stale()) return;
+      }
+      const devToUse = usableDevice(normalizeDeviceId(targetDev) || "auto", devicesRef.current);
+
       setExecutionMode(targetMode);
       executionModeRef.current = targetMode;
       setSelectedModel(targetModel);
-      const immCaps = getImmediateCapabilities(targetMode, targetDev);
+      const immCaps =
+        getImmediateCapabilities(targetMode, devToUse) ??
+        (targetDev && targetDev !== devToUse ? getImmediateCapabilities(targetMode, targetDev) : null);
       const isKnown = Boolean(
         !targetModel ||
           immCaps?.models?.some((m) => m.id === targetModel) ||
@@ -345,11 +358,6 @@ export function useAskConversationLoader(params: UseAskConversationLoaderParams)
         selectedProjectTitleRef.current = incomingProjTitle;
       }
 
-      if (isConcreteDevice(targetDev) && devicesRef.current.length === 0 && devicesLoadedRef.current) {
-        await devicesLoadedRef.current;
-        if (stale()) return;
-      }
-      const devToUse = usableDevice(normalizeDeviceId(targetDev) || "auto", devicesRef.current);
       setSelectedDevice(devToUse);
       selectedDeviceRef.current = devToUse;
       if (targetCwd) {
@@ -651,6 +659,34 @@ export function useAskConversationLoader(params: UseAskConversationLoaderParams)
           }
         : null;
 
+      // Parallelize listAskRuns and getAskConversation on mount whenever target conversation id
+      // is already known and we are not skipping the conversation fetch via warm cache.
+      const cascadeKeptBeforeFetch =
+        cascadeDoneRef.current && (!selectedProjectIdRef.current || projectsRef.current.length > 0);
+      const canSkipConvFetchIfIdle =
+        cascadeKeptBeforeFetch &&
+        !initialRestoredFromSnapshotRef.current &&
+        !turns.some((t) => !t.created_at) &&
+        ((lastRestoredIdRef.current === resolvedTargetId && activeConversationIdRef.current === resolvedTargetId) ||
+          Boolean(cache && cache.activeConversationId === resolvedTargetId && cache.turns.length > 0 && turns.length > 0));
+      let hasPendingJump = false;
+      if (resolvedTargetId) {
+        try {
+          hasPendingJump =
+            localStorage.getItem("memento_pending_jump_conv_id") === resolvedTargetId ||
+            new URLSearchParams(window.location.search).get("scroll") === "bottom";
+        } catch (err) { logWebDiagIfUnexpected("useAskConversationLoader:checkAndRestore:peekJump", err); }
+      }
+      const prefetchedConvId =
+        resolvedTargetId && !hasPendingJump && (!streamingRef.current || Boolean(activeRunToAttach)) && (!canSkipConvFetchIfIdle || Boolean(activeRunToAttach))
+          ? resolvedTargetId
+          : null;
+      const prefetchedConvPromise = prefetchedConvId ? api.getAskConversation(prefetchedConvId, 40) : undefined;
+      if (prefetchedConvPromise) {
+        // Attach a no-op rejection handler so early returns (e.g. user moved on) never trigger unhandledrejection
+        prefetchedConvPromise.catch(() => {});
+      }
+
       try {
         const activeRuns = await api.listAskRuns(0);
         if (Array.isArray(activeRuns)) {
@@ -713,7 +749,9 @@ export function useAskConversationLoader(params: UseAskConversationLoaderParams)
         const gen = beginRestore();
         let restoring: Promise<void> = Promise.resolve();
         try {
-          const data = await api.getAskConversation(targetConvId, 40);
+          const data = await (prefetchedConvId === targetConvId && prefetchedConvPromise
+            ? prefetchedConvPromise
+            : api.getAskConversation(targetConvId, 40));
           if (data.turns && data.turns.length > 0 && (baseTurns.length === 0 || baseTurns.some((t) => !t.created_at))) {
             baseTurns = data.turns;
           }
@@ -800,7 +838,11 @@ export function useAskConversationLoader(params: UseAskConversationLoaderParams)
 
       const preserveScroll = initialRestoredFromSnapshotRef.current;
       initialRestoredFromSnapshotRef.current = false;
-      void loadConversationRef.current(resolvedTargetId, { limit: 40, preserveScroll });
+      void loadConversationRef.current(resolvedTargetId, {
+        limit: 40,
+        preserveScroll,
+        prefetched: prefetchedConvId === resolvedTargetId ? prefetchedConvPromise : undefined,
+      });
     };
 
     void checkAndRestore();

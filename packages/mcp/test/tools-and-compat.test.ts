@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -644,4 +644,140 @@ describe("MCP tools & resources comprehensive coverage", () => {
     expect(calls.filter((c) => c.endsWith("/api/tasks/t-done"))).toHaveLength(1);
     expect(calls.filter((c) => c.endsWith("/api/tasks/t-running"))).toHaveLength(2);
   }, 15_000);
+
+  it("memory_recall forwards days/project/limit query params, caps tool concurrency, and preserves client-side fallback filtering", async () => {
+    const nowIso = new Date().toISOString();
+    const seenUrls: URL[] = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const toolList = Array.from({ length: 10 }, (_, i) => ({ id: `tool_${i}` }));
+
+    const fetchImpl = (async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/api/auth/token-exchange") return Response.json({ access_token: "a.b.c" });
+      if (url.pathname === "/api/tools") return Response.json(toolList);
+      if (url.pathname.endsWith("/files")) {
+        seenUrls.push(url);
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((r) => setTimeout(r, 25));
+        inFlight--;
+        const idx = Number(url.pathname.split("/")[3]?.replace("tool_", ""));
+        return Response.json([
+          { id: `doc-${idx}`, title: `Conv ${idx}`, relative_path: `memento/c-${idx}.jsonl`, happened_at: nowIso },
+          { id: `other-${idx}`, title: `Other ${idx}`, relative_path: `unrelated/c-${idx}.jsonl`, happened_at: nowIso },
+        ]);
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const client = await connect(new RemoteClient("http://m", "test-recall-token", undefined, fetchImpl));
+    const out = textOf(
+      await client.callTool({ name: "memory_recall", arguments: { category: "conversation", project: "memento", days: 30, limit: 75 } }),
+    );
+    expect(seenUrls).toHaveLength(10);
+    // Concurrency capped cleanly at 4
+    expect(maxInFlight).toBeLessThanOrEqual(4);
+    expect(maxInFlight).toBeGreaterThanOrEqual(2);
+    // Query parameters forwarded cleanly (limit=min(200, 75*2)=150 eliminates old 50-item truncation)
+    for (const u of seenUrls) {
+      expect(u.searchParams.get("category")).toBe("conversation");
+      expect(u.searchParams.get("days")).toBe("30");
+      expect(u.searchParams.get("project")).toBe("memento");
+      expect(u.searchParams.get("limit")).toBe("150");
+    }
+    // Client-side fallback filtering still filters out unrelated projects from older servers
+    expect(out).toContain("Conv 0");
+    expect(out).toContain("Conv 9");
+    expect(out).not.toContain("Other 0");
+  });
+
+  it("memory_blueprint(me) uses fresh (<15m) local USER_BLUEPRINT.md without remote RTT, honors refresh=true, and falls back to remote when stale", async () => {
+    const tempHome = mkdtempSync(join(tmpdir(), "mcp-local-fresh-ubp-"));
+    const prevHome = process.env.HOME;
+    const prevProfile = process.env.USERPROFILE;
+    const calls: string[] = [];
+    try {
+      mkdirSync(join(tempHome, ".memento"), { recursive: true });
+      const bpPath = join(tempHome, ".memento", "USER_BLUEPRINT.md");
+      writeFileSync(bpPath, "# 个人全域蓝图\n\n## 0. 速览\n- 本地极速命中\n\n## 1. 细节\n- 详细内容", "utf8");
+      process.env.HOME = tempHome;
+      process.env.USERPROFILE = tempHome;
+
+      const fetchImpl = makeStubFetch(
+        {
+          "GET /api/profile/blueprint": () => ({
+            body: { markdown: "# 个人全域蓝图\n\n## 0. 速览\n- 远端最新蓝图\n\n## 1. 细节\n- 远端细节" },
+          }),
+        },
+        { calls },
+      );
+      const client = await connect(new RemoteClient("http://m", "ct-1", undefined, fetchImpl));
+
+      // 1) Fresh local file -> zero remote RTT
+      const fast = textOf(await client.callTool({ name: "memory_blueprint", arguments: { project_name: "me" } }));
+      expect(fast).toContain("本地极速命中");
+      expect(calls).toHaveLength(0);
+
+      // 2) Explicit refresh=true -> bypasses local cache and hits remote API
+      const refreshed = textOf(await client.callTool({ name: "memory_blueprint", arguments: { project_name: "me", refresh: true } }));
+      expect(refreshed).toContain("远端最新蓝图");
+      expect(calls.filter((c) => c.includes("/api/profile/blueprint"))).toHaveLength(1);
+
+      // 3) Stale local file (>15m old) -> hits remote API
+      const old = new Date(Date.now() - 20 * 60_000);
+      utimesSync(bpPath, old, old);
+      const stale = textOf(await client.callTool({ name: "memory_blueprint", arguments: { project_name: "me" } }));
+      expect(stale).toContain("远端最新蓝图");
+      expect(calls.filter((c) => c.includes("/api/profile/blueprint"))).toHaveLength(2);
+    } finally {
+      if (prevHome === undefined) delete process.env.HOME;
+      else process.env.HOME = prevHome;
+      if (prevProfile === undefined) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = prevProfile;
+      rmSync(tempHome, { recursive: true, force: true });
+    }
+  });
+
+  it("deduplicates concurrent cachedProjects / cachedDevices / cachedSkills fetches and reuses cachedProjects in memory://projects", async () => {
+    const counts: Record<string, number> = {};
+    const fetchImpl = (async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/api/auth/token-exchange") return Response.json({ access_token: "a.b.c" });
+      counts[url.pathname] = (counts[url.pathname] ?? 0) + 1;
+      await new Promise((r) => setTimeout(r, 35));
+      if (url.pathname === "/api/projects") return Response.json([{ id: "p1", title: "Demo", tool_id: "claude_code", document_count: 2 }]);
+      if (url.pathname === "/api/devices") return Response.json([{ id: "d1", device_id: "dev-1", name: "mac-mini", online: true }]);
+      if (url.pathname === "/api/plans/capabilities") return Response.json({ devices: [] });
+      if (url.pathname === "/api/skills") return Response.json({ published: [{ slug: "s1", title: "Skill 1", description: "desc" }] });
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const client = await connect(new RemoteClient("http://m", "test-dedup-token", undefined, fetchImpl));
+
+    // Fire concurrent project tool + resource calls -> only ONE /api/projects HTTP call
+    const [pTool1, pTool2, pRes] = await Promise.all([
+      client.callTool({ name: "memory_project_map", arguments: {} }),
+      client.callTool({ name: "memory_project_map", arguments: {} }),
+      client.readResource({ uri: "memory://projects" }),
+    ]);
+    expect(textOf(pTool1)).toContain("Demo");
+    expect(textOf(pTool2)).toContain("Demo");
+    expect((pRes.contents[0] as { text: string }).text).toContain("Demo");
+    expect(counts["/api/projects"]).toBe(1);
+
+    // Concurrent device_list calls -> only ONE /api/devices HTTP call
+    await Promise.all([
+      client.callTool({ name: "device_list", arguments: {} }),
+      client.callTool({ name: "device_list", arguments: {} }),
+    ]);
+    expect(counts["/api/devices"]).toBe(1);
+
+    // Concurrent memory_skill calls -> only ONE /api/skills HTTP call
+    await Promise.all([
+      client.callTool({ name: "memory_skill", arguments: {} }),
+      client.callTool({ name: "memory_skill", arguments: { query: "Skill 1" } }),
+    ]);
+    expect(counts["/api/skills"]).toBe(1);
+  });
 });

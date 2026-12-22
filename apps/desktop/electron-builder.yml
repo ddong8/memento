@@ -1,6 +1,10 @@
 appId: com.ihasy.memento.desktop
 productName: Memento
 artifactName: Memento-${version}-${os}-${arch}.${ext}
+# Trim unused Electron Chromium locales (~49 MB of .lproj/.pak files) while keeping English & Simplified Chinese
+electronLanguages:
+  - en
+  - zh_CN
 directories:
   output: release
   buildResources: build
@@ -8,6 +12,7 @@ files:
   - dist/**
   - assets/**
   - package.json
+  - "!**/*.map"
 # The daemon (utility process) and MCP server run from disk.
 asarUnpack:
   - dist/daemon.mjs

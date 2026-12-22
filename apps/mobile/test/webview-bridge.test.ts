@@ -118,18 +118,24 @@ import {
   computeTabBarBottom,
   computeTabBarInset,
   extractNotificationTargetUrl,
+  FAST_RECOVERY_BASE_MS,
   FOREGROUND_FEED_POLL_FALLBACK_MS,
   FOREGROUND_FEED_POLL_HEALTHY_MS,
   FULL_TAB_BAR_HEIGHT,
+  handleWebShellForegroundResume,
   isAllowedExternalUrl,
   isAllowedTopFrameBuiltInUrl,
   isTrustedWebViewOrigin,
+  MAX_FAST_RECOVERY_ATTEMPTS,
   MEMENTO_WEBVIEW_STATIC_PROPS,
   nextMonotonicLiveActivitySeq,
+  OFFLINE_PROBE_INTERVAL_MS,
   parseCssRgbColor,
   parseDeepLinkNavigation,
   PRIVILEGED_BRIDGE_TYPES,
+  probeOriginReachable,
   resolveNotifyFeedPollIntervalMs,
+  startOfflineRecoveryTimer,
   TAB_BAR_TOP_CLEARANCE,
 } from "../src/lib/webview-bridge";
 
@@ -329,6 +335,7 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
         webSseHealthy: true,
       }),
     ).toBeNull();
+    expect(FOREGROUND_FEED_POLL_HEALTHY_MS).toBe(300_000);
     expect(
       resolveNotifyFeedPollIntervalMs({
         appState: "active",
@@ -337,6 +344,13 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
         webSseHealthy: true,
       }),
     ).toBe(FOREGROUND_FEED_POLL_HEALTHY_MS);
+    expect(
+      resolveNotifyFeedPollIntervalMs({
+        appState: "active",
+        webViewLoaded: true,
+        webViewErrored: false,
+      }),
+    ).toBe(FOREGROUND_FEED_POLL_FALLBACK_MS);
     expect(
       resolveNotifyFeedPollIntervalMs({
         appState: "active",
@@ -439,7 +453,7 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(appJson.expo.android?.adaptiveIcon?.backgroundColor).toBe("#6246C9");
     expect(appJson.expo.ios?.infoPlist?.NSFaceIDUsageDescription).toBeUndefined();
 
-    // Android R8 minification & resource shrinking + ProGuard keep rules are configured via expo-build-properties
+    // Android R8 minification, resource shrinking, legacy packaging, bundle compression, Fresco decoder pruning & ProGuard keep rules
     const buildPropsPlugin = appJson.expo.plugins?.find((p) => Array.isArray(p) && p[0] === "expo-build-properties") as
       | [
           string,
@@ -447,6 +461,11 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
             android?: {
               enableMinifyInReleaseBuilds?: boolean;
               enableShrinkResourcesInReleaseBuilds?: boolean;
+              useLegacyPackaging?: boolean;
+              enableBundleCompression?: boolean;
+              gifEnabled?: boolean;
+              webpEnabled?: boolean;
+              webpAnimated?: boolean;
               extraProguardRules?: string;
             };
           },
@@ -454,12 +473,32 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
       | undefined;
     expect(buildPropsPlugin?.[1]?.android?.enableMinifyInReleaseBuilds).toBe(true);
     expect(buildPropsPlugin?.[1]?.android?.enableShrinkResourcesInReleaseBuilds).toBe(true);
+    expect(buildPropsPlugin?.[1]?.android?.useLegacyPackaging).toBe(true);
+    expect(buildPropsPlugin?.[1]?.android?.enableBundleCompression).toBe(true);
+    expect(buildPropsPlugin?.[1]?.android?.gifEnabled).toBe(false);
+    expect(buildPropsPlugin?.[1]?.android?.webpEnabled).toBe(false);
+    expect(buildPropsPlugin?.[1]?.android?.webpAnimated).toBe(false);
     const proguard = buildPropsPlugin?.[1]?.android?.extraProguardRules ?? "";
     expect(proguard).toContain("com.ihasy.memento.**");
     expect(proguard).toContain("com.reactnativecommunity.webview.**");
     expect(proguard).toContain("@android.webkit.JavascriptInterface");
+    expect(proguard).toContain("@com.facebook.react.bridge.ReactMethod");
     expect(proguard).toContain("expo.modules.**");
+    expect(proguard).toContain("com.facebook.react.turbomodule.**");
+    expect(proguard).toContain("androidx.core.content.FileProvider");
     expect(proguard).toContain("-dontwarn okhttp3.**");
+
+    // Optimized ProGuard plugin is registered and idempotently upgrades proguard-android.txt -> proguard-android-optimize.txt
+    expect(JSON.stringify(appJson.expo.plugins ?? [])).toContain("./plugins/withAndroidReleaseOptimize.js");
+    const releaseOptPlugin = require("../plugins/withAndroidReleaseOptimize.js") as {
+      enableOptimizedProguard: (contents: string) => string;
+    };
+    const sampleBuildGradle = 'proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"';
+    const optimizedGradle = releaseOptPlugin.enableOptimizedProguard(sampleBuildGradle);
+    expect(optimizedGradle).toBe(
+      'proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"',
+    );
+    expect(releaseOptPlugin.enableOptimizedProguard(optimizedGradle)).toBe(optimizedGradle);
 
     const splashPlugin = appJson.expo.plugins?.find((p) => Array.isArray(p) && p[0] === "expo-splash-screen") as
       | [string, { backgroundColor?: string; dark?: { backgroundColor?: string } }]
@@ -521,6 +560,27 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(pluginSrc).toContain("beginBackgroundTask(");
     expect(pluginSrc).not.toContain('currentStep.contains("完成")');
 
+    // iOS battery hygiene: stop pollTimer on resign-active (never accelerate to 8s in background),
+    // re-schedule cleanly on didBecomeActive, and dirty-check Memento UserDefaults snapshot before Keychain/JSON work
+    const resignMatch = pluginSrc.match(/@objc private func onAppWillResignActive\(\)\s*\{[\s\S]*?\n  \}/);
+    expect(resignMatch).not.toBeNull();
+    expect(resignMatch![0]).toContain("stopPollTimer()");
+    expect(resignMatch![0]).toContain("isForegroundActive = false");
+    expect(resignMatch![0]).not.toContain("reschedulePollTimerIfNeeded()");
+
+    const activeMatch = pluginSrc.match(/@objc private func onAppDidBecomeActive\(\)\s*\{[\s\S]*?\n  \}/);
+    expect(activeMatch).not.toBeNull();
+    expect(activeMatch![0]).toContain("isForegroundActive = true");
+    expect(activeMatch![0]).toContain("reschedulePollTimerIfNeeded()");
+
+    expect(pluginSrc).toContain("private struct DefaultsSnapshot: Equatable");
+    const defaultsChangedMatch = pluginSrc.match(/@objc private func onDefaultsChanged\(\)\s*\{[\s\S]*?\n  \}/);
+    expect(defaultsChangedMatch).not.toBeNull();
+    const defaultsBody = defaultsChangedMatch![0];
+    expect(defaultsBody).toContain("if prev == snapshot");
+    expect(defaultsBody.indexOf("if prev == snapshot")).toBeLessThan(defaultsBody.indexOf("readAuthToken()"));
+    expect(defaultsBody.indexOf("if prev == snapshot")).toBeLessThan(defaultsBody.indexOf("JSONSerialization.jsonObject"));
+
     const liveActivitySrc = readFileSync(
       join(__dirname, "../targets/MementoLiveActivity/MementoLiveActivity.swift"),
       "utf8",
@@ -564,7 +624,8 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(blendColorWithBlack("rgb(200, 100, 50)", 0.5)).toBe("#643219");
     expect(blendColorWithBlack("invalid", 0.55)).toBe("#09080E");
 
-    // WebShell invariants: SSE starts unhealthy until Web confirms, direct /ask cold start, unified AppState listener
+    // WebShell invariants: SSE starts unhealthy until Web confirms, direct /ask cold start, unified AppState listener,
+    // frozen beforeContentLoaded script (never rebuilt on keyboard/tabBarLayout/token changes), and offline recovery hooks
     const webShellSrc = readFileSync(join(__dirname, "../src/app/index.tsx"), "utf8");
     expect(webShellSrc).toContain("webSseHealthyRef = useRef(false)");
     expect(webShellSrc).not.toContain("webSseHealthyRef = useRef(true)");
@@ -572,11 +633,169 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(webShellSrc).not.toContain("/auth/handoff#token=");
     expect(webShellSrc).not.toContain('AppState.addEventListener("change"');
     expect(webShellSrc).toContain("subscribeForegroundResume");
+    expect(webShellSrc).toContain("handleWebShellForegroundResume(");
+    expect(webShellSrc).toContain("startOfflineRecoveryTimer(");
+    expect(webShellSrc).toContain("injectedJavaScriptBeforeContentLoaded={frozenBeforeContentLoadedScript}");
+    expect(webShellSrc).toMatch(/frozenBeforeContentLoadedScript = useMemo\([\s\S]*?\}, \[origin, hasToken\]\);/);
     expect(webShellSrc).toContain("hideSplashOnce()");
 
     // Theme tokens align with design palette (light #F7F9FC, dark #10121B, brand #6246C9)
     expect(getTheme("light").bg).toBe("#F7F9FC");
     expect(getTheme("dark").bg).toBe("#10121B");
     expect(getTheme("light").accent).toBe("#6246C9");
+  });
+
+  it("recovers from offline error-page deadlock on foreground resume and probes /health gently after fast retries exhaust", async () => {
+    // 1) Foreground resume while webViewErroredRef === true resets recoveryAttempts to 0 and immediately reconnects
+    let attempts = MAX_FAST_RECOVERY_ATTEMPTS;
+    const reconnectSpy = vi.fn();
+    const recoverProcessSpy = vi.fn();
+    const clearPendingSpy = vi.fn();
+
+    const resumeRes = handleWebShellForegroundResume({
+      pendingProcessRecovery: false,
+      webViewErrored: true,
+      currentOrigin: "https://mem.ihasy.com",
+      nextRouteWebOrigin: "https://mem.ihasy.com",
+      clearPendingProcessRecovery: clearPendingSpy,
+      recoverWebViewProcess: recoverProcessSpy,
+      resetRecoveryAttempts: () => {
+        attempts = 0;
+      },
+      reconnect: reconnectSpy,
+    });
+    expect(resumeRes).toBe("reconnected");
+    expect(attempts).toBe(0);
+    expect(reconnectSpy).toHaveBeenCalledTimes(1);
+    expect(recoverProcessSpy).not.toHaveBeenCalled();
+
+    // If route probe already switched to a new origin, skip redundant reload on the old WebView (React remounts via key={origin})
+    attempts = 3;
+    reconnectSpy.mockClear();
+    const switchedRes = handleWebShellForegroundResume({
+      pendingProcessRecovery: false,
+      webViewErrored: true,
+      currentOrigin: "http://192.168.1.50:8770",
+      nextRouteWebOrigin: "https://mem.ihasy.com",
+      clearPendingProcessRecovery: clearPendingSpy,
+      recoverWebViewProcess: recoverProcessSpy,
+      resetRecoveryAttempts: () => {
+        attempts = 0;
+      },
+      reconnect: reconnectSpy,
+    });
+    expect(switchedRes).toBe("origin-switched");
+    expect(attempts).toBe(0);
+    expect(reconnectSpy).not.toHaveBeenCalled();
+
+    // 2) probeOriginReachable issues lightweight GET /health with cache: "no-store" and handles ok / 502 / network error
+    const fetchMock = vi
+      .fn<(input: string, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(new Response('{"status":"ok"}', { status: 200 }))
+      .mockResolvedValueOnce(new Response("bad gateway", { status: 502 }))
+      .mockRejectedValueOnce(new Error("offline"));
+
+    expect(await probeOriginReachable("https://mem.ihasy.com/", { fetchImpl: fetchMock })).toBe(true);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "https://mem.ihasy.com/health",
+      expect.objectContaining({ method: "GET", cache: "no-store" }),
+    );
+    expect(await probeOriginReachable("https://mem.ihasy.com", { fetchImpl: fetchMock })).toBe(false);
+    expect(await probeOriginReachable("https://mem.ihasy.com", { fetchImpl: fetchMock })).toBe(false);
+
+    // 3) startOfflineRecoveryTimer runs fast retry when attempts < 3, then gentle 15s /health probes when exhausted,
+    //    auto-recovering when reachable and stopping completely when backgrounded/disposed
+    vi.useFakeTimers();
+    try {
+      let currentAttempts = 0;
+      let foreground = true;
+      let errored = true;
+      const fastReconnect = vi.fn();
+      const probeMock = vi.fn<() => Promise<boolean>>();
+
+      // Fast retry at 2.5s (attempt 0 -> 1)
+      const stopFast = startOfflineRecoveryTimer({
+        getRecoveryAttempts: () => currentAttempts,
+        incrementRecoveryAttempts: () => {
+          currentAttempts += 1;
+        },
+        resetRecoveryAttempts: () => {
+          currentAttempts = 0;
+        },
+        isForegroundActive: () => foreground,
+        isErrored: () => errored,
+        isRecovering: () => false,
+        probeReachable: probeMock,
+        reconnect: fastReconnect,
+      });
+      vi.advanceTimersByTime(FAST_RECOVERY_BASE_MS - 1);
+      expect(fastReconnect).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(fastReconnect).toHaveBeenCalledTimes(1);
+      expect(currentAttempts).toBe(1);
+      expect(probeMock).not.toHaveBeenCalled();
+      stopFast();
+
+      // Once 3 fast retries exhaust, gentle 15s reachability probe runs while foregrounded & errored
+      currentAttempts = MAX_FAST_RECOVERY_ATTEMPTS;
+      fastReconnect.mockClear();
+      probeMock.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+
+      const stopProbe = startOfflineRecoveryTimer({
+        getRecoveryAttempts: () => currentAttempts,
+        incrementRecoveryAttempts: () => {
+          currentAttempts += 1;
+        },
+        resetRecoveryAttempts: () => {
+          currentAttempts = 0;
+        },
+        isForegroundActive: () => foreground,
+        isErrored: () => errored,
+        isRecovering: () => false,
+        probeReachable: probeMock,
+        reconnect: fastReconnect,
+      });
+
+      // 1st probe at 15s -> still offline -> does not reconnect yet, schedules next 15s probe
+      await vi.advanceTimersByTimeAsync(OFFLINE_PROBE_INTERVAL_MS);
+      expect(probeMock).toHaveBeenCalledTimes(1);
+      expect(fastReconnect).not.toHaveBeenCalled();
+
+      // 2nd probe at 30s -> reachable -> resets recoveryAttempts to 0 and triggers reconnect automatically!
+      await vi.advanceTimersByTimeAsync(OFFLINE_PROBE_INTERVAL_MS);
+      expect(probeMock).toHaveBeenCalledTimes(2);
+      expect(currentAttempts).toBe(0);
+      expect(fastReconnect).toHaveBeenCalledTimes(1);
+      stopProbe();
+
+      // Backgrounding / cleanup stops probe immediately so zero probes run in background
+      currentAttempts = MAX_FAST_RECOVERY_ATTEMPTS;
+      probeMock.mockClear();
+      fastReconnect.mockClear();
+      const stopOnBg = startOfflineRecoveryTimer({
+        getRecoveryAttempts: () => currentAttempts,
+        incrementRecoveryAttempts: () => {
+          currentAttempts += 1;
+        },
+        resetRecoveryAttempts: () => {
+          currentAttempts = 0;
+        },
+        isForegroundActive: () => foreground,
+        isErrored: () => errored,
+        isRecovering: () => false,
+        probeReachable: probeMock,
+        reconnect: fastReconnect,
+      });
+      foreground = false;
+      stopOnBg();
+      await vi.advanceTimersByTimeAsync(OFFLINE_PROBE_INTERVAL_MS * 5);
+      expect(probeMock).not.toHaveBeenCalled();
+      expect(fastReconnect).not.toHaveBeenCalled();
+      errored = false;
+      expect(errored).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

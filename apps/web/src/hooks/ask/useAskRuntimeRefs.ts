@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef } from "react";
+import type { AskConversationDetail } from "@/lib/api-client";
 import type { CachedAskState } from "@/lib/ask/cache";
 import type { LiveActivityAction } from "@/lib/ask/live-activity";
 import type { ChatAttachment, ExecutionMode, Turn } from "@/lib/ask/turns";
@@ -17,7 +18,7 @@ export type AttachRunFn = (
 
 export type LoadConversationFn = (
   id: string,
-  options?: { limit?: number; preserveScroll?: boolean; force?: boolean },
+  options?: { limit?: number; preserveScroll?: boolean; force?: boolean; prefetched?: Promise<AskConversationDetail> },
 ) => Promise<void>;
 
 export type LoadConversationsFn = (filterDev?: string, opts?: { force?: boolean }) => Promise<void>;

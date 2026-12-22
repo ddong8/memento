@@ -5,52 +5,61 @@ import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readF
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { shouldCopyNodeDatachannelFile } from "./packaging-filters.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const dist = join(root, "dist");
 rmSync(dist, { recursive: true, force: true });
 mkdirSync(dist, { recursive: true });
 
-const common = { bundle: true, platform: "node", target: "node22", sourcemap: true, logLevel: "info" };
+const minify = process.env.MEMENTO_NO_MINIFY !== "1";
+const sourcemap = process.env.MEMENTO_SOURCEMAPS === "1";
+const common = {
+  bundle: true,
+  platform: "node",
+  target: "node22",
+  sourcemap,
+  ...(minify ? { minify: true, keepNames: true } : {}),
+  logLevel: "info",
+};
 
-await build({
-  ...common,
-  entryPoints: [join(root, "src/main.ts")],
-  outfile: join(dist, "main.cjs"),
-  format: "cjs",
-  external: ["electron", "bufferutil", "utf-8-validate"],
-  define: {
-    "import.meta.url": "undefined",
-  },
-});
-
-await build({
-  ...common,
-  entryPoints: [join(root, "src/preload.ts")],
-  outfile: join(dist, "preload.cjs"),
-  format: "cjs",
-  external: ["electron"],
-});
-
-// ws's native speedups are optional; it falls back to JS without them.
-// node-datachannel (direct WebRTC transfer) is a native module, shipped as a package next to the bundle.
-await build({
-  ...common,
-  entryPoints: [join(root, "src/daemon-entry.ts")],
-  outfile: join(dist, "daemon.mjs"),
-  format: "esm",
-  external: ["bufferutil", "utf-8-validate", "node-datachannel", "node-pty"],
-  banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
-});
-
-// The MCP server AI tools start (see src/mcp-entry.ts).
-await build({
-  ...common,
-  entryPoints: [join(root, "src/mcp-entry.ts")],
-  outfile: join(dist, "mcp.mjs"),
-  format: "esm",
-  banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
-});
+await Promise.all([
+  build({
+    ...common,
+    entryPoints: [join(root, "src/main.ts")],
+    outfile: join(dist, "main.cjs"),
+    format: "cjs",
+    external: ["electron", "bufferutil", "utf-8-validate"],
+    define: {
+      "import.meta.url": "undefined",
+    },
+  }),
+  build({
+    ...common,
+    entryPoints: [join(root, "src/preload.ts")],
+    outfile: join(dist, "preload.cjs"),
+    format: "cjs",
+    external: ["electron"],
+  }),
+  // ws's native speedups are optional; it falls back to JS without them.
+  // node-datachannel (direct WebRTC transfer) is a native module, shipped as a package next to the bundle.
+  build({
+    ...common,
+    entryPoints: [join(root, "src/daemon-entry.ts")],
+    outfile: join(dist, "daemon.mjs"),
+    format: "esm",
+    external: ["bufferutil", "utf-8-validate", "node-datachannel", "node-pty"],
+    banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
+  }),
+  // The MCP server AI tools start (see src/mcp-entry.ts).
+  build({
+    ...common,
+    entryPoints: [join(root, "src/mcp-entry.ts")],
+    outfile: join(dist, "mcp.mjs"),
+    format: "esm",
+    banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
+  }),
+]);
 
 // Copied fresh, so a runner the daemon no longer ships (agy_cli.py) doesn't stay in the package
 rmSync(join(root, "assets"), { recursive: true, force: true });
@@ -78,7 +87,13 @@ if (ndc) {
   const natives = Object.keys(JSON.parse(readFileSync(join(ndc, "package.json"), "utf8")).optionalDependencies ?? {});
   for (const name of ["node-datachannel", "detect-libc", ...natives]) {
     const dir = name === "node-datachannel" ? ndc : packageDir(name);
-    if (dir) cpSync(dir, join(dist, "node_modules", name), { recursive: true, dereference: true });
+    if (dir) {
+      cpSync(dir, join(dist, "node_modules", name), {
+        recursive: true,
+        dereference: true,
+        filter: (src) => shouldCopyNodeDatachannelFile(dir, src),
+      });
+    }
   }
 }
 // node-pty (the web app's terminal): just this platform's prebuilt binaries. npm unpacks the macOS

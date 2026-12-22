@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { clampPagination, extractApiErrorMessage } from "@memento/core";
@@ -39,13 +39,18 @@ function localUserBlueprintPath(env: NodeJS.ProcessEnv = process.env, platform: 
   return join(home, ".memento", "USER_BLUEPRINT.md");
 }
 
-function readLocalUserBlueprint(): string | null {
+const LOCAL_USER_BLUEPRINT_FRESH_MS = 15 * 60_000;
+
+function readLocalUserBlueprint(options?: { maxAgeMs?: number }): string | null {
   const p = localUserBlueprintPath();
   try {
-    if (existsSync(p)) {
-      const content = readFileSync(p, "utf8").trim();
-      if (content) return content;
+    if (!existsSync(p)) return null;
+    if (options?.maxAgeMs !== undefined) {
+      const st = statSync(p);
+      if (Date.now() - st.mtimeMs >= options.maxAgeMs) return null;
     }
+    const content = readFileSync(p, "utf8").trim();
+    if (content) return content;
   } catch (err) {
     logMcpDiagIfUnexpected("mcp.server.readLocalUserBlueprint", err, { path: p });
   }
@@ -74,35 +79,73 @@ const failed = (what: string, e: unknown): Text => ({
 
 const LIST_CACHE_TTL_MS = 15_000;
 const SKILL_CACHE_TTL_MS = 30_000;
+const RECALL_TOOL_CONCURRENCY = 4;
 const projectsCache = new WeakMap<RemoteClient, { baseUrl: string; at: number; items: Json[] }>();
 const devicesCache = new WeakMap<RemoteClient, { baseUrl: string; at: number; items: Json[] }>();
 const skillsCache = new WeakMap<RemoteClient, { baseUrl: string; at: number; items: Json[] }>();
+const projectsInFlight = new WeakMap<RemoteClient, { baseUrl: string; promise: Promise<Json[]> }>();
+const devicesInFlight = new WeakMap<RemoteClient, { baseUrl: string; promise: Promise<Json[]> }>();
+const skillsInFlight = new WeakMap<RemoteClient, { baseUrl: string; promise: Promise<Json[]> }>();
 
 async function cachedProjects(remote: RemoteClient): Promise<Json[]> {
   const now = Date.now();
+  const baseUrl = remote.baseUrl;
   const hit = projectsCache.get(remote);
-  if (hit && hit.baseUrl === remote.baseUrl && now - hit.at < LIST_CACHE_TTL_MS) return hit.items;
-  const items = await remote.get<Json[]>("/api/projects");
-  projectsCache.set(remote, { baseUrl: remote.baseUrl, at: now, items });
-  return items;
+  if (hit && hit.baseUrl === baseUrl && now - hit.at < LIST_CACHE_TTL_MS) return hit.items;
+  const inflight = projectsInFlight.get(remote);
+  if (inflight && inflight.baseUrl === baseUrl) return inflight.promise;
+  const promise = remote
+    .get<Json[]>("/api/projects")
+    .then((items) => {
+      projectsCache.set(remote, { baseUrl: remote.baseUrl, at: Date.now(), items });
+      return items;
+    })
+    .finally(() => {
+      if (projectsInFlight.get(remote)?.promise === promise) projectsInFlight.delete(remote);
+    });
+  projectsInFlight.set(remote, { baseUrl, promise });
+  return promise;
 }
 
 async function cachedDevices(remote: RemoteClient, force = false): Promise<Json[]> {
   const now = Date.now();
+  const baseUrl = remote.baseUrl;
   const hit = devicesCache.get(remote);
-  if (!force && hit && hit.baseUrl === remote.baseUrl && now - hit.at < LIST_CACHE_TTL_MS) return hit.items;
-  const items = await remote.get<Json[]>("/api/devices");
-  devicesCache.set(remote, { baseUrl: remote.baseUrl, at: now, items });
-  return items;
+  if (!force && hit && hit.baseUrl === baseUrl && now - hit.at < LIST_CACHE_TTL_MS) return hit.items;
+  const inflight = devicesInFlight.get(remote);
+  if (inflight && inflight.baseUrl === baseUrl) return inflight.promise;
+  const promise = remote
+    .get<Json[]>("/api/devices")
+    .then((items) => {
+      devicesCache.set(remote, { baseUrl: remote.baseUrl, at: Date.now(), items });
+      return items;
+    })
+    .finally(() => {
+      if (devicesInFlight.get(remote)?.promise === promise) devicesInFlight.delete(remote);
+    });
+  devicesInFlight.set(remote, { baseUrl, promise });
+  return promise;
 }
 
 async function cachedSkills(remote: RemoteClient): Promise<Json[]> {
   const now = Date.now();
+  const baseUrl = remote.baseUrl;
   const hit = skillsCache.get(remote);
-  if (hit && hit.baseUrl === remote.baseUrl && now - hit.at < SKILL_CACHE_TTL_MS) return hit.items;
-  const items = arr((await remote.get<Json>("/api/skills")).published);
-  skillsCache.set(remote, { baseUrl: remote.baseUrl, at: now, items });
-  return items;
+  if (hit && hit.baseUrl === baseUrl && now - hit.at < SKILL_CACHE_TTL_MS) return hit.items;
+  const inflight = skillsInFlight.get(remote);
+  if (inflight && inflight.baseUrl === baseUrl) return inflight.promise;
+  const promise = remote
+    .get<Json>("/api/skills")
+    .then((res) => {
+      const items = arr(res.published);
+      skillsCache.set(remote, { baseUrl: remote.baseUrl, at: Date.now(), items });
+      return items;
+    })
+    .finally(() => {
+      if (skillsInFlight.get(remote)?.promise === promise) skillsInFlight.delete(remote);
+    });
+  skillsInFlight.set(remote, { baseUrl, promise });
+  return promise;
 }
 
 async function findProject(remote: RemoteClient, name: string): Promise<Json | undefined> {
@@ -481,16 +524,28 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION, op
         const cutoff = new Date(Date.now() - days * 86_400_000).toISOString();
         const files: Json[] = [];
         const errors: string[] = [];
-        await Promise.all(
-          tools.map(async (tool) => {
+        const perToolLimit = Math.min(200, Math.max(limit * 2, limit));
+        const queryParams: Record<string, string | number | undefined> = {
+          category,
+          days,
+          ...(project ? { project } : {}),
+          limit: perToolLimit,
+        };
+        let cursor = 0;
+        const worker = async () => {
+          while (cursor < tools.length) {
+            const tool = tools[cursor++]!;
             const toolId = s(tool.id);
             try {
-              for (const f of await remote.get<Json[]>(`/api/tools/${encodeURIComponent(toolId)}/files`, { category })) files.push({ ...f, _tool_id: toolId });
+              for (const f of await remote.get<Json[]>(`/api/tools/${encodeURIComponent(toolId)}/files`, queryParams)) {
+                files.push({ ...f, _tool_id: toolId });
+              }
             } catch (e) {
               errors.push(`${toolId || "unknown"}: ${e instanceof Error ? e.message : String(e)}`);
             }
-          }),
-        );
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(RECALL_TOOL_CONCURRENCY, tools.length) }, () => worker()));
         if (tools.length > 0 && errors.length === tools.length) {
           return failed(
             `Failed to recall memories across all ${tools.length} tool(s)（请检查网络连接或在 Memento 桌面端重新登录）`,
@@ -542,9 +597,10 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION, op
             .optional()
             .describe('"summary" (default), "all", section numbers ("3","4,6.5"), or "business"/"business:3"/"business:all"'),
           max_chars: z.number().int().min(200).max(200_000).optional().describe("Char budget (default 24000)"),
+          refresh: z.boolean().optional().describe("Bypass local cache and fetch fresh from server"),
         },
       },
-      async ({ project_name, recent_conversations = 10, section = "summary", max_chars = DEFAULT_BLUEPRINT_MAX_CHARS }) => {
+      async ({ project_name, recent_conversations = 10, section = "summary", max_chars = DEFAULT_BLUEPRINT_MAX_CHARS, refresh = false }) => {
         const budget = Math.max(200, Math.floor(max_chars));
         const capOutput = (raw: string): string => {
           if (raw.length <= budget) return raw;
@@ -554,6 +610,10 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION, op
         const wantBusiness = /^business/i.test(section.trim());
         const onlySections = !wantBusiness && !["summary", "all", "full", ""].includes(section.trim().toLowerCase());
         if (["me", "user", "global", "个人", "用户", "user_blueprint"].includes(project_name.trim().toLowerCase())) {
+          if (!refresh) {
+            const freshLocalMd = readLocalUserBlueprint({ maxAgeMs: LOCAL_USER_BLUEPRINT_FRESH_MS });
+            if (freshLocalMd) return text(capOutput(blueprintSection(freshLocalMd, section)));
+          }
           try {
             const ubp = await remote.get<Json>("/api/profile/blueprint");
             const md = s(ubp.markdown);
@@ -1586,7 +1646,7 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION, op
 
   server.registerResource("projects", "memory://projects", { description: "All projects with document counts", mimeType: "text/markdown" }, (uri) =>
     safeResource("projects", uri, async () => {
-      const projects = await remote.get<Json[]>("/api/projects");
+      const projects = await cachedProjects(remote);
       const lines = projects.length
         ? ["# Projects\n", ...projects.slice(0, 50).map((p) => `- **${s(p.title)}** (${s(p.tool_id)}) — ${s(p.document_count ?? 0)} files`)]
         : ["No projects found."];

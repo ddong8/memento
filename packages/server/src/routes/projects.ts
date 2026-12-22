@@ -10,7 +10,7 @@ import { currentUser } from "../auth/current-user";
 import { cacheDeletePrefix } from "../cache";
 import type { AppEnv, Deps } from "../context";
 import { documents, projects } from "../db/pulled/schema";
-import { HttpError, MAX_PAGINATION_OFFSET, normalizeUuid, parseJsonObject, pathUuid, queryInt } from "../http";
+import { assertRemoteExec, HttpError, MAX_PAGINATION_OFFSET, normalizeUuid, parseJsonObject, pathUuid, queryInt } from "../http";
 import * as biz from "../services/business-blueprint";
 import { cleanSourcePath } from "../services/ingest-service";
 import {
@@ -221,6 +221,7 @@ projectRoutes.get("/:project_id/blueprint", async (c) => {
 projectRoutes.post("/:project_id/business-blueprint/generate", async (c) => {
   const deps = c.var.deps;
   const user = await currentUser(c);
+  assertRemoteExec(deps.settings);
   const pid = pathUuid(c, "project_id");
   const body = await parseJsonObject(c).catch(() => ({} as Record<string, unknown>));
   const mids = await userMachineIds(deps.db, user, deps.settings);

@@ -1,6 +1,5 @@
 // Ingest API (server/server/api/ingest.py): /api/ingest/* (/file, /files, /reconcile, /discovery, /heartbeat, /lan-hello).
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { isIP } from "node:net";
 
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
@@ -8,6 +7,7 @@ import type { Redis } from "ioredis";
 
 import { cacheDeletePrefixes } from "../cache";
 import { verifyCollectorToken } from "../auth/current-user";
+import { isTrustedProxyIp, normalizeIp } from "../client-ip";
 import { loadSettings } from "../config";
 import type { AppEnv } from "../context";
 import type { Db } from "../db/client";
@@ -394,32 +394,21 @@ function lanKey(secretKey: string, deviceId: string): string {
   return createHmac("sha256", secretKey).update(`lan:${deviceId}`, "utf8").digest("hex");
 }
 
-function isPrivateOrLoopback(ip: string): boolean {
-  const clean = ip.replace(/^::ffff:/i, "");
-  const v = isIP(clean);
-  if (v === 4) {
-    const [a, b] = clean.split(".").map(Number) as [number, number];
-    if (a === 10 || a === 127) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-    return false;
-  }
-  if (v === 6) {
-    const low = clean.toLowerCase();
-    return low === "::1" || low.startsWith("fc") || low.startsWith("fd") || low.startsWith("fe80:");
-  }
-  return false;
-}
-
-function cameFromLan(xff: string | undefined, remoteAddr: string | null): boolean {
+export function cameFromLan(
+  xff: string | undefined,
+  remoteAddr: string | null,
+  opts?: { trustProxy?: boolean },
+): boolean {
+  const peerIp = normalizeIp(remoteAddr);
+  // Only trust X-Forwarded-For when MEMENTO_TRUST_PROXY=true or direct socket peer is a private/loopback proxy.
+  const trustedPeer = Boolean(opts?.trustProxy) || (peerIp !== null && isTrustedProxyIp(peerIp));
+  if (!trustedPeer) return false;
   const hops = (xff ?? "")
     .split(",")
     .map((h) => h.trim())
     .filter(Boolean);
-  if (!hops.length && remoteAddr) hops.push(remoteAddr);
-  return hops.length > 0 && hops.every(isPrivateOrLoopback);
+  if (!hops.length) return peerIp !== null && isTrustedProxyIp(peerIp);
+  return hops.every((h) => isTrustedProxyIp(h));
 }
 
 ingestRoutes.post("/heartbeat", async (c) => {
@@ -543,7 +532,7 @@ ingestRoutes.get("/lan-hello", (c) => {
   }
   const xff = c.req.header("x-forwarded-for");
   const remoteAddr = c.env?.incoming?.socket?.remoteAddress ?? null;
-  if (!cameFromLan(xff, remoteAddr) || challenge.length < 8 || challenge.length > 128) {
+  if (!cameFromLan(xff, remoteAddr, { trustProxy: c.var.deps.settings.trustProxy }) || challenge.length < 8 || challenge.length > 128) {
     throw new HttpError(404, "Not Found");
   }
   const proof = createHmac("sha256", lanKey(c.var.deps.settings.secretKey, device)).update(challenge, "utf8").digest("hex");

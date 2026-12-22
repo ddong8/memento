@@ -13,12 +13,14 @@ import {
   NATIVE_TOKEN_KEYCHAIN_KEY,
   pickOptimisticStandaloneRoute,
   refreshStoredToken,
+  ROUTE_UPGRADE_POLL_INTERVAL_MS,
   runColdStartBackgroundTasks,
   runForegroundResumePipeline,
   serializeSnapshotPayload,
   shouldRefreshTokenOnResume,
   SNAPSHOT_DIR_NAME,
   snapshotFileName,
+  startForegroundOnlyInterval,
 } from "./session-helpers";
 import {
   buildPairingConfirmPrompt,
@@ -462,24 +464,28 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [ready, hasToken, reprobeRoute, refreshSessionToken]);
 
   // Gently check for higher-priority route upgrade (e.g. arriving on home Wi-Fi) while on Tailscale/Relay.
+  // Pauses the interval cleanly when entering background (zero background JS wakeups) and restarts on foreground resume.
   useEffect(() => {
     if (!ready || !standaloneProfile || !token) return;
     if (routeMode !== "relay" && routeMode !== "tailscale") return;
-    const upgradeTimer = setInterval(() => {
-      if (AppState.currentState !== "active" || !profileRef.current) return;
-      void maybeUpgradeStandaloneRoute(profileRef.current, routeMode).then((upgraded) => {
-        if (!upgraded) return;
-        apiBaseRef.current = upgraded.apiBase;
-        setServer((prev) => (prev === upgraded.webOrigin ? prev : upgraded.webOrigin));
-        setApiBase((prev) => (prev === upgraded.apiBase ? prev : upgraded.apiBase));
-        setCustomApiBase((prev) => (prev === upgraded.customApiBase ? prev : upgraded.customApiBase));
-        setRouteMode(upgraded.mode);
-      });
-    }, 60_000);
-    return () => {
-      clearInterval(upgradeTimer);
-    };
-  }, [ready, standaloneProfile, token, routeMode]);
+    return startForegroundOnlyInterval({
+      intervalMs: ROUTE_UPGRADE_POLL_INTERVAL_MS,
+      isActive: () => AppState.currentState === "active",
+      onTick: () => {
+        if (!profileRef.current) return;
+        void maybeUpgradeStandaloneRoute(profileRef.current, routeMode).then((upgraded) => {
+          if (!upgraded) return;
+          apiBaseRef.current = upgraded.apiBase;
+          setServer((prev) => (prev === upgraded.webOrigin ? prev : upgraded.webOrigin));
+          setApiBase((prev) => (prev === upgraded.apiBase ? prev : upgraded.apiBase));
+          setCustomApiBase((prev) => (prev === upgraded.customApiBase ? prev : upgraded.customApiBase));
+          setRouteMode(upgraded.mode);
+        });
+      },
+      subscribeForeground: (cb) => subscribeForegroundResume(() => cb()),
+      subscribeBackground: subscribeAppBackground,
+    });
+  }, [ready, standaloneProfile, token, routeMode, subscribeForegroundResume, subscribeAppBackground]);
 
   // Whenever a valid user token is available, ensure mobile push token is registered to the server
   useEffect(() => {

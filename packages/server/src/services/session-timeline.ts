@@ -4,15 +4,22 @@
 // while preserving 100% of public exports and `BUSINESS_BLUEPRINT.md` anchors.
 import { createHash } from "node:crypto";
 
-import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, or, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
 import { cacheDeletePrefix } from "../cache";
 import { withoutNul, type Db } from "../db/client";
-import { askConversations, conversationMessages, documents, machines } from "../db/pulled/schema";
+import { askConversations, askConversationTurns, conversationMessages, documents, machines } from "../db/pulled/schema";
 import { logServerDiagIfUnexpected } from "../diag-log";
 import { pgToIso } from "../pytime";
-import { loadConversationTurns, replaceConversationTurnsTx, TURNS_STORAGE_TABLE } from "./ask-store";
+import {
+  loadConversationTurns,
+  replaceConversationTurnsTx,
+  replaceTailTurnsTx,
+  tailTurns,
+  TURNS_STORAGE_TABLE,
+} from "./ask-store";
+import { cluster } from "./cluster";
 import { isJunkOrUuidTitle, stripInjectedContext } from "./ingest-service";
 import { isAgentInjectedMessage } from "./injected-context";
 import { stripHallucinatedSystemMessages } from "./reply-sanitize";
@@ -49,9 +56,38 @@ export {
 };
 
 const THINKING_TYPES = new Set(["pb_thinking", "reasoning", "thinking"]);
-const SYNC_DEBOUNCE_MS = 400;
+export const SYNC_DEBOUNCE_MS = 2500;
+export const INCREMENTAL_TAIL_WINDOW = 40;
+const BG_SYNC_THROTTLE_SECONDS = 2;
 
 export const TIMELINE_FMT_VERSION = 10;
+
+function sameTurnAnchor(a: TimelineTurn | undefined, b: TimelineTurn | undefined): boolean {
+  if (!a || !b) return false;
+  return (
+    a.role === b.role &&
+    (a.created_at ?? null) === (b.created_at ?? null) &&
+    a.content === b.content &&
+    a.line_number === b.line_number
+  );
+}
+
+function isPureNewExchangeStart(row: RawMessageRow | undefined): boolean {
+  if (!row) return false;
+  const role = (row.role || "").toLowerCase();
+  const raw = row.content || "";
+  return role === "user" && !raw.startsWith("[Result]");
+}
+
+function findLastUserLineInTail(tail: TimelineTurn[], maxLine: number): number | null {
+  for (let i = tail.length - 1; i >= 0; i--) {
+    const t = tail[i];
+    if (t?.role === "user" && typeof t.line_number === "number" && t.line_number >= 0 && t.line_number <= maxLine) {
+      return t.line_number;
+    }
+  }
+  return null;
+}
 
 export function foldExchange(msgs: RawMessageRow[], origin = "agent"): TimelineTurn[] {
   const turns: TimelineTurn[] = [];
@@ -291,37 +327,149 @@ export async function syncConversation(
     return false;
   }
 
-  // Fetch source messages & pre-compute turn merge OUTSIDE the `FOR UPDATE` row lock so the lock
-  // window only covers snapshot verification and tail-diff persistence (not full-turn read + CPU merge).
-  const rows = await db
-    .select({
-      lineNumber: conversationMessages.lineNumber,
-      role: conversationMessages.role,
-      messageType: conversationMessages.messageType,
-      content: conversationMessages.content,
-      metadata: conversationMessages.metadata,
-      timestamp: conversationMessages.timestamp,
-    })
-    .from(conversationMessages)
-    .where(eq(conversationMessages.documentId, docId))
-    .orderBy(asc(conversationMessages.lineNumber));
+  // Fast-path incremental append when turns are already table-backed & format-current:
+  // fetch only `line_number > _timeline_last_line` + `tailTurns(db, convId, 40)` instead of scanning
+  // the entire session transcript and reloading every historical turn.
+  const prevLastLine =
+    typeof cfg._timeline_last_line === "number" &&
+    Number.isInteger(cfg._timeline_last_line) &&
+    cfg._timeline_last_line >= 0
+      ? cfg._timeline_last_line
+      : null;
+  const canTryIncremental =
+    conv.turnsStorage === TURNS_STORAGE_TABLE &&
+    cfg._timeline_fmt === TIMELINE_FMT_VERSION &&
+    cfg.document_id === docId &&
+    prevLastLine !== null &&
+    (conv.messageCount ?? 0) > 0;
 
-  if (!rows.length && !nativeTitleChanged && !needsJunkTitleHeal) return false;
-  const incoming = rows.length ? messagesToTurns(rows, docToolId) : [];
-  const hash = docHash || createHash("sha1").update(String(rows.length)).digest("hex");
+  interface IncrementalPlan {
+    baseIdx: number;
+    prevTailLen: number;
+    mergedTail: TimelineTurn[];
+    changed: boolean;
+    diffStart: number;
+    nextLastLine: number;
+    hash: string;
+  }
+
+  let incrementalPlan: IncrementalPlan | null = null;
+  if (canTryIncremental) {
+    const [deltaInitial, tail] = await Promise.all([
+      db
+        .select({
+          lineNumber: conversationMessages.lineNumber,
+          role: conversationMessages.role,
+          messageType: conversationMessages.messageType,
+          content: conversationMessages.content,
+          metadata: conversationMessages.metadata,
+          timestamp: conversationMessages.timestamp,
+        })
+        .from(conversationMessages)
+        .where(and(eq(conversationMessages.documentId, docId), gt(conversationMessages.lineNumber, prevLastLine!)))
+        .orderBy(asc(conversationMessages.lineNumber)),
+      tailTurns(db, convId, INCREMENTAL_TAIL_WINDOW, TURNS_STORAGE_TABLE),
+    ]);
+
+    if (tail.length > 0 && deltaInitial.length > 0) {
+      let deltaRows: RawMessageRow[] | null = deltaInitial;
+      if (!isPureNewExchangeStart(deltaInitial[0])) {
+        const lastUserLine = findLastUserLineInTail(tail, prevLastLine!);
+        if (lastUserLine !== null) {
+          deltaRows = await db
+            .select({
+              lineNumber: conversationMessages.lineNumber,
+              role: conversationMessages.role,
+              messageType: conversationMessages.messageType,
+              content: conversationMessages.content,
+              metadata: conversationMessages.metadata,
+              timestamp: conversationMessages.timestamp,
+            })
+            .from(conversationMessages)
+            .where(and(eq(conversationMessages.documentId, docId), gte(conversationMessages.lineNumber, lastUserLine)))
+            .orderBy(asc(conversationMessages.lineNumber));
+        } else {
+          deltaRows = null;
+        }
+      }
+
+      if (deltaRows && deltaRows.length > 0) {
+        const deltaIncoming = messagesToTurns(deltaRows, docToolId);
+        const totalEst = conv.messageCount ?? tail.length;
+        const baseIdx = Math.max(0, totalEst - tail.length);
+        const tailAnchorMs = toMs(tail[0]?.created_at ?? tail[0]?.started_at ?? null);
+        const outOfOrderBeforeTail =
+          baseIdx > 0 &&
+          tailAnchorMs !== null &&
+          deltaIncoming.some((t) => {
+            const ms = toMs(t.created_at ?? t.started_at ?? null);
+            return ms !== null && ms < tailAnchorMs;
+          });
+
+        if (!outOfOrderBeforeTail) {
+          const tailRes = computeTimelineMerge(tail, deltaIncoming);
+          const anchorIntact =
+            baseIdx === 0 || (tailRes.merged.length >= tail.length && sameTurnAnchor(tail[0], tailRes.merged[0]));
+          if (anchorIntact) {
+            const nextLastLine = Math.max(prevLastLine!, deltaRows[deltaRows.length - 1]!.lineNumber);
+            const hash = docHash || createHash("sha1").update(`inc:${nextLastLine}:${deltaRows.length}`).digest("hex");
+            incrementalPlan = {
+              baseIdx,
+              prevTailLen: tail.length,
+              mergedTail: tailRes.merged,
+              changed: tailRes.changed,
+              diffStart: tailRes.diffStart,
+              nextLastLine,
+              hash,
+            };
+          }
+        }
+      }
+    }
+  }
+
+  let fullIncoming: TimelineTurn[] = [];
+  let fullHash = "";
+  let fullLastLine: number | null = prevLastLine;
+  let preloadedTurns: TimelineTurn[] | null = null;
+  let precomputed: { merged: TimelineTurn[]; changed: boolean; diffStart: number } | null = null;
+
+  const loadFullMessages = async (qdb: Pick<Db, "select">) => {
+    const rows = await qdb
+      .select({
+        lineNumber: conversationMessages.lineNumber,
+        role: conversationMessages.role,
+        messageType: conversationMessages.messageType,
+        content: conversationMessages.content,
+        metadata: conversationMessages.metadata,
+        timestamp: conversationMessages.timestamp,
+      })
+      .from(conversationMessages)
+      .where(eq(conversationMessages.documentId, docId))
+      .orderBy(asc(conversationMessages.lineNumber));
+    return rows;
+  };
+
+  if (!incrementalPlan) {
+    // Fallback full load: format upgrade, first sync, non-append edit, or empty tail.
+    const rows = await loadFullMessages(db);
+    if (!rows.length && !nativeTitleChanged && !needsJunkTitleHeal) return false;
+    fullIncoming = rows.length ? messagesToTurns(rows, docToolId) : [];
+    fullHash = docHash || createHash("sha1").update(String(rows.length)).digest("hex");
+    fullLastLine = rows.length ? rows[rows.length - 1]!.lineNumber : prevLastLine;
+    if (fullIncoming.length) {
+      preloadedTurns = (await loadConversationTurns(db, convId, conv.turnsStorage)) as TimelineTurn[];
+      precomputed = computeTimelineMerge(preloadedTurns, fullIncoming);
+    }
+  }
 
   const preSnapshot = {
     turnsStorage: conv.turnsStorage,
     messageCount: conv.messageCount,
     updatedAt: conv.updatedAt,
     timelineHash: cfg._timeline_hash,
+    timelineLastLine: cfg._timeline_last_line,
   };
-  let preloadedTurns: TimelineTurn[] | null = null;
-  let precomputed: { merged: TimelineTurn[]; changed: boolean; diffStart: number } | null = null;
-  if (incoming.length) {
-    preloadedTurns = (await loadConversationTurns(db, convId, conv.turnsStorage)) as TimelineTurn[];
-    precomputed = computeTimelineMerge(preloadedTurns, incoming);
-  }
 
   const outcome = await db.transaction(async (tx) => {
     const [locked] = await tx
@@ -354,25 +502,85 @@ export async function syncConversation(
       return { changed: false, titleUpdated: false, title: null as string | null, userId: locked.userId };
     }
 
+    const snapshotStillValid =
+      locked.turnsStorage === preSnapshot.turnsStorage &&
+      locked.messageCount === preSnapshot.messageCount &&
+      locked.updatedAt === preSnapshot.updatedAt &&
+      latestCfg._timeline_hash === preSnapshot.timelineHash &&
+      latestCfg._timeline_last_line === preSnapshot.timelineLastLine;
+
+    let useIncremental = false;
+    if (incrementalPlan && snapshotStillValid && locked.turnsStorage === TURNS_STORAGE_TABLE) {
+      const [bounds] = await tx
+        .select({
+          cnt: sql<number>`count(*)::int`,
+          maxIdx: sql<number>`coalesce(max(${askConversationTurns.turnIndex}), -1)::int`,
+        })
+        .from(askConversationTurns)
+        .where(eq(askConversationTurns.conversationId, convId));
+      const actualCnt = Number(bounds?.cnt ?? 0);
+      const actualMax = Number(bounds?.maxIdx ?? -1);
+      if (actualCnt === incrementalPlan.baseIdx + incrementalPlan.prevTailLen && actualMax === actualCnt - 1) {
+        useIncremental = true;
+      }
+    }
+
+    let titleUpdated = false;
+    let nextTitle: string | null = null;
+    const applyTitlePatch = (patch: Partial<typeof askConversations.$inferInsert>) => {
+      if (latestNeedsJunkTitleHeal || latestNativeTitleChanged) {
+        nextTitle = docTitleClean.slice(0, 500);
+        patch.title = nextTitle;
+        patch.updatedAt = new Date().toISOString();
+        titleUpdated = true;
+      }
+    };
+
+    if (useIncremental && incrementalPlan) {
+      const nextCfg: Record<string, unknown> = {
+        ...latestCfg,
+        document_id: docId,
+        _timeline_hash: incrementalPlan.hash,
+        _timeline_fmt: TIMELINE_FMT_VERSION,
+        _timeline_last_line: incrementalPlan.nextLastLine,
+        ...(validDocTitle ? { _synced_doc_title: docTitleClean } : {}),
+      };
+      const patch: Partial<typeof askConversations.$inferInsert> = { config: withoutNul(nextCfg) };
+      applyTitlePatch(patch);
+      if (incrementalPlan.changed) {
+        patch.updatedAt = new Date().toISOString();
+        await replaceTailTurnsTx(tx, convId, incrementalPlan.baseIdx, incrementalPlan.mergedTail, patch, {
+          startIndex: incrementalPlan.diffStart,
+          previousTailLen: incrementalPlan.prevTailLen,
+        });
+      } else {
+        await tx.update(askConversations).set(patch).where(eq(askConversations.id, convId));
+      }
+      return { changed: incrementalPlan.changed, titleUpdated, title: nextTitle, userId: locked.userId };
+    }
+
+    // Full merge path (either incremental wasn't eligible or snapshot drifted before row lock)
+    let incoming = fullIncoming;
+    let hash = fullHash;
+    let nextLastLine = fullLastLine;
+    if (incrementalPlan) {
+      const rows = await loadFullMessages(tx);
+      incoming = rows.length ? messagesToTurns(rows, docToolId) : [];
+      hash = docHash || createHash("sha1").update(String(rows.length)).digest("hex");
+      nextLastLine = rows.length ? rows[rows.length - 1]!.lineNumber : prevLastLine;
+    }
+
     let merged: TimelineTurn[] = [];
     let changed = false;
     let diffStart = 0;
     let prevCount = locked.messageCount ?? 0;
 
     if (incoming.length) {
-      const snapshotStillValid =
-        precomputed !== null &&
-        preloadedTurns !== null &&
-        locked.turnsStorage === preSnapshot.turnsStorage &&
-        locked.messageCount === preSnapshot.messageCount &&
-        locked.updatedAt === preSnapshot.updatedAt &&
-        latestCfg._timeline_hash === preSnapshot.timelineHash;
-
-      if (snapshotStillValid) {
-        merged = precomputed!.merged;
-        changed = precomputed!.changed;
-        diffStart = precomputed!.diffStart;
-        prevCount = preloadedTurns!.length;
+      if (!incrementalPlan && snapshotStillValid && precomputed !== null && preloadedTurns !== null) {
+        merged = precomputed.merged;
+        changed = precomputed.changed;
+        diffStart = precomputed.diffStart;
+        prevCount = preloadedTurns.length;
       } else {
         const currentTurns = (await loadConversationTurns(tx, convId, locked.turnsStorage)) as TimelineTurn[];
         const res = computeTimelineMerge(currentTurns, incoming);
@@ -388,18 +596,11 @@ export async function syncConversation(
       document_id: docId,
       _timeline_hash: hash,
       _timeline_fmt: TIMELINE_FMT_VERSION,
+      ...(nextLastLine !== null ? { _timeline_last_line: nextLastLine } : {}),
       ...(validDocTitle ? { _synced_doc_title: docTitleClean } : {}),
     };
     const patch: Partial<typeof askConversations.$inferInsert> = { config: withoutNul(nextCfg) };
-    let titleUpdated = false;
-    let nextTitle: string | null = null;
-
-    if (latestNeedsJunkTitleHeal || latestNativeTitleChanged) {
-      nextTitle = docTitleClean.slice(0, 500);
-      patch.title = nextTitle;
-      patch.updatedAt = new Date().toISOString();
-      titleUpdated = true;
-    }
+    applyTitlePatch(patch);
 
     if (changed) {
       patch.updatedAt = new Date().toISOString();
@@ -535,6 +736,9 @@ export function scheduleForDocument(db: Db, docId: string, sessionId?: string | 
           )
           .limit(5);
         for (const c of convs) {
+          // Lightweight per-conv cluster throttle lock coalesces concurrent ingest bursts across replicas.
+          const allowed = await cluster.tryLock(`timeline-sync:bg:${c.id}`, BG_SYNC_THROTTLE_SECONDS).catch(() => true);
+          if (!allowed) continue;
           await syncQuietly(db, c.id, { docId, sessionId, redis });
         }
       } catch (diagErr) {

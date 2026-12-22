@@ -407,7 +407,8 @@ CREATE TABLE public.document_pending_deltas (
     document_id uuid NOT NULL,
     content text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL
-);
+)
+WITH (autovacuum_vacuum_threshold='5', autovacuum_vacuum_scale_factor='0.05', autovacuum_analyze_threshold='20', autovacuum_analyze_scale_factor='0.05');
 
 
 --
@@ -769,7 +770,8 @@ CREATE TABLE public.message_audit (
     duplicates integer NOT NULL,
     unknown integer NOT NULL,
     detail jsonb DEFAULT '{}'::jsonb NOT NULL
-);
+)
+WITH (fillfactor='80', autovacuum_vacuum_scale_factor='0.05');
 
 
 --
@@ -1915,7 +1917,7 @@ CREATE INDEX idx_documents_category ON public.documents USING btree (category);
 -- Name: idx_documents_knowledge_status; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX idx_documents_knowledge_status ON public.documents USING btree (knowledge_status) WHERE ((knowledge_status)::text = ANY ((ARRAY['failed'::character varying, 'pending'::character varying])::text[]));
+CREATE INDEX idx_documents_knowledge_status ON public.documents USING btree (knowledge_status) WHERE (((knowledge_status)::text = ANY ((ARRAY['failed'::character varying, 'pending'::character varying])::text[])) AND (knowledge_attempts < 5));
 
 
 --
@@ -2017,6 +2019,27 @@ CREATE INDEX idx_knowledge_entities_search_trgm ON public.knowledge_entities USI
 
 
 --
+-- Name: idx_knowledge_entities_user_type; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_knowledge_entities_user_type ON public.knowledge_entities USING btree (user_id, entity_type);
+
+
+--
+-- Name: idx_knowledge_entities_user_updated; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_knowledge_entities_user_updated ON public.knowledge_entities USING btree (user_id, updated_at DESC);
+
+
+--
+-- Name: idx_knowledge_obs_observed_at; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_knowledge_obs_observed_at ON public.knowledge_observations USING btree (observed_at DESC);
+
+
+--
 -- Name: idx_eval_case_user_set; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -2052,10 +2075,17 @@ CREATE INDEX idx_machines_user_id ON public.machines USING btree (user_id);
 
 
 --
--- Name: idx_message_audit_outcome; Type: INDEX; Schema: public; Owner: -
+-- Name: idx_message_audit_needs_work; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX idx_message_audit_outcome ON public.message_audit USING btree (outcome, checked_at);
+CREATE INDEX idx_message_audit_needs_work ON public.message_audit USING btree (outcome, checked_at) WHERE ((outcome)::text = ANY ((ARRAY['needs_repair'::character varying, 'error'::character varying, 'too_big'::character varying])::text[]));
+
+
+--
+-- Name: idx_message_audit_resync_pending; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_message_audit_resync_pending ON public.message_audit USING btree (checked_at) WHERE (((detail ->> 'resync_requested_at'::text) IS NULL) AND ((detail ?| ARRAY['truncated'::text, 'unvouched'::text, 'ahead'::text]) OR ((outcome)::text = 'too_big'::text)));
 
 
 --

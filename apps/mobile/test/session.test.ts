@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { fetchWithTimeout } from "../src/lib/api";
@@ -7,12 +9,14 @@ import {
   MAX_SECURE_SNAPSHOT_BYTES,
   pickOptimisticStandaloneRoute,
   refreshStoredToken,
+  ROUTE_UPGRADE_POLL_INTERVAL_MS,
   runColdStartBackgroundTasks,
   runForegroundResumePipeline,
   serializeBoundedSnapshot,
   serializeSnapshotPayload,
   shouldRefreshTokenOnResume,
   snapshotFileName,
+  startForegroundOnlyInterval,
 } from "../src/lib/session-helpers";
 import type { StandaloneProfile } from "../src/lib/standalone-route";
 
@@ -302,5 +306,70 @@ describe("mobile session helpers (timeout, refresh, bounded SecureStore snapshot
     expect(syncSpy).not.toHaveBeenCalled();
     expect(cloudResult).toEqual({ apiBase: "https://mem.ihasy.com", token: null, route: null });
     expect(completeSpy).toHaveBeenCalledWith(cloudResult);
+  });
+
+  it("pauses route-upgrade interval completely in background and restarts cleanly on foreground resume", () => {
+    vi.useFakeTimers();
+    try {
+      let active = true;
+      const fgListeners = new Set<() => void>();
+      const bgListeners = new Set<() => void>();
+      const onTick = vi.fn();
+      const setIntSpy = vi.fn((fn: () => void, ms?: number) => setInterval(fn, ms));
+      const clearIntSpy = vi.fn((id: ReturnType<typeof setInterval>) => clearInterval(id));
+
+      const dispose = startForegroundOnlyInterval({
+        intervalMs: ROUTE_UPGRADE_POLL_INTERVAL_MS,
+        isActive: () => active,
+        onTick,
+        subscribeForeground: (cb) => {
+          fgListeners.add(cb);
+          return () => fgListeners.delete(cb);
+        },
+        subscribeBackground: (cb) => {
+          bgListeners.add(cb);
+          return () => bgListeners.delete(cb);
+        },
+        setIntervalFn: setIntSpy as unknown as typeof setInterval,
+        clearIntervalFn: clearIntSpy as unknown as typeof clearInterval,
+      });
+
+      expect(setIntSpy).toHaveBeenCalledTimes(1);
+      expect(clearIntSpy).toHaveBeenCalledTimes(0);
+
+      // Fires while foregrounded
+      vi.advanceTimersByTime(ROUTE_UPGRADE_POLL_INTERVAL_MS * 2);
+      expect(onTick).toHaveBeenCalledTimes(2);
+
+      // Transition to background immediately clears the interval -> zero background JS wakeups
+      active = false;
+      for (const cb of bgListeners) cb();
+      expect(clearIntSpy).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(ROUTE_UPGRADE_POLL_INTERVAL_MS * 10);
+      expect(onTick).toHaveBeenCalledTimes(2);
+
+      // Returning to foreground restarts the interval (duplicate foreground callbacks never double-schedule)
+      active = true;
+      for (const cb of fgListeners) cb();
+      for (const cb of fgListeners) cb();
+      expect(setIntSpy).toHaveBeenCalledTimes(2);
+
+      vi.advanceTimersByTime(ROUTE_UPGRADE_POLL_INTERVAL_MS);
+      expect(onTick).toHaveBeenCalledTimes(3);
+
+      // Cleanup clears timer and removes both subscriptions
+      dispose();
+      expect(clearIntSpy).toHaveBeenCalledTimes(2);
+      expect(fgListeners.size).toBe(0);
+      expect(bgListeners.size).toBe(0);
+
+      // Verify session.tsx wires route upgrade polling through startForegroundOnlyInterval (no raw setInterval)
+      const sessionSrc = readFileSync(join(__dirname, "../src/lib/session.tsx"), "utf8");
+      expect(sessionSrc).toContain("startForegroundOnlyInterval(");
+      expect(sessionSrc).not.toContain("setInterval(");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

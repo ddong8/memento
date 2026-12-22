@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useState, useEffect, useMemo } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "./aurora/Icon";
 import { BrandMark } from "./aurora/BrandMark";
 import MarkdownViewer from "./viewers/MarkdownViewer";
@@ -88,6 +88,27 @@ function shortDirName(pathStr: string): string {
   return parts[parts.length - 1] || pathStr;
 }
 
+const EXECUTION_SCAN_THROTTLE_MS = 1_500;
+
+const STDERR_NOISE_PATTERNS = [
+  /^\s*session id:\s*[0-9a-fA-F-]+\s*$/i,
+  /Tool is running as a background task/i,
+  /The command was sent to the background as a task/i,
+  /running as a background task with task id/i,
+  /Command running in background/i,
+  /Task running in background/i,
+  /Task logs are available at:/i,
+  /Task timed out after/i,
+  /\b(?:timed?\s*out|timeout)\b/i,
+  /\bbackground task\b/i,
+  /(?:已转入|仍在|正在|已置于|提交至)后台(?:运行|执行|持续执行)/i,
+  /(?:后台任务|后台进程)(?:已启动|正在执行|仍在运行|未完成)/i,
+  /⏳\s*\[(?:等待后台任务|后台任务启动|后台任务运行中)/i,
+  /⚡\s*\[(?:环境自愈|模型容灾降级|自动重试|自动自愈)\]/i,
+  /STATUS_STILL_RUNNING/i,
+  /No capacity available/i,
+];
+
 const ExecutionCard = memo(function ExecutionCard({
   call,
   parentContent,
@@ -96,41 +117,19 @@ const ExecutionCard = memo(function ExecutionCard({
 }: ExecutionCardProps) {
   const { t, locale } = useI18n();
   const inspector = useMediaInspector?.() || null;
-  const device = deviceOfCall(call);
+  const rawDevice = deviceOfCall(call);
+  const rawDeviceId = rawDevice?.id;
+  const rawDeviceName = rawDevice?.name;
+  const device = useMemo(
+    () => (rawDeviceId || rawDeviceName ? { id: rawDeviceId, name: rawDeviceName } : undefined),
+    [rawDeviceId, rawDeviceName],
+  );
 
   const { name, args, device_name, result } = call;
   const action = (result?.action || (args?.action as string) || (name === "run_on_device" ? "shell" : name));
   const machineName = result?.device_name || device_name || (args?.device_id as string) || "";
   const command = (args?.command as string) || (args?.prompt as string) || "";
   const cwd = (args?.cwd as string) || "";
-
-  const discoveredMedia = useMemo(() => {
-    // Only scan actual execution output (stdout, note, stderr), NEVER user input prompts or commands
-    const textToScan = [
-      result?.stdout,
-      result?.note,
-      result?.stderr,
-    ]
-      .filter(Boolean)
-      .join("\n");
-    const extracted = extractMediaFromMarkdown(textToScan);
-    if (extracted.length === 0) return extracted;
-
-    // Filter out temporary user-uploaded paths or items directly present in prompt arguments
-    const promptRef = (
-      (typeof args?.prompt === "string" ? args.prompt : "") + " " +
-      (typeof args?.command === "string" ? args.command : "")
-    );
-    return extracted.filter((item) => {
-      if (item.url.includes("/tmp/memento_images/") || item.url.includes("/memento/images/") || item.url.startsWith("blob:")) {
-        return false;
-      }
-      if (promptRef && promptRef.includes(item.url)) {
-        return false;
-      }
-      return true;
-    });
-  }, [result?.stdout, result?.note, result?.stderr, args?.prompt, args?.command]);
 
   const binary = (
     (args?.binary as string) ||
@@ -229,37 +228,98 @@ const ExecutionCard = memo(function ExecutionCard({
       hasActiveBackground ||
       (!hasParentContent && (isStillRunning || !result)));
 
+  // Throttle full-text media extraction & stderr noise regex scans (~1500ms) while running;
+  // evaluate immediately once `!isRunning` terminal state is reached.
+  const [throttledScanInputs, setThrottledScanInputs] = useState<{
+    stdout?: string;
+    note?: string;
+    stderr?: string;
+  }>(() => ({
+    stdout: result?.stdout,
+    note: result?.note,
+    stderr: result?.stderr,
+  }));
+  const pendingScanRef = useRef<{ stdout?: string; note?: string; stderr?: string }>({
+    stdout: result?.stdout,
+    note: result?.note,
+    stderr: result?.stderr,
+  });
+  const scanTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    pendingScanRef.current = {
+      stdout: result?.stdout,
+      note: result?.note,
+      stderr: result?.stderr,
+    };
+    if (!isRunning) {
+      if (scanTimerRef.current) {
+        clearTimeout(scanTimerRef.current);
+        scanTimerRef.current = null;
+      }
+      return;
+    }
+    if (!scanTimerRef.current) {
+      scanTimerRef.current = setTimeout(() => {
+        scanTimerRef.current = null;
+        setThrottledScanInputs(pendingScanRef.current);
+      }, EXECUTION_SCAN_THROTTLE_MS);
+    }
+  }, [isRunning, result?.stdout, result?.note, result?.stderr]);
+
+  useEffect(() => {
+    return () => {
+      if (scanTimerRef.current) {
+        clearTimeout(scanTimerRef.current);
+        scanTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const scanStdout = isRunning ? throttledScanInputs.stdout : result?.stdout;
+  const scanNote = isRunning ? throttledScanInputs.note : result?.note;
+  const scanStderr = isRunning ? throttledScanInputs.stderr : result?.stderr;
+
+  const discoveredMedia = useMemo(() => {
+    // Only scan actual execution output (stdout, note, stderr), NEVER user input prompts or commands
+    const textToScan = [scanStdout, scanNote, scanStderr].filter(Boolean).join("\n");
+    if (!textToScan) return [];
+    const extracted = extractMediaFromMarkdown(textToScan);
+    if (extracted.length === 0) return extracted;
+
+    // Filter out temporary user-uploaded paths or items directly present in prompt arguments
+    const promptRef =
+      (typeof args?.prompt === "string" ? args.prompt : "") +
+      " " +
+      (typeof args?.command === "string" ? args.command : "");
+    return extracted.filter((item) => {
+      if (
+        item.url.includes("/tmp/memento_images/") ||
+        item.url.includes("/memento/images/") ||
+        item.url.startsWith("blob:")
+      ) {
+        return false;
+      }
+      if (promptRef && promptRef.includes(item.url)) {
+        return false;
+      }
+      return true;
+    });
+  }, [scanStdout, scanNote, scanStderr, args?.prompt, args?.command]);
+
   // 过滤内部遥测噪音（例如 agy_cli 写入 stderr 的 session id: <uuid>，用于服务端进程关联，并非实际报错）
   const cleanStderr = useMemo(() => {
-    if (!result?.stderr) return "";
-    const noisePatterns = [
-      /^\s*session id:\s*[0-9a-fA-F-]+\s*$/i,
-      /Tool is running as a background task/i,
-      /The command was sent to the background as a task/i,
-      /running as a background task with task id/i,
-      /Command running in background/i,
-      /Task running in background/i,
-      /Task logs are available at:/i,
-      /Task timed out after/i,
-      /\b(?:timed?\s*out|timeout)\b/i,
-      /\bbackground task\b/i,
-      /(?:已转入|仍在|正在|已置于|提交至)后台(?:运行|执行|持续执行)/i,
-      /(?:后台任务|后台进程)(?:已启动|正在执行|仍在运行|未完成)/i,
-      /⏳\s*\[(?:等待后台任务|后台任务启动|后台任务运行中)/i,
-      /⚡\s*\[(?:环境自愈|模型容灾降级|自动重试|自动自愈)\]/i,
-      /STATUS_STILL_RUNNING/i,
-      /No capacity available/i,
-    ];
-    return result.stderr
+    if (!scanStderr) return "";
+    return scanStderr
       .split("\n")
       .filter((line) => {
         const trimmed = line.trim();
         if (!trimmed) return false;
-        return !noisePatterns.some((pattern) => pattern.test(trimmed));
+        return !STDERR_NOISE_PATTERNS.some((pattern) => pattern.test(trimmed));
       })
       .join("\n")
       .trim();
-  }, [result?.stderr]);
+  }, [scanStderr]);
 
   const isMatchFilter = Boolean(
     command && /(grep|findstr|lsof|pgrep|which)\b/i.test(command)

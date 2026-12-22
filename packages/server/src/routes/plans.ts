@@ -5,7 +5,7 @@ import { Hono } from "hono";
 import { currentUser, type UserRow } from "../auth/current-user";
 import type { AppEnv, Deps } from "../context";
 import { agentPlans } from "../db/pulled/schema";
-import { HttpError, normalizeUuid, queryInt } from "../http";
+import { assertRemoteExec, HttpError, normalizeUuid, queryInt } from "../http";
 import { optionalNullableString, parseJsonBody, z } from "../lib/validate";
 import * as planService from "../services/plan-service";
 
@@ -53,6 +53,7 @@ function mustPlan(plan: planService.AgentPlanRow | null) {
 
 planRoutes.post("", async (c) => {
   const user = await currentUser(c);
+  assertRemoteExec(c.var.deps.settings);
   const body = await parseJsonBody(c, createPlanBodySchema);
   const goal = typeof body.goal === "string" ? body.goal.trim() : "";
   if (!goal) throw new HttpError(400, "任务内容不能为空");
@@ -95,6 +96,7 @@ planRoutes.get("/:plan_id", async (c) => {
 
 planRoutes.post("/:plan_id/start", async (c) => {
   const user = await currentUser(c);
+  assertRemoteExec(c.var.deps.settings);
   const plan = await ownPlan(c.var.deps, user, c.req.param("plan_id"));
   if (plan.status !== "ready") throw new HttpError(409, "只有规划好、还没开始的任务能开始");
   return c.json(mustPlan(await planService.startPlan(c.var.deps.db, plan.id)));
@@ -108,6 +110,7 @@ planRoutes.post("/:plan_id/cancel", async (c) => {
 
 planRoutes.post("/:plan_id/replan", async (c) => {
   const user = await currentUser(c);
+  assertRemoteExec(c.var.deps.settings);
   const plan = await ownPlan(c.var.deps, user, c.req.param("plan_id"));
   if (!["ready", "failed", "cancelled"].includes(plan.status)) throw new HttpError(409, "运行中的任务不能重新规划，先停止");
   return c.json(mustPlan(await planService.replan(c.var.deps.db, plan.id)));
@@ -123,6 +126,7 @@ planRoutes.put("/:plan_id/steps", async (c) => {
 
 planRoutes.post("/:plan_id/steps/:step_id/retry", async (c) => {
   const user = await currentUser(c);
+  assertRemoteExec(c.var.deps.settings);
   const plan = await ownPlan(c.var.deps, user, c.req.param("plan_id"));
   return c.json(mustPlan(await planService.retryStep(c.var.deps.db, plan.id, c.req.param("step_id"))));
 });

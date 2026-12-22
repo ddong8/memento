@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `ee593129` · Updated: `2026-12-21`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `4f641fff` · Updated: `2026-12-21`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,10 +13,10 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 406 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 400 个测试文件
+- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 406 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 404 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `9532b0e3` (2026-12-21): perf(memento): 全栈 P0/P1 深度优化与安全加固（PG 热点索引/清理死循环与 20ms 查库、SSE 背压、git-review 安全守卫、AskPage 轮询/Web-Mobile 桥接/按需拆包、桌面更新保护与静默自启、移动通知修复与 R8 压缩
+- 最近改动 (Latest): `4f641fff` (2026-12-21): chore(security): 修正 .gitleaks.toml 白名单语法并清理忽略文件注释示例与测试占位符
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-RUN`, `T-COMPACT`, `F-ASK`, `F-RESUME`, `F-STOP`, `F-DELETE`, `F-CLIENT-UPGRADE`, `F-BLUEPRINT`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -30,9 +30,9 @@
 | 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L639-L718 |
 | 7. CI/CD Pipelines, Code Hotspots & Test Suites | L720-L771 |
 | 8. Development & Verification Commands | L773-L790 |
-| 9. Recent Architectural Evolutions | L792-L797 |
-| 10. Key Environment Variables & Configuration | L799-L811 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L813-L821 |
+| 9. Recent Architectural Evolutions | L792-L798 |
+| 10. Key Environment Variables & Configuration | L800-L812 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L814-L821 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -728,7 +728,7 @@ flowchart TD
 | GitHub Actions | `CI` | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Jobs: ts-server, ts-client, ts-mobile, ts-web, e2e-playwright, ts-windows-unit |
 | GitHub Actions | `Build & Deploy (k3s via Fleet)` | [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) | Jobs: changes, manual-ci, wait-ci, build, bump, verify |
 | GitHub Actions | `Desktop Release` | [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) | Jobs: build-electron, android, publish-release, attach-standalone, attach-apk |
-| GitHub Actions | `Embedded Postgres + pgvector` | [`.github/workflows/embedded-pg.yml`](.github/workflows/embedded-pg.yml) | Jobs: build |
+| GitHub Actions | `Embedded Postgres + pgvector` | [`.github/workflows/embedded-pg.yml`](.github/workflows/embedded-pg.yml) | Jobs: prepare, build |
 | GitHub Actions | `Personal images (stable, multi-arch)` | [`.github/workflows/personal-images.yml`](.github/workflows/personal-images.yml) | Jobs: tags, arm64, stable |
 | GitHub Actions | `Security` | [`.github/workflows/security.yml`](.github/workflows/security.yml) | Jobs: codeql, trivy, gitleaks |
 | K8s / GitOps | `filmkit-gitrepo.yaml` | [`deploy/fleet/filmkit-gitrepo.yaml`](deploy/fleet/filmkit-gitrepo.yaml) | Resources: GitRepo |
@@ -746,10 +746,10 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 131 | `active-runs-chip.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts` |
-| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 118 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 98 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
-| apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 19 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `file-share.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 132 | `active-runs-chip.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts` |
+| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 119 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 99 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
+| apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 20 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `file-share.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 10 | `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `notifications.test.ts` |
 | apps/web/e2e (vitest / jest) | [`apps/web/e2e`](apps/web/e2e) | 9 | `ask-streaming-virtualization.spec.ts`, `auth-lifecycle.spec.ts`, `embedded-lifecycle.spec.ts`, `memory-and-quota.spec.ts`, `mobile-viewport-overflow.spec.ts` |
 | packages/mcp/test (vitest / jest) | [`packages/mcp/test`](packages/mcp/test) | 6 | `diag-log.test.ts`, `hardening.test.ts`, `remote-and-tools.test.ts`, `server.test.ts`, `task-tools.test.ts` |
@@ -791,6 +791,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `4f641fff` (2026-12-21): chore(security): 修正 .gitleaks.toml 白名单语法并清理忽略文件注释示例与测试占位符
 - `9532b0e3` (2026-12-21): perf(memento): 全栈 P0/P1 深度优化与安全加固（PG 热点索引/清理死循环与 20ms 查库、SSE 背压、git-review 安全守卫、AskPage 轮询/Web-Mobile 桥接/按需拆包、桌面更新保护与静默自启、移动通知修复与 R8 压缩、Daemon 第三方额度/同步与 CI 加速），准备 v1.0.234
 - `43bd5490` (2026-12-21): fix(daemon): 修复 Antigravity ACP 后台任务终态误判（信任 ACP 实时终态、识别 TimerCondition 静默取消与服务重启清空），准备 v1.0.233
 - `87ebf591` (2026-12-21): fix(memento): 消除切回应用重复刷新（焦点主题/Mica幂等去重、获焦校验与卡死JS活性探测、移除非OSR invalidate与非前端改动免重建web），准备 v1.0.232
@@ -818,7 +819,6 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
 - `9532b0e3` perf(memento): 全栈 P0/P1 深度优化与安全加固（PG 热点索引/清理死循环与 20ms 查库、SSE 背压、git-review 安全守卫、 → `T-RUN`, `T-COMPACT`, `F-ASK`, `F-RESUME`, `F-STOP`, `F-DELETE`, `F-CLIENT-UPGRADE`, `F-BLUEPRINT`, `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-WS-EXEC-STOP`, `R-RUN-OUTLIVES-PAGE`, `R-RESTORE-CONFIG`, `R-CONFIG-LOCK`, `R-DELETE-GONE-EVERYWHERE`, `R-CLAUDE-RESUME-IN-PLACE`, `R-NEWCHAT-WORKS`, `R-UPGRADE-SAFE`, `R-APP-NAME`, `R-AUTO-UPDATE-IDLE`, `R-REPLY-RULES-LAST`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-EXEC-KEY-PER-SERVER`, `R-SESSION-HISTORY`, `R-MEMORY-NO-STALE-FACT`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-AUTO-DEVICE`, `R-AI-TARGET-DEVICE`, `R-PG-TIMESTAMPS`, `R-DEVICE-RECONNECT-WAIT`, `R-RUN-NOT-COPIED-MIDWAY`, `R-RUN-STALL-ENDS`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-GZIP-UPLOAD`, `R-STANDALONE-PHONE-QR`, `R-CODE-BLUEPRINT-NAME`, `R-USER-BLUEPRINT-BUSINESS`, `R-DOCS-WRITE-LIGHT`, `R-CI-KUSTOMIZE-PINNED`, `R-DEPLOY-AFTER-CI`, `R-DEPLOY-BUMP-RACE`, `R-ALL-TYPESCRIPT`, `R-SELF-EVOLVE`, `R-LOGIN-PERSIST`, `R-MAC-TRAY`, `R-ASK-ANY-ATTACHMENT`, `R-MEDIA-VIEW`, `R-PERSONA-ONBOARD`, `R-WECHAT-DRAFT`, `R-ALL-AGENTS-BIDIRECTIONAL`, `R-CONV-PIN-INSTANT`, `R-OFFLINE-RECOVERY`, `R-STANDALONE-DISCOVERY-SYNC`, `R-SERVER-SECURITY-HARDENING`, `R-DAEMON-EVENT-PATH-MCP`, `R-CLIENT-HARDENING-20261209`, `R-SERVER-SWITCH-NO-BROWSER-LOOP`, `R-ASK-TURNS-TABLE`, `R-FULLSTACK-HARDENING-20261213`, `R-WIN-NO-CONSOLE-FLASH`, `R-ASK-ESC-NO-STOP`, `R-STREAM-REPLAY-ANCHOR`, `R-BUSINESS-CHECKED`, `S-CONV-LIST`, `S-RUN-STATE`, `S-DEVICE-CONNECTION`, `S-CLIENT-VERSION`
-- `43bd5490` fix(daemon): 修复 Antigravity ACP 后台任务终态误判（信任 ACP 实时终态、识别 TimerCondition 静默取消与服务重启 → `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `S-CLIENT-VERSION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

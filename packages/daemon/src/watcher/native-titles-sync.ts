@@ -18,6 +18,8 @@ export class NativeTitleSyncer {
   private initialized = false;
   private timer: NodeJS.Timeout | undefined;
   private lastSig = "";
+  private inFlight: Promise<number> | null = null;
+  private pendingResync = false;
   private flushing: Promise<void> = Promise.resolve();
   private readonly titlesPath: string;
 
@@ -92,7 +94,24 @@ export class NativeTitleSyncer {
   /** Diffs Codex / WorkBuddy / Antigravity native session titles against the persisted baseline and pushes changes. */
   async sync(opts?: { initialPush?: boolean }): Promise<number> {
     if (this.isDisposed()) return 0;
-    this.lastSig = nativeTitleStoreSignature(this.home);
+    if (this.inFlight) {
+      this.pendingResync = true;
+      return this.inFlight;
+    }
+    const run = this.runSync(opts).finally(() => {
+      if (this.inFlight === run) this.inFlight = null;
+      if (this.pendingResync && !this.isDisposed()) {
+        this.pendingResync = false;
+        this.scheduleSync();
+      }
+    });
+    this.inFlight = run;
+    return run;
+  }
+
+  private async runSync(opts?: { initialPush?: boolean }): Promise<number> {
+    if (this.isDisposed()) return 0;
+    const sig = nativeTitleStoreSignature(this.home);
     const all = readAllNativeTitles(this.home, { force: true });
     if (!this.initialized) {
       this.initialized = true;
@@ -111,6 +130,7 @@ export class NativeTitleSyncer {
           this.titles.set(`${item.tool}:${item.session_id}`, item.title);
         }
         await this.persist();
+        this.lastSig = sig;
         return 0;
       }
     }
@@ -122,7 +142,10 @@ export class NativeTitleSyncer {
         changed.push(item);
       }
     }
-    if (!changed.length) return 0;
+    if (!changed.length) {
+      this.lastSig = sig;
+      return 0;
+    }
 
     const ok = await this.ingest.syncSessionTitles(changed);
     if (!ok) return 0;
@@ -130,6 +153,7 @@ export class NativeTitleSyncer {
       this.titles.set(`${item.tool}:${item.session_id}`, item.title);
     }
     await this.persist();
+    this.lastSig = sig;
     return changed.length;
   }
 

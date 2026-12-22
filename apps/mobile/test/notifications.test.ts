@@ -27,8 +27,16 @@ vi.mock("expo-notifications", () => ({
   getDevicePushTokenAsync,
 }));
 
+const platformState = vi.hoisted(() => ({
+  os: "ios" as "ios" | "android",
+}));
+
 vi.mock("react-native", () => ({
-  Platform: { OS: "ios" },
+  Platform: {
+    get OS() {
+      return platformState.os;
+    },
+  },
   Alert: { alert: vi.fn() },
   Linking: { openSettings: vi.fn() },
 }));
@@ -36,8 +44,10 @@ vi.mock("react-native", () => ({
 describe("mobile notifications (entitlement safety & real push tokens only)", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
-    const { resetNotifyDedupeForTest } = await import("../src/lib/notifications");
+    platformState.os = "ios";
+    const { resetNotifyDedupeForTest, resetNotificationCacheForTest } = await import("../src/lib/notifications");
     resetNotifyDedupeForTest();
+    resetNotificationCacheForTest();
     getPermissionsAsync.mockResolvedValue({ status: "undetermined" });
     requestPermissionsAsync.mockResolvedValue({ status: "granted" });
     scheduleNotificationAsync.mockResolvedValue("notif-id");
@@ -133,6 +143,72 @@ describe("mobile notifications (entitlement safety & real push tokens only)", ()
     // Notifications already seen via remote push / silent cursor advance are suppressed by dedupeId
     markAsNotified("远端推送", "后台已展示", "apns-999");
     await triggerLocalNotification("远端推送", "后台已展示", { url: "/inbox" }, "apns-999");
+    expect(scheduleNotificationAsync).toHaveBeenCalledTimes(2);
+  });
+
+  it("caches granted permission and Android default channel setup per-process while re-checking if denied", async () => {
+    const {
+      registerForPushNotificationsAsync,
+      resetNotificationCacheForTest,
+      triggerLocalNotification,
+    } = await import("../src/lib/notifications");
+
+    platformState.os = "android";
+    getPermissionsAsync.mockResolvedValue({ status: "granted" });
+
+    // First local notification checks permission and creates Android default channel once
+    await triggerLocalNotification("构建 1", "已完成", { url: "/ask?id=1" }, "cache-1");
+    expect(getPermissionsAsync).toHaveBeenCalledTimes(1);
+    expect(requestPermissionsAsync).not.toHaveBeenCalled();
+    expect(setNotificationChannelAsync).toHaveBeenCalledTimes(1);
+    expect(scheduleNotificationAsync).toHaveBeenCalledTimes(1);
+
+    // Subsequent local notifications & push registration skip redundant permission and channel IPC
+    await triggerLocalNotification("构建 2", "已完成", { url: "/ask?id=2" }, "cache-2");
+    await triggerLocalNotification("构建 3", "已完成", { url: "/ask?id=3" }, "cache-3");
+    getExpoPushTokenAsync.mockResolvedValueOnce({ data: "ExponentPushToken[test-token-1]" });
+    expect(await registerForPushNotificationsAsync()).toBe("ExponentPushToken[test-token-1]");
+
+    expect(getPermissionsAsync).toHaveBeenCalledTimes(1);
+    expect(setNotificationChannelAsync).toHaveBeenCalledTimes(1);
+    expect(scheduleNotificationAsync).toHaveBeenCalledTimes(3);
+
+    // Denied permissions are NOT cached so re-enabling in OS Settings takes effect without restart
+    resetNotificationCacheForTest();
+    getPermissionsAsync.mockClear();
+    requestPermissionsAsync.mockClear();
+    setNotificationChannelAsync.mockClear();
+    scheduleNotificationAsync.mockClear();
+
+    getPermissionsAsync.mockResolvedValueOnce({ status: "denied" });
+    requestPermissionsAsync.mockResolvedValueOnce({ status: "denied" });
+    await triggerLocalNotification("构建 4", "权限未开", undefined, "cache-4");
+    expect(getPermissionsAsync).toHaveBeenCalledTimes(1);
+    expect(setNotificationChannelAsync).not.toHaveBeenCalled();
+    expect(scheduleNotificationAsync).not.toHaveBeenCalled();
+
+    // User enables notifications in Settings -> next notification re-checks, succeeds, and caches
+    getPermissionsAsync.mockResolvedValueOnce({ status: "granted" });
+    await triggerLocalNotification("构建 5", "权限已开", undefined, "cache-5");
+    await triggerLocalNotification("构建 6", "命中缓存", undefined, "cache-6");
+    expect(getPermissionsAsync).toHaveBeenCalledTimes(2);
+    expect(setNotificationChannelAsync).toHaveBeenCalledTimes(1);
+    expect(scheduleNotificationAsync).toHaveBeenCalledTimes(2);
+
+    // Channel setup failure does not poison cache; next notification retries channel creation cleanly
+    resetNotificationCacheForTest();
+    setNotificationChannelAsync.mockClear();
+    scheduleNotificationAsync.mockClear();
+    getPermissionsAsync.mockResolvedValue({ status: "granted" });
+    setNotificationChannelAsync.mockRejectedValueOnce(new Error("transient channel error"));
+    await triggerLocalNotification("构建 7", "首次建通道失败", undefined, "cache-7");
+    expect(setNotificationChannelAsync).toHaveBeenCalledTimes(1);
+    expect(scheduleNotificationAsync).toHaveBeenCalledTimes(0);
+
+    setNotificationChannelAsync.mockResolvedValueOnce(undefined);
+    await triggerLocalNotification("构建 8", "重试建通道成功", undefined, "cache-8");
+    await triggerLocalNotification("构建 9", "复用通道缓存", undefined, "cache-9");
+    expect(setNotificationChannelAsync).toHaveBeenCalledTimes(2);
     expect(scheduleNotificationAsync).toHaveBeenCalledTimes(2);
   });
 });

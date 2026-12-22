@@ -219,7 +219,7 @@ export const SCHEDULED_JOBS: JobSpec[] = [
   { name: "daily-digest-late", cron: "30 3 * * *", leaseSeconds: 600, heavy: true, run: (d) => runDailyDigest(d, -1) },
   { name: "nightly-dreaming", cron: "0 3 * * *", leaseSeconds: 1800, heavy: true, run: (d) => runAllUsersNightlyDreaming(d, 1) },
   { name: "embedding-retry", cron: "* * * * *", leaseSeconds: 55, run: (d) => embedPendingDocuments(d.db, d.settings, 50) },
-  { name: "merge-staged-deltas", cron: "* * * * *", leaseSeconds: 55, run: (d) => mergeDue(d.db, 50) },
+  { name: "merge-staged-deltas", cron: "* * * * *", leaseSeconds: 55, run: (d) => mergeDue(d.db, 50, d.redis()) },
   { name: "message-audit", cron: "3-58/5 * * * *", leaseSeconds: 240, run: (d) => auditDue(d.db, d.settings.messageAuditMode, d.redis(), 120) },
   { name: "knowledge-retry", cron: "2,17,32,47 * * * *", leaseSeconds: 600, run: runKnowledgeRetry },
   { name: "weekly-db-backup", cron: "30 3 * * 0", leaseSeconds: 1800, heavy: true, run: runWeeklyBackup },

@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { clearRunningTurnSnapshot } from "@/lib/ask/run-snapshot";
 import { setLastAskConversationId } from "@/lib/ask/last-conversation";
 import { supportsPermissionModes } from "@/lib/ask/permission-mode";
-import { api, forgetRunStatus, invalidateApiCache } from "@/lib/api-client";
+import { api, forgetRunStatus, invalidateApiCache, type AskConversationDetail } from "@/lib/api-client";
 import { logWebDiag } from "@/lib/diag-log";
 import { useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
@@ -332,7 +332,10 @@ function AskPageContent() {
   });
 
   const loadConversation = useCallback(
-    async (id: string, options?: { limit?: number; preserveScroll?: boolean; force?: boolean }) => {
+    async (
+      id: string,
+      options?: { limit?: number; preserveScroll?: boolean; force?: boolean; prefetched?: Promise<AskConversationDetail> },
+    ) => {
       if (!id) return;
       const isSwitchingDifferentConv = Boolean(
         selectionHandles.activeConversationIdRef.current && selectionHandles.activeConversationIdRef.current !== id,
@@ -366,7 +369,7 @@ function AskPageContent() {
           scrollConversationToBottom,
         });
 
-        const data = await api.getAskConversation(id, limitToUse);
+        const data = await (options?.prefetched ?? api.getAskConversation(id, limitToUse));
         let runStatusOk = true;
         let runInfo = data.active_run ?? null;
         if (data.active_run === undefined) {

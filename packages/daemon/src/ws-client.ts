@@ -188,8 +188,8 @@ export class WsTaskClient {
     this.probeCapabilitiesFn = timings?.probeCapabilities ?? probeCapabilities;
     this.runner = new TaskRunner((m) => this.sendJson(m), log);
     this.runner.relay = this.relay;
-    this.runner.fetchServerFile = (urlPath) => this.fetchServerFile(urlPath);
-    this.runner.downloadServerFile = (urlPath, destPath) => this.downloadServerFile(urlPath, destPath);
+    this.runner.fetchServerFile = (urlPath, signal) => this.fetchServerFile(urlPath, signal);
+    this.runner.downloadServerFile = (urlPath, destPath, signal) => this.downloadServerFile(urlPath, destPath, signal);
     this.p2p = new P2PHost(log);
   }
 
@@ -201,7 +201,8 @@ export class WsTaskClient {
   }
 
   /** Stream a server-hosted file (such as a signed `/api/media/file/...` chat attachment) straight to disk with constant memory. */
-  private async downloadServerFile(urlPath: string, destPath: string): Promise<number> {
+  private async downloadServerFile(urlPath: string, destPath: string, signal?: AbortSignal): Promise<number> {
+    if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error("Download aborted");
     const clean = String(urlPath || "").trim();
     if (!clean.startsWith("/api/")) throw new Error(`Refusing non-API server file path: ${clean}`);
     const maxBytes = this.maxAttachmentBytes();
@@ -213,14 +214,18 @@ export class WsTaskClient {
     if (target.host) {
       try {
         const lanUrl = `${target.base.replace(/\/+$/, "")}${clean}`;
-        return await streamHostDownload(lanUrl, { headers, idleTimeoutMs, maxBytes }, target.host, destPath);
+        return await streamHostDownload(lanUrl, { headers, idleTimeoutMs, maxBytes, signal }, target.host, destPath);
       } catch (err) {
+        if (signal?.aborted) throw err;
         this.route?.drop(err instanceof Error ? err.message : String(err));
       }
     }
 
     const publicUrl = `${this.config.serverUrl.replace(/\/+$/, "")}${clean}`;
     const controller = new AbortController();
+    const onExternalAbort = () => controller.abort(signal?.reason instanceof Error ? signal.reason : new Error("Download aborted"));
+    signal?.addEventListener("abort", onExternalAbort, { once: true });
+    if (signal?.aborted) onExternalAbort();
     let idleTimer = setTimeout(() => controller.abort(new Error("Download timed out")), idleTimeoutMs);
     const resetIdle = () => {
       clearTimeout(idleTimer);
@@ -268,12 +273,14 @@ export class WsTaskClient {
       await rm(tmpPath, { force: true }).catch(() => {});
       throw err;
     } finally {
+      signal?.removeEventListener("abort", onExternalAbort);
       clearTimeout(idleTimer);
     }
   }
 
   /** Download a server-hosted file into memory (kept for legacy callers/tests). */
-  private async fetchServerFile(urlPath: string): Promise<Buffer> {
+  private async fetchServerFile(urlPath: string, signal?: AbortSignal): Promise<Buffer> {
+    if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error("Download aborted");
     const clean = String(urlPath || "").trim();
     if (!clean.startsWith("/api/")) throw new Error(`Refusing non-API server file path: ${clean}`);
     const maxBytes = this.maxAttachmentBytes();
@@ -281,14 +288,16 @@ export class WsTaskClient {
     if (this.config.token) headers["x-collector-token"] = this.config.token;
     const tryTarget = async (base: string, host?: string): Promise<Response> => {
       const fullUrl = `${base.replace(/\/+$/, "")}${clean}`;
-      if (host) return hostFetch(fullUrl, { method: "GET", headers, timeoutMs: 120_000 }, host);
-      return fetch(fullUrl, { method: "GET", headers, signal: AbortSignal.timeout(120_000) });
+      if (host) return hostFetch(fullUrl, { method: "GET", headers, timeoutMs: 120_000, signal }, host);
+      const reqSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(120_000)]) : AbortSignal.timeout(120_000);
+      return fetch(fullUrl, { method: "GET", headers, signal: reqSignal });
     };
     const target = this.route?.target() ?? { base: this.config.serverUrl };
     let res: Response;
     try {
       res = await tryTarget(target.base, target.host);
     } catch (err) {
+      if (signal?.aborted) throw err;
       if (target.host) {
         this.route?.drop(err instanceof Error ? err.message : String(err));
         res = await tryTarget(this.config.serverUrl);

@@ -33,10 +33,15 @@ export function codexQuotaFromLimits(r: CodexRateLimits): {
   return { percent: account?.percent ?? null, reset: account?.reset ?? null, models };
 }
 
-const CODEX_LIMITS_SUCCESS_TTL_MS = 30_000;
+const CODEX_LIMITS_SUCCESS_TTL_MS = 15 * 60_000;
 const CODEX_LIMITS_FAILURE_BACKOFF_MS = 3_000;
 let codexLimitsCache: { at: number; ok: boolean; value: CodexRateLimits | undefined } | undefined;
 let codexLimitsInFlight: Promise<CodexRateLimits | undefined> | undefined;
+
+/** Invalidates the cached Codex rate limits (e.g. when a Codex task finishes) without disrupting an active probe. */
+export function invalidateCodexRateLimitsCache(): void {
+  codexLimitsCache = undefined;
+}
 
 /** For tests: reads Codex again next time. */
 export function resetCodexRateLimits(): void {
@@ -46,12 +51,17 @@ export function resetCodexRateLimits(): void {
 
 /**
  * Codex's rate limits right now, as its own app-server reads them from the account (JSON-RPC over stdio:
- * initialize, then account/rateLimits/read). Successful reads are cached for 30s; failed/timed-out reads
+ * initialize, then account/rateLimits/read). Successful background reads are cached for 15 minutes
+ * (invalidated when a Codex task finishes or bypassed with `force: true`); failed/timed-out reads
  * use a short 3s failure backoff; coalesces concurrent calls so only one app-server spawns at a time.
  */
-export async function readCodexRateLimits(timeoutMs = 10_000, now?: number): Promise<CodexRateLimits | undefined> {
+export async function readCodexRateLimits(
+  timeoutMs = 10_000,
+  now?: number,
+  options?: { force?: boolean },
+): Promise<CodexRateLimits | undefined> {
   const checkAt = now ?? Date.now();
-  if (codexLimitsCache) {
+  if (!options?.force && codexLimitsCache) {
     const ttl = codexLimitsCache.ok ? CODEX_LIMITS_SUCCESS_TTL_MS : CODEX_LIMITS_FAILURE_BACKOFF_MS;
     if (checkAt - codexLimitsCache.at < ttl) return codexLimitsCache.value;
   }
@@ -137,7 +147,7 @@ export async function readCodexRateLimits(timeoutMs = 10_000, now?: number): Pro
 }
 
 /** Probe OpenAI Codex for active subscription & account info. */
-export async function probeCodexQuota(home = homeDir()): Promise<ToolQuotaInfo> {
+export async function probeCodexQuota(home = homeDir(), options?: { force?: boolean }): Promise<ToolQuotaInfo> {
   try {
     const own = home === homeDir();
     const codexDir = (own && process.env.CODEX_HOME) || join(home, ".codex");
@@ -216,7 +226,7 @@ export async function probeCodexQuota(home = homeDir()): Promise<ToolQuotaInfo> 
         }
       }
 
-      const live = hasApiKey ? undefined : await readCodexRateLimits();
+      const live = hasApiKey ? undefined : await readCodexRateLimits(undefined, undefined, { force: options?.force });
       const left = live ? codexQuotaFromLimits(live) : undefined;
       if (left) {
         for (const m of models) {

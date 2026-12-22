@@ -449,10 +449,32 @@ export interface WindowBounds {
 export interface DesktopPrefs {
   themeSource: DesktopThemePreference;
   windowBounds?: WindowBounds;
+  /** Normalized origin of the last server whose Chromium session completed authentication. */
+  lastAuthOrigin?: string;
 }
 
 export function normalizeDesktopTheme(raw: unknown): DesktopThemePreference {
   return raw === "dark" || raw === "light" ? raw : "system";
+}
+
+export function normalizeLastAuthOrigin(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return undefined;
+    const protocol = u.protocol.toLowerCase();
+    let host = u.hostname.toLowerCase();
+    if (host === "localhost" || host === "[::1]" || host === "::1") {
+      host = "127.0.0.1";
+    }
+    const defaultPort = protocol === "https:" ? "443" : "80";
+    const port = u.port && u.port !== defaultPort ? `:${u.port}` : "";
+    return `${protocol}//${host}${port}`;
+  } catch {
+    return undefined;
+  }
 }
 
 export function normalizeWindowBounds(raw: unknown): WindowBounds | undefined {
@@ -487,7 +509,12 @@ export function loadDesktopPrefs(filePath: string): DesktopPrefs {
     const parsed = JSON.parse(readFileSync(filePath, "utf8")) as Record<string, unknown> | null;
     const themeSource = normalizeDesktopTheme(parsed?.themeSource);
     const windowBounds = normalizeWindowBounds(parsed?.windowBounds);
-    return windowBounds ? { themeSource, windowBounds } : { themeSource };
+    const lastAuthOrigin = normalizeLastAuthOrigin(parsed?.lastAuthOrigin);
+    return {
+      themeSource,
+      ...(windowBounds ? { windowBounds } : {}),
+      ...(lastAuthOrigin ? { lastAuthOrigin } : {}),
+    };
   } catch {
     return { themeSource: "system" };
   }
@@ -497,7 +524,12 @@ export function saveDesktopPrefs(filePath: string, prefs: DesktopPrefs): void {
   if (!filePath) return;
   const themeSource = normalizeDesktopTheme(prefs.themeSource);
   const windowBounds = normalizeWindowBounds(prefs.windowBounds);
-  const normalized: DesktopPrefs = windowBounds ? { themeSource, windowBounds } : { themeSource };
+  const lastAuthOrigin = normalizeLastAuthOrigin(prefs.lastAuthOrigin);
+  const normalized: DesktopPrefs = {
+    themeSource,
+    ...(windowBounds ? { windowBounds } : {}),
+    ...(lastAuthOrigin ? { lastAuthOrigin } : {}),
+  };
   const dir = dirname(filePath);
   mkdirSync(dir, { recursive: true });
   const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;

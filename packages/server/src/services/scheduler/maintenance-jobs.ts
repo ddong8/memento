@@ -100,11 +100,13 @@ export async function runAskTurnsBackfill(
 export const DOC_VERSIONS_RETENTION_DAYS = 30;
 export const DOC_VERSIONS_KEEP_PER_DOC = 20;
 export const DOC_VERSIONS_PRUNE_LIMIT = 5000;
+export const DOC_VERSIONS_MAX_BATCHES = 20;
 
 /**
  * Safe, bounded `document_versions` retention pruner: deletes excess historical rows ONLY when BOTH
  * older than `retentionDays` (default 30 days) AND ranked beyond the latest `keepPerDoc` versions
- * (default 20) of that `document_id`, capped at `limit` rows (default 5000) per run so locks/WAL stay tiny.
+ * (default 20) of that `document_id`. Pre-filters only `document_id`s with rows older than cutoff
+ * before window ranking, and runs up to `maxBatches` (default 20) x `limit` (default 5000) = 100,000 rows/day.
  */
 export async function pruneOldDocumentVersions(
   deps: Pick<SchedulerDeps, "db">,
@@ -112,34 +114,54 @@ export async function pruneOldDocumentVersions(
     keepPerDoc?: number;
     retentionDays?: number;
     limit?: number;
+    maxBatches?: number;
   },
-): Promise<{ deleted: number; keep_per_doc: number; retention_days: number; limit: number }> {
+): Promise<{ deleted: number; batches: number; keep_per_doc: number; retention_days: number; limit: number }> {
   const keepPerDoc = Math.max(1, Math.trunc(opts?.keepPerDoc ?? DOC_VERSIONS_KEEP_PER_DOC));
   const retentionDays = Math.max(1, Math.trunc(opts?.retentionDays ?? DOC_VERSIONS_RETENTION_DAYS));
   const limit = Math.max(1, Math.min(50_000, Math.trunc(opts?.limit ?? DOC_VERSIONS_PRUNE_LIMIT)));
+  const maxBatches = Math.max(1, Math.min(100, Math.trunc(opts?.maxBatches ?? DOC_VERSIONS_MAX_BATCHES)));
 
-  const deleted = (await deps.db.execute(sql`
-    WITH ranked AS (
-      SELECT id,
-             synced_at,
-             row_number() OVER (PARTITION BY document_id ORDER BY synced_at DESC, id DESC) AS rn
-      FROM document_versions
-    ),
-    doomed AS (
-      SELECT id FROM ranked
-      WHERE synced_at < now() - (${retentionDays} * interval '1 day')
-        AND rn > ${keepPerDoc}
-      LIMIT ${limit}
-    )
-    DELETE FROM document_versions dv
-    USING doomed
-    WHERE dv.id = doomed.id
-    RETURNING dv.id
-  `)) as unknown as { id: string }[];
+  let totalDeleted = 0;
+  let batches = 0;
+  for (let i = 0; i < maxBatches; i++) {
+    const deleted = (await deps.db.execute(sql`
+      WITH cutoff AS (
+        SELECT now() - (${retentionDays} * interval '1 day') AS ts
+      ),
+      candidate_docs AS (
+        SELECT DISTINCT dv.document_id
+        FROM document_versions dv, cutoff
+        WHERE dv.synced_at < cutoff.ts
+      ),
+      ranked AS (
+        SELECT dv.id,
+               dv.synced_at,
+               row_number() OVER (PARTITION BY document_id ORDER BY synced_at DESC, id DESC) AS rn
+        FROM document_versions dv
+        JOIN candidate_docs USING (document_id)
+      ),
+      doomed AS (
+        SELECT r.id FROM ranked r, cutoff
+        WHERE r.synced_at < cutoff.ts
+          AND r.rn > ${keepPerDoc}
+        LIMIT ${limit}
+      )
+      DELETE FROM document_versions dv
+      USING doomed
+      WHERE dv.id = doomed.id
+      RETURNING dv.id
+    `)) as unknown as { id: string }[];
 
-  const count = Array.isArray(deleted) ? deleted.length : 0;
+    batches++;
+    const count = Array.isArray(deleted) ? deleted.length : 0;
+    totalDeleted += count;
+    if (count < limit) break;
+  }
+
   return {
-    deleted: count,
+    deleted: totalDeleted,
+    batches,
     keep_per_doc: keepPerDoc,
     retention_days: retentionDays,
     limit,
@@ -212,7 +234,8 @@ export async function runDailyTableRetention(
   const prunedVersions = await pruneOldDocumentVersions(deps, {
     keepPerDoc: versionKeepPerDoc,
     retentionDays: versionDays,
-    limit: versionLimit,
+    limit: opts?.versionBatchSize ?? versionLimit,
+    maxBatches: opts?.maxBatches ?? DOC_VERSIONS_MAX_BATCHES,
   });
   const docVersionsDeleted = prunedVersions.deleted;
 

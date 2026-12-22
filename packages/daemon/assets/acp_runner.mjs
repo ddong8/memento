@@ -698,8 +698,17 @@ var fail = (message, code = 1) => {
   void terminateAndExit(code, true);
 };
 var stderrTail = "";
+process.stderr.on("error", () => {
+});
 agent.stderr.on("data", (b) => {
   stderrTail = (stderrTail + b.toString()).slice(-4e3);
+  if (b.length > 0) {
+    refreshActivePromptTimers();
+    try {
+      process.stderr.write(b);
+    } catch {
+    }
+  }
 });
 agent.on("error", (e) => fail(`${opts.label} 启动失败：${e.message}（是否已安装并登录？）`, 127));
 var nextId = 1;
@@ -728,6 +737,10 @@ function request(method, params, timeoutMs = DEFAULT_RPC_TIMEOUT_MS) {
       const arm = () => {
         if (entry.timer) clearTimeout(entry.timer);
         entry.timer = setTimeout(() => {
+          if (method === "session/prompt" && waiting.size > 0) {
+            arm();
+            return;
+          }
           if (!pending.delete(id)) return;
           reject(new Error(`${opts.label} 请求 "${method}" 超时（${timeoutMs}ms）`));
         }, timeoutMs);
@@ -827,6 +840,7 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
   const key = qid || (waiting.size ? [...waiting.keys()][0] : "");
   if (w) {
     waiting.delete(key);
+    refreshActivePromptTimers();
     const choice = chosenPermissionOption(w.options, text);
     if (choice?.allowAll) allowedKinds.add(w.kind);
     send({ id: w.rpcId, result: { outcome: choice ? { outcome: "selected", optionId: choice.optionId } : { outcome: "cancelled" } } });

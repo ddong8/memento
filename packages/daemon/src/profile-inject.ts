@@ -102,10 +102,12 @@ export async function applyProfileInjection(options: {
   targets: string[];
   files?: Record<string, ProfileTarget>;
   statePath?: string;
+  snapshotPath?: string;
 }): Promise<Record<string, string>> {
   const files = options.files ?? defaultProfileTargets();
   const statePath = options.statePath ?? join(mementoDir(), "profile_inject.json");
   const state = await loadState(statePath);
+  let stateChanged = false;
   const block = options.block;
   const hasBlock = isValidProfileBlock(block);
   const wanted = new Set(hasBlock ? options.targets : []);
@@ -133,7 +135,11 @@ export async function applyProfileInjection(options: {
         const backup = `${target.file}.memento.bak`;
         if (existed && !existsSync(backup)) await copyFile(target.file, backup);
         await writeFile(target.file, updated);
-        state[tool] = { version: options.version ?? null, created: entry ? entry.created : !existed };
+        const nextEntry = { version: options.version ?? null, created: entry ? entry.created : !existed };
+        if (!entry || entry.version !== nextEntry.version || entry.created !== nextEntry.created) {
+          state[tool] = nextEntry;
+          stateChanged = true;
+        }
         results[tool] = "written";
       } else if (entry) {
         if (existsSync(target.file)) {
@@ -147,6 +153,7 @@ export async function applyProfileInjection(options: {
           else if (updated !== text) await writeFile(target.file, updated);
         }
         delete state[tool];
+        stateChanged = true;
         results[tool] = "removed";
       } else if (options.targets.includes(tool) && !hasBlock) {
         results[tool] = "waiting: no published profile yet";
@@ -157,16 +164,31 @@ export async function applyProfileInjection(options: {
     }
   }
 
-  await mkdir(dirname(statePath), { recursive: true });
-  await writeFile(statePath, JSON.stringify(state, null, 2));
+  if (stateChanged) {
+    await mkdir(dirname(statePath), { recursive: true });
+    await writeFile(statePath, JSON.stringify(state, null, 2));
+  }
 
   if (hasBlock && block) {
     try {
-      const snapshotPath = join(mementoDir(), "mind_snapshot.json");
-      await writeFile(
-        snapshotPath,
-        JSON.stringify({ version: options.version ?? null, block, updatedAt: new Date().toISOString() }, null, 2),
-      );
+      const snapshotPath = options.snapshotPath ?? join(mementoDir(), "mind_snapshot.json");
+      let snapshotChanged = true;
+      try {
+        const existingRaw = await readFile(snapshotPath, "utf8");
+        const existing = JSON.parse(existingRaw) as { version?: number | null; block?: string };
+        if (existing.block === block && (existing.version ?? null) === (options.version ?? null)) {
+          snapshotChanged = false;
+        }
+      } catch {
+        snapshotChanged = true;
+      }
+      if (snapshotChanged) {
+        await mkdir(dirname(snapshotPath), { recursive: true });
+        await writeFile(
+          snapshotPath,
+          JSON.stringify({ version: options.version ?? null, block, updatedAt: new Date().toISOString() }, null, 2),
+        );
+      }
     } catch (err) {
       logDaemonDiagIfUnexpected("profile-inject.writeOfflineSnapshot", err);
     }

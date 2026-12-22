@@ -256,6 +256,39 @@ const DIRECT_MIN = 256 * 1024;
 /** Bigger than any transcript worth resuming (Claude Code compacts long before). */
 const MAX_SESSION_BYTES = 512 * 1024 * 1024;
 
+function sessionAbortError(signal: AbortSignal): Error {
+  return signal.reason instanceof Error ? signal.reason : new Error("任务已取消");
+}
+
+function throwIfSessionAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw sessionAbortError(signal);
+}
+
+function relaySessionWithSignal(
+  relay: SessionRelay,
+  op: string,
+  body: Record<string, unknown>,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  if (!signal) return relay(op, body, timeoutMs);
+  if (signal.aborted) return Promise.reject(sessionAbortError(signal));
+  return new Promise<Record<string, unknown>>((resolve, reject) => {
+    const onAbort = () => reject(sessionAbortError(signal));
+    signal.addEventListener("abort", onAbort, { once: true });
+    relay(op, body, timeoutMs).then(
+      (res) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(res);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 /**
  * Pulls a session transcript directly into a temporary file on disk (via WebRTC P2P or chunked relay)
  * so even 512 MB transcripts never allocate a matching in-memory Buffer.
@@ -266,7 +299,9 @@ async function pullSessionToFile(o: {
   iceServers: string[] | null;
   relay: SessionRelay;
   destTmp: string;
+  signal?: AbortSignal;
 }): Promise<{ direct: number }> {
+  throwIfSessionAborted(o.signal);
   await mkdir(dirname(o.destTmp), { recursive: true });
   const fh = await open(o.destTmp, "w");
   try {
@@ -276,8 +311,9 @@ async function pullSessionToFile(o: {
         offset = await pullDirect({
           size: o.size,
           iceServers: o.iceServers,
+          abortSignal: o.signal,
           signal: async (sdp) => {
-            const r = await o.relay("p2p", { token: o.token, sdp }, 30_000);
+            const r = await relaySessionWithSignal(o.relay, "p2p", { token: o.token, sdp }, 30_000, o.signal);
             return { sdp: String(r.sdp ?? ""), path: String(r.path ?? "") };
           },
           write: async (data, at) => {
@@ -288,13 +324,16 @@ async function pullSessionToFile(o: {
           },
         });
       } catch (e) {
+        throwIfSessionAborted(o.signal);
         offset = e instanceof DirectPullError ? e.written : 0;
       }
     }
     const direct = offset;
     while (offset < o.size) {
+      throwIfSessionAborted(o.signal);
       const want = Math.min(CHUNK, o.size - offset);
-      const r = await o.relay("chunk", { token: o.token, offset, length: want }, 120_000);
+      const r = await relaySessionWithSignal(o.relay, "chunk", { token: o.token, offset, length: want }, 120_000, o.signal);
+      throwIfSessionAborted(o.signal);
       const data = Buffer.from(String(r.data_b64 ?? ""), "base64");
       if (!data.length) throw new Error("会话文件读取中断");
       if (offset + data.length > MAX_SESSION_BYTES) throw new Error("会话文件超出大小上限");
@@ -323,10 +362,13 @@ export async function fetchClaudeSession(o: {
   workDir: string;
   relay: SessionRelay;
   home?: string;
+  signal?: AbortSignal;
 }): Promise<SessionFetch> {
   const home = o.home ?? homeDir();
+  throwIfSessionAborted(o.signal);
   if (!SESSION_ID.test(o.sessionId)) throw new Error(`会话号不对：${o.sessionId}`);
-  const info = await o.relay("session", { source_device_id: o.sourceDeviceId, session_id: o.sessionId }, 60_000);
+  const info = await relaySessionWithSignal(o.relay, "session", { source_device_id: o.sourceDeviceId, session_id: o.sessionId }, 60_000, o.signal);
+  throwIfSessionAborted(o.signal);
   const size = Number(info.size ?? 0);
   const lastUuid = String(info.last_uuid ?? "");
   const token = String(info.token ?? "");
@@ -349,7 +391,8 @@ export async function fetchClaudeSession(o: {
   const rawTmp = `${target}.${randomBytes(4).toString("hex")}.raw.tmp`;
   const outTmp = `${target}.${randomBytes(4).toString("hex")}.tmp`;
   try {
-    const { direct } = await pullSessionToFile({ size, token, iceServers, relay: o.relay, destTmp: rawTmp });
+    const { direct } = await pullSessionToFile({ size, token, iceServers, relay: o.relay, destTmp: rawTmp, signal: o.signal });
+    throwIfSessionAborted(o.signal);
     await streamMoveSessionCwd(rawTmp, outTmp, o.workDir);
     await placeFileAtomic(outTmp, target, local);
     return { status: "fetched", path: target, bytes: size, ...(direct ? { direct } : {}) };
@@ -632,10 +675,19 @@ export async function fetchCodexSession(o: {
   workDir: string;
   relay: SessionRelay;
   home?: string;
+  signal?: AbortSignal;
 }): Promise<SessionFetch> {
   const home = o.home ?? homeDir();
+  throwIfSessionAborted(o.signal);
   if (!SESSION_ID.test(o.sessionId)) throw new Error(`会话号不对：${o.sessionId}`);
-  const info = await o.relay("session", { source_device_id: o.sourceDeviceId, session_id: o.sessionId, tool: "codex" }, 60_000);
+  const info = await relaySessionWithSignal(
+    o.relay,
+    "session",
+    { source_device_id: o.sourceDeviceId, session_id: o.sessionId, tool: "codex" },
+    60_000,
+    o.signal,
+  );
+  throwIfSessionAborted(o.signal);
   const size = Number(info.size ?? 0);
   const lastMarker = String(info.last_uuid ?? "");
   const token = String(info.token ?? "");
@@ -661,7 +713,8 @@ export async function fetchCodexSession(o: {
   const rawTmp = `${target}.${randomBytes(4).toString("hex")}.raw.tmp`;
   const outTmp = `${target}.${randomBytes(4).toString("hex")}.tmp`;
   try {
-    const { direct } = await pullSessionToFile({ size, token, iceServers, relay: o.relay, destTmp: rawTmp });
+    const { direct } = await pullSessionToFile({ size, token, iceServers, relay: o.relay, destTmp: rawTmp, signal: o.signal });
+    throwIfSessionAborted(o.signal);
     await streamMoveCodexSessionCwd(rawTmp, outTmp, o.workDir);
     await placeFileAtomic(outTmp, target, local);
     updateCodexStateDb(home, o.sessionId, target, o.workDir);
@@ -753,10 +806,19 @@ export async function fetchWorkbuddySession(o: {
   home?: string;
   title?: string;
   targetRoot?: string;
+  signal?: AbortSignal;
 }): Promise<SessionFetch> {
   const home = o.home ?? homeDir();
+  throwIfSessionAborted(o.signal);
   if (!SESSION_ID.test(o.sessionId)) throw new Error(`会话号不对：${o.sessionId}`);
-  const info = await o.relay("session", { source_device_id: o.sourceDeviceId, session_id: o.sessionId, tool: "workbuddy" }, 60_000);
+  const info = await relaySessionWithSignal(
+    o.relay,
+    "session",
+    { source_device_id: o.sourceDeviceId, session_id: o.sessionId, tool: "workbuddy" },
+    60_000,
+    o.signal,
+  );
+  throwIfSessionAborted(o.signal);
   const size = Number(info.size ?? 0);
   const lastMarker = String(info.last_uuid ?? "");
   const token = String(info.token ?? "");
@@ -786,7 +848,8 @@ export async function fetchWorkbuddySession(o: {
   const rawTmp = `${target}.${randomBytes(4).toString("hex")}.raw.tmp`;
   const outTmp = `${target}.${randomBytes(4).toString("hex")}.tmp`;
   try {
-    const { direct } = await pullSessionToFile({ size, token, iceServers, relay: o.relay, destTmp: rawTmp });
+    const { direct } = await pullSessionToFile({ size, token, iceServers, relay: o.relay, destTmp: rawTmp, signal: o.signal });
+    throwIfSessionAborted(o.signal);
     await streamMoveSessionCwd(rawTmp, outTmp, o.workDir);
     await placeFileAtomic(outTmp, target, olderToMove);
     if (!o.targetRoot) {

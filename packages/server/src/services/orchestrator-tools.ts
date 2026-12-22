@@ -15,7 +15,6 @@ import {
   deviceTasks,
   documents,
   knowledgeEntities,
-  knowledgeObservations,
   knowledgeRelations,
   machines,
   projects,
@@ -638,14 +637,25 @@ export async function executeKnowledgeTool(
         .limit(limit);
       if (!ents.length) return { output: `知识图谱中未找到「${q}」相关实体。` };
       const ids = ents.map((e) => e.id);
-      const obs = await db.select().from(knowledgeObservations).where(inArray(knowledgeObservations.entityId, ids)).orderBy(desc(knowledgeObservations.observedAt));
+      const idsLit = `{${ids.join(",")}}`;
+      const obs = (await db.execute(sql`
+        SELECT o.entity_id, o.content, o.observed_at
+        FROM unnest(${idsLit}::uuid[]) AS e(id)
+        CROSS JOIN LATERAL (
+          SELECT entity_id, content, observed_at
+          FROM knowledge_observations
+          WHERE entity_id = e.id
+          ORDER BY observed_at DESC
+          LIMIT 2
+        ) o
+      `)) as unknown as { entity_id: string; content: string; observed_at: string | null }[];
       const rels = await db
         .select({ sourceId: knowledgeRelations.sourceId, rtype: knowledgeRelations.relationType, targetName: knowledgeEntities.name })
         .from(knowledgeRelations)
         .innerJoin(knowledgeEntities, eq(knowledgeRelations.targetId, knowledgeEntities.id))
         .where(inArray(knowledgeRelations.sourceId, ids));
       const lines = ents.map((e) => {
-        const eObs = obs.filter((o) => o.entityId === e.id).slice(0, 4).map((o) => `  · ${o.content}`);
+        const eObs = obs.filter((o) => String(o.entity_id) === e.id).slice(0, 4).map((o) => `  · ${o.content}`);
         const eRel = rels.filter((r) => r.sourceId === e.id).slice(0, 4).map((r) => `  → ${r.rtype} ${r.targetName}`);
         return [`- ${e.name} (${e.entityType})${e.staleAt ? " [已过时]" : ""}: ${e.summary || ""}`, ...eObs, ...eRel].join("\n");
       });

@@ -1,5 +1,8 @@
 import type { ReactNode } from "react";
+import { prepareMarkdownWithMath } from "@/lib/markdown-math";
+import { stripTransientStatusPrefix } from "@/lib/text-utils";
 import { detectMediaType } from "../media-utils";
+import { INLINE_HTML_RE } from "./sanitize";
 
 /** What a rendered child element looks like from outside: enough to read a code block's language and text. */
 export type ElementLike = { props?: { className?: string; children?: ReactNode } } | null | undefined;
@@ -164,4 +167,306 @@ export function splitMarkdownBlocksForStreaming(md: string): string[] {
   }
   flush();
   return blocks.length > 1 ? blocks : [md];
+}
+
+const LINK_REF_DEF_RE = /^[ \t]{0,3}\[[^\]]+\]:[ \t]/m;
+const TRAILING_TRANSIENT_STATUS_RE =
+  /\s*(?:\[STATUS_STILL_RUNNING:[^\]]*\]|(?:⚡|⏳|✅|⏹\uFE0F?|❌|🈳)\s*\[(?:后台任务|模型思考|等待用户|工具|任务在后台)[^\]]*\])\s*$/u;
+const HEARTBEAT_LINE_RE = /^\u23F3\s*\[(?:后台任务\s+\S+\s+(?:执行中|持续执行|启动)|模型思考推理中)/u;
+const LATEX_ENV_OPEN_RE =
+  /\\begin\{(equation\*?|align\*?|aligned|gather\*?|gathered|multline\*?|eqnarray\*?|split|cases|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|matrix|smallmatrix)\}/g;
+const LATEX_ENV_CLOSE_RE =
+  /\\end\{(equation\*?|align\*?|aligned|gather\*?|gathered|multline\*?|eqnarray\*?|split|cases|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|matrix|smallmatrix)\}/g;
+
+export interface StreamingMarkdownNormState {
+  /** Exact LF-normalized raw input prefix already settled into `settledNormBlocks`. */
+  rawSettledPrefix: string;
+  /** Normalized content for each settled leading block (stable references for MemoMarkdownBlock). */
+  settledNormBlocks: readonly string[];
+  settledHasMath: boolean;
+  settledHasInlineHtml: boolean;
+  activeNormBlock: string;
+  activeHasMath: boolean;
+  activeHasInlineHtml: boolean;
+  /** Combined blocks to render (`[...settledNormBlocks, activeNormBlock]`). */
+  blocks: readonly string[];
+  hasMath: boolean;
+  hasInlineHtml: boolean;
+}
+
+interface RawSplitResult {
+  settled: string[];
+  /** Character offset in `input` where `activeRaw` starts (right after the last settled blank-line separator). */
+  settledEndOffset: number;
+  activeRaw: string;
+}
+
+function splitRawStreamingBlocksWithOffsets(input: string, minLength: number): RawSplitResult {
+  if (!input || input.length < minLength || !input.includes("\n\n")) {
+    return { settled: [], settledEndOffset: 0, activeRaw: input };
+  }
+  if (LINK_REF_DEF_RE.test(input)) {
+    return { settled: [], settledEndOffset: 0, activeRaw: input };
+  }
+
+  const settled: string[] = [];
+  let fence: { char: "`" | "~"; len: number } | null = null;
+  let inDollarMath = false;
+  let inBracketMath = false;
+  let latexEnvDepth = 0;
+  let detailsDepth = 0;
+
+  let blockStart = 0;
+  let blockLastNonEmptyEnd = 0;
+  let lastNonEmptyLine = "";
+  let pos = 0;
+  const len = input.length;
+
+  while (pos < len) {
+    const nl = input.indexOf("\n", pos);
+    const lineEnd = nl === -1 ? len : nl;
+    const line = input.slice(pos, lineEnd);
+    const trimmed = line.trim();
+
+    if (!inDollarMath && !inBracketMath && latexEnvDepth === 0) {
+      const fenceMatch = line.match(/^[ \t]{0,3}(`{3,}|~{3,})/);
+      if (fenceMatch) {
+        const marker = fenceMatch[1]!;
+        const char = marker[0] as "`" | "~";
+        if (!fence) {
+          fence = { char, len: marker.length };
+        } else if (fence.char === char && marker.length >= fence.len && trimmed === marker) {
+          fence = null;
+        }
+      }
+    }
+
+    if (!fence) {
+      if (trimmed === "$$") {
+        inDollarMath = !inDollarMath;
+      }
+      if (!inDollarMath) {
+        if (!inBracketMath) {
+          const openBracket = line.indexOf("\\[");
+          if (openBracket !== -1 && line.indexOf("\\]", openBracket + 2) === -1) {
+            inBracketMath = true;
+          }
+        } else if (line.includes("\\]")) {
+          inBracketMath = false;
+        }
+        const opens = line.match(LATEX_ENV_OPEN_RE);
+        if (opens) latexEnvDepth += opens.length;
+        const closes = line.match(LATEX_ENV_CLOSE_RE);
+        if (closes) latexEnvDepth = Math.max(0, latexEnvDepth - closes.length);
+        if (!inBracketMath && latexEnvDepth === 0) {
+          if (/<details\b/i.test(line)) detailsDepth += 1;
+          if (/<\/details>/i.test(line)) detailsDepth = Math.max(0, detailsDepth - 1);
+        }
+      }
+    }
+
+    if (
+      trimmed === "" &&
+      !fence &&
+      !inDollarMath &&
+      !inBracketMath &&
+      latexEnvDepth === 0 &&
+      detailsDepth === 0
+    ) {
+      // Peek ahead past consecutive blank lines to find the next non-empty line.
+      let scan = nl === -1 ? len : nl + 1;
+      let nextLineStart = -1;
+      let nextLine = "";
+      while (scan < len) {
+        const peekNl = input.indexOf("\n", scan);
+        const peekEnd = peekNl === -1 ? len : peekNl;
+        const cand = input.slice(scan, peekEnd);
+        if (cand.trim() !== "") {
+          nextLineStart = scan;
+          nextLine = cand;
+          break;
+        }
+        scan = peekNl === -1 ? len : peekNl + 1;
+      }
+
+      if (nextLineStart !== -1 && blockLastNonEmptyEnd > blockStart) {
+        const unsafeSplit =
+          /^[ \t]{0,3}(?:=+|-+)\s*$/.test(nextLine) ||
+          /^[ \t]{4,}\S/.test(nextLine) ||
+          /^\[\^/.test(nextLine.trim()) ||
+          HEARTBEAT_LINE_RE.test(lastNonEmptyLine);
+        if (!unsafeSplit) {
+          settled.push(input.slice(blockStart, blockLastNonEmptyEnd));
+          blockStart = nextLineStart;
+          blockLastNonEmptyEnd = nextLineStart;
+          lastNonEmptyLine = "";
+          pos = nextLineStart;
+          continue;
+        }
+      }
+    } else if (trimmed !== "") {
+      blockLastNonEmptyEnd = lineEnd;
+      lastNonEmptyLine = trimmed;
+    }
+
+    if (nl === -1) break;
+    pos = nl + 1;
+  }
+
+  return {
+    settled,
+    settledEndOffset: blockStart,
+    activeRaw: input.slice(blockStart),
+  };
+}
+
+function normalizeSingleBlock(
+  block: string,
+  totalLength: number,
+  isStreaming: boolean,
+  normalizePlain: (text: string) => string,
+): { content: string; hasMath: boolean; hasInlineHtml: boolean } {
+  if (!block) return { content: "", hasMath: false, hasInlineHtml: false };
+  if (totalLength > 1_000_000) {
+    return { content: block, hasMath: false, hasInlineHtml: INLINE_HTML_RE.test(block) };
+  }
+  const proseFn = totalLength > 80_000 ? (s: string) => s : normalizePlain;
+  const res = prepareMarkdownWithMath(block, proseFn, { isStreaming });
+  return {
+    content: res.content,
+    hasMath: res.hasMath,
+    hasInlineHtml: INLINE_HTML_RE.test(res.content),
+  };
+}
+
+/**
+ * Incrementally normalizes streaming Markdown so previously settled leading blocks reuse their
+ * cached normalized output verbatim and each 50ms streaming tick only normalizes the trailing
+ * active block (eliminating O(N^2) full-document regex passes on long streaming responses).
+ */
+export function advanceStreamingMarkdownNormalization(
+  prev: StreamingMarkdownNormState | null,
+  rawContent: string,
+  normalizePlain: (text: string) => string = normalizePlainMarkdownProse,
+): StreamingMarkdownNormState {
+  if (!rawContent) {
+    return {
+      rawSettledPrefix: "",
+      settledNormBlocks: [],
+      settledHasMath: false,
+      settledHasInlineHtml: false,
+      activeNormBlock: "",
+      activeHasMath: false,
+      activeHasInlineHtml: false,
+      blocks: [""],
+      hasMath: false,
+      hasInlineHtml: false,
+    };
+  }
+
+  const lf = rawContent.includes("\r") ? rawContent.replace(/\r\n?/g, "\n") : rawContent;
+  const totalLen = lf.length;
+
+  // Incremental fast path: previous settled prefix still matches the leading bytes of the stream.
+  if (prev && prev.settledNormBlocks.length > 0 && lf.length >= prev.rawSettledPrefix.length && lf.startsWith(prev.rawSettledPrefix)) {
+    const tailRaw = lf.slice(prev.rawSettledPrefix.length);
+    if (!tailRaw.includes("<think>") && !LINK_REF_DEF_RE.test(tailRaw)) {
+      const split = splitRawStreamingBlocksWithOffsets(tailRaw, 0);
+      let nextSettled = prev.settledNormBlocks;
+      let nextSettledHasMath = prev.settledHasMath;
+      let nextSettledHasInlineHtml = prev.settledHasInlineHtml;
+      let nextPrefix = prev.rawSettledPrefix;
+
+      if (split.settled.length > 0) {
+        const appended: string[] = [];
+        for (const blk of split.settled) {
+          const norm = normalizeSingleBlock(blk, totalLen, false, normalizePlain);
+          if (norm.content) appended.push(norm.content);
+          if (norm.hasMath) nextSettledHasMath = true;
+          if (norm.hasInlineHtml) nextSettledHasInlineHtml = true;
+        }
+        nextSettled = appended.length > 0 ? [...prev.settledNormBlocks, ...appended] : prev.settledNormBlocks;
+        nextPrefix = lf.slice(0, prev.rawSettledPrefix.length + split.settledEndOffset);
+      }
+
+      const cleanedTail = split.activeRaw.replace(TRAILING_TRANSIENT_STATUS_RE, "").trim();
+      const activeNorm = normalizeSingleBlock(cleanedTail, totalLen, true, normalizePlain);
+      const blocks = activeNorm.content ? [...nextSettled, activeNorm.content] : nextSettled.length > 0 ? nextSettled : [""];
+
+      return {
+        rawSettledPrefix: nextPrefix,
+        settledNormBlocks: nextSettled,
+        settledHasMath: nextSettledHasMath,
+        settledHasInlineHtml: nextSettledHasInlineHtml,
+        activeNormBlock: activeNorm.content,
+        activeHasMath: activeNorm.hasMath,
+        activeHasInlineHtml: activeNorm.hasInlineHtml,
+        blocks,
+        hasMath: nextSettledHasMath || activeNorm.hasMath,
+        hasInlineHtml: nextSettledHasInlineHtml || activeNorm.hasInlineHtml,
+      };
+    }
+  }
+
+  // Cold / reset path: sanitize once, split closed blocks from trailing active block, and cache settled prefix.
+  const sanitized = totalLen > 80_000 ? lf : stripTransientStatusPrefix(lf);
+  const canCacheOffset = !lf.includes("<think>") && !LINK_REF_DEF_RE.test(sanitized);
+  const split = splitRawStreamingBlocksWithOffsets(sanitized, 400);
+
+  if (split.settled.length === 0) {
+    const single = normalizeSingleBlock(sanitized, totalLen, true, normalizePlain);
+    return {
+      rawSettledPrefix: "",
+      settledNormBlocks: [],
+      settledHasMath: false,
+      settledHasInlineHtml: false,
+      activeNormBlock: single.content,
+      activeHasMath: single.hasMath,
+      activeHasInlineHtml: single.hasInlineHtml,
+      blocks: [single.content],
+      hasMath: single.hasMath,
+      hasInlineHtml: single.hasInlineHtml,
+    };
+  }
+
+  const settledNormBlocks: string[] = [];
+  let settledHasMath = false;
+  let settledHasInlineHtml = false;
+  for (const blk of split.settled) {
+    const norm = normalizeSingleBlock(blk, totalLen, false, normalizePlain);
+    if (norm.content) settledNormBlocks.push(norm.content);
+    if (norm.hasMath) settledHasMath = true;
+    if (norm.hasInlineHtml) settledHasInlineHtml = true;
+  }
+
+  const activeNorm = normalizeSingleBlock(split.activeRaw.trim(), totalLen, true, normalizePlain);
+
+  // Map sanitized settled prefix back to exact raw LF prefix so subsequent ticks can startsWith() in O(1).
+  let rawSettledPrefix = "";
+  if (canCacheOffset) {
+    const sanitizedPrefix = sanitized.slice(0, split.settledEndOffset);
+    const idxInLf = lf.indexOf(sanitizedPrefix);
+    if (idxInLf !== -1) {
+      rawSettledPrefix = lf.slice(0, idxInLf + sanitizedPrefix.length);
+    }
+  }
+
+  const blocks = activeNorm.content
+    ? [...settledNormBlocks, activeNorm.content]
+    : settledNormBlocks.length > 0
+      ? settledNormBlocks
+      : [""];
+
+  return {
+    rawSettledPrefix,
+    settledNormBlocks,
+    settledHasMath,
+    settledHasInlineHtml,
+    activeNormBlock: activeNorm.content,
+    activeHasMath: activeNorm.hasMath,
+    activeHasInlineHtml: activeNorm.hasInlineHtml,
+    blocks,
+    hasMath: settledHasMath || activeNorm.hasMath,
+    hasInlineHtml: settledHasInlineHtml || activeNorm.hasInlineHtml,
+  };
 }

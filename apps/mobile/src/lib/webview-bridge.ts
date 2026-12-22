@@ -1,3 +1,4 @@
+import { fetchWithTimeout, type FetchLike } from "./api";
 import { normalizeDeepLinkTarget } from "./deeplink";
 
 export interface OfflineSnapshotItem {
@@ -198,13 +199,13 @@ export function nextMonotonicLiveActivitySeq(lastSeq: number, nowMs = Date.now()
   return Math.max(Math.floor(lastSeq) + 1, epochSeq);
 }
 
-export const FOREGROUND_FEED_POLL_HEALTHY_MS = 60_000;
+export const FOREGROUND_FEED_POLL_HEALTHY_MS = 300_000;
 export const FOREGROUND_FEED_POLL_FALLBACK_MS = 15_000;
 
 /**
  * Compute the native `/api/notify/feed` polling interval.
- * Back off from 15s to 60s when the foreground WebView is loaded and its SSE stream is healthy;
- * stop polling entirely while backgrounded.
+ * Widen from 15s fallback to 300s (5 min) when the foreground WebView is loaded and its SSE stream is confirmed healthy;
+ * immediately resume fallback polling if SSE becomes unhealthy, and stop polling entirely while backgrounded.
  */
 export function resolveNotifyFeedPollIntervalMs(opts: {
   appState: string;
@@ -213,10 +214,172 @@ export function resolveNotifyFeedPollIntervalMs(opts: {
   webSseHealthy?: boolean;
 }): number | null {
   if (opts.appState !== "active") return null;
-  if (opts.webViewLoaded && !opts.webViewErrored && opts.webSseHealthy !== false) {
+  if (opts.webViewLoaded && !opts.webViewErrored && opts.webSseHealthy === true) {
     return FOREGROUND_FEED_POLL_HEALTHY_MS;
   }
   return FOREGROUND_FEED_POLL_FALLBACK_MS;
+}
+
+export const MAX_FAST_RECOVERY_ATTEMPTS = 3;
+export const FAST_RECOVERY_BASE_MS = 2_500;
+export const OFFLINE_PROBE_INTERVAL_MS = 15_000;
+export const OFFLINE_PROBE_TIMEOUT_MS = 4_000;
+
+/**
+ * Lightweight reachability check (`GET <origin>/health`, `cache: "no-store"`, 4s timeout)
+ * used after fast offline retries exhaust so returning from an elevator or subway auto-recovers
+ * without requiring a manual tap.
+ */
+export async function probeOriginReachable(
+  origin: string,
+  opts: { timeoutMs?: number; fetchImpl?: FetchLike } = {},
+): Promise<boolean> {
+  const base = origin.trim().replace(/\/+$/, "");
+  if (!base) return false;
+  const timeoutMs = opts.timeoutMs ?? OFFLINE_PROBE_TIMEOUT_MS;
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  try {
+    const res = await fetchWithTimeout(
+      `${base}/health`,
+      { method: "GET", cache: "no-store" },
+      timeoutMs,
+      fetchImpl,
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export interface WebShellForegroundResumeOptions {
+  pendingProcessRecovery: boolean;
+  webViewErrored: boolean;
+  currentOrigin: string;
+  nextRouteWebOrigin?: string | null;
+  clearPendingProcessRecovery: () => void;
+  recoverWebViewProcess: () => void;
+  resetRecoveryAttempts: () => void;
+  reconnect: () => void;
+}
+
+export type WebShellForegroundResumeResult =
+  | "process-recovered"
+  | "reconnected"
+  | "origin-switched"
+  | "noop";
+
+/**
+ * Coordinate WebView recovery when the app returns to foreground:
+ * - If the OS terminated the WebView process while backgrounded, recover it (unless route probe already switched origin).
+ * - If the WebView is sitting on the offline error screen, reset fast-retry backoff to 0 and immediately trigger reconnect
+ *   so returning from >18s offline never deadlocks on the error page.
+ */
+export function handleWebShellForegroundResume(
+  opts: WebShellForegroundResumeOptions,
+): WebShellForegroundResumeResult {
+  const nextOrigin = opts.nextRouteWebOrigin
+    ? (opts.nextRouteWebOrigin.match(/^https?:\/\/[^/]+/i)?.[0] ?? opts.nextRouteWebOrigin)
+    : opts.currentOrigin;
+
+  if (opts.pendingProcessRecovery) {
+    opts.resetRecoveryAttempts();
+    if (nextOrigin !== opts.currentOrigin) {
+      opts.clearPendingProcessRecovery();
+      return "origin-switched";
+    }
+    opts.recoverWebViewProcess();
+    return "process-recovered";
+  }
+
+  if (opts.webViewErrored) {
+    opts.resetRecoveryAttempts();
+    if (nextOrigin !== opts.currentOrigin) {
+      return "origin-switched";
+    }
+    opts.reconnect();
+    return "reconnected";
+  }
+
+  return "noop";
+}
+
+export interface OfflineRecoveryTimerOptions {
+  getRecoveryAttempts: () => number;
+  incrementRecoveryAttempts: () => void;
+  resetRecoveryAttempts: () => void;
+  isForegroundActive: () => boolean;
+  isErrored: () => boolean;
+  isRecovering: () => boolean;
+  probeReachable: () => Promise<boolean>;
+  reconnect: () => void;
+  fastBaseMs?: number;
+  maxFastAttempts?: number;
+  probeIntervalMs?: number;
+}
+
+/**
+ * Manage foreground-only offline recovery while the WebView error screen is active:
+ * 1) Fast exponential retries (2.5s -> 5s -> 10s) for transient drops.
+ * 2) Once the 3 fast retries exhaust, schedule a gentle 15s reachability probe (`GET /health`)
+ *    ONLY while foregrounded & errored; once reachable, reset backoff and trigger reconnect.
+ * Returns a cleanup function that cancels any pending timer immediately (call on background / unmount / recovery).
+ */
+export function startOfflineRecoveryTimer(opts: OfflineRecoveryTimerOptions): () => void {
+  const maxFast = opts.maxFastAttempts ?? MAX_FAST_RECOVERY_ATTEMPTS;
+  const fastBaseMs = opts.fastBaseMs ?? FAST_RECOVERY_BASE_MS;
+  const probeIntervalMs = opts.probeIntervalMs ?? OFFLINE_PROBE_INTERVAL_MS;
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const stop = () => {
+    stopped = true;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  if (!opts.isForegroundActive() || !opts.isErrored()) {
+    return stop;
+  }
+
+  const attempts = opts.getRecoveryAttempts();
+  if (attempts < maxFast) {
+    timer = setTimeout(() => {
+      timer = null;
+      if (stopped || !opts.isForegroundActive() || !opts.isErrored() || opts.isRecovering()) return;
+      opts.incrementRecoveryAttempts();
+      opts.reconnect();
+    }, fastBaseMs * 2 ** attempts);
+    return stop;
+  }
+
+  const scheduleProbe = () => {
+    if (stopped || !opts.isForegroundActive() || !opts.isErrored()) return;
+    timer = setTimeout(() => {
+      timer = null;
+      if (stopped || !opts.isForegroundActive() || !opts.isErrored() || opts.isRecovering()) return;
+      void opts
+        .probeReachable()
+        .then((reachable) => {
+          if (stopped || !opts.isForegroundActive() || !opts.isErrored() || opts.isRecovering()) return;
+          if (reachable) {
+            opts.resetRecoveryAttempts();
+            opts.reconnect();
+          } else {
+            scheduleProbe();
+          }
+        })
+        .catch(() => {
+          if (!stopped && opts.isForegroundActive() && opts.isErrored()) {
+            scheduleProbe();
+          }
+        });
+    }, probeIntervalMs);
+  };
+
+  scheduleProbe();
+  return stop;
 }
 
 /** Strict URL scheme allowlist for cross-origin external links handed to `Linking.openURL`. */

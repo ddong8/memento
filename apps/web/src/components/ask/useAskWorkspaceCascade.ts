@@ -337,9 +337,10 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
         if (cancelled || ticket !== capsReqRef.current || !data) return;
         saveCapabilitiesCache(executionMode, selectedDevice, data);
         setCapabilities(data);
-        if (!isCustomModel) {
-          const hasModel = (data.models || []).some((m) => m.id === selectedModel);
-          if (!hasModel && selectedModel !== "") {
+        const { selectedModel: curModel, isCustomModel: curCustom } = capsSyncRef.current;
+        if (!curCustom) {
+          const hasModel = (data.models || []).some((m) => m.id === curModel);
+          if (!hasModel && curModel !== "") {
             setSelectedModel("");
           }
         }
@@ -350,7 +351,9 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
     return () => {
       cancelled = true;
     };
-  }, [capsReqRef, executionMode, isCustomModel, selectedDevice, selectedModel, setCapabilities, setSelectedModel]);
+  }, [capsReqRef, executionMode, selectedDevice, setCapabilities, setSelectedModel]);
+
+  const hasInitializedDevicesRef = useRef<boolean>(devices.length > 0);
 
   // Fetch initial registered/online devices fresh on mount
   useEffect(() => {
@@ -359,11 +362,15 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
       .then((d: DeviceSummary[]) => {
         const list = Array.isArray(d) ? d : [];
         devicesRef.current = list;
+        if (list.length === 0) {
+          hasInitializedDevicesRef.current = true;
+        }
         setHeartbeatNow(Date.now());
         setDevices(list);
         return list;
       })
       .catch(() => {
+        hasInitializedDevicesRef.current = true;
         setDevices([]);
         return [] as DeviceSummary[];
       });
@@ -1060,6 +1067,14 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
     const prevOnlineCount = prevOnlineDeviceCountRef.current;
     prevCurrentDevOnlineRef.current = isCurrentDevOnline;
     prevOnlineDeviceCountRef.current = onlineDeviceCount;
+    // Absorb initial devices hydration (0 -> N) as the baseline without falsely triggering
+    // flippedOnline and double-firing refreshQuotasNow + reloadCapabilities on cold mount.
+    if (!hasInitializedDevicesRef.current) {
+      if (devices.length > 0) {
+        hasInitializedDevicesRef.current = true;
+      }
+      return;
+    }
     const flippedOnline = (!wasOnline && isCurrentDevOnline) || (prevOnlineCount === 0 && onlineDeviceCount > 0);
     if (flippedOnline) {
       refreshQuotasNowRef.current?.();
@@ -1080,6 +1095,7 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
     }
   }, [
     configLockedRef,
+    devices.length,
     executionModeRef,
     isCurrentDevOnline,
     isRestoringRef,

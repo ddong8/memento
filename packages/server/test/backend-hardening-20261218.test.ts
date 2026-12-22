@@ -729,7 +729,7 @@ describe("Task 5: Table retention, migration lock_timeout, CONCURRENTLY & redund
 
   it("migrate.ts uses 5s lock_timeout, CONCURRENTLY on all indexes, drops 8 redundant indexes including summary/name/obs_content trgm, and keeps idx_doc_versions_doc_synced & idx_documents_title_trgm", async () => {
     expect(ALTER_LOCK_TIMEOUT).toBe("5s");
-    expect(CURRENT_SCHEMA_VERSION).toBe("20261221_016_chat_blueprint_indexes");
+    expect(CURRENT_SCHEMA_VERSION).toBe("20261222_017_perf_indexes_and_hot_tuning");
     expect(IDEMPOTENT_TABLES.join("\n")).toContain("conversation_messages_removed");
     expect(IDEMPOTENT_TABLES.join("\n")).toContain("storage_object_refs");
     expect(IDEMPOTENT_TABLES.join("\n")).toContain("system_settings");
@@ -922,7 +922,7 @@ describe("Task 8: /health/ready, multi-replica coordination, media cache dir & K
   it("K8s manifests and web Dockerfile enforce readiness, memory headroom, and non-root security contexts", async () => {
     const apiYaml = await readFile(new URL("../../../deploy/k8s/api-ts.yaml", import.meta.url), "utf8");
     expect(apiYaml).toContain("path: /health/ready");
-    expect(apiYaml).toContain("cpu: 250m, memory: 512Mi");
+    expect(apiYaml).toMatch(/cpu:\s*250m,\s*memory:\s*(?:512Mi|1Gi)/);
     expect(apiYaml).toContain("--max-old-space-size=1536");
 
     const webYaml = await readFile(new URL("../../../deploy/k8s/web.yaml", import.meta.url), "utf8");

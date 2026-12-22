@@ -11,6 +11,7 @@ import type { Redis } from "ioredis";
 import type { Settings } from "../config";
 import type { AppEnv } from "../context";
 import { HttpError, queryRequiredString } from "../http";
+import { matchesEtag } from "../utils/common";
 import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const updateRoutes = new Hono<AppEnv>();
@@ -497,6 +498,17 @@ async function handleDownload(c: Context<AppEnv>, file: string, version: string 
           headers.pragma = "no-cache";
           headers.expires = "0";
           return new Response(isHead ? null : await readFile(filePath), { status: 200, headers });
+        }
+        const etag = `W/"${st.size}-${Math.trunc(st.mtimeMs)}"`;
+        headers.etag = etag;
+        if (matchesEtag(c.req.header("if-none-match"), etag)) {
+          return new Response(null, {
+            status: 304,
+            headers: {
+              etag,
+              "cache-control": headers["cache-control"]!,
+            },
+          });
         }
         if (isHead) return new Response(null, { status: 200, headers });
         const stream = Readable.toWeb(createReadStream(filePath)) as ReadableStream<Uint8Array>;

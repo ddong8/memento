@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `a5ea2793` · Updated: `2026-12-22`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `a200e4fd` · Updated: `2026-12-22`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 407 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 413 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `0dae0bb0` (2026-12-22): perf(memento): 自进化大脑闭环打通、长任务流式加固与全端收官瘦身（检索自动调权接入主链路、解除画像自动发布 24h 死锁、协作接管活跃度超时、公共/更新接口缓存与发现短路、公开路由 Shell 与 i18n 拆分、桌面剔除 4.1MB 宣传图与 2.27M
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-RUN`, `F-ASK`, `F-RESUME`, `R-ISLAND-CLEANUP`, `R-ENT-SSO`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-RUN-OUTLIVES-PAGE`
+- 最近改动 (Latest): `a200e4fd` (2026-12-22): style(ui): 全端还原官方应用图标并优化三栏配色层次、输入框底栏与右侧工作台 UX（v1.0.238）
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-ASK`, `R-ISLAND-CLEANUP`, `R-CLIENT-VERSION-REAL`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -30,9 +30,9 @@
 | 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L639-L718 |
 | 7. CI/CD Pipelines, Code Hotspots & Test Suites | L720-L771 |
 | 8. Development & Verification Commands | L773-L790 |
-| 9. Recent Architectural Evolutions | L792-L798 |
-| 10. Key Environment Variables & Configuration | L800-L812 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L814-L821 |
+| 9. Recent Architectural Evolutions | L792-L799 |
+| 10. Key Environment Variables & Configuration | L801-L813 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L815-L823 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -760,15 +760,15 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (12 commits)
-- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (10 commits)
 - [`packages/daemon/assets/agy_acp.mjs`](packages/daemon/assets/agy_acp.mjs) (10 commits)
+- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (9 commits)
 - [`CHANGELOG.md`](CHANGELOG.md) (8 commits)
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (8 commits)
 - [`packages/server/src/services/session-timeline.ts`](packages/server/src/services/session-timeline.ts) (8 commits)
 - [`packages/server/test/ask-turns-table.test.ts`](packages/server/test/ask-turns-table.test.ts) (8 commits)
 - [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (7 commits)
+- [`apps/web/src/components/ask/bubbles.tsx`](apps/web/src/components/ask/bubbles.tsx) (7 commits)
 - [`apps/web/src/components/ask/useAskWorkspaceCascade.ts`](apps/web/src/components/ask/useAskWorkspaceCascade.ts) (7 commits)
-- [`apps/web/src/components/viewers/MarkdownViewer.tsx`](apps/web/src/components/viewers/MarkdownViewer.tsx) (7 commits)
 
 ## 8. Development & Verification Commands
 
@@ -791,6 +791,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `a200e4fd` (2026-12-22): style(ui): 全端还原官方应用图标并优化三栏配色层次、输入框底栏与右侧工作台 UX（v1.0.238）
 - `0dae0bb0` (2026-12-22): perf(memento): 自进化大脑闭环打通、长任务流式加固与全端收官瘦身（检索自动调权接入主链路、解除画像自动发布 24h 死锁、协作接管活跃度超时、公共/更新接口缓存与发现短路、公开路由 Shell 与 i18n 拆分、桌面剔除 4.1MB 宣传图与 2.27MB Mermaid 冗余块、全站弹窗焦点闭环与交互修复），准备 v1.0.237
 - `a45f851a` (2026-12-22): style(ui): 全端商业级 UI 与体验深度优化（Tailwind v4 prose 分层与 14px 正文字号统一、三皮肤 WCAG AA 对比度与浅深双色代码高亮、/ask 干净画布与输入区重构、移动端 data-overlay 隐藏 TabBar/390px 适配/主题快照、桌面端三皮肤启动页与窄窗标题栏对齐、7 个路由骨架屏与视觉门禁加固），准备 v1.0.236
 - `0ede995b` (2026-12-22): test(daemon): 兼容 Windows 的单测桩脚本路径、file URL 与 PATH 分隔符
@@ -818,6 +819,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `a200e4fd` style(ui): 全端还原官方应用图标并优化三栏配色层次、输入框底栏与右侧工作台 UX（v1.0.238） → `F-ASK`, `R-ISLAND-CLEANUP`, `R-CLIENT-VERSION-REAL`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-STANDALONE-PHONE-QR`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`, `R-ASK-ANY-ATTACHMENT`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-WECHAT-DRAFT`, `R-THREE-COL-SPACING`, `R-OFFLINE-RECOVERY`, `R-ASK-ESC-NO-STOP`, `S-RUN-STATE`, `S-CLIENT-VERSION`
 - `0dae0bb0` perf(memento): 自进化大脑闭环打通、长任务流式加固与全端收官瘦身（检索自动调权接入主链路、解除画像自动发布 24h 死锁、协作接管活跃度超时、公共 → `T-RUN`, `F-ASK`, `F-RESUME`, `R-ISLAND-CLEANUP`, `R-ENT-SSO`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-RUN-OUTLIVES-PAGE`, `R-SESSION-TIMELINE`, `R-CONFIG-LOCK`, `R-APP-NAME`, `R-TURN-SLIM`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`, `R-MEMORY-NO-STALE-FACT`, `R-DEVICE-LIVE-STATUS`, `R-AI-TARGET-DEVICE`, `R-CONTEXT-BAR`, `R-DEVICE-RECONNECT-WAIT`, `R-RUN-NOT-COPIED-MIDWAY`, `R-RUN-STALL-ENDS`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-STANDALONE-PHONE-QR`, `R-USER-BLUEPRINT-BUSINESS`, `R-DOCS-WRITE-LIGHT`, `R-ALL-TYPESCRIPT`, `R-SELF-EVOLVE`, `R-UI-COMMERCIAL`, `R-LOGIN-PERSIST`, `R-MENU-KEEPALIVE`, `R-ASK-ANY-ATTACHMENT`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-TOPBAR-WIN-CLEARANCE`, `R-ASK-ESC-NO-STOP`, `R-STREAM-REPLAY-ANCHOR`, `S-RUN-STATE`, `S-AGENT-SESSION`, `S-CLIENT-VERSION`
 
 ---

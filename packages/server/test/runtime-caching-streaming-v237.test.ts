@@ -4,6 +4,9 @@
 // 3) P1: /api/ingest/discovery hash short-circuit, tasks.ts user-scoped capability dedupe, ask-conversations single-read + projIdMap + reconcile TTL + session-timeline LIKE miss negative cache
 // 4) P1: SSE cancel abort + backpressure, askRuns.drain() pre-handover cluster.flush() ordering, AsyncQueue control-event protection, orchestrator 10s DB poll cadence
 import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import type { SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
@@ -483,75 +486,80 @@ describe("2. P0 /api/public/stats & /api/system/update/* caching", () => {
   });
 
   it("caches GitHub presigned 302 redirects (L1+Redis+singleflight) and shares latest*.yml in Redis across cold replicas", async () => {
-    const redis = makeMockRedis();
-    const assetApiUrl = "https://api.github.com/repos/example/memento/releases/assets/101";
-    const yamlApiUrl = "https://api.github.com/repos/example/memento/releases/assets/102";
-    const futureSe = new Date(Date.now() + 300_000).toISOString();
-    const presignedLoc = `https://objects.githubusercontent.com/file.zip?se=${encodeURIComponent(futureSe)}`;
-    const releasePayload = {
-      tag_name: "v1.0.237",
-      assets: [
-        { name: "Memento-1.0.237-arm64-mac.zip", url: assetApiUrl, size: 1000 },
-        { name: "latest-mac.yml", url: yamlApiUrl, size: 120 },
-      ],
-    };
+    const emptyUpdatesDir = mkdtempSync(join(tmpdir(), "memento-empty-updates-"));
+    try {
+      const redis = makeMockRedis();
+      const assetApiUrl = "https://api.github.com/repos/example/memento/releases/assets/101";
+      const yamlApiUrl = "https://api.github.com/repos/example/memento/releases/assets/102";
+      const futureSe = new Date(Date.now() + 300_000).toISOString();
+      const presignedLoc = `https://objects.githubusercontent.com/file.zip?se=${encodeURIComponent(futureSe)}`;
+      const releasePayload = {
+        tag_name: "v99.0.0",
+        assets: [
+          { name: "Memento-99.0.0-arm64-mac.zip", url: assetApiUrl, size: 1000 },
+          { name: "latest-mac.yml", url: yamlApiUrl, size: 120 },
+        ],
+      };
 
-    let redirectFetches = 0;
-    let yamlFetches = 0;
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      const url = String(input);
-      if (url.includes("/releases/latest")) {
-        return new Response(JSON.stringify(releasePayload), { status: 200, headers: { "content-type": "application/json" } });
-      }
-      if (url === assetApiUrl) {
-        redirectFetches++;
-        await new Promise((r) => setTimeout(r, 30));
-        return new Response(null, { status: 302, headers: { location: presignedLoc } });
-      }
-      if (url === yamlApiUrl) {
-        yamlFetches++;
-        await new Promise((r) => setTimeout(r, 20));
-        return new Response("version: 1.0.237\npath: Memento-1.0.237-arm64-mac.zip\n", { status: 200 });
-      }
-      return new Response("not found", { status: 404 });
-    });
+      let redirectFetches = 0;
+      let yamlFetches = 0;
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.includes("/releases/latest")) {
+          return new Response(JSON.stringify(releasePayload), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        if (url === assetApiUrl) {
+          redirectFetches++;
+          await new Promise((r) => setTimeout(r, 30));
+          return new Response(null, { status: 302, headers: { location: presignedLoc } });
+        }
+        if (url === yamlApiUrl) {
+          yamlFetches++;
+          await new Promise((r) => setTimeout(r, 20));
+          return new Response("version: 99.0.0\npath: Memento-99.0.0-arm64-mac.zip\n", { status: 200 });
+        }
+        return new Response("not found", { status: 404 });
+      });
 
-    const settings = makeSettings({
-      MEMENTO_GITHUB_REPO: "example/memento",
-      GITHUB_TOKEN: "test-gh-token",
-      MEMENTO_UPDATES_DIR: "/nonexistent-updates-dir-v237",
-    });
-    const { db } = makeTrackedDb(() => []);
-    const app = createApp({ settings, db, redis: () => redis });
+      const settings = makeSettings({
+        MEMENTO_GITHUB_REPO: "example/memento",
+        GITHUB_TOKEN: "test-gh-token",
+        MEMENTO_UPDATES_DIR: emptyUpdatesDir,
+      });
+      const { db } = makeTrackedDb(() => []);
+      const app = createApp({ settings, db, redis: () => redis });
 
-    // 1) Concurrent HEAD + GET on binary asset coalesce into ONE GitHub API redirect fetch
-    const [headRes, getRes] = await Promise.all([
-      app.request("/api/system/update/Memento-1.0.237-arm64-mac.zip", { method: "HEAD" }),
-      app.request("/api/system/update/Memento-1.0.237-arm64-mac.zip", { method: "GET" }),
-    ]);
-    expect(headRes.status).toBe(302);
-    expect(getRes.status).toBe(302);
-    expect(headRes.headers.get("location")).toBe(presignedLoc);
-    expect(getRes.headers.get("location")).toBe(presignedLoc);
-    expect(redirectFetches).toBe(1);
-    expect(redis.store.has(`${REDIS_REDIRECT_PREFIX}example/memento:${assetApiUrl}`)).toBe(true);
+      // 1) Concurrent HEAD + GET on binary asset coalesce into ONE GitHub API redirect fetch
+      const [headRes, getRes] = await Promise.all([
+        app.request("/api/system/update/Memento-99.0.0-arm64-mac.zip", { method: "HEAD" }),
+        app.request("/api/system/update/Memento-99.0.0-arm64-mac.zip", { method: "GET" }),
+      ]);
+      expect(headRes.status).toBe(302);
+      expect(getRes.status).toBe(302);
+      expect(headRes.headers.get("location")).toBe(presignedLoc);
+      expect(getRes.headers.get("location")).toBe(presignedLoc);
+      expect(redirectFetches).toBe(1);
+      expect(redis.store.has(`${REDIS_REDIRECT_PREFIX}example/memento:${assetApiUrl}`)).toBe(true);
 
-    // 2) Cold replica (clear L1 caches while keeping Redis warm) serves redirect & YAML directly from Redis!
-    const y1 = await app.request("/api/system/update/latest-mac.yml");
-    expect(y1.status).toBe(200);
-    expect(await y1.text()).toContain("version: 1.0.237");
-    expect(yamlFetches).toBe(1);
-    expect(redis.store.has(`${REDIS_YAML_PREFIX}example/memento:v1.0.237:latest-mac.yml`)).toBe(true);
+      // 2) Cold replica (clear L1 caches while keeping Redis warm) serves redirect & YAML directly from Redis!
+      const y1 = await app.request("/api/system/update/latest-mac.yml");
+      expect(y1.status).toBe(200);
+      expect(await y1.text()).toContain("version: 99.0.0");
+      expect(yamlFetches).toBe(1);
+      expect(redis.store.has(`${REDIS_YAML_PREFIX}example/memento:v99.0.0:latest-mac.yml`)).toBe(true);
 
-    resetReleaseCache(); // Simulate fresh pod with empty L1 but shared Redis
-    const coldRedirect = await app.request("/api/system/update/Memento-1.0.237-arm64-mac.zip");
-    const coldYaml = await app.request("/api/system/update/latest-mac.yml");
-    expect(coldRedirect.status).toBe(302);
-    expect(coldRedirect.headers.get("location")).toBe(presignedLoc);
-    expect(coldYaml.status).toBe(200);
-    expect(await coldYaml.text()).toContain("version: 1.0.237");
-    expect(redirectFetches).toBe(1);
-    expect(yamlFetches).toBe(1);
+      resetReleaseCache(); // Simulate fresh pod with empty L1 but shared Redis
+      const coldRedirect = await app.request("/api/system/update/Memento-99.0.0-arm64-mac.zip");
+      const coldYaml = await app.request("/api/system/update/latest-mac.yml");
+      expect(coldRedirect.status).toBe(302);
+      expect(coldRedirect.headers.get("location")).toBe(presignedLoc);
+      expect(coldYaml.status).toBe(200);
+      expect(await coldYaml.text()).toContain("version: 99.0.0");
+      expect(redirectFetches).toBe(1);
+      expect(yamlFetches).toBe(1);
+    } finally {
+      rmSync(emptyUpdatesDir, { recursive: true, force: true });
+    }
   });
 });
 

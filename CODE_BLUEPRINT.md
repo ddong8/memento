@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `c388bce0` · Updated: `2026-12-22`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `d9d8f727` · Updated: `2026-12-22`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,11 +13,11 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 407 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 407 个测试文件
+- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 407 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 412 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `0ede995b` (2026-12-22): test(daemon): 兼容 Windows 的单测桩脚本路径、file URL 与 PATH 分隔符
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-COMPACT`, `F-ASK`, `F-RESUME`, `F-STOP`, `F-DELETE`, `F-BLUEPRINT`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`
+- 最近改动 (Latest): `a45f851a` (2026-12-22): style(ui): 全端商业级 UI 与体验深度优化（Tailwind v4 prose 分层与 14px 正文字号统一、三皮肤 WCAG AA 对比度与浅深双色代码高亮、/ask 干净画布与输入区重构、移动端 data-overlay 隐藏 TabBar/390px
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-RESUME`, `F-STOP`, `R-WS-BIG-UNTRACKED`, `R-ENT-DEVICE-POLICY`, `R-QUOTA-PER-MODEL`, `R-RESUME-LABEL`, `R-SESSION-TIMELINE`, `R-FOLLOWUP-NOT-LOST`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -746,9 +746,9 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 135 | `active-runs-chip.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts` |
-| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 119 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 99 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 137 | `active-runs-chip.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts`, `api-client.test.ts` |
+| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 121 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 100 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 20 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `file-share.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 10 | `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `notifications.test.ts` |
 | apps/web/e2e (vitest / jest) | [`apps/web/e2e`](apps/web/e2e) | 9 | `ask-streaming-virtualization.spec.ts`, `auth-lifecycle.spec.ts`, `embedded-lifecycle.spec.ts`, `memory-and-quota.spec.ts`, `mobile-viewport-overflow.spec.ts` |
@@ -759,16 +759,16 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (10 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (11 commits)
+- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (10 commits)
 - [`packages/daemon/assets/agy_acp.mjs`](packages/daemon/assets/agy_acp.mjs) (10 commits)
-- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (9 commits)
 - [`CHANGELOG.md`](CHANGELOG.md) (8 commits)
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (8 commits)
 - [`packages/server/test/ask-turns-table.test.ts`](packages/server/test/ask-turns-table.test.ts) (8 commits)
+- [`apps/mobile/src/app/index.tsx`](apps/mobile/src/app/index.tsx) (7 commits)
+- [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (7 commits)
+- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (7 commits)
 - [`apps/web/src/components/ask/useAskWorkspaceCascade.ts`](apps/web/src/components/ask/useAskWorkspaceCascade.ts) (7 commits)
-- [`packages/daemon/assets/acp_runner.mjs`](packages/daemon/assets/acp_runner.mjs) (7 commits)
-- [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (7 commits)
-- [`packages/server/db/schema.sql`](packages/server/db/schema.sql) (7 commits)
 
 ## 8. Development & Verification Commands
 
@@ -791,12 +791,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `a45f851a` (2026-12-22): style(ui): 全端商业级 UI 与体验深度优化（Tailwind v4 prose 分层与 14px 正文字号统一、三皮肤 WCAG AA 对比度与浅深双色代码高亮、/ask 干净画布与输入区重构、移动端 data-overlay 隐藏 TabBar/390px 适配/主题快照、桌面端三皮肤启动页与窄窗标题栏对齐、7 个路由骨架屏与视觉门禁加固），准备 v1.0.236
 - `0ede995b` (2026-12-22): test(daemon): 兼容 Windows 的单测桩脚本路径、file URL 与 PATH 分隔符
 - `f16e5c27` (2026-12-22): perf(memento): 全栈二次深度优化与安全加固（流式防 OOM/远程执行补漏/PG 迁移 017 热点索引与 HOT、Web 去 sharp 19MB/去长会话 O(N²)/去重复请求、桌面包减重 60MB+/免 handoff 冷启、移动断网自愈/省电/APK 压缩、Daemon 去 304 磁盘风暴/流式合帧与 CI 提速），准备 v1.0.235
 - `4f641fff` (2026-12-21): chore(security): 修正 .gitleaks.toml 白名单语法并清理忽略文件注释示例与测试占位符
 - `9532b0e3` (2026-12-21): perf(memento): 全栈 P0/P1 深度优化与安全加固（PG 热点索引/清理死循环与 20ms 查库、SSE 背压、git-review 安全守卫、AskPage 轮询/Web-Mobile 桥接/按需拆包、桌面更新保护与静默自启、移动通知修复与 R8 压缩、Daemon 第三方额度/同步与 CI 加速），准备 v1.0.234
 - `43bd5490` (2026-12-21): fix(daemon): 修复 Antigravity ACP 后台任务终态误判（信任 ACP 实时终态、识别 TimerCondition 静默取消与服务重启清空），准备 v1.0.233
-- `87ebf591` (2026-12-21): fix(memento): 消除切回应用重复刷新（焦点主题/Mica幂等去重、获焦校验与卡死JS活性探测、移除非OSR invalidate与非前端改动免重建web），准备 v1.0.232
 
 ## 10. Key Environment Variables & Configuration
 
@@ -819,7 +819,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
-- `f16e5c27` perf(memento): 全栈二次深度优化与安全加固（流式防 OOM/远程执行补漏/PG 迁移 017 热点索引与 HOT、Web 去 sharp 19MB → `T-COMPACT`, `F-ASK`, `F-RESUME`, `F-STOP`, `F-DELETE`, `F-BLUEPRINT`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-MULTI-DEVICE-STABLE`, `R-WS-BIG-UNTRACKED`, `R-BIZ-AUTO`, `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-WS-EXEC-STOP`, `R-WS-EXEC-REMIND`, `R-SESSION-TIMELINE`, `R-CONFIG-LOCK`, `R-DELETE-GONE-EVERYWHERE`, `R-CLAUDE-TUI-SYNC`, `R-APP-NAME`, `R-TURN-SLIM`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-EXEC-KEY-PER-SERVER`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-INJECTED-NOT-USER`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-CONTEXT-BAR`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-PUSH-PUBLIC-ONLY`, `R-GZIP-UPLOAD`, `R-DOCS-WRITE-LIGHT`, `R-NO-CONFIGMAP-HOTFIX`, `R-ALL-TYPESCRIPT`, `R-LOGIN-PERSIST`, `R-THINKING-FULL`, `R-ASK-ANY-ATTACHMENT`, `R-ALL-AGENTS-BIDIRECTIONAL`, `R-CONV-PIN-INSTANT`, `R-TIMELINE-RENDERABLE-ROWS`, `R-OFFLINE-RECOVERY`, `R-DAEMON-EVENT-PATH-MCP`, `R-SERVER-SWITCH-NO-BROWSER-LOOP`, `R-ASK-TURNS-TABLE`, `R-ASK-ESC-NO-STOP`, `R-STREAM-REPLAY-ANCHOR`, `S-CONV-LIST`, `S-AGENT-SESSION`, `S-CLIENT-VERSION`
+- `a45f851a` style(ui): 全端商业级 UI 与体验深度优化（Tailwind v4 prose 分层与 14px 正文字号统一、三皮肤 WCAG AA 对比度与浅深 → `T-RESUME`, `F-STOP`, `R-WS-BIG-UNTRACKED`, `R-ENT-DEVICE-POLICY`, `R-QUOTA-PER-MODEL`, `R-RESUME-LABEL`, `R-SESSION-TIMELINE`, `R-FOLLOWUP-NOT-LOST`, `R-REPLY-VISIBLE`, `R-SHOW-TIMES`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-CONTEXT-BAR`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-UI-COMMERCIAL`, `R-MENU-KEEPALIVE`, `R-THINKING-FULL`, `R-ASK-ANY-ATTACHMENT`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-LLM-IN-PROFILE`, `R-PERSONA-ONBOARD`, `R-WECHAT-DRAFT`, `R-PLUGIN-MARKETPLACE`, `R-THREE-COL-SPACING`, `R-TOPBAR-WIN-CLEARANCE`, `R-OFFLINE-RECOVERY`, `R-FULLSTACK-HARDENING-20261213`, `R-ASK-ESC-NO-STOP`, `S-MODEL-CHOICE`, `S-AGENT-SESSION`, `S-CLIENT-VERSION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

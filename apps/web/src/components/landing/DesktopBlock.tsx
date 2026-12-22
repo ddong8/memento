@@ -85,8 +85,8 @@ export function DesktopBlock() {
     <section
       id="desktop"
       style={{
-        background: "#121418",
-        color: "#F3F4F6",
+        background: "#161920",
+        color: "#F8FAFC",
         borderTop: "1px solid rgba(255,255,255,0.08)",
         borderBottom: "1px solid rgba(255,255,255,0.08)",
         padding: "clamp(52px, 7vw, 88px) 20px",
@@ -119,7 +119,7 @@ export function DesktopBlock() {
                   fontWeight: 600,
                   letterSpacing: "0.08em",
                   textTransform: "uppercase",
-                  color: "#93B1D8",
+                  color: "#409CFF",
                 }}
               >
                 {isEn ? "Download" : "客户端下载"}
@@ -181,7 +181,7 @@ export function DesktopBlock() {
               padding: "0 20px",
               borderRadius: 10,
               background: "#FFFFFF",
-              color: "#121418",
+              color: "#161920",
               fontSize: 14,
               fontWeight: 600,
               textDecoration: "none",
@@ -201,7 +201,7 @@ export function DesktopBlock() {
             border: "1px solid rgba(255,255,255,0.10)",
             borderRadius: 16,
             overflow: "hidden",
-            background: "#181B21",
+            background: "#1E222B",
           }}
         >
           {platforms.map((p, idx) => (
@@ -297,7 +297,7 @@ function DownloadTile({
               style={{
                 fontSize: 10.5,
                 fontWeight: 600,
-                color: "#AEC6E5",
+                color: "#6BB4FF",
                 letterSpacing: "0.02em",
               }}
             >

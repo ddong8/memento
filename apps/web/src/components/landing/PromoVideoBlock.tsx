@@ -234,8 +234,8 @@ export function PromoVideoBlock() {
       id="video"
       style={{
         width: "100%",
-        background: "#121418",
-        color: "#F3F4F6",
+        background: "#161920",
+        color: "#F8FAFC",
         borderTop: "1px solid rgba(255, 255, 255, 0.08)",
         borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
         padding: "clamp(56px, 7vw, 88px) 20px",
@@ -299,7 +299,7 @@ export function PromoVideoBlock() {
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 5,
-                color: "#AEC6E5",
+                color: "#6BB4FF",
                 textDecoration: "none",
                 fontWeight: 500,
               }}
@@ -316,7 +316,7 @@ export function PromoVideoBlock() {
             borderRadius: 18,
             overflow: "hidden",
             border: "1px solid rgba(255, 255, 255, 0.12)",
-            background: "#181B21",
+            background: "#1E222B",
             boxShadow: "0 32px 90px -24px rgba(0, 0, 0, 0.72)",
           }}
         >
@@ -326,7 +326,7 @@ export function PromoVideoBlock() {
               position: "relative",
               width: "100%",
               aspectRatio: "16 / 9",
-              background: "#121418",
+              background: "#161920",
               overflow: "hidden",
             }}
           >
@@ -407,7 +407,7 @@ export function PromoVideoBlock() {
                 height: "100%",
                 display: "block",
                 objectFit: "contain",
-                background: "#121418",
+                background: "#161920",
               }}
             />
 
@@ -465,14 +465,14 @@ export function PromoVideoBlock() {
                     gap: 8,
                     padding: "9px 16px",
                     borderRadius: 999,
-                    background: "rgba(18, 20, 24, 0.84)",
+                    background: "rgba(22, 25, 32, 0.86)",
                     border: "1px solid rgba(255, 255, 255, 0.14)",
-                    color: "#F3F4F6",
+                    color: "#F8FAFC",
                     fontSize: 13,
                     fontWeight: 500,
                   }}
                 >
-                  <Icon name="refresh" size={14} className="animate-spin" style={{ color: "#AEC6E5" }} />
+                  <Icon name="refresh" size={14} className="animate-spin" style={{ color: "#6BB4FF" }} />
                   <span>
                     {sourceIndex > 0
                       ? isEn
@@ -497,9 +497,9 @@ export function PromoVideoBlock() {
                   pointerEvents: "none",
                   padding: "7px 14px",
                   borderRadius: 999,
-                  background: "rgba(18, 20, 24, 0.88)",
-                  border: "1px solid rgba(174, 198, 229, 0.30)",
-                  color: "#F3F4F6",
+                  background: "rgba(22, 25, 32, 0.88)",
+                  border: "1px solid rgba(64, 156, 255, 0.32)",
+                  color: "#F8FAFC",
                   fontSize: 12.5,
                   whiteSpace: "nowrap",
                 }}
@@ -513,8 +513,8 @@ export function PromoVideoBlock() {
                 style={{
                   position: "absolute",
                   inset: 0,
-                  background: "rgba(18, 20, 24, 0.92)",
-                  color: "#F3F4F6",
+                  background: "rgba(22, 25, 32, 0.92)",
+                  color: "#F8FAFC",
                   display: "flex",
                   flexDirection: "column",
                   alignItems: "center",
@@ -524,7 +524,7 @@ export function PromoVideoBlock() {
                   textAlign: "center",
                 }}
               >
-                <Icon name="alert_circle" size={24} style={{ color: "#93B1D8" }} />
+                <Icon name="alert_circle" size={24} style={{ color: "#409CFF" }} />
                 <p style={{ margin: 0, fontSize: 14, maxWidth: 380, lineHeight: 1.55 }}>
                   {t.landing.video_load_error}
                 </p>
@@ -585,8 +585,8 @@ export function PromoVideoBlock() {
                     border: 0,
                     borderRight: "1px solid rgba(255, 255, 255, 0.07)",
                     borderBottom: "1px solid rgba(255, 255, 255, 0.07)",
-                    borderTop: isActive ? "2px solid #2F5284" : "2px solid transparent",
-                    background: isActive ? "rgba(47, 82, 132, 0.24)" : "transparent",
+                    borderTop: isActive ? "2px solid #0071E3" : "2px solid transparent",
+                    background: isActive ? "rgba(0, 113, 227, 0.22)" : "transparent",
                     textAlign: "left",
                     cursor: "pointer",
                     minWidth: 0,
@@ -604,7 +604,7 @@ export function PromoVideoBlock() {
                       fontVariantNumeric: "tabular-nums",
                     }}
                   >
-                    <span style={{ fontWeight: 600, color: isActive ? "#AEC6E5" : "#94A3B8" }}>
+                    <span style={{ fontWeight: 600, color: isActive ? "#6BB4FF" : "#94A3B8" }}>
                       {ch.index} · {isEn ? ch.enLabel : ch.zhLabel}
                     </span>
                     <span style={{ color: "#94A3B8" }}>{formatPromoTime(ch.start)}</span>

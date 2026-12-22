@@ -871,7 +871,7 @@ const NavRow = memo(function NavRow({
         collapsed ? "justify-center py-2 px-0 mx-2 my-0.5" : "justify-start py-1.5 px-3 mx-2 my-0.5"
       } rounded-lg ${
         active
-          ? "bg-[var(--aurora-nav-active-bg)] border-[var(--aurora-border)] text-[var(--aurora-nav-active-fg)] font-semibold"
+          ? "bg-[var(--aurora-nav-active-bg)] border-[var(--aurora-accent-border)] text-[var(--aurora-nav-active-fg)] font-semibold"
           : "border-transparent text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] font-normal"
       }`}
       style={{
@@ -884,14 +884,14 @@ const NavRow = memo(function NavRow({
       {active && !collapsed && (
         <span
           aria-hidden="true"
-          className="absolute left-0 top-1/2 -translate-y-1/2 h-3.5 w-[2.5px] rounded-full bg-[var(--aurora-nav-active-fg)] opacity-75 pointer-events-none"
+          className="absolute left-0 top-1/2 -translate-y-1/2 h-4 w-[3px] rounded-full bg-[var(--aurora-accent)] pointer-events-none"
         />
       )}
       <div style={{ position: "relative", display: "flex", alignItems: "center", justifyContent: "center" }}>
         <Icon
           name={icon}
           size={16.5}
-          color={active ? "var(--aurora-nav-active-fg)" : undefined}
+          color={active ? "var(--aurora-accent)" : undefined}
           className={active ? undefined : "text-[var(--aurora-fg3)] group-hover:text-[var(--aurora-fg1)] transition-colors"}
         />
         {collapsed && badge && (
@@ -933,9 +933,9 @@ const NavRow = memo(function NavRow({
             fontWeight: 600,
             padding: "1px 6px",
             borderRadius: 6,
-            background: active ? "var(--aurora-surface-solid)" : "var(--aurora-chip)",
-            color: active ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
-            border: "1px solid var(--aurora-border)",
+            background: active ? "var(--aurora-accent-soft)" : "var(--aurora-chip)",
+            color: active ? "var(--aurora-accent)" : "var(--aurora-fg3)",
+            border: active ? "1px solid var(--aurora-accent-border)" : "1px solid var(--aurora-border)",
             fontVariantNumeric: "tabular-nums",
           }}
         >

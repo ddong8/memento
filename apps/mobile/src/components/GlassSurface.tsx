@@ -8,7 +8,7 @@ import { parseCssRgbColor } from "../lib/webview-bridge";
 export type MobileGlassMode = "solid" | "liquid-glass" | "ios-blur" | "android-blur";
 
 /** Aurora Dark `--aurora-surface-solid` fallback so native glass/status bars never show a dark-purple seam. */
-export const DEFAULT_DARK_SURFACE = "#181B21";
+export const DEFAULT_DARK_SURFACE = "#1E222B";
 
 /**
  * Pure platform resolver for native frosted / liquid glass surfaces:

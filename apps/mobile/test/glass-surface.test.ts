@@ -193,13 +193,15 @@ describe("mobile native glass surface", () => {
     // Injected helpers and inset publisher expose the glass tab bar contract and synced Aurora fallback colors
     expect(INJECTED_CLIENT_HELPERS).toContain("memento-glass-tabbar");
     expect(INJECTED_CLIENT_HELPERS).toContain("--aurora-surface-solid");
-    expect(INJECTED_CLIENT_HELPERS).toContain("#93B1D8");
-    expect(INJECTED_CLIENT_HELPERS).toContain("#2B4C7E");
-    expect(INJECTED_CLIENT_HELPERS).toContain("#121418");
-    expect(INJECTED_CLIENT_HELPERS).toContain("#181B21");
-    expect(INJECTED_CLIENT_HELPERS).toContain("#F8F8FA");
-    expect(INJECTED_CLIENT_HELPERS).toContain("rgba(147, 177, 216, 0.12)");
-    expect(INJECTED_CLIENT_HELPERS).toContain("rgba(43, 76, 126, 0.085)");
+    expect(INJECTED_CLIENT_HELPERS).toContain("#409CFF");
+    expect(INJECTED_CLIENT_HELPERS).toContain("#0071E3");
+    expect(INJECTED_CLIENT_HELPERS).toContain("#161920");
+    expect(INJECTED_CLIENT_HELPERS).toContain("#1E222B");
+    expect(INJECTED_CLIENT_HELPERS).toContain("#FFFFFF");
+    expect(INJECTED_CLIENT_HELPERS).toContain("#D8E1EC");
+    expect(INJECTED_CLIENT_HELPERS).toContain("#334155");
+    expect(INJECTED_CLIENT_HELPERS).toContain("rgba(64, 156, 255, 0.14)");
+    expect(INJECTED_CLIENT_HELPERS).toContain("rgba(0, 113, 227, 0.085)");
     expect(INJECTED_CLIENT_HELPERS).not.toContain("#5B45C2");
     expect(INJECTED_CLIENT_HELPERS).not.toContain("#A594F9");
     expect(INJECTED_CLIENT_HELPERS).not.toContain("#6246C9");
@@ -221,17 +223,17 @@ describe("mobile native glass surface", () => {
     expect(state.liquidGlassProbeSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("uses Aurora Dark #181B21 fallback in GlassSurface, official 3-stop App Icon gradient in MementoMark, and solid UI controls", () => {
-    expect(DEFAULT_DARK_SURFACE).toBe("#181B21");
+  it("uses Aurora Dark #1E222B fallback in GlassSurface, official 3-stop App Icon gradient in MementoMark, and solid UI controls", () => {
+    expect(DEFAULT_DARK_SURFACE).toBe("#1E222B");
 
-    // 1) GlassSurface dark fallback (when surfaceColor is omitted) matches Aurora Dark --aurora-surface-solid (#181B21)
+    // 1) GlassSurface dark fallback (when surfaceColor is omitted) matches Aurora Dark --aurora-surface-solid (#1E222B)
     const fallbackSolidDark = GlassSurface({
       enabled: false,
       dark: true,
       children: "tabs",
     }) as ReactElement<{ style?: unknown }>;
     expect(collectStyles(fallbackSolidDark.props.style)).toContainEqual(
-      expect.objectContaining({ backgroundColor: "#181B21" }),
+      expect.objectContaining({ backgroundColor: "#1E222B" }),
     );
 
     state.os = "ios";
@@ -242,19 +244,19 @@ describe("mobile native glass surface", () => {
       dark: true,
       children: "tabs",
     }) as ReactElement<{ tintColor?: string; children?: unknown[] }>;
-    expect(fallbackLiquidDark.props.tintColor).toBe("rgba(24, 27, 33, 0.3)");
+    expect(fallbackLiquidDark.props.tintColor).toBe("rgba(30, 34, 43, 0.3)");
     const fallbackVeil = (fallbackLiquidDark.props.children as ReactElement<{ style?: unknown }>[])[0]!;
     expect(collectStyles(fallbackVeil.props.style)).toContainEqual(
-      expect.objectContaining({ backgroundColor: "rgba(24, 27, 33, 0.76)" }),
+      expect.objectContaining({ backgroundColor: "rgba(30, 34, 43, 0.76)" }),
     );
 
     const glassSrc = readFileSync(join(__dirname, "../src/components/GlassSurface.tsx"), "utf8");
-    expect(glassSrc).toContain("#181B21");
+    expect(glassSrc).toContain("#1E222B");
     expect(glassSrc).not.toContain("#15131F");
 
     // 2) MementoMark restores official 3-stop App Icon gradient (#7C3AED / #EC4899 / #06B6D4) with optional solid fallback
     expect(MEMENTO_ICON_GRADIENT_STOPS).toEqual(["#7C3AED", "#EC4899", "#06B6D4"]);
-    expect(MEMENTO_BRAND_COLOR).toBe("#2B4C7E");
+    expect(MEMENTO_BRAND_COLOR).toBe("#0071E3");
 
     const logoEl = MementoMark({ size: 52 }) as ReactElement<{ children?: (ReactElement<Record<string, unknown>> | false | null)[] }>;
     expect(logoEl.type).toBe("Svg");
@@ -280,66 +282,68 @@ describe("mobile native glass surface", () => {
     const monoLogoEl = MementoMark({ size: 52, color: MEMENTO_BRAND_COLOR }) as ReactElement<{ children?: (ReactElement<Record<string, unknown>> | false | null)[] }>;
     const monoChildren = (monoLogoEl.props.children ?? []).filter(Boolean) as ReactElement<Record<string, unknown>>[];
     expect(monoChildren.find((child) => child.type === "Defs")).toBeUndefined();
-    expect(monoChildren.find((child) => child.type === "Rect")?.props.fill).toBe("#2B4C7E");
+    expect(monoChildren.find((child) => child.type === "Rect")?.props.fill).toBe("#0071E3");
 
     // 3) UI controls (Button / Note) stay strictly solid with zero decorative gradients and synced palette
     const lightTheme = getTheme("light");
     const darkTheme = getTheme("dark");
-    expect(lightTheme.bg).toBe("#F8F8FA");
-    expect(lightTheme.surfaceMute).toBe("#EFF0F3");
-    expect(lightTheme.fg1).toBe("#14161B");
-    expect(lightTheme.fg2).toBe("#373C47");
-    expect(lightTheme.fg3).toBe("#575E6E");
-    expect(lightTheme.fg4).toBe("#666E80");
-    expect(lightTheme.accent).toBe("#2B4C7E");
-    expect(lightTheme.accentPrimary).toBe("#181A20");
-    expect(lightTheme.accentSoft).toBe("rgba(43, 76, 126, 0.085)");
-    expect(lightTheme.success).toBe("#16654A");
-    expect(lightTheme.successSoft).toBe("rgba(22, 101, 74, 0.085)");
-    expect(lightTheme.info).toBe("#3B6EA5");
-    expect(lightTheme.infoSoft).toBe("rgba(59, 110, 165, 0.09)");
-    expect(lightTheme.infoBorder).toBe("rgba(59, 110, 165, 0.22)");
-    expect(lightTheme.danger).toBe("#B83232");
-    expect(lightTheme.dangerSoft).toBe("rgba(184, 50, 50, 0.085)");
-    expect(lightTheme.dangerBorder).toBe("rgba(184, 50, 50, 0.20)");
-    expect(lightTheme.warn).toBe("#9A5B13");
-    expect(lightTheme.warnSoft).toBe("rgba(154, 91, 19, 0.09)");
-    expect(lightTheme.warnBorder).toBe("rgba(154, 91, 19, 0.22)");
-    expect(lightTheme.code).toBe("#EFF1F5");
-    expect(darkTheme.bg).toBe("#121418");
-    expect(darkTheme.surface).toBe("#181B21");
-    expect(darkTheme.surfaceElevated).toBe("#20242C");
-    expect(darkTheme.surfaceMute).toBe("#1D2028");
-    expect(darkTheme.fg1).toBe("#F3F4F6");
-    expect(darkTheme.fg2).toBe("#C8CDD6");
-    expect(darkTheme.fg3).toBe("#9DA4B2");
-    expect(darkTheme.fg4).toBe("#8B93A3");
-    expect(darkTheme.accent).toBe("#93B1D8");
-    expect(darkTheme.accentPrimary).toBe("#2F5284");
-    expect(darkTheme.accentSoft).toBe("rgba(147, 177, 216, 0.13)");
-    expect(darkTheme.code).toBe("#0F1115");
-    expect(darkTheme.info).toBe("#7AA7D8");
-    expect(darkTheme.infoSoft).toBe("rgba(122, 167, 216, 0.13)");
-    expect(darkTheme.infoBorder).toBe("rgba(122, 167, 216, 0.26)");
-    expect(darkTheme.danger).toBe("#E07A7A");
-    expect(darkTheme.dangerSoft).toBe("rgba(224, 122, 122, 0.13)");
-    expect(darkTheme.dangerBorder).toBe("rgba(224, 122, 122, 0.26)");
-    expect(darkTheme.warn).toBe("#E0B06A");
-    expect(darkTheme.warnSoft).toBe("rgba(224, 176, 106, 0.13)");
-    expect(darkTheme.warnBorder).toBe("rgba(224, 176, 106, 0.26)");
-    expect(darkTheme.success).toBe("#6EC4A3");
-    expect(darkTheme.successSoft).toBe("rgba(110, 196, 163, 0.13)");
+    expect(lightTheme.bg).toBe("#FFFFFF");
+    expect(lightTheme.surface).toBe("#FFFFFF");
+    expect(lightTheme.surfaceElevated).toBe("#FFFFFF");
+    expect(lightTheme.surfaceMute).toBe("#F4F6FA");
+    expect(lightTheme.fg1).toBe("#0F172A");
+    expect(lightTheme.fg2).toBe("#334155");
+    expect(lightTheme.fg3).toBe("#475569");
+    expect(lightTheme.fg4).toBe("#64748B");
+    expect(lightTheme.accent).toBe("#0071E3");
+    expect(lightTheme.accentPrimary).toBe("#0071E3");
+    expect(lightTheme.accentSoft).toBe("rgba(0, 113, 227, 0.085)");
+    expect(lightTheme.success).toBe("#0A7B56");
+    expect(lightTheme.successSoft).toBe("rgba(10, 123, 86, 0.09)");
+    expect(lightTheme.info).toBe("#027A9E");
+    expect(lightTheme.infoSoft).toBe("rgba(2, 122, 158, 0.09)");
+    expect(lightTheme.infoBorder).toBe("rgba(2, 122, 158, 0.22)");
+    expect(lightTheme.danger).toBe("#D92D20");
+    expect(lightTheme.dangerSoft).toBe("rgba(217, 45, 32, 0.09)");
+    expect(lightTheme.dangerBorder).toBe("rgba(217, 45, 32, 0.22)");
+    expect(lightTheme.warn).toBe("#B95B00");
+    expect(lightTheme.warnSoft).toBe("rgba(185, 91, 0, 0.095)");
+    expect(lightTheme.warnBorder).toBe("rgba(185, 91, 0, 0.22)");
+    expect(lightTheme.code).toBe("#F4F7FB");
+    expect(darkTheme.bg).toBe("#161920");
+    expect(darkTheme.surface).toBe("#1E222B");
+    expect(darkTheme.surfaceElevated).toBe("#262B36");
+    expect(darkTheme.surfaceMute).toBe("#212630");
+    expect(darkTheme.fg1).toBe("#F8FAFC");
+    expect(darkTheme.fg2).toBe("#D8E1EC");
+    expect(darkTheme.fg3).toBe("#AAB6C8");
+    expect(darkTheme.fg4).toBe("#94A3B8");
+    expect(darkTheme.accent).toBe("#409CFF");
+    expect(darkTheme.accentPrimary).toBe("#0071E3");
+    expect(darkTheme.accentSoft).toBe("rgba(64, 156, 255, 0.14)");
+    expect(darkTheme.code).toBe("#11141B");
+    expect(darkTheme.info).toBe("#38BDF8");
+    expect(darkTheme.infoSoft).toBe("rgba(56, 189, 248, 0.14)");
+    expect(darkTheme.infoBorder).toBe("rgba(56, 189, 248, 0.28)");
+    expect(darkTheme.danger).toBe("#FF6961");
+    expect(darkTheme.dangerSoft).toBe("rgba(255, 105, 97, 0.14)");
+    expect(darkTheme.dangerBorder).toBe("rgba(255, 105, 97, 0.28)");
+    expect(darkTheme.warn).toBe("#FFB340");
+    expect(darkTheme.warnSoft).toBe("rgba(255, 179, 64, 0.14)");
+    expect(darkTheme.warnBorder).toBe("rgba(255, 179, 64, 0.28)");
+    expect(darkTheme.success).toBe("#30D158");
+    expect(darkTheme.successSoft).toBe("rgba(48, 209, 88, 0.14)");
 
     const lightPrimaryBtn = Button({ variant: "primary", theme: lightTheme, children: "继续" }) as ReactElement<{
       style: (s: { pressed: boolean }) => Record<string, unknown>;
     }>;
     expect(lightPrimaryBtn.type).toBe("Pressable");
-    expect(lightPrimaryBtn.props.style({ pressed: false }).backgroundColor).toBe("#181A20");
+    expect(lightPrimaryBtn.props.style({ pressed: false }).backgroundColor).toBe("#0071E3");
 
     const darkPrimaryBtn = Button({ variant: "primary", theme: darkTheme, children: "继续" }) as ReactElement<{
       style: (s: { pressed: boolean }) => Record<string, unknown>;
     }>;
-    expect(darkPrimaryBtn.props.style({ pressed: false }).backgroundColor).toBe("#2F5284");
+    expect(darkPrimaryBtn.props.style({ pressed: false }).backgroundColor).toBe("#0071E3");
 
     const uiSrc = readFileSync(join(__dirname, "../src/components/ui.tsx"), "utf8");
     const controlsSection = uiSrc.slice(uiSrc.indexOf("export function Button"));

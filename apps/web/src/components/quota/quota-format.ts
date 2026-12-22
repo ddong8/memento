@@ -81,19 +81,19 @@ export function getQuotaColor(percent?: number | null): { text: string; fill: st
   }
   if (percent <= 15) {
     return {
-      text: "var(--aurora-danger, #B83232)",
-      fill: "#B83232",
+      text: "var(--aurora-danger, #D92D20)",
+      fill: "#D92D20",
     };
   }
   if (percent <= 35) {
     return {
-      text: "var(--aurora-warn, #9A5B13)",
-      fill: "#9A5B13",
+      text: "var(--aurora-warn, #B95B00)",
+      fill: "#B95B00",
     };
   }
   return {
-    text: "var(--aurora-accent, #2B4C7E)",
-    fill: "var(--aurora-accent, #2B4C7E)",
+    text: "var(--aurora-accent, #0071E3)",
+    fill: "var(--aurora-accent, #0071E3)",
   };
 }
 

@@ -162,26 +162,34 @@ describe("desktop native shell UI polish contracts", () => {
       const styleMatch = html.match(/<style>([\s\S]*?)<\/style>/i);
       expect(styleMatch?.[1]).toBeTruthy();
       expect(styleMatch![1]).not.toMatch(/linear-gradient\(|radial-gradient\(/i);
-      expect(html).toContain("--bg: #F8F8FA;");
-      expect(html).toContain("--bg: #121418;");
-      expect(html).toContain("--card: #181B21;");
-      expect(html).toContain("--fg: #14161B;");
-      expect(html).toContain("--fg: #F3F4F6;");
-      expect(html).toContain("--surface-mute-hover: #EAEDF2;");
-      expect(html).toContain("--surface-mute-hover: #222630;");
-      expect(html).toContain("--accent: #2B4C7E;");
+      expect(html).toContain("--bg: #FFFFFF;");
+      expect(html).toContain("--bg: #161920;");
+      expect(html).toContain("--card: #1E222B;");
+      expect(html).toContain("--fg: #0F172A;");
+      expect(html).toContain("--fg: #F8FAFC;");
+      expect(html).toContain("--fg2: #334155;");
+      expect(html).toContain("--fg2: #D8E1EC;");
+      expect(html).toContain("--muted: #475569;");
+      expect(html).toContain("--muted: #AAB6C8;");
+      expect(html).toContain("--surface-mute: #F4F6FA;");
+      expect(html).toContain("--surface-mute-hover: #EBF0F7;");
+      expect(html).toContain("--surface-mute: #212630;");
+      expect(html).toContain("--surface-mute-hover: #29303D;");
+      expect(html).toContain("--accent: #0071E3;");
       expect(html).toContain("--accent-bg: #1D2230;");
-      expect(html).toContain("--accent-bg: #2F5284;");
-      expect(html).toContain("--accent-bg-hover: #3B629B;");
-      expect(html).toContain("--accent-ring: rgba(43, 76, 126, 0.18);");
-      expect(html).toContain("--accent-ring: rgba(147, 177, 216, 0.24);");
-      expect(html).toContain("rgba(47, 82, 132, 0.40)");
-      expect(html).toContain("rgba(59, 98, 155, 0.48)");
+      expect(html).toContain("--accent-bg: #0071E3;");
+      expect(html).toContain("--accent-bg-hover: #0062C4;");
+      expect(html).toContain("--accent-ring: rgba(0, 113, 227, 0.18);");
+      expect(html).toContain("--accent-ring: rgba(64, 156, 255, 0.24);");
+      expect(html).toContain("rgba(0, 113, 227, 0.38)");
+      expect(html).toContain("rgba(0, 98, 196, 0.48)");
+      expect(html).toContain("--danger: #D92D20;");
+      expect(html).toContain("--danger: #FF6961;");
       expect(html).toContain("height: var(--titlebar-h, 44px);");
       expect(html).not.toContain("filter: blur(95px)");
       expect(html).not.toContain('class="ambient"');
       expect(html).toContain("max-height: 140px;");
-      expect(html).toContain("--accent: #93B1D8;");
+      expect(html).toContain("--accent: #409CFF;");
       expect(html).not.toContain("--accent: #a594f9;");
       expect(html).not.toContain("--accent: #5B45C2;");
       expect(html).not.toContain("--accent: #a78bfa;");
@@ -333,9 +341,9 @@ describe("desktop native shell UI polish contracts", () => {
     expect(setBgSpy).not.toHaveBeenCalledWith("#00000000");
 
     applyWindowMaterialTo(fakeWinForMaterial, { dark: true, skin: "arc", glassEnabled: true });
-    expect(setBgSpy).toHaveBeenCalledWith("#121110");
+    expect(setBgSpy).toHaveBeenCalledWith("#161513");
     applyWindowMaterialTo(fakeWinForMaterial, { dark: false, skin: "baseline", glassEnabled: true });
-    expect(setBgSpy).toHaveBeenCalledWith("#F7F9F8");
+    expect(setBgSpy).toHaveBeenCalledWith("#FFFFFF");
 
     // buildMainWindowBaseOptions resolves background color from dark + skin when backgroundColor is omitted
     const arcDarkOpts = buildMainWindowBaseOptions({
@@ -345,7 +353,7 @@ describe("desktop native shell UI polish contracts", () => {
       skin: "arc",
       glassEnabled: true,
     });
-    expect(arcDarkOpts.backgroundColor).toBe("#121110");
+    expect(arcDarkOpts.backgroundColor).toBe("#161513");
     const baselineLightOpts = buildMainWindowBaseOptions({
       staticDir: join(root, "static"),
       baseDir: join(root, "dist"),
@@ -353,7 +361,7 @@ describe("desktop native shell UI polish contracts", () => {
       skin: "baseline",
       glassEnabled: true,
     });
-    expect(baselineLightOpts.backgroundColor).toBe("#F7F9F8");
+    expect(baselineLightOpts.backgroundColor).toBe("#FFFFFF");
 
     // 3) setupWindowRevealFallback reveals window via timer if ready-to-show stalls, and stays idempotent
     vi.useFakeTimers();
@@ -607,7 +615,7 @@ describe("desktop native shell UI polish contracts", () => {
     const optsWithBounds = buildMainWindowBaseOptions({
       staticDir: join(root, "static"),
       baseDir: join(root, "dist"),
-      backgroundColor: "#121418",
+      backgroundColor: "#161920",
       dark: true,
       glassEnabled: true,
       bounds: { x: 120, y: 80, width: 1100, height: 760 },

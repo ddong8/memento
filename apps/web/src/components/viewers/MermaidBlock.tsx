@@ -149,13 +149,13 @@ function readMermaidThemeVariables(isDark: boolean) {
     typeof window !== "undefined" && typeof document !== "undefined"
       ? window.getComputedStyle(document.documentElement)
       : null;
-  const accent = readAuroraCssVar(styles, "--aurora-accent", isDark ? "#93B1D8" : "#2B4C7E");
-  const fg1 = readAuroraCssVar(styles, "--aurora-fg1", isDark ? "#F5F6FA" : "#14161B");
-  const fg2 = readAuroraCssVar(styles, "--aurora-fg2", isDark ? "#C8CDD6" : "#373C47");
-  const fg3 = readAuroraCssVar(styles, "--aurora-fg3", isDark ? "#9DA4B2" : "#575E6E");
-  const surfaceSolid = readAuroraCssVar(styles, "--aurora-surface-solid", isDark ? "#181B21" : "#FFFFFF");
-  const bg2 = readAuroraCssVar(styles, "--aurora-bg2", isDark ? "#15181D" : "#ECEEF2");
-  const bg = readAuroraCssVar(styles, "--aurora-bg", isDark ? "#121418" : "#F8F8FA");
+  const accent = readAuroraCssVar(styles, "--aurora-accent", isDark ? "#409CFF" : "#0071E3");
+  const fg1 = readAuroraCssVar(styles, "--aurora-fg1", isDark ? "#F8FAFC" : "#0F172A");
+  const fg2 = readAuroraCssVar(styles, "--aurora-fg2", isDark ? "#D8E1EC" : "#334155");
+  const fg3 = readAuroraCssVar(styles, "--aurora-fg3", isDark ? "#AAB6C8" : "#475569");
+  const surfaceSolid = readAuroraCssVar(styles, "--aurora-surface-solid", isDark ? "#1E222B" : "#FFFFFF");
+  const bg2 = readAuroraCssVar(styles, "--aurora-bg2", isDark ? "#1A1E27" : "#F4F7FB");
+  const bg = readAuroraCssVar(styles, "--aurora-bg", isDark ? "#161920" : "#FFFFFF");
   const accentBorder = readAuroraCssVar(styles, "--aurora-accent-border", accent);
   return {
     primaryColor: isDark ? surfaceSolid : bg2,

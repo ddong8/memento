@@ -260,10 +260,10 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
         id: "action_skin_aurora",
         category: "action",
         title: isZh ? "切换风格：现代" : "Switch Style: Modern",
-        subtitle: isZh ? "现代 · 曜石钛灰与雾霭钢蓝" : "Modern · Obsidian titanium with misty steel blue",
+        subtitle: isZh ? "现代 · 日光纯白与晴空琉璃蓝" : "Modern · Sunlit white with crisp azure blue",
         icon: "sparkles",
         badge: skin === "aurora" ? (isZh ? "当前" : "Active") : "Style",
-        keywords: ["skin", "aurora", "modern", "obsidian", "titanium", "steel", "theme", "appearance", "皮肤", "外观", "极光", "现代", "曜石", "钛灰", "雾霭", "钢蓝", "风格"],
+        keywords: ["skin", "aurora", "modern", "sunlit", "azure", "blue", "theme", "appearance", "皮肤", "外观", "极光", "现代", "日光", "晴空", "琉璃蓝", "风格"],
         run: () => {
           setSkin("aurora");
           closePalette();
@@ -273,10 +273,10 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
         id: "action_skin_arc",
         category: "action",
         title: isZh ? "切换风格：纸感" : "Switch Style: Paper",
-        subtitle: isZh ? "Arc · 象牙纸面与香槟青铜金" : "Arc · Warm ivory surface with champagne bronze",
+        subtitle: isZh ? "Arc · 暖阳纸感与明亮琥珀橙" : "Arc · Warm sunlit paper with amber orange",
         icon: "sliders",
         badge: skin === "arc" ? (isZh ? "当前" : "Active") : "Style",
-        keywords: ["skin", "arc", "paper", "ivory", "champagne", "bronze", "theme", "appearance", "皮肤", "外观", "暖纸", "纸感", "象牙", "香槟", "青铜", "风格"],
+        keywords: ["skin", "arc", "paper", "warm", "amber", "orange", "theme", "appearance", "皮肤", "外观", "暖纸", "纸感", "暖阳", "琥珀", "风格"],
         run: () => {
           setSkin("arc");
           closePalette();
@@ -286,10 +286,10 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
         id: "action_skin_baseline",
         category: "action",
         title: isZh ? "切换风格：经典" : "Switch Style: Classic",
-        subtitle: isZh ? "经典 · 沉稳松墨与静奢玉绿" : "Classic · Quiet obsidian with deep forest jade",
+        subtitle: isZh ? "经典 · 清澈白底与翡翠祖母绿" : "Classic · Crisp daylight with bright emerald",
         icon: "layers",
         badge: skin === "baseline" ? (isZh ? "当前" : "Active") : "Style",
-        keywords: ["skin", "baseline", "classic", "jade", "forest", "theme", "appearance", "皮肤", "外观", "极简", "经典", "松墨", "玉绿", "墨玉", "风格"],
+        keywords: ["skin", "baseline", "classic", "daylight", "emerald", "green", "theme", "appearance", "皮肤", "外观", "极简", "经典", "翡翠", "祖母绿", "风格"],
         run: () => {
           setSkin("baseline");
           closePalette();

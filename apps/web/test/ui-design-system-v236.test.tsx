@@ -80,9 +80,9 @@ describe("Memento v1.0.236 design system, skins & prose invariants", () => {
     expect(css).toContain(".prose h3 { margin: 0.5rem 0 0.2rem; font-size: 15px;");
     expect(css).toContain(".prose h4 { margin: 0.45rem 0 0.2rem; font-size: 14px;");
 
-    // Mobile Aurora Dark surface aligns with #181B21 status bar
+    // Mobile Aurora Dark surface aligns with #1E222B status bar
     expect(css).not.toContain("rgba(21, 19, 31, 0.94)");
-    expect(css).toContain("rgba(24, 27, 33, 0.94)");
+    expect(css).toContain("rgba(30, 34, 43, 0.94)");
 
     // Mobile iOS zoom 16px rule excludes compact Ask footer controls
     expect(css).toContain(".ask-footer-extras");
@@ -170,7 +170,7 @@ describe("Memento v1.0.236 design system, skins & prose invariants", () => {
     expect(inspectorSrc).not.toMatch(/>\s*\.\.\.\s*</);
 
     const landingCss = readSrc("components/landing/Landing.module.css");
-    expect(landingCss).toContain("--accent: #2B4C7E;");
+    expect(landingCss).toContain("--accent: #0071E3;");
     expect(landingCss).not.toContain("#6641dc");
 
     for (const rel of [

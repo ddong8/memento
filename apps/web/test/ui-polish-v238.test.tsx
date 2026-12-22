@@ -141,19 +141,19 @@ describe("v1.0.238 UI, UX & Palette Polish", () => {
 
   it("separates center canvas from sidebar surfaces and neutralizes primary/nav/avatar chrome across Aurora/Arc/Baseline", () => {
     const css = readSrc("app/globals.css");
-    // Aurora Light: crisp obsidian titanium canvas vs deeper sidebar, obsidian primary CTA
-    expect(css).toContain("--aurora-bg: #F8F8FA;");
-    expect(css).toContain("--aurora-sidebar: #F2F3F5;");
-    expect(css).toContain("--aurora-primary-grad: #181A20;");
-    expect(css).toContain("--aurora-send-bg: #181A20;");
+    // Aurora Light: sunlit white canvas vs tinted sidebar, luminous Apple blue CTA & send button
+    expect(css).toContain("--aurora-bg: #FFFFFF;");
+    expect(css).toContain("--aurora-sidebar: #F8FAFC;");
+    expect(css).toContain("--aurora-primary-grad: #0071E3;");
+    expect(css).toContain("--aurora-send-bg: #0071E3;");
     expect(css).toContain("--aurora-nav-active-bg:");
     expect(css).toContain("--aurora-avatar-bg:");
 
-    // Aurora Dark: distinct canvas (#121418) vs deeper sidebar (#0C0D10) and crisp light send pill
-    expect(css).toContain("--aurora-bg: #121418;");
-    expect(css).toContain("--aurora-sidebar: #0C0D10;");
-    expect(css).toContain("--aurora-send-bg: #F3F4F6;");
-    expect(css).toContain("--aurora-send-fg: #121418;");
+    // Aurora Dark: lifted canvas (#161920) vs deeper sidebar (#111318) and crisp Apple blue send button
+    expect(css).toContain("--aurora-bg: #161920;");
+    expect(css).toContain("--aurora-sidebar: #111318;");
+    expect(css).toContain("--aurora-send-bg: #0071E3;");
+    expect(css).toContain("--aurora-send-fg: #FFFFFF;");
 
     // Sidebar strips cramped "AI 编程记忆" subtitle and uses neutral active nav styling
     const sidebarSrc = readSrc("components/layout/Sidebar.tsx");
@@ -315,10 +315,11 @@ describe("v1.0.238 UI, UX & Palette Polish", () => {
 
   it("renames aurora skin display label to 现代 across UserMenu & CommandPalette, unifies all 3 skins, fixes FollowUpBubble, asksummary container query, Windows inspector actions, and secondary pages", () => {
     const css = readSrc("app/globals.css");
-    // 1) All 3 skins use calm neutral user bubbles (zero bright orange/blue blocks) + container queries & Windows compact inspector bar
-    expect(css).toContain("--aurora-user-bubble: #F3F2EC;");
-    expect(css).toContain("--aurora-primary-grad: #23201D;");
-    expect(css).toContain("--aurora-user-bubble: #F1F5F9;");
+    // 1) All 3 skins use crisp tinted user bubbles (no dull gray washout) + container queries & Windows compact inspector bar
+    expect(css).toContain("--aurora-user-bubble: #EAF3FF;");
+    expect(css).toContain("--aurora-user-bubble: #FDF3EA;");
+    expect(css).toContain("--aurora-primary-grad: #C85103;");
+    expect(css).toContain("--aurora-user-bubble: #ECFDF5;");
     expect(css).toContain("container-name: asksummary;");
     expect(css).toContain("@container asksummary (min-width: 640px)");
     expect(css).toContain("[data-inspector-actions]");

@@ -92,12 +92,12 @@ const THEME_AND_OVERLAY_BRIDGE = `
     const isDark = root.getAttribute("data-theme") === "dark" || (root.getAttribute("data-theme") !== "light" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
     const cs = window.getComputedStyle ? window.getComputedStyle(root) : null;
     const pick = (k, fb) => (cs && cs.getPropertyValue(k) ? cs.getPropertyValue(k).trim() : "") || fb;
-    const surface = pick("--aurora-surface-solid", isDark ? "#181B21" : "#FFFFFF");
-    const pageBg = pick("--aurora-bg", isDark ? "#121418" : "#F8F8FA");
+    const surface = pick("--aurora-surface-solid", isDark ? "#1E222B" : "#FFFFFF");
+    const pageBg = pick("--aurora-bg", isDark ? "#161920" : "#FFFFFF");
     const border = pick("--aurora-border-strong", isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(20, 24, 36, 0.145)");
-    const accent = pick("--aurora-accent", isDark ? "#93B1D8" : "#2B4C7E");
-    const accentSoft = pick("--aurora-accent-soft", isDark ? "rgba(147, 177, 216, 0.12)" : "rgba(43, 76, 126, 0.085)");
-    const fg = pick("--aurora-fg2", isDark ? "#C8CDD6" : "#373C47");
+    const accent = pick("--aurora-accent", isDark ? "#409CFF" : "#0071E3");
+    const accentSoft = pick("--aurora-accent-soft", isDark ? "rgba(64, 156, 255, 0.14)" : "rgba(0, 113, 227, 0.085)");
+    const fg = pick("--aurora-fg2", isDark ? "#D8E1EC" : "#334155");
     let glass = root.getAttribute("data-glass") !== "off";
     try { if (localStorage.getItem("dr_glass") === "off") glass = false; } catch (e) { void e; }
     if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {

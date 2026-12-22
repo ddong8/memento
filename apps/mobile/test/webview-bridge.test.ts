@@ -464,8 +464,8 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(mobilePkg.dependencies?.["react-native-gesture-handler"]).toBeUndefined();
 
     // Splash, theme, and notification colors match unified design tokens; unused FaceID string removed
-    expect(appJson.expo.primaryColor).toBe("#2B4C7E");
-    expect(appJson.expo.android?.adaptiveIcon?.backgroundColor).toBe("#2B4C7E");
+    expect(appJson.expo.primaryColor).toBe("#0071E3");
+    expect(appJson.expo.android?.adaptiveIcon?.backgroundColor).toBe("#0071E3");
     expect(appJson.expo.ios?.infoPlist?.NSFaceIDUsageDescription).toBeUndefined();
 
     // Android R8 minification, resource shrinking, legacy packaging, bundle compression, Fresco decoder pruning & ProGuard keep rules
@@ -524,7 +524,7 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     const notifPlugin = appJson.expo.plugins?.find((p) => Array.isArray(p) && p[0] === "expo-notifications") as
       | [string, { color?: string }]
       | undefined;
-    expect(notifPlugin?.[1]?.color).toBe("#2B4C7E");
+    expect(notifPlugin?.[1]?.color).toBe("#0071E3");
 
     // `android/` and `ios/` are gitignored Expo prebuild outputs (only assert when `MEMENTO_VERIFY_PREBUILD=1`).
     if (process.env.MEMENTO_VERIFY_PREBUILD === "1") {
@@ -654,16 +654,16 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(webShellSrc).toMatch(/frozenBeforeContentLoadedScript = useMemo\([\s\S]*?\}, \[origin, hasToken\]\);/);
     expect(webShellSrc).toContain("hideSplashOnce()");
 
-    // Theme tokens align with refined design palette (light #F8F8FA, dark #121418, muted steel blue #2B4C7E/#93B1D8, semantic blue info)
-    expect(getTheme("light").bg).toBe("#F8F8FA");
-    expect(getTheme("dark").bg).toBe("#121418");
-    expect(getTheme("light").accent).toBe("#2B4C7E");
-    expect(getTheme("light").accentPrimary).toBe("#181A20");
-    expect(getTheme("light").success).toBe("#16654A");
-    expect(getTheme("dark").accent).toBe("#93B1D8");
-    expect(getTheme("dark").accentPrimary).toBe("#2F5284");
-    expect(getTheme("light").info).toBe("#3B6EA5");
-    expect(getTheme("dark").info).toBe("#7AA7D8");
+    // Theme tokens align with refined design palette (light #FFFFFF, dark #161920, Apple sky blue #0071E3/#409CFF, semantic info)
+    expect(getTheme("light").bg).toBe("#FFFFFF");
+    expect(getTheme("dark").bg).toBe("#161920");
+    expect(getTheme("light").accent).toBe("#0071E3");
+    expect(getTheme("light").accentPrimary).toBe("#0071E3");
+    expect(getTheme("light").success).toBe("#0A7B56");
+    expect(getTheme("dark").accent).toBe("#409CFF");
+    expect(getTheme("dark").accentPrimary).toBe("#0071E3");
+    expect(getTheme("light").info).toBe("#027A9E");
+    expect(getTheme("dark").info).toBe("#38BDF8");
   });
 
   it("recovers from offline error-page deadlock on foreground resume and probes /health gently after fast retries exhaust", async () => {
@@ -904,18 +904,18 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     ).toEqual({ bg: blendColorWithBlack("#FFFFFF", 0.55), statusBarIsLight: true });
     expect(
       resolveStatusBarSpacerBg({
-        baseTopBarBg: "#181B21",
+        baseTopBarBg: "#1E222B",
         dark: true,
         overlayState: { active: true, bg: "transparent" },
       }),
-    ).toEqual({ bg: blendColorWithBlack("#181B21", 0.45), statusBarIsLight: true });
+    ).toEqual({ bg: blendColorWithBlack("#1E222B", 0.45), statusBarIsLight: true });
     expect(
       resolveStatusBarSpacerBg({
-        baseTopBarBg: "#181B21",
+        baseTopBarBg: "#1E222B",
         dark: true,
         overlayState: null,
       }),
-    ).toEqual({ bg: "#181B21", statusBarIsLight: true });
+    ).toEqual({ bg: "#1E222B", statusBarIsLight: true });
 
     // WebShell wires overlay-driven TabBar hiding, status-bar spacer resolution, and cold-start theme hydration
     const webShellSrc = readFileSync(join(__dirname, "../src/app/index.tsx"), "utf8");
@@ -928,13 +928,13 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
 
   it("round-trips persisted Web theme snapshot via file storage and rejects corrupt or transparent payloads", async () => {
     const sample: PersistedThemeSnapshot = {
-      bg: "#181B21",
-      pageBg: "#121418",
-      surface: "#181B21",
+      bg: "#1E222B",
+      pageBg: "#161920",
+      surface: "#1E222B",
       border: "rgba(255, 255, 255, 0.16)",
-      accent: "#93B1D8",
-      accentSoft: "rgba(147, 177, 216, 0.12)",
-      fg: "#C8CDD6",
+      accent: "#409CFF",
+      accentSoft: "rgba(64, 156, 255, 0.14)",
+      fg: "#D8E1EC",
       dark: true,
       glass: false,
     };

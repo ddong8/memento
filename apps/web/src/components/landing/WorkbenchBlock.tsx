@@ -209,7 +209,7 @@ export function WorkbenchBlock() {
                 <div
                   style={{
                     borderRadius: 12,
-                    background: "#121418",
+                    background: "#161920",
                     color: "#E2E8F0",
                     border: "1px solid rgba(255, 255, 255, 0.1)",
                     overflow: "hidden",
@@ -229,7 +229,7 @@ export function WorkbenchBlock() {
                     }}
                   >
                     <div style={{ display: "inline-flex", alignItems: "center", gap: 10, fontFamily: "var(--font-mono)" }}>
-                      <span style={{ color: "#AEC6E5", fontWeight: 600 }}>worktree/feat-qr</span>
+                      <span style={{ color: "#6BB4FF", fontWeight: 600 }}>worktree/feat-qr</span>
                       <span style={{ color: "#34D399", fontWeight: 600 }}>+42</span>
                       <span style={{ color: "#F87171", fontWeight: 600 }}>-8</span>
                     </div>

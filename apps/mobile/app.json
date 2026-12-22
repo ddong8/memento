@@ -2,10 +2,10 @@
   "expo": {
     "name": "Memento",
     "slug": "memento",
-    "version": "1.0.245",
+    "version": "1.0.246",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "primaryColor": "#0E7490",
+    "primaryColor": "#2B4C7E",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": false,
@@ -37,7 +37,7 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#0E7490",
+        "backgroundColor": "#2B4C7E",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -64,7 +64,7 @@
         "expo-notifications",
         {
           "icon": "./assets/notification-icon.png",
-          "color": "#0E7490"
+          "color": "#2B4C7E"
         }
       ],
       [
@@ -72,10 +72,10 @@
         {
           "image": "./assets/splash-icon.png",
           "imageWidth": 120,
-          "backgroundColor": "#F8F9FB",
+          "backgroundColor": "#F8F8FA",
           "dark": {
             "image": "./assets/splash-icon.png",
-            "backgroundColor": "#121620"
+            "backgroundColor": "#121418"
           }
         }
       ],

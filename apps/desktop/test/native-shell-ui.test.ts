@@ -162,21 +162,26 @@ describe("desktop native shell UI polish contracts", () => {
       const styleMatch = html.match(/<style>([\s\S]*?)<\/style>/i);
       expect(styleMatch?.[1]).toBeTruthy();
       expect(styleMatch![1]).not.toMatch(/linear-gradient\(|radial-gradient\(/i);
-      expect(html).toContain("--bg: #F8F9FB;");
-      expect(html).toContain("--bg: #121620;");
-      expect(html).toContain("--card: #181D2A;");
-      expect(html).toContain("--accent: #0E7490;");
+      expect(html).toContain("--bg: #F8F8FA;");
+      expect(html).toContain("--bg: #121418;");
+      expect(html).toContain("--card: #181B21;");
+      expect(html).toContain("--fg: #14161B;");
+      expect(html).toContain("--fg: #F3F4F6;");
+      expect(html).toContain("--surface-mute-hover: #EAEDF2;");
+      expect(html).toContain("--surface-mute-hover: #222630;");
+      expect(html).toContain("--accent: #2B4C7E;");
       expect(html).toContain("--accent-bg: #1D2230;");
-      expect(html).toContain("--accent-bg: #0E7490;");
-      expect(html).toContain("--accent-bg-hover: #0C7E9C;");
-      expect(html).toContain("--accent-ring: rgba(14, 116, 144, 0.18);");
-      expect(html).toContain("--accent-ring: rgba(34, 211, 238, 0.24);");
-      expect(html).toContain("rgba(14, 116, 144, 0.42)");
+      expect(html).toContain("--accent-bg: #2F5284;");
+      expect(html).toContain("--accent-bg-hover: #3B629B;");
+      expect(html).toContain("--accent-ring: rgba(43, 76, 126, 0.18);");
+      expect(html).toContain("--accent-ring: rgba(147, 177, 216, 0.24);");
+      expect(html).toContain("rgba(47, 82, 132, 0.40)");
+      expect(html).toContain("rgba(59, 98, 155, 0.48)");
       expect(html).toContain("height: var(--titlebar-h, 44px);");
       expect(html).not.toContain("filter: blur(95px)");
       expect(html).not.toContain('class="ambient"');
       expect(html).toContain("max-height: 140px;");
-      expect(html).toContain("--accent: #22D3EE;");
+      expect(html).toContain("--accent: #93B1D8;");
       expect(html).not.toContain("--accent: #a594f9;");
       expect(html).not.toContain("--accent: #5B45C2;");
       expect(html).not.toContain("--accent: #a78bfa;");
@@ -328,9 +333,9 @@ describe("desktop native shell UI polish contracts", () => {
     expect(setBgSpy).not.toHaveBeenCalledWith("#00000000");
 
     applyWindowMaterialTo(fakeWinForMaterial, { dark: true, skin: "arc", glassEnabled: true });
-    expect(setBgSpy).toHaveBeenCalledWith("#111110");
+    expect(setBgSpy).toHaveBeenCalledWith("#121110");
     applyWindowMaterialTo(fakeWinForMaterial, { dark: false, skin: "baseline", glassEnabled: true });
-    expect(setBgSpy).toHaveBeenCalledWith("#F8FAFC");
+    expect(setBgSpy).toHaveBeenCalledWith("#F7F9F8");
 
     // buildMainWindowBaseOptions resolves background color from dark + skin when backgroundColor is omitted
     const arcDarkOpts = buildMainWindowBaseOptions({
@@ -340,7 +345,7 @@ describe("desktop native shell UI polish contracts", () => {
       skin: "arc",
       glassEnabled: true,
     });
-    expect(arcDarkOpts.backgroundColor).toBe("#111110");
+    expect(arcDarkOpts.backgroundColor).toBe("#121110");
     const baselineLightOpts = buildMainWindowBaseOptions({
       staticDir: join(root, "static"),
       baseDir: join(root, "dist"),
@@ -348,7 +353,7 @@ describe("desktop native shell UI polish contracts", () => {
       skin: "baseline",
       glassEnabled: true,
     });
-    expect(baselineLightOpts.backgroundColor).toBe("#F8FAFC");
+    expect(baselineLightOpts.backgroundColor).toBe("#F7F9F8");
 
     // 3) setupWindowRevealFallback reveals window via timer if ready-to-show stalls, and stays idempotent
     vi.useFakeTimers();
@@ -602,7 +607,7 @@ describe("desktop native shell UI polish contracts", () => {
     const optsWithBounds = buildMainWindowBaseOptions({
       staticDir: join(root, "static"),
       baseDir: join(root, "dist"),
-      backgroundColor: "#121620",
+      backgroundColor: "#121418",
       dark: true,
       glassEnabled: true,
       bounds: { x: 120, y: 80, width: 1100, height: 760 },

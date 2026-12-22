@@ -33,16 +33,16 @@ const SKIN_CHROME: Record<
   Record<Theme, { surface: string; pageBg: string; border: string; accent: string; accentSoft: string; fg: string }>
 > = {
   aurora: {
-    light: { surface: "#FFFFFF", pageBg: "#F8F9FB", border: "rgba(20, 24, 36, 0.145)", accent: "#0E7490", accentSoft: "rgba(14, 116, 144, 0.09)", fg: "#333C4F" },
-    dark: { surface: "#181D2A", pageBg: "#121620", border: "rgba(255, 255, 255, 0.16)", accent: "#22D3EE", accentSoft: "rgba(34, 211, 238, 0.13)", fg: "#CDD4E3" },
+    light: { surface: "#FFFFFF", pageBg: "#F8F8FA", border: "rgba(18, 20, 26, 0.14)", accent: "#2B4C7E", accentSoft: "rgba(43, 76, 126, 0.085)", fg: "#373C47" },
+    dark: { surface: "#181B21", pageBg: "#121418", border: "rgba(255, 255, 255, 0.15)", accent: "#93B1D8", accentSoft: "rgba(147, 177, 216, 0.12)", fg: "#C8CDD6" },
   },
   arc: {
-    light: { surface: "#FFFFFF", pageBg: "#FAF9F5", border: "rgba(0, 0, 0, 0.13)", accent: "#C2410C", accentSoft: "rgba(194, 65, 12, 0.08)", fg: "#3A3A38" },
-    dark: { surface: "#141413", pageBg: "#111110", border: "rgba(255, 255, 255, 0.13)", accent: "#F97316", accentSoft: "rgba(249, 115, 22, 0.13)", fg: "#C8C8C3" },
+    light: { surface: "#FFFFFF", pageBg: "#FAF8F5", border: "rgba(0, 0, 0, 0.13)", accent: "#8C5A2B", accentSoft: "rgba(140, 90, 43, 0.085)", fg: "#3D3935" },
+    dark: { surface: "#1A1816", pageBg: "#121110", border: "rgba(255, 255, 255, 0.13)", accent: "#D8B27A", accentSoft: "rgba(216, 178, 122, 0.12)", fg: "#CAC5BD" },
   },
   baseline: {
-    light: { surface: "#FFFFFF", pageBg: "#F8FAFC", border: "rgba(15, 23, 42, 0.16)", accent: "#2563EB", accentSoft: "rgba(37, 99, 235, 0.10)", fg: "#334155" },
-    dark: { surface: "#182235", pageBg: "#0F172A", border: "rgba(148, 163, 184, 0.28)", accent: "#60A5FA", accentSoft: "rgba(96, 165, 250, 0.15)", fg: "#CBD5E1" },
+    light: { surface: "#FFFFFF", pageBg: "#F7F9F8", border: "rgba(15, 23, 42, 0.16)", accent: "#1B5E4B", accentSoft: "rgba(27, 94, 75, 0.085)", fg: "#33423D" },
+    dark: { surface: "#181E1C", pageBg: "#111514", border: "rgba(148, 163, 184, 0.28)", accent: "#7CC6AE", accentSoft: "rgba(124, 198, 174, 0.12)", fg: "#C5D1CC" },
   },
 };
 

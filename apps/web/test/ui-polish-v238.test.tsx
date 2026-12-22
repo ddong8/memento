@@ -141,19 +141,19 @@ describe("v1.0.238 UI, UX & Palette Polish", () => {
 
   it("separates center canvas from sidebar surfaces and neutralizes primary/nav/avatar chrome across Aurora/Arc/Baseline", () => {
     const css = readSrc("app/globals.css");
-    // Aurora Light: crisp architectural mist canvas vs deeper sidebar, obsidian primary CTA
-    expect(css).toContain("--aurora-bg: #F8F9FB;");
-    expect(css).toContain("--aurora-sidebar: #F1F3F7;");
-    expect(css).toContain("--aurora-primary-grad: #141923;");
-    expect(css).toContain("--aurora-send-bg: #181C28;");
+    // Aurora Light: crisp obsidian titanium canvas vs deeper sidebar, obsidian primary CTA
+    expect(css).toContain("--aurora-bg: #F8F8FA;");
+    expect(css).toContain("--aurora-sidebar: #F2F3F5;");
+    expect(css).toContain("--aurora-primary-grad: #181A20;");
+    expect(css).toContain("--aurora-send-bg: #181A20;");
     expect(css).toContain("--aurora-nav-active-bg:");
     expect(css).toContain("--aurora-avatar-bg:");
 
-    // Aurora Dark: distinct canvas (#121620) vs deeper sidebar (#0C0F17) and crisp light send pill
-    expect(css).toContain("--aurora-bg: #121620;");
-    expect(css).toContain("--aurora-sidebar: #0C0F17;");
-    expect(css).toContain("--aurora-send-bg: #F2F4F8;");
-    expect(css).toContain("--aurora-send-fg: #111520;");
+    // Aurora Dark: distinct canvas (#121418) vs deeper sidebar (#0C0D10) and crisp light send pill
+    expect(css).toContain("--aurora-bg: #121418;");
+    expect(css).toContain("--aurora-sidebar: #0C0D10;");
+    expect(css).toContain("--aurora-send-bg: #F3F4F6;");
+    expect(css).toContain("--aurora-send-fg: #121418;");
 
     // Sidebar strips cramped "AI 编程记忆" subtitle and uses neutral active nav styling
     const sidebarSrc = readSrc("components/layout/Sidebar.tsx");
@@ -317,7 +317,7 @@ describe("v1.0.238 UI, UX & Palette Polish", () => {
     const css = readSrc("app/globals.css");
     // 1) All 3 skins use calm neutral user bubbles (zero bright orange/blue blocks) + container queries & Windows compact inspector bar
     expect(css).toContain("--aurora-user-bubble: #F3F2EC;");
-    expect(css).toContain("--aurora-primary-grad: #262320;");
+    expect(css).toContain("--aurora-primary-grad: #23201D;");
     expect(css).toContain("--aurora-user-bubble: #F1F5F9;");
     expect(css).toContain("container-name: asksummary;");
     expect(css).toContain("@container asksummary (min-width: 640px)");

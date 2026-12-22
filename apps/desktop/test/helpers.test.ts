@@ -369,24 +369,24 @@ describe("desktop theme persistence, context menu dedup, and server switch helpe
       expect(resolveEffectiveDarkTheme("system", false)).toBe(false);
 
       // Default skin (aurora) backward-compatible 1-arg signature
-      expect(resolveWindowBackgroundColor(true)).toBe("#121620");
-      expect(resolveWindowBackgroundColor(false)).toBe("#F8F9FB");
+      expect(resolveWindowBackgroundColor(true)).toBe("#121418");
+      expect(resolveWindowBackgroundColor(false)).toBe("#F8F8FA");
 
       // All 3 skins x light/dark (boolean and "dark"|"light" theme forms)
-      expect(resolveWindowBackgroundColor(true, "aurora")).toBe("#121620");
-      expect(resolveWindowBackgroundColor(false, "aurora")).toBe("#F8F9FB");
-      expect(resolveWindowBackgroundColor("dark", "aurora")).toBe("#121620");
-      expect(resolveWindowBackgroundColor("light", "aurora")).toBe("#F8F9FB");
+      expect(resolveWindowBackgroundColor(true, "aurora")).toBe("#121418");
+      expect(resolveWindowBackgroundColor(false, "aurora")).toBe("#F8F8FA");
+      expect(resolveWindowBackgroundColor("dark", "aurora")).toBe("#121418");
+      expect(resolveWindowBackgroundColor("light", "aurora")).toBe("#F8F8FA");
 
-      expect(resolveWindowBackgroundColor(true, "arc")).toBe("#111110");
-      expect(resolveWindowBackgroundColor(false, "arc")).toBe("#FAF9F5");
-      expect(resolveWindowBackgroundColor("dark", "arc")).toBe("#111110");
-      expect(resolveWindowBackgroundColor("light", "arc")).toBe("#FAF9F5");
+      expect(resolveWindowBackgroundColor(true, "arc")).toBe("#121110");
+      expect(resolveWindowBackgroundColor(false, "arc")).toBe("#FAF8F5");
+      expect(resolveWindowBackgroundColor("dark", "arc")).toBe("#121110");
+      expect(resolveWindowBackgroundColor("light", "arc")).toBe("#FAF8F5");
 
-      expect(resolveWindowBackgroundColor(true, "baseline")).toBe("#0F172A");
-      expect(resolveWindowBackgroundColor(false, "baseline")).toBe("#F8FAFC");
-      expect(resolveWindowBackgroundColor("dark", "baseline")).toBe("#0F172A");
-      expect(resolveWindowBackgroundColor("light", "baseline")).toBe("#F8FAFC");
+      expect(resolveWindowBackgroundColor(true, "baseline")).toBe("#111514");
+      expect(resolveWindowBackgroundColor(false, "baseline")).toBe("#F7F9F8");
+      expect(resolveWindowBackgroundColor("dark", "baseline")).toBe("#111514");
+      expect(resolveWindowBackgroundColor("light", "baseline")).toBe("#F7F9F8");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

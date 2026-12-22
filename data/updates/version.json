@@ -1,26 +1,25 @@
 {
-  "version": "1.0.234",
-  "title": "Memento v1.0.234",
-  "release_notes_version": "1.0.235",
+  "version": "1.0.235",
+  "title": "Memento v1.0.235",
   "release_notes": "1) 服务端、数据库与向量服务深度提速及安全加固：修复大文件流 etag 整包缓冲 OOM 隐患，补齐 MEMENTO_REMOTE_EXEC=0 对蓝图生成/任务/计划的全部拦截并将任务审批升级为确认页 POST；上线迁移 017 补齐知识图谱索引、message_audit 极小部分索引与 fillfactor=80、LZ4 压缩，会话时间线改增量追加合并并优化短词检索与批量向量写入，Embedding 服务支持批量切片与 HTTP/1.1 Keep-Alive。\n2) Web、Desktop 与 Mobile 全端减重及稳定性跃升：消除 /ask 冷启重复 capabilities/quotas 请求与长会话 O(N²) 渲染膨胀，彻底移除 19.2MB sharp/libvips 并拆分 rehype-raw 与代码高亮；桌面端裁剪 49MB 无用语言包与 8.2MB sourcemap、开启构建压缩并跳过冷启动 handoff 二次加载；移动端修复断网超 18 秒卡死错误页、修复 iOS 后台轮询反加速与软键盘重建脚本，开启 Android APK .so/bundle 压缩与 R8 优化。\n3) Daemon、Core、MCP 与 CI/K8s 全链路加速：修复 AskStream 首包断流与 codex_app 孤儿进程/EPIPE/启动超时，消除空闲 HTTP 心跳与 304 磁盘哈希风暴，为流式 chunk 加 40ms 合帧并优化 Quotas 缓存与 MCP memory_recall 下推过滤；修复 embedded-pg 缓存命中重编与 CI 临时库提速，完善 K8s HPA/连接池/限流源 IP 与监控网络策略。",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.234-win-x64.zip",
-      "size": 223297424,
-      "sha256": "ccd7f87c557e1301efb1d0aa7768d33311ebba48984e3b53be6a562f38480a2f",
-      "sha512": "2NvmijaK2Dyk1lIxjx5UbIzdmsROe15TK9wBQhYP6Mv+X2MDNozRLfZX7MAXbjehr8yNUMA3uxwvaI0cM8uxWQ=="
+      "asset_name": "Memento-1.0.235-win-x64.zip",
+      "size": 205464415,
+      "sha256": "580cbd92cec88261f27825e58b2508f7fe305508872be9b60809bf3a7d149dfc",
+      "sha512": "5riZPztJ1xI5T4EJji/ArRIRtZMxZb2ay3DItMNC4VMe0u47AnlYnXVCd5I7ekqGaovynXA+48GqcfLetooidA=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.234-mac-arm64.zip",
-      "size": 213870642,
-      "sha256": "cdc2cc5837807bcea547ba18d7af22e42588a98775e444812b8f7c5368a3b8ed",
-      "sha512": "7/UokkmX1KTL2BV2a7bINYgLTalJ5vyRGTEQgt55xmcYVAVQZbqC7h4RyBkvHInGW1mhhmvQm2GRMkh2/+gWjg=="
+      "asset_name": "Memento-1.0.235-mac-arm64.zip",
+      "size": 188116750,
+      "sha256": "debcbaa7a37b696cc3544584d6941c13a10c276cb05735daad4022212fded6a6",
+      "sha512": "Go7I6IlMD8M82PefHYEG08bkit4bD9HYXHPF099WXqI0gXeATb6U5SALhHZVSBNAQOsHJmPghJah2zM48NpymA=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.234-linux-x64.tar.gz",
-      "size": 186091851,
-      "sha256": "c109abfc2a6f4e1dd59842bd9726fcb5cebd3430be482405037f3341b2469946",
-      "sha512": "/rm79JLaRov+RmLhFcQ8YFXavtLVoY2uGrKf70fCqc+leYydpeQ9kIpFCZY6v2lWRYW29h5CUNe3HhBOXNsSdg=="
+      "asset_name": "Memento-1.0.235-linux-x64.tar.gz",
+      "size": 162065805,
+      "sha256": "ebafb05e676bd4c7dc03a026777aa101d024aa4ed6ff3bcee3bcb95d3ad9f65b",
+      "sha512": "0IdOi0yVGzpz4bY/X3vZrk6M2OupqyXaa3Bno8V7CpnbYvz9/GOUsYDPtJCbhOpJeWWzEmRSEIfH+s89zeBsQA=="
     }
   }
 }

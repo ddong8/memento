@@ -3,14 +3,14 @@
   --muted: var(--aurora-fg3);
   --paper: var(--aurora-surface-solid);
   --line: var(--aurora-border);
-  --accent: #1D4ED8;
+  --accent: #0E7490;
   --tint: color-mix(in srgb, var(--accent) 8%, var(--paper));
   --gutter: clamp(20px, 5vw, 64px);
   --bar: 74px;
   color: var(--ink);
   padding-top: var(--bar);
 }
-:global([data-theme="dark"]) .page { --accent: #60A5FA; }
+:global([data-theme="dark"]) .page { --accent: #22D3EE; }
 .page section { scroll-margin-top: var(--bar); }
 .page h2 { text-wrap: balance; }
 .page button { cursor: pointer; }
@@ -59,7 +59,7 @@
   background: var(--ink);
   color: var(--paper);
 }
-.login:hover { background: #1E40AF; color: white; }
+.login:hover { background: #155E75; color: white; }
 .intro { background: var(--paper); }
 .hero {
   display: grid;
@@ -102,12 +102,12 @@
   color: var(--ink);
 }
 .actions a:first-child {
-  background: #1D4ED8;
+  background: #0E7490;
   color: white;
   border-color: transparent;
-  box-shadow: 0 5px 14px -4px rgba(29, 78, 216, 0.34);
+  box-shadow: 0 5px 14px -4px rgba(14, 116, 144, 0.34);
 }
-.actions a:first-child:hover { background: #1E40AF; }
+.actions a:first-child:hover { background: #155E75; }
 .actions a:last-child:hover { border-color: var(--accent); color: var(--accent); }
 .copy small { display: block; font-size: 13px; color: var(--muted); }
 .loop { width: 106%; max-width: none; height: auto; justify-self: center; pointer-events: none; }
@@ -280,7 +280,7 @@
   background: rgba(255, 255, 255, 0.025);
 }
 .downloadTile:hover {
-  background: rgba(56, 189, 248, 0.14);
+  background: rgba(34, 211, 238, 0.14);
 }
 .downloadAction {
   color: rgba(241, 245, 249, 0.76);
@@ -292,5 +292,5 @@
   transition: color 150ms ease;
 }
 .downloadTile:hover .downloadAction {
-  color: #7DD3FC;
+  color: #67E8F9;
 }

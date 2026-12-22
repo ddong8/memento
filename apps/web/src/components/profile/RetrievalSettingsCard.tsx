@@ -289,9 +289,11 @@ export function RetrievalSettingsCard() {
               <span
                 className="text-[11px] font-medium px-2 py-0.5 rounded-full"
                 style={{
-                  background: rrEnabled ? "rgba(16,185,129,0.14)" : "var(--aurora-chip)",
-                  color: rrEnabled ? "#059669" : "var(--aurora-fg4)",
-                  border: rrEnabled ? "1px solid rgba(16,185,129,0.3)" : "1px solid var(--aurora-border)",
+                  background: rrEnabled ? "var(--aurora-success-soft)" : "var(--aurora-chip)",
+                  color: rrEnabled ? "var(--aurora-success)" : "var(--aurora-fg4)",
+                  border: rrEnabled
+                    ? "1px solid color-mix(in srgb, var(--aurora-success) 28%, transparent)"
+                    : "1px solid var(--aurora-border)",
                 }}
               >
                 {rrEnabled
@@ -488,13 +490,15 @@ export function RetrievalSettingsCard() {
           <div
             className="p-3 rounded-xl border text-xs leading-relaxed"
             style={{
-              background: rrTestResult.success ? "rgba(16,185,129,0.08)" : "rgba(239,68,68,0.08)",
-              borderColor: rrTestResult.success ? "rgba(16,185,129,0.28)" : "rgba(239,68,68,0.28)",
+              background: rrTestResult.success ? "var(--aurora-success-soft)" : "var(--aurora-danger-soft)",
+              borderColor: rrTestResult.success
+                ? "color-mix(in srgb, var(--aurora-success) 28%, transparent)"
+                : "color-mix(in srgb, var(--aurora-danger) 28%, transparent)",
             }}
           >
             {rrTestResult.success ? (
               <div className="space-y-1">
-                <div className="flex items-center justify-between gap-2 font-semibold text-emerald-600 dark:text-emerald-400">
+                <div className="flex items-center justify-between gap-2 font-semibold text-[var(--aurora-success)]">
                   <span>重排服务连通正常{rrTestResult.order_correct ? "（排序校验通过）" : ""}</span>
                   <span className="font-mono text-[11px]">{rrTestResult.latency_ms} ms</span>
                 </div>
@@ -502,13 +506,13 @@ export function RetrievalSettingsCard() {
                   相关段得分 {rrTestResult.top_score ?? "—"} · 无关段得分 {rrTestResult.bottom_score ?? "—"}
                 </div>
                 {!rrEnabled && (
-                  <div className="text-[11px] text-amber-600 dark:text-amber-400">
+                  <div className="text-[11px] text-[var(--aurora-warn)]">
                     当前开关未开启：打开上方重排开关并点击保存后才会对检索生效。
                   </div>
                 )}
               </div>
             ) : (
-              <div className="text-rose-600 dark:text-rose-400">{rrTestResult.error || "重排测试失败"}</div>
+              <div className="text-[var(--aurora-danger)]">{rrTestResult.error || "重排测试失败"}</div>
             )}
           </div>
         )}
@@ -523,12 +527,18 @@ export function RetrievalSettingsCard() {
               <span
                 className="text-[11px] font-medium px-2 py-0.5 rounded-full"
                 style={{
-                  background: embEnabled || sysDefault?.embedding_configured ? "rgba(16,185,129,0.14)" : "rgba(217,119,6,0.12)",
-                  color: embEnabled || sysDefault?.embedding_configured ? "#059669" : "#d97706",
+                  background:
+                    embEnabled || sysDefault?.embedding_configured
+                      ? "var(--aurora-success-soft)"
+                      : "var(--aurora-warn-soft)",
+                  color:
+                    embEnabled || sysDefault?.embedding_configured
+                      ? "var(--aurora-success)"
+                      : "var(--aurora-warn)",
                   border:
                     embEnabled || sysDefault?.embedding_configured
-                      ? "1px solid rgba(16,185,129,0.3)"
-                      : "1px solid rgba(217,119,6,0.3)",
+                      ? "1px solid color-mix(in srgb, var(--aurora-success) 28%, transparent)"
+                      : "1px solid color-mix(in srgb, var(--aurora-warn) 28%, transparent)",
                 }}
               >
                 {embEnabled
@@ -716,24 +726,26 @@ export function RetrievalSettingsCard() {
           <div
             className="p-3 rounded-xl border text-xs leading-relaxed"
             style={{
-              background: embTestResult.success ? "rgba(16,185,129,0.08)" : "rgba(239,68,68,0.08)",
-              borderColor: embTestResult.success ? "rgba(16,185,129,0.28)" : "rgba(239,68,68,0.28)",
+              background: embTestResult.success ? "var(--aurora-success-soft)" : "var(--aurora-danger-soft)",
+              borderColor: embTestResult.success
+                ? "color-mix(in srgb, var(--aurora-success) 28%, transparent)"
+                : "color-mix(in srgb, var(--aurora-danger) 28%, transparent)",
             }}
           >
             {embTestResult.success ? (
               <div className="space-y-1">
-                <div className="flex items-center justify-between gap-2 font-semibold text-emerald-600 dark:text-emerald-400">
+                <div className="flex items-center justify-between gap-2 font-semibold text-[var(--aurora-success)]">
                   <span>向量服务连通正常（维度 {embTestResult.dim} / {embTestResult.expected_dim} 匹配）</span>
                   <span className="font-mono text-[11px]">{embTestResult.latency_ms} ms</span>
                 </div>
                 {!embEnabled && (
-                  <div className="text-[11px] text-amber-600 dark:text-amber-400">
+                  <div className="text-[11px] text-[var(--aurora-warn)]">
                     当前开关未开启：打开上方向量开关并点击保存后才会启用此配置。
                   </div>
                 )}
               </div>
             ) : (
-              <div className="text-rose-600 dark:text-rose-400">{embTestResult.error || "向量服务测试失败"}</div>
+              <div className="text-[var(--aurora-danger)]">{embTestResult.error || "向量服务测试失败"}</div>
             )}
           </div>
         )}
@@ -743,14 +755,14 @@ export function RetrievalSettingsCard() {
       <div className="pt-4 border-t border-[var(--aurora-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="text-[11px] text-[var(--aurora-fg4)]">
           {saveError ? (
-            <span className="text-rose-600 dark:text-rose-400">{saveError}</span>
+            <span className="text-[var(--aurora-danger)]">{saveError}</span>
           ) : (
             <span>密钥服务端加密存储；保存后自动刷新检索缓存并即时生效。</span>
           )}
         </div>
         <div className="flex items-center gap-3 justify-end">
           {saveSuccess && (
-            <span className="text-xs text-emerald-600 font-medium flex items-center gap-1">
+            <span className="text-xs text-[var(--aurora-success)] font-medium flex items-center gap-1">
               <Icon name="check" size={14} />
               检索增强配置已生效
             </span>

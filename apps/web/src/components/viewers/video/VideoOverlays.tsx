@@ -165,8 +165,8 @@ export function VideoOverlays({
       {/* Dynamic Long Press Speed Indicator Banner (0.5x Slow / 2.0x Fast) */}
       {isLongPressing2x && (
         <div className="absolute top-4 inset-x-0 flex items-center justify-center pointer-events-none z-30">
-          <div className="flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-black/85 border border-amber-400/40 text-white text-xs font-semibold backdrop-blur-md shadow-2xl animate-pulse">
-            <span className="text-amber-400 font-bold">
+          <div className="flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-black/85 border border-[color-mix(in_srgb,var(--aurora-warn)_55%,transparent)] text-white text-xs font-semibold backdrop-blur-md shadow-2xl animate-pulse">
+            <span className="text-[color-mix(in_srgb,var(--aurora-warn)_60%,white)] font-bold">
               {longPressSpeed === 0.5 ? "0.5x" : "2.0x"}
             </span>
             <span>{longPressSpeed === 0.5 ? vp.longPressSlow : vp.longPressFast}</span>
@@ -210,7 +210,7 @@ export function VideoOverlays({
                 onEnterFullscreenAndPlay();
               }}
             >
-              <div className="w-7 h-7 rounded-full bg-white flex items-center justify-center text-neutral-950 shadow-sm shrink-0">
+              <div className="w-7 h-7 rounded-full bg-white flex items-center justify-center text-black shadow-sm shrink-0">
                 <Icon name="play" size={14} className="ml-0.5 fill-current" />
               </div>
               <span className="text-xs font-semibold tracking-wide select-none whitespace-nowrap">
@@ -224,7 +224,7 @@ export function VideoOverlays({
       {/* Fallback Error Overlay */}
       {hasError && (
         <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-black/90 z-10 backdrop-blur-xs">
-          <Icon name="alert_circle" size={48} className="text-amber-400 mb-3" />
+          <Icon name="alert_circle" size={48} className="text-[color-mix(in_srgb,var(--aurora-warn)_60%,white)] mb-3" />
           <h4 className="text-white font-medium text-sm mb-1">
             {localPath ? vp.cannotDecodeLocal : vp.cannotDecodeEmbed}
           </h4>
@@ -236,7 +236,7 @@ export function VideoOverlays({
               <button
                 type="button"
                 onClick={onExternalOpen}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white text-neutral-950 text-xs font-semibold hover:bg-white/90 transition-colors shadow-sm"
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white text-black text-xs font-semibold hover:bg-white/90 transition-colors shadow-sm"
               >
                 <Icon name="play" size={16} className="fill-current" />
                 <span>{vp.openSystemPlayer}</span>
@@ -285,7 +285,7 @@ export function VideoOverlays({
         aria-label={isScreenLocked ? vp.unlockTouch : vp.lockTouch}
         className={`memento-touch-target absolute left-3.5 top-1/2 -translate-y-1/2 z-35 p-2 rounded-full backdrop-blur-md border transition-[opacity,transform,background-color] ${
           isScreenLocked
-            ? "bg-amber-500/85 border-amber-300 text-black shadow-2xl scale-110"
+            ? "bg-[color-mix(in_srgb,var(--aurora-warn)_65%,white)] border-[color-mix(in_srgb,var(--aurora-warn)_40%,white)] text-black shadow-2xl scale-110"
             : showControls || !isPlaying
             ? "bg-black/60 border-white/20 text-white/80 hover:text-white"
             : "opacity-0 pointer-events-none"

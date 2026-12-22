@@ -140,12 +140,12 @@ export function VideoControlsBar({
             style={{ width: `${Math.min(100, Math.max(0, bufferedProgress))}%` }}
           />
           <div
-            className="absolute left-0 top-0 bottom-0 bg-white rounded-full transition-[width]"
+            className="absolute left-0 top-0 bottom-0 bg-[var(--aurora-accent)] rounded-full transition-[width]"
             style={{ width: `${(currentTime / (duration || 1)) * 100}%` }}
           />
           {duration > 0 && abLoop.a !== null && (
             <div
-              className="absolute top-0 bottom-0 bg-amber-400/50 rounded-xs transition-[width,left]"
+              className="absolute top-0 bottom-0 bg-[color-mix(in_srgb,var(--aurora-warn)_65%,white)] opacity-55 rounded-xs transition-[width,left]"
               style={{
                 left: `${(abLoop.a / duration) * 100}%`,
                 width: `${(Math.max(0, (abLoop.b ?? currentTime) - abLoop.a) / duration) * 100}%`,
@@ -155,13 +155,13 @@ export function VideoControlsBar({
         </div>
         {duration > 0 && abLoop.a !== null && (
           <div
-            className="absolute top-1/2 -translate-y-1/2 w-1.5 h-3.5 bg-amber-400 rounded-xs pointer-events-none z-15 shadow-sm"
+            className="absolute top-1/2 -translate-y-1/2 w-1.5 h-3.5 bg-[color-mix(in_srgb,var(--aurora-warn)_65%,white)] rounded-xs pointer-events-none z-15 shadow-sm"
             style={{ left: `${(abLoop.a / duration) * 100}%` }}
           />
         )}
         {duration > 0 && abLoop.b !== null && (
           <div
-            className="absolute top-1/2 -translate-y-1/2 w-1.5 h-3.5 bg-amber-400 rounded-xs pointer-events-none z-15 shadow-sm"
+            className="absolute top-1/2 -translate-y-1/2 w-1.5 h-3.5 bg-[color-mix(in_srgb,var(--aurora-warn)_65%,white)] rounded-xs pointer-events-none z-15 shadow-sm"
             style={{ left: `${(abLoop.b / duration) * 100}%` }}
           />
         )}
@@ -233,8 +233,8 @@ export function VideoControlsBar({
               aria-label={audioBoost ? vp.boostDisableAria : vp.boostEnableAria}
               className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold tracking-tight whitespace-nowrap shrink-0 transition-colors ${
                 audioBoost
-                  ? "bg-amber-400 text-black shadow-xs ring-1 ring-amber-300"
-                  : "text-white/50 hover:text-white/90 hover:bg-white/10"
+                  ? "bg-[color-mix(in_srgb,var(--aurora-warn)_65%,white)] text-black shadow-xs ring-1 ring-[color-mix(in_srgb,var(--aurora-warn)_45%,white)]"
+                  : "text-white/60 hover:text-white/90 hover:bg-white/10"
               }`}
             >
               {audioBoost ? "200%" : "BOOST"}
@@ -280,7 +280,9 @@ export function VideoControlsBar({
                     }`}
                   >
                     <span>720P {vp.qualitySmooth}</span>
-                    <span className="text-[10px] text-emerald-400 font-mono">{vp.quality720Desc}</span>
+                    <span className="text-[10px] text-[color-mix(in_srgb,var(--aurora-success)_65%,white)] font-mono">
+                      {vp.quality720Desc}
+                    </span>
                   </button>
                 </div>
               )}
@@ -319,10 +321,10 @@ export function VideoControlsBar({
               type="button"
               onClick={onToggleSubtitles}
               aria-label={subtitlesVisible ? vp.disableSubtitles : vp.enableSubtitles}
-              className={`hidden sm:inline-block px-2 py-0.5 rounded text-[11px] font-bold font-mono transition-colors ${
+              className={`hidden sm:inline-block px-2 py-0.5 rounded text-[11px] font-bold font-mono border transition-colors ${
                 subtitlesVisible
-                  ? "bg-white text-neutral-950 font-semibold hover:bg-white/90 shadow-xs"
-                  : "bg-white/10 hover:bg-white/20 text-white/70"
+                  ? "bg-[color-mix(in_srgb,var(--aurora-accent)_24%,black)] text-[color-mix(in_srgb,var(--aurora-accent)_55%,white)] border-[color-mix(in_srgb,var(--aurora-accent)_55%,transparent)] font-semibold hover:bg-[color-mix(in_srgb,var(--aurora-accent)_32%,black)] shadow-xs"
+                  : "border-transparent bg-white/10 hover:bg-white/20 text-white/75"
               }`}
             >
               CC
@@ -342,10 +344,10 @@ export function VideoControlsBar({
             type="button"
             onClick={onToggleAbPoint}
             aria-label={vp.abLoopAria}
-            className={`hidden md:flex p-1.5 rounded-lg transition-colors items-center gap-1 ${
+            className={`hidden md:flex p-1.5 rounded-lg border transition-colors items-center gap-1 ${
               abLoop.a !== null
-                ? "text-amber-400 bg-amber-400/20 font-semibold"
-                : "text-white/80 hover:text-white hover:bg-white/10"
+                ? "text-[color-mix(in_srgb,var(--aurora-warn)_55%,white)] bg-[color-mix(in_srgb,var(--aurora-warn)_22%,black)] border-[color-mix(in_srgb,var(--aurora-warn)_48%,transparent)] font-semibold"
+                : "border-transparent text-white/80 hover:text-white hover:bg-white/10"
             }`}
           >
             <Icon name="repeat" size={14} />
@@ -358,10 +360,10 @@ export function VideoControlsBar({
             type="button"
             onClick={onCycleFilterMode}
             aria-label={vp.switchFilterAria}
-            className={`hidden md:flex p-1.5 rounded-lg transition-colors items-center gap-1 ${
+            className={`hidden md:flex p-1.5 rounded-lg border transition-colors items-center gap-1 ${
               filterMode !== "normal"
-                ? "text-amber-400 bg-amber-400/20 font-semibold shadow-xs"
-                : "text-white/80 hover:text-white hover:bg-white/10"
+                ? "text-[color-mix(in_srgb,var(--aurora-warn)_55%,white)] bg-[color-mix(in_srgb,var(--aurora-warn)_22%,black)] border-[color-mix(in_srgb,var(--aurora-warn)_48%,transparent)] font-semibold shadow-xs"
+                : "border-transparent text-white/80 hover:text-white hover:bg-white/10"
             }`}
           >
             <Icon name="sliders" size={16} />
@@ -400,10 +402,10 @@ export function VideoControlsBar({
               type="button"
               onClick={onToggleLandscapeRotation}
               aria-label={isLandscapeRotated ? vp.switchPortrait : vp.switchLandscape}
-              className={`memento-touch-target flex min-h-[36px] min-w-[36px] sm:min-h-[32px] sm:min-w-[32px] items-center justify-center gap-1 px-2 rounded-lg transition-colors shrink-0 ${
+              className={`memento-touch-target flex min-h-[36px] min-w-[36px] sm:min-h-[32px] sm:min-w-[32px] items-center justify-center gap-1 px-2 rounded-lg border transition-colors shrink-0 ${
                 isLandscapeRotated
-                  ? "bg-white text-neutral-950 hover:bg-white/90 font-semibold"
-                  : "text-white/85 hover:text-white hover:bg-white/10"
+                  ? "bg-[color-mix(in_srgb,var(--aurora-accent)_24%,black)] text-[color-mix(in_srgb,var(--aurora-accent)_55%,white)] border-[color-mix(in_srgb,var(--aurora-accent)_55%,transparent)] hover:bg-[color-mix(in_srgb,var(--aurora-accent)_32%,black)] font-semibold"
+                  : "border-transparent text-white/85 hover:text-white hover:bg-white/10"
               }`}
             >
               <Icon

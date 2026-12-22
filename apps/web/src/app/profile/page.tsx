@@ -376,7 +376,7 @@ function AccountTab() {
               fontSize: 28,
               fontWeight: 600,
               flexShrink: 0,
-              boxShadow: "0 4px 14px -4px rgba(15, 23, 42, 0.18)",
+              boxShadow: "var(--aurora-card-shadow)",
               border: "2px solid var(--aurora-border)",
             }}
           >
@@ -390,18 +390,7 @@ function AccountTab() {
               (user.name || user.email)[0]?.toUpperCase() || "?"
             )}
             {uploadingAvatar && (
-              <div
-                style={{
-                  position: "absolute",
-                  inset: 0,
-                  background: "rgba(0,0,0,0.5)",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  color: "#fff",
-                  fontSize: 11,
-                }}
-              >
+              <div className="absolute inset-0 bg-black/50 flex items-center justify-center text-white text-[11px]">
                 <Icon name="refresh" size={18} style={{ animation: "spin 1s linear infinite" }} />
               </div>
             )}
@@ -434,7 +423,7 @@ function AccountTab() {
                   icon="trash"
                   onClick={handleRemoveAvatar}
                   disabled={uploadingAvatar}
-                  style={{ color: "#DC2626" }}
+                  style={{ color: "var(--aurora-danger)" }}
                 >
                   {t.profile.removeAvatar}
                 </Btn>
@@ -493,8 +482,9 @@ function AccountTab() {
               padding: "8px 12px",
               borderRadius: 8,
               fontSize: 12,
-              background: profileMsg.type === "success" ? "rgba(16,185,129,0.12)" : "rgba(239,68,68,0.12)",
-              color: profileMsg.type === "success" ? "#10B981" : "#DC2626",
+              background: profileMsg.type === "success" ? "var(--aurora-success-soft)" : "var(--aurora-danger-soft)",
+              border: `1px solid color-mix(in srgb, ${profileMsg.type === "success" ? "var(--aurora-success)" : "var(--aurora-danger)"} 28%, transparent)`,
+              color: profileMsg.type === "success" ? "var(--aurora-success)" : "var(--aurora-danger)",
               display: "flex",
               alignItems: "center",
               gap: 6,
@@ -593,7 +583,7 @@ function AccountTab() {
                   setImportFile(null);
                   if (fileInputRef.current) fileInputRef.current.value = "";
                 }}
-                className="ml-0.5 inline-flex items-center justify-center min-w-[24px] min-h-[24px] rounded hover:bg-black/5 dark:hover:bg-white/10 text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] cursor-pointer"
+                className="ml-0.5 inline-flex items-center justify-center min-w-[24px] min-h-[24px] rounded hover:bg-[var(--aurora-chip)] text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] cursor-pointer"
               >
                 <Icon name="close" size={12} />
               </button>
@@ -610,7 +600,8 @@ function AccountTab() {
               marginTop: 14,
               padding: "10px 12px",
               borderRadius: 10,
-              background: "rgba(16,185,129,0.10)",
+              background: "var(--aurora-success-soft)",
+              border: "1px solid color-mix(in srgb, var(--aurora-success) 26%, transparent)",
               color: "var(--aurora-fg2)",
               fontSize: 12,
             }}
@@ -645,6 +636,7 @@ function AccountTab() {
               padding: "10px 12px",
               borderRadius: 10,
               background: "var(--aurora-danger-soft)",
+              border: "1px solid color-mix(in srgb, var(--aurora-danger) 28%, transparent)",
               color: "var(--aurora-danger)",
               fontSize: 12,
             }}
@@ -661,13 +653,13 @@ function AccountTab() {
           marginBottom: 20,
           padding: "18px 20px",
           borderRadius: 16,
-          border: "1px solid rgba(239, 68, 68, 0.25)",
-          background: "rgba(239, 68, 68, 0.04)",
+          border: "1px solid color-mix(in srgb, var(--aurora-danger) 28%, transparent)",
+          background: "var(--aurora-danger-soft)",
         }}
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
           <div>
-            <div style={{ fontSize: 14, fontWeight: 600, color: "#EF4444", marginBottom: 3 }}>
+            <div style={{ fontSize: 14, fontWeight: 600, color: "var(--aurora-danger)", marginBottom: 3 }}>
               {t.profile.deleteAccountTitle}
             </div>
             <div style={{ fontSize: 12, color: "var(--aurora-fg4)" }}>
@@ -698,22 +690,17 @@ function AccountTab() {
           onClick={() => {
             if (!isDeletingAccount) setShowDeleteModal(false);
           }}
-          className="memento-sheet-viewport fixed inset-0 z-[9999] flex items-end sm:items-center justify-center app-region-no-drag"
-          style={{
-            background: "rgba(15, 23, 42, 0.56)",
-            backdropFilter: "blur(6px)",
-            WebkitBackdropFilter: "blur(6px)",
-          }}
+          className="memento-sheet-viewport fixed inset-0 z-[9999] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-[6px] app-region-no-drag"
         >
           <div
             data-sheet-panel
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-h-full overflow-y-auto overscroll-contain sm:max-w-[440px] rounded-t-2xl sm:rounded-[20px] p-5 sm:p-6"
+            className="memento-pop-in w-full max-h-full overflow-y-auto overscroll-contain sm:max-w-[440px] rounded-t-2xl sm:rounded-[20px] p-5 sm:p-6"
             style={{
               background: "var(--aurora-surface-solid)",
               color: "var(--aurora-fg1)",
               border: "1px solid color-mix(in srgb, var(--aurora-danger) 38%, var(--aurora-border))",
-              boxShadow: "0 20px 50px rgba(0,0,0,0.32)",
+              boxShadow: "var(--aurora-popover-shadow)",
               paddingBottom: "calc(20px + env(safe-area-inset-bottom, 0px))",
             }}
           >
@@ -722,7 +709,7 @@ function AccountTab() {
               <div className="w-10 h-1 rounded-full" style={{ background: "var(--aurora-border)" }} />
             </div>
             <div className="flex items-center justify-between gap-2 mb-3">
-              <div style={{ display: "flex", alignItems: "center", gap: 10, color: "#EF4444" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, color: "var(--aurora-danger)" }}>
                 <Icon name="trash" size={22} />
                 <h3 id="delete-account-modal-title" style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
                   {t.profile.deleteModalTitle}
@@ -758,7 +745,7 @@ function AccountTab() {
               style={{ marginBottom: 16 }}
             />
             {deleteError && (
-              <div style={{ color: "#EF4444", fontSize: 12, marginBottom: 14 }}>
+              <div style={{ color: "var(--aurora-danger)", fontSize: 12, marginBottom: 14 }}>
                 {deleteError}
               </div>
             )}

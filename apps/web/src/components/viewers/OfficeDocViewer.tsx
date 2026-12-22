@@ -476,7 +476,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
           </span>
           <span className="text-[var(--aurora-fg4)]">/</span>
           <span>共 {filteredRows.length} 条</span>
-          {search.trim() && <span className="text-emerald-500 font-medium">(已过滤)</span>}
+          {search.trim() && <span className="text-[var(--aurora-success)] font-medium">(已过滤)</span>}
         </div>
         <div className="flex items-center gap-1">
           <button
@@ -572,7 +572,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                   type="button"
                   onClick={() => setViewEngine("embed")}
                   className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
-                    viewEngine === "embed" ? "bg-white text-neutral-950 font-semibold" : "text-white/70 hover:text-white"
+                    viewEngine === "embed" ? "bg-white text-black font-semibold" : "text-white/70 hover:text-white"
                   }`}
                 >
                   原生
@@ -582,7 +582,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                     type="button"
                     onClick={() => setViewEngine("office")}
                     className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
-                      viewEngine === "office" ? "bg-white text-neutral-950 font-semibold" : "text-white/70 hover:text-white"
+                      viewEngine === "office" ? "bg-white text-black font-semibold" : "text-white/70 hover:text-white"
                     }`}
                   >
                     微软
@@ -598,7 +598,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               aria-label={isDocLandscape ? "切换回竖屏" : "横屏满屏放映"}
               className={`px-2.5 py-1.5 rounded-lg flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer ${
                 isDocLandscape
-                  ? "bg-white text-neutral-950 font-semibold shadow-xs hover:bg-white/90"
+                  ? "bg-white text-black font-semibold shadow-xs hover:bg-white/90"
                   : "bg-white/15 hover:bg-white/25 text-white"
               }`}
             >
@@ -609,7 +609,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
             <a
               href={resolved.downloadUrl}
               download={displayTitle}
-              className="px-2.5 py-1.5 rounded-lg bg-white text-neutral-950 text-xs font-semibold flex items-center gap-1 hover:bg-white/90 transition-colors cursor-pointer"
+              className="px-2.5 py-1.5 rounded-lg bg-white text-black text-xs font-semibold flex items-center gap-1 hover:bg-white/90 transition-colors cursor-pointer"
             >
               <Icon name="download" size={14} />
               <span className="hidden sm:inline">下载</span>
@@ -713,7 +713,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
           <div className="flex items-center gap-2">
             <Icon name="book" size={15} />
             <span className="font-semibold text-[var(--aurora-fg1)]">PDF 文档视窗</span>
-            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400">PREVIEW</span>
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-danger-soft)] text-[var(--aurora-danger)] border border-[var(--aurora-danger)]/25">PREVIEW</span>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -768,19 +768,19 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
             title={displayTitle}
           />
         ) : (
-          <div className="w-full h-[280px] rounded-xl border border-[var(--aurora-border)] bg-black/60 flex flex-col items-center justify-center text-white gap-2 text-xs">
-            <span className="p-2.5 rounded-full bg-white/10 text-rose-400 animate-pulse">
+          <div className="w-full h-[280px] rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] flex flex-col items-center justify-center text-[var(--aurora-fg2)] gap-2 text-xs">
+            <span className="p-2.5 rounded-full bg-[var(--aurora-danger-soft)] text-[var(--aurora-danger)] animate-pulse">
               <Icon name="maximize" size={20} />
             </span>
-            <span className="text-white font-semibold">正在全屏放映视窗中查看</span>
-            <span className="text-white/75 text-[11px]">底层渲染已自动挂起以节省内存与网络带宽</span>
+            <span className="text-[var(--aurora-fg1)] font-semibold">正在全屏放映视窗中查看</span>
+            <span className="text-[var(--aurora-fg3)] text-[11px]">底层渲染已自动挂起以节省内存与网络带宽</span>
             <button
               type="button"
               onClick={() => {
                 setIsDocFullscreen(false);
                 resetDocLandscape();
               }}
-              className="mt-1 px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-medium transition-colors cursor-pointer"
+              className="mt-1 px-3 py-1 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] text-[var(--aurora-fg1)] text-[11px] font-medium transition-colors cursor-pointer"
             >
               退出全屏放映
             </button>
@@ -799,7 +799,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
           <div className="flex items-center gap-2">
             <Icon name="grid" size={15} />
             <span className="font-semibold text-[var(--aurora-fg1)]">电子表格数据视窗</span>
-            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-success-soft)] text-[var(--aurora-success)] border border-[var(--aurora-success)]/25">
               {parsedTable.totalRows} 行数据
             </span>
           </div>
@@ -903,19 +903,19 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
             </div>
           </>
         ) : (
-          <div className="w-full h-[280px] rounded-xl border border-[var(--aurora-border)] bg-black/60 flex flex-col items-center justify-center text-white gap-2 text-xs">
-            <span className="p-2.5 rounded-full bg-white/10 text-emerald-400 animate-pulse">
+          <div className="w-full h-[280px] rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] flex flex-col items-center justify-center text-[var(--aurora-fg2)] gap-2 text-xs">
+            <span className="p-2.5 rounded-full bg-[var(--aurora-success-soft)] text-[var(--aurora-success)] animate-pulse">
               <Icon name="maximize" size={20} />
             </span>
-            <span className="text-white font-semibold">正在全屏数据看板中查看</span>
-            <span className="text-white/75 text-[11px]">底层渲染已自动挂起以节省内存与算力</span>
+            <span className="text-[var(--aurora-fg1)] font-semibold">正在全屏数据看板中查看</span>
+            <span className="text-[var(--aurora-fg3)] text-[11px]">底层渲染已自动挂起以节省内存与算力</span>
             <button
               type="button"
               onClick={() => {
                 setIsDocFullscreen(false);
                 resetDocLandscape();
               }}
-              className="mt-1 px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-medium transition-colors cursor-pointer"
+              className="mt-1 px-3 py-1 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] text-[var(--aurora-fg1)] text-[11px] font-medium transition-colors cursor-pointer"
             >
               退出全屏数据看板
             </button>

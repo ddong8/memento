@@ -464,8 +464,8 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(mobilePkg.dependencies?.["react-native-gesture-handler"]).toBeUndefined();
 
     // Splash, theme, and notification colors match unified design tokens; unused FaceID string removed
-    expect(appJson.expo.primaryColor).toBe("#1D4ED8");
-    expect(appJson.expo.android?.adaptiveIcon?.backgroundColor).toBe("#1D4ED8");
+    expect(appJson.expo.primaryColor).toBe("#0E7490");
+    expect(appJson.expo.android?.adaptiveIcon?.backgroundColor).toBe("#0E7490");
     expect(appJson.expo.ios?.infoPlist?.NSFaceIDUsageDescription).toBeUndefined();
 
     // Android R8 minification, resource shrinking, legacy packaging, bundle compression, Fresco decoder pruning & ProGuard keep rules
@@ -524,7 +524,7 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     const notifPlugin = appJson.expo.plugins?.find((p) => Array.isArray(p) && p[0] === "expo-notifications") as
       | [string, { color?: string }]
       | undefined;
-    expect(notifPlugin?.[1]?.color).toBe("#1D4ED8");
+    expect(notifPlugin?.[1]?.color).toBe("#0E7490");
 
     // `android/` and `ios/` are gitignored Expo prebuild outputs (only assert when `MEMENTO_VERIFY_PREBUILD=1`).
     if (process.env.MEMENTO_VERIFY_PREBUILD === "1") {
@@ -654,12 +654,13 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(webShellSrc).toMatch(/frozenBeforeContentLoadedScript = useMemo\([\s\S]*?\}, \[origin, hasToken\]\);/);
     expect(webShellSrc).toContain("hideSplashOnce()");
 
-    // Theme tokens align with refined design palette (light #F5F6F9, dark #131620, brand #1D4ED8, semantic blue info)
-    expect(getTheme("light").bg).toBe("#F5F6F9");
-    expect(getTheme("dark").bg).toBe("#131620");
-    expect(getTheme("light").accent).toBe("#1D4ED8");
-    expect(getTheme("dark").accent).toBe("#60A5FA");
-    expect(getTheme("dark").accentPrimary).toBe("#2563EB");
+    // Theme tokens align with refined design palette (light #F8F9FB, dark #121620, deep ocean cyan #0E7490/#22D3EE, semantic blue info)
+    expect(getTheme("light").bg).toBe("#F8F9FB");
+    expect(getTheme("dark").bg).toBe("#121620");
+    expect(getTheme("light").accent).toBe("#0E7490");
+    expect(getTheme("light").success).toBe("#047857");
+    expect(getTheme("dark").accent).toBe("#22D3EE");
+    expect(getTheme("dark").accentPrimary).toBe("#0E7490");
     expect(getTheme("light").info).toBe("#2563EB");
     expect(getTheme("dark").info).toBe("#60A5FA");
   });
@@ -902,18 +903,18 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     ).toEqual({ bg: blendColorWithBlack("#FFFFFF", 0.55), statusBarIsLight: true });
     expect(
       resolveStatusBarSpacerBg({
-        baseTopBarBg: "#191D2A",
+        baseTopBarBg: "#181D2A",
         dark: true,
         overlayState: { active: true, bg: "transparent" },
       }),
-    ).toEqual({ bg: blendColorWithBlack("#191D2A", 0.45), statusBarIsLight: true });
+    ).toEqual({ bg: blendColorWithBlack("#181D2A", 0.45), statusBarIsLight: true });
     expect(
       resolveStatusBarSpacerBg({
-        baseTopBarBg: "#191D2A",
+        baseTopBarBg: "#181D2A",
         dark: true,
         overlayState: null,
       }),
-    ).toEqual({ bg: "#191D2A", statusBarIsLight: true });
+    ).toEqual({ bg: "#181D2A", statusBarIsLight: true });
 
     // WebShell wires overlay-driven TabBar hiding, status-bar spacer resolution, and cold-start theme hydration
     const webShellSrc = readFileSync(join(__dirname, "../src/app/index.tsx"), "utf8");
@@ -926,12 +927,12 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
 
   it("round-trips persisted Web theme snapshot via file storage and rejects corrupt or transparent payloads", async () => {
     const sample: PersistedThemeSnapshot = {
-      bg: "#191D2A",
-      pageBg: "#131620",
-      surface: "#191D2A",
+      bg: "#181D2A",
+      pageBg: "#121620",
+      surface: "#181D2A",
       border: "rgba(255, 255, 255, 0.16)",
-      accent: "#60A5FA",
-      accentSoft: "rgba(96, 165, 250, 0.14)",
+      accent: "#22D3EE",
+      accentSoft: "rgba(34, 211, 238, 0.13)",
       fg: "#CDD4E3",
       dark: true,
       glass: false,

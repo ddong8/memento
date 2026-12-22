@@ -11,6 +11,7 @@
 // 10. Zero redundant native DOM title= hover tooltips (use aria-label for icon buttons; iframe title allowed for a11y).
 // 11. Zero dark-mode low-contrast solid semantic/accent backgrounds paired with white foreground text (WCAG AA >= 4.5:1).
 // 12. Strict repo-wide mathematical HSL purple-hue guard across all .ts/.tsx/.css files in apps/web/src (minimal brand-only allowlist).
+// 13. Mathematical WCAG 2.1 AA (>= 4.5:1) contrast guard across all 6 skins×themes plus 3-skin accent differentiation & Aurora accent/info separation.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -315,5 +316,132 @@ describe("UI polish guard", () => {
       });
     }
     expect(hits, hits.join("\n")).toEqual([]);
+  });
+
+  it("enforces WCAG 2.1 AA >= 4.5:1 across all 6 skins×themes and keeps 3-skin accents & Aurora info semantically distinct", () => {
+    const css = readFileSync(join(SRC, "app/globals.css"), "utf8");
+
+    const extractBlock = (selector: string): string => {
+      const idx = css.indexOf(selector);
+      expect(idx, `missing CSS block for ${selector}`).toBeGreaterThanOrEqual(0);
+      const open = css.indexOf("{", idx);
+      expect(open, `missing opening brace for ${selector}`).toBeGreaterThan(idx);
+      let depth = 0;
+      for (let i = open; i < css.length; i++) {
+        if (css[i] === "{") depth++;
+        else if (css[i] === "}") {
+          depth--;
+          if (depth === 0) return css.slice(open + 1, i);
+        }
+      }
+      throw new Error(`unclosed CSS block for ${selector}`);
+    };
+
+    const parseHexVars = (block: string): Map<string, string> => {
+      const cleaned = block.replace(/\/\*[\s\S]*?\*\//g, "");
+      const map = new Map<string, string>();
+      for (const m of cleaned.matchAll(/(--aurora-[a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{3,6})\b/g)) {
+        const raw = m[2]!.trim().replace(/^#/, "");
+        const full = raw.length === 3 ? raw.split("").map((c) => c + c).join("") : raw;
+        map.set(m[1]!, `#${full.toUpperCase()}`);
+      }
+      return map;
+    };
+
+    const relativeLuminance = (hex: string): number => {
+      const clean = hex.trim().replace(/^#/, "");
+      const full = clean.length === 3 ? clean.split("").map((c) => c + c).join("") : clean;
+      const [r, g, b] = [0, 2, 4].map((offset) => {
+        const channel = parseInt(full.slice(offset, offset + 2), 16) / 255;
+        return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+
+    const contrastRatio = (hexA: string, hexB: string): number => {
+      const la = relativeLuminance(hexA);
+      const lb = relativeLuminance(hexB);
+      return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+    };
+
+    const baseSemantic: Record<"light" | "dark", Map<string, string>> = {
+      light: parseHexVars(extractBlock(":root {")),
+      dark: parseHexVars(extractBlock(':root[data-theme="dark"] {')),
+    };
+
+    const skinSpecs = [
+      { skin: "aurora", theme: "light", selector: ':root,\n:root[data-skin="aurora"][data-theme="light"]' },
+      { skin: "aurora", theme: "dark", selector: ':root[data-skin="aurora"][data-theme="dark"]' },
+      { skin: "arc", theme: "light", selector: ':root[data-skin="arc"][data-theme="light"]' },
+      { skin: "arc", theme: "dark", selector: ':root[data-skin="arc"][data-theme="dark"]' },
+      { skin: "baseline", theme: "light", selector: ':root[data-skin="baseline"][data-theme="light"]' },
+      { skin: "baseline", theme: "dark", selector: ':root[data-skin="baseline"][data-theme="dark"]' },
+    ] as const;
+
+    const fgTokens = [
+      "--aurora-fg1",
+      "--aurora-fg2",
+      "--aurora-fg3",
+      "--aurora-fg4",
+      "--aurora-accent",
+      "--aurora-success",
+      "--aurora-warn",
+      "--aurora-danger",
+      "--aurora-info",
+    ] as const;
+
+    const resolved = new Map<string, Map<string, string>>();
+    const contrastFailures: string[] = [];
+
+    for (const spec of skinSpecs) {
+      const merged = new Map<string, string>([
+        ...baseSemantic[spec.theme],
+        ...parseHexVars(extractBlock(spec.selector)),
+      ]);
+      const key = `${spec.skin}:${spec.theme}`;
+      resolved.set(key, merged);
+
+      const bg = merged.get("--aurora-bg");
+      const surface = merged.get("--aurora-surface-solid");
+      const primary = merged.get("--aurora-primary-grad");
+      expect(bg, `${key} missing --aurora-bg`).toBeDefined();
+      expect(surface, `${key} missing --aurora-surface-solid`).toBeDefined();
+      expect(primary, `${key} missing --aurora-primary-grad`).toBeDefined();
+
+      for (const token of fgTokens) {
+        const val = merged.get(token);
+        expect(val, `${key} missing ${token}`).toBeDefined();
+        const vsBg = contrastRatio(val!, bg!);
+        const vsSurface = contrastRatio(val!, surface!);
+        if (vsBg < 4.5) {
+          contrastFailures.push(`${key} ${token}(${val}) vs --aurora-bg(${bg}) = ${vsBg.toFixed(2)}:1 < 4.5:1`);
+        }
+        if (vsSurface < 4.5) {
+          contrastFailures.push(`${key} ${token}(${val}) vs --aurora-surface-solid(${surface}) = ${vsSurface.toFixed(2)}:1 < 4.5:1`);
+        }
+      }
+
+      const whiteOnPrimary = contrastRatio("#FFFFFF", primary!);
+      if (whiteOnPrimary < 4.5) {
+        contrastFailures.push(`${key} #FFFFFF vs --aurora-primary-grad(${primary}) = ${whiteOnPrimary.toFixed(2)}:1 < 4.5:1`);
+      }
+    }
+
+    expect(contrastFailures, contrastFailures.join("\n")).toEqual([]);
+
+    // 3 skins must have mutually distinct --aurora-accent in both Light and Dark modes
+    const lightAccents = ["aurora", "arc", "baseline"].map((s) => resolved.get(`${s}:light`)!.get("--aurora-accent")!);
+    const darkAccents = ["aurora", "arc", "baseline"].map((s) => resolved.get(`${s}:dark`)!.get("--aurora-accent")!);
+    expect(new Set(lightAccents).size, `Light accents must be 3 distinct colors: ${lightAccents.join(", ")}`).toBe(3);
+    expect(new Set(darkAccents).size, `Dark accents must be 3 distinct colors: ${darkAccents.join(", ")}`).toBe(3);
+
+    // Default Aurora skin --aurora-accent must stay distinct from semantic --aurora-info in both Light and Dark modes
+    for (const theme of ["light", "dark"] as const) {
+      const vars = resolved.get(`aurora:${theme}`)!;
+      expect(
+        vars.get("--aurora-accent"),
+        `aurora:${theme} --aurora-accent must differ from --aurora-info`,
+      ).not.toBe(vars.get("--aurora-info"));
+    }
   });
 });

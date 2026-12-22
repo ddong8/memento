@@ -151,7 +151,11 @@ export function VideoTopBar({
             aria-label={copied ? vp.copied : localPath ? vp.copyLocalPath : vp.copyVideoLink}
             className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 transition-colors text-xs"
           >
-            {copied ? <Icon name="check" size={14} className="text-emerald-400" /> : <Icon name="copy" size={14} />}
+            {copied ? (
+              <Icon name="check" size={14} className="text-[color-mix(in_srgb,var(--aurora-success)_65%,white)]" />
+            ) : (
+              <Icon name="copy" size={14} />
+            )}
           </button>
           <button
             type="button"
@@ -167,13 +171,21 @@ export function VideoTopBar({
               type="button"
               onClick={onOpenInspector}
               aria-label={isPlayingInInspector ? vp.inspectorActiveAria : vp.inspectorOpenAria}
-              className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs transition-colors ${
+              className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs border transition-colors ${
                 isPlayingInInspector
-                  ? "bg-white text-neutral-950 hover:bg-white/90 shadow-xs font-semibold"
-                  : "text-white/80 hover:text-white hover:bg-white/10"
+                  ? "bg-[color-mix(in_srgb,var(--aurora-accent)_24%,black)] text-[color-mix(in_srgb,var(--aurora-accent)_55%,white)] border-[color-mix(in_srgb,var(--aurora-accent)_55%,transparent)] hover:bg-[color-mix(in_srgb,var(--aurora-accent)_32%,black)] shadow-xs font-semibold"
+                  : "border-transparent text-white/80 hover:text-white hover:bg-white/10"
               }`}
             >
-              <Icon name="sidebar" size={14} className={isPlayingInInspector ? "text-neutral-950" : "text-sky-300"} />
+              <Icon
+                name="sidebar"
+                size={14}
+                className={
+                  isPlayingInInspector
+                    ? "text-[color-mix(in_srgb,var(--aurora-accent)_55%,white)]"
+                    : "text-[color-mix(in_srgb,var(--aurora-accent)_60%,white)]"
+                }
+              />
               <span className="text-[11px]">{vp.inspectorShort}</span>
             </button>
           )}
@@ -190,10 +202,10 @@ export function VideoTopBar({
               type="button"
               onClick={onToggleTranscript}
               aria-label={showTranscript ? vp.collapseTranscript : vp.expandTranscript}
-              className={`p-1.5 rounded-lg transition-colors text-xs flex items-center gap-1 ${
+              className={`p-1.5 rounded-lg border transition-colors text-xs flex items-center gap-1 ${
                 showTranscript
-                  ? "bg-white text-neutral-950 hover:bg-white/90 shadow-xs font-semibold"
-                  : "text-white/70 hover:text-white hover:bg-white/10"
+                  ? "bg-[color-mix(in_srgb,var(--aurora-accent)_24%,black)] text-[color-mix(in_srgb,var(--aurora-accent)_55%,white)] border-[color-mix(in_srgb,var(--aurora-accent)_55%,transparent)] hover:bg-[color-mix(in_srgb,var(--aurora-accent)_32%,black)] shadow-xs font-semibold"
+                  : "border-transparent text-white/70 hover:text-white hover:bg-white/10"
               }`}
             >
               <Icon name="file_text" size={14} />
@@ -201,14 +213,14 @@ export function VideoTopBar({
             </button>
           )}
           {direct === "on" && (
-            <div className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 select-none">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+            <div className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono bg-[color-mix(in_srgb,var(--aurora-success)_20%,black)] text-[color-mix(in_srgb,var(--aurora-success)_55%,white)] border border-[color-mix(in_srgb,var(--aurora-success)_48%,transparent)] select-none">
+              <span className="w-1.5 h-1.5 rounded-full bg-[color-mix(in_srgb,var(--aurora-success)_65%,white)]" />
               <span>{vp.directConnect}</span>
             </div>
           )}
           {isCached && (
-            <div className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono bg-sky-500/15 text-sky-300 border border-sky-500/25 select-none">
-              <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
+            <div className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono bg-[color-mix(in_srgb,var(--aurora-info)_20%,black)] text-[color-mix(in_srgb,var(--aurora-info)_55%,white)] border border-[color-mix(in_srgb,var(--aurora-info)_48%,transparent)] select-none">
+              <span className="w-1.5 h-1.5 rounded-full bg-[color-mix(in_srgb,var(--aurora-info)_65%,white)]" />
               <span>{vp.cached}</span>
             </div>
           )}
@@ -244,7 +256,7 @@ export function VideoTopBar({
           target="_blank"
           rel="noopener noreferrer"
           aria-label={vp.downloadOriginal}
-          className="memento-touch-target flex items-center gap-1 min-h-[32px] px-2.5 py-1 rounded-lg bg-white hover:bg-white/90 text-neutral-950 text-[11px] font-semibold transition-colors shadow-sm shrink-0"
+          className="memento-touch-target flex items-center gap-1 min-h-[32px] px-2.5 py-1 rounded-lg bg-white hover:bg-white/90 text-black text-[11px] font-semibold transition-colors shadow-sm shrink-0"
         >
           <Icon name="download" size={14} />
           <span className="hidden xs:inline">{vp.downloadOriginal}</span>

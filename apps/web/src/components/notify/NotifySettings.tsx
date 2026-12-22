@@ -187,7 +187,7 @@ export default function NotifySettings() {
             <span className="text-sm font-semibold text-[var(--aurora-fg1)] flex items-center gap-1.5">
               {deviceName} 原生系统通知
             </span>
-            <span className="text-xs px-2.5 py-0.5 rounded-full font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+            <span className="text-xs px-2.5 py-0.5 rounded-full font-medium bg-[var(--aurora-success-soft)] text-[var(--aurora-success)] border border-[color-mix(in_srgb,var(--aurora-success)_28%,transparent)]">
               ● 已连接 · 系统推送已就绪
             </span>
           </div>
@@ -207,8 +207,8 @@ export default function NotifySettings() {
                 <span
                   className={`text-xs px-2.5 py-0.5 rounded-full font-medium ${
                     isLocalGranted
-                      ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
-                      : "bg-amber-500/15 text-amber-500 border border-amber-500/30"
+                      ? "bg-[var(--aurora-success-soft)] text-[var(--aurora-success)] border border-[color-mix(in_srgb,var(--aurora-success)_28%,transparent)]"
+                      : "bg-[var(--aurora-warn-soft)] text-[var(--aurora-warn)] border border-[color-mix(in_srgb,var(--aurora-warn)_28%,transparent)]"
                   }`}
                 >
                   {isLocalGranted ? "● 系统通知已就绪" : "待授权系统通知"}
@@ -240,8 +240,8 @@ export default function NotifySettings() {
               <span
                 className={`text-xs px-2 py-0.5 rounded-full font-medium ${
                   nativeConfigured
-                    ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
-                    : "bg-[var(--aurora-border)] text-[var(--aurora-fg3)]"
+                    ? "bg-[var(--aurora-success-soft)] text-[var(--aurora-success)] border border-[color-mix(in_srgb,var(--aurora-success)_28%,transparent)]"
+                    : "bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg3)] border border-[var(--aurora-border)]"
                 }`}
               >
                 {nativeConfigured ? `已连接（${deviceCount} 台设备）` : "未关联移动端"}
@@ -280,7 +280,7 @@ export default function NotifySettings() {
             <div>如需通过第三方 webhook 接收通知，可选填 Bark (iOS) 或 ntfy (Android) 推送地址：</div>
           </div>
           {settings && (
-            <p style={{ fontSize: 12, margin: "0 0 6px", color: barkConfigured ? "#10B981" : "var(--aurora-fg3)" }}>
+            <p style={{ fontSize: 12, margin: "0 0 6px", color: barkConfigured ? "var(--aurora-success)" : "var(--aurora-fg3)" }}>
               {barkConfigured ? `${n.current}${String(settings.bark_masked ?? "")}` : n.notSet}
             </p>
           )}
@@ -332,7 +332,7 @@ export default function NotifySettings() {
           ))}
       </div>
 
-      {message && <p style={{ margin: "12px 0 0", fontSize: 12.5, color: message.error ? "#DC2626" : "var(--aurora-fg2)" }}>{message.text}</p>}
+      {message && <p style={{ margin: "12px 0 0", fontSize: 12.5, color: message.error ? "var(--aurora-danger)" : "var(--aurora-fg2)" }}>{message.text}</p>}
     </Glass>
   );
 }

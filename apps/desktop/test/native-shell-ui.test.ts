@@ -162,16 +162,21 @@ describe("desktop native shell UI polish contracts", () => {
       const styleMatch = html.match(/<style>([\s\S]*?)<\/style>/i);
       expect(styleMatch?.[1]).toBeTruthy();
       expect(styleMatch![1]).not.toMatch(/linear-gradient\(|radial-gradient\(/i);
-      expect(html).toContain("--bg: #f5f6f9;");
-      expect(html).toContain("--bg: #131620;");
-      expect(html).toContain("--accent: #1D4ED8;");
+      expect(html).toContain("--bg: #F8F9FB;");
+      expect(html).toContain("--bg: #121620;");
+      expect(html).toContain("--card: #181D2A;");
+      expect(html).toContain("--accent: #0E7490;");
       expect(html).toContain("--accent-bg: #1D2230;");
-      expect(html).toContain("--accent-bg: #2563EB;");
+      expect(html).toContain("--accent-bg: #0E7490;");
+      expect(html).toContain("--accent-bg-hover: #0C7E9C;");
+      expect(html).toContain("--accent-ring: rgba(14, 116, 144, 0.18);");
+      expect(html).toContain("--accent-ring: rgba(34, 211, 238, 0.24);");
+      expect(html).toContain("rgba(14, 116, 144, 0.42)");
       expect(html).toContain("height: var(--titlebar-h, 44px);");
       expect(html).not.toContain("filter: blur(95px)");
       expect(html).not.toContain('class="ambient"');
       expect(html).toContain("max-height: 140px;");
-      expect(html).toContain("--accent: #60A5FA;");
+      expect(html).toContain("--accent: #22D3EE;");
       expect(html).not.toContain("--accent: #a594f9;");
       expect(html).not.toContain("--accent: #5B45C2;");
       expect(html).not.toContain("--accent: #a78bfa;");
@@ -325,7 +330,7 @@ describe("desktop native shell UI polish contracts", () => {
     applyWindowMaterialTo(fakeWinForMaterial, { dark: true, skin: "arc", glassEnabled: true });
     expect(setBgSpy).toHaveBeenCalledWith("#111110");
     applyWindowMaterialTo(fakeWinForMaterial, { dark: false, skin: "baseline", glassEnabled: true });
-    expect(setBgSpy).toHaveBeenCalledWith("#FFFFFF");
+    expect(setBgSpy).toHaveBeenCalledWith("#F8FAFC");
 
     // buildMainWindowBaseOptions resolves background color from dark + skin when backgroundColor is omitted
     const arcDarkOpts = buildMainWindowBaseOptions({
@@ -343,7 +348,7 @@ describe("desktop native shell UI polish contracts", () => {
       skin: "baseline",
       glassEnabled: true,
     });
-    expect(baselineLightOpts.backgroundColor).toBe("#FFFFFF");
+    expect(baselineLightOpts.backgroundColor).toBe("#F8FAFC");
 
     // 3) setupWindowRevealFallback reveals window via timer if ready-to-show stalls, and stays idempotent
     vi.useFakeTimers();
@@ -597,7 +602,7 @@ describe("desktop native shell UI polish contracts", () => {
     const optsWithBounds = buildMainWindowBaseOptions({
       staticDir: join(root, "static"),
       baseDir: join(root, "dist"),
-      backgroundColor: "#131620",
+      backgroundColor: "#121620",
       dark: true,
       glassEnabled: true,
       bounds: { x: 120, y: 80, width: 1100, height: 760 },

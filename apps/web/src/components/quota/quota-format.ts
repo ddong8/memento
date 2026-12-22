@@ -92,8 +92,8 @@ export function getQuotaColor(percent?: number | null): { text: string; fill: st
     };
   }
   return {
-    text: "var(--aurora-accent, #1D4ED8)",
-    fill: "var(--aurora-accent, #1D4ED8)",
+    text: "var(--aurora-accent, #0E7490)",
+    fill: "var(--aurora-accent, #0E7490)",
   };
 }
 

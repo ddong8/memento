@@ -141,17 +141,17 @@ describe("v1.0.238 UI, UX & Palette Polish", () => {
 
   it("separates center canvas from sidebar surfaces and neutralizes primary/nav/avatar chrome across Aurora/Arc/Baseline", () => {
     const css = readSrc("app/globals.css");
-    // Aurora Light: crisp white center canvas vs quiet mist sidebar, obsidian primary CTA
-    expect(css).toContain("--aurora-bg: #FFFFFF;");
-    expect(css).toContain("--aurora-sidebar: #F5F6F9;");
-    expect(css).toContain("--aurora-primary-grad: #1D2230;");
+    // Aurora Light: crisp architectural mist canvas vs deeper sidebar, obsidian primary CTA
+    expect(css).toContain("--aurora-bg: #F8F9FB;");
+    expect(css).toContain("--aurora-sidebar: #F1F3F7;");
+    expect(css).toContain("--aurora-primary-grad: #141923;");
     expect(css).toContain("--aurora-send-bg: #181C28;");
     expect(css).toContain("--aurora-nav-active-bg:");
     expect(css).toContain("--aurora-avatar-bg:");
 
-    // Aurora Dark: distinct canvas (#131620) vs deeper sidebar (#0D1018) and crisp light send pill
-    expect(css).toContain("--aurora-bg: #131620;");
-    expect(css).toContain("--aurora-sidebar: #0D1018;");
+    // Aurora Dark: distinct canvas (#121620) vs deeper sidebar (#0C0F17) and crisp light send pill
+    expect(css).toContain("--aurora-bg: #121620;");
+    expect(css).toContain("--aurora-sidebar: #0C0F17;");
     expect(css).toContain("--aurora-send-bg: #F2F4F8;");
     expect(css).toContain("--aurora-send-fg: #111520;");
 

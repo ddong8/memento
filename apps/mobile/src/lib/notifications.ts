@@ -84,7 +84,7 @@ async function ensureAndroidDefaultChannel(): Promise<void> {
       name: "Memento 通知",
       importance: Notifications.AndroidImportance.MAX,
       vibrationPattern: [0, 250, 250, 250],
-      lightColor: "#1D4ED8",
+      lightColor: "#0E7490",
       enableVibrate: true,
       showBadge: true,
     })

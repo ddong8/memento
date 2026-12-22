@@ -229,7 +229,7 @@ export function WorkbenchBlock() {
                     }}
                   >
                     <div style={{ display: "inline-flex", alignItems: "center", gap: 10, fontFamily: "var(--font-mono)" }}>
-                      <span style={{ color: "#7DD3FC", fontWeight: 600 }}>worktree/feat-qr</span>
+                      <span style={{ color: "#67E8F9", fontWeight: 600 }}>worktree/feat-qr</span>
                       <span style={{ color: "#34D399", fontWeight: 600 }}>+42</span>
                       <span style={{ color: "#F87171", fontWeight: 600 }}>-8</span>
                     </div>

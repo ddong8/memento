@@ -299,7 +299,7 @@ export function PromoVideoBlock() {
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 5,
-                color: "#7DD3FC",
+                color: "#67E8F9",
                 textDecoration: "none",
                 fontWeight: 500,
               }}
@@ -472,7 +472,7 @@ export function PromoVideoBlock() {
                     fontWeight: 500,
                   }}
                 >
-                  <Icon name="refresh" size={14} className="animate-spin" style={{ color: "#7DD3FC" }} />
+                  <Icon name="refresh" size={14} className="animate-spin" style={{ color: "#67E8F9" }} />
                   <span>
                     {sourceIndex > 0
                       ? isEn
@@ -498,7 +498,7 @@ export function PromoVideoBlock() {
                   padding: "7px 14px",
                   borderRadius: 999,
                   background: "rgba(15, 23, 42, 0.88)",
-                  border: "1px solid rgba(125, 211, 252, 0.30)",
+                  border: "1px solid rgba(103, 232, 249, 0.30)",
                   color: "#F1F5F9",
                   fontSize: 12.5,
                   whiteSpace: "nowrap",
@@ -524,7 +524,7 @@ export function PromoVideoBlock() {
                   textAlign: "center",
                 }}
               >
-                <Icon name="alert_circle" size={24} style={{ color: "#60A5FA" }} />
+                <Icon name="alert_circle" size={24} style={{ color: "#22D3EE" }} />
                 <p style={{ margin: 0, fontSize: 14, maxWidth: 380, lineHeight: 1.55 }}>
                   {t.landing.video_load_error}
                 </p>
@@ -585,8 +585,8 @@ export function PromoVideoBlock() {
                     border: 0,
                     borderRight: "1px solid rgba(255, 255, 255, 0.07)",
                     borderBottom: "1px solid rgba(255, 255, 255, 0.07)",
-                    borderTop: isActive ? "2px solid #2563EB" : "2px solid transparent",
-                    background: isActive ? "rgba(37, 99, 235, 0.18)" : "transparent",
+                    borderTop: isActive ? "2px solid #0E7490" : "2px solid transparent",
+                    background: isActive ? "rgba(14, 116, 144, 0.22)" : "transparent",
                     textAlign: "left",
                     cursor: "pointer",
                     minWidth: 0,
@@ -604,7 +604,7 @@ export function PromoVideoBlock() {
                       fontVariantNumeric: "tabular-nums",
                     }}
                   >
-                    <span style={{ fontWeight: 600, color: isActive ? "#7DD3FC" : "#94A3B8" }}>
+                    <span style={{ fontWeight: 600, color: isActive ? "#67E8F9" : "#94A3B8" }}>
                       {ch.index} · {isEn ? ch.enLabel : ch.zhLabel}
                     </span>
                     <span style={{ color: "#94A3B8" }}>{formatPromoTime(ch.start)}</span>

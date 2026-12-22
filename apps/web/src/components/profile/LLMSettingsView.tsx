@@ -235,11 +235,11 @@ export function LLMSettingsView() {
                     borderRadius: 9999,
                     fontWeight: 600,
                     background: enabled
-                      ? "rgba(16,185,129,0.15)"
+                      ? "var(--aurora-success-soft)"
                       : "var(--aurora-chip)",
-                    color: enabled ? "#10B981" : "var(--aurora-fg4)",
+                    color: enabled ? "var(--aurora-success)" : "var(--aurora-fg4)",
                     border: enabled
-                      ? "1px solid rgba(16,185,129,0.3)"
+                      ? "1px solid color-mix(in srgb, var(--aurora-success) 28%, transparent)"
                       : "1px solid var(--aurora-border)",
                   }}
                 >
@@ -290,8 +290,8 @@ export function LLMSettingsView() {
                     ? "1px solid var(--aurora-border-strong)"
                     : "1px solid var(--aurora-border)",
                   boxShadow: isSelected
-                    ? "0 4px 12px -4px rgba(15, 23, 42, 0.12)"
-                    : "0 1px 3px rgba(0,0,0,0.02)",
+                    ? "var(--aurora-card-shadow)"
+                    : "none",
                 }}
               >
                 <div className="flex items-center justify-between mb-1.5">
@@ -378,7 +378,7 @@ export function LLMSettingsView() {
                   <button
                     type="button"
                     onClick={() => setApiKey("")}
-                    className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center text-[var(--aurora-fg4)] hover:text-red-500 cursor-pointer"
+                    className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center text-[var(--aurora-fg4)] hover:text-[var(--aurora-danger)] cursor-pointer"
                     aria-label="清空密钥"
                   >
                     <Icon name="close" size={14} />
@@ -575,25 +575,27 @@ export function LLMSettingsView() {
             <div
               className="p-3.5 rounded-xl border text-xs leading-relaxed space-y-1.5"
               style={{
-                background: testResult.success ? "rgba(16,185,129,0.08)" : "rgba(239,68,68,0.08)",
-                borderColor: testResult.success ? "rgba(16,185,129,0.25)" : "rgba(239,68,68,0.25)",
+                background: testResult.success ? "var(--aurora-success-soft)" : "var(--aurora-danger-soft)",
+                borderColor: testResult.success
+                  ? "color-mix(in srgb, var(--aurora-success) 28%, transparent)"
+                  : "color-mix(in srgb, var(--aurora-danger) 28%, transparent)",
               }}
             >
               <div className="flex items-center justify-between font-semibold">
-                <span className={testResult.success ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}>
+                <span className={testResult.success ? "text-[var(--aurora-success)]" : "text-[var(--aurora-danger)]"}>
                   {testResult.success ? "模型握手成功 (Connection Verified)" : "连通性测试未通过"}
                 </span>
-                <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-black/5 dark:bg-white/10">
+                <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-[var(--aurora-chip)] text-[var(--aurora-fg2)]">
                   耗时: {testResult.latency_ms} ms
                 </span>
               </div>
               {testResult.reply && (
-                <div className="text-[11px] text-[var(--aurora-fg2)] font-mono bg-black/5 dark:bg-white/5 p-2 rounded">
+                <div className="text-[11px] text-[var(--aurora-fg2)] font-mono bg-[var(--aurora-surface-mute)] p-2 rounded">
                   模型返回样例：{testResult.reply}
                 </div>
               )}
               {testResult.success && !enabled && (
-                <div className="text-[11px] text-amber-600 dark:text-amber-400">
+                <div className="text-[11px] text-[var(--aurora-warn)]">
                   当前未启用：这份配置还不会用于提问和后台整理。打开上方的开关并保存后才生效。
                 </div>
               )}
@@ -601,7 +603,7 @@ export function LLMSettingsView() {
           )}
 
           {testError && (
-            <div className="p-3 rounded-xl border border-red-500/20 bg-red-500/10 text-xs text-red-600 dark:text-red-400 mt-2">
+            <div className="p-3 rounded-xl border border-[color-mix(in_srgb,var(--aurora-danger)_28%,transparent)] bg-[var(--aurora-danger-soft)] text-xs text-[var(--aurora-danger)] mt-2">
               {testError}
             </div>
           )}
@@ -622,7 +624,7 @@ export function LLMSettingsView() {
 
         <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
           {saveSuccess && (
-            <span className="text-xs text-emerald-600 font-medium flex items-center gap-1 animate-fadeIn">
+            <span className="text-xs text-[var(--aurora-success)] font-medium flex items-center gap-1 animate-fadeIn">
               <Icon name="check" size={14} />
               大模型配置已生效
             </span>

@@ -43,9 +43,9 @@ function TimePickerBadge({
       onClick={openPicker}
       className="flex items-center justify-between px-3.5 py-2.5 rounded-xl cursor-pointer transition-all duration-200 group"
       style={{
-        background: "var(--aurora-surface, rgba(255, 255, 255, 0.55))",
+        background: "var(--aurora-surface)",
         border: "1px solid var(--aurora-border)",
-        boxShadow: "0 1px 3px rgba(0, 0, 0, 0.02)",
+        boxShadow: "var(--aurora-card-shadow)",
       }}
     >
       <div className="flex items-center gap-2 text-xs text-[var(--aurora-fg2)]">
@@ -290,8 +290,8 @@ export function ProactiveAgentView() {
         style={{
           borderRadius: 22,
           boxShadow: settings.enabled
-            ? "0 10px 28px -12px rgba(15, 23, 42, 0.12), 0 2px 8px -2px rgba(15, 23, 42, 0.04)"
-            : "0 4px 18px -4px rgba(0, 0, 0, 0.04)",
+            ? "var(--aurora-card-shadow-hover)"
+            : "var(--aurora-card-shadow)",
           border: settings.enabled
             ? "1px solid var(--aurora-border-strong)"
             : "1px solid var(--aurora-border)",
@@ -329,11 +329,11 @@ export function ProactiveAgentView() {
                     className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold transition-colors"
                     style={{
                       background: settings.enabled
-                        ? "rgba(16, 185, 129, 0.12)"
+                        ? "var(--aurora-success-soft)"
                         : "var(--aurora-chip)",
-                      color: settings.enabled ? "#10B981" : "var(--aurora-fg4)",
+                      color: settings.enabled ? "var(--aurora-success)" : "var(--aurora-fg4)",
                       border: settings.enabled
-                        ? "1px solid rgba(16, 185, 129, 0.28)"
+                        ? "1px solid color-mix(in srgb, var(--aurora-success) 28%, transparent)"
                         : "1px solid var(--aurora-border)",
                     }}
                   >
@@ -371,10 +371,9 @@ export function ProactiveAgentView() {
                 key={idx}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all"
                 style={{
-                  background: "var(--aurora-surface, rgba(255, 255, 255, 0.6))",
+                  background: "var(--aurora-surface)",
                   border: "1px solid var(--aurora-border)",
                   color: "var(--aurora-fg2)",
-                  boxShadow: "0 1px 3px rgba(0, 0, 0, 0.02)",
                 }}
               >
                 <Icon name={tag.icon} size={12} style={{ color: "var(--aurora-fg2)" }} />
@@ -393,18 +392,18 @@ export function ProactiveAgentView() {
             </div>
             <div>
               {saving ? (
-                <span className="inline-flex items-center gap-1.5 text-blue-500 font-medium animate-pulse">
-                  <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
+                <span className="inline-flex items-center gap-1.5 text-[var(--aurora-info)] font-medium animate-pulse">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-info)]" />
                   配置同步中...
                 </span>
               ) : saveSuccess ? (
-                <span className="inline-flex items-center gap-1.5 text-emerald-500 font-medium">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                <span className="inline-flex items-center gap-1.5 text-[var(--aurora-success)] font-medium">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-success)]" />
                   已实时保存生效
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1.5 text-[var(--aurora-fg4)]">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-success)]" />
                   零延迟云端同步
                 </span>
               )}
@@ -421,7 +420,7 @@ export function ProactiveAgentView() {
           style={{
             borderRadius: 18,
             border: settings.morning_brief_enabled
-              ? "1px solid color-mix(in srgb, #F59E0B 25%, var(--aurora-border))"
+              ? "1px solid color-mix(in srgb, var(--aurora-warn) 28%, var(--aurora-border))"
               : "1px solid var(--aurora-border)",
             opacity: settings.morning_brief_enabled ? 1 : 0.76,
           }}
@@ -434,12 +433,12 @@ export function ProactiveAgentView() {
                     width: 34,
                     height: 34,
                     borderRadius: 10,
-                    background: "#D97706",
+                    background: "var(--aurora-warn-soft)",
+                    border: "1px solid color-mix(in srgb, var(--aurora-warn) 28%, transparent)",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    boxShadow: "0 3px 10px -2px rgba(217, 119, 6, 0.32)",
-                    color: "#fff",
+                    color: "var(--aurora-warn)",
                   }}
                 >
                   <Icon name="sun" size={17} />
@@ -478,10 +477,9 @@ export function ProactiveAgentView() {
               disabled={testingBrief}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-all duration-200 cursor-pointer select-none"
               style={{
-                background: "var(--aurora-surface, rgba(255, 255, 255, 0.7))",
-                border: "1px solid color-mix(in srgb, #F59E0B 35%, var(--aurora-border))",
+                background: "var(--aurora-surface-solid)",
+                border: "1px solid color-mix(in srgb, var(--aurora-warn) 35%, var(--aurora-border))",
                 color: "var(--aurora-fg1)",
-                boxShadow: "0 2px 6px -1px rgba(0, 0, 0, 0.04)",
               }}
             >
               <Icon name={testingBrief ? "refresh" : "devices"} size={13} className={testingBrief ? "animate-spin" : ""} />
@@ -553,10 +551,9 @@ export function ProactiveAgentView() {
               disabled={testingReflection}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-all duration-200 cursor-pointer select-none"
               style={{
-                background: "var(--aurora-surface, rgba(255, 255, 255, 0.7))",
+                background: "var(--aurora-surface-solid)",
                 border: "1px solid var(--aurora-border-strong)",
                 color: "var(--aurora-fg1)",
-                boxShadow: "0 2px 6px -1px rgba(0, 0, 0, 0.04)",
               }}
             >
               <Icon name={testingReflection ? "refresh" : "sparkles"} size={13} className={testingReflection ? "animate-spin" : ""} />
@@ -570,9 +567,23 @@ export function ProactiveAgentView() {
         <div
           className="p-3.5 text-xs rounded-xl text-center font-medium transition-all duration-300 shadow-sm"
           style={{
-            background: testMessage.includes("异常") ? "rgba(239,68,68,0.12)" : testMessage.includes("已") ? "rgba(16,185,129,0.12)" : "rgba(148,163,184,0.12)",
-            color: testMessage.includes("异常") ? "#EF4444" : testMessage.includes("已") ? "#10B981" : "var(--aurora-fg2)",
-            border: `1px solid ${testMessage.includes("异常") ? "rgba(239,68,68,0.28)" : testMessage.includes("已") ? "rgba(16,185,129,0.28)" : "rgba(148,163,184,0.25)"}`,
+            background: testMessage.includes("异常")
+              ? "var(--aurora-danger-soft)"
+              : testMessage.includes("已")
+                ? "var(--aurora-success-soft)"
+                : "var(--aurora-chip)",
+            color: testMessage.includes("异常")
+              ? "var(--aurora-danger)"
+              : testMessage.includes("已")
+                ? "var(--aurora-success)"
+                : "var(--aurora-fg2)",
+            border: `1px solid ${
+              testMessage.includes("异常")
+                ? "color-mix(in srgb, var(--aurora-danger) 28%, transparent)"
+                : testMessage.includes("已")
+                  ? "color-mix(in srgb, var(--aurora-success) 28%, transparent)"
+                  : "var(--aurora-border)"
+            }`,
           }}
         >
           {testMessage}
@@ -593,7 +604,7 @@ export function ProactiveAgentView() {
           <div
             className="flex items-center justify-between p-3.5 rounded-xl transition-all duration-200"
             style={{
-              background: "var(--aurora-surface, rgba(255, 255, 255, 0.55))",
+              background: "var(--aurora-surface)",
               border: "1px solid var(--aurora-border)",
             }}
           >
@@ -613,7 +624,7 @@ export function ProactiveAgentView() {
           <div
             className="p-3.5 rounded-xl space-y-3"
             style={{
-              background: "var(--aurora-surface, rgba(255, 255, 255, 0.55))",
+              background: "var(--aurora-surface)",
               border: "1px solid var(--aurora-border)",
             }}
           >
@@ -699,7 +710,7 @@ export function ProactiveAgentView() {
           <div
             className="flex items-center justify-between p-3.5 rounded-xl transition-all duration-200"
             style={{
-              background: "var(--aurora-surface, rgba(255, 255, 255, 0.55))",
+              background: "var(--aurora-surface)",
               border: "1px solid var(--aurora-border)",
             }}
           >
@@ -719,7 +730,7 @@ export function ProactiveAgentView() {
           <div
             className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl transition-all duration-200"
             style={{
-              background: "var(--aurora-surface, rgba(255, 255, 255, 0.55))",
+              background: "var(--aurora-surface)",
               border: "1px solid var(--aurora-border)",
             }}
           >
@@ -762,7 +773,7 @@ export function ProactiveAgentView() {
             style={{
               background: "var(--aurora-send-bg)",
               color: "var(--aurora-send-fg)",
-              boxShadow: "0 2px 8px -2px rgba(15, 23, 42, 0.18)",
+              boxShadow: "var(--aurora-btn-shadow)",
             }}
           >
             <Icon name={saving ? "refresh" : "check"} size={13} className={saving ? "animate-spin" : ""} />
@@ -792,7 +803,7 @@ export function ProactiveAgentView() {
           <div
             className="py-10 px-4 text-center rounded-2xl flex flex-col items-center justify-center gap-2"
             style={{
-              background: "var(--aurora-surface, rgba(255, 255, 255, 0.4))",
+              background: "var(--aurora-surface)",
               border: "1px dashed var(--aurora-border)",
             }}
           >
@@ -810,12 +821,12 @@ export function ProactiveAgentView() {
                 className="p-4 rounded-xl border transition-all duration-200 text-xs"
                 style={{
                   background: m.status === "waiting_approval"
-                    ? "rgba(245, 158, 11, 0.08)"
-                    : "var(--aurora-surface, rgba(255, 255, 255, 0.6))",
+                    ? "var(--aurora-warn-soft)"
+                    : "var(--aurora-surface)",
                   borderColor: m.status === "waiting_approval"
-                    ? "rgba(245, 158, 11, 0.35)"
+                    ? "color-mix(in srgb, var(--aurora-warn) 28%, transparent)"
                     : "var(--aurora-border)",
-                  boxShadow: "0 2px 8px -2px rgba(0, 0, 0, 0.03)",
+                  boxShadow: "var(--aurora-card-shadow)",
                 }}
               >
                 <div className="flex items-start justify-between gap-3">
@@ -827,16 +838,22 @@ export function ProactiveAgentView() {
                         style={{
                           background:
                             m.status === "waiting_approval"
-                              ? "rgba(245,158,11,0.2)"
+                              ? "var(--aurora-warn-soft)"
                               : m.status === "running"
-                              ? "rgba(16,185,129,0.15)"
-                              : "var(--aurora-border)",
+                              ? "var(--aurora-success-soft)"
+                              : "var(--aurora-chip)",
                           color:
                             m.status === "waiting_approval"
-                              ? "#F59E0B"
+                              ? "var(--aurora-warn)"
                               : m.status === "running"
-                              ? "#10B981"
+                              ? "var(--aurora-success)"
                               : "var(--aurora-fg3)",
+                          border:
+                            m.status === "waiting_approval"
+                              ? "1px solid color-mix(in srgb, var(--aurora-warn) 28%, transparent)"
+                              : m.status === "running"
+                              ? "1px solid color-mix(in srgb, var(--aurora-success) 28%, transparent)"
+                              : "1px solid var(--aurora-border)",
                         }}
                       >
                         {m.status === "waiting_approval"
@@ -859,7 +876,7 @@ export function ProactiveAgentView() {
                 {/* If waiting for approval, show quick actions */}
                 {m.status === "waiting_approval" && m.pending_action && (
                   <div className="mt-3.5 pt-3.5 border-t border-[var(--aurora-border)] flex items-center justify-between flex-wrap gap-2">
-                    <div className="text-[11px] text-amber-600 dark:text-amber-400 font-mono">
+                    <div className="text-[11px] text-[var(--aurora-warn)] font-mono">
                       {m.pending_action.action === "run_agent" ? (
                         <>拟交给智能体: <code>{String(m.pending_action.prompt || "").slice(0, 160)}</code></>
                       ) : (
@@ -870,7 +887,7 @@ export function ProactiveAgentView() {
                       <button
                         type="button"
                         onClick={() => handleReject(m.id)}
-                        className="px-3 py-1 rounded-lg text-xs font-medium text-red-500 bg-red-500/10 hover:bg-red-500/20 transition-colors"
+                        className="px-3 py-1 rounded-lg text-xs font-medium text-[var(--aurora-danger)] bg-[var(--aurora-danger-soft)] border border-[color-mix(in_srgb,var(--aurora-danger)_28%,transparent)] hover:opacity-85 transition-opacity cursor-pointer"
                       >
                         驳回
                       </button>
@@ -878,7 +895,7 @@ export function ProactiveAgentView() {
                         type="button"
                         onClick={() => handleApprove(m.id)}
                         disabled={approvingId === m.id}
-                        className="px-3.5 py-1 rounded-lg text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 shadow-sm transition-all"
+                        className="px-3.5 py-1 rounded-lg text-xs font-semibold bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:opacity-90 shadow-sm transition-all cursor-pointer"
                       >
                         {approvingId === m.id ? "放行中..." : "允许放行"}
                       </button>

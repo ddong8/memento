@@ -639,25 +639,25 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
   const getItemIcon = (type: MediaItem["type"], size = 14) => {
     switch (type) {
       case "video":
-        return <Icon name="video" size={size} className="text-sky-400" />;
+        return <Icon name="video" size={size} className="text-[var(--aurora-info)]" />;
       case "audio":
-        return <Icon name="music" size={size} className="text-emerald-400" />;
+        return <Icon name="music" size={size} className="text-[var(--aurora-success)]" />;
       case "image":
-        return <Icon name="image" size={size} className="text-sky-500" />;
+        return <Icon name="image" size={size} className="text-[var(--aurora-accent)]" />;
       case "markdown":
-        return <Icon name="file_text" size={size} className="text-amber-400" />;
+        return <Icon name="file_text" size={size} className="text-[var(--aurora-warn)]" />;
       case "subtitle":
         return <Icon name="file_text" size={size} className="text-[var(--aurora-info)]" />;
       case "presentation":
-        return <Icon name="sliders" size={size} className="text-orange-400" />;
+        return <Icon name="sliders" size={size} className="text-[var(--aurora-warn)]" />;
       case "spreadsheet":
-        return <Icon name="layers" size={size} className="text-emerald-400" />;
+        return <Icon name="layers" size={size} className="text-[var(--aurora-success)]" />;
       case "document":
-        return <Icon name="file_text" size={size} className="text-blue-400" />;
+        return <Icon name="file_text" size={size} className="text-[var(--aurora-info)]" />;
       case "pdf":
-        return <Icon name="file_text" size={size} className="text-rose-400" />;
+        return <Icon name="file_text" size={size} className="text-[var(--aurora-danger)]" />;
       default:
-        return <Icon name="file_text" size={size} className="text-amber-400" />;
+        return <Icon name="file_text" size={size} className="text-[var(--aurora-warn)]" />;
     }
   };
 
@@ -870,7 +870,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 type="button"
                 onClick={() => void handleShare()}
                 aria-label={wechatShareLabel}
-                className="memento-touch-target inspector-action-btn inspectorbar-show-340 aurora-btn aurora-btn-sm aurora-btn-glass !p-0 h-8 w-8 items-center justify-center text-[#07C160] hover:bg-[#07C160]/12 transition-colors cursor-pointer shrink-0"
+                className="memento-touch-target inspector-action-btn inspectorbar-show-340 aurora-btn aurora-btn-sm aurora-btn-glass !p-0 h-8 w-8 items-center justify-center text-[#058240] dark:text-[#07C160] hover:bg-[#07C160]/12 transition-colors cursor-pointer shrink-0"
               >
                 <SiWechat className="w-3.5 h-3.5" />
               </button>
@@ -894,7 +894,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 type="button"
                 onClick={closeInspector}
                 aria-label="关闭工作台视窗"
-                className="memento-touch-target inspector-action-btn aurora-btn aurora-btn-sm aurora-btn-glass !p-0 h-8 w-8 inline-flex items-center justify-center !text-[var(--aurora-fg2)] hover:!text-red-500 hover:!bg-red-500/10 hover:!border-red-500/30 transition-colors shrink-0 cursor-pointer"
+                className="memento-touch-target inspector-action-btn aurora-btn aurora-btn-sm aurora-btn-glass !p-0 h-8 w-8 inline-flex items-center justify-center !text-[var(--aurora-fg2)] hover:!text-[var(--aurora-danger)] hover:!bg-[var(--aurora-danger-soft)] hover:!border-[var(--aurora-danger)]/30 transition-colors shrink-0 cursor-pointer"
               >
                 <Icon name="close" size={14} />
               </button>
@@ -944,7 +944,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 className="mx-1.5 px-2.5 py-1.5 rounded-lg flex items-center gap-2.5 hover:bg-[var(--aurora-chip)] transition-colors text-left cursor-pointer"
               >
                 {copied ? (
-                  <Icon name="check" size={14} className="text-emerald-500 shrink-0" />
+                  <Icon name="check" size={14} className="text-[var(--aurora-success)] shrink-0" />
                 ) : (
                   <Icon name="copy" size={14} className="text-[var(--aurora-fg3)] shrink-0" />
                 )}
@@ -975,7 +975,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 }}
                 className="mx-1.5 px-2.5 py-1.5 rounded-lg flex items-center gap-2.5 hover:bg-[var(--aurora-chip)] transition-colors text-left cursor-pointer"
               >
-                <SiWechat className="w-3.5 h-3.5 text-[#07C160] shrink-0" />
+                <SiWechat className="w-3.5 h-3.5 text-[#058240] dark:text-[#07C160] shrink-0" />
                 <span>{wechatShareLabel}</span>
               </button>
 
@@ -1222,7 +1222,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                   className="inline-flex items-center justify-center w-6 h-6 rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors shrink-0 cursor-pointer"
                 >
                   {copied ? (
-                    <Icon name="check" size={12} className="text-emerald-500" />
+                    <Icon name="check" size={12} className="text-[var(--aurora-success)]" />
                   ) : (
                     <Icon name="copy" size={12} />
                   )}

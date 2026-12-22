@@ -193,9 +193,11 @@ describe("mobile native glass surface", () => {
     // Injected helpers and inset publisher expose the glass tab bar contract and synced Aurora fallback colors
     expect(INJECTED_CLIENT_HELPERS).toContain("memento-glass-tabbar");
     expect(INJECTED_CLIENT_HELPERS).toContain("--aurora-surface-solid");
-    expect(INJECTED_CLIENT_HELPERS).toContain("#60A5FA");
-    expect(INJECTED_CLIENT_HELPERS).toContain("#1D4ED8");
-    expect(INJECTED_CLIENT_HELPERS).toContain("#131620");
+    expect(INJECTED_CLIENT_HELPERS).toContain("#22D3EE");
+    expect(INJECTED_CLIENT_HELPERS).toContain("#0E7490");
+    expect(INJECTED_CLIENT_HELPERS).toContain("#121620");
+    expect(INJECTED_CLIENT_HELPERS).toContain("#181D2A");
+    expect(INJECTED_CLIENT_HELPERS).toContain("#F8F9FB");
     expect(INJECTED_CLIENT_HELPERS).not.toContain("#5B45C2");
     expect(INJECTED_CLIENT_HELPERS).not.toContain("#A594F9");
     expect(INJECTED_CLIENT_HELPERS).not.toContain("#6246C9");
@@ -217,17 +219,17 @@ describe("mobile native glass surface", () => {
     expect(state.liquidGlassProbeSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("uses Aurora Dark #191D2A fallback in GlassSurface, official 3-stop App Icon gradient in MementoMark, and solid UI controls", () => {
-    expect(DEFAULT_DARK_SURFACE).toBe("#191D2A");
+  it("uses Aurora Dark #181D2A fallback in GlassSurface, official 3-stop App Icon gradient in MementoMark, and solid UI controls", () => {
+    expect(DEFAULT_DARK_SURFACE).toBe("#181D2A");
 
-    // 1) GlassSurface dark fallback (when surfaceColor is omitted) matches Aurora Dark --aurora-surface-solid (#191D2A)
+    // 1) GlassSurface dark fallback (when surfaceColor is omitted) matches Aurora Dark --aurora-surface-solid (#181D2A)
     const fallbackSolidDark = GlassSurface({
       enabled: false,
       dark: true,
       children: "tabs",
     }) as ReactElement<{ style?: unknown }>;
     expect(collectStyles(fallbackSolidDark.props.style)).toContainEqual(
-      expect.objectContaining({ backgroundColor: "#191D2A" }),
+      expect.objectContaining({ backgroundColor: "#181D2A" }),
     );
 
     state.os = "ios";
@@ -238,19 +240,19 @@ describe("mobile native glass surface", () => {
       dark: true,
       children: "tabs",
     }) as ReactElement<{ tintColor?: string; children?: unknown[] }>;
-    expect(fallbackLiquidDark.props.tintColor).toBe("rgba(25, 29, 42, 0.3)");
+    expect(fallbackLiquidDark.props.tintColor).toBe("rgba(24, 29, 42, 0.3)");
     const fallbackVeil = (fallbackLiquidDark.props.children as ReactElement<{ style?: unknown }>[])[0]!;
     expect(collectStyles(fallbackVeil.props.style)).toContainEqual(
-      expect.objectContaining({ backgroundColor: "rgba(25, 29, 42, 0.76)" }),
+      expect.objectContaining({ backgroundColor: "rgba(24, 29, 42, 0.76)" }),
     );
 
     const glassSrc = readFileSync(join(__dirname, "../src/components/GlassSurface.tsx"), "utf8");
-    expect(glassSrc).toContain("#191D2A");
+    expect(glassSrc).toContain("#181D2A");
     expect(glassSrc).not.toContain("#15131F");
 
     // 2) MementoMark restores official 3-stop App Icon gradient (#7C3AED / #EC4899 / #06B6D4) with optional solid fallback
     expect(MEMENTO_ICON_GRADIENT_STOPS).toEqual(["#7C3AED", "#EC4899", "#06B6D4"]);
-    expect(MEMENTO_BRAND_COLOR).toBe("#1D4ED8");
+    expect(MEMENTO_BRAND_COLOR).toBe("#0E7490");
 
     const logoEl = MementoMark({ size: 52 }) as ReactElement<{ children?: (ReactElement<Record<string, unknown>> | false | null)[] }>;
     expect(logoEl.type).toBe("Svg");
@@ -276,22 +278,27 @@ describe("mobile native glass surface", () => {
     const monoLogoEl = MementoMark({ size: 52, color: MEMENTO_BRAND_COLOR }) as ReactElement<{ children?: (ReactElement<Record<string, unknown>> | false | null)[] }>;
     const monoChildren = (monoLogoEl.props.children ?? []).filter(Boolean) as ReactElement<Record<string, unknown>>[];
     expect(monoChildren.find((child) => child.type === "Defs")).toBeUndefined();
-    expect(monoChildren.find((child) => child.type === "Rect")?.props.fill).toBe("#1D4ED8");
+    expect(monoChildren.find((child) => child.type === "Rect")?.props.fill).toBe("#0E7490");
 
     // 3) UI controls (Button / Note) stay strictly solid with zero decorative gradients and synced palette
     const lightTheme = getTheme("light");
     const darkTheme = getTheme("dark");
-    expect(lightTheme.bg).toBe("#F5F6F9");
+    expect(lightTheme.bg).toBe("#F8F9FB");
     expect(lightTheme.fg1).toBe("#141824");
-    expect(lightTheme.accent).toBe("#1D4ED8");
+    expect(lightTheme.accent).toBe("#0E7490");
     expect(lightTheme.accentPrimary).toBe("#1D2230");
+    expect(lightTheme.accentSoft).toBe("rgba(14, 116, 144, 0.09)");
+    expect(lightTheme.success).toBe("#047857");
+    expect(lightTheme.successSoft).toBe("rgba(4, 120, 87, 0.10)");
     expect(lightTheme.info).toBe("#2563EB");
     expect(lightTheme.infoSoft).toBe("rgba(37, 99, 235, 0.09)");
     expect(lightTheme.infoBorder).toBe("rgba(37, 99, 235, 0.22)");
-    expect(darkTheme.bg).toBe("#131620");
-    expect(darkTheme.surface).toBe("#191D2A");
-    expect(darkTheme.accent).toBe("#60A5FA");
-    expect(darkTheme.accentPrimary).toBe("#2563EB");
+    expect(darkTheme.bg).toBe("#121620");
+    expect(darkTheme.surface).toBe("#181D2A");
+    expect(darkTheme.surfaceElevated).toBe("#1F2536");
+    expect(darkTheme.accent).toBe("#22D3EE");
+    expect(darkTheme.accentPrimary).toBe("#0E7490");
+    expect(darkTheme.accentSoft).toBe("rgba(34, 211, 238, 0.14)");
     expect(darkTheme.code).toBe("#101521");
     expect(darkTheme.info).toBe("#60A5FA");
     expect(darkTheme.infoSoft).toBe("rgba(96, 165, 250, 0.14)");
@@ -306,7 +313,7 @@ describe("mobile native glass surface", () => {
     const darkPrimaryBtn = Button({ variant: "primary", theme: darkTheme, children: "继续" }) as ReactElement<{
       style: (s: { pressed: boolean }) => Record<string, unknown>;
     }>;
-    expect(darkPrimaryBtn.props.style({ pressed: false }).backgroundColor).toBe("#2563EB");
+    expect(darkPrimaryBtn.props.style({ pressed: false }).backgroundColor).toBe("#0E7490");
 
     const uiSrc = readFileSync(join(__dirname, "../src/components/ui.tsx"), "utf8");
     const controlsSection = uiSrc.slice(uiSrc.indexOf("export function Button"));

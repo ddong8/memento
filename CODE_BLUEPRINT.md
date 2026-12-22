@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `ee0bb9da` · Updated: `2026-12-22`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `bf764702` · Updated: `2026-12-22`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 407 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 418 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `ee0bb9da` (2026-12-22): style(workbench): 工作台支持宽屏切换、宽度记忆、多产物搜索筛选、代码语法高亮查找与Markdown/Office预览精简（v1.0.243）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-MEDIA-VIEW`, `R-WECHAT-DRAFT`, `R-THREE-COL-SPACING`, `R-ENT-DEPLOY`, `T-FOLLOWUP`
+- 最近改动 (Latest): `bf764702` (2026-12-22): style(theme): 全端彻底去紫并统一默认现代皮肤为冷岩灰钴蓝体系、重构官网主视觉与升级全仓色相守门（v1.0.244）
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-SSO`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-PERSONA-ONBOARD`, `R-OFFLINE-RECOVERY`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L773-L790 |
 | 9. Recent Architectural Evolutions | L792-L799 |
 | 10. Key Environment Variables & Configuration | L801-L813 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L815-L825 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L815-L823 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -763,12 +763,12 @@ flowchart TD
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (9 commits)
 - [`packages/daemon/assets/agy_acp.mjs`](packages/daemon/assets/agy_acp.mjs) (9 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (8 commits)
+- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (8 commits)
 - [`apps/web/src/components/ask/bubbles.tsx`](apps/web/src/components/ask/bubbles.tsx) (8 commits)
 - [`apps/web/src/components/viewers/MediaInspectorPanel.tsx`](apps/web/src/components/viewers/MediaInspectorPanel.tsx) (8 commits)
 - [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) (7 commits)
 - [`CHANGELOG.md`](CHANGELOG.md) (7 commits)
-- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (7 commits)
-- [`packages/server/src/services/session-timeline.ts`](packages/server/src/services/session-timeline.ts) (7 commits)
+- [`apps/desktop/src/desktop-window-chrome.ts`](apps/desktop/src/desktop-window-chrome.ts) (7 commits)
 
 ## 8. Development & Verification Commands
 
@@ -791,12 +791,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `bf764702` (2026-12-22): style(theme): 全端彻底去紫并统一默认现代皮肤为冷岩灰钴蓝体系、重构官网主视觉与升级全仓色相守门（v1.0.244）
 - `ee0bb9da` (2026-12-22): style(workbench): 工作台支持宽屏切换、宽度记忆、多产物搜索筛选、代码语法高亮查找与Markdown/Office预览精简（v1.0.243）
 - `2f8c2d06` (2026-12-22): chore(k8s): 升级 filmkit 生产镜像至 v4.9.1
 - `5138adc7` (2026-12-22): ci(release): 仅在 macOS >= 26 宿主机强制校验 Assets.car，兼容 macos-15 icon.icns 打包
 - `4f4b45a1` (2026-12-22): feat(ask): 后台任务条外移精简化、支持带图/附件实时中途追问并修复 macOS 打包图标兼容（v1.0.242）
 - `3bb8ffd9` (2026-12-22): ci(release): macOS 桌面端打包前自动切换预装 Xcode 26 以支持 AppIcon.icon 编译
-- `446f9a6a` (2026-12-22): chore(k8s): 升级 filmkit 生产镜像至 v4.9.0
 
 ## 10. Key Environment Variables & Configuration
 
@@ -819,10 +819,8 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `bf764702` style(theme): 全端彻底去紫并统一默认现代皮肤为冷岩灰钴蓝体系、重构官网主视觉与升级全仓色相守门（v1.0.244） → `R-ENT-SSO`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-PERSONA-ONBOARD`, `R-OFFLINE-RECOVERY`
 - `ee0bb9da` style(workbench): 工作台支持宽屏切换、宽度记忆、多产物搜索筛选、代码语法高亮查找与Markdown/Office预览精简（v1.0.243） → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-MEDIA-VIEW`, `R-WECHAT-DRAFT`, `R-THREE-COL-SPACING`
-- `5138adc7` ci(release): 仅在 macOS >= 26 宿主机强制校验 Assets.car，兼容 macos-15 icon.icns 打包 → `R-ENT-DEPLOY`
-- `4f4b45a1` feat(ask): 后台任务条外移精简化、支持带图/附件实时中途追问并修复 macOS 打包图标兼容（v1.0.242） → `T-FOLLOWUP`, `F-ASK`, `F-AGY-NEW`, `F-FOLLOWUP`, `F-STOP`, `R-AGY-APP-CSRF`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-ENT-ADMIN-SCOPE`, `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-WS-EXEC-STOP`, `R-FOLLOWUP-NOT-LOST`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-INJECTED-NOT-USER`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-ASK-ANY-ATTACHMENT`, `R-WORKBUDDY-WIN-LAYOUT`, `R-SERVER-SECURITY-HARDENING`, `R-FULLSTACK-HARDENING-20261213`, `R-ASK-ESC-NO-STOP`
-- `3bb8ffd9` ci(release): macOS 桌面端打包前自动切换预装 Xcode 26 以支持 AppIcon.icon 编译 → `R-ENT-DEPLOY`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

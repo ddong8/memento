@@ -119,7 +119,7 @@ export function DesktopBlock() {
                   fontWeight: 600,
                   letterSpacing: "0.08em",
                   textTransform: "uppercase",
-                  color: "#60A5FA",
+                  color: "#22D3EE",
                 }}
               >
                 {isEn ? "Download" : "客户端下载"}
@@ -297,7 +297,7 @@ function DownloadTile({
               style={{
                 fontSize: 10.5,
                 fontWeight: 600,
-                color: "#7DD3FC",
+                color: "#67E8F9",
                 letterSpacing: "0.02em",
               }}
             >

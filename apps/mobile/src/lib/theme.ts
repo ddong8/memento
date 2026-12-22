@@ -2,7 +2,7 @@ import { useColorScheme } from "react-native";
 
 /** Unified Aurora palette paired with the Memento App Icon, synced 1:1 with Web & Desktop (zero UI gradients). */
 const light = {
-  bg: "#F5F6F9",
+  bg: "#F8F9FB",
   surface: "#FFFFFF",
   surfaceElevated: "#FFFFFF",
   surfaceMute: "#EDF1F7",
@@ -16,9 +16,9 @@ const light = {
   fg2: "#343D52",
   fg3: "#59657B",
   fg4: "#657088",
-  accent: "#1D4ED8",
+  accent: "#0E7490",
   accentPrimary: "#1D2230",
-  accentSoft: "rgba(29, 78, 216, 0.085)",
+  accentSoft: "rgba(14, 116, 144, 0.09)",
   onAccent: "#FFFFFF",
   info: "#2563EB",
   infoSoft: "rgba(37, 99, 235, 0.09)",
@@ -29,8 +29,8 @@ const light = {
   warn: "#B45309",
   warnSoft: "rgba(217, 119, 6, 0.10)",
   warnBorder: "rgba(217, 119, 6, 0.22)",
-  success: "#059669",
-  successSoft: "rgba(5, 150, 105, 0.10)",
+  success: "#047857",
+  successSoft: "rgba(4, 120, 87, 0.10)",
   wechat: "#07C160",
   wechatFg: "#058240",
   wechatBorder: "#07C160",
@@ -39,9 +39,9 @@ const light = {
 };
 
 const dark: typeof light = {
-  bg: "#131620",
-  surface: "#191D2A",
-  surfaceElevated: "#1E2333",
+  bg: "#121620",
+  surface: "#181D2A",
+  surfaceElevated: "#1F2536",
   surfaceMute: "#212636",
   border: "rgba(255, 255, 255, 0.10)",
   borderSubtle: "rgba(255, 255, 255, 0.06)",
@@ -53,9 +53,9 @@ const dark: typeof light = {
   fg2: "#CDD4E3",
   fg3: "#A6B1C6",
   fg4: "#94A0B8",
-  accent: "#60A5FA",
-  accentPrimary: "#2563EB",
-  accentSoft: "rgba(96, 165, 250, 0.14)",
+  accent: "#22D3EE",
+  accentPrimary: "#0E7490",
+  accentSoft: "rgba(34, 211, 238, 0.14)",
   onAccent: "#FFFFFF",
   info: "#60A5FA",
   infoSoft: "rgba(96, 165, 250, 0.14)",

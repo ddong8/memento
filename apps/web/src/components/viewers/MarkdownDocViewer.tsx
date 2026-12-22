@@ -547,7 +547,7 @@ export function MarkdownDocViewer({
                   onClick={handleCopyRichText}
                   disabled={copyingRich}
                   aria-label="复制微信富文本"
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-emerald-600/30 bg-emerald-600/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-600/15 transition-colors cursor-pointer text-[11.5px] font-medium disabled:opacity-50 whitespace-nowrap"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#07C160]/30 bg-[#07C160]/10 text-[#058240] dark:text-[#07C160] hover:bg-[#07C160]/15 transition-colors cursor-pointer text-[11.5px] font-medium disabled:opacity-50 whitespace-nowrap"
                 >
                   <Icon name="copy" size={14} className={copyingRich ? "animate-spin" : undefined} />
                   <span>{copyingRich ? "编译中" : "富文本"}</span>
@@ -556,7 +556,7 @@ export function MarkdownDocViewer({
                 <button
                   type="button"
                   onClick={() => setShowWechatModal(true)}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[11.5px] shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#058240] hover:bg-[#046F36] text-white font-semibold text-[11.5px] shadow-xs transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <Icon name="share" size={14} />
                   <span>分发</span>
@@ -652,7 +652,7 @@ export function MarkdownDocViewer({
           />
         </div>
       ) : effectiveViewMode === "mobile" ? (
-        <div className="flex justify-center py-4 px-2 bg-black/30 select-text overflow-hidden">
+        <div className="flex justify-center py-4 px-2 bg-[var(--aurora-surface-mute)] select-text overflow-hidden">
           {/* iPhone 16 Pro 机身模拟容器 — 强制浅色纸张 CSS 变量，避免深色模式下白纸白字 */}
           <div
             data-code-theme="light"
@@ -673,6 +673,10 @@ export function MarkdownDocViewer({
               "--aurora-code-surface": "#ECEFF5",
               "--aurora-code-bg": "#F4F6FA",
               "--aurora-code-fg": "#1E2433",
+              "--aurora-success": "#058240",
+              "--aurora-success-soft": "rgba(5, 130, 64, 0.10)",
+              "--aurora-info": "#1D4ED8",
+              "--aurora-info-soft": "rgba(29, 78, 216, 0.085)",
               "--aurora-accent": activeTheme.color,
               "--aurora-accent-soft": `${activeTheme.color}18`,
             } as CSSProperties}
@@ -682,7 +686,7 @@ export function MarkdownDocViewer({
               <span className="font-mono">09:41</span>
               {/* 微灵动岛 */}
               <div className="w-24 h-5 bg-black rounded-full flex items-center justify-end pr-2 gap-1.5 shadow-sm">
-                <span className="w-2 h-2 rounded-full bg-emerald-500/80 animate-pulse" />
+                <span className="w-2 h-2 rounded-full bg-[#07C160]/80 animate-pulse" />
                 <span className="w-2.5 h-2.5 rounded-full bg-[#141824] border border-[#242B3D]" />
               </div>
               <div className="flex items-center gap-1.5 text-xs">
@@ -712,7 +716,7 @@ export function MarkdownDocViewer({
                 <span className="font-medium text-[#576b95]">Memento</span>
                 <span>•</span>
                 <span>发表于北京</span>
-                <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-medium border border-emerald-200/60">
+                <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--aurora-success-soft)] text-[var(--aurora-success)] font-medium border border-[var(--aurora-success)]/25">
                   原创
                 </span>
               </div>
@@ -730,7 +734,7 @@ export function MarkdownDocViewer({
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
                     <span className="font-semibold text-xs text-[var(--aurora-fg1)] truncate">Memento 官方</span>
-                    <span className="px-1 py-0.5 rounded text-[9px] bg-blue-50 text-blue-600 font-medium border border-blue-200/50">
+                    <span className="px-1 py-0.5 rounded text-[9px] bg-[var(--aurora-info-soft)] text-[var(--aurora-info)] font-medium border border-[var(--aurora-info)]/20">
                       认证
                     </span>
                   </div>
@@ -747,8 +751,8 @@ export function MarkdownDocViewer({
                 }}
                 className="px-2.5 py-1 rounded-full text-[11px] font-semibold border text-white shadow-xs shrink-0 transition-transform active:scale-95 cursor-pointer"
                 style={{
-                  backgroundColor: followed ? "#94a3b8" : activeTheme.color,
-                  borderColor: followed ? "#94a3b8" : activeTheme.color,
+                  backgroundColor: followed ? "#64748b" : activeTheme.color,
+                  borderColor: followed ? "#64748b" : activeTheme.color,
                 }}
               >
                 {followed ? "已关注" : "+ 关注"}
@@ -816,9 +820,9 @@ export function MarkdownDocViewer({
             <div className="px-5 py-3 border-t border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] text-[11px] text-[var(--aurora-fg3)] flex items-center justify-between select-none shrink-0">
               <span className="text-[var(--aurora-fg4)]">阅读 10万+</span>
               <div className="flex items-center gap-4 text-[var(--aurora-fg2)]">
-                <span className="hover:text-emerald-600 cursor-pointer">分享 1,280</span>
-                <span className="hover:text-emerald-600 cursor-pointer">赞 3,540</span>
-                <span className="font-semibold text-emerald-600 flex items-center gap-0.5 cursor-pointer">
+                <span className="hover:text-[var(--aurora-success)] cursor-pointer transition-colors">分享 1,280</span>
+                <span className="hover:text-[var(--aurora-success)] cursor-pointer transition-colors">赞 3,540</span>
+                <span className="font-semibold text-[var(--aurora-success)] flex items-center gap-0.5 cursor-pointer">
                   <span>在看 920</span>
                 </span>
               </div>

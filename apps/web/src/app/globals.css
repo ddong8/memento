@@ -108,12 +108,12 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
 
 /* =========================================================================
    2. Design System — Three Skins × Light/Dark
-   skins: aurora (glass + cobalt) | arc (paper + terracotta) | baseline (tailwind)
+   skins: aurora (cool slate + deep ocean cyan) | arc (paper + terracotta) | baseline (classic cobalt)
    ========================================================================= */
 
 :root {
-  --aurora-success: #059669;
-  --aurora-success-soft: rgba(5, 150, 105, 0.10);
+  --aurora-success: #047857;
+  --aurora-success-soft: rgba(4, 120, 87, 0.10);
   --aurora-warn: #B45309;
   --aurora-warn-soft: rgba(217, 119, 6, 0.12);
   --aurora-danger: #DC2626;
@@ -135,18 +135,18 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
 /* Aurora Light (default) */
 :root,
 :root[data-skin="aurora"][data-theme="light"] {
-  --aurora-bg: #FFFFFF;
+  --aurora-bg: #F8F9FB;
   --aurora-bg1: #FFFFFF;
-  --aurora-bg2: #F0F2F6;
+  --aurora-bg2: #EEF1F6;
   --aurora-glow1: transparent;
   --aurora-glow2: transparent;
   --aurora-glow3: transparent;
   --aurora-glow4: transparent;
-  --aurora-surface: rgba(255, 255, 255, 0.88);
+  --aurora-surface: rgba(255, 255, 255, 0.92);
   --aurora-surface-solid: #FFFFFF;
   --aurora-surface-elevated: #FFFFFF;
-  --aurora-surface-mute: #F4F5F8;
-  --aurora-sidebar: #F5F6F9;
+  --aurora-surface-mute: #EEF1F6;
+  --aurora-sidebar: #F1F3F7;
   --aurora-border: rgba(20, 24, 36, 0.085);
   --aurora-border-strong: rgba(20, 24, 36, 0.145);
   --aurora-fg1: #141824;
@@ -154,10 +154,10 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   --aurora-fg3: #525D73;
   --aurora-fg4: #5C677E;
   --aurora-fg5: #94A3B8;
-  --aurora-accent: #1D4ED8;
-  --aurora-accent-hover: #1E40AF;
-  --aurora-accent-soft: rgba(29, 78, 216, 0.085);
-  --aurora-accent-border: rgba(29, 78, 216, 0.24);
+  --aurora-accent: #0E7490;
+  --aurora-accent-hover: #155E75;
+  --aurora-accent-soft: rgba(14, 116, 144, 0.09);
+  --aurora-accent-border: rgba(14, 116, 144, 0.26);
   --aurora-nav-active-bg: rgba(20, 24, 36, 0.068);
   --aurora-nav-active-fg: #141824;
   --aurora-chip: rgba(20, 24, 36, 0.048);
@@ -168,9 +168,9 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   --aurora-code-fg: #1E2433;
   --aurora-user-bubble: #F3F5F9;
   --aurora-user-bubble-border: rgba(20, 24, 36, 0.09);
-  --aurora-primary-grad: #1D2230;
-  --aurora-primary-grad-hover: #111520;
-  --aurora-brand-grad: #1D4ED8;
+  --aurora-primary-grad: #141923;
+  --aurora-primary-grad-hover: #0B0F17;
+  --aurora-brand-grad: #0E7490;
   --aurora-send-bg: #181C28;
   --aurora-send-bg-hover: #2A3042;
   --aurora-send-fg: #FFFFFF;
@@ -227,18 +227,18 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
 
 /* Aurora Dark */
 :root[data-skin="aurora"][data-theme="dark"] {
-  --aurora-bg: #131620;
-  --aurora-bg1: #191D2A;
+  --aurora-bg: #121620;
+  --aurora-bg1: #181D2A;
   --aurora-bg2: #151925;
   --aurora-glow1: transparent;
   --aurora-glow2: transparent;
   --aurora-glow3: transparent;
   --aurora-glow4: transparent;
-  --aurora-surface: rgba(25, 29, 42, 0.78);
-  --aurora-surface-solid: #191D2A;
-  --aurora-surface-elevated: #1E2333;
-  --aurora-surface-mute: #1C202E;
-  --aurora-sidebar: #0D1018;
+  --aurora-surface: rgba(24, 29, 42, 0.80);
+  --aurora-surface-solid: #181D2A;
+  --aurora-surface-elevated: #1F2536;
+  --aurora-surface-mute: #1B202F;
+  --aurora-sidebar: #0C0F17;
   --aurora-border: rgba(255, 255, 255, 0.10);
   --aurora-border-strong: rgba(255, 255, 255, 0.16);
   --aurora-fg1: #F5F6FA;
@@ -246,10 +246,10 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   --aurora-fg3: #A6B1C6;
   --aurora-fg4: #94A0B8;
   --aurora-fg5: #4B5568;
-  --aurora-accent: #60A5FA;
-  --aurora-accent-hover: #93C5FD;
-  --aurora-accent-soft: rgba(96, 165, 250, 0.14);
-  --aurora-accent-border: rgba(96, 165, 250, 0.28);
+  --aurora-accent: #22D3EE;
+  --aurora-accent-hover: #67E8F9;
+  --aurora-accent-soft: rgba(34, 211, 238, 0.13);
+  --aurora-accent-border: rgba(34, 211, 238, 0.30);
   --aurora-nav-active-bg: rgba(255, 255, 255, 0.085);
   --aurora-nav-active-fg: #F5F6FA;
   --aurora-chip: rgba(255, 255, 255, 0.065);
@@ -260,9 +260,9 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   --aurora-code-fg: #ECF1F8;
   --aurora-user-bubble: rgba(255, 255, 255, 0.068);
   --aurora-user-bubble-border: rgba(255, 255, 255, 0.11);
-  --aurora-primary-grad: #2563EB;
-  --aurora-primary-grad-hover: #3B82F6;
-  --aurora-brand-grad: #2563EB;
+  --aurora-primary-grad: #0E7490;
+  --aurora-primary-grad-hover: #0C7E9C;
+  --aurora-brand-grad: #0E7490;
   --aurora-send-bg: #F2F4F8;
   --aurora-send-bg-hover: #FFFFFF;
   --aurora-send-fg: #111520;
@@ -310,7 +310,7 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
 
 /* Arc Light (paper minimalist) */
 :root[data-skin="arc"][data-theme="light"] {
-  --aurora-bg: #FFFFFF;
+  --aurora-bg: #FAF9F5;
   --aurora-bg1: #FFFFFF;
   --aurora-bg2: #F2F2EE;
   --aurora-glow1: transparent;
@@ -321,7 +321,7 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   --aurora-surface-solid: #FFFFFF;
   --aurora-surface-elevated: #FFFFFF;
   --aurora-surface-mute: #F4F4F0;
-  --aurora-sidebar: #F6F5F1;
+  --aurora-sidebar: #F2F1EC;
   --aurora-border: rgba(0, 0, 0, 0.075);
   --aurora-border-strong: rgba(0, 0, 0, 0.13);
   --aurora-fg1: #0A0A0A;
@@ -478,7 +478,7 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
 
 /* Baseline Light */
 :root[data-skin="baseline"][data-theme="light"] {
-  --aurora-bg: #FFFFFF;
+  --aurora-bg: #F8FAFC;
   --aurora-bg1: #FFFFFF;
   --aurora-bg2: #EEF2F7;
   --aurora-glow1: transparent;
@@ -489,7 +489,7 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   --aurora-surface-solid: #FFFFFF;
   --aurora-surface-elevated: #FFFFFF;
   --aurora-surface-mute: #EEF2F7;
-  --aurora-sidebar: #F4F6FA;
+  --aurora-sidebar: #EFF3F8;
   --aurora-border: rgba(15, 23, 42, 0.09);
   --aurora-border-strong: rgba(15, 23, 42, 0.16);
   --aurora-fg1: #0F172A;
@@ -1840,13 +1840,13 @@ html[data-theme="dark"] .workspace-mark-emblem::after {
   :root,
   :root[data-skin="aurora"][data-theme="light"] {
     --aurora-surface: rgba(255, 255, 255, 0.94);
-    --aurora-sidebar: #F5F6F9;
+    --aurora-sidebar: #F1F3F7;
     --aurora-blur: none;
     --aurora-blur-heavy: none;
   }
   :root[data-skin="aurora"][data-theme="dark"] {
-    --aurora-surface: rgba(25, 29, 42, 0.94);
-    --aurora-sidebar: #0D1018;
+    --aurora-surface: rgba(24, 29, 42, 0.94);
+    --aurora-sidebar: #0C0F17;
     --aurora-blur: none;
     --aurora-blur-heavy: none;
   }

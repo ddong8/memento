@@ -15,9 +15,9 @@ const obj = (v: unknown): Obj => (v && typeof v === "object" && !Array.isArray(v
 const list = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : []) as Obj[];
 const num = (v: unknown): number => (typeof v === "number" ? v : 0);
 
-const DANGER = "#DC2626";
-const WARN = "#D97706";
-const SUCCESS = "#10B981";
+const DANGER = "var(--aurora-danger)";
+const WARN = "var(--aurora-warn)";
+const SUCCESS = "var(--aurora-success)";
 
 const percent = (ratio: unknown) => (typeof ratio === "number" ? `${Math.round(ratio * 100)}%` : "—");
 

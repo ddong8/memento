@@ -440,10 +440,12 @@ export function describeServerConfigSource(opts: {
 export type DesktopThemePreference = "light" | "dark" | "system";
 export type DesktopSkin = "aurora" | "arc" | "baseline";
 export type WindowBackgroundColor =
-  | "#131620"
-  | "#FFFFFF"
+  | "#121620"
+  | "#F8F9FB"
   | "#111110"
-  | "#0F172A";
+  | "#FAF9F5"
+  | "#0F172A"
+  | "#F8FAFC";
 
 export interface WindowBounds {
   width: number;
@@ -515,9 +517,9 @@ export function resolveEffectiveDarkTheme(themeSource: DesktopThemePreference, s
 }
 
 const WINDOW_BG_BY_SKIN: Record<DesktopSkin, { dark: WindowBackgroundColor; light: WindowBackgroundColor }> = {
-  aurora: { dark: "#131620", light: "#FFFFFF" },
-  arc: { dark: "#111110", light: "#FFFFFF" },
-  baseline: { dark: "#0F172A", light: "#FFFFFF" },
+  aurora: { dark: "#121620", light: "#F8F9FB" },
+  arc: { dark: "#111110", light: "#FAF9F5" },
+  baseline: { dark: "#0F172A", light: "#F8FAFC" },
 };
 
 export function resolveWindowBackgroundColor(

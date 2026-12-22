@@ -297,8 +297,8 @@ export function mountAvatarStageRuntime({
   const clock = new Clock();
   let isPageVisible = !document.hidden;
   let isElementIntersecting = true;
-  const currentColor = new Color(0xef4444);
-  const targetColor = new Color(0xef4444);
+  const currentColor = new Color(0x0284c7);
+  const targetColor = new Color(0x0284c7);
   const currentPose = {
     head: { x: 0, y: 0, z: 0 },
     spine: { x: 0, y: 0, z: 0 },

@@ -797,9 +797,9 @@ export default function ActiveRunsMonitor() {
     if (m === "workbuddy") {
       return {
         label: "WorkBuddy",
-        bgColor: "color-mix(in srgb, #10B981 14%, transparent)",
-        borderColor: "color-mix(in srgb, #10B981 32%, transparent)",
-        textColor: "#10B981",
+        bgColor: "var(--aurora-success-soft)",
+        borderColor: "color-mix(in srgb, var(--aurora-success) 28%, transparent)",
+        textColor: "var(--aurora-success)",
         icon: "sparkles",
       };
     }
@@ -888,14 +888,18 @@ export default function ActiveRunsMonitor() {
                   style={{
                     background: "var(--aurora-surface-solid)",
                     border: isError
-                      ? "1px solid rgba(239, 68, 68, 0.4)"
-                      : "1px solid rgba(16, 185, 129, 0.4)",
+                      ? "1px solid color-mix(in srgb, var(--aurora-danger) 28%, transparent)"
+                      : "1px solid color-mix(in srgb, var(--aurora-success) 28%, transparent)",
                     boxShadow: "var(--aurora-card-shadow-hover)",
                   }}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <Icon name={isError ? "close" : "check"} size={14} style={{ color: isError ? "#DC2626" : "#059669" }} />
+                      <Icon
+                        name={isError ? "close" : "check"}
+                        size={14}
+                        style={{ color: isError ? "var(--aurora-danger)" : "var(--aurora-success)" }}
+                      />
                       <span className="text-xs font-semibold text-[var(--aurora-fg1)] tracking-wide">
                         {isError ? ar.taskFailed : ar.taskCompleted}
                       </span>
@@ -997,16 +1001,16 @@ export default function ActiveRunsMonitor() {
                 >
                   {iconOnly ? (
                     <span className="relative flex h-2.5 w-2.5 flex-shrink-0">
-                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                      <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[var(--aurora-success)] opacity-75"></span>
+                      <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[var(--aurora-success)]"></span>
                     </span>
                   ) : (
                     <>
                       <div className="flex items-center justify-between gap-2 min-w-0">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span className="relative flex h-2 w-2 flex-shrink-0">
-                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                            <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[var(--aurora-success)] opacity-75"></span>
+                            <span className="relative inline-flex rounded-full h-2 w-2 bg-[var(--aurora-success)]"></span>
                           </span>
                           <span className="text-[12px] font-semibold text-[var(--aurora-fg1)] leading-none truncate">
                             {ar.runningChip}
@@ -1066,8 +1070,8 @@ export default function ActiveRunsMonitor() {
                   data-testid="active-runs-chip"
                 >
                   <span className="relative flex h-2 w-2 flex-shrink-0">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[var(--aurora-success)] opacity-75"></span>
+                    <span className="relative inline-flex rounded-full h-2 w-2 bg-[var(--aurora-success)]"></span>
                   </span>
                   <span className="text-xs font-semibold text-[var(--aurora-fg1)] whitespace-nowrap truncate min-w-0">
                     {ar.runningChip}
@@ -1129,8 +1133,8 @@ export default function ActiveRunsMonitor() {
                 >
                   <div className="flex items-center gap-2.5">
                     <span className="relative flex h-2.5 w-2.5">
-                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                      <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[var(--aurora-success)] opacity-75"></span>
+                      <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[var(--aurora-success)]"></span>
                     </span>
                     <span className="text-xs font-semibold text-[var(--aurora-fg1)] tracking-wide flex items-center gap-1.5">
                       {ar.runningPanelTitle}

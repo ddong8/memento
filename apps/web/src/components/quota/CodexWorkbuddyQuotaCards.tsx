@@ -10,6 +10,13 @@ import { ActiveInChatBadge, QuotaModelsToggleButton, QuotaToolErrorAlert } from 
 type CodexQuotaInfo = NonNullable<AgentQuotasResponse["tools"]>["codex"];
 type WorkbuddyQuotaInfo = NonNullable<AgentQuotasResponse["tools"]>["workbuddy"];
 
+const BADGE_SUCCESS =
+  "bg-[var(--aurora-success-soft)] text-[var(--aurora-success)] border border-[color-mix(in_srgb,var(--aurora-success)_28%,transparent)]";
+const BADGE_WARN =
+  "bg-[var(--aurora-warn-soft)] text-[var(--aurora-warn)] border border-[color-mix(in_srgb,var(--aurora-warn)_28%,transparent)]";
+const BADGE_DANGER =
+  "bg-[var(--aurora-danger-soft)] text-[var(--aurora-danger)] border border-[color-mix(in_srgb,var(--aurora-danger)_28%,transparent)]";
+
 interface SharedCardProps {
   isActive: boolean;
   deviceOffline: boolean;
@@ -37,8 +44,8 @@ export function CodexQuotaCard({
               width: 30,
               height: 30,
               borderRadius: 8,
-              background: "rgba(16, 185, 129, 0.12)",
-              color: "#10B981",
+              background: "var(--aurora-success-soft)",
+              color: "var(--aurora-success)",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
@@ -93,14 +100,14 @@ export function CodexQuotaCard({
           <ActiveInChatBadge active={isActive} label={qt.activeInChat} />
           {codex?.available ? (
             deviceOffline ? (
-              <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+              <span className={`${BADGE_WARN} px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0`}>
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-warn)] shrink-0" />
                 <span>{codex?.plan_name || "ChatGPT Plus"}</span>
                 <span className="text-[10px] font-normal opacity-80 hidden sm:inline">{qt.offlineCache}</span>
               </span>
             ) : (
-              <span className="quota-badge-emerald px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
-                <span className={`w-1.5 h-1.5 rounded-full ${isStaleLive ? "bg-amber-500" : "bg-emerald-500"} shrink-0`} />
+              <span className={`${BADGE_SUCCESS} px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0`}>
+                <span className={`w-1.5 h-1.5 rounded-full ${isStaleLive ? "bg-[var(--aurora-warn)]" : "bg-[var(--aurora-success)]"} shrink-0`} />
                 <span>{codex?.plan_name || "ChatGPT Plus"}</span>
                 <span className="text-[10px] font-normal opacity-75 hidden sm:inline">
                   {isStaleLive ? qt.cached : qt.authorized}
@@ -108,8 +115,8 @@ export function CodexQuotaCard({
               </span>
             )
           ) : (
-            <span className="quota-badge-neutral px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 text-red-500">
-              <span className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
+            <span className={`${BADGE_DANGER} px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0`}>
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-danger)] shrink-0" />
               {qt.notConfigured}
             </span>
           )}
@@ -132,7 +139,7 @@ export function CodexQuotaCard({
         >
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12 }}>
             <span style={{ color: "var(--aurora-fg3)" }}>{qt.quotaMechanism}</span>
-            <span className="quota-badge-emerald px-2 py-0.5 rounded text-[11px] font-semibold whitespace-nowrap shrink-0">
+            <span className={`${BADGE_SUCCESS} px-2 py-0.5 rounded text-[11px] font-semibold whitespace-nowrap shrink-0`}>
               {codex.quota_type === "token_payg"
                 ? qt.codexPayg
                 : codex.tier === "FREE"
@@ -181,7 +188,7 @@ export function CodexQuotaCard({
                 >
                   <span style={{ color: "var(--aurora-fg1)", fontWeight: 500 }}>{m.label}</span>
                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                    <span className="quota-badge-emerald px-2 py-0.5 rounded text-[11px] font-semibold">
+                    <span className={`${BADGE_SUCCESS} px-2 py-0.5 rounded text-[11px] font-semibold`}>
                       {m.status_text || qt.plusProtected}
                     </span>
                   </div>
@@ -213,8 +220,8 @@ export function WorkbuddyQuotaCard({
               width: 30,
               height: 30,
               borderRadius: 8,
-              background: "rgba(14, 199, 168, 0.12)",
-              color: "#0EC7A8",
+              background: "var(--aurora-success-soft)",
+              color: "var(--aurora-success)",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
@@ -267,14 +274,14 @@ export function WorkbuddyQuotaCard({
           <ActiveInChatBadge active={isActive} label={qt.activeInChat} />
           {workbuddy?.available ? (
             deviceOffline ? (
-              <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+              <span className={`${BADGE_WARN} px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0`}>
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-warn)] shrink-0" />
                 <span>{workbuddy?.plan_name || "WorkBuddy 个人版"}</span>
                 <span className="text-[10px] font-normal opacity-80 hidden sm:inline">{qt.offlineCache}</span>
               </span>
             ) : (
-              <span className="quota-badge-teal px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
-                <span className={`w-1.5 h-1.5 rounded-full ${isStaleLive ? "bg-amber-500" : "bg-teal-500"} shrink-0`} />
+              <span className={`${BADGE_SUCCESS} px-2.5 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0`}>
+                <span className={`w-1.5 h-1.5 rounded-full ${isStaleLive ? "bg-[var(--aurora-warn)]" : "bg-[var(--aurora-success)]"} shrink-0`} />
                 <span>{workbuddy?.plan_name || "WorkBuddy 个人版"}</span>
                 <span className="text-[10px] font-normal opacity-75 hidden sm:inline">
                   {isStaleLive ? qt.cached : qt.connected}
@@ -282,8 +289,8 @@ export function WorkbuddyQuotaCard({
               </span>
             )
           ) : (
-            <span className="quota-badge-neutral px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 text-red-500">
-              <span className="w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
+            <span className={`${BADGE_DANGER} px-2.5 py-0.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0`}>
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-danger)] shrink-0" />
               {qt.notRunning}
             </span>
           )}
@@ -306,7 +313,7 @@ export function WorkbuddyQuotaCard({
         >
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12 }}>
             <span style={{ color: "var(--aurora-fg3)" }}>{qt.localGatewayAndQuota}</span>
-            <span className="quota-badge-teal px-2 py-0.5 rounded text-[11px] font-semibold whitespace-nowrap shrink-0">
+            <span className={`${BADGE_SUCCESS} px-2 py-0.5 rounded text-[11px] font-semibold whitespace-nowrap shrink-0`}>
               {workbuddy.details?.gateway_online || workbuddy.details?.gateway_alive
                 ? qt.acpGatewayOnline
                 : qt.dynamicFreeCalls}
@@ -352,7 +359,7 @@ export function WorkbuddyQuotaCard({
                   }}
                 >
                   <span style={{ color: "var(--aurora-fg1)", fontWeight: 500 }}>{m.label}</span>
-                  <span className="quota-badge-teal px-2 py-0.5 rounded text-[11px] font-semibold">
+                  <span className={`${BADGE_SUCCESS} px-2 py-0.5 rounded text-[11px] font-semibold`}>
                     {m.status_text || qt.freeQuotaAvailable}
                   </span>
                 </div>

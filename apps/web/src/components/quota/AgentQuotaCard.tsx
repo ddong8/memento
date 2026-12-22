@@ -20,6 +20,15 @@ export interface AgentQuotaCardProps {
   recentTools?: string[];
 }
 
+const BADGE_SUCCESS =
+  "bg-[var(--aurora-success-soft)] text-[var(--aurora-success)] border border-[color-mix(in_srgb,var(--aurora-success)_28%,transparent)]";
+const BADGE_WARN =
+  "bg-[var(--aurora-warn-soft)] text-[var(--aurora-warn)] border border-[color-mix(in_srgb,var(--aurora-warn)_28%,transparent)]";
+const BADGE_INFO =
+  "bg-[var(--aurora-info-soft)] text-[var(--aurora-info)] border border-[color-mix(in_srgb,var(--aurora-info)_28%,transparent)]";
+const BADGE_NEUTRAL =
+  "bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] border border-[var(--aurora-border-strong)]";
+
 function formatRelativeReset(isoStr?: string | null): string {
   if (!isoStr) return "";
   try {
@@ -154,8 +163,8 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
               width: 32,
               height: 32,
               borderRadius: 8,
-              background: "rgba(59, 130, 246, 0.12)",
-              color: "#3B82F6",
+              background: "var(--aurora-info-soft)",
+              color: "var(--aurora-info)",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
@@ -178,8 +187,8 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
 
         <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
           {renderActiveBadge("antigravity")}
-          <span className={`${deviceOffline ? "quota-badge-amber" : "quota-badge-blue"} px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0`}>
-            <span className={`w-1.5 h-1.5 rounded-full ${!agy?.available ? "bg-red-400" : deviceOffline || isStaleLive ? "bg-amber-500" : "bg-emerald-500"} shrink-0`} />
+          <span className={`${deviceOffline ? BADGE_WARN : BADGE_INFO} px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0`}>
+            <span className={`w-1.5 h-1.5 rounded-full ${!agy?.available ? "bg-[var(--aurora-danger)]" : deviceOffline || isStaleLive ? "bg-[var(--aurora-warn)]" : "bg-[var(--aurora-success)]"} shrink-0`} />
             <span>{agy?.plan_name || "Google AI Pro"}</span>
           </span>
         </div>
@@ -191,7 +200,7 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
           <span style={{ color: "var(--aurora-fg3)" }}>
             {agy?.models?.find((m) => m.remaining_percent != null)?.label || agy?.models?.[0]?.label || "Gemini 3.8 Flash"}
           </span>
-          <span style={{ fontWeight: 600, color: (agy?.remaining_percent ?? 0) > 30 ? "var(--aurora-accent)" : "#F59E0B" }}>
+          <span style={{ fontWeight: 600, color: (agy?.remaining_percent ?? 0) > 30 ? "var(--aurora-accent)" : (agy?.remaining_percent ?? 0) > 15 ? "var(--aurora-warn)" : "var(--aurora-danger)" }}>
             {agy?.remaining_percent != null ? `${agy.remaining_percent}% 剩余` : "活跃中"}
           </span>
         </div>
@@ -212,7 +221,9 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
                 borderRadius: 999,
                 background: agy.remaining_percent > 30
                   ? "var(--aurora-accent)"
-                  : "var(--aurora-danger)",
+                  : agy.remaining_percent > 15
+                    ? "var(--aurora-warn)"
+                    : "var(--aurora-danger)",
                 transition: "width 0.4s ease",
               }}
             />
@@ -255,7 +266,7 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
                   <span style={{ maxWidth: "160px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--aurora-fg2)" }}>
                     {m.label}
                   </span>
-                  <span className="quota-badge-blue px-1.5 py-0.5 rounded text-[10.5px] font-semibold">
+                  <span className={`${BADGE_INFO} px-1.5 py-0.5 rounded text-[10.5px] font-semibold`}>
                     {m.status_text || (m.remaining_percent != null ? `${m.remaining_percent}%` : "无配额限制")}
                   </span>
                 </div>
@@ -276,8 +287,8 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
               width: 32,
               height: 32,
               borderRadius: 8,
-              background: "rgba(217, 119, 6, 0.12)",
-              color: "#D97706",
+              background: "var(--aurora-warn-soft)",
+              color: "var(--aurora-warn)",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
@@ -300,8 +311,8 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
 
         <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
           {renderActiveBadge("claude_code")}
-          <span className="quota-badge-amber px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
-            <span className={`w-1.5 h-1.5 rounded-full ${!claude?.available ? "bg-red-400" : deviceOffline || isStaleLive ? "bg-amber-500" : "bg-emerald-500"} shrink-0`} />
+          <span className={`${BADGE_WARN} px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0`}>
+            <span className={`w-1.5 h-1.5 rounded-full ${!claude?.available ? "bg-[var(--aurora-danger)]" : deviceOffline || isStaleLive ? "bg-[var(--aurora-warn)]" : "bg-[var(--aurora-success)]"} shrink-0`} />
             <span>{claude?.plan_name || "Claude Pro"}</span>
           </span>
         </div>
@@ -310,7 +321,7 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
       <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 11.5 }}>
         <div style={{ display: "flex", justifyContent: "space-between", color: "var(--aurora-fg3)" }}>
           <span>授权状态</span>
-          <span style={{ color: !claude?.available ? "var(--aurora-fg4)" : deviceOffline ? "#D97706" : "#22C55E", fontWeight: 500 }}>
+          <span style={{ color: !claude?.available ? "var(--aurora-fg4)" : deviceOffline ? "var(--aurora-warn)" : "var(--aurora-success)", fontWeight: 500 }}>
             {!claude?.available ? "未检测到凭证" : deviceOffline ? "离线缓存" : "正常登录授权"}
           </span>
         </div>
@@ -322,7 +333,7 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
           <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <div style={{ display: "flex", justifyContent: "space-between", color: "var(--aurora-fg3)" }}>
               <span>滑动窗口额度</span>
-              <span style={{ fontWeight: 600, color: claude.remaining_percent > 30 ? "var(--aurora-accent)" : "#EF4444" }}>
+              <span style={{ fontWeight: 600, color: claude.remaining_percent > 30 ? "var(--aurora-accent)" : claude.remaining_percent > 15 ? "var(--aurora-warn)" : "var(--aurora-danger)" }}>
                 {claude.remaining_percent}% 剩余
               </span>
             </div>
@@ -332,7 +343,7 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
                   height: "100%",
                   width: `${Math.min(100, Math.max(0, claude.remaining_percent))}%`,
                   borderRadius: 999,
-                  background: claude.remaining_percent > 30 ? "#D97706" : "#DC2626",
+                  background: claude.remaining_percent > 30 ? "var(--aurora-accent)" : claude.remaining_percent > 15 ? "var(--aurora-warn)" : "var(--aurora-danger)",
                 }}
               />
             </div>
@@ -348,7 +359,7 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
             {claude.models.map((m, idx) => (
               <div key={idx} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11 }}>
                 <span style={{ maxWidth: "160px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--aurora-fg2)" }}>{m.label}</span>
-                <span className="quota-badge-amber px-1.5 py-0.5 rounded text-[10.5px] font-semibold">
+                <span className={`${BADGE_WARN} px-1.5 py-0.5 rounded text-[10.5px] font-semibold`}>
                   {m.status_text || (m.remaining_percent != null ? `${m.remaining_percent}%` : "可用")}
                 </span>
               </div>
@@ -368,8 +379,8 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
               width: 32,
               height: 32,
               borderRadius: 8,
-              background: "rgba(16, 185, 129, 0.12)",
-              color: "#10B981",
+              background: "var(--aurora-success-soft)",
+              color: "var(--aurora-success)",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
@@ -392,8 +403,8 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
 
         <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
           {renderActiveBadge("codex")}
-          <span className={`${deviceOffline ? "quota-badge-amber" : "quota-badge-emerald"} px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0`}>
-            <span className={`w-1.5 h-1.5 rounded-full ${!codex?.available ? "bg-red-400" : deviceOffline || isStaleLive ? "bg-amber-500" : "bg-emerald-500"} shrink-0`} />
+          <span className={`${deviceOffline ? BADGE_WARN : BADGE_SUCCESS} px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0`}>
+            <span className={`w-1.5 h-1.5 rounded-full ${!codex?.available ? "bg-[var(--aurora-danger)]" : deviceOffline || isStaleLive ? "bg-[var(--aurora-warn)]" : "bg-[var(--aurora-success)]"} shrink-0`} />
             <span>{codex?.plan_name || "ChatGPT Plus"}</span>
           </span>
         </div>
@@ -402,7 +413,7 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
       <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 11.5 }}>
         <div style={{ display: "flex", justifyContent: "space-between", color: "var(--aurora-fg3)" }}>
           <span>授权状态</span>
-          <span style={{ color: !codex?.available ? "var(--aurora-fg4)" : deviceOffline ? "#D97706" : "#22C55E", fontWeight: 500 }}>
+          <span style={{ color: !codex?.available ? "var(--aurora-fg4)" : deviceOffline ? "var(--aurora-warn)" : "var(--aurora-success)", fontWeight: 500 }}>
             {!codex?.available ? "未检测到凭证" : deviceOffline ? "离线缓存" : "正常登录授权"}
           </span>
         </div>
@@ -412,14 +423,14 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
         </div>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", color: "var(--aurora-fg3)" }}>
           <span>限额机制</span>
-          <span className="quota-badge-emerald px-1.5 py-0.5 rounded text-[10.5px] font-semibold">
+          <span className={`${BADGE_SUCCESS} px-1.5 py-0.5 rounded text-[10.5px] font-semibold`}>
             {codex?.quota_type === "token_payg" ? "API Key 结算" : (codex?.tier === "FREE" ? "动态队列" : "Plus 动态速率")}
           </span>
         </div>
         {codex?.remaining_percent != null && (
           <div style={{ display: "flex", justifyContent: "space-between", color: "var(--aurora-fg3)" }}>
             <span>剩余额度</span>
-            <span style={{ fontWeight: 600, color: codex.remaining_percent > 30 ? "var(--aurora-accent)" : "#F59E0B" }}>
+            <span style={{ fontWeight: 600, color: codex.remaining_percent > 30 ? "var(--aurora-accent)" : codex.remaining_percent > 15 ? "var(--aurora-warn)" : "var(--aurora-danger)" }}>
               {`${codex.remaining_percent}% 剩余`}
               {codex.reset_time ? ` · ${new Date(codex.reset_time).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} 恢复` : ""}
             </span>
@@ -430,7 +441,7 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
             {codex.models.map((m, idx) => (
               <div key={idx} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11 }}>
                 <span style={{ maxWidth: "160px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--aurora-fg2)" }}>{m.label}</span>
-                <span className="quota-badge-emerald px-1.5 py-0.5 rounded text-[10.5px] font-semibold">
+                <span className={`${BADGE_SUCCESS} px-1.5 py-0.5 rounded text-[10.5px] font-semibold`}>
                   {m.status_text || "Plus 动态保障"}
                 </span>
               </div>
@@ -450,8 +461,8 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
               width: 32,
               height: 32,
               borderRadius: 8,
-              background: "rgba(14, 199, 168, 0.12)",
-              color: "#0EC7A8",
+              background: "var(--aurora-success-soft)",
+              color: "var(--aurora-success)",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
@@ -474,8 +485,8 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
 
         <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
           {renderActiveBadge("workbuddy")}
-          <span className={`${deviceOffline ? "quota-badge-amber" : "quota-badge-teal"} px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0`}>
-            <span className={`w-1.5 h-1.5 rounded-full ${!workbuddy?.available ? "bg-red-400" : deviceOffline || isStaleLive ? "bg-amber-500" : "bg-teal-500"} shrink-0`} />
+          <span className={`${deviceOffline ? BADGE_WARN : BADGE_SUCCESS} px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0`}>
+            <span className={`w-1.5 h-1.5 rounded-full ${!workbuddy?.available ? "bg-[var(--aurora-danger)]" : deviceOffline || isStaleLive ? "bg-[var(--aurora-warn)]" : "bg-[var(--aurora-success)]"} shrink-0`} />
             <span>{workbuddy?.plan_name || "WorkBuddy 个人版"}</span>
           </span>
         </div>
@@ -484,7 +495,7 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
       <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 11.5 }}>
         <div style={{ display: "flex", justifyContent: "space-between", color: "var(--aurora-fg3)" }}>
           <span>授权状态</span>
-          <span style={{ color: !workbuddy?.available ? "var(--aurora-fg4)" : deviceOffline ? "#D97706" : "#22C55E", fontWeight: 500 }}>
+          <span style={{ color: !workbuddy?.available ? "var(--aurora-fg4)" : deviceOffline ? "var(--aurora-warn)" : "var(--aurora-success)", fontWeight: 500 }}>
             {!workbuddy?.available ? "未检测到凭证" : deviceOffline ? "离线缓存" : "正常登录授权"}
           </span>
         </div>
@@ -494,7 +505,7 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
         </div>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", color: "var(--aurora-fg3)" }}>
           <span>连接状态</span>
-          <span className="quota-badge-teal px-1.5 py-0.5 rounded text-[10.5px] font-semibold">
+          <span className={`${BADGE_SUCCESS} px-1.5 py-0.5 rounded text-[10.5px] font-semibold`}>
             {workbuddy?.details?.gateway_online ? "网关在线" : "账号凭据正常"}
           </span>
         </div>
@@ -503,7 +514,7 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
             {workbuddy.models.map((m, idx) => (
               <div key={idx} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11 }}>
                 <span style={{ maxWidth: "160px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--aurora-fg2)" }}>{m.label}</span>
-                <span className="quota-badge-teal px-1.5 py-0.5 rounded text-[10.5px] font-semibold">
+                <span className={`${BADGE_SUCCESS} px-1.5 py-0.5 rounded text-[10.5px] font-semibold`}>
                   {m.status_text || "免费额度可用"}
                 </span>
               </div>
@@ -544,10 +555,10 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
                 data-testid="quota-card-status-pill"
                 className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
                   deviceBadge.kind === "live"
-                    ? "bg-emerald-500/10 text-emerald-500"
+                    ? BADGE_SUCCESS
                     : deviceBadge.kind === "offline" || deviceBadge.kind === "stale"
-                      ? "quota-badge-amber"
-                      : "quota-badge-neutral"
+                      ? BADGE_WARN
+                      : BADGE_NEUTRAL
                 }`}
               >
                 {deviceBadge.label}
@@ -601,9 +612,9 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
             padding: "8px 12px",
             borderRadius: 10,
             fontSize: 12,
-            color: "var(--aurora-warn, #D97706)",
-            background: "color-mix(in srgb, var(--aurora-warn, #D97706) 10%, transparent)",
-            border: "1px solid color-mix(in srgb, var(--aurora-warn, #D97706) 28%, transparent)",
+            color: "var(--aurora-warn)",
+            background: "var(--aurora-warn-soft)",
+            border: "1px solid color-mix(in srgb, var(--aurora-warn) 28%, transparent)",
           }}
         >
           {deviceBadge.detail}

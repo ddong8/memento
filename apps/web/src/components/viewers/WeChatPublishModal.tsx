@@ -362,14 +362,14 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
         <div className="px-4 sm:px-5 py-3 border-b border-[var(--aurora-border)] flex items-center justify-between bg-[var(--aurora-chip)]/40 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <span
-              className={`flex items-center justify-center w-7 h-7 rounded-lg font-bold text-sm shrink-0 ${
+              className={`flex items-center justify-center w-7 h-7 rounded-lg font-bold text-sm shrink-0 border ${
                 platform === "wechat"
-                  ? "bg-emerald-500/15 text-emerald-500"
+                  ? "bg-[#07C160]/12 text-[#058240] dark:text-[#07C160] border-[#07C160]/25"
                   : platform === "zhihu"
-                  ? "bg-blue-500/15 text-blue-500"
+                  ? "bg-[var(--aurora-info-soft)] text-[var(--aurora-info)] border-[var(--aurora-info)]/25"
                   : platform === "weibo"
-                  ? "bg-amber-500/15 text-amber-500"
-                  : "bg-rose-500/15 text-rose-500"
+                  ? "bg-[var(--aurora-warn-soft)] text-[var(--aurora-warn)] border-[var(--aurora-warn)]/25"
+                  : "bg-[var(--aurora-danger-soft)] text-[var(--aurora-danger)] border-[var(--aurora-danger)]/25"
               }`}
             >
               {platform === "wechat" ? <SiWechat size={16} /> : platform === "zhihu" ? <SiZhihu size={15} /> : platform === "weibo" ? <SiSinaweibo size={16} /> : <SiXiaohongshu size={16} />}
@@ -405,23 +405,27 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
             <button
               type="button"
               onClick={() => setPlatform("wechat")}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 cursor-pointer shrink-0 ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer shrink-0 ${
                 platform === "wechat"
-                  ? "bg-emerald-600 text-white shadow-sm font-semibold"
-                  : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-white/5"
+                  ? "bg-[#058240] text-white shadow-sm font-semibold"
+                  : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
               }`}
             >
               <SiWechat size={14} />
               <span>微信公众号</span>
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-300" />
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  platform === "wechat" ? "bg-white/85" : "bg-[#07C160]"
+                }`}
+              />
             </button>
             <button
               type="button"
               onClick={() => setPlatform("zhihu")}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 cursor-pointer shrink-0 ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer shrink-0 ${
                 platform === "zhihu"
-                  ? "bg-blue-600 text-white shadow-sm font-semibold"
-                  : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-white/5"
+                  ? "bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] shadow-sm font-semibold"
+                  : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
               }`}
             >
               <SiZhihu size={14} />
@@ -430,10 +434,10 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
             <button
               type="button"
               onClick={() => setPlatform("weibo")}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 cursor-pointer shrink-0 ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer shrink-0 ${
                 platform === "weibo"
-                  ? "bg-amber-600 text-white shadow-sm font-semibold"
-                  : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-white/5"
+                  ? "bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] shadow-sm font-semibold"
+                  : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
               }`}
             >
               <SiSinaweibo size={14} />
@@ -442,10 +446,10 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
             <button
               type="button"
               onClick={() => setPlatform("redbook")}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all flex items-center gap-1.5 cursor-pointer shrink-0 ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer shrink-0 ${
                 platform === "redbook"
-                  ? "bg-rose-600 text-white shadow-sm font-semibold"
-                  : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-white/5"
+                  ? "bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] shadow-sm font-semibold"
+                  : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
               }`}
             >
               <SiXiaohongshu size={14} />
@@ -458,12 +462,12 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
         <div className="p-5 overflow-y-auto space-y-4 flex-1 text-left text-xs">
           {platform === "zhihu" ? (
             <div className="space-y-3.5">
-              <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-300 text-xs flex items-center justify-between">
+              <div className="p-3 rounded-xl bg-[var(--aurora-info-soft)] border border-[var(--aurora-info)]/25 text-[var(--aurora-fg2)] text-xs flex items-center justify-between gap-2">
                 <div>
-                  <span className="font-semibold text-blue-200">知乎专栏 / 问答排版已就绪</span>
-                  <p className="text-[11px] opacity-80 mt-0.5">代码高亮块、公式 KaTeX 与引用段落已对齐知乎发布标准</p>
+                  <span className="font-semibold text-[var(--aurora-info)]">知乎专栏 / 问答排版已就绪</span>
+                  <p className="text-[11px] text-[var(--aurora-fg3)] mt-0.5">代码高亮块、公式 KaTeX 与引用段落已对齐知乎发布标准</p>
                 </div>
-                <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-blue-500/20 text-blue-300 border border-blue-500/30 font-mono">
+                <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-[var(--aurora-info-soft)] text-[var(--aurora-info)] border border-[var(--aurora-info)]/30 font-mono shrink-0">
                   OAuth 接口已预留
                 </span>
               </div>
@@ -474,83 +478,83 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                   type="text"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg bg-[var(--aurora-bg)] border border-[var(--aurora-border)] text-xs text-[var(--aurora-fg1)] focus:outline-none focus:border-blue-500"
+                  className="w-full px-3 py-2 rounded-lg bg-[var(--aurora-bg)] border border-[var(--aurora-border)] text-xs text-[var(--aurora-fg1)] focus:outline-none focus:border-[var(--aurora-accent)] transition-colors"
                 />
               </div>
 
               <div>
                 <label className="block font-medium text-[var(--aurora-fg2)] mb-1">正文格式化预览 (前 200 字)</label>
-                <div className="p-3 rounded-xl bg-black/20 border border-[var(--aurora-border)] font-mono text-[11px] text-[var(--aurora-fg3)] leading-relaxed select-text max-h-40 overflow-y-auto">
+                <div className="p-3 rounded-xl bg-[var(--aurora-surface-mute)] border border-[var(--aurora-border)] font-mono text-[11px] text-[var(--aurora-fg3)] leading-relaxed select-text max-h-40 overflow-y-auto">
                   {markdown.slice(0, 300)}...
                 </div>
               </div>
             </div>
           ) : platform === "weibo" ? (
             <div className="space-y-3.5">
-              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300 text-xs flex items-center justify-between">
+              <div className="p-3 rounded-xl bg-[var(--aurora-warn-soft)] border border-[var(--aurora-warn)]/25 text-[var(--aurora-fg2)] text-xs flex items-center justify-between gap-2">
                 <div>
-                  <span className="font-semibold text-amber-200">微博动态 / 长微博导语</span>
-                  <p className="text-[11px] opacity-80 mt-0.5">自动提炼 130 字核心摘要，挂载 Memento 核心技术话题</p>
+                  <span className="font-semibold text-[var(--aurora-warn)]">微博动态 / 长微博导语</span>
+                  <p className="text-[11px] text-[var(--aurora-fg3)] mt-0.5">自动提炼 130 字核心摘要，挂载 Memento 核心技术话题</p>
                 </div>
-                <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-amber-500/20 text-amber-300 border border-amber-500/30 font-mono">
+                <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-[var(--aurora-warn-soft)] text-[var(--aurora-warn)] border border-[var(--aurora-warn)]/30 font-mono shrink-0">
                   Open API 已预留
                 </span>
               </div>
 
               <div>
                 <label className="block font-medium text-[var(--aurora-fg2)] mb-1">微博文案预览 (含话题)</label>
-                <div className="p-3 rounded-xl bg-black/20 border border-[var(--aurora-border)] text-[12px] text-[var(--aurora-fg1)] leading-relaxed select-text">
+                <div className="p-3 rounded-xl bg-[var(--aurora-surface-mute)] border border-[var(--aurora-border)] text-[12px] text-[var(--aurora-fg1)] leading-relaxed select-text">
                   【{title || "Memento 深度洞察"}】
                   <br /><br />
                   {markdown.replace(/[#*`_~\[\]()]/g, "").slice(0, 130)}...
                   <br /><br />
-                  <span className="text-amber-400 font-medium">#Memento# #AI数字心智# #程序员日常# #技术创新#</span>
+                  <span className="text-[var(--aurora-warn)] font-medium">#Memento# #AI数字心智# #程序员日常# #技术创新#</span>
                 </div>
               </div>
             </div>
           ) : platform === "redbook" ? (
             <div className="space-y-3.5">
-              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-300 text-xs flex items-center justify-between">
+              <div className="p-3 rounded-xl bg-[var(--aurora-danger-soft)] border border-[var(--aurora-danger)]/25 text-[var(--aurora-fg2)] text-xs flex items-center justify-between gap-2">
                 <div>
-                  <span className="font-semibold text-rose-200">小红书图文笔记排版</span>
-                  <p className="text-[11px] opacity-80 mt-0.5">Emoji 视觉分段、吸睛大标题、热门曝光话题标签</p>
+                  <span className="font-semibold text-[var(--aurora-danger)]">小红书图文笔记排版</span>
+                  <p className="text-[11px] text-[var(--aurora-fg3)] mt-0.5">Emoji 视觉分段、吸睛大标题、热门曝光话题标签</p>
                 </div>
-                <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-rose-500/20 text-rose-300 border border-rose-500/30 font-mono">
+                <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-[var(--aurora-danger-soft)] text-[var(--aurora-danger)] border border-[var(--aurora-danger)]/30 font-mono shrink-0">
                   图文发布 API 已预留
                 </span>
               </div>
 
               <div>
                 <label className="block font-medium text-[var(--aurora-fg2)] mb-1">小红书文案预览</label>
-                <div className="p-3 rounded-xl bg-black/20 border border-[var(--aurora-border)] text-[12px] text-[var(--aurora-fg1)] leading-relaxed select-text space-y-2">
-                  <p className="font-bold text-rose-400">告别信息碎片！{title || "数字心智进化指南"}</p>
+                <div className="p-3 rounded-xl bg-[var(--aurora-surface-mute)] border border-[var(--aurora-border)] text-[12px] text-[var(--aurora-fg1)] leading-relaxed select-text space-y-2">
+                  <p className="font-bold text-[var(--aurora-danger)]">告别信息碎片！{title || "数字心智进化指南"}</p>
                   <p className="text-[11px] text-[var(--aurora-fg3)]">为什么你需要一个具备生命节律的数字外脑？</p>
                   <p className="text-[11px] font-semibold text-[var(--aurora-fg2)]">核心要点速览：</p>
                   <ul className="text-[11px] text-[var(--aurora-fg3)] space-y-1 pl-1">
                     {markdown.split("\n").filter((l) => l.trim().length > 3).slice(0, 3).map((l, i) => (
                       <li key={i} className="flex items-start gap-1.5">
-                        <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0" />
+                        <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-[var(--aurora-danger)] shrink-0" />
                         <span>{l.replace(/^[#\-*\d\.\s]+/, "").slice(0, 40)}</span>
                       </li>
                     ))}
                   </ul>
-                  <p className="text-[11px] text-rose-400 font-medium pt-1">
+                  <p className="text-[11px] text-[var(--aurora-danger)] font-medium pt-1">
                     #生产力工具 #AI神器 #知识管理 #独立开发者 #程序员日常 #数字心智 #Memento
                   </p>
                 </div>
               </div>
             </div>
           ) : successMediaId ? (
-            <div className="py-6 px-4 text-center space-y-3 bg-emerald-500/10 rounded-xl border border-emerald-500/20">
-              <div className="w-12 h-12 mx-auto rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center text-xl shadow-inner">
+            <div className="py-6 px-4 text-center space-y-3 bg-[var(--aurora-success-soft)] rounded-xl border border-[var(--aurora-success)]/25">
+              <div className="w-12 h-12 mx-auto rounded-full bg-[var(--aurora-success-soft)] border border-[var(--aurora-success)]/25 text-[var(--aurora-success)] flex items-center justify-center text-xl shadow-inner">
                 <Icon name="check" size={24} />
               </div>
-              <h4 className="text-base font-semibold text-emerald-400">已成功推送到微信公众号草稿箱！</h4>
+              <h4 className="text-base font-semibold text-[var(--aurora-success)]">已成功推送到微信公众号草稿箱！</h4>
               <p className="text-xs text-[var(--aurora-fg2)] leading-relaxed">
                 正文样式已内联编译，所有外链图片已转存至微信素材 CDN。<br />
                 您可登录微信公众号后台【草稿箱】或手机「订阅号助手」App 直接查看并群发。
               </p>
-              <div className="p-2.5 rounded-lg bg-black/30 border border-white/5 font-mono text-[11px] text-[var(--aurora-fg3)] break-all select-text">
+              <div className="p-2.5 rounded-lg bg-[var(--aurora-surface-mute)] border border-[var(--aurora-border)] font-mono text-[11px] text-[var(--aurora-fg3)] break-all select-text">
                 草稿 Media ID: {successMediaId}
               </div>
               <div className="pt-2 flex items-center justify-center gap-2 flex-wrap">
@@ -558,7 +562,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                   href="https://mp.weixin.qq.com/"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs transition-colors cursor-pointer shadow-sm"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#058240] hover:bg-[#046F36] text-white font-medium text-xs transition-colors cursor-pointer shadow-sm"
                 >
                   <span>打开微信公众平台草稿箱</span>
                   <Icon name="external_link" size={14} />
@@ -568,8 +572,8 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
           ) : (
             <>
               {error && (
-                <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-300 flex items-start gap-2">
-                  <Icon name="alert_circle" size={16} className="mt-0.5 shrink-0 text-red-400" />
+                <div className="p-3 rounded-lg bg-[var(--aurora-danger-soft)] border border-[var(--aurora-danger)]/25 text-[var(--aurora-danger)] flex items-start gap-2">
+                  <Icon name="alert_circle" size={16} className="mt-0.5 shrink-0 text-[var(--aurora-danger)]" />
                   <div className="flex-1 break-all text-[11.5px] leading-relaxed">{error}</div>
                 </div>
               )}
@@ -577,14 +581,14 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
               {/* Title */}
               <div>
                 <label className="block font-medium text-[var(--aurora-fg2)] mb-1">
-                  文章标题 <span className="text-red-400">*</span>
+                  文章标题 <span className="text-[var(--aurora-danger)]">*</span>
                 </label>
                 <input
                   type="text"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="请输入公众号文章标题..."
-                  className="w-full px-3 py-2 rounded-lg bg-[var(--aurora-bg)] border border-[var(--aurora-border)] text-xs text-[var(--aurora-fg1)] placeholder:text-[var(--aurora-fg4)] focus:outline-none focus:border-emerald-500 transition-colors"
+                  className="w-full px-3 py-2 rounded-lg bg-[var(--aurora-bg)] border border-[var(--aurora-border)] text-xs text-[var(--aurora-fg1)] placeholder:text-[var(--aurora-fg4)] focus:outline-none focus:border-[var(--aurora-accent)] transition-colors"
                 />
               </div>
 
@@ -597,7 +601,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                     value={author}
                     onChange={(e) => setAuthor(e.target.value)}
                     placeholder="作者名"
-                    className="w-full px-3 py-2 rounded-lg bg-[var(--aurora-bg)] border border-[var(--aurora-border)] text-xs text-[var(--aurora-fg1)] placeholder:text-[var(--aurora-fg4)] focus:outline-none focus:border-emerald-500 transition-colors"
+                    className="w-full px-3 py-2 rounded-lg bg-[var(--aurora-bg)] border border-[var(--aurora-border)] text-xs text-[var(--aurora-fg1)] placeholder:text-[var(--aurora-fg4)] focus:outline-none focus:border-[var(--aurora-accent)] transition-colors"
                   />
                 </div>
                 <div className="sm:col-span-2">
@@ -607,7 +611,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                     value={digest}
                     onChange={(e) => setDigest(e.target.value)}
                     placeholder="选填，建议120字内"
-                    className="w-full px-3 py-2 rounded-lg bg-[var(--aurora-bg)] border border-[var(--aurora-border)] text-xs text-[var(--aurora-fg1)] placeholder:text-[var(--aurora-fg4)] focus:outline-none focus:border-emerald-500 transition-colors"
+                    className="w-full px-3 py-2 rounded-lg bg-[var(--aurora-bg)] border border-[var(--aurora-border)] text-xs text-[var(--aurora-fg1)] placeholder:text-[var(--aurora-fg4)] focus:outline-none focus:border-[var(--aurora-accent)] transition-colors"
                   />
                 </div>
               </div>
@@ -621,10 +625,10 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                       key={th.id}
                       type="button"
                       onClick={() => setThemeId(th.id)}
-                      className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      className={`p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
                         themeId === th.id
-                          ? "bg-emerald-500/10 border-emerald-500/60 shadow-xs"
-                          : "bg-[var(--aurora-chip)]/40 border-[var(--aurora-border)] hover:border-white/20"
+                          ? "bg-[var(--aurora-accent-soft)] border-[var(--aurora-accent-border)] shadow-xs"
+                          : "bg-[var(--aurora-chip)]/40 border-[var(--aurora-border)] hover:border-[var(--aurora-border-strong)]"
                       }`}
                     >
                       <div className="flex items-center gap-1.5 mb-1">
@@ -648,28 +652,28 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                 />
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5 text-[var(--aurora-fg2)] font-medium text-xs">
-                    <Icon name="image" size={14} className="text-emerald-400" />
+                    <Icon name="image" size={14} className="text-[var(--aurora-success)]" />
                     <span>公众号封面图设置</span>
                   </div>
                   <button
                     type="button"
                     onClick={() => setShowManualMediaId(!showManualMediaId)}
-                    className="text-[10px] text-emerald-400 hover:underline cursor-pointer"
+                    className="text-[10px] text-[var(--aurora-accent)] hover:underline cursor-pointer"
                   >
                     {showManualMediaId ? "收起 Media ID" : "手动输入素材 ID"}
                   </button>
                 </div>
 
                 {coverPreviewUrl ? (
-                  <div className="relative rounded-lg overflow-hidden border border-emerald-500/40 bg-black/40 group">
-                    <div className="aspect-[2.35/1] w-full max-h-36 overflow-hidden flex items-center justify-center bg-black/60">
+                  <div className="relative rounded-lg overflow-hidden border border-[var(--aurora-success)]/40 bg-[var(--aurora-surface-mute)] group">
+                    <div className="aspect-[2.35/1] w-full max-h-36 overflow-hidden flex items-center justify-center bg-black/75">
                       <img
                         src={coverPreviewUrl}
                         alt="封面预览"
                         className="w-full h-full object-cover"
                       />
                     </div>
-                    <div className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-emerald-500/90 text-white text-[10px] font-medium flex items-center gap-1 shadow-md">
+                    <div className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-[#058240] text-white text-[10px] font-medium flex items-center gap-1 shadow-md">
                       <Icon name="check_circle" size={12} />
                       <span>已同步至微信永久素材库 (2.35:1 官方比例)</span>
                     </div>
@@ -678,7 +682,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
                         disabled={coverUploading}
-                        className="px-2.5 py-1 rounded-md bg-black/75 hover:bg-black/90 text-white text-[11px] font-medium backdrop-blur-md border border-white/20 flex items-center gap-1 active:scale-95 transition-all cursor-pointer"
+                        className="px-2.5 py-1 rounded-md bg-black/75 hover:bg-black/90 text-white text-[11px] font-medium backdrop-blur-md border border-white/20 flex items-center gap-1 active:scale-95 transition-colors cursor-pointer"
                       >
                         <Icon name="upload" size={12} />
                         <span>更换</span>
@@ -687,7 +691,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                         type="button"
                         onClick={handleResetCover}
                         disabled={coverUploading}
-                        className="px-2 py-1 rounded-md bg-black/75 hover:bg-black/90 text-white/80 hover:text-rose-400 text-[11px] backdrop-blur-md border border-white/20 active:scale-95 transition-all cursor-pointer"
+                        className="px-2 py-1 rounded-md bg-black/75 hover:bg-black/90 text-white/85 hover:text-[var(--aurora-danger)] text-[11px] backdrop-blur-md border border-white/20 active:scale-95 transition-colors cursor-pointer"
                         aria-label="还原为默认官方封面"
                       >
                         <Icon name="trash" size={12} />
@@ -701,7 +705,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
                         disabled={coverUploading}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-400 text-xs font-medium flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+                        className="px-3 py-1.5 rounded-lg bg-[var(--aurora-success-soft)] hover:bg-[var(--aurora-success)]/20 border border-[var(--aurora-success)]/35 text-[var(--aurora-success)] text-xs font-medium flex items-center gap-1.5 active:scale-95 transition-colors cursor-pointer disabled:opacity-50"
                       >
                         <Icon name="upload" size={14} />
                         <span>上传本地封面图片</span>
@@ -712,17 +716,17 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                           type="button"
                           onClick={() => handleUseArticleCover(detectedArticleCover)}
                           disabled={coverUploading}
-                          className="px-3 py-1.5 rounded-lg bg-[var(--aurora-chip)] hover:bg-[var(--aurora-chip)]/80 border border-[var(--aurora-border)] text-[var(--aurora-fg1)] text-xs font-medium flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+                          className="px-3 py-1.5 rounded-lg bg-[var(--aurora-chip)] hover:bg-[var(--aurora-chip)]/80 border border-[var(--aurora-border)] text-[var(--aurora-fg1)] text-xs font-medium flex items-center gap-1.5 active:scale-95 transition-colors cursor-pointer disabled:opacity-50"
                         >
-                          <Icon name="image" size={14} className="text-blue-400" />
+                          <Icon name="image" size={14} className="text-[var(--aurora-info)]" />
                           <span>一键采用正文首图</span>
                         </button>
                       )}
                     </div>
 
                     {coverUploading ? (
-                      <div className="flex items-center gap-2 text-xs text-emerald-400 py-1">
-                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping shrink-0" />
+                      <div className="flex items-center gap-2 text-xs text-[var(--aurora-success)] py-1">
+                        <span className="w-2.5 h-2.5 rounded-full bg-[var(--aurora-success)] animate-ping shrink-0" />
                         <span>正在上传封面至微信官方素材库...</span>
                       </div>
                     ) : (
@@ -743,7 +747,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                       value={thumbMediaId}
                       onChange={(e) => setThumbMediaId(e.target.value)}
                       placeholder="微信素材库 thumb_media_id..."
-                      className="w-full px-3 py-1.5 rounded-lg bg-[var(--aurora-bg)] border border-[var(--aurora-border)] font-mono text-[11px] text-[var(--aurora-fg1)] outline-none focus:border-emerald-500"
+                      className="w-full px-3 py-1.5 rounded-lg bg-[var(--aurora-bg)] border border-[var(--aurora-border)] font-mono text-[11px] text-[var(--aurora-fg1)] outline-none focus:border-[var(--aurora-accent)] transition-colors"
                     />
                   </div>
                 )}
@@ -755,7 +759,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
         {/* Footer */}
         <div className="px-5 py-3 border-t border-[var(--aurora-border)] flex items-center justify-between bg-[var(--aurora-chip)]/30 shrink-0">
           <div className="text-[11px] text-[var(--aurora-fg4)] flex items-center gap-1.5 truncate mr-2">
-            {loading && <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping shrink-0" />}
+            {loading && <span className="w-2 h-2 rounded-full bg-[var(--aurora-success)] animate-ping shrink-0" />}
             <span className="truncate">
               {platform === "wechat"
                 ? stepStatus || (successMediaId ? "已完成" : "微信通道就绪")
@@ -781,7 +785,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white font-medium text-xs transition-colors cursor-pointer shadow-sm"
+                  className="px-4 py-1.5 rounded-lg bg-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)] text-[var(--aurora-send-fg)] font-medium text-xs transition-colors cursor-pointer shadow-sm"
                 >
                   完成返回工作台
                 </button>
@@ -790,7 +794,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                   type="button"
                   onClick={handlePublish}
                   disabled={loading}
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs transition-all shadow-md active:scale-95 cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#058240] hover:bg-[#046F36] text-white font-semibold text-xs transition-colors shadow-md active:scale-95 cursor-pointer disabled:opacity-50"
                 >
                   <Icon name="send" size={14} />
                   <span>{loading ? "正在推送..." : "确认推送到草稿箱"}</span>
@@ -800,7 +804,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
               <button
                 type="button"
                 onClick={handleCopyZhihu}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs transition-all shadow-md active:scale-95 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)] text-[var(--aurora-send-fg)] font-semibold text-xs transition-colors shadow-md active:scale-95 cursor-pointer"
               >
                 <Icon name="copy" size={14} />
                 <span>{copiedPlatform === "zhihu" ? "已复制知乎排版" : "复制知乎专栏排版"}</span>
@@ -809,7 +813,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
               <button
                 type="button"
                 onClick={handleCopyWeibo}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold text-xs transition-all shadow-md active:scale-95 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)] text-[var(--aurora-send-fg)] font-semibold text-xs transition-colors shadow-md active:scale-95 cursor-pointer"
               >
                 <Icon name="copy" size={14} />
                 <span>{copiedPlatform === "weibo" ? "已复制微博文案" : "复制微博长文文案"}</span>
@@ -818,7 +822,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
               <button
                 type="button"
                 onClick={handleCopyRedbook}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold text-xs transition-all shadow-md active:scale-95 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)] text-[var(--aurora-send-fg)] font-semibold text-xs transition-colors shadow-md active:scale-95 cursor-pointer"
               >
                 <Icon name="copy" size={14} />
                 <span>{copiedPlatform === "redbook" ? "已复制小红书文案" : "复制小红书爆款文案"}</span>

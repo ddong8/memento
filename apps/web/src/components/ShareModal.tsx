@@ -404,7 +404,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
       onClick={onClose}
       className="app-region-no-drag fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-5"
       style={{
-        background: "rgba(10,8,20,0.65)",
+        background: "rgba(10, 12, 18, 0.62)",
         backdropFilter: "blur(6px)",
         WebkitBackdropFilter: "blur(6px)",
         paddingBottom: "var(--memento-tabbar-inset, 0px)",
@@ -509,11 +509,11 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
               {/* 0. 微信聊天 / 系统分享（一步生成精美卡片链接并按当前平台调用微信或系统分享，不重复显示同类入口） */}
               <div
                 onClick={() => void (shareCaps.useUnifiedSystemShare ? handleSystemShare() : handleWeChatShare())}
-                className="group relative p-2.5 sm:p-3 rounded-2xl bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] border border-[#07C160]/35 hover:border-[#07C160]/60 transition-all cursor-pointer shadow-sm active:scale-[0.99]"
+                className="group relative p-2.5 sm:p-3 rounded-2xl bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] border border-[#07C160]/35 hover:border-[#07C160]/60 transition-colors cursor-pointer shadow-sm active:scale-[0.99]"
               >
                 <div className="flex items-center justify-between gap-2.5">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-[#07C160]/12 text-[#07C160] border border-[#07C160]/25 shadow-sm shadow-[#07C160]/10">
+                    <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-[#07C160]/12 text-[#058240] dark:text-[#07C160] border border-[#07C160]/25 shadow-sm shadow-[#07C160]/10">
                       {shareCaps.useUnifiedSystemShare ? <Icon name="share" size={18} /> : <SiWechat size={20} />}
                     </div>
                     <div className="min-w-0">
@@ -521,7 +521,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                         <span className="font-semibold text-xs sm:text-[13px] text-[var(--aurora-fg1)]">
                           {shareCaps.useUnifiedSystemShare ? "系统分享（微信等）" : "微信聊天直发"}
                         </span>
-                        <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium border bg-[#07C160]/10 text-[#07C160] border-[#07C160]/25">
+                        <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium border bg-[#07C160]/10 text-[#058240] dark:text-[#07C160] border-[#07C160]/25">
                           卡片链接
                         </span>
                       </div>
@@ -536,7 +536,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                           e.stopPropagation();
                           void handleSystemShare();
                         }}
-                        className="px-3 py-1.5 rounded-xl bg-[#07C160] hover:bg-[#06ad56] text-white font-semibold text-xs shrink-0 transition-all cursor-pointer flex items-center gap-1.5 active:scale-95 disabled:opacity-60"
+                        className="px-3 py-1.5 rounded-xl bg-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)] text-[var(--aurora-send-fg)] font-semibold text-xs shrink-0 transition-colors cursor-pointer flex items-center gap-1.5 active:scale-95 disabled:opacity-60"
                       >
                         <Icon name="share" size={13} />
                         <span>{loading ? "生成中..." : "系统分享"}</span>
@@ -550,7 +550,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                             e.stopPropagation();
                             void handleWeChatShare();
                           }}
-                          className="px-3 py-1.5 rounded-xl bg-[#07C160] hover:bg-[#06ad56] text-white font-semibold text-xs shrink-0 transition-all cursor-pointer flex items-center gap-1.5 active:scale-95 disabled:opacity-60"
+                          className="px-3 py-1.5 rounded-xl bg-[#058240] hover:bg-[#046F36] text-white font-semibold text-xs shrink-0 transition-colors cursor-pointer flex items-center gap-1.5 active:scale-95 disabled:opacity-60"
                         >
                           <SiWechat size={13} />
                           <span>{loading ? "生成中..." : "发给微信"}</span>
@@ -563,7 +563,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                               e.stopPropagation();
                               void handleSystemShare();
                             }}
-                            className="px-2.5 py-1.5 rounded-xl bg-[var(--aurora-chip)] hover:bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg1)] border border-[var(--aurora-border-strong)] font-medium text-xs shrink-0 transition-all cursor-pointer flex items-center gap-1 active:scale-95 disabled:opacity-60"
+                            className="px-2.5 py-1.5 rounded-xl bg-[var(--aurora-chip)] hover:bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg1)] border border-[var(--aurora-border-strong)] font-medium text-xs shrink-0 transition-colors cursor-pointer flex items-center gap-1 active:scale-95 disabled:opacity-60"
                           >
                             <Icon name="share" size={12} />
                             <span>系统分享</span>
@@ -585,11 +585,11 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
               {/* 1. 微信公众号 */}
               <div
                 onClick={handleOpenWechatWorkbench}
-                className="group relative p-2.5 sm:p-3 rounded-2xl bg-[var(--aurora-surface-solid)]/60 hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] hover:border-emerald-500/40 transition-all cursor-pointer shadow-sm active:scale-[0.99]"
+                className="group relative p-2.5 sm:p-3 rounded-2xl bg-[var(--aurora-surface-solid)]/60 hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] hover:border-[var(--aurora-success)]/45 transition-colors cursor-pointer shadow-sm active:scale-[0.99]"
               >
                 <div className="flex items-center justify-between gap-2.5">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-[#07C160]/12 text-[#07C160] border border-[#07C160]/25 shadow-sm shadow-[#07C160]/10">
+                    <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-[#07C160]/12 text-[#058240] dark:text-[#07C160] border border-[#07C160]/25 shadow-sm shadow-[#07C160]/10">
                       <SiWechat size={20} />
                     </div>
                     <div className="min-w-0">
@@ -597,7 +597,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                         <span className="font-semibold text-xs sm:text-[13px] text-[var(--aurora-fg1)]">
                           微信公众号
                         </span>
-                        <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium border bg-[#07C160]/10 text-[#07C160] border-[#07C160]/25">
+                        <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium border bg-[#07C160]/10 text-[#058240] dark:text-[#07C160] border-[#07C160]/25">
                           草稿箱直连
                         </span>
                       </div>
@@ -609,7 +609,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                       e.stopPropagation();
                       handleOpenWechatWorkbench();
                     }}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs shrink-0 transition-all cursor-pointer shadow-sm shadow-emerald-900/30 flex items-center gap-1 active:scale-95"
+                    className="px-3 py-1.5 rounded-xl bg-[#058240] hover:bg-[#046F36] text-white font-semibold text-xs shrink-0 transition-colors cursor-pointer shadow-sm flex items-center gap-1 active:scale-95"
                   >
                     <span>排版发布 ↗</span>
                   </button>
@@ -622,11 +622,11 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
               {/* 2. 知乎 */}
               <div
                 onClick={handleCopyZhihu}
-                className="group relative p-2.5 sm:p-3 rounded-2xl bg-[var(--aurora-surface-solid)]/60 hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] hover:border-blue-500/40 transition-all cursor-pointer shadow-sm active:scale-[0.99]"
+                className="group relative p-2.5 sm:p-3 rounded-2xl bg-[var(--aurora-surface-solid)]/60 hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] hover:border-[var(--aurora-info)]/45 transition-colors cursor-pointer shadow-sm active:scale-[0.99]"
               >
                 <div className="flex items-center justify-between gap-2.5">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-[#0084FF]/12 text-[#0084FF] border border-[#0084FF]/25 shadow-sm shadow-[#0084FF]/10">
+                    <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-[var(--aurora-info-soft)] text-[var(--aurora-info)] border border-[var(--aurora-info)]/25 shadow-sm">
                       <SiZhihu size={19} />
                     </div>
                     <div className="min-w-0">
@@ -634,7 +634,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                         <span className="font-semibold text-xs sm:text-[13px] text-[var(--aurora-fg1)]">
                           知乎专栏 & 问答
                         </span>
-                        <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium border bg-[#0084FF]/10 text-[#0084FF] border-[#0084FF]/25">
+                        <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium border bg-[var(--aurora-info-soft)] text-[var(--aurora-info)] border-[var(--aurora-info)]/25">
                           Markdown 规范
                         </span>
                       </div>
@@ -646,15 +646,15 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                       e.stopPropagation();
                       handleCopyZhihu();
                     }}
-                    className={`px-3 py-1.5 rounded-xl font-medium text-xs shrink-0 transition-all cursor-pointer flex items-center gap-1.5 active:scale-95 ${
+                    className={`px-3 py-1.5 rounded-xl font-medium text-xs shrink-0 transition-colors cursor-pointer flex items-center gap-1.5 active:scale-95 ${
                       copiedPlatform === "zhihu"
-                        ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 font-semibold"
-                        : "bg-[var(--aurora-chip)] hover:bg-white/10 text-[var(--aurora-fg1)] border border-[var(--aurora-border-strong)]"
+                        ? "bg-[var(--aurora-success-soft)] text-[var(--aurora-success)] border border-[var(--aurora-success)]/35 font-semibold"
+                        : "bg-[var(--aurora-chip)] hover:bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg1)] border border-[var(--aurora-border-strong)]"
                     }`}
                   >
                     {copiedPlatform === "zhihu" ? (
                       <>
-                        <Icon name="check" className="text-emerald-400" size={13} />
+                        <Icon name="check" className="text-[var(--aurora-success)]" size={13} />
                         <span>已复制</span>
                       </>
                     ) : (
@@ -673,11 +673,11 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
               {/* 3. 微博 */}
               <div
                 onClick={handleCopyWeibo}
-                className="group relative p-2.5 sm:p-3 rounded-2xl bg-[var(--aurora-surface-solid)]/60 hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] hover:border-amber-500/40 transition-all cursor-pointer shadow-sm active:scale-[0.99]"
+                className="group relative p-2.5 sm:p-3 rounded-2xl bg-[var(--aurora-surface-solid)]/60 hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] hover:border-[var(--aurora-warn)]/45 transition-colors cursor-pointer shadow-sm active:scale-[0.99]"
               >
                 <div className="flex items-center justify-between gap-2.5">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-[#E6162D]/12 text-[#E6162D] border border-[#E6162D]/25 shadow-sm shadow-[#E6162D]/10">
+                    <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-[var(--aurora-warn-soft)] text-[var(--aurora-warn)] border border-[var(--aurora-warn)]/25 shadow-sm">
                       <SiSinaweibo size={21} />
                     </div>
                     <div className="min-w-0">
@@ -685,7 +685,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                         <span className="font-semibold text-xs sm:text-[13px] text-[var(--aurora-fg1)]">
                           微博长文 & 动态
                         </span>
-                        <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium border bg-[#E6162D]/10 text-[#E6162D] border-[#E6162D]/25">
+                        <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium border bg-[var(--aurora-warn-soft)] text-[var(--aurora-warn)] border-[var(--aurora-warn)]/25">
                           140 字导语
                         </span>
                       </div>
@@ -697,15 +697,15 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                       e.stopPropagation();
                       handleCopyWeibo();
                     }}
-                    className={`px-3 py-1.5 rounded-xl font-medium text-xs shrink-0 transition-all cursor-pointer flex items-center gap-1.5 active:scale-95 ${
+                    className={`px-3 py-1.5 rounded-xl font-medium text-xs shrink-0 transition-colors cursor-pointer flex items-center gap-1.5 active:scale-95 ${
                       copiedPlatform === "weibo"
-                        ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 font-semibold"
-                        : "bg-[var(--aurora-chip)] hover:bg-white/10 text-[var(--aurora-fg1)] border border-[var(--aurora-border-strong)]"
+                        ? "bg-[var(--aurora-success-soft)] text-[var(--aurora-success)] border border-[var(--aurora-success)]/35 font-semibold"
+                        : "bg-[var(--aurora-chip)] hover:bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg1)] border border-[var(--aurora-border-strong)]"
                     }`}
                   >
                     {copiedPlatform === "weibo" ? (
                       <>
-                        <Icon name="check" className="text-emerald-400" size={13} />
+                        <Icon name="check" className="text-[var(--aurora-success)]" size={13} />
                         <span>已复制</span>
                       </>
                     ) : (
@@ -724,11 +724,11 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
               {/* 4. 小红书 */}
               <div
                 onClick={handleCopyRedbook}
-                className="group relative p-2.5 sm:p-3 rounded-2xl bg-[var(--aurora-surface-solid)]/60 hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] hover:border-rose-500/40 transition-all cursor-pointer shadow-sm active:scale-[0.99]"
+                className="group relative p-2.5 sm:p-3 rounded-2xl bg-[var(--aurora-surface-solid)]/60 hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] hover:border-[var(--aurora-danger)]/45 transition-colors cursor-pointer shadow-sm active:scale-[0.99]"
               >
                 <div className="flex items-center justify-between gap-2.5">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-[#FF2442]/12 text-[#FF2442] border border-[#FF2442]/25 shadow-sm shadow-[#FF2442]/10">
+                    <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 bg-[var(--aurora-danger-soft)] text-[var(--aurora-danger)] border border-[var(--aurora-danger)]/25 shadow-sm">
                       <SiXiaohongshu size={20} />
                     </div>
                     <div className="min-w-0">
@@ -736,7 +736,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                         <span className="font-semibold text-xs sm:text-[13px] text-[var(--aurora-fg1)]">
                           小红书图文笔记
                         </span>
-                        <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium border bg-[#FF2442]/10 text-[#FF2442] border-[#FF2442]/25">
+                        <span className="px-1.5 py-0.5 rounded-md text-[10px] font-medium border bg-[var(--aurora-danger-soft)] text-[var(--aurora-danger)] border-[var(--aurora-danger)]/25">
                           Emoji 结构化
                         </span>
                       </div>
@@ -748,15 +748,15 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                       e.stopPropagation();
                       handleCopyRedbook();
                     }}
-                    className={`px-3 py-1.5 rounded-xl font-medium text-xs shrink-0 transition-all cursor-pointer flex items-center gap-1.5 active:scale-95 ${
+                    className={`px-3 py-1.5 rounded-xl font-medium text-xs shrink-0 transition-colors cursor-pointer flex items-center gap-1.5 active:scale-95 ${
                       copiedPlatform === "redbook"
-                        ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 font-semibold"
-                        : "bg-[var(--aurora-chip)] hover:bg-white/10 text-[var(--aurora-fg1)] border border-[var(--aurora-border-strong)]"
+                        ? "bg-[var(--aurora-success-soft)] text-[var(--aurora-success)] border border-[var(--aurora-success)]/35 font-semibold"
+                        : "bg-[var(--aurora-chip)] hover:bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg1)] border border-[var(--aurora-border-strong)]"
                     }`}
                   >
                     {copiedPlatform === "redbook" ? (
                       <>
-                        <Icon name="check" className="text-emerald-400" size={13} />
+                        <Icon name="check" className="text-[var(--aurora-success)]" size={13} />
                         <span>已复制</span>
                       </>
                     ) : (
@@ -855,7 +855,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                       type="button"
                       disabled={loading}
                       onClick={() => void handleWeChatShare()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#07C160] hover:bg-[#06ad56] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#058240] hover:bg-[#046F36] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
                     >
                       <SiWechat size={14} />
                       <span>{loading ? "生成中…" : "一键发给微信"}</span>
@@ -875,12 +875,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
           ) : (
             <div>
               {isDirected && (
-                <div style={{
-                  marginBottom: 10, padding: "8px 10px", borderRadius: 8,
-                  fontSize: 12, color: "var(--aurora-fg2)",
-                  background: "rgba(59,130,246,0.10)",
-                  border: "1px solid rgba(59,130,246,0.25)",
-                }}>
+                <div className="mb-2.5 px-2.5 py-2 rounded-lg text-xs text-[var(--aurora-fg2)] bg-[var(--aurora-info-soft)] border border-[var(--aurora-info)]/25">
                   {t.share.directedTo} <strong>{existing.target_user_label}</strong> · {t.share.directedHint}
                 </div>
               )}
@@ -910,7 +905,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                     <button
                       type="button"
                       onClick={() => void handleWeChatShare()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#07C160] hover:bg-[#06ad56] text-white text-xs font-semibold transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#058240] hover:bg-[#046F36] text-white text-xs font-semibold transition-colors cursor-pointer"
                     >
                       <SiWechat size={14} />
                       <span>发给微信</span>

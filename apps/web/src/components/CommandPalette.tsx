@@ -260,10 +260,10 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
         id: "action_skin_aurora",
         category: "action",
         title: isZh ? "切换风格：现代" : "Switch Style: Modern",
-        subtitle: isZh ? "Aurora · 通透克制的现代界面" : "Aurora · Clean modern translucent surface",
+        subtitle: isZh ? "Aurora · 冷岩灰画布与深海青点缀" : "Aurora · Cool slate canvas with deep ocean cyan accents",
         icon: "sparkles",
         badge: skin === "aurora" ? (isZh ? "当前" : "Active") : "Style",
-        keywords: ["skin", "aurora", "modern", "theme", "appearance", "皮肤", "外观", "极光", "现代", "风格"],
+        keywords: ["skin", "aurora", "modern", "slate", "cyan", "teal", "theme", "appearance", "皮肤", "外观", "极光", "现代", "冷岩灰", "深海青", "风格"],
         run: () => {
           setSkin("aurora");
           closePalette();

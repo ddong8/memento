@@ -36,7 +36,7 @@ export function SmoothToggle({
         borderRadius: 9999,
         background: checked
           ? "var(--aurora-accent)"
-          : "var(--aurora-chip, rgba(17, 17, 24, 0.08))",
+          : "var(--aurora-chip, rgba(20, 24, 36, 0.08))",
         border: checked ? "1px solid transparent" : "1px solid var(--aurora-border-strong)",
         cursor: disabled ? "not-allowed" : "pointer",
         opacity: disabled ? 0.55 : 1,

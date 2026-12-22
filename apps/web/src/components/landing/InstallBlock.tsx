@@ -109,7 +109,7 @@ function CommandCard({ label, cmd }: { label: string; cmd: string }) {
         borderRadius: 12,
         border: "1px solid var(--aurora-border)",
         overflow: "hidden",
-        background: "#111018",
+        background: "#131620",
       }}
     >
       <div
@@ -119,10 +119,10 @@ function CommandCard({ label, cmd }: { label: string; cmd: string }) {
           justifyContent: "space-between",
           padding: "9px 14px",
           borderBottom: "1px solid rgba(255,255,255,0.08)",
-          background: "#171522",
+          background: "#191D2A",
           fontSize: 12,
           fontWeight: 600,
-          color: "rgba(243,242,250,0.72)",
+          color: "rgba(241, 245, 249, 0.74)",
         }}
       >
         <span>{label}</span>
@@ -137,7 +137,7 @@ function CommandCard({ label, cmd }: { label: string; cmd: string }) {
             borderRadius: 6,
             border: "1px solid rgba(255,255,255,0.14)",
             background: copied ? "rgba(52,211,153,0.16)" : "rgba(255,255,255,0.06)",
-            color: copied ? "#6EE7B7" : "#F3F2FA",
+            color: copied ? "#6EE7B7" : "#F1F5F9",
             cursor: "pointer",
             fontFamily: "inherit",
             display: "inline-flex",
@@ -153,8 +153,8 @@ function CommandCard({ label, cmd }: { label: string; cmd: string }) {
       <pre
         style={{
           margin: 0,
-          background: "#111018",
-          color: "#E8EAF2",
+          background: "#131620",
+          color: "#E2E8F0",
           padding: "16px 18px",
           fontFamily: "var(--font-mono)",
           fontSize: 13,

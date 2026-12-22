@@ -202,7 +202,7 @@ export default function LoginPage() {
                 borderRadius: 8,
                 border: "none",
                 cursor: "pointer",
-                boxShadow: effectiveTab === "wechat" ? "0 1px 3px rgba(17,17,24,0.08)" : "none",
+                boxShadow: effectiveTab === "wechat" ? "0 1px 3px rgba(15,23,42,0.08)" : "none",
                 transition: "background-color 150ms ease, color 150ms ease, box-shadow 150ms ease",
               }}
             >
@@ -227,7 +227,7 @@ export default function LoginPage() {
                 borderRadius: 8,
                 border: "none",
                 cursor: "pointer",
-                boxShadow: effectiveTab === "password" ? "0 1px 3px rgba(17,17,24,0.08)" : "none",
+                boxShadow: effectiveTab === "password" ? "0 1px 3px rgba(15,23,42,0.08)" : "none",
                 transition: "background-color 150ms ease, color 150ms ease, box-shadow 150ms ease",
               }}
             >

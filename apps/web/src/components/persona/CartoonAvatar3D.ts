@@ -92,12 +92,12 @@ const CODE = ["</>", "{ }", "=>", "#", "fn", "ts"];
 
 /** Each preset's three features, as parts */
 export const RECIPES: Record<string, Recipe> = {
-  geek_male: { hair: "short", hairColor: "#24222c", outfit: "hoodie", eyewear: "glasses", glyphs: CODE },
-  cyber_male: { hair: "spiky", hairColor: "#1b1d2e", streak: true, outfit: "techwear", eyewear: "visor", glyphs: ["0x", "01", "shape:bolt", "shape:wave", "10", "shape:bars"] },
+  geek_male: { hair: "short", hairColor: "#1E2430", outfit: "hoodie", eyewear: "glasses", glyphs: CODE },
+  cyber_male: { hair: "spiky", hairColor: "#172033", streak: true, outfit: "techwear", eyewear: "visor", glyphs: ["0x", "01", "shape:bolt", "shape:wave", "10", "shape:bars"] },
   elite_male: { hair: "neat", hairColor: "#2b2420", outfit: "suit", eyewear: "none", glyphs: ["shape:diamond", "shape:diamond_outline", "shape:diamond", "shape:diamond_outline", "shape:diamond", "shape:diamond_outline"] },
   vitality_male: { hair: "messy", hairColor: "#2a211c", streak: true, outfit: "jacket", eyewear: "none", glyphs: ["shape:star4", "shape:star4_outline", "shape:star4", "shape:star4_outline", "shape:star4", "shape:star4_outline"] },
-  geek_female: { hair: "long", hairColor: "#221f2b", outfit: "hoodie", eyewear: "thin_glasses", glyphs: CODE },
-  cyber_female: { hair: "long", hairColor: "#1c1a26", streak: true, outfit: "coat", eyewear: "none", glyphs: ["shape:ring_dot", "shape:crosshair", "shape:orb", "shape:crosshair", "shape:ring_dot", "shape:orb"] },
+  geek_female: { hair: "long", hairColor: "#1F242D", outfit: "hoodie", eyewear: "thin_glasses", glyphs: CODE },
+  cyber_female: { hair: "long", hairColor: "#1A1F2B", streak: true, outfit: "coat", eyewear: "none", glyphs: ["shape:ring_dot", "shape:crosshair", "shape:orb", "shape:crosshair", "shape:ring_dot", "shape:orb"] },
   elite_female: { hair: "bob", hairColor: "#2b2220", outfit: "suit", eyewear: "none", glyphs: ["shape:star8", "shape:star8_outline", "shape:star8", "shape:star8_outline", "shape:star8", "shape:star8_outline"] },
   vitality_female: { hair: "ponytails", hairColor: "#3a2722", outfit: "sport", eyewear: "none", catHeadphones: true, glyphs: ["shape:note1", "shape:star4", "shape:note2", "shape:star4_outline", "shape:note1", "shape:star4"] },
 };
@@ -330,8 +330,8 @@ function shade(hex: string, amount: number): Color {
 
 export function buildCartoonAvatar(look: CartoonLook, preset?: AvatarPreset): CartoonAvatar {
   const recipe = recipeFor(look);
-  const theme = look.themeColor || preset?.themeColor || "#8B5CF6";
-  const outfit = look.outfitColor || preset?.outfitColor || "#4F46E5";
+  const theme = look.themeColor || preset?.themeColor || "#2563EB";
+  const outfit = look.outfitColor || preset?.outfitColor || "#0F766E";
 
   const disposables: { dispose(): void }[] = [];
   const keep = <T extends { dispose(): void }>(x: T): T => {
@@ -343,7 +343,7 @@ export function buildCartoonAvatar(look: CartoonLook, preset?: AvatarPreset): Ca
     keep(new MeshToonMaterial({ color, gradientMap: ramp, ...extra }));
   const glow = (color: ColorRepresentation, opacity = 1) =>
     keep(new MeshBasicMaterial({ color, transparent: opacity < 1, opacity, toneMapped: false }));
-  const inkMat = keep(new MeshBasicMaterial({ color: 0x1a1426, side: BackSide }));
+  const inkMat = keep(new MeshBasicMaterial({ color: 0x141A24, side: BackSide }));
 
   const skin = toon("#f6d2bb");
   const cloth = toon(outfit);
@@ -352,10 +352,10 @@ export function buildCartoonAvatar(look: CartoonLook, preset?: AvatarPreset): Ca
   const hairMat = toon(recipe.hairColor);
   const streakMat = toon(theme);
   const pants = toon(recipe.outfit === "suit" ? shade(outfit, -0.28) : "#2a3142");
-  const shoe = toon("#f4f4f7");
+  const shoe = toon("#F1F5F9");
   const sole = toon(theme);
-  const white = toon("#fbfbfd");
-  const dark = toon("#16131f");
+  const white = toon("#F8FAFC");
+  const dark = toon("#141824");
 
   /** A mesh with an ink outline (inverted hull) */
   const part = (geo: BufferGeometry, mat: Material, outline = 0.035): Mesh => {

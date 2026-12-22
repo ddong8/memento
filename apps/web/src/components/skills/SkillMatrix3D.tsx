@@ -76,7 +76,7 @@ const TERMINAL_TARGETS = [
   { id: "antigravity", label: "Antigravity", color: 0x3b82f6, colorHex: "#3B82F6" },
   { id: "codex", label: "Codex", color: 0x10b981, colorHex: "#10B981" },
   { id: "workbuddy", label: "WorkBuddy", color: 0x0ec7a8, colorHex: "#0EC7A8" },
-  { id: "openclaw", label: "OpenClaw", color: 0x8b5cf6, colorHex: "#8B5CF6" },
+  { id: "openclaw", label: "OpenClaw", color: 0x0ea5e9, colorHex: "#0EA5E9" },
   { id: "hermes", label: "Hermes", color: 0xec4899, colorHex: "#EC4899" },
 ];
 
@@ -304,7 +304,7 @@ function SkillMatrix3DInner({
     const ambientLight = new AmbientLight(0xffffff, 0.78);
     scene.add(ambientLight);
 
-    const centerPointLight = new PointLight(0x8b5cf6, 3.8, 24);
+    const centerPointLight = new PointLight(0x38bdf8, 3.8, 24);
     centerPointLight.position.set(0, 2.2, 0);
     scene.add(centerPointLight);
 
@@ -334,7 +334,7 @@ function SkillMatrix3DInner({
 
     const outerRingGeo = new RingGeometry(4.16, 4.24, 96);
     const outerRingMat = new MeshBasicMaterial({
-      color: 0x8b5cf6,
+      color: 0x0ea5e9,
       side: DoubleSide,
       transparent: true,
       opacity: 0.42,
@@ -413,7 +413,7 @@ function SkillMatrix3DInner({
 
       railPoints.push(0, 0.01, 0, pos.x, 0.01, pos.z);
       const tc = new Color(target.color);
-      railColors.push(0.55, 0.36, 0.96, tc.r, tc.g, tc.b);
+      railColors.push(0.22, 0.74, 0.97, tc.r, tc.g, tc.b);
 
       const altarMat = new MeshStandardMaterial({
         color: 0x0f172a,

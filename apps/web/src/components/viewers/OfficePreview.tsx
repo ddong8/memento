@@ -132,7 +132,7 @@ function DocxView({ doc, images, className }: { doc: DocxModel; images: Record<s
     <div className={`w-full overflow-auto rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] ${className}`}>
       <article
         className="mx-auto my-4 max-w-[760px] shadow-md px-6 sm:px-12 py-10 text-[14px] leading-[1.75] select-text rounded-lg"
-        style={{ backgroundColor: "#FFFFFF", color: "#14121E" }}
+        style={{ backgroundColor: "#FFFFFF", color: "#141824" }}
       >
         {doc.blocks.length ? (
           doc.blocks.map((b, i) => <DocBlockView key={i} block={b} images={images} />)
@@ -271,7 +271,7 @@ function SlideShapeView({ shape, images, slideWidth }: { shape: SlideShape; imag
   if (shape.kind === "table") {
     return (
       <div style={{ ...pos, fontSize: pt(12), overflow: "hidden" }}>
-        <table className="w-full h-full border-collapse" style={{ color: "#14121E" }}>
+        <table className="w-full h-full border-collapse" style={{ color: "#141824" }}>
           <tbody>
             {shape.rows.map((row, r) => (
               <tr key={r}>

@@ -235,7 +235,7 @@ export function agentBrandColor(agent: Pick<ConversationAgentInfo, "brandId" | "
     case "workbuddy":
       return "#0EC7A8";
     case "cursor":
-      return "#7C8CFF";
+      return "#3B82F6";
     default:
       if (agent.id === "gemini") return "#4285F4";
       if (agent.id === "opencode") return "#F59E0B";

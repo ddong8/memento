@@ -115,11 +115,11 @@ export function AvatarStageHud({
           onClick={() => onSelectDimension("project")}
           className={`absolute top-[72%] left-[14%] pointer-events-auto px-2.5 py-1 rounded-full border text-[11px] font-mono transition-all flex items-center gap-1 backdrop-blur-md shadow-md hover:scale-105 cursor-pointer ${
             activeDimension === "project"
-              ? "bg-[#8B5CF6]/30 border-[#8B5CF6] text-[#8B5CF6] ring-2 ring-[#8B5CF6]/40 font-bold scale-105"
-              : "bg-black/55 border-white/10 text-white/75 hover:text-white hover:border-[#8B5CF6]/60"
+              ? "bg-[#2563EB]/25 border-[#38BDF8] text-[#93C5FD] ring-2 ring-[#38BDF8]/40 font-bold scale-105"
+              : "bg-black/55 border-white/10 text-white/75 hover:text-white hover:border-[#38BDF8]/60"
           }`}
         >
-          <span className="w-1.5 h-1.5 rounded-full bg-[#8B5CF6]" />
+          <span className="w-1.5 h-1.5 rounded-full bg-[#38BDF8]" />
           <span>项目专属</span>
           <span className="opacity-65">({ruleStats.project})</span>
         </button>
@@ -141,7 +141,7 @@ export function AvatarStageHud({
               presetId={avatarSettings?.preset_id || "geek_male"}
               customPhotoUrl={avatarSettings?.avatar_url || avatarSettings?.custom_photo_url}
               size={20}
-              themeColor={avatarSettings?.theme_color || "#8B5CF6"}
+              themeColor={avatarSettings?.theme_color || "#2563EB"}
               showGlow={false}
             />
             <div className="flex items-center gap-1 text-[11px] min-w-0">
@@ -167,7 +167,7 @@ export function AvatarStageHud({
             <button
               type="button"
               onClick={onOpenAvatarCustomizer}
-              className="memento-touch-target hidden sm:flex px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-mono font-medium transition-all backdrop-blur-md border bg-purple-950/40 border-purple-500/40 text-purple-300 hover:bg-purple-900/60 hover:text-white items-center gap-1 shadow-md cursor-pointer"
+              className="memento-touch-target hidden sm:flex px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-mono font-medium transition-all backdrop-blur-md border bg-sky-950/80 border-sky-500/50 text-sky-200 hover:bg-sky-900/80 hover:text-white items-center gap-1 shadow-md cursor-pointer"
               aria-label="定制或重塑数字孪生形象"
             >
               <Icon name="edit" size={12} />
@@ -206,7 +206,7 @@ export function AvatarStageHud({
             onClick={onToggleRotate}
             className={`memento-touch-target px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border flex items-center gap-1 cursor-pointer ${
               isRotating
-                ? "bg-[#A855F7]/30 text-[#C084FC] border-[#A855F7]/50"
+                ? "bg-[#0284C7]/30 text-[#7DD3FC] border-[#0284C7]/50"
                 : "bg-black/50 text-white/70 border-white/10 hover:bg-black/70 hover:text-white"
             }`}
             aria-label={isRotating ? "暂停自转" : "开启自转"}
@@ -307,7 +307,7 @@ export function AvatarStageHud({
             onClick={() => onSelectDimension("all")}
             className={`memento-touch-target px-3 py-1.5 rounded-xl text-xs font-medium transition-all shrink-0 border cursor-pointer ${
               activeDimension === "all"
-                ? "bg-[#8B5CF6] text-white border-[#8B5CF6] shadow-md font-semibold"
+                ? "bg-[#2563EB] text-white border-[#2563EB] shadow-md font-semibold"
                 : "border-transparent text-white/70 hover:text-white hover:bg-white/10"
             }`}
           >

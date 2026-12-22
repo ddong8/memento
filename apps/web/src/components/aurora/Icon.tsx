@@ -157,7 +157,7 @@ export const TOOL_HUE: Record<string, { h: number; bg: string }> = {
   windsurf:    { h: 170, bg: "#0D9488" },
   vscode:      { h: 210, bg: "#007ACC" },
   hermes:      { h: 200, bg: "#0284C7" },
-  workspace:   { h: 235, bg: "#4F46E5" },
+  workspace:   { h: 201, bg: "#0284C7" },
 };
 
 const PLATFORM_ICON_NAME: Record<string, IconName> = {
@@ -190,7 +190,7 @@ export function ToolGlyph({ id, size = 36 }: { id: string; size?: number }) {
           justifyContent: "center",
           position: "relative",
           overflow: "hidden",
-          boxShadow: "0 1px 2px rgba(17, 17, 24, 0.14)",
+          boxShadow: "0 1px 2px rgba(15, 23, 42, 0.14)",
           flexShrink: 0,
           color: "#fff",
         }}

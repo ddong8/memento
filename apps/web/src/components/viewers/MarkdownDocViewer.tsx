@@ -659,14 +659,14 @@ export function MarkdownDocViewer({
             className="w-full max-w-[375px] rounded-[48px] overflow-hidden border-[8px] border-[#1E2433] shadow-[0_25px_60px_-15px_rgba(0,0,0,0.7)] flex flex-col transition-shadow"
             style={{
               backgroundColor: "#FFFFFF",
-              color: "#14121E",
-              "--aurora-fg1": "#14121E",
-              "--aurora-fg2": "#3A354B",
-              "--aurora-fg3": "#625C75",
-              "--aurora-fg4": "#68627C",
-              "--aurora-border": "rgba(24,18,42,0.1)",
-              "--aurora-border-strong": "rgba(24,18,42,0.16)",
-              "--aurora-chip": "rgba(24,18,42,0.05)",
+              color: "#141824",
+              "--aurora-fg1": "#141824",
+              "--aurora-fg2": "#333C4F",
+              "--aurora-fg3": "#525D73",
+              "--aurora-fg4": "#5C677E",
+              "--aurora-border": "rgba(20, 24, 36, 0.1)",
+              "--aurora-border-strong": "rgba(20, 24, 36, 0.16)",
+              "--aurora-chip": "rgba(20, 24, 36, 0.05)",
               "--aurora-surface": "#FFFFFF",
               "--aurora-surface-solid": "#FFFFFF",
               "--aurora-surface-mute": "#F4F6FA",
@@ -794,19 +794,19 @@ export function MarkdownDocViewer({
             {/* 文章正文 (微信官方标准排版：白底深灰字，14px，1.8行高，强制浅色语义变量防暗色透白字) */}
             <div
               ref={docContainerRef}
-              className="px-5 py-3 overflow-y-auto max-h-[580px] text-[14px] leading-[1.8] text-[#14121E] bg-[#ffffff] font-sans select-text text-left max-w-none"
+              className="px-5 py-3 overflow-y-auto max-h-[580px] text-[14px] leading-[1.8] text-[#141824] bg-[#ffffff] font-sans select-text text-left max-w-none"
               style={{
                 "--aurora-accent": activeTheme.color,
                 "--aurora-accent-soft": `${activeTheme.color}18`,
-                "--aurora-border": "rgba(24,18,42,0.1)",
-                "--aurora-border-strong": "rgba(24,18,42,0.16)",
+                "--aurora-border": "rgba(20, 24, 36, 0.1)",
+                "--aurora-border-strong": "rgba(20, 24, 36, 0.16)",
                 "--aurora-surface-solid": "#FFFFFF",
                 "--aurora-surface-mute": "#F8FAFC",
-                "--aurora-fg1": "#14121E",
-                "--aurora-fg2": "#3A354B",
-                "--aurora-fg3": "#625C75",
-                "--aurora-fg4": "#746E88",
-                "--aurora-chip": "rgba(24,18,42,0.05)",
+                "--aurora-fg1": "#141824",
+                "--aurora-fg2": "#333C4F",
+                "--aurora-fg3": "#525D73",
+                "--aurora-fg4": "#5C677E",
+                "--aurora-chip": "rgba(20, 24, 36, 0.05)",
               } as CSSProperties}
             >
               <MarkdownViewer content={content} baseDir={docDir} stripBoldMarkers={false} />

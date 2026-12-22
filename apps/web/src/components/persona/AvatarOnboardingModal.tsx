@@ -21,7 +21,7 @@ interface AvatarOnboardingModalProps {
 }
 
 const THEME_COLORS = [
-  { name: "全息紫", color: "#8B5CF6" },
+  { name: "星海蓝", color: "#2563EB" },
   { name: "电光青", color: "#06B6D4" },
   { name: "耀世金", color: "#FACC15" },
   { name: "电光粉", color: "#EC4899" },
@@ -52,8 +52,8 @@ export default function AvatarOnboardingModal({
   );
   const [customPhotoUrl, setCustomPhotoUrl] = useState<string>(() => currentSettings?.custom_photo_url || "");
   const [nickname, setNickname] = useState<string>(() => currentSettings?.nickname || "极客孪生");
-  const [themeColor, setThemeColor] = useState<string>(() => currentSettings?.theme_color || "#8B5CF6");
-  const [outfitColor, setOutfitColor] = useState<string>(() => currentSettings?.outfit_color || "#4F46E5");
+  const [themeColor, setThemeColor] = useState<string>(() => currentSettings?.theme_color || "#2563EB");
+  const [outfitColor, setOutfitColor] = useState<string>(() => currentSettings?.outfit_color || "#0F766E");
   const [features, setFeatures] = useState<string[]>(
     () => currentSettings?.features || ["黑框眼镜", "连帽卫衣", "代码全息环"],
   );
@@ -85,8 +85,8 @@ export default function AvatarOnboardingModal({
         currentSettings.preset_id || (currentSettings.gender === "female" ? "cyber_female" : "geek_male"),
       );
       setNickname(currentSettings.nickname || "极客孪生");
-      setThemeColor(currentSettings.theme_color || "#8B5CF6");
-      setOutfitColor(currentSettings.outfit_color || "#4F46E5");
+      setThemeColor(currentSettings.theme_color || "#2563EB");
+      setOutfitColor(currentSettings.outfit_color || "#0F766E");
       setFeatures(currentSettings.features || ["全栈极客", "黑框眼镜", "代码全息环"]);
       if (currentSettings.custom_photo_url) {
         setCustomPhotoUrl(currentSettings.custom_photo_url);
@@ -157,8 +157,8 @@ export default function AvatarOnboardingModal({
           nickname: nickname.trim() || "极客孪生",
           avatar_url: customPhotoUrl || undefined,
           custom_photo_url: customPhotoUrl || undefined,
-          theme_color: themeColor || "#8B5CF6",
-          outfit_color: outfitColor || "#4F46E5",
+          theme_color: themeColor || "#2563EB",
+          outfit_color: outfitColor || "#0F766E",
           features: features && features.length > 0 ? features : ["全栈极客", "黑框眼镜", "全息代码环"],
           updated_at: new Date().toISOString(),
         };

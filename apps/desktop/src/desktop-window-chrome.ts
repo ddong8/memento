@@ -217,7 +217,7 @@ export function getWindowTitleBarWidth(w: BrowserWindow | undefined, fallbackWid
 export function buildTitleBarOverlay(dark: boolean, width?: number): Electron.TitleBarOverlay {
   return {
     color: "#00000000",
-    symbolColor: dark ? "#F5F4FA" : "#14121E",
+    symbolColor: dark ? "#F5F6FA" : "#141824",
     // The page's top bars are 48 px (44 px below its sm breakpoint) since 1d93ca89: the buttons match them
     height: (width ?? DEFAULT_WINDOW_WIDTH) < 640 ? 44 : 48,
   };

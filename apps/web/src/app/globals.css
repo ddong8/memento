@@ -108,7 +108,7 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
 
 /* =========================================================================
    2. Design System — Three Skins × Light/Dark
-   skins: aurora (glass + violet) | arc (paper + terracotta) | baseline (tailwind)
+   skins: aurora (glass + cobalt) | arc (paper + terracotta) | baseline (tailwind)
    ========================================================================= */
 
 :root {
@@ -153,11 +153,11 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   --aurora-fg2: #333C4F;
   --aurora-fg3: #525D73;
   --aurora-fg4: #5C677E;
-  --aurora-fg5: #A29CB5;
-  --aurora-accent: #5B45C2;
-  --aurora-accent-hover: #4A35AD;
-  --aurora-accent-soft: rgba(91, 69, 194, 0.085);
-  --aurora-accent-border: rgba(91, 69, 194, 0.24);
+  --aurora-fg5: #94A3B8;
+  --aurora-accent: #1D4ED8;
+  --aurora-accent-hover: #1E40AF;
+  --aurora-accent-soft: rgba(29, 78, 216, 0.085);
+  --aurora-accent-border: rgba(29, 78, 216, 0.24);
   --aurora-nav-active-bg: rgba(20, 24, 36, 0.068);
   --aurora-nav-active-fg: #141824;
   --aurora-chip: rgba(20, 24, 36, 0.048);
@@ -170,7 +170,7 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   --aurora-user-bubble-border: rgba(20, 24, 36, 0.09);
   --aurora-primary-grad: #1D2230;
   --aurora-primary-grad-hover: #111520;
-  --aurora-brand-grad: #5B45C2;
+  --aurora-brand-grad: #1D4ED8;
   --aurora-send-bg: #181C28;
   --aurora-send-bg-hover: #2A3042;
   --aurora-send-fg: #FFFFFF;
@@ -241,15 +241,15 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   --aurora-sidebar: #0D1018;
   --aurora-border: rgba(255, 255, 255, 0.10);
   --aurora-border-strong: rgba(255, 255, 255, 0.16);
-  --aurora-fg1: #F5F4FA;
+  --aurora-fg1: #F5F6FA;
   --aurora-fg2: #CDD4E3;
   --aurora-fg3: #A6B1C6;
   --aurora-fg4: #94A0B8;
-  --aurora-fg5: #524D66;
-  --aurora-accent: #A594F9;
-  --aurora-accent-hover: #8B76F2;
-  --aurora-accent-soft: rgba(165, 148, 249, 0.13);
-  --aurora-accent-border: rgba(165, 148, 249, 0.28);
+  --aurora-fg5: #4B5568;
+  --aurora-accent: #60A5FA;
+  --aurora-accent-hover: #93C5FD;
+  --aurora-accent-soft: rgba(96, 165, 250, 0.14);
+  --aurora-accent-border: rgba(96, 165, 250, 0.28);
   --aurora-nav-active-bg: rgba(255, 255, 255, 0.085);
   --aurora-nav-active-fg: #F5F6FA;
   --aurora-chip: rgba(255, 255, 255, 0.065);
@@ -257,12 +257,12 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   --aurora-thinking-header: rgba(29, 34, 48, 0.68);
   --aurora-code-surface: rgba(18, 21, 32, 0.72);
   --aurora-code-bg: #10121B;
-  --aurora-code-fg: #ECEAF5;
+  --aurora-code-fg: #ECF1F8;
   --aurora-user-bubble: rgba(255, 255, 255, 0.068);
   --aurora-user-bubble-border: rgba(255, 255, 255, 0.11);
-  --aurora-primary-grad: #5648B8;
-  --aurora-primary-grad-hover: #6758CA;
-  --aurora-brand-grad: #5648B8;
+  --aurora-primary-grad: #2563EB;
+  --aurora-primary-grad-hover: #3B82F6;
+  --aurora-brand-grad: #2563EB;
   --aurora-send-bg: #F2F4F8;
   --aurora-send-bg-hover: #FFFFFF;
   --aurora-send-fg: #111520;
@@ -1157,7 +1157,7 @@ html:not([data-theme="dark"]) .hljs-title,
 html:not([data-theme="dark"]) .hljs-title.class_,
 html:not([data-theme="dark"]) .hljs-title.class_.inherited__,
 html:not([data-theme="dark"]) .hljs-title.function_,
-[data-code-theme="light"] .hljs-title { color: #5B45C2; }
+[data-code-theme="light"] .hljs-title { color: #0369A1; }
 
 html:not([data-theme="dark"]) .hljs-attr,
 html:not([data-theme="dark"]) .hljs-attribute,
@@ -1210,7 +1210,7 @@ html[data-theme="dark"] .hljs-variable.language_ { color: #FF7B72; }
 html[data-theme="dark"] .hljs-title,
 html[data-theme="dark"] .hljs-title.class_,
 html[data-theme="dark"] .hljs-title.class_.inherited__,
-html[data-theme="dark"] .hljs-title.function_ { color: #D2A8FF; }
+html[data-theme="dark"] .hljs-title.function_ { color: #38BDF8; }
 
 html[data-theme="dark"] .hljs-attr,
 html[data-theme="dark"] .hljs-attribute,
@@ -1405,7 +1405,7 @@ html[data-glass="on"][data-theme="dark"] .memento-glass-bar {
     background: color-mix(in srgb, var(--aurora-surface-solid) 92%, transparent);
     backdrop-filter: blur(22px) saturate(165%);
     -webkit-backdrop-filter: blur(22px) saturate(165%);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88), 0 12px 32px -18px rgba(24, 18, 48, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88), 0 12px 32px -18px rgba(15, 23, 42, 0.12);
   }
   html[data-glass="on"][data-theme="dark"] .memento-glass-chrome {
     background: var(--aurora-surface-solid);
@@ -1987,4 +1987,4 @@ html.memento-native-shell .memento-sheet-viewport > [data-sheet-panel] {
   .directory-footer { position: sticky; bottom: 0; background: var(--aurora-surface-solid); }
 }
 
-::highlight(memory-passage) { background: #FFE59A; color: #231D32; }
+::highlight(memory-passage) { background: #FFE59A; color: #141824; }

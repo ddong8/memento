@@ -109,7 +109,7 @@ export function createAvatarStageScene(
   fillLight.position.set(-1.6, 1.6, 1.8);
   scene.add(fillLight);
 
-  const rimLight = new PointLight(0xa855f7, 3.2, 8);
+  const rimLight = new PointLight(0x0284c7, 3.2, 8);
   rimLight.position.set(-2.0, 2.0, -1.0);
   scene.add(rimLight);
 
@@ -125,13 +125,13 @@ export function createAvatarStageScene(
 
   const pedestal = new Mesh(
     new CylinderGeometry(0.76, 0.88, 0.045, 64),
-    new MeshStandardMaterial({ color: 0x121426, metalness: 0.88, roughness: 0.18 }),
+    new MeshStandardMaterial({ color: 0x0f172a, metalness: 0.88, roughness: 0.18 }),
   );
   pedestal.position.set(0, 0.02, 0);
   avatarGroup.add(pedestal);
 
   const pedestalRingMat = new MeshBasicMaterial({
-    color: 0x8b5cf6,
+    color: 0x2563eb,
     side: DoubleSide,
     transparent: true,
     opacity: 0.75,
@@ -155,7 +155,7 @@ export function createAvatarStageScene(
   avatarGroup.add(innerRuneRing);
 
   const stageVeilMat = new MeshBasicMaterial({
-    color: 0x8b5cf6,
+    color: 0x0284c7,
     transparent: true,
     opacity: 0.09,
     side: DoubleSide,
@@ -181,7 +181,7 @@ export function createAvatarStageScene(
   }
   mindParticleGeo.setAttribute("position", new BufferAttribute(mindParticlePos, 3));
   const mindParticleMat = new PointsMaterial({
-    color: 0xa855f7,
+    color: 0x0d9488,
     size: 0.036,
     transparent: true,
     opacity: 0.75,
@@ -195,13 +195,13 @@ export function createAvatarStageScene(
   avatarGroup.add(solidMannequin);
 
   const solidHumanMat = new MeshStandardMaterial({
-    color: avatarSettings?.outfit_color ? new Color(avatarSettings.outfit_color) : 0x6366f1,
+    color: avatarSettings?.outfit_color ? new Color(avatarSettings.outfit_color) : 0x2563eb,
     metalness: avatarSettings?.gender === "agent" ? 0.92 : 0.7,
     roughness: avatarSettings?.gender === "agent" ? 0.15 : 0.25,
-    emissive: 0x312e81,
+    emissive: 0x0f766e,
     emissiveIntensity: 0.2,
   });
-  const jointMat = new MeshStandardMaterial({ color: 0x8b5cf6, metalness: 0.85, roughness: 0.2 });
+  const jointMat = new MeshStandardMaterial({ color: 0x0284c7, metalness: 0.85, roughness: 0.2 });
 
   const solidHead = new Mesh(new SphereGeometry(0.18, 32, 24), solidHumanMat);
   solidHead.scale.set(0.9, 1.15, 0.95);
@@ -287,7 +287,7 @@ export function createAvatarStageScene(
 
   const ring1 = new Mesh(
     new TorusGeometry(1.05, 0.005, 16, 80),
-    new MeshBasicMaterial({ color: 0x8b5cf6, transparent: true, opacity: 0.4 }),
+    new MeshBasicMaterial({ color: 0x2563eb, transparent: true, opacity: 0.4 }),
   );
   ring1.rotation.x = Math.PI / 2.4;
   auraGroup.add(ring1);
@@ -299,7 +299,7 @@ export function createAvatarStageScene(
   ring2.rotation.x = Math.PI / 2.1;
   auraGroup.add(ring2);
 
-  const toolColors = [0xa855f7, 0x3b82f6, 0x10b981, 0xf59e0b, 0xec4899];
+  const toolColors = [0x0d9488, 0x3b82f6, 0x10b981, 0xf59e0b, 0xec4899];
   const satellites: Mesh[] = [];
   for (let i = 0; i < 5; i++) {
     const sat = new Mesh(

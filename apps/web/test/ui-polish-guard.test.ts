@@ -10,7 +10,7 @@
 // 9. Zero native <select> elements (use CustomSelect for consistent desktop/mobile styling).
 // 10. Zero redundant native DOM title= hover tooltips (use aria-label for icon buttons; iframe title allowed for a11y).
 // 11. Zero dark-mode low-contrast solid semantic/accent backgrounds paired with white foreground text (WCAG AA >= 4.5:1).
-// 12. Zero hardcoded Tailwind purple/indigo/violet utility classes in general UI components (use semantic design tokens).
+// 12. Strict repo-wide mathematical HSL purple-hue guard across all .ts/.tsx/.css files in apps/web/src (minimal brand-only allowlist).
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -229,17 +229,89 @@ describe("UI polish guard", () => {
     expect(hits, hits.join("\n")).toEqual([]);
   });
 
-  it("avoids hardcoded Tailwind purple/indigo/violet utility colors in general UI components", () => {
+  it("enforces strict repo-wide mathematical HSL purple-hue guard across all .ts/.tsx/.css files", () => {
+    const BRAND_PURPLE_ALLOW_FILES = new Set([
+      "components/aurora/BrandMark.tsx",
+      "components/aurora/Icon.tsx",
+      "lib/ask/agent-modes.ts",
+      "lib/ask/conversation-agent.ts",
+    ]);
+    const BRAND_PURPLE_KEYWORD_RE = /\b(?:obsidian|kiro|copilot)\b/i;
+
+    const hexRe = /(?<![0-9a-fA-F])#([0-9a-fA-F]{6})(?:[0-9a-fA-F]{2})?(?![0-9a-fA-F])/g;
+    const hexNumRe = /\b0x([0-9a-fA-F]{6})\b/g;
+    const rgbRe = /\brgba?\(\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})(?:\s*[,/]\s*[\d.]+%?)?\s*\)/gi;
+    const twPurpleRe =
+      /\b(?:bg|text|border|ring|from|via|to|fill|stroke|shadow|accent|decoration|outline)-(?:purple|violet|indigo|fuchsia)-\d{2,3}\b/g;
+
+    const rgbToHsl = (r: number, g: number, b: number): [number, number, number] => {
+      const rn = r / 255;
+      const gn = g / 255;
+      const bn = b / 255;
+      const max = Math.max(rn, gn, bn);
+      const min = Math.min(rn, gn, bn);
+      const d = max - min;
+      const l = (max + min) / 2;
+      let h = 0;
+      let s = 0;
+      if (d !== 0) {
+        s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+        if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0)) * 60;
+        else if (max === gn) h = ((bn - rn) / d + 2) * 60;
+        else h = ((rn - gn) / d + 4) * 60;
+      }
+      return [h, s * 100, l * 100];
+    };
+
+    const checkRgb = (r: number, g: number, b: number): string | null => {
+      if (r > 255 || g > 255 || b > 255) return null;
+      const [h, s, l] = rgbToHsl(r, g, b);
+      if (h >= 232 && h <= 312 && s >= 15 && l >= 8 && l <= 96) {
+        return `H=${h.toFixed(1)}° S=${s.toFixed(1)}% L=${l.toFixed(1)}%`;
+      }
+      return null;
+    };
+
     const hits: string[] = [];
-    const colorRe = /\b(?:bg|text)-(?:purple|indigo|violet)-[456]00\b/;
-    const allowFileRe = /(?:MementoMark|Persona|Galaxy|SkillMatrix|Landing|theme)/;
-    for (const f of files(SRC)) {
+    for (const f of files(SRC, /\.(tsx|ts|css)$/)) {
       const rel = f.slice(SRC.length + 1).replaceAll("\\", "/");
-      if (allowFileRe.test(rel)) continue;
+      // Allowlist (a): official Memento App Icon 3-stop gradient
+      if (rel === "components/aurora/MementoMark.tsx") continue;
+
       readFileSync(f, "utf8").split("\n").forEach((line, i) => {
         const t = line.trim();
-        if (t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")) return;
-        if (colorRe.test(line)) hits.push(`${rel}:${i + 1}: ${t.slice(0, 95)}`);
+        if (t.startsWith("//") || t.startsWith("*") || t.startsWith("/*") || t.startsWith("{/*")) return;
+        // Allowlist (b): third-party official brand color lines (obsidian / kiro / copilot) in brand registry files only
+        if (BRAND_PURPLE_ALLOW_FILES.has(rel) && BRAND_PURPLE_KEYWORD_RE.test(line)) return;
+
+        for (const m of line.matchAll(twPurpleRe)) {
+          hits.push(`${rel}:${i + 1} [tw:${m[0]}]: ${t.slice(0, 95)}`);
+        }
+
+        for (const m of line.matchAll(hexRe)) {
+          const hex = m[1]!;
+          const bad = checkRgb(
+            parseInt(hex.slice(0, 2), 16),
+            parseInt(hex.slice(2, 4), 16),
+            parseInt(hex.slice(4, 6), 16),
+          );
+          if (bad) hits.push(`${rel}:${i + 1} [${m[0]} ${bad}]: ${t.slice(0, 95)}`);
+        }
+
+        for (const m of line.matchAll(hexNumRe)) {
+          const hex = m[1]!;
+          const bad = checkRgb(
+            parseInt(hex.slice(0, 2), 16),
+            parseInt(hex.slice(2, 4), 16),
+            parseInt(hex.slice(4, 6), 16),
+          );
+          if (bad) hits.push(`${rel}:${i + 1} [${m[0]} ${bad}]: ${t.slice(0, 95)}`);
+        }
+
+        for (const m of line.matchAll(rgbRe)) {
+          const bad = checkRgb(Number(m[1]), Number(m[2]), Number(m[3]));
+          if (bad) hits.push(`${rel}:${i + 1} [${m[0]} ${bad}]: ${t.slice(0, 95)}`);
+        }
       });
     }
     expect(hits, hits.join("\n")).toEqual([]);

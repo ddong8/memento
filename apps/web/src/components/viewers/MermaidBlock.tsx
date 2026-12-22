@@ -149,8 +149,8 @@ function readMermaidThemeVariables(isDark: boolean) {
     typeof window !== "undefined" && typeof document !== "undefined"
       ? window.getComputedStyle(document.documentElement)
       : null;
-  const accent = readAuroraCssVar(styles, "--aurora-accent", isDark ? "#A78BFA" : "#6246C9");
-  const fg1 = readAuroraCssVar(styles, "--aurora-fg1", isDark ? "#F5F4FA" : "#151A29");
+  const accent = readAuroraCssVar(styles, "--aurora-accent", isDark ? "#60A5FA" : "#1D4ED8");
+  const fg1 = readAuroraCssVar(styles, "--aurora-fg1", isDark ? "#F1F5F9" : "#141824");
   const fg2 = readAuroraCssVar(styles, "--aurora-fg2", isDark ? "#CDD4E3" : "#343D52");
   const fg3 = readAuroraCssVar(styles, "--aurora-fg3", isDark ? "#A6B1C6" : "#525E75");
   const surfaceSolid = readAuroraCssVar(styles, "--aurora-surface-solid", isDark ? "#191D2A" : "#FFFFFF");

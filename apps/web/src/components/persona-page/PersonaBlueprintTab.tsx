@@ -44,7 +44,7 @@ export function PersonaBlueprintTab({
           <div className="flex items-center gap-2">
             <Icon name="layers" size={15} />
             <h3 className="text-xs sm:text-sm font-bold text-[var(--aurora-fg1)]">{p.bpTitle}</h3>
-            <span className="text-[11px] font-mono px-2 py-0.5 rounded-full font-bold bg-[#6366F1]/15 text-[#6366F1] border border-[#6366F1]/30">
+            <span className="text-[11px] font-mono px-2 py-0.5 rounded-full font-bold bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] border border-[var(--aurora-accent-border)]">
               {p.bpBadge}
             </span>
           </div>
@@ -142,11 +142,11 @@ export function PersonaBlueprintTab({
                 <div
                   key={d.id}
                   onClick={() => onTriggerSynapse(fmt(p.bpDisciplineSynapse, { name: d.name }), "brain")}
-                  className="p-3 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] hover:border-[#6366F1] transition-all cursor-pointer space-y-1.5"
+                  className="p-3 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] hover:border-[var(--aurora-accent)] transition-all cursor-pointer space-y-1.5"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-[var(--aurora-fg1)]">{d.name}</span>
-                    <span className="text-[11px] font-mono px-1.5 py-0.5 rounded-md bg-[#6366F1]/15 text-[#6366F1]">
+                    <span className="text-[11px] font-mono px-1.5 py-0.5 rounded-md bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)]">
                       {fmt(p.bpRelatedProjects, { count: d.projects.length })}
                     </span>
                   </div>

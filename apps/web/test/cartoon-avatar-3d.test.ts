@@ -31,7 +31,7 @@ describe("the 3D persona figure", () => {
   });
 
   it("takes the user's own outfit colour", () => {
-    const fig = buildCartoonAvatar({ presetId: "geek_male", gender: "male", outfitColor: "#123456", themeColor: "#8B5CF6" });
+    const fig = buildCartoonAvatar({ presetId: "geek_male", gender: "male", outfitColor: "#123456", themeColor: "#2563EB" });
     const colours = new Set<string>();
     fig.group.traverse((o) => {
       if (o instanceof THREE.Mesh && o.material instanceof THREE.MeshToonMaterial) colours.add(o.material.color.getHexString());

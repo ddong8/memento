@@ -146,7 +146,7 @@ export function areMemoryTreesEqual(
 const TYPE_COLORS: Record<string, string> = {
   project: "#10B981",
   technology: "#38BDF8",
-  concept: "#A855F7",
+  concept: "#0284C7",
   tool: "#F59E0B",
   rule: "#EF4444",
   person: "#EC4899",
@@ -160,7 +160,7 @@ const CATEGORY_COLORS: Record<string, string> = {
   rules: "#ef4444",
   tools: "#f59e0b",
   tool: "#f59e0b",
-  preference: "#a855f7",
+  preference: "#e11d48",
   general: "#64748b",
 };
 
@@ -1007,7 +1007,7 @@ export default function MemoryPage() {
                     { id: "architecture", label: "架构决策", color: "#38bdf8" },
                     { id: "rules", label: "工程铁律", color: "#f59e0b" },
                     { id: "tools", label: "工具中台", color: "#fb923c" },
-                    { id: "preference", label: "偏好习惯", color: "#a855f7" },
+                    { id: "preference", label: "偏好习惯", color: "#e11d48" },
                   ].map((dim) => {
                     const selected = selectedDimension === dim.id;
                     return (
@@ -1448,7 +1448,7 @@ export default function MemoryPage() {
                       </div>
                     </div>
                   </div>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#A855F7]/15 text-[#A855F7] font-bold">
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] font-bold">
                     主动唤醒
                   </span>
                 </div>

@@ -85,8 +85,8 @@ export function DesktopBlock() {
     <section
       id="desktop"
       style={{
-        background: "#0B0A12",
-        color: "#F3F2FA",
+        background: "#0F172A",
+        color: "#F1F5F9",
         borderTop: "1px solid rgba(255,255,255,0.08)",
         borderBottom: "1px solid rgba(255,255,255,0.08)",
         padding: "clamp(52px, 7vw, 88px) 20px",
@@ -119,7 +119,7 @@ export function DesktopBlock() {
                   fontWeight: 600,
                   letterSpacing: "0.08em",
                   textTransform: "uppercase",
-                  color: "#A78BFA",
+                  color: "#60A5FA",
                 }}
               >
                 {isEn ? "Download" : "客户端下载"}
@@ -133,7 +133,7 @@ export function DesktopBlock() {
                     fontSize: 12,
                     fontFamily: "var(--font-mono)",
                     fontVariantNumeric: "tabular-nums",
-                    color: "rgba(243,242,250,0.62)",
+                    color: "rgba(241, 245, 249, 0.70)",
                     textDecoration: "none",
                     borderLeft: "1px solid rgba(255,255,255,0.16)",
                     paddingLeft: 12,
@@ -161,7 +161,7 @@ export function DesktopBlock() {
               style={{
                 margin: "14px 0 0",
                 fontSize: 15.5,
-                color: "rgba(243,242,250,0.68)",
+                color: "rgba(241, 245, 249, 0.72)",
                 lineHeight: 1.6,
               }}
             >
@@ -181,7 +181,7 @@ export function DesktopBlock() {
               padding: "0 20px",
               borderRadius: 10,
               background: "#FFFFFF",
-              color: "#0B0A12",
+              color: "#0F172A",
               fontSize: 14,
               fontWeight: 600,
               textDecoration: "none",
@@ -201,7 +201,7 @@ export function DesktopBlock() {
             border: "1px solid rgba(255,255,255,0.10)",
             borderRadius: 16,
             overflow: "hidden",
-            background: "#12101C",
+            background: "#161B28",
           }}
         >
           {platforms.map((p, idx) => (
@@ -222,7 +222,7 @@ export function DesktopBlock() {
             marginTop: 22,
             marginBottom: 0,
             fontSize: 13.5,
-            color: "rgba(243,242,250,0.50)",
+            color: "rgba(241, 245, 249, 0.62)",
             maxWidth: 820,
             lineHeight: 1.65,
           }}
@@ -297,7 +297,7 @@ function DownloadTile({
               style={{
                 fontSize: 10.5,
                 fontWeight: 600,
-                color: "#C4B5FD",
+                color: "#7DD3FC",
                 letterSpacing: "0.02em",
               }}
             >
@@ -308,7 +308,7 @@ function DownloadTile({
         <div
           style={{
             fontSize: 12,
-            color: "rgba(243,242,250,0.68)",
+            color: "rgba(241, 245, 249, 0.72)",
             marginTop: 6,
             fontFamily: "var(--font-mono)",
             lineHeight: 1.45,

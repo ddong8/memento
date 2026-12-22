@@ -86,7 +86,7 @@ export function GlassSurface({
 }: GlassSurfaceProps) {
   const mode = resolveMobileGlassMode(Platform.OS, enabled ? safeIsLiquidGlassAvailable() : false, enabled);
   const baseSurface = surfaceColor || (dark ? DEFAULT_DARK_SURFACE : "#FFFFFF");
-  const borderColor = borderProp || (dark ? "rgba(255, 255, 255, 0.14)" : "rgba(24, 18, 42, 0.145)");
+  const borderColor = borderProp || (dark ? "rgba(255, 255, 255, 0.14)" : "rgba(20, 24, 36, 0.145)");
   const specularTop = dark ? "rgba(255, 255, 255, 0.10)" : "rgba(255, 255, 255, 0.85)";
   const veilAlpha = dense ? 0.88 : dark ? 0.76 : 0.78;
   const surfaceVeil = withAlpha(baseSurface, veilAlpha);

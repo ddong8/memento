@@ -5,7 +5,7 @@ import type { ExecutionMode } from "./turns";
 export const ACP_MODES = [
   { id: "opencode", label: "OpenCode", color: "#F59E0B" },
   { id: "gemini", label: "Gemini CLI", color: "#4285F4" },
-  { id: "cursor", label: "Cursor", color: "#7C8CFF" },
+  { id: "cursor", label: "Cursor", color: "#3B82F6" },
   { id: "kiro", label: "Kiro", color: "#9B5DE5" },
   { id: "copilot", label: "Copilot CLI", color: "#22C55E" },
 ] as const satisfies readonly { id: ExecutionMode; label: string; color: string }[];
@@ -63,7 +63,7 @@ export function acpModesFor(installed: readonly string[] | undefined, current: s
         .split(/[-_]+/)
         .map((p) => (p ? p[0]!.toUpperCase() + p.slice(1) : ""))
         .join(" "),
-      color: "#8B5CF6",
+      color: "#2563EB",
       custom: true,
     });
   }

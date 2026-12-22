@@ -143,7 +143,7 @@ describe("Memento v1.0.236 design system, skins & prose invariants", () => {
     expect(officeSrc).not.toContain("bg-neutral-100");
     expect(officeSrc).not.toContain("text-neutral-900");
     expect(officeSrc).not.toContain("bg-neutral-800/60");
-    expect(officeSrc).toContain('backgroundColor: "#FFFFFF", color: "#14121E"');
+    expect(officeSrc).toContain('backgroundColor: "#FFFFFF", color: "#141824"');
 
     const configSrc = readSrc("components/viewers/ConfigViewer.tsx");
     expect(configSrc).not.toContain("bg-[#1e1e1e]");
@@ -170,7 +170,7 @@ describe("Memento v1.0.236 design system, skins & prose invariants", () => {
     expect(inspectorSrc).not.toMatch(/>\s*\.\.\.\s*</);
 
     const landingCss = readSrc("components/landing/Landing.module.css");
-    expect(landingCss).toContain("--purple: #6246C9;");
+    expect(landingCss).toContain("--accent: #1D4ED8;");
     expect(landingCss).not.toContain("#6641dc");
 
     for (const rel of [

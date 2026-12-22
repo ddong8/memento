@@ -188,7 +188,7 @@ function CopyBox({ label, body }: { label: string; body: string }) {
         borderRadius: 12,
         border: "1px solid var(--aurora-border)",
         overflow: "hidden",
-        background: "#111018",
+        background: "#131620",
       }}
     >
       <div
@@ -199,8 +199,8 @@ function CopyBox({ label, body }: { label: string; body: string }) {
           padding: "9px 14px",
           fontSize: 12,
           fontWeight: 600,
-          color: "rgba(243,242,250,0.68)",
-          background: "#171522",
+          color: "rgba(241, 245, 249, 0.72)",
+          background: "#191D2A",
           borderBottom: "1px solid rgba(255,255,255,0.08)",
           fontFamily: "var(--font-mono)",
         }}
@@ -216,7 +216,7 @@ function CopyBox({ label, body }: { label: string; body: string }) {
             borderRadius: 6,
             border: "1px solid rgba(255,255,255,0.14)",
             background: copied ? "rgba(52,211,153,0.16)" : "rgba(255,255,255,0.06)",
-            color: copied ? "#6EE7B7" : "#F3F2FA",
+            color: copied ? "#6EE7B7" : "#F1F5F9",
             cursor: "pointer",
             display: "inline-flex",
             alignItems: "center",
@@ -233,8 +233,8 @@ function CopyBox({ label, body }: { label: string; body: string }) {
         style={{
           margin: 0,
           padding: 16,
-          background: "#111018",
-          color: "#E8EAF2",
+          background: "#131620",
+          color: "#E2E8F0",
           fontFamily: "var(--font-mono)",
           fontSize: 12,
           lineHeight: 1.62,

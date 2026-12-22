@@ -45,7 +45,7 @@ export default function CartoonPersonaStage({
 }: CartoonPersonaStageProps) {
   const presetId = avatarSettings?.preset_id || "geek_male";
   const customPhotoUrl = avatarSettings?.custom_photo_url || null;
-  const themeColor = avatarSettings?.theme_color || "#8B5CF6";
+  const themeColor = avatarSettings?.theme_color || "#2563EB";
   const [avatarSize, setAvatarSize] = useState(210);
 
   useEffect(() => {
@@ -173,7 +173,7 @@ export default function CartoonPersonaStage({
           { id: "communication", label: "沟通风格", count: ruleStats.communication, color: "#06B6D4" },
           { id: "tech", label: "架构偏好", count: ruleStats.tech, color: "#F59E0B" },
           { id: "execution", label: "工作习惯", count: ruleStats.execution, color: "#10B981" },
-          { id: "project", label: "项目专属", count: ruleStats.project, color: "#8B5CF6" },
+          { id: "project", label: "项目专属", count: ruleStats.project, color: "#0284C7" },
         ].map((item) => {
           const isSelected = activeDimension === item.id;
           return (

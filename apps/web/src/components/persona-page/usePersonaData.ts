@@ -464,16 +464,16 @@ export function usePersonaData({
     Array<{ id: ChapterTab; label: string; count?: number; color: string }>
   >(
     () => [
-      { id: "blueprint", label: p.tabBlueprint, count: userBlueprint?.projects?.length || undefined, color: "#6366F1" },
+      { id: "blueprint", label: p.tabBlueprint, count: userBlueprint?.projects?.length || undefined, color: "#2563EB" },
       { id: "brain", label: p.tabBrain, count: ruleStats.ironLaws, color: "#EF4444" },
       { id: "communication", label: p.tabCommunication, count: ruleStats.communication, color: "#06B6D4" },
       { id: "tech", label: p.tabTech, count: ruleStats.tech, color: "#F59E0B" },
       { id: "execution", label: p.tabExecution, count: ruleStats.execution, color: "#10B981" },
-      { id: "project", label: p.tabProject, count: ruleStats.project, color: "#8B5CF6" },
+      { id: "project", label: p.tabProject, count: ruleStats.project, color: "#0284C7" },
       { id: "sandbox", label: p.tabSandbox, count: 4, color: "#EC4899" },
       { id: "privileges", label: p.tabPrivileges, count: 10, color: "#3B82F6" },
       { id: "evolution", label: p.tabEvolution, count: dailyHistory.length, color: "var(--aurora-warn)" },
-      { id: "all", label: p.tabAll, count: totalRulesCount, color: "#A855F7" },
+      { id: "all", label: p.tabAll, count: totalRulesCount, color: "#0D9488" },
       { id: "matrix", label: p.tabMatrix, count: 5, color: "#10B981" },
       { id: "learned", label: p.tabLearned, count: pending.length, color: "#EC4899" },
       { id: "source", label: p.tabSource, color: "#6B7280" },

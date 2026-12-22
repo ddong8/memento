@@ -105,8 +105,8 @@ export default function CartoonAvatarGraphic({
             {/* 脸部 */}
             <ellipse cx="50" cy="46" rx="17" ry="19" fill="#FED7AA" />
             {/* 极客短发 */}
-            <path d="M30 42 C30 28, 42 22, 50 22 C62 22, 70 28, 70 42 C66 32, 60 30, 50 30 C40 30, 34 33, 30 42 Z" fill="#1E1B4B" />
-            <path d="M32 36 C38 28, 48 26, 68 34 C64 28, 56 24, 46 25 Z" fill="#312E81" />
+            <path d="M30 42 C30 28, 42 22, 50 22 C62 22, 70 28, 70 42 C66 32, 60 30, 50 30 C40 30, 34 33, 30 42 Z" fill="#0F172A" />
+            <path d="M32 36 C38 28, 48 26, 68 34 C64 28, 56 24, 46 25 Z" fill="#1E293B" />
             {/* 眼睛与知性黑框眼镜 */}
             <rect x="36" y="42" width="11" height="8" rx="2.5" fill="none" stroke="#0F172A" strokeWidth="1.8" />
             <rect x="53" y="42" width="11" height="8" rx="2.5" fill="none" stroke="#0F172A" strokeWidth="1.8" />
@@ -179,20 +179,20 @@ export default function CartoonAvatarGraphic({
             <path d="M24 92 C26 72, 38 68, 50 68 C62 68, 74 72, 76 92 Z" fill={preset.outfitColor} />
             <ellipse cx="50" cy="47" rx="15" ry="17" fill="#FEE2E2" />
             {/* 知性短发 */}
-            <path d="M30 46 C28 30, 40 22, 50 22 C60 22, 72 30, 70 46 C74 58, 68 64, 66 64 C64 48, 62 32, 50 32 C38 32, 36 48, 34 64 C32 64, 26 58, 30 46 Z" fill="#4A044E" />
+            <path d="M30 46 C28 30, 40 22, 50 22 C60 22, 72 30, 70 46 C74 58, 68 64, 66 64 C64 48, 62 32, 50 32 C38 32, 36 48, 34 64 C32 64, 26 58, 30 46 Z" fill="#3B2820" />
             {/* 秀气黑框眼镜 */}
-            <circle cx="42" cy="45" r="5" fill="none" stroke="#581C87" strokeWidth="1.4" />
-            <circle cx="58" cy="45" r="5" fill="none" stroke="#581C87" strokeWidth="1.4" />
-            <line x1="47" y1="45" x2="53" y2="45" stroke="#581C87" strokeWidth="1.4" />
-            <circle cx="42" cy="45" r="1.5" fill="#3B0764" />
-            <circle cx="58" cy="45" r="1.5" fill="#3B0764" />
+            <circle cx="42" cy="45" r="5" fill="none" stroke="#1E3A5F" strokeWidth="1.4" />
+            <circle cx="58" cy="45" r="5" fill="none" stroke="#1E3A5F" strokeWidth="1.4" />
+            <line x1="47" y1="45" x2="53" y2="45" stroke="#1E3A5F" strokeWidth="1.4" />
+            <circle cx="42" cy="45" r="1.5" fill="#0F172A" />
+            <circle cx="58" cy="45" r="1.5" fill="#0F172A" />
             {/* 甜美微笑 */}
             <path d="M46 56 Q50 59 54 56" fill="none" stroke="#E11D48" strokeWidth="1.2" strokeLinecap="round" />
           </g>
         )}
 
         {presetId === "cyber_female" && (
-          // ── 赛博特工女：粉紫挑染、高领机能风衣、全域感知耳麦 ──
+          // ── 赛博特工女：电光粉挑染、高领机能风衣、全域感知耳麦 ──
           <g>
             <path d="M22 92 C24 70, 36 66, 50 66 C64 66, 76 70, 78 92 Z" fill="#18181B" />
             <path d="M44 56 L56 56 L54 68 L46 68 Z" fill="#BE185D" />

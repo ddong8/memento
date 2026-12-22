@@ -349,7 +349,7 @@ export function mountAvatarStageRuntime({
     }
 
     const activeDim = s.activeDimension;
-    targetColor.setHex(DIM_COLORS[activeDim] ?? 0xa855f7);
+    targetColor.setHex(DIM_COLORS[activeDim] ?? 0x2563eb);
     currentColor.lerp(targetColor, 0.08);
 
     stage.haloMat.color.copy(currentColor);

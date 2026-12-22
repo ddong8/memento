@@ -16,9 +16,9 @@ export const DIM_COLORS: Record<PersonaDimension, number> = {
   communication: 0x06b6d4,
   tech: 0xf59e0b,
   execution: 0x10b981,
-  project: 0x8b5cf6,
+  project: 0x0284c7,
   evolution: 0xfacc15,
-  all: 0xa855f7,
+  all: 0x2563eb,
 };
 
 export const TRAIT_POSES: Record<string, BonePose> = {
@@ -163,7 +163,7 @@ export function buildDimensionsConfig(ruleStats: PersonaRuleStats) {
       label: "靶向 · 项目规范",
       shortLabel: "项目",
       gestureHint: "托举晶核",
-      color: "#8B5CF6",
+      color: "#0284C7",
       count: ruleStats.project,
     },
   ];

@@ -45,7 +45,7 @@ export default function GlobalError({
           fontFamily:
             '-apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif',
           backgroundColor: "var(--aurora-bg, #F7F9FC)",
-          color: "var(--aurora-fg1, #18122A)",
+          color: "var(--aurora-fg1, #141824)",
         }}
       >
         <div
@@ -56,7 +56,7 @@ export default function GlobalError({
             width: "100%",
             maxWidth: 440,
             borderRadius: 16,
-            border: "1px solid var(--aurora-border-strong, rgba(24, 18, 42, 0.14))",
+            border: "1px solid var(--aurora-border-strong, rgba(20, 24, 36, 0.14))",
             backgroundColor: "var(--aurora-surface-solid, #FFFFFF)",
             padding: 24,
             boxShadow: "0 6px 24px rgba(0, 0, 0, 0.06)",
@@ -71,7 +71,7 @@ export default function GlobalError({
                 ? "Application encountered an error"
                 : "应用遇到意外错误"}
           </h1>
-          <p style={{ margin: "10px 0 0", fontSize: 14, lineHeight: 1.6, color: "var(--aurora-fg3, #5E5873)" }}>
+          <p style={{ margin: "10px 0 0", fontSize: 14, lineHeight: 1.6, color: "var(--aurora-fg3, #525D73)" }}>
             {isChunkError
               ? isEn
                 ? "A newer version of the app was deployed. If the page does not refresh automatically, click below to reload now."
@@ -86,7 +86,7 @@ export default function GlobalError({
                 marginTop: 14,
                 padding: 10,
                 borderRadius: 10,
-                backgroundColor: "var(--aurora-chip, rgba(24, 18, 42, 0.05))",
+                backgroundColor: "var(--aurora-chip, rgba(20, 24, 36, 0.05))",
                 fontSize: 11.5,
                 lineHeight: 1.5,
                 overflow: "auto",
@@ -123,10 +123,10 @@ export default function GlobalError({
               style={
                 isChunkError
                   ? {
-                      border: "1px solid var(--aurora-border-strong, rgba(24, 18, 42, 0.14))",
+                      border: "1px solid var(--aurora-border-strong, rgba(20, 24, 36, 0.14))",
                       borderRadius: 10,
-                      backgroundColor: "var(--aurora-chip, rgba(24, 18, 42, 0.05))",
-                      color: "var(--aurora-fg1, #18122A)",
+                      backgroundColor: "var(--aurora-chip, rgba(20, 24, 36, 0.05))",
+                      color: "var(--aurora-fg1, #141824)",
                       padding: "9px 16px",
                       fontSize: 13.5,
                       fontWeight: 500,
@@ -154,10 +154,10 @@ export default function GlobalError({
                 }
               }}
               style={{
-                border: "1px solid var(--aurora-border-strong, rgba(24, 18, 42, 0.14))",
+                border: "1px solid var(--aurora-border-strong, rgba(20, 24, 36, 0.14))",
                 borderRadius: 10,
-                backgroundColor: "var(--aurora-chip, rgba(24, 18, 42, 0.05))",
-                color: "var(--aurora-fg1, #18122A)",
+                backgroundColor: "var(--aurora-chip, rgba(20, 24, 36, 0.05))",
+                color: "var(--aurora-fg1, #141824)",
                 padding: "9px 16px",
                 fontSize: 13.5,
                 fontWeight: 500,

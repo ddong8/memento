@@ -1149,7 +1149,7 @@ export default function WebShell() {
               styles.tabBarShadow,
               {
                 borderRadius: FULL_TAB_RADIUS,
-                shadowColor: dark ? "#000000" : "#18142B",
+                shadowColor: dark ? "#000000" : "#0F172A",
                 shadowOpacity: dark ? 0.42 : 0.10,
               },
             ]}

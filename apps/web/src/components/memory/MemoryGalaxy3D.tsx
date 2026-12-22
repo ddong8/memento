@@ -80,7 +80,7 @@ interface MemoryGalaxy3DProps {
 const TYPE_COLORS: Record<string, number> = {
   project: 0x10b981,    // 翡翠绿 · 核心项目
   technology: 0x38bdf8, // 天青蓝 · 技术栈
-  concept: 0xa855f7,    // 全息紫 · 核心概念
+  concept: 0x0284c7,    // 天青蓝 · 核心概念
   tool: 0xf59e0b,       // 琥珀金 · 工具链
   rule: 0xef4444,       // 猩红 · 绝对铁律
   default: 0x94a3b8,    // 银灰 · 通用实体
@@ -89,7 +89,7 @@ const TYPE_COLORS: Record<string, number> = {
 const TYPE_COLOR_HEX: Record<string, string> = {
   project: "#10B981",
   technology: "#38BDF8",
-  concept: "#A855F7",
+  concept: "#0284C7",
   tool: "#F59E0B",
   rule: "#EF4444",
   default: "#94A3B8",
@@ -298,7 +298,7 @@ function MemoryGalaxy3DInner({
     const ambientLight = new AmbientLight(0xffffff, 0.78);
     scene.add(ambientLight);
 
-    const centerPointLight = new PointLight(0x8b5cf6, 4.2, 28);
+    const centerPointLight = new PointLight(0x38bdf8, 4.2, 28);
     centerPointLight.position.set(0, 0, 0);
     scene.add(centerPointLight);
 
@@ -324,7 +324,7 @@ function MemoryGalaxy3DInner({
       starPositions[i * 3 + 1] = radius * Math.sin(phi) * Math.sin(theta);
       starPositions[i * 3 + 2] = radius * Math.cos(phi);
 
-      const c = new Color().setHSL(0.56 + Math.random() * 0.28, 0.78, 0.82);
+      const c = new Color().setHSL(0.52 + Math.random() * 0.11, 0.78, 0.82);
       starColors[i * 3] = c.r;
       starColors[i * 3 + 1] = c.g;
       starColors[i * 3 + 2] = c.b;
@@ -345,8 +345,8 @@ function MemoryGalaxy3DInner({
     const coreGroup = new Group();
     const coreGeo = new IcosahedronGeometry(0.86, 2);
     const coreMat = new MeshStandardMaterial({
-      color: 0x8b5cf6,
-      emissive: 0x6d28d9,
+      color: 0x38bdf8,
+      emissive: 0x0284c7,
       emissiveIntensity: 0.95,
       roughness: 0.18,
       metalness: 0.85,
@@ -357,7 +357,7 @@ function MemoryGalaxy3DInner({
 
     const innerGeo = new SphereGeometry(0.54, 24, 24);
     const innerMat = new MeshBasicMaterial({
-      color: 0xd8b4fe,
+      color: 0x7dd3fc,
       transparent: true,
       opacity: 0.92,
     });
@@ -366,7 +366,7 @@ function MemoryGalaxy3DInner({
 
     const haloGeo = new RingGeometry(1.06, 1.14, 64);
     const haloMat = new MeshBasicMaterial({
-      color: 0xa855f7,
+      color: 0x2563eb,
       side: DoubleSide,
       transparent: true,
       opacity: 0.55,
@@ -937,7 +937,7 @@ function MemoryGalaxy3DInner({
         linePositions.push(p1.x, p1.y, p1.z, p2.x, p2.y, p2.z);
 
         const c1 = new Color(0x38bdf8);
-        const c2 = new Color(0xa855f7);
+        const c2 = new Color(0x0284c7);
         lineColors.push(c1.r, c1.g, c1.b, c2.r, c2.g, c2.b);
 
         validEdgePairs.push({
@@ -956,7 +956,7 @@ function MemoryGalaxy3DInner({
         const p = nodePositionMap.get(node.id);
         if (p) {
           linePositions.push(0, 0, 0, p.x, p.y, p.z);
-          const cCore = new Color(0x8b5cf6);
+          const cCore = new Color(0x38bdf8);
           const cNode = new Color(TYPE_COLORS[node.type] || 0x38bdf8);
           lineColors.push(cCore.r, cCore.g, cCore.b, cNode.r, cNode.g, cNode.b);
           validEdgePairs.push({
@@ -1046,7 +1046,7 @@ function MemoryGalaxy3DInner({
                 { id: "", label: "全部", color: "#38BDF8" },
                 { id: "project", label: "核心工程", color: "#10B981" },
                 { id: "technology", label: "技术栈", color: "#38BDF8" },
-                { id: "concept", label: "概念", color: "#A855F7" },
+                { id: "concept", label: "概念", color: "#0284C7" },
                 { id: "rule", label: "铁律", color: "#EF4444" },
               ].map((f) => (
                 <button
@@ -1073,7 +1073,7 @@ function MemoryGalaxy3DInner({
             onClick={() => setIsRotating((v) => !v)}
             className={`h-8 sm:h-auto px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border flex items-center gap-1 cursor-pointer ${
               isRotating
-                ? "bg-[#8B5CF6]/30 text-[#C084FC] border-[#8B5CF6]/50 shadow-xs"
+                ? "bg-[#0284C7]/30 text-[#7DD3FC] border-[#0284C7]/50 shadow-xs"
                 : "bg-black/50 text-white/70 border-white/10 hover:text-white"
             }`}
             aria-label={isRotating ? "暂停星云自转" : "开启星云自转"}
@@ -1126,7 +1126,7 @@ function MemoryGalaxy3DInner({
       {/* Hover Inspection Capsule Banner */}
       {hoveredNode && (
         <div className="relative z-20 self-center pointer-events-none px-4 mb-2 animate-in fade-in zoom-in-95 duration-150">
-          <div className="backdrop-blur-xl px-4 py-2 rounded-2xl border border-[var(--aurora-accent)] bg-black/85 text-white shadow-[0_0_25px_rgba(139,92,246,0.35)] flex items-center gap-2.5 max-w-[420px]">
+          <div className="backdrop-blur-xl px-4 py-2 rounded-2xl border border-[var(--aurora-accent)] bg-black/85 text-white shadow-[0_0_25px_rgba(56,189,248,0.35)] flex items-center gap-2.5 max-w-[420px]">
             <span
               className="w-2.5 h-2.5 rounded-full shrink-0"
               style={{ backgroundColor: TYPE_COLOR_HEX[hoveredNode.type] || "#fff" }}

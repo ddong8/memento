@@ -318,7 +318,7 @@ export function WechatLoginSection() {
               backdropFilter: "blur(4px)",
             }}
           >
-            <span style={{ fontSize: 13, fontWeight: 500, color: "#3A354B" }}>
+            <span style={{ fontSize: 13, fontWeight: 500, color: "#333C4F" }}>
               口令已过期
             </span>
             <Btn size="sm" variant="glass" onClick={fetchNewTicket}>

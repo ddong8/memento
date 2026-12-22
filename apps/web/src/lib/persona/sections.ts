@@ -44,7 +44,7 @@ export function parsePersonaSections(content: string | undefined): PersonaSectio
 
   return rawSections.map((sec) => {
     let icon: PersonaSection["icon"] = "check";
-    let accent = "#8B5CF6";
+    let accent = "#2563EB";
     let badge = "通用准则";
     let dimension: PersonaSection["dimension"] = "execution";
 
@@ -65,7 +65,7 @@ export function parsePersonaSections(content: string | undefined): PersonaSectio
       dimension = "tech";
     } else if (/项目|适用|memento/i.test(sec.title)) {
       icon = "sparkles";
-      accent = "#8B5CF6";
+      accent = "#0284C7";
       badge = "项目专属";
       dimension = "project";
     } else if (/工作|方式|流程/i.test(sec.title)) {

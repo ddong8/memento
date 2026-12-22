@@ -9,7 +9,7 @@ import { Icon, type IconName } from "./Icon";
 export const MEMENTO_ICON_GRADIENT_STOPS = ["#7C3AED", "#EC4899", "#06B6D4"] as const;
 
 /** Unified solid Memento brand accent matching Web & Desktop (used for monochrome fallback and UI accents). */
-export const MEMENTO_BRAND_COLOR = "#5B45C2";
+export const MEMENTO_BRAND_COLOR = "#1D4ED8";
 
 export function MementoMark({ size = 60, color }: { size?: number; color?: string }) {
   return (

@@ -94,9 +94,9 @@ const THEME_AND_OVERLAY_BRIDGE = `
     const pick = (k, fb) => (cs && cs.getPropertyValue(k) ? cs.getPropertyValue(k).trim() : "") || fb;
     const surface = pick("--aurora-surface-solid", isDark ? "#191D2A" : "#FFFFFF");
     const pageBg = pick("--aurora-bg", isDark ? "#131620" : "#FFFFFF");
-    const border = pick("--aurora-border-strong", isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(24, 18, 42, 0.14)");
-    const accent = pick("--aurora-accent", isDark ? "#A594F9" : "#5B45C2");
-    const accentSoft = pick("--aurora-accent-soft", isDark ? "rgba(165, 148, 249, 0.13)" : "rgba(91, 69, 194, 0.085)");
+    const border = pick("--aurora-border-strong", isDark ? "rgba(255, 255, 255, 0.16)" : "rgba(20, 24, 36, 0.14)");
+    const accent = pick("--aurora-accent", isDark ? "#60A5FA" : "#1D4ED8");
+    const accentSoft = pick("--aurora-accent-soft", isDark ? "rgba(96, 165, 250, 0.14)" : "rgba(29, 78, 216, 0.085)");
     const fg = pick("--aurora-fg2", isDark ? "#CDD4E3" : "#343D52");
     let glass = root.getAttribute("data-glass") !== "off";
     try { if (localStorage.getItem("dr_glass") === "off") glass = false; } catch (e) { void e; }

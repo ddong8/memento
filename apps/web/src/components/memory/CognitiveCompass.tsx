@@ -47,9 +47,9 @@ export default function CognitiveCompass({ currentTab, variant = "full", avatarG
       tagline: "知识储备库",
       desc: "AI 记住了什么 · 项目事实、架构准则与经验拓扑",
       icon: "brain" as const,
-      color: "#8B5CF6",
-      bgSoft: "rgba(139, 92, 246, 0.08)",
-      borderSoft: "rgba(139, 92, 246, 0.24)",
+      color: "#0284C7",
+      bgSoft: "rgba(2, 132, 199, 0.08)",
+      borderSoft: "rgba(2, 132, 199, 0.24)",
       badge: summaryStats?.memoryCount !== undefined ? `${summaryStats.memoryCount} 条核心沉淀` : "分层知识树",
     },
     {

@@ -22,7 +22,7 @@ export const BRAND_COLORS: Record<string, string> = {
   copilot:     "#6E40C9", // GitHub Copilot official purple
   openclaw:    "#FF4D4D", // OpenClaw official lobster red
   hermes:      "#0EA5E9",
-  workspace:   "#4F46E5",
+  workspace:   "#0284C7",
   notes:       "#F59E0B",
 };
 

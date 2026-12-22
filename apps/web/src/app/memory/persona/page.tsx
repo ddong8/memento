@@ -300,7 +300,7 @@ export default function PersonaPage() {
                 <div className="p-2 rounded-xl bg-[var(--aurora-surface)]/80 border border-[var(--aurora-border)] flex items-center justify-between">
                   <div>
                     <div className="text-[10px] text-[var(--aurora-fg4)]">{p.kpiGlobalGuard}</div>
-                    <div className="text-xs font-bold text-[#8B5CF6] font-mono mt-0.5">
+                    <div className="text-xs font-bold text-[var(--aurora-accent)] font-mono mt-0.5">
                       {p.kpiEndCount}{" "}
                       <span className="text-[10px] font-normal text-[var(--aurora-fg3)]">
                         {p.kpiHotInject}

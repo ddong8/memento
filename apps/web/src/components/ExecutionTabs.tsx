@@ -179,7 +179,7 @@ export default function ExecutionTabs({ calls, parentContent, userPrompt, onSmar
           alignItems: "center",
           gap: 4,
           padding: "4px",
-          background: "var(--aurora-chip, rgba(15, 15, 30, 0.05))",
+          background: "var(--aurora-chip, rgba(20, 24, 36, 0.05))",
           backdropFilter: "var(--aurora-blur)",
           borderRadius: 12,
           border: "1px solid var(--aurora-border)",
@@ -231,7 +231,7 @@ export default function ExecutionTabs({ calls, parentContent, userPrompt, onSmar
                   borderRadius: 9999,
                   background: isActive
                     ? "var(--aurora-accent-soft)"
-                    : "rgba(120, 120, 140, 0.12)",
+                    : "rgba(100, 116, 139, 0.12)",
                   color: isActive
                     ? "var(--aurora-accent)"
                     : "var(--aurora-fg3)",

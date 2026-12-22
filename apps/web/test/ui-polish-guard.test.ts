@@ -118,12 +118,14 @@ describe("UI polish guard", () => {
   it("avoids decorative CSS gradients outside functional readability scrims", () => {
     const hits: string[] = [];
     const gradRe = /(?:bg-gradient-to-|linear-gradient\(|radial-gradient\(|conic-gradient\()/;
+    const maskLineRe = /(?:-webkit-)?mask-image\s*:/;
     for (const f of files(SRC, /\.(tsx|ts|css)$/)) {
       const rel = f.slice(SRC.length + 1).replaceAll("\\", "/");
       if (ALLOW_GRADIENT_FILES.has(rel)) continue;
       readFileSync(f, "utf8").split("\n").forEach((line, i) => {
         const t = line.trim();
         if (t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")) return;
+        if (maskLineRe.test(t)) return;
         if (gradRe.test(line)) hits.push(`${rel}:${i + 1}: ${t.slice(0, 90)}`);
       });
     }

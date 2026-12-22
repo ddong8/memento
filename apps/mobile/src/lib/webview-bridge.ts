@@ -134,11 +134,19 @@ export interface PersistedThemeSnapshot {
 }
 
 const TRANSPARENT_CSS_COLOR_RE = /rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*\)|^transparent$/i;
+const RN_SAFE_COLOR_RE =
+  /^(?:#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})|rgba?\(\s*[\d.\s,%/-]+\))$/i;
 
+/**
+ * Accept only color literals React Native (`View`, `Text`, `react-native-svg`) can parse natively.
+ * Rejects CSS Color 4 functions like `oklch(...)`, `lab(...)`, `color(...)`, and `color-mix(...)`
+ * so Display P3 overrides on iOS never cause native SVG icons to disappear or labels to turn black.
+ */
 function sanitizeCssToken(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
   if (!trimmed || trimmed.length > 128 || TRANSPARENT_CSS_COLOR_RE.test(trimmed)) return undefined;
+  if (!RN_SAFE_COLOR_RE.test(trimmed)) return undefined;
   return trimmed;
 }
 

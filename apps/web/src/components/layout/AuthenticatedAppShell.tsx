@@ -60,6 +60,16 @@ function AppShellInner({
 
   const isGroupedRoute = !isAskRoute && !isStageRoute;
 
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const nextSurface = isGroupedRoute ? "grouped" : "canvas";
+    const root = document.documentElement;
+    if (root.getAttribute("data-route-surface") !== nextSurface) {
+      root.setAttribute("data-route-surface", nextSurface);
+    }
+    window.dispatchEvent(new Event("memento_route_surface"));
+  }, [isGroupedRoute]);
+
   return (
     <div data-memento-shell="1" className={`min-h-dvh ${isAskRoute ? "h-[100dvh] overflow-hidden" : ""}`}>
       <ErrorBoundary label="Sidebar" variant="inline" className="fixed left-3 top-3 z-40 max-w-xs">

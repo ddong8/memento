@@ -655,23 +655,25 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   background: var(--aurora-bg-grouped);
 }
 
-/* Display P3 Wide-Gamut Progressive Enhancement (Apple Retina / iPhone / OLED) */
+/* Display P3 Wide-Gamut Progressive Enhancement (Apple Retina / iPhone / OLED)
+   Excluded on html.memento-native-shell so installed React Native iOS/Android shells
+   reading CSS variables via getComputedStyle never receive unparseable oklch() tokens. */
 @supports (color: oklch(0% 0 0)) {
   @media (color-gamut: p3) {
-    :root {
+    :root:not(.memento-native-shell) {
       --aurora-success: oklch(51.5% 0.145 157);
       --aurora-warn: oklch(57.5% 0.155 58);
       --aurora-danger: oklch(52.5% 0.225 26);
       --aurora-info: oklch(52.0% 0.140 232);
     }
-    :root[data-theme="dark"] {
+    :root:not(.memento-native-shell)[data-theme="dark"] {
       --aurora-success: oklch(78.5% 0.215 147);
       --aurora-warn: oklch(81.5% 0.165 74);
       --aurora-danger: oklch(74.5% 0.175 24);
       --aurora-info: oklch(82.0% 0.145 224);
     }
-    :root,
-    :root[data-skin="aurora"][data-theme="light"] {
+    :root:not(.memento-native-shell),
+    :root:not(.memento-native-shell)[data-skin="aurora"][data-theme="light"] {
       --aurora-accent: oklch(52.5% 0.195 256);
       --aurora-accent-hover: oklch(44.5% 0.180 256);
       --aurora-primary-grad: oklch(56.5% 0.205 256);
@@ -680,7 +682,7 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
       --aurora-send-bg: oklch(56.5% 0.205 256);
       --aurora-send-bg-hover: oklch(49.0% 0.195 256);
     }
-    :root[data-skin="aurora"][data-theme="dark"] {
+    :root:not(.memento-native-shell)[data-skin="aurora"][data-theme="dark"] {
       --aurora-accent: oklch(77.5% 0.145 250);
       --aurora-accent-hover: oklch(83.5% 0.125 250);
       --aurora-primary-grad: oklch(56.5% 0.205 256);
@@ -689,20 +691,20 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
       --aurora-send-bg: oklch(56.5% 0.205 256);
       --aurora-send-bg-hover: oklch(51.0% 0.195 256);
     }
-    :root[data-skin="arc"][data-theme="light"] {
+    :root:not(.memento-native-shell)[data-skin="arc"][data-theme="light"] {
       --aurora-accent: oklch(54.5% 0.175 48);
       --aurora-primary-grad: oklch(58.0% 0.185 48);
       --aurora-send-bg: oklch(58.0% 0.185 48);
     }
-    :root[data-skin="arc"][data-theme="dark"] {
+    :root:not(.memento-native-shell)[data-skin="arc"][data-theme="dark"] {
       --aurora-accent: oklch(80.5% 0.150 64);
     }
-    :root[data-skin="baseline"][data-theme="light"] {
+    :root:not(.memento-native-shell)[data-skin="baseline"][data-theme="light"] {
       --aurora-accent: oklch(51.0% 0.140 162);
       --aurora-primary-grad: oklch(51.0% 0.140 162);
       --aurora-send-bg: oklch(51.0% 0.140 162);
     }
-    :root[data-skin="baseline"][data-theme="dark"] {
+    :root:not(.memento-native-shell)[data-skin="baseline"][data-theme="dark"] {
       --aurora-accent: oklch(81.5% 0.170 158);
     }
   }
@@ -1407,6 +1409,25 @@ html.memento-glass-tabbar .ask-footer-card {
 @media (max-width: 1023.98px) {
   body:has(.memento-fullscreen-panel) .memento-active-runs-dock {
     display: none;
+  }
+  body:has([data-ask-more-menu-open="true"]) .memento-active-runs-dock {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+/* Soft horizontal scroll-edge alpha fade for mobile chip/tab/legend strips */
+@media (max-width: 767.98px) {
+  body:has(.memento-active-runs-dock[data-mobile-header-chip="1"]) header.memento-header-bar > div:first-child {
+    padding-right: min(204px, calc(100vw - 162px));
+  }
+  .memento-scroll-fade-x {
+    -webkit-mask-image: linear-gradient(to right, transparent 0, #000 10px, #000 calc(100% - 14px), transparent 100%);
+    mask-image: linear-gradient(to right, transparent 0, #000 10px, #000 calc(100% - 14px), transparent 100%);
+  }
+  .memento-scroll-fade-right {
+    -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 14px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 14px), transparent 100%);
   }
 }
 

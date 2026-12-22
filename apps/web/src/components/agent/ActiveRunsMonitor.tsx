@@ -943,7 +943,8 @@ export default function ActiveRunsMonitor() {
       {/* 2. Active Runs Floating Dock (右侧靠中间垂直居中，零功能冲突，单手大拇指舒适区) */}
       {showFloatingDock && (
         <div
-          className="memento-active-runs-dock fixed z-50 pointer-events-none transition-[opacity,transform,width] duration-300 ease-out"
+          data-mobile-header-chip={isMobile && collapsed && !pathname?.startsWith("/ask") ? "1" : undefined}
+          className={`memento-active-runs-dock fixed ${collapsed && !docked ? "z-[25]" : "z-50"} pointer-events-none transition-[opacity,transform,width] duration-300 ease-out`}
           style={
             docked
               ? // Wide screens: docked cleanly inside the 240px sidebar (10px side padding + 1px right border -> 219px),
@@ -955,11 +956,12 @@ export default function ActiveRunsMonitor() {
                 : { left: 10, bottom: 152, width: 390 }
               : isMobile
                 ? collapsed
-                  ? // Phones (collapsed): small chip in the top bar, left of the theme button (on /ask, just under it)
+                  ? // Phones (collapsed): compact chip in the top bar left of the theme button (on /ask, just under it);
+                    // capped width + paired Header title clearance prevents colliding with narrow-screen header titles.
                     {
                       top: pathname?.startsWith("/ask") ? "calc(env(safe-area-inset-top, 0px) + 52px)" : "calc(env(safe-area-inset-top, 0px) + 8px)",
-                      right: pathname?.startsWith("/ask") ? "10px" : "56px",
-                      maxWidth: pathname?.startsWith("/ask") ? "calc(100vw - 20px)" : "calc(100vw - 68px)",
+                      right: pathname?.startsWith("/ask") ? "10px" : "54px",
+                      maxWidth: pathname?.startsWith("/ask") ? "calc(100vw - 20px)" : "min(188px, calc(100vw - 180px))",
                       width: "auto",
                     }
                   : // Phones (expanded): full-width floating card with symmetric 10px side margins so it never overflows off-screen
@@ -1059,7 +1061,7 @@ export default function ActiveRunsMonitor() {
                 <button
                   type="button"
                   onClick={() => setCollapsed(false)}
-                  className="cursor-pointer flex items-center gap-1.5 px-3 py-1.5 border shadow-lg transition-transform duration-150 hover:scale-[1.02] group rounded-full ml-auto max-w-full overflow-hidden box-border"
+                  className="cursor-pointer flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 border shadow-lg transition-transform duration-150 hover:scale-[1.02] group rounded-full ml-auto max-w-full overflow-hidden box-border"
                   style={{
                     background: "var(--aurora-surface-solid)",
                     borderColor: "var(--aurora-border-strong)",

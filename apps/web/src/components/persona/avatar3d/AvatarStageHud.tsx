@@ -341,7 +341,7 @@ export function AvatarStageHud({
       {/* Bottom Floating Dock */}
       <div className="relative z-20 pb-3 px-3 flex justify-center pointer-events-auto">
         <div
-          className={`backdrop-blur-xl border rounded-2xl p-1 flex items-center gap-1 overflow-x-auto scrollbar-none max-w-full ${
+          className={`memento-scroll-fade-x backdrop-blur-xl border rounded-2xl p-1 px-2.5 sm:px-1 flex items-center gap-1 overflow-x-auto scrollbar-none max-w-full ${
             isDark
               ? "bg-[#1C1C1E]/85 border-white/12 shadow-2xl"
               : "bg-white/90 border-black/10 shadow-md"

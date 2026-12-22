@@ -42,11 +42,57 @@ describe("ask settings summary bar", () => {
     const rootEl = host.firstElementChild as HTMLElement;
     const text = host.textContent || "";
     expect(text).toContain("Claude Code");
-    expect(text).toContain("opus-5-5");
+    expect(text).toContain("Opus 5.5");
     // Divider belongs solely to `.ask-compose-row` (border-top); summary bar must not draw a second line.
     expect(rootEl.style.borderBottom).toBe("");
     await act(async () => rootEl.click());
     expect(toggle).toHaveBeenCalled();
     act(() => root.unmount());
+  });
+
+  it("formats Antigravity/Gemini codenames cleanly on mobile and keeps project/model chips shrink-0", async () => {
+    const props: AskConfigSummaryBarProps = {
+      t: zh as AskConfigSummaryBarProps["t"],
+      isZh: true,
+      executionMode: "antigravity",
+      selectedDevice: "dev-1",
+      currentDev: { id: "1", name: "MacBook-Pro.local", device_id: "dev-1", online: true, last_heartbeat: null } as AskConfigSummaryBarProps["currentDev"],
+      isCurrentDevOnline: true,
+      selectedProjectId: "p1",
+      selectedProjectTitle: "memento",
+      projects: [],
+      cwd: "/Users/me/dev/memento",
+      selectedModel: "gemini-4-neon-xhigh",
+      selectedEffort: "",
+      permissionMode: "full",
+      selectedSessionId: "",
+      sessions: [],
+      sessionPicked: false,
+      displayConvTitle: "",
+      activeConversationId: null,
+      toggleConfigCollapsed: vi.fn(),
+      setQuotaOpen: vi.fn(),
+    };
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => root.render(<AskConfigSummaryBar {...props} />));
+    const text = host.textContent || "";
+    expect(text).toContain("Antigravity");
+    expect(text).toContain("memento");
+    expect(text).toContain("Neon XHigh");
+    expect(text).not.toContain("4-neon-xhigh");
+    const strip = host.querySelector(".ask-summary-strip") as HTMLElement | null;
+    expect(strip?.className).toContain("memento-scroll-fade-right");
+    const projectChip = Array.from(host.querySelectorAll("span")).find(
+      (el) => el.textContent === "memento" && el.className.includes("shrink-0"),
+    );
+    expect(projectChip).toBeDefined();
+    const modelChip = Array.from(host.querySelectorAll("span")).find(
+      (el) => el.textContent === "Neon XHigh" && el.className.includes("shrink-0"),
+    );
+    expect(modelChip).toBeDefined();
+    act(() => root.unmount());
+    host.remove();
   });
 });

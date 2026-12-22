@@ -84,8 +84,9 @@ export default function DailyPage() {
       .getDailyDates(days)
       .then((d) => {
         if (!cancelled) {
-          cachedDailyDates = d;
-          setAllDates(d);
+          const rows = Array.isArray(d) ? d : [];
+          cachedDailyDates = rows;
+          setAllDates(rows);
         }
       })
       .catch(console.error)
@@ -283,11 +284,10 @@ function DayCell({
 
   const active = cell.count > 0;
   const hot = intensity > 0.55;
-  // Aurora-only: stronger color-mix; Arc/Baseline: subtle.
-  // Implement dual-level via two strategies baked in one expression:
-  // cell bg at intensity 0 = surface; at 1 = ~80% accent.
+  // Use --aurora-send-bg (solid Apple Blue / Arc Amber / Baseline Emerald) so hot cells keep WCAG AA >= 4.5:1
+  // white-text contrast in both Light and Dark themes (dark --aurora-accent #70BCFF is too light for white text).
   const bg = active
-    ? `color-mix(in oklch, var(--aurora-accent) ${Math.round(12 + intensity * 68)}%, var(--aurora-surface-solid))`
+    ? `color-mix(in srgb, var(--aurora-send-bg) ${Math.round(14 + intensity * 78)}%, var(--aurora-surface-solid))`
     : "var(--aurora-surface-solid)";
   const textColor = hot ? "#fff" : "var(--aurora-fg2)";
   const mobileTools = cell.tools.length > 3 ? cell.tools.slice(0, 2) : cell.tools.slice(0, 3);

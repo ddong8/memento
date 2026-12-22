@@ -947,13 +947,27 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(areThemeSnapshotsEqual(sample, { ...sample })).toBe(true);
     expect(areThemeSnapshotsEqual(sample, { ...sample, dark: false })).toBe(false);
 
-    // Invalid / transparent / non-boolean payloads are rejected cleanly
+    // Invalid / transparent / non-boolean / CSS Color 4 (oklch, lab, color, color-mix) payloads are rejected cleanly
     expect(normalizeThemeSnapshot(null)).toBeNull();
     expect(normalizeThemeSnapshot({ bg: "transparent", dark: true })).toBeNull();
     expect(normalizeThemeSnapshot({ bg: "rgba(0, 0, 0, 0)", dark: false })).toBeNull();
     expect(normalizeThemeSnapshot({ bg: "#191D2A", dark: "yes" })).toBeNull();
-    expect(normalizeThemeSnapshot({ bg: " #FFFFFF ", pageBg: "transparent", dark: false, glass: true })).toEqual({
+    expect(normalizeThemeSnapshot({ bg: "oklch(52.5% 0.195 256)", dark: false })).toBeNull();
+    expect(
+      normalizeThemeSnapshot({
+        bg: " #FFFFFF ",
+        pageBg: "transparent",
+        topBarBg: "#F5F5F7",
+        accent: "oklch(52.5% 0.195 256)",
+        accentSoft: "rgba(0, 113, 227, 0.09)",
+        fg: "color(display-p3 0.2 0.3 0.4)",
+        dark: false,
+        glass: true,
+      }),
+    ).toEqual({
       bg: "#FFFFFF",
+      topBarBg: "#F5F5F7",
+      accentSoft: "rgba(0, 113, 227, 0.09)",
       dark: false,
       glass: true,
     });

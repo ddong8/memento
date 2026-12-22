@@ -64,6 +64,11 @@ describe("background runs chip", () => {
     expect(chip!.textContent).toContain("+1");
     // Opaque theme-adapted surface: matches light/dark skins without bleeding through
     expect(chip!.getAttribute("style") || "").toContain("var(--aurora-surface-solid)");
+    // Collapsed phone dock stays at z-[25] (below Sidebar drawer z-30/z-40) and marks header-chip clearance so page titles never collide
+    const fixedDock = chip!.closest(".fixed") as HTMLElement | null;
+    expect(fixedDock?.className).toContain("z-[25]");
+    expect(fixedDock?.getAttribute("data-mobile-header-chip")).toBe("1");
+    expect(fixedDock?.style.maxWidth).toContain("180px");
   });
 
   it("expanded, the panel is the same opaque dark navy as first designed, not a white card", async () => {

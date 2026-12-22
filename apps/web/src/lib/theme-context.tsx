@@ -30,21 +30,52 @@ const SKINS: Skin[] = ["aurora", "arc", "baseline"];
 
 const SKIN_CHROME: Record<
   Skin,
-  Record<Theme, { surface: string; pageBg: string; border: string; accent: string; accentSoft: string; fg: string }>
+  Record<Theme, { surface: string; pageBg: string; bgGrouped: string; border: string; accent: string; accentSoft: string; fg: string }>
 > = {
   aurora: {
-    light: { surface: "#FFFFFF", pageBg: "#FFFFFF", border: "rgba(0, 0, 0, 0.145)", accent: "#0066CC", accentSoft: "rgba(0, 113, 227, 0.09)", fg: "#424245" },
-    dark: { surface: "#242426", pageBg: "#1C1C1E", border: "rgba(255, 255, 255, 0.18)", accent: "#70BCFF", accentSoft: "rgba(112, 188, 255, 0.15)", fg: "#E5E5EA" },
+    light: { surface: "#FFFFFF", pageBg: "#FFFFFF", bgGrouped: "#F5F5F7", border: "rgba(0, 0, 0, 0.145)", accent: "#0066CC", accentSoft: "rgba(0, 113, 227, 0.09)", fg: "#424245" },
+    dark: { surface: "#242426", pageBg: "#1C1C1E", bgGrouped: "#161618", border: "rgba(255, 255, 255, 0.18)", accent: "#70BCFF", accentSoft: "rgba(112, 188, 255, 0.15)", fg: "#E5E5EA" },
   },
   arc: {
-    light: { surface: "#FFFFFF", pageBg: "#FFFFFF", border: "rgba(0, 0, 0, 0.13)", accent: "#BA4A00", accentSoft: "rgba(200, 81, 3, 0.085)", fg: "#433D36" },
-    dark: { surface: "#23211E", pageBg: "#1A1917", border: "rgba(255, 255, 255, 0.13)", accent: "#FFB05C", accentSoft: "rgba(255, 176, 92, 0.15)", fg: "#E6E1D9" },
+    light: { surface: "#FFFFFF", pageBg: "#FFFFFF", bgGrouped: "#F7F5F0", border: "rgba(0, 0, 0, 0.13)", accent: "#BA4A00", accentSoft: "rgba(200, 81, 3, 0.085)", fg: "#433D36" },
+    dark: { surface: "#23211E", pageBg: "#1A1917", bgGrouped: "#141311", border: "rgba(255, 255, 255, 0.13)", accent: "#FFB05C", accentSoft: "rgba(255, 176, 92, 0.15)", fg: "#E6E1D9" },
   },
   baseline: {
-    light: { surface: "#FFFFFF", pageBg: "#FFFFFF", border: "rgba(15, 27, 23, 0.15)", accent: "#047857", accentSoft: "rgba(4, 120, 87, 0.085)", fg: "#31453D" },
-    dark: { surface: "#202824", pageBg: "#171D1A", border: "rgba(255, 255, 255, 0.18)", accent: "#4ADE9F", accentSoft: "rgba(74, 222, 159, 0.15)", fg: "#DCECE5" },
+    light: { surface: "#FFFFFF", pageBg: "#FFFFFF", bgGrouped: "#F4F8F6", border: "rgba(15, 27, 23, 0.15)", accent: "#047857", accentSoft: "rgba(4, 120, 87, 0.085)", fg: "#31453D" },
+    dark: { surface: "#202824", pageBg: "#171D1A", bgGrouped: "#111614", border: "rgba(255, 255, 255, 0.18)", accent: "#4ADE9F", accentSoft: "rgba(74, 222, 159, 0.15)", fg: "#DCECE5" },
   },
 };
+
+const RN_SAFE_COLOR_RE =
+  /^(?:#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})|rgba?\(\s*[\d.\s,%/-]+\))$/i;
+
+/**
+ * Only `#hex` and `rgb()/rgba()` are universally parseable by React Native (`Text`, `View`, `react-native-svg`).
+ * Rejects CSS Color Level 4 syntax (`oklch(...)`, `lab(...)`, `color(...)`, `color-mix(...)`) so Display P3
+ * progressive enhancements never break native iOS/Android icons or labels.
+ */
+export function isReactNativeSafeColor(value: string | null | undefined): boolean {
+  if (!value) return false;
+  return RN_SAFE_COLOR_RE.test(value.trim());
+}
+
+/** Match Header.tsx grouped top-bar routes so the native status-bar safe area blends seamlessly without a seam. */
+export function isGroupedTopBarPath(pathname: string | null | undefined): boolean {
+  const clean = (pathname || "").split(/[?#]/)[0]?.replace(/\/+$/, "") || "/";
+  if (
+    clean === "/" ||
+    clean === "/ask" ||
+    clean.startsWith("/ask/") ||
+    clean === "/memory" ||
+    clean === "/memory/persona" ||
+    clean.startsWith("/memory/persona/") ||
+    clean === "/skills" ||
+    clean.startsWith("/skills/")
+  ) {
+    return false;
+  }
+  return true;
+}
 
 let lastSentDesktopTheme: string | null = null;
 let lastSentDesktopSkin: Skin | null = null;
@@ -54,6 +85,7 @@ let lastAppliedThemeKey: string | null = null;
 let lastComputedChrome: {
   surface: string;
   pageBg: string;
+  topBarBg: string;
   border: string;
   accent: string;
   accentSoft: string;
@@ -105,21 +137,35 @@ function applyAttrs(skin: Skin, theme: Theme, glass: boolean) {
   if (link.href !== location.origin + href) link.href = href;
 
   // Sync theme-color and native shell status bar + bottom tab bar with the exact active skin tokens.
-  // Skip redundant getComputedStyle() reads when focus/app_active fires with unchanged skin/theme/glass.
+  // Skip redundant getComputedStyle() reads when focus/app_active fires with unchanged skin/theme/glass/routeSurface.
   const isDark = theme === "dark";
-  const themeKey = `${skin}|${theme}|${glassVal}|${nativeGlassVal}`;
+  const routeSurfaceAttr = root.getAttribute("data-route-surface");
+  const isGroupedSurface =
+    routeSurfaceAttr === "grouped"
+      ? true
+      : routeSurfaceAttr === "canvas"
+        ? false
+        : isGroupedTopBarPath(typeof window !== "undefined" ? window.location?.pathname : "/");
+  const routeSurfaceKey = isGroupedSurface ? "grouped" : "canvas";
+  const themeKey = `${skin}|${theme}|${glassVal}|${nativeGlassVal}|${routeSurfaceKey}`;
   let chrome = lastComputedChrome;
   if (attrsChanged || themeKey !== lastAppliedThemeKey || !chrome) {
     const fallback = SKIN_CHROME[skin]?.[theme] ?? SKIN_CHROME.aurora[theme];
     const cs = typeof window !== "undefined" ? window.getComputedStyle(root) : null;
-    const pickVar = (name: string, fb: string) => cs?.getPropertyValue(name)?.trim() || fb;
+    const pickSafeVar = (name: string, fb: string) => {
+      const raw = cs?.getPropertyValue(name)?.trim() || "";
+      return isReactNativeSafeColor(raw) ? raw : fb;
+    };
+    const pageBg = pickSafeVar("--aurora-bg", fallback.pageBg);
+    const bgGrouped = pickSafeVar("--aurora-bg-grouped", fallback.bgGrouped);
     chrome = {
-      surface: pickVar("--aurora-surface-solid", fallback.surface),
-      pageBg: pickVar("--aurora-bg", fallback.pageBg),
-      border: pickVar("--aurora-border-strong", fallback.border),
-      accent: pickVar("--aurora-accent", fallback.accent),
-      accentSoft: pickVar("--aurora-accent-soft", fallback.accentSoft),
-      fg: pickVar("--aurora-fg2", fallback.fg),
+      surface: pickSafeVar("--aurora-surface-solid", fallback.surface),
+      pageBg,
+      topBarBg: isGroupedSurface ? bgGrouped : pageBg,
+      border: pickSafeVar("--aurora-border-strong", fallback.border),
+      accent: pickSafeVar("--aurora-accent", fallback.accent),
+      accentSoft: pickSafeVar("--aurora-accent-soft", fallback.accentSoft),
+      fg: pickSafeVar("--aurora-fg2", fallback.fg),
     };
     lastAppliedThemeKey = themeKey;
     lastComputedChrome = chrome;
@@ -131,8 +177,8 @@ function applyAttrs(skin: Skin, theme: Theme, glass: boolean) {
     meta.name = "theme-color";
     document.head.appendChild(meta);
   }
-  if (meta.content !== chrome.surface) {
-    meta.content = chrome.surface;
+  if (meta.content !== chrome.topBarBg) {
+    meta.content = chrome.topBarBg;
   }
 
   // The desktop app: what the system draws (title bar on Windows, macOS vibrancy, scroll bars, menus).
@@ -178,6 +224,7 @@ function applyAttrs(skin: Skin, theme: Theme, glass: boolean) {
       bg: chrome.surface,
       pageBg: chrome.pageBg,
       surface: chrome.surface,
+      topBarBg: chrome.topBarBg,
       border: chrome.border,
       accent: chrome.accent,
       accentSoft: chrome.accentSoft,
@@ -329,16 +376,20 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   );
   const hydrated = useSyncExternalStore(noopSubscribe, getHydratedTrue, getHydratedFalse);
 
-  // Sync <html data-*> attrs + favicon link after hydration and whenever theme/skin/glass change.
+  // Sync <html data-*> attrs + favicon link + native topBarBg after hydration and on route/theme changes.
   useEffect(() => {
     if (!hydrated) return;
     applyAttrs(skin, theme, glass);
     const onActive = () => applyAttrs(skin, theme, glass);
     window.addEventListener("focus", onActive);
     window.addEventListener("memento_app_active", onActive);
+    window.addEventListener("memento_route_surface", onActive);
+    window.addEventListener("popstate", onActive);
     return () => {
       window.removeEventListener("focus", onActive);
       window.removeEventListener("memento_app_active", onActive);
+      window.removeEventListener("memento_route_surface", onActive);
+      window.removeEventListener("popstate", onActive);
     };
   }, [hydrated, skin, theme, glass]);
 

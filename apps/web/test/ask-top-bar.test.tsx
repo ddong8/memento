@@ -95,11 +95,14 @@ describe("AskTopBar button placement", () => {
       moreBtn?.click();
     });
 
-    // Verify more menu dropdown does NOT duplicate the history button
+    // Verify more menu dropdown does NOT duplicate the history button, marks itself open for ActiveRunsMonitor coordination, and localizes theme name
     const moreMenuDropdown = host.querySelector(".animate-in");
     expect(moreMenuDropdown).toBeDefined();
+    expect(moreMenuDropdown?.getAttribute("data-ask-more-menu-open")).toBe("true");
     const dropdownText = moreMenuDropdown?.textContent ?? "";
     expect(dropdownText).not.toContain("历史对话");
+    expect(dropdownText).toContain("浅色");
+    expect(dropdownText).not.toMatch(/\bLight\b|\bDark\b/);
   });
 
   it("uses @container askbar responsive tiers and Windows titlebar safe clearance so ThemeToggle never overlaps caption buttons", async () => {

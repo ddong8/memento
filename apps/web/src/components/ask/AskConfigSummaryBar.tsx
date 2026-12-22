@@ -177,7 +177,7 @@ export function AskConfigSummaryBar({
       }}
     >
       <div
-        className="ask-summary-strip no-scrollbar"
+        className="ask-summary-strip memento-scroll-fade-right no-scrollbar pr-2"
         style={{
           display: "flex",
           alignItems: "center",
@@ -309,7 +309,7 @@ export function AskConfigSummaryBar({
           });
           return (
             <span
-              className="min-w-[54px] shrink max-w-[118px] sm:max-w-[118px] sm:shrink-0 hover:bg-[var(--aurora-chip)] transition-colors"
+              className="shrink-0 max-w-[104px] sm:max-w-[128px] hover:bg-[var(--aurora-chip)] transition-colors"
               style={{
                 display: "inline-flex",
                 alignItems: "center",
@@ -335,7 +335,7 @@ export function AskConfigSummaryBar({
           const safeFolder = resolveSafeProjectName({ cwd, isZh });
           return (
             <span
-              className="min-w-[54px] shrink max-w-[118px] sm:max-w-[118px] sm:shrink-0 hover:bg-[var(--aurora-chip)] transition-colors"
+              className="shrink-0 max-w-[104px] sm:max-w-[128px] hover:bg-[var(--aurora-chip)] transition-colors"
               style={{
                 display: "inline-flex",
                 alignItems: "center",
@@ -359,7 +359,7 @@ export function AskConfigSummaryBar({
         {/* Selected Model Trigger */}
         {selectedModel && (
           <span
-            className="min-w-[68px] max-w-[168px] shrink-0 overflow-hidden hover:bg-[var(--aurora-chip)] transition-colors"
+            className="shrink-0 max-w-[124px] sm:max-w-[168px] overflow-hidden hover:bg-[var(--aurora-chip)] transition-colors"
             style={{
               display: "inline-flex",
               alignItems: "center",
@@ -374,17 +374,10 @@ export function AskConfigSummaryBar({
           >
             <Icon name="sparkles" size={11} style={{ color: "var(--aurora-fg3)", flexShrink: 0 }} />
             <span
-              className="hidden sm:inline font-medium"
+              className="font-medium"
               style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
             >
               {formatCompactModelName(selectedModel)}
-            </span>
-            {/* Phones: "claude-opus-5-5" -> "opus-5-5", the agent chip already says Claude */}
-            <span
-              className="sm:hidden font-medium"
-              style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-            >
-              {selectedModel.replace(/^(claude|gpt|gemini)-/i, "")}
             </span>
           </span>
         )}

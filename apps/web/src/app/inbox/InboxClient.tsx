@@ -27,7 +27,7 @@ export default function InboxPage() {
   useEffect(() => {
     authFetch(`${getApiBase()}/api/share/inbox`)
       .then((r) => r.json())
-      .then((rows: InboxItem[]) => setItems(rows))
+      .then((rows: unknown) => setItems(Array.isArray(rows) ? (rows as InboxItem[]) : []))
       .catch(() => setItems([]))
       .finally(() => setLoaded(true));
   }, []);

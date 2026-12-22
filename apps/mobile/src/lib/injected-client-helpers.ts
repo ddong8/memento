@@ -87,13 +87,25 @@ export const NATIVE_SHELL_CSS = `
 
 const THEME_AND_OVERLAY_BRIDGE = `
   // 1. Theme & glass tracking (sync exact active skin CSS variables so top status bar & bottom tab bar match 1:1)
+  const RN_SAFE_COLOR_RE = /^(?:#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})|rgba?\\(\\s*[\\d.\\s,%/-]+\\))$/i;
+  const isGroupedPath = (p) => {
+    const clean = String(p || "/").split(/[?#]/)[0].replace(/\\/+$/, "") || "/";
+    return !(clean === "/" || clean === "/ask" || clean.startsWith("/ask/") || clean === "/memory" || clean === "/memory/persona" || clean.startsWith("/memory/persona/") || clean === "/skills" || clean.startsWith("/skills/"));
+  };
   const postTheme = () => {
     const root = document.documentElement;
     const isDark = root.getAttribute("data-theme") === "dark" || (root.getAttribute("data-theme") !== "light" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
     const cs = window.getComputedStyle ? window.getComputedStyle(root) : null;
-    const pick = (k, fb) => (cs && cs.getPropertyValue(k) ? cs.getPropertyValue(k).trim() : "") || fb;
+    const pick = (k, fb) => {
+      const v = cs && cs.getPropertyValue(k) ? cs.getPropertyValue(k).trim() : "";
+      return v && RN_SAFE_COLOR_RE.test(v) ? v : fb;
+    };
     const surface = pick("--aurora-surface-solid", isDark ? "#242426" : "#FFFFFF");
     const pageBg = pick("--aurora-bg", isDark ? "#1C1C1E" : "#FFFFFF");
+    const bgGrouped = pick("--aurora-bg-grouped", isDark ? "#161618" : "#F5F5F7");
+    const routeSurface = root.getAttribute("data-route-surface");
+    const grouped = routeSurface === "grouped" ? true : routeSurface === "canvas" ? false : isGroupedPath(window.location && window.location.pathname);
+    const topBarBg = grouped ? bgGrouped : pageBg;
     const border = pick("--aurora-border-strong", isDark ? "rgba(255, 255, 255, 0.18)" : "rgba(0, 0, 0, 0.145)");
     const accent = pick("--aurora-accent", isDark ? "#70BCFF" : "#0066CC");
     const accentSoft = pick("--aurora-accent-soft", isDark ? "rgba(112, 188, 255, 0.15)" : "rgba(0, 113, 227, 0.09)");
@@ -101,7 +113,7 @@ const THEME_AND_OVERLAY_BRIDGE = `
     let glass = root.getAttribute("data-glass") !== "off";
     try { if (localStorage.getItem("dr_glass") === "off") glass = false; } catch (e) { void e; }
     if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
-      window.ReactNativeWebView.postMessage(JSON.stringify({ type: "theme", bg: surface, pageBg, surface, border, accent, accentSoft, fg, dark: isDark, glass }));
+      window.ReactNativeWebView.postMessage(JSON.stringify({ type: "theme", bg: surface, pageBg, surface, topBarBg, border, accent, accentSoft, fg, dark: isDark, glass }));
     }
   };
   postTheme();
@@ -124,7 +136,7 @@ const THEME_AND_OVERLAY_BRIDGE = `
   new MutationObserver(() => {
     postTheme();
     syncOverlay();
-  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-skin", "data-glass", "data-overlay", "data-overlay-bg"] });
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-skin", "data-glass", "data-route-surface", "data-overlay", "data-overlay-bg"] });
 `;
 
 const HAPTIC_AND_SHARE_BRIDGE = `
@@ -198,12 +210,16 @@ const ROUTE_AND_ALERT_BRIDGE = `
     return function(...args) {
       const ret = orig.apply(this, args);
       postRoute();
+      postTheme();
       return ret;
     };
   };
   history.pushState = wrapHistory("pushState");
   history.replaceState = wrapHistory("replaceState");
-  window.addEventListener("popstate", postRoute);
+  window.addEventListener("popstate", () => {
+    postRoute();
+    postTheme();
+  });
 
   // 8. Robust Alert Fallback Bridge: forward to native Alert directly so original message is never swallowed when notification permission is off
   window.alert = function(msg) {

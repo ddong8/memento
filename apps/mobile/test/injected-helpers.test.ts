@@ -218,7 +218,16 @@ describe("native shell helpers injected into the web view", () => {
       addEventListener: () => undefined,
       matchMedia: () => ({ matches: false, addEventListener: () => undefined }),
       getComputedStyle: () => ({
-        getPropertyValue: (k: string) => (k === "--aurora-surface-solid" ? "#191D2A" : ""),
+        getPropertyValue: (k: string) =>
+          k === "--aurora-surface-solid"
+            ? "#191D2A"
+            : k === "--aurora-bg"
+              ? "#1C1C1E"
+              : k === "--aurora-bg-grouped"
+                ? "#161618"
+                : k === "--aurora-accent"
+                  ? "oklch(77.5% 0.145 250)"
+                  : "",
       }),
       ReactNativeWebView: { postMessage: (m: string) => posted.push(JSON.parse(m)) },
     };
@@ -248,14 +257,32 @@ describe("native shell helpers injected into the web view", () => {
       win.getComputedStyle,
     );
 
-    // Theme post includes synced CSS variable surface
+    // Theme post includes synced CSS variable surface + topBarBg and rejects oklch() back to sRGB fallback
     expect(posted).toContainEqual(
-      expect.objectContaining({ type: "theme", bg: "#191D2A", surface: "#191D2A", dark: true, glass: true }),
+      expect.objectContaining({
+        type: "theme",
+        bg: "#191D2A",
+        surface: "#191D2A",
+        topBarBg: "#1C1C1E",
+        accent: "#70BCFF",
+        dark: true,
+        glass: true,
+      }),
+    );
+
+    // Navigating to a grouped route updates topBarBg to --aurora-bg-grouped seamlessly
+    historyObj.pushState(null, "", "/profile");
+    expect(posted).toContainEqual({ type: "route", path: "/profile" });
+    expect(posted).toContainEqual(
+      expect.objectContaining({ type: "theme", topBarBg: "#161618", dark: true }),
     );
 
     // Wrapped history.pushState notifies native tab bar
     historyObj.pushState(null, "", "/memory");
     expect(posted).toContainEqual({ type: "route", path: "/memory" });
+    expect(posted).toContainEqual(
+      expect.objectContaining({ type: "theme", topBarBg: "#1C1C1E", dark: true }),
+    );
 
     // window.alert sends type: "alert" (never swallowed by denied notification permissions)
     (win.alert as (msg: string) => void)("配置已保存");

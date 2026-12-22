@@ -66,7 +66,8 @@ export const AskTopBar = memo(function AskTopBar({
   onExportMarkdown: () => void;
   onShare: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = locale.startsWith("zh");
   const tb = t.askTopBar;
   const inspector = useMediaInspector();
   const { isPluginReady } = usePlugins();
@@ -180,7 +181,7 @@ export const AskTopBar = memo(function AskTopBar({
 
   return (
     <header
-      className={`memento-glass-chrome memento-glass-bar ask-gutter-x border-b border-[var(--aurora-border)] bg-[var(--aurora-bg)]/95 shrink-0 select-none relative z-20 ${isDesktopApp ? "app-region-drag" : ""}`}
+      className={`memento-glass-chrome memento-glass-bar ask-gutter-x border-b border-[var(--aurora-border)] bg-[var(--aurora-bg)]/95 shrink-0 select-none relative ${moreMenuOpen ? "z-[60]" : "z-20"} ${isDesktopApp ? "app-region-drag" : ""}`}
       style={{
         paddingTop: "env(safe-area-inset-top, 0px)",
       }}
@@ -459,13 +460,14 @@ export const AskTopBar = memo(function AskTopBar({
           {moreMenuOpen && (
             <>
               <div
-                className="fixed inset-0 z-40"
+                className="fixed inset-0 z-[55]"
                 onClick={() => setMoreMenuOpen(false)}
               />
               <div
                 role="menu"
+                data-ask-more-menu-open="true"
                 aria-label={tb.moreActions}
-                className="memento-popover-solid memento-pop-in absolute right-0 top-10 z-50 min-w-[200px] py-1.5 rounded-xl border border-[var(--aurora-border-strong)] bg-[var(--aurora-surface-solid)] shadow-2xl flex flex-col gap-0.5 animate-in fade-in zoom-in-95 duration-100"
+                className="memento-popover-solid memento-pop-in absolute right-0 top-10 z-[60] min-w-[200px] py-1.5 rounded-xl border border-[var(--aurora-border-strong)] bg-[var(--aurora-surface-solid)] shadow-2xl flex flex-col gap-0.5 animate-in fade-in zoom-in-95 duration-100"
               >
                 {/* 窄顶栏专属：工作台媒体/研报视窗 */}
                 {inspector && inspector.mediaList.length > 0 && (
@@ -560,7 +562,9 @@ export const AskTopBar = memo(function AskTopBar({
                     <Icon name={theme === "dark" ? "sun" : "moon"} size={14} style={{ color: "var(--aurora-warn)" }} />
                     <span>{tb.toggleTheme}</span>
                   </span>
-                  <span className="text-[10px] text-[var(--aurora-fg3)] capitalize">{theme}</span>
+                  <span className="text-[11px] text-[var(--aurora-fg3)]">
+                    {isZh ? (theme === "dark" ? "深色" : "浅色") : theme === "dark" ? "Dark" : "Light"}
+                  </span>
                 </button>
 
                 {(activeConversationId || hasNarrowGitMenuItem) && (

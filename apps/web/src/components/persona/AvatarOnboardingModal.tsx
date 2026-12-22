@@ -347,8 +347,8 @@ export default function AvatarOnboardingModal({
         </div>
 
         {/* 步骤条指示器 */}
-        <div className="px-4 sm:px-6 py-2 bg-[var(--aurora-surface)] border-b border-[var(--aurora-border)] flex items-center justify-between text-xs shrink-0 overflow-x-auto no-scrollbar">
-          <div className="flex items-center gap-2 sm:gap-5 whitespace-nowrap">
+        <div className="px-3.5 sm:px-6 py-2 bg-[var(--aurora-surface)] border-b border-[var(--aurora-border)] flex items-center justify-between text-xs shrink-0 overflow-x-auto no-scrollbar">
+          <div className="flex items-center justify-between sm:justify-start w-full sm:w-auto gap-1.5 sm:gap-5 whitespace-nowrap">
             <button
               type="button"
               onClick={() => setStep(1)}
@@ -357,13 +357,14 @@ export default function AvatarOnboardingModal({
               }`}
             >
               <span
-                className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] ${
+                className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] shrink-0 ${
                   step === 1 ? "bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] font-bold" : "bg-[var(--aurora-chip)] text-[var(--aurora-fg3)]"
                 }`}
               >
                 1
               </span>
-              <span>性别与基调</span>
+              <span className="sm:hidden">性别</span>
+              <span className="hidden sm:inline">性别与基调</span>
             </button>
 
             <span className="text-[var(--aurora-border-strong)]">/</span>
@@ -376,13 +377,14 @@ export default function AvatarOnboardingModal({
               }`}
             >
               <span
-                className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] ${
+                className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] shrink-0 ${
                   step === 2 ? "bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] font-bold" : "bg-[var(--aurora-chip)] text-[var(--aurora-fg3)]"
                 }`}
               >
                 2
               </span>
-              <span>形象塑造 & 照片定制</span>
+              <span className="sm:hidden">形象定制</span>
+              <span className="hidden sm:inline">形象塑造 & 照片定制</span>
             </button>
 
             <span className="text-[var(--aurora-border-strong)]">/</span>
@@ -395,13 +397,14 @@ export default function AvatarOnboardingModal({
               }`}
             >
               <span
-                className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] ${
+                className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] shrink-0 ${
                   step === 3 ? "bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] font-bold" : "bg-[var(--aurora-chip)] text-[var(--aurora-fg3)]"
                 }`}
               >
                 3
               </span>
-              <span>心智确认与激活</span>
+              <span className="sm:hidden">确认激活</span>
+              <span className="hidden sm:inline">心智确认与激活</span>
             </button>
           </div>
 

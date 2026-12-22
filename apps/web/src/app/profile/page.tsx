@@ -152,7 +152,7 @@ function ProfileContent() {
       {/* Tabs navigation with frosted glass & smooth pill active style */}
       <div className="relative mb-5">
         <div
-          className="flex items-center gap-1 p-1 rounded-xl overflow-x-auto no-scrollbar scroll-smooth"
+          className="memento-scroll-fade-x flex items-center gap-1 p-1 px-2.5 sm:px-1 rounded-xl overflow-x-auto no-scrollbar scroll-smooth"
           style={{
             background: "var(--aurora-surface)",
             backdropFilter: "var(--aurora-blur)",

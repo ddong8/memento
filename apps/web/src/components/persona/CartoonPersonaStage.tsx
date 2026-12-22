@@ -193,7 +193,7 @@ export default function CartoonPersonaStage({
 
       {/* 底部五维心智神经特征快捷锚点 (点击下钻至对应心智分类) */}
       <div
-        className={`relative z-10 p-2 sm:p-3 flex items-center justify-start sm:justify-center gap-1.5 sm:gap-2 overflow-x-auto scrollbar-none backdrop-blur-md border-t ${
+        className={`memento-scroll-fade-x relative z-10 p-2 px-3 sm:p-3 flex items-center justify-start sm:justify-center gap-1.5 sm:gap-2 overflow-x-auto scrollbar-none backdrop-blur-md border-t ${
           isDark
             ? "bg-[#1C1C1E]/75 border-white/12"
             : "bg-white/85 border-black/8"

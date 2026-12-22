@@ -294,12 +294,12 @@ describe("frosted glass architecture", () => {
     await act(async () => {
       root.render(React.createElement(AskConfigSummaryBar, summaryProps));
     });
-    // Strips trailing OS parenthetical before .local -> clean device label; strips vendor prefix on mobile model label
+    // Strips trailing OS parenthetical before .local -> clean device label; formats model cleanly on all viewports
     expect(host.textContent).toContain("Mac mini");
     expect(host.textContent).not.toContain("(Darwin)");
     expect(host.textContent).not.toContain(".local");
-    const mobileModelSpan = host.querySelector(".sm\\:hidden");
-    expect(mobileModelSpan?.textContent).toBe("opus-5-5");
+    expect(host.textContent).toContain("Opus 5.5");
+    expect(host.textContent).not.toContain("opus-5-5");
 
     // Composer supports compact mobile placeholder and touch-friendly action button sizes
     const noop = () => {};

@@ -735,25 +735,30 @@ async function main() {
     if (!raw) return;
     let qid;
     let text = raw;
+    let displayText;
     if (raw.startsWith("{")) {
       try {
         const m = JSON.parse(raw);
         if (m?.type === "memento_answer") {
           qid = m.question_id || undefined;
           text = String(m.answer ?? "");
+        } else if (m?.type === "memento_steer") {
+          text = String(m.text ?? "");
+          displayText = typeof m.display_text === "string" && m.display_text.trim() ? m.display_text : undefined;
         }
       } catch {
         // plain text after all
       }
     }
     if (await answerQuestion(qid, text)) return;
+    const shown = displayText || text;
     await rpcCall("session/prompt", {
       sessionId,
       prompt: [{ type: "text", text }],
     })
       // Refused: the page sends it as the next message. A timeout only means the follow-up's own turn runs long.
-      .then(({ reply }) => reply?.error && emit({ kind: "steer", text, status: "late" }))
-      .catch((e) => e?.name !== "TimeoutError" && emit({ kind: "steer", text, status: "late" }));
+      .then(({ reply }) => reply?.error && emit({ kind: "steer", text: shown, status: "late" }))
+      .catch((e) => e?.name !== "TimeoutError" && emit({ kind: "steer", text: shown, status: "late" }));
   });
 
   try {

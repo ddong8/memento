@@ -2843,9 +2843,10 @@ function onNotification(msg) {
       break;
   }
 }
-function sendPrompt(text, isSteer = false) {
+function sendPrompt(text, isSteer = false, displayText) {
+  const steerText = displayText || text;
   if (finished || exiting || !sessionId) {
-    if (isSteer) emit({ kind: "steer", text, status: "late" });
+    if (isSteer) emit({ kind: "steer", text: steerText, status: "late" });
     return;
   }
   flushStreamFilter(true);
@@ -2904,20 +2905,20 @@ function sendPrompt(text, isSteer = false) {
     if (isSteer && !finished && !exiting) {
       err(`Antigravity ACP steer failed: ${message}
 `);
-      emit({ kind: "steer", text, status: "late" });
+      emit({ kind: "steer", text: steerText, status: "late" });
       return;
     }
     fail(message, 1);
   });
 }
-function handleUserInput(qid, text) {
+function handleUserInput(qid, text, displayText) {
   if (permissions.answerPermission(qid, text)) return;
   if (finished || exiting) {
-    emit({ kind: "steer", text, status: "late" });
+    emit({ kind: "steer", text: displayText || text, status: "late" });
     return;
   }
   if (!sessionId) {
-    earlyInputs.push({ qid, text });
+    earlyInputs.push({ qid, text, displayText });
     return;
   }
   const ans = askQuestions.tryAnswer(qid, text);
@@ -2925,25 +2926,30 @@ function handleUserInput(qid, text) {
     if (ans.reply !== void 0) sendPrompt(ans.reply, false);
     return;
   }
-  sendPrompt(text, true);
+  sendPrompt(text, true, displayText);
 }
 createInterface2({ input: process.stdin, crlfDelay: Infinity }).on("line", (line) => {
   const raw = line.trim();
   if (!raw) return;
   let qid;
   let text = raw;
+  let steerDisplayText;
   if (raw.startsWith("{")) {
     try {
       const m = JSON.parse(raw);
       if (isObj(m) && m.type === "memento_answer") {
         qid = str(m.question_id) || void 0;
         text = str(m.answer);
+      } else if (isObj(m) && m.type === "memento_steer") {
+        text = str(m.text);
+        steerDisplayText = str(m.display_text) || void 0;
+        if (!text.trim()) return;
       }
     } catch (diagErr) {
       logDaemonDiagIfUnexpected("agy-acp.main.parseStdin", diagErr, void 0, { ignoreSyntaxError: true });
     }
   }
-  handleUserInput(qid, text);
+  handleUserInput(qid, text, steerDisplayText);
 });
 async function cancelAndExit(code, note) {
   if (note) err(note);
@@ -3035,7 +3041,7 @@ async function main() {
 ${args.prompt}` : args.prompt;
   sendPrompt(effectivePrompt, false);
   for (const early of earlyInputs.splice(0)) {
-    handleUserInput(early.qid, early.text);
+    handleUserInput(early.qid, early.text, early.displayText);
   }
 }
 main().catch((e) => fail(`Antigravity ACP error: ${e instanceof Error ? e.message : String(e)}`, 1));

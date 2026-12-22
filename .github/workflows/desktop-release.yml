@@ -212,18 +212,6 @@ jobs:
           npm run build -w @memento/desktop
           node packages/server/scripts/pack-standalone.mjs
 
-      # macos-15 ships Xcode 26.x alongside default Xcode 16.4; AppIcon.icon (macOS 26 Liquid Glass) needs actool >= 26.
-      - name: Select Xcode 26+ for macOS AppIcon.icon
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          XCODE_APP=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)
-          if [ -n "$XCODE_APP" ]; then
-            sudo xcode-select -s "$XCODE_APP/Contents/Developer"
-            echo "Selected $XCODE_APP"
-            xcodebuild -version
-          fi
-
       # Signing: with no certificates in the repository's secrets this builds exactly as before (macOS
       # ad-hoc signed by scripts/after-sign.cjs, Windows unsigned). With them, macOS is signed with the
       # Developer ID and notarized, Windows signed with its certificate (docs/enterprise.md, "安装包签名").
@@ -242,6 +230,14 @@ jobs:
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: |
           EXTRA=()
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            MAC_MAJOR=$(sw_vers -productVersion | cut -d. -f1)
+            if [ "${MAC_MAJOR:-0}" -lt 26 ]; then
+              # macOS 15 hosts cannot run Xcode 26's macOS 26 AssetCatalogRemoteAgent for .icon Liquid Glass bundles;
+              # fall back to our official 1024x1024 build/icon.png so electron-builder generates crisp icon.icns.
+              EXTRA+=(-c.mac.icon=build/icon.png)
+            fi
+          fi
           if [ "$RUNNER_OS" = "macOS" ] && [ -n "$MAC_CSC_LINK" ] && [ -n "$MAC_CSC_NAME" ]; then
             export CSC_LINK="$MAC_CSC_LINK" CSC_KEY_PASSWORD="$MAC_CSC_KEY_PASSWORD" MEMENTO_DEVELOPER_ID=1
             # Notarization needs the hardened runtime; Electron needs these entitlements under it

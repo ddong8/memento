@@ -17,7 +17,7 @@ import {
 } from "@/components/viewers/MediaInspectorContext";
 import { OfflineCapsule } from "@/components/ask/StatusCapsules";
 import { ActiveStreamingTurnStore, findWaitingQuestionInTurns } from "@/components/ask/ActiveStreamingTurnBubble";
-import { ActiveWaitingQuestionBanner } from "@/components/ask/AskInputBanners";
+import { ActiveWaitingQuestionBanner, BackgroundTasksBanner } from "@/components/ask/AskInputBanners";
 import { AskEnvironmentToolbelt } from "@/components/ask/AskEnvironmentToolbelt";
 import { AskConfigSummaryBar } from "@/components/ask/AskConfigSummaryBar";
 import { AskFooterBanners } from "@/components/ask/AskFooterBanners";
@@ -1088,6 +1088,7 @@ function AskPageContent() {
           }}
         >
           <div className="ask-content-column min-w-0 box-border">
+            <BackgroundTasksBanner streaming={streaming} backgroundTasks={backgroundTasks} isZh={isZh} />
             <AskDragDropSurface
               isDraggingOver={attachments.isDraggingOver}
               setIsDraggingOver={attachments.setIsDraggingOver}
@@ -1100,7 +1101,6 @@ function AskPageContent() {
                 speechHint={voice.speechHint}
                 onDismissSpeechHint={voice.clearSpeechHint}
                 streaming={streaming}
-                backgroundTasks={backgroundTasks}
                 waitingFollowUps={waitingFollowUps}
                 onRemoveFollowUp={fq.removeWaitingFollowUp}
                 attachedImages={attachments.attachedImages}

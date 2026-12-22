@@ -386,8 +386,8 @@ export const AskComposer = memo(
             placeholder={
               streaming
                 ? isZh
-                  ? (isNarrowViewport ? "继续追问…" : "继续追问，可以连着发几条…")
-                  : (isNarrowViewport ? "Follow up…" : "Follow up; send as many as you like…")
+                  ? (isNarrowViewport ? "随时追问…" : "随时输入追问（支持文字或截图），实时送达…")
+                  : (isNarrowViewport ? "Follow up…" : "Follow up anytime (text or screenshots)…")
                 : (isNarrowViewport && compactPlaceholderText ? compactPlaceholderText : placeholderText)
             }
             style={{
@@ -487,10 +487,10 @@ export const AskComposer = memo(
                 }}
                 disabled={!canSend}
                 aria-label={isZh ? "追问" : "Follow up"}
-                className={`inline-flex items-center justify-center w-9 h-9 rounded-full shrink-0 border-0 transition-[background-color,opacity,transform,box-shadow] duration-150 ${
+                className={`inline-flex items-center justify-center w-9 h-9 rounded-full shrink-0 transition-[background-color,border-color,color,opacity,transform,box-shadow] duration-150 ${
                   canSend
-                    ? "bg-[var(--aurora-send-bg,#181C28)] hover:bg-[var(--aurora-send-bg-hover,#2A3042)] text-[var(--aurora-send-fg,#FFFFFF)] shadow-xs cursor-pointer active:scale-[0.94]"
-                    : "bg-[var(--aurora-chip)] text-[var(--aurora-fg4)] opacity-70 cursor-not-allowed"
+                    ? "border border-transparent bg-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)] text-[var(--aurora-send-fg)] shadow-xs cursor-pointer active:scale-[0.94]"
+                    : "border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg3)] opacity-85 cursor-not-allowed"
                 }`}
               >
                 <Icon name="arrow_up" size={16} strokeWidth={2.2} />

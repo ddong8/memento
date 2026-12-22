@@ -10,9 +10,9 @@ export interface FollowUp {
   text: string;
   /** When it was typed (ms): queued ones go out in this order. */
   at: number;
-  /** Pasted with it: never steered (the agents take text mid-run), so it waits for the next message. */
+  /** Pasted/attached images: steered mid-run when supported, or preserved on fallback to the next message. */
   images?: string[];
-  /** Uploaded files attached to it: queued for the next message once this reply ends. */
+  /** Uploaded files attached to it: steered mid-run when supported, or preserved for the next message. */
   attachments?: ChatAttachment[];
   status: "sending" | "sent" | "queued";
   /**
@@ -50,17 +50,36 @@ export function steerableTaskId(turns: readonly Turn[]): string | null {
   return null;
 }
 
+/** Readable placeholder label when a mid-run follow-up carries only images or file attachments. */
+export function formatMediaFollowUpPlaceholder(
+  imageCount: number,
+  attachments: ReadonlyArray<{ name?: string }> = [],
+): string {
+  return [
+    imageCount ? (imageCount > 1 ? `[图片 ×${imageCount}]` : "[图片]") : "",
+    attachments.length
+      ? attachments.length > 1
+        ? `[附件 ×${attachments.length}]`
+        : `[附件: ${attachments[0]?.name || "文件"}]`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 /**
  * The next message once the reply ended: what this page still holds itself (queued, not kept by the
  * server) and what the server kept, in the order typed, one block each; the same text only once.
+ * Any queued images/attachments stay attached even if the server also held the text portion.
  */
 export function nextMessage(
   local: readonly FollowUp[],
   held: readonly HeldFollowUp[],
 ): { text: string; images: string[]; attachments?: ChatAttachment[] } {
-  const own = local.filter((f) => f.status === "queued" && !f.held);
+  const queued = local.filter((f) => f.status === "queued");
+  const own = queued.filter((f) => !f.held);
   const items = [
-    ...own.map((f) => ({ text: f.text.trim(), at: f.at })),
+    ...own.map((f) => ({ text: String(f.text ?? "").trim(), at: f.at })),
     ...held.map((h) => ({ text: String(h.text ?? "").trim(), at: (h.at ?? 0) * 1000 })),
   ].sort((a, b) => a.at - b.at);
   const seen = new Set<string>();
@@ -70,10 +89,10 @@ export function nextMessage(
     seen.add(text);
     texts.push(text);
   }
-  const attachments = own.flatMap((f) => f.attachments ?? []);
+  const attachments = queued.flatMap((f) => f.attachments ?? []);
   return {
     text: texts.join("\n\n"),
-    images: own.flatMap((f) => f.images ?? []),
+    images: queued.flatMap((f) => f.images ?? []),
     ...(attachments.length > 0 ? { attachments } : {}),
   };
 }
@@ -83,7 +102,15 @@ export function nextMessage(
  * text is queued again. The server kept it when the device reported it, so it's marked held.
  */
 export function requeue(items: readonly FollowUp[], text: string): FollowUp[] {
-  const i = items.findIndex((f) => f.status !== "queued" && f.text.trim() === text.trim());
+  const target = String(text ?? "").trim();
+  let i = items.findIndex((f) => f.status !== "queued" && String(f.text ?? "").trim() === target);
+  if (i < 0 && !target) {
+    i = items.findIndex(
+      (f) =>
+        f.status !== "queued" &&
+        Boolean((f.images && f.images.length > 0) || (f.attachments && f.attachments.length > 0)),
+    );
+  }
   if (i < 0) return items as FollowUp[];
   return items.map((f, k) => (k === i ? { ...f, status: "queued", held: true } : f));
 }
@@ -104,8 +131,22 @@ export function deliveredFollowUps(turn: Turn | null | undefined, pending: reado
     }
   };
   for (const c of turn?.toolCalls ?? []) {
-    for (const e of (c.result?.events ?? []) as Array<{ kind?: string; status?: string; text?: unknown }>) {
-      if (e?.kind === "steer" && e.status === "sent") add(e.text);
+    for (const e of (c.result?.events ?? []) as Array<{
+      kind?: string;
+      status?: string;
+      text?: unknown;
+      images?: unknown;
+      attachments?: unknown;
+    }>) {
+      if (e?.kind === "steer" && e.status === "sent") {
+        const text =
+          String(e.text ?? "").trim() ||
+          formatMediaFollowUpPlaceholder(
+            Array.isArray(e.images) ? e.images.length : 0,
+            Array.isArray(e.attachments) ? (e.attachments as Array<{ name?: string }>) : [],
+          );
+        add(text);
+      }
     }
   }
   for (const t of pending) add(t);
@@ -135,9 +176,21 @@ export function deliveredFollowUpEntries(
   const seenEventKeys = new Set<string>();
   const seenTexts = new Set<string>();
   for (const c of turn?.toolCalls ?? []) {
-    for (const e of (c.result?.events ?? []) as Array<{ kind?: string; status?: string; text?: unknown; at?: unknown }>) {
+    for (const e of (c.result?.events ?? []) as Array<{
+      kind?: string;
+      status?: string;
+      text?: unknown;
+      at?: unknown;
+      images?: unknown;
+      attachments?: unknown;
+    }>) {
       if (e?.kind !== "steer" || e.status !== "sent") continue;
-      const text = String(e.text ?? "").trim();
+      const text =
+        String(e.text ?? "").trim() ||
+        formatMediaFollowUpPlaceholder(
+          Array.isArray(e.images) ? e.images.length : 0,
+          Array.isArray(e.attachments) ? (e.attachments as Array<{ name?: string }>) : [],
+        );
       if (!text) continue;
       const at = typeof e.at === "string" && e.at.trim() ? e.at.trim() : undefined;
       const key = `${at ?? ""}\0${text}`;

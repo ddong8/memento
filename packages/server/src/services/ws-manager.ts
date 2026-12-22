@@ -27,6 +27,49 @@ export interface WsLike {
   close?(code?: number, reason?: string): void;
 }
 
+export interface SendInputMediaOptions {
+  displayText?: string;
+  conversationId?: string;
+  images?: string[];
+  imageNames?: string[];
+  attachments?: unknown[];
+}
+
+function encodeSendInputMedia(media?: SendInputMediaOptions | null): Record<string, unknown> {
+  if (!media) return {};
+  const extra: Record<string, unknown> = {};
+  if (typeof media.displayText === "string" && media.displayText) extra.display_text = media.displayText;
+  if (typeof media.conversationId === "string" && media.conversationId) extra.conversation_id = media.conversationId;
+  if (Array.isArray(media.images) && media.images.length > 0) extra.images = media.images;
+  if (Array.isArray(media.imageNames) && media.imageNames.length > 0) extra.image_names = media.imageNames;
+  if (Array.isArray(media.attachments) && media.attachments.length > 0) extra.attachments = media.attachments;
+  return extra;
+}
+
+function decodeSendInputMedia(p: Record<string, unknown>): SendInputMediaOptions | undefined {
+  const displayText = typeof p.display_text === "string" && p.display_text ? p.display_text : undefined;
+  const conversationId = typeof p.conversation_id === "string" && p.conversation_id ? p.conversation_id : undefined;
+  const images = Array.isArray(p.images) ? p.images.map(String).filter(Boolean) : undefined;
+  const imageNames = Array.isArray(p.image_names) ? p.image_names.map(String) : undefined;
+  const attachments = Array.isArray(p.attachments) ? p.attachments : undefined;
+  if (
+    displayText === undefined &&
+    conversationId === undefined &&
+    !(images && images.length > 0) &&
+    !(imageNames && imageNames.length > 0) &&
+    !(attachments && attachments.length > 0)
+  ) {
+    return undefined;
+  }
+  return {
+    ...(displayText !== undefined ? { displayText } : {}),
+    ...(conversationId !== undefined ? { conversationId } : {}),
+    ...(images && images.length > 0 ? { images } : {}),
+    ...(imageNames && imageNames.length > 0 ? { imageNames } : {}),
+    ...(attachments && attachments.length > 0 ? { attachments } : {}),
+  };
+}
+
 const TERMINAL_CONTROL_TYPES = new Set(["task_finished", "task_result", "task_error", "_abort"]);
 const PRIORITY_EVENT_KINDS = new Set(["question", "session", "approval", "stopped"]);
 
@@ -173,6 +216,7 @@ export class DeviceConnectionManager {
         String(p.task_id ?? ""),
         String(p.input ?? ""),
         p.question_id ? String(p.question_id) : null,
+        decodeSendInputMedia(p),
       ),
     );
     cl.op("ws.file_stat", (p) => this.fileStatLocal(String(p.device_id ?? ""), String(p.path ?? ""), Number(p.timeout ?? 8)));
@@ -504,22 +548,40 @@ export class DeviceConnectionManager {
     }
   }
 
-  async sendInput(deviceId: string, taskId: string, inputText: string, questionId?: string | null): Promise<boolean> {
+  async sendInput(
+    deviceId: string,
+    taskId: string,
+    inputText: string,
+    questionId?: string | null,
+    media?: SendInputMediaOptions,
+  ): Promise<boolean> {
     const tid = String(taskId);
     if (this.taskConnections.has(tid) || this.connections.has(deviceId)) {
-      return this.sendInputLocal(deviceId, tid, inputText, questionId ?? null);
+      return this.sendInputLocal(deviceId, tid, inputText, questionId ?? null, media);
     }
     const pod = this.getRemoteTaskPod(tid) ?? (await this.ownerOf(deviceId));
     return this.remoteCall(
       pod,
       "ws.send_input",
-      { device_id: deviceId, task_id: tid, input: String(inputText), question_id: questionId ?? null },
+      {
+        device_id: deviceId,
+        task_id: tid,
+        input: String(inputText),
+        question_id: questionId ?? null,
+        ...encodeSendInputMedia(media),
+      },
       5,
       false,
     );
   }
 
-  private async sendInputLocal(deviceId: string, tid: string, inputText: string, questionId: string | null): Promise<boolean> {
+  private async sendInputLocal(
+    deviceId: string,
+    tid: string,
+    inputText: string,
+    questionId: string | null,
+    media?: SendInputMediaOptions,
+  ): Promise<boolean> {
     const ws = this.taskConnections.get(tid) ?? this.connections.get(deviceId);
     if (!ws) return false;
     try {
@@ -528,6 +590,7 @@ export class DeviceConnectionManager {
         task_id: tid,
         input: String(inputText),
         ...(questionId ? { question_id: questionId } : {}),
+        ...encodeSendInputMedia(media),
       });
       return true;
     } catch {

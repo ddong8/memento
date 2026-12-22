@@ -686,7 +686,31 @@ export class WsTaskClient {
           break;
         case "task_input":
           if (data.task_id != null && data.input != null) {
-            this.runner.input(String(data.task_id), String(data.input), data.question_id != null ? String(data.question_id) : undefined);
+            const displayText = typeof data.display_text === "string" && data.display_text ? data.display_text : undefined;
+            const conversationId = typeof data.conversation_id === "string" && data.conversation_id ? data.conversation_id : undefined;
+            const images = Array.isArray(data.images) ? data.images.map(String).filter(Boolean) : undefined;
+            const imageNames = Array.isArray(data.image_names) ? data.image_names.map(String) : undefined;
+            const attachments = Array.isArray(data.attachments) ? data.attachments : undefined;
+            const hasMedia =
+              displayText !== undefined ||
+              conversationId !== undefined ||
+              (images !== undefined && images.length > 0) ||
+              (imageNames !== undefined && imageNames.length > 0) ||
+              (attachments !== undefined && attachments.length > 0);
+            this.runner.input(
+              String(data.task_id),
+              String(data.input),
+              data.question_id != null ? String(data.question_id) : undefined,
+              hasMedia
+                ? {
+                    ...(displayText !== undefined ? { displayText } : {}),
+                    ...(conversationId !== undefined ? { conversationId } : {}),
+                    ...(images && images.length > 0 ? { images } : {}),
+                    ...(imageNames && imageNames.length > 0 ? { imageNames } : {}),
+                    ...(attachments && attachments.length > 0 ? { attachments } : {}),
+                  }
+                : undefined,
+            );
           }
           break;
         case "p2p_offer": {

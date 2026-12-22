@@ -969,12 +969,16 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     if (!raw) return;
     let qid: string | null = null;
     let ans = raw;
+    let displayText: string | undefined;
     if (raw.startsWith("{")) {
       try {
         const m: unknown = JSON.parse(raw);
         if (isObj(m) && m.type === "memento_answer") {
           qid = truthy(m.question_id) ? String(m.question_id) : null;
           ans = truthy(m.answer) ? String(m.answer) : "";
+        } else if (isObj(m) && m.type === "memento_steer") {
+          ans = typeof m.text === "string" ? m.text : "";
+          displayText = typeof m.display_text === "string" && m.display_text.trim() ? m.display_text : undefined;
         }
       } catch (diagErr) {
         logDaemonDiagIfUnexpected("agy-runner.parseAnswerLine", diagErr, undefined, { ignoreSyntaxError: true });
@@ -997,7 +1001,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       await runAgentapi(agentapi, "send-message", cid, ans);
     } catch (e) {
       err(`Error forwarding answer to Antigravity: ${e instanceof Error ? e.message : String(e)}\n`);
-      emit({ kind: "steer", text: ans, status: "late" });
+      emit({ kind: "steer", text: displayText || ans, status: "late" });
     }
   };
   // One line at a time, in order, as they come

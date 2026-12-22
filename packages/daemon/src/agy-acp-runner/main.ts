@@ -147,7 +147,7 @@ let lastDbReadAt = 0;
 
 let parentTailer: JsonlTailer | undefined;
 const seenParentStepKeys = new Set<string>();
-const earlyInputs: Array<{ qid?: string; text: string }> = [];
+const earlyInputs: Array<{ qid?: string; text: string; displayText?: string }> = [];
 
 // ── Sub-module instances (RPC transport, permissions, subagents, background tasks, ask_question) ──
 const rpc = new AcpStdioClient({
@@ -704,9 +704,10 @@ function onNotification(msg: Json): void {
 }
 
 // ── Sending prompts & handling stdin steering / interactive answers ──────────────
-function sendPrompt(text: string, isSteer = false): void {
+function sendPrompt(text: string, isSteer = false, displayText?: string): void {
+  const steerText = displayText || text;
   if (finished || exiting || !sessionId) {
-    if (isSteer) emit({ kind: "steer", text, status: "late" });
+    if (isSteer) emit({ kind: "steer", text: steerText, status: "late" });
     return;
   }
   flushStreamFilter(true);
@@ -782,21 +783,21 @@ function sendPrompt(text: string, isSteer = false): void {
       const message = e instanceof Error ? e.message : String(e);
       if (isSteer && !finished && !exiting) {
         err(`Antigravity ACP steer failed: ${message}\n`);
-        emit({ kind: "steer", text, status: "late" });
+        emit({ kind: "steer", text: steerText, status: "late" });
         return;
       }
       fail(message, 1);
     });
 }
 
-function handleUserInput(qid: string | undefined, text: string): void {
+function handleUserInput(qid: string | undefined, text: string, displayText?: string): void {
   if (permissions.answerPermission(qid, text)) return;
   if (finished || exiting) {
-    emit({ kind: "steer", text, status: "late" });
+    emit({ kind: "steer", text: displayText || text, status: "late" });
     return;
   }
   if (!sessionId) {
-    earlyInputs.push({ qid, text });
+    earlyInputs.push({ qid, text, displayText });
     return;
   }
   const ans = askQuestions.tryAnswer(qid, text);
@@ -805,7 +806,7 @@ function handleUserInput(qid: string | undefined, text: string): void {
     return;
   }
   // Mid-run steering (works both during active generation and while waiting on background tasks!)
-  sendPrompt(text, true);
+  sendPrompt(text, true, displayText);
 }
 
 createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line) => {
@@ -813,18 +814,23 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
   if (!raw) return;
   let qid: string | undefined;
   let text = raw;
+  let steerDisplayText: string | undefined;
   if (raw.startsWith("{")) {
     try {
       const m = JSON.parse(raw) as unknown;
       if (isObj(m) && m.type === "memento_answer") {
         qid = str(m.question_id) || undefined;
         text = str(m.answer);
+      } else if (isObj(m) && m.type === "memento_steer") {
+        text = str(m.text);
+        steerDisplayText = str(m.display_text) || undefined;
+        if (!text.trim()) return;
       }
     } catch (diagErr) {
       logDaemonDiagIfUnexpected("agy-acp.main.parseStdin", diagErr, undefined, { ignoreSyntaxError: true });
     }
   }
-  handleUserInput(qid, text);
+  handleUserInput(qid, text, steerDisplayText);
 });
 
 async function cancelAndExit(code: number, note: string): Promise<void> {
@@ -930,7 +936,7 @@ async function main(): Promise<void> {
   const effectivePrompt = resumedDelta ? `${resumedDelta}\n\n${args.prompt}` : args.prompt;
   sendPrompt(effectivePrompt, false);
   for (const early of earlyInputs.splice(0)) {
-    handleUserInput(early.qid, early.text);
+    handleUserInput(early.qid, early.text, early.displayText);
   }
 }
 

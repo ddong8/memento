@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { api, authFetch, getApiBase } from "@/lib/api-client";
-import { steerableTaskId, type FollowUp } from "@/lib/ask/followups";
+import { formatMediaFollowUpPlaceholder, steerableTaskId, type FollowUp } from "@/lib/ask/followups";
 import type { ChatAttachment, Turn } from "@/lib/ask/turns";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
@@ -12,8 +12,9 @@ export interface UseAskFollowUpQueueParams {
 }
 
 /**
- * Manages mid-run follow-ups: steering directly into a running task when supported,
- * queueing locally and on the server when not steerable, and withdrawing queued items.
+ * Manages mid-run follow-ups: steering directly into a running task when supported
+ * (including images and file attachments), queueing locally and on the server when not steerable,
+ * and withdrawing queued items.
  */
 export function useAskFollowUpQueue({
   activeConversationIdRef,
@@ -45,9 +46,20 @@ export function useAskFollowUpQueue({
       const convId = activeConversationIdRef.current;
       followUpConvRef.current = convId;
       const hasMedia = images.length > 0 || attachments.length > 0;
-      const taskId = !hasMedia ? steerableTaskId(turnsRef.current) : null;
+      const displayText = text.trim() || formatMediaFollowUpPlaceholder(images.length, attachments);
+      const taskId = steerableTaskId(turnsRef.current);
       if (!taskId) {
-        updateFollowUps((items) => [...items, { id, text, at, images, attachments, status: "queued" }]);
+        updateFollowUps((items) => [
+          ...items,
+          {
+            id,
+            text,
+            at,
+            ...(images.length ? { images } : {}),
+            ...(attachments.length ? { attachments } : {}),
+            status: "queued",
+          },
+        ]);
         if (convId && text.trim() && !hasMedia) {
           api
             .queueAskFollowUp(convId, text)
@@ -60,7 +72,17 @@ export function useAskFollowUpQueue({
         }
         return;
       }
-      updateFollowUps((items) => [...items, { id, text, at, status: "sending" }]);
+      updateFollowUps((items) => [
+        ...items,
+        {
+          id,
+          text: text.trim() || displayText,
+          at,
+          ...(images.length ? { images } : {}),
+          ...(attachments.length ? { attachments } : {}),
+          status: "sending",
+        },
+      ]);
       const settle = (ok: boolean, held = false) =>
         updateFollowUps((items) =>
           items.map((f) =>
@@ -70,7 +92,11 @@ export function useAskFollowUpQueue({
       authFetch(`${getApiBase()}/api/tasks/${taskId}/input`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ input: text }),
+        body: JSON.stringify({
+          input: text,
+          ...(images.length ? { images } : {}),
+          ...(attachments.length ? { attachments } : {}),
+        }),
       })
         .then((res) => res.json().catch(() => ({})))
         .then((data: { ok?: boolean; queued?: boolean }) => settle(Boolean(data?.ok), Boolean(data?.queued)))

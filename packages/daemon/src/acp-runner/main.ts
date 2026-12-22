@@ -249,12 +249,17 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
   if (!raw) return;
   let qid = "";
   let text = raw;
+  let steerDisplayText: string | undefined;
   if (raw.startsWith("{")) {
     try {
       const m = JSON.parse(raw) as unknown;
       if (isObj(m) && m.type === "memento_answer") {
         qid = str(m.question_id);
         text = str(m.answer);
+      } else if (isObj(m) && m.type === "memento_steer") {
+        text = str(m.text);
+        steerDisplayText = str(m.display_text) || undefined;
+        if (!text.trim()) return;
       }
     } catch (err) {
       logDaemonDiagIfUnexpected("acp-runner.parseStdin", err, undefined, { ignoreSyntaxError: true });
@@ -272,7 +277,7 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
     return;
   }
   followUps.push(text);
-  emit({ kind: "steer", text, status: turnRunning ? "queued" : "delivered" });
+  emit({ kind: "steer", text: steerDisplayText || text, status: turnRunning ? "queued" : "delivered" });
 });
 
 async function runTurn(text: string): Promise<string> {

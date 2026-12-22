@@ -57,6 +57,7 @@ import {
   type TaskDispatch,
 } from "./task-adapters.js";
 import { appendCappedOutput, runTaskProcess } from "./task-runner-process.js";
+import { materializeTaskAttachments, materializeTaskImages } from "./task-runner-attachments.js";
 import {
   ANTIGRAVITY_CLI_INSTALL_HELP,
   evaluateTaskOutcome,
@@ -81,6 +82,14 @@ import {
 /** Coalesce rapid streaming task_chunk frames per (taskId, stream) before sending over WS. */
 const CHUNK_FLUSH_MS = 40;
 const CHUNK_FLUSH_BYTES = 16 * 1024;
+
+export interface TaskInputMediaOptions {
+  displayText?: string;
+  conversationId?: string;
+  images?: string[];
+  imageNames?: string[];
+  attachments?: unknown[];
+}
 
 export class TaskRunner {
   private readonly running = new Map<string, ChildProcess>();
@@ -293,32 +302,110 @@ export class TaskRunner {
   /**
    * A reply from the user. When it answers a question the agent asked (by id, or the one waiting), it goes
    * back the way that agent takes answers: Claude Code over its control channel, memento's runners as a
-   * memento_answer line. Anything else steers the running task.
+   * memento_answer line. Anything else steers the running task (with optional materialized images/attachments).
    */
-  input(taskId: string, text: string, questionId?: string): void {
+  input(taskId: string, text: string, questionId?: string, media?: TaskInputMediaOptions): void {
     if (this.cancelledTasks.has(taskId)) return;
-    if (this.answerers.get(taskId)?.(questionId, text)) return this.echoInput(taskId, text);
+    const displayText = media?.displayText || text;
+    const hasImages = Boolean(media?.images?.length);
+    const hasAttachments = Boolean(media?.attachments?.length);
+    if (!hasImages && !hasAttachments) {
+      if (this.answerers.get(taskId)?.(questionId, text)) return this.echoInput(taskId, displayText);
+    }
     if (this.noSteerTasks.has(taskId)) {
-      this.emitEvent(taskId, { kind: "steer", text, status: "unsupported" });
+      this.emitEvent(taskId, { kind: "steer", text: displayText, status: "unsupported" });
       return;
     }
     const sink = this.steerInputs.get(taskId) ?? this.running.get(taskId)?.stdin;
     if (!sink?.writable) {
-      this.emitEvent(taskId, { kind: "steer", text, status: "late" });
+      this.emitEvent(taskId, { kind: "steer", text: displayText, status: "late" });
+      return;
+    }
+    const convId = media?.conversationId || taskId;
+    const textAfterImages = hasImages
+      ? materializeTaskImages({
+          payload: { images: media!.images, image_names: media!.imageNames },
+          prompt: text,
+          taskId,
+          conversationId: convId,
+          log: this.log,
+        })
+      : text;
+
+    if (hasAttachments) {
+      void materializeTaskAttachments({
+        payload: { attachments: media!.attachments },
+        prompt: textAfterImages,
+        taskId,
+        conversationId: convId,
+        downloadServerFile: this.downloadServerFile,
+        fetchServerFile: this.fetchServerFile,
+        signal: this.taskControllers.get(taskId)?.signal,
+        log: this.log,
+      })
+        .then((finalText) => {
+          if (this.cancelledTasks.has(taskId)) return;
+          if (this.answerers.get(taskId)?.(questionId, finalText)) {
+            this.echoInput(taskId, displayText);
+            return;
+          }
+          const liveSink = this.steerInputs.get(taskId) ?? this.running.get(taskId)?.stdin;
+          if (!liveSink?.writable) {
+            this.emitEvent(taskId, { kind: "steer", text: displayText, status: "late" });
+            return;
+          }
+          this.writeSteerInput(taskId, liveSink, finalText, displayText, questionId);
+        })
+        .catch((err) => {
+          if (this.cancelledTasks.has(taskId)) return;
+          this.log(`Failed to materialize mid-run steer attachments for ${taskId}: ${err instanceof Error ? err.message : String(err)}`);
+          this.emitEvent(taskId, { kind: "steer", text: displayText, status: "late" });
+        });
+      return;
+    }
+
+    if (hasImages && this.answerers.get(taskId)?.(questionId, textAfterImages)) {
+      return this.echoInput(taskId, displayText);
+    }
+    this.writeSteerInput(taskId, sink, textAfterImages, displayText, questionId);
+  }
+
+  private writeSteerInput(
+    taskId: string,
+    sink: NodeJS.WritableStream & { writable: boolean },
+    finalText: string,
+    displayText: string,
+    questionId?: string,
+  ): void {
+    if (this.cancelledTasks.has(taskId)) return;
+    if (!sink.writable) {
+      this.emitEvent(taskId, { kind: "steer", text: displayText, status: "late" });
       return;
     }
     const waiting = this.eventLogs
       .get(taskId)
       ?.events.find((e) => e.kind === "question" && (questionId ? e.id === questionId : e.status === "waiting" || !e.status));
     if (waiting?.id && this.runnerTasks.has(taskId)) {
-      sink.write(`${JSON.stringify({ type: "memento_answer", question_id: waiting.id, answer: text })}\n`);
-      this.emitEvent(taskId, { kind: "question", id: waiting.id, status: "answered", answer: text });
+      sink.write(`${JSON.stringify({ type: "memento_answer", question_id: waiting.id, answer: finalText })}\n`);
+      this.emitEvent(taskId, { kind: "question", id: waiting.id, status: "answered", answer: displayText });
     } else {
-      sink.write(this.claudeTasks.has(taskId) ? `${JSON.stringify(claudeUserMessage(text))}\n` : `${text}\n`);
-      if (waiting?.id) this.emitEvent(taskId, { kind: "question", id: waiting.id, status: "answered", answer: text });
-      this.emitEvent(taskId, { kind: "steer", text, status: "sent" });
+      let wireLine: string;
+      if (this.claudeTasks.has(taskId)) {
+        wireLine = `${JSON.stringify(claudeUserMessage(finalText))}\n`;
+      } else if (this.runnerTasks.has(taskId) && (finalText.includes("\n") || finalText.includes("\r"))) {
+        const steerPayload =
+          displayText !== finalText
+            ? { type: "memento_steer", text: finalText, display_text: displayText }
+            : { type: "memento_steer", text: finalText };
+        wireLine = `${JSON.stringify(steerPayload)}\n`;
+      } else {
+        wireLine = `${finalText}\n`;
+      }
+      sink.write(wireLine);
+      if (waiting?.id) this.emitEvent(taskId, { kind: "question", id: waiting.id, status: "answered", answer: displayText });
+      this.emitEvent(taskId, { kind: "steer", text: displayText, status: "sent" });
     }
-    this.echoInput(taskId, text);
+    this.echoInput(taskId, displayText);
   }
 
   private echoInput(taskId: string, text: string): void {

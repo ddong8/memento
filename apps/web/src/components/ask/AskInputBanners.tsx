@@ -106,6 +106,57 @@ export const SpeechHintPill = memo(function SpeechHintPill({
   );
 });
 
+export interface BackgroundTaskSummary {
+  title: string;
+  detail?: string;
+}
+
+const MAX_BG_TASK_TITLE_LEN = 42;
+
+export function formatBackgroundTaskSummary(task: BackgroundTaskItem, isZh: boolean): BackgroundTaskSummary {
+  const raw = (task.description ?? "").trim();
+  if (!raw) {
+    return { title: task.id || (isZh ? "后台任务" : "Background task") };
+  }
+
+  const scheduledMatch = /^(timer|cron)\s*[:：]\s*([\s\S]+)$/i.exec(raw);
+  if (scheduledMatch) {
+    const kind = scheduledMatch[1]!.toLowerCase();
+    const body = scheduledMatch[2]!.trim();
+    const promptSplit = /^(.*?)[\s,;]+prompt\s*[:：]\s*([\s\S]+)$/i.exec(body);
+    const rawSchedule = (promptSplit ? promptSplit[1]! : body).replace(/[,;\s]+$/, "").trim();
+    const schedule = rawSchedule
+      .replace(/,\s*(?:condition|exact|daemon|max_?iterations)\s*[:：][\s\S]*$/i, "")
+      .trim();
+    const detail = promptSplit ? promptSplit[2]!.trim() || undefined : undefined;
+    const label =
+      kind === "cron"
+        ? isZh
+          ? "周期任务"
+          : "Cron"
+        : isZh
+          ? "定时任务"
+          : "Timer";
+    return {
+      title: schedule ? `${label} (${schedule})` : label,
+      ...(detail ? { detail } : {}),
+    };
+  }
+
+  const cleaned =
+    raw.replace(/^(?:background\s+task|command|cmd|shell|bash|zsh|subagent|agent|task)\s*[:：]\s*/i, "").trim() || raw;
+  const singleLine = cleaned.replace(/\s+/g, " ").trim();
+  const title =
+    singleLine.length > MAX_BG_TASK_TITLE_LEN
+      ? `${singleLine.slice(0, MAX_BG_TASK_TITLE_LEN - 1).trimEnd()}…`
+      : singleLine;
+  const detail = raw !== title ? raw : undefined;
+  return {
+    title,
+    ...(detail ? { detail } : {}),
+  };
+}
+
 export const BackgroundTasksBanner = memo(function BackgroundTasksBanner({
   streaming,
   backgroundTasks,
@@ -115,31 +166,203 @@ export const BackgroundTasksBanner = memo(function BackgroundTasksBanner({
   backgroundTasks: readonly BackgroundTaskItem[];
   isZh: boolean;
 }) {
-  if (!streaming || backgroundTasks.length === 0) return null;
+  const [expanded, setExpanded] = useState(false);
+  const summaries = useMemo(
+    () =>
+      backgroundTasks.map((task) => ({
+        id: task.id,
+        ...formatBackgroundTaskSummary(task, isZh),
+      })),
+    [backgroundTasks, isZh],
+  );
+
+  if (!streaming || summaries.length === 0) return null;
+
+  const count = summaries.length;
+  const first = summaries[0]!;
+  const canExpand = count > 1 || summaries.some((item) => Boolean(item.detail));
+  const isExpanded = expanded && canExpand;
+
   return (
     <div
+      data-background-tasks-bar="true"
       style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 8,
         margin: "0 2px 8px 2px",
-        padding: "6px 10px",
-        borderRadius: 10,
+        borderRadius: 12,
         border: "1px solid var(--aurora-border)",
-        background: "var(--aurora-chip)",
-        fontSize: 12.5,
-        color: "var(--aurora-fg2)",
+        background: "var(--aurora-surface-solid)",
+        boxShadow: "var(--aurora-rim-top, none), 0 1px 3px rgba(15, 23, 42, 0.04)",
+        overflow: "hidden",
       }}
     >
-      <Icon name="refresh" size={12} className="animate-spin" />
-      <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-        {isZh
-          ? `还在等 ${backgroundTasks.length} 个后台任务：${backgroundTasks.map((b) => b.description || b.id).join("、")}`
-          : `Waiting on ${backgroundTasks.length} background task(s): ${backgroundTasks.map((b) => b.description || b.id).join(", ")}`}
-      </span>
-      <span className="hidden sm:inline" style={{ flexShrink: 0, fontSize: 11, color: "var(--aurora-fg3)" }}>
-        {isZh ? "结束后本轮才完成，点停止会一起结束" : "The reply ends with them; Stop ends them too"}
-      </span>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          padding: "6px 11px",
+          fontSize: 12,
+          lineHeight: 1.4,
+          color: "var(--aurora-fg2)",
+          minWidth: 0,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0, flex: 1 }}>
+          <span
+            aria-hidden="true"
+            className="animate-pulse"
+            style={{
+              width: 6,
+              height: 6,
+              borderRadius: "50%",
+              background: "var(--aurora-accent)",
+              flexShrink: 0,
+            }}
+          />
+          <span
+            style={{
+              minWidth: 0,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            <span style={{ fontWeight: 600, color: "var(--aurora-fg1)" }}>
+              {isZh
+                ? `等待 ${count} 个后台任务`
+                : `Waiting on ${count} background ${count === 1 ? "task" : "tasks"}`}
+            </span>
+            <span style={{ color: "var(--aurora-fg3)", margin: "0 5px" }}>·</span>
+            <span style={{ color: "var(--aurora-fg2)" }}>{first.title}</span>
+          </span>
+          {count > 1 && (
+            <span
+              style={{
+                flexShrink: 0,
+                fontSize: 11,
+                fontWeight: 600,
+                fontVariantNumeric: "tabular-nums",
+                color: "var(--aurora-fg3)",
+                background: "var(--aurora-chip)",
+                borderRadius: 999,
+                padding: "1px 6px",
+                lineHeight: "16px",
+              }}
+            >
+              +{count - 1}
+            </span>
+          )}
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+          <span
+            className="hidden sm:inline"
+            style={{
+              fontSize: 11,
+              color: "var(--aurora-fg3)",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {isZh ? "可直接追问 · 点停止一起结束" : "Follow up anytime · Stop ends all"}
+          </span>
+          {canExpand && (
+            <button
+              type="button"
+              onClick={() => setExpanded((prev) => !prev)}
+              aria-expanded={isExpanded}
+              aria-label={
+                isExpanded
+                  ? isZh
+                    ? "收起后台任务详情"
+                    : "Collapse background task details"
+                  : isZh
+                    ? "展开后台任务详情"
+                    : "Expand background task details"
+              }
+              className="inline-flex items-center justify-center rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer shrink-0"
+              style={{
+                width: 22,
+                height: 22,
+                border: "none",
+                background: "transparent",
+              }}
+            >
+              <Icon
+                name="chevron_down"
+                size={13}
+                style={{
+                  transform: isExpanded ? "rotate(180deg)" : "rotate(0deg)",
+                  transition: "transform 160ms ease",
+                }}
+              />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {isExpanded && (
+        <div
+          data-background-tasks-details="true"
+          style={{
+            borderTop: "1px solid var(--aurora-border)",
+            background: "var(--aurora-surface-mute)",
+            padding: "7px 11px",
+            display: "flex",
+            flexDirection: "column",
+            gap: 6,
+            maxHeight: 180,
+            overflowY: "auto",
+          }}
+        >
+          {summaries.map((item, idx) => (
+            <div
+              key={item.id || idx}
+              style={{
+                display: "flex",
+                alignItems: "flex-start",
+                gap: 7,
+                paddingTop: idx > 0 ? 6 : 0,
+                borderTop: idx > 0 ? "1px solid var(--aurora-border)" : undefined,
+                fontSize: 11.5,
+                lineHeight: 1.45,
+                minWidth: 0,
+              }}
+            >
+              <span
+                style={{
+                  fontSize: 11,
+                  color: "var(--aurora-fg3)",
+                  fontVariantNumeric: "tabular-nums",
+                  flexShrink: 0,
+                  minWidth: 16,
+                }}
+              >
+                {idx + 1})
+              </span>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontWeight: 600, color: "var(--aurora-fg1)", wordBreak: "break-word" }}>
+                  {item.title}
+                </div>
+                {item.detail && (
+                  <div
+                    style={{
+                      marginTop: 2,
+                      color: "var(--aurora-fg2)",
+                      whiteSpace: "pre-wrap",
+                      wordBreak: "break-word",
+                      overflowWrap: "anywhere",
+                    }}
+                  >
+                    {item.detail}
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 });

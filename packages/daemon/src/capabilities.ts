@@ -828,6 +828,8 @@ export async function probeEnvironmentFingerprint(home = homeDir()): Promise<Rec
       "preview",
       // Downloads and materializes general chat attachments (audio, docs, video, code, archives)
       "chat_attachments",
+      // Materializes images/attachments and preserves multiline text during mid-run steering
+      "media_steer",
       // Native remote directory browsing and folder creation over WS RPC
       "fs_browse",
     ],

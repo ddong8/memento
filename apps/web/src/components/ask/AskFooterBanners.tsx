@@ -7,7 +7,6 @@ import { AskVoiceRecordingBanner } from "@/components/ask/AskFooterParts";
 const AiContextBar = dynamic(() => import("@/components/ask/AiContextBar"), { ssr: false });
 import {
   AttachedImagesPreview,
-  BackgroundTasksBanner,
   QueuedFollowUpsTray,
   SpeechHintPill,
   type AttachedFileItem,
@@ -22,7 +21,7 @@ export interface AskFooterBannersProps {
   speechHint: string | null;
   onDismissSpeechHint: () => void;
   streaming: boolean;
-  backgroundTasks: Array<{ id: string; description?: string }>;
+  backgroundTasks?: Array<{ id: string; description?: string }>;
   waitingFollowUps: FollowUp[];
   onRemoveFollowUp: (f: FollowUp) => void;
   attachedImages: readonly AttachedImageItem[];
@@ -47,7 +46,6 @@ export const AskFooterBanners = memo(function AskFooterBanners({
   speechHint,
   onDismissSpeechHint,
   streaming,
-  backgroundTasks,
   waitingFollowUps,
   onRemoveFollowUp,
   attachedImages,
@@ -69,7 +67,6 @@ export const AskFooterBanners = memo(function AskFooterBanners({
     <>
       <AskVoiceRecordingBanner isRecordingVoice={isRecordingVoice} isZh={isZh} onStop={onStopVoice} />
       <SpeechHintPill speechHint={speechHint} onDismiss={onDismissSpeechHint} />
-      <BackgroundTasksBanner streaming={streaming} backgroundTasks={backgroundTasks} isZh={isZh} />
 
       {waitingFollowUps.length > 0 && (
         <QueuedFollowUpsTray items={waitingFollowUps} isZh={isZh} onRemove={onRemoveFollowUp} />

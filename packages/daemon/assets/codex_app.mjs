@@ -349,31 +349,36 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
   if (!text) return;
   let qid;
   let ans = text;
+  let displayText;
   if (text.startsWith("{")) {
     try {
       const m = JSON.parse(text);
       if (m?.type === "memento_answer") {
         qid = m.question_id || undefined;
         ans = String(m.answer ?? "");
+      } else if (m?.type === "memento_steer") {
+        ans = String(m.text ?? "");
+        displayText = typeof m.display_text === "string" && m.display_text.trim() ? m.display_text : undefined;
       }
     } catch {
       // plain text after all
     }
   }
   if (answer(qid, ans)) return;
-  steer(ans);
+  steer(ans, displayText);
 });
 
 // Follow-ups that came before the turn started wait for it; one Codex didn't take is reported back as
 // late, so the page sends it as the next message instead of it being lost.
 const earlySteers = [];
 const steerLate = (text) => out({ type: "memento_event", event: { kind: "steer", text, status: "late" } });
-function steer(text) {
-  if (finished) return steerLate(text);
-  if (!threadId || !turnId) return void earlySteers.push(text);
+function steer(text, displayText) {
+  const shown = displayText || text;
+  if (finished) return steerLate(shown);
+  if (!threadId || !turnId) return void earlySteers.push({ text, displayText: shown });
   request("turn/steer", { threadId, input: [{ type: "text", text, text_elements: [] }], expectedTurnId: turnId }).catch((e) => {
     process.stderr.write(`Codex steer failed: ${e.message}\n`);
-    steerLate(text);
+    steerLate(shown);
   });
 }
 
@@ -527,7 +532,7 @@ async function main() {
     STARTUP_RPC_TIMEOUT_MS,
   );
   turnId = turn?.turn?.id ?? "";
-  for (const text of earlySteers.splice(0)) steer(text);
+  for (const item of earlySteers.splice(0)) steer(item.text, item.displayText);
   if (args.timeout > 0) {
     setTimeout(() => void interruptAndExit(124, `\n[Agent timeout: 任务执行已达到安全上限（${args.timeout}s）]\n`), args.timeout * 1000);
   }

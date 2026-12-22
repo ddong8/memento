@@ -91,7 +91,7 @@ export function UserMenu({ variant = "sidebar", collapsed = false, onNavClick }:
             fontSize: 13,
             fontWeight: 500,
             textDecoration: "none",
-            transition: "all .15s",
+            transition: "background-color 150ms ease, border-color 150ms ease, color 150ms ease",
           }}
         >
           <Icon name="user" size={16} />
@@ -149,7 +149,7 @@ export function UserMenu({ variant = "sidebar", collapsed = false, onNavClick }:
             color: isProfileActive ? "var(--aurora-nav-active-fg)" : "var(--aurora-fg1)",
             cursor: "pointer",
             textAlign: "left",
-            transition: "all .15s ease",
+            transition: "background-color 150ms ease, border-color 150ms ease, color 150ms ease",
             outline: "none",
           }}
         >
@@ -382,19 +382,17 @@ const GLASS_OPTIONS: { id: string; label: string }[] = [
   { id: "off", label: "关闭" },
 ];
 
-/** A setting picked in place: its name, then a small segmented control. */
+/** A setting picked in place: its name, then a precision recessed segmented control. */
 function SegmentRow({ label, value, options, onChange }: { label: string; value: string; options: { id: string; label: string }[]; onChange: (id: string) => void }) {
   return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
       <span style={{ fontSize: 12, color: "var(--aurora-fg2)", fontWeight: 500 }}>{label}</span>
       <div
+        className="memento-segmented-track"
         style={{
-          display: "inline-flex",
           padding: 2,
-          gap: 2,
-          background: "var(--aurora-chip)",
-          border: "1px solid var(--aurora-border)",
-          borderRadius: 8,
+          borderRadius: 9,
+          boxShadow: "var(--aurora-inset-shadow)",
         }}
       >
         {options.map((o) => {
@@ -403,18 +401,14 @@ function SegmentRow({ label, value, options, onChange }: { label: string; value:
             <button
               key={o.id}
               type="button"
+              aria-pressed={active}
+              data-active={active ? "true" : undefined}
               onClick={() => onChange(o.id)}
+              className="memento-segmented-pill active:scale-[0.98]"
               style={{
                 padding: "3px 9px",
                 fontSize: 11.5,
-                fontWeight: active ? 600 : 500,
-                border: active ? "1px solid var(--aurora-border)" : "1px solid transparent",
-                borderRadius: 6,
-                cursor: "pointer",
-                background: active ? "var(--aurora-surface-solid)" : "transparent",
-                color: active ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
-                boxShadow: active ? "0 1px 2px rgba(20, 16, 40, 0.08)" : "none",
-                transition: "background-color .14s ease, color .14s ease, box-shadow .14s ease",
+                borderRadius: 7,
               }}
             >
               {o.label}
@@ -518,7 +512,6 @@ function UserMenuPanel({
   labels: Record<"settings" | "devices" | "health" | "collector" | "admin" | "server" | "logout", string>;
 }) {
   const [pos, setPos] = useState<React.CSSProperties | null>(null);
-  const [shown, setShown] = useState(false);
 
   useEffect(() => {
     const place = () => {
@@ -526,10 +519,8 @@ function UserMenuPanel({
       setPos(panelPosition(anchor.getBoundingClientRect(), variant, collapsed, window.innerWidth, window.innerHeight));
     };
     place();
-    const raf = requestAnimationFrame(() => setShown(true));
     window.addEventListener("resize", place);
     return () => {
-      cancelAnimationFrame(raf);
       window.removeEventListener("resize", place);
     };
   }, [anchor, variant, collapsed]);
@@ -555,7 +546,7 @@ function UserMenuPanel({
       ref={panelRef}
       role="menu"
       aria-label={labels.settings}
-      className="memento-popover-solid"
+      className="memento-popover-solid memento-pop-in border border-[var(--aurora-border-strong)]"
       style={{
         position: "fixed",
         ...pos,
@@ -564,14 +555,9 @@ function UserMenuPanel({
         overscrollBehavior: "contain",
         zIndex: 1000,
         background: "var(--aurora-surface-solid)",
-        border: "1px solid var(--aurora-border-strong)",
         borderRadius: 16,
-        boxShadow: "0 20px 48px -12px rgba(15, 10, 40, 0.22), 0 4px 12px -2px rgba(15, 10, 40, 0.08)",
         padding: 10,
-        opacity: shown ? 1 : 0,
-        transform: shown ? "none" : `translateY(${fromBelow ? 6 : -6}px) scale(0.98)`,
         transformOrigin: fromBelow ? "bottom left" : "top right",
-        transition: "opacity 140ms ease-out, transform 180ms cubic-bezier(0.2, 0.9, 0.3, 1.1)",
       }}
     >
       {/* Who is signed in; the card itself opens the settings */}
@@ -579,7 +565,7 @@ function UserMenuPanel({
         href="/profile"
         role="menuitem"
         onClick={onNav}
-        className="um-card-hover"
+        className="um-card-hover active:scale-[0.98]"
         style={{
           display: "flex",
           alignItems: "center",
@@ -680,7 +666,7 @@ function UserMenuPanel({
             href={tile.href}
             role="menuitem"
             onClick={onNav}
-            className="um-tile"
+            className="um-tile active:scale-[0.98]"
             style={{
               display: "flex",
               alignItems: "center",
@@ -736,25 +722,27 @@ function UserMenuPanel({
 
       {/* Account */}
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--aurora-border)" }}>
-        <button type="button" role="menuitem" onClick={onServer} className="um-btn" style={footBtn("var(--aurora-fg2)")}>
+        <button type="button" role="menuitem" onClick={onServer} className="um-btn active:scale-[0.98]" style={footBtn("var(--aurora-fg2)")}>
           <Icon name="server" size={14} />
           {labels.server}
         </button>
-        <button type="button" role="menuitem" onClick={onLogout} className="um-btn um-danger" style={footBtn("#DC2626")}>
+        <button type="button" role="menuitem" onClick={onLogout} className="um-btn um-danger active:scale-[0.98]" style={footBtn("#DC2626")}>
           <Icon name="log_out" size={14} />
           {labels.logout}
         </button>
       </div>
       <style>{`
-        .um-card-hover { transition: background-color .14s ease, border-color .14s ease; }
+        .um-card-hover { transition: background-color 150ms ease, border-color 150ms ease, transform 120ms ease; }
         .um-card-hover:hover { border-color: var(--aurora-border-strong) !important; background-color: var(--aurora-chip) !important; }
-        .um-tile { transition: background-color .14s ease, border-color .14s ease; }
-        .um-tile:hover { background-color: var(--aurora-bg) !important; border-color: var(--aurora-border) !important; }
+        .um-tile { transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease, box-shadow 150ms ease; }
+        .um-tile:hover { background-color: var(--aurora-bg) !important; border-color: var(--aurora-border-strong) !important; transform: translateY(-1px); box-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.12); }
+        .um-tile:active { transform: scale(0.98); }
         .um-tile:hover .um-tile-icon { background-color: var(--aurora-surface-solid) !important; border-color: var(--aurora-border-strong) !important; color: var(--aurora-fg1) !important; }
         .um-card-hover:focus-visible, .um-tile:focus-visible, .um-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--aurora-accent) 55%, transparent); outline-offset: 1px; }
-        .um-btn { transition: background-color .14s ease, border-color .14s ease; }
+        .um-btn { transition: background-color 150ms ease, border-color 150ms ease, transform 120ms ease; }
         .um-btn:hover { background-color: var(--aurora-bg) !important; border-color: var(--aurora-border-strong) !important; }
         .um-danger:hover { background-color: rgba(220, 38, 38, 0.08) !important; border-color: rgba(220, 38, 38, 0.30) !important; }
+        html[data-theme="dark"] .um-tile:hover { box-shadow: 0 6px 16px -4px rgba(0, 0, 0, 0.42); }
         html[data-theme="dark"] .um-danger { color: #F87171 !important; }
       `}</style>
     </div>,

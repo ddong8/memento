@@ -73,7 +73,7 @@ export function CustomSelect({
   const [isMobile, setIsMobile] = useState(false);
   const sheet = useSheetViewport(open && isMobile);
   useMobileOverlay(open && isMobile);
-  const [menuPos, setMenuPos] = useState<{ top: number; left: number; minWidth: number; openUp: boolean } | null>(null);
+  const [menuPos, setMenuPos] = useState<{ top?: number; bottom?: number; left: number; minWidth: number; openUp: boolean } | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -127,8 +127,13 @@ export function CustomSelect({
     const minWidth = Math.max(rect.width, 200);
     const maxLeft = Math.max(12, window.innerWidth - Math.max(minWidth, 260) - 12);
     const left = Math.min(Math.max(12, rect.left), maxLeft);
-    const top = openUp ? Math.max(12, rect.top - 6) : Math.min(window.innerHeight - 12, rect.bottom + 6);
-    setMenuPos({ top, left, minWidth, openUp });
+    if (openUp) {
+      const bottom = Math.max(12, window.innerHeight - rect.top + 6);
+      setMenuPos({ bottom, left, minWidth, openUp: true });
+    } else {
+      const top = Math.min(window.innerHeight - 12, rect.bottom + 6);
+      setMenuPos({ top, left, minWidth, openUp: false });
+    }
   }, [options.length, searchable]);
 
   const closeMenu = useCallback(() => {
@@ -190,53 +195,62 @@ export function CustomSelect({
   };
 
   const listContent = (
-    <div className="min-h-0 overflow-y-auto overscroll-contain py-1" style={{ maxHeight: isMobile ? "55dvh" : "280px" }}>
+    <div className="min-h-0 overflow-y-auto overscroll-contain py-1.5" style={{ maxHeight: isMobile ? "55dvh" : "280px" }}>
       {grouped.length === 0 ? (
         <div className="px-3.5 py-6 text-center text-[12.5px]" style={{ color: "var(--aurora-fg4)" }}>
           无匹配选项
         </div>
       ) : (
         grouped.map((g, gi) => (
-          <div key={g.name ?? `g-${gi}`} className={gi > 0 ? "mt-1 pt-1 border-t" : ""} style={{ borderColor: "var(--aurora-border)" }}>
+          <div key={g.name ?? `g-${gi}`} className={gi > 0 ? "mt-1.5 pt-1.5 border-t" : ""} style={{ borderColor: "var(--aurora-border)" }}>
             {g.name && (
-              <div className="px-3 py-1 text-[11px] font-medium" style={{ color: "var(--aurora-fg4)" }}>
+              <div className="px-3 py-1 text-[10.5px] font-semibold tracking-wide uppercase" style={{ color: "var(--aurora-fg4)" }}>
                 {g.name}
               </div>
             )}
-            {g.items.map((opt) => {
-              const isSelected = opt.value === value;
-              return (
-                <button
-                  key={`${opt.group ?? ""}:${opt.value}`}
-                  type="button"
-                  role="option"
-                  aria-selected={isSelected}
-                  disabled={opt.disabled}
-                  onClick={() => handleSelect(opt)}
-                  className="w-full flex items-center gap-2 px-3 py-2 sm:py-1.5 text-left text-[13px] transition-colors disabled:opacity-40"
-                  style={{
-                    background: isSelected ? "var(--aurora-accent-soft)" : "transparent",
-                    color: isSelected ? "var(--aurora-accent)" : "var(--aurora-fg1)",
-                  }}
-                >
-                  {opt.dot && (
-                    <span
-                      className="h-2 w-2 rounded-full shrink-0"
-                      style={{ background: DOT_COLORS[opt.dot] }}
-                    />
-                  )}
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">{opt.label}</span>
-                    {opt.sublabel && (
-                      <span className="block truncate text-[11px]" style={{ color: "var(--aurora-fg4)" }}>
-                        {opt.sublabel}
+            <div className="flex flex-col gap-0.5">
+              {g.items.map((opt) => {
+                const isSelected = opt.value === value;
+                return (
+                  <button
+                    key={`${opt.group ?? ""}:${opt.value}`}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    disabled={opt.disabled}
+                    onClick={() => handleSelect(opt)}
+                    className={`w-[calc(100%-8px)] mx-1 flex items-center gap-2 px-2.5 py-2 sm:py-1.5 rounded-lg text-left text-[13px] transition-[background-color,color] duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                      isSelected
+                        ? "bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)]"
+                        : "text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
+                    }`}
+                  >
+                    {opt.dot && (
+                      <span
+                        className="h-2 w-2 rounded-full shrink-0"
+                        style={{ background: DOT_COLORS[opt.dot] }}
+                      />
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className={`block truncate ${isSelected ? "font-semibold" : "font-medium"}`}>{opt.label}</span>
+                      {opt.sublabel && (
+                        <span className="block truncate text-[11px] tabular-nums" style={{ color: "var(--aurora-fg4)" }}>
+                          {opt.sublabel}
+                        </span>
+                      )}
+                    </span>
+                    {isSelected && (
+                      <span
+                        className="ml-auto inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full"
+                        style={{ background: "var(--aurora-accent-soft)", color: "var(--aurora-accent)" }}
+                      >
+                        <Icon name="check" size={11} strokeWidth={2.4} />
                       </span>
                     )}
-                  </span>
-                  {isSelected && <Icon name="check" size={14} className="shrink-0" />}
-                </button>
-              );
-            })}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         ))
       )}
@@ -254,7 +268,7 @@ export function CustomSelect({
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={toggleOpen}
-        className={`inline-flex items-center justify-between gap-1.5 text-left outline-none min-w-0 transition-colors disabled:opacity-50 ${
+        className={`inline-flex items-center justify-between gap-1.5 text-left outline-none min-w-0 transition-[background-color,border-color,color,box-shadow] duration-150 disabled:opacity-50 ${
           variant === "field" ? `border ${fieldSizeClass}` : "bg-transparent"
         } ${effectiveMaxWidth} ${className}`}
         style={
@@ -262,6 +276,7 @@ export function CustomSelect({
             ? {
                 background: "var(--aurora-surface-mute)",
                 borderColor: open ? "var(--aurora-accent)" : "var(--aurora-border)",
+                boxShadow: open ? "var(--aurora-inset-shadow), 0 0 0 3px var(--aurora-accent-soft)" : "var(--aurora-inset-shadow)",
                 color: selected ? "var(--aurora-fg1)" : "var(--aurora-fg4)",
                 ...style,
               }
@@ -284,8 +299,7 @@ export function CustomSelect({
           isMobile ? (
             <div
               ref={sheet}
-              className="memento-sheet-viewport fixed inset-0 z-[1150] flex items-end sm:items-center justify-center app-region-no-drag"
-              style={{ background: "rgba(11, 10, 18, 0.52)", backdropFilter: "blur(4px)" }}
+              className="memento-sheet-viewport fixed inset-0 z-[1150] flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-[2px] app-region-no-drag"
               onClick={closeMenu}
             >
               <div
@@ -293,10 +307,9 @@ export function CustomSelect({
                 role="listbox"
                 aria-label={ariaLabel || menuTitle}
                 data-sheet-panel
-                className="flex max-h-full w-full flex-col sm:max-w-md rounded-t-2xl sm:rounded-2xl border-t shadow-2xl overflow-hidden"
+                className="memento-popover-solid memento-pop-in flex max-h-full w-full flex-col sm:max-w-md rounded-t-2xl sm:rounded-2xl border border-[var(--aurora-border-strong)] overflow-hidden"
                 style={{
                   background: "var(--aurora-surface-solid)",
-                  borderColor: "var(--aurora-border-strong)",
                   color: "var(--aurora-fg1)",
                 }}
                 onClick={(e) => e.stopPropagation()}
@@ -315,7 +328,7 @@ export function CustomSelect({
                     type="button"
                     onClick={closeMenu}
                     aria-label="关闭"
-                    className="flex h-9 w-9 -mr-1.5 items-center justify-center rounded-lg"
+                    className="flex h-9 w-9 -mr-1.5 items-center justify-center rounded-lg hover:bg-[var(--aurora-chip)] hover:text-[var(--aurora-fg1)] transition-colors cursor-pointer"
                     style={{ color: "var(--aurora-fg3)" }}
                   >
                     <Icon name="close" size={16} />
@@ -323,19 +336,20 @@ export function CustomSelect({
                 </div>
                 {searchable && (
                   <div className="px-3 py-2 border-b" style={{ borderColor: "var(--aurora-border)" }}>
-                    <input
-                      ref={searchRef}
-                      type="text"
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                      placeholder="搜索选项..."
-                      className="w-full rounded-lg border px-3 py-2 text-[16px] outline-none"
-                      style={{
-                        background: "var(--aurora-surface-mute)",
-                        borderColor: "var(--aurora-border)",
-                        color: "var(--aurora-fg1)",
-                      }}
-                    />
+                    <div
+                      className="flex items-center gap-2 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] px-2.5 shadow-[var(--aurora-inset-shadow)] focus-within:border-[var(--aurora-accent)] focus-within:shadow-[var(--aurora-inset-shadow),0_0_0_2px_var(--aurora-accent-soft)] transition-[border-color,box-shadow] duration-150"
+                    >
+                      <Icon name="search" size={14} className="shrink-0 text-[var(--aurora-fg4)]" />
+                      <input
+                        ref={searchRef}
+                        type="text"
+                        value={query}
+                        onChange={(e) => setQuery(e.target.value)}
+                        placeholder="搜索选项..."
+                        className="w-full bg-transparent py-2 text-[16px] outline-none placeholder:text-[var(--aurora-fg4)]"
+                        style={{ color: "var(--aurora-fg1)" }}
+                      />
+                    </div>
                   </div>
                 )}
                 {listContent}
@@ -346,33 +360,34 @@ export function CustomSelect({
               ref={menuRef}
               role="listbox"
               aria-label={ariaLabel || menuTitle}
-              className="fixed z-[1150] rounded-xl border shadow-xl overflow-hidden app-region-no-drag"
+              className="memento-popover-solid memento-pop-in fixed z-[1150] rounded-xl border border-[var(--aurora-border-strong)] overflow-hidden app-region-no-drag"
               style={{
                 top: menuPos.top,
+                bottom: menuPos.bottom,
                 left: menuPos.left,
                 minWidth: menuPos.minWidth,
                 maxWidth: 320,
-                transform: menuPos.openUp ? "translateY(-100%)" : undefined,
+                transformOrigin: menuPos.openUp ? "bottom left" : "top left",
                 background: "var(--aurora-surface-solid)",
-                borderColor: "var(--aurora-border-strong)",
                 color: "var(--aurora-fg1)",
               }}
             >
               {searchable && (
                 <div className="p-2 border-b" style={{ borderColor: "var(--aurora-border)" }}>
-                  <input
-                    ref={searchRef}
-                    type="text"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="搜索..."
-                    className="w-full rounded-lg border px-2.5 py-1.5 text-[12.5px] outline-none"
-                    style={{
-                      background: "var(--aurora-surface-mute)",
-                      borderColor: "var(--aurora-border)",
-                      color: "var(--aurora-fg1)",
-                    }}
-                  />
+                  <div
+                    className="flex items-center gap-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] px-2.5 shadow-[var(--aurora-inset-shadow)] focus-within:border-[var(--aurora-accent)] focus-within:shadow-[var(--aurora-inset-shadow),0_0_0_2px_var(--aurora-accent-soft)] transition-[border-color,box-shadow] duration-150"
+                  >
+                    <Icon name="search" size={13} className="shrink-0 text-[var(--aurora-fg4)]" />
+                    <input
+                      ref={searchRef}
+                      type="text"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder="搜索..."
+                      className="w-full bg-transparent py-1.5 text-[12.5px] outline-none placeholder:text-[var(--aurora-fg4)]"
+                      style={{ color: "var(--aurora-fg1)" }}
+                    />
+                  </div>
                 </div>
               )}
               {listContent}

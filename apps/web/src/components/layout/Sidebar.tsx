@@ -427,15 +427,14 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
           <button
             type="button"
             onClick={handleOpenSearch}
-            className={`flex items-center rounded-lg transition-colors duration-150 group ${
+            className={`flex items-center rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-chip)] hover:border-[var(--aurora-border-strong)] hover:bg-[var(--aurora-surface-mute)] transition-[background-color,border-color,color,box-shadow] duration-150 group ${
               collapsed
-                ? "w-9 h-8 justify-center hover:bg-[var(--aurora-chip)]"
-                : "w-full justify-between px-2.5 py-1.5 hover:border-[var(--aurora-border-strong)]"
+                ? "w-9 h-8 justify-center"
+                : "w-full justify-between px-2.5 py-1.5"
             }`}
             style={{
-              background: "var(--aurora-chip)",
-              border: "1px solid var(--aurora-border)",
               color: "var(--aurora-fg3)",
+              boxShadow: "var(--aurora-inset-shadow, inset 0 1px 2px rgba(0,0,0,0.06))",
               cursor: "pointer",
               outline: "none",
             }}
@@ -454,17 +453,19 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
             </div>
             {!collapsed && (
               <kbd
-                className="hidden lg:inline"
+                className="memento-kbd hidden lg:inline"
                 style={{
                   fontFamily: "var(--font-mono)",
                   fontSize: 10,
                   fontWeight: 600,
+                  lineHeight: 1.35,
+                  letterSpacing: "0.02em",
                   background: "var(--aurora-surface-solid)",
-                  border: "1px solid var(--aurora-border)",
+                  border: "1px solid var(--aurora-border-strong)",
                   borderRadius: 5,
-                  padding: "1px 5px",
-                  color: "var(--aurora-fg4)",
-                  boxShadow: "0 1px 1px rgba(0,0,0,0.03)",
+                  padding: "1px 5.5px",
+                  color: "var(--aurora-fg3)",
+                  boxShadow: "0 1.5px 0 var(--aurora-border-strong), var(--aurora-rim-top, none)",
                 }}
               >
                 {macKeys ? "⌘K" : "Ctrl K"}
@@ -603,9 +604,8 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
                 href="/profile?tab=devices"
                 prefetch={true}
                 onClick={() => handleItemClick("/profile?tab=devices")}
-                className="w-9 h-8 mx-auto flex items-center justify-center rounded-lg hover:bg-[var(--aurora-chip)] transition-colors"
+                className="w-9 h-8 mx-auto flex items-center justify-center rounded-lg border border-[var(--aurora-border)] hover:border-[var(--aurora-border-strong)] hover:bg-[var(--aurora-chip)] transition-[background-color,border-color,color] duration-150"
                 style={{
-                  border: "1px solid var(--aurora-border)",
                   color: "var(--aurora-fg2)",
                   textDecoration: "none",
                 }}
@@ -617,6 +617,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
                     height: 6,
                     borderRadius: 9999,
                     background: onlineCount > 0 ? "var(--aurora-success)" : "var(--aurora-fg4)",
+                    boxShadow: onlineCount > 0 ? "0 0 0 2.5px var(--aurora-success-soft)" : undefined,
                     flexShrink: 0,
                   }}
                 />
@@ -625,8 +626,8 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
                 type="button"
                 onClick={toggleCollapsed}
                 aria-label={macKeys ? "展开侧边栏 (⌘B)" : "展开侧边栏 (Ctrl+B)"}
-                className="w-9 h-8 mx-auto flex items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors"
-                style={{ background: "transparent", border: "1px solid var(--aurora-border)", cursor: "pointer" }}
+                className="w-9 h-8 mx-auto flex items-center justify-center rounded-lg border border-[var(--aurora-border)] hover:border-[var(--aurora-border-strong)] text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-[background-color,border-color,color] duration-150"
+                style={{ background: "transparent", cursor: "pointer" }}
               >
                 <Icon name="sidebar" size={14} />
               </button>
@@ -697,12 +698,12 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
                 </div>
               ) : null}
 
-              <div className="flex items-center justify-between gap-2 px-2 pt-1.5">
+              <div className="flex items-center justify-between gap-2 px-1.5 pt-2">
                 <Link
                   href="/profile?tab=devices"
                   prefetch={true}
                   onClick={() => handleItemClick("/profile?tab=devices")}
-                  className="flex items-center gap-1.5 min-w-0 hover:bg-[var(--aurora-chip)] rounded-lg px-1.5 py-1 transition-colors duration-150"
+                  className="group/status flex items-center gap-2 min-w-0 hover:bg-[var(--aurora-chip)] rounded-lg px-2 py-1 transition-[background-color,color] duration-150"
                   style={{
                     color: "var(--aurora-fg3)",
                     textDecoration: "none",
@@ -715,12 +716,12 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
                       height: 6,
                       borderRadius: 9999,
                       background: onlineCount > 0 ? "var(--aurora-success)" : "var(--aurora-fg4)",
+                      boxShadow: onlineCount > 0 ? "0 0 0 2.5px var(--aurora-success-soft)" : undefined,
                       flexShrink: 0,
                     }}
                   />
                   <span
-                    className="truncate text-[11.5px] font-medium tabular-nums"
-                    style={{ color: "var(--aurora-fg3)" }}
+                    className="truncate text-[11.5px] font-medium tabular-nums text-[var(--aurora-fg3)] group-hover/status:text-[var(--aurora-fg1)] transition-colors"
                   >
                     {onlineCount > 0 && totalDevices > onlineCount
                       ? `${onlineCount}/${totalDevices} 台在线`
@@ -745,7 +746,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
                           });
                         }
                       }}
-                      className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium transition-colors whitespace-nowrap"
+                      className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium transition-[background-color,border-color,transform] duration-150 active:scale-95 whitespace-nowrap"
                       style={{
                         background: "var(--aurora-accent-soft)",
                         color: "var(--aurora-accent)",
@@ -759,7 +760,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
                     </button>
                   </div>
                 ) : (
-                  <span className="text-[10.5px] font-mono text-[var(--aurora-fg4)] shrink-0 tabular-nums">
+                  <span className="text-[10.5px] font-mono text-[var(--aurora-fg4)] opacity-80 shrink-0 tabular-nums tracking-tight px-1">
                     {appVersion}
                   </span>
                 )}
@@ -798,11 +799,12 @@ const SectionHeader = memo(function SectionHeader({
   return (
     <div
       style={{
-        padding: "8px 18px 4px",
-        fontSize: 11.5,
-        fontWeight: 600,
+        padding: "10px 16px 4px",
+        fontSize: 11,
+        fontWeight: 500,
         color: "var(--aurora-fg4)",
-        letterSpacing: "-0.005em",
+        letterSpacing: "0.015em",
+        opacity: 0.78,
         display: "flex",
         alignItems: "center",
         ...style,
@@ -865,21 +867,33 @@ const NavRow = memo(function NavRow({
       onTouchStart={handleMouseEnter}
       aria-label={collapsed ? label + (badge ? ` (${badge})` : "") : undefined}
       aria-current={active ? "page" : undefined}
-      className={`group flex items-center relative select-none transition-colors duration-150 ${
+      className={`group flex items-center relative select-none border transition-[background-color,color,border-color,box-shadow] duration-150 ${
         collapsed ? "justify-center py-2 px-0 mx-2 my-0.5" : "justify-start py-1.5 px-3 mx-2 my-0.5"
       } rounded-lg ${
         active
-          ? "bg-[var(--aurora-nav-active-bg)] text-[var(--aurora-nav-active-fg)] font-semibold"
-          : "text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] font-normal"
+          ? "bg-[var(--aurora-nav-active-bg)] border-[var(--aurora-border)] text-[var(--aurora-nav-active-fg)] font-semibold"
+          : "border-transparent text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] font-normal"
       }`}
       style={{
         letterSpacing: "-0.01em",
         fontSize: 13,
         textDecoration: "none",
+        boxShadow: active ? "var(--aurora-rim-top, none)" : undefined,
       }}
     >
+      {active && !collapsed && (
+        <span
+          aria-hidden="true"
+          className="absolute left-0 top-1/2 -translate-y-1/2 h-3.5 w-[2.5px] rounded-full bg-[var(--aurora-nav-active-fg)] opacity-75 pointer-events-none"
+        />
+      )}
       <div style={{ position: "relative", display: "flex", alignItems: "center", justifyContent: "center" }}>
-        <Icon name={icon} size={17} color={active ? "var(--aurora-nav-active-fg)" : undefined} />
+        <Icon
+          name={icon}
+          size={16.5}
+          color={active ? "var(--aurora-nav-active-fg)" : undefined}
+          className={active ? undefined : "text-[var(--aurora-fg3)] group-hover:text-[var(--aurora-fg1)] transition-colors"}
+        />
         {collapsed && badge && (
           <span
             style={{

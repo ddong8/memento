@@ -523,11 +523,12 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
         onClick={() => selectIndex(idx)}
         aria-current={isCurrent ? "true" : undefined}
         aria-label={`${itemTitle}（${actionCopy}）`}
-        className={`group w-full h-[35px] px-2.5 rounded-lg border flex items-center gap-2 text-left transition-colors cursor-pointer ${
+        className={`group w-full h-[35px] px-2.5 rounded-lg border flex items-center gap-2 text-left transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer ${
           isCurrent
             ? "bg-[var(--aurora-nav-active-bg)] text-[var(--aurora-nav-active-fg)] border-[var(--aurora-border-strong)]"
-            : "border-transparent bg-transparent text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]/70 hover:border-[var(--aurora-border)]"
+            : "border-transparent bg-transparent text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]/75 hover:border-[var(--aurora-border)]"
         }`}
+        style={isCurrent ? { boxShadow: "var(--aurora-rim-top), 0 1px 2px rgba(15, 23, 42, 0.06)" } : undefined}
       >
         <span className="shrink-0 flex items-center justify-center">
           {getItemIcon(item.type)}
@@ -606,7 +607,8 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
             <div data-inspector-actions="true" className="flex items-center gap-1 sm:gap-1.5 shrink-0 ml-auto app-region-no-drag">
               {mediaList.length > 1 && (
                 <div
-                  className="inspector-pager h-8 box-border inline-flex items-center gap-0.5 px-0.5 rounded-[9px] border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] shrink-0"
+                  className="inspector-pager h-8 box-border inline-flex items-center gap-0.5 px-0.5 rounded-[9px] border border-[var(--aurora-border-strong)] bg-[var(--aurora-surface-solid)] shrink-0"
+                  style={{ boxShadow: "var(--aurora-rim-top), 0 1px 2px rgba(15, 23, 42, 0.06)" }}
                 >
                   <button
                     type="button"
@@ -675,12 +677,13 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
               ref={moreMenuRef}
               role="menu"
               aria-label="工作台更多操作"
-              className="memento-popover-solid app-region-no-drag fixed z-[100001] py-1.5 rounded-xl border border-[var(--aurora-border-strong)] bg-[var(--aurora-surface-solid)] shadow-2xl flex flex-col text-xs text-[var(--aurora-fg1)]"
+              className="memento-popover-solid memento-pop-in app-region-no-drag fixed z-[100001] py-1.5 rounded-xl border border-[var(--aurora-border-strong)] bg-[var(--aurora-surface-solid)] flex flex-col gap-0.5 text-xs text-[var(--aurora-fg1)]"
               style={{
                 top: moreMenuPos.top,
                 left: moreMenuPos.left,
                 width: moreMenuPos.width,
                 background: "var(--aurora-surface-solid)",
+                transformOrigin: "top right",
               }}
             >
               <button
@@ -691,7 +694,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                   inspector.refreshActiveMedia();
                   showInAppToast("已刷新", "正在重新加载最新文件内容");
                 }}
-                className="px-3 py-2 flex items-center gap-2.5 hover:bg-[var(--aurora-chip)] transition-colors text-left cursor-pointer"
+                className="mx-1.5 px-2.5 py-1.5 rounded-lg flex items-center gap-2.5 hover:bg-[var(--aurora-chip)] transition-colors text-left cursor-pointer"
               >
                 <Icon name="refresh" size={14} className="text-[var(--aurora-fg3)] shrink-0" />
                 <span>刷新最新内容</span>
@@ -704,7 +707,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                   setMoreOpen(false);
                   handleCopy();
                 }}
-                className="px-3 py-2 flex items-center gap-2.5 hover:bg-[var(--aurora-chip)] transition-colors text-left cursor-pointer"
+                className="mx-1.5 px-2.5 py-1.5 rounded-lg flex items-center gap-2.5 hover:bg-[var(--aurora-chip)] transition-colors text-left cursor-pointer"
               >
                 {copied ? (
                   <Icon name="check" size={14} className="text-emerald-500 shrink-0" />
@@ -722,7 +725,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                     setMoreOpen(false);
                     handleRevealFolder();
                   }}
-                  className="px-3 py-2 flex items-center gap-2.5 hover:bg-[var(--aurora-chip)] transition-colors text-left cursor-pointer"
+                  className="mx-1.5 px-2.5 py-1.5 rounded-lg flex items-center gap-2.5 hover:bg-[var(--aurora-chip)] transition-colors text-left cursor-pointer"
                 >
                   <Icon name="folder" size={14} className="text-[var(--aurora-fg3)] shrink-0" />
                   <span>{isPlayableMediaType(activeMedia.type) || activeMedia.type === "image" ? "在文件夹中定位原片" : "在文件夹中定位"}</span>
@@ -736,7 +739,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                   setMoreOpen(false);
                   void handleShare();
                 }}
-                className="px-3 py-2 flex items-center gap-2.5 hover:bg-[var(--aurora-chip)] transition-colors text-left cursor-pointer"
+                className="mx-1.5 px-2.5 py-1.5 rounded-lg flex items-center gap-2.5 hover:bg-[var(--aurora-chip)] transition-colors text-left cursor-pointer"
               >
                 <SiWechat className="w-3.5 h-3.5 text-[#07C160] shrink-0" />
                 <span>{wechatShareLabel}</span>
@@ -756,7 +759,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                       title: displayTitle,
                     });
                   }}
-                  className="px-3 py-2 flex items-center gap-2.5 hover:bg-[var(--aurora-chip)] transition-colors text-left cursor-pointer"
+                  className="mx-1.5 px-2.5 py-1.5 rounded-lg flex items-center gap-2.5 hover:bg-[var(--aurora-chip)] transition-colors text-left cursor-pointer"
                 >
                   <Icon name="share" size={14} className="text-[var(--aurora-fg3)] shrink-0" />
                   <span>系统分享（隔空投送等）</span>
@@ -770,7 +773,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                   setMoreOpen(false);
                   handleExternalOpen();
                 }}
-                className="px-3 py-2 flex items-center gap-2.5 hover:bg-[var(--aurora-chip)] transition-colors text-left cursor-pointer"
+                className="mx-1.5 px-2.5 py-1.5 rounded-lg flex items-center gap-2.5 hover:bg-[var(--aurora-chip)] transition-colors text-left cursor-pointer"
               >
                 <Icon name="external_link" size={14} className="text-[var(--aurora-fg3)] shrink-0" />
                 <span>{resolved.localPath ? "在系统应用中打开" : "新标签独立打开"}</span>
@@ -786,7 +789,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                     href="/studio"
                     role="menuitem"
                     onClick={() => setMoreOpen(false)}
-                    className="px-3 py-2 flex items-center justify-between gap-2 hover:bg-[var(--aurora-chip)] transition-colors text-[var(--aurora-accent)] font-medium"
+                    className="mx-1.5 px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 hover:bg-[var(--aurora-chip)] transition-colors text-[var(--aurora-accent)] font-medium"
                     style={{ textDecoration: "none" }}
                   >
                     <span className="flex items-center gap-2.5">
@@ -804,9 +807,10 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
         <div className="flex-1 overflow-y-auto px-3 sm:px-3.5 py-3 space-y-3">
           {/* Main Media Player Viewport */}
           <div
-            className={`w-full rounded-xl overflow-hidden border border-[var(--aurora-border)] ${
+            className={`w-full rounded-xl overflow-hidden border border-[var(--aurora-border-strong)] ${
               activeMedia.type === "image" ? "flex items-center justify-center " : ""
             }${darkStage ? "bg-black/85 shadow-md" : "bg-[var(--aurora-surface-solid)]"}`}
+            style={darkStage ? undefined : { boxShadow: "var(--aurora-rim-top)" }}
           >
             {renderPlayer()}
           </div>
@@ -825,7 +829,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                   {listHeading}
                 </span>
                 <span className="inline-flex items-center gap-1.5 shrink-0">
-                  <span className="px-1.5 py-0.5 rounded-md text-[10.5px] font-mono tabular-nums bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] leading-none">
+                  <span className="px-1.5 py-0.5 rounded-md border border-[var(--aurora-border)] text-[10.5px] font-mono tabular-nums bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] leading-none">
                     {mediaList.length}
                   </span>
                   <Icon
@@ -855,7 +859,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                         >
                           <span className="inline-flex items-center gap-1.5 min-w-0">
                             <Icon name="terminal" size={12} className="shrink-0" />
-                            <span className="truncate">运行日志 ({transientLogArtifacts.length})</span>
+                            <span className="truncate tabular-nums">运行日志 ({transientLogArtifacts.length})</span>
                           </span>
                           <Icon
                             name={logsOpen ? "chevron_up" : "chevron_down"}

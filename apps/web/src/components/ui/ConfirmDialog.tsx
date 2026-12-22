@@ -187,8 +187,7 @@ export function GlobalDialogHost() {
   return createPortal(
     <div
       ref={sheet}
-      className="memento-sheet-viewport fixed inset-0 z-[1200] flex items-end sm:items-center justify-center app-region-no-drag"
-      style={{ background: "rgba(11, 10, 18, 0.56)", backdropFilter: "blur(6px)" }}
+      className="memento-sheet-viewport fixed inset-0 z-[1200] flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-[2px] app-region-no-drag"
       role="dialog"
       aria-modal="true"
       aria-labelledby="memento-global-dialog-title"
@@ -197,10 +196,9 @@ export function GlobalDialogHost() {
       <div
         ref={dialogRef}
         data-sheet-panel
-        className="w-full max-h-full sm:max-w-[420px] rounded-t-2xl sm:rounded-2xl border shadow-2xl overflow-y-auto overscroll-contain"
+        className="memento-popover-solid memento-pop-in w-full max-h-full sm:max-w-[420px] rounded-t-2xl sm:rounded-2xl border border-[var(--aurora-border-strong)] overflow-y-auto overscroll-contain"
         style={{
           background: "var(--aurora-surface-solid)",
-          borderColor: "var(--aurora-border-strong)",
           color: "var(--aurora-fg1)",
         }}
         onClick={(e) => e.stopPropagation()}
@@ -215,10 +213,15 @@ export function GlobalDialogHost() {
         <div className="px-5 pt-4 pb-5 sm:p-5">
           <div className="flex items-start gap-3">
             <div
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border"
               style={{
                 background: tone === "danger" ? "var(--aurora-danger-soft)" : "var(--aurora-accent-soft)",
+                borderColor:
+                  tone === "danger"
+                    ? "color-mix(in srgb, var(--aurora-danger) 24%, transparent)"
+                    : "var(--aurora-accent-border)",
                 color: tone === "danger" ? "var(--aurora-danger)" : "var(--aurora-accent)",
+                boxShadow: "var(--aurora-rim-top)",
               }}
             >
               <Icon name={tone === "danger" ? "alert" : "info"} size={18} />
@@ -227,7 +230,7 @@ export function GlobalDialogHost() {
               <div className="flex items-center justify-between gap-2">
                 <h3
                   id="memento-global-dialog-title"
-                  className="text-[15px] font-semibold leading-snug"
+                  className="text-[15px] font-semibold leading-snug tracking-tight"
                   style={{ color: "var(--aurora-fg1)" }}
                 >
                   {title}
@@ -236,7 +239,7 @@ export function GlobalDialogHost() {
                   type="button"
                   onClick={handleDismiss}
                   aria-label="关闭"
-                  className="flex h-9 w-9 -mr-2 -mt-1.5 items-center justify-center rounded-lg transition-colors"
+                  className="flex h-9 w-9 -mr-2 -mt-1.5 items-center justify-center rounded-lg hover:bg-[var(--aurora-chip)] hover:text-[var(--aurora-fg1)] transition-colors cursor-pointer"
                   style={{ color: "var(--aurora-fg3)" }}
                 >
                   <Icon name="close" size={16} />
@@ -264,22 +267,17 @@ export function GlobalDialogHost() {
                   setInputVal(e.target.value);
                 }}
                 placeholder={req.options.placeholder}
-                className="w-full rounded-xl border px-3.5 py-2.5 text-[14px] outline-none transition-colors"
-                style={{
-                  background: "var(--aurora-surface-mute)",
-                  borderColor: "var(--aurora-border-strong)",
-                  color: "var(--aurora-fg1)",
-                }}
+                className="w-full rounded-xl border border-[var(--aurora-border-strong)] bg-[var(--aurora-surface-mute)] px-3.5 py-2.5 text-[14px] text-[var(--aurora-fg1)] placeholder:text-[var(--aurora-fg4)] shadow-[var(--aurora-inset-shadow)] outline-none focus:border-[var(--aurora-accent)] focus:shadow-[var(--aurora-inset-shadow),0_0_0_3px_var(--aurora-accent-soft)] transition-[border-color,box-shadow] duration-150"
               />
             </div>
           )}
 
-          <div className="mt-5 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+          <div className="mt-5 pt-3.5 border-t border-[var(--aurora-border)] flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
             {cancelLabel && (
               <button
                 type="button"
                 onClick={handleDismiss}
-                className="aurora-btn aurora-btn-glass justify-center min-h-[40px] sm:min-h-[36px] text-[13.5px]"
+                className="aurora-btn aurora-btn-glass justify-center min-h-[40px] sm:min-h-[34px] px-4 text-[13px] font-medium active:scale-[0.98]"
               >
                 {cancelLabel}
               </button>
@@ -288,7 +286,7 @@ export function GlobalDialogHost() {
               ref={confirmBtnRef}
               type="button"
               onClick={handleConfirm}
-              className={`aurora-btn justify-center min-h-[40px] sm:min-h-[36px] text-[13.5px] ${
+              className={`aurora-btn justify-center min-h-[40px] sm:min-h-[34px] px-4 text-[13px] font-semibold active:scale-[0.98] ${
                 tone === "danger" ? "aurora-btn-danger" : ""
               }`}
             >

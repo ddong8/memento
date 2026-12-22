@@ -4,9 +4,14 @@ import { useColorScheme } from "react-native";
 const light = {
   bg: "#F5F6F9",
   surface: "#FFFFFF",
+  surfaceElevated: "#FFFFFF",
   surfaceMute: "#EDF1F7",
   border: "rgba(24, 18, 42, 0.085)",
-  borderStrong: "rgba(24, 18, 42, 0.14)",
+  borderSubtle: "rgba(24, 18, 42, 0.055)",
+  borderStrong: "rgba(24, 18, 42, 0.145)",
+  hairline: "rgba(255, 255, 255, 0.88)",
+  scrim: "rgba(11, 10, 18, 0.45)",
+  shadowColor: "#0F172A",
   fg1: "#141824",
   fg2: "#343D52",
   fg3: "#59657B",
@@ -36,9 +41,14 @@ const light = {
 const dark: typeof light = {
   bg: "#131620",
   surface: "#191D2A",
+  surfaceElevated: "#1E2333",
   surfaceMute: "#212636",
   border: "rgba(255, 255, 255, 0.10)",
+  borderSubtle: "rgba(255, 255, 255, 0.06)",
   borderStrong: "rgba(255, 255, 255, 0.16)",
+  hairline: "rgba(255, 255, 255, 0.08)",
+  scrim: "rgba(0, 0, 0, 0.56)",
+  shadowColor: "#000000",
   fg1: "#F5F4FA",
   fg2: "#CDD4E3",
   fg3: "#A6B1C6",
@@ -65,10 +75,77 @@ const dark: typeof light = {
   code: "#13111C",
 };
 
-export type Theme = typeof light & { scheme: "light" | "dark" };
+export interface ShadowPreset {
+  shadowColor: string;
+  shadowOffset: { width: number; height: number };
+  shadowOpacity: number;
+  shadowRadius: number;
+  elevation: number;
+}
+
+export interface ThemeShadows {
+  control: ShadowPreset;
+  card: ShadowPreset;
+  popover: ShadowPreset;
+}
+
+const lightShadows: ThemeShadows = {
+  control: {
+    shadowColor: light.shadowColor,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.06,
+    shadowRadius: 3,
+    elevation: 1,
+  },
+  card: {
+    shadowColor: light.shadowColor,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.07,
+    shadowRadius: 12,
+    elevation: 2,
+  },
+  popover: {
+    shadowColor: light.shadowColor,
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.16,
+    shadowRadius: 28,
+    elevation: 8,
+  },
+};
+
+const darkShadows: ThemeShadows = {
+  control: {
+    shadowColor: dark.shadowColor,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.28,
+    shadowRadius: 3,
+    elevation: 1,
+  },
+  card: {
+    shadowColor: dark.shadowColor,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.36,
+    shadowRadius: 18,
+    elevation: 3,
+  },
+  popover: {
+    shadowColor: dark.shadowColor,
+    shadowOffset: { width: 0, height: 16 },
+    shadowOpacity: 0.52,
+    shadowRadius: 32,
+    elevation: 10,
+  },
+};
+
+export type Theme = typeof light & {
+  scheme: "light" | "dark";
+  shadows: ThemeShadows;
+};
 
 export function getTheme(scheme: "light" | "dark"): Theme {
-  return { ...(scheme === "dark" ? dark : light), scheme };
+  const palette = scheme === "dark" ? dark : light;
+  const shadows = scheme === "dark" ? darkShadows : lightShadows;
+  return { ...palette, scheme, shadows };
 }
 
 export function useTheme(): Theme {
@@ -76,4 +153,4 @@ export function useTheme(): Theme {
   return getTheme(scheme);
 }
 
-export const radius = { card: 14, control: 10, chip: 8 };
+export const radius = { card: 14, control: 10, chip: 8, sheet: 20, pill: 9999 };

@@ -105,13 +105,15 @@ export default function PlansPage() {
 
   const fieldStyle = {
     width: "100%",
-    background: "var(--aurora-chip)",
+    background: "var(--aurora-surface-mute)",
     border: "1px solid var(--aurora-border)",
     borderRadius: 10,
-    padding: "8px 10px",
+    padding: "8px 11px",
     color: "var(--aurora-fg1)",
     fontSize: 13,
+    boxShadow: "var(--aurora-inset-shadow)",
     outline: "none",
+    transition: "border-color 150ms ease, box-shadow 150ms ease",
   } as const;
 
   return (
@@ -169,7 +171,9 @@ export default function PlansPage() {
             alignItems: "center",
             justifyContent: "space-between",
             gap: 10,
-            marginTop: 12,
+            marginTop: 14,
+            paddingTop: 12,
+            borderTop: "1px solid var(--aurora-border)",
             flexWrap: "wrap",
           }}
         >
@@ -202,7 +206,17 @@ export default function PlansPage() {
       </Glass>
 
       {error && (
-        <Glass padding={14} radius={14} style={{ marginBottom: 14, color: "#DC2626", fontSize: 13 }}>
+        <Glass
+          padding={14}
+          radius={14}
+          style={{
+            marginBottom: 14,
+            background: "var(--aurora-danger-soft)",
+            borderColor: "color-mix(in srgb, var(--aurora-danger) 28%, transparent)",
+            color: "var(--aurora-danger)",
+            fontSize: 13,
+          }}
+        >
           {error}
         </Glass>
       )}
@@ -260,7 +274,6 @@ export default function PlansPage() {
                         ? {
                             background: "var(--aurora-nav-active-bg)",
                             color: "var(--aurora-nav-active-fg)",
-                            border: "1px solid var(--aurora-border-strong)",
                             fontWeight: 600,
                           }
                         : undefined
@@ -269,13 +282,14 @@ export default function PlansPage() {
                     {st.text}
                   </Chip>
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 10 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 11 }}>
                   <div
                     style={{
                       flex: 1,
-                      height: 4,
-                      borderRadius: 2,
-                      background: "var(--aurora-chip)",
+                      height: 5,
+                      borderRadius: 9999,
+                      background: "var(--aurora-surface-mute)",
+                      boxShadow: "var(--aurora-inset-shadow)",
                       overflow: "hidden",
                     }}
                   >
@@ -283,12 +297,21 @@ export default function PlansPage() {
                       style={{
                         width: `${prog.percent}%`,
                         height: "100%",
+                        borderRadius: 9999,
                         background: progressBarBg,
                         transition: "width 0.4s ease",
                       }}
                     />
                   </div>
-                  <span style={{ fontSize: 11.5, color: "var(--aurora-fg4)", whiteSpace: "nowrap" }}>
+                  <span
+                    className="tabular-nums"
+                    style={{
+                      fontSize: 11.5,
+                      color: "var(--aurora-fg4)",
+                      whiteSpace: "nowrap",
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
                     {p.status === "planning"
                       ? pl.planning
                       : fmt(pl.subtasksProgress, { done: prog.done, total: prog.total })}{" "}

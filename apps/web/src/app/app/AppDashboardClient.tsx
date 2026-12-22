@@ -10,7 +10,7 @@ import { useNow } from "@/lib/use-now";
 import { timeAgo } from "@/lib/constants";
 import { Icon, ToolGlyph, PlatformGlyph, TOOL_HUE } from "@/components/aurora/Icon";
 import { MementoMark } from "@/components/aurora/MementoMark";
-import { Btn, Glass, Chip, TopBar, SectionLabel, StatCard, Skeleton } from "@/components/aurora/primitives";
+import { Btn, Glass, Chip, TopBar, SectionLabel, Skeleton } from "@/components/aurora/primitives";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 
 const QUICK_PROMPT_KEYS: {
@@ -193,14 +193,29 @@ export default function Dashboard() {
     );
   }
 
-  const { stats, tools, recent_conversations, daily, devices } = data;
+  const stats = data.stats ?? {
+    today_total: 0,
+    today_conversations: 0,
+    total_documents: 0,
+    total_tools: 0,
+    total_projects: 0,
+    total_devices: 0,
+  };
+  const tools = Array.isArray(data.tools) ? data.tools : [];
+  const recent_conversations = Array.isArray(data.recent_conversations) ? data.recent_conversations : [];
+  const daily = Array.isArray(data.daily) ? data.daily : [];
+  const devices = Array.isArray(data.devices) ? data.devices : [];
   const maxDaily = Math.max(...daily.map((d) => d.count), 1);
 
   return (
     <div className="max-w-6xl mx-auto">
       <TopBar
         title={t.nav.dashboard}
-        subtitle={`${stats.total_documents.toLocaleString()} ${t.files} · ${stats.total_tools} ${t.nav.tools} · ${stats.total_devices} ${t.nav.devices}`}
+        subtitle={
+          <span className="tabular-nums">
+            {`${stats.total_documents.toLocaleString()} ${t.files} · ${stats.total_tools} ${t.nav.tools} · ${stats.total_devices} ${t.nav.devices}`}
+          </span>
+        }
         right={lastEvent && (
           <Chip tone="success" icon="activity">
             {lastEvent.length > 48 ? lastEvent.slice(0, 48) + "…" : lastEvent}
@@ -210,7 +225,7 @@ export default function Dashboard() {
 
       {/* Ask AI Command Bar Card */}
       <div style={{ position: "relative", marginBottom: 16 }}>
-        <Glass padding="18px 20px" radius={16} style={{ overflow: "hidden", position: "relative" }}>
+        <Glass padding="18px 20px" radius={16} hover style={{ overflow: "hidden", position: "relative" }}>
           <div style={{ position: "relative" }}>
             <div className="flex items-center justify-between gap-4 mb-2.5">
               <div className="flex items-center gap-2.5">
@@ -226,22 +241,14 @@ export default function Dashboard() {
               </div>
               <div className="hidden sm:flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full" style={{ background: "var(--aurora-chip)", color: "var(--aurora-fg2)" }}>
                 <span className="w-1.5 h-1.5 rounded-full" style={{ background: "var(--aurora-success)" }} />
-                <span style={{ fontSize: 12, fontWeight: 500, fontVariantNumeric: "tabular-nums" }}>{fmt(t.dashboard.devicesReady, { count: devices.length })}</span>
+                <span className="tabular-nums" style={{ fontSize: 12, fontWeight: 500, fontVariantNumeric: "tabular-nums" }}>{fmt(t.dashboard.devicesReady, { count: devices.length })}</span>
               </div>
             </div>
 
             {/* Prompt Input Box */}
             <form onSubmit={handleAskSubmit} className="relative mt-3">
               <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  background: "var(--aurora-thinking-bg)",
-                  border: "1px solid var(--aurora-border-strong)",
-                  borderRadius: 11,
-                  padding: "4px 6px 4px 12px",
-                  transition: "border-color 180ms ease, background-color 180ms ease",
-                }}
+                className="flex items-center rounded-[11px] border border-[var(--aurora-border-strong)] bg-[var(--aurora-surface-mute)] pl-3 pr-1.5 py-1 shadow-[var(--aurora-inset-shadow)] focus-within:border-[var(--aurora-accent)] focus-within:shadow-[var(--aurora-inset-shadow),0_0_0_3px_var(--aurora-accent-soft)] transition-[border-color,box-shadow] duration-150"
               >
                 <Icon name="search" size={15} style={{ color: "var(--aurora-fg3)", flexShrink: 0 }} />
                 <input
@@ -252,15 +259,11 @@ export default function Dashboard() {
                   className="flex-1 bg-transparent border-0 outline-none text-[13.5px] px-2 sm:px-2.5 py-1.5 text-[var(--aurora-fg1)] placeholder:text-[var(--aurora-fg4)] min-w-0"
                 />
 
-                {/* Target device selector */}
+                {/* Target device selector — clean 1px hairline divider instead of double nested box */}
                 {devices.length > 0 && (
                   <div
-                    className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg mr-1.5 text-xs"
-                    style={{
-                      background: "var(--aurora-surface-solid)",
-                      border: "1px solid var(--aurora-border)",
-                      color: "var(--aurora-fg2)",
-                    }}
+                    className="hidden sm:flex items-center gap-1.5 pl-2.5 pr-1.5 mr-1.5 border-l border-[var(--aurora-border)] text-xs"
+                    style={{ color: "var(--aurora-fg2)" }}
                   >
                     <Icon name="devices" size={12} style={{ color: "var(--aurora-fg3)" }} />
                     <CustomSelect
@@ -288,7 +291,7 @@ export default function Dashboard() {
                 <button
                   type="submit"
                   disabled={!askPrompt.trim()}
-                  className="aurora-btn aurora-btn-sm disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="aurora-btn aurora-btn-sm disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98]"
                 >
                   <span>{t.dashboard.send}</span>
                   <Icon name="arrow_right" size={12.5} />
@@ -297,14 +300,14 @@ export default function Dashboard() {
             </form>
 
             {/* Quick Prompt Chips */}
-            <div className="flex items-center gap-1.5 mt-2.5 flex-wrap">
+            <div className="flex items-center gap-1.5 mt-3 pt-2.5 border-t border-[var(--aurora-border)] flex-wrap">
               <span style={{ fontSize: 12, color: "var(--aurora-fg4)", marginRight: 2 }}>{t.dashboard.quickActions}</span>
               {QUICK_PROMPT_KEYS.map((qp) => (
                 <button
                   key={qp.labelKey}
                   type="button"
                   onClick={() => router.push(`/ask?q=${encodeURIComponent(t.dashboard[qp.promptKey])}`)}
-                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs transition-colors duration-150 hover:border-[var(--aurora-accent)]"
+                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs transition-[background-color,border-color,color,transform] duration-150 hover:border-[var(--aurora-border-strong)] hover:text-[var(--aurora-fg1)] active:scale-[0.98]"
                   style={{
                     background: "var(--aurora-chip)",
                     border: "1px solid var(--aurora-border)",
@@ -323,10 +326,10 @@ export default function Dashboard() {
 
       {/* Stat cards row */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
-        <StatCard label={t.dashboard.todayFiles} value={stats.today_total} sub={`${stats.today_conversations} ${t.dashboard.conversations}`} />
-        <StatCard label={t.dashboard.totalFiles} value={stats.total_documents} sub={`${stats.total_tools} ${t.nav.tools}`} />
-        <StatCard label={t.nav.projects} value={stats.total_projects} />
-        <StatCard label={t.nav.devices} value={stats.total_devices} />
+        <DashboardStatCard label={t.dashboard.todayFiles} value={stats.today_total} sub={`${stats.today_conversations} ${t.dashboard.conversations}`} />
+        <DashboardStatCard label={t.dashboard.totalFiles} value={stats.total_documents} sub={`${stats.total_tools} ${t.nav.tools}`} />
+        <DashboardStatCard label={t.nav.projects} value={stats.total_projects} />
+        <DashboardStatCard label={t.nav.devices} value={stats.total_devices} />
       </div>
 
       {/* Main grid */}
@@ -334,14 +337,14 @@ export default function Dashboard() {
         {/* Left col */}
         <div className="lg:col-span-2 space-y-6">
           {/* 7-day activity bars */}
-          <Glass padding={20} radius={16}>
+          <Glass hover padding={20} radius={16}>
             <SectionLabel style={{ margin: "0 0 16px" }}>{t.dashboard.weeklyActivity}</SectionLabel>
             <div style={{ display: "flex", alignItems: "flex-end", gap: 8, height: 120 }}>
               {daily.map((d) => {
                 const h = Math.max((d.count / maxDaily) * 100, 4);
                 return (
                   <div key={d.date} style={{ flex: 1, height: "100%", display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
-                    <span style={{ fontSize: 11, color: "var(--aurora-fg4)", fontVariantNumeric: "tabular-nums" }}>{d.count}</span>
+                    <span className="tabular-nums" style={{ fontSize: 11, color: "var(--aurora-fg4)", fontVariantNumeric: "tabular-nums" }}>{d.count}</span>
                     {/* The bar's % height needs a parent with a height: this box takes what the labels leave */}
                     <div style={{ flex: 1, minHeight: 0, width: "100%", display: "flex", alignItems: "flex-end" }}>
                     <div
@@ -354,7 +357,7 @@ export default function Dashboard() {
                       }}
                     />
                     </div>
-                    <span style={{ fontSize: 11, color: "var(--aurora-fg4)", fontVariantNumeric: "tabular-nums" }}>{d.date.slice(5)}</span>
+                    <span className="tabular-nums" style={{ fontSize: 11, color: "var(--aurora-fg4)", fontVariantNumeric: "tabular-nums" }}>{d.date.slice(5)}</span>
                   </div>
                 );
               })}
@@ -367,12 +370,12 @@ export default function Dashboard() {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 gap-3">
               {tools.map((tool) => {
                 const tg = TOOL_HUE[tool.id] ?? TOOL_HUE.claude_code;
-                const toolDaily = data.tool_daily[tool.id] ?? [];
+                const toolDaily = data.tool_daily?.[tool.id] ?? [];
                 const trend = toolDaily.map((d) => d.count);
                 const maxT = Math.max(...trend, 1);
                 return (
                   <Link key={tool.id} href={`/tools/${tool.id}`} style={{ textDecoration: "none" }}>
-                    <Glass hover padding={18} radius={18} accent={`hsla(${tg.h},80%,55%,0.25)`}>
+                    <Glass hover padding={18} radius={16} accent={`hsla(${tg.h},80%,55%,0.25)`}>
                       <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 14 }}>
                         <ToolGlyph id={tool.id} size={36} />
                         <div style={{ flex: 1, minWidth: 0 }}>
@@ -390,16 +393,16 @@ export default function Dashboard() {
                           >
                             {tool.display_name}
                           </div>
-                          <div style={{ fontSize: 11, color: "var(--aurora-fg4)" }}>
+                          <div className="tabular-nums" style={{ fontSize: 11, color: "var(--aurora-fg4)" }}>
                             <RelativeTimeText iso={tool.last_sync_at} fallback={t.never} />
                           </div>
                         </div>
-                        {tool.today_count > 0 && <Chip tone="accent">+{tool.today_count}</Chip>}
+                        {tool.today_count > 0 && <Chip tone="accent" className="tabular-nums">+{tool.today_count}</Chip>}
                       </div>
-                      <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between" }}>
+                      <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", paddingTop: 10, borderTop: "1px solid var(--aurora-border)" }}>
                         <div>
-                          <div style={{ fontSize: 26, fontWeight: 600, color: "var(--aurora-fg1)", letterSpacing: "-0.03em", lineHeight: 1 }}>
-                            {tool.total_files}
+                          <div className="tabular-nums" style={{ fontSize: 26, fontWeight: 600, color: "var(--aurora-fg1)", letterSpacing: "-0.03em", lineHeight: 1, fontVariantNumeric: "tabular-nums" }}>
+                            {tool.total_files.toLocaleString()}
                           </div>
                           <div style={{ fontSize: 11, color: "var(--aurora-fg4)", marginTop: 4 }}>{t.files}</div>
                         </div>
@@ -438,20 +441,22 @@ export default function Dashboard() {
         <div className="space-y-6">
           <div>
             <SectionLabel>{t.dashboard.recentConversations}</SectionLabel>
-            <Glass padding={6} radius={20}>
+            <Glass hover padding={6} radius={16}>
               {recent_conversations.length === 0 ? (
                 <p style={{ padding: 14, fontSize: 13, color: "var(--aurora-fg4)" }}>{t.noData}</p>
               ) : (
-                recent_conversations.map((conv) => (
-                  <RecentRow
-                    key={conv.id}
-                    toolId={conv.tool_id}
-                    title={conv.title || "Untitled"}
-                    prefixParts={[conv.project_title, fmt(t.dashboard.messagesCount, { count: conv.message_count })].filter(Boolean) as string[]}
-                    syncedAt={conv.synced_at}
-                    href={`/conversations/${conv.id}`}
-                  />
-                ))
+                <div className="divide-y divide-[var(--aurora-border)]">
+                  {recent_conversations.map((conv) => (
+                    <RecentRow
+                      key={conv.id}
+                      toolId={conv.tool_id}
+                      title={conv.title || "Untitled"}
+                      prefixParts={[conv.project_title, fmt(t.dashboard.messagesCount, { count: conv.message_count })].filter(Boolean) as string[]}
+                      syncedAt={conv.synced_at}
+                      href={`/conversations/${conv.id}`}
+                    />
+                  ))}
+                </div>
               )}
             </Glass>
           </div>
@@ -459,41 +464,42 @@ export default function Dashboard() {
           {/* Devices */}
           <div>
             <SectionLabel>{t.nav.devices}</SectionLabel>
-            <Glass padding={6} radius={20}>
+            <Glass hover padding={6} radius={16}>
               {devices.length === 0 ? (
                 <p style={{ padding: 14, fontSize: 13, color: "var(--aurora-fg4)" }}>{t.devices.noDevices}</p>
               ) : (
-                devices.map((device) => {
-                  const shortName = device.name.replace(/ \(\w+\)$/, "");
-                  return (
-                    <div
-                      key={device.id}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 12,
-                        padding: "10px 12px",
-                        borderRadius: 14,
-                      }}
-                    >
-                      <PlatformGlyph name={device.name} size={32} />
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: 13, fontWeight: 500, color: "var(--aurora-fg1)", letterSpacing: "-0.01em", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                          {shortName}
+                <div className="divide-y divide-[var(--aurora-border)]">
+                  {devices.map((device) => {
+                    const shortName = device.name.replace(/ \(\w+\)$/, "");
+                    return (
+                      <div
+                        key={device.id}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 12,
+                          padding: "10px 12px",
+                        }}
+                      >
+                        <PlatformGlyph name={device.name} size={32} />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: 13, fontWeight: 500, color: "var(--aurora-fg1)", letterSpacing: "-0.01em", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                            {shortName}
+                          </div>
+                          <div className="tabular-nums" style={{ fontSize: 11, color: "var(--aurora-fg4)", marginTop: 1, fontVariantNumeric: "tabular-nums" }}>
+                            {device.total_files.toLocaleString()} {t.files}
+                            {device.collector_version && ` · v${device.collector_version}`}
+                          </div>
                         </div>
-                        <div style={{ fontSize: 11, color: "var(--aurora-fg4)", marginTop: 1 }}>
-                          {device.total_files} {t.files}
-                          {device.collector_version && ` · v${device.collector_version}`}
-                        </div>
+                        <DeviceOnlineBadge
+                          lastHeartbeat={device.last_heartbeat}
+                          onlineLabel={t.online}
+                          neverLabel={t.never}
+                        />
                       </div>
-                      <DeviceOnlineBadge
-                        lastHeartbeat={device.last_heartbeat}
-                        onlineLabel={t.online}
-                        neverLabel={t.never}
-                      />
-                    </div>
-                  );
-                })
+                    );
+                  })}
+                </div>
               )}
             </Glass>
           </div>
@@ -586,13 +592,37 @@ function DeviceOnlineBadge({
   );
 }
 
+function DashboardStatCard({ label, value, sub }: { label: string; value: number | string; sub?: string }) {
+  const num = typeof value === "number" ? value.toLocaleString() : value;
+  return (
+    <Glass
+      hover
+      padding="15px 17px"
+      radius={14}
+      style={{
+        boxShadow: "var(--aurora-rim-top), var(--aurora-card-shadow)",
+      }}
+    >
+      <p style={{ fontSize: 12, color: "var(--aurora-fg3)", marginBottom: 8, fontWeight: 500, letterSpacing: "-0.005em", lineHeight: 1.3 }}>
+        {label}
+      </p>
+      <p className="tabular-nums" style={{ fontSize: 24, fontWeight: 600, color: "var(--aurora-fg1)", letterSpacing: "-0.03em", lineHeight: 1.08, fontVariantNumeric: "tabular-nums" }}>
+        {num}
+      </p>
+      {sub && (
+        <p className="tabular-nums" style={{ fontSize: 12, color: "var(--aurora-fg4)", marginTop: 4, fontVariantNumeric: "tabular-nums" }}>{sub}</p>
+      )}
+    </Glass>
+  );
+}
+
 function RecentRow({
   toolId, title, prefixParts, syncedAt, href,
 }: { toolId: string; title: string; prefixParts: string[]; syncedAt: string; href: string }) {
   return (
     <Link
       href={href}
-      className="flex items-center gap-3 px-3 py-2.5 rounded-[14px] transition-colors duration-150 hover:bg-[var(--aurora-chip)]"
+      className="flex items-center gap-3 px-3 py-2.5 rounded-[10px] transition-colors duration-150 hover:bg-[var(--aurora-chip)]"
       style={{ textDecoration: "none" }}
     >
       <ToolGlyph id={toolId} size={28} />
@@ -611,6 +641,7 @@ function RecentRow({
           {title}
         </div>
         <div
+          className="tabular-nums"
           style={{
             fontSize: 11,
             color: "var(--aurora-fg4)",
@@ -618,6 +649,7 @@ function RecentRow({
             overflow: "hidden",
             textOverflow: "ellipsis",
             whiteSpace: "nowrap",
+            fontVariantNumeric: "tabular-nums",
           }}
         >
           {prefixParts.length > 0 ? `${prefixParts.join(" · ")} · ` : ""}

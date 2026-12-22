@@ -216,23 +216,23 @@ export const AskTopBar = memo(function AskTopBar({
         {/* 当前会话标题与智能体图标徽章 */}
         <div className="min-w-0 flex-1 flex items-center gap-2 overflow-hidden">
           {agent.brandId ? (
-            <div
-              className="w-5 h-5 rounded-md flex items-center justify-center shrink-0 bg-[var(--aurora-chip)] border border-[var(--aurora-border)]"
+            <span
+              className="w-5 h-5 flex items-center justify-center shrink-0"
               aria-hidden="true"
             >
-              <BrandMark id={agent.brandId} size={13} colored />
-            </div>
+              <BrandMark id={agent.brandId} size={15} colored />
+            </span>
           ) : (
-            <div
-              className="w-5 h-5 rounded-md flex items-center justify-center shrink-0 bg-[var(--aurora-chip)] border border-[var(--aurora-border)]"
+            <span
+              className="w-5 h-5 flex items-center justify-center shrink-0"
               aria-hidden="true"
             >
               <Icon
                 name={agent.id === "shell" ? "terminal" : agent.id === "ai" ? "brain" : "sparkles"}
-                size={11.5}
+                size={14}
                 style={{ color: agentColor }}
               />
-            </div>
+            </span>
           )}
           <h1 className="text-[13.5px] sm:text-[14px] font-semibold text-[var(--aurora-fg1)] truncate tracking-tight">
             {title}
@@ -319,6 +319,13 @@ export const AskTopBar = memo(function AskTopBar({
             </Btn>
           </div>
         )}
+
+        {/* 工作台/演播台/Diff 与额度监控之间的精致分隔线 */}
+        {((inspector && inspector.mediaList.length > 0) || studioReady) ? (
+          <span className="askbar-show-520 h-3.5 w-px bg-[var(--aurora-border)] mx-0.5 shrink-0" aria-hidden="true" />
+        ) : canReviewGit && onOpenGitDiff ? (
+          <span className="askbar-show-680 h-3.5 w-px bg-[var(--aurora-border)] mx-0.5 shrink-0" aria-hidden="true" />
+        ) : null}
 
         {/* AI 订阅与额度监控唯一权威入口 */}
         <div className="askbar-show-520 shrink-0">
@@ -458,7 +465,7 @@ export const AskTopBar = memo(function AskTopBar({
               <div
                 role="menu"
                 aria-label={tb.moreActions}
-                className="memento-popover-solid absolute right-0 top-10 z-50 min-w-[200px] py-1.5 rounded-xl border border-[var(--aurora-border-strong)] bg-[var(--aurora-surface-solid)] shadow-2xl flex flex-col gap-0.5 animate-in fade-in zoom-in-95 duration-100"
+                className="memento-popover-solid memento-pop-in absolute right-0 top-10 z-50 min-w-[200px] py-1.5 rounded-xl border border-[var(--aurora-border-strong)] bg-[var(--aurora-surface-solid)] shadow-2xl flex flex-col gap-0.5 animate-in fade-in zoom-in-95 duration-100"
               >
                 {/* 窄顶栏专属：工作台媒体/研报视窗 */}
                 {inspector && inspector.mediaList.length > 0 && (
@@ -476,7 +483,7 @@ export const AskTopBar = memo(function AskTopBar({
                       <span>{inspector.isOpen ? tb.closeWorkbench : tb.openWorkbench}</span>
                     </span>
                     <span
-                      className="text-[10px] px-1.5 py-0.5 rounded-full font-mono font-bold"
+                      className="text-[10px] px-1.5 py-0.5 rounded-full font-mono font-bold tabular-nums"
                       style={{ background: "var(--aurora-success-soft)", color: "var(--aurora-success)" }}
                     >
                       {inspector.mediaList.length}
@@ -530,7 +537,7 @@ export const AskTopBar = memo(function AskTopBar({
                     const percent = modelQuota?.percent ?? targetTool?.remaining_percent;
                     if (percent != null) {
                       return (
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full quota-badge-teal">
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full quota-badge-teal tabular-nums">
                           {Math.round(percent)}%
                         </span>
                       );
@@ -636,6 +643,9 @@ export const AskTopBar = memo(function AskTopBar({
             </>
           )}
         </div>
+        {/* 操作组与主题切换分隔线（与 ThemeToggle 同频 >= 860px 显示） */}
+        <span className="askbar-show-860-flex h-3.5 w-px bg-[var(--aurora-border)] mx-0.5 shrink-0" aria-hidden="true" />
+
         {/* 桌面端宽顶栏明暗主题切换（< 860px 自动收拢至更多菜单） */}
         <div className="askbar-show-860-flex shrink-0">
           <ThemeToggle />

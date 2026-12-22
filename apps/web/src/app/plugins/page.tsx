@@ -267,10 +267,11 @@ function PluginsContent() {
       {/* Filter & Summary Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div
-          className="inline-flex items-center gap-1 p-1 rounded-xl overflow-x-auto max-w-full"
+          className="memento-segmented-track inline-flex items-center gap-1 p-1 rounded-xl overflow-x-auto max-w-full"
           style={{
-            background: "var(--aurora-surface)",
+            background: "var(--aurora-surface-mute)",
             border: "1px solid var(--aurora-border)",
+            boxShadow: "var(--aurora-inset-shadow, none)",
           }}
         >
           {(
@@ -286,12 +287,10 @@ function PluginsContent() {
               <button
                 key={tab.id}
                 type="button"
+                aria-pressed={active}
+                data-active={active ? "true" : undefined}
                 onClick={() => setFilter(tab.id)}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer"
-                style={{
-                  background: active ? "var(--aurora-send-bg)" : "transparent",
-                  color: active ? "var(--aurora-send-fg)" : "var(--aurora-fg2)",
-                }}
+                className="memento-segmented-pill px-3 py-1.5 rounded-lg text-xs whitespace-nowrap tabular-nums"
               >
                 {tab.label}
               </button>
@@ -300,7 +299,7 @@ function PluginsContent() {
         </div>
 
         <div className="flex items-center gap-2 text-xs text-[var(--aurora-fg3)]">
-          <Chip tone={readyCount > 0 ? "accent" : "neutral"}>已启用 {readyCount} 项</Chip>
+          <Chip tone={readyCount > 0 ? "accent" : "neutral"} className="tabular-nums">已启用 {readyCount} 项</Chip>
         </div>
       </div>
 
@@ -350,7 +349,8 @@ function PluginsContent() {
           return (
             <Glass
               key={plugin.id}
-              className="p-5 flex flex-col justify-between gap-4 transition-colors"
+              hover
+              className="p-5 flex flex-col justify-between gap-4"
               style={{
                 borderColor: isEditing ? "var(--aurora-accent)" : undefined,
               }}
@@ -363,7 +363,8 @@ function PluginsContent() {
                       style={{
                         background: "var(--aurora-accent-soft)",
                         color: "var(--aurora-accent)",
-                        border: "1px solid var(--aurora-border)",
+                        border: "1px solid var(--aurora-accent-border)",
+                        boxShadow: "var(--aurora-rim-top), 0 2px 6px -2px rgba(15, 23, 42, 0.08)",
                       }}
                     >
                       <Icon name={iconName} size={20} />
@@ -373,7 +374,7 @@ function PluginsContent() {
                         <h3 className="text-[15px] font-semibold text-[var(--aurora-fg1)] truncate">
                           {plugin.name}
                         </h3>
-                        <span className="text-[11px] font-mono text-[var(--aurora-fg4)]">
+                        <span className="text-[11px] font-mono tabular-nums text-[var(--aurora-fg4)]">
                           v{plugin.version}
                         </span>
                       </div>
@@ -463,7 +464,7 @@ function PluginsContent() {
 
       {/* Inline Configuration Panel */}
       {editingPlugin && (
-        <Glass className="mt-6 p-5 sm:p-6" style={{ borderColor: "var(--aurora-accent)" }}>
+        <Glass className="mt-6 p-5 sm:p-6 memento-pop-in" style={{ borderColor: "var(--aurora-accent)" }}>
           <div className="flex items-start justify-between gap-3 pb-4 mb-5 border-b border-[var(--aurora-border)]">
             <div>
               <h2 className="text-base font-semibold text-[var(--aurora-fg1)]">
@@ -556,7 +557,7 @@ function PluginsContent() {
                         ? "留空保持现有加密密钥不变，输入新值将覆盖"
                         : field.placeholder || ""
                     }
-                    className="w-full px-3.5 py-2.5 rounded-xl text-sm border border-[var(--aurora-border-strong)] bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg1)] outline-none focus:border-[var(--aurora-accent)]"
+                    className="w-full px-3.5 py-2.5 rounded-xl text-sm border border-[var(--aurora-border-strong)] bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg1)] shadow-[var(--aurora-inset-shadow)] outline-none focus:border-[var(--aurora-accent)] focus:shadow-[var(--aurora-inset-shadow),0_0_0_3px_var(--aurora-accent-soft)] transition-[border-color,box-shadow] duration-150"
                   />
                   {field.help && (
                     <p className="text-[11.5px] text-[var(--aurora-fg3)]">{field.help}</p>

@@ -413,7 +413,7 @@ export const AskComposer = memo(
         {/* Single-row borderless ghost toolbar below the hero textarea */}
         <div
           data-ask-composer-toolbar="true"
-          className="flex items-center justify-between gap-1.5 sm:gap-2 pt-1.5 border-t border-[var(--aurora-border)]/50 w-full min-w-0 box-border"
+          className="flex items-center justify-between gap-1.5 sm:gap-2 pt-1.5 border-t border-[var(--aurora-border)]/40 w-full min-w-0 box-border"
         >
           <div className="flex items-center min-w-0 flex-1 overflow-hidden">
             {toolbarLeftSlot}
@@ -487,9 +487,9 @@ export const AskComposer = memo(
                 }}
                 disabled={!canSend}
                 aria-label={isZh ? "追问" : "Follow up"}
-                className={`inline-flex items-center justify-center w-9 h-9 rounded-full shrink-0 border-0 transition-[background-color,opacity,transform] duration-150 ${
+                className={`inline-flex items-center justify-center w-9 h-9 rounded-full shrink-0 border-0 transition-[background-color,opacity,transform,box-shadow] duration-150 ${
                   canSend
-                    ? "bg-[var(--aurora-send-bg,#181C28)] hover:bg-[var(--aurora-send-bg-hover,#2A3042)] text-[var(--aurora-send-fg,#FFFFFF)] cursor-pointer active:scale-95"
+                    ? "bg-[var(--aurora-send-bg,#181C28)] hover:bg-[var(--aurora-send-bg-hover,#2A3042)] text-[var(--aurora-send-fg,#FFFFFF)] shadow-xs cursor-pointer active:scale-[0.94]"
                     : "bg-[var(--aurora-chip)] text-[var(--aurora-fg4)] opacity-70 cursor-not-allowed"
                 }`}
               >
@@ -504,7 +504,7 @@ export const AskComposer = memo(
                   onStop();
                 }}
                 aria-label={stopLabel}
-                className="inline-flex h-9 w-9 sm:w-auto px-0 sm:px-3 items-center justify-center gap-1.5 rounded-full font-semibold text-xs transition-[background-color,transform] duration-150 active:scale-95 cursor-pointer shrink-0"
+                className="inline-flex h-9 w-9 sm:w-auto px-0 sm:px-3 items-center justify-center gap-1.5 rounded-full font-semibold text-xs transition-[background-color,transform] duration-150 active:scale-[0.94] cursor-pointer shrink-0"
                 style={{
                   background: "var(--aurora-danger-soft)",
                   border: "1px solid color-mix(in srgb, var(--aurora-danger) 38%, transparent)",
@@ -524,9 +524,9 @@ export const AskComposer = memo(
                 }}
                 aria-label={isUploadingAttachments ? (isZh ? "上传中…" : "Uploading…") : sendLabel}
                 disabled={!canSend}
-                className={`inline-flex items-center justify-center w-9 h-9 rounded-full shrink-0 border-0 transition-[background-color,opacity,transform] duration-150 ${
+                className={`inline-flex items-center justify-center w-9 h-9 rounded-full shrink-0 border-0 transition-[background-color,opacity,transform,box-shadow] duration-150 ${
                   canSend
-                    ? "bg-[var(--aurora-send-bg,#181C28)] hover:bg-[var(--aurora-send-bg-hover,#2A3042)] text-[var(--aurora-send-fg,#FFFFFF)] cursor-pointer active:scale-95"
+                    ? "bg-[var(--aurora-send-bg,#181C28)] hover:bg-[var(--aurora-send-bg-hover,#2A3042)] text-[var(--aurora-send-fg,#FFFFFF)] shadow-xs cursor-pointer active:scale-[0.94]"
                     : "bg-[var(--aurora-chip)] text-[var(--aurora-fg4)] opacity-70 cursor-not-allowed"
                 }`}
               >

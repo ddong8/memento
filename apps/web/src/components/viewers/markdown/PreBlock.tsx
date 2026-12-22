@@ -111,30 +111,39 @@ export function PreBlock({ children, ...props }: ComponentProps<"pre"> & ExtraPr
   };
 
   return (
-    <div className="not-prose relative group/code my-3 rounded-xl overflow-hidden border border-[var(--aurora-border)] bg-[var(--aurora-code-bg)] shadow-xs">
+    <div
+      className="not-prose relative group/code my-3 rounded-xl overflow-hidden border border-[var(--aurora-border)] bg-[var(--aurora-code-bg)]"
+      style={{ boxShadow: "var(--aurora-code-shadow, 0 1px 2px rgba(15, 23, 42, 0.04))" }}
+    >
       <div className="flex items-center justify-between flex-wrap gap-1.5 px-3.5 py-1.5 bg-[var(--aurora-code-surface)] border-b border-[var(--aurora-border)] text-[11px] text-[var(--aurora-fg3)] font-mono select-none">
         <div className="flex items-center gap-2">
           {isDiff ? (
-            <span className="font-semibold text-emerald-500 flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-              DIFF / PATCH
+            <span className="font-semibold text-[var(--aurora-success)] flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-success)] shrink-0" aria-hidden="true" />
+              <span>DIFF / PATCH</span>
             </span>
           ) : (
-            <span className="font-semibold">{lang ? lang.toUpperCase() : "CODE"}</span>
+            <span className="font-semibold tracking-[0.03em] text-[var(--aurora-fg2)] flex items-center gap-1.5">
+              <span
+                className="w-1.5 h-1.5 rounded-full bg-[var(--aurora-fg4)] opacity-60 shrink-0"
+                aria-hidden="true"
+              />
+              <span>{lang ? lang.toUpperCase() : "CODE"}</span>
+            </span>
           )}
           {lineCount > 1 && (
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg4)]">
+            <span className="text-[10px] px-1.5 py-0.5 rounded-md border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg4)] tabular-nums">
               {fmt(m.lines, { count: lineCount })}
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           {isDiff && (
             <button
               type="button"
               onClick={handleCopyApply}
               aria-label={m.copyGitApplyAria}
-              className="memento-touch-target inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium text-emerald-500 hover:text-emerald-400 hover:bg-emerald-500/10 border border-emerald-500/20 transition-colors cursor-pointer"
+              className="memento-touch-target inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium text-[var(--aurora-success)] hover:bg-[var(--aurora-success-soft)] border border-[var(--aurora-border)] transition-[background-color,color,border-color,transform] duration-150 active:scale-95 cursor-pointer"
             >
               <Icon name={copiedApply ? "check" : "zap"} size={11} />
               <span>{copiedApply ? m.copiedCommand : m.copyGitApply}</span>
@@ -144,7 +153,11 @@ export function PreBlock({ children, ...props }: ComponentProps<"pre"> & ExtraPr
             type="button"
             onClick={() => setIsWrap((w) => !w)}
             aria-label={isWrap ? m.switchToSingleLine : m.switchToWrap}
-            className="memento-touch-target inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg2)] hover:bg-[var(--aurora-surface-mute)] transition-colors cursor-pointer"
+            className={`memento-touch-target inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] transition-[background-color,color,transform] duration-150 active:scale-95 cursor-pointer ${
+              isWrap
+                ? "text-[var(--aurora-fg2)] bg-[var(--aurora-surface-mute)]"
+                : "text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg2)] hover:bg-[var(--aurora-surface-mute)]"
+            }`}
           >
             <Icon name={isWrap ? "layers" : "arrow_right"} size={11} />
             <span>{isWrap ? m.wrap : m.singleLine}</span>
@@ -153,7 +166,11 @@ export function PreBlock({ children, ...props }: ComponentProps<"pre"> & ExtraPr
             type="button"
             onClick={handleCopy}
             aria-label={m.copyCodeAria}
-            className="memento-touch-target inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-surface-mute)] transition-colors cursor-pointer"
+            className={`memento-touch-target inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] transition-[background-color,color,transform] duration-150 active:scale-95 cursor-pointer ${
+              copied
+                ? "text-[var(--aurora-success)] bg-[var(--aurora-success-soft)] font-medium"
+                : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-surface-mute)]"
+            }`}
           >
             <Icon name={copied ? "check" : "copy"} size={11} />
             <span>{copied ? m.copied : m.copy}</span>

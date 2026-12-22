@@ -32,7 +32,7 @@ export function Glass({
       style={{
         padding,
         borderRadius: radius,
-        ...(accent ? { ["--aurora-card-shadow-hover" as never]: `0 1px 0 0 rgba(255,255,255,0.5) inset, 0 12px 36px -12px ${accent}` } : {}),
+        ...(accent ? { ["--aurora-card-shadow-hover" as never]: `var(--aurora-rim-top), 0 12px 32px -12px ${accent}` } : {}),
         ...style,
       }}
     >
@@ -53,11 +53,31 @@ interface ChipProps {
 
 export function Chip({ children, tone = "neutral", icon, style, className }: ChipProps) {
   const toneStyle: CSSProperties = {
-    neutral: { background: "var(--aurora-chip)", color: "var(--aurora-fg2)" },
-    accent: { background: "var(--aurora-accent-soft)", color: "var(--aurora-accent)" },
-    success: { background: "var(--aurora-success-soft)", color: "var(--aurora-success)" },
-    warn: { background: "var(--aurora-warn-soft)", color: "var(--aurora-warn)" },
-    danger: { background: "var(--aurora-danger-soft)", color: "var(--aurora-danger)" },
+    neutral: {
+      background: "var(--aurora-chip)",
+      color: "var(--aurora-fg2)",
+      border: "1px solid var(--aurora-border)",
+    },
+    accent: {
+      background: "var(--aurora-accent-soft)",
+      color: "var(--aurora-accent)",
+      border: "1px solid var(--aurora-accent-border)",
+    },
+    success: {
+      background: "var(--aurora-success-soft)",
+      color: "var(--aurora-success)",
+      border: "1px solid color-mix(in srgb, var(--aurora-success) 24%, transparent)",
+    },
+    warn: {
+      background: "var(--aurora-warn-soft)",
+      color: "var(--aurora-warn)",
+      border: "1px solid color-mix(in srgb, var(--aurora-warn) 24%, transparent)",
+    },
+    danger: {
+      background: "var(--aurora-danger-soft)",
+      color: "var(--aurora-danger)",
+      border: "1px solid color-mix(in srgb, var(--aurora-danger) 24%, transparent)",
+    },
   }[tone];
 
   return (
@@ -67,11 +87,13 @@ export function Chip({ children, tone = "neutral", icon, style, className }: Chi
         display: "inline-flex",
         alignItems: "center",
         gap: 5,
-        padding: "3px 10px",
+        padding: "3px 9px",
         fontSize: 11,
         fontWeight: 500,
+        lineHeight: 1.35,
         borderRadius: 9999,
         letterSpacing: "-0.005em",
+        fontVariantNumeric: "tabular-nums",
         ...toneStyle,
         ...style,
       }}
@@ -184,9 +206,9 @@ export function TopBar({ title, subtitle, right, keepMobileTitle = false }: TopB
           style={{
             margin: 0,
             fontSize: "clamp(19px, 2.2vw, 24px)",
-            fontWeight: 600,
+            fontWeight: 650,
             color: "var(--aurora-fg1)",
-            letterSpacing: "-0.025em",
+            letterSpacing: "-0.028em",
             lineHeight: 1.2,
           }}
         >
@@ -215,15 +237,49 @@ export function TopBar({ title, subtitle, right, keepMobileTitle = false }: TopB
 export function StatCard({ label, value, sub }: { label: string; value: number | string; sub?: string }) {
   const num = typeof value === "number" ? value.toLocaleString() : value;
   return (
-    <Glass padding="14px 16px" radius={14}>
-      <p style={{ fontSize: 12.5, color: "var(--aurora-fg3)", marginBottom: 6, fontWeight: 500, letterSpacing: "-0.005em" }}>
+    <Glass
+      padding="15px 17px"
+      radius={14}
+      style={{
+        boxShadow: "var(--aurora-rim-top), var(--aurora-card-shadow)",
+      }}
+    >
+      <p
+        style={{
+          fontSize: 12,
+          color: "var(--aurora-fg3)",
+          marginBottom: 8,
+          fontWeight: 500,
+          letterSpacing: "-0.005em",
+          lineHeight: 1.3,
+        }}
+      >
         {label}
       </p>
-      <p style={{ fontSize: 24, fontWeight: 600, color: "var(--aurora-fg1)", letterSpacing: "-0.03em", lineHeight: 1.08, fontVariantNumeric: "tabular-nums" }}>
+      <p
+        style={{
+          fontSize: 26,
+          fontWeight: 650,
+          color: "var(--aurora-fg1)",
+          letterSpacing: "-0.032em",
+          lineHeight: 1.06,
+          fontVariantNumeric: "tabular-nums",
+        }}
+      >
         {num}
       </p>
       {sub && (
-        <p style={{ fontSize: 12, color: "var(--aurora-fg4)", marginTop: 4, fontVariantNumeric: "tabular-nums" }}>{sub}</p>
+        <p
+          style={{
+            fontSize: 12,
+            color: "var(--aurora-fg4)",
+            marginTop: 6,
+            lineHeight: 1.35,
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          {sub}
+        </p>
       )}
     </Glass>
   );
@@ -240,7 +296,7 @@ export function ThemeToggle() {
       type="button"
       onClick={toggleTheme}
       aria-label={theme === "dark" ? "切换浅色主题" : "切换深色主题"}
-      className="aurora-btn aurora-btn-sm aurora-btn-glass"
+      className="aurora-btn aurora-btn-sm aurora-btn-glass memento-theme-toggle"
       style={{
         width: 32,
         height: 32,
@@ -262,35 +318,16 @@ export function SkinPicker() {
     { id: "baseline", label: "Baseline" },
   ];
   return (
-    <div
-      style={{
-        display: "inline-flex",
-        padding: 3,
-        gap: 2,
-        background: "var(--aurora-chip)",
-        border: "1px solid var(--aurora-border)",
-        borderRadius: "var(--aurora-radius-btn, 9px)",
-      }}
-    >
+    <div className="memento-segmented-track">
       {items.map((it) => {
         const active = skin === it.id;
         return (
           <button
             key={it.id}
+            type="button"
+            aria-pressed={active}
             onClick={() => setSkin(it.id)}
-            style={{
-              padding: "5px 10px",
-              fontSize: 12,
-              fontWeight: active ? 600 : 500,
-              letterSpacing: "-0.005em",
-              border: 0,
-              cursor: "pointer",
-              background: active ? "var(--aurora-surface-solid)" : "transparent",
-              color: active ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
-              borderRadius: 6,
-              boxShadow: active ? "0 1px 2px rgba(17,17,24,0.08)" : "none",
-              transition: "background-color 160ms ease, color 160ms ease, box-shadow 160ms ease",
-            }}
+            className="memento-segmented-pill"
           >
             {it.label}
           </button>

@@ -178,11 +178,11 @@ export const ThinkingBlock = memo(function ThinkingBlock({
   return (
     <>
       <div
-        className="transition-all duration-300"
+        className="transition-[border-color,background-color] duration-200"
         style={{
           width: "100%",
           marginBottom: 10,
-          borderRadius: 10,
+          borderRadius: 12,
           // No colored left rule (user 11-16: the purple bar Antigravity added doesn't look good)
           border: "1px solid var(--aurora-border)",
           background: "var(--aurora-thinking-header)",
@@ -197,13 +197,13 @@ export const ThinkingBlock = memo(function ThinkingBlock({
             setUserToggled(true);
             setManualExpanded(!expanded);
           }}
-          className="group/pill hover:opacity-90 transition-opacity"
+          className="group/pill hover:bg-[var(--aurora-chip)]/60 transition-colors duration-150"
           style={{
             width: "100%",
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            padding: "6px 10px",
+            padding: "7px 12px",
             background: "transparent",
             border: "none",
             cursor: "pointer",
@@ -242,8 +242,8 @@ export const ThinkingBlock = memo(function ThinkingBlock({
             className="thinking-scroll-content"
             style={{
               width: "100%",
-              borderTop: "1px solid var(--aurora-border)",
-              padding: "10px 12px",
+              borderTop: "1px solid color-mix(in srgb, var(--aurora-border) 85%, transparent)",
+              padding: "11px 14px",
               background: "var(--aurora-thinking-bg)",
               fontSize: 14,
               lineHeight: 1.65,
@@ -383,9 +383,11 @@ export const UserBubble = memo(function UserBubble({
         style={{
           // Clean neutral user message surface without loud purple tint, gradients or clipped corners
           background: "var(--aurora-user-bubble)",
+          border: "1px solid var(--aurora-user-bubble-border)",
+          boxShadow: "var(--aurora-rim-top, none), var(--aurora-bubble-bevel)",
           color: "var(--aurora-fg1)",
-          padding: "8px 12px",
-          borderRadius: 12,
+          padding: "9px 14px",
+          borderRadius: 16,
           maxWidth: "min(96%, 720px)",
           fontSize: 14,
           lineHeight: 1.65,
@@ -410,7 +412,7 @@ export const UserBubble = memo(function UserBubble({
             {images.map((imgUrl, idx) => (
               <div
                 key={idx}
-                className="group/img relative overflow-hidden rounded-xl border border-white/20 shadow-md cursor-zoom-in transition-all hover:border-[var(--aurora-accent)] hover:shadow-lg hover:scale-[1.01]"
+                className="group/img relative overflow-hidden rounded-xl border border-white/20 shadow-md cursor-zoom-in transition-[border-color,box-shadow,transform] duration-150 hover:border-[var(--aurora-accent)] hover:shadow-lg hover:scale-[1.01]"
                 style={{
                   maxWidth: images.length === 1 ? "100%" : 240,
                   maxHeight: 280,
@@ -717,9 +719,11 @@ const FollowUpBubble = memo(function FollowUpBubble({
         data-followup-bubble={role}
         style={{
           background: "var(--aurora-user-bubble)",
+          border: "1px solid var(--aurora-user-bubble-border)",
+          boxShadow: "var(--aurora-rim-top, none), var(--aurora-bubble-bevel)",
           color: "var(--aurora-fg1)",
-          padding: "9px 13px",
-          borderRadius: 12,
+          padding: "9px 14px",
+          borderRadius: 14,
           maxWidth: "min(90%, 640px)",
           minWidth: 0,
           fontSize: 14,

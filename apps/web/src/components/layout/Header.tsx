@@ -111,23 +111,14 @@ export default function Header({ onMenuToggle, className = "" }: { onMenuToggle:
 
         {/* Current Section Title (Mobile & Desktop) */}
         <div className="flex items-center gap-2 min-w-0">
-          <div
-            style={{
-              width: 28,
-              height: 28,
-              borderRadius: 7,
-              background: "var(--aurora-chip)",
-              border: "1px solid var(--aurora-border)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              flexShrink: 0,
-            }}
-          >
-            <Icon name={pageMeta.icon} size={16} style={{ color: "var(--aurora-fg2)" }} strokeWidth={1.9} />
-          </div>
+          <Icon
+            name={pageMeta.icon}
+            size={16.5}
+            style={{ color: "var(--aurora-fg3)", flexShrink: 0 }}
+            strokeWidth={1.85}
+          />
           <span
-            className="truncate text-[14px] sm:text-[15px]"
+            className="truncate text-[14px] sm:text-[14.5px]"
             style={{
               fontWeight: 600,
               color: "var(--aurora-fg1)",

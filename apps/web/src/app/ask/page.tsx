@@ -1187,8 +1187,7 @@ function AskPageContent() {
                       onClick={toggleConfigCollapsed}
                       aria-expanded={true}
                       aria-label={isZh ? "收起完整配置面板" : "Collapse configuration panel"}
-                      className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11.5px] font-medium text-[var(--aurora-fg2)] bg-[var(--aurora-chip)] hover:text-[var(--aurora-fg1)] transition-colors cursor-pointer"
-                      style={{ border: "none" }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[var(--aurora-fg2)] bg-[var(--aurora-chip)] border border-[var(--aurora-border)] hover:border-[var(--aurora-border-strong)] hover:text-[var(--aurora-fg1)] transition-[background-color,color,border-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
                     >
                       <Icon name="sliders" size={12.5} />
                       <span>{isZh ? "收起高级配置" : "Hide Config"}</span>
@@ -1203,13 +1202,12 @@ function AskPageContent() {
                 style={{ maxHeight: viewportBottomOffset > 0 ? "40dvh" : "min(72dvh, 760px)" }}
               >
                 {!isConfigCollapsed && (
-                  <div className="w-full max-w-full min-w-0 overflow-x-hidden box-border pt-2.5 mt-2 border-t border-[var(--aurora-border)]/60">
+                  <div className="w-full max-w-full min-w-0 overflow-x-hidden box-border pt-2.5 mt-2 border-t border-[var(--aurora-border)]/50">
                     <AskModeSelectorBar
                       modes={availableModes}
                       executionMode={executionMode}
                       configLocked={configLocked}
                       onSelectMode={handleSelectMode}
-                      onToggleCollapse={toggleConfigCollapsed}
                       isZh={isZh}
                     />
 

@@ -28,7 +28,7 @@ export function AskDragDropSurface({
 }) {
   return (
     <div
-      className="ask-footer-card relative w-full max-w-full min-w-0 box-border rounded-[16px] border border-[var(--aurora-border-strong)] px-3 pt-2.5 pb-2 sm:px-4 sm:pt-3 sm:pb-2.5 transition-[border-color,background-color,box-shadow] duration-150 focus-within:border-[var(--aurora-fg3)]"
+      className="ask-footer-card relative w-full max-w-full min-w-0 box-border rounded-[20px] border border-[var(--aurora-border-strong)] px-3.5 pt-3 pb-2.5 sm:px-4 sm:pt-3.5 sm:pb-2.5 transition-[border-color,background-color,box-shadow] duration-150"
       style={
         isDraggingOver
           ? {
@@ -70,7 +70,7 @@ export function AskDragDropSurface({
           style={{
             position: "absolute",
             inset: 0,
-            borderRadius: 15,
+            borderRadius: 19,
             background: "var(--aurora-accent-soft)",
             backdropFilter: "blur(3px)",
             display: "flex",
@@ -110,7 +110,7 @@ export function AskModeSelectorBar({
   configLocked: boolean;
   getModeQuotaSummary?: (mode: ExecutionMode) => { label: string } | null;
   onSelectMode: (mode: ExecutionMode) => void;
-  onToggleCollapse: () => void;
+  onToggleCollapse?: () => void;
   isZh: boolean;
 }) {
   return (
@@ -131,11 +131,15 @@ export function AskModeSelectorBar({
         style={{
           display: "flex",
           alignItems: "center",
-          gap: 6,
+          gap: 3,
           overflowX: "auto",
-          maxWidth: "calc(100% - 75px)",
+          maxWidth: onToggleCollapse ? "calc(100% - 75px)" : "100%",
           flex: 1,
-          paddingBottom: 2,
+          background: "var(--aurora-surface-mute)",
+          border: "1px solid var(--aurora-border)",
+          boxShadow: "var(--aurora-inset-shadow, inset 0 1px 2px rgba(0,0,0,0.05))",
+          borderRadius: 11,
+          padding: 3,
           scrollbarWidth: "none",
           WebkitOverflowScrolling: "touch",
           touchAction: "pan-x",
@@ -156,17 +160,20 @@ export function AskModeSelectorBar({
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 5.5,
-                background: isSelected ? "var(--aurora-nav-active-bg, var(--aurora-chip))" : "transparent",
+                background: isSelected ? "var(--aurora-surface-solid)" : "transparent",
                 border: "1px solid",
                 borderColor: isSelected ? "var(--aurora-border-strong)" : "transparent",
+                boxShadow: isSelected
+                  ? "var(--aurora-rim-top, none), 0 1px 2px rgba(0,0,0,0.08)"
+                  : "none",
                 borderRadius: 8,
-                padding: "5px 9px",
-                minHeight: 30,
+                padding: "4px 10px",
+                minHeight: 28,
                 fontSize: 11.5,
                 fontWeight: isSelected ? 600 : 500,
-                color: isSelected ? "var(--aurora-nav-active-fg, var(--aurora-fg1))" : "var(--aurora-fg2)",
+                color: isSelected ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
                 cursor: configLocked ? "default" : "pointer",
-                transition: "background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease",
+                transition: "background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease",
                 whiteSpace: "nowrap",
                 flexShrink: 0,
               }}
@@ -182,7 +189,7 @@ export function AskModeSelectorBar({
                 <Icon
                   name={m.icon || "sparkles"}
                   size={12.5}
-                  style={{ color: isSelected ? "var(--aurora-nav-active-fg, var(--aurora-fg1))" : "var(--aurora-fg3)" }}
+                  style={{ color: isSelected ? "var(--aurora-fg1)" : "var(--aurora-fg3)" }}
                 />
               )}
               <span>{m.label}</span>
@@ -191,29 +198,31 @@ export function AskModeSelectorBar({
         })}
       </div>
 
-      <button
-        type="button"
-        onClick={onToggleCollapse}
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: 3,
-          background: "var(--aurora-chip)",
-          border: "1px solid var(--aurora-border)",
-          borderRadius: 8,
-          padding: "3px 8px",
-          color: "var(--aurora-fg3)",
-          fontSize: 11.5,
-          fontWeight: 500,
-          cursor: "pointer",
-          flexShrink: 0,
-          transition: "all 0.15s ease",
-        }}
-        aria-label={isZh ? "收起配置面板，释放聊天区域" : "Collapse configuration panel"}
-      >
-        <Icon name="chevron_up" size={12} />
-        <span>{isZh ? "收起" : "Collapse"}</span>
-      </button>
+      {onToggleCollapse && (
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 3,
+            background: "var(--aurora-chip)",
+            border: "1px solid var(--aurora-border)",
+            borderRadius: 8,
+            padding: "3px 8px",
+            color: "var(--aurora-fg3)",
+            fontSize: 11.5,
+            fontWeight: 500,
+            cursor: "pointer",
+            flexShrink: 0,
+            transition: "background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease",
+          }}
+          aria-label={isZh ? "收起配置面板，释放聊天区域" : "Collapse configuration panel"}
+        >
+          <Icon name="chevron_up" size={12} />
+          <span>{isZh ? "收起" : "Collapse"}</span>
+        </button>
+      )}
     </div>
   );
 }

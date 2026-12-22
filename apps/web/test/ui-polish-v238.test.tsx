@@ -367,4 +367,39 @@ describe("v1.0.238 UI, UX & Palette Polish", () => {
     expect(readSrc("components/ask/history/HistoryDrawerHeader.tsx")).not.toContain("var(--aurora-accent)");
     expect(readSrc("components/ask/history/ConversationItem.tsx")).not.toContain("var(--aurora-accent)");
   });
+
+  it("enforces v1.0.241 4-tier tactile elevation tokens, physical keycaps, segmented tracks, borderless header, and popover micro-motion", () => {
+    const css = readSrc("app/globals.css");
+    for (const token of [
+      "--aurora-rim-top:",
+      "--aurora-surface-elevated:",
+      "--aurora-inset-shadow:",
+      "--aurora-composer-shadow:",
+      "--aurora-composer-shadow-focus:",
+      "--aurora-popover-shadow:",
+      "--aurora-code-shadow:",
+    ]) {
+      expect(css, `Missing token ${token}`).toContain(token);
+    }
+    expect(css).toContain(".memento-pop-in");
+    expect(css).toContain(".memento-kbd");
+    expect(css).toContain(".memento-segmented-track");
+    expect(css).toContain(".memento-segmented-pill");
+
+    // Sidebar recessed search & physical keycap + active indicator rail
+    const sidebar = readSrc("components/layout/Sidebar.tsx");
+    expect(sidebar).toContain("memento-kbd");
+    expect(sidebar).toContain("--aurora-inset-shadow");
+
+    // Ask composer rounded-[20px] shell & recessed mode selector track
+    const footerParts = readSrc("components/ask/AskFooterParts.tsx");
+    expect(footerParts).toContain("rounded-[20px]");
+    expect(footerParts).toContain("--aurora-inset-shadow");
+
+    // Floating overlays carry tactile pop-in entrance
+    expect(readSrc("components/UserMenu.tsx")).toContain("memento-pop-in");
+    expect(readSrc("components/CommandPalette.tsx")).toContain("memento-pop-in");
+    expect(readSrc("components/ui/CustomSelect.tsx")).toContain("memento-pop-in");
+    expect(readSrc("components/ui/ConfirmDialog.tsx")).toContain("memento-pop-in");
+  });
 });

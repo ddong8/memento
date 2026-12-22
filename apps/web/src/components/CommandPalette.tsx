@@ -595,16 +595,8 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
   return (
     <div
       onClick={closePalette}
+      className="fixed inset-0 z-[300] flex items-start justify-center bg-black/45 backdrop-blur-[2px]"
       style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 300,
-        background: "rgba(0,0,0,0.52)",
-        backdropFilter: "blur(5px)",
-        WebkitBackdropFilter: "blur(5px)",
-        display: "flex",
-        alignItems: "flex-start",
-        justifyContent: "center",
         padding: "min(10dvh, 80px) 16px calc(16px + var(--memento-tabbar-inset, 0px))",
       }}
     >
@@ -614,18 +606,10 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
         aria-modal="true"
         aria-label={isZh ? "命令面板与全局搜索" : "Command Palette"}
         onClick={(e) => e.stopPropagation()}
-        className="memento-popover-solid"
+        className="memento-popover-solid memento-pop-in w-full max-w-[680px] rounded-[20px] overflow-hidden border border-[var(--aurora-border-strong)] flex flex-col"
         style={{
-          width: "100%",
-          maxWidth: 680,
-          borderRadius: 20,
-          overflow: "hidden",
           padding: 0,
           maxHeight: "min(76dvh, calc(100dvh - 96px - var(--memento-tabbar-inset, 0px)))",
-          display: "flex",
-          flexDirection: "column",
-          border: "1px solid var(--aurora-border-strong)",
-          boxShadow: "0 24px 64px -12px rgba(15, 10, 40, 0.34), 0 4px 16px -4px rgba(15, 10, 40, 0.12)",
           background: "var(--aurora-surface-solid)",
         }}
       >
@@ -777,10 +761,13 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                       display: "flex",
                       alignItems: "center",
                       gap: 12,
-                      padding: "8px 18px",
+                      margin: "0 8px",
+                      padding: "8px 10px",
+                      borderRadius: 10,
+                      border: isSelected ? "1px solid var(--aurora-border)" : "1px solid transparent",
                       cursor: "pointer",
                       background: isSelected ? "var(--aurora-nav-active-bg)" : "transparent",
-                      transition: "background 0.1s ease",
+                      transition: "background-color 120ms ease, border-color 120ms ease",
                     }}
                   >
                     <div
@@ -794,7 +781,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                         justifyContent: "center",
                         flexShrink: 0,
                         color: isSelected ? "var(--aurora-send-fg)" : "var(--aurora-fg2)",
-                        transition: "all 0.12s ease",
+                        transition: "background-color 120ms ease, color 120ms ease",
                       }}
                     >
                       <Icon name="message" size={14} />
@@ -804,12 +791,13 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                         {label}
                       </div>
                       {metaParts.length > 0 && (
-                        <div style={{ fontSize: 11.5, color: "var(--aurora-fg4)" }} className="truncate">
+                        <div style={{ fontSize: 11.5, color: "var(--aurora-fg4)" }} className="truncate tabular-nums">
                           {metaParts.join(" · ")}
                         </div>
                       )}
                     </div>
                     <span
+                      className="tabular-nums"
                       style={{
                         fontSize: 11,
                         padding: "2px 7px",
@@ -856,10 +844,13 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                       display: "flex",
                       alignItems: "center",
                       gap: 12,
-                      padding: "9px 18px",
+                      margin: "0 8px",
+                      padding: "8px 10px",
+                      borderRadius: 10,
+                      border: isSelected ? "1px solid var(--aurora-border)" : "1px solid transparent",
                       cursor: "pointer",
                       background: isSelected ? "var(--aurora-nav-active-bg)" : "transparent",
-                      transition: "background 0.1s ease",
+                      transition: "background-color 120ms ease, border-color 120ms ease",
                     }}
                   >
                     <div
@@ -873,7 +864,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                         justifyContent: "center",
                         flexShrink: 0,
                         color: isSelected ? "var(--aurora-send-fg)" : "var(--aurora-fg2)",
-                        transition: "all 0.12s ease",
+                        transition: "background-color 120ms ease, color 120ms ease",
                       }}
                     >
                       <Icon name={action.icon as IconName} size={15} />
@@ -888,6 +879,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                     </div>
                     {action.badge && (
                       <span
+                        className="tabular-nums"
                         style={{
                           fontSize: 11,
                           padding: "2px 7px",
@@ -935,10 +927,13 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                       display: "flex",
                       alignItems: "center",
                       gap: 12,
-                      padding: "9px 18px",
+                      margin: "0 8px",
+                      padding: "8px 10px",
+                      borderRadius: 10,
+                      border: isSelected ? "1px solid var(--aurora-border)" : "1px solid transparent",
                       cursor: "pointer",
                       background: isSelected ? "var(--aurora-nav-active-bg)" : "transparent",
-                      transition: "background 0.1s ease",
+                      transition: "background-color 120ms ease, border-color 120ms ease",
                     }}
                   >
                     <div
@@ -952,7 +947,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                         justifyContent: "center",
                         flexShrink: 0,
                         color: isSelected ? "var(--aurora-send-fg)" : "var(--aurora-fg2)",
-                        transition: "all 0.12s ease",
+                        transition: "background-color 120ms ease, color 120ms ease",
                       }}
                     >
                       <Icon name={jump.icon as IconName} size={15} />
@@ -966,6 +961,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                       </div>
                     </div>
                     <span
+                      className="tabular-nums"
                       style={{
                         fontSize: 11,
                         padding: "2px 7px",
@@ -986,7 +982,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
 
           {/* Ask AI Prompt Card (when query typed) */}
           {cleanQ && (
-            <div style={{ margin: "4px 0 8px 0" }}>
+            <div style={{ margin: "6px 0 8px 0" }}>
               {(() => {
                 const idx = runningFlatIndex++;
                 const isSelected = active === idx;
@@ -999,12 +995,13 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                       display: "flex",
                       alignItems: "center",
                       gap: 12,
-                      padding: "11px 18px",
+                      margin: "0 8px",
+                      padding: "10px 10px",
+                      borderRadius: 12,
                       cursor: "pointer",
                       background: isSelected ? "var(--aurora-nav-active-bg)" : "var(--aurora-chip)",
-                      borderTop: "1px solid var(--aurora-border)",
-                      borderBottom: "1px solid var(--aurora-border)",
-                      transition: "background .12s",
+                      border: isSelected ? "1px solid var(--aurora-border-strong)" : "1px solid var(--aurora-border)",
+                      transition: "background-color 120ms ease, border-color 120ms ease",
                     }}
                   >
                     <div
@@ -1036,7 +1033,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                         fontSize: 11,
                         padding: "2px 8px",
                         borderRadius: 6,
-                        background: "var(--aurora-chip)",
+                        background: "var(--aurora-surface-solid)",
                         border: "1px solid var(--aurora-border)",
                         color: "var(--aurora-fg2)",
                         whiteSpace: "nowrap",
@@ -1078,9 +1075,13 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                       display: "flex",
                       alignItems: "flex-start",
                       gap: 12,
-                      padding: "9px 18px",
+                      margin: "0 8px",
+                      padding: "8px 10px",
+                      borderRadius: 10,
+                      border: isSelected ? "1px solid var(--aurora-border)" : "1px solid transparent",
                       cursor: "pointer",
                       background: isSelected ? "var(--aurora-nav-active-bg)" : "transparent",
+                      transition: "background-color 120ms ease, border-color 120ms ease",
                     }}
                   >
                     <ToolGlyph id={h.tool_id} size={22} />
@@ -1157,12 +1158,15 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                     display: "flex",
                     alignItems: "center",
                     gap: 8,
-                    padding: "10px 18px",
+                    margin: "4px 8px 0",
+                    padding: "8px 10px",
+                    borderRadius: 10,
                     cursor: "pointer",
-                    borderTop: "1px solid var(--aurora-border)",
+                    border: isSelected ? "1px solid var(--aurora-border)" : "1px solid transparent",
                     fontSize: 12.5,
                     color: "var(--aurora-fg2)",
                     background: isSelected ? "var(--aurora-nav-active-bg)" : "transparent",
+                    transition: "background-color 120ms ease, border-color 120ms ease",
                   }}
                 >
                   <Icon name="grid" size={13} />
@@ -1173,22 +1177,30 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
           )}
         </div>
 
-        {/* Footer shortcuts helper */}
+        {/* Footer shortcuts helper with tactile physical keycaps */}
         <div
-          style={{
-            padding: "9px 18px",
-            borderTop: "1px solid var(--aurora-border)",
-            fontSize: 11,
-            color: "var(--aurora-fg4)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 8,
-          }}
+          className="flex items-center justify-between gap-2 px-4 py-2.5 border-t border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)]/60 text-[11px] text-[var(--aurora-fg4)]"
         >
-          <span className="truncate">{t.palette.hint}</span>
-          <span className="hidden sm:inline shrink-0" style={{ opacity: 0.75 }}>
-            {isZh ? "分层指令中心 · Esc 关闭" : "Command Center · Esc to close"}
+          <div className="hidden sm:flex items-center gap-3.5 min-w-0">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-0.5">
+                <kbd className="memento-kbd">↑</kbd>
+                <kbd className="memento-kbd">↓</kbd>
+              </span>
+              <span>{isZh ? "选择" : "Navigate"}</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <kbd className="memento-kbd">↵</kbd>
+              <span>{isZh ? "执行" : "Open"}</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <kbd className="memento-kbd">ESC</kbd>
+              <span>{isZh ? "关闭" : "Close"}</span>
+            </span>
+          </div>
+          <span className="sm:hidden truncate">{t.palette.hint}</span>
+          <span className="hidden sm:inline shrink-0 tabular-nums" style={{ opacity: 0.8 }}>
+            {isZh ? `${flatItems.length} 项可用 · 分层指令中心` : `${flatItems.length} items · Command Center`}
           </span>
           <button
             type="button"

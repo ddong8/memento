@@ -144,6 +144,7 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   --aurora-glow4: transparent;
   --aurora-surface: rgba(255, 255, 255, 0.88);
   --aurora-surface-solid: #FFFFFF;
+  --aurora-surface-elevated: #FFFFFF;
   --aurora-surface-mute: #F4F5F8;
   --aurora-sidebar: #F5F6F9;
   --aurora-border: rgba(20, 24, 36, 0.085);
@@ -175,28 +176,50 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   --aurora-send-fg: #FFFFFF;
   --aurora-avatar-bg: #262C3D;
   --aurora-avatar-fg: #FFFFFF;
+  --aurora-rim-top: inset 0 1px 0 0 rgba(255, 255, 255, 0.90);
+  --aurora-inset-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.055);
   --aurora-card-shadow:
-    0 1px 2px rgba(15, 23, 42, 0.04),
-    0 6px 20px -12px rgba(15, 23, 42, 0.08),
-    0 0 0 1px rgba(15, 23, 42, 0.04);
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.90),
+    0 1px 2px rgba(15, 23, 42, 0.045),
+    0 6px 18px -10px rgba(15, 23, 42, 0.085);
   --aurora-card-shadow-hover:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.96),
     0 2px 6px rgba(15, 23, 42, 0.06),
-    0 14px 30px -14px rgba(15, 23, 42, 0.12),
-    0 0 0 1px rgba(15, 23, 42, 0.06);
+    0 14px 28px -12px rgba(15, 23, 42, 0.13);
+  --aurora-composer-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.92),
+    0 1px 2px rgba(15, 23, 42, 0.05),
+    0 8px 24px -10px rgba(15, 23, 42, 0.10),
+    0 20px 44px -24px rgba(15, 23, 42, 0.08);
+  --aurora-composer-shadow-focus:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.96),
+    0 0 0 1px rgba(20, 24, 36, 0.08),
+    0 2px 6px rgba(15, 23, 42, 0.06),
+    0 12px 30px -12px rgba(15, 23, 42, 0.13);
+  --aurora-popover-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.92),
+    0 1px 3px rgba(15, 23, 42, 0.06),
+    0 12px 32px -8px rgba(15, 23, 42, 0.14),
+    0 24px 56px -18px rgba(15, 23, 42, 0.10);
+  --aurora-code-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.80),
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 4px 12px -4px rgba(15, 23, 42, 0.06);
   --aurora-blur: blur(28px) saturate(185%);
   --aurora-blur-heavy: blur(34px) saturate(190%);
   --aurora-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
   --aurora-bubble-bevel:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.78),
-    0 2px 8px -2px rgba(24, 18, 42, 0.06);
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.82),
+    0 1px 3px rgba(15, 23, 42, 0.05),
+    0 4px 10px -4px rgba(15, 23, 42, 0.06);
   --aurora-radius-card: 16px;
   --aurora-radius-btn: 10px;
   --aurora-btn-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.14),
-    0 1px 3px rgba(15, 23, 42, 0.16);
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.16),
+    0 1px 2px rgba(15, 23, 42, 0.18);
   --aurora-btn-shadow-hover:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.18),
-    0 4px 12px -2px rgba(15, 23, 42, 0.24);
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.22),
+    0 4px 12px -2px rgba(15, 23, 42, 0.26);
   --text-heading: 15px;
   --text-body: 14px;
   --text-sm: 12.5px;
@@ -213,6 +236,7 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   --aurora-glow4: transparent;
   --aurora-surface: rgba(25, 29, 42, 0.78);
   --aurora-surface-solid: #191D2A;
+  --aurora-surface-elevated: #1E2333;
   --aurora-surface-mute: #1C202E;
   --aurora-sidebar: #0D1018;
   --aurora-border: rgba(255, 255, 255, 0.10);
@@ -244,25 +268,44 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   --aurora-send-fg: #111520;
   --aurora-avatar-bg: #2C3347;
   --aurora-avatar-fg: #F5F6FA;
+  --aurora-rim-top: inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+  --aurora-inset-shadow: inset 0 1px 2.5px rgba(0, 0, 0, 0.34);
   --aurora-card-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.12),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.04),
-    0 22px 52px -22px rgba(0, 0, 0, 0.72),
-    0 4px 16px -4px rgba(0, 0, 0, 0.42);
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.08),
+    0 1px 2px rgba(0, 0, 0, 0.40),
+    0 12px 28px -14px rgba(0, 0, 0, 0.54);
   --aurora-card-shadow-hover:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.18),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.07),
-    0 28px 60px -22px rgba(98, 70, 201, 0.32),
-    0 6px 20px -4px rgba(0, 0, 0, 0.48);
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.13),
+    0 3px 10px -2px rgba(0, 0, 0, 0.48),
+    0 18px 36px -14px rgba(0, 0, 0, 0.62);
+  --aurora-composer-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.09),
+    0 1px 2px rgba(0, 0, 0, 0.44),
+    0 10px 28px -10px rgba(0, 0, 0, 0.56),
+    0 24px 48px -24px rgba(0, 0, 0, 0.42);
+  --aurora-composer-shadow-focus:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.14),
+    0 0 0 1px rgba(255, 255, 255, 0.09),
+    0 2px 8px rgba(0, 0, 0, 0.48),
+    0 14px 36px -12px rgba(0, 0, 0, 0.62);
+  --aurora-popover-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.09),
+    0 2px 6px rgba(0, 0, 0, 0.45),
+    0 16px 40px -10px rgba(0, 0, 0, 0.64),
+    0 28px 64px -18px rgba(0, 0, 0, 0.52);
+  --aurora-code-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.06),
+    0 1px 2px rgba(0, 0, 0, 0.36),
+    0 6px 16px -6px rgba(0, 0, 0, 0.46);
   --aurora-bubble-bevel:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.10),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.09),
     0 2px 10px rgba(0, 0, 0, 0.28);
   --aurora-btn-shadow:
     inset 0 1px 0 0 rgba(255, 255, 255, 0.16),
-    0 2px 8px -2px rgba(0, 0, 0, 0.42);
+    0 1px 3px rgba(0, 0, 0, 0.38);
   --aurora-btn-shadow-hover:
     inset 0 1px 0 0 rgba(255, 255, 255, 0.22),
-    0 6px 16px -4px rgba(86, 72, 184, 0.42);
+    0 5px 14px -3px rgba(0, 0, 0, 0.50);
 }
 
 /* Arc Light (paper minimalist) */
@@ -276,6 +319,7 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   --aurora-glow4: transparent;
   --aurora-surface: #FFFFFF;
   --aurora-surface-solid: #FFFFFF;
+  --aurora-surface-elevated: #FFFFFF;
   --aurora-surface-mute: #F4F4F0;
   --aurora-sidebar: #F6F5F1;
   --aurora-border: rgba(0, 0, 0, 0.075);
@@ -307,14 +351,45 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   --aurora-send-fg: #FFFFFF;
   --aurora-avatar-bg: #292524;
   --aurora-avatar-fg: #FFFFFF;
-  --aurora-card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 20px -12px rgba(15, 23, 42, 0.08);
-  --aurora-card-shadow-hover: 0 2px 6px rgba(15, 23, 42, 0.06), 0 12px 26px -12px rgba(15, 23, 42, 0.11);
+  --aurora-rim-top: inset 0 1px 0 0 rgba(255, 255, 255, 0.90);
+  --aurora-inset-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.055);
+  --aurora-card-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.90),
+    0 1px 2px rgba(20, 18, 14, 0.045),
+    0 6px 18px -10px rgba(20, 18, 14, 0.08);
+  --aurora-card-shadow-hover:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.96),
+    0 2px 6px rgba(20, 18, 14, 0.06),
+    0 12px 26px -12px rgba(20, 18, 14, 0.12);
+  --aurora-composer-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.92),
+    0 1px 2px rgba(20, 18, 14, 0.05),
+    0 8px 24px -10px rgba(20, 18, 14, 0.095),
+    0 20px 44px -24px rgba(20, 18, 14, 0.075);
+  --aurora-composer-shadow-focus:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.96),
+    0 0 0 1px rgba(20, 18, 14, 0.08),
+    0 2px 6px rgba(20, 18, 14, 0.06),
+    0 12px 30px -12px rgba(20, 18, 14, 0.12);
+  --aurora-popover-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.92),
+    0 1px 3px rgba(20, 18, 14, 0.06),
+    0 12px 32px -8px rgba(20, 18, 14, 0.13),
+    0 24px 56px -18px rgba(20, 18, 14, 0.09);
+  --aurora-code-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.80),
+    0 1px 2px rgba(20, 18, 14, 0.04),
+    0 4px 12px -4px rgba(20, 18, 14, 0.06);
   --aurora-blur: none;
   --aurora-blur-heavy: none;
   --aurora-radius-card: 12px;
   --aurora-radius-btn: 8px;
-  --aurora-btn-shadow: none;
-  --aurora-btn-shadow-hover: 0 2px 8px -2px rgba(20, 18, 14, 0.24);
+  --aurora-btn-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.14),
+    0 1px 2px rgba(20, 18, 14, 0.14);
+  --aurora-btn-shadow-hover:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.20),
+    0 3px 10px -2px rgba(20, 18, 14, 0.24);
 }
 
 /* Arc Dark */
@@ -328,6 +403,7 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   --aurora-glow4: transparent;
   --aurora-surface: #141413;
   --aurora-surface-solid: #141413;
+  --aurora-surface-elevated: #1B1B19;
   --aurora-surface-mute: #1C1C1A;
   --aurora-sidebar: #090908;
   --aurora-border: rgba(255, 255, 255, 0.075);
@@ -359,14 +435,45 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   --aurora-send-fg: #111110;
   --aurora-avatar-bg: #2C2B29;
   --aurora-avatar-fg: #F5F5F2;
-  --aurora-card-shadow: 0 1px 0 rgba(255, 255, 255, 0.02);
-  --aurora-card-shadow-hover: 0 4px 16px -4px rgba(0, 0, 0, 0.5);
+  --aurora-rim-top: inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+  --aurora-inset-shadow: inset 0 1px 2.5px rgba(0, 0, 0, 0.34);
+  --aurora-card-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.07),
+    0 1px 2px rgba(0, 0, 0, 0.42),
+    0 10px 24px -12px rgba(0, 0, 0, 0.54);
+  --aurora-card-shadow-hover:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.12),
+    0 3px 10px -2px rgba(0, 0, 0, 0.48),
+    0 16px 32px -12px rgba(0, 0, 0, 0.62);
+  --aurora-composer-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.08),
+    0 1px 2px rgba(0, 0, 0, 0.46),
+    0 10px 28px -10px rgba(0, 0, 0, 0.58),
+    0 24px 48px -24px rgba(0, 0, 0, 0.44);
+  --aurora-composer-shadow-focus:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.13),
+    0 0 0 1px rgba(255, 255, 255, 0.09),
+    0 2px 8px rgba(0, 0, 0, 0.50),
+    0 14px 36px -12px rgba(0, 0, 0, 0.64);
+  --aurora-popover-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.08),
+    0 2px 6px rgba(0, 0, 0, 0.48),
+    0 16px 40px -10px rgba(0, 0, 0, 0.66),
+    0 28px 64px -18px rgba(0, 0, 0, 0.54);
+  --aurora-code-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.06),
+    0 1px 2px rgba(0, 0, 0, 0.38),
+    0 6px 16px -6px rgba(0, 0, 0, 0.48);
   --aurora-blur: none;
   --aurora-blur-heavy: none;
   --aurora-radius-card: 12px;
   --aurora-radius-btn: 8px;
-  --aurora-btn-shadow: none;
-  --aurora-btn-shadow-hover: 0 2px 8px -2px rgba(249, 115, 22, 0.4);
+  --aurora-btn-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.14),
+    0 1px 3px rgba(0, 0, 0, 0.36);
+  --aurora-btn-shadow-hover:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.20),
+    0 4px 12px -2px rgba(0, 0, 0, 0.48);
 }
 
 /* Baseline Light */
@@ -380,6 +487,7 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   --aurora-glow4: transparent;
   --aurora-surface: #FFFFFF;
   --aurora-surface-solid: #FFFFFF;
+  --aurora-surface-elevated: #FFFFFF;
   --aurora-surface-mute: #EEF2F7;
   --aurora-sidebar: #F4F6FA;
   --aurora-border: rgba(15, 23, 42, 0.09);
@@ -411,14 +519,45 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   --aurora-send-fg: #FFFFFF;
   --aurora-avatar-bg: #1E293B;
   --aurora-avatar-fg: #FFFFFF;
-  --aurora-card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 20px -12px rgba(15, 23, 42, 0.08);
-  --aurora-card-shadow-hover: 0 2px 6px rgba(15, 23, 42, 0.06), 0 12px 26px -12px rgba(15, 23, 42, 0.12);
+  --aurora-rim-top: inset 0 1px 0 0 rgba(255, 255, 255, 0.90);
+  --aurora-inset-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.055);
+  --aurora-card-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.90),
+    0 1px 2px rgba(15, 23, 42, 0.045),
+    0 6px 18px -10px rgba(15, 23, 42, 0.085);
+  --aurora-card-shadow-hover:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.96),
+    0 2px 6px rgba(15, 23, 42, 0.06),
+    0 12px 26px -12px rgba(15, 23, 42, 0.12);
+  --aurora-composer-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.92),
+    0 1px 2px rgba(15, 23, 42, 0.05),
+    0 8px 24px -10px rgba(15, 23, 42, 0.10),
+    0 20px 44px -24px rgba(15, 23, 42, 0.08);
+  --aurora-composer-shadow-focus:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.96),
+    0 0 0 1px rgba(15, 23, 42, 0.08),
+    0 2px 6px rgba(15, 23, 42, 0.06),
+    0 12px 30px -12px rgba(15, 23, 42, 0.13);
+  --aurora-popover-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.92),
+    0 1px 3px rgba(15, 23, 42, 0.06),
+    0 12px 32px -8px rgba(15, 23, 42, 0.14),
+    0 24px 56px -18px rgba(15, 23, 42, 0.10);
+  --aurora-code-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.80),
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 4px 12px -4px rgba(15, 23, 42, 0.06);
   --aurora-blur: none;
   --aurora-blur-heavy: none;
   --aurora-radius-card: 12px;
   --aurora-radius-btn: 8px;
-  --aurora-btn-shadow: none;
-  --aurora-btn-shadow-hover: 0 2px 8px -2px rgba(37, 99, 235, 0.3);
+  --aurora-btn-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.16),
+    0 1px 2px rgba(15, 23, 42, 0.14);
+  --aurora-btn-shadow-hover:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.22),
+    0 3px 10px -2px rgba(15, 23, 42, 0.24);
 }
 
 /* Baseline Dark */
@@ -432,6 +571,7 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   --aurora-glow4: transparent;
   --aurora-surface: #182235;
   --aurora-surface-solid: #182235;
+  --aurora-surface-elevated: #1F2B42;
   --aurora-surface-mute: #111A2C;
   --aurora-sidebar: #0A101E;
   --aurora-border: rgba(148, 163, 184, 0.16);
@@ -463,14 +603,45 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   --aurora-send-fg: #0F172A;
   --aurora-avatar-bg: #25334A;
   --aurora-avatar-fg: #F1F5F9;
-  --aurora-card-shadow: 0 1px 3px rgba(0, 0, 0, 0.42);
-  --aurora-card-shadow-hover: 0 4px 14px -4px rgba(0, 0, 0, 0.52);
+  --aurora-rim-top: inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+  --aurora-inset-shadow: inset 0 1px 2.5px rgba(0, 0, 0, 0.34);
+  --aurora-card-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.08),
+    0 1px 2px rgba(0, 0, 0, 0.42),
+    0 10px 24px -12px rgba(0, 0, 0, 0.56);
+  --aurora-card-shadow-hover:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.13),
+    0 3px 10px -2px rgba(0, 0, 0, 0.50),
+    0 16px 32px -12px rgba(0, 0, 0, 0.64);
+  --aurora-composer-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.09),
+    0 1px 2px rgba(0, 0, 0, 0.44),
+    0 10px 28px -10px rgba(0, 0, 0, 0.58),
+    0 24px 48px -24px rgba(0, 0, 0, 0.44);
+  --aurora-composer-shadow-focus:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.13),
+    0 0 0 1px rgba(148, 163, 184, 0.18),
+    0 2px 8px rgba(0, 0, 0, 0.50),
+    0 14px 36px -12px rgba(0, 0, 0, 0.64);
+  --aurora-popover-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.09),
+    0 2px 6px rgba(0, 0, 0, 0.46),
+    0 16px 40px -10px rgba(0, 0, 0, 0.66),
+    0 28px 64px -18px rgba(0, 0, 0, 0.54);
+  --aurora-code-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.06),
+    0 1px 2px rgba(0, 0, 0, 0.38),
+    0 6px 16px -6px rgba(0, 0, 0, 0.48);
   --aurora-blur: none;
   --aurora-blur-heavy: none;
   --aurora-radius-card: 12px;
   --aurora-radius-btn: 8px;
-  --aurora-btn-shadow: none;
-  --aurora-btn-shadow-hover: 0 2px 8px -2px rgba(37, 99, 235, 0.42);
+  --aurora-btn-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.16),
+    0 1px 3px rgba(0, 0, 0, 0.38);
+  --aurora-btn-shadow-hover:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.22),
+    0 4px 12px -2px rgba(0, 0, 0, 0.50);
 }
 
 /* =========================================================================
@@ -537,11 +708,108 @@ html[data-glass="off"] .aurora-card {
   -webkit-backdrop-filter: none;
 }
 .aurora-card-hover:hover {
-  transform: translateY(-2px);
+  transform: translateY(-1.5px);
+  border-color: var(--aurora-border-strong);
   box-shadow: var(--aurora-card-shadow-hover);
 }
 @media (hover: none) {
   .aurora-card-hover:hover { transform: none; }
+}
+
+@keyframes memento-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.988);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.memento-pop-in {
+  animation: memento-pop-in 160ms var(--aurora-ease-spring) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .memento-pop-in {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.memento-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  color: var(--aurora-fg2);
+  background: var(--aurora-surface-elevated);
+  border: 1px solid var(--aurora-border-strong);
+  box-shadow: var(--aurora-rim-top), 0 1.5px 0 var(--aurora-border-strong);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.memento-segmented-track {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--aurora-radius-btn, 10px);
+  background: var(--aurora-surface-mute);
+  border: 1px solid var(--aurora-border);
+  box-shadow: var(--aurora-inset-shadow);
+}
+.memento-segmented-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: calc(var(--aurora-radius-btn, 10px) - 3px);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.005em;
+  color: var(--aurora-fg3);
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background-color 160ms var(--aurora-ease-spring), color 160ms ease, border-color 160ms ease, box-shadow 160ms var(--aurora-ease-spring), transform 120ms ease;
+}
+.memento-segmented-pill:hover:not([aria-pressed="true"]):not([aria-selected="true"]):not([data-active="true"]) {
+  color: var(--aurora-fg1);
+}
+.memento-segmented-pill:is([aria-pressed="true"], [aria-selected="true"], [data-active="true"]) {
+  background: var(--aurora-surface-elevated);
+  color: var(--aurora-fg1);
+  font-weight: 600;
+  border-color: var(--aurora-border);
+  box-shadow: var(--aurora-rim-top), 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+html[data-theme="dark"] .memento-segmented-pill:is([aria-pressed="true"], [aria-selected="true"], [data-active="true"]) {
+  box-shadow: var(--aurora-rim-top), 0 1px 3px rgba(0, 0, 0, 0.42);
+}
+.memento-segmented-pill:active {
+  transform: scale(0.985);
+}
+
+.memento-theme-toggle svg {
+  transition: transform 200ms var(--aurora-ease-spring), color 160ms ease;
+}
+.memento-theme-toggle:hover svg {
+  transform: scale(1.1) rotate(-8deg);
+}
+.memento-theme-toggle:active svg {
+  transform: scale(0.94);
 }
 
 .aurora-btn {
@@ -567,7 +835,7 @@ html[data-glass="off"] .aurora-card {
   box-shadow: var(--aurora-btn-shadow-hover);
 }
 .aurora-btn:active:not(:disabled) {
-  transform: translateY(0.5px);
+  transform: translateY(0.5px) scale(0.988);
 }
 .aurora-btn-glass {
   background: var(--aurora-surface);
@@ -575,15 +843,20 @@ html[data-glass="off"] .aurora-card {
   -webkit-backdrop-filter: var(--aurora-blur);
   color: var(--aurora-fg1);
   border: 1px solid var(--aurora-border-strong);
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.55), 0 1px 3px rgba(20, 18, 30, 0.05);
+  box-shadow: var(--aurora-rim-top), 0 1px 2px rgba(15, 23, 42, 0.05);
 }
 html[data-theme="dark"] .aurora-btn-glass {
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.09), 0 1px 3px rgba(0, 0, 0, 0.25);
+  box-shadow: var(--aurora-rim-top), 0 1px 3px rgba(0, 0, 0, 0.30);
 }
 .aurora-btn-glass:hover:not(:disabled) {
-  background: var(--aurora-surface-solid);
+  background: var(--aurora-surface-elevated);
   border-color: var(--aurora-border-strong);
-  box-shadow: 0 4px 14px -4px rgba(20, 18, 30, 0.12);
+  box-shadow: var(--aurora-rim-top), 0 3px 10px -3px rgba(15, 23, 42, 0.12);
+}
+html[data-theme="dark"] .aurora-btn-glass:hover:not(:disabled) {
+  background: var(--aurora-surface-elevated);
+  border-color: color-mix(in srgb, var(--aurora-fg1) 20%, var(--aurora-border-strong));
+  box-shadow: var(--aurora-rim-top), 0 4px 12px -3px rgba(0, 0, 0, 0.45);
 }
 .aurora-btn-ghost {
   background: transparent;
@@ -593,6 +866,7 @@ html[data-theme="dark"] .aurora-btn-glass {
 .aurora-btn-ghost:hover:not(:disabled) {
   background: var(--aurora-chip);
   color: var(--aurora-fg1);
+  box-shadow: none;
 }
 .aurora-btn-sm {
   height: 32px;
@@ -622,14 +896,15 @@ html[data-theme="dark"] .aurora-btn-glass {
   background: var(--aurora-surface);
   border: 1px solid var(--aurora-border);
   border-radius: var(--aurora-radius-btn);
+  box-shadow: var(--aurora-inset-shadow);
   transition: border-color .2s, background-color .2s, box-shadow .2s;
   color: var(--aurora-fg1);
   min-width: 0;
   max-width: 100%;
 }
 .aurora-input:focus-within {
-  border-color: var(--aurora-accent);
-  box-shadow: 0 0 0 4px var(--aurora-accent-soft);
+  border-color: color-mix(in srgb, var(--aurora-accent) 52%, var(--aurora-border-strong));
+  box-shadow: var(--aurora-inset-shadow), 0 0 0 3px var(--aurora-accent-soft);
 }
 .aurora-input input,
 .aurora-input textarea,
@@ -674,6 +949,16 @@ html[data-theme="dark"] .aurora-btn-glass {
   .prose p { margin: 0.375rem 0; }
   .prose ul, .prose ol { padding-left: 1.25rem; margin: 0.375rem 0; }
   .prose li { margin: 0.15rem 0; }
+  .prose blockquote {
+    margin: 0.75rem 0;
+    padding: 0.55rem 0.95rem;
+    border-left: 2.5px solid color-mix(in srgb, var(--aurora-accent) 55%, var(--aurora-border-strong));
+    background: var(--aurora-surface-mute);
+    border-radius: 0 8px 8px 0;
+    color: var(--aurora-fg2);
+  }
+  .prose blockquote > :first-child { margin-top: 0; }
+  .prose blockquote > :last-child { margin-bottom: 0; }
 
   .prose-compact { font-size: 12px; line-height: 1.55; color: var(--aurora-fg1); }
   .prose-compact h1 { font-size: 13.5px; font-weight: 600; color: var(--aurora-fg1); margin: 0.5rem 0 0.25rem; line-height: 1.35; }
@@ -682,6 +967,23 @@ html[data-theme="dark"] .aurora-btn-glass {
   .prose-compact p { margin: 0.25rem 0; }
   .prose-compact ul, .prose-compact ol { padding-left: 1.1rem; margin: 0.25rem 0; }
   .prose-compact li { margin: 0.1rem 0; }
+  .prose-compact blockquote {
+    margin: 0.45rem 0;
+    padding: 0.35rem 0.75rem;
+    border-left: 2px solid color-mix(in srgb, var(--aurora-accent) 50%, var(--aurora-border-strong));
+    background: var(--aurora-surface-mute);
+    border-radius: 0 6px 6px 0;
+    color: var(--aurora-fg2);
+  }
+  .prose-compact blockquote > :first-child { margin-top: 0; }
+  .prose-compact blockquote > :last-child { margin-bottom: 0; }
+
+  :is(.prose, .prose-compact) hr {
+    border: 0;
+    border-top: 1px solid var(--aurora-border);
+    margin: 1rem 0;
+  }
+  .prose-compact hr { margin: 0.65rem 0; }
 
   :is(.prose, .prose-compact) :is(p, h1, h2, h3):first-child { margin-top: 0; }
   :is(.prose, .prose-compact) p:last-child { margin-bottom: 0; }
@@ -689,6 +991,7 @@ html[data-theme="dark"] .aurora-btn-glass {
   :is(.prose, .prose-compact) pre:not([data-codeblock-pre]) {
     background: var(--aurora-code-bg, #F4F6FA);
     color: var(--aurora-code-fg, #1E2433);
+    border: 1px solid var(--aurora-border);
     border-radius: 0.75rem;
     padding: 0.875rem 1rem;
     font-size: 0.8125rem;
@@ -696,7 +999,7 @@ html[data-theme="dark"] .aurora-btn-glass {
     max-width: 100%;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-x: contain;
-    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+    box-shadow: var(--aurora-code-shadow);
   }
   .prose-compact pre:not([data-codeblock-pre]) {
     padding: 0.625rem 0.75rem;
@@ -712,6 +1015,13 @@ html[data-theme="dark"] .aurora-btn-glass {
     max-width: 100%;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-x: contain;
+  }
+  :is(.prose, .prose-compact) :not(pre) > code {
+    background: var(--aurora-chip);
+    border: 1px solid var(--aurora-border);
+    border-radius: 5px;
+    padding: 0.1em 0.38em;
+    color: var(--aurora-fg1);
   }
   :is(.prose, .prose-compact) pre code {
     background: transparent;
@@ -765,11 +1075,13 @@ html[data-theme="dark"] .aurora-btn-glass {
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-x: contain;
     scrollbar-width: thin;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 12px -6px rgba(15, 23, 42, 0.06);
   }
   :is(.prose, .prose-compact) .prose-table-wrap table {
     margin: 0;
     border: 0;
     border-radius: 0;
+    box-shadow: none;
     width: 100%;
   }
   :is(.prose, .prose-compact) table {
@@ -778,8 +1090,10 @@ html[data-theme="dark"] .aurora-btn-glass {
     border-collapse: collapse;
     margin: 0.875rem 0;
     font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
     border: 1px solid var(--aurora-border);
     border-radius: 0.75rem;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 12px -6px rgba(15, 23, 42, 0.06);
     overflow: hidden;
     -webkit-overflow-scrolling: touch;
   }
@@ -1053,7 +1367,8 @@ html[data-client="desktop"][data-os="windows"] [data-image-viewer-topbar] {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   border: 1px solid var(--aurora-border-strong);
-  box-shadow: var(--aurora-card-shadow);
+  box-shadow: var(--aurora-composer-shadow);
+  transition: border-color 180ms var(--aurora-ease-spring), box-shadow 200ms var(--aurora-ease-spring);
 }
 /* Assistant bubbles sit over a flat solid canvas; skip redundant per-bubble GPU blur readback layers */
 .ask-assistant-bubble-card {
@@ -1062,8 +1377,8 @@ html[data-client="desktop"][data-os="windows"] [data-image-viewer-topbar] {
   -webkit-backdrop-filter: none;
 }
 .ask-footer-card:focus-within {
-  border-color: color-mix(in srgb, var(--aurora-accent) 42%, var(--aurora-border-strong));
-  box-shadow: var(--aurora-card-shadow), 0 0 0 3px var(--aurora-accent-soft);
+  border-color: color-mix(in srgb, var(--aurora-fg1) 24%, var(--aurora-border-strong));
+  box-shadow: var(--aurora-composer-shadow-focus);
 }
 
 /* Crisp opaque floating menus & popovers */
@@ -1071,9 +1386,11 @@ html[data-client="desktop"][data-os="windows"] [data-image-viewer-topbar] {
   background: var(--aurora-surface-solid) !important;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  box-shadow: var(--aurora-popover-shadow);
 }
 html[data-theme="dark"] .memento-popover-solid {
-  box-shadow: 0 24px 56px -14px rgba(0, 0, 0, 0.68), 0 4px 16px -4px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  background: var(--aurora-surface-elevated) !important;
+  box-shadow: var(--aurora-popover-shadow);
 }
 html[data-glass="on"] .memento-glass-bar {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
@@ -1350,7 +1667,8 @@ html[data-client="desktop"][data-os="windows"] [data-window-controls] [data-insp
   width: 100%;
   position: absolute;
   z-index: -1;
-  color: color-mix(in srgb, var(--aurora-accent) 30%, var(--aurora-border));
+  color: color-mix(in srgb, var(--aurora-fg3) 22%, var(--aurora-border));
+  opacity: 0.62;
 }
 .workspace-mark > span, .signin-features > div > span {
   display: grid;
@@ -1360,8 +1678,45 @@ html[data-client="desktop"][data-os="windows"] [data-window-controls] [data-insp
   border-radius: 12px;
   color: var(--aurora-accent);
   border: 1px solid var(--aurora-border);
-  background: var(--aurora-surface-solid);
-  box-shadow: 0 2px 4px rgb(28 17 61 / 4%);
+  background: var(--aurora-surface-elevated);
+  box-shadow: var(--aurora-rim-top), 0 2px 5px -1px rgba(15, 23, 42, 0.08), 0 6px 14px -6px rgba(15, 23, 42, 0.07);
+}
+.workspace-mark > span {
+  color: var(--aurora-fg2);
+}
+html[data-theme="dark"] .workspace-mark > span,
+html[data-theme="dark"] .signin-features > div > span {
+  box-shadow: var(--aurora-rim-top), 0 2px 8px -1px rgba(0, 0, 0, 0.46), 0 8px 18px -6px rgba(0, 0, 0, 0.42);
+}
+.workspace-mark-emblem {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 15px;
+  flex-shrink: 0;
+  box-shadow:
+    0 0 0 1px rgba(15, 23, 42, 0.08),
+    0 2px 6px -1px rgba(15, 23, 42, 0.14),
+    0 12px 28px -8px rgba(15, 23, 42, 0.22);
+}
+.workspace-mark-emblem::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.34);
+}
+html[data-theme="dark"] .workspace-mark-emblem {
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.14),
+    0 4px 10px -2px rgba(0, 0, 0, 0.54),
+    0 16px 34px -8px rgba(0, 0, 0, 0.72);
+}
+html[data-theme="dark"] .workspace-mark-emblem::after {
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.22);
 }
 .ask-start h2, .signin-brand h2, .signin-form h1 {
   margin: 0;
@@ -1392,10 +1747,10 @@ html[data-client="desktop"][data-os="windows"] [data-window-controls] [data-insp
   border: 1px solid var(--aurora-border);
   border-radius: 15px;
   background: var(--aurora-surface-solid);
-  box-shadow: 0 2px 4px rgb(28 17 61 / 3%);
+  box-shadow: var(--aurora-card-shadow);
   text-align: start;
   cursor: pointer;
-  transition: border-color .16s, box-shadow .16s;
+  transition: transform 200ms var(--aurora-ease-spring), border-color 160ms ease, box-shadow 200ms var(--aurora-ease-spring), background-color 160ms ease;
 }
 .ask-shortcuts strong, .signin-features strong { font-size: 14px; font-weight: 600; display: block; }
 .ask-shortcuts strong + span {
@@ -1414,16 +1769,33 @@ html[data-client="desktop"][data-os="windows"] [data-window-controls] [data-insp
   border-radius: 11px;
   color: var(--aurora-accent);
   background: color-mix(in srgb, currentColor 10%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
 }
 .ask-shortcuts button:nth-child(2) .ask-shortcut-icon { color: var(--aurora-info); }
 .ask-shortcuts button:nth-child(3) .ask-shortcut-icon { color: var(--aurora-success); }
 .ask-shortcuts button:nth-child(4) .ask-shortcut-icon { color: var(--aurora-warn); }
-.ask-shortcut-arrow { color: var(--aurora-fg4); }
-.ask-shortcuts button:is(:hover, :focus-visible) {
-  border-color: color-mix(in srgb, var(--aurora-accent) 50%, transparent);
-  box-shadow: 0 3px 10px var(--aurora-accent-soft);
+.ask-shortcut-arrow {
+  color: var(--aurora-fg4);
+  transition: transform 180ms var(--aurora-ease-spring), color 160ms ease;
 }
-.ask-shortcuts button:is(:hover, :focus-visible) .ask-shortcut-arrow { color: var(--aurora-accent); }
+.ask-shortcuts button:is(:hover, :focus-visible) {
+  background: var(--aurora-surface-elevated);
+  border-color: var(--aurora-border-strong);
+  box-shadow: var(--aurora-card-shadow-hover);
+  transform: translateY(-1.5px);
+}
+.ask-shortcuts button:is(:hover, :focus-visible) .ask-shortcut-arrow {
+  color: var(--aurora-fg1);
+  transform: translateX(3px);
+}
+.ask-shortcuts button:active {
+  transform: translateY(0) scale(0.99);
+}
+@media (hover: none) {
+  .ask-shortcuts button:hover {
+    transform: none;
+  }
+}
 
 .ask-footer-card button[aria-pressed="false"]:hover { background: var(--aurora-chip) !important; }
 

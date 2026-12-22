@@ -255,3 +255,150 @@ export function createFocusedHighlightTransformer() {
     walkTree(tree as HastRootNode, null);
   };
 }
+
+export interface CodeLineToken {
+  text: string;
+  className?: string;
+}
+
+const MAX_HIGHLIGHT_CHARS = 120_000;
+const MAX_HIGHLIGHT_LINES = 4_000;
+
+const EXT_TO_HLJS_LANG: Record<string, string> = {
+  ts: "typescript",
+  tsx: "typescript",
+  mts: "typescript",
+  cts: "typescript",
+  js: "javascript",
+  jsx: "javascript",
+  mjs: "javascript",
+  cjs: "javascript",
+  py: "python",
+  json: "json",
+  jsonl: "json",
+  jsonc: "json",
+  yaml: "yaml",
+  yml: "yaml",
+  sql: "sql",
+  css: "css",
+  scss: "css",
+  html: "xml",
+  htm: "xml",
+  xml: "xml",
+  xhtml: "xml",
+  svg: "xml",
+  sh: "bash",
+  bash: "bash",
+  zsh: "bash",
+  go: "go",
+  rs: "rust",
+  java: "java",
+  c: "c",
+  h: "c",
+  cpp: "cpp",
+  cc: "cpp",
+  cxx: "cpp",
+  hpp: "cpp",
+  toml: "ini",
+  ini: "ini",
+  conf: "ini",
+  cfg: "ini",
+  env: "ini",
+  diff: "diff",
+  patch: "diff",
+  dockerfile: "dockerfile",
+  md: "markdown",
+  markdown: "markdown",
+};
+
+export function resolveHighlightLanguage(ext: string): string | null {
+  const normalized = ext.trim().toLowerCase().replace(/^\./, "");
+  if (!normalized) return null;
+  const mapped = EXT_TO_HLJS_LANG[normalized];
+  if (!mapped) return null;
+  return hljsInstance.getLanguage(mapped) ? mapped : null;
+}
+
+function appendTokenTextToLines(
+  lines: Array<Array<CodeLineToken>>,
+  text: string,
+  className?: string,
+): void {
+  const segments = text.split("\n");
+  for (let i = 0; i < segments.length; i++) {
+    if (i > 0) {
+      lines.push([]);
+    }
+    const seg = segments[i]!;
+    if (!seg) continue;
+    const currentLine = lines[lines.length - 1]!;
+    const prev = currentLine[currentLine.length - 1];
+    if (prev && prev.className === className) {
+      prev.text += seg;
+    } else if (className) {
+      currentLine.push({ text: seg, className });
+    } else {
+      currentLine.push({ text: seg });
+    }
+  }
+}
+
+function collectHastTokensToLines(
+  nodes: HastContentNode[],
+  inheritedClassName: string | undefined,
+  lines: Array<Array<CodeLineToken>>,
+): void {
+  for (const node of nodes) {
+    if (node.type === "text" && typeof node.value === "string") {
+      appendTokenTextToLines(lines, node.value, inheritedClassName);
+      continue;
+    }
+    if (node.type === "element" && "children" in node && Array.isArray(node.children)) {
+      const rawClass = "properties" in node ? node.properties?.className : undefined;
+      const ownClasses = Array.isArray(rawClass)
+        ? rawClass.map(String).filter(Boolean)
+        : typeof rawClass === "string"
+        ? rawClass.split(/\s+/).filter(Boolean)
+        : [];
+      const nextClassName = ownClasses.length > 0 ? ownClasses.join(" ") : inheritedClassName;
+      collectHastTokensToLines(node.children, nextClassName, lines);
+    }
+  }
+}
+
+/**
+ * Safely tokenize source code into per-line React-renderable `{ text, className }` spans
+ * using the focused `hljs` instance + `HastEmitter` (zero raw HTML / zero `dangerouslySetInnerHTML`).
+ * Returns `null` when the extension is unsupported or the file exceeds performance guard limits.
+ */
+export function tokenizeCodeToLines(
+  code: string,
+  ext: string,
+): Array<Array<CodeLineToken>> | null {
+  if (!code || code.length > MAX_HIGHLIGHT_CHARS) return null;
+  const language = resolveHighlightLanguage(ext);
+  if (!language) return null;
+
+  const normalizedCode = code.replace(/\r\n?/g, "\n");
+  let lineCount = 1;
+  for (let i = 0; i < normalizedCode.length; i++) {
+    if (normalizedCode.charCodeAt(i) === 10) {
+      lineCount++;
+      if (lineCount > MAX_HIGHLIGHT_LINES) return null;
+    }
+  }
+
+  try {
+    const result = hljsInstance.highlight(normalizedCode, {
+      language,
+      ignoreIllegals: true,
+    }) as unknown as { _emitter?: HastEmitter };
+    const rootChildren = result._emitter?.root.children;
+    if (!rootChildren || rootChildren.length === 0) return null;
+    const lines: Array<Array<CodeLineToken>> = [[]];
+    collectHastTokensToLines(rootChildren, undefined, lines);
+    return lines;
+  } catch {
+    return null;
+  }
+}

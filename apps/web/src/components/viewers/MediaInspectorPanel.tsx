@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import React, { useEffect, useRef, useState, type CSSProperties } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/aurora/Icon";
 import { Skeleton } from "@/components/aurora/primitives";
@@ -143,6 +143,67 @@ export function isTransientLogArtifact(item: MediaItem): boolean {
   );
 }
 
+export const INSPECTOR_WIDTH_STORAGE_KEY = "memento_inspector_width";
+
+export type ArtifactFilterBucket = "doc" | "image" | "media" | "log";
+
+/** Classify a workbench artifact into a filter bucket for multi-artifact management. */
+export function getArtifactFilterBucket(item: MediaItem): ArtifactFilterBucket {
+  if (item.type === "image") return "image";
+  if (item.type === "video" || item.type === "audio") return "media";
+  if (isTransientLogArtifact(item)) return "log";
+  return "doc";
+}
+
+function readSavedInspectorWidth(): number | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(INSPECTOR_WIDTH_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed <= 0) return null;
+    return Math.round(parsed);
+  } catch {
+    return null;
+  }
+}
+
+function writeSavedInspectorWidth(width: number): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(INSPECTOR_WIDTH_STORAGE_KEY, String(Math.round(width)));
+  } catch {
+    // Ignore storage quota or private-browsing failures.
+  }
+}
+
+function removeSavedInspectorWidth(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(INSPECTOR_WIDTH_STORAGE_KEY);
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function isEditableKeyboardTarget(target: EventTarget | null): boolean {
+  if (!target || typeof HTMLElement === "undefined" || !(target instanceof HTMLElement)) {
+    return false;
+  }
+  const tagName = target.tagName;
+  if (tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT") {
+    return true;
+  }
+  if (target.isContentEditable) {
+    return true;
+  }
+  const editableAttr = target.getAttribute("contenteditable");
+  if (editableAttr !== null && editableAttr.toLowerCase() !== "false") {
+    return true;
+  }
+  return Boolean(target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'));
+}
+
 const INSPECTOR_MENU_WIDTH = 208;
 const INSPECTOR_MENU_MARGIN = 8;
 
@@ -185,14 +246,21 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
   const sidebarCollapsed = Boolean(sidebar?.collapsed);
   const setSidebarYielded = sidebar?.setYielded;
   const sidebarWidth = sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : SIDEBAR_EXPANDED_WIDTH;
-  const [panelWidth, setPanelWidth] = useState<number>(() => {
-    if (typeof window === "undefined") return 440;
+  const [initialWidthMeta] = useState<{ saved: number | null; initial: number }>(() => {
+    if (typeof window === "undefined") return { saved: null, initial: 440 };
     const vw = window.innerWidth;
     const initialSidebar = shouldYieldSidebarForInspector(vw, true) || sidebarCollapsed
       ? SIDEBAR_COLLAPSED_WIDTH
       : SIDEBAR_EXPANDED_WIDTH;
-    return clampInspectorWidth(defaultInspectorWidth(vw), vw, initialSidebar);
+    const saved = readSavedInspectorWidth();
+    const desired = saved ?? defaultInspectorWidth(vw);
+    return {
+      saved,
+      initial: clampInspectorWidth(desired, vw, initialSidebar),
+    };
   });
+  const [panelWidth, setPanelWidth] = useState<number>(initialWidthMeta.initial);
+  const [isWideMode, setIsWideMode] = useState<boolean>(false);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [moreOpen, setMoreOpen] = useState<boolean>(false);
   const [moreMenuPos, setMoreMenuPos] = useState<InspectorMenuPosition | null>(null);
@@ -203,6 +271,8 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
   const [logsOpen, setLogsOpen] = useState<boolean>(() => activeMediaIsTransientLog);
   const [prevActiveMediaId, setPrevActiveMediaId] = useState<string | null>(activeMediaId);
   const [pathExpanded, setPathExpanded] = useState<boolean>(false);
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [filterBucket, setFilterBucket] = useState<"all" | ArtifactFilterBucket>("all");
   if (activeMediaId !== prevActiveMediaId) {
     setPrevActiveMediaId(activeMediaId);
     if (activeMediaIsTransientLog) {
@@ -211,11 +281,13 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
   }
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
+  const activeRowRef = useRef<HTMLButtonElement | null>(null);
   const isDraggingRef = useRef<boolean>(false);
-  const userResizedRef = useRef<boolean>(false);
-  const preferredWidthRef = useRef<number | null>(null);
+  const userResizedRef = useRef<boolean>(initialWidthMeta.saved !== null);
+  const preferredWidthRef = useRef<number | null>(initialWidthMeta.saved);
+  const preWideStateRef = useRef<{ width: number; userResized: boolean; preferred: number | null } | null>(null);
   const startXRef = useRef<number>(0);
-  const startWidthRef = useRef<number>(440);
+  const startWidthRef = useRef<number>(initialWidthMeta.initial);
 
   const closeMoreMenu = () => {
     setMoreOpen(false);
@@ -293,8 +365,9 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
     const syncWidth = () => {
       const vw = window.innerWidth;
       if (vw < DESKTOP_DOCK_MIN_VIEWPORT) return;
-      const target =
-        userResizedRef.current && preferredWidthRef.current !== null
+      const target = isWideMode
+        ? Math.round(vw * 0.58)
+        : userResizedRef.current && preferredWidthRef.current !== null
           ? preferredWidthRef.current
           : defaultInspectorWidth(vw);
       const clamped = clampInspectorWidth(target, vw, sidebarWidth);
@@ -303,7 +376,89 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
     syncWidth();
     window.addEventListener("resize", syncWidth);
     return () => window.removeEventListener("resize", syncWidth);
+  }, [sidebarWidth, isWideMode]);
+
+  const inspectorMediaCount = inspector?.mediaList?.length ?? 0;
+  const inspectorNextMedia = inspector?.nextMedia;
+  const inspectorPrevMedia = inspector?.prevMedia;
+
+  // Keyboard paging shortcuts when workbench is open: Alt + ArrowLeft / ArrowRight (skipped inside text inputs).
+  useEffect(() => {
+    if (!docked || inspectorMediaCount <= 1 || typeof window === "undefined") return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      if (isEditableKeyboardTarget(event.target) || isEditableKeyboardTarget(document.activeElement)) return;
+      event.preventDefault();
+      if (event.key === "ArrowLeft") {
+        inspectorPrevMedia?.();
+      } else {
+        inspectorNextMedia?.();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [docked, inspectorMediaCount, inspectorNextMedia, inspectorPrevMedia]);
+
+  // Auto-scroll active artifact row into view when selection changes inside the bounded list container.
+  useEffect(() => {
+    if (!docked || !listOpen) return;
+    const activeRowEl = activeRowRef.current;
+    if (activeRowEl && typeof activeRowEl.scrollIntoView === "function") {
+      activeRowEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }, [docked, activeMediaId, listOpen, logsOpen]);
+
+  const handleResetWidth = useCallback(() => {
+    removeSavedInspectorWidth();
+    userResizedRef.current = false;
+    preferredWidthRef.current = null;
+    preWideStateRef.current = null;
+    setIsWideMode(false);
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1440;
+    const nextWidth = clampInspectorWidth(defaultInspectorWidth(vw), vw, sidebarWidth);
+    setPanelWidth(nextWidth);
   }, [sidebarWidth]);
+
+  const handleToggleWideMode = useCallback(() => {
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1440;
+    if (!isWideMode) {
+      preWideStateRef.current = {
+        width: panelWidth,
+        userResized: userResizedRef.current,
+        preferred: preferredWidthRef.current,
+      };
+      setIsWideMode(true);
+      setPanelWidth(clampInspectorWidth(Math.round(vw * 0.58), vw, sidebarWidth));
+      return;
+    }
+    setIsWideMode(false);
+    const previous = preWideStateRef.current;
+    preWideStateRef.current = null;
+    if (previous) {
+      userResizedRef.current = previous.userResized;
+      preferredWidthRef.current = previous.preferred;
+      const restoreDesired =
+        previous.userResized && previous.preferred !== null ? previous.preferred : defaultInspectorWidth(vw);
+      setPanelWidth(clampInspectorWidth(restoreDesired, vw, sidebarWidth));
+    } else {
+      const restoreDesired =
+        userResizedRef.current && preferredWidthRef.current !== null
+          ? preferredWidthRef.current
+          : defaultInspectorWidth(vw);
+      setPanelWidth(clampInspectorWidth(restoreDesired, vw, sidebarWidth));
+    }
+  }, [isWideMode, panelWidth, sidebarWidth]);
+
+  const mediaItemsForFilter = inspector?.mediaList;
+  const bucketCounts = useMemo(() => {
+    const counts: Record<ArtifactFilterBucket, number> = { doc: 0, image: 0, media: 0, log: 0 };
+    if (!mediaItemsForFilter) return counts;
+    for (const artifact of mediaItemsForFilter) {
+      counts[getArtifactFilterBucket(artifact)] += 1;
+    }
+    return counts;
+  }, [mediaItemsForFilter]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -403,19 +558,29 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
     setIsDragging(true);
     startXRef.current = e.clientX;
     startWidthRef.current = panelWidth;
+    let didDrag = false;
+    let latestWidth = panelWidth;
 
     const handleMouseMove = (moveEvent: MouseEvent) => {
       if (!isDraggingRef.current) return;
       const delta = startXRef.current - moveEvent.clientX;
+      if (Math.abs(delta) < 1) return;
+      didDrag = true;
       const nextWidth = clampInspectorWidth(startWidthRef.current + delta, window.innerWidth, sidebarWidth);
+      latestWidth = nextWidth;
       userResizedRef.current = true;
       preferredWidthRef.current = nextWidth;
+      preWideStateRef.current = null;
+      setIsWideMode(false);
       setPanelWidth(nextWidth);
     };
 
     const handleMouseUp = () => {
       isDraggingRef.current = false;
       setIsDragging(false);
+      if (didDrag) {
+        writeSavedInspectorWidth(latestWidth);
+      }
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mouseup", handleMouseUp);
     };
@@ -471,28 +636,28 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
     }
   };
 
-  const getItemIcon = (type: MediaItem["type"]) => {
+  const getItemIcon = (type: MediaItem["type"], size = 14) => {
     switch (type) {
       case "video":
-        return <Icon name="video" size={14} className="text-sky-400" />;
+        return <Icon name="video" size={size} className="text-sky-400" />;
       case "audio":
-        return <Icon name="music" size={14} className="text-emerald-400" />;
+        return <Icon name="music" size={size} className="text-emerald-400" />;
       case "image":
-        return <Icon name="image" size={14} className="text-sky-500" />;
+        return <Icon name="image" size={size} className="text-sky-500" />;
       case "markdown":
-        return <Icon name="file_text" size={14} className="text-amber-400" />;
+        return <Icon name="file_text" size={size} className="text-amber-400" />;
       case "subtitle":
-        return <Icon name="file_text" size={14} className="text-[var(--aurora-info)]" />;
+        return <Icon name="file_text" size={size} className="text-[var(--aurora-info)]" />;
       case "presentation":
-        return <Icon name="sliders" size={14} className="text-orange-400" />;
+        return <Icon name="sliders" size={size} className="text-orange-400" />;
       case "spreadsheet":
-        return <Icon name="layers" size={14} className="text-emerald-400" />;
+        return <Icon name="layers" size={size} className="text-emerald-400" />;
       case "document":
-        return <Icon name="file_text" size={14} className="text-blue-400" />;
+        return <Icon name="file_text" size={size} className="text-blue-400" />;
       case "pdf":
-        return <Icon name="file_text" size={14} className="text-rose-400" />;
+        return <Icon name="file_text" size={size} className="text-rose-400" />;
       default:
-        return <Icon name="file_text" size={14} className="text-amber-400" />;
+        return <Icon name="file_text" size={size} className="text-amber-400" />;
     }
   };
 
@@ -501,10 +666,45 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
   const darkStage = activeMedia.type === "video" || activeMedia.type === "audio" || activeMedia.type === "image";
   const allPlayableMedia = mediaList.every((m) => isPlayableMediaType(m.type));
   const listHeading = allPlayableMedia ? "本次对话媒体清单" : "本次对话产物清单";
+  const showArtifactFilters = mediaList.length >= 6;
+  const effectiveFilterBucket: "all" | ArtifactFilterBucket =
+    showArtifactFilters && filterBucket !== "all" && bucketCounts[filterBucket] > 0 ? filterBucket : "all";
+  const normalizedQuery = showArtifactFilters ? searchQuery.trim().toLowerCase() : "";
+  const isFilterActive = showArtifactFilters && (effectiveFilterBucket !== "all" || normalizedQuery.length > 0);
   const indexedList = mediaList.map((item, idx) => ({ item, idx }));
+  const filteredIndexedList = isFilterActive
+    ? indexedList.filter(({ item }) => {
+        if (effectiveFilterBucket !== "all" && getArtifactFilterBucket(item) !== effectiveFilterBucket) {
+          return false;
+        }
+        if (normalizedQuery.length > 0) {
+          const itemName = (item.title || getFilenameFromUrl(item.url)).toLowerCase();
+          const fileName = getFilenameFromUrl(item.url).toLowerCase();
+          const pathText = (item.localPath || "").toLowerCase();
+          return (
+            itemName.includes(normalizedQuery) ||
+            fileName.includes(normalizedQuery) ||
+            pathText.includes(normalizedQuery)
+          );
+        }
+        return true;
+      })
+    : indexedList;
   const primaryArtifacts = indexedList.filter(({ item }) => !isTransientLogArtifact(item));
   const transientLogArtifacts = indexedList.filter(({ item }) => isTransientLogArtifact(item));
-  const shouldGroupLogs = primaryArtifacts.length > 0 && transientLogArtifacts.length > 0;
+  const shouldGroupLogs = !isFilterActive && primaryArtifacts.length > 0 && transientLogArtifacts.length > 0;
+  const filterOptions: Array<{ key: "all" | ArtifactFilterBucket; label: string; count: number }> = [
+    { key: "all", label: "全部", count: mediaList.length },
+    ...(bucketCounts.doc > 0 ? [{ key: "doc" as const, label: "文档", count: bucketCounts.doc }] : []),
+    ...(bucketCounts.image > 0 ? [{ key: "image" as const, label: "图片", count: bucketCounts.image }] : []),
+    ...(bucketCounts.media > 0 ? [{ key: "media" as const, label: "音视频", count: bucketCounts.media }] : []),
+    ...(bucketCounts.log > 0 ? [{ key: "log" as const, label: "日志", count: bucketCounts.log }] : []),
+  ];
+
+  const handleResetFilters = () => {
+    setSearchQuery("");
+    setFilterBucket("all");
+  };
 
   const renderArtifactRow = (item: MediaItem, idx: number) => {
     const isCurrent = item.id === activeMedia.id;
@@ -519,11 +719,12 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
     return (
       <button
         key={item.id}
+        ref={isCurrent ? activeRowRef : undefined}
         type="button"
         onClick={() => selectIndex(idx)}
         aria-current={isCurrent ? "true" : undefined}
         aria-label={`${itemTitle}（${actionCopy}）`}
-        className={`group w-full h-[35px] px-2.5 rounded-lg border flex items-center gap-2 text-left transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer ${
+        className={`group w-full h-[35px] px-2.5 rounded-lg border flex items-center gap-2 text-left transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer shrink-0 ${
           isCurrent
             ? "bg-[var(--aurora-nav-active-bg)] text-[var(--aurora-nav-active-fg)] border-[var(--aurora-border-strong)]"
             : "border-transparent bg-transparent text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]/75 hover:border-[var(--aurora-border)]"
@@ -567,12 +768,27 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
         } select-none overflow-hidden max-lg:fixed max-lg:top-0 max-lg:right-0 max-lg:bottom-0 max-lg:z-50 max-lg:flex max-lg:flex-col max-lg:w-full max-lg:sm:w-[460px] max-lg:max-w-full max-lg:shadow-2xl max-lg:bg-[var(--aurora-surface-solid)] max-lg:pt-[env(safe-area-inset-top,0px)] max-lg:pb-[calc(env(safe-area-inset-bottom,0px)+var(--memento-tabbar-inset,0px))] memento-fullscreen-panel lg:relative lg:flex lg:flex-col lg:h-full lg:shrink-0 lg:z-20 lg:w-[var(--panel-dock-width)] ${className}`}
         style={{ "--panel-dock-width": `${panelWidth}px` } as CSSProperties}
       >
-        {/* Resize Handle on the left border (桌面大屏停靠模式下可见，悬停时浮现极光指示线) */}
+        {/* Resize Handle on the left border (桌面大屏停靠模式下可见，悬停时浮现极简中性微手柄条，双击复位默认宽度) */}
         <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖拽调节独立窗宽度，双击复位默认宽度"
+          data-inspector-resizer="true"
           onMouseDown={handleMouseDown}
-          aria-label="拖拽调节独立窗宽度"
-          className="hidden lg:block absolute left-0 top-0 bottom-0 w-1.5 -ml-0.5 cursor-col-resize hover:bg-[var(--aurora-accent)]/60 active:bg-[var(--aurora-accent)] transition-colors z-30"
-        />
+          onDoubleClick={handleResetWidth}
+          className={`group hidden lg:flex items-center justify-center absolute left-0 top-0 bottom-0 w-2 -ml-1 cursor-col-resize z-30 transition-colors ${
+            isDragging ? "bg-[var(--aurora-border-strong)]/40" : "hover:bg-[var(--aurora-chip)]/60"
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className={`w-[3px] h-9 rounded-full transition-opacity duration-150 ${
+              isDragging
+                ? "opacity-100 bg-[var(--aurora-fg2)]"
+                : "opacity-0 group-hover:opacity-100 bg-[var(--aurora-fg4)]"
+            }`}
+          />
+        </div>
 
         {/* Header Bar — locked to h-11 sm:h-12 (48px) so its bottom border aligns 1:1 with Sidebar & AskTopBar */}
         {/* Solid opaque surface + relative z-20 prevents backdrop-blur stacking traps; data-window-controls clears Windows "— □ ×" */}
@@ -590,8 +806,8 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
               }}
               className={`inspectorbar-title-show items-center gap-1.5 min-w-0 flex-1 overflow-hidden ${resolved.localPath ? "app-region-no-drag cursor-grab" : ""}`}
             >
-              <span className="flex items-center justify-center w-6 h-6 rounded-md bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-[var(--aurora-fg2)] shrink-0">
-                {getItemIcon(activeMedia.type)}
+              <span className="inline-flex items-center justify-center shrink-0">
+                {getItemIcon(activeMedia.type, 15)}
               </span>
               <span className="text-[13px] font-semibold text-[var(--aurora-fg1)] truncate tracking-tight">
                 {displayTitle}
@@ -606,31 +822,49 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
             {/* Action Tools — 统一严格 32px (h-8) 高度与 aurora-btn-glass 边框风格，与中间栏 AskTopBar 1:1 对齐 */}
             <div data-inspector-actions="true" className="flex items-center gap-1 sm:gap-1.5 shrink-0 ml-auto app-region-no-drag">
               {mediaList.length > 1 && (
-                <div
-                  className="inspector-pager h-8 box-border inline-flex items-center gap-0.5 px-0.5 rounded-[9px] border border-[var(--aurora-border-strong)] bg-[var(--aurora-surface-solid)] shrink-0"
-                  style={{ boxShadow: "var(--aurora-rim-top), 0 1px 2px rgba(15, 23, 42, 0.06)" }}
-                >
-                  <button
-                    type="button"
-                    onClick={prevMedia}
-                    aria-label={allPlayableMedia ? "上一个媒体" : "上一个产物"}
-                    className="memento-touch-target h-7 w-7 inline-flex items-center justify-center rounded-md text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
+                <>
+                  <div
+                    className="inspector-pager h-8 box-border inline-flex items-center gap-0.5 px-0.5 rounded-[9px] border border-[var(--aurora-border-strong)] bg-[var(--aurora-surface-solid)] shrink-0"
+                    style={{ boxShadow: "var(--aurora-rim-top), 0 1px 2px rgba(15, 23, 42, 0.06)" }}
                   >
-                    <Icon name="chevron_left" size={14} />
-                  </button>
-                  <span className="px-1 text-[11.5px] font-medium text-[var(--aurora-fg2)] tabular-nums select-none leading-none">
-                    {currentIndex + 1}/{mediaList.length}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={nextMedia}
-                    aria-label={allPlayableMedia ? "下一个媒体" : "下一个产物"}
-                    className="memento-touch-target h-7 w-7 inline-flex items-center justify-center rounded-md text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
-                  >
-                    <Icon name="chevron_right" size={14} />
-                  </button>
-                </div>
+                    <button
+                      type="button"
+                      onClick={prevMedia}
+                      aria-label={allPlayableMedia ? "上一个媒体" : "上一个产物"}
+                      className="memento-touch-target h-7 w-7 inline-flex items-center justify-center rounded-md text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
+                    >
+                      <Icon name="chevron_left" size={14} />
+                    </button>
+                    <span className="px-1 text-[11.5px] font-medium text-[var(--aurora-fg2)] tabular-nums select-none leading-none">
+                      {currentIndex + 1}/{mediaList.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={nextMedia}
+                      aria-label={allPlayableMedia ? "下一个媒体" : "下一个产物"}
+                      className="memento-touch-target h-7 w-7 inline-flex items-center justify-center rounded-md text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
+                    >
+                      <Icon name="chevron_right" size={14} />
+                    </button>
+                  </div>
+                  <span
+                    aria-hidden="true"
+                    className="h-3.5 w-px bg-[var(--aurora-border)] mx-0.5 shrink-0"
+                  />
+                </>
               )}
+
+              <button
+                type="button"
+                onClick={handleToggleWideMode}
+                aria-pressed={isWideMode}
+                aria-label={isWideMode ? "恢复工作台默认宽度" : "加宽阅读视窗"}
+                className={`memento-touch-target inspector-action-btn hidden lg:inline-flex aurora-btn aurora-btn-sm aurora-btn-glass !p-0 h-8 w-8 items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                  isWideMode ? "!text-[var(--aurora-nav-active-fg)] !bg-[var(--aurora-nav-active-bg)]" : "!text-[var(--aurora-fg2)]"
+                }`}
+              >
+                <Icon name={isWideMode ? "minimize" : "maximize"} size={14} />
+              </button>
 
               <button
                 type="button"
@@ -830,7 +1064,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 </span>
                 <span className="inline-flex items-center gap-1.5 shrink-0">
                   <span className="px-1.5 py-0.5 rounded-md border border-[var(--aurora-border)] text-[10.5px] font-mono tabular-nums bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] leading-none">
-                    {mediaList.length}
+                    {isFilterActive ? `${filteredIndexedList.length}/${mediaList.length}` : mediaList.length}
                   </span>
                   <Icon
                     name={listOpen ? "chevron_up" : "chevron_down"}
@@ -841,41 +1075,115 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
               </button>
 
               {listOpen && (
-                <div className="mt-1.5 flex flex-col gap-1">
-                  {shouldGroupLogs ? (
-                    <>
-                      {primaryArtifacts.map(({ item, idx }) => renderArtifactRow(item, idx))}
-                      <div className="mt-1 pt-1 border-t border-[var(--aurora-border)]/70">
-                        <button
-                          type="button"
-                          onClick={() => setLogsOpen((prev) => !prev)}
-                          aria-expanded={logsOpen}
-                          aria-label={
-                            logsOpen
-                              ? `收起运行日志 (${transientLogArtifacts.length})`
-                              : `展开运行日志 (${transientLogArtifacts.length})`
-                          }
-                          className="w-full h-[30px] px-2 rounded-lg flex items-center justify-between gap-2 text-[11px] font-medium text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]/50 transition-colors cursor-pointer"
-                        >
-                          <span className="inline-flex items-center gap-1.5 min-w-0">
-                            <Icon name="terminal" size={12} className="shrink-0" />
-                            <span className="truncate tabular-nums">运行日志 ({transientLogArtifacts.length})</span>
-                          </span>
-                          <Icon
-                            name={logsOpen ? "chevron_up" : "chevron_down"}
-                            size={12}
-                            className="shrink-0"
-                          />
-                        </button>
-                        {logsOpen && (
-                          <div className="mt-1 flex flex-col gap-1">
-                            {transientLogArtifacts.map(({ item, idx }) => renderArtifactRow(item, idx))}
-                          </div>
+                <div className="mt-1.5 space-y-2">
+                  {showArtifactFilters && (
+                    <div className="space-y-1.5">
+                      <div
+                        className="h-8 px-2 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] flex items-center gap-1.5 focus-within:border-[var(--aurora-border-strong)] transition-colors"
+                        style={{ boxShadow: "var(--aurora-inset-shadow, none)" }}
+                      >
+                        <Icon name="search" size={13} className="text-[var(--aurora-fg3)] shrink-0" />
+                        <input
+                          type="text"
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          placeholder="筛选产物文件名…"
+                          aria-label="筛选产物文件名"
+                          data-compact-filter="1"
+                          className="flex-1 min-w-0 bg-transparent text-[12px] text-[var(--aurora-fg1)] placeholder:text-[var(--aurora-fg4)] outline-none border-0"
+                        />
+                        {searchQuery.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setSearchQuery("")}
+                            aria-label="清空产物搜索"
+                            className="inline-flex items-center justify-center w-5 h-5 rounded text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer shrink-0"
+                          >
+                            <Icon name="close" size={12} />
+                          </button>
                         )}
                       </div>
-                    </>
+
+                      <div
+                        role="group"
+                        aria-label="按产物类型筛选"
+                        className="memento-segmented-track w-full flex-wrap"
+                      >
+                        {filterOptions.map((option) => {
+                          const isSelected = effectiveFilterBucket === option.key;
+                          return (
+                            <button
+                              key={option.key}
+                              type="button"
+                              aria-pressed={isSelected}
+                              data-filter-bucket={option.key}
+                              onClick={() => setFilterBucket(option.key)}
+                              className="memento-segmented-pill !px-2 !py-1 !text-[11px] !gap-1 shrink-0"
+                            >
+                              <span>{option.label}</span>
+                              <span className="tabular-nums text-[10.5px] opacity-75">{option.count}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {isFilterActive && filteredIndexedList.length === 0 ? (
+                    <div
+                      data-artifact-empty="true"
+                      className="py-5 px-3 rounded-lg border border-dashed border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] text-center space-y-2"
+                    >
+                      <div className="text-[12px] text-[var(--aurora-fg3)]">未找到匹配的产物</div>
+                      <button
+                        type="button"
+                        onClick={handleResetFilters}
+                        className="aurora-btn aurora-btn-sm aurora-btn-glass !h-7 !min-h-0 !px-2.5 !text-[11.5px] cursor-pointer"
+                      >
+                        重置筛选
+                      </button>
+                    </div>
                   ) : (
-                    indexedList.map(({ item, idx }) => renderArtifactRow(item, idx))
+                    <div
+                      data-artifact-list-scroll="true"
+                      className="max-h-[260px] overflow-y-auto pr-0.5 flex flex-col gap-1"
+                    >
+                      {shouldGroupLogs ? (
+                        <>
+                          {primaryArtifacts.map(({ item, idx }) => renderArtifactRow(item, idx))}
+                          <div className="mt-1 pt-1 border-t border-[var(--aurora-border)]/70">
+                            <button
+                              type="button"
+                              onClick={() => setLogsOpen((prev) => !prev)}
+                              aria-expanded={logsOpen}
+                              aria-label={
+                                logsOpen
+                                  ? `收起运行日志 (${transientLogArtifacts.length})`
+                                  : `展开运行日志 (${transientLogArtifacts.length})`
+                              }
+                              className="w-full h-[30px] px-2 rounded-lg flex items-center justify-between gap-2 text-[11px] font-medium text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]/50 transition-colors cursor-pointer"
+                            >
+                              <span className="inline-flex items-center gap-1.5 min-w-0">
+                                <Icon name="terminal" size={12} className="shrink-0" />
+                                <span className="truncate tabular-nums">运行日志 ({transientLogArtifacts.length})</span>
+                              </span>
+                              <Icon
+                                name={logsOpen ? "chevron_up" : "chevron_down"}
+                                size={12}
+                                className="shrink-0"
+                              />
+                            </button>
+                            {logsOpen && (
+                              <div className="mt-1 flex flex-col gap-1">
+                                {transientLogArtifacts.map(({ item, idx }) => renderArtifactRow(item, idx))}
+                              </div>
+                            )}
+                          </div>
+                        </>
+                      ) : (
+                        filteredIndexedList.map(({ item, idx }) => renderArtifactRow(item, idx))
+                      )}
+                    </div>
                   )}
                 </div>
               )}

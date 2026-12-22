@@ -14,6 +14,7 @@ import { officeKind } from "@/lib/office-kind";
 import { directFetch, viaRelay } from "@/lib/p2p";
 import type { MediaItem } from "./MediaInspectorContext";
 import { isLocalFilePath, resolveMediaUrl, safeDecodePath, useDirectSrc } from "./media-utils";
+import { tokenizeCodeToLines, type CodeLineToken } from "./markdown/highlight";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 const OfficePreview = dynamic(
@@ -46,10 +47,121 @@ function OfficeInline({ url, ext, fullscreen = false, onOpenNative }: { url: str
 }
 
 const PLAIN_TEXT_EXTS = new Set([
-  "txt", "log", "json", "jsonl", "yaml", "yml", "xml", "toml", "ini", "conf", "env",
-  "sql", "css", "scss", "html", "htm", "js", "mjs", "cjs", "jsx", "ts", "mts", "tsx",
-  "py", "rb", "go", "rs", "java", "kt", "swift", "c", "cpp", "h", "hpp", "cs", "php", "sh", "bash", "zsh", "ps1",
+  "txt", "log", "json", "jsonl", "jsonc", "yaml", "yml", "xml", "toml", "ini", "conf", "cfg", "env",
+  "sql", "css", "scss", "html", "htm", "js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx",
+  "py", "rb", "go", "rs", "java", "kt", "swift", "c", "cpp", "h", "hpp", "cs", "php",
+  "sh", "bash", "zsh", "ps1", "diff", "patch", "dockerfile",
 ]);
+
+const INITIAL_VISIBLE_CODE_LINES = 1500;
+
+function renderHighlightedLine(
+  lineText: string,
+  tokens: CodeLineToken[] | null,
+  lowerNeedle: string,
+  lineIdx: number,
+): React.ReactNode {
+  const effectiveTokens: CodeLineToken[] =
+    tokens && tokens.length > 0 ? tokens : lineText ? [{ text: lineText }] : [];
+  if (effectiveTokens.length === 0) return "\u00A0";
+
+  if (!lowerNeedle) {
+    return effectiveTokens.map((tok, idx) =>
+      tok.className ? (
+        <span key={`${lineIdx}-${idx}`} className={tok.className}>
+          {tok.text}
+        </span>
+      ) : (
+        <React.Fragment key={`${lineIdx}-${idx}`}>{tok.text}</React.Fragment>
+      ),
+    );
+  }
+
+  const lowerLine = lineText.toLowerCase();
+  const needleLen = lowerNeedle.length;
+  const ranges: Array<[number, number]> = [];
+  let searchPos = 0;
+  while ((searchPos = lowerLine.indexOf(lowerNeedle, searchPos)) !== -1) {
+    ranges.push([searchPos, searchPos + needleLen]);
+    searchPos += needleLen;
+  }
+
+  if (ranges.length === 0) {
+    return effectiveTokens.map((tok, idx) =>
+      tok.className ? (
+        <span key={`${lineIdx}-${idx}`} className={tok.className}>
+          {tok.text}
+        </span>
+      ) : (
+        <React.Fragment key={`${lineIdx}-${idx}`}>{tok.text}</React.Fragment>
+      ),
+    );
+  }
+
+  const nodes: React.ReactNode[] = [];
+  let cursor = 0;
+  let rangeIdx = 0;
+  let partKey = 0;
+
+  for (const tok of effectiveTokens) {
+    const tokStart = cursor;
+    const tokEnd = tokStart + tok.text.length;
+    let pos = tokStart;
+
+    while (rangeIdx < ranges.length && ranges[rangeIdx]![1] <= pos) {
+      rangeIdx++;
+    }
+
+    while (pos < tokEnd) {
+      const currentRange = rangeIdx < ranges.length ? ranges[rangeIdx]! : null;
+      if (!currentRange || currentRange[0] >= tokEnd) {
+        const seg = tok.text.slice(pos - tokStart);
+        nodes.push(
+          tok.className ? (
+            <span key={`${lineIdx}-${partKey++}`} className={tok.className}>
+              {seg}
+            </span>
+          ) : (
+            <React.Fragment key={`${lineIdx}-${partKey++}`}>{seg}</React.Fragment>
+          ),
+        );
+        pos = tokEnd;
+      } else if (pos < currentRange[0]) {
+        const end = Math.min(currentRange[0], tokEnd);
+        const seg = tok.text.slice(pos - tokStart, end - tokStart);
+        nodes.push(
+          tok.className ? (
+            <span key={`${lineIdx}-${partKey++}`} className={tok.className}>
+              {seg}
+            </span>
+          ) : (
+            <React.Fragment key={`${lineIdx}-${partKey++}`}>{seg}</React.Fragment>
+          ),
+        );
+        pos = end;
+      } else {
+        const end = Math.min(currentRange[1], tokEnd);
+        const seg = tok.text.slice(pos - tokStart, end - tokStart);
+        nodes.push(
+          <mark
+            key={`${lineIdx}-${partKey++}`}
+            className="rounded-[2px] bg-[var(--aurora-warn-soft)] text-[var(--aurora-fg1)] ring-1 ring-[var(--aurora-warn)]/45 px-0.5"
+          >
+            {tok.className ? <span className={tok.className}>{seg}</span> : seg}
+          </mark>,
+        );
+        pos = end;
+        if (pos >= currentRange[1]) {
+          rangeIdx++;
+        }
+      }
+    }
+
+    cursor = tokEnd;
+  }
+
+  return nodes;
+}
 
 function isPlainTextPreviewExt(ext: string): boolean {
   return PLAIN_TEXT_EXTS.has(ext);
@@ -92,6 +204,13 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
   const [copied, setCopied] = useState<boolean>(false);
   const [textCopied, setTextCopied] = useState<boolean>(false);
   const textCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [lineNumbersPref, setLineNumbersPref] = useState<boolean | null>(null);
+  const [wordWrap, setWordWrap] = useState<boolean>(true);
+  const [findOpen, setFindOpen] = useState<boolean>(false);
+  const [findQuery, setFindQuery] = useState<string>("");
+  const [onlyMatchingLines, setOnlyMatchingLines] = useState<boolean>(false);
+  const [visibleCodeLimit, setVisibleCodeLimit] = useState<number>(INITIAL_VISIBLE_CODE_LINES);
+  const findInputRef = useRef<HTMLInputElement>(null);
   const [viewEngine, setViewEngine] = useState<"embed" | "office" | "meta">("embed");
   const [isDocFullscreen, setIsDocFullscreen] = useState<boolean>(false);
   const mounted = useSyncExternalStore(subscribeNoop, getClientMounted, getServerMounted);
@@ -128,6 +247,11 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
     setPrevTextFetchSig(textFetchSig);
     setError(null);
     setTextCopied(false);
+    setLineNumbersPref(null);
+    setFindOpen(false);
+    setFindQuery("");
+    setOnlyMatchingLines(false);
+    setVisibleCodeLimit(INITIAL_VISIBLE_CODE_LINES);
   }
   const loading = Boolean(textFetchSig) && settledTextSig !== textFetchSig;
 
@@ -141,6 +265,49 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
     () => (textData !== null && isPlainTextPreviewExt(ext) ? getPlainTextStats(textData) : null),
     [textData, ext],
   );
+
+  const normalizedPlainText = useMemo(() => {
+    if (textData === null || !isPlainTextPreviewExt(ext)) return "";
+    return textData.replace(/\r\n?/g, "\n").replace(/\n$/, "");
+  }, [textData, ext]);
+
+  const plainLines = useMemo(() => {
+    if (!normalizedPlainText) return [] as string[];
+    return normalizedPlainText.split("\n");
+  }, [normalizedPlainText]);
+
+  const highlightedLines = useMemo(() => {
+    if (!normalizedPlainText || !isPlainTextPreviewExt(ext)) return null;
+    const tokenized = tokenizeCodeToLines(normalizedPlainText, ext);
+    if (!tokenized || tokenized.length !== plainLines.length) return null;
+    return tokenized;
+  }, [normalizedPlainText, ext, plainLines.length]);
+
+  const trimmedFindQuery = findQuery.trim();
+  const lowerFindQuery = trimmedFindQuery.toLowerCase();
+
+  const textSearchMeta = useMemo(() => {
+    if (!lowerFindQuery || plainLines.length === 0) {
+      return { totalMatches: 0, matchedIndices: null as Set<number> | null };
+    }
+    let totalMatches = 0;
+    const matchedIndices = new Set<number>();
+    const qLen = lowerFindQuery.length;
+    for (let i = 0; i < plainLines.length; i++) {
+      const lowerLine = plainLines[i]!.toLowerCase();
+      let pos = 0;
+      let lineHits = 0;
+      while ((pos = lowerLine.indexOf(lowerFindQuery, pos)) !== -1) {
+        lineHits++;
+        pos += qLen;
+      }
+      if (lineHits > 0) {
+        totalMatches += lineHits;
+        matchedIndices.add(i);
+      }
+    }
+    return { totalMatches, matchedIndices };
+  }, [plainLines, lowerFindQuery]);
 
   useEffect(() => {
     if (!textFetchSig) return;
@@ -319,7 +486,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               setPage(1);
               triggerHapticFeedback();
             }}
-            className="px-2 py-0.5 rounded border border-[var(--aurora-border)] bg-[var(--aurora-surface)] hover:bg-[var(--aurora-chip)] disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
+            className="px-2 py-0.5 rounded border border-[var(--aurora-border)] bg-[var(--aurora-surface)] hover:bg-[var(--aurora-chip)] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
           >
             首页
           </button>
@@ -330,12 +497,12 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               setPage((p) => Math.max(1, p - 1));
               triggerHapticFeedback();
             }}
-            className="p-1 rounded border border-[var(--aurora-border)] bg-[var(--aurora-surface)] hover:bg-[var(--aurora-chip)] disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
+            className="p-1 rounded border border-[var(--aurora-border)] bg-[var(--aurora-surface)] hover:bg-[var(--aurora-chip)] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
             aria-label="上一页"
           >
             <Icon name="chevron_left" size={14} />
           </button>
-          <span className="px-1.5 font-mono text-[var(--aurora-fg1)] font-medium">
+          <span className="px-1.5 font-mono tabular-nums text-[var(--aurora-fg1)] font-medium">
             {currentPage} / {totalPages}
           </span>
           <button
@@ -345,7 +512,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               setPage((p) => Math.min(totalPages, p + 1));
               triggerHapticFeedback();
             }}
-            className="p-1 rounded border border-[var(--aurora-border)] bg-[var(--aurora-surface)] hover:bg-[var(--aurora-chip)] disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
+            className="p-1 rounded border border-[var(--aurora-border)] bg-[var(--aurora-surface)] hover:bg-[var(--aurora-chip)] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
             aria-label="下一页"
           >
             <Icon name="chevron_right" size={14} />
@@ -357,7 +524,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               setPage(totalPages);
               triggerHapticFeedback();
             }}
-            className="px-2 py-0.5 rounded border border-[var(--aurora-border)] bg-[var(--aurora-surface)] hover:bg-[var(--aurora-chip)] disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
+            className="px-2 py-0.5 rounded border border-[var(--aurora-border)] bg-[var(--aurora-surface)] hover:bg-[var(--aurora-chip)] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
           >
             末页
           </button>
@@ -384,7 +551,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 resetDocLandscape();
                 triggerHapticFeedback();
               }}
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 active:bg-white/35 text-white text-xs font-semibold transition-all shrink-0 cursor-pointer"
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 active:bg-white/35 text-white text-xs font-semibold transition-colors shrink-0 cursor-pointer"
             >
               <Icon name="minimize" size={16} />
               <span>退出全屏</span>
@@ -404,7 +571,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 <button
                   type="button"
                   onClick={() => setViewEngine("embed")}
-                  className={`px-2 py-1 rounded-md transition-all cursor-pointer ${
+                  className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
                     viewEngine === "embed" ? "bg-white text-neutral-950 font-semibold" : "text-white/70 hover:text-white"
                   }`}
                 >
@@ -414,7 +581,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                   <button
                     type="button"
                     onClick={() => setViewEngine("office")}
-                    className={`px-2 py-1 rounded-md transition-all cursor-pointer ${
+                    className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
                       viewEngine === "office" ? "bg-white text-neutral-950 font-semibold" : "text-white/70 hover:text-white"
                     }`}
                   >
@@ -429,7 +596,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               type="button"
               onClick={toggleDocLandscape}
               aria-label={isDocLandscape ? "切换回竖屏" : "横屏满屏放映"}
-              className={`px-2.5 py-1.5 rounded-lg flex items-center gap-1.5 text-xs font-medium transition-all cursor-pointer ${
+              className={`px-2.5 py-1.5 rounded-lg flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer ${
                 isDocLandscape
                   ? "bg-white text-neutral-950 font-semibold shadow-xs hover:bg-white/90"
                   : "bg-white/15 hover:bg-white/25 text-white"
@@ -556,7 +723,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 triggerHapticFeedback();
               }}
               aria-label="全屏沉浸阅读"
-              className="px-2.5 py-1 rounded-lg bg-[var(--aurora-accent)]/20 hover:bg-[var(--aurora-accent)]/30 text-[var(--aurora-accent)] text-[11px] font-semibold flex items-center gap-1 transition-all cursor-pointer"
+              className="px-2.5 py-1 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] text-[var(--aurora-fg1)] text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer"
             >
               <Icon name="maximize" size={12} />
               <span>全屏</span>
@@ -569,7 +736,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 triggerHapticFeedback();
               }}
               aria-label="横屏满屏阅读"
-              className="px-2 py-1 rounded-lg bg-[var(--aurora-chip)] hover:bg-[var(--aurora-surface)] text-[var(--aurora-fg2)] text-[11px] font-medium flex items-center gap-1 transition-all cursor-pointer"
+              className="px-2 py-1 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer"
             >
               <Icon name="rotate" size={12} />
               <span>横屏</span>
@@ -613,7 +780,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 setIsDocFullscreen(false);
                 resetDocLandscape();
               }}
-              className="mt-1 px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-medium transition-all cursor-pointer"
+              className="mt-1 px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-medium transition-colors cursor-pointer"
             >
               退出全屏放映
             </button>
@@ -644,7 +811,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 triggerHapticFeedback();
               }}
               aria-label="全屏数据看板"
-              className="px-2.5 py-1 rounded-lg bg-[var(--aurora-accent)]/20 hover:bg-[var(--aurora-accent)]/30 text-[var(--aurora-accent)] text-[11px] font-semibold flex items-center gap-1 transition-all cursor-pointer"
+              className="px-2.5 py-1 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] text-[var(--aurora-fg1)] text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer"
             >
               <Icon name="maximize" size={12} />
               <span>全屏</span>
@@ -657,7 +824,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 triggerHapticFeedback();
               }}
               aria-label="横屏满屏查看"
-              className="px-2 py-1 rounded-lg bg-[var(--aurora-chip)] hover:bg-[var(--aurora-surface)] text-[var(--aurora-fg2)] text-[11px] font-medium flex items-center gap-1 transition-all cursor-pointer"
+              className="px-2 py-1 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer"
             >
               <Icon name="rotate" size={12} />
               <span>横屏</span>
@@ -748,7 +915,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 setIsDocFullscreen(false);
                 resetDocLandscape();
               }}
-              className="mt-1 px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-medium transition-all cursor-pointer"
+              className="mt-1 px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-medium transition-colors cursor-pointer"
             >
               退出全屏数据看板
             </button>
@@ -760,9 +927,21 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
 
   // 3. 纯文本 / 日志 / 代码视窗（避免加载中或空文件跌入旧版二进制 Office 提示）
   if (isPlainTextPreviewExt(ext)) {
+    const effectiveLineNumbers = lineNumbersPref ?? (plainLines.length > 1 || highlightedLines !== null);
+    const filterActive = Boolean(onlyMatchingLines && trimmedFindQuery);
+    const displayIndices: number[] = [];
+    for (let i = 0; i < plainLines.length; i++) {
+      if (!filterActive || textSearchMeta.matchedIndices?.has(i)) {
+        displayIndices.push(i);
+      }
+    }
+    const visibleIndices = displayIndices.slice(0, visibleCodeLimit);
+    const remainingLineCount = Math.max(0, displayIndices.length - visibleIndices.length);
+    const isCodeSurface = highlightedLines !== null;
+
     return (
       <div className="w-full flex flex-col bg-[var(--aurora-surface-solid)]">
-        <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-[var(--aurora-border)] bg-[var(--aurora-chip)]/35 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-3 py-1.5 border-b border-[var(--aurora-border)] bg-[var(--aurora-chip)]/35 text-xs select-none">
           <div className="flex items-center gap-2 min-w-0">
             <span className="text-[10px] font-mono font-medium px-1.5 py-0.5 rounded bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-[var(--aurora-fg3)] uppercase shrink-0">
               {ext.toUpperCase()}
@@ -772,38 +951,161 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
             </span>
           </div>
           {!loading && !error && textData !== null && (
-            <button
-              type="button"
-              onClick={() => {
-                navigator.clipboard
-                  .writeText(textData)
-                  .then(() => {
-                    setTextCopied(true);
-                    if (textCopyTimerRef.current) clearTimeout(textCopyTimerRef.current);
-                    textCopyTimerRef.current = setTimeout(() => setTextCopied(false), 2000);
-                    showInAppToast("已复制", "文本内容已复制到剪贴板");
-                  })
-                  .catch((err) => {
-                    logWebDiagIfUnexpected("OfficeDocViewer:copyText", err);
+            <div className="flex items-center gap-1 shrink-0 ml-auto">
+              <button
+                type="button"
+                onClick={() => setLineNumbersPref(!effectiveLineNumbers)}
+                aria-pressed={effectiveLineNumbers}
+                aria-label={effectiveLineNumbers ? "隐藏行号" : "显示行号"}
+                className={`inline-flex items-center px-2 py-1 rounded-md border text-[11px] transition-colors cursor-pointer shrink-0 ${
+                  effectiveLineNumbers
+                    ? "bg-[var(--aurora-nav-active-bg)] text-[var(--aurora-nav-active-fg)] border-[var(--aurora-border-strong)] font-medium"
+                    : "border-transparent text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
+                }`}
+              >
+                <span>行号</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setWordWrap((v) => !v)}
+                aria-pressed={wordWrap}
+                aria-label={wordWrap ? "切换为单行横向滚动" : "切换为自动换行"}
+                className={`inline-flex items-center px-2 py-1 rounded-md border text-[11px] transition-colors cursor-pointer shrink-0 ${
+                  wordWrap
+                    ? "bg-[var(--aurora-nav-active-bg)] text-[var(--aurora-nav-active-fg)] border-[var(--aurora-border-strong)] font-medium"
+                    : "border-transparent text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
+                }`}
+              >
+                <span>{wordWrap ? "换行" : "单行"}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setFindOpen((prev) => {
+                    const next = !prev;
+                    if (next) {
+                      queueMicrotask(() => findInputRef.current?.focus());
+                    }
+                    return next;
                   });
-              }}
-              aria-label={textCopied ? "已复制文本内容" : "复制文本内容"}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11.5px] font-medium text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer shrink-0"
-            >
-              {textCopied ? (
-                <>
-                  <Icon name="check" size={12} className="text-emerald-500" />
-                  <span className="text-emerald-600 dark:text-emerald-400">已复制</span>
-                </>
-              ) : (
-                <>
-                  <Icon name="copy" size={12} />
-                  <span>复制内容</span>
-                </>
-              )}
-            </button>
+                }}
+                aria-pressed={findOpen}
+                aria-label={findOpen ? "关闭文件内查找" : "在文件内查找"}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] transition-colors cursor-pointer shrink-0 ${
+                  findOpen
+                    ? "bg-[var(--aurora-nav-active-bg)] text-[var(--aurora-nav-active-fg)] border-[var(--aurora-border-strong)] font-medium"
+                    : "border-transparent text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
+                }`}
+              >
+                <Icon name="search" size={12} />
+                <span>查找</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard
+                    .writeText(textData)
+                    .then(() => {
+                      setTextCopied(true);
+                      if (textCopyTimerRef.current) clearTimeout(textCopyTimerRef.current);
+                      textCopyTimerRef.current = setTimeout(() => setTextCopied(false), 2000);
+                      showInAppToast("已复制", "文本内容已复制到剪贴板");
+                    })
+                    .catch((err) => {
+                      logWebDiagIfUnexpected("OfficeDocViewer:copyText", err);
+                    });
+                }}
+                aria-label={textCopied ? "已复制文本内容" : "复制文本内容"}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11.5px] font-medium text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer shrink-0"
+              >
+                {textCopied ? (
+                  <>
+                    <Icon name="check" size={12} className="text-[var(--aurora-success)]" />
+                    <span className="text-[var(--aurora-success)]">已复制</span>
+                  </>
+                ) : (
+                  <>
+                    <Icon name="copy" size={12} />
+                    <span>复制内容</span>
+                  </>
+                )}
+              </button>
+            </div>
           )}
         </div>
+
+        {/* 文件内紧凑查找条 */}
+        {findOpen && !loading && !error && textData !== null && (
+          <div className="flex flex-wrap items-center gap-1.5 px-3 py-1.5 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)]/70 text-xs">
+            <div
+              className="flex-1 min-w-[140px] flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] focus-within:border-[var(--aurora-accent)] transition-colors"
+              style={{ boxShadow: "var(--aurora-inset-shadow)" }}
+            >
+              <Icon name="search" size={12} className="text-[var(--aurora-fg3)] shrink-0" />
+              <input
+                ref={findInputRef}
+                type="text"
+                data-compact-filter="1"
+                value={findQuery}
+                onChange={(e) => setFindQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    setFindQuery("");
+                    setOnlyMatchingLines(false);
+                    setFindOpen(false);
+                  }
+                }}
+                placeholder="在文件内查找关键字…"
+                aria-label="在文件内查找关键字"
+                className="flex-1 min-w-0 bg-transparent text-[11.5px] text-[var(--aurora-fg1)] placeholder-[var(--aurora-fg4)] focus:outline-none"
+              />
+              {findQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFindQuery("");
+                    findInputRef.current?.focus();
+                  }}
+                  aria-label="清空查找词"
+                  className="p-0.5 rounded text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] transition-colors cursor-pointer"
+                >
+                  <Icon name="close" size={11} />
+                </button>
+              )}
+            </div>
+
+            <span
+              data-testid="code-find-count"
+              className={`text-[11px] font-mono tabular-nums px-1 shrink-0 ${
+                trimmedFindQuery
+                  ? textSearchMeta.totalMatches > 0
+                    ? "text-[var(--aurora-fg2)]"
+                    : "text-[var(--aurora-danger)]"
+                  : "text-[var(--aurora-fg4)]"
+              }`}
+            >
+              {trimmedFindQuery ? `${textSearchMeta.totalMatches} 处匹配` : "0 处匹配"}
+            </span>
+
+            <button
+              type="button"
+              onClick={() => setOnlyMatchingLines((v) => !v)}
+              aria-pressed={onlyMatchingLines}
+              disabled={!trimmedFindQuery}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] transition-colors cursor-pointer shrink-0 disabled:opacity-40 disabled:pointer-events-none ${
+                onlyMatchingLines && trimmedFindQuery
+                  ? "bg-[var(--aurora-accent-soft)] border-[var(--aurora-accent-border)] text-[var(--aurora-accent)] font-semibold"
+                  : "bg-[var(--aurora-surface-solid)] border-[var(--aurora-border)] text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
+              }`}
+            >
+              <span>仅看匹配行</span>
+            </button>
+          </div>
+        )}
+
         {loading ? (
           <div className="w-full p-6 bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg3)] text-xs text-center">
             正在加载文件内容…
@@ -821,121 +1123,161 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               </a>
             )}
           </div>
-        ) : (
-          <pre className="w-full m-0 max-h-[min(62vh,640px)] overflow-auto px-3.5 py-3 bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg1)] font-mono text-xs leading-relaxed select-text whitespace-pre-wrap break-words">
-            {textData || "（空文件）"}
+        ) : plainLines.length === 0 ? (
+          <pre className="w-full m-0 px-3.5 py-3 bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg3)] font-mono text-xs leading-relaxed select-text">
+            （空文件）
           </pre>
+        ) : filterActive && visibleIndices.length === 0 ? (
+          <div className="w-full p-6 bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg3)] text-xs flex flex-col items-center gap-2">
+            <span>未找到包含「{trimmedFindQuery}」的行</span>
+            <button
+              type="button"
+              onClick={() => setOnlyMatchingLines(false)}
+              className="px-2.5 py-1 rounded-md border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] text-[11px] transition-colors cursor-pointer"
+            >
+              显示全部行
+            </button>
+          </div>
+        ) : (
+          <div
+            className={`w-full max-h-[min(62vh,640px)] overflow-auto font-mono text-xs leading-[1.6] select-text ${
+              isCodeSurface
+                ? "hljs bg-[var(--aurora-code-bg)] text-[var(--aurora-code-fg)]"
+                : "bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg1)]"
+            }`}
+          >
+            <div className={`py-2 ${wordWrap ? "w-full" : "w-fit min-w-full"}`}>
+              {visibleIndices.map((lineIdx) => {
+                const lineText = plainLines[lineIdx]!;
+                const lineTokens = highlightedLines ? highlightedLines[lineIdx]! : null;
+                const isMatchedRow = Boolean(lowerFindQuery && textSearchMeta.matchedIndices?.has(lineIdx));
+                return (
+                  <div
+                    key={lineIdx}
+                    data-code-line={lineIdx + 1}
+                    className={`flex items-start ${
+                      isMatchedRow ? "bg-[var(--aurora-warn-soft)]/40" : "hover:bg-[var(--aurora-chip)]/35"
+                    }`}
+                  >
+                    {effectiveLineNumbers && (
+                      <span
+                        aria-hidden="true"
+                        data-line-number={lineIdx + 1}
+                        className={`select-none tabular-nums text-[var(--aurora-fg4)] text-right pr-2.5 pl-3 shrink-0 border-r border-[var(--aurora-border)]/50 min-w-[2.75rem] ${
+                          !wordWrap
+                            ? isCodeSurface
+                              ? "sticky left-0 bg-[var(--aurora-code-bg)]"
+                              : "sticky left-0 bg-[var(--aurora-surface-solid)]"
+                            : ""
+                        }`}
+                      >
+                        {lineIdx + 1}
+                      </span>
+                    )}
+                    <span
+                      className={`flex-1 min-w-0 pr-3.5 ${effectiveLineNumbers ? "pl-3" : "pl-3.5"} ${
+                        wordWrap ? "whitespace-pre-wrap break-words" : "whitespace-pre"
+                      }`}
+                    >
+                      {renderHighlightedLine(lineText, lineTokens, lowerFindQuery, lineIdx)}
+                    </span>
+                  </div>
+                );
+              })}
+              {remainingLineCount > 0 && (
+                <div className="px-3 pt-2 pb-1">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCodeLimit((n) => n + INITIAL_VISIBLE_CODE_LINES)}
+                    className="w-full py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] text-[11px] font-sans transition-colors cursor-pointer"
+                  >
+                    展开更多行（剩余 {remainingLineCount.toLocaleString()} 行）
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
         )}
       </div>
     );
   }
 
-  // 4. PPTX / XLSX / DOCX 专用工作台看板
+  // 4. PPTX / XLSX / DOCX 专用工作台看板（一体化贴合外层工作台视窗，去除三层套壳）
   const isPpt = item.type === "presentation" || ["pptx", "ppt", "key", "potx"].includes(ext);
   const isXls = item.type === "spreadsheet" || ["xlsx", "xls"].includes(ext);
 
   const formatMeta = isPpt
     ? {
-        name: "演示文稿 (Presentation)",
+        shortName: "演示文稿",
         appHint: "PowerPoint / Keynote / WPS 演示",
         icon: "layers" as const,
-        iconBg: "bg-orange-500/15 text-orange-400",
-        surfaceBg: "bg-orange-500/10",
-        borderColor: "border-orange-500/30",
-        badgeColor: "bg-orange-500/15 text-orange-300 border-orange-500/30",
+        badgeClass: "bg-[var(--aurora-warn-soft)] text-[var(--aurora-warn)] border-[var(--aurora-warn)]/30",
       }
     : isXls
     ? {
-        name: "电子表格 (Spreadsheet)",
+        shortName: "电子表格",
         appHint: "Microsoft Excel / Numbers / WPS 表格",
         icon: "grid" as const,
-        iconBg: "bg-emerald-500/15 text-emerald-400",
-        surfaceBg: "bg-emerald-500/10",
-        borderColor: "border-emerald-500/30",
-        badgeColor: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+        badgeClass: "bg-[var(--aurora-success-soft)] text-[var(--aurora-success)] border-[var(--aurora-success)]/30",
       }
     : {
-        name: "办公文档 (Word Document)",
+        shortName: "办公文档",
         appHint: "Microsoft Word / Pages / WPS 文字",
         icon: "file_text" as const,
-        iconBg: "bg-blue-500/15 text-blue-400",
-        surfaceBg: "bg-blue-500/10",
-        borderColor: "border-blue-500/30",
-        badgeColor: "bg-blue-500/15 text-blue-300 border-blue-500/30",
+        badgeClass: "bg-[var(--aurora-info-soft)] text-[var(--aurora-info)] border-[var(--aurora-info)]/30",
       };
 
   return (
-    <div className="w-full flex flex-col gap-4 p-3 sm:p-5 rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)]/90 shadow-xl text-left">
+    <div className="w-full flex flex-col bg-[var(--aurora-surface-solid)] text-left">
       {renderFullscreenPortal()}
-      {/* Brand Header Banner */}
-      <div className={`p-3.5 sm:p-4 rounded-xl border ${formatMeta.borderColor} ${formatMeta.surfaceBg} flex items-start justify-between gap-3`}>
-        <div className="flex items-start gap-3 min-w-0">
-          <div className={`w-10 h-10 rounded-xl ${formatMeta.iconBg} flex items-center justify-center shrink-0`}>
-            <Icon name={formatMeta.icon} size={20} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <span className={`text-[10px] font-mono uppercase px-2 py-0.5 rounded-full border ${formatMeta.badgeColor} font-semibold shrink-0`}>
-                {ext.toUpperCase()} 产物
-              </span>
-              <span className="text-xs font-semibold text-[var(--aurora-fg1)] truncate">{formatMeta.name}</span>
-            </div>
-            <h3 className="text-sm sm:text-base font-bold text-[var(--aurora-fg1)] mt-1.5 break-all">
-              {displayTitle}
-            </h3>
-            <p className="text-[11px] text-[var(--aurora-fg3)] mt-1 truncate">
-              推荐配套：{formatMeta.appHint}
-            </p>
-          </div>
-        </div>
-      </div>
 
-      {/* 视窗引擎模式切换与全屏工具栏 */}
-      <div className="flex items-center justify-between px-3 py-2 bg-[var(--aurora-chip)]/60 rounded-xl border border-[var(--aurora-border)] text-xs gap-2 flex-wrap">
-        <div className="flex items-center gap-1.5 shrink-0">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-          <span className="font-semibold text-[var(--aurora-fg1)]">应用内视窗</span>
+      {/* 一体化贴合视窗顶部的紧凑 Office 工具栏 */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)]/65 px-3 py-2 text-xs select-none">
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className={`inline-flex items-center gap-1 text-[10.5px] font-mono uppercase px-1.5 py-0.5 rounded-md border font-semibold shrink-0 ${formatMeta.badgeClass}`}
+          >
+            <Icon name={formatMeta.icon} size={12} />
+            <span>{ext.toUpperCase()}</span>
+          </span>
+          <span className="text-xs font-semibold text-[var(--aurora-fg1)] truncate">
+            {formatMeta.shortName}
+          </span>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-          <div className="flex items-center gap-1 bg-[var(--aurora-surface-mute)] p-0.5 rounded-lg border border-[var(--aurora-border)]">
+
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0 ml-auto">
+          <div className="memento-segmented-track" role="tablist" aria-label="文档预览引擎">
             <button
               type="button"
+              role="tab"
+              aria-selected={viewEngine === "embed"}
               onClick={() => setViewEngine("embed")}
-              className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-all cursor-pointer ${
-                viewEngine === "embed"
-                  ? "bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] shadow-xs font-semibold"
-                  : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)]"
-              }`}
+              className="memento-segmented-pill !py-1 !px-2 !text-[11px]"
             >
               原生视窗
             </button>
             {officeOnline && (
               <button
                 type="button"
+                role="tab"
+                aria-selected={viewEngine === "office"}
                 onClick={() => setViewEngine("office")}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-all cursor-pointer ${
-                  viewEngine === "office"
-                    ? "bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] shadow-xs font-semibold"
-                    : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)]"
-                }`}
+                className="memento-segmented-pill !py-1 !px-2 !text-[11px]"
               >
                 微软引擎
               </button>
             )}
             <button
               type="button"
+              role="tab"
+              aria-selected={viewEngine === "meta"}
               onClick={() => setViewEngine("meta")}
-              className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-all cursor-pointer ${
-                viewEngine === "meta"
-                  ? "bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] shadow-xs font-semibold"
-                  : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)]"
-              }`}
+              className="memento-segmented-pill !py-1 !px-2 !text-[11px]"
             >
               文件详情
             </button>
           </div>
 
-          {/* Quick Fullscreen & Landscape Triggers */}
           <div className="flex items-center gap-1">
             <button
               type="button"
@@ -944,9 +1286,9 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 triggerHapticFeedback();
               }}
               aria-label="全屏沉浸放映"
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--aurora-accent)]/20 hover:bg-[var(--aurora-accent)]/30 text-[var(--aurora-accent)] text-[11px] font-semibold transition-all cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] text-[var(--aurora-fg1)] text-[11px] font-medium transition-colors cursor-pointer"
             >
-              <Icon name="maximize" size={14} />
+              <Icon name="maximize" size={13} />
               <span>全屏放映</span>
             </button>
             <button
@@ -957,148 +1299,92 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 triggerHapticFeedback();
               }}
               aria-label="横屏满屏放映"
-              className="flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--aurora-chip)] hover:bg-[var(--aurora-surface)] text-[var(--aurora-fg2)] text-[11px] font-medium transition-all cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] text-[11px] font-medium transition-colors cursor-pointer"
             >
-              <Icon name="rotate" size={14} />
+              <Icon name="rotate" size={13} />
               <span>横屏</span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* 1. 原生应用内嵌视窗 (支持 iOS QuickLook、原生多点触摸缩放) */}
+      {/* 1. 原生应用内嵌视窗（自然铺满工作台视窗，去除冗余黑框与双层圆角） */}
       {viewEngine === "embed" && (
-        <div className="w-full rounded-2xl overflow-hidden border border-[var(--aurora-border)] bg-black/80 shadow-2xl relative flex flex-col">
+        <div className="w-full flex flex-col bg-[var(--aurora-surface-solid)]">
           {!isDocFullscreen ? (
-            <div className="w-full bg-[var(--aurora-surface-solid)] p-2">
+            <div className="w-full p-2">
               <OfficeInline url={item.url} ext={ext} onOpenNative={resolved.localPath ? handleOpenNative : undefined} />
             </div>
           ) : (
-            <div className="w-full h-[280px] flex flex-col items-center justify-center bg-black/60 text-white gap-2 text-xs">
-              <span className="p-2.5 rounded-full bg-white/10 text-white animate-pulse">
+            <div className="w-full h-[260px] flex flex-col items-center justify-center bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg2)] gap-2 text-xs">
+              <span className="p-2.5 rounded-full bg-[var(--aurora-chip)] text-[var(--aurora-fg1)]">
                 <Icon name="maximize" size={20} />
               </span>
-              <span className="text-white font-semibold">正在全屏沉浸放映视窗中呈现</span>
-              <span className="text-white/75 text-[11px]">底层渲染已自动挂起以节省内存与网络带宽</span>
+              <span className="text-[var(--aurora-fg1)] font-semibold">正在全屏沉浸放映视窗中呈现</span>
+              <span className="text-[var(--aurora-fg3)] text-[11px]">底层渲染已自动挂起以节省内存与网络带宽</span>
               <button
                 type="button"
                 onClick={() => {
                   setIsDocFullscreen(false);
                   resetDocLandscape();
                 }}
-                className="mt-1 px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-medium transition-all cursor-pointer"
+                className="mt-1 px-3 py-1 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] text-[var(--aurora-fg1)] text-[11px] font-medium transition-colors cursor-pointer"
               >
                 退出全屏放映
               </button>
             </div>
           )}
-          <div className="px-3 py-2 bg-[var(--aurora-chip)]/90 border-t border-[var(--aurora-border)] flex items-center justify-between text-[11px] text-[var(--aurora-fg3)] flex-wrap gap-2">
-            <span>支持 iOS 原生 QuickLook 翻页与触摸手势</span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsDocFullscreen(true);
-                  triggerHapticFeedback();
-                }}
-                className="text-[var(--aurora-accent)] hover:underline flex items-center gap-1 font-semibold cursor-pointer"
-              >
-                <Icon name="maximize" size={14} />
-                <span>全屏沉浸放映</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsDocFullscreen(true);
-                  setDocLandscape(true);
-                  triggerHapticFeedback();
-                }}
-                className="text-[var(--aurora-accent)] hover:underline flex items-center gap-1 font-medium cursor-pointer"
-              >
-                <Icon name="rotate" size={14} />
-                <span>横屏</span>
-              </button>
-            </div>
-          </div>
         </div>
       )}
 
       {/* 2. 微软官方云端 Office Web Viewer 视窗 */}
       {viewEngine === "office" && (
-        <div className="w-full rounded-2xl overflow-hidden border border-[var(--aurora-border)] bg-black/80 shadow-2xl relative flex flex-col">
+        <div className="w-full flex flex-col bg-[var(--aurora-surface-solid)]">
           {!isDocFullscreen ? (
             <iframe
               src={`https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(resolved.playUrl)}`}
-              className="w-full h-[520px] sm:h-[620px] border-0 bg-white"
+              className="w-full h-[560px] sm:h-[640px] border-0 bg-white"
               title={displayTitle}
               allowFullScreen
             />
           ) : (
-            <div className="w-full h-[280px] flex flex-col items-center justify-center bg-black/60 text-white gap-2 text-xs">
-              <span className="p-2.5 rounded-full bg-white/10 text-white animate-pulse">
+            <div className="w-full h-[260px] flex flex-col items-center justify-center bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg2)] gap-2 text-xs">
+              <span className="p-2.5 rounded-full bg-[var(--aurora-chip)] text-[var(--aurora-fg1)]">
                 <Icon name="maximize" size={20} />
               </span>
-              <span className="text-white font-semibold">正在全屏沉浸放映视窗中呈现</span>
-              <span className="text-white/75 text-[11px]">底层渲染已自动挂起以节省内存与网络带宽</span>
+              <span className="text-[var(--aurora-fg1)] font-semibold">正在全屏沉浸放映视窗中呈现</span>
+              <span className="text-[var(--aurora-fg3)] text-[11px]">底层渲染已自动挂起以节省内存与网络带宽</span>
               <button
                 type="button"
                 onClick={() => {
                   setIsDocFullscreen(false);
                   resetDocLandscape();
                 }}
-                className="mt-1 px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-medium transition-all cursor-pointer"
+                className="mt-1 px-3 py-1 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] text-[var(--aurora-fg1)] text-[11px] font-medium transition-colors cursor-pointer"
               >
                 退出全屏放映
               </button>
             </div>
           )}
-          <div className="px-3 py-2 bg-[var(--aurora-chip)]/90 border-t border-[var(--aurora-border)] flex items-center justify-between text-[11px] text-[var(--aurora-fg3)] flex-wrap gap-2">
-            <span>通过微软官方 Office Web Viewer 在线完整渲染</span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsDocFullscreen(true);
-                  triggerHapticFeedback();
-                }}
-                className="text-[var(--aurora-accent)] hover:underline flex items-center gap-1 font-semibold cursor-pointer"
-              >
-                <Icon name="maximize" size={14} />
-                <span>全屏放映</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsDocFullscreen(true);
-                  setDocLandscape(true);
-                  triggerHapticFeedback();
-                }}
-                className="text-[var(--aurora-accent)] hover:underline flex items-center gap-1 font-medium cursor-pointer"
-              >
-                <Icon name="rotate" size={14} />
-                <span>横屏</span>
-              </button>
-            </div>
-          </div>
         </div>
       )}
 
       {/* 3. 本地文件元数据与路径详情 */}
       {viewEngine === "meta" && (
-        <>
+        <div className="p-3 flex flex-col gap-2.5">
           {resolved.localPath ? (
-            <div className="p-3.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)]/40 flex flex-col gap-2">
+            <div className="p-3 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)]/40 flex flex-col gap-2">
               <div className="flex items-center justify-between text-xs">
                 <span className="text-[var(--aurora-fg3)] font-medium flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                  <span className="w-2 h-2 rounded-full bg-[var(--aurora-success)]" />
                   本地物理文件已就绪
                 </span>
                 <button
                   type="button"
                   onClick={handleCopyPath}
-                  className="text-[var(--aurora-accent)] hover:underline flex items-center gap-1 text-[11px]"
+                  className="text-[var(--aurora-accent)] hover:underline flex items-center gap-1 text-[11px] cursor-pointer"
                 >
-                  {copied ? <Icon name="check" size={12} className="text-emerald-400" /> : <Icon name="copy" size={12} />}
+                  {copied ? <Icon name="check" size={12} className="text-[var(--aurora-success)]" /> : <Icon name="copy" size={12} />}
                   <span>{copied ? "已复制" : "复制绝对路径"}</span>
                 </button>
               </div>
@@ -1111,43 +1397,45 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               网络远端设备文件直连隧道流
             </div>
           )}
-        </>
+          <div className="text-[11px] text-[var(--aurora-fg3)] leading-relaxed px-0.5">
+            推荐配套应用：{formatMeta.appHint}。应用内支持直接预览与全屏/横屏沉浸放映，桌面端可一键调用本地系统应用无损编辑。
+          </div>
+        </div>
       )}
 
-      {/* Action Buttons */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-        <button
-          type="button"
-          onClick={handleOpenNative}
-          className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)] active:scale-[0.98] text-[var(--aurora-send-fg)] text-xs font-semibold shadow-md transition-all cursor-pointer"
-        >
-          <Icon name="external_link" size={16} />
-          <span>在系统默认应用中打开</span>
-        </button>
-
-        {resolved.localPath && (
+      {/* 底部系统应用打开快捷条 */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-t border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)]/45 text-[11px]">
+        <span className="text-[var(--aurora-fg3)] truncate">
+          配套应用：{formatMeta.appHint}
+        </span>
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0 ml-auto">
           <button
             type="button"
-            onClick={handleRevealFolder}
-            className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)] hover:bg-[var(--aurora-surface)] active:scale-[0.98] text-[var(--aurora-fg1)] text-xs font-medium transition-all cursor-pointer"
+            onClick={handleOpenNative}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)] text-[var(--aurora-send-fg)] font-medium transition-colors cursor-pointer"
           >
-            <Icon name="folder" size={16} className="text-amber-400" />
-            <span>在访达/资源管理器中显示</span>
+            <Icon name="external_link" size={12} />
+            <span>系统应用打开</span>
           </button>
-        )}
-
-        <a
-          href={resolved.downloadUrl}
-          download={displayTitle}
-          className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)] hover:bg-[var(--aurora-surface)] active:scale-[0.98] text-[var(--aurora-fg1)] text-xs font-medium transition-all cursor-pointer col-span-1 sm:col-span-2"
-        >
-          <Icon name="download" size={16} />
-          <span>下载原件并在手机 Office/WPS 打开</span>
-        </a>
-      </div>
-
-      <div className="p-3 rounded-xl bg-[var(--aurora-chip)]/20 border border-[var(--aurora-border)] text-[11px] text-[var(--aurora-fg3)] leading-relaxed">
-        提示：Memento 工作台已全面支持应用内直接预览 PPT、Excel、Word 与 PDF。手机端可通过 iOS QuickLook 直接翻阅幻灯片，桌面端可联动本地系统应用无损排版编辑。
+          {resolved.localPath && (
+            <button
+              type="button"
+              onClick={handleRevealFolder}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] font-medium transition-colors cursor-pointer"
+            >
+              <Icon name="folder" size={12} />
+              <span>显示位置</span>
+            </button>
+          )}
+          <a
+            href={resolved.downloadUrl}
+            download={displayTitle}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] font-medium transition-colors cursor-pointer"
+          >
+            <Icon name="download" size={12} />
+            <span>下载原件</span>
+          </a>
+        </div>
       </div>
     </div>
   );

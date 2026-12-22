@@ -1,26 +1,25 @@
 {
-  "version": "1.0.235",
-  "title": "Memento v1.0.235",
-  "release_notes_version": "1.0.236",
+  "version": "1.0.236",
+  "title": "Memento v1.0.236",
   "release_notes": "1) 全站设计系统、排版与三套皮肤商业级精修：将 .prose 收进 Tailwind v4 @layer components 修复移动端标题压扁与代码块圆角穿帮，全链路统一 14px 正文字号与 QuestionPrompt 字号层级；修复三套皮肤（Aurora/Arc/Baseline）明暗 WCAG AA 对比度与 Word 深色预览黑字压深底；移除品牌彩虹渐变与全部残留文本符号图标，补齐浅/深双色代码高亮与 Diff 语法着色。\n2) /ask 问答工作台质感跃升与多页一致性收敛：重构底部 Composer 视觉重心（输入框居上主导 + 单行幽灵工具栏）并精简顶栏操作去重额度展示；助手回复改为干净画布消除多层框套框并收敛至 860px 最佳阅读宽，放开长思考 800px 内部滚动跳动；消除 21 个页面手机端重复双标题、统一容器宽度、补齐 7 个高频路由骨架屏与多处 Markdown 渲染。\n3) 移动端 390px 完美适配与双端原生壳接缝收口：打通 Web-Mobile 全屏/弹窗 data-overlay 桥接（打开全屏视频/图片/文档与抽屉时自动隐藏底部 TabBar 并压暗状态栏），修复 4 个底部抽屉避让、3 处注入 CSS 冲突、390px 长路径/日历/画像溢出与平板悬停隐身按钮；移动端持久化主题快照与深色 #191D2A 接缝对齐，桌面端启动/离线静态页与窗口底色同步三套皮肤明暗消除闪屏并修复 Windows 窄窗标题栏高度。",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.235-win-x64.zip",
-      "size": 205464415,
-      "sha256": "580cbd92cec88261f27825e58b2508f7fe305508872be9b60809bf3a7d149dfc",
-      "sha512": "5riZPztJ1xI5T4EJji/ArRIRtZMxZb2ay3DItMNC4VMe0u47AnlYnXVCd5I7ekqGaovynXA+48GqcfLetooidA=="
+      "asset_name": "Memento-1.0.236-win-x64.zip",
+      "size": 205483070,
+      "sha256": "6e335a044c90b2f25d975b03d66bc7d29b4fd8a3d3d0bb5b728979801828235d",
+      "sha512": "AjRZMmbV7lqJjLqdXZ3zDrZveBfkNU9hP1+IXjrf0scvcOMGPsuwYitx287KWtohpcbeW0sGwpKLkxp1PhklpA=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.235-mac-arm64.zip",
-      "size": 188116750,
-      "sha256": "debcbaa7a37b696cc3544584d6941c13a10c276cb05735daad4022212fded6a6",
-      "sha512": "Go7I6IlMD8M82PefHYEG08bkit4bD9HYXHPF099WXqI0gXeATb6U5SALhHZVSBNAQOsHJmPghJah2zM48NpymA=="
+      "asset_name": "Memento-1.0.236-mac-arm64.zip",
+      "size": 188136451,
+      "sha256": "02266824fa9711c518380cd27dce64617375c65a655f08077f4f7fb748746d04",
+      "sha512": "trDZZ/MdI/6q6YFOVo7Uz9vvM0OOUnlye5peHE4Ii+OulQ7hygExiMvdD7/Og0SHUi+s2aSydCqh6dKFCBR7Tg=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.235-linux-x64.tar.gz",
-      "size": 162065805,
-      "sha256": "ebafb05e676bd4c7dc03a026777aa101d024aa4ed6ff3bcee3bcb95d3ad9f65b",
-      "sha512": "0IdOi0yVGzpz4bY/X3vZrk6M2OupqyXaa3Bno8V7CpnbYvz9/GOUsYDPtJCbhOpJeWWzEmRSEIfH+s89zeBsQA=="
+      "asset_name": "Memento-1.0.236-linux-x64.tar.gz",
+      "size": 162077344,
+      "sha256": "e3f8c81726833135e8fed52271b65b4349e5ea87e5d0fad5aac81f3e0e5f3084",
+      "sha512": "KWq+KUEjVYHwNxz3lgAp5TMN+P5Tt7XSxp6YCnBKczLzqjuS/qY8VIDCUXB8nG05d1qt9FdiyZ6tMgpaa851Gg=="
     }
   }
 }

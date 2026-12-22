@@ -210,14 +210,14 @@ export function LLMSettingsView() {
                 width: 48,
                 height: 48,
                 borderRadius: 16,
-                background: enabled ? "var(--aurora-accent-soft)" : "var(--aurora-chip)",
+                background: enabled ? "var(--aurora-nav-active-bg)" : "var(--aurora-chip)",
                 border: enabled
-                  ? "1px solid color-mix(in srgb, var(--aurora-accent) 28%, transparent)"
+                  ? "1px solid var(--aurora-border-strong)"
                   : "1px solid var(--aurora-border)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                color: enabled ? "var(--aurora-accent)" : "var(--aurora-fg3)",
+                color: enabled ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
                 flexShrink: 0,
               }}
             >
@@ -267,7 +267,7 @@ export function LLMSettingsView() {
               href={currentPreset.help_url}
               target="_blank"
               rel="noreferrer"
-              className="text-xs text-[var(--aurora-accent)] hover:underline flex items-center gap-1"
+              className="text-xs text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:underline flex items-center gap-1"
             >
               <span>前往 {currentPreset.name} 控制台获取 API Key</span>
               <Icon name="external_link" size={12} />
@@ -285,12 +285,12 @@ export function LLMSettingsView() {
                 onClick={() => handleSelectPreset(p)}
                 className="p-3 rounded-xl text-left transition-all cursor-pointer flex flex-col justify-between"
                 style={{
-                  background: isSelected ? "var(--aurora-accent-soft)" : "var(--aurora-surface-solid)",
+                  background: isSelected ? "var(--aurora-nav-active-bg)" : "var(--aurora-surface-solid)",
                   border: isSelected
-                    ? "1px solid var(--aurora-accent)"
+                    ? "1px solid var(--aurora-border-strong)"
                     : "1px solid var(--aurora-border)",
                   boxShadow: isSelected
-                    ? "0 4px 12px -2px rgba(124,58,237,0.15)"
+                    ? "0 4px 12px -4px rgba(15, 23, 42, 0.12)"
                     : "0 1px 3px rgba(0,0,0,0.02)",
                 }}
               >
@@ -299,7 +299,7 @@ export function LLMSettingsView() {
                     {p.name}
                   </span>
                   {isSelected && (
-                    <span className="text-[var(--aurora-accent)]">
+                    <span className="text-[var(--aurora-fg1)]">
                       <Icon name="check" size={14} />
                     </span>
                   )}
@@ -420,10 +420,12 @@ export function LLMSettingsView() {
                     key={m}
                     type="button"
                     onClick={() => setPrimaryModel(m)}
-                    className="text-[10px] px-2 py-0.5 rounded-md border text-[var(--aurora-fg3)] hover:text-[var(--aurora-accent)] cursor-pointer transition-all"
+                    className="text-[10px] px-2 py-0.5 rounded-md border hover:text-[var(--aurora-fg1)] cursor-pointer transition-all"
                     style={{
-                      background: primaryModel === m ? "var(--aurora-accent-soft)" : "transparent",
-                      borderColor: primaryModel === m ? "var(--aurora-accent)" : "var(--aurora-border)",
+                      background: primaryModel === m ? "var(--aurora-nav-active-bg)" : "transparent",
+                      borderColor: primaryModel === m ? "var(--aurora-border-strong)" : "var(--aurora-border)",
+                      color: primaryModel === m ? "var(--aurora-nav-active-fg)" : "var(--aurora-fg3)",
+                      fontWeight: primaryModel === m ? 600 : 400,
                     }}
                   >
                     {m}
@@ -492,7 +494,7 @@ export function LLMSettingsView() {
                 <span className="text-xs font-semibold text-[var(--aurora-fg2)]">
                   采样温度 (Temperature)
                 </span>
-                <span className="text-xs font-mono font-bold text-[var(--aurora-accent)]">
+                <span className="text-xs font-mono font-bold text-[var(--aurora-fg1)]">
                   {temperature}
                 </span>
               </div>
@@ -503,7 +505,7 @@ export function LLMSettingsView() {
                 step="0.05"
                 value={temperature}
                 onChange={(e) => setTemperature(parseFloat(e.target.value))}
-                className="w-full accent-[var(--aurora-accent)] cursor-pointer"
+                className="w-full accent-[var(--aurora-send-bg)] cursor-pointer"
               />
               <div className="flex justify-between text-[10px] text-[var(--aurora-fg4)] mt-1">
                 <span>0.0 (严谨精准)</span>
@@ -518,7 +520,7 @@ export function LLMSettingsView() {
                 <span className="text-xs font-semibold text-[var(--aurora-fg2)]">
                   最大回复长度 (Max Tokens)
                 </span>
-                <span className="text-xs font-mono font-bold text-[var(--aurora-accent)]">
+                <span className="text-xs font-mono font-bold text-[var(--aurora-fg1)]">
                   {maxTokens}
                 </span>
               </div>
@@ -529,7 +531,7 @@ export function LLMSettingsView() {
                 step="512"
                 value={maxTokens}
                 onChange={(e) => setMaxTokens(parseInt(e.target.value, 10))}
-                className="w-full accent-[var(--aurora-accent)] cursor-pointer"
+                className="w-full accent-[var(--aurora-send-bg)] cursor-pointer"
               />
               <div className="flex justify-between text-[10px] text-[var(--aurora-fg4)] mt-1">
                 <span>1024</span>
@@ -557,9 +559,9 @@ export function LLMSettingsView() {
               disabled={testing}
               className="px-4 py-2 rounded-xl text-xs font-medium cursor-pointer transition-all flex items-center justify-center gap-1.5 active:scale-95"
               style={{
-                background: testing ? "var(--aurora-chip)" : "var(--aurora-accent-soft)",
-                color: testing ? "var(--aurora-fg4)" : "var(--aurora-accent)",
-                border: "1px solid color-mix(in srgb, var(--aurora-accent) 40%, transparent)",
+                background: testing ? "var(--aurora-chip)" : "var(--aurora-nav-active-bg)",
+                color: testing ? "var(--aurora-fg4)" : "var(--aurora-fg1)",
+                border: "1px solid var(--aurora-border-strong)",
                 cursor: testing ? "not-allowed" : "pointer",
               }}
             >
@@ -630,6 +632,7 @@ export function LLMSettingsView() {
             onClick={handleSave}
             disabled={saving}
             className="w-full sm:w-auto px-6 py-2.5 rounded-xl font-medium cursor-pointer"
+            style={{ background: "var(--aurora-send-bg)", color: "var(--aurora-send-fg)" }}
           >
             {saving ? "正在应用..." : "保存大模型配置"}
           </Btn>

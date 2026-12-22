@@ -282,13 +282,13 @@ function userAttachmentStyle(kind: ChatAttachmentKind): { icon: IconName; label:
     case "document":
       return { icon: "file_text", label: "文档", fg: "var(--aurora-danger)", bg: "var(--aurora-danger-soft)" };
     case "text":
-      return { icon: "code", label: "文本", fg: "var(--aurora-accent)", bg: "var(--aurora-accent-soft)" };
+      return { icon: "code", label: "文本", fg: "var(--aurora-fg2)", bg: "var(--aurora-chip)" };
     case "archive":
       return { icon: "box", label: "压缩包", fg: "var(--aurora-warn)", bg: "var(--aurora-warn-soft)" };
     case "image":
-      return { icon: "image", label: "图片", fg: "var(--aurora-accent)", bg: "var(--aurora-accent-soft)" };
+      return { icon: "image", label: "图片", fg: "var(--aurora-fg2)", bg: "var(--aurora-chip)" };
     default:
-      return { icon: "paperclip", label: "附件", fg: "var(--aurora-accent)", bg: "var(--aurora-accent-soft)" };
+      return { icon: "paperclip", label: "附件", fg: "var(--aurora-fg2)", bg: "var(--aurora-chip)" };
   }
 }
 
@@ -716,7 +716,7 @@ const FollowUpBubble = memo(function FollowUpBubble({
         className="select-text aurora-bevel"
         data-followup-bubble={role}
         style={{
-          background: "var(--aurora-accent-soft)",
+          background: "var(--aurora-user-bubble)",
           color: "var(--aurora-fg1)",
           padding: "9px 13px",
           borderRadius: 12,
@@ -764,7 +764,7 @@ const FollowUpBubble = memo(function FollowUpBubble({
                 }}
               />
             ) : (
-              <Icon name="check" size={10.5} style={{ color: "var(--aurora-accent)" }} />
+              <Icon name="check" size={10.5} style={{ color: "var(--aurora-fg3)" }} />
             )}
             <span>{label}</span>
           </span>
@@ -833,7 +833,7 @@ const LegacyFollowUpsCard = memo(function LegacyFollowUpsCard({
         }}
       >
         <span className="inline-flex items-center gap-1.5 min-w-0">
-          <Icon name="message" size={12} style={{ color: "var(--aurora-accent)" }} />
+          <Icon name="message" size={12} style={{ color: "var(--aurora-fg3)" }} />
           <span>{isZh ? "本轮中途追问" : "Mid-run follow-ups"}</span>
           <span
             style={{
@@ -1091,15 +1091,16 @@ export const AssistantBubble = memo(function AssistantBubble({
                 transition: "background-color 0.15s ease, border-color 0.15s ease",
               }}
             >
-              <Icon name="book" size={13} style={{ color: "var(--aurora-accent)" }} />
+              <Icon name="book" size={13} style={{ color: "var(--aurora-fg2)" }} />
               <span>{t.ask.sources}</span>
               <span
                 style={{
                 fontSize: 10.5,
                 padding: "1px 6px",
                 borderRadius: 999,
-                background: "var(--aurora-accent-soft)",
-                color: "var(--aurora-accent)",
+                background: "var(--aurora-chip)",
+                border: "1px solid var(--aurora-border)",
+                color: "var(--aurora-fg2)",
                 fontWeight: 600,
               }}
             >

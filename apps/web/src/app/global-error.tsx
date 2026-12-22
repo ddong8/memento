@@ -106,7 +106,7 @@ export default function GlobalError({
                 style={{
                   border: 0,
                   borderRadius: 10,
-                  backgroundColor: "var(--aurora-accent, #7C3AED)",
+                  backgroundColor: "var(--aurora-primary-grad, #1D2230)",
                   color: "#FFFFFF",
                   padding: "9px 16px",
                   fontSize: 13.5,
@@ -135,7 +135,7 @@ export default function GlobalError({
                   : {
                       border: 0,
                       borderRadius: 10,
-                      backgroundColor: "var(--aurora-accent, #7C3AED)",
+                      backgroundColor: "var(--aurora-primary-grad, #1D2230)",
                       color: "#FFFFFF",
                       padding: "9px 16px",
                       fontSize: 13.5,

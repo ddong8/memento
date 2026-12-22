@@ -32,7 +32,7 @@ interface UserMenuProps {
 export function UserMenu({ variant = "sidebar", collapsed = false, onNavClick }: UserMenuProps) {
   const { user, logout } = useAuth();
   const { t, locale, setLocale } = useI18n();
-  const { skin, setSkin, glass, setGlass } = useTheme();
+  const { theme, setTheme, toggleTheme, skin, setSkin, glass, setGlass } = useTheme();
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const isDesktop = useIsDesktopApp();
@@ -340,6 +340,14 @@ export function UserMenu({ variant = "sidebar", collapsed = false, onNavClick }:
             logout();
           }}
           lang={{ value: locale, options: SUPPORTED_LOCALES.map((l) => ({ id: l, label: LOCALE_META[l].label })), onChange: (v) => setLocale(v as Locale) }}
+          appearance={{
+            value: theme || "light",
+            options: THEME_OPTIONS,
+            onChange: (v) => {
+              if (typeof setTheme === "function") setTheme(v as "light" | "dark");
+              else if (v !== theme && typeof toggleTheme === "function") toggleTheme();
+            },
+          }}
           look={{ value: skin, options: SKINS, onChange: (v) => setSkin(v as Skin) }}
           glass={{ value: glass ? "on" : "off", options: GLASS_OPTIONS, onChange: (v) => setGlass(v === "on") }}
           labels={{
@@ -358,8 +366,13 @@ export function UserMenu({ variant = "sidebar", collapsed = false, onNavClick }:
 }
 
 /** Roles in plain words: "owner" read as an untranslated leftover. */
+const THEME_OPTIONS: { id: "light" | "dark"; label: string }[] = [
+  { id: "light", label: "浅色" },
+  { id: "dark", label: "深色" },
+];
+
 const SKINS: { id: Skin; label: string }[] = [
-  { id: "aurora", label: "极光" },
+  { id: "aurora", label: "现代" },
   { id: "arc", label: "纸感" },
   { id: "baseline", label: "经典" },
 ];
@@ -480,6 +493,7 @@ function UserMenuPanel({
   onMobileConnect,
   onLogout,
   lang,
+  appearance,
   look,
   glass,
   labels,
@@ -498,6 +512,7 @@ function UserMenuPanel({
   onMobileConnect?: () => void;
   onLogout: () => void;
   lang: Segment;
+  appearance: Segment;
   look: Segment;
   glass: Segment;
   labels: Record<"settings" | "devices" | "health" | "collector" | "admin" | "server" | "logout", string>;
@@ -591,9 +606,10 @@ function UserMenuPanel({
                 lineHeight: "16px",
                 padding: "0 6px",
                 borderRadius: 9999,
-                background: "var(--aurora-accent-soft)",
-                color: "var(--aurora-accent)",
-                fontWeight: 600,
+                background: "var(--aurora-chip)",
+                color: "var(--aurora-fg2)",
+                border: "1px solid var(--aurora-border)",
+                fontWeight: 500,
               }}
             >
               {roleLabel(user.role)}
@@ -624,8 +640,8 @@ function UserMenuPanel({
             marginTop: 8,
             padding: "9px 11px",
             borderRadius: 12,
-            border: "1px solid var(--aurora-accent-border)",
-            background: "var(--aurora-accent-soft)",
+            border: "1px solid var(--aurora-border-strong)",
+            background: "var(--aurora-chip)",
             color: "var(--aurora-fg1)",
             cursor: "pointer",
             textAlign: "left",
@@ -640,8 +656,8 @@ function UserMenuPanel({
               display: "inline-flex",
               alignItems: "center",
               justifyContent: "center",
-              background: "var(--aurora-accent)",
-              color: "#fff",
+              background: "var(--aurora-send-bg)",
+              color: "var(--aurora-send-fg)",
             }}
           >
             <Icon name="smartphone" size={15} />
@@ -678,6 +694,7 @@ function UserMenuPanel({
             }}
           >
             <span
+              className="um-tile-icon"
               style={{
                 width: 28,
                 height: 28,
@@ -686,8 +703,10 @@ function UserMenuPanel({
                 display: "inline-flex",
                 alignItems: "center",
                 justifyContent: "center",
-                background: "var(--aurora-accent-soft)",
-                color: "var(--aurora-accent)",
+                background: "var(--aurora-chip)",
+                color: "var(--aurora-fg2)",
+                border: "1px solid var(--aurora-border)",
+                transition: "background-color .14s ease, border-color .14s ease, color .14s ease",
               }}
             >
               <Icon name={tile.icon} size={14} />
@@ -710,6 +729,7 @@ function UserMenuPanel({
         }}
       >
         <SegmentRow label="界面语言" {...lang} />
+        <SegmentRow label="外观主题" {...appearance} />
         <SegmentRow label="界面风格" {...look} />
         <SegmentRow label="毛玻璃质感" {...glass} />
       </div>
@@ -730,6 +750,7 @@ function UserMenuPanel({
         .um-card-hover:hover { border-color: var(--aurora-border-strong) !important; background-color: var(--aurora-chip) !important; }
         .um-tile { transition: background-color .14s ease, border-color .14s ease; }
         .um-tile:hover { background-color: var(--aurora-bg) !important; border-color: var(--aurora-border) !important; }
+        .um-tile:hover .um-tile-icon { background-color: var(--aurora-surface-solid) !important; border-color: var(--aurora-border-strong) !important; color: var(--aurora-fg1) !important; }
         .um-card-hover:focus-visible, .um-tile:focus-visible, .um-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--aurora-accent) 55%, transparent); outline-offset: 1px; }
         .um-btn { transition: background-color .14s ease, border-color .14s ease; }
         .um-btn:hover { background-color: var(--aurora-bg) !important; border-color: var(--aurora-border-strong) !important; }

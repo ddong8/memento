@@ -312,4 +312,59 @@ describe("v1.0.238 UI, UX & Palette Polish", () => {
     expect(host.textContent).toContain("复制内容");
     expect(host.textContent).not.toContain("output.txt");
   });
+
+  it("renames aurora skin display label to 现代 across UserMenu & CommandPalette, unifies all 3 skins, fixes FollowUpBubble, asksummary container query, Windows inspector actions, and secondary pages", () => {
+    const css = readSrc("app/globals.css");
+    // 1) All 3 skins use calm neutral user bubbles (zero bright orange/blue blocks) + container queries & Windows compact inspector bar
+    expect(css).toContain("--aurora-user-bubble: #F3F2EC;");
+    expect(css).toContain("--aurora-primary-grad: #262320;");
+    expect(css).toContain("--aurora-user-bubble: #F1F5F9;");
+    expect(css).toContain("container-name: asksummary;");
+    expect(css).toContain("@container asksummary (min-width: 640px)");
+    expect(css).toContain("[data-inspector-actions]");
+
+    // 2) UserMenu: 现代/纸感/经典 + 外观主题 toggle + neutral role/tiles (zero "极光" label)
+    const userMenuSrc = readSrc("components/UserMenu.tsx");
+    expect(userMenuSrc).toContain('label: "现代"');
+    expect(userMenuSrc).not.toContain('label: "极光"');
+    expect(userMenuSrc).toContain("外观主题");
+    expect(userMenuSrc).toContain("var(--aurora-chip)");
+
+    // 3) CommandPalette: 现代/纸感/经典 & neutral selection highlight
+    const cmdSrc = readSrc("components/CommandPalette.tsx");
+    expect(cmdSrc).toContain("切换风格：现代");
+    expect(cmdSrc).not.toContain("极光晨曦");
+    expect(cmdSrc).not.toContain("极夜暗黑");
+    expect(cmdSrc).toContain("var(--aurora-nav-active-bg)");
+
+    // 4) FollowUpBubble uses unified neutral --aurora-user-bubble matching UserBubble
+    const bubblesSrc = readSrc("components/ask/bubbles.tsx");
+    const followUpIdx = bubblesSrc.indexOf("const FollowUpBubble");
+    expect(followUpIdx).toBeGreaterThan(-1);
+    const followUpSlice = bubblesSrc.slice(followUpIdx, followUpIdx + 1600);
+    expect(followUpSlice).toContain('background: "var(--aurora-user-bubble)"');
+    expect(followUpSlice).not.toContain('background: "var(--aurora-accent-soft)"');
+
+    // 5) AskConfigSummaryBar uses container-query classes instead of global md:inline-flex for session badge
+    const summarySrc = readSrc("components/ask/AskConfigSummaryBar.tsx");
+    expect(summarySrc).toContain("ask-summary-strip");
+    expect(summarySrc).toContain("asksummary-show-640");
+    expect(summarySrc).toContain("asksummary-show-560");
+
+    // 6) MediaInspectorPanel wires Windows compact header hooks
+    const inspectorSrc = readSrc("components/viewers/MediaInspectorPanel.tsx");
+    expect(inspectorSrc).toContain('data-inspector-actions="true"');
+    expect(inspectorSrc).toContain("inspector-pager");
+    expect(inspectorSrc).toContain("inspector-action-btn");
+
+    // 7) Secondary pages & chrome align with unified neutral/obsidian palette
+    expect(readSrc("components/layout/Header.tsx")).not.toContain("var(--aurora-accent-soft)");
+    expect(readSrc("components/aurora/ErrorBoundary.tsx")).toContain("bg-[var(--aurora-send-bg)]");
+    expect(readSrc("app/profile/page.tsx")).toContain("var(--aurora-avatar-bg)");
+    expect(readSrc("app/profile/page.tsx")).toContain("var(--aurora-nav-active-bg)");
+    expect(readSrc("components/notify/NotifySettings.tsx")).toContain("bg-[var(--aurora-send-bg)]");
+    expect(readSrc("components/profile/ProactiveAgentView.tsx")).not.toContain("极光");
+    expect(readSrc("components/ask/history/HistoryDrawerHeader.tsx")).not.toContain("var(--aurora-accent)");
+    expect(readSrc("components/ask/history/ConversationItem.tsx")).not.toContain("var(--aurora-accent)");
+  });
 });

@@ -58,6 +58,15 @@ function StepCard({
     outline: "none",
   } as const;
 
+  const stepIconColor =
+    step.status === "succeeded"
+      ? "var(--aurora-success)"
+      : step.status === "failed"
+        ? "var(--aurora-danger)"
+        : step.status === "running"
+          ? "var(--aurora-fg1)"
+          : "var(--aurora-fg3)";
+
   return (
     <Glass
       padding="12px 14px"
@@ -67,17 +76,23 @@ function StepCard({
         minWidth: 0,
         border:
           step.status === "running"
-            ? "1px solid var(--aurora-accent)"
-            : step.status === "failed"
-              ? "1px solid rgba(239,68,68,0.4)"
-              : undefined,
+            ? "1px solid var(--aurora-border-strong)"
+            : step.status === "succeeded"
+              ? "1px solid color-mix(in srgb, var(--aurora-success) 32%, var(--aurora-border))"
+              : step.status === "failed"
+                ? "1px solid color-mix(in srgb, var(--aurora-danger) 42%, var(--aurora-border))"
+                : undefined,
+        boxShadow:
+          step.status === "running"
+            ? "0 0 0 1px var(--aurora-border-strong), 0 6px 18px -8px rgba(15, 23, 42, 0.14)"
+            : undefined,
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
         <Icon
           name={step.kind === "review" ? "check" : agent?.icon || "sparkles"}
           size={14}
-          style={{ color: "var(--aurora-accent)", flexShrink: 0 }}
+          style={{ color: stepIconColor, flexShrink: 0 }}
         />
         {editing ? (
           <input
@@ -93,7 +108,27 @@ function StepCard({
             {step.title}
           </div>
         )}
-        <Chip tone={st.tone}>{st.text}</Chip>
+        <Chip
+          tone={step.status === "running" ? "neutral" : st.tone}
+          style={
+            step.status === "running"
+              ? {
+                  background: "var(--aurora-nav-active-bg)",
+                  color: "var(--aurora-nav-active-fg)",
+                  border: "1px solid var(--aurora-border-strong)",
+                  fontWeight: 600,
+                }
+              : undefined
+          }
+        >
+          {step.status === "running" && (
+            <span
+              className="inline-block w-1.5 h-1.5 rounded-full animate-pulse"
+              style={{ background: "var(--aurora-fg1)" }}
+            />
+          )}
+          {st.text}
+        </Chip>
       </div>
 
       <div
@@ -203,7 +238,11 @@ function StepCard({
             </Btn>
           )}
           {step.task_id && (
-            <Link href={`/tasks/${step.task_id}`} style={{ fontSize: 12, color: "var(--aurora-accent)" }}>
+            <Link
+              href={`/tasks/${step.task_id}`}
+              className="hover:underline transition-colors"
+              style={{ fontSize: 12, fontWeight: 500, color: "var(--aurora-fg2)" }}
+            >
               {pl.fullOutput}
             </Link>
           )}
@@ -362,6 +401,7 @@ export default function PlanPage() {
                     icon="rocket"
                     onClick={() => act(() => api.startPlan(planId))}
                     disabled={busy}
+                    style={{ background: "var(--aurora-send-bg)", color: "var(--aurora-send-fg)" }}
                   >
                     {pl.startRun}
                   </Btn>
@@ -372,7 +412,13 @@ export default function PlanPage() {
                   <Btn variant="ghost" size="sm" onClick={() => setDraft(null)}>
                     {pl.cancelEdit}
                   </Btn>
-                  <Btn size="sm" icon="check" onClick={saveDraft} disabled={busy}>
+                  <Btn
+                    size="sm"
+                    icon="check"
+                    onClick={saveDraft}
+                    disabled={busy}
+                    style={{ background: "var(--aurora-send-bg)", color: "var(--aurora-send-fg)" }}
+                  >
                     {pl.save}
                   </Btn>
                 </>
@@ -437,7 +483,23 @@ export default function PlanPage() {
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           <Glass padding="clamp(14px, 3vw, 20px)" radius={16}>
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 10 }}>
-              {st && <Chip tone={st.tone}>{st.text}</Chip>}
+              {st && (
+                <Chip
+                  tone={st.tone === "accent" ? "neutral" : st.tone}
+                  style={
+                    st.tone === "accent"
+                      ? {
+                          background: "var(--aurora-nav-active-bg)",
+                          color: "var(--aurora-nav-active-fg)",
+                          border: "1px solid var(--aurora-border-strong)",
+                          fontWeight: 600,
+                        }
+                      : undefined
+                  }
+                >
+                  {st.text}
+                </Chip>
+              )}
               {plan.cwd && (
                 <span
                   style={{ fontSize: 12, color: "var(--aurora-fg4)", fontFamily: "var(--font-mono)" }}
@@ -459,7 +521,7 @@ export default function PlanPage() {
               <div
                 style={{
                   fontSize: 13,
-                  color: "var(--aurora-accent)",
+                  color: "var(--aurora-fg2)",
                   marginTop: 12,
                   display: "flex",
                   alignItems: "center",
@@ -496,7 +558,7 @@ export default function PlanPage() {
                       <Icon
                         name={agent?.icon || "sparkles"}
                         size={14}
-                        style={{ color: "var(--aurora-accent)", flexShrink: 0 }}
+                        style={{ color: "var(--aurora-fg2)", flexShrink: 0 }}
                       />
                       <div style={{ minWidth: 0 }}>
                         <div style={{ fontSize: 13, color: "var(--aurora-fg1)" }} className="truncate">

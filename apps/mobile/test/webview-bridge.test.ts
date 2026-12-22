@@ -654,10 +654,12 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(webShellSrc).toMatch(/frozenBeforeContentLoadedScript = useMemo\([\s\S]*?\}, \[origin, hasToken\]\);/);
     expect(webShellSrc).toContain("hideSplashOnce()");
 
-    // Theme tokens align with refined design palette (light #F5F6F9, dark #131620, brand #5B45C2)
+    // Theme tokens align with refined design palette (light #F5F6F9, dark #131620, brand #5B45C2, semantic blue info)
     expect(getTheme("light").bg).toBe("#F5F6F9");
     expect(getTheme("dark").bg).toBe("#131620");
     expect(getTheme("light").accent).toBe("#5B45C2");
+    expect(getTheme("light").info).toBe("#2563EB");
+    expect(getTheme("dark").info).toBe("#60A5FA");
   });
 
   it("recovers from offline error-page deadlock on foreground resume and probes /health gently after fast retries exhaust", async () => {
@@ -923,11 +925,11 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
   it("round-trips persisted Web theme snapshot via file storage and rejects corrupt or transparent payloads", async () => {
     const sample: PersistedThemeSnapshot = {
       bg: "#191D2A",
-      pageBg: "#10121B",
+      pageBg: "#131620",
       surface: "#191D2A",
       border: "rgba(255, 255, 255, 0.16)",
-      accent: "#A78BFA",
-      accentSoft: "rgba(167, 139, 250, 0.15)",
+      accent: "#A594F9",
+      accentSoft: "rgba(165, 148, 249, 0.13)",
       fg: "#CDD4E3",
       dark: true,
       glass: false,

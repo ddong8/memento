@@ -44,7 +44,7 @@ export function HistoryDrawerHeader({
     <>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <Icon name="clock" size={18} style={{ color: "var(--aurora-accent)" }} />
+          <Icon name="clock" size={18} style={{ color: "var(--aurora-fg2)" }} />
           <span style={{ fontSize: 15, fontWeight: 600, color: "var(--aurora-fg1)" }}>{t.ask.historyTitle}</span>
           {totalCount > 0 && (
             <span
@@ -65,8 +65,8 @@ export function HistoryDrawerHeader({
                 fontSize: 11,
                 padding: "2px 8px",
                 borderRadius: 999,
-                background: "var(--aurora-accent-soft)",
-                color: "var(--aurora-accent)",
+                background: "var(--aurora-success-soft)",
+                color: "var(--aurora-success)",
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 5,
@@ -79,8 +79,8 @@ export function HistoryDrawerHeader({
                   width: 9,
                   height: 9,
                   borderRadius: "50%",
-                  border: "1.5px solid color-mix(in srgb, var(--aurora-accent) 25%, transparent)",
-                  borderTopColor: "var(--aurora-accent)",
+                  border: "1.5px solid color-mix(in srgb, var(--aurora-success) 25%, transparent)",
+                  borderTopColor: "var(--aurora-success)",
                   display: "inline-block",
                 }}
               />
@@ -103,9 +103,9 @@ export function HistoryDrawerHeader({
               padding: "0 8px",
               height: 32,
               borderRadius: 8,
-              background: batchSelectMode ? "var(--aurora-accent-soft)" : "var(--aurora-chip)",
-              border: batchSelectMode ? "1px solid var(--aurora-accent)" : "1px solid var(--aurora-border)",
-              color: batchSelectMode ? "var(--aurora-accent)" : "var(--aurora-fg2)",
+              background: batchSelectMode ? "var(--aurora-nav-active-bg)" : "var(--aurora-chip)",
+              border: batchSelectMode ? "1px solid var(--aurora-border-strong)" : "1px solid var(--aurora-border)",
+              color: batchSelectMode ? "var(--aurora-nav-active-fg)" : "var(--aurora-fg2)",
               cursor: "pointer",
               fontSize: 12,
               fontWeight: 600,
@@ -172,9 +172,9 @@ export function HistoryDrawerHeader({
               fontWeight: !filterDevice ? 600 : 400,
               cursor: "pointer",
               border: "1px solid",
-              borderColor: !filterDevice ? "var(--aurora-accent)" : "var(--aurora-border)",
-              background: !filterDevice ? "var(--aurora-accent-soft)" : "var(--aurora-chip)",
-              color: !filterDevice ? "var(--aurora-accent)" : "var(--aurora-fg3)",
+              borderColor: !filterDevice ? "var(--aurora-send-bg)" : "var(--aurora-border)",
+              background: !filterDevice ? "var(--aurora-send-bg)" : "var(--aurora-chip)",
+              color: !filterDevice ? "var(--aurora-send-fg)" : "var(--aurora-fg3)",
               transition: "background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease",
             }}
           >
@@ -190,9 +190,9 @@ export function HistoryDrawerHeader({
               fontWeight: filterDevice ? 600 : 400,
               cursor: "pointer",
               border: "1px solid",
-              borderColor: filterDevice ? "var(--aurora-accent)" : "var(--aurora-border)",
-              background: filterDevice ? "var(--aurora-accent-soft)" : "var(--aurora-chip)",
-              color: filterDevice ? "var(--aurora-accent)" : "var(--aurora-fg3)",
+              borderColor: filterDevice ? "var(--aurora-send-bg)" : "var(--aurora-border)",
+              background: filterDevice ? "var(--aurora-send-bg)" : "var(--aurora-chip)",
+              color: filterDevice ? "var(--aurora-send-fg)" : "var(--aurora-fg3)",
               maxWidth: 220,
               overflow: "hidden",
               textOverflow: "ellipsis",
@@ -239,6 +239,7 @@ export function HistoryDrawerHeader({
           <button
             type="button"
             onClick={() => onSearchQueryChange("")}
+            aria-label={isZh ? "清空搜索" : "Clear search"}
             style={{
               position: "absolute",
               right: 8,

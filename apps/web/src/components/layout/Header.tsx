@@ -78,7 +78,7 @@ export default function Header({ onMenuToggle, className = "" }: { onMenuToggle:
           : "px-3 sm:px-5 md:px-7"
       } fixed top-0 left-0 ${collapsed ? "lg:left-[68px]" : "lg:left-60"} right-0 z-20 transition-[left] duration-200 ease-in-out ${isDesktopApp ? "app-region-drag" : ""} ${className}`}
       style={{
-        background: "var(--aurora-surface)",
+        background: "var(--aurora-bg)",
         backdropFilter: "var(--aurora-blur)",
         WebkitBackdropFilter: "var(--aurora-blur)",
         borderBottom: "1px solid var(--aurora-border)",
@@ -116,7 +116,7 @@ export default function Header({ onMenuToggle, className = "" }: { onMenuToggle:
               width: 28,
               height: 28,
               borderRadius: 7,
-              background: "var(--aurora-accent-soft)",
+              background: "var(--aurora-chip)",
               border: "1px solid var(--aurora-border)",
               display: "flex",
               alignItems: "center",
@@ -124,7 +124,7 @@ export default function Header({ onMenuToggle, className = "" }: { onMenuToggle:
               flexShrink: 0,
             }}
           >
-            <Icon name={pageMeta.icon} size={16} style={{ color: "var(--aurora-accent)" }} strokeWidth={1.9} />
+            <Icon name={pageMeta.icon} size={16} style={{ color: "var(--aurora-fg2)" }} strokeWidth={1.9} />
           </div>
           <span
             className="truncate text-[14px] sm:text-[15px]"

@@ -188,12 +188,12 @@ export function LifeRhythmView() {
                 width: 44,
                 height: 44,
                 borderRadius: 14,
-                background: "var(--aurora-accent-soft)",
-                border: "1px solid color-mix(in srgb, var(--aurora-accent) 26%, transparent)",
+                background: "var(--aurora-nav-active-bg)",
+                border: "1px solid var(--aurora-border-strong)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                color: "var(--aurora-accent)",
+                color: "var(--aurora-fg1)",
                 flexShrink: 0,
               }}
             >
@@ -204,7 +204,7 @@ export function LifeRhythmView() {
                 <h3 className="text-base font-semibold text-[var(--aurora-fg1)]">
                   生活作息与时间精力分配
                 </h3>
-                <span className="text-[10px] bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] border border-[var(--aurora-accent-border)] px-2 py-0.5 rounded-full font-semibold">
+                <span className="text-[10px] bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] border border-[var(--aurora-border-strong)] px-2 py-0.5 rounded-full font-semibold">
                   AI 决策顾问
                 </span>
               </div>
@@ -220,6 +220,7 @@ export function LifeRhythmView() {
               onClick={handleSyncCollector}
               disabled={syncing}
               className="text-xs py-1.5"
+              style={{ background: "var(--aurora-send-bg)", color: "var(--aurora-send-fg)" }}
             >
               {syncing ? "正在计算采集数据..." : "从采集器同步作息"}
             </Btn>
@@ -303,10 +304,10 @@ export function LifeRhythmView() {
                 onClick={() => setSelectedDayIndex(idx)}
                 className="px-3.5 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer whitespace-nowrap"
                 style={{
-                  background: active ? "var(--aurora-accent-soft)" : "var(--aurora-chip)",
-                  color: active ? "var(--aurora-accent)" : "var(--aurora-fg3)",
+                  background: active ? "var(--aurora-nav-active-bg)" : "transparent",
+                  color: active ? "var(--aurora-nav-active-fg)" : "var(--aurora-fg3)",
                   border: active
-                    ? "1px solid color-mix(in srgb, var(--aurora-accent) 30%, transparent)"
+                    ? "1px solid var(--aurora-border-strong)"
                     : "1px solid var(--aurora-border)",
                   fontWeight: active ? 600 : 450,
                 }}
@@ -347,7 +348,7 @@ export function LifeRhythmView() {
 
               <div className="p-3.5 rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)]">
                 <div className="text-[11px] text-[var(--aurora-fg4)] mb-1">总屏幕时长</div>
-                <div className="text-base font-bold text-[var(--aurora-accent)] font-mono">
+                <div className="text-base font-bold text-[var(--aurora-fg1)] font-mono">
                   {Math.floor(currentDay.total_screen_minutes / 60)}h {currentDay.total_screen_minutes % 60}m
                 </div>
               </div>
@@ -358,8 +359,8 @@ export function LifeRhythmView() {
               <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
                 <SectionLabel>精力分配结构 (专注 vs 娱乐分心)</SectionLabel>
                 <div className="flex items-center gap-3 flex-wrap text-xs">
-                  <span className="flex items-center gap-1.5 text-[var(--aurora-accent)]">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[var(--aurora-accent)] inline-block" /> 生产力工作 (
+                  <span className="flex items-center gap-1.5 text-[var(--aurora-fg1)]">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[var(--aurora-send-bg)] inline-block" /> 生产力工作 (
                     {currentDay.productive_minutes}m)
                   </span>
                   <span className="flex items-center gap-1.5 text-amber-500">
@@ -375,7 +376,7 @@ export function LifeRhythmView() {
                   <div
                     style={{
                       width: `${(currentDay.productive_minutes / currentDay.total_screen_minutes) * 100}%`,
-                      background: "var(--aurora-accent)",
+                      background: "var(--aurora-send-bg)",
                     }}
                   />
                   <div
@@ -450,8 +451,8 @@ export function LifeRhythmView() {
                   <div
                     className="text-xs leading-relaxed text-[var(--aurora-fg2)] p-4 rounded-xl font-sans"
                     style={{
-                      background: "var(--aurora-accent-soft)",
-                      border: "1px solid color-mix(in srgb, var(--aurora-accent) 22%, transparent)",
+                      background: "var(--aurora-chip)",
+                      border: "1px solid var(--aurora-border)",
                     }}
                   >
                     <MarkdownViewer content={currentDay.ai_advice} compactText={true} />
@@ -464,6 +465,7 @@ export function LifeRhythmView() {
                       onClick={() => handleGenerateAdvice(currentDay.date)}
                       disabled={generatingAdvice}
                       className="text-xs py-1.5"
+                      style={{ background: "var(--aurora-send-bg)", color: "var(--aurora-send-fg)" }}
                     >
                       {generatingAdvice ? "正在分析中..." : "立即生成 AI 决策建议"}
                     </Btn>
@@ -492,8 +494,8 @@ export function LifeRhythmView() {
         </div>
       ) : (
         <div className="py-16 text-center text-sm text-[var(--aurora-fg4)] border border-dashed border-[var(--aurora-border)] rounded-2xl space-y-4">
-          <div className="flex items-center justify-center gap-3 text-[var(--aurora-accent)]">
-            <span className="w-10 h-10 rounded-xl bg-[var(--aurora-accent-soft)] flex items-center justify-center"><Icon name="zap" size={18} /></span>
+          <div className="flex items-center justify-center gap-3 text-[var(--aurora-fg2)]">
+            <span className="w-10 h-10 rounded-xl bg-[var(--aurora-nav-active-bg)] border border-[var(--aurora-border-strong)] text-[var(--aurora-fg1)] flex items-center justify-center"><Icon name="zap" size={18} /></span>
             <span className="w-10 h-10 rounded-xl bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] flex items-center justify-center"><Icon name="devices" size={18} /></span>
             <span className="w-10 h-10 rounded-xl bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] flex items-center justify-center"><Icon name="moon" size={18} /></span>
           </div>
@@ -506,6 +508,7 @@ export function LifeRhythmView() {
               onClick={handleSyncCollector}
               disabled={syncing}
               className="text-xs py-2 px-4"
+              style={{ background: "var(--aurora-send-bg)", color: "var(--aurora-send-fg)" }}
             >
               {syncing ? "正在计算采集数据..." : "立即从采集器同步作息"}
             </Btn>

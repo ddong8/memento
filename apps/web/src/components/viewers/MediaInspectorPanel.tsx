@@ -478,7 +478,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
       case "audio":
         return <Icon name="music" size={14} className="text-emerald-400" />;
       case "image":
-        return <Icon name="image" size={14} className="text-purple-400" />;
+        return <Icon name="image" size={14} className="text-sky-500" />;
       case "markdown":
         return <Icon name="file_text" size={14} className="text-amber-400" />;
       case "subtitle":
@@ -603,11 +603,10 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
             </div>
 
             {/* Action Tools — 统一严格 32px (h-8) 高度与 aurora-btn-glass 边框风格，与中间栏 AskTopBar 1:1 对齐 */}
-            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 ml-auto app-region-no-drag">
+            <div data-inspector-actions="true" className="flex items-center gap-1 sm:gap-1.5 shrink-0 ml-auto app-region-no-drag">
               {mediaList.length > 1 && (
                 <div
-                  className="h-8 box-border inline-flex items-center gap-0.5 px-0.5 rounded-[9px] border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] shrink-0"
-                  style={{ height: 32 }}
+                  className="inspector-pager h-8 box-border inline-flex items-center gap-0.5 px-0.5 rounded-[9px] border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] shrink-0"
                 >
                   <button
                     type="button"
@@ -635,8 +634,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 type="button"
                 onClick={() => void handleShare()}
                 aria-label={wechatShareLabel}
-                className="memento-touch-target inspectorbar-show-340 aurora-btn aurora-btn-sm aurora-btn-glass !p-0 h-8 w-8 items-center justify-center text-[#07C160] hover:bg-[#07C160]/12 transition-colors cursor-pointer shrink-0"
-                style={{ width: 32, height: 32, padding: 0 }}
+                className="memento-touch-target inspector-action-btn inspectorbar-show-340 aurora-btn aurora-btn-sm aurora-btn-glass !p-0 h-8 w-8 items-center justify-center text-[#07C160] hover:bg-[#07C160]/12 transition-colors cursor-pointer shrink-0"
               >
                 <SiWechat className="w-3.5 h-3.5" />
               </button>
@@ -649,10 +647,9 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 aria-label="更多操作"
                 aria-haspopup="menu"
                 aria-expanded={moreOpen}
-                className={`memento-touch-target aurora-btn aurora-btn-sm aurora-btn-glass !p-0 h-8 w-8 inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
-                  moreOpen ? "!text-[var(--aurora-accent)] !bg-[var(--aurora-accent-soft)]" : "!text-[var(--aurora-fg2)]"
+                className={`memento-touch-target inspector-action-btn aurora-btn aurora-btn-sm aurora-btn-glass !p-0 h-8 w-8 inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                  moreOpen ? "!text-[var(--aurora-nav-active-fg)] !bg-[var(--aurora-nav-active-bg)]" : "!text-[var(--aurora-fg2)]"
                 }`}
-                style={{ width: 32, height: 32, padding: 0 }}
               >
                 <Icon name="more" size={14} />
               </button>
@@ -661,8 +658,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 type="button"
                 onClick={closeInspector}
                 aria-label="关闭工作台视窗"
-                className="memento-touch-target aurora-btn aurora-btn-sm aurora-btn-glass !p-0 h-8 w-8 inline-flex items-center justify-center !text-[var(--aurora-fg2)] hover:!text-red-500 hover:!bg-red-500/10 hover:!border-red-500/30 transition-colors shrink-0 cursor-pointer"
-                style={{ width: 32, height: 32, padding: 0 }}
+                className="memento-touch-target inspector-action-btn aurora-btn aurora-btn-sm aurora-btn-glass !p-0 h-8 w-8 inline-flex items-center justify-center !text-[var(--aurora-fg2)] hover:!text-red-500 hover:!bg-red-500/10 hover:!border-red-500/30 transition-colors shrink-0 cursor-pointer"
               >
                 <Icon name="close" size={14} />
               </button>

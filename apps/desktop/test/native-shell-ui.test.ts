@@ -162,6 +162,8 @@ describe("desktop native shell UI polish contracts", () => {
       const styleMatch = html.match(/<style>([\s\S]*?)<\/style>/i);
       expect(styleMatch?.[1]).toBeTruthy();
       expect(styleMatch![1]).not.toMatch(/linear-gradient\(|radial-gradient\(/i);
+      expect(html).toContain("--bg: #f5f6f9;");
+      expect(html).toContain("--bg: #131620;");
       expect(html).toContain("--accent: #5B45C2;");
       expect(html).toContain("--accent-bg: #1D2230;");
       expect(html).toContain("--accent-bg: #5648B8;");
@@ -169,16 +171,26 @@ describe("desktop native shell UI polish contracts", () => {
       expect(html).not.toContain("filter: blur(95px)");
       expect(html).not.toContain('class="ambient"');
       expect(html).toContain("max-height: 140px;");
-      expect(html).toContain("--accent: #a78bfa;");
+      expect(html).toContain("--accent: #a594f9;");
+      expect(html).not.toContain("--accent: #a78bfa;");
       expect(html).toContain(':root[data-skin="aurora"][data-theme="dark"]');
       expect(html).toContain(':root[data-skin="arc"][data-theme="light"]');
       expect(html).toContain(':root[data-skin="arc"][data-theme="dark"]');
       expect(html).toContain(':root[data-skin="baseline"][data-theme="light"]');
       expect(html).toContain(':root[data-skin="baseline"][data-theme="dark"]');
-      expect(html).toContain("--bg: #0b0b0a;");
-      expect(html).toContain("--bg: #fafaf7;");
+      expect(html).toContain("--bg: #f6f5f1;");
+      expect(html).toContain("--accent-bg: #262320;");
+      expect(html).toContain("--bg: #111110;");
+      expect(html).toContain("--bg: #f4f6fa;");
       expect(html).toContain("--bg: #0f172a;");
-      expect(html).toContain("--bg: #f6f8fb;");
+      expect(html).toContain("--card: #182235;");
+      expect(html).toContain("--accent: #60a5fa;");
+      expect(html).toContain("--accent-bg: #2563eb;");
+      // Arc dark primary button uses #c2410c (>5.0:1 contrast with white text), never low-contrast #f97316
+      const arcDarkBlock = html.match(/:root\[data-skin="arc"\]\[data-theme="dark"\]\s*\{([^}]*)\}/)?.[1] ?? "";
+      expect(arcDarkBlock).toContain("--accent-bg: #c2410c;");
+      expect(arcDarkBlock).toContain("--accent-bg-hover: #ea580c;");
+      expect(arcDarkBlock).not.toContain("--accent-bg: #f97316;");
       expect(html).toContain("border-radius: 10px;");
       expect(html).toContain("HarmonyOS Sans SC");
       expect(html).toContain("MiSans");
@@ -309,9 +321,9 @@ describe("desktop native shell UI polish contracts", () => {
     expect(setBgSpy).not.toHaveBeenCalledWith("#00000000");
 
     applyWindowMaterialTo(fakeWinForMaterial, { dark: true, skin: "arc", glassEnabled: true });
-    expect(setBgSpy).toHaveBeenCalledWith("#0B0B0A");
+    expect(setBgSpy).toHaveBeenCalledWith("#111110");
     applyWindowMaterialTo(fakeWinForMaterial, { dark: false, skin: "baseline", glassEnabled: true });
-    expect(setBgSpy).toHaveBeenCalledWith("#F6F8FB");
+    expect(setBgSpy).toHaveBeenCalledWith("#FFFFFF");
 
     // buildMainWindowBaseOptions resolves background color from dark + skin when backgroundColor is omitted
     const arcDarkOpts = buildMainWindowBaseOptions({
@@ -321,7 +333,7 @@ describe("desktop native shell UI polish contracts", () => {
       skin: "arc",
       glassEnabled: true,
     });
-    expect(arcDarkOpts.backgroundColor).toBe("#0B0B0A");
+    expect(arcDarkOpts.backgroundColor).toBe("#111110");
     const baselineLightOpts = buildMainWindowBaseOptions({
       staticDir: join(root, "static"),
       baseDir: join(root, "dist"),
@@ -329,7 +341,7 @@ describe("desktop native shell UI polish contracts", () => {
       skin: "baseline",
       glassEnabled: true,
     });
-    expect(baselineLightOpts.backgroundColor).toBe("#F6F8FB");
+    expect(baselineLightOpts.backgroundColor).toBe("#FFFFFF");
 
     // 3) setupWindowRevealFallback reveals window via timer if ready-to-show stalls, and stays idempotent
     vi.useFakeTimers();
@@ -583,7 +595,7 @@ describe("desktop native shell UI polish contracts", () => {
     const optsWithBounds = buildMainWindowBaseOptions({
       staticDir: join(root, "static"),
       baseDir: join(root, "dist"),
-      backgroundColor: "#10121B",
+      backgroundColor: "#131620",
       dark: true,
       glassEnabled: true,
       bounds: { x: 120, y: 80, width: 1100, height: 760 },

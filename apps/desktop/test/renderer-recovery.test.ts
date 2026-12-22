@@ -337,12 +337,12 @@ describe("Desktop Electron white-screen & crash self-healing", () => {
       const winOpts = buildMainWindowBaseOptions({
         staticDir: join(__dirname, "..", "static"),
         baseDir: join(__dirname, "..", "dist"),
-        backgroundColor: "#10121B",
+        backgroundColor: "#131620",
         dark: true,
         glassEnabled: true,
         hardwareAccelerationDisabled: true,
       });
-      expect(winOpts.backgroundColor).toBe("#10121B");
+      expect(winOpts.backgroundColor).toBe("#131620");
     });
 
     it("falls back gracefully to normal GPU switches if getPath('userData') throws before ready", () => {
@@ -934,10 +934,10 @@ describe("Desktop Electron white-screen & crash self-healing", () => {
         setVibrancy: setVib,
         setBackgroundMaterial: setMat,
       } as unknown as Electron.BrowserWindow;
-      applyWindowMaterialTo(matWin, { backgroundColor: "#F7F9FC", glassEnabled: true });
-      applyWindowMaterialTo(matWin, { backgroundColor: "#F7F9FC", glassEnabled: true });
+      applyWindowMaterialTo(matWin, { backgroundColor: "#FFFFFF", glassEnabled: true });
+      applyWindowMaterialTo(matWin, { backgroundColor: "#FFFFFF", glassEnabled: true });
       expect(setBg).toHaveBeenCalledTimes(1);
-      applyWindowMaterialTo(matWin, { backgroundColor: "#10121B", glassEnabled: true });
+      applyWindowMaterialTo(matWin, { backgroundColor: "#131620", glassEnabled: true });
       expect(setBg).toHaveBeenCalledTimes(2);
 
       // 6) loadAppUrlWithRetry bounds a hung w.loadURL() with timeout, calls stop(), and falls back to offline.html

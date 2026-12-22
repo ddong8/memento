@@ -439,7 +439,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
           {/* Header */}
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
             <div className="flex items-center gap-2">
-              <div className="w-6 h-6 rounded-lg bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] flex items-center justify-center shrink-0">
+              <div className="w-6 h-6 rounded-lg bg-[var(--aurora-nav-active-bg)] text-[var(--aurora-fg1)] border border-[var(--aurora-border)] flex items-center justify-center shrink-0">
                 <Icon name="share" size={13} />
               </div>
               <h3 style={{ margin: 0, fontSize: 16, fontWeight: 600, color: "var(--aurora-fg1)" }}>
@@ -459,7 +459,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
 
           {/* Subtitle / Context Tag */}
           <div className="flex items-center gap-2 mb-3.5 px-0.5 min-w-0">
-            <span className="px-2 py-0.5 rounded-md text-[10.5px] font-semibold bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] border border-[var(--aurora-accent)]/20 shrink-0">
+            <span className="px-2 py-0.5 rounded-md text-[10.5px] font-semibold bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] border border-[var(--aurora-border-strong)] shrink-0">
               {targetDescription}
             </span>
             <span className="text-xs text-[var(--aurora-fg2)] truncate font-medium">
@@ -469,7 +469,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
 
           {/* Segmented Switcher */}
           {content && (
-            <div className="flex items-center gap-1 p-1 mb-3.5 rounded-xl bg-[var(--aurora-chip)] border border-[var(--aurora-border)] text-xs select-none">
+            <div className="flex items-center gap-1 p-1 mb-3.5 rounded-xl bg-[var(--aurora-surface)] border border-[var(--aurora-border)] text-xs select-none">
               <button
                 type="button"
                 onClick={() => {
@@ -478,11 +478,11 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                 }}
                 className={`flex-1 py-1.5 px-2.5 rounded-lg font-medium transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                   activeTab === "publish"
-                    ? "bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] border border-[var(--aurora-accent)]/30 font-semibold shadow-sm"
-                    : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-surface-mute)] border border-transparent"
+                    ? "bg-[var(--aurora-nav-active-bg)] text-[var(--aurora-nav-active-fg)] border border-[var(--aurora-border-strong)] font-semibold shadow-sm"
+                    : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-transparent"
                 }`}
               >
-                <Icon name="sparkles" size={12.5} className="text-[var(--aurora-accent)]" />
+                <Icon name="sparkles" size={12.5} />
                 <span>多平台分发</span>
                 <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] font-mono font-bold">5</span>
               </button>
@@ -494,8 +494,8 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                 }}
                 className={`flex-1 py-1.5 px-2.5 rounded-lg font-medium transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                   activeTab === "link"
-                    ? "bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] border border-[var(--aurora-accent)]/30 font-semibold shadow-sm"
-                    : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-white/5 border border-transparent"
+                    ? "bg-[var(--aurora-nav-active-bg)] text-[var(--aurora-nav-active-fg)] border border-[var(--aurora-border-strong)] font-semibold shadow-sm"
+                    : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-transparent"
                 }`}
               >
                 <Icon name="link" size={12.5} />
@@ -839,7 +839,14 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
               </div>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                 {shareCaps.useUnifiedSystemShare ? (
-                  <Btn variant="primary" size="sm" icon="share" onClick={() => void handleSystemShare()} disabled={loading}>
+                  <Btn
+                    variant="primary"
+                    size="sm"
+                    icon="share"
+                    onClick={() => void handleSystemShare()}
+                    disabled={loading}
+                    style={{ background: "var(--aurora-send-bg)", color: "var(--aurora-send-fg)" }}
+                  >
                     {loading ? "…" : "一键系统分享（微信等）"}
                   </Btn>
                 ) : (
@@ -889,7 +896,13 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
               </div>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                 {shareCaps.useUnifiedSystemShare ? (
-                  <Btn variant="primary" size="sm" icon="share" onClick={() => void handleSystemShare()}>
+                  <Btn
+                    variant="primary"
+                    size="sm"
+                    icon="share"
+                    onClick={() => void handleSystemShare()}
+                    style={{ background: "var(--aurora-send-bg)", color: "var(--aurora-send-fg)" }}
+                  >
                     系统分享（微信等）
                   </Btn>
                 ) : (
@@ -909,11 +922,25 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                     )}
                   </>
                 )}
-                <Btn size="sm" icon="copy" onClick={handleCopy}>{t.share.copy}</Btn>
+                <Btn
+                  size="sm"
+                  icon="copy"
+                  onClick={handleCopy}
+                  style={{ background: "var(--aurora-send-bg)", color: "var(--aurora-send-fg)" }}
+                >
+                  {t.share.copy}
+                </Btn>
                 <a href={publicUrl} target="_blank" rel="noreferrer" style={{ textDecoration: "none" }}>
                   <Btn variant="glass" size="sm" icon="external_link">{t.share.openInTab}</Btn>
                 </a>
-                <Chip tone="accent">
+                <Chip
+                  tone="neutral"
+                  style={{
+                    background: "var(--aurora-nav-active-bg)",
+                    color: "var(--aurora-nav-active-fg)",
+                    border: "1px solid var(--aurora-border)",
+                  }}
+                >
                   {t.share.viewCount}: {viewCount}
                 </Chip>
                 {existing.expires_at && (
@@ -981,7 +1008,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
           )}
 
           {notice && (
-            <div style={{ marginTop: 12, fontSize: 12, color: "var(--aurora-accent)" }}>
+            <div style={{ marginTop: 12, fontSize: 12, fontWeight: 500, color: "var(--aurora-fg2)" }}>
               {notice}
             </div>
           )}
@@ -1001,11 +1028,11 @@ function AudienceTab({ active, onClick, children }: { active: boolean; onClick: 
         flex: 1,
         padding: "8px 12px",
         fontSize: 12,
-        fontWeight: 500,
-        background: active ? "var(--aurora-chip)" : "transparent",
-        color: active ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
+        fontWeight: active ? 600 : 500,
+        background: active ? "var(--aurora-nav-active-bg)" : "transparent",
+        color: active ? "var(--aurora-nav-active-fg)" : "var(--aurora-fg3)",
         border: "1px solid",
-        borderColor: active ? "var(--aurora-accent)" : "var(--aurora-border)",
+        borderColor: active ? "var(--aurora-border-strong)" : "var(--aurora-border)",
         borderRadius: 8,
         cursor: "pointer",
       }}

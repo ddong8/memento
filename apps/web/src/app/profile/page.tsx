@@ -169,15 +169,15 @@ function ProfileContent() {
                 onClick={() => switchTab(tab.id)}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-[13px] font-medium transition-all duration-150 whitespace-nowrap cursor-pointer select-none"
                 style={{
-                  background: active ? "var(--aurora-accent-soft)" : "transparent",
-                  color: active ? "var(--aurora-accent)" : "var(--aurora-fg3)",
+                  background: active ? "var(--aurora-nav-active-bg)" : "transparent",
+                  color: active ? "var(--aurora-nav-active-fg)" : "var(--aurora-fg3)",
                   border: active
-                    ? "1px solid color-mix(in srgb, var(--aurora-accent) 26%, transparent)"
+                    ? "1px solid var(--aurora-border-strong)"
                     : "1px solid transparent",
                   fontWeight: active ? 600 : 500,
                 }}
               >
-                <Icon name={tab.icon} size={14} color={active ? "var(--aurora-accent)" : undefined} />
+                <Icon name={tab.icon} size={14} color={active ? "var(--aurora-nav-active-fg)" : undefined} />
                 <span>{tab.label}</span>
               </button>
             );
@@ -368,15 +368,15 @@ function AccountTab() {
               height: 76,
               borderRadius: 9999,
               overflow: "hidden",
-              background: "var(--aurora-accent)",
-              color: "#fff",
+              background: "var(--aurora-avatar-bg)",
+              color: "var(--aurora-avatar-fg)",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
               fontSize: 28,
               fontWeight: 600,
               flexShrink: 0,
-              boxShadow: "0 4px 14px -4px color-mix(in srgb, var(--aurora-accent) 42%, transparent)",
+              boxShadow: "0 4px 14px -4px rgba(15, 23, 42, 0.18)",
               border: "2px solid var(--aurora-border)",
             }}
           >
@@ -821,14 +821,14 @@ function AdminPanelTab() {
           height: 56,
           borderRadius: 16,
           margin: "0 auto 16px",
-          background: "var(--aurora-accent-soft)",
-          border: "1px solid color-mix(in srgb, var(--aurora-accent) 28%, transparent)",
+          background: "var(--aurora-chip)",
+          border: "1px solid var(--aurora-border)",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
         }}
       >
-        <Icon name="lock" size={26} style={{ color: "var(--aurora-accent)" }} strokeWidth={2} />
+        <Icon name="lock" size={26} style={{ color: "var(--aurora-fg2)" }} strokeWidth={2} />
       </div>
       <h3 style={{ margin: "0 0 8px", fontSize: 18, fontWeight: 600, color: "var(--aurora-fg1)" }}>
         {t.profile.adminCenterTitle}

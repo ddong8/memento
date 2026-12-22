@@ -52,7 +52,7 @@ function TimePickerBadge({
         <Icon name="clock" size={13} style={{ color: "var(--aurora-fg3)" }} />
         <span className="font-medium">{label}</span>
       </div>
-      <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--aurora-chip)] border border-[var(--aurora-border)] text-xs font-mono font-semibold text-[var(--aurora-accent)] group-hover:border-[var(--aurora-accent)] transition-colors">
+      <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--aurora-chip)] border border-[var(--aurora-border)] text-xs font-mono font-semibold text-[var(--aurora-fg1)] group-hover:border-[var(--aurora-border-strong)] transition-colors">
         <span>{value || "--:--"}</span>
         <span className="text-[10px] text-[var(--aurora-fg4)]">▼</span>
         <input
@@ -290,10 +290,10 @@ export function ProactiveAgentView() {
         style={{
           borderRadius: 22,
           boxShadow: settings.enabled
-            ? "0 10px 30px -10px rgba(124, 58, 237, 0.16), 0 2px 8px -2px rgba(15, 15, 40, 0.04)"
+            ? "0 10px 28px -12px rgba(15, 23, 42, 0.12), 0 2px 8px -2px rgba(15, 23, 42, 0.04)"
             : "0 4px 18px -4px rgba(0, 0, 0, 0.04)",
           border: settings.enabled
-            ? "1px solid color-mix(in srgb, var(--aurora-accent) 25%, var(--aurora-border))"
+            ? "1px solid var(--aurora-border-strong)"
             : "1px solid var(--aurora-border)",
         }}
       >
@@ -306,14 +306,14 @@ export function ProactiveAgentView() {
                   width: 48,
                   height: 48,
                   borderRadius: 16,
-                  background: settings.enabled ? "var(--aurora-accent-soft)" : "var(--aurora-chip)",
+                  background: settings.enabled ? "var(--aurora-nav-active-bg)" : "var(--aurora-chip)",
                   border: settings.enabled
-                    ? "1px solid color-mix(in srgb, var(--aurora-accent) 28%, transparent)"
+                    ? "1px solid var(--aurora-border-strong)"
                     : "1px solid var(--aurora-border)",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  color: settings.enabled ? "var(--aurora-accent)" : "var(--aurora-fg3)",
+                  color: settings.enabled ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
                   flexShrink: 0,
                   transition: "all 0.3s ease",
                 }}
@@ -377,7 +377,7 @@ export function ProactiveAgentView() {
                   boxShadow: "0 1px 3px rgba(0, 0, 0, 0.02)",
                 }}
               >
-                <Icon name={tag.icon} size={12} style={{ color: "var(--aurora-accent)" }} />
+                <Icon name={tag.icon} size={12} style={{ color: "var(--aurora-fg2)" }} />
                 <span>{tag.label}</span>
               </span>
             ))}
@@ -388,8 +388,8 @@ export function ProactiveAgentView() {
             className="pt-3.5 border-t border-[var(--aurora-border)] flex items-center justify-between text-[11px] text-[var(--aurora-fg3)] flex-wrap gap-2"
           >
             <div className="flex items-center gap-2">
-              <Icon name="lightning" size={15} className="text-[var(--aurora-accent)]" />
-              <span>极光长程保活机制已就绪 · 云端会话与长期记忆持续在线</span>
+              <Icon name="lightning" size={15} className="text-[var(--aurora-fg2)]" />
+              <span>长程保活机制已就绪 · 云端会话与长期记忆持续在线</span>
             </div>
             <div>
               {saving ? (
@@ -496,7 +496,7 @@ export function ProactiveAgentView() {
           style={{
             borderRadius: 18,
             border: settings.evening_reflection_enabled
-              ? "1px solid color-mix(in srgb, var(--aurora-accent) 28%, var(--aurora-border))"
+              ? "1px solid var(--aurora-border-strong)"
               : "1px solid var(--aurora-border)",
             opacity: settings.evening_reflection_enabled ? 1 : 0.76,
           }}
@@ -509,12 +509,12 @@ export function ProactiveAgentView() {
                     width: 34,
                     height: 34,
                     borderRadius: 10,
-                    background: "var(--aurora-accent-soft)",
-                    border: "1px solid color-mix(in srgb, var(--aurora-accent) 26%, transparent)",
+                    background: "var(--aurora-nav-active-bg)",
+                    border: "1px solid var(--aurora-border-strong)",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    color: "var(--aurora-accent)",
+                    color: "var(--aurora-fg1)",
                   }}
                 >
                   <Icon name="moon" size={17} />
@@ -554,7 +554,7 @@ export function ProactiveAgentView() {
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-all duration-200 cursor-pointer select-none"
               style={{
                 background: "var(--aurora-surface, rgba(255, 255, 255, 0.7))",
-                border: "1px solid color-mix(in srgb, var(--aurora-accent) 35%, var(--aurora-border))",
+                border: "1px solid var(--aurora-border-strong)",
                 color: "var(--aurora-fg1)",
                 boxShadow: "0 2px 6px -1px rgba(0, 0, 0, 0.04)",
               }}
@@ -582,7 +582,7 @@ export function ProactiveAgentView() {
       {/* Safety & Quiet Hours Preferences */}
       <Glass className="p-6" style={{ borderRadius: 20 }}>
         <div className="flex items-center gap-2 mb-1">
-          <Icon name="lock" size={17} style={{ color: "var(--aurora-accent)" }} />
+          <Icon name="lock" size={17} style={{ color: "var(--aurora-fg2)" }} />
           <SectionLabel>安全策略与免打扰时间</SectionLabel>
         </div>
         <p className="text-xs text-[var(--aurora-fg4)] mb-4">
@@ -653,7 +653,7 @@ export function ProactiveAgentView() {
                           onClick={() => handleChange("auto_publish_skills_min_seen", n)}
                           className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
                             active
-                              ? "bg-[var(--aurora-accent)] text-white font-semibold"
+                              ? "bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] font-semibold"
                               : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)]"
                           }`}
                         >
@@ -758,10 +758,11 @@ export function ProactiveAgentView() {
             type="button"
             onClick={handleSave}
             disabled={saving}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-white transition-all duration-200 cursor-pointer shadow-sm disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer shadow-sm hover:opacity-90 disabled:opacity-50"
             style={{
-              background: "var(--aurora-accent)",
-              boxShadow: "0 4px 12px -3px color-mix(in srgb, var(--aurora-accent) 38%, transparent)",
+              background: "var(--aurora-send-bg)",
+              color: "var(--aurora-send-fg)",
+              boxShadow: "0 2px 8px -2px rgba(15, 23, 42, 0.18)",
             }}
           >
             <Icon name={saving ? "refresh" : "check"} size={13} className={saving ? "animate-spin" : ""} />
@@ -774,7 +775,7 @@ export function ProactiveAgentView() {
       <Glass className="p-6" style={{ borderRadius: 20 }}>
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2">
-            <Icon name="terminal" size={17} style={{ color: "var(--aurora-accent)" }} />
+            <Icon name="terminal" size={17} style={{ color: "var(--aurora-fg2)" }} />
             <SectionLabel>全天候后台守护任务 (Active Missions)</SectionLabel>
           </div>
           <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] border border-[var(--aurora-border)]">

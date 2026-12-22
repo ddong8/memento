@@ -97,13 +97,13 @@ describe("mobile native glass surface", () => {
     const solidEl = GlassSurface({
       enabled: false,
       dark: false,
-      surfaceColor: "#F7F9FC",
+      surfaceColor: "#F5F6F9",
       borderColor: "#E0E4EC",
       children: "content",
     }) as ReactElement<{ style?: unknown }>;
     expect(solidEl.type).toBe("View");
     const solidStyles = collectStyles(solidEl.props.style);
-    expect(solidStyles).toContainEqual(expect.objectContaining({ backgroundColor: "#F7F9FC", borderColor: "#E0E4EC" }));
+    expect(solidStyles).toContainEqual(expect.objectContaining({ backgroundColor: "#F5F6F9", borderColor: "#E0E4EC" }));
 
     // 2) iOS 26+ Liquid Glass -> GlassView with glassEffectStyle="clear" (never "regular", never opacity: 0)
     state.os = "ios";
@@ -190,9 +190,15 @@ describe("mobile native glass surface", () => {
     expect(matchTabForPath("/devices/mac-1")).toBe("profile");
     expect(matchTabForPath("/auth/login")).toBeNull();
 
-    // Injected helpers and inset publisher expose the glass tab bar contract
+    // Injected helpers and inset publisher expose the glass tab bar contract and synced Aurora fallback colors
     expect(INJECTED_CLIENT_HELPERS).toContain("memento-glass-tabbar");
     expect(INJECTED_CLIENT_HELPERS).toContain("--aurora-surface-solid");
+    expect(INJECTED_CLIENT_HELPERS).toContain("#A594F9");
+    expect(INJECTED_CLIENT_HELPERS).toContain("#5B45C2");
+    expect(INJECTED_CLIENT_HELPERS).toContain("#131620");
+    expect(INJECTED_CLIENT_HELPERS).not.toContain("#6246C9");
+    expect(INJECTED_CLIENT_HELPERS).not.toContain("#A78BFA");
+    expect(INJECTED_CLIENT_HELPERS).not.toContain("#10121B");
     expect(tabBarInsetScript({ inset: 76, compact: false, side: 0, bottom: 8 })).toContain("--memento-tabbar-inset");
   });
 
@@ -277,10 +283,16 @@ describe("mobile native glass surface", () => {
     expect(lightTheme.fg1).toBe("#141824");
     expect(lightTheme.accent).toBe("#5B45C2");
     expect(lightTheme.accentPrimary).toBe("#1D2230");
+    expect(lightTheme.info).toBe("#2563EB");
+    expect(lightTheme.infoSoft).toBe("rgba(37, 99, 235, 0.09)");
+    expect(lightTheme.infoBorder).toBe("rgba(37, 99, 235, 0.22)");
     expect(darkTheme.bg).toBe("#131620");
     expect(darkTheme.surface).toBe("#191D2A");
     expect(darkTheme.accent).toBe("#A594F9");
     expect(darkTheme.accentPrimary).toBe("#5648B8");
+    expect(darkTheme.info).toBe("#60A5FA");
+    expect(darkTheme.infoSoft).toBe("rgba(96, 165, 250, 0.14)");
+    expect(darkTheme.infoBorder).toBe("rgba(96, 165, 250, 0.28)");
 
     const lightPrimaryBtn = Button({ variant: "primary", theme: lightTheme, children: "继续" }) as ReactElement<{
       style: (s: { pressed: boolean }) => Record<string, unknown>;

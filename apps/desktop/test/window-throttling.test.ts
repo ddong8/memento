@@ -81,7 +81,7 @@ describe("desktop Electron backgroundThrottling & inactive animation pausing", (
     const opts = buildMainWindowBaseOptions({
       staticDir: join(__dirname, "..", "static"),
       baseDir: join(__dirname, "..", "dist"),
-      backgroundColor: "#10121B",
+      backgroundColor: "#131620",
       dark: true,
       glassEnabled: true,
     });

@@ -136,7 +136,7 @@ export function ErrorFallbackView({
               type="button"
               onClick={reloadNow}
               data-cursor="pointer"
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--aurora-accent)] px-2.5 py-1 text-xs font-medium text-white transition-opacity hover:opacity-90"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--aurora-send-bg)] px-2.5 py-1 text-xs font-medium text-[var(--aurora-send-fg)] transition-opacity hover:opacity-90"
             >
               <Icon name="refresh" size={12} />
               <span>{reloadLabel}</span>
@@ -147,7 +147,7 @@ export function ErrorFallbackView({
               type="button"
               onClick={onRetry}
               data-cursor="pointer"
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--aurora-border-strong)] bg-[var(--aurora-chip)] px-2.5 py-1 text-xs font-medium text-[var(--aurora-fg1)] transition-colors hover:border-[var(--aurora-accent)] hover:text-[var(--aurora-accent)]"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--aurora-border-strong)] bg-[var(--aurora-chip)] px-2.5 py-1 text-xs font-medium text-[var(--aurora-fg1)] transition-colors hover:border-[var(--aurora-border-strong)] hover:bg-[var(--aurora-nav-active-bg)]"
             >
               <Icon name="refresh" size={12} />
               <span>{retryLabel}</span>
@@ -206,7 +206,7 @@ export function ErrorFallbackView({
               type="button"
               onClick={reloadNow}
               data-cursor="pointer"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--aurora-accent)] px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--aurora-send-bg)] px-4 py-2 text-sm font-medium text-[var(--aurora-send-fg)] transition-opacity hover:opacity-90"
             >
               <Icon name="refresh" size={14} />
               <span>{reloadLabel}</span>
@@ -219,8 +219,8 @@ export function ErrorFallbackView({
               data-cursor="pointer"
               className={
                 isChunkError
-                  ? "inline-flex items-center gap-1.5 rounded-xl border border-[var(--aurora-border-strong)] bg-[var(--aurora-chip)] px-3.5 py-2 text-sm font-medium text-[var(--aurora-fg1)] transition-colors hover:border-[var(--aurora-accent)]"
-                  : "inline-flex items-center gap-1.5 rounded-xl bg-[var(--aurora-accent)] px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90"
+                  ? "inline-flex items-center gap-1.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)] px-3.5 py-2 text-sm font-medium text-[var(--aurora-fg1)] transition-colors hover:border-[var(--aurora-border-strong)]"
+                  : "inline-flex items-center gap-1.5 rounded-xl bg-[var(--aurora-send-bg)] px-4 py-2 text-sm font-medium text-[var(--aurora-send-fg)] transition-opacity hover:opacity-90"
               }
             >
               <Icon name="refresh" size={14} />
@@ -237,7 +237,7 @@ export function ErrorFallbackView({
                 }
               }}
               data-cursor="pointer"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--aurora-border-strong)] bg-[var(--aurora-chip)] px-3.5 py-2 text-sm font-medium text-[var(--aurora-fg1)] transition-colors hover:border-[var(--aurora-accent)]"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)] px-3.5 py-2 text-sm font-medium text-[var(--aurora-fg1)] transition-colors hover:border-[var(--aurora-border-strong)]"
             >
               <Icon name="home" size={14} />
               <span>{homeLabel}</span>
@@ -248,7 +248,7 @@ export function ErrorFallbackView({
               type="button"
               onClick={reloadNow}
               data-cursor="pointer"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--aurora-accent)] px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--aurora-send-bg)] px-4 py-2 text-sm font-medium text-[var(--aurora-send-fg)] transition-opacity hover:opacity-90"
             >
               <Icon name="refresh" size={14} />
               <span>{reloadLabel}</span>

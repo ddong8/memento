@@ -32,15 +32,17 @@ function Switch({
       style={{
         width: 46,
         height: 26,
-        background: checked ? "var(--aurora-accent)" : "var(--aurora-border)",
-        padding: 3,
+        background: checked ? "var(--aurora-send-bg)" : "var(--aurora-chip)",
+        border: checked ? "1px solid transparent" : "1px solid var(--aurora-border-strong)",
+        padding: 2,
       }}
     >
       <span
-        className="block rounded-full bg-white transition-transform"
+        className="block rounded-full transition-transform"
         style={{
           width: 20,
           height: 20,
+          background: checked ? "var(--aurora-send-fg)" : "var(--aurora-surface-solid)",
           transform: checked ? "translateX(20px)" : "translateX(0px)",
           boxShadow: "0 1px 3px rgba(0,0,0,0.22)",
         }}
@@ -260,8 +262,9 @@ export function RetrievalSettingsCard() {
             style={{
               width: 44,
               height: 44,
-              background: rrEnabled || embEnabled ? "var(--aurora-accent)" : "var(--aurora-chip)",
-              color: rrEnabled || embEnabled ? "#ffffff" : "var(--aurora-fg2)",
+              background: rrEnabled || embEnabled ? "var(--aurora-nav-active-bg)" : "var(--aurora-chip)",
+              border: rrEnabled || embEnabled ? "1px solid var(--aurora-border-strong)" : "1px solid var(--aurora-border)",
+              color: rrEnabled || embEnabled ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
             }}
           >
             <Icon name="search" size={20} />
@@ -316,9 +319,9 @@ export function RetrievalSettingsCard() {
                 onClick={() => selectRrPreset(p)}
                 className="px-3 py-2 rounded-xl text-left text-xs transition-colors cursor-pointer min-w-0"
                 style={{
-                  background: active ? "var(--aurora-accent-soft)" : "var(--aurora-bg)",
-                  border: active ? "1px solid var(--aurora-accent)" : "1px solid var(--aurora-border)",
-                  color: active ? "var(--aurora-accent)" : "var(--aurora-fg2)",
+                  background: active ? "var(--aurora-nav-active-bg)" : "var(--aurora-bg)",
+                  border: active ? "1px solid var(--aurora-border-strong)" : "1px solid var(--aurora-border)",
+                  color: active ? "var(--aurora-nav-active-fg)" : "var(--aurora-fg2)",
                 }}
               >
                 <div className="font-semibold truncate">{p.name}</div>
@@ -403,9 +406,10 @@ export function RetrievalSettingsCard() {
                     onClick={() => setRrModel(m)}
                     className="px-2 py-0.5 rounded-lg text-[11px] font-mono cursor-pointer transition-colors"
                     style={{
-                      background: rrModel === m ? "var(--aurora-accent-soft)" : "var(--aurora-chip)",
-                      color: rrModel === m ? "var(--aurora-accent)" : "var(--aurora-fg3)",
-                      border: rrModel === m ? "1px solid var(--aurora-accent)" : "1px solid transparent",
+                      background: rrModel === m ? "var(--aurora-nav-active-bg)" : "var(--aurora-chip)",
+                      color: rrModel === m ? "var(--aurora-nav-active-fg)" : "var(--aurora-fg3)",
+                      border: rrModel === m ? "1px solid var(--aurora-border-strong)" : "1px solid transparent",
+                      fontWeight: rrModel === m ? 600 : 400,
                     }}
                   >
                     {m}
@@ -419,7 +423,7 @@ export function RetrievalSettingsCard() {
           <div className="p-3 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-bg)]">
             <div className="flex items-center justify-between mb-1.5">
               <span className="text-xs font-medium text-[var(--aurora-fg2)]">请求超时上限</span>
-              <span className="text-xs font-mono font-semibold text-[var(--aurora-accent)]">{rrTimeoutMs} ms</span>
+              <span className="text-xs font-mono font-semibold text-[var(--aurora-fg1)]">{rrTimeoutMs} ms</span>
             </div>
             <input
               type="range"
@@ -428,7 +432,7 @@ export function RetrievalSettingsCard() {
               step="250"
               value={rrTimeoutMs}
               onChange={(e) => setRrTimeoutMs(parseInt(e.target.value, 10))}
-              className="w-full accent-[var(--aurora-accent)] cursor-pointer"
+              className="w-full accent-[var(--aurora-send-bg)] cursor-pointer"
             />
             <div className="flex justify-between text-[10px] text-[var(--aurora-fg4)] mt-1">
               <span>500 ms</span>
@@ -440,7 +444,7 @@ export function RetrievalSettingsCard() {
           <div className="p-3 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-bg)]">
             <div className="flex items-center justify-between mb-1.5">
               <span className="text-xs font-medium text-[var(--aurora-fg2)]">参与精排的候选段数</span>
-              <span className="text-xs font-mono font-semibold text-[var(--aurora-accent)]">{rrCandidates} 段</span>
+              <span className="text-xs font-mono font-semibold text-[var(--aurora-fg1)]">{rrCandidates} 段</span>
             </div>
             <input
               type="range"
@@ -449,7 +453,7 @@ export function RetrievalSettingsCard() {
               step="5"
               value={rrCandidates}
               onChange={(e) => setRrCandidates(parseInt(e.target.value, 10))}
-              className="w-full accent-[var(--aurora-accent)] cursor-pointer"
+              className="w-full accent-[var(--aurora-send-bg)] cursor-pointer"
             />
             <div className="flex justify-between text-[10px] text-[var(--aurora-fg4)] mt-1">
               <span>10 段 (最快)</span>
@@ -470,9 +474,9 @@ export function RetrievalSettingsCard() {
             disabled={testingRr}
             className="px-3.5 py-1.5 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
             style={{
-              background: testingRr ? "var(--aurora-chip)" : "var(--aurora-accent-soft)",
-              color: testingRr ? "var(--aurora-fg4)" : "var(--aurora-accent)",
-              border: "1px solid color-mix(in srgb, var(--aurora-accent) 40%, transparent)",
+              background: testingRr ? "var(--aurora-chip)" : "var(--aurora-nav-active-bg)",
+              color: testingRr ? "var(--aurora-fg4)" : "var(--aurora-fg1)",
+              border: "1px solid var(--aurora-border-strong)",
             }}
           >
             <Icon name="activity" size={14} />
@@ -554,9 +558,9 @@ export function RetrievalSettingsCard() {
                 onClick={() => selectEmbPreset(p)}
                 className="px-3 py-2 rounded-xl text-left text-xs transition-colors cursor-pointer min-w-0"
                 style={{
-                  background: active ? "var(--aurora-accent-soft)" : "var(--aurora-bg)",
-                  border: active ? "1px solid var(--aurora-accent)" : "1px solid var(--aurora-border)",
-                  color: active ? "var(--aurora-accent)" : "var(--aurora-fg2)",
+                  background: active ? "var(--aurora-nav-active-bg)" : "var(--aurora-bg)",
+                  border: active ? "1px solid var(--aurora-border-strong)" : "1px solid var(--aurora-border)",
+                  color: active ? "var(--aurora-nav-active-fg)" : "var(--aurora-fg2)",
                 }}
               >
                 <div className="font-semibold truncate">{p.name}</div>
@@ -644,9 +648,10 @@ export function RetrievalSettingsCard() {
                     onClick={() => setEmbModel(m)}
                     className="px-2 py-0.5 rounded-lg text-[11px] font-mono cursor-pointer transition-colors"
                     style={{
-                      background: embModel === m ? "var(--aurora-accent-soft)" : "var(--aurora-chip)",
-                      color: embModel === m ? "var(--aurora-accent)" : "var(--aurora-fg3)",
-                      border: embModel === m ? "1px solid var(--aurora-accent)" : "1px solid transparent",
+                      background: embModel === m ? "var(--aurora-nav-active-bg)" : "var(--aurora-chip)",
+                      color: embModel === m ? "var(--aurora-nav-active-fg)" : "var(--aurora-fg3)",
+                      border: embModel === m ? "1px solid var(--aurora-border-strong)" : "1px solid transparent",
+                      fontWeight: embModel === m ? 600 : 400,
                     }}
                   >
                     {m}
@@ -673,9 +678,10 @@ export function RetrievalSettingsCard() {
                   onClick={() => setEmbMode(opt.id)}
                   className="px-3 py-2 rounded-xl text-xs font-medium cursor-pointer transition-colors"
                   style={{
-                    background: embMode === opt.id ? "var(--aurora-accent-soft)" : "var(--aurora-bg)",
-                    border: embMode === opt.id ? "1px solid var(--aurora-accent)" : "1px solid var(--aurora-border)",
-                    color: embMode === opt.id ? "var(--aurora-accent)" : "var(--aurora-fg2)",
+                    background: embMode === opt.id ? "var(--aurora-nav-active-bg)" : "var(--aurora-bg)",
+                    border: embMode === opt.id ? "1px solid var(--aurora-border-strong)" : "1px solid var(--aurora-border)",
+                    color: embMode === opt.id ? "var(--aurora-nav-active-fg)" : "var(--aurora-fg2)",
+                    fontWeight: embMode === opt.id ? 600 : 500,
                   }}
                 >
                   {opt.label}
@@ -696,9 +702,9 @@ export function RetrievalSettingsCard() {
             disabled={testingEmb}
             className="px-3.5 py-1.5 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
             style={{
-              background: testingEmb ? "var(--aurora-chip)" : "var(--aurora-accent-soft)",
-              color: testingEmb ? "var(--aurora-fg4)" : "var(--aurora-accent)",
-              border: "1px solid color-mix(in srgb, var(--aurora-accent) 40%, transparent)",
+              background: testingEmb ? "var(--aurora-chip)" : "var(--aurora-nav-active-bg)",
+              color: testingEmb ? "var(--aurora-fg4)" : "var(--aurora-fg1)",
+              border: "1px solid var(--aurora-border-strong)",
             }}
           >
             <Icon name="activity" size={14} />
@@ -754,6 +760,7 @@ export function RetrievalSettingsCard() {
             onClick={handleSave}
             disabled={saving}
             className="w-full sm:w-auto px-5 py-2 rounded-xl font-medium cursor-pointer"
+            style={{ background: "var(--aurora-send-bg)", color: "var(--aurora-send-fg)" }}
           >
             {saving ? "保存中..." : "保存检索增强配置"}
           </Btn>

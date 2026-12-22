@@ -177,7 +177,7 @@ export function AskConfigSummaryBar({
       }}
     >
       <div
-        className="no-scrollbar"
+        className="ask-summary-strip no-scrollbar"
         style={{
           display: "flex",
           alignItems: "center",
@@ -415,7 +415,7 @@ export function AskConfigSummaryBar({
         {/* Reasoning Effort Badge */}
         {selectedEffort && (
           <span
-            className="hidden md:inline-flex"
+            className="asksummary-show-560"
             style={{
               alignItems: "center",
               gap: 3,
@@ -436,7 +436,7 @@ export function AskConfigSummaryBar({
         {/* Resumed Session Badge */}
         {selectedSessionId && (
           <span
-            className="hidden md:inline-flex md:max-w-[180px]"
+            className="asksummary-show-640 max-w-[160px] min-w-[72px] shrink"
             style={{
               alignItems: "center",
               gap: 4,
@@ -448,7 +448,6 @@ export function AskConfigSummaryBar({
               fontSize: 11,
               fontWeight: 500,
               whiteSpace: "nowrap",
-              flexShrink: 0,
               overflow: "hidden",
             }}
           >

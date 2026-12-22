@@ -218,7 +218,7 @@ export default function NotifySettings() {
                     type="button"
                     onClick={handleRequestPermission}
                     disabled={requestingPerm}
-                    className="text-xs px-2.5 py-0.5 rounded-lg bg-[var(--aurora-accent)] text-white hover:opacity-90 transition-all cursor-pointer border-0 font-medium"
+                    className="text-xs px-2.5 py-0.5 rounded-lg bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:opacity-90 transition-all cursor-pointer border-0 font-medium"
                   >
                     {requestingPerm ? "授权中..." : "一键开启"}
                   </button>
@@ -264,7 +264,7 @@ export default function NotifySettings() {
         <button
           type="button"
           onClick={() => setShowFallback((prev) => !prev)}
-          className="text-xs text-[var(--aurora-fg3)] hover:text-[var(--aurora-accent)] bg-transparent border-0 cursor-pointer p-0 transition-colors"
+          className="text-xs text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] bg-transparent border-0 cursor-pointer p-0 transition-colors"
         >
           {showFallback ? "收起备用通道" : "高级设置：配置外部第三方通道 (Bark/ntfy)..."}
         </button>
@@ -322,7 +322,7 @@ export default function NotifySettings() {
                 checked={settings[s.key] !== false}
                 disabled={busy}
                 onChange={(e) => toggle(s.key, e.target.checked)}
-                style={{ marginTop: 3, width: 15, height: 15, accentColor: "var(--aurora-accent)" }}
+                style={{ marginTop: 3, width: 15, height: 15, accentColor: "var(--aurora-send-bg)" }}
               />
               <span>
                 <span style={{ display: "block", fontSize: 13.5, color: "var(--aurora-fg1)" }}>{s.title}</span>

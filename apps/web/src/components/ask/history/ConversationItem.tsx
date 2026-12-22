@@ -147,22 +147,18 @@ export const ConversationItem = memo(function ConversationItem({
       style={{
         padding: "10px 12px",
         borderRadius: 10,
-        background: isSelected
-          ? "var(--aurora-accent-soft)"
-          : isActive
-          ? "var(--aurora-accent-soft)"
+        background: isSelected || isActive
+          ? "var(--aurora-nav-active-bg)"
           : isRunning
-          ? "color-mix(in srgb, var(--aurora-accent) 7%, transparent)"
+          ? "color-mix(in srgb, var(--aurora-success) 6%, transparent)"
           : "rgba(255, 255, 255, 0.02)",
         border: "1px solid",
-        borderColor: isSelected
-          ? "var(--aurora-accent)"
-          : isActive
-          ? "var(--aurora-accent)"
+        borderColor: isSelected || isActive
+          ? "var(--aurora-border-strong)"
           : isRunning
-          ? "color-mix(in srgb, var(--aurora-accent) 36%, transparent)"
+          ? "color-mix(in srgb, var(--aurora-success) 32%, transparent)"
           : "var(--aurora-border)",
-        boxShadow: isActive ? "0 0 0 1px var(--aurora-accent)" : "none",
+        boxShadow: "none",
         cursor: "pointer",
         transition: "background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease",
         display: "flex",
@@ -174,19 +170,21 @@ export const ConversationItem = memo(function ConversationItem({
         onPrefetch?.(c.id);
         if (!isActive && !isSelected) {
           e.currentTarget.style.background = isRunning
-            ? "color-mix(in srgb, var(--aurora-accent) 11%, transparent)"
+            ? "color-mix(in srgb, var(--aurora-success) 10%, transparent)"
             : "var(--aurora-chip)";
-          e.currentTarget.style.borderColor = isRunning ? "var(--aurora-accent)" : "var(--aurora-border)";
+          e.currentTarget.style.borderColor = isRunning
+            ? "color-mix(in srgb, var(--aurora-success) 48%, transparent)"
+            : "var(--aurora-border-strong)";
         }
       }}
       onMouseLeave={(e) => {
         cancelPrefetchConversationTurns(c.id);
         if (!isActive && !isSelected) {
           e.currentTarget.style.background = isRunning
-            ? "color-mix(in srgb, var(--aurora-accent) 7%, transparent)"
+            ? "color-mix(in srgb, var(--aurora-success) 6%, transparent)"
             : "rgba(255, 255, 255, 0.02)";
           e.currentTarget.style.borderColor = isRunning
-            ? "color-mix(in srgb, var(--aurora-accent) 36%, transparent)"
+            ? "color-mix(in srgb, var(--aurora-success) 32%, transparent)"
             : "var(--aurora-border)";
         }
       }}
@@ -216,7 +214,7 @@ export const ConversationItem = memo(function ConversationItem({
               padding: "4px 8px",
               borderRadius: 6,
               fontSize: 12.5,
-              border: "1px solid var(--aurora-accent)",
+              border: "1px solid var(--aurora-border-strong)",
               background: "var(--aurora-surface-solid)",
               color: "var(--aurora-fg1)",
               outline: "none",
@@ -230,7 +228,7 @@ export const ConversationItem = memo(function ConversationItem({
             style={{
               background: "transparent",
               border: "none",
-              color: "var(--aurora-accent)",
+              color: "var(--aurora-fg1)",
               cursor: "pointer",
               padding: 4,
               minWidth: 28,
@@ -271,7 +269,7 @@ export const ConversationItem = memo(function ConversationItem({
                   type="checkbox"
                   checked={isSelected}
                   onChange={() => onToggleBatch(c.id)}
-                  style={{ width: 15, height: 15, accentColor: "var(--aurora-accent)", cursor: "pointer", flexShrink: 0 }}
+                  style={{ width: 15, height: 15, accentColor: "var(--aurora-send-bg)", cursor: "pointer", flexShrink: 0 }}
                 />
               )}
               {isRunning && (
@@ -284,7 +282,7 @@ export const ConversationItem = memo(function ConversationItem({
                     flexShrink: 0,
                     width: 14,
                     height: 14,
-                    color: "var(--aurora-accent)",
+                    color: "var(--aurora-success)",
                   }}
                 >
                   <span
@@ -293,8 +291,8 @@ export const ConversationItem = memo(function ConversationItem({
                       width: 11,
                       height: 11,
                       borderRadius: "50%",
-                      border: "2px solid color-mix(in srgb, var(--aurora-accent) 24%, transparent)",
-                      borderTopColor: "var(--aurora-accent)",
+                      border: "2px solid color-mix(in srgb, var(--aurora-success) 24%, transparent)",
+                      borderTopColor: "var(--aurora-success)",
                       display: "inline-block",
                       boxSizing: "border-box",
                     }}
@@ -339,7 +337,7 @@ export const ConversationItem = memo(function ConversationItem({
                   <Icon
                     name={agent.id === "ai" ? "brain" : "terminal"}
                     size={11}
-                    style={{ color: agent.id === "ai" ? "var(--aurora-accent)" : "var(--aurora-fg3)" }}
+                    style={{ color: agent.id === "ai" ? "var(--aurora-fg2)" : "var(--aurora-fg3)" }}
                   />
                 )}
               </span>
@@ -357,7 +355,7 @@ export const ConversationItem = memo(function ConversationItem({
                 style={{
                   fontSize: 13.5,
                   fontWeight: isActive ? 600 : 500,
-                  color: isActive ? "var(--aurora-accent)" : "var(--aurora-fg1)",
+                  color: isActive ? "var(--aurora-nav-active-fg)" : "var(--aurora-fg1)",
                   overflow: "hidden",
                   textOverflow: "ellipsis",
                   whiteSpace: "nowrap",
@@ -371,7 +369,7 @@ export const ConversationItem = memo(function ConversationItem({
             <div
               style={{
                 fontSize: 11,
-                color: isRunning ? "var(--aurora-accent)" : "var(--aurora-fg4)",
+                color: isRunning ? "var(--aurora-success)" : "var(--aurora-fg4)",
                 fontWeight: isRunning ? 600 : 400,
                 flexShrink: 0,
                 whiteSpace: "nowrap",
@@ -385,8 +383,8 @@ export const ConversationItem = memo(function ConversationItem({
                       width: 7,
                       height: 7,
                       borderRadius: "50%",
-                      border: "1.5px solid color-mix(in srgb, var(--aurora-accent) 24%, transparent)",
-                      borderTopColor: "var(--aurora-accent)",
+                      border: "1.5px solid color-mix(in srgb, var(--aurora-success) 24%, transparent)",
+                      borderTopColor: "var(--aurora-success)",
                       display: "inline-block",
                     }}
                   />
@@ -428,9 +426,9 @@ export const ConversationItem = memo(function ConversationItem({
                     gap: 3,
                     padding: "1px 5px",
                     borderRadius: 4,
-                    background: "var(--aurora-accent-soft)",
-                    border: "1px solid color-mix(in srgb, var(--aurora-accent) 24%, transparent)",
-                    color: "var(--aurora-accent)",
+                    background: "var(--aurora-chip)",
+                    border: "1px solid var(--aurora-border)",
+                    color: "var(--aurora-fg2)",
                     fontSize: 10,
                     fontWeight: 500,
                     maxWidth: 100,
@@ -561,7 +559,7 @@ export const ConversationItem = memo(function ConversationItem({
                   transition: "color 0.15s ease, opacity 0.15s ease, background-color 0.15s ease",
                 }}
                 onMouseEnter={(e) => {
-                  e.currentTarget.style.color = "var(--aurora-accent)";
+                  e.currentTarget.style.color = "var(--aurora-fg1)";
                   e.currentTarget.style.opacity = "1";
                   e.currentTarget.style.background = "var(--aurora-chip)";
                 }}
@@ -597,7 +595,7 @@ export const ConversationItem = memo(function ConversationItem({
                   transition: "color 0.15s ease, opacity 0.15s ease, background-color 0.15s ease",
                 }}
                 onMouseEnter={(e) => {
-                  e.currentTarget.style.color = "var(--aurora-accent)";
+                  e.currentTarget.style.color = "var(--aurora-fg1)";
                   e.currentTarget.style.opacity = "1";
                   e.currentTarget.style.background = "var(--aurora-chip)";
                 }}

@@ -247,11 +247,11 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
       {
         id: "action_toggle_theme",
         category: "action",
-        title: theme === "dark" ? (isZh ? "切换为明亮晨曦模式" : "Switch to Light Mode") : (isZh ? "切换为极夜暗黑模式" : "Switch to Dark Mode"),
-        subtitle: isZh ? `当前处于 ${theme === "dark" ? "Dark 极夜暗黑" : "Light 极光晨曦"} 质感主题` : `Current theme: ${theme}`,
+        title: theme === "dark" ? (isZh ? "切换为浅色模式" : "Switch to Light Mode") : (isZh ? "切换为深色模式" : "Switch to Dark Mode"),
+        subtitle: isZh ? `当前处于 ${theme === "dark" ? "深色" : "浅色"} 模式` : `Current theme: ${theme}`,
         icon: theme === "dark" ? "sun" : "moon",
         badge: "Theme",
-        keywords: ["theme", "dark", "light", "color", "主题", "暗黑", "明亮", "白天", "黑夜", "夜间"],
+        keywords: ["theme", "dark", "light", "color", "主题", "暗黑", "深色", "浅色", "明亮", "白天", "黑夜", "夜间"],
         run: () => {
           toggleTheme();
         },
@@ -259,11 +259,11 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
       {
         id: "action_skin_aurora",
         category: "action",
-        title: isZh ? "切换皮肤：Aurora 极光" : "Switch Skin: Aurora",
-        subtitle: isZh ? "柔和紫光与通透质感界面" : "Signature violet-indigo glass skin",
+        title: isZh ? "切换风格：现代" : "Switch Style: Modern",
+        subtitle: isZh ? "Aurora · 通透克制的现代界面" : "Aurora · Clean modern translucent surface",
         icon: "sparkles",
-        badge: skin === "aurora" ? (isZh ? "当前" : "Active") : "Skin",
-        keywords: ["skin", "aurora", "theme", "appearance", "皮肤", "外观", "极光", "风格"],
+        badge: skin === "aurora" ? (isZh ? "当前" : "Active") : "Style",
+        keywords: ["skin", "aurora", "modern", "theme", "appearance", "皮肤", "外观", "极光", "现代", "风格"],
         run: () => {
           setSkin("aurora");
           closePalette();
@@ -272,11 +272,11 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
       {
         id: "action_skin_arc",
         category: "action",
-        title: isZh ? "切换皮肤：Arc 暖纸" : "Switch Skin: Arc",
-        subtitle: isZh ? "高对比暖色调与朱砂点缀" : "Warm paper surface with vermilion accents",
+        title: isZh ? "切换风格：纸感" : "Switch Style: Paper",
+        subtitle: isZh ? "Arc · 温润纸感与陶土点缀" : "Arc · Warm paper surface with terracotta accents",
         icon: "sliders",
-        badge: skin === "arc" ? (isZh ? "当前" : "Active") : "Skin",
-        keywords: ["skin", "arc", "theme", "appearance", "皮肤", "外观", "暖纸", "风格"],
+        badge: skin === "arc" ? (isZh ? "当前" : "Active") : "Style",
+        keywords: ["skin", "arc", "paper", "theme", "appearance", "皮肤", "外观", "暖纸", "纸感", "风格"],
         run: () => {
           setSkin("arc");
           closePalette();
@@ -285,11 +285,11 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
       {
         id: "action_skin_baseline",
         category: "action",
-        title: isZh ? "切换皮肤：Baseline 极简蓝" : "Switch Skin: Baseline",
-        subtitle: isZh ? "清爽工程蓝与纯粹高可读界面" : "Clean cobalt engineering aesthetic",
+        title: isZh ? "切换风格：经典" : "Switch Style: Classic",
+        subtitle: isZh ? "Baseline · 清爽工程蓝与纯粹高可读界面" : "Baseline · Clean cobalt engineering aesthetic",
         icon: "layers",
-        badge: skin === "baseline" ? (isZh ? "当前" : "Active") : "Skin",
-        keywords: ["skin", "baseline", "theme", "appearance", "皮肤", "外观", "极简", "风格"],
+        badge: skin === "baseline" ? (isZh ? "当前" : "Active") : "Style",
+        keywords: ["skin", "baseline", "classic", "theme", "appearance", "皮肤", "外观", "极简", "经典", "风格"],
         run: () => {
           setSkin("baseline");
           closePalette();
@@ -688,8 +688,9 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                 fontSize: 11,
                 padding: "2px 7px",
                 borderRadius: 6,
-                background: "var(--aurora-accent-soft)",
-                color: "var(--aurora-accent)",
+                background: "var(--aurora-chip)",
+                border: "1px solid var(--aurora-border)",
+                color: "var(--aurora-fg2)",
                 fontWeight: 500,
               }}
             >
@@ -778,7 +779,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                       gap: 12,
                       padding: "8px 18px",
                       cursor: "pointer",
-                      background: isSelected ? "var(--aurora-accent-soft)" : "transparent",
+                      background: isSelected ? "var(--aurora-nav-active-bg)" : "transparent",
                       transition: "background 0.1s ease",
                     }}
                   >
@@ -787,12 +788,12 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                         width: 28,
                         height: 28,
                         borderRadius: 8,
-                        background: isSelected ? "var(--aurora-accent)" : "var(--aurora-chip)",
+                        background: isSelected ? "var(--aurora-send-bg)" : "var(--aurora-chip)",
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "center",
                         flexShrink: 0,
-                        color: isSelected ? "#fff" : "var(--aurora-fg2)",
+                        color: isSelected ? "var(--aurora-send-fg)" : "var(--aurora-fg2)",
                         transition: "all 0.12s ease",
                       }}
                     >
@@ -813,9 +814,9 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                         fontSize: 11,
                         padding: "2px 7px",
                         borderRadius: 6,
-                        background: "var(--aurora-surface)",
+                        background: "var(--aurora-chip)",
                         border: "1px solid var(--aurora-border)",
-                        color: "var(--aurora-fg4)",
+                        color: "var(--aurora-fg2)",
                         whiteSpace: "nowrap",
                       }}
                     >
@@ -857,7 +858,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                       gap: 12,
                       padding: "9px 18px",
                       cursor: "pointer",
-                      background: isSelected ? "var(--aurora-accent-soft)" : "transparent",
+                      background: isSelected ? "var(--aurora-nav-active-bg)" : "transparent",
                       transition: "background 0.1s ease",
                     }}
                   >
@@ -866,12 +867,12 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                         width: 28,
                         height: 28,
                         borderRadius: 8,
-                        background: isSelected ? "var(--aurora-accent)" : "var(--aurora-chip)",
+                        background: isSelected ? "var(--aurora-send-bg)" : "var(--aurora-chip)",
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "center",
                         flexShrink: 0,
-                        color: isSelected ? "#fff" : "var(--aurora-fg2)",
+                        color: isSelected ? "var(--aurora-send-fg)" : "var(--aurora-fg2)",
                         transition: "all 0.12s ease",
                       }}
                     >
@@ -891,9 +892,9 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                           fontSize: 11,
                           padding: "2px 7px",
                           borderRadius: 6,
-                          background: "var(--aurora-surface)",
+                          background: "var(--aurora-chip)",
                           border: "1px solid var(--aurora-border)",
-                          color: "var(--aurora-fg3)",
+                          color: "var(--aurora-fg2)",
                           whiteSpace: "nowrap",
                         }}
                       >
@@ -936,7 +937,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                       gap: 12,
                       padding: "9px 18px",
                       cursor: "pointer",
-                      background: isSelected ? "var(--aurora-accent-soft)" : "transparent",
+                      background: isSelected ? "var(--aurora-nav-active-bg)" : "transparent",
                       transition: "background 0.1s ease",
                     }}
                   >
@@ -945,12 +946,12 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                         width: 28,
                         height: 28,
                         borderRadius: 8,
-                        background: isSelected ? "var(--aurora-accent)" : "var(--aurora-chip)",
+                        background: isSelected ? "var(--aurora-send-bg)" : "var(--aurora-chip)",
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "center",
                         flexShrink: 0,
-                        color: isSelected ? "#fff" : "var(--aurora-fg2)",
+                        color: isSelected ? "var(--aurora-send-fg)" : "var(--aurora-fg2)",
                         transition: "all 0.12s ease",
                       }}
                     >
@@ -969,9 +970,9 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                         fontSize: 11,
                         padding: "2px 7px",
                         borderRadius: 6,
-                        background: "var(--aurora-surface)",
+                        background: "var(--aurora-chip)",
                         border: "1px solid var(--aurora-border)",
-                        color: "var(--aurora-fg4)",
+                        color: "var(--aurora-fg2)",
                         fontFamily: "var(--font-mono)",
                       }}
                     >
@@ -1000,7 +1001,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                       gap: 12,
                       padding: "11px 18px",
                       cursor: "pointer",
-                      background: isSelected ? "rgba(124, 58, 237, 0.16)" : "rgba(124, 58, 237, 0.08)",
+                      background: isSelected ? "var(--aurora-nav-active-bg)" : "var(--aurora-chip)",
                       borderTop: "1px solid var(--aurora-border)",
                       borderBottom: "1px solid var(--aurora-border)",
                       transition: "background .12s",
@@ -1011,20 +1012,20 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                         width: 28,
                         height: 28,
                         borderRadius: 8,
-                        background: "var(--aurora-brand-grad)",
+                        background: "var(--aurora-send-bg)",
+                        color: "var(--aurora-send-fg)",
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "center",
                         flexShrink: 0,
-                        boxShadow: "0 2px 8px -1px rgba(124,58,237,0.4)",
                       }}
                     >
-                      <Icon name="sparkles" size={14} style={{ color: "#fff" }} />
+                      <Icon name="sparkles" size={14} />
                     </div>
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontSize: 13.5, color: "var(--aurora-fg1)", fontWeight: 500 }} className="truncate">
                         {isZh ? "向 AI 执事提问：" : "Ask AI Deacon: "}
-                        <span style={{ color: "var(--aurora-accent)" }}>“{query.trim()}”</span>
+                        <span style={{ fontWeight: 600, color: "var(--aurora-fg1)" }}>“{query.trim()}”</span>
                       </div>
                       <div style={{ fontSize: 11.5, color: "var(--aurora-fg4)" }}>
                         {isZh ? "结合多智能体与记忆库进行心领神会与深度推理" : "Reason with core memories and multi-agent context"}
@@ -1035,9 +1036,9 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                         fontSize: 11,
                         padding: "2px 8px",
                         borderRadius: 6,
-                        background: "var(--aurora-surface)",
+                        background: "var(--aurora-chip)",
                         border: "1px solid var(--aurora-border)",
-                        color: "var(--aurora-fg3)",
+                        color: "var(--aurora-fg2)",
                         whiteSpace: "nowrap",
                       }}
                     >
@@ -1079,7 +1080,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                       gap: 12,
                       padding: "9px 18px",
                       cursor: "pointer",
-                      background: isSelected ? "var(--aurora-accent-soft)" : "transparent",
+                      background: isSelected ? "var(--aurora-nav-active-bg)" : "transparent",
                     }}
                   >
                     <ToolGlyph id={h.tool_id} size={22} />
@@ -1117,10 +1118,11 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                           alignItems: "center",
                           gap: 3,
                           fontSize: 10.5,
-                          color: "var(--aurora-accent)",
+                          color: "var(--aurora-fg2)",
                           padding: "2px 6px",
                           borderRadius: 4,
-                          background: "var(--aurora-accent-soft)",
+                          background: "var(--aurora-chip)",
+                          border: "1px solid var(--aurora-border)",
                           marginTop: 2,
                         }}
                       >
@@ -1160,7 +1162,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                     borderTop: "1px solid var(--aurora-border)",
                     fontSize: 12.5,
                     color: "var(--aurora-fg2)",
-                    background: isSelected ? "var(--aurora-accent-soft)" : "transparent",
+                    background: isSelected ? "var(--aurora-nav-active-bg)" : "transparent",
                   }}
                 >
                   <Icon name="grid" size={13} />

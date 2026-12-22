@@ -33,7 +33,7 @@ function GroupHeaderRow({ groupId, title, count }: { groupId: string; title: str
               ? "var(--aurora-success)"
               : groupId === "pinned"
               ? "var(--aurora-warn)"
-              : "var(--aurora-accent)",
+              : "var(--aurora-fg4)",
           opacity: 0.85,
           flexShrink: 0,
         }}
@@ -238,7 +238,7 @@ export function HistoryListContent({
         >
           <div style={{ fontSize: 12, color: "var(--aurora-fg2)", fontWeight: 500 }}>
             {isZh ? "已选择 " : "Selected "}
-            <span style={{ color: "var(--aurora-accent)", fontWeight: 700 }}>{selectedConvIds.size}</span>
+            <span style={{ color: "var(--aurora-fg1)", fontWeight: 700 }}>{selectedConvIds.size}</span>
             {isZh ? " 个对话" : " sessions"}
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>

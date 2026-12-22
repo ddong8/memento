@@ -194,6 +194,7 @@ export default function PlansPage() {
             icon="rocket"
             onClick={create}
             disabled={creating || !goal.trim() || (!!cwd.trim() && !source)}
+            style={{ background: "var(--aurora-send-bg)", color: "var(--aurora-send-fg)" }}
           >
             {creating ? pl.creating : pl.createAndRun}
           </Btn>
@@ -228,6 +229,15 @@ export default function PlansPage() {
         {(plans || []).map((p) => {
           const st = PLAN_STATUS[p.status] || { text: p.status, tone: "neutral" as const };
           const prog = planProgress(p);
+          const isCompleted =
+            p.status === "succeeded" ||
+            (p.status as string) === "done" ||
+            (p.status as string) === "completed";
+          const progressBarBg = isCompleted
+            ? "var(--aurora-success)"
+            : p.status === "failed"
+              ? "var(--aurora-danger)"
+              : "var(--aurora-send-bg)";
           return (
             <Link key={p.id} href={`/plans/${p.id}`} style={{ textDecoration: "none" }}>
               <Glass padding="14px 16px" radius={14} hover>
@@ -235,7 +245,7 @@ export default function PlansPage() {
                   <Icon
                     name="layers"
                     size={15}
-                    style={{ color: "var(--aurora-accent)", flexShrink: 0 }}
+                    style={{ color: "var(--aurora-fg2)", flexShrink: 0 }}
                   />
                   <div
                     style={{ fontWeight: 600, color: "var(--aurora-fg1)", fontSize: 14, flex: 1, minWidth: 0 }}
@@ -243,7 +253,21 @@ export default function PlansPage() {
                   >
                     {p.title}
                   </div>
-                  <Chip tone={st.tone}>{st.text}</Chip>
+                  <Chip
+                    tone={st.tone === "accent" ? "neutral" : st.tone}
+                    style={
+                      st.tone === "accent"
+                        ? {
+                            background: "var(--aurora-nav-active-bg)",
+                            color: "var(--aurora-nav-active-fg)",
+                            border: "1px solid var(--aurora-border-strong)",
+                            fontWeight: 600,
+                          }
+                        : undefined
+                    }
+                  >
+                    {st.text}
+                  </Chip>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 10 }}>
                   <div
@@ -259,7 +283,7 @@ export default function PlansPage() {
                       style={{
                         width: `${prog.percent}%`,
                         height: "100%",
-                        background: p.status === "failed" ? "#EF4444" : "var(--aurora-accent)",
+                        background: progressBarBg,
                         transition: "width 0.4s ease",
                       }}
                     />

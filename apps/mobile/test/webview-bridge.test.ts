@@ -654,10 +654,10 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(webShellSrc).toMatch(/frozenBeforeContentLoadedScript = useMemo\([\s\S]*?\}, \[origin, hasToken\]\);/);
     expect(webShellSrc).toContain("hideSplashOnce()");
 
-    // Theme tokens align with design palette (light #F7F9FC, dark #10121B, brand #6246C9)
-    expect(getTheme("light").bg).toBe("#F7F9FC");
-    expect(getTheme("dark").bg).toBe("#10121B");
-    expect(getTheme("light").accent).toBe("#6246C9");
+    // Theme tokens align with refined design palette (light #F5F6F9, dark #131620, brand #5B45C2)
+    expect(getTheme("light").bg).toBe("#F5F6F9");
+    expect(getTheme("dark").bg).toBe("#131620");
+    expect(getTheme("light").accent).toBe("#5B45C2");
   });
 
   it("recovers from offline error-page deadlock on foreground resume and probes /health gently after fast retries exhaust", async () => {

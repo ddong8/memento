@@ -377,26 +377,22 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
             }`}
             aria-label={collapsed ? t.nav.ask : undefined}
           >
-            <MementoMark size={28} radius={8} />
+            <MementoMark size={26} radius={7} />
             {!collapsed && (
-              <div className="min-w-0 flex-1">
-                <div
-                  style={{
-                    fontSize: 14.5,
-                    fontWeight: 700,
-                    color: "var(--aurora-fg1)",
-                    letterSpacing: "-0.025em",
-                    whiteSpace: "nowrap",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    lineHeight: 1.2,
-                  }}
-                >
-                  {t.app.title}
-                </div>
-                <div style={{ fontSize: 10.5, color: "var(--aurora-fg4)", marginTop: 1, lineHeight: 1.15 }}>
-                  {t.app.subtitle}
-                </div>
+              <div
+                className="min-w-0 flex-1"
+                style={{
+                  fontSize: 15,
+                  fontWeight: 700,
+                  color: "var(--aurora-fg1)",
+                  letterSpacing: "-0.025em",
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  lineHeight: 1.2,
+                }}
+              >
+                {t.app.title}
               </div>
             )}
           </Link>
@@ -588,7 +584,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
           />
         </nav>
 
-        {/* Bottom Section: Device status indicator + User Menu + Collapse / Version */}
+        {/* Bottom Section: User Menu + Compact Device Status & Version Strip */}
         <div
           className="p-2.5"
           style={{
@@ -597,74 +593,49 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
             paddingBottom: "calc(max(0.625rem, env(safe-area-inset-bottom, 0.625rem)) + var(--memento-tabbar-inset, 0px))",
           }}
         >
-          {/* Online devices indicator */}
-          <Link
-            href="/profile?tab=devices"
-            prefetch={true}
-            onClick={() => handleItemClick("/profile?tab=devices")}
-            className={`flex items-center rounded-xl text-xs transition-colors duration-150 mb-1.5 ${
-              collapsed ? "w-10 h-9 mx-auto justify-center" : "justify-between px-3 py-1.5"
-            }`}
-            style={{
-              background: onlineCount > 0 ? "var(--aurora-success-soft)" : "var(--aurora-chip)",
-              border: onlineCount > 0 ? "1px solid color-mix(in srgb, var(--aurora-success) 24%, transparent)" : "1px solid var(--aurora-border)",
-              color: "var(--aurora-fg2)",
-              textDecoration: "none",
-            }}
-            aria-label={onlineCount > 0 ? `${onlineCount} 台设备在线` : "管理设备"}
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <span
-                style={{
-                  width: 6,
-                  height: 6,
-                  borderRadius: 9999,
-                  background: onlineCount > 0 ? "var(--aurora-success)" : "var(--aurora-fg4)",
-                  flexShrink: 0,
-                }}
-              />
-              {!collapsed && (
-                <span
-                  style={{
-                    fontSize: 12,
-                    fontWeight: 500,
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {onlineCount > 0
-                    ? (t.nav.onlineCount || "{n} 台设备在线").replace("{n}", String(onlineCount))
-                    : t.nav.noOnline || "无在线设备"}
-                </span>
-              )}
-            </div>
-            {!collapsed && (
-              <span style={{ color: "var(--aurora-fg4)", fontSize: 11, fontVariantNumeric: "tabular-nums" }}>
-                {totalDevices > 0 ? `${totalDevices}台` : "管理"} &rarr;
-              </span>
-            )}
-          </Link>
-
           {/* User profile identity card & dropup menu */}
           <UserMenu variant="sidebar" collapsed={collapsed} onNavClick={handleNavClick} />
 
-          {/* Version badge or expand toggle */}
+          {/* Collapsed rail: online status icon + expand sidebar toggle */}
           {collapsed ? (
-            <button
-              type="button"
-              onClick={toggleCollapsed}
-              aria-label={macKeys ? "展开侧边栏 (⌘B)" : "展开侧边栏 (Ctrl+B)"}
-              className="w-9 h-8 mx-auto mt-1.5 flex items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors"
-              style={{ background: "transparent", border: "1px solid var(--aurora-border)", cursor: "pointer" }}
-            >
-              <Icon name="sidebar" size={14} />
-            </button>
+            <div className="mt-1.5 flex flex-col items-center gap-1.5">
+              <Link
+                href="/profile?tab=devices"
+                prefetch={true}
+                onClick={() => handleItemClick("/profile?tab=devices")}
+                className="w-9 h-8 mx-auto flex items-center justify-center rounded-lg hover:bg-[var(--aurora-chip)] transition-colors"
+                style={{
+                  border: "1px solid var(--aurora-border)",
+                  color: "var(--aurora-fg2)",
+                  textDecoration: "none",
+                }}
+                aria-label={onlineCount > 0 ? `${onlineCount} 台在线` : "无在线设备"}
+              >
+                <span
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: 9999,
+                    background: onlineCount > 0 ? "var(--aurora-success)" : "var(--aurora-fg4)",
+                    flexShrink: 0,
+                  }}
+                />
+              </Link>
+              <button
+                type="button"
+                onClick={toggleCollapsed}
+                aria-label={macKeys ? "展开侧边栏 (⌘B)" : "展开侧边栏 (Ctrl+B)"}
+                className="w-9 h-8 mx-auto flex items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors"
+                style={{ background: "transparent", border: "1px solid var(--aurora-border)", cursor: "pointer" }}
+              >
+                <Icon name="sidebar" size={14} />
+              </button>
+            </div>
           ) : (
-            <div className="pt-2 flex flex-col items-center gap-1.5">
+            <>
               {updateProgress && (updateProgress.status === "downloading" || updateProgress.status === "checking" || updateProgress.status === "downloaded" || updateProgress.status === "installing" || updateProgress.status === "error") ? (
                 <div
-                  className="w-full rounded-xl border px-2.5 py-2"
+                  className="mt-1.5 w-full rounded-xl border px-2.5 py-2"
                   style={{
                     background: "var(--aurora-chip)",
                     borderColor: updateProgress.status === "error" ? "color-mix(in srgb, var(--aurora-danger) 35%, transparent)" : "var(--aurora-border)",
@@ -725,48 +696,75 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
                   )}
                 </div>
               ) : null}
-              <div
-                style={{
-                  fontSize: 10.5,
-                  color: "var(--aurora-fg4)",
-                  textAlign: "center",
-                  fontFamily: "var(--font-mono)",
-                  letterSpacing: "0.03em",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 6,
-                }}
-              >
-                <span>{appVersion}</span>
-                {updateAvailable && (!updateProgress || updateProgress.status === "idle" || updateProgress.status === "available") && (
-                  <button
-                    type="button"
-                    aria-label={`升级至 ${updateAvailable}`}
-                    onClick={() => {
-                      const d = desktop();
-                      if (d?.checkForUpdates) {
-                        setUpdateProgress({ status: "checking", version: updateAvailable });
-                        void d.checkForUpdates().catch(() => {
-                          setUpdateProgress({ status: "error", message: "检查更新失败" });
-                        });
-                      }
-                    }}
-                    className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium transition-colors"
+
+              <div className="flex items-center justify-between gap-2 px-2 pt-1.5">
+                <Link
+                  href="/profile?tab=devices"
+                  prefetch={true}
+                  onClick={() => handleItemClick("/profile?tab=devices")}
+                  className="flex items-center gap-1.5 min-w-0 hover:bg-[var(--aurora-chip)] rounded-lg px-1.5 py-1 transition-colors duration-150"
+                  style={{
+                    color: "var(--aurora-fg3)",
+                    textDecoration: "none",
+                  }}
+                  aria-label={onlineCount > 0 ? `${onlineCount} 台在线` : "无在线设备"}
+                >
+                  <span
                     style={{
-                      background: "var(--aurora-accent-soft)",
-                      color: "var(--aurora-accent)",
-                      border: "1px solid var(--aurora-accent-border)",
-                      cursor: "pointer",
-                      fontFamily: "var(--font-sans)",
+                      width: 6,
+                      height: 6,
+                      borderRadius: 9999,
+                      background: onlineCount > 0 ? "var(--aurora-success)" : "var(--aurora-fg4)",
+                      flexShrink: 0,
                     }}
+                  />
+                  <span
+                    className="truncate text-[11.5px] font-medium tabular-nums"
+                    style={{ color: "var(--aurora-fg3)" }}
                   >
-                    <Icon name="arrow_up" size={10} />
-                    <span>更新 {updateAvailable}</span>
-                  </button>
+                    {onlineCount > 0 && totalDevices > onlineCount
+                      ? `${onlineCount}/${totalDevices} 台在线`
+                      : onlineCount > 0
+                        ? `${onlineCount} 台在线`
+                        : "无在线设备"}
+                  </span>
+                </Link>
+
+                {updateAvailable && (!updateProgress || updateProgress.status === "idle" || updateProgress.status === "available") ? (
+                  <div className="flex items-center shrink-0">
+                    <span className="sr-only">{appVersion}</span>
+                    <button
+                      type="button"
+                      aria-label={`升级至 ${updateAvailable}`}
+                      onClick={() => {
+                        const d = desktop();
+                        if (d?.checkForUpdates) {
+                          setUpdateProgress({ status: "checking", version: updateAvailable });
+                          void d.checkForUpdates().catch(() => {
+                            setUpdateProgress({ status: "error", message: "检查更新失败" });
+                          });
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium transition-colors whitespace-nowrap"
+                      style={{
+                        background: "var(--aurora-accent-soft)",
+                        color: "var(--aurora-accent)",
+                        border: "1px solid var(--aurora-accent-border)",
+                        cursor: "pointer",
+                        fontFamily: "var(--font-sans)",
+                      }}
+                    >
+                      <Icon name="arrow_up" size={10} />
+                      <span>更新 {updateAvailable}</span>
+                    </button>
+                  </div>
+                ) : (
+                  <span className="text-[10.5px] font-mono text-[var(--aurora-fg4)] shrink-0 tabular-nums">
+                    {appVersion}
+                  </span>
                 )}
               </div>
-            </div>
+            </>
           )}
         </div>
       </aside>
@@ -871,7 +869,7 @@ const NavRow = memo(function NavRow({
         collapsed ? "justify-center py-2 px-0 mx-2 my-0.5" : "justify-start py-1.5 px-3 mx-2 my-0.5"
       } rounded-lg ${
         active
-          ? "text-[var(--aurora-accent)] bg-[var(--aurora-accent-soft)] font-semibold"
+          ? "bg-[var(--aurora-nav-active-bg)] text-[var(--aurora-nav-active-fg)] font-semibold"
           : "text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] font-normal"
       }`}
       style={{
@@ -880,21 +878,8 @@ const NavRow = memo(function NavRow({
         textDecoration: "none",
       }}
     >
-      {active && !collapsed && (
-        <span
-          style={{
-            position: "absolute",
-            left: 3,
-            top: 11,
-            bottom: 11,
-            width: 3,
-            borderRadius: 3,
-            background: "var(--aurora-accent)",
-          }}
-        />
-      )}
       <div style={{ position: "relative", display: "flex", alignItems: "center", justifyContent: "center" }}>
-        <Icon name={icon} size={17} color={active ? "var(--aurora-accent)" : undefined} />
+        <Icon name={icon} size={17} color={active ? "var(--aurora-nav-active-fg)" : undefined} />
         {collapsed && badge && (
           <span
             style={{
@@ -905,8 +890,8 @@ const NavRow = memo(function NavRow({
               height: 14,
               padding: "0 3px",
               borderRadius: 9999,
-              background: "var(--aurora-accent, #5B21B6)",
-              color: "#fff",
+              background: "var(--aurora-send-bg)",
+              color: "var(--aurora-send-fg)",
               fontSize: 9,
               fontWeight: 700,
               display: "flex",
@@ -934,8 +919,9 @@ const NavRow = memo(function NavRow({
             fontWeight: 600,
             padding: "1px 6px",
             borderRadius: 6,
-            background: active ? "var(--aurora-accent)" : "var(--aurora-accent-soft)",
-            color: active ? "#fff" : "var(--aurora-accent)",
+            background: active ? "var(--aurora-surface-solid)" : "var(--aurora-chip)",
+            color: active ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
+            border: "1px solid var(--aurora-border)",
             fontVariantNumeric: "tabular-nums",
           }}
         >

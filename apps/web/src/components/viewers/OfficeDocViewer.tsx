@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import React, { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/aurora/Icon";
 import { useLandscapeFullscreen } from "@/hooks/useLandscapeFullscreen";
@@ -59,6 +59,18 @@ function isTextFetchExt(ext: string): boolean {
   return ext === "csv" || ext === "tsv" || isPlainTextPreviewExt(ext);
 }
 
+function formatPlainTextSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function getPlainTextStats(text: string): string {
+  const lineCount = text.length === 0 ? 0 : text.replace(/\r?\n$/, "").split(/\r?\n/).length;
+  const bytes = new TextEncoder().encode(text).length;
+  return `${lineCount} 行 · ${formatPlainTextSize(bytes)}`;
+}
+
 const subscribeNoop = () => () => {};
 const getClientMounted = () => true;
 const getServerMounted = () => false;
@@ -78,6 +90,8 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState<string>("");
   const [copied, setCopied] = useState<boolean>(false);
+  const [textCopied, setTextCopied] = useState<boolean>(false);
+  const textCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [viewEngine, setViewEngine] = useState<"embed" | "office" | "meta">("embed");
   const [isDocFullscreen, setIsDocFullscreen] = useState<boolean>(false);
   const mounted = useSyncExternalStore(subscribeNoop, getClientMounted, getServerMounted);
@@ -113,8 +127,20 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
   if (textFetchSig !== prevTextFetchSig) {
     setPrevTextFetchSig(textFetchSig);
     setError(null);
+    setTextCopied(false);
   }
   const loading = Boolean(textFetchSig) && settledTextSig !== textFetchSig;
+
+  useEffect(() => {
+    return () => {
+      if (textCopyTimerRef.current) clearTimeout(textCopyTimerRef.current);
+    };
+  }, []);
+
+  const plainTextStats = useMemo(
+    () => (textData !== null && isPlainTextPreviewExt(ext) ? getPlainTextStats(textData) : null),
+    [textData, ext],
+  );
 
   useEffect(() => {
     if (!textFetchSig) return;
@@ -735,37 +761,55 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
   // 3. 纯文本 / 日志 / 代码视窗（避免加载中或空文件跌入旧版二进制 Office 提示）
   if (isPlainTextPreviewExt(ext)) {
     return (
-      <div className="w-full flex flex-col gap-3">
-        <div className="flex items-center justify-between px-3.5 py-2.5 bg-[var(--aurora-chip)]/60 rounded-xl border border-[var(--aurora-border)] text-xs">
+      <div className="w-full flex flex-col bg-[var(--aurora-surface-solid)]">
+        <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-[var(--aurora-border)] bg-[var(--aurora-chip)]/35 text-xs">
           <div className="flex items-center gap-2 min-w-0">
-            <Icon name="code" size={15} />
-            <span className="font-semibold text-[var(--aurora-fg1)] truncate">{displayTitle}</span>
-            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-[var(--aurora-fg3)] uppercase shrink-0">
-              {ext}
+            <span className="text-[10px] font-mono font-medium px-1.5 py-0.5 rounded bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-[var(--aurora-fg3)] uppercase shrink-0">
+              {ext.toUpperCase()}
+            </span>
+            <span className="text-[11px] text-[var(--aurora-fg3)] font-mono tabular-nums truncate">
+              {loading ? "读取中…" : error ? "读取失败" : (plainTextStats ?? "0 行 · 0 B")}
             </span>
           </div>
-          {textData !== null && (
+          {!loading && !error && textData !== null && (
             <button
               type="button"
               onClick={() => {
-                navigator.clipboard.writeText(textData).then(() => {
-                  showInAppToast("已复制", "文本内容已复制到剪贴板");
-                }).catch((err) => { logWebDiagIfUnexpected("OfficeDocViewer:OfficeDocViewer", err); });
+                navigator.clipboard
+                  .writeText(textData)
+                  .then(() => {
+                    setTextCopied(true);
+                    if (textCopyTimerRef.current) clearTimeout(textCopyTimerRef.current);
+                    textCopyTimerRef.current = setTimeout(() => setTextCopied(false), 2000);
+                    showInAppToast("已复制", "文本内容已复制到剪贴板");
+                  })
+                  .catch((err) => {
+                    logWebDiagIfUnexpected("OfficeDocViewer:copyText", err);
+                  });
               }}
-              className="text-[var(--aurora-accent)] hover:underline flex items-center gap-1 font-medium shrink-0 cursor-pointer"
-              style={{ border: "none", background: "transparent" }}
+              aria-label={textCopied ? "已复制文本内容" : "复制文本内容"}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11.5px] font-medium text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer shrink-0"
             >
-              <Icon name="copy" size={12} />
-              <span>复制内容</span>
+              {textCopied ? (
+                <>
+                  <Icon name="check" size={12} className="text-emerald-500" />
+                  <span className="text-emerald-600 dark:text-emerald-400">已复制</span>
+                </>
+              ) : (
+                <>
+                  <Icon name="copy" size={12} />
+                  <span>复制内容</span>
+                </>
+              )}
             </button>
           )}
         </div>
         {loading ? (
-          <div className="w-full p-6 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] text-xs text-center">
+          <div className="w-full p-6 bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg3)] text-xs text-center">
             正在加载文件内容…
           </div>
         ) : error ? (
-          <div className="w-full p-5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] text-xs flex flex-col items-center gap-2">
+          <div className="w-full p-5 bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg3)] text-xs flex flex-col items-center gap-2">
             <span className="text-[var(--aurora-fg1)] font-medium">无法预览文本内容：{error}</span>
             {resolved.downloadUrl && (
               <a
@@ -778,7 +822,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
             )}
           </div>
         ) : (
-          <pre className="w-full max-h-[540px] overflow-auto p-3.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)] text-[var(--aurora-fg1)] font-mono text-xs leading-relaxed select-text whitespace-pre-wrap break-words">
+          <pre className="w-full m-0 max-h-[min(62vh,640px)] overflow-auto px-3.5 py-3 bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg1)] font-mono text-xs leading-relaxed select-text whitespace-pre-wrap break-words">
             {textData || "（空文件）"}
           </pre>
         )}

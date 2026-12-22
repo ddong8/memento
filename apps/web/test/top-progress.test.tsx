@@ -113,7 +113,9 @@ describe("no browser-style top progress bar", () => {
       );
     });
 
-    expect(host.querySelector('[data-testid="page-body"]')).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="page-body"]')).not.toBeNull();
+    });
     expect(document.body.querySelector('[role="progressbar"]')).toBeNull();
     expect(document.body.innerHTML).not.toContain("top-progress");
   });

@@ -18,7 +18,7 @@ import type { DeviceSummary } from "@/lib/api-client";
 import type { ExecutionMode, Turn } from "@/lib/ask/turns";
 import { isDeviceOnline } from "@/lib/ask/devices";
 import { Icon } from "@/components/aurora/Icon";
-import { Btn } from "@/components/aurora/primitives";
+import { triggerHaptic } from "@/lib/haptics";
 import { SuggestedDevicePill } from "@/components/ask/AskInputBanners";
 
 export interface AskComposerHandle {
@@ -329,6 +329,13 @@ export const AskComposer = memo(
     );
 
     const canSend = !isUploadingAttachments && (input.trim().length > 0 || totalAttachments > 0);
+    const sendIcon = isUploadingAttachments
+      ? "refresh"
+      : executionMode === "shell"
+        ? "terminal"
+        : selectedDevice === "ask_only"
+          ? "search"
+          : "arrow_up";
 
     return (
       <>
@@ -417,34 +424,25 @@ export const AskComposer = memo(
               type="button"
               onClick={onOpenFilePicker}
               aria-label={isZh ? "上传附件（图片、音频、视频、文档等）" : "Attach files (images, audio, video, documents)"}
-              style={{
-                position: "relative",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                background: totalAttachments > 0 ? "var(--aurora-accent-soft)" : "transparent",
-                border: totalAttachments > 0 ? "1px solid color-mix(in srgb, var(--aurora-accent) 40%, transparent)" : "1px solid transparent",
-                color: totalAttachments > 0 ? "var(--aurora-accent)" : "var(--aurora-fg3)",
-                cursor: "pointer",
-                transition: "background-color 160ms ease, border-color 160ms ease, color 160ms ease",
-                flexShrink: 0,
-                boxSizing: "border-box",
-              }}
-              className="w-9 h-9 sm:w-[42px] sm:h-[42px] hover:bg-[var(--aurora-chip)] hover:text-[var(--aurora-fg1)] active:scale-95 rounded-xl"
+              className={`relative flex items-center justify-center w-9 h-9 sm:w-[42px] sm:h-[42px] shrink-0 box-border rounded-full border transition-[background-color,border-color,color,transform] duration-150 cursor-pointer active:scale-95 ${
+                totalAttachments > 0
+                  ? "bg-[var(--aurora-chip)] border-[var(--aurora-border-strong)] text-[var(--aurora-fg1)] hover:bg-[var(--aurora-border)]"
+                  : "bg-transparent border-transparent text-[var(--aurora-fg3)] hover:bg-[var(--aurora-chip)] hover:text-[var(--aurora-fg1)]"
+              }`}
             >
               <Icon name="paperclip" size={16} />
               {totalAttachments > 0 && (
                 <span
                   style={{
                     position: "absolute",
-                    top: -2,
-                    right: -2,
+                    top: -1,
+                    right: -1,
                     minWidth: 16,
                     height: 16,
                     padding: "0 4px",
                     borderRadius: 999,
-                    background: "var(--aurora-accent)",
-                    color: "#fff",
+                    background: "var(--aurora-send-bg, #181C28)",
+                    color: "var(--aurora-send-fg, #FFFFFF)",
                     fontSize: 10,
                     fontWeight: 700,
                     lineHeight: "16px",
@@ -462,63 +460,83 @@ export const AskComposer = memo(
               type="button"
               onClick={onToggleVoice}
               aria-label={isRecordingVoice ? (isZh ? "停止倾听" : "Stop listening") : (isZh ? "语音输入" : "Voice input")}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                background: isRecordingVoice ? "var(--aurora-danger-soft)" : "transparent",
-                border: isRecordingVoice ? "1px solid color-mix(in srgb, var(--aurora-danger) 55%, transparent)" : "1px solid transparent",
-                color: isRecordingVoice ? "var(--aurora-danger)" : "var(--aurora-fg3)",
-                cursor: "pointer",
-                transition: "background-color 160ms ease, border-color 160ms ease, color 160ms ease",
-                flexShrink: 0,
-                boxSizing: "border-box",
-              }}
-              className={`w-9 h-9 sm:w-[42px] sm:h-[42px] active:scale-95 rounded-xl ${isRecordingVoice ? "animate-pulse shadow-sm" : "hover:bg-[var(--aurora-chip)] hover:text-[var(--aurora-fg1)]"}`}
+              style={
+                isRecordingVoice
+                  ? {
+                      background: "var(--aurora-danger-soft)",
+                      border: "1px solid color-mix(in srgb, var(--aurora-danger) 50%, transparent)",
+                      color: "var(--aurora-danger)",
+                    }
+                  : undefined
+              }
+              className={`flex items-center justify-center w-9 h-9 sm:w-[42px] sm:h-[42px] shrink-0 box-border rounded-full border transition-[background-color,border-color,color,transform] duration-150 cursor-pointer active:scale-95 ${
+                isRecordingVoice
+                  ? "animate-pulse"
+                  : "bg-transparent border-transparent text-[var(--aurora-fg3)] hover:bg-[var(--aurora-chip)] hover:text-[var(--aurora-fg1)]"
+              }`}
             >
               <Icon name="microphone" size={16} />
             </button>
 
             {streaming && (
-              <Btn
-                onClick={handleSend}
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic("light");
+                  handleSend();
+                }}
                 disabled={!canSend}
-                icon="message"
                 aria-label={isZh ? "追问" : "Follow up"}
-                className="!h-9 sm:!h-[38px] !w-9 sm:!w-auto !px-0 sm:!px-3.5 !justify-center !rounded-xl"
-                style={{ flexShrink: 0 }}
+                className={`inline-flex items-center justify-center w-9 h-9 rounded-full shrink-0 border-0 transition-[background-color,opacity,transform] duration-150 ${
+                  canSend
+                    ? "bg-[var(--aurora-send-bg,#181C28)] hover:bg-[var(--aurora-send-bg-hover,#2A3042)] text-[var(--aurora-send-fg,#FFFFFF)] cursor-pointer active:scale-95"
+                    : "bg-[var(--aurora-chip)] text-[var(--aurora-fg4)] opacity-70 cursor-not-allowed"
+                }`}
               >
-                <span className="hidden sm:inline font-semibold text-xs sm:text-sm">{isZh ? "追问" : "Follow up"}</span>
-              </Btn>
+                <Icon name="arrow_up" size={16} strokeWidth={2.2} />
+              </button>
             )}
             {streaming ? (
               <button
                 type="button"
-                onClick={onStop}
+                onClick={() => {
+                  triggerHaptic("medium");
+                  onStop();
+                }}
                 aria-label={stopLabel}
-                className="inline-flex h-9 sm:h-[38px] w-9 sm:w-auto px-0 sm:px-3.5 items-center justify-center gap-1.5 rounded-xl font-semibold text-xs sm:text-sm transition-colors active:scale-95 cursor-pointer shrink-0"
+                className="inline-flex h-9 w-9 sm:w-auto px-0 sm:px-3 items-center justify-center gap-1.5 rounded-full font-semibold text-xs transition-[background-color,transform] duration-150 active:scale-95 cursor-pointer shrink-0"
                 style={{
                   background: "var(--aurora-danger-soft)",
-                  border: "1px solid color-mix(in srgb, var(--aurora-danger) 42%, transparent)",
+                  border: "1px solid color-mix(in srgb, var(--aurora-danger) 38%, transparent)",
                   color: "var(--aurora-danger)",
                 }}
               >
-                <Icon name="close" size={14} strokeWidth={2.3} />
+                <span className="w-2.5 h-2.5 rounded-[2px] bg-current shrink-0" aria-hidden="true" />
                 <span className="hidden sm:inline">{stopLabel}</span>
               </button>
             ) : (
-              <Btn
-                onClick={handleSend}
-                aria-label={sendLabel}
+              <button
+                type="button"
+                data-testid="ask-send-btn"
+                onClick={() => {
+                  triggerHaptic("light");
+                  handleSend();
+                }}
+                aria-label={isUploadingAttachments ? (isZh ? "上传中…" : "Uploading…") : sendLabel}
                 disabled={!canSend}
-                icon={isUploadingAttachments ? "refresh" : executionMode === "shell" ? "terminal" : executionMode !== "ai" ? "rocket" : selectedDevice === "ask_only" ? "search" : "rocket"}
-                className="!h-9 sm:!h-[38px] !px-2.5 sm:!px-3.5 !gap-1 sm:!gap-1.5 !rounded-xl"
-                style={{ flexShrink: 0 }}
+                className={`inline-flex items-center justify-center w-9 h-9 rounded-full shrink-0 border-0 transition-[background-color,opacity,transform] duration-150 ${
+                  canSend
+                    ? "bg-[var(--aurora-send-bg,#181C28)] hover:bg-[var(--aurora-send-bg-hover,#2A3042)] text-[var(--aurora-send-fg,#FFFFFF)] cursor-pointer active:scale-95"
+                    : "bg-[var(--aurora-chip)] text-[var(--aurora-fg4)] opacity-70 cursor-not-allowed"
+                }`}
               >
-                <span className="ask-send-caption font-semibold text-xs sm:text-sm">
-                  {isUploadingAttachments ? (isZh ? "上传中…" : "Uploading…") : sendLabel}
-                </span>
-              </Btn>
+                <Icon
+                  name={sendIcon}
+                  size={16}
+                  strokeWidth={2.2}
+                  className={isUploadingAttachments ? "animate-spin" : undefined}
+                />
+              </button>
             )}
           </div>
         </div>

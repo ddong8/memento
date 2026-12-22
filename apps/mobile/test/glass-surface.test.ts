@@ -29,9 +29,12 @@ vi.mock("react-native", () => ({
 
 vi.mock("react-native-svg", () => ({
   default: "Svg",
+  Defs: "Defs",
   G: "G",
+  LinearGradient: "LinearGradient",
   Path: "Path",
   Rect: "Rect",
+  Stop: "Stop",
 }));
 
 vi.mock("expo-blur", () => ({
@@ -53,8 +56,9 @@ import {
   resolveMobileGlassMode,
   withAlpha,
 } from "../src/components/GlassSurface";
-import { MEMENTO_BRAND_COLOR, MementoMark } from "../src/components/ui";
+import { Button, MEMENTO_BRAND_COLOR, MEMENTO_ICON_GRADIENT_STOPS, MementoMark } from "../src/components/ui";
 import { INJECTED_CLIENT_HELPERS, tabBarInsetScript } from "../src/lib/injected-client-helpers";
+import { getTheme } from "../src/lib/theme";
 import { matchTabForPath } from "../src/lib/webview-bridge";
 
 function collectStyles(style: unknown): Record<string, unknown>[] {
@@ -205,7 +209,7 @@ describe("mobile native glass surface", () => {
     expect(state.liquidGlassProbeSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("uses Aurora Dark #191D2A fallback in GlassSurface and solid #6246C9 brand mark without SVG linearGradient", () => {
+  it("uses Aurora Dark #191D2A fallback in GlassSurface, official 3-stop App Icon gradient in MementoMark, and solid UI controls", () => {
     expect(DEFAULT_DARK_SURFACE).toBe("#191D2A");
 
     // 1) GlassSurface dark fallback (when surfaceColor is omitted) matches Aurora Dark --aurora-surface-solid (#191D2A)
@@ -236,15 +240,61 @@ describe("mobile native glass surface", () => {
     expect(glassSrc).toContain("#191D2A");
     expect(glassSrc).not.toContain("#15131F");
 
-    // 2) MementoMark uses solid #6246C9 brand color with zero SVG gradients
-    expect(MEMENTO_BRAND_COLOR).toBe("#6246C9");
-    const logoEl = MementoMark({ size: 52 }) as ReactElement<{ children?: ReactElement<{ fill?: string }>[] }>;
+    // 2) MementoMark restores official 3-stop App Icon gradient (#7C3AED / #EC4899 / #06B6D4) with optional solid fallback
+    expect(MEMENTO_ICON_GRADIENT_STOPS).toEqual(["#7C3AED", "#EC4899", "#06B6D4"]);
+    expect(MEMENTO_BRAND_COLOR).toBe("#5B45C2");
+
+    const logoEl = MementoMark({ size: 52 }) as ReactElement<{ children?: (ReactElement<Record<string, unknown>> | false | null)[] }>;
     expect(logoEl.type).toBe("Svg");
-    const rectChild = logoEl.props.children?.find((child) => child.type === "Rect");
-    expect(rectChild?.props.fill).toBe("#6246C9");
+    const children = (logoEl.props.children ?? []).filter(Boolean) as ReactElement<Record<string, unknown>>[];
+    const defsChild = children.find((child) => child.type === "Defs");
+    expect(defsChild).toBeDefined();
+    const gradientEl = defsChild?.props.children as ReactElement<{ id?: string; x1?: string; y1?: string; x2?: string; y2?: string; children?: ReactElement<{ offset?: string; stopColor?: string }>[] }>;
+    expect(gradientEl.type).toBe("LinearGradient");
+    expect(gradientEl.props.id).toBe("memento-app-icon");
+    expect(gradientEl.props.x1).toBe("0");
+    expect(gradientEl.props.y1).toBe("0");
+    expect(gradientEl.props.x2).toBe("1");
+    expect(gradientEl.props.y2).toBe("1");
+    expect(gradientEl.props.children?.map((s) => [s.props.offset, s.props.stopColor])).toEqual([
+      ["0%", "#7C3AED"],
+      ["55%", "#EC4899"],
+      ["100%", "#06B6D4"],
+    ]);
+    const rectChild = children.find((child) => child.type === "Rect");
+    expect(rectChild?.props.fill).toBe("url(#memento-app-icon)");
+
+    // Explicit color prop still falls back to monochrome solid fill
+    const monoLogoEl = MementoMark({ size: 52, color: MEMENTO_BRAND_COLOR }) as ReactElement<{ children?: (ReactElement<Record<string, unknown>> | false | null)[] }>;
+    const monoChildren = (monoLogoEl.props.children ?? []).filter(Boolean) as ReactElement<Record<string, unknown>>[];
+    expect(monoChildren.find((child) => child.type === "Defs")).toBeUndefined();
+    expect(monoChildren.find((child) => child.type === "Rect")?.props.fill).toBe("#5B45C2");
+
+    // 3) UI controls (Button / Note) stay strictly solid with zero decorative gradients and synced palette
+    const lightTheme = getTheme("light");
+    const darkTheme = getTheme("dark");
+    expect(lightTheme.bg).toBe("#F5F6F9");
+    expect(lightTheme.fg1).toBe("#141824");
+    expect(lightTheme.accent).toBe("#5B45C2");
+    expect(lightTheme.accentPrimary).toBe("#1D2230");
+    expect(darkTheme.bg).toBe("#131620");
+    expect(darkTheme.surface).toBe("#191D2A");
+    expect(darkTheme.accent).toBe("#A594F9");
+    expect(darkTheme.accentPrimary).toBe("#5648B8");
+
+    const lightPrimaryBtn = Button({ variant: "primary", theme: lightTheme, children: "继续" }) as ReactElement<{
+      style: (s: { pressed: boolean }) => Record<string, unknown>;
+    }>;
+    expect(lightPrimaryBtn.type).toBe("Pressable");
+    expect(lightPrimaryBtn.props.style({ pressed: false }).backgroundColor).toBe("#1D2230");
+
+    const darkPrimaryBtn = Button({ variant: "primary", theme: darkTheme, children: "继续" }) as ReactElement<{
+      style: (s: { pressed: boolean }) => Record<string, unknown>;
+    }>;
+    expect(darkPrimaryBtn.props.style({ pressed: false }).backgroundColor).toBe("#5648B8");
 
     const uiSrc = readFileSync(join(__dirname, "../src/components/ui.tsx"), "utf8");
-    expect(uiSrc).not.toMatch(/<LinearGradient\b|<linearGradient\b/);
-    expect(uiSrc).toContain("#6246C9");
+    const controlsSection = uiSrc.slice(uiSrc.indexOf("export function Button"));
+    expect(controlsSection).not.toMatch(/LinearGradient|linear-gradient|radial-gradient/i);
   });
 });

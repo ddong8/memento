@@ -12,6 +12,105 @@ import { isJunkSessionTitle, type AgentSessionItem } from "@/lib/ask/sessions";
 import type { ExecutionMode } from "@/lib/ask/turns";
 import type { useI18n } from "@/lib/i18n";
 
+const COMPACT_MODEL_TOKEN_CASE: Record<string, string> = {
+  xhigh: "XHigh",
+  high: "High",
+  medium: "Medium",
+  med: "Med",
+  low: "Low",
+  xlow: "XLow",
+  mini: "Mini",
+  nano: "Nano",
+  pro: "Pro",
+  flash: "Flash",
+  ultra: "Ultra",
+  lite: "Lite",
+  codex: "Codex",
+  turbo: "Turbo",
+  max: "Max",
+  thinking: "Thinking",
+  preview: "Preview",
+  exp: "Exp",
+  neon: "Neon",
+  carbon: "Carbon",
+  helium: "Helium",
+  hydrogen: "Hydrogen",
+  argon: "Argon",
+  krypton: "Krypton",
+  xenon: "Xenon",
+  opus: "Opus",
+  sonnet: "Sonnet",
+  haiku: "Haiku",
+};
+
+const GEMINI_CODENAME_FAMILIES = new Set([
+  "neon",
+  "carbon",
+  "helium",
+  "hydrogen",
+  "argon",
+  "krypton",
+  "xenon",
+]);
+
+function formatModelToken(token: string): string {
+  const mapped = COMPACT_MODEL_TOKEN_CASE[token.toLowerCase()];
+  return mapped ?? token;
+}
+
+/**
+ * Formats verbose model IDs into concise, readable labels for the composer toolbar
+ * so the model name never clips down to a single character in 3-column layouts.
+ */
+export function formatCompactModelName(modelId: string): string {
+  const trimmed = (modelId || "").trim();
+  if (!trimmed) return "";
+
+  const stripped = trimmed.replace(/-\d{8}$/, "");
+
+  const geminiMatch = stripped.match(/^gemini-([\d.]+)-(.+)$/i);
+  if (geminiMatch) {
+    const version = geminiMatch[1];
+    const parts = geminiMatch[2].split("-").filter(Boolean);
+    const firstLower = (parts[0] || "").toLowerCase();
+    if (GEMINI_CODENAME_FAMILIES.has(firstLower)) {
+      return parts.map(formatModelToken).join(" ");
+    }
+    return [version, ...parts.map(formatModelToken)].join(" ");
+  }
+
+  const claudeMatch = stripped.match(/^claude-(opus|sonnet|haiku)-(\d+)(?:-(\d+))?(?:-(.+))?$/i);
+  if (claudeMatch) {
+    const family = formatModelToken(claudeMatch[1]);
+    const ver = claudeMatch[3] ? `${claudeMatch[2]}.${claudeMatch[3]}` : claudeMatch[2];
+    const tail = claudeMatch[4]
+      ? claudeMatch[4].split("-").filter(Boolean).map(formatModelToken).join(" ")
+      : "";
+    return tail ? `${family} ${ver} ${tail}` : `${family} ${ver}`;
+  }
+
+  const claudeLegacyMatch = stripped.match(/^claude-(\d+)(?:[.-](\d+))?-(opus|sonnet|haiku)(?:-(.+))?$/i);
+  if (claudeLegacyMatch) {
+    const family = formatModelToken(claudeLegacyMatch[3]);
+    const ver = claudeLegacyMatch[2] ? `${claudeLegacyMatch[1]}.${claudeLegacyMatch[2]}` : claudeLegacyMatch[1];
+    const tail = claudeLegacyMatch[4]
+      ? claudeLegacyMatch[4].split("-").filter(Boolean).map(formatModelToken).join(" ")
+      : "";
+    return tail ? `${family} ${ver} ${tail}` : `${family} ${ver}`;
+  }
+
+  const gptMatch = stripped.match(/^gpt-([\d.]+[a-z]?)(?:-(.+))?$/i);
+  if (gptMatch) {
+    const ver = gptMatch[1];
+    const tail = gptMatch[2]
+      ? gptMatch[2].split("-").filter(Boolean).map(formatModelToken).join(" ")
+      : "";
+    return tail ? `GPT-${ver} ${tail}` : `GPT-${ver}`;
+  }
+
+  return stripped;
+}
+
 export interface AskConfigSummaryBarProps {
   t: ReturnType<typeof useI18n>["t"];
   isZh: boolean;
@@ -120,16 +219,14 @@ export function AskConfigSummaryBar({
                   event.currentTarget.click();
                 }
               }}
-              className="ask-mode-chip hover:bg-[var(--aurora-accent-soft)] transition-colors"
+              className="ask-mode-chip bg-[var(--aurora-chip)] hover:bg-[var(--aurora-border)] border border-[var(--aurora-border)] text-[var(--aurora-fg1)] transition-colors"
               data-testid="ask-mode-chip"
               style={{
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 4.5,
-                padding: "3px 7px",
+                padding: "2.5px 7px",
                 borderRadius: 7,
-                background: "color-mix(in srgb, var(--aurora-accent-soft) 72%, transparent)",
-                color: currentMode.color,
                 fontSize: 11.5,
                 fontWeight: 600,
                 whiteSpace: "nowrap",
@@ -140,7 +237,7 @@ export function AskConfigSummaryBar({
               {currentMode.brandId ? (
                 <BrandMark id={currentMode.brandId} size={12.5} colored />
               ) : (
-                <Icon name={currentMode.icon || "sparkles"} size={12} style={{ color: currentMode.color }} />
+                <Icon name={currentMode.icon || "sparkles"} size={12} style={{ color: "var(--aurora-fg2)" }} />
               )}
               <span>{currentMode.label}</span>
             </span>
@@ -151,8 +248,8 @@ export function AskConfigSummaryBar({
         <span
           className={
             !isCurrentDevOnline && selectedDevice !== "auto" && selectedDevice !== "ask_only"
-              ? "min-w-[54px] shrink max-w-[104px] sm:max-w-[200px] sm:shrink-0"
-              : "shrink-0 sm:min-w-[54px] sm:max-w-[200px] hover:bg-[var(--aurora-chip)] transition-colors"
+              ? "min-w-[54px] shrink max-w-[104px] sm:max-w-[132px] sm:shrink-0"
+              : "shrink-0 sm:min-w-[54px] sm:max-w-[132px] hover:bg-[var(--aurora-chip)] transition-colors"
           }
           style={{
             display: "inline-flex",
@@ -212,7 +309,7 @@ export function AskConfigSummaryBar({
           });
           return (
             <span
-              className="min-w-[54px] shrink max-w-[132px] sm:max-w-[190px] sm:shrink-0 hover:bg-[var(--aurora-chip)] transition-colors"
+              className="min-w-[54px] shrink max-w-[118px] sm:max-w-[118px] sm:shrink-0 hover:bg-[var(--aurora-chip)] transition-colors"
               style={{
                 display: "inline-flex",
                 alignItems: "center",
@@ -238,7 +335,7 @@ export function AskConfigSummaryBar({
           const safeFolder = resolveSafeProjectName({ cwd, isZh });
           return (
             <span
-              className="min-w-[54px] shrink max-w-[132px] sm:max-w-[180px] sm:shrink-0 hover:bg-[var(--aurora-chip)] transition-colors"
+              className="min-w-[54px] shrink max-w-[118px] sm:max-w-[118px] sm:shrink-0 hover:bg-[var(--aurora-chip)] transition-colors"
               style={{
                 display: "inline-flex",
                 alignItems: "center",
@@ -253,7 +350,7 @@ export function AskConfigSummaryBar({
                 textOverflow: "ellipsis",
               }}
             >
-              <Icon name="folder" size={11.5} style={{ color: "var(--aurora-accent)", flexShrink: 0 }} />
+              <Icon name="folder" size={11.5} style={{ color: "var(--aurora-fg3)", flexShrink: 0 }} />
               <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{safeFolder}</span>
             </span>
           );
@@ -262,7 +359,7 @@ export function AskConfigSummaryBar({
         {/* Selected Model Trigger */}
         {selectedModel && (
           <span
-            className="hover:bg-[var(--aurora-chip)] transition-colors"
+            className="min-w-[68px] max-w-[168px] shrink-0 overflow-hidden hover:bg-[var(--aurora-chip)] transition-colors"
             style={{
               display: "inline-flex",
               alignItems: "center",
@@ -270,16 +367,25 @@ export function AskConfigSummaryBar({
               padding: "3px 6.5px",
               borderRadius: 7,
               background: "transparent",
-              color: "var(--aurora-fg3)",
+              color: "var(--aurora-fg2)",
               fontSize: 11.5,
               whiteSpace: "nowrap",
-              flexShrink: 0,
             }}
           >
-            <Icon name="sparkles" size={11} style={{ color: "var(--aurora-accent)" }} />
-            <span className="hidden sm:inline">{selectedModel}</span>
+            <Icon name="sparkles" size={11} style={{ color: "var(--aurora-fg3)", flexShrink: 0 }} />
+            <span
+              className="hidden sm:inline font-medium"
+              style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+            >
+              {formatCompactModelName(selectedModel)}
+            </span>
             {/* Phones: "claude-opus-5-5" -> "opus-5-5", the agent chip already says Claude */}
-            <span className="sm:hidden">{selectedModel.replace(/^(claude|gpt|gemini)-/i, "")}</span>
+            <span
+              className="sm:hidden font-medium"
+              style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+            >
+              {selectedModel.replace(/^(claude|gpt|gemini)-/i, "")}
+            </span>
           </span>
         )}
 
@@ -292,15 +398,16 @@ export function AskConfigSummaryBar({
               gap: 3,
               padding: "2.5px 6px",
               borderRadius: 7,
-              background: "var(--aurora-accent-soft)",
-              color: "var(--aurora-accent)",
+              background: "var(--aurora-chip)",
+              border: "1px solid var(--aurora-border)",
+              color: "var(--aurora-fg2)",
               fontSize: 11,
               fontWeight: 600,
               whiteSpace: "nowrap",
               flexShrink: 0,
             }}
           >
-            <Icon name="lock" size={10.5} />
+            <Icon name="lock" size={10.5} style={{ color: "var(--aurora-fg3)" }} />
             <span className="hidden sm:inline">{permissionModeLabel(permissionMode, isZh)}</span>
           </span>
         )}
@@ -329,22 +436,23 @@ export function AskConfigSummaryBar({
         {/* Resumed Session Badge */}
         {selectedSessionId && (
           <span
-            className="hidden md:inline-flex md:max-w-[200px]"
+            className="hidden md:inline-flex md:max-w-[180px]"
             style={{
               alignItems: "center",
               gap: 4,
               padding: "2.5px 7px",
               borderRadius: 7,
-              background: "var(--aurora-accent-soft)",
-              color: "var(--aurora-accent)",
+              background: "var(--aurora-chip)",
+              border: "1px solid var(--aurora-border)",
+              color: "var(--aurora-fg2)",
               fontSize: 11,
-              fontWeight: 600,
+              fontWeight: 500,
               whiteSpace: "nowrap",
               flexShrink: 0,
               overflow: "hidden",
             }}
           >
-            <Icon name="clock" size={11} style={{ flexShrink: 0 }} />
+            <Icon name="clock" size={11} style={{ color: "var(--aurora-fg3)", flexShrink: 0 }} />
             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {(() => {
                 const s = sessions.find((x) => (x.session_id || x.conversation_id) === selectedSessionId);
@@ -361,7 +469,7 @@ export function AskConfigSummaryBar({
         )}
       </div>
 
-      {/* Ghost Advanced Config trigger */}
+      {/* Compact Advanced Config trigger */}
       <button
         type="button"
         onClick={(e) => {
@@ -370,12 +478,11 @@ export function AskConfigSummaryBar({
         }}
         aria-label={isZh ? "展开完整配置面板" : "Expand configuration panel"}
         aria-expanded={false}
-        className="inline-flex min-h-[34px] min-w-[34px] sm:min-h-[30px] sm:min-w-[30px] items-center justify-center gap-1 rounded-lg px-2 text-[11.5px] font-medium text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer shrink-0"
+        className="inline-flex min-h-[32px] min-w-[32px] sm:min-h-[30px] sm:min-w-[30px] items-center justify-center gap-0.5 rounded-lg px-1.5 text-[11.5px] font-medium text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer shrink-0"
         style={{ background: "transparent", border: "none" }}
       >
-        <Icon name="sliders" size={12.5} />
-        <span className="hidden lg:inline">{isZh ? "配置" : "Config"}</span>
-        <Icon name="chevron_down" size={11.5} />
+        <Icon name="sliders" size={13} />
+        <Icon name="chevron_down" size={11} />
       </button>
     </div>
   );

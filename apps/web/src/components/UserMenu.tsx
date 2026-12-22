@@ -137,16 +137,16 @@ export function UserMenu({ variant = "sidebar", collapsed = false, onNavClick }:
             background: open
               ? "var(--aurora-chip)"
               : isProfileActive
-              ? "var(--aurora-accent-soft)"
+              ? "var(--aurora-nav-active-bg)"
               : hovered
               ? "var(--aurora-chip)"
               : "transparent",
             border: open
-              ? "1px solid color-mix(in srgb, var(--aurora-accent) 30%, var(--aurora-border))"
+              ? "1px solid var(--aurora-border-strong)"
               : isProfileActive
-              ? "1px solid color-mix(in srgb, var(--aurora-accent) 25%, transparent)"
+              ? "1px solid var(--aurora-border)"
               : "1px solid transparent",
-            color: "var(--aurora-fg1)",
+            color: isProfileActive ? "var(--aurora-nav-active-fg)" : "var(--aurora-fg1)",
             cursor: "pointer",
             textAlign: "left",
             transition: "all .15s ease",
@@ -161,8 +161,8 @@ export function UserMenu({ variant = "sidebar", collapsed = false, onNavClick }:
                 height: 32,
                 borderRadius: 9999,
                 overflow: "hidden",
-                background: "var(--aurora-primary-grad)",
-                color: "#fff",
+                background: "var(--aurora-avatar-bg)",
+                color: "var(--aurora-avatar-fg)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
@@ -204,7 +204,7 @@ export function UserMenu({ variant = "sidebar", collapsed = false, onNavClick }:
                 style={{
                   fontSize: 12.5,
                   fontWeight: 600,
-                  color: isProfileActive ? "var(--aurora-accent)" : "var(--aurora-fg1)",
+                  color: isProfileActive ? "var(--aurora-nav-active-fg)" : "var(--aurora-fg1)",
                   letterSpacing: "-0.01em",
                   overflow: "hidden",
                   textOverflow: "ellipsis",
@@ -283,8 +283,8 @@ export function UserMenu({ variant = "sidebar", collapsed = false, onNavClick }:
             height: 32,
             borderRadius: 9999,
             overflow: "hidden",
-            background: "var(--aurora-primary-grad)",
-            color: "#fff",
+            background: "var(--aurora-avatar-bg)",
+            color: "var(--aurora-avatar-fg)",
             display: "inline-flex",
             alignItems: "center",
             justifyContent: "center",
@@ -446,14 +446,14 @@ function Avatar({ url, name, initial, size }: { url?: string | null; name: strin
         borderRadius: 9999,
         overflow: "hidden",
         flexShrink: 0,
-        background: "var(--aurora-primary-grad)",
-        color: "#fff",
+        background: "var(--aurora-avatar-bg)",
+        color: "var(--aurora-avatar-fg)",
         display: "inline-flex",
         alignItems: "center",
         justifyContent: "center",
         fontSize: Math.round(size * 0.4),
         fontWeight: 600,
-        boxShadow: "0 0 0 2px var(--aurora-surface-solid), 0 0 0 3.5px color-mix(in srgb, var(--aurora-accent) 35%, transparent)",
+        boxShadow: "0 0 0 2px var(--aurora-surface-solid), 0 0 0 3px var(--aurora-border-strong)",
       }}
     >
       {url ? (

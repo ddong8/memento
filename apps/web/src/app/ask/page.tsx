@@ -1187,7 +1187,7 @@ function AskPageContent() {
                       onClick={toggleConfigCollapsed}
                       aria-expanded={true}
                       aria-label={isZh ? "收起完整配置面板" : "Collapse configuration panel"}
-                      className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11.5px] font-medium text-[var(--aurora-accent)] bg-[var(--aurora-accent-soft)] hover:opacity-90 transition-opacity cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11.5px] font-medium text-[var(--aurora-fg2)] bg-[var(--aurora-chip)] hover:text-[var(--aurora-fg1)] transition-colors cursor-pointer"
                       style={{ border: "none" }}
                     >
                       <Icon name="sliders" size={12.5} />
@@ -1223,7 +1223,7 @@ function AskPageContent() {
                         <button
                           type="button"
                           onClick={startNewChat}
-                          className="inline-flex items-center gap-1 px-2.5 py-[3px] rounded-lg border border-[var(--aurora-accent)] bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] text-[11.5px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                          className="inline-flex items-center gap-1 px-2.5 py-[3px] rounded-lg border border-transparent bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:opacity-90 text-[11.5px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-opacity"
                         >
                           <Icon name="plus" size={11} />
                           {t.ask.newChat}

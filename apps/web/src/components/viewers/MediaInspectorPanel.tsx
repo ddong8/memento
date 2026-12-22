@@ -28,7 +28,7 @@ import { usePlugins } from "@/lib/plugins-context";
 import { useSidebar } from "@/lib/sidebar-context";
 import { ImagePreview } from "./ImagePreview";
 import { useMediaInspector, type MediaItem } from "./MediaInspectorContext";
-import { getFilenameFromUrl, resolveMediaUrl } from "./media-utils";
+import { getFilenameFromUrl, resolveMediaUrl, safeDecodePath } from "./media-utils";
 import type { WeChatPluginConfig } from "./WeChatPublishModal";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
@@ -75,6 +75,72 @@ export interface InspectorMenuPosition {
   top: number;
   left: number;
   width: number;
+}
+
+const TRANSIENT_TMP_PATH_RE = /^\/(?:private\/)?tmp\//i;
+const TRANSIENT_LOG_FILENAME_RE = /(?:^|[/\\])(?:task-[\w-]+|output|stdout|stderr)\.(?:log|txt)$/i;
+const LOG_EXT_RE = /\.log$/i;
+
+/** Whether a workbench artifact is a playable audio/video stream (as opposed to readable/viewable files). */
+export function isPlayableMediaType(type: MediaItem["type"]): boolean {
+  return type === "video" || type === "audio";
+}
+
+/** Semantic action copy for workbench artifact list rows: "播放/播放中" for audio/video, "查看/预览中" for all others. */
+export function getArtifactActionCopy(type: MediaItem["type"], active: boolean): string {
+  if (isPlayableMediaType(type)) {
+    return active ? "播放中" : "播放";
+  }
+  return active ? "预览中" : "查看";
+}
+
+function matchesTransientLogTarget(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+
+  const candidates: string[] = [];
+  const queryStart = trimmed.indexOf("?");
+  const hashStart = trimmed.indexOf("#");
+  const baseEnd =
+    queryStart >= 0 && hashStart >= 0
+      ? Math.min(queryStart, hashStart)
+      : queryStart >= 0
+      ? queryStart
+      : hashStart >= 0
+      ? hashStart
+      : trimmed.length;
+
+  candidates.push(trimmed.slice(0, baseEnd));
+
+  if (queryStart >= 0) {
+    const queryStr =
+      hashStart > queryStart ? trimmed.slice(queryStart + 1, hashStart) : trimmed.slice(queryStart + 1);
+    const params = new URLSearchParams(queryStr);
+    const queryPath = params.get("path");
+    if (queryPath) candidates.push(queryPath);
+  }
+
+  for (const candidate of candidates) {
+    const normalized = safeDecodePath(candidate).replace(/^file:\/\//i, "");
+    if (
+      TRANSIENT_TMP_PATH_RE.test(normalized) ||
+      TRANSIENT_LOG_FILENAME_RE.test(normalized) ||
+      LOG_EXT_RE.test(normalized)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Identify transient execution logs (e.g. /tmp/*, task-*.txt/log, output/stdout/stderr, or *.log) for secondary grouping. */
+export function isTransientLogArtifact(item: MediaItem): boolean {
+  return (
+    matchesTransientLogTarget(item.localPath) ||
+    matchesTransientLogTarget(item.url) ||
+    matchesTransientLogTarget(item.title)
+  );
 }
 
 const INSPECTOR_MENU_WIDTH = 208;
@@ -131,6 +197,18 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
   const [moreOpen, setMoreOpen] = useState<boolean>(false);
   const [moreMenuPos, setMoreMenuPos] = useState<InspectorMenuPosition | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
+  const activeMediaId = inspector?.activeMedia?.id ?? null;
+  const activeMediaIsTransientLog = inspector?.activeMedia ? isTransientLogArtifact(inspector.activeMedia) : false;
+  const [listOpen, setListOpen] = useState<boolean>(true);
+  const [logsOpen, setLogsOpen] = useState<boolean>(() => activeMediaIsTransientLog);
+  const [prevActiveMediaId, setPrevActiveMediaId] = useState<string | null>(activeMediaId);
+  const [pathExpanded, setPathExpanded] = useState<boolean>(false);
+  if (activeMediaId !== prevActiveMediaId) {
+    setPrevActiveMediaId(activeMediaId);
+    if (activeMediaIsTransientLog) {
+      setLogsOpen(true);
+    }
+  }
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
   const isDraggingRef = useRef<boolean>(false);
@@ -421,6 +499,58 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
   // Pictures, video and sound sit on a dark stage; text and documents on the theme's own surface
   // (a log on black was grey on near-black in the light theme)
   const darkStage = activeMedia.type === "video" || activeMedia.type === "audio" || activeMedia.type === "image";
+  const allPlayableMedia = mediaList.every((m) => isPlayableMediaType(m.type));
+  const listHeading = allPlayableMedia ? "本次对话媒体清单" : "本次对话产物清单";
+  const indexedList = mediaList.map((item, idx) => ({ item, idx }));
+  const primaryArtifacts = indexedList.filter(({ item }) => !isTransientLogArtifact(item));
+  const transientLogArtifacts = indexedList.filter(({ item }) => isTransientLogArtifact(item));
+  const shouldGroupLogs = primaryArtifacts.length > 0 && transientLogArtifacts.length > 0;
+
+  const renderArtifactRow = (item: MediaItem, idx: number) => {
+    const isCurrent = item.id === activeMedia.id;
+    const itemTitle = item.title || getFilenameFromUrl(item.url);
+    const itemExt = (
+      /\.([a-z0-9]{1,8})$/i.exec(itemTitle)?.[1] ??
+      /\.([a-z0-9]{1,8})$/i.exec(getFilenameFromUrl(item.url) || "")?.[1] ??
+      item.type
+    ).toUpperCase();
+    const actionCopy = getArtifactActionCopy(item.type, isCurrent);
+
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => selectIndex(idx)}
+        aria-current={isCurrent ? "true" : undefined}
+        aria-label={`${itemTitle}（${actionCopy}）`}
+        className={`group w-full h-[35px] px-2.5 rounded-lg border flex items-center gap-2 text-left transition-colors cursor-pointer ${
+          isCurrent
+            ? "bg-[var(--aurora-nav-active-bg)] text-[var(--aurora-nav-active-fg)] border-[var(--aurora-border-strong)]"
+            : "border-transparent bg-transparent text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]/70 hover:border-[var(--aurora-border)]"
+        }`}
+      >
+        <span className="shrink-0 flex items-center justify-center">
+          {getItemIcon(item.type)}
+        </span>
+        <span className="truncate flex-1 min-w-0 text-[12px] font-medium">
+          {itemTitle}
+        </span>
+        <span className="text-[10px] font-mono px-1 py-0.5 rounded bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] uppercase shrink-0 leading-none">
+          {itemExt}
+        </span>
+        {isCurrent ? (
+          <span className="inline-flex items-center gap-1 text-[10.5px] font-medium shrink-0">
+            <span className="w-1.5 h-1.5 rounded-full bg-current opacity-80 shrink-0" aria-hidden="true" />
+            <span>{actionCopy}</span>
+          </span>
+        ) : (
+          <span className="text-[10.5px] text-[var(--aurora-fg3)] group-hover:text-[var(--aurora-fg1)] transition-colors shrink-0">
+            {actionCopy}
+          </span>
+        )}
+      </button>
+    );
+  };
 
   return (
     <>
@@ -447,7 +577,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
         {/* Solid opaque surface + relative z-20 prevents backdrop-blur stacking traps; data-window-controls clears Windows "— □ ×" */}
         <div
           data-window-controls
-          className="relative z-20 h-11 sm:h-12 px-2.5 sm:px-3 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] shrink-0 app-region-drag"
+          className="relative z-20 h-11 sm:h-12 px-2.5 sm:px-3 border-b border-[var(--aurora-border)] bg-[var(--aurora-sidebar)] shrink-0 app-region-drag"
         >
           <div className="inspector-topbar-inner w-full h-full min-w-0 flex items-center justify-between gap-1.5">
             <div
@@ -459,7 +589,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
               }}
               className={`inspectorbar-title-show items-center gap-1.5 min-w-0 flex-1 overflow-hidden ${resolved.localPath ? "app-region-no-drag cursor-grab" : ""}`}
             >
-              <span className="flex items-center justify-center w-6 h-6 rounded-md bg-[var(--aurora-accent-soft)] border border-[var(--aurora-border)] text-[var(--aurora-accent)] shrink-0">
+              <span className="flex items-center justify-center w-6 h-6 rounded-md bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] text-[var(--aurora-fg2)] shrink-0">
                 {getItemIcon(activeMedia.type)}
               </span>
               <span className="text-[13px] font-semibold text-[var(--aurora-fg1)] truncate tracking-tight">
@@ -482,7 +612,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                   <button
                     type="button"
                     onClick={prevMedia}
-                    aria-label="上一个媒体"
+                    aria-label={allPlayableMedia ? "上一个媒体" : "上一个产物"}
                     className="memento-touch-target h-7 w-7 inline-flex items-center justify-center rounded-md text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
                   >
                     <Icon name="chevron_left" size={14} />
@@ -493,7 +623,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                   <button
                     type="button"
                     onClick={nextMedia}
-                    aria-label="下一个媒体"
+                    aria-label={allPlayableMedia ? "下一个媒体" : "下一个产物"}
                     className="memento-touch-target h-7 w-7 inline-flex items-center justify-center rounded-md text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
                   >
                     <Icon name="chevron_right" size={14} />
@@ -599,7 +729,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                   className="px-3 py-2 flex items-center gap-2.5 hover:bg-[var(--aurora-chip)] transition-colors text-left cursor-pointer"
                 >
                   <Icon name="folder" size={14} className="text-[var(--aurora-fg3)] shrink-0" />
-                  <span>{activeMedia.type === "markdown" ? "在文件夹中定位" : "在文件夹中定位原片"}</span>
+                  <span>{isPlayableMediaType(activeMedia.type) || activeMedia.type === "image" ? "在文件夹中定位原片" : "在文件夹中定位"}</span>
                 </button>
               )}
 
@@ -685,83 +815,110 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
             {renderPlayer()}
           </div>
 
-          {/* If there are multiple media items in this conversation (e.g. 2 videos or more), show Media Playlist */}
+          {/* Collapsible conversation artifact / media list */}
           {mediaList.length > 1 && (
-            <div className="mt-4 pt-3 border-t border-[var(--aurora-border)]">
-              <div className="flex items-center justify-between mb-2.5">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--aurora-fg1)]">
-                  <span>本次对话媒体清单</span>
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-[var(--aurora-accent)]/20 text-[var(--aurora-accent)] font-mono">
+            <div className="pt-2 border-t border-[var(--aurora-border)]">
+              <button
+                type="button"
+                onClick={() => setListOpen((prev) => !prev)}
+                aria-expanded={listOpen}
+                aria-label={listOpen ? `收起${listHeading}` : `展开${listHeading}`}
+                className="w-full flex items-center justify-between gap-2 px-1.5 py-1.5 rounded-lg hover:bg-[var(--aurora-chip)]/60 transition-colors cursor-pointer text-left"
+              >
+                <span className="text-xs font-semibold text-[var(--aurora-fg1)] truncate">
+                  {listHeading}
+                </span>
+                <span className="inline-flex items-center gap-1.5 shrink-0">
+                  <span className="px-1.5 py-0.5 rounded-md text-[10.5px] font-mono tabular-nums bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] leading-none">
                     {mediaList.length}
                   </span>
-                </div>
-                <span className="text-[11px] text-[var(--aurora-fg3)]">点击任一切换播放</span>
-              </div>
+                  <Icon
+                    name={listOpen ? "chevron_up" : "chevron_down"}
+                    size={13}
+                    className="text-[var(--aurora-fg3)] shrink-0"
+                  />
+                </span>
+              </button>
 
-              <div className="grid grid-cols-1 gap-2">
-                {mediaList.map((item, idx) => {
-                  const isCurrent = item.id === activeMedia.id;
-                  const itemTitle = item.title || getFilenameFromUrl(item.url);
-                  const itemExt = (/\.([a-z0-9]{1,8})$/i.exec(itemTitle)?.[1] ?? /\.([a-z0-9]{1,8})$/i.exec(getFilenameFromUrl(item.url) || "")?.[1] ?? item.type).toUpperCase();
-
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => selectIndex(idx)}
-                      className={`w-full flex items-center justify-between p-2.5 rounded-xl text-left border transition-all ${
-                        isCurrent
-                          ? "border-[var(--aurora-accent)] bg-[var(--aurora-accent)]/10 shadow-sm shadow-[var(--aurora-accent)]/10"
-                          : "border-[var(--aurora-border)] bg-[var(--aurora-chip)]/40 hover:bg-[var(--aurora-chip)] hover:border-[var(--aurora-border-strong)]"
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0 pr-2">
-                        <span
-                          className={`w-6 h-6 rounded-lg flex items-center justify-center text-xs shrink-0 ${
-                            isCurrent
-                              ? "bg-[var(--aurora-accent)] text-white"
-                              : "bg-[var(--aurora-surface)] text-[var(--aurora-fg3)]"
-                          }`}
+              {listOpen && (
+                <div className="mt-1.5 flex flex-col gap-1">
+                  {shouldGroupLogs ? (
+                    <>
+                      {primaryArtifacts.map(({ item, idx }) => renderArtifactRow(item, idx))}
+                      <div className="mt-1 pt-1 border-t border-[var(--aurora-border)]/70">
+                        <button
+                          type="button"
+                          onClick={() => setLogsOpen((prev) => !prev)}
+                          aria-expanded={logsOpen}
+                          aria-label={
+                            logsOpen
+                              ? `收起运行日志 (${transientLogArtifacts.length})`
+                              : `展开运行日志 (${transientLogArtifacts.length})`
+                          }
+                          className="w-full h-[30px] px-2 rounded-lg flex items-center justify-between gap-2 text-[11px] font-medium text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]/50 transition-colors cursor-pointer"
                         >
-                          {idx + 1}
-                        </span>
-                        <div className="min-w-0">
-                          <div className={`text-xs font-medium truncate ${isCurrent ? "text-[var(--aurora-accent)]" : "text-[var(--aurora-fg1)]"}`}>
-                            {itemTitle}
-                          </div>
-                          <div className="text-[10px] text-[var(--aurora-fg3)] font-mono flex items-center gap-1.5 mt-0.5">
-                            <span>{itemExt}</span>
-                            {item.localPath && <span className="truncate opacity-60">· 本地文件</span>}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="shrink-0 flex items-center">
-                        {isCurrent ? (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-[var(--aurora-accent)]/20 text-[var(--aurora-accent)] animate-pulse">
-                            播放中
+                          <span className="inline-flex items-center gap-1.5 min-w-0">
+                            <Icon name="terminal" size={12} className="shrink-0" />
+                            <span className="truncate">运行日志 ({transientLogArtifacts.length})</span>
                           </span>
-                        ) : (
-                          <span className="text-[11px] text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)]">
-                            播放
-                          </span>
+                          <Icon
+                            name={logsOpen ? "chevron_up" : "chevron_down"}
+                            size={12}
+                            className="shrink-0"
+                          />
+                        </button>
+                        {logsOpen && (
+                          <div className="mt-1 flex flex-col gap-1">
+                            {transientLogArtifacts.map(({ item, idx }) => renderArtifactRow(item, idx))}
+                          </div>
                         )}
                       </div>
-                    </button>
-                  );
-                })}
-              </div>
+                    </>
+                  ) : (
+                    indexedList.map(({ item, idx }) => renderArtifactRow(item, idx))
+                  )}
+                </div>
+              )}
             </div>
           )}
 
-          {/* Detailed Info Card */}
+          {/* Compact local path strip */}
           {resolved.localPath && (
-            <div className="p-2.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] text-[11px] text-[var(--aurora-fg3)] space-y-1">
-              <div className="font-medium text-[var(--aurora-fg2)] flex items-center justify-between">
-                <span>本地文件物理路径</span>
-                <span className="text-[10px] font-mono text-emerald-500">已就绪</span>
-              </div>
-              <div className="font-mono text-[10px] break-all bg-[var(--aurora-thinking-bg)] p-2 rounded-lg border border-[var(--aurora-border)] text-[var(--aurora-fg2)] select-text">
-                {resolved.localPath}
+            <div className="rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] px-2.5 py-1.5 text-[11px] text-[var(--aurora-fg3)]">
+              <div className={`flex ${pathExpanded ? "items-start" : "items-center"} gap-1.5 min-w-0`}>
+                <Icon
+                  name="folder"
+                  size={12}
+                  className={`text-[var(--aurora-fg3)] shrink-0 ${pathExpanded ? "mt-0.5" : ""}`}
+                />
+                <span
+                  className={`flex-1 min-w-0 font-mono text-[10.5px] text-[var(--aurora-fg2)] select-text ${
+                    pathExpanded ? "break-all leading-relaxed" : "truncate"
+                  }`}
+                >
+                  {resolved.localPath}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPathExpanded((prev) => !prev)}
+                  aria-expanded={pathExpanded}
+                  aria-label={pathExpanded ? "收起完整路径" : "展开完整路径"}
+                  className="inline-flex items-center justify-center w-6 h-6 rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors shrink-0 cursor-pointer"
+                >
+                  <Icon name={pathExpanded ? "chevron_up" : "chevron_down"} size={12} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCopy()}
+                  aria-label={copied ? "已复制本地路径" : "复制本地路径"}
+                  className="inline-flex items-center justify-center w-6 h-6 rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors shrink-0 cursor-pointer"
+                >
+                  {copied ? (
+                    <Icon name="check" size={12} className="text-emerald-500" />
+                  ) : (
+                    <Icon name="copy" size={12} />
+                  )}
+                </button>
               </div>
             </div>
           )}

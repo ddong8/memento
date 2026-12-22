@@ -81,31 +81,30 @@ describe("AskTopBar empty more menu on wide new chats + Escape & ARIA", () => {
     onShare: vi.fn(),
   };
 
-  it("hides the more-menu wrapper on wide new chats using askbar-only-lt-520 / askbar-only-lt-680", async () => {
-    // 1) New chat without Git review -> hide at >= 520px
+  it("hides the more-menu wrapper on wide new chats using askbar-only-lt-860 (where ThemeToggle folds in)", async () => {
+    // 1) New chat without Git review -> visible below 860px (hosts folded ThemeToggle), hidden at >= 860px
     await act(async () => {
       root!.render(<AskTopBar {...baseProps} activeConversationId={null} canReviewGit={false} />);
     });
     const wrapperNoGit = host.querySelector<HTMLElement>('[data-ask-more-wrapper="true"]');
     expect(wrapperNoGit).not.toBeNull();
-    expect(wrapperNoGit!.className).toContain("askbar-only-lt-520");
-    expect(wrapperNoGit!.className).not.toContain("askbar-only-lt-680");
+    expect(wrapperNoGit!.className).toContain("askbar-only-lt-860");
 
-    // 2) New chat with Git review -> hide at >= 680px
+    // 2) New chat with Git review -> still hidden at >= 860px (Diff already visible at >= 680px, ThemeToggle at >= 860px)
     await act(async () => {
       root!.render(<AskTopBar {...baseProps} activeConversationId={null} canReviewGit={true} onOpenGitDiff={vi.fn()} />);
     });
     const wrapperWithGit = host.querySelector<HTMLElement>('[data-ask-more-wrapper="true"]');
-    expect(wrapperWithGit!.className).toContain("askbar-only-lt-680");
-    expect(wrapperWithGit!.className).not.toContain("askbar-only-lt-520");
+    expect(wrapperWithGit!.className).toContain("askbar-only-lt-860");
 
     // 3) Active conversation -> always visible (has select/export/share)
     await act(async () => {
       root!.render(<AskTopBar {...baseProps} activeConversationId="conv-42" turnCount={2} canReviewGit={true} onOpenGitDiff={vi.fn()} />);
     });
     const wrapperActive = host.querySelector<HTMLElement>('[data-ask-more-wrapper="true"]');
-    expect(wrapperActive!.className).not.toContain("askbar-only-lt-520");
+    expect(wrapperActive!.className).not.toContain("askbar-only-lt-860");
     expect(wrapperActive!.className).not.toContain("askbar-only-lt-680");
+    expect(wrapperActive!.className).not.toContain("askbar-only-lt-520");
   });
 
   it("sets aria-haspopup, aria-expanded, role=menu and closes on Escape without bubbling", async () => {

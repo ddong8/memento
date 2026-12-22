@@ -111,7 +111,7 @@ function flattenMenuRoles(items: Electron.MenuItemConstructorOptions[]): string[
 }
 
 describe("desktop native shell UI polish contracts", () => {
-  it("booting.html and offline.html eliminate theme/skin flash, use 100dvh, solid var(--accent) mark (zero linearGradient), and --titlebar-h drag bar", () => {
+  it("booting.html and offline.html eliminate theme/skin flash, use 100dvh, official App Icon brand mark (zero CSS gradients), and --titlebar-h drag bar", () => {
     const runHeadScript = (html: string, search: string, systemDark: boolean) => {
       const headMatch = html.match(/<head>([\s\S]*?)<\/head>/i);
       expect(headMatch?.[1]).toBeTruthy();
@@ -154,8 +154,17 @@ describe("desktop native shell UI polish contracts", () => {
       expect(bodyMatch?.[1]).toContain("min-height: 100dvh;");
       expect(html).not.toContain("100vh");
       expect(bodyMatch?.[1]).toContain("padding: 20px;");
-      expect(html).not.toContain("<linearGradient");
-      expect(html).toContain('fill="var(--accent)"');
+      expect(html).toContain('id="memento-app-icon"');
+      expect(html).toContain("#7C3AED");
+      expect(html).toContain("#EC4899");
+      expect(html).toContain("#06B6D4");
+      expect(html).toContain('fill="url(#memento-app-icon)"');
+      const styleMatch = html.match(/<style>([\s\S]*?)<\/style>/i);
+      expect(styleMatch?.[1]).toBeTruthy();
+      expect(styleMatch![1]).not.toMatch(/linear-gradient\(|radial-gradient\(/i);
+      expect(html).toContain("--accent: #5B45C2;");
+      expect(html).toContain("--accent-bg: #1D2230;");
+      expect(html).toContain("--accent-bg: #5648B8;");
       expect(html).toContain("height: var(--titlebar-h, 44px);");
       expect(html).not.toContain("filter: blur(95px)");
       expect(html).not.toContain('class="ambient"');

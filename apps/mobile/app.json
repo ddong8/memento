@@ -2,7 +2,7 @@
   "expo": {
     "name": "Memento",
     "slug": "memento",
-    "version": "1.0.237",
+    "version": "1.0.238",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "primaryColor": "#6246C9",
@@ -72,10 +72,10 @@
         {
           "image": "./assets/splash-icon.png",
           "imageWidth": 120,
-          "backgroundColor": "#F7F9FC",
+          "backgroundColor": "#F5F6F9",
           "dark": {
             "image": "./assets/splash-icon.png",
-            "backgroundColor": "#10121B"
+            "backgroundColor": "#131620"
           }
         }
       ],

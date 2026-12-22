@@ -181,9 +181,12 @@ describe("UI polish guard", () => {
     expect(css).not.toMatch(/html,\s*\n?body\s*\{[^}]*overflow-x:\s*hidden/);
   });
 
-  it("avoids decorative SVG/Canvas linear gradients in brand mark and 3D viewers", () => {
+  it("keeps official Memento App Icon gradient in MementoMark and avoids Canvas linear gradients in 3D viewers", () => {
     const mark = readFileSync(join(SRC, "components/aurora/MementoMark.tsx"), "utf8");
-    expect(mark).not.toContain("<linearGradient");
+    expect(mark).toContain("<linearGradient");
+    expect(mark).toContain("#7C3AED");
+    expect(mark).toContain("#EC4899");
+    expect(mark).toContain("#06B6D4");
     const galaxy = readFileSync(join(SRC, "components/memory/MemoryGalaxy3D.tsx"), "utf8");
     const matrix = readFileSync(join(SRC, "components/skills/SkillMatrix3D.tsx"), "utf8");
     expect(galaxy).not.toContain("createLinearGradient");

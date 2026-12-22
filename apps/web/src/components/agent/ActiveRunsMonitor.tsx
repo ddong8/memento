@@ -983,7 +983,7 @@ export default function ActiveRunsMonitor() {
                 <button
                   type="button"
                   onClick={() => setCollapsed(false)}
-                  className={`cursor-pointer text-left border rounded-xl overflow-hidden box-border transition-colors duration-150 group hover:border-[var(--aurora-accent)]/50 ${
+                  className={`cursor-pointer text-left border rounded-xl overflow-hidden box-border transition-colors duration-150 group hover:border-[var(--aurora-border-strong)] ${
                     iconOnly ? "h-9 w-10 flex items-center justify-center p-0" : "w-full px-2.5 py-2 flex flex-col gap-1.5"
                   }`}
                   style={{
@@ -1013,8 +1013,7 @@ export default function ActiveRunsMonitor() {
                           </span>
                         </div>
                         <span
-                          className="text-[11px] flex items-center gap-0.5 font-medium whitespace-nowrap shrink-0 group-hover:underline"
-                          style={{ color: "var(--aurora-accent)" }}
+                          className="text-[11px] flex items-center gap-0.5 font-medium whitespace-nowrap shrink-0 text-[var(--aurora-fg2)] group-hover:text-[var(--aurora-fg1)] group-hover:underline"
                         >
                           {ar.expand} <Icon name="chevron_up" size={12} />
                         </span>
@@ -1027,19 +1026,20 @@ export default function ActiveRunsMonitor() {
                           <span
                             className="text-[10.5px] font-mono tabular-nums px-1.5 py-0.5 rounded-full border whitespace-nowrap leading-none"
                             style={{
-                              color: "var(--aurora-success)",
-                              background: "var(--aurora-success-soft)",
-                              borderColor: "color-mix(in srgb, var(--aurora-success) 30%, transparent)",
+                              color: "var(--aurora-fg2)",
+                              background: "var(--aurora-chip)",
+                              borderColor: "var(--aurora-border)",
                             }}
                           >
                             {formatDuration(unobservedActiveRuns[0].started_at)}
                           </span>
                           {unobservedActiveRuns.length > 1 && (
                             <span
-                              className="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-semibold leading-none whitespace-nowrap"
+                              className="px-1.5 py-0.5 rounded-full border text-[10px] font-mono font-semibold leading-none whitespace-nowrap"
                               style={{
-                                background: "var(--aurora-accent-soft)",
-                                color: "var(--aurora-accent)",
+                                background: "var(--aurora-chip)",
+                                color: "var(--aurora-fg2)",
+                                borderColor: "var(--aurora-border)",
                               }}
                             >
                               +{unobservedActiveRuns.length - 1}
@@ -1075,27 +1075,27 @@ export default function ActiveRunsMonitor() {
                   <span
                     className="text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded-full border whitespace-nowrap shrink-0"
                     style={{
-                      color: "var(--aurora-success)",
-                      background: "var(--aurora-success-soft)",
-                      borderColor: "color-mix(in srgb, var(--aurora-success) 30%, transparent)",
+                      color: "var(--aurora-fg2)",
+                      background: "var(--aurora-chip)",
+                      borderColor: "var(--aurora-border)",
                     }}
                   >
                     {formatDuration(unobservedActiveRuns[0].started_at)}
                   </span>
                   {unobservedActiveRuns.length > 1 && (
                     <span
-                      className="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-semibold shrink-0"
+                      className="px-1.5 py-0.5 rounded-full border text-[10px] font-mono font-semibold shrink-0"
                       style={{
-                        background: "var(--aurora-accent-soft)",
-                        color: "var(--aurora-accent)",
+                        background: "var(--aurora-chip)",
+                        color: "var(--aurora-fg2)",
+                        borderColor: "var(--aurora-border)",
                       }}
                     >
                       +{unobservedActiveRuns.length - 1}
                     </span>
                   )}
                   <span
-                    className="text-[11px] flex items-center gap-0.5 font-medium whitespace-nowrap shrink-0 pl-0.5 group-hover:underline"
-                    style={{ color: "var(--aurora-accent)" }}
+                    className="text-[11px] flex items-center gap-0.5 font-medium whitespace-nowrap shrink-0 pl-0.5 text-[var(--aurora-fg2)] group-hover:text-[var(--aurora-fg1)] group-hover:underline"
                   >
                     {compactMobile ? null : ar.expand} <Icon name="chevron_down" size={12} />
                   </span>

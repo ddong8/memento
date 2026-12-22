@@ -28,23 +28,16 @@ export function AskDragDropSurface({
 }) {
   return (
     <div
-      className="ask-footer-card px-2 py-2 sm:px-3.5 sm:py-2.5"
-      style={{
-        background: isDraggingOver ? "var(--aurora-accent-soft)" : "var(--aurora-surface-solid)",
-        ...(isDraggingOver
+      className="ask-footer-card relative w-full max-w-full min-w-0 box-border rounded-[16px] border border-[var(--aurora-border-strong)] px-3 pt-2.5 pb-2 sm:px-4 sm:pt-3 sm:pb-2.5 transition-[border-color,background-color,box-shadow] duration-150 focus-within:border-[var(--aurora-fg3)]"
+      style={
+        isDraggingOver
           ? {
+              background: "var(--aurora-accent-soft)",
               border: "2px dashed var(--aurora-accent)",
-              boxShadow: "0 0 24px color-mix(in srgb, var(--aurora-accent) 25%, transparent)",
+              boxShadow: "0 0 24px color-mix(in srgb, var(--aurora-accent) 22%, transparent)",
             }
-          : undefined),
-        borderRadius: 16,
-        maxWidth: "100%",
-        width: "100%",
-        minWidth: 0,
-        boxSizing: "border-box",
-        transition: "border 0.2s ease, background 0.2s ease, box-shadow 0.2s ease",
-        position: "relative",
-      }}
+          : undefined
+      }
       onDragOver={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -163,17 +156,17 @@ export function AskModeSelectorBar({
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 5.5,
-                background: isSelected ? "var(--aurora-accent-soft)" : "transparent",
+                background: isSelected ? "var(--aurora-nav-active-bg, var(--aurora-chip))" : "transparent",
                 border: "1px solid",
-                borderColor: isSelected ? `color-mix(in srgb, ${m.color} 45%, transparent)` : "transparent",
+                borderColor: isSelected ? "var(--aurora-border-strong)" : "transparent",
                 borderRadius: 8,
                 padding: "5px 9px",
                 minHeight: 30,
                 fontSize: 11.5,
                 fontWeight: isSelected ? 600 : 500,
-                color: isSelected ? m.color : "var(--aurora-fg2)",
+                color: isSelected ? "var(--aurora-nav-active-fg, var(--aurora-fg1))" : "var(--aurora-fg2)",
                 cursor: configLocked ? "default" : "pointer",
-                transition: "all 0.15s ease",
+                transition: "background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease",
                 whiteSpace: "nowrap",
                 flexShrink: 0,
               }}
@@ -189,7 +182,7 @@ export function AskModeSelectorBar({
                 <Icon
                   name={m.icon || "sparkles"}
                   size={12.5}
-                  style={{ color: isSelected ? m.color : "var(--aurora-fg3)" }}
+                  style={{ color: isSelected ? "var(--aurora-nav-active-fg, var(--aurora-fg1))" : "var(--aurora-fg3)" }}
                 />
               )}
               <span>{m.label}</span>

@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { CollectorConfig } from "../src/config.js";
@@ -581,11 +581,10 @@ describe("Stream chunk WS batching & Quotas probe optimizations", () => {
   it("readCodexRateLimits caches for 15 minutes when !force, probes fresh on force:true, and invalidates via invalidateCodexRateLimitsCache", async () => {
     const dir = tempDir("memento-codex-ttl-");
     const countFile = join(dir, "spawns.txt");
-    const bin = join(dir, "codex");
+    const script = join(dir, "fake-codex.mjs");
     writeFileSync(
-      bin,
-      `#!/usr/bin/env node
-import { appendFileSync } from "node:fs";
+      script,
+      `import { appendFileSync } from "node:fs";
 appendFileSync(${JSON.stringify(countFile)}, "1\\n");
 let buf = "";
 process.stdin.on("data", (c) => {
@@ -601,7 +600,13 @@ process.stdin.on("data", (c) => {
 `,
       "utf8",
     );
-    if (process.platform !== "win32") chmodSync(bin, 0o755);
+    const bin = process.platform === "win32" ? join(dir, "codex.cmd") : join(dir, "codex");
+    if (process.platform === "win32") {
+      writeFileSync(bin, `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`, "utf8");
+    } else {
+      writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, "utf8");
+      chmodSync(bin, 0o755);
+    }
     process.env.MEMENTO_CODEX_BIN = bin;
     resetCodexRateLimits();
 
@@ -678,7 +683,7 @@ describe("Long-task & sync edge-case hardening", () => {
     // Wrap fake-acp-agent so it also emits a stderr progress line during turn
     writeFileSync(
       stderrAgent,
-      `process.stderr.write("tool-progress-stderr\\n");\nawait import(${JSON.stringify(FAKE_ACP)});\n`,
+      `process.stderr.write("tool-progress-stderr\\n");\nawait import(${JSON.stringify(pathToFileURL(FAKE_ACP).href)});\n`,
       "utf8",
     );
 
@@ -813,11 +818,15 @@ describe("Long-task & sync edge-case hardening", () => {
     };
 
     // Fake codex binary so resolveAgentExecutable succeeds and reaches fetchCodexSession
-    const fakeCodex = join(dir, "codex");
-    writeFileSync(fakeCodex, "#!/bin/sh\necho should-not-run\n", "utf8");
-    if (process.platform !== "win32") chmodSync(fakeCodex, 0o755);
+    const fakeCodex = process.platform === "win32" ? join(dir, "codex.cmd") : join(dir, "codex");
+    if (process.platform === "win32") {
+      writeFileSync(fakeCodex, "@echo off\r\necho should-not-run\r\n", "utf8");
+    } else {
+      writeFileSync(fakeCodex, "#!/bin/sh\necho should-not-run\n", "utf8");
+      chmodSync(fakeCodex, 0o755);
+    }
     const prevPath = process.env.PATH;
-    process.env.PATH = `${dir}:${prevPath ?? ""}`;
+    process.env.PATH = `${dir}${delimiter}${prevPath ?? ""}`;
     resetExecutionEnvironmentCache();
     try {
       const t0 = Date.now();

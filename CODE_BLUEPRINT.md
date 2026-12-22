@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `4f641fff` · Updated: `2026-12-21`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `f16e5c27` · Updated: `2026-12-22`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 406 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 404 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `4f641fff` (2026-12-21): chore(security): 修正 .gitleaks.toml 白名单语法并清理忽略文件注释示例与测试占位符
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-RUN`, `T-COMPACT`, `F-ASK`, `F-RESUME`, `F-STOP`, `F-DELETE`, `F-CLIENT-UPGRADE`, `F-BLUEPRINT`
+- 最近改动 (Latest): `f16e5c27` (2026-12-22): perf(memento): 全栈二次深度优化与安全加固（流式防 OOM/远程执行补漏/PG 迁移 017 热点索引与 HOT、Web 去 sharp 19MB/去长会话 O(N²)/去重复请求、桌面包减重 60MB+/免 handoff 冷启、移动断网自愈/省电/AP
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-COMPACT`, `F-ASK`, `F-RESUME`, `F-STOP`, `F-DELETE`, `F-BLUEPRINT`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -30,9 +30,9 @@
 | 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L639-L718 |
 | 7. CI/CD Pipelines, Code Hotspots & Test Suites | L720-L771 |
 | 8. Development & Verification Commands | L773-L790 |
-| 9. Recent Architectural Evolutions | L792-L798 |
-| 10. Key Environment Variables & Configuration | L800-L812 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L814-L821 |
+| 9. Recent Architectural Evolutions | L792-L799 |
+| 10. Key Environment Variables & Configuration | L801-L813 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L815-L823 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -759,16 +759,16 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`packages/daemon/assets/agy_acp.mjs`](packages/daemon/assets/agy_acp.mjs) (11 commits)
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (9 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (10 commits)
+- [`packages/daemon/assets/agy_acp.mjs`](packages/daemon/assets/agy_acp.mjs) (10 commits)
+- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (9 commits)
 - [`CHANGELOG.md`](CHANGELOG.md) (8 commits)
-- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (8 commits)
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (8 commits)
+- [`packages/server/test/ask-turns-table.test.ts`](packages/server/test/ask-turns-table.test.ts) (8 commits)
+- [`apps/web/src/components/ask/useAskWorkspaceCascade.ts`](apps/web/src/components/ask/useAskWorkspaceCascade.ts) (7 commits)
+- [`packages/daemon/assets/acp_runner.mjs`](packages/daemon/assets/acp_runner.mjs) (7 commits)
 - [`packages/daemon/src/task-runner.ts`](packages/daemon/src/task-runner.ts) (7 commits)
-- [`packages/server/src/routes/ask.ts`](packages/server/src/routes/ask.ts) (7 commits)
-- [`packages/server/src/services/ask-store.ts`](packages/server/src/services/ask-store.ts) (7 commits)
-- [`packages/server/test/ask-turns-table.test.ts`](packages/server/test/ask-turns-table.test.ts) (7 commits)
-- [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) (6 commits)
+- [`packages/server/db/schema.sql`](packages/server/db/schema.sql) (7 commits)
 
 ## 8. Development & Verification Commands
 
@@ -791,6 +791,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `f16e5c27` (2026-12-22): perf(memento): 全栈二次深度优化与安全加固（流式防 OOM/远程执行补漏/PG 迁移 017 热点索引与 HOT、Web 去 sharp 19MB/去长会话 O(N²)/去重复请求、桌面包减重 60MB+/免 handoff 冷启、移动断网自愈/省电/APK 压缩、Daemon 去 304 磁盘风暴/流式合帧与 CI 提速），准备 v1.0.235
 - `4f641fff` (2026-12-21): chore(security): 修正 .gitleaks.toml 白名单语法并清理忽略文件注释示例与测试占位符
 - `9532b0e3` (2026-12-21): perf(memento): 全栈 P0/P1 深度优化与安全加固（PG 热点索引/清理死循环与 20ms 查库、SSE 背压、git-review 安全守卫、AskPage 轮询/Web-Mobile 桥接/按需拆包、桌面更新保护与静默自启、移动通知修复与 R8 压缩、Daemon 第三方额度/同步与 CI 加速），准备 v1.0.234
 - `43bd5490` (2026-12-21): fix(daemon): 修复 Antigravity ACP 后台任务终态误判（信任 ACP 实时终态、识别 TimerCondition 静默取消与服务重启清空），准备 v1.0.233
@@ -818,6 +819,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `f16e5c27` perf(memento): 全栈二次深度优化与安全加固（流式防 OOM/远程执行补漏/PG 迁移 017 热点索引与 HOT、Web 去 sharp 19MB → `T-COMPACT`, `F-ASK`, `F-RESUME`, `F-STOP`, `F-DELETE`, `F-BLUEPRINT`, `R-STOP-ALL-AGENTS`, `R-ISLAND-CLEANUP`, `R-MULTI-DEVICE-STABLE`, `R-WS-BIG-UNTRACKED`, `R-BIZ-AUTO`, `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-WS-EXEC-STOP`, `R-WS-EXEC-REMIND`, `R-SESSION-TIMELINE`, `R-CONFIG-LOCK`, `R-DELETE-GONE-EVERYWHERE`, `R-CLAUDE-TUI-SYNC`, `R-APP-NAME`, `R-TURN-SLIM`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-EXEC-KEY-PER-SERVER`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-INJECTED-NOT-USER`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-CONTEXT-BAR`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-PUSH-PUBLIC-ONLY`, `R-GZIP-UPLOAD`, `R-DOCS-WRITE-LIGHT`, `R-NO-CONFIGMAP-HOTFIX`, `R-ALL-TYPESCRIPT`, `R-LOGIN-PERSIST`, `R-THINKING-FULL`, `R-ASK-ANY-ATTACHMENT`, `R-ALL-AGENTS-BIDIRECTIONAL`, `R-CONV-PIN-INSTANT`, `R-TIMELINE-RENDERABLE-ROWS`, `R-OFFLINE-RECOVERY`, `R-DAEMON-EVENT-PATH-MCP`, `R-SERVER-SWITCH-NO-BROWSER-LOOP`, `R-ASK-TURNS-TABLE`, `R-ASK-ESC-NO-STOP`, `R-STREAM-REPLAY-ANCHOR`, `S-CONV-LIST`, `S-AGENT-SESSION`, `S-CLIENT-VERSION`
 - `9532b0e3` perf(memento): 全栈 P0/P1 深度优化与安全加固（PG 热点索引/清理死循环与 20ms 查库、SSE 背压、git-review 安全守卫、 → `T-RUN`, `T-COMPACT`, `F-ASK`, `F-RESUME`, `F-STOP`, `F-DELETE`, `F-CLIENT-UPGRADE`, `F-BLUEPRINT`, `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-WS-EXEC-STOP`, `R-RUN-OUTLIVES-PAGE`, `R-RESTORE-CONFIG`, `R-CONFIG-LOCK`, `R-DELETE-GONE-EVERYWHERE`, `R-CLAUDE-RESUME-IN-PLACE`, `R-NEWCHAT-WORKS`, `R-UPGRADE-SAFE`, `R-APP-NAME`, `R-AUTO-UPDATE-IDLE`, `R-REPLY-RULES-LAST`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-EXEC-KEY-PER-SERVER`, `R-SESSION-HISTORY`, `R-MEMORY-NO-STALE-FACT`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-AUTO-DEVICE`, `R-AI-TARGET-DEVICE`, `R-PG-TIMESTAMPS`, `R-DEVICE-RECONNECT-WAIT`, `R-RUN-NOT-COPIED-MIDWAY`, `R-RUN-STALL-ENDS`, `R-HANDOVER-ADOPTED`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-GZIP-UPLOAD`, `R-STANDALONE-PHONE-QR`, `R-CODE-BLUEPRINT-NAME`, `R-USER-BLUEPRINT-BUSINESS`, `R-DOCS-WRITE-LIGHT`, `R-CI-KUSTOMIZE-PINNED`, `R-DEPLOY-AFTER-CI`, `R-DEPLOY-BUMP-RACE`, `R-ALL-TYPESCRIPT`, `R-SELF-EVOLVE`, `R-LOGIN-PERSIST`, `R-MAC-TRAY`, `R-ASK-ANY-ATTACHMENT`, `R-MEDIA-VIEW`, `R-PERSONA-ONBOARD`, `R-WECHAT-DRAFT`, `R-ALL-AGENTS-BIDIRECTIONAL`, `R-CONV-PIN-INSTANT`, `R-OFFLINE-RECOVERY`, `R-STANDALONE-DISCOVERY-SYNC`, `R-SERVER-SECURITY-HARDENING`, `R-DAEMON-EVENT-PATH-MCP`, `R-CLIENT-HARDENING-20261209`, `R-SERVER-SWITCH-NO-BROWSER-LOOP`, `R-ASK-TURNS-TABLE`, `R-FULLSTACK-HARDENING-20261213`, `R-WIN-NO-CONSOLE-FLASH`, `R-ASK-ESC-NO-STOP`, `R-STREAM-REPLAY-ANCHOR`, `R-BUSINESS-CHECKED`, `S-CONV-LIST`, `S-RUN-STATE`, `S-DEVICE-CONNECTION`, `S-CLIENT-VERSION`
 
 ---

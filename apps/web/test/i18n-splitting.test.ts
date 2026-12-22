@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import zhCN from "../src/lib/i18n/zh-CN";
 import enUS from "../src/lib/i18n/en-US";
+import { locales, zhCN as exportedZhCN, enUS as exportedEnUS } from "../src/lib/i18n/locales-sync";
 import {
   DEFAULT_LOCALE,
   I18nProvider,
@@ -14,11 +15,8 @@ import {
   getLoadedTranslations,
   getSyncTranslations,
   loadTranslations,
-  locales,
   resetLocaleCacheForTests,
   useI18n,
-  zhCN as exportedZhCN,
-  enUS as exportedEnUS,
 } from "../src/lib/i18n";
 
 import zhCommon from "../src/lib/i18n/zh-CN/common";
@@ -130,13 +128,16 @@ describe("i18n modular domain slices & lazy locale loading", () => {
     expect(getLoadedTranslations("en-US")).toBe(first);
     expect(getSyncTranslations("en-US")).toBe(first);
 
-    // Guard: runtime loader/provider and ClientLayout must never statically import en-US
+    // Guard: runtime barrel/loader/provider and ClientLayout must never statically import en-US or locales-sync
+    const indexSrc = readFileSync(join(__dirname, "../src/lib/i18n/index.ts"), "utf8");
     const loaderSrc = readFileSync(join(__dirname, "../src/lib/i18n/loader.ts"), "utf8");
     const providerSrc = readFileSync(join(__dirname, "../src/lib/i18n/provider.tsx"), "utf8");
     const layoutSrc = readFileSync(join(__dirname, "../src/app/client-layout.tsx"), "utf8");
     expect(loaderSrc).toContain('import("./en-US")');
-    expect(loaderSrc).not.toMatch(/^import\s+.*["']\.\/en-US["']/m);
-    expect(providerSrc).not.toMatch(/^import\s+.*["']\.\/en-US["']/m);
+    expect(indexSrc).not.toMatch(/locales-sync|en-US/);
+    expect(indexSrc).not.toMatch(/^(?:import|export)\s+(?!type\b).*["']\.\/zh-CN["']/m);
+    expect(loaderSrc).not.toMatch(/^import\s+(?!type\b).*["']\.\/(?:en-US|zh-CN)["']/m);
+    expect(providerSrc).not.toMatch(/^import\s+(?!type\b).*["']\.\/(?:en-US|zh-CN)["']/m);
     expect(layoutSrc).not.toMatch(/locales\b/);
   });
 

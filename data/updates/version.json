@@ -1,7 +1,8 @@
 {
   "version": "1.0.236",
   "title": "Memento v1.0.236",
-  "release_notes": "1) 全站设计系统、排版与三套皮肤商业级精修：将 .prose 收进 Tailwind v4 @layer components 修复移动端标题压扁与代码块圆角穿帮，全链路统一 14px 正文字号与 QuestionPrompt 字号层级；修复三套皮肤（Aurora/Arc/Baseline）明暗 WCAG AA 对比度与 Word 深色预览黑字压深底；移除品牌彩虹渐变与全部残留文本符号图标，补齐浅/深双色代码高亮与 Diff 语法着色。\n2) /ask 问答工作台质感跃升与多页一致性收敛：重构底部 Composer 视觉重心（输入框居上主导 + 单行幽灵工具栏）并精简顶栏操作去重额度展示；助手回复改为干净画布消除多层框套框并收敛至 860px 最佳阅读宽，放开长思考 800px 内部滚动跳动；消除 21 个页面手机端重复双标题、统一容器宽度、补齐 7 个高频路由骨架屏与多处 Markdown 渲染。\n3) 移动端 390px 完美适配与双端原生壳接缝收口：打通 Web-Mobile 全屏/弹窗 data-overlay 桥接（打开全屏视频/图片/文档与抽屉时自动隐藏底部 TabBar 并压暗状态栏），修复 4 个底部抽屉避让、3 处注入 CSS 冲突、390px 长路径/日历/画像溢出与平板悬停隐身按钮；移动端持久化主题快照与深色 #191D2A 接缝对齐，桌面端启动/离线静态页与窗口底色同步三套皮肤明暗消除闪屏并修复 Windows 窄窗标题栏高度。",
+  "release_notes_version": "1.0.237",
+  "release_notes": "1) 自进化大脑与检索质量收官：将每周检索自动调权正式接入线上检索主路径与语义缓存键，解除常驻画像自动发布 03:00/04:10 永久 24h 冷却死锁并跳过静默日夜间 LLM 重建；补齐个人向量配置、画像发布全量清缓存与改写记忆置空旧向量；修复 /api/search 按 ts_rank 排序、fulltext 零命中缓存、核心记忆单 SQL 算余弦与蓝图并发冷建。\n2) 多机协作稳定性与长尾延迟压平：修复协作计划滚动交接按 chunk 查库、硬墙钟超时与丢失集群保护锁；为 /api/public/stats 与 /api/system/update 预签名 302 / yaml 补齐短时 Redis 缓存；/api/ingest/discovery 增加哈希短路，Daemon 能力上报签名去重并收窄单用户清缓存，消除会话详情重复查库；加固 SSE cancel 及时 abort、滚动交接先 flush 再广播与 AsyncQueue 永不丢终态事件。\n3) 全端体验收口与极致瘦身：拆分公开路由与登录态 Shell 及按域 i18n（公开页首屏 JS 再降 21%-35%），剔除桌面端 4.1MB 冗余宣传图与 2.27MB 未使用 Mermaid 布局块；修复宽屏新会话空白菜单、Cmd+K 新建会话失效、InlineMarkdown 误伤双下划线标识符、ConfirmDialog 中文输入法误提交与 AskComposer 桌面聚焦滚底；补齐全站 15 个弹窗焦点闭环、5 个弹窗移动端遮罩联动、ActiveRunsMonitor 徽标、Header 英文国际化与 /plans 路由保活。",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.236-win-x64.zip",

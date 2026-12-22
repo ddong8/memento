@@ -28,10 +28,11 @@ vi.mock("@/lib/auth-context", () => ({
 }));
 vi.mock("@/lib/i18n", async () => {
   const actual = await vi.importActual<typeof import("../src/lib/i18n")>("../src/lib/i18n");
+  const { locales } = await import("../src/lib/i18n/locales-sync");
   return {
     ...actual,
-    locales: { "zh-CN": { label: "中文", translations: actual.locales["zh-CN"].translations }, "en-US": { label: "English", translations: actual.locales["en-US"].translations } },
-    useI18n: () => ({ locale: "zh-CN", setLocale: vi.fn(), t: actual.locales["zh-CN"].translations }),
+    locales: { "zh-CN": { label: "中文", translations: locales["zh-CN"].translations }, "en-US": { label: "English", translations: locales["en-US"].translations } },
+    useI18n: () => ({ locale: "zh-CN", setLocale: vi.fn(), t: locales["zh-CN"].translations }),
   };
 });
 vi.mock("@/lib/theme-context", () => ({

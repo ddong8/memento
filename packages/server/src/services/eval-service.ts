@@ -10,7 +10,15 @@ import { withoutNul, type Db } from "../db/client";
 import { documents, evalCases, evalRuns, sessionReviews, skills, userMemories, users } from "../db/pulled/schema";
 import { pgToIso, pgMs } from "../pytime";
 import { callPlainChat } from "./ai-provider";
-import { DEFAULT_SEARCH_MAX_TOKENS, retrieveMemoryPassages, RRF_K, TOP_K } from "./ask-retrieval";
+import {
+  DEFAULT_SEARCH_MAX_TOKENS,
+  resolveUserRetrievalTuning,
+  RETRIEVAL_WEIGHT_MAX,
+  RETRIEVAL_WEIGHT_MIN,
+  retrieveMemoryPassages,
+  RRF_K,
+  TOP_K,
+} from "./ask-retrieval";
 import { safeJsonLoads } from "./dreaming-core";
 import { cleanUserVoice, EMBEDDED_CONTEXT_RE, SUBAGENT_PATH_REGEX } from "./dreaming-voice";
 import { CHUNK_COUNT_PENALTY, POOL_MIN, POOL_PER_DOC, resolveUserEmbeddingSettings } from "./embedding";
@@ -33,8 +41,7 @@ const MIN_EVIDENCE = 8;
 const STALE_REBUILD = 0.2;
 export const SET_MAX_AGE_DAYS = 14;
 export const NEW_DOCS_REFRESH_MIN = 25;
-export const RETRIEVAL_WEIGHT_MIN = 0.65;
-export const RETRIEVAL_WEIGHT_MAX = 1.45;
+export { resolveUserRetrievalTuning, RETRIEVAL_WEIGHT_MAX, RETRIEVAL_WEIGHT_MIN };
 export const RETRIEVAL_WEIGHT_STEP = 0.12;
 const GENERATED_CATEGORIES = ["discovery", "history", "config", "extension"];
 const SPEAKER_RE = /^\s*(?:用户|AI)[：:]\s*/;
@@ -420,6 +427,7 @@ export async function buildSet(
 function evalConfig(settings: Settings, user?: UserRow) {
   const emb = resolveUserEmbeddingSettings(settings, user);
   const rr = resolveUserRerankSettings(emb, user);
+  const tuning = resolveUserRetrievalTuning(user);
   return {
     rrf_k: RRF_K,
     top_k: TOP_K,
@@ -428,6 +436,7 @@ function evalConfig(settings: Settings, user?: UserRow) {
     semantic_pool: { min: POOL_MIN, per_doc: POOL_PER_DOC },
     chunk_count_penalty: CHUNK_COUNT_PENALTY,
     common_term_share: COMMON_TERM_SHARE,
+    retrieval_tuning: tuning,
     scoring: "any_holder",
     embedding: emb.embeddingModel || "bge-m3",
     rerank_enabled: isRerankConfigured(rr),
@@ -612,22 +621,6 @@ export function autoTuneRetrievalEnabled(user: Pick<UserRow, "proactiveSettings"
       ? (user.proactiveSettings as Record<string, unknown>)
       : {};
   return s.auto_tune_retrieval !== false;
-}
-
-export function resolveUserRetrievalTuning(user?: Pick<UserRow, "proactiveSettings"> | null): { kwWeight: number; semWeight: number } {
-  const s =
-    user?.proactiveSettings && typeof user.proactiveSettings === "object" && !Array.isArray(user.proactiveSettings)
-      ? (user.proactiveSettings as Record<string, unknown>)
-      : {};
-  if (s.auto_tune_retrieval === false) return { kwWeight: 1, semWeight: 1 };
-  const rt = s.retrieval_tuning && typeof s.retrieval_tuning === "object" && !Array.isArray(s.retrieval_tuning)
-    ? (s.retrieval_tuning as Record<string, unknown>)
-    : null;
-  if (!rt) return { kwWeight: 1, semWeight: 1 };
-  return {
-    kwWeight: clampWeight(Number(rt.kwWeight ?? 1)),
-    semWeight: clampWeight(Number(rt.semWeight ?? 1)),
-  };
 }
 
 export function describeRetrievalTuning(user?: Pick<UserRow, "proactiveSettings"> | null): {

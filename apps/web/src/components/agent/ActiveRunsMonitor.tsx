@@ -9,9 +9,13 @@ import { useAuth } from "@/lib/auth-context";
 import { sendLocalNotification } from "@/lib/native-notify";
 import { onLiveEvent, onLiveStatus, useLiveConnected } from "@/lib/live-events";
 import { ACTIVE_CHAT_CHANGE_EVENT, readLastAskConversationId, setLastAskConversationId } from "@/lib/ask/last-conversation";
+import { ACP_MODES } from "@/lib/ask/agent-modes";
 import { broadcastActiveRunsUpdate } from "@/lib/ask/active-runs-sync";
 import { postNativeLiveActivityBridge } from "@/lib/ask/live-activity";
 import { fmt, useI18n } from "@/lib/i18n";
+import zhAsk from "@/lib/i18n/zh-CN/ask";
+import { useDialogFocusTrap } from "@/lib/dialog-focus-trap";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 const MAX_TRACKED_RUN_ENTRIES = 200;
@@ -45,7 +49,7 @@ function addBoundedDismissed(prev: Set<string>, id: string): Set<string> {
 export default function ActiveRunsMonitor() {
   const { token } = useAuth();
   const { t } = useI18n();
-  const ar = t.activeRuns;
+  const ar = t.activeRuns?.runningChip ? t.activeRuns : zhAsk.activeRuns;
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -106,6 +110,7 @@ export default function ActiveRunsMonitor() {
   const [dismissedNotificationIds, setDismissedNotificationIds] = useState<Set<string>>(new Set());
   const [notifyingConvIds, setNotifyingConvIds] = useState<Set<string>>(new Set());
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const updateSize = () => {
@@ -662,6 +667,22 @@ export default function ActiveRunsMonitor() {
     return true;
   });
   const showFloatingDock = unobservedActiveRuns.length > 0;
+  const mobileSheetOpen = showFloatingDock && isMobile && !collapsed;
+  useMobileOverlay(mobileSheetOpen);
+  useDialogFocusTrap(panelRef, mobileSheetOpen);
+
+  useEffect(() => {
+    if (!showFloatingDock || collapsed) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setCollapsed(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showFloatingDock, collapsed]);
+
   // The sidebar is always shown from lg up: the dock sits in it there
   const docked = isWide;
   // A collapsed sidebar is 68px wide: just the pulsing dot
@@ -745,7 +766,7 @@ export default function ActiveRunsMonitor() {
 
   // Mode badge stylings (theme-aware across light and dark modes)
   const getModeBadge = (mode?: string | null) => {
-    const m = (mode || "ai").toLowerCase();
+    const m = (mode || "ai").trim().toLowerCase();
     if (m === "claude") {
       return {
         label: "Claude",
@@ -773,12 +794,53 @@ export default function ActiveRunsMonitor() {
         icon: "rocket",
       };
     }
+    if (m === "workbuddy") {
+      return {
+        label: "WorkBuddy",
+        bgColor: "color-mix(in srgb, #10B981 14%, transparent)",
+        borderColor: "color-mix(in srgb, #10B981 32%, transparent)",
+        textColor: "#10B981",
+        icon: "sparkles",
+      };
+    }
+    if (m === "shell") {
+      return {
+        label: "Shell",
+        bgColor: "var(--aurora-chip)",
+        borderColor: "var(--aurora-border-strong)",
+        textColor: "var(--aurora-fg2)",
+        icon: "terminal",
+      };
+    }
     if (m === "agent") {
       return {
         label: "Agent",
         bgColor: "var(--aurora-warn-soft)",
         borderColor: "color-mix(in srgb, var(--aurora-warn) 32%, transparent)",
         textColor: "var(--aurora-warn)",
+        icon: "sparkles",
+      };
+    }
+    const acp = ACP_MODES.find((item) => item.id === m);
+    if (acp) {
+      return {
+        label: acp.label,
+        bgColor: `color-mix(in srgb, ${acp.color} 14%, transparent)`,
+        borderColor: `color-mix(in srgb, ${acp.color} 32%, transparent)`,
+        textColor: acp.color,
+        icon: "sparkles",
+      };
+    }
+    if (m && m !== "ai" && m !== "rag") {
+      const customLabel = m
+        .split(/[-_]+/)
+        .map((part) => (part ? part[0]!.toUpperCase() + part.slice(1) : ""))
+        .join(" ");
+      return {
+        label: customLabel,
+        bgColor: "var(--aurora-accent-soft)",
+        borderColor: "var(--aurora-accent-border)",
+        textColor: "var(--aurora-accent)",
         icon: "sparkles",
       };
     }
@@ -864,6 +926,16 @@ export default function ActiveRunsMonitor() {
         </div>
       )}
 
+      {/* Mobile expanded sheet backdrop */}
+      {mobileSheetOpen && (
+        <div
+          data-testid="active-runs-backdrop"
+          aria-hidden="true"
+          onClick={() => setCollapsed(true)}
+          className="fixed inset-0 z-40 bg-black/45 backdrop-blur-[2px]"
+        />
+      )}
+
       {/* 2. Active Runs Floating Dock (右侧靠中间垂直居中，零功能冲突，单手大拇指舒适区) */}
       {showFloatingDock && (
         <div
@@ -908,9 +980,10 @@ export default function ActiveRunsMonitor() {
               docked ? (
                 // Sidebar docked card: opaque theme surface, strict width containment, 2-row compact layout so timer/count
                 // and "展开" never push past the sidebar border.
-                <div
+                <button
+                  type="button"
                   onClick={() => setCollapsed(false)}
-                  className={`cursor-pointer border rounded-xl overflow-hidden box-border transition-colors duration-150 group hover:border-[var(--aurora-accent)]/50 ${
+                  className={`cursor-pointer text-left border rounded-xl overflow-hidden box-border transition-colors duration-150 group hover:border-[var(--aurora-accent)]/50 ${
                     iconOnly ? "h-9 w-10 flex items-center justify-center p-0" : "w-full px-2.5 py-2 flex flex-col gap-1.5"
                   }`}
                   style={{
@@ -919,7 +992,6 @@ export default function ActiveRunsMonitor() {
                     boxShadow: "var(--aurora-card-shadow)",
                     color: "var(--aurora-fg1)",
                   }}
-                  role="button"
                   aria-label={ar.expandAria}
                   data-testid="active-runs-chip"
                 >
@@ -977,10 +1049,11 @@ export default function ActiveRunsMonitor() {
                       </div>
                     </>
                   )}
-                </div>
+                </button>
               ) : (
                 // Mobile / floating pill: opaque surface in both light and dark themes
-                <div
+                <button
+                  type="button"
                   onClick={() => setCollapsed(false)}
                   className="cursor-pointer flex items-center gap-1.5 px-3 py-1.5 border shadow-lg transition-transform duration-150 hover:scale-[1.02] group rounded-full ml-auto max-w-full overflow-hidden box-border"
                   style={{
@@ -989,7 +1062,6 @@ export default function ActiveRunsMonitor() {
                     boxShadow: "var(--aurora-card-shadow-hover)",
                     color: "var(--aurora-fg1)",
                   }}
-                  role="button"
                   aria-label={ar.expandAria}
                   data-testid="active-runs-chip"
                 >
@@ -1027,10 +1099,14 @@ export default function ActiveRunsMonitor() {
                   >
                     {compactMobile ? null : ar.expand} <Icon name="chevron_down" size={12} />
                   </span>
-                </div>
+                </button>
               )
             ) : (
               <div
+                ref={panelRef}
+                role={mobileSheetOpen ? "dialog" : undefined}
+                aria-modal={mobileSheetOpen ? "true" : undefined}
+                aria-label={ar.runningPanelTitle}
                 className="rounded-2xl border shadow-2xl overflow-hidden w-full flex flex-col"
                 style={{
                   background: "var(--aurora-surface-solid)",

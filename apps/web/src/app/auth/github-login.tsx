@@ -7,7 +7,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useI18n } from "@/lib/i18n";
 import { Btn } from "@/components/aurora/primitives";
-import { getApiBase } from "@/lib/api-client";
+import { getApiBase } from "@/lib/server-endpoint";
 import { logWebDiag } from "@/lib/diag-log";
 
 /** Inline GitHub mark — not part of the aurora Icon set. */

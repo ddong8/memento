@@ -8,7 +8,7 @@ import { useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
 import { MementoMark } from "@/components/aurora/MementoMark";
 import { Btn, Glass, GhostInput } from "@/components/aurora/primitives";
-import { getApiBase, openServerSwitchModal } from "@/lib/api-client";
+import { getApiBase, openServerSwitchModal } from "@/lib/server-endpoint";
 import { desktop } from "@/lib/desktop";
 import { logWebDiag } from "@/lib/diag-log";
 import { GithubLoginSection, SsoLoginButton, useAuthOptions, useOauthErrorMessage } from "../github-login";

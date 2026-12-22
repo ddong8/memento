@@ -2,13 +2,13 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { api, invalidateApiCache, UserInfo } from "./api-client";
+import { authApi } from "./api/auth";
+import { invalidateApiCache } from "./api/http";
+import type { UserInfo } from "./api-types";
 import { clearRegisteredAskCaches } from "./ask/cache-reset";
 import { desktop } from "./desktop";
 import { logWebDiagIfUnexpected } from "./diag-log";
-import { resetLiveEvents, wakeLiveEvents } from "./live-events";
 import { clearMediaTicket, ensureMediaTicket, startMediaTicketRenewal } from "./media-ticket";
-import { startNotificationFeedPoller } from "./native-notify";
 import {
   _getToken,
   clearStoredRefreshToken,
@@ -20,6 +20,22 @@ import {
 } from "./server-endpoint";
 import { clearVideoCache } from "./video-cache";
 
+function resetLiveEventsLazy(): void {
+  void import("./live-events")
+    .then((mod) => mod.resetLiveEvents())
+    .catch((err) => {
+      logWebDiagIfUnexpected("auth-context:reset-live-events", err);
+    });
+}
+
+function wakeLiveEventsLazy(): void {
+  void import("./live-events")
+    .then((mod) => mod.wakeLiveEvents())
+    .catch((err) => {
+      logWebDiagIfUnexpected("auth-context:wake-live-events", err);
+    });
+}
+
 /**
  * Flush all user-scoped in-memory caches, ETag tables, live SSE connections,
  * Ask local snapshots, refresh tokens, scoped media tickets, and video cache entries
@@ -29,7 +45,7 @@ export function resetUserSessionState(): void {
   clearStoredRefreshToken();
   clearMediaTicket();
   invalidateApiCache();
-  resetLiveEvents();
+  resetLiveEventsLazy();
   clearRegisteredAskCaches();
   void clearVideoCache();
 }
@@ -148,7 +164,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return subscribeAuthSessionChange((event) => {
       if (event.type === "refreshed") {
         setToken(event.accessToken);
-        wakeLiveEvents();
+        wakeLiveEventsLazy();
         return;
       }
       setUser(null);
@@ -185,7 +201,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (!storedRefresh) return;
           const refreshed = await trySingleFlightRefresh();
           if (refreshed.status === "refreshed" && refreshed.accessToken) {
-            const me = await api.getMe(refreshed.accessToken);
+            const me = await authApi.getMe(refreshed.accessToken);
             setUser(me);
             setToken(refreshed.accessToken);
             void ensureMediaTicket(refreshed.accessToken);
@@ -197,7 +213,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
 
         try {
-          const me = await api.getMe(token);
+          const me = await authApi.getMe(token);
           setUser(me);
           const activeToken = _getToken() || token;
           if (activeToken !== token) {
@@ -207,7 +223,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
           // Sliding window: ask the server for a fresh JWT + refresh token on every app
           // mount so active users stay logged in indefinitely. Best-effort — /me already succeeded.
-          api.refreshToken(activeToken, getStoredRefreshToken() ?? undefined)
+          authApi.refreshToken(activeToken, getStoredRefreshToken() ?? undefined)
             .then((res) => {
               persistRefreshed(res.access_token, res.refresh_token, activeToken);
             })
@@ -226,10 +242,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const storedRefresh = getStoredRefreshToken();
           if (storedRefresh) {
             try {
-              const refreshed = await api.refreshToken(token, storedRefresh);
+              const refreshed = await authApi.refreshToken(token, storedRefresh);
               if (refreshed.access_token) {
                 persistRefreshed(refreshed.access_token, refreshed.refresh_token, token);
-                const me = await api.getMe(refreshed.access_token);
+                const me = await authApi.getMe(refreshed.access_token);
                 setUser(me);
                 return;
               }
@@ -261,7 +277,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!token) return;
     const id = setInterval(() => {
       const activeToken = _getToken() || token;
-      api.refreshToken(activeToken, getStoredRefreshToken() ?? undefined)
+      authApi.refreshToken(activeToken, getStoredRefreshToken() ?? undefined)
         .then((res) => {
           if (res.access_token && res.access_token !== activeToken) {
             localStorage.setItem("dr_token", res.access_token);
@@ -289,8 +305,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Start real-time local native notification feed listener across all pages
   useEffect(() => {
     if (!user) return;
-    const stopPoller = startNotificationFeedPoller();
-    return () => stopPoller();
+    let cancelled = false;
+    let stopPoller: (() => void) | undefined;
+    void import("./native-notify")
+      .then((mod) => {
+        if (cancelled) return;
+        stopPoller = mod.startNotificationFeedPoller();
+      })
+      .catch((err) => {
+        logWebDiagIfUnexpected("auth-context:start-notify-poller", err);
+      });
+    return () => {
+      cancelled = true;
+      stopPoller?.();
+    };
   }, [user]);
 
   // Redirect to login if not authenticated and not on a public page.
@@ -312,15 +340,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [loading, token, pathname, router]);
 
   const login = useCallback(async (email: string, password: string) => {
-    const res = await api.login(email, password);
+    const res = await authApi.login(email, password);
     resetUserSessionState();
     localStorage.setItem("dr_token", res.access_token);
     if (res.refresh_token) {
       setStoredRefreshToken(res.refresh_token);
     }
     void ensureMediaTicket(res.access_token);
-    wakeLiveEvents();
-    const me = await api.getMe(res.access_token);
+    wakeLiveEventsLazy();
+    const me = await authApi.getMe(res.access_token);
     // Desktop hand-off: start the local daemon via Electron IPC BEFORE flipping React auth state,
     // so auto-redirect effects on /auth/* never abort the IPC handoff or race ahead of daemon boot.
     await notifyDesktopSignedIn(me.collector_token);
@@ -336,8 +364,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setStoredRefreshToken(newRefreshToken);
     }
     void ensureMediaTicket(newToken);
-    wakeLiveEvents();
-    const me = await api.getMe(newToken);
+    wakeLiveEventsLazy();
+    const me = await authApi.getMe(newToken);
     await notifyDesktopSignedIn(me.collector_token);
     setUser(me);
     setMePending(false);
@@ -346,7 +374,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [setToken]);
 
   const register = useCallback(async (email: string, password: string, name?: string, inviteCode?: string) => {
-    const res = await api.register(email, password, name, inviteCode);
+    const res = await authApi.register(email, password, name, inviteCode);
     if (res && "refresh_token" in res && typeof res.refresh_token === "string" && res.refresh_token) {
       setStoredRefreshToken(res.refresh_token);
     }
@@ -356,7 +384,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(() => {
     const currentToken = token ?? getClientAuthToken();
     if (currentToken) {
-      void api.logout(currentToken).catch((err) => {
+      void authApi.logout(currentToken).catch((err) => {
         logWebDiagIfUnexpected("auth-context:logout", err);
       });
     }
@@ -371,7 +399,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refreshMe = useCallback(async () => {
     if (!token) return null;
     try {
-      const me = await api.getMe(token);
+      const me = await authApi.getMe(token);
       setUser(me);
       return me;
     } catch (err) {

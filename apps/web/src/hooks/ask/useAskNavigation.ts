@@ -10,6 +10,8 @@ export interface UseAskNavigationParams {
   activeConversationIdRef: MutableRefObject<string | null>;
   lastRestoredIdRef: MutableRefObject<string | null>;
   pendingScrollToBottomRef: MutableRefObject<boolean>;
+  startNewChatRef?: MutableRefObject<() => void>;
+  startNewChat?: () => void;
   getAskCache: () => CachedAskState | null;
   loadConversation: (
     id: string,
@@ -18,10 +20,27 @@ export interface UseAskNavigationParams {
   scrollConversationToBottom: (instant?: boolean) => void;
 }
 
+/** Strips `?new=1` from the active `/ask` URL via replaceState without touching dormant keep-alive routes. */
+export function stripAskNewQueryParam(): boolean {
+  if (typeof window === "undefined" || !window.location.pathname.startsWith("/ask")) return false;
+  try {
+    const parsed = new URL(window.location.href);
+    if (parsed.searchParams.get("new") !== "1") return false;
+    parsed.searchParams.delete("new");
+    const nextSearch = parsed.searchParams.toString();
+    const cleanUrl = `${parsed.pathname}${nextSearch ? `?${nextSearch}` : ""}${parsed.hash}`;
+    window.history.replaceState(null, "", cleanUrl);
+    return true;
+  } catch (err) {
+    logWebDiagIfUnexpected("useAskNavigation:stripAskNewQueryParam", err);
+    return false;
+  }
+}
+
 /**
  * Registers global zero-latency chat navigation hooks (`memento_switch_chat`,
- * `window.__memento_open_chat`, `window.__memento_navigate`) so notifications,
- * Dynamic Island taps, and the active runs dock jump straight into the open
+ * `memento:new-chat`, `window.__memento_open_chat`, `window.__memento_navigate`) so notifications,
+ * CommandPalette, Dynamic Island taps, and the active runs dock jump straight into the open
  * conversation without tearing down an active stream.
  */
 export function useAskNavigation({
@@ -30,11 +49,17 @@ export function useAskNavigation({
   activeConversationIdRef,
   lastRestoredIdRef,
   pendingScrollToBottomRef,
+  startNewChatRef,
+  startNewChat,
   getAskCache,
   loadConversation,
   scrollConversationToBottom,
 }: UseAskNavigationParams) {
   useEffect(() => {
+    const invokeStartNewChat = () => {
+      const fn = startNewChat ?? startNewChatRef?.current;
+      fn?.();
+    };
     // The conversation asked for is the one open here (back from the Dynamic Island, a notification,
     // the runs dock): a stream following its run stays, and the watchdog reconnects it only if it went
     // quiet. Reloading it tore the stream down and replayed the whole run.
@@ -84,6 +109,15 @@ export function useAskNavigation({
     };
     window.addEventListener("memento_switch_chat", handleSwitchChat);
 
+    const handleNewChat = () => {
+      invokeStartNewChat();
+    };
+    window.addEventListener("memento:new-chat", handleNewChat);
+
+    if (stripAskNewQueryParam()) {
+      invokeStartNewChat();
+    }
+
     const prevOpenChat = window.__memento_open_chat;
     const prevNavigate = window.__memento_navigate;
 
@@ -120,6 +154,24 @@ export function useAskNavigation({
       if (safePath === "/ask" || safePath.startsWith("/ask/") || safePath.startsWith("/ask?")) {
         try {
           const parsed = new URL(safePath, window.location.origin);
+          if (parsed.searchParams.get("new") === "1") {
+            parsed.searchParams.delete("new");
+            const nextSearch = parsed.searchParams.toString();
+            const cleanUrl = `${parsed.pathname}${nextSearch ? `?${nextSearch}` : ""}${parsed.hash}`;
+            if (!window.location.pathname.startsWith("/ask")) {
+              const pushFn = window.__memento_client_push;
+              if (typeof pushFn === "function") {
+                pushFn(cleanUrl);
+              } else {
+                window.location.href = safePath;
+                return;
+              }
+            } else {
+              window.history.replaceState(null, "", cleanUrl);
+            }
+            invokeStartNewChat();
+            return;
+          }
           const id = parsed.searchParams.get("id");
           if (id) {
             setLastAskConversationId(id);
@@ -164,6 +216,7 @@ export function useAskNavigation({
 
     return () => {
       window.removeEventListener("memento_switch_chat", handleSwitchChat);
+      window.removeEventListener("memento:new-chat", handleNewChat);
       if (window.__memento_open_chat === askOpenChat) {
         if (prevOpenChat) window.__memento_open_chat = prevOpenChat;
         else delete window.__memento_open_chat;
@@ -181,6 +234,8 @@ export function useAskNavigation({
     loadConversation,
     pendingScrollToBottomRef,
     scrollConversationToBottom,
+    startNewChat,
+    startNewChatRef,
     streamingRef,
   ]);
 }

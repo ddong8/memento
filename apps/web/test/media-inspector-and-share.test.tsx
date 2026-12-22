@@ -43,14 +43,15 @@ vi.mock("@/lib/sidebar-context", () => ({
 
 vi.mock("@/lib/i18n", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/lib/i18n")>();
+  const { locales } = await import("../src/lib/i18n/locales-sync");
   return {
     ...actual,
     useI18n: () => ({
       locale: "zh-CN",
       t: {
-        ...actual.locales["zh-CN"].translations,
+        ...locales["zh-CN"].translations,
         share: {
-          ...actual.locales["zh-CN"].translations.share,
+          ...locales["zh-CN"].translations.share,
           title: "分享链接",
           targetTimeline: "项目时间线",
           targetDaily: "日报",

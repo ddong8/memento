@@ -1,21 +1,25 @@
 export type { Locale, DeepStringify } from "./types";
-export { default as zhCN, type Translations } from "./zh-CN";
-export { enUS, locales } from "./locales-sync";
+export type { Translations } from "./zh-CN";
 export {
   DEFAULT_LOCALE,
   LOCALE_META,
   SUPPORTED_LOCALES,
   isLocale,
+  I18nContext,
+  useI18n,
+  fmt,
+  createSafeTranslationsProxy,
+  registerFullZhCN,
+  type I18nContextValue,
+} from "./context";
+export { PublicI18nProvider, type PublicI18nProviderProps } from "./public-provider";
+export {
   getLoadedTranslations,
   getSyncTranslations,
   loadTranslations,
   resetLocaleCacheForTests,
 } from "./loader";
 export {
-  I18nContext,
   I18nProvider,
-  useI18n,
-  fmt,
-  type I18nContextValue,
   type I18nProviderProps,
 } from "./provider";

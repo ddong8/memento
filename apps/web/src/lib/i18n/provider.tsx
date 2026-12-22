@@ -1,22 +1,13 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import zhCN, { type Translations } from "./zh-CN";
-import { DEFAULT_LOCALE, getLoadedTranslations, loadTranslations } from "./loader";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import type { Translations } from "./zh-CN";
+import { DEFAULT_LOCALE, getLoadedTranslations, getSyncTranslations, loadTranslations } from "./loader";
+import { I18nContext, fmt, useI18n, type I18nContextValue } from "./context";
 import type { Locale } from "./types";
 import { logWebDiag } from "@/lib/diag-log";
 
-export interface I18nContextValue {
-  locale: Locale;
-  t: Translations;
-  setLocale: (l: Locale) => void;
-}
-
-export const I18nContext = createContext<I18nContextValue>({
-  locale: DEFAULT_LOCALE,
-  t: zhCN,
-  setLocale: () => {},
-});
+export { I18nContext, fmt, useI18n, type I18nContextValue };
 
 export interface I18nProviderProps {
   /** Controlled locale (e.g. from useSyncExternalStore in ClientLayout for zero hydration mismatch). */
@@ -25,17 +16,20 @@ export interface I18nProviderProps {
   onLocaleChange?: (l: Locale) => void;
   /** Initial locale when used uncontrolled. Defaults to "zh-CN". */
   initialLocale?: Locale;
+  /** Optional preloaded default dictionary (passed synchronously by AuthenticatedAppShell). */
+  initialTranslations?: Translations;
   children: ReactNode;
 }
 
 /**
- * Provides active translations with synchronous default zh-CN (zero SSR / first-paint flash)
- * and dynamic on-demand loading + caching for non-default locales (en-US).
+ * Provides active full translations with synchronous zh-CN when preloaded (AuthenticatedAppShell / tests)
+ * and dynamic on-demand loading + caching for full zh-CN / en-US chunks.
  */
 export function I18nProvider({
   locale: controlledLocale,
   onLocaleChange,
   initialLocale = DEFAULT_LOCALE,
+  initialTranslations,
   children,
 }: I18nProviderProps) {
   const [uncontrolledLocale, setUncontrolledLocale] = useState<Locale>(initialLocale);
@@ -43,7 +37,11 @@ export function I18nProvider({
 
   const [asyncDict, setAsyncDict] = useState<{ locale: Locale; translations: Translations } | null>(() => {
     const cached = getLoadedTranslations(activeLocale);
-    return cached ? { locale: activeLocale, translations: cached } : null;
+    if (cached) return { locale: activeLocale, translations: cached };
+    if (activeLocale === DEFAULT_LOCALE && initialTranslations) {
+      return { locale: DEFAULT_LOCALE, translations: initialTranslations };
+    }
+    return null;
   });
 
   const setLocale = useCallback(
@@ -80,7 +78,13 @@ export function I18nProvider({
   }, [activeLocale]);
 
   const cachedNow = getLoadedTranslations(activeLocale);
-  const t = cachedNow ?? (asyncDict?.locale === activeLocale ? asyncDict.translations : zhCN);
+  const t =
+    cachedNow ??
+    (asyncDict?.locale === activeLocale
+      ? asyncDict.translations
+      : activeLocale === DEFAULT_LOCALE && initialTranslations
+        ? initialTranslations
+        : getSyncTranslations(activeLocale));
 
   const value = useMemo<I18nContextValue>(
     () => ({ locale: activeLocale, t, setLocale }),
@@ -88,17 +92,4 @@ export function I18nProvider({
   );
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
-}
-
-export function useI18n() {
-  return useContext(I18nContext);
-}
-
-/** Template string interpolation: fmt("Found {count} results", { count: 5 }) */
-export function fmt(template: string, vars: Record<string, string | number>): string {
-  let result = template;
-  for (const [key, value] of Object.entries(vars)) {
-    result = result.replace(`{${key}}`, String(value));
-  }
-  return result;
 }

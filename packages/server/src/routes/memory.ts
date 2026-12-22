@@ -23,7 +23,7 @@ import { HttpError, normalizeUuid, pathUuid, queryInt } from "../http";
 import { optionalNullableString, parseJsonBody, z } from "../lib/validate";
 import { pgToIso } from "../pytime";
 import * as rateLimit from "../rate-limit";
-import { DEFAULT_SEARCH_MAX_TOKENS, documentHappenedAt, retrieveMemoryPassages } from "../services/ask-retrieval";
+import { DEFAULT_SEARCH_MAX_TOKENS, documentHappenedAt, resolveUserRetrievalTuning, retrieveMemoryPassages } from "../services/ask-retrieval";
 import { cluster } from "../services/cluster";
 import { exportCoreMemoryMarkdown } from "../services/dreaming-core";
 import {
@@ -364,10 +364,12 @@ memoryRoutes.get("/semantic", async (c) => {
 
   const embSettings = resolveUserEmbeddingSettings(settings, user);
   const rrSettings = resolveUserRerankSettings(embSettings, user);
+  const tuning = resolveUserRetrievalTuning(user);
   const cleanQ = q.trim().toLowerCase();
   const embTag = isEmbeddingConfigured(embSettings) ? `${embSettings.embeddingProvider}:${embSettings.embeddingModel}` : "off";
   const rerankTag = isRerankConfigured(rrSettings) ? `${rrSettings.rerankModel || "on"}:${rrSettings.rerankCandidates}` : "off";
-  const cacheKey = `semantic:v5:${user.id}:${cleanQ}:${limit}:${toolFilter || ""}:${days || ""}:${maxTokens}:${embTag}:${rerankTag}`;
+  const tuningTag = `${tuning.kwWeight.toFixed(2)}_${tuning.semWeight.toFixed(2)}`;
+  const cacheKey = `semantic:v6:${user.id}:${cleanQ}:${limit}:${toolFilter || ""}:${days || ""}:${maxTokens}:${embTag}:${rerankTag}:${tuningTag}`;
   const cached = await cacheGet(redis, cacheKey);
   if (cached != null) return c.json(cached);
 
@@ -739,7 +741,7 @@ memoryRoutes.post("/core", async (c) => {
   if (existing) {
     await db
       .update(userMemories)
-      .set(withoutNul({ content, confidence, source: "manual", parentId, treePath, isFolder, updatedAt: nowIso }))
+      .set(withoutNul({ content, embedding: null, confidence, source: "manual", parentId, treePath, isFolder, updatedAt: nowIso }))
       .where(eq(userMemories.id, existing.id));
     if (vec) {
       await db.execute(sql`UPDATE user_memories SET embedding = ${toVectorLiteral(vec)}::vector WHERE id = ${existing.id}::uuid`).catch((diagErr) => { logServerDiag("memory.top.L727", diagErr); });
@@ -795,6 +797,7 @@ memoryRoutes.put("/core/:memory_id", async (c) => {
   let vec: number[] | null = null;
   if (typeof body.content === "string") {
     patch.content = body.content.trim();
+    patch.embedding = null;
     patch.source = "manual";
     try {
       const embeds = await callEmbeddingServer(resolveUserEmbeddingSettings(settings, user), redis, [patch.content], 3);

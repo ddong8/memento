@@ -1,9 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
-import { SearchHit, getApiBase, authFetch, openServerSwitchModal, invalidateApiCache } from "@/lib/api-client";
+import { usePathname, useRouter } from "next/navigation";
+import { type AskConversationSummary, SearchHit, getApiBase, authFetch, openServerSwitchModal, invalidateApiCache } from "@/lib/api-client";
+import { getCachedConversations } from "@/lib/ask/cache";
 import { getLastAskHref } from "@/lib/ask/last-conversation";
+import { useDialogFocusTrap } from "@/lib/dialog-focus-trap";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { useI18n } from "@/lib/i18n";
 import { useDevice } from "@/lib/device-context";
 import { useTheme } from "@/lib/theme-context";
@@ -71,18 +74,26 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
   const [settledKey, setSettledKey] = useState("");
   const [active, setActive] = useState(0);
   const [recent, setRecent] = useState<string[]>([]);
+  const [recentChats, setRecentChats] = useState<AskConversationSummary[]>(() =>
+    initialOpen ? getCachedConversations().slice(0, 5) : [],
+  );
   const [cacheClearedTip, setCacheClearedTip] = useState(false);
 
+  const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const seqRef = useRef(0);
   const openRef = useRef(open);
 
+  const pathname = usePathname();
   const router = useRouter();
   const { t, locale } = useI18n();
   const { selectedDeviceId } = useDevice();
-  const { theme, toggleTheme } = useTheme();
+  const { theme, skin, setSkin, toggleTheme } = useTheme();
   const isZh = locale === "zh-CN";
+
+  useMobileOverlay(open);
+  useDialogFocusTrap(dialogRef, open);
 
   useEffect(() => {
     openRef.current = open;
@@ -90,6 +101,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
 
   const openPalette = useCallback(() => {
     setRecent(loadRecent());
+    setRecentChats(getCachedConversations().slice(0, 5));
     setActive(0);
     setOpen(true);
   }, []);
@@ -130,7 +142,10 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
   useEffect(() => {
     if (!open) return;
     const raf = requestAnimationFrame(() => {
-      if (initialOpen) setRecent(loadRecent());
+      if (initialOpen) {
+        setRecent(loadRecent());
+        setRecentChats(getCachedConversations().slice(0, 5));
+      }
       inputRef.current?.focus();
     });
     return () => cancelAnimationFrame(raf);
@@ -146,6 +161,19 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
     [query, router, closePalette]
   );
 
+  const openRecentChat = useCallback(
+    (convId: string) => {
+      if (!convId) return;
+      closePalette();
+      if (typeof window !== "undefined" && typeof window.__memento_open_chat === "function") {
+        window.__memento_open_chat(convId);
+      } else {
+        router.push(`/ask?id=${encodeURIComponent(convId)}`);
+      }
+    },
+    [closePalette, router],
+  );
+
   /* ── Tier 1 Actions & Tier 2 Jump-to Definitions ──────────────────────── */
   const staticActions = useMemo<PaletteAction[]>(() => {
     return [
@@ -159,8 +187,26 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
         badge: "⌘N",
         keywords: ["new", "chat", "ask", "新建", "对话", "会话", "提问"],
         run: () => {
-          go("/ask");
-          window.dispatchEvent(new CustomEvent("memento:new-chat"));
+          const isOnAsk = pathname === "/ask" || Boolean(pathname?.startsWith("/ask/"));
+          closePalette();
+          if (isOnAsk) {
+            window.dispatchEvent(new CustomEvent("memento:new-chat"));
+          } else {
+            router.push("/ask?new=1");
+          }
+        },
+      },
+      {
+        id: "action_open_quota",
+        category: "action",
+        title: isZh ? "查看 AI 实时额度" : "Open AI Quota Monitor",
+        subtitle: isZh ? "查看 Claude Code、Codex、Antigravity 与 WorkBuddy 实时配额" : "Inspect live quota usage across Claude Code, Codex, Antigravity & WorkBuddy",
+        icon: "activity",
+        badge: isZh ? "额度" : "Quota",
+        keywords: ["quota", "usage", "limit", "monitor", "claude", "codex", "antigravity", "workbuddy", "额度", "配额", "用量", "监控"],
+        run: () => {
+          closePalette();
+          window.dispatchEvent(new CustomEvent("memento:open-quota"));
         },
       },
       {
@@ -210,12 +256,51 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
           toggleTheme();
         },
       },
+      {
+        id: "action_skin_aurora",
+        category: "action",
+        title: isZh ? "切换皮肤：Aurora 极光" : "Switch Skin: Aurora",
+        subtitle: isZh ? "柔和紫光与通透质感界面" : "Signature violet-indigo glass skin",
+        icon: "sparkles",
+        badge: skin === "aurora" ? (isZh ? "当前" : "Active") : "Skin",
+        keywords: ["skin", "aurora", "theme", "appearance", "皮肤", "外观", "极光", "风格"],
+        run: () => {
+          setSkin("aurora");
+          closePalette();
+        },
+      },
+      {
+        id: "action_skin_arc",
+        category: "action",
+        title: isZh ? "切换皮肤：Arc 暖纸" : "Switch Skin: Arc",
+        subtitle: isZh ? "高对比暖色调与朱砂点缀" : "Warm paper surface with vermilion accents",
+        icon: "sliders",
+        badge: skin === "arc" ? (isZh ? "当前" : "Active") : "Skin",
+        keywords: ["skin", "arc", "theme", "appearance", "皮肤", "外观", "暖纸", "风格"],
+        run: () => {
+          setSkin("arc");
+          closePalette();
+        },
+      },
+      {
+        id: "action_skin_baseline",
+        category: "action",
+        title: isZh ? "切换皮肤：Baseline 极简蓝" : "Switch Skin: Baseline",
+        subtitle: isZh ? "清爽工程蓝与纯粹高可读界面" : "Clean cobalt engineering aesthetic",
+        icon: "layers",
+        badge: skin === "baseline" ? (isZh ? "当前" : "Active") : "Skin",
+        keywords: ["skin", "baseline", "theme", "appearance", "皮肤", "外观", "极简", "风格"],
+        run: () => {
+          setSkin("baseline");
+          closePalette();
+        },
+      },
 
-      // Tier 2: 快捷直达 Jump to
+      // Tier 2: 快捷直达 Jump to (all primary sections)
       {
         id: "jump_ask",
         category: "jump",
-        title: isZh ? "认知大脑 / AI 执事" : "Cognitive Brain / AI Deacon",
+        title: isZh ? "认知大脑 / AI 执事" : "Cognitive Brain / AI Butler",
         subtitle: isZh ? "多智能体协同、物理机实时交互与前置心领神会" : "Multi-agent orchestration, live execution & resonance",
         icon: "terminal",
         badge: "/ask",
@@ -235,22 +320,42 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
       {
         id: "jump_tasks",
         category: "jump",
-        title: isZh ? "工作待办 / 跨机任务" : "Work Tasks / Multi-Device Jobs",
-        subtitle: isZh ? "多机分布式任务追踪、资产沉淀与工作待跟进" : "Distributed tasks tracking & work follow-ups",
-        icon: "check",
+        title: isZh ? "跨机派活 / 任务调度" : "Dispatch / Multi-Device Tasks",
+        subtitle: isZh ? "多机分布式任务追踪、资产沉淀与执行历史" : "Distributed tasks tracking & remote execution",
+        icon: "zap",
         badge: "/tasks",
-        keywords: ["task", "tasks", "inbox", "todo", "工作", "待办", "任务", "调度"],
+        keywords: ["task", "tasks", "dispatch", "job", "派活", "任务", "调度"],
         run: () => go("/tasks"),
       },
       {
-        id: "jump_profile",
+        id: "jump_plans",
         category: "jump",
-        title: isZh ? "个人画像 / 常驻偏好" : "Personal Profile / Iron Rules",
-        subtitle: isZh ? "性别形象设定、开发者心智模型与终身铁律" : "Avatar settings, developer mental model & iron rules",
-        icon: "user",
-        badge: "/profile",
-        keywords: ["profile", "persona", "rules", "avatar", "画像", "个人", "偏好", "铁律", "设置"],
-        run: () => go("/profile"),
+        title: isZh ? "协作任务 / 编排计划" : "Collaborative Plans",
+        subtitle: isZh ? "多智能体拆解、按额度排程与跨设备协同推进" : "Multi-agent planning & quota-aware scheduling",
+        icon: "layers",
+        badge: "/plans",
+        keywords: ["plan", "plans", "collab", "orchestrate", "协作", "计划", "编排", "多机"],
+        run: () => go("/plans"),
+      },
+      {
+        id: "jump_projects",
+        category: "jump",
+        title: isZh ? "项目工程 / 代码蓝图" : "Projects & Blueprints",
+        subtitle: isZh ? "跨设备项目总览、时间线与业务/代码蓝图" : "Project overview, timelines & engineering blueprints",
+        icon: "folder",
+        badge: "/projects",
+        keywords: ["project", "projects", "repo", "blueprint", "项目", "工程", "代码", "蓝图"],
+        run: () => go("/projects"),
+      },
+      {
+        id: "jump_devices",
+        category: "jump",
+        title: isZh ? "我的设备 / 在线节点" : "My Devices / Nodes",
+        subtitle: isZh ? "查看各端在线状态、采集心跳与环境指纹" : "Manage connected machines, heartbeats & environments",
+        icon: "devices",
+        badge: "/devices",
+        keywords: ["device", "devices", "machine", "node", "设备", "机器", "电脑", "手机"],
+        run: () => go("/devices"),
       },
       {
         id: "jump_memory_nebula",
@@ -262,8 +367,78 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
         keywords: ["memory", "nebula", "galaxy", "graph", "entity", "星云", "图谱", "记忆", "实体", "星系"],
         run: () => go("/memory"),
       },
+      {
+        id: "jump_persona",
+        category: "jump",
+        title: isZh ? "数字分身 / 个人画像" : "Digital Twin / Persona",
+        subtitle: isZh ? "3D 数字形象舞台、终身铁律与个性化偏好" : "3D persona stage, iron rules & preferences",
+        icon: "user",
+        badge: "/memory/persona",
+        keywords: ["persona", "avatar", "twin", "rules", "分身", "画像", "形象", "铁律"],
+        run: () => go("/memory/persona"),
+      },
+      {
+        id: "jump_skills",
+        category: "jump",
+        title: isZh ? "技能进化 / 技能中心" : "Skill Evolution / Skills",
+        subtitle: isZh ? "自动沉淀的高胜率工作流与跨工具复用技能" : "Self-evolving workflows & reusable agent skills",
+        icon: "sparkles",
+        badge: "/skills",
+        keywords: ["skill", "skills", "workflow", "技能", "进化", "工作流"],
+        run: () => go("/skills"),
+      },
+      {
+        id: "jump_studio",
+        category: "jump",
+        title: isZh ? "演播台 / 短剧制片" : "Studio / Production",
+        subtitle: isZh ? "多镜分镜制作、配音渲染与成片发布" : "Storyboard, audio synthesis & video production",
+        icon: "film",
+        badge: "/studio",
+        keywords: ["studio", "video", "film", "filmkit", "演播台", "视频", "短剧", "制片"],
+        run: () => go("/studio"),
+      },
+      {
+        id: "jump_inbox",
+        category: "jump",
+        title: isZh ? "工作待办 / 收件箱" : "Work Inbox / Todos",
+        subtitle: isZh ? "跟进待办事项、定时任务与收到的分享" : "Todos, scheduled prompts & received shares",
+        icon: "inbox",
+        badge: "/inbox",
+        keywords: ["inbox", "todo", "todos", "share", "待办", "收件箱", "分享", "提醒"],
+        run: () => go("/inbox"),
+      },
+      {
+        id: "jump_overview",
+        category: "jump",
+        title: isZh ? "全景总览 / 控制台" : "Executive Overview",
+        subtitle: isZh ? "核心指标、近期动态与系统运行概览" : "Metrics overview, recent activity & quick status",
+        icon: "grid",
+        badge: "/app",
+        keywords: ["app", "overview", "dashboard", "home", "总览", "首页", "看板", "控制台"],
+        run: () => go("/app"),
+      },
+      {
+        id: "jump_plugins",
+        category: "jump",
+        title: isZh ? "插件市场 / 扩展能力" : "Plugins Marketplace",
+        subtitle: isZh ? "管理微信公众号分发、演播台等扩展插件" : "Configure extensions & content distribution plugins",
+        icon: "box",
+        badge: "/plugins",
+        keywords: ["plugin", "plugins", "extension", "market", "插件", "扩展", "市场"],
+        run: () => go("/plugins"),
+      },
+      {
+        id: "jump_profile",
+        category: "jump",
+        title: isZh ? "个人设置 / 账号安全" : "Personal Settings / Profile",
+        subtitle: isZh ? "大模型配置、服务器连接、数据备份与账号管理" : "LLM config, server node, backup & account settings",
+        icon: "settings",
+        badge: "/profile",
+        keywords: ["profile", "settings", "account", "llm", "设置", "个人", "账号", "模型", "备份"],
+        run: () => go("/profile"),
+      },
     ];
-  }, [isZh, theme, toggleTheme, go, closePalette]);
+  }, [isZh, theme, skin, setSkin, toggleTheme, go, closePalette, pathname, router]);
 
   /* ── Filter actions & jump items based on query ───────────────────────── */
   const cleanQ = query.trim().toLowerCase();
@@ -332,8 +507,21 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
     onExecute: () => void;
   }
 
+  const visibleRecentChats = useMemo(
+    () => (cleanQ ? [] : recentChats.slice(0, 5)),
+    [cleanQ, recentChats],
+  );
+
   const flatItems = useMemo<FlatItem[]>(() => {
     const items: FlatItem[] = [];
+
+    // 0. Recent cached /ask conversations (when empty query)
+    for (const c of visibleRecentChats) {
+      items.push({
+        id: `recent_chat_${c.id}`,
+        onExecute: () => openRecentChat(c.id),
+      });
+    }
 
     // 1. Actions
     for (const a of matchingActions) {
@@ -370,10 +558,11 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
     }
 
     return items;
-  }, [matchingActions, matchingJumps, cleanQ, visibleHits, go, query]);
+  }, [visibleRecentChats, openRecentChat, matchingActions, matchingJumps, cleanQ, visibleHits, go, query]);
 
   /* ── keyboard nav within the flattened list ──────────────────────────── */
   const onInputKey = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     const max = flatItems.length;
     if (max === 0) return;
 
@@ -420,6 +609,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={isZh ? "命令面板与全局搜索" : "Command Palette"}
@@ -552,6 +742,88 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
                   </button>
                 ))}
               </div>
+            </div>
+          )}
+
+          {/* Recent cached /ask conversations (when empty query) */}
+          {visibleRecentChats.length > 0 && (
+            <div style={{ marginBottom: 6 }} data-testid="palette-recent-chats">
+              <div
+                style={{
+                  fontSize: 11,
+                  fontWeight: 600,
+                  color: "var(--aurora-fg4)",
+                  padding: "8px 18px 4px 18px",
+                  letterSpacing: "0.04em",
+                  textTransform: "uppercase",
+                }}
+              >
+                {isZh ? "最近对话 · Recent Chats" : "Recent Chats"}
+              </div>
+              {visibleRecentChats.map((conv) => {
+                const idx = runningFlatIndex++;
+                const isSelected = active === idx;
+                const label = conv.title?.trim() || (isZh ? "未命名对话" : "Untitled chat");
+                const metaParts = [conv.project_title, conv.device_name].filter(Boolean);
+                return (
+                  <div
+                    key={conv.id}
+                    data-flat-idx={idx}
+                    data-recent-chat-id={conv.id}
+                    onClick={() => openRecentChat(conv.id)}
+                    onMouseEnter={() => setActive(idx)}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 12,
+                      padding: "8px 18px",
+                      cursor: "pointer",
+                      background: isSelected ? "var(--aurora-accent-soft)" : "transparent",
+                      transition: "background 0.1s ease",
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: 28,
+                        height: 28,
+                        borderRadius: 8,
+                        background: isSelected ? "var(--aurora-accent)" : "var(--aurora-chip)",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        flexShrink: 0,
+                        color: isSelected ? "#fff" : "var(--aurora-fg2)",
+                        transition: "all 0.12s ease",
+                      }}
+                    >
+                      <Icon name="message" size={14} />
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 13.5, color: "var(--aurora-fg1)", fontWeight: 500 }} className="truncate">
+                        {label}
+                      </div>
+                      {metaParts.length > 0 && (
+                        <div style={{ fontSize: 11.5, color: "var(--aurora-fg4)" }} className="truncate">
+                          {metaParts.join(" · ")}
+                        </div>
+                      )}
+                    </div>
+                    <span
+                      style={{
+                        fontSize: 11,
+                        padding: "2px 7px",
+                        borderRadius: 6,
+                        background: "var(--aurora-surface)",
+                        border: "1px solid var(--aurora-border)",
+                        color: "var(--aurora-fg4)",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {isZh ? "0ms 切换" : "Jump"}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           )}
 
@@ -913,7 +1185,9 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
           }}
         >
           <span className="truncate">{t.palette.hint}</span>
-          <span className="hidden sm:inline shrink-0" style={{ opacity: 0.75 }}>分层指令中心 · Esc 关闭</span>
+          <span className="hidden sm:inline shrink-0" style={{ opacity: 0.75 }}>
+            {isZh ? "分层指令中心 · Esc 关闭" : "Command Center · Esc to close"}
+          </span>
           <button
             type="button"
             onClick={closePalette}

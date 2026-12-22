@@ -9,8 +9,11 @@ import type { Settings } from "../config";
 import type { Db } from "../db/client";
 import { userMemories, userProfiles, users } from "../db/pulled/schema";
 import { callPlainChat } from "./ai-provider";
+import { cluster } from "./cluster";
 import { safeJsonLoads } from "./dreaming-core";
+import { resolveUserEmbeddingSettings } from "./embedding";
 import { embedMemories, nearestMemories, type UserMemoryRow } from "./memory-vectors";
+import { bustProfileCaches } from "./profile-draft";
 import { getDraftProfile, getPublishedProfile, isNearDuplicateRule, ruleLineSimilarity, sanitizeProfileContent } from "./profile-read";
 import { logServerDiagIfUnexpected } from "../diag-log";
 
@@ -202,11 +205,19 @@ export function profileAfterSupersede(content: string, pairs: [UserMemoryRow, Us
   return out;
 }
 
-async function syncProfile(db: Db, user: Pick<UserRow, "id">, pairs: [UserMemoryRow, UserMemoryRow][]): Promise<boolean> {
+async function syncProfile(
+  db: Db,
+  redis: Redis | null,
+  user: Pick<UserRow, "id">,
+  pairs: [UserMemoryRow, UserMemoryRow][],
+): Promise<boolean> {
   if (!pairs.length) return false;
   const published = await getPublishedProfile(db, user);
   const draft = await getDraftProfile(db, user);
+  const nowIso = new Date().toISOString();
   let changed = false;
+  let draftChanged = false;
+  let publishedVersion = published?.version ?? 0;
 
   if (published) {
     const content = profileAfterSupersede(published.content, pairs, false);
@@ -215,14 +226,15 @@ async function syncProfile(db: Db, user: Pick<UserRow, "id">, pairs: [UserMemory
         .select({ v: sql<number>`coalesce(max(${userProfiles.version}), 0)` })
         .from(userProfiles)
         .where(eq(userProfiles.userId, user.id));
+      publishedVersion = Number(maxRow?.v ?? 0) + 1;
       await db.insert(userProfiles).values({
         id: randomUUID(),
         userId: user.id,
         status: "published",
-        version: Number(maxRow?.v ?? 0) + 1,
+        version: publishedVersion,
         content: sanitizeProfileContent(content),
         stats: { source: "reconcile" },
-        publishedAt: new Date().toISOString(),
+        publishedAt: nowIso,
       });
       changed = true;
     }
@@ -230,8 +242,25 @@ async function syncProfile(db: Db, user: Pick<UserRow, "id">, pairs: [UserMemory
   if (draft) {
     const content = profileAfterSupersede(draft.content, pairs, true);
     if (content !== draft.content) {
-      await db.update(userProfiles).set({ content, updatedAt: new Date().toISOString() }).where(eq(userProfiles.id, draft.id));
+      const prevStats =
+        draft.stats && typeof draft.stats === "object" && !Array.isArray(draft.stats)
+          ? { ...(draft.stats as Record<string, unknown>) }
+          : {};
+      const nextStats: Record<string, unknown> = {
+        ...prevStats,
+        based_on_published_version: publishedVersion,
+        first_unreviewed_at: changed
+          ? nowIso.replace("Z", "+00:00")
+          : typeof prevStats.first_unreviewed_at === "string" && prevStats.first_unreviewed_at.trim()
+            ? prevStats.first_unreviewed_at
+            : (draft.createdAt || nowIso).replace("Z", "+00:00"),
+      };
+      await db.update(userProfiles).set({ content, stats: nextStats, updatedAt: nowIso }).where(eq(userProfiles.id, draft.id));
+      draftChanged = true;
     }
+  }
+  if (changed || draftChanged) {
+    await bustProfileCaches(redis ?? cluster.redis, user.id);
   }
   return changed;
 }
@@ -363,8 +392,9 @@ export async function reconcile(
     }
   }
 
+  const embSettings = resolveUserEmbeddingSettings(settings, user);
   try {
-    await embedMemories(db, settings, redis, batches.flatMap(([n]) => n));
+    await embedMemories(db, embSettings, redis, batches.flatMap(([n]) => n));
   } catch (diagErr) {
     logServerDiagIfUnexpected("memory-lifecycle.reconcile.L367", diagErr);
   }
@@ -381,7 +411,7 @@ export async function reconcile(
     }
   }
 
-  const profileUpdated = await syncProfile(db, user, pairs);
+  const profileUpdated = await syncProfile(db, redis, user, pairs);
   return { groups: checked, superseded, profile_updated: profileUpdated };
 }
 
@@ -393,8 +423,9 @@ export async function reconcileOne(
   memory: UserMemoryRow,
 ): Promise<[UserMemoryRow, UserMemoryRow, string][]> {
   const key = groupKey(memory);
+  const embSettings = resolveUserEmbeddingSettings(settings, user);
   try {
-    await embedMemories(db, settings, redis, [memory]);
+    await embedMemories(db, embSettings, redis, [memory]);
   } catch (diagErr) {
     logServerDiagIfUnexpected("memory-lifecycle.reconcileOne.L397", diagErr);
   }
@@ -402,7 +433,7 @@ export async function reconcileOne(
   const others = all.filter((m) => m.id !== memory.id && groupKey(m) === key).sort((a, b) => touchedMs(b) - touchedMs(a));
   const oldList = await closestFirst(db, user, [memory], others);
   const changes = await reconcileGroup(db, settings, redis, user, [memory], oldList);
-  await syncProfile(db, user, changes.map(([k, d]) => [k, d]));
+  await syncProfile(db, redis, user, changes.map(([k, d]) => [k, d]));
   return changes;
 }
 

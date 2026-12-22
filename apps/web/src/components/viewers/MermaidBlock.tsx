@@ -98,6 +98,42 @@ export function sanitizeMermaidSvg(rawSvg: string): string {
   return String(purifier.sanitize(rawSvg, MERMAID_DOMPURIFY_CONFIG));
 }
 
+const FRONTMATTER_RE = /^(\s*---\r?\n)([\s\S]*?)(\r?\n---(?=\r?\n|$))/;
+const INIT_DIRECTIVE_RE = /%%\{\s*init\s*:[\s\S]*?\}%%/gi;
+
+/**
+ * Normalizes optional heavy Mermaid layout engines (`elk`, `elk.*`, `cose-bilkent`) declared in
+ * YAML frontmatter or `%%{init: ...}%%` directives to the built-in `dagre` layout so diagrams
+ * render cleanly without shipping multi-megabyte `elkjs`/`cytoscape` bundles.
+ */
+export function normalizeMermaidLayout(code: string): string {
+  if (!code) return code;
+  let normalized = code.replace(FRONTMATTER_RE, (_full, open: string, body: string, close: string) => {
+    const rewritten = body
+      .replace(
+        /^(\s*(?:layout|layoutAlgorithm)\s*:\s*)(["']?)(?:elk(?:\.[a-z0-9_-]+)?|cose-bilkent)\2(\s*(?:#.*)?)$/gim,
+        "$1$2dagre$2$3",
+      )
+      .replace(
+        /^(\s*defaultRenderer\s*:\s*)(["']?)elk(?:\.[a-z0-9_-]+)?\2(\s*(?:#.*)?)$/gim,
+        "$1$2dagre-wrapper$2$3",
+      );
+    return `${open}${rewritten}${close}`;
+  });
+  normalized = normalized.replace(INIT_DIRECTIVE_RE, (directive) =>
+    directive
+      .replace(
+        /(["']?(?:layout|layoutAlgorithm)["']?\s*:\s*)(["'])(?:elk(?:\.[a-z0-9_-]+)?|cose-bilkent)\2/gi,
+        "$1$2dagre$2",
+      )
+      .replace(
+        /(["']?defaultRenderer["']?\s*:\s*)(["'])elk(?:\.[a-z0-9_-]+)?\2/gi,
+        "$1$2dagre-wrapper$2",
+      ),
+  );
+  return normalized;
+}
+
 // Module-level once-per-skin+theme init cache + promise queue so multiple Mermaid diagrams mounting
 // simultaneously never race on Mermaid's global config or DOM render state.
 let initializedThemeKey: string | null = null;
@@ -197,6 +233,7 @@ export function MermaidBlock({ code, className }: MermaidBlockProps) {
             mermaid.initialize({
               startOnLoad: false,
               securityLevel: "strict",
+              layout: "dagre",
               theme: isDark ? "dark" : "default",
               themeVariables: readMermaidThemeVariables(isDark),
             });
@@ -207,7 +244,7 @@ export function MermaidBlock({ code, className }: MermaidBlockProps) {
           const existing = document.getElementById(diagramId);
           if (existing) existing.remove();
 
-          const { svg } = await mermaid.render(diagramId, code.trim());
+          const { svg } = await mermaid.render(diagramId, normalizeMermaidLayout(code.trim()));
           return svg;
         });
 

@@ -2,7 +2,8 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { I18nContext, locales } from "../src/lib/i18n";
+import { I18nContext } from "../src/lib/i18n";
+import { locales } from "../src/lib/i18n/locales-sync";
 import { api, type SystemSettingsResponse } from "../src/lib/api-client";
 
 vi.mock("@/lib/auth-context", () => ({

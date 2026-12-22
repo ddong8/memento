@@ -189,6 +189,62 @@ function pathMatchesProject(cwd: string, projSourcePath: string | null | undefin
   return normCwd === normProj || normCwd.startsWith(`${normProj}/`);
 }
 
+export const RECONCILE_CACHE_TTL_MS = 30_000;
+const MAX_RECONCILE_CACHE_ENTRIES = 2048;
+const recentReconcileCache = new Map<string, number>();
+
+function reconcileCacheKey(
+  convId: string,
+  updatedAt: string | null | undefined,
+  deviceId: string | null | undefined,
+  cwd: string | null | undefined,
+  cfg: Record<string, unknown>,
+): string {
+  return [
+    convId,
+    updatedAt ?? "",
+    deviceId ?? "",
+    cwd ?? "",
+    nonEmptyStr(cfg.execution_mode).toLowerCase(),
+    nonEmptyStr(cfg.project_id),
+    nonEmptyStr(cfg.session_id),
+    nonEmptyStr(cfg.agent_session_id),
+    nonEmptyStr(cfg.document_id),
+    nonEmptyStr(cfg.device_id),
+    nonEmptyStr(cfg.cwd),
+    nonEmptyStr(cfg.source_device_id),
+  ].join("|");
+}
+
+function isRecentlyReconciled(key: string, nowMs = Date.now()): boolean {
+  const exp = recentReconcileCache.get(key);
+  if (exp === undefined) return false;
+  if (exp <= nowMs) {
+    recentReconcileCache.delete(key);
+    return false;
+  }
+  return true;
+}
+
+function markRecentlyReconciled(key: string, nowMs = Date.now()): void {
+  recentReconcileCache.delete(key);
+  if (recentReconcileCache.size >= MAX_RECONCILE_CACHE_ENTRIES) {
+    for (const [k, exp] of recentReconcileCache) {
+      if (exp <= nowMs) recentReconcileCache.delete(k);
+    }
+    while (recentReconcileCache.size >= MAX_RECONCILE_CACHE_ENTRIES) {
+      const oldest = recentReconcileCache.keys().next().value;
+      if (oldest === undefined) break;
+      recentReconcileCache.delete(oldest);
+    }
+  }
+  recentReconcileCache.set(key, nowMs + RECONCILE_CACHE_TTL_MS);
+}
+
+export function clearReconcileCacheForTests(): void {
+  recentReconcileCache.clear();
+}
+
 /**
  * Reconciles a conversation's stored device/project/cwd/session against its authoritative bound
  * session document & device tasks. Repairs historical drift (such as a dirty PATCH clearing
@@ -202,13 +258,20 @@ export async function reconcileConversationConfigFromBinding(
     deviceId: string | null;
     cwd: string | null;
     config: unknown;
+    updatedAt?: string | null;
   },
   cfg: Record<string, unknown>,
 ): Promise<{ deviceId: string | null; cwd: string | null; config: Record<string, unknown>; repaired: boolean }> {
+  const incomingKey = reconcileCacheKey(conv.id, conv.updatedAt, conv.deviceId, conv.cwd, cfg);
+  if (isRecentlyReconciled(incomingKey)) {
+    return { deviceId: conv.deviceId, cwd: conv.cwd, config: { ...cfg }, repaired: false };
+  }
+
   const nextCfg = { ...cfg };
   let nextDev = conv.deviceId;
   let nextCwd = conv.cwd;
   let repaired = false;
+  let lookupFailed = false;
 
   // 1) Heal cleared session_id when authoritative agent_session_id is still present on the same conversation
   const agentSid = cleanSessionId(nextCfg.agent_session_id);
@@ -326,6 +389,7 @@ export async function reconcileConversationConfigFromBinding(
         }
       }
     } catch (diagErr) {
+      lookupFailed = true;
       logServerDiagIfUnexpected("config-and-session.reconcileConversationConfigFromBinding.lookup", diagErr);
     }
   }
@@ -343,6 +407,11 @@ export async function reconcileConversationConfigFromBinding(
       .catch((diagErr) => {
         logServerDiagIfUnexpected("config-and-session.reconcileConversationConfigFromBinding.persist", diagErr);
       });
+  }
+
+  if (!lookupFailed) {
+    const settledKey = reconcileCacheKey(conv.id, conv.updatedAt, nextDev, nextCwd, nextCfg);
+    markRecentlyReconciled(settledKey);
   }
 
   return { deviceId: nextDev, cwd: nextCwd, config: nextCfg, repaired };

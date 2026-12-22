@@ -45,10 +45,11 @@ vi.mock("@/hooks/useClientEnv", () => ({
 
 vi.mock("@/lib/i18n", async () => {
   const actual = await vi.importActual<typeof import("../src/lib/i18n")>("../src/lib/i18n");
+  const { locales } = await import("../src/lib/i18n/locales-sync");
   return {
     ...actual,
     useI18n: () => ({
-      t: actual.locales["zh-CN"].translations,
+      t: locales["zh-CN"].translations,
       locale: "zh-CN",
     }),
   };

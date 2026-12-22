@@ -1,44 +1,54 @@
-import zhCN, { type Translations } from "./zh-CN";
+import type { Translations } from "./zh-CN";
 import type { Locale } from "./types";
+import {
+  DEFAULT_LOCALE,
+  LOCALE_META,
+  SUPPORTED_LOCALES,
+  defaultPublicTranslations,
+  getRegisteredFullZhCN,
+  isLocale,
+} from "./context";
 
-export const DEFAULT_LOCALE: Locale = "zh-CN";
+export { DEFAULT_LOCALE, LOCALE_META, SUPPORTED_LOCALES, isLocale };
 
-export const LOCALE_META: Record<Locale, { label: string }> = {
-  "zh-CN": { label: "中文" },
-  "en-US": { label: "English" },
-};
-
-export const SUPPORTED_LOCALES: readonly Locale[] = ["zh-CN", "en-US"] as const;
-
-export function isLocale(value: unknown): value is Locale {
-  return typeof value === "string" && Object.prototype.hasOwnProperty.call(LOCALE_META, value);
-}
-
-const translationCache = new Map<Locale, Translations>([[DEFAULT_LOCALE, zhCN]]);
+const translationCache = new Map<Locale, Translations>();
 const inFlightLoads = new Map<Locale, Promise<Translations>>();
 
-/** Returns cached translations if the locale has already been loaded (default zh-CN is always present). */
+function getCachedZhCN(): Translations | undefined {
+  const existing = translationCache.get(DEFAULT_LOCALE);
+  if (existing) return existing;
+  const registered = getRegisteredFullZhCN();
+  if (registered) {
+    translationCache.set(DEFAULT_LOCALE, registered);
+    return registered;
+  }
+  return undefined;
+}
+
+/** Returns cached translations if the locale has already been loaded. */
 export function getLoadedTranslations(locale: Locale): Translations | undefined {
+  if (locale === DEFAULT_LOCALE) return getCachedZhCN();
   return translationCache.get(locale);
 }
 
-/** Synchronous lookup that falls back to zh-CN while a lazy locale chunk is still in flight. */
+/** Synchronous lookup that falls back to loaded zh-CN (or safe public proxy) while a lazy chunk is in flight. */
 export function getSyncTranslations(locale: Locale): Translations {
-  return translationCache.get(locale) ?? zhCN;
+  return getLoadedTranslations(locale) ?? getCachedZhCN() ?? defaultPublicTranslations;
 }
 
 /**
- * Loads and caches translations for the requested locale.
- * Default zh-CN resolves synchronously from cache; non-default en-US loads dynamically via import("./en-US").
+ * Loads and caches full translations for the requested locale on demand.
+ * Both full zh-CN (when not yet registered by AuthenticatedAppShell) and en-US are dynamically imported
+ * so public routes (`/`, `/auth/*`, `/privacy`, `/support`) never bundle heavy authenticated slices.
  */
 export function loadTranslations(locale: Locale): Promise<Translations> {
-  const cached = translationCache.get(locale);
+  const cached = getLoadedTranslations(locale);
   if (cached) return Promise.resolve(cached);
 
   const pending = inFlightLoads.get(locale);
   if (pending) return pending;
 
-  const loaderPromise = import("./en-US")
+  const loaderPromise = (locale === "en-US" ? import("./en-US") : import("./zh-CN"))
     .then((mod) => {
       const dict = mod.default;
       translationCache.set(locale, dict);
@@ -54,7 +64,7 @@ export function loadTranslations(locale: Locale): Promise<Translations> {
   return loaderPromise;
 }
 
-/** Clears dynamically loaded locale caches (keeps synchronous default zh-CN) for unit tests. */
+/** Clears dynamically loaded locale caches (keeps registered default zh-CN) for unit tests. */
 export function resetLocaleCacheForTests(): void {
   for (const key of [...translationCache.keys()]) {
     if (key !== DEFAULT_LOCALE) translationCache.delete(key);

@@ -84,10 +84,11 @@ vi.mock("next/link", () => ({
 
 vi.mock("@/lib/i18n", async () => {
   const actual = await vi.importActual<typeof import("../src/lib/i18n")>("../src/lib/i18n");
+  const { locales } = await import("../src/lib/i18n/locales-sync");
   return {
     ...actual,
     useI18n: () => ({
-      t: actual.locales["zh-CN"].translations,
+      t: locales["zh-CN"].translations,
       locale: "zh-CN",
     }),
   };
@@ -142,10 +143,10 @@ vi.mock("@/lib/studio-api", () => ({
 }));
 
 vi.mock("@/components/studio/useStudioWorkspace", async () => {
-  const actualI18n = await vi.importActual<typeof import("../src/lib/i18n")>("../src/lib/i18n");
+  const { locales } = await import("../src/lib/i18n/locales-sync");
   return {
     useStudioWorkspace: () => ({
-      st: actualI18n.locales["zh-CN"].translations.studio,
+      st: locales["zh-CN"].translations.studio,
       health: { ok: true, online: true, mode: "local" },
       projects: [{ id: "sp1", name: "Demo" }],
       selectedProjectId: "sp1",

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AskTopBar } from "../src/components/ask/AskTopBar";
 import { HistoryDrawer } from "../src/components/ask/HistoryDrawer";
 import { SourcesDrawer } from "../src/components/ask/SourcesDrawer";
+import { I18nProvider } from "../src/lib/i18n";
 import zh from "../src/lib/i18n/zh-CN";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -45,24 +46,26 @@ describe("AskTopBar button placement", () => {
     root = createRoot(host);
     await act(async () => {
       root!.render(
-        <AskTopBar
-          conversationCount={12}
-          turnCount={2}
-          activeConversationId="conv-123"
-          title="在吗"
-          agent={{ id: "antigravity", name: "Antigravity", brandId: "antigravity" }}
-          agentColor="#3186FF"
-          executionMode="antigravity"
-          selectedDevice="DESKTOP-KR9IPP4"
-          quotasData={null}
-          selecting={false}
-          onOpenHistory={onOpenHistory}
-          onOpenQuota={vi.fn()}
-          onNewChat={onNewChat}
-          onToggleSelectTurns={vi.fn()}
-          onExportMarkdown={vi.fn()}
-          onShare={vi.fn()}
-        />
+        <I18nProvider>
+          <AskTopBar
+            conversationCount={12}
+            turnCount={2}
+            activeConversationId="conv-123"
+            title="在吗"
+            agent={{ id: "antigravity", name: "Antigravity", brandId: "antigravity" }}
+            agentColor="#3186FF"
+            executionMode="antigravity"
+            selectedDevice="DESKTOP-KR9IPP4"
+            quotasData={null}
+            selecting={false}
+            onOpenHistory={onOpenHistory}
+            onOpenQuota={vi.fn()}
+            onNewChat={onNewChat}
+            onToggleSelectTurns={vi.fn()}
+            onExportMarkdown={vi.fn()}
+            onShare={vi.fn()}
+          />
+        </I18nProvider>
       );
     });
 
@@ -105,27 +108,29 @@ describe("AskTopBar button placement", () => {
     // 1) Render AskTopBar -> wraps content in .ask-topbar-inner (@container askbar) with container tiers instead of xl: viewport breakpoints
     await act(async () => {
       root!.render(
-        <AskTopBar
-          conversationCount={5}
-          turnCount={2}
-          activeConversationId="conv-win-1"
-          title="架构审阅"
-          agent={{ id: "claude_code", name: "Claude Code", brandId: "claude_code" }}
-          agentColor="#D97757"
-          executionMode="claude"
-          selectedDevice="DESKTOP-WIN"
-          quotasData={null}
-          selecting={false}
-          canReviewGit={true}
-          onOpenHistory={vi.fn()}
-          onOpenQuota={vi.fn()}
-          onOpenGitDiff={vi.fn()}
-          onOpenHandoff={vi.fn()}
-          onNewChat={vi.fn()}
-          onToggleSelectTurns={vi.fn()}
-          onExportMarkdown={vi.fn()}
-          onShare={vi.fn()}
-        />,
+        <I18nProvider>
+          <AskTopBar
+            conversationCount={5}
+            turnCount={2}
+            activeConversationId="conv-win-1"
+            title="架构审阅"
+            agent={{ id: "claude_code", name: "Claude Code", brandId: "claude_code" }}
+            agentColor="#D97757"
+            executionMode="claude"
+            selectedDevice="DESKTOP-WIN"
+            quotasData={null}
+            selecting={false}
+            canReviewGit={true}
+            onOpenHistory={vi.fn()}
+            onOpenQuota={vi.fn()}
+            onOpenGitDiff={vi.fn()}
+            onOpenHandoff={vi.fn()}
+            onNewChat={vi.fn()}
+            onToggleSelectTurns={vi.fn()}
+            onExportMarkdown={vi.fn()}
+            onShare={vi.fn()}
+          />
+        </I18nProvider>,
       );
     });
 
@@ -187,7 +192,7 @@ describe("AskTopBar button placement", () => {
     const css = fs.readFileSync(path.resolve(__dirname, "../src/app/globals.css"), "utf-8");
     expect(css).toContain("container-name: askbar;");
     expect(css).toContain("@container askbar (min-width: 860px)");
-    expect(css).toContain("@container askbar (min-width: 1160px)");
+    expect(css).toContain("@container askbar (min-width: 1020px)");
     expect(css).toContain("max(calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 10px), 148px)");
     expect(css).toContain('html[data-client="desktop"][data-os="windows"] [data-window-controls-top]');
   });

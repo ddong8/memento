@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useSheetViewport } from "@/hooks/useSheetViewport";
 import { useMobileOverlay } from "@/lib/mobile-overlay";
+import { useDialogFocusTrap } from "@/lib/dialog-focus-trap";
 
 import { Icon, type IconName } from "@/components/aurora/Icon";
 import { api, type RemoteDirectoryEntry, type RemoteDirectoryRoot } from "@/lib/api-client";
@@ -42,6 +43,7 @@ export function RemoteDirectoryPickerModal({
 }: RemoteDirectoryPickerModalProps) {
   const sheet = useSheetViewport(open);
   useMobileOverlay(open);
+  useDialogFocusTrap(sheet, open);
   const [currentPath, setCurrentPath] = useState("");
   const [parentPath, setParentPath] = useState<string | null>(null);
   const [homePath, setHomePath] = useState("");
@@ -193,7 +195,9 @@ export function RemoteDirectoryPickerModal({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.isComposing) {
+        e.preventDefault();
+        e.stopPropagation();
         if (creating) {
           setCreating(false);
           setCreateError(null);

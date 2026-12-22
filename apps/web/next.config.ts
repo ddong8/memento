@@ -5,6 +5,18 @@ import type { NextConfig } from "next";
 // root node_modules, so tracing and bundling start from the repo root.
 const repoRoot = path.join(__dirname, "../..");
 
+// Lightweight stub used to drop Mermaid's unused ELK (~1.45 MB) & Cytoscape (~630+ KB) layout chunks.
+const emptyMermaidLayoutRel = "./src/lib/empty-mermaid-layout.ts";
+const emptyMermaidLayoutAbs = path.join(__dirname, "src/lib/empty-mermaid-layout.ts");
+const mermaidLayoutAliases = {
+  "@mermaid-js/layout-elk": emptyMermaidLayoutRel,
+  elkjs: emptyMermaidLayoutRel,
+  "elkjs/lib/elk.bundled.js": emptyMermaidLayoutRel,
+  cytoscape: emptyMermaidLayoutRel,
+  "cytoscape-cose-bilkent": emptyMermaidLayoutRel,
+  "cytoscape-fcose": emptyMermaidLayoutRel,
+};
+
 const nextConfig: NextConfig = {
   output: "standalone",
   outputFileTracingRoot: repoRoot,
@@ -27,7 +39,23 @@ const nextConfig: NextConfig = {
     ],
   },
   images: { unoptimized: true },
-  turbopack: { root: repoRoot },
+  turbopack: {
+    root: repoRoot,
+    resolveAlias: mermaidLayoutAliases,
+  },
+  webpack(config) {
+    config.resolve = config.resolve || {};
+    config.resolve.alias = {
+      ...(config.resolve.alias || {}),
+      "@mermaid-js/layout-elk": emptyMermaidLayoutAbs,
+      elkjs: emptyMermaidLayoutAbs,
+      "elkjs/lib/elk.bundled.js": emptyMermaidLayoutAbs,
+      cytoscape: emptyMermaidLayoutAbs,
+      "cytoscape-cose-bilkent": emptyMermaidLayoutAbs,
+      "cytoscape-fcose": emptyMermaidLayoutAbs,
+    };
+    return config;
+  },
   compress: true,
   poweredByHeader: false,
   compiler: {

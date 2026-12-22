@@ -4,6 +4,7 @@
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import "../src/lib/i18n/zh-CN";
 import { ThinkingBlock, formatThinkingElapsed } from "../src/components/ask/bubbles";
 import MarkdownViewer from "../src/components/viewers/MarkdownViewer";
 import { getPresetById, getPresetsByGender } from "../src/components/persona/avatarPresets";

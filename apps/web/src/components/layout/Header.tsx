@@ -44,29 +44,29 @@ export default function Header({ onMenuToggle, className = "" }: { onMenuToggle:
 
   const pageMeta = (() => {
     if (!pathname) return { title: t.app.title, icon: "sparkles" as const };
-    if (pathname.startsWith("/ask")) return { title: t.nav.ask || "AI 执事", icon: "terminal" as const };
-    if (pathname.startsWith("/studio")) return { title: "演播台", icon: "film" as const };
-    if (pathname.startsWith("/plugins")) return { title: "插件市场", icon: "box" as const };
-    if (pathname.startsWith("/memory/persona")) return { title: t.nav.persona || "数字分身", icon: "user" as const };
-    if (pathname.startsWith("/memory")) return { title: t.nav.memory || "认知大脑", icon: "brain" as const };
-    if (pathname.startsWith("/daily")) return { title: t.nav.daily || "作息节律", icon: "calendar" as const };
-    if (pathname.startsWith("/inbox") || pathname.startsWith("/tasks")) return { title: t.nav.inbox || "工作待办", icon: "check" as const };
-    if (pathname.startsWith("/plans")) return { title: "协作任务", icon: "layers" as const };
-    if (pathname.startsWith("/profile")) return { title: "个人中心", icon: "settings" as const };
-    if (pathname.startsWith("/projects")) return { title: t.nav.projects || "项目空间", icon: "folder" as const };
-    if (pathname.startsWith("/skills")) return { title: t.nav.skills || "技能中心", icon: "sparkles" as const };
-    if (pathname.startsWith("/app")) return { title: t.nav.overview || "全景总览", icon: "grid" as const };
+    if (pathname.startsWith("/ask")) return { title: t.nav.ask, icon: "terminal" as const };
+    if (pathname.startsWith("/studio")) return { title: t.nav.studio, icon: "film" as const };
+    if (pathname.startsWith("/plugins")) return { title: t.nav.plugins, icon: "box" as const };
+    if (pathname.startsWith("/memory/persona")) return { title: t.nav.persona, icon: "user" as const };
+    if (pathname.startsWith("/memory")) return { title: t.nav.memory, icon: "brain" as const };
+    if (pathname.startsWith("/daily")) return { title: t.nav.daily, icon: "calendar" as const };
+    if (pathname.startsWith("/inbox") || pathname.startsWith("/tasks")) return { title: t.nav.inbox, icon: "check" as const };
+    if (pathname.startsWith("/plans")) return { title: t.nav.plans, icon: "layers" as const };
+    if (pathname.startsWith("/profile")) return { title: t.nav.profile, icon: "settings" as const };
+    if (pathname.startsWith("/projects")) return { title: t.nav.projects, icon: "folder" as const };
+    if (pathname.startsWith("/skills")) return { title: t.nav.skills, icon: "sparkles" as const };
+    if (pathname.startsWith("/app")) return { title: t.nav.overview, icon: "grid" as const };
     // Pages reached from menus and links: their own name in the bar, not "Memento"
-    if (pathname.startsWith("/tools")) return { title: "所有工具", icon: "grid" as const };
-    if (pathname.startsWith("/devices")) return { title: "设备", icon: "devices" as const };
-    if (pathname.startsWith("/search")) return { title: "搜索", icon: "search" as const };
-    if (pathname.startsWith("/status")) return { title: "系统健康", icon: "activity" as const };
-    if (pathname.startsWith("/collector")) return { title: "本机采集", icon: "terminal" as const };
-    if (pathname.startsWith("/admin")) return { title: "管理", icon: "lock" as const };
-    if (pathname.startsWith("/support")) return { title: "帮助与支持", icon: "message" as const };
-    if (pathname.startsWith("/privacy")) return { title: "隐私政策", icon: "lock" as const };
-    if (pathname.startsWith("/documents")) return { title: "文档", icon: "book" as const };
-    if (pathname.startsWith("/conversations")) return { title: "对话", icon: "message" as const };
+    if (pathname.startsWith("/tools")) return { title: t.nav.allTools, icon: "grid" as const };
+    if (pathname.startsWith("/devices")) return { title: t.nav.devices, icon: "devices" as const };
+    if (pathname.startsWith("/search")) return { title: t.nav.search, icon: "search" as const };
+    if (pathname.startsWith("/status")) return { title: t.nav.health, icon: "activity" as const };
+    if (pathname.startsWith("/collector")) return { title: t.nav.collector, icon: "terminal" as const };
+    if (pathname.startsWith("/admin")) return { title: t.nav.admin, icon: "lock" as const };
+    if (pathname.startsWith("/support")) return { title: t.nav.support, icon: "message" as const };
+    if (pathname.startsWith("/privacy")) return { title: t.nav.privacy, icon: "lock" as const };
+    if (pathname.startsWith("/documents")) return { title: t.documents, icon: "book" as const };
+    if (pathname.startsWith("/conversations")) return { title: t.conversations, icon: "message" as const };
     return { title: t.app.title, icon: "sparkles" as const };
   })();
 
@@ -89,7 +89,7 @@ export default function Header({ onMenuToggle, className = "" }: { onMenuToggle:
         <button
           type="button"
           onClick={onMenuToggle}
-          aria-label="打开导航菜单"
+          aria-label={t.nav.openMenuAria}
           className="lg:hidden flex items-center justify-center min-h-[36px] min-w-[36px] -ml-1.5 rounded-lg active:bg-[var(--aurora-chip)] hover:bg-[var(--aurora-chip)] transition-colors app-region-no-drag"
           style={{ color: "var(--aurora-fg2)" }}
         >
@@ -101,7 +101,7 @@ export default function Header({ onMenuToggle, className = "" }: { onMenuToggle:
           <button
             type="button"
             onClick={toggleCollapsed}
-            aria-label="展开侧边栏"
+            aria-label={t.nav.expandSidebarAria}
             className="hidden lg:flex items-center justify-center min-h-[32px] min-w-[32px] rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors app-region-no-drag"
             style={{ border: "none", background: "transparent", cursor: "pointer" }}
           >

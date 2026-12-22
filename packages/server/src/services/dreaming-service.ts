@@ -25,6 +25,55 @@ import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
 
 export type DreamJournalRow = typeof dreamJournals.$inferSelect;
 
+export const DREAM_EXISTING_MEMORIES_LIMIT = 120;
+export const DREAM_EXISTING_MEMORIES_MAX_CHARS = 8000;
+
+export interface DreamExistingMemoryInput {
+  category: string;
+  key: string;
+  confidence?: number | null;
+  content: string;
+  updatedAt?: string | null;
+  recallCount?: number | null;
+}
+
+/**
+ * Cap existing active memories injected into DREAM_PROMPT by recency & confidence so
+ * long-tenured users never blow up the dreaming LLM context window.
+ */
+export function formatExistingMemoriesForDream(
+  mems: readonly DreamExistingMemoryInput[],
+  opts: { maxItems?: number; maxChars?: number } = {},
+): string {
+  if (!mems.length) return "(尚未沉淀任何长期核心记忆)";
+  const maxItems = Math.max(1, Math.trunc(opts.maxItems ?? DREAM_EXISTING_MEMORIES_LIMIT));
+  const maxChars = Math.max(200, Math.trunc(opts.maxChars ?? DREAM_EXISTING_MEMORIES_MAX_CHARS));
+
+  const ranked = [...mems].sort((a, b) => {
+    const aConf = Number(a.confidence ?? 0);
+    const bConf = Number(b.confidence ?? 0);
+    const aMs = a.updatedAt ? Date.parse(a.updatedAt.includes("T") ? a.updatedAt : a.updatedAt.replace(" ", "T").replace(/([+-]\d{2})$/, "$1:00")) || 0 : 0;
+    const bMs = b.updatedAt ? Date.parse(b.updatedAt.includes("T") ? b.updatedAt : b.updatedAt.replace(" ", "T").replace(/([+-]\d{2})$/, "$1:00")) || 0 : 0;
+    const aPri = aConf * 100 + Math.min(Number(a.recallCount ?? 0), 20) * 2;
+    const bPri = bConf * 100 + Math.min(Number(b.recallCount ?? 0), 20) * 2;
+    if (bMs !== aMs && Math.abs(bMs - aMs) > 7 * 86400_000) return bMs - aMs;
+    if (bPri !== aPri) return bPri - aPri;
+    return bMs - aMs;
+  });
+
+  const lines: string[] = [];
+  let used = 0;
+  for (const m of ranked) {
+    if (lines.length >= maxItems) break;
+    const body = (m.content || "").trim().slice(0, 240);
+    const line = `- [${m.category}/${m.key}] (${Number(m.confidence ?? 0).toFixed(2)}): ${body}`;
+    if (lines.length > 0 && used + line.length + 1 > maxChars) break;
+    lines.push(line);
+    used += line.length + 1;
+  }
+  return lines.join("\n") || "(尚未沉淀任何长期核心记忆)";
+}
+
 const IGNORE_SLUGS = new Set([
   "home", "admin", "users_admin", "administrator", "root", "user", "users",
   "desktop", "workspace", "temp", "tmp", "var", "folders",
@@ -330,13 +379,19 @@ export async function runDreamingPipeline(
   }
 
   const existingMems = await db
-    .select()
+    .select({
+      category: userMemories.category,
+      key: userMemories.key,
+      confidence: userMemories.confidence,
+      content: userMemories.content,
+      updatedAt: userMemories.updatedAt,
+      recallCount: userMemories.recallCount,
+    })
     .from(userMemories)
-    .where(and(eq(userMemories.userId, user.id), eq(userMemories.status, "active")))
-    .orderBy(asc(userMemories.category), desc(userMemories.updatedAt));
-  const existingStr = existingMems.length
-    ? existingMems.map((m) => `- [${m.category}/${m.key}] (${Number(m.confidence ?? 0).toFixed(2)}): ${m.content}`).join("\n")
-    : "(尚未沉淀任何长期核心记忆)";
+    .where(and(eq(userMemories.userId, user.id), eq(userMemories.status, "active"), eq(userMemories.isFolder, false)))
+    .orderBy(desc(userMemories.updatedAt), desc(userMemories.confidence))
+    .limit(DREAM_EXISTING_MEMORIES_LIMIT * 2);
+  const existingStr = formatExistingMemoriesForDream(existingMems);
 
   let llmOutput: Record<string, unknown> = {};
   let llmStatus = "skipped";
@@ -421,6 +476,7 @@ export async function runDreamingPipeline(
             status: existing.status === "dormant" ? "active" : existing.status,
             statusReason: existing.status === "dormant" ? null : existing.statusReason,
             content,
+            embedding: null,
             confidence: Math.max(existing.confidence, confidence),
             source: "dreaming",
             treePath,
@@ -529,7 +585,7 @@ export async function runDreamingPipeline(
       if (existingScen) {
         await db
           .update(userMemories)
-          .set({ content: scenContent, confidence: 0.95, source: "dreaming", treePath: scenPath, updatedAt: nowIso })
+          .set({ content: scenContent, embedding: null, confidence: 0.95, source: "dreaming", treePath: scenPath, updatedAt: nowIso })
           .where(eq(userMemories.id, existingScen.id));
         touchedIds.push({ id: existingScen.id, content: scenContent });
       } else {
@@ -979,6 +1035,7 @@ export async function bootstrapMemoriesFromKnowledgeGraph(
           status: existing.status === "dormant" ? "active" : existing.status,
           statusReason: existing.status === "dormant" ? null : existing.statusReason,
           content: item.content,
+          embedding: null,
           confidence: Math.max(existing.confidence, item.confidence),
           source: "bootstrap",
           treePath: item.tree_path,

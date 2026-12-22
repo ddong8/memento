@@ -104,6 +104,25 @@ export const AskTopBar = memo(function AskTopBar({
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
   const topBarInnerRef = useRef<HTMLDivElement>(null);
+  const hasNarrowGitMenuItem = Boolean(canReviewGit && onOpenGitDiff);
+  const moreWrapperClass = activeConversationId
+    ? "relative shrink-0"
+    : hasNarrowGitMenuItem
+      ? "askbar-only-lt-680 relative shrink-0"
+      : "askbar-only-lt-520 relative shrink-0";
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.isComposing) {
+        e.preventDefault();
+        e.stopPropagation();
+        setMoreMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [moreMenuOpen]);
 
   // The desktop app shows this menu as the system's own menu; a browser and the mobile app get the page's
   const openMoreMenu = async () => {
@@ -124,7 +143,9 @@ export const AskTopBar = memo(function AskTopBar({
       }
       items.push({ id: "quota", label: tb.aiQuotas });
       items.push({ id: "theme", label: tb.toggleTheme });
-      items.push({ type: "separator" });
+      if (activeConversationId || (hideGit && hasNarrowGitMenuItem)) {
+        items.push({ type: "separator" });
+      }
     }
     if (activeConversationId) {
       if (hideGit && canReviewGit && onOpenGitDiff) {
@@ -422,14 +443,16 @@ export const AskTopBar = memo(function AskTopBar({
           <span className="askbar-show-1020">{t.ask.newChat}</span>
         </Btn>
 
-        {/* 更多菜单：统一收纳二级操作（移交、多选、导出、分享）与窄顶栏折叠项，保持顶栏轻盈克制 */}
-        <div ref={moreRef} className="relative shrink-0">
+        {/* 更多菜单：统一收纳二级操作（移交、多选、导出、分享）与窄顶栏折叠项；宽屏新会话无可用二级操作时隐藏触发器 */}
+        <div ref={moreRef} data-ask-more-wrapper="true" className={moreWrapperClass}>
           <Btn
             variant={selecting ? "primary" : "ghost"}
             size="sm"
             icon="more"
             onClick={() => void openMoreMenu()}
             aria-label={tb.moreActions}
+            aria-expanded={moreMenuOpen}
+            aria-haspopup="menu"
             className="memento-touch-target shrink-0"
             style={{ width: 32, padding: 0 }}
           />
@@ -441,12 +464,15 @@ export const AskTopBar = memo(function AskTopBar({
                 onClick={() => setMoreMenuOpen(false)}
               />
               <div
+                role="menu"
+                aria-label={tb.moreActions}
                 className="memento-popover-solid absolute right-0 top-10 z-50 min-w-[200px] py-1.5 rounded-xl border border-[var(--aurora-border-strong)] bg-[var(--aurora-surface-solid)] shadow-2xl flex flex-col gap-0.5 animate-in fade-in zoom-in-95 duration-100"
               >
                 {/* 窄顶栏专属：工作台媒体/研报视窗 */}
                 {inspector && inspector.mediaList.length > 0 && (
                   <button
                     type="button"
+                    role="menuitem"
                     onClick={() => {
                       setMoreMenuOpen(false);
                       inspector.toggleInspector();
@@ -470,6 +496,7 @@ export const AskTopBar = memo(function AskTopBar({
                 {studioReady && (
                   <button
                     type="button"
+                    role="menuitem"
                     onClick={() => {
                       setMoreMenuOpen(false);
                       openStudio();
@@ -489,6 +516,7 @@ export const AskTopBar = memo(function AskTopBar({
                 {/* 窄顶栏专属：AI 额度查看 */}
                 <button
                   type="button"
+                  role="menuitem"
                   onClick={() => {
                     setMoreMenuOpen(false);
                     onOpenQuota();
@@ -522,6 +550,7 @@ export const AskTopBar = memo(function AskTopBar({
                 {/* 窄顶栏专属：主题切换 */}
                 <button
                   type="button"
+                  role="menuitem"
                   onClick={() => {
                     toggleTheme();
                     setMoreMenuOpen(false);
@@ -535,11 +564,14 @@ export const AskTopBar = memo(function AskTopBar({
                   <span className="text-[10px] text-[var(--aurora-fg3)] capitalize">{theme}</span>
                 </button>
 
-                <div className="askbar-sep-lt-520 my-1 border-t border-[var(--aurora-border)]" />
+                {(activeConversationId || hasNarrowGitMenuItem) && (
+                  <div className="askbar-sep-lt-520 my-1 border-t border-[var(--aurora-border)]" />
+                )}
 
                 {canReviewGit && onOpenGitDiff && (
                   <button
                     type="button"
+                    role="menuitem"
                     onClick={() => {
                       setMoreMenuOpen(false);
                       onOpenGitDiff();
@@ -554,6 +586,7 @@ export const AskTopBar = memo(function AskTopBar({
                 {activeConversationId && turnCount > 0 && onOpenHandoff && (
                   <button
                     type="button"
+                    role="menuitem"
                     onClick={() => {
                       setMoreMenuOpen(false);
                       onOpenHandoff();
@@ -569,6 +602,7 @@ export const AskTopBar = memo(function AskTopBar({
                   <>
                     <button
                       type="button"
+                      role="menuitem"
                       onClick={() => {
                         onToggleSelectTurns();
                         setMoreMenuOpen(false);
@@ -582,6 +616,7 @@ export const AskTopBar = memo(function AskTopBar({
                     </button>
                     <button
                       type="button"
+                      role="menuitem"
                       onClick={() => {
                         onExportMarkdown();
                         setMoreMenuOpen(false);
@@ -593,6 +628,7 @@ export const AskTopBar = memo(function AskTopBar({
                     </button>
                     <button
                       type="button"
+                      role="menuitem"
                       onClick={() => {
                         onShare();
                         setMoreMenuOpen(false);

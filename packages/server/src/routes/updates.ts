@@ -35,10 +35,20 @@ interface ReleaseData {
 const releaseCache: { repo: string; time: number; data: ReleaseData | null } = { repo: "", time: 0, data: null };
 const inFlightReleaseFetch = new Map<string, Promise<ReleaseData | null>>();
 const yamlCache = new Map<string, { time: number; bytes: Uint8Array }>();
+const inFlightYamlFetch = new Map<string, Promise<Uint8Array | null>>();
+const redirectCache = new Map<string, { url: string; expiresAtMs: number }>();
+const inFlightRedirectFetch = new Map<string, Promise<string | null>>();
 const YAML_CACHE_MAX = 100;
+const REDIRECT_CACHE_MAX = 200;
+export const YAML_REDIS_TTL_SEC = 300;
+export const DEFAULT_REDIRECT_TTL_SEC = 60;
+export const MAX_REDIRECT_TTL_SEC = 90;
+export const REDIRECT_EXPIRY_BUFFER_SEC = 30;
 const SAFE_VERSION_RE = /^[vV]?\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]{1,32})?$/;
 
 const REDIS_RELEASE_PREFIX = "memento:update:gh_release:";
+export const REDIS_YAML_PREFIX = "memento:update:gh_yaml:";
+export const REDIS_REDIRECT_PREFIX = "memento:update:gh_redirect:";
 const OFFICIAL_GITHUB_HOSTS = new Set(["api.github.com", "github.com", "uploads.github.com"]);
 
 /** True ONLY for official GitHub HTTPS origins; third-party mirrors (e.g. mirror.ghproxy.com) MUST NOT receive GITHUB_TOKEN. */
@@ -77,6 +87,215 @@ function setYamlCache(key: string, time: number, bytes: Uint8Array, ttlSec: numb
   }
 }
 
+function setRedirectCache(key: string, url: string, expiresAtMs: number, nowMs = Date.now()): void {
+  redirectCache.delete(key);
+  redirectCache.set(key, { url, expiresAtMs });
+  if (redirectCache.size > REDIRECT_CACHE_MAX) {
+    for (const [k, v] of [...redirectCache.entries()]) {
+      if (v.expiresAtMs <= nowMs) redirectCache.delete(k);
+    }
+    while (redirectCache.size > REDIRECT_CACHE_MAX) {
+      const oldest = redirectCache.keys().next().value;
+      if (oldest === undefined) break;
+      redirectCache.delete(oldest);
+    }
+  }
+}
+
+/**
+ * Computes a safe cache TTL (seconds) for a GitHub presigned asset redirect URL:
+ * honors URL expiry params (`se`, `X-Amz-Date`+`X-Amz-Expires`, `Expires`/`exp`) minus a 30s safety buffer,
+ * capped at 90s; falls back to 60s when no expiry parameter is present. Returns 0 when already near expiry.
+ */
+export function computeRedirectCacheTtlSec(locationUrl: string, nowMs = Date.now()): number {
+  let parsed: URL;
+  try {
+    parsed = new URL(locationUrl);
+  } catch {
+    return DEFAULT_REDIRECT_TTL_SEC;
+  }
+  const params = parsed.searchParams;
+  let expiryMs: number | null = null;
+
+  const se = params.get("se");
+  if (se) {
+    const ms = Date.parse(se);
+    if (Number.isFinite(ms)) expiryMs = ms;
+  }
+
+  if (expiryMs === null) {
+    const amzDate = params.get("X-Amz-Date") ?? params.get("x-amz-date");
+    const amzExp = params.get("X-Amz-Expires") ?? params.get("x-amz-expires");
+    if (amzDate && amzExp) {
+      const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/i.exec(amzDate.trim());
+      const expSec = Number(amzExp);
+      if (m && Number.isFinite(expSec) && expSec > 0) {
+        const baseMs = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6]));
+        expiryMs = baseMs + expSec * 1000;
+      }
+    }
+  }
+
+  if (expiryMs === null) {
+    const rawExp = params.get("Expires") ?? params.get("expires") ?? params.get("exp");
+    if (rawExp && /^\d+$/.test(rawExp.trim())) {
+      const n = Number(rawExp.trim());
+      if (Number.isFinite(n) && n > 1_000_000_000) {
+        expiryMs = n > 1e12 ? n : n * 1000;
+      }
+    }
+  }
+
+  if (expiryMs === null) return DEFAULT_REDIRECT_TTL_SEC;
+  const remainingSec = Math.floor((expiryMs - nowMs) / 1000) - REDIRECT_EXPIRY_BUFFER_SEC;
+  if (remainingSec <= 0) return 0;
+  return Math.min(MAX_REDIRECT_TTL_SEC, remainingSec);
+}
+
+async function fetchYamlAsset(
+  ck: string,
+  assetUrl: string,
+  settings: Settings,
+  redis: Redis | null,
+): Promise<Uint8Array | null> {
+  const nowSec = Date.now() / 1000;
+  const cached = yamlCache.get(ck);
+  if (cached && nowSec - cached.time < settings.updateCacheTtl) {
+    yamlCache.delete(ck);
+    yamlCache.set(ck, cached);
+    return new Uint8Array(cached.bytes);
+  }
+
+  const redisKey = `${REDIS_YAML_PREFIX}${settings.githubRepo}:${ck}`;
+  if (redis) {
+    try {
+      const raw = await redis.get(redisKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { time?: number; b64?: string };
+        if (parsed && typeof parsed.b64 === "string" && parsed.b64) {
+          const bytes = new Uint8Array(Buffer.from(parsed.b64, "base64"));
+          if (bytes.length) {
+            const cachedTime = typeof parsed.time === "number" ? parsed.time : nowSec;
+            setYamlCache(ck, cachedTime, bytes, settings.updateCacheTtl);
+            return new Uint8Array(bytes);
+          }
+        }
+      }
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("updates.fetchYamlAsset.redisGet", diagErr, undefined, { ignoreSyntaxError: true });
+    }
+  }
+
+  const inflightKey = `${settings.githubRepo}:${ck}`;
+  const existing = inFlightYamlFetch.get(inflightKey);
+  if (existing) {
+    const shared = await existing;
+    return shared ? new Uint8Array(shared) : null;
+  }
+
+  const task = (async (): Promise<Uint8Array | null> => {
+    try {
+      const headers = buildGithubRequestHeaders(assetUrl, settings.githubToken, "application/octet-stream");
+      const resp = await fetch(assetUrl, { headers, signal: AbortSignal.timeout(10_000) });
+      if (resp.ok) {
+        const bytes = new Uint8Array(await resp.arrayBuffer());
+        if (bytes.length) {
+          const fetchedAt = Date.now() / 1000;
+          setYamlCache(ck, fetchedAt, bytes, settings.updateCacheTtl);
+          if (redis) {
+            const payload = JSON.stringify({ time: fetchedAt, b64: Buffer.from(bytes).toString("base64") });
+            await redis.set(redisKey, payload, "EX", YAML_REDIS_TTL_SEC).catch((diagErr) => {
+              logServerDiagIfUnexpected("updates.fetchYamlAsset.redisSet", diagErr);
+            });
+          }
+          return bytes;
+        }
+      }
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("updates.handleDownload.L552", diagErr);
+    }
+    return null;
+  })().finally(() => {
+    inFlightYamlFetch.delete(inflightKey);
+  });
+
+  inFlightYamlFetch.set(inflightKey, task);
+  const fetched = await task;
+  return fetched ? new Uint8Array(fetched) : null;
+}
+
+async function resolveGithubAssetRedirect(
+  assetUrl: string,
+  settings: Settings,
+  redis: Redis | null,
+): Promise<string | null> {
+  const nowMs = Date.now();
+  const ck = `${settings.githubRepo}:${assetUrl}`;
+  const localHit = redirectCache.get(ck);
+  if (localHit) {
+    if (localHit.expiresAtMs > nowMs) {
+      redirectCache.delete(ck);
+      redirectCache.set(ck, localHit);
+      return localHit.url;
+    }
+    redirectCache.delete(ck);
+  }
+
+  const redisKey = `${REDIS_REDIRECT_PREFIX}${ck}`;
+  if (redis) {
+    try {
+      const raw = await redis.get(redisKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { url?: string; expiresAtMs?: number };
+        if (parsed && typeof parsed.url === "string" && parsed.url && typeof parsed.expiresAtMs === "number" && parsed.expiresAtMs > nowMs) {
+          setRedirectCache(ck, parsed.url, parsed.expiresAtMs, nowMs);
+          return parsed.url;
+        }
+      }
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("updates.resolveGithubAssetRedirect.redisGet", diagErr, undefined, { ignoreSyntaxError: true });
+    }
+  }
+
+  const existing = inFlightRedirectFetch.get(ck);
+  if (existing) return existing;
+
+  const task = (async (): Promise<string | null> => {
+    try {
+      const resp = await fetch(assetUrl, {
+        redirect: "manual",
+        headers: buildGithubRequestHeaders(assetUrl, settings.githubToken, "application/octet-stream"),
+        signal: AbortSignal.timeout(8000),
+      });
+      if ([301, 302, 303, 307, 308].includes(resp.status)) {
+        const loc = resp.headers.get("location");
+        if (loc) {
+          const fetchedNow = Date.now();
+          const ttlSec = computeRedirectCacheTtlSec(loc, fetchedNow);
+          if (ttlSec > 0) {
+            const expiresAtMs = fetchedNow + ttlSec * 1000;
+            setRedirectCache(ck, loc, expiresAtMs, fetchedNow);
+            if (redis) {
+              await redis.set(redisKey, JSON.stringify({ url: loc, expiresAtMs }), "EX", ttlSec).catch((diagErr) => {
+                logServerDiagIfUnexpected("updates.resolveGithubAssetRedirect.redisSet", diagErr);
+              });
+            }
+          }
+          return loc;
+        }
+      }
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("updates.handleDownload.L573", diagErr);
+    }
+    return null;
+  })().finally(() => {
+    inFlightRedirectFetch.delete(ck);
+  });
+
+  inFlightRedirectFetch.set(ck, task);
+  return task;
+}
+
 export function sanitizeVersionTag(raw: string | null | undefined): string {
   const s = (raw ?? "").trim();
   if (!s || s.length > 48 || !SAFE_VERSION_RE.test(s)) return "";
@@ -90,10 +309,17 @@ export function resetReleaseCache(): void {
   releaseCache.data = null;
   inFlightReleaseFetch.clear();
   yamlCache.clear();
+  inFlightYamlFetch.clear();
+  redirectCache.clear();
+  inFlightRedirectFetch.clear();
 }
 
 export function _yamlCacheSizeForTests(): number {
   return yamlCache.size;
+}
+
+export function _redirectCacheSizeForTests(): number {
+  return redirectCache.size;
 }
 
 function updatesDirOf(settings: Settings): string {
@@ -535,6 +761,8 @@ async function handleDownload(c: Context<AppEnv>, file: string, version: string 
   const tagName = tag.startsWith("v") || tag.startsWith("V") ? `v${tag.slice(1)}` : tag ? `v${tag}` : "v1.0.66";
   const matchedAsset = Array.isArray(ghRelease?.assets) ? ghRelease!.assets!.find((a) => a.name === safeName) ?? null : null;
 
+  const redis = c.var.deps.redis();
+
   if (isYaml) {
     const yamlHeaders: Record<string, string> = {
       "content-type": "text/yaml; charset=utf-8",
@@ -542,28 +770,19 @@ async function handleDownload(c: Context<AppEnv>, file: string, version: string 
       pragma: "no-cache",
       expires: "0",
     };
-    const now = Date.now() / 1000;
     const ck = `${tagName}:${safeName}`;
-    const cached = yamlCache.get(ck);
-    if (cached && now - cached.time < settings.updateCacheTtl) {
-      // Refresh LRU position on hit
-      yamlCache.delete(ck);
-      yamlCache.set(ck, cached);
-      return new Response(isHead ? null : new Uint8Array(cached.bytes), { status: 200, headers: yamlHeaders });
-    }
     if (matchedAsset?.url) {
-      try {
-        const headers = buildGithubRequestHeaders(matchedAsset.url, settings.githubToken, "application/octet-stream");
-        const resp = await fetch(matchedAsset.url, { headers, signal: AbortSignal.timeout(10_000) });
-        if (resp.ok) {
-          const bytes = new Uint8Array(await resp.arrayBuffer());
-          if (bytes.length) {
-            setYamlCache(ck, now, bytes, settings.updateCacheTtl);
-            return new Response(isHead ? null : new Uint8Array(bytes), { status: 200, headers: yamlHeaders });
-          }
-        }
-      } catch (diagErr) {
-        logServerDiagIfUnexpected("updates.handleDownload.L552", diagErr);
+      const yamlBytes = await fetchYamlAsset(ck, matchedAsset.url, settings, redis);
+      if (yamlBytes && yamlBytes.length) {
+        return new Response(isHead ? null : yamlBytes, { status: 200, headers: yamlHeaders });
+      }
+    } else {
+      // Even without matchedAsset.url (e.g. direct YAML cache warm hit), check L1/Redis first
+      const cached = yamlCache.get(ck);
+      if (cached && Date.now() / 1000 - cached.time < settings.updateCacheTtl) {
+        yamlCache.delete(ck);
+        yamlCache.set(ck, cached);
+        return new Response(isHead ? null : new Uint8Array(cached.bytes), { status: 200, headers: yamlHeaders });
       }
     }
     const fallbackYaml = await synthesizeFallbackYaml(dir, safeName);
@@ -573,19 +792,8 @@ async function handleDownload(c: Context<AppEnv>, file: string, version: string 
   }
 
   if (matchedAsset?.url && settings.githubToken && isOfficialGithubUrl(matchedAsset.url)) {
-    try {
-      const resp = await fetch(matchedAsset.url, {
-        redirect: "manual",
-        headers: buildGithubRequestHeaders(matchedAsset.url, settings.githubToken, "application/octet-stream"),
-        signal: AbortSignal.timeout(8000),
-      });
-      if ([301, 302, 303, 307, 308].includes(resp.status)) {
-        const loc = resp.headers.get("location");
-        if (loc) return c.redirect(loc, 302);
-      }
-    } catch (diagErr) {
-      logServerDiagIfUnexpected("updates.handleDownload.L573", diagErr);
-    }
+    const loc = await resolveGithubAssetRedirect(matchedAsset.url, settings, redis);
+    if (loc) return c.redirect(loc, 302);
   }
 
   return c.redirect(`https://github.com/${settings.githubRepo}/releases/download/${tagName}/${safeName}`, 302);

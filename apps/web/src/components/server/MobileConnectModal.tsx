@@ -4,7 +4,7 @@
 // clicks deep, so people on the phone's "电脑直连" screen could not find a code to scan (the user,
 // 2026-12-03: "单机版，手机登录时没有二维码可扫"). Opened from the user menu, the Mac menu bar / tray and
 // the event below.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/aurora/Icon";
 import { MobileConnectPanel } from "@/components/server/MobileConnectPanel";
@@ -15,13 +15,18 @@ import {
 } from "@/components/server/mobile-connect-trigger";
 import { desktop } from "@/lib/desktop";
 import { openServerSwitchModal } from "@/lib/api-client";
+import { useDialogFocusTrap } from "@/lib/dialog-focus-trap";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
 
 export { OPEN_MOBILE_CONNECT_EVENT, openMobileConnect, useStandaloneMobileConnect };
 
 export default function MobileConnectModal({ initialOpen = false }: { initialOpen?: boolean } = {}) {
   const [open, setOpen] = useState(initialOpen);
   const [standalone, setStandalone] = useState<boolean | null>(() => (initialOpen ? (desktop()?.mobileConnect ? null : false) : null));
+  const dialogRef = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
+  useMobileOverlay(open);
+  useDialogFocusTrap(dialogRef, open);
 
   useEffect(() => {
     const onOpen = () => {
@@ -70,6 +75,7 @@ export default function MobileConnectModal({ initialOpen = false }: { initialOpe
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="连接手机 App"

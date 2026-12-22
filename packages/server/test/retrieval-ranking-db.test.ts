@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { documents, machines, tools } from "../src/db/pulled/schema";
-import { documentHappenedAt, fuseRanks, hybridRank } from "../src/services/ask-retrieval";
+import { documentHappenedAt, fuseRanks, retrieveMemoryPassages } from "../src/services/ask-retrieval";
 import {
   chunkCounts,
   chunkTexts,
@@ -195,9 +195,9 @@ describe.skipIf(!TEST_DB)("semanticDocumentHits and source_modified_at filtering
     expect(counts.get(ids.elsewhere!)).toBe(1);
   });
 
-  it("hybridRank filters days by source_modified_at rather than synced_at", async () => {
-    const recent = await hybridRank(ctx.db, ctx.settings, null, user, "工作总结", null, 7, 10);
-    const recentIds = recent.docs.map((d) => d.id);
+  it("retrieveMemoryPassages filters days by source_modified_at rather than synced_at", async () => {
+    const recent = await retrieveMemoryPassages(ctx.db, ctx.settings, null, user, "工作总结", { days: 7, limit: 10 });
+    const recentIds = recent.allDocIds;
     expect(recentIds).toContain(ids.answer);
     // old_history was synced today, but happened 40 days ago -> excluded from last 7 days
     expect(recentIds).not.toContain(ids.old_history);

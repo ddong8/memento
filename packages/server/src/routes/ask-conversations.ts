@@ -9,7 +9,7 @@ import { currentUser, type UserRow } from "../auth/current-user";
 import { cacheDeletePrefix, cacheGet, cacheSet } from "../cache";
 import type { AppEnv, Deps } from "../context";
 import { withoutNul, type Db } from "../db/client";
-import { askConversations, askConversationTurns, conversationMessages, documents, machines, projects, storageObjectRefs } from "../db/pulled/schema";
+import { askConversations, askConversationTurns, conversationMessages, deviceTasks, documents, machines, projects, storageObjectRefs } from "../db/pulled/schema";
 import { HttpError, normalizeUuid, parseJsonObject, queryInt } from "../http";
 import { pgToIso } from "../pytime";
 import { askRuns } from "../services/ask-runs";
@@ -198,6 +198,17 @@ async function lookupProjectTitle(db: Db, projectId: unknown): Promise<string | 
   if (!pid) return null;
   const [p] = await db.select({ title: projects.title }).from(projects).where(eq(projects.id, pid)).limit(1);
   return p?.title ?? null;
+}
+
+async function resolveProjectTitleWithMap(
+  db: Db,
+  projectId: unknown,
+  projIdMap: Record<string, string>,
+): Promise<string | null> {
+  const pid = normalizeUuid(typeof projectId === "string" ? projectId : null);
+  if (!pid) return null;
+  if (pid in projIdMap) return projIdMap[pid] ?? null;
+  return lookupProjectTitle(db, pid);
 }
 
 function normalizePermissionMode(mode: string | null | undefined): string {
@@ -543,34 +554,64 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
       ? Math.max(0, Math.min(1_000_000, Math.trunc(Number(beforeRaw))))
       : null;
 
-  if (before === null) {
-    // Run sequentially: both use <1ms zero-TOAST metadata prechecks on the hot path, avoiding concurrent config overwrites.
-    await syncQuietly(deps.db, cid, { redis: deps.redis() });
-    await recoverOrphanedTasksForConv(deps.db, cid).catch(() => 0);
-  }
-
-  // Check active run BEFORE reading turns so a run finishing right at this instant either reports active_run!=null
-  // (client attaches /stream) or has already persisted its final turn to DB before we select turns below (zero race).
+  // Check active run BEFORE reading conversation/turns so a run finishing right at this instant either reports
+  // active_run!=null (client attaches /stream) or has already persisted its final turn to DB before we read below.
   const runObj = before === null ? await askRuns.getForConversation(cid) : null;
   const rawRunSummary = runObj && runObj.userId === user.id ? runObj.summary() : null;
   const activeRun = rawRunSummary && !rawRunSummary.done && !rawRunSummary.cancelled ? rawRunSummary : null;
 
   const cond = and(eq(askConversations.id, cid), eq(askConversations.userId, user.id));
-  const [conv] = await deps.db
-    .select({
-      id: askConversations.id,
-      title: askConversations.title,
-      turnsStorage: askConversations.turnsStorage,
-      deviceId: askConversations.deviceId,
-      cwd: askConversations.cwd,
-      config: askConversations.config,
-      messageCount: askConversations.messageCount,
-      createdAt: askConversations.createdAt,
-      updatedAt: askConversations.updatedAt,
-    })
-    .from(askConversations)
-    .where(cond)
-    .limit(1);
+  const convSelectCols = {
+    id: askConversations.id,
+    userId: askConversations.userId,
+    title: askConversations.title,
+    turnsStorage: askConversations.turnsStorage,
+    deviceId: askConversations.deviceId,
+    cwd: askConversations.cwd,
+    config: askConversations.config,
+    messageCount: askConversations.messageCount,
+    createdAt: askConversations.createdAt,
+    updatedAt: askConversations.updatedAt,
+  };
+  let [conv] = await deps.db.select(convSelectCols).from(askConversations).where(cond).limit(1);
+
+  if (conv && before === null) {
+    // Reuse the already-fetched conversation row inside syncQuietly and pre-check device_tasks against
+    // conv.config._checked_task_ids so routine GETs issue 1 ask_conversations SELECT instead of 3.
+    const synced = await syncQuietly(deps.db, cid, { redis: deps.redis(), conv });
+    let recovered = 0;
+    if (synced) {
+      recovered = await recoverOrphanedTasksForConv(deps.db, cid).catch(() => 0);
+    } else {
+      const cfgObj = (conv.config && typeof conv.config === "object" ? conv.config : {}) as Record<string, unknown>;
+      const checkedSet = new Set(
+        Array.isArray(cfgObj._checked_task_ids) ? cfgObj._checked_task_ids.filter((x): x is string => typeof x === "string") : [],
+      );
+      let terminalTasks: { id: string }[] = [];
+      try {
+        terminalTasks = await deps.db
+          .select({ id: deviceTasks.id })
+          .from(deviceTasks)
+          .where(
+            and(
+              sql`${deviceTasks.payload}->>'conversation_id' = ${cid}`,
+              inArray(deviceTasks.status, ["succeeded", "failed", "timeout", "cancelled", "still_running"]),
+            ),
+          )
+          .orderBy(desc(deviceTasks.finishedAt))
+          .limit(10);
+      } catch {
+        terminalTasks = [];
+      }
+      if (terminalTasks.some((t) => !checkedSet.has(t.id))) {
+        recovered = await recoverOrphanedTasksForConv(deps.db, cid).catch(() => 0);
+      }
+    }
+    if (synced || recovered > 0) {
+      const [refreshed] = await deps.db.select(convSelectCols).from(askConversations).where(cond).limit(1);
+      if (refreshed) conv = refreshed;
+    }
+  }
 
   if (!conv) {
     // Graceful fallback: check Document with category="conversation"
@@ -722,12 +763,10 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
 
   if (canPreReconcile) {
     const preRawCfg = inferConversationConfig({ deviceId: conv.deviceId, cwd: conv.cwd, config: conv.config, turns: [] });
-    const preProjId = String(preRawCfg.project_id ?? "");
-    const [turnsRes, healedRes, mapsRes, preProjTitle] = await Promise.all([
+    const [turnsRes, healedRes, mapsRes] = await Promise.all([
       loadTurnsForGet(),
       reconcileConversationConfigFromBinding(deps.db, conv, preRawCfg),
       getProjectAndMachineMaps(deps, user),
-      lookupProjectTitle(deps.db, preProjId),
     ]);
     rawTurns = turnsRes.rawTurns;
     hasMore = turnsRes.hasMore;
@@ -735,8 +774,7 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
     healed = healedRes;
     machMap = mapsRes.machMap;
     machRowsSummary = mapsRes.machRowsSummary;
-    const healedProjId = String(healed.config.project_id ?? "");
-    projTitleVal = healedProjId === preProjId ? preProjTitle : await lookupProjectTitle(deps.db, healedProjId);
+    projTitleVal = await resolveProjectTitleWithMap(deps.db, healed.config.project_id, mapsRes.projIdMap);
   } else {
     const [turnsRes, mapsRes] = await Promise.all([loadTurnsForGet(), getProjectAndMachineMaps(deps, user)]);
     rawTurns = turnsRes.rawTurns;
@@ -746,7 +784,7 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
     machRowsSummary = mapsRes.machRowsSummary;
     const rawCfg = inferConversationConfig({ deviceId: conv.deviceId, cwd: conv.cwd, config: conv.config, turns: rawTurns });
     healed = await reconcileConversationConfigFromBinding(deps.db, conv, rawCfg);
-    projTitleVal = await lookupProjectTitle(deps.db, String(healed.config.project_id ?? ""));
+    projTitleVal = await resolveProjectTitleWithMap(deps.db, healed.config.project_id, mapsRes.projIdMap);
   }
 
   const cfg = healed.config;

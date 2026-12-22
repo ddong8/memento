@@ -26,7 +26,7 @@ import { fillStoppedTurn } from "../services/ask-store";
 import { cluster } from "../services/cluster";
 import { deliverTask, type DeviceTaskRow } from "../services/device-dispatch";
 import type { MachineRow } from "../services/device-merge";
-import { recordOwner, setCachedDeviceQuotas, setDeviceCapabilities } from "../services/device-reports";
+import { getCachedDeviceCapabilities, recordOwner, setCachedDeviceQuotas, setDeviceCapabilities } from "../services/device-reports";
 import { HEARTBEAT_WRITE_EVERY_MS, notifyDeviceStatusChange } from "../services/device-service";
 import { publishEventThrottled } from "../services/sse";
 import { handleAgentToolUse, handleTaskFinished, handleWaitingQuestion } from "../services/task-alerts";
@@ -440,6 +440,56 @@ export async function authenticateDeviceWs(
   return null;
 }
 
+function stableCanonicalValue(val: unknown): unknown {
+  if (Array.isArray(val)) return val.map(stableCanonicalValue);
+  if (val && typeof val === "object") {
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(val as Record<string, unknown>).sort()) {
+      const v = (val as Record<string, unknown>)[k];
+      if (v !== undefined) out[k] = stableCanonicalValue(v);
+    }
+    return out;
+  }
+  return val;
+}
+
+export function capabilitiesSignature(caps: Record<string, unknown>): string {
+  return JSON.stringify(stableCanonicalValue(caps));
+}
+
+export async function handleAgentCapabilitiesMessage(
+  deps: Pick<Deps, "redis">,
+  machine: Pick<MachineRow, "id" | "name" | "userId">,
+  realDeviceId: string,
+  caps: Record<string, unknown>,
+): Promise<boolean> {
+  const prevCaps =
+    realDeviceId && realDeviceId !== "auto" && realDeviceId !== "ask_only"
+      ? getCachedDeviceCapabilities(realDeviceId)
+      : null;
+  if (prevCaps && capabilitiesSignature(prevCaps) === capabilitiesSignature(caps)) {
+    return false;
+  }
+  setDeviceCapabilities(
+    [realDeviceId, machine.name, machine.name ? normalizeDeviceName(machine.name) : null, String(machine.id)],
+    caps,
+  );
+  const bustPrefix = machine.userId ? `devices:list:${machine.userId}:` : "devices:list:";
+  await cacheDeletePrefix(deps.redis(), bustPrefix).catch(() => 0);
+  publishEventThrottled(
+    "device_capabilities",
+    {
+      device_id: realDeviceId,
+      machine_id: String(machine.id),
+      name: machine.name,
+      tools: Object.keys(caps).filter((k) => k !== "environment"),
+    },
+    machine.userId ? String(machine.userId) : null,
+    2,
+  );
+  return true;
+}
+
 const FILE_RESP_TYPES = new Set([
   "file_stat_resp",
   "file_chunk_resp",
@@ -526,19 +576,7 @@ export async function handleDeviceWsConnection(
         }
       } else if (msgType === "agent_capabilities") {
         const caps = data.capabilities && typeof data.capabilities === "object" ? (data.capabilities as Record<string, unknown>) : {};
-        setDeviceCapabilities([realDeviceId, machine.name, machine.name ? normalizeDeviceName(machine.name) : null, String(machine.id)], caps);
-        await cacheDeletePrefix(deps.redis(), "devices:list:").catch(() => 0);
-        publishEventThrottled(
-          "device_capabilities",
-          {
-            device_id: realDeviceId,
-            machine_id: String(machine.id),
-            name: machine.name,
-            tools: Object.keys(caps).filter((k) => k !== "environment"),
-          },
-          machine.userId ? String(machine.userId) : null,
-          2,
-        );
+        await handleAgentCapabilitiesMessage(deps, machine, realDeviceId, caps);
       } else if (msgType === "agent_quotas") {
         const quotas = data.quotas && typeof data.quotas === "object" ? (data.quotas as Record<string, unknown>) : {};
         setCachedDeviceQuotas(realDeviceId, quotas, machine.name, String(machine.id));

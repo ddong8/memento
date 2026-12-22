@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `d9d8f727` · Updated: `2026-12-22`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `0611601a` · Updated: `2026-12-22`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -30,9 +30,9 @@
 | 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L639-L718 |
 | 7. CI/CD Pipelines, Code Hotspots & Test Suites | L720-L771 |
 | 8. Development & Verification Commands | L773-L790 |
-| 9. Recent Architectural Evolutions | L792-L799 |
-| 10. Key Environment Variables & Configuration | L801-L813 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L815-L822 |
+| 9. Recent Architectural Evolutions | L792-L798 |
+| 10. Key Environment Variables & Configuration | L800-L812 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L814-L821 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -796,7 +796,6 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 - `f16e5c27` (2026-12-22): perf(memento): 全栈二次深度优化与安全加固（流式防 OOM/远程执行补漏/PG 迁移 017 热点索引与 HOT、Web 去 sharp 19MB/去长会话 O(N²)/去重复请求、桌面包减重 60MB+/免 handoff 冷启、移动断网自愈/省电/APK 压缩、Daemon 去 304 磁盘风暴/流式合帧与 CI 提速），准备 v1.0.235
 - `4f641fff` (2026-12-21): chore(security): 修正 .gitleaks.toml 白名单语法并清理忽略文件注释示例与测试占位符
 - `9532b0e3` (2026-12-21): perf(memento): 全栈 P0/P1 深度优化与安全加固（PG 热点索引/清理死循环与 20ms 查库、SSE 背压、git-review 安全守卫、AskPage 轮询/Web-Mobile 桥接/按需拆包、桌面更新保护与静默自启、移动通知修复与 R8 压缩、Daemon 第三方额度/同步与 CI 加速），准备 v1.0.234
-- `43bd5490` (2026-12-21): fix(daemon): 修复 Antigravity ACP 后台任务终态误判（信任 ACP 实时终态、识别 TimerCondition 静默取消与服务重启清空），准备 v1.0.233
 
 ## 10. Key Environment Variables & Configuration
 

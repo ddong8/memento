@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { PreviewPanel } from "@/components/ask/PreviewPanel";
 import { PullRequestsPanel } from "@/components/ask/PullRequestsPanel";
@@ -13,6 +13,7 @@ import { api } from "@/lib/api-client";
 import { formatApiError } from "@/lib/ask/git-review";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 import { useMobileOverlay } from "@/lib/mobile-overlay";
+import { useDialogFocusTrap } from "@/lib/dialog-focus-trap";
 import { fmt, useI18n } from "@/lib/i18n";
 import { showInAppToast } from "@/lib/native-notify";
 import { GitDeliverTab } from "./git-diff/GitDeliverTab";
@@ -47,7 +48,9 @@ export function GitDiffDrawer({
 }: GitDiffDrawerProps) {
   const { t } = useI18n();
   const gd = t.gitDiff;
+  const dialogRef = useRef<HTMLDivElement>(null);
   useMobileOverlay(open);
+  useDialogFocusTrap(dialogRef, open);
   const [activeTab, setActiveTab] = useState<GitDiffTab>("diff");
   const [baseRef, setBaseRef] = useState<string>("");
   const [targetRef, setTargetRef] = useState<string>("");
@@ -198,7 +201,7 @@ export function GitDiffDrawer({
   });
 
   const drawerNode = (
-    <div className="fixed inset-0 z-[90] flex justify-end overflow-hidden app-region-no-drag" role="dialog" aria-modal="true">
+    <div ref={dialogRef} className="fixed inset-0 z-[90] flex justify-end overflow-hidden app-region-no-drag" role="dialog" aria-modal="true">
       <div className="fixed inset-0 bg-black/45 backdrop-blur-[2px]" onClick={onClose} />
 
       <div

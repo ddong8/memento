@@ -27,7 +27,33 @@ export interface WsLike {
   close?(code?: number, reason?: string): void;
 }
 
-/** Bounded async queue matching Python asyncio.Queue(maxsize=1000). */
+const TERMINAL_CONTROL_TYPES = new Set(["task_finished", "task_result", "task_error", "_abort"]);
+const PRIORITY_EVENT_KINDS = new Set(["question", "session", "approval", "stopped"]);
+
+function isTaskChunkItem(item: unknown): boolean {
+  return Boolean(item && typeof item === "object" && (item as Record<string, unknown>).type === "task_chunk");
+}
+
+function isControlLifecycleItem(item: unknown): boolean {
+  if (!item || typeof item !== "object") return false;
+  const rec = item as Record<string, unknown>;
+  const t = typeof rec.type === "string" ? rec.type : "";
+  return Boolean(t && t !== "task_chunk");
+}
+
+function isCriticalControlItem(item: unknown): boolean {
+  if (!item || typeof item !== "object") return false;
+  const rec = item as Record<string, unknown>;
+  const t = typeof rec.type === "string" ? rec.type : "";
+  if (TERMINAL_CONTROL_TYPES.has(t) || PRIORITY_EVENT_KINDS.has(t)) return true;
+  if (t === "task_event" && rec.event && typeof rec.event === "object") {
+    const kind = String((rec.event as Record<string, unknown>).kind ?? "");
+    if (PRIORITY_EVENT_KINDS.has(kind)) return true;
+  }
+  return false;
+}
+
+/** Bounded async queue matching Python asyncio.Queue(maxsize=1000), protecting control/lifecycle events under chunk saturation. */
 export class AsyncQueue<T> {
   private readonly items: T[] = [];
   private readonly waiters: ((v: T | null) => void)[] = [];
@@ -42,7 +68,25 @@ export class AsyncQueue<T> {
       w(item);
       return true;
     }
-    if (this.items.length >= this.maxSize) return false;
+    if (this.items.length >= this.maxSize) {
+      if (this.maxSize > 0 && isControlLifecycleItem(item)) {
+        const chunkIdx = this.items.findIndex(isTaskChunkItem);
+        if (chunkIdx >= 0) {
+          this.items.splice(chunkIdx, 1);
+          this.items.push(item);
+          return true;
+        }
+        if (isCriticalControlItem(item)) {
+          const nonCriticalIdx = this.items.findIndex((existing) => !isCriticalControlItem(existing));
+          if (nonCriticalIdx >= 0) {
+            this.items.splice(nonCriticalIdx, 1);
+            this.items.push(item);
+            return true;
+          }
+        }
+      }
+      return false;
+    }
     this.items.push(item);
     return true;
   }

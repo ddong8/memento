@@ -50,6 +50,8 @@ import {
 import { diagnoseAgent, startTaskOnDevice, stopOrphanedAgentTasks, waitForTasks } from "./orchestrator/task-ops";
 import { executeOrchestratorToolCall, executeToolBatchWithLiveStreaming, type ParsedToolCall, type ToolExecutionOutcome } from "./orchestrator/tool-executor";
 
+export const ORCHESTRATOR_DB_POLL_INTERVAL_MS = 10_000;
+
 export {
   ASK_ONLY_REFUSAL,
   AUTO_DEVICE_IDS,
@@ -228,6 +230,10 @@ export async function runOnDevice(
     .returning();
 
   const streamQ = await wsManager.subscribeTask(taskId);
+  const onAbort = () => {
+    streamQ.putNowait({ type: "_abort" });
+  };
+  opts.signal?.addEventListener("abort", onAbort, { once: true });
   let detached = false;
   try {
     const { sent: delivered } = await deliverTask(db, task!, machine, { waitForReconnect: true });
@@ -236,6 +242,7 @@ export async function runOnDevice(
 
     const liveEvents: Record<string, unknown>[] = [];
     const deadline = createTaskDeadline({ action: opts.action, timeoutMs: timeoutSec * 1000 });
+    let lastDbPollAt = Date.now();
     while (!deadline.expired()) {
       if (isDetached(opts.signal)) {
         detached = true;
@@ -254,6 +261,7 @@ export async function runOnDevice(
       const ev = await streamQ.get(Math.max(20, Math.min(3000, remainingMs)));
       if (ev) {
         const t = String(ev.type ?? "");
+        if (t === "_abort") continue;
         if (t === "task_event" && ev.event && typeof ev.event === "object") {
           deadline.touch();
           liveEvents.push(ev.event as Record<string, unknown>);
@@ -277,21 +285,25 @@ export async function runOnDevice(
           });
         }
       } else {
-        const [probe] = await db
-          .select({ id: deviceTasks.id, status: deviceTasks.status, finishedAt: deviceTasks.finishedAt })
-          .from(deviceTasks)
-          .where(eq(deviceTasks.id, taskId))
-          .limit(1);
-        if (probe?.finishedAt) {
-          const [fresh] = await db.select().from(deviceTasks).where(eq(deviceTasks.id, taskId)).limit(1);
-          if (fresh?.finishedAt) {
-            const events = Array.isArray(fresh.events) && fresh.events.length ? fresh.events.slice(-800) : liveEvents.slice(-800);
-            return markUsageLimit({
-              task_id: taskId, device_id: deviceId, device_name: machine.name, action: opts.action,
-              ...(opts.binary ? { binary: opts.binary } : {}), status: fresh.status, exit_code: fresh.exitCode,
-              stdout: fresh.stdout || "", stderr: fresh.stderr || "", error: fresh.error, session_id: fresh.sessionId,
-              alerts: Array.isArray(fresh.alerts) ? fresh.alerts : [], events,
-            });
+        const nowMs = Date.now();
+        if (nowMs - lastDbPollAt >= ORCHESTRATOR_DB_POLL_INTERVAL_MS) {
+          lastDbPollAt = nowMs;
+          const [probe] = await db
+            .select({ id: deviceTasks.id, status: deviceTasks.status, finishedAt: deviceTasks.finishedAt })
+            .from(deviceTasks)
+            .where(eq(deviceTasks.id, taskId))
+            .limit(1);
+          if (probe?.finishedAt) {
+            const [fresh] = await db.select().from(deviceTasks).where(eq(deviceTasks.id, taskId)).limit(1);
+            if (fresh?.finishedAt) {
+              const events = Array.isArray(fresh.events) && fresh.events.length ? fresh.events.slice(-800) : liveEvents.slice(-800);
+              return markUsageLimit({
+                task_id: taskId, device_id: deviceId, device_name: machine.name, action: opts.action,
+                ...(opts.binary ? { binary: opts.binary } : {}), status: fresh.status, exit_code: fresh.exitCode,
+                stdout: fresh.stdout || "", stderr: fresh.stderr || "", error: fresh.error, session_id: fresh.sessionId,
+                alerts: Array.isArray(fresh.alerts) ? fresh.alerts : [], events,
+              });
+            }
           }
         }
       }
@@ -307,6 +319,7 @@ export async function runOnDevice(
       events: liveEvents.slice(-800),
     };
   } finally {
+    opts.signal?.removeEventListener("abort", onAbort);
     await wsManager.unsubscribeTask(taskId, { keepClusterClaim: detached });
   }
 }

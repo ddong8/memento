@@ -63,6 +63,23 @@ const NON_QUEUED_OFFLINE_TYPES = new Set([
   "agent_capabilities",
 ]);
 
+function canonicalizeValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalizeValue);
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(value as Record<string, unknown>).sort()) {
+      const v = (value as Record<string, unknown>)[k];
+      if (v !== undefined) out[k] = canonicalizeValue(v);
+    }
+    return out;
+  }
+  return value;
+}
+
+export function capabilitiesPayloadSignature(capabilities: unknown): string {
+  return JSON.stringify(canonicalizeValue(capabilities));
+}
+
 function quotaPayloadSignature(report: DeviceQuotasReport): string {
   return JSON.stringify(report.tools, (key, value) => (key === "captured_at" ? undefined : value));
 }
@@ -152,6 +169,7 @@ export class WsTaskClient {
   private reportingCapabilities: Promise<void> | null = null;
   private reportingCapabilitiesIsForce = false;
   private pendingCapabilitiesForce = false;
+  private lastCapabilitiesPayloadSig: string | null = null;
   private reportingQuotas: Promise<void> | null = null;
   private activeQuotaRun: { force: boolean; nonBlocking: boolean; explicit: boolean; allowRefreshCallback: boolean } | null = null;
   private pendingQuotaRun: { force: boolean; nonBlocking: boolean; explicit: boolean; allowRefreshCallback: boolean } | null = null;
@@ -507,6 +525,7 @@ export class WsTaskClient {
     this.pendingQuotaRun = null;
     this.pendingCapabilitiesForce = false;
     this.lastQuotaPayloadSig = null;
+    this.lastCapabilitiesPayloadSig = null;
   }
 
   dispose(): void {
@@ -600,6 +619,7 @@ export class WsTaskClient {
       ws.on("open", () => {
         opened = true;
         this.lastActivityAt = Date.now();
+        this.lastCapabilitiesPayloadSig = null;
         onOpen();
         this.log("WebSocket transport connected, awaiting server handshake...");
         this.startPing();
@@ -950,8 +970,12 @@ export class WsTaskClient {
         try {
           const capabilities = await this.probeCapabilitiesFn(undefined, { force: currentForce });
           if (this.disposed || !this.connected) break;
-          this.sendJson({ type: "agent_capabilities", capabilities });
-          this.log(`Reported agent capabilities: ${Object.keys(capabilities).join(", ")}`);
+          const sig = capabilitiesPayloadSignature(capabilities);
+          if (currentForce || this.lastCapabilitiesPayloadSig !== sig) {
+            this.lastCapabilitiesPayloadSig = sig;
+            this.sendJson({ type: "agent_capabilities", capabilities });
+            this.log(`Reported agent capabilities: ${Object.keys(capabilities).join(", ")}`);
+          }
         } catch (e) {
           this.log(`Capability probe failed: ${e instanceof Error ? e.message : e}`);
         }

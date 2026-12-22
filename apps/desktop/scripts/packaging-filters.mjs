@@ -24,3 +24,15 @@ export function shouldCopyNodeDatachannelFile(pkgRoot, srcPath) {
   if (/\.(md|map|d\.ts|ts|mts|cts)$/i.test(rel)) return false;
   return true;
 }
+
+/**
+ * Filter for copying `apps/web/public` (and Next.js standalone's bundled `public/`) into
+ * `dist-embedded/web/apps/web/public`.
+ * Excludes promotional blog assets under `public/article/` (~4.1 MB, already linked remotely
+ * via `https://mem.ihasy.com/article/`) while preserving favicons, PWA icons, `manifest.json`,
+ * `sw.js`, and all other offline runtime assets.
+ */
+export function shouldCopyEmbeddedPublicFile(srcPath) {
+  const normalized = String(srcPath).replace(/\\/g, "/");
+  return !/(?:^|\/)public\/article(?:\/|$)/i.test(normalized);
+}

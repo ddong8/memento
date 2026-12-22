@@ -12,9 +12,11 @@ import { pgToIso } from "../pytime";
 import * as aiHealth from "./ai-health";
 import { callPlainChat } from "./ai-provider";
 import { fetchAskUserTurnsSince } from "./ask-store";
+import { cluster } from "./cluster";
 import { safeJsonLoads } from "./dreaming-core";
 import { cleanUserVoice, CORRECTION_RE, SUBAGENT_PATH_REGEX } from "./dreaming-voice";
 import { recordMemoryFeedback } from "./guidance-service";
+import { bustProfileCaches } from "./profile-draft";
 import { getDraftProfile, getPublishedProfile, sanitizeProfileContent } from "./profile-read";
 import { cleanDeviceName, joinProfileScopes, normScopeName, PROFILE_MAX_CHARS, SCOPED_MAX_CHARS, splitProfileScopes } from "./profile-scopes";
 import { logServerDiag } from "../diag-log";
@@ -222,7 +224,7 @@ export async function acceptTopic(
   topic: CorrectionTopicRow,
   statement?: string | null,
   general = false,
-  opts: { auto?: boolean } = {},
+  opts: { auto?: boolean; redis?: Redis | null } = {},
 ): Promise<CorrectionTopicRow> {
   const line = cleanStatement(statement || topic.statement);
   if (!line) throw new Error("statement is empty");
@@ -235,35 +237,55 @@ export async function acceptTopic(
   const profileSaturated = overLimit(updated);
   if (profileSaturated && !opts.auto) throw new ProfileFull();
   const nowIso = new Date().toISOString();
+  let publishedChanged = false;
+  let publishedVersion = published?.version ?? 0;
   if (!profileSaturated && updated !== base) {
     const [maxRow] = await db
       .select({ v: sql<number>`coalesce(max(${userProfiles.version}), 0)` })
       .from(userProfiles)
       .where(eq(userProfiles.userId, user.id));
+    publishedVersion = Number(maxRow?.v ?? 0) + 1;
     await db.insert(userProfiles).values({
       id: randomUUID(),
       userId: user.id,
       status: "published",
-      version: Number(maxRow?.v ?? 0) + 1,
+      version: publishedVersion,
       content: sanitizeProfileContent(updated),
       stats: { source: opts.auto ? "auto_correction" : "correction" },
       publishedAt: nowIso,
     });
+    publishedChanged = true;
   }
   const draft = await getDraftProfile(db, user);
   if (draft) {
     const nextDraft = addProfileLine(draft.content, heading, line);
-    if (nextDraft !== draft.content) {
+    if (nextDraft !== draft.content || publishedChanged) {
+      const prevStats =
+        draft.stats && typeof draft.stats === "object" && !Array.isArray(draft.stats)
+          ? { ...(draft.stats as Record<string, unknown>) }
+          : {};
+      const nextStats: Record<string, unknown> = {
+        ...prevStats,
+        based_on_published_version: publishedVersion,
+        first_unreviewed_at: publishedChanged
+          ? nowIso.replace("Z", "+00:00")
+          : typeof prevStats.first_unreviewed_at === "string" && prevStats.first_unreviewed_at.trim()
+            ? prevStats.first_unreviewed_at
+            : (draft.createdAt || nowIso).replace("Z", "+00:00"),
+      };
       await db
         .update(userProfiles)
-        .set({ content: nextDraft, updatedAt: nowIso })
+        .set({ content: nextDraft, stats: nextStats, updatedAt: nowIso })
         .where(eq(userProfiles.id, draft.id));
     }
   }
 
   let memoryId = topic.memoryId;
   if (memoryId) {
-    await db.update(userMemories).set({ content: line, updatedAt: nowIso }).where(eq(userMemories.id, memoryId));
+    await db
+      .update(userMemories)
+      .set({ content: line, embedding: null, updatedAt: nowIso })
+      .where(eq(userMemories.id, memoryId));
   } else {
     memoryId = randomUUID();
     const key = `correction_${topic.id.replaceAll("-", "").slice(0, 8)}`;
@@ -300,6 +322,7 @@ export async function acceptTopic(
     })
     .where(eq(correctionTopics.id, topic.id))
     .returning();
+  await bustProfileCaches(opts.redis ?? cluster.redis, user.id);
   return saved ?? topic;
 }
 
@@ -307,6 +330,7 @@ export async function acceptTopic(
 export async function sweepAutoAcceptablePendingTopics(
   db: Db,
   user: Pick<UserRow, "id" | "proactiveSettings">,
+  redis: Redis | null = null,
 ): Promise<CorrectionTopicRow[]> {
   if (!autoAcceptCorrectionsEnabled(user)) return [];
   const pending = await db
@@ -317,7 +341,7 @@ export async function sweepAutoAcceptablePendingTopics(
   for (const topic of pending) {
     if (!shouldAutoAccept(topic)) continue;
     try {
-      const accepted = await acceptTopic(db, user, topic, null, false, { auto: true });
+      const accepted = await acceptTopic(db, user, topic, null, false, { auto: true, redis });
       promoted.push(accepted);
     } catch (diagErr) {
       logServerDiag("correction-service.sweepAutoAcceptablePendingTopics.L321", diagErr);
@@ -326,7 +350,11 @@ export async function sweepAutoAcceptablePendingTopics(
   return promoted;
 }
 
-export async function acceptCoveredTopics(db: Db, user: Pick<UserRow, "id">): Promise<string[]> {
+export async function acceptCoveredTopics(
+  db: Db,
+  user: Pick<UserRow, "id">,
+  redis: Redis | null = null,
+): Promise<string[]> {
   const published = await getPublishedProfile(db, user);
   const content = published?.content ?? "";
   if (!content.trim()) return [];
@@ -337,7 +365,7 @@ export async function acceptCoveredTopics(db: Db, user: Pick<UserRow, "id">): Pr
   const accepted: string[] = [];
   for (const t of pending) {
     if (profileCovers(content, topicHeading(t), t.statement)) {
-      await acceptTopic(db, user, t);
+      await acceptTopic(db, user, t, null, false, { redis });
       accepted.push(t.statement);
     }
   }
@@ -383,7 +411,7 @@ export async function learnFromCorrections(
   user: UserRow,
 ): Promise<{ scanned: number; events: number; new_topics: string[]; auto_accepted: string[]; covered: string[]; backfill: boolean }> {
   const nowMs = Date.now();
-  const covered = await acceptCoveredTopics(db, user);
+  const covered = await acceptCoveredTopics(db, user, redis);
   const cursorKey = `corrections_cursor:${user.id}`;
   const cursor = await aiHealth.getJson<number | null>(redis, cursorKey);
   const backfillIso = new Date(nowMs - BACKFILL_MS).toISOString();
@@ -637,7 +665,7 @@ export async function learnFromCorrections(
 
       if (topic.status === "pending" && autoAcceptCorrectionsEnabled(user) && shouldAutoAccept(topic)) {
         try {
-          const accepted = await acceptTopic(db, user, topic, null, false, { auto: true });
+          const accepted = await acceptTopic(db, user, topic, null, false, { auto: true, redis });
           Object.assign(topic, accepted);
           autoAccepted.push(topic);
         } catch (diagErr) {
@@ -664,7 +692,7 @@ export async function learnFromCorrections(
   }
 
   // Also sweep any previously pending high-confidence topics that were blocked earlier (e.g. profile saturation)
-  const swept = await sweepAutoAcceptablePendingTopics(db, user);
+  const swept = await sweepAutoAcceptablePendingTopics(db, user, redis);
   const autoIds = new Set(autoAccepted.map((t) => t.id));
   for (const t of swept) {
     if (!autoIds.has(t.id)) {

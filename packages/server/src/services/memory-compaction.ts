@@ -14,6 +14,9 @@ import { logServerDiagIfUnexpected } from "../diag-log";
 
 const COMPACTION_AGE_DAYS = loadSettings().compactionAgeDays;
 const MIN_OBSERVATIONS_TO_COMPACT = 5;
+export const MAX_OBS_PER_COMPACT = 60;
+export const MAX_OBS_ITEM_CHARS = 400;
+export const MAX_ENTITIES_PER_COMPACTION_RUN = 50;
 
 async function callCompactionLlm(
   settings: Settings,
@@ -21,10 +24,11 @@ async function callCompactionLlm(
   prompt: string,
   user?: UserRow | null,
 ): Promise<{ summary?: unknown; compacted_observations?: unknown } | null> {
-  if (!getAiProviders(settings, { user: user ?? null }).length) return null;
+  if (!getAiProviders(settings, { background: true, user: user ?? null }).length) return null;
   try {
     const raw = await callPlainChat(settings, redis, [{ role: "user", content: `${prompt}\n\nRespond with JSON only.` }], {
       maxTokens: 1500,
+      background: true,
       user: user ?? null,
     });
     if (!raw) return null;
@@ -75,17 +79,22 @@ export async function compactEntity(
   redis: Redis | null,
   entity: typeof knowledgeEntities.$inferSelect,
   owner?: UserRow | null,
+  opts?: { maxObservations?: number },
 ): Promise<number> {
   const cutoffIso = new Date(Date.now() - COMPACTION_AGE_DAYS * 86400_000).toISOString();
+  const obsCap = Math.max(MIN_OBSERVATIONS_TO_COMPACT, Math.trunc(opts?.maxObservations ?? MAX_OBS_PER_COMPACT));
   const oldObs = await db
     .select()
     .from(knowledgeObservations)
     .where(and(eq(knowledgeObservations.entityId, entity.id), lt(knowledgeObservations.observedAt, cutoffIso)))
-    .orderBy(asc(knowledgeObservations.observedAt));
+    .orderBy(asc(knowledgeObservations.observedAt))
+    .limit(obsCap);
 
   if (oldObs.length < MIN_OBSERVATIONS_TO_COMPACT) return 0;
 
-  const obsText = oldObs.map((o, i) => `${i + 1}. [${o.observedAt ? String(o.observedAt).slice(0, 10) : "?"}] ${o.content}`).join("\n");
+  const obsText = oldObs
+    .map((o, i) => `${i + 1}. [${o.observedAt ? String(o.observedAt).slice(0, 10) : "?"}] ${(o.content || "").slice(0, MAX_OBS_ITEM_CHARS)}`)
+    .join("\n");
   const prompt =
     `你是一个知识库管理员。以下是关于实体「${entity.name}」(${entity.entityType}) 的多条历史观察记录。\n` +
     "请将它们合并压缩为 1-3 条精炼的摘要，保留关键事实，去掉重复和过时信息。\n" +
@@ -141,14 +150,22 @@ export async function compactStaleRelations(
   return total;
 }
 
-export async function runCompaction(db: Db, settings: Settings, redis: Redis | null) {
+export async function runCompaction(
+  db: Db,
+  settings: Settings,
+  redis: Redis | null,
+  opts?: { maxEntities?: number },
+) {
   const cutoffIso = new Date(Date.now() - COMPACTION_AGE_DAYS * 86400_000).toISOString();
+  const entityCap = Math.max(1, Math.min(500, Math.trunc(opts?.maxEntities ?? MAX_ENTITIES_PER_COMPACTION_RUN)));
   const candidateRows = (await db.execute(sql`
     SELECT entity_id
     FROM knowledge_observations
     WHERE observed_at < ${cutoffIso}::timestamptz
     GROUP BY entity_id
     HAVING count(*) >= ${MIN_OBSERVATIONS_TO_COMPACT}
+    ORDER BY count(*) DESC
+    LIMIT ${entityCap}
   `)) as unknown as { entity_id: string }[];
   const candidateIds = candidateRows.map((r) => String(r.entity_id)).filter(Boolean);
 

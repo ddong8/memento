@@ -11,7 +11,7 @@ import { isTrustedProxyIp, normalizeIp } from "../client-ip";
 import { loadSettings } from "../config";
 import type { AppEnv } from "../context";
 import type { Db } from "../db/client";
-import { machines, syncState } from "../db/pulled/schema";
+import { documents, machines, syncState } from "../db/pulled/schema";
 import { HttpError, parseJsonObject, parseOptionalJsonObject } from "../http";
 import { cleanLogLines, storeDeviceLog } from "../services/device-logs";
 import { ensureDevice, ensureDeviceWithState, notifyDeviceStatusChange } from "../services/device-service";
@@ -283,6 +283,58 @@ ingestRoutes.post("/reconcile", async (c) => {
   });
 });
 
+function normalizeDiscoveryTools(rawTools: unknown): {
+  toolsData: Record<string, unknown>;
+  toolIds: string[];
+  projectSpecs: { toolId: string; name: string; path: string | null }[];
+} {
+  const toolsData = (rawTools && typeof rawTools === "object" && !Array.isArray(rawTools) ? structuredClone(rawTools) : {}) as Record<string, unknown>;
+  const toolIds: string[] = [];
+  const projectSpecs: { toolId: string; name: string; path: string | null }[] = [];
+
+  for (const [tId, info] of Object.entries(toolsData)) {
+    if (!info || typeof info !== "object" || Array.isArray(info)) continue;
+    if (tId && tId !== "system") {
+      toolIds.push(tId);
+    }
+    const toolInfo = info as Record<string, unknown>;
+    if (typeof toolInfo.root === "string") {
+      let r = toolInfo.root;
+      try {
+        r = decodeURIComponent(r);
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("ingest.top.L314", diagErr);
+      }
+      toolInfo.root = r.replace(/^\\\\?\?\\/, "");
+    }
+    if (Array.isArray(toolInfo.projects)) {
+      for (const proj of toolInfo.projects) {
+        if (!proj || typeof proj !== "object" || Array.isArray(proj)) continue;
+        const pr = proj as Record<string, unknown>;
+        if (typeof pr.path === "string") {
+          let p = pr.path;
+          try {
+            p = decodeURIComponent(p);
+          } catch (diagErr) {
+            logServerDiagIfUnexpected("ingest.top.L327", diagErr);
+          }
+          pr.path = p.replace(/^\\\\?\?\\/, "");
+        }
+        const pPath = typeof pr.path === "string" ? pr.path : null;
+        const pName = (typeof pr.name === "string" && pr.name) || (pPath || "").replaceAll("\\", "/").replace(/\/+$/, "").split("/").pop() || "";
+        if (pName) {
+          const cleanName = prettifyProjectName(pName);
+          if (cleanName && !isInvalidProjectName(cleanName)) {
+            projectSpecs.push({ toolId: tId, name: cleanName, path: pPath });
+          }
+        }
+      }
+    }
+  }
+
+  return { toolsData, toolIds, projectSpecs };
+}
+
 ingestRoutes.post("/discovery", async (c) => {
   const user = await verifyCollectorToken(c);
   const { db, redis } = c.var.deps;
@@ -296,58 +348,45 @@ ingestRoutes.post("/discovery", async (c) => {
     if (becameOnline) {
       await notifyDeviceStatusChange(c.var.deps, machine, { online: true });
     }
-    const toolsData = (req.tools && typeof req.tools === "object" && !Array.isArray(req.tools) ? structuredClone(req.tools) : {}) as Record<string, unknown>;
 
-    for (const [tId, info] of Object.entries(toolsData)) {
-      if (!info || typeof info !== "object" || Array.isArray(info)) continue;
-      if (tId && tId !== "system") {
-        try {
-          await ensureTool(db, tId);
-        } catch (diagErr) {
-          logServerDiag("ingest.top.L305", diagErr);
-        }
+    const { toolsData, toolIds, projectSpecs } = normalizeDiscoveryTools(req.tools);
+    const discoveryContent = JSON.stringify(toolsData, null, 2);
+    const contentHash = createHash("sha256").update(discoveryContent, "utf8").digest("hex");
+    const relPath = `discovery/${deviceId}.json`;
+
+    // Fast short-circuit: compare normalized payload hash against stored discovery doc BEFORE
+    // running 20-80 serial ensureTool/ensureProject queries and busting 6 Redis prefixes.
+    const [existingDoc] = await db
+      .select({ id: documents.id, contentHash: documents.contentHash })
+      .from(documents)
+      .where(
+        and(
+          eq(documents.machineId, machine.id),
+          eq(documents.toolId, "system"),
+          eq(documents.category, "discovery"),
+          eq(documents.relativePath, relPath),
+        ),
+      )
+      .limit(1);
+    if (existingDoc && existingDoc.contentHash === contentHash) {
+      return c.json({ status: "ok", tools_discovered: Object.keys(toolsData).length, unchanged: true });
+    }
+
+    for (const tId of toolIds) {
+      try {
+        await ensureTool(db, tId);
+      } catch (diagErr) {
+        logServerDiag("ingest.top.L305", diagErr);
       }
-      const toolInfo = info as Record<string, unknown>;
-      if (typeof toolInfo.root === "string") {
-        let r = toolInfo.root;
-        try {
-          r = decodeURIComponent(r);
-        } catch (diagErr) {
-          logServerDiagIfUnexpected("ingest.top.L314", diagErr);
-        }
-        toolInfo.root = r.replace(/^\\\\?\?\\/, "");
-      }
-      if (Array.isArray(toolInfo.projects)) {
-        for (const proj of toolInfo.projects) {
-          if (!proj || typeof proj !== "object" || Array.isArray(proj)) continue;
-          const pr = proj as Record<string, unknown>;
-          if (typeof pr.path === "string") {
-            let p = pr.path;
-            try {
-              p = decodeURIComponent(p);
-            } catch (diagErr) {
-              logServerDiagIfUnexpected("ingest.top.L327", diagErr);
-            }
-            pr.path = p.replace(/^\\\\?\?\\/, "");
-          }
-          const pPath = typeof pr.path === "string" ? pr.path : null;
-          const pName = (typeof pr.name === "string" && pr.name) || (pPath || "").replaceAll("\\", "/").replace(/\/+$/, "").split("/").pop() || "";
-          if (pName) {
-            const cleanName = prettifyProjectName(pName);
-            if (cleanName && !isInvalidProjectName(cleanName)) {
-              try {
-                await ensureProject(db, tId, cleanName, pPath);
-              } catch (diagErr) {
-                logServerDiag("ingest.top.L339", diagErr);
-              }
-            }
-          }
-        }
+    }
+    for (const spec of projectSpecs) {
+      try {
+        await ensureProject(db, spec.toolId, spec.name, spec.path);
+      } catch (diagErr) {
+        logServerDiag("ingest.top.L339", diagErr);
       }
     }
 
-    const discoveryContent = JSON.stringify(toolsData, null, 2);
-    const contentHash = createHash("sha256").update(discoveryContent, "utf8").digest("hex");
     const r = redis();
     await ingestFile({
       db,
@@ -355,7 +394,7 @@ ingestRoutes.post("/discovery", async (c) => {
       toolId: "system",
       category: "discovery",
       contentType: "json",
-      relativePath: `discovery/${deviceId}.json`,
+      relativePath: relPath,
       content: discoveryContent,
       contentHash,
       fileSize: discoveryContent.length,

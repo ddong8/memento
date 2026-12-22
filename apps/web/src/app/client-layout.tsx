@@ -4,16 +4,11 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { AuthProvider, useAuth } from "@/lib/auth-context";
-import { PluginProvider } from "@/lib/plugins-context";
-import { DeviceProvider } from "@/lib/device-context";
 import { ThemeProvider } from "@/lib/theme-context";
-import { I18nProvider, useI18n } from "@/lib/i18n/provider";
-import { isLocale } from "@/lib/i18n/loader";
+import { PublicI18nProvider } from "@/lib/i18n/public-provider";
+import { isLocale, useI18n } from "@/lib/i18n/context";
 import type { Locale } from "@/lib/i18n/types";
-import { SidebarProvider, useSidebar } from "@/lib/sidebar-context";
-import RouteKeepAlive from "@/components/layout/RouteKeepAlive";
 import { AuroraBackdrop } from "@/components/aurora/AuroraBackdrop";
-import { GlobalDialogHost } from "@/components/ui/ConfirmDialog";
 import { ErrorBoundary } from "@/components/aurora/ErrorBoundary";
 import { installChunkErrorRecovery, reloadIfNewBuild, watchForNewBuild } from "@/lib/build-update";
 import { consumePendingServerSwitchModal } from "@/lib/server-endpoint";
@@ -22,14 +17,15 @@ import { logWebDiag } from "@/lib/diag-log";
 import { bindPageVisibilityAttribute } from "@/lib/page-visibility";
 import { readLastAskConversationId, setLastAskConversationId } from "@/lib/ask/last-conversation";
 
-const CommandPalette = dynamic(() => import("@/components/CommandPalette"), { ssr: false });
 const ServerSwitchModal = dynamic(() => import("@/components/server/ServerSwitchModal"), { ssr: false });
-const MobileConnectModal = dynamic(() => import("@/components/server/MobileConnectModal"), { ssr: false });
-// Authenticated-only chrome: dynamically split so public landing ("/"), "/auth/*", and "/s/*"
-// never download Sidebar, UserMenu, Header, or ActiveRunsMonitor in their initial JS bundle.
-const Sidebar = dynamic(() => import("@/components/layout/Sidebar"), { ssr: false });
-const Header = dynamic(() => import("@/components/layout/Header"), { ssr: false });
-const ActiveRunsMonitor = dynamic(() => import("@/components/agent/ActiveRunsMonitor"), { ssr: false });
+// Authenticated-only providers & chrome: dynamically split so pure public routes ("/", "/auth/*",
+// "/s/*", and unauthenticated "/privacy" & "/support") never download PluginProvider, DeviceProvider,
+// SidebarProvider, RouteKeepAlive, GlobalDialogHost, Sidebar, Header, ActiveRunsMonitor, CommandPalette,
+// or full authenticated i18n slices in their initial JS bundle.
+const AuthenticatedAppShell = dynamic(() => import("@/components/layout/AuthenticatedAppShell"), {
+  ssr: false,
+  loading: () => <AuthTransitionShell />,
+});
 
 const SERVER_LOCALE: Locale = "zh-CN";
 
@@ -43,9 +39,10 @@ function detectClientLocale(): Locale {
     logWebDiag("layout.read_locale_failed", err);
   }
   // Browser preference. navigator.languages is ordered by priority.
-  const prefs = (navigator.languages && navigator.languages.length
-    ? navigator.languages
-    : [navigator.language || ""]);
+  const prefs =
+    navigator.languages && navigator.languages.length
+      ? navigator.languages
+      : [navigator.language || ""];
   for (const p of prefs) {
     const lower = p.toLowerCase();
     if (lower.startsWith("zh")) return "zh-CN";
@@ -132,6 +129,7 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
   // via useSyncExternalStore — eliminates React #418 hydration mismatch without setState-in-effect.
   const locale = useSyncExternalStore(subscribeLocale, getClientLocaleSnapshot, getServerLocaleSnapshot);
   const pathname = usePathname();
+  const isShareRoute = Boolean(pathname && (pathname === "/s" || pathname.startsWith("/s/")));
 
   const handleSetLocale = useCallback((l: Locale) => {
     publishLocale(l);
@@ -154,70 +152,18 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
 
   return (
     <ThemeProvider>
-      <I18nProvider locale={locale} onLocaleChange={handleSetLocale}>
+      <PublicI18nProvider locale={locale} onLocaleChange={handleSetLocale} includeShare={isShareRoute}>
         <DocumentLocaleSync pathname={pathname} />
         <AuthProvider>
           <AuroraBackdrop />
-          <GlobalDialogHost />
           <ErrorBoundary variant="page" label="AppShell">
-            <AppShell>{children}</AppShell>
+            <AppShell locale={locale} onLocaleChange={handleSetLocale}>
+              {children}
+            </AppShell>
           </ErrorBoundary>
         </AuthProvider>
-      </I18nProvider>
+      </PublicI18nProvider>
     </ThemeProvider>
-  );
-}
-
-function AppShellInner({
-  sidebarOpen,
-  setSidebarOpen,
-  children,
-}: {
-  sidebarOpen: boolean;
-  setSidebarOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  children: React.ReactNode;
-}) {
-  const { collapsed } = useSidebar();
-  const { user } = useAuth();
-  const pathname = usePathname();
-  const isAskRoute = Boolean(pathname && (pathname === "/ask" || pathname.startsWith("/ask/")));
-  const isStageRoute = Boolean(
-    pathname &&
-      (pathname === "/memory" ||
-        pathname === "/memory/persona" ||
-        pathname.startsWith("/memory/persona/") ||
-        pathname === "/skills" ||
-        pathname.startsWith("/skills/")),
-  );
-
-  useEffect(() => {
-    const handleToggle = () => setSidebarOpen((v) => !v);
-    window.addEventListener("memento_toggle_sidebar", handleToggle);
-    return () => window.removeEventListener("memento_toggle_sidebar", handleToggle);
-  }, [setSidebarOpen]);
-
-  return (
-    <div data-memento-shell="1" className={`min-h-dvh ${isAskRoute ? "h-[100dvh] overflow-hidden" : ""}`}>
-      <ErrorBoundary label="Sidebar" variant="inline" className="fixed left-3 top-3 z-40 max-w-xs">
-        <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-      </ErrorBoundary>
-      <div className={`memento-main-pane transition-[margin-left] duration-200 ease-in-out ${collapsed ? "lg:ml-[68px]" : "lg:ml-60"} relative z-0 ${isAskRoute ? "h-full overflow-hidden" : ""}`}>
-        <ErrorBoundary label="Header" variant="inline" className={isAskRoute ? "hidden" : "mx-3 mt-2"}>
-          <Header onMenuToggle={() => setSidebarOpen((v) => !v)} className={isAskRoute ? "hidden" : "flex"} />
-        </ErrorBoundary>
-        <main
-          className={
-            isAskRoute
-              ? "p-0 h-full overflow-hidden"
-              : isStageRoute
-                ? "memento-scroll-main memento-stage-main pt-[calc(3.5rem+env(safe-area-inset-top,0px))] px-3 pb-2 sm:pt-[calc(4rem+env(safe-area-inset-top,0px))] sm:px-5 sm:pb-5 md:pt-[calc(4rem+env(safe-area-inset-top,0px))] md:px-7 md:pb-6"
-                : "memento-scroll-main pt-[calc(3.5rem+env(safe-area-inset-top,0px))] px-3 pb-4 sm:pt-[calc(4rem+env(safe-area-inset-top,0px))] sm:px-5 sm:pb-5 md:pt-[calc(4rem+env(safe-area-inset-top,0px))] md:px-7 md:pb-6"
-          }
-        >
-          <RouteKeepAlive key={user?.id ?? "anon"}>{children}</RouteKeepAlive>
-        </main>
-      </div>
-    </div>
   );
 }
 
@@ -312,19 +258,24 @@ export function isAuthedAppLayout(pathname: string | null, loading: boolean, tok
 
 /** Renders Sidebar+Header only inside the authenticated app; the public
  *  landing page ("/") and auth pages always use plain layout. */
-function AppShell({ children }: { children: React.ReactNode }) {
+function AppShell({
+  locale,
+  onLocaleChange,
+  children,
+}: {
+  locale: Locale;
+  onLocaleChange: (next: Locale) => void;
+  children: React.ReactNode;
+}) {
   const { token, loading } = useAuth();
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [commandPaletteMounted, setCommandPaletteMounted] = useState(false);
   const [serverSwitchMounted, setServerSwitchMounted] = useState(false);
-  const [mobileConnectMounted, setMobileConnectMounted] = useState(false);
   const pathname = usePathname();
   const router = useRouter();
 
   const isAuthedApp = isAuthedAppLayout(pathname, loading, token);
   const isPublicRoute = isPublicRoutePath(pathname);
 
-  // Lazy-mount global modals only when actually invoked (reduces initial JS payload)
+  // Lazy-mount ServerSwitchModal only when actually invoked (works on /auth/login as well as authed routes)
   useEffect(() => {
     if (serverSwitchMounted) return;
     const onOpenServerSwitch = () => {
@@ -337,30 +288,6 @@ function AppShell({ children }: { children: React.ReactNode }) {
     });
     return () => window.removeEventListener("memento:open-server-switch", onOpenServerSwitch);
   }, [serverSwitchMounted]);
-
-  useEffect(() => {
-    if (mobileConnectMounted) return;
-    const onOpenMobileConnect = () => setMobileConnectMounted(true);
-    window.addEventListener("memento:open-mobile-connect", onOpenMobileConnect);
-    return () => window.removeEventListener("memento:open-mobile-connect", onOpenMobileConnect);
-  }, [mobileConnectMounted]);
-
-  useEffect(() => {
-    if (!isAuthedApp || commandPaletteMounted) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setCommandPaletteMounted(true);
-      }
-    };
-    const onOpenSearch = () => setCommandPaletteMounted(true);
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("memento:open-search", onOpenSearch);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("memento:open-search", onOpenSearch);
-    };
-  }, [isAuthedApp, commandPaletteMounted]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -466,11 +393,6 @@ function AppShell({ children }: { children: React.ReactNode }) {
           <ServerSwitchModal initialOpen />
         </ErrorBoundary>
       )}
-      {mobileConnectMounted && (
-        <ErrorBoundary label="MobileConnectModal" fallback={null}>
-          <MobileConnectModal initialOpen />
-        </ErrorBoundary>
-      )}
       {!isAuthedApp ? (
         isPublicRoute ? (
           <main className="min-h-dvh" data-memento-shell="public">
@@ -480,26 +402,9 @@ function AppShell({ children }: { children: React.ReactNode }) {
           <AuthTransitionShell />
         )
       ) : (
-        <PluginProvider>
-          <SidebarProvider>
-            <DeviceProvider>
-              {/* Global Cmd/Ctrl+K search. Inside DeviceProvider (it reads the device
-                  filter) and inside the authed branch, so it never mounts on the
-                  landing or public share pages. */}
-              {commandPaletteMounted && (
-                <ErrorBoundary label="CommandPalette" fallback={null}>
-                  <CommandPalette initialOpen />
-                </ErrorBoundary>
-              )}
-              <ErrorBoundary label="ActiveRunsMonitor" fallback={null}>
-                <ActiveRunsMonitor />
-              </ErrorBoundary>
-              <AppShellInner sidebarOpen={sidebarOpen} setSidebarOpen={setSidebarOpen}>
-                {children}
-              </AppShellInner>
-            </DeviceProvider>
-          </SidebarProvider>
-        </PluginProvider>
+        <AuthenticatedAppShell locale={locale} onLocaleChange={onLocaleChange}>
+          {children}
+        </AuthenticatedAppShell>
       )}
     </>
   );

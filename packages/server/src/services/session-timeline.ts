@@ -61,6 +61,57 @@ export const INCREMENTAL_TAIL_WINDOW = 40;
 const BG_SYNC_THROTTLE_SECONDS = 2;
 
 export const TIMELINE_FMT_VERSION = 10;
+export const UNBOUND_SESSION_MISS_TTL_MS = 15_000;
+const MAX_UNBOUND_SESSION_MISS_ENTRIES = 4096;
+
+const unboundSessionLikeMissCache = new Map<string, number>();
+
+export interface PreloadedConvForSync {
+  id: string;
+  title: string;
+  userId: string | null;
+  config: unknown;
+  turnsStorage: string;
+  messageCount: number;
+  updatedAt: string | null;
+}
+
+function isSessionLikeMissCached(missKey: string, nowMs = Date.now()): boolean {
+  const exp = unboundSessionLikeMissCache.get(missKey);
+  if (exp === undefined) return false;
+  if (exp <= nowMs) {
+    unboundSessionLikeMissCache.delete(missKey);
+    return false;
+  }
+  return true;
+}
+
+function recordSessionLikeMiss(missKey: string, nowMs = Date.now()): void {
+  unboundSessionLikeMissCache.delete(missKey);
+  if (unboundSessionLikeMissCache.size >= MAX_UNBOUND_SESSION_MISS_ENTRIES) {
+    for (const [k, exp] of unboundSessionLikeMissCache) {
+      if (exp <= nowMs) unboundSessionLikeMissCache.delete(k);
+    }
+    while (unboundSessionLikeMissCache.size >= MAX_UNBOUND_SESSION_MISS_ENTRIES) {
+      const oldest = unboundSessionLikeMissCache.keys().next().value;
+      if (oldest === undefined) break;
+      unboundSessionLikeMissCache.delete(oldest);
+    }
+  }
+  unboundSessionLikeMissCache.set(missKey, nowMs + UNBOUND_SESSION_MISS_TTL_MS);
+}
+
+function clearSessionLikeMissForSession(sessionId: string): void {
+  if (!sessionId || !unboundSessionLikeMissCache.size) return;
+  const suffix = `:${sessionId}`;
+  for (const k of [...unboundSessionLikeMissCache.keys()]) {
+    if (k.endsWith(suffix)) unboundSessionLikeMissCache.delete(k);
+  }
+}
+
+export function clearSessionLikeMissCacheForTests(): void {
+  unboundSessionLikeMissCache.clear();
+}
 
 function sameTurnAnchor(a: TimelineTurn | undefined, b: TimelineTurn | undefined): boolean {
   if (!a || !b) return false;
@@ -246,22 +297,33 @@ export function messagesToTurns(msgs: RawMessageRow[], origin = "agent"): Timeli
 export async function syncConversation(
   db: Db,
   convId: string,
-  opts: { docId?: string | null; sessionId?: string | null; machineId?: string | null; redis?: Redis | null } = {},
+  opts: {
+    docId?: string | null;
+    sessionId?: string | null;
+    machineId?: string | null;
+    redis?: Redis | null;
+    conv?: PreloadedConvForSync | null;
+  } = {},
 ): Promise<boolean> {
   // Fast metadata-only precheck: NEVER touch the multi-MB TOASTed `turns` column unless the source doc hash changed.
-  const [conv] = await db
-    .select({
-      id: askConversations.id,
-      title: askConversations.title,
-      userId: askConversations.userId,
-      config: askConversations.config,
-      turnsStorage: askConversations.turnsStorage,
-      messageCount: askConversations.messageCount,
-      updatedAt: askConversations.updatedAt,
-    })
-    .from(askConversations)
-    .where(eq(askConversations.id, convId))
-    .limit(1);
+  // Reuse caller-provided metadata row when available so GET /conversations/:id avoids redundant ask_conversations reads.
+  let conv: PreloadedConvForSync | undefined = opts.conv && opts.conv.id === convId ? opts.conv : undefined;
+  if (!conv) {
+    const [fetched] = await db
+      .select({
+        id: askConversations.id,
+        title: askConversations.title,
+        userId: askConversations.userId,
+        config: askConversations.config,
+        turnsStorage: askConversations.turnsStorage,
+        messageCount: askConversations.messageCount,
+        updatedAt: askConversations.updatedAt,
+      })
+      .from(askConversations)
+      .where(eq(askConversations.id, convId))
+      .limit(1);
+    conv = fetched;
+  }
   if (!conv) return false;
   const cfg = (conv.config && typeof conv.config === "object" ? conv.config : {}) as Record<string, unknown>;
   const sid = opts.sessionId || (typeof cfg.session_id === "string" ? cfg.session_id : null) || (typeof cfg.agent_session_id === "string" ? cfg.agent_session_id : null);
@@ -277,8 +339,9 @@ export async function syncConversation(
       const mids = (await db.select({ id: machines.id }).from(machines).where(eq(machines.userId, conv.userId))).map((m) => m.id);
       if (mids.length) baseConds.push(inArray(documents.machineId, mids));
     }
+    const missKey = `${conv.userId || "anon"}:${sid}`;
     // Split 3-way OR into exact indexed lookup first (hits idx_documents_metadata_session_id / cascade_id),
-    // falling back to relative_path LIKE only on miss so Postgres avoids seq scans.
+    // falling back to relative_path LIKE only when not negatively cached for this userId:sessionId.
     let [doc] = await db
       .select({ id: documents.id, title: documents.title, contentHash: documents.contentHash, toolId: documents.toolId })
       .from(documents)
@@ -290,15 +353,19 @@ export async function syncConversation(
       )
       .orderBy(desc(documents.syncedAt))
       .limit(1);
-    if (!doc) {
+    if (!doc && !isSessionLikeMissCached(missKey)) {
       [doc] = await db
         .select({ id: documents.id, title: documents.title, contentHash: documents.contentHash, toolId: documents.toolId })
         .from(documents)
         .where(and(...baseConds, sql`${documents.relativePath} LIKE ${`%${sid}%`}`))
         .orderBy(desc(documents.syncedAt))
         .limit(1);
+      if (!doc) {
+        recordSessionLikeMiss(missKey);
+      }
     }
     if (doc) {
+      unboundSessionLikeMissCache.delete(missKey);
       docId = doc.id;
       docTitle = doc.title;
       docHash = doc.contentHash;
@@ -693,7 +760,7 @@ export async function syncNativeSessionTitle(
 export async function syncQuietly(
   db: Db,
   convId: string,
-  opts?: { docId?: string | null; sessionId?: string | null; redis?: Redis | null },
+  opts?: { docId?: string | null; sessionId?: string | null; redis?: Redis | null; conv?: PreloadedConvForSync | null },
 ): Promise<boolean> {
   try {
     // A reply memento is running in this conversation is in the session file too: synced now, it shows as a
@@ -721,6 +788,7 @@ const scheduledSyncs = new Map<string, ReturnType<typeof setTimeout>>();
 
 export function scheduleForDocument(db: Db, docId: string, sessionId?: string | null, redis?: Redis | null): void {
   if (!sessionId) return;
+  clearSessionLikeMissForSession(sessionId);
   const key = `${docId}:${sessionId}`;
   const prev = scheduledSyncs.get(key);
   if (prev) clearTimeout(prev);

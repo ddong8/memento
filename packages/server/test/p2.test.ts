@@ -333,8 +333,15 @@ describe.skipIf(!TEST_DB)("P2 routes (against Postgres)", () => {
     const [u] = await db.select().from(users).where(eq(users.id, owner.id));
     const recalled = await retrieveCoreMemories(db, settings, null, u!, "异地备份", { cwd: "/Users/haixingdong/dev/memento" });
     expect(recalled.length).toBe(1);
-    const [mAfter] = await db.select().from(userMemories).where(eq(userMemories.id, memId));
-    expect(mAfter!.recallCount).toBe(1);
+    // touchRecalled is fired asynchronously off the critical path; wait briefly for it to persist
+    let recallCount = 0;
+    for (let i = 0; i < 20; i++) {
+      const [mAfter] = await db.select().from(userMemories).where(eq(userMemories.id, memId));
+      recallCount = mAfter?.recallCount ?? 0;
+      if (recallCount >= 1) break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(recallCount).toBe(1);
   });
 
   it("previews, excludes (purges & drops new ingests), and restores a project", async () => {

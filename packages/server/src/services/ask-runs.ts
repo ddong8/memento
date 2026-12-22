@@ -209,19 +209,22 @@ export class AskRun {
     this.waiters.clear();
   }
 
-  private waitForUpdate(timeoutMs: number): Promise<void> {
+  private waitForUpdate(timeoutMs: number, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return Promise.resolve();
     return new Promise((resolve) => {
-      const w: Waiter = {
-        resolve: () => {
-          this.waiters.delete(w);
-          resolve();
-        },
-      };
-      w.timer = setTimeout(() => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
         this.waiters.delete(w);
+        if (w.timer) clearTimeout(w.timer);
+        signal?.removeEventListener("abort", finish);
         resolve();
-      }, timeoutMs);
+      };
+      const w: Waiter = { resolve: finish };
+      w.timer = setTimeout(finish, timeoutMs);
       this.waiters.add(w);
+      signal?.addEventListener("abort", finish, { once: true });
     });
   }
 
@@ -433,7 +436,7 @@ export class AskRun {
         }
         if (this.done) return;
         const before = this.frameBase + this.replay.length;
-        await this.waitForUpdate(rm.IDLE_HEARTBEAT_MS);
+        await this.waitForUpdate(rm.IDLE_HEARTBEAT_MS, signal);
         if (signal?.aborted) return;
         if (this.frameBase + this.replay.length === before && !this.done) {
           yield ": heartbeat\n\n";
@@ -827,18 +830,25 @@ export class AskRunRegistry {
     if (!running.length) return;
     const r = cluster.redis;
     const sourceBuildSha = this.depsRef?.settings.buildSha ?? "";
+    const toHandOver: { run: AskRun; resumeSpec: AskRunResumeSpec }[] = [];
     for (const run of running) {
       if (run.resumeSpec && r) {
         run.status = "handed_over";
         run.abortController.abort(DETACH_DEVICE_TASK);
         metrics.recordHandoverDrain();
-        await rm.writeHandoverToRedis(r, rm.buildHandoverPayload(run, run.resumeSpec, sourceBuildSha, PROCESS_STARTED_AT));
+        toHandOver.push({ run, resumeSpec: run.resumeSpec });
       } else if (run.resumeSpec) {
         run.status = "handed_over";
         run.abortController.abort(DETACH_DEVICE_TASK);
       } else {
         await run.cancel("服务重启，任务已中断").catch((diagErr) => { logServerDiagIfUnexpected("ask-runs.drain.L852", diagErr); });
       }
+    }
+    // Flush any queued frame/meta writes BEFORE publishing CH_HANDOVER so the adopting replica
+    // never reads K_FRAMES ahead of trailing unflushed frames.
+    await cluster.flush().catch((diagErr) => { logServerDiagIfUnexpected("ask-runs.drain.preHandoverFlush", diagErr); });
+    for (const { run, resumeSpec } of toHandOver) {
+      await rm.writeHandoverToRedis(r!, rm.buildHandoverPayload(run, resumeSpec, sourceBuildSha, PROCESS_STARTED_AT));
     }
     await cluster.flush().catch((diagErr) => { logServerDiagIfUnexpected("ask-runs.drain.L855", diagErr); });
     await Promise.allSettled(running.map((item) => item.waitDone(4000)));

@@ -31,6 +31,7 @@ import { useAskConfigCollapsed, useAskMediaSync } from "@/components/ask/useAskW
 import { useMobileKeyboardOffset } from "@/hooks/useMobileKeyboardOffset";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { useAskConversationLoader } from "@/hooks/ask/useAskConversationLoader";
+import { stripAskNewQueryParam } from "@/hooks/ask/useAskNavigation";
 import { useAskStreamRunner } from "@/hooks/ask/useAskStreamRunner";
 import { useAskAttachments, useDesktopSnapshots } from "@/hooks/ask/useAskAttachments";
 import { useAskAiCompaction } from "@/hooks/ask/useAskAiCompaction";
@@ -138,6 +139,7 @@ function AskPageContent() {
   const searchParams = useSearchParams();
   const idParam = searchParams.get("id");
   const qParam = searchParams.get("q");
+  const newParam = searchParams.get("new");
   const deviceParam = searchParams.get("device");
   const modeParam = searchParams.get("mode") as ExecutionMode | null;
 
@@ -308,6 +310,16 @@ function AskPageContent() {
     (c: Cascade, mode: ExecutionMode) => applyCascadeSnapshotToSelection(c, mode, selectionHandles, normalizeDeviceId),
     [normalizeDeviceId, selectionHandles],
   );
+
+  // Handle `/ask?new=1` BEFORE useAskConversationLoader's restoration effect runs so entering or
+  // updating `/ask?new=1` always opens a fresh chat, strips `new=1` via history.replaceState, and
+  // never steals focus or mutates URL/last-conv while `/ask` is dormant in RouteKeepAlive.
+  const wantsNewChat = newParam === "1";
+  useEffect(() => {
+    if (!wantsNewChat || !askShown()) return;
+    stripAskNewQueryParam();
+    performStartNewChat();
+  }, [wantsNewChat, performStartNewChat]);
 
   const { upsertConversationSummary, restoreCascade, loadEarlierHistoryTurns } = useAskConversationLoader({
     ...selection,

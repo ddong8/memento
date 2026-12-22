@@ -2,7 +2,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { I18nContext, locales } from "@/lib/i18n";
+import { I18nContext } from "@/lib/i18n";
+import { locales } from "@/lib/i18n/locales-sync";
 import { openServerSwitchModal } from "@/lib/server-endpoint";
 import ServerSwitchModal from "@/components/server/ServerSwitchModal";
 

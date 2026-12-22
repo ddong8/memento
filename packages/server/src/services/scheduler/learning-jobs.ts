@@ -155,7 +155,7 @@ export async function runMemoryLifecycle(deps: SchedulerDeps) {
     }
     let sweptCorrections: unknown;
     try {
-      const promoted = await sweepAutoAcceptablePendingTopics(deps.db, user);
+      const promoted = await sweepAutoAcceptablePendingTopics(deps.db, user, deps.redis());
       sweptCorrections = { auto_accepted: promoted.map((t) => t.statement) };
     } catch (e) {
       sweptCorrections = { error: ((e as Error).message || String(e)).slice(0, 200) };

@@ -16,6 +16,8 @@ import {
 } from "@/lib/media-share";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
 import { SiWechat, SiZhihu, SiSinaweibo, SiXiaohongshu } from "@/components/icons/BrandIcons";
+import { useDialogFocusTrap } from "@/lib/dialog-focus-trap";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 interface CreatedShare {
@@ -73,6 +75,9 @@ export function ShareModal({ open, onClose, kind, targetId, title, content, init
   const [views, setViews] = useState<ViewRow[]>([]);
   const [showViews, setShowViews] = useState(false);
   const [notice, setNotice] = useState("");
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useMobileOverlay(open);
+  useDialogFocusTrap(dialogRef, open);
 
   const openSig = open ? `${defaultTab}:${content ?? ""}` : "";
   const [prevOpenSig, setPrevOpenSig] = useState(openSig);
@@ -406,6 +411,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={content ? "分享与多平台分发" : t.share.title}

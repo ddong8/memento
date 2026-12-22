@@ -479,6 +479,7 @@ export async function remediateStubbornRules(
           .update(userMemories)
           .set({
             content: rewritten,
+            embedding: null,
             confidence: 0.95,
             feedbackPos: sql`coalesce(${userMemories.feedbackPos}, 0) + 1`,
             updatedAt: nowIso,

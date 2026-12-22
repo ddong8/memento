@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import "../src/lib/i18n/zh-CN";
 import TaskTimeline from "../src/components/TaskTimeline";
 import { executorCommand } from "../src/components/devices/ExecutorGuide";
 import type { TaskEvent } from "@memento/core";

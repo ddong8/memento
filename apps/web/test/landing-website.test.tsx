@@ -27,7 +27,8 @@ vi.mock("@/lib/api-client", () => ({
   },
 }));
 
-import { I18nContext, locales, type Locale } from "../src/lib/i18n";
+import { I18nContext, type Locale } from "../src/lib/i18n";
+import { locales } from "../src/lib/i18n/locales-sync";
 import {
   findActiveChapter,
   formatPromoTime,

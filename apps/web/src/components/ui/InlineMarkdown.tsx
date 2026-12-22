@@ -47,13 +47,28 @@ export function normalizeInlineMarkdownSource(raw: string, stripBlockSyntax = fa
   return out.trim();
 }
 
-function renderPlainWithHighlight(text: string, query: string | undefined, keyPrefix: string): ReactNode {
-  // Strip any leftover unmatched emphasis/code markers from truncated excerpts
-  const cleaned = text.replace(/\*\*/g, "").replace(/__/g, "").replace(/~~/g, "");
+const DUNDER_IDENTIFIERS = new Set([
+  "init", "new", "del", "repr", "str", "bytes", "format",
+  "lt", "le", "eq", "ne", "gt", "ge", "hash", "bool",
+  "getattr", "getattribute", "setattr", "delattr", "dir",
+  "get", "set", "delete", "slots", "class_getitem",
+  "call", "len", "length_hint", "getitem", "setitem", "delitem", "missing",
+  "iter", "reversed", "contains", "enter", "exit", "aenter", "aexit", "aiter", "anext", "await",
+  "add", "sub", "mul", "truediv", "floordiv", "mod", "pow", "and", "or", "xor",
+  "name", "main", "doc", "package", "loader", "spec", "annotations", "builtins",
+  "file", "cached", "path", "all", "version", "author", "dict", "class", "bases",
+  "mro", "subclasses", "module", "qualname", "func", "self", "code", "defaults",
+  "globals", "closure", "future", "import", "debug",
+  "proto", "defineGetter", "defineSetter", "lookupGetter", "lookupSetter", "esModule",
+  "dirname", "filename",
+  "LINE", "FILE", "FUNC", "FUNCTION", "DATE", "TIME", "cplusplus", "STDC",
+]);
+
+function renderHighlightedText(text: string, query: string | undefined, keyPrefix: string): ReactNode {
   const q = query?.trim();
-  if (!q) return cleaned;
-  const parts = cleaned.split(new RegExp(`(${escapeRegExp(q)})`, "gi"));
-  if (parts.length <= 1) return cleaned;
+  if (!q) return text;
+  const parts = text.split(new RegExp(`(${escapeRegExp(q)})`, "gi"));
+  if (parts.length <= 1) return text;
   return parts.map((part, idx) =>
     part.toLowerCase() === q.toLowerCase() ? (
       <mark
@@ -74,8 +89,61 @@ function renderPlainWithHighlight(text: string, query: string | undefined, keyPr
   );
 }
 
+function renderPlainWithHighlight(text: string, query: string | undefined, keyPrefix: string): ReactNode {
+  // Strip dangling unclosed emphasis markers from truncated excerpts without ever stripping
+  // underscores inside identifiers such as __init__, __name__, or window.__memento_navigate.
+  const cleaned = text
+    .replace(/\*\*/g, "")
+    .replace(/~~/g, "")
+    .replace(/(^|\s)__(?=\s|$|[^\x00-\x7F])/g, "$1")
+    .replace(/(?<=^|\s|[^\x00-\x7F])__(?=\s|$)/g, "");
+  return renderHighlightedText(cleaned, query, keyPrefix);
+}
+
+const CODE_CHIP_STYLE = {
+  padding: "1px 5px",
+  borderRadius: 4,
+  background: "var(--aurora-chip)",
+  fontSize: "0.92em",
+  fontFamily: "var(--font-mono)",
+  color: "var(--aurora-accent)",
+} as const;
+
+function renderBoldInner(inner: string, query: string | undefined, keyPrefix: string): ReactNode {
+  if (!inner.includes("`")) {
+    return renderPlainWithHighlight(inner, query, keyPrefix);
+  }
+  const nodes: ReactNode[] = [];
+  let lastIdx = 0;
+  let partIdx = 0;
+  for (const m of inner.matchAll(/`([^`\n]+)`/g)) {
+    const idx = m.index ?? 0;
+    if (idx > lastIdx) {
+      nodes.push(
+        <span key={`${keyPrefix}-bp-${partIdx++}`}>
+          {renderPlainWithHighlight(inner.slice(lastIdx, idx), query, `${keyPrefix}-bp-${partIdx}`)}
+        </span>,
+      );
+    }
+    nodes.push(
+      <code key={`${keyPrefix}-bc-${partIdx++}`} style={CODE_CHIP_STYLE}>
+        {renderHighlightedText(m[1] ?? "", query, `${keyPrefix}-bc-${partIdx}`)}
+      </code>,
+    );
+    lastIdx = idx + m[0].length;
+  }
+  if (lastIdx < inner.length) {
+    nodes.push(
+      <span key={`${keyPrefix}-bt-${partIdx++}`}>
+        {renderPlainWithHighlight(inner.slice(lastIdx), query, `${keyPrefix}-bt-${partIdx}`)}
+      </span>,
+    );
+  }
+  return nodes;
+}
+
 const INLINE_TOKEN_RE =
-  /(`[^`\n]+`|\[([^\]\n]+)\]\(([^)\s]+)\)|\*\*([^*\n]+)\*\*|__([^_\n]+)__|~~([^~\n]+)~~|\*([^*\n]+)\*)/g;
+  /(`[^`\n]+`|\[([^\]\n]+)\]\(([^)\s]+)\)|\*\*((?:`[^`\n]+`|[^*`\n]|\*(?!\*))+?)\*\*|(?<![\w.])__((?:`[^`\n]+`|[^_`\n])+?)__(?![\w(])|~~([^~\n]+)~~|\*([^*\n]+)\*)/g;
 
 /**
  * Lightweight inline Markdown renderer for single-line / compact UI cards (todos,
@@ -115,18 +183,8 @@ export function InlineMarkdown({
 
     if (full.startsWith("`") && full.endsWith("`") && full.length >= 2) {
       nodes.push(
-        <code
-          key={`c-${tokenIdx++}`}
-          style={{
-            padding: "1px 5px",
-            borderRadius: 4,
-            background: "var(--aurora-chip)",
-            fontSize: "0.92em",
-            fontFamily: "var(--font-mono)",
-            color: "var(--aurora-accent)",
-          }}
-        >
-          {renderPlainWithHighlight(full.slice(1, -1), highlightQuery, `c-${tokenIdx}`)}
+        <code key={`c-${tokenIdx++}`} style={CODE_CHIP_STYLE}>
+          {renderHighlightedText(full.slice(1, -1), highlightQuery, `c-${tokenIdx}`)}
         </code>,
       );
     } else if (linkLabel != null && linkHref != null) {
@@ -152,13 +210,26 @@ export function InlineMarkdown({
           </span>,
         );
       }
-    } else if (boldStar != null || boldUnder != null) {
-      const inner = boldStar ?? boldUnder ?? "";
+    } else if (boldStar != null) {
       nodes.push(
         <strong key={`b-${tokenIdx++}`} className="font-semibold" style={{ color: "var(--aurora-fg1)" }}>
-          {renderPlainWithHighlight(inner, highlightQuery, `b-${tokenIdx}`)}
+          {renderBoldInner(boldStar, highlightQuery, `b-${tokenIdx}`)}
         </strong>,
       );
+    } else if (boldUnder != null) {
+      if (DUNDER_IDENTIFIERS.has(boldUnder)) {
+        nodes.push(
+          <span key={`dunder-${tokenIdx++}`}>
+            {renderHighlightedText(full, highlightQuery, `dunder-${tokenIdx}`)}
+          </span>,
+        );
+      } else {
+        nodes.push(
+          <strong key={`b-${tokenIdx++}`} className="font-semibold" style={{ color: "var(--aurora-fg1)" }}>
+            {renderBoldInner(boldUnder, highlightQuery, `b-${tokenIdx}`)}
+          </strong>,
+        );
+      }
     } else if (strike != null) {
       nodes.push(
         <del key={`s-${tokenIdx++}`} className="opacity-70">

@@ -200,6 +200,95 @@ export async function persistDirectAgentRun(
   return { assistantCreatedAt: saved.assistantCreatedAt, durationMs };
 }
 
+export const SSE_STREAM_HIGH_WATER_MARK = 32;
+
+/**
+ * Wraps an AskRun / RemoteRun async frame generator in a backpressure-aware WHATWG ReadableStream.
+ * Links a stream-local AbortController to both `externalSignal` and `ReadableStream.cancel()` so
+ * reader cancellation immediately aborts underlying Redis `XREAD BLOCK` / local waits instead of
+ * pinning a blocking connection for 5-8s.
+ */
+export function createSseRunStream(
+  run: { stream: (fromIndex?: number, signal?: AbortSignal) => AsyncGenerator<string, void, void> },
+  fromIndex = 0,
+  externalSignal?: AbortSignal,
+  diagTag = "ask-stream.start",
+): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  const streamAbort = new AbortController();
+  let closed = false;
+  let iter: AsyncGenerator<string, void, void> | null = null;
+
+  const cleanupExternal = () => {
+    externalSignal?.removeEventListener("abort", onExternalAbort);
+  };
+  const onExternalAbort = () => {
+    closed = true;
+    if (!streamAbort.signal.aborted) streamAbort.abort(externalSignal?.reason);
+    cleanupExternal();
+    if (iter) {
+      void iter.return(undefined).catch((err) => logServerDiagIfUnexpected(diagTag, err));
+    }
+  };
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      closed = true;
+      streamAbort.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+
+  const closeSafe = (controller: ReadableStreamDefaultController<Uint8Array>) => {
+    if (closed) return;
+    closed = true;
+    cleanupExternal();
+    try {
+      controller.close();
+    } catch (diagErr) {
+      logServerDiagIfUnexpected(diagTag, diagErr, undefined, {
+        extraExpectedCodes: ["ERR_INVALID_STATE"],
+      });
+    }
+  };
+
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        if (closed || streamAbort.signal.aborted) {
+          closeSafe(controller);
+          return;
+        }
+        if (!iter) {
+          iter = run.stream(fromIndex, streamAbort.signal);
+        }
+        try {
+          const next = await iter.next();
+          if (closed || streamAbort.signal.aborted || next.done) {
+            closeSafe(controller);
+            return;
+          }
+          controller.enqueue(encoder.encode(next.value));
+        } catch (diagErr) {
+          logServerDiagIfUnexpected(diagTag, diagErr, undefined, {
+            extraExpectedCodes: ["ERR_INVALID_STATE"],
+          });
+          closeSafe(controller);
+        }
+      },
+      cancel(reason) {
+        closed = true;
+        if (!streamAbort.signal.aborted) streamAbort.abort(reason);
+        cleanupExternal();
+        if (iter) {
+          void iter.return(undefined).catch((err) => logServerDiagIfUnexpected(diagTag, err));
+        }
+      },
+    },
+    new CountQueuingStrategy({ highWaterMark: SSE_STREAM_HIGH_WATER_MARK }),
+  );
+}
+
 export async function runResponse(
   deps: Deps,
   convId: string,
@@ -254,36 +343,7 @@ export async function runResponse(
     throw e;
   }
 
-  const encoder = new TextEncoder();
-  let closed = false;
-  const body = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      try {
-        for await (const frame of run.stream(0, opts.signal)) {
-          if (closed || opts.signal?.aborted) break;
-          controller.enqueue(encoder.encode(frame));
-        }
-      } catch (diagErr) {
-        logServerDiagIfUnexpected("ask-stream.start.L1517", diagErr, undefined, {
-          extraExpectedCodes: ["ERR_INVALID_STATE"],
-        });
-      } finally {
-        if (!closed) {
-          closed = true;
-          try {
-            controller.close();
-          } catch (diagErr) {
-            logServerDiagIfUnexpected("ask-stream.start.L1522", diagErr, undefined, {
-              extraExpectedCodes: ["ERR_INVALID_STATE"],
-            });
-          }
-        }
-      }
-    },
-    cancel() {
-      closed = true;
-    },
-  });
+  const body = createSseRunStream(run, 0, opts.signal, "ask-stream.start.L1517");
 
   return new Response(body, {
     status: 200,

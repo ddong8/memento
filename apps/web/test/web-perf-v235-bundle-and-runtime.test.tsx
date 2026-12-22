@@ -4,6 +4,7 @@ import path from "node:path";
 import React, { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "../src/lib/i18n/zh-CN";
 import type { TaskEvent } from "@memento/core";
 import nextConfig from "../next.config";
 import { api, invalidateApiCache, type AgentCapabilities, type DeviceSummary, type ProjectSummary } from "../src/lib/api-client";

@@ -23,6 +23,21 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
 }));
 
+vi.mock("@/lib/api/auth", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api/auth")>();
+  return {
+    ...actual,
+    authApi: {
+      ...actual.authApi,
+      login: loginMock,
+      getMe: getMeMock,
+      refreshToken: refreshTokenMock,
+      register: registerMock,
+      getRegistrationMode: getRegistrationModeMock,
+    },
+  };
+});
+
 vi.mock("@/lib/api-client", () => ({
   getApiBase: () => "https://mem.ihasy.com",
   openServerSwitchModal: vi.fn(),

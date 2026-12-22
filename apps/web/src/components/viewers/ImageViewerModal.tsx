@@ -7,6 +7,7 @@ import { SiWechat } from "@/components/icons/BrandIcons";
 import { resolveMediaUrl, getFilenameFromUrl } from "./media-utils";
 import { markDirectFailed } from "@/lib/p2p";
 import { mediaSource, readyMediaSource, useMediaTicketReady } from "@/lib/media-source";
+import { useDialogFocusTrap } from "@/lib/dialog-focus-trap";
 import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
 import { shareMediaFile } from "@/lib/media-share";
@@ -50,6 +51,7 @@ export function ImageViewerModal({
   const [loadError, setLoadError] = useState<boolean>(false);
   const [useFallback, setUseFallback] = useState<boolean>(false);
   const zoomTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   // Sync index when initialIndex changes or modal opens
   const openSyncKey = isOpen ? `${initialIndex}:${images.length}` : "";
@@ -104,6 +106,7 @@ export function ImageViewerModal({
 
   // Lock body scroll and notify mobile native shell when modal is active
   useMobileOverlay(isOpen, { bg: "#000000" });
+  useDialogFocusTrap(dialogRef, isOpen && mounted);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -379,6 +382,7 @@ export function ImageViewerModal({
 
   const modalContent = (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label={currentItem.title || "图片预览"}

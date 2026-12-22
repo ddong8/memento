@@ -23,6 +23,7 @@ import {
   turnCount,
 } from "../services/ask-store";
 import { directAgentStream, runResponse, SSE_HEADERS } from "../services/ask-stream";
+import { createSseRunStream } from "../services/ask-stream/persistence";
 import { getAiProviders, streamChatCompletion } from "../services/ai-provider";
 import { getCachedDeviceCapabilities, getCachedDeviceQuotas } from "../services/device-reports";
 import {
@@ -381,32 +382,7 @@ askRoutes.get("/conversations/:conv_id/stream", async (c) => {
   const run = await askRuns.getForConversation(convId);
   if (!run || run.userId !== user.id) throw new HttpError(404, "no run");
 
-  const encoder = new TextEncoder();
-  let closed = false;
-  const body = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      try {
-        for await (const frame of run.stream(after, c.req.raw.signal)) {
-          if (closed || c.req.raw.signal.aborted) break;
-          controller.enqueue(encoder.encode(frame));
-        }
-      } catch (diagErr) {
-        logServerDiagIfUnexpected("ask.start.L397", diagErr, undefined, { extraExpectedCodes: ["ERR_INVALID_STATE"] });
-      } finally {
-        if (!closed) {
-          closed = true;
-          try {
-            controller.close();
-          } catch (diagErr) {
-            logServerDiagIfUnexpected("ask.start.L402", diagErr, undefined, { extraExpectedCodes: ["ERR_INVALID_STATE"] });
-          }
-        }
-      }
-    },
-    cancel() {
-      closed = true;
-    },
-  });
+  const body = createSseRunStream(run, after, c.req.raw.signal, "ask.start.L397");
   return new Response(body, { status: 200, headers: SSE_HEADERS });
 });
 

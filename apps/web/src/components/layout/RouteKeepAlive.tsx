@@ -73,9 +73,9 @@ export function useRouteShown(listener: () => void): void {
 
 /**
  * Returns the canonical KeepAlive key for supported top-level menu routes.
- * Sub-detail pages (e.g. /projects/[id], /daily/[date]) return null so they render transiently.
+ * Sub-detail pages (e.g. /projects/[id], /daily/[date], /plans/[id]) return null so they render transiently.
  */
-function getRouteKeepAliveKey(pathname: string | null): string | null {
+export function getRouteKeepAliveKey(pathname: string | null): string | null {
   if (!pathname) return null;
   if (pathname === "/auth" || pathname.startsWith("/auth/")) return null;
   // AI 执事 (Ask Butler) - covers /ask and /ask?id=...
@@ -121,6 +121,10 @@ function getRouteKeepAliveKey(pathname: string | null): string | null {
   // 任务管理 (Tasks)
   if (pathname === "/tasks") {
     return "/tasks";
+  }
+  // 协作任务 (Collaborative Plans)
+  if (pathname === "/plans") {
+    return "/plans";
   }
   // 演播台 (Studio)
   if (pathname === "/studio" || pathname.startsWith("/studio/")) {
@@ -369,6 +373,14 @@ export default function RouteKeepAlive({ children }: RouteKeepAliveProps) {
 
   return (
     <>
+      {/* Render active transient detail routes (e.g. /plans/[id], /projects/[id], /daily/[date]) first in DOM order ahead of dormant kept-alive panes */}
+      {!currentKey && (
+        <div key={pathname} style={{ height: "100%" }}>
+          <ErrorBoundary variant="page" label={pathname || undefined} resetKey={pathname}>
+            {children}
+          </ErrorBoundary>
+        </div>
+      )}
       {mountedKeys.map((key) => {
         const entry = keptEntries[key]!;
         const isCurrent = key === currentKey;
@@ -400,14 +412,6 @@ export default function RouteKeepAlive({ children }: RouteKeepAliveProps) {
           </div>
         );
       })}
-      {/* Non-keepalive transient routes (e.g. /projects/[id], /daily/[date], /profile) */}
-      {!currentKey && (
-        <div key={pathname} style={{ height: "100%" }}>
-          <ErrorBoundary variant="page" label={pathname || undefined} resetKey={pathname}>
-            {children}
-          </ErrorBoundary>
-        </div>
-      )}
     </>
   );
 }

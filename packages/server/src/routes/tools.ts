@@ -3,10 +3,12 @@ import { and, count, countDistinct, desc, eq, ilike, inArray, isNull, ne, or, sq
 import { Hono } from "hono";
 
 import { currentUser } from "../auth/current-user";
-import { cacheGet, cacheSet } from "../cache";
+import { cacheGet, cacheSet, l1Set } from "../cache";
 import type { AppEnv } from "../context";
+import type { Db } from "../db/client";
 import { conversationMessages, documents, machines, projects, tools } from "../db/pulled/schema";
 import { queryInt, queryOptionalInt } from "../http";
+import { logServerDiagIfUnexpected } from "../diag-log";
 import { pgToIso } from "../pytime";
 import { documentHappenedAt } from "../services/ask-retrieval";
 import { machineFilter, userMachineIds } from "../services/visibility";
@@ -158,18 +160,80 @@ toolRoutes.get("/:toolId/files", async (c) => {
   );
 });
 
+export const PUBLIC_STATS_CACHE_KEY = "public:stats:v1";
+export const PUBLIC_STATS_CACHE_TTL_SEC = 60;
+export const PUBLIC_STATS_RELTUPLES_THRESHOLD = 10_000;
+
+interface PublicStatsPayload {
+  total_documents: number;
+  total_messages: number;
+  total_devices: number;
+  total_tools: number;
+}
+
+const inFlightPublicStats = new WeakMap<object, Promise<PublicStatsPayload>>();
+
+async function estimateConversationMessagesCount(db: Db): Promise<number> {
+  if (typeof db.execute === "function") {
+    try {
+      const raw = await db.execute(
+        sql`SELECT reltuples::bigint AS est FROM pg_class WHERE oid = to_regclass('public.conversation_messages')`,
+      );
+      const rows = Array.isArray(raw)
+        ? raw
+        : Array.isArray((raw as { rows?: unknown[] } | null)?.rows)
+          ? (raw as { rows: unknown[] }).rows
+          : [];
+      const first = rows[0] as { est?: unknown } | undefined;
+      const est = first?.est !== undefined && first?.est !== null ? Number(first.est) : Number.NaN;
+      if (Number.isFinite(est) && est > PUBLIC_STATS_RELTUPLES_THRESHOLD) {
+        return Math.trunc(est);
+      }
+    } catch (err) {
+      logServerDiagIfUnexpected("public.stats.reltuples", err);
+    }
+  }
+  const [msgs] = await db.select({ n: count(conversationMessages.id) }).from(conversationMessages);
+  return Number(msgs?.n ?? 0);
+}
+
 publicRoutes.get("/stats", async (c) => {
   const { db } = c.var.deps;
-  const [[docs], [msgs], [devices], [toolsN]] = await Promise.all([
-    db.select({ n: count(documents.id) }).from(documents).where(ne(documents.toolId, "system")),
-    db.select({ n: count(conversationMessages.id) }).from(conversationMessages),
-    db.select({ n: count(machines.id) }).from(machines).where(isNull(machines.mergedInto)),
-    db.select({ n: countDistinct(documents.toolId) }).from(documents).where(ne(documents.toolId, "system")),
-  ]);
-  return c.json({
-    total_documents: Number(docs?.n ?? 0),
-    total_messages: Number(msgs?.n ?? 0),
-    total_devices: Number(devices?.n ?? 0),
-    total_tools: Number(toolsN?.n ?? 0),
-  });
+  const redis = c.var.deps.redis();
+
+  const cached = (await cacheGet(redis, PUBLIC_STATS_CACHE_KEY, PUBLIC_STATS_CACHE_TTL_SEC)) as PublicStatsPayload | null;
+  if (cached && typeof cached === "object") return c.json(cached);
+
+  const dbKey = db as unknown as object;
+  let pending = inFlightPublicStats.get(dbKey);
+  if (!pending) {
+    pending = (async (): Promise<PublicStatsPayload> => {
+      const [[docStats], totalMessages, [devices]] = await Promise.all([
+        db
+          .select({ totalDocs: count(documents.id), totalTools: countDistinct(documents.toolId) })
+          .from(documents)
+          .where(ne(documents.toolId, "system")),
+        estimateConversationMessagesCount(db),
+        db.select({ n: count(machines.id) }).from(machines).where(isNull(machines.mergedInto)),
+      ]);
+      const payload: PublicStatsPayload = {
+        total_documents: Number(docStats?.totalDocs ?? 0),
+        total_messages: totalMessages,
+        total_devices: Number(devices?.n ?? 0),
+        total_tools: Number(docStats?.totalTools ?? 0),
+      };
+      await cacheSet(redis, PUBLIC_STATS_CACHE_KEY, payload, PUBLIC_STATS_CACHE_TTL_SEC);
+      if (redis) {
+        l1Set(PUBLIC_STATS_CACHE_KEY, payload, PUBLIC_STATS_CACHE_TTL_SEC);
+      }
+      return payload;
+    })().finally(() => {
+      if (inFlightPublicStats.get(dbKey) === pending) {
+        inFlightPublicStats.delete(dbKey);
+      }
+    });
+    inFlightPublicStats.set(dbKey, pending);
+  }
+
+  return c.json(await pending);
 });

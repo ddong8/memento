@@ -1,23 +1,27 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { Icon, ToolGlyph } from "@/components/aurora/Icon";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import { useI18n } from "@/lib/i18n";
 import { formatExcerpt, formatRelativeTime, type Source } from "@/lib/ask/turns";
 import { useMobileOverlay } from "@/lib/mobile-overlay";
+import { useDialogFocusTrap } from "@/lib/dialog-focus-trap";
 
 /** The documents an answer drew on, in a drawer from the right. */
 export function SourcesDrawer({ sources: selectedSources, onClose }: { sources: Source[]; onClose: () => void }) {
   const { t, locale } = useI18n();
   const isZh = locale.startsWith("zh");
+  const dialogRef = useRef<HTMLDivElement>(null);
   useMobileOverlay(true);
+  useDialogFocusTrap(dialogRef, true);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.isComposing) {
         e.preventDefault();
+        e.stopPropagation();
         onClose();
       }
     };
@@ -48,6 +52,7 @@ export function SourcesDrawer({ sources: selectedSources, onClose }: { sources: 
 
       {/* Drawer content */}
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={t.ask.sources}

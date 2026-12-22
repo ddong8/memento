@@ -1,7 +1,7 @@
 "use client";
 
 import { compatibleEffort, effortChoices } from "@/lib/ask/reasoning-effort";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   api,
@@ -15,6 +15,7 @@ import { Btn } from "@/components/aurora/primitives";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { formatApiError, HANDOFF_MODE_OPTIONS, handoffModeLabel, type HandoffModeOption } from "@/lib/ask/git-review";
 import { useMobileOverlay } from "@/lib/mobile-overlay";
+import { useDialogFocusTrap } from "@/lib/dialog-focus-trap";
 import { showInAppToast } from "@/lib/native-notify";
 
 const PRESET_INSTRUCTIONS_ZH = [
@@ -80,7 +81,10 @@ export function HandoffModal({
   const [autoSend, setAutoSend] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [caps, setCaps] = useState<AgentCapabilities | null>(null);
-  useMobileOverlay(open && Boolean(conversationId));
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const active = open && Boolean(conversationId);
+  useMobileOverlay(active);
+  useDialogFocusTrap(dialogRef, active);
 
   const targetEffort = compatibleEffort(targetMode, caps, targetModel, requestedEffort);
   const openKey = open ? `${currentMode}\0${currentDeviceId}` : "";
@@ -170,6 +174,7 @@ export function HandoffModal({
 
   const modalNode = (
     <div
+      ref={dialogRef}
       className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-hidden app-region-no-drag"
       role="dialog"
       aria-modal="true"

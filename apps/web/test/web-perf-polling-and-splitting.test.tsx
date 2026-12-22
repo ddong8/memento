@@ -574,10 +574,16 @@ describe("web bundle splitting & layout hygiene guards", () => {
     expect(userMenu).toContain("@/components/server/mobile-connect-trigger");
 
     const clientLayout = readWebSource("src/app/client-layout.tsx");
-    expect(clientLayout).toContain('import("@/components/layout/Sidebar")');
-    expect(clientLayout).toContain('import("@/components/layout/Header")');
-    expect(clientLayout).toContain('import("@/components/agent/ActiveRunsMonitor")');
-    expect(clientLayout).toContain('import RouteKeepAlive from "@/components/layout/RouteKeepAlive"');
+    expect(clientLayout).toContain('import("@/components/layout/AuthenticatedAppShell")');
+    expect(clientLayout).not.toContain('from "@/lib/plugins-context"');
+    expect(clientLayout).not.toContain('from "@/lib/device-context"');
+    expect(clientLayout).not.toContain('from "@/components/layout/RouteKeepAlive"');
+
+    const authedShell = readWebSource("src/components/layout/AuthenticatedAppShell.tsx");
+    expect(authedShell).toContain('import("@/components/layout/Sidebar")');
+    expect(authedShell).toContain('import("@/components/layout/Header")');
+    expect(authedShell).toContain('import("@/components/agent/ActiveRunsMonitor")');
+    expect(authedShell).toContain('import RouteKeepAlive from "@/components/layout/RouteKeepAlive"');
 
     const profilePage = readWebSource("src/app/profile/page.tsx");
     expect(profilePage).not.toContain('from "@/components/UserMenu"');

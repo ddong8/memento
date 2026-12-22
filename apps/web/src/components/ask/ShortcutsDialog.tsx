@@ -3,6 +3,7 @@
 // ⌘/ (Ctrl+/ elsewhere): the AI 执事 page's keyboard shortcuts.
 import { useSheetViewport } from "@/hooks/useSheetViewport";
 import { useMobileOverlay } from "@/lib/mobile-overlay";
+import { useDialogFocusTrap } from "@/lib/dialog-focus-trap";
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/aurora/Icon";
@@ -40,6 +41,7 @@ export function ShortcutsDialog({ open, onClose, isZh }: { open: boolean; onClos
   }, [open, onClose]);
   const sheet = useSheetViewport(open);
   useMobileOverlay(open);
+  useDialogFocusTrap(sheet, open);
   if (!open) return null;
   const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   const dialogNode = (

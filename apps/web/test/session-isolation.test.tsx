@@ -70,7 +70,8 @@ vi.mock("@/lib/auth-context", async (importOriginal) => {
   };
 });
 
-import { I18nContext, locales } from "@/lib/i18n";
+import { I18nContext } from "@/lib/i18n";
+import { locales } from "@/lib/i18n/locales-sync";
 import {
   CONVERSATIONS_CACHE_KEY,
   QUOTAS_CACHE_KEY,
@@ -324,6 +325,12 @@ describe("multi-account & server-switch session isolation", () => {
           </ClientLayout>,
         );
       });
+      // AuthenticatedAppShell is dynamically split out of ClientLayout; wait for the chunk promise to settle
+      for (let i = 0; i < 10 && !host.querySelector('[data-testid="keepalive-instance"]'); i += 1) {
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 15));
+        });
+      }
       expect(host.querySelector('[data-testid="keepalive-instance"]')?.textContent).toBe("1");
 
       // Switch authenticated user -> RouteKeepAlive key={user?.id ?? "anon"} resets all cached route state

@@ -5,7 +5,7 @@ import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readF
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { shouldCopyNodeDatachannelFile } from "./packaging-filters.mjs";
+import { shouldCopyEmbeddedPublicFile, shouldCopyNodeDatachannelFile } from "./packaging-filters.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const dist = join(root, "dist");
@@ -153,13 +153,17 @@ if (existsSync(join(webStandaloneSrc, "apps/web/server.js"))) {
   cpSync(webStandaloneSrc, webOut, {
     recursive: true,
     dereference: true,
-    filter: (src) => !src.replace(/\\/g, "/").includes("/.next/cache"),
+    filter: (src) => !src.replace(/\\/g, "/").includes("/.next/cache") && shouldCopyEmbeddedPublicFile(src),
   });
   if (existsSync(webStaticSrc)) {
     cpSync(webStaticSrc, join(webOut, "apps/web/.next/static"), { recursive: true, dereference: true });
   }
   if (existsSync(webPublicSrc)) {
-    cpSync(webPublicSrc, join(webOut, "apps/web/public"), { recursive: true, dereference: true });
+    cpSync(webPublicSrc, join(webOut, "apps/web/public"), {
+      recursive: true,
+      dereference: true,
+      filter: (src) => shouldCopyEmbeddedPublicFile(src),
+    });
   }
 }
 

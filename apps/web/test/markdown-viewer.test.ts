@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import "../src/lib/i18n/zh-CN";
 import MarkdownViewer, { loadRehypeExtras } from "../src/components/viewers/MarkdownViewer";
 
 const content = "按 <kbd>Ctrl</kbd> 运行\n\n```python\nprint(1)\n```";

@@ -24,7 +24,7 @@ import { loadAppUrlWithRetry, shutdownDesktopServices } from "../src/desktop-nav
 import { loadDesktopPrefs, saveDesktopPrefs } from "../src/helpers";
 import { ServerProfileStore } from "../src/server-profiles";
 // @ts-expect-error Pure ESM helper script without a .d.ts file
-import { shouldCopyNodeDatachannelFile } from "../scripts/packaging-filters.mjs";
+import { shouldCopyEmbeddedPublicFile, shouldCopyNodeDatachannelFile } from "../scripts/packaging-filters.mjs";
 
 const desktopRoot = join(__dirname, "..");
 
@@ -35,19 +35,67 @@ function makeDummyJwt(expEpochSeconds: number): string {
 }
 
 describe("desktop packaging slimming & build hygiene", () => {
-  it("electron-builder.yml configures electronLanguages [en, zh_CN], excludes all *.map files, and preserves productName Memento", () => {
+  it("electron-builder.yml configures electronLanguages [en, zh_CN], excludes all *.map and public/article files, and preserves productName Memento", () => {
     const yml = readFileSync(join(desktopRoot, "electron-builder.yml"), "utf8");
     expect(yml).toContain("productName: Memento");
     expect(yml).not.toMatch(/productName.*[Dd]esktop/);
     expect(yml).toMatch(/electronLanguages:\s*\n\s*-\s*en\s*\n\s*-\s*zh_CN/);
     expect(yml).toContain('"!**/*.map"');
+    expect(yml).toContain('"!**/public/article/**"');
   });
 
-  it("build.mjs enables compact output by default, keeps sourcemaps opt-in, and applies node-datachannel filter", () => {
+  it("build.mjs enables compact output by default, keeps sourcemaps opt-in, and applies node-datachannel and embedded public filters", () => {
     const buildSrc = readFileSync(join(desktopRoot, "scripts/build.mjs"), "utf8");
     expect(buildSrc).toContain('process.env.MEMENTO_NO_MINIFY !== "1"');
     expect(buildSrc).toContain('process.env.MEMENTO_SOURCEMAPS === "1"');
     expect(buildSrc).toContain("shouldCopyNodeDatachannelFile");
+    expect(buildSrc).toContain("shouldCopyEmbeddedPublicFile");
+  });
+
+  it("shouldCopyEmbeddedPublicFile skips public/article across POSIX and Windows paths while keeping runtime public assets", () => {
+    const excludedPaths = [
+      "public/article",
+      "public/article/hero.png",
+      "/repo/apps/web/public/article",
+      "/repo/apps/web/public/article/hero.png",
+      "/repo/apps/web/public/article/nested/memento_hero_cover.png",
+      "/repo/apps/web/.next/standalone/apps/web/public/article/hero.png",
+      "public\\article",
+      "public\\article\\hero.png",
+      "C:\\repo\\apps\\web\\public\\article",
+      "C:\\repo\\apps\\web\\public\\article\\hero.png",
+      "C:\\repo\\apps\\web\\.next\\standalone\\apps\\web\\public\\article\\hero.png",
+    ];
+    for (const assetPath of excludedPaths) {
+      expect(shouldCopyEmbeddedPublicFile(assetPath), `must exclude ${assetPath}`).toBe(false);
+    }
+
+    const keptPaths = [
+      "/repo/apps/web/public",
+      "public/favicon.svg",
+      "public/manifest.json",
+      "public/sw.js",
+      "public/apple-touch-icon.png",
+      "/repo/apps/web/public/favicon.svg",
+      "/repo/apps/web/public/manifest.json",
+      "/repo/apps/web/public/sw.js",
+      "/repo/apps/web/public/apple-touch-icon.png",
+      "/repo/apps/web/public/landing/hero.png",
+      "/repo/apps/web/public/article-icon.svg",
+      "/repo/apps/web/public/articles/index.html",
+      "/repo/apps/web/.next/server/app/article/page.js",
+      "public\\favicon.svg",
+      "public\\manifest.json",
+      "public\\sw.js",
+      "public\\apple-touch-icon.png",
+      "C:\\repo\\apps\\web\\public\\favicon.svg",
+      "C:\\repo\\apps\\web\\public\\manifest.json",
+      "C:\\repo\\apps\\web\\public\\sw.js",
+      "C:\\repo\\apps\\web\\public\\apple-touch-icon.png",
+    ];
+    for (const assetPath of keptPaths) {
+      expect(shouldCopyEmbeddedPublicFile(assetPath), `must keep ${assetPath}`).toBe(true);
+    }
   });
 
   it("shouldCopyNodeDatachannelFile keeps runtime binaries/JS/package.json and strips sources, tests, docs, maps, and TS files", () => {

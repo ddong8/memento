@@ -6,6 +6,7 @@ import { Icon } from "@/components/aurora/Icon";
 import { promptDialog } from "@/components/ui/ConfirmDialog";
 import { useSheetViewport } from "@/hooks/useSheetViewport";
 import { api, AvatarSettings } from "@/lib/api-client";
+import { useDialogFocusTrap } from "@/lib/dialog-focus-trap";
 import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { AVATAR_PRESETS, getPresetsByGender, getPresetById, AvatarPreset } from "./avatarPresets";
 import CartoonAvatarGraphic from "./CartoonAvatarGraphic";
@@ -67,8 +68,10 @@ export default function AvatarOnboardingModal({
   );
   const mounted = useSyncExternalStore(subscribeNoop, getClientMounted, getServerMounted);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const sheet = useSheetViewport(isOpen);
   useMobileOverlay(isOpen);
+  useDialogFocusTrap(dialogRef, isOpen && mounted);
 
   const [prevSyncDeps, setPrevSyncDeps] = useState<{
     settings: AvatarSettings | null | undefined;
@@ -288,6 +291,7 @@ export default function AvatarOnboardingModal({
 
       {/* 主浮窗主体 */}
       <div
+        ref={dialogRef}
         data-sheet-panel
         role="dialog"
         aria-modal="true"

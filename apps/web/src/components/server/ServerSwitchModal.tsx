@@ -1,23 +1,26 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "@/lib/i18n";
 import { desktop } from "@/lib/desktop";
-import { consumePendingServerSwitchModal, setServerSwitchingInProgress } from "@/lib/server-endpoint";
-import { resetUserSessionState } from "@/lib/auth-context";
 import {
   DEFAULT_LOCAL_SERVER,
   DEFAULT_OFFICIAL_SERVER,
-  getServerHistory,
-  removeServerFromHistory,
   clearServerHistory,
-  setCustomServerUrl,
-  testServerConnection,
-  type ServerHistoryItem,
+  consumePendingServerSwitchModal,
   getApiBase,
   getCustomServerUrl,
-} from "@/lib/api-client";
+  getServerHistory,
+  removeServerFromHistory,
+  setCustomServerUrl,
+  setServerSwitchingInProgress,
+  testServerConnection,
+  type ServerHistoryItem,
+} from "@/lib/server-endpoint";
+import { resetUserSessionState } from "@/lib/auth-context";
+import { useDialogFocusTrap } from "@/lib/dialog-focus-trap";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { Btn, Chip, GhostInput, Glass } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
 import { LocalServerCard } from "@/components/server/LocalServerCard";
@@ -46,6 +49,9 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
 
   const [internalOpen, setInternalOpen] = useState(initialOpen);
   const isOpen = externalOpen !== undefined ? externalOpen : internalOpen;
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useMobileOverlay(isOpen);
+  useDialogFocusTrap(dialogRef, isOpen);
 
   const [currentServer, setCurrentServer] = useState<string>(DEFAULT_OFFICIAL_SERVER);
   const [customInput, setCustomInput] = useState("");
@@ -258,6 +264,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
     >
       <div className="flex flex-1 items-end sm:items-center justify-center p-0 sm:p-4">
         <div
+          ref={dialogRef}
           role="dialog"
           aria-modal="true"
           aria-label={s.title}

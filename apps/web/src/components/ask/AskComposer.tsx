@@ -364,13 +364,16 @@ export const AskComposer = memo(
             onChange={handleChange}
             onPaste={onPaste}
             onFocus={() => {
-              if (typeof window !== "undefined" && window.innerWidth < 768) {
+              const isMobileViewport = typeof window !== "undefined" && window.innerWidth < 768;
+              if (isMobileViewport) {
                 onFocusMobileCollapse();
               }
               onWarmupAsk();
-              setTimeout(() => {
-                bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-              }, 120);
+              if (isMobileViewport) {
+                setTimeout(() => {
+                  bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+                }, 120);
+              }
             }}
             onKeyDown={handleKeyDown}
             placeholder={

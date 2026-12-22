@@ -6,7 +6,7 @@ import { currentUser } from "../auth/current-user";
 import { cacheGet, cacheSet } from "../cache";
 import type { AppEnv } from "../context";
 import type { Db } from "../db/client";
-import { documents } from "../db/pulled/schema";
+import { documents, documentSearch } from "../db/pulled/schema";
 import { HttpError, queryInt, queryRequiredString } from "../http";
 import { pgToIso } from "../pytime";
 import { documentHappenedAt, RRF_K, semanticDocRanks } from "../services/ask-retrieval";
@@ -42,7 +42,7 @@ searchRoutes.get("/", async (c) => {
 
   const cleanQ = q.trim();
   const r = redis();
-  const cacheKey = `search:${user.id}:${cleanQ.toLowerCase()}:${tool ?? ""}:${category ?? ""}:${deviceId ?? ""}:${days ?? ""}:${offset}:${limit}:${semantic ? 1 : 0}`;
+  const cacheKey = `search:v2:${user.id}:${cleanQ.toLowerCase()}:${tool ?? ""}:${category ?? ""}:${deviceId ?? ""}:${days ?? ""}:${offset}:${limit}:${semantic ? 1 : 0}`;
   const cached = await cacheGet(r, cacheKey);
   if (cached !== null) return c.json(cached);
 
@@ -71,7 +71,30 @@ searchRoutes.get("/", async (c) => {
 
   const fetchPaged = async () => {
     return db.transaction(async (tx) => {
-      if (tsquery) await useFulltextIndex(tx as unknown as Db);
+      if (tsquery) {
+        await useFulltextIndex(tx as unknown as Db);
+        const rankExpr = sql`coalesce(ts_rank(${documentSearch.contentTsv}, to_tsquery('simple', ${tsquery}), 1), 0)`;
+        const rows = await tx
+          .select({
+            id: documents.id,
+            toolId: documents.toolId,
+            relativePath: documents.relativePath,
+            category: documents.category,
+            title: documents.title,
+            fileSizeBytes: documents.fileSizeBytes,
+            syncedAt: documents.syncedAt,
+            sourceModifiedAt: documents.sourceModifiedAt,
+            _total: sql<number>`count(*) OVER ()::int`,
+          })
+          .from(documents)
+          .leftJoin(documentSearch, eq(documentSearch.documentId, documents.id))
+          .where(and(...filters))
+          .orderBy(sql`${rankExpr} DESC`, sql`${happenedExpr} DESC`)
+          .offset(offset)
+          .limit(limit);
+        const total = rows.length ? Number(rows[0]!._total) : 0;
+        return { docs: rows, total };
+      }
       const rows = await tx
         .select({
           id: documents.id,

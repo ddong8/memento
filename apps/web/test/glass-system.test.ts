@@ -55,6 +55,28 @@ vi.mock("@/lib/auth-context", () => ({
   }),
 }));
 
+vi.mock("@/lib/server-endpoint", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/lib/server-endpoint")>();
+  return {
+    ...actual,
+    getApiBase: () => "http://127.0.0.1:8001",
+    openServerSwitchModal: (...args: unknown[]) => openServerSwitchModalSpy(...args),
+  };
+});
+
+vi.mock("@/lib/api/auth", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/lib/api/auth")>();
+  return {
+    ...actual,
+    authApi: {
+      ...actual.authApi,
+      getRegistrationMode: vi.fn(async () => registrationModeRef.current),
+      getWechatTicket: (...args: unknown[]) => getWechatTicketMock(...args),
+      pollWechatTicket: vi.fn(async () => ({ status: "pending" })),
+    },
+  };
+});
+
 vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/lib/api-client")>();
   return {

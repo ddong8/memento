@@ -208,7 +208,7 @@ describe("routes/tools: /api/tools/* and /api/public/stats", () => {
   });
 
   it("GET /api/public/stats returns aggregated document/message/device/tool counts", async () => {
-    const db = makeQueueDb([[{ n: 100 }], [{ n: 2500 }], [{ n: 3 }], [{ n: 5 }]]);
+    const db = makeQueueDb([[{ totalDocs: 100, totalTools: 5 }], [{ n: 2500 }], [{ n: 3 }]]);
     const app = createApp({ settings, db, redis: () => null });
     const r = await app.request("/api/public/stats");
     expect(r.status).toBe(200);

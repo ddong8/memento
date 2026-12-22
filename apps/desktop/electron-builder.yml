@@ -26,6 +26,7 @@ extraResources:
     to: embedded
     filter:
       - "**/*"
+      - "!**/public/article/**"
 publish:
   provider: generic
   url: https://mem.ihasy.com/api/system/update

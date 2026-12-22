@@ -11,6 +11,8 @@ import { isQuotaOffline, quotaDeviceBadge } from "@/lib/ask/quota-status";
 import { subscribeDeviceWakeups } from "@/lib/ask/device-polling";
 import { onLiveEvent } from "@/lib/live-events";
 import { useI18n } from "@/lib/i18n";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
+import { useDialogFocusTrap } from "@/lib/dialog-focus-trap";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 import {
   DEFAULT_QUOTA_TOOLS_ORDER,
@@ -70,6 +72,9 @@ export function AgentQuotaPopover({
     workbuddy: false,
   });
   const [, startTransition] = useTransition();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useMobileOverlay(isOpen);
+  useDialogFocusTrap(dialogRef, isOpen);
   const onDataChangeRef = useRef(onDataChange);
   useEffect(() => {
     onDataChangeRef.current = onDataChange;
@@ -273,6 +278,7 @@ export function AgentQuotaPopover({
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label={qt.dialogAria}

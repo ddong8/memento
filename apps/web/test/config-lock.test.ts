@@ -2,6 +2,7 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "../src/lib/i18n/zh-CN";
 
 const { getAskConversationMock, listAskConversationsMock, getDevicesMock, getDevicesFreshMock, listProjectsMock, listAgentSessionsMock, getAgentCapabilitiesMock } = vi.hoisted(() => ({
   getAskConversationMock: vi.fn(),

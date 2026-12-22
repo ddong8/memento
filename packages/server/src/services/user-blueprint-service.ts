@@ -224,6 +224,8 @@ function sanitizeMermaidId(raw: string, prefix = "N"): string {
   return clean ? `${prefix}_${clean}` : `${prefix}_node`;
 }
 
+const inflightBlueprints = new Map<string, Promise<Record<string, unknown>>>();
+
 export async function buildUserBlueprint(db: Db, redis: Redis | null, user: UserRow, forceRefresh = false): Promise<Record<string, unknown>> {
   const key = userBlueprintCacheKey(user.id);
   if (!forceRefresh) {
@@ -232,104 +234,82 @@ export async function buildUserBlueprint(db: Db, redis: Redis | null, user: User
       return cached as Record<string, unknown>;
     }
   }
+  const existing = inflightBlueprints.get(user.id);
+  if (existing) return existing;
 
+  const task = buildUserBlueprintUncached(db, redis, user, key).finally(() => {
+    if (inflightBlueprints.get(user.id) === task) {
+      inflightBlueprints.delete(user.id);
+    }
+  });
+  inflightBlueprints.set(user.id, task);
+  return task;
+}
+
+async function buildUserBlueprintUncached(
+  db: Db,
+  redis: Redis | null,
+  user: UserRow,
+  cacheKey: string,
+): Promise<Record<string, unknown>> {
   const now = new Date();
   const nowMs = now.getTime();
-  const machineRows = await db
-    .select({ id: machines.id, name: machines.name, lastHeartbeat: machines.lastHeartbeat, mergedInto: machines.mergedInto, isArchived: machines.isArchived })
-    .from(machines)
-    .where(eq(machines.userId, user.id));
-  const machineIds = machineRows.map((m) => m.id);
-  const deviceList = machineRows
-    .filter((m) => !m.mergedInto && !m.isArchived)
-    .map((m) => {
-      const hb = pgMs(m.lastHeartbeat) ?? 0;
-      const os = deviceOs(m.name);
-      return { name: m.name, platform: os ? (PLATFORM_LABELS[os] ?? "unknown") : "unknown", online: Boolean(hb && nowMs - hb < 180_000) };
-    });
 
-  const projectMap = new Map<string, Record<string, unknown>>();
-  const idToKey = new Map<string, string>();
-  if (machineIds.length) {
+  const loadDevicesAndProjects = async () => {
+    const machineRows = await db
+      .select({ id: machines.id, name: machines.name, lastHeartbeat: machines.lastHeartbeat, mergedInto: machines.mergedInto, isArchived: machines.isArchived })
+      .from(machines)
+      .where(eq(machines.userId, user.id));
+    const machineIds = machineRows.map((m) => m.id);
+    if (!machineIds.length) {
+      return {
+        machineRows,
+        projRows: [] as { id: string; title: string; sourcePath: string | null; cnt: number; last: string | null }[],
+        bpDocs: [] as { projectId: string | null; relativePath: string; content: string | null; syncedAt: string }[],
+        bizDocs: [] as { projectId: string | null; relativePath: string; content: string | null }[],
+      };
+    }
     const workCond = sql`NOT (${codeBlueprintPath(documents.relativePath)} OR ${businessBlueprintPath(documents.relativePath)})`;
-    const projRows = await db
-      .select({
-        id: projects.id,
-        title: projects.title,
-        sourcePath: projects.sourcePath,
-        cnt: sql<number>`count(${documents.id}) filter (where ${workCond})`.mapWith(Number),
-        last: sql<string | null>`max(${documents.syncedAt}) filter (where ${workCond})`,
-      })
-      .from(projects)
-      .innerJoin(documents, eq(documents.projectId, projects.id))
-      .where(inArray(documents.machineId, machineIds))
-      .groupBy(projects.id);
+    const [projRows, bpDocs, bizDocs] = await Promise.all([
+      db
+        .select({
+          id: projects.id,
+          title: projects.title,
+          sourcePath: projects.sourcePath,
+          cnt: sql<number>`count(${documents.id}) filter (where ${workCond})`.mapWith(Number),
+          last: sql<string | null>`max(${documents.syncedAt}) filter (where ${workCond})`,
+        })
+        .from(projects)
+        .innerJoin(documents, eq(documents.projectId, projects.id))
+        .where(inArray(documents.machineId, machineIds))
+        .groupBy(projects.id),
+      db
+        .select({ projectId: documents.projectId, relativePath: documents.relativePath, content: documents.content, syncedAt: documents.syncedAt })
+        .from(documents)
+        .where(and(inArray(documents.machineId, machineIds), codeBlueprintPath(documents.relativePath)))
+        .orderBy(desc(documents.syncedAt))
+        .limit(1000),
+      db
+        .select({ projectId: documents.projectId, relativePath: documents.relativePath, content: documents.content })
+        .from(documents)
+        .where(and(inArray(documents.machineId, machineIds), businessBlueprintPath(documents.relativePath)))
+        .orderBy(desc(documents.syncedAt))
+        .limit(500),
+    ]);
+    return { machineRows, projRows, bpDocs, bizDocs };
+  };
 
-    for (const r of projRows) {
-      const normPath = (r.sourcePath || "").trim().replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
-      if (isNoiseProject(r.title, normPath)) continue;
-      const k = projectKey(r.title);
-      idToKey.set(r.id, k);
-      const prev = projectMap.get(k) ?? { name: r.title.trim(), docs: 0, last: 0, path: "", pinned: false, blueprint: null, business: null, scoped: [] as string[] };
-      prev.docs = Number(prev.docs) + Number(r.cnt || 0);
-      const lastMs = r.last ? (pgMs(String(r.last)) ?? 0) : 0;
-      if (lastMs > Number(prev.last)) prev.last = lastMs;
-      if (r.sourcePath && !prev.path) prev.path = r.sourcePath.trim();
-      projectMap.set(k, prev);
-    }
-
-    const bpDocs = await db
-      .select({ projectId: documents.projectId, relativePath: documents.relativePath, content: documents.content, syncedAt: documents.syncedAt })
-      .from(documents)
-      .where(and(inArray(documents.machineId, machineIds), codeBlueprintPath(documents.relativePath)))
-      .orderBy(desc(documents.syncedAt))
-      .limit(1000);
-    const chosen = new Map<string, BlueprintCopy>();
-    for (const d of bpDocs) {
-      if (!d.content || !CODE_BLUEPRINT_TITLES.some((t) => d.content!.includes(t))) continue;
-      const k = (d.projectId ? idToKey.get(d.projectId) : null) || (d.relativePath.includes("/") ? projectKey(d.relativePath.split("/", 1)[0]!) : "");
-      if (!k) continue;
-      if (!projectMap.has(k)) {
-        const name = (codeBlueprintTitle(d.content) || d.relativePath.split("/", 1)[0]!).trim();
-        if (isNoiseProject(name, "")) continue;
-        projectMap.set(k, { name, docs: 0, last: 0, path: "", pinned: false, blueprint: null, business: null, scoped: [] as string[] });
-      }
-      const copy = blueprintCopy(d.content, d.syncedAt);
-      const prevCopy = chosen.get(k);
-      if (prevCopy && !isFresher(copy, prevCopy)) continue;
-      chosen.set(k, copy);
-      const p = projectMap.get(k)!;
-      p.blueprint = parseProjectBlueprintMd(d.content);
-      if (copy.date) {
-        const ms = Date.parse(`${copy.date}T00:00:00Z`);
-        if (Number.isFinite(ms)) p.codeLast = ms;
-      }
-    }
-
-    const bizDocs = await db
-      .select({ projectId: documents.projectId, relativePath: documents.relativePath, content: documents.content })
-      .from(documents)
-      .where(and(inArray(documents.machineId, machineIds), businessBlueprintPath(documents.relativePath)))
-      .orderBy(desc(documents.syncedAt))
-      .limit(500);
-    for (const d of bizDocs) {
-      if (!d.content) continue;
-      const k = (d.projectId ? idToKey.get(d.projectId) : null) || (d.relativePath.includes("/") ? projectKey(d.relativePath.split("/", 1)[0]!) : "");
-      const p = k ? projectMap.get(k) : null;
-      if (!p || p.business) continue;
-      p.business = businessDigest(d.content);
-    }
-  }
-
-  const [mems, entRows, profileRow] = await Promise.all([
+  // Run independent DB stages in parallel (keeping machines -> userMemories -> userProfiles call order deterministic)
+  const [devProj, mems, profileRow, entRows] = await Promise.all([
+    loadDevicesAndProjects(),
     db
       .select({ content: userMemories.content })
       .from(userMemories)
       .where(and(eq(userMemories.userId, user.id), eq(userMemories.status, "active"), eq(userMemories.isFolder, false)))
       .orderBy(desc(userMemories.recallCount), desc(userMemories.confidence), desc(userMemories.updatedAt))
       .limit(120),
-    // Pre-aggregate observation counts over entity_id only so PG uses Index-Only Scan on idx_observation_entity_observed
-    // instead of joining & scanning full knowledge_observations heap rows before GROUP BY ke.id.
+    getPublishedProfile(db, user),
+    // Scope obs_counts CTE strictly to target_entities instead of grouping the entire knowledge_observations table.
     db.execute(sql`
       WITH target_entities AS (
         SELECT id, name, entity_type, summary
@@ -341,6 +321,7 @@ export async function buildUserBlueprint(db: Db, redis: Redis | null, user: User
       obs_counts AS (
         SELECT ko.entity_id, count(*)::int AS cnt
         FROM knowledge_observations ko
+        WHERE ko.entity_id IN (SELECT id FROM target_entities)
         GROUP BY ko.entity_id
       )
       SELECT te.name, te.entity_type, te.summary, COALESCE(oc.cnt, 0)::int AS n
@@ -349,8 +330,61 @@ export async function buildUserBlueprint(db: Db, redis: Redis | null, user: User
       ORDER BY COALESCE(oc.cnt, 0) DESC
       LIMIT 150
     `),
-    getPublishedProfile(db, user),
   ]);
+
+  const { machineRows, projRows, bpDocs, bizDocs } = devProj;
+  const deviceList = machineRows
+    .filter((m) => !m.mergedInto && !m.isArchived)
+    .map((m) => {
+      const hb = pgMs(m.lastHeartbeat) ?? 0;
+      const os = deviceOs(m.name);
+      return { name: m.name, platform: os ? (PLATFORM_LABELS[os] ?? "unknown") : "unknown", online: Boolean(hb && nowMs - hb < 180_000) };
+    });
+
+  const projectMap = new Map<string, Record<string, unknown>>();
+  const idToKey = new Map<string, string>();
+  for (const r of projRows) {
+    const normPath = (r.sourcePath || "").trim().replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
+    if (isNoiseProject(r.title, normPath)) continue;
+    const k = projectKey(r.title);
+    idToKey.set(r.id, k);
+    const prev = projectMap.get(k) ?? { name: r.title.trim(), docs: 0, last: 0, path: "", pinned: false, blueprint: null, business: null, scoped: [] as string[] };
+    prev.docs = Number(prev.docs) + Number(r.cnt || 0);
+    const lastMs = r.last ? (pgMs(String(r.last)) ?? 0) : 0;
+    if (lastMs > Number(prev.last)) prev.last = lastMs;
+    if (r.sourcePath && !prev.path) prev.path = r.sourcePath.trim();
+    projectMap.set(k, prev);
+  }
+
+  const chosen = new Map<string, BlueprintCopy>();
+  for (const d of bpDocs) {
+    if (!d.content || !CODE_BLUEPRINT_TITLES.some((t) => d.content!.includes(t))) continue;
+    const k = (d.projectId ? idToKey.get(d.projectId) : null) || (d.relativePath.includes("/") ? projectKey(d.relativePath.split("/", 1)[0]!) : "");
+    if (!k) continue;
+    if (!projectMap.has(k)) {
+      const name = (codeBlueprintTitle(d.content) || d.relativePath.split("/", 1)[0]!).trim();
+      if (isNoiseProject(name, "")) continue;
+      projectMap.set(k, { name, docs: 0, last: 0, path: "", pinned: false, blueprint: null, business: null, scoped: [] as string[] });
+    }
+    const copy = blueprintCopy(d.content, d.syncedAt);
+    const prevCopy = chosen.get(k);
+    if (prevCopy && !isFresher(copy, prevCopy)) continue;
+    chosen.set(k, copy);
+    const p = projectMap.get(k)!;
+    p.blueprint = parseProjectBlueprintMd(d.content);
+    if (copy.date) {
+      const ms = Date.parse(`${copy.date}T00:00:00Z`);
+      if (Number.isFinite(ms)) p.codeLast = ms;
+    }
+  }
+
+  for (const d of bizDocs) {
+    if (!d.content) continue;
+    const k = (d.projectId ? idToKey.get(d.projectId) : null) || (d.relativePath.includes("/") ? projectKey(d.relativePath.split("/", 1)[0]!) : "");
+    const p = k ? projectMap.get(k) : null;
+    if (!p || p.business) continue;
+    p.business = businessDigest(d.content);
+  }
   const ents = (entRows as unknown as { name: string; entity_type: string; summary: string | null; n: number }[]).map((e) => ({
     name: String(e.name),
     entityType: String(e.entity_type),
@@ -577,7 +611,7 @@ export async function buildUserBlueprint(db: Db, redis: Redis | null, user: User
     mermaid_topology: mermaidTopology,
     markdown,
   };
-  await cacheSet(redis, key, result, CACHE_TTL_SECONDS).catch((diagErr) => { logServerDiagIfUnexpected("user-blueprint-service.buildUserBlueprint.L567", diagErr); });
+  await cacheSet(redis, cacheKey, result, CACHE_TTL_SECONDS).catch((diagErr) => { logServerDiagIfUnexpected("user-blueprint-service.buildUserBlueprint.L567", diagErr); });
   return result;
 }
 

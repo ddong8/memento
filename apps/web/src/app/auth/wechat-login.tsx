@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { WechatTicketPayload } from "@memento/core";
-import { api } from "@/lib/api-client";
+import { authApi } from "@/lib/api/auth";
 import { useAuth } from "@/lib/auth-context";
 import { logWebDiag } from "@/lib/diag-log";
 import { Btn } from "@/components/aurora/primitives";
@@ -55,7 +55,7 @@ export function WechatLoginSection() {
       setCountdown(300);
       challengeRef.current = "";
       completedRef.current = false;
-      const res = await api.getWechatTicket();
+      const res = await authApi.getWechatTicket();
       applyTicket(res);
     } catch {
       setErrorMsg("获取登录口令失败，请点击刷新");
@@ -70,7 +70,7 @@ export function WechatLoginSection() {
     let cancelled = false;
     fetchingRef.current = true;
     completedRef.current = false;
-    api
+    authApi
       .getWechatTicket()
       .then((res) => {
         if (cancelled) return;
@@ -156,7 +156,7 @@ export function WechatLoginSection() {
   const checkPoll = useCallback(async () => {
     if (!ticket || status !== "pending" || completedRef.current) return;
     try {
-      const res = await api.pollWechatTicket(ticket, challengeRef.current);
+      const res = await authApi.pollWechatTicket(ticket, challengeRef.current);
       if (res.status === "success" && res.access_token) {
         handleSuccess(res.access_token);
       } else if (res.status === "expired" || res.status === "not_found") {

@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { documents, tools } from "../src/db/pulled/schema";
-import { keywordMatch } from "../src/services/fulltext";
+import { clearFulltextCache, keywordMatch } from "../src/services/fulltext";
 import { queryTerms } from "../src/services/tokenize";
 import { addUser, setupApp, TEST_DB } from "./helpers";
 
@@ -49,14 +49,15 @@ describe.skipIf(!TEST_DB)("keyword matching by term rarity (Postgres)", () => {
     expect(tsquery).toBe("项目 | 接口");
   });
 
-  it("a word no document has matches nothing, and is counted again once one has it", async () => {
+  it("a word no document has matches nothing, is negative-cached briefly, and is counted again once cache expires/clears", async () => {
     const word = `氪星石${crypto.randomUUID().slice(0, 4)}`;
     expect((await keywordMatch(ctx.db, [word])).tsquery).toBe(word); // nothing has it: plain over everything
     const id = crypto.randomUUID();
     await ctx.db.insert(documents).values({ id, toolId: "claude_code", relativePath: `n/${id}.md`, category: "note", contentType: "markdown", content: word, contentHash: "h", fileSizeBytes: 1, metadata: {}, visibility: "private", needsReview: false, embeddingStatus: "done", embeddingAttempts: 0, knowledgeStatus: "done", knowledgeAttempts: 0 });
     await ctx.db.execute(sql`INSERT INTO document_search (document_id, content_tsv) VALUES (${id}::uuid, to_tsvector('simple', ${word}))`);
+    clearFulltextCache();
     const { tsquery, rankExpr } = await keywordMatch(ctx.db, [word, "k8s"]);
-    expect(tsquery).toBe(word); // the zero wasn't cached: now it's the rare term
+    expect(tsquery).toBe(word); // after TTL expiry / cache invalidation, now it's the rare term
     const [row] = (await ctx.db.execute(sql`SELECT ${rankExpr} AS r FROM document_search WHERE document_id = ${id}::uuid`)) as unknown as { r: number }[];
     expect(row!.r).toBeGreaterThan(0);
   });

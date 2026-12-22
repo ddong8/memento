@@ -9,13 +9,132 @@ import { cacheDeletePrefix } from "../cache";
 import type { Settings } from "../config";
 import type { Db } from "../db/client";
 import { documents, learningEvals, machines, projects, userMemories, userProfiles } from "../db/pulled/schema";
+import { pgMs } from "../pytime";
 import { callPlainChat, getAiProviders } from "./ai-provider";
-import { fetchUserVoiceRows, planUserVoiceBatches, renderUserVoice } from "./dreaming-voice";
+import { fetchUserVoiceRows, planUserVoiceBatches, renderUserVoice, SUBAGENT_PATH_REGEX } from "./dreaming-voice";
 import { getDraftProfile, getPublishedProfile, sanitizeProfileContent, type UserProfileRow } from "./profile-read";
 import { cleanDeviceName, normScopeName, PROFILE_MAX_CHARS, SCOPED_MAX_CHARS, splitProfileScopes } from "./profile-scopes";
 
 export const PROFILE_VOICE_DAYS = 30;
 export const PROJECT_ACTIVE_DAYS = 120;
+
+/**
+ * Invalidate all profile-derived caches across resonance, learning check,
+ * profile content/injection, summary UI, and user blueprint.
+ */
+export async function bustProfileCaches(redis: Redis | null, userId: string): Promise<void> {
+  await Promise.allSettled([
+    cacheDeletePrefix(redis, `memory:resonance:${userId}`),
+    cacheDeletePrefix(redis, `learning:check:${userId}`),
+    cacheDeletePrefix(redis, `profile_content:${userId}`),
+    cacheDeletePrefix(redis, `profile_injection:${userId}`),
+    cacheDeletePrefix(redis, `profile:summary:${userId}`),
+    cacheDeletePrefix(redis, `user:blueprint:v4:${userId}`),
+  ]);
+}
+
+function parseTsMs(raw: unknown): number | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  return pgMs(raw);
+}
+
+export interface ProfileInputWatermark {
+  latestCmMs: number | null;
+  latestAskMs: number | null;
+  latestMemMs: number | null;
+  latestMs: number | null;
+}
+
+/**
+ * Lightweight single-query watermark probe for profile inputs (user messages, ask conversations,
+ * and active preference/rule memories) so idle nights skip expensive voice scans & LLM calls.
+ */
+export async function probeProfileInputWatermark(
+  db: Db,
+  userId: string,
+  sinceIso: string,
+): Promise<ProfileInputWatermark> {
+  try {
+    const rows = (await db.execute(sql`
+      SELECT
+        (SELECT max(cm.timestamp)
+         FROM conversation_messages cm
+         JOIN documents d ON d.id = cm.document_id
+         WHERE d.machine_id IN (SELECT id FROM machines WHERE user_id = ${userId}::uuid)
+           AND cm.role = 'user'
+           AND cm.timestamp >= ${sinceIso}::timestamptz
+           AND cm.content NOT LIKE '[Result]%'
+           AND NOT (d.relative_path ~ ${SUBAGENT_PATH_REGEX})
+           AND NOT COALESCE(d.metadata ? 'parent_session_id', false)
+        ) AS latest_cm_at,
+        (SELECT max(updated_at)
+         FROM ask_conversations
+         WHERE user_id = ${userId}::uuid
+           AND updated_at >= ${sinceIso}::timestamptz
+        ) AS latest_ask_at,
+        (SELECT max(updated_at)
+         FROM user_memories
+         WHERE user_id = ${userId}::uuid
+           AND category IN ('preference', 'rule', 'rules')
+           AND is_folder IS FALSE
+           AND status = 'active'
+        ) AS latest_mem_at
+    `)) as unknown as { latest_cm_at?: unknown; latest_ask_at?: unknown; latest_mem_at?: unknown }[];
+    const row = rows[0] ?? {};
+    const latestCmMs = parseTsMs(row.latest_cm_at != null ? String(row.latest_cm_at) : null);
+    const latestAskMs = parseTsMs(row.latest_ask_at != null ? String(row.latest_ask_at) : null);
+    const latestMemMs = parseTsMs(row.latest_mem_at != null ? String(row.latest_mem_at) : null);
+    const vals = [latestCmMs, latestAskMs, latestMemMs].filter((v): v is number => v !== null);
+    return {
+      latestCmMs,
+      latestAskMs,
+      latestMemMs,
+      latestMs: vals.length ? Math.max(...vals) : null,
+    };
+  } catch {
+    return { latestCmMs: null, latestAskMs: null, latestMemMs: null, latestMs: null };
+  }
+}
+
+/**
+ * Determine `first_unreviewed_at` for a generated draft:
+ * - Set to `nowIso` when a draft first diverges from the currently published profile.
+ * - Preserved across nightly regenerations while the published profile has not changed and the user
+ *   has not manually edited the draft, preventing the 24h auto-publish cooldown from resetting every night.
+ * - Reset ONLY when the user manually edited the draft OR the published profile version/timestamp advanced.
+ */
+export function resolveDraftFirstUnreviewedAt(args: {
+  existingDraft?: Pick<UserProfileRow, "stats" | "createdAt" | "updatedAt"> | null;
+  published?: Pick<UserProfileRow, "version" | "publishedAt" | "updatedAt"> | null;
+  nowIso: string;
+}): string {
+  const { existingDraft, published, nowIso } = args;
+  if (!existingDraft) return nowIso;
+  const prevStats =
+    existingDraft.stats && typeof existingDraft.stats === "object" && !Array.isArray(existingDraft.stats)
+      ? (existingDraft.stats as Record<string, unknown>)
+      : {};
+  if (prevStats.edited_by_user) return nowIso;
+
+  const prevFirstRaw =
+    typeof prevStats.first_unreviewed_at === "string" && prevStats.first_unreviewed_at.trim()
+      ? prevStats.first_unreviewed_at.trim()
+      : (existingDraft.createdAt || existingDraft.updatedAt || null);
+  const prevFirstMs = parseTsMs(prevFirstRaw);
+  if (prevFirstMs === null) return nowIso;
+
+  const curPubVer = published?.version ?? 0;
+  const prevBasedVer =
+    typeof prevStats.based_on_published_version === "number" && Number.isFinite(prevStats.based_on_published_version)
+      ? prevStats.based_on_published_version
+      : null;
+  if (prevBasedVer !== null && prevBasedVer !== curPubVer) return nowIso;
+
+  const pubAtMs = parseTsMs(published?.publishedAt ?? published?.updatedAt);
+  if (prevBasedVer === null && pubAtMs !== null && pubAtMs > prevFirstMs) return nowIso;
+
+  return new Date(prevFirstMs).toISOString();
+}
 
 const PROFILE_PROMPT = (args: {
   current: string;
@@ -122,13 +241,7 @@ export async function publishProfile(
       .returning();
     profile = inserted!;
   }
-  await Promise.allSettled([
-    cacheDeletePrefix(redis, `memory:resonance:${user.id}`),
-    cacheDeletePrefix(redis, `learning:check:${user.id}`),
-    cacheDeletePrefix(redis, `profile_content:${user.id}`),
-    cacheDeletePrefix(redis, `profile_injection:${user.id}`),
-    cacheDeletePrefix(redis, `user:blueprint:v4:${user.id}`),
-  ]);
+  await bustProfileCaches(redis, user.id);
   return profile;
 }
 
@@ -137,15 +250,35 @@ export async function buildProfileDraft(
   settings: Settings,
   redis: Redis | null,
   user: UserRow,
+  opts: { force?: boolean; nowMs?: number } = {},
 ): Promise<[UserProfileRow | null, string]> {
   if (!getAiProviders(settings, { background: true, user }).length) return [null, "no_llm"];
   const draft = await getDraftProfile(db, user);
-  const draftStats = draft?.stats && typeof draft.stats === "object" ? (draft.stats as Record<string, unknown>) : {};
+  const draftStats = draft?.stats && typeof draft.stats === "object" && !Array.isArray(draft.stats) ? (draft.stats as Record<string, unknown>) : {};
   if (draft && draftStats.edited_by_user) return [null, "user_editing"];
 
-  const nowMs = Date.now();
+  const nowMs = opts.nowMs ?? Date.now();
   const sinceIso = new Date(nowMs - PROFILE_VOICE_DAYS * 86400_000).toISOString();
   const untilIso = new Date(nowMs).toISOString();
+  const published = await getPublishedProfile(db, user);
+  const watermark = await probeProfileInputWatermark(db, user.id, sinceIso);
+
+  if (!opts.force && draft) {
+    const prevWatermarkMs = parseTsMs(draftStats.source_watermark_at);
+    const curPubVer = published?.version ?? 0;
+    const prevBasedVer =
+      typeof draftStats.based_on_published_version === "number" && Number.isFinite(draftStats.based_on_published_version)
+        ? draftStats.based_on_published_version
+        : null;
+    const pubMs = parseTsMs(published?.publishedAt ?? published?.updatedAt);
+    const pubChanged =
+      (prevBasedVer !== null && prevBasedVer !== curPubVer) ||
+      (pubMs !== null && prevWatermarkMs !== null && pubMs > prevWatermarkMs);
+    if (prevWatermarkMs !== null && !pubChanged && (watermark.latestMs === null || watermark.latestMs <= prevWatermarkMs)) {
+      return [draft, "unchanged_inputs"];
+    }
+  }
+
   const voiceRows = await fetchUserVoiceRows(db, user.id, sinceIso, untilIso, true);
   const { batches, stats: voiceStats } = planUserVoiceBatches(voiceRows);
 
@@ -171,7 +304,6 @@ export async function buildProfileDraft(
     })
     .slice(0, 60);
 
-  const published = await getPublishedProfile(db, user);
   const [projList, devList] = await userScopes(db, user);
   const voice = await renderUserVoice(settings, redis, user, batches);
   if (!voice && !memories.length) return [null, "no_input"];
@@ -225,7 +357,27 @@ export async function buildProfileDraft(
   if (published && content === published.content.trim()) return [null, "same_as_published"];
 
   const nowIso = new Date(nowMs).toISOString();
-  const stats = { user_voice: voiceStats, memories: memories.length, generated_at: nowIso.replace("Z", "+00:00") };
+  const observedTimestamps: number[] = [];
+  if (watermark.latestMs !== null) observedTimestamps.push(watermark.latestMs);
+  for (const r of voiceRows) {
+    const ms = parseTsMs(r.timestamp);
+    if (ms !== null) observedTimestamps.push(ms);
+  }
+  for (const m of rawMems) {
+    const ms = parseTsMs(m.updatedAt ?? m.createdAt);
+    if (ms !== null) observedTimestamps.push(ms);
+  }
+  const sourceWatermarkIso = new Date(observedTimestamps.length ? Math.max(...observedTimestamps) : nowMs).toISOString();
+  const firstUnreviewedIso = resolveDraftFirstUnreviewedAt({ existingDraft: draft, published, nowIso });
+
+  const stats = {
+    user_voice: voiceStats,
+    memories: memories.length,
+    generated_at: nowIso.replace("Z", "+00:00"),
+    source_watermark_at: sourceWatermarkIso.replace("Z", "+00:00"),
+    first_unreviewed_at: firstUnreviewedIso.replace("Z", "+00:00"),
+    based_on_published_version: published?.version ?? 0,
+  };
   if (draft) {
     const [updated] = await db
       .update(userProfiles)
@@ -254,7 +406,7 @@ export function autoPublishProfileEnabled(user: Pick<UserRow, "proactiveSettings
 export function canAutoPublishDraft(
   draftContent: string,
   publishedContent: string | null,
-  opts: { editedByUser?: boolean; draftUpdatedMs?: number; nowMs?: number; minWaitMs?: number } = {},
+  opts: { editedByUser?: boolean; firstUnreviewedMs?: number; draftUpdatedMs?: number; nowMs?: number; minWaitMs?: number } = {},
 ): { ok: boolean; reason: string } {
   if (opts.editedByUser) return { ok: false, reason: "user_editing" };
   const cleanDraft = sanitizeProfileContent(draftContent);
@@ -276,8 +428,12 @@ export function canAutoPublishDraft(
   }
   const minWait = compacted ? 0 : (opts.minWaitMs ?? AUTO_PUBLISH_PROFILE_WAIT_MS);
   const nowMs = opts.nowMs ?? Date.now();
-  if (minWait > 0 && typeof opts.draftUpdatedMs === "number" && Number.isFinite(opts.draftUpdatedMs)) {
-    if (nowMs - opts.draftUpdatedMs < minWait) {
+  const waitAnchorMs =
+    typeof opts.firstUnreviewedMs === "number" && Number.isFinite(opts.firstUnreviewedMs)
+      ? opts.firstUnreviewedMs
+      : opts.draftUpdatedMs;
+  if (minWait > 0 && typeof waitAnchorMs === "number" && Number.isFinite(waitAnchorMs)) {
+    if (nowMs - waitAnchorMs < minWait) {
       return { ok: false, reason: "cooling_down" };
     }
   }
@@ -297,14 +453,15 @@ export async function autoPublishProfileDraft(
   if (!autoPublishProfileEnabled(user)) return { published: false, reason: "disabled" };
   const draft = await getDraftProfile(db, user);
   if (!draft) return { published: false, reason: "no_draft" };
-  const draftStats = draft.stats && typeof draft.stats === "object" ? (draft.stats as Record<string, unknown>) : {};
+  const draftStats = draft.stats && typeof draft.stats === "object" && !Array.isArray(draft.stats) ? (draft.stats as Record<string, unknown>) : {};
   const published = await getPublishedProfile(db, user);
-  const updRaw = draft.updatedAt || draft.createdAt;
-  const updMs = updRaw ? Date.parse(updRaw.includes("T") ? updRaw : updRaw.replace(" ", "T").replace(/([+-]\d{2})$/, "$1:00")) : Number.NaN;
+  const firstUnreviewedMs = parseTsMs(draftStats.first_unreviewed_at);
+  const updMs = parseTsMs(draft.updatedAt || draft.createdAt);
 
   const check = canAutoPublishDraft(draft.content, published?.content ?? null, {
     editedByUser: Boolean(draftStats.edited_by_user),
-    draftUpdatedMs: Number.isFinite(updMs) ? updMs : undefined,
+    firstUnreviewedMs: firstUnreviewedMs ?? undefined,
+    draftUpdatedMs: updMs ?? undefined,
     nowMs: opts.nowMs,
     minWaitMs: opts.minWaitMs,
   });
@@ -312,6 +469,7 @@ export async function autoPublishProfileDraft(
 
   const prof = await publishProfile(db, redis, user, draft.content, {
     source: "auto_publish",
+    auto_published: true,
     auto_reason: check.reason,
     previous_version: published?.version ?? null,
   });

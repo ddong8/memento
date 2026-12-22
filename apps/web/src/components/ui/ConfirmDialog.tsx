@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useSheetViewport } from "@/hooks/useSheetViewport";
+import { useDialogFocusTrap } from "@/lib/dialog-focus-trap";
 import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { Icon } from "@/components/aurora/Icon";
 
@@ -100,8 +101,11 @@ export function promptDialog(options: PromptDialogOptions | string): Promise<str
 export function GlobalDialogHost() {
   const [req, setReq] = useState<DialogRequest | null>(active);
   const sheet = useSheetViewport(!!req);
+  const dialogRef = useRef<HTMLDivElement>(null);
   useMobileOverlay(Boolean(req));
+  useDialogFocusTrap(dialogRef, Boolean(req));
   const [inputVal, setInputVal] = useState("");
+  const inputValRef = useRef("");
   const inputRef = useRef<HTMLInputElement | null>(null);
   const confirmBtnRef = useRef<HTMLButtonElement | null>(null);
 
@@ -109,7 +113,9 @@ export function GlobalDialogHost() {
     const listener: Listener = (next) => {
       setReq(next);
       if (next?.kind === "prompt") {
-        setInputVal(next.options.defaultValue ?? "");
+        const initialVal = next.options.defaultValue ?? "";
+        inputValRef.current = initialVal;
+        setInputVal(initialVal);
       }
     };
     listeners.add(listener);
@@ -134,27 +140,28 @@ export function GlobalDialogHost() {
     return () => window.clearTimeout(timer);
   }, [req]);
 
-  const handleDismiss = () => {
+  const handleDismiss = useCallback(() => {
     if (!req) return;
     const current = req;
     advance();
     if (current.kind === "confirm") current.resolve(false);
     else if (current.kind === "prompt") current.resolve(null);
     else current.resolve();
-  };
+  }, [req]);
 
-  const handleConfirm = () => {
+  const handleConfirm = useCallback(() => {
     if (!req) return;
     const current = req;
     advance();
     if (current.kind === "confirm") current.resolve(true);
-    else if (current.kind === "prompt") current.resolve(inputVal);
+    else if (current.kind === "prompt") current.resolve(inputValRef.current);
     else current.resolve();
-  };
+  }, [req]);
 
   useEffect(() => {
     if (!req) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Escape") {
         e.preventDefault();
         handleDismiss();
@@ -165,7 +172,7 @@ export function GlobalDialogHost() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  });
+  }, [req, handleDismiss, handleConfirm]);
 
   if (!req || typeof document === "undefined") return null;
 
@@ -188,6 +195,7 @@ export function GlobalDialogHost() {
       onClick={handleDismiss}
     >
       <div
+        ref={dialogRef}
         data-sheet-panel
         className="w-full max-h-full sm:max-w-[420px] rounded-t-2xl sm:rounded-2xl border shadow-2xl overflow-y-auto overscroll-contain"
         style={{
@@ -251,7 +259,10 @@ export function GlobalDialogHost() {
                 ref={inputRef}
                 type="text"
                 value={inputVal}
-                onChange={(e) => setInputVal(e.target.value)}
+                onChange={(e) => {
+                  inputValRef.current = e.target.value;
+                  setInputVal(e.target.value);
+                }}
                 placeholder={req.options.placeholder}
                 className="w-full rounded-xl border px-3.5 py-2.5 text-[14px] outline-none transition-colors"
                 style={{

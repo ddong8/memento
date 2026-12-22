@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "../src/lib/i18n/zh-CN";
 import { VideoPlayer } from "../src/components/viewers/MediaPreview";
 import { studioEpisodeVideoUrl } from "../src/lib/studio-api";
 import {

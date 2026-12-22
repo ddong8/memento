@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "../src/lib/i18n/zh-CN";
 
 import { AgentQuotaCard } from "@/components/quota/AgentQuotaCard";
 import { AgentQuotaPopover } from "@/components/quota/AgentQuotaPopover";

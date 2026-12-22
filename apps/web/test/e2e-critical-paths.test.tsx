@@ -29,6 +29,21 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: replaceMock, push: vi.fn() }),
 }));
 
+vi.mock("@/lib/api/auth", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api/auth")>();
+  return {
+    ...actual,
+    authApi: {
+      ...actual.authApi,
+      login: loginMock,
+      getMe: getMeMock,
+      logout: logoutMock,
+      refreshToken: vi.fn(),
+      register: vi.fn(),
+    },
+  };
+});
+
 vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
   return {

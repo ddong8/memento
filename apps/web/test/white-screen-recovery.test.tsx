@@ -38,6 +38,11 @@ vi.mock("next/navigation", () => ({
 vi.mock("next/dynamic", () => ({
   default: (loader: () => Promise<{ default: React.ComponentType<Record<string, unknown>> }>) => {
     const src = loader.toString();
+    if (src.includes("AuthenticatedAppShell")) {
+      return function DynamicAuthedShell(props: Record<string, unknown>) {
+        return React.createElement(AuthenticatedAppShell, props as never);
+      };
+    }
     if (src.includes("Sidebar")) {
       return function DynamicSidebar() {
         if (chromeCrashFlags.sidebar) throw new Error("ChunkLoadError: Loading chunk sidebar failed.");
@@ -105,10 +110,12 @@ import {
   watchForNewBuild,
 } from "../src/lib/build-update";
 import { ErrorBoundary, ErrorFallbackView } from "../src/components/aurora/ErrorBoundary";
-import { I18nContext, enUS } from "../src/lib/i18n";
+import { I18nContext } from "../src/lib/i18n";
+import { enUS } from "../src/lib/i18n/locales-sync";
 import AppError from "../src/app/error";
 import GlobalError from "../src/app/global-error";
 import ClientLayout, { isPublicRoutePath } from "../src/app/client-layout";
+import AuthenticatedAppShell from "../src/components/layout/AuthenticatedAppShell";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

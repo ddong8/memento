@@ -1,3 +1,4 @@
+import { registerFullZhCN } from "./context";
 import admin from "./zh-CN/admin";
 import ask from "./zh-CN/ask";
 import common from "./zh-CN/common";
@@ -18,6 +19,8 @@ const zhCN = {
   ...devicesProjects,
   ...landing,
 };
+
+registerFullZhCN(zhCN);
 
 export default zhCN;
 

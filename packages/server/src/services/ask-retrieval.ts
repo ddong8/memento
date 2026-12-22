@@ -1,12 +1,10 @@
 // Hybrid retrieval & Ebbinghaus core-memory recall for /api/ask (server/server/services/ask_retrieval.py).
-import { createHash } from "node:crypto";
 import path from "node:path";
 
-import { and, desc, eq, ilike, inArray, isNotNull, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
 import type { UserRow } from "../auth/current-user";
-import { cacheGet, cacheSet } from "../cache";
 import type { Settings } from "../config";
 import type { Db } from "../db/client";
 import { documents, documentSearch, projects, userMemories } from "../db/pulled/schema";
@@ -33,7 +31,46 @@ export const RRF_K = 60;
 export const TOP_K = 6;
 export const CHARS_PER_DOC = 2000;
 export const DEFAULT_SEARCH_MAX_TOKENS = 4000;
+export const RETRIEVAL_WEIGHT_MIN = 0.65;
+export const RETRIEVAL_WEIGHT_MAX = 1.45;
 const FALLBACK_EXCERPT_LEAD = 300;
+
+function clampRetrievalWeight(v: number): number {
+  if (!Number.isFinite(v)) return 1;
+  return Math.round(Math.max(RETRIEVAL_WEIGHT_MIN, Math.min(RETRIEVAL_WEIGHT_MAX, v)) * 100) / 100;
+}
+
+export function resolveUserRetrievalTuning(user?: Pick<UserRow, "proactiveSettings"> | null): { kwWeight: number; semWeight: number } {
+  const s =
+    user?.proactiveSettings && typeof user.proactiveSettings === "object" && !Array.isArray(user.proactiveSettings)
+      ? (user.proactiveSettings as Record<string, unknown>)
+      : {};
+  if (s.auto_tune_retrieval === false) return { kwWeight: 1, semWeight: 1 };
+  const rt =
+    s.retrieval_tuning && typeof s.retrieval_tuning === "object" && !Array.isArray(s.retrieval_tuning)
+      ? (s.retrieval_tuning as Record<string, unknown>)
+      : null;
+  if (!rt) return { kwWeight: 1, semWeight: 1 };
+  return {
+    kwWeight: clampRetrievalWeight(Number(rt.kwWeight ?? 1)),
+    semWeight: clampRetrievalWeight(Number(rt.semWeight ?? 1)),
+  };
+}
+
+/**
+ * Resolve effective keyword & semantic RRF weights for a query.
+ * Exact-token queries (CAS numbers, commit hashes, file names, domains) multiply the user's tuned
+ * weights by [1.6, 0.7] so exact-match boost is preserved proportionally on top of weekly tuning.
+ */
+export function effectiveRrfWeights(
+  q: string,
+  weights?: { kwWeight?: number; semWeight?: number } | null,
+): { exact: boolean; kwW: number; semW: number } {
+  const exact = EXACT_TOKEN_RES.some((r) => r.test(q));
+  const baseKw = typeof weights?.kwWeight === "number" && Number.isFinite(weights.kwWeight) ? weights.kwWeight : 1.0;
+  const baseSem = typeof weights?.semWeight === "number" && Number.isFinite(weights.semWeight) ? weights.semWeight : 1.0;
+  return exact ? { exact: true, kwW: 1.6 * baseKw, semW: 0.7 * baseSem } : { exact: false, kwW: baseKw, semW: baseSem };
+}
 
 const EXACT_TOKEN_RES = [
   /\b\d{2,7}-\d{2}-\d\b/,
@@ -96,10 +133,7 @@ export function fuseRanks<T extends { id: string; title: string | null; relative
 ): T[] {
   const kwRank = new Map<string, number>(kwIds.map((id, i) => [id, i]));
   const semRank = new Map<string, number>(semIds.map((id, i) => [id, i]));
-  const exact = EXACT_TOKEN_RES.some((r) => r.test(q));
-  const baseKw = typeof weights?.kwWeight === "number" && Number.isFinite(weights.kwWeight) ? weights.kwWeight : 1.0;
-  const baseSem = typeof weights?.semWeight === "number" && Number.isFinite(weights.semWeight) ? weights.semWeight : 1.0;
-  const [kwW, semW] = exact ? [1.6, 0.7] : [baseKw, baseSem];
+  const { kwW, semW } = effectiveRrfWeights(q, weights);
   const qLower = q.toLowerCase().trim();
 
   const score = (d: T): number => {
@@ -115,170 +149,6 @@ export function fuseRanks<T extends { id: string; title: string | null; relative
     return s;
   };
   return [...docs].sort((a, b) => score(b) - score(a));
-}
-
-export async function hybridRank(
-  db: Db,
-  settings: Settings,
-  redis: Redis | null,
-  user: UserRow,
-  q: string,
-  tool: string | null,
-  days: number | null,
-  k = TOP_K,
-): Promise<{
-  docs: DocCandidate[];
-  kwOrder: string[];
-  semOrder: string[];
-  semSnippets: Record<string, string>;
-  semSimilarities: Record<string, number>;
-}> {
-  const embSettings = resolveUserEmbeddingSettings(settings, user);
-  const ps = user.proactiveSettings && typeof user.proactiveSettings === "object" && !Array.isArray(user.proactiveSettings)
-    ? (user.proactiveSettings as Record<string, unknown>)
-    : null;
-  const rtRaw = ps && ps.auto_tune_retrieval !== false && ps.retrieval_tuning && typeof ps.retrieval_tuning === "object" && !Array.isArray(ps.retrieval_tuning)
-    ? (ps.retrieval_tuning as Record<string, unknown>)
-    : null;
-  const tuningWeights = {
-    kwWeight: rtRaw && Number.isFinite(Number(rtRaw.kwWeight)) ? Math.max(0.65, Math.min(1.45, Number(rtRaw.kwWeight))) : 1.0,
-    semWeight: rtRaw && Number.isFinite(Number(rtRaw.semWeight)) ? Math.max(0.65, Math.min(1.45, Number(rtRaw.semWeight))) : 1.0,
-  };
-  const cleanQ = q.trim();
-  const qHash = createHash("sha256").update(cleanQ.toLowerCase(), "utf8").digest("hex").slice(0, 16);
-  const embTag = `${embSettings.embeddingProvider}:${embSettings.embeddingModel}:${tuningWeights.kwWeight.toFixed(2)}_${tuningWeights.semWeight.toFixed(2)}`;
-  const cacheKey = `hybrid_rank:v3:${user.id}:${tool || "all"}:${days || "all"}:${k}:${embTag}:${qHash}`;
-  const cached = (await cacheGet(redis, cacheKey)) as Record<string, unknown> | null;
-  if (cached && typeof cached === "object") {
-    try {
-      const docIds = Array.isArray(cached.doc_ids) ? (cached.doc_ids as string[]) : [];
-      const kwOrder = Array.isArray(cached.kw_order) ? (cached.kw_order as string[]) : [];
-      const semOrder = Array.isArray(cached.sem_order) ? (cached.sem_order as string[]) : [];
-      const semSnippets = (cached.sem_snippets && typeof cached.sem_snippets === "object" ? cached.sem_snippets : {}) as Record<string, string>;
-      const semSimilarities = (
-        cached.sem_similarities && typeof cached.sem_similarities === "object" ? cached.sem_similarities : {}
-      ) as Record<string, number>;
-      if (docIds.length) {
-        const rows = await db
-          .select({
-            id: documents.id,
-            toolId: documents.toolId,
-            title: documents.title,
-            relativePath: documents.relativePath,
-            category: documents.category,
-            content: sql<string | null>`left(${documents.content}, 4000)`,
-            syncedAt: documents.syncedAt,
-            sourceModifiedAt: documents.sourceModifiedAt,
-            fileSizeBytes: documents.fileSizeBytes,
-          })
-          .from(documents)
-          .where(inArray(documents.id, docIds));
-        const byId = new Map(rows.map((r) => [r.id, r]));
-        const sorted = docIds.map((id) => byId.get(id)).filter((x): x is DocCandidate => Boolean(x));
-        if (sorted.length === docIds.length) {
-          return { docs: sorted.slice(0, k), kwOrder, semOrder, semSnippets, semSimilarities };
-        }
-      }
-    } catch (diagErr) {
-      logServerDiagIfUnexpected("ask-retrieval.hybridRank.L181", diagErr);
-    }
-  }
-
-  const mids = await userMachineIds(db, user, settings);
-  const terms = queryTerms(q);
-  const term = `%${q}%`;
-  const happenedExpr = sql`coalesce(${documents.sourceModifiedAt}, ${documents.syncedAt})`;
-
-  const baseConds: SQL[] = [];
-  if (tool) baseConds.push(eq(documents.toolId, tool));
-  if (days) {
-    const cutoff = new Date(Date.now() - days * 86400_000).toISOString();
-    baseConds.push(sql`${happenedExpr} >= ${cutoff}::timestamptz`);
-  }
-  const mf = machineFilter(mids, documents.machineId);
-  if (mf) baseConds.push(mf);
-
-  const fetchKw = async (): Promise<DocCandidate[]> => {
-    return db.transaction(async (tx) => {
-      const conds: SQL[] = [ilike(documents.title, term), ilike(documents.relativePath, term)];
-      let orderCols: SQL[] = [sql`${happenedExpr} DESC`];
-      if (terms.length) {
-        await useFulltextIndex(tx as unknown as Db);
-        const { tsquery, rankExpr } = await keywordMatch(tx as unknown as Db, terms);
-        conds.push(sql`${documents.id} IN (SELECT document_id FROM document_search WHERE content_tsv @@ to_tsquery('simple', ${tsquery}))`);
-        orderCols = [sql`${rankExpr} DESC`, sql`${happenedExpr} DESC`];
-      }
-      return tx
-        .select({
-          id: documents.id,
-          toolId: documents.toolId,
-          title: documents.title,
-          relativePath: documents.relativePath,
-          category: documents.category,
-          content: sql<string | null>`left(${documents.content}, 4000)`,
-          syncedAt: documents.syncedAt,
-          sourceModifiedAt: documents.sourceModifiedAt,
-          fileSizeBytes: documents.fileSizeBytes,
-        })
-        .from(documents)
-        .leftJoin(documentSearch, eq(documentSearch.documentId, documents.id))
-        .where(and(...baseConds, or(...conds)!))
-        .orderBy(...orderCols)
-        .limit(k);
-    });
-  };
-
-  const [semRes, kwDocs] = await Promise.all([
-    semanticDocRanks(db, embSettings, redis, q, mids, tool, null, days, k),
-    fetchKw(),
-  ]);
-
-  const kwIds = kwDocs.map((d) => d.id);
-  const kwSet = new Set(kwIds);
-  let docs = [...kwDocs];
-  const missing = semRes.order.filter((id) => !kwSet.has(id));
-  if (missing.length) {
-    const extraConds: SQL[] = [inArray(documents.id, missing)];
-    if (mf) extraConds.push(mf);
-    const extra = await db
-      .select({
-        id: documents.id,
-        toolId: documents.toolId,
-        title: documents.title,
-        relativePath: documents.relativePath,
-        category: documents.category,
-        content: sql<string | null>`left(${documents.content}, 4000)`,
-        syncedAt: documents.syncedAt,
-        sourceModifiedAt: documents.sourceModifiedAt,
-        fileSizeBytes: documents.fileSizeBytes,
-      })
-      .from(documents)
-      .where(and(...extraConds));
-    docs = [...docs, ...extra];
-  }
-
-  docs = fuseRanks(docs, kwIds, semRes.order, q, tuningWeights);
-  if (semRes.order.length) {
-    await cacheSet(
-      redis,
-      cacheKey,
-      {
-        doc_ids: docs.map((d) => d.id),
-        kw_order: kwIds,
-        sem_order: semRes.order,
-        sem_snippets: semRes.snippets,
-        sem_similarities: semRes.similarities,
-      },
-      60,
-    );
-  }
-  return {
-    docs: docs.slice(0, k),
-    kwOrder: kwIds,
-    semOrder: semRes.order,
-    semSnippets: semRes.snippets,
-    semSimilarities: semRes.similarities,
-  };
 }
 
 const CJK_CHAR_RE = /[\u3000-\u9fff\uf900-\ufaff\uff00-\uffef]/;
@@ -816,16 +686,16 @@ export async function retrieveMemoryPassages(
   }
 
   // Only fuse within `rankWindow` for primary ranking so deep tail candidates don't inflate 1.3x synergy
+  const tuningWeights = resolveUserRetrievalTuning(user);
   const kwTop = kwOrder.slice(0, rankWindow);
   const semTop = semOrder.slice(0, rankWindow);
-  const fusedDocs = fuseRanks(allDocs, kwTop, semTop, q);
+  const fusedDocs = fuseRanks(allDocs, kwTop, semTop, q, tuningWeights);
   const docsById = new Map(fusedDocs.map((d) => [d.id, d]));
 
-  // Compute exact same document-level RRF score so passage priors preserve dual-channel & exact-token ranking
+  // Compute exact same document-level RRF score so passage priors preserve tuned dual-channel & exact-token ranking
   const kwRank = new Map(kwTop.map((id, i) => [id, i]));
   const semRank = new Map(semTop.map((id, i) => [id, i]));
-  const exact = EXACT_TOKEN_RES.some((r) => r.test(q));
-  const [kwW, semW] = exact ? [1.6, 0.7] : [1.0, 1.0];
+  const { exact, kwW, semW } = effectiveRrfWeights(q, tuningWeights);
   const qLower = q.toLowerCase().trim();
   const docRrfScore = (d: DocCandidate): number => {
     let s = 0;
@@ -1043,11 +913,25 @@ export async function retrieveDocuments(
     maxTokens: DEFAULT_SEARCH_MAX_TOKENS,
   });
   const topHits = retrieved.results.slice(0, TOP_K);
-  const convIds = topHits.filter((h) => h.doc.category === "conversation").map((h) => h.doc.id);
+  const preCleaned = new Map<string, string>();
+  const initialTitles = new Map<string, string>();
+  const needMsgConvIds: string[] = [];
+  for (const h of topHits) {
+    const d = h.doc;
+    const title = d.title || d.relativePath.split("/").pop() || "";
+    initialTitles.set(d.id, title);
+    if (d.category === "conversation") {
+      const cleaned = h.snippet ? (cleanConversationExcerpt(h.snippet, d.toolId) || h.snippet) : "";
+      preCleaned.set(d.id, cleaned);
+      if (!cleaned.trim() || isJunkOrUuidTitle(title)) {
+        needMsgConvIds.push(d.id);
+      }
+    }
+  }
   const cachedMsgs = new Map<string, [string, string][]>();
-  if (convIds.length) {
+  if (needMsgConvIds.length) {
     try {
-      const convIdsLit = `{${convIds.join(",")}}`;
+      const convIdsLit = `{${needMsgConvIds.join(",")}}`;
       const rows = (await db.execute(sql`
         SELECT document_id, role, content FROM (
           SELECT document_id, role, content,
@@ -1073,7 +957,7 @@ export async function retrieveDocuments(
   return topHits.map(({ doc: d, snippet }) => {
     let cleanText = "";
     if (d.category === "conversation") {
-      if (snippet) cleanText = cleanConversationExcerpt(snippet, d.toolId) || snippet;
+      cleanText = preCleaned.get(d.id) ?? "";
       if (!cleanText && cachedMsgs.get(d.id)?.length) {
         cleanText = cachedMsgs
           .get(d.id)!
@@ -1087,7 +971,7 @@ export async function retrieveDocuments(
         .replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/g, "");
     }
     if (!cleanText) cleanText = "(无文字摘要)";
-    let displayTitle = d.title || d.relativePath.split("/").pop() || "";
+    let displayTitle = initialTitles.get(d.id) ?? (d.title || d.relativePath.split("/").pop() || "");
     if (isJunkOrUuidTitle(displayTitle)) {
       const msgs = cachedMsgs.get(d.id) ?? [];
       for (const [r, c] of msgs) {
@@ -1131,35 +1015,56 @@ export function computeEbbinghausMemoryScore(
   return sim * Math.exp(-lambdaDecay * deltaDays) * Math.log(2.0 + Math.max(0, Math.trunc(recallCount || 0)));
 }
 
-function toFloatVector(raw: unknown): number[] | null {
-  if (raw == null) return null;
-  if (Array.isArray(raw)) return raw.map(Number);
-  if (typeof raw === "string") {
-    const s = raw.trim();
-    if (s.startsWith("[") && s.endsWith("]")) {
-      try {
-        return (JSON.parse(s) as unknown[]).map(Number);
-      } catch {
-        return null;
-      }
-    }
-  }
-  return null;
+interface CoreMemoryCandidateRaw {
+  id: string;
+  user_id: string;
+  parent_id: string | null;
+  category: string;
+  key: string;
+  content: string;
+  confidence: number;
+  source: string;
+  tree_path: string;
+  is_folder: boolean;
+  status: string;
+  status_reason: string | null;
+  superseded_by: string | null;
+  recall_count: number;
+  last_recalled_at: string | null;
+  feedback_pos: number;
+  feedback_neg: number;
+  created_at: string;
+  updated_at: string;
+  cosine_sim: number | null;
 }
 
-function cosineSimilarity(v1: number[], v2: number[]): number {
-  if (!v1.length || v1.length !== v2.length) return 0;
-  let dot = 0;
-  let n1 = 0;
-  let n2 = 0;
-  for (let i = 0; i < v1.length; i++) {
-    const a = v1[i]!;
-    const b = v2[i]!;
-    dot += a * b;
-    n1 += a * a;
-    n2 += b * b;
-  }
-  return n1 > 0 && n2 > 0 ? dot / (Math.sqrt(n1) * Math.sqrt(n2)) : 0;
+function mapCoreMemoryCandidate(r: CoreMemoryCandidateRaw): { mem: typeof userMemories.$inferSelect; cosineSim: number | null } {
+  const sim = r.cosine_sim === null || r.cosine_sim === undefined ? null : Number(r.cosine_sim);
+  return {
+    mem: {
+      id: String(r.id),
+      userId: String(r.user_id),
+      parentId: r.parent_id ? String(r.parent_id) : null,
+      category: String(r.category),
+      key: String(r.key),
+      content: String(r.content ?? ""),
+      confidence: Number(r.confidence ?? 1.0),
+      source: String(r.source ?? ""),
+      treePath: String(r.tree_path ?? ""),
+      isFolder: Boolean(r.is_folder),
+      status: String(r.status ?? "active"),
+      statusReason: r.status_reason ?? null,
+      supersededBy: r.superseded_by ? String(r.superseded_by) : null,
+      recallCount: Number(r.recall_count ?? 0),
+      lastRecalledAt: r.last_recalled_at ? String(r.last_recalled_at) : null,
+      feedbackPos: Number(r.feedback_pos ?? 0),
+      feedbackNeg: Number(r.feedback_neg ?? 0),
+      embedding: null,
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+    },
+    cosineSim: sim !== null && Number.isFinite(sim) ? sim : null,
+  };
 }
 
 export async function touchRecalled(db: Db, ids: string[]): Promise<void> {
@@ -1222,44 +1127,67 @@ export async function retrieveCoreMemories(
     }
   }
 
-  const candidates: (typeof userMemories.$inferSelect)[] = [];
-  const seenIds = new Set<string>();
-
+  let rawRows: CoreMemoryCandidateRaw[] = [];
   if (qvec) {
     try {
       const lit = toVectorLiteral(qvec);
-      const vecRows = await db
-        .select()
-        .from(userMemories)
-        .where(and(eq(userMemories.userId, user.id), eq(userMemories.isFolder, false), eq(userMemories.status, "active"), isNotNull(userMemories.embedding)))
-        .orderBy(sql`${userMemories.embedding} <=> ${lit}::vector`)
-        .limit(60);
-      for (const m of vecRows) {
-        if (!seenIds.has(m.id)) {
-          candidates.push(m);
-          seenIds.add(m.id);
-        }
-      }
+      rawRows = (await db.execute(sql`
+        WITH vec_top AS (
+          SELECT id FROM user_memories
+          WHERE user_id = ${user.id}::uuid
+            AND is_folder = false
+            AND status = 'active'
+            AND embedding IS NOT NULL
+          ORDER BY embedding <=> ${lit}::vector
+          LIMIT 60
+        ),
+        pri_top AS (
+          SELECT id FROM user_memories
+          WHERE user_id = ${user.id}::uuid
+            AND is_folder = false
+            AND status = 'active'
+          ORDER BY CASE WHEN category IN ('iron_rule', 'rule', 'pitfall') THEN 1 ELSE 2 END,
+                   confidence DESC,
+                   updated_at DESC
+          LIMIT 160
+        ),
+        cand_ids AS (
+          SELECT id FROM vec_top
+          UNION
+          SELECT id FROM pri_top
+        )
+        SELECT
+          m.id, m.user_id, m.parent_id, m.category, m.key, m.content, m.confidence, m.source,
+          m.tree_path, m.is_folder, m.status, m.status_reason, m.superseded_by,
+          m.recall_count, m.last_recalled_at, m.feedback_pos, m.feedback_neg,
+          m.created_at, m.updated_at,
+          CASE WHEN m.embedding IS NOT NULL THEN (1.0 - (m.embedding <=> ${lit}::vector))::double precision ELSE NULL END AS cosine_sim
+        FROM user_memories m
+        JOIN cand_ids c ON c.id = m.id
+      `)) as unknown as CoreMemoryCandidateRaw[];
     } catch (diagErr) {
       logServerDiagIfUnexpected("ask-retrieval.retrieveCoreMemories.L1226", diagErr);
+      qvec = null;
     }
   }
 
-  const candRows = await db
-    .select()
-    .from(userMemories)
-    .where(and(eq(userMemories.userId, user.id), eq(userMemories.isFolder, false), eq(userMemories.status, "active")))
-    .orderBy(
-      sql`CASE WHEN ${userMemories.category} IN ('iron_rule', 'rule', 'pitfall') THEN 1 ELSE 2 END`,
-      desc(userMemories.confidence),
-      desc(userMemories.updatedAt),
-    )
-    .limit(160);
-  for (const m of candRows) {
-    if (!seenIds.has(m.id)) {
-      candidates.push(m);
-      seenIds.add(m.id);
-    }
+  if (!qvec) {
+    rawRows = (await db.execute(sql`
+      SELECT
+        m.id, m.user_id, m.parent_id, m.category, m.key, m.content, m.confidence, m.source,
+        m.tree_path, m.is_folder, m.status, m.status_reason, m.superseded_by,
+        m.recall_count, m.last_recalled_at, m.feedback_pos, m.feedback_neg,
+        m.created_at, m.updated_at,
+        NULL::double precision AS cosine_sim
+      FROM user_memories m
+      WHERE m.user_id = ${user.id}::uuid
+        AND m.is_folder = false
+        AND m.status = 'active'
+      ORDER BY CASE WHEN m.category IN ('iron_rule', 'rule', 'pitfall') THEN 1 ELSE 2 END,
+               m.confidence DESC,
+               m.updated_at DESC
+      LIMIT 160
+    `)) as unknown as CoreMemoryCandidateRaw[];
   }
 
   const nowMs = Date.now();
@@ -1272,16 +1200,16 @@ export async function retrieveCoreMemories(
   const slugClean = projSlug ? projSlug.toLowerCase() : null;
   const scored: [number, typeof userMemories.$inferSelect][] = [];
 
-  for (const m of candidates) {
+  for (const row of rawRows) {
+    const { mem: m, cosineSim } = mapCoreMemoryCandidate(row);
     if (m.isFolder || !m.content?.trim()) continue;
     const isProjectMatch = Boolean(
       slugClean &&
         ((m.treePath ?? "").toLowerCase().includes(slugClean) || m.key.toLowerCase().includes(slugClean) || m.category === "architecture"),
     );
-    const memVec = toFloatVector(m.embedding);
     let sim: number;
-    if (qvec && memVec) {
-      sim = cosineSimilarity(qvec, memVec);
+    if (cosineSim !== null) {
+      sim = cosineSim;
     } else if (cleanQ && tokens.length) {
       const lowC = m.content.toLowerCase();
       const lowK = m.key.toLowerCase();
@@ -1305,6 +1233,10 @@ export async function retrieveCoreMemories(
   }
   scored.sort((a, b) => b[0] - a[0]);
   const chosen = scored.slice(0, limit).map(([, m]) => m);
-  await touchRecalled(db, chosen.map((m) => m.id));
+  if (chosen.length) {
+    void touchRecalled(db, chosen.map((m) => m.id)).catch((diagErr) => {
+      logServerDiag("ask-retrieval.retrieveCoreMemories.touch", diagErr);
+    });
+  }
   return chosen;
 }

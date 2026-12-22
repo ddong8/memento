@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useI18n } from "@/lib/i18n";
 import { Glass } from "@/components/aurora/primitives";
-import { api } from "@/lib/api-client";
+import { authApi } from "@/lib/api/auth";
 import { logWebDiag } from "@/lib/diag-log";
 
 /**
@@ -63,7 +63,7 @@ export default function AuthDesktopPage() {
     }
 
     let cancelled = false;
-    api
+    authApi
       .getMe(jwt)
       .then((me) => {
         if (cancelled) return;

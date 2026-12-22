@@ -4,6 +4,7 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/aurora/Icon";
 import { SiWechat, SiZhihu, SiSinaweibo, SiXiaohongshu } from "@/components/icons/BrandIcons";
+import { useDialogFocusTrap } from "@/lib/dialog-focus-trap";
 import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
@@ -89,6 +90,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
   const [detectedArticleCover, setDetectedArticleCover] = useState<string | null>(null);
   const [showManualMediaId, setShowManualMediaId] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const coverObjectUrlRef = useRef<string | null>(null);
 
   const revokeCoverObjectUrl = useCallback(() => {
@@ -132,6 +134,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
   }, [isOpen, markdown, defaultTitle, initialThemeId, configuredDefaultAuthor, configuredDefaultCoverId, configuredOfficialSite, revokeCoverObjectUrl]);
 
   useMobileOverlay(isOpen);
+  useDialogFocusTrap(dialogRef, isOpen);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -344,6 +347,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="多平台内容分发"

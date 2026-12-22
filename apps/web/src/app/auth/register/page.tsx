@@ -8,7 +8,9 @@ import { Icon } from "@/components/aurora/Icon";
 import { MementoMark } from "@/components/aurora/MementoMark";
 import { Btn, Glass, GhostInput } from "@/components/aurora/primitives";
 import { TokenDisplay } from "@/components/TokenDisplay";
-import { api, getApiBase, openServerSwitchModal, type UserInfo } from "@/lib/api-client";
+import { authApi } from "@/lib/api/auth";
+import { getApiBase, openServerSwitchModal } from "@/lib/server-endpoint";
+import type { UserInfo } from "@/lib/api-types";
 import { desktop } from "@/lib/desktop";
 import { logWebDiag } from "@/lib/diag-log";
 import { GithubLoginSection, SsoLoginButton } from "../github-login";
@@ -59,7 +61,7 @@ export default function RegisterPage() {
   }, [loading, token, registered]);
 
   useEffect(() => {
-    api.getRegistrationMode().then(setMode).catch((err) => {
+    authApi.getRegistrationMode().then(setMode).catch((err) => {
       logWebDiag("auth.register_mode_probe_failed", err);
     });
     const initServer = async () => {

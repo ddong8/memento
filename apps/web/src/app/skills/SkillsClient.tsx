@@ -439,9 +439,12 @@ export default function SkillsPage() {
               <span
                 className="px-2 py-0.5 rounded-full font-mono border"
                 style={{
-                  background: outcomeMult >= 1 ? "rgba(16, 185, 129, 0.08)" : "rgba(217, 119, 6, 0.08)",
-                  borderColor: outcomeMult >= 1 ? "rgba(16, 185, 129, 0.25)" : "rgba(217, 119, 6, 0.25)",
-                  color: outcomeMult >= 1 ? "#059669" : "#B45309",
+                  background: outcomeMult >= 1 ? "var(--aurora-success-soft)" : "var(--aurora-warn-soft)",
+                  borderColor:
+                    outcomeMult >= 1
+                      ? "color-mix(in srgb, var(--aurora-success) 28%, transparent)"
+                      : "color-mix(in srgb, var(--aurora-warn) 28%, transparent)",
+                  color: outcomeMult >= 1 ? "var(--aurora-success)" : "var(--aurora-warn)",
                 }}
               >
                 复用 {outcomeHits} 次 · 胜率 {Math.round((outcomeDone / outcomeHits) * 100)}% · 权重 ×{outcomeMult.toFixed(2)}
@@ -451,8 +454,8 @@ export default function SkillsPage() {
 
           {/* Update Notice */}
           {update && (
-            <div className="mb-3 p-2.5 rounded-xl bg-[rgba(217,119,6,0.08)] border border-[rgba(217,119,6,0.25)] text-xs">
-              <div className="font-semibold text-[#B45309] mb-1">发现新版技能演进建议：</div>
+            <div className="mb-3 p-2.5 rounded-xl bg-[var(--aurora-warn-soft)] border border-[color-mix(in_srgb,var(--aurora-warn)_28%,transparent)] text-xs">
+              <div className="font-semibold text-[var(--aurora-warn)] mb-1">发现新版技能演进建议：</div>
               <p className="text-[var(--aurora-fg3)]">{str(update.reason)}</p>
               {showUpdate === id && (
                 <div className="mt-2 pt-2 border-t border-[rgba(217,119,6,0.2)] prose max-w-none text-xs">
@@ -952,8 +955,8 @@ export default function SkillsPage() {
             {activeTab === "published" && (
               <div className="space-y-2.5 animate-in fade-in">
                 {pendingUpdatesCount > 0 && (
-                  <div className="p-2.5 rounded-xl bg-[rgba(217,119,6,0.08)] border border-[rgba(217,119,6,0.25)] flex items-center justify-between gap-2 flex-wrap">
-                    <span className="text-xs text-[#B45309] font-medium">
+                  <div className="p-2.5 rounded-xl bg-[var(--aurora-warn-soft)] border border-[color-mix(in_srgb,var(--aurora-warn)_28%,transparent)] flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-xs text-[var(--aurora-warn)] font-medium">
                       有 {pendingUpdatesCount} 个已发布技能收到复盘演进建议
                     </span>
                     <Btn

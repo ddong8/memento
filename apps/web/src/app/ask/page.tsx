@@ -47,7 +47,6 @@ import {
   prepareOptimisticAskSend,
 } from "@/hooks/ask/useAskConversationOrchestrator";
 import { modelQuotaOf } from "@/lib/ask/model-limits";
-import { summarizeModeQuota } from "@/lib/ask/quota-status";
 import {
   type CachedAskState,
   type LocalConvSnapshot,
@@ -300,8 +299,6 @@ function AskPageContent() {
     () => modelQuotaOf(quotasData, executionMode, quotaModelId),
     [quotasData, executionMode, quotaModelId],
   );
-  const getModeQuotaSummary = (mode: ExecutionMode) =>
-    summarizeModeQuota(quotasData, mode, executionMode, currentModelQuota);
 
   const normalizeDeviceId = useCallback(
     (devStr?: string | null) => normalizeDeviceIdFromList(devStr, selectionHandles.devicesRef.current),
@@ -1085,41 +1082,120 @@ function AskPageContent() {
               onDropFiles={(files) => void attachments.addFiles(files)}
               isZh={isZh}
             >
+              <AskFooterBanners
+                isRecordingVoice={voice.isRecordingVoice}
+                onStopVoice={voice.toggleVoiceInput}
+                speechHint={voice.speechHint}
+                onDismissSpeechHint={voice.clearSpeechHint}
+                streaming={streaming}
+                backgroundTasks={backgroundTasks}
+                waitingFollowUps={waitingFollowUps}
+                onRemoveFollowUp={fq.removeWaitingFollowUp}
+                attachedImages={attachments.attachedImages}
+                attachedFiles={attachments.attachedFiles}
+                onRemoveImage={attachments.removeAttachedImage}
+                onRemoveFile={attachments.removeAttachedFile}
+                onRetryFile={attachments.retryAttachedFile}
+                executionMode={executionMode}
+                aiContext={aiComp.aiContext}
+                turnCount={turns.length}
+                activeConversationId={activeConversationId}
+                isCompactingAi={aiComp.isCompactingAi}
+                aiCompactSavedText={aiComp.aiCompactSavedText}
+                onCompactAiNow={aiComp.handleCompactAiNow}
+                onResetAiCheckpoint={aiComp.handleResetAiCheckpoint}
+                isZh={isZh}
+              />
+
+              <ActiveWaitingQuestionBanner
+                store={streamingTurnStore}
+                staticWaitingQuestion={staticWaitingQuestion}
+                isZh={isZh}
+                bottomRef={rt.bottomRef}
+              />
+
+              <AskComposerDock
+                composerRef={composerRef}
+                fileInputRef={attachments.fileInputRef}
+                initialValue={initialInput}
+                onCacheSync={syncInputCache}
+                onSendText={workbench.handleSendFromComposer}
+                onStop={stopRun}
+                onFileChange={attachments.handleFileChange}
+                onPaste={attachments.handlePaste}
+                onOpenFilePicker={handleOpenFilePicker}
+                onToggleVoice={voice.toggleVoiceInput}
+                onFocusMobileCollapse={handleFocusMobileCollapse}
+                onWarmupAsk={convActions.handleWarmupAsk}
+                onDeviceSwitch={stableHandleDeviceChange}
+                turnsRef={rt.turnsRef}
+                bottomRef={rt.bottomRef}
+                devices={selection.devices}
+                selectedDevice={selectedDevice}
+                configLocked={configLocked}
+                executionMode={executionMode}
+                streaming={streaming}
+                isReconnecting={isReconnecting}
+                isRecordingVoice={voice.isRecordingVoice}
+                attachedImageCount={attachments.attachedImages.length}
+                attachedFileCount={attachments.attachedFiles.length}
+                isUploadingAttachments={attachments.isUploadingAttachments}
+                placeholderText={placeholderText}
+                compactPlaceholderText={compactPlaceholderText}
+                sendLabel={t.ask.send}
+                stopLabel={t.ask.stop}
+                isZh={isZh}
+                toolbarLeftSlot={
+                  isConfigCollapsed ? (
+                    <AskConfigSummaryBar
+                      t={t}
+                      isZh={isZh}
+                      executionMode={executionMode}
+                      selectedDevice={selectedDevice}
+                      currentDev={cascade.currentDev}
+                      isCurrentDevOnline={cascade.isCurrentDevOnline}
+                      selectedProjectId={selection.selectedProjectId}
+                      selectedProjectTitle={selection.selectedProjectTitle}
+                      projects={selection.projects}
+                      cwd={selection.cwd}
+                      selectedModel={selectedModel}
+                      selectedEffort={selection.selectedEffort}
+                      permissionMode={permissionMode}
+                      selectedSessionId={selectedSessionId}
+                      sessions={selection.sessions}
+                      sessionPicked={sessionPicked}
+                      displayConvTitle={displayConvTitle}
+                      activeConversationId={activeConversationId}
+                      toggleConfigCollapsed={toggleConfigCollapsed}
+                      setQuotaOpen={selection.setQuotaOpen}
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={toggleConfigCollapsed}
+                      aria-expanded={true}
+                      aria-label={isZh ? "收起完整配置面板" : "Collapse configuration panel"}
+                      className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11.5px] font-medium text-[var(--aurora-accent)] bg-[var(--aurora-accent-soft)] hover:opacity-90 transition-opacity cursor-pointer"
+                      style={{ border: "none" }}
+                    >
+                      <Icon name="sliders" size={12.5} />
+                      <span>{isZh ? "收起高级配置" : "Hide Config"}</span>
+                      <Icon name="chevron_up" size={11.5} />
+                    </button>
+                  )
+                }
+              />
+
               <div
                 className="ask-footer-extras w-full max-w-full min-w-0 box-border overflow-y-auto overflow-x-hidden overscroll-contain"
                 style={{ maxHeight: viewportBottomOffset > 0 ? "40dvh" : "min(72dvh, 760px)" }}
               >
-                {isConfigCollapsed ? (
-                  <AskConfigSummaryBar
-                    t={t}
-                    isZh={isZh}
-                    executionMode={executionMode}
-                    selectedDevice={selectedDevice}
-                    currentDev={cascade.currentDev}
-                    isCurrentDevOnline={cascade.isCurrentDevOnline}
-                    selectedProjectId={selection.selectedProjectId}
-                    selectedProjectTitle={selection.selectedProjectTitle}
-                    projects={selection.projects}
-                    cwd={selection.cwd}
-                    selectedModel={selectedModel}
-                    selectedEffort={selection.selectedEffort}
-                    permissionMode={permissionMode}
-                    selectedSessionId={selectedSessionId}
-                    sessions={selection.sessions}
-                    sessionPicked={sessionPicked}
-                    displayConvTitle={displayConvTitle}
-                    activeConversationId={activeConversationId}
-                    getModeQuotaSummary={getModeQuotaSummary}
-                    toggleConfigCollapsed={toggleConfigCollapsed}
-                    setQuotaOpen={selection.setQuotaOpen}
-                  />
-                ) : (
-                  <div className="w-full max-w-full min-w-0 overflow-x-hidden box-border">
+                {!isConfigCollapsed && (
+                  <div className="w-full max-w-full min-w-0 overflow-x-hidden box-border pt-2.5 mt-2 border-t border-[var(--aurora-border)]/60">
                     <AskModeSelectorBar
                       modes={availableModes}
                       executionMode={executionMode}
                       configLocked={configLocked}
-                      getModeQuotaSummary={getModeQuotaSummary}
                       onSelectMode={handleSelectMode}
                       onToggleCollapse={toggleConfigCollapsed}
                       isZh={isZh}
@@ -1187,71 +1263,6 @@ function AskPageContent() {
                   </div>
                 )}
               </div>
-
-              <AskFooterBanners
-                isRecordingVoice={voice.isRecordingVoice}
-                onStopVoice={voice.toggleVoiceInput}
-                speechHint={voice.speechHint}
-                onDismissSpeechHint={voice.clearSpeechHint}
-                streaming={streaming}
-                backgroundTasks={backgroundTasks}
-                waitingFollowUps={waitingFollowUps}
-                onRemoveFollowUp={fq.removeWaitingFollowUp}
-                attachedImages={attachments.attachedImages}
-                attachedFiles={attachments.attachedFiles}
-                onRemoveImage={attachments.removeAttachedImage}
-                onRemoveFile={attachments.removeAttachedFile}
-                onRetryFile={attachments.retryAttachedFile}
-                executionMode={executionMode}
-                aiContext={aiComp.aiContext}
-                turnCount={turns.length}
-                activeConversationId={activeConversationId}
-                isCompactingAi={aiComp.isCompactingAi}
-                aiCompactSavedText={aiComp.aiCompactSavedText}
-                onCompactAiNow={aiComp.handleCompactAiNow}
-                onResetAiCheckpoint={aiComp.handleResetAiCheckpoint}
-                isZh={isZh}
-              />
-
-              <ActiveWaitingQuestionBanner
-                store={streamingTurnStore}
-                staticWaitingQuestion={staticWaitingQuestion}
-                isZh={isZh}
-                bottomRef={rt.bottomRef}
-              />
-
-              <AskComposerDock
-                composerRef={composerRef}
-                fileInputRef={attachments.fileInputRef}
-                initialValue={initialInput}
-                onCacheSync={syncInputCache}
-                onSendText={workbench.handleSendFromComposer}
-                onStop={stopRun}
-                onFileChange={attachments.handleFileChange}
-                onPaste={attachments.handlePaste}
-                onOpenFilePicker={handleOpenFilePicker}
-                onToggleVoice={voice.toggleVoiceInput}
-                onFocusMobileCollapse={handleFocusMobileCollapse}
-                onWarmupAsk={convActions.handleWarmupAsk}
-                onDeviceSwitch={stableHandleDeviceChange}
-                turnsRef={rt.turnsRef}
-                bottomRef={rt.bottomRef}
-                devices={selection.devices}
-                selectedDevice={selectedDevice}
-                configLocked={configLocked}
-                executionMode={executionMode}
-                streaming={streaming}
-                isReconnecting={isReconnecting}
-                isRecordingVoice={voice.isRecordingVoice}
-                attachedImageCount={attachments.attachedImages.length}
-                attachedFileCount={attachments.attachedFiles.length}
-                isUploadingAttachments={attachments.isUploadingAttachments}
-                placeholderText={placeholderText}
-                compactPlaceholderText={compactPlaceholderText}
-                sendLabel={t.ask.send}
-                stopLabel={t.ask.stop}
-                isZh={isZh}
-              />
             </AskDragDropSurface>
           </div>
         </footer>

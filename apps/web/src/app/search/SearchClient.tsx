@@ -9,29 +9,7 @@ import { useDevice } from "@/lib/device-context";
 import { Icon, ToolGlyph } from "@/components/aurora/Icon";
 import { Btn, Chip, Glass, GhostInput, TopBar, Skeleton } from "@/components/aurora/primitives";
 import { CustomSelect } from "@/components/ui/CustomSelect";
-
-/** Escape regex metacharacters before building a highlight pattern.
- *  Without this, searching "c++" or "foo(" throws inside the RegExp
- *  constructor and takes the whole result list down with it. */
-function escapeRegExp(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/** 清洗搜索摘要中的原始 Markdown 标记符号，避免在卡片摘要里直接露出 ** / ### / ``` 等原文 */
-function stripMarkdownSnippet(raw: string): string {
-  return raw
-    .replace(/```[\w-]*\n?/g, "")
-    .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .replace(/^#{1,6}\s+/gm, "")
-    .replace(/^>\s?/gm, "")
-    .replace(/(\*\*|__)(.*?)\1/g, "$2")
-    .replace(/(\*|_)(.*?)\1/g, "$2")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/^\s*[-*+]\s+/gm, "· ")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
+import { InlineMarkdown } from "@/components/ui/InlineMarkdown";
 
 function SearchPageInner() {
   const router = useRouter();
@@ -100,7 +78,7 @@ function SearchPageInner() {
   };
 
   return (
-    <div className="max-w-5xl mx-auto">
+    <div className="max-w-6xl mx-auto">
       <TopBar
         title={t.searchPage.title}
         subtitle={result ? fmt(t.searchPage.results, { total: result.total, query: result.query }) : "Search conversations, memory, plans, notes"}
@@ -214,9 +192,7 @@ function SearchPageInner() {
                 >
                   {r.title || r.relative_path}
                 </div>
-                {r.snippet && (() => {
-                  const cleanSnippet = stripMarkdownSnippet(r.snippet);
-                  return (
+                {r.snippet && (
                   <div
                     style={{
                       fontSize: 13,
@@ -229,29 +205,9 @@ function SearchPageInner() {
                       overflow: "hidden",
                     }}
                   >
-                    {result.query
-                      ? cleanSnippet.split(new RegExp(`(${escapeRegExp(result.query)})`, "i")).map((p, j) =>
-                          p.toLowerCase() === result.query.toLowerCase() ? (
-                            <mark
-                              key={j}
-                              style={{
-                                background: "var(--aurora-accent-soft)",
-                                color: "var(--aurora-accent)",
-                                padding: "0 4px",
-                                borderRadius: 4,
-                                fontWeight: 500,
-                              }}
-                            >
-                              {p}
-                            </mark>
-                          ) : (
-                            <span key={j}>{p}</span>
-                          )
-                        )
-                      : cleanSnippet}
+                    <InlineMarkdown text={r.snippet} stripBlockSyntax highlightQuery={result.query} />
                   </div>
-                  );
-                })()}
+                )}
               </Glass>
             </Link>
           ))}

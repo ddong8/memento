@@ -1,13 +1,13 @@
 "use client";
 
-import { useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ComponentProps } from "react";
 import dynamic from "next/dynamic";
 import type { ExtraProps } from "react-markdown";
 import { Icon } from "@/components/aurora/Icon";
 import { fmt, useI18n } from "@/lib/i18n";
 import { triggerHapticFeedback } from "@/lib/native-notify";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
-import type { ElementLike } from "./normalize";
+import { extractPlainText, type ElementLike } from "./normalize";
 
 const MermaidBlock = dynamic(
   () => import("../MermaidBlock").then((m) => m.MermaidBlock),
@@ -37,12 +37,7 @@ export function PreBlock({ children, ...props }: ComponentProps<"pre"> & ExtraPr
     if (typeof codeElement?.props?.children === "string") {
       return codeElement.props.children;
     }
-    if (Array.isArray(codeElement?.props?.children)) {
-      return codeElement.props.children
-        .map((c: ReactNode) => (typeof c === "string" ? c : (c as ElementLike)?.props?.children || ""))
-        .join("");
-    }
-    return "";
+    return extractPlainText(codeElement?.props?.children);
   }, [codeElement]);
 
   const isMermaid = useMemo(() => {
@@ -68,6 +63,12 @@ export function PreBlock({ children, ...props }: ComponentProps<"pre"> & ExtraPr
       (codeText.includes("--- ") && codeText.includes("+++ "))
     );
   }, [lang, codeText]);
+
+  const diffLines = useMemo(() => {
+    if (!isDiff || !codeText) return null;
+    const raw = codeText.endsWith("\n") ? codeText.slice(0, -1) : codeText;
+    return raw.split("\n");
+  }, [isDiff, codeText]);
 
   if (isMermaid && codeText.trim()) {
     return <MermaidBlock code={codeText} />;
@@ -110,8 +111,8 @@ export function PreBlock({ children, ...props }: ComponentProps<"pre"> & ExtraPr
   };
 
   return (
-    <div className="not-prose relative group/code my-3 rounded-xl overflow-hidden border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)]/90 shadow-md">
-      <div className="flex items-center justify-between flex-wrap gap-1.5 px-3.5 py-1.5 bg-[var(--aurora-chip)] border-b border-[var(--aurora-border)] text-[11px] text-[var(--aurora-fg3)] font-mono select-none">
+    <div className="not-prose relative group/code my-3 rounded-xl overflow-hidden border border-[var(--aurora-border)] bg-[var(--aurora-code-bg)] shadow-xs">
+      <div className="flex items-center justify-between flex-wrap gap-1.5 px-3.5 py-1.5 bg-[var(--aurora-code-surface)] border-b border-[var(--aurora-border)] text-[11px] text-[var(--aurora-fg3)] font-mono select-none">
         <div className="flex items-center gap-2">
           {isDiff ? (
             <span className="font-semibold text-emerald-500 flex items-center gap-1.5">
@@ -161,12 +162,39 @@ export function PreBlock({ children, ...props }: ComponentProps<"pre"> & ExtraPr
       </div>
       <pre
         ref={preRef}
-        className={`p-3.5 text-[13px] font-mono leading-relaxed select-text ${
+        data-codeblock-pre="1"
+        className={`${diffLines ? "py-3 px-0" : "p-3.5"} m-0 rounded-none shadow-none bg-[var(--aurora-code-bg)] text-[var(--aurora-code-fg)] text-[13px] font-mono leading-relaxed select-text ${
           isWrap ? "whitespace-pre-wrap break-all overflow-x-hidden" : "overflow-x-auto whitespace-pre"
         }`}
         {...props}
       >
-        {children}
+        {diffLines ? (
+          <code className={codeElement?.props?.className} data-diff-block="1">
+            {diffLines.map((line, i) => {
+              const isMeta =
+                line.startsWith("+++ ") ||
+                line.startsWith("--- ") ||
+                line.startsWith("diff ") ||
+                line.startsWith("index ");
+              const lineClass = isMeta
+                ? "code-diff-line code-diff-line-meta"
+                : line.startsWith("+")
+                  ? "code-diff-line code-diff-line-add"
+                  : line.startsWith("-")
+                    ? "code-diff-line code-diff-line-del"
+                    : line.startsWith("@@")
+                      ? "code-diff-line code-diff-line-hunk"
+                      : "code-diff-line";
+              return (
+                <span key={i} className={lineClass}>
+                  {line || " "}
+                </span>
+              );
+            })}
+          </code>
+        ) : (
+          children
+        )}
       </pre>
     </div>
   );

@@ -4,7 +4,7 @@ export default function DevicesLoading() {
   return (
     <div
       aria-busy="true"
-      className="w-full max-w-5xl mx-auto min-w-0 overflow-x-hidden space-y-3.5 py-2"
+      className="w-full max-w-6xl mx-auto min-w-0 overflow-x-hidden space-y-3.5 py-2"
     >
       <div className="flex flex-wrap items-center justify-between gap-3 pb-2">
         <div className="flex flex-col gap-2 min-w-0 flex-1 basis-[200px]">

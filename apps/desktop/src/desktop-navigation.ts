@@ -3,9 +3,18 @@ import { join } from "node:path";
 import type { CollectorConfig } from "@memento/daemon";
 import type { DaemonHost } from "./daemon-host";
 import { reconcileDaemonAfterSwitch } from "./desktop-auth";
-import { hideWindowToTray } from "./desktop-window-chrome";
+import { DEFAULT_WINDOW_WIDTH, hideWindowToTray, resolveTitleBarHeight } from "./desktop-window-chrome";
 import { logDesktopDiagIfUnexpected } from "./diag-log";
-import { classifyWillNavigate, describeServerConfigSource, isSameLocalOrigin, resolveDefaultDesktopRoute, resolveSameOriginAppPath, resolveStartupMode } from "./helpers";
+import {
+  classifyWillNavigate,
+  describeServerConfigSource,
+  isSameLocalOrigin,
+  normalizeDesktopSkin,
+  resolveDefaultDesktopRoute,
+  resolveSameOriginAppPath,
+  resolveStartupMode,
+  type DesktopSkin,
+} from "./helpers";
 import type { LocalServer } from "./local-server";
 import type { MobileConnectManager } from "./mobile-connect";
 import { normalizeServerProfileKey, type ServerProfileStore } from "./server-profiles";
@@ -21,6 +30,42 @@ export function urlMatchesOrigin(url: string | undefined, appOrigin: string): bo
   }
 }
 
+export function buildStaticPageAppearanceQuery(opts: {
+  dark: boolean;
+  skin?: DesktopSkin;
+  windowWidth?: number;
+  platform?: NodeJS.Platform;
+}): { theme: "dark" | "light"; skin: DesktopSkin; titlebar: "48" | "44" } {
+  const titlebar = resolveTitleBarHeight(opts.windowWidth ?? DEFAULT_WINDOW_WIDTH, opts.platform);
+  return {
+    theme: opts.dark ? "dark" : "light",
+    skin: normalizeDesktopSkin(opts.skin),
+    titlebar: String(titlebar) as "48" | "44",
+  };
+}
+
+export function buildBootingPageQuery(opts: {
+  defaultUrl: string;
+  locked: boolean;
+  dark: boolean;
+  skin?: DesktopSkin;
+  windowWidth?: number;
+  platform?: NodeJS.Platform;
+  extraQuery?: Record<string, string>;
+}): Record<string, string> {
+  return {
+    defaultUrl: opts.defaultUrl,
+    locked: opts.locked ? "1" : "0",
+    ...buildStaticPageAppearanceQuery({
+      dark: opts.dark,
+      skin: opts.skin,
+      windowWidth: opts.windowWidth,
+      platform: opts.platform,
+    }),
+    ...opts.extraQuery,
+  };
+}
+
 export function buildOfflinePageQuery(opts: {
   serverUrl: string | undefined;
   serverOrigin: string;
@@ -30,6 +75,10 @@ export function buildOfflinePageQuery(opts: {
   envServerUrl: string | undefined;
   savedConfigFile: string | undefined;
   defaultUrl: string;
+  dark?: boolean;
+  skin?: DesktopSkin;
+  windowWidth?: number;
+  platform?: NodeJS.Platform;
 }): Record<string, string> {
   const isLocal = isSameLocalOrigin(opts.serverUrl, opts.embeddedUrl);
   const source = describeServerConfigSource({
@@ -38,6 +87,15 @@ export function buildOfflinePageQuery(opts: {
     savedConfigFile: opts.savedConfigFile,
     isLocalStandalone: isLocal,
   });
+  const appearance =
+    opts.dark !== undefined
+      ? buildStaticPageAppearanceQuery({
+          dark: opts.dark,
+          skin: opts.skin,
+          windowWidth: opts.windowWidth,
+          platform: opts.platform,
+        })
+      : {};
   return {
     server: opts.serverOrigin,
     embedded: opts.embeddedAvailable ? "1" : "0",
@@ -45,6 +103,7 @@ export function buildOfflinePageQuery(opts: {
     locked: opts.managedServerUrl ? "1" : "0",
     defaultUrl: opts.defaultUrl,
     source,
+    ...appearance,
   };
 }
 

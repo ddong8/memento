@@ -4,7 +4,7 @@ export default function DailyLoading() {
   return (
     <div
       aria-busy="true"
-      className="w-full max-w-5xl mx-auto min-w-0 overflow-x-hidden flex flex-col gap-4 pb-12"
+      className="w-full max-w-6xl mx-auto min-w-0 overflow-x-hidden flex flex-col gap-4 pb-12"
     >
       {/* TopBar */}
       <div className="flex flex-wrap items-center justify-between gap-3 py-2">

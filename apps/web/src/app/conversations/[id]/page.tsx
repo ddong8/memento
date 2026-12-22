@@ -118,9 +118,17 @@ export default function ConversationPage() {
         </div>
       </div>
       {hasDiagnostics && diagnostics && (
-        <div style={{ marginBottom: 18, borderRadius: 16, border: "1px solid rgba(251,191,36,0.25)", background: "rgba(251,191,36,0.08)", padding: 14 }}>
-          <div style={{ marginBottom: 4, fontSize: 13, fontWeight: 600, color: "#92400E" }}>{t.conversation.diagnostics}</div>
-          <div style={{ marginBottom: 10, fontSize: 11, color: "#B45309" }}>{t.conversation.diagnosticsHelp}</div>
+        <div
+          style={{
+            marginBottom: 18,
+            borderRadius: 16,
+            border: "1px solid color-mix(in srgb, var(--aurora-warn) 28%, transparent)",
+            background: "var(--aurora-warn-soft)",
+            padding: 14,
+          }}
+        >
+          <div style={{ marginBottom: 4, fontSize: 13, fontWeight: 600, color: "var(--aurora-warn)" }}>{t.conversation.diagnostics}</div>
+          <div style={{ marginBottom: 10, fontSize: 11, color: "var(--aurora-warn)" }}>{t.conversation.diagnosticsHelp}</div>
           <div className="flex flex-wrap gap-2 text-xs">
             <DiagChip
               label={t.conversation.plannerResponses}
@@ -202,10 +210,10 @@ function DiagChip({ label, value }: { label: string; value: number }) {
     <span
       style={{
         borderRadius: 9999,
-        border: "1px solid rgba(251,191,36,0.25)",
+        border: "1px solid color-mix(in srgb, var(--aurora-warn) 28%, transparent)",
         background: "var(--aurora-surface-solid)",
         padding: "3px 10px",
-        color: "#92400E",
+        color: "var(--aurora-warn)",
       }}
     >
       {fmt("{label}: {value}", { label, value })}
@@ -219,9 +227,11 @@ function DiagFlag({ label, enabled }: { label: string; enabled: boolean }) {
       style={{
         borderRadius: 9999,
         padding: "3px 10px",
-        border: enabled ? "1px solid rgba(244,63,94,0.4)" : "1px solid var(--aurora-border)",
-        background: enabled ? "rgba(244,63,94,0.12)" : "var(--aurora-surface-solid)",
-        color: enabled ? "#BE123C" : "var(--aurora-fg4)",
+        border: enabled
+          ? "1px solid color-mix(in srgb, var(--aurora-danger) 40%, transparent)"
+          : "1px solid var(--aurora-border)",
+        background: enabled ? "var(--aurora-danger-soft)" : "var(--aurora-surface-solid)",
+        color: enabled ? "var(--aurora-danger)" : "var(--aurora-fg4)",
       }}
     >
       {label}

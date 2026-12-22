@@ -3,7 +3,7 @@
   --muted: var(--aurora-fg3);
   --paper: var(--aurora-surface-solid);
   --line: var(--aurora-border);
-  --purple: #6641dc;
+  --purple: #6246C9;
   --tint: color-mix(in srgb, var(--purple) 8%, var(--paper));
   --gutter: clamp(20px, 5vw, 64px);
   --bar: 74px;
@@ -59,7 +59,7 @@
   background: var(--ink);
   color: var(--paper);
 }
-.login:hover { background: #5932cf; color: white; }
+.login:hover { background: #5137B5; color: white; }
 .intro { background: var(--paper); }
 .hero {
   display: grid;
@@ -102,12 +102,12 @@
   color: var(--ink);
 }
 .actions a:first-child {
-  background: #6741dc;
+  background: #6246C9;
   color: white;
   border-color: transparent;
   box-shadow: 0 5px 14px -4px #6234cd54;
 }
-.actions a:first-child:hover { background: #5631c9; }
+.actions a:first-child:hover { background: #5137B5; }
 .actions a:last-child:hover { border-color: var(--purple); color: var(--purple); }
 .copy small { display: block; font-size: 13px; color: var(--muted); }
 .loop { width: 106%; max-width: none; height: auto; justify-self: center; pointer-events: none; }

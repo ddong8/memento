@@ -20,7 +20,9 @@ contextBridge.exposeInMainWorld("mementoDesktop", {
   nativeGlass,
   info: () => ipcRenderer.invoke("app:info"),
   setOpenAtLogin: (on: boolean) => ipcRenderer.invoke("app:set-open-at-login", on),
-  setTheme: (theme: "light" | "dark" | "system") => ipcRenderer.invoke("app:set-theme", theme),
+  setTheme: (theme: "light" | "dark" | "system", skin?: "aurora" | "arc" | "baseline") =>
+    skin !== undefined ? ipcRenderer.invoke("app:set-theme", theme, skin) : ipcRenderer.invoke("app:set-theme", theme),
+  setSkin: (skin: "aurora" | "arc" | "baseline") => ipcRenderer.invoke("app:set-skin", skin),
   setGlass: (on: boolean) => ipcRenderer.invoke("app:set-glass", on),
   popupMenu: (items: unknown[], pos?: { x: number; y: number }) => ipcRenderer.invoke("app:popup-menu", items, pos),
   checkForUpdates: () => ipcRenderer.invoke("app:check-updates"),

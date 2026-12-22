@@ -70,7 +70,7 @@ export default function ProjectDetailPage() {
 
   if (!project) {
     return (
-      <div className="max-w-5xl mx-auto py-2 space-y-4">
+      <div className="max-w-6xl mx-auto py-2 space-y-4">
         <Skeleton width={160} height={14} />
         <div className="flex items-center justify-between gap-3">
           <div className="space-y-2">
@@ -92,7 +92,7 @@ export default function ProjectDetailPage() {
   for (const d of project.documents) (byCategory[d.category] ??= []).push(d);
 
   return (
-    <div className="max-w-5xl mx-auto">
+    <div className="max-w-6xl mx-auto">
       <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--aurora-fg4)", marginBottom: 8 }}>
         <Link href="/projects" style={{ color: "var(--aurora-fg4)" }}>{t.projects}</Link>
         <Icon name="chevron_right" size={12} />
@@ -102,13 +102,14 @@ export default function ProjectDetailPage() {
       </div>
 
       <TopBar
+        keepMobileTitle
         title={
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 12 }}>
+          <span className="inline-flex items-center gap-3 min-w-0 max-w-full">
             <ToolGlyph id={project.tool_id} size={34} />
-            {project.title}
+            <span className="truncate">{project.title}</span>
           </span>
         }
-        subtitle={<span style={{ fontFamily: "var(--font-mono)" }}>{project.source_path}</span>}
+        subtitle={<span className="block break-all min-w-0" style={{ fontFamily: "var(--font-mono)" }}>{project.source_path}</span>}
         right={
           <>
             <Btn
@@ -164,7 +165,7 @@ export default function ProjectDetailPage() {
                 position: "relative",
               }}
             >
-              <MarkdownViewer content={project.codebase_blueprint} />
+              <MarkdownViewer content={project.codebase_blueprint} stripBoldMarkers={false} />
               {!blueprintExpanded && (
                 <div
                   onClick={() => setBlueprintExpanded(true)}

@@ -5,7 +5,14 @@ import { homedir, release as osRelease } from "node:os";
 import { join } from "node:path";
 import { logDesktopDiagIfUnexpected } from "./diag-log";
 import type { EmbeddedProcessHandle } from "./embedded-server";
-import { hasConfiguredServer, normalizeWindowBounds, type ContextMenuTemplateEntry, type WindowBounds } from "./helpers";
+import {
+  hasConfiguredServer,
+  normalizeWindowBounds,
+  resolveWindowBackgroundColor,
+  type ContextMenuTemplateEntry,
+  type DesktopSkin,
+  type WindowBounds,
+} from "./helpers";
 
 /** Fallback delay before revealing a hidden-at-construct window if ready-to-show never fires. */
 export const SHOW_WINDOW_FALLBACK_MS = 1_200;
@@ -188,12 +195,31 @@ export function getWindowIcon(staticDir: string): Electron.NativeImage | undefin
   return fallback.isEmpty() ? undefined : fallback;
 }
 
+export function resolveTitleBarHeight(width: number | undefined, platform: NodeJS.Platform = process.platform): 44 | 48 {
+  if (platform !== "win32") return 44;
+  return (width ?? DEFAULT_WINDOW_WIDTH) < 640 ? 44 : 48;
+}
+
+export function getWindowTitleBarWidth(w: BrowserWindow | undefined, fallbackWidth?: number): number {
+  if (w && !w.isDestroyed()) {
+    if (typeof w.getContentSize === "function") {
+      const cw = w.getContentSize()[0];
+      if (typeof cw === "number" && Number.isFinite(cw) && cw > 0) return cw;
+    }
+    if (typeof w.getBounds === "function") {
+      const bw = w.getBounds().width;
+      if (typeof bw === "number" && Number.isFinite(bw) && bw > 0) return bw;
+    }
+  }
+  return fallbackWidth ?? DEFAULT_WINDOW_WIDTH;
+}
+
 export function buildTitleBarOverlay(dark: boolean, width?: number): Electron.TitleBarOverlay {
   return {
     color: "#00000000",
     symbolColor: dark ? "#F5F4FA" : "#14121E",
     // The page's top bars are 48 px (44 px below its sm breakpoint) since 1d93ca89: the buttons match them
-    height: (width ?? 1280) < 640 ? 44 : 48,
+    height: (width ?? DEFAULT_WINDOW_WIDTH) < 640 ? 44 : 48,
   };
 }
 
@@ -201,16 +227,23 @@ const appliedWindowMaterial = new WeakMap<BrowserWindow, string>();
 
 export function applyWindowMaterialTo(
   w: BrowserWindow | undefined,
-  opts: { backgroundColor: string; glassEnabled: boolean; hardwareAccelerationDisabled?: boolean },
+  opts: {
+    backgroundColor?: string;
+    dark?: boolean;
+    skin?: DesktopSkin;
+    glassEnabled: boolean;
+    hardwareAccelerationDisabled?: boolean;
+  },
 ): void {
   if (!w || w.isDestroyed()) return;
+  const backgroundColor = opts.backgroundColor ?? resolveWindowBackgroundColor(Boolean(opts.dark), opts.skin);
   const glass = NATIVE_GLASS_SUPPORTED && opts.glassEnabled && !opts.hardwareAccelerationDisabled;
-  const materialKey = `${process.platform}:${opts.backgroundColor}:${glass ? "1" : "0"}`;
+  const materialKey = `${process.platform}:${backgroundColor}:${glass ? "1" : "0"}`;
   if (appliedWindowMaterial.get(w) === materialKey) return;
   if (process.platform === "darwin") {
     try {
       w.setVibrancy(null);
-      w.setBackgroundColor(opts.backgroundColor);
+      w.setBackgroundColor(backgroundColor);
       appliedWindowMaterial.set(w, materialKey);
     } catch (err) {
       logDesktopDiagIfUnexpected("window_chrome.apply_material_darwin", err);
@@ -221,7 +254,7 @@ export function applyWindowMaterialTo(
     try {
       // Keep a theme-matched solid backdrop instead of "#00000000" so the client area
       // never flashes a transparent black rectangle before first paint.
-      w.setBackgroundColor(opts.backgroundColor);
+      w.setBackgroundColor(backgroundColor);
       w.setBackgroundMaterial(glass ? "mica" : "none");
       appliedWindowMaterial.set(w, materialKey);
     } catch (err) {
@@ -230,28 +263,45 @@ export function applyWindowMaterialTo(
     return;
   }
   try {
-    w.setBackgroundColor(opts.backgroundColor);
+    w.setBackgroundColor(backgroundColor);
     appliedWindowMaterial.set(w, materialKey);
   } catch (err) {
     logDesktopDiagIfUnexpected("window_chrome.apply_background", err);
   }
 }
 
-export function updateWindowTitleBarOverlay(w: BrowserWindow | undefined, dark: boolean): void {
-  if (!MERGED_TITLE_BAR || !w || w.isDestroyed()) return;
+export function updateWindowTitleBarOverlay(
+  w: BrowserWindow | undefined,
+  dark: boolean,
+  platform: NodeJS.Platform = process.platform,
+): void {
+  if (platform !== "win32" || !w || w.isDestroyed()) return;
   try {
-    w.setTitleBarOverlay(buildTitleBarOverlay(dark, w.getContentSize()[0]));
+    w.setTitleBarOverlay(buildTitleBarOverlay(dark, getWindowTitleBarWidth(w)));
   } catch (err) {
     logDesktopDiagIfUnexpected("window_chrome.titlebar_overlay", err);
   }
 }
 
-export function bindMergedTitleBarResize(w: BrowserWindow, onBreakpointCross: () => void): void {
-  if (!MERGED_TITLE_BAR) return;
-  // The buttons' height follows the top bar's (it's lower in a narrow window)
-  let tall = true;
+export function bindMergedTitleBarResize(
+  w: BrowserWindow,
+  onBreakpointCross: () => void,
+  platform: NodeJS.Platform = process.platform,
+): void {
+  if (platform !== "win32") return;
+  // The buttons' height follows the top bar's (44px below 640px, 48px at/above 640px).
+  // Initialize from actual restored bounds/content width and sync immediately when starting narrow.
+  const boundsW = !w.isDestroyed() && typeof w.getBounds === "function" ? w.getBounds().width : undefined;
+  const initialWidth =
+    typeof boundsW === "number" && Number.isFinite(boundsW) && boundsW > 0
+      ? Math.min(boundsW, getWindowTitleBarWidth(w, boundsW))
+      : getWindowTitleBarWidth(w);
+  let tall = initialWidth >= 640;
+  if (!tall) {
+    onBreakpointCross();
+  }
   w.on("resize", () => {
-    const now = (w.isDestroyed() ? 1280 : w.getContentSize()[0] ?? 1280) >= 640;
+    const now = getWindowTitleBarWidth(w) >= 640;
     if (now !== tall) {
       tall = now;
       onBreakpointCross();
@@ -414,8 +464,9 @@ export function hideWindowToTray(
 export function buildMainWindowBaseOptions(opts: {
   staticDir: string;
   baseDir: string;
-  backgroundColor: string;
+  backgroundColor?: string;
   dark: boolean;
+  skin?: DesktopSkin;
   glassEnabled: boolean;
   hardwareAccelerationDisabled?: boolean;
   bounds?: WindowBounds;
@@ -423,6 +474,7 @@ export function buildMainWindowBaseOptions(opts: {
   const useNativeGlass = NATIVE_GLASS_SUPPORTED && opts.glassEnabled && !opts.hardwareAccelerationDisabled;
   const width = opts.bounds?.width ?? DEFAULT_WINDOW_WIDTH;
   const height = opts.bounds?.height ?? DEFAULT_WINDOW_HEIGHT;
+  const backgroundColor = opts.backgroundColor ?? resolveWindowBackgroundColor(opts.dark, opts.skin);
   return {
     width,
     height,
@@ -432,7 +484,7 @@ export function buildMainWindowBaseOptions(opts: {
     title: "Memento",
     icon: getWindowIcon(opts.staticDir),
     // Solid theme-matched canvas across macOS, Windows 11 and Linux (eliminates Windows 11 transparent black frame before paint).
-    backgroundColor: opts.backgroundColor,
+    backgroundColor,
     ...(IS_WIN11_PLUS
       ? {
           backgroundMaterial: useNativeGlass ? "mica" : "none",

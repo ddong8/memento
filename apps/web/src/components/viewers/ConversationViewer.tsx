@@ -530,9 +530,9 @@ export const ChatBubble = memo(function ChatBubble({
               borderRadius: "20px 20px 6px 20px",
               background: "var(--aurora-accent)",
               color: "#fff",
-              fontSize: 13.5,
-              lineHeight: 1.55,
-              letterSpacing: "-0.005em",
+              fontSize: 14,
+              lineHeight: 1.65,
+              letterSpacing: 0,
               wordBreak: "break-word",
               overflowWrap: "anywhere",
               boxShadow: "0 6px 18px -6px color-mix(in srgb, var(--aurora-accent) 50%, transparent)",
@@ -549,7 +549,7 @@ export const ChatBubble = memo(function ChatBubble({
             }}
           >
             <div className={isLong && !expanded ? "max-h-[260px] overflow-hidden" : ""}>
-              <MarkdownViewer content={msg.content} compactText />
+              <MarkdownViewer content={msg.content} />
             </div>
             {isLong && (
               <button
@@ -631,9 +631,9 @@ export const ChatBubble = memo(function ChatBubble({
               borderRadius: "20px 20px 20px 6px",
               background: "var(--aurora-surface-solid)",
               color: "var(--aurora-fg1)",
-              fontSize: 13.5,
-              lineHeight: 1.55,
-              letterSpacing: "-0.005em",
+              fontSize: 14,
+              lineHeight: 1.65,
+              letterSpacing: 0,
               border: "1px solid var(--aurora-border)",
               boxShadow: "var(--aurora-bubble-bevel)",
             }}
@@ -689,7 +689,7 @@ export const ChatBubble = memo(function ChatBubble({
                   {t.conversation.thinking}
                 </div>
                 <div className="max-w-none">
-                  <MarkdownViewer content={thinking} compactText />
+                  <MarkdownViewer content={thinking} />
                 </div>
               </div>
             )}

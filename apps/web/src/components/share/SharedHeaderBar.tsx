@@ -1,8 +1,10 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Icon } from "@/components/aurora/Icon";
 import { MementoMark } from "@/components/aurora/MementoMark";
+import { useIsMacDesktop } from "@/hooks/useClientEnv";
 import { useI18n } from "@/lib/i18n";
 
 interface SharedHeaderBarProps {
@@ -30,10 +32,36 @@ export function SharedHeaderBar({
 }: SharedHeaderBarProps) {
   const { t } = useI18n();
   const s = t.share;
+  const isMacDesktop = useIsMacDesktop();
+  const [macFullScreen, setMacFullScreen] = useState(false);
+
+  useEffect(() => {
+    if (!isMacDesktop) return;
+    const fills = (w: number, h: number) => w >= window.screen.width && h >= window.screen.height;
+    const settle = () => setMacFullScreen(fills(window.outerWidth, window.outerHeight));
+    const timers: number[] = [];
+    const onResize = () => {
+      setMacFullScreen(fills(window.innerWidth, window.innerHeight));
+      timers.splice(0).forEach((timerId) => window.clearTimeout(timerId));
+      timers.push(window.setTimeout(settle, 800), window.setTimeout(settle, 1600));
+    };
+    settle();
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      timers.forEach((timerId) => window.clearTimeout(timerId));
+    };
+  }, [isMacDesktop]);
+
+  const needsMacTrafficLightPad = isMacDesktop && !macFullScreen;
 
   return (
-    <header className="app-region-drag sticky top-0 z-30 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)]/92 backdrop-blur-md pt-[env(safe-area-inset-top,0px)]">
-      <div className="max-w-[860px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+    <header
+      className={`app-region-drag sticky top-0 z-30 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)]/92 backdrop-blur-md pt-[env(safe-area-inset-top,0px)] ${
+        needsMacTrafficLightPad ? "pl-[86px] pr-4 sm:pr-6" : "px-4 sm:px-6"
+      }`}
+    >
+      <div className="max-w-[860px] mx-auto h-12 flex items-center justify-between gap-3">
         <Link
           href="/"
           className="app-region-no-drag flex items-center gap-2.5 min-w-0 group"

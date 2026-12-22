@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useSheetViewport } from "@/hooks/useSheetViewport";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { Icon } from "@/components/aurora/Icon";
 
 export interface ConfirmDialogOptions {
@@ -99,6 +100,7 @@ export function promptDialog(options: PromptDialogOptions | string): Promise<str
 export function GlobalDialogHost() {
   const [req, setReq] = useState<DialogRequest | null>(active);
   const sheet = useSheetViewport(!!req);
+  useMobileOverlay(Boolean(req));
   const [inputVal, setInputVal] = useState("");
   const inputRef = useRef<HTMLInputElement | null>(null);
   const confirmBtnRef = useRef<HTMLButtonElement | null>(null);

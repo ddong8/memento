@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import DOMPurify, { type Config as DOMPurifyConfig } from "dompurify";
 import { useTheme } from "@/lib/theme-context";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { triggerHapticFeedback } from "@/lib/native-notify";
 import { Icon } from "@/components/aurora/Icon";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
@@ -97,10 +98,48 @@ export function sanitizeMermaidSvg(rawSvg: string): string {
   return String(purifier.sanitize(rawSvg, MERMAID_DOMPURIFY_CONFIG));
 }
 
-// Module-level once-per-theme init cache + promise queue so multiple Mermaid diagrams mounting
+// Module-level once-per-skin+theme init cache + promise queue so multiple Mermaid diagrams mounting
 // simultaneously never race on Mermaid's global config or DOM render state.
-let initializedTheme: "dark" | "light" | null = null;
+let initializedThemeKey: string | null = null;
 let mermaidRenderQueue: Promise<unknown> = Promise.resolve();
+
+function readAuroraCssVar(styles: CSSStyleDeclaration | null, name: string, fallback: string): string {
+  const val = styles?.getPropertyValue(name)?.trim();
+  return val || fallback;
+}
+
+function readMermaidThemeVariables(isDark: boolean) {
+  const styles =
+    typeof window !== "undefined" && typeof document !== "undefined"
+      ? window.getComputedStyle(document.documentElement)
+      : null;
+  const accent = readAuroraCssVar(styles, "--aurora-accent", isDark ? "#A78BFA" : "#6246C9");
+  const fg1 = readAuroraCssVar(styles, "--aurora-fg1", isDark ? "#F5F4FA" : "#151A29");
+  const fg2 = readAuroraCssVar(styles, "--aurora-fg2", isDark ? "#CDD4E3" : "#343D52");
+  const fg3 = readAuroraCssVar(styles, "--aurora-fg3", isDark ? "#A6B1C6" : "#525E75");
+  const surfaceSolid = readAuroraCssVar(styles, "--aurora-surface-solid", isDark ? "#191D2A" : "#FFFFFF");
+  const bg2 = readAuroraCssVar(styles, "--aurora-bg2", isDark ? "#151925" : "#EDF1F7");
+  const bg = readAuroraCssVar(styles, "--aurora-bg", isDark ? "#10121B" : "#F7F9FC");
+  const accentBorder = readAuroraCssVar(styles, "--aurora-accent-border", accent);
+  return {
+    primaryColor: isDark ? surfaceSolid : bg2,
+    primaryTextColor: fg1,
+    primaryBorderColor: accent,
+    lineColor: fg3,
+    textColor: fg1,
+    secondaryColor: bg2,
+    secondaryTextColor: fg2,
+    secondaryBorderColor: accentBorder,
+    tertiaryColor: bg,
+    tertiaryTextColor: fg2,
+    mainBkg: surfaceSolid,
+    nodeBorder: accent,
+    clusterBkg: bg2,
+    clusterBorder: accentBorder,
+    edgeLabelBackground: surfaceSolid,
+    fontFamily: "var(--font-sans)",
+  };
+}
 
 function enqueueMermaidRender<T>(task: () => Promise<T>): Promise<T> {
   const next = mermaidRenderQueue.then(task, task);
@@ -113,12 +152,12 @@ function enqueueMermaidRender<T>(task: () => Promise<T>): Promise<T> {
 
 /** Reset module-level Mermaid initialization cache and render queue (for tests). */
 export function resetMermaidRuntimeForTests(): void {
-  initializedTheme = null;
+  initializedThemeKey = null;
   mermaidRenderQueue = Promise.resolve();
 }
 
 export function MermaidBlock({ code, className }: MermaidBlockProps) {
-  const { theme } = useTheme();
+  const { theme, skin } = useTheme();
   const rawId = useId().replace(/[^a-zA-Z0-9]/g, "");
   const diagramId = `mermaid_${rawId || "diagram"}`;
 
@@ -129,6 +168,8 @@ export function MermaidBlock({ code, className }: MermaidBlockProps) {
   const [copied, setCopied] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
+
+  useMobileOverlay(isFullscreen, { bg: "#000000" });
 
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -150,34 +191,16 @@ export function MermaidBlock({ code, className }: MermaidBlockProps) {
           if (isCancelled) return "";
           const mermaid = (await import("mermaid")).default;
           const isDark = theme === "dark";
-          const themeKey: "dark" | "light" = isDark ? "dark" : "light";
+          const themeKey = `${skin}:${isDark ? "dark" : "light"}`;
 
-          if (initializedTheme !== themeKey) {
+          if (initializedThemeKey !== themeKey) {
             mermaid.initialize({
               startOnLoad: false,
               securityLevel: "strict",
               theme: isDark ? "dark" : "default",
-              themeVariables: isDark
-                ? {
-                    primaryColor: "#7C3AED",
-                    primaryTextColor: "#F1F1F5",
-                    primaryBorderColor: "#A78BFA",
-                    lineColor: "#9CA3AF",
-                    secondaryColor: "#1E1E2E",
-                    tertiaryColor: "#181825",
-                    fontFamily: "var(--font-sans)",
-                  }
-                : {
-                    primaryColor: "#8B5CF6",
-                    primaryTextColor: "#111827",
-                    primaryBorderColor: "#7C3AED",
-                    lineColor: "#4B5563",
-                    secondaryColor: "#F3F4F6",
-                    tertiaryColor: "#E5E7EB",
-                    fontFamily: "var(--font-sans)",
-                  },
+              themeVariables: readMermaidThemeVariables(isDark),
             });
-            initializedTheme = themeKey;
+            initializedThemeKey = themeKey;
           }
 
           // Clean any residual elements with this ID from earlier renders
@@ -208,7 +231,7 @@ export function MermaidBlock({ code, className }: MermaidBlockProps) {
     return () => {
       isCancelled = true;
     };
-  }, [code, theme, diagramId]);
+  }, [code, theme, skin, diagramId]);
 
   const handleCopyCode = (e: React.MouseEvent) => {
     e.preventDefault();

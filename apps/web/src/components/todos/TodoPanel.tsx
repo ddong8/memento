@@ -5,38 +5,12 @@ import { api } from "@/lib/api-client";
 import { fmt, useI18n } from "@/lib/i18n";
 import { Btn, Glass } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
+import { InlineMarkdown } from "@/components/ui/InlineMarkdown";
 import { triggerHapticFeedback } from "@/lib/native-notify";
 
 function RenderTodoTitle({ title }: { title: string }) {
   if (!title) return null;
-  if (title.includes("`")) {
-    const parts = title.split(/(`[^`]+`)/g);
-    return (
-      <span>
-        {parts.map((p, idx) => {
-          if (p.startsWith("`") && p.endsWith("`") && p.length >= 2) {
-            return (
-              <code
-                key={idx}
-                style={{
-                  padding: "1px 5px",
-                  borderRadius: 4,
-                  background: "var(--aurora-chip)",
-                  fontSize: "0.92em",
-                  fontFamily: "var(--font-mono)",
-                  color: "var(--aurora-accent)",
-                }}
-              >
-                {p.slice(1, -1)}
-              </code>
-            );
-          }
-          return <span key={idx}>{p}</span>;
-        })}
-      </span>
-    );
-  }
-  return <span>{title}</span>;
+  return <InlineMarkdown text={title} />;
 }
 
 type Todo = Record<string, unknown>;
@@ -196,6 +170,7 @@ export default function TodoPanel() {
             triggerHapticFeedback(15);
             update(todo, { status: e.target.checked ? "done" : "open" });
           }}
+          className="memento-touch-target"
           style={{ marginTop: 4, width: 15, height: 15, accentColor: "var(--aurora-accent)" }}
           aria-label={d.markDone}
         />
@@ -213,7 +188,7 @@ export default function TodoPanel() {
           </div>
           <div style={{ fontSize: 11.5, color: "var(--aurora-fg3)", marginTop: 2 }}>
             {dueValue && !isClosed && (
-              <span style={{ color: ds === "overdue" ? "#DC2626" : ds === "today" ? "#B45309" : undefined }}>{dueText(dueValue)} · </span>
+              <span style={{ color: ds === "overdue" ? "var(--aurora-danger)" : ds === "today" ? "var(--aurora-warn)" : undefined }}>{dueText(dueValue)} · </span>
             )}
             {meta.join(" · ")}
           </div>
@@ -222,7 +197,7 @@ export default function TodoPanel() {
           <div style={{ display: "flex", gap: 4, alignItems: "center", flexShrink: 0 }}>
             <label
               aria-label={d.setDue}
-              className="relative inline-flex items-center justify-center min-h-[32px] min-w-[32px] rounded-lg cursor-pointer transition-colors hover:bg-[var(--aurora-chip)]"
+              className="memento-touch-target relative inline-flex items-center justify-center min-h-[32px] min-w-[32px] rounded-lg cursor-pointer transition-colors hover:bg-[var(--aurora-chip)]"
               style={{ color: "var(--aurora-fg3)" }}
             >
               <Icon name="calendar" size={14} />
@@ -243,7 +218,7 @@ export default function TodoPanel() {
                 triggerHapticFeedback(10);
                 update(todo, { status: "dropped" });
               }}
-              className="inline-flex items-center justify-center min-h-[32px] min-w-[32px] rounded-lg cursor-pointer transition-colors hover:bg-[var(--aurora-chip)]"
+              className="memento-touch-target inline-flex items-center justify-center min-h-[32px] min-w-[32px] rounded-lg cursor-pointer transition-colors hover:bg-[var(--aurora-chip)]"
               style={{ background: "none", border: 0, color: "var(--aurora-fg3)" }}
             >
               <Icon name="close" size={14} />
@@ -259,13 +234,13 @@ export default function TodoPanel() {
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <Icon name="check" size={16} style={{ color: "var(--aurora-accent)" }} />
         <span style={{ fontSize: 15, fontWeight: 600, color: "var(--aurora-fg1)" }}>{fmt(d.title, { n: open.length })}</span>
-        {overdue > 0 && <span style={{ fontSize: 12, color: "#DC2626" }}>{fmt(d.overdueCount, { n: overdue })}</span>}
+        {overdue > 0 && <span style={{ fontSize: 12, color: "var(--aurora-danger)" }}>{fmt(d.overdueCount, { n: overdue })}</span>}
         <span style={{ flex: 1 }} />
         <Btn variant="ghost" size="sm" icon="plus" disabled={busy !== null} onClick={() => setAdding((v) => !v)}>
           {d.add}
         </Btn>
       </div>
-      {error && <p style={{ margin: "6px 0 0", fontSize: 12, color: "#DC2626" }}>{error}</p>}
+      {error && <p style={{ margin: "6px 0 0", fontSize: 12, color: "var(--aurora-danger)" }}>{error}</p>}
       {adding && (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "10px 0 4px" }}>
           <input
@@ -289,6 +264,7 @@ export default function TodoPanel() {
         <button
           type="button"
           onClick={() => setShowClosed((v) => !v)}
+          className="memento-touch-target"
           style={{ background: "none", border: 0, padding: "6px 0 0", cursor: "pointer", color: "var(--aurora-accent)", fontSize: 12.5 }}
         >
           {showClosed ? d.hideClosed : fmt(d.showClosed, { n: closed.length })}

@@ -1,7 +1,8 @@
 {
   "version": "1.0.235",
   "title": "Memento v1.0.235",
-  "release_notes": "1) 服务端、数据库与向量服务深度提速及安全加固：修复大文件流 etag 整包缓冲 OOM 隐患，补齐 MEMENTO_REMOTE_EXEC=0 对蓝图生成/任务/计划的全部拦截并将任务审批升级为确认页 POST；上线迁移 017 补齐知识图谱索引、message_audit 极小部分索引与 fillfactor=80、LZ4 压缩，会话时间线改增量追加合并并优化短词检索与批量向量写入，Embedding 服务支持批量切片与 HTTP/1.1 Keep-Alive。\n2) Web、Desktop 与 Mobile 全端减重及稳定性跃升：消除 /ask 冷启重复 capabilities/quotas 请求与长会话 O(N²) 渲染膨胀，彻底移除 19.2MB sharp/libvips 并拆分 rehype-raw 与代码高亮；桌面端裁剪 49MB 无用语言包与 8.2MB sourcemap、开启构建压缩并跳过冷启动 handoff 二次加载；移动端修复断网超 18 秒卡死错误页、修复 iOS 后台轮询反加速与软键盘重建脚本，开启 Android APK .so/bundle 压缩与 R8 优化。\n3) Daemon、Core、MCP 与 CI/K8s 全链路加速：修复 AskStream 首包断流与 codex_app 孤儿进程/EPIPE/启动超时，消除空闲 HTTP 心跳与 304 磁盘哈希风暴，为流式 chunk 加 40ms 合帧并优化 Quotas 缓存与 MCP memory_recall 下推过滤；修复 embedded-pg 缓存命中重编与 CI 临时库提速，完善 K8s HPA/连接池/限流源 IP 与监控网络策略。",
+  "release_notes_version": "1.0.236",
+  "release_notes": "1) 全站设计系统、排版与三套皮肤商业级精修：将 .prose 收进 Tailwind v4 @layer components 修复移动端标题压扁与代码块圆角穿帮，全链路统一 14px 正文字号与 QuestionPrompt 字号层级；修复三套皮肤（Aurora/Arc/Baseline）明暗 WCAG AA 对比度与 Word 深色预览黑字压深底；移除品牌彩虹渐变与全部残留文本符号图标，补齐浅/深双色代码高亮与 Diff 语法着色。\n2) /ask 问答工作台质感跃升与多页一致性收敛：重构底部 Composer 视觉重心（输入框居上主导 + 单行幽灵工具栏）并精简顶栏操作去重额度展示；助手回复改为干净画布消除多层框套框并收敛至 860px 最佳阅读宽，放开长思考 800px 内部滚动跳动；消除 21 个页面手机端重复双标题、统一容器宽度、补齐 7 个高频路由骨架屏与多处 Markdown 渲染。\n3) 移动端 390px 完美适配与双端原生壳接缝收口：打通 Web-Mobile 全屏/弹窗 data-overlay 桥接（打开全屏视频/图片/文档与抽屉时自动隐藏底部 TabBar 并压暗状态栏），修复 4 个底部抽屉避让、3 处注入 CSS 冲突、390px 长路径/日历/画像溢出与平板悬停隐身按钮；移动端持久化主题快照与深色 #191D2A 接缝对齐，桌面端启动/离线静态页与窗口底色同步三套皮肤明暗消除闪屏并修复 Windows 窄窗标题栏高度。",
   "platforms": {
     "windows": {
       "asset_name": "Memento-1.0.235-win-x64.zip",

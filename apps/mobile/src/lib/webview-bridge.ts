@@ -80,14 +80,116 @@ export const MOBILE_TAB_ROUTES: ReadonlyArray<{ id: MobileTabId; path: string }>
   { id: "profile", path: "/profile" },
 ];
 
-/** Map any web route path (including secondary pages like /skills, /tasks, /devices) to its parent bottom tab. */
+const TAB_SUBROUTE_MAP: ReadonlyArray<{ prefix: string; tab: MobileTabId }> = [
+  // Primary & secondary routes for AI 执事 (Main Console)
+  { prefix: "/ask", tab: "ask" },
+  { prefix: "/app", tab: "ask" },
+  { prefix: "/conversations", tab: "ask" },
+  { prefix: "/studio", tab: "ask" },
+  // Primary & secondary routes for 认知大脑 (Memory & Knowledge)
+  { prefix: "/memory", tab: "memory" },
+  { prefix: "/skills", tab: "memory" },
+  { prefix: "/search", tab: "memory" },
+  { prefix: "/documents", tab: "memory" },
+  { prefix: "/tools", tab: "memory" },
+  // Primary route for 作息节律 (Daily Rhythm)
+  { prefix: "/daily", tab: "daily" },
+  // Primary & secondary routes for 工作待办 (Workspace Tasks & Assets)
+  { prefix: "/inbox", tab: "inbox" },
+  { prefix: "/tasks", tab: "inbox" },
+  { prefix: "/plans", tab: "inbox" },
+  { prefix: "/projects", tab: "inbox" },
+  { prefix: "/plugins", tab: "inbox" },
+  // Primary & secondary routes for 个人中心 (Profile, Devices & System)
+  { prefix: "/profile", tab: "profile" },
+  { prefix: "/devices", tab: "profile" },
+  { prefix: "/collector", tab: "profile" },
+  { prefix: "/status", tab: "profile" },
+  { prefix: "/admin", tab: "profile" },
+];
+
+/** Map any web route path (including secondary pages like /plans, /projects, /studio, /admin) to its parent bottom tab. */
 export function matchTabForPath(path: string): MobileTabId | null {
-  const direct = MOBILE_TAB_ROUTES.find((tab) => path === tab.path || path.startsWith(tab.path + "/"));
-  if (direct) return direct.id;
-  if (path === "/skills" || path.startsWith("/skills/")) return "memory";
-  if (path === "/tasks" || path.startsWith("/tasks/")) return "inbox";
-  if (path === "/devices" || path.startsWith("/devices/")) return "profile";
+  const clean = (path || "").split(/[?#]/)[0]?.replace(/\/+$/, "") || "";
+  if (!clean) return null;
+  for (const entry of TAB_SUBROUTE_MAP) {
+    if (clean === entry.prefix || clean.startsWith(`${entry.prefix}/`)) {
+      return entry.tab;
+    }
+  }
   return null;
+}
+
+export interface PersistedThemeSnapshot {
+  bg: string;
+  pageBg?: string;
+  surface?: string;
+  topBarBg?: string;
+  border?: string;
+  accent?: string;
+  accentSoft?: string;
+  fg?: string;
+  dark: boolean;
+  glass?: boolean;
+}
+
+const TRANSPARENT_CSS_COLOR_RE = /rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*\)|^transparent$/i;
+
+function sanitizeCssToken(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 128 || TRANSPARENT_CSS_COLOR_RE.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+/** Validate and normalize a persisted or live Web theme snapshot so corrupt storage never breaks native rendering. */
+export function normalizeThemeSnapshot(raw: unknown): PersistedThemeSnapshot | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const bg = sanitizeCssToken(rec.bg);
+  if (!bg || typeof rec.dark !== "boolean") return null;
+
+  const snapshot: PersistedThemeSnapshot = {
+    bg,
+    dark: rec.dark,
+  };
+  const pageBg = sanitizeCssToken(rec.pageBg);
+  if (pageBg) snapshot.pageBg = pageBg;
+  const surface = sanitizeCssToken(rec.surface);
+  if (surface) snapshot.surface = surface;
+  const topBarBg = sanitizeCssToken(rec.topBarBg);
+  if (topBarBg) snapshot.topBarBg = topBarBg;
+  const border = sanitizeCssToken(rec.border);
+  if (border) snapshot.border = border;
+  const accent = sanitizeCssToken(rec.accent);
+  if (accent) snapshot.accent = accent;
+  const accentSoft = sanitizeCssToken(rec.accentSoft);
+  if (accentSoft) snapshot.accentSoft = accentSoft;
+  const fg = sanitizeCssToken(rec.fg);
+  if (fg) snapshot.fg = fg;
+  if (typeof rec.glass === "boolean") snapshot.glass = rec.glass;
+  return snapshot;
+}
+
+/** Shallow equality check for persisted Web theme snapshots to avoid redundant disk writes. */
+export function areThemeSnapshotsEqual(
+  a: PersistedThemeSnapshot | null | undefined,
+  b: PersistedThemeSnapshot | null | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.bg === b.bg &&
+    a.pageBg === b.pageBg &&
+    a.surface === b.surface &&
+    a.topBarBg === b.topBarBg &&
+    a.border === b.border &&
+    a.accent === b.accent &&
+    a.accentSoft === b.accentSoft &&
+    a.fg === b.fg &&
+    a.dark === b.dark &&
+    a.glass === b.glass
+  );
 }
 
 /**
@@ -137,18 +239,33 @@ export function computeTabBarBottom(insetBottom: number, platform: string = "ios
 }
 
 /**
+ * Decide whether the floating native bottom TabBar should be hidden.
+ * Hidden whenever the software keyboard is open, the WebView error screen is active,
+ * or a Web overlay / fullscreen viewer / modal sheet is covering the viewport (`overlayActive`).
+ */
+export function isTabBarHidden(opts: {
+  keyboardVisible: boolean;
+  webViewErrored: boolean;
+  overlayActive?: boolean;
+}): boolean {
+  return Boolean(opts.keyboardVisible || opts.webViewErrored || opts.overlayActive);
+}
+
+/**
  * Compute the exact bottom inset (`--memento-tabbar-inset`) injected into the WebView:
- * 0 when hidden (keyboard open or offline error screen), otherwise `tabBarHeight + tabBarBottom + TAB_BAR_TOP_CLEARANCE`
- * so the Ask composer (`padding-bottom: inset - 2px`) always sits cleanly 6px above the floating tab bar.
+ * 0 when hidden (keyboard open, offline error screen, or active Web overlay), otherwise
+ * `tabBarHeight + tabBarBottom + TAB_BAR_TOP_CLEARANCE` so the Ask composer (`padding-bottom: inset - 2px`)
+ * always sits cleanly 6px above the floating tab bar.
  */
 export function computeTabBarInset(opts: {
   insetBottom: number;
   keyboardVisible: boolean;
   hidden?: boolean;
+  overlayActive?: boolean;
   tabBarHeight?: number;
   platform?: string;
 }): number {
-  if (opts.keyboardVisible || opts.hidden) return 0;
+  if (opts.keyboardVisible || opts.hidden || opts.overlayActive) return 0;
   const height = opts.tabBarHeight ?? FULL_TAB_BAR_HEIGHT;
   return height + computeTabBarBottom(opts.insetBottom, opts.platform) + TAB_BAR_TOP_CLEARANCE;
 }
@@ -186,6 +303,29 @@ export function blendColorWithBlack(color: string, ratio = 0.55): string {
   const [r, g, b] = parsed;
   const toHex = (v: number) => Math.round(Math.max(0, Math.min(255, v * factor))).toString(16).padStart(2, "0");
   return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+/**
+ * Resolve the top safe-area status-bar spacer background and status-bar icon polarity:
+ * when a Web overlay is active, prefer its explicit `bg` (e.g. `#000000` for fullscreen media viewers),
+ * otherwise smoothly dim the current surface color in sync with the modal backdrop.
+ */
+export function resolveStatusBarSpacerBg(opts: {
+  baseTopBarBg: string;
+  dark: boolean;
+  overlayState?: { active: boolean; bg?: string; dark?: boolean } | null;
+}): { bg: string; statusBarIsLight: boolean } {
+  if (opts.overlayState?.active) {
+    const explicitBg = sanitizeCssToken(opts.overlayState.bg);
+    return {
+      bg: explicitBg ?? blendColorWithBlack(opts.baseTopBarBg, opts.dark ? 0.45 : 0.55),
+      statusBarIsLight: opts.overlayState.dark ?? true,
+    };
+  }
+  return {
+    bg: opts.baseTopBarBg,
+    statusBarIsLight: opts.dark,
+  };
 }
 
 /**

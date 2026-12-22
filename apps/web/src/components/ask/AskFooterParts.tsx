@@ -108,7 +108,6 @@ export function AskModeSelectorBar({
   modes,
   executionMode,
   configLocked,
-  getModeQuotaSummary,
   onSelectMode,
   onToggleCollapse,
   isZh,
@@ -116,7 +115,7 @@ export function AskModeSelectorBar({
   modes: AskModeOption[];
   executionMode: ExecutionMode;
   configLocked: boolean;
-  getModeQuotaSummary: (mode: ExecutionMode) => { label: string } | null;
+  getModeQuotaSummary?: (mode: ExecutionMode) => { label: string } | null;
   onSelectMode: (mode: ExecutionMode) => void;
   onToggleCollapse: () => void;
   isZh: boolean;
@@ -153,7 +152,6 @@ export function AskModeSelectorBar({
       >
         {modes.map((m) => {
           const isSelected = executionMode === m.id;
-          const qSummary = getModeQuotaSummary(m.id);
           return (
             <button
               key={m.id}
@@ -195,21 +193,6 @@ export function AskModeSelectorBar({
                 />
               )}
               <span>{m.label}</span>
-              {qSummary && (
-                <span
-                  style={{
-                    fontSize: 10,
-                    fontWeight: 600,
-                    padding: "0.5px 4.5px",
-                    borderRadius: 4,
-                    background: isSelected ? "var(--aurora-surface-solid)" : "var(--aurora-surface)",
-                    color: isSelected ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
-                    fontVariantNumeric: "tabular-nums",
-                  }}
-                >
-                  {qSummary.label}
-                </span>
-              )}
             </button>
           );
         })}
@@ -261,14 +244,14 @@ export function AskVoiceRecordingBanner({
         padding: "4px 12px",
         marginBottom: 6,
         borderRadius: 10,
-        background: "rgba(239, 68, 68, 0.1)",
-        border: "1px solid rgba(239, 68, 68, 0.3)",
+        background: "var(--aurora-danger-soft)",
+        border: "1px solid color-mix(in srgb, var(--aurora-danger) 32%, transparent)",
         fontSize: 11.5,
-        color: "#ef4444",
+        color: "var(--aurora-danger)",
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-        <span className="w-2 h-2 rounded-full bg-[#ef4444] animate-ping" />
+        <span className="w-2 h-2 rounded-full bg-[var(--aurora-danger)] animate-ping" />
         <span style={{ fontWeight: 600 }}>{isZh ? "正在听…实时转写中" : "Listening & transcribing..."}</span>
       </div>
       <button
@@ -277,7 +260,7 @@ export function AskVoiceRecordingBanner({
         style={{
           background: "none",
           border: "none",
-          color: "#ef4444",
+          color: "var(--aurora-danger)",
           cursor: "pointer",
           fontSize: 11,
           fontWeight: 600,

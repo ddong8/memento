@@ -46,6 +46,7 @@ export default function SupportPage() {
     <PublicPageFrame>
       <div className="mx-auto w-full max-w-3xl pb-12">
         <TopBar
+          keepMobileTitle
           title="帮助与支持"
           subtitle="常见问题与联系方式"
           right={

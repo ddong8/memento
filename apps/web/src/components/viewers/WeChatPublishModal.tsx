@@ -4,6 +4,7 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/aurora/Icon";
 import { SiWechat, SiZhihu, SiSinaweibo, SiXiaohongshu } from "@/components/icons/BrandIcons";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export interface WeChatPluginConfig {
@@ -129,6 +130,8 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
       setCoverPreviewUrl(null);
     }
   }, [isOpen, markdown, defaultTitle, initialThemeId, configuredDefaultAuthor, configuredDefaultCoverId, configuredOfficialSite, revokeCoverObjectUrl]);
+
+  useMobileOverlay(isOpen);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -335,7 +338,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[1150] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150 app-region-no-drag"
+      className="memento-sheet-viewport fixed inset-0 z-[1150] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm animate-in fade-in duration-150 app-region-no-drag"
       onClick={() => {
         if (!loading) onClose();
       }}
@@ -344,8 +347,8 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
         role="dialog"
         aria-modal="true"
         aria-label="多平台内容分发"
-        className="w-full max-w-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border-strong)] rounded-t-2xl sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]"
-        style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
+        data-sheet-panel=""
+        className="w-full max-w-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border-strong)] rounded-t-2xl sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-full sm:max-h-[92dvh]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="sm:hidden flex justify-center pt-2.5 pb-1 shrink-0">

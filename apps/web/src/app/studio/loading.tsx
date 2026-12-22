@@ -4,7 +4,7 @@ export default function StudioLoading() {
   return (
     <div
       aria-busy="true"
-      className="w-full max-w-7xl mx-auto min-w-0 overflow-x-hidden px-3 sm:px-5 py-4 flex flex-col gap-4"
+      className="w-full max-w-6xl mx-auto min-w-0 overflow-x-hidden px-3 sm:px-5 py-4 flex flex-col gap-4"
     >
       {/* Top bar & project selector */}
       <div className="flex flex-wrap items-center justify-between gap-3 min-w-0">

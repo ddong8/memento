@@ -131,7 +131,7 @@ export function AvatarStageHud({
           <button
             type="button"
             onClick={onOpenAvatarCustomizer}
-            className="flex items-center gap-1.5 sm:gap-2 bg-black/70 hover:bg-black/90 backdrop-blur-xl px-2 sm:px-3 py-1 rounded-full border border-white/20 shadow-xl cursor-pointer transition-all hover:scale-102 group text-left min-w-0"
+            className="memento-touch-target flex items-center gap-1.5 sm:gap-2 bg-black/70 hover:bg-black/90 backdrop-blur-xl px-2 sm:px-3 py-1 rounded-full border border-white/20 shadow-xl cursor-pointer transition-all hover:scale-102 group text-left min-w-0"
             style={{
               borderColor: avatarSettings?.theme_color ? `${avatarSettings.theme_color}60` : undefined,
             }}
@@ -167,7 +167,7 @@ export function AvatarStageHud({
             <button
               type="button"
               onClick={onOpenAvatarCustomizer}
-              className="hidden sm:flex px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-mono font-medium transition-all backdrop-blur-md border bg-purple-950/40 border-purple-500/40 text-purple-300 hover:bg-purple-900/60 hover:text-white items-center gap-1 shadow-md cursor-pointer"
+              className="memento-touch-target hidden sm:flex px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-mono font-medium transition-all backdrop-blur-md border bg-purple-950/40 border-purple-500/40 text-purple-300 hover:bg-purple-900/60 hover:text-white items-center gap-1 shadow-md cursor-pointer"
               aria-label="定制或重塑数字孪生形象"
             >
               <Icon name="edit" size={12} />
@@ -178,7 +178,7 @@ export function AvatarStageHud({
           <button
             type="button"
             onClick={onToggleVoice}
-            className={`hidden sm:flex px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border items-center gap-1 cursor-pointer ${
+            className={`memento-touch-target hidden sm:flex px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border items-center gap-1 cursor-pointer ${
               isVoiceEnabled
                 ? "bg-[#10B981]/25 text-[#10B981] border-[#10B981]/40 shadow-xs"
                 : "bg-black/50 text-white/50 border-white/10 hover:text-white"
@@ -194,7 +194,7 @@ export function AvatarStageHud({
               type="button"
               onClick={onSparkEvolution}
               aria-label="激发今日心智进化共鸣"
-              className="px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border bg-[#F59E0B]/18 hover:bg-[#F59E0B]/28 text-[#F59E0B] border-[#F59E0B]/40 flex items-center gap-1 shadow-md cursor-pointer"
+              className="memento-touch-target px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border bg-[#F59E0B]/18 hover:bg-[#F59E0B]/28 text-[#F59E0B] border-[#F59E0B]/40 flex items-center gap-1 shadow-md cursor-pointer"
             >
               <Icon name="lightning" size={12} />
               <span className="hidden xl:inline">共鸣</span>
@@ -204,7 +204,7 @@ export function AvatarStageHud({
           <button
             type="button"
             onClick={onToggleRotate}
-            className={`px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border flex items-center gap-1 cursor-pointer ${
+            className={`memento-touch-target px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border flex items-center gap-1 cursor-pointer ${
               isRotating
                 ? "bg-[#A855F7]/30 text-[#C084FC] border-[#A855F7]/50"
                 : "bg-black/50 text-white/70 border-white/10 hover:bg-black/70 hover:text-white"
@@ -218,7 +218,7 @@ export function AvatarStageHud({
           <button
             type="button"
             onClick={onToggleViewMode}
-            className={`hidden sm:flex px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border items-center gap-1 cursor-pointer ${
+            className={`memento-touch-target hidden sm:flex px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border items-center gap-1 cursor-pointer ${
               viewMode === "close"
                 ? "bg-[#3B82F6]/30 text-[#93C5FD] border-[#3B82F6]/50 shadow-xs"
                 : "bg-black/50 text-white/70 border-white/10 hover:bg-black/70 hover:text-white"
@@ -233,7 +233,7 @@ export function AvatarStageHud({
             <button
               type="button"
               onClick={onToggle3D}
-              className="px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-semibold transition-all backdrop-blur-md border bg-white/10 hover:bg-white/20 text-white/90 border-white/20 flex items-center gap-1 shadow-md active:scale-95 cursor-pointer"
+              className="memento-touch-target px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-semibold transition-all backdrop-blur-md border bg-white/10 hover:bg-white/20 text-white/90 border-white/20 flex items-center gap-1 shadow-md active:scale-95 cursor-pointer"
               aria-label="切换为 2D 轻量立绘"
             >
               <Icon name="image" size={12} />
@@ -245,7 +245,7 @@ export function AvatarStageHud({
             <button
               type="button"
               onClick={onToggleCollapse}
-              className="h-8 sm:h-auto px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-black/70 hover:bg-black/90 backdrop-blur-md border border-white/20 text-white flex items-center gap-1 shadow-md transition-all active:scale-95 cursor-pointer"
+              className="memento-touch-target h-8 sm:h-auto px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-black/70 hover:bg-black/90 backdrop-blur-md border border-white/20 text-white flex items-center gap-1 shadow-md transition-all active:scale-95 cursor-pointer"
               aria-label={isPanelCollapsed ? "打开右侧管理面板" : "3D 铺满整屏"}
             >
               <Icon name={isPanelCollapsed ? "sidebar" : "maximize"} size={12} />
@@ -258,7 +258,7 @@ export function AvatarStageHud({
             <button
               type="button"
               onClick={onToggleFullscreen}
-              className="hidden sm:inline-flex p-1.5 rounded-xl text-white/80 bg-black/65 hover:bg-black/90 backdrop-blur-md border border-white/20 hover:text-white shadow-md transition-all cursor-pointer"
+              className="memento-touch-target hidden sm:inline-flex p-1.5 rounded-xl text-white/80 bg-black/65 hover:bg-black/90 backdrop-blur-md border border-white/20 hover:text-white shadow-md transition-all cursor-pointer"
               aria-label="物理全屏"
             >
               <Icon name="command" size={12} />
@@ -305,7 +305,7 @@ export function AvatarStageHud({
           <button
             type="button"
             onClick={() => onSelectDimension("all")}
-            className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-all shrink-0 border cursor-pointer ${
+            className={`memento-touch-target px-3 py-1.5 rounded-xl text-xs font-medium transition-all shrink-0 border cursor-pointer ${
               activeDimension === "all"
                 ? "bg-[#8B5CF6] text-white border-[#8B5CF6] shadow-md font-semibold"
                 : "border-transparent text-white/70 hover:text-white hover:bg-white/10"
@@ -321,7 +321,7 @@ export function AvatarStageHud({
                 key={dim.id}
                 type="button"
                 onClick={() => onSelectDimension(dim.id)}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all shrink-0 border flex items-center gap-1.5 cursor-pointer ${
+                className={`memento-touch-target px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all shrink-0 border flex items-center gap-1.5 cursor-pointer ${
                   isSelected
                     ? "text-white shadow-md font-semibold"
                     : "border-transparent text-white/70 hover:text-white hover:bg-white/10"

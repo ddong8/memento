@@ -164,22 +164,23 @@ interface TopBarProps {
   title: ReactNode;
   subtitle?: ReactNode;
   right?: ReactNode;
+  /** Keep the <h1> visible on <md mobile screens (for standalone/public/detail pages where Header lacks this specific title). */
+  keepMobileTitle?: boolean;
 }
 
-export function TopBar({ title, subtitle, right }: TopBarProps) {
+export function TopBar({ title, subtitle, right, keepMobileTitle = false }: TopBarProps) {
+  const hideEntireBarOnMobile = !keepMobileTitle && !subtitle && !right;
   return (
     <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        padding: "8px 0 18px",
-        gap: 14,
-        flexWrap: "wrap",
-      }}
+      className={[
+        hideEntireBarOnMobile ? "hidden md:flex" : "flex",
+        keepMobileTitle ? "pt-2 pb-[18px]" : "pt-0 pb-3 md:pt-2 md:pb-[18px]",
+        "items-center justify-between gap-3 sm:gap-3.5 flex-wrap",
+      ].join(" ")}
     >
-      <div style={{ minWidth: 0, flex: "1 1 200px" }}>
+      <div className={!keepMobileTitle && !subtitle ? "hidden md:block min-w-0 flex-1 basis-[200px]" : "min-w-0 flex-1 basis-[200px]"}>
         <h1
+          className={keepMobileTitle ? "min-w-0" : "hidden md:block min-w-0"}
           style={{
             margin: 0,
             fontSize: "clamp(19px, 2.2vw, 24px)",
@@ -193,8 +194,8 @@ export function TopBar({ title, subtitle, right }: TopBarProps) {
         </h1>
         {subtitle && (
           <p
+            className={keepMobileTitle ? "mt-1 mb-0 min-w-0 break-words" : "mt-0 md:mt-1 mb-0 min-w-0 break-words"}
             style={{
-              margin: "4px 0 0",
               fontSize: 13,
               color: "var(--aurora-fg3)",
               letterSpacing: "-0.005em",

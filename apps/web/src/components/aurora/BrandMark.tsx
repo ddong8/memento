@@ -77,43 +77,32 @@ const BRAND_PATHS: Record<BrandId, DrawFn> = {
     />
   ),
   antigravity: (fill, uid, colored) => {
-    /* Official Google DeepMind Antigravity multi-color rainbow arch */
+    /* Official Google DeepMind Antigravity multi-color arch — crisp clipped geometric paths (no blur filter) */
+    const archPath =
+      "M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z";
     if (colored || (fill !== "#fff" && fill !== "currentColor")) {
-      const maskId = `ag-mask-${uid}`;
-      const blurId = `ag-blur-${uid}`;
+      const clipId = `ag-clip-${uid}`;
       return (
         <g>
-          <mask id={maskId} maskUnits="userSpaceOnUse" width="24" height="24" x="0" y="0">
-            <path
-              d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z"
-              fill="#fff"
-            />
-          </mask>
-          <g mask={`url(#${maskId})`}>
+          <defs>
+            <clipPath id={clipId}>
+              <path d={archPath} />
+            </clipPath>
+          </defs>
+          <g clipPath={`url(#${clipId})`}>
             {/* Base Google Blue */}
             <rect width="24" height="24" fill="#3186FF" />
             {/* Google Green on Left Flank */}
-            <circle cx="1" cy="9" r="7" fill="#00B95C" filter={`url(#${blurId})`} />
-            {/* Google Yellow at Apex */}
-            <circle cx="9" cy="0" r="6" fill="#FBBC04" filter={`url(#${blurId})`} />
+            <path d="M0 9.5C3.8 9.2 7.2 12.4 7.8 17.6L7 24H0V9.5Z" fill="#00B95C" />
+            {/* Google Yellow at Upper-Left Apex */}
+            <path d="M4.5 0H12.4L10.8 11.4C8.1 11.6 5.6 10.6 3.8 9.2L4.5 0Z" fill="#FBBC04" />
             {/* Google Red on Right Flank */}
-            <circle cx="21" cy="7" r="7" fill="#FC413D" filter={`url(#${blurId})`} />
+            <path d="M12.2 0H24V15.5C19.6 14.5 15.2 11.8 12.2 7.8V0Z" fill="#FC413D" />
           </g>
-          <defs>
-            <filter id={blurId} x="-50%" y="-50%" width="200%" height="200%">
-              <feGaussianBlur stdDeviation="3.2" />
-            </filter>
-          </defs>
         </g>
       );
     }
-    return (
-      <path
-        fill={fill}
-        fillRule="evenodd"
-        d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z"
-      />
-    );
+    return <path fill={fill} fillRule="evenodd" d={archPath} />;
   },
   workbuddy: (fill, uid, colored) => {
     /* Official Tencent WorkBuddy cat-visor mascot extracted from WorkBuddy.app */

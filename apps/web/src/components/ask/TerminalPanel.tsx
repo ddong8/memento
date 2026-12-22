@@ -57,10 +57,13 @@ export function TerminalPanel({ deviceId, cwd, isZh }: { deviceId: string; cwd: 
     (async () => {
       const [{ Terminal }, { FitAddon }] = await Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit")]);
       if (disposed || !hostRef.current) return;
-      const dark = document.documentElement.getAttribute("data-theme") === "dark";
-      const resolvedMono =
-        getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim() ||
-        "var(--font-mono)";
+      const styles = getComputedStyle(document.documentElement);
+      const cssVar = (name: string, fallback: string) => styles.getPropertyValue(name).trim() || fallback;
+      const resolvedMono = cssVar("--font-mono", "var(--font-mono)");
+      const codeBg = cssVar("--aurora-code-bg", "#111827");
+      const codeFg = cssVar("--aurora-code-fg", "#F5F5F2");
+      const accent = cssVar("--aurora-accent", "#2563EB");
+      const selectionBg = cssVar("--aurora-accent-soft", "rgba(37, 99, 235, 0.25)");
       const term = new Terminal({
         fontFamily: resolvedMono,
         fontSize: 12.5,
@@ -68,9 +71,12 @@ export function TerminalPanel({ deviceId, cwd, isZh }: { deviceId: string; cwd: 
         cursorBlink: true,
         scrollback: 5000,
         allowProposedApi: false,
-        theme: dark
-          ? { background: "#101018", foreground: "#E4E1F4", cursor: "#C4B5FD", selectionBackground: "#6D28D955" }
-          : { background: "#FBFBFD", foreground: "#1F1B2E", cursor: "#6D28D9", selectionBackground: "#6D28D933" },
+        theme: {
+          background: codeBg,
+          foreground: codeFg,
+          cursor: accent,
+          selectionBackground: selectionBg,
+        },
       });
       const fit = new FitAddon();
       term.loadAddon(fit);
@@ -188,7 +194,7 @@ export function TerminalPanel({ deviceId, cwd, isZh }: { deviceId: string; cwd: 
           {status === "connecting" ? (isZh ? "连接中…" : "Connecting…") : status === "ready" ? (isZh ? "已连接" : "Connected") : status === "exited" ? (isZh ? "已退出" : "Exited") : (isZh ? "出错" : "Error")}
         </span>
         {status === "ready" ? (
-          <button type="button" onClick={() => void closeShell()} className="shrink-0 px-2 py-0.5 rounded-md border border-[var(--aurora-border)] hover:text-[#EF4444] cursor-pointer">
+          <button type="button" onClick={() => void closeShell()} className="shrink-0 px-2 py-0.5 rounded-md border border-[var(--aurora-border)] hover:text-[var(--aurora-danger)] cursor-pointer">
             {isZh ? "关闭终端" : "Close"}
           </button>
         ) : status !== "connecting" ? (
@@ -197,8 +203,8 @@ export function TerminalPanel({ deviceId, cwd, isZh }: { deviceId: string; cwd: 
           </button>
         ) : null}
       </div>
-      {error && <div className="px-3 py-2 text-[12px] text-[#EF4444] break-words">{error}</div>}
-      <div ref={hostRef} className="flex-1 min-h-[260px] px-2 py-1.5 overflow-hidden" style={{ background: "var(--aurora-surface-mute)", fontFamily: "var(--font-mono)" }} />
+      {error && <div className="px-3 py-2 text-[12px] text-[var(--aurora-danger)] break-words">{error}</div>}
+      <div ref={hostRef} className="flex-1 min-h-[260px] px-2 py-1.5 overflow-hidden" style={{ background: "var(--aurora-code-bg)", color: "var(--aurora-code-fg)", fontFamily: "var(--font-mono)" }} />
     </div>
   );
 }

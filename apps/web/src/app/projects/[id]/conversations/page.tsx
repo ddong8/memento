@@ -10,7 +10,7 @@ import { useI18n } from "@/lib/i18n";
 import { ChatBubble } from "@/components/viewers/ConversationViewer";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import { Icon } from "@/components/aurora/Icon";
-import { Btn, TopBar } from "@/components/aurora/primitives";
+import { Btn, Glass, Skeleton, TopBar } from "@/components/aurora/primitives";
 import { useProgressiveCount } from "@/lib/use-progressive";
 
 interface Message {
@@ -145,11 +145,32 @@ export default function ProjectConversationsPage() {
   }, [sessions, budget]);
 
   if (!data && loading) {
-    return <div style={{ color: "var(--aurora-fg4)", textAlign: "center", marginTop: 80 }}>{t.loading}</div>;
+    return (
+      <div className="max-w-4xl mx-auto pb-12 space-y-4 py-2" aria-busy="true" aria-label={t.loading}>
+        <Skeleton width={200} height={14} radius={6} />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-2 flex-1 min-w-0">
+            <Skeleton width={240} height={24} radius={8} />
+            <Skeleton width="66%" height={13} radius={6} />
+          </div>
+          <Skeleton width={96} height={32} radius={10} />
+        </div>
+        {[0, 1, 2, 3].map((i) => (
+          <Glass key={i} padding={16} radius={16} className="space-y-2.5">
+            <div className="flex items-center gap-2">
+              <Skeleton width={56} height={18} radius={999} />
+              <Skeleton width={88} height={12} radius={6} />
+            </div>
+            <Skeleton width="92%" height={14} radius={6} />
+            <Skeleton width={`${64 + (i % 3) * 10}%`} height={14} radius={6} />
+          </Glass>
+        ))}
+      </div>
+    );
   }
 
   return (
-    <div className="max-w-3xl mx-auto pb-12">
+    <div className="max-w-4xl mx-auto pb-12">
       <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--aurora-fg4)", marginBottom: 8 }}>
         <Link href="/projects" style={{ color: "var(--aurora-fg4)" }}>{t.projects}</Link>
         <Icon name="chevron_right" size={12} />
@@ -162,8 +183,13 @@ export default function ProjectConversationsPage() {
         <span style={{ color: "var(--aurora-fg3)" }}>{t.conversations}</span>
       </div>
       <TopBar
+        keepMobileTitle
         title={`${data?.project?.title || ""} · ${t.conversations}`}
-        subtitle={`${data?.project?.source_path || ""} · ${locale === "zh-CN" ? `${data?.total_sessions || 0} 个会话` : `${data?.total_sessions || 0} sessions`}`}
+        subtitle={
+          <span className="block break-all min-w-0">
+            {`${data?.project?.source_path || ""} · ${locale === "zh-CN" ? `${data?.total_sessions || 0} 个会话` : `${data?.total_sessions || 0} sessions`}`}
+          </span>
+        }
         right={
           <Btn variant="glass" size="sm" icon={order === "asc" ? "arrow_up" : "arrow_down"}
                onClick={toggleOrder}>

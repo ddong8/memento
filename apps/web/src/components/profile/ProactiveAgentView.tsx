@@ -338,7 +338,7 @@ export function ProactiveAgentView() {
                     }}
                   >
                     <span
-                      className={`w-1.5 h-1.5 rounded-full ${settings.enabled ? "bg-emerald-500 animate-pulse" : "bg-neutral-400"}`}
+                      className={`w-1.5 h-1.5 rounded-full ${settings.enabled ? "bg-[var(--aurora-success)] animate-pulse" : "bg-[var(--aurora-fg4)]"}`}
                     />
                     {settings.enabled ? "全天候实时守护中" : "已休眠待命"}
                   </span>

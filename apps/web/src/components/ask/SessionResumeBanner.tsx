@@ -83,6 +83,8 @@ export function SessionResumeBanner({
   const cost = knownCost || activeSession?.resume || null;
   const sizeText = cost ? formatContextTokens(cost.context_tokens, isZh) : "";
   const costNotes = resumeCostNotes(cost, compactMode, isZh);
+  const legacyVhFallback = { maxHeight: "min(170px, 25vh)" } as const;
+  const supportsDvh = typeof CSS === "undefined" || typeof CSS.supports !== "function" || CSS.supports("height", "25dvh");
 
   return (
     <div style={{ marginBottom: 10 }}>
@@ -93,16 +95,16 @@ export function SessionResumeBanner({
           justifyContent: "space-between",
           gap: 8,
           padding: "6px 12px",
-          background: compactMode ? "rgba(16, 185, 129, 0.08)" : "var(--aurora-accent-soft)",
-          border: `1px solid ${compactMode ? "rgba(16, 185, 129, 0.5)" : "color-mix(in srgb, var(--aurora-accent) 28%, var(--aurora-border))"}`,
+          background: compactMode ? "var(--aurora-success-soft)" : "var(--aurora-accent-soft)",
+          border: `1px solid ${compactMode ? "color-mix(in srgb, var(--aurora-success) 48%, transparent)" : "color-mix(in srgb, var(--aurora-accent) 28%, var(--aurora-border))"}`,
           borderRadius: showContext || costNotes.length > 0 ? "10px 10px 0 0" : 10,
           fontSize: 12,
           color: "var(--aurora-fg1)",
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, overflow: "hidden" }}>
-          <Icon name={compactMode ? "sparkles" : "clock"} size={14} style={{ color: compactMode ? "#10b981" : "var(--aurora-accent)", flexShrink: 0 }} />
-          <span style={{ fontWeight: 600, color: compactMode ? "#10b981" : "var(--aurora-accent)", flexShrink: 0 }}>
+          <Icon name={compactMode ? "sparkles" : "clock"} size={14} style={{ color: compactMode ? "var(--aurora-success)" : "var(--aurora-accent)", flexShrink: 0 }} />
+          <span style={{ fontWeight: 600, color: compactMode ? "var(--aurora-success)" : "var(--aurora-accent)", flexShrink: 0 }}>
             {compactMode ? (isZh ? "智能瘦身续接:" : "Compact resume:") : picked ? (isZh ? "续接历史会话:" : "Resuming session:") : (isZh ? "本对话的会话:" : "This conversation's session:")}
           </span>
           <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--aurora-fg2)", fontWeight: 500 }}>
@@ -165,10 +167,10 @@ export function SessionResumeBanner({
         <div
           style={{
             padding: "6px 12px",
-            background: compactMode ? "rgba(16, 185, 129, 0.05)" : "rgba(245, 158, 11, 0.08)",
-            borderLeft: `1px solid ${compactMode ? "rgba(16, 185, 129, 0.5)" : "color-mix(in srgb, var(--aurora-accent) 28%, var(--aurora-border))"}`,
-            borderRight: `1px solid ${compactMode ? "rgba(16, 185, 129, 0.5)" : "color-mix(in srgb, var(--aurora-accent) 28%, var(--aurora-border))"}`,
-            borderBottom: showContext ? "none" : `1px solid ${compactMode ? "rgba(16, 185, 129, 0.5)" : "color-mix(in srgb, var(--aurora-accent) 28%, var(--aurora-border))"}`,
+            background: compactMode ? "var(--aurora-success-soft)" : "var(--aurora-warn-soft)",
+            borderLeft: `1px solid ${compactMode ? "color-mix(in srgb, var(--aurora-success) 48%, transparent)" : "color-mix(in srgb, var(--aurora-accent) 28%, var(--aurora-border))"}`,
+            borderRight: `1px solid ${compactMode ? "color-mix(in srgb, var(--aurora-success) 48%, transparent)" : "color-mix(in srgb, var(--aurora-accent) 28%, var(--aurora-border))"}`,
+            borderBottom: showContext ? "none" : `1px solid ${compactMode ? "color-mix(in srgb, var(--aurora-success) 48%, transparent)" : "color-mix(in srgb, var(--aurora-accent) 28%, var(--aurora-border))"}`,
             borderRadius: showContext ? 0 : "0 0 10px 10px",
             fontSize: 11.5,
             lineHeight: 1.6,
@@ -241,7 +243,7 @@ export function SessionResumeBanner({
               display: "flex",
               flexDirection: "column",
               gap: 6,
-              maxHeight: "min(170px, 25vh)",
+              ...(supportsDvh ? { maxHeight: "min(170px, 25dvh)" } : legacyVhFallback),
               overflowY: "auto",
               overscrollBehavior: "contain",
               WebkitOverflowScrolling: "touch",

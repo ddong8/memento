@@ -6,6 +6,8 @@ import { authFetch, getApiBase } from "@/lib/api-client";
 import { timeAgo } from "@/lib/constants";
 import { Btn, Chip, Glass } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
+import { useSheetViewport } from "@/hooks/useSheetViewport";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { useVisibilityPoll } from "@/hooks/useVisibilityPoll";
 
 /**
@@ -80,6 +82,8 @@ export function ExcludeProjectDialog({
   const [preview, setPreview] = useState<ExclusionPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const sheet = useSheetViewport(open);
+  useMobileOverlay(open);
 
   const reqKey = open && name.trim() ? name : "";
   const [prevReqKey, setPrevReqKey] = useState(reqKey);
@@ -127,17 +131,22 @@ export function ExcludeProjectDialog({
 
   return createPortal(
     <div
+      ref={sheet}
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-[1000] flex items-end justify-center p-0 sm:items-center sm:p-6"
+      className="memento-sheet-viewport fixed inset-0 z-[1000] flex items-end justify-center sm:items-center app-region-no-drag"
       style={{ background: "rgba(10, 10, 18, 0.45)", backdropFilter: "blur(4px)" }}
       onClick={() => !busy && onClose()}
     >
       <div
-        className="w-full max-w-md rounded-t-2xl p-5 sm:rounded-2xl sm:p-6"
+        data-sheet-panel
+        className="w-full max-h-full max-w-md rounded-t-2xl p-5 sm:rounded-2xl sm:p-6 overflow-y-auto overscroll-contain"
         style={{ background: "var(--aurora-surface-solid)", border: "1px solid var(--aurora-border)", boxShadow: "0 24px 60px -20px rgba(0,0,0,0.35)" }}
         onClick={(e) => e.stopPropagation()}
       >
+        <div className="sm:hidden flex justify-center -mt-1 mb-3">
+          <div className="h-1 w-9 rounded-full" style={{ background: "var(--aurora-border-strong)" }} />
+        </div>
         <div className="flex items-start gap-3">
           <div
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"

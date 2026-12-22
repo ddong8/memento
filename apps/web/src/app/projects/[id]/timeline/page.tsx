@@ -12,7 +12,7 @@ import { useI18n } from "@/lib/i18n";
 import { ChatBubble } from "@/components/viewers/ConversationViewer";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import { Icon } from "@/components/aurora/Icon";
-import { Btn, TopBar } from "@/components/aurora/primitives";
+import { Btn, Glass, Skeleton, TopBar } from "@/components/aurora/primitives";
 
 const ShareModal = dynamic(
   () => import("@/components/ShareModal").then((m) => m.ShareModal),
@@ -122,7 +122,31 @@ export default function ProjectTimelinePage() {
   };
 
   if (!data && loading) {
-    return <div style={{ color: "var(--aurora-fg4)", textAlign: "center", marginTop: 80 }}>{t.loading}</div>;
+    return (
+      <div className="max-w-4xl mx-auto pb-12 space-y-4 py-2" aria-busy="true" aria-label={t.loading}>
+        <Skeleton width={160} height={14} radius={6} />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-2 flex-1 min-w-0">
+            <Skeleton width={220} height={24} radius={8} />
+            <Skeleton width="68%" height={13} radius={6} />
+          </div>
+          <div className="flex gap-2">
+            <Skeleton width={76} height={32} radius={10} />
+            <Skeleton width={92} height={32} radius={10} />
+          </div>
+        </div>
+        {[0, 1, 2].map((i) => (
+          <Glass key={i} padding={18} radius={18} className="space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <Skeleton width="48%" height={16} radius={6} />
+              <Skeleton width={88} height={12} radius={6} />
+            </div>
+            <Skeleton width="90%" height={13} radius={6} />
+            <Skeleton width="72%" height={13} radius={6} />
+          </Glass>
+        ))}
+      </div>
+    );
   }
 
   return (
@@ -137,8 +161,13 @@ export default function ProjectTimelinePage() {
         )}
       </div>
       <TopBar
+        keepMobileTitle
         title={data?.project?.title || ""}
-        subtitle={`${data?.project?.source_path || ""} · ${data?.total_sessions || 0}`}
+        subtitle={
+          <span className="block break-all min-w-0">
+            {`${data?.project?.source_path || ""} · ${data?.total_sessions || 0}`}
+          </span>
+        }
         right={
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <Btn variant="glass" size="sm" icon="link" onClick={() => setShareOpen(true)}>

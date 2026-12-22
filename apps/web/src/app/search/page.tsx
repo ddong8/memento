@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 
 function SearchSkeleton() {
   return (
-    <div aria-busy="true" className="w-full max-w-5xl mx-auto min-w-0 overflow-x-hidden py-4 space-y-4">
+    <div aria-busy="true" className="w-full max-w-6xl mx-auto min-w-0 overflow-x-hidden py-4 space-y-4">
       <Skeleton width={160} height={24} radius={8} />
       <Skeleton width="100%" height={42} radius={12} />
       <Skeleton width="100%" height={120} radius={18} />

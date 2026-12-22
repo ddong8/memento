@@ -130,10 +130,25 @@ describe("AskTopBar button placement", () => {
     });
 
     expect(host.querySelector(".ask-topbar-inner")).not.toBeNull();
-    expect(host.querySelector(".askbar-show-1160")).not.toBeNull();
-    expect(host.querySelector(".askbar-only-lt-1160")).not.toBeNull();
+    expect(host.querySelector(".askbar-show-520")).not.toBeNull();
+    expect(host.querySelector(".askbar-show-680")).not.toBeNull();
+    expect(host.querySelector(".askbar-show-860")).not.toBeNull();
+    expect(host.querySelector(".askbar-show-1020")).not.toBeNull();
     expect(host.innerHTML).not.toContain("hidden xl:flex");
     expect(host.innerHTML).not.toContain("block xl:hidden");
+
+    // Secondary actions (handoff, multi-select, export, share) live cleanly in the More menu
+    const moreBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+      b.getAttribute("aria-label")?.includes("更多"),
+    );
+    expect(moreBtn).toBeDefined();
+    await act(async () => {
+      moreBtn?.click();
+    });
+    const dropdownText = host.querySelector(".animate-in")?.textContent ?? "";
+    expect(dropdownText).toContain("移交");
+    expect(dropdownText).toContain("导出");
+    expect(dropdownText).toContain("分享");
 
     // 2) Render HistoryDrawer & SourcesDrawer -> both mark top header with data-window-controls-top for Windows caption clearance
     await act(async () => {

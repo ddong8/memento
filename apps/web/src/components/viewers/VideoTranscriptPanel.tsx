@@ -27,7 +27,7 @@ export function VideoTranscriptPanel({
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className="absolute inset-y-0 right-0 w-80 max-w-[85%] z-35 bg-gray-950/95 border-l border-white/15 backdrop-blur-xl flex flex-col shadow-2xl animate-in slide-in-from-right duration-300"
+      className="absolute inset-y-0 right-0 w-80 max-w-[85%] z-35 bg-[rgba(15,18,28,0.94)] border-l border-white/15 backdrop-blur-xl flex flex-col shadow-2xl animate-in slide-in-from-right duration-300"
     >
       <div className="flex items-center justify-between px-3.5 py-3 border-b border-white/10 shrink-0">
         <div className="flex items-center gap-2 text-white">

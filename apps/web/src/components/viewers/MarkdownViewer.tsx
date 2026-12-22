@@ -27,8 +27,10 @@ import {
 } from "./markdown/sanitize";
 import {
   advanceStreamingMarkdownNormalization,
+  normalizeMarkdownContent,
   normalizePlainMarkdownProse,
   splitMarkdownBlocksForStreaming,
+  type NormalizeMarkdownOptions,
   type StreamingMarkdownNormState,
 } from "./markdown/normalize";
 import { buildMarkdownComponents } from "./markdown/components";
@@ -40,8 +42,11 @@ export {
   loadRawSanitize,
   loadHighlight,
   loadRehypeExtras,
+  normalizeMarkdownContent,
+  normalizePlainMarkdownProse,
   splitMarkdownBlocksForStreaming,
   advanceStreamingMarkdownNormalization,
+  type NormalizeMarkdownOptions,
 };
 
 interface MarkdownViewerProps {
@@ -52,6 +57,8 @@ interface MarkdownViewerProps {
   /** Inherit font-size from parent container instead of forcing 14px/13px. */
   inheritFontSize?: boolean;
   isStreaming?: boolean;
+  /** Strip `**bold**` markers in prose (default `true` for chat replies; `false` for docs/WeChat/blueprint previews). */
+  stripBoldMarkers?: boolean;
   /** The folder of the file this Markdown is from: its relative links and pictures are resolved against it. */
   baseDir?: string | null;
 }
@@ -115,18 +122,6 @@ function useMathPlugins(needed: boolean): MathPlugins | null {
   return needed ? (loaded ?? mathPlugins) : null;
 }
 
-function normalizeMarkdownContent(content: string, isStreaming = false): { content: string; hasMath: boolean } {
-  if (!content) return { content: "", hasMath: false };
-  // 保护主线程：若单篇文本超过 80,000 字符（~2000行），跳过昂贵的多次正则全量扫描；
-  // 线性 O(n) 公式识别在 1,000,000 字符内保持可用，确保长篇数学/科研文档中的 LaTeX 公式也能正常排版。
-  if (content.length > 80_000) {
-    if (content.length > 1_000_000) return { content, hasMath: false };
-    return prepareMarkdownWithMath(content, (s) => s, { isStreaming });
-  }
-  const sanitized = stripTransientStatusPrefix(content);
-  return prepareMarkdownWithMath(sanitized, normalizePlainMarkdownProse, { isStreaming });
-}
-
 const MemoMarkdownBlock = memo(function MemoMarkdownBlock({
   block,
   remarkPlugins,
@@ -159,6 +154,7 @@ const MarkdownViewerInner = memo(function MarkdownViewerInner({
   compactText = false,
   inheritFontSize = false,
   isStreaming = false,
+  stripBoldMarkers = true,
   baseDir = null,
 }: MarkdownViewerProps) {
   const { t } = useI18n();
@@ -169,9 +165,21 @@ const MarkdownViewerInner = memo(function MarkdownViewerInner({
   // eslint-disable-next-line react-hooks/refs
   renderedVideosRef.current.clear();
 
+  const normalizePlain = useMemo(
+    () =>
+      stripBoldMarkers
+        ? normalizePlainMarkdownProse
+        : (s: string) => normalizePlainMarkdownProse(s, { stripBoldMarkers: false }),
+    [stripBoldMarkers],
+  );
+  const normalizePlainRef = useRef(normalizePlain);
+  useEffect(() => {
+    normalizePlainRef.current = normalizePlain;
+  }, [normalizePlain]);
+
   // 流式渲染节流 + 增量块缓存：50ms 节流期间仅对末尾活跃块执行正则与公式归一化，已闭合前置块直接复用缓存
   const [streamingNorm, setStreamingNorm] = useState<StreamingMarkdownNormState | null>(() =>
-    isStreaming ? advanceStreamingMarkdownNormalization(null, content) : null,
+    isStreaming ? advanceStreamingMarkdownNormalization(null, content, normalizePlain) : null,
   );
   const pendingContentRef = useRef<string>(content);
   const throttleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -189,7 +197,9 @@ const MarkdownViewerInner = memo(function MarkdownViewerInner({
     if (!throttleTimerRef.current) {
       throttleTimerRef.current = setTimeout(() => {
         throttleTimerRef.current = null;
-        setStreamingNorm((prev) => advanceStreamingMarkdownNormalization(prev, pendingContentRef.current));
+        setStreamingNorm((prev) =>
+          advanceStreamingMarkdownNormalization(prev, pendingContentRef.current, normalizePlainRef.current),
+        );
       }, 50);
     }
   }, [content, isStreaming]);
@@ -202,13 +212,19 @@ const MarkdownViewerInner = memo(function MarkdownViewerInner({
     };
   }, []);
 
-  const staticNormalized = useMemo(
-    () => (isStreaming ? null : normalizeMarkdownContent(content, false)),
-    [content, isStreaming],
-  );
+  const staticNormalized = useMemo(() => {
+    if (isStreaming) return null;
+    if (!content) return { content: "", hasMath: false };
+    if (content.length > 80_000) {
+      if (content.length > 1_000_000) return { content, hasMath: false };
+      return prepareMarkdownWithMath(content, (s) => s, { isStreaming: false });
+    }
+    const sanitized = stripTransientStatusPrefix(content);
+    return prepareMarkdownWithMath(sanitized, normalizePlain, { isStreaming: false });
+  }, [content, isStreaming, normalizePlain]);
   const fallbackStreaming = useMemo(
-    () => (isStreaming && !streamingNorm ? advanceStreamingMarkdownNormalization(null, content) : null),
-    [content, isStreaming, streamingNorm],
+    () => (isStreaming && !streamingNorm ? advanceStreamingMarkdownNormalization(null, content, normalizePlain) : null),
+    [content, isStreaming, streamingNorm, normalizePlain],
   );
   const activeStreaming = isStreaming ? (streamingNorm ?? fallbackStreaming) : null;
   const formattedContent = staticNormalized ? staticNormalized.content : "";

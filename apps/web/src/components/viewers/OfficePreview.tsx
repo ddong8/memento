@@ -129,9 +129,16 @@ export function OfficePreview({ url, ext, fullscreen = false }: { url: string; e
 
 function DocxView({ doc, images, className }: { doc: DocxModel; images: Record<string, string>; className: string }) {
   return (
-    <div className={`w-full overflow-auto rounded-xl border border-[var(--aurora-border)] bg-neutral-100 ${className}`}>
-      <article className="mx-auto my-4 max-w-[760px] bg-white text-neutral-900 shadow-md px-6 sm:px-12 py-10 text-[14px] leading-[1.75] select-text">
-        {doc.blocks.length ? doc.blocks.map((b, i) => <DocBlockView key={i} block={b} images={images} />) : <p className="text-neutral-400">（空文档）</p>}
+    <div className={`w-full overflow-auto rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] ${className}`}>
+      <article
+        className="mx-auto my-4 max-w-[760px] shadow-md px-6 sm:px-12 py-10 text-[14px] leading-[1.75] select-text rounded-lg"
+        style={{ backgroundColor: "#FFFFFF", color: "#14121E" }}
+      >
+        {doc.blocks.length ? (
+          doc.blocks.map((b, i) => <DocBlockView key={i} block={b} images={images} />)
+        ) : (
+          <p style={{ color: "#64748B" }}>（空文档）</p>
+        )}
       </article>
     </div>
   );
@@ -162,7 +169,7 @@ function DocBlockView({ block, images }: { block: DocBlock; images: Record<strin
             {block.rows.map((row, r) => (
               <tr key={r}>
                 {row.map((cell, c) => (
-                  <td key={c} className="border border-neutral-300 px-2 py-1 align-top">
+                  <td key={c} className="border px-2 py-1 align-top" style={{ borderColor: "#CBD5E1" }}>
                     {cell.map((b, k) => (
                       <DocBlockView key={k} block={b} images={images} />
                     ))}
@@ -205,7 +212,7 @@ function DocBlockView({ block, images }: { block: DocBlock; images: Record<strin
   if (block.list) {
     return (
       <p className="my-1 flex gap-2" style={{ paddingLeft: `${block.list.level * 1.5 + 0.5}em`, ...align }}>
-        <span className="shrink-0 text-neutral-500">{block.list.ordered ? `${block.list.number ?? 1}.` : ["•", "◦", "▪"][block.list.level % 3]}</span>
+        <span className="shrink-0" style={{ color: "#64748B" }}>{block.list.ordered ? `${block.list.number ?? 1}.` : ["•", "◦", "▪"][block.list.level % 3]}</span>
         <span>{runs}</span>
       </p>
     );
@@ -221,7 +228,7 @@ function DocBlockView({ block, images }: { block: DocBlock; images: Record<strin
 
 function PptxView({ deck, images, className }: { deck: PptxModel; images: Record<string, string>; className: string }) {
   return (
-    <div className={`w-full overflow-auto rounded-xl border border-[var(--aurora-border)] bg-neutral-800/60 p-3 flex flex-col gap-4 ${className}`}>
+    <div className={`w-full overflow-auto rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] p-3 flex flex-col gap-4 ${className}`}>
       {deck.slides.length === 0 && <p className="text-center text-xs text-[var(--aurora-fg3)] py-8">（没有幻灯片）</p>}
       {deck.slides.map((s, i) => (
         <div key={i} className="flex flex-col gap-1.5">
@@ -264,12 +271,19 @@ function SlideShapeView({ shape, images, slideWidth }: { shape: SlideShape; imag
   if (shape.kind === "table") {
     return (
       <div style={{ ...pos, fontSize: pt(12), overflow: "hidden" }}>
-        <table className="w-full h-full border-collapse text-neutral-900">
+        <table className="w-full h-full border-collapse" style={{ color: "#14121E" }}>
           <tbody>
             {shape.rows.map((row, r) => (
               <tr key={r}>
                 {row.map((c, k) => (
-                  <td key={k} className={`border border-neutral-400 px-[0.4em] py-[0.2em] whitespace-pre-wrap ${r === 0 ? "font-semibold bg-neutral-100" : ""}`}>
+                  <td
+                    key={k}
+                    className={`border px-[0.4em] py-[0.2em] whitespace-pre-wrap ${r === 0 ? "font-semibold" : ""}`}
+                    style={{
+                      borderColor: "#94A3B8",
+                      backgroundColor: r === 0 ? "#F4F6FA" : undefined,
+                    }}
+                  >
                     {c}
                   </td>
                 ))}

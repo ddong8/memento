@@ -640,31 +640,35 @@ export function MarkdownDocViewer({
         <div className="flex justify-center py-4 px-2 bg-black/30 select-text overflow-hidden">
           {/* iPhone 16 Pro 机身模拟容器 — 强制浅色纸张 CSS 变量，避免深色模式下白纸白字 */}
           <div
-            className="w-full max-w-[375px] rounded-[48px] overflow-hidden border-[8px] border-slate-800 shadow-[0_25px_60px_-15px_rgba(0,0,0,0.7)] flex flex-col transition-all"
+            data-code-theme="light"
+            className="w-full max-w-[375px] rounded-[48px] overflow-hidden border-[8px] border-[#1E2433] shadow-[0_25px_60px_-15px_rgba(0,0,0,0.7)] flex flex-col transition-all"
             style={{
               backgroundColor: "#FFFFFF",
               color: "#14121E",
               "--aurora-fg1": "#14121E",
               "--aurora-fg2": "#3A354B",
               "--aurora-fg3": "#625C75",
-              "--aurora-fg4": "#746E88",
+              "--aurora-fg4": "#68627C",
               "--aurora-border": "rgba(24,18,42,0.1)",
               "--aurora-border-strong": "rgba(24,18,42,0.16)",
               "--aurora-chip": "rgba(24,18,42,0.05)",
               "--aurora-surface": "#FFFFFF",
               "--aurora-surface-solid": "#FFFFFF",
-              "--aurora-surface-mute": "#F8FAFC",
+              "--aurora-surface-mute": "#F4F6FA",
+              "--aurora-code-surface": "#ECEFF5",
+              "--aurora-code-bg": "#F4F6FA",
+              "--aurora-code-fg": "#1E2433",
               "--aurora-accent": activeTheme.color,
               "--aurora-accent-soft": `${activeTheme.color}18`,
             } as CSSProperties}
           >
             {/* 顶部灵动岛与状态栏 */}
-            <div className="pt-3 px-6 pb-2 bg-[#ffffff] flex items-center justify-between text-[11px] font-semibold text-[#14121E] select-none shrink-0">
+            <div className="pt-3 px-6 pb-2 bg-[var(--aurora-surface-solid)] flex items-center justify-between text-[11px] font-semibold text-[var(--aurora-fg1)] select-none shrink-0">
               <span className="font-mono">09:41</span>
               {/* 微灵动岛 */}
               <div className="w-24 h-5 bg-black rounded-full flex items-center justify-end pr-2 gap-1.5 shadow-sm">
                 <span className="w-2 h-2 rounded-full bg-emerald-500/80 animate-pulse" />
-                <span className="w-2.5 h-2.5 rounded-full bg-slate-900 border border-slate-800" />
+                <span className="w-2.5 h-2.5 rounded-full bg-[#141824] border border-[#242B3D]" />
               </div>
               <div className="flex items-center gap-1.5 text-xs">
                 <span>5G</span>
@@ -673,23 +677,23 @@ export function MarkdownDocViewer({
             </div>
 
             {/* 微信公众号文章顶部导航栏 */}
-            <div className="px-4 py-2 border-b border-black/5 flex items-center justify-between text-xs text-slate-800 select-none bg-[#ffffff] shrink-0">
+            <div className="px-4 py-2 border-b border-[var(--aurora-border)] flex items-center justify-between text-xs text-[var(--aurora-fg1)] select-none bg-[var(--aurora-surface-solid)] shrink-0">
               <div className="flex items-center gap-1 text-[#576b95] font-medium cursor-pointer">
                 <span>‹</span>
                 <span>公众号</span>
               </div>
-              <span className="font-semibold text-xs text-slate-900 truncate max-w-[160px]">
+              <span className="font-semibold text-xs text-[var(--aurora-fg1)] truncate max-w-[160px]">
                 Memento 心智体
               </span>
-              <span className="text-slate-500 tracking-widest font-bold">•••</span>
+              <span className="text-[var(--aurora-fg3)] tracking-widest font-bold">•••</span>
             </div>
 
             {/* 文章首部：大标题、作者、发布时间、原创标识 */}
-            <div className="px-5 pt-4 pb-2 bg-[#ffffff] text-left shrink-0">
-              <h1 className="text-xl font-bold leading-snug tracking-tight text-[#111111]">
+            <div className="px-5 pt-4 pb-2 bg-[var(--aurora-surface-solid)] text-left shrink-0">
+              <h1 className="text-xl font-bold leading-snug tracking-tight text-[var(--aurora-fg1)]">
                 {content.split("\n")[0].replace(/^[#\s]+/, "") || "公众号推文"}
               </h1>
-              <div className="text-[12px] text-slate-500 flex items-center gap-2 mt-3 flex-wrap">
+              <div className="text-[12px] text-[var(--aurora-fg3)] flex items-center gap-2 mt-3 flex-wrap">
                 <span className="font-medium text-[#576b95]">Memento</span>
                 <span>•</span>
                 <span>发表于北京</span>
@@ -700,7 +704,7 @@ export function MarkdownDocViewer({
             </div>
 
             {/* 微信公众号官方名片 / 关注条 */}
-            <div className="mx-5 my-2 p-2.5 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between">
+            <div className="mx-5 my-2 p-2.5 rounded-xl bg-[var(--aurora-surface-mute)] border border-[var(--aurora-border)] flex items-center justify-between">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div
                   className="w-9 h-9 rounded-full flex items-center justify-center text-white text-xs font-black shadow-sm shrink-0"
@@ -710,12 +714,12 @@ export function MarkdownDocViewer({
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
-                    <span className="font-semibold text-xs text-slate-900 truncate">Memento 官方</span>
+                    <span className="font-semibold text-xs text-[var(--aurora-fg1)] truncate">Memento 官方</span>
                     <span className="px-1 py-0.5 rounded text-[9px] bg-blue-50 text-blue-600 font-medium border border-blue-200/50">
                       认证
                     </span>
                   </div>
-                  <div className="text-[10.5px] text-slate-500 truncate">
+                  <div className="text-[10.5px] text-[var(--aurora-fg3)] truncate">
                     数字心智孪生体 · 仿生昼夜节律
                   </div>
                 </div>
@@ -789,13 +793,13 @@ export function MarkdownDocViewer({
                 "--aurora-chip": "rgba(24,18,42,0.05)",
               } as CSSProperties}
             >
-              <MarkdownViewer content={content} baseDir={docDir} />
+              <MarkdownViewer content={content} baseDir={docDir} stripBoldMarkers={false} />
             </div>
 
             {/* 微信底部互动工具栏 */}
-            <div className="px-5 py-3 border-t border-black/5 bg-[#fafafa] text-[11px] text-slate-500 flex items-center justify-between select-none shrink-0">
-              <span className="text-slate-400">阅读 10万+</span>
-              <div className="flex items-center gap-4 text-slate-700">
+            <div className="px-5 py-3 border-t border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] text-[11px] text-[var(--aurora-fg3)] flex items-center justify-between select-none shrink-0">
+              <span className="text-[var(--aurora-fg4)]">阅读 10万+</span>
+              <div className="flex items-center gap-4 text-[var(--aurora-fg2)]">
                 <span className="hover:text-emerald-600 cursor-pointer">分享 1,280</span>
                 <span className="hover:text-emerald-600 cursor-pointer">赞 3,540</span>
                 <span className="font-semibold text-emerald-600 flex items-center gap-0.5 cursor-pointer">
@@ -805,14 +809,14 @@ export function MarkdownDocViewer({
             </div>
 
             {/* iPhone 底部安全条 */}
-            <div className="h-4 bg-[#ffffff] flex items-center justify-center shrink-0">
-              <div className="w-32 h-1 bg-slate-300 rounded-full" />
+            <div className="h-4 bg-[var(--aurora-surface-solid)] flex items-center justify-center shrink-0">
+              <div className="w-32 h-1 bg-[var(--aurora-border-strong)] rounded-full" />
             </div>
           </div>
         </div>
       ) : (
         <div className="p-4 sm:p-5 bg-[var(--aurora-surface-solid)] overflow-x-hidden text-left">
-          <MarkdownViewer content={content} baseDir={docDir} />
+          <MarkdownViewer content={content} baseDir={docDir} stripBoldMarkers={false} />
         </div>
       )}
 

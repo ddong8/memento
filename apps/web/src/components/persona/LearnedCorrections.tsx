@@ -115,7 +115,7 @@ export default function LearnedCorrections({ topics, onChanged }: { topics: Obj[
           </div>
         )}
       </div>
-      {error && <p style={{ margin: "10px 0 0", fontSize: 12.5, color: "#DC2626" }}>{error}</p>}
+      {error && <p style={{ margin: "10px 0 0", fontSize: 12.5, color: "var(--aurora-danger)" }}>{error}</p>}
       {topics.map((topic) => {
         const id = str(topic.id);
         const times = typeof topic.times === "number" ? topic.times : 1;
@@ -125,7 +125,7 @@ export default function LearnedCorrections({ topics, onChanged }: { topics: Obj[
         return (
           <div key={id} style={{ padding: "14px 0 0", marginTop: 12, borderTop: "1px solid var(--aurora-border)" }}>
             <div style={{ fontSize: 14.5, fontWeight: 500, lineHeight: 1.5, color: "var(--aurora-fg1)" }}>{str(topic.statement)}</div>
-            <div style={{ fontSize: 12, marginTop: 4, color: times > 1 ? "#B45309" : "var(--aurora-fg3)" }}>
+            <div style={{ fontSize: 12, marginTop: 4, color: times > 1 ? "var(--aurora-warn)" : "var(--aurora-fg3)" }}>
               {[
                 fmt(p.saidTimes, { n: times }),
                 topic.last_at ? fmt(p.lastAt, { at: time(topic.last_at) }) : "",

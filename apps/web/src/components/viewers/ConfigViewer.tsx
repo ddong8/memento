@@ -11,7 +11,6 @@ import javascript from "highlight.js/lib/languages/javascript";
 import typescript from "highlight.js/lib/languages/typescript";
 import sql from "highlight.js/lib/languages/sql";
 import ini from "highlight.js/lib/languages/ini";
-import "highlight.js/styles/github-dark.min.css";
 
 hljs.registerLanguage("json", json);
 hljs.registerLanguage("yaml", yaml);
@@ -41,8 +40,8 @@ export default function ConfigViewer({ content, language }: { content: string; l
   const lang = LANG_MAP[language || ""] || language || "plaintext";
 
   return (
-    <div className="rounded-lg overflow-x-auto shadow-md">
-      <pre className="text-sm font-mono p-4 m-0 bg-[#1e1e1e] text-gray-100">
+    <div className="rounded-lg overflow-x-auto border border-[var(--aurora-border)] bg-[var(--aurora-code-bg)] shadow-xs">
+      <pre className="text-sm font-mono p-4 m-0 bg-[var(--aurora-code-bg)] text-[var(--aurora-code-fg)]">
         <code ref={codeRef} className={`language-${lang} hljs`}>
           {content}
         </code>

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useSheetViewport } from "@/hooks/useSheetViewport";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { Icon } from "@/components/aurora/Icon";
 
 export interface CustomSelectOption {
@@ -71,6 +72,7 @@ export function CustomSelect({
   const [query, setQuery] = useState("");
   const [isMobile, setIsMobile] = useState(false);
   const sheet = useSheetViewport(open && isMobile);
+  useMobileOverlay(open && isMobile);
   const [menuPos, setMenuPos] = useState<{ top: number; left: number; minWidth: number; openUp: boolean } | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);

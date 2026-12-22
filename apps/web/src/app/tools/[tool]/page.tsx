@@ -8,7 +8,7 @@ import { logWebDiag } from "@/lib/diag-log";
 import { useI18n, fmt } from "@/lib/i18n";
 import { useDevice } from "@/lib/device-context";
 import { ToolGlyph, CategoryIcon } from "@/components/aurora/Icon";
-import { Chip, Glass, TopBar, SectionLabel, Btn } from "@/components/aurora/primitives";
+import { Chip, Glass, TopBar, SectionLabel, Btn, Skeleton } from "@/components/aurora/primitives";
 
 export default function ToolDetailPage() {
   const params = useParams();
@@ -63,13 +63,46 @@ export default function ToolDetailPage() {
       .finally(() => setLoadingMore(false));
   };
 
-  if (!tool) return <div style={{ color: "var(--aurora-fg4)", marginTop: 80, textAlign: "center" }}>{t.loading}</div>;
+  if (!tool) {
+    return (
+      <div className="max-w-6xl mx-auto py-2 space-y-5" aria-busy="true" aria-label={t.loading}>
+        <div className="flex items-center gap-3">
+          <Skeleton width={44} height={44} radius={12} />
+          <div className="space-y-2 flex-1 min-w-0">
+            <Skeleton width={180} height={24} radius={8} />
+            <Skeleton width="45%" height={13} radius={6} />
+          </div>
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 sm:gap-6">
+          <Glass padding={14} radius={18} className="lg:col-span-1 space-y-2.5">
+            <Skeleton width="55%" height={14} radius={6} />
+            {[0, 1, 2, 3].map((i) => (
+              <Skeleton key={i} height={32} radius={10} />
+            ))}
+          </Glass>
+          <Glass padding={14} radius={18} className="lg:col-span-3 space-y-3">
+            <Skeleton width={120} height={14} radius={6} />
+            {[0, 1, 2, 3, 4].map((i) => (
+              <div key={i} className="flex items-center gap-3 py-1">
+                <Skeleton width={32} height={32} radius={10} style={{ flexShrink: 0 }} />
+                <div className="flex-1 min-w-0 space-y-1.5">
+                  <Skeleton width="52%" height={14} radius={6} />
+                  <Skeleton width="78%" height={11} radius={6} />
+                </div>
+              </div>
+            ))}
+          </Glass>
+        </div>
+      </div>
+    );
+  }
 
   const categories = Object.entries(tool.categories);
 
   return (
     <div className="max-w-6xl mx-auto">
       <TopBar
+        keepMobileTitle
         title={
           <span style={{ display: "inline-flex", alignItems: "center", gap: 12 }}>
             <ToolGlyph id={toolId} size={44} />

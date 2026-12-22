@@ -173,11 +173,11 @@ const ExecutionCard = memo(function ExecutionCard({
       agentColor = "#0EC7A8";
     } else {
       agentLabel = "Agent";
-      agentColor = "#9D67EF";
+      agentColor = "var(--aurora-accent)";
     }
   } else if (action === "shell") {
     agentLabel = "Shell";
-    agentColor = "#38BDF8";
+    agentColor = "var(--aurora-info)";
   } else if (name === "list_devices") {
     agentLabel = t.ask.deviceDiscovery || "设备发现";
   } else if (isNonDevice) {
@@ -440,15 +440,15 @@ const ExecutionCard = memo(function ExecutionCard({
               borderRadius: 6,
               flexShrink: 0,
               background: isSuccess
-                ? "rgba(16,185,129,0.12)"
+                ? "var(--aurora-success-soft)"
                 : isFailed
-                ? "rgba(239,68,68,0.12)"
+                ? "var(--aurora-danger-soft)"
                 : "var(--aurora-accent-soft)",
-              color: isSuccess ? "#10B981" : isFailed ? "#EF4444" : agentColor,
+              color: isSuccess ? "var(--aurora-success)" : isFailed ? "var(--aurora-danger)" : agentColor,
             }}
           >
             {agentBrandId ? (
-              <BrandMark id={agentBrandId} size={14} colored={!isFailed && !isSuccess} tint={isSuccess ? "#10B981" : isFailed ? "#EF4444" : undefined} />
+              <BrandMark id={agentBrandId} size={14} colored={!isFailed && !isSuccess} tint={isSuccess ? "var(--aurora-success)" : isFailed ? "var(--aurora-danger)" : undefined} />
             ) : (
               <Icon name={isAgent ? "sparkles" : name === "list_devices" ? "devices" : isNonDevice ? toolMeta.icon : "terminal"} size={13} />
             )}
@@ -563,25 +563,21 @@ const ExecutionCard = memo(function ExecutionCard({
                 flexShrink: 0,
                 whiteSpace: "nowrap",
                 background:
-                  waitingQuestion
-                    ? "rgba(245, 158, 11, 0.18)"
-                    : hasActiveBackground
-                    ? "rgba(245, 158, 11, 0.14)"
-                    : result?.status === "queued"
-                    ? "rgba(245, 158, 11, 0.12)"
+                  waitingQuestion || hasActiveBackground || result?.status === "queued"
+                    ? "var(--aurora-warn-soft)"
                     : "var(--aurora-accent-soft)",
                 color:
                   waitingQuestion || hasActiveBackground || result?.status === "queued"
-                    ? "#d97706"
+                    ? "var(--aurora-warn)"
                     : "var(--aurora-accent)",
                 fontWeight: 600,
                 border: `1px solid ${
                   waitingQuestion
-                    ? "rgba(245, 158, 11, 0.4)"
+                    ? "color-mix(in srgb, var(--aurora-warn) 42%, transparent)"
                     : hasActiveBackground
-                    ? "rgba(245, 158, 11, 0.32)"
+                    ? "color-mix(in srgb, var(--aurora-warn) 34%, transparent)"
                     : result?.status === "queued"
-                    ? "rgba(245, 158, 11, 0.25)"
+                    ? "color-mix(in srgb, var(--aurora-warn) 26%, transparent)"
                     : "var(--aurora-border)"
                 }`,
               }}
@@ -593,7 +589,7 @@ const ExecutionCard = memo(function ExecutionCard({
                   borderRadius: "50%",
                   background:
                     waitingQuestion || hasActiveBackground || result?.status === "queued"
-                      ? "#d97706"
+                      ? "var(--aurora-warn)"
                       : "var(--aurora-accent)",
                   animation: "pulse 1.5s infinite",
                 }}
@@ -619,6 +615,7 @@ const ExecutionCard = memo(function ExecutionCard({
               style={{
                 display: "inline-flex",
                 alignItems: "center",
+                gap: 5,
                 fontSize: 11,
                 fontWeight: 600,
                 padding: "2px 8px",
@@ -630,7 +627,8 @@ const ExecutionCard = memo(function ExecutionCard({
                 whiteSpace: "nowrap",
               }}
             >
-              ○ 无匹配 (exit 1)
+              <span className="inline-block h-1.5 w-1.5 rounded-full border border-current shrink-0" aria-hidden="true" />
+              <span>无匹配 (exit 1)</span>
             </span>
           )}
 
@@ -741,9 +739,13 @@ const ExecutionCard = memo(function ExecutionCard({
               {result.alerts.map((alt, idx: number) => {
                 const isCrit = alt.level === "critical";
                 const isDanger = alt.level === "danger" || !alt.level;
-                const bg = isCrit ? "rgba(239, 68, 68, 0.12)" : isDanger ? "rgba(249, 115, 22, 0.12)" : "rgba(245, 158, 11, 0.12)";
-                const border = isCrit ? "#ef4444" : isDanger ? "#f97316" : "#f59e0b";
-                const fg = isCrit ? "#ef4444" : isDanger ? "#f97316" : "#d97706";
+                const bg = isCrit ? "var(--aurora-danger-soft)" : "var(--aurora-warn-soft)";
+                const border = isCrit
+                  ? "color-mix(in srgb, var(--aurora-danger) 48%, transparent)"
+                  : isDanger
+                  ? "color-mix(in srgb, var(--aurora-warn) 48%, transparent)"
+                  : "color-mix(in srgb, var(--aurora-warn) 36%, transparent)";
+                const fg = isCrit ? "var(--aurora-danger)" : "var(--aurora-warn)";
                 return (
                   <div
                     key={idx}
@@ -840,8 +842,8 @@ const ExecutionCard = memo(function ExecutionCard({
                     gap: 10,
                     padding: "8px 12px",
                     borderRadius: 10,
-                    background: "rgba(56, 189, 248, 0.12)",
-                    border: "1px solid rgba(56, 189, 248, 0.3)",
+                    background: "var(--aurora-info-soft)",
+                    border: "1px solid color-mix(in srgb, var(--aurora-info) 32%, transparent)",
                     marginBottom: 10,
                   }}
                 >
@@ -875,10 +877,11 @@ const ExecutionCard = memo(function ExecutionCard({
                       border: "none",
                       cursor: "pointer",
                       flexShrink: 0,
-                      boxShadow: "0 2px 8px rgba(56, 189, 248, 0.3)",
+                      boxShadow: "0 2px 8px color-mix(in srgb, var(--aurora-accent) 28%, transparent)",
                     }}
                   >
-                    <span>应用内打开 ↗</span>
+                    <span>应用内打开</span>
+                    <Icon name="external_link" size={11} />
                   </button>
                 </div>
               )}
@@ -908,7 +911,7 @@ const ExecutionCard = memo(function ExecutionCard({
                     </div>
                   ) : null
                 ) : (
-                  <div style={{ color: "#38bdf8", marginBottom: 10, fontFamily: "var(--font-mono)", fontSize: 12, fontWeight: 600, wordBreak: "break-all" }}>
+                  <div style={{ color: "var(--aurora-info)", marginBottom: 10, fontFamily: "var(--font-mono)", fontSize: 12, fontWeight: 600, wordBreak: "break-all" }}>
                     $ {command}
                   </div>
                 )
@@ -922,7 +925,13 @@ const ExecutionCard = memo(function ExecutionCard({
                     ? "没有可用设备。"
                     : result.devices.map((d, i) => (
                         <div key={i} style={{ display: "flex", gap: 8, alignItems: "center", margin: "2px 0" }}>
-                          <span style={{ color: d.online ? "#10b981" : "#ef4444" }}>{d.online ? "● 在线" : "○ 离线"}</span>
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 5, color: d.online ? "var(--aurora-success)" : "var(--aurora-danger)" }}>
+                            <span
+                              className={d.online ? "inline-block h-1.5 w-1.5 rounded-full bg-current shrink-0" : "inline-block h-1.5 w-1.5 rounded-full border border-current shrink-0"}
+                              aria-hidden="true"
+                            />
+                            <span>{d.online ? "在线" : "离线"}</span>
+                          </span>
                           <span style={{ color: "var(--aurora-fg1)", fontWeight: 500 }}>{d.name}</span>
                           <span style={{ color: "var(--aurora-fg3)" }}>({d.device_id.slice(0, 8)})</span>
                         </div>
@@ -968,7 +977,7 @@ const ExecutionCard = memo(function ExecutionCard({
                     }}
                   >
                     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      <Icon name="check" size={12} style={{ color: "#10b981" }} />
+                      <Icon name="check" size={12} style={{ color: "var(--aurora-success)" }} />
                       <span style={{ color: "var(--aurora-fg2)", fontWeight: 500 }}>
                         执行产物与回复已在下方主回复区呈现
                       </span>
@@ -1001,7 +1010,7 @@ const ExecutionCard = memo(function ExecutionCard({
               ) : null}
 
               {shouldShowStderr && (
-                <div style={{ color: "#f87171", marginTop: 12, borderTop: "1px solid var(--aurora-border)", paddingTop: 8, fontFamily: "var(--font-mono)", fontSize: 12 }}>
+                <div style={{ color: "var(--aurora-danger)", marginTop: 12, borderTop: "1px solid var(--aurora-border)", paddingTop: 8, fontFamily: "var(--font-mono)", fontSize: 12 }}>
                   <span style={{ opacity: 0.7 }}>[stderr]</span>
                   <br />
                   {cleanStderr}
@@ -1009,7 +1018,7 @@ const ExecutionCard = memo(function ExecutionCard({
               )}
 
               {result?.error && !isExit1NoMatch && (
-                <div style={{ color: "#ef4444", marginTop: 8, fontFamily: "var(--font-mono)", fontSize: 12 }}>
+                <div style={{ color: "var(--aurora-danger)", marginTop: 8, fontFamily: "var(--font-mono)", fontSize: 12 }}>
                   [error] {result.error}
                 </div>
               )}
@@ -1028,13 +1037,13 @@ const ExecutionCard = memo(function ExecutionCard({
                 marginTop: 10,
                 padding: "12px 14px",
                 borderRadius: 8,
-                background: "rgba(245, 158, 11, 0.12)",
-                border: "1px solid rgba(245, 158, 11, 0.35)",
+                background: "var(--aurora-warn-soft)",
+                border: "1px solid color-mix(in srgb, var(--aurora-warn) 36%, transparent)",
                 color: "var(--aurora-fg1)",
                 fontSize: 12,
               }}
             >
-              <div style={{ fontWeight: 600, color: "#f59e0b", marginBottom: 4 }}>
+              <div style={{ fontWeight: 600, color: "var(--aurora-warn)", marginBottom: 4 }}>
                 Claude Code 历史会话超出上下文上限
               </div>
               <div style={{ color: "var(--aurora-fg2)", lineHeight: 1.5 }}>
@@ -1055,7 +1064,7 @@ const ExecutionCard = memo(function ExecutionCard({
                       display: "inline-flex",
                       alignItems: "center",
                       gap: 6,
-                      background: "#D97706",
+                      background: "var(--aurora-warn)",
                       color: "#fff",
                       border: "none",
                       borderRadius: 6,
@@ -1079,8 +1088,8 @@ const ExecutionCard = memo(function ExecutionCard({
                 marginTop: 10,
                 padding: "10px 14px",
                 borderRadius: 8,
-                background: "rgba(245, 158, 11, 0.12)",
-                border: "1px solid rgba(245, 158, 11, 0.35)",
+                background: "var(--aurora-warn-soft)",
+                border: "1px solid color-mix(in srgb, var(--aurora-warn) 36%, transparent)",
                 fontSize: 12,
                 color: "var(--aurora-fg2)",
                 lineHeight: 1.5,
@@ -1099,7 +1108,7 @@ const ExecutionCard = memo(function ExecutionCard({
                     display: "inline-flex",
                     alignItems: "center",
                     gap: 6,
-                    background: "#D97706",
+                    background: "var(--aurora-warn)",
                     color: "#fff",
                     border: "none",
                     borderRadius: 6,
@@ -1122,8 +1131,8 @@ const ExecutionCard = memo(function ExecutionCard({
                 marginTop: 10,
                 padding: "8px 12px",
                 borderRadius: 8,
-                background: "rgba(239, 68, 68, 0.08)",
-                border: "1px solid rgba(239, 68, 68, 0.25)",
+                background: "var(--aurora-danger-soft)",
+                border: "1px solid color-mix(in srgb, var(--aurora-danger) 28%, transparent)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
@@ -1131,7 +1140,7 @@ const ExecutionCard = memo(function ExecutionCard({
                 gap: 8,
               }}
             >
-              <div style={{ fontSize: 12, color: "#ef4444", display: "flex", alignItems: "center", gap: 6 }}>
+              <div style={{ fontSize: 12, color: "var(--aurora-danger)", display: "flex", alignItems: "center", gap: 6 }}>
                 <span>任务执行遇到错误 {result?.exit_code !== undefined ? `(exit ${result.exit_code})` : ""}</span>
               </div>
               <button
@@ -1153,7 +1162,7 @@ const ExecutionCard = memo(function ExecutionCard({
                   display: "inline-flex",
                   alignItems: "center",
                   gap: 5,
-                  background: "#DC2626",
+                  background: "var(--aurora-danger)",
                   color: "#fff",
                   border: "none",
                   borderRadius: 6,

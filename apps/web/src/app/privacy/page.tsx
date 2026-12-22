@@ -92,6 +92,7 @@ export default function PrivacyPolicyPage() {
     <PublicPageFrame>
       <div className="mx-auto w-full max-w-3xl pb-12">
         <TopBar
+          keepMobileTitle
           title="隐私政策"
           subtitle="生效日期：2026 年 10 月"
           right={

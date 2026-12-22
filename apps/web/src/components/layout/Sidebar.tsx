@@ -16,6 +16,7 @@ import { MementoMark } from "@/components/aurora/MementoMark";
 import { UserMenu } from "@/components/UserMenu";
 import { desktop, type DesktopUpdateProgress } from "@/lib/desktop";
 import { useIsClient, useIsDesktopApp, useIsMacDesktop } from "@/hooks/useClientEnv";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { useSidebar } from "@/lib/sidebar-context";
 import { version as WEB_PKG_VERSION } from "../../../package.json";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
@@ -42,6 +43,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
   useEffect(() => {
     openRef.current = open;
   }, [open]);
+  useMobileOverlay(open);
   const pathname = usePathname();
   const router = useRouter();
   const { t } = useI18n();
@@ -335,7 +337,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
 
       <aside
         className={[
-          "fixed left-0 top-0 z-40 flex flex-col h-screen h-[100dvh] select-none",
+          "fixed left-0 top-0 z-40 flex flex-col h-dvh select-none",
           "transition-[width,transform] duration-200 ease-in-out",
           open ? "translate-x-0" : "-translate-x-full",
           "lg:!translate-x-0",
@@ -653,8 +655,8 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
               type="button"
               onClick={toggleCollapsed}
               aria-label={macKeys ? "展开侧边栏 (⌘B)" : "展开侧边栏 (Ctrl+B)"}
-              className="w-full flex items-center justify-center pt-2 text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] transition-colors"
-              style={{ background: "transparent", border: "none", cursor: "pointer" }}
+              className="w-9 h-8 mx-auto mt-1.5 flex items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors"
+              style={{ background: "transparent", border: "1px solid var(--aurora-border)", cursor: "pointer" }}
             >
               <Icon name="sidebar" size={14} />
             </button>

@@ -108,11 +108,21 @@ vi.mock("expo-notifications", () => ({
 
 import { ApiError, describeError, readApiErrorMessage } from "../src/lib/api";
 import { getMobileDiagEntries, logMobileDiag, logMobileDiagIfUnexpected, mobileDiagLogger, resetMobileDiagState } from "../src/lib/diag-log";
-import { clearLocalSnapshots, loadLocalSnapshot, saveLocalSnapshot, SNAPSHOT_CONVOS_KEY, syncCredentialsToNative } from "../src/lib/session";
+import {
+  clearLocalSnapshots,
+  loadLocalSnapshot,
+  loadPersistedThemeSnapshot,
+  saveLocalSnapshot,
+  savePersistedThemeSnapshot,
+  SNAPSHOT_CONVOS_KEY,
+  SNAPSHOT_THEME_KEY,
+  syncCredentialsToNative,
+} from "../src/lib/session";
 import { NATIVE_CREDENTIAL_KEYCHAIN_SERVICE, NATIVE_TOKEN_KEYCHAIN_KEY, validateAuthSessionSummary } from "../src/lib/session-helpers";
 import { getTheme } from "../src/lib/theme";
 import {
   advanceFeedCursor,
+  areThemeSnapshotsEqual,
   blendColorWithBlack,
   buildSinglePathNavigationScript,
   computeTabBarBottom,
@@ -125,18 +135,23 @@ import {
   handleWebShellForegroundResume,
   isAllowedExternalUrl,
   isAllowedTopFrameBuiltInUrl,
+  isTabBarHidden,
   isTrustedWebViewOrigin,
+  matchTabForPath,
   MAX_FAST_RECOVERY_ATTEMPTS,
   MEMENTO_WEBVIEW_STATIC_PROPS,
   nextMonotonicLiveActivitySeq,
+  normalizeThemeSnapshot,
   OFFLINE_PROBE_INTERVAL_MS,
   parseCssRgbColor,
   parseDeepLinkNavigation,
   PRIVILEGED_BRIDGE_TYPES,
   probeOriginReachable,
   resolveNotifyFeedPollIntervalMs,
+  resolveStatusBarSpacerBg,
   startOfflineRecoveryTimer,
   TAB_BAR_TOP_CLEARANCE,
+  type PersistedThemeSnapshot,
 } from "../src/lib/webview-bridge";
 
 const require = createRequire(import.meta.url);
@@ -797,5 +812,149 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("maps every primary and secondary web sub-route to its parent native tab without false prefix matches", () => {
+    // AI 执事 (ask)
+    expect(matchTabForPath("/ask")).toBe("ask");
+    expect(matchTabForPath("/ask/123")).toBe("ask");
+    expect(matchTabForPath("/app")).toBe("ask");
+    expect(matchTabForPath("/app/")).toBe("ask");
+    expect(matchTabForPath("/studio")).toBe("ask");
+    expect(matchTabForPath("/studio/ep-1")).toBe("ask");
+    expect(matchTabForPath("/conversations")).toBe("ask");
+    expect(matchTabForPath("/conversations/conv-42")).toBe("ask");
+
+    // 认知大脑 (memory)
+    expect(matchTabForPath("/memory")).toBe("memory");
+    expect(matchTabForPath("/memory/persona")).toBe("memory");
+    expect(matchTabForPath("/skills")).toBe("memory");
+    expect(matchTabForPath("/skills/demo")).toBe("memory");
+    expect(matchTabForPath("/search")).toBe("memory");
+    expect(matchTabForPath("/search?q=memento")).toBe("memory");
+    expect(matchTabForPath("/documents")).toBe("memory");
+    expect(matchTabForPath("/documents/doc-99")).toBe("memory");
+    expect(matchTabForPath("/tools")).toBe("memory");
+    expect(matchTabForPath("/tools/claude-code")).toBe("memory");
+
+    // 作息节律 (daily)
+    expect(matchTabForPath("/daily")).toBe("daily");
+    expect(matchTabForPath("/daily/2026-12-22")).toBe("daily");
+
+    // 工作待办 & 任务与资产 (inbox)
+    expect(matchTabForPath("/inbox")).toBe("inbox");
+    expect(matchTabForPath("/tasks")).toBe("inbox");
+    expect(matchTabForPath("/tasks/run-1")).toBe("inbox");
+    expect(matchTabForPath("/plans")).toBe("inbox");
+    expect(matchTabForPath("/plans/plan-7?tab=log")).toBe("inbox");
+    expect(matchTabForPath("/projects")).toBe("inbox");
+    expect(matchTabForPath("/projects/memento")).toBe("inbox");
+    expect(matchTabForPath("/plugins")).toBe("inbox");
+    expect(matchTabForPath("/plugins/filmkit")).toBe("inbox");
+
+    // 个人中心 & 系统设备 (profile)
+    expect(matchTabForPath("/profile")).toBe("profile");
+    expect(matchTabForPath("/profile?tab=devices")).toBe("profile");
+    expect(matchTabForPath("/devices")).toBe("profile");
+    expect(matchTabForPath("/devices/mac-1")).toBe("profile");
+    expect(matchTabForPath("/collector")).toBe("profile");
+    expect(matchTabForPath("/collector/logs")).toBe("profile");
+    expect(matchTabForPath("/status")).toBe("profile");
+    expect(matchTabForPath("/admin")).toBe("profile");
+    expect(matchTabForPath("/admin/users")).toBe("profile");
+
+    // Public/auth routes & partial-prefix non-matches return null
+    expect(matchTabForPath("/auth/login")).toBeNull();
+    expect(matchTabForPath("/s/share-token")).toBeNull();
+    expect(matchTabForPath("/applet")).toBeNull();
+    expect(matchTabForPath("/planner")).toBeNull();
+    expect(matchTabForPath("")).toBeNull();
+  });
+
+  it("hides native floating TabBar and zeroes inset when overlayActive is true, and uses explicit overlay bg for status-bar spacer", () => {
+    expect(isTabBarHidden({ keyboardVisible: false, webViewErrored: false, overlayActive: false })).toBe(false);
+    expect(isTabBarHidden({ keyboardVisible: true, webViewErrored: false, overlayActive: false })).toBe(true);
+    expect(isTabBarHidden({ keyboardVisible: false, webViewErrored: true, overlayActive: false })).toBe(true);
+    expect(isTabBarHidden({ keyboardVisible: false, webViewErrored: false, overlayActive: true })).toBe(true);
+
+    // TabBar inset collapses to 0 when a Web overlay / fullscreen viewer is active
+    expect(computeTabBarInset({ insetBottom: 34, keyboardVisible: false, overlayActive: true, platform: "ios" })).toBe(0);
+    expect(computeTabBarInset({ insetBottom: 48, keyboardVisible: false, overlayActive: true, platform: "android" })).toBe(0);
+
+    // Top status bar spacer honors explicit overlayState.bg (e.g. #000000 for fullscreen media) and falls back to dimmed surface
+    expect(
+      resolveStatusBarSpacerBg({
+        baseTopBarBg: "#FFFFFF",
+        dark: false,
+        overlayState: { active: true, bg: "#000000", dark: true },
+      }),
+    ).toEqual({ bg: "#000000", statusBarIsLight: true });
+    expect(
+      resolveStatusBarSpacerBg({
+        baseTopBarBg: "#FFFFFF",
+        dark: false,
+        overlayState: { active: true },
+      }),
+    ).toEqual({ bg: blendColorWithBlack("#FFFFFF", 0.55), statusBarIsLight: true });
+    expect(
+      resolveStatusBarSpacerBg({
+        baseTopBarBg: "#191D2A",
+        dark: true,
+        overlayState: { active: true, bg: "transparent" },
+      }),
+    ).toEqual({ bg: blendColorWithBlack("#191D2A", 0.45), statusBarIsLight: true });
+    expect(
+      resolveStatusBarSpacerBg({
+        baseTopBarBg: "#191D2A",
+        dark: true,
+        overlayState: null,
+      }),
+    ).toEqual({ bg: "#191D2A", statusBarIsLight: true });
+
+    // WebShell wires overlay-driven TabBar hiding, status-bar spacer resolution, and cold-start theme hydration
+    const webShellSrc = readFileSync(join(__dirname, "../src/app/index.tsx"), "utf8");
+    expect(webShellSrc).toContain("isTabBarHidden({ keyboardVisible, webViewErrored, overlayActive })");
+    expect(webShellSrc).toContain("resolveStatusBarSpacerBg(");
+    expect(webShellSrc).toContain("loadPersistedThemeSnapshot()");
+    expect(webShellSrc).toContain("savePersistedThemeSnapshot(");
+    expect(webShellSrc).toContain("themeHydrated");
+  });
+
+  it("round-trips persisted Web theme snapshot via file storage and rejects corrupt or transparent payloads", async () => {
+    const sample: PersistedThemeSnapshot = {
+      bg: "#191D2A",
+      pageBg: "#10121B",
+      surface: "#191D2A",
+      border: "rgba(255, 255, 255, 0.16)",
+      accent: "#A78BFA",
+      accentSoft: "rgba(167, 139, 250, 0.15)",
+      fg: "#CDD4E3",
+      dark: true,
+      glass: false,
+    };
+
+    expect(await loadPersistedThemeSnapshot()).toBeNull();
+
+    await savePersistedThemeSnapshot(sample);
+    expect(nativeState.secureSetSpy).not.toHaveBeenCalled();
+    expect(await loadPersistedThemeSnapshot()).toEqual(sample);
+    expect(areThemeSnapshotsEqual(sample, { ...sample })).toBe(true);
+    expect(areThemeSnapshotsEqual(sample, { ...sample, dark: false })).toBe(false);
+
+    // Invalid / transparent / non-boolean payloads are rejected cleanly
+    expect(normalizeThemeSnapshot(null)).toBeNull();
+    expect(normalizeThemeSnapshot({ bg: "transparent", dark: true })).toBeNull();
+    expect(normalizeThemeSnapshot({ bg: "rgba(0, 0, 0, 0)", dark: false })).toBeNull();
+    expect(normalizeThemeSnapshot({ bg: "#191D2A", dark: "yes" })).toBeNull();
+    expect(normalizeThemeSnapshot({ bg: " #FFFFFF ", pageBg: "transparent", dark: false, glass: true })).toEqual({
+      bg: "#FFFFFF",
+      dark: false,
+      glass: true,
+    });
+
+    // Clearing local snapshots wipes the persisted theme snapshot as well
+    await clearLocalSnapshots();
+    expect(await loadPersistedThemeSnapshot()).toBeNull();
+    expect(nativeState.secureDeleteSpy).toHaveBeenCalledWith(SNAPSHOT_THEME_KEY);
   });
 });

@@ -7,6 +7,9 @@ import { parseCssRgbColor } from "../lib/webview-bridge";
 
 export type MobileGlassMode = "solid" | "liquid-glass" | "ios-blur" | "android-blur";
 
+/** Aurora Dark `--aurora-surface-solid` fallback so native glass/status bars never show a dark-purple seam. */
+export const DEFAULT_DARK_SURFACE = "#191D2A";
+
 /**
  * Pure platform resolver for native frosted / liquid glass surfaces:
  * - User disabled glass -> solid
@@ -82,7 +85,7 @@ export function GlassSurface({
   children,
 }: GlassSurfaceProps) {
   const mode = resolveMobileGlassMode(Platform.OS, enabled ? safeIsLiquidGlassAvailable() : false, enabled);
-  const baseSurface = surfaceColor || (dark ? "#15131F" : "#FFFFFF");
+  const baseSurface = surfaceColor || (dark ? DEFAULT_DARK_SURFACE : "#FFFFFF");
   const borderColor = borderProp || (dark ? "rgba(255, 255, 255, 0.14)" : "rgba(24, 18, 42, 0.145)");
   const specularTop = dark ? "rgba(255, 255, 255, 0.10)" : "rgba(255, 255, 255, 0.85)";
   const veilAlpha = dense ? 0.88 : dark ? 0.76 : 0.78;

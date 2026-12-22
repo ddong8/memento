@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildWebViewAuthBootstrapScript,
   INJECTED_CLIENT_HELPERS,
+  NATIVE_SHELL_CSS,
   tabBarInsetScript,
   VIEWPORT_META_CONTENT,
 } from "../src/lib/injected-client-helpers";
@@ -189,14 +190,17 @@ describe("native shell helpers injected into the web view", () => {
       },
     };
     const posted: Array<Record<string, unknown>> = [];
-    const observers: Array<{ cb: () => void }> = [];
+    const observers: Array<{ cb: () => void; options?: { attributeFilter?: string[] } }> = [];
     class CaptureObserver {
       cb: () => void;
+      options?: { attributeFilter?: string[] };
       constructor(cb: () => void) {
         this.cb = cb;
         observers.push(this);
       }
-      observe() {}
+      observe(_target: unknown, options?: { attributeFilter?: string[] }) {
+        this.options = options;
+      }
       disconnect() {}
     }
     const locationObj = { pathname: "/ask", search: "" };
@@ -257,13 +261,28 @@ describe("native shell helpers injected into the web view", () => {
     (win.alert as (msg: string) => void)("配置已保存");
     expect(posted).toContainEqual({ type: "alert", title: "Memento 提示", body: "配置已保存" });
 
-    // data-overlay attribute syncs overlay darkening state
+    // MutationObserver watches both data-overlay and data-overlay-bg
+    expect(observers.some((o) => o.options?.attributeFilter?.includes("data-overlay-bg"))).toBe(true);
+
+    // data-overlay + data-overlay-bg attribute syncs overlay darkening state and explicit fullscreen bg
     attrs.set("data-overlay", "dark");
     observers.forEach((o) => o.cb());
-    expect(posted).toContainEqual({ type: "overlay", active: true, dark: true });
+    expect(posted.at(-1)).toEqual({ type: "overlay", active: true, dark: true });
+
+    // Updating data-overlay-bg while data-overlay remains active posts the explicit backdrop color
+    attrs.set("data-overlay-bg", "#000000");
+    observers.forEach((o) => o.cb());
+    expect(posted.at(-1)).toEqual({ type: "overlay", active: true, dark: true, bg: "#000000" });
+
+    // Removing data-overlay-bg while data-overlay remains active falls back to dimmed surface (bg omitted)
+    attrs.delete("data-overlay-bg");
+    observers.forEach((o) => o.cb());
+    expect(posted.at(-1)).toEqual({ type: "overlay", active: true, dark: true });
+
+    // Removing data-overlay clears native overlay state
     attrs.delete("data-overlay");
     observers.forEach((o) => o.cb());
-    expect(posted).toContainEqual({ type: "overlay", active: false });
+    expect(posted.at(-1)).toEqual({ type: "overlay", active: false });
 
     // Viewport meta preserves safe-area coverage without disabling pinch-zoom (no user-scalable=no / maximum-scale=1.0)
     const viewportMeta = createdElements.find((el) => el.tag === "meta" && el.name === "viewport");
@@ -278,6 +297,27 @@ describe("native shell helpers injected into the web view", () => {
     expect(css).not.toContain("font-size: 13.5px !important");
     expect(css).toContain("data-compact-input");
     expect(css).toContain("data-compact-filter");
+  });
+
+  it("avoids CSS !important conflicts: uses overflow-x: clip, independent scale: 0.975, and non-wrapping pre containment", () => {
+    // 1) html, body uses overflow-x: clip (never overflow-x: hidden, which breaks position: sticky)
+    const htmlBodyMatch = NATIVE_SHELL_CSS.match(/html,\s*body\s*\{[\s\S]*?\}/);
+    expect(htmlBodyMatch).not.toBeNull();
+    expect(htmlBodyMatch![0]).toContain("overflow-x: clip !important");
+    expect(htmlBodyMatch![0]).not.toContain("overflow-x: hidden");
+
+    // 2) Active tap feedback uses independent CSS scale: 0.975 (never transform: scale, which breaks translateY(-50%))
+    expect(NATIVE_SHELL_CSS).toContain("scale: 0.975 !important");
+    expect(NATIVE_SHELL_CSS).not.toMatch(/transform:\s*scale\(/);
+
+    // 3) Global pre rule preserves horizontal scroll containment without forcing white-space: pre-wrap
+    const preMatch = NATIVE_SHELL_CSS.match(/\n\s*pre\s*\{[\s\S]*?\}/);
+    expect(preMatch).not.toBeNull();
+    expect(preMatch![0]).toContain("max-width: 100%");
+    expect(preMatch![0]).toContain("overflow-x: auto");
+    expect(preMatch![0]).not.toContain("white-space: pre-wrap");
+    expect(preMatch![0]).not.toContain("word-break: break-word");
+    expect(NATIVE_SHELL_CSS).not.toContain("white-space: pre-wrap");
   });
 
   it("buildWebViewAuthBootstrapScript seeds dr_token and memento_custom_server only on matching origin and skips auth login/register", () => {

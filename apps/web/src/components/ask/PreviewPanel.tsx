@@ -353,7 +353,18 @@ export function PreviewPanel({
           <Icon name="refresh" size={14} className={loading ? "animate-spin" : ""} />
         </button>
       </div>
-      {error && <div className="text-[12.5px] text-[#EF4444] rounded-xl border border-[#EF4444]/30 bg-[#EF4444]/5 p-3 break-words">{error}</div>}
+      {error && (
+        <div
+          className="text-[12.5px] rounded-xl p-3 break-words"
+          style={{
+            color: "var(--aurora-danger)",
+            background: "var(--aurora-danger-soft)",
+            border: "1px solid color-mix(in srgb, var(--aurora-danger) 30%, transparent)",
+          }}
+        >
+          {error}
+        </div>
+      )}
       {ports && ports.length === 0 && !error && (
         <div className="text-[12.5px] text-[var(--aurora-fg3)] py-6 text-center leading-relaxed">
           {isZh ? "没有发现开发服务。让智能体或在终端里启动一个（如 npm run dev），再点刷新。" : "No dev server found. Start one (npm run dev), then refresh."}

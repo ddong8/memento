@@ -1,6 +1,6 @@
 "use client";
 
-import type { ChangeEventHandler, ClipboardEventHandler, RefObject } from "react";
+import type { ChangeEventHandler, ClipboardEventHandler, ReactNode, RefObject } from "react";
 import { AskComposer, type AskComposerHandle } from "@/components/ask/AskComposer";
 import type { DeviceSummary } from "@/lib/api-client";
 import type { ExecutionMode, Turn } from "@/lib/ask/turns";
@@ -36,6 +36,7 @@ export interface AskComposerDockProps {
   sendLabel: string;
   stopLabel: string;
   isZh: boolean;
+  toolbarLeftSlot?: ReactNode;
 }
 
 export function AskComposerDock({
@@ -69,6 +70,7 @@ export function AskComposerDock({
   sendLabel,
   stopLabel,
   isZh,
+  toolbarLeftSlot,
 }: AskComposerDockProps) {
   return (
     <>
@@ -109,6 +111,7 @@ export function AskComposerDock({
         sendLabel={sendLabel}
         stopLabel={stopLabel}
         isZh={isZh}
+        toolbarLeftSlot={toolbarLeftSlot}
       />
     </>
   );

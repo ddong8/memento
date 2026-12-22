@@ -65,7 +65,7 @@ export function VideoMobileMoreMenu({
       {open && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="absolute right-0 top-full mt-2 w-48 rounded-xl bg-gray-950/95 border border-white/15 backdrop-blur-md shadow-2xl py-1.5 z-40 text-xs text-white/90 flex flex-col"
+          className="absolute right-0 top-full mt-2 w-48 rounded-xl bg-[rgba(15,18,28,0.94)] border border-white/15 backdrop-blur-md shadow-2xl py-1.5 z-40 text-xs text-white/90 flex flex-col"
         >
           <button
             type="button"

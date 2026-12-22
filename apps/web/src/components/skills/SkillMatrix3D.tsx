@@ -90,6 +90,14 @@ let activeSkillMatrixInstances = 0;
 /** Skill names shown all the time; the others appear on hover / selection. */
 const SKILL_LABELS = 10;
 
+function resolveSansFontFamily(): string {
+  if (typeof window !== "undefined" && typeof document !== "undefined") {
+    const cssFont = window.getComputedStyle(document.documentElement).getPropertyValue("--font-sans").trim();
+    if (cssFont) return cssFont;
+  }
+  return '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif';
+}
+
 function createSkillTextSprite(title: string, version: number, isPublished: boolean): Sprite {
   const displayTitle = title.length > 10 ? title.slice(0, 9) + "…" : title;
   const cacheKey = `${displayTitle}|${version}|${isPublished ? 1 : 0}`;
@@ -103,11 +111,8 @@ function createSkillTextSprite(title: string, version: number, isPublished: bool
     if (ctx) {
       ctx.clearRect(0, 0, 256, 64);
 
-      // Rich dark glass pill with status accent
-      const grad = ctx.createLinearGradient(8, 10, 248, 54);
-      grad.addColorStop(0, "rgba(12, 17, 32, 0.9)");
-      grad.addColorStop(1, "rgba(7, 10, 22, 0.94)");
-      ctx.fillStyle = grad;
+      // Clean solid dark pill with status accent
+      ctx.fillStyle = "rgba(10, 14, 28, 0.92)";
       ctx.beginPath();
       ctx.roundRect(8, 10, 240, 44, 22);
       ctx.fill();
@@ -123,10 +128,9 @@ function createSkillTextSprite(title: string, version: number, isPublished: bool
       ctx.arc(25, 32, 4.5, 0, Math.PI * 2);
       ctx.fill();
 
-      // Text content
+      // Text content using root system --font-sans stack
       ctx.fillStyle = "#F8FAFC";
-      ctx.font =
-        'bold 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+      ctx.font = `bold 16px ${resolveSansFontFamily()}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
 
@@ -178,8 +182,7 @@ function createTerminalLabelSprite(label: string, colorHex: string): Sprite {
       ctx.fill();
 
       ctx.fillStyle = "#E2E8F0";
-      ctx.font =
-        'bold 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif';
+      ctx.font = `bold 14px ${resolveSansFontFamily()}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(label, 102, 24);

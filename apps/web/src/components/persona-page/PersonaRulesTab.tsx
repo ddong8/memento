@@ -2,6 +2,7 @@
 
 import { Icon } from "@/components/aurora/Icon";
 import { Btn, Glass } from "@/components/aurora/primitives";
+import { InlineMarkdown } from "@/components/ui/InlineMarkdown";
 import { logWebDiag } from "@/lib/diag-log";
 import { fmt, useI18n } from "@/lib/i18n";
 import {
@@ -275,7 +276,7 @@ export function PersonaRulesTab({
                             });
                             onNotify(p.ruleCopiedNotice);
                           }}
-                          className="inline-flex items-center justify-center min-h-[28px] min-w-[28px] rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
+                          className="memento-touch-target inline-flex items-center justify-center min-h-[28px] min-w-[28px] rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
                           aria-label={p.copyShortAria}
                         >
                           <Icon name="copy" size={12} />
@@ -286,7 +287,7 @@ export function PersonaRulesTab({
                             e.stopPropagation();
                             void onDeleteItem(sec.title, itemIdx);
                           }}
-                          className="inline-flex items-center justify-center min-h-[28px] min-w-[28px] rounded-md text-[var(--aurora-fg3)] hover:text-[#EF4444] hover:bg-[rgba(239,68,68,0.1)] opacity-70 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
+                          className="memento-touch-target inline-flex items-center justify-center min-h-[28px] min-w-[28px] rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-danger)] hover:bg-[var(--aurora-danger-soft)] opacity-70 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 transition-opacity cursor-pointer"
                           aria-label={p.deleteRuleAria}
                         >
                           <Icon name="trash" size={12} />
@@ -295,7 +296,7 @@ export function PersonaRulesTab({
                     </div>
 
                     <div className="font-normal text-[13px] sm:text-xs text-[var(--aurora-fg1)] select-text break-words leading-relaxed">
-                      {item}
+                      <InlineMarkdown text={item} />
                     </div>
                   </div>
                 );

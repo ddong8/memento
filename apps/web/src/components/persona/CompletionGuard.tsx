@@ -181,7 +181,7 @@ export default function CompletionGuard() {
               <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] shrink-0">
                 {TOOL_LABEL[e.tool] ?? e.tool}
               </span>
-              <span className="shrink-0" style={{ color: e.followup ? (e.outcome === "verified" ? "#10B981" : "var(--aurora-fg3)") : "#B45309" }}>
+              <span className="shrink-0" style={{ color: e.followup ? (e.outcome === "verified" ? "var(--aurora-success)" : "var(--aurora-fg3)") : "var(--aurora-warn)" }}>
                 {e.followup ? OUTCOME_TEXT[e.outcome] ?? e.outcome : "退回"}
               </span>
               <span className="text-[var(--aurora-fg2)] truncate">

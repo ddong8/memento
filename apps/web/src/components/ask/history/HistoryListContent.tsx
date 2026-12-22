@@ -30,9 +30,9 @@ function GroupHeaderRow({ groupId, title, count }: { groupId: string; title: str
           borderRadius: "50%",
           background:
             groupId === "running"
-              ? "#10b981"
+              ? "var(--aurora-success)"
               : groupId === "pinned"
-              ? "#f59e0b"
+              ? "var(--aurora-warn)"
               : "var(--aurora-accent)",
           opacity: 0.85,
           flexShrink: 0,

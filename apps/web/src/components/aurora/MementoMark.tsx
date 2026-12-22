@@ -1,10 +1,10 @@
 "use client";
 
-import { useId, type CSSProperties } from "react";
+import type { CSSProperties } from "react";
 
 /**
- * Memento official App Icon mark — matches apps/desktop/build/icon.png, apps/mobile/assets/icon.png,
- * and apps/web/public/favicon.svg (double four-point white sparkles on the Aurora rounded-square emblem).
+ * Memento official App Icon mark — clean solid geometric rounded-square emblem
+ * with double four-point white sparkles, adapting seamlessly to Aurora/Arc/Baseline skins.
  */
 export function MementoMark({
   size = 32,
@@ -18,9 +18,6 @@ export function MementoMark({
   tone?: "accent" | "mono";
   style?: CSSProperties;
 }) {
-  const uid = useId();
-  const gradId = `memento-icon-grad-${uid}`;
-
   if (tone === "mono") {
     return (
       <svg
@@ -52,14 +49,7 @@ export function MementoMark({
       aria-hidden="true"
       style={{ flexShrink: 0, display: "block", ...style }}
     >
-      <defs>
-        <linearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#7C3AED" />
-          <stop offset="55%" stopColor="#EC4899" />
-          <stop offset="100%" stopColor="#06B6D4" />
-        </linearGradient>
-      </defs>
-      <rect x="0" y="0" width="64" height="64" rx={svgR} fill={`url(#${gradId})`} />
+      <rect x="0" y="0" width="64" height="64" rx={svgR} fill="var(--aurora-accent, #6246C9)" />
       <g
         transform="translate(32, 32) scale(1.45) translate(-14, -11.5)"
         fill="none"

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useSheetViewport } from "@/hooks/useSheetViewport";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
 
 import { Icon, type IconName } from "@/components/aurora/Icon";
 import { api, type RemoteDirectoryEntry, type RemoteDirectoryRoot } from "@/lib/api-client";
@@ -40,6 +41,7 @@ export function RemoteDirectoryPickerModal({
   onSelect,
 }: RemoteDirectoryPickerModalProps) {
   const sheet = useSheetViewport(open);
+  useMobileOverlay(open);
   const [currentPath, setCurrentPath] = useState("");
   const [parentPath, setParentPath] = useState<string | null>(null);
   const [homePath, setHomePath] = useState("");
@@ -517,7 +519,7 @@ export function RemoteDirectoryPickerModal({
                 </button>
               </div>
               {createError && (
-                <div className="flex items-center gap-1 text-[11px] text-[#ef4444]">
+                <div className="flex items-center gap-1 text-[11px] text-[var(--aurora-danger)]">
                   <Icon name="alert" size={12} className="shrink-0" />
                   <span>{createError}</span>
                 </div>
@@ -530,7 +532,7 @@ export function RemoteDirectoryPickerModal({
         <div className="directory-list min-h-[min(220px,32dvh)] px-2 py-2">
           {error ? (
             <div className="flex flex-col items-center justify-center gap-2.5 py-10 px-4 text-center">
-              <Icon name="alert" size={24} className="text-[#ef4444]" />
+              <Icon name="alert" size={24} className="text-[var(--aurora-danger)]" />
               <div className="text-[13px] text-[var(--aurora-fg2)] break-all">{error}</div>
               <div className="flex items-center gap-2">
                 {homePath && (

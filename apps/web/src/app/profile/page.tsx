@@ -10,6 +10,8 @@ import { logWebDiag } from "@/lib/diag-log";
 import { fmt, useI18n } from "@/lib/i18n";
 import { api, getApiBase, openServerSwitchModal } from "@/lib/api-client";
 import { desktop } from "@/lib/desktop";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
+import { useSheetViewport } from "@/hooks/useSheetViewport";
 import { Btn, Chip, Glass, SectionLabel, GhostInput, Skeleton } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
 import { openMobileConnect, useStandaloneMobileConnect } from "@/components/server/mobile-connect-trigger";
@@ -246,6 +248,9 @@ function AccountTab() {
     };
     void initServer();
   }, []);
+
+  const deleteModalSheet = useSheetViewport(showDeleteModal);
+  useMobileOverlay(showDeleteModal);
 
   useEffect(() => {
     if (!showDeleteModal) return;
@@ -639,8 +644,8 @@ function AccountTab() {
               marginTop: 14,
               padding: "10px 12px",
               borderRadius: 10,
-              background: "rgba(239,68,68,0.10)",
-              color: "#B91C1C",
+              background: "var(--aurora-danger-soft)",
+              color: "var(--aurora-danger)",
               fontSize: 12,
             }}
           >
@@ -686,27 +691,28 @@ function AccountTab() {
 
       {showDeleteModal && (
         <div
+          ref={deleteModalSheet}
           role="dialog"
           aria-modal="true"
           aria-labelledby="delete-account-modal-title"
           onClick={() => {
             if (!isDeletingAccount) setShowDeleteModal(false);
           }}
-          className="fixed inset-0 z-[9999] flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="memento-sheet-viewport fixed inset-0 z-[9999] flex items-end sm:items-center justify-center app-region-no-drag"
           style={{
             background: "rgba(15, 23, 42, 0.56)",
             backdropFilter: "blur(6px)",
             WebkitBackdropFilter: "blur(6px)",
-            paddingBottom: "var(--memento-tabbar-inset, 0px)",
           }}
         >
           <div
+            data-sheet-panel
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-[440px] rounded-t-2xl sm:rounded-[20px] p-5 sm:p-6"
+            className="w-full max-h-full overflow-y-auto overscroll-contain sm:max-w-[440px] rounded-t-2xl sm:rounded-[20px] p-5 sm:p-6"
             style={{
               background: "var(--aurora-surface-solid)",
               color: "var(--aurora-fg1)",
-              border: "1px solid color-mix(in srgb, #EF4444 38%, var(--aurora-border))",
+              border: "1px solid color-mix(in srgb, var(--aurora-danger) 38%, var(--aurora-border))",
               boxShadow: "0 20px 50px rgba(0,0,0,0.32)",
               paddingBottom: "calc(20px + env(safe-area-inset-bottom, 0px))",
             }}

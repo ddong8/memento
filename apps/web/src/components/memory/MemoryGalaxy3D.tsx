@@ -107,6 +107,14 @@ const TYPE_LABEL: Record<string, string> = {
 /** Labels shown all the time (the best connected nodes); others appear on hover/selection. */
 const LABEL_HUBS = 16;
 
+function resolveSansFontFamily(): string {
+  if (typeof window !== "undefined" && typeof document !== "undefined") {
+    const cssFont = window.getComputedStyle(document.documentElement).getPropertyValue("--font-sans").trim();
+    if (cssFont) return cssFont;
+  }
+  return '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif';
+}
+
 /** Create text canvas sprite for crisp 3D labels with neon type dot & glass pill */
 function createTextSprite(text: string, colorHex: string): Sprite {
   const truncated = text.length > 11 ? text.slice(0, 10) + "…" : text;
@@ -121,11 +129,8 @@ function createTextSprite(text: string, colorHex: string): Sprite {
     if (ctx) {
       ctx.clearRect(0, 0, 256, 64);
 
-      // Rich gradient glass pill background
-      const grad = ctx.createLinearGradient(12, 10, 244, 54);
-      grad.addColorStop(0, "rgba(13, 18, 34, 0.88)");
-      grad.addColorStop(1, "rgba(7, 10, 22, 0.92)");
-      ctx.fillStyle = grad;
+      // Clean solid dark pill background
+      ctx.fillStyle = "rgba(10, 14, 28, 0.90)";
       ctx.beginPath();
       ctx.roundRect(12, 12, 232, 40, 20);
       ctx.fill();
@@ -141,10 +146,9 @@ function createTextSprite(text: string, colorHex: string): Sprite {
       ctx.arc(28, 32, 4.5, 0, Math.PI * 2);
       ctx.fill();
 
-      // High contrast crisp text
+      // High contrast crisp text using root system --font-sans stack
       ctx.fillStyle = "#F8FAFC";
-      ctx.font =
-        'bold 18px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+      ctx.font = `bold 18px ${resolveSansFontFamily()}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(truncated, 134, 32);

@@ -10,7 +10,7 @@ import { useNow } from "@/lib/use-now";
 import { timeAgo } from "@/lib/constants";
 import { Icon, ToolGlyph, PlatformGlyph, TOOL_HUE } from "@/components/aurora/Icon";
 import { MementoMark } from "@/components/aurora/MementoMark";
-import { Glass, Chip, TopBar, SectionLabel, StatCard, Skeleton } from "@/components/aurora/primitives";
+import { Btn, Glass, Chip, TopBar, SectionLabel, StatCard, Skeleton } from "@/components/aurora/primitives";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 
 const QUICK_PROMPT_KEYS: {
@@ -68,10 +68,12 @@ export default function Dashboard() {
   const router = useRouter();
   const [data, setData] = useState<DashboardData | null>(() => cachedDashboardData);
   const [loading, setLoading] = useState(() => !cachedDashboardData);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [lastEvent, setLastEvent] = useState("");
   const [askPrompt, setAskPrompt] = useState("");
   const [askDevice, setAskDevice] = useState("auto");
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = locale.startsWith("zh");
 
   const handleAskSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -85,12 +87,19 @@ export default function Dashboard() {
   const fetchData = useCallback(() => {
     const tz = new Date().getTimezoneOffset();
     authFetch(`${getApiBase()}/api/dashboard?tz_offset=${tz}`)
-      .then((r) => r.json())
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      })
       .then((res: DashboardData) => {
         cachedDashboardData = res;
         setData(res);
+        setLoadError(null);
       })
-      .catch(console.error)
+      .catch((err) => {
+        console.error(err);
+        setLoadError(err instanceof Error ? err.message : String(err));
+      })
       .finally(() => setLoading(false));
   }, []);
 
@@ -147,7 +156,42 @@ export default function Dashboard() {
         </div>
       </div>
     );
-  if (!data) return <div style={{ color: "var(--aurora-fg4)", textAlign: "center", marginTop: 80 }}>Failed to load dashboard</div>;
+  if (!data) {
+    return (
+      <div className="max-w-6xl mx-auto py-10">
+        <Glass padding={28} radius={20} className="max-w-md mx-auto text-center space-y-3">
+          <div
+            className="w-11 h-11 rounded-2xl mx-auto flex items-center justify-center"
+            style={{ background: "var(--aurora-danger-soft)", color: "var(--aurora-danger)" }}
+          >
+            <Icon name="alert" size={20} />
+          </div>
+          <div className="text-[15px] font-semibold" style={{ color: "var(--aurora-fg1)" }}>
+            {isZh ? "全景总览加载失败" : "Unable to load dashboard"}
+          </div>
+          <p className="text-[13px] leading-relaxed" style={{ color: "var(--aurora-fg3)" }}>
+            {isZh
+              ? "请检查网络连接或服务状态后重试。"
+              : "Please check your network connection or server status and try again."}
+            {loadError ? ` (${loadError})` : ""}
+          </p>
+          <div className="pt-1 flex justify-center">
+            <Btn
+              size="sm"
+              icon="refresh"
+              onClick={() => {
+                setLoading(true);
+                setLoadError(null);
+                fetchData();
+              }}
+            >
+              {isZh ? "重新加载" : "Retry"}
+            </Btn>
+          </div>
+        </Glass>
+      </div>
+    );
+  }
 
   const { stats, tools, recent_conversations, daily, devices } = data;
   const maxDaily = Math.max(...daily.map((d) => d.count), 1);

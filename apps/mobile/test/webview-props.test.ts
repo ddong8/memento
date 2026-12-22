@@ -44,7 +44,10 @@ describe("web view props", () => {
   it("injected mobile CSS avoids optimizeLegibility and wildcard overflow-scrolling and does not disable user pinch-zoom", () => {
     expect(NATIVE_SHELL_CSS).not.toContain("optimizeLegibility");
     expect(NATIVE_SHELL_CSS).not.toContain("-webkit-overflow-scrolling");
-    expect(NATIVE_SHELL_CSS).toContain("overflow-x: hidden !important");
+    expect(NATIVE_SHELL_CSS).toContain("overflow-x: clip !important");
+    expect(NATIVE_SHELL_CSS).toContain("scale: 0.975 !important");
+    expect(NATIVE_SHELL_CSS).not.toMatch(/transform:\s*scale\(/);
+    expect(NATIVE_SHELL_CSS).not.toContain("white-space: pre-wrap");
     expect(NATIVE_SHELL_CSS).toContain("max-width: 100vw !important");
     expect(VIEWPORT_META_CONTENT).not.toContain("user-scalable=no");
     expect(VIEWPORT_META_CONTENT).not.toContain("maximum-scale=1.0");

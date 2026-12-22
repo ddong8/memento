@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { ComponentRef, ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -18,7 +20,18 @@ vi.mock("react-native", () => ({
     hairlineWidth: 0.5,
     create: <T extends Record<string, unknown>>(styles: T): T => styles,
   },
+  ActivityIndicator: "ActivityIndicator",
+  Pressable: "Pressable",
+  Text: "Text",
   View: "View",
+  useColorScheme: () => "light",
+}));
+
+vi.mock("react-native-svg", () => ({
+  default: "Svg",
+  G: "G",
+  Path: "Path",
+  Rect: "Rect",
 }));
 
 vi.mock("expo-blur", () => ({
@@ -34,11 +47,13 @@ vi.mock("expo-glass-effect", () => ({
 }));
 
 import {
+  DEFAULT_DARK_SURFACE,
   GlassSurface,
   resetLiquidGlassAvailabilityCacheForTest,
   resolveMobileGlassMode,
   withAlpha,
 } from "../src/components/GlassSurface";
+import { MEMENTO_BRAND_COLOR, MementoMark } from "../src/components/ui";
 import { INJECTED_CLIENT_HELPERS, tabBarInsetScript } from "../src/lib/injected-client-helpers";
 import { matchTabForPath } from "../src/lib/webview-bridge";
 
@@ -188,5 +203,48 @@ describe("mobile native glass surface", () => {
     GlassSurface({ enabled: false, dark: false, children: "third" });
 
     expect(state.liquidGlassProbeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses Aurora Dark #191D2A fallback in GlassSurface and solid #6246C9 brand mark without SVG linearGradient", () => {
+    expect(DEFAULT_DARK_SURFACE).toBe("#191D2A");
+
+    // 1) GlassSurface dark fallback (when surfaceColor is omitted) matches Aurora Dark --aurora-surface-solid (#191D2A)
+    const fallbackSolidDark = GlassSurface({
+      enabled: false,
+      dark: true,
+      children: "tabs",
+    }) as ReactElement<{ style?: unknown }>;
+    expect(collectStyles(fallbackSolidDark.props.style)).toContainEqual(
+      expect.objectContaining({ backgroundColor: "#191D2A" }),
+    );
+
+    state.os = "ios";
+    state.liquidGlassAvailable = true;
+    resetLiquidGlassAvailabilityCacheForTest();
+    const fallbackLiquidDark = GlassSurface({
+      enabled: true,
+      dark: true,
+      children: "tabs",
+    }) as ReactElement<{ tintColor?: string; children?: unknown[] }>;
+    expect(fallbackLiquidDark.props.tintColor).toBe("rgba(25, 29, 42, 0.3)");
+    const fallbackVeil = (fallbackLiquidDark.props.children as ReactElement<{ style?: unknown }>[])[0]!;
+    expect(collectStyles(fallbackVeil.props.style)).toContainEqual(
+      expect.objectContaining({ backgroundColor: "rgba(25, 29, 42, 0.76)" }),
+    );
+
+    const glassSrc = readFileSync(join(__dirname, "../src/components/GlassSurface.tsx"), "utf8");
+    expect(glassSrc).toContain("#191D2A");
+    expect(glassSrc).not.toContain("#15131F");
+
+    // 2) MementoMark uses solid #6246C9 brand color with zero SVG gradients
+    expect(MEMENTO_BRAND_COLOR).toBe("#6246C9");
+    const logoEl = MementoMark({ size: 52 }) as ReactElement<{ children?: ReactElement<{ fill?: string }>[] }>;
+    expect(logoEl.type).toBe("Svg");
+    const rectChild = logoEl.props.children?.find((child) => child.type === "Rect");
+    expect(rectChild?.props.fill).toBe("#6246C9");
+
+    const uiSrc = readFileSync(join(__dirname, "../src/components/ui.tsx"), "utf8");
+    expect(uiSrc).not.toMatch(/<LinearGradient\b|<linearGradient\b/);
+    expect(uiSrc).toContain("#6246C9");
   });
 });

@@ -4,7 +4,7 @@ export default function MemoryLoading() {
   return (
     <div
       aria-busy="true"
-      className="w-full h-full min-h-[70vh] min-w-0 overflow-x-hidden p-3 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4"
+      className="w-full h-full min-h-[70dvh] min-w-0 overflow-x-hidden p-3 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4"
       style={{ background: "var(--aurora-bg)" }}
     >
       {/* Left 3D galaxy stage placeholder */}

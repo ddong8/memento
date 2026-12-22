@@ -73,13 +73,14 @@ export default function DeviceToolPage() {
       </div>
 
       <TopBar
+        keepMobileTitle
         title={
           <span style={{ display: "inline-flex", alignItems: "center", gap: 12 }}>
             <ToolGlyph id={toolId} size={44} />
             <span style={{ textTransform: "capitalize" }}>{toolName}</span>
           </span>
         }
-        subtitle={discovery?.root}
+        subtitle={discovery?.root ? <span className="block break-all min-w-0">{discovery.root}</span> : undefined}
       />
 
       {discovery?.root && (

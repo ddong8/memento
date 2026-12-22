@@ -15,6 +15,27 @@ type IconName = Parameters<typeof Icon>[0]["name"];
 const COLLAPSED = 6;
 const mono: CSSProperties = { fontFamily: "var(--font-mono)", fontSize: 12 };
 
+/** Pure CSS 3-dot geometric pulse indicator replacing raw Unicode bullets. */
+function RunningDotsIndicator({ active }: { active: boolean }) {
+  const dotColor = active ? "var(--aurora-accent)" : "var(--aurora-fg4)";
+  return (
+    <span aria-hidden="true" className="inline-flex items-center gap-[3px]" style={{ height: 13 }}>
+      <span
+        className={active ? "inline-block h-1 w-1 rounded-full animate-pulse" : "inline-block h-1 w-1 rounded-full"}
+        style={{ background: dotColor }}
+      />
+      <span
+        className={active ? "inline-block h-1 w-1 rounded-full animate-pulse" : "inline-block h-1 w-1 rounded-full"}
+        style={{ background: dotColor, animationDelay: active ? "150ms" : undefined }}
+      />
+      <span
+        className={active ? "inline-block h-1 w-1 rounded-full animate-pulse" : "inline-block h-1 w-1 rounded-full"}
+        style={{ background: dotColor, animationDelay: active ? "300ms" : undefined }}
+      />
+    </span>
+  );
+}
+
 const KIND_ICON: Record<TaskToolKind, IconName> = {
   command: "terminal",
   read: "book",
@@ -288,18 +309,18 @@ const TaskTimeline = memo(function TaskTimeline({
               .slice(0, 3)
               .map((c) => `${str(c.sha).slice(0, 8)} ${str(c.subject)}`)
               .join(" · "),
-            ev.committed === "branch" ? "#10B981" : "#D97706",
+            ev.committed === "branch" ? "var(--aurora-success)" : "var(--aurora-warn)",
           )}
-        {commitsError && plain("code", tl.wsCommitsNot, commitsError, "#D97706")}
+        {commitsError && plain("code", tl.wsCommitsNot, commitsError, "var(--aurora-warn)")}
         {push &&
           (push.status === "pushed"
             ? plain(
                 "arrow_up",
                 fmt(tl.wsPushed, { source, remote: str(push.remote) || "origin", branch: str(push.branch) }),
                 Number(push.rebased) > 0 ? fmt(tl.wsPushRebased, { n: Number(push.rebased) }) : null,
-                "#10B981",
+                "var(--aurora-success)",
               )
-            : plain("arrow_up", tl.wsPushFailed, str(push.detail) || str(push.status), push.status === "skipped" ? "#D97706" : "#DC2626"))}
+            : plain("arrow_up", tl.wsPushFailed, str(push.detail) || str(push.status), push.status === "skipped" ? "var(--aurora-warn)" : "var(--aurora-danger)"))}
       </>
     );
     const body = workspaceStatus(ev, source, files, error, patch, fileList);
@@ -329,42 +350,42 @@ const TaskTimeline = memo(function TaskTimeline({
         const direct = Number(ev.direct_bytes) > 0 ? (Number(ev.direct_bytes) >= bytes ? tl.wsDirect : tl.wsPartlyDirect) : "";
         const note = [str(ev.branch), size, Number(ev.seconds) > 0 ? `${ev.seconds}s` : "", direct].filter(Boolean).join(" · ");
         const left = Array.isArray(ev.left_behind) ? (ev.left_behind as Array<{ path?: unknown; size?: unknown }>) : [];
-        if (!left.length) return plain("refresh", fmt(tl.wsSynced, { source }), note || null, "#10B981");
+        if (!left.length) return plain("refresh", fmt(tl.wsSynced, { source }), note || null, "var(--aurora-success)");
         const files = left.map((f) => `${str(f.path)}（${Math.max(1, Math.round((Number(f.size) || 0) / 1048576))}MB）`).join("、");
         return (
           <>
-            {plain("refresh", fmt(tl.wsSynced, { source }), note || null, "#10B981")}
-            {plain("box", fmt(tl.wsLeftBehind, { source, files }), null, "#D97706")}
+            {plain("refresh", fmt(tl.wsSynced, { source }), note || null, "var(--aurora-success)")}
+            {plain("box", fmt(tl.wsLeftBehind, { source, files }), null, "var(--aurora-warn)")}
           </>
         );
       }
       case "applied":
         return (
           <>
-            {plain("check", fmt(tl.wsApplied, { source, n: files.length }), null, "#10B981")}
+            {plain("check", fmt(tl.wsApplied, { source, n: files.length }), null, "var(--aurora-success)")}
             {fileList}
           </>
         );
       case "conflict":
         return (
           <>
-            {plain("layers", fmt(tl.wsConflict, { source, branch: str(ev.branch) }), error, "#D97706")}
+            {plain("layers", fmt(tl.wsConflict, { source, branch: str(ev.branch) }), error, "var(--aurora-warn)")}
             {fileList}
           </>
         );
       case "saved":
         return (
           <>
-            {plain("file_text", fmt(tl.wsSaved, { source }), patch || error, "#D97706")}
+            {plain("file_text", fmt(tl.wsSaved, { source }), patch || error, "var(--aurora-warn)")}
             {fileList}
           </>
         );
       case "pending":
-        return plain("clock", fmt(tl.wsPending, { source }), error, "#D97706");
+        return plain("clock", fmt(tl.wsPending, { source }), error, "var(--aurora-warn)");
       case "unchanged":
         return plain("check", tl.wsUnchanged, null);
       case "failed":
-        return plain("close", fmt(tl.wsFailed, { source }), error, "#DC2626");
+        return plain("close", fmt(tl.wsFailed, { source }), error, "var(--aurora-danger)");
       default:
         return null;
     }
@@ -503,7 +524,7 @@ const TaskTimeline = memo(function TaskTimeline({
           )}
           <span style={{ flexShrink: 0, display: "inline-flex", alignItems: "center", marginLeft: "auto", paddingLeft: 4 }}>
             {status === "failed" ? (
-              <Icon name="close" size={13} style={{ color: "#DC2626" }} />
+              <Icon name="close" size={13} style={{ color: "var(--aurora-danger)" }} />
             ) : status === "background" ? (
               <span
                 style={{
@@ -514,9 +535,9 @@ const TaskTimeline = memo(function TaskTimeline({
                   fontWeight: 600,
                   padding: "1px 6px",
                   borderRadius: 9999,
-                  background: "rgba(245, 158, 11, 0.14)",
-                  border: "1px solid rgba(245, 158, 11, 0.32)",
-                  color: "#D97706",
+                  background: "var(--aurora-warn-soft)",
+                  border: "1px solid color-mix(in srgb, var(--aurora-warn) 34%, transparent)",
+                  color: "var(--aurora-warn)",
                   whiteSpace: "nowrap",
                   lineHeight: 1.4,
                 }}
@@ -527,18 +548,16 @@ const TaskTimeline = memo(function TaskTimeline({
                     width: 5,
                     height: 5,
                     borderRadius: "50%",
-                    background: "#D97706",
+                    background: "var(--aurora-warn)",
                     flexShrink: 0,
                   }}
                 />
                 {isZh ? "后台运行中" : "Background"}
               </span>
             ) : status === "running" ? (
-              <span className={running ? "animate-pulse" : undefined} style={{ fontSize: 12, color: running ? "var(--aurora-accent)" : "var(--aurora-fg4)" }}>
-                •••
-              </span>
+              <RunningDotsIndicator active={running} />
             ) : (
-              <Icon name="check" size={13} style={{ color: "#10B981" }} />
+              <Icon name="check" size={13} style={{ color: "var(--aurora-success)" }} />
             )}
           </span>
         </button>
@@ -725,13 +744,11 @@ const TaskTimeline = memo(function TaskTimeline({
                 }}
               >
                 {status === "failed" ? (
-                  <Icon name="close" size={13} style={{ color: "#DC2626" }} />
+                  <Icon name="close" size={13} style={{ color: "var(--aurora-danger)" }} />
                 ) : status === "running" ? (
-                  <span className={running ? "animate-pulse" : undefined} style={{ fontSize: 12, color: running ? "var(--aurora-accent)" : "var(--aurora-fg4)" }}>
-                    •••
-                  </span>
+                  <RunningDotsIndicator active={running} />
                 ) : (
-                  <Icon name="check" size={13} style={{ color: "#10B981" }} />
+                  <Icon name="check" size={13} style={{ color: "var(--aurora-success)" }} />
                 )}
               </span>
             </button>
@@ -784,13 +801,13 @@ const TaskTimeline = memo(function TaskTimeline({
       case "steer":
         return (
           <div key={i}>
-            {plain("message", fmt(tl.youAdded, { text: str(ev.text) }), steerNote(str(ev.status) || undefined, locale), ev.status === "sent" ? "var(--aurora-accent)" : "#D97706")}
+            {plain("message", fmt(tl.youAdded, { text: str(ev.text) }), steerNote(str(ev.status) || undefined, locale), ev.status === "sent" ? "var(--aurora-accent)" : "var(--aurora-warn)")}
           </div>
         );
       case "worktree":
         if (ev.status === "created") return <div key={i}>{plain("layers", fmt(tl.onBranch, { branch: str(ev.branch) }), null)}</div>;
         if (ev.status === "removed") return <div key={i}>{plain("layers", tl.branchRemoved, null)}</div>;
-        if (ev.status === "skipped") return <div key={i}>{plain("layers", tl.noBranch, str(ev.reason) || null, "#D97706")}</div>;
+        if (ev.status === "skipped") return <div key={i}>{plain("layers", tl.noBranch, str(ev.reason) || null, "var(--aurora-warn)")}</div>;
         return null;
       case "checkpoint": {
         if (ev.status !== "created") return null;
@@ -840,8 +857,8 @@ const TaskTimeline = memo(function TaskTimeline({
                 <span style={{ ...mono, fontSize: 11.5, color: "var(--aurora-fg3)" }}>
                   {isZh ? `${fileCount} 个文件` : `${fileCount} files`}
                 </span>
-                {ins > 0 && <span style={{ ...mono, fontSize: 11.5, color: "#10B981", fontWeight: 600 }}>+{ins}</span>}
-                {del > 0 && <span style={{ ...mono, fontSize: 11.5, color: "#EF4444", fontWeight: 600 }}>-{del}</span>}
+                {ins > 0 && <span style={{ ...mono, fontSize: 11.5, color: "var(--aurora-success)", fontWeight: 600 }}>+{ins}</span>}
+                {del > 0 && <span style={{ ...mono, fontSize: 11.5, color: "var(--aurora-danger)", fontWeight: 600 }}>-{del}</span>}
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
                 <button
@@ -892,9 +909,9 @@ const TaskTimeline = memo(function TaskTimeline({
                       gap: 4,
                       padding: "3px 8px",
                       borderRadius: 7,
-                      border: "1px solid rgba(217, 119, 6, 0.35)",
-                      background: "rgba(217, 119, 6, 0.1)",
-                      color: "#D97706",
+                      border: "1px solid color-mix(in srgb, var(--aurora-warn) 35%, transparent)",
+                      background: "var(--aurora-warn-soft)",
+                      color: "var(--aurora-warn)",
                       fontSize: 11.5,
                       fontWeight: 600,
                       cursor: "pointer",
@@ -941,11 +958,11 @@ const TaskTimeline = memo(function TaskTimeline({
       case "workspace":
         return <div key={i}>{workspaceRow(ev)}</div>;
       case "error":
-        return <div key={i}>{plain("close", str(ev.message) || tl.error, null, "#DC2626")}</div>;
+        return <div key={i}>{plain("close", str(ev.message) || tl.error, null, "var(--aurora-danger)")}</div>;
       case "compact": {
         const pre = Number(ev.pre_tokens);
         const text = pre > 0 ? fmt(tl.compacted, { n: formatTokenCount(pre, locale) }) : tl.compactedPlain;
-        return <div key={i}>{plain("sparkles", text, null, "#10B981")}</div>;
+        return <div key={i}>{plain("sparkles", text, null, "var(--aurora-success)")}</div>;
       }
       case "source_exec": {
         // Shown once it's over; the running one only while nothing came back yet
@@ -955,7 +972,7 @@ const TaskTimeline = memo(function TaskTimeline({
         // A commit made there (memento-source commit): its id instead of the exit code
         const sha = str(ev.commit).slice(0, 8);
         const note = ev.status === "failed" ? str(ev.error) : ev.status === "done" ? [sha || `exit ${Number(ev.exit_code)}`, Number(ev.seconds) > 0 ? `${ev.seconds}s` : ""].filter(Boolean).join(" · ") : tl.running;
-        const color = ev.status === "failed" || (ev.status === "done" && Number(ev.exit_code) !== 0) ? "#D97706" : undefined;
+        const color = ev.status === "failed" || (ev.status === "done" && Number(ev.exit_code) !== 0) ? "var(--aurora-warn)" : undefined;
         return <div key={i}>{plain("terminal", `${where}: ${str(ev.command)}`, note || null, color)}</div>;
       }
       case "session_sync": {

@@ -40,7 +40,9 @@ import {
   isSensitiveLocalPath,
   loadDesktopPrefs,
   normalizeDesktopAppName,
+  normalizeDesktopSkin,
   normalizeDesktopTheme,
+  normalizeOptionalDesktopSkin,
   parseByteRange,
   mediaRemoteUrl,
   parseMementoMediaFilePath,
@@ -330,14 +332,29 @@ describe("will-navigate classification & server-switch browser loop protection",
 });
 
 describe("desktop theme persistence, context menu dedup, and server switch helpers", () => {
-  it("persists desktop theme preference and resolves solid startup background colors", () => {
+  it("persists desktop theme & skin preferences with backward compatibility and resolves exact startup background colors for all 3 skins", () => {
     const dir = mkdtempSync(join(tmpdir(), "memento-prefs-"));
     try {
       const prefsFile = join(dir, "desktop-prefs.json");
       expect(loadDesktopPrefs(prefsFile)).toEqual({ themeSource: "system" });
 
-      saveDesktopPrefs(prefsFile, { themeSource: "dark" });
-      expect(loadDesktopPrefs(prefsFile)).toEqual({ themeSource: "dark" });
+      // Backward compatibility: legacy prefs without desktopSkin omit the field and default to aurora
+      writeFileSync(prefsFile, JSON.stringify({ themeSource: "dark" }) + "\n", "utf8");
+      const legacyPrefs = loadDesktopPrefs(prefsFile);
+      expect(legacyPrefs).toEqual({ themeSource: "dark" });
+      expect(normalizeDesktopSkin(legacyPrefs.desktopSkin)).toBe("aurora");
+
+      // Invalid skin on disk is ignored cleanly (backward-compatible fallback to aurora)
+      writeFileSync(prefsFile, JSON.stringify({ themeSource: "light", desktopSkin: "unknown-skin" }) + "\n", "utf8");
+      expect(loadDesktopPrefs(prefsFile)).toEqual({ themeSource: "light" });
+      expect(normalizeOptionalDesktopSkin("unknown-skin")).toBeUndefined();
+      expect(normalizeDesktopSkin("unknown-skin")).toBe("aurora");
+
+      // Round-trip persistence for all 3 skins
+      for (const skin of ["aurora", "arc", "baseline"] as const) {
+        saveDesktopPrefs(prefsFile, { themeSource: "dark", desktopSkin: skin });
+        expect(loadDesktopPrefs(prefsFile)).toEqual({ themeSource: "dark", desktopSkin: skin });
+      }
 
       saveDesktopPrefs(prefsFile, { themeSource: "light" });
       expect(loadDesktopPrefs(prefsFile)).toEqual({ themeSource: "light" });
@@ -351,8 +368,25 @@ describe("desktop theme persistence, context menu dedup, and server switch helpe
       expect(resolveEffectiveDarkTheme("system", true)).toBe(true);
       expect(resolveEffectiveDarkTheme("system", false)).toBe(false);
 
+      // Default skin (aurora) backward-compatible 1-arg signature
       expect(resolveWindowBackgroundColor(true)).toBe("#10121B");
       expect(resolveWindowBackgroundColor(false)).toBe("#F7F9FC");
+
+      // All 3 skins x light/dark (boolean and "dark"|"light" theme forms)
+      expect(resolveWindowBackgroundColor(true, "aurora")).toBe("#10121B");
+      expect(resolveWindowBackgroundColor(false, "aurora")).toBe("#F7F9FC");
+      expect(resolveWindowBackgroundColor("dark", "aurora")).toBe("#10121B");
+      expect(resolveWindowBackgroundColor("light", "aurora")).toBe("#F7F9FC");
+
+      expect(resolveWindowBackgroundColor(true, "arc")).toBe("#0B0B0A");
+      expect(resolveWindowBackgroundColor(false, "arc")).toBe("#FAFAF7");
+      expect(resolveWindowBackgroundColor("dark", "arc")).toBe("#0B0B0A");
+      expect(resolveWindowBackgroundColor("light", "arc")).toBe("#FAFAF7");
+
+      expect(resolveWindowBackgroundColor(true, "baseline")).toBe("#0F172A");
+      expect(resolveWindowBackgroundColor(false, "baseline")).toBe("#F6F8FB");
+      expect(resolveWindowBackgroundColor("dark", "baseline")).toBe("#0F172A");
+      expect(resolveWindowBackgroundColor("light", "baseline")).toBe("#F6F8FB");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

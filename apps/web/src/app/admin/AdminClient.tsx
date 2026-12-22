@@ -76,7 +76,7 @@ export default function AdminPage() {
   ];
 
   return (
-    <div className="max-w-5xl mx-auto">
+    <div className="max-w-6xl mx-auto">
       <TopBar title={t.admin.title} />
 
       {/* Tab bar */}
@@ -107,8 +107,8 @@ export default function AdminPage() {
       {banner && (
         <div style={{
           padding: 12, borderRadius: 12, marginBottom: 16, fontSize: 13,
-          background: banner.tone === "ok" ? "rgba(16,185,129,0.10)" : "rgba(239,68,68,0.10)",
-          color: banner.tone === "ok" ? "#047857" : "#B91C1C",
+          background: banner.tone === "ok" ? "var(--aurora-success-soft)" : "var(--aurora-danger-soft)",
+          color: banner.tone === "ok" ? "var(--aurora-success)" : "var(--aurora-danger)",
         }}>
           {banner.text}
         </div>
@@ -290,8 +290,8 @@ function UsersTab({ headers, flash, isOwner, selfId }: { headers: Headers; flash
                   style={{
                     fontSize: 10, padding: "2px 8px", borderRadius: 9999, border: 0,
                     cursor: u.id === selfId ? "not-allowed" : "pointer",
-                    background: u.status === "active" ? "rgba(16,185,129,0.15)" : "rgba(239,68,68,0.12)",
-                    color: u.status === "active" ? "#047857" : "#B91C1C",
+                    background: u.status === "active" ? "var(--aurora-success-soft)" : "var(--aurora-danger-soft)",
+                    color: u.status === "active" ? "var(--aurora-success)" : "var(--aurora-danger)",
                     fontWeight: 600,
                     textTransform: "uppercase",
                     letterSpacing: "0.05em",

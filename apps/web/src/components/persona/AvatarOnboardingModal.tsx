@@ -4,7 +4,9 @@ import React, { useState, useEffect, useRef, useSyncExternalStore } from "react"
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/aurora/Icon";
 import { promptDialog } from "@/components/ui/ConfirmDialog";
+import { useSheetViewport } from "@/hooks/useSheetViewport";
 import { api, AvatarSettings } from "@/lib/api-client";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { AVATAR_PRESETS, getPresetsByGender, getPresetById, AvatarPreset } from "./avatarPresets";
 import CartoonAvatarGraphic from "./CartoonAvatarGraphic";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
@@ -65,6 +67,8 @@ export default function AvatarOnboardingModal({
   );
   const mounted = useSyncExternalStore(subscribeNoop, getClientMounted, getServerMounted);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const sheet = useSheetViewport(isOpen);
+  useMobileOverlay(isOpen);
 
   const [prevSyncDeps, setPrevSyncDeps] = useState<{
     settings: AvatarSettings | null | undefined;
@@ -272,7 +276,10 @@ export default function AvatarOnboardingModal({
   const activePreset = getPresetById(selectedPresetId);
 
   return createPortal(
-    <div className="fixed inset-0 z-[9999] flex items-end sm:items-center justify-center sm:p-6 overflow-y-auto app-region-no-drag">
+    <div
+      ref={sheet}
+      className="memento-sheet-viewport fixed inset-0 z-[9999] flex items-end sm:items-center justify-center app-region-no-drag"
+    >
       {/* 遮罩背景 */}
       <div
         className="fixed inset-0 bg-black/55 backdrop-blur-md transition-opacity animate-in fade-in"
@@ -281,20 +288,21 @@ export default function AvatarOnboardingModal({
 
       {/* 主浮窗主体 */}
       <div
+        data-sheet-panel
         role="dialog"
         aria-modal="true"
         aria-label="数字形象定制"
-        className="relative w-full sm:max-w-4xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border-strong)] rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col z-10 sm:my-auto max-h-[92dvh] text-[var(--aurora-fg1)]"
+        className="relative w-full sm:max-w-4xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border-strong)] rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col z-10 sm:my-auto max-h-full sm:max-h-[90dvh] text-[var(--aurora-fg1)]"
       >
-        <div className="sm:hidden flex justify-center pt-2.5 pb-0.5 shrink-0">
+        <div className="sm:hidden flex justify-center pt-2 pb-0.5 shrink-0">
           <div className="h-1 w-9 rounded-full bg-[var(--aurora-border-strong)]" />
         </div>
 
         {/* 顶部标题栏与步骤指示 */}
-        <div className="p-4 sm:p-5 border-b border-[var(--aurora-border)] flex items-center justify-between gap-4 shrink-0 bg-[var(--aurora-surface-mute)]">
+        <div className="px-4 py-3 sm:p-5 border-b border-[var(--aurora-border)] flex items-center justify-between gap-3 shrink-0 bg-[var(--aurora-surface-mute)]">
           <div className="flex items-center gap-3 min-w-0">
             <div
-              className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0"
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl flex items-center justify-center shrink-0"
               style={{
                 backgroundColor: `${themeColor}18`,
                 border: `1px solid ${themeColor}45`,
@@ -304,7 +312,7 @@ export default function AvatarOnboardingModal({
               <Icon name="user" size={20} />
             </div>
             <div className="min-w-0">
-              <h2 className="text-base sm:text-lg font-bold tracking-tight text-[var(--aurora-fg1)] flex items-center gap-2 flex-wrap">
+              <h2 className="text-[15px] sm:text-lg font-bold tracking-tight text-[var(--aurora-fg1)] flex items-center gap-2 flex-wrap">
                 <span>{isFirstTime ? "数字孪生形象初始化向导" : "定制与重塑数字孪生形象"}</span>
                 <span
                   className="text-[11px] px-2 py-0.5 rounded-full font-mono uppercase tracking-wider font-semibold"
@@ -317,7 +325,7 @@ export default function AvatarOnboardingModal({
                   3D Avatar Studio
                 </span>
               </h2>
-              <p className="text-xs text-[var(--aurora-fg3)] mt-0.5">
+              <p className="text-[11.5px] sm:text-xs text-[var(--aurora-fg3)] mt-0.5 line-clamp-1 sm:line-clamp-none">
                 定义你的专属数字孪生：选择性别、卡通形象预设，或上传自拍制作个人卡通化身
               </p>
             </div>
@@ -327,7 +335,7 @@ export default function AvatarOnboardingModal({
           <button
             type="button"
             onClick={handleModalClose}
-            className="w-9 h-9 rounded-xl flex items-center justify-center text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors shrink-0 cursor-pointer"
+            className="memento-touch-target w-9 h-9 rounded-xl flex items-center justify-center text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors shrink-0 cursor-pointer"
             aria-label="关闭向导"
           >
             <Icon name="close" size={16} />
@@ -335,7 +343,7 @@ export default function AvatarOnboardingModal({
         </div>
 
         {/* 步骤条指示器 */}
-        <div className="px-4 sm:px-6 py-2.5 bg-[var(--aurora-surface)] border-b border-[var(--aurora-border)] flex items-center justify-between text-xs shrink-0 overflow-x-auto no-scrollbar">
+        <div className="px-4 sm:px-6 py-2 bg-[var(--aurora-surface)] border-b border-[var(--aurora-border)] flex items-center justify-between text-xs shrink-0 overflow-x-auto no-scrollbar">
           <div className="flex items-center gap-2 sm:gap-5 whitespace-nowrap">
             <button
               type="button"
@@ -399,10 +407,10 @@ export default function AvatarOnboardingModal({
         </div>
 
         {/* ── 步骤内容区 ── */}
-        <div className="p-4 sm:p-6 overflow-y-auto max-h-[64dvh] min-h-[300px] flex-1">
+        <div className="p-3.5 sm:p-6 overflow-y-auto overscroll-contain min-h-0 flex-1">
           {/* 步骤 1: 性别与数字基调 */}
           {step === 1 && (
-            <div className="space-y-5 animate-in fade-in">
+            <div className="space-y-4 sm:space-y-5 animate-in fade-in">
               <div className="text-center space-y-1">
                 <h3 className="text-base sm:text-lg font-bold text-[var(--aurora-fg1)]">选择你的数字孪生性别身份</h3>
                 <p className="text-xs text-[var(--aurora-fg3)]">
@@ -410,90 +418,96 @@ export default function AvatarOnboardingModal({
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-3.5 pt-1">
                 {/* 1. 男性 */}
-                <div
+                <button
+                  type="button"
+                  aria-pressed={gender === "male"}
                   onClick={() => handleGenderChange("male")}
-                  className={`p-5 rounded-2xl border cursor-pointer transition-all flex flex-col items-center text-center gap-3 relative group ${
+                  className={`w-full p-4 sm:p-5 rounded-2xl border cursor-pointer transition-all flex flex-col items-center text-center gap-2.5 sm:gap-3 relative group ${
                     gender === "male"
                       ? "bg-[#3B82F6]/10 border-[#3B82F6] ring-1 ring-[#3B82F6]/40"
                       : "bg-[var(--aurora-surface)] border-[var(--aurora-border)] hover:border-[var(--aurora-border-strong)] hover:bg-[var(--aurora-chip)]"
                   }`}
                 >
-                  <div className="w-14 h-14 rounded-2xl bg-[#3B82F6]/15 text-[#3B82F6] flex items-center justify-center">
+                  <span className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-[#3B82F6]/15 text-[#3B82F6] flex items-center justify-center">
                     <Icon name="user" size={26} />
-                  </div>
-                  <div>
-                    <h4 className="font-bold text-sm text-[var(--aurora-fg1)]">男性角色 · He / Him</h4>
-                    <p className="text-[11.5px] text-[var(--aurora-fg3)] mt-1 leading-relaxed">
+                  </span>
+                  <span className="block">
+                    <span className="block font-bold text-sm text-[var(--aurora-fg1)]">男性角色 · He / Him</span>
+                    <span className="block text-[11.5px] text-[var(--aurora-fg3)] mt-1 leading-relaxed">
                       沉稳挺拔极客站姿，经典科技连帽衫与架构西装，深邃理性。
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-1 justify-center mt-auto">
+                    </span>
+                  </span>
+                  <span className="flex flex-wrap gap-1 justify-center mt-auto">
                     <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#3B82F6]/12 text-[#3B82F6]">
                       #极客全栈
                     </span>
                     <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#3B82F6]/12 text-[#3B82F6]">
                       #工程架构
                     </span>
-                  </div>
-                </div>
+                  </span>
+                </button>
 
                 {/* 2. 女性 */}
-                <div
+                <button
+                  type="button"
+                  aria-pressed={gender === "female"}
                   onClick={() => handleGenderChange("female")}
-                  className={`p-5 rounded-2xl border cursor-pointer transition-all flex flex-col items-center text-center gap-3 relative group ${
+                  className={`w-full p-4 sm:p-5 rounded-2xl border cursor-pointer transition-all flex flex-col items-center text-center gap-2.5 sm:gap-3 relative group ${
                     gender === "female"
                       ? "bg-[#EC4899]/10 border-[#EC4899] ring-1 ring-[#EC4899]/40"
                       : "bg-[var(--aurora-surface)] border-[var(--aurora-border)] hover:border-[var(--aurora-border-strong)] hover:bg-[var(--aurora-chip)]"
                   }`}
                 >
-                  <div className="w-14 h-14 rounded-2xl bg-[#EC4899]/15 text-[#EC4899] flex items-center justify-center">
+                  <span className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-[#EC4899]/15 text-[#EC4899] flex items-center justify-center">
                     <Icon name="sparkles" size={26} />
-                  </div>
-                  <div>
-                    <h4 className="font-bold text-sm text-[var(--aurora-fg1)]">女性角色 · She / Her</h4>
-                    <p className="text-[11.5px] text-[var(--aurora-fg3)] mt-1 leading-relaxed">
+                  </span>
+                  <span className="block">
+                    <span className="block font-bold text-sm text-[var(--aurora-fg1)]">女性角色 · She / Her</span>
+                    <span className="block text-[11.5px] text-[var(--aurora-fg3)] mt-1 leading-relaxed">
                       灵动优雅科技体态，知性平光镜、机能风衣与猫耳光感耳机。
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-1 justify-center mt-auto">
+                    </span>
+                  </span>
+                  <span className="flex flex-wrap gap-1 justify-center mt-auto">
                     <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#EC4899]/12 text-[#EC4899]">
                       #算法极客姬
                     </span>
                     <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#EC4899]/12 text-[#EC4899]">
                       #赛博特工
                     </span>
-                  </div>
-                </div>
+                  </span>
+                </button>
 
                 {/* 3. 硅基智能体 */}
-                <div
+                <button
+                  type="button"
+                  aria-pressed={gender === "agent"}
                   onClick={() => handleGenderChange("agent")}
-                  className={`p-5 rounded-2xl border cursor-pointer transition-all flex flex-col items-center text-center gap-3 relative group ${
+                  className={`w-full p-4 sm:p-5 rounded-2xl border cursor-pointer transition-all flex flex-col items-center text-center gap-2.5 sm:gap-3 relative group ${
                     gender === "agent"
                       ? "bg-[var(--aurora-accent-soft)] border-[var(--aurora-accent)] ring-1 ring-[var(--aurora-accent)]/40"
                       : "bg-[var(--aurora-surface)] border-[var(--aurora-border)] hover:border-[var(--aurora-border-strong)] hover:bg-[var(--aurora-chip)]"
                   }`}
                 >
-                  <div className="w-14 h-14 rounded-2xl bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] flex items-center justify-center">
+                  <span className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] flex items-center justify-center">
                     <Icon name="brain" size={26} />
-                  </div>
-                  <div>
-                    <h4 className="font-bold text-sm text-[var(--aurora-fg1)]">硅基智能体 · AI Agent</h4>
-                    <p className="text-[11.5px] text-[var(--aurora-fg3)] mt-1 leading-relaxed">
+                  </span>
+                  <span className="block">
+                    <span className="block font-bold text-sm text-[var(--aurora-fg1)]">硅基智能体 · AI Agent</span>
+                    <span className="block text-[11.5px] text-[var(--aurora-fg3)] mt-1 leading-relaxed">
                       超导浮空机甲装甲与高维量子能量球，超脱性别限制的纯粹算力体。
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-1 justify-center mt-auto">
+                    </span>
+                  </span>
+                  <span className="flex flex-wrap gap-1 justify-center mt-auto">
                     <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)]">
                       #脑核哨兵
                     </span>
                     <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)]">
                       #量子超体
                     </span>
-                  </div>
-                </div>
+                  </span>
+                </button>
               </div>
             </div>
           )}
@@ -542,10 +556,12 @@ export default function AvatarOnboardingModal({
                   {currentPresets.map((preset) => {
                     const isSelected = selectedPresetId === preset.id && avatarMode === "preset";
                     return (
-                      <div
+                      <button
                         key={preset.id}
+                        type="button"
+                        aria-pressed={isSelected}
                         onClick={() => handleSelectPreset(preset)}
-                        className={`p-3.5 rounded-2xl border cursor-pointer transition-all flex items-start gap-3.5 relative ${
+                        className={`w-full text-left p-3.5 rounded-2xl border cursor-pointer transition-all flex items-start gap-3.5 relative ${
                           isSelected
                             ? "bg-[var(--aurora-accent-soft)]/50 shadow-sm"
                             : "bg-[var(--aurora-surface)] border-[var(--aurora-border)] hover:border-[var(--aurora-border-strong)] hover:bg-[var(--aurora-chip)]"
@@ -561,11 +577,11 @@ export default function AvatarOnboardingModal({
                           showGlow={isSelected}
                         />
 
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex items-center justify-between gap-1">
-                            <h4 className="font-bold text-sm text-[var(--aurora-fg1)] truncate">
+                        <span className="min-w-0 flex-1 space-y-1 block">
+                          <span className="flex items-center justify-between gap-1">
+                            <span className="font-bold text-sm text-[var(--aurora-fg1)] truncate">
                               {preset.name}
-                            </h4>
+                            </span>
                             <span
                               className="text-[11px] px-1.5 py-0.5 rounded-full font-mono uppercase font-bold shrink-0 leading-none"
                               style={{
@@ -576,17 +592,17 @@ export default function AvatarOnboardingModal({
                             >
                               {preset.badge}
                             </span>
-                          </div>
+                          </span>
 
-                          <p className="text-[11.5px] text-[var(--aurora-fg3)] truncate">
+                          <span className="block text-[11.5px] text-[var(--aurora-fg3)] truncate">
                             {preset.title}
-                          </p>
+                          </span>
 
-                          <p className="text-[11.5px] text-[var(--aurora-fg2)] line-clamp-2 leading-relaxed">
+                          <span className="block text-[11.5px] text-[var(--aurora-fg2)] line-clamp-2 leading-relaxed">
                             {preset.description}
-                          </p>
+                          </span>
 
-                          <div className="flex flex-wrap gap-1 pt-1">
+                          <span className="flex flex-wrap gap-1 pt-1">
                             {preset.features.map((f) => (
                               <span
                                 key={f}
@@ -595,18 +611,18 @@ export default function AvatarOnboardingModal({
                                 {f}
                               </span>
                             ))}
-                          </div>
-                        </div>
+                          </span>
+                        </span>
 
                         {isSelected && (
-                          <div
+                          <span
                             className="absolute top-2.5 right-2.5 w-4 h-4 rounded-full flex items-center justify-center text-[10px]"
                             style={{ backgroundColor: preset.themeColor, color: "#fff" }}
                           >
                             <Icon name="check" size={10} strokeWidth={3} />
-                          </div>
+                          </span>
                         )}
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
@@ -807,8 +823,9 @@ export default function AvatarOnboardingModal({
                         <button
                           key={tc.color}
                           type="button"
+                          aria-pressed={themeColor === tc.color}
                           onClick={() => setThemeColor(tc.color)}
-                          className={`w-7 h-7 rounded-full transition-transform flex items-center justify-center cursor-pointer ${
+                          className={`memento-touch-target w-7 h-7 rounded-full transition-transform flex items-center justify-center cursor-pointer ${
                             themeColor === tc.color ? "scale-110 ring-2 ring-[var(--aurora-fg1)] ring-offset-2 ring-offset-[var(--aurora-surface-solid)]" : "hover:scale-105 opacity-85"
                           }`}
                           style={{ backgroundColor: tc.color }}
@@ -834,7 +851,7 @@ export default function AvatarOnboardingModal({
                             type="button"
                             onClick={() => setFeatures(features.filter((_, i) => i !== idx))}
                             aria-label={`移除特征 ${f}`}
-                            className="text-[var(--aurora-fg4)] hover:text-[var(--aurora-danger)] cursor-pointer"
+                            className="memento-touch-target text-[var(--aurora-fg4)] hover:text-[var(--aurora-danger)] cursor-pointer"
                           >
                             ×
                           </button>
@@ -864,8 +881,8 @@ export default function AvatarOnboardingModal({
 
         {/* ── 底部操作区 ── */}
         <div
-          className="p-4 sm:p-5 border-t border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] flex items-center justify-between gap-3 shrink-0"
-          style={{ paddingBottom: "calc(16px + env(safe-area-inset-bottom, 0px))" }}
+          className="px-4 py-3 sm:p-5 border-t border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] flex items-center justify-between gap-2 sm:gap-3 shrink-0"
+          style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom, 0px))" }}
         >
           <div>
             {step > 1 && (

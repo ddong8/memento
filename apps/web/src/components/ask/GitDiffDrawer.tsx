@@ -12,6 +12,7 @@ import { CustomSelect } from "@/components/ui/CustomSelect";
 import { api } from "@/lib/api-client";
 import { formatApiError } from "@/lib/ask/git-review";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { fmt, useI18n } from "@/lib/i18n";
 import { showInAppToast } from "@/lib/native-notify";
 import { GitDeliverTab } from "./git-diff/GitDeliverTab";
@@ -46,6 +47,7 @@ export function GitDiffDrawer({
 }: GitDiffDrawerProps) {
   const { t } = useI18n();
   const gd = t.gitDiff;
+  useMobileOverlay(open);
   const [activeTab, setActiveTab] = useState<GitDiffTab>("diff");
   const [baseRef, setBaseRef] = useState<string>("");
   const [targetRef, setTargetRef] = useState<string>("");
@@ -370,7 +372,7 @@ export function GitDiffDrawer({
           </div>
         ) : data.error ? (
           <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center">
-            <Icon name="alert" size={22} style={{ color: "#EF4444" }} />
+            <Icon name="alert" size={22} style={{ color: "var(--aurora-danger)" }} />
             <div className="text-[13px] text-[var(--aurora-fg1)] max-w-md">{data.error}</div>
             <Btn variant="glass" size="sm" icon="refresh" onClick={() => void data.fetchDiff(baseRef, targetRef)}>
               {gd.retry}

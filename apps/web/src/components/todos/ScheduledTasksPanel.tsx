@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Icon } from "@/components/aurora/Icon";
 import { Glass } from "@/components/aurora/primitives";
 import { CustomSelect } from "@/components/ui/CustomSelect";
+import { InlineMarkdown } from "@/components/ui/InlineMarkdown";
 import { api, authFetch, getApiBase, type DeviceSummary } from "@/lib/api-client";
 import { showInAppToast } from "@/lib/native-notify";
 
@@ -123,7 +124,7 @@ export default function ScheduledTasksPanel() {
           <h3 style={{ fontSize: 15, fontWeight: 600, color: "var(--aurora-fg1)", marginBottom: 4 }}>定时任务</h3>
           <p style={{ fontSize: 13, color: "var(--aurora-fg3)" }}>让智能体按时在你的设备上做事，结果记进记忆并推送到手机。</p>
         </div>
-        <button type="button" onClick={() => setAdding((v) => !v)} className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[12.5px] font-medium text-[var(--aurora-accent)] border border-[var(--aurora-accent)]/40 bg-[var(--aurora-accent-soft)] cursor-pointer">
+        <button type="button" onClick={() => setAdding((v) => !v)} className="memento-touch-target shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[12.5px] font-medium text-[var(--aurora-accent)] border border-[var(--aurora-accent)]/40 bg-[var(--aurora-accent-soft)] cursor-pointer">
           <Icon name={adding ? "close" : "plus"} size={13} />
           {adding ? "取消" : "新建"}
         </button>
@@ -205,20 +206,22 @@ export default function ScheduledTasksPanel() {
           <div key={t.id} className="flex items-start gap-3 px-4 py-3 flex-wrap" style={{ borderTop: i === 0 && !adding ? "none" : "1px solid var(--aurora-border)", opacity: t.enabled ? 1 : 0.6 }}>
             <div className="flex-1 min-w-[200px]">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[14px] font-medium text-[var(--aurora-fg1)]">{t.title}</span>
+                <span className="text-[14px] font-medium text-[var(--aurora-fg1)]"><InlineMarkdown text={t.title} /></span>
                 <span className="text-[11.5px] px-1.5 py-0.5 rounded-md bg-[var(--aurora-chip)] text-[var(--aurora-fg2)]">{describeSchedule(t.schedule)}</span>
                 <span className="text-[11.5px] text-[var(--aurora-fg3)]">{AGENTS.find(([id]) => id === t.agent)?.[1] ?? t.agent} · {t.device.replace(/\.local\b/, "")}</span>
               </div>
-              <div className="text-[12.5px] text-[var(--aurora-fg2)] mt-1 line-clamp-2 break-words">{t.prompt}</div>
+              <div className="text-[12.5px] text-[var(--aurora-fg2)] mt-1 line-clamp-2 break-words">
+                <InlineMarkdown text={t.prompt} stripBlockSyntax />
+              </div>
               <div className="text-[11.5px] text-[var(--aurora-fg3)] mt-1">
                 {t.enabled ? `下次 ${fmt(t.next_run_at)}` : "已暂停"}
                 {t.last_run_at ? ` · 上次 ${fmt(t.last_run_at)}${t.last_status ? `（${t.last_status === "succeeded" ? "成功" : t.last_status === "running" ? "运行中" : "失败"}）` : ""}` : ""}
               </div>
             </div>
             <div className="flex items-center gap-1 shrink-0">
-              <button type="button" onClick={() => void act(t, "run")} className="px-2 py-1 rounded-md text-[12px] text-[var(--aurora-fg2)] hover:text-[var(--aurora-accent)] cursor-pointer">立即运行</button>
-              <button type="button" onClick={() => void act(t, "toggle")} className="px-2 py-1 rounded-md text-[12px] text-[var(--aurora-fg2)] hover:text-[var(--aurora-accent)] cursor-pointer">{t.enabled ? "暂停" : "启用"}</button>
-              <button type="button" onClick={() => void act(t, "delete")} className="px-2 py-1 rounded-md text-[12px] text-[var(--aurora-fg3)] hover:text-[#EF4444] cursor-pointer" aria-label="删除">
+              <button type="button" onClick={() => void act(t, "run")} className="memento-touch-target px-2 py-1 rounded-md text-[12px] text-[var(--aurora-fg2)] hover:text-[var(--aurora-accent)] cursor-pointer">立即运行</button>
+              <button type="button" onClick={() => void act(t, "toggle")} className="memento-touch-target px-2 py-1 rounded-md text-[12px] text-[var(--aurora-fg2)] hover:text-[var(--aurora-accent)] cursor-pointer">{t.enabled ? "暂停" : "启用"}</button>
+              <button type="button" onClick={() => void act(t, "delete")} className="memento-touch-target inline-flex items-center justify-center min-h-[28px] min-w-[28px] px-2 py-1 rounded-md text-[12px] text-[var(--aurora-fg3)] hover:text-[var(--aurora-danger)] cursor-pointer" aria-label="删除">
                 <Icon name="trash" size={13} />
               </button>
             </div>

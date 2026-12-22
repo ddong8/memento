@@ -14,6 +14,7 @@ import { Icon } from "@/components/aurora/Icon";
 import { Btn } from "@/components/aurora/primitives";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import { formatApiError, HANDOFF_MODE_OPTIONS, handoffModeLabel, type HandoffModeOption } from "@/lib/ask/git-review";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { showInAppToast } from "@/lib/native-notify";
 
 const PRESET_INSTRUCTIONS_ZH = [
@@ -79,6 +80,7 @@ export function HandoffModal({
   const [autoSend, setAutoSend] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [caps, setCaps] = useState<AgentCapabilities | null>(null);
+  useMobileOverlay(open && Boolean(conversationId));
 
   const targetEffort = compatibleEffort(targetMode, caps, targetModel, requestedEffort);
   const openKey = open ? `${currentMode}\0${currentDeviceId}` : "";

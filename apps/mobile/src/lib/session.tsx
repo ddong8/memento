@@ -32,6 +32,7 @@ import {
   type RouteMode,
   type StandaloneProfile,
 } from "./standalone-route";
+import { normalizeThemeSnapshot, type PersistedThemeSnapshot } from "./webview-bridge";
 
 export const DEFAULT_SERVER = "https://mem.ihasy.com";
 const SERVER_KEY = "memento.server";
@@ -40,6 +41,7 @@ const PUSH_TOKEN_KEY = "memento.push_token";
 const STANDALONE_PROFILE_KEY = "memento.standalone_profile";
 export const SNAPSHOT_CONVOS_KEY = "memento.snapshot.conversations";
 export const SNAPSHOT_TODOS_KEY = "memento.snapshot.todos";
+export const SNAPSHOT_THEME_KEY = "memento.snapshot.theme";
 
 const NATIVE_KEYCHAIN_OPTIONS: SecureStore.SecureStoreOptions = {
   keychainService: NATIVE_CREDENTIAL_KEYCHAIN_SERVICE,
@@ -91,6 +93,19 @@ export async function loadLocalSnapshot<T>(key: string): Promise<T | null> {
   return null;
 }
 
+/** Persist the latest Web theme snapshot to local file storage so cold start paints the right theme immediately. */
+export async function savePersistedThemeSnapshot(snapshot: PersistedThemeSnapshot): Promise<void> {
+  const normalized = normalizeThemeSnapshot(snapshot);
+  if (!normalized) return;
+  await saveLocalSnapshot(SNAPSHOT_THEME_KEY, normalized);
+}
+
+/** Load and validate the last persisted Web theme snapshot before the first WebView paint. */
+export async function loadPersistedThemeSnapshot(): Promise<PersistedThemeSnapshot | null> {
+  const raw = await loadLocalSnapshot<unknown>(SNAPSHOT_THEME_KEY);
+  return normalizeThemeSnapshot(raw);
+}
+
 /** Remove all locally persisted offline snapshot files and any legacy SecureStore snapshot entries. */
 export async function clearLocalSnapshots(): Promise<void> {
   try {
@@ -105,7 +120,7 @@ export async function clearLocalSnapshots(): Promise<void> {
     try {
       const fsMod = await import("expo-file-system");
       const dir = new fsMod.Directory(fsMod.Paths.document, SNAPSHOT_DIR_NAME);
-      for (const key of [SNAPSHOT_CONVOS_KEY, SNAPSHOT_TODOS_KEY]) {
+      for (const key of [SNAPSHOT_CONVOS_KEY, SNAPSHOT_TODOS_KEY, SNAPSHOT_THEME_KEY]) {
         const file = new fsMod.File(dir, snapshotFileName(key));
         if (file.exists) file.delete();
       }
@@ -116,6 +131,7 @@ export async function clearLocalSnapshots(): Promise<void> {
   await Promise.all([
     SecureStore.deleteItemAsync(SNAPSHOT_CONVOS_KEY).catch(() => {}),
     SecureStore.deleteItemAsync(SNAPSHOT_TODOS_KEY).catch(() => {}),
+    SecureStore.deleteItemAsync(SNAPSHOT_THEME_KEY).catch(() => {}),
   ]);
 }
 

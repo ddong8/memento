@@ -150,7 +150,9 @@ export interface MementoDesktop {
   info(): Promise<DesktopInfo>;
   setOpenAtLogin(on: boolean): Promise<boolean>;
   /** v1.0.126+: what the system draws (title bar, scroll bars, menus) follows the page's light/dark. */
-  setTheme?(theme: "light" | "dark" | "system"): Promise<string>;
+  setTheme?(theme: "light" | "dark" | "system", skin?: "aurora" | "arc" | "baseline"): Promise<string>;
+  /** v1.0.236+: persist active skin (aurora/arc/baseline) so desktop launch & static pages never flash wrong chrome. */
+  setSkin?(skin: "aurora" | "arc" | "baseline"): Promise<string>;
   /** v1.0.156+: toggle native window frosted glass material (macOS vibrancy / Windows 11 Mica). */
   setGlass?(on: boolean): Promise<{ enabled: boolean; nativeGlass: boolean }>;
   /** v1.0.128+: an action menu as the system's menu; the chosen item's id, null when closed without one. */

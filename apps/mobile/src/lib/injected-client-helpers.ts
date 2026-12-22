@@ -35,12 +35,12 @@ export const NATIVE_SHELL_CSS = `
       text-rendering: auto !important;
       max-width: 100vw !important;
       width: 100% !important;
-      overflow-x: hidden !important;
+      overflow-x: clip !important;
       -webkit-text-size-adjust: 100% !important;
     }
-    /* The page (viewport) only, not body: overflow-x: hidden makes body a scroll container too, and
-       on Android a vertical swipe goes to body first; with overscroll none there it never reaches the
-       page, so pages that scroll as a whole (overview, profile, ...) can't be scrolled at all. */
+    /* The page (viewport) only, not body: overflow-x: clip avoids turning body into a scroll
+       container or breaking position: sticky, and keeping overscroll-behavior-y on html only
+       preserves vertical page scrolling on Android. */
     html {
       overscroll-behavior-y: none !important;
     }
@@ -67,15 +67,15 @@ export const NATIVE_SHELL_CSS = `
       -webkit-touch-callout: default !important;
     }
     pre {
-      white-space: pre-wrap;
-      word-break: break-word;
+      max-width: 100%;
+      overflow-x: auto;
     }
     button:active:not(:disabled),
     [role="button"]:active,
     .btn:active,
     nav a:active {
-      transform: scale(0.975) !important;
-      transition: transform 0.08s cubic-bezier(0.25, 1, 0.5, 1) !important;
+      scale: 0.975 !important;
+      transition: scale 0.08s cubic-bezier(0.25, 1, 0.5, 1) !important;
       opacity: 0.9 !important;
     }
     ::-webkit-scrollbar {
@@ -106,21 +106,25 @@ const THEME_AND_OVERLAY_BRIDGE = `
   };
   postTheme();
   let lastOverlayActive = false;
+  let lastOverlayBg = "";
   const syncOverlay = () => {
     const root = document.documentElement;
     const val = (root.getAttribute("data-overlay") || "").trim().toLowerCase();
     const active = val === "1" || val === "true" || val === "dim" || val === "dark";
-    if (active === lastOverlayActive) return;
+    const rawBg = active ? (root.getAttribute("data-overlay-bg") || "").trim() : "";
+    if (active === lastOverlayActive && rawBg === lastOverlayBg) return;
     lastOverlayActive = active;
+    lastOverlayBg = rawBg;
+    const bg = rawBg || undefined;
     if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
-      window.ReactNativeWebView.postMessage(JSON.stringify({ type: "overlay", active, dark: active ? true : undefined }));
+      window.ReactNativeWebView.postMessage(JSON.stringify({ type: "overlay", active, dark: active ? true : undefined, bg }));
     }
   };
   syncOverlay();
   new MutationObserver(() => {
     postTheme();
     syncOverlay();
-  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-skin", "data-glass", "data-overlay"] });
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-skin", "data-glass", "data-overlay", "data-overlay-bg"] });
 `;
 
 const HAPTIC_AND_SHARE_BRIDGE = `

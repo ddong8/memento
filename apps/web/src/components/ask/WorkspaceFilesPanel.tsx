@@ -171,7 +171,7 @@ export function WorkspaceFilesPanel({ deviceId, cwd, isZh, onSendToAgent }: Work
               ))}
             </div>
           )}
-          {listError && <div className="text-[12px] text-[#EF4444] p-2.5 break-words">{listError}</div>}
+          {listError && <div className="text-[12px] text-[var(--aurora-danger)] p-2.5 break-words">{listError}</div>}
           {!loadingList && !listError && filtered.length === 0 && (
             <div className="text-[12px] text-[var(--aurora-fg3)] p-4 text-center">{isZh ? "没有匹配的文件" : "No matching files"}</div>
           )}
@@ -258,7 +258,7 @@ export function WorkspaceFilesPanel({ deviceId, cwd, isZh, onSendToAgent }: Work
                 ))}
               </div>
             ) : fileError ? (
-              <div className="p-4 text-[12.5px] text-[#EF4444]">{fileError}</div>
+              <div className="p-4 text-[12.5px] text-[var(--aurora-danger)]">{fileError}</div>
             ) : fileBinary ? (
               <div className="p-6 text-[12.5px] text-[var(--aurora-fg3)] text-center">
                 {isZh ? "二进制文件，不支持文本查看与编辑。" : "Binary file cannot be previewed as text."}
@@ -292,7 +292,7 @@ export function WorkspaceFilesPanel({ deviceId, cwd, isZh, onSendToAgent }: Work
                         </span>
                         <span className="flex-1 px-3 whitespace-pre text-[var(--aurora-fg1)]">{ln || " "}</span>
                         {onSendToAgent && (
-                          <span className="px-2 opacity-60 sm:opacity-0 sm:group-hover:opacity-100 text-[10.5px] text-[var(--aurora-accent)] select-none shrink-0 flex items-center transition-opacity">
+                          <span className="px-2 opacity-60 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 text-[10.5px] text-[var(--aurora-accent)] select-none shrink-0 flex items-center transition-opacity">
                             <Icon name="plus" size={11} />
                           </span>
                         )}

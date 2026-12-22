@@ -6,7 +6,9 @@ import { Icon, type IconName } from "@/components/aurora/Icon";
 import { MementoMark } from "@/components/aurora/MementoMark";
 import { SiWechat } from "@/components/icons/BrandIcons";
 import { applyMediaSessionMetadata } from "@/components/viewers/media-session";
+import { useSheetViewport } from "@/hooks/useSheetViewport";
 import { useI18n } from "@/lib/i18n";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { getShareToWeChatLabel, shareMediaFile } from "@/lib/media-share";
 import {
   buildSharedDownloadUrl,
@@ -58,7 +60,7 @@ export function ShareStateShell({
 export function ShareLoadingSkeleton() {
   return (
     <div className="min-h-dvh bg-[var(--aurora-bg)]">
-      <div className="app-region-drag h-14 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] pt-[env(safe-area-inset-top,0px)]" />
+      <div className="app-region-drag h-12 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] pt-[env(safe-area-inset-top,0px)]" />
       <div className="max-w-[860px] mx-auto px-4 sm:px-6 pt-9 space-y-6 animate-pulse">
         <div className="space-y-3 pb-6 border-b border-[var(--aurora-border)]">
           <div className="h-7 w-2/3 rounded-lg bg-[var(--aurora-chip)]" />
@@ -195,7 +197,7 @@ export function SharedAttachmentsList({
                         title: att.name,
                       })
                     }
-                    className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11.5px] font-medium bg-[#07C160]/12 text-[#07C160] border border-[#07C160]/25 hover:bg-[#07C160]/18 transition-colors cursor-pointer"
+                    className="memento-touch-target inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11.5px] font-medium bg-[#07C160]/12 text-[#07C160] border border-[#07C160]/25 hover:bg-[#07C160]/18 transition-colors cursor-pointer"
                   >
                     <SiWechat size={13} />
                     <span>{shareLabel}</span>
@@ -205,7 +207,7 @@ export function SharedAttachmentsList({
                   <a
                     href={dlHref}
                     download={att.name}
-                    className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] transition-colors"
+                    className="memento-touch-target inline-flex items-center justify-center w-7 h-7 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] transition-colors"
                     aria-label={s.downloadFileAria}
                   >
                     <Icon name="download" size={13} />
@@ -262,13 +264,21 @@ export function SharedImageLightbox({
 }) {
   const { t } = useI18n();
   const s = t.share;
+  const sheet = useSheetViewport(true);
+  useMobileOverlay(true, { bg: "#000000" });
+
   return (
     <div
+      ref={sheet}
       role="dialog"
       aria-modal="true"
       aria-label={image.name}
       onClick={onClose}
-      className="app-region-no-drag fixed inset-0 z-50 bg-black/82 backdrop-blur-sm flex flex-col items-center justify-center px-4 pt-[calc(1rem+env(safe-area-inset-top,0px))] pb-[calc(1rem+env(safe-area-inset-bottom,0px))]"
+      className="memento-sheet-viewport app-region-no-drag fixed inset-0 z-50 bg-black/82 backdrop-blur-sm flex flex-col items-center justify-center px-4"
+      style={{
+        paddingBottom:
+          "max(1rem, env(safe-area-inset-bottom, 0px), var(--memento-tabbar-inset, 0px), var(--sheet-bottom, 0px))",
+      }}
     >
       <div
         className="w-full max-w-4xl flex items-center justify-between gap-3 mb-3 text-white min-w-0"

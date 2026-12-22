@@ -8,6 +8,7 @@ import { useLandscapeFullscreen } from "@/hooks/useLandscapeFullscreen";
 import { authFetch, isOwnUrl } from "@/lib/api-client";
 import { desktop } from "@/lib/desktop";
 import { fileDevice, onThisDevice } from "@/lib/file-devices";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
 import { officeKind } from "@/lib/office-kind";
 import { directFetch, viaRelay } from "@/lib/p2p";
@@ -91,6 +92,8 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
     zIndex: 999999,
     onToggle: (next) => showInAppToast(next ? "已切换为横屏放映" : "已切换为竖屏模式", "16:9 幻灯片满屏放映"),
   });
+
+  useMobileOverlay(isDocFullscreen, { bg: "#000000" });
 
   useEffect(() => {
     if (isDocFullscreen) {

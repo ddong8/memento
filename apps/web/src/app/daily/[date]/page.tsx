@@ -83,7 +83,7 @@ export default function DailyDetailPage() {
 
   if (!data) {
     return (
-      <div className="max-w-5xl mx-auto pb-12 space-y-4">
+      <div className="max-w-4xl mx-auto pb-12 space-y-4">
         <div className="flex items-center justify-between gap-3 py-2">
           <div className="space-y-2">
             <Skeleton width={160} height={24} />
@@ -109,8 +109,9 @@ export default function DailyDetailPage() {
   const toolStats = overview.tool_stats || {};
 
   return (
-    <div className="max-w-5xl mx-auto pb-12">
+    <div className="max-w-4xl mx-auto pb-12">
       <TopBar
+        keepMobileTitle
         title={dateStr}
         subtitle={fmt(t.daily.subtitle, {
           conversations: conversations.length,

@@ -48,10 +48,10 @@ export const STATUS_BADGE: Record<
   string,
   { key: "statusAdded" | "statusModified" | "statusDeleted" | "statusRenamed"; color: string; bg: string }
 > = {
-  A: { key: "statusAdded", color: "#059669", bg: "rgba(16, 185, 129, 0.14)" },
-  M: { key: "statusModified", color: "#D97706", bg: "rgba(217, 119, 6, 0.14)" },
-  D: { key: "statusDeleted", color: "#DC2626", bg: "rgba(220, 38, 38, 0.14)" },
-  R: { key: "statusRenamed", color: "#2563EB", bg: "rgba(37, 99, 235, 0.14)" },
+  A: { key: "statusAdded", color: "var(--aurora-success)", bg: "var(--aurora-success-soft)" },
+  M: { key: "statusModified", color: "var(--aurora-warn)", bg: "var(--aurora-warn-soft)" },
+  D: { key: "statusDeleted", color: "var(--aurora-danger)", bg: "var(--aurora-danger-soft)" },
+  R: { key: "statusRenamed", color: "var(--aurora-info)", bg: "var(--aurora-info-soft)" },
 };
 
 export const COMMIT_PREFIXES = ["feat:", "fix:", "refactor:", "chore:", "docs:"];

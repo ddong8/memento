@@ -415,8 +415,8 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
           display: "inline-flex",
           alignItems: "center",
           gap: 6,
-          background: !isCurrentDevOnline && selectedDevice !== "auto" && selectedDevice !== "ask_only" ? "rgba(239, 68, 68, 0.08)" : "var(--aurora-chip)",
-          border: !isCurrentDevOnline && selectedDevice !== "auto" && selectedDevice !== "ask_only" ? "1px solid rgba(239, 68, 68, 0.5)" : "1px solid var(--aurora-border)",
+          background: !isCurrentDevOnline && selectedDevice !== "auto" && selectedDevice !== "ask_only" ? "var(--aurora-danger-soft)" : "var(--aurora-chip)",
+          border: !isCurrentDevOnline && selectedDevice !== "auto" && selectedDevice !== "ask_only" ? "1px solid color-mix(in srgb, var(--aurora-danger) 50%, transparent)" : "1px solid var(--aurora-border)",
           borderRadius: 10,
           padding: "4px 10px",
           fontSize: 12,
@@ -426,7 +426,7 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
           boxSizing: "border-box",
         }}
       >
-        <Icon name="devices" size={13} style={{ color: !isCurrentDevOnline && selectedDevice !== "auto" && selectedDevice !== "ask_only" ? "#ef4444" : "var(--aurora-accent)", flexShrink: 0 }} />
+        <Icon name="devices" size={13} style={{ color: !isCurrentDevOnline && selectedDevice !== "auto" && selectedDevice !== "ask_only" ? "var(--aurora-danger)" : "var(--aurora-accent)", flexShrink: 0 }} />
         <CustomSelect
           value={selectedDevice}
           disabled={configLocked}
@@ -441,7 +441,7 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
           <span
             style={{
               fontSize: 11,
-              color: "#ef4444",
+              color: "var(--aurora-danger)",
               fontWeight: 600,
               display: "inline-flex",
               alignItems: "center",
@@ -496,7 +496,7 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
               alignItems: "center",
               gap: 6,
               background: "var(--aurora-chip)",
-              border: `1px solid ${cwdOsMismatch ? "rgba(239, 68, 68, 0.55)" : "var(--aurora-border)"}`,
+              border: `1px solid ${cwdOsMismatch ? "color-mix(in srgb, var(--aurora-danger) 55%, transparent)" : "var(--aurora-border)"}`,
               borderRadius: 10,
               padding: "4px 10px",
               flex: 1,
@@ -593,7 +593,7 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
               // what is switched away from the default (独立分支, a resumed session)
               background: "var(--aurora-chip)",
               border: "1px solid",
-              borderColor: cwdOsMismatch ? "rgba(239, 68, 68, 0.55)" : "var(--aurora-border)",
+              borderColor: cwdOsMismatch ? "color-mix(in srgb, var(--aurora-danger) 55%, transparent)" : "var(--aurora-border)",
               borderRadius: 10,
               padding: "4px 10px",
               fontSize: 12,
@@ -938,9 +938,9 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
             flexBasis: "100%",
             padding: "5px 10px",
             borderRadius: 9,
-            background: "rgba(239, 68, 68, 0.08)",
-            border: "1px solid rgba(239, 68, 68, 0.35)",
-            color: "#ef4444",
+            background: "var(--aurora-danger-soft)",
+            border: "1px solid color-mix(in srgb, var(--aurora-danger) 36%, transparent)",
+            color: "var(--aurora-danger)",
             fontSize: 11,
             lineHeight: 1.4,
           }}
@@ -954,9 +954,9 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
               onClick={() => void handlePickDirectory()}
               style={{
                 background: "var(--aurora-surface-solid)",
-                border: "1px solid rgba(239, 68, 68, 0.45)",
+                border: "1px solid color-mix(in srgb, var(--aurora-danger) 45%, transparent)",
                 borderRadius: 6,
-                color: "#ef4444",
+                color: "var(--aurora-danger)",
                 cursor: "pointer",
                 fontSize: 11,
                 fontWeight: 500,

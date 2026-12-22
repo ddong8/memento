@@ -11,11 +11,11 @@ import {
   useState,
   type ClipboardEvent,
   type KeyboardEvent,
+  type ReactNode,
   type RefObject,
 } from "react";
 import type { DeviceSummary } from "@/lib/api-client";
 import type { ExecutionMode, Turn } from "@/lib/ask/turns";
-import { isCliAgentMode } from "@/lib/ask/agent-modes";
 import { isDeviceOnline } from "@/lib/ask/devices";
 import { Icon } from "@/components/aurora/Icon";
 import { Btn } from "@/components/aurora/primitives";
@@ -56,6 +56,8 @@ export interface AskComposerProps {
   sendLabel: string;
   stopLabel: string;
   isZh: boolean;
+  /** Compact borderless config trigger strip rendered on the left of the bottom toolbar. */
+  toolbarLeftSlot?: ReactNode;
 }
 
 function supportsFieldSizing(): boolean {
@@ -131,6 +133,7 @@ export const AskComposer = memo(
       sendLabel,
       stopLabel,
       isZh,
+      toolbarLeftSlot,
     },
     ref
   ) {
@@ -141,7 +144,7 @@ export const AskComposer = memo(
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const promptHistoryIdxRef = useRef<number>(-1);
     const promptDraftRef = useRef<string>("");
-    const lastHeightRef = useRef<number>(24);
+    const lastHeightRef = useRef<number>(44);
     const lastLenRef = useRef<number>(initialValue.length);
     const resizeRafRef = useRef<number>(0);
 
@@ -196,9 +199,9 @@ export const AskComposer = memo(
       if (!el) return;
 
       if (!input) {
-        if (lastHeightRef.current !== 24) {
-          el.style.height = "24px";
-          lastHeightRef.current = 24;
+        if (lastHeightRef.current !== 44) {
+          el.style.height = "44px";
+          lastHeightRef.current = 44;
         }
         if (el.style.overflowY !== "hidden") el.style.overflowY = "hidden";
         lastLenRef.current = 0;
@@ -208,12 +211,12 @@ export const AskComposer = memo(
       const prevLen = lastLenRef.current;
       lastLenRef.current = input.length;
 
-      if (lastHeightRef.current === 24 && input.length < 22 && !input.includes("\n")) {
+      if (lastHeightRef.current === 44 && input.length < 22 && !input.includes("\n")) {
         return;
       }
 
       const shrunk = input.length < prevLen;
-      if (!shrunk && lastHeightRef.current >= 160) {
+      if (!shrunk && lastHeightRef.current >= 180) {
         return;
       }
 
@@ -222,16 +225,16 @@ export const AskComposer = memo(
         resizeRafRef.current = 0;
         const target = textareaRef.current;
         if (!target) return;
-        if (shrunk && lastHeightRef.current > 24) {
-          target.style.height = "24px";
+        if (shrunk && lastHeightRef.current > 44) {
+          target.style.height = "44px";
         }
         const sh = target.scrollHeight;
-        const nextHeight = Math.min(Math.max(sh, 24), 160);
+        const nextHeight = Math.min(Math.max(sh, 44), 180);
         if (nextHeight !== lastHeightRef.current || shrunk) {
           target.style.height = `${nextHeight}px`;
           lastHeightRef.current = nextHeight;
         }
-        const nextOverflow = sh > 160 ? "auto" : "hidden";
+        const nextOverflow = sh > 180 ? "auto" : "hidden";
         if (target.style.overflowY !== nextOverflow) {
           target.style.overflowY = nextOverflow;
         }
@@ -350,189 +353,171 @@ export const AskComposer = memo(
           </div>
         )}
 
-        <div className="ask-compose-row flex items-end gap-1.5 sm:gap-2 w-full min-w-0 box-border">
-          <button
-            type="button"
-            onClick={onOpenFilePicker}
-            aria-label={isZh ? "上传附件（图片、音频、视频、文档等）" : "Attach files (images, audio, video, documents)"}
-            style={{
-              position: "relative",
-              borderRadius: 11,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              background: totalAttachments > 0 ? "var(--aurora-accent-soft)" : "var(--aurora-chip)",
-              border: `1px solid ${totalAttachments > 0 ? "var(--aurora-accent)" : "var(--aurora-border)"}`,
-              color: totalAttachments > 0 ? "var(--aurora-accent)" : "var(--aurora-fg3)",
-              cursor: "pointer",
-              transition: "background-color 160ms ease, border-color 160ms ease, color 160ms ease",
-              flexShrink: 0,
-              boxSizing: "border-box",
+        {/* Hero input area at the top of the composer card */}
+        <label className="block w-full min-w-0 cursor-text px-1 sm:px-1.5 pt-0.5 pb-1.5 box-border">
+          <textarea
+            ref={textareaRef}
+            rows={2}
+            className="ask-composer-textarea block w-full min-h-[44px] bg-transparent border-0 outline-none resize-none text-[14.5px] leading-[22px] text-[var(--aurora-fg1)] placeholder:text-[var(--aurora-fg4)]"
+            aria-label={isZh ? "任务或问题" : "Task or question"}
+            value={input}
+            onChange={handleChange}
+            onPaste={onPaste}
+            onFocus={() => {
+              if (typeof window !== "undefined" && window.innerWidth < 768) {
+                onFocusMobileCollapse();
+              }
+              onWarmupAsk();
+              setTimeout(() => {
+                bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+              }, 120);
             }}
-            className="w-9 h-9 sm:w-[42px] sm:h-[42px] hover:text-[var(--aurora-fg1)] hover:border-[var(--aurora-border-strong)] active:scale-95 !rounded-xl"
-          >
-            <Icon name="paperclip" size={16} />
-            {totalAttachments > 0 && (
-              <span
+            onKeyDown={handleKeyDown}
+            placeholder={
+              streaming
+                ? isZh
+                  ? (isNarrowViewport ? "继续追问…" : "继续追问，可以连着发几条…")
+                  : (isNarrowViewport ? "Follow up…" : "Follow up; send as many as you like…")
+                : (isNarrowViewport && compactPlaceholderText ? compactPlaceholderText : placeholderText)
+            }
+            style={{
+              minWidth: 0,
+              width: "100%",
+              minHeight: 44,
+              maxHeight: 180,
+              lineHeight: "22px",
+              padding: 0,
+              margin: 0,
+              border: "none",
+              outline: "none",
+              background: "transparent",
+              color: "var(--aurora-fg1)",
+              resize: "none",
+              overflowY: "hidden",
+              wordBreak: "break-word",
+              fontSize: 14.5,
+            }}
+          />
+        </label>
+
+        {/* Single-row borderless ghost toolbar below the hero textarea */}
+        <div
+          data-ask-composer-toolbar="true"
+          className="flex items-center justify-between gap-1.5 sm:gap-2 pt-1.5 border-t border-[var(--aurora-border)]/50 w-full min-w-0 box-border"
+        >
+          <div className="flex items-center min-w-0 flex-1 overflow-hidden">
+            {toolbarLeftSlot}
+          </div>
+
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenFilePicker}
+              aria-label={isZh ? "上传附件（图片、音频、视频、文档等）" : "Attach files (images, audio, video, documents)"}
+              style={{
+                position: "relative",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                background: totalAttachments > 0 ? "var(--aurora-accent-soft)" : "transparent",
+                border: totalAttachments > 0 ? "1px solid color-mix(in srgb, var(--aurora-accent) 40%, transparent)" : "1px solid transparent",
+                color: totalAttachments > 0 ? "var(--aurora-accent)" : "var(--aurora-fg3)",
+                cursor: "pointer",
+                transition: "background-color 160ms ease, border-color 160ms ease, color 160ms ease",
+                flexShrink: 0,
+                boxSizing: "border-box",
+              }}
+              className="w-9 h-9 sm:w-[42px] sm:h-[42px] hover:bg-[var(--aurora-chip)] hover:text-[var(--aurora-fg1)] active:scale-95 rounded-xl"
+            >
+              <Icon name="paperclip" size={16} />
+              {totalAttachments > 0 && (
+                <span
+                  style={{
+                    position: "absolute",
+                    top: -2,
+                    right: -2,
+                    minWidth: 16,
+                    height: 16,
+                    padding: "0 4px",
+                    borderRadius: 999,
+                    background: "var(--aurora-accent)",
+                    color: "#fff",
+                    fontSize: 10,
+                    fontWeight: 700,
+                    lineHeight: "16px",
+                    textAlign: "center",
+                    fontVariantNumeric: "tabular-nums",
+                    pointerEvents: "none",
+                  }}
+                >
+                  {totalAttachments}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleVoice}
+              aria-label={isRecordingVoice ? (isZh ? "停止倾听" : "Stop listening") : (isZh ? "语音输入" : "Voice input")}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                background: isRecordingVoice ? "var(--aurora-danger-soft)" : "transparent",
+                border: isRecordingVoice ? "1px solid color-mix(in srgb, var(--aurora-danger) 55%, transparent)" : "1px solid transparent",
+                color: isRecordingVoice ? "var(--aurora-danger)" : "var(--aurora-fg3)",
+                cursor: "pointer",
+                transition: "background-color 160ms ease, border-color 160ms ease, color 160ms ease",
+                flexShrink: 0,
+                boxSizing: "border-box",
+              }}
+              className={`w-9 h-9 sm:w-[42px] sm:h-[42px] active:scale-95 rounded-xl ${isRecordingVoice ? "animate-pulse shadow-sm" : "hover:bg-[var(--aurora-chip)] hover:text-[var(--aurora-fg1)]"}`}
+            >
+              <Icon name="microphone" size={16} />
+            </button>
+
+            {streaming && (
+              <Btn
+                onClick={handleSend}
+                disabled={!canSend}
+                icon="message"
+                aria-label={isZh ? "追问" : "Follow up"}
+                className="!h-9 sm:!h-[38px] !w-9 sm:!w-auto !px-0 sm:!px-3.5 !justify-center !rounded-xl"
+                style={{ flexShrink: 0 }}
+              >
+                <span className="hidden sm:inline font-semibold text-xs sm:text-sm">{isZh ? "追问" : "Follow up"}</span>
+              </Btn>
+            )}
+            {streaming ? (
+              <button
+                type="button"
+                onClick={onStop}
+                aria-label={stopLabel}
+                className="inline-flex h-9 sm:h-[38px] w-9 sm:w-auto px-0 sm:px-3.5 items-center justify-center gap-1.5 rounded-xl font-semibold text-xs sm:text-sm transition-colors active:scale-95 cursor-pointer shrink-0"
                 style={{
-                  position: "absolute",
-                  top: -4,
-                  right: -4,
-                  minWidth: 16,
-                  height: 16,
-                  padding: "0 4px",
-                  borderRadius: 999,
-                  background: "var(--aurora-accent)",
-                  color: "#fff",
-                  fontSize: 10,
-                  fontWeight: 700,
-                  lineHeight: "16px",
-                  textAlign: "center",
-                  fontVariantNumeric: "tabular-nums",
-                  pointerEvents: "none",
+                  background: "var(--aurora-danger-soft)",
+                  border: "1px solid color-mix(in srgb, var(--aurora-danger) 42%, transparent)",
+                  color: "var(--aurora-danger)",
                 }}
               >
-                {totalAttachments}
-              </span>
+                <Icon name="close" size={14} strokeWidth={2.3} />
+                <span className="hidden sm:inline">{stopLabel}</span>
+              </button>
+            ) : (
+              <Btn
+                onClick={handleSend}
+                aria-label={sendLabel}
+                disabled={!canSend}
+                icon={isUploadingAttachments ? "refresh" : executionMode === "shell" ? "terminal" : executionMode !== "ai" ? "rocket" : selectedDevice === "ask_only" ? "search" : "rocket"}
+                className="!h-9 sm:!h-[38px] !px-2.5 sm:!px-3.5 !gap-1 sm:!gap-1.5 !rounded-xl"
+                style={{ flexShrink: 0 }}
+              >
+                <span className="ask-send-caption font-semibold text-xs sm:text-sm">
+                  {isUploadingAttachments ? (isZh ? "上传中…" : "Uploading…") : sendLabel}
+                </span>
+              </Btn>
             )}
-          </button>
-
-          <label
-            className="aurora-input !px-2.5 sm:!px-4 !py-[6px] sm:!py-2 !min-h-[36px] sm:!min-h-[42px] transition-colors !rounded-xl"
-            style={{
-              flex: 1,
-              minWidth: 0,
-              background: "transparent",
-              border: "none",
-              boxShadow: "none",
-              boxSizing: "border-box",
-              alignItems: "center",
-              borderRadius: 11,
-            }}
-          >
-            <span className="hidden sm:inline-flex" style={{ color: "var(--aurora-fg3)", flexShrink: 0 }}>
-              <Icon
-                name={
-                  executionMode === "shell"
-                    ? "terminal"
-                    : isCliAgentMode(executionMode)
-                    ? "code"
-                    : selectedDevice === "ask_only"
-                    ? "sparkles"
-                    : "brain"
-                }
-                size={15}
-              />
-            </span>
-            <textarea
-              ref={textareaRef}
-              rows={1}
-              className="ask-composer-textarea"
-              aria-label={isZh ? "任务或问题" : "Task or question"}
-              value={input}
-              onChange={handleChange}
-              onPaste={onPaste}
-              onFocus={() => {
-                if (typeof window !== "undefined" && window.innerWidth < 768) {
-                  onFocusMobileCollapse();
-                }
-                onWarmupAsk();
-                setTimeout(() => {
-                  bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-                }, 120);
-              }}
-              onKeyDown={handleKeyDown}
-              placeholder={
-                streaming
-                  ? isZh
-                    ? (isNarrowViewport ? "继续追问…" : "继续追问，可以连着发几条…")
-                    : (isNarrowViewport ? "Follow up…" : "Follow up; send as many as you like…")
-                  : (isNarrowViewport && compactPlaceholderText ? compactPlaceholderText : placeholderText)
-              }
-              style={{
-                minWidth: 0,
-                width: "100%",
-                minHeight: 22,
-                maxHeight: 160,
-                lineHeight: "22px",
-                padding: 0,
-                margin: 0,
-                border: "none",
-                outline: "none",
-                background: "transparent",
-                color: "var(--aurora-fg1)",
-                resize: "none",
-                overflowY: "hidden",
-                wordBreak: "break-word",
-                fontSize: 14.5,
-              }}
-            />
-          </label>
-
-          <button
-            type="button"
-            onClick={onToggleVoice}
-            aria-label={isRecordingVoice ? (isZh ? "停止倾听" : "Stop listening") : (isZh ? "语音输入" : "Voice input")}
-            style={{
-              borderRadius: 11,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              background: isRecordingVoice ? "rgba(239, 68, 68, 0.16)" : "var(--aurora-chip)",
-              border: isRecordingVoice ? "1px solid #ef4444" : "1px solid var(--aurora-border)",
-              color: isRecordingVoice ? "#ef4444" : "var(--aurora-fg3)",
-              cursor: "pointer",
-              transition: "background-color 160ms ease, border-color 160ms ease, color 160ms ease",
-              flexShrink: 0,
-              boxSizing: "border-box",
-            }}
-            className={`w-9 h-9 sm:w-[42px] sm:h-[42px] active:scale-95 !rounded-xl ${isRecordingVoice ? "animate-pulse shadow-sm" : "hover:text-[var(--aurora-fg1)]"}`}
-          >
-            <Icon name="microphone" size={16} />
-          </button>
-
-          {streaming && (
-            <Btn
-              onClick={handleSend}
-              disabled={!canSend}
-              icon="message"
-              aria-label={isZh ? "追问" : "Follow up"}
-              className="!h-9 sm:!h-[42px] !w-9 sm:!w-auto !px-0 sm:!px-4 !justify-center !rounded-xl"
-              style={{ flexShrink: 0 }}
-            >
-              <span className="hidden sm:inline font-semibold text-sm">{isZh ? "追问" : "Follow up"}</span>
-            </Btn>
-          )}
-          {streaming ? (
-            <Btn
-              variant="danger"
-              icon="close"
-              onClick={onStop}
-              aria-label={stopLabel}
-              className="!h-9 sm:!h-[42px] !w-9 sm:!w-auto !px-0 sm:!px-4 !justify-center !rounded-xl"
-              style={{
-                flexShrink: 0,
-                background: "rgba(239, 68, 68, 0.18)",
-                border: "1px solid rgba(239, 68, 68, 0.45)",
-                color: "#ef4444",
-              }}
-            >
-              <span className="hidden sm:inline">{stopLabel}</span>
-            </Btn>
-          ) : (
-            <Btn
-              onClick={handleSend}
-              aria-label={sendLabel}
-              disabled={!canSend}
-              icon={isUploadingAttachments ? "refresh" : executionMode === "shell" ? "terminal" : executionMode !== "ai" ? "rocket" : selectedDevice === "ask_only" ? "search" : "rocket"}
-              className="!h-9 sm:!h-[42px] !px-2.5 sm:!px-4 !gap-1 sm:!gap-1.5 !rounded-xl"
-              style={{ flexShrink: 0 }}
-            >
-              <span className="ask-send-caption font-semibold text-xs sm:text-sm">
-                {isUploadingAttachments ? (isZh ? "上传中…" : "Uploading…") : sendLabel}
-              </span>
-            </Btn>
-          )}
+          </div>
         </div>
       </>
     );

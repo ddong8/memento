@@ -88,18 +88,18 @@ interface Recipe {
   glyphs: string[];
 }
 
-const CODE = ["</>", "{ }", "λ", "=>", "#", "fn"];
+const CODE = ["</>", "{ }", "=>", "#", "fn", "ts"];
 
 /** Each preset's three features, as parts */
 export const RECIPES: Record<string, Recipe> = {
   geek_male: { hair: "short", hairColor: "#24222c", outfit: "hoodie", eyewear: "glasses", glyphs: CODE },
-  cyber_male: { hair: "spiky", hairColor: "#1b1d2e", streak: true, outfit: "techwear", eyewear: "visor", glyphs: ["0x", "01", "⌁", "∿", "10", "≡"] },
-  elite_male: { hair: "neat", hairColor: "#2b2420", outfit: "suit", eyewear: "none", glyphs: ["◆", "◇", "◆", "◇", "◆", "◇"] },
-  vitality_male: { hair: "messy", hairColor: "#2a211c", streak: true, outfit: "jacket", eyewear: "none", glyphs: ["✦", "✧", "✦", "✧", "✦", "✧"] },
+  cyber_male: { hair: "spiky", hairColor: "#1b1d2e", streak: true, outfit: "techwear", eyewear: "visor", glyphs: ["0x", "01", "shape:bolt", "shape:wave", "10", "shape:bars"] },
+  elite_male: { hair: "neat", hairColor: "#2b2420", outfit: "suit", eyewear: "none", glyphs: ["shape:diamond", "shape:diamond_outline", "shape:diamond", "shape:diamond_outline", "shape:diamond", "shape:diamond_outline"] },
+  vitality_male: { hair: "messy", hairColor: "#2a211c", streak: true, outfit: "jacket", eyewear: "none", glyphs: ["shape:star4", "shape:star4_outline", "shape:star4", "shape:star4_outline", "shape:star4", "shape:star4_outline"] },
   geek_female: { hair: "long", hairColor: "#221f2b", outfit: "hoodie", eyewear: "thin_glasses", glyphs: CODE },
-  cyber_female: { hair: "long", hairColor: "#1c1a26", streak: true, outfit: "coat", eyewear: "none", glyphs: ["◎", "⌖", "◉", "⌖", "◎", "◉"] },
-  elite_female: { hair: "bob", hairColor: "#2b2220", outfit: "suit", eyewear: "none", glyphs: ["✶", "✷", "✶", "✷", "✶", "✷"] },
-  vitality_female: { hair: "ponytails", hairColor: "#3a2722", outfit: "sport", eyewear: "none", catHeadphones: true, glyphs: ["♪", "✦", "♫", "✧", "♪", "✦"] },
+  cyber_female: { hair: "long", hairColor: "#1c1a26", streak: true, outfit: "coat", eyewear: "none", glyphs: ["shape:ring_dot", "shape:crosshair", "shape:orb", "shape:crosshair", "shape:ring_dot", "shape:orb"] },
+  elite_female: { hair: "bob", hairColor: "#2b2220", outfit: "suit", eyewear: "none", glyphs: ["shape:star8", "shape:star8_outline", "shape:star8", "shape:star8_outline", "shape:star8", "shape:star8_outline"] },
+  vitality_female: { hair: "ponytails", hairColor: "#3a2722", outfit: "sport", eyewear: "none", catHeadphones: true, glyphs: ["shape:note1", "shape:star4", "shape:note2", "shape:star4_outline", "shape:note1", "shape:star4"] },
 };
 
 export function recipeFor(look: Pick<CartoonLook, "presetId" | "gender">): Recipe {
@@ -143,19 +143,178 @@ function gradientMap(): DataTexture {
   return tex;
 }
 
+function resolveMonoFontFamily(): string {
+  if (typeof window !== "undefined" && typeof document !== "undefined") {
+    const cssFont = window.getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim();
+    if (cssFont) return cssFont;
+  }
+  return 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+}
+
+function drawGeometricStar(
+  g: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  points: number,
+  outerR: number,
+  innerR: number,
+  outline: boolean,
+): void {
+  g.beginPath();
+  for (let i = 0; i < points * 2; i++) {
+    const r = i % 2 === 0 ? outerR : innerR;
+    const angle = (i * Math.PI) / points - Math.PI / 2;
+    const x = cx + Math.cos(angle) * r;
+    const y = cy + Math.sin(angle) * r;
+    if (i === 0) g.moveTo(x, y);
+    else g.lineTo(x, y);
+  }
+  g.closePath();
+  if (outline) g.stroke();
+  else g.fill();
+}
+
+function drawGeometricGlyph(g: CanvasRenderingContext2D, token: string): boolean {
+  const cx = 64;
+  const cy = 32;
+  g.lineWidth = 3.2;
+  g.lineCap = "round";
+  g.lineJoin = "round";
+
+  switch (token) {
+    case "shape:star4":
+      drawGeometricStar(g, cx, cy, 4, 20, 6.5, false);
+      return true;
+    case "shape:star4_outline":
+      drawGeometricStar(g, cx, cy, 4, 19, 6.5, true);
+      return true;
+    case "shape:star8":
+      drawGeometricStar(g, cx, cy, 6, 19, 7, false);
+      return true;
+    case "shape:star8_outline":
+      drawGeometricStar(g, cx, cy, 6, 18, 8.5, true);
+      return true;
+    case "shape:diamond":
+    case "shape:diamond_outline": {
+      g.beginPath();
+      g.moveTo(cx, cy - 18);
+      g.lineTo(cx + 15, cy);
+      g.lineTo(cx, cy + 18);
+      g.lineTo(cx - 15, cy);
+      g.closePath();
+      if (token === "shape:diamond_outline") g.stroke();
+      else g.fill();
+      return true;
+    }
+    case "shape:ring_dot": {
+      g.beginPath();
+      g.arc(cx, cy, 16, 0, Math.PI * 2);
+      g.stroke();
+      g.beginPath();
+      g.arc(cx, cy, 5.5, 0, Math.PI * 2);
+      g.fill();
+      return true;
+    }
+    case "shape:orb": {
+      g.beginPath();
+      g.arc(cx, cy, 13, 0, Math.PI * 2);
+      g.fill();
+      g.beginPath();
+      g.arc(cx, cy, 19, 0, Math.PI * 2);
+      g.lineWidth = 2;
+      g.stroke();
+      return true;
+    }
+    case "shape:crosshair": {
+      g.beginPath();
+      g.arc(cx, cy, 12, 0, Math.PI * 2);
+      g.stroke();
+      g.beginPath();
+      g.moveTo(cx - 20, cy);
+      g.lineTo(cx - 8, cy);
+      g.moveTo(cx + 8, cy);
+      g.lineTo(cx + 20, cy);
+      g.moveTo(cx, cy - 20);
+      g.lineTo(cx, cy - 8);
+      g.moveTo(cx, cy + 8);
+      g.lineTo(cx, cy + 20);
+      g.stroke();
+      return true;
+    }
+    case "shape:bolt": {
+      g.beginPath();
+      g.moveTo(cx + 4, cy - 19);
+      g.lineTo(cx - 11, cy + 2);
+      g.lineTo(cx - 1, cy + 2);
+      g.lineTo(cx - 5, cy + 19);
+      g.lineTo(cx + 11, cy - 2);
+      g.lineTo(cx + 1, cy - 2);
+      g.closePath();
+      g.fill();
+      return true;
+    }
+    case "shape:wave": {
+      g.beginPath();
+      g.moveTo(cx - 22, cy);
+      g.quadraticCurveTo(cx - 11, cy - 18, cx, cy);
+      g.quadraticCurveTo(cx + 11, cy + 18, cx + 22, cy);
+      g.stroke();
+      return true;
+    }
+    case "shape:bars": {
+      for (const dy of [-10, 0, 10]) {
+        g.beginPath();
+        g.moveTo(cx - 16, cy + dy);
+        g.lineTo(cx + 16, cy + dy);
+        g.stroke();
+      }
+      return true;
+    }
+    case "shape:note1": {
+      g.beginPath();
+      g.ellipse(cx - 5, cy + 12, 7.5, 5.5, -0.35, 0, Math.PI * 2);
+      g.fill();
+      g.beginPath();
+      g.moveTo(cx + 2, cy + 10);
+      g.lineTo(cx + 2, cy - 15);
+      g.quadraticCurveTo(cx + 14, cy - 12, cx + 13, cy - 3);
+      g.stroke();
+      return true;
+    }
+    case "shape:note2": {
+      g.beginPath();
+      g.ellipse(cx - 12, cy + 13, 6.5, 4.8, -0.35, 0, Math.PI * 2);
+      g.ellipse(cx + 8, cy + 9, 6.5, 4.8, -0.35, 0, Math.PI * 2);
+      g.fill();
+      g.beginPath();
+      g.moveTo(cx - 6, cy + 11);
+      g.lineTo(cx - 6, cy - 12);
+      g.lineTo(cx + 14, cy - 16);
+      g.lineTo(cx + 14, cy + 7);
+      g.stroke();
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
 function glyphTexture(text: string, color: string): CanvasTexture {
   const c = document.createElement("canvas");
   c.width = 128;
   c.height = 64;
   const g = c.getContext("2d");
   if (g) {
-    g.font = '600 40px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
-    g.textAlign = "center";
-    g.textBaseline = "middle";
     g.shadowColor = color;
     g.shadowBlur = 12;
     g.fillStyle = color;
-    g.fillText(text, 64, 34);
+    g.strokeStyle = color;
+    if (!drawGeometricGlyph(g, text)) {
+      g.font = `600 40px ${resolveMonoFontFamily()}`;
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.fillText(text, 64, 34);
+    }
   }
   const tex = new CanvasTexture(c);
   tex.colorSpace = SRGBColorSpace;

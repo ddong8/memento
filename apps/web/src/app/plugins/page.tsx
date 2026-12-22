@@ -18,7 +18,7 @@ export default function PluginsPage() {
   return (
     <Suspense
       fallback={
-        <div className="max-w-5xl mx-auto py-4 space-y-4">
+        <div className="max-w-6xl mx-auto py-4 space-y-4">
           <Skeleton width={180} height={24} />
           <Skeleton width={280} height={38} radius={12} />
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -37,9 +37,9 @@ function statusMeta(plugin: PluginItem): { label: string; color: string; bg: str
   if (plugin.ready) {
     return {
       label: "已启用",
-      color: "#059669",
-      bg: "rgba(5, 150, 105, 0.12)",
-      border: "rgba(5, 150, 105, 0.28)",
+      color: "var(--aurora-success)",
+      bg: "var(--aurora-success-soft)",
+      border: "color-mix(in srgb, var(--aurora-success) 28%, transparent)",
     };
   }
   if (plugin.installed && !plugin.enabled) {
@@ -53,9 +53,9 @@ function statusMeta(plugin: PluginItem): { label: string; color: string; bg: str
   if (plugin.installed && !plugin.configured) {
     return {
       label: "待配置",
-      color: "#D97706",
-      bg: "rgba(217, 119, 6, 0.12)",
-      border: "rgba(217, 119, 6, 0.30)",
+      color: "var(--aurora-warn)",
+      bg: "var(--aurora-warn-soft)",
+      border: "color-mix(in srgb, var(--aurora-warn) 30%, transparent)",
     };
   }
   return {
@@ -247,7 +247,7 @@ function PluginsContent() {
   };
 
   return (
-    <div className="max-w-5xl mx-auto pb-24 sm:pb-16">
+    <div className="max-w-6xl mx-auto pb-24 sm:pb-16">
       <TopBar
         title="插件市场"
         subtitle="按需安装并配置扩展服务；未安装的插件不会占用导航与工作台入口，确保自部署环境清爽独立"

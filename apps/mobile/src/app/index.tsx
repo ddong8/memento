@@ -47,13 +47,20 @@ import {
   type TabBarLayout,
 } from "../lib/injected-client-helpers";
 import { markAsNotified, triggerLocalNotification } from "../lib/notifications";
-import { loadLocalSnapshot, saveLocalSnapshot, SNAPSHOT_CONVOS_KEY, useSession } from "../lib/session";
+import {
+  loadLocalSnapshot,
+  loadPersistedThemeSnapshot,
+  saveLocalSnapshot,
+  savePersistedThemeSnapshot,
+  SNAPSHOT_CONVOS_KEY,
+  useSession,
+} from "../lib/session";
 import { hideSplashOnce } from "../lib/splash";
 import { routeModeLabel } from "../lib/standalone-route";
 import { getTheme, useTheme } from "../lib/theme";
 import {
   advanceFeedCursor,
-  blendColorWithBlack,
+  areThemeSnapshotsEqual,
   buildSinglePathNavigationScript,
   computeTabBarBottom,
   computeTabBarInset,
@@ -62,17 +69,21 @@ import {
   handleWebShellForegroundResume,
   isAllowedExternalUrl,
   isAllowedTopFrameBuiltInUrl,
+  isTabBarHidden,
   isTrustedWebViewOrigin,
   matchTabForPath,
   MEMENTO_WEBVIEW_STATIC_PROPS,
   nextMonotonicLiveActivitySeq,
+  normalizeThemeSnapshot,
   parseDeepLinkNavigation,
   PRIVILEGED_BRIDGE_TYPES,
   probeOriginReachable,
   resolveNotifyFeedPollIntervalMs,
+  resolveStatusBarSpacerBg,
   startOfflineRecoveryTimer,
   type MobileTabId,
   type OfflineSnapshotItem,
+  type PersistedThemeSnapshot,
   type ServerFeedItem,
   type WebViewBridgeMessage,
 } from "../lib/webview-bridge";
@@ -157,19 +168,14 @@ export default function WebShell() {
       logMobileDiagIfUnexpected("webview.native_sse_health_sync", err);
     }
   }, []);
-  const [page, setPage] = useState<{
-    bg: string;
-    pageBg?: string;
-    surface?: string;
-    topBarBg?: string;
-    border?: string;
-    accent?: string;
-    accentSoft?: string;
-    fg?: string;
-    dark: boolean;
-  } | null>(null);
+  const [page, setPage] = useState<PersistedThemeSnapshot | null>(null);
+  const [themeHydrated, setThemeHydrated] = useState(false);
   const [overlayState, setOverlayState] = useState<{ active: boolean; bg?: string; dark?: boolean } | null>(null);
   const [glassEnabled, setGlassEnabled] = useState(true);
+  const glassEnabledRef = useRef(glassEnabled);
+  glassEnabledRef.current = glassEnabled;
+  const liveThemeReceivedRef = useRef(false);
+  const lastPersistedThemeRef = useRef<PersistedThemeSnapshot | null>(null);
   const [activeTab, setActiveTab] = useState<TabId | null>("ask");
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
@@ -177,6 +183,28 @@ export default function WebShell() {
   const [webViewErrored, setWebViewErrored] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [offlineSnapshot, setOfflineSnapshot] = useState<OfflineSnapshotItem[] | null>(null);
+
+  // Hydrate the last received Web theme snapshot before the first WebView paint so manual light/dark
+  // overrides or custom skins never flash the wrong OS palette on cold start.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const cached = await loadPersistedThemeSnapshot();
+        if (cancelled || liveThemeReceivedRef.current || !cached) return;
+        lastPersistedThemeRef.current = cached;
+        setPage(cached);
+        if (typeof cached.glass === "boolean") {
+          setGlassEnabled(cached.glass);
+        }
+      } finally {
+        if (!cancelled) setThemeHydrated(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const clearReconnectTimer = useCallback(() => {
     if (reconnectTimerRef.current) {
@@ -259,7 +287,8 @@ export default function WebShell() {
     }
   }, [ready, token, start]);
 
-  // Reset loaded, error, and theme state whenever the WebView truly remounts for a different origin
+  // Reset loaded, error, and overlay state whenever the WebView truly remounts for a different origin
+  // (preserve hydrated/last-known `page` theme until the new origin posts its live theme to avoid flashes).
   useEffect(() => {
     initialLoadedRef.current = false;
     webViewErroredRef.current = false;
@@ -271,7 +300,6 @@ export default function WebShell() {
     setInitialLoaded(false);
     setWebViewErrored(false);
     setReconnecting(false);
-    setPage(null);
     setOverlayState(null);
   }, [origin, clearReconnectTimer, syncWebSseHealthToNative]);
 
@@ -599,25 +627,32 @@ export default function WebShell() {
         }
 
         if (msg.type === "theme" && msg.bg && !/rgba\(0, 0, 0, 0\)|transparent/.test(msg.bg)) {
-          const validTopBarBg =
-            typeof msg.topBarBg === "string" && !/rgba\(0, 0, 0, 0\)|transparent/.test(msg.topBarBg) ? msg.topBarBg : undefined;
-          setPage({
+          const nextSnapshot = normalizeThemeSnapshot({
             bg: msg.bg,
             pageBg: msg.pageBg,
             surface: msg.surface || msg.bg,
-            topBarBg: validTopBarBg,
+            topBarBg: msg.topBarBg,
             border: msg.border,
             accent: msg.accent,
             accentSoft: msg.accentSoft,
             fg: msg.fg,
             dark: !!msg.dark,
+            glass: typeof msg.glass === "boolean" ? msg.glass : glassEnabledRef.current,
           });
-          if (typeof msg.glass === "boolean") setGlassEnabled(msg.glass);
+          if (nextSnapshot) {
+            liveThemeReceivedRef.current = true;
+            setPage(nextSnapshot);
+            if (typeof msg.glass === "boolean") setGlassEnabled(msg.glass);
+            if (!areThemeSnapshotsEqual(lastPersistedThemeRef.current, nextSnapshot)) {
+              lastPersistedThemeRef.current = nextSnapshot;
+              void savePersistedThemeSnapshot(nextSnapshot);
+            }
+          }
         } else if (msg.type === "overlay") {
           const active = Boolean(msg.active ?? msg.dimmed ?? msg.visible ?? msg.open);
           if (active) {
-            const rawBg = typeof msg.bg === "string" ? msg.bg : typeof msg.backdrop === "string" ? msg.backdrop : undefined;
-            const bg = rawBg && !/rgba\(0, 0, 0, 0\)|transparent/.test(rawBg) ? rawBg : undefined;
+            const rawBg = (typeof msg.bg === "string" ? msg.bg : typeof msg.backdrop === "string" ? msg.backdrop : "").trim();
+            const bg = rawBg && !/rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*\)|^transparent$/i.test(rawBg) ? rawBg : undefined;
             const darkOverlay =
               typeof msg.dark === "boolean"
                 ? msg.dark
@@ -636,6 +671,11 @@ export default function WebShell() {
           Alert.alert(title, body);
         } else if (msg.type === "glass" && typeof msg.enabled === "boolean") {
           setGlassEnabled(msg.enabled);
+          if (lastPersistedThemeRef.current && lastPersistedThemeRef.current.glass !== msg.enabled) {
+            const updated: PersistedThemeSnapshot = { ...lastPersistedThemeRef.current, glass: msg.enabled };
+            lastPersistedThemeRef.current = updated;
+            void savePersistedThemeSnapshot(updated);
+          }
         } else if (msg.type === "route") {
           const path = typeof msg.path === "string" ? msg.path : "";
           setActiveTab(matchTabForPath(path));
@@ -850,14 +890,17 @@ export default function WebShell() {
 
   // Hug the bottom bezel concentrically on iOS while honoring OS nav bar insets on Android,
   // and publish exact inset (+ top clearance) to Web so the Ask composer never collides with the pill.
+  // Hide the floating TabBar whenever the keyboard, error screen, or a Web overlay/fullscreen viewer is active.
+  const overlayActive = Boolean(overlayState?.active);
   const tabBarBottom = computeTabBarBottom(insets.bottom, Platform.OS);
-  const tabBarHidden = keyboardVisible || webViewErrored;
+  const tabBarHidden = isTabBarHidden({ keyboardVisible, webViewErrored, overlayActive });
   const tabBarLayout = useMemo<TabBarLayout>(
     () => ({
       inset: computeTabBarInset({
         insetBottom: insets.bottom,
         keyboardVisible,
         hidden: webViewErrored,
+        overlayActive,
         tabBarHeight: FULL_TAB_HEIGHT,
         platform: Platform.OS,
       }),
@@ -865,7 +908,7 @@ export default function WebShell() {
       side: 0,
       bottom: tabBarBottom,
     }),
-    [insets.bottom, keyboardVisible, webViewErrored, tabBarBottom],
+    [insets.bottom, keyboardVisible, webViewErrored, overlayActive, tabBarBottom],
   );
 
   const tabBarLayoutRef = useRef<TabBarLayout>(tabBarLayout);
@@ -889,14 +932,19 @@ export default function WebShell() {
     web.current.injectJavaScript(tabBarInsetScript(tabBarLayout));
   }, [initialLoaded, tabBarLayout]);
 
-  if (!ready) {
+  if (ready && (!token || !start)) return <Redirect href="/login" />;
+  if (!ready || !themeHydrated) {
+    const bootDark = page ? page.dark : t.scheme === "dark";
+    const bootTheme = getTheme(bootDark ? "dark" : "light");
+    const bootBg = page?.pageBg ?? bootTheme.bg;
+    const bootAccent = page?.accent ?? bootTheme.accent;
     return (
-      <View style={[styles.centerScreen, { backgroundColor: t.bg }]}>
-        <StatusBar style={t.scheme === "dark" ? "light" : "dark"} />
+      <View style={[styles.centerScreen, { backgroundColor: bootBg }]}>
+        <StatusBar style={bootDark ? "light" : "dark"} />
         <MementoMark size={56} />
         <View style={styles.loadingRow}>
-          <ActivityIndicator size="small" color={t.accent} />
-          <Text style={[styles.loadingText, { color: t.fg3 }]}>正在连接…</Text>
+          <ActivityIndicator size="small" color={bootAccent} />
+          <Text style={[styles.loadingText, { color: bootTheme.fg3 }]}>正在连接…</Text>
         </View>
       </View>
     );
@@ -912,10 +960,11 @@ export default function WebShell() {
   const tabActiveBg = page?.accentSoft ?? effectiveTheme.accentSoft;
   const tabInactiveColor = page?.fg ?? effectiveTheme.fg2;
   const baseTopBarBg = webViewErrored ? pageBg : (page?.topBarBg ?? surface);
-  const topBarBg = overlayState?.active
-    ? (overlayState.bg ?? blendColorWithBlack(baseTopBarBg, dark ? 0.45 : 0.55))
-    : baseTopBarBg;
-  const statusBarIsLight = overlayState?.active ? (overlayState.dark ?? true) : dark;
+  const { bg: topBarBg, statusBarIsLight } = resolveStatusBarSpacerBg({
+    baseTopBarBg,
+    dark,
+    overlayState,
+  });
 
   return (
     <View style={{ flex: 1, backgroundColor: pageBg }}>
@@ -938,6 +987,7 @@ export default function WebShell() {
           onRenderProcessGone={recoverWebViewProcess}
           onLoadStart={() => {
             loadHadErrorRef.current = false;
+            setOverlayState(null);
           }}
           onError={() => {
             loadHadErrorRef.current = true;

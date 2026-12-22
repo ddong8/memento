@@ -2,6 +2,7 @@
 
 // ⌘/ (Ctrl+/ elsewhere): the AI 执事 page's keyboard shortcuts.
 import { useSheetViewport } from "@/hooks/useSheetViewport";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/aurora/Icon";
@@ -38,6 +39,7 @@ export function ShortcutsDialog({ open, onClose, isZh }: { open: boolean; onClos
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
   const sheet = useSheetViewport(open);
+  useMobileOverlay(open);
   if (!open) return null;
   const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   const dialogNode = (

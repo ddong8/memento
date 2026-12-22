@@ -6,11 +6,13 @@ import { Icon, ToolGlyph } from "@/components/aurora/Icon";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import { useI18n } from "@/lib/i18n";
 import { formatExcerpt, formatRelativeTime, type Source } from "@/lib/ask/turns";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
 
 /** The documents an answer drew on, in a drawer from the right. */
 export function SourcesDrawer({ sources: selectedSources, onClose }: { sources: Source[]; onClose: () => void }) {
   const { t, locale } = useI18n();
   const isZh = locale.startsWith("zh");
+  useMobileOverlay(true);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

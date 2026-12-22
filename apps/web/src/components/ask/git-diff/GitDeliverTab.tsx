@@ -123,8 +123,8 @@ export function GitDeliverTab({
                     </span>
                     <span className="text-[12px] font-mono text-[var(--aurora-fg1)] truncate flex-1">{f.path}</span>
                     <span className="text-[11px] font-mono shrink-0 flex items-center gap-1">
-                      <span style={{ color: "#10B981" }}>+{f.additions}</span>
-                      <span style={{ color: "#EF4444" }}>-{f.deletions}</span>
+                      <span style={{ color: "var(--aurora-success)" }}>+{f.additions}</span>
+                      <span style={{ color: "var(--aurora-danger)" }}>-{f.deletions}</span>
                     </span>
                   </label>
                 );
@@ -240,15 +240,17 @@ export function GitDeliverTab({
           <div
             className="rounded-xl p-3.5 border flex flex-col gap-2 text-[12.5px]"
             style={{
-              background: deliverResult.ok ? "rgba(16, 185, 129, 0.08)" : "rgba(239, 68, 68, 0.08)",
-              borderColor: deliverResult.ok ? "rgba(16, 185, 129, 0.35)" : "rgba(239, 68, 68, 0.35)",
+              background: deliverResult.ok ? "var(--aurora-success-soft)" : "var(--aurora-danger-soft)",
+              borderColor: deliverResult.ok
+                ? "color-mix(in srgb, var(--aurora-success) 35%, transparent)"
+                : "color-mix(in srgb, var(--aurora-danger) 35%, transparent)",
             }}
           >
             <div className="flex items-center gap-2 font-semibold text-[var(--aurora-fg1)]">
               <Icon
                 name={deliverResult.ok ? "check" : "alert"}
                 size={14}
-                style={{ color: deliverResult.ok ? "#10B981" : "#EF4444" }}
+                style={{ color: deliverResult.ok ? "var(--aurora-success)" : "var(--aurora-danger)" }}
               />
               <span>{deliverResult.summary || (deliverResult.ok ? gd.execSuccess : gd.execFailed)}</span>
             </div>
@@ -277,7 +279,7 @@ export function GitDeliverTab({
               </a>
             )}
             {(deliverResult.error || deliverResult.pr_error) && (
-              <div className="text-[12px] text-[#EF4444] whitespace-pre-wrap break-words">
+              <div className="text-[12px] text-[var(--aurora-danger)] whitespace-pre-wrap break-words">
                 {deliverResult.error || deliverResult.pr_error}
               </div>
             )}

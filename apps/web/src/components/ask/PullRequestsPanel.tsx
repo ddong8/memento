@@ -12,11 +12,11 @@ import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 
 type PrState = "open" | "merged" | "closed";
 
-const CHECK_STYLE: Record<PullRequestChecks["state"], { color: string; zh: string; en: string }> = {
-  success: { color: "#10B981", zh: "检查通过", en: "Checks passed" },
-  failure: { color: "#EF4444", zh: "检查失败", en: "Checks failed" },
-  pending: { color: "#D97706", zh: "检查中", en: "Checks running" },
-  none: { color: "var(--aurora-fg4)", zh: "无检查", en: "No checks" },
+const CHECK_STYLE: Record<PullRequestChecks["state"], { color: string; bg: string; zh: string; en: string }> = {
+  success: { color: "var(--aurora-success)", bg: "var(--aurora-success-soft)", zh: "检查通过", en: "Checks passed" },
+  failure: { color: "var(--aurora-danger)", bg: "var(--aurora-danger-soft)", zh: "检查失败", en: "Checks failed" },
+  pending: { color: "var(--aurora-warn)", bg: "var(--aurora-warn-soft)", zh: "检查中", en: "Checks running" },
+  none: { color: "var(--aurora-fg4)", bg: "var(--aurora-chip)", zh: "无检查", en: "No checks" },
 };
 
 export function ChecksBadge({ checks, isZh }: { checks: PullRequestChecks; isZh: boolean }) {
@@ -25,7 +25,7 @@ export function ChecksBadge({ checks, isZh }: { checks: PullRequestChecks; isZh:
   return (
     <span
       className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-semibold whitespace-nowrap"
-      style={{ color: st.color, background: `color-mix(in srgb, ${st.color} 12%, transparent)` }}
+      style={{ color: st.color, background: st.bg }}
     >
       <span style={{ width: 6, height: 6, borderRadius: 99, background: st.color, flexShrink: 0 }} />
       {isZh ? st.zh : st.en}
@@ -45,9 +45,9 @@ function PatchView({ diff }: { diff: string }) {
           : line.startsWith("@@")
             ? { color: "var(--aurora-accent)", background: "transparent" }
             : line.startsWith("+")
-              ? { color: "var(--aurora-fg1)", background: "rgba(16,185,129,0.12)" }
+              ? { color: "var(--aurora-fg1)", background: "var(--aurora-success-soft)" }
               : line.startsWith("-")
-                ? { color: "var(--aurora-fg1)", background: "rgba(239,68,68,0.12)" }
+                ? { color: "var(--aurora-fg1)", background: "var(--aurora-danger-soft)" }
                 : { color: "var(--aurora-fg2)", background: "transparent" };
         return (
           <div key={i} className="px-3 whitespace-pre" style={tone}>
@@ -204,7 +204,8 @@ export function PullRequestsPanel({
             <span className="font-mono truncate max-w-full">{open.headRefName} → {open.baseRefName}</span>
             {typeof open.additions === "number" && (
               <span className="tabular-nums">
-                <span style={{ color: "#10B981" }}>+{open.additions}</span> <span style={{ color: "#EF4444" }}>-{open.deletions}</span>
+                <span style={{ color: "var(--aurora-success)" }}>+{open.additions}</span>{" "}
+                <span style={{ color: "var(--aurora-danger)" }}>-{open.deletions}</span>
               </span>
             )}
             <ChecksBadge checks={open.checks} isZh={isZh} />
@@ -257,7 +258,7 @@ export function PullRequestsPanel({
                 disabled={busy !== ""}
                 onClick={() => void fixFailedCheck(firstFailed)}
                 data-testid="pr-fix-failed-ci"
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[12.5px] font-semibold text-white bg-[#EF4444] disabled:opacity-60 cursor-pointer"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[12.5px] font-semibold text-white bg-[var(--aurora-danger)] disabled:opacity-60 cursor-pointer"
               >
                 <Icon name={busy === "fix_ci" ? "refresh" : "zap"} size={13} className={busy === "fix_ci" ? "animate-spin" : ""} />
                 {busy === "fix_ci" ? (isZh ? "拉取失败日志中…" : "Fetching CI logs…") : isZh ? "拉取失败 CI 日志交给智能体修" : "Fix failing CI with Agent"}
@@ -281,7 +282,7 @@ export function PullRequestsPanel({
               const done = !c.status || c.status.toUpperCase() === "COMPLETED";
               const ok = ["SUCCESS", "NEUTRAL", "SKIPPED"].includes(c.conclusion.toUpperCase());
               const failed = done && !ok;
-              const color = !done ? "#D97706" : ok ? "#10B981" : "#EF4444";
+              const color = !done ? "var(--aurora-warn)" : ok ? "var(--aurora-success)" : "var(--aurora-danger)";
               return (
                 <div key={i} className="flex items-center gap-2 px-3 py-2 text-[12px] text-[var(--aurora-fg2)] min-w-0">
                   <span style={{ width: 7, height: 7, borderRadius: 99, background: color, flexShrink: 0 }} />
@@ -297,7 +298,7 @@ export function PullRequestsPanel({
                       disabled={busy !== ""}
                       onClick={() => void fixFailedCheck(c)}
                       className="px-2 py-0.5 rounded-md text-[11px] font-semibold shrink-0 cursor-pointer disabled:opacity-50"
-                      style={{ color: "#EF4444", background: "rgba(239,68,68,0.12)", border: "1px solid rgba(239,68,68,0.3)" }}
+                      style={{ color: "var(--aurora-danger)", background: "var(--aurora-danger-soft)", border: "1px solid color-mix(in srgb, var(--aurora-danger) 32%, transparent)" }}
                     >
                       {fixingCheck === c.name ? (isZh ? "拉日志…" : "Logs…") : isZh ? "让智能体修" : "Fix"}
                     </button>
@@ -411,7 +412,18 @@ export function PullRequestsPanel({
       </div>
 
       {loading && !prs && <div className="text-[12.5px] text-[var(--aurora-fg3)] py-6 text-center">{isZh ? "正在从设备读取…" : "Loading from the device…"}</div>}
-      {error && <div className="text-[12.5px] text-[#EF4444] rounded-xl border border-[#EF4444]/30 bg-[#EF4444]/5 p-3 break-words">{error}</div>}
+      {error && (
+        <div
+          className="text-[12.5px] rounded-xl p-3 break-words"
+          style={{
+            color: "var(--aurora-danger)",
+            background: "var(--aurora-danger-soft)",
+            border: "1px solid color-mix(in srgb, var(--aurora-danger) 30%, transparent)",
+          }}
+        >
+          {error}
+        </div>
+      )}
       {prs && prs.length === 0 && !error && (
         <div className="text-[12.5px] text-[var(--aurora-fg3)] py-6 text-center">{isZh ? "没有 PR" : "No pull requests"}</div>
       )}

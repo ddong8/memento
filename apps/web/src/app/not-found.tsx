@@ -3,7 +3,7 @@ import Link from "next/link";
 /** The app's own 404 (the framework's default was an English white page). */
 export default function NotFound() {
   return (
-    <div className="flex min-h-[70vh] items-center justify-center px-6">
+    <div className="flex min-h-[70dvh] items-center justify-center px-6">
       <div className="max-w-md text-center">
         <div
           className="mx-auto mb-6 flex h-14 w-14 items-center justify-center rounded-2xl"

@@ -114,7 +114,6 @@ export const AskTopBar = memo(function AskTopBar({
     const barWidth = topBarInnerRef.current?.clientWidth || window.innerWidth;
     const hideDesktopPrimary = barWidth < 520;
     const hideGit = barWidth < 680;
-    const hideSecondary = barWidth < 1160;
     const items: NativeMenuItem[] = [];
     if (hideDesktopPrimary) {
       if (inspector && inspector.mediaList.length > 0) {
@@ -131,7 +130,7 @@ export const AskTopBar = memo(function AskTopBar({
       if (hideGit && canReviewGit && onOpenGitDiff) {
         items.push({ id: "git_diff", label: tb.diffReviewAndGit });
       }
-      if (hideSecondary && turnCount > 0 && onOpenHandoff) {
+      if (turnCount > 0 && onOpenHandoff) {
         items.push({ id: "handoff", label: tb.handoffToAgent });
       }
       items.push({ id: "select", label: tb.selectMessages, checked: selecting });
@@ -223,22 +222,28 @@ export const AskTopBar = memo(function AskTopBar({
         </div>
       </div>
 
-      <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 relative app-region-no-drag">
+      <div className="flex items-center gap-0.5 sm:gap-1 shrink-0 relative app-region-no-drag">
         {/* 工作台独立视窗快捷开关 (按顶栏实际可用宽度 @container askbar 自适应显隐与文案) */}
         {inspector && inspector.mediaList.length > 0 && (
           <div className="askbar-show-520 shrink-0">
             <Btn
-              // Open: a quiet accent tint, not the solid gradient of the send button (it outweighed the whole header)
-              variant="glass"
+              variant="ghost"
               size="sm"
               icon="sidebar"
               onClick={inspector.toggleInspector}
               aria-label={inspector.isOpen ? tb.closeWorkbench : tb.openWorkbenchPreview}
               className="memento-touch-target"
-              style={inspector.isOpen ? { background: "var(--aurora-accent-soft)", color: "var(--aurora-accent)", borderColor: "color-mix(in srgb, var(--aurora-accent) 30%, transparent)" } : undefined}
+              style={
+                inspector.isOpen
+                  ? { background: "var(--aurora-accent-soft)", color: "var(--aurora-accent)" }
+                  : undefined
+              }
             >
               <span className="flex items-center gap-1 sm:gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{ background: "var(--aurora-success)" }}
+                />
                 <span className="font-medium">
                   {inspector.isOpen ? (
                     <span className="askbar-show-860">{tb.workbenchShort}</span>
@@ -263,7 +268,7 @@ export const AskTopBar = memo(function AskTopBar({
         {studioReady && (
           <div className="askbar-show-520 shrink-0">
             <Btn
-              variant="glass"
+              variant="ghost"
               size="sm"
               icon="film"
               onClick={openStudio}
@@ -281,7 +286,7 @@ export const AskTopBar = memo(function AskTopBar({
         {canReviewGit && onOpenGitDiff && (
           <div className="askbar-show-680 shrink-0">
             <Btn
-              variant="glass"
+              variant="ghost"
               size="sm"
               icon="code"
               onClick={onOpenGitDiff}
@@ -295,10 +300,10 @@ export const AskTopBar = memo(function AskTopBar({
           </div>
         )}
 
-        {/* AI 订阅与额度监控入口 (随顶栏容器宽度自适应，杜绝挤压标题或溢出 Windows 标题栏按钮) */}
+        {/* AI 订阅与额度监控唯一权威入口 */}
         <div className="askbar-show-520 shrink-0">
           <Btn
-            variant="glass"
+            variant="ghost"
             size="sm"
             icon="activity"
             onMouseEnter={() => {
@@ -314,9 +319,10 @@ export const AskTopBar = memo(function AskTopBar({
           >
             <span className="flex items-center gap-1">
               <span
-                className={`askbar-show-1380-block w-1.5 h-1.5 rounded-full ${
-                  quotasData?.device_online === false ? "bg-amber-400" : "bg-cyan-400"
-                }`}
+                className="askbar-show-1380-block w-1.5 h-1.5 rounded-full"
+                style={{
+                  background: quotasData?.device_online === false ? "var(--aurora-warn)" : "var(--aurora-info)",
+                }}
               />
               <span className="askbar-show-1380 text-xs font-medium">{tb.aiQuotaShort}</span>
               {(() => {
@@ -379,7 +385,7 @@ export const AskTopBar = memo(function AskTopBar({
 
         {/* 历史对话按钮 (全端统一常驻展示于新增会话旁) */}
         <Btn
-          variant="glass"
+          variant="ghost"
           size="sm"
           icon="clock"
           onClick={onOpenHistory}
@@ -406,7 +412,7 @@ export const AskTopBar = memo(function AskTopBar({
 
         {/* 新建会话按钮 */}
         <Btn
-          variant="glass"
+          variant="ghost"
           size="sm"
           icon="plus"
           onClick={onNewChat}
@@ -416,59 +422,10 @@ export const AskTopBar = memo(function AskTopBar({
           <span className="askbar-show-1020">{t.ask.newChat}</span>
         </Btn>
 
-        {/* 顶栏可用宽度充裕 (>= 1160px) 时平铺二级操作按钮，中等及窄屏平滑收纳到「更多」菜单 */}
-        {activeConversationId && turnCount > 0 && (
-          <div className="askbar-show-1160 items-center gap-1 sm:gap-1.5">
-            {onOpenHandoff && (
-              <Btn
-                variant="glass"
-                size="sm"
-                icon="arrow_right"
-                onClick={onOpenHandoff}
-                aria-label={tb.handoffToAgent}
-                className="memento-touch-target shrink-0 askbar-icon-1380"
-              >
-                <span className="askbar-show-1380 font-medium">{tb.handoffShort}</span>
-              </Btn>
-            )}
-            <Btn
-              variant={selecting ? "primary" : "glass"}
-              size="sm"
-              icon="layers"
-              onClick={() => {
-                onToggleSelectTurns();
-              }}
-              aria-label={tb.selectMessagesAria}
-              className="memento-touch-target shrink-0 askbar-icon-1380"
-            >
-              <span className="askbar-show-1380">{tb.selectShort}</span>
-            </Btn>
-            <Btn
-              variant="glass"
-              size="sm"
-              icon="download"
-              onClick={onExportMarkdown}
-              aria-label={tb.exportMarkdown}
-              className="memento-touch-target shrink-0 askbar-icon-1380"
-            >
-              <span className="askbar-show-1380">{tb.exportShort}</span>
-            </Btn>
-            <Btn
-              variant="glass"
-              size="sm"
-              icon="share"
-              onClick={() => onShare()}
-              aria-label={tb.shareFullAria}
-              className="memento-touch-target shrink-0 askbar-icon-1380"
-            >
-              <span className="askbar-show-1380">{tb.shareShort}</span>
-            </Btn>
-          </div>
-        )}
-        {/* 更多菜单：顶栏宽度不足 1160px 时收纳二级操作（含窄屏下的主入口） */}
-        <div ref={moreRef} className="askbar-only-lt-1160 relative shrink-0">
+        {/* 更多菜单：统一收纳二级操作（移交、多选、导出、分享）与窄顶栏折叠项，保持顶栏轻盈克制 */}
+        <div ref={moreRef} className="relative shrink-0">
           <Btn
-            variant={selecting ? "primary" : "glass"}
+            variant={selecting ? "primary" : "ghost"}
             size="sm"
             icon="more"
             onClick={() => void openMoreMenu()}
@@ -497,10 +454,13 @@ export const AskTopBar = memo(function AskTopBar({
                     className="askbar-only-lt-520 px-3 py-2 text-xs items-center justify-between hover:bg-[var(--aurora-chip)] transition-colors text-left text-[var(--aurora-fg1)]"
                   >
                     <span className="flex items-center gap-2">
-                      <Icon name="sidebar" size={14} className="text-emerald-400" />
+                      <Icon name="sidebar" size={14} style={{ color: "var(--aurora-success)" }} />
                       <span>{inspector.isOpen ? tb.closeWorkbench : tb.openWorkbench}</span>
                     </span>
-                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-mono font-bold">
+                    <span
+                      className="text-[10px] px-1.5 py-0.5 rounded-full font-mono font-bold"
+                      style={{ background: "var(--aurora-success-soft)", color: "var(--aurora-success)" }}
+                    >
                       {inspector.mediaList.length}
                     </span>
                   </button>
@@ -536,7 +496,7 @@ export const AskTopBar = memo(function AskTopBar({
                   className="askbar-only-lt-520 px-3 py-2 text-xs items-center justify-between hover:bg-[var(--aurora-chip)] transition-colors text-left text-[var(--aurora-fg1)]"
                 >
                   <span className="flex items-center gap-2">
-                    <Icon name="activity" size={14} className="text-cyan-400" />
+                    <Icon name="activity" size={14} style={{ color: "var(--aurora-info)" }} />
                     <span>{tb.aiQuotas}</span>
                   </span>
                   {(() => {
@@ -569,7 +529,7 @@ export const AskTopBar = memo(function AskTopBar({
                   className="askbar-only-lt-520 px-3 py-2 text-xs items-center justify-between hover:bg-[var(--aurora-chip)] transition-colors text-left text-[var(--aurora-fg1)]"
                 >
                   <span className="flex items-center gap-2">
-                    <Icon name={theme === "dark" ? "sun" : "moon"} size={14} className="text-amber-400" />
+                    <Icon name={theme === "dark" ? "sun" : "moon"} size={14} style={{ color: "var(--aurora-warn)" }} />
                     <span>{tb.toggleTheme}</span>
                   </span>
                   <span className="text-[10px] text-[var(--aurora-fg3)] capitalize">{theme}</span>

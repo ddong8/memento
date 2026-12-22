@@ -3,6 +3,7 @@
 import React from "react";
 import { createPortal } from "react-dom";
 import { ErrorBoundary } from "@/components/aurora/ErrorBoundary";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { INLINE_VIDEO_ATTRS } from "@/lib/video-compat";
 import { VideoControlsBar } from "./video/VideoControlsBar";
 import { VideoOverlays } from "./video/VideoOverlays";
@@ -43,6 +44,7 @@ const FULLSCREEN_STYLE_CSS = `
 function VideoPlayerInner(props: VideoPlayerProps) {
   const { src, autoPlay = false, className = "" } = props;
   const { setContainerRef, setVideoElementRef, setPreviewCanvasRef, ...ctrl } = useVideoPlayerController(props);
+  useMobileOverlay(ctrl.effectiveFullscreen, { bg: "#000000" });
 
   const playerContent = (
     <div

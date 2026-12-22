@@ -67,6 +67,7 @@ import {
 import {
   bindWindowOpenHandler,
   bootEmbeddedServerAndLoad,
+  buildBootingPageQuery,
   buildOfflinePageQuery,
   detachWindowToBootingPage,
   loadAppUrlWithRetry,
@@ -96,6 +97,7 @@ import {
   clampWindowBoundsToWorkAreas,
   clearWebCacheOnNewVersion,
   findSavedCollectorConfigFile,
+  getWindowTitleBarWidth,
   hasSavedCollectorConfig,
   hideWindowToTray,
   invalidateWindowSurface,
@@ -116,11 +118,14 @@ import {
   isBundledStaticPage,
   isSameLocalOrigin,
   loadDesktopPrefs,
+  normalizeDesktopSkin,
   normalizeDesktopTheme,
+  normalizeOptionalDesktopSkin,
   probeDaemonAfterResume,
   resolveEffectiveDarkTheme,
   resolveWindowBackgroundColor,
   saveDesktopPrefs,
+  type DesktopSkin,
   type DesktopThemePreference,
   type WindowBounds,
 } from "./helpers";
@@ -151,6 +156,7 @@ let daemonWatchdogTimer: NodeJS.Timeout | null = null;
 let config: CollectorConfig;
 let themeListenerInstalled = false;
 let desktopThemePreference: DesktopThemePreference = "system";
+let desktopSkinPreference: DesktopSkin = "aurora";
 let savedWindowBounds: WindowBounds | undefined;
 let savedLastAuthOrigin: string | undefined;
 let updateController: DesktopUpdateController | null = null;
@@ -192,16 +198,23 @@ async function loadOfflinePage(): Promise<void> {
     envServerUrl: process.env.MEMENTO_SERVER_URL,
     savedConfigFile: findSavedCollectorConfigFile(),
     defaultUrl: defaultServerUrl(),
+    dark: isDarkWindowTheme(),
+    skin: desktopSkinPreference,
+    windowWidth: getWindowTitleBarWidth(win, savedWindowBounds?.width),
   });
   await loadBundledHtmlPage(win, staticDir, "offline.html", query);
 }
 
 async function loadBootingPage(extraQuery: Record<string, string> = {}): Promise<void> {
-  await loadBundledHtmlPage(win, staticDir, "booting.html", {
+  const query = buildBootingPageQuery({
     defaultUrl: defaultServerUrl(),
-    locked: managedPolicy().serverUrl ? "1" : "0",
-    ...extraQuery,
+    locked: Boolean(managedPolicy().serverUrl),
+    dark: isDarkWindowTheme(),
+    skin: desktopSkinPreference,
+    windowWidth: getWindowTitleBarWidth(win, savedWindowBounds?.width),
+    extraQuery,
   });
+  await loadBundledHtmlPage(win, staticDir, "booting.html", query);
 }
 
 async function detachWindowForSwitch(targetUrl: string, switchingToEmbedded: boolean): Promise<void> {
@@ -364,12 +377,13 @@ async function loadApp(target?: string): Promise<void> {
 const desktopPrefsPath = (): string => join(app.getPath("userData"), "desktop-prefs.json");
 const isGlassEnabled = (): boolean => config?.glassEnabled !== false;
 const isDarkWindowTheme = (): boolean => resolveEffectiveDarkTheme(desktopThemePreference, nativeTheme.shouldUseDarkColors);
-const solidWindowBg = (): string => resolveWindowBackgroundColor(isDarkWindowTheme());
+const solidWindowBg = (): string => resolveWindowBackgroundColor(isDarkWindowTheme(), desktopSkinPreference);
 
 function persistDesktopPrefs(): void {
   try {
     saveDesktopPrefs(desktopPrefsPath(), {
       themeSource: desktopThemePreference,
+      desktopSkin: desktopSkinPreference,
       ...(savedWindowBounds ? { windowBounds: savedWindowBounds } : {}),
       ...(savedLastAuthOrigin ? { lastAuthOrigin: savedLastAuthOrigin } : {}),
     });
@@ -388,9 +402,24 @@ function showAppMessageBox(
 function applyWindowMaterial(target?: BrowserWindow): void {
   applyWindowMaterialTo(target ?? win, {
     backgroundColor: solidWindowBg(),
+    dark: isDarkWindowTheme(),
+    skin: desktopSkinPreference,
     glassEnabled: isGlassEnabled(),
     hardwareAccelerationDisabled: startupGraphics.softwareFallback,
   });
+}
+
+function syncStaticPageAppearance(): void {
+  if (!win || win.isDestroyed()) return;
+  const curUrl = win.webContents.getURL();
+  if (!isBundledStaticPage(curUrl, staticDir)) return;
+  const theme = isDarkWindowTheme() ? "dark" : "light";
+  const skin = desktopSkinPreference;
+  void win.webContents
+    .executeJavaScript(
+      `document.documentElement.dataset.theme=${JSON.stringify(theme)};document.documentElement.dataset.skin=${JSON.stringify(skin)};true;`,
+    )
+    .catch(() => {});
 }
 
 function updateTitleBarOverlay(): void {
@@ -414,6 +443,7 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
       baseDir: __dirname,
       backgroundColor: solidWindowBg(),
       dark: isDarkWindowTheme(),
+      skin: desktopSkinPreference,
       glassEnabled: isGlassEnabled(),
       hardwareAccelerationDisabled: startupGraphics.softwareFallback,
       bounds: restoredBounds,
@@ -435,6 +465,7 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
     nativeTheme.on("updated", () => {
       updateTitleBarOverlay();
       applyWindowMaterial();
+      syncStaticPageAppearance();
     });
   }
 
@@ -831,18 +862,54 @@ function setupIpc(): void {
     return { ok: true };
   });
   handle("dialog:pick-directory", (e, rawDefaultPath: unknown) => pickDirectoryWithDialog(e, win, rawDefaultPath));
-  // The page's light/dark choice for what the system draws: the title bar (Windows), scroll bars, menus, dialogs
-  handle("app:set-theme", (_e, theme: unknown) => {
-    const next = normalizeDesktopTheme(theme);
-    if (next === desktopThemePreference && nativeTheme.themeSource === next) {
+  // The page's light/dark & skin choice for what the system draws: the title bar (Windows), scroll bars, menus, dialogs
+  handle("app:set-theme", async (e, rawTheme: unknown, rawSkin?: unknown) => {
+    const themeInput =
+      rawTheme && typeof rawTheme === "object" && !Array.isArray(rawTheme)
+        ? (rawTheme as { theme?: unknown }).theme
+        : rawTheme;
+    const explicitSkinInput =
+      rawSkin !== undefined
+        ? rawSkin
+        : rawTheme && typeof rawTheme === "object" && !Array.isArray(rawTheme)
+          ? (rawTheme as { skin?: unknown }).skin
+          : undefined;
+    const nextTheme = normalizeDesktopTheme(themeInput);
+    let nextSkin = normalizeOptionalDesktopSkin(explicitSkinInput);
+    if (!nextSkin && !e.sender.isDestroyed()) {
+      try {
+        const storedSkin = await e.sender.executeJavaScript(
+          '(() => { try { return localStorage.getItem("dr_skin"); } catch { return null; } })()',
+        );
+        nextSkin = normalizeOptionalDesktopSkin(storedSkin);
+      } catch (err) {
+        logDesktopDiagIfUnexpected("main.read_renderer_skin", err);
+      }
+    }
+    const themeChanged = nextTheme !== desktopThemePreference || nativeTheme.themeSource !== nextTheme;
+    const skinChanged = nextSkin !== undefined && nextSkin !== desktopSkinPreference;
+    if (!themeChanged && !skinChanged) {
       return nativeTheme.themeSource;
     }
-    desktopThemePreference = next;
-    nativeTheme.themeSource = next;
+    desktopThemePreference = nextTheme;
+    nativeTheme.themeSource = nextTheme;
+    if (nextSkin !== undefined) {
+      desktopSkinPreference = nextSkin;
+    }
     persistDesktopPrefs();
     updateTitleBarOverlay();
     applyWindowMaterial();
     return nativeTheme.themeSource;
+  });
+  handle("app:set-skin", (_e, rawSkin: unknown) => {
+    const nextSkin = normalizeDesktopSkin(rawSkin);
+    if (nextSkin === desktopSkinPreference) {
+      return desktopSkinPreference;
+    }
+    desktopSkinPreference = nextSkin;
+    persistDesktopPrefs();
+    applyWindowMaterial();
+    return desktopSkinPreference;
   });
 
   registerDaemonIpc(handle, { daemon, getWindow: () => win, refreshTray });
@@ -994,9 +1061,10 @@ if (!app.requestSingleInstanceLock()) {
     });
 
     if (process.platform === "win32") app.setAppUserModelId("com.ihasy.memento.desktop");
-    // Restore persisted theme & window bounds BEFORE creating BrowserWindow so initial geometry/background match with zero flash.
+    // Restore persisted theme, skin & window bounds BEFORE creating BrowserWindow so initial geometry/background match with zero flash.
     const savedPrefs = loadDesktopPrefs(desktopPrefsPath());
     desktopThemePreference = savedPrefs.themeSource;
+    desktopSkinPreference = normalizeDesktopSkin(savedPrefs.desktopSkin);
     savedWindowBounds = savedPrefs.windowBounds;
     savedLastAuthOrigin = savedPrefs.lastAuthOrigin;
     if (savedLastAuthOrigin) {

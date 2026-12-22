@@ -6,7 +6,7 @@ import { api, type DeviceTask, getApiBase, invalidateApiCache } from "@/lib/api-
 import { logWebDiag } from "@/lib/diag-log";
 import { fmt, useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
-import { Btn, Chip, Glass, TopBar } from "@/components/aurora/primitives";
+import { Btn, Chip, Glass, Skeleton, TopBar } from "@/components/aurora/primitives";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import { useVisibilityPoll } from "@/hooks/useVisibilityPoll";
 
@@ -142,8 +142,9 @@ export default function TaskPage() {
   const alerts = task?.alerts || [];
 
   return (
-    <div className="w-full max-w-3xl mx-auto pb-16 min-w-0">
+    <div className="w-full max-w-4xl mx-auto pb-16 min-w-0">
       <TopBar
+        keepMobileTitle
         title={tk.detailTitle}
         subtitle={
           task ? fmt(tk.createdAt, { agent, time: formatTime(task.created_at, locale) }) : undefined
@@ -158,13 +159,24 @@ export default function TaskPage() {
       />
 
       {error && (
-        <Glass padding={14} radius={14} style={{ marginBottom: 14, color: "#DC2626", fontSize: 13 }}>
+        <Glass padding={14} radius={14} style={{ marginBottom: 14, color: "var(--aurora-danger)", fontSize: 13 }}>
           {error}
         </Glass>
       )}
       {!task && !error && (
-        <div style={{ color: "var(--aurora-fg4)", textAlign: "center", marginTop: 60 }}>
-          {t.loading}
+        <div className="space-y-3.5" aria-busy="true" aria-label={t.loading}>
+          <Glass padding={18} radius={16} className="space-y-3">
+            <div className="flex items-center gap-2">
+              <Skeleton width={72} height={22} radius={999} />
+              <Skeleton width={96} height={22} radius={999} />
+            </div>
+            <Skeleton width="90%" height={14} radius={6} />
+            <Skeleton width="68%" height={14} radius={6} />
+          </Glass>
+          <Glass padding={18} radius={16} className="space-y-2.5">
+            <Skeleton width={110} height={15} radius={6} />
+            <Skeleton height={160} radius={12} />
+          </Glass>
         </div>
       )}
 

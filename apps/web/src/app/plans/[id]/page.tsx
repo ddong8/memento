@@ -7,7 +7,7 @@ import { api, type AgentPlan, type PlanExcludedModel, type PlanStep } from "@/li
 import { logWebDiag } from "@/lib/diag-log";
 import { fmt, useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
-import { Btn, Chip, Glass, TopBar } from "@/components/aurora/primitives";
+import { Btn, Chip, Glass, Skeleton, TopBar } from "@/components/aurora/primitives";
 import { CustomSelect } from "@/components/ui/CustomSelect";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import {
@@ -326,8 +326,9 @@ export default function PlanPage() {
     : []) as PlanExcludedModel[];
 
   return (
-    <div className="w-full max-w-5xl mx-auto pb-16 min-w-0">
+    <div className="w-full max-w-4xl mx-auto pb-16 min-w-0">
       <TopBar
+        keepMobileTitle
         title={plan?.title || pl.title}
         subtitle={
           plan
@@ -404,13 +405,31 @@ export default function PlanPage() {
       />
 
       {error && (
-        <Glass padding={14} radius={14} style={{ marginBottom: 14, color: "#DC2626", fontSize: 13 }}>
+        <Glass padding={14} radius={14} style={{ marginBottom: 14, color: "var(--aurora-danger)", fontSize: 13 }}>
           {error}
         </Glass>
       )}
       {!plan && !error && (
-        <div style={{ color: "var(--aurora-fg4)", textAlign: "center", marginTop: 60 }}>
-          {t.loading}
+        <div className="space-y-3.5" aria-busy="true" aria-label={t.loading}>
+          <Glass padding={18} radius={16} className="space-y-3">
+            <div className="flex items-center gap-2">
+              <Skeleton width={68} height={22} radius={999} />
+              <Skeleton width={180} height={14} radius={6} />
+            </div>
+            <Skeleton width="92%" height={14} radius={6} />
+            <Skeleton width="76%" height={14} radius={6} />
+          </Glass>
+          <Glass padding={18} radius={16} className="space-y-3">
+            <Skeleton width={120} height={16} radius={6} />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Skeleton height={64} radius={12} />
+              <Skeleton height={64} radius={12} />
+            </div>
+          </Glass>
+          <Glass padding={18} radius={16} className="space-y-2.5">
+            <Skeleton width={96} height={14} radius={6} />
+            <Skeleton height={88} radius={14} />
+          </Glass>
         </div>
       )}
 
@@ -428,8 +447,8 @@ export default function PlanPage() {
                 </span>
               )}
             </div>
-            <div style={{ fontSize: 14, lineHeight: 1.6, color: "var(--aurora-fg1)", whiteSpace: "pre-wrap" }}>
-              {plan.goal}
+            <div className="prose max-w-none" style={{ fontSize: 14, lineHeight: 1.6, color: "var(--aurora-fg1)" }}>
+              <MarkdownViewer content={plan.goal} compactText />
             </div>
             {plan.plan_note && (
               <div style={{ fontSize: 12.5, color: "var(--aurora-fg3)", marginTop: 10 }}>
@@ -529,7 +548,7 @@ export default function PlanPage() {
                 </div>
               )}
               {plan.error && (
-                <div style={{ fontSize: 12.5, color: "#D97706", marginTop: 8 }}>{plan.error}</div>
+                <div style={{ fontSize: 12.5, color: "var(--aurora-warn)", marginTop: 8 }}>{plan.error}</div>
               )}
             </Glass>
           )}

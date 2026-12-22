@@ -44,7 +44,7 @@ export default function AiContextBar({
   const budget = stats?.budget_tokens || 64000;
   const ratio = Math.min(1, Math.max(0, est / Math.max(1, budget)));
   const pct = Math.round(ratio * 100);
-  const meterColor = ratio >= 0.8 ? "#EF4444" : ratio >= 0.55 ? "#D97706" : "#10B981";
+  const meterColor = ratio >= 0.8 ? "var(--aurora-danger)" : ratio >= 0.55 ? "var(--aurora-warn)" : "var(--aurora-success)";
   const compactedTurns = stats?.compacted_turns ?? 0;
   const hasCheckpoint = Boolean(stats?.has_checkpoint && stats?.checkpoint_summary);
 
@@ -150,7 +150,7 @@ export default function AiContextBar({
           )}
 
           {lastSavedText && (
-            <span style={{ fontSize: 11, color: "#10B981", fontWeight: 500, whiteSpace: "nowrap" }}>
+            <span style={{ fontSize: 11, color: "var(--aurora-success)", fontWeight: 500, whiteSpace: "nowrap" }}>
               {lastSavedText}
             </span>
           )}

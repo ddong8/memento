@@ -261,7 +261,7 @@ export function VideoControlsBar({
                 <span className="text-[9px] opacity-70 font-mono uppercase">{quality}</span>
               </button>
               {showQualityMenu && (
-                <div className="absolute bottom-full mb-1.5 right-0 py-1 rounded-xl bg-gray-950/95 border border-white/15 backdrop-blur-md shadow-2xl flex flex-col min-w-32 z-30">
+                <div className="absolute bottom-full mb-1.5 right-0 py-1 rounded-xl bg-[rgba(15,18,28,0.94)] border border-white/15 backdrop-blur-md shadow-2xl flex flex-col min-w-32 z-30">
                   <button
                     type="button"
                     onClick={() => onQualityChange("1080p")}
@@ -297,7 +297,7 @@ export function VideoControlsBar({
               {playbackRate}x
             </button>
             {showRateMenu && (
-              <div className="absolute bottom-full mb-1.5 right-0 py-1 rounded-xl bg-gray-950/95 border border-white/15 backdrop-blur-md shadow-2xl flex flex-col min-w-18 z-30">
+              <div className="absolute bottom-full mb-1.5 right-0 py-1 rounded-xl bg-[rgba(15,18,28,0.94)] border border-white/15 backdrop-blur-md shadow-2xl flex flex-col min-w-18 z-30">
                 {[0.5, 0.75, 1.0, 1.25, 1.5, 2.0].map((r) => (
                   <button
                     key={r}

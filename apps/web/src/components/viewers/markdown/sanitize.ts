@@ -196,13 +196,10 @@ export function loadRawSanitize(): Promise<RawSanitizePlugins> {
   return rawSanitizeLoading;
 }
 
-/** Independently load the focused `highlight.js` HAST transformer + CSS without pulling `rehype-raw`. */
+/** Independently load the focused `highlight.js` HAST transformer (styles live in globals.css for cohesive light/dark themes). */
 export function loadHighlight(): Promise<HighlightPlugins> {
-  highlightLoading ??= Promise.all([
-    import("./highlight"),
-    loadOptionalStyle(() => import("highlight.js/styles/github-dark.min.css")),
-  ]).then(
-    ([highlightMod]) => {
+  highlightLoading ??= import("./highlight").then(
+    (highlightMod) => {
       const highlightTransformer = highlightMod.createFocusedHighlightTransformer();
       const highlight = () => highlightTransformer;
       highlightPlugins = {

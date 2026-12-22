@@ -118,9 +118,9 @@ export function BusinessBlueprintCard({
         {check ? (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
             {chip(`${isZh ? "规则" : "Rules"} ${check.rules}`, "var(--aurora-fg2)")}
-            {chip(`${check.ok}`, "#10b981")}
-            {chip(`${check.warn}`, "#d97706")}
-            {chip(`${check.fail}`, check.fail ? "#dc2626" : "var(--aurora-fg3)")}
+            {chip(`${check.ok}`, "var(--aurora-success)")}
+            {chip(`${check.warn}`, "var(--aurora-warn)")}
+            {chip(`${check.fail}`, check.fail ? "var(--aurora-danger)" : "var(--aurora-fg3)")}
             {chip(`${isZh ? "流程" : "Flows"} ${check.flows}`, "var(--aurora-fg3)")}
             {chip(`${isZh ? "术语" : "Terms"} ${check.terms}`, "var(--aurora-fg3)")}
             {chip(`${isZh ? "状态" : "States"} ${check.states}`, "var(--aurora-fg3)")}
@@ -150,7 +150,7 @@ export function BusinessBlueprintCard({
         )}
         {uncovered.length > 0 && (
           <div style={{ marginBottom: 12 }}>
-            <div style={{ fontSize: 12, fontWeight: 600, color: "#d97706", marginBottom: 4 }}>
+            <div style={{ fontSize: 12, fontWeight: 600, color: "var(--aurora-warn)", marginBottom: 4 }}>
               {isZh ? `你给这个项目定的 ${rulesTotal} 条规则里，有 ${uncovered.length} 条业务蓝图还没写` : `${uncovered.length} of your ${rulesTotal} rules for this project aren't in it yet`}
             </div>
             <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, color: "var(--aurora-fg2)", lineHeight: 1.7 }}>
@@ -161,10 +161,10 @@ export function BusinessBlueprintCard({
           </div>
         )}
         {sent && <p style={{ fontSize: 12.5, color: "var(--aurora-accent)", margin: "0 0 12px" }}>{sent}</p>}
-        {error && <p style={{ fontSize: 12.5, color: "#dc2626", margin: "0 0 12px" }}>{error}</p>}
+        {error && <p style={{ fontSize: 12.5, color: "var(--aurora-danger)", margin: "0 0 12px" }}>{error}</p>}
         {blueprint && (
           <div style={{ maxHeight: expanded ? "none" : 260, overflow: expanded ? "visible" : "hidden", position: "relative" }}>
-            <MarkdownViewer content={withoutGeneratedRegions(blueprint)} />
+            <MarkdownViewer content={withoutGeneratedRegions(blueprint)} stripBoldMarkers={false} />
             {!expanded && (
               <div
                 onClick={() => setExpanded(true)}

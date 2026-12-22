@@ -181,7 +181,7 @@ export default function CartoonPersonaStage({
               key={item.id}
               type="button"
               onClick={() => onSelectDimension(item.id)}
-              className={`px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all flex items-center gap-1 border cursor-pointer ${
+              className={`shrink-0 whitespace-nowrap px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all flex items-center gap-1 border cursor-pointer ${
                 isSelected
                   ? "bg-white/20 border-white text-white font-bold shadow-md"
                   : "bg-white/5 border-white/10 text-white/75 hover:text-white hover:bg-white/10"

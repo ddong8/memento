@@ -7,6 +7,7 @@ import type { GitDiffFile, GitDiffLine } from "@/lib/api-client";
 import type { InlineDiffComment } from "@/lib/ask/git-review";
 import { fmt } from "@/lib/i18n";
 import { STATUS_BADGE, type DraftCommentAnchor, type GitDiffStrings, type SplitRow } from "./types";
+import { inferDiffLanguage, renderHighlightedDiffLine } from "./diff-highlight";
 
 /** Default rendered diff-line budget before switching to hunk-level progressive expansion. */
 export const DIFF_PROGRESSIVE_LINE_LIMIT = 400;
@@ -63,6 +64,7 @@ export function GitDiffViewTab({
 
   const isZh = /[\u4e00-\u9fff]/.test(gd.layoutUnified);
   const trimmedQuery = diffSearch.trim().toLowerCase();
+  const activeLang = useMemo(() => inferDiffLanguage(activeFile?.path), [activeFile?.path]);
 
   const hunkRowCounts = useMemo(() => {
     if (!activeFile) return [] as number[];
@@ -132,7 +134,7 @@ export function GitDiffViewTab({
   if (files.length === 0) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center gap-3 p-8 text-center">
-        <Icon name="check" size={22} style={{ color: "#10B981" }} />
+        <Icon name="check" size={22} style={{ color: "var(--aurora-success)" }} />
         <div className="text-[14px] font-semibold text-[var(--aurora-fg1)]">
           {selectedScopeValue ? gd.noChangesInScope : gd.workingTreeClean}
         </div>
@@ -234,8 +236,8 @@ export function GitDiffViewTab({
                         {cCount}
                       </span>
                     )}
-                    {f.additions > 0 && <span style={{ color: "#10B981" }}>+{f.additions}</span>}
-                    {f.deletions > 0 && <span style={{ color: "#EF4444" }}>-{f.deletions}</span>}
+                    {f.additions > 0 && <span style={{ color: "var(--aurora-success)" }}>+{f.additions}</span>}
+                    {f.deletions > 0 && <span style={{ color: "var(--aurora-danger)" }}>-{f.deletions}</span>}
                   </span>
                 </div>
               </button>
@@ -356,9 +358,9 @@ export function GitDiffViewTab({
                                         className={`flex items-stretch ${row.left ? "cursor-pointer hover:brightness-95 dark:hover:brightness-110" : ""}`}
                                         style={{
                                           background: lMatch
-                                            ? "rgba(250, 204, 21, 0.24)"
+                                            ? "var(--aurora-warn-soft)"
                                             : row.left?.type === "del"
-                                            ? "rgba(239, 68, 68, 0.11)"
+                                            ? "var(--aurora-danger-soft)"
                                             : "transparent",
                                         }}
                                       >
@@ -367,12 +369,12 @@ export function GitDiffViewTab({
                                         </span>
                                         <span
                                           className="w-4 text-center select-none font-bold shrink-0"
-                                          style={{ color: row.left?.type === "del" ? "#EF4444" : "var(--aurora-fg4)" }}
+                                          style={{ color: row.left?.type === "del" ? "var(--aurora-danger)" : "var(--aurora-fg4)" }}
                                         >
                                           {row.left?.type === "del" ? "-" : " "}
                                         </span>
                                         <span className="flex-1 pr-2 whitespace-pre text-[var(--aurora-fg1)]">
-                                          {row.left?.content ?? ""}
+                                          {row.left ? renderHighlightedDiffLine(row.left.content, activeLang) : ""}
                                         </span>
                                       </div>
                                       <div
@@ -382,9 +384,9 @@ export function GitDiffViewTab({
                                         className={`flex items-stretch ${row.right ? "cursor-pointer hover:brightness-95 dark:hover:brightness-110" : ""}`}
                                         style={{
                                           background: rMatch
-                                            ? "rgba(250, 204, 21, 0.24)"
+                                            ? "var(--aurora-warn-soft)"
                                             : row.right?.type === "add"
-                                            ? "rgba(16, 185, 129, 0.11)"
+                                            ? "var(--aurora-success-soft)"
                                             : "transparent",
                                         }}
                                       >
@@ -393,12 +395,12 @@ export function GitDiffViewTab({
                                         </span>
                                         <span
                                           className="w-4 text-center select-none font-bold shrink-0"
-                                          style={{ color: row.right?.type === "add" ? "#10B981" : "var(--aurora-fg4)" }}
+                                          style={{ color: row.right?.type === "add" ? "var(--aurora-success)" : "var(--aurora-fg4)" }}
                                         >
                                           {row.right?.type === "add" ? "+" : " "}
                                         </span>
                                         <span className="flex-1 pr-2 whitespace-pre text-[var(--aurora-fg1)]">
-                                          {row.right?.content ?? ""}
+                                          {row.right ? renderHighlightedDiffLine(row.right.content, activeLang) : ""}
                                         </span>
                                       </div>
                                     </div>
@@ -419,17 +421,17 @@ export function GitDiffViewTab({
                                       ? commentsByAnchor.get(`${activeFile.path}\0${side}\0${anchorLine}`) ?? []
                                       : [];
                                   const rowBg = searchHit
-                                    ? "rgba(250, 204, 21, 0.24)"
+                                    ? "var(--aurora-warn-soft)"
                                     : line.type === "add"
-                                    ? "rgba(16, 185, 129, 0.11)"
+                                    ? "var(--aurora-success-soft)"
                                     : line.type === "del"
-                                    ? "rgba(239, 68, 68, 0.11)"
+                                    ? "var(--aurora-danger-soft)"
                                     : "transparent";
                                   const signColor =
                                     line.type === "add"
-                                      ? "#10B981"
+                                      ? "var(--aurora-success)"
                                       : line.type === "del"
-                                      ? "#EF4444"
+                                      ? "var(--aurora-danger)"
                                       : "var(--aurora-fg4)";
                                   return (
                                     <div key={lIdx}>
@@ -459,9 +461,9 @@ export function GitDiffViewTab({
                                           {line.type === "add" ? "+" : line.type === "del" ? "-" : " "}
                                         </span>
                                         <span className="flex-1 pr-3 whitespace-pre text-[var(--aurora-fg1)]">
-                                          {line.content}
+                                          {renderHighlightedDiffLine(line.content, activeLang)}
                                         </span>
-                                        <span className="px-2 opacity-60 sm:opacity-0 sm:group-hover:opacity-100 text-[10.5px] text-[var(--aurora-accent)] select-none shrink-0 flex items-center transition-opacity">
+                                        <span className="px-2 opacity-60 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 text-[10.5px] text-[var(--aurora-accent)] select-none shrink-0 flex items-center transition-opacity">
                                           <Icon name="plus" size={11} />
                                         </span>
                                       </div>

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Icon } from "@/components/aurora/Icon";
+import { InlineMarkdown } from "@/components/ui/InlineMarkdown";
 import type { PersonaDimension } from "@/components/persona/DigitalTwinAvatar3D";
 import type { DailyDate } from "@/lib/api-client";
 import { logWebDiag } from "@/lib/diag-log";
@@ -145,7 +146,7 @@ export function PersonaStageOverlay({
                       e.stopPropagation();
                       handleCopyRule(rule, idx);
                     }}
-                    className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:text-[var(--aurora-accent)] px-2 py-1 min-h-[28px] rounded-md hover:bg-[var(--aurora-surface-solid)] transition-all cursor-pointer"
+                    className="memento-touch-target opacity-70 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 hover:text-[var(--aurora-accent)] px-2 py-1 min-h-[28px] rounded-md hover:bg-[var(--aurora-surface-solid)] transition-all cursor-pointer"
                     aria-label={p.copyRuleAria}
                   >
                     <span className="text-[11px] font-mono text-[var(--aurora-fg2)]">
@@ -153,7 +154,9 @@ export function PersonaStageOverlay({
                     </span>
                   </button>
                 </div>
-                <p className="text-xs text-[var(--aurora-fg1)] leading-relaxed break-words">{rule}</p>
+                <p className="text-xs text-[var(--aurora-fg1)] leading-relaxed break-words">
+                  <InlineMarkdown text={rule} />
+                </p>
               </div>
             ))}
 

@@ -161,13 +161,42 @@ describe("UI polish guard", () => {
       lines.forEach((line, i) => {
         const t = line.trim();
         if (t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")) return;
-        if (!/\btitle=/.test(line)) return;
+        if (!/(?<![A-Za-z0-9_-])title=/.test(line)) return;
         // Identify the opening JSX tag this attribute belongs to
         const ctx = lines.slice(Math.max(0, i - 14), i + 1).join("\n");
         const matches = [...ctx.matchAll(/<([A-Za-z][A-Za-z0-9._-]*)\b/g)];
         const tag = matches.length ? matches[matches.length - 1][1] : "";
         if ((/^[a-z]/.test(tag) && tag !== "iframe") || tag === "Btn") {
           hits.push(`${rel}:${i + 1} <${tag}>: ${t.slice(0, 90)}`);
+        }
+      });
+    }
+    expect(hits, hits.join("\n")).toEqual([]);
+  });
+
+  it("keeps globals.css prose inside @layer components and uses overflow-x: clip", () => {
+    const css = readFileSync(join(SRC, "app/globals.css"), "utf8");
+    expect(css).toContain("@layer components");
+    expect(css).toMatch(/overflow-x:\s*clip/);
+    expect(css).not.toMatch(/html,\s*\n?body\s*\{[^}]*overflow-x:\s*hidden/);
+  });
+
+  it("avoids decorative SVG/Canvas linear gradients in brand mark and 3D viewers", () => {
+    const mark = readFileSync(join(SRC, "components/aurora/MementoMark.tsx"), "utf8");
+    expect(mark).not.toContain("<linearGradient");
+    const galaxy = readFileSync(join(SRC, "components/memory/MemoryGalaxy3D.tsx"), "utf8");
+    const matrix = readFileSync(join(SRC, "components/skills/SkillMatrix3D.tsx"), "utf8");
+    expect(galaxy).not.toContain("createLinearGradient");
+    expect(matrix).not.toContain("createLinearGradient");
+  });
+
+  it("uses @media(hover:hover) instead of sm:opacity-0 sm:group-hover:opacity-100 so touch tablets stay usable", () => {
+    const hits: string[] = [];
+    for (const f of files(SRC)) {
+      const rel = f.slice(SRC.length + 1).replaceAll("\\", "/");
+      readFileSync(f, "utf8").split("\n").forEach((line, i) => {
+        if (/\bsm:opacity-0\b[^\n"]*\bsm:group-hover:opacity-100\b/.test(line)) {
+          hits.push(`${rel}:${i + 1}: ${line.trim().slice(0, 90)}`);
         }
       });
     }

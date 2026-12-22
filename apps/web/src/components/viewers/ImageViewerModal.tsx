@@ -7,6 +7,7 @@ import { SiWechat } from "@/components/icons/BrandIcons";
 import { resolveMediaUrl, getFilenameFromUrl } from "./media-utils";
 import { markDirectFailed } from "@/lib/p2p";
 import { mediaSource, readyMediaSource, useMediaTicketReady } from "@/lib/media-source";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
 import { shareMediaFile } from "@/lib/media-share";
 
@@ -101,7 +102,9 @@ export function ImageViewerModal({
   }>({ x: 0, y: 0, time: 0, dist: 0, initialZoom: 1 });
   const lastTapRef = useRef<number>(0);
 
-  // Lock body scroll when modal is active
+  // Lock body scroll and notify mobile native shell when modal is active
+  useMobileOverlay(isOpen, { bg: "#000000" });
+
   useEffect(() => {
     if (!isOpen) return;
     const originalOverflow = document.body.style.overflow;

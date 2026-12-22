@@ -29,7 +29,7 @@ function DevicesSkeleton() {
 
 export default function DevicesPage() {
   return (
-    <section className="max-w-5xl mx-auto">
+    <section className="max-w-6xl mx-auto">
       <Suspense fallback={<DevicesSkeleton />}>
         <DevicesView />
       </Suspense>

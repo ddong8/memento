@@ -79,7 +79,7 @@ export function HistoryDrawerHeader({
                   width: 9,
                   height: 9,
                   borderRadius: "50%",
-                  border: "1.5px solid rgba(109, 40, 217, 0.25)",
+                  border: "1.5px solid color-mix(in srgb, var(--aurora-accent) 25%, transparent)",
                   borderTopColor: "var(--aurora-accent)",
                   display: "inline-block",
                 }}

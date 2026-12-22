@@ -267,8 +267,6 @@ function DayCell({
 }: {
   cell: CalendarCell; intensity: number; isLast: boolean; isEndOfRow: boolean;
 }) {
-  const [hover, setHover] = useState(false);
-
   if (!cell.inMonth) {
     return (
       <div
@@ -292,25 +290,21 @@ function DayCell({
     ? `color-mix(in oklch, var(--aurora-accent) ${Math.round(12 + intensity * 68)}%, var(--aurora-surface-solid))`
     : "var(--aurora-surface-solid)";
   const textColor = hot ? "#fff" : "var(--aurora-fg2)";
+  const mobileTools = cell.tools.length > 3 ? cell.tools.slice(0, 2) : cell.tools.slice(0, 3);
+  const mobileOverflow = cell.tools.length > 3 ? cell.tools.length - 2 : 0;
 
   return (
     <Link
       href={`/daily/${cell.date}`}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
-      className="min-h-[54px] sm:min-h-[88px] p-1 sm:p-2.5 flex flex-col"
+      className="min-h-[54px] sm:min-h-[88px] p-1 sm:p-2.5 flex flex-col min-w-0 overflow-hidden transition-[transform,box-shadow] duration-150 [@media(hover:hover)]:hover:scale-[1.04] [@media(hover:hover)]:hover:z-10 [@media(hover:hover)]:hover:shadow-[0_8px_20px_-8px_color-mix(in_srgb,var(--aurora-accent)_40%,transparent)]"
       style={{
         position: "relative",
         borderRight: isEndOfRow ? "none" : "1px solid var(--aurora-border)",
         borderBottom: isLast ? "none" : "1px solid var(--aurora-border)",
         background: bg,
         textDecoration: "none",
-        transition: "transform .15s, box-shadow .15s",
-        transform: hover ? "scale(1.04)" : "none",
-        boxShadow: hover ? "0 8px 20px -8px color-mix(in srgb, var(--aurora-accent) 40%, transparent)" : "none",
-        zIndex: hover ? 1 : 0,
       }}
-      title={cell.date ? `${cell.date}: ${cell.count}` : undefined}
+      aria-label={cell.date ? `${cell.date}: ${cell.count}` : undefined}
     >
       {/* Top row: day + count side-by-side, always in flow */}
       <div className="flex items-baseline justify-between gap-0.5 sm:gap-1 min-w-0">
@@ -336,16 +330,42 @@ function DayCell({
         </span>
       </div>
 
-      {/* Bottom row: tools — separate row, no overlap with count */}
+      {/* Bottom row: tools — separate row, max 3 glyphs (or 2 + +N) on narrow mobile cells */}
       {active && cell.tools.length > 0 && (
-        <div
-          className="flex gap-0.5 sm:gap-1 mt-auto pt-1 scale-[0.8] sm:scale-100 origin-bottom-left"
-          style={{ opacity: hot ? 0.95 : 0.85 }}
-        >
-          {cell.tools.slice(0, 4).map((tid) => (
-            <ToolGlyph key={tid} id={tid} size={14} />
-          ))}
-        </div>
+        <>
+          <div
+            className="flex sm:hidden items-center gap-0.5 mt-auto pt-1 min-w-0 overflow-hidden"
+            style={{ opacity: hot ? 0.95 : 0.85 }}
+          >
+            {mobileTools.map((tid) => (
+              <ToolGlyph key={tid} id={tid} size={11} />
+            ))}
+            {mobileOverflow > 0 && (
+              <span
+                className="text-[9px] font-mono font-medium leading-none shrink-0"
+                style={{ color: hot ? "rgba(255,255,255,0.9)" : "var(--aurora-fg3)" }}
+              >
+                +{mobileOverflow}
+              </span>
+            )}
+          </div>
+          <div
+            className="hidden sm:flex items-center gap-1 mt-auto pt-1 min-w-0"
+            style={{ opacity: hot ? 0.95 : 0.85 }}
+          >
+            {cell.tools.slice(0, 4).map((tid) => (
+              <ToolGlyph key={tid} id={tid} size={14} />
+            ))}
+            {cell.tools.length > 4 && (
+              <span
+                className="text-[10px] font-mono font-medium leading-none shrink-0"
+                style={{ color: hot ? "rgba(255,255,255,0.9)" : "var(--aurora-fg3)" }}
+              >
+                +{cell.tools.length - 4}
+              </span>
+            )}
+          </div>
+        </>
       )}
     </Link>
   );

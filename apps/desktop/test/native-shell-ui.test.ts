@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import vm from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 
 const chromeMocks = vi.hoisted(() => ({
@@ -63,9 +64,15 @@ import {
   setOpenAtLoginSetting,
   SWITCH_SERVER_MENU_LABEL,
 } from "../src/desktop-menus";
+import {
+  buildBootingPageQuery,
+  buildOfflinePageQuery,
+  buildStaticPageAppearanceQuery,
+} from "../src/desktop-navigation";
 import { openMobileConnectFromTrayFlow } from "../src/desktop-shell-actions";
 import {
   applyWindowMaterialTo,
+  bindMergedTitleBarResize,
   bindWindowBoundsPersistence,
   buildMainWindowBaseOptions,
   clampWindowBoundsToWorkAreas,
@@ -75,6 +82,7 @@ import {
   SHOW_WINDOW_FALLBACK_MS,
   showNativeMessageBox,
   spawnEmbeddedServerProcess,
+  updateWindowTitleBarOverlay,
 } from "../src/desktop-window-chrome";
 import { buildContextMenuItems, loadDesktopPrefs, resolveWindowBackgroundColor, saveDesktopPrefs } from "../src/helpers";
 
@@ -103,24 +111,90 @@ function flattenMenuRoles(items: Electron.MenuItemConstructorOptions[]): string[
 }
 
 describe("desktop native shell UI polish contracts", () => {
-  it("booting.html and offline.html static assets use vertical safe scroll, zero blur orbs, accessible dark accent, and 10px buttons", () => {
+  it("booting.html and offline.html eliminate theme/skin flash, use 100dvh, solid var(--accent) mark (zero linearGradient), and --titlebar-h drag bar", () => {
+    const runHeadScript = (html: string, search: string, systemDark: boolean) => {
+      const headMatch = html.match(/<head>([\s\S]*?)<\/head>/i);
+      expect(headMatch?.[1]).toBeTruthy();
+      const scriptMatch = headMatch![1]!.match(/<script>([\s\S]*?)<\/script>/i);
+      expect(scriptMatch?.[1]).toBeTruthy();
+      const styleIdx = headMatch![1]!.indexOf("<style>");
+      const scriptIdx = headMatch![1]!.indexOf("<script>");
+      expect(scriptIdx).toBeGreaterThan(-1);
+      expect(scriptIdx).toBeLessThan(styleIdx);
+
+      const dataset: Record<string, string> = {};
+      const props: Record<string, string> = {};
+      const documentElement = {
+        dataset,
+        style: {
+          setProperty: (k: string, v: string) => {
+            props[k] = v;
+          },
+        },
+      };
+      const matchMedia = (q: string) => ({
+        matches: q.includes("dark") ? systemDark : !systemDark,
+        addEventListener: vi.fn(),
+      });
+      vm.runInNewContext(scriptMatch![1]!, {
+        document: { documentElement },
+        location: { search },
+        URLSearchParams,
+        window: { matchMedia },
+      });
+      return { dataset, props };
+    };
+
     for (const file of ["static/booting.html", "static/offline.html"]) {
       const html = readFileSync(join(root, file), "utf8");
       const bodyMatch = html.match(/body\s*\{([^}]*)\}/);
       expect(bodyMatch?.[1]).toBeTruthy();
       expect(bodyMatch?.[1]).not.toContain("overflow: hidden;");
       expect(bodyMatch?.[1]).toContain("overflow-y: auto;");
-      expect(bodyMatch?.[1]).toContain("min-height: 100vh;");
+      expect(bodyMatch?.[1]).toContain("min-height: 100dvh;");
+      expect(html).not.toContain("100vh");
       expect(bodyMatch?.[1]).toContain("padding: 20px;");
+      expect(html).not.toContain("<linearGradient");
+      expect(html).toContain('fill="var(--accent)"');
+      expect(html).toContain("height: var(--titlebar-h, 44px);");
       expect(html).not.toContain("filter: blur(95px)");
       expect(html).not.toContain('class="ambient"');
       expect(html).toContain("max-height: 140px;");
       expect(html).toContain("--accent: #a78bfa;");
+      expect(html).toContain(':root[data-skin="aurora"][data-theme="dark"]');
+      expect(html).toContain(':root[data-skin="arc"][data-theme="light"]');
+      expect(html).toContain(':root[data-skin="arc"][data-theme="dark"]');
+      expect(html).toContain(':root[data-skin="baseline"][data-theme="light"]');
+      expect(html).toContain(':root[data-skin="baseline"][data-theme="dark"]');
+      expect(html).toContain("--bg: #0b0b0a;");
+      expect(html).toContain("--bg: #fafaf7;");
+      expect(html).toContain("--bg: #0f172a;");
+      expect(html).toContain("--bg: #f6f8fb;");
       expect(html).toContain("border-radius: 10px;");
       expect(html).toContain("HarmonyOS Sans SC");
       expect(html).toContain("MiSans");
       expect(html).toContain("Source Han Sans SC");
       expect(html).toContain("memento:open-server-switch");
+
+      // Query-driven pre-paint script: dark on light OS must NEVER flash white
+      expect(runHeadScript(html, "?theme=dark&skin=arc&titlebar=48", false)).toEqual({
+        dataset: { theme: "dark", skin: "arc" },
+        props: { "--titlebar-h": "48px" },
+      });
+      // Explicit light on dark OS honors light + baseline skin + 44px titlebar
+      expect(runHeadScript(html, "?theme=light&skin=baseline&titlebar=44", true)).toEqual({
+        dataset: { theme: "light", skin: "baseline" },
+        props: { "--titlebar-h": "44px" },
+      });
+      // Unset / system falls back to prefers-color-scheme and defaults skin to aurora
+      expect(runHeadScript(html, "?theme=system", true)).toEqual({
+        dataset: { theme: "dark", skin: "aurora" },
+        props: {},
+      });
+      expect(runHeadScript(html, "", false)).toEqual({
+        dataset: { theme: "light", skin: "aurora" },
+        props: {},
+      });
     }
 
     const bootingHtml = readFileSync(join(root, "static/booting.html"), "utf8");
@@ -132,6 +206,62 @@ describe("desktop native shell UI polish contracts", () => {
 
     const offlineHtml = readFileSync(join(root, "static/offline.html"), "utf8");
     expect(offlineHtml).toContain("正在重连…");
+
+    // Static page query builders pass theme, skin, and platform/width-aware titlebar height
+    expect(buildStaticPageAppearanceQuery({ dark: true, skin: "arc", windowWidth: 1280, platform: "win32" })).toEqual({
+      theme: "dark",
+      skin: "arc",
+      titlebar: "48",
+    });
+    expect(buildStaticPageAppearanceQuery({ dark: false, skin: "baseline", windowWidth: 520, platform: "win32" })).toEqual({
+      theme: "light",
+      skin: "baseline",
+      titlebar: "44",
+    });
+    expect(buildStaticPageAppearanceQuery({ dark: true, skin: "aurora", windowWidth: 1280, platform: "darwin" })).toEqual({
+      theme: "dark",
+      skin: "aurora",
+      titlebar: "44",
+    });
+    expect(
+      buildBootingPageQuery({
+        defaultUrl: "https://mem.ihasy.com",
+        locked: false,
+        dark: true,
+        skin: "arc",
+        windowWidth: 1280,
+        platform: "win32",
+        extraQuery: { mode: "switch" },
+      }),
+    ).toMatchObject({
+      defaultUrl: "https://mem.ihasy.com",
+      locked: "0",
+      theme: "dark",
+      skin: "arc",
+      titlebar: "48",
+      mode: "switch",
+    });
+    expect(
+      buildOfflinePageQuery({
+        serverUrl: "https://mem.ihasy.com",
+        serverOrigin: "https://mem.ihasy.com",
+        embeddedUrl: "http://127.0.0.1:8770",
+        embeddedAvailable: true,
+        managedServerUrl: undefined,
+        envServerUrl: undefined,
+        savedConfigFile: "collector.json",
+        defaultUrl: "https://mem.ihasy.com",
+        dark: true,
+        skin: "baseline",
+        windowWidth: 520,
+        platform: "win32",
+      }),
+    ).toMatchObject({
+      server: "https://mem.ihasy.com",
+      theme: "dark",
+      skin: "baseline",
+      titlebar: "44",
+    });
   });
 
   it("enforces solid window backdrops, 1200ms ready-to-show reveal fallback, theme persistence, and aligned native menu labels", async () => {
@@ -156,7 +286,7 @@ describe("desktop native shell UI polish contracts", () => {
       expect(opts.webPreferences?.nodeIntegration).toBe(false);
     }
 
-    // 2) applyWindowMaterialTo applies solid theme backgroundColor without transparent black flash
+    // 2) applyWindowMaterialTo applies solid theme+skin backgroundColor without transparent black flash
     const setBgSpy = vi.fn();
     const setVibSpy = vi.fn();
     const fakeWinForMaterial = {
@@ -168,6 +298,29 @@ describe("desktop native shell UI polish contracts", () => {
     applyWindowMaterialTo(fakeWinForMaterial, { backgroundColor: darkBg, glassEnabled: true });
     expect(setBgSpy).toHaveBeenCalledWith(darkBg);
     expect(setBgSpy).not.toHaveBeenCalledWith("#00000000");
+
+    applyWindowMaterialTo(fakeWinForMaterial, { dark: true, skin: "arc", glassEnabled: true });
+    expect(setBgSpy).toHaveBeenCalledWith("#0B0B0A");
+    applyWindowMaterialTo(fakeWinForMaterial, { dark: false, skin: "baseline", glassEnabled: true });
+    expect(setBgSpy).toHaveBeenCalledWith("#F6F8FB");
+
+    // buildMainWindowBaseOptions resolves background color from dark + skin when backgroundColor is omitted
+    const arcDarkOpts = buildMainWindowBaseOptions({
+      staticDir: join(root, "static"),
+      baseDir: join(root, "dist"),
+      dark: true,
+      skin: "arc",
+      glassEnabled: true,
+    });
+    expect(arcDarkOpts.backgroundColor).toBe("#0B0B0A");
+    const baselineLightOpts = buildMainWindowBaseOptions({
+      staticDir: join(root, "static"),
+      baseDir: join(root, "dist"),
+      dark: false,
+      skin: "baseline",
+      glassEnabled: true,
+    });
+    expect(baselineLightOpts.backgroundColor).toBe("#F6F8FB");
 
     // 3) setupWindowRevealFallback reveals window via timer if ready-to-show stalls, and stays idempotent
     vi.useFakeTimers();
@@ -279,9 +432,17 @@ describe("desktop native shell UI polish contracts", () => {
     await import("../src/preload");
 
     const exposed = chromeMocks.exposeInMainWorld.mock.calls[0]![1] as {
+      setTheme: (theme: "light" | "dark" | "system", skin?: "aurora" | "arc" | "baseline") => Promise<unknown>;
+      setSkin: (skin: "aurora" | "arc" | "baseline") => Promise<unknown>;
       onUpdateProgress: (cb: (payload: unknown) => void) => () => void;
       localServer: { bootUseCloud: (url?: string) => Promise<unknown> };
     };
+    await exposed.setTheme("dark");
+    expect(chromeMocks.ipcInvoke).toHaveBeenCalledWith("app:set-theme", "dark");
+    await exposed.setTheme("dark", "arc");
+    expect(chromeMocks.ipcInvoke).toHaveBeenCalledWith("app:set-theme", "dark", "arc");
+    await exposed.setSkin("baseline");
+    expect(chromeMocks.ipcInvoke).toHaveBeenCalledWith("app:set-skin", "baseline");
     const progressCb = vi.fn();
     const unsub = exposed.onUpdateProgress(progressCb);
     expect(chromeMocks.ipcOn).toHaveBeenCalledWith("app:update-progress", expect.any(Function));
@@ -464,5 +625,74 @@ describe("desktop native shell UI polish contracts", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("bindMergedTitleBarResize initializes from narrow (<640px) vs wide (>=640px) window width and syncs overlay height immediately on narrow start", () => {
+    // 1) Restored narrow Windows window (< 640px): syncs titleBarOverlay height to 44px immediately
+    const narrowEmitter = new EventEmitter();
+    let narrowWidth = 520;
+    const setOverlayNarrow = vi.fn();
+    const narrowWin = Object.assign(narrowEmitter, {
+      isDestroyed: () => false,
+      getBounds: () => ({ x: 0, y: 0, width: narrowWidth, height: 720 }),
+      getContentSize: () => [narrowWidth, 720],
+      setTitleBarOverlay: setOverlayNarrow,
+    }) as unknown as Electron.BrowserWindow;
+
+    const onCrossNarrow = vi.fn(() => updateWindowTitleBarOverlay(narrowWin, true, "win32"));
+    bindMergedTitleBarResize(narrowWin, onCrossNarrow, "win32");
+    expect(onCrossNarrow).toHaveBeenCalledTimes(1);
+    expect(setOverlayNarrow).toHaveBeenLastCalledWith(expect.objectContaining({ height: 44 }));
+
+    // Staying narrow (< 640) does NOT fire redundantly
+    narrowWidth = 580;
+    narrowEmitter.emit("resize");
+    expect(onCrossNarrow).toHaveBeenCalledTimes(1);
+
+    // Growing across 640px updates overlay to 48px
+    narrowWidth = 720;
+    narrowEmitter.emit("resize");
+    expect(onCrossNarrow).toHaveBeenCalledTimes(2);
+    expect(setOverlayNarrow).toHaveBeenLastCalledWith(expect.objectContaining({ height: 48 }));
+
+    // Shrinking back below 640px drops overlay back to 44px
+    narrowWidth = 600;
+    narrowEmitter.emit("resize");
+    expect(onCrossNarrow).toHaveBeenCalledTimes(3);
+    expect(setOverlayNarrow).toHaveBeenLastCalledWith(expect.objectContaining({ height: 44 }));
+
+    // 2) Wide Windows window (>= 640px): does NOT fire on init, only fires when crossing below 640px
+    const wideEmitter = new EventEmitter();
+    let wideWidth = 1280;
+    const setOverlayWide = vi.fn();
+    const wideWin = Object.assign(wideEmitter, {
+      isDestroyed: () => false,
+      getBounds: () => ({ x: 0, y: 0, width: wideWidth, height: 860 }),
+      getContentSize: () => [wideWidth, 860],
+      setTitleBarOverlay: setOverlayWide,
+    }) as unknown as Electron.BrowserWindow;
+
+    const onCrossWide = vi.fn(() => updateWindowTitleBarOverlay(wideWin, false, "win32"));
+    bindMergedTitleBarResize(wideWin, onCrossWide, "win32");
+    expect(onCrossWide).toHaveBeenCalledTimes(0);
+
+    wideWidth = 900;
+    wideEmitter.emit("resize");
+    expect(onCrossWide).toHaveBeenCalledTimes(0);
+
+    wideWidth = 560;
+    wideEmitter.emit("resize");
+    expect(onCrossWide).toHaveBeenCalledTimes(1);
+    expect(setOverlayWide).toHaveBeenLastCalledWith(expect.objectContaining({ height: 44 }));
+
+    wideWidth = 640;
+    wideEmitter.emit("resize");
+    expect(onCrossWide).toHaveBeenCalledTimes(2);
+    expect(setOverlayWide).toHaveBeenLastCalledWith(expect.objectContaining({ height: 48 }));
+
+    // 3) Non-Windows platforms are a clean no-op
+    const macSpy = vi.fn();
+    bindMergedTitleBarResize(narrowWin, macSpy, "darwin");
+    expect(macSpy).not.toHaveBeenCalled();
   });
 });

@@ -39,7 +39,7 @@ export default function DeviceToolProjectPage() {
   for (const f of files) (byCategory[f.category] ??= []).push(f);
 
   return (
-    <div className="max-w-5xl mx-auto">
+    <div className="max-w-6xl mx-auto">
       <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "var(--aurora-fg4)", marginBottom: 8, flexWrap: "wrap" }}>
         <Link href="/devices" style={{ color: "var(--aurora-fg4)" }}>{t.nav.devices}</Link>
         <Icon name="chevron_right" size={12} />
@@ -53,11 +53,14 @@ export default function DeviceToolProjectPage() {
       </div>
 
       <TopBar
+        keepMobileTitle
         title={project?.title || (projectId === "none" ? "(No Project)" : projectId.slice(0, 8))}
         subtitle={
-          project?.source_path
-            ? `${project.source_path} · ${total} ${t.files}`
-            : `${total} ${t.files}`
+          <span className="block break-all min-w-0">
+            {project?.source_path
+              ? `${project.source_path} · ${total} ${t.files}`
+              : `${total} ${t.files}`}
+          </span>
         }
         right={
           project && (

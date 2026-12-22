@@ -112,9 +112,9 @@ export function GitScopeAndWorktreeBars({
                 onClick={onToggleConfirmRestore}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] font-semibold shrink-0 cursor-pointer"
                 style={{
-                  background: "rgba(217, 119, 6, 0.12)",
-                  border: "1px solid rgba(217, 119, 6, 0.35)",
-                  color: "#D97706",
+                  background: "var(--aurora-warn-soft)",
+                  border: "1px solid color-mix(in srgb, var(--aurora-warn) 35%, transparent)",
+                  color: "var(--aurora-warn)",
                 }}
               >
                 <Icon name="refresh" size={11.5} />
@@ -141,8 +141,8 @@ export function GitScopeAndWorktreeBars({
               <span className="text-[var(--aurora-fg3)]">
                 {fmt(gd.filesCount, { count: diffData.total_files ?? filesCount })}
               </span>
-              <span style={{ color: "#10B981", fontWeight: 600 }}>+{diffData.total_additions ?? 0}</span>
-              <span style={{ color: "#EF4444", fontWeight: 600 }}>-{diffData.total_deletions ?? 0}</span>
+              <span style={{ color: "var(--aurora-success)", fontWeight: 600 }}>+{diffData.total_additions ?? 0}</span>
+              <span style={{ color: "var(--aurora-danger)", fontWeight: 600 }}>-{diffData.total_deletions ?? 0}</span>
             </div>
           )}
         </div>
@@ -164,7 +164,7 @@ export function GitScopeAndWorktreeBars({
               </span>
             )}
             {(wtStatus.dirty_count ?? 0) > 0 && (
-              <span className="text-[11px] text-[#D97706] font-medium">
+              <span className="text-[11px] text-[var(--aurora-warn)] font-medium">
                 {fmt(gd.wtUncommitted, { count: wtStatus.dirty_count ?? 0 })}
               </span>
             )}
@@ -198,7 +198,12 @@ export function GitScopeAndWorktreeBars({
               type="button"
               disabled={wtBusy !== ""}
               onClick={onCleanupWorktree}
-              className="px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[#EF4444] border border-[#EF4444]/35 bg-[#EF4444]/8 disabled:opacity-50 cursor-pointer"
+              className="px-2.5 py-1 rounded-lg text-[11.5px] font-medium disabled:opacity-50 cursor-pointer"
+              style={{
+                color: "var(--aurora-danger)",
+                background: "var(--aurora-danger-soft)",
+                border: "1px solid color-mix(in srgb, var(--aurora-danger) 35%, transparent)",
+              }}
             >
               {wtBusy === "cleanup" ? gd.wtCleaning : gd.wtCleanup}
             </button>
@@ -210,13 +215,13 @@ export function GitScopeAndWorktreeBars({
         <div
           className="px-3 sm:px-5 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 shrink-0 text-[12px]"
           style={{
-            background: "rgba(217, 119, 6, 0.08)",
-            borderColor: "rgba(217, 119, 6, 0.3)",
+            background: "var(--aurora-warn-soft)",
+            borderColor: "color-mix(in srgb, var(--aurora-warn) 32%, transparent)",
           }}
         >
           <div className="flex flex-col gap-1 text-[var(--aurora-fg1)] min-w-0 flex-1">
             <div className="flex items-center gap-2">
-              <Icon name="alert" size={14} style={{ color: "#D97706", flexShrink: 0 }} />
+              <Icon name="alert" size={14} style={{ color: "var(--aurora-warn)", flexShrink: 0 }} />
               <span className="leading-snug">{gd.confirmRestoreDesc}</span>
             </div>
             {conversationId && matchedRewindKeepTurns !== null && (
@@ -240,7 +245,7 @@ export function GitScopeAndWorktreeBars({
               onClick={onRestoreCheckpoint}
               disabled={restoring}
               className="px-3 py-1.5 rounded-lg text-[12px] font-semibold text-white cursor-pointer disabled:opacity-60"
-              style={{ background: "#D97706", border: "none" }}
+              style={{ background: "var(--aurora-warn)", border: "none" }}
             >
               {restoring ? gd.restoring : gd.confirmRevert}
             </button>

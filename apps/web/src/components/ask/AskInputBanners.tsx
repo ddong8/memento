@@ -33,17 +33,17 @@ export interface AttachedFileItem {
 function attachmentVisual(kind: ChatAttachmentKind): { icon: IconName; fg: string; bg: string } {
   switch (kind) {
     case "audio":
-      return { icon: "music", fg: "#059669", bg: "rgba(5, 150, 105, 0.12)" };
+      return { icon: "music", fg: "var(--aurora-success)", bg: "var(--aurora-success-soft)" };
     case "video":
-      return { icon: "film", fg: "#0284C7", bg: "rgba(2, 132, 199, 0.12)" };
+      return { icon: "film", fg: "var(--aurora-info)", bg: "var(--aurora-info-soft)" };
     case "document":
-      return { icon: "file_text", fg: "#DC2626", bg: "rgba(220, 38, 38, 0.11)" };
+      return { icon: "file_text", fg: "var(--aurora-danger)", bg: "var(--aurora-danger-soft)" };
     case "text":
-      return { icon: "code", fg: "#4F46E5", bg: "rgba(79, 70, 229, 0.12)" };
+      return { icon: "code", fg: "var(--aurora-accent)", bg: "var(--aurora-accent-soft)" };
     case "archive":
-      return { icon: "box", fg: "#D97706", bg: "rgba(217, 119, 6, 0.12)" };
+      return { icon: "box", fg: "var(--aurora-warn)", bg: "var(--aurora-warn-soft)" };
     case "image":
-      return { icon: "image", fg: "#7C3AED", bg: "rgba(124, 58, 237, 0.12)" };
+      return { icon: "image", fg: "var(--aurora-accent)", bg: "var(--aurora-accent-soft)" };
     default:
       return { icon: "paperclip", fg: "var(--aurora-accent)", bg: "var(--aurora-accent-soft)" };
   }
@@ -92,17 +92,15 @@ export const SpeechHintPill = memo(function SpeechHintPill({
       <button
         type="button"
         onClick={onDismiss}
+        aria-label="关闭语音提示"
+        className="inline-flex items-center justify-center rounded-md p-1 opacity-75 hover:opacity-100 transition-opacity cursor-pointer"
         style={{
           background: "none",
           border: "none",
           color: "inherit",
-          cursor: "pointer",
-          fontSize: 13,
-          opacity: 0.7,
-          padding: "0 4px",
         }}
       >
-        ✕
+        <Icon name="close" size={12} />
       </button>
     </div>
   );
@@ -453,8 +451,8 @@ export const AttachedImagesPreview = memo(function AttachedImagesPreview({
               minWidth: 0,
               padding: "6px 8px",
               borderRadius: 10,
-              border: `1px solid ${isErr ? "rgba(239, 68, 68, 0.5)" : "var(--aurora-border)"}`,
-              background: isErr ? "rgba(239, 68, 68, 0.08)" : "var(--aurora-surface-solid)",
+              border: `1px solid ${isErr ? "color-mix(in srgb, var(--aurora-danger) 50%, transparent)" : "var(--aurora-border)"}`,
+              background: isErr ? "var(--aurora-danger-soft)" : "var(--aurora-surface-solid)",
               boxSizing: "border-box",
             }}
           >
@@ -478,8 +476,8 @@ export const AttachedImagesPreview = memo(function AttachedImagesPreview({
                 width: 30,
                 height: 30,
                 borderRadius: 8,
-                background: isErr ? "rgba(239, 68, 68, 0.14)" : vis.bg,
-                color: isErr ? "#EF4444" : vis.fg,
+                background: isErr ? "var(--aurora-danger-soft)" : vis.bg,
+                color: isErr ? "var(--aurora-danger)" : vis.fg,
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
@@ -505,7 +503,7 @@ export const AttachedImagesPreview = memo(function AttachedImagesPreview({
               <div
                 style={{
                   fontSize: 10.5,
-                  color: isErr ? "#EF4444" : "var(--aurora-fg3)",
+                  color: isErr ? "var(--aurora-danger)" : "var(--aurora-fg3)",
                   overflow: "hidden",
                   textOverflow: "ellipsis",
                   whiteSpace: "nowrap",
@@ -533,9 +531,9 @@ export const AttachedImagesPreview = memo(function AttachedImagesPreview({
                 style={{
                   padding: "2px 6px",
                   borderRadius: 6,
-                  border: "1px solid rgba(239, 68, 68, 0.45)",
+                  border: "1px solid color-mix(in srgb, var(--aurora-danger) 45%, transparent)",
                   background: "transparent",
-                  color: "#EF4444",
+                  color: "var(--aurora-danger)",
                   fontSize: 10.5,
                   fontWeight: 600,
                   cursor: "pointer",
@@ -612,11 +610,11 @@ export const WaitingQuestionBanner = memo(function WaitingQuestionBanner({
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0, flex: 1 }}>
-        <span className="w-2 h-2 rounded-full bg-[#D97706] animate-pulse shrink-0" aria-hidden="true" />
-        <span style={{ color: "#D97706", display: "flex", flexShrink: 0 }}>
+        <span className="w-2 h-2 rounded-full bg-[var(--aurora-warn)] animate-pulse shrink-0" aria-hidden="true" />
+        <span style={{ color: "var(--aurora-warn)", display: "flex", flexShrink: 0 }}>
           <Icon name="message" size={14} />
         </span>
-        <span style={{ fontSize: 12.5, fontWeight: 600, color: "#B45309", whiteSpace: "nowrap", flexShrink: 0 }}>
+        <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--aurora-warn)", whiteSpace: "nowrap", flexShrink: 0 }}>
           {isZh ? "Agent 等待确认" : "Agent waiting"}
         </span>
         <span style={{ fontSize: 12, color: "var(--aurora-fg2)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>

@@ -100,7 +100,6 @@ export function TokenDisplay({
           whiteSpace: "nowrap",
           wordBreak: "break-all",
         }}
-        title={token}
       >
         {displayed}
       </code>

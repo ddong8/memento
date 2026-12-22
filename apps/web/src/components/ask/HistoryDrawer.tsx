@@ -2,6 +2,7 @@
 
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useIsMacDesktop } from "@/hooks/useClientEnv";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
 import {
   resolveConversationAgent,
   safeParseConversationTime,
@@ -58,6 +59,7 @@ export const HistoryDrawer = memo(function HistoryDrawer({
   const [selectedConvIds, setSelectedConvIds] = useState<Set<string>>(new Set());
   const isMacDesktop = useIsMacDesktop();
   const [macNarrowNonFull, setMacNarrowNonFull] = useState(false);
+  useMobileOverlay(open);
 
   useEffect(() => {
     if (!isMacDesktop) return;

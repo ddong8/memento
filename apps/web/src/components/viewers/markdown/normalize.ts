@@ -48,9 +48,19 @@ export function extractPlainText(children: unknown): string {
   return "";
 }
 
-export function normalizePlainMarkdownProse(text: string): string {
+export interface NormalizeMarkdownOptions {
+  isStreaming?: boolean;
+  /** Strip `**bold**` markers from prose (default `true` for chat replies; `false` for docs/WeChat/blueprints). */
+  stripBoldMarkers?: boolean;
+}
+
+export function normalizePlainMarkdownProse(
+  text: string,
+  opts?: { stripBoldMarkers?: boolean },
+): string {
+  const stripBold = opts?.stripBoldMarkers ?? true;
   // 0. 去除代码块/公式外的 Markdown 加粗符号 **（保留代码块与公式内部语法与标点）
-  let out = text.replace(/\*\*([^\n*]+?)\*\*/g, "$1");
+  let out = stripBold ? text.replace(/\*\*([^\n*]+?)\*\*/g, "$1") : text;
 
   // 1. 规范化 Unicode 圆点列表符 (• 或 · 或 ⁃ 或 ‣) 为标准 Markdown 列表符 (- )，保留已有行首缩进深度
   out = out.replace(/(^|\n)([ \t]*)[•·⁃‣][ \t]+/g, "$1$2- ");
@@ -94,6 +104,34 @@ export function normalizePlainMarkdownProse(text: string): string {
   }
 
   return filteredLines.join("\n");
+}
+
+export function normalizeMarkdownContent(
+  content: string,
+  isStreamingOrOpts: boolean | NormalizeMarkdownOptions = false,
+  extraOpts?: { stripBoldMarkers?: boolean },
+): { content: string; hasMath: boolean } {
+  const isStreaming =
+    typeof isStreamingOrOpts === "boolean"
+      ? isStreamingOrOpts
+      : Boolean(isStreamingOrOpts?.isStreaming);
+  const stripBoldMarkers =
+    typeof isStreamingOrOpts === "boolean"
+      ? (extraOpts?.stripBoldMarkers ?? true)
+      : (isStreamingOrOpts?.stripBoldMarkers ?? true);
+
+  if (!content) return { content: "", hasMath: false };
+  // 保护主线程：若单篇文本超过 80,000 字符（~2000行），跳过昂贵的多次正则全量扫描；
+  // 线性 O(n) 公式识别在 1,000,000 字符内保持可用，确保长篇数学/科研文档中的 LaTeX 公式也能正常排版。
+  if (content.length > 80_000) {
+    if (content.length > 1_000_000) return { content, hasMath: false };
+    return prepareMarkdownWithMath(content, (s) => s, { isStreaming });
+  }
+  const sanitized = stripTransientStatusPrefix(content);
+  const proseFn = stripBoldMarkers
+    ? normalizePlainMarkdownProse
+    : (s: string) => normalizePlainMarkdownProse(s, { stripBoldMarkers: false });
+  return prepareMarkdownWithMath(sanitized, proseFn, { isStreaming });
 }
 
 /**

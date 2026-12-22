@@ -41,12 +41,13 @@ const SKIN_CHROME: Record<
     dark: { surface: "#141413", pageBg: "#0B0B0A", border: "rgba(255, 255, 255, 0.13)", accent: "#F97316", accentSoft: "rgba(249, 115, 22, 0.16)", fg: "#C8C8C3" },
   },
   baseline: {
-    light: { surface: "#FFFFFF", pageBg: "#F9FAFB", border: "#D1D5DB", accent: "#2563EB", accentSoft: "rgba(37, 99, 235, 0.12)", fg: "#374151" },
-    dark: { surface: "#1E293B", pageBg: "#0F172A", border: "#475569", accent: "#3B82F6", accentSoft: "rgba(59, 130, 246, 0.18)", fg: "#CBD5E1" },
+    light: { surface: "#FFFFFF", pageBg: "#F6F8FB", border: "rgba(15, 23, 42, 0.14)", accent: "#2563EB", accentSoft: "rgba(37, 99, 235, 0.10)", fg: "#334155" },
+    dark: { surface: "#182235", pageBg: "#0F172A", border: "rgba(148, 163, 184, 0.24)", accent: "#60A5FA", accentSoft: "rgba(96, 165, 250, 0.16)", fg: "#CBD5E1" },
   },
 };
 
 let lastSentDesktopTheme: string | null = null;
+let lastSentDesktopSkin: Skin | null = null;
 let lastSentDesktopGlass: boolean | null = null;
 let lastDesktopBridgeRef: unknown = null;
 let lastAppliedThemeKey: string | null = null;
@@ -63,6 +64,7 @@ let lastMobileBridgeRef: unknown = null;
 
 export function resetThemeSyncStateForTests() {
   lastSentDesktopTheme = null;
+  lastSentDesktopSkin = null;
   lastSentDesktopGlass = null;
   lastDesktopBridgeRef = null;
   lastAppliedThemeKey = null;
@@ -138,6 +140,7 @@ function applyAttrs(skin: Skin, theme: Theme, glass: boolean) {
   if (dt !== lastDesktopBridgeRef) {
     lastDesktopBridgeRef = dt;
     lastSentDesktopTheme = null;
+    lastSentDesktopSkin = null;
     lastSentDesktopGlass = null;
   }
   // Not chosen in the app: "system", so the page keeps seeing the system's changes (Electron's
@@ -147,9 +150,17 @@ function applyAttrs(skin: Skin, theme: Theme, glass: boolean) {
   const desiredDesktopTheme: "light" | "dark" | "system" = chosen === "light" || chosen === "dark" ? theme : "system";
   if (dt?.setTheme && lastSentDesktopTheme !== desiredDesktopTheme) {
     lastSentDesktopTheme = desiredDesktopTheme;
-    void dt.setTheme(desiredDesktopTheme)?.catch?.((err) => {
+    lastSentDesktopSkin = skin;
+    void dt.setTheme(desiredDesktopTheme, skin)?.catch?.((err) => {
       lastSentDesktopTheme = null;
+      lastSentDesktopSkin = null;
       logWebDiagIfUnexpected("theme-context:applyAttrs:L92", err);
+    });
+  } else if (dt?.setSkin && lastSentDesktopSkin !== skin) {
+    lastSentDesktopSkin = skin;
+    void dt.setSkin(skin)?.catch?.((err) => {
+      lastSentDesktopSkin = null;
+      logWebDiagIfUnexpected("theme-context:applyAttrs:setSkin", err);
     });
   }
   if (dt?.setGlass && lastSentDesktopGlass !== glass) {

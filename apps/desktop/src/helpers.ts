@@ -438,6 +438,14 @@ export function describeServerConfigSource(opts: {
 }
 
 export type DesktopThemePreference = "light" | "dark" | "system";
+export type DesktopSkin = "aurora" | "arc" | "baseline";
+export type WindowBackgroundColor =
+  | "#10121B"
+  | "#F7F9FC"
+  | "#0B0B0A"
+  | "#FAFAF7"
+  | "#0F172A"
+  | "#F6F8FB";
 
 export interface WindowBounds {
   width: number;
@@ -448,6 +456,7 @@ export interface WindowBounds {
 
 export interface DesktopPrefs {
   themeSource: DesktopThemePreference;
+  desktopSkin?: DesktopSkin;
   windowBounds?: WindowBounds;
   /** Normalized origin of the last server whose Chromium session completed authentication. */
   lastAuthOrigin?: string;
@@ -455,6 +464,14 @@ export interface DesktopPrefs {
 
 export function normalizeDesktopTheme(raw: unknown): DesktopThemePreference {
   return raw === "dark" || raw === "light" ? raw : "system";
+}
+
+export function normalizeOptionalDesktopSkin(raw: unknown): DesktopSkin | undefined {
+  return raw === "aurora" || raw === "arc" || raw === "baseline" ? raw : undefined;
+}
+
+export function normalizeDesktopSkin(raw: unknown): DesktopSkin {
+  return normalizeOptionalDesktopSkin(raw) ?? "aurora";
 }
 
 export function normalizeLastAuthOrigin(raw: unknown): string | undefined {
@@ -499,8 +516,19 @@ export function resolveEffectiveDarkTheme(themeSource: DesktopThemePreference, s
   return systemDark;
 }
 
-export function resolveWindowBackgroundColor(isDark: boolean): "#10121B" | "#F7F9FC" {
-  return isDark ? "#10121B" : "#F7F9FC";
+const WINDOW_BG_BY_SKIN: Record<DesktopSkin, { dark: WindowBackgroundColor; light: WindowBackgroundColor }> = {
+  aurora: { dark: "#10121B", light: "#F7F9FC" },
+  arc: { dark: "#0B0B0A", light: "#FAFAF7" },
+  baseline: { dark: "#0F172A", light: "#F6F8FB" },
+};
+
+export function resolveWindowBackgroundColor(
+  theme: boolean | "dark" | "light",
+  skin: DesktopSkin = "aurora",
+): WindowBackgroundColor {
+  const isDark = typeof theme === "boolean" ? theme : theme === "dark";
+  const resolvedSkin = normalizeDesktopSkin(skin);
+  return isDark ? WINDOW_BG_BY_SKIN[resolvedSkin].dark : WINDOW_BG_BY_SKIN[resolvedSkin].light;
 }
 
 export function loadDesktopPrefs(filePath: string): DesktopPrefs {
@@ -508,10 +536,12 @@ export function loadDesktopPrefs(filePath: string): DesktopPrefs {
   try {
     const parsed = JSON.parse(readFileSync(filePath, "utf8")) as Record<string, unknown> | null;
     const themeSource = normalizeDesktopTheme(parsed?.themeSource);
+    const desktopSkin = normalizeOptionalDesktopSkin(parsed?.desktopSkin);
     const windowBounds = normalizeWindowBounds(parsed?.windowBounds);
     const lastAuthOrigin = normalizeLastAuthOrigin(parsed?.lastAuthOrigin);
     return {
       themeSource,
+      ...(desktopSkin ? { desktopSkin } : {}),
       ...(windowBounds ? { windowBounds } : {}),
       ...(lastAuthOrigin ? { lastAuthOrigin } : {}),
     };
@@ -523,10 +553,12 @@ export function loadDesktopPrefs(filePath: string): DesktopPrefs {
 export function saveDesktopPrefs(filePath: string, prefs: DesktopPrefs): void {
   if (!filePath) return;
   const themeSource = normalizeDesktopTheme(prefs.themeSource);
+  const desktopSkin = normalizeOptionalDesktopSkin(prefs.desktopSkin);
   const windowBounds = normalizeWindowBounds(prefs.windowBounds);
   const lastAuthOrigin = normalizeLastAuthOrigin(prefs.lastAuthOrigin);
   const normalized: DesktopPrefs = {
     themeSource,
+    ...(desktopSkin ? { desktopSkin } : {}),
     ...(windowBounds ? { windowBounds } : {}),
     ...(lastAuthOrigin ? { lastAuthOrigin } : {}),
   };

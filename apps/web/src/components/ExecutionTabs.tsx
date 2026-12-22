@@ -268,25 +268,25 @@ export default function ExecutionTabs({ calls, parentContent, userPrompt, onSmar
                 <span
                   aria-label={t.ask.statusFailed || "失败"}
                   style={{
-                    color: "#ef4444",
-                    fontSize: 11,
-                    fontWeight: 700,
+                    color: "var(--aurora-danger)",
+                    display: "inline-flex",
+                    alignItems: "center",
                     lineHeight: 1,
                   }}
                 >
-                  ✕
+                  <Icon name="close" size={11.5} strokeWidth={2.4} />
                 </span>
               ) : tb.isSuccess ? (
                 <span
                   aria-label={t.ask.statusSucceeded || "完成"}
                   style={{
-                    color: "#10b981",
-                    fontSize: 11,
-                    fontWeight: 700,
+                    color: "var(--aurora-success)",
+                    display: "inline-flex",
+                    alignItems: "center",
                     lineHeight: 1,
                   }}
                 >
-                  ✓
+                  <Icon name="check" size={11.5} strokeWidth={2.4} />
                 </span>
               ) : null}
             </button>

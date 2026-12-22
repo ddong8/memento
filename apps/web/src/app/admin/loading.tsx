@@ -4,7 +4,7 @@ export default function AdminLoading() {
   return (
     <div
       aria-busy="true"
-      className="w-full max-w-5xl mx-auto min-w-0 overflow-x-hidden flex flex-col gap-4 pb-12"
+      className="w-full max-w-6xl mx-auto min-w-0 overflow-x-hidden flex flex-col gap-4 pb-12"
     >
       {/* TopBar */}
       <div className="py-2">

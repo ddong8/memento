@@ -126,14 +126,20 @@ export function QuestionPrompt({ questionEvent, taskId, disabled, onAnswered }: 
         padding: "12px 14px",
         borderRadius: 12,
         background: isAnswered
-          ? "rgba(16,185,129,0.06)"
+          ? "var(--aurora-success-soft)"
           : ended
             ? "var(--aurora-chip)"
-            : "rgba(245,158,11,0.08)",
-        border: `1px solid ${isAnswered ? "rgba(16,185,129,0.25)" : ended ? "var(--aurora-border)" : "rgba(245,158,11,0.4)"}`,
+            : "var(--aurora-warn-soft)",
+        border: `1px solid ${
+          isAnswered
+            ? "color-mix(in srgb, var(--aurora-success) 28%, transparent)"
+            : ended
+              ? "var(--aurora-border)"
+              : "color-mix(in srgb, var(--aurora-warn) 40%, transparent)"
+        }`,
         boxShadow: isAnswered || ended
           ? "0 2px 8px -1px rgba(0,0,0,0.04)"
-          : "0 0 0 1px rgba(245,158,11,0.2), 0 4px 16px -2px rgba(245,158,11,0.15)",
+          : "0 0 0 1px color-mix(in srgb, var(--aurora-warn) 20%, transparent), 0 4px 16px -2px color-mix(in srgb, var(--aurora-warn) 14%, transparent)",
         transition: "all 0.25s ease",
       }}
     >
@@ -157,9 +163,9 @@ export function QuestionPrompt({ questionEvent, taskId, disabled, onAnswered }: 
               height: 22,
               borderRadius: 6,
               background: isAnswered
-                ? "rgba(16,185,129,0.18)"
-                : "rgba(245,158,11,0.2)",
-              color: isAnswered ? "#10B981" : "#D97706",
+                ? "var(--aurora-success-soft)"
+                : "var(--aurora-warn-soft)",
+              color: isAnswered ? "var(--aurora-success)" : "var(--aurora-warn)",
             }}
           >
             <Icon name={isAnswered ? "check" : "message"} size={13} />
@@ -196,7 +202,7 @@ export function QuestionPrompt({ questionEvent, taskId, disabled, onAnswered }: 
       {/* Question Content */}
       <div
         style={{
-          fontSize: 13,
+          fontSize: 13.5,
           lineHeight: 1.55,
           color: "var(--aurora-fg1)",
           marginBottom: isAnswered ? 4 : 10,
@@ -219,7 +225,7 @@ export function QuestionPrompt({ questionEvent, taskId, disabled, onAnswered }: 
           </span>
         )}
         <div className="font-medium">
-          <MarkdownViewer content={qText} compactText compactMedia />
+          <MarkdownViewer content={qText} compactText compactMedia inheritFontSize />
         </div>
       </div>
 
@@ -227,7 +233,7 @@ export function QuestionPrompt({ questionEvent, taskId, disabled, onAnswered }: 
       {isAnswered && (
         <div
           style={{
-            fontSize: 12,
+            fontSize: 12.5,
             color: "var(--aurora-fg2)",
             display: "flex",
             alignItems: "center",
@@ -235,7 +241,7 @@ export function QuestionPrompt({ questionEvent, taskId, disabled, onAnswered }: 
             marginTop: 4,
           }}
         >
-          <span style={{ color: "#10B981", fontWeight: 600 }}>
+          <span style={{ color: "var(--aurora-success)", fontWeight: 600 }}>
             {isZh ? "回复内容：" : "Response: "}
           </span>
           <span style={{ fontWeight: 500 }}>{currentAnswer || (isZh ? "已确认" : "Confirmed")}</span>
@@ -298,18 +304,21 @@ export function QuestionPrompt({ questionEvent, taskId, disabled, onAnswered }: 
                     }}
                   >
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 12.5, fontWeight: 500 }}>
-                        <MarkdownViewer content={opt.label} compactText compactMedia />
+                      <div data-question-option-label="true" style={{ fontSize: 13.5, fontWeight: 600, lineHeight: 1.45 }}>
+                        <MarkdownViewer content={opt.label} compactText compactMedia inheritFontSize />
                       </div>
                       {opt.description && (
                         <div
+                          data-question-option-desc="true"
+                          className="[&_p]:!text-[var(--aurora-fg3)] [&_li]:!text-[var(--aurora-fg3)]"
                           style={{
-                            fontSize: 11.5,
+                            fontSize: 12.5,
+                            lineHeight: 1.5,
                             color: "var(--aurora-fg3)",
                             marginTop: 2,
                           }}
                         >
-                          <MarkdownViewer content={opt.description} compactText compactMedia />
+                          <MarkdownViewer content={opt.description} compactText compactMedia inheritFontSize />
                         </div>
                       )}
                     </div>
@@ -425,7 +434,7 @@ export function QuestionPrompt({ questionEvent, taskId, disabled, onAnswered }: 
           </div>
 
           {errorNote && (
-            <div style={{ fontSize: 11.5, color: "#DC2626", marginTop: 4 }}>
+            <div style={{ fontSize: 11.5, color: "var(--aurora-danger)", marginTop: 4 }}>
               {errorNote}
             </div>
           )}

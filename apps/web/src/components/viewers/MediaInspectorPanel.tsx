@@ -5,6 +5,7 @@ import Link from "next/link";
 import React, { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/aurora/Icon";
+import { Skeleton } from "@/components/aurora/primitives";
 import { SiWechat } from "@/components/icons/BrandIcons";
 import {
   canUseDesktopSystemShareMenu,
@@ -32,8 +33,13 @@ import type { WeChatPluginConfig } from "./WeChatPublishModal";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 const viewerLoadingFallback = () => (
-  <div className="w-full h-48 flex items-center justify-center text-xs text-[var(--aurora-fg3)]">
-    ...
+  <div className="w-full p-4 space-y-3" role="status" aria-label="正在加载预览">
+    <div className="flex items-center justify-between gap-2">
+      <Skeleton width="42%" height={14} radius={6} />
+      <Skeleton width={72} height={24} radius={8} />
+    </div>
+    <Skeleton width="100%" height={180} radius={12} />
+    <Skeleton width="68%" height={12} radius={6} />
   </div>
 );
 
@@ -477,7 +483,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                     type="button"
                     onClick={prevMedia}
                     aria-label="上一个媒体"
-                    className="h-7 w-7 inline-flex items-center justify-center rounded-md text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
+                    className="memento-touch-target h-7 w-7 inline-flex items-center justify-center rounded-md text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
                   >
                     <Icon name="chevron_left" size={14} />
                   </button>
@@ -488,7 +494,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                     type="button"
                     onClick={nextMedia}
                     aria-label="下一个媒体"
-                    className="h-7 w-7 inline-flex items-center justify-center rounded-md text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
+                    className="memento-touch-target h-7 w-7 inline-flex items-center justify-center rounded-md text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
                   >
                     <Icon name="chevron_right" size={14} />
                   </button>
@@ -499,7 +505,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 type="button"
                 onClick={() => void handleShare()}
                 aria-label={wechatShareLabel}
-                className="inspectorbar-show-340 aurora-btn aurora-btn-sm aurora-btn-glass !p-0 h-8 w-8 items-center justify-center text-[#07C160] hover:bg-[#07C160]/12 transition-colors cursor-pointer shrink-0"
+                className="memento-touch-target inspectorbar-show-340 aurora-btn aurora-btn-sm aurora-btn-glass !p-0 h-8 w-8 items-center justify-center text-[#07C160] hover:bg-[#07C160]/12 transition-colors cursor-pointer shrink-0"
                 style={{ width: 32, height: 32, padding: 0 }}
               >
                 <SiWechat className="w-3.5 h-3.5" />
@@ -513,7 +519,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 aria-label="更多操作"
                 aria-haspopup="menu"
                 aria-expanded={moreOpen}
-                className={`aurora-btn aurora-btn-sm aurora-btn-glass !p-0 h-8 w-8 inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                className={`memento-touch-target aurora-btn aurora-btn-sm aurora-btn-glass !p-0 h-8 w-8 inline-flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
                   moreOpen ? "!text-[var(--aurora-accent)] !bg-[var(--aurora-accent-soft)]" : "!text-[var(--aurora-fg2)]"
                 }`}
                 style={{ width: 32, height: 32, padding: 0 }}
@@ -525,7 +531,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 type="button"
                 onClick={closeInspector}
                 aria-label="关闭工作台视窗"
-                className="aurora-btn aurora-btn-sm aurora-btn-glass !p-0 h-8 w-8 inline-flex items-center justify-center !text-[var(--aurora-fg2)] hover:!text-red-500 hover:!bg-red-500/10 hover:!border-red-500/30 transition-colors shrink-0 cursor-pointer"
+                className="memento-touch-target aurora-btn aurora-btn-sm aurora-btn-glass !p-0 h-8 w-8 inline-flex items-center justify-center !text-[var(--aurora-fg2)] hover:!text-red-500 hover:!bg-red-500/10 hover:!border-red-500/30 transition-colors shrink-0 cursor-pointer"
                 style={{ width: 32, height: 32, padding: 0 }}
               >
                 <Icon name="close" size={14} />

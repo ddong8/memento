@@ -503,7 +503,7 @@ export function ImageViewerModal({
             e.stopPropagation();
             handlePrev();
           }}
-          className="memento-touch-target absolute left-2 sm:left-6 z-20 flex h-10 w-10 sm:h-12 sm:w-12 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white/90 hover:text-white backdrop-blur-xl transition-[background-color,color,transform] duration-150 active:scale-90 shadow-xl"
+          className="memento-touch-target absolute left-2 sm:left-6 top-1/2 -translate-y-1/2 z-20 flex h-10 w-10 sm:h-12 sm:w-12 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white/90 hover:text-white backdrop-blur-xl transition-[background-color,color,transform] duration-150 active:scale-90 shadow-xl"
           aria-label="上一张"
         >
           <Icon name="chevron_left" size={20} className="w-5 h-5 sm:w-6 sm:h-6" />
@@ -518,7 +518,7 @@ export function ImageViewerModal({
             e.stopPropagation();
             handleNext();
           }}
-          className="memento-touch-target absolute right-2 sm:right-6 z-20 flex h-10 w-10 sm:h-12 sm:w-12 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white/90 hover:text-white backdrop-blur-xl transition-[background-color,color,transform] duration-150 active:scale-90 shadow-xl"
+          className="memento-touch-target absolute right-2 sm:right-6 top-1/2 -translate-y-1/2 z-20 flex h-10 w-10 sm:h-12 sm:w-12 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white/90 hover:text-white backdrop-blur-xl transition-[background-color,color,transform] duration-150 active:scale-90 shadow-xl"
           aria-label="下一张"
         >
           <Icon name="chevron_right" size={20} className="w-5 h-5 sm:w-6 sm:h-6" />
@@ -527,12 +527,18 @@ export function ImageViewerModal({
 
       {/* Center Image Container */}
       <div
-        className="relative w-full h-full flex items-center justify-center overflow-hidden p-4 sm:p-12"
+        data-image-viewer-stage=""
+        className="relative w-full h-full min-w-0 min-h-0 flex items-center justify-center overflow-hidden px-3 sm:px-12"
         onMouseDown={handleMouseDown}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
         style={{
+          paddingTop: "calc(3.75rem + env(safe-area-inset-top, 0px))",
+          paddingBottom:
+            normalizedList.length > 1
+              ? "calc(5rem + max(env(safe-area-inset-bottom, 0px), var(--memento-tabbar-inset, 0px)))"
+              : "calc(1.25rem + max(env(safe-area-inset-bottom, 0px), var(--memento-tabbar-inset, 0px)))",
           cursor: zoom > 1 ? (isDragging ? "grabbing" : "grab") : "zoom-out",
           touchAction: "none",
         }}
@@ -584,10 +590,8 @@ export function ImageViewerModal({
             style={{
               transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom}) rotate(${rotation}deg)`,
               transition: isDragging ? "none" : "transform 0.22s cubic-bezier(0.16, 1, 0.3, 1)",
-              maxHeight: "88dvh",
-              maxWidth: "90vw",
             }}
-            className="object-contain rounded-xl shadow-2xl select-none will-change-transform"
+            className="w-auto h-auto max-w-full max-h-full object-contain rounded-xl shadow-2xl select-none will-change-transform"
           />
         )}
       </div>
@@ -595,9 +599,12 @@ export function ImageViewerModal({
       {/* Bottom Thumbnail Strip (Only when multiple images exist) */}
       {normalizedList.length > 1 && (
         <div
+          data-image-viewer-thumbs=""
           onClick={(e) => e.stopPropagation()}
           className="absolute inset-x-0 flex justify-center z-20 pointer-events-none"
-          style={{ bottom: "max(1rem, env(safe-area-inset-bottom, 0px))" }}
+          style={{
+            bottom: "calc(0.75rem + max(env(safe-area-inset-bottom, 0px), var(--memento-tabbar-inset, 0px)))",
+          }}
         >
           <div className="flex items-center gap-2 max-w-[92vw] overflow-x-auto py-1.5 px-3 rounded-2xl bg-black/60 backdrop-blur-xl border border-white/15 shadow-2xl pointer-events-auto scrollbar-none">
             {normalizedList.map((item, idx) => {

@@ -140,4 +140,41 @@ describe("ImageViewerModal P2P URL handling & fallback chain", () => {
     const topBar = document.body.querySelector("[data-image-viewer-topbar]");
     expect(topBar).not.toBeNull();
   });
+
+  it("anchors multi-image prev/next arrows with explicit vertical centering and reserves top & native tabbar insets", async () => {
+    await act(async () => {
+      root.render(
+        <ImageViewerModal
+          isOpen
+          onClose={() => {}}
+          images={[
+            { src: "https://mem.ihasy.com/one.png", title: "one.png" },
+            { src: "https://mem.ihasy.com/two.png", title: "two.png" },
+          ]}
+        />,
+      );
+    });
+
+    const prevBtn = document.body.querySelector('button[aria-label="上一张"]') as HTMLButtonElement | null;
+    const nextBtn = document.body.querySelector('button[aria-label="下一张"]') as HTMLButtonElement | null;
+    const stage = document.body.querySelector("[data-image-viewer-stage]") as HTMLDivElement | null;
+    const thumbs = document.body.querySelector("[data-image-viewer-thumbs]") as HTMLDivElement | null;
+    const img = stage?.querySelector("img") as HTMLImageElement | null;
+
+    expect(prevBtn?.className).toContain("absolute");
+    expect(prevBtn?.className).toContain("left-2");
+    expect(prevBtn?.className).toContain("top-1/2");
+    expect(prevBtn?.className).toContain("-translate-y-1/2");
+
+    expect(nextBtn?.className).toContain("absolute");
+    expect(nextBtn?.className).toContain("right-2");
+    expect(nextBtn?.className).toContain("top-1/2");
+    expect(nextBtn?.className).toContain("-translate-y-1/2");
+
+    expect(stage?.getAttribute("style") || "").toContain("env(safe-area-inset-top");
+    expect(stage?.getAttribute("style") || "").toContain("--memento-tabbar-inset");
+    expect(thumbs?.getAttribute("style") || "").toContain("--memento-tabbar-inset");
+    expect(img?.className).toContain("max-w-full");
+    expect(img?.className).toContain("max-h-full");
+  });
 });

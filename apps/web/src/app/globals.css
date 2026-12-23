@@ -2208,19 +2208,26 @@ html[data-theme="dark"] .workspace-mark-emblem::after {
   .ask-shortcuts { margin-top: 14px; }
 }
 
-/* Mobile Touch Target Expansion (>= 44x44px hit area on touch screens) */
-@media (pointer: coarse) {
-  .memento-touch-target { position: relative; }
-  .memento-touch-target::after {
-    content: "";
-    position: absolute;
-    inset: 50% auto auto 50%;
-    transform: translate(-50%, -50%);
-    min-width: 44px;
-    min-height: 44px;
-    width: max(100%, 44px);
-    height: max(100%, 44px);
-    background: transparent;
+/* Mobile Touch Target Expansion (>= 44x44px hit area on touch screens).
+   Layered inside @layer components and guarded against positioning utilities so
+   Tailwind v4 .absolute / .fixed / .sticky (which already anchor ::after) are
+   never demoted back to position: relative on coarse pointers. */
+@layer components {
+  @media (pointer: coarse) {
+    .memento-touch-target:not(.absolute):not(.fixed):not(.sticky) {
+      position: relative;
+    }
+    .memento-touch-target::after {
+      content: "";
+      position: absolute;
+      inset: 50% auto auto 50%;
+      transform: translate(-50%, -50%);
+      min-width: 44px;
+      min-height: 44px;
+      width: max(100%, 44px);
+      height: max(100%, 44px);
+      background: transparent;
+    }
   }
 }
 

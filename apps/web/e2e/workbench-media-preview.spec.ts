@@ -143,4 +143,103 @@ test.describe("Workbench & conversation artifact relay preview, lightbox & downl
     const state = await (await request.get("/api/__e2e/state")).json();
     expect(state.observedQueryMainJwt).toEqual([]);
   });
+
+  test("centers multi-image lightbox on coarse-pointer 390x844 touch devices without overlapping arrows or native TabBar", async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+      locale: "zh-CN",
+    });
+    await context.addInitScript(
+      ({ token, refresh }) => {
+        localStorage.setItem("dr_locale", "zh-CN");
+        localStorage.setItem("dr_token", token);
+        localStorage.setItem("dr_refresh_token", refresh);
+      },
+      { token: MAIN_JWT, refresh: REFRESH_JWT },
+    );
+    const page = await context.newPage();
+
+    try {
+      await page.goto("/ask?id=conv-e2e-multi-image", { waitUntil: "domcontentloaded" });
+
+      // Confirm Chromium actually evaluates @media (pointer: coarse) on this context
+      const isCoarsePointer = await page.evaluate(() => window.matchMedia("(pointer: coarse)").matches);
+      expect(isCoarsePointer).toBe(true);
+
+      // Simulate native floating bottom TabBar inset (84px) on mobile shell
+      await page.evaluate(() => {
+        document.documentElement.style.setProperty("--memento-tabbar-inset", "84px");
+      });
+
+      const secondAttachment = page.locator('img[alt="Attachment 2"]').first();
+      await expect(secondAttachment).toBeVisible({ timeout: 15_000 });
+      await secondAttachment.click();
+
+      const lightbox = page.getByRole("dialog").filter({ has: page.getByRole("button", { name: "下载原图" }) });
+      await expect(lightbox).toBeVisible({ timeout: 10_000 });
+
+      const prevBtn = lightbox.getByRole("button", { name: "上一张" });
+      const nextBtn = lightbox.getByRole("button", { name: "下一张" });
+      const topBar = lightbox.locator("[data-image-viewer-topbar]");
+      const thumbs = lightbox.locator("[data-image-viewer-thumbs]");
+      const stageImg = lightbox.locator("[data-image-viewer-stage] img").first();
+
+      await expect(prevBtn).toBeVisible();
+      await expect(nextBtn).toBeVisible();
+      await expect(stageImg).toBeVisible();
+      await expect
+        .poll(async () =>
+          stageImg.evaluate((el) => (el as HTMLImageElement).complete && (el as HTMLImageElement).naturalWidth > 0),
+        )
+        .toBe(true);
+
+      // Wait briefly for entrance animation settle
+      await page.waitForTimeout(250);
+
+      // 1. Both arrows MUST remain position: absolute under @media (pointer: coarse)
+      const positions = await Promise.all([
+        prevBtn.evaluate((el) => getComputedStyle(el).position),
+        nextBtn.evaluate((el) => getComputedStyle(el).position),
+      ]);
+      expect(positions).toEqual(["absolute", "absolute"]);
+
+      const [prevBox, nextBox, topBarBox, thumbsBox, imgBox] = await Promise.all([
+        prevBtn.boundingBox(),
+        nextBtn.boundingBox(),
+        topBar.boundingBox(),
+        thumbs.boundingBox(),
+        stageImg.boundingBox(),
+      ]);
+
+      expect(prevBox).not.toBeNull();
+      expect(nextBox).not.toBeNull();
+      expect(topBarBox).not.toBeNull();
+      expect(thumbsBox).not.toBeNull();
+      expect(imgBox).not.toBeNull();
+
+      // 2. Prev arrow pinned left, Next arrow pinned right, zero overlap between arrows
+      expect(prevBox!.x).toBeLessThan(32);
+      expect(nextBox!.x + nextBox!.width).toBeGreaterThan(390 - 32);
+      expect(prevBox!.x + prevBox!.width).toBeLessThan(nextBox!.x - 100);
+      expect(Math.abs(prevBox!.y + prevBox!.height / 2 - 422)).toBeLessThan(8);
+      expect(Math.abs(nextBox!.y + nextBox!.height / 2 - 422)).toBeLessThan(8);
+
+      // 3. Zoomed image MUST be horizontally centered inside the 390px viewport (±2px)
+      const imgCenterX = imgBox!.x + imgBox!.width / 2;
+      expect(Math.abs(imgCenterX - 195)).toBeLessThanOrEqual(2);
+
+      // 4. Zoomed image stays clear of the top floating control bar and bottom thumbnail strip
+      expect(imgBox!.y).toBeGreaterThanOrEqual(topBarBox!.y + topBarBox!.height - 2);
+      expect(imgBox!.y + imgBox!.height).toBeLessThanOrEqual(thumbsBox!.y + 2);
+
+      // 5. Bottom thumbnail strip lifts cleanly above the 84px native floating TabBar
+      expect(thumbsBox!.y + thumbsBox!.height).toBeLessThanOrEqual(844 - 84);
+    } finally {
+      await context.close();
+    }
+  });
 });

@@ -504,4 +504,12 @@ describe("UI polish guard", () => {
       ).not.toBe(vars.get("--aurora-info"));
     }
   });
+
+  it("keeps .memento-touch-target inside @layer components and never overrides .absolute/.fixed/.sticky on coarse pointers", () => {
+    const css = readFileSync(join(SRC, "app/globals.css"), "utf8");
+    expect(css).not.toMatch(/^\s*\.memento-touch-target\s*\{\s*position:\s*relative;?\s*\}/m);
+    expect(css).toMatch(
+      /@layer\s+components\s*\{[\s\S]*?@media\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\.memento-touch-target:not\(\.absolute\):not\(\.fixed\):not\(\.sticky\)\s*\{\s*position:\s*relative;/,
+    );
+  });
 });

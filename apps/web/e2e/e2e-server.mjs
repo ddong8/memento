@@ -171,6 +171,31 @@ const WORKBENCH_CONV_TURNS = [
   },
 ];
 
+const MULTI_IMAGE_SVG_1 =
+  "data:image/svg+xml;charset=utf-8," +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844" viewBox="0 0 390 844"><rect width="390" height="844" fill="#F2F2F7"/><rect x="24" y="48" width="342" height="748" rx="28" fill="#FFFFFF" stroke="#D1D1D6" stroke-width="2"/><text x="195" y="422" text-anchor="middle" font-size="28" fill="#1D1D1F">SHOT 1</text></svg>',
+  );
+const MULTI_IMAGE_SVG_2 =
+  "data:image/svg+xml;charset=utf-8," +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844" viewBox="0 0 390 844"><rect width="390" height="844" fill="#E5E5EA"/><rect x="24" y="48" width="342" height="748" rx="28" fill="#FFFFFF" stroke="#007AFF" stroke-width="2"/><text x="195" y="422" text-anchor="middle" font-size="28" fill="#1D1D1F">SHOT 2</text></svg>',
+  );
+const MULTI_IMAGE_CONV_ID = "conv-e2e-multi-image";
+const MULTI_IMAGE_CONV_TURNS = [
+  {
+    role: "user",
+    content: "检查多图放大在触控手机屏上是否严格居中",
+    images: [MULTI_IMAGE_SVG_1, MULTI_IMAGE_SVG_2],
+    created_at: "2026-12-19T14:10:00.000Z",
+  },
+  {
+    role: "assistant",
+    content: "点击任意一张附件图片即可打开全屏灯箱并左右切换。",
+    created_at: "2026-12-19T14:10:03.000Z",
+  },
+];
+
 const conversations = new Map([
   [
     LONG_CONV_ID,
@@ -194,6 +219,17 @@ const conversations = new Map([
       config: { execution_mode: "claude", device_id: "dev-mac-1" },
       created_at: "2026-12-19T14:00:00.000Z",
       updated_at: "2026-12-19T14:00:08.000Z",
+    },
+  ],
+  [
+    MULTI_IMAGE_CONV_ID,
+    {
+      id: MULTI_IMAGE_CONV_ID,
+      title: "多图灯箱触屏居中验收",
+      turns: MULTI_IMAGE_CONV_TURNS,
+      config: { mode: "ask" },
+      created_at: "2026-12-19T14:10:00.000Z",
+      updated_at: "2026-12-19T14:10:03.000Z",
     },
   ],
 ]);

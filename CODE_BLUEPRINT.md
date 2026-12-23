@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `789eeabc` · Updated: `2026-12-23`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `a763ff82` · Updated: `2026-12-23`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 407 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 425 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `717543cc` (2026-12-23): feat(daily,ingest): 对齐每日活动月历口径、放开 365 天上限并新增持久化 Token 统计表同屏展示 (v1.0.255)
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-DEVICE`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DOCS-WRITE-LIGHT`, `R-ALL-TYPESCRIPT`, `R-ASK-TURNS-TABLE`, `S-CLIENT-VERSION`, `R-STUDIO-INLINE-PLAY`
+- 最近改动 (Latest): `ec0e25a4` (2026-12-23): feat(ask,server,daemon): 追问气泡完整展示并持久化图片与文件附件 (v1.0.256)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-FOLLOWUP`, `F-ASK`, `F-FOLLOWUP`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-FOLLOWUP-NOT-LOST`, `R-APP-NAME`, `R-TURN-SLIM`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -760,8 +760,8 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (15 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (12 commits)
 - [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (11 commits)
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (11 commits)
 - [`apps/web/src/components/viewers/MermaidBlock.tsx`](apps/web/src/components/viewers/MermaidBlock.tsx) (10 commits)
 - [`apps/web/src/lib/theme-context.tsx`](apps/web/src/lib/theme-context.tsx) (10 commits)
 - [`apps/desktop/static/booting.html`](apps/desktop/static/booting.html) (9 commits)
@@ -791,11 +791,11 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `ec0e25a4` (2026-12-23): feat(ask,server,daemon): 追问气泡完整展示并持久化图片与文件附件 (v1.0.256)
 - `717543cc` (2026-12-23): feat(daily,ingest): 对齐每日活动月历口径、放开 365 天上限并新增持久化 Token 统计表同屏展示 (v1.0.255)
 - `5e5a6a4a` (2026-12-23): fix(share,web,server): 修复分享对话图片签名流式访问与 PC 微信打开跳登录问题 (v1.0.254)
 - `9087fa18` (2026-12-23): test(web): 保持 build-update 用例标题与业务蓝图 R-LATEX-MATH 锚点一致
 - `92683405` (2026-12-23): fix(desktop,web): 根治 Windows 切回应用渲染崩溃重刷（移除 Win11 Mica、两级稳定降级、离线转储与温和发版热更，v1.0.253）
-- `2975ace6` (2026-12-23): fix(admin): 修复桌面受限令牌进入管理后台崩溃并新增页内管理员身份解锁门禁 (v1.0.252)
 
 ## 10. Key Environment Variables & Configuration
 
@@ -818,8 +818,8 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `ec0e25a4` feat(ask,server,daemon): 追问气泡完整展示并持久化图片与文件附件 (v1.0.256) → `T-FOLLOWUP`, `F-ASK`, `F-FOLLOWUP`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-FOLLOWUP-NOT-LOST`, `R-APP-NAME`, `R-TURN-SLIM`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-SESSION-HISTORY`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-ASK-ESC-NO-STOP`, `S-RUN-STATE`
 - `717543cc` feat(daily,ingest): 对齐每日活动月历口径、放开 365 天上限并新增持久化 Token 统计表同屏展示 (v1.0.255) → `T-DEVICE`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DOCS-WRITE-LIGHT`, `R-ALL-TYPESCRIPT`, `R-ASK-TURNS-TABLE`, `S-CLIENT-VERSION`
-- `5e5a6a4a` fix(share,web,server): 修复分享对话图片签名流式访问与 PC 微信打开跳登录问题 (v1.0.254) → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-STUDIO-INLINE-PLAY`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

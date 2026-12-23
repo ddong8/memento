@@ -508,8 +508,8 @@ export function buildMainWindowBaseOptions(opts: {
   };
 }
 
-/** Clears the web cache on the first start of each app version (it used to be cleared on every start). */
-export function clearWebCacheOnNewVersion(w: BrowserWindow | undefined): void {
+/** Clears HTTP & Service Worker static caches once on the first launch of a new app version (preserving login cookies/localStorage). */
+export async function clearWebCacheOnNewVersion(w: BrowserWindow | undefined, timeoutMs = 2_500): Promise<boolean> {
   const marker = join(app.getPath("userData"), "cache-version");
   let last = "";
   try {
@@ -517,11 +517,37 @@ export function clearWebCacheOnNewVersion(w: BrowserWindow | undefined): void {
   } catch (err) {
     logDesktopDiagIfUnexpected("window_chrome.read_cache_version", err);
   }
-  if (last === app.getVersion() || !w || w.isDestroyed()) return;
-  w.webContents.session
-    .clearCache()
-    .then(() => writeFileSync(marker, app.getVersion()))
-    .catch(() => {});
+  const currentVersion = app.getVersion();
+  if (last === currentVersion || !w || w.isDestroyed()) return false;
+  const session = w.webContents?.session;
+  if (!session) return false;
+
+  const tasks: Promise<unknown>[] = [];
+  if (typeof session.clearCache === "function") {
+    tasks.push(Promise.resolve(session.clearCache()).catch(() => {}));
+  }
+  if (typeof session.clearStorageData === "function") {
+    // Only clear SW static CacheStorage (never cookies or localStorage, so permanent login stays intact).
+    tasks.push(Promise.resolve(session.clearStorageData({ storages: ["cachestorage"] })).catch(() => {}));
+  }
+
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    await Promise.race([
+      Promise.all(tasks),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, Math.max(200, timeoutMs));
+        timer.unref?.();
+      }),
+    ]);
+    writeFileSync(marker, currentVersion);
+    return true;
+  } catch (err) {
+    logDesktopDiagIfUnexpected("window_chrome.clear_cache_new_version", err);
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 export function showNativeMessageBox(
@@ -585,6 +611,46 @@ export function syncWindowInactiveAttribute(w: BrowserWindow | undefined, inacti
     void wc.executeJavaScript(script).catch(() => {});
   } catch {
     // Window or webContents may be tearing down or still initializing; did-finish-load re-syncs cleanly.
+  }
+}
+
+/**
+ * Imperceptible 1-frame opacity tick that forces Chromium's non-OSR macOS Metal/CALayer compositor
+ * to commit a fresh surface frame after hide/sleep/unlock without reloading or disrupting fixed elements.
+ */
+export const COMPOSITOR_REPAINT_NUDGE_SCRIPT = `(() => {
+  try {
+    const body = document.body;
+    if (!body) return false;
+    const prev = body.style.opacity;
+    body.style.opacity = "0.999";
+    void body.offsetHeight;
+    const restore = () => { body.style.opacity = prev; };
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(restore);
+    } else {
+      setTimeout(restore, 16);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+})()`;
+
+/**
+ * Gently nudges Chromium's compositor to submit a fresh frame on a visible non-OSR window
+ * (e.g. macOS after hide-to-tray, unlock-screen, display wake, or uniform blank-frame detection).
+ */
+export function nudgeWindowRepaint(w: BrowserWindow | undefined): boolean {
+  if (!w || w.isDestroyed() || !w.isVisible() || w.isMinimized()) return false;
+  const wc = w.webContents;
+  if (!wc || wc.isDestroyed() || typeof wc.executeJavaScript !== "function") return false;
+  try {
+    void wc.executeJavaScript(COMPOSITOR_REPAINT_NUDGE_SCRIPT).catch(() => {});
+    return true;
+  } catch (err) {
+    logDesktopDiagIfUnexpected("window_chrome.nudge_repaint", err);
+    return false;
   }
 }
 

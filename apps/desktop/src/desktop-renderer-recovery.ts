@@ -41,6 +41,10 @@ export const DISPLAY_CHANGE_BLANK_CHECK_DELAY_MS = 1_200;
 export const GPU_RESET_BLANK_CHECK_DELAY_MS = 1_200;
 export const FOREGROUND_BLANK_WATCHDOG_MS = 300_000;
 export const CLEAR_CACHE_TIMEOUT_MS = 3_000;
+export const STUCK_LOADING_SHELL_MS = 15_000;
+export const COMPOSITOR_PROBE_TIMEOUT_MS = 1_500;
+export const MAC_NORMAL_DISABLE_FEATURES = "MacWebContentsOcclusion";
+export const MAC_STABILIZED_DISABLE_FEATURES = "MacWebContentsOcclusion,SkiaGraphite";
 
 const CLOCK_SKEW_TOLERANCE_MS = 60_000;
 
@@ -98,8 +102,8 @@ export interface GpuChildProcessAppLike {
 }
 
 export interface PowerMonitorLike {
-  on(event: "resume", listener: () => void): unknown;
-  removeListener(event: "resume", listener: () => void): unknown;
+  on(event: "resume" | "unlock-screen", listener: () => void): unknown;
+  removeListener(event: "resume" | "unlock-screen", listener: () => void): unknown;
 }
 
 export interface ScreenLike {
@@ -113,6 +117,7 @@ export interface ScreenLike {
 export interface BlankDomSnapshot {
   readyState: string;
   hasShell: boolean;
+  shellState?: string;
   textLen: number;
   elementCount: number;
   hasBusy: boolean;
@@ -127,12 +132,17 @@ export type BlankScreenCheckOutcome =
   | "healthy"
   | "transient-blank"
   | "recovered-blank-url"
-  | "recovered-blank-dom";
+  | "recovered-blank-dom"
+  | "recovered-stuck-loading"
+  | "recovered-compositor-repaint"
+  | "recovered-compositor-blank";
 
 export const BLANK_DOM_PROBE_SCRIPT = `(() => {
   try {
     const readyState = String(document.readyState || "");
-    const hasShell = Boolean(document.querySelector('[data-memento-shell]'));
+    const shellEl = document.querySelector('[data-memento-shell]');
+    const hasShell = Boolean(shellEl);
+    const shellState = shellEl && typeof shellEl.getAttribute === "function" ? String(shellEl.getAttribute('data-memento-shell') || "") : "";
     const hasBusy = Boolean(document.querySelector('[aria-busy="true"], [role="progressbar"]'));
     const rawText = (document.body && (document.body.innerText || document.body.textContent)) || "";
     const textLen = rawText.trim().length;
@@ -151,11 +161,56 @@ export const BLANK_DOM_PROBE_SCRIPT = `(() => {
         }
       }
     }
-    return { readyState, hasShell, textLen, elementCount, hasBusy };
+    return { readyState, hasShell, shellState, textLen, elementCount, hasBusy };
   } catch {
     return null;
   }
 })()`;
+
+/**
+ * Returns true when the interior 80%x80% of a captured BGRA compositor bitmap is 100% uniform
+ * single-color (e.g. a pure white `#FFFFFF` or solid backdrop slab dropped by macOS Metal/Skia Graphite
+ * even while the DOM is intact). Samples a sparse ~20x20 grid (<0.05ms) and returns false on any variance.
+ */
+export function isUniformSolidBitmap(
+  bitmap: Uint8Array | Buffer | null | undefined,
+  width: number,
+  height: number,
+  tolerance = 2,
+): boolean {
+  if (!bitmap || width < 16 || height < 16) return false;
+  const expectedBytes = width * height * 4;
+  if (bitmap.length < expectedBytes) return false;
+
+  const startX = Math.max(1, Math.floor(width * 0.1));
+  const endX = Math.min(width - 2, Math.floor(width * 0.9));
+  const startY = Math.max(1, Math.floor(height * 0.1));
+  const endY = Math.min(height - 2, Math.floor(height * 0.9));
+  if (endX <= startX || endY <= startY) return false;
+
+  const stepX = Math.max(1, Math.floor((endX - startX) / 19));
+  const stepY = Math.max(1, Math.floor((endY - startY) / 19));
+
+  const baseIdx = (startY * width + startX) * 4;
+  const b0 = bitmap[baseIdx]!;
+  const g0 = bitmap[baseIdx + 1]!;
+  const r0 = bitmap[baseIdx + 2]!;
+
+  for (let y = startY; y <= endY; y += stepY) {
+    const rowOffset = y * width;
+    for (let x = startX; x <= endX; x += stepX) {
+      const idx = (rowOffset + x) * 4;
+      if (
+        Math.abs(bitmap[idx]! - b0) > tolerance ||
+        Math.abs(bitmap[idx + 1]! - g0) > tolerance ||
+        Math.abs(bitmap[idx + 2]! - r0) > tolerance
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
 
 /** Returns true when a Chromium child process exit reason represents an abnormal termination (ignores clean-exit). */
 export function isAbnormalChildProcessReason(reason: string | undefined | null): boolean {
@@ -412,8 +467,10 @@ export function recordRendererProcessCrash(opts: {
 /**
  * Must run at the very top of Electron `main.ts` BEFORE `app.whenReady()`.
  * Safely checks `gpu-fallback.json` in `userData`:
- * - `"normal"`: relies on Chromium's tested default hardware acceleration (zero extra switches).
- * - `"stabilized"` (Stage 1): disables occluded-window freezing / renderer backgrounding and pins Windows ANGLE to D3D11.
+ * - `"normal"`: relies on Chromium's tested default hardware acceleration (on macOS disables
+ *   `MacWebContentsOcclusion` to eliminate Electron 40-44 + macOS Sequoia/Tahoe silent blank-window regressions).
+ * - `"stabilized"` (Stage 1): disables occluded-window freezing / renderer backgrounding, pins Windows ANGLE
+ *   to D3D11, and disables `SkiaGraphite` + `MacWebContentsOcclusion` on macOS.
  * - `"software"` (Stage 2): calls `app.disableHardwareAcceleration()`.
  * Auto-expires on app upgrade or after 7 days.
  */
@@ -421,6 +478,7 @@ export function applyStartupHardwareAccelerationPolicy(
   appLike: StartupGpuAppLike,
   opts?: { now?: number; ttlMs?: number; platform?: NodeJS.Platform },
 ): { softwareFallback: boolean; stabilityMode: GraphicsStabilityMode } {
+  const plat = opts?.platform ?? process.platform;
   let stabilityMode: GraphicsStabilityMode = "normal";
   try {
     const userDataDir = appLike.getPath("userData");
@@ -439,6 +497,9 @@ export function applyStartupHardwareAccelerationPolicy(
   if (stabilityMode === "software") {
     try {
       appLike.disableHardwareAcceleration();
+      if (plat === "darwin") {
+        appLike.commandLine.appendSwitch("disable-features", MAC_NORMAL_DISABLE_FEATURES);
+      }
       console.warn("[desktop:recovery] Hardware acceleration disabled due to repeated GPU/renderer crashes on this version.");
     } catch (err) {
       logDesktopDiagIfUnexpected("recovery.disable_hardware_acceleration", err);
@@ -447,18 +508,27 @@ export function applyStartupHardwareAccelerationPolicy(
   }
 
   if (stabilityMode === "stabilized") {
-    const plat = opts?.platform ?? process.platform;
     try {
       appLike.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
       appLike.commandLine.appendSwitch("disable-renderer-backgrounding");
       if (plat === "win32") {
         appLike.commandLine.appendSwitch("use-angle", "d3d11");
+      } else if (plat === "darwin") {
+        appLike.commandLine.appendSwitch("disable-features", MAC_STABILIZED_DISABLE_FEATURES);
       }
-      console.warn("[desktop:recovery] Graphics stability mode (Stage 1) enabled after repeated renderer crashes.");
+      console.warn("[desktop:recovery] Graphics stability mode (Stage 1) enabled after repeated renderer/compositor failures.");
     } catch (err) {
       logDesktopDiagIfUnexpected("recovery.apply_stabilized_switches", err);
     }
     return { softwareFallback: false, stabilityMode: "stabilized" };
+  }
+
+  if (plat === "darwin") {
+    try {
+      appLike.commandLine.appendSwitch("disable-features", MAC_NORMAL_DISABLE_FEATURES);
+    } catch (err) {
+      logDesktopDiagIfUnexpected("recovery.apply_darwin_occlusion_fix", err);
+    }
   }
 
   return { softwareFallback: false, stabilityMode: "normal" };
@@ -637,6 +707,12 @@ export interface RendererRecoveryDeps {
   powerMonitor?: PowerMonitorLike | null;
   screen?: ScreenLike | null;
   invalidateWindow?: (w: BrowserWindow | undefined) => boolean;
+  /** Lightweight zero-reload compositor repaint nudge (used on macOS wake/show and uniform blank-frame recovery). */
+  nudgeWindowRepaint?: (w: BrowserWindow | undefined) => boolean;
+  platform?: NodeJS.Platform;
+  enableCompositorBlankProbe?: boolean;
+  stuckLoadingShellMs?: number;
+  compositorProbeTimeoutMs?: number;
   onDiagnostic?: (line: string) => void;
   now?: () => number;
   recoveryWindowMs?: number;
@@ -672,6 +748,7 @@ export class RendererRecoveryController {
   private lastFailLoadRetryAt: number | null = null;
   private lastMainFrameHttpStatus: number | null = null;
   private lastProbeAt: number | null = null;
+  private loadingShellSince: number | null = null;
   private probeInFlight = false;
 
   private crashRecoveryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -687,6 +764,10 @@ export class RendererRecoveryController {
 
   private readonly powerMonitor: PowerMonitorLike | null;
   private readonly screen: ScreenLike | null;
+  private readonly platform: NodeJS.Platform;
+  private readonly enableCompositorBlankProbe: boolean;
+  private readonly stuckLoadingShellMs: number;
+  private readonly compositorProbeTimeoutMs: number;
   private readonly now: () => number;
   private readonly recoveryWindowMs: number;
   private readonly maxAutoRecoveries: number;
@@ -712,6 +793,10 @@ export class RendererRecoveryController {
   ) {
     this.powerMonitor = deps.powerMonitor === undefined ? electronPowerMonitor : deps.powerMonitor;
     this.screen = deps.screen === undefined ? (electronScreen ?? null) : deps.screen;
+    this.platform = deps.platform ?? process.platform;
+    this.enableCompositorBlankProbe = deps.enableCompositorBlankProbe ?? this.platform === "darwin";
+    this.stuckLoadingShellMs = deps.stuckLoadingShellMs ?? STUCK_LOADING_SHELL_MS;
+    this.compositorProbeTimeoutMs = deps.compositorProbeTimeoutMs ?? COMPOSITOR_PROBE_TIMEOUT_MS;
     this.now = deps.now ?? (() => Date.now());
     this.recoveryWindowMs = deps.recoveryWindowMs ?? RECOVERY_WINDOW_MS;
     this.maxAutoRecoveries = deps.maxAutoRecoveries ?? MAX_AUTO_RECOVERIES_PER_WINDOW;
@@ -791,6 +876,7 @@ export class RendererRecoveryController {
     if (this.powerMonitor) {
       try {
         this.powerMonitor.on("resume", this.onPowerResume);
+        this.powerMonitor.on("unlock-screen", this.onUnlockScreen);
       } catch (err) {
         logDesktopDiagIfUnexpected("recovery.power_monitor_bind", err);
       }
@@ -959,6 +1045,7 @@ export class RendererRecoveryController {
     }
 
     this.lastMainFrameHttpStatus = null;
+    this.loadingShellSince = null;
     this.cancelTransientNavigationTimers();
     this.cancelBlankTimers();
     this.triggerRateLimitedRecovery({ trigger: `render-process-gone:${details.reason}`, useCrashBackoff: true });
@@ -1036,6 +1123,7 @@ export class RendererRecoveryController {
 
   private readonly onDidNavigate = (_event: Electron.Event, url: string, httpResponseCode: number): void => {
     this.lastMainFrameHttpStatus = Number.isFinite(httpResponseCode) ? httpResponseCode : null;
+    this.loadingShellSince = null;
 
     if (url.startsWith("file:")) {
       this.consecutiveUnresponsiveCount = 0;
@@ -1162,11 +1250,25 @@ export class RendererRecoveryController {
     this.wasInactiveOrHidden = true;
   };
 
+  private nudgeRepaintBestEffort(): void {
+    if (this.disposed || this.isWindowGone() || !this.win.isVisible() || this.win.isMinimized()) return;
+    if (this.deps.nudgeWindowRepaint) {
+      try {
+        this.deps.nudgeWindowRepaint(this.win);
+      } catch (err) {
+        logDesktopDiagIfUnexpected("recovery.nudge_repaint", err);
+      }
+    }
+  }
+
   private handleWindowActivated(trigger: "show" | "restore" | "focus"): void {
     if (!this.wasInactiveOrHidden) return;
     if (this.disposed || this.isWindowGone() || this.deps.isQuitting() || this.deps.isSwitchingServer()) return;
     if (!this.win.isVisible() || this.win.isMinimized()) return;
     this.wasInactiveOrHidden = false;
+    if (this.platform === "darwin" && (trigger === "show" || trigger === "restore")) {
+      this.nudgeRepaintBestEffort();
+    }
     this.scheduleBlankScreenCheck(trigger, this.windowActivateCheckDelayMs);
   }
 
@@ -1184,12 +1286,26 @@ export class RendererRecoveryController {
 
   private readonly onPowerResume = (): void => {
     if (this.disposed || this.isWindowGone() || this.deps.isQuitting() || this.deps.isSwitchingServer()) return;
+    if (this.platform === "darwin") {
+      this.nudgeRepaintBestEffort();
+    }
     this.scheduleBlankScreenCheck("power-resume", this.resumeCheckDelayMs);
+  };
+
+  private readonly onUnlockScreen = (): void => {
+    if (this.disposed || this.isWindowGone() || this.deps.isQuitting() || this.deps.isSwitchingServer()) return;
+    if (this.platform === "darwin") {
+      this.nudgeRepaintBestEffort();
+    }
+    this.scheduleBlankScreenCheck("unlock-screen", this.resumeCheckDelayMs);
   };
 
   private readonly onDisplayChanged = (): void => {
     if (this.disposed || this.deps.isQuitting() || this.deps.isSwitchingServer()) return;
     if (!this.isWindowActiveForeground()) return;
+    if (this.platform === "darwin") {
+      this.nudgeRepaintBestEffort();
+    }
     this.scheduleBlankScreenCheck("display-changed", this.displayChangeCheckDelayMs);
   };
 
@@ -1236,6 +1352,38 @@ export class RendererRecoveryController {
       ]);
       if (!result || typeof result !== "object") return null;
       return result as BlankDomSnapshot;
+    } catch {
+      return null;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  private async captureCompositorUniformState(): Promise<{ uniform: boolean; width: number; height: number } | null> {
+    if (this.disposed || this.isWindowGone() || !this.isWindowActiveForeground()) return null;
+    const wc = this.win.webContents as Electron.WebContents & {
+      capturePage?: () => Promise<{
+        isEmpty?: () => boolean;
+        getSize?: () => { width: number; height: number };
+        toBitmap?: () => Buffer;
+      }>;
+    };
+    if (typeof wc.capturePage !== "function") return null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const image = await Promise.race([
+        wc.capturePage(),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), this.compositorProbeTimeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+      if (!image || (typeof image.isEmpty === "function" && image.isEmpty())) return null;
+      if (typeof image.getSize !== "function" || typeof image.toBitmap !== "function") return null;
+      const { width, height } = image.getSize();
+      if (width < 16 || height < 16) return null;
+      const bitmap = image.toBitmap();
+      return { uniform: isUniformSolidBitmap(bitmap, width, height), width, height };
     } catch {
       return null;
     } finally {
@@ -1315,6 +1463,114 @@ export class RendererRecoveryController {
         return "aborted";
       }
       if (!isBlankDomSnapshot(firstSnapshot)) {
+        // Guard 1: Detect an AuthTransitionShell (`data-memento-shell="loading"`) stuck beyond 15s
+        if (firstSnapshot?.shellState === "loading") {
+          const checkNow = this.now();
+          if (this.loadingShellSince === null) {
+            this.loadingShellSince = checkNow;
+          }
+          const elapsedMs = checkNow - this.loadingShellSince;
+          if (elapsedMs < this.stuckLoadingShellMs) {
+            this.scheduleBlankScreenCheck(`loading-timeout:${trigger}`, Math.max(500, this.stuckLoadingShellMs - elapsedMs), {
+              bypassCooldown: true,
+            });
+            return "healthy";
+          }
+          const confirmedWait = await this.waitForBlankConfirmation();
+          if (
+            !confirmedWait ||
+            this.disposed ||
+            this.deps.isQuitting() ||
+            this.deps.isSwitchingServer() ||
+            this.isWindowGone() ||
+            !this.win.isVisible() ||
+            this.win.isMinimized()
+          ) {
+            return "aborted";
+          }
+          const confirmSnap = await this.runDomBlankProbe();
+          if (confirmSnap?.shellState !== "loading") {
+            this.loadingShellSince = null;
+            return "healthy";
+          }
+          this.loadingShellSince = null;
+          this.lastProbeAt = this.now();
+          logDesktopDiagIfUnexpected(
+            "recovery.stuck_loading_shell_confirmed",
+            new Error(`Loading shell stuck for ${elapsedMs}ms (${trigger})`),
+            { trigger, elapsedMs },
+            { windowMs: 5_000 },
+          );
+          this.logRecovery(`stuck_loading_shell_confirmed trigger=${trigger} elapsedMs=${elapsedMs}`);
+          this.triggerRateLimitedRecovery({ trigger: `stuck-loading:${trigger}`, clearCache: true });
+          return "recovered-stuck-loading";
+        }
+        this.loadingShellSince = null;
+
+        // Guard 2 (macOS): Detect a silent Metal/Skia Graphite/occlusion uniform solid blank frame
+        // even when DOM is healthy (hasShell && textLen > 0). Tries a zero-reload repaint first!
+        if (
+          this.enableCompositorBlankProbe &&
+          firstSnapshot &&
+          firstSnapshot.readyState === "complete" &&
+          firstSnapshot.hasShell &&
+          firstSnapshot.textLen > 0 &&
+          this.isWindowActiveForeground()
+        ) {
+          const firstCapture = await this.captureCompositorUniformState();
+          if (firstCapture?.uniform) {
+            this.nudgeRepaintBestEffort();
+            const confirmedWait = await this.waitForBlankConfirmation();
+            if (
+              !confirmedWait ||
+              this.disposed ||
+              this.deps.isQuitting() ||
+              this.deps.isSwitchingServer() ||
+              !this.isWindowActiveForeground()
+            ) {
+              return "aborted";
+            }
+            const secondCapture = await this.captureCompositorUniformState();
+            if (secondCapture && !secondCapture.uniform) {
+              this.logRecovery(`compositor_blank_repainted trigger=${trigger} size=${secondCapture.width}x${secondCapture.height}`);
+              return "recovered-compositor-repaint";
+            }
+            if (secondCapture?.uniform) {
+              this.lastProbeAt = this.now();
+              let stabilityRecord: RendererCrashRecordResult | null = null;
+              if (this.deps.getUserDataDir && this.deps.getAppVersion) {
+                try {
+                  stabilityRecord = recordRendererProcessCrash({
+                    userDataDir: this.deps.getUserDataDir(),
+                    appVersion: this.deps.getAppVersion(),
+                    now: this.now(),
+                  });
+                } catch (err) {
+                  logDesktopDiagIfUnexpected("recovery.record_compositor_blank", err);
+                }
+              }
+              logDesktopDiagIfUnexpected(
+                "recovery.compositor_blank_confirmed",
+                new Error(`Compositor painted uniform blank frame twice (${trigger})`),
+                {
+                  trigger,
+                  size: `${secondCapture.width}x${secondCapture.height}`,
+                  ...(stabilityRecord ? { crashesIn30m: stabilityRecord.crashCount, stabilityMode: stabilityRecord.stabilityMode } : {}),
+                },
+                { windowMs: 5_000 },
+              );
+              this.logRecovery(
+                `compositor_blank_confirmed trigger=${trigger} size=${secondCapture.width}x${secondCapture.height}` +
+                  `${stabilityRecord ? ` crashesIn30m=${stabilityRecord.crashCount} mode=${stabilityRecord.stabilityMode}` : ""}`,
+              );
+              if (stabilityRecord?.upgraded) {
+                this.logRecovery(`stability_mode_upgraded mode=${stabilityRecord.stabilityMode} nextLaunch=true`);
+              }
+              this.triggerRateLimitedRecovery({ trigger: `compositor-blank:${trigger}`, clearCache: false });
+              return "recovered-compositor-blank";
+            }
+          }
+        }
         return "healthy";
       }
 
@@ -1387,6 +1643,7 @@ export class RendererRecoveryController {
     if (this.powerMonitor) {
       try {
         this.powerMonitor.removeListener("resume", this.onPowerResume);
+        this.powerMonitor.removeListener("unlock-screen", this.onUnlockScreen);
       } catch (err) {
         logDesktopDiagIfUnexpected("recovery.power_monitor_unbind", err);
       }

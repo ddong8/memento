@@ -56,6 +56,9 @@ import {
   initOfflineCrashReporter,
   isAbnormalGpuProcessGone,
   isBlankDomSnapshot,
+  isUniformSolidBitmap,
+  MAC_NORMAL_DISABLE_FEATURES,
+  MAC_STABILIZED_DISABLE_FEATURES,
   MAX_LOCAL_CRASH_DUMPS,
   pruneLocalCrashDumps,
   readGpuFallbackState,
@@ -67,6 +70,7 @@ import {
   resolveStartupStabilityMode,
   RESUME_BLANK_CHECK_DELAY_MS,
   shouldDisableHardwareAcceleration,
+  STUCK_LOADING_SHELL_MS,
   UNRESPONSIVE_GRACE_MS,
   UNRESPONSIVE_PING_TIMEOUT_MS,
   WINDOW_ACTIVATE_BLANK_CHECK_DELAY_MS,
@@ -80,8 +84,11 @@ import {
 import {
   applyWindowMaterialTo,
   buildMainWindowBaseOptions,
+  clearWebCacheOnNewVersion,
+  COMPOSITOR_REPAINT_NUDGE_SCRIPT,
   invalidateWindowSurface,
   NATIVE_GLASS_SUPPORTED,
+  nudgeWindowRepaint,
 } from "../src/desktop-window-chrome";
 
 const APP_ORIGIN = "https://mem.ihasy.com";
@@ -256,7 +263,7 @@ describe("Desktop Electron white-screen & crash self-healing", () => {
       };
       const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
       try {
-        const res = applyStartupHardwareAccelerationPolicy(appMock, { now: trippedAt + 60_000 });
+        const res = applyStartupHardwareAccelerationPolicy(appMock, { now: trippedAt + 60_000, platform: "win32" });
         expect(res.softwareFallback).toBe(true);
         expect(disableSpy).toHaveBeenCalledTimes(1);
         expect(switchSpy).not.toHaveBeenCalled();
@@ -287,7 +294,7 @@ describe("Desktop Electron white-screen & crash self-healing", () => {
         disableHardwareAcceleration: disableSpy,
         commandLine: { appendSwitch: switchSpy },
       };
-      const upgradedRes = applyStartupHardwareAccelerationPolicy(upgradedApp, { now: t0 + 20_000 });
+      const upgradedRes = applyStartupHardwareAccelerationPolicy(upgradedApp, { now: t0 + 20_000, platform: "win32" });
       expect(upgradedRes.softwareFallback).toBe(false);
       expect(disableSpy).not.toHaveBeenCalled();
       // Uses Chromium's tested default hardware acceleration without forcing experimental zero-copy switches
@@ -368,10 +375,15 @@ describe("Desktop Electron white-screen & crash self-healing", () => {
         disableHardwareAcceleration: disableSpy,
         commandLine: { appendSwitch: switchSpy },
       };
-      const res = applyStartupHardwareAccelerationPolicy(brokenApp);
+      const res = applyStartupHardwareAccelerationPolicy(brokenApp, { platform: "win32" });
       expect(res.softwareFallback).toBe(false);
       expect(disableSpy).not.toHaveBeenCalled();
       expect(switchSpy).not.toHaveBeenCalled();
+
+      // macOS normal launch disables MacWebContentsOcclusion even when userData read fails
+      const macRes = applyStartupHardwareAccelerationPolicy(brokenApp, { platform: "darwin" });
+      expect(macRes).toEqual({ softwareFallback: false, stabilityMode: "normal" });
+      expect(switchSpy).toHaveBeenCalledWith("disable-features", MAC_NORMAL_DISABLE_FEATURES);
     });
   });
 
@@ -1135,6 +1147,266 @@ describe("Desktop Electron white-screen & crash self-healing", () => {
         "settings.dat",
       ]);
       expect(pruneLocalCrashDumps(join(dumpDir, "missing"))).toBe(0);
+    });
+  });
+
+  describe("7) macOS silent compositor blank-screen prevention, unlock-screen recovery, stuck loading shell & cache-clear ordering", () => {
+    it("applies macOS-specific occlusion & SkiaGraphite disable-features across normal, stabilized, and software modes", () => {
+      const userDataDir = mkTmp();
+      const t0 = Date.parse("2026-12-23T08:00:00.000Z");
+      const disableSpy = vi.fn();
+      const switchSpy = vi.fn();
+      const appMock: StartupGpuAppLike = {
+        getPath: () => userDataDir,
+        getVersion: () => "1.0.257",
+        disableHardwareAcceleration: disableSpy,
+        commandLine: { appendSwitch: switchSpy },
+      };
+
+      // Normal macOS startup disables MacWebContentsOcclusion
+      const normalRes = applyStartupHardwareAccelerationPolicy(appMock, { now: t0, platform: "darwin" });
+      expect(normalRes).toEqual({ softwareFallback: false, stabilityMode: "normal" });
+      expect(disableSpy).not.toHaveBeenCalled();
+      expect(switchSpy).toHaveBeenCalledWith("disable-features", MAC_NORMAL_DISABLE_FEATURES);
+
+      // Stage 1 stabilized macOS startup disables both MacWebContentsOcclusion and SkiaGraphite
+      recordRendererProcessCrash({ userDataDir, appVersion: "1.0.257", now: t0 });
+      recordRendererProcessCrash({ userDataDir, appVersion: "1.0.257", now: t0 + 10_000 });
+      switchSpy.mockClear();
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const stabRes = applyStartupHardwareAccelerationPolicy(appMock, { now: t0 + 20_000, platform: "darwin" });
+        expect(stabRes).toEqual({ softwareFallback: false, stabilityMode: "stabilized" });
+        expect(switchSpy).toHaveBeenCalledWith("disable-backgrounding-occluded-windows");
+        expect(switchSpy).toHaveBeenCalledWith("disable-renderer-backgrounding");
+        expect(switchSpy).toHaveBeenCalledWith("disable-features", MAC_STABILIZED_DISABLE_FEATURES);
+      } finally {
+        warnSpy.mockRestore();
+      }
+
+      // Stage 2 software fallback on macOS disables hardware acceleration and MacWebContentsOcclusion
+      recordRendererProcessCrash({ userDataDir, appVersion: "1.0.257", now: t0 + 30_000 });
+      recordRendererProcessCrash({ userDataDir, appVersion: "1.0.257", now: t0 + 40_000 });
+      switchSpy.mockClear();
+      disableSpy.mockClear();
+      const warnSpy2 = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const swRes = applyStartupHardwareAccelerationPolicy(appMock, { now: t0 + 50_000, platform: "darwin" });
+        expect(swRes).toEqual({ softwareFallback: true, stabilityMode: "software" });
+        expect(disableSpy).toHaveBeenCalledTimes(1);
+        expect(switchSpy).toHaveBeenCalledWith("disable-features", MAC_NORMAL_DISABLE_FEATURES);
+      } finally {
+        warnSpy2.mockRestore();
+      }
+    });
+
+    it("detects uniform monochrome BGRA frames accurately while ignoring real UI bitmaps", () => {
+      const makeSolid = (w: number, h: number, b: number, g: number, r: number) => {
+        const buf = Buffer.alloc(w * h * 4);
+        for (let i = 0; i < buf.length; i += 4) {
+          buf[i] = b;
+          buf[i + 1] = g;
+          buf[i + 2] = r;
+          buf[i + 3] = 255;
+        }
+        return buf;
+      };
+
+      // Pure white 200x200 frame -> uniform blank
+      const solidWhite = makeSolid(200, 200, 255, 255, 255);
+      expect(isUniformSolidBitmap(solidWhite, 200, 200)).toBe(true);
+
+      // Tiny 1-bit color dithering inside tolerance -> still uniform blank
+      solidWhite[(100 * 200 + 100) * 4] = 254;
+      expect(isUniformSolidBitmap(solidWhite, 200, 200)).toBe(true);
+
+      // Real UI content (e.g. text/sidebar line inside the interior 80% region) -> NOT uniform
+      const withUi = makeSolid(200, 200, 255, 255, 255);
+      for (let y = 40; y < 160; y++) {
+        const idx = (y * 200 + 60) * 4;
+        withUi[idx] = 220;
+        withUi[idx + 1] = 220;
+        withUi[idx + 2] = 220;
+      }
+      expect(isUniformSolidBitmap(withUi, 200, 200)).toBe(false);
+
+      // Invalid/tiny buffers return false safely
+      expect(isUniformSolidBitmap(Buffer.alloc(16), 4, 4)).toBe(false);
+      expect(isUniformSolidBitmap(null, 200, 200)).toBe(false);
+    });
+
+    it("heals silent macOS compositor white screens via gentle repaint first, then reloads & escalates if still blank, and listens to unlock-screen", async () => {
+      vi.useFakeTimers();
+      const userDataDir = mkTmp();
+      let nowMs = Date.parse("2026-12-23T08:10:00.000Z");
+
+      const makeBitmap = (solid: boolean) => {
+        const w = 120;
+        const h = 120;
+        const buf = Buffer.alloc(w * h * 4, 255);
+        if (!solid) {
+          for (let y = 20; y < 100; y++) {
+            for (let x = 48; x < 56; x++) {
+              const idx = (y * w + x) * 4;
+              buf[idx] = 40;
+              buf[idx + 1] = 40;
+              buf[idx + 2] = 40;
+            }
+          }
+        }
+        return {
+          isEmpty: () => false,
+          getSize: () => ({ width: w, height: h }),
+          toBitmap: () => buf,
+        };
+      };
+
+      const frames: Array<ReturnType<typeof makeBitmap>> = [
+        // Case A: uniform blank -> gentle repaint fixes it on 2nd capture (zero reload!)
+        makeBitmap(true),
+        makeBitmap(false),
+        // Case B: uniform blank twice even after repaint -> confirmed compositor blank -> reload + record stability #1
+        makeBitmap(true),
+        makeBitmap(true),
+        // Case C: 2nd confirmed compositor blank -> escalates to Stage 1 stabilized (SkiaGraphite disabled)
+        makeBitmap(true),
+        makeBitmap(true),
+      ];
+
+      const fake = createFakeWindow({
+        url: `${APP_ORIGIN}/ask`,
+        visible: true,
+        focused: true,
+        execImpl: async () => ({ ...HEALTHY_SNAPSHOT, shellState: "1" }),
+      });
+      const capturePage = vi.fn(async () => frames.shift() ?? makeBitmap(false));
+      (fake.win.webContents as unknown as { capturePage: typeof capturePage }).capturePage = capturePage;
+
+      const pmEmitter = new EventEmitter();
+      const nudgeSpy = vi.fn(() => true);
+      const recover = vi.fn();
+      const diagLines: string[] = [];
+
+      const ctrl = bindRendererRecovery(fake.win, {
+        isQuitting: () => false,
+        isSwitchingServer: () => false,
+        isCurrentServerUrl: isCurrentServer,
+        recoverWindowToCurrentServer: recover,
+        loadOfflinePage: vi.fn(async () => {}),
+        getUserDataDir: () => userDataDir,
+        getAppVersion: () => "1.0.257",
+        powerMonitor: pmEmitter as unknown as PowerMonitorLike,
+        screen: null,
+        platform: "darwin",
+        nudgeWindowRepaint: nudgeSpy,
+        now: () => nowMs,
+        onDiagnostic: (line) => diagLines.push(line),
+      });
+
+      // Case A: unlock-screen nudges repaint immediately and heals uniform frame without reloading
+      pmEmitter.emit("unlock-screen");
+      expect(nudgeSpy).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(RESUME_BLANK_CHECK_DELAY_MS + BLANK_CONFIRM_DELAY_MS + 50);
+      expect(nudgeSpy).toHaveBeenCalledTimes(2);
+      expect(recover).not.toHaveBeenCalled();
+      expect(diagLines.some((l) => l.includes("compositor_blank_repainted"))).toBe(true);
+
+      // Case B: persistent uniform white screen confirms, recovers, and records stability event #1
+      nowMs += BLANK_PROBE_COOLDOWN_MS + 5_000;
+      const outcomeB = ctrl.checkAndHealBlankScreen("test-compositor-1");
+      await vi.advanceTimersByTimeAsync(BLANK_CONFIRM_DELAY_MS + 50);
+      expect(await outcomeB).toBe("recovered-compositor-blank");
+      expect(recover).toHaveBeenCalledTimes(1);
+      expect(diagLines.some((l) => l.includes("compositor_blank_confirmed"))).toBe(true);
+      expect(resolveStartupStabilityMode({ userDataDir, appVersion: "1.0.257", now: nowMs + 100 })).toBe("normal");
+
+      // Case C: 2nd confirmed compositor blank within 30m escalates next launch to Stage 1 stabilized
+      nowMs += BLANK_PROBE_COOLDOWN_MS + 5_000;
+      const outcomeC = ctrl.checkAndHealBlankScreen("test-compositor-2");
+      await vi.advanceTimersByTimeAsync(BLANK_CONFIRM_DELAY_MS + 50);
+      expect(await outcomeC).toBe("recovered-compositor-blank");
+      expect(recover).toHaveBeenCalledTimes(2);
+      expect(resolveStartupStabilityMode({ userDataDir, appVersion: "1.0.257", now: nowMs + 100 })).toBe("stabilized");
+
+      // Dispose cleanly unbinds unlock-screen listener
+      expect(pmEmitter.listenerCount("unlock-screen")).toBe(1);
+      ctrl.dispose();
+      expect(pmEmitter.listenerCount("unlock-screen")).toBe(0);
+    });
+
+    it("detects AuthTransitionShell (data-memento-shell='loading') stuck past 15s and self-heals without premature reload", async () => {
+      vi.useFakeTimers();
+      let nowMs = 1_000_000;
+      const loadingSnap: BlankDomSnapshot = {
+        readyState: "complete",
+        hasShell: true,
+        shellState: "loading",
+        textLen: 0,
+        elementCount: 0,
+        hasBusy: true,
+      };
+      const fake = createFakeWindow({
+        url: `${APP_ORIGIN}/ask`,
+        visible: true,
+        focused: true,
+        execImpl: async () => loadingSnap,
+      });
+      const recover = vi.fn();
+      const diagLines: string[] = [];
+
+      const ctrl = bindRendererRecovery(fake.win, {
+        isQuitting: () => false,
+        isSwitchingServer: () => false,
+        isCurrentServerUrl: isCurrentServer,
+        recoverWindowToCurrentServer: recover,
+        loadOfflinePage: vi.fn(async () => {}),
+        powerMonitor: null,
+        screen: null,
+        platform: "win32",
+        now: () => nowMs,
+        onDiagnostic: (line) => diagLines.push(line),
+      });
+
+      // Initial check sees loading shell -> waits, does NOT reload
+      expect(await ctrl.checkAndHealBlankScreen("did-finish-load")).toBe("healthy");
+      expect(recover).not.toHaveBeenCalled();
+
+      // Advance past 15s stuck threshold -> confirms and recovers with cache clear
+      nowMs += STUCK_LOADING_SHELL_MS + 100;
+      await vi.advanceTimersByTimeAsync(STUCK_LOADING_SHELL_MS + BLANK_CONFIRM_DELAY_MS + 200);
+      expect(fake.clearCache).toHaveBeenCalledTimes(1);
+      expect(recover).toHaveBeenCalledTimes(1);
+      expect(diagLines.some((l) => l.includes("stuck_loading_shell_confirmed"))).toBe(true);
+
+      ctrl.dispose();
+    });
+
+    it("awaits HTTP & Service Worker CacheStorage cleanup on version upgrade (keeping login cookies/localStorage) and runs nudgeWindowRepaint safely", async () => {
+      const clearStorageData = vi.fn(async () => {});
+      const fake = createFakeWindow({ visible: true, minimized: false });
+      (fake.win.webContents.session as unknown as { clearStorageData: typeof clearStorageData }).clearStorageData =
+        clearStorageData;
+
+      // Ensure marker is absent first (electron mock returns tmpdir())
+      const marker = join(tmpdir(), "cache-version");
+      if (existsSync(marker)) rmSync(marker, { force: true });
+
+      const clearedFirst = await clearWebCacheOnNewVersion(fake.win);
+      expect(clearedFirst).toBe(true);
+      expect(fake.clearCache).toHaveBeenCalledTimes(1);
+      expect(clearStorageData).toHaveBeenCalledWith({ storages: ["cachestorage"] });
+
+      // Second launch on same version is a 0ms no-op
+      const clearedSecond = await clearWebCacheOnNewVersion(fake.win);
+      expect(clearedSecond).toBe(false);
+      expect(fake.clearCache).toHaveBeenCalledTimes(1);
+      if (existsSync(marker)) rmSync(marker, { force: true });
+
+      // nudgeWindowRepaint runs lightweight opacity tick only on visible non-minimized windows
+      expect(nudgeWindowRepaint(fake.win)).toBe(true);
+      expect(fake.executeJavaScript).toHaveBeenCalledWith(COMPOSITOR_REPAINT_NUDGE_SCRIPT);
+      fake.setState({ visible: false });
+      expect(nudgeWindowRepaint(fake.win)).toBe(false);
     });
   });
 });

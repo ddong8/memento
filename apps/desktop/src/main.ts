@@ -113,6 +113,7 @@ import {
   hasSavedCollectorConfig,
   hideWindowToTray,
   invalidateWindowSurface,
+  nudgeWindowRepaint,
   popupContextMenuItems,
   RecentOriginTracker,
   resolveEmbeddedBundleDir,
@@ -470,7 +471,7 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
     created.once("ready-to-show", reveal);
   }
 
-  clearWebCacheOnNewVersion(win);
+  const cacheReady = clearWebCacheOnNewVersion(created);
 
   if (!themeListenerInstalled) {
     themeListenerInstalled = true;
@@ -544,6 +545,7 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
     powerMonitor,
     screen,
     invalidateWindow: invalidateWindowSurface,
+    nudgeWindowRepaint: process.platform === "darwin" ? nudgeWindowRepaint : undefined,
     onDiagnostic: (line) => daemon.log(line),
   });
   rendererRecovery = recovery;
@@ -580,9 +582,13 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
   });
 
   if (opts.deferLoad) {
-    void loadBootingPage();
+    void cacheReady.finally(() => {
+      if (win === created && !created.isDestroyed()) void loadBootingPage();
+    });
   } else {
-    void loadApp();
+    void cacheReady.finally(() => {
+      if (win === created && !created.isDestroyed()) void loadApp();
+    });
   }
 }
 

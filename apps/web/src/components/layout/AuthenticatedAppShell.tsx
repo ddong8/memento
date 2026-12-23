@@ -1,18 +1,25 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
+import {
+  applyPendingBuildUpdate,
+  isNewBuildAvailable,
+  subscribeNewBuildAvailable,
+} from "@/lib/build-update";
 import { PluginProvider } from "@/lib/plugins-context";
 import { DeviceProvider, useDevice } from "@/lib/device-context";
 import { I18nProvider } from "@/lib/i18n/provider";
+import { useI18n } from "@/lib/i18n";
 import zhCN from "@/lib/i18n/zh-CN";
 import type { Locale } from "@/lib/i18n/types";
 import { SidebarProvider, useSidebar } from "@/lib/sidebar-context";
 import RouteKeepAlive from "@/components/layout/RouteKeepAlive";
 import { GlobalDialogHost } from "@/components/ui/ConfirmDialog";
 import { ErrorBoundary } from "@/components/aurora/ErrorBoundary";
+import { Icon } from "@/components/aurora/Icon";
 
 const CommandPalette = dynamic(() => import("@/components/CommandPalette"), { ssr: false });
 const MobileConnectModal = dynamic(() => import("@/components/server/MobileConnectModal"), { ssr: false });
@@ -108,6 +115,82 @@ function QuotaPopoverPortal({ onClose }: { onClose: () => void }) {
   );
 }
 
+const noopBuildSubscribe = () => () => {};
+const getServerBuildAvailable = () => false;
+
+function BuildUpdatePill() {
+  const subscribe = typeof subscribeNewBuildAvailable === "function" ? subscribeNewBuildAvailable : noopBuildSubscribe;
+  const getSnapshot = typeof isNewBuildAvailable === "function" ? isNewBuildAvailable : getServerBuildAvailable;
+  const available = useSyncExternalStore(subscribe, getSnapshot, getServerBuildAvailable);
+  const [dismissed, setDismissed] = useState(false);
+  const { locale } = useI18n();
+  if (!available || dismissed) return null;
+  const isEn = locale === "en-US";
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      data-testid="build-update-pill"
+      className="fixed right-4 z-50 flex items-center gap-2.5 px-3.5 py-2 rounded-full border shadow-lg"
+      style={{
+        bottom: "calc(16px + max(env(safe-area-inset-bottom, 0px), var(--memento-tabbar-inset, 0px)))",
+        background: "var(--aurora-surface-solid)",
+        borderColor: "var(--aurora-border-strong)",
+        color: "var(--aurora-fg1)",
+        fontSize: 12.5,
+      }}
+    >
+      <span
+        aria-hidden="true"
+        style={{
+          width: 7,
+          height: 7,
+          borderRadius: 9999,
+          background: "var(--aurora-send-bg)",
+          flexShrink: 0,
+        }}
+      />
+      <span style={{ fontWeight: 500, whiteSpace: "nowrap" }}>
+        {isEn ? "New version ready" : "页面有新版本"}
+      </span>
+      <button
+        type="button"
+        onClick={() => applyPendingBuildUpdate()}
+        style={{
+          border: 0,
+          borderRadius: 9999,
+          padding: "4px 10px",
+          fontSize: 12,
+          fontWeight: 600,
+          background: "var(--aurora-send-bg)",
+          color: "var(--aurora-send-fg)",
+          cursor: "pointer",
+          whiteSpace: "nowrap",
+        }}
+      >
+        {isEn ? "Refresh" : "立即刷新"}
+      </button>
+      <button
+        type="button"
+        aria-label={isEn ? "Dismiss" : "稍后"}
+        onClick={() => setDismissed(true)}
+        style={{
+          border: 0,
+          background: "transparent",
+          color: "var(--aurora-fg4)",
+          padding: 2,
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          cursor: "pointer",
+        }}
+      >
+        <Icon name="close" size={14} />
+      </button>
+    </div>
+  );
+}
+
 function AuthenticatedShellOverlaysAndChrome({ children }: { children: React.ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [commandPaletteMounted, setCommandPaletteMounted] = useState(false);
@@ -165,6 +248,7 @@ function AuthenticatedShellOverlaysAndChrome({ children }: { children: React.Rea
       <ErrorBoundary label="ActiveRunsMonitor" fallback={null}>
         <ActiveRunsMonitor />
       </ErrorBoundary>
+      <BuildUpdatePill />
       <AppShellInner sidebarOpen={sidebarOpen} setSidebarOpen={setSidebarOpen}>
         {children}
       </AppShellInner>

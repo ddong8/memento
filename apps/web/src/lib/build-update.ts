@@ -36,6 +36,36 @@ let stale = false;
 let currentBuildId = "";
 let memoryReloadTimestamps: number[] = [];
 let activeProbe: Promise<BuildProbeResult> | null = null;
+const newBuildListeners = new Set<() => void>();
+
+function notifyNewBuildListeners(): void {
+  for (const listener of newBuildListeners) {
+    try {
+      listener();
+    } catch {
+      // Never let a UI subscriber error break build polling.
+    }
+  }
+}
+
+/** True once `/build-id` reported a newer deployed web build waiting to be applied. */
+export function isNewBuildAvailable(): boolean {
+  return stale;
+}
+
+/** Subscribes to `isNewBuildAvailable()` transitions (compatible with `useSyncExternalStore`). */
+export function subscribeNewBuildAvailable(listener: () => void): () => void {
+  newBuildListeners.add(listener);
+  return () => {
+    newBuildListeners.delete(listener);
+  };
+}
+
+/** Immediately applies a pending web build update when online (used by the gentle update pill). */
+export function applyPendingBuildUpdate(): boolean {
+  if (!stale || isOffline()) return false;
+  return reloadWindowSafely();
+}
 
 interface BuildProbeResult {
   reachable: boolean;
@@ -167,8 +197,9 @@ function parseBuildProbeResponse(res: Response, current: string, text: string): 
   const validBuildId = /^[\w.-]{1,64}$/.test(latest);
   if (!validBuildId && latest !== "") return { reachable: false, isNewBuild: false };
   const isNewBuild = Boolean(current && validBuildId && latest !== current);
-  if (isNewBuild) {
+  if (isNewBuild && !stale) {
     stale = true;
+    notifyNewBuildListeners();
   }
   return { reachable: true, isNewBuild };
 }
@@ -197,7 +228,7 @@ function fetchBuildProbe(current: string): Promise<BuildProbeResult> {
   return probePromise;
 }
 
-async function probeBuild(current: string): Promise<boolean> {
+async function probeBuild(current: string, opts?: { reloadNow?: boolean }): Promise<boolean> {
   if (!current || isOffline()) return false;
   if (!stale) {
     try {
@@ -210,7 +241,7 @@ async function probeBuild(current: string): Promise<boolean> {
       return false;
     }
   }
-  if (stale && !writing() && !isOffline()) {
+  if (opts?.reloadNow && stale && !writing() && !isOffline()) {
     return reloadWindowSafely();
   }
   return false;
@@ -222,7 +253,9 @@ export function watchForNewBuild(current: string = process.env.MEMENTO_BUILD_ID 
   let lastVisibilityCheckAt = 0;
   const check = () => {
     if (document.visibilityState === "hidden") return;
-    void probeBuild(current);
+    // Detect silently and mark stale + notify the gentle refresh pill instead of hard-reloading
+    // right as the user switches back to the window; route switches apply smoothly via reloadIfNewBuild().
+    void probeBuild(current, { reloadNow: false });
   };
   const onVisible = () => {
     if (document.visibilityState !== "visible") return;
@@ -251,7 +284,7 @@ export function watchForNewBuild(current: string = process.env.MEMENTO_BUILD_ID 
 export function checkForNewBuildNow(): Promise<boolean> {
   if (typeof window === "undefined") return Promise.resolve(false);
   const current = currentBuildId || (process.env.MEMENTO_BUILD_ID ?? "");
-  return probeBuild(current);
+  return probeBuild(current, { reloadNow: true });
 }
 
 /**
@@ -345,6 +378,7 @@ export function resetBuildUpdateStateForTests(): void {
   currentBuildId = "";
   memoryReloadTimestamps = [];
   activeProbe = null;
+  newBuildListeners.clear();
   if (typeof window !== "undefined") {
     try {
       window.sessionStorage?.removeItem(CHUNK_RELOAD_GUARD_KEY);

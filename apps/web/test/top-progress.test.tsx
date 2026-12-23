@@ -51,6 +51,9 @@ vi.mock("@/lib/build-update", () => ({
   isChunkLoadError: () => false,
   recoverFromChunkError: async () => false,
   clearSwStaticCacheBeforeReload: () => {},
+  isNewBuildAvailable: () => false,
+  subscribeNewBuildAvailable: () => () => {},
+  applyPendingBuildUpdate: () => false,
 }));
 vi.mock("@/hooks/useClientEnv", () => ({ useIsDesktopApp: () => false, useIsMacDesktop: () => false, useIsClient: () => true }));
 vi.mock("@/lib/desktop", () => ({ desktop: () => null }));

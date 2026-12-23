@@ -37,9 +37,10 @@ export interface ScreenRect {
  */
 export const MERGED_TITLE_BAR = process.platform === "win32";
 export const IS_WIN11_PLUS = process.platform === "win32" && Number(osRelease().split(".")[2] ?? 0) >= 22000;
-// macOS sidebar vibrancy paints an OS grey tint that clashes with the light/dark main canvas (tried in 1.0.127 & 1.0.156).
-// Keep macOS unified solid matching the app theme; native window material stays opt-in for Windows 11 Mica only.
-export const NATIVE_GLASS_SUPPORTED = IS_WIN11_PLUS;
+// Both macOS vibrancy and Windows 11 DWM Mica sit behind the opaque Apple-styled solid web canvas in globals.css.
+// Disabling Windows 11 native Mica eliminates DWM swapchain/composition conflicts with virtual display adapters
+// (e.g. OrayIddDriver / GameViewer) and older GPU drivers with zero visual difference.
+export const NATIVE_GLASS_SUPPORTED = false;
 
 /** Origins we recently switched away from (TTL): lingering 401 redirects to them never open an external browser. */
 export class RecentOriginTracker {
@@ -252,10 +253,10 @@ export function applyWindowMaterialTo(
   }
   if (IS_WIN11_PLUS) {
     try {
-      // Keep a theme-matched solid backdrop instead of "#00000000" so the client area
-      // never flashes a transparent black rectangle before first paint.
+      // Keep a theme-matched solid backdrop with backgroundMaterial="none" so Windows 11 DWM Mica
+      // never conflicts with virtual displays or older GPU drivers behind our opaque web canvas.
       w.setBackgroundColor(backgroundColor);
-      w.setBackgroundMaterial(glass ? "mica" : "none");
+      w.setBackgroundMaterial("none");
       appliedWindowMaterial.set(w, materialKey);
     } catch (err) {
       logDesktopDiagIfUnexpected("window_chrome.apply_material_win11", err);
@@ -471,7 +472,6 @@ export function buildMainWindowBaseOptions(opts: {
   hardwareAccelerationDisabled?: boolean;
   bounds?: WindowBounds;
 }): Omit<Electron.BrowserWindowConstructorOptions, "show"> {
-  const useNativeGlass = NATIVE_GLASS_SUPPORTED && opts.glassEnabled && !opts.hardwareAccelerationDisabled;
   const width = opts.bounds?.width ?? DEFAULT_WINDOW_WIDTH;
   const height = opts.bounds?.height ?? DEFAULT_WINDOW_HEIGHT;
   const backgroundColor = opts.backgroundColor ?? resolveWindowBackgroundColor(opts.dark, opts.skin);
@@ -483,11 +483,12 @@ export function buildMainWindowBaseOptions(opts: {
     minHeight: MIN_WINDOW_HEIGHT,
     title: "Memento",
     icon: getWindowIcon(opts.staticDir),
-    // Solid theme-matched canvas across macOS, Windows 11 and Linux (eliminates Windows 11 transparent black frame before paint).
+    // Solid theme-matched canvas across macOS, Windows 11 and Linux (eliminates Windows 11 transparent black frame before paint
+    // and avoids Windows 11 DWM Mica composition crashes on virtual display / legacy GPU setups).
     backgroundColor,
     ...(IS_WIN11_PLUS
       ? {
-          backgroundMaterial: useNativeGlass ? "mica" : "none",
+          backgroundMaterial: "none" as const,
         }
       : {}),
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : MERGED_TITLE_BAR ? "hidden" : "default",

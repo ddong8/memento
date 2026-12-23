@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -53,24 +53,36 @@ import {
   GPU_FALLBACK_TTL_MS,
   GPU_RESET_BLANK_CHECK_DELAY_MS,
   HTTP_5XX_RETRY_DELAY_MS,
+  initOfflineCrashReporter,
   isAbnormalGpuProcessGone,
   isBlankDomSnapshot,
+  MAX_LOCAL_CRASH_DUMPS,
+  pruneLocalCrashDumps,
   readGpuFallbackState,
   recordGpuProcessCrash,
+  recordRendererProcessCrash,
   RECOVERY_WINDOW_MS,
   RENDERER_CRASH_DELAYS_MS,
+  RENDERER_CRASH_WINDOW_MS,
+  resolveStartupStabilityMode,
   RESUME_BLANK_CHECK_DELAY_MS,
   shouldDisableHardwareAcceleration,
   UNRESPONSIVE_GRACE_MS,
   UNRESPONSIVE_PING_TIMEOUT_MS,
   WINDOW_ACTIVATE_BLANK_CHECK_DELAY_MS,
   type BlankDomSnapshot,
+  type CrashReporterLike,
   type GpuChildProcessAppLike,
   type PowerMonitorLike,
   type ScreenLike,
   type StartupGpuAppLike,
 } from "../src/desktop-renderer-recovery";
-import { applyWindowMaterialTo, buildMainWindowBaseOptions, invalidateWindowSurface } from "../src/desktop-window-chrome";
+import {
+  applyWindowMaterialTo,
+  buildMainWindowBaseOptions,
+  invalidateWindowSurface,
+  NATIVE_GLASS_SUPPORTED,
+} from "../src/desktop-window-chrome";
 
 const APP_ORIGIN = "https://mem.ihasy.com";
 const isCurrentServer = (url: string) => url.startsWith(APP_ORIGIN);
@@ -957,6 +969,172 @@ describe("Desktop Electron white-screen & crash self-healing", () => {
       await loadPromise;
       expect(hungWin.stop).toHaveBeenCalledTimes(1);
       expect(offlineFallback).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("6) Tiered renderer crash stability fallback, Win11 Mica removal & offline crash dumps", () => {
+    it("disables native DWM glass globally to eliminate invisible Win11 Mica composition crashes", () => {
+      expect(NATIVE_GLASS_SUPPORTED).toBe(false);
+      const opts = buildMainWindowBaseOptions({
+        staticDir: join(__dirname, "..", "static"),
+        baseDir: join(__dirname, "..", "dist"),
+        backgroundColor: "#FFFFFF",
+        dark: false,
+        glassEnabled: true,
+      });
+      expect(opts.webPreferences?.additionalArguments).toEqual([]);
+      if ("backgroundMaterial" in opts) {
+        expect(opts.backgroundMaterial).toBe("none");
+      }
+    });
+
+    it("escalates repeated renderer crashes through Stage 1 (stabilized) to Stage 2 (software) and applies startup switches only when tripped", () => {
+      const userDataDir = mkTmp();
+      const t0 = Date.parse("2026-12-23T04:00:00.000Z");
+
+      // 1st crash stays normal
+      const r1 = recordRendererProcessCrash({ userDataDir, appVersion: "1.0.253", now: t0 });
+      expect(r1.crashCount).toBe(1);
+      expect(r1.stabilityMode).toBe("normal");
+      expect(r1.upgraded).toBe(false);
+      expect(resolveStartupStabilityMode({ userDataDir, appVersion: "1.0.253", now: t0 + 1_000 })).toBe("normal");
+
+      // 2nd crash within 30m escalates to Stage 1 ("stabilized")
+      const r2 = recordRendererProcessCrash({ userDataDir, appVersion: "1.0.253", now: t0 + 120_000 });
+      expect(r2.crashCount).toBe(2);
+      expect(r2.stabilityMode).toBe("stabilized");
+      expect(r2.softwareFallback).toBe(false);
+      expect(r2.upgraded).toBe(true);
+
+      // Next startup in Stage 1 on Windows applies stability switches without disabling hardware acceleration
+      const disableSpy = vi.fn();
+      const switchSpy = vi.fn();
+      const appMock: StartupGpuAppLike = {
+        getPath: () => userDataDir,
+        getVersion: () => "1.0.253",
+        disableHardwareAcceleration: disableSpy,
+        commandLine: { appendSwitch: switchSpy },
+      };
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const res = applyStartupHardwareAccelerationPolicy(appMock, {
+          now: t0 + 180_000,
+          platform: "win32",
+        });
+        expect(res).toEqual({ softwareFallback: false, stabilityMode: "stabilized" });
+        expect(disableSpy).not.toHaveBeenCalled();
+        expect(switchSpy).toHaveBeenCalledWith("disable-backgrounding-occluded-windows");
+        expect(switchSpy).toHaveBeenCalledWith("disable-renderer-backgrounding");
+        expect(switchSpy).toHaveBeenCalledWith("use-angle", "d3d11");
+      } finally {
+        warnSpy.mockRestore();
+      }
+
+      // 2 more crashes after Stage 1 escalate to Stage 2 ("software")
+      const r3 = recordRendererProcessCrash({ userDataDir, appVersion: "1.0.253", now: t0 + 240_000 });
+      expect(r3.stabilityMode).toBe("stabilized");
+      const r4 = recordRendererProcessCrash({ userDataDir, appVersion: "1.0.253", now: t0 + 300_000 });
+      expect(r4.stabilityMode).toBe("software");
+      expect(r4.softwareFallback).toBe(true);
+      expect(r4.upgraded).toBe(true);
+
+      disableSpy.mockClear();
+      switchSpy.mockClear();
+      const warnSpy2 = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const res2 = applyStartupHardwareAccelerationPolicy(appMock, {
+          now: t0 + 360_000,
+          platform: "win32",
+        });
+        expect(res2).toEqual({ softwareFallback: true, stabilityMode: "software" });
+        expect(disableSpy).toHaveBeenCalledTimes(1);
+        expect(switchSpy).not.toHaveBeenCalled();
+      } finally {
+        warnSpy2.mockRestore();
+      }
+
+      // Crashes outside the 30-minute window do not combine
+      const userDataDir2 = mkTmp();
+      recordRendererProcessCrash({ userDataDir: userDataDir2, appVersion: "1.0.253", now: t0 });
+      const late = recordRendererProcessCrash({
+        userDataDir: userDataDir2,
+        appVersion: "1.0.253",
+        now: t0 + RENDERER_CRASH_WINDOW_MS + 10_000,
+      });
+      expect(late.crashCount).toBe(1);
+      expect(late.stabilityMode).toBe("normal");
+    });
+
+    it("persists renderer crash escalation directly from RendererRecoveryController with route & visibility diagnostics", () => {
+      vi.useFakeTimers();
+      const userDataDir = mkTmp();
+      let nowMs = Date.parse("2026-12-23T04:30:00.000Z");
+      const fake = createFakeWindow({ url: `${APP_ORIGIN}/ask?c=123`, visible: true, focused: true });
+      const diagLines: string[] = [];
+      const recover = vi.fn();
+
+      const ctrl = bindRendererRecovery(fake.win, {
+        isQuitting: () => false,
+        isSwitchingServer: () => false,
+        isCurrentServerUrl: isCurrentServer,
+        recoverWindowToCurrentServer: recover,
+        loadOfflinePage: vi.fn(async () => {}),
+        getUserDataDir: () => userDataDir,
+        getAppVersion: () => "1.0.253",
+        powerMonitor: null,
+        screen: null,
+        now: () => nowMs,
+        onDiagnostic: (line) => diagLines.push(line),
+      });
+
+      fake.wcEmitter.emit("render-process-gone", {}, { reason: "crashed", exitCode: -2147483645 });
+      expect(diagLines.some((l) => l.includes("route=/ask") && l.includes("visible=true") && l.includes("crashesIn30m=1"))).toBe(true);
+
+      nowMs += 65_000;
+      fake.wcEmitter.emit("render-process-gone", {}, { reason: "crashed", exitCode: -2147483645 });
+      expect(diagLines.some((l) => l.includes("stability_mode_upgraded mode=stabilized"))).toBe(true);
+      expect(resolveStartupStabilityMode({ userDataDir, appVersion: "1.0.253", now: nowMs + 1_000 })).toBe("stabilized");
+
+      ctrl.dispose();
+    });
+
+    it("starts crashReporter offline-only (uploadToServer: false) and prunes local .dmp dumps beyond maxKeep", () => {
+      const dumpDir = mkTmp();
+      const reportsDir = join(dumpDir, "reports");
+      mkdirSync(reportsDir, { recursive: true });
+
+      for (let i = 0; i < MAX_LOCAL_CRASH_DUMPS + 3; i += 1) {
+        const p = join(reportsDir, `crash-${i}.dmp`);
+        writeFileSync(p, `dump-${i}`);
+        const t = new Date(1_700_000_000_000 + i * 10_000);
+        utimesSync(p, t, t);
+      }
+      // Non-.dmp metadata files must never be touched
+      writeFileSync(join(reportsDir, "settings.dat"), "keep");
+
+      const startSpy = vi.fn();
+      const reporter: CrashReporterLike = { start: startSpy };
+      const res = initOfflineCrashReporter(reporter, { crashDumpsDir: dumpDir });
+
+      expect(res.started).toBe(true);
+      expect(res.pruned).toBe(3);
+      expect(startSpy).toHaveBeenCalledWith({
+        productName: "Memento",
+        submitURL: "",
+        uploadToServer: false,
+        compress: true,
+      });
+
+      const remaining = readdirSync(reportsDir).sort();
+      expect(remaining).toEqual([
+        "crash-3.dmp",
+        "crash-4.dmp",
+        "crash-5.dmp",
+        "crash-6.dmp",
+        "crash-7.dmp",
+        "settings.dat",
+      ]);
+      expect(pruneLocalCrashDumps(join(dumpDir, "missing"))).toBe(0);
     });
   });
 });

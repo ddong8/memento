@@ -3,8 +3,8 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
-- 核对：全部通过（详见末尾「自动核对」）
+- 汇总：规则 129（✅ 128 · ⚠️ 0 · ❌ 1）· 流程 9 · 术语 12 · 状态 10
+- 核对：❌ 1 条需要处理（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
@@ -1039,7 +1039,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 129（✅ 128 · ⚠️ 0 · ❌ 1）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1163,7 +1163,7 @@
 | `R-PASTE-IMAGE-ONCE` | 粘贴图片不重复 | 2/2 | — | 1/1 | ✅ |
 | `R-ASK-ANY-ATTACHMENT` | 提问输入框支持全类型附件（图片、声音/音频、视频、文档、代码、压缩包等）与大文件分片流式传输 | 13/13 | 7/7 | 5/5 | ✅ |
 | `R-MEDIA-VIEW` | 图片可点击放大；视频可预览、全屏、播放后缓存；工作台能看图片和 ppt/excel/word/md 等产物 | 10/10 | 8/8 | — | ✅ |
-| `R-LATEX-MATH` | 对话与 Markdown 预览支持 LaTeX 数学公式渲染且不误伤金额与代码 | 6/6 | 5/5 | 3/3 | ✅ |
+| `R-LATEX-MATH` | 对话与 Markdown 预览支持 LaTeX 数学公式渲染且不误伤金额与代码 | 6/6 | 4/5 | 3/3 | ❌ |
 | `R-LLM-IN-PROFILE` | 大模型配置放在个人设置里 | 2/2 | — | 1/1 | ✅ |
 | `R-PERSONA-ONBOARD` | 个人画像首次进入引导设性别和卡通形象，可上传照片生成，默认全屏 3D 动画，3D 形象按所选卡通形象生成，手机端完整显示 | 6/6 | 4/4 | 6/6 | ✅ |
 | `R-ASK-INSTANT` | AI 执事区域刷新尽量零延迟 | 3/3 | 2/2 | — | ✅ |
@@ -1206,5 +1206,5 @@
 
 ### 需要处理
 
-- 没有。
+- ❌ `R-LATEX-MATH` 对话与 Markdown 预览支持 LaTeX 数学公式渲染且不误伤金额与代码（L776）：测试失效 `apps/web/test/build-update.test.ts#checks immediately when returning to foreground (visibilitychange) or when a lazy chunk fails`：测试里找不到「checks immediately when returning to foreground (visibilitychange) or when a lazy chunk fails」
 <!-- memento:business-check:end -->

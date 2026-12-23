@@ -1,10 +1,11 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, nativeTheme, net, powerMonitor, screen, shell, Tray } from "electron";
+import { app, BrowserWindow, crashReporter, globalShortcut, ipcMain, nativeTheme, net, powerMonitor, screen, shell, Tray } from "electron";
 import { autoUpdater } from "electron-updater";
 import { consumeInstall, expectInstall } from "./install-receipt";
 import {
   applyStartupHardwareAccelerationPolicy,
   bindGpuProcessGoneRecovery,
   bindRendererRecovery,
+  initOfflineCrashReporter,
   type RendererRecoveryController,
 } from "./desktop-renderer-recovery";
 import { join } from "node:path";
@@ -13,9 +14,20 @@ import { join } from "node:path";
 app.name = "Memento";
 app.setName("Memento");
 
-// Hardware accelerated rendering & smooth composite layers (auto-falls back to software rendering
-// after repeated GPU crashes on this version; expires after 7 days or app upgrade).
+// Hardware accelerated rendering & smooth composite layers (tiered auto-fallback after repeated
+// GPU/renderer crashes on this version; expires after 7 days or app upgrade).
 const startupGraphics = applyStartupHardwareAccelerationPolicy(app);
+
+// Local-only Crashpad minidumps (zero network upload, pruned to latest 5 files) for native crash forensics.
+initOfflineCrashReporter(crashReporter, {
+  crashDumpsDir: (() => {
+    try {
+      return app.getPath("crashDumps");
+    } catch {
+      return undefined;
+    }
+  })(),
+});
 
 import { DEFAULT_SERVER_URL, loadConfig, managedPolicy, readLocalApiInfo, saveConfig, type CollectorConfig } from "@memento/daemon";
 
@@ -527,6 +539,8 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
     isCurrentServerUrl,
     recoverWindowToCurrentServer,
     loadOfflinePage,
+    getUserDataDir: () => app.getPath("userData"),
+    getAppVersion: () => app.getVersion(),
     powerMonitor,
     screen,
     invalidateWindow: invalidateWindowSurface,

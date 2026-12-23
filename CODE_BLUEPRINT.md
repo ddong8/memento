@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `4f170868` · Updated: `2026-12-23`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `8ccc5c6f` · Updated: `2026-12-23`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 407 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 420 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `b5d66b55` (2026-12-23): feat(share): 全面精雕公开分享对话页 Apple 级多设备响应式排版与宽屏目录大纲 (v1.0.251)
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-LATEX-MATH`
+- 最近改动 (Latest): `2975ace6` (2026-12-23): fix(admin): 修复桌面受限令牌进入管理后台崩溃并新增页内管理员身份解锁门禁 (v1.0.252)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 128 · ⚠️ 0 · ❌ 1）· 流程 9 · 术语 12 · 状态 10 · ❌ 1 条失效/违规 · 最近提交碰到 `R-ENT-SSO`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-LATEX-MATH`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L773-L790 |
 | 9. Recent Architectural Evolutions | L792-L799 |
 | 10. Key Environment Variables & Configuration | L801-L813 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L815-L822 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L815-L827 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -791,12 +791,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `2975ace6` (2026-12-23): fix(admin): 修复桌面受限令牌进入管理后台崩溃并新增页内管理员身份解锁门禁 (v1.0.252)
 - `b5d66b55` (2026-12-23): feat(share): 全面精雕公开分享对话页 Apple 级多设备响应式排版与宽屏目录大纲 (v1.0.251)
 - `adffa368` (2026-12-23): chore(k8s): 升级 filmkit 生产演播台镜像至 v4.9.4
 - `2cf9c8e1` (2026-12-23): fix(mobile): 全面修复移动端 Display P3 底栏图标消失、菜单重叠与窄屏适配 (v1.0.250)
 - `825d581c` (2026-12-23): ci(release): 桌面端 macOS 构建默认切回 macos-latest 主力池并支持手动切换 runner 池
 - `9200d458` (2026-12-22): feat(ui): 全端精雕 Apple 视觉风格与色彩体系，清零冷板岩与旧语义杂色 (v1.0.249)
-- `a739965d` (2026-12-22): fix(web): 调整 DigitalTwinAvatar3D 主题同步 effect 顺序通过 react-hooks/immutability 检查
 
 ## 10. Key Environment Variables & Configuration
 
@@ -814,11 +814,16 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 11. 业务蓝图核对 (Business Blueprint Check)
 
-- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
-- 结论：✅ 没有失效或违规
+- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 129（✅ 128 · ⚠️ 0 · ❌ 1）· 流程 9 · 术语 12 · 状态 10
+- 结论：❌ 1 条位置失效或违反规则
+
+### 需要处理
+
+- ❌ `R-LATEX-MATH` 对话与 Markdown 预览支持 LaTeX 数学公式渲染且不误伤金额与代码（L776）：测试失效 `apps/web/test/build-update.test.ts#checks immediately when returning to foreground (visibilitychange) or when a lazy chunk fails`：测试里找不到「checks immediately when returning to foreground (visibilitychange) or when a lazy chunk fails」
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `2975ace6` fix(admin): 修复桌面受限令牌进入管理后台崩溃并新增页内管理员身份解锁门禁 (v1.0.252) → `R-ENT-SSO`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 - `b5d66b55` feat(share): 全面精雕公开分享对话页 Apple 级多设备响应式排版与宽屏目录大纲 (v1.0.251) → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-LATEX-MATH`
 
 ---

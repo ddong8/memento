@@ -5,7 +5,7 @@ import {
   type Details,
   type RenderProcessGoneDetails,
 } from "electron";
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { logDesktopDiagIfUnexpected } from "./diag-log";
 
@@ -13,6 +13,10 @@ export const GPU_FALLBACK_FILENAME = "gpu-fallback.json";
 export const GPU_CRASH_WINDOW_MS = 10 * 60 * 1_000;
 export const GPU_CRASH_THRESHOLD = 2;
 export const GPU_FALLBACK_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
+export const RENDERER_CRASH_WINDOW_MS = 30 * 60 * 1_000;
+export const RENDERER_STABILIZE_THRESHOLD = 2;
+export const RENDERER_SOFTWARE_THRESHOLD = 4;
+export const MAX_LOCAL_CRASH_DUMPS = 5;
 
 export const RECOVERY_WINDOW_MS = 60_000;
 export const MAX_AUTO_RECOVERIES_PER_WINDOW = 3;
@@ -40,27 +44,50 @@ export const CLEAR_CACHE_TIMEOUT_MS = 3_000;
 
 const CLOCK_SKEW_TOLERANCE_MS = 60_000;
 
+export type GraphicsStabilityMode = "normal" | "stabilized" | "software";
+
 export interface GpuFallbackState {
   disableHardwareAcceleration: boolean;
+  /** Tiered graphics stability mode: normal -> stabilized (Stage 1) -> software (Stage 2). */
+  stabilityMode?: GraphicsStabilityMode;
   appVersion: string;
   updatedAt: number;
   recentCrashTimestamps?: number[];
+  recentRendererCrashTimestamps?: number[];
 }
 
 export interface GpuCrashRecordResult {
   crashCount: number;
   fallbackEnabled: boolean;
+  stabilityMode: GraphicsStabilityMode;
   newlyEnabled: boolean;
   persisted: boolean;
 }
 
+export interface RendererCrashRecordResult {
+  crashCount: number;
+  stabilityMode: GraphicsStabilityMode;
+  softwareFallback: boolean;
+  upgraded: boolean;
+  persisted: boolean;
+}
+
 export interface StartupGpuAppLike {
-  getPath(name: "userData"): string;
+  getPath(name: "userData" | "crashDumps"): string;
   getVersion(): string;
   disableHardwareAcceleration(): void;
   commandLine: {
-    appendSwitch(switchName: string): void;
+    appendSwitch(switchName: string, value?: string): void;
   };
+}
+
+export interface CrashReporterLike {
+  start(options: {
+    productName?: string;
+    submitURL?: string;
+    uploadToServer?: boolean;
+    compress?: boolean;
+  }): void;
 }
 
 export interface GpuChildProcessAppLike {
@@ -163,6 +190,13 @@ export function getGpuFallbackFilePath(userDataDir: string): string {
   return join(userDataDir, GPU_FALLBACK_FILENAME);
 }
 
+function normalizeStabilityMode(raw: unknown, disableHardwareAcceleration: boolean): GraphicsStabilityMode {
+  if (disableHardwareAcceleration) return "software";
+  if (raw === "software") return "software";
+  if (raw === "stabilized") return "stabilized";
+  return "normal";
+}
+
 export function readGpuFallbackState(filePath: string): GpuFallbackState | null {
   if (!existsSync(filePath)) return null;
   try {
@@ -175,11 +209,17 @@ export function readGpuFallbackState(filePath: string): GpuFallbackState | null 
     const recentCrashTimestamps = Array.isArray(record.recentCrashTimestamps)
       ? record.recentCrashTimestamps.filter((ts): ts is number => typeof ts === "number" && Number.isFinite(ts))
       : undefined;
+    const recentRendererCrashTimestamps = Array.isArray(record.recentRendererCrashTimestamps)
+      ? record.recentRendererCrashTimestamps.filter((ts): ts is number => typeof ts === "number" && Number.isFinite(ts))
+      : undefined;
+    const stabilityMode = normalizeStabilityMode(record.stabilityMode, record.disableHardwareAcceleration);
     return {
-      disableHardwareAcceleration: record.disableHardwareAcceleration,
+      disableHardwareAcceleration: record.disableHardwareAcceleration || stabilityMode === "software",
+      stabilityMode,
       appVersion: record.appVersion.trim(),
       updatedAt: record.updatedAt,
       ...(recentCrashTimestamps ? { recentCrashTimestamps } : {}),
+      ...(recentRendererCrashTimestamps ? { recentRendererCrashTimestamps } : {}),
     };
   } catch (err) {
     logDesktopDiagIfUnexpected("recovery.read_gpu_fallback", err, undefined, { ignoreSyntaxError: true });
@@ -209,6 +249,30 @@ function clearGpuFallbackFileBestEffort(filePath: string): void {
 }
 
 /**
+ * Resolves the active startup graphics stability mode from `gpu-fallback.json`.
+ * Auto-expires and cleans up the guard file when the app version changes or after 7 days.
+ */
+export function resolveStartupStabilityMode(opts: {
+  userDataDir: string;
+  appVersion: string;
+  now?: number;
+  ttlMs?: number;
+}): GraphicsStabilityMode {
+  const filePath = getGpuFallbackFilePath(opts.userDataDir);
+  const state = readGpuFallbackState(filePath);
+  if (!state) return "normal";
+  const now = opts.now ?? Date.now();
+  const ttlMs = opts.ttlMs ?? GPU_FALLBACK_TTL_MS;
+  const expiredByVersion = state.appVersion !== opts.appVersion;
+  const expiredByAge = state.updatedAt <= 0 || now - state.updatedAt >= ttlMs;
+  if (expiredByVersion || expiredByAge) {
+    clearGpuFallbackFileBestEffort(filePath);
+    return "normal";
+  }
+  return normalizeStabilityMode(state.stabilityMode, state.disableHardwareAcceleration);
+}
+
+/**
  * Checks whether software rendering fallback should be enabled for this launch.
  * Auto-expires and cleans up the guard file when the app version changes or after 7 days.
  */
@@ -218,23 +282,12 @@ export function shouldDisableHardwareAcceleration(opts: {
   now?: number;
   ttlMs?: number;
 }): boolean {
-  const filePath = getGpuFallbackFilePath(opts.userDataDir);
-  const state = readGpuFallbackState(filePath);
-  if (!state) return false;
-  const now = opts.now ?? Date.now();
-  const ttlMs = opts.ttlMs ?? GPU_FALLBACK_TTL_MS;
-  const expiredByVersion = state.appVersion !== opts.appVersion;
-  const expiredByAge = state.updatedAt <= 0 || now - state.updatedAt >= ttlMs;
-  if (expiredByVersion || expiredByAge) {
-    clearGpuFallbackFileBestEffort(filePath);
-    return false;
-  }
-  return state.disableHardwareAcceleration;
+  return resolveStartupStabilityMode(opts) === "software";
 }
 
 /**
  * Records an abnormal GPU process crash timestamp. If `>= 2` crashes happen within 10 minutes
- * on the same app version, persists `{ disableHardwareAcceleration: true, appVersion, updatedAt }`.
+ * on the same app version, persists `{ disableHardwareAcceleration: true, stabilityMode: "software", ... }`.
  */
 export function recordGpuProcessCrash(opts: {
   userDataDir: string;
@@ -253,46 +306,126 @@ export function recordGpuProcessCrash(opts: {
   const existing = readGpuFallbackState(filePath);
   const sameVersion = existing && existing.appVersion === opts.appVersion;
   const existingWithinTtl = Boolean(sameVersion && existing.updatedAt > 0 && now - existing.updatedAt < ttlMs);
-  const wasEnabled = Boolean(existingWithinTtl && existing?.disableHardwareAcceleration);
+  const prevMode: GraphicsStabilityMode = existingWithinTtl
+    ? normalizeStabilityMode(existing?.stabilityMode, Boolean(existing?.disableHardwareAcceleration))
+    : "normal";
+  const wasEnabled = prevMode === "software";
 
   const priorTimestamps = sameVersion && existing?.recentCrashTimestamps ? existing.recentCrashTimestamps : [];
   const recentTimestamps = [...priorTimestamps, now].filter(
     (ts) => now - ts <= windowMs && ts <= now + CLOCK_SKEW_TOLERANCE_MS,
   );
+  const priorRendererTimestamps =
+    sameVersion && existing?.recentRendererCrashTimestamps ? existing.recentRendererCrashTimestamps : undefined;
 
   const fallbackEnabled = wasEnabled || recentTimestamps.length >= threshold;
+  const stabilityMode: GraphicsStabilityMode = fallbackEnabled ? "software" : prevMode;
   const newlyEnabled = !wasEnabled && fallbackEnabled;
   const persisted = writeGpuFallbackState(filePath, {
     disableHardwareAcceleration: fallbackEnabled,
+    stabilityMode,
     appVersion: opts.appVersion,
     updatedAt: now,
     recentCrashTimestamps: recentTimestamps,
+    ...(priorRendererTimestamps ? { recentRendererCrashTimestamps: priorRendererTimestamps } : {}),
   });
 
   return {
     crashCount: recentTimestamps.length,
     fallbackEnabled,
+    stabilityMode,
     newlyEnabled,
     persisted,
   };
 }
 
 /**
+ * Records an abnormal renderer process crash (`render-process-gone` with reason !== "clean-exit").
+ * Tiered escalation protects crash-prone machines (e.g. Windows virtual displays / legacy GPUs) while keeping
+ * healthy devices untouched:
+ * - >= 2 renderer crashes in 30m -> Stage 1 (`stabilized`: stable ANGLE D3D11 + disable occluded-window freeze)
+ * - >= 4 renderer crashes in 30m (or >= 2 crashes while already stabilized) -> Stage 2 (`software`: disableHardwareAcceleration)
+ */
+export function recordRendererProcessCrash(opts: {
+  userDataDir: string;
+  appVersion: string;
+  now?: number;
+  windowMs?: number;
+  stabilizeThreshold?: number;
+  softwareThreshold?: number;
+  ttlMs?: number;
+}): RendererCrashRecordResult {
+  const filePath = getGpuFallbackFilePath(opts.userDataDir);
+  const now = opts.now ?? Date.now();
+  const windowMs = opts.windowMs ?? RENDERER_CRASH_WINDOW_MS;
+  const stabilizeThreshold = opts.stabilizeThreshold ?? RENDERER_STABILIZE_THRESHOLD;
+  const softwareThreshold = opts.softwareThreshold ?? RENDERER_SOFTWARE_THRESHOLD;
+  const ttlMs = opts.ttlMs ?? GPU_FALLBACK_TTL_MS;
+
+  const existing = readGpuFallbackState(filePath);
+  const sameVersion = existing && existing.appVersion === opts.appVersion;
+  const existingWithinTtl = Boolean(sameVersion && existing.updatedAt > 0 && now - existing.updatedAt < ttlMs);
+  const prevMode: GraphicsStabilityMode = existingWithinTtl
+    ? normalizeStabilityMode(existing?.stabilityMode, Boolean(existing?.disableHardwareAcceleration))
+    : "normal";
+
+  const priorGpuTimestamps = sameVersion && existing?.recentCrashTimestamps ? existing.recentCrashTimestamps : undefined;
+  const priorRendererTimestamps =
+    sameVersion && existing?.recentRendererCrashTimestamps ? existing.recentRendererCrashTimestamps : [];
+  const recentRendererTimestamps = [...priorRendererTimestamps, now].filter(
+    (ts) => now - ts <= windowMs && ts <= now + CLOCK_SKEW_TOLERANCE_MS,
+  );
+
+  let nextMode: GraphicsStabilityMode = prevMode;
+  if (prevMode === "software" || recentRendererTimestamps.length >= softwareThreshold) {
+    nextMode = "software";
+  } else if (prevMode === "stabilized") {
+    // Already running in Stage 1 stabilized mode and still crashing repeatedly -> escalate to Stage 2 software fallback
+    const crashesSinceStabilize = recentRendererTimestamps.filter((ts) => ts > (existing?.updatedAt ?? 0)).length;
+    if (crashesSinceStabilize >= stabilizeThreshold) {
+      nextMode = "software";
+    }
+  } else if (recentRendererTimestamps.length >= stabilizeThreshold) {
+    nextMode = "stabilized";
+  }
+
+  const upgraded = nextMode !== prevMode;
+  const softwareFallback = nextMode === "software";
+  const persisted = writeGpuFallbackState(filePath, {
+    disableHardwareAcceleration: softwareFallback,
+    stabilityMode: nextMode,
+    appVersion: opts.appVersion,
+    updatedAt: upgraded ? now : (existingWithinTtl && existing?.updatedAt ? existing.updatedAt : now),
+    ...(priorGpuTimestamps ? { recentCrashTimestamps: priorGpuTimestamps } : {}),
+    recentRendererCrashTimestamps: recentRendererTimestamps,
+  });
+
+  return {
+    crashCount: recentRendererTimestamps.length,
+    stabilityMode: nextMode,
+    softwareFallback,
+    upgraded,
+    persisted,
+  };
+}
+
+/**
  * Must run at the very top of Electron `main.ts` BEFORE `app.whenReady()`.
- * Safely checks `gpu-fallback.json` in `userData` and disables hardware acceleration after repeated
- * GPU crashes. Otherwise relies on Chromium's tested default hardware acceleration & GPU blocklist
- * (avoiding forced experimental `--enable-zero-copy` / `--enable-gpu-rasterization` switches that
- * can trigger silent blank compositor IOSurfaces on macOS after wake or display changes).
+ * Safely checks `gpu-fallback.json` in `userData`:
+ * - `"normal"`: relies on Chromium's tested default hardware acceleration (zero extra switches).
+ * - `"stabilized"` (Stage 1): disables occluded-window freezing / renderer backgrounding and pins Windows ANGLE to D3D11.
+ * - `"software"` (Stage 2): calls `app.disableHardwareAcceleration()`.
+ * Auto-expires on app upgrade or after 7 days.
  */
 export function applyStartupHardwareAccelerationPolicy(
   appLike: StartupGpuAppLike,
-  opts?: { now?: number; ttlMs?: number },
-): { softwareFallback: boolean } {
-  let softwareFallback = false;
+  opts?: { now?: number; ttlMs?: number; platform?: NodeJS.Platform },
+): { softwareFallback: boolean; stabilityMode: GraphicsStabilityMode } {
+  let stabilityMode: GraphicsStabilityMode = "normal";
   try {
     const userDataDir = appLike.getPath("userData");
     const appVersion = appLike.getVersion();
-    softwareFallback = shouldDisableHardwareAcceleration({
+    stabilityMode = resolveStartupStabilityMode({
       userDataDir,
       appVersion,
       now: opts?.now,
@@ -300,20 +433,100 @@ export function applyStartupHardwareAccelerationPolicy(
     });
   } catch (err) {
     logDesktopDiagIfUnexpected("recovery.startup_gpu_policy_read", err);
-    softwareFallback = false;
+    stabilityMode = "normal";
   }
 
-  if (softwareFallback) {
+  if (stabilityMode === "software") {
     try {
       appLike.disableHardwareAcceleration();
-      console.warn("[desktop:recovery] Hardware acceleration disabled due to repeated GPU crashes on this version.");
+      console.warn("[desktop:recovery] Hardware acceleration disabled due to repeated GPU/renderer crashes on this version.");
     } catch (err) {
       logDesktopDiagIfUnexpected("recovery.disable_hardware_acceleration", err);
     }
-    return { softwareFallback: true };
+    return { softwareFallback: true, stabilityMode: "software" };
   }
 
-  return { softwareFallback: false };
+  if (stabilityMode === "stabilized") {
+    const plat = opts?.platform ?? process.platform;
+    try {
+      appLike.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
+      appLike.commandLine.appendSwitch("disable-renderer-backgrounding");
+      if (plat === "win32") {
+        appLike.commandLine.appendSwitch("use-angle", "d3d11");
+      }
+      console.warn("[desktop:recovery] Graphics stability mode (Stage 1) enabled after repeated renderer crashes.");
+    } catch (err) {
+      logDesktopDiagIfUnexpected("recovery.apply_stabilized_switches", err);
+    }
+    return { softwareFallback: false, stabilityMode: "stabilized" };
+  }
+
+  return { softwareFallback: false, stabilityMode: "normal" };
+}
+
+/**
+ * Deletes older `.dmp` minidump files in `dumpDir`, keeping only the newest `maxKeep` dumps so
+ * local crash diagnostics never grow unbounded on disk.
+ */
+export function pruneLocalCrashDumps(dumpDir: string, maxKeep = MAX_LOCAL_CRASH_DUMPS): number {
+  if (!dumpDir || !existsSync(dumpDir)) return 0;
+  try {
+    const entries = readdirSync(dumpDir)
+      .filter((name) => name.toLowerCase().endsWith(".dmp"))
+      .map((name) => {
+        const full = join(dumpDir, name);
+        let mtimeMs = 0;
+        try {
+          mtimeMs = statSync(full).mtimeMs;
+        } catch {
+          mtimeMs = 0;
+        }
+        return { full, mtimeMs };
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+    let deleted = 0;
+    for (const stale of entries.slice(Math.max(0, maxKeep))) {
+      try {
+        unlinkSync(stale.full);
+        deleted += 1;
+      } catch {
+        // Ignore locked dump files.
+      }
+    }
+    return deleted;
+  } catch (err) {
+    logDesktopDiagIfUnexpected("recovery.prune_crash_dumps", err);
+    return 0;
+  }
+}
+
+/**
+ * Enables local-only Crashpad minidumps (`uploadToServer: false`, zero network egress) and prunes
+ * older dumps beyond `maxKeep` (default 5) so any residual native renderer crash yields an exact stack trace.
+ */
+export function initOfflineCrashReporter(
+  reporter: CrashReporterLike,
+  opts?: { crashDumpsDir?: string; maxKeep?: number },
+): { started: boolean; pruned: number } {
+  let started = false;
+  try {
+    reporter.start({
+      productName: "Memento",
+      submitURL: "",
+      uploadToServer: false,
+      compress: true,
+    });
+    started = true;
+  } catch (err) {
+    logDesktopDiagIfUnexpected("recovery.crash_reporter_start", err);
+  }
+  let pruned = 0;
+  if (opts?.crashDumpsDir) {
+    pruned += pruneLocalCrashDumps(opts.crashDumpsDir, opts.maxKeep ?? MAX_LOCAL_CRASH_DUMPS);
+    pruned += pruneLocalCrashDumps(join(opts.crashDumpsDir, "reports"), opts.maxKeep ?? MAX_LOCAL_CRASH_DUMPS);
+    pruned += pruneLocalCrashDumps(join(opts.crashDumpsDir, "completed"), opts.maxKeep ?? MAX_LOCAL_CRASH_DUMPS);
+  }
+  return { started, pruned };
 }
 
 export interface GpuProcessGoneRecoveryDeps {
@@ -418,6 +631,9 @@ export interface RendererRecoveryDeps {
   isCurrentServerUrl: (url: string) => boolean;
   recoverWindowToCurrentServer: () => void;
   loadOfflinePage: () => Promise<void>;
+  /** Optional userData directory & app version to persist tiered stability mode after repeated renderer crashes. */
+  getUserDataDir?: () => string;
+  getAppVersion?: () => string;
   powerMonitor?: PowerMonitorLike | null;
   screen?: ScreenLike | null;
   invalidateWindow?: (w: BrowserWindow | undefined) => boolean;
@@ -697,13 +913,50 @@ export class RendererRecoveryController {
     if (this.disposed || this.deps.isQuitting()) return;
     if (!details || details.reason === "clean-exit") return;
 
+    let route = "";
+    try {
+      const rawUrl = !this.isWindowGone() ? (this.win.webContents.getURL() ?? "") : "";
+      if (rawUrl) route = new URL(rawUrl).pathname;
+    } catch {
+      route = "";
+    }
+    const visible = !this.win.isDestroyed() && this.win.isVisible() && !this.win.isMinimized();
+    const focused = visible && (typeof this.win.isFocused === "function" ? this.win.isFocused() : false);
+
+    let crashRecord: RendererCrashRecordResult | null = null;
+    if (this.deps.getUserDataDir && this.deps.getAppVersion) {
+      try {
+        crashRecord = recordRendererProcessCrash({
+          userDataDir: this.deps.getUserDataDir(),
+          appVersion: this.deps.getAppVersion(),
+          now: this.now(),
+        });
+      } catch (err) {
+        logDesktopDiagIfUnexpected("recovery.record_renderer_crash", err);
+      }
+    }
+
     logDesktopDiagIfUnexpected(
       "recovery.render_process_gone",
       new Error(`Renderer process gone: ${details.reason}`),
-      { reason: details.reason, exitCode: details.exitCode },
+      {
+        reason: details.reason,
+        exitCode: details.exitCode,
+        ...(route ? { route } : {}),
+        visible,
+        focused,
+        ...(crashRecord ? { crashesIn30m: crashRecord.crashCount, stabilityMode: crashRecord.stabilityMode } : {}),
+      },
       { windowMs: 0 },
     );
-    this.logRecovery(`render_process_gone reason=${details.reason} exitCode=${details.exitCode}`);
+    this.logRecovery(
+      `render_process_gone reason=${details.reason} exitCode=${details.exitCode}` +
+        `${route ? ` route=${route}` : ""} visible=${visible} focused=${focused}` +
+        `${crashRecord ? ` crashesIn30m=${crashRecord.crashCount} mode=${crashRecord.stabilityMode}` : ""}`,
+    );
+    if (crashRecord?.upgraded) {
+      this.logRecovery(`stability_mode_upgraded mode=${crashRecord.stabilityMode} nextLaunch=true`);
+    }
 
     this.lastMainFrameHttpStatus = null;
     this.cancelTransientNavigationTimers();

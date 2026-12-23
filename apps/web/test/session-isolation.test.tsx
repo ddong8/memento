@@ -49,6 +49,9 @@ vi.mock("@/lib/build-update", () => ({
   isChunkLoadError: () => false,
   recoverFromChunkError: async () => false,
   clearSwStaticCacheBeforeReload: () => {},
+  isNewBuildAvailable: () => false,
+  subscribeNewBuildAvailable: () => () => {},
+  applyPendingBuildUpdate: () => false,
 }));
 
 vi.mock("@/lib/auth-context", async (importOriginal) => {

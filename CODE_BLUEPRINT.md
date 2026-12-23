@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `detached-HEAD` · Commit: `a06cdd29` · Updated: `2026-12-23`
+> **Living Blueprint Auto-Generated** · Branch: `detached-HEAD` · Commit: `2b1f2b84` · Updated: `2026-12-23`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 407 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 425 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `a06cdd29` (2026-12-23): chore(studio): 升级 filmkit 镜像至 v5.0.0（SOTA 编剧室五大支柱）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ASK-ANY-ATTACHMENT`, `R-ASK-ESC-NO-STOP`, `R-LATEX-MATH`, `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-STATE-ACROSS-REPLICAS`
+- 最近改动 (Latest): `2b1f2b84` (2026-12-23): chore(studio): 升级 filmkit 镜像至 v5.1.0（清透白皙人像审美与局限提示词解绑）
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ASK-ANY-ATTACHMENT`, `R-ASK-ESC-NO-STOP`, `R-LATEX-MATH`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L773-L790 |
 | 9. Recent Architectural Evolutions | L792-L799 |
 | 10. Key Environment Variables & Configuration | L801-L813 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L815-L824 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L815-L823 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -791,12 +791,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `2b1f2b84` (2026-12-23): chore(studio): 升级 filmkit 镜像至 v5.1.0（清透白皙人像审美与局限提示词解绑）
 - `a06cdd29` (2026-12-23): chore(studio): 升级 filmkit 镜像至 v5.0.0（SOTA 编剧室五大支柱）
 - `88094c9f` (2026-12-23): refactor(ask): 移除输入区冗余语音输入按钮及 Web Speech 钩子，释放窄屏输入栏空间
 - `f88803ca` (2026-12-23): chore(k8s): 升级 filmkit 生产演播台镜像至 v4.9.5
 - `14c6cbd2` (2026-12-23): fix(web,mobile): 根治触屏 touch-target 层叠覆盖导致的大图放大偏右与箭头重叠，并补齐灯箱底部原生 TabBar 安全留白
 - `3b6f0674` (2026-12-23): fix(ask,mobile): 手机端输入框收紧 Agent 图标胶囊释放项目/模型空间，并根治额度弹窗与智能体运行浮窗重叠
-- `6ede1861` (2026-12-23): fix(ask): 手机端顶栏常驻展示 AI 工具实时额度徽标，避免隐藏至更多菜单
 
 ## 10. Key Environment Variables & Configuration
 
@@ -821,7 +821,6 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 - `88094c9f` refactor(ask): 移除输入区冗余语音输入按钮及 Web Speech 钩子，释放窄屏输入栏空间 → `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ASK-ANY-ATTACHMENT`, `R-ASK-ESC-NO-STOP`
 - `14c6cbd2` fix(web,mobile): 根治触屏 touch-target 层叠覆盖导致的大图放大偏右与箭头重叠，并补齐灯箱底部原生 TabBar 安全留白 → `R-LATEX-MATH`
-- `3b6f0674` fix(ask,mobile): 手机端输入框收紧 Agent 图标胶囊释放项目/模型空间，并根治额度弹窗与智能体运行浮窗重叠 → `F-ASK`, `R-ISLAND-CLEANUP`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-LATEX-MATH`, `S-RUN-STATE`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

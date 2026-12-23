@@ -4,6 +4,7 @@ import { Hono } from "hono";
 
 import { currentUser } from "../auth/current-user";
 import { cacheGet, cacheSet } from "../cache";
+import { searchKey } from "../services/cache-keys";
 import type { AppEnv } from "../context";
 import type { Db } from "../db/client";
 import { documents, documentSearch } from "../db/pulled/schema";
@@ -42,7 +43,7 @@ searchRoutes.get("/", async (c) => {
 
   const cleanQ = q.trim();
   const r = redis();
-  const cacheKey = `search:v2:${user.id}:${cleanQ.toLowerCase()}:${tool ?? ""}:${category ?? ""}:${deviceId ?? ""}:${days ?? ""}:${offset}:${limit}:${semantic ? 1 : 0}`;
+  const cacheKey = searchKey(user.id, cleanQ.toLowerCase(), tool, category, deviceId, days, offset, limit, semantic);
   const cached = await cacheGet(r, cacheKey);
   if (cached !== null) return c.json(cached);
 

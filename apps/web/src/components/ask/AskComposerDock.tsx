@@ -1,6 +1,6 @@
 "use client";
 
-import type { ChangeEventHandler, ClipboardEventHandler, ReactNode, RefObject } from "react";
+import { memo, type ChangeEventHandler, type ClipboardEventHandler, type ReactNode, type RefObject } from "react";
 import { AskComposer, type AskComposerHandle } from "@/components/ask/AskComposer";
 import type { DeviceSummary } from "@/lib/api-client";
 import type { ExecutionMode, Turn } from "@/lib/ask/turns";
@@ -37,7 +37,7 @@ export interface AskComposerDockProps {
   toolbarLeftSlot?: ReactNode;
 }
 
-export function AskComposerDock({
+export const AskComposerDock = memo(function AskComposerDock({
   composerRef,
   fileInputRef,
   initialValue,
@@ -109,4 +109,4 @@ export function AskComposerDock({
       />
     </>
   );
-}
+});

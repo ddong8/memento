@@ -4,7 +4,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { unzipSync } from "fflate";
 
-import type { UserRow } from "../auth/current-user";
+import { invalidateUserCache, type UserRow } from "../auth/current-user";
 import { loadSettings } from "../config";
 import { withoutNul, type Db } from "../db/client";
 import {
@@ -854,6 +854,7 @@ export async function runImport(db: Db, user: UserRow, zipBytes: Uint8Array): Pr
       }
     }
   });
+  if ((counts.user_settings ?? 0) > 0) invalidateUserCache(user.id);
 
   return { machine_id: fallbackMachineId, counts, warnings };
 }

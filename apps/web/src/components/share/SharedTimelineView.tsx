@@ -1,12 +1,13 @@
 "use client";
 
+import { memo } from "react";
 import { Chip } from "@/components/aurora/primitives";
 import { ChatBubble } from "@/components/viewers/ConversationViewer";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import { fmt, useI18n } from "@/lib/i18n";
 import type { TimelineData } from "./types";
 
-export function SharedTimelineView({ data }: { data: TimelineData }) {
+export const SharedTimelineView = memo(function SharedTimelineView({ data }: { data: TimelineData }) {
   const { t, locale } = useI18n();
   const s = t.share;
 
@@ -76,4 +77,4 @@ export function SharedTimelineView({ data }: { data: TimelineData }) {
       ))}
     </div>
   );
-}
+});

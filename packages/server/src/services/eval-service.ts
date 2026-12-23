@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
-import type { UserRow } from "../auth/current-user";
+import { invalidateUserCache, type UserRow } from "../auth/current-user";
 import type { Settings } from "../config";
 import { withoutNul, type Db } from "../db/client";
 import { documents, evalCases, evalRuns, sessionReviews, skills, userMemories, users } from "../db/pulled/schema";
@@ -777,6 +777,7 @@ export async function applyRetrievalTuning(
       .update(users)
       .set({ proactiveSettings: withoutNul(curSettings), updatedAt: new Date().toISOString() })
       .where(eq(users.id, user.id));
+    invalidateUserCache(user.id);
   }
   return { action: res.action, kwWeight: res.tuning.kwWeight, semWeight: res.tuning.semWeight };
 }

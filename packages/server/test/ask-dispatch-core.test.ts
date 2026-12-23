@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { invalidateUserCache } from "../src/auth/current-user";
 import { createAccessToken } from "../src/auth/jwt";
 import { askConversations, deviceTasks, documents, machines, tools, users } from "../src/db/pulled/schema";
 import { markUsageLimit, usageLimitMessage } from "../src/services/agent-limits";
@@ -177,6 +178,7 @@ describe.skipIf(!TEST_DB)("ask precheck, routes, cascade, resume/compact, and en
       .update(users)
       .set({ llmSettings: { custom_enabled: false, base_url: "https://llm.example/v1", model: "m", api_key: "k" } })
       .where(eq(users.id, user.id));
+    invalidateUserCache(user.id);
     const r2 = await ctx.app.request("/api/ask", json({ question: "今天做了什么", execution_mode: "ai" }, auth));
     expect(r2.status).toBe(503);
 
@@ -185,6 +187,7 @@ describe.skipIf(!TEST_DB)("ask precheck, routes, cascade, resume/compact, and en
       .update(users)
       .set({ llmSettings: { custom_enabled: true, base_url: "https://llm.example/v1", model: "m", api_key: "k" } })
       .where(eq(users.id, user.id));
+    invalidateUserCache(user.id);
     vi.spyOn(askRuns, "start").mockResolvedValue({
       stream: async function* () {
         yield 'data: {"type":"done"}\n\n';
@@ -194,6 +197,7 @@ describe.skipIf(!TEST_DB)("ask precheck, routes, cascade, resume/compact, and en
     expect(r3.status).toBe(200);
 
     await ctx.db.update(users).set({ llmSettings: {} }).where(eq(users.id, user.id));
+    invalidateUserCache(user.id);
   });
 
   it("GET /api/ask/conversations/recent-active wins over :conv_id and returns active run summary without DB turns", async () => {

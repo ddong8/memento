@@ -13,6 +13,7 @@ import {
   NATIVE_TOKEN_KEYCHAIN_KEY,
   pickOptimisticStandaloneRoute,
   refreshStoredToken,
+  resolvePostSignOutServer,
   ROUTE_UPGRADE_POLL_INTERVAL_MS,
   runColdStartBackgroundTasks,
   runForegroundResumePipeline,
@@ -186,6 +187,8 @@ interface Session {
   pairingBusy: boolean;
   pairingError: string | null;
   token: string | null;
+  /** Epoch ms when the current token was freshly obtained via login, pairing, or refresh (0 on unrefreshed cold start). */
+  tokenUpdatedAt: number;
   signIn(server: string, email: string, password: string): Promise<void>;
   signInWithToken(server: string, token: string): Promise<void>;
   pairFromUrl(rawUrl: string): Promise<void>;
@@ -212,11 +215,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [pairingBusy, setPairingBusy] = useState(false);
   const [pairingError, setPairingError] = useState<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
+  const [tokenUpdatedAt, setTokenUpdatedAt] = useState(0);
   const handledPairCodesRef = useRef<Set<string>>(new Set());
   const tokenRef = useRef<string | null>(null);
   tokenRef.current = token;
+  const serverRef = useRef<string>(DEFAULT_SERVER);
+  serverRef.current = server;
   const apiBaseRef = useRef<string>(DEFAULT_SERVER);
   apiBaseRef.current = apiBase;
+  const routeModeRef = useRef<RouteMode>("cloud");
+  routeModeRef.current = routeMode;
   const profileRef = useRef<StandaloneProfile | null>(null);
   profileRef.current = standaloneProfile;
   const lastTokenRefreshAtRef = useRef<number>(0);
@@ -305,10 +313,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           await SecureStore.setItemAsync(SERVER_KEY, resolved.webOrigin).catch(() => {});
         },
         onTokenRefreshed: async (targetApi, freshToken) => {
-          lastTokenRefreshAtRef.current = Date.now();
+          const now = Date.now();
+          lastTokenRefreshAtRef.current = now;
           await SecureStore.setItemAsync(TOKEN_KEY, freshToken);
           await syncCredentialsToNative(targetApi, freshToken, { triggerSync: true });
           tokenRef.current = freshToken;
+          setTokenUpdatedAt(now);
           setToken(freshToken);
         },
         onTokenKept: async (targetApi, keptToken) => {
@@ -337,43 +347,57 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return resolved;
   }, []);
 
-  const signOut = useCallback(
-    async (opts: SignOutOptions = {}) => {
-      const preserveStandalone = opts.preserveStandaloneProfile === true;
-      try {
-        const [storedToken, pushTok] = await Promise.all([
-          SecureStore.getItemAsync(TOKEN_KEY),
-          SecureStore.getItemAsync(PUSH_TOKEN_KEY),
-        ]);
-        if (storedToken && pushTok) {
-          await unregisterPushTokenFromServer(apiBaseRef.current, storedToken, pushTok);
-        }
-      } catch (err) {
-        logMobileDiagIfUnexpected("session.signout_unregister_push", err);
+  const signOut = useCallback(async (opts: SignOutOptions = {}) => {
+    const preserveStandalone = opts.preserveStandaloneProfile === true;
+    try {
+      const [storedToken, pushTok] = await Promise.all([
+        SecureStore.getItemAsync(TOKEN_KEY),
+        SecureStore.getItemAsync(PUSH_TOKEN_KEY),
+      ]);
+      if (storedToken && pushTok) {
+        await unregisterPushTokenFromServer(apiBaseRef.current, storedToken, pushTok);
       }
-      const deletions: Array<Promise<void>> = [
-        SecureStore.deleteItemAsync(TOKEN_KEY),
-        SecureStore.deleteItemAsync(PUSH_TOKEN_KEY),
-        clearLocalSnapshots(),
-      ];
-      if (!preserveStandalone) {
-        deletions.push(SecureStore.deleteItemAsync(STANDALONE_PROFILE_KEY));
+    } catch (err) {
+      logMobileDiagIfUnexpected("session.signout_unregister_push", err);
+    }
+    const { nextServer, shouldResetStoredServer } = resolvePostSignOutServer({
+      preserveStandaloneProfile: preserveStandalone,
+      currentServer: serverRef.current,
+      routeMode: routeModeRef.current,
+      standaloneProfile: profileRef.current,
+      defaultServer: DEFAULT_SERVER,
+    });
+    const storageOps: Array<Promise<void>> = [
+      SecureStore.deleteItemAsync(TOKEN_KEY),
+      SecureStore.deleteItemAsync(PUSH_TOKEN_KEY),
+      clearLocalSnapshots(),
+    ];
+    if (!preserveStandalone) {
+      storageOps.push(SecureStore.deleteItemAsync(STANDALONE_PROFILE_KEY));
+      if (shouldResetStoredServer) {
+        storageOps.push(SecureStore.setItemAsync(SERVER_KEY, nextServer));
       }
-      await Promise.all(deletions);
-      lastTokenRefreshAtRef.current = 0;
-      if (preserveStandalone) {
-        await syncCredentialsToNative(apiBaseRef.current, null);
-      } else {
-        await syncCredentialsToNative(DEFAULT_SERVER, null);
-        setStandaloneProfile(null);
-        setCustomApiBase(null);
-        setRouteMode("cloud");
-        setApiBase(server);
-      }
-      setToken(null);
-    },
-    [server],
-  );
+    }
+    await Promise.all(storageOps);
+    lastTokenRefreshAtRef.current = 0;
+    tokenRef.current = null;
+    if (preserveStandalone) {
+      await syncCredentialsToNative(apiBaseRef.current, null);
+    } else {
+      await syncCredentialsToNative(nextServer, null);
+      profileRef.current = null;
+      serverRef.current = nextServer;
+      apiBaseRef.current = nextServer;
+      routeModeRef.current = "cloud";
+      setStandaloneProfile(null);
+      setCustomApiBase(null);
+      setRouteMode("cloud");
+      setServer(nextServer);
+      setApiBase(nextServer);
+    }
+    setTokenUpdatedAt(0);
+    setToken(null);
+  }, []);
 
   const expireAuthSession = useCallback(() => signOut({ preserveStandaloneProfile: true }), [signOut]);
   expireAuthSessionRef.current = expireAuthSession;
@@ -397,9 +421,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           return tokenRef.current;
         }
         if (outcome.kind === "refreshed") {
-          lastTokenRefreshAtRef.current = Date.now();
+          const now = Date.now();
+          lastTokenRefreshAtRef.current = now;
           await SecureStore.setItemAsync(TOKEN_KEY, outcome.token);
           await syncCredentialsToNative(activeApi, outcome.token, { triggerSync: true });
+          tokenRef.current = outcome.token;
+          setTokenUpdatedAt(now);
           setToken(outcome.token);
           return outcome.token;
         }
@@ -540,13 +567,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         SecureStore.setItemAsync(STANDALONE_PROFILE_KEY, JSON.stringify(profile)),
       ]);
       await syncCredentialsToNative(route.apiBase, accessToken, { triggerSync: true });
-      lastTokenRefreshAtRef.current = Date.now();
+      const now = Date.now();
+      lastTokenRefreshAtRef.current = now;
+      profileRef.current = profile;
+      serverRef.current = route.webOrigin;
       apiBaseRef.current = route.apiBase;
+      routeModeRef.current = route.mode;
+      tokenRef.current = accessToken;
       setStandaloneProfile(profile);
       setServer(route.webOrigin);
       setApiBase(route.apiBase);
       setCustomApiBase(route.customApiBase);
       setRouteMode(route.mode);
+      setTokenUpdatedAt(now);
       setToken(accessToken);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "连接单机桌面失败";
@@ -624,13 +657,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       SecureStore.deleteItemAsync(STANDALONE_PROFILE_KEY),
     ]);
     await syncCredentialsToNative(base, access_token, { triggerSync: true });
-    lastTokenRefreshAtRef.current = Date.now();
+    const now = Date.now();
+    lastTokenRefreshAtRef.current = now;
+    profileRef.current = null;
+    serverRef.current = base;
     apiBaseRef.current = base;
+    routeModeRef.current = "cloud";
+    tokenRef.current = access_token;
     setStandaloneProfile(null);
     setCustomApiBase(null);
     setRouteMode("cloud");
     setServer(base);
     setApiBase(base);
+    setTokenUpdatedAt(now);
     setToken(access_token);
   }, []);
 
@@ -642,19 +681,29 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       SecureStore.deleteItemAsync(STANDALONE_PROFILE_KEY),
     ]);
     await syncCredentialsToNative(base, accessToken, { triggerSync: true });
-    lastTokenRefreshAtRef.current = Date.now();
+    const now = Date.now();
+    lastTokenRefreshAtRef.current = now;
+    profileRef.current = null;
+    serverRef.current = base;
     apiBaseRef.current = base;
+    routeModeRef.current = "cloud";
+    tokenRef.current = accessToken;
     setStandaloneProfile(null);
     setCustomApiBase(null);
     setRouteMode("cloud");
     setServer(base);
     setApiBase(base);
+    setTokenUpdatedAt(now);
     setToken(accessToken);
   }, []);
 
   const switchServer = useCallback(async (newServerUrl: string, resetAuth = true) => {
     const base = (newServerUrl.trim() || DEFAULT_SERVER).replace(/\/+$/, "");
     await SecureStore.deleteItemAsync(STANDALONE_PROFILE_KEY);
+    profileRef.current = null;
+    serverRef.current = base;
+    apiBaseRef.current = base;
+    routeModeRef.current = "cloud";
     setStandaloneProfile(null);
     setCustomApiBase(null);
     setRouteMode("cloud");
@@ -666,8 +715,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         clearLocalSnapshots(),
       ]);
       await syncCredentialsToNative(base, null);
+      tokenRef.current = null;
       setServer(base);
       setApiBase(base);
+      setTokenUpdatedAt(0);
       setToken(null);
     } else {
       await SecureStore.setItemAsync(SERVER_KEY, base);
@@ -708,6 +759,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       pairingBusy,
       pairingError,
       token,
+      tokenUpdatedAt,
       signIn,
       signInWithToken,
       pairFromUrl,
@@ -730,6 +782,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       pairingBusy,
       pairingError,
       token,
+      tokenUpdatedAt,
       signIn,
       signInWithToken,
       pairFromUrl,

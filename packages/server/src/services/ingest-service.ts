@@ -6,6 +6,20 @@ import { and, eq, isNull, like, or, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
 import { cacheDeletePrefixes } from "../cache";
+import {
+  dailyDatesPrefix,
+  dailyDetailPrefix,
+  dashboardPrefix,
+  devicesStatsPrefix,
+  memoryStatsPrefix,
+  projectBlueprintPrefix,
+  projectConvPrefix,
+  projectDetailPrefix,
+  projectsListPrefix,
+  projectTimelinePrefix,
+  searchPrefix,
+  userBlueprintKey,
+} from "./cache-keys";
 import type { Db } from "../db/client";
 import { conversationMessages, documents, documentVersions, projects, syncState, tools } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
@@ -1290,28 +1304,35 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
 
   // Collect user cache prefixes to invalidate post-commit
   if (userId) {
+    const machineAssigned = Boolean(!created && machUuid && !existing.machineId);
     const prefixes = [
-      `daily:detail:${userId}:`,
-      `daily:dates:${userId}:`,
-      `dashboard:${userId}:`,
-      `memory:stats:${userId}:`,
-      `devices:stats:${userId}:`,
-      `projects:list:${userId}:`,
-      `projects:list:v2:${userId}:`,
-      `search:${userId}:`,
+      dailyDetailPrefix(userId),
+      dailyDatesPrefix(userId),
+      dashboardPrefix(userId),
+      memoryStatsPrefix(userId),
+      projectsListPrefix(userId),
+      searchPrefix(userId),
     ];
+    // Pure delta/content updates to an existing doc do not alter per-machine document counts or tool sets;
+    // avoid busting devices:stats (which triggers expensive GROUP BY machine_id, tool_id) unless counts/tools can change.
+    if (created || category === "discovery" || machineAssigned) {
+      prefixes.push(devicesStatsPrefix(userId));
+    }
     if (finalProjectId) {
       prefixes.push(
-        `project:conv:${userId}:${finalProjectId}:`,
-        `project:conv:v2:${userId}:${finalProjectId}:`,
-        `project:conv:v3:${userId}:${finalProjectId}:`,
-        `project:blueprint:${userId}:${finalProjectId}:`,
-        `project:detail:${userId}:${finalProjectId}:`,
-        `project:timeline:${userId}:${finalProjectId}:`,
+        projectConvPrefix(userId, finalProjectId),
+        projectBlueprintPrefix(userId, finalProjectId),
+        projectDetailPrefix(userId, finalProjectId),
+        projectTimelinePrefix(userId, finalProjectId),
       );
     }
     if (["CODE_BLUEPRINT.md", "PROJECT_BLUEPRINT.md", "BUSINESS_BLUEPRINT.md"].some((f) => relativePath.endsWith(f))) {
-      prefixes.push(`project:blueprint:${userId}:`, `project:conv:v3:${userId}:`, `project:detail:${userId}:`, `user:blueprint:v4:${userId}`);
+      prefixes.push(
+        projectBlueprintPrefix(userId),
+        projectConvPrefix(userId),
+        projectDetailPrefix(userId),
+        userBlueprintKey(userId),
+      );
     }
     for (const p of prefixes) fx.cachePrefixes.add(p);
   }

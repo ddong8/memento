@@ -2,7 +2,7 @@
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 
-import { currentUser } from "../auth/current-user";
+import { currentUser, invalidateUserCache } from "../auth/current-user";
 import type { AppEnv } from "../context";
 import { withoutNul } from "../db/client";
 import { users } from "../db/pulled/schema";
@@ -58,6 +58,7 @@ proactiveRoutes.put("/settings", async (c) => {
       body.auto_tune_retrieval !== undefined ? Boolean(body.auto_tune_retrieval) : current.auto_tune_retrieval !== false,
   };
   await db.update(users).set({ proactiveSettings: withoutNul(merged) }).where(eq(users.id, user.id));
+  invalidateUserCache(user.id);
   return c.json({ status: "ok", settings: merged });
 });
 

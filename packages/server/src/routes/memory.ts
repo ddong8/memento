@@ -7,6 +7,7 @@ import { Hono } from "hono";
 
 import { currentUser } from "../auth/current-user";
 import { cacheDeletePrefix, cacheGet, cacheSet } from "../cache";
+import { semanticKey } from "../services/cache-keys";
 import type { AppEnv, Deps } from "../context";
 import { withoutNul } from "../db/client";
 import {
@@ -369,7 +370,7 @@ memoryRoutes.get("/semantic", async (c) => {
   const embTag = isEmbeddingConfigured(embSettings) ? `${embSettings.embeddingProvider}:${embSettings.embeddingModel}` : "off";
   const rerankTag = isRerankConfigured(rrSettings) ? `${rrSettings.rerankModel || "on"}:${rrSettings.rerankCandidates}` : "off";
   const tuningTag = `${tuning.kwWeight.toFixed(2)}_${tuning.semWeight.toFixed(2)}`;
-  const cacheKey = `semantic:v6:${user.id}:${cleanQ}:${limit}:${toolFilter || ""}:${days || ""}:${maxTokens}:${embTag}:${rerankTag}:${tuningTag}`;
+  const cacheKey = semanticKey(user.id, cleanQ, limit, toolFilter, days, maxTokens, embTag, rerankTag, tuningTag);
   const cached = await cacheGet(redis, cacheKey);
   if (cached != null) return c.json(cached);
 

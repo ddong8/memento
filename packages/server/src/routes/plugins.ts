@@ -2,7 +2,7 @@
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 
-import { currentUser } from "../auth/current-user";
+import { currentUser, invalidateUserCache } from "../auth/current-user";
 import type { AppEnv } from "../context";
 import { withoutNul } from "../db/client";
 import { users } from "../db/pulled/schema";
@@ -71,6 +71,7 @@ pluginRoutes.post("/:pluginId/install", async (c) => {
     .set({ pluginSettings: withoutNul(allSettings) })
     .where(eq(users.id, user.id))
     .returning();
+  invalidateUserCache(user.id);
   return c.json(getUserPluginsPayload(settings, updated ?? { ...user, pluginSettings: allSettings }));
 });
 
@@ -107,6 +108,7 @@ pluginRoutes.patch("/:pluginId/config", async (c) => {
     .set({ pluginSettings: withoutNul(allSettings) })
     .where(eq(users.id, user.id))
     .returning();
+  invalidateUserCache(user.id);
   return c.json(getUserPluginsPayload(settings, updated ?? { ...user, pluginSettings: allSettings }));
 });
 

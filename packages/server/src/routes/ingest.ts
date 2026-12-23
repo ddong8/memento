@@ -7,6 +7,7 @@ import type { Redis } from "ioredis";
 
 import { cacheDeletePrefixes } from "../cache";
 import { verifyCollectorToken } from "../auth/current-user";
+import { dashboardPrefix, devicesListPrefix, devicesStatsPrefix, projectsListPrefix, toolsListPrefix } from "../services/cache-keys";
 import { isTrustedProxyIp, normalizeIp } from "../client-ip";
 import { loadSettings } from "../config";
 import type { AppEnv } from "../context";
@@ -405,12 +406,11 @@ ingestRoutes.post("/discovery", async (c) => {
       userId: user.id,
     });
     const bustPrefixes = [
-      `devices:list:${user.id}:`,
-      `devices:stats:${user.id}:`,
-      `tools:list:${user.id}:`,
-      `projects:list:${user.id}:`,
-      `projects:list:v2:${user.id}:`,
-      `dashboard:${user.id}:`,
+      devicesListPrefix(user.id),
+      devicesStatsPrefix(user.id),
+      toolsListPrefix(user.id),
+      projectsListPrefix(user.id),
+      dashboardPrefix(user.id),
     ];
     await cacheDeletePrefixes(r, bustPrefixes).catch((diagErr) => {
       logServerDiagIfUnexpected("ingest.discovery.cacheBust", diagErr);

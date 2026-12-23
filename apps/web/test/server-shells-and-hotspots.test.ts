@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import MarkdownViewer, {
@@ -25,7 +25,6 @@ const SERVER_SHELL_PAGES = [
   "app/tasks/page.tsx",
   "app/projects/page.tsx",
   "app/daily/page.tsx",
-  "app/search/page.tsx",
   "app/app/page.tsx",
   "app/inbox/page.tsx",
 ] as const;
@@ -38,6 +37,12 @@ describe("Core pages Server Component shells & hotspot component facades", () =>
       expect(source, `${rel} must export Next.js metadata`).toMatch(/export const metadata\s*:\s*Metadata/);
       expect(source, `${rel} must wrap client view in Suspense`).toContain("<Suspense");
     }
+
+    const searchPageSrc = readFileSync(join(SRC_ROOT, "app/search/page.tsx"), "utf8");
+    expect(searchPageSrc).not.toMatch(/^\s*["']use client["']/m);
+    expect(searchPageSrc).toMatch(/export const metadata\s*:\s*Metadata/);
+    expect(searchPageSrc).toContain("redirect(");
+    expect(existsSync(join(SRC_ROOT, "app/search/SearchClient.tsx"))).toBe(false);
   });
 
   it("keeps MarkdownViewer and AgentQuotaPopover facades under 500 lines with full exports preserved", () => {

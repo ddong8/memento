@@ -269,10 +269,10 @@ export async function withPending(
   db: Db,
   docId: string,
   content: string | null | undefined,
-  opts?: { category?: string | null; redis?: Redis | null },
+  opts?: { category?: string | null; redis?: Redis | null; skipHint?: boolean },
 ): Promise<string | null> {
   if (opts?.category && opts.category !== "conversation") return content ?? null;
-  if (!(await mightHavePendingDeltas(db, docId, opts?.redis))) return content ?? null;
+  if (!opts?.skipHint && !(await mightHavePendingDeltas(db, docId, opts?.redis))) return content ?? null;
   const deltas = await pendingSizes(db, docId);
   if (!deltas.length) {
     localStagedDocs.delete(docId);

@@ -321,7 +321,7 @@ export function AskMessageList({
       cancelAnimationFrame(raf);
       ro.disconnect();
     };
-  }, [chatScrollRef, commitViewportMetrics, activeConversationId, visibleSlice.length]);
+  }, [chatScrollRef, commitViewportMetrics, activeConversationId]);
 
   const turnHeights = useMemo(() => {
     return visibleSlice.map((turn, offset) => {
@@ -417,47 +417,17 @@ export function AskMessageList({
     commitViewportMetrics,
   ]);
 
-  const handleTurnMeasure = useCallback(
-    (key: string, globalIndex: number, measuredHeight: number, el: HTMLDivElement) => {
-      const cache = measuredHeightsRef.current;
-      const prevMeasured = cache.get(key);
-      if (prevMeasured !== undefined && Math.abs(prevMeasured - measuredHeight) < 1) return;
-
-      const localIdx = globalIndex - visibleTurnStart;
-      const prevHeight =
-        prevMeasured ??
-        (localIdx >= 0 && localIdx < visibleSlice.length
-          ? estimateTurnHeight(visibleSlice[localIdx]!)
-          : measuredHeight);
-      const delta = measuredHeight - prevHeight;
-      cache.set(key, measuredHeight);
-
-      // Anchor scrollTop when a row above the viewport grows/shrinks while user is scrolled up
-      const scrollEl = chatScrollRef.current;
-      if (
-        scrollEl &&
-        Math.abs(delta) >= 2 &&
-        userScrolledAwayRef.current &&
-        !pendingPrependAnchorRef.current &&
-        !isUserInteractingRef.current
-      ) {
-        const scrollTopRect = scrollEl.getBoundingClientRect().top;
-        const rowTopRect = el.getBoundingClientRect().top;
-        if (rowTopRect < scrollTopRect) {
-          scrollEl.scrollTop = Math.max(0, scrollEl.scrollTop + delta);
-        }
-      }
-
-      if (visibleSlice.length >= VIRTUALIZE_TURN_THRESHOLD && !heightRevisionPendingRef.current) {
-        heightRevisionPendingRef.current = true;
-        heightRevisionRafRef.current = requestAnimationFrame(() => {
-          heightRevisionPendingRef.current = false;
-          heightRevisionRafRef.current = 0;
-          setMeasuredState({ convId: activeConversationId, heights: new Map(measuredHeightsRef.current) });
-        });
-      }
-    },
-    [
+  const measureCtxRef = useRef({
+    activeConversationId,
+    visibleTurnStart,
+    visibleSlice,
+    chatScrollRef,
+    userScrolledAwayRef,
+    pendingPrependAnchorRef,
+    isUserInteractingRef,
+  });
+  useLayoutEffect(() => {
+    measureCtxRef.current = {
       activeConversationId,
       visibleTurnStart,
       visibleSlice,
@@ -465,15 +435,11 @@ export function AskMessageList({
       userScrolledAwayRef,
       pendingPrependAnchorRef,
       isUserInteractingRef,
-    ],
-  );
-
-  const handleTurnMeasureRef = useRef(handleTurnMeasure);
-  useLayoutEffect(() => {
-    handleTurnMeasureRef.current = handleTurnMeasure;
+    };
   });
 
-  // Single shared ResizeObserver for all mounted turn rows in this list (eliminates N*2 observers).
+  // Single shared ResizeObserver for all mounted turn rows in this list (eliminates N*2 observers
+  // and enforces strict two-phase read-then-write batching to prevent layout thrashing).
   const slotMetaMapRef = useRef<Map<Element, ObservedSlotMeta>>(new Map());
   const sharedRowObserverRef = useRef<ResizeObserver | null>(null);
 
@@ -481,6 +447,22 @@ export function AskMessageList({
     if (typeof ResizeObserver === "undefined") return null;
     if (!sharedRowObserverRef.current) {
       sharedRowObserverRef.current = new ResizeObserver((entries) => {
+        const ctx = measureCtxRef.current;
+        const cache = measuredHeightsRef.current;
+        const scrollEl = ctx.chatScrollRef.current;
+        const canAnchorScroll = Boolean(
+          scrollEl &&
+            ctx.userScrolledAwayRef.current &&
+            !ctx.pendingPrependAnchorRef.current &&
+            !ctx.isUserInteractingRef.current,
+        );
+
+        // Phase 1 (reads only): collect entry sizes, compute height deltas & total scrollDelta
+        let scrollTopRect: number | null = null;
+        let totalScrollDelta = 0;
+        let heightsChanged = false;
+        const intrinsicWrites: Array<{ rowEl: HTMLElement; height: number }> = [];
+
         for (const entry of entries) {
           const el = entry.target as HTMLDivElement;
           const meta = slotMetaMapRef.current.get(el);
@@ -491,13 +473,59 @@ export function AskMessageList({
             el.getBoundingClientRect().height ??
             0;
           const rounded = Math.round(raw);
-          if (rounded > 0) {
-            handleTurnMeasureRef.current(meta.turnKey, meta.turnIndex, rounded, el);
-            if (meta.applyIntrinsicHeight && rounded > 20) {
-              const rowEl = el.firstElementChild as HTMLElement | null;
-              if (rowEl) rowEl.style.containIntrinsicBlockSize = `${rounded}px`;
+          if (rounded <= 0) continue;
+
+          const prevMeasured = cache.get(meta.turnKey);
+          if (prevMeasured === undefined || Math.abs(prevMeasured - rounded) >= 1) {
+            const localIdx = meta.turnIndex - ctx.visibleTurnStart;
+            const prevHeight =
+              prevMeasured ??
+              (localIdx >= 0 && localIdx < ctx.visibleSlice.length
+                ? estimateTurnHeight(ctx.visibleSlice[localIdx]!)
+                : rounded);
+            const delta = rounded - prevHeight;
+            cache.set(meta.turnKey, rounded);
+            heightsChanged = true;
+
+            if (canAnchorScroll && scrollEl && Math.abs(delta) >= 2) {
+              if (scrollTopRect === null) {
+                scrollTopRect = scrollEl.getBoundingClientRect().top;
+              }
+              if (el.getBoundingClientRect().top < scrollTopRect) {
+                totalScrollDelta += delta;
+              }
             }
           }
+
+          if (meta.applyIntrinsicHeight && rounded > 20) {
+            const rowEl = el.firstElementChild as HTMLElement | null;
+            if (rowEl) {
+              intrinsicWrites.push({ rowEl, height: rounded });
+            }
+          }
+        }
+
+        // Phase 2 (writes only): apply containIntrinsicBlockSize styles and a single scrollTop compensation
+        for (const { rowEl, height } of intrinsicWrites) {
+          const nextValue = `${height}px`;
+          if (rowEl.style.containIntrinsicBlockSize !== nextValue) {
+            rowEl.style.containIntrinsicBlockSize = nextValue;
+          }
+        }
+        if (scrollEl && Math.abs(totalScrollDelta) >= 2) {
+          scrollEl.scrollTop = Math.max(0, scrollEl.scrollTop + totalScrollDelta);
+        }
+
+        if (heightsChanged && ctx.visibleSlice.length >= VIRTUALIZE_TURN_THRESHOLD && !heightRevisionPendingRef.current) {
+          heightRevisionPendingRef.current = true;
+          heightRevisionRafRef.current = requestAnimationFrame(() => {
+            heightRevisionPendingRef.current = false;
+            heightRevisionRafRef.current = 0;
+            setMeasuredState({
+              convId: measureCtxRef.current.activeConversationId,
+              heights: new Map(measuredHeightsRef.current),
+            });
+          });
         }
       });
     }
@@ -506,14 +534,6 @@ export function AskMessageList({
 
   const observeSlot = useCallback(
     (el: HTMLDivElement, meta: ObservedSlotMeta) => {
-      const initial = Math.round(el.getBoundingClientRect().height || el.offsetHeight || 0);
-      if (initial > 0) {
-        handleTurnMeasureRef.current(meta.turnKey, meta.turnIndex, initial, el);
-        if (meta.applyIntrinsicHeight && initial > 20) {
-          const rowEl = el.firstElementChild as HTMLElement | null;
-          if (rowEl) rowEl.style.containIntrinsicBlockSize = `${initial}px`;
-        }
-      }
       const alreadyTracked = slotMetaMapRef.current.has(el);
       slotMetaMapRef.current.set(el, meta);
       if (!alreadyTracked) {

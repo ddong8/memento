@@ -3,8 +3,9 @@
 import { and, desc, eq, inArray, isNotNull, isNull, like, or, sql, type SQL } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
-import type { UserRow } from "../auth/current-user";
-import { cacheDeletePrefix } from "../cache";
+import { invalidateUserCache, type UserRow } from "../auth/current-user";
+import { cacheDeletePrefixes } from "../cache";
+import { exclusionInvalidationPrefixes } from "./cache-keys";
 import type { Db } from "../db/client";
 import {
   accessLogs,
@@ -278,6 +279,9 @@ export async function addExclusion(db: Db, userId: string, name: string): Promis
     const next = { ...cs, excluded_projects: [...items, entry] };
     await tx.update(users).set({ collectSettings: next }).where(eq(users.id, userId));
     return entry;
+  }).then((entry) => {
+    invalidateUserCache(userId);
+    return entry;
   });
 }
 
@@ -305,23 +309,14 @@ export async function updateExclusionEntry(
       await tx.update(users).set({ collectSettings: { ...cs, excluded_projects: items } }).where(eq(users.id, userId));
     }
     return target;
+  }).then((target) => {
+    if (target) invalidateUserCache(userId);
+    return target;
   });
 }
 
 export async function invalidateExclusionCaches(redis: Redis | null, userId: string): Promise<void> {
-  const prefixes = [
-    "projects:list:",
-    "projects:list:v2:",
-    "project:conv:",
-    "project:conv:v3:",
-    "project:timeline:",
-    "profile_content:",
-    "profile_injection:",
-    "skills_injection:",
-    "memory:resonance:",
-    "learning:check:",
-  ];
-  for (const p of prefixes) await cacheDeletePrefix(redis, `${p}${userId}`);
+  await cacheDeletePrefixes(redis, exclusionInvalidationPrefixes(userId));
 }
 
 export async function purgeExclusion(
@@ -471,6 +466,7 @@ export async function purgeExclusion(
     }
     await tx.update(users).set({ collectSettings: { ...cs, excluded_projects: items } }).where(eq(users.id, user.id));
   });
+  invalidateUserCache(user.id);
 
   await invalidateExclusionCaches(redis, user.id);
   return counts;
@@ -524,7 +520,10 @@ export async function restoreExclusion(db: Db, redis: Redis | null, user: Pick<U
       .where(and(eq(syncState.excludedProject, key), sql`${syncState.machineId} IN (SELECT id FROM machines WHERE user_id = ${user.id}::uuid)`));
     return found;
   });
-  if (entry) await invalidateExclusionCaches(redis, user.id);
+  if (entry) {
+    invalidateUserCache(user.id);
+    await invalidateExclusionCaches(redis, user.id);
+  }
   return entry;
 }
 

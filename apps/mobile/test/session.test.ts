@@ -5,10 +5,12 @@ import { describe, expect, it, vi } from "vitest";
 import { fetchWithTimeout } from "../src/lib/api";
 import {
   FOREGROUND_TOKEN_REFRESH_INTERVAL_MS,
+  isStandaloneServerUrl,
   MAX_FILE_SNAPSHOT_BYTES,
   MAX_SECURE_SNAPSHOT_BYTES,
   pickOptimisticStandaloneRoute,
   refreshStoredToken,
+  resolvePostSignOutServer,
   ROUTE_UPGRADE_POLL_INTERVAL_MS,
   runColdStartBackgroundTasks,
   runForegroundResumePipeline,
@@ -371,5 +373,79 @@ describe("mobile session helpers (timeout, refresh, bounded SecureStore snapshot
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("resets standalone LAN/Tailscale/Relay server back to DEFAULT_SERVER on full signOut while preserving 401 pairing and regular self-hosted servers", () => {
+    const defaultServer = "https://mem.ihasy.com";
+    const profile: StandaloneProfile = {
+      deviceName: "MacBook Pro",
+      lanUrl: "http://192.168.1.50:8770",
+      tsUrl: "https://mac.tail1234.ts.net",
+      relayApiUrl: "https://mem.ihasy.com/api/relay/t/t_abc",
+      uiOrigin: defaultServer,
+    };
+
+    // Standalone URL detection
+    expect(isStandaloneServerUrl("http://192.168.1.50:8770")).toBe(true);
+    expect(isStandaloneServerUrl("http://10.0.0.8:8770")).toBe(true);
+    expect(isStandaloneServerUrl("http://172.20.10.2:8770")).toBe(true);
+    expect(isStandaloneServerUrl("http://100.88.1.2:8770")).toBe(true);
+    expect(isStandaloneServerUrl("http://127.0.0.1:8770")).toBe(true);
+    expect(isStandaloneServerUrl("http://localhost:8770")).toBe(true);
+    expect(isStandaloneServerUrl("http://mac.local:8770")).toBe(true);
+    expect(isStandaloneServerUrl("https://mac.tail1234.ts.net")).toBe(true);
+    expect(isStandaloneServerUrl("https://mem.ihasy.com/api/relay/t/t_abc")).toBe(true);
+    expect(isStandaloneServerUrl("https://mem.ihasy.com")).toBe(false);
+    expect(isStandaloneServerUrl("https://memento.corp.example")).toBe(false);
+
+    // 1) Full sign-out from standalone LAN resets server + SecureStore SERVER_KEY back to DEFAULT_SERVER
+    expect(
+      resolvePostSignOutServer({
+        preserveStandaloneProfile: false,
+        currentServer: "http://192.168.1.50:8770",
+        routeMode: "lan",
+        standaloneProfile: profile,
+        defaultServer,
+      }),
+    ).toEqual({ nextServer: defaultServer, shouldResetStoredServer: true });
+
+    // 2) Full sign-out when standaloneProfile was already cleared but server is still a LAN IP also resets to DEFAULT_SERVER
+    expect(
+      resolvePostSignOutServer({
+        preserveStandaloneProfile: false,
+        currentServer: "http://192.168.1.50:8770",
+        routeMode: "cloud",
+        standaloneProfile: null,
+        defaultServer,
+      }),
+    ).toEqual({ nextServer: defaultServer, shouldResetStoredServer: true });
+
+    // 3) 401 expiry (preserveStandaloneProfile: true) keeps standalone server untouched
+    expect(
+      resolvePostSignOutServer({
+        preserveStandaloneProfile: true,
+        currentServer: "http://192.168.1.50:8770",
+        routeMode: "lan",
+        standaloneProfile: profile,
+        defaultServer,
+      }),
+    ).toEqual({ nextServer: "http://192.168.1.50:8770", shouldResetStoredServer: false });
+
+    // 4) Full sign-out from a normal self-hosted HTTPS server preserves that server URL
+    expect(
+      resolvePostSignOutServer({
+        preserveStandaloneProfile: false,
+        currentServer: "https://memento.corp.example/",
+        routeMode: "cloud",
+        standaloneProfile: null,
+        defaultServer,
+      }),
+    ).toEqual({ nextServer: "https://memento.corp.example", shouldResetStoredServer: false });
+
+    // Verify session.tsx calls resolvePostSignOutServer and resets SERVER_KEY when needed
+    const sessionSrc = readFileSync(join(__dirname, "../src/lib/session.tsx"), "utf8");
+    expect(sessionSrc).toContain("resolvePostSignOutServer(");
+    expect(sessionSrc).toContain("SecureStore.setItemAsync(SERVER_KEY, nextServer)");
+    expect(sessionSrc).toContain("setServer(nextServer)");
   });
 });

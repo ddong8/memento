@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 
 import { and, count, eq, gte, inArray, isNotNull, lt, ne, sql } from "drizzle-orm";
 
-import type { UserRow } from "../auth/current-user";
+import { invalidateUserCache, type UserRow } from "../auth/current-user";
 import { withoutNul, type Db } from "../db/client";
 import { machines, skills, users } from "../db/pulled/schema";
 import { pgToIso } from "../pytime";
@@ -354,6 +354,7 @@ export async function recordSkillOutcome(
       .update(users)
       .set({ proactiveSettings: withoutNul(curSettings), updatedAt: nowIso })
       .where(eq(users.id, userId));
+    invalidateUserCache(userId);
     return cleanSlugs.length;
   } catch {
     return 0;

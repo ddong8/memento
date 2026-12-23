@@ -359,4 +359,114 @@ describe("desktop daemon host", () => {
       server.close();
     }
   });
+
+  it("tracks local SSE health (isHealthy) and createDaemonWatchdog polls at 120s when healthy vs 20s when degraded/reconnecting/stopped", async () => {
+    const {
+      createDaemonWatchdog,
+      DAEMON_WATCHDOG_FAST_MS,
+      DAEMON_WATCHDOG_HEALTHY_MS,
+      DaemonHost,
+    } = await import("../src/daemon-host");
+
+    expect(DAEMON_WATCHDOG_FAST_MS).toBe(20_000);
+    expect(DAEMON_WATCHDOG_HEALTHY_MS).toBe(120_000);
+
+    // Part A: real DaemonHost.isHealthy tracks live SSE connection
+    const host = new DaemonHost({ sseReconnectBaseMs: 5_000 });
+    expect(host.isHealthy).toBe(false);
+
+    let sseRes: import("node:http").ServerResponse | null = null;
+    const server: Server = createServer((req, res) => {
+      if (req.url === "/events") {
+        sseRes = res;
+        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+        res.write(`event: status\ndata: ${JSON.stringify({ running: true })}\n\n`);
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    const port = (server.address() as { port: number }).port;
+    try {
+      await host.start("https://mem.ihasy.com");
+      const child = forks[0]!;
+      writeFileSync(join(home, ".memento", "daemon.json"), JSON.stringify({ port, token: "health-tok", pid: child.pid }));
+      child.emit("spawn");
+
+      const deadline = Date.now() + 3_000;
+      while (!host.isHealthy && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      expect(host.mode).toBe("running");
+      expect(host.isHealthy).toBe(true);
+
+      // Dropping the SSE stream immediately marks host unhealthy while reconnecting
+      sseRes?.end();
+      const dropDeadline = Date.now() + 2_000;
+      while (host.isHealthy && Date.now() < dropDeadline) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      expect(host.isHealthy).toBe(false);
+    } finally {
+      await host.stop().catch(() => {});
+      server.close();
+      server.closeAllConnections?.();
+    }
+
+    // Part B: createDaemonWatchdog switches between 120s healthy and 20s degraded & tightens immediately on health drop
+    vi.useFakeTimers();
+    try {
+      const mockDaemon = Object.assign(new EventEmitter(), {
+        mode: "running" as const,
+        isHealthy: true,
+        ensure: vi.fn(async () => {}),
+      });
+
+      const watchdog = createDaemonWatchdog({
+        daemon: mockDaemon,
+        shouldRun: () => true,
+        getServerUrl: () => "https://mem.ihasy.com",
+      });
+      watchdog.start();
+      expect(watchdog.currentIntervalMs()).toBe(120_000);
+
+      // Healthy mode: NO poll at 20s or 119s, polls at 120s
+      await vi.advanceTimersByTimeAsync(119_000);
+      expect(mockDaemon.ensure).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(mockDaemon.ensure).toHaveBeenCalledTimes(1);
+
+      // Next cycle starts at 120s; 5s in, SSE drops -> watchdog tightens immediately to 20s!
+      await vi.advanceTimersByTimeAsync(5_000);
+      mockDaemon.isHealthy = false;
+      mockDaemon.emit("health", false);
+      expect(watchdog.currentIntervalMs()).toBe(20_000);
+
+      await vi.advanceTimersByTimeAsync(19_000);
+      expect(mockDaemon.ensure).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(mockDaemon.ensure).toHaveBeenCalledTimes(2);
+
+      // Remains at 20s while degraded/stopped
+      await vi.advanceTimersByTimeAsync(20_100);
+      expect(mockDaemon.ensure).toHaveBeenCalledTimes(3);
+
+      // Recovers to healthy -> subsequent tick returns to 120s
+      mockDaemon.isHealthy = true;
+      mockDaemon.emit("health", true);
+      await vi.advanceTimersByTimeAsync(20_100);
+      expect(mockDaemon.ensure).toHaveBeenCalledTimes(4);
+      await vi.advanceTimersByTimeAsync(100_000);
+      expect(mockDaemon.ensure).toHaveBeenCalledTimes(4);
+      await vi.advanceTimersByTimeAsync(20_100);
+      expect(mockDaemon.ensure).toHaveBeenCalledTimes(5);
+
+      watchdog.stop();
+      await vi.advanceTimersByTimeAsync(200_000);
+      expect(mockDaemon.ensure).toHaveBeenCalledTimes(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

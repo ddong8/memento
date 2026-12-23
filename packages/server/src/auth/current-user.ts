@@ -29,16 +29,99 @@ export const MAIN_JWT_QUERY_REJECTED_MSG =
 const DEFAULT_API_TOKEN_SCOPES: readonly TokenScope[] = ["full", "collector_exchange"];
 
 const TOKEN_VERSION_CHANNEL = `${PREFIX}auth-token-version`;
+const USER_CACHE_BUST_CHANNEL = `${PREFIX}auth-user-bust`;
 const TOKEN_VERSION_CACHE_TTL_MS = 30_000;
 const TOKEN_VERSION_CACHE_MAX = 5000;
+export const AUTH_USER_CACHE_TTL_MS = 10_000;
+export const AUTH_USER_CACHE_MAX = 2000;
+const USER_INVALIDATION_EPOCH_MAX = 10_000;
 
 interface TokenVersionEntry {
   minVersion: number;
   expiresAt: number;
 }
 
+interface AuthUserCacheEntry {
+  user: UserRow;
+  expiresAt: number;
+  epoch: number;
+  globalEpoch: number;
+}
+
 // Short-TTL local cache of revoked/bumped minimum token_version per user, synchronized across replicas via Redis pub/sub.
 const tokenVersionFloorCache = new Map<string, TokenVersionEntry>();
+// Per-Db bounded LRU cache for hot-path userFromToken() lookups; WeakMap isolates fresh mock Dbs in tests.
+const authUserCachesByDb = new WeakMap<object, Map<string, AuthUserCacheEntry>>();
+const userInvalidationEpoch = new Map<string, number>();
+let globalUserCacheEpoch = 0;
+
+function bumpLocalUserInvalidationEpoch(userId: string): void {
+  if (!userId) return;
+  const prev = userInvalidationEpoch.get(userId) ?? 0;
+  userInvalidationEpoch.delete(userId);
+  userInvalidationEpoch.set(userId, prev + 1);
+  while (userInvalidationEpoch.size > USER_INVALIDATION_EPOCH_MAX) {
+    const oldest = userInvalidationEpoch.keys().next().value;
+    if (oldest === undefined) break;
+    userInvalidationEpoch.delete(oldest);
+  }
+}
+
+function getCachedAuthUser(db: Db, userId: string): UserRow | null {
+  const map = authUserCachesByDb.get(db as unknown as object);
+  if (!map) return null;
+  const entry = map.get(userId);
+  if (!entry) return null;
+  const curEpoch = userInvalidationEpoch.get(userId) ?? 0;
+  if (
+    entry.globalEpoch !== globalUserCacheEpoch ||
+    entry.epoch !== curEpoch ||
+    entry.expiresAt <= Date.now()
+  ) {
+    map.delete(userId);
+    return null;
+  }
+  map.delete(userId);
+  map.set(userId, entry);
+  return { ...entry.user };
+}
+
+function setCachedAuthUser(db: Db, user: UserRow, expectedEpoch: number, expectedGlobalEpoch: number): void {
+  if (user.status !== "active") return;
+  if (globalUserCacheEpoch !== expectedGlobalEpoch || (userInvalidationEpoch.get(user.id) ?? 0) !== expectedEpoch) {
+    return;
+  }
+  const dbKey = db as unknown as object;
+  let map = authUserCachesByDb.get(dbKey);
+  if (!map) {
+    map = new Map();
+    authUserCachesByDb.set(dbKey, map);
+  }
+  const now = Date.now();
+  map.delete(user.id);
+  if (map.size >= AUTH_USER_CACHE_MAX) {
+    for (const [k, e] of map) {
+      if (
+        e.expiresAt <= now ||
+        e.globalEpoch !== globalUserCacheEpoch ||
+        e.epoch !== (userInvalidationEpoch.get(k) ?? 0)
+      ) {
+        map.delete(k);
+      }
+    }
+    while (map.size >= AUTH_USER_CACHE_MAX) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
+  map.set(user.id, {
+    user: { ...user },
+    expiresAt: now + AUTH_USER_CACHE_TTL_MS,
+    epoch: expectedEpoch,
+    globalEpoch: expectedGlobalEpoch,
+  });
+}
 
 /** Parses a named cookie from an HTTP `Cookie` header. */
 export function readCookieValue(cookieHeader: string | undefined, name: string): string | null {
@@ -108,15 +191,36 @@ cluster.on(TOKEN_VERSION_CHANNEL, (_ch, msg) => {
   const tv = typeof msg.token_version === "number" ? msg.token_version : Number(msg.token_version);
   if (uid && Number.isInteger(tv) && tv >= 1) {
     recordTokenVersionFloor(uid, tv);
+    bumpLocalUserInvalidationEpoch(uid);
   }
 });
 
+cluster.on(USER_CACHE_BUST_CHANNEL, (_ch, msg) => {
+  const uid = typeof msg.user_id === "string" ? msg.user_id : "";
+  if (uid) bumpLocalUserInvalidationEpoch(uid);
+});
+
+export function invalidateUserCache(userId: string, opts?: { broadcast?: boolean }): void {
+  if (!userId) return;
+  bumpLocalUserInvalidationEpoch(userId);
+  if (opts?.broadcast !== false) {
+    cluster.publish(USER_CACHE_BUST_CHANNEL, { user_id: userId });
+  }
+}
+
+export function clearAuthUserCacheForTests(): void {
+  globalUserCacheEpoch += 1;
+  userInvalidationEpoch.clear();
+}
+
 export function clearTokenVersionCacheForTests(): void {
   tokenVersionFloorCache.clear();
+  clearAuthUserCacheForTests();
 }
 
 export function noteTokenVersionBump(userId: string, tokenVersion: number): void {
   recordTokenVersionFloor(userId, tokenVersion);
+  bumpLocalUserInvalidationEpoch(userId);
   cluster.publish(TOKEN_VERSION_CHANNEL, { user_id: userId, token_version: tokenVersion });
 }
 
@@ -240,9 +344,16 @@ export async function userFromToken(
     throw new HttpError(401, "Token has been revoked");
   }
 
-  const [user] = await db.select(AUTH_USER_COLUMNS).from(users).where(eq(users.id, userId)).limit(1);
-  if (!user || user.status !== "active") throw new HttpError(401, "User not found or inactive");
-  const hydrated = hydrateAuthUser(user);
+  let hydrated = getCachedAuthUser(db, userId);
+  if (!hydrated) {
+    const epochBefore = userInvalidationEpoch.get(userId) ?? 0;
+    const globalBefore = globalUserCacheEpoch;
+    const [user] = await db.select(AUTH_USER_COLUMNS).from(users).where(eq(users.id, userId)).limit(1);
+    if (!user || user.status !== "active") throw new HttpError(401, "User not found or inactive");
+    hydrated = hydrateAuthUser(user);
+    setCachedAuthUser(db, hydrated, epochBefore, globalBefore);
+  }
+  if (hydrated.status !== "active") throw new HttpError(401, "User not found or inactive");
   const effectiveVersion = cachedFloor !== null ? Math.max(hydrated.tokenVersion, cachedFloor) : hydrated.tokenVersion;
   if (!isTokenVersionValid(payload.tv, effectiveVersion)) {
     throw new HttpError(401, "Token has been revoked");

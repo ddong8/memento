@@ -6,6 +6,7 @@ import { Hono } from "hono";
 
 import { currentUser, type UserRow } from "../auth/current-user";
 import { cacheDeletePrefix, cacheGet, cacheSet } from "../cache";
+import { dailyDatesKey, dailyDetailKey, dailyDetailPrefix } from "../services/cache-keys";
 import type { AppEnv, Deps } from "../context";
 import { withoutNul } from "../db/client";
 import { conversationMessages, dailySummaries, documents, tokenUsageEvents } from "../db/pulled/schema";
@@ -69,7 +70,7 @@ export async function getDailyData(
   const { db, settings } = deps;
   const redis = deps.redis();
   const asOfKey = asOfIso || "live";
-  const cacheKey = `daily:detail:v2:${user.id}:${dateStr}:${tzOffset}:${asOfKey}`;
+  const cacheKey = dailyDetailKey(user.id, dateStr, tzOffset, asOfKey);
   const cached = await cacheGet(redis, cacheKey);
   if (cached != null) return cached;
 
@@ -253,7 +254,7 @@ dailyRoutes.get("/", async (c) => {
   const days = queryInt(c, "days", 365, { ge: 1, le: 7300 });
   const tzOffset = clampTzOffset(queryInt(c, "tz_offset", 0));
 
-  const cacheKey = `daily:dates:v2:${user.id}:${days}:${tzOffset}`;
+  const cacheKey = dailyDatesKey(user.id, days, tzOffset);
   const cached = await cacheGet(redis, cacheKey);
   if (cached != null) return c.json(cached);
 
@@ -592,7 +593,6 @@ dailyRoutes.post("/:dateStr/generate-summary", async (c) => {
       }),
     );
   }
-  await cacheDeletePrefix(redis, `daily:detail:${user.id}:${dateStr}:`);
-  await cacheDeletePrefix(redis, `daily:detail:v2:${user.id}:${dateStr}:`);
+  await cacheDeletePrefix(redis, dailyDetailPrefix(user.id, dateStr));
   return c.json({ date: dateStr, title, summary: summaryText, status: "generated" });
 });

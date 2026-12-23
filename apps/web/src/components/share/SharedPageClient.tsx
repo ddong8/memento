@@ -46,28 +46,48 @@ export function SharedPageClient({ token }: { token: string }) {
   const [copiedLink, setCopiedLink] = useState(false);
   const [showBackTop, setShowBackTop] = useState(false);
   const [scrolledPastTitle, setScrolledPastTitle] = useState(false);
-  const [readProgress, setReadProgress] = useState(0);
   const [lightboxImage, setLightboxImage] = useState<{ src: string; name: string } | null>(null);
   const titleHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const progressBarRef = useRef<HTMLDivElement | null>(null);
+  const showBackTopRef = useRef(false);
+  const scrolledPastTitleRef = useRef(false);
 
   useEffect(() => {
     let alive = true;
+    const metaController = new AbortController();
+    const dataController = new AbortController();
     (async () => {
       try {
-        const r = await shareFetch(`${getApiBase()}/api/share/public/${token}`);
+        const base = getApiBase();
+        const metaPromise = shareFetch(`${base}/api/share/public/${token}`, { signal: metaController.signal });
+        const dataPromise = shareFetch(`${base}/api/share/public/${token}/data`, { signal: dataController.signal }).catch(
+          (err) => {
+            if (!dataController.signal.aborted) {
+              logWebDiag("share.load_public_share_data_failed", err, { token });
+            }
+            return null;
+          },
+        );
+
+        const r = await metaPromise;
+        if (!alive) return;
         if (r.status === 401) {
-          if (alive) setError("login_required");
+          dataController.abort();
+          setError("login_required");
           return;
         }
         if (r.status === 403) {
-          if (alive) setError("forbidden");
+          dataController.abort();
+          setError("forbidden");
           return;
         }
         if (r.status === 404) {
-          if (alive) setError("not_found");
+          dataController.abort();
+          setError("not_found");
           return;
         }
         if (r.status === 410) {
+          dataController.abort();
           const d = await r.json().catch((parseErr) => {
             logWebDiag("share.parse_410_body_failed", parseErr);
             return {};
@@ -76,27 +96,31 @@ export function SharedPageClient({ token }: { token: string }) {
           return;
         }
         if (!r.ok) {
-          if (alive) setError("load_failed");
+          dataController.abort();
+          setError("load_failed");
           return;
         }
-        const m: ShareMeta = await r.json();
+
+        const [m, r2] = await Promise.all([r.json() as Promise<ShareMeta>, dataPromise]);
         if (!alive) return;
         setMeta(m);
 
-        const r2 = await shareFetch(`${getApiBase()}/api/share/public/${token}/data`);
-        if (!r2.ok) {
-          if (alive) setError("load_failed");
+        if (!r2 || !r2.ok) {
+          setError("load_failed");
           return;
         }
         const d2: ShareData = await r2.json();
         if (alive) setPayload(d2);
       } catch (err) {
+        if (!alive || metaController.signal.aborted) return;
         logWebDiag("share.load_public_share_failed", err, { token });
-        if (alive) setError("load_failed");
+        setError("load_failed");
       }
     })();
     return () => {
       alive = false;
+      metaController.abort();
+      dataController.abort();
     };
   }, [token]);
 
@@ -119,15 +143,26 @@ export function SharedPageClient({ token }: { token: string }) {
     const updateScrollState = () => {
       raf = 0;
       const y = window.scrollY;
-      setShowBackTop(y > 480);
+      const nextShowBackTop = y > 480;
+      if (nextShowBackTop !== showBackTopRef.current) {
+        showBackTopRef.current = nextShowBackTop;
+        setShowBackTop(nextShowBackTop);
+      }
       const heading = titleHeadingRef.current;
-      if (heading) {
-        setScrolledPastTitle(heading.getBoundingClientRect().bottom < 56);
-      } else {
-        setScrolledPastTitle(y > 140);
+      const nextScrolledPastTitle = heading
+        ? heading.getBoundingClientRect().bottom < 56
+        : y > 140;
+      if (nextScrolledPastTitle !== scrolledPastTitleRef.current) {
+        scrolledPastTitleRef.current = nextScrolledPastTitle;
+        setScrolledPastTitle(nextScrolledPastTitle);
       }
       const docHeight = document.documentElement.scrollHeight - window.innerHeight;
-      setReadProgress(docHeight > 120 ? Math.max(0, Math.min(1, y / docHeight)) : 0);
+      const progress = docHeight > 120 ? Math.max(0, Math.min(1, y / docHeight)) : 0;
+      const bar = progressBarRef.current;
+      if (bar) {
+        bar.style.transform = `scaleX(${progress})`;
+        bar.style.opacity = progress > 0.01 ? "1" : "0";
+      }
     };
     const onScroll = () => {
       if (!raf) raf = window.requestAnimationFrame(updateScrollState);
@@ -217,6 +252,18 @@ export function SharedPageClient({ token }: { token: string }) {
     showInAppToast(s.exportedMd, filename);
   }, [payload, meta, displayTitle, s.exportedMd]);
 
+  const handleOpenImage = useCallback((src: string, name: string) => {
+    setLightboxImage({ src, name });
+  }, []);
+
+  const handleTriggerCopyLink = useCallback(() => {
+    void handleCopyLink();
+  }, [handleCopyLink]);
+
+  const handleTriggerCopyFullMarkdown = useCallback(() => {
+    void handleCopyFullMarkdown();
+  }, [handleCopyFullMarkdown]);
+
   if (error === "login_required") {
     const next =
       typeof window !== "undefined"
@@ -290,15 +337,15 @@ export function SharedPageClient({ token }: { token: string }) {
         kindLabel={kindLabel}
         docTitle={displayTitle}
         scrolledPastTitle={scrolledPastTitle}
-        readProgress={readProgress}
+        progressBarRef={progressBarRef}
         wideLayout={hasWideDesktopRail}
         isConversation={payload.kind === "conversation"}
         copiedAll={copiedAll}
         copiedLink={copiedLink}
         theme={theme}
-        onCopyFullMarkdown={() => void handleCopyFullMarkdown()}
+        onCopyFullMarkdown={handleTriggerCopyFullMarkdown}
         onDownloadMarkdown={handleDownloadMarkdown}
-        onCopyLink={() => void handleCopyLink()}
+        onCopyLink={handleTriggerCopyLink}
         onToggleTheme={toggleTheme}
       />
 
@@ -381,7 +428,7 @@ export function SharedPageClient({ token }: { token: string }) {
           <SharedConversationView
             data={payload.data}
             enableDesktopRail={hasWideDesktopRail}
-            onOpenImage={(src, name) => setLightboxImage({ src, name })}
+            onOpenImage={handleOpenImage}
           />
         )}
 

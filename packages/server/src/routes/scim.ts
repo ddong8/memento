@@ -6,7 +6,7 @@ import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
 import { record as recordAudit } from "../audit";
-import type { UserRow } from "../auth/current-user";
+import { invalidateUserCache, type UserRow } from "../auth/current-user";
 import { auditRequest, type AppEnv } from "../context";
 import type { Db } from "../db/client";
 import { users } from "../db/pulled/schema";
@@ -104,6 +104,7 @@ async function setActive(db: Db, c: Context<AppEnv>, u: UserRow, active: boolean
     .set({ status: nextStatus, role: nextRole, collectorToken: nextToken, updatedAt: new Date().toISOString() })
     .where(eq(users.id, u.id))
     .returning();
+  invalidateUserCache(u.id);
   if (before !== nextStatus) {
     await recordAudit(db, null, active ? "scim.user.activate" : "scim.user.deactivate", auditRequest(c), {
       targetUserId: u.id,
@@ -232,6 +233,7 @@ scimRoutes.put("/Users/:user_id", async (c) => {
   const nm = nameOf(body);
   if (nm) {
     const [upd] = await db.update(users).set({ name: nm, updatedAt: new Date().toISOString() }).where(eq(users.id, u.id)).returning();
+    invalidateUserCache(u.id);
     u = upd ?? u;
   }
   if ("active" in body) u = await setActive(db, c, u, toBool(body.active));
@@ -258,11 +260,13 @@ scimRoutes.patch("/Users/:user_id", async (c) => {
         u = await setActive(db, c, u, toBool(v));
       } else if ((k === "displayname" || k === "name.formatted") && v) {
         const [upd] = await db.update(users).set({ name: String(v), updatedAt: new Date().toISOString() }).where(eq(users.id, u.id)).returning();
+        invalidateUserCache(u.id);
         u = upd ?? u;
       } else if (k === "name" && v && typeof v === "object") {
         const nm = nameOf({ name: v });
         if (nm) {
           const [upd] = await db.update(users).set({ name: nm, updatedAt: new Date().toISOString() }).where(eq(users.id, u.id)).returning();
+          invalidateUserCache(u.id);
           u = upd ?? u;
         }
       }

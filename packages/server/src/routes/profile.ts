@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 
-import { currentUser, currentUserOrCollector, verifyCollectorToken, type UserRow } from "../auth/current-user";
+import { currentUser, currentUserOrCollector, invalidateUserCache, verifyCollectorToken, type UserRow } from "../auth/current-user";
 import { cacheDeletePrefix, cacheGet, cacheSet } from "../cache";
 import type { AppEnv, Deps } from "../context";
 import { withoutNul } from "../db/client";
@@ -190,6 +190,7 @@ profileRoutes.put("/blueprint/settings", async (c) => {
   const auto = Boolean(body.auto);
   const next = { ...((user.proactiveSettings && typeof user.proactiveSettings === "object" ? user.proactiveSettings : {}) as Record<string, unknown>), [BLUEPRINT_AUTO_SETTING]: auto };
   await deps.db.update(users).set({ proactiveSettings: next }).where(eq(users.id, user.id));
+  invalidateUserCache(user.id);
   await bustUserProfileCache(deps, user.id);
   return c.json({ auto });
 });
@@ -201,6 +202,7 @@ profileRoutes.put("/pitfalls/settings", async (c) => {
   const enabled = Boolean(body.enabled);
   const next = { ...((user.proactiveSettings && typeof user.proactiveSettings === "object" ? user.proactiveSettings : {}) as Record<string, unknown>), [PITFALLS_SETTING]: enabled };
   await deps.db.update(users).set({ proactiveSettings: next }).where(eq(users.id, user.id));
+  invalidateUserCache(user.id);
   await bustUserProfileCache(deps, user.id);
   return c.json({ enabled });
 });
@@ -629,6 +631,7 @@ profileRoutes.post("/avatar", async (c) => {
   const patch: Partial<typeof users.$inferInsert> = { avatarSettings: withoutNul(data) };
   if (typeof body.avatar_url === "string" && body.avatar_url) patch.avatarUrl = body.avatar_url;
   const [updated] = await c.var.deps.db.update(users).set(patch).where(eq(users.id, user.id)).returning();
+  invalidateUserCache(user.id);
   return c.json({ status: "ok", settings: updated?.avatarSettings ?? data });
 });
 

@@ -32,6 +32,8 @@ import { useMediaInspector, useMediaInspectorOpen } from "@/components/viewers/M
 import { detectMediaType } from "@/components/viewers/media-utils";
 import { applyMediaSessionMetadata } from "@/components/viewers/media-session";
 import { SiWechat } from "@/components/icons/BrandIcons";
+import { useRouteShown } from "@/components/layout/RouteKeepAlive";
+import { askShown } from "@/lib/ask/page-actions";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 const ExecutionTabs = dynamic(
@@ -66,11 +68,16 @@ function ThinkingDurationMeta({ isLive, charCount, startedAt }: { isLive?: boole
   const [elapsedSec, setElapsedSec] = useState<number>(0);
   const [finalDuration, setFinalDuration] = useState<number | null>(null);
   const startTimeRef = useRef<number | null>(null);
+  const onResumeRef = useRef<() => void>(() => {});
   const startedMs = useMemo(() => {
     if (!startedAt) return null;
     const ms = new Date(startedAt).getTime();
     return Number.isFinite(ms) && ms > 0 ? ms : null;
   }, [startedAt]);
+
+  useRouteShown(() => {
+    onResumeRef.current();
+  });
 
   useEffect(() => {
     if (isLive) {
@@ -80,12 +87,14 @@ function ThinkingDurationMeta({ isLive, charCount, startedAt }: { isLive?: boole
       } else if (startedMs !== null && startedMs <= now && startedMs < startTimeRef.current) {
         startTimeRef.current = startedMs;
       }
+      const isPaused = () =>
+        (typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden")) ||
+        !askShown();
       const syncElapsed = () => {
         if (startTimeRef.current) {
           setElapsedSec(Math.max(0, (Date.now() - startTimeRef.current) / 1000));
         }
       };
-      syncElapsed();
       let interval: ReturnType<typeof setInterval> | null = null;
       const stopTimer = () => {
         if (interval !== null) {
@@ -94,35 +103,50 @@ function ThinkingDurationMeta({ isLive, charCount, startedAt }: { isLive?: boole
         }
       };
       const startTimer = () => {
-        if (typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden")) {
+        if (isPaused()) {
           stopTimer();
           return;
         }
         if (interval !== null) return;
         interval = setInterval(() => {
-          if (typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden")) {
+          if (isPaused()) {
             stopTimer();
             return;
           }
           syncElapsed();
         }, 250);
       };
-      const onVisibilityChange = () => {
-        if (typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden")) {
+      const handleVisibilityOrRoute = () => {
+        if (isPaused()) {
           stopTimer();
         } else {
           syncElapsed();
           startTimer();
         }
       };
-      startTimer();
+      onResumeRef.current = handleVisibilityOrRoute;
+      if (!isPaused()) {
+        syncElapsed();
+        startTimer();
+      }
       if (typeof document !== "undefined") {
-        document.addEventListener("visibilitychange", onVisibilityChange);
+        document.addEventListener("visibilitychange", handleVisibilityOrRoute);
+      }
+      if (typeof window !== "undefined") {
+        window.addEventListener("memento_wake_stream", handleVisibilityOrRoute);
+        window.addEventListener("memento_app_active", handleVisibilityOrRoute);
+        window.addEventListener("popstate", handleVisibilityOrRoute);
       }
       return () => {
+        onResumeRef.current = () => {};
         stopTimer();
         if (typeof document !== "undefined") {
-          document.removeEventListener("visibilitychange", onVisibilityChange);
+          document.removeEventListener("visibilitychange", handleVisibilityOrRoute);
+        }
+        if (typeof window !== "undefined") {
+          window.removeEventListener("memento_wake_stream", handleVisibilityOrRoute);
+          window.removeEventListener("memento_app_active", handleVisibilityOrRoute);
+          window.removeEventListener("popstate", handleVisibilityOrRoute);
         }
       };
     } else if (startTimeRef.current && finalDuration === null) {

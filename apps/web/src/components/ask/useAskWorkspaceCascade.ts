@@ -51,8 +51,18 @@ import {
   type AgentSessionItem,
 } from "@/lib/ask/sessions";
 import type { ChatAttachment, ExecutionMode, Turn } from "@/lib/ask/turns";
+import { askShown } from "@/lib/ask/page-actions";
+import { useRouteShown } from "@/components/layout/RouteKeepAlive";
 import { showInAppToast } from "@/lib/native-notify";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
+
+function computeDeviceOnline(dev: DeviceSummary | undefined, nowMs: number): boolean {
+  if (!dev) return true;
+  if (dev.online !== undefined) return dev.online;
+  if (!dev.last_heartbeat) return false;
+  const ts = new Date(dev.last_heartbeat).getTime();
+  return Number.isFinite(ts) ? nowMs - ts < 180_000 : false;
+}
 
 export const SESSION_PICKER_LIST = { messagesPerSession: 5, artifacts: false };
 
@@ -221,27 +231,79 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
   const [isRefreshingCaps, setIsRefreshingCaps] = useState(false);
   const [heartbeatNow, setHeartbeatNow] = useState<number>(() => Date.now());
 
+  const currentDev = devices.find(
+    (d) =>
+      d.device_id === selectedDevice ||
+      d.id === selectedDevice ||
+      d.name === selectedDevice ||
+      d.name?.toLowerCase() === selectedDevice?.toLowerCase(),
+  );
+  const isCurrentDevOnline = computeDeviceOnline(currentDev, heartbeatNow);
+  const heartbeatTargetKey =
+    currentDev && currentDev.online === undefined && currentDev.last_heartbeat
+      ? `${currentDev.device_id ?? currentDev.id ?? ""}|${currentDev.last_heartbeat}`
+      : "";
+
+  const currentDevRef = useRef(currentDev);
+  const isCurrentDevOnlineRef = useRef(isCurrentDevOnline);
+  const syncHeartbeatOnlineRef = useRef<() => void>(() => {});
+  useLayoutEffect(() => {
+    currentDevRef.current = currentDev;
+    isCurrentDevOnlineRef.current = isCurrentDevOnline;
+  });
+
+  useRouteShown(() => {
+    syncHeartbeatOnlineRef.current();
+  });
+
   useEffect(() => {
-    const tick = () => {
+    const syncIfChanged = () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      setHeartbeatNow(Date.now());
-    };
-    const timer = setInterval(tick, 30_000);
-    const onVis = () => {
-      if (typeof document !== "undefined" && document.visibilityState === "visible") {
-        setHeartbeatNow(Date.now());
+      if (!askShown()) return;
+      const now = Date.now();
+      const nextOnline = computeDeviceOnline(currentDevRef.current, now);
+      if (nextOnline !== isCurrentDevOnlineRef.current) {
+        setHeartbeatNow(now);
       }
+    };
+    syncHeartbeatOnlineRef.current = syncIfChanged;
+
+    if (!heartbeatTargetKey) {
+      return () => {
+        syncHeartbeatOnlineRef.current = () => {};
+      };
+    }
+
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) syncIfChanged();
+    });
+    const timer = setInterval(syncIfChanged, 30_000);
+    const onWake = () => {
+      syncIfChanged();
     };
     if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", onVis);
+      document.addEventListener("visibilitychange", onWake);
+    }
+    if (typeof window !== "undefined") {
+      window.addEventListener("memento_wake_stream", onWake);
+      window.addEventListener("memento_app_active", onWake);
+      window.addEventListener("popstate", onWake);
     }
     return () => {
+      cancelled = true;
+      syncHeartbeatOnlineRef.current = () => {};
       clearInterval(timer);
       if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", onVis);
+        document.removeEventListener("visibilitychange", onWake);
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener("memento_wake_stream", onWake);
+        window.removeEventListener("memento_app_active", onWake);
+        window.removeEventListener("popstate", onWake);
       }
     };
-  }, []);
+  }, [heartbeatTargetKey]);
 
   const capsSyncRef = useRef({ executionMode, selectedDevice, selectedModel, isCustomModel, isZh });
   const sessionsRef = useRef(sessions);
@@ -365,7 +427,9 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
         if (list.length === 0) {
           hasInitializedDevicesRef.current = true;
         }
-        setHeartbeatNow(Date.now());
+        if (list.some((item) => item.online === undefined && item.last_heartbeat)) {
+          setHeartbeatNow(Date.now());
+        }
         setDevices(list);
         return list;
       })
@@ -1044,20 +1108,9 @@ export function useAskWorkspaceCascade(params: UseAskWorkspaceCascadeParams) {
     }
   }, [executionMode, activeConversationId, projects.length, isRestoringRef, loadProjectsRef, setProjects]);
 
-  const currentDev = devices.find(
-    (d) =>
-      d.device_id === selectedDevice ||
-      d.id === selectedDevice ||
-      d.name === selectedDevice ||
-      d.name?.toLowerCase() === selectedDevice?.toLowerCase(),
-  );
   const selectedDeviceAcpAgents = currentDev
     ? (currentDev.acp_agents ?? [])
     : Array.from(new Set(devices.filter((d) => d.online).flatMap((d) => d.acp_agents ?? [])));
-  const isCurrentDevOnline = currentDev
-    ? (currentDev.online ??
-      (currentDev.last_heartbeat ? heartbeatNow - new Date(currentDev.last_heartbeat).getTime() < 180_000 : false))
-    : true;
   const onlineDeviceCount = devices.filter((d) => isDeviceOnline(d)).length;
   const prevCurrentDevOnlineRef = useRef<boolean>(isCurrentDevOnline);
   const prevOnlineDeviceCountRef = useRef<number>(onlineDeviceCount);

@@ -3,7 +3,8 @@ import { and, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { currentUser, verifyCollectorToken, type UserRow } from "../auth/current-user";
-import { cacheDeletePrefix, cacheGet, cacheSet } from "../cache";
+import { cacheDeletePrefixes, cacheGet, cacheSet } from "../cache";
+import { skillsInjectionKey, skillsInvalidationPrefixes, skillsListKey } from "../services/cache-keys";
 import type { AppEnv } from "../context";
 import { withoutNul, type Db } from "../db/client";
 import { machines, skills } from "../db/pulled/schema";
@@ -55,8 +56,7 @@ async function ownSkill(db: Db, user: UserRow, skillId: string): Promise<SkillRo
 
 async function bustSkillsCache(c: Parameters<typeof currentUser>[0], userId: string) {
   const redis = c.var.deps.redis();
-  await cacheDeletePrefix(redis, `skills:list:${userId}`).catch((diagErr) => { logServerDiagIfUnexpected("skills.bustSkillsCache.L55", diagErr); });
-  await cacheDeletePrefix(redis, `skills_injection:${userId}`).catch((diagErr) => { logServerDiagIfUnexpected("skills.bustSkillsCache.L56", diagErr); });
+  await cacheDeletePrefixes(redis, skillsInvalidationPrefixes(userId)).catch((diagErr) => { logServerDiagIfUnexpected("skills.bustSkillsCache.L55", diagErr); });
 }
 
 async function ownMachine(db: Db, user: UserRow, deviceId: string) {
@@ -73,7 +73,7 @@ skillRoutes.get("/", async (c) => {
   const { db } = c.var.deps;
   const redis = c.var.deps.redis();
   const user = await currentUser(c);
-  const cacheKey = `skills:list:${user.id}`;
+  const cacheKey = skillsListKey(user.id);
   const cached = await cacheGet(redis, cacheKey);
   if (cached != null) return c.json(cached);
 
@@ -132,7 +132,7 @@ skillRoutes.get("/injection", async (c) => {
   const deviceId = requiredHeader(c, "x-device-id");
   const user = await verifyCollectorToken(c);
 
-  const cacheKey = `skills_injection:${user.id}:${deviceId}`;
+  const cacheKey = skillsInjectionKey(user.id, deviceId);
   const cached = await cacheGet(redis, cacheKey).catch(() => null);
   if (cached && typeof cached === "object") return respondWithEtag(c, cached);
 

@@ -4,6 +4,7 @@ import { and, count, desc, eq, ilike, inArray, not, notInArray, notLike, or, sql
 
 import type { UserRow } from "../auth/current-user";
 import { cacheGet, cacheSet, getLocalKeyEpochToken } from "../cache";
+import { projectBlueprintPrefix, projectsListKey } from "./cache-keys";
 import type { Deps } from "../context";
 import {
   documents,
@@ -106,7 +107,7 @@ export async function listUserProjectsData(
   const redis = deps.redis();
   const { toolId, deviceId, sync } = opts;
 
-  const cacheKey = `projects:list:v2:${user.id}:${toolId || "all"}:${deviceId || "all"}`;
+  const cacheKey = projectsListKey(user.id, toolId, deviceId);
   if (!sync) {
     const cached = await cacheGet(redis, cacheKey, PROJECTS_LIST_L1_TTL_SEC);
     if (cached != null) return cached;
@@ -567,7 +568,7 @@ export async function getProjectBlueprintData(deps: Deps, user: UserRow, project
   const { db, settings } = deps;
   const redis = deps.redis();
 
-  const cacheKey = `project:blueprint:${user.id}:${projectId}:${recentConvs}`;
+  const cacheKey = `${projectBlueprintPrefix(user.id, projectId)}${recentConvs}`;
   const cached = await cacheGet(redis, cacheKey);
   if (cached != null) return cached;
 

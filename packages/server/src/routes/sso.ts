@@ -6,7 +6,7 @@ import { Hono, type Context } from "hono";
 import { createLocalJWKSet, jwtVerify, type JSONWebKeySet } from "jose";
 
 import { record as recordAudit } from "../audit";
-import type { UserRow } from "../auth/current-user";
+import { invalidateUserCache, type UserRow } from "../auth/current-user";
 import { createAccessToken, createRefreshToken } from "../auth/jwt";
 import type { Settings } from "../config";
 import { auditRequest, type AppEnv } from "../context";
@@ -146,6 +146,7 @@ export async function resolveSsoUser(
     const [byEmail] = await db.select().from(users).where(eq(users.email, email)).limit(1);
     if (byEmail) {
       const [linked] = await db.update(users).set({ oidcSubject: subject }).where(eq(users.id, byEmail.id)).returning();
+      invalidateUserCache(byEmail.id);
       user = linked ?? byEmail;
     }
   }
@@ -177,6 +178,7 @@ export async function resolveSsoUser(
   const role = roleFromGroups(settings, claims);
   if (role && (user.role === "viewer" || user.role === "admin") && user.role !== role) {
     const [updated] = await db.update(users).set({ role }).where(eq(users.id, user.id)).returning();
+    invalidateUserCache(user.id);
     user = updated ?? user;
   }
   return [user, null];

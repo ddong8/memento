@@ -76,7 +76,7 @@ const nextConfig: NextConfig = {
       { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
       { key: "X-Content-Type-Options", value: "nosniff" },
       { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-      { key: "Permissions-Policy", value: "camera=(self), microphone=(self), geolocation=()" },
+      { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=()" },
     ];
     // Prevent iOS WKWebView (NSURLCache) and Electron HTTP caches from serving stale HTML
     // referencing deleted chunk hashes after a web rollout, while leaving `/_next/static/*`

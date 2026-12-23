@@ -38,24 +38,22 @@ function estimateMessageHeight(msg: ConversationMessage): number {
 
 const MeasuredMessageRow = memo(function MeasuredMessageRow({
   index,
-  onHeight,
+  observeRow,
+  unobserveRow,
   children,
 }: {
   index: number;
-  onHeight: (index: number, height: number) => void;
+  observeRow: (el: HTMLDivElement, index: number) => void;
+  unobserveRow: (el: HTMLDivElement) => void;
   children: React.ReactNode;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const el = ref.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver((entries) => {
-      const h = entries[0]?.borderBoxSize?.[0]?.blockSize ?? entries[0]?.contentRect?.height ?? 0;
-      if (h > 10) onHeight(index, Math.round(h));
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [index, onHeight]);
+    if (!el) return;
+    observeRow(el, index);
+    return () => unobserveRow(el);
+  }, [index, observeRow, unobserveRow]);
 
   return <div ref={ref}>{children}</div>;
 });
@@ -128,9 +126,51 @@ function ConversationViewerContent({
     }
   }, []);
 
+  const rowIndexMapRef = useRef<Map<Element, number>>(new Map());
+  const sharedRowObserverRef = useRef<ResizeObserver | null>(null);
+  const reportRowHeightRef = useRef(reportRowHeight);
   useEffect(() => {
+    reportRowHeightRef.current = reportRowHeight;
+  }, [reportRowHeight]);
+
+  const getSharedRowObserver = useCallback((): ResizeObserver | null => {
+    if (typeof ResizeObserver === "undefined") return null;
+    if (!sharedRowObserverRef.current) {
+      sharedRowObserverRef.current = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const idx = rowIndexMapRef.current.get(entry.target);
+          if (idx === undefined) continue;
+          const h = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect?.height ?? 0;
+          if (h > 10) reportRowHeightRef.current(idx, Math.round(h));
+        }
+      });
+    }
+    return sharedRowObserverRef.current;
+  }, []);
+
+  const observeRow = useCallback(
+    (el: HTMLDivElement, index: number) => {
+      const alreadyTracked = rowIndexMapRef.current.has(el);
+      rowIndexMapRef.current.set(el, index);
+      if (!alreadyTracked) {
+        getSharedRowObserver()?.observe(el);
+      }
+    },
+    [getSharedRowObserver],
+  );
+
+  const unobserveRow = useCallback((el: HTMLDivElement) => {
+    rowIndexMapRef.current.delete(el);
+    sharedRowObserverRef.current?.unobserve(el);
+  }, []);
+
+  useEffect(() => {
+    const map = rowIndexMapRef.current;
     return () => {
       if (heightFlushRafRef.current) cancelAnimationFrame(heightFlushRafRef.current);
+      sharedRowObserverRef.current?.disconnect();
+      sharedRowObserverRef.current = null;
+      map.clear();
     };
   }, []);
 
@@ -291,7 +331,12 @@ function ConversationViewerContent({
                 {messages.slice(virtualWindow.startIdx, virtualWindow.endIdx).map((msg, offset) => {
                   const idx = virtualWindow.startIdx + offset;
                   return (
-                    <MeasuredMessageRow key={`${msg.id}-${idx}`} index={idx} onHeight={reportRowHeight}>
+                    <MeasuredMessageRow
+                      key={`${msg.id}-${idx}`}
+                      index={idx}
+                      observeRow={observeRow}
+                      unobserveRow={unobserveRow}
+                    >
                       <ChatBubble
                         msg={msg}
                         prevUserTimestamp={prevUserTimestamps[idx]}

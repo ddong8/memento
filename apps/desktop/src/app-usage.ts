@@ -74,6 +74,15 @@ export class AppUsageTracker {
     this.syncTimer = null;
   }
 
+  /** True when at least one day has accumulated >= 10s of app usage that has not yet been uploaded. */
+  hasPendingSync(): boolean {
+    for (const day of Object.keys(this.secondsByDay)) {
+      const body = this.bodyFor(day);
+      if (body && this.sent.get(day) !== body) return true;
+    }
+    return false;
+  }
+
   /** Days that ended go up in full first (and are forgotten once the server has them), then today's. */
   async sync(force = false): Promise<void> {
     const today = this.today();

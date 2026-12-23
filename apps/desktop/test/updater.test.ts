@@ -1011,4 +1011,138 @@ describe("desktop updater (standalone feed, quit install, safe macOS script)", (
       vi.useRealTimers();
     }
   });
+
+  it("before-quit with downloaded update and running agent tasks never deadlocks: supports skip-and-quit, force-install-and-quit, and cancel without stuck quitting", async () => {
+    const createSetup = (platform: "darwin" | "win32" = "darwin") => {
+      const fakeUpdater = new FakeAutoUpdater();
+      fakeUpdater.checkMock.mockResolvedValue({ isUpdateAvailable: false });
+      fakeUpdater.downloadMock.mockResolvedValue(undefined);
+
+      let quitting = false;
+      let activeTasks = 2;
+      const showMessageBox = vi.fn();
+      const installMac = vi.fn(async () => true);
+      const requestQuit = vi.fn();
+      const controller = new DesktopUpdateController({
+        platform,
+        isPackaged: () => true,
+        getVersion: () => "1.0.258",
+        getServerUrl: () => "https://mem.ihasy.com",
+        getOfficialServerUrl: () => DEFAULT_OFFICIAL_SERVER_URL,
+        autoUpdater: fakeUpdater,
+        showMessageBox,
+        showNotification: vi.fn(),
+        openExternal: vi.fn(),
+        setProgressBar: vi.fn(),
+        setTrayTooltip: vi.fn(),
+        refreshTray: vi.fn(),
+        runningAgentTasks: async () => activeTasks,
+        getSystemIdleTime: () => 0,
+        isWindowFocused: () => true,
+        idleInstallSeconds: 300,
+        isQuitting: () => quitting,
+        markQuitting: () => {
+          quitting = true;
+        },
+        unmarkQuitting: () => {
+          quitting = false;
+        },
+        requestQuit,
+        prepareForExit: async () => {},
+        installMac,
+        onPendingUpdateChange: vi.fn(),
+      });
+      controller.init(0);
+      return {
+        controller,
+        fakeUpdater,
+        showMessageBox,
+        installMac,
+        requestQuit,
+        getQuitting: () => quitting,
+        setQuitting: (v: boolean) => {
+          quitting = v;
+        },
+        setActiveTasks: (n: number) => {
+          activeTasks = n;
+        },
+      };
+    };
+
+    // 1) User clicks "跳过更新并直接退出" (0): sets one-shot skipQuitUpdate, calls requestQuit, and next before-quit passes through cleanly
+    const s1 = createSetup("darwin");
+    const info: DownloadedUpdateInfo = { version: "1.0.259", downloadedFile: "/tmp/u.zip" };
+    s1.fakeUpdater.emit("update-downloaded", info);
+    await new Promise((r) => setTimeout(r, 10));
+
+    let resolveDialog!: (v: { response: number }) => void;
+    s1.showMessageBox.mockImplementationOnce(
+      () =>
+        new Promise<{ response: number }>((resolve) => {
+          resolveDialog = resolve;
+        }),
+    );
+
+    const prevent1 = vi.fn();
+    expect(s1.controller.handleBeforeQuit(prevent1)).toBe(true);
+    expect(prevent1).toHaveBeenCalledTimes(1);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(s1.showMessageBox).toHaveBeenCalledTimes(1);
+    expect(s1.showMessageBox.mock.calls[0]?.[0]?.buttons).toEqual(["跳过更新并直接退出", "立即安装并退出", "暂不退出"]);
+
+    // Duplicate quit press while the quit dialog is still open must NOT stack a second dialog
+    const preventWhileOpen = vi.fn();
+    expect(s1.controller.handleBeforeQuit(preventWhileOpen)).toBe(true);
+    expect(preventWhileOpen).toHaveBeenCalledTimes(1);
+    expect(s1.showMessageBox).toHaveBeenCalledTimes(1);
+
+    // Choose "跳过更新并直接退出" (0)
+    resolveDialog({ response: 0 });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(s1.requestQuit).toHaveBeenCalledTimes(1);
+    expect(s1.installMac).not.toHaveBeenCalled();
+    expect(s1.controller.hasDownloadedUpdate).toBe(true);
+
+    // Re-entered before-quit from app.quit() passes through WITHOUT preventDefault -> clean exit!
+    const preventAfterSkip = vi.fn();
+    expect(s1.controller.handleBeforeQuit(preventAfterSkip)).toBe(false);
+    expect(preventAfterSkip).not.toHaveBeenCalled();
+    s1.controller.dispose();
+
+    // 2) User clicks "暂不退出" (2): unmarks quitting so window close still hides to tray, and next quit can still skip or install
+    const s2 = createSetup("darwin");
+    s2.fakeUpdater.emit("update-downloaded", info);
+    await new Promise((r) => setTimeout(r, 10));
+    s2.setQuitting(true); // Simulate caller that marked quitting prior to before-quit
+    s2.showMessageBox.mockResolvedValueOnce({ response: 2 });
+
+    const preventCancel = vi.fn();
+    expect(s2.controller.handleBeforeQuit(preventCancel)).toBe(true);
+    await new Promise((r) => setTimeout(r, 15));
+    expect(s2.getQuitting()).toBe(false);
+    expect(s2.requestQuit).not.toHaveBeenCalled();
+    expect(s2.installMac).not.toHaveBeenCalled();
+
+    // Next quit with tasks still running -> user chooses "立即安装并退出" (1) -> force installs with relaunch: false
+    s2.showMessageBox.mockResolvedValueOnce({ response: 1 });
+    const preventForceInstall = vi.fn();
+    expect(s2.controller.handleBeforeQuit(preventForceInstall)).toBe(true);
+    await new Promise((r) => setTimeout(r, 15));
+    expect(s2.installMac).toHaveBeenCalledTimes(1);
+    expect(s2.installMac).toHaveBeenCalledWith(info, { relaunch: false });
+    expect(s2.getQuitting()).toBe(true);
+    s2.controller.dispose();
+
+    // 3) Normal quit when running === 0 still installs seamlessly without showing a dialog
+    const s3 = createSetup("win32");
+    s3.setActiveTasks(0);
+    s3.fakeUpdater.emit("update-downloaded", info);
+    await new Promise((r) => setTimeout(r, 10));
+    const preventNormal = vi.fn();
+    expect(s3.controller.handleBeforeQuit(preventNormal)).toBe(true);
+    await new Promise((r) => setTimeout(r, 15));
+    expect(s3.showMessageBox).not.toHaveBeenCalled();
+    expect(s3.fakeUpdater.quitAndInstallMock).toHaveBeenCalledWith(true, false);
+    s3.controller.dispose();
+  });
 });

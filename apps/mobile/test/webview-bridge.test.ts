@@ -125,6 +125,7 @@ import {
   areThemeSnapshotsEqual,
   blendColorWithBlack,
   buildSinglePathNavigationScript,
+  computeIosKeyboardHeight,
   computeTabBarBottom,
   computeTabBarInset,
   extractNotificationTargetUrl,
@@ -149,6 +150,8 @@ import {
   probeOriginReachable,
   resolveNotifyFeedPollIntervalMs,
   resolveStatusBarSpacerBg,
+  shouldIgnoreWebViewError,
+  shouldTreatHttpErrorAsFatal,
   startOfflineRecoveryTimer,
   TAB_BAR_TOP_CLEARANCE,
   type PersistedThemeSnapshot,
@@ -463,10 +466,12 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(mobilePkg.dependencies?.["react-native-worklets"]).toBeUndefined();
     expect(mobilePkg.dependencies?.["react-native-gesture-handler"]).toBeUndefined();
 
-    // Splash, theme, and notification colors match unified design tokens; unused FaceID string removed
+    // Splash, theme, and notification colors match unified design tokens; unused FaceID & microphone/speech strings removed
     expect(appJson.expo.primaryColor).toBe("#0071E3");
     expect(appJson.expo.android?.adaptiveIcon?.backgroundColor).toBe("#0071E3");
     expect(appJson.expo.ios?.infoPlist?.NSFaceIDUsageDescription).toBeUndefined();
+    expect(appJson.expo.ios?.infoPlist?.NSMicrophoneUsageDescription).toBeUndefined();
+    expect(appJson.expo.ios?.infoPlist?.NSSpeechRecognitionUsageDescription).toBeUndefined();
 
     // Android R8 minification, resource shrinking, legacy packaging, bundle compression, Fresco decoder pruning & ProGuard keep rules
     const buildPropsPlugin = appJson.expo.plugins?.find((p) => Array.isArray(p) && p[0] === "expo-build-properties") as
@@ -984,5 +989,86 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     await clearLocalSnapshots();
     expect(await loadPersistedThemeSnapshot()).toBeNull();
     expect(nativeState.secureDeleteSpy).toHaveBeenCalledWith(SNAPSHOT_THEME_KEY);
+  });
+
+  it("filters iOS -999 cancel and sub-frame errors, detects fatal main-frame HTTP 5xx, and computes iOS keyboard height accurately", () => {
+    const origin = "https://mem.ihasy.com";
+    const mainUrl = "https://mem.ihasy.com/ask?id=42";
+
+    // 1) iOS NSURLErrorCancelled (-999) and WebKit policy/plug-in interruptions (102/204) are always ignored
+    expect(shouldIgnoreWebViewError({ code: -999, domain: "NSURLErrorDomain", url: mainUrl }, { expectedOrigin: origin, mainNavigationUrl: mainUrl, initialLoaded: false })).toBe(true);
+    expect(shouldIgnoreWebViewError({ code: 102, domain: "WebKitErrorDomain", url: mainUrl }, { expectedOrigin: origin, mainNavigationUrl: mainUrl, initialLoaded: true })).toBe(true);
+    expect(shouldIgnoreWebViewError({ code: 204, domain: "WebKitErrorDomain", url: mainUrl }, { expectedOrigin: origin, mainNavigationUrl: mainUrl, initialLoaded: true })).toBe(true);
+
+    // 2) Cross-origin iframes, non-http(s) links, and static/API sub-resources are ignored
+    expect(shouldIgnoreWebViewError({ code: -1009, url: "https://cdn.third-party.example/embed" }, { expectedOrigin: origin, mainNavigationUrl: mainUrl, initialLoaded: true })).toBe(true);
+    expect(shouldIgnoreWebViewError({ code: -1002, url: "mailto:hello@ihasy.com" }, { expectedOrigin: origin, mainNavigationUrl: mainUrl, initialLoaded: true })).toBe(true);
+    expect(shouldIgnoreWebViewError({ code: -1009, url: "https://mem.ihasy.com/_next/static/chunk.js" }, { expectedOrigin: origin, mainNavigationUrl: mainUrl, initialLoaded: true })).toBe(true);
+    expect(shouldIgnoreWebViewError({ code: -1009, url: "https://mem.ihasy.com/api/files/123" }, { expectedOrigin: origin, mainNavigationUrl: mainUrl, initialLoaded: true })).toBe(true);
+    expect(shouldIgnoreWebViewError({ code: -1009, url: "https://mem.ihasy.com/assets/logo.png" }, { expectedOrigin: origin, mainNavigationUrl: mainUrl, initialLoaded: true })).toBe(true);
+
+    // 3) Same-origin iframe on a different pathname while already loaded or navigable is ignored
+    expect(shouldIgnoreWebViewError({ code: -1009, url: "https://mem.ihasy.com/s/preview-1", canGoBack: true }, { expectedOrigin: origin, mainNavigationUrl: mainUrl, initialLoaded: true })).toBe(true);
+
+    // 4) Real main-frame errors (matching pathname, initial load failure, or empty Android error URL) are NOT ignored
+    expect(shouldIgnoreWebViewError({ code: -1009, url: "https://mem.ihasy.com/ask" }, { expectedOrigin: origin, mainNavigationUrl: mainUrl, initialLoaded: false })).toBe(false);
+    expect(shouldIgnoreWebViewError({ code: -1009, url: "https://mem.ihasy.com/ask?id=42" }, { expectedOrigin: origin, mainNavigationUrl: mainUrl, initialLoaded: true })).toBe(false);
+    expect(shouldIgnoreWebViewError({ code: -2, url: "" }, { expectedOrigin: origin, mainNavigationUrl: mainUrl, initialLoaded: false })).toBe(false);
+
+    // 5) Fatal HTTP 5xx helper catches cold-start and reload 502/503/504 on main document while ignoring 4xx and sub-resources
+    expect(
+      shouldTreatHttpErrorAsFatal(
+        { statusCode: 502, url: "https://mem.ihasy.com/ask" },
+        { startUrl: "https://mem.ihasy.com/ask", mainNavigationUrl: "https://mem.ihasy.com/ask", initialLoaded: false, mainFrameLoading: true },
+      ),
+    ).toBe(true);
+    expect(
+      shouldTreatHttpErrorAsFatal(
+        { statusCode: 503, url: "https://mem.ihasy.com/memory#top" },
+        { startUrl: "https://mem.ihasy.com/ask", mainNavigationUrl: "https://mem.ihasy.com/memory", initialLoaded: true, mainFrameLoading: true },
+      ),
+    ).toBe(true);
+    expect(
+      shouldTreatHttpErrorAsFatal(
+        { statusCode: 404, url: "https://mem.ihasy.com/ask" },
+        { startUrl: "https://mem.ihasy.com/ask", mainNavigationUrl: "https://mem.ihasy.com/ask", initialLoaded: false, mainFrameLoading: true },
+      ),
+    ).toBe(false);
+    expect(
+      shouldTreatHttpErrorAsFatal(
+        { statusCode: 502, url: "https://mem.ihasy.com/api/ask/conversations" },
+        { startUrl: "https://mem.ihasy.com/ask", mainNavigationUrl: "https://mem.ihasy.com/ask", initialLoaded: false, mainFrameLoading: true },
+      ),
+    ).toBe(false);
+    expect(
+      shouldTreatHttpErrorAsFatal(
+        { statusCode: 502, url: "https://mem.ihasy.com/ask?_rsc=abc123" },
+        { startUrl: "https://mem.ihasy.com/ask", mainNavigationUrl: "https://mem.ihasy.com/ask", initialLoaded: true, mainFrameLoading: false },
+      ),
+    ).toBe(false);
+
+    // 6) computeIosKeyboardHeight tracks show, CN candidate bar grow, emoji shrink, and off-screen dismiss cleanly
+    expect(computeIosKeyboardHeight({ height: 336, screenY: 516 }, 852)).toBe(336);
+    expect(computeIosKeyboardHeight({ height: 380, screenY: 472 }, 852)).toBe(380);
+    expect(computeIosKeyboardHeight({ height: 291, screenY: 561 }, 852)).toBe(291);
+    expect(computeIosKeyboardHeight({ height: 336, screenY: 852 }, 852)).toBe(0);
+    expect(computeIosKeyboardHeight({ height: 336, screenY: 900 }, 852)).toBe(0);
+    expect(computeIosKeyboardHeight({ height: 300 }, 852)).toBe(300);
+    expect(computeIosKeyboardHeight(null, 852)).toBe(0);
+
+    // 7) Verify WebShell wires all reliability & perf guards cleanly
+    const webShellSrc = readFileSync(join(__dirname, "../src/app/index.tsx"), "utf8");
+    expect(webShellSrc).not.toContain("UIManager");
+    expect(webShellSrc).not.toContain("setLayoutAnimationEnabledExperimental");
+    expect(webShellSrc).not.toContain("LayoutAnimation");
+    expect(webShellSrc).toContain('"keyboardWillChangeFrame"');
+    expect(webShellSrc).toContain("computeIosKeyboardHeight(");
+    expect(webShellSrc).toContain("setPage((prev) => (areThemeSnapshotsEqual(prev, nextSnapshot) ? prev : nextSnapshot))");
+    expect(webShellSrc).toContain("overlayActiveRef.current");
+    expect(webShellSrc).toContain("buildEscapeKeyEventScript()");
+    expect(webShellSrc).toContain("shouldIgnoreWebViewError(");
+    expect(webShellSrc).toContain("shouldTreatHttpErrorAsFatal(");
+    expect(webShellSrc).toContain("buildWebViewAuthSyncScript(");
+    expect(webShellSrc).toContain("{webViewErrored ? (");
   });
 });

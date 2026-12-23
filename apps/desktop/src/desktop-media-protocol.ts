@@ -44,7 +44,11 @@ export async function proxyMedia(request: Request, remote: string, corsOrigin: s
     if (v) headers[h] = v;
   }
   try {
-    const res = await net.fetch(remote, { method: request.method === "HEAD" ? "HEAD" : "GET", headers });
+    const res = await net.fetch(remote, {
+      method: request.method === "HEAD" ? "HEAD" : "GET",
+      headers,
+      ...(request.signal ? { signal: request.signal } : {}),
+    });
     const out = new Headers(res.headers);
     out.delete("access-control-allow-origin");
     if (corsOrigin) {
@@ -59,6 +63,12 @@ export async function proxyMedia(request: Request, remote: string, corsOrigin: s
     const bodyless = request.method === "HEAD" || res.status === 204 || res.status === 304;
     return new Response(bodyless ? null : res.body, { status: res.status, statusText: res.statusText, headers: out });
   } catch (err) {
+    if (request.signal?.aborted) {
+      return new Response(null, {
+        status: 499,
+        headers: buildMediaCorsHeaders(corsOrigin),
+      });
+    }
     return new Response(`Media relay failed: ${String(err)}`, {
       status: 502,
       headers: buildMediaCorsHeaders(corsOrigin),

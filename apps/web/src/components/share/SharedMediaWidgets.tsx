@@ -7,6 +7,7 @@ import { MementoMark } from "@/components/aurora/MementoMark";
 import { SiWechat } from "@/components/icons/BrandIcons";
 import { applyMediaSessionMetadata } from "@/components/viewers/media-session";
 import { useSheetViewport } from "@/hooks/useSheetViewport";
+import { useDialogFocusTrap } from "@/lib/dialog-focus-trap";
 import { useI18n } from "@/lib/i18n";
 import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { getShareToWeChatLabel, shareMediaFile } from "@/lib/media-share";
@@ -299,6 +300,7 @@ export function SharedImageLightbox({
   const s = t.share;
   const sheet = useSheetViewport(true);
   useMobileOverlay(true, { bg: "#000000" });
+  useDialogFocusTrap(sheet, true);
 
   return (
     <div
@@ -309,12 +311,13 @@ export function SharedImageLightbox({
       onClick={onClose}
       className="memento-sheet-viewport memento-backdrop-scrim memento-fade-in app-region-no-drag fixed inset-0 z-50 bg-black/84 flex flex-col items-center justify-center px-4"
       style={{
+        paddingTop: "max(1rem, env(safe-area-inset-top, 0px))",
         paddingBottom:
           "max(1rem, env(safe-area-inset-bottom, 0px), var(--memento-tabbar-inset, 0px), var(--sheet-bottom, 0px))",
       }}
     >
       <div
-        className="w-full max-w-4xl flex items-center justify-between gap-3 mb-3 text-white min-w-0"
+        className="w-full max-w-4xl flex items-center justify-between gap-3 mb-3 text-white min-w-0 shrink-0"
         onClick={(e) => e.stopPropagation()}
       >
         <span className="text-[13px] font-medium truncate opacity-90 min-w-0">{image.name}</span>
@@ -356,7 +359,7 @@ export function SharedImageLightbox({
         src={image.src}
         alt={image.name}
         onClick={(e) => e.stopPropagation()}
-        className="max-w-full max-h-[82dvh] rounded-xl object-contain shadow-2xl"
+        className="min-h-0 max-w-full max-h-[min(82dvh,calc(100dvh-6rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)))] rounded-xl object-contain shadow-2xl"
       />
     </div>
   );

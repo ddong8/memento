@@ -162,8 +162,16 @@ export function installAppMenu(opts: InstallAppMenuOpts): void {
           click: async () => {
             const w = opts.getWindow();
             if (w && !w.isDestroyed()) {
-              await w.webContents.session.clearCache();
-              w.webContents.reloadIgnoringCache();
+              const session = w.webContents.session;
+              await Promise.allSettled([
+                session.clearCache(),
+                ...(typeof session.clearStorageData === "function"
+                  ? [session.clearStorageData({ storages: ["cachestorage"] })]
+                  : []),
+              ]);
+              if (!w.isDestroyed()) {
+                w.webContents.reloadIgnoringCache();
+              }
             }
           },
         },

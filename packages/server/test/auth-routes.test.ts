@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { clearAuthUserCacheForTests, invalidateUserCache } from "../src/auth/current-user";
 import { createAccessToken } from "../src/auth/jwt";
 import { accessLogs, users } from "../src/db/pulled/schema";
 import { resetLocalForTests } from "../src/rate-limit";
@@ -16,6 +17,7 @@ describe.skipIf(!TEST_DB)("/api/auth (against Postgres)", () => {
   });
   beforeEach(async () => {
     resetLocalForTests();
+    clearAuthUserCacheForTests();
     await ctx.sql`DELETE FROM access_logs`;
     await ctx.sql`DELETE FROM users`;
   });
@@ -108,6 +110,7 @@ describe.skipIf(!TEST_DB)("/api/auth (against Postgres)", () => {
     const fresh = await (await ctx.app.request("/api/auth/refresh", { method: "POST", headers: { authorization: `Bearer ${t}` } })).json();
     expect(fresh).toMatchObject({ user_id: u.id, token_type: "bearer" });
     await ctx.db.update(users).set({ status: "disabled" }).where(eq(users.id, u.id));
+    invalidateUserCache(u.id);
     const r = await ctx.app.request("/api/auth/me", { headers: { authorization: `Bearer ${t}` } });
     expect(r.status).toBe(401);
     expect((await r.json()) as Record<string, unknown>).toEqual({ detail: "User not found or inactive" });

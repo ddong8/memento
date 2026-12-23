@@ -4,6 +4,7 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
 
 import { eq } from "drizzle-orm";
 
+import { invalidateUserCache } from "../auth/current-user";
 import type { Settings } from "../config";
 import type { Db } from "../db/client";
 import { users } from "../db/pulled/schema";
@@ -135,6 +136,7 @@ export async function sealExisting(db: Db, settings: Pick<Settings, "dataKey" | 
     if (!flatNeeds && !nestedNeeds) continue;
     const next = sealLlmSettings(obj, settings);
     await db.update(users).set({ llmSettings: next }).where(eq(users.id, row.id));
+    invalidateUserCache(row.id);
     sealedCount++;
   }
   return sealedCount;

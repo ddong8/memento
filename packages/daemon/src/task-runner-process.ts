@@ -88,6 +88,61 @@ export function appendCappedOutput(current: string, chunk: string, limit = MAX_T
   return `${combined.slice(0, headLen)}${marker}${combined.slice(-tailLen)}`;
 }
 
+export interface CoalescedProbeRunner {
+  trigger: () => void;
+  waitIdle: () => Promise<void>;
+}
+
+/**
+ * Serializes async descendant probes with an in-flight reentrancy guard (`probeInFlight` + `probePending`):
+ * concurrent triggers (e.g. `t=0` and `t=40ms` follow-up) never spawn overlapping probe processes and
+ * coalesce into at most one trailing rerun after the current probe finishes.
+ */
+export function createCoalescedProbeRunner(
+  probeFn: () => Promise<void>,
+  isStopped: () => boolean,
+): CoalescedProbeRunner {
+  let probeInFlight: Promise<void> | null = null;
+  let probePending = false;
+
+  const trigger = (): void => {
+    if (isStopped()) {
+      probePending = false;
+      return;
+    }
+    if (probeInFlight) {
+      probePending = true;
+      return;
+    }
+    const run = (async () => {
+      try {
+        while (!isStopped()) {
+          probePending = false;
+          try {
+            await probeFn();
+          } catch (err) {
+            if (!isStopped()) logDaemonDiagIfUnexpected("task-runner.probe", err);
+          }
+          if (!probePending || isStopped()) break;
+        }
+      } finally {
+        probePending = false;
+        probeInFlight = null;
+      }
+    })();
+    probeInFlight = run;
+  };
+
+  return {
+    trigger,
+    waitIdle: async () => {
+      while (probeInFlight) {
+        await probeInFlight;
+      }
+    },
+  };
+}
+
 export interface RunTaskProcessHooks {
   signal?: AbortSignal;
   out: { stdout: string; stderr: string };
@@ -165,7 +220,7 @@ export async function runTaskProcess(spec: RunSpec, timeoutSeconds: number, hook
   const stopped = () => settled || timedOut || signal?.aborted === true;
   const shellGroups = new Set<number>();
   const windowsChildren = new Set<number>();
-  const probes = new Set<Promise<void>>();
+  let probeRunner: CoalescedProbeRunner | undefined;
   const probeTimers = new Map<string, NodeJS.Timeout>();
   const probeController = new AbortController();
   const clearProbeTimers = () => {
@@ -174,24 +229,21 @@ export async function runTaskProcess(spec: RunSpec, timeoutSeconds: number, hook
   };
   if (parser instanceof CodexStreamParser && proc.pid) {
     const root = proc.pid;
-    const runProbe = () => {
-      if (stopped()) return;
-      const probe =
-        process.platform === "win32"
-          ? getWindowsDescendantPids(root, undefined, probeController.signal).then(pids => {
-              if (stopped()) return;
-              for (const pid of pids) {
-                windowsChildren.add(pid);
-                parser.backgroundProcessPids.add(pid);
-              }
-            })
-          : descendantShellGroups(root, probeController.signal).then(groups => {
-              if (stopped()) return;
-              for (const group of groups) shellGroups.add(group);
-            });
-      probes.add(probe);
-      void probe.finally(() => probes.delete(probe));
-    };
+    probeRunner = createCoalescedProbeRunner(async () => {
+      if (process.platform === "win32") {
+        const pids = await getWindowsDescendantPids(root, undefined, probeController.signal);
+        if (stopped()) return;
+        for (const pid of pids) {
+          windowsChildren.add(pid);
+          parser.backgroundProcessPids.add(pid);
+        }
+      } else {
+        const groups = await descendantShellGroups(root, probeController.signal);
+        if (stopped()) return;
+        for (const group of groups) shellGroups.add(group);
+      }
+    }, stopped);
+    const runProbe = () => probeRunner!.trigger();
     parser.onShellLaunch = id => {
       // A command may enter a new session slightly after item.started. Probe immediately
       // and schedule one short follow-up probe while the launch item is still active.
@@ -456,7 +508,7 @@ export async function runTaskProcess(spec: RunSpec, timeoutSeconds: number, hook
     const codex = parser instanceof CodexStreamParser && parser.sawCommand ? parser : undefined;
     const agy = parser instanceof AgyCliStreamParser ? parser : undefined;
     if (!codex && !agy) return;
-    if (probes.size) await Promise.all(probes);
+    if (probeRunner) await probeRunner.waitIdle();
     if (codex && proc.pid && process.platform === "win32" && codex.sawDetachedCommand) {
       for (const pid of await getWindowsDescendantPids(proc.pid, undefined, signal)) {
         windowsChildren.add(pid);

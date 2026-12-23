@@ -8,6 +8,7 @@ import type { AppEnv } from "../context";
 import { conversationMessages, documents, machines, projects, tools } from "../db/pulled/schema";
 import { queryInt } from "../http";
 import { pgToIso } from "../pytime";
+import { dashboardKey } from "../services/cache-keys";
 import { machineFilter, userMachineIds } from "../services/visibility";
 
 export const dashboardRoutes = new Hono<AppEnv>();
@@ -22,7 +23,7 @@ dashboardRoutes.get("/", async (c) => {
   const deviceId = c.req.query("device_id") || null;
   const tzOffset = Math.max(-840, Math.min(840, queryInt(c, "tz_offset", 0)));
 
-  const cacheKey = `dashboard:${user.id}:${deviceId || "all"}:${tzOffset}`;
+  const cacheKey = dashboardKey(user.id, deviceId, tzOffset);
   const cached = await cacheGet(redis, cacheKey);
   if (cached != null) return c.json(cached);
 
@@ -41,9 +42,10 @@ dashboardRoutes.get("/", async (c) => {
     Date.UTC(localNow.getUTCFullYear(), localNow.getUTCMonth(), localNow.getUTCDate()) - shiftMs,
   ).toISOString();
   const cutoffIso = new Date(nowMs - 7 * 86400_000).toISOString();
+  const dayExpr = sql<string>`CAST((${documents.syncedAt} + make_interval(mins => ${shiftMinutes})) AS date)::text`;
 
-  // Tools with category breakdown & today counts
-  const [toolRecords, catAggRows, todayRows] = await Promise.all([
+  // Stage 1: run all 7 independent aggregations in parallel (merged todayRows+todayAgg; daily derived from toolDailyRows)
+  const [toolRecords, catAggRows, todayByToolRows, convosRows, toolDailyRows, machineRows, [totalAgg]] = await Promise.all([
     db.select().from(tools).orderBy(tools.displayName),
     db
       .select({ toolId: documents.toolId, category: documents.category, n: count() })
@@ -51,10 +53,68 @@ dashboardRoutes.get("/", async (c) => {
       .where(and(...docFilters))
       .groupBy(documents.toolId, documents.category),
     db
-      .select({ toolId: documents.toolId, n: count() })
+      .select({
+        toolId: documents.toolId,
+        total: count(),
+        conversations: sql<number>`count(*) filter (where ${documents.category} = 'conversation')`,
+      })
       .from(documents)
       .where(and(gte(documents.syncedAt, todayStartIso), ...docFilters))
       .groupBy(documents.toolId),
+    db
+      .select({
+        id: documents.id,
+        toolId: documents.toolId,
+        title: documents.title,
+        syncedAt: documents.syncedAt,
+        projectId: documents.projectId,
+        fileSizeBytes: documents.fileSizeBytes,
+        projectTitle: projects.title,
+      })
+      .from(documents)
+      .leftJoin(projects, eq(documents.projectId, projects.id))
+      .where(and(eq(documents.category, "conversation"), ...docFilters))
+      .orderBy(desc(documents.syncedAt))
+      .limit(10),
+    db
+      .select({ toolId: documents.toolId, day: dayExpr.as("day"), n: count() })
+      .from(documents)
+      .where(and(gte(documents.syncedAt, cutoffIso), ...docFilters))
+      .groupBy(documents.toolId, sql.raw("day"))
+      .orderBy(sql.raw("day")),
+    mids !== null && mids.length === 0
+      ? Promise.resolve([])
+      : db
+          .select()
+          .from(machines)
+          .where(and(isNull(machines.mergedInto), eq(machines.isArchived, false), mids !== null ? inArray(machines.id, mids) : undefined))
+          .orderBy(machines.name)
+          .limit(10),
+    db
+      .select({
+        totalDocs: count(),
+        totalProjects: countDistinct(documents.projectId),
+      })
+      .from(documents)
+      .where(and(...docFilters)),
+  ]);
+
+  // Stage 2: run both dependent count lookups in parallel
+  const [msgRows, devRows] = await Promise.all([
+    convosRows.length
+      ? db
+          .select({ docId: conversationMessages.documentId, n: count() })
+          .from(conversationMessages)
+          .where(inArray(conversationMessages.documentId, convosRows.map((r) => r.id)))
+          .groupBy(conversationMessages.documentId)
+      : Promise.resolve([] as { docId: string; n: number }[]),
+    machineRows.length
+      ? db
+          .select({ machineId: documents.machineId, n: count() })
+          .from(documents)
+          .where(inArray(documents.machineId, machineRows.map((m) => m.id)))
+          .groupBy(documents.machineId)
+      : Promise.resolve([] as { machineId: string | null; n: number }[]),
   ]);
 
   const categoriesByTool = new Map<string, Record<string, number>>();
@@ -66,7 +126,15 @@ dashboardRoutes.get("/", async (c) => {
     }
     map[r.category] = Number(r.n);
   }
-  const todayByTool = new Map(todayRows.map((r) => [r.toolId, Number(r.n)]));
+  const todayByTool = new Map<string, number>();
+  let todayTotal = 0;
+  let todayConversations = 0;
+  for (const r of todayByToolRows) {
+    const t = Number(r.total);
+    todayByTool.set(r.toolId, t);
+    todayTotal += t;
+    todayConversations += Number(r.conversations);
+  }
 
   const toolsOut = [];
   for (const t of toolRecords) {
@@ -84,33 +152,7 @@ dashboardRoutes.get("/", async (c) => {
     });
   }
 
-  // Recent conversations (last 10)
-  const convosRows = await db
-    .select({
-      id: documents.id,
-      toolId: documents.toolId,
-      title: documents.title,
-      syncedAt: documents.syncedAt,
-      projectId: documents.projectId,
-      fileSizeBytes: documents.fileSizeBytes,
-      projectTitle: projects.title,
-    })
-    .from(documents)
-    .leftJoin(projects, eq(documents.projectId, projects.id))
-    .where(and(eq(documents.category, "conversation"), ...docFilters))
-    .orderBy(desc(documents.syncedAt))
-    .limit(10);
-
-  const msgCounts = new Map<string, number>();
-  if (convosRows.length) {
-    const msgRows = await db
-      .select({ docId: conversationMessages.documentId, n: count() })
-      .from(conversationMessages)
-      .where(inArray(conversationMessages.documentId, convosRows.map((r) => r.id)))
-      .groupBy(conversationMessages.documentId);
-    for (const r of msgRows) msgCounts.set(r.docId, Number(r.n));
-  }
-
+  const msgCounts = new Map(msgRows.map((r) => [r.docId, Number(r.n)]));
   const recentConversations = convosRows.map((r) => ({
     id: r.id,
     tool_id: r.toolId,
@@ -120,61 +162,19 @@ dashboardRoutes.get("/", async (c) => {
     message_count: msgCounts.get(r.id) ?? 0,
   }));
 
-  // Last 7 days daily + tool_daily
-  const dayExpr = sql<string>`CAST((${documents.syncedAt} + make_interval(mins => ${shiftMinutes})) AS date)::text`;
-
-  const [dailyRows, toolDailyRows, machineRows, [todayAgg], [totalAgg]] = await Promise.all([
-    db
-      .select({ day: dayExpr.as("day"), n: count() })
-      .from(documents)
-      .where(and(gte(documents.syncedAt, cutoffIso), ...docFilters))
-      .groupBy(sql.raw("day"))
-      .orderBy(sql.raw("day")),
-    db
-      .select({ toolId: documents.toolId, day: dayExpr.as("day"), n: count() })
-      .from(documents)
-      .where(and(gte(documents.syncedAt, cutoffIso), ...docFilters))
-      .groupBy(documents.toolId, sql.raw("day"))
-      .orderBy(sql.raw("day")),
-    mids !== null && mids.length === 0
-      ? Promise.resolve([])
-      : db
-          .select()
-          .from(machines)
-          .where(and(isNull(machines.mergedInto), eq(machines.isArchived, false), mids !== null ? inArray(machines.id, mids) : undefined))
-          .orderBy(machines.name)
-          .limit(10),
-    db
-      .select({
-        total: count(),
-        conversations: sql<number>`count(*) filter (where ${documents.category} = 'conversation')`,
-      })
-      .from(documents)
-      .where(and(gte(documents.syncedAt, todayStartIso), ...docFilters)),
-    db
-      .select({
-        totalDocs: count(),
-        totalProjects: countDistinct(documents.projectId),
-      })
-      .from(documents)
-      .where(and(...docFilters)),
-  ]);
-
-  const daily = dailyRows.map((r) => ({ date: r.day, count: Number(r.n) }));
+  const dailyByDate = new Map<string, number>();
   const toolDaily: Record<string, { date: string; count: number }[]> = {};
   for (const r of toolDailyRows) {
-    (toolDaily[r.toolId] ??= []).push({ date: r.day, count: Number(r.n) });
+    const cnt = Number(r.n);
+    dailyByDate.set(r.day, (dailyByDate.get(r.day) ?? 0) + cnt);
+    (toolDaily[r.toolId] ??= []).push({ date: r.day, count: cnt });
   }
+  const daily = [...dailyByDate.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([date, cnt]) => ({ date, count: cnt }));
 
   const devCounts = new Map<string, number>();
-  if (machineRows.length) {
-    const devRows = await db
-      .select({ machineId: documents.machineId, n: count() })
-      .from(documents)
-      .where(inArray(documents.machineId, machineRows.map((m) => m.id)))
-      .groupBy(documents.machineId);
-    for (const r of devRows) if (r.machineId) devCounts.set(r.machineId, Number(r.n));
-  }
+  for (const r of devRows) if (r.machineId) devCounts.set(r.machineId, Number(r.n));
 
   const devicesOut = machineRows.map((m) => ({
     id: m.id,
@@ -196,8 +196,8 @@ dashboardRoutes.get("/", async (c) => {
       total_projects: Number(totalAgg?.totalProjects ?? 0),
       total_tools: toolsOut.length,
       total_devices: devicesOut.length,
-      today_total: Number(todayAgg?.total ?? 0),
-      today_conversations: Number(todayAgg?.conversations ?? 0),
+      today_total: todayTotal,
+      today_conversations: todayConversations,
     },
   };
   await cacheSet(redis, cacheKey, payload, 30);

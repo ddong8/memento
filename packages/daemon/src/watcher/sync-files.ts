@@ -4,7 +4,7 @@ import { extname } from "node:path";
 
 import { readKiroSessions, readOpenCodeSessions } from "../acp-sync.js";
 import type { CollectorConfig } from "../config.js";
-import type { IngestClient, IngestDocument } from "../ingest.js";
+import type { IngestClient, IngestDocument, UploadResult } from "../ingest.js";
 import { contentHash } from "../sanitizer.js";
 import { isJsonl, MAX_BATCH, RECONCILE_BATCH, sleep, WHOLE_BATCH_BYTES, WHOLE_BATCH_FILES, type Log } from "./constants.js";
 import { cleanLines, extractSliceTitle, isQuiet, readHead, readLongLine } from "./jsonl-lines.js";
@@ -148,6 +148,9 @@ export async function syncJsonlFile(
         continue;
       } else {
         const fails = ctx.queue.recordFailed(file, result);
+        if (result.retryable !== false) {
+          ctx.queue.requeueForRetry(file, toolId, !fromBacklog);
+        }
         ctx.log(`Upload failed for ${relPath} at offset ${offset} (attempt ${fails}), retaining offset to retry`);
         await ctx.state.saveOffsets(false);
         break;
@@ -167,13 +170,18 @@ export async function syncJsonlFile(
 }
 
 /** Uploads whole files that changed since they last went up, batched into shared requests. */
-export async function syncWholeFilesBatch(ctx: SyncFilesContext, items: [string, string][]): Promise<boolean> {
-  let group: { file: string; mtime: number; doc: IngestDocument }[] = [];
+export async function syncWholeFilesBatch(
+  ctx: SyncFilesContext,
+  items: [string, string][],
+  fromBacklog = true,
+): Promise<boolean> {
+  let group: { file: string; toolId: string; mtime: number; doc: IngestDocument }[] = [];
   let bytes = 0;
   let attempted = false;
-  const flush = async () => {
-    if (!group.length) return;
-    const metas = group.map((g) => ({ file: g.file, mtime: g.mtime, contentLen: g.doc.content.length }));
+  let retryableFailed = false;
+  const flush = async (remainingItems: [string, string][] = []): Promise<boolean> => {
+    if (!group.length) return false;
+    const metas = group.map((g) => ({ file: g.file, toolId: g.toolId, mtime: g.mtime, contentLen: g.doc.content.length }));
     let docs: IngestDocument[] | null = group.map((g) => g.doc);
     group = [];
     bytes = 0;
@@ -182,25 +190,43 @@ export async function syncWholeFilesBatch(ctx: SyncFilesContext, items: [string,
     // Release unsanitized content strings immediately so they can be GC'd while awaiting the HTTP response.
     docs = null;
     const results = await req;
-    // The server down or the request turned down: it waits once (the files alone, when turned
-    // down). One file failing in a batch the rest of which went in goes with the next scan.
-    const whole = results.every((r) => !r?.ok);
-    let waited = false;
+    // Process successes first so recordUploaded does not clear backoffUntil set by retryable failures in the same batch.
+    const failedEntries: { meta: (typeof metas)[number]; result: UploadResult }[] = [];
     metas.forEach((g, i) => {
       const r = results[i] ?? { ok: false, retryable: true };
       if (!r.ok) {
-        const wait = whole && (r.retryable === false || !waited);
-        waited ||= wait;
-        ctx.queue.recordFailed(g.file, r, wait);
+        failedEntries.push({ meta: g, result: r });
         return;
       }
       ctx.queue.recordUploaded(g.file, g.contentLen);
       ctx.state.mtimes.set(g.file, g.mtime);
       ctx.state.mtimesDirty = true;
     });
+    if (!failedEntries.length) return false;
+    // The server down or the request turned down: it waits once (the files alone, when turned
+    // down). Retryable failures are re-enqueued so they resume right after backoff expires.
+    const whole = failedEntries.length === metas.length;
+    let waited = false;
+    const toRequeue: [string, string][] = [];
+    for (const { meta, result } of failedEntries) {
+      const isRetryable = result.retryable !== false;
+      const wait = isRetryable ? !waited : whole;
+      if (isRetryable && wait) waited = true;
+      ctx.queue.recordFailed(meta.file, result, wait);
+      if (isRetryable) toRequeue.push([meta.file, meta.toolId]);
+    }
+    if (!toRequeue.length) return false;
+    // Unshift remaining unattempted items then failed items in reverse so original order & lane priority are preserved.
+    const combined: [string, string][] = [...toRequeue, ...remainingItems];
+    for (let i = combined.length - 1; i >= 0; i--) {
+      const [file, toolId] = combined[i]!;
+      ctx.queue.requeueForRetry(file, toolId, !fromBacklog);
+    }
+    return true;
   };
-  for (const [file, toolId] of items) {
+  for (let idx = 0; idx < items.length; idx++) {
     if (ctx.isDisposed()) break;
+    const [file, toolId] = items[idx]!;
     let s: Awaited<ReturnType<typeof stat>>;
     let content: string;
     try {
@@ -222,10 +248,16 @@ export async function syncWholeFilesBatch(ctx: SyncFilesContext, items: [string,
     const relPath = relativePathFor(file, toolId, ctx.config.extraWatchDirs);
     ctx.log(`Syncing updated file: ${relPath} (${toolId})`);
     const size = Buffer.byteLength(content);
-    if (group.length && (group.length >= WHOLE_BATCH_FILES || bytes + size > WHOLE_BATCH_BYTES)) await flush();
+    if (group.length && (group.length >= WHOLE_BATCH_FILES || bytes + size > WHOLE_BATCH_BYTES)) {
+      if (await flush(items.slice(idx))) {
+        retryableFailed = true;
+        break;
+      }
+    }
     const wholeMeta = toolId === "gemini" ? sessionMetadata(file, toolId, relPath, [content], ctx.home, [content]) : undefined;
     group.push({
       file,
+      toolId,
       mtime: s.mtimeMs,
       doc: {
         toolId,
@@ -243,7 +275,7 @@ export async function syncWholeFilesBatch(ctx: SyncFilesContext, items: [string,
     });
     bytes += size;
   }
-  await flush();
+  if (!retryableFailed) await flush();
   if (attempted) await ctx.state.saveOffsets(false);
   return attempted;
 }

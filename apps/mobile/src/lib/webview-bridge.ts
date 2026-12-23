@@ -766,3 +766,165 @@ export function extractNotificationTargetUrl(content: {
   if (typeof content.url === "string" && content.url.trim()) return content.url;
   return undefined;
 }
+
+export interface WebViewErrorLike {
+  code?: number;
+  domain?: string;
+  description?: string;
+  url?: string;
+  canGoBack?: boolean;
+  loading?: boolean;
+}
+
+export interface WebViewErrorContext {
+  expectedOrigin: string;
+  /** Latest top-level navigation URL (from `start`, `onLoadStart`, or `onNavigationStateChange`). */
+  mainNavigationUrl?: string | null;
+  /** Whether the WebView has already completed an initial load on this origin. */
+  initialLoaded?: boolean;
+}
+
+const SUBRESOURCE_PATH_RE =
+  /(?:^\/(?:_next|api)\/|\.(?:js|mjs|cjs|css|map|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|otf|eot|mp4|webm|mov|mp3|wav|ogg|m4a|wasm|json)$)/i;
+
+function normalizePathnameForCompare(pathname: string): string {
+  const clean = pathname.replace(/\/+$/, "");
+  return clean || "/";
+}
+
+function normalizeUrlWithoutHash(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl || typeof rawUrl !== "string") return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    const path = normalizePathnameForCompare(parsed.pathname);
+    return `${parsed.origin.toLowerCase()}${path}${parsed.search}`;
+  } catch {
+    return trimmed.split("#")[0]?.replace(/\/+$/, "") || null;
+  }
+}
+
+/**
+ * Filter non-fatal WebView `onError` events so cancelled navigations and sub-frame / third-party failures
+ * never replace a healthy screen with the full-screen native offline overlay:
+ * - iOS `NSURLErrorCancelled` (`code === -999`)
+ * - iOS `WebKitErrorDomain` benign policy / plug-in interruptions (`code === 102` or `204`)
+ * - Non-http(s) URLs (`mailto:`, `tel:`, `blob:`, `data:`, custom schemes) and cross-origin sub-frames
+ * - Same-origin static assets / `/api/` / `/_next/` sub-resources
+ * - Same-origin non-main-frame errors whose pathname does not match `mainNavigationUrl` once loaded or navigable
+ */
+export function shouldIgnoreWebViewError(
+  event: WebViewErrorLike | null | undefined,
+  context: WebViewErrorContext,
+): boolean {
+  if (!event) return true;
+  if (event.code === -999) return true;
+  if (event.domain === "WebKitErrorDomain" && (event.code === 102 || event.code === 204)) {
+    return true;
+  }
+
+  const rawUrl = typeof event.url === "string" ? event.url.trim() : "";
+  if (!rawUrl) {
+    // Some Android WebView offline failures omit `url`; treat as real main-frame error.
+    return false;
+  }
+
+  let parsedUrl: URL;
+  let parsedExpected: URL;
+  try {
+    parsedUrl = new URL(rawUrl);
+    parsedExpected = new URL(context.expectedOrigin);
+  } catch {
+    return false;
+  }
+
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+    return true;
+  }
+  if (parsedUrl.origin.toLowerCase() !== parsedExpected.origin.toLowerCase()) {
+    return true;
+  }
+  if (SUBRESOURCE_PATH_RE.test(parsedUrl.pathname)) {
+    return true;
+  }
+
+  if ((context.initialLoaded || event.canGoBack) && context.mainNavigationUrl) {
+    try {
+      const parsedMain = new URL(context.mainNavigationUrl);
+      if (
+        parsedMain.origin.toLowerCase() === parsedUrl.origin.toLowerCase() &&
+        normalizePathnameForCompare(parsedMain.pathname) !== normalizePathnameForCompare(parsedUrl.pathname)
+      ) {
+        return true;
+      }
+    } catch {
+      // Fall through if mainNavigationUrl is unparseable
+    }
+  }
+
+  return false;
+}
+
+export interface WebViewHttpErrorLike {
+  statusCode?: number;
+  url?: string;
+}
+
+export interface WebViewHttpErrorContext {
+  startUrl?: string | null;
+  mainNavigationUrl?: string | null;
+  initialLoaded: boolean;
+  mainFrameLoading?: boolean;
+}
+
+/**
+ * Decide whether a WebView `onHttpError` event represents a fatal top-level HTTP 5xx document failure
+ * (e.g. cold-start or reload 502/503/504 from proxy/origin) that should display the native recovery overlay,
+ * while ignoring 4xx responses and `/api/*` / `?_rsc=` sub-resource failures.
+ */
+export function shouldTreatHttpErrorAsFatal(
+  event: WebViewHttpErrorLike | null | undefined,
+  context: WebViewHttpErrorContext,
+): boolean {
+  if (!event || (event.statusCode ?? 0) < 500) return false;
+  if (context.initialLoaded && !context.mainFrameLoading) return false;
+
+  const errorUrl = normalizeUrlWithoutHash(event.url);
+  if (!errorUrl) return false;
+
+  const candidates = [
+    normalizeUrlWithoutHash(context.mainNavigationUrl),
+    normalizeUrlWithoutHash(context.startUrl),
+  ].filter((u): u is string => Boolean(u));
+
+  return candidates.includes(errorUrl);
+}
+
+/**
+ * Compute visible iOS keyboard height from `keyboardWillShow` / `keyboardWillChangeFrame` coordinates.
+ * Uses `windowHeight - endCoordinates.screenY` when `screenY` is provided so dismissing keyboards
+ * (where iOS still reports non-zero `endCoordinates.height` while `screenY >= windowHeight`) cleanly resolve to `0`,
+ * and switching emoji / Chinese candidate bar / 3rd-party keyboards tracks height deltas smoothly in real time.
+ */
+export function computeIosKeyboardHeight(
+  endCoordinates: { height?: number; screenY?: number } | null | undefined,
+  windowHeight: number,
+): number {
+  if (!endCoordinates) return 0;
+  const rawHeight =
+    typeof endCoordinates.height === "number" && Number.isFinite(endCoordinates.height)
+      ? endCoordinates.height
+      : 0;
+  if (
+    typeof endCoordinates.screenY === "number" &&
+    Number.isFinite(endCoordinates.screenY) &&
+    windowHeight > 0 &&
+    endCoordinates.screenY > 0
+  ) {
+    const overlap = Math.max(0, windowHeight - endCoordinates.screenY);
+    if (overlap <= 0) return 0;
+    return Math.round(rawHeight > 0 ? Math.min(rawHeight, overlap) : overlap);
+  }
+  return Math.max(0, Math.round(rawHeight));
+}

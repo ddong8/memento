@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { BrandMark } from "@/components/aurora/BrandMark";
 import { Icon } from "@/components/aurora/Icon";
 import { MementoMark } from "@/components/aurora/MementoMark";
@@ -33,7 +33,7 @@ interface RailOutlineEntry extends OutlineItem {
   convIndex: number;
 }
 
-export function SharedConversationView({
+export const SharedConversationView = memo(function SharedConversationView({
   data,
   enableDesktopRail = false,
   onOpenImage,
@@ -280,9 +280,9 @@ export function SharedConversationView({
       )}
     </div>
   );
-}
+});
 
-function ConversationEditorialBlock({
+const ConversationEditorialBlock = memo(function ConversationEditorialBlock({
   conv,
   locale,
   index,
@@ -314,6 +314,23 @@ function ConversationEditorialBlock({
       if (conv.turns[i]?.role === "user") {
         n += 1;
         map.set(i, n);
+      }
+    }
+    return map;
+  }, [conv]);
+  const splitResultsByIdx = useMemo(() => {
+    const map = new Map<number, ReturnType<typeof splitReplyWithFollowUps>>();
+    const turns = conv?.turns || [];
+    for (let i = 0; i < turns.length; i++) {
+      const turn = turns[i];
+      if (!turn || turn.role === "user") continue;
+      const turnAsAsk = turn as unknown as Turn;
+      const followUpEntries = deliveredFollowUpEntries(turnAsAsk);
+      const answeredEntries = answeredQuestionEntries(turnAsAsk);
+      const hasFollowUpFlow =
+        followUpEntries.length > 0 || (typeof turn.content === "string" && turn.content.includes("[输入]"));
+      if (hasFollowUpFlow) {
+        map.set(i, splitReplyWithFollowUps(turn.content || "", followUpEntries, answeredEntries));
       }
     }
     return map;
@@ -455,14 +472,7 @@ function ConversationEditorialBlock({
             );
           }
 
-          const turnAsAsk = turn as unknown as Turn;
-          const followUpEntries = deliveredFollowUpEntries(turnAsAsk);
-          const answeredEntries = answeredQuestionEntries(turnAsAsk);
-          const hasFollowUpFlow =
-            followUpEntries.length > 0 || (typeof turn.content === "string" && turn.content.includes("[输入]"));
-          const splitResult = hasFollowUpFlow
-            ? splitReplyWithFollowUps(turn.content || "", followUpEntries, answeredEntries)
-            : null;
+          const splitResult = splitResultsByIdx.get(idx) ?? null;
           const isZh = locale.startsWith("zh");
 
           return (
@@ -625,7 +635,7 @@ function ConversationEditorialBlock({
       </div>
     </section>
   );
-}
+});
 
 function SharedThinkingBlock({ thinking }: { thinking: string }) {
   const { t } = useI18n();

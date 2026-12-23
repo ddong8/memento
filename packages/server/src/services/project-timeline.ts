@@ -1,7 +1,7 @@
 // Project timeline & multi-session conversation aggregation extracted from routes/projects.ts.
 import { randomUUID } from "node:crypto";
 
-import { and, count, desc, eq, ilike, inArray, isNull, lte, max, min, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, inArray, isNull, lte, max, min, or, sql, type SQL } from "drizzle-orm";
 
 import type { UserRow } from "../auth/current-user";
 import { cacheGet, cacheSet, getLocalKeyEpochToken } from "../cache";
@@ -9,7 +9,9 @@ import type { Deps } from "../context";
 import { conversationMessages, documents, projects, tools } from "../db/pulled/schema";
 import { HttpError } from "../http";
 import { pgToIso } from "../pytime";
+import { projectConvPrefix, projectTimelineKey } from "./cache-keys";
 import { resumeCost, sessionActivity } from "./claude-session";
+import { cluster } from "./cluster";
 import type { MachineRow } from "./device-merge";
 import {
   cleanSourcePath,
@@ -26,6 +28,8 @@ import { deviceIndex, discoveredFor, discoveredProjects, pickProjectPath, type P
 import { findMachineByIdOrHash } from "./user-filter";
 import { machineFilter, userMachineIds } from "./visibility";
 
+export const PROJECT_TIMELINE_MAX_DOCS = 2000;
+
 export async function getProjectTimelineData(
   deps: Deps,
   user: UserRow,
@@ -36,7 +40,7 @@ export async function getProjectTimelineData(
   const redis = deps.redis();
   const { offset, limit, category, order } = opts;
 
-  const cacheKey = `project:timeline:${user.id}:${projectId}:${category || "all"}:${offset}:${limit}:${order}`;
+  const cacheKey = projectTimelineKey(user.id, projectId, category, offset, limit, order);
   const cached = await cacheGet(redis, cacheKey);
   if (cached != null) return cached;
 
@@ -52,6 +56,7 @@ export async function getProjectTimelineData(
   const mf = machineFilter(mids, documents.machineId);
   if (mf) conds.push(mf);
 
+  const happenedExpr = sql`coalesce(${documents.sourceModifiedAt}, ${documents.syncedAt})`;
   const allRows = await db
     .select({
       id: documents.id,
@@ -68,7 +73,8 @@ export async function getProjectTimelineData(
     })
     .from(documents)
     .where(and(...conds))
-    .orderBy(desc(sql`coalesce(${documents.sourceModifiedAt}, ${documents.syncedAt})`));
+    .orderBy(order === "asc" ? asc(happenedExpr) : desc(happenedExpr))
+    .limit(PROJECT_TIMELINE_MAX_DOCS);
 
   const sessionsMap = new Map<string, Record<string, unknown>>();
   const standalone: Record<string, unknown>[] = [];
@@ -306,7 +312,7 @@ export function projectConversationsCacheKey(
   const artifactsFlag = opts.artifacts ?? true;
   const asOfKey = opts.asOfIso || "live";
   const devKey = deviceId || "all";
-  return `project:conv:v3:${userId}:${projectId}:${devKey}:${sessionOffset}:${sessionLimit}:${maxMessagesPerSession}:${order}:${asOfKey}:${artifactsFlag ? 1 : 0}:${conversationId || ""}`;
+  return `${projectConvPrefix(userId, projectId)}${devKey}:${sessionOffset}:${sessionLimit}:${maxMessagesPerSession}:${order}:${asOfKey}:${artifactsFlag ? 1 : 0}:${conversationId || ""}`;
 }
 
 export async function getProjectConversationsData(
@@ -372,7 +378,9 @@ export async function getProjectConversationsData(
       }
     }
 
-    await reconcileProjectDocuments(db, project, targetMid);
+    cluster.spawn(async () => {
+      await reconcileProjectDocuments(db, project, targetMid);
+    });
 
   const convConds: SQL[] = [
     eq(documents.projectId, projectId),

@@ -1,11 +1,12 @@
 "use client";
 
+import { memo } from "react";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import { useI18n } from "@/lib/i18n";
 import { formatToolDisplayName } from "@/lib/share-export";
 import type { DailyData, MemoryData, MemoryNode } from "./types";
 
-export function SharedDailyView({ data }: { data: DailyData }) {
+export const SharedDailyView = memo(function SharedDailyView({ data }: { data: DailyData }) {
   const { t } = useI18n();
   const s = t.share;
   const toolEntries = Object.entries(data.overview.tool_stats || {});
@@ -89,9 +90,9 @@ export function SharedDailyView({ data }: { data: DailyData }) {
       )}
     </div>
   );
-}
+});
 
-export function SharedMemoryView({ data }: { data: MemoryData }) {
+export const SharedMemoryView = memo(function SharedMemoryView({ data }: { data: MemoryData }) {
   const { t } = useI18n();
   const s = t.share;
   const byType = data.nodes.reduce<Record<string, MemoryNode[]>>((acc, n) => {
@@ -144,4 +145,4 @@ export function SharedMemoryView({ data }: { data: MemoryData }) {
         ))}
     </div>
   );
-}
+});

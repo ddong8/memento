@@ -951,6 +951,67 @@ taskRoutes.get("", async (c) => {
   return c.json(rows.map((r) => serializeTask({ ...r, events: [] }, { truncateOutput: true, includeEvents: false })));
 });
 
+const TASK_BATCH_MAX_IDS = 50;
+
+// Must be registered BEFORE /:task_id so "batch" is not parsed as a UUID task_id.
+taskRoutes.get("/batch", async (c) => {
+  const user = await currentUser(c);
+  const { db, settings } = c.var.deps;
+  const rawIdsParam = (c.req.query("ids") ?? "").trim();
+  if (!rawIdsParam) {
+    return c.json({ tasks: {}, missing: [] });
+  }
+  const requested: string[] = [];
+  const seenRaw = new Set<string>();
+  for (const part of rawIdsParam.split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed || seenRaw.has(trimmed)) continue;
+    seenRaw.add(trimmed);
+    requested.push(trimmed);
+  }
+  if (requested.length > TASK_BATCH_MAX_IDS) {
+    throw new HttpError(400, `too many task ids: max ${TASK_BATCH_MAX_IDS}`);
+  }
+
+  const validUuids: string[] = [];
+  const validSet = new Set<string>();
+  const normByRaw = new Map<string, string | null>();
+  for (const rawId of requested) {
+    const norm = normalizeUuid(rawId);
+    normByRaw.set(rawId, norm);
+    if (norm && !validSet.has(norm)) {
+      validSet.add(norm);
+      validUuids.push(norm);
+    }
+  }
+
+  const byId = new Map<string, DeviceTaskRow>();
+  if (validUuids.length) {
+    const conds = [inArray(deviceTasks.id, validUuids)];
+    if (!seesAll(user, settings)) conds.push(eq(deviceTasks.userId, user.id));
+    const rows = await db
+      .select()
+      .from(deviceTasks)
+      .where(and(...conds));
+    for (const row of rows) {
+      byId.set(String(row.id).toLowerCase(), row);
+    }
+  }
+
+  const tasks: Record<string, Record<string, unknown>> = {};
+  const missing: string[] = [];
+  for (const rawId of requested) {
+    const norm = normByRaw.get(rawId);
+    const task = norm ? byId.get(norm) : undefined;
+    if (!task) {
+      missing.push(rawId);
+    } else {
+      tasks[rawId] = serializeTask(task, { secretKey: settings.secretKey });
+    }
+  }
+  return c.json({ tasks, missing });
+});
+
 taskRoutes.get("/:task_id", async (c) => {
   const user = await currentUser(c);
   const tid = pathUuid(c, "task_id");

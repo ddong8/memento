@@ -6,7 +6,7 @@ import { and, asc, desc, eq, inArray, isNotNull, ne, or, sql, type SQL } from "d
 import { Hono } from "hono";
 
 import { record as recordAudit } from "../audit";
-import { bumpUserTokenVersion, currentUser, noteTokenVersionBump, requireFullAuth, requireRole } from "../auth/current-user";
+import { bumpUserTokenVersion, currentUser, invalidateUserCache, noteTokenVersionBump, requireFullAuth, requireRole } from "../auth/current-user";
 import { auditRequest, type AppEnv } from "../context";
 import type { Db } from "../db/client";
 import {
@@ -120,6 +120,7 @@ adminRoutes.post("/users/:user_id/approve", async (c) => {
     .set({ status: "active", role: nextRole, collectorToken: nextToken, updatedAt: new Date().toISOString() })
     .where(eq(users.id, uid))
     .returning();
+  invalidateUserCache(uid);
   const u = updated ?? user;
   await recordAudit(db, admin, "admin.user.approve", auditRequest(c), { targetUserId: u.id, detail: { email: u.email } });
   return c.json({
@@ -185,6 +186,8 @@ adminRoutes.put("/users/:user_id", async (c) => {
         ? updated.tokenVersion
         : (user.tokenVersion ?? 1) + 1;
     noteTokenVersionBump(uid, bumped);
+  } else {
+    invalidateUserCache(uid);
   }
   await recordAudit(db, caller, "admin.user.update", auditRequest(c), {
     targetUserId: u.id,
@@ -205,6 +208,7 @@ adminRoutes.post("/users/:user_id/rotate-collector-token", async (c) => {
   }
   const nextToken = randomBytes(32).toString("hex");
   await db.update(users).set({ collectorToken: nextToken, updatedAt: new Date().toISOString() }).where(eq(users.id, uid));
+  invalidateUserCache(uid);
   await recordAudit(db, admin, "admin.user.rotate_token", auditRequest(c), { targetUserId: uid, detail: { email: user.email } });
   return c.json({ status: "rotated", user_id: uid, collector_token: uid === admin.id ? nextToken : null });
 });
@@ -250,6 +254,8 @@ adminRoutes.post("/users/:user_id/transfer-ownership", async (c) => {
       detail: { email: target.email, caller_role: keepSelfAs },
     });
   });
+  invalidateUserCache(uid);
+  invalidateUserCache(caller.id);
   return c.json({ status: "transferred", new_owner: target.id, caller_role: keepSelfAs });
 });
 

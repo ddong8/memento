@@ -137,19 +137,25 @@ export type ShareErrState =
   | "forbidden"
   | null;
 
-export function shareFetch(url: string): Promise<Response> {
+export function shareFetch(url: string, init?: RequestInit): Promise<Response> {
   // Plain fetch + bearer if available. Bypasses authFetch's auto-redirect on
   // 401 so /s/<token> renders its own sign-in card preserving the return path.
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = {
+    ...(init?.headers instanceof Headers
+      ? Object.fromEntries(init.headers.entries())
+      : Array.isArray(init?.headers)
+        ? Object.fromEntries(init.headers)
+        : (init?.headers as Record<string, string> | undefined)),
+  };
   if (typeof window !== "undefined") {
     try {
       const token = localStorage.getItem("dr_token");
-      if (token) headers["Authorization"] = `Bearer ${token}`;
+      if (token && !headers["Authorization"]) headers["Authorization"] = `Bearer ${token}`;
     } catch (err) {
       logWebDiag("share.read_auth_token_failed", err);
     }
   }
-  return fetch(url, { headers });
+  return fetch(url, { ...init, headers });
 }
 
 export async function copyTextSafe(text: string): Promise<boolean> {

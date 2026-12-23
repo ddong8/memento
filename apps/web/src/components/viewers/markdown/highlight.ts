@@ -20,12 +20,12 @@ import typescript from "highlight.js/lib/languages/typescript";
 import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
 
-interface HastTextNode {
+export interface HastTextNode {
   type: "text";
   value: string;
 }
 
-interface HastElementNode {
+export interface HastElementNode {
   type: "element";
   tagName: string;
   properties: {
@@ -40,7 +40,10 @@ interface HastRootNode {
   children: HastContentNode[];
 }
 
-type HastContentNode = HastTextNode | HastElementNode | { type: string; children?: HastContentNode[]; value?: string };
+export type HastContentNode =
+  | HastTextNode
+  | HastElementNode
+  | { type: string; children?: HastContentNode[]; value?: string };
 
 class HastEmitter {
   private readonly classPrefix: string;
@@ -282,6 +285,7 @@ const EXT_TO_HLJS_LANG: Record<string, string> = {
   sql: "sql",
   css: "css",
   scss: "css",
+  less: "css",
   html: "xml",
   htm: "xml",
   xml: "xml",
@@ -310,6 +314,36 @@ const EXT_TO_HLJS_LANG: Record<string, string> = {
   md: "markdown",
   markdown: "markdown",
 };
+
+export function hasHighlightLanguage(language: string | null | undefined): boolean {
+  if (!language) return false;
+  const normalized = language.trim().toLowerCase();
+  return Boolean(normalized && hljsInstance.getLanguage(normalized));
+}
+
+/**
+ * Highlights source code into HAST nodes using the single shared focused `hljsInstance`
+ * (never touches the global `highlight.js` singleton). Returns `null` for unsupported
+ * languages or errors.
+ */
+export function highlightCodeToHast(
+  code: string,
+  language: string | null | undefined,
+): HastContentNode[] | null {
+  if (!code || !language) return null;
+  const normalized = language.trim().toLowerCase();
+  if (!normalized || !hljsInstance.getLanguage(normalized)) return null;
+  try {
+    const result = hljsInstance.highlight(code, {
+      language: normalized,
+      ignoreIllegals: true,
+    }) as unknown as { _emitter?: HastEmitter };
+    const nodes = result._emitter?.root.children;
+    return nodes && nodes.length > 0 ? nodes : null;
+  } catch {
+    return null;
+  }
+}
 
 export function resolveHighlightLanguage(ext: string): string | null {
   const normalized = ext.trim().toLowerCase().replace(/^\./, "");

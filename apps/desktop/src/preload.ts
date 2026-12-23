@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld("mementoDesktop", {
   checkForUpdates: () => ipcRenderer.invoke("app:check-updates"),
   onUpdateProgress: subscribe("app:update-progress"),
   captureSnapshot: () => ipcRenderer.invoke("desktop:capture-snapshot"),
+  consumePendingSnapshot: () => ipcRenderer.invoke("desktop:consume-pending-snapshot"),
   notify: (options: { title: string; body: string; url?: string }) =>
     ipcRenderer.invoke("app:notify", options),
   openExternal: (url: string) => ipcRenderer.invoke("shell:open-external", url),
@@ -121,6 +122,23 @@ ipcRenderer.on("server:open-switch", () => {
 ipcRenderer.on("mobile-connect:open", () => {
   window.dispatchEvent(new CustomEvent("memento:open-mobile-connect"));
 });
-ipcRenderer.on("desktop:snapshot", (_e, payload: unknown) => {
+const RECENT_SNAPSHOT_ID_TTL_MS = 30_000;
+const dispatchedSnapshotIds = new Map<string, number>();
+
+function dispatchDesktopSnapshot(payload: unknown): void {
+  const rec = payload && typeof payload === "object" ? (payload as { id?: unknown; dataUrl?: unknown }) : null;
+  if (!rec || typeof rec.dataUrl !== "string" || !rec.dataUrl) return;
+  const now = Date.now();
+  for (const [id, ts] of dispatchedSnapshotIds) {
+    if (now - ts > RECENT_SNAPSHOT_ID_TTL_MS) dispatchedSnapshotIds.delete(id);
+  }
+  if (typeof rec.id === "string" && rec.id) {
+    if (dispatchedSnapshotIds.has(rec.id)) return;
+    dispatchedSnapshotIds.set(rec.id, now);
+  }
   window.dispatchEvent(new CustomEvent("memento:attach-snapshot", { detail: payload }));
+}
+
+ipcRenderer.on("desktop:snapshot", (_e, payload: unknown) => {
+  dispatchDesktopSnapshot(payload);
 });

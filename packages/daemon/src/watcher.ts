@@ -113,7 +113,7 @@ export class FileWatcher {
     this.uploadQueue = new UploadQueue({
       isDisposed: () => this.disposed,
       syncFile: (file, toolId, fromBacklog) => this.syncFile(file, toolId, fromBacklog),
-      syncWholeFiles: (items) => syncWholeFilesBatch(this.syncCtx(), items),
+      syncWholeFiles: (items, fromBacklog) => syncWholeFilesBatch(this.syncCtx(), items, fromBacklog),
       onDebounceDue: (file, toolId) => this.enqueue(file, toolId, true),
       log: this.log,
     });
@@ -309,7 +309,7 @@ export class FileWatcher {
       this.scannedStats.delete(file);
       return false;
     }
-    if (!isJsonl(file)) return syncWholeFilesBatch(this.syncCtx(), [[file, toolId]]);
+    if (!isJsonl(file)) return syncWholeFilesBatch(this.syncCtx(), [[file, toolId]], fromBacklog);
     return syncJsonlFile(this.syncCtx(), file, toolId, relativePathFor(file, toolId, this.config.extraWatchDirs), fromBacklog);
   }
 

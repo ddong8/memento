@@ -230,4 +230,37 @@ describe("task events", () => {
     expect(events.some((e) => e.kind === "tool" && e.id === "tool-0")).toBe(false);
     expect(events.some((e) => e.kind === "tool" && e.id === `tool-${MAX_MERGED_TASK_EVENTS + 119}`)).toBe(true);
   });
+
+  it("updates matched events immutably at the exact index and summarizes unmerged timelines using the latest usage event", () => {
+    const initial: readonly TaskEvent[] = Object.freeze([
+      { kind: "session", session_id: "s-1", model: "v1" },
+      { kind: "tool", id: "t1", name: "Read", status: "running" },
+      { kind: "question", id: "q1", question: "proceed?", status: "waiting" },
+      { kind: "subagent", id: "sub1", name: "worker", status: "running" },
+      { kind: "checkpoint", id: "cp1", status: "created" },
+      { kind: "usage", input_tokens: 1000, cost_usd: 0.01 },
+    ]);
+
+    const afterTool = mergeTaskEvent(initial, { kind: "tool", id: "t1", status: "done", output: "ok" });
+    expect(afterTool).not.toBe(initial);
+    expect(initial[1]).toEqual({ kind: "tool", id: "t1", name: "Read", status: "running" });
+    expect(afterTool[1]).toEqual({ kind: "tool", id: "t1", name: "Read", status: "done", output: "ok" });
+    expect(afterTool[0]).toBe(initial[0]);
+
+    const afterUsage = mergeTaskEvent(afterTool, { kind: "usage", input_tokens: 9000, cost_usd: 0.09 });
+    expect(afterUsage[5]).toEqual({ kind: "usage", input_tokens: 9000, cost_usd: 0.09 });
+    expect(afterTool[5]).toEqual({ kind: "usage", input_tokens: 1000, cost_usd: 0.01 });
+
+    // taskRunSummary uses a reverse scan to pick the latest usage event even when raw events have multiple usage rows
+    const rawTimeline: TaskEvent[] = [
+      { kind: "tool", id: "a" },
+      { kind: "usage", input_tokens: 10_000, cache_read_tokens: 5_000, cost_usd: 0.02, duration_ms: 5_000 },
+      { kind: "subagent", id: "s1" },
+      { kind: "tool", id: "b" },
+      { kind: "usage", input_tokens: 50_000, cache_read_tokens: 45_000, cost_usd: 0.12, duration_ms: 65_000 },
+    ];
+    expect(taskRunSummary(rawTimeline)).toBe("2 步 · 1 个子智能体 · 读取 5 万 token（缓存命中 90%） · $0.12 · 1 分 5 秒");
+    expect(taskRunSummary(rawTimeline, "en-US")).toBe("2 steps · 1 subagent · 50K tokens read (90% cached) · $0.12 · 1m 5s");
+    expect(taskRunSummary([])).toBe("0 步");
+  });
 });

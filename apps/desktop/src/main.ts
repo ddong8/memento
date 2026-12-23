@@ -34,7 +34,7 @@ import { DEFAULT_SERVER_URL, loadConfig, managedPolicy, readLocalApiInfo, saveCo
 /** The server this computer uses by default: the one the company's IT fixed (managed policy), else memento's. */
 const defaultServerUrl = (): string => managedPolicy().serverUrl || DEFAULT_SERVER_URL;
 
-import { DaemonHost } from "./daemon-host";
+import { createDaemonWatchdog, DaemonHost, type DaemonWatchdogController } from "./daemon-host";
 import {
   bindExplicitSignOutMonitor,
   ColdStartHandoffCoordinator,
@@ -92,11 +92,14 @@ import {
   shutdownDesktopServices,
   toggleButlerView,
   urlMatchesOrigin,
+  type CreateWindowOptions,
 } from "./desktop-navigation";
 import {
   captureDesktopSnapshot,
   createDesktopAppUsageTracker,
+  deliverPendingSnapshot,
   openMobileConnectFromTrayFlow,
+  PendingSnapshotBuffer,
   pickDirectoryWithDialog,
   showDesktopNotification,
 } from "./desktop-shell-actions";
@@ -154,7 +157,6 @@ import { DesktopUpdateController, performMacUpdateInstall, runWithTimeout, type 
 
 const UPDATE_CHECK_MS = 6 * 60 * 60_000;
 const HIDDEN_ARG = "--hidden";
-const DAEMON_WATCHDOG_MS = 20_000;
 const MAC_DEVELOPER_ID_AUTHORITY = "Authority=Developer ID Application";
 /** Installed by itself only when nothing runs and nobody is at the computer for this long. */
 const IDLE_INSTALL_SECONDS = 300;
@@ -167,7 +169,7 @@ let switchingServer = false;
 let activeServerSwitch: Promise<void> | null = null;
 let recoveringWindowOrigin = false;
 const recentPreviousOrigins = new RecentOriginTracker(30_000);
-let daemonWatchdogTimer: NodeJS.Timeout | null = null;
+let daemonWatchdog: DaemonWatchdogController | null = null;
 let config: CollectorConfig;
 let themeListenerInstalled = false;
 let desktopThemePreference: DesktopThemePreference = "system";
@@ -185,6 +187,7 @@ let pendingUpdate: { version: string; install: () => Promise<void> } | null = nu
 
 const serverProfiles = new ServerProfileStore();
 const authHandoff = new ColdStartHandoffCoordinator();
+const pendingSnapshots = new PendingSnapshotBuffer();
 const routeSaver = new DebouncedRouteSaver({
   getConfig: () => config,
   saveConfig,
@@ -373,6 +376,17 @@ async function onPageNavigation(source: "in-page" | "finish-load", navigatedUrl?
     },
     onAuthOriginChanged: syncPersistedAuthOrigin,
   });
+  const pending = pendingSnapshots.peek();
+  if (pending && win && !win.isDestroyed()) {
+    const curUrl = navigatedUrl || win.webContents.getURL();
+    if (isCurrentServerUrl(curUrl) && curUrl.includes("/ask")) {
+      void deliverPendingSnapshot({
+        snapshotId: pending.id,
+        getWindow: () => win,
+        pendingSnapshots,
+      });
+    }
+  }
 }
 
 async function loadApp(target?: string): Promise<void> {
@@ -459,7 +473,7 @@ function setOverlayDark(active: boolean): boolean {
   return overlayDark;
 }
 
-function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
+function createWindow(show: boolean, opts: CreateWindowOptions = {}): void {
   let restoredBounds: WindowBounds | undefined;
   if (savedWindowBounds) {
     try {
@@ -608,12 +622,14 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
   });
 
   if (opts.deferLoad) {
-    // booting.html is a local static file:// page; load it immediately so SHOW_WINDOW_FALLBACK_MS
-    // never reveals an unpainted window while clearWebCacheOnNewVersion runs in the background.
-    void loadBootingPage();
+    if (opts.showBootingPage) {
+      // booting.html is a local static file:// page; load it immediately so SHOW_WINDOW_FALLBACK_MS
+      // never reveals an unpainted window while clearWebCacheOnNewVersion runs in the background.
+      void loadBootingPage();
+    }
   } else {
     void cacheReady.finally(() => {
-      if (win === created && !created.isDestroyed()) void loadApp();
+      if (win === created && !created.isDestroyed()) void loadApp(opts.initialTarget);
     });
   }
 }
@@ -623,7 +639,7 @@ async function navigateApp(path?: string): Promise<void> {
     path,
     lastRoute: config.lastRoute,
     getWindow: () => win,
-    createWindow: (show) => createWindow(show),
+    createWindow: (show, winOpts) => createWindow(show, winOpts),
     isCurrentServerUrl,
     loadApp,
   });
@@ -633,7 +649,7 @@ function showWindow(path?: string): void {
   showOrRestoreWindow({
     path,
     getWindow: () => win,
-    createWindow: (show) => createWindow(show),
+    createWindow: (show, winOpts) => createWindow(show, winOpts),
     navigateApp,
     isSwitchingServer: () => switchingServer,
     isCurrentServerUrl,
@@ -644,7 +660,6 @@ function showWindow(path?: string): void {
 function toggleButlerWindow(): void {
   toggleButlerView({
     getWindow: () => win,
-    createWindow: (show) => createWindow(show),
     navigateApp,
   });
 }
@@ -706,8 +721,8 @@ const setOpenAtLogin = (open: boolean): boolean => setOpenAtLoginSetting(open, H
 const captureDesktopSnapshotAndAttach = () =>
   captureDesktopSnapshot({
     getWindow: () => win,
-    showWindow: () => showWindow(),
     navigateToAsk: () => navigateApp("/ask"),
+    pendingSnapshots,
   });
 
 function refreshTray(): void {
@@ -743,7 +758,6 @@ function refreshTray(): void {
       },
       checkForUpdates: () => void checkForUpdates(true),
       onQuit: () => {
-        quitting = true;
         app.quit();
       },
     }),
@@ -761,6 +775,8 @@ async function shutdownBackgroundServices(): Promise<void> {
   shuttingDownServices = true;
   await shutdownDesktopServices({
     flushPendingRoute: () => routeSaver.flush(),
+    stopAppUsage: () => appUsage.stop(),
+    syncAppUsage: () => appUsage.sync(true),
     stopNotifications: () => notificationController.stop(),
     disposeFrontmostWatcher: () => disposeFrontmostAppWatcher(),
     stopMobileConnect: () => mobileConnect.stop(),
@@ -826,6 +842,9 @@ function setupUpdater(): void {
     },
     unmarkQuitting: () => {
       quitting = false;
+    },
+    requestQuit: () => {
+      app.quit();
     },
     prepareForExit: shutdownBackgroundServices,
     installMac: installMacUpdate,
@@ -974,6 +993,7 @@ function setupIpc(): void {
     setOverlayDark,
     checkForUpdates,
     captureSnapshot: captureDesktopSnapshotAndAttach,
+    consumePendingSnapshot: () => pendingSnapshots.consume(),
     showNotification,
   });
   registerServerAndLocalIpc(handle, {
@@ -1077,9 +1097,9 @@ if (!app.requestSingleInstanceLock()) {
     } catch (err) {
       logDesktopDiagIfUnexpected("main.unregister_shortcuts", err);
     }
-    if (daemonWatchdogTimer) {
-      clearInterval(daemonWatchdogTimer);
-      daemonWatchdogTimer = null;
+    if (daemonWatchdog) {
+      daemonWatchdog.stop();
+      daemonWatchdog = null;
     }
     rendererRecovery?.dispose();
     rendererRecovery = null;
@@ -1089,11 +1109,11 @@ if (!app.requestSingleInstanceLock()) {
     updateController?.dispose();
     disposeFrontmostAppWatcher();
     appUsage.stop();
-    void appUsage.sync(true);
     const needDaemonStop = daemon.mode === "running" || daemon.mode === "starting";
     const needEmbeddedStop = localServer.embedded.isActive();
     const needRouteFlush = routeSaver.hasPendingOrFlushing();
-    if (!shuttingDownServices && (needDaemonStop || needEmbeddedStop || needRouteFlush)) {
+    const needAppUsageSync = appUsage.hasPendingSync();
+    if (!shuttingDownServices && (needDaemonStop || needEmbeddedStop || needRouteFlush || needAppUsageSync)) {
       event.preventDefault();
       void runWithTimeout(() => shutdownBackgroundServices(), 10_000).finally(() => app.exit(0));
     } else if (!shuttingDownServices) {
@@ -1135,7 +1155,6 @@ if (!app.requestSingleInstanceLock()) {
       toggleButler: toggleButlerWindow,
       getWindow: () => win,
       onQuit: () => {
-        quitting = true;
         app.quit();
       },
     });
@@ -1172,10 +1191,12 @@ if (!app.requestSingleInstanceLock()) {
     }
     // Signed in means a daemon runs against this server. A switch between 单机模式 and the server could leave
     // none (killed old daemon's pid file, a start that saw it still alive) or one still on the old server.
-    daemonWatchdogTimer = setInterval(() => {
-      if (quitting || switchingServer || !config?.token) return;
-      void daemon.ensure(config.serverUrl).catch(() => {});
-    }, DAEMON_WATCHDOG_MS);
-    daemonWatchdogTimer.unref?.();
+    daemonWatchdog = createDaemonWatchdog({
+      daemon,
+      shouldRun: () => !quitting && !switchingServer && Boolean(config?.token),
+      getServerUrl: () => config.serverUrl,
+      ensureDaemon: () => daemon.ensure(config.serverUrl),
+    });
+    daemonWatchdog.start();
   });
 }

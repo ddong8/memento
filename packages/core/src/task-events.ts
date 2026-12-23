@@ -59,15 +59,17 @@ export function mergeTaskEvent(events: readonly TaskEvent[], event: TaskEvent): 
   if ((event.kind === "tool" || event.kind === "question" || event.kind === "subagent" || event.kind === "checkpoint") && event.id) {
     const i = events.findIndex((e) => e.kind === event.kind && e.id === event.id);
     if (i >= 0) {
-      const merged = { ...events[i], ...event } as TaskEvent;
-      return [...events.slice(0, i), merged, ...events.slice(i + 1)];
+      const next = events.slice();
+      next[i] = { ...events[i], ...event } as TaskEvent;
+      return next;
     }
   }
   if (event.kind === "usage" || event.kind === "session") {
     const i = events.findIndex((e) => e.kind === event.kind);
     if (i >= 0) {
-      const merged = { ...events[i], ...event } as TaskEvent;
-      return [...events.slice(0, i), merged, ...events.slice(i + 1)];
+      const next = events.slice();
+      next[i] = { ...events[i], ...event } as TaskEvent;
+      return next;
     }
   }
   // A snapshot of what's still running in the background: the latest one replaces the last
@@ -101,9 +103,15 @@ export function formatTokenCount(n: number, locale?: string): string {
 export function taskRunSummary(events: readonly TaskEvent[], locale?: string): string {
   const lang: CoreLocale = resolveCoreLocale(locale);
   const isEn = lang === "en";
-  const steps = events.filter((e) => e.kind === "tool").length;
-  const subagents = events.filter((e) => e.kind === "subagent").length;
-  const usage = [...events].reverse().find((e) => e.kind === "usage");
+  let steps = 0;
+  let subagents = 0;
+  let usage: Extract<TaskEvent, { kind: "usage" }> | undefined;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!;
+    if (e.kind === "tool") steps++;
+    else if (e.kind === "subagent") subagents++;
+    else if (!usage && e.kind === "usage") usage = e;
+  }
   const parts = [isEn ? `${steps} ${steps === 1 ? "step" : "steps"}` : `${steps} 步`];
   if (subagents > 0) {
     parts.push(isEn ? `${subagents} ${subagents === 1 ? "subagent" : "subagents"}` : `${subagents} 个子智能体`);

@@ -11,19 +11,31 @@ import { conversationMessages, documentEmbeddings, documents, machines, users } 
 import { cluster } from "./cluster";
 import { isExplicitlyAllowedModelHost, modelEndpointViolation } from "./enterprise-policy";
 import { metrics } from "./metrics";
-import { isStandaloneMode, safeFetch } from "./safe-fetch";
+import { isStandaloneMode, safeFetch, SsrfBlockedError } from "./safe-fetch";
 import { revealLlmSettings } from "./secret-box";
 import { logServerDiagIfUnexpected } from "../diag-log";
 
 const userCustomEmbeddingSettings = new WeakSet<object>();
+// Enumerable Symbol survives shallow object spread (`{ ...settings }`) and `Object.assign`,
+// while remaining invisible to `Object.keys`, `for..in`, and `JSON.stringify`.
+const USER_CUSTOM_EMBEDDING_SYM = Symbol("memento.userCustomEmbedding");
 
 export function markUserCustomEmbedding<T extends object>(settings: T): T {
   userCustomEmbeddingSettings.add(settings);
+  if (Object.isExtensible(settings) && !(USER_CUSTOM_EMBEDDING_SYM in settings)) {
+    Object.defineProperty(settings, USER_CUSTOM_EMBEDDING_SYM, {
+      value: true,
+      enumerable: true,
+      configurable: true,
+      writable: false,
+    });
+  }
   return settings;
 }
 
 export function isUserCustomEmbedding(settings: object): boolean {
-  return userCustomEmbeddingSettings.has(settings);
+  if (userCustomEmbeddingSettings.has(settings)) return true;
+  return (settings as Record<symbol, unknown>)[USER_CUSTOM_EMBEDDING_SYM] === true;
 }
 
 export const CHUNK_SIZE = 2000;
@@ -43,6 +55,12 @@ export const EMBEDDING_INDEX_DIM = 1024;
 
 export const QUERY_L1_CACHE_MAX_SIZE = 256;
 export const QUERY_L1_CACHE_TTL_MS = 60_000;
+export const EMBED_FAILURE_THRESHOLD = 3;
+export const EMBED_SHORT_TIMEOUT_MS = 5_000;
+export const EMBED_RETRY_MIN_TIMEOUT_MS = 10_000;
+export const EMBED_RETRY_DELAY_MS = 250;
+export const STANDARD_QUERY_EMBED_TIMEOUT_SEC = 30;
+const EMBED_COOLDOWN_STEPS_MS = [10_000, 30_000, 60_000, 120_000] as const;
 const QUERY_REDIS_TTL = 3 * 86400;
 const SINGLE_QUERY_MAX_CHARS = 2000;
 const ENDPOINT_COOLDOWN_MAX = 256;
@@ -53,18 +71,31 @@ interface QueryEmbedCacheEntry {
   expiresAt: number;
 }
 
+interface EndpointBreakerState {
+  consecutiveFailures: number;
+  cooldownUntil: number;
+  trippedCount: number;
+}
+
 const queryEmbedCache = new Map<string, QueryEmbedCacheEntry>();
 const queryEmbedInflight = new Map<string, Promise<number[] | null>>();
-const endpointDownUntil = new Map<string, number>();
+const endpointBreaker = new Map<string, EndpointBreakerState>();
 
 export function clearQueryEmbedCacheForTests(): void {
   queryEmbedCache.clear();
   queryEmbedInflight.clear();
-  endpointDownUntil.clear();
+  endpointBreaker.clear();
 }
 
 export function getQueryEmbedCacheSizeForTests(): number {
   return queryEmbedCache.size;
+}
+
+export function getEmbeddingBreakerStateForTests(
+  settings: Pick<Settings, "embeddingProvider" | "embeddingApiUrl" | "embeddingServerUrl" | "embeddingModel">,
+): Readonly<EndpointBreakerState> | null {
+  const st = endpointBreaker.get(embeddingEndpointKey(settings));
+  return st ? { ...st } : null;
 }
 
 function embeddingEndpointKey(settings: Pick<Settings, "embeddingProvider" | "embeddingApiUrl" | "embeddingServerUrl" | "embeddingModel">): string {
@@ -73,12 +104,119 @@ function embeddingEndpointKey(settings: Pick<Settings, "embeddingProvider" | "em
     : `local:${settings.embeddingServerUrl}`;
 }
 
-function markEndpointDown(key: string): void {
-  if (endpointDownUntil.size >= ENDPOINT_COOLDOWN_MAX) {
-    const first = endpointDownUntil.keys().next().value;
-    if (first !== undefined) endpointDownUntil.delete(first);
+export class EmbeddingHttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "EmbeddingHttpError";
   }
-  endpointDownUntil.set(key, Date.now() + 120_000);
+}
+
+function isAbortOrTimeoutError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const name = (err as { name?: unknown }).name;
+  return name === "AbortError" || name === "TimeoutError";
+}
+
+function isEndpointInCooldown(key: string, respectCooldown: boolean): boolean {
+  if (!respectCooldown) return false;
+  return (endpointBreaker.get(key)?.cooldownUntil ?? 0) > Date.now();
+}
+
+function recordEndpointSuccess(key: string): void {
+  endpointBreaker.delete(key);
+}
+
+function shouldTripEmbeddingBreaker(err: unknown, timeoutMs: number): boolean {
+  if (err instanceof SsrfBlockedError) return false;
+  if (err instanceof EmbeddingRateLimited) return false;
+  if (err instanceof EmbeddingHttpError) {
+    // Never trip global cooldown on HTTP 4xx errors; only 5xx indicates upstream outage.
+    return err.status >= 500;
+  }
+  if (isAbortOrTimeoutError(err) && timeoutMs < EMBED_SHORT_TIMEOUT_MS) {
+    // Aggressive caller-supplied short timeout must never blackhole the shared endpoint.
+    return false;
+  }
+  // Parse status from generic HTTP error messages if any wrapper re-threw
+  if (err instanceof Error) {
+    const m = /HTTP (\d{3})/.exec(err.message);
+    if (m) {
+      const code = Number(m[1]);
+      if (code >= 400 && code < 500) return false;
+    }
+  }
+  return true;
+}
+
+function recordEndpointFailure(key: string, err: unknown, timeoutMs: number): void {
+  if (!shouldTripEmbeddingBreaker(err, timeoutMs)) return;
+  let state = endpointBreaker.get(key);
+  if (!state) {
+    if (endpointBreaker.size >= ENDPOINT_COOLDOWN_MAX) {
+      const first = endpointBreaker.keys().next().value;
+      if (first !== undefined) endpointBreaker.delete(first);
+    }
+    state = { consecutiveFailures: 0, cooldownUntil: 0, trippedCount: 0 };
+    endpointBreaker.set(key, state);
+  }
+  state.consecutiveFailures += 1;
+  if (state.consecutiveFailures >= EMBED_FAILURE_THRESHOLD) {
+    state.trippedCount += 1;
+    const stepIdx = Math.min(state.trippedCount - 1, EMBED_COOLDOWN_STEPS_MS.length - 1);
+    const durationMs = EMBED_COOLDOWN_STEPS_MS[stepIdx]!;
+    state.cooldownUntil = Math.max(state.cooldownUntil, Date.now() + durationMs);
+  }
+}
+
+function isTransientRetryableEmbedError(err: unknown): boolean {
+  if (err instanceof SsrfBlockedError) return false;
+  if (err instanceof EmbeddingRateLimited) return false;
+  if (err instanceof EmbeddingHttpError) {
+    return err.status === 502 || err.status === 503 || err.status === 504;
+  }
+  if (isAbortOrTimeoutError(err)) return false;
+  // Network / socket / fetch errors are transient and safe to retry once on long budgets.
+  return true;
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const t = setTimeout(resolve, ms);
+    t.unref?.();
+  });
+}
+
+function awaitWithCallerTimeout<T>(promise: Promise<T | null>, timeoutMs: number): Promise<T | null> {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return promise;
+  return new Promise<T | null>((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(null);
+      }
+    }, timeoutMs);
+    timer.unref?.();
+    promise.then(
+      (val) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(val);
+        }
+      },
+      () => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(null);
+        }
+      },
+    );
+  });
 }
 
 /**
@@ -271,10 +409,11 @@ async function storeQueryVector(redis: Redis | null, settings: Settings, normali
   await cacheSet(redis, queryCacheKey(settings, normalizedQuery), buf.toString("base64"), QUERY_REDIS_TTL);
 }
 
-async function embedBatch(settings: Settings, batch: string[], timeoutMs: number): Promise<number[][]> {
+async function embedBatchOnce(settings: Settings, batch: string[], timeoutMs: number): Promise<number[][]> {
   const started = performance.now();
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  timer.unref?.();
   const userCustom = isUserCustomEmbedding(settings);
   try {
     if (settings.embeddingProvider === "openai") {
@@ -302,7 +441,7 @@ async function embedBatch(settings: Settings, batch: string[], timeoutMs: number
       }
       if (!resp.ok) {
         await resp.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("embedding.embedBatch.L242", diagErr); });
-        throw new Error(`Embedding API HTTP ${resp.status}`);
+        throw new EmbeddingHttpError(resp.status, `Embedding API HTTP ${resp.status}`);
       }
       const json = (await resp.json()) as { data?: { index?: number; embedding: number[] }[] };
       const data = [...(json.data ?? [])].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
@@ -326,9 +465,13 @@ async function embedBatch(settings: Settings, batch: string[], timeoutMs: number
       },
       { allowPrivate, rejectRedirects: userCustom },
     );
+    if (resp.status === 429) {
+      await resp.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("embedding.embedBatch.L265", diagErr); });
+      throw new EmbeddingRateLimited(resp.headers.get("retry-after") ?? "");
+    }
     if (!resp.ok) {
       await resp.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("embedding.embedBatch.L265", diagErr); });
-      throw new Error(`Embedding server HTTP ${resp.status}`);
+      throw new EmbeddingHttpError(resp.status, `Embedding server HTTP ${resp.status}`);
     }
     const json = (await resp.json()) as { embeddings?: number[][] };
     metrics.recordEmbeddingCall(performance.now() - started, true);
@@ -338,6 +481,25 @@ async function embedBatch(settings: Settings, batch: string[], timeoutMs: number
     throw err;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+async function embedBatch(settings: Settings, batch: string[], timeoutMs: number): Promise<number[][]> {
+  const deadline = performance.now() + timeoutMs;
+  try {
+    return await embedBatchOnce(settings, batch, timeoutMs);
+  } catch (err) {
+    // For long-timeout requests (>= 10s), perform 1 short retry on transient 502/503/504 or network errors.
+    if (timeoutMs < EMBED_RETRY_MIN_TIMEOUT_MS || !isTransientRetryableEmbedError(err)) {
+      throw err;
+    }
+    const remainingBeforeWait = deadline - performance.now();
+    if (remainingBeforeWait <= EMBED_RETRY_DELAY_MS + 1000) {
+      throw err;
+    }
+    await sleepMs(EMBED_RETRY_DELAY_MS);
+    const remaining = Math.max(1000, Math.floor(deadline - performance.now()));
+    return embedBatchOnce(settings, batch, remaining);
   }
 }
 
@@ -379,8 +541,9 @@ export async function embedQuery(
   redis: Redis | null,
   text: string,
   timeoutSec = 30,
+  opts?: { respectCooldown?: boolean },
 ): Promise<number[] | null> {
-  const vecs = await callEmbeddingServer(settings, redis, [text], timeoutSec);
+  const vecs = await callEmbeddingServer(settings, redis, [text], timeoutSec, opts);
   return vecs?.[0] ?? null;
 }
 
@@ -389,8 +552,10 @@ export async function callEmbeddingServer(
   redis: Redis | null,
   texts: string[],
   timeoutSec = 120,
+  opts?: { respectCooldown?: boolean },
 ): Promise<number[][] | null> {
   if (!isEmbeddingConfigured(settings)) return null;
+  const respectCooldown = opts?.respectCooldown ?? !process.env.VITEST;
   const singleRaw = texts.length === 1 ? texts[0]! : "";
   const normSingle = texts.length === 1 && singleRaw.length <= SINGLE_QUERY_MAX_CHARS ? normalizeEmbeddingQueryText(singleRaw) : "";
   const isSingleQuery = Boolean(normSingle);
@@ -400,57 +565,63 @@ export async function callEmbeddingServer(
     if (cached) return [cached];
 
     const mk = memCacheKey(settings, normSingle);
+    const callerTimeoutMs = timeoutSec * 1000;
     const inflight = queryEmbedInflight.get(mk);
     if (inflight) {
-      const shared = await inflight;
+      const shared = await awaitWithCallerTimeout(inflight, callerTimeoutMs);
       return shared ? [[...shared]] : null;
     }
 
     const epKey = embeddingEndpointKey(settings);
-    if ((endpointDownUntil.get(epKey) ?? 0) > Date.now() && !process.env.VITEST) {
+    if (isEndpointInCooldown(epKey, respectCooldown)) {
       return null;
     }
 
-    const reqPromise = (async (): Promise<number[] | null> => {
+    // Run the shared upstream fetch with a standard upstream timeout so an aggressive
+    // short-timeout caller (e.g. 3s mind_resonance) cannot abort a concurrent 30s /api/search call;
+    // each caller enforces its own budget independently via Promise.race.
+    const upstreamTimeoutSec = Math.max(STANDARD_QUERY_EMBED_TIMEOUT_SEC, timeoutSec);
+    const upstreamTimeoutMs = upstreamTimeoutSec * 1000;
+
+    const reqPromise: Promise<number[] | null> = (async (): Promise<number[] | null> => {
       try {
-        const vecs = await embedTexts(settings, [normSingle], timeoutSec);
+        const vecs = await embedTexts(settings, [normSingle], upstreamTimeoutSec);
         const vec = vecs[0];
         if (!vec || !vec.length || vec.length !== settings.embeddingDim) {
           return null;
         }
-        endpointDownUntil.delete(epKey);
+        recordEndpointSuccess(epKey);
         await storeQueryVector(redis, settings, normSingle, vec);
         return vec;
-      } catch {
-        markEndpointDown(epKey);
+      } catch (err) {
+        recordEndpointFailure(epKey, err, upstreamTimeoutMs);
         return null;
       }
-    })();
-
-    queryEmbedInflight.set(mk, reqPromise);
-    try {
-      const vec = await reqPromise;
-      return vec ? [[...vec]] : null;
-    } finally {
+    })().finally(() => {
       if (queryEmbedInflight.get(mk) === reqPromise) {
         queryEmbedInflight.delete(mk);
       }
-    }
+    });
+
+    queryEmbedInflight.set(mk, reqPromise);
+    const vec = await awaitWithCallerTimeout(reqPromise, callerTimeoutMs);
+    return vec ? [[...vec]] : null;
   }
 
   const epKey = embeddingEndpointKey(settings);
-  if ((endpointDownUntil.get(epKey) ?? 0) > Date.now() && !process.env.VITEST) {
+  if (isEndpointInCooldown(epKey, respectCooldown)) {
     return null;
   }
+  const timeoutMs = timeoutSec * 1000;
   try {
     const vecs = await embedTexts(settings, texts, timeoutSec);
     if (vecs[0] && vecs[0].length !== settings.embeddingDim) {
       return null;
     }
-    endpointDownUntil.delete(epKey);
+    recordEndpointSuccess(epKey);
     return vecs;
-  } catch {
-    markEndpointDown(epKey);
+  } catch (err) {
+    recordEndpointFailure(epKey, err, timeoutMs);
     return null;
   }
 }
@@ -801,7 +972,7 @@ export async function embedPendingDocuments(db: Db, settings: Settings, budgetSe
     }
 
     if (!globalConfigured && !anyUserConfigured) return { ...stats, unconfigured: true };
-    if (globalConfigured && !anyUserConfigured && (endpointDownUntil.get(embeddingEndpointKey(settings)) ?? 0) > Date.now() && !process.env.VITEST) {
+    if (globalConfigured && !anyUserConfigured && isEndpointInCooldown(embeddingEndpointKey(settings), !process.env.VITEST)) {
       return { ...stats, cooldown: true };
     }
 
@@ -851,7 +1022,7 @@ export async function embedPendingDocuments(db: Db, settings: Settings, budgetSe
         const effSettings = await loadOwner(doc.machine_id ? String(doc.machine_id) : null);
         if (!isEmbeddingConfigured(effSettings)) continue;
         const epKey = embeddingEndpointKey(effSettings);
-        if ((endpointDownUntil.get(epKey) ?? 0) > Date.now() && !process.env.VITEST) continue;
+        if (isEndpointInCooldown(epKey, !process.env.VITEST)) continue;
         try {
           const res = await embedDocument(
             db,
@@ -859,6 +1030,7 @@ export async function embedPendingDocuments(db: Db, settings: Settings, budgetSe
             { id: docId, category: doc.category, contentType: doc.content_type, syncedAt: String(doc.synced_at) },
             deadline,
           );
+          recordEndpointSuccess(epKey);
           stats.chunks = Number(stats.chunks) + res.sent;
           const k = res.status === "ok" ? "embedded" : res.status;
           stats[k] = Number(stats[k] ?? 0) + 1;
@@ -880,7 +1052,7 @@ export async function embedPendingDocuments(db: Db, settings: Settings, budgetSe
           const m = /HTTP (\d{3})/.exec(msg);
           const status = m ? Number(m[1]) : 0;
           if (!(status >= 400 && status < 500)) {
-            markEndpointDown(epKey);
+            recordEndpointFailure(epKey, err, 120_000);
             return { ...stats, provider_error: msg.slice(0, 200) };
           }
         }

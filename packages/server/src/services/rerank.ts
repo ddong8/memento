@@ -3,37 +3,100 @@
 // Falls back cleanly to original hybrid ordering when unconfigured, timed out, rate-limited, or errored.
 import type { Settings } from "../config";
 import { isExplicitlyAllowedModelHost, modelEndpointViolation } from "./enterprise-policy";
-import { isStandaloneMode, safeFetch } from "./safe-fetch";
+import { isStandaloneMode, safeFetch, SsrfBlockedError } from "./safe-fetch";
 import { revealLlmSettings } from "./secret-box";
 import { logServerDiagIfUnexpected } from "../diag-log";
 
 const userCustomRerankSettings = new WeakSet<object>();
+// Enumerable Symbol survives shallow object spread (`{ ...settings }`) and `Object.assign`,
+// while remaining invisible to `Object.keys`, `for..in`, and `JSON.stringify`.
+const USER_CUSTOM_RERANK_SYM = Symbol("memento.userCustomRerank");
 
 export function markUserCustomRerank<T extends object>(settings: T): T {
   userCustomRerankSettings.add(settings);
+  if (Object.isExtensible(settings) && !(USER_CUSTOM_RERANK_SYM in settings)) {
+    Object.defineProperty(settings, USER_CUSTOM_RERANK_SYM, {
+      value: true,
+      enumerable: true,
+      configurable: true,
+      writable: false,
+    });
+  }
   return settings;
 }
 
 export function isUserCustomRerank(settings: object): boolean {
-  return userCustomRerankSettings.has(settings);
+  if (userCustomRerankSettings.has(settings)) return true;
+  return (settings as Record<symbol, unknown>)[USER_CUSTOM_RERANK_SYM] === true;
+}
+
+export function withRerankTimeout<T extends Pick<Settings, "rerankTimeoutMs">>(settings: T, timeoutMs: number): T {
+  const clamped = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.max(1, Math.trunc(timeoutMs)) : settings.rerankTimeoutMs;
+  const copy = { ...settings, rerankTimeoutMs: clamped };
+  return isUserCustomRerank(settings) ? markUserCustomRerank(copy) : copy;
 }
 
 export const RERANK_MAX_DOC_CHARS = 2400;
 export const RERANK_COOLDOWN_SEC = 60;
+export const RERANK_FAILURE_THRESHOLD = 3;
+export const RERANK_SHORT_TIMEOUT_MS = 5_000;
+const RERANK_COOLDOWN_STEPS_MS = [10_000, 30_000, 60_000, 120_000] as const;
 const MAX_COOLDOWN_ENTRIES = 256;
 
-const cooldownByEndpoint = new Map<string, number>();
-
-export function resetRerankState(): void {
-  cooldownByEndpoint.clear();
+interface RerankBreakerState {
+  consecutiveFailures: number;
+  cooldownUntil: number;
+  trippedCount: number;
 }
 
-function setEndpointCooldown(endpoint: string, untilMs: number): void {
-  if (cooldownByEndpoint.size >= MAX_COOLDOWN_ENTRIES) {
-    const first = cooldownByEndpoint.keys().next().value;
-    if (first !== undefined) cooldownByEndpoint.delete(first);
+const breakerByEndpoint = new Map<string, RerankBreakerState>();
+
+export function resetRerankState(): void {
+  breakerByEndpoint.clear();
+}
+
+export function getRerankBreakerStateForTests(endpoint: string): Readonly<RerankBreakerState> | null {
+  const st = breakerByEndpoint.get(endpoint);
+  return st ? { ...st } : null;
+}
+
+function getOrCreateBreaker(endpoint: string): RerankBreakerState {
+  let state = breakerByEndpoint.get(endpoint);
+  if (!state) {
+    if (breakerByEndpoint.size >= MAX_COOLDOWN_ENTRIES) {
+      const first = breakerByEndpoint.keys().next().value;
+      if (first !== undefined) breakerByEndpoint.delete(first);
+    }
+    state = { consecutiveFailures: 0, cooldownUntil: 0, trippedCount: 0 };
+    breakerByEndpoint.set(endpoint, state);
   }
-  cooldownByEndpoint.set(endpoint, untilMs);
+  return state;
+}
+
+function setRateLimitCooldown(endpoint: string, untilMs: number): void {
+  const state = getOrCreateBreaker(endpoint);
+  state.cooldownUntil = Math.max(state.cooldownUntil, untilMs);
+}
+
+function recordRerankTransientFailure(endpoint: string): void {
+  const state = getOrCreateBreaker(endpoint);
+  state.consecutiveFailures += 1;
+  if (state.consecutiveFailures >= RERANK_FAILURE_THRESHOLD) {
+    state.trippedCount += 1;
+    const stepIdx = Math.min(state.trippedCount - 1, RERANK_COOLDOWN_STEPS_MS.length - 1);
+    const durationMs = RERANK_COOLDOWN_STEPS_MS[stepIdx]!;
+    state.cooldownUntil = Math.max(state.cooldownUntil, Date.now() + durationMs);
+  }
+}
+
+function recordRerankSuccess(endpoint: string): void {
+  breakerByEndpoint.delete(endpoint);
+}
+
+function isAbortOrTimeoutError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const name = (err as { name?: unknown }).name;
+  return name === "AbortError" || name === "TimeoutError";
 }
 
 /**
@@ -141,6 +204,7 @@ export async function rerankPassages<T extends RerankItem>(
   items: T[],
   opts: {
     maxCandidates?: number;
+    timeoutMs?: number;
     fetchImpl?: typeof fetch;
     respectCooldown?: boolean;
   } = {},
@@ -154,7 +218,7 @@ export async function rerankPassages<T extends RerankItem>(
   if (!endpoint) return { items, scores: new Map(), used: false, degraded: false };
 
   const respectCooldown = opts.respectCooldown ?? !process.env.VITEST;
-  if (respectCooldown && Date.now() < (cooldownByEndpoint.get(endpoint) ?? 0)) {
+  if (respectCooldown && Date.now() < (breakerByEndpoint.get(endpoint)?.cooldownUntil ?? 0)) {
     return { items, scores: new Map(), used: false, degraded: true };
   }
 
@@ -175,8 +239,13 @@ export async function rerankPassages<T extends RerankItem>(
   };
   if (settings.rerankModel) body.model = settings.rerankModel;
 
+  const effectiveTimeoutMs =
+    typeof opts.timeoutMs === "number" && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0
+      ? Math.max(1, Math.trunc(opts.timeoutMs))
+      : settings.rerankTimeoutMs;
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), settings.rerankTimeoutMs);
+  const timer = setTimeout(() => ctrl.abort(), effectiveTimeoutMs);
+  timer.unref?.();
   const userCustom = isUserCustomRerank(settings);
   const maybeFull = settings as Partial<Settings>;
   const allowPrivate =
@@ -196,12 +265,13 @@ export async function rerankPassages<T extends RerankItem>(
     );
     if (resp.status === 429) {
       await resp.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("rerank.rerankPassages.L197", diagErr); });
-      setEndpointCooldown(endpoint, Date.now() + parseRetryAfterSec(resp.headers.get("retry-after")) * 1000);
+      setRateLimitCooldown(endpoint, Date.now() + parseRetryAfterSec(resp.headers.get("retry-after")) * 1000);
       return { items, scores: new Map(), used: false, degraded: true };
     }
     if (!resp.ok) {
       await resp.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("rerank.rerankPassages.L202", diagErr); });
-      if (resp.status >= 500) setEndpointCooldown(endpoint, Date.now() + RERANK_COOLDOWN_SEC * 1000);
+      // Never trip global cooldown on HTTP 4xx errors; only count 5xx toward the consecutive breaker.
+      if (resp.status >= 500) recordRerankTransientFailure(endpoint);
       return { items, scores: new Map(), used: false, degraded: true };
     }
     const raw = (await resp.json()) as unknown;
@@ -236,10 +306,14 @@ export async function rerankPassages<T extends RerankItem>(
       if (!seen.has(i)) out.push(head[i]!);
     }
     for (const rest of tail) out.push(rest);
-    cooldownByEndpoint.delete(endpoint);
+    recordRerankSuccess(endpoint);
     return { items: out, scores, used: true, degraded: false };
-  } catch {
-    setEndpointCooldown(endpoint, Date.now() + RERANK_COOLDOWN_SEC * 1000);
+  } catch (err) {
+    const isShortTimeoutAbort =
+      (ctrl.signal.aborted || isAbortOrTimeoutError(err)) && effectiveTimeoutMs < RERANK_SHORT_TIMEOUT_MS;
+    if (!(err instanceof SsrfBlockedError) && !isShortTimeoutAbort) {
+      recordRerankTransientFailure(endpoint);
+    }
     return { items, scores: new Map(), used: false, degraded: true };
   } finally {
     clearTimeout(timer);

@@ -516,12 +516,10 @@ export async function matchPublishedSkills(
     if (isRerankConfigured(rrSettings)) {
       const cap = Math.min(8, ranked.length);
       const top = ranked.slice(0, cap);
-      const rrRes = await rerankPassages(
-        { ...rrSettings, rerankTimeoutMs: Math.min(rrSettings.rerankTimeoutMs, semanticOpts.rerankTimeoutMs ?? 2500) },
-        cleanQuery,
-        top,
-        { maxCandidates: cap },
-      ).catch(() => null);
+      const rrRes = await rerankPassages(rrSettings, cleanQuery, top, {
+        maxCandidates: cap,
+        timeoutMs: Math.min(rrSettings.rerankTimeoutMs, semanticOpts.rerankTimeoutMs ?? 2500),
+      }).catch(() => null);
       if (rrRes?.used) {
         const reranked = rrRes.items.map((item) => {
           const rScore = rrRes.scores.get(item) ?? 0;

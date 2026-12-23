@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState, type RefObject } from "react";
 import Link from "next/link";
 import { Icon } from "@/components/aurora/Icon";
 import { MementoMark } from "@/components/aurora/MementoMark";
@@ -11,7 +11,7 @@ interface SharedHeaderBarProps {
   kindLabel: string;
   docTitle?: string;
   scrolledPastTitle?: boolean;
-  readProgress?: number;
+  progressBarRef?: RefObject<HTMLDivElement | null>;
   wideLayout?: boolean;
   isConversation: boolean;
   copiedAll: boolean;
@@ -23,11 +23,11 @@ interface SharedHeaderBarProps {
   onToggleTheme: () => void;
 }
 
-export function SharedHeaderBar({
+export const SharedHeaderBar = memo(function SharedHeaderBar({
   kindLabel,
   docTitle,
   scrolledPastTitle = false,
-  readProgress = 0,
+  progressBarRef,
   wideLayout = false,
   isConversation,
   copiedAll,
@@ -62,7 +62,6 @@ export function SharedHeaderBar({
   }, [isMacDesktop]);
 
   const needsMacTrafficLightPad = isMacDesktop && !macFullScreen;
-  const clampedProgress = Math.max(0, Math.min(1, readProgress));
   const containerMaxWidth = wideLayout ? "max-w-[1120px]" : "max-w-[800px]";
 
   return (
@@ -147,19 +146,21 @@ export function SharedHeaderBar({
         </div>
       </div>
 
-      {/* Subtle GPU-composited reading progress hairline */}
+      {/* Subtle GPU-composited reading progress hairline (updated imperatively via progressBarRef to avoid scroll re-renders) */}
       <div
         aria-hidden="true"
         className="absolute bottom-0 left-0 right-0 h-[2px] pointer-events-none overflow-hidden"
       >
         <div
+          ref={progressBarRef}
+          data-testid="share-read-progress-bar"
           className="h-full w-full bg-[var(--aurora-send-bg)] origin-left transition-transform duration-150 ease-out"
           style={{
-            transform: `scaleX(${clampedProgress})`,
-            opacity: clampedProgress > 0.01 ? 1 : 0,
+            transform: "scaleX(0)",
+            opacity: 0,
           }}
         />
       </div>
     </header>
   );
-}
+});

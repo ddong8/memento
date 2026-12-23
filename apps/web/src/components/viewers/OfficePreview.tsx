@@ -13,7 +13,6 @@ import {
   unzipOffice,
   type DocBlock,
   type DocxModel,
-  type OfficeFiles,
   type PptxModel,
   type SlideShape,
   type XlsxModel,
@@ -29,22 +28,36 @@ import { resolveMediaUrl } from "./media-utils";
 
 type Model = { kind: "docx"; doc: DocxModel } | { kind: "pptx"; deck: PptxModel } | { kind: "xlsx"; book: XlsxModel };
 
-async function fetchBytes(url: string): Promise<Uint8Array> {
+async function fetchBytes(url: string, signal?: AbortSignal): Promise<Uint8Array> {
+  if (signal?.aborted) {
+    throw new DOMException("Aborted", "AbortError");
+  }
   const resolved = resolveMediaUrl(url);
   // Straight from its device over WebRTC when a direct path exists (the server's relay is slow)
   if (viaRelay(resolved)) {
     const direct = await directFetch(resolved.relayUrl);
+    if (signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
     if (direct) return direct;
   }
   const tries = [resolved.playUrl, resolved.relayUrl].filter((u, i, a): u is string => !!u && a.indexOf(u) === i);
   let last = "";
   for (const u of tries) {
+    if (signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
     try {
       const external = /^https?:\/\//.test(u) && !resolved.isLocal;
-      const res = external ? await fetch(u, { credentials: "omit" }) : await authFetch(u);
+      const res = external
+        ? await fetch(u, { credentials: "omit", signal })
+        : await authFetch(u, { signal });
       if (res.ok) return new Uint8Array(await res.arrayBuffer());
       last = `HTTP ${res.status}`;
     } catch (e) {
+      if (signal?.aborted || (e instanceof DOMException && e.name === "AbortError")) {
+        throw e;
+      }
       last = e instanceof Error ? e.message : String(e);
     }
   }
@@ -55,53 +68,78 @@ export function canPreviewOffice(ext: string): boolean {
   return officeKind(ext) !== null;
 }
 
+const EMPTY_IMAGES: Record<string, string> = {};
+
 export function OfficePreview({ url, ext, fullscreen = false }: { url: string; ext: string; fullscreen?: boolean }) {
   const kind = officeKind(ext);
   const [loaded, setLoaded] = useState<{
     url: string;
     kind: string | null;
-    files: OfficeFiles | null;
     model: Model | null;
+    images: Record<string, string>;
     error: string | null;
   } | null>(null);
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
+    let createdUrls: string[] = [];
+
     (async () => {
       try {
-        const bytes = await fetchBytes(url);
+        const bytes = await fetchBytes(url, controller.signal);
+        if (!active || controller.signal.aborted) return;
         const f = await unzipOffice(bytes);
-        if (!active) return;
+        if (!active || controller.signal.aborted) return;
         const m: Model =
-          kind === "docx" ? { kind, doc: parseDocx(f) } : kind === "pptx" ? { kind, deck: parsePptx(f) } : { kind: "xlsx", book: parseXlsx(f) };
-        if (active) {
-          setLoaded({ url, kind, files: f, model: m, error: null });
+          kind === "docx"
+            ? { kind, doc: parseDocx(f) }
+            : kind === "pptx"
+              ? { kind, deck: parsePptx(f) }
+              : { kind: "xlsx", book: parseXlsx(f) };
+        const imgUrls: Record<string, string> = {};
+        for (const [path, data] of Object.entries(f)) {
+          const mime = imageMime(path);
+          if (mime && /\/media\//.test(path)) {
+            const blobUrl = URL.createObjectURL(new Blob([data as BlobPart], { type: mime }));
+            imgUrls[path] = blobUrl;
+            createdUrls.push(blobUrl);
+          }
         }
+        if (!active || controller.signal.aborted) {
+          for (const u of createdUrls) URL.revokeObjectURL(u);
+          createdUrls = [];
+          return;
+        }
+        setLoaded({ url, kind, model: m, images: imgUrls, error: null });
       } catch (e) {
-        if (active) setLoaded({ url, kind, files: null, model: null, error: e instanceof Error ? e.message : String(e) });
+        if (!active || controller.signal.aborted || (e instanceof DOMException && e.name === "AbortError")) {
+          return;
+        }
+        setLoaded({
+          url,
+          kind,
+          model: null,
+          images: EMPTY_IMAGES,
+          error: e instanceof Error ? e.message : String(e),
+        });
       }
     })();
+
     return () => {
       active = false;
+      controller.abort();
+      for (const u of createdUrls) {
+        URL.revokeObjectURL(u);
+      }
+      createdUrls = [];
     };
   }, [url, kind]);
 
   const current = loaded && loaded.url === url && loaded.kind === kind ? loaded : null;
-  const files = current?.files ?? null;
+  const images = current?.images ?? EMPTY_IMAGES;
   const model = current?.model ?? null;
   const error = current?.error ?? null;
-
-  // Pictures in the package as object URLs, made once per file
-  const images = useMemo(() => {
-    const out: Record<string, string> = {};
-    if (!files) return out;
-    for (const [path, data] of Object.entries(files)) {
-      const mime = imageMime(path);
-      if (mime && /\/media\//.test(path)) out[path] = URL.createObjectURL(new Blob([data as BlobPart], { type: mime }));
-    }
-    return out;
-  }, [files]);
-  useEffect(() => () => Object.values(images).forEach((u) => URL.revokeObjectURL(u)), [images]);
 
   if (error) {
     return (

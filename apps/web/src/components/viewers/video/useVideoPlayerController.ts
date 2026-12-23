@@ -14,7 +14,14 @@ import { shareMediaFile } from "@/lib/media-share";
 import { readyMediaSource, useFreshMediaSource, useMediaSource } from "@/lib/media-source";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
 import { directMediaUrl, markDirectFailed } from "@/lib/p2p";
-import { cacheVideoInBackground, evictCachedVideo, getCachedVideoUrl, peekCachedVideoUrl } from "@/lib/video-cache";
+import {
+  acquireCachedVideoUrl,
+  cacheVideoInBackground,
+  evictCachedVideo,
+  getCachedVideoUrl,
+  peekCachedVideoUrl,
+  releaseCachedVideoUrl,
+} from "@/lib/video-cache";
 import { applyInlineVideoAttributes } from "@/lib/video-compat";
 import { useMediaInspector } from "../MediaInspectorContext";
 import { formatTime, resolveMediaUrl, safeDecodePath, type ResolvedMedia } from "../media-utils";
@@ -206,6 +213,14 @@ export function useVideoPlayerController({
       if (blobUrl) setIsCached(true);
     });
   }, [isCached, relayMedia.playUrl]);
+
+  useEffect(() => {
+    if (!cachedBlobUrl) return;
+    acquireCachedVideoUrl(cachedBlobUrl);
+    return () => {
+      releaseCachedVideoUrl(cachedBlobUrl);
+    };
+  }, [cachedBlobUrl]);
 
   useEffect(() => {
     if (peekCachedVideoUrl(relayMedia.playUrl)) return;

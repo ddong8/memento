@@ -10,6 +10,109 @@ import { createNotificationDeduper, isBundledStaticPage, normalizeMenuItems } fr
 import { dispatchPlatformNotificationFallback } from "./media-and-notify";
 
 const isDuplicateDesktopNotification = createNotificationDeduper();
+const notificationIconCache = new Map<string, Electron.NativeImage | null>();
+
+export const PENDING_SNAPSHOT_TTL_MS = 15_000;
+export const SNAPSHOT_READY_TIMEOUT_MS = 8_000;
+
+export interface DesktopSnapshotPayload {
+  id: string;
+  title: string;
+  dataUrl: string;
+  capturedAt: number;
+}
+
+/**
+ * Buffers the latest captured desktop snapshot in main process with a short TTL so cold launches
+ * or lazy `/ask` mounts never silently drop a screenshot. Both push (after `/ask` mounts) and pull
+ * (`desktop:consume-pending-snapshot`) drain atomically from this store to prevent duplicates.
+ */
+export class PendingSnapshotBuffer {
+  private entry: DesktopSnapshotPayload | null = null;
+  private readonly ttlMs: number;
+  private readonly now: () => number;
+
+  constructor(opts: { ttlMs?: number; now?: () => number } = {}) {
+    this.ttlMs = opts.ttlMs ?? PENDING_SNAPSHOT_TTL_MS;
+    this.now = opts.now ?? Date.now;
+  }
+
+  private pruneIfExpired(): void {
+    if (!this.entry) return;
+    if (this.now() - this.entry.capturedAt > this.ttlMs) {
+      this.entry = null;
+    }
+  }
+
+  set(payload: DesktopSnapshotPayload): void {
+    this.entry = payload;
+  }
+
+  peek(): DesktopSnapshotPayload | null {
+    this.pruneIfExpired();
+    return this.entry;
+  }
+
+  consume(): DesktopSnapshotPayload | null {
+    this.pruneIfExpired();
+    const current = this.entry;
+    this.entry = null;
+    return current;
+  }
+
+  consumeById(id: string): DesktopSnapshotPayload | null {
+    this.pruneIfExpired();
+    if (!this.entry || this.entry.id !== id) return null;
+    const current = this.entry;
+    this.entry = null;
+    return current;
+  }
+
+  clear(): void {
+    this.entry = null;
+  }
+}
+
+const defaultPendingSnapshotBuffer = new PendingSnapshotBuffer();
+let snapshotSeq = 0;
+
+/** Clears the cached Windows/Linux notification icon map (primarily for unit tests). */
+export function clearDesktopNotificationIconCache(): void {
+  notificationIconCache.clear();
+}
+
+/**
+ * Resolves and caches the NativeImage icon for Windows/Linux desktop notifications per `staticDir`
+ * so repeated notifications never invoke synchronous `fs.existsSync` or disk reads.
+ * Always returns `undefined` on macOS where Notification Center renders the app icon natively.
+ */
+export function resolveDesktopNotificationIcon(
+  staticDir: string,
+  platform: NodeJS.Platform = process.platform,
+): Electron.NativeImage | undefined {
+  if (platform === "darwin") return undefined;
+  if (notificationIconCache.has(staticDir)) {
+    return notificationIconCache.get(staticDir) ?? undefined;
+  }
+  const iconCandidates = [
+    join(staticDir, "icon@2x.png"),
+    join(staticDir, "icon.png"),
+    join(staticDir, "tray@2x.png"),
+    join(staticDir, "tray.png"),
+  ];
+  let resolved: Electron.NativeImage | null = null;
+  for (const candidate of iconCandidates) {
+    if (existsSync(candidate)) {
+      const loaded = nativeImage.createFromPath(candidate);
+      if (!loaded.isEmpty()) {
+        resolved = loaded;
+        break;
+      }
+    }
+  }
+  notificationIconCache.set(staticDir, resolved);
+  return resolved ?? undefined;
+}
 
 export function showDesktopNotification(opts: {
   staticDir: string;
@@ -17,31 +120,16 @@ export function showDesktopNotification(opts: {
   body: string;
   targetUrl?: string;
   onNavigate: (url: string) => void;
+  platform?: NodeJS.Platform;
 }): void {
   if (isDuplicateDesktopNotification(opts.title, opts.body)) return;
 
+  const platform = opts.platform ?? process.platform;
   if (Notification.isSupported()) {
     try {
-      let icon: Electron.NativeImage | undefined;
       // macOS Notification Center already renders the official app icon on the left;
       // passing `icon` attaches a duplicate square thumbnail on the right.
-      if (process.platform !== "darwin") {
-        const iconCandidates = [
-          join(opts.staticDir, "icon@2x.png"),
-          join(opts.staticDir, "icon.png"),
-          join(opts.staticDir, "tray@2x.png"),
-          join(opts.staticDir, "tray.png"),
-        ];
-        for (const candidate of iconCandidates) {
-          if (existsSync(candidate)) {
-            const loaded = nativeImage.createFromPath(candidate);
-            if (!loaded.isEmpty()) {
-              icon = loaded;
-              break;
-            }
-          }
-        }
-      }
+      const icon = resolveDesktopNotificationIcon(opts.staticDir, platform);
       const notification = new Notification({
         title: opts.title || "Memento · AI 执事",
         body: opts.body,
@@ -58,13 +146,182 @@ export function showDesktopNotification(opts: {
     }
   }
 
-  dispatchPlatformNotificationFallback(process.platform, opts.title, opts.body);
+  dispatchPlatformNotificationFallback(platform, opts.title, opts.body);
+}
+
+/**
+ * In-page readiness probe used after navigating to `/ask`: waits until a visible, non-dormant
+ * `/ask` composer textarea is mounted and yields one animation frame so React's `useEffect`
+ * (`memento:attach-snapshot` listener) has attached.
+ */
+export function buildAskReadyWaitScript(timeoutMs: number): string {
+  const safeTimeout = Math.max(50, Math.min(PENDING_SNAPSHOT_TTL_MS, Math.floor(timeoutMs)));
+  return `(() => new Promise((resolve) => {
+    const isAskMounted = () => {
+      const selectors = [
+        '[data-memento-route-keepalive="/ask"]:not([data-memento-dormant="true"]) textarea.ask-composer-textarea',
+        'textarea.ask-composer-textarea',
+        '[data-memento-route-keepalive="/ask"]:not([data-memento-dormant="true"]) textarea',
+      ];
+      for (const sel of selectors) {
+        const list = document.querySelectorAll(sel);
+        for (const el of list) {
+          if (!el || el.disabled) continue;
+          if (typeof el.closest === "function" && el.closest('[data-memento-dormant="true"], [aria-hidden="true"], [hidden], [inert]')) {
+            continue;
+          }
+          if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+            const st = window.getComputedStyle(el);
+            if (st && (st.display === "none" || st.visibility === "hidden")) continue;
+          }
+          const hasRects = typeof el.getClientRects === "function" && el.getClientRects().length > 0;
+          if (el.offsetParent != null || hasRects) return true;
+        }
+      }
+      return false;
+    };
+
+    let done = false;
+    let observer = null;
+    let timer = null;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      if (observer) {
+        try { observer.disconnect(); } catch { /* ignore */ }
+        observer = null;
+      }
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (ok && typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => resolve(true));
+      } else {
+        resolve(ok);
+      }
+    };
+
+    if (isAskMounted()) {
+      finish(true);
+      return;
+    }
+
+    timer = setTimeout(() => finish(isAskMounted()), ${safeTimeout});
+    if (typeof MutationObserver === "function" && document.documentElement) {
+      observer = new MutationObserver(() => {
+        if (isAskMounted()) finish(true);
+      });
+      observer.observe(document.documentElement, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["data-memento-dormant", "style", "class", "hidden", "aria-hidden"],
+      });
+    }
+  }))()`;
+}
+
+function isLoginRouteUrl(rawUrl: string | undefined): boolean {
+  if (!rawUrl) return false;
+  try {
+    return new URL(rawUrl).pathname === "/auth/login";
+  } catch {
+    return false;
+  }
+}
+
+async function waitForWindowLoadIfLoading(w: BrowserWindow, timeoutMs: number): Promise<void> {
+  if (w.isDestroyed() || !w.webContents || w.webContents.isDestroyed?.()) return;
+  const isLoading = typeof w.webContents.isLoading === "function" ? w.webContents.isLoading() : false;
+  if (!isLoading) return;
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      w.webContents.removeListener?.("did-finish-load", done);
+      w.webContents.removeListener?.("did-fail-load", done);
+      w.webContents.removeListener?.("destroyed", done);
+      resolve();
+    };
+    const timer = setTimeout(done, Math.max(50, timeoutMs));
+    timer.unref?.();
+    w.webContents.once?.("did-finish-load", done);
+    w.webContents.once?.("did-fail-load", done);
+    w.webContents.once?.("destroyed", done);
+  });
+}
+
+async function waitForAskViewReady(
+  getWindow: () => BrowserWindow | undefined,
+  timeoutMs: number,
+  now: () => number,
+): Promise<boolean> {
+  const deadline = now() + Math.max(50, timeoutMs);
+  while (now() < deadline) {
+    const current = getWindow();
+    if (!current || current.isDestroyed()) return false;
+    const remaining = deadline - now();
+    if (remaining <= 0) return false;
+    await waitForWindowLoadIfLoading(current, remaining);
+    const afterLoad = getWindow();
+    if (!afterLoad || afterLoad.isDestroyed()) return false;
+    if (isLoginRouteUrl(afterLoad.webContents.getURL?.())) return false;
+    if (typeof afterLoad.webContents.executeJavaScript !== "function") return true;
+    const scriptTimeout = deadline - now();
+    if (scriptTimeout <= 0) return false;
+    try {
+      const ready = await afterLoad.webContents.executeJavaScript(buildAskReadyWaitScript(scriptTimeout), true);
+      return Boolean(ready);
+    } catch {
+      // A full-page redirect (e.g. /auth/handoff -> /ask) aborts executeJavaScript; retry until deadline.
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+  return false;
+}
+
+/**
+ * Delivers an unexpired buffered snapshot to the renderer once `/ask` is mounted, atomically draining
+ * it from `buffer` so push delivery and explicit pull (`consumePendingSnapshot`) can never duplicate.
+ */
+export async function deliverPendingSnapshot(opts: {
+  snapshotId: string;
+  getWindow: () => BrowserWindow | undefined;
+  pendingSnapshots: PendingSnapshotBuffer;
+  readyTimeoutMs?: number;
+  now?: () => number;
+  waitForAskReady?: (timeoutMs: number) => Promise<boolean>;
+}): Promise<boolean> {
+  const now = opts.now ?? Date.now;
+  const readyTimeoutMs = opts.readyTimeoutMs ?? SNAPSHOT_READY_TIMEOUT_MS;
+  const initial = opts.getWindow();
+  if (!initial || initial.isDestroyed()) return false;
+  if (isLoginRouteUrl(initial.webContents.getURL?.())) return false;
+
+  const ready = opts.waitForAskReady
+    ? await opts.waitForAskReady(readyTimeoutMs)
+    : await waitForAskViewReady(opts.getWindow, readyTimeoutMs, now);
+  if (!ready) return false;
+
+  const pending = opts.pendingSnapshots.consumeById(opts.snapshotId);
+  if (!pending) return false;
+  const target = opts.getWindow();
+  if (!target || target.isDestroyed()) return false;
+  target.webContents.send("desktop:snapshot", pending);
+  return true;
 }
 
 export async function captureDesktopSnapshot(opts: {
   getWindow: () => BrowserWindow | undefined;
-  showWindow: () => void;
+  showWindow?: () => void;
   navigateToAsk: () => Promise<void>;
+  pendingSnapshots?: PendingSnapshotBuffer;
+  readyTimeoutMs?: number;
+  now?: () => number;
+  waitForAskReady?: (timeoutMs: number) => Promise<boolean>;
 }): Promise<{ ok: boolean; title?: string; error?: string }> {
   try {
     const sources = await desktopCapturer.getSources({
@@ -77,19 +334,30 @@ export async function captureDesktopSnapshot(opts: {
       sources.find((s) => s.id.startsWith("screen:") && !s.thumbnail.isEmpty()) ??
       sources.find((s) => !s.thumbnail.isEmpty());
     if (!picked) return { ok: false, error: "未捕获到可用屏幕或窗口（macOS 请在系统设置中允许 Memento 录屏权限）" };
+    const now = opts.now ?? Date.now;
+    const capturedAt = now();
     const dataUrl = picked.thumbnail.toDataURL();
     const title = picked.name || "桌面窗口";
-    opts.showWindow();
-    const w = opts.getWindow();
-    if (w && !w.isDestroyed()) {
-      void opts.navigateToAsk();
-      setTimeout(() => {
-        const current = opts.getWindow();
-        if (current && !current.isDestroyed()) {
-          current.webContents.send("desktop:snapshot", { title, dataUrl, capturedAt: Date.now() });
-        }
-      }, 150);
-    }
+    const payload: DesktopSnapshotPayload = {
+      id: `snap_${capturedAt}_${++snapshotSeq}`,
+      title,
+      dataUrl,
+      capturedAt,
+    };
+    const buffer = opts.pendingSnapshots ?? defaultPendingSnapshotBuffer;
+    buffer.set(payload);
+
+    // Navigate directly to /ask (which creates/shows/focuses the window with deferLoad: true on cold launch
+    // and avoids racing a default loadApp() or dropping the snapshot during a hardcoded 150ms sleep).
+    await opts.navigateToAsk();
+    await deliverPendingSnapshot({
+      snapshotId: payload.id,
+      getWindow: opts.getWindow,
+      pendingSnapshots: buffer,
+      readyTimeoutMs: opts.readyTimeoutMs,
+      now,
+      waitForAskReady: opts.waitForAskReady,
+    });
     return { ok: true, title };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };

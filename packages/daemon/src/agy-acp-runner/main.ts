@@ -19,6 +19,7 @@ import { AskQuestionBridge } from "./ask-question-bridge.js";
 import { BackgroundTaskTracker } from "./background-tracker.js";
 import {
   acpToolDetail,
+  AgyConversationStateReader,
   buildAgyAcpFlags,
   clip,
   detectStandaloneAgyQuotaBanner,
@@ -142,8 +143,10 @@ let maxParentStepIndex = -1;
 let pendingWakeupAfterStep = -1;
 let pendingWakeupWasCancel = false;
 
+const dbStateReader = new AgyConversationStateReader(cliSummariesDb, DB_READ_CACHE_MS, (dbPath, cid, cache) =>
+  readAgyConversationState(dbPath, cid, cache),
+);
 let lastDbState: AgyConversationState | null = null;
-let lastDbReadAt = 0;
 
 let parentTailer: JsonlTailer | undefined;
 const seenParentStepKeys = new Set<string>();
@@ -205,6 +208,7 @@ function shutdown(code: number): void {
   if (exiting) return;
   exiting = true;
   cleanupTimers();
+  dbStateReader.close();
   rpc.shutdown(() => process.exit(code));
 }
 
@@ -241,10 +245,7 @@ function flushStreamFilter(resetAfter = false): void {
 
 function readDbState(force = false): AgyConversationState | null {
   if (!sessionId) return null;
-  const now = Date.now();
-  if (!force && now - lastDbReadAt < DB_READ_CACHE_MS) return lastDbState;
-  lastDbReadAt = now;
-  lastDbState = readAgyConversationState(cliSummariesDb, sessionId);
+  lastDbState = dbStateReader.read(sessionId, force);
   return lastDbState;
 }
 

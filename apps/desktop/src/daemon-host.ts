@@ -14,6 +14,8 @@ const LOG_FILE_MAX = 2 * 1024 * 1024;
 const STALE_PID_AFTER_MS = 60_000;
 const DEFAULT_EXTERNAL_STOP_TIMEOUT_MS = 8_000;
 const DEFAULT_SSE_RECONNECT_BASE_MS = 500;
+export const DAEMON_WATCHDOG_FAST_MS = 20_000;
+export const DAEMON_WATCHDOG_HEALTHY_MS = 120_000;
 
 const sameServer = (a: string | undefined, b: string | undefined) => {
   const norm = (u: string | undefined) => (u ?? "").trim().replace(/\/+$/, "").replace("://localhost", "://127.0.0.1");
@@ -56,6 +58,7 @@ export class DaemonHost extends EventEmitter {
   private subscribeGeneration = 0;
   private subscriptionLoopActive = false;
   private subscribedTargetPid: number | undefined;
+  private sseConnected = false;
   private pendingLogLines: string[] = [];
   private logFlushTimer: NodeJS.Timeout | null = null;
   private logFlushChain: Promise<void> = Promise.resolve();
@@ -74,12 +77,30 @@ export class DaemonHost extends EventEmitter {
     this.sseReconnectBaseMs = opts.sseReconnectBaseMs ?? DEFAULT_SSE_RECONNECT_BASE_MS;
   }
 
+  /** True when the managed utility-process daemon is running and its local SSE stream is connected. */
+  get isHealthy(): boolean {
+    return this.mode === "running" && this.sseConnected && Boolean(this.child);
+  }
+
+  private setSseConnected(connected: boolean): void {
+    if (this.sseConnected === connected) return;
+    this.sseConnected = connected;
+    this.emit("health", this.isHealthy);
+  }
+
   private setMode(mode: DaemonMode): void {
+    const wasHealthy = this.isHealthy;
     this.mode = mode;
     if (mode === "stopped" || mode === "no-token" || mode === "crashed") {
       this.lastKnownActiveTasks = 0;
+      this.sseConnected = false;
+    } else if (mode === "starting") {
+      this.sseConnected = false;
     }
     this.emit("mode", mode);
+    if (wasHealthy !== this.isHealthy) {
+      this.emit("health", this.isHealthy);
+    }
   }
 
   /** Marks the daemon as awaiting login and notifies tray/web listeners. */
@@ -333,6 +354,9 @@ export class DaemonHost extends EventEmitter {
         status = null;
       }
       if (!status) {
+        if (this.mode === "running") {
+          this.setSseConnected(false);
+        }
         if (this.mode === "starting") return;
         // Attached to a daemon that has gone away: start our own
         if (this.mode === "external" && !(await runningCollectorPid())) {
@@ -426,6 +450,7 @@ export class DaemonHost extends EventEmitter {
     this.subscribeGeneration += 1;
     this.subscriptionLoopActive = false;
     this.subscribedTargetPid = undefined;
+    this.setSseConnected(false);
     this.events?.abort();
     this.events = undefined;
   }
@@ -510,6 +535,7 @@ export class DaemonHost extends EventEmitter {
       if (!res.ok || !res.body) return false;
       opened = true;
       if (this.mode === "starting") this.setMode("running");
+      this.setSseConnected(true);
       this.restarts = 0;
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -537,6 +563,10 @@ export class DaemonHost extends EventEmitter {
       }
     } catch (err) {
       logDesktopDiagIfUnexpected("daemon.sse_stream", err, undefined, { extraExpectedCodes: ["ECONNREFUSED"] });
+    } finally {
+      if (this.events === ctrl || gen === this.subscribeGeneration) {
+        this.setSseConnected(false);
+      }
     }
     return opened;
   }
@@ -617,4 +647,82 @@ export class DaemonHost extends EventEmitter {
     }
     await this.flushLogs();
   }
+}
+
+export interface DaemonWatchdogController {
+  start: () => void;
+  stop: () => void;
+  currentIntervalMs: () => number;
+}
+
+/**
+ * Adaptive daemon watchdog: polls at 120s when the local daemon is running with an active SSE stream,
+ * and automatically drops back to fast 20s polling whenever degraded, reconnecting, stopped, or external.
+ */
+export function createDaemonWatchdog(opts: {
+  daemon: Pick<DaemonHost, "mode" | "isHealthy" | "ensure" | "on" | "off">;
+  shouldRun: () => boolean;
+  getServerUrl: () => string;
+  ensureDaemon?: () => Promise<void>;
+  fastIntervalMs?: number;
+  healthyIntervalMs?: number;
+}): DaemonWatchdogController {
+  const fastMs = opts.fastIntervalMs ?? DAEMON_WATCHDOG_FAST_MS;
+  const healthyMs = opts.healthyIntervalMs ?? DAEMON_WATCHDOG_HEALTHY_MS;
+  let running = false;
+  let timer: NodeJS.Timeout | null = null;
+  let scheduledDelay: number | null = null;
+
+  const currentIntervalMs = () => (opts.daemon.isHealthy ? healthyMs : fastMs);
+
+  const clearTimer = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    scheduledDelay = null;
+  };
+
+  const schedule = (delayMs: number) => {
+    if (!running) return;
+    clearTimer();
+    scheduledDelay = delayMs;
+    timer = setTimeout(() => {
+      timer = null;
+      scheduledDelay = null;
+      if (!running) return;
+      const runEnsure = () => (opts.ensureDaemon ? opts.ensureDaemon() : opts.daemon.ensure(opts.getServerUrl()));
+      const runCheck = opts.shouldRun() ? runEnsure().catch(() => {}) : Promise.resolve();
+      void runCheck.finally(() => {
+        if (running) schedule(currentIntervalMs());
+      });
+    }, delayMs);
+    timer.unref?.();
+  };
+
+  const onStateChange = () => {
+    if (!running) return;
+    if (!opts.daemon.isHealthy && scheduledDelay !== null && scheduledDelay > fastMs) {
+      // Health degraded while waiting on a long 120s healthy tick: tighten immediately to 20s.
+      schedule(fastMs);
+    }
+  };
+
+  return {
+    start() {
+      if (running) return;
+      running = true;
+      opts.daemon.on("mode", onStateChange);
+      opts.daemon.on("health", onStateChange);
+      schedule(currentIntervalMs());
+    },
+    stop() {
+      if (!running) return;
+      running = false;
+      clearTimer();
+      opts.daemon.off("mode", onStateChange);
+      opts.daemon.off("health", onStateChange);
+    },
+    currentIntervalMs,
+  };
 }

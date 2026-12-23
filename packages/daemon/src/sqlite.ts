@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { statSync, type Stats } from "node:fs";
 import type * as NodeSqlite from "node:sqlite";
 
 import { logDaemonDiagIfUnexpected } from "./diag-log.js";
@@ -41,6 +42,133 @@ function nodeSqlite(): typeof NodeSqlite | null {
 /** For tests: take the sqlite3 command-line path even where node:sqlite is there (false: detect again). */
 export function useSqliteCli(on: boolean): void {
   loaded = on ? null : undefined;
+}
+
+export interface SqliteFileFingerprint {
+  /** Combined `(dev, ino, mtimeMs, size)` fingerprint across the main DB file and optional `-wal`. */
+  fingerprint: string;
+  /** Stable file identity (`dev:ino`) used to detect atomic file replacement/rotation. */
+  inodeKey: string;
+}
+
+/**
+ * Computes an `mtimeMs:size` (+ inode) fingerprint of a SQLite database and its `-wal` file
+ * (ignoring `ENOENT` on `-wal`). Returns `null` if the main DB file cannot be stat'd.
+ */
+export function sqliteStatFingerprint(dbPath: string): SqliteFileFingerprint | null {
+  let mainSt: Stats;
+  try {
+    mainSt = statSync(dbPath);
+  } catch {
+    return null;
+  }
+  let walPart = "";
+  try {
+    const walSt = statSync(`${dbPath}-wal`);
+    walPart = `|${walSt.mtimeMs}:${walSt.size}`;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null | undefined)?.code;
+    if (code !== "ENOENT") {
+      logDaemonDiagIfUnexpected("sqlite.statFingerprint.wal", err, { path: `${dbPath}-wal` });
+    }
+  }
+  const inodeKey = `${mainSt.dev}:${mainSt.ino}`;
+  return {
+    fingerprint: `${inodeKey}:${mainSt.mtimeMs}:${mainSt.size}${walPart}`,
+    inodeKey,
+  };
+}
+
+interface CachedReadOnlyConn {
+  path: string;
+  inodeKey: string;
+  db: InstanceType<typeof NodeSqlite.DatabaseSync>;
+}
+
+/**
+ * Reusable read-only `node:sqlite` connection cache keyed by DB path + `(dev, ino)`.
+ * Closes and reopens automatically when the underlying file path/inode changes or a query fails,
+ * and falls back to `sqliteRows()` when `node:sqlite` is unavailable.
+ */
+export class ReadOnlySqliteCache {
+  private readonly conns = new Map<string, CachedReadOnlyConn>();
+
+  constructor(private readonly maxEntries = 8) {}
+
+  get size(): number {
+    return this.conns.size;
+  }
+
+  /** Runs a read-only SELECT reusing an open `DatabaseSync` handle when path & inode are unchanged. */
+  query(path: string, sql: string, params: SqliteValue[] = [], timeout = 3000): unknown[][] | undefined {
+    const sqlite = nodeSqlite();
+    if (!sqlite) return sqliteRows(path, sql, params, timeout);
+
+    const fp = sqliteStatFingerprint(path);
+    if (!fp) {
+      this.close(path);
+      return undefined;
+    }
+
+    const existing = this.conns.get(path);
+    if (existing && existing.inodeKey !== fp.inodeKey) {
+      this.close(path);
+    }
+
+    let entry = this.conns.get(path);
+    if (!entry) {
+      if (this.conns.size >= this.maxEntries) {
+        const oldestKey = this.conns.keys().next().value;
+        if (oldestKey !== undefined) this.close(oldestKey);
+      }
+      try {
+        const db = new sqlite.DatabaseSync(path, { readOnly: true, timeout });
+        entry = { path, inodeKey: fp.inodeKey, db };
+        this.conns.set(path, entry);
+      } catch {
+        return undefined;
+      }
+    } else {
+      // Refresh LRU ordering
+      this.conns.delete(path);
+      this.conns.set(path, entry);
+    }
+
+    try {
+      return entry.db.prepare(sql).all(...params).map((row) => Object.values(row));
+    } catch {
+      // Close stale/broken handle and attempt one clean reopen
+      this.close(path);
+      const retryFp = sqliteStatFingerprint(path);
+      if (!retryFp) return undefined;
+      try {
+        const db = new sqlite.DatabaseSync(path, { readOnly: true, timeout });
+        const fresh: CachedReadOnlyConn = { path, inodeKey: retryFp.inodeKey, db };
+        this.conns.set(path, fresh);
+        return db.prepare(sql).all(...params).map((row) => Object.values(row));
+      } catch {
+        this.close(path);
+        return undefined;
+      }
+    }
+  }
+
+  close(path: string): void {
+    const entry = this.conns.get(path);
+    if (!entry) return;
+    this.conns.delete(path);
+    try {
+      entry.db.close();
+    } catch (err) {
+      logDaemonDiagIfUnexpected("sqlite.readOnlyCache.close", err, { path });
+    }
+  }
+
+  closeAll(): void {
+    for (const path of [...this.conns.keys()]) {
+      this.close(path);
+    }
+  }
 }
 
 const sqliteCli = () => (process.platform === "darwin" ? "/usr/bin/sqlite3" : "sqlite3");

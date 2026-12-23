@@ -404,12 +404,10 @@ export async function fetchGraphEntities(
       const rrSettings = resolveUserRerankSettings(opts.settings, user);
       if (isRerankConfigured(rrSettings)) {
         const cap = Math.min(10, ordered.length);
-        const rr = await rerankPassages(
-          { ...rrSettings, rerankTimeoutMs: Math.min(rrSettings.rerankTimeoutMs, 2200) },
-          cleanQ,
-          ordered.slice(0, cap),
-          { maxCandidates: cap },
-        ).catch(() => null);
+        const rr = await rerankPassages(rrSettings, cleanQ, ordered.slice(0, cap), {
+          maxCandidates: cap,
+          timeoutMs: Math.min(rrSettings.rerankTimeoutMs, 2200),
+        }).catch(() => null);
         if (rr?.used) {
           ordered = [...rr.items, ...ordered.slice(cap)];
         }
@@ -444,8 +442,26 @@ export async function fetchPitfalls(
   const hasVec = Boolean(opts?.queryVector?.length);
   if (!terms.length && !hasVec) return out;
   try {
-    const allMems = await db
-      .select()
+    const baseCols = {
+      id: userMemories.id,
+      key: userMemories.key,
+      category: userMemories.category,
+      content: userMemories.content,
+      treePath: userMemories.treePath,
+      feedbackPos: userMemories.feedbackPos,
+      feedbackNeg: userMemories.feedbackNeg,
+    };
+    const allMems: Array<{
+      id: string;
+      key: string;
+      category: string;
+      content: string;
+      treePath: string | null;
+      feedbackPos: number | null;
+      feedbackNeg: number | null;
+      embedding?: unknown;
+    }> = await db
+      .select(hasVec ? { ...baseCols, embedding: userMemories.embedding } : baseCols)
       .from(userMemories)
       .where(
         and(
@@ -454,7 +470,9 @@ export async function fetchPitfalls(
           eq(userMemories.isFolder, false),
           inArray(userMemories.category, ["pitfall", "rule", "architecture"]),
         ),
-      );
+      )
+      .orderBy(desc(userMemories.updatedAt))
+      .limit(300);
     const texts = allMems.map((m) => `${m.key} ${m.treePath || ""} ${m.content}`.toLowerCase());
     const n = Math.max(texts.length, PITFALL_MIN_CORPUS);
     const weight = new Map<string, number>();
@@ -492,12 +510,10 @@ export async function fetchPitfalls(
       const rrSettings = resolveUserRerankSettings(opts.settings, user);
       if (isRerankConfigured(rrSettings)) {
         const cap = Math.min(8, ordered.length);
-        const rr = await rerankPassages(
-          { ...rrSettings, rerankTimeoutMs: Math.min(rrSettings.rerankTimeoutMs, 2200) },
-          cleanQ,
-          ordered.slice(0, cap),
-          { maxCandidates: cap },
-        ).catch(() => null);
+        const rr = await rerankPassages(rrSettings, cleanQ, ordered.slice(0, cap), {
+          maxCandidates: cap,
+          timeoutMs: Math.min(rrSettings.rerankTimeoutMs, 2200),
+        }).catch(() => null);
         if (rr?.used) {
           const boosted = rr.items.map((item) => {
             const rs = rr.scores.get(item) ?? 0;

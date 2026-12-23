@@ -1,11 +1,20 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  buildEscapeKeyEventScript,
   buildWebViewAuthBootstrapScript,
+  buildWebViewAuthClearScript,
+  buildWebViewAuthSyncScript,
   INJECTED_CLIENT_HELPERS,
   NATIVE_SHELL_CSS,
   tabBarInsetScript,
   VIEWPORT_META_CONTENT,
 } from "../src/lib/injected-client-helpers";
+
+function makeFakeJwt(payload: Record<string, unknown>): string {
+  const b64url = (obj: Record<string, unknown>) =>
+    Buffer.from(JSON.stringify(obj), "utf8").toString("base64url");
+  return `${b64url({ alg: "HS256", typ: "JWT" })}.${b64url(payload)}.sig`;
+}
 
 /** The document-start helper script, as the web view receives it. */
 function helperScript(): string {
@@ -471,5 +480,297 @@ describe("native shell helpers injected into the web view", () => {
     expect(loginStore.has("dr_token")).toBe(false);
     const registerStore = runWith(relayScript, { origin: "https://mem.ihasy.com", pathname: "/auth/register" });
     expect(registerStore.has("dr_token")).toBe(false);
+  });
+
+  it("never clobbers an existing newer dr_token or runtime-updated custom server on WebView reload / process termination", () => {
+    const runScript = (
+      script: string,
+      location: { origin: string; pathname: string },
+      store: Map<string, string>,
+      dispatched: Array<{ type: string; detail?: unknown }> = [],
+    ) => {
+      const localStorage = {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, v),
+        removeItem: (k: string) => store.delete(k),
+      };
+      const CustomEventCtor = class {
+        type: string;
+        detail: unknown;
+        constructor(type: string, init?: { detail?: unknown }) {
+          this.type = type;
+          this.detail = init?.detail;
+        }
+      };
+      const win = {
+        location,
+        dispatchEvent: (ev: { type: string; detail?: unknown }) => {
+          dispatched.push({ type: ev.type, detail: ev.detail });
+          return true;
+        },
+      };
+      new Function("window", "localStorage", "CustomEvent", script)(win, localStorage, CustomEventCtor);
+      return store;
+    };
+
+    const origin = "https://mem.ihasy.com";
+    const loc = { origin, pathname: "/ask" };
+
+    // 1) Stale frozen bootstrap script (T0 at t=1000) runs first on empty localStorage -> seeds T0
+    const jwtT0 = makeFakeJwt({ sub: "user-1", exp: 1_700_001_000 });
+    const jwtT1 = makeFakeJwt({ sub: "user-1", exp: 1_700_087_400 });
+    const jwtUser2 = makeFakeJwt({ sub: "user-2", exp: 1_700_090_000 });
+    const frozenBootstrap = buildWebViewAuthBootstrapScript({
+      origin,
+      token: jwtT0,
+      customApiBase: null,
+      tokenUpdatedAt: 1000,
+    });
+    const store = new Map<string, string>();
+    runScript(frozenBootstrap, loc, store);
+    expect(store.get("dr_token")).toBe(jwtT0);
+    expect(store.get("memento_dr_token_ts")).toBe("1000");
+
+    // 2) Mobile refreshes JWT to T1 & updates relay customApiBase at t=2000 via authoritative sync script
+    const dispatched: Array<{ type: string; detail?: unknown }> = [];
+    const syncT1 = buildWebViewAuthSyncScript({
+      origin,
+      token: jwtT1,
+      customApiBase: "https://mem.ihasy.com/api/relay/t/relay-1",
+      syncToken: true,
+      syncCustomApiBase: true,
+      updatedAt: 2000,
+    });
+    runScript(syncT1, loc, store, dispatched);
+    expect(store.get("dr_token")).toBe(jwtT1);
+    expect(store.get("memento_dr_token_ts")).toBe("2000");
+    expect(store.get("memento_custom_server")).toBe("https://mem.ihasy.com/api/relay/t/relay-1");
+    expect(dispatched).toEqual([
+      { type: "memento_api_base_changed", detail: "https://mem.ihasy.com/api/relay/t/relay-1" },
+    ]);
+
+    // 3) WKWebView process terminates and reloads -> frozen bootstrap (T0, customApiBase: null) re-runs -> MUST NOT clobber T1 or relay-1!
+    runScript(frozenBootstrap, loc, store);
+    expect(store.get("dr_token")).toBe(jwtT1);
+    expect(store.get("memento_custom_server")).toBe("https://mem.ihasy.com/api/relay/t/relay-1");
+
+    // 4) Unstamped existing opaque dr_token (e.g. Web sliding refresh) is NEVER clobbered by bootstrap
+    const webStore = new Map<string, string>([["dr_token", "web-refreshed-opaque-token"]]);
+    runScript(
+      buildWebViewAuthBootstrapScript({ origin, token: "older-opaque-token", customApiBase: null, tokenUpdatedAt: 5000 }),
+      loc,
+      webStore,
+    );
+    expect(webStore.get("dr_token")).toBe("web-refreshed-opaque-token");
+
+    // 5) Web sliding refresh with same-timestamp mount (ts=1000) is NEVER clobbered when frozen bootstrap (ts=1000) reloads
+    const webJwtStore = new Map<string, string>([
+      ["dr_token", jwtT1],
+      ["memento_dr_token_ts", "1000"],
+    ]);
+    runScript(frozenBootstrap, loc, webJwtStore);
+    expect(webJwtStore.get("dr_token")).toBe(jwtT1);
+
+    // 6) Authoritative sync script on onLoadEnd never downgrades a strictly newer same-user Web JWT
+    runScript(
+      buildWebViewAuthSyncScript({ origin, token: jwtT0, syncToken: true, updatedAt: 3000 }),
+      loc,
+      webJwtStore,
+    );
+    expect(webJwtStore.get("dr_token")).toBe(jwtT1);
+
+    // 7) Switching account (different JWT sub) on the same origin immediately overwrites old user's token before page JS runs
+    const switchedBootstrap = buildWebViewAuthBootstrapScript({
+      origin,
+      token: jwtUser2,
+      customApiBase: null,
+      tokenUpdatedAt: 5000,
+    });
+    runScript(switchedBootstrap, loc, store);
+    expect(store.get("dr_token")).toBe(jwtUser2);
+    expect(store.has("memento_custom_server")).toBe(false);
+
+    // 8) Re-login with a strictly newer JWT for the same user replaces an expired unstamped localStorage JWT
+    const expiredStore = new Map<string, string>([["dr_token", jwtT0]]);
+    runScript(
+      buildWebViewAuthBootstrapScript({ origin, token: jwtT1, customApiBase: null, tokenUpdatedAt: 6000 }),
+      loc,
+      expiredStore,
+    );
+    expect(expiredStore.get("dr_token")).toBe(jwtT1);
+
+    // 9) Clear script removes auth keys on matching origin only
+    runScript(buildWebViewAuthClearScript(origin), { origin: "https://other.example", pathname: "/ask" }, store);
+    expect(store.get("dr_token")).toBe(jwtUser2);
+    runScript(buildWebViewAuthClearScript(origin), loc, store);
+    expect(store.has("dr_token")).toBe(false);
+    expect(store.has("memento_dr_token_ts")).toBe(false);
+  });
+
+  it("deduplicates postTheme() bridge traffic and isolates overlay MutationObserver from getComputedStyle reads", () => {
+    const attrs = new Map<string, string>([["data-theme", "dark"]]);
+    const html: Record<string, unknown> = {
+      nodeType: 1,
+      classList: { add: () => undefined },
+      getAttribute: (k: string) => attrs.get(k) ?? null,
+      appendChild: () => undefined,
+      style: { setProperty: () => undefined },
+    };
+    const doc: Record<string, unknown> = {
+      documentElement: html,
+      head: html,
+      addEventListener: () => undefined,
+      querySelector: () => null,
+      createElement: () => ({ setAttribute: () => undefined, style: {}, innerHTML: "", name: "", content: "" }),
+    };
+    const posted: Array<Record<string, unknown>> = [];
+    const observers: Array<{ cb: () => void; filter: string[] }> = [];
+    class SplitObserver {
+      cb: () => void;
+      filter: string[] = [];
+      constructor(cb: () => void) {
+        this.cb = cb;
+      }
+      observe(_target: unknown, options?: { attributeFilter?: string[] }) {
+        this.filter = options?.attributeFilter ?? [];
+        observers.push({ cb: this.cb, filter: this.filter });
+      }
+      disconnect() {}
+    }
+    const locationObj = { pathname: "/ask", search: "" };
+    const historyObj = {
+      pushState: (_s: unknown, _t: string, url?: string) => {
+        if (url) {
+          const [p, q] = url.split("?");
+          locationObj.pathname = p || "/ask";
+          locationObj.search = q ? `?${q}` : "";
+        }
+      },
+      replaceState: () => undefined,
+    };
+    const getComputedStyleSpy = vi.fn(() => ({
+      getPropertyValue: (k: string) =>
+        k === "--aurora-surface-solid"
+          ? "#242426"
+          : k === "--aurora-bg"
+            ? "#1C1C1E"
+            : k === "--aurora-bg-grouped"
+              ? "#161618"
+              : "",
+    }));
+    const win: Record<string, unknown> = {
+      navigator: {},
+      history: historyObj,
+      location: locationObj,
+      addEventListener: () => undefined,
+      matchMedia: () => ({ matches: false, addEventListener: () => undefined }),
+      getComputedStyle: getComputedStyleSpy,
+      ReactNativeWebView: { postMessage: (m: string) => posted.push(JSON.parse(m)) },
+    };
+
+    new Function(
+      "document",
+      "window",
+      "MutationObserver",
+      "history",
+      "location",
+      "localStorage",
+      "navigator",
+      "setTimeout",
+      "requestAnimationFrame",
+      "getComputedStyle",
+      helperScript(),
+    )(
+      doc,
+      win,
+      SplitObserver,
+      win.history,
+      win.location,
+      { getItem: () => null, setItem: () => undefined },
+      {},
+      () => 0,
+      () => 0,
+      getComputedStyleSpy,
+    );
+
+    // Two disjoint MutationObservers: theme observer vs overlay observer
+    const themeObserver = observers.find((o) => o.filter.includes("data-theme"));
+    const overlayObserver = observers.find((o) => o.filter.includes("data-overlay"));
+    expect(themeObserver).toBeDefined();
+    expect(overlayObserver).toBeDefined();
+    expect(themeObserver!.filter).not.toContain("data-overlay");
+    expect(themeObserver!.filter).not.toContain("data-overlay-bg");
+    expect(overlayObserver!.filter.sort()).toEqual(["data-overlay", "data-overlay-bg"]);
+
+    // Initial mount posted theme once
+    expect(posted.filter((m) => m.type === "theme")).toHaveLength(1);
+    const initialStyleCalls = getComputedStyleSpy.mock.calls.length;
+
+    // 1) Identical theme mutation & same-surface history.pushState (/ask?id=1 -> /ask?id=2) post ZERO duplicate theme messages
+    themeObserver!.cb();
+    historyObj.pushState(null, "", "/ask?id=1");
+    historyObj.pushState(null, "", "/ask?id=2");
+    expect(posted.filter((m) => m.type === "theme")).toHaveLength(1);
+
+    // 2) Toggling data-overlay / data-overlay-bg calls ONLY overlayObserver -> ZERO getComputedStyle calls & ZERO theme posts!
+    getComputedStyleSpy.mockClear();
+    attrs.set("data-overlay", "dark");
+    overlayObserver!.cb();
+    attrs.set("data-overlay-bg", "#000000");
+    overlayObserver!.cb();
+    attrs.delete("data-overlay");
+    attrs.delete("data-overlay-bg");
+    overlayObserver!.cb();
+    expect(getComputedStyleSpy).not.toHaveBeenCalled();
+    expect(posted.filter((m) => m.type === "theme")).toHaveLength(1);
+    expect(posted.filter((m) => m.type === "overlay")).toEqual([
+      { type: "overlay", active: true, dark: true },
+      { type: "overlay", active: true, dark: true, bg: "#000000" },
+      { type: "overlay", active: false },
+    ]);
+
+    // 3) Navigating to a grouped route (/profile) changes topBarBg -> posts updated theme once
+    historyObj.pushState(null, "", "/profile");
+    expect(posted.filter((m) => m.type === "theme")).toHaveLength(2);
+    expect(initialStyleCalls).toBeGreaterThan(0);
+  });
+
+  it("buildEscapeKeyEventScript dispatches a bubbling cancelable Escape keydown event", () => {
+    const dispatched: Array<{ type: string; init: Record<string, unknown> }> = [];
+    class FakeKeyboardEvent {
+      type: string;
+      init: Record<string, unknown>;
+      constructor(type: string, init: Record<string, unknown>) {
+        this.type = type;
+        this.init = init;
+      }
+    }
+    const fakeDoc = {
+      body: { id: "body" },
+      activeElement: null as unknown,
+      contains: () => true,
+      dispatchEvent: (ev: FakeKeyboardEvent) => {
+        dispatched.push({ type: ev.type, init: ev.init });
+        return true;
+      },
+    };
+    const fakeWin = {
+      dispatchEvent: (ev: FakeKeyboardEvent) => {
+        dispatched.push({ type: ev.type, init: ev.init });
+        return true;
+      },
+    };
+    const result = new Function("document", "window", "KeyboardEvent", `return (${buildEscapeKeyEventScript().replace(/;true;$/, "")}, true)`)(
+      fakeDoc,
+      fakeWin,
+      FakeKeyboardEvent,
+    );
+    expect(result).toBe(true);
+    expect(dispatched).toEqual([
+      {
+        type: "keydown",
+        init: { key: "Escape", code: "Escape", keyCode: 27, which: 27, bubbles: true, cancelable: true },
+      },
+    ]);
   });
 });

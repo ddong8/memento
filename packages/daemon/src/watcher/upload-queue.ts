@@ -19,8 +19,10 @@ import {
 export interface UploadQueueCallbacks {
   isDisposed: () => boolean;
   syncFile: (file: string, toolId: string, fromBacklog: boolean) => Promise<boolean>;
-  syncWholeFiles: (items: [string, string][]) => Promise<boolean>;
+  syncWholeFiles: (items: [string, string][], fromBacklog?: boolean) => Promise<boolean>;
   onDebounceDue?: (file: string, toolId: string) => void;
+  backoffMinMs?: number;
+  backoffMaxMs?: number;
   log: Log;
 }
 
@@ -44,6 +46,8 @@ export class UploadQueue {
   private readonly queued = new Set<string>();
   private backoffUntil = 0;
   private retryableFailures = 0;
+  private backoffTimer: NodeJS.Timeout | undefined;
+  private backoffResolve: (() => void) | undefined;
   private _processing = false;
   private readonly counters = { uploads: 0, bytes: 0, conflicts: 0, reconciled: 0, resent: 0 };
   private lastUploadAt: number | null = null;
@@ -97,6 +101,23 @@ export class UploadQueue {
     }
     this.queued.add(file);
     this.queue.unshift([file, toolId]);
+  }
+
+  /**
+   * Re-queues a file after a transient retryable upload failure while preserving lane priority
+   * (`urgent` stays ahead of backlog). The processing loop waits for `backoffUntil` before retrying.
+   */
+  requeueForRetry(file: string, toolId: string, urgent: boolean): void {
+    if (this.cb.isDisposed()) return;
+    if (this.queued.has(file)) {
+      if (!urgent) return;
+      const i = this.queue.findIndex(([f]) => f === file);
+      if (i === -1) return; // already in urgent lane
+      this.queue.splice(i, 1);
+    }
+    this.queued.add(file);
+    (urgent ? this.urgent : this.queue).unshift([file, toolId]);
+    void this.process();
   }
 
   hasUrgent(): boolean {
@@ -159,6 +180,7 @@ export class UploadQueue {
     this.retryAt.delete(file);
     this.retryableFailures = 0;
     this.backoffUntil = 0;
+    this.wakeBackoff();
     this.counters.uploads++;
     this.counters.bytes += bytes;
   }
@@ -176,7 +198,9 @@ export class UploadQueue {
     if (!wait) return fails;
     if (result.retryable !== false) {
       this.retryableFailures++;
-      this.backoffUntil = Date.now() + Math.min(BACKOFF_MIN_MS * 2 ** (this.retryableFailures - 1), BACKOFF_MAX_MS);
+      const minMs = this.cb.backoffMinMs ?? BACKOFF_MIN_MS;
+      const maxMs = this.cb.backoffMaxMs ?? BACKOFF_MAX_MS;
+      this.backoffUntil = Date.now() + Math.min(minMs * 2 ** (this.retryableFailures - 1), maxMs);
     } else {
       this.retryAt.delete(file);
       this.retryAt.set(file, Date.now() + Math.min(FILE_BACKOFF_MIN_MS * 2 ** (fails - 1), FILE_BACKOFF_MAX_MS));
@@ -218,9 +242,35 @@ export class UploadQueue {
   dispose(): void {
     for (const t of this.debounce.values()) clearTimeout(t);
     this.debounce.clear();
+    this.wakeBackoff();
     this.queue.length = 0;
     this.urgent.length = 0;
     this.queued.clear();
+  }
+
+  private waitForBackoff(ms: number): Promise<void> {
+    if (ms <= 0 || this.cb.isDisposed()) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      this.backoffResolve = resolve;
+      this.backoffTimer = setTimeout(() => {
+        this.backoffTimer = undefined;
+        this.backoffResolve = undefined;
+        resolve();
+      }, ms);
+      this.backoffTimer.unref?.();
+    });
+  }
+
+  private wakeBackoff(): void {
+    if (this.backoffTimer) {
+      clearTimeout(this.backoffTimer);
+      this.backoffTimer = undefined;
+    }
+    if (this.backoffResolve) {
+      const resolve = this.backoffResolve;
+      this.backoffResolve = undefined;
+      resolve();
+    }
   }
 
   /** `first` and up to a batch more of the queued files (in its lane) that go up whole. */
@@ -247,23 +297,24 @@ export class UploadQueue {
       while (!this.cb.isDisposed()) {
         const wait = this.backoffUntil - Date.now();
         if (wait > 0) {
-          await sleep(Math.min(wait, 1_000));
+          await this.waitForBackoff(wait);
           continue;
         }
         const lane = this.urgent.length ? this.urgent : this.queue;
         if (!lane.length) break;
+        const fromBacklog = lane === this.queue;
         const [file, toolId] = lane.shift()!;
         this.queued.delete(file);
         if ((this.retryAt.get(file) ?? 0) > Date.now()) continue; // the rescan brings it back once it may go
         let uploaded = false;
         try {
           uploaded = isJsonl(file)
-            ? await this.cb.syncFile(file, toolId, lane === this.queue)
-            : await this.cb.syncWholeFiles(this.takeWholeFiles([file, toolId], lane));
+            ? await this.cb.syncFile(file, toolId, fromBacklog)
+            : await this.cb.syncWholeFiles(this.takeWholeFiles([file, toolId], lane), fromBacklog);
         } catch (e) {
           this.cb.log(`Error syncing ${file}: ${e instanceof Error ? e.message : e}`);
         }
-        if (uploaded && (this.urgent.length || this.queue.length)) await sleep(100);
+        if (uploaded && this.backoffUntil <= Date.now() && (this.urgent.length || this.queue.length)) await sleep(100);
       }
     } finally {
       this._processing = false;

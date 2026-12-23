@@ -6,7 +6,7 @@ import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mc
 import { z } from "zod";
 
 import { logMcpDiagIfUnexpected } from "./diag-log.js";
-import type { Json, RemoteClient } from "./remote.js";
+import { RemoteHttpError, type Json, type RemoteClient } from "./remote.js";
 import {
   ALL_TOOLSETS,
   buildInstructions,
@@ -86,6 +86,7 @@ const skillsCache = new WeakMap<RemoteClient, { baseUrl: string; at: number; ite
 const projectsInFlight = new WeakMap<RemoteClient, { baseUrl: string; promise: Promise<Json[]> }>();
 const devicesInFlight = new WeakMap<RemoteClient, { baseUrl: string; promise: Promise<Json[]> }>();
 const skillsInFlight = new WeakMap<RemoteClient, { baseUrl: string; promise: Promise<Json[]> }>();
+const tasksBatchSupport = new WeakMap<RemoteClient, { baseUrl: string; supported: boolean }>();
 
 async function cachedProjects(remote: RemoteClient): Promise<Json[]> {
   const now = Date.now();
@@ -521,6 +522,17 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION, op
         } catch (e) {
           return failed("Failed to list tools", e);
         }
+        // Skip tools known to have zero files overall or zero files in the requested category.
+        const activeTools = tools.filter((tool) => {
+          if (typeof tool.total_files === "number" && tool.total_files <= 0) return false;
+          if (tool.categories && typeof tool.categories === "object" && !Array.isArray(tool.categories)) {
+            const cats = tool.categories as Record<string, unknown>;
+            const catCount = cats[category];
+            if (typeof catCount === "number") return catCount > 0;
+            if (Object.keys(cats).length > 0 && !(category in cats)) return false;
+          }
+          return true;
+        });
         const cutoff = new Date(Date.now() - days * 86_400_000).toISOString();
         const files: Json[] = [];
         const errors: string[] = [];
@@ -533,8 +545,8 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION, op
         };
         let cursor = 0;
         const worker = async () => {
-          while (cursor < tools.length) {
-            const tool = tools[cursor++]!;
+          while (cursor < activeTools.length) {
+            const tool = activeTools[cursor++]!;
             const toolId = s(tool.id);
             try {
               for (const f of await remote.get<Json[]>(`/api/tools/${encodeURIComponent(toolId)}/files`, queryParams)) {
@@ -545,10 +557,12 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION, op
             }
           }
         };
-        await Promise.all(Array.from({ length: Math.min(RECALL_TOOL_CONCURRENCY, tools.length) }, () => worker()));
-        if (tools.length > 0 && errors.length === tools.length) {
+        if (activeTools.length > 0) {
+          await Promise.all(Array.from({ length: Math.min(RECALL_TOOL_CONCURRENCY, activeTools.length) }, () => worker()));
+        }
+        if (activeTools.length > 0 && errors.length === activeTools.length) {
           return failed(
-            `Failed to recall memories across all ${tools.length} tool(s)（请检查网络连接或在 Memento 桌面端重新登录）`,
+            `Failed to recall memories across all ${activeTools.length} tool(s)（请检查网络连接或在 Memento 桌面端重新登录）`,
             errors.slice(0, 3).join("; "),
           );
         }
@@ -557,7 +571,7 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION, op
         if (project) filtered = filtered.filter((f) => s(f.relative_path).toLowerCase().includes(project.toLowerCase()));
         filtered.sort((a, b) => eventTime(b).localeCompare(eventTime(a)));
         const partialNote =
-          errors.length > 0 ? `\n\n_警告：部分工具拉取失败（${errors.length}/${tools.length}）：${errors.slice(0, 2).join("; ")}_` : "";
+          errors.length > 0 ? `\n\n_警告：部分工具拉取失败（${errors.length}/${activeTools.length}）：${errors.slice(0, 2).join("; ")}_` : "";
         if (!filtered.length) return text(`No ${category} memories in last ${days} days.${partialNote}`);
         return text(
           [
@@ -784,17 +798,62 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION, op
       },
       async ({ doc_id, offset_chars = 0, max_chars = DEFAULT_OPEN_MAX_CHARS }) => {
         try {
-          const doc = await remote.get<Json>(`/api/documents/${encodeURIComponent(doc_id)}`);
+          const requestedOffset = Math.max(0, Math.floor(offset_chars));
+          const budget = Math.max(1, Math.floor(max_chars));
+          const doc = await remote.get<Json>(`/api/documents/${encodeURIComponent(doc_id)}`, {
+            offset_chars: requestedOffset,
+            max_chars: budget,
+          });
           let header =
             `# ${s(doc.title) || s(doc.relative_path) || "Untitled"}\n` +
             `**Tool**: ${s(doc.tool_id)}  ·  **Category**: ${s(doc.category)}  ·  **Date**: ${day(doc.happened_at || doc.synced_at)}\n` +
             `**Path**: \`${s(doc.relative_path)}\`\n`;
           if (doc.ai_summary) header += `\n**AI summary**: ${s(doc.ai_summary)}\n`;
           const content = s(doc.content);
-          if (!content) return text(`${header}\n---\n(empty)`);
+          const rawTotal =
+            typeof doc.total_chars === "number" && Number.isFinite(doc.total_chars) && doc.total_chars >= 0
+              ? Math.floor(doc.total_chars)
+              : undefined;
+          const serverTruncated = doc.truncated === true;
+
+          if (!content && (rawTotal === undefined || rawTotal === 0)) {
+            return text(`${header}\n---\n(empty)`);
+          }
+
+          // Server-sliced response: server returned total_chars (or truncated=true) and bounded content <= max_chars.
+          if ((rawTotal !== undefined || serverTruncated) && content.length <= budget) {
+            const total = rawTotal;
+            const rawStart =
+              typeof doc.offset_chars === "number" && Number.isFinite(doc.offset_chars) && doc.offset_chars >= 0
+                ? Math.floor(doc.offset_chars)
+                : requestedOffset;
+            const start = total !== undefined ? Math.max(0, Math.min(rawStart, total)) : rawStart;
+            let slice = content;
+            const hasMoreRaw = total !== undefined ? start + slice.length < total : serverTruncated;
+            if (hasMoreRaw && slice.length === budget) {
+              const minPreferred = Math.floor(budget * 0.8);
+              const nl = slice.lastIndexOf("\n", budget);
+              if (nl > minPreferred) slice = slice.slice(0, nl + 1);
+            }
+            const end = start + slice.length;
+            if (total !== undefined) {
+              if (start === 0 && end >= total && !serverTruncated) {
+                return text(`${header}\n---\n${slice}`);
+              }
+              const remaining = Math.max(0, total - end);
+              const hint =
+                remaining > 0
+                  ? `\n\n---\n_已读区间：${start}-${end} / 共 ${total} 字符（剩余 ${remaining} 字符）。继续阅读请调用：\`memory_open(doc_id="${doc_id}", offset_chars=${end}, max_chars=${budget})\`_`
+                  : `\n\n---\n_已读区间：${start}-${end} / 共 ${total} 字符（已到文档末尾）。_`;
+              return text(`${header}\n---\n${slice}${hint}`);
+            }
+            const hint = `\n\n---\n_已读区间：${start}-${end}（文档已截断）。继续阅读请调用：\`memory_open(doc_id="${doc_id}", offset_chars=${end}, max_chars=${budget})\`_`;
+            return text(`${header}\n---\n${slice}${hint}`);
+          }
+
+          // Older server fallback (total_chars absent or content.length > max_chars): slice client-side.
           const total = content.length;
-          const start = Math.max(0, Math.min(offset_chars, total));
-          const budget = Math.max(1, max_chars);
+          const start = Math.max(0, Math.min(requestedOffset, total));
           let end = Math.min(total, start + budget);
           if (end < total) {
             const minPreferred = start + Math.floor(budget * 0.8);
@@ -1397,6 +1456,18 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION, op
         },
       },
       async ({ task_ids, mode, wait_seconds }) => {
+        const isTerminalTaskHttpError = (err: unknown): err is RemoteHttpError =>
+          err instanceof RemoteHttpError && (err.status === 400 || err.status === 403 || err.status === 404 || err.status === 422);
+        const terminalTaskErrorEntry = (id: string, statusCode: number, message: string): Json => ({
+          id,
+          action: "task",
+          status: "failed",
+          error: message,
+          error_type: statusCode === 404 ? "not_found" : statusCode === 403 ? "forbidden" : "bad_request",
+          failure_category: `http_${statusCode}`,
+          events: [],
+        });
+
         try {
           const ids = [...new Set(task_ids)];
           const waitMode = mode ?? "all";
@@ -1408,40 +1479,96 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION, op
               const cur = latest.get(id);
               return !cur || !TERMINAL.has(s(cur.status));
             });
+            let transientError: unknown = null;
             if (pendingIds.length > 0) {
-              const settled = await Promise.allSettled(
-                pendingIds.map((id) => remote.get<Json>(`/api/tasks/${encodeURIComponent(id)}`)),
-              );
-              let anyError: unknown = null;
-              let okCount = 0;
-              settled.forEach((res, i) => {
-                if (res.status === "fulfilled") {
-                  latest.set(pendingIds[i]!, res.value);
-                  okCount++;
-                } else {
-                  anyError = res.reason;
+              let progressed = 0;
+              let needPerId = true;
+              const batchCap = tasksBatchSupport.get(remote);
+              const canTryBatch =
+                pendingIds.length > 1 && !(batchCap && batchCap.baseUrl === remote.baseUrl && !batchCap.supported);
+
+              if (canTryBatch) {
+                try {
+                  const res = await remote.get<Json>("/api/tasks/batch", { ids: pendingIds.join(",") });
+                  tasksBatchSupport.set(remote, { baseUrl: remote.baseUrl, supported: true });
+                  const tasksById = new Map<string, Json>();
+                  if (Array.isArray(res.tasks)) {
+                    for (const item of arr(res.tasks)) {
+                      if (s(item.id)) tasksById.set(s(item.id), item);
+                    }
+                  } else {
+                    for (const [k, v] of Object.entries(obj(res.tasks))) {
+                      if (v && typeof v === "object" && !Array.isArray(v)) tasksById.set(k, v as Json);
+                    }
+                  }
+                  for (const id of pendingIds) {
+                    const found = tasksById.get(id);
+                    if (found) {
+                      latest.set(id, found);
+                    } else {
+                      latest.set(id, terminalTaskErrorEntry(id, 404, `HTTP 404: Task ${id} not found`));
+                    }
+                    progressed++;
+                  }
+                  needPerId = false;
+                } catch (err) {
+                  if (err instanceof RemoteHttpError && (err.status === 404 || err.status === 405)) {
+                    tasksBatchSupport.set(remote, { baseUrl: remote.baseUrl, supported: false });
+                  } else if (
+                    err instanceof RemoteHttpError &&
+                    (err.status === 422 || err.status === 400) &&
+                    /uuid_parsing|task_id|"batch"|'batch'/i.test(err.message)
+                  ) {
+                    // Older servers route /api/tasks/batch into GET /api/tasks/:task_id and reject "batch" as a non-UUID.
+                    tasksBatchSupport.set(remote, { baseUrl: remote.baseUrl, supported: false });
+                  } else if (err instanceof RemoteHttpError && (err.status === 400 || err.status === 422)) {
+                    // Fall back to per-ID for this poll so valid IDs succeed while invalid IDs are marked terminal.
+                  } else {
+                    transientError = err;
+                    needPerId = false;
+                  }
                 }
-              });
-              if (okCount === 0 && anyError) {
+              }
+
+              if (needPerId) {
+                const settled = await Promise.allSettled(
+                  pendingIds.map((id) => remote.get<Json>(`/api/tasks/${encodeURIComponent(id)}`)),
+                );
+                settled.forEach((res, i) => {
+                  const id = pendingIds[i]!;
+                  if (res.status === "fulfilled") {
+                    latest.set(id, res.value);
+                    progressed++;
+                  } else if (isTerminalTaskHttpError(res.reason)) {
+                    latest.set(id, terminalTaskErrorEntry(id, res.reason.status, res.reason.message));
+                    progressed++;
+                  } else {
+                    transientError = res.reason;
+                  }
+                });
+              }
+
+              if (progressed === 0 && transientError) {
                 consecutiveErrors++;
-                if (consecutiveErrors >= 3 || Date.now() >= deadline) throw anyError;
+                if (consecutiveErrors >= 3 || Date.now() >= deadline) throw transientError;
                 await new Promise((r) => setTimeout(r, Math.min(1500, Math.max(200, deadline - Date.now()))));
                 continue;
               }
               consecutiveErrors = 0;
-              if (latest.size < ids.length) {
-                if (Date.now() >= deadline) {
-                  if (anyError) throw anyError;
-                } else {
-                  await new Promise((r) => setTimeout(r, Math.min(1500, Math.max(200, deadline - Date.now()))));
-                  continue;
-                }
-              }
             }
             const rows = ids.map((id) => latest.get(id)).filter((r): r is Json => Boolean(r));
             const done = rows.filter((t) => TERMINAL.has(s(t.status))).length;
             const asking = rows.some((t) => !TERMINAL.has(s(t.status)) && arr(t.events).some((e) => e.kind === "question" && (e.status === "waiting" || !e.status)));
-            const ready = asking || (waitMode === "any" && done > 0) || (waitMode === "all" && done >= ids.length) || Date.now() >= deadline;
+            const immediateReady = asking || (waitMode === "any" && done > 0);
+            if (!immediateReady && latest.size < ids.length) {
+              if (Date.now() >= deadline) {
+                if (rows.length === 0 && transientError) throw transientError;
+              } else {
+                await new Promise((r) => setTimeout(r, Math.min(1500, Math.max(200, deadline - Date.now()))));
+                continue;
+              }
+            }
+            const ready = immediateReady || (waitMode === "all" && done >= ids.length) || Date.now() >= deadline;
             if (ready) {
               const header = `# Tasks (${done}/${rows.length} finished${asking ? ", waiting for reply" : ""})`;
               const reports = rows.map((t) => ({ id: s(t.id), body: taskReport(t) }));

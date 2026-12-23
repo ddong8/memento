@@ -5,7 +5,7 @@ import { managedPolicy, type CollectorConfig, type ManagedPolicy } from "@mement
 import type { DaemonHost, DaemonMode } from "./daemon-host";
 import { exchangeCollectorTokenForJwt, loginWithPasswordForJwt } from "./desktop-auth";
 import { daemonModeLabel } from "./desktop-menus";
-import { popupNativeActionMenu, runsWhenOpened } from "./desktop-shell-actions";
+import { popupNativeActionMenu, runsWhenOpened, type DesktopSnapshotPayload } from "./desktop-shell-actions";
 import { NATIVE_GLASS_SUPPORTED } from "./desktop-window-chrome";
 import { migrateServerData, type MigrationResult } from "./embedded-server";
 import { isBundledStaticPage, isSameLocalOrigin, shouldPromptNativeServerSwitchConfirm, validateSwitchServerUrl } from "./helpers";
@@ -80,6 +80,7 @@ export interface AppMiscIpcDeps {
   setOverlayDark?: (active: boolean) => boolean;
   checkForUpdates: (manual: boolean) => Promise<void>;
   captureSnapshot: () => Promise<{ ok: boolean; title?: string; error?: string }>;
+  consumePendingSnapshot?: () => DesktopSnapshotPayload | null;
   showNotification: (title: string, body: string, targetUrl?: string) => void;
 }
 
@@ -119,6 +120,7 @@ export function registerAppMiscIpc(handle: IpcHandleRegistrar, deps: AppMiscIpcD
   handle("app:set-open-at-login", (_e, on: unknown) => deps.setOpenAtLogin(on === true));
   handle("app:check-updates", () => deps.checkForUpdates(true));
   handle("desktop:capture-snapshot", () => deps.captureSnapshot());
+  handle("desktop:consume-pending-snapshot", () => (deps.consumePendingSnapshot ? deps.consumePendingSnapshot() : null));
   handle("app:notify", (_e, options: unknown) => {
     const opt = options as { title?: string; body?: string; url?: string } | undefined;
     if (opt?.title) {

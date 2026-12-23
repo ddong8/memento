@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import { createApp } from "../src/app";
+import { clearAuthUserCacheForTests, clearTokenVersionCacheForTests } from "../src/auth/current-user";
 import { hashPassword } from "../src/auth/password";
 import { l1ClearForTests } from "../src/cache";
 import { loadSettings } from "../src/config";
@@ -87,6 +88,8 @@ async function resetTestSchema(sql: ReturnType<typeof createDb>["sql"]): Promise
 
 export async function setupApp(env: Record<string, string> = {}) {
   l1ClearForTests();
+  clearTokenVersionCacheForTests();
+  clearAuthUserCacheForTests();
   resetStagingHintForTests();
   resetDocVersionThrottleForTests();
   resetLegacyTurnsCacheForTests();

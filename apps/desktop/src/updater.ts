@@ -728,6 +728,8 @@ export interface UpdateControllerDeps {
   isQuitting: () => boolean;
   markQuitting: () => void;
   unmarkQuitting: () => void;
+  /** Re-trigger app quit (e.g. `() => app.quit()`) when user chooses to skip pending update and quit immediately. */
+  requestQuit?: () => void;
   prepareForExit: () => Promise<void>;
   installMac: (info: DownloadedUpdateInfo, opts?: { relaunch?: boolean }) => Promise<boolean>;
   onPendingUpdateChange: (pending: { version: string; install: () => Promise<void> } | null) => void;
@@ -740,6 +742,8 @@ export interface InstallUpdateOptions {
   force?: boolean;
   /** True for background/idle automatic triggers: defers silently without popping a modal dialog. */
   automatic?: boolean;
+  /** True when invoked from `before-quit` so running-task dialog offers a clean "skip update & quit now" exit path. */
+  fromQuit?: boolean;
 }
 
 /**
@@ -754,6 +758,8 @@ export class DesktopUpdateController {
   private manualUpdateCheck = false;
   private downloadAsked = false;
   private installInProgress = false;
+  private quitPromptInProgress = false;
+  private skipQuitUpdate = false;
   private updateWhenIdleTimer: NodeJS.Timeout | null = null;
   private periodicCheckTimer: NodeJS.Timeout | null = null;
 
@@ -956,6 +962,38 @@ export class DesktopUpdateController {
           this.scheduleInstallAfterTasks(info, { relaunch, notify: false, running });
           return false;
         }
+        if (opts.fromQuit) {
+          if (this.quitPromptInProgress) return false;
+          this.quitPromptInProgress = true;
+          let response = 2;
+          try {
+            const res = await this.deps.showMessageBox({
+              type: "warning",
+              buttons: ["跳过更新并直接退出", "立即安装并退出", "暂不退出"],
+              defaultId: 0,
+              cancelId: 2,
+              message: `当前有 ${running} 个智能体任务正在运行`,
+              detail: `当前有 ${running} 个智能体任务正在运行。现在退出或安装 Memento ${info.version} 更新可能会中断任务；你可以跳过本次更新直接退出（保留已下载更新供下次安装）、立即安装并退出，或暂不退出。`,
+            });
+            response = res.response;
+          } catch {
+            this.deps.unmarkQuitting();
+            return false;
+          } finally {
+            this.quitPromptInProgress = false;
+          }
+          if (response === 0) {
+            this.skipQuitUpdate = true;
+            this.deps.markQuitting();
+            this.deps.requestQuit?.();
+            return false;
+          }
+          if (response === 1) {
+            return this.installDownloadedUpdate({ ...opts, force: true });
+          }
+          this.deps.unmarkQuitting();
+          return false;
+        }
         const { response } = await this.deps.showMessageBox({
           type: "warning",
           buttons: ["任务结束后再安装", "立即强制重启", "稍后"],
@@ -1011,12 +1049,20 @@ export class DesktopUpdateController {
    * unexpectedly reopens the application window after installing.
    */
   handleBeforeQuit(preventDefault: () => void): boolean {
+    if (this.skipQuitUpdate) {
+      this.skipQuitUpdate = false;
+      return false;
+    }
+    if (this.quitPromptInProgress) {
+      preventDefault();
+      return true;
+    }
     if (!this.downloadedInfo || this.installInProgress) {
       return false;
     }
     if (this.deps.platform === "darwin" || this.deps.platform === "win32" || this.deps.platform === "linux") {
       preventDefault();
-      void this.installDownloadedUpdate({ relaunch: false });
+      void this.installDownloadedUpdate({ relaunch: false, fromQuit: true });
       return true;
     }
     return false;

@@ -286,12 +286,13 @@ import { join as join3 } from "node:path";
 import { createInterface as createInterface2 } from "node:readline";
 
 // packages/daemon/src/agy-acp-runner/helpers.ts
-import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, statSync as statSync2 } from "node:fs";
 import { homedir } from "node:os";
 import { StringDecoder } from "node:string_decoder";
 
 // packages/daemon/src/sqlite.ts
 import { execFileSync } from "node:child_process";
+import { statSync } from "node:fs";
 var loaded;
 function nodeSqlite() {
   if (loaded !== void 0) return loaded;
@@ -310,6 +311,101 @@ function nodeSqlite() {
   }
   return loaded;
 }
+function sqliteStatFingerprint(dbPath) {
+  let mainSt;
+  try {
+    mainSt = statSync(dbPath);
+  } catch {
+    return null;
+  }
+  let walPart = "";
+  try {
+    const walSt = statSync(`${dbPath}-wal`);
+    walPart = `|${walSt.mtimeMs}:${walSt.size}`;
+  } catch (err2) {
+    const code = err2?.code;
+    if (code !== "ENOENT") {
+      logDaemonDiagIfUnexpected("sqlite.statFingerprint.wal", err2, { path: `${dbPath}-wal` });
+    }
+  }
+  const inodeKey = `${mainSt.dev}:${mainSt.ino}`;
+  return {
+    fingerprint: `${inodeKey}:${mainSt.mtimeMs}:${mainSt.size}${walPart}`,
+    inodeKey
+  };
+}
+var ReadOnlySqliteCache = class {
+  constructor(maxEntries = 8) {
+    this.maxEntries = maxEntries;
+  }
+  maxEntries;
+  conns = /* @__PURE__ */ new Map();
+  get size() {
+    return this.conns.size;
+  }
+  /** Runs a read-only SELECT reusing an open `DatabaseSync` handle when path & inode are unchanged. */
+  query(path, sql, params = [], timeout = 3e3) {
+    const sqlite = nodeSqlite();
+    if (!sqlite) return sqliteRows(path, sql, params, timeout);
+    const fp = sqliteStatFingerprint(path);
+    if (!fp) {
+      this.close(path);
+      return void 0;
+    }
+    const existing = this.conns.get(path);
+    if (existing && existing.inodeKey !== fp.inodeKey) {
+      this.close(path);
+    }
+    let entry = this.conns.get(path);
+    if (!entry) {
+      if (this.conns.size >= this.maxEntries) {
+        const oldestKey = this.conns.keys().next().value;
+        if (oldestKey !== void 0) this.close(oldestKey);
+      }
+      try {
+        const db = new sqlite.DatabaseSync(path, { readOnly: true, timeout });
+        entry = { path, inodeKey: fp.inodeKey, db };
+        this.conns.set(path, entry);
+      } catch {
+        return void 0;
+      }
+    } else {
+      this.conns.delete(path);
+      this.conns.set(path, entry);
+    }
+    try {
+      return entry.db.prepare(sql).all(...params).map((row) => Object.values(row));
+    } catch {
+      this.close(path);
+      const retryFp = sqliteStatFingerprint(path);
+      if (!retryFp) return void 0;
+      try {
+        const db = new sqlite.DatabaseSync(path, { readOnly: true, timeout });
+        const fresh = { path, inodeKey: retryFp.inodeKey, db };
+        this.conns.set(path, fresh);
+        return db.prepare(sql).all(...params).map((row) => Object.values(row));
+      } catch {
+        this.close(path);
+        return void 0;
+      }
+    }
+  }
+  close(path) {
+    const entry = this.conns.get(path);
+    if (!entry) return;
+    this.conns.delete(path);
+    try {
+      entry.db.close();
+    } catch (err2) {
+      logDaemonDiagIfUnexpected("sqlite.readOnlyCache.close", err2, { path });
+    }
+  }
+  closeAll() {
+    for (const path of [...this.conns.keys()]) {
+      this.close(path);
+    }
+  }
+};
 var sqliteCli = () => process.platform === "darwin" ? "/usr/bin/sqlite3" : "sqlite3";
 var FIELD = "";
 var ROW = "";
@@ -597,15 +693,8 @@ function timerSeconds(content) {
   if (u.startsWith("m")) return n * 60;
   return n;
 }
-function readAgyConversationState(dbPath, conversationId) {
-  if (!conversationId || !existsSync(dbPath)) return null;
-  const rows = sqliteRows(
-    dbPath,
-    "SELECT status, not_fully_idle, step_count, killed FROM conversation_summaries WHERE conversation_id = ? LIMIT 1",
-    [conversationId],
-    1500
-  );
-  const row = rows?.[0];
+var AGY_CONVERSATION_STATE_SQL = "SELECT status, not_fully_idle, step_count, killed FROM conversation_summaries WHERE conversation_id = ? LIMIT 1";
+function parseAgyConversationStateRow(row) {
   if (!row) return null;
   const status = str(row[0]).trim();
   const nfiRaw = row[1];
@@ -615,6 +704,58 @@ function readAgyConversationState(dbPath, conversationId) {
   const killed = killedRaw === 1 || killedRaw === true || String(killedRaw).toLowerCase() === "true" || String(killedRaw) === "1";
   return { status, notFullyIdle, stepCount, killed };
 }
+function readAgyConversationState(dbPath, conversationId, cache) {
+  if (!conversationId || !existsSync(dbPath)) return null;
+  const rows = cache ? cache.query(dbPath, AGY_CONVERSATION_STATE_SQL, [conversationId], 1500) : sqliteRows(dbPath, AGY_CONVERSATION_STATE_SQL, [conversationId], 1500);
+  return parseAgyConversationStateRow(rows?.[0]);
+}
+var AgyConversationStateReader = class {
+  constructor(dbPath, minReadIntervalMs = 380, queryFn) {
+    this.dbPath = dbPath;
+    this.minReadIntervalMs = minReadIntervalMs;
+    this.queryFn = queryFn;
+    this.connCache = new ReadOnlySqliteCache(2);
+  }
+  dbPath;
+  minReadIntervalMs;
+  queryFn;
+  connCache;
+  lastState = null;
+  lastReadAt = 0;
+  lastFingerprint = null;
+  lastConversationId = "";
+  get cachedState() {
+    return this.lastState;
+  }
+  read(conversationId, force = false, now = Date.now()) {
+    if (!conversationId) return null;
+    if (!force && this.lastConversationId === conversationId && now - this.lastReadAt < this.minReadIntervalMs) {
+      return this.lastState;
+    }
+    const statFp = sqliteStatFingerprint(this.dbPath);
+    if (!statFp) {
+      this.lastReadAt = now;
+      this.lastConversationId = conversationId;
+      this.lastFingerprint = null;
+      this.lastState = null;
+      this.connCache.close(this.dbPath);
+      return null;
+    }
+    if (!force && this.lastConversationId === conversationId && this.lastFingerprint === statFp.fingerprint) {
+      this.lastReadAt = now;
+      return this.lastState;
+    }
+    this.lastReadAt = now;
+    this.lastConversationId = conversationId;
+    this.lastFingerprint = statFp.fingerprint;
+    const reader = this.queryFn ?? readAgyConversationState;
+    this.lastState = reader(this.dbPath, conversationId, this.connCache);
+    return this.lastState;
+  }
+  close() {
+    this.connCache.closeAll();
+  }
+};
 function isCascadeRunning(state) {
   if (!state) return false;
   return /RUNNING|WAITING/i.test(state.status);
@@ -882,7 +1023,7 @@ var JsonlTailer = class {
     if (this.initialized) return;
     if (existsSync(this.path)) {
       try {
-        this.offset = this.startAtEnd ? statSync(this.path).size : 0;
+        this.offset = this.startAtEnd ? statSync2(this.path).size : 0;
         this.initialized = true;
       } catch (err2) {
         logDaemonDiagIfUnexpected("agy-acp.tailer.initStat", err2, { path: this.path });
@@ -896,7 +1037,7 @@ var JsonlTailer = class {
     if (!existsSync(this.path)) return [];
     let size = 0;
     try {
-      size = statSync(this.path).size;
+      size = statSync2(this.path).size;
     } catch {
       return [];
     }
@@ -1037,7 +1178,7 @@ var AskQuestionBridge = class {
 };
 
 // packages/daemon/src/agy-acp-runner/background-tracker.ts
-import { existsSync as existsSync2, statSync as statSync2 } from "node:fs";
+import { existsSync as existsSync2, statSync as statSync3 } from "node:fs";
 import { join } from "node:path";
 var BackgroundTaskTracker = class {
   constructor(deps) {
@@ -1381,7 +1522,7 @@ ${cleanToolOutput(content)}`
     for (const bg2 of this.activeBgTasks.values()) {
       const p = join(tasksDir, `${bg2.shortId}.log`);
       try {
-        const sz = statSync2(p).size;
+        const sz = statSync3(p).size;
         const prev = this.taskLogSizes.get(bg2.shortId);
         if (prev !== void 0 && sz > prev) {
           this.deps.onActivity();
@@ -2368,8 +2509,12 @@ var wakeupError = "";
 var maxParentStepIndex = -1;
 var pendingWakeupAfterStep = -1;
 var pendingWakeupWasCancel = false;
+var dbStateReader = new AgyConversationStateReader(
+  cliSummariesDb,
+  DB_READ_CACHE_MS,
+  (dbPath, cid, cache) => readAgyConversationState(dbPath, cid, cache)
+);
 var lastDbState = null;
-var lastDbReadAt = 0;
 var parentTailer;
 var seenParentStepKeys = /* @__PURE__ */ new Set();
 var earlyInputs = [];
@@ -2421,6 +2566,7 @@ function shutdown(code) {
   if (exiting) return;
   exiting = true;
   cleanupTimers();
+  dbStateReader.close();
   rpc.shutdown(() => process.exit(code));
 }
 function fail(message, code = 1) {
@@ -2456,10 +2602,7 @@ function flushStreamFilter(resetAfter = false) {
 }
 function readDbState(force = false) {
   if (!sessionId) return null;
-  const now = Date.now();
-  if (!force && now - lastDbReadAt < DB_READ_CACHE_MS) return lastDbState;
-  lastDbReadAt = now;
-  lastDbState = readAgyConversationState(cliSummariesDb, sessionId);
+  lastDbState = dbStateReader.read(sessionId, force);
   return lastDbState;
 }
 function armActivityTimeout(force = false) {

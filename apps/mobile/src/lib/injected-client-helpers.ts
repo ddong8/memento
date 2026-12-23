@@ -102,7 +102,9 @@ const THEME_AND_OVERLAY_BRIDGE = `
     const clean = String(p || "/").split(/[?#]/)[0].replace(/\\/+$/, "") || "/";
     return !(clean === "/" || clean === "/ask" || clean.startsWith("/ask/") || clean === "/memory" || clean === "/memory/persona" || clean.startsWith("/memory/persona/") || clean === "/skills" || clean.startsWith("/skills/"));
   };
+  let lastThemePayload = "";
   const postTheme = () => {
+    if (!window.ReactNativeWebView || !window.ReactNativeWebView.postMessage) return;
     const root = document.documentElement;
     const isDark = root.getAttribute("data-theme") === "dark" || (root.getAttribute("data-theme") !== "light" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
     const cs = window.getComputedStyle ? window.getComputedStyle(root) : null;
@@ -122,9 +124,10 @@ const THEME_AND_OVERLAY_BRIDGE = `
     const fg = pick("--aurora-fg2", isDark ? "#E5E5EA" : "#424245");
     let glass = root.getAttribute("data-glass") !== "off";
     try { if (localStorage.getItem("dr_glass") === "off") glass = false; } catch (e) { void e; }
-    if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
-      window.ReactNativeWebView.postMessage(JSON.stringify({ type: "theme", bg: surface, pageBg, surface, topBarBg, border, accent, accentSoft, fg, dark: isDark, glass }));
-    }
+    const payload = JSON.stringify({ type: "theme", bg: surface, pageBg, surface, topBarBg, border, accent, accentSoft, fg, dark: isDark, glass });
+    if (payload === lastThemePayload) return;
+    lastThemePayload = payload;
+    window.ReactNativeWebView.postMessage(payload);
   };
   postTheme();
   let lastOverlayActive = false;
@@ -145,8 +148,10 @@ const THEME_AND_OVERLAY_BRIDGE = `
   syncOverlay();
   new MutationObserver(() => {
     postTheme();
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-skin", "data-glass", "data-route-surface"] });
+  new MutationObserver(() => {
     syncOverlay();
-  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-skin", "data-glass", "data-route-surface", "data-overlay", "data-overlay-bg"] });
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-overlay", "data-overlay-bg"] });
 `;
 
 const HAPTIC_AND_SHARE_BRIDGE = `
@@ -282,24 +287,91 @@ true;`;
 
 export const INJECTED_CLIENT_HELPERS = buildInjectedClientHelpersScript();
 
+const JWT_PAYLOAD_DECODER_SNIPPET = `var __jwt=function(t){try{var p=String(t||"").split(".");if(p.length!==3||typeof atob!=="function")return null;var b=p[1].replace(/-/g,"+").replace(/_/g,"/");while(b.length%4)b+="=";var o=JSON.parse(atob(b));return o&&typeof o==="object"?o:null;}catch(e){return null;}};`;
+
 /**
  * Build the document-start auth & custom-server bootstrap script injected BEFORE page scripts execute.
- * Strictly guards writes to the configured `origin` (never leaks `dr_token` to third-party origins)
- * and skips `/auth/login` & `/auth/register` so explicit sign-out transitions are never overwritten.
+ * Strictly guards writes to the configured `origin` (never leaks `dr_token` to third-party origins),
+ * skips `/auth/login` & `/auth/register`, and NEVER clobbers an existing newer `dr_token` or runtime-updated
+ * `memento_custom_server` in `localStorage` on WebView reload / WKWebView process termination.
  */
 export function buildWebViewAuthBootstrapScript(opts: {
   origin: string;
   token: string | null;
   customApiBase: string | null;
+  tokenUpdatedAt?: number;
 }): string {
   const normalizedOrigin = opts.origin.trim().replace(/\/+$/, "");
-  const serverOp = opts.customApiBase
+  const seedTs =
+    typeof opts.tokenUpdatedAt === "number" && Number.isFinite(opts.tokenUpdatedAt) && opts.tokenUpdatedAt > 0
+      ? Math.floor(opts.tokenUpdatedAt)
+      : 0;
+  const serverApply = opts.customApiBase
     ? `localStorage.setItem("memento_custom_server",${JSON.stringify(opts.customApiBase)});`
     : `localStorage.removeItem("memento_custom_server");`;
+  const serverOp = `var __srvTs=Number(localStorage.getItem("memento_custom_server_ts")||"0")||0;if(!(__srvTs>0&&__srvTs>${seedTs})){${serverApply}${seedTs > 0 ? `localStorage.setItem("memento_custom_server_ts",${JSON.stringify(String(seedTs))});` : ""}}`;
   const tokenOp = opts.token
-    ? `if(!/^\\/auth\\/(?:login|register)(?:\\/|$)/.test(window.location.pathname||"")){localStorage.setItem("dr_token",${JSON.stringify(opts.token)});}`
+    ? `if(!/^\\/auth\\/(?:login|register)(?:\\/|$)/.test(window.location.pathname||"")){${JWT_PAYLOAD_DECODER_SNIPPET}var __cur=localStorage.getItem("dr_token");var __curTs=Number(localStorage.getItem("memento_dr_token_ts")||"0")||0;var __seed=${JSON.stringify(opts.token)};var __cj=__cur?__jwt(__cur):null;var __sj=__jwt(__seed);var __diffUser=Boolean(__cj&&__sj&&__cj.sub&&__sj.sub&&__cj.sub!==__sj.sub);var __sameUserJwt=Boolean(__cj&&__sj&&__cj.sub&&__sj.sub&&__cj.sub===__sj.sub&&typeof __cj.exp==="number"&&typeof __sj.exp==="number");var __curNewerJwt=Boolean(__sameUserJwt&&__cj.exp>=__sj.exp);var __seedStrictlyNewerJwt=Boolean(__sameUserJwt&&__sj.exp>__cj.exp);var __shouldSeed=!__cur||__diffUser||__seedStrictlyNewerJwt||(${seedTs}>0&&__curTs>0&&${seedTs}>__curTs&&!__curNewerJwt);if(__shouldSeed){localStorage.setItem("dr_token",__seed);${seedTs > 0 ? `localStorage.setItem("memento_dr_token_ts",${JSON.stringify(String(seedTs))});` : ""}}}`
     : "";
   return `(function(){try{if(!window.location||window.location.origin!==${JSON.stringify(normalizedOrigin)})return;${serverOp}${tokenOp}}catch(e){void e;}})();`;
+}
+
+/**
+ * Authoritative runtime auth / custom-server sync script injected via `injectJavaScript` on token refresh,
+ * server switch, foreground resume, `reconnectWebView`, `recoverWebViewProcess`, and `onLoadEnd`.
+ * Records timestamps so frozen document-start bootstrap scripts can never clobber freshly synced state on reload.
+ */
+export function buildWebViewAuthSyncScript(opts: {
+  origin: string;
+  token?: string | null;
+  customApiBase?: string | null;
+  syncToken?: boolean;
+  syncCustomApiBase?: boolean;
+  dispatchApiBaseChanged?: boolean;
+  updatedAt?: number;
+}): string {
+  const normalizedOrigin = opts.origin.trim().replace(/\/+$/, "");
+  const ts =
+    typeof opts.updatedAt === "number" && Number.isFinite(opts.updatedAt) && opts.updatedAt > 0
+      ? Math.floor(opts.updatedAt)
+      : Date.now();
+  const parts: string[] = [];
+
+  if (opts.syncCustomApiBase) {
+    const nextVal = opts.customApiBase ? opts.customApiBase : null;
+    const applyServer = nextVal
+      ? `localStorage.setItem("memento_custom_server",${JSON.stringify(nextVal)});`
+      : `localStorage.removeItem("memento_custom_server");`;
+    const dispatch = opts.dispatchApiBaseChanged
+      ? `window.dispatchEvent(new CustomEvent("memento_api_base_changed",{detail:${JSON.stringify(nextVal)}}));`
+      : `if(__prevSrv!==${JSON.stringify(nextVal)}){window.dispatchEvent(new CustomEvent("memento_api_base_changed",{detail:${JSON.stringify(nextVal)}}));}`;
+    parts.push(
+      `var __prevSrv=localStorage.getItem("memento_custom_server");${applyServer}localStorage.setItem("memento_custom_server_ts",${JSON.stringify(String(ts))});${dispatch}`,
+    );
+  }
+
+  if (opts.syncToken && opts.token) {
+    parts.push(
+      `if(!/^\\/auth\\/(?:login|register)(?:\\/|$)/.test(window.location.pathname||"")){${JWT_PAYLOAD_DECODER_SNIPPET}var __cur=localStorage.getItem("dr_token");var __next=${JSON.stringify(opts.token)};var __cj=__cur?__jwt(__cur):null;var __nj=__jwt(__next);var __curStrictlyNewerSameUser=Boolean(__cj&&__nj&&__cj.sub&&__nj.sub&&__cj.sub===__nj.sub&&typeof __cj.exp==="number"&&typeof __nj.exp==="number"&&__cj.exp>__nj.exp);if(!__curStrictlyNewerSameUser){localStorage.setItem("dr_token",__next);localStorage.setItem("memento_dr_token_ts",${JSON.stringify(String(ts))});}}`,
+    );
+  }
+
+  if (parts.length === 0) return "true;";
+  return `(function(){try{if(!window.location||window.location.origin!==${JSON.stringify(normalizedOrigin)})return;${parts.join("")}}catch(e){void e;}})();true;`;
+}
+
+/** Best-effort localStorage auth cleanup script injected before explicit native sign-out. */
+export function buildWebViewAuthClearScript(origin: string): string {
+  const normalizedOrigin = origin.trim().replace(/\/+$/, "");
+  return `(function(){try{if(!window.location||window.location.origin!==${JSON.stringify(normalizedOrigin)})return;localStorage.removeItem("dr_token");localStorage.removeItem("memento_dr_token_ts");localStorage.removeItem("memento_custom_server");localStorage.removeItem("memento_custom_server_ts");}catch(e){void e;}})();true;`;
+}
+
+/**
+ * Dispatch a bubbling cancelable Escape keydown event into the active WebView document/window
+ * so Android hardware Back cleanly closes active Web modals, lightboxes, and drawers.
+ */
+export function buildEscapeKeyEventScript(): string {
+  return `(function(){try{var ev=new KeyboardEvent("keydown",{key:"Escape",code:"Escape",keyCode:27,which:27,bubbles:true,cancelable:true});var ae=document.activeElement;var target=ae&&ae!==document.body&&(!document.contains||document.contains(ae))?ae:document;target.dispatchEvent(ev);}catch(e){try{window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",code:"Escape",keyCode:27,which:27,bubbles:true,cancelable:true}));}catch(e2){void e2;}}})();true;`;
 }
 
 /**

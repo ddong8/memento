@@ -76,4 +76,30 @@ describe("app usage tracker", () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(t.secondsByDay["2026-12-09"]).toEqual({ Code: 30 });
   });
+
+  it("hasPendingSync accurately reports unsynced usage >= 10s before and after sync", async () => {
+    const { t, setDay } = tracker();
+    expect(t.hasPendingSync()).toBe(false);
+
+    // Below 10s threshold is not reportable
+    t.secondsByDay["2026-12-09"] = { Slack: 5 };
+    expect(t.hasPendingSync()).toBe(false);
+
+    // Sampling 30s makes today pending until synced
+    await t.sample();
+    expect(t.hasPendingSync()).toBe(true);
+
+    await t.sync(true);
+    expect(t.hasPendingSync()).toBe(false);
+
+    // Adding more usage that changes rounded minutes marks pending again
+    t.secondsByDay["2026-12-09"]!.Code = 600;
+    expect(t.hasPendingSync()).toBe(true);
+
+    // Roll over to next day: finished day stays pending until synced
+    setDay("2026-12-10");
+    expect(t.hasPendingSync()).toBe(true);
+    await t.sync(true);
+    expect(t.hasPendingSync()).toBe(false);
+  });
 });

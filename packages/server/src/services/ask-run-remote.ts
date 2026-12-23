@@ -534,29 +534,32 @@ export function mirrorRunMeta(args: {
   anchorToolCall?: string | null;
 }): void {
   const ttl = args.done ? RETAIN_AFTER_DONE_S : MIRROR_TTL_S;
-  cluster.write(async (r) => {
-    const pipe = r.pipeline();
-    pipe.hset(K_META + args.runId, {
-      conv: args.conversationId,
-      user_id: args.userId,
-      pod: cluster.podId,
-      request_id: args.requestId || "",
-      active_at: String(args.lastActiveAt),
-      summary: args.summaryJson,
-      ...(args.anchorToolCall ? { anchor_tool_call: args.anchorToolCall } : {}),
-    });
-    pipe.expire(K_META + args.runId, ttl);
-    if (args.refreshFramesTtl) pipe.expire(K_FRAMES + args.runId, MIRROR_TTL_S);
-    pipe.zadd(K_USER + args.userId, String(args.startedAt), args.runId);
-    pipe.expire(K_USER + args.userId, MIRROR_TTL_S);
-    if (args.status === "running") {
-      if (args.isCurrentLocal) pipe.set(K_CUR + args.conversationId, args.runId, "EX", MIRROR_TTL_S);
-      if (args.requestId) pipe.set(`${K_REQ}${args.userId}:${args.requestId}`, args.runId, "EX", MIRROR_TTL_S);
-    } else if (args.status !== "handed_over" && args.isCurrentLocal) {
-      pipe.set(K_CUR + args.conversationId, args.runId, "EX", RETAIN_AFTER_DONE_S);
-    }
-    await pipe.exec();
-  });
+  cluster.write(
+    async (r) => {
+      const pipe = r.pipeline();
+      pipe.hset(K_META + args.runId, {
+        conv: args.conversationId,
+        user_id: args.userId,
+        pod: cluster.podId,
+        request_id: args.requestId || "",
+        active_at: String(args.lastActiveAt),
+        summary: args.summaryJson,
+        ...(args.anchorToolCall ? { anchor_tool_call: args.anchorToolCall } : {}),
+      });
+      pipe.expire(K_META + args.runId, ttl);
+      if (args.refreshFramesTtl) pipe.expire(K_FRAMES + args.runId, MIRROR_TTL_S);
+      pipe.zadd(K_USER + args.userId, String(args.startedAt), args.runId);
+      pipe.expire(K_USER + args.userId, MIRROR_TTL_S);
+      if (args.status === "running") {
+        if (args.isCurrentLocal) pipe.set(K_CUR + args.conversationId, args.runId, "EX", MIRROR_TTL_S);
+        if (args.requestId) pipe.set(`${K_REQ}${args.userId}:${args.requestId}`, args.runId, "EX", MIRROR_TTL_S);
+      } else if (args.status !== "handed_over" && args.isCurrentLocal) {
+        pipe.set(K_CUR + args.conversationId, args.runId, "EX", RETAIN_AFTER_DONE_S);
+      }
+      await pipe.exec();
+    },
+    { priority: args.done || args.status !== "running" ? "high" : "normal" },
+  );
 }
 
 export function mirrorRunFrame(args: {
@@ -597,12 +600,15 @@ export function mirrorRunFrame(args: {
 }
 
 export function mirrorRunEnd(runId: string): void {
-  cluster.write(async (r) => {
-    const pipe = r.pipeline();
-    pipe.xadd(K_FRAMES + runId, "*", "end", "1");
-    pipe.expire(K_FRAMES + runId, RETAIN_AFTER_DONE_S);
-    await pipe.exec();
-  });
+  cluster.write(
+    async (r) => {
+      const pipe = r.pipeline();
+      pipe.xadd(K_FRAMES + runId, "*", "end", "1");
+      pipe.expire(K_FRAMES + runId, RETAIN_AFTER_DONE_S);
+      await pipe.exec();
+    },
+    { priority: "high" },
+  );
 }
 
 export async function* replayFramesFromRedis(
@@ -949,16 +955,59 @@ export async function loadRemoteRunsForUser(
     }
     if (shouldSkipLocal(id)) continue;
     try {
-      const remote = createRemote(id, rec);
-      if (!remote.done && !(await isAlive(remote))) {
-        if (await r.exists(K_HANDOVER + id)) remote.markHandingOver();
-        else remote.markLost();
-      }
-      out.push(remote);
+      out.push(createRemote(id, rec));
     } catch (diagErr) {
       logServerDiag("ask-run-remote.loadRemoteRunsForUser.L947", diagErr);
     }
   }
+
+  const activeRemotes = out.filter((rem) => !rem.done);
+  if (activeRemotes.length) {
+    // Deduplicate remote isAlive() probes per unique podId and execute them concurrently.
+    const probeGroups = new Map<string, RemoteRun[]>();
+    for (const rem of activeRemotes) {
+      const key = rem.podId && rem.podId !== cluster.podId ? `pod:${rem.podId}` : `run:${rem.runId}`;
+      const list = probeGroups.get(key) ?? [];
+      list.push(rem);
+      probeGroups.set(key, list);
+    }
+    const notAlive: RemoteRun[] = [];
+    await Promise.all(
+      [...probeGroups.values()].map(async (group) => {
+        let alive = false;
+        try {
+          alive = await isAlive(group[0]!);
+        } catch (diagErr) {
+          logServerDiag("ask-run-remote.loadRemoteRunsForUser.L947", diagErr);
+        }
+        if (!alive) {
+          for (const rem of group) notAlive.push(rem);
+        }
+      }),
+    );
+
+    // Batch K_HANDOVER existence checks in a single Redis pipeline.
+    if (notAlive.length) {
+      if (typeof r.pipeline === "function") {
+        const hoPipe = r.pipeline();
+        for (const rem of notAlive) hoPipe.exists(K_HANDOVER + rem.runId);
+        const hoResults = (await hoPipe.exec().catch(() => null)) ?? [];
+        for (let i = 0; i < notAlive.length; i++) {
+          const [hoErr, existsVal] = hoResults[i] ?? [];
+          if (!hoErr && Number(existsVal) > 0) notAlive[i]!.markHandingOver();
+          else notAlive[i]!.markLost();
+        }
+      } else {
+        await Promise.all(
+          notAlive.map(async (rem) => {
+            if (await r.exists(K_HANDOVER + rem.runId).catch(() => 0)) rem.markHandingOver();
+            else rem.markLost();
+          }),
+        );
+      }
+    }
+  }
+
   if (expired.length) {
     await r.zrem(K_USER + userId, ...expired).catch((diagErr) => { logServerDiagIfUnexpected("ask-run-remote.loadRemoteRunsForUser.L952", diagErr); });
   }

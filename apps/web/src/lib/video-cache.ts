@@ -26,8 +26,10 @@ const LRU_STORAGE_KEY = "memento_video_cache_lru_v1";
 const MAX_CACHED_VIDEOS = 12;
 const MAX_SINGLE_VIDEO_BYTES = 150 * 1024 * 1024; // 150 MB per video
 const MAX_TOTAL_CACHE_BYTES = 400 * 1024 * 1024; // 400 MB total
-const MAX_MEMORY_BLOB_ENTRIES = 3;
-const MAX_MEMORY_BLOB_BYTES = 250 * 1024 * 1024; // 250 MB in-memory Blob URL pool cap
+const DESKTOP_MAX_MEMORY_BLOB_ENTRIES = 3;
+const DESKTOP_MAX_MEMORY_BLOB_BYTES = 250 * 1024 * 1024; // 250 MB desktop in-memory Blob URL pool cap
+const MOBILE_MAX_MEMORY_BLOB_ENTRIES = 2;
+const MOBILE_MAX_MEMORY_BLOB_BYTES = 64 * 1024 * 1024; // 64 MB mobile/touch WebView Blob URL pool cap
 
 const EPHEMERAL_PARAMS = new Set(["token", "ticket", "sig", "exp", "_retry", "_t"]);
 
@@ -38,21 +40,60 @@ interface CacheLruEntry {
 }
 
 interface BlobPoolEntry {
+  key: string;
   url: string;
   size: number;
+  pins: number;
+  evicted?: boolean;
 }
 
 const blobUrlMap = new Map<string, BlobPoolEntry>();
+const blobUrlIndex = new Map<string, BlobPoolEntry>();
 const inflightMap = new Map<string, Promise<string | null>>();
 let cacheEpoch = 0;
 
+export function isMobileOrTouchWebView(): boolean {
+  if (typeof window === "undefined") return false;
+  if (Boolean((window as { ReactNativeWebView?: unknown }).ReactNativeWebView)) return true;
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent || "" : "";
+  if (/Mobi|Android|iPhone|iPad|iPod/i.test(ua)) return true;
+  if (typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches) {
+    return true;
+  }
+  return window.innerWidth > 0 && window.innerWidth < 768;
+}
+
+export function getMemoryBlobPoolLimits(): { maxEntries: number; maxBytes: number } {
+  if (isMobileOrTouchWebView()) {
+    return {
+      maxEntries: MOBILE_MAX_MEMORY_BLOB_ENTRIES,
+      maxBytes: MOBILE_MAX_MEMORY_BLOB_BYTES,
+    };
+  }
+  return {
+    maxEntries: DESKTOP_MAX_MEMORY_BLOB_ENTRIES,
+    maxBytes: DESKTOP_MAX_MEMORY_BLOB_BYTES,
+  };
+}
+
 function revokeBlobEntry(entry: BlobPoolEntry | undefined): void {
   if (!entry) return;
+  blobUrlIndex.delete(entry.url);
   try {
     URL.revokeObjectURL(entry.url);
   } catch (err) {
     logWebDiagIfUnexpected("video-cache:revoke-blob", err);
   }
+}
+
+function retireBlobEntry(entry: BlobPoolEntry | undefined): void {
+  if (!entry) return;
+  if (entry.pins > 0) {
+    // Active <video> is still mounted on this Blob URL: defer revoke until releaseCachedVideoUrl drops pins to 0.
+    entry.evicted = true;
+    return;
+  }
+  revokeBlobEntry(entry);
 }
 
 function touchBlobPool(key: string): BlobPoolEntry | null {
@@ -63,25 +104,81 @@ function touchBlobPool(key: string): BlobPoolEntry | null {
   return entry;
 }
 
-function rememberBlobUrl(key: string, url: string, size: number): void {
-  const prev = blobUrlMap.get(key);
-  if (prev) {
-    blobUrlMap.delete(key);
-    if (prev.url !== url) revokeBlobEntry(prev);
-  }
-  blobUrlMap.set(key, { url, size: Math.max(0, size) });
-
+function trimMemoryBlobPool(protectedKey?: string): void {
+  const { maxEntries, maxBytes } = getMemoryBlobPoolLimits();
   let totalBytes = 0;
   for (const item of blobUrlMap.values()) totalBytes += item.size;
 
-  while (blobUrlMap.size > 1 && (blobUrlMap.size > MAX_MEMORY_BLOB_ENTRIES || totalBytes > MAX_MEMORY_BLOB_BYTES)) {
-    const oldestKey = blobUrlMap.keys().next().value as string | undefined;
-    if (!oldestKey || oldestKey === key) break;
-    const victim = blobUrlMap.get(oldestKey);
-    blobUrlMap.delete(oldestKey);
-    if (victim) {
-      totalBytes -= victim.size;
-      revokeBlobEntry(victim);
+  if (blobUrlMap.size <= maxEntries && totalBytes <= maxBytes) return;
+
+  for (const [candidateKey, candidate] of Array.from(blobUrlMap.entries())) {
+    if (blobUrlMap.size <= 1) break;
+    if (blobUrlMap.size <= maxEntries && totalBytes <= maxBytes) break;
+    if (candidateKey === protectedKey || candidate.pins > 0) continue;
+    blobUrlMap.delete(candidateKey);
+    totalBytes -= candidate.size;
+    revokeBlobEntry(candidate);
+  }
+}
+
+function rememberBlobUrl(key: string, url: string, size: number): void {
+  const prev = blobUrlMap.get(key);
+  let carryPins = 0;
+  if (prev) {
+    blobUrlMap.delete(key);
+    if (prev.url === url) {
+      carryPins = prev.pins;
+    } else {
+      retireBlobEntry(prev);
+    }
+  }
+  const entry: BlobPoolEntry = { key, url, size: Math.max(0, size), pins: carryPins };
+  blobUrlMap.set(key, entry);
+  blobUrlIndex.set(url, entry);
+  trimMemoryBlobPool(key);
+}
+
+function resolvePoolEntry(urlOrBlob: string | null | undefined): BlobPoolEntry | null {
+  if (!urlOrBlob) return null;
+  const trimmed = urlOrBlob.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("blob:")) {
+    return blobUrlIndex.get(trimmed) ?? null;
+  }
+  const key = videoCacheKey(trimmed);
+  if (!key) return null;
+  return touchBlobPool(key);
+}
+
+/**
+ * Pin an active in-memory Blob URL so LRU eviction never revokes it while a mounted `<video>` is playing it.
+ * Accepts either a raw video URL or a `blob:` URL returned by `peekCachedVideoUrl` / `getCachedVideoUrl`.
+ */
+export function acquireCachedVideoUrl(urlOrBlob: string | null | undefined): string | null {
+  const entry = resolvePoolEntry(urlOrBlob);
+  if (!entry) return null;
+  if (!entry.evicted && blobUrlMap.get(entry.key) === entry) {
+    touchBlobPool(entry.key);
+  }
+  entry.pins += 1;
+  return entry.url;
+}
+
+/**
+ * Release a pin acquired via `acquireCachedVideoUrl`. When the last active consumer unmounts,
+ * any deferred revocation or over-cap LRU eviction is flushed immediately.
+ */
+export function releaseCachedVideoUrl(urlOrBlob: string | null | undefined): void {
+  const entry = resolvePoolEntry(urlOrBlob);
+  if (!entry) return;
+  if (entry.pins > 0) {
+    entry.pins -= 1;
+  }
+  if (entry.pins === 0) {
+    if (entry.evicted) {
+      revokeBlobEntry(entry);
+    } else {
+      trimMemoryBlobPool();
     }
   }
 }
@@ -189,8 +286,8 @@ async function pruneCache(cache: Cache, list: CacheLruEntry[]): Promise<void> {
     changed = true;
     const blobEntry = blobUrlMap.get(victim.key);
     if (blobEntry) {
-      revokeBlobEntry(blobEntry);
       blobUrlMap.delete(victim.key);
+      retireBlobEntry(blobEntry);
     }
     try {
       await cache.delete(victim.key);
@@ -358,8 +455,8 @@ export async function evictCachedVideo(rawUrl: string | null | undefined): Promi
 
   const blobEntry = blobUrlMap.get(key);
   if (blobEntry) {
-    revokeBlobEntry(blobEntry);
     blobUrlMap.delete(key);
+    retireBlobEntry(blobEntry);
   }
 
   writeLru(readLru().filter((e) => e.key !== key));
@@ -379,10 +476,11 @@ export async function evictCachedVideo(rawUrl: string | null | undefined): Promi
  */
 export async function clearVideoCache(): Promise<void> {
   cacheEpoch += 1;
-  for (const entry of blobUrlMap.values()) {
+  for (const entry of Array.from(blobUrlIndex.values())) {
     revokeBlobEntry(entry);
   }
   blobUrlMap.clear();
+  blobUrlIndex.clear();
   inflightMap.clear();
   if (typeof window !== "undefined") {
     try {
@@ -410,9 +508,10 @@ export async function clearVideoCache(): Promise<void> {
 /** Reset in-memory pools (for unit tests). */
 export function _resetVideoCacheForTests(): void {
   cacheEpoch += 1;
-  for (const entry of blobUrlMap.values()) {
+  for (const entry of Array.from(blobUrlIndex.values())) {
     revokeBlobEntry(entry);
   }
   blobUrlMap.clear();
+  blobUrlIndex.clear();
   inflightMap.clear();
 }

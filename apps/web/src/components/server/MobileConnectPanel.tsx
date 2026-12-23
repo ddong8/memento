@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/aurora/Icon";
 import { desktop, type MobileConnectStatus } from "@/lib/desktop";
 import { encodeQrSvg } from "@/lib/qr-svg";
@@ -19,6 +19,7 @@ export function MobileConnectPanel({ onClose }: MobileConnectPanelProps) {
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState<string>("");
   const [copied, setCopied] = useState<boolean>(false);
+  const pairExpiresAtRef = useRef<number>(0);
 
   const generatePair = useCallback(async () => {
     if (!bridge) return;
@@ -29,12 +30,15 @@ export function MobileConnectPanel({ onClose }: MobileConnectPanelProps) {
       if (res.status) setStatus(res.status);
       if (!res.ok || !res.pairUrl) {
         setPairUrl("");
+        pairExpiresAtRef.current = 0;
         setCountdown(0);
         setError(res.error || "生成配对二维码失败");
         return;
       }
+      const secs = res.expiresIn ?? 90;
+      pairExpiresAtRef.current = Date.now() + secs * 1000;
       setPairUrl(res.pairUrl);
-      setCountdown(res.expiresIn ?? 90);
+      setCountdown(secs);
     } catch (e) {
       setError(e instanceof Error ? e.message : "生成配对二维码失败");
     } finally {
@@ -52,12 +56,15 @@ export function MobileConnectPanel({ onClose }: MobileConnectPanelProps) {
         if (res.status) setStatus(res.status);
         if (!res.ok || !res.pairUrl) {
           setPairUrl("");
+          pairExpiresAtRef.current = 0;
           setCountdown(0);
           setError(res.error || "生成配对二维码失败");
           return;
         }
+        const secs = res.expiresIn ?? 90;
+        pairExpiresAtRef.current = Date.now() + secs * 1000;
         setPairUrl(res.pairUrl);
-        setCountdown(res.expiresIn ?? 90);
+        setCountdown(secs);
         setError("");
       })
       .catch((e) => {
@@ -71,23 +78,77 @@ export function MobileConnectPanel({ onClose }: MobileConnectPanelProps) {
     };
   }, [bridge]);
 
-  // Countdown timer for the 90s one-time pairing code
+  // Countdown timer for the 90s one-time pairing code (stable interval, pauses when tab hidden)
+  const countdownActive = countdown > 0;
   useEffect(() => {
-    if (countdown <= 0) return;
-    const t = setInterval(() => {
-      setCountdown((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(t);
-  }, [countdown]);
+    if (!countdownActive) return;
+    let alive = true;
+    const isHidden = () =>
+      typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden");
+    const syncRemaining = () => {
+      if (!alive || isHidden()) return;
+      const expiresAt = pairExpiresAtRef.current;
+      if (expiresAt > 0) {
+        const left = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+        setCountdown(left);
+      } else {
+        setCountdown((prev) => (prev > 0 ? prev - 1 : 0));
+      }
+    };
+    const timer = setInterval(syncRemaining, 1000);
+    const onVis = () => {
+      if (!isHidden()) syncRemaining();
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVis);
+    }
+    return () => {
+      alive = false;
+      clearInterval(timer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVis);
+      }
+    };
+  }, [countdownActive]);
 
   // Poll live status while relay is connecting so user sees it flip to "已连接" automatically
+  const isRelayConnecting = status?.relayState === "connecting";
   useEffect(() => {
-    if (!bridge || !status || status.relayState !== "connecting") return;
-    const t = setInterval(() => {
-      void bridge.status().then((st) => setStatus(st)).catch((err) => { logWebDiagIfUnexpected("MobileConnectPanel:MobileConnectPanel", err); });
-    }, 1500);
-    return () => clearInterval(t);
-  }, [bridge, status]);
+    if (!bridge || !isRelayConnecting) return;
+    let alive = true;
+    let inFlight = false;
+    const isHidden = () =>
+      typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden");
+    const poll = () => {
+      if (!alive || inFlight || isHidden()) return;
+      inFlight = true;
+      void bridge
+        .status()
+        .then((st) => {
+          if (alive) setStatus(st);
+        })
+        .catch((err) => {
+          logWebDiagIfUnexpected("MobileConnectPanel:MobileConnectPanel", err);
+        })
+        .finally(() => {
+          inFlight = false;
+        });
+    };
+    const timer = setInterval(poll, 1500);
+    const onVis = () => {
+      if (!isHidden()) poll();
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVis);
+    }
+    return () => {
+      alive = false;
+      clearInterval(timer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVis);
+      }
+    };
+  }, [bridge, isRelayConnecting]);
 
   const qrSvg = useMemo(() => {
     if (!pairUrl) return "";
@@ -110,6 +171,7 @@ export function MobileConnectPanel({ onClose }: MobileConnectPanelProps) {
         await generatePair();
       } else {
         setPairUrl("");
+        pairExpiresAtRef.current = 0;
         setCountdown(0);
       }
     } catch (e) {

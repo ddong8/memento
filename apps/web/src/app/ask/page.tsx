@@ -18,7 +18,6 @@ import {
 import { OfflineCapsule } from "@/components/ask/StatusCapsules";
 import { ActiveStreamingTurnStore, findWaitingQuestionInTurns } from "@/components/ask/ActiveStreamingTurnBubble";
 import { ActiveWaitingQuestionBanner, BackgroundTasksBanner } from "@/components/ask/AskInputBanners";
-import { AskEnvironmentToolbelt } from "@/components/ask/AskEnvironmentToolbelt";
 import { AskConfigSummaryBar } from "@/components/ask/AskConfigSummaryBar";
 import { AskFooterBanners } from "@/components/ask/AskFooterBanners";
 import { AskMainHeaderAndList } from "@/components/ask/AskMainHeaderAndList";
@@ -112,6 +111,19 @@ const AgentQuotaPopover = dynamic(
 const SessionResumeBanner = dynamic(
   () => import("@/components/ask/SessionResumeBanner").then((m) => m.SessionResumeBanner),
   { ssr: false },
+);
+
+const AskEnvironmentToolbelt = dynamic(
+  () => import("@/components/ask/AskEnvironmentToolbelt").then((m) => m.AskEnvironmentToolbelt),
+  {
+    ssr: false,
+    loading: () => (
+      <div
+        aria-hidden="true"
+        className="h-9 w-full rounded-[10px] border border-[var(--aurora-border)] bg-[var(--aurora-chip)]/40 animate-pulse"
+      />
+    ),
+  },
 );
 
 const NO_TURNS: Turn[] = [];
@@ -1034,6 +1046,69 @@ function AskPageContent() {
     ...buildAllAskModeOptions(t.ask, cascade.selectedDeviceAcpAgents, executionMode),
   ].filter((m) => !configLocked || m.id === executionMode);
 
+  const toolbarLeftSlot = useMemo(
+    () =>
+      isConfigCollapsed ? (
+        <AskConfigSummaryBar
+          t={t}
+          isZh={isZh}
+          executionMode={executionMode}
+          selectedDevice={selectedDevice}
+          currentDev={cascade.currentDev}
+          isCurrentDevOnline={cascade.isCurrentDevOnline}
+          selectedProjectId={selection.selectedProjectId}
+          selectedProjectTitle={selection.selectedProjectTitle}
+          projects={selection.projects}
+          cwd={selection.cwd}
+          selectedModel={selectedModel}
+          selectedEffort={selection.selectedEffort}
+          permissionMode={permissionMode}
+          selectedSessionId={selectedSessionId}
+          sessions={selection.sessions}
+          sessionPicked={sessionPicked}
+          displayConvTitle={displayConvTitle}
+          activeConversationId={activeConversationId}
+          toggleConfigCollapsed={toggleConfigCollapsed}
+          setQuotaOpen={selection.setQuotaOpen}
+        />
+      ) : (
+        <button
+          type="button"
+          onClick={toggleConfigCollapsed}
+          aria-expanded={true}
+          aria-label={isZh ? "收起完整配置面板" : "Collapse configuration panel"}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[var(--aurora-fg2)] bg-[var(--aurora-chip)] border border-[var(--aurora-border)] hover:border-[var(--aurora-border-strong)] hover:text-[var(--aurora-fg1)] transition-[background-color,color,border-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
+        >
+          <Icon name="sliders" size={12.5} />
+          <span>{isZh ? "收起高级配置" : "Hide Config"}</span>
+          <Icon name="chevron_up" size={11.5} />
+        </button>
+      ),
+    [
+      isConfigCollapsed,
+      t,
+      isZh,
+      executionMode,
+      selectedDevice,
+      cascade.currentDev,
+      cascade.isCurrentDevOnline,
+      selection.selectedProjectId,
+      selection.selectedProjectTitle,
+      selection.projects,
+      selection.cwd,
+      selectedModel,
+      selection.selectedEffort,
+      permissionMode,
+      selectedSessionId,
+      selection.sessions,
+      sessionPicked,
+      displayConvTitle,
+      activeConversationId,
+      toggleConfigCollapsed,
+      selection.setQuotaOpen,
+    ],
+  );
+
   return (
     <div
       data-ask-streaming={streaming ? "1" : undefined}
@@ -1153,44 +1228,7 @@ function AskPageContent() {
                 sendLabel={t.ask.send}
                 stopLabel={t.ask.stop}
                 isZh={isZh}
-                toolbarLeftSlot={
-                  isConfigCollapsed ? (
-                    <AskConfigSummaryBar
-                      t={t}
-                      isZh={isZh}
-                      executionMode={executionMode}
-                      selectedDevice={selectedDevice}
-                      currentDev={cascade.currentDev}
-                      isCurrentDevOnline={cascade.isCurrentDevOnline}
-                      selectedProjectId={selection.selectedProjectId}
-                      selectedProjectTitle={selection.selectedProjectTitle}
-                      projects={selection.projects}
-                      cwd={selection.cwd}
-                      selectedModel={selectedModel}
-                      selectedEffort={selection.selectedEffort}
-                      permissionMode={permissionMode}
-                      selectedSessionId={selectedSessionId}
-                      sessions={selection.sessions}
-                      sessionPicked={sessionPicked}
-                      displayConvTitle={displayConvTitle}
-                      activeConversationId={activeConversationId}
-                      toggleConfigCollapsed={toggleConfigCollapsed}
-                      setQuotaOpen={selection.setQuotaOpen}
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={toggleConfigCollapsed}
-                      aria-expanded={true}
-                      aria-label={isZh ? "收起完整配置面板" : "Collapse configuration panel"}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[var(--aurora-fg2)] bg-[var(--aurora-chip)] border border-[var(--aurora-border)] hover:border-[var(--aurora-border-strong)] hover:text-[var(--aurora-fg1)] transition-[background-color,color,border-color,transform] duration-150 active:scale-[0.97] cursor-pointer"
-                    >
-                      <Icon name="sliders" size={12.5} />
-                      <span>{isZh ? "收起高级配置" : "Hide Config"}</span>
-                      <Icon name="chevron_up" size={11.5} />
-                    </button>
-                  )
-                }
+                toolbarLeftSlot={toolbarLeftSlot}
               />
 
               <div

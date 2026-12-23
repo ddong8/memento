@@ -7,11 +7,14 @@ import { VideoPlayer } from "../src/components/viewers/MediaPreview";
 import { studioEpisodeVideoUrl } from "../src/lib/studio-api";
 import {
   _resetVideoCacheForTests,
+  acquireCachedVideoUrl,
   cacheVideoInBackground,
   clearVideoCache,
   evictCachedVideo,
   getCachedVideoUrl,
+  getMemoryBlobPoolLimits,
   peekCachedVideoUrl,
+  releaseCachedVideoUrl,
   videoCacheKey,
 } from "../src/lib/video-cache";
 
@@ -242,5 +245,105 @@ describe("Video client cache and Studio deterministic URL", () => {
     await evictCachedVideo(urlSecond);
     expect(peekCachedVideoUrl(urlSecond)).toBeNull();
     expect(await getCachedVideoUrl(urlSecond)).toBeNull();
+  });
+
+  it("applies lower 64MB / 2-entry Blob pool cap on mobile/touch WebViews vs 250MB / 3-entry on desktop", () => {
+    const origUa = navigator.userAgent;
+    const origInnerWidth = window.innerWidth;
+    const origMatchMedia = window.matchMedia;
+    try {
+      Object.defineProperty(navigator, "userAgent", {
+        configurable: true,
+        value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36",
+      });
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
+      window.matchMedia = vi.fn(() => ({ matches: false }) as MediaQueryList);
+      delete (window as unknown as Record<string, unknown>).ReactNativeWebView;
+
+      expect(getMemoryBlobPoolLimits()).toEqual({
+        maxEntries: 3,
+        maxBytes: 250 * 1024 * 1024,
+      });
+
+      // Mobile UA / coarse pointer / native WebView shell lowers cap to 64 MB / 2 entries
+      Object.defineProperty(navigator, "userAgent", {
+        configurable: true,
+        value: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)",
+      });
+      expect(getMemoryBlobPoolLimits()).toEqual({
+        maxEntries: 2,
+        maxBytes: 64 * 1024 * 1024,
+      });
+
+      Object.defineProperty(navigator, "userAgent", {
+        configurable: true,
+        value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36",
+      });
+      (window as unknown as Record<string, unknown>).ReactNativeWebView = { postMessage: vi.fn() };
+      expect(getMemoryBlobPoolLimits()).toEqual({
+        maxEntries: 2,
+        maxBytes: 64 * 1024 * 1024,
+      });
+    } finally {
+      Object.defineProperty(navigator, "userAgent", { configurable: true, value: origUa });
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: origInnerWidth });
+      window.matchMedia = origMatchMedia;
+      delete (window as unknown as Record<string, unknown>).ReactNativeWebView;
+    }
+  });
+
+  it("never revokes a pinned active <video> Blob URL during LRU eviction and flushes eviction once released", async () => {
+    const mock = createMockCacheStorage();
+    (globalThis as Record<string, unknown>).caches = mock.storage;
+    const origUa = navigator.userAgent;
+    const origInnerWidth = window.innerWidth;
+    try {
+      // Simulate mobile WebView with maxEntries = 2
+      Object.defineProperty(navigator, "userAgent", {
+        configurable: true,
+        value: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)",
+      });
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+
+      const sampleMp4 = new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 109, 112, 52, 50]);
+      globalThis.fetch = vi.fn(
+        async () => new Response(sampleMp4, { status: 200, headers: { "Content-Type": "video/mp4" } }),
+      ) as unknown as typeof fetch;
+
+      const u1 = "https://mem.ihasy.com/api/media/video/ep1.mp4";
+      const u2 = "https://mem.ihasy.com/api/media/video/ep2.mp4";
+      const u3 = "https://mem.ihasy.com/api/media/video/ep3.mp4";
+
+      const b1 = await cacheVideoInBackground(u1);
+      expect(b1).toBe("blob:memento-test-1");
+
+      // Pin ep1 (simulates mounted <video> playing ep1)
+      expect(acquireCachedVideoUrl(b1)).toBe("blob:memento-test-1");
+
+      const b2 = await cacheVideoInBackground(u2);
+      expect(b2).toBe("blob:memento-test-2");
+
+      // Caching ep3 exceeds mobile maxEntries=2: ep2 (unpinned) is evicted instead of pinned ep1!
+      const b3 = await cacheVideoInBackground(u3);
+      expect(b3).toBe("blob:memento-test-3");
+      expect(URL.revokeObjectURL).not.toHaveBeenCalledWith("blob:memento-test-1");
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:memento-test-2");
+      expect(peekCachedVideoUrl(u1)).toBe("blob:memento-test-1");
+
+      // Even caching ep4 while ep1 is pinned still keeps ep1 alive!
+      const u4 = "https://mem.ihasy.com/api/media/video/ep4.mp4";
+      await cacheVideoInBackground(u4);
+      expect(URL.revokeObjectURL).not.toHaveBeenCalledWith("blob:memento-test-1");
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:memento-test-3");
+
+      // Releasing ep1 drops pin to 0; caching ep5 can now safely evict ep1
+      releaseCachedVideoUrl(b1);
+      const u5 = "https://mem.ihasy.com/api/media/video/ep5.mp4";
+      await cacheVideoInBackground(u5);
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:memento-test-1");
+    } finally {
+      Object.defineProperty(navigator, "userAgent", { configurable: true, value: origUa });
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: origInnerWidth });
+    }
   });
 });

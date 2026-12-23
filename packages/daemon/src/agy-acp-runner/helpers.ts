@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { StringDecoder } from "node:string_decoder";
 
 import { logDaemonDiagIfUnexpected } from "../diag-log.js";
-import { sqliteRows } from "../sqlite.js";
+import { ReadOnlySqliteCache, sqliteRows, sqliteStatFingerprint } from "../sqlite.js";
 
 export type Json = Record<string, unknown>;
 
@@ -279,20 +279,10 @@ export interface AgyConversationState {
   killed: boolean;
 }
 
-/**
- * Reads the authoritative Cascade engine run state from Google agy CLI's
- * `~/.gemini/antigravity-cli/conversation_summaries.db` (in-process via `node:sqlite`
- * with `sqlite3` CLI fallback). Returns null when the DB or row doesn't exist.
- */
-export function readAgyConversationState(dbPath: string, conversationId: string): AgyConversationState | null {
-  if (!conversationId || !existsSync(dbPath)) return null;
-  const rows = sqliteRows(
-    dbPath,
-    "SELECT status, not_fully_idle, step_count, killed FROM conversation_summaries WHERE conversation_id = ? LIMIT 1",
-    [conversationId],
-    1500,
-  );
-  const row = rows?.[0];
+const AGY_CONVERSATION_STATE_SQL =
+  "SELECT status, not_fully_idle, step_count, killed FROM conversation_summaries WHERE conversation_id = ? LIMIT 1";
+
+function parseAgyConversationStateRow(row: unknown[] | undefined): AgyConversationState | null {
   if (!row) return null;
   const status = str(row[0]).trim();
   const nfiRaw = row[1];
@@ -301,6 +291,78 @@ export function readAgyConversationState(dbPath: string, conversationId: string)
   const killedRaw = row[3];
   const killed = killedRaw === 1 || killedRaw === true || String(killedRaw).toLowerCase() === "true" || String(killedRaw) === "1";
   return { status, notFullyIdle, stepCount, killed };
+}
+
+/**
+ * Reads the authoritative Cascade engine run state from Google agy CLI's
+ * `~/.gemini/antigravity-cli/conversation_summaries.db` (in-process via `node:sqlite`
+ * with `sqlite3` CLI fallback). Returns null when the DB or row doesn't exist.
+ */
+export function readAgyConversationState(
+  dbPath: string,
+  conversationId: string,
+  cache?: ReadOnlySqliteCache,
+): AgyConversationState | null {
+  if (!conversationId || !existsSync(dbPath)) return null;
+  const rows = cache
+    ? cache.query(dbPath, AGY_CONVERSATION_STATE_SQL, [conversationId], 1500)
+    : sqliteRows(dbPath, AGY_CONVERSATION_STATE_SQL, [conversationId], 1500);
+  return parseAgyConversationStateRow(rows?.[0]);
+}
+
+/**
+ * Fingerprint-gated, connection-reusing reader for `conversation_summaries.db`:
+ * stats the main DB and `-wal` file before touching SQLite and returns cached rows immediately
+ * whenever `(dev, ino, mtimeMs, size)` is unchanged.
+ */
+export class AgyConversationStateReader {
+  private readonly connCache: ReadOnlySqliteCache;
+  private lastState: AgyConversationState | null = null;
+  private lastReadAt = 0;
+  private lastFingerprint: string | null = null;
+  private lastConversationId = "";
+
+  constructor(
+    private readonly dbPath: string,
+    private readonly minReadIntervalMs = 380,
+    private readonly queryFn?: (dbPath: string, conversationId: string, cache: ReadOnlySqliteCache) => AgyConversationState | null,
+  ) {
+    this.connCache = new ReadOnlySqliteCache(2);
+  }
+
+  get cachedState(): AgyConversationState | null {
+    return this.lastState;
+  }
+
+  read(conversationId: string, force = false, now = Date.now()): AgyConversationState | null {
+    if (!conversationId) return null;
+    if (!force && this.lastConversationId === conversationId && now - this.lastReadAt < this.minReadIntervalMs) {
+      return this.lastState;
+    }
+    const statFp = sqliteStatFingerprint(this.dbPath);
+    if (!statFp) {
+      this.lastReadAt = now;
+      this.lastConversationId = conversationId;
+      this.lastFingerprint = null;
+      this.lastState = null;
+      this.connCache.close(this.dbPath);
+      return null;
+    }
+    if (!force && this.lastConversationId === conversationId && this.lastFingerprint === statFp.fingerprint) {
+      this.lastReadAt = now;
+      return this.lastState;
+    }
+    this.lastReadAt = now;
+    this.lastConversationId = conversationId;
+    this.lastFingerprint = statFp.fingerprint;
+    const reader = this.queryFn ?? readAgyConversationState;
+    this.lastState = reader(this.dbPath, conversationId, this.connCache);
+    return this.lastState;
+  }
+
+  close(): void {
+    this.connCache.closeAll();
+  }
 }
 
 export function isCascadeRunning(state: AgyConversationState | null | undefined): boolean {

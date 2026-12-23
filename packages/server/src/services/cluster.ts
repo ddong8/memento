@@ -20,7 +20,8 @@ const MAX_LOCAL_LOCKS = 5000;
 const MAX_SHARED_DICT_ENTRIES = 10_000;
 const SHARED_DICT_PRUNE_BATCH = 500;
 const SHARED_DICT_PRUNE_INTERVAL_MS = 60_000;
-const MAX_WRITE_CHAIN_PENDING = 4096;
+export const MAX_WRITE_CHAIN_PENDING = 4096;
+export type ClusterWritePriority = "high" | "normal";
 const OWNER_INDEX_PREFIX = `${PREFIX}own-idx:`;
 
 const LUA_TRANSFER = `if redis.call("get", KEYS[1]) ~= ARGV[1] then return 0 end
@@ -80,8 +81,7 @@ export class Cluster {
   private onStartHooks: (() => Promise<void>)[] = [];
   private onStopHooks: (() => Promise<void>)[] = [];
   private hbTimer: NodeJS.Timeout | null = null;
-  private writeChain: Promise<void> = Promise.resolve();
-  private pendingWrites = 0;
+  private inFlightWrites = new Set<Promise<void>>();
   private backgroundTasks = new Set<Promise<void>>();
 
   constructor(podId?: string) {
@@ -230,34 +230,47 @@ export class Cluster {
     this.cmd = null;
   }
 
-  publish(channel: string, message: Record<string, unknown>): void {
-    if (!this.available || !this.cmd) return;
-    const payload = JSON.stringify({ ...message, origin: this.podId });
-    this.write(async (r) => {
-      await r.publish(channel, payload);
-    });
+  get pendingWriteCount(): number {
+    return this.inFlightWrites.size;
   }
 
-  write(fn: (r: Redis) => Promise<unknown>): void {
+  publish(channel: string, message: Record<string, unknown>, opts?: { priority?: ClusterWritePriority }): void {
     if (!this.available || !this.cmd) return;
-    if (this.pendingWrites >= MAX_WRITE_CHAIN_PENDING) {
-      logWarnThrottled("cluster:write-chain-overflow", "Cluster writeChain cap reached; dropping oldest overflow write", {
-        pending: this.pendingWrites,
+    const payload = JSON.stringify({ ...message, origin: this.podId });
+    this.write(
+      async (r) => {
+        await r.publish(channel, payload);
+      },
+      { priority: opts?.priority ?? "high" },
+    );
+  }
+
+  write(fn: (r: Redis) => Promise<unknown>, opts?: { priority?: ClusterWritePriority }): void {
+    if (!this.available || !this.cmd) return;
+    const priority = opts?.priority ?? "normal";
+    if (priority !== "high" && this.inFlightWrites.size >= MAX_WRITE_CHAIN_PENDING) {
+      logWarnThrottled("cluster:write-chain-overflow", "Cluster in-flight write cap reached; dropping incoming normal-priority write", {
+        inFlight: this.inFlightWrites.size,
         cap: MAX_WRITE_CHAIN_PENDING,
       });
       return;
     }
     const r = this.cmd;
-    this.pendingWrites++;
-    this.writeChain = this.writeChain
-      .then(async () => {
-        if (!this.available) return;
-        await fn(r);
-      })
+    // Dispatch immediately without awaiting prior writes so ioredis pipelines commands
+    // over its single TCP socket while natively preserving FIFO command ordering.
+    let rawPromise: Promise<unknown>;
+    try {
+      rawPromise = Promise.resolve(fn(r));
+    } catch (err) {
+      rawPromise = Promise.reject(err);
+    }
+    const tracked: Promise<void> = rawPromise
+      .then(() => undefined)
       .catch((diagErr) => { logServerDiagIfUnexpected("cluster.write.L239", diagErr); })
       .finally(() => {
-        this.pendingWrites = Math.max(0, this.pendingWrites - 1);
+        this.inFlightWrites.delete(tracked);
       });
+    this.inFlightWrites.add(tracked);
   }
 
   trackBackground(promise: Promise<unknown>): void {
@@ -271,9 +284,13 @@ export class Cluster {
   }
 
   async flush(): Promise<void> {
-    await this.writeChain.catch((diagErr) => { logServerDiagIfUnexpected("cluster.flush.L248", diagErr); });
-    while (this.backgroundTasks.size > 0) {
-      await Promise.allSettled([...this.backgroundTasks]);
+    while (this.inFlightWrites.size > 0 || this.backgroundTasks.size > 0) {
+      if (this.inFlightWrites.size > 0) {
+        await Promise.allSettled([...this.inFlightWrites]);
+      }
+      if (this.backgroundTasks.size > 0) {
+        await Promise.allSettled([...this.backgroundTasks]);
+      }
     }
   }
 

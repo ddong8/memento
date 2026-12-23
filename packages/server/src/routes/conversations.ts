@@ -3,7 +3,8 @@ import { and, asc, desc, eq, inArray, like, sql } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { currentUser } from "../auth/current-user";
-import { cacheDeletePrefix } from "../cache";
+import { cacheDeletePrefixes } from "../cache";
+import { projectInvalidationPrefixes } from "../services/cache-keys";
 import type { AppEnv } from "../context";
 import { conversationMessages, documents } from "../db/pulled/schema";
 import { HttpError, parseJsonObject, parseOptionalJsonObject, pathUuid, queryInt } from "../http";
@@ -285,14 +286,7 @@ conversationRoutes.patch("/:doc_id", async (c) => {
   }
 
   const r = redis();
-  if (doc.projectId) {
-    await cacheDeletePrefix(r, `project:conv:${user.id}:${doc.projectId}:`);
-    await cacheDeletePrefix(r, `project:conv:v2:${user.id}:${doc.projectId}:`);
-    await cacheDeletePrefix(r, `project:conv:v3:${user.id}:${doc.projectId}:`);
-    await cacheDeletePrefix(r, `project:timeline:${user.id}:${doc.projectId}:`);
-  }
-  await cacheDeletePrefix(r, `projects:list:${user.id}:`);
-  await cacheDeletePrefix(r, `projects:list:v2:${user.id}:`);
+  await cacheDeletePrefixes(r, projectInvalidationPrefixes(user.id, doc.projectId));
 
   return c.json({ status: "ok", id: doc.id, title: newTitle });
 });

@@ -7,7 +7,8 @@ import { and, eq, inArray } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 
 import { currentUser } from "../auth/current-user";
-import { cacheDeletePrefix } from "../cache";
+import { cacheDeletePrefixes } from "../cache";
+import { projectInvalidationPrefixes } from "../services/cache-keys";
 import type { AppEnv, Deps } from "../context";
 import { documents, projects } from "../db/pulled/schema";
 import { assertRemoteExec, HttpError, MAX_PAGINATION_OFFSET, normalizeUuid, parseJsonObject, pathUuid, queryInt } from "../http";
@@ -55,26 +56,8 @@ function respondWithCachedEtag(c: Context<AppEnv>, payload: unknown): Response {
 async function bustProjectCache(deps: Deps, projectId?: string | null, userId?: string | null): Promise<void> {
   const redis = deps.redis();
   try {
-    if (userId) {
-      await cacheDeletePrefix(redis, `projects:list:${userId}:`);
-      await cacheDeletePrefix(redis, `projects:list:v2:${userId}:`);
-      if (projectId) {
-        await cacheDeletePrefix(redis, `project:conv:${userId}:${projectId}:`);
-        await cacheDeletePrefix(redis, `project:conv:v2:${userId}:${projectId}:`);
-        await cacheDeletePrefix(redis, `project:conv:v3:${userId}:${projectId}:`);
-        await cacheDeletePrefix(redis, `project:timeline:${userId}:${projectId}:`);
-      }
-    } else {
-      await cacheDeletePrefix(redis, "projects:list:");
-      await cacheDeletePrefix(redis, "projects:list:v2:");
-      if (projectId) {
-        await cacheDeletePrefix(redis, "project:conv:");
-        await cacheDeletePrefix(redis, "project:conv:v2:");
-        await cacheDeletePrefix(redis, "project:conv:v3:");
-        await cacheDeletePrefix(redis, "project:timeline:");
-      }
-    }
-    if (projectId) await cacheDeletePrefix(redis, "project:blueprint:");
+    const prefixes = projectInvalidationPrefixes(userId, projectId, { includeBlueprint: Boolean(projectId) });
+    await cacheDeletePrefixes(redis, prefixes);
   } catch (diagErr) {
     logServerDiagIfUnexpected("projects.bustProjectCache.L51", diagErr);
   }

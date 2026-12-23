@@ -3,7 +3,7 @@ import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 
-import { currentUser, verifyCollectorToken, type UserRow } from "../auth/current-user";
+import { currentUser, invalidateUserCache, verifyCollectorToken, type UserRow } from "../auth/current-user";
 import { cacheDeletePrefix, cacheGet, cacheSet } from "../cache";
 import type { AppEnv } from "../context";
 import type { Db } from "../db/client";
@@ -407,6 +407,7 @@ learningRoutes.put("/guard", async (c) => {
     .update(users)
     .set({ proactiveSettings: nextSettings })
     .where(eq(users.id, user.id));
+  invalidateUserCache(user.id);
   await cacheDeletePrefix(deps.redis(), `profile_injection:${user.id}`).catch((diagErr) => { logServerDiagIfUnexpected("learning.top.L405", diagErr); });
   return c.json({
     enabled: body.enabled,

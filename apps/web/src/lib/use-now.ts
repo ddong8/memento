@@ -13,20 +13,26 @@ import { useEffect, useState } from "react";
 export function useNow(intervalMs = 30_000): number {
   const [now, setNow] = useState<number>(() => Date.now());
   useEffect(() => {
+    const isHidden = () =>
+      typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden");
     const tick = () => {
-      if (typeof document !== "undefined" && document.hidden) return;
+      if (isHidden()) return;
       setNow(Date.now());
     };
     const onVisible = () => {
-      if (typeof document !== "undefined" && !document.hidden) {
+      if (!isHidden()) {
         setNow(Date.now());
       }
     };
     const id = setInterval(tick, intervalMs);
-    document.addEventListener("visibilitychange", onVisible);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisible);
+    }
     return () => {
       clearInterval(id);
-      document.removeEventListener("visibilitychange", onVisible);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisible);
+      }
     };
   }, [intervalMs]);
   return now;

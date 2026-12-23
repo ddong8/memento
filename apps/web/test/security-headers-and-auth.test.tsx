@@ -77,7 +77,7 @@ describe("next.config.ts security headers", () => {
     expect(headerMap.get("Content-Security-Policy")).toBe("frame-ancestors 'none'");
     expect(headerMap.get("X-Content-Type-Options")).toBe("nosniff");
     expect(headerMap.get("Referrer-Policy")).toBe("strict-origin-when-cross-origin");
-    expect(headerMap.get("Permissions-Policy")).toBe("camera=(self), microphone=(self), geolocation=()");
+    expect(headerMap.get("Permissions-Policy")).toBe("camera=(self), microphone=(), geolocation=()");
 
     const askRule = rules.find((r) => r.source === "/ask");
     expect(askRule?.headers).toEqual([{ key: "Cache-Control", value: "no-cache, must-revalidate" }]);

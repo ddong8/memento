@@ -21,6 +21,18 @@ const RECONCILE_COOLDOWN_SEC = 120;
 let lastConsolidationTime = 0;
 const CONSOLIDATION_INTERVAL_SEC = 600;
 
+export function resetReconcileCooldownForTests(): void {
+  lastReconcileTime.clear();
+}
+
+function toPgTextArray(values: readonly string[]): string {
+  return `{${values.map((v) => `"${v.replaceAll("\u0000", "").replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`).join(",")}}`;
+}
+
+function toPgUuidArray(values: readonly string[]): string {
+  return `{${values.join(",")}}`;
+}
+
 export async function consolidateProjectsIfNeeded(db: Db, force = false): Promise<void> {
   const now = Date.now() / 1000;
   if (!force && now - lastConsolidationTime < CONSOLIDATION_INTERVAL_SEC) return;
@@ -253,10 +265,23 @@ export async function reconcileProjectDocuments(
 
     let adoptedCount = docsToAdopt.length;
     if (docsToAdopt.length) {
+      const idsWithMachine: string[] = [];
+      const idsNeedingMachine: string[] = [];
       for (const d of docsToAdopt) {
-        const patch: Partial<typeof documents.$inferInsert> = { projectId: targetProject.id };
-        if (targetMid && !d.machineId) patch.machineId = targetMid;
-        await db.update(documents).set(patch).where(eq(documents.id, d.id));
+        if (targetMid && !d.machineId) idsNeedingMachine.push(d.id);
+        else idsWithMachine.push(d.id);
+      }
+      if (idsWithMachine.length) {
+        await db
+          .update(documents)
+          .set({ projectId: targetProject.id })
+          .where(sql`${documents.id} = ANY(${toPgUuidArray(idsWithMachine)}::uuid[])`);
+      }
+      if (idsNeedingMachine.length && targetMid) {
+        await db
+          .update(documents)
+          .set({ projectId: targetProject.id, machineId: targetMid })
+          .where(sql`${documents.id} = ANY(${toPgUuidArray(idsNeedingMachine)}::uuid[])`);
       }
       const sids = [
         ...new Set(
@@ -273,10 +298,7 @@ export async function reconcileProjectDocuments(
             and(
               eq(documents.toolId, toolId),
               isNull(documents.projectId),
-              sql`${documents.metadata}->>'session_id' IN (${sql.join(
-                sids.map((s) => sql`${s}`),
-                sql`, `,
-              )})`,
+              sql`${documents.metadata}->>'session_id' = ANY(${toPgTextArray(sids)}::text[])`,
             ),
           );
       }
@@ -312,51 +334,123 @@ export async function reconcileProjectDocuments(
       }
     }
 
-    for (const [parentBase, sDocs] of parentToSubs) {
-      const [existing] = await db
-        .select({ id: documents.id, projectId: documents.projectId })
+    const parentBases = [...parentToSubs.keys()];
+    if (parentBases.length) {
+      const existingParents = await db
+        .select({ id: documents.id, relativePath: documents.relativePath, projectId: documents.projectId })
         .from(documents)
-        .where(eq(documents.relativePath, parentBase))
-        .limit(1);
-      if (!existing) {
-        const firstSub = sDocs[0]!;
-        const sessionId = parentBase.split("/").pop()!.replace(/\.jsonl$/, "");
-        let parentTitle = "";
-        const [memDoc] = await db
-          .select({ title: documents.title })
-          .from(documents)
-          .where(and(eq(documents.projectId, targetProject.id), eq(documents.category, "memory"), ilike(documents.content, `%${sessionId}%`)))
-          .limit(1);
-        if (memDoc?.title) parentTitle = memDoc.title.trim().replaceAll("-", " ");
-        else if (firstSub.title && !isJunkOrUuidTitle(firstSub.title, sessionId)) parentTitle = firstSub.title;
-        if (!parentTitle || isJunkOrUuidTitle(parentTitle, sessionId)) parentTitle = `${cleanTitle} 会话`;
+        .where(inArray(documents.relativePath, parentBases));
+      const existingByPath = new Map(existingParents.map((p) => [p.relativePath, p]));
 
-        await db.insert(documents).values({
-          id: randomUUID(),
-          projectId: targetProject.id,
-          machineId: firstSub.machineId,
-          toolId,
-          category: "conversation",
-          contentType: "jsonl",
-          relativePath: parentBase,
-          title: parentTitle,
-          fileSizeBytes: 0,
-          content: "",
-          contentHash: `synthetic-${sessionId.slice(0, 8)}`,
-          metadata: { session_id: sessionId, is_subagent: false, project_hash: cleanTitle, synthetic: true },
-          visibility: "private",
-          needsReview: false,
-          embeddingStatus: "pending",
-          embeddingAttempts: 0,
-          knowledgeStatus: "pending",
-          knowledgeAttempts: 0,
-          syncedAt: firstSub.syncedAt,
-          sourceModifiedAt: firstSub.sourceModifiedAt,
-        });
-        adoptedCount++;
-      } else if (existing.projectId !== targetProject.id) {
-        await db.update(documents).set({ projectId: targetProject.id }).where(eq(documents.id, existing.id));
-        adoptedCount++;
+      const existingIdsToAdopt: string[] = [];
+      const missingEntries: { parentBase: string; sessionId: string; firstSub: (typeof subRows)[number] }[] = [];
+
+      for (const [parentBase, sDocs] of parentToSubs) {
+        const existing = existingByPath.get(parentBase);
+        if (!existing) {
+          const firstSub = sDocs[0]!;
+          const sessionId = parentBase.split("/").pop()!.replace(/\.jsonl$/, "");
+          missingEntries.push({ parentBase, sessionId, firstSub });
+        } else if (existing.projectId !== targetProject.id) {
+          existingIdsToAdopt.push(existing.id);
+        }
+      }
+
+      if (existingIdsToAdopt.length) {
+        await db
+          .update(documents)
+          .set({ projectId: targetProject.id })
+          .where(sql`${documents.id} = ANY(${toPgUuidArray(existingIdsToAdopt)}::uuid[])`);
+        adoptedCount += existingIdsToAdopt.length;
+      }
+
+      if (missingEntries.length) {
+        const missingSids = [...new Set(missingEntries.map((e) => e.sessionId).filter(Boolean))];
+        const memTitleBySid = new Map<string, string>();
+        if (missingSids.length) {
+          // Use indexed metadata->>'session_id' first (hits idx_documents_metadata_session_id, zero TOAST scan).
+          const memByMeta = await db
+            .select({
+              sid: sql<string | null>`${documents.metadata}->>'session_id'`,
+              title: documents.title,
+            })
+            .from(documents)
+            .where(
+              and(
+                eq(documents.projectId, targetProject.id),
+                eq(documents.category, "memory"),
+                sql`${documents.metadata}->>'session_id' = ANY(${toPgTextArray(missingSids)}::text[])`,
+              ),
+            );
+          for (const r of memByMeta) {
+            if (r.sid && r.title && !memTitleBySid.has(r.sid)) {
+              memTitleBySid.set(r.sid, r.title.trim().replaceAll("-", " "));
+            }
+          }
+
+          // Fallback for memory docs referencing the session ID in text: use GIN-indexed document_search
+          // instead of content ILIKE TOAST scans.
+          const unmatchedSids = missingSids
+            .filter((s) => !memTitleBySid.has(s) && /^[a-zA-Z0-9_-]{8,128}$/.test(s))
+            .slice(0, 50);
+          if (unmatchedSids.length) {
+            const searchRows = (await db.execute(sql`
+              SELECT s.sid, m.title
+              FROM unnest(${toPgTextArray(unmatchedSids)}::text[]) AS s(sid)
+              CROSS JOIN LATERAL (
+                SELECT d.title
+                FROM documents d
+                INNER JOIN document_search ds ON ds.document_id = d.id
+                WHERE d.project_id = ${targetProject.id}::uuid
+                  AND d.category = 'memory'
+                  AND ds.content_tsv @@ plainto_tsquery('simple', s.sid)
+                LIMIT 1
+              ) m
+            `)) as unknown as { sid: string; title: string | null }[];
+            for (const r of searchRows) {
+              if (r.sid && r.title && !memTitleBySid.has(r.sid)) {
+                memTitleBySid.set(r.sid, r.title.trim().replaceAll("-", " "));
+              }
+            }
+          }
+        }
+
+        const toInsert: (typeof documents.$inferInsert)[] = [];
+        for (const { parentBase, sessionId, firstSub } of missingEntries) {
+          let parentTitle = memTitleBySid.get(sessionId) ?? "";
+          if (!parentTitle && firstSub.title && !isJunkOrUuidTitle(firstSub.title, sessionId)) {
+            parentTitle = firstSub.title;
+          }
+          if (!parentTitle || isJunkOrUuidTitle(parentTitle, sessionId)) {
+            parentTitle = `${cleanTitle} 会话`;
+          }
+          toInsert.push({
+            id: randomUUID(),
+            projectId: targetProject.id,
+            machineId: firstSub.machineId,
+            toolId,
+            category: "conversation",
+            contentType: "jsonl",
+            relativePath: parentBase,
+            title: parentTitle,
+            fileSizeBytes: 0,
+            content: "",
+            contentHash: `synthetic-${sessionId.slice(0, 8)}`,
+            metadata: { session_id: sessionId, is_subagent: false, project_hash: cleanTitle, synthetic: true },
+            visibility: "private",
+            needsReview: false,
+            embeddingStatus: "pending",
+            embeddingAttempts: 0,
+            knowledgeStatus: "pending",
+            knowledgeAttempts: 0,
+            syncedAt: firstSub.syncedAt,
+            sourceModifiedAt: firstSub.sourceModifiedAt,
+          });
+        }
+        if (toInsert.length) {
+          await db.insert(documents).values(toInsert);
+          adoptedCount += toInsert.length;
+        }
       }
     }
 

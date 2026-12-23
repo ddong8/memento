@@ -77,25 +77,67 @@ export function AgentLoginModal({ device, onClose }: { device: { id: string; nam
   }, [device.id]);
 
   const waiting = AGENTS.filter((a) => states[a.id]?.state === "waiting");
+  const hasWaiting = waiting.length > 0;
   const codexWaiting = states.codex?.state === "waiting";
 
-  // Countdown for the links, and Codex's approval noticed by polling
+  // Countdown for the links, and Codex's approval noticed by polling (pauses while tab is hidden)
   useEffect(() => {
-    if (!waiting.length) return;
-    const tick = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(tick);
-  }, [waiting.length]);
+    if (!hasWaiting) return;
+    const isHidden = () =>
+      typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden");
+    const syncNow = () => {
+      if (isHidden()) return;
+      setNow(Date.now());
+    };
+    const tick = setInterval(syncNow, 1000);
+    const onVis = () => {
+      if (!isHidden()) setNow(Date.now());
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVis);
+    }
+    return () => {
+      clearInterval(tick);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVis);
+      }
+    };
+  }, [hasWaiting]);
 
   useEffect(() => {
     if (!codexWaiting) return;
-    const iv = setInterval(() => {
+    let alive = true;
+    let inFlight = false;
+    const isHidden = () =>
+      typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden");
+    const poll = () => {
+      if (!alive || inFlight || isHidden()) return;
+      inFlight = true;
       call(device.id, "poll", "codex")
         .then((s) => {
-          if (statesRef.current.codex?.state === "waiting") put(s);
+          if (alive && statesRef.current.codex?.state === "waiting") put(s);
         })
-        .catch((err) => { logWebDiagIfUnexpected("AgentLogin:AgentLoginModal", err); });
-    }, 3000);
-    return () => clearInterval(iv);
+        .catch((err) => {
+          logWebDiagIfUnexpected("AgentLogin:AgentLoginModal", err);
+        })
+        .finally(() => {
+          inFlight = false;
+        });
+    };
+    const iv = setInterval(poll, 3000);
+    const onVis = () => {
+      if (!isHidden()) poll();
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVis);
+    }
+    return () => {
+      alive = false;
+      clearInterval(iv);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVis);
+      }
+    };
   }, [codexWaiting, device.id]);
 
   const close = useCallback(() => {

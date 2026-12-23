@@ -7,6 +7,7 @@ import { Btn, Glass } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
 import { InlineMarkdown } from "@/components/ui/InlineMarkdown";
 import { triggerHapticFeedback } from "@/lib/native-notify";
+import { useNow } from "@/lib/use-now";
 
 function RenderTodoTitle({ title }: { title: string }) {
   if (!title) return null;
@@ -57,12 +58,7 @@ export default function TodoPanel() {
   const [title, setTitle] = useState("");
   const [project, setProject] = useState("");
   const [due, setDue] = useState("");
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
-
-  useEffect(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
+  const nowMs = useNow(60_000);
 
   const reload = useCallback(async () => {
     try {

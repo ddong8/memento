@@ -1,7 +1,8 @@
 // Self-evolution, memory lifecycle, todos & evaluation scheduled jobs.
 import { and, desc, eq, inArray } from "drizzle-orm";
 
-import { cacheDeletePrefix } from "../../cache";
+import { cacheDeletePrefixes } from "../../cache";
+import { skillsInvalidationPrefixes } from "../cache-keys";
 import { evalRuns, todos } from "../../db/pulled/schema";
 import { pgMs } from "../../pytime";
 import * as aiHealth from "../ai-health";
@@ -94,7 +95,7 @@ export async function runReviewSessions(deps: SchedulerDeps) {
     try {
       const promo = await autoPromoteSkills(deps.db, user);
       if (promo.auto_published.length || promo.auto_merged.length || promo.retired_stale > 0) {
-        await cacheDeletePrefix(deps.redis(), `skills:${user.id}`).catch((diagErr) => { logServerDiagIfUnexpected("scheduler.learning-jobs.runReviewSessions.L96", diagErr); });
+        await cacheDeletePrefixes(deps.redis(), skillsInvalidationPrefixes(user.id)).catch((diagErr) => { logServerDiagIfUnexpected("scheduler.learning-jobs.runReviewSessions.L96", diagErr); });
       }
       autoPromote = promo;
     } catch (e) {

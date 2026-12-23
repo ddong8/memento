@@ -15,6 +15,7 @@ import { record } from "../audit";
 import {
   bumpUserTokenVersion,
   currentUser,
+  invalidateUserCache,
   MEDIA_TICKET_COOKIE,
   noteTokenVersionBump,
   readCookieValue,
@@ -806,6 +807,7 @@ authRoutes.get("/github/callback", async (c) => {
     const [byEmail] = await db.select(ghCols).from(users).where(eq(users.email, verifiedEmail)).limit(1);
     if (byEmail) {
       const [upd] = await db.update(users).set({ githubId: ghId }).where(eq(users.id, byEmail.id)).returning(ghCols);
+      invalidateUserCache(byEmail.id);
       user = upd ?? byEmail;
     }
   }
@@ -888,6 +890,7 @@ authRoutes.patch("/me", async (c) => {
     .set({ ...withoutNul(changes), updatedAt: sql`now()` as unknown as string })
     .where(eq(users.id, user.id))
     .returning();
+  invalidateUserCache(user.id);
   return c.json(userResponse(updated ?? user));
 });
 
@@ -918,6 +921,7 @@ authRoutes.post("/me/avatar", async (c) => {
     .set({ avatarUrl: dataUri, updatedAt: sql`now()` as unknown as string })
     .where(eq(users.id, user.id))
     .returning();
+  invalidateUserCache(user.id);
   return c.json(userResponse(updated ?? user));
 });
 
@@ -930,6 +934,7 @@ authRoutes.delete("/me/avatar", async (c) => {
     .set({ avatarUrl: null, updatedAt: sql`now()` as unknown as string })
     .where(eq(users.id, user.id))
     .returning();
+  invalidateUserCache(user.id);
   return c.json(userResponse(updated ?? user));
 });
 
@@ -943,6 +948,7 @@ authRoutes.post("/me/rotate-collector-token", async (c) => {
     .set({ collectorToken: nextToken, updatedAt: sql`now()` as unknown as string })
     .where(eq(users.id, user.id))
     .returning();
+  invalidateUserCache(user.id);
   return c.json(userResponse(updated ?? user));
 });
 

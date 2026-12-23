@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `detached-HEAD` · Commit: `ffbf6f42` · Updated: `2026-12-23`
+> **Living Blueprint Auto-Generated** · Branch: `detached-HEAD` · Commit: `27883b3c` · Updated: `2026-12-24`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,10 +13,10 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 407 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 425 个测试文件
+- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 408 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 431 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `ffbf6f42` (2026-12-23): fix(studio): 切换 filmkit 为零停机 RollingUpdate 并放宽健康探针超时至 5s（消除发版期首页 503）
+- 最近改动 (Latest): `27883b3c` (2026-12-24): chore(studio): 升级 filmkit 镜像至 v5.7.1（首页防报错全链路加固与零停机验收）
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 章节 (Section) | 行号 (Lines) |
@@ -24,15 +24,15 @@
 | 1. Project Overview & Tech Stack | L37-L43 |
 | 2. High-Level Architecture Topology | L45-L76 |
 | 3. Subsystem Breakdown & Responsibilities | L78-L90 |
-| 4. Key Entry Points & API Endpoints | L92-L491 |
-| 5. Core Domain Services & Background Schedules | L493-L598 |
-| 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols | L600-L637 |
-| 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L639-L718 |
-| 7. CI/CD Pipelines, Code Hotspots & Test Suites | L720-L771 |
-| 8. Development & Verification Commands | L773-L790 |
-| 9. Recent Architectural Evolutions | L792-L799 |
-| 10. Key Environment Variables & Configuration | L801-L813 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L815-L818 |
+| 4. Key Entry Points & API Endpoints | L92-L492 |
+| 5. Core Domain Services & Background Schedules | L494-L599 |
+| 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols | L601-L638 |
+| 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L640-L719 |
+| 7. CI/CD Pipelines, Code Hotspots & Test Suites | L721-L772 |
+| 8. Development & Verification Commands | L774-L791 |
+| 9. Recent Architectural Evolutions | L793-L800 |
+| 10. Key Environment Variables & Configuration | L802-L814 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L816-L819 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -448,9 +448,10 @@ flowchart TD
 
 - `POST /api/tasks/dispatch/:device_id`
 - `GET /api/tasks`
+- `GET /api/tasks/batch`
 - `GET /api/tasks/:task_id`
 - `POST /api/tasks/:task_id/cancel`
-- `POST /api/tasks/:task_id/input`
+- _... (1 more endpoints)_
 
 #### `/api/terminal` (terminal.ts)
 
@@ -510,6 +511,7 @@ flowchart TD
 | `ask-stream` | [`packages/server/src/services/ask-stream.ts`](packages/server/src/services/ask-stream.ts) | Direct agent SSE streaming facade: 20ms chunk coalescing, session reconciliation & handover resume |
 | `blueprint-pick` | [`packages/server/src/services/blueprint-pick.ts`](packages/server/src/services/blueprint-pick.ts) | Which of several devices' copies of a project's code blueprint describes the newest code |
 | `business-blueprint` | [`packages/server/src/services/business-blueprint.ts`](packages/server/src/services/business-blueprint.ts) | BUSINESS_BLUEPRINT.md parser, rule coverage, resolution & generation dispatch (server/server/services/business |
+| `cache-keys` | [`packages/server/src/services/cache-keys.ts`](packages/server/src/services/cache-keys.ts) | Centralized versioned cache keys and prefix builders so cache writers and invalidators stay in lockstep. |
 | `chat-attachments` | [`packages/server/src/services/chat-attachments.ts`](packages/server/src/services/chat-attachments.ts) | General chat attachments (audio, video, documents, text/code, archives, images) stored under |
 | `chat-images` | [`packages/server/src/services/chat-images.ts`](packages/server/src/services/chat-images.ts) | Chat images persisted in object storage under /tmp/memento_images/<conv>/<name> (server/server/services/chat_i |
 | `claude-session` | [`packages/server/src/services/claude-session.ts`](packages/server/src/services/claude-session.ts) | Claude Code session context & resume-cost metadata (server/server/services/claude_session.py). |
@@ -595,7 +597,6 @@ flowchart TD
 | `storage-local` | [`packages/server/src/services/storage-local.ts`](packages/server/src/services/storage-local.ts) | Local filesystem storage backend, MIME lookup, safe path resolution, Range streams & stale local multipart cle |
 | `storage-multipart` | [`packages/server/src/services/storage-multipart.ts`](packages/server/src/services/storage-multipart.ts) | Multipart upload operations (S3/MinIO & local storageDir), streaming video uploads & stale S3 multipart cleanu |
 | `storage-s3` | [`packages/server/src/services/storage-s3.ts`](packages/server/src/services/storage-s3.ts) | S3/MinIO object storage client, bucket lifecycle, object CRUD, Range streaming & media byte writers. |
-| `storage-signing` | [`packages/server/src/services/storage-signing.ts`](packages/server/src/services/storage-signing.ts) | Media key normalization & HMAC URL signing/verification for images, videos, files & shared device files. |
 
 ## 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols
 
@@ -746,20 +747,20 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 146 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
-| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 124 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 101 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
-| apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 20 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `file-share.test.ts` |
-| apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 10 | `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `notifications.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 147 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
+| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 125 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 102 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
+| apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 21 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `file-share.test.ts` |
+| apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 11 | `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `login.test.ts` |
 | apps/web/e2e (vitest / jest) | [`apps/web/e2e`](apps/web/e2e) | 9 | `ask-streaming-virtualization.spec.ts`, `auth-lifecycle.spec.ts`, `embedded-lifecycle.spec.ts`, `memory-and-quota.spec.ts`, `mobile-viewport-overflow.spec.ts` |
-| packages/mcp/test (vitest / jest) | [`packages/mcp/test`](packages/mcp/test) | 6 | `diag-log.test.ts`, `hardening.test.ts`, `remote-and-tools.test.ts`, `server.test.ts`, `task-tools.test.ts` |
+| packages/mcp/test (vitest / jest) | [`packages/mcp/test`](packages/mcp/test) | 7 | `diag-log.test.ts`, `hardening.test.ts`, `perf-and-resilience.test.ts`, `remote-and-tools.test.ts`, `server.test.ts` |
 | packages/core/test (vitest / jest) | [`packages/core/test`](packages/core/test) | 4 | `ask-stream.test.ts`, `contracts.test.ts`, `diag-log.test.ts`, `task-events.test.ts` |
 | scripts/test (node --test) | [`scripts/test`](scripts/test) | 4 | `deploy-bump.test.mts`, `installer.test.mts`, `release-metadata.test.mts`, `upnp-map.test.mts` |
 | embedding (pytest) | [`embedding`](embedding) | 1 | `test_embedding_server.py` |
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (17 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (18 commits)
 - [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (16 commits)
 - [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (12 commits)
 - [`apps/web/src/lib/theme-context.tsx`](apps/web/src/lib/theme-context.tsx) (12 commits)
@@ -791,12 +792,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `27883b3c` (2026-12-24): chore(studio): 升级 filmkit 镜像至 v5.7.1（首页防报错全链路加固与零停机验收）
 - `ffbf6f42` (2026-12-23): fix(studio): 切换 filmkit 为零停机 RollingUpdate 并放宽健康探针超时至 5s（消除发版期首页 503）
 - `1eb83ff9` (2026-12-23): chore(studio): 升级 filmkit 镜像至 v5.7.0（电影级台词松弛节奏与呼吸留白体系）
 - `5464f712` (2026-12-23): chore(studio): 升级 filmkit 镜像至 v5.6.0（商业级黑曜石+朱砂红工作台指挥台重构）
 - `919e2a72` (2026-12-23): chore(studio): 升级 filmkit 镜像至 v5.5.1（清洗早期合集重号与内部制片备注）
 - `2a116082` (2026-12-23): chore(studio): 升级 filmkit 镜像至 v5.5.0（原帧影视商业级影视站首页与巨幕轮播）
-- `3fe25572` (2026-12-23): chore(studio): 升级 filmkit 镜像至 v5.4.0（原帧影院公开放映主页与后台制作中心分流）
 
 ## 10. Key Environment Variables & Configuration
 

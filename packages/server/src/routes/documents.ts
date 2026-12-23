@@ -4,7 +4,7 @@ import * as http from "node:http";
 import * as https from "node:https";
 import { isIP } from "node:net";
 
-import { and, countDistinct, desc, eq, inArray, ne, type SQL } from "drizzle-orm";
+import { and, countDistinct, desc, eq, inArray, ne, sql, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { currentUser, type UserRow } from "../auth/current-user";
@@ -168,15 +168,20 @@ documentRoutes.get("/proxy-fetch", async (c) => {
   throw new HttpError(502, "重定向次数过多");
 });
 
+const DOCUMENT_MAX_SLICE_CHARS = 500_000;
+
 async function getDocWithPermission(
   c: Parameters<typeof currentUser>[0],
   docId: string,
   user: UserRow | null,
   mids: string[] | null,
-  includeContent = true,
+  opts: boolean | { includeContent?: boolean; slice?: { offsetChars: number; maxChars: number | null } } = true,
 ) {
   const { db, settings } = c.var.deps;
-  const cols = {
+  const includeContent = typeof opts === "boolean" ? opts : opts.includeContent !== false;
+  const slice = typeof opts === "boolean" ? undefined : opts.slice;
+
+  const baseCols = {
     id: documents.id,
     toolId: documents.toolId,
     projectId: documents.projectId,
@@ -193,9 +198,63 @@ async function getDocWithPermission(
     sourceModifiedAt: documents.sourceModifiedAt,
     createdAt: documents.createdAt,
     updatedAt: documents.updatedAt,
-    ...(includeContent ? { content: documents.content, metadata: documents.metadata } : {}),
   };
-  const [doc] = await db.select(cols).from(documents).where(eq(documents.id, docId)).limit(1);
+
+  let doc:
+    | {
+        id: string;
+        toolId: string;
+        projectId: string | null;
+        machineId: string | null;
+        relativePath: string;
+        category: string;
+        contentType: string;
+        title: string | null;
+        contentHash: string;
+        fileSizeBytes: number;
+        aiSummary: string | null;
+        visibility: string;
+        syncedAt: string;
+        sourceModifiedAt: string | null;
+        createdAt: string;
+        updatedAt: string;
+        content?: string | null;
+        metadata?: unknown;
+        totalChars?: number;
+        hasPending?: boolean;
+      }
+    | undefined;
+
+  if (slice) {
+    const start1 = slice.offsetChars + 1;
+    const slicedExpr =
+      slice.maxChars !== null
+        ? sql<string | null>`substring(${documents.content} FROM ${start1} FOR ${slice.maxChars})`
+        : sql<string | null>`substring(${documents.content} FROM ${start1})`;
+    const [row] = await db
+      .select({
+        ...baseCols,
+        metadata: documents.metadata,
+        totalChars: sql<number>`coalesce(char_length(${documents.content}), 0)::int`,
+        content: slicedExpr,
+        hasPending: sql<boolean>`CASE WHEN ${documents.category} = 'conversation' THEN exists(SELECT 1 FROM document_pending_deltas WHERE document_id = ${documents.id}) ELSE false END`,
+      })
+      .from(documents)
+      .where(eq(documents.id, docId))
+      .limit(1);
+    doc = row;
+  } else if (includeContent) {
+    const [row] = await db
+      .select({ ...baseCols, content: documents.content, metadata: documents.metadata })
+      .from(documents)
+      .where(eq(documents.id, docId))
+      .limit(1);
+    doc = row;
+  } else {
+    const [row] = await db.select(baseCols).from(documents).where(eq(documents.id, docId)).limit(1);
+    doc = row;
+  }
+
   if (!doc) throw new HttpError(404, "Not Found");
   if (!(await canViewDocument(db, settings, user, doc))) throw new HttpError(404, "Not Found");
   if (mids !== null && (!doc.machineId || !mids.includes(doc.machineId))) throw new HttpError(404, "Not Found");
@@ -206,8 +265,20 @@ documentRoutes.get("/:docId", async (c) => {
   const { db, settings } = c.var.deps;
   const authUser = await currentUser(c);
   const docId = pathUuid(c, "docId");
+  const rawOffset = c.req.query("offset_chars");
+  const rawMax = c.req.query("max_chars");
+  const sliceRequested = rawOffset !== undefined || rawMax !== undefined;
+  const offsetChars = rawOffset !== undefined ? queryInt(c, "offset_chars", 0, { ge: 0 }) : 0;
+  const maxChars = rawMax !== undefined ? queryInt(c, "max_chars", DOCUMENT_MAX_SLICE_CHARS, { ge: 1, le: DOCUMENT_MAX_SLICE_CHARS }) : null;
+
   const mids = await userMachineIds(db, authUser, settings);
-  const doc = await getDocWithPermission(c, docId, authUser, mids, true);
+  const doc = await getDocWithPermission(
+    c,
+    docId,
+    authUser,
+    mids,
+    sliceRequested ? { includeContent: true, slice: { offsetChars, maxChars } } : true,
+  );
 
   await db.insert(accessLogs).values({
     userId: authUser.id,
@@ -218,6 +289,50 @@ documentRoutes.get("/:docId", async (c) => {
     metadata: { path: c.req.path, method: c.req.method },
   });
 
+  let finalContent: string | null;
+  let totalChars: number;
+  let truncated = false;
+
+  if (sliceRequested) {
+    const hasPending = Boolean("hasPending" in doc && doc.hasPending);
+    if (doc.category === "conversation" && hasPending) {
+      const [fullRow] = await db
+        .select({ content: documents.content })
+        .from(documents)
+        .where(eq(documents.id, doc.id))
+        .limit(1);
+      const merged = await withPending(db, doc.id, fullRow?.content ?? null, {
+        category: doc.category,
+        redis: c.var.deps.redis(),
+        skipHint: true,
+      });
+      totalChars = merged ? merged.length : 0;
+      finalContent =
+        merged === null
+          ? null
+          : maxChars !== null
+            ? merged.slice(offsetChars, offsetChars + maxChars)
+            : merged.slice(offsetChars);
+    } else {
+      const sliced = "content" in doc ? (doc.content as string | null) : null;
+      const rawTotal = "totalChars" in doc ? Number(doc.totalChars) : Number.NaN;
+      totalChars = Number.isFinite(rawTotal) && rawTotal >= 0 ? Math.trunc(rawTotal) : (sliced ? sliced.length : 0);
+      finalContent = sliced;
+    }
+    truncated = finalContent !== null && offsetChars + finalContent.length < totalChars;
+  } else {
+    finalContent =
+      doc.category === "conversation"
+        ? await withPending(db, doc.id, "content" in doc ? (doc.content as string | null) : null, {
+            category: doc.category,
+            redis: c.var.deps.redis(),
+          })
+        : "content" in doc
+          ? (doc.content as string | null)
+          : null;
+    totalChars = finalContent ? finalContent.length : 0;
+  }
+
   return c.json({
     id: doc.id,
     tool_id: doc.toolId,
@@ -226,15 +341,9 @@ documentRoutes.get("/:docId", async (c) => {
     category: doc.category,
     content_type: doc.contentType,
     title: doc.title,
-    content:
-      doc.category === "conversation"
-        ? await withPending(db, doc.id, "content" in doc ? (doc.content as string | null) : null, {
-            category: doc.category,
-            redis: c.var.deps.redis(),
-          })
-        : "content" in doc
-          ? (doc.content as string | null)
-          : null,
+    content: finalContent,
+    total_chars: totalChars,
+    ...(sliceRequested ? { offset_chars: offsetChars, truncated } : {}),
     content_hash: doc.contentHash,
     file_size_bytes: doc.fileSizeBytes,
     metadata: "metadata" in doc ? doc.metadata : {},

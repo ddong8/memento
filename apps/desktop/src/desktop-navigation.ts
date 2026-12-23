@@ -244,18 +244,80 @@ export async function loadAppUrlWithRetry(opts: {
   await runWithTimeout(() => opts.loadOfflinePage(), OFFLINE_FALLBACK_TIMEOUT_MS).catch(() => {});
 }
 
+export interface CreateWindowOptions {
+  /** Skip the default initial `loadApp()` call so the caller controls the first load. */
+  deferLoad?: boolean;
+  /** Load the bundled `booting.html` placeholder immediately while deferred (embedded startup). */
+  showBootingPage?: boolean;
+  /** Optional target route to load directly on initial creation instead of default `lastRoute`. */
+  initialTarget?: string;
+}
+
+/**
+ * Focuses the active, visible `/ask` composer textarea while skipping dormant kept-alive routes
+ * (`[data-memento-dormant="true"]`), hidden elements (`offsetParent === null` with empty client rects),
+ * and disabled / aria-hidden controls.
+ */
+export function buildButlerFocusScript(): string {
+  return `(() => {
+    const isVisibleFocusable = (el) => {
+      if (!el || typeof el.focus !== "function" || el.disabled) return false;
+      if (typeof el.closest === "function" && el.closest('[data-memento-dormant="true"], [aria-hidden="true"], [hidden], [inert]')) {
+        return false;
+      }
+      if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+        const st = window.getComputedStyle(el);
+        if (st && (st.display === "none" || st.visibility === "hidden")) return false;
+      }
+      const hasRects = typeof el.getClientRects === "function" && el.getClientRects().length > 0;
+      return el.offsetParent != null || hasRects;
+    };
+    const selectors = [
+      '[data-memento-route-keepalive="/ask"]:not([data-memento-dormant="true"]) textarea.ask-composer-textarea',
+      'textarea.ask-composer-textarea',
+      '[data-memento-route-keepalive="/ask"]:not([data-memento-dormant="true"]) textarea',
+      'textarea',
+      'input[type="text"]',
+    ];
+    const focusPrompt = () => {
+      for (const sel of selectors) {
+        const candidates = document.querySelectorAll(sel);
+        for (const candidate of candidates) {
+          if (isVisibleFocusable(candidate)) {
+            candidate.focus();
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+    if (!focusPrompt()) {
+      let focused = false;
+      for (const delay of [50, 150, 350]) {
+        setTimeout(() => {
+          if (!focused) focused = focusPrompt();
+        }, delay);
+      }
+      return false;
+    }
+    return true;
+  })()`;
+}
+
+export const BUTLER_FOCUS_SCRIPT = buildButlerFocusScript();
+
 export async function navigateWindowToPath(opts: {
   path?: string;
   lastRoute?: string;
   getWindow: () => BrowserWindow | undefined;
-  createWindow: (show: boolean) => void;
+  createWindow: (show: boolean, winOpts?: CreateWindowOptions) => void;
   isCurrentServerUrl: (url: string) => boolean;
   loadApp: (target?: string) => Promise<void>;
 }): Promise<void> {
   const targetPath = opts.path || opts.lastRoute || "/";
   const w = opts.getWindow();
   if (!w || w.isDestroyed()) {
-    opts.createWindow(true);
+    opts.createWindow(true, { deferLoad: true });
     await opts.loadApp(targetPath);
     return;
   }
@@ -285,7 +347,7 @@ export async function navigateWindowToPath(opts: {
 export function showOrRestoreWindow(opts: {
   path?: string;
   getWindow: () => BrowserWindow | undefined;
-  createWindow: (show: boolean) => void;
+  createWindow: (show: boolean, winOpts?: CreateWindowOptions) => void;
   navigateApp: (path?: string) => Promise<void>;
   isSwitchingServer: () => boolean;
   isCurrentServerUrl: (url: string) => boolean;
@@ -322,13 +384,18 @@ export function showOrRestoreWindow(opts: {
 
 export function toggleButlerView(opts: {
   getWindow: () => BrowserWindow | undefined;
-  createWindow: (show: boolean) => void;
   navigateApp: (path?: string) => Promise<void>;
 }): void {
+  const focusComposer = () => {
+    const current = opts.getWindow();
+    if (!current || current.isDestroyed()) return;
+    current.webContents.executeJavaScript(BUTLER_FOCUS_SCRIPT).catch(() => {});
+  };
   const w = opts.getWindow();
   if (!w || w.isDestroyed()) {
-    opts.createWindow(true);
-    void opts.navigateApp("/ask");
+    // Delegate cold window creation through navigateApp("/ask") so createWindow runs with deferLoad: true
+    // and only a single loadApp("/ask") fires (no competing default loadApp() or premature show flash).
+    void opts.navigateApp("/ask").then(focusComposer, () => {});
     return;
   }
   if (w.isVisible() && w.isFocused()) {
@@ -340,24 +407,10 @@ export function toggleButlerView(opts: {
   w.focus();
   const cur = w.webContents.getURL();
   if (!cur.includes("/ask")) {
-    void opts.navigateApp("/ask");
+    void opts.navigateApp("/ask").then(focusComposer, () => {});
+  } else {
+    focusComposer();
   }
-  w.webContents
-    .executeJavaScript(`(() => {
-      const focusPrompt = () => {
-        const input = document.querySelector('textarea, input[type="text"]');
-        if (input && typeof input.focus === "function") {
-          input.focus();
-          return true;
-        }
-        return false;
-      };
-      if (!focusPrompt()) {
-        setTimeout(focusPrompt, 50);
-        setTimeout(focusPrompt, 150);
-      }
-    })()`)
-    .catch(() => {});
 }
 
 /**
@@ -452,7 +505,7 @@ export async function runDesktopStartupMode(opts: {
   getConfig: () => CollectorConfig;
   setConfig: (next: CollectorConfig) => void;
   saveConfig: (cfg: CollectorConfig) => Promise<void>;
-  createWindow: (show: boolean, winOpts?: { deferLoad?: boolean }) => void;
+  createWindow: (show: boolean, winOpts?: CreateWindowOptions) => void;
   bootEmbeddedAndLoad: () => Promise<void>;
   onDaemonReady?: () => void;
 }): Promise<void> {
@@ -473,7 +526,7 @@ export async function runDesktopStartupMode(opts: {
       opts.setConfig(updated);
       await opts.saveConfig(updated);
     }
-    opts.createWindow(!opts.hidden, { deferLoad: true });
+    opts.createWindow(!opts.hidden, { deferLoad: true, showBootingPage: true });
     void opts.bootEmbeddedAndLoad();
     return;
   }
@@ -648,9 +701,14 @@ export async function performStandaloneRecoverySwitch(
   }
 }
 
+export const APP_USAGE_SHUTDOWN_SYNC_TIMEOUT_MS = 1_500;
+
 /** Gracefully stops background services on quit, skipping embedded PG stop when embedded mode was never activated in this session. */
 export async function shutdownDesktopServices(deps: {
   flushPendingRoute?: () => Promise<unknown>;
+  stopAppUsage?: () => void;
+  syncAppUsage?: () => Promise<unknown>;
+  appUsageSyncTimeoutMs?: number;
   stopNotifications: () => void;
   disposeFrontmostWatcher: () => void;
   stopMobileConnect: () => Promise<unknown>;
@@ -660,16 +718,28 @@ export async function shutdownDesktopServices(deps: {
   stopEmbedded: () => Promise<unknown>;
 }): Promise<void> {
   deps.stopNotifications();
+  deps.stopAppUsage?.();
   deps.disposeFrontmostWatcher();
   const tasks: Promise<unknown>[] = [deps.stopMobileConnect().catch(() => {})];
   if (deps.flushPendingRoute) {
     tasks.push(deps.flushPendingRoute().catch(() => {}));
   }
+  const usageSyncTimeoutMs = deps.appUsageSyncTimeoutMs ?? APP_USAGE_SHUTDOWN_SYNC_TIMEOUT_MS;
+  const usageSyncPromise = deps.syncAppUsage
+    ? runWithTimeout(() => deps.syncAppUsage!(), usageSyncTimeoutMs).catch(() => {})
+    : null;
+  if (usageSyncPromise) {
+    tasks.push(usageSyncPromise);
+  }
   if (deps.daemonMode === "running" || deps.daemonMode === "starting") {
     tasks.push(deps.stopDaemon().catch(() => {}));
   }
   if (deps.isEmbeddedActive()) {
-    tasks.push(deps.stopEmbedded().catch(() => {}));
+    // In standalone mode, flush final app usage stats to the local embedded server before stopping it.
+    const stopEmbeddedTask = usageSyncPromise
+      ? usageSyncPromise.then(() => deps.stopEmbedded()).catch(() => {})
+      : deps.stopEmbedded().catch(() => {});
+    tasks.push(stopEmbeddedTask);
   }
   await Promise.allSettled(tasks);
 }

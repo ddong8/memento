@@ -5,7 +5,7 @@ import {
   type RefreshTokenPayload,
 } from "@memento/core";
 import { fetchWithTimeout, type FetchLike } from "./api";
-import { DEFAULT_UI_ORIGIN, type ResolvedRoute, type StandaloneProfile } from "./standalone-route";
+import { DEFAULT_UI_ORIGIN, type ResolvedRoute, type RouteMode, type StandaloneProfile } from "./standalone-route";
 import type { OfflineSnapshotItem } from "./webview-bridge";
 
 /** Stay safely below expo-secure-store's 2048-byte per-entry limit on iOS/Android (legacy helper). */
@@ -381,5 +381,68 @@ export function startForegroundOnlyInterval(opts: ForegroundOnlyIntervalOptions)
     stop();
     unsubBg();
     unsubFg();
+  };
+}
+
+/**
+ * Detect whether a server URL points to a standalone desktop channel (LAN private IP, loopback,
+ * mDNS `.local`, Tailscale `.ts.net` / CGNAT `100.64.0.0/10`, or stateless blind relay `/api/relay/t/`).
+ */
+export function isStandaloneServerUrl(rawUrl: string | null | undefined): boolean {
+  if (!rawUrl || typeof rawUrl !== "string") return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.pathname.includes("/api/relay/t/")) return true;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (!host) return false;
+    if (host === "localhost" || host === "::1" || host.endsWith(".local") || host.endsWith(".ts.net")) {
+      return true;
+    }
+    const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+    if (ipv4) {
+      const a = Number(ipv4[1]);
+      const b = Number(ipv4[2]);
+      if (a === 10 || a === 127) return true;
+      if (a === 192 && b === 168) return true;
+      if (a === 172 && b >= 16 && b <= 31) return true;
+      if (a === 100 && b >= 64 && b <= 127) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolve the server URL to retain (or reset back to `defaultServer`) on `signOut`:
+ * - When `preserveStandaloneProfile` is true (e.g. 401 token expiry), keep the current server untouched.
+ * - On full `signOut()` when previously in standalone mode (`standaloneProfile !== null` or `routeMode !== "cloud"`)
+ *   or using a standalone/LAN server URL, reset both runtime `server` and persisted `SERVER_KEY` back to `defaultServer`
+ *   so the login screen never gets stuck polling a dead LAN IP.
+ * - On full `signOut()` from a normal self-hosted HTTPS server, preserve that server URL for quick re-login.
+ */
+export function resolvePostSignOutServer(opts: {
+  preserveStandaloneProfile: boolean;
+  currentServer: string;
+  routeMode: RouteMode;
+  standaloneProfile: StandaloneProfile | null;
+  defaultServer: string;
+}): { nextServer: string; shouldResetStoredServer: boolean } {
+  if (opts.preserveStandaloneProfile) {
+    return { nextServer: opts.currentServer, shouldResetStoredServer: false };
+  }
+  const wasStandalone =
+    Boolean(opts.standaloneProfile) ||
+    opts.routeMode !== "cloud" ||
+    isStandaloneServerUrl(opts.currentServer);
+  if (wasStandalone) {
+    return { nextServer: opts.defaultServer, shouldResetStoredServer: true };
+  }
+  const cleanCurrent = opts.currentServer.trim().replace(/\/+$/, "");
+  return {
+    nextServer: cleanCurrent || opts.defaultServer,
+    shouldResetStoredServer: false,
   };
 }

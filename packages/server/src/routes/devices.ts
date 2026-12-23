@@ -9,7 +9,8 @@ import { Hono, type Context } from "hono";
 
 import { record as recordAudit } from "../audit";
 import { AUTH_USER_COLUMNS, currentUser, currentUserFlexible, hydrateAuthUser, optionalUser, verifyCollectorToken, type UserRow } from "../auth/current-user";
-import { cacheDeletePrefix, cacheGet, cacheSet } from "../cache";
+import { cacheDeletePrefixes, cacheGet, cacheSet } from "../cache";
+import { deviceInvalidationPrefixes, devicesStatsKey } from "../services/cache-keys";
 import type { Settings } from "../config";
 import { auditRequest, type AppEnv, type Deps } from "../context";
 import type { Db } from "../db/client";
@@ -364,21 +365,7 @@ export async function purgeDeviceData(
 }
 
 async function invalidateDeviceCaches(deps: Deps, userId: string): Promise<void> {
-  const r = deps.redis();
-  const prefixes = [
-    `devices:list:${userId}`,
-    `devices:stats:${userId}`,
-    `hierarchy:devices:${userId}`,
-    `dashboard:${userId}`,
-    `tools:list:${userId}`,
-    `projects:list:${userId}`,
-    `projects:list:v2:${userId}`,
-    `project:conv:${userId}:`,
-    `project:conv:v2:${userId}:`,
-    `project:conv:v3:${userId}:`,
-    `project:timeline:${userId}:`,
-  ];
-  await Promise.all(prefixes.map((p) => cacheDeletePrefix(r, p)));
+  await cacheDeletePrefixes(deps.redis(), deviceInvalidationPrefixes(userId));
 }
 
 function conversationOwnerVerifier(db: Db) {
@@ -549,7 +536,7 @@ deviceRoutes.get("", async (c) => {
   const items: Record<string, unknown>[] = [];
   if (machineList.length) {
     const machineIds = machineList.map((m) => m.id);
-    const statsCacheKey = `devices:stats:${user.id}:${incArch ? "True" : "False"}`;
+    const statsCacheKey = devicesStatsKey(user.id, incArch);
     let totalsByName: Record<string, number> = {};
     let toolsByName: Record<string, string[]> = {};
     const cachedStats = (await cacheGet(c.var.deps.redis(), statsCacheKey)) as { totals?: Record<string, number>; tools?: Record<string, string[]> } | null;

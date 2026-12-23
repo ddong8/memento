@@ -29,6 +29,14 @@ import { PairScanner } from "../components/PairScanner";
 import { Button, MementoMark, Note } from "../components/ui";
 import { describeError, fetchWithTimeout } from "../lib/api";
 import { logMobileDiagIfUnexpected } from "../lib/diag-log";
+import {
+  computeRemainingSeconds,
+  isValidHttpServerUrl,
+  runWithInFlightGuard,
+  SERVER_INPUT_DEBOUNCE_MS,
+  startActiveOnlyInterval,
+  WECHAT_TICKET_DEFAULT_TTL_SEC,
+} from "../lib/login-helpers";
 import { DEFAULT_SERVER, loadPersistedThemeSnapshot, useSession } from "../lib/session";
 import { hideSplashOnce } from "../lib/splash";
 import { getTheme, radius, useTheme } from "../lib/theme";
@@ -75,102 +83,169 @@ export default function LoginScreen() {
 
   const t = persistedDark === null ? osTheme : getTheme(persistedDark ? "dark" : "light");
 
+  // Keep local server field aligned when Session resets savedServer (e.g. standalone sign-out back to DEFAULT_SERVER)
+  useEffect(() => {
+    setServer(savedServer || DEFAULT_SERVER);
+  }, [savedServer]);
+
   // WeChat login state
   const [ticket, setTicket] = useState<string>("");
   const [ticketLoading, setTicketLoading] = useState<boolean>(false);
   const [ticketStatus, setTicketStatus] = useState<"pending" | "success" | "expired" | "error">("pending");
-  const [countdown, setCountdown] = useState<number>(300);
+  const [countdown, setCountdown] = useState<number>(WECHAT_TICKET_DEFAULT_TTL_SEC);
+  const [appActive, setAppActive] = useState<boolean>(() => AppState.currentState === "active");
   const completedRef = useRef<boolean>(false);
-  const fetchingRef = useRef<boolean>(false);
+  const fetchingServerRef = useRef<string | null>(null);
+  const ticketReqSeqRef = useRef<number>(0);
+  const expiresAtRef = useRef<number>(0);
+  const pollInFlightRef = useRef<boolean>(false);
 
   const baseServer = (server.trim() || DEFAULT_SERVER).replace(/\/+$/, "");
+  const [debouncedServer, setDebouncedServer] = useState<string>(baseServer);
+
+  useEffect(() => {
+    if (baseServer === debouncedServer) return;
+    const timer = setTimeout(() => {
+      setDebouncedServer(baseServer);
+    }, SERVER_INPUT_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [baseServer, debouncedServer]);
 
   useEffect(() => {
     hideSplashOnce();
+    return () => {
+      ticketReqSeqRef.current += 1;
+      fetchingServerRef.current = null;
+    };
   }, []);
 
-  // Fetch ticket
+  // Fetch ticket against debounced self-hosted / default server URL
   const fetchNewTicket = useCallback(async () => {
-    if (fetchingRef.current) return;
-    fetchingRef.current = true;
+    const targetServer = debouncedServer;
+    if (!isValidHttpServerUrl(targetServer)) return;
+    if (fetchingServerRef.current === targetServer) return;
+    const reqSeq = ++ticketReqSeqRef.current;
+    fetchingServerRef.current = targetServer;
     try {
       setTicketLoading(true);
+      setTicket("");
       setError(null);
       setTicketStatus("pending");
-      setCountdown(300);
+      expiresAtRef.current = 0;
+      setCountdown(WECHAT_TICKET_DEFAULT_TTL_SEC);
       completedRef.current = false;
-      const res = await fetchWithTimeout(`${baseServer}/api/auth/wechat/ticket`, {}, 10_000);
+      const res = await fetchWithTimeout(`${targetServer}/api/auth/wechat/ticket`, {}, 10_000);
+      if (reqSeq !== ticketReqSeqRef.current) return;
       if (!res.ok) throw new Error("获取口令失败");
       const data = (await res.json()) as Partial<WechatTicketPayload>;
+      if (reqSeq !== ticketReqSeqRef.current) return;
       const nextTicket = isWechatTicketPayload(data) ? data.ticket : typeof data.ticket === "string" ? data.ticket : "";
       if (!nextTicket) throw new Error("获取口令失败");
+      const ttlSec =
+        typeof data.expires_in === "number" && Number.isFinite(data.expires_in) && data.expires_in > 0
+          ? Math.round(data.expires_in)
+          : WECHAT_TICKET_DEFAULT_TTL_SEC;
+      expiresAtRef.current = Date.now() + ttlSec * 1000;
+      setCountdown(ttlSec);
       setTicket(nextTicket);
     } catch {
+      if (reqSeq !== ticketReqSeqRef.current) return;
       setError("获取登录口令失败，请检查网络或点击刷新");
       setTicketStatus("error");
     } finally {
-      setTicketLoading(false);
-      fetchingRef.current = false;
+      if (reqSeq === ticketReqSeqRef.current) {
+        setTicketLoading(false);
+        fetchingServerRef.current = null;
+      }
     }
-  }, [baseServer]);
+  }, [debouncedServer]);
 
-  // Initial fetch on mount or tab change
+  // Initial fetch on mount, tab change, or debounced server update
   useEffect(() => {
     if (authTab === "wechat") {
       void fetchNewTicket();
     }
   }, [authTab, fetchNewTicket]);
 
-  // Countdown timer
+  // Countdown timer driven by absolute `expiresAtRef` timestamp; pauses cleanly when backgrounded
   useEffect(() => {
-    if (authTab !== "wechat" || ticketStatus !== "pending") return;
-    const timer = setInterval(() => {
-      setCountdown((prev) => {
-        if (prev <= 1) {
-          setTicketStatus("expired");
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [authTab, ticketStatus]);
-
-  // Poll ticket status
-  const checkPoll = useCallback(async () => {
-    if (!ticket || ticketStatus !== "pending" || completedRef.current || authTab !== "wechat") return;
-    try {
-      const res = await fetchWithTimeout(`${baseServer}/api/auth/wechat/poll?ticket=${encodeURIComponent(ticket)}`, {}, 5_000);
-      if (!res.ok) return;
-      const data = (await res.json()) as WechatTicketPollResponse;
-      if (data.status === "success" && data.access_token) {
-        completedRef.current = true;
-        setTicketStatus("success");
-        await signInWithToken(baseServer, data.access_token);
-      } else if (data.status === "expired" || data.status === "not_found") {
+    if (authTab !== "wechat" || ticketStatus !== "pending" || !ticket || !appActive) return;
+    const syncRemaining = () => {
+      if (expiresAtRef.current <= 0) return;
+      const remaining = computeRemainingSeconds(expiresAtRef.current);
+      setCountdown(remaining);
+      if (remaining <= 0 && !pollInFlightRef.current) {
         setTicketStatus("expired");
-      } else if (data.status === "account_disabled" || data.status === "registration_closed") {
-        setTicketStatus("error");
-        setError(extractApiErrorMessage(data, "登录受限"));
       }
-    } catch (err) {
-      // network blip — keep polling
-      logMobileDiagIfUnexpected("login.wechat_poll", err);
-    }
-  }, [ticket, ticketStatus, authTab, baseServer, signInWithToken]);
+    };
+    syncRemaining();
+    return startActiveOnlyInterval({
+      intervalMs: 1000,
+      isActive: () => AppState.currentState === "active",
+      onTick: syncRemaining,
+    });
+  }, [authTab, ticketStatus, ticket, appActive]);
 
-  // Polling interval
+  // Poll ticket status with single-flight `pollInFlightRef` guard & active-state gating
+  const checkPoll = useCallback(
+    async (opts?: { forceActive?: boolean }) => {
+      if (!ticket || ticketStatus !== "pending" || completedRef.current || authTab !== "wechat") return;
+      if (!opts?.forceActive && AppState.currentState !== "active") return;
+      if (!isValidHttpServerUrl(debouncedServer)) return;
+      const ran = await runWithInFlightGuard(pollInFlightRef, async () => {
+        try {
+          const res = await fetchWithTimeout(
+            `${debouncedServer}/api/auth/wechat/poll?ticket=${encodeURIComponent(ticket)}`,
+            {},
+            5_000,
+          );
+          if (!res.ok) return;
+          const data = (await res.json()) as WechatTicketPollResponse;
+          if (data.status === "success" && data.access_token) {
+            completedRef.current = true;
+            setTicketStatus("success");
+            await signInWithToken(debouncedServer, data.access_token);
+          } else if (data.status === "expired" || data.status === "not_found") {
+            setTicketStatus("expired");
+          } else if (data.status === "account_disabled" || data.status === "registration_closed") {
+            setTicketStatus("error");
+            setError(extractApiErrorMessage(data, "登录受限"));
+          }
+        } catch (err) {
+          // network blip — keep polling
+          logMobileDiagIfUnexpected("login.wechat_poll", err);
+        }
+      });
+      if (ran && !completedRef.current && expiresAtRef.current > 0 && computeRemainingSeconds(expiresAtRef.current) <= 0) {
+        setCountdown(0);
+        setTicketStatus("expired");
+      }
+    },
+    [ticket, ticketStatus, authTab, debouncedServer, signInWithToken],
+  );
+
+  // Polling interval (pauses completely when app leaves active state)
   useEffect(() => {
-    if (authTab !== "wechat" || ticketStatus !== "pending" || !ticket) return;
-    const interval = setInterval(checkPoll, 1000);
-    return () => clearInterval(interval);
-  }, [authTab, ticketStatus, ticket, checkPoll]);
+    if (authTab !== "wechat" || ticketStatus !== "pending" || !ticket || !appActive) return;
+    return startActiveOnlyInterval({
+      intervalMs: 1000,
+      isActive: () => AppState.currentState === "active",
+      onTick: () => {
+        void checkPoll();
+      },
+    });
+  }, [authTab, ticketStatus, ticket, appActive, checkPoll]);
 
-  // Instant poll when user returns to App from WeChat
+  // Pause timers on background; resume & poll immediately when user returns from WeChat
   useEffect(() => {
     const sub = AppState.addEventListener("change", (state) => {
-      if (state === "active" && authTab === "wechat") {
-        void checkPoll();
+      const isNowActive = state === "active";
+      setAppActive(isNowActive);
+      if (isNowActive && authTab === "wechat") {
+        if (expiresAtRef.current > 0) {
+          setCountdown(computeRemainingSeconds(expiresAtRef.current));
+        }
+        void checkPoll({ forceActive: true });
       }
     });
     return () => sub.remove();

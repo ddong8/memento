@@ -125,14 +125,18 @@ function loginShellPath(): Promise<string | undefined> {
   });
 }
 
-const ENV_CACHE_TTL_MS = 2 * 60_000;
+export const ENV_CACHE_TTL_MS = 15 * 60_000;
 let cachedEnv: NodeJS.ProcessEnv | undefined;
 let cachedEnvAt = 0;
+let envInFlight: Promise<NodeJS.ProcessEnv> | undefined;
+let envGeneration = 0;
 
 /** Drop the cached execution environment so newly installed tools/wrappers on PATH are found immediately. */
 export function resetExecutionEnvironmentCache(): void {
   cachedEnv = undefined;
   cachedEnvAt = 0;
+  envInFlight = undefined;
+  envGeneration++;
 }
 
 /** Expand Windows `%VAR%` placeholders using `env` (case-insensitive key lookup). */
@@ -334,8 +338,15 @@ export function utf8Locale(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): N
   return { LANG: platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8" };
 }
 
-export async function executionEnvironment(options?: { refresh?: boolean }): Promise<NodeJS.ProcessEnv> {
-  if (!options?.refresh && cachedEnv && Date.now() - cachedEnvAt < ENV_CACHE_TTL_MS) return { ...cachedEnv };
+export interface ExecutionEnvironmentOptions {
+  refresh?: boolean;
+  /** Optional probe override (primarily for tests) for login shell PATH on Unix. */
+  probeLoginShellPath?: () => Promise<string | undefined>;
+  /** Optional probe override (primarily for tests) for Windows registry PATH. */
+  probeWindowsRegistryPath?: (env: NodeJS.ProcessEnv) => Promise<string[]>;
+}
+
+async function probeExecutionEnvironment(options?: ExecutionEnvironmentOptions): Promise<NodeJS.ProcessEnv> {
   const env: NodeJS.ProcessEnv = { ...process.env, PYTHONUNBUFFERED: "1" };
   // Dispatched tasks mustn't look like subagents of a dead Antigravity conversation.
   for (const k of ["ANTIGRAVITY_SOURCE_METADATA", "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_AGENT", "ANTIGRAVITY_TRAJECTORY_ID"]) {
@@ -390,7 +401,7 @@ export async function executionEnvironment(options?: { refresh?: boolean }): Pro
       }
     }
     // Preserve priority order: login shell PATH first, then standard tool dirs (e.g. /opt/homebrew/bin), then inherited PATH.
-    const shellPath = await loginShellPath();
+    const shellPath = await (options?.probeLoginShellPath ?? loginShellPath)();
     const preferred = [
       ...(shellPath ? shellPath.split(":") : []),
       ...extra,
@@ -405,7 +416,7 @@ export async function executionEnvironment(options?: { refresh?: boolean }): Pro
     let parts = (env[key] ?? "").split(";").map((s) => s.trim()).filter(Boolean);
     const hasPart = (d: string) => parts.some((p) => p.toLowerCase() === d.toLowerCase());
     // GUI-launched Electron apps inherit a stale login-session PATH; merge fresh User/System Registry Path first.
-    const regDirs = await queryWindowsRegistryPath(env);
+    const regDirs = await (options?.probeWindowsRegistryPath ?? queryWindowsRegistryPath)(env);
     for (const d of regDirs) if (!hasPart(d) && isDir(d)) parts.push(d);
     const extra = windowsExtraPathDirs(home, env);
     parts = prependPathDirs(parts, extra, { caseInsensitive: true });
@@ -415,9 +426,30 @@ export async function executionEnvironment(options?: { refresh?: boolean }): Pro
     if (wbNodeDir && !hasPart(wbNodeDir)) parts.push(wbNodeDir);
     env[key] = parts.join(";");
   }
-  cachedEnv = env;
-  cachedEnvAt = Date.now();
-  return { ...env };
+  return env;
+}
+
+export async function executionEnvironment(options?: ExecutionEnvironmentOptions): Promise<NodeJS.ProcessEnv> {
+  if (!options?.refresh) {
+    if (cachedEnv && Date.now() - cachedEnvAt < ENV_CACHE_TTL_MS) return { ...cachedEnv };
+    if (envInFlight) return { ...(await envInFlight) };
+  } else {
+    envGeneration++;
+  }
+  const gen = envGeneration;
+  const run = probeExecutionEnvironment(options)
+    .then((env) => {
+      if (gen === envGeneration) {
+        cachedEnv = env;
+        cachedEnvAt = Date.now();
+      }
+      return env;
+    })
+    .finally(() => {
+      if (envInFlight === run) envInFlight = undefined;
+    });
+  envInFlight = run;
+  return { ...(await run) };
 }
 
 /** The first of `names` found on the execution PATH (and not refused by `skip`). */

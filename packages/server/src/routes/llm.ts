@@ -3,8 +3,9 @@ import { and, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { record } from "../audit";
-import { currentUser } from "../auth/current-user";
-import { cacheDeletePrefix } from "../cache";
+import { currentUser, invalidateUserCache } from "../auth/current-user";
+import { cacheDeletePrefixes } from "../cache";
+import { hybridRankPrefix, semanticPrefix } from "../services/cache-keys";
 import { auditRequest, type AppEnv } from "../context";
 import { withoutNul } from "../db/client";
 import { documents, machines, users } from "../db/pulled/schema";
@@ -363,6 +364,7 @@ llmRoutes.put("/", async (c) => {
   }
 
   await db.update(users).set({ llmSettings: withoutNul(sealLlmSettings(data, settings)) }).where(eq(users.id, user.id));
+  invalidateUserCache(user.id);
   await record(db, user, "llm_settings.update", auditRequest(c), {
     detail: { base_url: data.base_url || "", fallback_base_url: data.fallback_base_url || "", custom_enabled: Boolean(data.custom_enabled) },
   });
@@ -407,6 +409,7 @@ llmRoutes.put("/agent", async (c) => {
   delete agent.claude_auto_compact_window;
   data.agent = agent;
   await db.update(users).set({ llmSettings: withoutNul(data) }).where(eq(users.id, user.id));
+  invalidateUserCache(user.id);
   return c.json({ claude_memento_client: mementoClientFlag(data) });
 });
 
@@ -638,6 +641,7 @@ llmRoutes.put("/retrieval", async (c) => {
   }
 
   await db.update(users).set({ llmSettings: withoutNul(sealLlmSettings(nextData, settings)) }).where(eq(users.id, user.id));
+  invalidateUserCache(user.id);
   await record(db, user, "retrieval_settings.update", auditRequest(c), {
     detail: {
       rerank_enabled: Boolean(objRec(nextData.rerank).enabled),
@@ -646,10 +650,9 @@ llmRoutes.put("/retrieval", async (c) => {
       embedding_url: String(objRec(nextData.embedding).api_url ?? ""),
     },
   });
-  await Promise.allSettled([
-    cacheDeletePrefix(redis, `semantic:v5:${user.id}:`),
-    cacheDeletePrefix(redis, `hybrid_rank:v3:${user.id}:`),
-  ]);
+  await cacheDeletePrefixes(redis, [semanticPrefix(user.id), hybridRankPrefix(user.id)]).catch((diagErr) => {
+    logServerDiag("llm.retrieval.cacheBust", diagErr);
+  });
 
   if (kickEmbeddingSweep) {
     // Re-queue previously failed docs for this user and start vectorizing in background

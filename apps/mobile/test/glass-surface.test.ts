@@ -41,6 +41,14 @@ vi.mock("expo-blur", () => ({
   BlurView: "BlurView",
 }));
 
+vi.mock("expo-haptics", () => ({
+  ImpactFeedbackStyle: { Light: "light", Medium: "medium", Heavy: "heavy" },
+  NotificationFeedbackType: { Success: "success", Warning: "warning", Error: "error" },
+  impactAsync: vi.fn(async () => undefined),
+  selectionAsync: vi.fn(async () => undefined),
+  notificationAsync: vi.fn(async () => undefined),
+}));
+
 vi.mock("expo-glass-effect", () => ({
   GlassView: "GlassView",
   isLiquidGlassAvailable: () => {
@@ -53,12 +61,13 @@ import {
   DEFAULT_DARK_SURFACE,
   GlassSurface,
   resetLiquidGlassAvailabilityCacheForTest,
+  resolveCornerRadius,
   resolveMobileGlassMode,
   withAlpha,
 } from "../src/components/GlassSurface";
 import { Button, MEMENTO_BRAND_COLOR, MEMENTO_ICON_GRADIENT_STOPS, MementoMark } from "../src/components/ui";
 import { INJECTED_CLIENT_HELPERS, tabBarInsetScript } from "../src/lib/injected-client-helpers";
-import { getTheme } from "../src/lib/theme";
+import { getTheme, radius } from "../src/lib/theme";
 import { matchTabForPath } from "../src/lib/webview-bridge";
 
 function collectStyles(style: unknown): Record<string, unknown>[] {
@@ -93,19 +102,24 @@ describe("mobile native glass surface", () => {
   });
 
   it("renders solid View when disabled, clear GlassView on iOS 26+, BlurView on older iOS, and dimezisBlurViewSdk31Plus on Android", () => {
-    // 1) Disabled glass -> solid View with exact surface color
+    // 1) Disabled glass -> solid View with exact surface color + subtle continuous inner specular ring
     const solidEl = GlassSurface({
       enabled: false,
       dark: false,
       surfaceColor: "#F5F6F9",
       borderColor: "#E0E4EC",
+      variant: "card",
       children: "content",
-    }) as ReactElement<{ style?: unknown }>;
+    }) as ReactElement<{ style?: unknown; children?: unknown[] }>;
     expect(solidEl.type).toBe("View");
     const solidStyles = collectStyles(solidEl.props.style);
     expect(solidStyles).toContainEqual(expect.objectContaining({ backgroundColor: "#F5F6F9", borderColor: "#E0E4EC" }));
+    const solidRing = (solidEl.props.children as ReactElement<{ style?: unknown }>[])[0]!;
+    expect(collectStyles(solidRing.props.style)).toContainEqual(
+      expect.objectContaining({ borderRadius: 15.5, borderWidth: 0.5 }),
+    );
 
-    // 2) iOS 26+ Liquid Glass -> GlassView with glassEffectStyle="clear" (never "regular", never opacity: 0)
+    // 2) iOS 26+ Liquid Glass -> GlassView with calibrated translucent tint & inner veil + continuous rounded specular ring
     state.os = "ios";
     state.liquidGlassAvailable = true;
     resetLiquidGlassAvailabilityCacheForTest();
@@ -114,6 +128,7 @@ describe("mobile native glass surface", () => {
       dark: true,
       surfaceColor: "#191D2A",
       variant: "tabbar",
+      style: { borderRadius: 30 },
       children: "tabs",
     }) as ReactElement<{
       glassEffectStyle?: string;
@@ -127,15 +142,34 @@ describe("mobile native glass surface", () => {
     expect(liquidEl.props.glassEffectStyle).toBe("clear");
     expect(liquidEl.props.colorScheme).toBe("dark");
     expect(liquidEl.props.isInteractive).toBe(true);
-    expect(liquidEl.props.tintColor).toBe("rgba(25, 29, 42, 0.3)");
+    expect(liquidEl.props.tintColor).toBe("rgba(25, 29, 42, 0.16)");
     expect(collectStyles(liquidEl.props.style).some((s) => s.opacity === 0)).toBe(false);
-    // Inner surface veil matches calibrated alpha (0.76 dark)
+    // Inner surface veil matches calibrated liquid-glass alpha (0.44 dark) and wraps pill with continuous rounded specular ring
     const veilEl = (liquidEl.props.children as ReactElement<{ style?: unknown }>[])[0]!;
     expect(collectStyles(veilEl.props.style)).toContainEqual(
-      expect.objectContaining({ backgroundColor: "rgba(25, 29, 42, 0.76)" }),
+      expect.objectContaining({
+        backgroundColor: "rgba(25, 29, 42, 0.44)",
+        borderRadius: 29.5,
+        borderWidth: 0.5,
+      }),
     );
 
-    // 3) Older iOS -> native BlurView without Android blurTarget
+    // Dense iOS 26 liquid-glass pill uses dense alphas (tint 0.28, veil 0.72)
+    const denseLiquidEl = GlassSurface({
+      enabled: true,
+      dark: false,
+      surfaceColor: "#FFFFFF",
+      variant: "tabbar",
+      dense: true,
+      children: "pill",
+    }) as ReactElement<{ tintColor?: string; children?: unknown[] }>;
+    expect(denseLiquidEl.props.tintColor).toBe("rgba(255, 255, 255, 0.28)");
+    const denseLiquidVeil = (denseLiquidEl.props.children as ReactElement<{ style?: unknown }>[])[0]!;
+    expect(collectStyles(denseLiquidVeil.props.style)).toContainEqual(
+      expect.objectContaining({ backgroundColor: "rgba(255, 255, 255, 0.72)" }),
+    );
+
+    // 3) Older iOS -> native BlurView using systemChromeMaterialLight/Dark without Android blurTarget
     state.liquidGlassAvailable = false;
     resetLiquidGlassAvailabilityCacheForTest();
     const iosBlurEl = GlassSurface({
@@ -146,8 +180,20 @@ describe("mobile native glass surface", () => {
     }) as ReactElement<{ intensity?: number; tint?: string; blurMethod?: string }>;
     expect(iosBlurEl.type).toBe("BlurView");
     expect(iosBlurEl.props.intensity).toBe(70);
-    expect(iosBlurEl.props.tint).toBe("light");
+    expect(iosBlurEl.props.tint).toBe("systemChromeMaterialLight");
     expect(iosBlurEl.props.blurMethod).toBeUndefined();
+
+    const iosDarkBlurEl = GlassSurface({
+      enabled: true,
+      dark: true,
+      surfaceColor: "#242426",
+      children: "tabs",
+    }) as ReactElement<{ tint?: string }>;
+    expect(iosDarkBlurEl.props.tint).toBe("systemChromeMaterialDark");
+
+    // Helper resolves explicit or default corner radius cleanly
+    expect(resolveCornerRadius([{ borderRadius: 20 }, { borderRadius: 28 }], 16)).toBe(28);
+    expect(resolveCornerRadius(undefined, 30)).toBe(30);
 
     // 4) Android -> BlurView with dimezisBlurViewSdk31Plus and forwarded blurTarget ref
     state.os = "android";
@@ -246,10 +292,10 @@ describe("mobile native glass surface", () => {
       dark: true,
       children: "tabs",
     }) as ReactElement<{ tintColor?: string; children?: unknown[] }>;
-    expect(fallbackLiquidDark.props.tintColor).toBe("rgba(36, 36, 38, 0.3)");
+    expect(fallbackLiquidDark.props.tintColor).toBe("rgba(36, 36, 38, 0.16)");
     const fallbackVeil = (fallbackLiquidDark.props.children as ReactElement<{ style?: unknown }>[])[0]!;
     expect(collectStyles(fallbackVeil.props.style)).toContainEqual(
-      expect.objectContaining({ backgroundColor: "rgba(36, 36, 38, 0.76)" }),
+      expect.objectContaining({ backgroundColor: "rgba(36, 36, 38, 0.44)" }),
     );
 
     const glassSrc = readFileSync(join(__dirname, "../src/components/GlassSurface.tsx"), "utf8");
@@ -287,12 +333,16 @@ describe("mobile native glass surface", () => {
     expect(monoChildren.find((child) => child.type === "Rect")?.props.fill).toBe("#0071E3");
 
     // 3) UI controls (Button / Note) stay strictly solid with zero decorative gradients and synced palette
+    expect(radius.card).toBe(16);
     const lightTheme = getTheme("light");
     const darkTheme = getTheme("dark");
     expect(lightTheme.bg).toBe("#FFFFFF");
+    expect(lightTheme.bgGrouped).toBe("#F5F5F7");
     expect(lightTheme.surface).toBe("#FFFFFF");
     expect(lightTheme.surfaceElevated).toBe("#FFFFFF");
+    expect(lightTheme.surfaceControl).toBe("#FFFFFF");
     expect(lightTheme.surfaceMute).toBe("#F5F5F7");
+    expect(lightTheme.wechat).toBe("#058240");
     expect(lightTheme.border).toBe("rgba(0, 0, 0, 0.08)");
     expect(lightTheme.borderSubtle).toBe("rgba(0, 0, 0, 0.055)");
     expect(lightTheme.borderStrong).toBe("rgba(0, 0, 0, 0.145)");
@@ -318,9 +368,12 @@ describe("mobile native glass surface", () => {
     expect(lightTheme.warnBorder).toBe("rgba(173, 82, 0, 0.22)");
     expect(lightTheme.code).toBe("#F5F5F7");
     expect(darkTheme.bg).toBe("#1C1C1E");
+    expect(darkTheme.bgGrouped).toBe("#161618");
     expect(darkTheme.surface).toBe("#242426");
     expect(darkTheme.surfaceElevated).toBe("#2C2C2E");
+    expect(darkTheme.surfaceControl).toBe("#3A3A3C");
     expect(darkTheme.surfaceMute).toBe("#2C2C2E");
+    expect(darkTheme.wechat).toBe("#067A3B");
     expect(darkTheme.border).toBe("rgba(255, 255, 255, 0.10)");
     expect(darkTheme.borderSubtle).toBe("rgba(255, 255, 255, 0.06)");
     expect(darkTheme.borderStrong).toBe("rgba(255, 255, 255, 0.18)");

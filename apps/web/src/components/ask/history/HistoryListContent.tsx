@@ -221,6 +221,7 @@ export function HistoryListContent({
 
       {batchSelectMode && (
         <div
+          className="memento-glass-pill"
           style={{
             position: "sticky",
             bottom: 0,
@@ -233,7 +234,6 @@ export function HistoryListContent({
             justifyContent: "space-between",
             gap: 10,
             zIndex: 10,
-            backdropFilter: "blur(12px)",
           }}
         >
           <div style={{ fontSize: 12, color: "var(--aurora-fg2)", fontWeight: 500 }}>

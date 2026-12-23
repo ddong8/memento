@@ -392,7 +392,7 @@ describe("idle animation pause CSS, visibility sync & lazy overlay loading", () 
     expect(bubblesSrc).not.toMatch(/import\s*\{[^}]*ImageViewerModal/);
     expect(bubblesSrc).not.toMatch(/import\s*\{[^}]*shareMediaFile/);
     expect(bubblesSrc).toContain('import("@/components/ExecutionCard")');
-    expect(bubblesSrc).toContain('isCurrentlyStreaming ? "pulse 1s infinite" : "none"');
+    expect(bubblesSrc).toContain('isCurrentlyStreaming ? "animate-pulse" : undefined');
   });
 
   it("AskOverlays mounts nothing when closed and lazy-loads ShortcutsDialog & SourcesDrawer only when opened", async () => {

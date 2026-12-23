@@ -31,7 +31,7 @@ export function AskPageSkeleton() {
       {/* Center Message Stream Skeleton */}
       <div className="flex-1 min-h-0 overflow-hidden w-full max-w-3xl mx-auto px-4 sm:px-6 py-6 flex flex-col gap-6">
         <div className="flex justify-end">
-          <Skeleton width="62%" height={54} radius={12} />
+          <Skeleton width="62%" height={54} radius={16} />
         </div>
 
         <div className="flex flex-col gap-3">
@@ -50,7 +50,7 @@ export function AskPageSkeleton() {
         </div>
 
         <div className="flex justify-end">
-          <Skeleton width="48%" height={44} radius={12} />
+          <Skeleton width="48%" height={44} radius={16} />
         </div>
       </div>
 
@@ -59,7 +59,7 @@ export function AskPageSkeleton() {
         data-ask-skeleton-composer="true"
         className="shrink-0 w-full max-w-3xl mx-auto px-4 sm:px-6 pb-4 pt-2"
       >
-        <div className="rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] p-3 flex flex-col gap-3">
+        <div className="rounded-[20px] border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] p-3 flex flex-col gap-3">
           <div className="flex flex-col gap-2 px-1">
             <Skeleton width="58%" height={16} radius={6} />
             <Skeleton width="34%" height={14} radius={6} />
@@ -75,9 +75,9 @@ export function AskPageSkeleton() {
               </span>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
-              <Skeleton width={34} height={34} radius={10} />
-              <Skeleton width={34} height={34} radius={10} />
-              <Skeleton width={68} height={34} radius={10} />
+              <Skeleton width={36} height={36} radius={9999} />
+              <Skeleton width={36} height={36} radius={9999} />
+              <Skeleton width={36} height={36} radius={9999} />
             </div>
           </div>
         </div>

@@ -147,7 +147,11 @@ export default function LoginPage() {
             ))}
           </div>
         </div>
-        <Glass className="signin-form" padding="clamp(18px, 4vw, 34px)" radius={20}>
+        <Glass
+          className="signin-form"
+          padding="clamp(18px, 4vw, 34px)"
+          style={{ borderRadius: "var(--aurora-radius-card)" }}
+        >
           <h1>{t.auth.loginTitle}</h1>
           {authOptions.sso_enabled && (
             <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: classicLogin ? 4 : 0 }}>
@@ -176,64 +180,39 @@ export default function LoginPage() {
           {/* Tab Switcher — only shown when the server has WeChat login configured */}
           {wechatEnabled && (
           <div
+            className="memento-segmented-track w-full"
             style={{
               display: "flex",
-              background: "var(--aurora-chip)",
-              borderRadius: 10,
-              padding: 3,
               marginBottom: 20,
-              border: "1px solid var(--aurora-border)",
             }}
           >
             <button
               type="button"
               aria-pressed={effectiveTab === "wechat"}
               onClick={() => { setTabTouched(true); setAuthTab("wechat"); }}
+              className="memento-segmented-pill flex-1"
               style={{
-                flex: 1,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 6,
                 padding: "8px 0",
                 fontSize: 13,
-                fontWeight: effectiveTab === "wechat" ? 600 : 500,
-                color: effectiveTab === "wechat" ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
-                background: effectiveTab === "wechat" ? "var(--aurora-surface-solid)" : "transparent",
-                borderRadius: 8,
-                border: "none",
-                cursor: "pointer",
-                boxShadow: effectiveTab === "wechat" ? "0 1px 3px rgba(0, 0, 0, 0.08)" : "none",
-                transition: "background-color 150ms ease, color 150ms ease, box-shadow 150ms ease",
+                gap: 6,
               }}
             >
               <WechatMark size={16} />
-              微信扫码
+              {zh ? "微信扫码" : "WeChat QR"}
             </button>
             <button
               type="button"
               aria-pressed={effectiveTab === "password"}
               onClick={() => { setTabTouched(true); setAuthTab("password"); }}
+              className="memento-segmented-pill flex-1"
               style={{
-                flex: 1,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 6,
                 padding: "8px 0",
                 fontSize: 13,
-                fontWeight: effectiveTab === "password" ? 600 : 500,
-                color: effectiveTab === "password" ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
-                background: effectiveTab === "password" ? "var(--aurora-surface-solid)" : "transparent",
-                borderRadius: 8,
-                border: "none",
-                cursor: "pointer",
-                boxShadow: effectiveTab === "password" ? "0 1px 3px rgba(0, 0, 0, 0.08)" : "none",
-                transition: "background-color 150ms ease, color 150ms ease, box-shadow 150ms ease",
+                gap: 6,
               }}
             >
               <Icon name="lock" size={15} />
-              密码登录
+              {zh ? "密码登录" : "Password"}
             </button>
           </div>
           )}
@@ -282,21 +261,36 @@ export default function LoginPage() {
             </p>
           )}
           <p style={{ textAlign: "center", fontSize: 11, color: "var(--aurora-fg4)", marginTop: 12 }}>
-            使用即代表您已阅读并同意{" "}
-            <Link href="/privacy" style={{ color: "var(--aurora-fg3)", textDecoration: "underline" }}>
-              隐私政策
-            </Link>{" "}
-            与{" "}
-            <Link href="/support" style={{ color: "var(--aurora-fg3)", textDecoration: "underline" }}>
-              技术支持
-            </Link>
+            {zh ? (
+              <>
+                使用即代表您已阅读并同意{" "}
+                <Link href="/privacy" style={{ color: "var(--aurora-fg3)", textDecoration: "underline" }}>
+                  隐私政策
+                </Link>{" "}
+                与{" "}
+                <Link href="/support" style={{ color: "var(--aurora-fg3)", textDecoration: "underline" }}>
+                  技术支持
+                </Link>
+              </>
+            ) : (
+              <>
+                By continuing, you agree to our{" "}
+                <Link href="/privacy" style={{ color: "var(--aurora-fg3)", textDecoration: "underline" }}>
+                  Privacy Policy
+                </Link>{" "}
+                and{" "}
+                <Link href="/support" style={{ color: "var(--aurora-fg3)", textDecoration: "underline" }}>
+                  Support
+                </Link>
+              </>
+            )}
           </p>
 
           <div style={{ marginTop: 16, paddingTop: 14, borderTop: "1px solid var(--aurora-border)", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, fontSize: 11, color: "var(--aurora-fg4)", flexWrap: "wrap" }}>
             <Icon name={isStandaloneLocal ? "devices" : "server"} size={13} style={{ color: "var(--aurora-fg3)" }} />
-            <span>{isStandaloneLocal ? "运行模式:" : "服务器:"}</span>
+            <span>{isStandaloneLocal ? (zh ? "运行模式:" : "Mode:") : (zh ? "服务器:" : "Server:")}</span>
             <span style={{ color: "var(--aurora-fg2)", fontFamily: isStandaloneLocal ? "inherit" : "var(--font-mono)", fontWeight: isStandaloneLocal ? 500 : 400, maxWidth: 170, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {isStandaloneLocal ? "单机模式（本机）" : currentServer || "..."}
+              {isStandaloneLocal ? (zh ? "单机模式（本机）" : "Standalone (Local)") : currentServer || "..."}
             </span>
             <button
               type="button"
@@ -317,7 +311,7 @@ export default function LoginPage() {
                 textUnderlineOffset: 2,
               }}
             >
-              {isStandaloneLocal ? "切到服务端模式" : "切换"}
+              {isStandaloneLocal ? (zh ? "切到服务端模式" : "Switch to Server") : (zh ? "切换" : "Switch")}
             </button>
           </div>
         </Glass>

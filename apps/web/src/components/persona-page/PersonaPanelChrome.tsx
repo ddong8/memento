@@ -42,7 +42,7 @@ export function PersonaPanelTabsBar({
                     onTriggerSynapse(fmt(p.focusDimSynapse, { label: tab.label }), tab.id);
                   }
                 }}
-                className={`px-2.5 py-1.5 rounded-xl text-[11.5px] font-medium transition-all shrink-0 flex items-center gap-1.5 border cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-xl text-[11.5px] font-medium transition-[background-color,border-color,color] duration-150 shrink-0 flex items-center gap-1.5 border cursor-pointer ${
                   isSelected
                     ? "shadow-xs font-semibold"
                     : "border-transparent text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]/70"
@@ -82,7 +82,7 @@ export function PersonaPanelTabsBar({
         <button
           type="button"
           onClick={onCollapsePanel}
-          className="hidden lg:inline-flex items-center justify-center h-8 w-8 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] transition-all shadow-2xs shrink-0 cursor-pointer"
+          className="hidden lg:inline-flex items-center justify-center h-8 w-8 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] transition-colors shadow-2xs shrink-0 cursor-pointer"
           aria-label={p.collapsePanelAria}
         >
           <Icon name="sidebar" size={14} />

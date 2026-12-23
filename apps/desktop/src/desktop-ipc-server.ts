@@ -77,6 +77,7 @@ export interface AppMiscIpcDeps {
   setOpenAtLogin: (open: boolean) => boolean;
   isGlassEnabled: () => boolean;
   applyWindowMaterial: () => void;
+  setOverlayDark?: (active: boolean) => boolean;
   checkForUpdates: (manual: boolean) => Promise<void>;
   captureSnapshot: () => Promise<{ ok: boolean; title?: string; error?: string }>;
   showNotification: (title: string, body: string, targetUrl?: string) => void;
@@ -107,6 +108,10 @@ export function registerAppMiscIpc(handle: IpcHandleRegistrar, deps: AppMiscIpcD
     deps.applyWindowMaterial();
     await deps.saveConfig(updated).catch(() => {});
     return { enabled: next, nativeGlass: NATIVE_GLASS_SUPPORTED };
+  });
+  handle("app:set-overlay-dark", (_e, active: unknown) => {
+    const next = active === true;
+    return deps.setOverlayDark ? deps.setOverlayDark(next) : next;
   });
   // The page's action menus as the system's own menu (macOS / Windows look, keyboard, accessibility):
   // resolves with the chosen item's id, null when the menu closed without one.

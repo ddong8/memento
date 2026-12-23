@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld("mementoDesktop", {
     skin !== undefined ? ipcRenderer.invoke("app:set-theme", theme, skin) : ipcRenderer.invoke("app:set-theme", theme),
   setSkin: (skin: "aurora" | "arc" | "baseline") => ipcRenderer.invoke("app:set-skin", skin),
   setGlass: (on: boolean) => ipcRenderer.invoke("app:set-glass", on),
+  setOverlayDark: (active: boolean) => ipcRenderer.invoke("app:set-overlay-dark", active === true),
   popupMenu: (items: unknown[], pos?: { x: number; y: number }) => ipcRenderer.invoke("app:popup-menu", items, pos),
   checkForUpdates: () => ipcRenderer.invoke("app:check-updates"),
   onUpdateProgress: subscribe("app:update-progress"),

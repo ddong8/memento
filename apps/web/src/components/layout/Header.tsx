@@ -87,7 +87,7 @@ export default function Header({ onMenuToggle, className = "" }: { onMenuToggle:
         needsMacTrafficLightPad
           ? "pl-[86px] pr-3 sm:pr-5 md:pr-7 lg:pl-7"
           : "px-3 sm:px-5 md:px-7"
-      } fixed top-0 left-0 ${collapsed ? "lg:left-[68px]" : "lg:left-60"} right-0 z-20 transition-[left] duration-200 ease-in-out ${isDesktopApp ? "app-region-drag" : ""} ${className}`}
+      } fixed top-0 left-0 ${collapsed ? "lg:left-[84px]" : "lg:left-60"} right-0 z-20 transition-[left] duration-200 ease-in-out ${isDesktopApp ? "app-region-drag" : ""} ${className}`}
       style={{
         borderBottom: "1px solid var(--aurora-border)",
       }}
@@ -98,7 +98,7 @@ export default function Header({ onMenuToggle, className = "" }: { onMenuToggle:
           type="button"
           onClick={onMenuToggle}
           aria-label={t.nav.openMenuAria}
-          className="lg:hidden flex items-center justify-center min-h-[36px] min-w-[36px] -ml-1.5 rounded-lg active:bg-[var(--aurora-chip)] hover:bg-[var(--aurora-chip)] transition-colors app-region-no-drag"
+          className="memento-touch-target lg:hidden flex items-center justify-center min-h-[36px] min-w-[36px] -ml-1.5 rounded-lg active:bg-[var(--aurora-chip)] hover:bg-[var(--aurora-chip)] transition-colors app-region-no-drag"
           style={{ color: "var(--aurora-fg2)" }}
         >
           <Icon name="menu" size={19} />
@@ -110,7 +110,7 @@ export default function Header({ onMenuToggle, className = "" }: { onMenuToggle:
             type="button"
             onClick={toggleCollapsed}
             aria-label={t.nav.expandSidebarAria}
-            className="hidden lg:flex items-center justify-center min-h-[32px] min-w-[32px] rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors app-region-no-drag"
+            className="memento-touch-target hidden lg:flex items-center justify-center min-h-[32px] min-w-[32px] rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors app-region-no-drag"
             style={{ border: "none", background: "transparent", cursor: "pointer" }}
           >
             <Icon name="sidebar" size={16} />
@@ -123,7 +123,6 @@ export default function Header({ onMenuToggle, className = "" }: { onMenuToggle:
             name={pageMeta.icon}
             size={16.5}
             style={{ color: "var(--aurora-fg3)", flexShrink: 0 }}
-            strokeWidth={1.85}
           />
           <span
             className="truncate text-[14px] sm:text-[14.5px]"

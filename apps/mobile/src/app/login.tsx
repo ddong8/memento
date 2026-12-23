@@ -5,9 +5,22 @@ import {
   type WechatTicketPollResponse,
 } from "@memento/core";
 import * as Clipboard from "expo-clipboard";
+import * as Haptics from "expo-haptics";
 import { Redirect } from "expo-router";
+import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppState, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import {
+  AppState,
+  KeyboardAvoidingView,
+  Linking,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 
@@ -16,11 +29,12 @@ import { PairScanner } from "../components/PairScanner";
 import { Button, MementoMark, Note } from "../components/ui";
 import { describeError, fetchWithTimeout } from "../lib/api";
 import { logMobileDiagIfUnexpected } from "../lib/diag-log";
-import { DEFAULT_SERVER, useSession } from "../lib/session";
+import { DEFAULT_SERVER, loadPersistedThemeSnapshot, useSession } from "../lib/session";
 import { hideSplashOnce } from "../lib/splash";
-import { radius, useTheme } from "../lib/theme";
+import { getTheme, radius, useTheme } from "../lib/theme";
 
 const PASSCODE_FONT_FAMILY = Platform.select({ ios: "Menlo", android: "monospace", default: "monospace" });
+const IOS_CONTINUOUS = Platform.OS === "ios" ? ({ borderCurve: "continuous" } as const) : {};
 
 function WechatMark({ size = 18, color }: { size?: number; color: string }) {
   return (
@@ -30,18 +44,36 @@ function WechatMark({ size = 18, color }: { size?: number; color: string }) {
   );
 }
 
+type FocusField = "email" | "password" | "pair" | "server" | null;
+
 export default function LoginScreen() {
-  const t = useTheme();
+  const osTheme = useTheme();
+  const [persistedDark, setPersistedDark] = useState<boolean | null>(null);
   const { token, signIn, signInWithToken, pairFromUrl, pairingBusy, pairingError, server: savedServer, standaloneProfile } = useSession();
   const [server, setServer] = useState(savedServer || DEFAULT_SERVER);
   const [authTab, setAuthTab] = useState<"wechat" | "password" | "desktop">(standaloneProfile ? "desktop" : "wechat");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [focusedField, setFocusedField] = useState<FocusField>(null);
   const [pairInput, setPairInput] = useState("");
   const [scanning, setScanning] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showServer, setShowServer] = useState(false);
+
+  // Sync user's manual light/dark preference persisted by WebView so login never flashes the wrong OS palette.
+  useEffect(() => {
+    let cancelled = false;
+    void loadPersistedThemeSnapshot().then((snap) => {
+      if (!cancelled && snap) setPersistedDark(snap.dark);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const t = persistedDark === null ? osTheme : getTheme(persistedDark ? "dark" : "light");
 
   // WeChat login state
   const [ticket, setTicket] = useState<string>("");
@@ -155,6 +187,7 @@ export default function LoginScreen() {
 
   const copyToClipboard = useCallback(async (textToCopy: string, andOpenWeChat = false) => {
     if (!textToCopy) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
     try {
       await Clipboard.setStringAsync(textToCopy);
       setCopied(true);
@@ -172,6 +205,13 @@ export default function LoginScreen() {
 
   const handleOpenWeChat = () => {
     void copyToClipboard(ticket, true);
+  };
+
+  const selectAuthTab = (tab: "wechat" | "desktop" | "password") => {
+    if (tab !== authTab) {
+      void Haptics.selectionAsync().catch(() => undefined);
+      setAuthTab(tab);
+    }
   };
 
   if (token) return <Redirect href="/" />;
@@ -217,14 +257,39 @@ export default function LoginScreen() {
     }
   };
 
-  const field = { fontSize: 16, minHeight: 48, color: t.fg1, backgroundColor: t.surface, borderRadius: radius.control, borderWidth: 1, borderColor: t.borderStrong, paddingHorizontal: 14, paddingVertical: 13 } as const;
+  const inputStyle = (name: FocusField) => {
+    const focused = focusedField === name;
+    return {
+      fontSize: 16,
+      minHeight: 48,
+      color: t.fg1,
+      backgroundColor: t.surface,
+      borderRadius: radius.control,
+      ...IOS_CONTINUOUS,
+      borderWidth: focused ? 1.5 : StyleSheet.hairlineWidth,
+      borderColor: focused ? t.accentPrimary : t.borderStrong,
+      paddingHorizontal: 14,
+      paddingVertical: 13,
+    } as const;
+  };
 
+  const groupedCardStyle = {
+    backgroundColor: t.surface,
+    borderRadius: radius.card,
+    ...IOS_CONTINUOUS,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: t.border,
+    ...t.shadows.card,
+  } as const;
+
+  const segmentTrackBg = t.scheme === "dark" ? t.surface : "rgba(0, 0, 0, 0.055)";
   const minutes = Math.floor(countdown / 60);
   const seconds = countdown % 60;
   const timeFormatted = `${minutes}:${seconds < 10 ? "0" : ""}${seconds}`;
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: t.bgGrouped }}>
+      <StatusBar style={t.scheme === "dark" ? "light" : "dark"} />
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
         <ScrollView
           keyboardShouldPersistTaps="handled"
@@ -232,25 +297,46 @@ export default function LoginScreen() {
           contentContainerStyle={{ flexGrow: 1, justifyContent: "center", paddingVertical: 28, paddingHorizontal: 18 }}
         >
           <View style={{ alignItems: "center", marginBottom: 24, gap: 8 }}>
-            <MementoMark size={52} />
-            <Text style={{ fontSize: 24, fontWeight: "700", color: t.fg1, letterSpacing: -0.5 }}>Memento</Text>
+            <View
+              style={{
+                borderRadius: 12,
+                shadowColor: t.shadowColor,
+                shadowOffset: { width: 0, height: 6 },
+                shadowOpacity: t.scheme === "dark" ? 0.42 : 0.16,
+                shadowRadius: 14,
+                elevation: 6,
+              }}
+            >
+              <MementoMark size={56} />
+            </View>
+            <Text style={{ fontSize: 24, fontWeight: "700", color: t.fg1, letterSpacing: -0.5, marginTop: 2 }}>Memento</Text>
             <Text style={{ fontSize: 14, color: t.fg3 }}>连接设备，继续上次的对话</Text>
           </View>
 
           <View style={{ width: "100%", maxWidth: 400, alignSelf: "center" }}>
-            {(error || pairingError) && <Note>{error || pairingError}</Note>}
+            {(error || pairingError) && <Note theme={t}>{error || pairingError}</Note>}
             {standaloneProfile && !error && !pairingError && (
-              <Note tone="info">已保留「{standaloneProfile.deviceName}」的单机配对信息，登录凭据已过期，请重新扫码配对或切换账号登录</Note>
+              <Note tone="info" theme={t}>已保留「{standaloneProfile.deviceName}」的单机配对信息，登录凭据已过期，请重新扫码配对或切换账号登录</Note>
             )}
           </View>
 
           <View style={{ width: "100%", maxWidth: 400, alignSelf: "center", gap: 14 }}>
-            {/* Tab Switcher */}
-            <View style={{ flexDirection: "row", backgroundColor: t.surfaceMute, borderRadius: radius.control, padding: 3, borderWidth: 1, borderColor: t.border }}>
+            {/* Segmented Tab Switcher */}
+            <View
+              style={{
+                flexDirection: "row",
+                backgroundColor: segmentTrackBg,
+                borderRadius: radius.control + 2,
+                ...IOS_CONTINUOUS,
+                padding: 3,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: t.border,
+              }}
+            >
               <Pressable
                 accessibilityRole="tab"
                 accessibilityState={{ selected: authTab === "wechat" }}
-                onPress={() => setAuthTab("wechat")}
+                onPress={() => selectAuthTab("wechat")}
                 style={{
                   flex: 1,
                   flexDirection: "row",
@@ -259,11 +345,13 @@ export default function LoginScreen() {
                   gap: 5,
                   paddingVertical: 10,
                   minHeight: 44,
-                  borderRadius: radius.control - 2,
-                  backgroundColor: authTab === "wechat" ? t.surface : "transparent",
+                  borderRadius: radius.control - 1,
+                  ...IOS_CONTINUOUS,
+                  backgroundColor: authTab === "wechat" ? t.surfaceControl : "transparent",
+                  ...(authTab === "wechat" ? t.shadows.control : {}),
                 }}
               >
-                <WechatMark size={15} color={authTab === "wechat" ? t.wechat : t.fg3} />
+                <WechatMark size={15} color={authTab === "wechat" ? t.wechatFg : t.fg3} />
                 <Text style={{ flexShrink: 1, textAlign: "center", fontSize: 13, fontWeight: authTab === "wechat" ? "600" : "500", color: authTab === "wechat" ? t.fg1 : t.fg3 }}>
                   微信登录
                 </Text>
@@ -271,15 +359,17 @@ export default function LoginScreen() {
               <Pressable
                 accessibilityRole="tab"
                 accessibilityState={{ selected: authTab === "desktop" }}
-                onPress={() => setAuthTab("desktop")}
+                onPress={() => selectAuthTab("desktop")}
                 style={{
                   flex: 1,
                   alignItems: "center",
                   justifyContent: "center",
                   paddingVertical: 10,
                   minHeight: 44,
-                  borderRadius: radius.control - 2,
-                  backgroundColor: authTab === "desktop" ? t.surface : "transparent",
+                  borderRadius: radius.control - 1,
+                  ...IOS_CONTINUOUS,
+                  backgroundColor: authTab === "desktop" ? t.surfaceControl : "transparent",
+                  ...(authTab === "desktop" ? t.shadows.control : {}),
                 }}
               >
                 <Text style={{ flexShrink: 1, textAlign: "center", fontSize: 13, fontWeight: authTab === "desktop" ? "600" : "500", color: authTab === "desktop" ? t.fg1 : t.fg3 }}>
@@ -289,15 +379,17 @@ export default function LoginScreen() {
               <Pressable
                 accessibilityRole="tab"
                 accessibilityState={{ selected: authTab === "password" }}
-                onPress={() => setAuthTab("password")}
+                onPress={() => selectAuthTab("password")}
                 style={{
                   flex: 1,
                   alignItems: "center",
                   justifyContent: "center",
                   paddingVertical: 10,
                   minHeight: 44,
-                  borderRadius: radius.control - 2,
-                  backgroundColor: authTab === "password" ? t.surface : "transparent",
+                  borderRadius: radius.control - 1,
+                  ...IOS_CONTINUOUS,
+                  backgroundColor: authTab === "password" ? t.surfaceControl : "transparent",
+                  ...(authTab === "password" ? t.shadows.control : {}),
                 }}
               >
                 <Text style={{ flexShrink: 1, textAlign: "center", fontSize: 13, fontWeight: authTab === "password" ? "600" : "500", color: authTab === "password" ? t.fg1 : t.fg3 }}>
@@ -313,14 +405,14 @@ export default function LoginScreen() {
                 <Pressable
                   onPress={() => void copyToClipboard(ticket)}
                   style={({ pressed }) => ({
-                    backgroundColor: t.surface,
-                    borderWidth: 1,
+                    ...groupedCardStyle,
+                    borderWidth: copied ? 1.5 : StyleSheet.hairlineWidth,
                     borderColor: copied ? t.wechatBorder : t.borderStrong,
-                    borderRadius: radius.card,
                     padding: 18,
                     alignItems: "center",
                     gap: 8,
-                    opacity: pressed ? 0.85 : 1,
+                    opacity: pressed ? 0.88 : 1,
+                    transform: [{ scale: pressed ? 0.99 : 1 }],
                   })}
                 >
                   <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", width: "100%" }}>
@@ -356,7 +448,7 @@ export default function LoginScreen() {
                   </Text>
 
                   {ticketStatus === "expired" && (
-                    <Button variant="ghost" small onPress={fetchNewTicket}>
+                    <Button theme={t} variant="ghost" small onPress={fetchNewTicket}>
                       口令已过期，点击刷新
                     </Button>
                   )}
@@ -366,16 +458,22 @@ export default function LoginScreen() {
                 {ticketStatus === "pending" && (
                   <View style={{ gap: 8 }}>
                     <Pressable
+                      accessibilityRole="button"
                       onPress={handleOpenWeChat}
                       style={({ pressed }) => ({
                         flexDirection: "row",
                         alignItems: "center",
                         justifyContent: "center",
                         gap: 8,
+                        minHeight: 48,
                         backgroundColor: t.wechat,
                         borderRadius: radius.control,
-                        paddingVertical: 13,
-                        opacity: pressed ? 0.85 : 1,
+                        ...IOS_CONTINUOUS,
+                        paddingHorizontal: 16,
+                        paddingVertical: 12,
+                        opacity: pressed ? 0.86 : 1,
+                        transform: [{ scale: pressed ? 0.985 : 1 }],
+                        ...t.shadows.control,
                       })}
                     >
                       <WechatMark size={20} color={t.onWechat} />
@@ -401,7 +499,7 @@ export default function LoginScreen() {
                 )}
 
                 {/* Guide steps */}
-                <View style={{ backgroundColor: t.surface, borderRadius: radius.control, padding: 14, borderWidth: 1, borderColor: t.border, gap: 8 }}>
+                <View style={{ ...groupedCardStyle, padding: 14, gap: 8 }}>
                   <Text style={{ fontSize: 12, color: t.fg2, lineHeight: 18 }}>
                     1) 微信关注公众号「<Text style={{ fontWeight: "700", color: t.fg1 }}>深度部署</Text>」
                   </Text>
@@ -416,7 +514,7 @@ export default function LoginScreen() {
             ) : authTab === "desktop" ? (
               /* Standalone Desktop Pairing Tab */
               <View style={{ gap: 12 }}>
-                <View style={{ backgroundColor: t.surface, borderRadius: radius.card, padding: 16, borderWidth: 1, borderColor: t.borderStrong, gap: 8 }}>
+                <View style={{ ...groupedCardStyle, padding: 16, gap: 8 }}>
                   <Text style={{ fontSize: 14, fontWeight: "700", color: t.fg1 }}>免建服直连你的电脑</Text>
                   <Text style={{ fontSize: 12.5, color: t.fg2, lineHeight: 19 }}>
                     1) 电脑端 Memento 点头像打开用户菜单，选「连接手机 App」，屏幕上会出现二维码{"\n"}
@@ -425,49 +523,118 @@ export default function LoginScreen() {
                   </Text>
                 </View>
 
-                <Button icon="scan" onPress={() => setScanning(true)} busy={busy || pairingBusy}>
+                <Button theme={t} icon="scan" onPress={() => setScanning(true)} busy={busy || pairingBusy}>
                   扫码连接电脑
                 </Button>
 
-                <Button variant="soft" onPress={() => void pasteAndPair()} disabled={busy || pairingBusy}>
+                <Button theme={t} variant="soft" onPress={() => void pasteAndPair()} disabled={busy || pairingBusy}>
                   从剪贴板粘贴配对链接
                 </Button>
 
                 <TextInput
-                  accessibilityLabel="桌面配对链接" value={pairInput}
+                  accessibilityLabel="桌面配对链接"
+                  value={pairInput}
                   onChangeText={setPairInput}
+                  onFocus={() => setFocusedField("pair")}
+                  onBlur={() => setFocusedField((prev) => (prev === "pair" ? null : prev))}
                   placeholder="或手动粘贴 memento://pair?v=1&..."
                   placeholderTextColor={t.fg4}
                   autoCapitalize="none"
                   autoCorrect={false}
-                  style={field}
+                  style={inputStyle("pair")}
                 />
                 {pairInput.trim().length > 0 && (
-                  <Button variant="ghost" onPress={() => void submitPair()} busy={busy || pairingBusy}>
+                  <Button theme={t} variant="ghost" onPress={() => void submitPair()} busy={busy || pairingBusy}>
                     使用上方链接连接桌面
                   </Button>
                 )}
               </View>
             ) : (
               /* Password Login Tab Content */
-              <View style={{ gap: 10 }}>
-                <TextInput accessibilityLabel="邮箱" value={email} onChangeText={setEmail} placeholder="邮箱" placeholderTextColor={t.fg4} autoCapitalize="none" keyboardType="email-address" autoComplete="email" style={field} />
-                <TextInput accessibilityLabel="密码" value={password} onChangeText={setPassword} placeholder="密码" placeholderTextColor={t.fg4} secureTextEntry autoComplete="password" onSubmitEditing={submit} style={field} />
-                <Button onPress={submit} busy={busy} disabled={!email.trim() || !password}>
+              <View style={{ ...groupedCardStyle, padding: 16, gap: 12 }}>
+                <TextInput
+                  accessibilityLabel="邮箱"
+                  value={email}
+                  onChangeText={setEmail}
+                  onFocus={() => setFocusedField("email")}
+                  onBlur={() => setFocusedField((prev) => (prev === "email" ? null : prev))}
+                  placeholder="邮箱"
+                  placeholderTextColor={t.fg4}
+                  autoCapitalize="none"
+                  keyboardType="email-address"
+                  autoComplete="email"
+                  style={inputStyle("email")}
+                />
+                <View style={{ position: "relative", justifyContent: "center" }}>
+                  <TextInput
+                    accessibilityLabel="密码"
+                    value={password}
+                    onChangeText={setPassword}
+                    onFocus={() => setFocusedField("password")}
+                    onBlur={() => setFocusedField((prev) => (prev === "password" ? null : prev))}
+                    placeholder="密码"
+                    placeholderTextColor={t.fg4}
+                    secureTextEntry={!showPassword}
+                    autoComplete="password"
+                    onSubmitEditing={submit}
+                    style={[inputStyle("password"), { paddingRight: 46 }]}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={showPassword ? "隐藏密码" : "显示密码"}
+                    onPress={() => {
+                      void Haptics.selectionAsync().catch(() => undefined);
+                      setShowPassword((v) => !v);
+                    }}
+                    hitSlop={8}
+                    style={({ pressed }) => ({
+                      position: "absolute",
+                      right: 10,
+                      width: 34,
+                      height: 34,
+                      borderRadius: 17,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      opacity: pressed ? 0.6 : 1,
+                    })}
+                  >
+                    <Icon name={showPassword ? "eye_off" : "eye"} size={18} color={t.fg3} />
+                  </Pressable>
+                </View>
+                <Button theme={t} onPress={submit} busy={busy} disabled={!email.trim() || !password}>
                   登录
                 </Button>
               </View>
             )}
 
             {showServer && (
-              <TextInput accessibilityLabel="服务器地址" value={server} onChangeText={setServer} placeholder={DEFAULT_SERVER} placeholderTextColor={t.fg4} autoCapitalize="none" keyboardType="url" style={field} />
+              <TextInput
+                accessibilityLabel="服务器地址"
+                value={server}
+                onChangeText={setServer}
+                onFocus={() => setFocusedField("server")}
+                onBlur={() => setFocusedField((prev) => (prev === "server" ? null : prev))}
+                placeholder={DEFAULT_SERVER}
+                placeholderTextColor={t.fg4}
+                autoCapitalize="none"
+                keyboardType="url"
+                style={inputStyle("server")}
+              />
             )}
 
             <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 16 }}>
               <Text accessibilityRole="link" onPress={() => void Linking.openURL(`${baseServer}/auth/register`)} style={{ paddingVertical: 12, fontSize: 14, color: t.accent }}>
                 注册账号
               </Text>
-              <Text accessibilityRole="button" accessibilityState={{ expanded: showServer }} onPress={() => setShowServer((v) => !v)} style={{ paddingVertical: 12, fontSize: 14, color: t.fg3 }}>
+              <Text
+                accessibilityRole="button"
+                accessibilityState={{ expanded: showServer }}
+                onPress={() => {
+                  void Haptics.selectionAsync().catch(() => undefined);
+                  setShowServer((v) => !v);
+                }}
+                style={{ paddingVertical: 12, fontSize: 14, color: t.fg3 }}
+              >
                 {showServer ? "收起服务器地址" : "自建服务器？"}
               </Text>
             </View>

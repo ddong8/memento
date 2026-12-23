@@ -176,7 +176,7 @@ export default function AiContextBar({
                 cursor: isCompacting || streaming ? "default" : "pointer",
                 opacity: isCompacting || streaming ? 0.6 : 1,
                 whiteSpace: "nowrap",
-                transition: "all 0.15s ease",
+                transition: "background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease",
               }}
             >
               <Icon name={isCompacting ? "refresh" : "zap"} size={11} className={isCompacting ? "animate-spin" : undefined} />

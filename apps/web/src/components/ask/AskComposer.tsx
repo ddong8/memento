@@ -424,7 +424,7 @@ export const AskComposer = memo(
               type="button"
               onClick={onOpenFilePicker}
               aria-label={isZh ? "上传附件（图片、音频、视频、文档等）" : "Attach files (images, audio, video, documents)"}
-              className={`relative flex items-center justify-center w-9 h-9 sm:w-[42px] sm:h-[42px] shrink-0 box-border rounded-full border transition-[background-color,border-color,color,transform] duration-150 cursor-pointer active:scale-95 ${
+              className={`memento-touch-target relative flex items-center justify-center w-9 h-9 shrink-0 box-border rounded-full border transition-[background-color,border-color,color,transform] duration-150 cursor-pointer active:scale-95 ${
                 totalAttachments > 0
                   ? "bg-[var(--aurora-chip)] border-[var(--aurora-border-strong)] text-[var(--aurora-fg1)] hover:bg-[var(--aurora-border)]"
                   : "bg-transparent border-transparent text-[var(--aurora-fg3)] hover:bg-[var(--aurora-chip)] hover:text-[var(--aurora-fg1)]"
@@ -469,7 +469,7 @@ export const AskComposer = memo(
                     }
                   : undefined
               }
-              className={`flex items-center justify-center w-9 h-9 sm:w-[42px] sm:h-[42px] shrink-0 box-border rounded-full border transition-[background-color,border-color,color,transform] duration-150 cursor-pointer active:scale-95 ${
+              className={`memento-touch-target flex items-center justify-center w-9 h-9 shrink-0 box-border rounded-full border transition-[background-color,border-color,color,transform] duration-150 cursor-pointer active:scale-95 ${
                 isRecordingVoice
                   ? "animate-pulse"
                   : "bg-transparent border-transparent text-[var(--aurora-fg3)] hover:bg-[var(--aurora-chip)] hover:text-[var(--aurora-fg1)]"
@@ -487,7 +487,7 @@ export const AskComposer = memo(
                 }}
                 disabled={!canSend}
                 aria-label={isZh ? "追问" : "Follow up"}
-                className={`inline-flex items-center justify-center w-9 h-9 rounded-full shrink-0 transition-[background-color,border-color,color,opacity,transform,box-shadow] duration-150 ${
+                className={`memento-touch-target inline-flex items-center justify-center w-9 h-9 rounded-full shrink-0 transition-[background-color,border-color,color,opacity,transform,box-shadow] duration-150 ${
                   canSend
                     ? "border border-transparent bg-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)] text-[var(--aurora-send-fg)] shadow-xs cursor-pointer active:scale-[0.94]"
                     : "border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg3)] opacity-85 cursor-not-allowed"
@@ -504,7 +504,7 @@ export const AskComposer = memo(
                   onStop();
                 }}
                 aria-label={stopLabel}
-                className="inline-flex h-9 w-9 sm:w-auto px-0 sm:px-3 items-center justify-center gap-1.5 rounded-full font-semibold text-xs transition-[background-color,transform] duration-150 active:scale-[0.94] cursor-pointer shrink-0"
+                className="memento-touch-target inline-flex h-9 w-9 sm:w-auto px-0 sm:px-3 items-center justify-center gap-1.5 rounded-full font-semibold text-xs transition-[background-color,transform] duration-150 active:scale-[0.94] cursor-pointer shrink-0"
                 style={{
                   background: "var(--aurora-danger-soft)",
                   border: "1px solid color-mix(in srgb, var(--aurora-danger) 38%, transparent)",
@@ -524,7 +524,7 @@ export const AskComposer = memo(
                 }}
                 aria-label={isUploadingAttachments ? (isZh ? "上传中…" : "Uploading…") : sendLabel}
                 disabled={!canSend}
-                className={`inline-flex items-center justify-center w-9 h-9 rounded-full shrink-0 border-0 transition-[background-color,opacity,transform,box-shadow] duration-150 ${
+                className={`memento-touch-target inline-flex items-center justify-center w-9 h-9 rounded-full shrink-0 border-0 transition-[background-color,opacity,transform,box-shadow] duration-150 ${
                   canSend
                     ? "bg-[var(--aurora-send-bg,#181C28)] hover:bg-[var(--aurora-send-bg-hover,#2A3042)] text-[var(--aurora-send-fg,#FFFFFF)] shadow-xs cursor-pointer active:scale-[0.94]"
                     : "bg-[var(--aurora-chip)] text-[var(--aurora-fg4)] opacity-70 cursor-not-allowed"

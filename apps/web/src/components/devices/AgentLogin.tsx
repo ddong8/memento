@@ -5,6 +5,8 @@ import { fmt, useI18n } from "@/lib/i18n";
 import { getApiBase, authFetch } from "@/lib/api-client";
 import { Icon, ToolGlyph } from "@/components/aurora/Icon";
 import { Btn, Glass, Skeleton } from "@/components/aurora/primitives";
+import { useDialogFocusTrap } from "@/lib/dialog-focus-trap";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 type AgentId = "claude" | "codex" | "agy";
@@ -49,6 +51,9 @@ export function AgentLoginModal({ device, onClose }: { device: { id: string; nam
   const [copied, setCopied] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const statesRef = useRef(states);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useMobileOverlay(true);
+  useDialogFocusTrap(dialogRef, true);
   useEffect(() => {
     statesRef.current = states;
   }, [states]);
@@ -100,6 +105,14 @@ export function AgentLoginModal({ device, onClose }: { device: { id: string; nam
     onClose();
   }, [device.id, onClose]);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) close();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [busy, close]);
+
   const start = async (agent: AgentId) => {
     setBusy(agent);
     setCodes((c) => ({ ...c, [agent]: "" }));
@@ -143,26 +156,27 @@ export function AgentLoginModal({ device, onClose }: { device: { id: string; nam
   return (
     <div
       onClick={() => !busy && close()}
+      className="memento-backdrop-scrim memento-fade-in fixed inset-0 z-[90] bg-black/55 flex items-center justify-center"
       style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 90,
-        background: "rgba(0, 0, 0, 0.56)",
-        backdropFilter: "blur(6px)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
         padding: "16px 16px calc(16px + var(--memento-tabbar-inset, 0px))",
       }}
     >
-      <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560, width: "100%", maxHeight: "min(90dvh, calc(100dvh - 32px - var(--memento-tabbar-inset, 0px)))", overflowY: "auto" }}>
-        <Glass padding={26} radius={22}>
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="agent-login-modal-title"
+        onClick={(e) => e.stopPropagation()}
+        style={{ maxWidth: 560, width: "100%", maxHeight: "min(90dvh, calc(100dvh - 32px - var(--memento-tabbar-inset, 0px)))", overflowY: "auto" }}
+      >
+        <Glass className="memento-pop-in memento-popover-solid" padding={24} radius={20}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-            <h3 style={{ margin: 0, fontSize: 17, fontWeight: 600, color: "var(--aurora-fg1)" }}>{t.devices.loginTitle}</h3>
+            <h3 id="agent-login-modal-title" style={{ margin: 0, fontSize: 17, fontWeight: 600, color: "var(--aurora-fg1)" }}>{t.devices.loginTitle}</h3>
             <button
+              type="button"
               onClick={() => !busy && close()}
               aria-label="Close"
-              style={{ background: "transparent", border: 0, cursor: "pointer", padding: 4, color: "var(--aurora-fg3)" }}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
             >
               <Icon name="close" size={16} />
             </button>

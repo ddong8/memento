@@ -144,7 +144,7 @@ export function AudioPlayer({ src, title, downloadUrl, className = "" }: AudioPl
           <button
             type="button"
             onClick={togglePlay}
-            className="w-10 h-10 rounded-full bg-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)] flex items-center justify-center text-[var(--aurora-send-fg)] shrink-0 shadow-md transition-all active:scale-95 cursor-pointer"
+            className="w-10 h-10 rounded-full bg-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)] flex items-center justify-center text-[var(--aurora-send-fg)] shrink-0 shadow-md transition-[background-color,transform] duration-150 active:scale-95 cursor-pointer"
             aria-label={isPlaying ? "暂停" : "播放"}
           >
             {isPlaying ? <Icon name="pause" size={16} /> : <Icon name="play" size={16} className="ml-0.5" />}

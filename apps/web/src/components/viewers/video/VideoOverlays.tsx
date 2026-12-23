@@ -93,12 +93,12 @@ export function VideoOverlays({
     <>
       {/* Shutter Flash Animation for Frame Capture */}
       {isCapturing && (
-        <div className="absolute inset-0 bg-white/75 pointer-events-none z-35 animate-out fade-out duration-300" />
+        <div className="memento-fade-in absolute inset-0 bg-white/75 pointer-events-none z-35" />
       )}
 
       {/* Breakpoint Resume Notice Banner */}
       {resumeNotice && (
-        <div className="absolute top-14 left-4 z-30 flex items-center gap-2 px-3 py-1.5 rounded-xl bg-black/85 border border-white/20 text-white text-xs backdrop-blur-md shadow-2xl animate-in fade-in slide-in-from-top-2 duration-300">
+        <div className="memento-pop-in absolute top-14 left-4 z-30 flex items-center gap-2 px-3 py-1.5 rounded-xl bg-black/85 border border-white/20 text-white text-xs backdrop-blur-md shadow-2xl">
           <span className="text-white font-medium">
             {fmt(vp.resumeNoticeText, { time: formatTime(resumeNotice.pos) })}
           </span>
@@ -126,7 +126,7 @@ export function VideoOverlays({
       {/* Center Flash Action Ripple Overlay */}
       {flashAction && (
         <div key={flashAction.id} className="absolute inset-0 flex items-center justify-center pointer-events-none z-30">
-          <div className="flex flex-col items-center justify-center min-w-[84px] px-3 py-3 rounded-2xl bg-black/80 border border-white/20 text-white backdrop-blur-md shadow-2xl animate-in zoom-in-75 fade-in duration-200">
+          <div className="memento-pop-in flex flex-col items-center justify-center min-w-[84px] px-3 py-3 rounded-2xl bg-black/80 border border-white/20 text-white backdrop-blur-md shadow-2xl">
             <Icon name={flashAction.icon} size={22} />
             <span className="text-[11px] font-medium tracking-wide mt-1.5 text-white/90 text-center whitespace-nowrap">
               {flashAction.label}

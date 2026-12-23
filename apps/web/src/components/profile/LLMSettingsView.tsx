@@ -283,7 +283,7 @@ export function LLMSettingsView() {
                 key={p.id}
                 type="button"
                 onClick={() => handleSelectPreset(p)}
-                className="p-3 rounded-xl text-left transition-all cursor-pointer flex flex-col justify-between"
+                className="p-3 rounded-xl text-left transition-[background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.98] cursor-pointer flex flex-col justify-between"
                 style={{
                   background: isSelected ? "var(--aurora-nav-active-bg)" : "var(--aurora-surface-solid)",
                   border: isSelected
@@ -328,7 +328,7 @@ export function LLMSettingsView() {
               value={baseUrl}
               onChange={(e) => setBaseUrl(e.target.value)}
               placeholder="例如 https://api.deepseek.com/v1 或 http://localhost:11434/v1"
-              className="w-full text-xs sm:text-sm px-3.5 py-2.5 rounded-xl border focus:outline-none transition-all font-mono"
+              className="w-full text-xs sm:text-sm px-3.5 py-2.5 rounded-xl border focus:outline-none transition-[border-color,box-shadow] duration-150 font-mono"
               style={{
                 background: "var(--aurora-bg)",
                 borderColor: "var(--aurora-border)",
@@ -358,7 +358,7 @@ export function LLMSettingsView() {
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
                 placeholder={maskedKey ? "保持掩码不填则不更改现有密钥" : "sk-..."}
-                className="w-full text-xs sm:text-sm px-3.5 py-2.5 pr-20 rounded-xl border focus:outline-none transition-all font-mono"
+                className="w-full text-xs sm:text-sm px-3.5 py-2.5 pr-20 rounded-xl border focus:outline-none transition-[border-color,box-shadow] duration-150 font-mono"
                 style={{
                   background: "var(--aurora-bg)",
                   borderColor: "var(--aurora-border)",
@@ -407,7 +407,7 @@ export function LLMSettingsView() {
                 value={primaryModel}
                 onChange={(e) => setPrimaryModel(e.target.value)}
                 placeholder="例如 deepseek-chat 或 glm-5.3"
-                className="w-full text-xs sm:text-sm px-3.5 py-2.5 rounded-xl border focus:outline-none transition-all font-mono"
+                className="w-full text-xs sm:text-sm px-3.5 py-2.5 rounded-xl border focus:outline-none transition-[border-color,box-shadow] duration-150 font-mono"
                 style={{
                   background: "var(--aurora-bg)",
                   borderColor: "var(--aurora-border)",
@@ -420,7 +420,7 @@ export function LLMSettingsView() {
                     key={m}
                     type="button"
                     onClick={() => setPrimaryModel(m)}
-                    className="text-[10px] px-2 py-0.5 rounded-md border hover:text-[var(--aurora-fg1)] cursor-pointer transition-all"
+                    className="text-[10px] px-2 py-0.5 rounded-md border hover:text-[var(--aurora-fg1)] cursor-pointer transition-[background-color,border-color,color] duration-150"
                     style={{
                       background: primaryModel === m ? "var(--aurora-nav-active-bg)" : "transparent",
                       borderColor: primaryModel === m ? "var(--aurora-border-strong)" : "var(--aurora-border)",
@@ -447,7 +447,7 @@ export function LLMSettingsView() {
                 value={backgroundModel}
                 onChange={(e) => setBackgroundModel(e.target.value)}
                 placeholder="例如 deepseek-v4.1-flash 或通义千问极速版"
-                className="w-full text-xs sm:text-sm px-3.5 py-2.5 rounded-xl border focus:outline-none transition-all font-mono"
+                className="w-full text-xs sm:text-sm px-3.5 py-2.5 rounded-xl border focus:outline-none transition-[border-color,box-shadow] duration-150 font-mono"
                 style={{
                   background: "var(--aurora-bg)",
                   borderColor: "var(--aurora-border)",
@@ -469,7 +469,7 @@ export function LLMSettingsView() {
                 value={fallbackModel}
                 onChange={(e) => setFallbackModel(e.target.value)}
                 placeholder="例如 deepseek-reasoner 或 qwen-max"
-                className="w-full text-xs sm:text-sm px-3.5 py-2.5 rounded-xl border focus:outline-none transition-all font-mono"
+                className="w-full text-xs sm:text-sm px-3.5 py-2.5 rounded-xl border focus:outline-none transition-[border-color,box-shadow] duration-150 font-mono"
                 style={{
                   background: "var(--aurora-bg)",
                   borderColor: "var(--aurora-border)",
@@ -557,7 +557,7 @@ export function LLMSettingsView() {
               type="button"
               onClick={handleTestConnection}
               disabled={testing}
-              className="px-4 py-2 rounded-xl text-xs font-medium cursor-pointer transition-all flex items-center justify-center gap-1.5 active:scale-95"
+              className="px-4 py-2 rounded-xl text-xs font-medium cursor-pointer transition-[background-color,border-color,color,transform] duration-150 flex items-center justify-center gap-1.5 active:scale-95"
               style={{
                 background: testing ? "var(--aurora-chip)" : "var(--aurora-nav-active-bg)",
                 color: testing ? "var(--aurora-fg4)" : "var(--aurora-fg1)",
@@ -624,7 +624,7 @@ export function LLMSettingsView() {
 
         <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
           {saveSuccess && (
-            <span className="text-xs text-[var(--aurora-success)] font-medium flex items-center gap-1 animate-fadeIn">
+            <span className="text-xs text-[var(--aurora-success)] font-medium flex items-center gap-1 memento-fade-in">
               <Icon name="check" size={14} />
               大模型配置已生效
             </span>

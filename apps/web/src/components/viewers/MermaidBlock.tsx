@@ -412,7 +412,7 @@ export function MermaidBlock({ code, className }: MermaidBlockProps) {
         ) : (
           <div
             ref={containerRef}
-            className="p-4 sm:p-6 flex items-center justify-center min-h-[160px] overflow-x-auto bg-[var(--aurora-surface-mute)] select-none transition-all"
+            className="p-4 sm:p-6 flex items-center justify-center min-h-[160px] overflow-x-auto bg-[var(--aurora-surface-mute)] select-none transition-[background-color,opacity] duration-150"
           >
             {loading ? (
               <div className="flex flex-col items-center justify-center gap-2 text-xs text-[var(--aurora-fg3)] py-8">
@@ -437,7 +437,7 @@ export function MermaidBlock({ code, className }: MermaidBlockProps) {
       {/* Fullscreen Overlay Modal */}
       {isFullscreen && (
         <div
-          className="fixed inset-0 z-50 flex flex-col bg-black/85 backdrop-blur-md p-4 pb-[calc(1rem+var(--memento-tabbar-inset,0px))] sm:p-8 animate-in fade-in"
+          className="memento-backdrop-scrim memento-fade-in fixed inset-0 z-50 flex flex-col bg-black/85 p-4 pb-[calc(1rem+var(--memento-tabbar-inset,0px))] sm:p-8"
           onClick={() => setIsFullscreen(false)}
         >
           <div

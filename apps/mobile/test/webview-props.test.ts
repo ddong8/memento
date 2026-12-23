@@ -45,7 +45,7 @@ describe("web view props", () => {
     expect(NATIVE_SHELL_CSS).not.toContain("optimizeLegibility");
     expect(NATIVE_SHELL_CSS).not.toContain("-webkit-overflow-scrolling");
     expect(NATIVE_SHELL_CSS).toContain("overflow-x: clip !important");
-    expect(NATIVE_SHELL_CSS).toContain("scale: 0.975 !important");
+    expect(NATIVE_SHELL_CSS).not.toContain("scale: 0.975 !important");
     expect(NATIVE_SHELL_CSS).not.toMatch(/transform:\s*scale\(/);
     expect(NATIVE_SHELL_CSS).not.toContain("white-space: pre-wrap");
     expect(NATIVE_SHELL_CSS).toContain("max-width: 100vw !important");

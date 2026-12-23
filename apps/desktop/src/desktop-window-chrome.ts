@@ -7,6 +7,7 @@ import { logDesktopDiagIfUnexpected } from "./diag-log";
 import type { EmbeddedProcessHandle } from "./embedded-server";
 import {
   hasConfiguredServer,
+  normalizeDesktopSkin,
   normalizeWindowBounds,
   resolveWindowBackgroundColor,
   type ContextMenuTemplateEntry,
@@ -16,6 +17,8 @@ import {
 
 /** Fallback delay before revealing a hidden-at-construct window if ready-to-show never fires. */
 export const SHOW_WINDOW_FALLBACK_MS = 1_200;
+/** Tighter budget (< SHOW_WINDOW_FALLBACK_MS) so version-upgrade cache clearing never exposes an unpainted window. */
+export const CLEAR_CACHE_TIMEOUT_MS = 900;
 export const DEFAULT_WINDOW_WIDTH = 1280;
 export const DEFAULT_WINDOW_HEIGHT = 860;
 export const MIN_WINDOW_WIDTH = 380;
@@ -215,12 +218,38 @@ export function getWindowTitleBarWidth(w: BrowserWindow | undefined, fallbackWid
   return fallbackWidth ?? DEFAULT_WINDOW_WIDTH;
 }
 
-export function buildTitleBarOverlay(dark: boolean, width?: number): Electron.TitleBarOverlay {
+const TITLEBAR_SYMBOL_BY_SKIN: Record<DesktopSkin, { dark: string; light: string }> = {
+  aurora: { dark: "#F5F5F7", light: "#1D1D1F" },
+  arc: { dark: "#FAF8F5", light: "#1D1A16" },
+  baseline: { dark: "#F3FAF7", light: "#141F1B" },
+};
+
+export function buildTitleBarOverlay(
+  dark: boolean,
+  width?: number,
+  skin: DesktopSkin = "aurora",
+  forceLightSymbols = false,
+): Electron.TitleBarOverlay {
+  const resolvedSkin = normalizeDesktopSkin(skin);
+  const symbolColor = forceLightSymbols
+    ? "#F5F5F7"
+    : dark
+      ? TITLEBAR_SYMBOL_BY_SKIN[resolvedSkin].dark
+      : TITLEBAR_SYMBOL_BY_SKIN[resolvedSkin].light;
   return {
     color: "#00000000",
-    symbolColor: dark ? "#F5F6FA" : "#141824",
+    symbolColor,
     // The page's top bars are 48 px (44 px below its sm breakpoint) since 1d93ca89: the buttons match them
     height: (width ?? DEFAULT_WINDOW_WIDTH) < 640 ? 44 : 48,
+  };
+}
+
+export function resolveMacTrafficLightPosition(width?: number): Electron.Point {
+  // Web top bar is h-11 (44px) below 640px and h-12 (48px) at/above 640px;
+  // 12px macOS traffic lights center vertically at y=16 (44px bar) and y=18 (48px bar).
+  return {
+    x: 18,
+    y: (width ?? DEFAULT_WINDOW_WIDTH) < 640 ? 16 : 18,
   };
 }
 
@@ -274,14 +303,115 @@ export function applyWindowMaterialTo(
 export function updateWindowTitleBarOverlay(
   w: BrowserWindow | undefined,
   dark: boolean,
-  platform: NodeJS.Platform = process.platform,
+  platformOrOpts:
+    | NodeJS.Platform
+    | {
+        platform?: NodeJS.Platform;
+        skin?: DesktopSkin;
+        forceLightSymbols?: boolean;
+      } = process.platform,
+  skin?: DesktopSkin,
+  forceLightSymbols?: boolean,
 ): void {
-  if (platform !== "win32" || !w || w.isDestroyed()) return;
+  const opts =
+    typeof platformOrOpts === "string"
+      ? { platform: platformOrOpts, skin, forceLightSymbols }
+      : {
+          platform: platformOrOpts.platform ?? process.platform,
+          skin: platformOrOpts.skin ?? skin,
+          forceLightSymbols: platformOrOpts.forceLightSymbols ?? forceLightSymbols,
+        };
+  if (opts.platform !== "win32" || !w || w.isDestroyed()) return;
   try {
-    w.setTitleBarOverlay(buildTitleBarOverlay(dark, getWindowTitleBarWidth(w)));
+    w.setTitleBarOverlay(
+      buildTitleBarOverlay(dark, getWindowTitleBarWidth(w), opts.skin, Boolean(opts.forceLightSymbols)),
+    );
   } catch (err) {
     logDesktopDiagIfUnexpected("window_chrome.titlebar_overlay", err);
   }
+}
+
+export function updateMacTrafficLightPosition(
+  w: BrowserWindow | undefined,
+  platform: NodeJS.Platform = process.platform,
+): void {
+  if (platform !== "darwin" || !w || w.isDestroyed()) return;
+  try {
+    w.setWindowButtonPosition?.(resolveMacTrafficLightPosition(getWindowTitleBarWidth(w)));
+  } catch (err) {
+    logDesktopDiagIfUnexpected("window_chrome.traffic_light_position", err);
+  }
+}
+
+export function bindMacTrafficLightResize(
+  w: BrowserWindow,
+  platform: NodeJS.Platform = process.platform,
+): void {
+  if (platform !== "darwin") return;
+  const boundsW = !w.isDestroyed() && typeof w.getBounds === "function" ? w.getBounds().width : undefined;
+  const initialWidth =
+    typeof boundsW === "number" && Number.isFinite(boundsW) && boundsW > 0
+      ? Math.min(boundsW, getWindowTitleBarWidth(w, boundsW))
+      : getWindowTitleBarWidth(w);
+  let tall = initialWidth >= 640;
+  if (!tall) {
+    updateMacTrafficLightPosition(w, platform);
+  }
+  w.on("resize", () => {
+    const now = getWindowTitleBarWidth(w) >= 640;
+    if (now !== tall) {
+      tall = now;
+      updateMacTrafficLightPosition(w, platform);
+    }
+  });
+}
+
+/**
+ * Automatically resets `overlayDark` whenever the main frame starts navigating or finishes loading,
+ * so Windows titlebar symbols never stay stuck in light mode after leaving a full-screen dark viewer.
+ */
+export function bindOverlayDarkNavigationReset(w: BrowserWindow, onReset: () => void): () => void {
+  let disposed = false;
+  const wc = w.webContents;
+  if (!wc || wc.isDestroyed()) return () => {};
+
+  const handleStartNavigation = (
+    details: Partial<Electron.WebContentsDidStartNavigationEventParams>,
+    _url?: string,
+    _isInPlace?: boolean,
+    legacyIsMainFrame?: boolean,
+  ) => {
+    const isMainFrame =
+      typeof details?.isMainFrame === "boolean"
+        ? details.isMainFrame
+        : typeof legacyIsMainFrame === "boolean"
+          ? legacyIsMainFrame
+          : true;
+    if (isMainFrame) {
+      onReset();
+    }
+  };
+
+  const handleFinishLoad = () => {
+    onReset();
+  };
+
+  const unbind = () => {
+    if (disposed) return;
+    disposed = true;
+    if (!w.isDestroyed()) {
+      w.removeListener("closed", unbind);
+    }
+    if (!wc.isDestroyed()) {
+      wc.removeListener("did-start-navigation", handleStartNavigation);
+      wc.removeListener("did-finish-load", handleFinishLoad);
+    }
+  };
+
+  wc.on("did-start-navigation", handleStartNavigation);
+  wc.on("did-finish-load", handleFinishLoad);
+  w.once("closed", unbind);
+  return unbind;
 }
 
 export function bindMergedTitleBarResize(
@@ -492,8 +622,8 @@ export function buildMainWindowBaseOptions(opts: {
         }
       : {}),
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : MERGED_TITLE_BAR ? "hidden" : "default",
-    ...(MERGED_TITLE_BAR ? { titleBarOverlay: buildTitleBarOverlay(opts.dark, width) } : {}),
-    trafficLightPosition: process.platform === "darwin" ? { x: 18, y: 18 } : undefined,
+    ...(MERGED_TITLE_BAR ? { titleBarOverlay: buildTitleBarOverlay(opts.dark, width, opts.skin) } : {}),
+    trafficLightPosition: process.platform === "darwin" ? resolveMacTrafficLightPosition(width) : undefined,
     // Windows / Linux: the default File-Edit-View menu adds nothing to the web UI and its
     // bottom edge shows as a dark line under it. Hidden, it still answers Alt and its shortcuts.
     autoHideMenuBar: true,
@@ -509,7 +639,10 @@ export function buildMainWindowBaseOptions(opts: {
 }
 
 /** Clears HTTP & Service Worker static caches once on the first launch of a new app version (preserving login cookies/localStorage). */
-export async function clearWebCacheOnNewVersion(w: BrowserWindow | undefined, timeoutMs = 2_500): Promise<boolean> {
+export async function clearWebCacheOnNewVersion(
+  w: BrowserWindow | undefined,
+  timeoutMs = CLEAR_CACHE_TIMEOUT_MS,
+): Promise<boolean> {
   const marker = join(app.getPath("userData"), "cache-version");
   let last = "";
   try {

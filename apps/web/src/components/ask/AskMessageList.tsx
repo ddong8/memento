@@ -813,7 +813,7 @@ export function AskMessageList({
                     background: "var(--aurora-chip)",
                     border: "1px solid var(--aurora-border)",
                     cursor: "pointer",
-                    transition: "all 0.15s ease",
+                    transition: "background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease",
                   }}
                 >
                   <Icon name="clock" size={13} />
@@ -886,7 +886,7 @@ export function AskMessageList({
             isUserInteractingRef.current = false;
             chatScrollRef.current?.scrollTo({ top: chatScrollRef.current.scrollHeight, behavior: "smooth" });
           }}
-          className="absolute bottom-4 z-30 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold shadow-xl transition-all transform hover:scale-105 cursor-pointer"
+          className="absolute bottom-4 z-30 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold shadow-xl transition-[background-color,border-color,color,transform,opacity] duration-150 hover:scale-105 active:scale-95 cursor-pointer"
           style={{
             right: "var(--ask-gutter, 16px)",
             background: "var(--aurora-surface-solid)",

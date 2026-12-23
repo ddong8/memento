@@ -162,7 +162,7 @@ export function SharedConversationView({
                       key={c.id || i}
                       type="button"
                       onClick={() => setActiveIdx(i)}
-                      className={`memento-touch-target px-3 py-1.5 rounded-full text-[12.5px] font-medium shrink-0 cursor-pointer transition-[background-color,border-color,color] duration-150 flex items-center gap-1.5 border ${
+                      className={`memento-touch-target px-3 py-1.5 rounded-full text-[12.5px] font-medium shrink-0 cursor-pointer transition-[background-color,border-color,color,transform] duration-150 active:scale-95 flex items-center gap-1.5 border ${
                         active
                           ? "bg-[var(--aurora-accent-soft)] border-[var(--aurora-accent-border)] text-[var(--aurora-accent)] font-semibold"
                           : "bg-[var(--aurora-surface-mute)] border-transparent text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:border-[var(--aurora-border)]"
@@ -226,7 +226,7 @@ export function SharedConversationView({
                         key={c.id || i}
                         type="button"
                         onClick={() => setActiveIdx(i)}
-                        className={`text-left px-2.5 py-1.5 rounded-lg text-[12.5px] transition-[background-color,color] duration-150 flex items-center justify-between gap-2 cursor-pointer ${
+                        className={`text-left px-2.5 py-1.5 rounded-lg text-[12.5px] transition-[background-color,color,transform] duration-150 active:scale-95 flex items-center justify-between gap-2 cursor-pointer ${
                           active
                             ? "bg-[var(--aurora-nav-active-bg)] text-[var(--aurora-nav-active-fg)] font-semibold"
                             : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
@@ -260,7 +260,7 @@ export function SharedConversationView({
                       key={item.anchorId}
                       type="button"
                       onClick={() => jumpToAnchor(item.anchorId)}
-                      className={`-ml-px pl-3 py-1.5 text-left text-[12.5px] leading-[1.45] border-l-2 transition-[color,border-color] duration-150 flex items-baseline gap-1.5 cursor-pointer ${
+                      className={`-ml-px pl-3 py-1.5 text-left text-[12.5px] leading-[1.45] border-l-2 transition-[color,border-color,transform] duration-150 active:scale-95 flex items-baseline gap-1.5 cursor-pointer ${
                         isActive
                           ? "border-[var(--aurora-accent)] text-[var(--aurora-fg1)] font-medium"
                           : "border-transparent text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:border-[var(--aurora-border-strong)]"
@@ -374,7 +374,7 @@ function ConversationEditorialBlock({
             type="button"
             onClick={() => setOutlineOpen((v) => !v)}
             aria-expanded={outlineOpen}
-            className="w-full px-3.5 py-2.5 flex items-center justify-between text-[12.5px] font-medium text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]/60 transition-[background-color,color] duration-150 cursor-pointer"
+            className="w-full px-3.5 py-2.5 flex items-center justify-between text-[12.5px] font-medium text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]/60 transition-[background-color,color,transform] duration-150 active:scale-[0.985] cursor-pointer"
           >
             <span className="inline-flex items-center gap-2">
               <Icon name="book" size={14} />
@@ -393,7 +393,7 @@ function ConversationEditorialBlock({
                     el?.scrollIntoView({ behavior: "smooth", block: "start" });
                     setOutlineOpen(false);
                   }}
-                  className="text-left px-2.5 py-2 rounded-lg text-[13px] text-[var(--aurora-fg2)] hover:text-[var(--aurora-accent)] hover:bg-[var(--aurora-surface-solid)] transition-[background-color,color] duration-150 flex items-baseline gap-2 cursor-pointer"
+                  className="text-left px-2.5 py-2 rounded-lg text-[13px] text-[var(--aurora-fg2)] hover:text-[var(--aurora-accent)] hover:bg-[var(--aurora-surface-solid)] transition-[background-color,color,transform] duration-150 active:scale-95 flex items-baseline gap-2 cursor-pointer"
                 >
                   <span className="text-[11.5px] text-[var(--aurora-fg4)] shrink-0 [font-variant-numeric:tabular-nums]">
                     {i + 1})
@@ -435,7 +435,7 @@ function ConversationEditorialBlock({
                     <button
                       type="button"
                       onClick={() => void copyContent(turn.content, idx)}
-                      className="memento-share-no-print memento-touch-target inline-flex items-center gap-1 text-[12px] text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] transition-[background-color,color] duration-150 cursor-pointer px-2 py-1 -mr-1.5 rounded-lg hover:bg-[var(--aurora-chip)]"
+                      className="memento-share-no-print memento-touch-target inline-flex items-center gap-1 text-[12px] text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] transition-[background-color,color,transform] duration-150 active:scale-95 cursor-pointer px-2 py-1 -mr-1.5 rounded-lg hover:bg-[var(--aurora-chip)]"
                     >
                       <Icon name={copiedIndex === idx ? "check" : "copy"} size={12} />
                       <span>{copiedIndex === idx ? s.copiedShort : s.copyShort}</span>

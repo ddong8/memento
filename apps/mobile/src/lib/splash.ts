@@ -11,6 +11,11 @@ let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
  * or the app navigates to the native login screen. Call at module top level in `_layout.tsx`.
  */
 export function preventSplashAutoHide(): void {
+  try {
+    SplashScreen.setOptions?.({ duration: 280, fade: true });
+  } catch {
+    // Older native runtimes or minimal test mocks without setOptions fall back cleanly.
+  }
   void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 }
 

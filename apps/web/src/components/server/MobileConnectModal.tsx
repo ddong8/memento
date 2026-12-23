@@ -65,12 +65,10 @@ export default function MobileConnectModal({ initialOpen = false }: { initialOpe
     <div
       data-testid="mobile-connect-modal"
       data-no-drag=""
-      className="app-region-no-drag fixed inset-0 z-[9999] flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="app-region-no-drag memento-backdrop-scrim memento-fade-in fixed inset-0 z-[9999] flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={close}
       style={{
-        background: "rgba(10, 8, 24, 0.55)",
-        backdropFilter: "blur(10px)",
-        WebkitBackdropFilter: "blur(10px)",
+        background: "rgba(0, 0, 0, 0.55)",
         paddingBottom: "var(--memento-tabbar-inset, 0px)",
       }}
     >
@@ -80,7 +78,7 @@ export default function MobileConnectModal({ initialOpen = false }: { initialOpe
         aria-modal="true"
         aria-label="连接手机 App"
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-[520px] overflow-y-auto rounded-t-2xl sm:rounded-2xl"
+        className="memento-popover-solid memento-pop-in w-full sm:max-w-[520px] overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-[var(--aurora-border-strong)]"
         style={{
           maxHeight: "calc(100dvh - 16px - var(--memento-tabbar-inset, 0px))",
           paddingBottom: "env(safe-area-inset-bottom, 0px)",
@@ -107,7 +105,7 @@ export default function MobileConnectModal({ initialOpen = false }: { initialOpe
                 type="button"
                 onClick={close}
                 aria-label="关闭"
-                className="flex h-9 w-9 -mr-1.5 items-center justify-center rounded-lg text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
+                className="memento-touch-target flex h-9 w-9 -mr-1.5 items-center justify-center rounded-lg text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
                 style={{ background: "transparent", border: 0 }}
               >
                 <Icon name="close" size={16} />

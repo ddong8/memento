@@ -191,11 +191,33 @@ export default function ProjectsPage() {
 
       {!loaded ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3" aria-busy="true">
-          {Array.from({ length: 9 }, (_, i) => <Skeleton key={i} height={96} radius={18} />)}
+          {Array.from({ length: 9 }, (_, i) => (
+            <Skeleton key={i} height={96} style={{ borderRadius: "var(--aurora-radius-card)" }} />
+          ))}
         </div>
       ) : shown.length === 0 ? (
-        <Glass padding={40} radius={22} style={{ textAlign: "center" }}>
-          <p style={{ color: "var(--aurora-fg4)", fontSize: 13 }}>{t.projectPage.noProjects}</p>
+        <Glass
+          padding={40}
+          className="memento-fade-in"
+          style={{ textAlign: "center", borderRadius: "var(--aurora-radius-card)" }}
+        >
+          <div
+            style={{
+              width: 48,
+              height: 48,
+              borderRadius: 14,
+              margin: "0 auto 14px",
+              background: "var(--aurora-accent-soft)",
+              border: "1px solid color-mix(in srgb, var(--aurora-accent) 26%, transparent)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              color: "var(--aurora-accent)",
+            }}
+          >
+            <Icon name="folder" size={22} strokeWidth={2} />
+          </div>
+          <p style={{ color: "var(--aurora-fg3)", fontSize: 13, margin: 0 }}>{t.projectPage.noProjects}</p>
         </Glass>
       ) : (
         Object.entries(byTool).map(([toolId, toolProjects]) => (
@@ -208,7 +230,13 @@ export default function ProjectsPage() {
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
               {toolProjects.map((p) => (
-                <Glass key={p.id} hover padding={16} radius={18}>
+                <Glass
+                  key={p.id}
+                  hover
+                  padding={16}
+                  className="active:scale-[0.985]"
+                  style={{ borderRadius: "var(--aurora-radius-card)" }}
+                >
                   <Link href={`/projects/${p.id}`} style={{ textDecoration: "none" }}>
                     <div
                       style={{

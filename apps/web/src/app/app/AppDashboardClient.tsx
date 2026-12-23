@@ -225,7 +225,7 @@ export default function Dashboard() {
 
       {/* Ask AI Command Bar Card */}
       <div style={{ position: "relative", marginBottom: 16 }}>
-        <Glass padding="18px 20px" radius={16} hover style={{ overflow: "hidden", position: "relative" }}>
+        <Glass padding="18px 20px" radius={16} style={{ overflow: "hidden", position: "relative" }}>
           <div style={{ position: "relative" }}>
             <div className="flex items-center justify-between gap-4 mb-2.5">
               <div className="flex items-center gap-2.5">
@@ -346,7 +346,7 @@ export default function Dashboard() {
         {/* Left col */}
         <div className="lg:col-span-2 space-y-6">
           {/* 7-day activity bars */}
-          <Glass hover padding={20} radius={16}>
+          <Glass padding={20} radius={16}>
             <SectionLabel style={{ margin: "0 0 16px" }}>{t.dashboard.weeklyActivity}</SectionLabel>
             <div style={{ display: "flex", alignItems: "flex-end", gap: 8, height: 120 }}>
               {daily.map((d) => {
@@ -384,7 +384,7 @@ export default function Dashboard() {
                 const maxT = Math.max(...trend, 1);
                 return (
                   <Link key={tool.id} href={`/tools/${tool.id}`} style={{ textDecoration: "none" }}>
-                    <Glass hover padding={18} radius={16} accent={`hsla(${tg.h},80%,55%,0.25)`}>
+                    <Glass hover padding={18} radius={16} className="active:scale-[0.985]" accent={`hsla(${tg.h},80%,55%,0.25)`}>
                       <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 14 }}>
                         <ToolGlyph id={tool.id} size={36} />
                         <div style={{ flex: 1, minWidth: 0 }}>
@@ -450,7 +450,7 @@ export default function Dashboard() {
         <div className="space-y-6">
           <div>
             <SectionLabel>{t.dashboard.recentConversations}</SectionLabel>
-            <Glass hover padding={6} radius={16}>
+            <Glass padding={6} radius={16}>
               {recent_conversations.length === 0 ? (
                 <p style={{ padding: 14, fontSize: 13, color: "var(--aurora-fg4)" }}>{t.noData}</p>
               ) : (
@@ -473,7 +473,7 @@ export default function Dashboard() {
           {/* Devices */}
           <div>
             <SectionLabel>{t.nav.devices}</SectionLabel>
-            <Glass hover padding={6} radius={16}>
+            <Glass padding={6} radius={16}>
               {devices.length === 0 ? (
                 <p style={{ padding: 14, fontSize: 13, color: "var(--aurora-fg4)" }}>{t.devices.noDevices}</p>
               ) : (
@@ -607,12 +607,8 @@ function DashboardStatCard({ label, value, sub }: { label: string; value: number
   const num = typeof value === "number" ? value.toLocaleString() : value;
   return (
     <Glass
-      hover
       padding="15px 17px"
       radius={14}
-      style={{
-        boxShadow: "var(--aurora-rim-top), var(--aurora-card-shadow)",
-      }}
     >
       <p style={{ fontSize: 12, color: "var(--aurora-fg3)", marginBottom: 8, fontWeight: 500, letterSpacing: "-0.005em", lineHeight: 1.3 }}>
         {label}
@@ -633,7 +629,7 @@ function RecentRow({
   return (
     <Link
       href={href}
-      className="flex items-center gap-3 px-3 py-2.5 rounded-[10px] transition-colors duration-150 hover:bg-[var(--aurora-chip)]"
+      className="flex items-center gap-3 px-3 py-2.5 rounded-[10px] transition-[background-color,transform] duration-150 hover:bg-[var(--aurora-chip)] active:scale-[0.99]"
       style={{ textDecoration: "none" }}
     >
       <ToolGlyph id={toolId} size={28} />

@@ -83,7 +83,7 @@ function AppShellInner({
         <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
       </ErrorBoundary>
       <div
-        className={`memento-main-pane transition-[margin-left] duration-200 ease-in-out ${collapsed ? "lg:ml-[68px]" : "lg:ml-60"} relative z-0 ${isAskRoute ? "h-full overflow-hidden" : isGroupedRoute ? "memento-grouped-main min-h-dvh" : ""}`}
+        className={`memento-main-pane transition-[margin-left] duration-200 ease-in-out ${collapsed ? "lg:ml-[84px]" : "lg:ml-60"} relative z-0 ${isAskRoute ? "h-full overflow-hidden" : isGroupedRoute ? "memento-grouped-main min-h-dvh" : ""}`}
       >
         <ErrorBoundary label="Header" variant="inline" className={isAskRoute ? "hidden" : "mx-3 mt-2"}>
           <Header onMenuToggle={() => setSidebarOpen((v) => !v)} className={isAskRoute ? "hidden" : "flex"} />
@@ -131,7 +131,7 @@ function BuildUpdatePill() {
       role="status"
       aria-live="polite"
       data-testid="build-update-pill"
-      className="fixed right-4 z-50 flex items-center gap-2.5 px-3.5 py-2 rounded-full border shadow-lg"
+      className="memento-popover-solid memento-pop-in fixed right-4 z-50 flex items-center gap-2.5 px-3.5 py-2 rounded-full border"
       style={{
         bottom: "calc(16px + max(env(safe-area-inset-bottom, 0px), var(--memento-tabbar-inset, 0px)))",
         background: "var(--aurora-surface-solid)",
@@ -174,6 +174,7 @@ function BuildUpdatePill() {
         type="button"
         aria-label={isEn ? "Dismiss" : "稍后"}
         onClick={() => setDismissed(true)}
+        className="memento-touch-target"
         style={{
           border: 0,
           background: "transparent",

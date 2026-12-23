@@ -136,7 +136,7 @@ export function MediaAttachmentCard({ url, title }: MediaAttachmentCardProps) {
               });
             })()
           }
-          className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#07C160]/12 hover:bg-[#07C160]/20 text-[#07C160] border border-[#07C160]/25 text-xs font-medium transition-all cursor-pointer shrink-0"
+          className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#07C160]/12 hover:bg-[#07C160]/20 text-[#07C160] border border-[#07C160]/25 text-xs font-medium transition-[background-color,border-color,color,transform] duration-150 active:scale-95 cursor-pointer shrink-0"
           aria-label={resolved.localPath ? "发给微信（复制真实文件，也可直接拖进微信）" : "发给微信 / 分享文件"}
         >
           <SiWechat className="w-3.5 h-3.5" />
@@ -147,7 +147,7 @@ export function MediaAttachmentCard({ url, title }: MediaAttachmentCardProps) {
           download={displayTitle}
           target="_blank"
           rel="noopener noreferrer"
-          className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)] text-[var(--aurora-send-fg)] text-xs font-medium transition-all shrink-0"
+          className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)] text-[var(--aurora-send-fg)] text-xs font-medium transition-[background-color,transform] duration-150 active:scale-95 shrink-0"
         >
           <Icon name="download" size={14} />
           <span>下载</span>

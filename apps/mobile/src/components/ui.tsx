@@ -1,5 +1,6 @@
+import * as Haptics from "expo-haptics";
 import type { ReactNode } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import Svg, { Defs, G, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 
 import { radius, useTheme, type Theme } from "../lib/theme";
@@ -69,9 +70,14 @@ export function Button({
         : variant === "ghost"
           ? t.fg2
           : t.accent;
+  const handlePress = () => {
+    if (disabled || busy) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+    onPress?.();
+  };
   return (
     <Pressable
-      onPress={onPress}
+      onPress={onPress ? handlePress : undefined}
       accessibilityRole="button"
       accessibilityState={{ disabled: !!disabled || !!busy, busy: !!busy }}
       disabled={disabled || busy}
@@ -82,13 +88,15 @@ export function Button({
         gap: 6,
         backgroundColor: bg,
         borderRadius: radius.control,
+        ...(Platform.OS === "ios" ? { borderCurve: "continuous" as const } : {}),
         paddingHorizontal: small ? 12 : 16,
         paddingVertical: small ? 8 : 12,
         minHeight: small ? 42 : 48,
         opacity: disabled ? 0.45 : pressed ? 0.84 : 1,
         transform: [{ scale: pressed && !disabled ? 0.985 : 1 }],
-        borderWidth: variant === "ghost" ? 1 : 0,
+        borderWidth: variant === "ghost" ? StyleSheet.hairlineWidth : 0,
         borderColor: t.borderStrong,
+        ...(variant === "primary" && !disabled ? t.shadows.control : {}),
       })}
     >
       {busy ? <ActivityIndicator size="small" color={fg} /> : icon ? <Icon name={icon} size={small ? 14 : 16} color={fg} /> : null}
@@ -107,7 +115,17 @@ export function Note({ children, tone = "danger", theme }: { children: ReactNode
         ? [t.warnSoft, t.warn, t.warnBorder]
         : [t.infoSoft, t.info, t.infoBorder];
   return (
-    <View style={{ backgroundColor: bg, borderColor: border, borderWidth: 1, borderRadius: radius.control, padding: 12, marginBottom: 12 }}>
+    <View
+      style={{
+        backgroundColor: bg,
+        borderColor: border,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderRadius: radius.control,
+        ...(Platform.OS === "ios" ? { borderCurve: "continuous" as const } : {}),
+        padding: 12,
+        marginBottom: 12,
+      }}
+    >
       <Text style={{ color: fg, fontSize: 13.5, lineHeight: 20 }}>{children}</Text>
     </View>
   );

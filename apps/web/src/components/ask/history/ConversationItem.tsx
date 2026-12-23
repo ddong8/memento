@@ -136,6 +136,8 @@ export const ConversationItem = memo(function ConversationItem({
     <div
       data-history-item={c.id}
       onFocus={() => onPrefetch?.(c.id)}
+      onMouseEnter={() => onPrefetch?.(c.id)}
+      onMouseLeave={() => cancelPrefetchConversationTurns(c.id)}
       onClick={() => {
         triggerHapticFeedback(12);
         if (isBatchMode) {
@@ -144,49 +146,21 @@ export const ConversationItem = memo(function ConversationItem({
           onSelect(c.id);
         }
       }}
+      className={`border cursor-pointer transition-[background-color,border-color,transform] duration-150 focus-visible:outline-2 focus-visible:outline-[var(--aurora-border-strong)] focus-visible:outline-offset-[-2px] active:scale-[0.99] ${
+        isSelected || isActive
+          ? "bg-[var(--aurora-nav-active-bg)] border-[var(--aurora-border-strong)]"
+          : isRunning
+          ? "bg-[color-mix(in_srgb,var(--aurora-success)_6%,transparent)] border-[color-mix(in_srgb,var(--aurora-success)_32%,transparent)] hover:bg-[color-mix(in_srgb,var(--aurora-success)_10%,transparent)] hover:border-[color-mix(in_srgb,var(--aurora-success)_48%,transparent)]"
+          : "bg-transparent border-[var(--aurora-border)] hover:bg-[var(--aurora-chip)] hover:border-[var(--aurora-border-strong)]"
+      }`}
       style={{
         padding: "10px 12px",
         borderRadius: 10,
-        background: isSelected || isActive
-          ? "var(--aurora-nav-active-bg)"
-          : isRunning
-          ? "color-mix(in srgb, var(--aurora-success) 6%, transparent)"
-          : "rgba(255, 255, 255, 0.02)",
-        border: "1px solid",
-        borderColor: isSelected || isActive
-          ? "var(--aurora-border-strong)"
-          : isRunning
-          ? "color-mix(in srgb, var(--aurora-success) 32%, transparent)"
-          : "var(--aurora-border)",
         boxShadow: "none",
-        cursor: "pointer",
-        transition: "background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease",
         display: "flex",
         flexDirection: editing ? "row" : "column",
         gap: editing ? 6 : 4,
         marginBottom: 2,
-      }}
-      onMouseEnter={(e) => {
-        onPrefetch?.(c.id);
-        if (!isActive && !isSelected) {
-          e.currentTarget.style.background = isRunning
-            ? "color-mix(in srgb, var(--aurora-success) 10%, transparent)"
-            : "var(--aurora-chip)";
-          e.currentTarget.style.borderColor = isRunning
-            ? "color-mix(in srgb, var(--aurora-success) 48%, transparent)"
-            : "var(--aurora-border-strong)";
-        }
-      }}
-      onMouseLeave={(e) => {
-        cancelPrefetchConversationTurns(c.id);
-        if (!isActive && !isSelected) {
-          e.currentTarget.style.background = isRunning
-            ? "color-mix(in srgb, var(--aurora-success) 6%, transparent)"
-            : "rgba(255, 255, 255, 0.02)";
-          e.currentTarget.style.borderColor = isRunning
-            ? "color-mix(in srgb, var(--aurora-success) 32%, transparent)"
-            : "var(--aurora-border)";
-        }
       }}
     >
       {editing ? (
@@ -225,18 +199,7 @@ export const ConversationItem = memo(function ConversationItem({
             type="button"
             onClick={handleSaveRename}
             aria-label={isZh ? "保存" : "Save"}
-            style={{
-              background: "transparent",
-              border: "none",
-              color: "var(--aurora-fg1)",
-              cursor: "pointer",
-              padding: 4,
-              minWidth: 28,
-              minHeight: 28,
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
+            className="memento-touch-target inline-flex items-center justify-center min-w-[28px] min-h-[28px] p-1 rounded-md bg-transparent border-0 text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-[background-color,color,transform] duration-150 active:scale-95 cursor-pointer"
           >
             <Icon name="check" size={14} />
           </button>
@@ -244,18 +207,7 @@ export const ConversationItem = memo(function ConversationItem({
             type="button"
             onClick={() => setEditing(false)}
             aria-label={isZh ? "取消" : "Cancel"}
-            style={{
-              background: "transparent",
-              border: "none",
-              color: "var(--aurora-fg4)",
-              cursor: "pointer",
-              padding: 4,
-              minWidth: 28,
-              minHeight: 28,
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
+            className="memento-touch-target inline-flex items-center justify-center min-w-[28px] min-h-[28px] p-1 rounded-md bg-transparent border-0 text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-[background-color,color,transform] duration-150 active:scale-95 cursor-pointer"
           >
             <Icon name="close" size={14} />
           </button>
@@ -376,20 +328,7 @@ export const ConversationItem = memo(function ConversationItem({
               }}
             >
               {isRunning ? (
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 3.5 }}>
-                  <span
-                    className="animate-spin"
-                    style={{
-                      width: 7,
-                      height: 7,
-                      borderRadius: "50%",
-                      border: "1.5px solid color-mix(in srgb, var(--aurora-success) 24%, transparent)",
-                      borderTopColor: "var(--aurora-success)",
-                      display: "inline-block",
-                    }}
-                  />
-                  <span>{isZh ? "执行中" : "Running"}</span>
-                </span>
+                <span>{isZh ? "执行中" : "Running"}</span>
               ) : (
                 <span>{dateStr}</span>
               )}
@@ -424,14 +363,13 @@ export const ConversationItem = memo(function ConversationItem({
                     display: "inline-flex",
                     alignItems: "center",
                     gap: 3,
-                    padding: "1px 5px",
-                    borderRadius: 4,
+                    padding: "1.5px 6px",
+                    borderRadius: 5,
                     background: "var(--aurora-chip)",
-                    border: "1px solid var(--aurora-border)",
                     color: "var(--aurora-fg2)",
-                    fontSize: 10,
+                    fontSize: 10.5,
                     fontWeight: 500,
-                    maxWidth: 100,
+                    maxWidth: 104,
                     overflow: "hidden",
                     textOverflow: "ellipsis",
                     whiteSpace: "nowrap",
@@ -450,14 +388,13 @@ export const ConversationItem = memo(function ConversationItem({
                     display: "inline-flex",
                     alignItems: "center",
                     gap: 3,
-                    padding: "1px 5px",
-                    borderRadius: 4,
+                    padding: "1.5px 6px",
+                    borderRadius: 5,
                     background: "var(--aurora-chip)",
-                    border: "1px solid var(--aurora-border)",
-                    fontSize: 10,
+                    fontSize: 10.5,
                     fontFamily: "var(--font-mono)",
                     color: "var(--aurora-fg3)",
-                    maxWidth: 110,
+                    maxWidth: 112,
                     overflow: "hidden",
                     textOverflow: "ellipsis",
                     whiteSpace: "nowrap",
@@ -473,13 +410,12 @@ export const ConversationItem = memo(function ConversationItem({
                     display: "inline-flex",
                     alignItems: "center",
                     gap: 3,
-                    padding: "1px 5px",
-                    borderRadius: 4,
+                    padding: "1.5px 6px",
+                    borderRadius: 5,
                     background: "var(--aurora-chip)",
-                    border: "1px solid var(--aurora-border)",
-                    fontSize: 10,
+                    fontSize: 10.5,
                     color: "var(--aurora-fg4)",
-                    maxWidth: 100,
+                    maxWidth: 104,
                     overflow: "hidden",
                     textOverflow: "ellipsis",
                     whiteSpace: "nowrap",
@@ -508,31 +444,9 @@ export const ConversationItem = memo(function ConversationItem({
                   onTogglePin(e, c.id, c.config?.pinned);
                 }}
                 aria-label={c.config?.pinned ? (isZh ? "取消置顶" : "Unpin") : (isZh ? "置顶会话" : "Pin to top")}
-                style={{
-                  background: "transparent",
-                  border: "none",
-                  color: c.config?.pinned ? "var(--aurora-warn)" : "var(--aurora-fg4)",
-                  cursor: "pointer",
-                  padding: 4,
-                  minWidth: 28,
-                  minHeight: 28,
-                  borderRadius: 6,
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  opacity: c.config?.pinned ? 1 : 0.65,
-                  transition: "color 0.15s ease, opacity 0.15s ease, background-color 0.15s ease",
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.color = "var(--aurora-warn)";
-                  e.currentTarget.style.opacity = "1";
-                  e.currentTarget.style.background = "var(--aurora-chip)";
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.color = c.config?.pinned ? "var(--aurora-warn)" : "var(--aurora-fg4)";
-                  e.currentTarget.style.opacity = c.config?.pinned ? "1" : "0.65";
-                  e.currentTarget.style.background = "transparent";
-                }}
+                className={`memento-touch-target bg-transparent border-0 p-1 min-w-[28px] min-h-[28px] rounded-md inline-flex items-center justify-center cursor-pointer transition-[color,opacity,background-color,transform] duration-150 active:scale-95 hover:text-[var(--aurora-warn)] hover:opacity-100 hover:bg-[var(--aurora-chip)] ${
+                  c.config?.pinned ? "text-[var(--aurora-warn)] opacity-100" : "text-[var(--aurora-fg4)] opacity-65"
+                }`}
               >
                 <Icon name="pin" size={12.5} />
               </button>
@@ -543,31 +457,7 @@ export const ConversationItem = memo(function ConversationItem({
                   onShare(c.id, c.title);
                 }}
                 aria-label={isZh ? "分享此会话" : "Share conversation"}
-                style={{
-                  background: "transparent",
-                  border: "none",
-                  color: "var(--aurora-fg4)",
-                  cursor: "pointer",
-                  padding: 4,
-                  minWidth: 28,
-                  minHeight: 28,
-                  borderRadius: 6,
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  opacity: 0.65,
-                  transition: "color 0.15s ease, opacity 0.15s ease, background-color 0.15s ease",
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.color = "var(--aurora-fg1)";
-                  e.currentTarget.style.opacity = "1";
-                  e.currentTarget.style.background = "var(--aurora-chip)";
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.color = "var(--aurora-fg4)";
-                  e.currentTarget.style.opacity = "0.65";
-                  e.currentTarget.style.background = "transparent";
-                }}
+                className="memento-touch-target bg-transparent border-0 p-1 min-w-[28px] min-h-[28px] rounded-md inline-flex items-center justify-center cursor-pointer text-[var(--aurora-fg4)] opacity-65 hover:text-[var(--aurora-fg1)] hover:opacity-100 hover:bg-[var(--aurora-chip)] transition-[color,opacity,background-color,transform] duration-150 active:scale-95"
               >
                 <Icon name="share" size={12.5} />
               </button>
@@ -579,31 +469,7 @@ export const ConversationItem = memo(function ConversationItem({
                   setEditTitle(sanitizeConversationTitle(c.title, ""));
                 }}
                 aria-label={isZh ? "重命名会话" : "Rename"}
-                style={{
-                  background: "transparent",
-                  border: "none",
-                  color: "var(--aurora-fg4)",
-                  cursor: "pointer",
-                  padding: 4,
-                  minWidth: 28,
-                  minHeight: 28,
-                  borderRadius: 6,
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  opacity: 0.65,
-                  transition: "color 0.15s ease, opacity 0.15s ease, background-color 0.15s ease",
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.color = "var(--aurora-fg1)";
-                  e.currentTarget.style.opacity = "1";
-                  e.currentTarget.style.background = "var(--aurora-chip)";
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.color = "var(--aurora-fg4)";
-                  e.currentTarget.style.opacity = "0.65";
-                  e.currentTarget.style.background = "transparent";
-                }}
+                className="memento-touch-target bg-transparent border-0 p-1 min-w-[28px] min-h-[28px] rounded-md inline-flex items-center justify-center cursor-pointer text-[var(--aurora-fg4)] opacity-65 hover:text-[var(--aurora-fg1)] hover:opacity-100 hover:bg-[var(--aurora-chip)] transition-[color,opacity,background-color,transform] duration-150 active:scale-95"
               >
                 <Icon name="edit" size={12.5} />
               </button>
@@ -611,31 +477,7 @@ export const ConversationItem = memo(function ConversationItem({
                 type="button"
                 onClick={(e) => onDelete(e, c.id)}
                 aria-label={t.ask.deleteConfirm}
-                style={{
-                  background: "transparent",
-                  border: "none",
-                  color: "var(--aurora-fg4)",
-                  cursor: "pointer",
-                  padding: 4,
-                  minWidth: 28,
-                  minHeight: 28,
-                  borderRadius: 6,
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  opacity: 0.65,
-                  transition: "color 0.15s ease, opacity 0.15s ease, background-color 0.15s ease",
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.color = "var(--aurora-danger)";
-                  e.currentTarget.style.opacity = "1";
-                  e.currentTarget.style.background = "var(--aurora-danger-soft)";
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.color = "var(--aurora-fg4)";
-                  e.currentTarget.style.opacity = "0.65";
-                  e.currentTarget.style.background = "transparent";
-                }}
+                className="memento-touch-target bg-transparent border-0 p-1 min-w-[28px] min-h-[28px] rounded-md inline-flex items-center justify-center cursor-pointer text-[var(--aurora-fg4)] opacity-65 hover:text-[var(--aurora-danger)] hover:opacity-100 hover:bg-[var(--aurora-danger-soft)] transition-[color,opacity,background-color,transform] duration-150 active:scale-95"
               >
                 <Icon name="trash" size={13} />
               </button>

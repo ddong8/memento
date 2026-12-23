@@ -217,9 +217,9 @@ export const ThinkingBlock = memo(function ThinkingBlock({
             <Icon
               name="zap"
               size={13.5}
+              className={isLive ? "animate-pulse" : undefined}
               style={{
                 color: isLive ? "var(--aurora-accent)" : "var(--aurora-warn)",
-                animation: isLive ? "pulse 1.5s infinite" : "none",
                 flexShrink: 0,
               }}
             />
@@ -652,7 +652,7 @@ export const UserBubble = memo(function UserBubble({
           // Clean neutral user message surface without loud purple tint, gradients or clipped corners
           background: "var(--aurora-user-bubble)",
           border: "1px solid var(--aurora-user-bubble-border)",
-          boxShadow: "var(--aurora-rim-top, none), var(--aurora-bubble-bevel)",
+          boxShadow: "var(--aurora-bubble-bevel)",
           color: "var(--aurora-fg1)",
           padding: "9px 14px",
           borderRadius: 16,
@@ -711,7 +711,7 @@ export const UserBubble = memo(function UserBubble({
               <button
                 type="button"
                 onClick={handleCopy}
-                className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center opacity-70 group-hover/user:opacity-100 transition-opacity text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] rounded-lg hover:bg-white/10 select-none shrink-0 cursor-pointer"
+                className="memento-touch-target inline-flex min-h-[32px] min-w-[32px] items-center justify-center opacity-70 group-hover/user:opacity-100 transition-[opacity,background-color,color,transform] duration-150 text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] rounded-lg hover:bg-[var(--aurora-chip)] active:scale-95 select-none shrink-0 cursor-pointer"
                 aria-label="复制提问"
               >
                 <Icon name={copied ? "check" : "copy"} size={13} style={{ color: copied ? "var(--aurora-success)" : undefined }} />
@@ -770,7 +770,7 @@ const FollowUpBubble = memo(function FollowUpBubble({
         style={{
           background: "var(--aurora-user-bubble)",
           border: "1px solid var(--aurora-user-bubble-border)",
-          boxShadow: "var(--aurora-rim-top, none), var(--aurora-bubble-bevel)",
+          boxShadow: "var(--aurora-bubble-bevel)",
           color: "var(--aurora-fg1)",
           padding: "9px 14px",
           borderRadius: 14,
@@ -850,7 +850,7 @@ const FollowUpBubble = memo(function FollowUpBubble({
             <button
               type="button"
               onClick={handleCopy}
-              className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center opacity-60 group-hover/followup:opacity-100 focus:opacity-100 transition-opacity text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] rounded-lg hover:bg-white/10 select-none shrink-0 cursor-pointer"
+              className="memento-touch-target inline-flex min-h-[32px] min-w-[32px] items-center justify-center opacity-60 group-hover/followup:opacity-100 focus:opacity-100 transition-[opacity,background-color,color,transform] duration-150 text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] rounded-lg hover:bg-[var(--aurora-chip)] active:scale-95 select-none shrink-0 cursor-pointer"
               aria-label={isZh ? "复制追问" : "Copy follow-up"}
             >
               <Icon name={copied ? "check" : "copy"} size={12.5} style={{ color: copied ? "var(--aurora-success)" : undefined }} />
@@ -1271,12 +1271,12 @@ export const AssistantBubble = memo(function AssistantBubble({
         !hasTools && !thinking && trailingFollowUps.length === 0 && (
           <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--aurora-fg4)", fontSize: 14, lineHeight: 1.625 }}>
             <span
+              className={isCurrentlyStreaming ? "animate-pulse" : undefined}
               style={{
                 width: 8,
                 height: 8,
                 borderRadius: "50%",
                 background: "var(--aurora-accent)",
-                animation: isCurrentlyStreaming ? "pulse 1s infinite" : "none",
               }}
             />
             {t.ask.thinking}

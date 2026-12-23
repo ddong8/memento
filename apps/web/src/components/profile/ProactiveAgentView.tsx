@@ -41,7 +41,7 @@ function TimePickerBadge({
   return (
     <div
       onClick={openPicker}
-      className="flex items-center justify-between px-3.5 py-2.5 rounded-xl cursor-pointer transition-all duration-200 group"
+      className="flex items-center justify-between px-3.5 py-2.5 rounded-xl cursor-pointer transition-[border-color,box-shadow,background-color] duration-200 group"
       style={{
         background: "var(--aurora-surface)",
         border: "1px solid var(--aurora-border)",
@@ -286,7 +286,7 @@ export function ProactiveAgentView() {
     <div className="space-y-6">
       {/* Overview Banner - Modern Executive Hero Card */}
       <Glass
-        className="p-6 relative overflow-hidden transition-all duration-300"
+        className="p-6 relative overflow-hidden transition-[border-color,box-shadow] duration-300"
         style={{
           borderRadius: 22,
           boxShadow: settings.enabled
@@ -315,7 +315,7 @@ export function ProactiveAgentView() {
                   justifyContent: "center",
                   color: settings.enabled ? "var(--aurora-fg1)" : "var(--aurora-fg3)",
                   flexShrink: 0,
-                  transition: "all 0.3s ease",
+                  transition: "background-color 300ms ease, border-color 300ms ease, color 300ms ease",
                 }}
               >
                 <Icon name="sparkles" size={22} />
@@ -369,7 +369,7 @@ export function ProactiveAgentView() {
             ]).map((tag, idx) => (
               <span
                 key={idx}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-all"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-[background-color,border-color,color] duration-150"
                 style={{
                   background: "var(--aurora-surface)",
                   border: "1px solid var(--aurora-border)",
@@ -416,7 +416,7 @@ export function ProactiveAgentView() {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* Morning Briefing Card */}
         <Glass
-          className="p-5 flex flex-col justify-between transition-all duration-300"
+          className="p-5 flex flex-col justify-between transition-[border-color,opacity,box-shadow] duration-300"
           style={{
             borderRadius: 18,
             border: settings.morning_brief_enabled
@@ -475,7 +475,7 @@ export function ProactiveAgentView() {
               type="button"
               onClick={handleTestBrief}
               disabled={testingBrief}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-all duration-200 cursor-pointer select-none"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-[background-color,border-color,color,transform] duration-200 active:scale-[0.98] cursor-pointer select-none"
               style={{
                 background: "var(--aurora-surface-solid)",
                 border: "1px solid color-mix(in srgb, var(--aurora-warn) 35%, var(--aurora-border))",
@@ -490,7 +490,7 @@ export function ProactiveAgentView() {
 
         {/* Evening Reflection Card */}
         <Glass
-          className="p-5 flex flex-col justify-between transition-all duration-300"
+          className="p-5 flex flex-col justify-between transition-[border-color,opacity,box-shadow] duration-300"
           style={{
             borderRadius: 18,
             border: settings.evening_reflection_enabled
@@ -549,7 +549,7 @@ export function ProactiveAgentView() {
               type="button"
               onClick={handleTestReflection}
               disabled={testingReflection}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-all duration-200 cursor-pointer select-none"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-[background-color,border-color,color,transform] duration-200 active:scale-[0.98] cursor-pointer select-none"
               style={{
                 background: "var(--aurora-surface-solid)",
                 border: "1px solid var(--aurora-border-strong)",
@@ -565,7 +565,7 @@ export function ProactiveAgentView() {
 
       {testMessage && (
         <div
-          className="p-3.5 text-xs rounded-xl text-center font-medium transition-all duration-300 shadow-sm"
+          className="p-3.5 text-xs rounded-xl text-center font-medium transition-[background-color,border-color,color,opacity] duration-300 memento-fade-in shadow-sm"
           style={{
             background: testMessage.includes("异常")
               ? "var(--aurora-danger-soft)"
@@ -602,7 +602,7 @@ export function ProactiveAgentView() {
 
         <div className="space-y-3 mt-3">
           <div
-            className="flex items-center justify-between p-3.5 rounded-xl transition-all duration-200"
+            className="flex items-center justify-between p-3.5 rounded-xl transition-[background-color,border-color] duration-200"
             style={{
               background: "var(--aurora-surface)",
               border: "1px solid var(--aurora-border)",
@@ -708,7 +708,7 @@ export function ProactiveAgentView() {
           </div>
 
           <div
-            className="flex items-center justify-between p-3.5 rounded-xl transition-all duration-200"
+            className="flex items-center justify-between p-3.5 rounded-xl transition-[background-color,border-color] duration-200"
             style={{
               background: "var(--aurora-surface)",
               border: "1px solid var(--aurora-border)",
@@ -728,7 +728,7 @@ export function ProactiveAgentView() {
           </div>
 
           <div
-            className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl transition-all duration-200"
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl transition-[background-color,border-color] duration-200"
             style={{
               background: "var(--aurora-surface)",
               border: "1px solid var(--aurora-border)",
@@ -769,7 +769,7 @@ export function ProactiveAgentView() {
             type="button"
             onClick={handleSave}
             disabled={saving}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer shadow-sm hover:opacity-90 disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-[opacity,transform,box-shadow] duration-200 active:scale-[0.98] cursor-pointer shadow-sm hover:opacity-90 disabled:opacity-50"
             style={{
               background: "var(--aurora-send-bg)",
               color: "var(--aurora-send-fg)",
@@ -818,7 +818,7 @@ export function ProactiveAgentView() {
             {missions.map((m) => (
               <div
                 key={m.id}
-                className="p-4 rounded-xl border transition-all duration-200 text-xs"
+                className="p-4 rounded-xl border transition-[background-color,border-color,box-shadow] duration-200 text-xs"
                 style={{
                   background: m.status === "waiting_approval"
                     ? "var(--aurora-warn-soft)"
@@ -895,7 +895,7 @@ export function ProactiveAgentView() {
                         type="button"
                         onClick={() => handleApprove(m.id)}
                         disabled={approvingId === m.id}
-                        className="px-3.5 py-1 rounded-lg text-xs font-semibold bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:opacity-90 shadow-sm transition-all cursor-pointer"
+                        className="px-3.5 py-1 rounded-lg text-xs font-semibold bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:opacity-90 shadow-sm transition-[opacity,transform] duration-150 active:scale-[0.98] cursor-pointer"
                       >
                         {approvingId === m.id ? "放行中..." : "允许放行"}
                       </button>

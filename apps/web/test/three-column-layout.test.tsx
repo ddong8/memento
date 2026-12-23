@@ -109,9 +109,9 @@ describe("3-column layout width budget across screen sizes", () => {
   });
 
   it("clamps dragged inspector width so the center column always retains >= 480px readable space", () => {
-    // 1024px with yielded 68px sidebar: max = 1024 - 68 - 480 = 476
-    expect(maxInspectorWidthForViewport(1024, SIDEBAR_COLLAPSED_WIDTH)).toBe(476);
-    expect(clampInspectorWidth(840, 1024, SIDEBAR_COLLAPSED_WIDTH)).toBe(476);
+    // 1024px with yielded 84px sidebar: max = 1024 - 84 - 480 = 460
+    expect(maxInspectorWidthForViewport(1024, SIDEBAR_COLLAPSED_WIDTH)).toBe(460);
+    expect(clampInspectorWidth(840, 1024, SIDEBAR_COLLAPSED_WIDTH)).toBe(460);
     expect(1024 - SIDEBAR_COLLAPSED_WIDTH - clampInspectorWidth(840, 1024, SIDEBAR_COLLAPSED_WIDTH)).toBeGreaterThanOrEqual(
       CENTER_MIN_READABLE_WIDTH,
     );

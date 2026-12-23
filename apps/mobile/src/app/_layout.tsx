@@ -1,18 +1,29 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
-import { SessionProvider } from "../lib/session";
+import { loadPersistedThemeSnapshot, SessionProvider } from "../lib/session";
 import { armSplashFallbackTimer, preventSplashAutoHide } from "../lib/splash";
-import { useTheme } from "../lib/theme";
+import { getTheme, useTheme } from "../lib/theme";
 
 // Hold the native splash screen until WebShell completes initial load or auth routes to /login.
 preventSplashAutoHide();
 
 function Root() {
-  const t = useTheme();
+  const osTheme = useTheme();
+  const [persistedDark, setPersistedDark] = useState<boolean | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void loadPersistedThemeSnapshot().then((snap) => {
+      if (!cancelled && snap) setPersistedDark(snap.dark);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   useEffect(() => armSplashFallbackTimer(), []);
+  const t = persistedDark === null ? osTheme : getTheme(persistedDark ? "dark" : "light");
   return (
     <>
       <StatusBar style={t.scheme === "dark" ? "light" : "dark"} />

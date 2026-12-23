@@ -12,6 +12,8 @@ import { useRouteShown } from "@/components/layout/RouteKeepAlive";
 import { ToolGlyph, PlatformGlyph, Icon } from "@/components/aurora/Icon";
 import { Btn, Glass, Skeleton, TopBar } from "@/components/aurora/primitives";
 import { alertDialog } from "@/components/ui/ConfirmDialog";
+import { useDialogFocusTrap } from "@/lib/dialog-focus-trap";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { ExecutorGuide } from "./ExecutorGuide";
 import { AgentLoginModal } from "./AgentLogin";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
@@ -146,6 +148,19 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
   const [loginTarget, setLoginTarget] = useState<Device | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [busyDeviceId, setBusyDeviceId] = useState<string | null>(null);
+  const deleteDialogRef = useRef<HTMLDivElement>(null);
+
+  useMobileOverlay(Boolean(modalTarget));
+  useDialogFocusTrap(deleteDialogRef, Boolean(modalTarget));
+
+  useEffect(() => {
+    if (!modalTarget) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !actionBusy) setModalTarget(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [modalTarget, actionBusy]);
 
   const devicesRef = useRef<Device[]>([]);
   const localDesktopDeviceIdRef = useRef<string | null>(null);
@@ -408,8 +423,10 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
           <pre
             style={{
               display: "block",
-              background: "#1C1C1E",
-              color: "#34D860",
+              background: "var(--aurora-code-bg)",
+              color: "var(--aurora-code-fg)",
+              border: "1px solid var(--aurora-border)",
+              boxShadow: "var(--aurora-code-shadow)",
               borderRadius: 12,
               padding: 14,
               fontSize: 12,
@@ -670,31 +687,32 @@ node packages/daemon/dist/cli.js install-service`}
       {modalTarget && (
         <div
           onClick={() => !actionBusy && setModalTarget(null)}
+          className="memento-backdrop-scrim memento-fade-in fixed inset-0 z-[90] bg-black/55 flex items-center justify-center"
           style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 90,
-            background: "rgba(0, 0, 0, 0.56)",
-            backdropFilter: "blur(6px)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
             padding: "16px 16px calc(16px + var(--memento-tabbar-inset, 0px))",
           }}
         >
-          <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: 540, width: "100%" }}>
-            <Glass padding={26} radius={22}>
+          <div
+            ref={deleteDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="device-delete-modal-title"
+            onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: 540, width: "100%" }}
+          >
+            <Glass className="memento-pop-in memento-popover-solid" padding={24} radius={20}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
-                <h3 style={{ margin: 0, fontSize: 17, fontWeight: 600, color: "var(--aurora-fg1)" }}>
+                <h3 id="device-delete-modal-title" style={{ margin: 0, fontSize: 17, fontWeight: 600, color: "var(--aurora-fg1)" }}>
                   {t.devices.deleteModalTitle}
                 </h3>
                 <button
+                  type="button"
                   onClick={() => !actionBusy && setModalTarget(null)}
                   disabled={actionBusy}
                   aria-label="Close"
-                  style={{ background: "transparent", border: 0, cursor: "pointer", padding: 4 }}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
                 >
-                  <Icon name="close" size={18} style={{ color: "var(--aurora-fg3)" }} />
+                  <Icon name="close" size={16} />
                 </button>
               </div>
 
@@ -708,8 +726,8 @@ node packages/daemon/dist/cli.js install-service`}
                 {/* Option 1: Unbind & keep data (Recommended) */}
                 <div
                   style={{
-                    padding: 16,
-                    borderRadius: 14,
+                    padding: 14,
+                    borderRadius: 12,
                     background: "var(--aurora-accent-soft)",
                     border: "1px solid var(--aurora-accent-border)",
                     display: "flex",
@@ -741,8 +759,8 @@ node packages/daemon/dist/cli.js install-service`}
                 {/* Option 2: Completely purge device & data */}
                 <div
                   style={{
-                    padding: 16,
-                    borderRadius: 14,
+                    padding: 14,
+                    borderRadius: 12,
                     background: "var(--aurora-danger-soft)",
                     border: "1px solid color-mix(in srgb, var(--aurora-danger) 24%, transparent)",
                     display: "flex",

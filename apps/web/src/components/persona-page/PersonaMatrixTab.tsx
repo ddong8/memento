@@ -112,7 +112,7 @@ export function PersonaMatrixTab({
                   <div
                     key={tool}
                     onClick={() => onToggleTarget(device, tool)}
-                    className={`p-2.5 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
+                    className={`p-2.5 rounded-xl border transition-[background-color,border-color,opacity,box-shadow] duration-150 cursor-pointer flex flex-col justify-between ${
                       on && !absent
                         ? "bg-[var(--aurora-surface)] border-[var(--aurora-accent)] shadow-2xs"
                         : "bg-[var(--aurora-chip)] border-[var(--aurora-border)] opacity-70 hover:opacity-100"

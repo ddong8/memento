@@ -53,7 +53,7 @@ function VideoPlayerInner(props: VideoPlayerProps) {
       onMouseMove={ctrl.triggerControlsActivity}
       onMouseEnter={ctrl.markPreloadActive}
       onMouseLeave={() => ctrl.isPlaying && ctrl.setShowControls(false)}
-      className={`relative group w-full overflow-hidden transition-all duration-300 focus:outline-none focus:ring-1 focus:ring-[var(--aurora-accent)]/50 ${
+      className={`relative group w-full overflow-hidden transition-[border-radius,border-color,box-shadow] duration-300 focus:outline-none focus:ring-1 focus:ring-[var(--aurora-accent)]/50 ${
         ctrl.effectiveFullscreen
           ? "!fixed !inset-0 !z-[999999] !m-0 !w-screen !h-[100dvh] !max-w-none !max-h-none !rounded-none !border-0 bg-black flex flex-col justify-center items-center"
           : `my-4 rounded-2xl border border-[var(--aurora-border-strong)] bg-black/90 shadow-2xl ${className}`
@@ -168,7 +168,7 @@ function VideoPlayerInner(props: VideoPlayerProps) {
           onWaiting={() => ctrl.setIsLoading(true)}
           onPlaying={ctrl.handleCanPlayOrPlaying}
           onError={ctrl.handleVideoError}
-          className={`w-full h-full transition-all duration-300 ${
+          className={`w-full h-full transition-[filter,opacity,transform] duration-300 ${
             ctrl.fitMode === "cover" ? "object-cover" : ctrl.fitMode === "fill" ? "object-fill" : "object-contain"
           }`}
           style={{ filter: ctrl.videoFilterStyle }}

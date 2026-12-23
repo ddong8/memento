@@ -193,6 +193,7 @@ export function MobileConnectPanel({ onClose }: MobileConnectPanelProps) {
             type="button"
             onClick={onClose}
             aria-label="收起手机连接面板"
+            className="memento-touch-target"
             style={{
               background: "transparent",
               border: "none",

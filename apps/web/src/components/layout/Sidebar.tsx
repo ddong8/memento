@@ -333,7 +333,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
 
   return (
     <>
-      {open && <div className="fixed inset-0 bg-black/50 z-30 lg:hidden" onClick={onClose} />}
+      {open && <div className="memento-backdrop-scrim memento-fade-in fixed inset-0 bg-black/45 z-30 lg:hidden" onClick={onClose} />}
 
       <aside
         className={[
@@ -341,61 +341,65 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
           "transition-[width,transform] duration-200 ease-in-out",
           open ? "translate-x-0" : "-translate-x-full",
           "lg:!translate-x-0",
-          collapsed ? "w-[68px]" : "w-60",
+          collapsed ? "w-[84px]" : "w-60",
         ].join(" ")}
         style={{
           background: "var(--aurora-sidebar)",
-          backdropFilter: "var(--aurora-blur)",
-          WebkitBackdropFilter: "var(--aurora-blur)",
           borderRight: "1px solid var(--aurora-border)",
           color: "var(--aurora-fg2)",
           paddingTop: "env(safe-area-inset-top, 0px)",
         }}
       >
-        {/* Brand & Collapse Header — locked to 48px (h-12) on standard layouts so its bottom hairline aligns 1:1 with the center & right column headers */}
+        {/* Brand & Collapse Header — locked to 48px (h-12) across all states so its bottom hairline aligns 1:1 with the center & right column headers */}
         <div
-          className={`px-3.5 flex items-center justify-between shrink-0 ${
+          className={`flex items-center shrink-0 ${
             isMacDesktop && !macFullScreen
               ? collapsed
-                ? "pt-10 pb-2.5 app-region-drag" // 68px wide: no room beside the traffic lights, the brand goes under them
+                ? "h-12 px-2 justify-center app-region-drag" // 84px wide: traffic lights sit cleanly at x=18..76 inside the 48px bar with zero overflow
                 : // The traffic lights take x 18-76 (measured on the client, 11-16), centered 24px down; 92px leaves a 16px gap (trafficLightPosition 18,18 in the desktop
                   // main process): inside a 48px bar, so the brand moves right of them and this bar's bottom line
                   // lines up with the center and right columns' headers instead of sitting 30px lower
-                  "h-12 pl-[92px] app-region-drag"
+                  "h-12 pl-[92px] pr-3.5 justify-between app-region-drag"
               : isDesktopApp
-              ? "h-12 app-region-drag"
-              : "h-12"
+                ? collapsed
+                  ? "h-12 px-2 justify-center app-region-drag"
+                  : "h-12 px-3.5 justify-between app-region-drag"
+                : collapsed
+                  ? "h-12 px-2 justify-center"
+                  : "h-12 px-3.5 justify-between"
           }`}
           style={{ borderBottom: "1px solid var(--aurora-border)" }}
         >
-          <Link
-            href={askHref}
-            prefetch={true}
-            onClick={handleAskLinkClick}
-            className={`flex items-center gap-2.5 min-w-0 app-region-no-drag ${
-              collapsed ? "w-full justify-center" : "flex-1"
-            }`}
-            aria-label={collapsed ? t.nav.ask : undefined}
-          >
-            <MementoMark size={26} radius={7} />
-            {!collapsed && (
-              <div
-                className="min-w-0 flex-1"
-                style={{
-                  fontSize: 15,
-                  fontWeight: 700,
-                  color: "var(--aurora-fg1)",
-                  letterSpacing: "-0.025em",
-                  whiteSpace: "nowrap",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  lineHeight: 1.2,
-                }}
-              >
-                {t.app.title}
-              </div>
-            )}
-          </Link>
+          {!(isMacDesktop && !macFullScreen && collapsed) && (
+            <Link
+              href={askHref}
+              prefetch={true}
+              onClick={handleAskLinkClick}
+              className={`flex items-center gap-2.5 min-w-0 app-region-no-drag ${
+                collapsed ? "w-full justify-center" : "flex-1"
+              }`}
+              aria-label={collapsed ? t.nav.ask : undefined}
+            >
+              <MementoMark size={26} radius={7} />
+              {!collapsed && (
+                <div
+                  className="min-w-0 flex-1"
+                  style={{
+                    fontSize: 15,
+                    fontWeight: 700,
+                    color: "var(--aurora-fg1)",
+                    letterSpacing: "-0.025em",
+                    whiteSpace: "nowrap",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    lineHeight: 1.2,
+                  }}
+                >
+                  {t.app.title}
+                </div>
+              )}
+            </Link>
+          )}
 
           {/* Desktop Collapse Toggle */}
           {!collapsed && (
@@ -403,7 +407,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
               type="button"
               onClick={toggleCollapsed}
               aria-label={macKeys ? "折叠侧边栏 (⌘B)" : "折叠侧边栏 (Ctrl+B)"}
-              className="hidden lg:flex items-center justify-center w-7 h-7 rounded-lg text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors app-region-no-drag"
+              className="memento-touch-target hidden lg:flex items-center justify-center w-7 h-7 rounded-lg text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors app-region-no-drag"
               style={{ border: "none", background: "transparent", cursor: "pointer" }}
             >
               <Icon name="sidebar" size={15} />
@@ -415,19 +419,34 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
             type="button"
             onClick={onClose}
             aria-label="关闭侧边栏"
-            className="lg:hidden flex h-9 w-9 -mr-1.5 items-center justify-center rounded-lg hover:bg-[var(--aurora-chip)] active:bg-[var(--aurora-chip)] transition-colors app-region-no-drag"
+            className="memento-touch-target lg:hidden flex h-9 w-9 -mr-1.5 items-center justify-center rounded-lg hover:bg-[var(--aurora-chip)] active:bg-[var(--aurora-chip)] transition-colors app-region-no-drag"
             style={{ color: "var(--aurora-fg3)" }}
           >
             <Icon name="close" size={18} />
           </button>
         </div>
 
+        {/* macOS non-fullscreen collapsed rail: show centered brand mark cleanly below the 48px traffic-light header */}
+        {isMacDesktop && !macFullScreen && collapsed && (
+          <div className="pt-2.5 pb-0.5 flex justify-center shrink-0">
+            <Link
+              href={askHref}
+              prefetch={true}
+              onClick={handleAskLinkClick}
+              className="memento-touch-target flex items-center justify-center w-9 h-9 rounded-lg hover:bg-[var(--aurora-chip)] active:scale-[0.985] transition-[background-color,transform] duration-150 app-region-no-drag"
+              aria-label={t.nav.ask}
+            >
+              <MementoMark size={24} radius={7} />
+            </Link>
+          </div>
+        )}
+
         {/* Global Search Button (⌘K) */}
         <div className={`px-2.5 pt-2.5 pb-1 shrink-0 ${collapsed ? "flex justify-center" : ""}`}>
           <button
             type="button"
             onClick={handleOpenSearch}
-            className={`flex items-center rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-chip)] hover:border-[var(--aurora-border-strong)] hover:bg-[var(--aurora-surface-mute)] transition-[background-color,border-color,color,box-shadow] duration-150 group ${
+            className={`memento-touch-target flex items-center rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-chip)] hover:border-[var(--aurora-border-strong)] hover:bg-[var(--aurora-surface-mute)] active:scale-[0.985] transition-[background-color,border-color,color,box-shadow,transform] duration-150 group ${
               collapsed
                 ? "w-9 h-8 justify-center"
                 : "w-full justify-between px-2.5 py-1.5"
@@ -436,7 +455,6 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
               color: "var(--aurora-fg3)",
               boxShadow: "var(--aurora-inset-shadow, inset 0 1px 2px rgba(0,0,0,0.06))",
               cursor: "pointer",
-              outline: "none",
             }}
             aria-label="快速检索记忆与会话"
           >
@@ -452,24 +470,9 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
               )}
             </div>
             {!collapsed && (
-              <kbd
-                className="memento-kbd hidden lg:inline"
-                style={{
-                  fontFamily: "var(--font-mono)",
-                  fontSize: 10,
-                  fontWeight: 600,
-                  lineHeight: 1.35,
-                  letterSpacing: "0.02em",
-                  background: "var(--aurora-surface-solid)",
-                  border: "1px solid var(--aurora-border-strong)",
-                  borderRadius: 5,
-                  padding: "1px 5.5px",
-                  color: "var(--aurora-fg3)",
-                  boxShadow: "0 1.5px 0 var(--aurora-border-strong), var(--aurora-rim-top, none)",
-                }}
-              >
-                {macKeys ? "⌘K" : "Ctrl K"}
-              </kbd>
+              <span className="hidden lg:inline-flex shrink-0">
+                <kbd className="memento-kbd">{macKeys ? "⌘K" : "Ctrl K"}</kbd>
+              </span>
             )}
           </button>
         </div>
@@ -604,7 +607,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
                 href="/profile?tab=devices"
                 prefetch={true}
                 onClick={() => handleItemClick("/profile?tab=devices")}
-                className="w-9 h-8 mx-auto flex items-center justify-center rounded-lg border border-[var(--aurora-border)] hover:border-[var(--aurora-border-strong)] hover:bg-[var(--aurora-chip)] transition-[background-color,border-color,color] duration-150"
+                className="memento-touch-target w-9 h-8 mx-auto flex items-center justify-center rounded-lg border border-[var(--aurora-border)] hover:border-[var(--aurora-border-strong)] hover:bg-[var(--aurora-chip)] active:scale-[0.985] transition-[background-color,border-color,color,transform] duration-150"
                 style={{
                   color: "var(--aurora-fg2)",
                   textDecoration: "none",
@@ -626,7 +629,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
                 type="button"
                 onClick={toggleCollapsed}
                 aria-label={macKeys ? "展开侧边栏 (⌘B)" : "展开侧边栏 (Ctrl+B)"}
-                className="w-9 h-8 mx-auto flex items-center justify-center rounded-lg border border-[var(--aurora-border)] hover:border-[var(--aurora-border-strong)] text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-[background-color,border-color,color] duration-150"
+                className="memento-touch-target w-9 h-8 mx-auto flex items-center justify-center rounded-lg border border-[var(--aurora-border)] hover:border-[var(--aurora-border-strong)] text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] active:scale-[0.985] transition-[background-color,border-color,color,transform] duration-150"
                 style={{ background: "transparent", cursor: "pointer" }}
               >
                 <Icon name="sidebar" size={14} />
@@ -867,7 +870,7 @@ const NavRow = memo(function NavRow({
       onTouchStart={handleMouseEnter}
       aria-label={collapsed ? label + (badge ? ` (${badge})` : "") : undefined}
       aria-current={active ? "page" : undefined}
-      className={`group flex items-center relative select-none border transition-[background-color,color,border-color] duration-150 ${
+      className={`group flex items-center relative select-none border transition-[background-color,color,border-color,transform] duration-150 active:scale-[0.985] ${
         collapsed ? "justify-center py-2 px-0 mx-2 my-0.5" : "justify-start py-1.5 px-3 mx-2 my-0.5"
       } rounded-lg ${
         active
@@ -891,16 +894,18 @@ const NavRow = memo(function NavRow({
           <span
             style={{
               position: "absolute",
-              top: -5,
-              right: -7,
-              minWidth: 14,
-              height: 14,
-              padding: "0 3px",
+              top: -6,
+              right: -8,
+              minWidth: 16,
+              height: 16,
+              padding: "0 4px",
               borderRadius: 9999,
               background: "var(--aurora-send-bg)",
               color: "var(--aurora-send-fg)",
-              fontSize: 9,
+              fontSize: 10.5,
               fontWeight: 700,
+              lineHeight: 1,
+              fontVariantNumeric: "tabular-nums",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",

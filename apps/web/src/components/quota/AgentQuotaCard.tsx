@@ -133,7 +133,7 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
       display: "flex",
       flexDirection: "column" as const,
       gap: 12,
-      transition: "all 0.2s ease",
+      transition: "background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease",
     };
   };
 
@@ -588,7 +588,7 @@ export function AgentQuotaCard({ deviceId, activeTool, recentTools }: AgentQuota
               fontSize: 12,
               fontWeight: 500,
               cursor: refreshing ? "not-allowed" : "pointer",
-              transition: "all 0.15s ease",
+              transition: "background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease",
             }}
           >
             <Icon

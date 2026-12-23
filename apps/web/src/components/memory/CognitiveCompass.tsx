@@ -82,8 +82,8 @@ export default function CognitiveCompass({ currentTab, variant = "full", avatarG
 
   if (variant === "compact") {
     return (
-      <div className="w-full flex items-center justify-between gap-2 sm:gap-3 px-1.5 sm:px-3 py-1 sm:py-1.5 rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] shadow-2xs">
-        <div className="grid grid-cols-3 w-full sm:w-auto sm:flex items-center gap-1 sm:gap-1.5 sm:overflow-x-auto scrollbar-none py-0.5">
+      <div className="w-full flex items-center justify-between gap-2 sm:gap-3 px-1.5 sm:px-2.5 py-1 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)]">
+        <div className="grid grid-cols-3 w-full sm:w-auto sm:flex items-center gap-1 sm:gap-1.5 sm:overflow-x-auto scrollbar-none">
           <span className="hidden sm:inline text-[10px] font-bold text-[var(--aurora-fg4)] uppercase tracking-wider font-mono mr-1 shrink-0">
             认知大脑
           </span>
@@ -95,7 +95,7 @@ export default function CognitiveCompass({ currentTab, variant = "full", avatarG
                 href={p.href}
                 onMouseEnter={() => preloadPillar(p.id)}
                 onFocus={() => preloadPillar(p.id)}
-                className={`px-2 sm:px-3 py-1.5 sm:py-1 rounded-xl text-xs font-medium transition-all flex items-center justify-center sm:justify-start gap-1.5 shrink-0 min-w-0 ${
+                className={`px-2 sm:px-3 py-1 rounded-lg text-xs font-medium transition-[background-color,border-color,color] duration-150 flex items-center justify-center sm:justify-start gap-1.5 shrink-0 min-w-0 ${
                   isActive
                     ? "bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg1)] shadow-xs font-semibold border border-[var(--aurora-border-strong)]"
                     : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
@@ -125,7 +125,7 @@ export default function CognitiveCompass({ currentTab, variant = "full", avatarG
   }
 
   return (
-    <div className="w-full mb-6 rounded-2xl p-4 sm:p-5 border border-[var(--aurora-border)] bg-[var(--aurora-surface)] shadow-xs transition-all">
+    <div className="w-full mb-6 rounded-2xl p-4 sm:p-5 border border-[var(--aurora-border)] bg-[var(--aurora-surface)] shadow-xs transition-[border-color,box-shadow] duration-200">
       {/* Header Info */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 mb-3 border-b border-[var(--aurora-border)]">
         <div className="flex items-center gap-2.5">
@@ -173,7 +173,7 @@ export default function CognitiveCompass({ currentTab, variant = "full", avatarG
               href={p.href}
               onMouseEnter={() => preloadPillar(p.id)}
               onFocus={() => preloadPillar(p.id)}
-              className={`group relative p-3.5 sm:p-4 rounded-xl transition-all border block ${
+              className={`group relative p-3.5 sm:p-4 rounded-xl transition-[background-color,border-color,opacity,transform,box-shadow] duration-200 border block ${
                 isActive
                   ? "bg-[var(--aurora-surface-solid)] shadow-sm scale-[1.01]"
                   : "bg-transparent hover:bg-[var(--aurora-surface-mute)] border-[var(--aurora-border)] opacity-85 hover:opacity-100"

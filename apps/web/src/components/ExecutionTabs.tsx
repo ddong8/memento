@@ -180,7 +180,6 @@ export default function ExecutionTabs({ calls, parentContent, userPrompt, onSmar
           gap: 4,
           padding: "4px",
           background: "var(--aurora-chip, rgba(20, 24, 36, 0.05))",
-          backdropFilter: "var(--aurora-blur)",
           borderRadius: 12,
           border: "1px solid var(--aurora-border)",
           marginBottom: 10,
@@ -197,6 +196,7 @@ export default function ExecutionTabs({ calls, parentContent, userPrompt, onSmar
               key={tb.key}
               type="button"
               onClick={() => setActiveTab(tb.key)}
+              className="active:scale-[0.98]"
               style={{
                 display: "inline-flex",
                 alignItems: "center",
@@ -211,7 +211,7 @@ export default function ExecutionTabs({ calls, parentContent, userPrompt, onSmar
                 color: isActive ? "var(--aurora-accent)" : "var(--aurora-fg2)",
                 boxShadow: isActive ? "0 1px 4px rgba(0, 0, 0, 0.08)" : "none",
                 cursor: "pointer",
-                transition: "all 0.15s ease",
+                transition: "background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease",
                 whiteSpace: "nowrap",
                 userSelect: "none",
               }}
@@ -254,13 +254,13 @@ export default function ExecutionTabs({ calls, parentContent, userPrompt, onSmar
                   }}
                 >
                   <span
+                    className="animate-pulse"
                     style={{
                       width: 6,
                       height: 6,
                       borderRadius: "50%",
                       background: "var(--aurora-accent)",
                       boxShadow: "0 0 8px var(--aurora-accent)",
-                      animation: "pulse 1.2s infinite",
                     }}
                   />
                 </span>

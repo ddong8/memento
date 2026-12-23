@@ -223,15 +223,16 @@ export const HistoryDrawer = memo(function HistoryDrawer({
     >
       <div
         onClick={onClose}
+        className="memento-backdrop-scrim memento-fade-in"
         style={{
           position: "absolute",
           inset: 0,
           background: "rgba(0, 0, 0, 0.45)",
-          backdropFilter: "blur(6px)",
         }}
       />
 
       <div
+        className="memento-slide-in-right"
         style={{
           position: "relative",
           width: "min(390px, 100vw)",

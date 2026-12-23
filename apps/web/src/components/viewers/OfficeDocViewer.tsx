@@ -538,7 +538,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
 
     return createPortal(
       <div
-        className="fixed inset-0 z-[999999] bg-black flex flex-col select-none overflow-hidden"
+        className="memento-fade-in fixed inset-0 z-[999999] bg-black flex flex-col select-none overflow-hidden"
         style={docLandscapeStyle}
       >
         {/* Top Control Bar */}
@@ -618,7 +618,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
         </div>
 
         {/* Main Document Content Frame */}
-        <div className="flex-1 w-full h-full min-h-0 bg-white relative overflow-hidden flex flex-col">
+        <div className="flex-1 w-full h-full min-h-0 bg-[var(--aurora-surface-solid)] relative overflow-hidden flex flex-col">
           {ext === "pdf" ? (
             <iframe
               src={pdfSrc ?? undefined}

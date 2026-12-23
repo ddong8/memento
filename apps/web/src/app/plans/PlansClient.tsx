@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api, type AgentPlan, type DeviceSummary } from "@/lib/api-client";
@@ -28,7 +28,9 @@ function formatTime(iso: string | null | undefined, locale: string): string {
 export default function PlansPage() {
   const { t, locale } = useI18n();
   const pl = t.plans;
+  const isZh = locale === "zh-CN";
   const router = useRouter();
+  const goalInputRef = useRef<HTMLTextAreaElement>(null);
   const [plans, setPlans] = useState<AgentPlan[] | null>(null);
   const [devices, setDevices] = useState<DeviceSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -120,8 +122,9 @@ export default function PlansPage() {
     <div className="w-full max-w-6xl mx-auto pb-16 min-w-0">
       <TopBar title={pl.title} subtitle={pl.subtitle} />
 
-      <Glass padding="clamp(14px, 3vw, 20px)" radius={16} style={{ marginBottom: 16 }}>
+      <Glass padding="clamp(14px, 3vw, 20px)" style={{ marginBottom: 16, borderRadius: "var(--aurora-radius-card)" }}>
         <textarea
+          ref={goalInputRef}
           value={goal}
           onChange={(e) => setGoal(e.target.value)}
           placeholder={pl.goalPlaceholder}
@@ -234,9 +237,68 @@ export default function PlansPage() {
         </div>
       )}
       {plans && plans.length === 0 && (
-        <div style={{ color: "var(--aurora-fg4)", textAlign: "center", marginTop: 40, fontSize: 13 }}>
-          {pl.empty}
-        </div>
+        <Glass
+          padding="36px 24px"
+          className="memento-fade-in"
+          style={{
+            marginTop: 12,
+            textAlign: "center",
+            borderRadius: "var(--aurora-radius-card)",
+          }}
+        >
+          <div
+            style={{
+              width: 48,
+              height: 48,
+              borderRadius: 14,
+              margin: "0 auto 14px",
+              background: "var(--aurora-accent-soft)",
+              border: "1px solid color-mix(in srgb, var(--aurora-accent) 26%, transparent)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              color: "var(--aurora-accent)",
+            }}
+          >
+            <Icon name="layers" size={22} strokeWidth={2} />
+          </div>
+          <p
+            style={{
+              margin: "0 0 6px",
+              fontSize: 15,
+              fontWeight: 600,
+              color: "var(--aurora-fg1)",
+              letterSpacing: "-0.015em",
+            }}
+          >
+            {isZh ? "还没有协作任务" : "No collaborative plans yet"}
+          </p>
+          <p
+            style={{
+              margin: "0 auto 18px",
+              maxWidth: 420,
+              fontSize: 13,
+              lineHeight: 1.6,
+              color: "var(--aurora-fg3)",
+            }}
+          >
+            {pl.empty}
+          </p>
+          <div style={{ display: "flex", justifyContent: "center" }}>
+            <Btn
+              type="button"
+              size="sm"
+              variant="glass"
+              icon="rocket"
+              onClick={() => {
+                goalInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+                goalInputRef.current?.focus();
+              }}
+            >
+              {isZh ? "开始填写任务目标" : "Describe your first task"}
+            </Btn>
+          </div>
+        </Glass>
       )}
 
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -254,7 +316,7 @@ export default function PlansPage() {
               : "var(--aurora-send-bg)";
           return (
             <Link key={p.id} href={`/plans/${p.id}`} style={{ textDecoration: "none" }}>
-              <Glass padding="14px 16px" radius={14} hover>
+              <Glass padding="14px 16px" className="active:scale-[0.99]" style={{ borderRadius: "var(--aurora-radius-card)" }} hover>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                   <Icon
                     name="layers"

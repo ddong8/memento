@@ -152,11 +152,9 @@ function ProfileContent() {
       {/* Tabs navigation with frosted glass & smooth pill active style */}
       <div className="relative mb-5">
         <div
-          className="memento-scroll-fade-x flex items-center gap-1 p-1 px-2.5 sm:px-1 rounded-xl overflow-x-auto no-scrollbar scroll-smooth"
+          className="memento-glass-pill memento-scroll-fade-x flex items-center gap-1 p-1 px-2.5 sm:px-1 rounded-xl overflow-x-auto no-scrollbar scroll-smooth"
           style={{
             background: "var(--aurora-surface)",
-            backdropFilter: "var(--aurora-blur)",
-            WebkitBackdropFilter: "var(--aurora-blur)",
             border: "1px solid var(--aurora-border)",
           }}
         >
@@ -167,7 +165,7 @@ function ProfileContent() {
                 key={tab.id}
                 ref={active ? activeTabBtnRef : undefined}
                 onClick={() => switchTab(tab.id)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-[13px] font-medium transition-all duration-150 whitespace-nowrap cursor-pointer select-none"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-[13px] font-medium transition-[background-color,color,border-color,transform] duration-150 active:scale-[0.98] whitespace-nowrap cursor-pointer select-none"
                 style={{
                   background: active ? "var(--aurora-nav-active-bg)" : "transparent",
                   color: active ? "var(--aurora-nav-active-fg)" : "var(--aurora-fg3)",
@@ -690,7 +688,7 @@ function AccountTab() {
           onClick={() => {
             if (!isDeletingAccount) setShowDeleteModal(false);
           }}
-          className="memento-sheet-viewport fixed inset-0 z-[9999] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-[6px] app-region-no-drag"
+          className="memento-sheet-viewport memento-backdrop-scrim memento-fade-in fixed inset-0 z-[9999] flex items-end sm:items-center justify-center bg-black/50 app-region-no-drag"
         >
           <div
             data-sheet-panel

@@ -272,7 +272,7 @@ export function PreviewPanel({
             title={`localhost:${open.port}`}
             onLoad={() => syncDesignModeToFrame(designMode)}
             style={{ width: VIEWPORT_WIDTHS[viewport], maxWidth: "100%" }}
-            className="h-full min-h-[320px] bg-white border-0 shadow-sm transition-[width] duration-200"
+            className="h-full min-h-[320px] bg-[var(--aurora-surface-solid)] border-0 shadow-sm transition-[width] duration-200"
             sandbox={PREVIEW_IFRAME_SANDBOX}
           />
         </div>

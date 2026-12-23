@@ -386,7 +386,7 @@ export function ImageViewerModal({
       role="dialog"
       aria-modal="true"
       aria-label={currentItem.title || "图片预览"}
-      className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/92 backdrop-blur-2xl select-none animate-in fade-in duration-200"
+      className="memento-backdrop-scrim memento-fade-in fixed inset-0 z-[99999] flex items-center justify-center bg-black/92 select-none"
       onClick={onClose}
       onWheel={handleWheel}
       onMouseMove={handleMouseMove}
@@ -416,7 +416,7 @@ export function ImageViewerModal({
           <button
             type="button"
             onClick={() => setZoom((z) => Math.min(5, Number((z + 0.25).toFixed(2))))}
-            className="hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/80 hover:text-white hover:bg-white/15 transition-all active:scale-95"
+            className="memento-touch-target hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/80 hover:text-white hover:bg-white/15 transition-[background-color,color,transform] duration-150 active:scale-95"
             aria-label="放大"
           >
             <Icon name="zoom_in" size={16} />
@@ -424,7 +424,7 @@ export function ImageViewerModal({
           <button
             type="button"
             onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
-            className="hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/80 hover:text-white hover:bg-white/15 transition-all active:scale-95"
+            className="memento-touch-target hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/80 hover:text-white hover:bg-white/15 transition-[background-color,color,transform] duration-150 active:scale-95"
             aria-label="缩小"
           >
             <Icon name="zoom_out" size={16} />
@@ -432,7 +432,7 @@ export function ImageViewerModal({
           <button
             type="button"
             onClick={resetTransform}
-            className="hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/80 hover:text-white hover:bg-white/15 transition-all active:scale-95"
+            className="memento-touch-target hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/80 hover:text-white hover:bg-white/15 transition-[background-color,color,transform] duration-150 active:scale-95"
             aria-label="原图比例复位"
           >
             <Icon name="maximize" size={16} />
@@ -440,7 +440,7 @@ export function ImageViewerModal({
           <button
             type="button"
             onClick={() => setRotation((r) => (r + 90) % 360)}
-            className="hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/80 hover:text-white hover:bg-white/15 transition-all active:scale-95"
+            className="memento-touch-target hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/80 hover:text-white hover:bg-white/15 transition-[background-color,color,transform] duration-150 active:scale-95"
             aria-label="顺时针旋转 90 度"
           >
             <Icon name="rotate" size={16} />
@@ -460,7 +460,7 @@ export function ImageViewerModal({
                 });
               })()
             }
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-[#07C160] hover:bg-[#07C160]/20 transition-all active:scale-95"
+            className="memento-touch-target inline-flex h-9 w-9 items-center justify-center rounded-xl text-[#07C160] hover:bg-[#07C160]/20 transition-[background-color,color,transform] duration-150 active:scale-95"
             aria-label="分享图片"
           >
             <SiWechat className="w-4 h-4" />
@@ -468,7 +468,7 @@ export function ImageViewerModal({
           <button
             type="button"
             onClick={handleDownload}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/80 hover:text-white hover:bg-white/15 transition-all active:scale-95"
+            className="memento-touch-target inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/80 hover:text-white hover:bg-white/15 transition-[background-color,color,transform] duration-150 active:scale-95"
             aria-label="下载原图"
           >
             <Icon name="download" size={16} />
@@ -477,7 +477,7 @@ export function ImageViewerModal({
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/90 hover:text-white hover:bg-[var(--aurora-danger)]/80 transition-all active:scale-95"
+            className="memento-touch-target inline-flex h-9 w-9 items-center justify-center rounded-xl text-white/90 hover:text-white hover:bg-[var(--aurora-danger)]/80 transition-[background-color,color,transform] duration-150 active:scale-95"
             aria-label="关闭预览"
           >
             <Icon name="close" size={16} />
@@ -488,7 +488,7 @@ export function ImageViewerModal({
       {/* Zoom Ratio Floating Badge */}
       {zoomBadge !== null && (
         <div
-          className="absolute z-30 pointer-events-none px-3 py-1 rounded-full bg-black/80 border border-white/20 backdrop-blur-xl text-white text-xs font-mono font-semibold shadow-2xl animate-in fade-in zoom-in-95 duration-150"
+          className="memento-pop-in absolute z-30 pointer-events-none px-3 py-1 rounded-full bg-black/80 border border-white/20 backdrop-blur-xl text-white text-xs font-mono font-semibold shadow-2xl"
           style={{ top: "calc(4rem + env(safe-area-inset-top, 0px))" }}
         >
           {zoomBadge}%
@@ -503,7 +503,7 @@ export function ImageViewerModal({
             e.stopPropagation();
             handlePrev();
           }}
-          className="absolute left-2 sm:left-6 z-20 flex h-10 w-10 sm:h-12 sm:w-12 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white/90 hover:text-white backdrop-blur-xl transition-all active:scale-90 shadow-xl"
+          className="memento-touch-target absolute left-2 sm:left-6 z-20 flex h-10 w-10 sm:h-12 sm:w-12 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white/90 hover:text-white backdrop-blur-xl transition-[background-color,color,transform] duration-150 active:scale-90 shadow-xl"
           aria-label="上一张"
         >
           <Icon name="chevron_left" size={20} className="w-5 h-5 sm:w-6 sm:h-6" />
@@ -518,7 +518,7 @@ export function ImageViewerModal({
             e.stopPropagation();
             handleNext();
           }}
-          className="absolute right-2 sm:right-6 z-20 flex h-10 w-10 sm:h-12 sm:w-12 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white/90 hover:text-white backdrop-blur-xl transition-all active:scale-90 shadow-xl"
+          className="memento-touch-target absolute right-2 sm:right-6 z-20 flex h-10 w-10 sm:h-12 sm:w-12 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white/90 hover:text-white backdrop-blur-xl transition-[background-color,color,transform] duration-150 active:scale-90 shadow-xl"
           aria-label="下一张"
         >
           <Icon name="chevron_right" size={20} className="w-5 h-5 sm:w-6 sm:h-6" />
@@ -540,7 +540,7 @@ export function ImageViewerModal({
         {loadError ? (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex flex-col items-center justify-center p-6 sm:p-8 rounded-2xl bg-white/10 backdrop-blur-xl border border-white/15 text-center max-w-sm mx-4 shadow-2xl animate-in fade-in zoom-in-95 duration-200"
+            className="memento-pop-in flex flex-col items-center justify-center p-6 sm:p-8 rounded-2xl bg-white/10 backdrop-blur-xl border border-white/15 text-center max-w-sm mx-4 shadow-2xl"
           >
             <span className="p-3.5 rounded-full bg-[var(--aurora-warn)]/20 text-[var(--aurora-warn)] mb-3 shadow-inner"><Icon name="image" size={22} /></span>
             <p className="text-white font-semibold text-sm mb-1">{currentItem.title || "图片资源无法访问"}</p>
@@ -610,7 +610,7 @@ export function ImageViewerModal({
                     setCurrentIndex(idx);
                     resetTransform();
                   }}
-                  className={`relative w-11 h-11 sm:w-13 sm:h-13 rounded-xl overflow-hidden border-2 transition-all shrink-0 ${
+                  className={`relative w-11 h-11 sm:w-13 sm:h-13 rounded-xl overflow-hidden border-2 transition-[border-color,opacity,transform] duration-150 shrink-0 ${
                     isActive
                       ? "border-white ring-2 ring-white/40 scale-105 opacity-100"
                       : "border-transparent opacity-50 hover:opacity-85 hover:border-white/30"

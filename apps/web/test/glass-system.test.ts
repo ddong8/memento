@@ -334,7 +334,9 @@ describe("frosted glass architecture", () => {
         }),
       );
     });
-    expect(host.innerHTML).toContain("w-9 h-9 sm:w-[42px] sm:h-[42px]");
+    expect(host.innerHTML).toContain("memento-touch-target");
+    expect(host.innerHTML).toContain("w-9 h-9");
+    expect(host.innerHTML).not.toContain("sm:w-[42px] sm:h-[42px]");
   });
 
   it("preserves brand contrast on public pages and keeps WeChat passcode single-line without undefined bg3", async () => {

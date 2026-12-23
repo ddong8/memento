@@ -5,10 +5,13 @@ import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } 
 import {
   ActivityIndicator,
   Alert,
+  Animated,
   AppState,
   BackHandler,
+  Easing,
   Keyboard,
   type KeyboardEvent,
+  type LayoutChangeEvent,
   LayoutAnimation,
   Linking,
   Platform,
@@ -107,6 +110,57 @@ const TABS: Array<{ id: TabId; label: string; icon: IconName; path: string }> = 
 /** Full bar height: close to iOS 26's own floating tab bar, with 50pt touch targets inside. */
 const FULL_TAB_HEIGHT = FULL_TAB_BAR_HEIGHT;
 const FULL_TAB_RADIUS = FULL_TAB_HEIGHT / 2;
+const TAB_ROW_PADDING_H = 5;
+const TAB_ROW_GAP = 2;
+
+function SplashHandoffView({
+  bg,
+  accent,
+  labelColor,
+  dark,
+  absolute = false,
+}: {
+  bg: string;
+  accent: string;
+  labelColor: string;
+  dark: boolean;
+  absolute?: boolean;
+}) {
+  const enter = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(enter, {
+      toValue: 1,
+      duration: 260,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [enter]);
+  const scale = enter.interpolate({ inputRange: [0, 1], outputRange: [0.95, 1] });
+  const opacity = enter.interpolate({ inputRange: [0, 1], outputRange: [0.72, 1] });
+
+  return (
+    <View style={[absolute ? StyleSheet.absoluteFill : null, styles.centerScreen, { backgroundColor: bg }]}>
+      <Animated.View style={{ alignItems: "center", gap: 18, opacity, transform: [{ scale }] }}>
+        <View
+          style={{
+            borderRadius: 19,
+            shadowColor: "#000000",
+            shadowOffset: { width: 0, height: 8 },
+            shadowOpacity: dark ? 0.42 : 0.14,
+            shadowRadius: 18,
+            elevation: 6,
+          }}
+        >
+          <MementoMark size={84} />
+        </View>
+        <View style={styles.loadingRow}>
+          <ActivityIndicator size="small" color={accent} />
+          <Text style={[styles.loadingText, { color: labelColor }]}>正在连接…</Text>
+        </View>
+      </Animated.View>
+    </View>
+  );
+}
 
 type ShouldStartLoadRequest = Parameters<NonNullable<WebViewProps["onShouldStartLoadWithRequest"]>>[0];
 
@@ -894,6 +948,12 @@ export default function WebShell() {
   const overlayActive = Boolean(overlayState?.active);
   const tabBarBottom = computeTabBarBottom(insets.bottom, Platform.OS);
   const tabBarHidden = isTabBarHidden({ keyboardVisible, webViewErrored, overlayActive });
+  const [tabRowWidth, setTabRowWidth] = useState(0);
+  const indicatorX = useRef(new Animated.Value(0)).current;
+  const indicatorOpacity = useRef(new Animated.Value(activeTab ? 1 : 0)).current;
+  const indicatorInitializedRef = useRef(false);
+  const prevActiveIndexRef = useRef<number>(activeTab ? TABS.findIndex((item) => item.id === activeTab) : -1);
+  const tabBarVisibility = useRef(new Animated.Value(tabBarHidden ? 0 : 1)).current;
   const tabBarLayout = useMemo<TabBarLayout>(
     () => ({
       inset: computeTabBarInset({
@@ -913,6 +973,78 @@ export default function WebShell() {
 
   const tabBarLayoutRef = useRef<TabBarLayout>(tabBarLayout);
   tabBarLayoutRef.current = tabBarLayout;
+
+  const activeTabIndex = activeTab ? TABS.findIndex((item) => item.id === activeTab) : -1;
+  const tabItemWidth = useMemo(() => {
+    if (tabRowWidth <= 0) return 0;
+    const available = Math.max(0, tabRowWidth - TAB_ROW_PADDING_H * 2);
+    return (available - TAB_ROW_GAP * (TABS.length - 1)) / TABS.length;
+  }, [tabRowWidth]);
+
+  const handleTabRowLayout = useCallback((e: LayoutChangeEvent) => {
+    const nextW = e.nativeEvent.layout.width;
+    if (nextW > 0) {
+      setTabRowWidth((prev) => (Math.abs(prev - nextW) > 0.5 ? nextW : prev));
+    }
+  }, []);
+
+  // Animate the floating active pill smoothly between the 5 tabs using native driver spring physics
+  useEffect(() => {
+    if (tabItemWidth <= 0) return;
+    if (activeTabIndex < 0) {
+      prevActiveIndexRef.current = -1;
+      Animated.timing(indicatorOpacity, {
+        toValue: 0,
+        duration: 140,
+        useNativeDriver: true,
+      }).start();
+      return;
+    }
+    const targetX = activeTabIndex * (tabItemWidth + TAB_ROW_GAP);
+    const sameTabResized = indicatorInitializedRef.current && prevActiveIndexRef.current === activeTabIndex;
+    if (!indicatorInitializedRef.current || sameTabResized) {
+      indicatorInitializedRef.current = true;
+      prevActiveIndexRef.current = activeTabIndex;
+      indicatorX.setValue(targetX);
+      indicatorOpacity.setValue(1);
+      return;
+    }
+    prevActiveIndexRef.current = activeTabIndex;
+    Animated.parallel([
+      Animated.spring(indicatorX, {
+        toValue: targetX,
+        stiffness: 340,
+        damping: 28,
+        mass: 0.85,
+        useNativeDriver: true,
+      }),
+      Animated.timing(indicatorOpacity, {
+        toValue: 1,
+        duration: 140,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [activeTabIndex, tabItemWidth, indicatorX, indicatorOpacity]);
+
+  // Smooth fade + translateY dock transition when keyboard / overlay / offline state toggles
+  useEffect(() => {
+    if (tabBarHidden) {
+      Animated.timing(tabBarVisibility, {
+        toValue: 0,
+        duration: 180,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start();
+    } else {
+      Animated.spring(tabBarVisibility, {
+        toValue: 1,
+        stiffness: 320,
+        damping: 28,
+        mass: 0.85,
+        useNativeDriver: true,
+      }).start();
+    }
+  }, [tabBarHidden, tabBarVisibility]);
 
   // Freeze document-start bootstrap script per origin so soft-keyboard `tabBarLayout` updates,
   // 24h JWT refreshes, or `customApiBase` updates NEVER send a 10KB string across the RN bridge
@@ -939,13 +1071,9 @@ export default function WebShell() {
     const bootBg = page?.pageBg ?? bootTheme.bg;
     const bootAccent = page?.accent ?? bootTheme.accent;
     return (
-      <View style={[styles.centerScreen, { backgroundColor: bootBg }]}>
+      <View style={{ flex: 1, backgroundColor: bootBg }}>
         <StatusBar style={bootDark ? "light" : "dark"} />
-        <MementoMark size={56} />
-        <View style={styles.loadingRow}>
-          <ActivityIndicator size="small" color={bootAccent} />
-          <Text style={[styles.loadingText, { color: bootTheme.fg3 }]}>正在连接…</Text>
-        </View>
+        <SplashHandoffView bg={bootBg} accent={bootAccent} labelColor={bootTheme.fg3} dark={bootDark} />
       </View>
     );
   }
@@ -953,17 +1081,24 @@ export default function WebShell() {
 
   const dark = page ? page.dark : t.scheme === "dark";
   const effectiveTheme = getTheme(dark ? "dark" : "light");
+  const offlineTheme = page?.accent
+    ? { ...effectiveTheme, accentPrimary: page.accent, accent: page.accent }
+    : effectiveTheme;
   const surface = page?.surface ?? page?.bg ?? effectiveTheme.surface;
   const pageBg = page?.pageBg ?? effectiveTheme.bg;
   const tabBorder = page?.border ?? effectiveTheme.borderStrong;
   const tabActiveColor = page?.accent ?? effectiveTheme.accent;
   const tabActiveBg = page?.accentSoft ?? effectiveTheme.accentSoft;
   const tabInactiveColor = page?.fg ?? effectiveTheme.fg2;
-  const baseTopBarBg = webViewErrored ? pageBg : (page?.topBarBg ?? surface);
+  const baseTopBarBg = webViewErrored ? pageBg : (page?.topBarBg ?? pageBg);
   const { bg: topBarBg, statusBarIsLight } = resolveStatusBarSpacerBg({
     baseTopBarBg,
     dark,
     overlayState,
+  });
+  const tabBarTranslateY = tabBarVisibility.interpolate({
+    inputRange: [0, 1],
+    outputRange: [24, 0],
   });
 
   return (
@@ -973,9 +1108,11 @@ export default function WebShell() {
       <BlurTargetView ref={blurTargetRef} style={{ flex: 1, marginBottom: Platform.OS === "ios" ? keyboardHeight : 0 }}>
         <WebView<object>
           {...MEMENTO_WEBVIEW_STATIC_PROPS}
+          pullToRefreshEnabled={activeTab !== "ask" && activeTab !== "memory"}
           key={origin}
           ref={web}
           source={{ uri: start }}
+          containerStyle={{ flex: 1, backgroundColor: pageBg }}
           style={{ flex: 1, backgroundColor: pageBg }}
           applicationNameForUserAgent={USER_AGENT_SUFFIX}
           injectedJavaScriptBeforeContentLoaded={frozenBeforeContentLoadedScript}
@@ -1058,13 +1195,13 @@ export default function WebShell() {
             }
           }}
           renderLoading={() => (
-            <View style={[StyleSheet.absoluteFill, styles.centerScreen, { backgroundColor: pageBg }]}>
-              <MementoMark size={56} />
-              <View style={styles.loadingRow}>
-                <ActivityIndicator size="small" color={tabActiveColor} />
-                <Text style={[styles.loadingText, { color: effectiveTheme.fg3 }]}>正在连接…</Text>
-              </View>
-            </View>
+            <SplashHandoffView
+              bg={pageBg}
+              accent={tabActiveColor}
+              labelColor={effectiveTheme.fg3}
+              dark={dark}
+              absolute
+            />
           )}
           renderError={() => (
             <ScrollView
@@ -1093,14 +1230,14 @@ export default function WebShell() {
               </View>
 
               {offlineSnapshot && offlineSnapshot.length > 0 ? (
+                // Never pass blurTarget inside BlurTargetView subtree (Android 12+ self-nested blur cycle).
                 <GlassSurface
-                  enabled={glassEnabled}
+                  enabled={false}
                   dark={dark}
                   surfaceColor={surface}
                   borderColor={tabBorder}
-                  blurTarget={blurTargetRef}
                   variant="card"
-                  style={{ width: "100%", maxWidth: 380, maxHeight: 240, borderRadius: 16, padding: 8, gap: 6 }}
+                  style={[styles.offlineCard, effectiveTheme.shadows.card]}
                 >
                   {offlineSnapshot.slice(0, 5).map((item, idx) => (
                     <View
@@ -1122,102 +1259,127 @@ export default function WebShell() {
               ) : null}
 
               <View style={{ width: "100%", maxWidth: 320, gap: 10 }}>
-                <Button theme={effectiveTheme} onPress={handleReconnect} busy={reconnecting} disabled={reconnecting}>
+                <Button theme={offlineTheme} onPress={handleReconnect} busy={reconnecting} disabled={reconnecting}>
                   {reconnecting ? "正在重连…" : standaloneProfile ? "切换通道并重连" : "重新连接"}
                 </Button>
-                <Button theme={effectiveTheme} variant="ghost" onPress={handleEscapeToLogin} disabled={reconnecting}>
+                <Button theme={offlineTheme} variant="ghost" onPress={handleEscapeToLogin} disabled={reconnecting}>
                   切换服务器 / 退出登录
                 </Button>
+                {!reconnecting ? (
+                  <View style={styles.offlineAutoProbeRow}>
+                    <View style={[styles.offlineAutoProbeDot, { backgroundColor: tabActiveColor }]} />
+                    <Text style={[styles.offlineAutoProbeText, { color: effectiveTheme.fg4 }]}>
+                      正在后台自动检测连接…
+                    </Text>
+                  </View>
+                ) : null}
               </View>
             </ScrollView>
           )}
         />
       </BlurTargetView>
-      {!tabBarHidden ? (
+      <Animated.View
+        pointerEvents={tabBarHidden ? "none" : "box-none"}
+        accessibilityElementsHidden={tabBarHidden}
+        importantForAccessibility={tabBarHidden ? "no-hide-descendants" : "auto"}
+        style={[
+          styles.tabBarDockWrapFull,
+          {
+            bottom: tabBarBottom,
+            opacity: tabBarVisibility,
+            transform: [{ translateY: tabBarTranslateY }],
+          },
+        ]}
+      >
+        {/* Outer shadow wrapper without overflow: "hidden" on iOS; Android omits transparent elevation to avoid dirty halo */}
         <View
-          pointerEvents="box-none"
           style={[
-            styles.tabBarDockWrapFull,
-            {
-              bottom: tabBarBottom,
-            },
+            styles.tabBarShadow,
+            Platform.OS === "ios"
+              ? {
+                  shadowColor: effectiveTheme.shadowColor,
+                  shadowOpacity: dark ? 0.42 : 0.10,
+                }
+              : null,
           ]}
         >
-          {/* Outer shadow wrapper without overflow: "hidden" so iOS Liquid Glass keeps its soft elevation shadow */}
-          <View
-            style={[
-              styles.tabBarShadow,
-              {
-                borderRadius: FULL_TAB_RADIUS,
-                shadowColor: effectiveTheme.shadowColor,
-                shadowOpacity: dark ? 0.42 : 0.10,
-              },
-            ]}
+          <GlassSurface
+            enabled={glassEnabled}
+            dark={dark}
+            surfaceColor={surface}
+            borderColor={tabBorder}
+            blurTarget={blurTargetRef}
+            variant="tabbar"
+            style={styles.tabBarDock}
           >
-            <GlassSurface
-              enabled={glassEnabled}
-              dark={dark}
-              surfaceColor={surface}
-              borderColor={tabBorder}
-              blurTarget={blurTargetRef}
-              variant="tabbar"
-              style={styles.tabBarDock}
-            >
-              <View style={styles.tabBarRow}>
-                {TABS.map((tab) => {
-                  const isActive = activeTab === tab.id;
-                  // Follow the web page's exact active skin & light/dark tokens (`tabActiveColor`/`tabInactiveColor`),
-                  // never the OS color scheme (`t.accent`), so bottom tabs match the top bar and composer 1:1.
-                  const color = isActive ? tabActiveColor : tabInactiveColor;
-                  return (
-                    <Pressable
-                      key={tab.id}
-                      accessibilityRole="tab"
-                      accessibilityLabel={tab.label}
-                      accessibilityState={{ selected: isActive }}
-                      onPress={() => {
-                        void Haptics.selectionAsync();
-                        setActiveTab(tab.id);
-                        const script = `(() => {
-                          let targetPath = ${JSON.stringify(tab.path)};
-                          if (targetPath === "/ask") {
-                            if (window.location.pathname.startsWith("/ask")) {
-                              return;
-                            }
-                            const lastId = localStorage.getItem("memento_last_ask_conv_id");
-                            if (lastId) targetPath = "/ask?id=" + encodeURIComponent(lastId);
+            <View style={styles.tabBarRow} onLayout={handleTabRowLayout}>
+              {tabItemWidth > 0 ? (
+                <Animated.View
+                  pointerEvents="none"
+                  style={[
+                    styles.tabActivePill,
+                    {
+                      width: tabItemWidth,
+                      backgroundColor: tabActiveBg,
+                      opacity: indicatorOpacity,
+                      transform: [{ translateX: indicatorX }],
+                    },
+                  ]}
+                />
+              ) : null}
+              {TABS.map((tab) => {
+                const isActive = activeTab === tab.id;
+                // Follow the web page's exact active skin & light/dark tokens (`tabActiveColor`/`tabInactiveColor`),
+                // never the OS color scheme (`t.accent`), so bottom tabs match the top bar and composer 1:1.
+                const color = isActive ? tabActiveColor : tabInactiveColor;
+                return (
+                  <Pressable
+                    key={tab.id}
+                    accessibilityRole="tab"
+                    accessibilityLabel={tab.label}
+                    accessibilityState={{ selected: isActive }}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setActiveTab(tab.id);
+                      const script = `(() => {
+                        let targetPath = ${JSON.stringify(tab.path)};
+                        if (targetPath === "/ask") {
+                          if (window.location.pathname.startsWith("/ask")) {
+                            return;
                           }
-                          if (typeof window.__memento_client_push === "function") {
-                            window.__memento_client_push(targetPath);
-                          } else {
-                            window.location.assign(${JSON.stringify(origin)} + targetPath);
+                          const lastId = localStorage.getItem("memento_last_ask_conv_id");
+                          if (lastId) targetPath = "/ask?id=" + encodeURIComponent(lastId);
+                        }
+                        if (typeof window.__memento_client_push === "function") {
+                          window.__memento_client_push(targetPath);
+                        } else {
+                          window.location.assign(${JSON.stringify(origin)} + targetPath);
+                        }
+                      })(); true;`;
+                      web.current?.injectJavaScript(script);
+                    }}
+                    style={({ pressed }) => [
+                      styles.tabItem,
+                      isActive && tabItemWidth <= 0
+                        ? {
+                            backgroundColor: tabActiveBg,
                           }
-                        })(); true;`;
-                        web.current?.injectJavaScript(script);
-                      }}
-                      style={({ pressed }) => [
-                        styles.tabItem,
-                        isActive
-                          ? {
-                              backgroundColor: tabActiveBg,
-                            }
-                          : null,
-                        { opacity: pressed ? 0.72 : 1, transform: [{ scale: pressed ? 0.94 : 1 }] },
-                      ]}
-                      hitSlop={{ top: 5, bottom: 5 }}
-                    >
-                      <Icon name={tab.icon} size={21} color={color} strokeWidth={isActive ? 2.2 : 1.85} />
-                      <Text adjustsFontSizeToFit minimumFontScale={0.85} style={[styles.tabLabel, { color, fontWeight: isActive ? "600" : "500" }]} numberOfLines={1}>
-                        {tab.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </GlassSurface>
-          </View>
+                        : null,
+                      { opacity: pressed ? 0.72 : 1, transform: [{ scale: pressed ? 0.94 : 1 }] },
+                    ]}
+                    hitSlop={{ top: 5, bottom: 5 }}
+                  >
+                    <Icon name={tab.icon} size={21} color={color} strokeWidth={isActive ? 2.2 : 1.85} />
+                    <Text adjustsFontSizeToFit minimumFontScale={0.85} style={[styles.tabLabel, { color, fontWeight: isActive ? "600" : "500" }]} numberOfLines={1}>
+                      {tab.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </GlassSurface>
         </View>
-      ) : null}
+      </Animated.View>
     </View>
   );
 }
@@ -1238,29 +1400,70 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "500",
   },
+  offlineCard: {
+    width: "100%",
+    maxWidth: 380,
+    maxHeight: 240,
+    borderRadius: 16,
+    padding: 8,
+    gap: 6,
+  },
+  offlineAutoProbeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingTop: 4,
+  },
+  offlineAutoProbeDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    opacity: 0.75,
+  },
+  offlineAutoProbeText: {
+    fontSize: 12,
+    fontWeight: "500",
+  },
   tabBarDockWrapFull: {
     position: "absolute",
     left: 10,
     right: 10,
     zIndex: 40,
+    alignItems: "center",
   },
   tabBarShadow: {
+    width: "100%",
+    maxWidth: 460,
+    alignSelf: "center",
     borderRadius: FULL_TAB_RADIUS,
     backgroundColor: "transparent",
-    shadowOffset: { width: 0, height: 4 },
-    shadowRadius: 12,
-    elevation: 10,
+    ...(Platform.OS === "ios"
+      ? {
+          shadowOffset: { width: 0, height: 4 },
+          shadowRadius: 12,
+        }
+      : {}),
   },
   tabBarDock: {
     borderRadius: FULL_TAB_RADIUS,
   },
   tabBarRow: {
+    position: "relative",
     height: FULL_TAB_HEIGHT,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 5,
-    gap: 2,
+    paddingHorizontal: TAB_ROW_PADDING_H,
+    gap: TAB_ROW_GAP,
+  },
+  tabActivePill: {
+    position: "absolute",
+    left: TAB_ROW_PADDING_H,
+    top: 5,
+    height: FULL_TAB_HEIGHT - 10,
+    borderRadius: (FULL_TAB_HEIGHT - 10) / 2,
+    ...(Platform.OS === "ios" ? { borderCurve: "continuous" as const } : {}),
   },
   tabItem: {
     flex: 1,

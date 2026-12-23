@@ -184,7 +184,7 @@ export default function PersonaPage() {
       >
         {/* Left wing: 2D / 3D Digital Twin Stage */}
         <div
-          className={`h-full flex flex-col min-h-0 transition-all duration-300 relative ${
+          className={`h-full flex flex-col min-h-0 transition-[width] duration-300 relative ${
             isPanelCollapsed ? "lg:col-span-12 w-full" : "lg:col-span-5"
           }`}
         >
@@ -239,7 +239,7 @@ export default function PersonaPage() {
 
         {/* Right wing: Rules, Sandbox, Blueprint, Matrix & Source Console */}
         {!isPanelCollapsed && (
-          <div className="max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:rounded-none max-lg:border-none memento-fullscreen-panel lg:col-span-7 h-full flex flex-col min-h-0 bg-[var(--aurora-surface)] max-lg:bg-[var(--aurora-surface-solid)] max-lg:pt-[env(safe-area-inset-top,0px)] rounded-3xl border border-[var(--aurora-border)] shadow-2xl overflow-hidden animate-in fade-in max-lg:slide-in-from-bottom-6 duration-300">
+          <div className="max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:rounded-none max-lg:border-none memento-fullscreen-panel lg:col-span-7 h-full flex flex-col min-h-0 bg-[var(--aurora-surface)] max-lg:bg-[var(--aurora-surface-solid)] max-lg:pt-[env(safe-area-inset-top,0px)] rounded-3xl border border-[var(--aurora-border)] shadow-2xl overflow-hidden memento-sheet-up">
             <div className="px-3 py-2.5 sm:p-3 bg-[var(--aurora-surface-solid)] border-b border-[var(--aurora-border)] shrink-0 space-y-2">
               <div className="flex items-center justify-between gap-2 lg:hidden pb-1.5 border-b border-[var(--aurora-border)]">
                 <button
@@ -270,7 +270,7 @@ export default function PersonaPage() {
                   </div>
                   <div className="w-full h-1 rounded-full bg-[var(--aurora-chip)] overflow-hidden mt-1.5">
                     <div
-                      className="h-full rounded-full bg-[var(--aurora-accent)] transition-all duration-500 shadow-sm"
+                      className="h-full rounded-full bg-[var(--aurora-accent)] transition-[width] duration-500 shadow-sm"
                       style={{ width: `${(vm.evolutionData.exp / 1000) * 100}%` }}
                     />
                   </div>
@@ -310,7 +310,7 @@ export default function PersonaPage() {
                   <button
                     type="button"
                     onClick={vm.handleSparkEvolution}
-                    className="px-2.5 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1 transition-all cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1 transition-[background-color,border-color,transform] duration-150 active:scale-[0.98] cursor-pointer"
                     style={{
                       background: "var(--aurora-warn-soft)",
                       color: "var(--aurora-warn)",
@@ -455,7 +455,7 @@ export default function PersonaPage() {
           <button
             type="button"
             onClick={() => setIsPanelCollapsed(false)}
-            className="hidden lg:flex absolute right-4 top-1/2 -translate-y-1/2 z-30 px-3.5 py-2 rounded-2xl bg-[var(--aurora-surface-solid)]/95 hover:bg-[var(--aurora-surface-solid)] backdrop-blur-xl border border-[var(--aurora-border-strong)] text-[var(--aurora-fg1)] shadow-xl transition-all items-center gap-2 group text-xs font-mono animate-in slide-in-from-right duration-300 hover:scale-105 cursor-pointer"
+            className="hidden lg:flex absolute right-4 top-1/2 -translate-y-1/2 z-30 px-3.5 py-2 rounded-2xl bg-[var(--aurora-surface-solid)]/95 hover:bg-[var(--aurora-surface-solid)] backdrop-blur-xl border border-[var(--aurora-border-strong)] text-[var(--aurora-fg1)] shadow-xl transition-[background-color,border-color,transform,box-shadow] duration-200 items-center gap-2 group text-xs font-mono memento-slide-in-right hover:scale-105 active:scale-95 cursor-pointer"
             aria-label={p.expandConsoleAria}
           >
             <Icon

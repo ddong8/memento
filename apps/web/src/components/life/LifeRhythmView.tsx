@@ -279,7 +279,7 @@ export function LifeRhythmView() {
 
         {feedback && (
           <div
-            className="mt-4 p-3 rounded-xl text-xs font-medium transition-all"
+            className="mt-4 p-3 rounded-xl text-xs font-medium transition-[background-color,border-color,color,opacity] duration-200 memento-fade-in"
             style={{
               background: feedback.error ? "var(--aurora-danger-soft)" : "var(--aurora-success-soft)",
               color: feedback.error ? "var(--aurora-danger)" : "var(--aurora-success)",
@@ -302,7 +302,7 @@ export function LifeRhythmView() {
                 key={r.id}
                 type="button"
                 onClick={() => setSelectedDayIndex(idx)}
-                className="px-3.5 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer whitespace-nowrap"
+                className="px-3.5 py-2 rounded-xl text-xs font-medium transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.98] cursor-pointer whitespace-nowrap"
                 style={{
                   background: active ? "var(--aurora-nav-active-bg)" : "transparent",
                   color: active ? "var(--aurora-nav-active-fg)" : "var(--aurora-fg3)",
@@ -413,8 +413,8 @@ export function LifeRhythmView() {
                           </span>
                           <span
                             style={{
-                              fontSize: 9.5,
-                              padding: "1px 5px",
+                              fontSize: 10.5,
+                              padding: "1px 6px",
                               borderRadius: 4,
                               background: isWork ? "var(--aurora-info-soft)" : "var(--aurora-warn-soft)",
                               color: isWork ? "var(--aurora-info)" : "var(--aurora-warn)",

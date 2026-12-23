@@ -58,6 +58,29 @@ function safeIsLiquidGlassAvailable(): boolean {
   return cachedLiquidGlassAvailable;
 }
 
+/** Resolve effective borderRadius from a RN StyleProp (compatible with both runtime StyleSheet.flatten and test mocks). */
+export function resolveCornerRadius(style: StyleProp<ViewStyle>, fallback: number): number {
+  if (typeof StyleSheet.flatten === "function") {
+    const flat = StyleSheet.flatten(style);
+    if (flat && typeof flat.borderRadius === "number") return flat.borderRadius;
+    return fallback;
+  }
+  if (!style) return fallback;
+  const queue: unknown[] = Array.isArray(style) ? [...style] : [style];
+  let resolved: number | undefined;
+  while (queue.length > 0) {
+    const item = queue.shift();
+    if (!item) continue;
+    if (Array.isArray(item)) {
+      queue.unshift(...item);
+    } else if (typeof item === "object") {
+      const br = (item as ViewStyle).borderRadius;
+      if (typeof br === "number") resolved = br;
+    }
+  }
+  return typeof resolved === "number" ? resolved : fallback;
+}
+
 export interface GlassSurfaceProps {
   enabled: boolean;
   dark: boolean;
@@ -87,15 +110,22 @@ export function GlassSurface({
   const mode = resolveMobileGlassMode(Platform.OS, enabled ? safeIsLiquidGlassAvailable() : false, enabled);
   const baseSurface = surfaceColor || (dark ? DEFAULT_DARK_SURFACE : "#FFFFFF");
   const borderColor = borderProp || (dark ? "rgba(255, 255, 255, 0.18)" : "rgba(0, 0, 0, 0.145)");
-  const specularTop = dark ? "rgba(255, 255, 255, 0.10)" : "rgba(255, 255, 255, 0.85)";
-  const veilAlpha = dense ? 0.88 : dark ? 0.76 : 0.78;
-  const surfaceVeil = withAlpha(baseSurface, veilAlpha);
+  const cornerRadius = resolveCornerRadius(style, variant === "tabbar" ? 30 : 16);
+  const innerRadius = Math.max(0, cornerRadius - StyleSheet.hairlineWidth);
+  const specularRing = dark ? "rgba(255, 255, 255, 0.12)" : "rgba(255, 255, 255, 0.78)";
+  const solidSpecularRing = dark ? "rgba(255, 255, 255, 0.06)" : "rgba(255, 255, 255, 0.72)";
+  const continuousCurve = Platform.OS === "ios" ? ({ borderCurve: "continuous" } as const) : null;
+  const liquidVeilAlpha = dense ? 0.72 : dark ? 0.44 : 0.48;
+  const liquidVeil = withAlpha(baseSurface, liquidVeilAlpha);
+  const blurVeilAlpha = dense ? 0.88 : dark ? 0.76 : 0.78;
+  const blurVeil = withAlpha(baseSurface, blurVeilAlpha);
 
   if (mode === "solid") {
     return (
       <View
         style={[
           styles.base,
+          continuousCurve,
           {
             backgroundColor: baseSurface,
             borderColor,
@@ -103,33 +133,45 @@ export function GlassSurface({
           style,
         ]}
       >
+        <View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            continuousCurve,
+            {
+              borderRadius: innerRadius,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: solidSpecularRing,
+            },
+          ]}
+        />
         {children}
       </View>
     );
   }
 
   if (mode === "liquid-glass") {
-    // Use `clear` (not `regular`) + a calibrated inner surface veil matching `--aurora-surface-solid`:
-    // Apple's UIGlassEffect(.regular) desaturates & shifts high-opacity tintColor toward neutral grey,
-    // which clashed visibly with the crisp top bar and solid composer card right above the tab bar.
-    // Mounting the veil inside GlassView's contentView keeps native iOS 26 press interaction & rounded
-    // continuous corner clipping while locking exact color parity across all skins and light/dark themes.
+    // Use `clear` + calibrated translucent tint & inner veil matching `--aurora-surface-solid`:
+    // keeps genuine iOS 26 Liquid Glass refraction while preserving exact skin hue parity
+    // and wrapping the pill with a continuous rounded specular ring instead of a clipped top line.
     return (
       <GlassView
         glassEffectStyle="clear"
         colorScheme={dark ? "dark" : "light"}
         isInteractive={variant === "tabbar"}
-        tintColor={withAlpha(baseSurface, dense ? 0.42 : dark ? 0.30 : 0.36)}
-        style={[styles.base, { borderColor }, style]}
+        tintColor={withAlpha(baseSurface, dense ? 0.28 : dark ? 0.16 : 0.20)}
+        style={[styles.base, continuousCurve, { borderColor }, style]}
       >
         <View
           pointerEvents="none"
           style={[
             StyleSheet.absoluteFill,
+            continuousCurve,
             {
-              backgroundColor: surfaceVeil,
-              borderTopWidth: StyleSheet.hairlineWidth,
-              borderTopColor: specularTop,
+              backgroundColor: liquidVeil,
+              borderRadius: innerRadius,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: specularRing,
             },
           ]}
         />
@@ -142,17 +184,19 @@ export function GlassSurface({
     return (
       <BlurView
         intensity={dark ? 60 : 70}
-        tint={dark ? "dark" : "light"}
-        style={[styles.base, { borderColor }, style]}
+        tint={dark ? "systemChromeMaterialDark" : "systemChromeMaterialLight"}
+        style={[styles.base, continuousCurve, { borderColor }, style]}
       >
         <View
           pointerEvents="none"
           style={[
             StyleSheet.absoluteFill,
+            continuousCurve,
             {
-              backgroundColor: surfaceVeil,
-              borderTopWidth: StyleSheet.hairlineWidth,
-              borderTopColor: specularTop,
+              backgroundColor: blurVeil,
+              borderRadius: innerRadius,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: specularRing,
             },
           ]}
         />
@@ -175,9 +219,10 @@ export function GlassSurface({
         style={[
           StyleSheet.absoluteFill,
           {
-            backgroundColor: surfaceVeil,
-            borderTopWidth: StyleSheet.hairlineWidth,
-            borderTopColor: specularTop,
+            backgroundColor: blurVeil,
+            borderRadius: innerRadius,
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: specularRing,
           },
         ]}
       />

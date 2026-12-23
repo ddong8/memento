@@ -155,6 +155,8 @@ export interface MementoDesktop {
   setSkin?(skin: "aurora" | "arc" | "baseline"): Promise<string>;
   /** v1.0.156+: toggle native window frosted glass material (macOS vibrancy / Windows 11 Mica). */
   setGlass?(on: boolean): Promise<{ enabled: boolean; nativeGlass: boolean }>;
+  /** Sync native window chrome dark state when a fullscreen dark media overlay is active. */
+  setOverlayDark?(active: boolean): Promise<boolean | void> | void;
   /** v1.0.128+: an action menu as the system's menu; the chosen item's id, null when closed without one. */
   popupMenu?(items: unknown[], pos?: { x: number; y: number }): Promise<string | null>;
   checkForUpdates(): Promise<void>;

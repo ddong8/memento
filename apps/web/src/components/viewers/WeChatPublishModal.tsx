@@ -341,7 +341,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
 
   return createPortal(
     <div
-      className="memento-sheet-viewport fixed inset-0 z-[1150] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm animate-in fade-in duration-150 app-region-no-drag"
+      className="memento-sheet-viewport memento-backdrop-scrim memento-fade-in fixed inset-0 z-[1150] flex items-end sm:items-center justify-center bg-black/60 app-region-no-drag"
       onClick={() => {
         if (!loading) onClose();
       }}
@@ -352,7 +352,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
         aria-modal="true"
         aria-label="多平台内容分发"
         data-sheet-panel=""
-        className="w-full max-w-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border-strong)] rounded-t-2xl sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-full sm:max-h-[92dvh]"
+        className="memento-sheet-up w-full max-w-xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border-strong)] rounded-t-2xl sm:rounded-2xl shadow-[var(--aurora-popover-shadow)] overflow-hidden flex flex-col max-h-full sm:max-h-[92dvh]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="sm:hidden flex justify-center pt-2.5 pb-1 shrink-0">
@@ -415,7 +415,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
               <span>微信公众号</span>
               <span
                 className={`w-1.5 h-1.5 rounded-full ${
-                  platform === "wechat" ? "bg-white/85" : "bg-[#07C160]"
+                  platform === "wechat" ? "bg-[var(--aurora-send-fg)]/85" : "bg-[#07C160]"
                 }`}
               />
             </button>
@@ -738,7 +738,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
                 )}
 
                 {showManualMediaId && (
-                  <div className="pt-2 border-t border-[var(--aurora-border)]/40 animate-in fade-in duration-150">
+                  <div className="memento-fade-in pt-2 border-t border-[var(--aurora-border)]/40">
                     <label className="block text-[10px] text-[var(--aurora-fg4)] mb-1">
                       微信永久素材库 thumb_media_id (高级开发者模式)：
                     </label>

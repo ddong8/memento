@@ -72,7 +72,7 @@ export function installAppMenu(opts: InstallAppMenuOpts): void {
     app.setAboutPanelOptions({
       applicationName: "Memento",
       applicationVersion: app.getVersion(),
-      copyright: "Copyright © 2026 Memento",
+      copyright: `Copyright © ${new Date().getFullYear()} Memento`,
     });
   }
   const template: Electron.MenuItemConstructorOptions[] = [
@@ -83,7 +83,7 @@ export function installAppMenu(opts: InstallAppMenuOpts): void {
             submenu: [
               { role: "about" as const, label: "关于 Memento" },
               { type: "separator" as const },
-              { label: "首选项 / 个人设置", accelerator: "CmdOrCtrl+,", click: () => void opts.navigateApp("/profile") },
+              { label: "设置…", accelerator: "CmdOrCtrl+,", click: () => void opts.navigateApp("/profile") },
               {
                 label: opts.switchServerLabel,
                 accelerator: "CmdOrCtrl+Alt+S",
@@ -108,7 +108,7 @@ export function installAppMenu(opts: InstallAppMenuOpts): void {
           {
             label: "文件",
             submenu: [
-              { label: "首选项 / 个人设置", accelerator: "Ctrl+,", click: () => void opts.navigateApp("/profile") },
+              { label: "设置…", accelerator: "Ctrl+,", click: () => void opts.navigateApp("/profile") },
               {
                 label: opts.switchServerLabel,
                 accelerator: "Ctrl+Alt+S",
@@ -132,6 +132,7 @@ export function installAppMenu(opts: InstallAppMenuOpts): void {
         { role: "cut" as const, label: "剪切" },
         { role: "copy" as const, label: "复制" },
         { role: "paste" as const, label: "粘贴" },
+        { role: "pasteAndMatchStyle" as const, label: "粘贴并匹配样式" },
         { role: "selectAll" as const, label: "全选" },
       ],
     },
@@ -182,6 +183,7 @@ export function installAppMenu(opts: InstallAppMenuOpts): void {
         { role: "zoom" as const, label: "缩放" },
         ...(isMac
           ? [
+              { role: "close" as const, label: "关闭窗口" },
               { type: "separator" as const },
               { role: "front" as const, label: "前置所有窗口" },
             ]

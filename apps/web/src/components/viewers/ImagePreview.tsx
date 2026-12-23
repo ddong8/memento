@@ -65,7 +65,7 @@ export function ImagePreview({ src, alt, className = "", variant = "inline", ful
       className={
         isStage
           ? `relative group inline-flex items-center justify-center max-w-full overflow-hidden rounded-lg cursor-zoom-in ${className}`
-          : `relative group my-3 inline-block max-w-full overflow-hidden rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)]/40 shadow-xs cursor-zoom-in transition-all hover:border-[var(--aurora-accent)] hover:shadow-md ${className}`
+          : `relative group my-3 inline-block max-w-full overflow-hidden rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)]/40 shadow-xs cursor-zoom-in transition-[border-color,box-shadow] duration-150 hover:border-[var(--aurora-accent)] hover:shadow-md ${className}`
       }
       role="button"
       aria-label={`放大查看 ${displayTitle}`}

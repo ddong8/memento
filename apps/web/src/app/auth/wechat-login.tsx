@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import type { WechatTicketPayload } from "@memento/core";
 import { authApi } from "@/lib/api/auth";
 import { useAuth } from "@/lib/auth-context";
+import { useI18n } from "@/lib/i18n";
 import { logWebDiag } from "@/lib/diag-log";
 import { setStoredRefreshToken } from "@/lib/server-endpoint";
 import { Btn } from "@/components/aurora/primitives";
@@ -43,6 +44,8 @@ export function WechatLoginSection({
   const completedRef = useRef<boolean>(false);
   const challengeRef = useRef<string>("");
   const { setAccessToken } = useAuth();
+  const { locale } = useI18n();
+  const zh = locale === "zh-CN";
 
   const applyTicket = useCallback((res: WechatTicketPayload) => {
     challengeRef.current = res.challenge ?? res.nonce ?? "";
@@ -64,12 +67,12 @@ export function WechatLoginSection({
       const res = await authApi.getWechatTicket();
       applyTicket(res);
     } catch {
-      setErrorMsg("获取登录口令失败，请点击刷新");
+      setErrorMsg(zh ? "获取登录口令失败，请点击刷新" : "Failed to get sign-in code. Click refresh.");
     } finally {
       setLoading(false);
       fetchingRef.current = false;
     }
-  }, [applyTicket]);
+  }, [applyTicket, zh]);
 
   // Initial mount ticket fetch: state updates occur only inside async callbacks
   useEffect(() => {
@@ -84,7 +87,7 @@ export function WechatLoginSection({
       })
       .catch(() => {
         if (cancelled) return;
-        setErrorMsg("获取登录口令失败，请点击刷新");
+        setErrorMsg(zh ? "获取登录口令失败，请点击刷新" : "Failed to get sign-in code. Click refresh.");
       })
       .finally(() => {
         fetchingRef.current = false;
@@ -96,7 +99,7 @@ export function WechatLoginSection({
       if (pollTimerRef.current) clearInterval(pollTimerRef.current);
       if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
     };
-  }, [applyTicket]);
+  }, [applyTicket, zh]);
 
   // Countdown timer
   useEffect(() => {
@@ -184,21 +187,21 @@ export function WechatLoginSection({
         if (pollTimerRef.current) clearInterval(pollTimerRef.current);
       } else if (res.status === "account_disabled") {
         setStatus("error");
-        setErrorMsg(res.detail || "账号已被停用");
+        setErrorMsg(res.detail || (zh ? "账号已被停用" : "This account has been disabled"));
         if (pollTimerRef.current) clearInterval(pollTimerRef.current);
       } else if (res.status === "registration_closed") {
         setStatus("error");
-        setErrorMsg(res.detail || "系统暂未开放注册");
+        setErrorMsg(res.detail || (zh ? "系统暂未开放注册" : "Registration is currently closed"));
         if (pollTimerRef.current) clearInterval(pollTimerRef.current);
       } else if (res.status === "sso_required") {
         setStatus("error");
-        setErrorMsg(res.detail || "请使用企业单点登录");
+        setErrorMsg(res.detail || (zh ? "请使用企业单点登录" : "Please sign in with enterprise SSO"));
         if (pollTimerRef.current) clearInterval(pollTimerRef.current);
       }
     } catch (err) {
       logWebDiag("auth.wechat_poll_failed", err);
     }
-  }, [ticket, status, handleSuccess]);
+  }, [ticket, status, handleSuccess, zh]);
 
   // Polling ticket status every 1000ms
   useEffect(() => {
@@ -288,94 +291,106 @@ export function WechatLoginSection({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 14 }}>
-      {/* QR Code Container */}
+      {/* QR Code Container — softened framed surround so bright QR blends cleanly in dark mode */}
       <div
         style={{
-          position: "relative",
-          width: 172,
-          height: 172,
-          borderRadius: 16,
-          background: "#ffffff",
-          padding: 8,
-          boxShadow: "0 8px 30px -6px rgba(0,0,0,0.12)",
-          border: "1px solid var(--aurora-border)",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          overflow: "hidden",
+          padding: 6,
+          borderRadius: 18,
+          background: "var(--aurora-surface-mute)",
+          border: "1px solid var(--aurora-border-strong)",
+          boxShadow: "var(--aurora-card-shadow)",
         }}
       >
-        <img
-          src="/wechat-qrcode.png"
-          alt="公众号二维码"
-          width={156}
-          height={156}
-          decoding="async"
-          fetchPriority="high"
+        <div
+          className="bg-white dark:bg-[#F5F5F5]"
           style={{
-            width: 156,
-            height: 156,
+            position: "relative",
+            width: 172,
+            height: 172,
             borderRadius: 12,
-            opacity: status === "expired" ? 0.2 : 1,
-            filter: status === "expired" ? "blur(3px)" : "none",
-            transition: "all 0.3s ease",
-            WebkitTouchCallout: "default",
+            padding: 8,
+            border: "1px solid var(--aurora-border)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            overflow: "hidden",
           }}
-        />
-
-        {/* Expired Overlay */}
-        {status === "expired" && (
-          <div
+        >
+          <img
+            src="/wechat-qrcode.png"
+            alt={zh ? "公众号二维码" : "WeChat Official Account QR Code"}
+            width={156}
+            height={156}
+            decoding="async"
+            fetchPriority="high"
             style={{
-              position: "absolute",
-              inset: 0,
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 8,
-              background: "rgba(255, 255, 255, 0.85)",
-              backdropFilter: "blur(4px)",
+              width: 156,
+              height: 156,
+              borderRadius: 8,
+              opacity: status === "expired" ? 0.2 : 1,
+              filter: status === "expired" ? "blur(3px)" : "none",
+              transition: "opacity 0.3s ease, filter 0.3s ease",
+              WebkitTouchCallout: "default",
             }}
-          >
-            <span style={{ fontSize: 13, fontWeight: 500, color: "#333C4F" }}>
-              口令已过期
-            </span>
-            <Btn size="sm" variant="glass" onClick={fetchNewTicket}>
-              刷新二维码
-            </Btn>
-          </div>
-        )}
+          />
 
-        {/* Success Overlay */}
-        {status === "success" && (
-          <div
-            style={{
-              position: "absolute",
-              inset: 0,
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 8,
-              background: "rgba(16, 185, 129, 0.95)",
-              color: "#ffffff",
-            }}
-          >
-            <Icon name="check" size={32} strokeWidth={2.5} />
-            <span style={{ fontSize: 14, fontWeight: 600 }}>验证成功</span>
-          </div>
-        )}
+          {/* Expired Overlay */}
+          {status === "expired" && (
+            <div
+              className="memento-backdrop-scrim memento-fade-in"
+              style={{
+                position: "absolute",
+                inset: 0,
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 8,
+                background: "color-mix(in srgb, var(--aurora-surface-solid) 88%, transparent)",
+              }}
+            >
+              <span style={{ fontSize: 13, fontWeight: 600, color: "var(--aurora-fg1)" }}>
+                {zh ? "口令已过期" : "Code expired"}
+              </span>
+              <Btn size="sm" variant="glass" onClick={fetchNewTicket}>
+                {zh ? "刷新二维码" : "Refresh QR"}
+              </Btn>
+            </div>
+          )}
+
+          {/* Success Overlay */}
+          {status === "success" && (
+            <div
+              className="memento-fade-in"
+              style={{
+                position: "absolute",
+                inset: 0,
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 8,
+                background: "rgba(5, 130, 64, 0.94)",
+                color: "#ffffff",
+              }}
+            >
+              <Icon name="check" size={32} strokeWidth={2.5} />
+              <span style={{ fontSize: 14, fontWeight: 600 }}>
+                {zh ? "验证成功" : "Verified"}
+              </span>
+            </div>
+          )}
+        </div>
       </div>
 
       {isMobile && (
         <span style={{ fontSize: 11, color: "var(--aurora-fg4)", marginTop: -6 }}>
-          长按二维码可识别或保存到相册
+          {zh ? "长按二维码可识别或保存到相册" : "Long-press QR code to scan or save"}
         </span>
       )}
       {!isMobile && isWeChat && (
         <span style={{ fontSize: 11, color: "var(--aurora-fg4)", marginTop: -6 }}>
-          右键二维码可直接「识别图中的二维码」关注
+          {zh ? "右键二维码可直接「识别图中的二维码」关注" : "Right-click QR code to recognize and follow"}
         </span>
       )}
 
@@ -395,17 +410,17 @@ export function WechatLoginSection({
       >
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%" }}>
           <span style={{ fontSize: 12, color: "var(--aurora-fg3)", fontWeight: 500 }}>
-            登录口令
+            {zh ? "登录口令" : "Sign-in Code"}
           </span>
           <span style={{ fontSize: 12, color: "var(--aurora-fg4)", fontVariantNumeric: "tabular-nums" }}>
-            {status === "pending" && !loading ? `${timeFormatted} 有效` : ""}
+            {status === "pending" && !loading ? (zh ? `${timeFormatted} 有效` : `Valid ${timeFormatted}`) : ""}
           </span>
         </div>
 
         {/* Code Display */}
         <div
           onClick={copyCode}
-          aria-label="点击复制登录口令"
+          aria-label={zh ? "点击复制登录口令" : "Copy sign-in code"}
           style={{
             cursor: "pointer",
             display: "flex",
@@ -445,17 +460,18 @@ export function WechatLoginSection({
                 flexShrink: 0,
               }}
             >
-              {copied ? "已复制" : "复制"}
+              {copied ? (zh ? "已复制" : "Copied") : (zh ? "复制" : "Copy")}
             </span>
           )}
         </div>
       </div>
 
-      {/* Universal Quick Action Button - Always visible on all browsers */}
+      {/* Universal Quick Action Button — WCAG AA >= 4.5:1 deep emerald (#058240, 4.95:1 with #fff) */}
       {status === "pending" && !loading && (
         <button
           type="button"
           onClick={handleOpenWeChat}
+          className="bg-[#058240] hover:bg-[#046C35] active:scale-[0.98] transition-[background-color,transform,box-shadow] duration-150"
           style={{
             width: "100%",
             display: "flex",
@@ -464,21 +480,26 @@ export function WechatLoginSection({
             gap: 8,
             padding: "11px 16px",
             borderRadius: 10,
-            background: "#07C160",
             color: "#ffffff",
             fontSize: 14,
             fontWeight: 600,
             border: "none",
             cursor: "pointer",
-            transition: "opacity 150ms ease",
+            boxShadow: "var(--aurora-btn-shadow)",
           }}
         >
           <WechatMark size={18} />
           {isWeChat
-            ? (copied ? "口令已复制，请在微信对话框发送" : "一键复制口令并在微信发送")
+            ? (copied
+              ? (zh ? "口令已复制，请在微信对话框发送" : "Code copied — paste in WeChat chat")
+              : (zh ? "一键复制口令并在微信发送" : "Copy Code & Send in WeChat"))
             : isMobile
-            ? (copied ? "已复制口令，正在前往微信…" : "复制口令并打开微信")
-            : (copied ? "口令已复制！请发送给公众号「深度部署」" : "一键复制 6 位口令")}
+            ? (copied
+              ? (zh ? "已复制口令，正在前往微信…" : "Code copied — opening WeChat…")
+              : (zh ? "复制口令并打开微信" : "Copy Code & Open WeChat"))
+            : (copied
+              ? (zh ? "口令已复制！请发送给公众号「深度部署」" : "Copied! Send to “深度部署” Official Account")
+              : (zh ? "一键复制 6 位口令" : "Copy 6-Digit Code"))}
         </button>
       )}
 
@@ -497,25 +518,31 @@ export function WechatLoginSection({
           <span style={{ color: "var(--aurora-accent)", fontWeight: 600 }}>1.</span>
           <span>
             {isMobile && isWeChat
-              ? "长按上方二维码识别关注公众号「深度部署」"
+              ? (zh ? "长按上方二维码识别关注公众号「深度部署」" : "Long-press the QR code above to follow “深度部署”")
               : isWeChat
-              ? "在微信中向「深度部署」公众号发送口令（未关注可右键二维码识别）"
+              ? (zh ? "在微信中向「深度部署」公众号发送口令（未关注可右键二维码识别）" : "Send the code to “深度部署” in WeChat (right-click QR to follow first)")
               : isMobile
-              ? "关注「深度部署」公众号（可在微信搜索或长按二维码保存）"
-              : "微信扫码关注公众号「深度部署」"}
+              ? (zh ? "关注「深度部署」公众号（可在微信搜索或长按二维码保存）" : "Follow “深度部署” in WeChat (search or long-press QR to save)")
+              : (zh ? "微信扫码关注公众号「深度部署」" : "Scan with WeChat to follow “深度部署”")}
           </span>
         </div>
         <div style={{ display: "flex", alignItems: "baseline", gap: 6 }}>
           <span style={{ color: "var(--aurora-accent)", fontWeight: 600 }}>2.</span>
           <span>
             {isMobile && !isWeChat
-              ? "点击上方「复制口令并打开微信」并向公众号发送口令"
-              : "向公众号发送上方 6 位数字口令"}
+              ? (zh ? "点击上方「复制口令并打开微信」并向公众号发送口令" : "Tap “Copy Code & Open WeChat” above and send the code")
+              : (zh ? "向公众号发送上方 6 位数字口令" : "Send the 6-digit code above to the Official Account")}
           </span>
         </div>
         <div style={{ display: "flex", alignItems: "baseline", gap: 6 }}>
           <span style={{ color: "var(--aurora-accent)", fontWeight: 600 }}>3.</span>
-          <span>发送后本页面<strong>自动完成登录</strong></span>
+          <span>
+            {zh ? (
+              <>发送后本页面<strong>自动完成登录</strong></>
+            ) : (
+              <>This page will <strong>sign you in automatically</strong></>
+            )}
+          </span>
         </div>
       </div>
 
@@ -539,7 +566,7 @@ export function WechatLoginSection({
               background: "var(--aurora-success)",
             }}
           />
-          <span>等待微信扫码与发送口令…</span>
+          <span>{zh ? "等待微信扫码与发送口令…" : "Waiting for WeChat scan & code…"}</span>
         </div>
       )}
 

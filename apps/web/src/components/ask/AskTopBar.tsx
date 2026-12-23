@@ -181,7 +181,8 @@ export const AskTopBar = memo(function AskTopBar({
 
   return (
     <header
-      className={`memento-glass-chrome memento-glass-bar ask-gutter-x border-b border-[var(--aurora-border)] bg-[var(--aurora-bg)]/95 shrink-0 select-none relative ${moreMenuOpen ? "z-[60]" : "z-20"} ${isDesktopApp ? "app-region-drag" : ""}`}
+      data-grouped="0"
+      className={`memento-header-bar memento-glass-bar ask-gutter-x border-b border-[var(--aurora-border)] shrink-0 select-none relative ${moreMenuOpen ? "z-[60]" : "z-20"} ${isDesktopApp ? "app-region-drag" : ""}`}
       style={{
         paddingTop: "env(safe-area-inset-top, 0px)",
       }}
@@ -396,7 +397,7 @@ export const AskTopBar = memo(function AskTopBar({
                 }
                 if (targetTool?.tier) {
                   return (
-                    <span className="quota-badge-neutral text-[10px] font-bold px-1.5 py-0.5 rounded-full">
+                    <span className="quota-badge-neutral text-[10.5px] font-bold px-1.5 py-0.5 rounded-full">
                       {targetTool.tier}
                     </span>
                   );
@@ -467,7 +468,7 @@ export const AskTopBar = memo(function AskTopBar({
                 role="menu"
                 data-ask-more-menu-open="true"
                 aria-label={tb.moreActions}
-                className="memento-popover-solid memento-pop-in absolute right-0 top-10 z-[60] min-w-[200px] py-1.5 rounded-xl border border-[var(--aurora-border-strong)] bg-[var(--aurora-surface-solid)] shadow-2xl flex flex-col gap-0.5 animate-in fade-in zoom-in-95 duration-100"
+                className="memento-popover-solid memento-pop-in absolute right-0 top-10 z-[60] min-w-[200px] py-1.5 rounded-xl border border-[var(--aurora-border-strong)] flex flex-col gap-0.5"
               >
                 {/* 窄顶栏专属：工作台媒体/研报视窗 */}
                 {inspector && inspector.mediaList.length > 0 && (
@@ -478,14 +479,14 @@ export const AskTopBar = memo(function AskTopBar({
                       setMoreMenuOpen(false);
                       inspector.toggleInspector();
                     }}
-                    className="askbar-only-lt-520 px-3 py-2 text-xs items-center justify-between hover:bg-[var(--aurora-chip)] transition-colors text-left text-[var(--aurora-fg1)]"
+                    className="askbar-only-lt-520 px-3 py-2 text-xs items-center justify-between hover:bg-[var(--aurora-chip)] transition-[background-color,color,transform] duration-150 active:scale-[0.985] text-left text-[var(--aurora-fg1)]"
                   >
                     <span className="flex items-center gap-2">
                       <Icon name="sidebar" size={14} style={{ color: "var(--aurora-success)" }} />
                       <span>{inspector.isOpen ? tb.closeWorkbench : tb.openWorkbench}</span>
                     </span>
                     <span
-                      className="text-[10px] px-1.5 py-0.5 rounded-full font-mono font-bold tabular-nums"
+                      className="text-[10.5px] px-1.5 py-0.5 rounded-full font-mono font-bold tabular-nums"
                       style={{ background: "var(--aurora-success-soft)", color: "var(--aurora-success)" }}
                     >
                       {inspector.mediaList.length}
@@ -502,13 +503,13 @@ export const AskTopBar = memo(function AskTopBar({
                       setMoreMenuOpen(false);
                       openStudio();
                     }}
-                    className="askbar-only-lt-520 px-3 py-2 text-xs items-center justify-between hover:bg-[var(--aurora-chip)] transition-colors text-left text-[var(--aurora-fg1)]"
+                    className="askbar-only-lt-520 px-3 py-2 text-xs items-center justify-between hover:bg-[var(--aurora-chip)] transition-[background-color,color,transform] duration-150 active:scale-[0.985] text-left text-[var(--aurora-fg1)]"
                   >
                     <span className="flex items-center gap-2">
                       <Icon name="film" size={14} className="text-[var(--aurora-accent)]" />
                       <span>{tb.aiStudio}</span>
                     </span>
-                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] font-medium">
+                    <span className="text-[10.5px] px-1.5 py-0.5 rounded-full bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] font-medium">
                       {tb.workbenchShort}
                     </span>
                   </button>
@@ -522,7 +523,7 @@ export const AskTopBar = memo(function AskTopBar({
                     setMoreMenuOpen(false);
                     onOpenQuota();
                   }}
-                  className="askbar-only-lt-520 px-3 py-2 text-xs items-center justify-between hover:bg-[var(--aurora-chip)] transition-colors text-left text-[var(--aurora-fg1)]"
+                  className="askbar-only-lt-520 px-3 py-2 text-xs items-center justify-between hover:bg-[var(--aurora-chip)] transition-[background-color,color,transform] duration-150 active:scale-[0.985] text-left text-[var(--aurora-fg1)]"
                 >
                   <span className="flex items-center gap-2">
                     <Icon name="activity" size={14} style={{ color: "var(--aurora-info)" }} />
@@ -539,7 +540,7 @@ export const AskTopBar = memo(function AskTopBar({
                     const percent = modelQuota?.percent ?? targetTool?.remaining_percent;
                     if (percent != null) {
                       return (
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full quota-badge-teal tabular-nums">
+                        <span className="text-[10.5px] font-bold px-1.5 py-0.5 rounded-full quota-badge-teal tabular-nums">
                           {Math.round(percent)}%
                         </span>
                       );
@@ -556,7 +557,7 @@ export const AskTopBar = memo(function AskTopBar({
                     toggleTheme();
                     setMoreMenuOpen(false);
                   }}
-                  className="askbar-only-lt-860 px-3 py-2 text-xs items-center justify-between hover:bg-[var(--aurora-chip)] transition-colors text-left text-[var(--aurora-fg1)]"
+                  className="askbar-only-lt-860 px-3 py-2 text-xs items-center justify-between hover:bg-[var(--aurora-chip)] transition-[background-color,color,transform] duration-150 active:scale-[0.985] text-left text-[var(--aurora-fg1)]"
                 >
                   <span className="flex items-center gap-2">
                     <Icon name={theme === "dark" ? "sun" : "moon"} size={14} style={{ color: "var(--aurora-warn)" }} />
@@ -579,7 +580,7 @@ export const AskTopBar = memo(function AskTopBar({
                       setMoreMenuOpen(false);
                       onOpenGitDiff();
                     }}
-                    className="askbar-only-lt-680 px-3 py-2 text-xs items-center gap-2.5 text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors text-left"
+                    className="askbar-only-lt-680 px-3 py-2 text-xs items-center gap-2.5 text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-[background-color,color,transform] duration-150 active:scale-[0.985] text-left"
                   >
                     <Icon name="code" size={14} className="text-[var(--aurora-accent)]" />
                     <span>{tb.diffReviewAndGit}</span>
@@ -594,7 +595,7 @@ export const AskTopBar = memo(function AskTopBar({
                       setMoreMenuOpen(false);
                       onOpenHandoff();
                     }}
-                    className="px-3 py-2 text-xs flex items-center gap-2.5 text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors text-left"
+                    className="px-3 py-2 text-xs flex items-center gap-2.5 text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-[background-color,color,transform] duration-150 active:scale-[0.985] text-left"
                   >
                     <Icon name="arrow_right" size={14} className="text-[var(--aurora-accent)]" />
                     <span>{tb.handoffToAgent}</span>
@@ -610,7 +611,7 @@ export const AskTopBar = memo(function AskTopBar({
                         onToggleSelectTurns();
                         setMoreMenuOpen(false);
                       }}
-                      className={`px-3 py-2 text-xs flex items-center gap-2.5 hover:bg-[var(--aurora-chip)] transition-colors text-left ${
+                      className={`px-3 py-2 text-xs flex items-center gap-2.5 hover:bg-[var(--aurora-chip)] transition-[background-color,color,transform] duration-150 active:scale-[0.985] text-left ${
                         selecting ? "text-[var(--aurora-accent)] font-semibold" : "text-[var(--aurora-fg1)]"
                       }`}
                     >
@@ -624,7 +625,7 @@ export const AskTopBar = memo(function AskTopBar({
                         onExportMarkdown();
                         setMoreMenuOpen(false);
                       }}
-                      className="px-3 py-2 text-xs flex items-center gap-2.5 text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors text-left"
+                      className="px-3 py-2 text-xs flex items-center gap-2.5 text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-[background-color,color,transform] duration-150 active:scale-[0.985] text-left"
                     >
                       <Icon name="download" size={14} />
                       <span>{tb.exportMarkdown}</span>
@@ -636,7 +637,7 @@ export const AskTopBar = memo(function AskTopBar({
                         onShare();
                         setMoreMenuOpen(false);
                       }}
-                      className="px-3 py-2 text-xs flex items-center gap-2.5 text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors text-left"
+                      className="px-3 py-2 text-xs flex items-center gap-2.5 text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-[background-color,color,transform] duration-150 active:scale-[0.985] text-left"
                     >
                       <Icon name="share" size={14} />
                       <span>{tb.shareConversation}</span>

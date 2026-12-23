@@ -402,11 +402,9 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   const modalNode = (
     <div
       onClick={onClose}
-      className="app-region-no-drag fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-5"
+      className="app-region-no-drag memento-backdrop-scrim memento-fade-in fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-5"
       style={{
-        background: "rgba(10, 12, 18, 0.62)",
-        backdropFilter: "blur(6px)",
-        WebkitBackdropFilter: "blur(6px)",
+        background: "rgba(0, 0, 0, 0.56)",
         paddingBottom: "var(--memento-tabbar-inset, 0px)",
       }}
     >
@@ -422,7 +420,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
         <Glass
           padding="clamp(16px, 3vw, 24px)"
           radius={22}
-          className="memento-popover-solid rounded-t-2xl rounded-b-none sm:rounded-[22px]"
+          className="memento-popover-solid memento-pop-in rounded-t-2xl rounded-b-none sm:rounded-[22px]"
           style={{
             overflowY: "auto",
             maxHeight: "min(90dvh, calc(100dvh - 16px - var(--memento-tabbar-inset, 0px)))",
@@ -450,7 +448,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
               type="button"
               onClick={onClose}
               aria-label="关闭"
-              className="flex h-9 w-9 -mr-1.5 items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
+              className="memento-touch-target flex h-9 w-9 -mr-1.5 items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
               style={{ background: "transparent", border: 0 }}
             >
               <Icon name="close" size={17} />
@@ -476,7 +474,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                   triggerHapticFeedback(10);
                   setActiveTab("publish");
                 }}
-                className={`flex-1 py-1.5 px-2.5 rounded-lg font-medium transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                className={`flex-1 py-1.5 px-2.5 rounded-lg font-medium transition-[background-color,border-color,color,box-shadow,transform] duration-150 active:scale-[0.985] flex items-center justify-center gap-1.5 cursor-pointer ${
                   activeTab === "publish"
                     ? "bg-[var(--aurora-nav-active-bg)] text-[var(--aurora-nav-active-fg)] border border-[var(--aurora-border-strong)] font-semibold shadow-sm"
                     : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-transparent"
@@ -492,7 +490,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
                   triggerHapticFeedback(10);
                   setActiveTab("link");
                 }}
-                className={`flex-1 py-1.5 px-2.5 rounded-lg font-medium transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                className={`flex-1 py-1.5 px-2.5 rounded-lg font-medium transition-[background-color,border-color,color,box-shadow,transform] duration-150 active:scale-[0.985] flex items-center justify-center gap-1.5 cursor-pointer ${
                   activeTab === "link"
                     ? "bg-[var(--aurora-nav-active-bg)] text-[var(--aurora-nav-active-fg)] border border-[var(--aurora-border-strong)] font-semibold shadow-sm"
                     : "text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-transparent"

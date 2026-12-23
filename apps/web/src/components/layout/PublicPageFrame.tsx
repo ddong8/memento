@@ -41,14 +41,12 @@ export function PublicPageFrame({ children }: { children: ReactNode }) {
   return (
     <div className="min-h-dvh">
       <header
-        className={`sticky top-0 z-10 flex items-center justify-between pt-[env(safe-area-inset-top,0px)] h-[calc(3.5rem+env(safe-area-inset-top,0px))] ${
+        className={`memento-backdrop-scrim sticky top-0 z-10 flex items-center justify-between pt-[env(safe-area-inset-top,0px)] h-[calc(3.5rem+env(safe-area-inset-top,0px))] ${
           needsMacTrafficLightPad ? "pl-[86px] pr-5 sm:pr-8" : "px-5 sm:px-8"
         } app-region-drag`}
         style={{
           borderBottom: "1px solid var(--aurora-border)",
           background: "color-mix(in srgb, var(--aurora-bg) 88%, transparent)",
-          backdropFilter: "blur(14px)",
-          WebkitBackdropFilter: "blur(14px)",
         }}
       >
         <Link href="/" className="flex items-center gap-2.5 app-region-no-drag">

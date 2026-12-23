@@ -150,7 +150,6 @@ export function UserMenu({ variant = "sidebar", collapsed = false, onNavClick }:
             cursor: "pointer",
             textAlign: "left",
             transition: "background-color 150ms ease, border-color 150ms ease, color 150ms ease",
-            outline: "none",
           }}
         >
           {/* Avatar with Online Indicator */}
@@ -236,9 +235,9 @@ export function UserMenu({ variant = "sidebar", collapsed = false, onNavClick }:
                 </span>
                 <span
                   style={{
-                    fontSize: 9,
-                    lineHeight: 1,
-                    padding: "1px 5px",
+                    fontSize: 10.5,
+                    lineHeight: 1.2,
+                    padding: "1.5px 5px",
                     borderRadius: 4,
                     background: "var(--aurora-chip)",
                     color: "var(--aurora-fg3)",

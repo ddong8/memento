@@ -307,7 +307,7 @@ export function SharedImageLightbox({
       aria-modal="true"
       aria-label={image.name}
       onClick={onClose}
-      className="memento-sheet-viewport app-region-no-drag fixed inset-0 z-50 bg-black/84 backdrop-blur-sm flex flex-col items-center justify-center px-4"
+      className="memento-sheet-viewport memento-backdrop-scrim memento-fade-in app-region-no-drag fixed inset-0 z-50 bg-black/84 flex flex-col items-center justify-center px-4"
       style={{
         paddingBottom:
           "max(1rem, env(safe-area-inset-bottom, 0px), var(--memento-tabbar-inset, 0px), var(--sheet-bottom, 0px))",
@@ -336,7 +336,7 @@ export function SharedImageLightbox({
           <a
             href={buildSharedDownloadUrl(image.src)}
             download={image.name}
-            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg text-[12px] font-medium bg-white/14 text-white hover:bg-white/22 transition-colors"
+            className="memento-touch-target inline-flex items-center gap-1.5 h-9 px-3 rounded-lg text-[12px] font-medium bg-[var(--aurora-send-fg)]/14 text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-fg)]/22 transition-[background-color,transform] duration-150 active:scale-95"
             style={{ textDecoration: "none" }}
           >
             <Icon name="download" size={13} />
@@ -345,7 +345,7 @@ export function SharedImageLightbox({
           <button
             type="button"
             onClick={onClose}
-            className="w-9 h-9 rounded-lg bg-white/14 hover:bg-white/24 text-white flex items-center justify-center cursor-pointer"
+            className="memento-touch-target w-9 h-9 rounded-lg bg-[var(--aurora-send-fg)]/14 hover:bg-[var(--aurora-send-fg)]/24 text-[var(--aurora-send-fg)] flex items-center justify-center transition-[background-color,transform] duration-150 active:scale-95 cursor-pointer"
             aria-label={s.closePreview}
           >
             <Icon name="close" size={15} />

@@ -102,7 +102,9 @@ import {
 } from "./desktop-shell-actions";
 import {
   applyWindowMaterialTo,
+  bindMacTrafficLightResize,
   bindMergedTitleBarResize,
+  bindOverlayDarkNavigationReset,
   bindWindowActivityThrottling,
   bindWindowBoundsPersistence,
   buildMainWindowBaseOptions,
@@ -170,6 +172,8 @@ let config: CollectorConfig;
 let themeListenerInstalled = false;
 let desktopThemePreference: DesktopThemePreference = "system";
 let desktopSkinPreference: DesktopSkin = "aurora";
+let overlayDark = false;
+let pendingCacheClear: Promise<boolean> | null = null;
 let savedWindowBounds: WindowBounds | undefined;
 let savedLastAuthOrigin: string | undefined;
 let updateController: DesktopUpdateController | null = null;
@@ -372,6 +376,11 @@ async function onPageNavigation(source: "in-page" | "finish-load", navigatedUrl?
 }
 
 async function loadApp(target?: string): Promise<void> {
+  if (pendingCacheClear) {
+    const waiting = pendingCacheClear;
+    pendingCacheClear = null;
+    await waiting.catch(() => {});
+  }
   const origin = serverOrigin();
   await loadAppUrlWithRetry({
     getWindow: () => win,
@@ -436,7 +445,18 @@ function syncStaticPageAppearance(): void {
 }
 
 function updateTitleBarOverlay(): void {
-  updateWindowTitleBarOverlay(win, isDarkWindowTheme());
+  updateWindowTitleBarOverlay(win, isDarkWindowTheme(), {
+    skin: desktopSkinPreference,
+    forceLightSymbols: overlayDark,
+  });
+}
+
+function setOverlayDark(active: boolean): boolean {
+  const next = active === true;
+  if (next === overlayDark) return overlayDark;
+  overlayDark = next;
+  updateTitleBarOverlay();
+  return overlayDark;
 }
 
 function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
@@ -472,6 +492,7 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
   }
 
   const cacheReady = clearWebCacheOnNewVersion(created);
+  pendingCacheClear = cacheReady;
 
   if (!themeListenerInstalled) {
     themeListenerInstalled = true;
@@ -483,6 +504,8 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
   }
 
   bindMergedTitleBarResize(win, updateTitleBarOverlay);
+  bindMacTrafficLightResize(win);
+  bindOverlayDarkNavigationReset(win, () => setOverlayDark(false));
   bindWindowActivityThrottling(win);
   bindWindowBoundsPersistence(win, (bounds) => {
     savedWindowBounds = bounds;
@@ -550,7 +573,10 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
   });
   rendererRecovery = recovery;
   created.once("closed", () => {
-    if (win === created) win = undefined;
+    if (win === created) {
+      win = undefined;
+      overlayDark = false;
+    }
     if (rendererRecovery === recovery) rendererRecovery = null;
   });
 
@@ -582,9 +608,9 @@ function createWindow(show: boolean, opts: { deferLoad?: boolean } = {}): void {
   });
 
   if (opts.deferLoad) {
-    void cacheReady.finally(() => {
-      if (win === created && !created.isDestroyed()) void loadBootingPage();
-    });
+    // booting.html is a local static file:// page; load it immediately so SHOW_WINDOW_FALLBACK_MS
+    // never reveals an unpainted window while clearWebCacheOnNewVersion runs in the background.
+    void loadBootingPage();
   } else {
     void cacheReady.finally(() => {
       if (win === created && !created.isDestroyed()) void loadApp();
@@ -928,6 +954,7 @@ function setupIpc(): void {
     }
     desktopSkinPreference = nextSkin;
     persistDesktopPrefs();
+    updateTitleBarOverlay();
     applyWindowMaterial();
     return desktopSkinPreference;
   });
@@ -944,6 +971,7 @@ function setupIpc(): void {
     setOpenAtLogin,
     isGlassEnabled,
     applyWindowMaterial,
+    setOverlayDark,
     checkForUpdates,
     captureSnapshot: captureDesktopSnapshotAndAttach,
     showNotification,

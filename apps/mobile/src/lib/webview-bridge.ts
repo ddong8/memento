@@ -235,15 +235,15 @@ export const TAB_BAR_TOP_CLEARANCE = 8;
 
 /**
  * Compute floating tab bar bottom offset per platform:
- * - iOS: hug the screen bezel concentrically (8pt on Face ID iPhones where iOS 26 auto-hides the home indicator, 6pt otherwise),
- *   preventing an awkward 34pt empty dead-zone underneath the floating pill.
- * - Android: honor the real OS bottom safe area inset (24~48dp) so system gesture/3-button navigation bars never overlap tabs.
+ * - iOS: leave safe clearance above the Home Indicator on Face ID iPhones (`max(16, round(inset * 0.56))`)
+ *   and 10pt on non-bezel devices, preventing accidental overlap without creating a 34pt dead zone.
+ * - Android: honor the OS gesture / 3-button navigation inset plus +6dp breathing room so tabs never crowd system controls.
  */
 export function computeTabBarBottom(insetBottom: number, platform: string = "ios"): number {
   if (platform === "ios") {
-    return insetBottom > 0 ? 8 : 6;
+    return insetBottom > 0 ? Math.max(16, Math.round(insetBottom * 0.56)) : 10;
   }
-  return insetBottom > 0 ? Math.max(insetBottom, 10) : 8;
+  return insetBottom > 0 ? Math.max(insetBottom + 6, 12) : 8;
 }
 
 /**
@@ -306,7 +306,7 @@ export function blendColorWithBlack(color: string, ratio = 0.55): string {
   const factor = Math.max(0, Math.min(1, 1 - ratio));
   const parsed = parseCssRgbColor(color);
   if (!parsed) {
-    return "#09080E";
+    return "#111113";
   }
   const [r, g, b] = parsed;
   const toHex = (v: number) => Math.round(Math.max(0, Math.min(255, v * factor))).toString(16).padStart(2, "0");

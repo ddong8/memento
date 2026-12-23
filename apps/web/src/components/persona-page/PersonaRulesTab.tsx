@@ -69,7 +69,7 @@ export function PersonaRulesTab({
         <button
           type="button"
           onClick={() => onChangePriorityFilter("ALL")}
-          className={`px-2.5 py-1 rounded-lg font-mono transition-all border shrink-0 whitespace-nowrap cursor-pointer ${
+          className={`px-2.5 py-1 rounded-lg font-mono transition-[background-color,border-color,color] duration-150 border shrink-0 whitespace-nowrap cursor-pointer ${
             priorityFilter === "ALL"
               ? "bg-[var(--aurora-chip)] text-[var(--aurora-fg1)] border-[var(--aurora-border-strong)] font-bold shadow-2xs"
               : "bg-[var(--aurora-surface-solid)] border-[var(--aurora-border)] text-[var(--aurora-fg3)]"
@@ -80,7 +80,7 @@ export function PersonaRulesTab({
         <button
           type="button"
           onClick={() => onChangePriorityFilter("P0")}
-          className={`px-2.5 py-1 rounded-lg font-mono transition-all flex items-center gap-1.5 border shrink-0 whitespace-nowrap cursor-pointer ${
+          className={`px-2.5 py-1 rounded-lg font-mono transition-[background-color,border-color,color] duration-150 flex items-center gap-1.5 border shrink-0 whitespace-nowrap cursor-pointer ${
             priorityFilter === "P0"
               ? "bg-[var(--aurora-danger-soft)] text-[var(--aurora-danger)] border-[var(--aurora-danger)]/50 font-bold shadow-2xs"
               : "bg-[var(--aurora-surface-solid)] border-[var(--aurora-border)] text-[var(--aurora-danger)]/85"
@@ -92,7 +92,7 @@ export function PersonaRulesTab({
         <button
           type="button"
           onClick={() => onChangePriorityFilter("P1")}
-          className={`px-2.5 py-1 rounded-lg font-mono transition-all flex items-center gap-1.5 border shrink-0 whitespace-nowrap cursor-pointer ${
+          className={`px-2.5 py-1 rounded-lg font-mono transition-[background-color,border-color,color] duration-150 flex items-center gap-1.5 border shrink-0 whitespace-nowrap cursor-pointer ${
             priorityFilter === "P1"
               ? "bg-[var(--aurora-warn-soft)] text-[var(--aurora-warn)] border-[var(--aurora-warn)]/50 font-bold shadow-2xs"
               : "bg-[var(--aurora-surface-solid)] border-[var(--aurora-border)] text-[var(--aurora-warn)]/85"
@@ -103,7 +103,7 @@ export function PersonaRulesTab({
         <button
           type="button"
           onClick={() => onChangePriorityFilter("P2")}
-          className={`px-2.5 py-1 rounded-lg font-mono transition-all flex items-center gap-1.5 border shrink-0 whitespace-nowrap cursor-pointer ${
+          className={`px-2.5 py-1 rounded-lg font-mono transition-[background-color,border-color,color] duration-150 flex items-center gap-1.5 border shrink-0 whitespace-nowrap cursor-pointer ${
             priorityFilter === "P2"
               ? "bg-[var(--aurora-success-soft)] text-[var(--aurora-success)] border-[var(--aurora-success)]/50 font-bold shadow-2xs"
               : "bg-[var(--aurora-surface-solid)] border-[var(--aurora-border)] text-[var(--aurora-success)]/85"
@@ -127,7 +127,7 @@ export function PersonaRulesTab({
         displayedSections.map((sec, secIdx) => (
           <div
             key={secIdx}
-            className="p-3.5 rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] shadow-2xs transition-all hover:border-[var(--aurora-border-strong)]"
+            className="p-3.5 rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] shadow-2xs transition-[border-color,box-shadow] duration-150 hover:border-[var(--aurora-border-strong)]"
           >
             <div className="flex items-center justify-between gap-2 flex-wrap pb-2 mb-2 border-b border-[var(--aurora-border)]">
               <div className="flex items-center gap-2 min-w-0">
@@ -175,7 +175,7 @@ export function PersonaRulesTab({
             </div>
 
             {isAddingItem && (
-              <div className="mb-2.5 p-2 rounded-xl bg-[var(--aurora-chip)] border border-[var(--aurora-accent)] flex flex-col sm:flex-row gap-2 animate-in fade-in">
+              <div className="mb-2.5 p-2 rounded-xl bg-[var(--aurora-chip)] border border-[var(--aurora-accent)] flex flex-col sm:flex-row gap-2 memento-fade-in">
                 <input
                   type="text"
                   value={newItemText}
@@ -225,7 +225,7 @@ export function PersonaRulesTab({
                   <div
                     key={itemIdx}
                     onClick={() => onTriggerSynapse(item, sec.dimension, isP0 ? "intercepted" : "pass")}
-                    className={`group p-2.5 rounded-xl border transition-all cursor-pointer flex flex-col gap-1.5 text-xs leading-relaxed relative overflow-hidden min-w-0 ${
+                    className={`group p-2.5 rounded-xl border transition-[background-color,border-color,box-shadow] duration-150 cursor-pointer flex flex-col gap-1.5 text-xs leading-relaxed relative overflow-hidden min-w-0 ${
                       isSelected
                         ? "bg-[var(--aurora-chip)] border-[var(--aurora-accent)] shadow-sm ring-1 ring-[var(--aurora-accent)]/30"
                         : "bg-[var(--aurora-surface)] border-[var(--aurora-border)] hover:border-[var(--aurora-border-strong)] hover:bg-[var(--aurora-chip)]/50"
@@ -262,7 +262,7 @@ export function PersonaRulesTab({
                             e.stopPropagation();
                             onTriggerSynapse(item, sec.dimension, isP0 ? "intercepted" : "pass");
                           }}
-                          className="px-2 py-1 min-h-[28px] rounded-md text-[11px] font-mono font-medium flex items-center gap-0.5 text-[var(--aurora-accent)] bg-[var(--aurora-accent)]/10 hover:bg-[var(--aurora-accent)]/20 transition-all border border-[var(--aurora-accent)]/30 cursor-pointer"
+                          className="px-2 py-1 min-h-[28px] rounded-md text-[11px] font-mono font-medium flex items-center gap-0.5 text-[var(--aurora-accent)] bg-[var(--aurora-accent)]/10 hover:bg-[var(--aurora-accent)]/20 transition-colors border border-[var(--aurora-accent)]/30 cursor-pointer"
                           aria-label={p.link3DAria}
                         >
                           <span>{p.link3D}</span>

@@ -47,71 +47,71 @@ private enum MementoTimeFormat {
 private struct MementoActivityPalette {
   let isDark: Bool
 
-  // Synced 1:1 with apps/mobile/src/lib/theme.ts Aurora semantic tokens
+  // Synced 1:1 with Apple Studio Daylight / Graphite Dark tokens in apps/mobile/src/lib/theme.ts
   var bg: Color {
     isDark
-      ? Color(red: 11.0 / 255.0, green: 10.0 / 255.0, blue: 18.0 / 255.0)
-      : Color(red: 246.0 / 255.0, green: 245.0 / 255.0, blue: 250.0 / 255.0)
+      ? Color(red: 28.0 / 255.0, green: 28.0 / 255.0, blue: 30.0 / 255.0)
+      : Color(red: 245.0 / 255.0, green: 245.0 / 255.0, blue: 247.0 / 255.0)
   }
 
   var stepSurface: Color {
     isDark
-      ? Color(red: 21.0 / 255.0, green: 19.0 / 255.0, blue: 31.0 / 255.0)
+      ? Color(red: 36.0 / 255.0, green: 36.0 / 255.0, blue: 38.0 / 255.0)
       : Color.white
   }
 
   var border: Color {
     isDark
       ? Color.white.opacity(0.10)
-      : Color(red: 24.0 / 255.0, green: 18.0 / 255.0, blue: 42.0 / 255.0).opacity(0.09)
+      : Color.black.opacity(0.08)
   }
 
   var fg1: Color {
     isDark
-      ? Color(red: 245.0 / 255.0, green: 244.0 / 255.0, blue: 250.0 / 255.0)
-      : Color(red: 20.0 / 255.0, green: 18.0 / 255.0, blue: 30.0 / 255.0)
+      ? Color(red: 245.0 / 255.0, green: 245.0 / 255.0, blue: 247.0 / 255.0)
+      : Color(red: 29.0 / 255.0, green: 29.0 / 255.0, blue: 31.0 / 255.0)
   }
 
   var fg2: Color {
     isDark
-      ? Color(red: 203.0 / 255.0, green: 199.0 / 255.0, blue: 219.0 / 255.0)
-      : Color(red: 58.0 / 255.0, green: 53.0 / 255.0, blue: 75.0 / 255.0)
+      ? Color(red: 229.0 / 255.0, green: 229.0 / 255.0, blue: 234.0 / 255.0)
+      : Color(red: 66.0 / 255.0, green: 66.0 / 255.0, blue: 69.0 / 255.0)
   }
 
   var fg3: Color {
     isDark
-      ? Color(red: 153.0 / 255.0, green: 147.0 / 255.0, blue: 173.0 / 255.0)
-      : Color(red: 98.0 / 255.0, green: 92.0 / 255.0, blue: 117.0 / 255.0)
+      ? Color(red: 182.0 / 255.0, green: 182.0 / 255.0, blue: 188.0 / 255.0)
+      : Color(red: 110.0 / 255.0, green: 110.0 / 255.0, blue: 115.0 / 255.0)
   }
 
   var brandAccent: Color {
     isDark
-      ? Color(red: 167.0 / 255.0, green: 139.0 / 255.0, blue: 250.0 / 255.0)
-      : Color(red: 124.0 / 255.0, green: 58.0 / 255.0, blue: 237.0 / 255.0)
+      ? Color(red: 112.0 / 255.0, green: 188.0 / 255.0, blue: 255.0 / 255.0)
+      : Color(red: 0.0 / 255.0, green: 102.0 / 255.0, blue: 204.0 / 255.0)
   }
 
   var success: Color {
     isDark
-      ? Color(red: 52.0 / 255.0, green: 211.0 / 255.0, blue: 153.0 / 255.0)
-      : Color(red: 5.0 / 255.0, green: 150.0 / 255.0, blue: 105.0 / 255.0)
+      ? Color(red: 52.0 / 255.0, green: 216.0 / 255.0, blue: 96.0 / 255.0)
+      : Color(red: 0.0 / 255.0, green: 125.0 / 255.0, blue: 79.0 / 255.0)
   }
 
   var warn: Color {
     isDark
-      ? Color(red: 251.0 / 255.0, green: 191.0 / 255.0, blue: 36.0 / 255.0)
-      : Color(red: 180.0 / 255.0, green: 83.0 / 255.0, blue: 9.0 / 255.0)
+      ? Color(red: 255.0 / 255.0, green: 179.0 / 255.0, blue: 64.0 / 255.0)
+      : Color(red: 173.0 / 255.0, green: 82.0 / 255.0, blue: 0.0 / 255.0)
   }
 
   var danger: Color {
     isDark
-      ? Color(red: 248.0 / 255.0, green: 113.0 / 255.0, blue: 113.0 / 255.0)
-      : Color(red: 220.0 / 255.0, green: 38.0 / 255.0, blue: 38.0 / 255.0)
+      ? Color(red: 255.0 / 255.0, green: 140.0 / 255.0, blue: 130.0 / 255.0)
+      : Color(red: 215.0 / 255.0, green: 0.0 / 255.0, blue: 21.0 / 255.0)
   }
 
   var tool: Color {
     isDark
-      ? Color(red: 56.0 / 255.0, green: 189.0 / 255.0, blue: 248.0 / 255.0)
-      : Color(red: 2.0 / 255.0, green: 132.0 / 255.0, blue: 199.0 / 255.0)
+      ? Color(red: 100.0 / 255.0, green: 210.0 / 255.0, blue: 255.0 / 255.0)
+      : Color(red: 0.0 / 255.0, green: 113.0 / 255.0, blue: 164.0 / 255.0)
   }
 
   var pillBgOpacity: Double { isDark ? 0.18 : 0.12 }
@@ -120,16 +120,16 @@ private struct MementoActivityPalette {
   static var adaptiveActivityBackground: Color {
     Color(uiColor: UIColor { trait in
       trait.userInterfaceStyle == .dark
-        ? UIColor(red: 11.0 / 255.0, green: 10.0 / 255.0, blue: 18.0 / 255.0, alpha: 1.0)
-        : UIColor(red: 246.0 / 255.0, green: 245.0 / 255.0, blue: 250.0 / 255.0, alpha: 1.0)
+        ? UIColor(red: 28.0 / 255.0, green: 28.0 / 255.0, blue: 30.0 / 255.0, alpha: 1.0)
+        : UIColor(red: 245.0 / 255.0, green: 245.0 / 255.0, blue: 247.0 / 255.0, alpha: 1.0)
     })
   }
 
   static var adaptiveSystemActionForeground: Color {
     Color(uiColor: UIColor { trait in
       trait.userInterfaceStyle == .dark
-        ? UIColor(red: 245.0 / 255.0, green: 244.0 / 255.0, blue: 250.0 / 255.0, alpha: 1.0)
-        : UIColor(red: 20.0 / 255.0, green: 18.0 / 255.0, blue: 30.0 / 255.0, alpha: 1.0)
+        ? UIColor(red: 245.0 / 255.0, green: 245.0 / 255.0, blue: 247.0 / 255.0, alpha: 1.0)
+        : UIColor(red: 29.0 / 255.0, green: 29.0 / 255.0, blue: 31.0 / 255.0, alpha: 1.0)
     })
   }
 }

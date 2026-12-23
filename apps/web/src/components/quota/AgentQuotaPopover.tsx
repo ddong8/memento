@@ -287,19 +287,18 @@ export function AgentQuotaPopover({
     >
       <div
         onClick={onClose}
+        className="memento-backdrop-scrim memento-fade-in"
         style={{
           position: "absolute",
           inset: 0,
           background: "rgba(0, 0, 0, 0.5)",
-          backdropFilter: "blur(6px)",
-          WebkitBackdropFilter: "blur(6px)",
         }}
       />
 
       <Glass
         padding="0"
         radius={20}
-        className="memento-popover-solid rounded-t-2xl rounded-b-none sm:rounded-[20px]"
+        className="memento-popover-solid memento-pop-in rounded-t-2xl rounded-b-none sm:rounded-[20px]"
         style={{
           position: "relative",
           width: "100%",
@@ -308,9 +307,7 @@ export function AgentQuotaPopover({
           display: "flex",
           flexDirection: "column",
           overflow: "hidden",
-          boxShadow: "0 24px 56px -12px rgba(0, 0, 0, 0.34), 0 4px 14px -4px rgba(0, 0, 0, 0.12)",
           border: "1px solid var(--aurora-border-strong)",
-          background: "var(--aurora-surface-solid)",
           zIndex: 10,
         }}
       >

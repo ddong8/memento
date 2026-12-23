@@ -8,6 +8,7 @@ export function OfflineCapsule({ offline, recovered }: { offline: boolean; recov
     <>
       {offline && (
         <div
+          className="memento-glass-pill animate-pulse"
           style={{
             position: "fixed",
             top: 14,
@@ -20,13 +21,10 @@ export function OfflineCapsule({ offline, recovered }: { offline: boolean; recov
             padding: "6px 14px",
             borderRadius: 20,
             background: "color-mix(in srgb, var(--aurora-danger) 92%, transparent)",
-            backdropFilter: "blur(12px)",
-            WebkitBackdropFilter: "blur(12px)",
             color: "#fff",
             fontSize: 12,
             fontWeight: 500,
             boxShadow: "0 4px 16px rgba(0,0,0,0.3)",
-            animation: "pulse 2s infinite ease-in-out",
             pointerEvents: "none",
           }}
         >
@@ -36,6 +34,7 @@ export function OfflineCapsule({ offline, recovered }: { offline: boolean; recov
       )}
       {recovered && !offline && (
         <div
+          className="memento-glass-pill memento-pop-in"
           style={{
             position: "fixed",
             top: 14,
@@ -48,8 +47,6 @@ export function OfflineCapsule({ offline, recovered }: { offline: boolean; recov
             padding: "6px 14px",
             borderRadius: 20,
             background: "color-mix(in srgb, var(--aurora-success) 92%, transparent)",
-            backdropFilter: "blur(12px)",
-            WebkitBackdropFilter: "blur(12px)",
             color: "#fff",
             fontSize: 12,
             fontWeight: 500,

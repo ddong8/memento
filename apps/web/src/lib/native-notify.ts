@@ -63,39 +63,84 @@ export async function requestLocalNotificationPermission(): Promise<boolean> {
   return false;
 }
 
+const TOAST_CONTAINER_ID = "memento-in-app-toast-container";
+const MAX_VISIBLE_TOASTS = 3;
+const TOAST_AUTO_DISMISS_MS = 5000;
+const TOAST_RESUME_MIN_MS = 1200;
+
+interface ToastElement extends HTMLDivElement {
+  __dismissToast?: (immediate?: boolean) => void;
+}
+
+function positionToastContainer(container: HTMLDivElement): boolean {
+  const isPhone = typeof window !== "undefined" && window.innerWidth < 640;
+  container.style.position = "fixed";
+  container.style.zIndex = "999999";
+  container.style.display = "flex";
+  container.style.flexDirection = "column";
+  container.style.gap = "10px";
+  container.style.pointerEvents = "none";
+  container.dataset.viewport = isPhone ? "phone" : "desktop";
+
+  if (isPhone) {
+    container.style.top = "calc(env(safe-area-inset-top, 0px) + 54px)";
+    container.style.left = "12px";
+    container.style.right = "12px";
+    container.style.marginLeft = "auto";
+    container.style.marginRight = "auto";
+    container.style.width = "auto";
+    container.style.maxWidth = "360px";
+  } else {
+    container.style.top = "calc(16px + env(safe-area-inset-top, 0px))";
+    container.style.left = "auto";
+    container.style.right = "16px";
+    container.style.marginLeft = "0";
+    container.style.marginRight = "0";
+    container.style.width = "min(360px, calc(100vw - 32px))";
+    container.style.maxWidth = "360px";
+  }
+  return isPhone;
+}
+
 export function showInAppToast(title: string, body: string, url?: string): void {
   if (typeof document === "undefined") return;
 
-  const id = "memento-in-app-toast-container";
-  let container = document.getElementById(id);
+  let container = document.getElementById(TOAST_CONTAINER_ID) as HTMLDivElement | null;
   if (!container) {
     container = document.createElement("div");
-    container.id = id;
-    container.style.position = "fixed";
-    container.style.top = "calc(16px + env(safe-area-inset-top, 0px))";
-    container.style.right = "12px";
-    container.style.width = "min(360px, calc(100vw - 24px))";
-    container.style.zIndex = "999999";
-    container.style.display = "flex";
-    container.style.flexDirection = "column";
-    container.style.gap = "10px";
-    container.style.pointerEvents = "none";
+    container.id = TOAST_CONTAINER_ID;
+    container.setAttribute("aria-live", "polite");
+    container.setAttribute("aria-atomic", "false");
     document.body.appendChild(container);
   }
+  const isPhone = positionToastContainer(container);
 
-  const toast = document.createElement("div");
+  // Enforce a hard cap of 3 stacked toasts by evicting the oldest ones first
+  while (container.children.length >= MAX_VISIBLE_TOASTS) {
+    const oldest = container.firstElementChild as ToastElement | null;
+    if (!oldest) break;
+    if (oldest.__dismissToast) {
+      oldest.__dismissToast(true);
+    } else {
+      oldest.remove();
+    }
+  }
+
+  const toast = document.createElement("div") as ToastElement;
+  toast.setAttribute("role", "status");
   toast.style.pointerEvents = "auto";
   toast.style.width = "100%";
   toast.style.boxSizing = "border-box";
-  toast.style.padding = "13px 15px";
+  toast.style.padding = "12px 13px";
   toast.style.borderRadius = "14px";
   toast.style.background = "var(--aurora-surface-solid)";
   toast.style.border = "1px solid var(--aurora-border-strong)";
-  toast.style.boxShadow = "var(--aurora-card-shadow-hover)";
+  toast.style.boxShadow = "var(--aurora-popover-shadow)";
   toast.style.color = "var(--aurora-fg1)";
   toast.style.fontFamily = "var(--font-sans)";
-  toast.style.transition = "all 0.28s cubic-bezier(0.16, 1, 0.3, 1)";
-  toast.style.transform = "translateX(36px)";
+  toast.style.transition =
+    "transform 240ms var(--aurora-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)), opacity 200ms ease";
+  toast.style.transform = isPhone ? "translateY(-12px)" : "translateX(28px)";
   toast.style.opacity = "0";
 
   if (url) {
@@ -109,7 +154,7 @@ export function showInAppToast(title: string, body: string, url?: string): void 
   badge.style.cssText =
     "width:28px;height:28px;border-radius:8px;background:var(--aurora-send-bg);color:var(--aurora-send-fg);display:flex;align-items:center;justify-content:center;flex-shrink:0;";
   badge.innerHTML =
-    '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>';
+    '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>';
 
   const content = document.createElement("div");
   content.style.cssText = "flex:1;min-width:0;";
@@ -133,14 +178,101 @@ export function showInAppToast(title: string, body: string, url?: string): void 
     content.appendChild(linkEl);
   }
 
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "memento-touch-target";
+  closeBtn.setAttribute("aria-label", "关闭通知");
+  closeBtn.style.cssText =
+    "width:26px;height:26px;margin:-2px -3px 0 0;border:none;border-radius:7px;background:transparent;color:var(--aurora-fg4);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;cursor:pointer;transition:background-color 140ms ease, color 140ms ease;";
+  closeBtn.innerHTML =
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6l-12 12"/></svg>';
+  closeBtn.addEventListener("mouseenter", () => {
+    closeBtn.style.background = "var(--aurora-chip)";
+    closeBtn.style.color = "var(--aurora-fg1)";
+  });
+  closeBtn.addEventListener("mouseleave", () => {
+    closeBtn.style.background = "transparent";
+    closeBtn.style.color = "var(--aurora-fg4)";
+  });
+
   row.appendChild(badge);
   row.appendChild(content);
+  row.appendChild(closeBtn);
   toast.appendChild(row);
+
+  let dismissed = false;
+  let remainingMs = TOAST_AUTO_DISMISS_MS;
+  let timerStartedAt = Date.now();
+  let hideTimer: ReturnType<typeof setTimeout> | null = null;
+  let removeTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const cleanupContainerIfEmpty = () => {
+    if (container && container.childNodes.length === 0) {
+      container.remove();
+    }
+  };
+
+  const dismiss = (immediate = false) => {
+    if (dismissed) return;
+    dismissed = true;
+    if (hideTimer !== null) {
+      clearTimeout(hideTimer);
+      hideTimer = null;
+    }
+    if (removeTimer !== null) {
+      clearTimeout(removeTimer);
+      removeTimer = null;
+    }
+    if (immediate) {
+      toast.remove();
+      cleanupContainerIfEmpty();
+      return;
+    }
+    const phoneNow = container?.dataset.viewport === "phone";
+    toast.style.transform = phoneNow ? "translateY(-10px)" : "translateX(36px)";
+    toast.style.opacity = "0";
+    removeTimer = setTimeout(() => {
+      toast.remove();
+      cleanupContainerIfEmpty();
+    }, 240);
+  };
+
+  toast.__dismissToast = dismiss;
+
+  const startTimer = (delay: number) => {
+    if (dismissed) return;
+    if (hideTimer !== null) clearTimeout(hideTimer);
+    timerStartedAt = Date.now();
+    hideTimer = setTimeout(() => dismiss(false), delay);
+  };
+
+  const pauseTimer = () => {
+    if (dismissed || hideTimer === null) return;
+    clearTimeout(hideTimer);
+    hideTimer = null;
+    const elapsed = Date.now() - timerStartedAt;
+    remainingMs = Math.max(TOAST_RESUME_MIN_MS, remainingMs - elapsed);
+  };
+
+  const resumeTimer = () => {
+    if (dismissed || hideTimer !== null) return;
+    startTimer(Math.max(TOAST_RESUME_MIN_MS, remainingMs));
+  };
+
+  toast.addEventListener("mouseenter", pauseTimer);
+  toast.addEventListener("mouseleave", resumeTimer);
+  toast.addEventListener("focusin", pauseTimer);
+  toast.addEventListener("focusout", resumeTimer);
+
+  closeBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    dismiss(false);
+  });
 
   if (url) {
     toast.onclick = (e) => {
       e.stopPropagation();
-      toast.remove();
+      dismiss(true);
       if (typeof window !== "undefined") {
         if (typeof window.__memento_navigate === "function") {
           window.__memento_navigate(url);
@@ -154,20 +286,12 @@ export function showInAppToast(title: string, body: string, url?: string): void 
   container.appendChild(toast);
 
   requestAnimationFrame(() => {
-    toast.style.transform = "translateX(0)";
+    if (dismissed) return;
+    toast.style.transform = isPhone ? "translateY(0)" : "translateX(0)";
     toast.style.opacity = "1";
   });
 
-  setTimeout(() => {
-    toast.style.transform = "translateX(50px)";
-    toast.style.opacity = "0";
-    setTimeout(() => {
-      toast.remove();
-      if (container && container.childNodes.length === 0) {
-        container.remove();
-      }
-    }, 300);
-  }, 5000);
+  startTimer(remainingMs);
 }
 
 const DEDUP_WINDOW_MS = 120_000;

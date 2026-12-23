@@ -326,18 +326,28 @@ describe("native shell helpers injected into the web view", () => {
     expect(css).toContain("data-compact-filter");
   });
 
-  it("avoids CSS !important conflicts: uses overflow-x: clip, independent scale: 0.975, and non-wrapping pre containment", () => {
+  it("avoids CSS !important conflicts, scopes text selection & scrollbars cleanly, and skips haptics on disabled buttons", () => {
     // 1) html, body uses overflow-x: clip (never overflow-x: hidden, which breaks position: sticky)
     const htmlBodyMatch = NATIVE_SHELL_CSS.match(/html,\s*body\s*\{[\s\S]*?\}/);
     expect(htmlBodyMatch).not.toBeNull();
     expect(htmlBodyMatch![0]).toContain("overflow-x: clip !important");
     expect(htmlBodyMatch![0]).not.toContain("overflow-x: hidden");
 
-    // 2) Active tap feedback uses independent CSS scale: 0.975 (never transform: scale, which breaks translateY(-50%))
-    expect(NATIVE_SHELL_CSS).toContain("scale: 0.975 !important");
+    // 2) Active tap feedback stays subtle without hijacking Web transitions or stacking scale transforms
+    expect(NATIVE_SHELL_CSS).not.toContain("scale: 0.975 !important");
+    expect(NATIVE_SHELL_CSS).not.toContain("transition: scale");
     expect(NATIVE_SHELL_CSS).not.toMatch(/transform:\s*scale\(/);
 
-    // 3) Global pre rule preserves horizontal scroll containment without forcing white-space: pre-wrap
+    // 3) Text selection is narrowed to prose/code/input containers (never blanket `p` inside buttons/nav)
+    expect(NATIVE_SHELL_CSS).toContain(".prose, .prose p, pre, code, [data-selectable], .selectable, input, textarea");
+    expect(NATIVE_SHELL_CSS).not.toMatch(/^\s*p,\s*pre,\s*code/m);
+
+    // 4) Preserves subtle horizontal scrollbar indicator on `pre` and `.prose-table-wrap`
+    expect(NATIVE_SHELL_CSS).toContain("*:not(pre):not(.prose-table-wrap)::-webkit-scrollbar");
+    expect(NATIVE_SHELL_CSS).toContain("pre::-webkit-scrollbar");
+    expect(NATIVE_SHELL_CSS).toContain(".prose-table-wrap::-webkit-scrollbar");
+
+    // 5) Global pre rule preserves horizontal scroll containment without forcing white-space: pre-wrap
     const preMatch = NATIVE_SHELL_CSS.match(/\n\s*pre\s*\{[\s\S]*?\}/);
     expect(preMatch).not.toBeNull();
     expect(preMatch![0]).toContain("max-width: 100%");
@@ -345,6 +355,70 @@ describe("native shell helpers injected into the web view", () => {
     expect(preMatch![0]).not.toContain("white-space: pre-wrap");
     expect(preMatch![0]).not.toContain("word-break: break-word");
     expect(NATIVE_SHELL_CSS).not.toContain("white-space: pre-wrap");
+
+    // 6) Global touchend haptic delegation skips disabled and aria-disabled="true" elements
+    const listeners: Record<string, (e: unknown) => void> = {};
+    const html: Record<string, unknown> = {
+      nodeType: 1,
+      classList: { add: () => undefined },
+      getAttribute: () => null,
+      appendChild: () => undefined,
+      style: { setProperty: () => undefined },
+    };
+    const doc: Record<string, unknown> = {
+      documentElement: html,
+      head: html,
+      addEventListener: () => undefined,
+      querySelector: () => null,
+      createElement: () => ({ setAttribute: () => undefined, style: {} }),
+    };
+    const posted: Array<Record<string, unknown>> = [];
+    const win: Record<string, unknown> = {
+      navigator: {},
+      history: { pushState: () => undefined, replaceState: () => undefined },
+      location: { pathname: "/ask", search: "" },
+      addEventListener: (type: string, fn: (e: unknown) => void) => {
+        listeners[type] = fn;
+      },
+      matchMedia: () => ({ matches: false, addEventListener: () => undefined }),
+      ReactNativeWebView: { postMessage: (m: string) => posted.push(JSON.parse(m)) },
+    };
+    class NoopObserver {
+      observe() {}
+      disconnect() {}
+    }
+    new Function(
+      "document",
+      "window",
+      "MutationObserver",
+      "history",
+      "location",
+      "localStorage",
+      "navigator",
+      "setTimeout",
+      "requestAnimationFrame",
+      helperScript(),
+    )(doc, win, NoopObserver, win.history, win.location, { getItem: () => null, setItem: () => undefined }, {}, () => 0, () => 0);
+
+    const simulateTap = (el: { disabled?: boolean; attrs?: Record<string, string>; className?: string }) => {
+      const target = {
+        closest: () => ({
+          disabled: Boolean(el.disabled),
+          className: el.className ?? "",
+          getAttribute: (k: string) => el.attrs?.[k] ?? null,
+        }),
+      };
+      listeners.touchstart?.({ touches: [{ clientX: 50, clientY: 50 }] });
+      listeners.touchend?.({ changedTouches: [{ clientX: 50, clientY: 50 }], target });
+    };
+
+    posted.length = 0;
+    simulateTap({ disabled: true });
+    simulateTap({ attrs: { "aria-disabled": "true" } });
+    expect(posted.filter((m) => m.type === "haptic")).toEqual([]);
+
+    simulateTap({ attrs: { role: "tab" } });
+    expect(posted.filter((m) => m.type === "haptic")).toEqual([{ type: "haptic", style: "selection" }]);
   });
 
   it("buildWebViewAuthBootstrapScript seeds dr_token and memento_custom_server only on matching origin and skips auth login/register", () => {

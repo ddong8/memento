@@ -38,7 +38,7 @@ export function PersonaBlueprintTab({
   const [showFullUserBlueprintMd, setShowFullUserBlueprintMd] = useState(false);
 
   return (
-    <div className="space-y-3 animate-in fade-in">
+    <div className="space-y-3 memento-fade-in">
       <div className="p-3.5 rounded-2xl border border-[var(--aurora-accent)]/35 bg-[var(--aurora-surface-solid)] flex items-center justify-between gap-3 flex-wrap">
         <div>
           <div className="flex items-center gap-2">
@@ -142,7 +142,7 @@ export function PersonaBlueprintTab({
                 <div
                   key={d.id}
                   onClick={() => onTriggerSynapse(fmt(p.bpDisciplineSynapse, { name: d.name }), "brain")}
-                  className="p-3 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] hover:border-[var(--aurora-accent)] transition-all cursor-pointer space-y-1.5"
+                  className="p-3 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] hover:border-[var(--aurora-accent)] transition-[border-color,background-color] duration-150 cursor-pointer space-y-1.5"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-[var(--aurora-fg1)]">{d.name}</span>
@@ -180,7 +180,7 @@ export function PersonaBlueprintTab({
                 <div
                   key={b.id}
                   onClick={() => onTriggerSynapse(fmt(p.bpBusinessSynapse, { name: b.name }), "project")}
-                  className="p-3 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] hover:border-[var(--aurora-success)] transition-all cursor-pointer space-y-1.5"
+                  className="p-3 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] hover:border-[var(--aurora-success)] transition-[border-color,background-color] duration-150 cursor-pointer space-y-1.5"
                 >
                   <div className="text-xs font-bold text-[var(--aurora-fg1)]">{b.name}</div>
                   <p className="text-[11px] text-[var(--aurora-fg2)] leading-relaxed">{b.scenarios}</p>

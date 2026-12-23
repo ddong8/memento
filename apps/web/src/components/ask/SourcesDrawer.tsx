@@ -42,11 +42,11 @@ export function SourcesDrawer({ sources: selectedSources, onClose }: { sources: 
       {/* Backdrop */}
       <div
         onClick={onClose}
+        className="memento-backdrop-scrim memento-fade-in"
         style={{
           position: "absolute",
           inset: 0,
           background: "rgba(0, 0, 0, 0.45)",
-          backdropFilter: "blur(4px)",
         }}
       />
 
@@ -56,6 +56,7 @@ export function SourcesDrawer({ sources: selectedSources, onClose }: { sources: 
         role="dialog"
         aria-modal="true"
         aria-label={t.ask.sources}
+        className="memento-slide-in-right"
         style={{
           position: "relative",
           width: "min(460px, 92vw)",

@@ -231,7 +231,7 @@ export function VideoControlsBar({
               type="button"
               onClick={onToggleAudioBoost}
               aria-label={audioBoost ? vp.boostDisableAria : vp.boostEnableAria}
-              className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold tracking-tight whitespace-nowrap shrink-0 transition-colors ${
+              className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold tracking-tight whitespace-nowrap shrink-0 transition-colors ${
                 audioBoost
                   ? "bg-[color-mix(in_srgb,var(--aurora-warn)_65%,white)] text-black shadow-xs ring-1 ring-[color-mix(in_srgb,var(--aurora-warn)_45%,white)]"
                   : "text-white/60 hover:text-white/90 hover:bg-white/10"
@@ -258,10 +258,10 @@ export function VideoControlsBar({
                 aria-label={vp.switchQualityAria}
               >
                 <span>{quality === "1080p" ? vp.qualityOriginal : vp.qualitySmooth}</span>
-                <span className="text-[9px] opacity-70 font-mono uppercase">{quality}</span>
+                <span className="text-[10px] opacity-70 font-mono uppercase">{quality}</span>
               </button>
               {showQualityMenu && (
-                <div className="absolute bottom-full mb-1.5 right-0 py-1 rounded-xl bg-[rgba(15,18,28,0.94)] border border-white/15 backdrop-blur-md shadow-2xl flex flex-col min-w-32 z-30">
+                <div className="memento-pop-in absolute bottom-full mb-1.5 right-0 py-1 rounded-xl bg-[rgba(15,18,28,0.94)] border border-white/15 backdrop-blur-md shadow-2xl flex flex-col min-w-32 z-30">
                   <button
                     type="button"
                     onClick={() => onQualityChange("1080p")}
@@ -299,7 +299,7 @@ export function VideoControlsBar({
               {playbackRate}x
             </button>
             {showRateMenu && (
-              <div className="absolute bottom-full mb-1.5 right-0 py-1 rounded-xl bg-[rgba(15,18,28,0.94)] border border-white/15 backdrop-blur-md shadow-2xl flex flex-col min-w-18 z-30">
+              <div className="memento-pop-in absolute bottom-full mb-1.5 right-0 py-1 rounded-xl bg-[rgba(15,18,28,0.94)] border border-white/15 backdrop-blur-md shadow-2xl flex flex-col min-w-18 z-30">
                 {[0.5, 0.75, 1.0, 1.25, 1.5, 2.0].map((r) => (
                   <button
                     key={r}
@@ -368,7 +368,7 @@ export function VideoControlsBar({
           >
             <Icon name="sliders" size={16} />
             {filterMode !== "normal" && (
-              <span className="text-[9px] font-mono uppercase">
+              <span className="text-[10px] font-mono uppercase">
                 {filterMode === "vivid" ? "Code" : "Eye"}
               </span>
             )}

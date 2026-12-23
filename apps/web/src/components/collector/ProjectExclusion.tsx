@@ -134,14 +134,14 @@ export function ExcludeProjectDialog({
       ref={sheet}
       role="dialog"
       aria-modal="true"
-      className="memento-sheet-viewport fixed inset-0 z-[1000] flex items-end justify-center sm:items-center app-region-no-drag"
-      style={{ background: "rgba(10, 10, 18, 0.45)", backdropFilter: "blur(4px)" }}
+      className="memento-sheet-viewport memento-backdrop-scrim memento-fade-in fixed inset-0 z-[1000] flex items-end justify-center sm:items-center app-region-no-drag"
+      style={{ background: "rgba(0, 0, 0, 0.45)" }}
       onClick={() => !busy && onClose()}
     >
       <div
         data-sheet-panel
-        className="w-full max-h-full max-w-md rounded-t-2xl p-5 sm:rounded-2xl sm:p-6 overflow-y-auto overscroll-contain"
-        style={{ background: "var(--aurora-surface-solid)", border: "1px solid var(--aurora-border)", boxShadow: "0 24px 60px -20px rgba(0,0,0,0.35)" }}
+        className="memento-popover-solid memento-pop-in w-full max-h-full max-w-md rounded-t-2xl p-5 sm:rounded-2xl sm:p-6 overflow-y-auto overscroll-contain border border-[var(--aurora-border-strong)]"
+        style={{ background: "var(--aurora-surface-solid)" }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="sm:hidden flex justify-center -mt-1 mb-3">
@@ -306,7 +306,7 @@ export function ExcludedProjectsCard() {
           onChange={(e) => setName(e.target.value)}
           placeholder="项目名，例如 demo-test 或 test-*"
           maxLength={120}
-          className="min-w-0 flex-1 rounded-[10px] px-3 py-1.5 text-[13px] outline-none"
+          className="min-w-0 flex-1 rounded-[10px] px-3 py-1.5 text-[13px] focus:border-[var(--aurora-accent)] focus:shadow-[0_0_0_3px_var(--aurora-accent-soft)] focus-visible:outline-2 focus-visible:outline-[var(--aurora-accent)] focus-visible:outline-offset-1"
           style={{ background: "var(--aurora-surface-mute)", border: "1px solid var(--aurora-border)", color: "var(--aurora-fg1)" }}
         />
         <Btn size="sm" icon="plus" disabled={!name.trim()} type="submit">

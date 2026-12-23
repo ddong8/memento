@@ -22,11 +22,14 @@ const MermaidBlock = dynamic(
 );
 
 export function PreBlock({ children, ...props }: ComponentProps<"pre"> & ExtraProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = locale.startsWith("zh");
   const m = t.markdown;
   const [copied, setCopied] = useState(false);
   const [copiedApply, setCopiedApply] = useState(false);
   const [isWrap, setIsWrap] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [showLineNumbers, setShowLineNumbers] = useState(false);
   const preRef = useRef<HTMLPreElement>(null);
 
   const codeElement = (Array.isArray(children) ? children[0] : children) as ElementLike;
@@ -54,6 +57,16 @@ export function PreBlock({ children, ...props }: ComponentProps<"pre"> & ExtraPr
     if (!codeText) return 0;
     return codeText.trim().split("\n").length;
   }, [codeText]);
+
+  const rawLineCount = useMemo(() => {
+    if (!codeText) return 0;
+    const withoutTrailingNewline = codeText.endsWith("\n") ? codeText.slice(0, -1) : codeText;
+    return withoutTrailingNewline ? withoutTrailingNewline.split("\n").length : 0;
+  }, [codeText]);
+
+  const isLongCode = lineCount > 28;
+  const effectiveLineNumbers = showLineNumbers && !isWrap && rawLineCount > 1;
+  const visibleGutterCount = isLongCode && collapsed ? Math.min(rawLineCount, 12) : rawLineCount;
 
   const isDiff = useMemo(() => {
     return (
@@ -132,7 +145,7 @@ export function PreBlock({ children, ...props }: ComponentProps<"pre"> & ExtraPr
             </span>
           )}
           {lineCount > 1 && (
-            <span className="text-[10px] px-1.5 py-0.5 rounded-md border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg4)] tabular-nums">
+            <span className="text-[10.5px] px-1.5 py-0.5 rounded-md border border-[var(--aurora-border)] bg-[var(--aurora-surface-mute)] text-[var(--aurora-fg4)] tabular-nums">
               {fmt(m.lines, { count: lineCount })}
             </span>
           )}
@@ -149,11 +162,71 @@ export function PreBlock({ children, ...props }: ComponentProps<"pre"> & ExtraPr
               <span>{copiedApply ? m.copiedCommand : m.copyGitApply}</span>
             </button>
           )}
+          {rawLineCount > 1 && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowLineNumbers((prev) => {
+                  const next = !prev;
+                  if (next && isWrap) setIsWrap(false);
+                  return next;
+                });
+              }}
+              aria-pressed={effectiveLineNumbers}
+              aria-label={
+                effectiveLineNumbers
+                  ? isZh
+                    ? "隐藏行号"
+                    : "Hide line numbers"
+                  : isZh
+                    ? "显示行号"
+                    : "Show line numbers"
+              }
+              className={`memento-touch-target inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] transition-[background-color,color,transform] duration-150 active:scale-95 cursor-pointer ${
+                effectiveLineNumbers
+                  ? "text-[var(--aurora-fg2)] bg-[var(--aurora-surface-mute)] font-medium"
+                  : "text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg2)] hover:bg-[var(--aurora-surface-mute)]"
+              }`}
+            >
+              <span className="font-mono font-semibold leading-none" aria-hidden="true">#</span>
+              <span>{isZh ? "行号" : "Lines"}</span>
+            </button>
+          )}
+          {isLongCode && (
+            <button
+              type="button"
+              onClick={() => setCollapsed((v) => !v)}
+              aria-expanded={!collapsed}
+              aria-label={
+                collapsed
+                  ? isZh
+                    ? "展开完整代码"
+                    : "Expand full code"
+                  : isZh
+                    ? "折叠长代码块"
+                    : "Collapse long code"
+              }
+              className={`memento-touch-target inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] transition-[background-color,color,transform] duration-150 active:scale-95 cursor-pointer ${
+                collapsed
+                  ? "text-[var(--aurora-accent)] bg-[var(--aurora-accent-soft)] font-medium"
+                  : "text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg2)] hover:bg-[var(--aurora-surface-mute)]"
+              }`}
+            >
+              <Icon name={collapsed ? "chevron_down" : "chevron_up"} size={11} />
+              <span>{collapsed ? (isZh ? "展开" : "Expand") : isZh ? "折叠" : "Fold"}</span>
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => setIsWrap((w) => !w)}
+            onClick={() => {
+              setIsWrap((w) => {
+                const next = !w;
+                if (next && showLineNumbers) setShowLineNumbers(false);
+                return next;
+              });
+            }}
             aria-label={isWrap ? m.switchToSingleLine : m.switchToWrap}
-            className={`memento-touch-target inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] transition-[background-color,color,transform] duration-150 active:scale-95 cursor-pointer ${
+            className={`memento-touch-target inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] transition-[background-color,color,transform] duration-150 active:scale-95 cursor-pointer ${
               isWrap
                 ? "text-[var(--aurora-fg2)] bg-[var(--aurora-surface-mute)]"
                 : "text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg2)] hover:bg-[var(--aurora-surface-mute)]"
@@ -177,42 +250,74 @@ export function PreBlock({ children, ...props }: ComponentProps<"pre"> & ExtraPr
           </button>
         </div>
       </div>
-      <pre
-        ref={preRef}
-        data-codeblock-pre="1"
-        className={`${diffLines ? "py-3 px-0" : "p-3.5"} m-0 rounded-none shadow-none bg-[var(--aurora-code-bg)] text-[var(--aurora-code-fg)] text-[13px] font-mono leading-relaxed select-text ${
-          isWrap ? "whitespace-pre-wrap break-all overflow-x-hidden" : "overflow-x-auto whitespace-pre"
-        }`}
-        {...props}
+      <div
+        className={`relative flex bg-[var(--aurora-code-bg)] ${isLongCode && collapsed ? "overflow-hidden" : ""}`}
+        style={isLongCode && collapsed ? { maxHeight: "calc(12 * 1.6em + 1.75rem)" } : undefined}
       >
-        {diffLines ? (
-          <code className={codeElement?.props?.className} data-diff-block="1">
-            {diffLines.map((line, i) => {
-              const isMeta =
-                line.startsWith("+++ ") ||
-                line.startsWith("--- ") ||
-                line.startsWith("diff ") ||
-                line.startsWith("index ");
-              const lineClass = isMeta
-                ? "code-diff-line code-diff-line-meta"
-                : line.startsWith("+")
-                  ? "code-diff-line code-diff-line-add"
-                  : line.startsWith("-")
-                    ? "code-diff-line code-diff-line-del"
-                    : line.startsWith("@@")
-                      ? "code-diff-line code-diff-line-hunk"
-                      : "code-diff-line";
-              return (
-                <span key={i} className={lineClass}>
-                  {line || " "}
-                </span>
-              );
-            })}
-          </code>
-        ) : (
-          children
+        {effectiveLineNumbers && (
+          <div
+            aria-hidden="true"
+            data-codeblock-gutter="1"
+            className={`${diffLines ? "py-3" : "py-3.5"} pl-3 pr-2.5 shrink-0 select-none text-right font-mono text-[13px] leading-[1.6] text-[var(--aurora-fg4)] border-r border-[var(--aurora-border)]/70 bg-[var(--aurora-code-surface)]/45 tabular-nums flex flex-col`}
+          >
+            {Array.from({ length: visibleGutterCount }, (_, idx) => (
+              <span key={idx} className="block">
+                {idx + 1}
+              </span>
+            ))}
+          </div>
         )}
-      </pre>
+        <pre
+          ref={preRef}
+          data-codeblock-pre="1"
+          className={`flex-1 min-w-0 ${diffLines ? "py-3 px-0" : "p-3.5"} m-0 rounded-none shadow-none bg-[var(--aurora-code-bg)] text-[var(--aurora-code-fg)] text-[13px] font-mono leading-[1.6] select-text ${
+            isWrap ? "whitespace-pre-wrap break-all overflow-x-hidden" : "overflow-x-auto whitespace-pre"
+          }`}
+          {...props}
+        >
+          {diffLines ? (
+            <code className={codeElement?.props?.className} data-diff-block="1">
+              {diffLines.map((line, i) => {
+                const isMeta =
+                  line.startsWith("+++ ") ||
+                  line.startsWith("--- ") ||
+                  line.startsWith("diff ") ||
+                  line.startsWith("index ");
+                const lineClass = isMeta
+                  ? "code-diff-line code-diff-line-meta"
+                  : line.startsWith("+")
+                    ? "code-diff-line code-diff-line-add"
+                    : line.startsWith("-")
+                      ? "code-diff-line code-diff-line-del"
+                      : line.startsWith("@@")
+                        ? "code-diff-line code-diff-line-hunk"
+                        : "code-diff-line";
+                return (
+                  <span key={i} className={lineClass}>
+                    {line || " "}
+                  </span>
+                );
+              })}
+            </code>
+          ) : (
+            children
+          )}
+        </pre>
+      </div>
+      {isLongCode && collapsed && (
+        <button
+          type="button"
+          onClick={() => setCollapsed(false)}
+          className="w-full py-1.5 px-3 border-t border-[var(--aurora-border)] bg-[var(--aurora-code-surface)] hover:bg-[var(--aurora-chip)] text-[11px] font-medium text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] flex items-center justify-center gap-1.5 transition-[background-color,color,transform] duration-150 active:scale-[0.99] cursor-pointer select-none"
+        >
+          <Icon name="chevron_down" size={12} />
+          <span className="tabular-nums">
+            {isZh
+              ? `展开剩余 ${lineCount - 12} 行（共 ${lineCount} 行）`
+              : `Expand remaining ${lineCount - 12} lines (${lineCount} total)`}
+          </span>
+        </button>
+      )}
     </div>
   );
 }

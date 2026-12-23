@@ -239,7 +239,7 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   --aurora-surface: rgba(36, 36, 38, 0.88);
   --aurora-surface-solid: #242426;
   --aurora-surface-elevated: #2C2C2E;
-  --aurora-surface-mute: #2C2C2E;
+  --aurora-surface-mute: #1F1F22;
   --aurora-sidebar: #161618;
   --aurora-border: rgba(255, 255, 255, 0.10);
   --aurora-border-strong: rgba(255, 255, 255, 0.18);
@@ -735,6 +735,29 @@ html[data-client="mobile"] :is(button, [role="button"], [role="tab"], nav, img) 
   }
 }
 
+/* Retina display hairline border softening (skipped when Increase Contrast is active) */
+@media (min-resolution: 2dppx) and (prefers-contrast: no-preference) {
+  :root,
+  :root[data-skin="aurora"][data-theme="light"] {
+    --aurora-border: rgba(0, 0, 0, 0.068);
+  }
+  :root[data-skin="aurora"][data-theme="dark"] {
+    --aurora-border: rgba(255, 255, 255, 0.088);
+  }
+  :root[data-skin="arc"][data-theme="light"] {
+    --aurora-border: rgba(0, 0, 0, 0.065);
+  }
+  :root[data-skin="arc"][data-theme="dark"] {
+    --aurora-border: rgba(255, 255, 255, 0.068);
+  }
+  :root[data-skin="baseline"][data-theme="light"] {
+    --aurora-border: rgba(15, 27, 23, 0.072);
+  }
+  :root[data-skin="baseline"][data-theme="dark"] {
+    --aurora-border: rgba(255, 255, 255, 0.088);
+  }
+}
+
 /* =========================================================================
    3. Animations, Primitives & Scrollbar Utilities
    ========================================================================= */
@@ -807,10 +830,22 @@ html[data-glass="off"] .aurora-card {
   .aurora-card-hover:hover { transform: none; }
 }
 
+@keyframes memento-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.memento-fade-in {
+  animation: memento-fade-in 160ms var(--aurora-ease-spring) both;
+}
+
 @keyframes memento-pop-in {
   from {
     opacity: 0;
-    transform: translateY(4px) scale(0.988);
+    transform: translateY(4px) scale(0.97);
   }
   to {
     opacity: 1;
@@ -818,14 +853,75 @@ html[data-glass="off"] .aurora-card {
   }
 }
 .memento-pop-in {
-  animation: memento-pop-in 160ms var(--aurora-ease-spring) both;
+  animation: memento-pop-in 180ms var(--aurora-ease-spring) both;
 }
+
+@keyframes memento-slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.memento-slide-in-right {
+  animation: memento-slide-in-right 220ms var(--aurora-ease-spring) both;
+}
+
+@keyframes memento-slide-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.memento-slide-in-left {
+  animation: memento-slide-in-left 220ms var(--aurora-ease-spring) both;
+}
+
+@keyframes memento-sheet-up {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.memento-sheet-up {
+  animation: memento-sheet-up 220ms var(--aurora-ease-spring) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .memento-pop-in {
+  .memento-fade-in,
+  .memento-pop-in,
+  .memento-slide-in-right,
+  .memento-slide-in-left,
+  .memento-sheet-up {
     animation: none;
     opacity: 1;
     transform: none;
   }
+}
+
+/* Controlled backdrop scrim & glass pill primitives (auto-disabled when data-glass="off" or <= 768px) */
+.memento-backdrop-scrim {
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.memento-glass-pill {
+  backdrop-filter: blur(12px) saturate(150%);
+  -webkit-backdrop-filter: blur(12px) saturate(150%);
+}
+html[data-glass="off"] :is(.memento-backdrop-scrim, .memento-glass-pill) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .memento-kbd {
@@ -1013,6 +1109,31 @@ html[data-theme="dark"] .aurora-btn-glass:hover:not(:disabled) {
   resize: none;
 }
 
+html {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 0, 0, 0.18) transparent;
+}
+html[data-theme="dark"] {
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+html[data-skin="arc"][data-theme="light"] {
+  scrollbar-color: rgba(29, 26, 22, 0.20) transparent;
+}
+html[data-skin="arc"][data-theme="dark"] {
+  scrollbar-color: rgba(250, 248, 245, 0.18) transparent;
+}
+html[data-skin="baseline"][data-theme="light"] {
+  scrollbar-color: rgba(20, 31, 27, 0.20) transparent;
+}
+html[data-skin="baseline"][data-theme="dark"] {
+  scrollbar-color: rgba(243, 250, 247, 0.18) transparent;
+}
+* {
+  scrollbar-width: thin;
+}
+.scrollbar-thin {
+  scrollbar-width: thin;
+}
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: rgba(0, 0, 0, 0.18); border-radius: 9999px; }
@@ -1495,14 +1616,14 @@ html[data-client="desktop"][data-os="windows"] [data-image-viewer-topbar] {
   box-shadow: var(--aurora-composer-shadow-focus);
 }
 
-/* Route-aware macOS frosted header vibrancy (matches grouped #F5F5F7 / #161618 or canvas #FFFFFF / #1C1C1E) */
+/* Route-aware macOS frosted header vibrancy (unified across Header & AskTopBar so route switches never jump) */
 .memento-header-bar {
-  background: color-mix(in srgb, var(--aurora-bg) 82%, transparent);
-  backdrop-filter: blur(22px) saturate(180%);
-  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  background: color-mix(in srgb, var(--aurora-bg) 86%, transparent);
+  backdrop-filter: blur(22px) saturate(175%);
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
 }
 .memento-header-bar[data-grouped="1"] {
-  background: color-mix(in srgb, var(--aurora-bg-grouped) 84%, transparent);
+  background: color-mix(in srgb, var(--aurora-bg-grouped) 86%, transparent);
 }
 
 /* Crisp opaque floating menus & popovers */
@@ -1525,16 +1646,16 @@ html[data-glass="on"][data-theme="dark"] .memento-glass-bar {
 
 @media screen and (min-width: 769px) {
   html[data-glass="on"] .memento-glass-chrome {
-    background: var(--aurora-surface-solid);
-    background: color-mix(in srgb, var(--aurora-surface-solid) 92%, transparent);
-    backdrop-filter: blur(22px) saturate(165%);
-    -webkit-backdrop-filter: blur(22px) saturate(165%);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88), 0 12px 32px -18px rgba(0, 0, 0, 0.12);
+    background: var(--aurora-bg);
+    background: color-mix(in srgb, var(--aurora-bg) 86%, transparent);
+    backdrop-filter: blur(22px) saturate(175%);
+    -webkit-backdrop-filter: blur(22px) saturate(175%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
   }
   html[data-glass="on"][data-theme="dark"] .memento-glass-chrome {
-    background: var(--aurora-surface-solid);
-    background: color-mix(in srgb, var(--aurora-surface-solid) 90%, transparent);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.11), 0 14px 36px -18px rgba(0, 0, 0, 0.56);
+    background: var(--aurora-bg);
+    background: color-mix(in srgb, var(--aurora-bg) 86%, transparent);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   }
 }
 
@@ -1575,7 +1696,7 @@ html[data-glass="off"] :is(.memento-glass-chrome, aside, header) {
   -webkit-backdrop-filter: none;
 }
 html[data-glass="off"] .memento-glass-chrome {
-  background: var(--aurora-surface-solid);
+  background: var(--aurora-bg);
 }
 html[data-glass="off"] .memento-header-bar {
   background: var(--aurora-bg);
@@ -1997,6 +2118,8 @@ html[data-theme="dark"] .workspace-mark-emblem::after {
   .aurora-card,
   .aurora-btn-glass,
   .aurora-input,
+  .memento-backdrop-scrim,
+  .memento-glass-pill,
   [class*="backdrop-blur"] {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
@@ -2004,6 +2127,10 @@ html[data-theme="dark"] .workspace-mark-emblem::after {
   html[data-glass="on"] .memento-glass-chrome {
     background: var(--aurora-surface-solid);
     background: color-mix(in srgb, var(--aurora-surface-solid) 95%, transparent);
+    backdrop-filter: blur(18px) saturate(160%);
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+  }
+  html[data-glass="on"] .memento-header-bar {
     backdrop-filter: blur(18px) saturate(160%);
     -webkit-backdrop-filter: blur(18px) saturate(160%);
   }

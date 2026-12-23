@@ -67,12 +67,12 @@ export function AskDragDropSurface({
     >
       {isDraggingOver && (
         <div
+          className="memento-backdrop-scrim memento-fade-in"
           style={{
             position: "absolute",
             inset: 0,
             borderRadius: 19,
             background: "var(--aurora-accent-soft)",
-            backdropFilter: "blur(3px)",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",

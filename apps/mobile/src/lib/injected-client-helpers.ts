@@ -61,7 +61,7 @@ export const NATIVE_SHELL_CSS = `
       -webkit-user-select: none !important;
       user-select: none !important;
     }
-    p, pre, code, [data-selectable], .selectable, .prose, input, textarea {
+    .prose, .prose p, pre, code, [data-selectable], .selectable, input, textarea {
       -webkit-user-select: text !important;
       user-select: text !important;
       -webkit-touch-callout: default !important;
@@ -70,18 +70,28 @@ export const NATIVE_SHELL_CSS = `
       max-width: 100%;
       overflow-x: auto;
     }
-    button:active:not(:disabled),
-    [role="button"]:active,
-    .btn:active,
+    button:active:not(:disabled):not([aria-disabled="true"]):not([data-no-press]),
     nav a:active {
-      scale: 0.975 !important;
-      transition: scale 0.08s cubic-bezier(0.25, 1, 0.5, 1) !important;
-      opacity: 0.9 !important;
+      opacity: 0.88;
     }
-    ::-webkit-scrollbar {
+    *:not(pre):not(.prose-table-wrap)::-webkit-scrollbar {
       display: none !important;
       width: 0 !important;
       height: 0 !important;
+    }
+    pre::-webkit-scrollbar,
+    .prose-table-wrap::-webkit-scrollbar {
+      height: 3px;
+      width: 3px;
+    }
+    pre::-webkit-scrollbar-thumb,
+    .prose-table-wrap::-webkit-scrollbar-thumb {
+      background: rgba(128, 128, 134, 0.38);
+      border-radius: 9999px;
+    }
+    pre::-webkit-scrollbar-track,
+    .prose-table-wrap::-webkit-scrollbar-track {
+      background: transparent;
     }
 `;
 
@@ -186,7 +196,7 @@ const HAPTIC_AND_SHARE_BRIDGE = `
       if (dx < 12 && dy < 12) {
         const t = e.target;
         const el = t && t.closest ? t.closest("button, a, [role='button'], [role='tab'], input[type='checkbox'], input[type='radio'], input[type='submit'], select") : null;
-        if (el) {
+        if (el && !el.disabled && el.getAttribute("aria-disabled") !== "true") {
           const role = el.getAttribute("role");
           const isTab = role === "tab" || (el.className && typeof el.className === "string" && el.className.indexOf("tab") !== -1);
           window.__memento_haptic(isTab ? "selection" : "light");

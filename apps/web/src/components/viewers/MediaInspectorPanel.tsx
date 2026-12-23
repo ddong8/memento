@@ -724,7 +724,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
         onClick={() => selectIndex(idx)}
         aria-current={isCurrent ? "true" : undefined}
         aria-label={`${itemTitle}（${actionCopy}）`}
-        className={`group w-full h-[35px] px-2.5 rounded-lg border flex items-center gap-2 text-left transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer shrink-0 ${
+        className={`group w-full h-[35px] px-2.5 rounded-lg border flex items-center gap-2 text-left transition-[background-color,border-color,color,box-shadow,transform] duration-150 active:scale-[0.985] cursor-pointer shrink-0 ${
           isCurrent
             ? "bg-[var(--aurora-nav-active-bg)] text-[var(--aurora-nav-active-fg)] border-[var(--aurora-border-strong)]"
             : "border-transparent bg-transparent text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]/75 hover:border-[var(--aurora-border)]"
@@ -737,7 +737,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
         <span className="truncate flex-1 min-w-0 text-[12px] font-medium">
           {itemTitle}
         </span>
-        <span className="text-[10px] font-mono px-1 py-0.5 rounded bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] uppercase shrink-0 leading-none">
+        <span className="text-[10.5px] font-mono px-1 py-0.5 rounded bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] uppercase shrink-0 leading-none">
           {itemExt}
         </span>
         {isCurrent ? (
@@ -758,7 +758,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
     <>
       {/* Mobile Backdrop: 仅在移动端抽屉模式生效，纯净暗色半透明，绝无任何模糊滤镜，桌面大屏通过 lg:hidden 彻底隐藏 */}
       <div
-        className="fixed inset-0 bg-black/50 z-40 transition-opacity lg:hidden"
+        className="memento-fade-in fixed inset-0 bg-black/50 z-40 transition-opacity lg:hidden"
         onClick={closeInspector}
       />
 
@@ -813,7 +813,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                 {displayTitle}
               </span>
               {!titleAlreadyHasExt && (
-                <span className="inspectorbar-show-420 text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] uppercase shrink-0">
+                <span className="inspectorbar-show-420 text-[10.5px] font-mono px-1.5 py-0.5 rounded bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] uppercase shrink-0">
                   {ext}
                 </span>
               )}
@@ -1016,7 +1016,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
               {studioReady && (
                 <>
                   <div className="my-1 border-t border-[var(--aurora-border)]" />
-                  <div className="px-3 pt-1 pb-0.5 text-[10px] font-medium text-[var(--aurora-fg4)]">
+                  <div className="px-3 pt-1 pb-0.5 text-[10.5px] font-medium text-[var(--aurora-fg4)]">
                     工作台插件
                   </div>
                   <Link
@@ -1097,7 +1097,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                             type="button"
                             onClick={() => setSearchQuery("")}
                             aria-label="清空产物搜索"
-                            className="inline-flex items-center justify-center w-5 h-5 rounded text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer shrink-0"
+                            className="memento-touch-target inline-flex items-center justify-center w-5 h-5 rounded text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-[background-color,color,transform] duration-150 active:scale-95 cursor-pointer shrink-0"
                           >
                             <Icon name="close" size={12} />
                           </button>
@@ -1211,7 +1211,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                   onClick={() => setPathExpanded((prev) => !prev)}
                   aria-expanded={pathExpanded}
                   aria-label={pathExpanded ? "收起完整路径" : "展开完整路径"}
-                  className="inline-flex items-center justify-center w-6 h-6 rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors shrink-0 cursor-pointer"
+                  className="memento-touch-target inline-flex items-center justify-center w-6 h-6 rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-[background-color,color,transform] duration-150 active:scale-95 shrink-0 cursor-pointer"
                 >
                   <Icon name={pathExpanded ? "chevron_up" : "chevron_down"} size={12} />
                 </button>
@@ -1219,7 +1219,7 @@ export function MediaInspectorPanel({ className = "" }: MediaInspectorPanelProps
                   type="button"
                   onClick={() => void handleCopy()}
                   aria-label={copied ? "已复制本地路径" : "复制本地路径"}
-                  className="inline-flex items-center justify-center w-6 h-6 rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors shrink-0 cursor-pointer"
+                  className="memento-touch-target inline-flex items-center justify-center w-6 h-6 rounded-md text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-[background-color,color,transform] duration-150 active:scale-95 shrink-0 cursor-pointer"
                 >
                   {copied ? (
                     <Icon name="check" size={12} className="text-[var(--aurora-success)]" />

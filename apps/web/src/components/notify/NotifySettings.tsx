@@ -218,7 +218,7 @@ export default function NotifySettings() {
                     type="button"
                     onClick={handleRequestPermission}
                     disabled={requestingPerm}
-                    className="text-xs px-2.5 py-0.5 rounded-lg bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:opacity-90 transition-all cursor-pointer border-0 font-medium"
+                    className="text-xs px-2.5 py-0.5 rounded-lg bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:opacity-90 active:scale-95 transition-[opacity,transform] duration-150 cursor-pointer border-0 font-medium"
                   >
                     {requestingPerm ? "授权中..." : "一键开启"}
                   </button>

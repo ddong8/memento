@@ -27,7 +27,7 @@ export function PersonaSandboxTab({
   const p = t.persona;
 
   return (
-    <div className="space-y-3 animate-in fade-in">
+    <div className="space-y-3 memento-fade-in">
       <div className="p-3.5 rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] flex items-center justify-between gap-3 flex-wrap">
         <div>
           <div className="flex items-center gap-2">
@@ -61,7 +61,7 @@ export function PersonaSandboxTab({
                 onChangeSandboxPrompt(preset.prompt);
                 onRunSandbox(preset.prompt, preset.scenario);
               }}
-              className="p-3 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] hover:border-[var(--aurora-accent)] hover:bg-[var(--aurora-chip)]/40 transition-all cursor-pointer flex flex-col justify-between group shadow-2xs"
+              className="p-3 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] hover:border-[var(--aurora-accent)] hover:bg-[var(--aurora-chip)]/40 transition-[background-color,border-color,box-shadow] duration-150 cursor-pointer flex flex-col justify-between group shadow-2xs"
             >
               <div>
                 <div className="flex items-center justify-between gap-1 mb-1.5">
@@ -134,7 +134,7 @@ export function PersonaSandboxTab({
 
       {sandboxResult && !sandboxBusy && (
         <div
-          className={`p-4 rounded-2xl border transition-all animate-in fade-in slide-in-from-top-2 shadow-md ${
+          className={`p-4 rounded-2xl border transition-[background-color,border-color] duration-200 memento-pop-in shadow-md ${
             sandboxResult.compliance_status === "intercepted"
               ? "bg-[var(--aurora-danger-soft)] border-[var(--aurora-danger)]/50"
               : "bg-[var(--aurora-success-soft)] border-[var(--aurora-success)]/50"
@@ -168,7 +168,7 @@ export function PersonaSandboxTab({
                     sandboxResult.compliance_status,
                   )
                 }
-                className="px-2.5 py-1 rounded-lg text-[11px] font-mono font-medium text-[var(--aurora-accent)] bg-[var(--aurora-accent)]/15 hover:bg-[var(--aurora-accent)]/25 border border-[var(--aurora-accent)]/30 flex items-center gap-1 transition-all cursor-pointer"
+                className="px-2.5 py-1 rounded-lg text-[11px] font-mono font-medium text-[var(--aurora-accent)] bg-[var(--aurora-accent)]/15 hover:bg-[var(--aurora-accent)]/25 border border-[var(--aurora-accent)]/30 flex items-center gap-1 transition-colors cursor-pointer"
               >
                 <span>{p.sandboxReplay3D}</span>
               </button>

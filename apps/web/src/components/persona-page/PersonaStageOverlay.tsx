@@ -54,11 +54,11 @@ export function PersonaStageOverlay({
     <>
       <div
         onClick={onClose}
-        className="sm:hidden absolute inset-0 z-25 bg-black/50 backdrop-blur-xs animate-in fade-in"
+        className="sm:hidden absolute inset-0 z-25 bg-black/50 memento-backdrop-scrim memento-fade-in"
       />
       <div
         onTouchStart={(e) => e.stopPropagation()}
-        className="absolute z-30 max-sm:inset-x-2 max-sm:bottom-14 max-sm:max-h-[66dvh] sm:top-14 sm:right-3 sm:bottom-14 sm:w-[380px] xl:w-[440px] flex flex-col pointer-events-auto bg-[var(--aurora-surface-solid)]/96 backdrop-blur-xl border border-[var(--aurora-border-strong)] rounded-2xl shadow-2xl overflow-hidden animate-in fade-in max-sm:slide-in-from-bottom-6 sm:slide-in-from-right-4 duration-200"
+        className="absolute z-30 max-sm:inset-x-2 max-sm:bottom-14 max-sm:max-h-[66dvh] sm:top-14 sm:right-3 sm:bottom-14 sm:w-[380px] xl:w-[440px] flex flex-col pointer-events-auto bg-[var(--aurora-surface-solid)]/96 backdrop-blur-xl border border-[var(--aurora-border-strong)] rounded-2xl shadow-2xl overflow-hidden memento-slide-in-right"
       >
         <div className="w-10 h-1 rounded-full bg-[var(--aurora-border-strong)] mx-auto my-1.5 sm:hidden shrink-0" />
 
@@ -101,7 +101,7 @@ export function PersonaStageOverlay({
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--aurora-chip)] hover:bg-[var(--aurora-border)] text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] transition-all shrink-0 cursor-pointer"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--aurora-chip)] hover:bg-[var(--aurora-border)] text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] transition-colors shrink-0 cursor-pointer"
             aria-label={p.overlayCloseAria}
           >
             <Icon name="close" size={14} />
@@ -125,7 +125,7 @@ export function PersonaStageOverlay({
               <div
                 key={idx}
                 onClick={() => onTriggerSynapse(rule, activeDimension)}
-                className="group p-2.5 rounded-xl bg-[var(--aurora-surface)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] hover:border-[var(--aurora-accent)] cursor-pointer transition-all active:scale-[0.99] space-y-1"
+                className="group p-2.5 rounded-xl bg-[var(--aurora-surface)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] hover:border-[var(--aurora-accent)] cursor-pointer transition-[background-color,border-color,transform] duration-150 active:scale-[0.99] space-y-1"
               >
                 <div className="flex items-center justify-between text-[11px] font-mono text-[var(--aurora-fg3)]">
                   <span className="flex items-center gap-1.5">
@@ -146,7 +146,7 @@ export function PersonaStageOverlay({
                       e.stopPropagation();
                       handleCopyRule(rule, idx);
                     }}
-                    className="memento-touch-target opacity-70 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 hover:text-[var(--aurora-accent)] px-2 py-1 min-h-[28px] rounded-md hover:bg-[var(--aurora-surface-solid)] transition-all cursor-pointer"
+                    className="memento-touch-target opacity-70 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 hover:text-[var(--aurora-accent)] px-2 py-1 min-h-[28px] rounded-md hover:bg-[var(--aurora-surface-solid)] transition-[opacity,background-color,color] duration-150 cursor-pointer"
                     aria-label={p.copyRuleAria}
                   >
                     <span className="text-[11px] font-mono text-[var(--aurora-fg2)]">
@@ -171,7 +171,7 @@ export function PersonaStageOverlay({
                       "evolution",
                     )
                   }
-                  className="p-2.5 rounded-xl bg-[var(--aurora-surface)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] cursor-pointer transition-all"
+                  className="p-2.5 rounded-xl bg-[var(--aurora-surface)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] cursor-pointer transition-[background-color,border-color] duration-150"
                 >
                   <div
                     className="flex items-center justify-between text-[11px] font-mono"
@@ -196,7 +196,7 @@ export function PersonaStageOverlay({
           <button
             type="button"
             onClick={onOpenEditor}
-            className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-bg-hover)] transition-all flex items-center gap-1 shadow-sm cursor-pointer"
+            className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-bg-hover)] transition-[background-color,transform,box-shadow] duration-150 active:scale-[0.98] flex items-center gap-1 shadow-sm cursor-pointer"
           >
             <Icon name="edit" size={12} />
             <span>{p.openInEditor}</span>

@@ -734,7 +734,7 @@ export function MarkdownDocViewer({
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
                     <span className="font-semibold text-xs text-[var(--aurora-fg1)] truncate">Memento 官方</span>
-                    <span className="px-1 py-0.5 rounded text-[9px] bg-[var(--aurora-info-soft)] text-[var(--aurora-info)] font-medium border border-[var(--aurora-info)]/20">
+                    <span className="px-1 py-0.5 rounded text-[10px] bg-[var(--aurora-info-soft)] text-[var(--aurora-info)] font-medium border border-[var(--aurora-info)]/20">
                       认证
                     </span>
                   </div>
@@ -779,7 +779,7 @@ export function MarkdownDocViewer({
                     />
                   )}
                   <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent" />
-                  <div className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full bg-black/50 backdrop-blur-md text-[9px] text-white/90 font-mono z-10">
+                  <div className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full bg-black/50 backdrop-blur-md text-[10px] text-white/90 font-mono z-10">
                     2.35:1 封面预演
                   </div>
                   <div

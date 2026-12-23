@@ -604,24 +604,32 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(liveActivitySrc).toContain("addingPercentEncoding");
     expect(liveActivitySrc).toContain("@Environment(\\.colorScheme)");
     expect(liveActivitySrc).toContain("formatElapsed");
+    // Apple Studio Daylight / Graphite Dark palette (no legacy purple tokens)
+    expect(liveActivitySrc).toContain("red: 28.0 / 255.0, green: 28.0 / 255.0, blue: 30.0 / 255.0");
+    expect(liveActivitySrc).toContain("red: 245.0 / 255.0, green: 245.0 / 255.0, blue: 247.0 / 255.0");
+    expect(liveActivitySrc).toContain("red: 112.0 / 255.0, green: 188.0 / 255.0, blue: 255.0 / 255.0");
+    expect(liveActivitySrc).not.toContain("red: 124.0 / 255.0");
+    expect(liveActivitySrc).not.toContain("red: 167.0 / 255.0");
+    expect(liveActivitySrc).not.toContain("red: 11.0 / 255.0");
   });
 
   it("computes safe-area tab bar insets accurately and dims overlay status-bar colors", () => {
-    // iOS: hugs bottom bezel concentrically (8pt Face ID / 6pt non-bezel) with no 34pt dead zone
-    expect(computeTabBarBottom(0, "ios")).toBe(6);
-    expect(computeTabBarBottom(34, "ios")).toBe(8);
-    // Android: clears OS gesture / 3-button navigation bars
+    // iOS: clears Home Indicator on Face ID models (max(16, round(inset * 0.56))) and leaves 10pt on non-bezel devices
+    expect(computeTabBarBottom(0, "ios")).toBe(10);
+    expect(computeTabBarBottom(21, "ios")).toBe(16);
+    expect(computeTabBarBottom(34, "ios")).toBe(19);
+    // Android: clears OS gesture / 3-button navigation bars with +6dp breathing room
     expect(computeTabBarBottom(0, "android")).toBe(8);
-    expect(computeTabBarBottom(6, "android")).toBe(10);
-    expect(computeTabBarBottom(24, "android")).toBe(24);
-    expect(computeTabBarBottom(48, "android")).toBe(48);
+    expect(computeTabBarBottom(6, "android")).toBe(12);
+    expect(computeTabBarBottom(24, "android")).toBe(30);
+    expect(computeTabBarBottom(48, "android")).toBe(54);
 
     // Non-hidden inset includes TAB_BAR_TOP_CLEARANCE (8pt) so Web composer (inset - 2px) keeps a crisp 6px gap
     expect(computeTabBarInset({ insetBottom: 34, keyboardVisible: false, platform: "ios" })).toBe(
-      FULL_TAB_BAR_HEIGHT + 8 + TAB_BAR_TOP_CLEARANCE,
+      FULL_TAB_BAR_HEIGHT + 19 + TAB_BAR_TOP_CLEARANCE,
     );
     expect(computeTabBarInset({ insetBottom: 48, keyboardVisible: false, platform: "android" })).toBe(
-      FULL_TAB_BAR_HEIGHT + 48 + TAB_BAR_TOP_CLEARANCE,
+      FULL_TAB_BAR_HEIGHT + 54 + TAB_BAR_TOP_CLEARANCE,
     );
     expect(computeTabBarInset({ insetBottom: 0, keyboardVisible: false, platform: "android" })).toBe(
       FULL_TAB_BAR_HEIGHT + 8 + TAB_BAR_TOP_CLEARANCE,
@@ -637,7 +645,7 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(blendColorWithBlack("#FFFFFF", 0.55)).toBe("#737373");
     expect(blendColorWithBlack("#15131F", 0.5)).toBe("#0b0a10");
     expect(blendColorWithBlack("rgb(200, 100, 50)", 0.5)).toBe("#643219");
-    expect(blendColorWithBlack("invalid", 0.55)).toBe("#09080E");
+    expect(blendColorWithBlack("invalid", 0.55)).toBe("#111113");
 
     // WebShell invariants: SSE starts unhealthy until Web confirms, direct /ask cold start, unified AppState listener,
     // frozen beforeContentLoaded script (never rebuilt on keyboard/tabBarLayout/token changes), and offline recovery hooks

@@ -936,7 +936,7 @@ export default function ActiveRunsMonitor() {
           data-testid="active-runs-backdrop"
           aria-hidden="true"
           onClick={() => setCollapsed(true)}
-          className="fixed inset-0 z-40 bg-black/45 backdrop-blur-[2px]"
+          className="memento-backdrop-scrim memento-fade-in fixed inset-0 z-40 bg-black/45"
         />
       )}
 
@@ -1113,11 +1113,10 @@ export default function ActiveRunsMonitor() {
                 role={mobileSheetOpen ? "dialog" : undefined}
                 aria-modal={mobileSheetOpen ? "true" : undefined}
                 aria-label={ar.runningPanelTitle}
-                className="rounded-2xl border shadow-2xl overflow-hidden w-full flex flex-col"
+                className="memento-popover-solid memento-pop-in rounded-2xl border overflow-hidden w-full flex flex-col"
                 style={{
                   background: "var(--aurora-surface-solid)",
                   borderColor: "var(--aurora-border-strong)",
-                  boxShadow: "var(--aurora-card-shadow-hover)",
                   color: "var(--aurora-fg1)",
                   maxHeight: isMobile
                     ? "min(480px, calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 88px))"
@@ -1269,7 +1268,7 @@ export default function ActiveRunsMonitor() {
                             <button
                               type="button"
                               onClick={() => jumpToChat(run.conversation_id)}
-                              className="px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors duration-150"
+                              className="memento-touch-target px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-[background-color,border-color,color,transform] duration-150 active:scale-95 cursor-pointer"
                               style={{
                                 background: isCurrentChat
                                   ? "var(--aurora-chip)"
@@ -1289,7 +1288,7 @@ export default function ActiveRunsMonitor() {
                               type="button"
                               disabled={isCancelling}
                               onClick={(e) => handleCancel(e, run.conversation_id)}
-                              className="px-2 py-1 rounded-lg text-xs font-medium border transition-colors flex items-center gap-1"
+                              className="memento-touch-target px-2 py-1 rounded-lg text-xs font-medium border transition-[background-color,border-color,color,transform] duration-150 active:scale-95 cursor-pointer flex items-center gap-1"
                               style={{
                                 color: "var(--aurora-danger)",
                                 background: "var(--aurora-danger-soft)",

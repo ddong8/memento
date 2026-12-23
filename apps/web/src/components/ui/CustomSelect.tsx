@@ -219,7 +219,7 @@ export function CustomSelect({
                     aria-selected={isSelected}
                     disabled={opt.disabled}
                     onClick={() => handleSelect(opt)}
-                    className={`w-[calc(100%-8px)] mx-1 flex items-center gap-2 px-2.5 py-2 sm:py-1.5 rounded-lg text-left text-[13px] transition-[background-color,color] duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                    className={`w-[calc(100%-8px)] mx-1 flex items-center gap-2 px-2.5 py-2 sm:py-1.5 rounded-lg text-left text-[13px] active:scale-[0.985] transition-[background-color,color,transform] duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                       isSelected
                         ? "bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)]"
                         : "text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)]"
@@ -268,7 +268,7 @@ export function CustomSelect({
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={toggleOpen}
-        className={`inline-flex items-center justify-between gap-1.5 text-left outline-none min-w-0 transition-[background-color,border-color,color,box-shadow] duration-150 disabled:opacity-50 ${
+        className={`memento-touch-target inline-flex items-center justify-between gap-1.5 text-left min-w-0 focus-visible:outline-2 focus-visible:outline-[var(--aurora-accent)] focus-visible:outline-offset-2 transition-[background-color,border-color,color,box-shadow] duration-150 disabled:opacity-50 ${
           variant === "field" ? `border ${fieldSizeClass}` : "bg-transparent"
         } ${effectiveMaxWidth} ${className}`}
         style={
@@ -299,7 +299,7 @@ export function CustomSelect({
           isMobile ? (
             <div
               ref={sheet}
-              className="memento-sheet-viewport fixed inset-0 z-[1150] flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-[2px] app-region-no-drag"
+              className="memento-sheet-viewport memento-backdrop-scrim memento-fade-in fixed inset-0 z-[1150] flex items-end sm:items-center justify-center bg-black/45 app-region-no-drag"
               onClick={closeMenu}
             >
               <div
@@ -328,7 +328,7 @@ export function CustomSelect({
                     type="button"
                     onClick={closeMenu}
                     aria-label="关闭"
-                    className="flex h-9 w-9 -mr-1.5 items-center justify-center rounded-lg hover:bg-[var(--aurora-chip)] hover:text-[var(--aurora-fg1)] transition-colors cursor-pointer"
+                    className="memento-touch-target flex h-9 w-9 -mr-1.5 items-center justify-center rounded-lg hover:bg-[var(--aurora-chip)] hover:text-[var(--aurora-fg1)] transition-colors cursor-pointer"
                     style={{ color: "var(--aurora-fg3)" }}
                   >
                     <Icon name="close" size={16} />

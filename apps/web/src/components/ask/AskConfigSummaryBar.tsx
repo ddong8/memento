@@ -168,7 +168,7 @@ export function AskConfigSummaryBar({
         marginBottom: 0,
         padding: 0,
         cursor: "pointer",
-        transition: "all 0.15s ease",
+        transition: "background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease",
         userSelect: "none",
         minWidth: 0,
         width: "100%",

@@ -140,7 +140,7 @@ export function QuestionPrompt({ questionEvent, taskId, disabled, onAnswered }: 
         boxShadow: isAnswered || ended
           ? "0 2px 8px -1px rgba(0,0,0,0.04)"
           : "0 0 0 1px color-mix(in srgb, var(--aurora-warn) 20%, transparent), 0 4px 16px -2px color-mix(in srgb, var(--aurora-warn) 14%, transparent)",
-        transition: "all 0.25s ease",
+        transition: "background-color 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease",
       }}
     >
       {/* Header */}
@@ -282,6 +282,7 @@ export function QuestionPrompt({ questionEvent, taskId, disabled, onAnswered }: 
                         handleSingleOptionClick(opt);
                       }
                     }}
+                    className="active:scale-[0.99]"
                     style={{
                       display: "flex",
                       alignItems: "center",
@@ -300,7 +301,7 @@ export function QuestionPrompt({ questionEvent, taskId, disabled, onAnswered }: 
                       color: "var(--aurora-fg1)",
                       cursor: disabled || submitting ? "default" : "pointer",
                       textAlign: "left",
-                      transition: "all 0.15s ease",
+                      transition: "background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease",
                     }}
                   >
                     <div style={{ flex: 1, minWidth: 0 }}>

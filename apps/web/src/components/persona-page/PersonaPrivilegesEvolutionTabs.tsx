@@ -16,7 +16,7 @@ export function PersonaPrivilegesTab({
   const p = t.persona;
 
   return (
-    <div className="space-y-3 animate-in fade-in">
+    <div className="space-y-3 memento-fade-in">
       <div className="p-3.5 rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] flex items-center justify-between gap-3 flex-wrap">
         <div>
           <div className="flex items-center gap-2">
@@ -48,7 +48,7 @@ export function PersonaPrivilegesTab({
           return (
             <div
               key={tier.level}
-              className={`p-3.5 rounded-2xl border transition-all flex flex-col justify-between ${
+              className={`p-3.5 rounded-2xl border transition-[background-color,border-color,opacity] duration-150 flex flex-col justify-between ${
                 isUnlocked
                   ? "bg-[var(--aurora-surface-solid)] border-[var(--aurora-border-strong)] shadow-xs"
                   : "bg-[var(--aurora-chip)]/40 border-[var(--aurora-border)] opacity-60"
@@ -131,7 +131,7 @@ export function PersonaEvolutionTab({
         <button
           type="button"
           onClick={onSparkEvolution}
-          className="px-2.5 py-1.5 rounded-xl text-[11.5px] font-medium flex items-center gap-1 transition-all shadow-xs shrink-0 cursor-pointer"
+          className="px-2.5 py-1.5 rounded-xl text-[11.5px] font-medium flex items-center gap-1 transition-[background-color,border-color,transform] duration-150 active:scale-[0.98] shadow-xs shrink-0 cursor-pointer"
           style={{
             background: "var(--aurora-warn-soft)",
             color: "var(--aurora-warn)",
@@ -155,7 +155,7 @@ export function PersonaEvolutionTab({
                     "evolution",
                   )
                 }
-                className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-2.5 ${
+                className={`p-3 rounded-xl border transition-[background-color,border-color,box-shadow] duration-150 cursor-pointer flex items-center justify-between gap-2.5 ${
                   isToday
                     ? "bg-[var(--aurora-surface-solid)] shadow-xs"
                     : "bg-[var(--aurora-surface-solid)] border-[var(--aurora-border)] hover:border-[var(--aurora-border-strong)]"

@@ -1117,7 +1117,7 @@ function SkillMatrix3DInner({
           </div>
 
           <div
-            className={`flex items-center gap-1 backdrop-blur-md px-2 py-0.5 sm:py-1 rounded-full border text-[9px] sm:text-[10px] font-medium pointer-events-auto shrink-0 ${
+            className={`flex items-center gap-1 backdrop-blur-md px-2 py-0.5 sm:py-1 rounded-full border text-[10px] font-medium pointer-events-auto shrink-0 ${
               isDark
                 ? "bg-[#1C1C1E]/88 border-white/12 text-[#F5F5F7]/80"
                 : "bg-white/88 border-black/10 text-[#1D1D1F]/80 shadow-sm"
@@ -1138,7 +1138,7 @@ function SkillMatrix3DInner({
           <button
             type="button"
             onClick={() => setIsRotating((v) => !v)}
-            className={`h-8 sm:h-auto px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border flex items-center gap-1 cursor-pointer ${
+            className={`h-8 sm:h-auto px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-[background-color,border-color,color] duration-150 backdrop-blur-md border flex items-center gap-1 cursor-pointer ${
               isRotating
                 ? isDark
                   ? "bg-[#70BCFF]/18 text-[#70BCFF] border-[#70BCFF]/35 shadow-xs"
@@ -1161,7 +1161,7 @@ function SkillMatrix3DInner({
               }
               resetCameraRef.current?.();
             }}
-            className={`h-8 sm:h-auto px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium backdrop-blur-md border flex items-center gap-1 transition-all cursor-pointer ${
+            className={`h-8 sm:h-auto px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium backdrop-blur-md border flex items-center gap-1 transition-[background-color,border-color,color] duration-150 cursor-pointer ${
               isDark
                 ? "bg-[#1C1C1E]/88 text-[#F5F5F7]/75 border-white/12 hover:text-[#F5F5F7]"
                 : "bg-white/88 text-[#1D1D1F]/75 border-black/10 hover:text-[#1D1D1F] shadow-sm"
@@ -1176,7 +1176,7 @@ function SkillMatrix3DInner({
             <button
               type="button"
               onClick={onToggleCollapse}
-              className={`h-8 sm:h-auto px-2.5 py-1 rounded-xl text-[11px] font-semibold backdrop-blur-md border flex items-center gap-1 transition-all active:scale-95 cursor-pointer ${
+              className={`h-8 sm:h-auto px-2.5 py-1 rounded-xl text-[11px] font-semibold backdrop-blur-md border flex items-center gap-1 transition-[background-color,border-color,color,transform] duration-150 active:scale-95 cursor-pointer ${
                 isDark
                   ? "bg-[#1C1C1E]/90 hover:bg-[#2C2C2E] border-white/15 text-[#F5F5F7] shadow-md"
                   : "bg-white/92 hover:bg-white border-black/12 text-[#1D1D1F] shadow-sm"
@@ -1193,7 +1193,7 @@ function SkillMatrix3DInner({
             <button
               type="button"
               onClick={onToggleFullscreen}
-              className={`hidden sm:inline-flex p-1.5 rounded-xl backdrop-blur-md border transition-all cursor-pointer ${
+              className={`hidden sm:inline-flex p-1.5 rounded-xl backdrop-blur-md border transition-[background-color,border-color,color] duration-150 cursor-pointer ${
                 isDark
                   ? "text-[#F5F5F7]/80 bg-[#1C1C1E]/88 hover:bg-[#2C2C2E] border-white/15 hover:text-[#F5F5F7] shadow-md"
                   : "text-[#1D1D1F]/75 bg-white/88 hover:bg-white border-black/10 hover:text-[#1D1D1F] shadow-sm"
@@ -1208,7 +1208,7 @@ function SkillMatrix3DInner({
 
       {/* Hover Inspection Capsule */}
       {hoveredSkill && (
-        <div className="relative z-20 self-center pointer-events-none px-4 mb-2 animate-in fade-in zoom-in-95 duration-150">
+        <div className="relative z-20 self-center pointer-events-none px-4 mb-2 memento-pop-in">
           <div
             className={`backdrop-blur-xl px-4 py-2 rounded-2xl border flex items-center gap-2.5 max-w-[420px] ${
               isDark
@@ -1257,7 +1257,7 @@ function SkillMatrix3DInner({
               )}
             </div>
             <span
-              className={`text-[9px] font-mono ml-auto shrink-0 hidden sm:inline ${
+              className={`text-[10px] font-mono ml-auto shrink-0 hidden sm:inline ${
                 isDark ? "text-[#70BCFF]" : "text-[#0066CC]"
               }`}
             >

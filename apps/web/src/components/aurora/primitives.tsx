@@ -18,7 +18,7 @@ interface GlassProps {
 }
 
 export function Glass({
-  children, className, style, padding = 18, radius = 16, hover, onClick, accent,
+  children, className, style, padding = 18, radius, hover, onClick, accent,
 }: GlassProps) {
   return (
     <div
@@ -31,7 +31,7 @@ export function Glass({
       ].join(" ")}
       style={{
         padding,
-        borderRadius: radius,
+        ...(radius !== undefined ? { borderRadius: radius } : {}),
         ...(accent ? { ["--aurora-card-shadow-hover" as never]: `var(--aurora-rim-top), 0 12px 32px -12px ${accent}` } : {}),
         ...style,
       }}
@@ -240,9 +240,6 @@ export function StatCard({ label, value, sub }: { label: string; value: number |
     <Glass
       padding="15px 17px"
       radius={14}
-      style={{
-        boxShadow: "var(--aurora-rim-top), var(--aurora-card-shadow)",
-      }}
     >
       <p
         style={{
@@ -296,7 +293,7 @@ export function ThemeToggle() {
       type="button"
       onClick={toggleTheme}
       aria-label={theme === "dark" ? "切换浅色主题" : "切换深色主题"}
-      className="aurora-btn aurora-btn-sm aurora-btn-glass memento-theme-toggle"
+      className="aurora-btn aurora-btn-sm aurora-btn-glass memento-theme-toggle memento-touch-target"
       style={{
         width: 32,
         height: 32,

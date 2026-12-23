@@ -96,8 +96,9 @@ describe("AskTopBar button placement", () => {
     });
 
     // Verify more menu dropdown does NOT duplicate the history button, marks itself open for ActiveRunsMonitor coordination, and localizes theme name
-    const moreMenuDropdown = host.querySelector(".animate-in");
+    const moreMenuDropdown = host.querySelector('[role="menu"]');
     expect(moreMenuDropdown).toBeDefined();
+    expect(moreMenuDropdown?.className).toContain("memento-pop-in");
     expect(moreMenuDropdown?.getAttribute("data-ask-more-menu-open")).toBe("true");
     const dropdownText = moreMenuDropdown?.textContent ?? "";
     expect(dropdownText).not.toContain("历史对话");
@@ -153,7 +154,7 @@ describe("AskTopBar button placement", () => {
     await act(async () => {
       moreBtn?.click();
     });
-    const dropdownText = host.querySelector(".animate-in")?.textContent ?? "";
+    const dropdownText = host.querySelector('[role="menu"]')?.textContent ?? "";
     expect(dropdownText).toContain("移交");
     expect(dropdownText).toContain("导出");
     expect(dropdownText).toContain("分享");

@@ -171,7 +171,11 @@ function applyAttrs(skin: Skin, theme: Theme, glass: boolean) {
     lastComputedChrome = chrome;
   }
 
-  let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  const allThemeMetas = Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'));
+  let meta = allThemeMetas.find((m) => !m.hasAttribute("media")) ?? null;
+  for (const existing of allThemeMetas) {
+    if (existing !== meta) existing.remove();
+  }
   if (!meta) {
     meta = document.createElement("meta");
     meta.name = "theme-color";

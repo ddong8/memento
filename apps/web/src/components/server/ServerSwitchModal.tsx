@@ -249,15 +249,13 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
     <div
       data-testid="server-switch-modal"
       data-no-drag=""
-      className="app-region-no-drag"
+      className="app-region-no-drag memento-backdrop-scrim memento-fade-in"
       onClick={close}
       style={{
         position: "fixed",
         inset: 0,
         zIndex: 9999,
-        background: "rgba(0, 0, 0, 0.65)",
-        backdropFilter: "blur(12px)",
-        WebkitBackdropFilter: "blur(12px)",
+        background: "rgba(0, 0, 0, 0.58)",
         display: "flex",
         paddingBottom: "var(--memento-tabbar-inset, 0px)",
       }}
@@ -275,7 +273,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
         <Glass
           padding="clamp(16px, 3.5vw, 26px)"
           radius={22}
-          className="memento-popover-solid rounded-t-2xl rounded-b-none sm:rounded-[22px]"
+          className="memento-popover-solid memento-pop-in rounded-t-2xl rounded-b-none sm:rounded-[22px]"
           style={{
             display: "flex",
             flexDirection: "column",
@@ -322,7 +320,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
               type="button"
               onClick={close}
               aria-label="关闭"
-              className="flex h-9 w-9 -mr-1.5 items-center justify-center rounded-lg text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer shrink-0"
+              className="memento-touch-target flex h-9 w-9 -mr-1.5 items-center justify-center rounded-lg text-[var(--aurora-fg4)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer shrink-0"
               style={{ background: "transparent", border: 0 }}
             >
               <Icon name="close" size={18} />
@@ -657,6 +655,7 @@ export function ServerSwitchModal({ open: externalOpen, onClose: externalClose, 
                         type="button"
                         onClick={() => handleDeleteHistory(item.url)}
                         aria-label={s.remove}
+                        className="memento-touch-target"
                         style={{
                           background: "none",
                           border: "none",

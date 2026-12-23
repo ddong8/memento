@@ -122,7 +122,7 @@ interface IconProps extends Omit<SVGProps<SVGSVGElement>, "name"> {
   strokeWidth?: number;
 }
 
-export function Icon({ name, size = 16, strokeWidth = 1.6, style, ...rest }: IconProps) {
+export function Icon({ name, size = 16, strokeWidth = 1.75, style, ...rest }: IconProps) {
   return (
     <svg
       width={size}

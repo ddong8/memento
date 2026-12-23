@@ -187,7 +187,7 @@ export function GlobalDialogHost() {
   return createPortal(
     <div
       ref={sheet}
-      className="memento-sheet-viewport fixed inset-0 z-[1200] flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-[2px] app-region-no-drag"
+      className="memento-sheet-viewport memento-backdrop-scrim memento-fade-in fixed inset-0 z-[1200] flex items-end sm:items-center justify-center bg-black/45 app-region-no-drag"
       role="dialog"
       aria-modal="true"
       aria-labelledby="memento-global-dialog-title"
@@ -239,7 +239,7 @@ export function GlobalDialogHost() {
                   type="button"
                   onClick={handleDismiss}
                   aria-label="关闭"
-                  className="flex h-9 w-9 -mr-2 -mt-1.5 items-center justify-center rounded-lg hover:bg-[var(--aurora-chip)] hover:text-[var(--aurora-fg1)] transition-colors cursor-pointer"
+                  className="memento-touch-target flex h-9 w-9 -mr-2 -mt-1.5 items-center justify-center rounded-lg hover:bg-[var(--aurora-chip)] hover:text-[var(--aurora-fg1)] transition-colors cursor-pointer"
                   style={{ color: "var(--aurora-fg3)" }}
                 >
                   <Icon name="close" size={16} />

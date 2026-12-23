@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const splashMocks = vi.hoisted(() => ({
+  setOptions: vi.fn(),
   preventAutoHideAsync: vi.fn(async () => true),
   hideAsync: vi.fn(async () => undefined),
 }));
 
 vi.mock("expo-splash-screen", () => ({
+  setOptions: splashMocks.setOptions,
   preventAutoHideAsync: splashMocks.preventAutoHideAsync,
   hideAsync: splashMocks.hideAsync,
 }));
@@ -30,8 +32,9 @@ describe("mobile splash screen lifecycle controller", () => {
     vi.useRealTimers();
   });
 
-  it("prevents auto-hide at startup and hides idempotently once content is ready", () => {
+  it("prevents auto-hide at startup with smooth fade options and hides idempotently once content is ready", () => {
     preventSplashAutoHide();
+    expect(splashMocks.setOptions).toHaveBeenCalledWith({ duration: 280, fade: true });
     expect(splashMocks.preventAutoHideAsync).toHaveBeenCalledTimes(1);
 
     const disarm = armSplashFallbackTimer();

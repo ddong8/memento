@@ -595,7 +595,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
   return (
     <div
       onClick={closePalette}
-      className="fixed inset-0 z-[300] flex items-start justify-center bg-black/45 backdrop-blur-[2px]"
+      className="memento-backdrop-scrim memento-fade-in fixed inset-0 z-[300] flex items-start justify-center bg-black/45"
       style={{
         padding: "min(10dvh, 80px) 16px calc(16px + var(--memento-tabbar-inset, 0px))",
       }}
@@ -686,7 +686,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
             type="button"
             onClick={closePalette}
             aria-label={isZh ? "关闭命令面板" : "Close command palette"}
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors shrink-0 cursor-pointer"
+            className="memento-touch-target flex h-9 w-9 items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors shrink-0 cursor-pointer"
             style={{ background: "transparent", border: "none" }}
           >
             <Icon name="close" size={16} />

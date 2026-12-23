@@ -13,6 +13,7 @@ const chromeMocks = vi.hoisted(() => ({
   ipcRemoveListener: vi.fn(),
   menuTemplates: [] as Array<Electron.MenuItemConstructorOptions[]>,
   setApplicationMenu: vi.fn(),
+  setAboutPanelOptions: vi.fn(),
   getLoginItemSettings: vi.fn(() => ({ openAtLogin: true, wasOpenedAtLogin: false })),
   setLoginItemSettings: vi.fn(),
   utilityProcessFork: vi.fn(),
@@ -24,7 +25,7 @@ vi.mock("electron", () => ({
     getVersion: () => "1.0.219",
     isPackaged: false,
     getPath: () => tmpdir(),
-    setAboutPanelOptions: vi.fn(),
+    setAboutPanelOptions: chromeMocks.setAboutPanelOptions,
     getLoginItemSettings: chromeMocks.getLoginItemSettings,
     setLoginItemSettings: chromeMocks.setLoginItemSettings,
     dock: { setMenu: vi.fn() },
@@ -56,6 +57,7 @@ vi.mock("electron", () => ({
   desktopCapturer: { getSources: vi.fn(async () => []) },
 }));
 
+import { registerAppMiscIpc, type IpcHandleRegistrar } from "../src/desktop-ipc-server";
 import {
   buildTrayContextMenu,
   DESKTOP_NAV_ITEMS,
@@ -72,12 +74,18 @@ import {
 import { openMobileConnectFromTrayFlow } from "../src/desktop-shell-actions";
 import {
   applyWindowMaterialTo,
+  bindMacTrafficLightResize,
   bindMergedTitleBarResize,
+  bindOverlayDarkNavigationReset,
   bindWindowBoundsPersistence,
   buildMainWindowBaseOptions,
+  buildTitleBarOverlay,
   clampWindowBoundsToWorkAreas,
+  CLEAR_CACHE_TIMEOUT_MS,
+  clearWebCacheOnNewVersion,
   forceKillPid,
   hideWindowToTray,
+  resolveMacTrafficLightPosition,
   setupWindowRevealFallback,
   SHOW_WINDOW_FALLBACK_MS,
   showNativeMessageBox,
@@ -153,7 +161,9 @@ describe("desktop native shell UI polish contracts", () => {
       expect(bodyMatch?.[1]).toContain("overflow-y: auto;");
       expect(bodyMatch?.[1]).toContain("min-height: 100dvh;");
       expect(html).not.toContain("100vh");
-      expect(bodyMatch?.[1]).toContain("padding: 20px;");
+      expect(bodyMatch?.[1]).toContain("padding: calc(var(--titlebar-h, 44px) + 16px) 20px 24px;");
+      expect(bodyMatch?.[1]).toContain("font-optical-sizing: auto;");
+      expect(bodyMatch?.[1]).toContain('"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"');
       expect(html).toContain('id="memento-app-icon"');
       expect(html).toContain("#7C3AED");
       expect(html).toContain("#EC4899");
@@ -161,7 +171,26 @@ describe("desktop native shell UI polish contracts", () => {
       expect(html).toContain('fill="url(#memento-app-icon)"');
       const styleMatch = html.match(/<style>([\s\S]*?)<\/style>/i);
       expect(styleMatch?.[1]).toBeTruthy();
-      expect(styleMatch![1]).not.toMatch(/linear-gradient\(|radial-gradient\(/i);
+      const style = styleMatch![1]!;
+      expect(style).not.toMatch(/linear-gradient\(|radial-gradient\(/i);
+      expect(style).not.toContain("cursor: pointer;");
+      expect(style).toContain("cursor: default;");
+      expect(style).toContain("border: 1px solid var(--border);");
+      expect(style).toContain("text-wrap: balance;");
+      expect(style).toContain("border-radius: 7.7px;");
+      expect(style).toContain("box-shadow: 0 2px 8px -2px rgba(0, 0, 0, 0.18);");
+      expect(style).toContain('"JetBrains Mono", "Roboto Mono"');
+      expect(style).toContain('"Noto Sans Mono", "DejaVu Sans Mono", "Liberation Mono"');
+
+      const inputMatch = style.match(/input\[type="url"\]\s*\{([^}]*)\}/);
+      expect(inputMatch?.[1]).toContain("min-height: 42px;");
+      const mainMatch = style.match(/\bmain\s*\{([^}]*)\}/);
+      expect(mainMatch?.[1]).toContain("border: 1px solid var(--border);");
+      expect(mainMatch?.[1]).not.toContain("border: 1px solid var(--border-strong);");
+      const h1Match = style.match(/\bh1\s*\{([^}]*)\}/);
+      expect(h1Match?.[1]).toContain("text-wrap: balance;");
+
+      // Aurora light & dark (with aligned --surface-mute #1F1F22 and --accent-bg-hover #0062C4)
       expect(html).toContain("--bg: #F5F5F7;");
       expect(html).toContain("--card: #FFFFFF;");
       expect(html).toContain("--bg: #1C1C1E;");
@@ -174,7 +203,7 @@ describe("desktop native shell UI polish contracts", () => {
       expect(html).toContain("--muted: #B6B6BC;");
       expect(html).toContain("--surface-mute: #F5F5F7;");
       expect(html).toContain("--surface-mute-hover: #E8E8ED;");
-      expect(html).toContain("--surface-mute: #2C2C2E;");
+      expect(html).toContain("--surface-mute: #1F1F22;");
       expect(html).toContain("--surface-mute-hover: #3A3A3C;");
       expect(html).toContain("--border: rgba(0, 0, 0, 0.08);");
       expect(html).toContain("--border-strong: rgba(0, 0, 0, 0.145);");
@@ -183,6 +212,7 @@ describe("desktop native shell UI polish contracts", () => {
       expect(html).toContain("--accent: #0066CC;");
       expect(html).toContain("--accent-bg: #0071E3;");
       expect(html).toContain("--accent-bg-hover: #005BB5;");
+      expect(html).toContain("--accent-bg-hover: #0062C4;");
       expect(html).toContain("--accent-ring: rgba(0, 113, 227, 0.18);");
       expect(html).toContain("--accent-ring: rgba(112, 188, 255, 0.26);");
       expect(html).toContain("rgba(0, 113, 227, 0.38)");
@@ -202,19 +232,100 @@ describe("desktop native shell UI polish contracts", () => {
       expect(html).toContain(':root[data-skin="arc"][data-theme="dark"]');
       expect(html).toContain(':root[data-skin="baseline"][data-theme="light"]');
       expect(html).toContain(':root[data-skin="baseline"][data-theme="dark"]');
-      expect(html).toContain("--bg: #f6f5f1;");
-      expect(html).toContain("--accent-bg: #262320;");
-      expect(html).toContain("--bg: #111110;");
-      expect(html).toContain("--bg: #f4f6fa;");
-      expect(html).toContain("--bg: #0f172a;");
-      expect(html).toContain("--card: #182235;");
-      expect(html).toContain("--accent: #60a5fa;");
-      expect(html).toContain("--accent-bg: #2563eb;");
-      // Arc dark primary button uses #c2410c (>5.0:1 contrast with white text), never low-contrast #f97316
-      const arcDarkBlock = html.match(/:root\[data-skin="arc"\]\[data-theme="dark"\]\s*\{([^}]*)\}/)?.[1] ?? "";
-      expect(arcDarkBlock).toContain("--accent-bg: #c2410c;");
-      expect(arcDarkBlock).toContain("--accent-bg-hover: #ea580c;");
-      expect(arcDarkBlock).not.toContain("--accent-bg: #f97316;");
+
+      // Aurora dark block tokens
+      const auroraDarkBlock = style.match(/:root\[data-skin="aurora"\]\[data-theme="dark"\]\s*\{([^}]*)\}/)?.[1] ?? "";
+      expect(auroraDarkBlock).toContain("--surface-mute: #1F1F22;");
+      expect(auroraDarkBlock).toContain("--accent-bg-hover: #0062C4;");
+
+      // Arc light 1:1 tokens
+      const arcLightBlock = style.match(/:root\[data-skin="arc"\]\[data-theme="light"\]\s*\{([^}]*)\}/)?.[1] ?? "";
+      for (const token of [
+        "--bg: #F7F5F0;",
+        "--card: #FFFFFF;",
+        "--surface-mute: #F3EFE8;",
+        "--surface-mute-hover: #EAE4DA;",
+        "--fg: #1D1A16;",
+        "--fg2: #433D36;",
+        "--muted: #6A6258;",
+        "--border: rgba(29, 26, 22, 0.085);",
+        "--border-strong: rgba(29, 26, 22, 0.14);",
+        "--accent: #BA4A00;",
+        "--accent-bg: #C85103;",
+        "--accent-bg-hover: #A64100;",
+        "--accent-ring: rgba(200, 81, 3, 0.18);",
+        "--danger: #D70015;",
+        "--danger-soft: rgba(215, 0, 21, 0.09);",
+      ]) {
+        expect(arcLightBlock, `${file} arc light missing ${token}`).toContain(token);
+      }
+
+      // Arc dark 1:1 tokens
+      const arcDarkBlock = style.match(/:root\[data-skin="arc"\]\[data-theme="dark"\]\s*\{([^}]*)\}/)?.[1] ?? "";
+      for (const token of [
+        "--bg: #141311;",
+        "--card: #23211E;",
+        "--surface-mute: #1E1C19;",
+        "--surface-mute-hover: #2E2B27;",
+        "--fg: #FAF8F5;",
+        "--fg2: #E6E1D9;",
+        "--muted: #ACA49A;",
+        "--border: rgba(255, 255, 255, 0.09);",
+        "--border-strong: rgba(255, 255, 255, 0.16);",
+        "--accent: #FFB05C;",
+        "--accent-bg: #C85103;",
+        "--accent-bg-hover: #DC5C09;",
+        "--accent-ring: rgba(255, 176, 92, 0.26);",
+        "--danger: #FF8C82;",
+        "--danger-soft: rgba(255, 140, 130, 0.15);",
+      ]) {
+        expect(arcDarkBlock, `${file} arc dark missing ${token}`).toContain(token);
+      }
+
+      // Baseline light 1:1 tokens
+      const baselineLightBlock = style.match(/:root\[data-skin="baseline"\]\[data-theme="light"\]\s*\{([^}]*)\}/)?.[1] ?? "";
+      for (const token of [
+        "--bg: #F4F8F6;",
+        "--card: #FFFFFF;",
+        "--surface-mute: #EDF4F0;",
+        "--surface-mute-hover: #E1ECE6;",
+        "--fg: #141F1B;",
+        "--fg2: #31453D;",
+        "--muted: #556D63;",
+        "--border: rgba(20, 31, 27, 0.09);",
+        "--border-strong: rgba(20, 31, 27, 0.15);",
+        "--accent: #047857;",
+        "--accent-bg: #047857;",
+        "--accent-bg-hover: #065F46;",
+        "--accent-ring: rgba(4, 120, 87, 0.18);",
+        "--danger: #D70015;",
+        "--danger-soft: rgba(215, 0, 21, 0.09);",
+      ]) {
+        expect(baselineLightBlock, `${file} baseline light missing ${token}`).toContain(token);
+      }
+
+      // Baseline dark 1:1 tokens
+      const baselineDarkBlock = style.match(/:root\[data-skin="baseline"\]\[data-theme="dark"\]\s*\{([^}]*)\}/)?.[1] ?? "";
+      for (const token of [
+        "--bg: #111614;",
+        "--card: #202824;",
+        "--surface-mute: #19201D;",
+        "--surface-mute-hover: #29342E;",
+        "--fg: #F3FAF7;",
+        "--fg2: #DCECE5;",
+        "--muted: #9CB4A9;",
+        "--border: rgba(255, 255, 255, 0.095);",
+        "--border-strong: rgba(255, 255, 255, 0.17);",
+        "--accent: #4ADE9F;",
+        "--accent-bg: #047857;",
+        "--accent-bg-hover: #059669;",
+        "--accent-ring: rgba(74, 222, 159, 0.25);",
+        "--danger: #FF8C82;",
+        "--danger-soft: rgba(255, 140, 130, 0.15);",
+      ]) {
+        expect(baselineDarkBlock, `${file} baseline dark missing ${token}`).toContain(token);
+      }
+
       expect(html).toContain("border-radius: 10px;");
       expect(html).toContain("HarmonyOS Sans SC");
       expect(html).toContain("MiSans");
@@ -251,6 +362,23 @@ describe("desktop native shell UI polish contracts", () => {
 
     const offlineHtml = readFileSync(join(root, "static/offline.html"), "utf8");
     expect(offlineHtml).toContain("正在重连…");
+
+    // booting.html and offline.html share 100% identical skin token blocks across all 3 skins x light/dark
+    for (const selector of [
+      ':root[data-skin="aurora"][data-theme="light"]',
+      ':root[data-skin="aurora"][data-theme="dark"]',
+      ':root[data-skin="arc"][data-theme="light"]',
+      ':root[data-skin="arc"][data-theme="dark"]',
+      ':root[data-skin="baseline"][data-theme="light"]',
+      ':root[data-skin="baseline"][data-theme="dark"]',
+    ]) {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`);
+      const bBlock = bootingHtml.match(re)?.[1]?.trim();
+      const oBlock = offlineHtml.match(re)?.[1]?.trim();
+      expect(bBlock, `booting.html missing ${selector}`).toBeTruthy();
+      expect(oBlock, `offline.html missing ${selector}`).toBe(bBlock);
+    }
 
     // Static page query builders pass theme, skin, and platform/width-aware titlebar height
     expect(buildStaticPageAppearanceQuery({ dark: true, skin: "arc", windowWidth: 1280, platform: "win32" })).toEqual({
@@ -401,8 +529,9 @@ describe("desktop native shell UI polish contracts", () => {
       rmSync(dir, { recursive: true, force: true });
     }
 
-    // 5) App & tray menus align Chinese labels and avoid duplicate forceReload role
+    // 5) App & tray menus align Chinese labels, macOS HIG items, dynamic copyright year, and avoid duplicate forceReload role
     chromeMocks.menuTemplates.length = 0;
+    chromeMocks.setAboutPanelOptions.mockClear();
     installAppMenu({
       navItems: DESKTOP_NAV_ITEMS,
       switchServerLabel: SWITCH_SERVER_MENU_LABEL,
@@ -412,6 +541,26 @@ describe("desktop native shell UI polish contracts", () => {
       getWindow: () => undefined,
       onQuit: () => {},
     });
+    if (process.platform === "darwin") {
+      expect(chromeMocks.setAboutPanelOptions).toHaveBeenCalledWith(
+        expect.objectContaining({
+          applicationName: "Memento",
+          copyright: `Copyright © ${new Date().getFullYear()} Memento`,
+        }),
+      );
+    }
+    const appMenuTemplate = chromeMocks.menuTemplates[0] ?? [];
+    const appMenuLabels = flattenMenuLabels(appMenuTemplate);
+    const appMenuRoles = flattenMenuRoles(appMenuTemplate);
+    expect(appMenuLabels).toContain("设置…");
+    expect(appMenuLabels).not.toContain("首选项 / 个人设置");
+    expect(appMenuLabels).toContain("粘贴并匹配样式");
+    expect(appMenuRoles).toContain("pasteAndMatchStyle");
+    expect(appMenuRoles).toContain("close");
+    if (process.platform === "darwin") {
+      expect(appMenuLabels).toContain("关闭窗口");
+    }
+
     buildTrayContextMenu({
       navItems: DESKTOP_NAV_ITEMS,
       daemonMode: "running",
@@ -479,6 +628,7 @@ describe("desktop native shell UI polish contracts", () => {
     const exposed = chromeMocks.exposeInMainWorld.mock.calls[0]![1] as {
       setTheme: (theme: "light" | "dark" | "system", skin?: "aurora" | "arc" | "baseline") => Promise<unknown>;
       setSkin: (skin: "aurora" | "arc" | "baseline") => Promise<unknown>;
+      setOverlayDark: (active: boolean) => Promise<unknown>;
       onUpdateProgress: (cb: (payload: unknown) => void) => () => void;
       localServer: { bootUseCloud: (url?: string) => Promise<unknown> };
     };
@@ -488,6 +638,10 @@ describe("desktop native shell UI polish contracts", () => {
     expect(chromeMocks.ipcInvoke).toHaveBeenCalledWith("app:set-theme", "dark", "arc");
     await exposed.setSkin("baseline");
     expect(chromeMocks.ipcInvoke).toHaveBeenCalledWith("app:set-skin", "baseline");
+    await exposed.setOverlayDark(true);
+    expect(chromeMocks.ipcInvoke).toHaveBeenCalledWith("app:set-overlay-dark", true);
+    await exposed.setOverlayDark(false);
+    expect(chromeMocks.ipcInvoke).toHaveBeenCalledWith("app:set-overlay-dark", false);
     const progressCb = vi.fn();
     const unsub = exposed.onUpdateProgress(progressCb);
     expect(chromeMocks.ipcOn).toHaveBeenCalledWith("app:update-progress", expect.any(Function));
@@ -739,5 +893,256 @@ describe("desktop native shell UI polish contracts", () => {
     const macSpy = vi.fn();
     bindMergedTitleBarResize(narrowWin, macSpy, "darwin");
     expect(macSpy).not.toHaveBeenCalled();
+  });
+
+  it("buildTitleBarOverlay aligns Apple ink symbols across all 3 skins and honors forceLightSymbols override", () => {
+    expect(buildTitleBarOverlay(false, 1280, "aurora")).toEqual({
+      color: "#00000000",
+      symbolColor: "#1D1D1F",
+      height: 48,
+    });
+    expect(buildTitleBarOverlay(true, 1280, "aurora")).toEqual({
+      color: "#00000000",
+      symbolColor: "#F5F5F7",
+      height: 48,
+    });
+    expect(buildTitleBarOverlay(false, 1280, "arc")).toEqual({
+      color: "#00000000",
+      symbolColor: "#1D1A16",
+      height: 48,
+    });
+    expect(buildTitleBarOverlay(true, 1280, "arc")).toEqual({
+      color: "#00000000",
+      symbolColor: "#FAF8F5",
+      height: 48,
+    });
+    expect(buildTitleBarOverlay(false, 520, "baseline")).toEqual({
+      color: "#00000000",
+      symbolColor: "#141F1B",
+      height: 44,
+    });
+    expect(buildTitleBarOverlay(true, 520, "baseline")).toEqual({
+      color: "#00000000",
+      symbolColor: "#F3FAF7",
+      height: 44,
+    });
+
+    // Full-screen dark media viewer forces light symbols (#F5F5F7) regardless of light theme or skin
+    for (const skin of ["aurora", "arc", "baseline"] as const) {
+      expect(buildTitleBarOverlay(false, 1280, skin, true)).toEqual({
+        color: "#00000000",
+        symbolColor: "#F5F5F7",
+        height: 48,
+      });
+      expect(buildTitleBarOverlay(true, 520, skin, true)).toEqual({
+        color: "#00000000",
+        symbolColor: "#F5F5F7",
+        height: 44,
+      });
+    }
+
+    // updateWindowTitleBarOverlay forwards skin + forceLightSymbols on Windows and stays no-op elsewhere
+    const setOverlay = vi.fn();
+    const fakeWin = {
+      isDestroyed: () => false,
+      getContentSize: () => [960, 720],
+      getBounds: () => ({ x: 0, y: 0, width: 960, height: 720 }),
+      setTitleBarOverlay: setOverlay,
+    } as unknown as Electron.BrowserWindow;
+
+    updateWindowTitleBarOverlay(fakeWin, false, { platform: "win32", skin: "arc", forceLightSymbols: false });
+    expect(setOverlay).toHaveBeenLastCalledWith({ color: "#00000000", symbolColor: "#1D1A16", height: 48 });
+
+    updateWindowTitleBarOverlay(fakeWin, false, { platform: "win32", skin: "arc", forceLightSymbols: true });
+    expect(setOverlay).toHaveBeenLastCalledWith({ color: "#00000000", symbolColor: "#F5F5F7", height: 48 });
+
+    updateWindowTitleBarOverlay(fakeWin, false, { platform: "win32", skin: "baseline", forceLightSymbols: false });
+    expect(setOverlay).toHaveBeenLastCalledWith({ color: "#00000000", symbolColor: "#141F1B", height: 48 });
+
+    setOverlay.mockClear();
+    updateWindowTitleBarOverlay(fakeWin, true, { platform: "darwin", skin: "arc", forceLightSymbols: true });
+    expect(setOverlay).not.toHaveBeenCalled();
+  });
+
+  it("resolveMacTrafficLightPosition and bindMacTrafficLightResize center macOS traffic lights across the 640px bar breakpoint", () => {
+    expect(resolveMacTrafficLightPosition(undefined)).toEqual({ x: 18, y: 18 });
+    expect(resolveMacTrafficLightPosition(1280)).toEqual({ x: 18, y: 18 });
+    expect(resolveMacTrafficLightPosition(640)).toEqual({ x: 18, y: 18 });
+    expect(resolveMacTrafficLightPosition(639)).toEqual({ x: 18, y: 16 });
+    expect(resolveMacTrafficLightPosition(420)).toEqual({ x: 18, y: 16 });
+
+    if (process.platform === "darwin") {
+      const narrowOpts = buildMainWindowBaseOptions({
+        staticDir: join(root, "static"),
+        baseDir: join(root, "dist"),
+        dark: false,
+        glassEnabled: true,
+        bounds: { width: 520, height: 700 },
+      });
+      expect(narrowOpts.trafficLightPosition).toEqual({ x: 18, y: 16 });
+      const wideOpts = buildMainWindowBaseOptions({
+        staticDir: join(root, "static"),
+        baseDir: join(root, "dist"),
+        dark: false,
+        glassEnabled: true,
+        bounds: { width: 1200, height: 800 },
+      });
+      expect(wideOpts.trafficLightPosition).toEqual({ x: 18, y: 18 });
+    }
+
+    // Narrow start syncs immediately to { x: 18, y: 16 } and only re-applies on 640px crossings
+    const emitter = new EventEmitter();
+    let width = 540;
+    const setPos = vi.fn();
+    const macWin = Object.assign(emitter, {
+      isDestroyed: () => false,
+      getBounds: () => ({ x: 0, y: 0, width, height: 720 }),
+      getContentSize: () => [width, 720],
+      setWindowButtonPosition: setPos,
+    }) as unknown as Electron.BrowserWindow;
+
+    bindMacTrafficLightResize(macWin, "darwin");
+    expect(setPos).toHaveBeenCalledTimes(1);
+    expect(setPos).toHaveBeenLastCalledWith({ x: 18, y: 16 });
+
+    width = 600;
+    emitter.emit("resize");
+    expect(setPos).toHaveBeenCalledTimes(1);
+
+    width = 640;
+    emitter.emit("resize");
+    expect(setPos).toHaveBeenCalledTimes(2);
+    expect(setPos).toHaveBeenLastCalledWith({ x: 18, y: 18 });
+
+    width = 500;
+    emitter.emit("resize");
+    expect(setPos).toHaveBeenCalledTimes(3);
+    expect(setPos).toHaveBeenLastCalledWith({ x: 18, y: 16 });
+
+    // Non-macOS is a clean no-op
+    const winSetPos = vi.fn();
+    const winDummy = Object.assign(new EventEmitter(), {
+      isDestroyed: () => false,
+      getBounds: () => ({ x: 0, y: 0, width: 500, height: 720 }),
+      getContentSize: () => [500, 720],
+      setWindowButtonPosition: winSetPos,
+    }) as unknown as Electron.BrowserWindow;
+    bindMacTrafficLightResize(winDummy, "win32");
+    expect(winSetPos).not.toHaveBeenCalled();
+  });
+
+  it("registers app:set-overlay-dark IPC with origin guard, resets overlayDark on main-frame navigation, and tightens cache-clear timeout below reveal fallback", async () => {
+    const handlers = new Map<string, (e: Electron.IpcMainInvokeEvent, ...args: unknown[]) => unknown>();
+    const allowedOrigin = "https://mem.ihasy.com";
+    const guardedHandle: IpcHandleRegistrar = (channel, fn) => {
+      handlers.set(channel, (e, ...args) => {
+        if (!e.senderFrame?.url?.startsWith(allowedOrigin)) throw new Error("not allowed");
+        return fn(e, ...args);
+      });
+    };
+
+    let overlayDark = false;
+    const setOverlay = vi.fn();
+    const fakeWin = {
+      isDestroyed: () => false,
+      getContentSize: () => [1280, 860],
+      getBounds: () => ({ x: 0, y: 0, width: 1280, height: 860 }),
+      setTitleBarOverlay: setOverlay,
+    } as unknown as Electron.BrowserWindow;
+
+    registerAppMiscIpc(guardedHandle, {
+      baseDir: join(root, "dist"),
+      getConfig: () => ({ serverUrl: allowedOrigin }) as never,
+      setConfig: () => {},
+      saveConfig: async () => {},
+      getOpenAtLogin: () => false,
+      setOpenAtLogin: () => false,
+      isGlassEnabled: () => true,
+      applyWindowMaterial: () => {},
+      setOverlayDark: (active) => {
+        overlayDark = active === true;
+        updateWindowTitleBarOverlay(fakeWin, false, {
+          platform: "win32",
+          skin: "arc",
+          forceLightSymbols: overlayDark,
+        });
+        return overlayDark;
+      },
+      checkForUpdates: async () => {},
+      captureSnapshot: async () => ({ ok: true }),
+      showNotification: () => {},
+    });
+
+    const overlayHandler = handlers.get("app:set-overlay-dark");
+    expect(overlayHandler).toBeTypeOf("function");
+
+    const appEvent = { senderFrame: { url: `${allowedOrigin}/ask` } } as unknown as Electron.IpcMainInvokeEvent;
+    const foreignEvent = { senderFrame: { url: "https://github.com/login" } } as unknown as Electron.IpcMainInvokeEvent;
+
+    // Non-app origin rejected by fromApp guard
+    expect(() => overlayHandler!(foreignEvent, true)).toThrow("not allowed");
+
+    // Opening full-screen dark viewer flips Windows titlebar symbols to #F5F5F7; closing restores Arc light ink #1D1A16
+    expect(overlayHandler!(appEvent, true)).toBe(true);
+    expect(setOverlay).toHaveBeenLastCalledWith({ color: "#00000000", symbolColor: "#F5F5F7", height: 48 });
+    expect(overlayHandler!(appEvent, false)).toBe(false);
+    expect(setOverlay).toHaveBeenLastCalledWith({ color: "#00000000", symbolColor: "#1D1A16", height: 48 });
+    // Non-boolean truthy inputs normalize strictly to false
+    expect(overlayHandler!(appEvent, "yes")).toBe(false);
+
+    // Navigation reset helper clears overlayDark on main-frame did-start-navigation and did-finish-load (ignoring subframes)
+    const winEmitter = new EventEmitter();
+    const wcEmitter = new EventEmitter();
+    const navWin = Object.assign(winEmitter, {
+      isDestroyed: () => false,
+      webContents: Object.assign(wcEmitter, { isDestroyed: () => false }),
+    }) as unknown as Electron.BrowserWindow;
+    const onReset = vi.fn();
+    const unbind = bindOverlayDarkNavigationReset(navWin, onReset);
+
+    wcEmitter.emit("did-start-navigation", { isMainFrame: false, isSameDocument: false, url: "https://embed.example" });
+    expect(onReset).toHaveBeenCalledTimes(0);
+
+    wcEmitter.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url: `${allowedOrigin}/memory` });
+    expect(onReset).toHaveBeenCalledTimes(1);
+
+    wcEmitter.emit("did-finish-load");
+    expect(onReset).toHaveBeenCalledTimes(2);
+
+    unbind();
+    wcEmitter.emit("did-finish-load");
+    expect(onReset).toHaveBeenCalledTimes(2);
+
+    // Main source keeps app:set-skin synced with updateTitleBarOverlay() and avoids blocking booting.html on cache clearing
+    const mainSrc = readFileSync(join(root, "src/main.ts"), "utf8");
+    const setSkinBlock = mainSrc.match(/handle\("app:set-skin"[\s\S]*?\n\s*\}\);/)?.[0] ?? "";
+    expect(setSkinBlock).toContain("updateTitleBarOverlay();");
+    expect(mainSrc).toContain("bindMacTrafficLightResize(win);");
+    expect(mainSrc).toContain("bindOverlayDarkNavigationReset(win");
+
+    // Cold-start blank window race protection: CLEAR_CACHE_TIMEOUT_MS < SHOW_WINDOW_FALLBACK_MS
+    expect(CLEAR_CACHE_TIMEOUT_MS).toBeLessThanOrEqual(900);
+    expect(CLEAR_CACHE_TIMEOUT_MS).toBeLessThan(SHOW_WINDOW_FALLBACK_MS);
+
+    vi.useFakeTimers();
+    try {
+      const marker = join(tmpdir(), "cache-version");
+      rmSync(marker, { force: true });
+      const slowWin = {
+        isDestroyed: () => false,
+        webContents: {
+          session: {
+            clearCache: () => new Promise<void>(() => {}),
+            clearStorageData: () => new Promise<void>(() => {}),
+          },
+        },
+      } as unknown as Electron.BrowserWindow;
+      const clearing = clearWebCacheOnNewVersion(slowWin);
+      await vi.advanceTimersByTimeAsync(CLEAR_CACHE_TIMEOUT_MS + 10);
+      await expect(clearing).resolves.toBe(true);
+      rmSync(marker, { force: true });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

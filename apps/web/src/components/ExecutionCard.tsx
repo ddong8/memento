@@ -411,12 +411,14 @@ const ExecutionCard = memo(function ExecutionCard({
       }}
     >
       {/* Header bar */}
-      <div
+      <button
+        type="button"
+        aria-expanded={expanded}
         onClick={() => {
           setUserToggled(true);
           setExpanded(!expanded);
         }}
-        className="px-2.5 sm:px-3 py-1.5 sm:py-2 transition-colors hover:bg-[var(--aurora-chip)]"
+        className="w-full text-left border-0 px-2.5 sm:px-3 py-1.5 sm:py-2 transition-[background-color,transform] duration-150 hover:bg-[var(--aurora-chip)] active:scale-[0.995] focus-visible:outline-2 focus-visible:outline-[var(--aurora-accent)] focus-visible:outline-offset-[-2px]"
         style={{
           display: "flex",
           alignItems: "center",
@@ -429,8 +431,8 @@ const ExecutionCard = memo(function ExecutionCard({
           flexWrap: "nowrap",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 7, flex: 1, minWidth: 0, overflow: "hidden" }}>
-          <div
+        <span style={{ display: "flex", alignItems: "center", gap: 7, flex: 1, minWidth: 0, overflow: "hidden" }}>
+          <span
             style={{
               display: "flex",
               alignItems: "center",
@@ -452,7 +454,7 @@ const ExecutionCard = memo(function ExecutionCard({
             ) : (
               <Icon name={isAgent ? "sparkles" : name === "list_devices" ? "devices" : isNonDevice ? toolMeta.icon : "terminal"} size={13} />
             )}
-          </div>
+          </span>
 
           {machineName && (
             <span
@@ -483,7 +485,7 @@ const ExecutionCard = memo(function ExecutionCard({
               padding: "1.5px 6.5px",
               borderRadius: 5,
               background: "var(--aurora-surface-solid)",
-              border: `1px solid ${agentBrandId ? agentColor + "35" : "var(--aurora-border)"}`,
+              border: `1px solid ${agentBrandId ? `color-mix(in srgb, ${agentColor} 22%, transparent)` : "var(--aurora-border)"}`,
               color: agentBrandId ? agentColor : "var(--aurora-fg2)",
               letterSpacing: "0.01em",
               flexShrink: 0,
@@ -547,10 +549,10 @@ const ExecutionCard = memo(function ExecutionCard({
               {nonDeviceArgSummary}
             </span>
           ) : null}
-        </div>
+        </span>
 
         {/* Right side status badge & toggles */}
-        <div style={{ display: "flex", alignItems: "center", gap: 7, flexShrink: 0, marginLeft: "auto" }}>
+        <span style={{ display: "flex", alignItems: "center", gap: 7, flexShrink: 0, marginLeft: "auto" }}>
           {isRunning && (
             <span
               style={{
@@ -583,6 +585,7 @@ const ExecutionCard = memo(function ExecutionCard({
               }}
             >
               <span
+                className="animate-pulse"
                 style={{
                   width: 6,
                   height: 6,
@@ -591,7 +594,6 @@ const ExecutionCard = memo(function ExecutionCard({
                     waitingQuestion || hasActiveBackground || result?.status === "queued"
                       ? "var(--aurora-warn)"
                       : "var(--aurora-accent)",
-                  animation: "pulse 1.5s infinite",
                 }}
               />
               {waitingQuestion
@@ -727,8 +729,8 @@ const ExecutionCard = memo(function ExecutionCard({
             size={14}
             style={{ color: "var(--aurora-fg3)" }}
           />
-        </div>
-      </div>
+        </span>
+      </button>
 
       {/* Content Box */}
       {expanded && (

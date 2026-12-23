@@ -3,8 +3,10 @@ import { useColorScheme } from "react-native";
 /** Unified Apple-inspired Aurora palette paired with the Memento App Icon, synced 1:1 with Web & Desktop (zero UI gradients). */
 const light = {
   bg: "#FFFFFF",
+  bgGrouped: "#F5F5F7",
   surface: "#FFFFFF",
   surfaceElevated: "#FFFFFF",
+  surfaceControl: "#FFFFFF",
   surfaceMute: "#F5F5F7",
   border: "rgba(0, 0, 0, 0.08)",
   borderSubtle: "rgba(0, 0, 0, 0.055)",
@@ -31,17 +33,19 @@ const light = {
   warnBorder: "rgba(173, 82, 0, 0.22)",
   success: "#007D4F",
   successSoft: "rgba(0, 125, 79, 0.09)",
-  wechat: "#07C160",
+  wechat: "#058240",
   wechatFg: "#058240",
-  wechatBorder: "#07C160",
+  wechatBorder: "#058240",
   onWechat: "#FFFFFF",
   code: "#F5F5F7",
 };
 
 const dark: typeof light = {
   bg: "#1C1C1E",
+  bgGrouped: "#161618",
   surface: "#242426",
   surfaceElevated: "#2C2C2E",
+  surfaceControl: "#3A3A3C",
   surfaceMute: "#2C2C2E",
   border: "rgba(255, 255, 255, 0.10)",
   borderSubtle: "rgba(255, 255, 255, 0.06)",
@@ -68,7 +72,7 @@ const dark: typeof light = {
   warnBorder: "rgba(255, 179, 64, 0.28)",
   success: "#34D860",
   successSoft: "rgba(52, 216, 96, 0.14)",
-  wechat: "#07B85B",
+  wechat: "#067A3B",
   wechatFg: "#34D37C",
   wechatBorder: "#34D37C",
   onWechat: "#FFFFFF",
@@ -153,4 +157,4 @@ export function useTheme(): Theme {
   return getTheme(scheme);
 }
 
-export const radius = { card: 14, control: 10, chip: 8, sheet: 20, pill: 9999 };
+export const radius = { card: 16, control: 10, chip: 8, sheet: 20, pill: 9999 };

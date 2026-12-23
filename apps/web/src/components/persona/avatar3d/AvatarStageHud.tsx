@@ -68,7 +68,7 @@ export function AvatarStageHud({
         <button
           type="button"
           onClick={() => onSelectDimension("brain")}
-          className={`absolute top-[16%] left-[16%] pointer-events-auto px-2.5 py-1 rounded-full border text-[11px] font-mono transition-all flex items-center gap-1 backdrop-blur-md shadow-md hover:scale-105 cursor-pointer ${
+          className={`absolute top-[16%] left-[16%] pointer-events-auto px-2.5 py-1 rounded-full border text-[11px] font-mono transition-[background-color,border-color,color,transform,box-shadow] duration-150 flex items-center gap-1 backdrop-blur-md shadow-md hover:scale-105 cursor-pointer ${
             activeDimension === "brain"
               ? isDark
                 ? "bg-[#FF8C82]/25 border-[#FF8C82] text-[#FF8C82] ring-2 ring-[#FF8C82]/35 font-bold scale-105"
@@ -84,7 +84,7 @@ export function AvatarStageHud({
         <button
           type="button"
           onClick={() => onSelectDimension("communication")}
-          className={`absolute top-[28%] right-[16%] pointer-events-auto px-2.5 py-1 rounded-full border text-[11px] font-mono transition-all flex items-center gap-1 backdrop-blur-md shadow-md hover:scale-105 cursor-pointer ${
+          className={`absolute top-[28%] right-[16%] pointer-events-auto px-2.5 py-1 rounded-full border text-[11px] font-mono transition-[background-color,border-color,color,transform,box-shadow] duration-150 flex items-center gap-1 backdrop-blur-md shadow-md hover:scale-105 cursor-pointer ${
             activeDimension === "communication"
               ? isDark
                 ? "bg-[#64D2FF]/22 border-[#64D2FF] text-[#64D2FF] ring-2 ring-[#64D2FF]/35 font-bold scale-105"
@@ -100,7 +100,7 @@ export function AvatarStageHud({
         <button
           type="button"
           onClick={() => onSelectDimension("tech")}
-          className={`absolute top-[44%] left-[12%] pointer-events-auto px-2.5 py-1 rounded-full border text-[11px] font-mono transition-all flex items-center gap-1 backdrop-blur-md shadow-md hover:scale-105 cursor-pointer ${
+          className={`absolute top-[44%] left-[12%] pointer-events-auto px-2.5 py-1 rounded-full border text-[11px] font-mono transition-[background-color,border-color,color,transform,box-shadow] duration-150 flex items-center gap-1 backdrop-blur-md shadow-md hover:scale-105 cursor-pointer ${
             activeDimension === "tech"
               ? isDark
                 ? "bg-[#FFB340]/22 border-[#FFB340] text-[#FFB340] ring-2 ring-[#FFB340]/35 font-bold scale-105"
@@ -116,7 +116,7 @@ export function AvatarStageHud({
         <button
           type="button"
           onClick={() => onSelectDimension("execution")}
-          className={`absolute top-[58%] right-[14%] pointer-events-auto px-2.5 py-1 rounded-full border text-[11px] font-mono transition-all flex items-center gap-1 backdrop-blur-md shadow-md hover:scale-105 cursor-pointer ${
+          className={`absolute top-[58%] right-[14%] pointer-events-auto px-2.5 py-1 rounded-full border text-[11px] font-mono transition-[background-color,border-color,color,transform,box-shadow] duration-150 flex items-center gap-1 backdrop-blur-md shadow-md hover:scale-105 cursor-pointer ${
             activeDimension === "execution"
               ? isDark
                 ? "bg-[#34D860]/22 border-[#34D860] text-[#34D860] ring-2 ring-[#34D860]/35 font-bold scale-105"
@@ -132,7 +132,7 @@ export function AvatarStageHud({
         <button
           type="button"
           onClick={() => onSelectDimension("project")}
-          className={`absolute top-[72%] left-[14%] pointer-events-auto px-2.5 py-1 rounded-full border text-[11px] font-mono transition-all flex items-center gap-1 backdrop-blur-md shadow-md hover:scale-105 cursor-pointer ${
+          className={`absolute top-[72%] left-[14%] pointer-events-auto px-2.5 py-1 rounded-full border text-[11px] font-mono transition-[background-color,border-color,color,transform,box-shadow] duration-150 flex items-center gap-1 backdrop-blur-md shadow-md hover:scale-105 cursor-pointer ${
             activeDimension === "project"
               ? isDark
                 ? "bg-[#70BCFF]/22 border-[#70BCFF] text-[#70BCFF] ring-2 ring-[#70BCFF]/35 font-bold scale-105"
@@ -152,7 +152,7 @@ export function AvatarStageHud({
           <button
             type="button"
             onClick={onOpenAvatarCustomizer}
-            className={`memento-touch-target flex items-center gap-1.5 sm:gap-2 backdrop-blur-xl px-2 sm:px-3 py-1 rounded-full border shadow-md cursor-pointer transition-all hover:scale-102 group text-left min-w-0 ${hudPillBg}`}
+            className={`memento-touch-target flex items-center gap-1.5 sm:gap-2 backdrop-blur-xl px-2 sm:px-3 py-1 rounded-full border shadow-md cursor-pointer transition-[background-color,border-color,transform] duration-150 hover:scale-102 group text-left min-w-0 ${hudPillBg}`}
             style={{
               borderColor: avatarSettings?.theme_color ? `${avatarSettings.theme_color}55` : undefined,
             }}
@@ -188,7 +188,7 @@ export function AvatarStageHud({
             <button
               type="button"
               onClick={onOpenAvatarCustomizer}
-              className={`memento-touch-target hidden sm:flex px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-mono font-medium transition-all backdrop-blur-md border items-center gap-1 shadow-xs cursor-pointer ${
+              className={`memento-touch-target hidden sm:flex px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-mono font-medium transition-[background-color,border-color,color] duration-150 backdrop-blur-md border items-center gap-1 shadow-xs cursor-pointer ${
                 isDark
                   ? "bg-[var(--aurora-info-soft)] border-[var(--aurora-info)]/45 text-[var(--aurora-info)] hover:bg-[var(--aurora-info)]/25"
                   : "bg-white/88 border-[#0071A4]/30 text-[#0071A4] hover:bg-[#0071A4]/10"
@@ -203,7 +203,7 @@ export function AvatarStageHud({
           <button
             type="button"
             onClick={onToggleVoice}
-            className={`memento-touch-target hidden sm:flex px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border items-center gap-1 cursor-pointer ${
+            className={`memento-touch-target hidden sm:flex px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-[background-color,border-color,color] duration-150 backdrop-blur-md border items-center gap-1 cursor-pointer ${
               isVoiceEnabled
                 ? isDark
                   ? "bg-[#34D860]/20 text-[#34D860] border-[#34D860]/38 shadow-xs"
@@ -221,7 +221,7 @@ export function AvatarStageHud({
               type="button"
               onClick={onSparkEvolution}
               aria-label="激发今日心智进化共鸣"
-              className={`memento-touch-target px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border flex items-center gap-1 shadow-xs cursor-pointer ${
+              className={`memento-touch-target px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-[background-color,border-color,color] duration-150 backdrop-blur-md border flex items-center gap-1 shadow-xs cursor-pointer ${
                 isDark
                   ? "bg-[#FFB340]/18 hover:bg-[#FFB340]/28 text-[#FFB340] border-[#FFB340]/38"
                   : "bg-[#AD5200]/10 hover:bg-[#AD5200]/18 text-[#AD5200] border-[#AD5200]/30"
@@ -235,7 +235,7 @@ export function AvatarStageHud({
           <button
             type="button"
             onClick={onToggleRotate}
-            className={`memento-touch-target px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border flex items-center gap-1 cursor-pointer ${
+            className={`memento-touch-target px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-[background-color,border-color,color] duration-150 backdrop-blur-md border flex items-center gap-1 cursor-pointer ${
               isRotating
                 ? isDark
                   ? "bg-[#70BCFF]/22 text-[#70BCFF] border-[#70BCFF]/40"
@@ -251,7 +251,7 @@ export function AvatarStageHud({
           <button
             type="button"
             onClick={onToggleViewMode}
-            className={`memento-touch-target hidden sm:flex px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border items-center gap-1 cursor-pointer ${
+            className={`memento-touch-target hidden sm:flex px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-[background-color,border-color,color] duration-150 backdrop-blur-md border items-center gap-1 cursor-pointer ${
               viewMode === "close"
                 ? isDark
                   ? "bg-[#70BCFF]/22 text-[#70BCFF] border-[#70BCFF]/40 shadow-xs"
@@ -268,7 +268,7 @@ export function AvatarStageHud({
             <button
               type="button"
               onClick={onToggle3D}
-              className={`memento-touch-target px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-semibold transition-all backdrop-blur-md border flex items-center gap-1 shadow-xs active:scale-95 cursor-pointer ${hudPillBg}`}
+              className={`memento-touch-target px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-semibold transition-[background-color,border-color,color,transform] duration-150 backdrop-blur-md border flex items-center gap-1 shadow-xs active:scale-95 cursor-pointer ${hudPillBg}`}
               aria-label="切换为 2D 轻量立绘"
             >
               <Icon name="image" size={12} />
@@ -280,7 +280,7 @@ export function AvatarStageHud({
             <button
               type="button"
               onClick={onToggleCollapse}
-              className={`memento-touch-target h-8 sm:h-auto px-2.5 py-1 rounded-xl text-[11px] font-semibold backdrop-blur-md border flex items-center gap-1 shadow-xs transition-all active:scale-95 cursor-pointer ${hudPillBg}`}
+              className={`memento-touch-target h-8 sm:h-auto px-2.5 py-1 rounded-xl text-[11px] font-semibold backdrop-blur-md border flex items-center gap-1 shadow-xs transition-[background-color,border-color,color,transform] duration-150 active:scale-95 cursor-pointer ${hudPillBg}`}
               aria-label={isPanelCollapsed ? "打开右侧管理面板" : "3D 铺满整屏"}
             >
               <Icon name={isPanelCollapsed ? "sidebar" : "maximize"} size={12} />
@@ -293,7 +293,7 @@ export function AvatarStageHud({
             <button
               type="button"
               onClick={onToggleFullscreen}
-              className={`memento-touch-target hidden sm:inline-flex p-1.5 rounded-xl backdrop-blur-md border shadow-xs transition-all cursor-pointer ${hudPillBg}`}
+              className={`memento-touch-target hidden sm:inline-flex p-1.5 rounded-xl backdrop-blur-md border shadow-xs transition-[background-color,border-color,color] duration-150 cursor-pointer ${hudPillBg}`}
               aria-label="物理全屏"
             >
               <Icon name="command" size={12} />
@@ -304,7 +304,7 @@ export function AvatarStageHud({
 
       {/* Center Synapse Banner */}
       {hudSynapse && (
-        <div className="relative z-30 self-center pointer-events-none px-4 animate-in fade-in zoom-in-95 duration-200">
+        <div className="relative z-30 self-center pointer-events-none px-4 memento-pop-in">
           <div
             className={`backdrop-blur-xl px-4 py-2.5 rounded-2xl border shadow-lg flex items-center gap-2.5 max-w-[420px] ${
               hudSynapse.complianceStatus === "intercepted"
@@ -350,7 +350,7 @@ export function AvatarStageHud({
           <button
             type="button"
             onClick={() => onSelectDimension("all")}
-            className={`memento-touch-target px-3 py-1.5 rounded-xl text-xs font-medium transition-all shrink-0 border cursor-pointer ${
+            className={`memento-touch-target px-3 py-1.5 rounded-xl text-xs font-medium transition-[background-color,border-color,color] duration-150 shrink-0 border cursor-pointer ${
               activeDimension === "all"
                 ? "bg-[#0071E3] text-white border-[#0071E3] shadow-sm font-semibold"
                 : isDark
@@ -368,7 +368,7 @@ export function AvatarStageHud({
                 key={dim.id}
                 type="button"
                 onClick={() => onSelectDimension(dim.id)}
-                className={`memento-touch-target px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all shrink-0 border flex items-center gap-1.5 cursor-pointer ${
+                className={`memento-touch-target px-2.5 py-1.5 rounded-xl text-xs font-medium transition-[background-color,border-color,color] duration-150 shrink-0 border flex items-center gap-1.5 cursor-pointer ${
                   isSelected
                     ? "text-white shadow-sm font-semibold"
                     : isDark

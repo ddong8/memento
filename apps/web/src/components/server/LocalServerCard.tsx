@@ -239,6 +239,7 @@ export function LocalServerCard({
             placeholder="服务版地址（如 https://mem.ihasy.com）"
             value={remoteUrl}
             onChange={(e) => setRemoteUrl(e.target.value)}
+            className="focus-visible:outline-2 focus-visible:outline-[var(--aurora-accent)] focus-visible:outline-offset-1 focus:border-[var(--aurora-accent)]"
             style={inputStyle}
           />
           <input
@@ -246,6 +247,7 @@ export function LocalServerCard({
             placeholder="对方服务器登录邮箱（如当前已登录对方则可留空）"
             value={remoteEmail}
             onChange={(e) => setRemoteEmail(e.target.value)}
+            className="focus-visible:outline-2 focus-visible:outline-[var(--aurora-accent)] focus-visible:outline-offset-1 focus:border-[var(--aurora-accent)]"
             style={inputStyle}
           />
           <input
@@ -253,6 +255,7 @@ export function LocalServerCard({
             placeholder="对方服务器登录密码"
             value={remotePassword}
             onChange={(e) => setRemotePassword(e.target.value)}
+            className="focus-visible:outline-2 focus-visible:outline-[var(--aurora-accent)] focus-visible:outline-offset-1 focus:border-[var(--aurora-accent)]"
             style={inputStyle}
           />
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
@@ -313,7 +316,6 @@ const inputStyle: React.CSSProperties = {
   border: "1px solid var(--aurora-border)",
   background: "var(--aurora-surface-solid)",
   color: "var(--aurora-fg1)",
-  outline: "none",
 };
 
 function btn(primary: boolean): React.CSSProperties {

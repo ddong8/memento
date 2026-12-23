@@ -615,7 +615,7 @@ function DayCell({
       {/* Top row: day + primary metric side-by-side */}
       <div className="flex items-baseline justify-between gap-0.5 sm:gap-1 min-w-0">
         <span
-          className="text-[9px] sm:text-[11px] flex-shrink-0"
+          className="text-[10px] sm:text-[11px] flex-shrink-0"
           style={{
             color: hot ? "rgba(255,255,255,0.85)" : "var(--aurora-fg3)",
             fontVariantNumeric: "tabular-nums",
@@ -636,10 +636,10 @@ function DayCell({
         </span>
       </div>
 
-      {/* Co-displayed secondary metric (Token count in Messages mode, or message count in Token mode) */}
+      {/* Co-displayed secondary metric (shown sm+ so mobile tiles stay legible) */}
       {secondaryLabel && (
         <div
-          className="text-[8.5px] sm:text-[10.5px] font-mono text-right truncate leading-tight mt-0.5"
+          className="hidden sm:block text-[10.5px] font-mono text-right truncate leading-tight mt-0.5"
           style={{
             color: secondaryColor,
             fontVariantNumeric: "tabular-nums",
@@ -661,7 +661,7 @@ function DayCell({
             ))}
             {mobileOverflow > 0 && (
               <span
-                className="text-[9px] font-mono font-medium leading-none shrink-0"
+                className="text-[10px] font-mono font-medium leading-none shrink-0"
                 style={{ color: hot ? "rgba(255,255,255,0.9)" : "var(--aurora-fg3)" }}
               >
                 +{mobileOverflow}

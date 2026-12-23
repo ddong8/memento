@@ -75,7 +75,7 @@ export default function CartoonPersonaStage({
           <button
             type="button"
             onClick={onOpenAvatarCustomizer}
-            className={`px-2.5 py-1 rounded-xl text-xs font-semibold backdrop-blur-md border flex items-center gap-1.5 transition-all shadow-xs active:scale-95 cursor-pointer ${hudPillBg}`}
+            className={`px-2.5 py-1 rounded-xl text-xs font-semibold backdrop-blur-md border flex items-center gap-1.5 transition-[background-color,border-color,color,transform] duration-150 shadow-xs active:scale-95 cursor-pointer ${hudPillBg}`}
             aria-label="定制个人专属卡通立绘与性格特征"
           >
             <Icon name="user" size={13} />
@@ -89,7 +89,7 @@ export default function CartoonPersonaStage({
           <button
             type="button"
             onClick={onToggle3D}
-            className={`px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-semibold transition-all backdrop-blur-md border flex items-center gap-1 shadow-xs active:scale-95 cursor-pointer ${
+            className={`px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-semibold transition-[background-color,border-color,color,transform] duration-150 backdrop-blur-md border flex items-center gap-1 shadow-xs active:scale-95 cursor-pointer ${
               isDark
                 ? "bg-[#70BCFF]/20 hover:bg-[#70BCFF]/30 text-[#70BCFF] border-[#70BCFF]/40"
                 : "bg-[#0071E3]/12 hover:bg-[#0071E3]/20 text-[#0066CC] border-[#0071E3]/30"
@@ -105,7 +105,7 @@ export default function CartoonPersonaStage({
               type="button"
               onClick={onSparkEvolution}
               aria-label="激发今日心智进化共鸣"
-              className={`px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all backdrop-blur-md border flex items-center gap-1 shadow-xs cursor-pointer ${
+              className={`px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-[background-color,border-color,color] duration-150 backdrop-blur-md border flex items-center gap-1 shadow-xs cursor-pointer ${
                 isDark
                   ? "bg-[#FFB340]/18 hover:bg-[#FFB340]/28 text-[#FFB340] border-[#FFB340]/38"
                   : "bg-[#AD5200]/10 hover:bg-[#AD5200]/18 text-[#AD5200] border-[#AD5200]/30"
@@ -120,7 +120,7 @@ export default function CartoonPersonaStage({
             <button
               type="button"
               onClick={onToggleCollapse}
-              className={`h-8 sm:h-auto px-2.5 py-1 rounded-xl text-[11px] font-semibold backdrop-blur-md border flex items-center gap-1 shadow-xs transition-all active:scale-95 cursor-pointer ${hudPillBg}`}
+              className={`h-8 sm:h-auto px-2.5 py-1 rounded-xl text-[11px] font-semibold backdrop-blur-md border flex items-center gap-1 shadow-xs transition-[background-color,border-color,color,transform] duration-150 active:scale-95 cursor-pointer ${hudPillBg}`}
               aria-label={isPanelCollapsed ? "打开右侧管理面板" : "铺满整屏"}
             >
               <Icon name={isPanelCollapsed ? "sidebar" : "maximize"} size={13} />
@@ -133,7 +133,7 @@ export default function CartoonPersonaStage({
             <button
               type="button"
               onClick={onToggleFullscreen}
-              className={`hidden sm:inline-flex p-1.5 rounded-xl backdrop-blur-md border shadow-xs transition-all cursor-pointer ${hudPillBg}`}
+              className={`hidden sm:inline-flex p-1.5 rounded-xl backdrop-blur-md border shadow-xs transition-[background-color,border-color,color] duration-150 cursor-pointer ${hudPillBg}`}
               aria-label="物理全屏"
             >
               <Icon name="command" size={12} />
@@ -144,7 +144,7 @@ export default function CartoonPersonaStage({
 
       {/* 中央主视窗：自适应立绘动画 */}
       <div className="relative z-5 flex-1 flex flex-col items-center justify-center p-3 sm:p-6 min-h-0">
-        <div className="relative flex items-center justify-center transition-all duration-300">
+        <div className="relative flex items-center justify-center transition-transform duration-300">
           {/* 外环装饰线 */}
           <div
             className="absolute -inset-4 sm:-inset-6 rounded-full border border-dashed opacity-40 animate-spin"
@@ -212,7 +212,7 @@ export default function CartoonPersonaStage({
               key={item.id}
               type="button"
               onClick={() => onSelectDimension(item.id)}
-              className={`shrink-0 whitespace-nowrap px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-all flex items-center gap-1 border cursor-pointer ${
+              className={`shrink-0 whitespace-nowrap px-2 sm:px-2.5 py-1 rounded-xl text-[11px] font-medium transition-[background-color,border-color,color] duration-150 flex items-center gap-1 border cursor-pointer ${
                 isSelected
                   ? "text-white font-bold shadow-sm"
                   : isDark

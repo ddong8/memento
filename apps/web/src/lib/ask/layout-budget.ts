@@ -5,7 +5,7 @@
  */
 
 export const SIDEBAR_EXPANDED_WIDTH = 240;
-export const SIDEBAR_COLLAPSED_WIDTH = 68;
+export const SIDEBAR_COLLAPSED_WIDTH = 84;
 
 /** Viewport width where the left sidebar & right workbench dock side-by-side (`lg`). */
 export const DESKTOP_DOCK_MIN_VIEWPORT = 1024;

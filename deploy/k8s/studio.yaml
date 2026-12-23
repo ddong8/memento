@@ -17,8 +17,12 @@ metadata:
   namespace: memento
 spec:
   replicas: 1
+  minReadySeconds: 5
   strategy:
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   selector:
     matchLabels:
       app: filmkit
@@ -87,6 +91,7 @@ spec:
               path: /health
               port: 8765
             periodSeconds: 5
+            timeoutSeconds: 5
             failureThreshold: 30
           readinessProbe:
             httpGet:
@@ -94,6 +99,7 @@ spec:
               port: 8765
             initialDelaySeconds: 5
             periodSeconds: 10
+            timeoutSeconds: 5
             failureThreshold: 12
           livenessProbe:
             httpGet:
@@ -101,6 +107,7 @@ spec:
               port: 8765
             initialDelaySeconds: 15
             periodSeconds: 20
+            timeoutSeconds: 5
             failureThreshold: 6
           lifecycle:
             preStop:

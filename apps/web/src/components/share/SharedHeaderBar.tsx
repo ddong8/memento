@@ -9,6 +9,10 @@ import { useI18n } from "@/lib/i18n";
 
 interface SharedHeaderBarProps {
   kindLabel: string;
+  docTitle?: string;
+  scrolledPastTitle?: boolean;
+  readProgress?: number;
+  wideLayout?: boolean;
   isConversation: boolean;
   copiedAll: boolean;
   copiedLink: boolean;
@@ -21,6 +25,10 @@ interface SharedHeaderBarProps {
 
 export function SharedHeaderBar({
   kindLabel,
+  docTitle,
+  scrolledPastTitle = false,
+  readProgress = 0,
+  wideLayout = false,
   isConversation,
   copiedAll,
   copiedLink,
@@ -54,58 +62,75 @@ export function SharedHeaderBar({
   }, [isMacDesktop]);
 
   const needsMacTrafficLightPad = isMacDesktop && !macFullScreen;
+  const clampedProgress = Math.max(0, Math.min(1, readProgress));
+  const containerMaxWidth = wideLayout ? "max-w-[1120px]" : "max-w-[800px]";
 
   return (
     <header
-      className={`app-region-drag sticky top-0 z-30 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)]/92 backdrop-blur-md pt-[env(safe-area-inset-top,0px)] ${
-        needsMacTrafficLightPad ? "pl-[86px] pr-4 sm:pr-6" : "px-4 sm:px-6"
+      className={`memento-share-no-print memento-header-bar app-region-drag sticky top-0 z-30 border-b border-[var(--aurora-border)] pt-[env(safe-area-inset-top,0px)] ${
+        needsMacTrafficLightPad
+          ? "pl-[86px] pr-[max(1rem,env(safe-area-inset-right,0px))] sm:pr-6"
+          : "pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] sm:px-6 lg:px-8"
       }`}
     >
-      <div className="max-w-[860px] mx-auto h-12 flex items-center justify-between gap-3">
-        <Link
-          href="/"
-          className="app-region-no-drag flex items-center gap-2.5 min-w-0 group"
-          style={{ textDecoration: "none" }}
-        >
-          <MementoMark size={26} />
-          <span className="text-[14px] font-semibold tracking-tight text-[var(--aurora-fg1)]">
-            Memento
-          </span>
-          <span className="hidden sm:inline-block h-3.5 w-px bg-[var(--aurora-border)]" />
-          <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] border border-[var(--aurora-border)]">
-            {kindLabel}
-          </span>
-        </Link>
+      <div className={`${containerMaxWidth} mx-auto h-13 sm:h-14 flex items-center justify-between gap-2.5 sm:gap-4`}>
+        <div className="app-region-no-drag flex items-center gap-2.5 min-w-0 flex-1">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-2.5 shrink-0 group"
+            style={{ textDecoration: "none" }}
+          >
+            <MementoMark size={26} />
+            <span className="text-[15px] font-semibold tracking-[-0.02em] text-[var(--aurora-fg1)]">
+              Memento
+            </span>
+          </Link>
 
-        <div className="app-region-no-drag flex items-center gap-1.5 shrink-0">
+          <span className="hidden sm:inline-block h-3.5 w-px bg-[var(--aurora-border-strong)] shrink-0" aria-hidden="true" />
+
+          {scrolledPastTitle && docTitle ? (
+            <span
+              className="hidden sm:block text-[13.5px] font-medium text-[var(--aurora-fg2)] truncate min-w-0 transition-opacity duration-200"
+              aria-live="off"
+            >
+              {docTitle}
+            </span>
+          ) : (
+            <span className="hidden sm:inline-block text-[13px] font-medium text-[var(--aurora-fg3)] truncate">
+              {kindLabel}
+            </span>
+          )}
+        </div>
+
+        <div className="app-region-no-drag flex items-center gap-1 sm:gap-1.5 shrink-0">
           {isConversation && (
             <>
               <button
                 type="button"
                 onClick={onCopyFullMarkdown}
-                className="app-region-no-drag inline-flex items-center gap-1.5 h-9 sm:h-8 px-2.5 rounded-lg text-[12px] font-medium text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-transparent hover:border-[var(--aurora-border)] transition-colors cursor-pointer"
+                className="memento-touch-target app-region-no-drag inline-flex items-center justify-center gap-1.5 h-9 sm:h-8 min-w-[36px] sm:min-w-0 px-2 sm:px-2.5 rounded-lg text-[12.5px] font-medium text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-[background-color,color] duration-150 cursor-pointer"
                 aria-label={s.copyFull}
               >
                 <Icon name={copiedAll ? "check" : "copy"} size={14} />
-                <span className="hidden sm:inline">
+                <span className="hidden md:inline">
                   {copiedAll ? s.copiedShort : s.copyFull}
                 </span>
               </button>
               <button
                 type="button"
                 onClick={onDownloadMarkdown}
-                className="app-region-no-drag inline-flex items-center gap-1.5 h-9 sm:h-8 px-2.5 rounded-lg text-[12px] font-medium text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-transparent hover:border-[var(--aurora-border)] transition-colors cursor-pointer"
+                className="memento-touch-target app-region-no-drag inline-flex items-center justify-center gap-1.5 h-9 sm:h-8 min-w-[36px] sm:min-w-0 px-2 sm:px-2.5 rounded-lg text-[12.5px] font-medium text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-[background-color,color] duration-150 cursor-pointer"
                 aria-label={s.exportMd}
               >
                 <Icon name="download" size={14} />
-                <span className="hidden sm:inline">{s.exportMdShort}</span>
+                <span className="hidden md:inline">{s.exportMdShort}</span>
               </button>
             </>
           )}
           <button
             type="button"
             onClick={onCopyLink}
-            className="app-region-no-drag inline-flex items-center gap-1.5 h-9 sm:h-8 px-2.5 rounded-lg text-[12px] font-medium bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] border border-[var(--aurora-accent-border)] hover:opacity-90 transition-opacity cursor-pointer"
+            className="memento-touch-target app-region-no-drag inline-flex items-center justify-center gap-1.5 h-9 sm:h-8 px-3 rounded-full text-[12.5px] font-medium bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] border border-[var(--aurora-accent-border)] hover:opacity-90 active:scale-[0.98] transition-[opacity,transform] duration-150 cursor-pointer"
             aria-label={s.shareLinkAria}
           >
             <Icon name={copiedLink ? "check" : "share"} size={13} />
@@ -114,12 +139,26 @@ export function SharedHeaderBar({
           <button
             type="button"
             onClick={onToggleTheme}
-            className="app-region-no-drag inline-flex items-center justify-center w-9 h-9 sm:w-8 sm:h-8 rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] transition-colors cursor-pointer"
+            className="memento-touch-target memento-theme-toggle app-region-no-drag inline-flex items-center justify-center w-9 h-9 sm:w-8 sm:h-8 rounded-full text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] transition-[background-color,color,border-color] duration-150 cursor-pointer"
             aria-label={theme === "dark" ? s.switchToLight : s.switchToDark}
           >
             <Icon name={theme === "dark" ? "sun" : "moon"} size={14} />
           </button>
         </div>
+      </div>
+
+      {/* Subtle GPU-composited reading progress hairline */}
+      <div
+        aria-hidden="true"
+        className="absolute bottom-0 left-0 right-0 h-[2px] pointer-events-none overflow-hidden"
+      >
+        <div
+          className="h-full w-full bg-[var(--aurora-send-bg)] origin-left transition-transform duration-150 ease-out"
+          style={{
+            transform: `scaleX(${clampedProgress})`,
+            opacity: clampedProgress > 0.01 ? 1 : 0,
+          }}
+        />
       </div>
     </header>
   );

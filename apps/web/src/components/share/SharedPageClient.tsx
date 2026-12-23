@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Icon } from "@/components/aurora/Icon";
 import { MementoMark } from "@/components/aurora/MementoMark";
@@ -11,7 +11,9 @@ import { fmt, useI18n } from "@/lib/i18n";
 import { shareLinkToWeChat } from "@/lib/media-share";
 import { showInAppToast } from "@/lib/native-notify";
 import {
+  buildConversationOutline,
   buildSharedConversationsMarkdown,
+  estimateReadingMinutes,
   sanitizeExportFilename,
 } from "@/lib/share-export";
 import { useTheme } from "@/lib/theme-context";
@@ -43,7 +45,10 @@ export function SharedPageClient({ token }: { token: string }) {
   const [copiedAll, setCopiedAll] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [showBackTop, setShowBackTop] = useState(false);
+  const [scrolledPastTitle, setScrolledPastTitle] = useState(false);
+  const [readProgress, setReadProgress] = useState(0);
   const [lightboxImage, setLightboxImage] = useState<{ src: string; name: string } | null>(null);
+  const titleHeadingRef = useRef<HTMLHeadingElement | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -101,12 +106,41 @@ export function SharedPageClient({ token }: { token: string }) {
     document.title = `${titleText} · Memento`;
   }, [meta, s.defaultConvTitle]);
 
+  // Keep native shell top status bar matched to --aurora-bg (canvas) on public share pages
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.setAttribute("data-route-surface", "canvas");
+    window.dispatchEvent(new Event("memento_route_surface"));
+  }, []);
+
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const onScroll = () => setShowBackTop(window.scrollY > 560);
+    let raf = 0;
+    const updateScrollState = () => {
+      raf = 0;
+      const y = window.scrollY;
+      setShowBackTop(y > 480);
+      const heading = titleHeadingRef.current;
+      if (heading) {
+        setScrolledPastTitle(heading.getBoundingClientRect().bottom < 56);
+      } else {
+        setScrolledPastTitle(y > 140);
+      }
+      const docHeight = document.documentElement.scrollHeight - window.innerHeight;
+      setReadProgress(docHeight > 120 ? Math.max(0, Math.min(1, y / docHeight)) : 0);
+    };
+    const onScroll = () => {
+      if (!raf) raf = window.requestAnimationFrame(updateScrollState);
+    };
+    updateScrollState();
     window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, []);
+    window.addEventListener("resize", onScroll, { passive: true });
+    return () => {
+      if (raf) window.cancelAnimationFrame(raf);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, [payload]);
 
   useEffect(() => {
     if (!lightboxImage) return;
@@ -125,6 +159,18 @@ export function SharedPageClient({ token }: { token: string }) {
     }
     return meta.target_id;
   }, [meta, payload]);
+
+  const hasWideDesktopRail = useMemo(() => {
+    if (!payload || payload.kind !== "conversation") return false;
+    if (payload.data.conversations.length > 1) return true;
+    const firstTurns = payload.data.conversations[0]?.turns || [];
+    return buildConversationOutline(firstTurns, "c0-t").length >= 2;
+  }, [payload]);
+
+  const readingMins = useMemo(() => {
+    if (!payload || payload.kind !== "conversation") return 0;
+    return estimateReadingMinutes(payload.data.conversations);
+  }, [payload]);
 
   const handleCopyLink = useCallback(async () => {
     const shareUrl = typeof window !== "undefined" ? window.location.href : "";
@@ -239,9 +285,13 @@ export function SharedPageClient({ token }: { token: string }) {
       : 0;
 
   return (
-    <div className="min-h-dvh overflow-x-hidden bg-[var(--aurora-bg)] text-[var(--aurora-fg1)]">
+    <div className="memento-share-page min-h-dvh overflow-x-clip bg-[var(--aurora-bg)] text-[var(--aurora-fg1)]">
       <SharedHeaderBar
         kindLabel={kindLabel}
+        docTitle={displayTitle}
+        scrolledPastTitle={scrolledPastTitle}
+        readProgress={readProgress}
+        wideLayout={hasWideDesktopRail}
         isConversation={payload.kind === "conversation"}
         copiedAll={copiedAll}
         copiedLink={copiedLink}
@@ -252,28 +302,28 @@ export function SharedPageClient({ token }: { token: string }) {
         onToggleTheme={toggleTheme}
       />
 
-      <article className="max-w-[860px] mx-auto px-4 sm:px-6 pt-7 sm:pt-10 pb-20">
-        <div className="pb-6 mb-7 border-b border-[var(--aurora-border)]">
-          <div className="flex items-center gap-2 mb-3 sm:hidden">
-            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-[var(--aurora-chip)] text-[var(--aurora-fg3)] border border-[var(--aurora-border)]">
-              {kindLabel}
-            </span>
-            {meta.directed && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)]">
-                <Icon name="lock" size={11} />
-                {s.audienceUser}
-              </span>
-            )}
-          </div>
-
-          <h1 className="m-0 text-[22px] sm:text-[28px] font-semibold tracking-[-0.02em] leading-[1.32] text-[var(--aurora-fg1)] break-words">
+      <main
+        className={`${
+          hasWideDesktopRail ? "max-w-[1120px]" : "max-w-[800px]"
+        } mx-auto pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] sm:px-6 lg:px-8 pt-6 sm:pt-10 lg:pt-12 pb-[calc(4.5rem+max(env(safe-area-inset-bottom,0px),var(--memento-tabbar-inset,0px)))]`}
+      >
+        {/* Editorial Document Masthead: opens directly with architectural H1 and crisp typographic metadata */}
+        <header
+          className={`${
+            hasWideDesktopRail ? "xl:max-w-[760px]" : ""
+          } pb-5 sm:pb-7 mb-6 sm:mb-8 border-b border-[var(--aurora-border)]`}
+        >
+          <h1
+            ref={titleHeadingRef}
+            className="m-0 text-[22px] sm:text-[30px] lg:text-[34px] font-semibold tracking-[-0.028em] leading-[1.26] text-[var(--aurora-fg1)] break-words [text-wrap:balance]"
+          >
             {displayTitle}
           </h1>
 
-          <div className="mt-4 flex items-center flex-wrap gap-x-4 gap-y-2 text-[12.5px] text-[var(--aurora-fg3)]">
+          <div className="mt-3.5 sm:mt-4 flex items-center flex-wrap gap-x-3.5 gap-y-2 text-[13px] text-[var(--aurora-fg3)] [font-variant-numeric:tabular-nums]">
             {meta.owner_name && (
-              <div className="inline-flex items-center gap-2 text-[var(--aurora-fg2)] font-medium">
-                <span className="w-6 h-6 rounded-full bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)] border border-[var(--aurora-accent-border)] inline-flex items-center justify-center text-[11px] font-semibold shrink-0">
+              <div className="inline-flex items-center gap-2 text-[var(--aurora-fg1)] font-medium">
+                <span className="w-6 h-6 rounded-full bg-[var(--aurora-avatar-bg)] text-[var(--aurora-avatar-fg)] inline-flex items-center justify-center text-[11px] font-semibold shrink-0">
                   {ownerInitial}
                 </span>
                 <span>{meta.owner_name}</span>
@@ -294,15 +344,22 @@ export function SharedPageClient({ token }: { token: string }) {
               </span>
             )}
 
+            {payload.kind === "conversation" && readingMins > 0 && (
+              <span className="hidden xs:inline-flex items-center gap-1.5">
+                <Icon name="clock" size={13} />
+                <span>{fmt(s.readingTime, { mins: readingMins })}</span>
+              </span>
+            )}
+
             <span className="inline-flex items-center gap-1.5">
               <Icon name="eye" size={13} />
               <span>{fmt(s.viewsCount, { count: meta.view_count })}</span>
             </span>
 
             {meta.directed && (
-              <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-[var(--aurora-accent-soft)] text-[var(--aurora-accent)]">
-                <Icon name="lock" size={11} />
-                {s.audienceUser}
+              <span className="inline-flex items-center gap-1 text-[var(--aurora-accent)] font-medium">
+                <Icon name="lock" size={12} />
+                <span>{s.audienceUser}</span>
               </span>
             )}
 
@@ -315,7 +372,7 @@ export function SharedPageClient({ token }: { token: string }) {
               </span>
             )}
           </div>
-        </div>
+        </header>
 
         {payload.kind === "timeline" && <SharedTimelineView data={payload.data} />}
         {payload.kind === "daily" && <SharedDailyView data={payload.data} />}
@@ -323,31 +380,39 @@ export function SharedPageClient({ token }: { token: string }) {
         {payload.kind === "conversation" && (
           <SharedConversationView
             data={payload.data}
+            enableDesktopRail={hasWideDesktopRail}
             onOpenImage={(src, name) => setLightboxImage({ src, name })}
           />
         )}
 
-        <footer className="mt-14 pt-6 border-t border-[var(--aurora-border)] flex flex-col sm:flex-row items-center justify-between gap-3 text-[12px] text-[var(--aurora-fg4)]">
-          <div className="flex items-center gap-2">
+        <footer
+          className={`${
+            hasWideDesktopRail ? "xl:max-w-[760px]" : ""
+          } mt-14 pt-6 border-t border-[var(--aurora-border)] flex flex-col sm:flex-row items-center justify-between gap-3 text-[12.5px] text-[var(--aurora-fg4)]`}
+        >
+          <div className="flex items-center gap-2.5">
             <MementoMark size={18} />
             <span>{s.hostedBy}</span>
           </div>
           <Link
             href="/"
-            className="inline-flex items-center gap-1 text-[var(--aurora-accent)] hover:underline font-medium"
+            className="memento-share-no-print inline-flex items-center gap-1 text-[var(--aurora-accent)] hover:underline font-medium"
             style={{ textDecoration: "none" }}
           >
             <span>{s.exploreMemento}</span>
             <Icon name="arrow_right" size={12} />
           </Link>
         </footer>
-      </article>
+      </main>
 
       {showBackTop && (
         <button
           type="button"
           onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
-          className="fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom,0px))] right-5 z-30 w-10 h-10 rounded-full bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border-strong)] shadow-lg flex items-center justify-center text-[var(--aurora-fg2)] hover:text-[var(--aurora-accent)] transition-colors cursor-pointer"
+          className="memento-share-no-print memento-touch-target fixed right-4 sm:right-6 z-30 w-10 h-10 rounded-full bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border-strong)] shadow-[var(--aurora-card-shadow-hover)] flex items-center justify-center text-[var(--aurora-fg2)] hover:text-[var(--aurora-accent)] hover:-translate-y-0.5 active:scale-95 transition-[transform,color,border-color] duration-150 cursor-pointer"
+          style={{
+            bottom: "calc(1.25rem + max(env(safe-area-inset-bottom, 0px), var(--memento-tabbar-inset, 0px)))",
+          }}
           aria-label={s.backToTop}
         >
           <Icon name="chevron_up" size={16} />

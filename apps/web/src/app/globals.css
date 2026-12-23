@@ -2132,3 +2132,32 @@ html.memento-native-shell .memento-sheet-viewport > [data-sheet-panel] {
 }
 
 ::highlight(memory-passage) { background: #FFE89E; color: #1D1D1F; }
+
+/* Public Share Editorial Prose & Print Layout (/s/[token]) */
+.memento-share-prose .prose > table {
+  display: block;
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.memento-share-prose .prose pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+@media print {
+  .memento-share-page .memento-share-no-print {
+    display: none;
+  }
+  .memento-share-page {
+    background: #FFFFFF;
+    color: #1D1D1F;
+  }
+  .memento-share-page main {
+    max-width: 100%;
+    padding: 0;
+  }
+  .memento-share-page .memento-share-prompt {
+    break-inside: avoid;
+    background: #F5F5F7;
+  }
+}

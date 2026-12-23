@@ -36,10 +36,12 @@ import {
   buildConversationOutline,
   buildSharedConversationsMarkdown,
   buildSharedDownloadUrl,
+  estimateReadingMinutes,
   formatByteSize,
   formatToolDisplayName,
   inferAttachmentCategory,
   normalizeSharedSources,
+  resolveToolBrandId,
   sanitizeExportFilename,
 } from "@/lib/share-export";
 import {
@@ -101,6 +103,15 @@ describe("public share page editorial helpers & cross-platform media sharing", (
     expect(inferAttachmentCategory({ name: "deck.pptx", url: "/x/deck.pptx" })).toBe("document");
     expect(formatByteSize(1536)).toBe("1.5 KB");
     expect(formatToolDisplayName("claude-code")).toBe("Claude Code");
+    expect(formatToolDisplayName("claude_code")).toBe("Claude Code");
+    expect(resolveToolBrandId("claude_code")).toBe("claude_code");
+    expect(resolveToolBrandId("antigravity")).toBe("antigravity");
+    expect(resolveToolBrandId("ask")).toBeNull();
+    expect(
+      estimateReadingMinutes([
+        { id: "1", title: "长文", created_at: null, turns: [{ role: "assistant", content: "测试".repeat(450) }] },
+      ]),
+    ).toBeGreaterThanOrEqual(2);
     expect(sanitizeExportFilename("A/B:C*报告")).toBe("A-B-C-报告.md");
     expect(buildSharedDownloadUrl("/api/chat-attachments/a.pdf?sig=1")).toContain("download=1");
 
@@ -257,6 +268,8 @@ describe("public share page editorial helpers & cross-platform media sharing", (
 
       expect(host.innerHTML).not.toContain("text-amber-300");
       expect(host.innerHTML).not.toContain("bg-[var(--aurora-primary-grad)]");
+      // Uses overflow-x-clip (never overflow-x-hidden) on root wrapper so sticky frosted header & TOC rail never break
+      expect(host.querySelector(".memento-share-page")?.className).toContain("overflow-x-clip");
       expect(host.textContent).toContain("季度复盘");
       expect(host.textContent).toContain("spec.pdf");
       expect(host.textContent).toContain("设计文档");

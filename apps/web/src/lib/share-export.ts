@@ -198,13 +198,62 @@ export function formatToolDisplayName(toolId?: string | null): string {
   const map: Record<string, string> = {
     ask: "Memento AI 执事",
     "claude-code": "Claude Code",
+    claude_code: "Claude Code",
     claude: "Claude Code",
     codex: "Codex",
     antigravity: "Antigravity",
     workbuddy: "WorkBuddy",
     cursor: "Cursor",
+    gemini: "Gemini CLI",
+    opencode: "OpenCode",
+    windsurf: "Windsurf",
+    vscode: "VS Code",
+    kiro: "Kiro",
+    copilot: "Copilot CLI",
+    obsidian: "Obsidian",
   };
   return map[toolId.toLowerCase()] || toolId;
+}
+
+/** Map a backend tool_id string to a BrandMark registry id when a dedicated vector emblem exists. */
+export function resolveToolBrandId(toolId?: string | null): string | null {
+  if (!toolId) return null;
+  const key = toolId.trim().toLowerCase().replace(/-/g, "_");
+  const alias: Record<string, string> = {
+    claude: "claude_code",
+    claude_code: "claude_code",
+    codex: "codex",
+    antigravity: "antigravity",
+    workbuddy: "workbuddy",
+    cursor: "cursor",
+    gemini: "gemini",
+    gemini_cli: "gemini",
+    opencode: "opencode",
+    windsurf: "windsurf",
+    vscode: "vscode",
+    kiro: "kiro",
+    copilot: "copilot",
+    obsidian: "obsidian",
+  };
+  return alias[key] ?? null;
+}
+
+/** Estimate reading duration in whole minutes (>= 1) across CJK + Latin text. */
+export function estimateReadingMinutes(conversations: ExportableConversation[]): number {
+  let cjk = 0;
+  let words = 0;
+  for (const conv of conversations) {
+    for (const turn of conv.turns || []) {
+      const text = turn.content || "";
+      if (!text) continue;
+      const cjkMatches = text.match(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g);
+      cjk += cjkMatches ? cjkMatches.length : 0;
+      const latin = text.replace(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]+/g, " ").trim();
+      if (latin) words += latin.split(/\s+/).length;
+    }
+  }
+  const mins = cjk / 380 + words / 220;
+  return Math.max(1, Math.round(mins));
 }
 
 /** Sanitize a string into a safe download filename. */

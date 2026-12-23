@@ -98,6 +98,9 @@ const studio = {
     conversationIndex: "会话明细",
     memoryEntities: "知识实体",
     memoryRelations: "关联关系",
+    onThisPage: "本页目录",
+    conversationList: "对话切换",
+    readingTime: "约 {mins} 分钟阅读",
   },
   // AI Studio
   studio: {

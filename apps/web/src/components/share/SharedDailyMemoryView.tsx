@@ -12,21 +12,21 @@ export function SharedDailyView({ data }: { data: DailyData }) {
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-        <div className="rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] p-4">
-          <div className="text-[11.5px] text-[var(--aurora-fg3)]">{s.dailySessions}</div>
-          <div className="text-[22px] font-semibold text-[var(--aurora-fg1)] mt-1">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 [font-variant-numeric:tabular-nums]">
+        <div className="rounded-2xl bg-[var(--aurora-bg-grouped)] border border-[var(--aurora-border)] p-4">
+          <div className="text-[12px] text-[var(--aurora-fg3)]">{s.dailySessions}</div>
+          <div className="text-[24px] font-semibold tracking-[-0.02em] text-[var(--aurora-fg1)] mt-1">
             {data.overview.conversations.length}
           </div>
         </div>
-        <div className="rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] p-4">
-          <div className="text-[11.5px] text-[var(--aurora-fg3)]">{s.dailyMessages}</div>
-          <div className="text-[22px] font-semibold text-[var(--aurora-fg1)] mt-1">
+        <div className="rounded-2xl bg-[var(--aurora-bg-grouped)] border border-[var(--aurora-border)] p-4">
+          <div className="text-[12px] text-[var(--aurora-fg3)]">{s.dailyMessages}</div>
+          <div className="text-[24px] font-semibold tracking-[-0.02em] text-[var(--aurora-fg1)] mt-1">
             {data.total_messages}
           </div>
         </div>
-        <div className="col-span-2 sm:col-span-1 rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] p-4">
-          <div className="text-[11.5px] text-[var(--aurora-fg3)]">{s.dailyTools}</div>
+        <div className="col-span-2 sm:col-span-1 rounded-2xl bg-[var(--aurora-bg-grouped)] border border-[var(--aurora-border)] p-4">
+          <div className="text-[12px] text-[var(--aurora-fg3)]">{s.dailyTools}</div>
           <div className="flex flex-wrap gap-1.5 mt-2">
             {toolEntries.length === 0 ? (
               <span className="text-[12px] text-[var(--aurora-fg4)]">—</span>
@@ -101,14 +101,14 @@ export function SharedMemoryView({ data }: { data: MemoryData }) {
 
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-2 gap-3">
-        <div className="rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] p-4">
-          <div className="text-[11.5px] text-[var(--aurora-fg3)]">{s.memoryEntities}</div>
-          <div className="text-[22px] font-semibold text-[var(--aurora-fg1)] mt-1">{data.total_entities}</div>
+      <div className="grid grid-cols-2 gap-3 [font-variant-numeric:tabular-nums]">
+        <div className="rounded-2xl bg-[var(--aurora-bg-grouped)] border border-[var(--aurora-border)] p-4">
+          <div className="text-[12px] text-[var(--aurora-fg3)]">{s.memoryEntities}</div>
+          <div className="text-[24px] font-semibold tracking-[-0.02em] text-[var(--aurora-fg1)] mt-1">{data.total_entities}</div>
         </div>
-        <div className="rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] p-4">
-          <div className="text-[11.5px] text-[var(--aurora-fg3)]">{s.memoryRelations}</div>
-          <div className="text-[22px] font-semibold text-[var(--aurora-fg1)] mt-1">{data.total_relations}</div>
+        <div className="rounded-2xl bg-[var(--aurora-bg-grouped)] border border-[var(--aurora-border)] p-4">
+          <div className="text-[12px] text-[var(--aurora-fg3)]">{s.memoryRelations}</div>
+          <div className="text-[24px] font-semibold tracking-[-0.02em] text-[var(--aurora-fg1)] mt-1">{data.total_relations}</div>
         </div>
       </div>
 
@@ -117,13 +117,13 @@ export function SharedMemoryView({ data }: { data: MemoryData }) {
         .map((type) => (
           <section
             key={type}
-            className="rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] p-4 sm:p-5"
+            className="rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] shadow-[var(--aurora-card-shadow)] p-4 sm:p-5"
           >
             <div className="flex items-center justify-between pb-3 mb-3 border-b border-[var(--aurora-border)]">
-              <span className="text-[12.5px] font-semibold text-[var(--aurora-fg1)] uppercase tracking-wide">
+              <span className="text-[13.5px] font-semibold text-[var(--aurora-fg1)]">
                 {type}
               </span>
-              <span className="text-[11.5px] font-mono text-[var(--aurora-fg4)]">{byType[type].length}</span>
+              <span className="text-[12px] text-[var(--aurora-fg4)] [font-variant-numeric:tabular-nums]">{byType[type].length}</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {byType[type].map((n) => (

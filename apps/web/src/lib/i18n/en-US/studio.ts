@@ -100,6 +100,9 @@ const studio: DeepStringify<typeof zhSlice> = {
     conversationIndex: "Conversation index",
     memoryEntities: "Entities",
     memoryRelations: "Relations",
+    onThisPage: "On this page",
+    conversationList: "Conversations",
+    readingTime: "{mins} min read",
   },
   // AI Studio
   studio: {

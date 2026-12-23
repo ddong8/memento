@@ -15,14 +15,14 @@ export function SharedTimelineView({ data }: { data: TimelineData }) {
       {data.sessions.map((session) => (
         <section
           key={session.session_id || session.conversation_id}
-          className="rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] p-4 sm:p-6"
+          className="rounded-2xl bg-[var(--aurora-surface-solid)] border border-[var(--aurora-border)] shadow-[var(--aurora-card-shadow)] p-4 sm:p-6 min-w-0"
         >
           <div className="flex items-start justify-between gap-3 pb-3 mb-4 border-b border-[var(--aurora-border)]">
             <div className="min-w-0">
-              <h2 className="m-0 text-[15.5px] font-semibold text-[var(--aurora-fg1)] break-words">
+              <h2 className="m-0 text-[16px] sm:text-[17px] font-semibold tracking-[-0.015em] text-[var(--aurora-fg1)] break-words">
                 {session.title}
               </h2>
-              <div className="text-[12px] text-[var(--aurora-fg3)] mt-1 flex items-center gap-2 flex-wrap">
+              <div className="text-[12.5px] text-[var(--aurora-fg3)] mt-1 flex items-center gap-2 flex-wrap [font-variant-numeric:tabular-nums]">
                 <span>{new Date(session.timestamp).toLocaleString(locale)}</span>
                 <span>·</span>
                 <span>{fmt(s.messagesCount, { count: session.message_count })}</span>

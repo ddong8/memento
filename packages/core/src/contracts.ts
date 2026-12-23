@@ -122,6 +122,8 @@ export type WechatTicketPollStatus =
 export interface WechatTicketPollResponse {
   status: WechatTicketPollStatus;
   access_token?: string;
+  refresh_token?: string;
+  expires_in?: number;
   user_id?: string;
   role?: UserRole | string;
   detail?: string;

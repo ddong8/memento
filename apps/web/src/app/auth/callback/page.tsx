@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { useI18n } from "@/lib/i18n";
+import { setStoredRefreshToken } from "@/lib/server-endpoint";
 import { Glass } from "@/components/aurora/primitives";
 
 /**
@@ -17,9 +18,13 @@ export default function AuthCallbackPage() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.hash.slice(1));
     const token = params.get("token");
+    const refreshToken = params.get("refresh_token");
     const next = params.get("next");
     if (token) {
       localStorage.setItem("dr_token", token);
+      if (refreshToken) {
+        setStoredRefreshToken(refreshToken);
+      }
       // Only allow same-origin relative paths — reject "//host" and "/\host"
       // (browsers normalize backslash to slash, making it protocol-relative).
       window.location.replace(

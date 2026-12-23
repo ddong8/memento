@@ -20,13 +20,13 @@ export function GithubMark({ size = 16 }: { size?: number }) {
 }
 
 /** Divider + "Continue with GitHub" button (full-page redirect to the API). */
-export function GithubLoginSection() {
+export function GithubLoginSection({ nextPath }: { nextPath?: string } = {}) {
   const { t } = useI18n();
   const handleGithub = () => {
     // Read ?next= at click time from window.location (event handler — the
     // idiom these pages use instead of useSearchParams, which would force
     // them out of Next 16's static prerender).
-    const next = new URLSearchParams(window.location.search).get("next");
+    const next = nextPath ?? new URLSearchParams(window.location.search).get("next");
     const target = new URL(
       `${getApiBase()}/api/auth/github/authorize` +
         (next ? `?next=${encodeURIComponent(next)}` : ""),
@@ -142,10 +142,10 @@ export function useGithubEnabled(): boolean {
 }
 
 /** "Sign in with <company account>": full-page redirect into the identity provider. */
-export function SsoLoginButton({ name }: { name: string }) {
+export function SsoLoginButton({ name, nextPath }: { name: string; nextPath?: string }) {
   const { t } = useI18n();
   const handle = () => {
-    const next = new URLSearchParams(window.location.search).get("next");
+    const next = nextPath ?? new URLSearchParams(window.location.search).get("next");
     const target = new URL(
       `${getApiBase()}/api/auth/oidc/authorize` +
         (next ? `?next=${encodeURIComponent(next)}` : ""),

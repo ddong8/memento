@@ -1,4 +1,4 @@
-import type { MediaTicketPayload } from "@memento/core";
+import { isTokenScope, type MediaTicketPayload, type TokenScope } from "@memento/core";
 import { logWebDiag, logWebDiagIfUnexpected } from "./diag-log";
 import { _getToken, getApiBase, subscribeAuthSessionChange } from "./server-endpoint";
 
@@ -106,6 +106,38 @@ function normalizeExpiresAtMs(expiresAt?: number, expiresIn?: number, nowMs = Da
     return nowMs + expiresIn * 1000;
   }
   return nowMs + 5 * 60 * 1000;
+}
+
+/**
+ * Decodes the JWT `scope` claim on the client without verifying signature (server always enforces).
+ * Missing `scope` or opaque/non-JWT tokens default to `"full"` (matching server `resolveTokenScope`),
+ * while explicit scopes like `"collector_exchange"` are returned accurately so privileged UI views
+ * (e.g. `/admin`) can prompt for in-place full-session elevation instead of hitting 403s.
+ */
+export function resolveJwtTokenScope(tok: string | null | undefined): TokenScope {
+  if (typeof tok !== "string") return "full";
+  const trimmed = tok.trim();
+  if (!trimmed) return "full";
+  const parts = trimmed.split(".");
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return "full";
+  try {
+    const jsonText = decodeBase64UrlToUtf8(parts[1]);
+    if (!jsonText) return "full";
+    const payload = JSON.parse(jsonText) as { scope?: unknown } | null;
+    if (!payload || typeof payload !== "object") return "full";
+    if (payload.scope === undefined || payload.scope === null || payload.scope === "") return "full";
+    return isTokenScope(payload.scope) ? payload.scope : "full";
+  } catch (err) {
+    logWebDiagIfUnexpected("media-ticket:decode-scope", err, undefined, { ignoreSyntaxError: true });
+    return "full";
+  }
+}
+
+/** True when a 403 error came from `requireFullAuth` rejecting a `collector_exchange` JWT. */
+export function isCollectorExchangeForbiddenError(errOrMessage: unknown, status?: number): boolean {
+  if (status !== undefined && status !== 403) return false;
+  const msg = errOrMessage instanceof Error ? errOrMessage.message : String(errOrMessage ?? "");
+  return /collector-exchanged tokens cannot access privileged endpoints/i.test(msg);
 }
 
 /**

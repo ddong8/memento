@@ -5,6 +5,7 @@ import type { WechatTicketPayload } from "@memento/core";
 import { authApi } from "@/lib/api/auth";
 import { useAuth } from "@/lib/auth-context";
 import { logWebDiag } from "@/lib/diag-log";
+import { setStoredRefreshToken } from "@/lib/server-endpoint";
 import { Btn } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
 
@@ -21,7 +22,12 @@ export function WechatMark({ size = 18 }: { size?: number }) {
   );
 }
 
-export function WechatLoginSection() {
+export function WechatLoginSection({
+  onAuthenticated,
+}: {
+  /** Optional in-place completion callback (e.g. admin session elevation) instead of full-page navigation. */
+  onAuthenticated?: () => void;
+} = {}) {
   const [ticket, setTicket] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(true);
   const [status, setStatus] = useState<"pending" | "success" | "expired" | "error">("pending");
@@ -115,7 +121,7 @@ export function WechatLoginSection() {
     };
   }, [ticket, status]);
 
-  const handleSuccess = useCallback((accessToken: string) => {
+  const handleSuccess = useCallback((accessToken: string, refreshToken?: string | null) => {
     if (completedRef.current) return;
     completedRef.current = true;
     if (pollTimerRef.current) {
@@ -128,15 +134,29 @@ export function WechatLoginSection() {
     }
     setStatus("success");
 
-    // Synchronously persist token so browser and AuthProvider pick it up immediately
+    // Synchronously persist token & refresh token so browser and AuthProvider pick them up immediately
     try {
       localStorage.setItem("dr_token", accessToken);
+      if (refreshToken) {
+        setStoredRefreshToken(refreshToken);
+      }
     } catch (err) {
       logWebDiag("auth.wechat_persist_token_failed", err);
     }
 
+    if (onAuthenticated) {
+      void setAccessToken(accessToken, refreshToken)
+        .then(() => {
+          onAuthenticated();
+        })
+        .catch((err) => {
+          logWebDiag("auth.wechat_set_access_token_failed", err);
+        });
+      return;
+    }
+
     // Notify desktop client if running inside desktop iframe
-    void setAccessToken(accessToken).catch((err) => {
+    void setAccessToken(accessToken, refreshToken).catch((err) => {
       logWebDiag("auth.wechat_set_access_token_failed", err);
     });
 
@@ -151,14 +171,14 @@ export function WechatLoginSection() {
     setTimeout(() => {
       window.location.replace(dest);
     }, 300);
-  }, [setAccessToken]);
+  }, [setAccessToken, onAuthenticated]);
 
   const checkPoll = useCallback(async () => {
     if (!ticket || status !== "pending" || completedRef.current) return;
     try {
       const res = await authApi.pollWechatTicket(ticket, challengeRef.current);
       if (res.status === "success" && res.access_token) {
-        handleSuccess(res.access_token);
+        handleSuccess(res.access_token, res.refresh_token);
       } else if (res.status === "expired" || res.status === "not_found") {
         setStatus("expired");
         if (pollTimerRef.current) clearInterval(pollTimerRef.current);

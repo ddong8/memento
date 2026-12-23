@@ -2,16 +2,20 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
+import { canAccessAdminScope, isAdminRole } from "@memento/core";
 import { AUDIT_ACTION_LABELS, auditSummary } from "@/lib/audit-labels";
 import { useAuth } from "@/lib/auth-context";
 import { logWebDiag } from "@/lib/diag-log";
 import { useI18n, fmt } from "@/lib/i18n";
 import { api, getApiBase, authFetch, type SystemSettingItem, type SystemSettingsPatch } from "@/lib/api-client";
+import { isCollectorExchangeForbiddenError, resolveJwtTokenScope } from "@/lib/media-ticket";
 import { Icon, ToolGlyph, PlatformGlyph } from "@/components/aurora/Icon";
 import { Btn, Chip, Glass, Skeleton, TopBar } from "@/components/aurora/primitives";
+import { AdminElevationGate } from "@/components/admin/AdminElevationGate";
 import { TokenDisplay } from "@/components/TokenDisplay";
 import { confirmDialog } from "@/components/ui/ConfirmDialog";
 import { CustomSelect } from "@/components/ui/CustomSelect";
+import AdminLoading from "./loading";
 
 const AdminMetricsPanel = dynamic(
   () => import("@/components/admin/AdminMetricsPanel").then((m) => m.AdminMetricsPanel),
@@ -47,22 +51,53 @@ type Tab = "users" | "devices" | "invites" | "perms" | "audit" | "sync" | "setti
 // ──────────────────────────────────────────────────────────────────────────
 
 export default function AdminPage() {
-  const { user, token } = useAuth();
+  const { user, token, loading: authLoading } = useAuth();
   const { t } = useI18n();
   const [tab, setTab] = useState<Tab>("users");
   const [banner, setBanner] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
+  const [elevatedRequiredToken, setElevatedRequiredToken] = useState<string | null>(null);
 
   const flash = useCallback((tone: "ok" | "err", text: string) => {
     setBanner({ tone, text });
     setTimeout(() => setBanner(null), 4000);
   }, []);
 
-  if (!user || !["admin", "owner"].includes(user.role)) {
+  const headers = useMemo<Headers>(
+    () => (token ? { Authorization: `Bearer ${token}` } : undefined),
+    [token],
+  );
+
+  const requireElevation = useCallback(() => {
+    setElevatedRequiredToken(token ?? "__anon__");
+  }, [token]);
+
+  if (authLoading) {
+    return <AdminLoading />;
+  }
+
+  if (!user || !isAdminRole(user.role)) {
     return <div style={{ textAlign: "center", color: "var(--aurora-fg4)", marginTop: 80 }}>{t.admin.requireAdmin}</div>;
   }
 
+  const tokenScope = resolveJwtTokenScope(token);
+  const needsFullAuth =
+    !canAccessAdminScope(user.role, tokenScope) ||
+    (elevatedRequiredToken !== null && elevatedRequiredToken === (token ?? "__anon__"));
+
+  if (needsFullAuth) {
+    return (
+      <div className="max-w-6xl mx-auto">
+        <TopBar title={t.admin.title} />
+        <AdminElevationGate
+          email={user.email}
+          role={user.role}
+          onElevated={() => setElevatedRequiredToken(null)}
+        />
+      </div>
+    );
+  }
+
   const isOwner = user.role === "owner";
-  const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
 
   const tabs: { id: Tab; label: string }[] = [
     { id: "users", label: t.admin.tabUsers },
@@ -114,14 +149,16 @@ export default function AdminPage() {
         </div>
       )}
 
-      {tab === "users" && <UsersTab headers={headers} flash={flash} isOwner={isOwner} selfId={user.id} />}
-      {tab === "devices" && <DevicesTab headers={headers} flash={flash} />}
-      {tab === "invites" && <InvitesTab headers={headers} flash={flash} />}
-      {tab === "perms" && <PermissionsTab headers={headers} flash={flash} />}
-      {tab === "audit" && <AuditTab headers={headers} />}
-      {tab === "sync" && <SyncStatusTab headers={headers} flash={flash} />}
-      {tab === "settings" && <SystemSettingsTab flash={flash} />}
-      {tab === "metrics" && <AdminMetricsPanel flash={flash} />}
+      {tab === "users" && (
+        <UsersTab headers={headers} flash={flash} isOwner={isOwner} selfId={user.id} onRequireElevation={requireElevation} />
+      )}
+      {tab === "devices" && <DevicesTab headers={headers} flash={flash} onRequireElevation={requireElevation} />}
+      {tab === "invites" && <InvitesTab headers={headers} flash={flash} onRequireElevation={requireElevation} />}
+      {tab === "perms" && <PermissionsTab headers={headers} flash={flash} onRequireElevation={requireElevation} />}
+      {tab === "audit" && <AuditTab headers={headers} onRequireElevation={requireElevation} />}
+      {tab === "sync" && <SyncStatusTab headers={headers} flash={flash} onRequireElevation={requireElevation} />}
+      {tab === "settings" && <SystemSettingsTab flash={flash} onRequireElevation={requireElevation} />}
+      {tab === "metrics" && <AdminMetricsPanel flash={flash} onRequireElevation={requireElevation} />}
     </div>
   );
 }
@@ -129,24 +166,120 @@ export default function AdminPage() {
 type Flash = (tone: "ok" | "err", text: string) => void;
 type Headers = Record<string, string> | undefined;
 
+class AdminRequestError extends Error {
+  readonly status: number;
+  readonly requiresElevation: boolean;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "AdminRequestError";
+    this.status = status;
+    this.requiresElevation = isCollectorExchangeForbiddenError(message, status);
+  }
+}
+
+async function parseErrorMessage(res: Response): Promise<string> {
+  const text = await res.text().catch(() => "");
+  if (text) {
+    try {
+      const parsed = JSON.parse(text) as { detail?: unknown; error?: unknown; message?: unknown } | null;
+      if (parsed && typeof parsed === "object") {
+        const msg = parsed.detail ?? parsed.error ?? parsed.message;
+        if (typeof msg === "string" && msg.trim()) return msg.trim();
+      }
+    } catch {
+      // Plain-text body
+    }
+    return text.trim();
+  }
+  return `HTTP ${res.status}`;
+}
+
+async function fetchAdminJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await authFetch(url, init);
+  if (!res.ok) {
+    throw new AdminRequestError(res.status, await parseErrorMessage(res));
+  }
+  return (await res.json()) as T;
+}
+
+function AdminLoadErrorCard({ message, onRetry }: { message: string; onRetry: () => void }) {
+  const { t } = useI18n();
+  return (
+    <div
+      role="alert"
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 12,
+        flexWrap: "wrap",
+        padding: "16px 18px",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0, flex: 1 }}>
+        <Icon name="alert_circle" size={18} style={{ color: "var(--aurora-danger)", flexShrink: 0 }} />
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: 13, fontWeight: 600, color: "var(--aurora-danger)" }}>{t.admin.loadErrorTitle}</div>
+          <div style={{ fontSize: 12, color: "var(--aurora-fg3)", marginTop: 2, wordBreak: "break-word" }}>{message}</div>
+        </div>
+      </div>
+      <Btn variant="glass" size="sm" icon="refresh" onClick={onRetry}>
+        {t.admin.retryLoad}
+      </Btn>
+    </div>
+  );
+}
+
 // ──────────────────────────────────────────────────────────────────────────
 // Users tab
 // ──────────────────────────────────────────────────────────────────────────
 
-function UsersTab({ headers, flash, isOwner, selfId }: { headers: Headers; flash: Flash; isOwner: boolean; selfId: string }) {
+function UsersTab({
+  headers,
+  flash,
+  isOwner,
+  selfId,
+  onRequireElevation,
+}: {
+  headers: Headers;
+  flash: Flash;
+  isOwner: boolean;
+  selfId: string;
+  onRequireElevation: () => void;
+}) {
   const { t } = useI18n();
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
+
+  const retry = useCallback(() => {
+    setLoading(true);
+    setLoadError(null);
+    setReloadNonce((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
-    authFetch(`${getApiBase()}/api/admin/users`, { headers })
-      .then((r) => r.json())
+    fetchAdminJson<unknown>(`${getApiBase()}/api/admin/users`, { headers })
       .then((data) => {
-        if (!cancelled) setUsers(data);
+        if (cancelled) return;
+        if (!Array.isArray(data)) {
+          throw new Error("Invalid users payload");
+        }
+        setLoadError(null);
+        setUsers(data as AdminUser[]);
       })
-      .catch((e) => {
-        if (!cancelled) flash("err", e.message);
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        if (e instanceof AdminRequestError && e.requiresElevation) {
+          onRequireElevation();
+          return;
+        }
+        const msg = e instanceof Error ? e.message : String(e);
+        setLoadError(msg);
+        flash("err", msg);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -154,26 +287,39 @@ function UsersTab({ headers, flash, isOwner, selfId }: { headers: Headers; flash
     return () => {
       cancelled = true;
     };
-  }, [headers, flash]);
+  }, [headers, flash, onRequireElevation, reloadNonce]);
 
   const approve = async (u: AdminUser) => {
-    const res = await authFetch(`${getApiBase()}/api/admin/users/${u.id}/approve`, { method: "POST", headers });
-    const d = await res.json().catch(() => ({} as { collector_token?: string; role?: string }));
-    setUsers((prev) => prev.map((x) => x.id === u.id ? { ...x, status: "active", role: d.role ?? "viewer", collector_token: d.collector_token ?? x.collector_token } : x));
-    flash("ok", fmt(t.admin.userUpdateSuccess, { email: u.email }));
+    try {
+      const d = await fetchAdminJson<{ collector_token?: string; role?: string }>(
+        `${getApiBase()}/api/admin/users/${u.id}/approve`,
+        { method: "POST", headers },
+      );
+      setUsers((prev) => prev.map((x) => x.id === u.id ? { ...x, status: "active", role: d.role ?? "viewer", collector_token: d.collector_token ?? x.collector_token } : x));
+      flash("ok", fmt(t.admin.userUpdateSuccess, { email: u.email }));
+    } catch (e) {
+      if (e instanceof AdminRequestError && e.requiresElevation) {
+        onRequireElevation();
+        return;
+      }
+      flash("err", e instanceof Error ? e.message : "approve failed");
+    }
   };
 
   const update = async (u: AdminUser, patch: { role?: string; status?: string }) => {
     try {
-      const res = await authFetch(`${getApiBase()}/api/admin/users/${u.id}`, {
+      await fetchAdminJson(`${getApiBase()}/api/admin/users/${u.id}`, {
         method: "PUT",
         headers: { ...headers, "Content-Type": "application/json" },
         body: JSON.stringify(patch),
       });
-      if (!res.ok) throw new Error(await res.text());
       setUsers((prev) => prev.map((x) => x.id === u.id ? { ...x, ...patch } : x));
       flash("ok", fmt(t.admin.userUpdateSuccess, { email: u.email }));
     } catch (e) {
+      if (e instanceof AdminRequestError && e.requiresElevation) {
+        onRequireElevation();
+        return;
+      }
       flash("err", e instanceof Error ? e.message : "update failed");
     }
   };
@@ -186,12 +332,17 @@ function UsersTab({ headers, flash, isOwner, selfId }: { headers: Headers; flash
     });
     if (!ok) return;
     try {
-      const res = await authFetch(`${getApiBase()}/api/admin/users/${u.id}/rotate-collector-token`, { method: "POST", headers });
-      if (!res.ok) throw new Error(await res.text());
-      const d = await res.json();
+      const d = await fetchAdminJson<{ collector_token?: string | null }>(
+        `${getApiBase()}/api/admin/users/${u.id}/rotate-collector-token`,
+        { method: "POST", headers },
+      );
       setUsers((prev) => prev.map((x) => x.id === u.id ? { ...x, collector_token: d.collector_token } : x));
       flash("ok", fmt(t.admin.userResetTokenSuccess, { email: u.email }));
     } catch (e) {
+      if (e instanceof AdminRequestError && e.requiresElevation) {
+        onRequireElevation();
+        return;
+      }
       flash("err", e instanceof Error ? e.message : "reset failed");
     }
   };
@@ -204,11 +355,14 @@ function UsersTab({ headers, flash, isOwner, selfId }: { headers: Headers; flash
     });
     if (!ok) return;
     try {
-      const res = await authFetch(`${getApiBase()}/api/admin/users/${u.id}`, { method: "DELETE", headers });
-      if (!res.ok) throw new Error(await res.text());
+      await fetchAdminJson(`${getApiBase()}/api/admin/users/${u.id}`, { method: "DELETE", headers });
       setUsers((prev) => prev.filter((x) => x.id !== u.id));
       flash("ok", fmt(t.admin.userDeleteSuccess, { email: u.email }));
     } catch (e) {
+      if (e instanceof AdminRequestError && e.requiresElevation) {
+        onRequireElevation();
+        return;
+      }
       flash("err", e instanceof Error ? e.message : "delete failed");
     }
   };
@@ -221,11 +375,14 @@ function UsersTab({ headers, flash, isOwner, selfId }: { headers: Headers; flash
     });
     if (!ok) return;
     try {
-      const res = await authFetch(`${getApiBase()}/api/admin/users/${u.id}/transfer-ownership`, { method: "POST", headers });
-      if (!res.ok) throw new Error(await res.text());
+      await fetchAdminJson(`${getApiBase()}/api/admin/users/${u.id}/transfer-ownership`, { method: "POST", headers });
       flash("ok", fmt(t.admin.userTransferOwnerSuccess, { email: u.email }));
       setTimeout(() => window.location.reload(), 800);
     } catch (e) {
+      if (e instanceof AdminRequestError && e.requiresElevation) {
+        onRequireElevation();
+        return;
+      }
       flash("err", e instanceof Error ? e.message : "transfer failed");
     }
   };
@@ -236,6 +393,9 @@ function UsersTab({ headers, flash, isOwner, selfId }: { headers: Headers; flash
   return (
     <Glass padding={6} radius={20}>
       {loading && users.length === 0 && <AdminRowsSkeleton count={4} />}
+      {!loading && loadError && users.length === 0 && (
+        <AdminLoadErrorCard message={loadError} onRetry={retry} />
+      )}
       {users.map((u, i) => (
         <div
           key={u.id}
@@ -339,19 +499,54 @@ function UsersTab({ headers, flash, isOwner, selfId }: { headers: Headers; flash
 // Devices tab (unchanged logic, extracted)
 // ──────────────────────────────────────────────────────────────────────────
 
-function DevicesTab({ headers, flash }: { headers: Headers; flash: Flash }) {
+function DevicesTab({
+  headers,
+  flash,
+  onRequireElevation,
+}: {
+  headers: Headers;
+  flash: Flash;
+  onRequireElevation: () => void;
+}) {
   const { t, locale } = useI18n();
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
 
+  const retry = useCallback(() => {
+    setLoading(true);
+    setLoadError(null);
+    setReloadNonce((n) => n + 1);
+  }, []);
+
   useEffect(() => {
-    authFetch(`${getApiBase()}/api/devices`, { headers })
-      .then((r) => r.json())
-      .then(setDevices)
-      .catch((e) => flash("err", e.message))
-      .finally(() => setLoading(false));
-  }, [headers, flash]);
+    let cancelled = false;
+    fetchAdminJson<unknown>(`${getApiBase()}/api/devices`, { headers })
+      .then((data) => {
+        if (cancelled) return;
+        if (!Array.isArray(data)) throw new Error("Invalid devices payload");
+        setLoadError(null);
+        setDevices(data as DeviceInfo[]);
+      })
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        if (e instanceof AdminRequestError && e.requiresElevation) {
+          onRequireElevation();
+          return;
+        }
+        const msg = e instanceof Error ? e.message : String(e);
+        setLoadError(msg);
+        flash("err", msg);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [headers, flash, onRequireElevation, reloadNonce]);
 
   const dateFmt = locale === "zh-CN" ? "zh-CN" : "en-US";
 
@@ -364,9 +559,10 @@ function DevicesTab({ headers, flash }: { headers: Headers; flash: Flash }) {
     if (!ok) return;
     setBusy(d.id);
     try {
-      const res = await authFetch(`${getApiBase()}/api/devices/${d.id}`, { method: "DELETE", headers });
-      if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
-      const data = await res.json();
+      const data = await fetchAdminJson<{ documents_deleted?: number }>(
+        `${getApiBase()}/api/devices/${d.id}`,
+        { method: "DELETE", headers },
+      );
       flash("ok", fmt(t.admin.deleteSuccess, { name: d.name, count: data.documents_deleted ?? 0 }));
       setDevices((prev) => prev.filter((x) => x.id !== d.id));
     } catch (e) {
@@ -383,8 +579,8 @@ function DevicesTab({ headers, flash }: { headers: Headers; flash: Flash }) {
     if (!ok) return;
     setBusy(d.id);
     try {
-      await authFetch(`${getApiBase()}/api/devices/${d.id}/purge`, { method: "DELETE", headers });
-      await authFetch(`${getApiBase()}/api/devices/${d.id}/command?action=resync`, { method: "POST", headers });
+      await fetchAdminJson(`${getApiBase()}/api/devices/${d.id}/purge`, { method: "DELETE", headers });
+      await fetchAdminJson(`${getApiBase()}/api/devices/${d.id}/command?action=resync`, { method: "POST", headers });
       flash("ok", fmt(t.admin.resyncSuccess, { name: d.name }));
       setTimeout(() => window.location.reload(), 1000);
     } catch (e) {
@@ -395,6 +591,9 @@ function DevicesTab({ headers, flash }: { headers: Headers; flash: Flash }) {
   return (
     <Glass padding={6} radius={20}>
       {loading && devices.length === 0 && <AdminRowsSkeleton count={3} />}
+      {!loading && loadError && devices.length === 0 && (
+        <AdminLoadErrorCard message={loadError} onRetry={retry} />
+      )}
       {devices.map((d, i) => {
         return (
         <div key={d.id} style={{
@@ -434,7 +633,7 @@ function DevicesTab({ headers, flash }: { headers: Headers; flash: Flash }) {
         </div>
         );
       })}
-      {!loading && devices.length === 0 && (
+      {!loading && !loadError && devices.length === 0 && (
         <div style={{ textAlign: "center", color: "var(--aurora-fg4)", fontSize: 13, padding: 24 }}>
           {t.devices.noDevices}
         </div>
@@ -447,30 +646,46 @@ function DevicesTab({ headers, flash }: { headers: Headers; flash: Flash }) {
 // Invites tab
 // ──────────────────────────────────────────────────────────────────────────
 
-function InvitesTab({ headers, flash }: { headers: Headers; flash: Flash }) {
+function InvitesTab({
+  headers,
+  flash,
+  onRequireElevation,
+}: {
+  headers: Headers;
+  flash: Flash;
+  onRequireElevation: () => void;
+}) {
   const { t } = useI18n();
   const [invites, setInvites] = useState<Invite[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [form, setForm] = useState({ max_uses: 1, expires_days: "", role_on_accept: "viewer", note: "" });
 
   const reload = useCallback(() => {
     setLoading(true);
-    authFetch(`${getApiBase()}/api/admin/invites`, { headers })
-      .then((r) => r.json())
-      .then(setInvites)
-      .catch((e) => flash("err", e.message))
-      .finally(() => setLoading(false));
-  }, [headers, flash]);
+    setLoadError(null);
+    setReloadNonce((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
-    authFetch(`${getApiBase()}/api/admin/invites`, { headers })
-      .then((r) => r.json())
+    fetchAdminJson<unknown>(`${getApiBase()}/api/admin/invites`, { headers })
       .then((data) => {
-        if (!cancelled) setInvites(data);
+        if (cancelled) return;
+        if (!Array.isArray(data)) throw new Error("Invalid invites payload");
+        setLoadError(null);
+        setInvites(data as Invite[]);
       })
-      .catch((e) => {
-        if (!cancelled) flash("err", e.message);
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        if (e instanceof AdminRequestError && e.requiresElevation) {
+          onRequireElevation();
+          return;
+        }
+        const msg = e instanceof Error ? e.message : String(e);
+        setLoadError(msg);
+        flash("err", msg);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -478,7 +693,7 @@ function InvitesTab({ headers, flash }: { headers: Headers; flash: Flash }) {
     return () => {
       cancelled = true;
     };
-  }, [headers, flash]);
+  }, [headers, flash, onRequireElevation, reloadNonce]);
 
   const create = async () => {
     const body: Record<string, unknown> = {
@@ -488,15 +703,18 @@ function InvitesTab({ headers, flash }: { headers: Headers; flash: Flash }) {
     };
     if (form.expires_days) body.expires_days = Number(form.expires_days);
     try {
-      const res = await authFetch(`${getApiBase()}/api/admin/invites`, {
+      await fetchAdminJson(`${getApiBase()}/api/admin/invites`, {
         method: "POST",
         headers: { ...headers, "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error(await res.text());
       reload();
       setForm({ max_uses: 1, expires_days: "", role_on_accept: "viewer", note: "" });
     } catch (e) {
+      if (e instanceof AdminRequestError && e.requiresElevation) {
+        onRequireElevation();
+        return;
+      }
       flash("err", e instanceof Error ? e.message : "create failed");
     }
   };
@@ -509,10 +727,13 @@ function InvitesTab({ headers, flash }: { headers: Headers; flash: Flash }) {
     });
     if (!ok) return;
     try {
-      const res = await authFetch(`${getApiBase()}/api/admin/invites/${id}`, { method: "DELETE", headers });
-      if (!res.ok) throw new Error(await res.text());
+      await fetchAdminJson(`${getApiBase()}/api/admin/invites/${id}`, { method: "DELETE", headers });
       setInvites((prev) => prev.filter((x) => x.id !== id));
     } catch (e) {
+      if (e instanceof AdminRequestError && e.requiresElevation) {
+        onRequireElevation();
+        return;
+      }
       flash("err", e instanceof Error ? e.message : "revoke failed");
     }
   };
@@ -562,7 +783,10 @@ function InvitesTab({ headers, flash }: { headers: Headers; flash: Flash }) {
       {/* List */}
       <Glass padding={6} radius={20}>
         {loading && invites.length === 0 && <AdminRowsSkeleton count={3} />}
-        {!loading && invites.length === 0 && (
+        {!loading && loadError && invites.length === 0 && (
+          <AdminLoadErrorCard message={loadError} onRetry={reload} />
+        )}
+        {!loading && !loadError && invites.length === 0 && (
           <div style={{ textAlign: "center", color: "var(--aurora-fg4)", fontSize: 13, padding: 24 }}>
             {t.admin.invitesEmpty}
           </div>
@@ -604,30 +828,46 @@ function InvitesTab({ headers, flash }: { headers: Headers; flash: Flash }) {
 // Permissions tab
 // ──────────────────────────────────────────────────────────────────────────
 
-function PermissionsTab({ headers, flash }: { headers: Headers; flash: Flash }) {
+function PermissionsTab({
+  headers,
+  flash,
+  onRequireElevation,
+}: {
+  headers: Headers;
+  flash: Flash;
+  onRequireElevation: () => void;
+}) {
   const { t } = useI18n();
   const [perms, setPerms] = useState<Permission[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [form, setForm] = useState({ user_id: "", project_id: "", tool_id: "", permission: "read" });
 
   const reload = useCallback(() => {
     setLoading(true);
-    authFetch(`${getApiBase()}/api/admin/permissions`, { headers })
-      .then((r) => r.json())
-      .then(setPerms)
-      .catch((e) => flash("err", e.message))
-      .finally(() => setLoading(false));
-  }, [headers, flash]);
+    setLoadError(null);
+    setReloadNonce((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
-    authFetch(`${getApiBase()}/api/admin/permissions`, { headers })
-      .then((r) => r.json())
+    fetchAdminJson<unknown>(`${getApiBase()}/api/admin/permissions`, { headers })
       .then((data) => {
-        if (!cancelled) setPerms(data);
+        if (cancelled) return;
+        if (!Array.isArray(data)) throw new Error("Invalid permissions payload");
+        setLoadError(null);
+        setPerms(data as Permission[]);
       })
-      .catch((e) => {
-        if (!cancelled) flash("err", e.message);
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        if (e instanceof AdminRequestError && e.requiresElevation) {
+          onRequireElevation();
+          return;
+        }
+        const msg = e instanceof Error ? e.message : String(e);
+        setLoadError(msg);
+        flash("err", msg);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -635,7 +875,7 @@ function PermissionsTab({ headers, flash }: { headers: Headers; flash: Flash }) 
     return () => {
       cancelled = true;
     };
-  }, [headers, flash]);
+  }, [headers, flash, onRequireElevation, reloadNonce]);
 
   const grant = async () => {
     try {
@@ -645,15 +885,18 @@ function PermissionsTab({ headers, flash }: { headers: Headers; flash: Flash }) 
       };
       if (form.project_id) body.project_id = form.project_id;
       if (form.tool_id) body.tool_id = form.tool_id;
-      const res = await authFetch(`${getApiBase()}/api/admin/permissions/grant`, {
+      await fetchAdminJson(`${getApiBase()}/api/admin/permissions/grant`, {
         method: "POST",
         headers: { ...headers, "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error(await res.text());
       reload();
       setForm({ user_id: "", project_id: "", tool_id: "", permission: "read" });
     } catch (e) {
+      if (e instanceof AdminRequestError && e.requiresElevation) {
+        onRequireElevation();
+        return;
+      }
       flash("err", e instanceof Error ? e.message : "grant failed");
     }
   };
@@ -666,10 +909,13 @@ function PermissionsTab({ headers, flash }: { headers: Headers; flash: Flash }) 
     });
     if (!ok) return;
     try {
-      const res = await authFetch(`${getApiBase()}/api/admin/permissions/${id}`, { method: "DELETE", headers });
-      if (!res.ok) throw new Error(await res.text());
+      await fetchAdminJson(`${getApiBase()}/api/admin/permissions/${id}`, { method: "DELETE", headers });
       setPerms((prev) => prev.filter((x) => x.id !== id));
     } catch (e) {
+      if (e instanceof AdminRequestError && e.requiresElevation) {
+        onRequireElevation();
+        return;
+      }
       flash("err", e instanceof Error ? e.message : "revoke failed");
     }
   };
@@ -716,7 +962,10 @@ function PermissionsTab({ headers, flash }: { headers: Headers; flash: Flash }) 
 
       <Glass padding={6} radius={20}>
         {loading && perms.length === 0 && <AdminRowsSkeleton count={3} />}
-        {!loading && perms.length === 0 && (
+        {!loading && loadError && perms.length === 0 && (
+          <AdminLoadErrorCard message={loadError} onRetry={reload} />
+        )}
+        {!loading && !loadError && perms.length === 0 && (
           <div style={{ textAlign: "center", color: "var(--aurora-fg4)", fontSize: 13, padding: 24 }}>
             {t.admin.permsEmpty}
           </div>
@@ -750,10 +999,17 @@ function PermissionsTab({ headers, flash }: { headers: Headers; flash: Flash }) 
 // Audit tab
 // ──────────────────────────────────────────────────────────────────────────
 
-function AuditTab({ headers }: { headers: Headers }) {
+function AuditTab({
+  headers,
+  onRequireElevation,
+}: {
+  headers: Headers;
+  onRequireElevation: () => void;
+}) {
   const { t, locale } = useI18n();
   const [items, setItems] = useState<AuditEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
   const [hasMore, setHasMore] = useState(true);
   const [filterUser, setFilterUser] = useState("");
@@ -768,19 +1024,24 @@ function AuditTab({ headers }: { headers: Headers }) {
     if (filterUser) params.set("user_id", filterUser);
     if (filterAction) params.set("action", filterAction);
     if (auditOnly) params.set("audit_only", "true");
-    authFetch(`${getApiBase()}/api/admin/audit-log?${params}`, { headers })
-      .then((r) => r.json())
-      .then((d: { items: AuditEntry[] }) => {
-        const rows = d.items || [];
+    fetchAdminJson<{ items?: AuditEntry[] }>(`${getApiBase()}/api/admin/audit-log?${params}`, { headers })
+      .then((d) => {
+        const rows = Array.isArray(d?.items) ? d.items : [];
+        setLoadError(null);
         setItems((prev) => append ? [...prev, ...rows] : rows);
         setOffset(off);
         setHasMore(rows.length === LIMIT);
       })
-      .catch((err) => {
+      .catch((err: unknown) => {
+        if (err instanceof AdminRequestError && err.requiresElevation) {
+          onRequireElevation();
+          return;
+        }
+        setLoadError(err instanceof Error ? err.message : String(err));
         logWebDiag("admin.audit_log_load_failed", err, { offset: off });
       })
       .finally(() => setLoading(false));
-  }, [headers, filterUser, filterAction, auditOnly]);
+  }, [headers, filterUser, filterAction, auditOnly, onRequireElevation]);
 
   useEffect(() => { load(false, 0); }, [load]);
 
@@ -805,7 +1066,10 @@ function AuditTab({ headers }: { headers: Headers }) {
 
       <Glass padding={6} radius={20}>
         {loading && items.length === 0 && <AdminRowsSkeleton count={5} />}
-        {!loading && items.length === 0 && (
+        {!loading && loadError && items.length === 0 && (
+          <AdminLoadErrorCard message={loadError} onRetry={() => load(false, 0)} />
+        )}
+        {!loading && !loadError && items.length === 0 && (
           <div style={{ textAlign: "center", color: "var(--aurora-fg4)", fontSize: 13, padding: 24 }}>
             {t.admin.auditEmpty}
           </div>
@@ -849,22 +1113,54 @@ function AuditTab({ headers }: { headers: Headers }) {
 // Sync status tab
 // ──────────────────────────────────────────────────────────────────────────
 
-function SyncStatusTab({ headers, flash }: { headers: Headers; flash: Flash }) {
+function SyncStatusTab({
+  headers,
+  flash,
+  onRequireElevation,
+}: {
+  headers: Headers;
+  flash: Flash;
+  onRequireElevation: () => void;
+}) {
   const { t, locale } = useI18n();
   const [rows, setRows] = useState<SyncStatus[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [vacuuming, setVacuuming] = useState(false);
   const dateFmt = locale === "zh-CN" ? "zh-CN" : "en-US";
 
+  const retry = useCallback(() => {
+    setLoading(true);
+    setLoadError(null);
+    setReloadNonce((n) => n + 1);
+  }, []);
+
   useEffect(() => {
-    authFetch(`${getApiBase()}/api/admin/sync/status`, { headers })
-      .then((r) => r.json())
-      .then(setRows)
-      .catch((err) => {
+    let cancelled = false;
+    fetchAdminJson<unknown>(`${getApiBase()}/api/admin/sync/status`, { headers })
+      .then((data) => {
+        if (cancelled) return;
+        if (!Array.isArray(data)) throw new Error("Invalid sync status payload");
+        setLoadError(null);
+        setRows(data as SyncStatus[]);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        if (err instanceof AdminRequestError && err.requiresElevation) {
+          onRequireElevation();
+          return;
+        }
+        setLoadError(err instanceof Error ? err.message : String(err));
         logWebDiag("admin.sync_status_load_failed", err);
       })
-      .finally(() => setLoading(false));
-  }, [headers]);
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [headers, onRequireElevation, reloadNonce]);
 
   const handleVacuum = async () => {
     const ok = await confirmDialog({
@@ -875,8 +1171,10 @@ function SyncStatusTab({ headers, flash }: { headers: Headers; flash: Flash }) {
     if (!ok) return;
     setVacuuming(true);
     try {
-      const r = await authFetch(`${getApiBase()}/api/memory/vacuum`, { method: "POST", headers });
-      const d = await r.json();
+      const d = await fetchAdminJson<{ entities_deleted?: number; relations_deleted?: number }>(
+        `${getApiBase()}/api/memory/vacuum`,
+        { method: "POST", headers },
+      );
       flash("ok", fmt(t.admin.memoryVacuumSuccess, {
         ents: String(d.entities_deleted ?? 0),
         rels: String(d.relations_deleted ?? 0),
@@ -907,6 +1205,9 @@ function SyncStatusTab({ headers, flash }: { headers: Headers; flash: Flash }) {
       </Glass>
     <Glass padding={6} radius={20}>
       {loading && rows.length === 0 && <AdminRowsSkeleton count={4} />}
+      {!loading && loadError && rows.length === 0 && (
+        <AdminLoadErrorCard message={loadError} onRetry={retry} />
+      )}
       {rows.map((s, i) => (
         <div key={s.tool_id} style={{
           display: "flex", alignItems: "center", justifyContent: "space-between",
@@ -944,7 +1245,13 @@ const SETTING_UNITS: Record<string, string> = {
   plan_step_timeout_s: "s",
 };
 
-function SystemSettingsTab({ flash }: { flash: Flash }) {
+function SystemSettingsTab({
+  flash,
+  onRequireElevation,
+}: {
+  flash: Flash;
+  onRequireElevation: () => void;
+}) {
   const { t, locale } = useI18n();
   const [items, setItems] = useState<SystemSettingItem[]>([]);
   const [drafts, setDrafts] = useState<Record<string, string | boolean>>({});
@@ -976,11 +1283,15 @@ function SystemSettingsTab({ flash }: { flash: Flash }) {
       }
       hydrateItems(res.data.items);
     } catch (e) {
+      if (isCollectorExchangeForbiddenError(e)) {
+        onRequireElevation();
+        return;
+      }
       flash("err", fmt(t.admin.settingsLoadError, { msg: e instanceof Error ? e.message : String(e) }));
     } finally {
       setLoading(false);
     }
-  }, [flash, hydrateItems, t.admin.settingsLoadError]);
+  }, [flash, hydrateItems, onRequireElevation, t.admin.settingsLoadError]);
 
   useEffect(() => {
     let cancelled = false;
@@ -998,9 +1309,12 @@ function SystemSettingsTab({ flash }: { flash: Flash }) {
         hydrateItems(res.data.items);
       })
       .catch((e) => {
-        if (!cancelled) {
-          flash("err", fmt(t.admin.settingsLoadError, { msg: e instanceof Error ? e.message : String(e) }));
+        if (cancelled) return;
+        if (isCollectorExchangeForbiddenError(e)) {
+          onRequireElevation();
+          return;
         }
+        flash("err", fmt(t.admin.settingsLoadError, { msg: e instanceof Error ? e.message : String(e) }));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -1008,7 +1322,7 @@ function SystemSettingsTab({ flash }: { flash: Flash }) {
     return () => {
       cancelled = true;
     };
-  }, [flash, hydrateItems, t.admin.settingsLoadError]);
+  }, [flash, hydrateItems, onRequireElevation, t.admin.settingsLoadError]);
 
   const settingMeta = useCallback(
     (key: string): { label: string; desc: string; unit?: string } => {

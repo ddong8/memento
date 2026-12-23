@@ -9,6 +9,7 @@ import {
   type MetricsAnomaly,
 } from "@/lib/api-client";
 import { useI18n, fmt } from "@/lib/i18n";
+import { isCollectorExchangeForbiddenError } from "@/lib/media-ticket";
 import { Icon, type IconName } from "@/components/aurora/Icon";
 import { Btn, Chip, Glass, Skeleton } from "@/components/aurora/primitives";
 import { AdminMetricsHistorySection } from "@/components/admin/AdminMetricsHistorySection";
@@ -48,7 +49,13 @@ function isNotFoundError(err: unknown): boolean {
   return /\bAPI 404\b|\bHTTP 404\b|\b404\b/.test(err.message);
 }
 
-export function AdminMetricsPanel({ flash }: { flash: Flash }) {
+export function AdminMetricsPanel({
+  flash,
+  onRequireElevation,
+}: {
+  flash: Flash;
+  onRequireElevation?: () => void;
+}) {
   const { t, locale } = useI18n();
   const [snapshot, setSnapshot] = useState<AdminMetricsSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -86,6 +93,10 @@ export function AdminMetricsPanel({ flash }: { flash: Flash }) {
         setSnapshot(data);
       } catch (e) {
         if (!mountedRef.current) return;
+        if (isCollectorExchangeForbiddenError(e)) {
+          onRequireElevation?.();
+          return;
+        }
         if (isNotFoundError(e)) {
           setUnsupported(true);
           setSnapshot(null);
@@ -102,7 +113,7 @@ export function AdminMetricsPanel({ flash }: { flash: Flash }) {
         setRefreshing(false);
       }
     },
-    [flash, t.admin.metricsLoadError],
+    [flash, onRequireElevation, t.admin.metricsLoadError],
   );
 
   useEffect(() => {
@@ -117,6 +128,10 @@ export function AdminMetricsPanel({ flash }: { flash: Flash }) {
       })
       .catch((e) => {
         if (!active) return;
+        if (isCollectorExchangeForbiddenError(e)) {
+          onRequireElevation?.();
+          return;
+        }
         if (isNotFoundError(e)) {
           setUnsupported(true);
           setSnapshot(null);
@@ -137,7 +152,7 @@ export function AdminMetricsPanel({ flash }: { flash: Flash }) {
     return () => {
       active = false;
     };
-  }, [flash, t.admin.metricsLoadError]);
+  }, [flash, onRequireElevation, t.admin.metricsLoadError]);
 
   useVisibilityPoll(
     () => loadMetrics({ silent: true }),

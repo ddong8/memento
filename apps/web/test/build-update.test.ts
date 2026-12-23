@@ -93,7 +93,7 @@ describe("watchForNewBuild", () => {
     stop();
   });
 
-  it("probes gently on foreground return (visibilitychange) without surprise reload, while checkForNewBuildNow still self-heals immediately", async () => {
+  it("checks immediately when returning to foreground (visibilitychange) or when a lazy chunk fails", async () => {
     const {
       checkForNewBuildNow,
       isNewBuildAvailable,

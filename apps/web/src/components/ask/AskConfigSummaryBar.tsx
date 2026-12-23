@@ -203,6 +203,12 @@ export function AskConfigSummaryBar({
           ].find((m) => m.id === executionMode) || { id: "ai" as const, label: "AI 编排", icon: "brain" as const, color: "var(--aurora-accent)" };
 
           const isAgentMode = ["antigravity", "claude", "codex", "workbuddy"].includes(executionMode);
+          const compactMobileLabel =
+            executionMode === "ai"
+              ? "AI"
+              : executionMode === "shell"
+                ? "Shell"
+                : currentMode.label;
           return (
             <span
               onMouseEnter={() => {
@@ -213,19 +219,21 @@ export function AskConfigSummaryBar({
               onClick={(e) => { if (isAgentMode) { e.stopPropagation(); void api.getAgentQuotas(selectedDevice); setQuotaOpen(true); } }}
               role={isAgentMode ? "button" : undefined}
               tabIndex={isAgentMode ? 0 : undefined}
+              aria-label={currentMode.label}
               onKeyDown={(event) => {
                 if (isAgentMode && (event.key === "Enter" || event.key === " ")) {
                   event.preventDefault();
                   event.currentTarget.click();
                 }
               }}
-              className="ask-mode-chip bg-[var(--aurora-chip)] hover:bg-[var(--aurora-border)] border border-[var(--aurora-border)] text-[var(--aurora-fg1)] transition-colors"
+              className={`ask-mode-chip memento-touch-target bg-[var(--aurora-chip)] hover:bg-[var(--aurora-border)] border border-[var(--aurora-border)] text-[var(--aurora-fg1)] transition-[background-color,transform] duration-150 active:scale-95 ${
+                currentMode.brandId ? "px-1.5 py-1 sm:px-[7px] sm:py-[2.5px]" : "px-1.5 py-[2.5px] sm:px-[7px]"
+              }`}
               data-testid="ask-mode-chip"
               style={{
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 4.5,
-                padding: "2.5px 7px",
                 borderRadius: 7,
                 fontSize: 11.5,
                 fontWeight: 600,
@@ -235,11 +243,17 @@ export function AskConfigSummaryBar({
               }}
             >
               {currentMode.brandId ? (
-                <BrandMark id={currentMode.brandId} size={12.5} colored />
+                <>
+                  <BrandMark id={currentMode.brandId} size={14} colored />
+                  <span className="hidden sm:inline">{currentMode.label}</span>
+                </>
               ) : (
-                <Icon name={currentMode.icon || "sparkles"} size={12} style={{ color: "var(--aurora-fg2)" }} />
+                <>
+                  <Icon name={currentMode.icon || "sparkles"} size={12} style={{ color: "var(--aurora-fg2)" }} />
+                  <span className="sm:hidden">{compactMobileLabel}</span>
+                  <span className="hidden sm:inline">{currentMode.label}</span>
+                </>
               )}
-              <span>{currentMode.label}</span>
             </span>
           );
         })()}
@@ -248,14 +262,13 @@ export function AskConfigSummaryBar({
         <span
           className={
             !isCurrentDevOnline && selectedDevice !== "auto" && selectedDevice !== "ask_only"
-              ? "min-w-[54px] shrink max-w-[104px] sm:max-w-[132px] sm:shrink-0"
-              : "shrink-0 sm:min-w-[54px] sm:max-w-[132px] hover:bg-[var(--aurora-chip)] transition-colors"
+              ? "min-w-[54px] shrink max-w-[104px] sm:max-w-[132px] sm:shrink-0 px-1.5 py-[3px]"
+              : "shrink-0 sm:min-w-[54px] sm:max-w-[132px] px-1 py-[3px] sm:px-[6.5px] hover:bg-[var(--aurora-chip)] transition-colors"
           }
           style={{
             display: "inline-flex",
             alignItems: "center",
             gap: 4.5,
-            padding: "3px 6.5px",
             borderRadius: 7,
             background: !isCurrentDevOnline && selectedDevice !== "auto" && selectedDevice !== "ask_only" ? "var(--aurora-danger-soft)" : "transparent",
             color: !isCurrentDevOnline && selectedDevice !== "auto" && selectedDevice !== "ask_only" ? "var(--aurora-danger)" : "var(--aurora-fg2)",
@@ -470,7 +483,7 @@ export function AskConfigSummaryBar({
         }}
         aria-label={isZh ? "展开完整配置面板" : "Expand configuration panel"}
         aria-expanded={false}
-        className="inline-flex min-h-[32px] min-w-[32px] sm:min-h-[30px] sm:min-w-[30px] items-center justify-center gap-0.5 rounded-lg px-1.5 text-[11.5px] font-medium text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer shrink-0"
+        className="memento-touch-target inline-flex min-h-[30px] min-w-[28px] sm:min-w-[30px] items-center justify-center gap-0.5 rounded-lg px-1 sm:px-1.5 text-[11.5px] font-medium text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-[background-color,color,transform] duration-150 active:scale-95 cursor-pointer shrink-0"
         style={{ background: "transparent", border: "none" }}
       >
         <Icon name="sliders" size={13} />

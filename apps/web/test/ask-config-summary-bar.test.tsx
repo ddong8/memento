@@ -82,6 +82,10 @@ describe("ask settings summary bar", () => {
     expect(text).toContain("memento");
     expect(text).toContain("Neon XHigh");
     expect(text).not.toContain("4-neon-xhigh");
+    const modeChip = host.querySelector('[data-testid="ask-mode-chip"]') as HTMLElement | null;
+    expect(modeChip?.getAttribute("aria-label")).toBe("Antigravity");
+    const modeLabel = modeChip?.querySelector("span.hidden.sm\\:inline");
+    expect(modeLabel?.textContent).toBe("Antigravity");
     const strip = host.querySelector(".ask-summary-strip") as HTMLElement | null;
     expect(strip?.className).toContain("memento-scroll-fade-right");
     const projectChip = Array.from(host.querySelectorAll("span")).find(

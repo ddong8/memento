@@ -83,7 +83,7 @@ function AppShellInner({
         <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
       </ErrorBoundary>
       <div
-        className={`memento-main-pane transition-[margin-left] duration-200 ease-in-out ${collapsed ? "lg:ml-[84px]" : "lg:ml-60"} relative z-0 ${isAskRoute ? "h-full overflow-hidden" : isGroupedRoute ? "memento-grouped-main min-h-dvh" : ""}`}
+        className={`memento-main-pane transition-[margin-left] duration-200 ease-in-out ${collapsed ? "lg:ml-[84px]" : "lg:ml-60"} relative ${isAskRoute ? "h-full overflow-hidden" : isGroupedRoute ? "memento-grouped-main min-h-dvh" : ""}`}
       >
         <ErrorBoundary label="Header" variant="inline" className={isAskRoute ? "hidden" : "mx-3 mt-2"}>
           <Header onMenuToggle={() => setSidebarOpen((v) => !v)} className={isAskRoute ? "hidden" : "flex"} />

@@ -944,6 +944,7 @@ export default function ActiveRunsMonitor() {
       {showFloatingDock && (
         <div
           data-mobile-header-chip={isMobile && collapsed && !pathname?.startsWith("/ask") ? "1" : undefined}
+          data-active-runs-collapsed={collapsed ? "true" : "false"}
           className={`memento-active-runs-dock fixed ${collapsed && !docked ? "z-[25]" : "z-50"} pointer-events-none transition-[opacity,transform,width] duration-300 ease-out`}
           style={
             docked
@@ -951,7 +952,7 @@ export default function ActiveRunsMonitor() {
                 // matching the exact left/right edges of the devices & user cards below.
                 collapsed
                 ? sidebarCollapsed
-                  ? { left: 14, bottom: 152, width: 40 }
+                  ? { left: 22, bottom: 152, width: 40 }
                   : { left: 10, bottom: 152, width: 219 }
                 : { left: 10, bottom: 152, width: 390 }
               : isMobile

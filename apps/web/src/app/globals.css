@@ -1527,6 +1527,12 @@ html.memento-glass-tabbar .ask-footer-card {
   border-radius: 22px;
 }
 
+/* Hide collapsed floating active-runs pill whenever any modal/dialog/drawer overlay is active */
+html[data-overlay="1"] .memento-active-runs-dock[data-active-runs-collapsed="true"] {
+  opacity: 0;
+  pointer-events: none;
+}
+
 @media (max-width: 1023.98px) {
   body:has(.memento-fullscreen-panel) .memento-active-runs-dock {
     display: none;

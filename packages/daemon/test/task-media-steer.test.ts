@@ -101,6 +101,7 @@ describe("daemon mid-run media steer & multiline steering", () => {
       conversationId: convId,
       images: [PNG_1X1_DATA_URL],
       imageNames: ["image_steer_1.png"],
+      displayImages: ["/api/media/image/images/ab/steer_1.png"],
     });
 
     // Image was written to disk with exact decoded bytes
@@ -118,12 +119,17 @@ describe("daemon mid-run media steer & multiline steering", () => {
     expect(parsed.text).toContain("帮我看下这张报错截图");
     expect(parsed.display_text).toBe("帮我看下这张报错截图");
 
-    // Steer event & stdout echo use clean displayText without image system preamble
+    // Steer event & stdout echo use clean displayText without image system preamble, and include displayImages
     const steerEvents = sent
       .filter((m) => m.type === "agent_event")
       .map((m) => m.event as Record<string, unknown>);
     expect(steerEvents).toEqual([
-      expect.objectContaining({ kind: "steer", text: "帮我看下这张报错截图", status: "sent" }),
+      expect.objectContaining({
+        kind: "steer",
+        text: "帮我看下这张报错截图",
+        status: "sent",
+        images: ["/api/media/image/images/ab/steer_1.png"],
+      }),
     ]);
     const chunks = sent
       .filter((m) => m.type === "task_chunk" && m.stream === "stdout")
@@ -157,20 +163,26 @@ describe("daemon mid-run media steer & multiline steering", () => {
       "分析这个日志",
     ].join("\n");
 
+    const displayAtt = {
+      id: "a1",
+      name: "app.log",
+      mime: "text/plain",
+      size: 22,
+      kind: "text",
+      url: "/api/media/file/files/u/u1/ab/a1.log",
+    };
+
     runner.input("t-att", agentPrompt, undefined, {
       displayText: "分析这个日志",
       conversationId: convId,
       attachments: [
         {
-          id: "a1",
-          name: "app.log",
+          ...displayAtt,
           disk_name: "att_steer_1.log",
-          mime: "text/plain",
-          size: 22,
-          kind: "text",
           url: "/api/media/file/files/u/u1/ab/a1.log?exp=9999999999&sig=ok",
         },
       ],
+      displayAttachments: [displayAtt],
     });
 
     const written = await waitForStreamChunk(stdin);
@@ -184,7 +196,12 @@ describe("daemon mid-run media steer & multiline steering", () => {
       .filter((m) => m.type === "agent_event")
       .map((m) => m.event as Record<string, unknown>);
     expect(steerEvents).toEqual([
-      expect.objectContaining({ kind: "steer", text: "分析这个日志", status: "sent" }),
+      expect.objectContaining({
+        kind: "steer",
+        text: "分析这个日志",
+        status: "sent",
+        attachments: [displayAtt],
+      }),
     ]);
 
     // If sink closes while download is in flight, emit steer status:"late" and do not write

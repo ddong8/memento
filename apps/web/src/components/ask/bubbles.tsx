@@ -5,8 +5,9 @@ import {
   answeredQuestionEntries,
   type DeliveredFollowUpEntry,
   deliveredFollowUpEntries,
-  deliveredFollowUps,
   formatReplyForCopy,
+  isRedundantMediaFollowUpText,
+  type PendingFollowUpInput,
   splitReplyWithFollowUps,
 } from "@/lib/ask/followups";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
@@ -354,6 +355,275 @@ function areUserPropsEqual(prev: UserBubbleProps, next: UserBubbleProps) {
   return true;
 }
 
+const BubbleImagesGrid = memo(function BubbleImagesGrid({
+  images,
+  maxHeight = 280,
+  multiMaxWidth = 240,
+  marginBottom = 0,
+}: {
+  images: readonly string[];
+  maxHeight?: number;
+  multiMaxWidth?: number;
+  marginBottom?: number;
+}) {
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  if (!images.length) return null;
+
+  return (
+    <div
+      style={{
+        display: "flex",
+        flexWrap: "wrap",
+        gap: 8,
+        marginBottom,
+      }}
+    >
+      {images.map((imgUrl, idx) => (
+        <div
+          key={`${idx}-${imgUrl.slice(0, 48)}`}
+          className="group/img relative overflow-hidden rounded-xl border border-[var(--aurora-border)] shadow-sm cursor-zoom-in transition-[border-color,box-shadow,transform] duration-150 hover:border-[var(--aurora-accent)] hover:shadow-md hover:scale-[1.01]"
+          style={{
+            maxWidth: images.length === 1 ? "100%" : multiMaxWidth,
+            maxHeight,
+            background: "rgba(0,0,0,0.08)",
+          }}
+          onClick={(e) => {
+            e.stopPropagation();
+            setLightboxIndex(idx);
+          }}
+        >
+          <img
+            src={imgUrl}
+            alt={`Attachment ${idx + 1}`}
+            loading="lazy"
+            decoding="async"
+            style={{
+              display: "block",
+              maxWidth: "100%",
+              maxHeight,
+              objectFit: "contain",
+              borderRadius: 12,
+            }}
+          />
+          <div className="absolute inset-0 bg-black/20 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center text-white pointer-events-none">
+            <span className="p-2 rounded-full bg-black/70 shadow-md transform scale-90 group-hover/img:scale-100 transition-transform">
+              <Icon name="maximize" size={15} className="text-white" />
+            </span>
+          </div>
+        </div>
+      ))}
+
+      {lightboxIndex !== null && (
+        <ImageViewerModal
+          images={[...images]}
+          initialIndex={lightboxIndex}
+          isOpen={lightboxIndex !== null}
+          onClose={() => setLightboxIndex(null)}
+        />
+      )}
+    </div>
+  );
+});
+
+const BubbleAttachmentsList = memo(function BubbleAttachmentsList({
+  attachments,
+  marginBottom = 0,
+}: {
+  attachments: readonly ChatAttachment[];
+  marginBottom?: number;
+}) {
+  const inspector = useMediaInspector();
+  if (!attachments.length) return null;
+
+  return (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 6,
+        marginBottom,
+        maxWidth: "100%",
+      }}
+    >
+      {attachments.map((att, idx) => {
+        const vis = userAttachmentStyle(att.kind);
+        const sizeStr = formatAttachmentSize(att.size);
+        const href = resolveAttachmentHref(att.url);
+        const dlHref = downloadAttachmentHref(att);
+        const ext = (att.name || "").split(".").pop()?.toUpperCase() || "";
+        const mediaType = detectMediaType(att.name || att.url);
+        const canInspect = Boolean(
+          inspector &&
+            (mediaType !== "unknown" ||
+              att.kind === "audio" ||
+              att.kind === "video" ||
+              att.kind === "document" ||
+              att.kind === "text"),
+        );
+
+        return (
+          <div
+            key={att.id || `${att.url}_${idx}`}
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 6,
+              padding: "7px 10px",
+              borderRadius: 10,
+              background: "var(--aurora-surface-solid)",
+              border: "1px solid var(--aurora-border)",
+              maxWidth: "100%",
+              boxSizing: "border-box",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+              <div
+                style={{
+                  width: 30,
+                  height: 30,
+                  borderRadius: 8,
+                  background: vis.bg,
+                  color: vis.fg,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                }}
+              >
+                <Icon name={vis.icon} size={15} />
+              </div>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (canInspect && inspector) {
+                    inspector.openMediaByUrl(att.url, att.name);
+                  } else if (dlHref) {
+                    window.open(dlHref, "_blank", "noopener,noreferrer");
+                  }
+                }}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  textAlign: "left",
+                  border: "none",
+                  background: "transparent",
+                  padding: 0,
+                  cursor: "pointer",
+                }}
+                aria-label={canInspect ? `在工作台预览 ${att.name}` : `下载 ${att.name}`}
+              >
+                <div
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    color: "var(--aurora-fg1)",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                    lineHeight: 1.35,
+                  }}
+                >
+                  {att.name}
+                </div>
+                <div
+                  style={{
+                    fontSize: 11,
+                    color: "var(--aurora-fg3)",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    lineHeight: 1.3,
+                  }}
+                >
+                  <span>
+                    {vis.label}
+                    {ext && ext.length <= 6 ? ` · ${ext}` : ""}
+                  </span>
+                  {sizeStr && <span>· {sizeStr}</span>}
+                </div>
+              </button>
+              {canInspect && inspector && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    inspector.openMediaByUrl(att.url, att.name);
+                  }}
+                  aria-label="在工作台预览"
+                  className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-accent)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer shrink-0"
+                  style={{ border: "none", background: "transparent" }}
+                >
+                  <Icon name="eye" size={14} />
+                </button>
+              )}
+              {(dlHref || href) && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void import("@/lib/media-share").then(({ shareMediaFile }) =>
+                      shareMediaFile({
+                        url: dlHref || href,
+                        filename: att.name,
+                        mimeType: att.mime,
+                        title: att.name,
+                        preferWeChat: true,
+                      }),
+                    );
+                  }}
+                  aria-label="发给微信或分享文件"
+                  className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg text-[#07C160] hover:bg-[#07C160]/12 transition-colors cursor-pointer shrink-0"
+                  style={{ border: "none", background: "transparent" }}
+                >
+                  <SiWechat size={14} />
+                </button>
+              )}
+              {dlHref && (
+                <a
+                  href={dlHref}
+                  download={att.name}
+                  onClick={(e) => e.stopPropagation()}
+                  aria-label="下载原件"
+                  className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors shrink-0"
+                >
+                  <Icon name="download" size={14} />
+                </a>
+              )}
+            </div>
+            {att.kind === "audio" && href && (
+              <audio
+                controls
+                preload="metadata"
+                src={href}
+                onClick={(e) => e.stopPropagation()}
+                onPlay={() =>
+                  applyMediaSessionMetadata({
+                    title: att.name || "语音附件",
+                    playbackState: "playing",
+                  })
+                }
+                onPause={() =>
+                  applyMediaSessionMetadata({
+                    title: att.name || "语音附件",
+                    playbackState: "paused",
+                  })
+                }
+                style={{
+                  width: "100%",
+                  maxWidth: "100%",
+                  height: 32,
+                  display: "block",
+                }}
+              />
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+});
+
 export const UserBubble = memo(function UserBubble({
   content,
   images,
@@ -363,8 +633,6 @@ export const UserBubble = memo(function UserBubble({
 }: UserBubbleProps) {
   const displayContent = useMemo(() => cleanUserMessage(content), [content]);
   const [copied, setCopied] = useState(false);
-  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
-  const inspector = useMediaInspector();
   const timeInfo = formatTurnTimestamp(createdAt) || (displayContent ? { short: "刚刚", full: "提问时间已记录" } : null);
   const handleCopy = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -401,235 +669,10 @@ export const UserBubble = memo(function UserBubble({
         }}
       >
         {images && images.length > 0 && (
-          <div
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              gap: 8,
-              marginBottom: displayContent ? 4 : 0,
-            }}
-          >
-            {images.map((imgUrl, idx) => (
-              <div
-                key={idx}
-                className="group/img relative overflow-hidden rounded-xl border border-white/20 shadow-md cursor-zoom-in transition-[border-color,box-shadow,transform] duration-150 hover:border-[var(--aurora-accent)] hover:shadow-lg hover:scale-[1.01]"
-                style={{
-                  maxWidth: images.length === 1 ? "100%" : 240,
-                  maxHeight: 280,
-                  background: "rgba(0,0,0,0.25)",
-                }}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setLightboxIndex(idx);
-                }}
-              >
-                <img
-                  src={imgUrl}
-                  alt={`Attachment ${idx + 1}`}
-                  loading="lazy"
-                  decoding="async"
-                  style={{
-                    display: "block",
-                    maxWidth: "100%",
-                    maxHeight: 280,
-                    objectFit: "contain",
-                    borderRadius: 12,
-                  }}
-                />
-                <div className="absolute inset-0 bg-black/25 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center text-white pointer-events-none">
-                  <span className="p-2 rounded-full bg-black/75 shadow-md transform scale-90 group-hover/img:scale-100 transition-transform">
-                    <Icon name="maximize" size={16} className="text-white" />
-                  </span>
-                </div>
-              </div>
-            ))}
-
-            {lightboxIndex !== null && (
-              <ImageViewerModal
-                images={images}
-                initialIndex={lightboxIndex}
-                isOpen={lightboxIndex !== null}
-                onClose={() => setLightboxIndex(null)}
-              />
-            )}
-          </div>
+          <BubbleImagesGrid images={images} marginBottom={displayContent || attachments?.length ? 4 : 0} />
         )}
         {attachments && attachments.length > 0 && (
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: 6,
-              marginBottom: displayContent ? 4 : 0,
-              maxWidth: "100%",
-            }}
-          >
-            {attachments.map((att, idx) => {
-              const vis = userAttachmentStyle(att.kind);
-              const sizeStr = formatAttachmentSize(att.size);
-              const href = resolveAttachmentHref(att.url);
-              const dlHref = downloadAttachmentHref(att);
-              const ext = (att.name || "").split(".").pop()?.toUpperCase() || "";
-              const mediaType = detectMediaType(att.name || att.url);
-              const canInspect = Boolean(inspector && (mediaType !== "unknown" || att.kind === "audio" || att.kind === "video" || att.kind === "document" || att.kind === "text"));
-
-              return (
-                <div
-                  key={att.id || `${att.url}_${idx}`}
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 6,
-                    padding: "7px 10px",
-                    borderRadius: 10,
-                    background: "var(--aurora-surface-solid)",
-                    border: "1px solid var(--aurora-border)",
-                    maxWidth: "100%",
-                    boxSizing: "border-box",
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-                    <div
-                      style={{
-                        width: 30,
-                        height: 30,
-                        borderRadius: 8,
-                        background: vis.bg,
-                        color: vis.fg,
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        flexShrink: 0,
-                      }}
-                    >
-                      <Icon name={vis.icon} size={15} />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (canInspect && inspector) {
-                          inspector.openMediaByUrl(att.url, att.name);
-                        } else if (dlHref) {
-                          window.open(dlHref, "_blank", "noopener,noreferrer");
-                        }
-                      }}
-                      style={{
-                        flex: 1,
-                        minWidth: 0,
-                        textAlign: "left",
-                        border: "none",
-                        background: "transparent",
-                        padding: 0,
-                        cursor: "pointer",
-                      }}
-                      aria-label={canInspect ? `在工作台预览 ${att.name}` : `下载 ${att.name}`}
-                    >
-                      <div
-                        style={{
-                          fontSize: 12.5,
-                          fontWeight: 600,
-                          color: "var(--aurora-fg1)",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                          lineHeight: 1.35,
-                        }}
-                      >
-                        {att.name}
-                      </div>
-                      <div
-                        style={{
-                          fontSize: 11,
-                          color: "var(--aurora-fg3)",
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 6,
-                          lineHeight: 1.3,
-                        }}
-                      >
-                        <span>{vis.label}{ext && ext.length <= 6 ? ` · ${ext}` : ""}</span>
-                        {sizeStr && <span>· {sizeStr}</span>}
-                      </div>
-                    </button>
-                    {canInspect && inspector && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          inspector.openMediaByUrl(att.url, att.name);
-                        }}
-                        aria-label="在工作台预览"
-                        className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-accent)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer shrink-0"
-                        style={{ border: "none", background: "transparent" }}
-                      >
-                        <Icon name="eye" size={14} />
-                      </button>
-                    )}
-                    {(dlHref || href) && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void import("@/lib/media-share").then(({ shareMediaFile }) =>
-                            shareMediaFile({
-                              url: dlHref || href,
-                              filename: att.name,
-                              mimeType: att.mime,
-                              title: att.name,
-                              preferWeChat: true,
-                            }),
-                          );
-                        }}
-                        aria-label="发给微信或分享文件"
-                        className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg text-[#07C160] hover:bg-[#07C160]/12 transition-colors cursor-pointer shrink-0"
-                        style={{ border: "none", background: "transparent" }}
-                      >
-                        <SiWechat size={14} />
-                      </button>
-                    )}
-                    {dlHref && (
-                      <a
-                        href={dlHref}
-                        download={att.name}
-                        onClick={(e) => e.stopPropagation()}
-                        aria-label="下载原件"
-                        className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors shrink-0"
-                      >
-                        <Icon name="download" size={14} />
-                      </a>
-                    )}
-                  </div>
-                  {att.kind === "audio" && href && (
-                    <audio
-                      controls
-                      preload="metadata"
-                      src={href}
-                      onClick={(e) => e.stopPropagation()}
-                      onPlay={() =>
-                        applyMediaSessionMetadata({
-                          title: att.name || "语音附件",
-                          playbackState: "playing",
-                        })
-                      }
-                      onPause={() =>
-                        applyMediaSessionMetadata({
-                          title: att.name || "语音附件",
-                          playbackState: "paused",
-                        })
-                      }
-                      style={{
-                        width: "100%",
-                        maxWidth: "100%",
-                        height: 32,
-                        display: "block",
-                      }}
-                    />
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          <BubbleAttachmentsList attachments={attachments} marginBottom={displayContent ? 4 : 0} />
         )}
         {displayContent && (
           <div
@@ -686,16 +729,23 @@ const FollowUpBubble = memo(function FollowUpBubble({
   at,
   role = "followup",
   awaitingReply = false,
+  images,
+  attachments,
   isZh,
 }: {
   text: string;
   at?: string;
   role?: "followup" | "answer";
   awaitingReply?: boolean;
+  images?: readonly string[];
+  attachments?: readonly ChatAttachment[];
   isZh: boolean;
 }) {
   const [copied, setCopied] = useState(false);
   const timeInfo = at ? formatTurnTimestamp(at) : null;
+  const hasImages = Boolean(images && images.length > 0);
+  const hasAttachments = Boolean(attachments && attachments.length > 0);
+  const showText = !isRedundantMediaFollowUpText(text, images, attachments);
   const label = role === "answer"
     ? (isZh ? "回复" : "Reply")
     : awaitingReply
@@ -733,17 +783,33 @@ const FollowUpBubble = memo(function FollowUpBubble({
           overflowWrap: "anywhere",
           display: "flex",
           flexDirection: "column",
-          gap: 4,
+          gap: 5,
           userSelect: "text",
           WebkitUserSelect: "text",
         }}
       >
-        <div
-          className="max-w-none w-full min-w-0 select-text"
-          style={{ color: "var(--aurora-fg1)", fontSize: 14, lineHeight: 1.65, whiteSpace: "normal" }}
-        >
-          <MarkdownViewer content={text} />
-        </div>
+        {hasImages && (
+          <BubbleImagesGrid
+            images={images!}
+            maxHeight={220}
+            multiMaxWidth={210}
+            marginBottom={showText || hasAttachments ? 2 : 0}
+          />
+        )}
+        {hasAttachments && (
+          <BubbleAttachmentsList
+            attachments={attachments!}
+            marginBottom={showText ? 2 : 0}
+          />
+        )}
+        {showText && (
+          <div
+            className="max-w-none w-full min-w-0 select-text"
+            style={{ color: "var(--aurora-fg1)", fontSize: 14, lineHeight: 1.65, whiteSpace: "normal" }}
+          >
+            <MarkdownViewer content={text} />
+          </div>
+        )}
         <div
           className="flex items-center justify-end gap-1 select-none"
           style={{
@@ -780,14 +846,16 @@ const FollowUpBubble = memo(function FollowUpBubble({
               </span>
             </>
           )}
-          <button
-            type="button"
-            onClick={handleCopy}
-            className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center opacity-60 group-hover/followup:opacity-100 focus:opacity-100 transition-opacity text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] rounded-lg hover:bg-white/10 select-none shrink-0 cursor-pointer"
-            aria-label={isZh ? "复制追问" : "Copy follow-up"}
-          >
-            <Icon name={copied ? "check" : "copy"} size={12.5} style={{ color: copied ? "var(--aurora-success)" : undefined }} />
-          </button>
+          {showText && (
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center opacity-60 group-hover/followup:opacity-100 focus:opacity-100 transition-opacity text-[var(--aurora-fg3)] hover:text-[var(--aurora-fg1)] rounded-lg hover:bg-white/10 select-none shrink-0 cursor-pointer"
+              aria-label={isZh ? "复制追问" : "Copy follow-up"}
+            >
+              <Icon name={copied ? "check" : "copy"} size={12.5} style={{ color: copied ? "var(--aurora-success)" : undefined }} />
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -860,6 +928,9 @@ const LegacyFollowUpsCard = memo(function LegacyFollowUpsCard({
         <div className="flex flex-col">
           {items.map((item, idx) => {
             const timeInfo = item.at ? formatTurnTimestamp(item.at) : null;
+            const hasImages = Boolean(item.images && item.images.length > 0);
+            const hasAttachments = Boolean(item.attachments && item.attachments.length > 0);
+            const showText = !isRedundantMediaFollowUpText(item.text, item.images, item.attachments);
             return (
               <div
                 key={`${idx}-${item.text.slice(0, 24)}`}
@@ -885,7 +956,7 @@ const LegacyFollowUpsCard = memo(function LegacyFollowUpsCard({
                   {idx + 1})
                 </span>
                 <div
-                  className="max-w-none select-text"
+                  className="max-w-none select-text flex flex-col gap-1.5"
                   style={{
                     flex: 1,
                     minWidth: 0,
@@ -896,7 +967,9 @@ const LegacyFollowUpsCard = memo(function LegacyFollowUpsCard({
                     overflowWrap: "anywhere",
                   }}
                 >
-                  <MarkdownViewer content={item.text} />
+                  {hasImages && <BubbleImagesGrid images={item.images!} maxHeight={160} multiMaxWidth={180} />}
+                  {hasAttachments && <BubbleAttachmentsList attachments={item.attachments!} />}
+                  {showText && <MarkdownViewer content={item.text} />}
                 </div>
                 {timeInfo && (
                   <span
@@ -934,7 +1007,7 @@ export interface AssistantBubbleProps {
   onRetry?: () => void;
   onShareTurn?: (index: number) => void;
   /** Follow-ups the running agent was given whose steer event hasn't come in yet (the live turn only). */
-  pendingFollowUps?: readonly string[];
+  pendingFollowUps?: readonly PendingFollowUpInput[];
   t: Translations;
 }
 
@@ -977,8 +1050,7 @@ export const AssistantBubble = memo(function AssistantBubble({
   pendingFollowUps,
   t,
 }: AssistantBubbleProps) {
-  const followUpTexts = useMemo(() => deliveredFollowUps(turn, pendingFollowUps), [turn, pendingFollowUps]);
-  const followUpEntries = useMemo(() => deliveredFollowUpEntries(turn, followUpTexts), [turn, followUpTexts]);
+  const followUpEntries = useMemo(() => deliveredFollowUpEntries(turn, pendingFollowUps), [turn, pendingFollowUps]);
   const answeredEntries = useMemo(() => answeredQuestionEntries(turn), [turn]);
   const liveAgentStdout = useMemo(() => {
     if (turn.content && turn.content.trim().length > 0) return "";
@@ -1186,6 +1258,8 @@ export const AssistantBubble = memo(function AssistantBubble({
                   text={seg.text}
                   at={seg.at}
                   role={seg.role}
+                  images={seg.images}
+                  attachments={seg.attachments}
                   awaitingReply={awaitingReply}
                   isZh={isZh}
                 />
@@ -1276,6 +1350,8 @@ export const AssistantBubble = memo(function AssistantBubble({
                 text={entry.text}
                 at={entry.at}
                 role={entry.role}
+                images={entry.images}
+                attachments={entry.attachments}
                 awaitingReply={isCurrentlyStreaming}
                 isZh={isZh}
               />

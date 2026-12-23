@@ -33,6 +33,8 @@ export interface SendInputMediaOptions {
   images?: string[];
   imageNames?: string[];
   attachments?: unknown[];
+  displayImages?: string[];
+  displayAttachments?: unknown[];
 }
 
 function encodeSendInputMedia(media?: SendInputMediaOptions | null): Record<string, unknown> {
@@ -43,6 +45,10 @@ function encodeSendInputMedia(media?: SendInputMediaOptions | null): Record<stri
   if (Array.isArray(media.images) && media.images.length > 0) extra.images = media.images;
   if (Array.isArray(media.imageNames) && media.imageNames.length > 0) extra.image_names = media.imageNames;
   if (Array.isArray(media.attachments) && media.attachments.length > 0) extra.attachments = media.attachments;
+  if (Array.isArray(media.displayImages) && media.displayImages.length > 0) extra.display_images = media.displayImages;
+  if (Array.isArray(media.displayAttachments) && media.displayAttachments.length > 0) {
+    extra.display_attachments = media.displayAttachments;
+  }
   return extra;
 }
 
@@ -52,12 +58,16 @@ function decodeSendInputMedia(p: Record<string, unknown>): SendInputMediaOptions
   const images = Array.isArray(p.images) ? p.images.map(String).filter(Boolean) : undefined;
   const imageNames = Array.isArray(p.image_names) ? p.image_names.map(String) : undefined;
   const attachments = Array.isArray(p.attachments) ? p.attachments : undefined;
+  const displayImages = Array.isArray(p.display_images) ? p.display_images.map(String).filter(Boolean) : undefined;
+  const displayAttachments = Array.isArray(p.display_attachments) ? p.display_attachments : undefined;
   if (
     displayText === undefined &&
     conversationId === undefined &&
     !(images && images.length > 0) &&
     !(imageNames && imageNames.length > 0) &&
-    !(attachments && attachments.length > 0)
+    !(attachments && attachments.length > 0) &&
+    !(displayImages && displayImages.length > 0) &&
+    !(displayAttachments && displayAttachments.length > 0)
   ) {
     return undefined;
   }
@@ -67,6 +77,8 @@ function decodeSendInputMedia(p: Record<string, unknown>): SendInputMediaOptions
     ...(images && images.length > 0 ? { images } : {}),
     ...(imageNames && imageNames.length > 0 ? { imageNames } : {}),
     ...(attachments && attachments.length > 0 ? { attachments } : {}),
+    ...(displayImages && displayImages.length > 0 ? { displayImages } : {}),
+    ...(displayAttachments && displayAttachments.length > 0 ? { displayAttachments } : {}),
   };
 }
 

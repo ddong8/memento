@@ -89,6 +89,8 @@ export interface TaskInputMediaOptions {
   images?: string[];
   imageNames?: string[];
   attachments?: unknown[];
+  displayImages?: string[];
+  displayAttachments?: unknown[];
 }
 
 export class TaskRunner {
@@ -309,16 +311,23 @@ export class TaskRunner {
     const displayText = media?.displayText || text;
     const hasImages = Boolean(media?.images?.length);
     const hasAttachments = Boolean(media?.attachments?.length);
+    const displayMedia =
+      media?.displayImages?.length || media?.displayAttachments?.length
+        ? {
+            ...(media.displayImages?.length ? { images: media.displayImages } : {}),
+            ...(media.displayAttachments?.length ? { attachments: media.displayAttachments } : {}),
+          }
+        : undefined;
     if (!hasImages && !hasAttachments) {
       if (this.answerers.get(taskId)?.(questionId, text)) return this.echoInput(taskId, displayText);
     }
     if (this.noSteerTasks.has(taskId)) {
-      this.emitEvent(taskId, { kind: "steer", text: displayText, status: "unsupported" });
+      this.emitEvent(taskId, { kind: "steer", text: displayText, status: "unsupported", ...displayMedia });
       return;
     }
     const sink = this.steerInputs.get(taskId) ?? this.running.get(taskId)?.stdin;
     if (!sink?.writable) {
-      this.emitEvent(taskId, { kind: "steer", text: displayText, status: "late" });
+      this.emitEvent(taskId, { kind: "steer", text: displayText, status: "late", ...displayMedia });
       return;
     }
     const convId = media?.conversationId || taskId;
@@ -351,15 +360,15 @@ export class TaskRunner {
           }
           const liveSink = this.steerInputs.get(taskId) ?? this.running.get(taskId)?.stdin;
           if (!liveSink?.writable) {
-            this.emitEvent(taskId, { kind: "steer", text: displayText, status: "late" });
+            this.emitEvent(taskId, { kind: "steer", text: displayText, status: "late", ...displayMedia });
             return;
           }
-          this.writeSteerInput(taskId, liveSink, finalText, displayText, questionId);
+          this.writeSteerInput(taskId, liveSink, finalText, displayText, questionId, displayMedia);
         })
         .catch((err) => {
           if (this.cancelledTasks.has(taskId)) return;
           this.log(`Failed to materialize mid-run steer attachments for ${taskId}: ${err instanceof Error ? err.message : String(err)}`);
-          this.emitEvent(taskId, { kind: "steer", text: displayText, status: "late" });
+          this.emitEvent(taskId, { kind: "steer", text: displayText, status: "late", ...displayMedia });
         });
       return;
     }
@@ -367,7 +376,7 @@ export class TaskRunner {
     if (hasImages && this.answerers.get(taskId)?.(questionId, textAfterImages)) {
       return this.echoInput(taskId, displayText);
     }
-    this.writeSteerInput(taskId, sink, textAfterImages, displayText, questionId);
+    this.writeSteerInput(taskId, sink, textAfterImages, displayText, questionId, displayMedia);
   }
 
   private writeSteerInput(
@@ -376,10 +385,11 @@ export class TaskRunner {
     finalText: string,
     displayText: string,
     questionId?: string,
+    displayMedia?: { images?: string[]; attachments?: unknown[] },
   ): void {
     if (this.cancelledTasks.has(taskId)) return;
     if (!sink.writable) {
-      this.emitEvent(taskId, { kind: "steer", text: displayText, status: "late" });
+      this.emitEvent(taskId, { kind: "steer", text: displayText, status: "late", ...displayMedia });
       return;
     }
     const waiting = this.eventLogs
@@ -403,7 +413,7 @@ export class TaskRunner {
       }
       sink.write(wireLine);
       if (waiting?.id) this.emitEvent(taskId, { kind: "question", id: waiting.id, status: "answered", answer: displayText });
-      this.emitEvent(taskId, { kind: "steer", text: displayText, status: "sent" });
+      this.emitEvent(taskId, { kind: "steer", text: displayText, status: "sent", ...displayMedia });
     }
     this.echoInput(taskId, displayText);
   }

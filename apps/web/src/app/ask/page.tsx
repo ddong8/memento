@@ -192,6 +192,7 @@ function AskPageContent() {
   const {
     followUps,
     waitingFollowUps,
+    sentFollowUps,
     sentFollowUpTexts,
     followUpsRef,
     flushingFollowUpsRef,
@@ -1061,6 +1062,7 @@ function AskPageContent() {
           setVisibleTailCount={setVisibleTailCount}
           streaming={streaming}
           isReconnecting={isReconnecting}
+          sentFollowUps={sentFollowUps}
           sentFollowUpTexts={sentFollowUpTexts}
           quotasData={quotasData}
           currentModelQuota={currentModelQuota}

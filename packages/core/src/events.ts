@@ -46,7 +46,21 @@ export type TaskEvent = { at?: string } & (
   /** Claude Code summarized the context so far: auto at the compact window, or a /compact */
   | { kind: "compact"; trigger?: string; pre_tokens?: number }
   /** A follow-up the user sent to a running task: sent/delivered, queued for next turn, too late, or not supported by that agent. */
-  | { kind: "steer"; text: string; status: "sent" | "queued" | "delivered" | "late" | "unsupported" }
+  | {
+      kind: "steer";
+      text: string;
+      status: "sent" | "queued" | "delivered" | "late" | "unsupported";
+      images?: string[];
+      attachments?: Array<{
+        id?: string;
+        name?: string;
+        mime?: string | null;
+        size?: number;
+        kind?: string;
+        url: string;
+        local_path?: string | null;
+      }>;
+    }
   /** The background tasks (shells, subagents) still running, the whole list each time it changes; the run lasts until they end */
   | { kind: "background"; tasks: Array<{ id: string; description?: string }> }
   | {

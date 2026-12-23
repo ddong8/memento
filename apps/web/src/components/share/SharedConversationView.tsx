@@ -5,6 +5,13 @@ import { BrandMark } from "@/components/aurora/BrandMark";
 import { Icon } from "@/components/aurora/Icon";
 import { MementoMark } from "@/components/aurora/MementoMark";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
+import {
+  answeredQuestionEntries,
+  deliveredFollowUpEntries,
+  isRedundantMediaFollowUpText,
+  splitReplyWithFollowUps,
+} from "@/lib/ask/followups";
+import type { Turn } from "@/lib/ask/turns";
 import { fmt, useI18n } from "@/lib/i18n";
 import {
   buildConversationOutline,
@@ -448,6 +455,16 @@ function ConversationEditorialBlock({
             );
           }
 
+          const turnAsAsk = turn as unknown as Turn;
+          const followUpEntries = deliveredFollowUpEntries(turnAsAsk);
+          const answeredEntries = answeredQuestionEntries(turnAsAsk);
+          const hasFollowUpFlow =
+            followUpEntries.length > 0 || (typeof turn.content === "string" && turn.content.includes("[输入]"));
+          const splitResult = hasFollowUpFlow
+            ? splitReplyWithFollowUps(turn.content || "", followUpEntries, answeredEntries)
+            : null;
+          const isZh = locale.startsWith("zh");
+
           return (
             <div
               key={idx}
@@ -496,10 +513,78 @@ function ConversationEditorialBlock({
               <SharedImagesGrid images={turn.images} onOpenImage={onOpenImage} />
               <SharedAttachmentsList attachments={turn.attachments} />
 
-              {turn.content && turn.content.trim() && (
-                <div className="memento-share-prose min-w-0 text-[15px] sm:text-[15.5px] leading-[1.76] text-[var(--aurora-fg1)] overflow-x-clip">
-                  <MarkdownViewer content={turn.content} inheritFontSize />
+              {splitResult ? (
+                <div className="space-y-4">
+                  {splitResult.segments.map((seg, segIdx) => {
+                    if (seg.kind === "markdown") {
+                      return (
+                        <div
+                          key={`md-${segIdx}`}
+                          className="memento-share-prose min-w-0 text-[15px] sm:text-[15.5px] leading-[1.76] text-[var(--aurora-fg1)] overflow-x-clip"
+                        >
+                          <MarkdownViewer content={seg.text} inheritFontSize />
+                        </div>
+                      );
+                    }
+                    const showFollowUpText = !isRedundantMediaFollowUpText(seg.text, seg.images, seg.attachments);
+                    const fuTime = seg.at ? formatTimeReadable(seg.at, locale) : null;
+                    return (
+                      <div
+                        key={`fu-${segIdx}`}
+                        className="rounded-xl bg-[var(--aurora-bg-grouped)] border border-[var(--aurora-border)] px-3.5 py-3 min-w-0"
+                      >
+                        <div className="flex items-center gap-2 text-[12px] text-[var(--aurora-fg3)] mb-2 [font-variant-numeric:tabular-nums]">
+                          <span className="font-medium text-[var(--aurora-fg2)]">
+                            {seg.role === "answer" ? (isZh ? "回复" : "Reply") : (isZh ? "中途追问" : "Follow-up")}
+                          </span>
+                          {fuTime && <span>{fuTime}</span>}
+                        </div>
+                        <SharedImagesGrid images={seg.images} onOpenImage={onOpenImage} />
+                        <SharedAttachmentsList attachments={seg.attachments} />
+                        {showFollowUpText && (
+                          <div className="memento-share-prose min-w-0 text-[14.5px] leading-[1.7] text-[var(--aurora-fg1)] break-words">
+                            <MarkdownViewer content={seg.text} compactText={true} inheritFontSize />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {splitResult.trailingFollowUps.length > 0 && (
+                    <div className="space-y-2.5 pt-2">
+                      {splitResult.trailingFollowUps.map((entry, fIdx) => {
+                        const showFollowUpText = !isRedundantMediaFollowUpText(entry.text, entry.images, entry.attachments);
+                        const fuTime = entry.at ? formatTimeReadable(entry.at, locale) : null;
+                        return (
+                          <div
+                            key={`trail-${fIdx}`}
+                            className="rounded-xl bg-[var(--aurora-bg-grouped)] border border-[var(--aurora-border)] px-3.5 py-3 min-w-0"
+                          >
+                            <div className="flex items-center gap-2 text-[12px] text-[var(--aurora-fg3)] mb-2 [font-variant-numeric:tabular-nums]">
+                              <span className="font-medium text-[var(--aurora-fg2)]">
+                                {isZh ? "中途追问" : "Follow-up"}
+                              </span>
+                              {fuTime && <span>{fuTime}</span>}
+                            </div>
+                            <SharedImagesGrid images={entry.images} onOpenImage={onOpenImage} />
+                            <SharedAttachmentsList attachments={entry.attachments} />
+                            {showFollowUpText && (
+                              <div className="memento-share-prose min-w-0 text-[14.5px] leading-[1.7] text-[var(--aurora-fg1)] break-words">
+                                <MarkdownViewer content={entry.text} compactText={true} inheritFontSize />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
+              ) : (
+                turn.content &&
+                turn.content.trim() && (
+                  <div className="memento-share-prose min-w-0 text-[15px] sm:text-[15.5px] leading-[1.76] text-[var(--aurora-fg1)] overflow-x-clip">
+                    <MarkdownViewer content={turn.content} inheritFontSize />
+                  </div>
+                )
               )}
 
               {sources.length > 0 && (

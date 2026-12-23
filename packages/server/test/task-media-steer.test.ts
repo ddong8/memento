@@ -14,10 +14,13 @@ import { deviceTasks, machines, users } from "../src/db/pulled/schema";
 import { errorResponse } from "../src/http";
 import { taskRoutes } from "../src/routes/tasks";
 import { popFollowups } from "../src/services/ask-followups";
+import { compactToolCallForStorage, sanitizeTurnsForResponse } from "../src/services/ask-store";
 import { loadChatAttachment, storeUploadedAttachment } from "../src/services/chat-attachments";
 import { loadChatImage } from "../src/services/chat-images";
 import type { Cluster } from "../src/services/cluster";
 import { clearDeviceReportsForTests, recordOwner, setDeviceCapabilities } from "../src/services/device-reports";
+import { clearSteerMediaForTests, enrichFinishedSteerEvents, enrichLiveSteerEvent, rememberSteerMedia } from "../src/services/steer-media";
+import { slimHistoricalToolCall } from "../src/services/turn-slim";
 import { DeviceConnectionManager, wsManager, type WsLike } from "../src/services/ws-manager";
 
 const SECRET = "task-media-steer-test-secret-32-chars-minimum";
@@ -143,6 +146,7 @@ describe("POST /api/tasks/:task_id/input media steer & wsManager transport", () 
 
   afterEach(async () => {
     clearDeviceReportsForTests();
+    clearSteerMediaForTests();
     tasksById.clear();
     machinesList.length = 0;
     for (const dev of wsManager.connectedIds()) {
@@ -202,7 +206,17 @@ describe("POST /api/tasks/:task_id/input media steer & wsManager transport", () 
     });
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true });
+    const body1 = (await res.json()) as {
+      ok: boolean;
+      images?: string[];
+      attachments?: Array<{ url: string; name: string }>;
+    };
+    expect(body1.ok).toBe(true);
+    expect(body1.images).toHaveLength(1);
+    expect(body1.images![0]).toMatch(/^\/api\/media\/image\/.+\?exp=\d+&sig=[a-f0-9]+$/);
+    expect(body1.attachments).toHaveLength(1);
+    expect(body1.attachments![0]!.name).toBe("错误日志.txt");
+    expect(body1.attachments![0]!.url).toMatch(/^\/api\/media\/file\/.+\?exp=\d+&sig=[a-f0-9]+$/);
     expect(sent).toHaveLength(1);
 
     const frame = sent[0]!;
@@ -212,6 +226,10 @@ describe("POST /api/tasks/:task_id/input media steer & wsManager transport", () 
     expect(frame.conversation_id).toBe(convId);
     expect(Array.isArray(frame.images)).toBe(true);
     expect((frame.images as string[])[0]).toBe(PNG_1X1_DATA_URL);
+    expect(Array.isArray(frame.display_images)).toBe(true);
+    expect((frame.display_images as string[])[0]).toMatch(/^\/api\/media\/image\/[^?]+$/);
+    expect(Array.isArray(frame.display_attachments)).toBe(true);
+    expect(((frame.display_attachments as Array<{ url: string }>)[0]!).url).toMatch(/^\/api\/media\/file\/[^?]+$/);
     expect(Array.isArray(frame.image_names)).toBe(true);
     const imgName = (frame.image_names as string[])[0]!;
     expect(imgName).toMatch(/^image_[a-f0-9]+_1\.png$/);
@@ -285,7 +303,15 @@ describe("POST /api/tasks/:task_id/input media steer & wsManager transport", () 
     });
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true });
+    const body2 = (await res.json()) as {
+      ok: boolean;
+      images?: string[];
+      attachments?: Array<{ url: string; name: string }>;
+    };
+    expect(body2.ok).toBe(true);
+    expect(body2.images).toHaveLength(2);
+    expect(body2.attachments).toHaveLength(1);
+    expect(body2.attachments![0]!.name).toBe("report.pdf");
     expect(sent).toHaveLength(1);
     expect(sent[0]!.display_text).toBe("[图片 ×2] [附件: report.pdf]");
     // Falls back to taskId when conversation_id is absent
@@ -502,5 +528,119 @@ describe("POST /api/tasks/:task_id/input media steer & wsManager transport", () 
       task_id: "task-rpc-2",
       input: "纯文本追问",
     });
+
+    // Display media fields also traverse ws.send_input RPC cleanly
+    const okDisplay = await podA.sendInput("dev-remote", "task-rpc-3", "带展示媒体", null, {
+      displayText: "带展示媒体",
+      displayImages: ["/api/media/image/images/ab/cd.png"],
+      displayAttachments: [{ id: "a1", name: "a.txt", url: "/api/media/file/files/u/u1/ab/a1.txt" }],
+    });
+    expect(okDisplay).toBe(true);
+    expect(sent[2]).toEqual({
+      type: "task_input",
+      task_id: "task-rpc-3",
+      input: "带展示媒体",
+      display_text: "带展示媒体",
+      display_images: ["/api/media/image/images/ab/cd.png"],
+      display_attachments: [{ id: "a1", name: "a.txt", url: "/api/media/file/files/u/u1/ab/a1.txt" }],
+    });
+  });
+
+  it("enriches legacy daemon steer events, strips signatures on storage, re-signs on read, and preserves steer media during slimming", async () => {
+    const taskId = "99999999-9999-4999-8999-999999999999";
+    const img1 = "/api/media/image/images/aa/first.png";
+    const img2 = "/api/media/image/images/bb/second.png";
+    const att1 = {
+      id: "att-1",
+      name: "trace.log",
+      mime: "text/plain",
+      size: 128,
+      kind: "text" as const,
+      url: "/api/media/file/files/u/u1/aa/trace.log",
+    };
+
+    await rememberSteerMedia(taskId, {
+      text: "[图片]",
+      images: [`${img1}?exp=1&sig=old`],
+    });
+    await rememberSteerMedia(taskId, {
+      text: "[图片]",
+      images: [img2],
+      attachments: [{ ...att1, url: `${att1.url}?exp=1&sig=old` }],
+    });
+
+    // Live legacy daemon events (without images/attachments) match in FIFO order
+    const live1 = await enrichLiveSteerEvent(taskId, { kind: "steer", status: "sent", text: "[图片]", at: "2026-12-23T10:00:00Z" });
+    expect(live1.images).toEqual([img1]);
+    const live2 = await enrichLiveSteerEvent(taskId, { kind: "steer", status: "sent", text: "[图片]", at: "2026-12-23T10:01:00Z" });
+    expect(live2.images).toEqual([img2]);
+    expect(live2.attachments).toEqual([att1]);
+
+    // Finished legacy daemon event log also gets enriched deterministically
+    const rawFinished = [
+      { kind: "tool", id: "t1", name: "Read", status: "done" },
+      { kind: "steer", status: "sent", text: "[图片]", at: "2026-12-23T10:00:00Z" },
+      { kind: "steer", status: "sent", text: "[图片]", at: "2026-12-23T10:01:00Z" },
+    ];
+    const enrichedFinished = (await enrichFinishedSteerEvents(taskId, rawFinished, { cleanup: true })) as Array<Record<string, unknown>>;
+    expect(enrichedFinished[1]!.images).toEqual([img1]);
+    expect(enrichedFinished[2]!.images).toEqual([img2]);
+    expect(enrichedFinished[2]!.attachments).toEqual([att1]);
+
+    // compactToolCallForStorage strips transient signatures before DB write
+    const compacted = compactToolCallForStorage({
+      id: "call-1",
+      name: "run_on_device",
+      args: { action: "agent" },
+      result: {
+        status: "succeeded",
+        events: [
+          {
+            kind: "steer",
+            status: "sent",
+            text: "看下截图",
+            images: [`${img1}?exp=999&sig=deadbeef`],
+            attachments: [{ ...att1, url: `${att1.url}?exp=999&sig=deadbeef` }],
+          },
+        ],
+      },
+    });
+    const compactedEv = ((compacted.result as Record<string, unknown>).events as Array<Record<string, unknown>>)[0]!;
+    expect(compactedEv.images).toEqual([img1]);
+    expect((compactedEv.attachments as Array<{ url: string }>)[0]!.url).toBe(att1.url);
+
+    // slimHistoricalToolCall preserves early steer events even when >60 tool events follow
+    const manyEvents: Array<Record<string, unknown>> = [
+      { kind: "steer", status: "sent", text: "早期追问带图", images: [img1], attachments: [att1] },
+      ...Array.from({ length: 75 }, (_, i) => ({ kind: "tool", id: `tool-${i}`, name: "Read", status: "done" })),
+    ];
+    const slimmed = slimHistoricalToolCall(
+      { id: "call-old", name: "run_on_device", result: { status: "succeeded", events: manyEvents } },
+      "final answer",
+    );
+    const slimEvents = (slimmed.result as Record<string, unknown>).events as Array<Record<string, unknown>>;
+    expect(slimEvents.some((e) => e.kind === "steer" && e.text === "早期追问带图")).toBe(true);
+    const keptSteer = slimEvents.find((e) => e.kind === "steer")!;
+    expect(keptSteer.images).toEqual([img1]);
+    expect(keptSteer.attachments).toEqual([att1]);
+
+    // sanitizeTurnsForResponse re-signs steer images & attachments for API reads (both recent and slimmed turns)
+    const turns = sanitizeTurnsForResponse(
+      [
+        {
+          role: "assistant",
+          content: "完成",
+          toolCalls: [slimmed],
+        },
+      ],
+      SECRET,
+      { slimOlder: true, offset: 0, totalTurns: 20 },
+    );
+    const signedEvents = ((turns[0]!.toolCalls![0] as Record<string, unknown>).result as Record<string, unknown>).events as Array<Record<string, unknown>>;
+    const signedSteer = signedEvents.find((e) => e.kind === "steer")!;
+    expect((signedSteer.images as string[])[0]).toMatch(/^\/api\/media\/image\/images\/aa\/first\.png\?exp=\d+&sig=[a-f0-9]+$/);
+    expect(((signedSteer.attachments as Array<{ url: string }>)[0]!).url).toMatch(
+      /^\/api\/media\/file\/files\/u\/u1\/aa\/trace\.log\?exp=\d+&sig=[a-f0-9]+$/,
+    );
   });
 });

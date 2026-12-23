@@ -53,8 +53,11 @@ export function slimHistoricalToolCall(tc: Record<string, unknown>, turnContent:
   const ensureRes = () => (nextRes ??= { ...r });
 
   if (Array.isArray(r.events) && r.events.length > 0) {
-    // Scan from the tail so huge historical event arrays (>60 entries) never clone discarded older items.
+    // Scan from the tail so huge historical event arrays (>60 entries) never clone discarded older items,
+    // while always keeping user mid-run `steer` follow-ups (and their images/attachments) even if they
+    // occurred earlier than the trailing 60 tool events.
     const keptRev: unknown[] = [];
+    let regularKept = 0;
     let eventsChanged = false;
     for (let i = r.events.length - 1; i >= 0; i--) {
       const ev = r.events[i];
@@ -68,13 +71,15 @@ export function slimHistoricalToolCall(tc: Record<string, unknown>, turnContent:
         eventsChanged = true;
         continue;
       }
-      if (keptRev.length >= OLDER_TURN_MAX_EVENTS) {
+      const isSteer = rec.kind === "steer";
+      if (!isSteer && regularKept >= OLDER_TURN_MAX_EVENTS) {
         eventsChanged = true;
-        break;
+        continue;
       }
+      if (!isSteer) regularKept++;
       const needDetail = typeof rec.detail === "string" && rec.detail.length > OLDER_EVENT_DETAIL_CHARS;
       const needOutput = typeof rec.output === "string" && rec.output.length > OLDER_EVENT_OUTPUT_CHARS;
-      const needText = typeof rec.text === "string" && rec.text.length > OLDER_EVENT_OUTPUT_CHARS;
+      const needText = !isSteer && typeof rec.text === "string" && rec.text.length > OLDER_EVENT_OUTPUT_CHARS;
       if (needDetail || needOutput || needText) {
         const nextEv: Record<string, unknown> = { ...rec };
         if (needDetail) nextEv.detail = `${(rec.detail as string).slice(0, OLDER_EVENT_DETAIL_CHARS)}…`;

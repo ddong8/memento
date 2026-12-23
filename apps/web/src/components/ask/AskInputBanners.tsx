@@ -4,7 +4,7 @@ import { memo, useCallback, useMemo, useState, useSyncExternalStore, type RefObj
 import dynamic from "next/dynamic";
 import { Icon, type IconName } from "@/components/aurora/Icon";
 import type { ActiveStreamingTurnStore, ActiveWaitingQuestion } from "@/components/ask/ActiveStreamingTurnBubble";
-import type { FollowUp } from "@/lib/ask/followups";
+import { isRedundantMediaFollowUpText, type FollowUp } from "@/lib/ask/followups";
 import { formatAttachmentSize, type ChatAttachmentKind } from "@/lib/ask/turns";
 
 const ImageViewerModal = dynamic(
@@ -459,6 +459,26 @@ export const QueuedFollowUpsTray = memo(function QueuedFollowUpsTray({
                 style={{ color: f.status === "queued" ? "var(--aurora-warn)" : "var(--aurora-accent)" }}
               />
             )}
+            {f.images && f.images.length > 0 && (
+              <div className="inline-flex items-center gap-1 shrink-0">
+                {f.images.slice(0, 3).map((src, imgIdx) => (
+                  <img
+                    key={`${f.id}-img-${imgIdx}`}
+                    src={src}
+                    alt={`Attachment ${imgIdx + 1}`}
+                    className="w-7 h-7 rounded-md object-cover border border-[var(--aurora-border)] bg-black/5 shrink-0"
+                  />
+                ))}
+                {f.images.length > 3 && (
+                  <span
+                    className="inline-flex items-center justify-center px-1.5 h-7 rounded-md text-[11px] font-medium border border-[var(--aurora-border)] bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] shrink-0"
+                    style={{ fontVariantNumeric: "tabular-nums" }}
+                  >
+                    +{f.images.length - 3}
+                  </span>
+                )}
+              </div>
+            )}
             <span
               className="line-clamp-2"
               style={{
@@ -471,8 +491,9 @@ export const QueuedFollowUpsTray = memo(function QueuedFollowUpsTray({
                 overflowWrap: "anywhere",
               }}
             >
-              {f.text ||
-                (isZh
+              {!isRedundantMediaFollowUpText(f.text, f.images, f.attachments)
+                ? f.text
+                : isZh
                   ? [
                       f.images?.length ? `${f.images.length} 张图片` : "",
                       f.attachments?.length ? `${f.attachments.length} 个文件` : "",
@@ -484,7 +505,7 @@ export const QueuedFollowUpsTray = memo(function QueuedFollowUpsTray({
                       f.attachments?.length ? `${f.attachments.length} file(s)` : "",
                     ]
                       .filter(Boolean)
-                      .join(", ") || "attachment")}
+                      .join(", ") || "attachment"}
             </span>
             <span
               style={{

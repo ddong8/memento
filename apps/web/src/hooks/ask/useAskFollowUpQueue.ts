@@ -29,9 +29,13 @@ export function useAskFollowUpQueue({
     () => followUps.filter((f) => f.status !== "sent"),
     [followUps],
   );
-  const sentFollowUpTexts = useMemo(
-    () => followUps.filter((f) => f.status === "sent").map((f) => f.text),
+  const sentFollowUps = useMemo(
+    () => followUps.filter((f) => f.status === "sent"),
     [followUps],
+  );
+  const sentFollowUpTexts = useMemo(
+    () => sentFollowUps.map((f) => f.text),
+    [sentFollowUps],
   );
 
   const updateFollowUps = useCallback((fn: (items: FollowUp[]) => FollowUp[]) => {
@@ -83,11 +87,26 @@ export function useAskFollowUpQueue({
           status: "sending",
         },
       ]);
-      const settle = (ok: boolean, held = false) =>
+      const settle = (
+        ok: boolean,
+        held = false,
+        serverImages?: string[],
+        serverAttachments?: ChatAttachment[],
+      ) =>
         updateFollowUps((items) =>
-          items.map((f) =>
-            f.id === id && f.status === "sending" ? { ...f, status: ok ? "sent" : "queued", held } : f,
-          ),
+          items.map((f) => {
+            if (f.id !== id || f.status !== "sending") return f;
+            const nextImages = ok && Array.isArray(serverImages) && serverImages.length > 0 ? serverImages : f.images;
+            const nextAttachments =
+              ok && Array.isArray(serverAttachments) && serverAttachments.length > 0 ? serverAttachments : f.attachments;
+            return {
+              ...f,
+              status: ok ? "sent" : "queued",
+              held,
+              ...(nextImages?.length ? { images: nextImages } : {}),
+              ...(nextAttachments?.length ? { attachments: nextAttachments } : {}),
+            };
+          }),
         );
       authFetch(`${getApiBase()}/api/tasks/${taskId}/input`, {
         method: "POST",
@@ -99,7 +118,9 @@ export function useAskFollowUpQueue({
         }),
       })
         .then((res) => res.json().catch(() => ({})))
-        .then((data: { ok?: boolean; queued?: boolean }) => settle(Boolean(data?.ok), Boolean(data?.queued)))
+        .then((data: { ok?: boolean; queued?: boolean; images?: string[]; attachments?: ChatAttachment[] }) =>
+          settle(Boolean(data?.ok), Boolean(data?.queued), data?.images, data?.attachments),
+        )
         .catch(() => settle(false));
     },
     [activeConversationIdRef, turnsRef, updateFollowUps],
@@ -122,6 +143,7 @@ export function useAskFollowUpQueue({
     flushingFollowUpsRef,
     followUpConvRef,
     waitingFollowUps,
+    sentFollowUps,
     sentFollowUpTexts,
     updateFollowUps,
     dispatchFollowUp,

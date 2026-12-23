@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `01610019` · Updated: `2026-12-23`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `789eeabc` · Updated: `2026-12-23`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,11 +13,11 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 407 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 424 个测试文件
+- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 407 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 425 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `5e5a6a4a` (2026-12-23): fix(share,web,server): 修复分享对话图片签名流式访问与 PC 微信打开跳登录问题 (v1.0.254)
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-STUDIO-INLINE-PLAY`, `R-CLIENT-VERSION-REAL`, `R-LATEX-MATH`, `R-ENT-DEVICE-POLICY`
+- 最近改动 (Latest): `717543cc` (2026-12-23): feat(daily,ingest): 对齐每日活动月历口径、放开 365 天上限并新增持久化 Token 统计表同屏展示 (v1.0.255)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-DEVICE`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DOCS-WRITE-LIGHT`, `R-ALL-TYPESCRIPT`, `R-ASK-TURNS-TABLE`, `S-CLIENT-VERSION`, `R-STUDIO-INLINE-PLAY`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -30,9 +30,9 @@
 | 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L639-L718 |
 | 7. CI/CD Pipelines, Code Hotspots & Test Suites | L720-L771 |
 | 8. Development & Verification Commands | L773-L790 |
-| 9. Recent Architectural Evolutions | L792-L799 |
-| 10. Key Environment Variables & Configuration | L801-L813 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L815-L824 |
+| 9. Recent Architectural Evolutions | L792-L798 |
+| 10. Key Environment Variables & Configuration | L800-L812 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L814-L822 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -590,12 +590,12 @@ flowchart TD
 | `session-timeline` | [`packages/server/src/services/session-timeline.ts`](packages/server/src/services/session-timeline.ts) | Merge CLI/IDE transcripts (ConversationMessage) into AskConversation.turns |
 | `skills` | [`packages/server/src/services/skills.ts`](packages/server/src/services/skills.ts) | Skills business logic (server/server/services/skill_service.py). |
 | `sse` | [`packages/server/src/services/sse.ts`](packages/server/src/services/sse.ts) | SSE real-time event bus, cross-replica compatible with server/server/services/sse_service.py. |
+| `steer-media` | [`packages/server/src/services/steer-media.ts`](packages/server/src/services/steer-media.ts) | Multi-replica correlation store for mid-run follow-up (steer) display media. |
 | `storage-gc` | [`packages/server/src/services/storage-gc.ts`](packages/server/src/services/storage-gc.ts) | Storage reference index (`storage_object_refs`), media key extraction, conversation cleanup & bounded orphan G |
 | `storage-local` | [`packages/server/src/services/storage-local.ts`](packages/server/src/services/storage-local.ts) | Local filesystem storage backend, MIME lookup, safe path resolution, Range streams & stale local multipart cle |
 | `storage-multipart` | [`packages/server/src/services/storage-multipart.ts`](packages/server/src/services/storage-multipart.ts) | Multipart upload operations (S3/MinIO & local storageDir), streaming video uploads & stale S3 multipart cleanu |
 | `storage-s3` | [`packages/server/src/services/storage-s3.ts`](packages/server/src/services/storage-s3.ts) | S3/MinIO object storage client, bucket lifecycle, object CRUD, Range streaming & media byte writers. |
 | `storage-signing` | [`packages/server/src/services/storage-signing.ts`](packages/server/src/services/storage-signing.ts) | Media key normalization & HMAC URL signing/verification for images, videos, files & shared device files. |
-| `storage` | [`packages/server/src/services/storage.ts`](packages/server/src/services/storage.ts) | Object storage facade for media (images, videos, files): S3/MinIO or local folder (single-installer mode). |
 
 ## 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols
 
@@ -746,7 +746,7 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 145 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 146 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
 | packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 124 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
 | packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 101 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 20 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `file-share.test.ts` |
@@ -791,12 +791,11 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `717543cc` (2026-12-23): feat(daily,ingest): 对齐每日活动月历口径、放开 365 天上限并新增持久化 Token 统计表同屏展示 (v1.0.255)
 - `5e5a6a4a` (2026-12-23): fix(share,web,server): 修复分享对话图片签名流式访问与 PC 微信打开跳登录问题 (v1.0.254)
 - `9087fa18` (2026-12-23): test(web): 保持 build-update 用例标题与业务蓝图 R-LATEX-MATH 锚点一致
 - `92683405` (2026-12-23): fix(desktop,web): 根治 Windows 切回应用渲染崩溃重刷（移除 Win11 Mica、两级稳定降级、离线转储与温和发版热更，v1.0.253）
 - `2975ace6` (2026-12-23): fix(admin): 修复桌面受限令牌进入管理后台崩溃并新增页内管理员身份解锁门禁 (v1.0.252)
-- `b5d66b55` (2026-12-23): feat(share): 全面精雕公开分享对话页 Apple 级多设备响应式排版与宽屏目录大纲 (v1.0.251)
-- `adffa368` (2026-12-23): chore(k8s): 升级 filmkit 生产演播台镜像至 v4.9.4
 
 ## 10. Key Environment Variables & Configuration
 
@@ -819,9 +818,8 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `717543cc` feat(daily,ingest): 对齐每日活动月历口径、放开 365 天上限并新增持久化 Token 统计表同屏展示 (v1.0.255) → `T-DEVICE`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DOCS-WRITE-LIGHT`, `R-ALL-TYPESCRIPT`, `R-ASK-TURNS-TABLE`, `S-CLIENT-VERSION`
 - `5e5a6a4a` fix(share,web,server): 修复分享对话图片签名流式访问与 PC 微信打开跳登录问题 (v1.0.254) → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-STUDIO-INLINE-PLAY`
-- `9087fa18` test(web): 保持 build-update 用例标题与业务蓝图 R-LATEX-MATH 锚点一致 → `R-CLIENT-VERSION-REAL`, `R-LATEX-MATH`
-- `92683405` fix(desktop,web): 根治 Windows 切回应用渲染崩溃重刷（移除 Win11 Mica、两级稳定降级、离线转储与温和发版热更，v1.0.25 → `R-ENT-DEVICE-POLICY`, `R-CLIENT-VERSION-REAL`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-LATEX-MATH`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

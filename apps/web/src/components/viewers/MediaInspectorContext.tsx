@@ -315,34 +315,49 @@ export function MediaInspectorProvider({ children }: { children: React.ReactNode
       }
     };
 
+    const registerAttachment = (att: { id?: string; name?: string; url?: string; kind?: string }) => {
+      if (!att?.url) return;
+      const key = safeDecodePath(att.url);
+      if (seen.has(key)) return;
+      const detected = detectMediaType(att.name || att.url);
+      const mappedType: MediaType =
+        detected !== "unknown"
+          ? detected
+          : att.kind === "audio"
+            ? "audio"
+            : att.kind === "video"
+              ? "video"
+              : att.kind === "image"
+                ? "image"
+                : att.kind === "document" || att.kind === "text"
+                  ? "document"
+                  : "unknown";
+      if (mappedType === "unknown") return;
+      seen.add(key);
+      discovered.push({
+        id: `media-att-${att.id || key}`,
+        url: att.url,
+        title: att.name || safeDecodePath(getFilenameFromUrl(att.url)),
+        type: mappedType,
+        localPath: null,
+      });
+    };
+
     for (const turn of turns) {
       if (Array.isArray(turn.attachments)) {
-        for (const att of turn.attachments) {
-          if (!att?.url) continue;
-          const key = safeDecodePath(att.url);
-          if (seen.has(key)) continue;
-          const detected = detectMediaType(att.name || att.url);
-          const mappedType: MediaType =
-            detected !== "unknown"
-              ? detected
-              : att.kind === "audio"
-                ? "audio"
-                : att.kind === "video"
-                  ? "video"
-                  : att.kind === "image"
-                    ? "image"
-                    : att.kind === "document" || att.kind === "text"
-                      ? "document"
-                      : "unknown";
-          if (mappedType === "unknown") continue;
-          seen.add(key);
-          discovered.push({
-            id: `media-att-${att.id || key}`,
-            url: att.url,
-            title: att.name || safeDecodePath(getFilenameFromUrl(att.url)),
-            type: mappedType,
-            localPath: null,
-          });
+        for (const att of turn.attachments) registerAttachment(att);
+      }
+      if (Array.isArray(turn.toolCalls)) {
+        for (const tc of turn.toolCalls) {
+          const events = (tc as { result?: { events?: unknown[] } })?.result?.events;
+          if (!Array.isArray(events)) continue;
+          for (const ev of events) {
+            if (!ev || typeof ev !== "object") continue;
+            const rec = ev as { kind?: unknown; attachments?: Array<{ id?: string; name?: string; url?: string; kind?: string }> };
+            if (rec.kind === "steer" && Array.isArray(rec.attachments)) {
+              for (const att of rec.attachments) registerAttachment(att);
+            }
+          }
         }
       }
       scanDeep(turn.content);

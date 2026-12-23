@@ -691,12 +691,16 @@ export class WsTaskClient {
             const images = Array.isArray(data.images) ? data.images.map(String).filter(Boolean) : undefined;
             const imageNames = Array.isArray(data.image_names) ? data.image_names.map(String) : undefined;
             const attachments = Array.isArray(data.attachments) ? data.attachments : undefined;
+            const displayImages = Array.isArray(data.display_images) ? data.display_images.map(String).filter(Boolean) : undefined;
+            const displayAttachments = Array.isArray(data.display_attachments) ? data.display_attachments : undefined;
             const hasMedia =
               displayText !== undefined ||
               conversationId !== undefined ||
               (images !== undefined && images.length > 0) ||
               (imageNames !== undefined && imageNames.length > 0) ||
-              (attachments !== undefined && attachments.length > 0);
+              (attachments !== undefined && attachments.length > 0) ||
+              (displayImages !== undefined && displayImages.length > 0) ||
+              (displayAttachments !== undefined && displayAttachments.length > 0);
             this.runner.input(
               String(data.task_id),
               String(data.input),
@@ -708,6 +712,8 @@ export class WsTaskClient {
                     ...(images && images.length > 0 ? { images } : {}),
                     ...(imageNames && imageNames.length > 0 ? { imageNames } : {}),
                     ...(attachments && attachments.length > 0 ? { attachments } : {}),
+                    ...(displayImages && displayImages.length > 0 ? { displayImages } : {}),
+                    ...(displayAttachments && displayAttachments.length > 0 ? { displayAttachments } : {}),
                   }
                 : undefined,
             );

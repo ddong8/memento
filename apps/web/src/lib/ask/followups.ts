@@ -115,12 +115,64 @@ export function requeue(items: readonly FollowUp[], text: string): FollowUp[] {
   return items.map((f, k) => (k === i ? { ...f, status: "queued", held: true } : f));
 }
 
+export type PendingFollowUpInput =
+  | string
+  | {
+      text: string;
+      at?: number | string;
+      images?: string[];
+      attachments?: ChatAttachment[];
+    };
+
+/** Returns true when `text` is empty or just the synthetic placeholder for the media already rendered visually. */
+export function isRedundantMediaFollowUpText(
+  text: string,
+  images?: readonly string[],
+  attachments?: readonly ChatAttachment[],
+): boolean {
+  const trimmed = String(text ?? "").trim();
+  if (!trimmed) return true;
+  const imgCount = images?.length ?? 0;
+  const attCount = attachments?.length ?? 0;
+  if (imgCount === 0 && attCount === 0) return false;
+  return trimmed === formatMediaFollowUpPlaceholder(imgCount, attachments ?? []);
+}
+
+function normalizeSteerImages(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out = raw.filter((x): x is string => typeof x === "string" && x.trim().length > 0);
+  return out.length > 0 ? out : undefined;
+}
+
+function normalizeSteerAttachments(raw: unknown): ChatAttachment[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: ChatAttachment[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const rec = item as Partial<ChatAttachment>;
+    if (typeof rec.url !== "string" || !rec.url.trim()) continue;
+    out.push({
+      id: typeof rec.id === "string" && rec.id ? rec.id : `att-${out.length + 1}`,
+      name: typeof rec.name === "string" && rec.name ? rec.name : "文件",
+      mime: typeof rec.mime === "string" ? rec.mime : "",
+      size: typeof rec.size === "number" && Number.isFinite(rec.size) ? rec.size : 0,
+      kind: rec.kind ?? "file",
+      url: rec.url,
+      ...(typeof rec.local_path === "string" ? { local_path: rec.local_path } : {}),
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 /**
  * What the user added while this reply ran and the agent took: the device reports each as a steer event
  * ("sent") in the task's events, saved with the turn. Then `pending` (delivered by the server, the event not
  * in yet), each text once, in order.
  */
-export function deliveredFollowUps(turn: Turn | null | undefined, pending: readonly string[] = []): string[] {
+export function deliveredFollowUps(
+  turn: Turn | null | undefined,
+  pending: readonly PendingFollowUpInput[] = [],
+): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   const add = (t: unknown) => {
@@ -149,7 +201,16 @@ export function deliveredFollowUps(turn: Turn | null | undefined, pending: reado
       }
     }
   }
-  for (const t of pending) add(t);
+  for (const item of pending) {
+    if (typeof item === "string") {
+      add(item);
+    } else if (item && typeof item === "object") {
+      const text =
+        String(item.text ?? "").trim() ||
+        formatMediaFollowUpPlaceholder(item.images?.length ?? 0, item.attachments ?? []);
+      add(text);
+    }
+  }
   return out;
 }
 
@@ -157,20 +218,30 @@ export interface DeliveredFollowUpEntry {
   text: string;
   at?: string;
   role: "followup" | "answer";
+  images?: string[];
+  attachments?: ChatAttachment[];
 }
 
 export type ReplySegment =
   | { kind: "markdown"; text: string }
-  | { kind: "followup"; text: string; at?: string; role: "followup" | "answer" };
+  | {
+      kind: "followup";
+      text: string;
+      at?: string;
+      role: "followup" | "answer";
+      images?: string[];
+      attachments?: ChatAttachment[];
+    };
 
 /**
- * Delivered mid-run follow-ups with timestamps preserved from task `steer` events.
+ * Delivered mid-run follow-ups with timestamps and media preserved from task `steer` events.
  * Keeps repeated identical follow-ups if they came from distinct steer events (different `at`),
- * while only appending `fallbackTexts` not yet present in the recorded steer events.
+ * backfills optimistic media onto matching text-only steer events if needed, and appends
+ * `fallbackItems` not yet present in the recorded steer events.
  */
 export function deliveredFollowUpEntries(
   turn: Turn | null | undefined,
-  fallbackTexts: readonly string[] = [],
+  fallbackItems: readonly PendingFollowUpInput[] = [],
 ): DeliveredFollowUpEntry[] {
   const out: DeliveredFollowUpEntry[] = [];
   const seenEventKeys = new Set<string>();
@@ -185,26 +256,74 @@ export function deliveredFollowUpEntries(
       attachments?: unknown;
     }>) {
       if (e?.kind !== "steer" || e.status !== "sent") continue;
+      const images = normalizeSteerImages(e.images);
+      const attachments = normalizeSteerAttachments(e.attachments);
       const text =
         String(e.text ?? "").trim() ||
-        formatMediaFollowUpPlaceholder(
-          Array.isArray(e.images) ? e.images.length : 0,
-          Array.isArray(e.attachments) ? (e.attachments as Array<{ name?: string }>) : [],
-        );
+        formatMediaFollowUpPlaceholder(images?.length ?? 0, attachments ?? []);
       if (!text) continue;
       const at = typeof e.at === "string" && e.at.trim() ? e.at.trim() : undefined;
       const key = `${at ?? ""}\0${text}`;
       if (seenEventKeys.has(key)) continue;
       seenEventKeys.add(key);
       seenTexts.add(text);
-      out.push({ text, at, role: "followup" });
+      out.push({
+        text,
+        at,
+        role: "followup",
+        ...(images ? { images } : {}),
+        ...(attachments ? { attachments } : {}),
+      });
     }
   }
-  for (const raw of fallbackTexts) {
-    const text = String(raw ?? "").trim();
-    if (!text || seenTexts.has(text)) continue;
+  const backfilledIndices = new Set<number>();
+  for (const raw of fallbackItems) {
+    const isObj = typeof raw === "object" && raw !== null;
+    const images = isObj ? normalizeSteerImages(raw.images) : undefined;
+    const attachments = isObj ? normalizeSteerAttachments(raw.attachments) : undefined;
+    const rawText = isObj ? raw.text : raw;
+    const text =
+      String(rawText ?? "").trim() ||
+      formatMediaFollowUpPlaceholder(images?.length ?? 0, attachments ?? []);
+    if (!text) continue;
+
+    if (seenTexts.has(text)) {
+      // Backfill optimistic media if the live steer event arrived without images/attachments
+      if (images || attachments) {
+        const targetIdx = out.findIndex(
+          (entry, idx) =>
+            !backfilledIndices.has(idx) &&
+            entry.text === text &&
+            (!entry.images?.length && !entry.attachments?.length),
+        );
+        if (targetIdx >= 0) {
+          backfilledIndices.add(targetIdx);
+          const prev = out[targetIdx]!;
+          out[targetIdx] = {
+            ...prev,
+            ...(images ? { images } : {}),
+            ...(attachments ? { attachments } : {}),
+          };
+        }
+      }
+      continue;
+    }
+
     seenTexts.add(text);
-    out.push({ text, role: "followup" });
+    const rawAt = isObj ? raw.at : undefined;
+    const at =
+      typeof rawAt === "string" && rawAt.trim()
+        ? rawAt.trim()
+        : typeof rawAt === "number" && Number.isFinite(rawAt) && rawAt > 0
+          ? new Date(rawAt).toISOString()
+          : undefined;
+    out.push({
+      text,
+      ...(at ? { at } : {}),
+      role: "followup",
+      ...(images ? { images } : {}),
+      ...(attachments ? { attachments } : {}),
+    });
   }
   return out;
 }
@@ -392,6 +511,8 @@ export function splitReplyWithFollowUps(
         text: cand.entry.text.trim(),
         at: cand.entry.at,
         role: cand.entry.role,
+        ...(cand.entry.images?.length ? { images: cand.entry.images } : {}),
+        ...(cand.entry.attachments?.length ? { attachments: cand.entry.attachments } : {}),
       });
       i += consumedLines - 1;
       if (remainderOnLine) {

@@ -438,8 +438,14 @@ describe("v1.0.242 background tasks dock & media mid-run follow-up", () => {
         },
       ],
     } as unknown as Turn;
+    // deliveredFollowUpEntries synthesizes placeholder AND preserves images when a steer event has media without text
     expect(deliveredFollowUpEntries(turnWithMediaSteer, ["[图片]"])).toEqual([
-      { text: "[图片]", at: "2026-12-22T10:00:00Z", role: "followup" },
+      {
+        text: "[图片]",
+        at: "2026-12-22T10:00:00Z",
+        role: "followup",
+        images: ["data:image/png;base64,IMG"],
+      },
     ]);
   });
 });

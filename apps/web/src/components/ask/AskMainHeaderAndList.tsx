@@ -20,6 +20,7 @@ import type { useAskSelectionState } from "@/hooks/ask/useAskSelectionState";
 import type { useAskTurnSelection } from "@/hooks/ask/useAskTurnSelection";
 import type { AgentQuotasResponse } from "@/lib/api-client";
 import type { CachedAskState } from "@/lib/ask/cache";
+import type { PendingFollowUpInput } from "@/lib/ask/followups";
 import type { ModelQuota } from "@/lib/ask/model-limits";
 import type { Turn } from "@/lib/ask/turns";
 import type { Translations } from "@/lib/i18n/zh-CN";
@@ -44,6 +45,7 @@ export interface AskMainHeaderAndListProps {
   setVisibleTailCount: Dispatch<SetStateAction<number>>;
   streaming: boolean;
   isReconnecting: boolean;
+  sentFollowUps?: readonly PendingFollowUpInput[];
   sentFollowUpTexts: string[];
   quotasData: AgentQuotasResponse | null;
   currentModelQuota: ModelQuota | undefined;
@@ -77,6 +79,7 @@ export function AskMainHeaderAndList({
   setVisibleTailCount,
   streaming,
   isReconnecting,
+  sentFollowUps,
   sentFollowUpTexts,
   quotasData,
   currentModelQuota,
@@ -135,6 +138,7 @@ export function AskMainHeaderAndList({
         isReconnecting={isReconnecting}
         selectTurnsMode={turnSel.selectTurnsMode}
         selectedTurnIndices={turnSel.selectedTurnIndices}
+        sentFollowUps={sentFollowUps}
         sentFollowUpTexts={sentFollowUpTexts}
         handoffOrigin={workbench.handoffOrigin}
         initialConvId={initialConvId}

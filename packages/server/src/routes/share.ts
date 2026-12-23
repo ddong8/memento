@@ -25,7 +25,7 @@ import { HttpError, normalizeUuid, parseJsonObject, queryInt } from "../http";
 import { pgToIso, pyDateFromIso } from "../pytime";
 import * as rateLimit from "../rate-limit";
 import { lookupGeoIp } from "../services/geoip";
-import { ASK_CONV_META_COLUMNS, loadTurnsMapForConversations } from "../services/ask-store";
+import { ASK_CONV_META_COLUMNS, loadTurnsMapForConversations, signToolCallSteerMedia } from "../services/ask-store";
 import { canViewDocument } from "../services/permissions";
 import {
   signMediaLinksInText,
@@ -726,7 +726,9 @@ shareRoutes.get("/public/:token/data", async (c) => {
             ),
             ...(Array.isArray(t.attachments) && t.attachments.length ? { attachments: signTurnAttachments(t.attachments, settings.secretKey) } : {}),
             thinking: t.thinking ?? null,
-            toolCalls: Array.isArray(t.toolCalls) ? t.toolCalls : [],
+            toolCalls: Array.isArray(t.toolCalls)
+              ? t.toolCalls.map((tc) => (tc && typeof tc === "object" ? signToolCallSteerMedia(tc as Record<string, unknown>, settings.secretKey) : tc))
+              : [],
             sources: Array.isArray(t.sources) ? t.sources : [],
             created_at: t.created_at ?? null,
           };

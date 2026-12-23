@@ -18,6 +18,7 @@ import {
 } from "react";
 import type { ConversationHandoffOrigin } from "@/lib/api-client";
 import type { CachedAskState } from "@/lib/ask/cache";
+import type { PendingFollowUpInput } from "@/lib/ask/followups";
 import { handoffModeLabel } from "@/lib/ask/git-review";
 import type { Source, Turn } from "@/lib/ask/turns";
 import {
@@ -110,6 +111,7 @@ export interface AskMessageListProps {
   isReconnecting: boolean;
   selectTurnsMode: boolean;
   selectedTurnIndices: number[];
+  sentFollowUps?: readonly PendingFollowUpInput[];
   sentFollowUpTexts: string[];
   handoffOrigin: ConversationHandoffOrigin | null;
   initialConvId: string | null;
@@ -161,6 +163,7 @@ export function AskMessageList({
   isReconnecting,
   selectTurnsMode,
   selectedTurnIndices,
+  sentFollowUps,
   sentFollowUpTexts,
   handoffOrigin,
   initialConvId,
@@ -866,7 +869,7 @@ export function AskMessageList({
               onSourcesClick={onSourcesClick}
               onSmartCompactAndRetry={onSmartCompactAndRetry}
               onShareTurn={onShareAssistantTurn}
-              pendingFollowUps={sentFollowUpTexts}
+              pendingFollowUps={sentFollowUps ?? sentFollowUpTexts}
               t={t}
             />
           </div>

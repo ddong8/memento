@@ -4,7 +4,7 @@ import { resolveCoreLocale, type CoreLocale } from "./locale.js";
 export const MAX_MERGED_TASK_EVENTS = 500;
 
 function isPinnedTaskEvent(e: TaskEvent): boolean {
-  if (e.kind === "question" || e.kind === "subagent") return true;
+  if (e.kind === "question" || e.kind === "subagent" || e.kind === "steer") return true;
   if (e.kind === "background" || e.kind === "usage" || e.kind === "session") return true;
   if (e.kind === "checkpoint" || e.kind === "worktree" || e.kind === "workspace") return true;
   if (e.kind === "tool" && e.status === "background") return true;
@@ -25,7 +25,7 @@ function trimMergedTaskEvents(list: TaskEvent[], limit = MAX_MERGED_TASK_EVENTS)
   }
   if (kept.length <= limit) return kept;
   // Extreme case where pinned events alone exceed the cap: keep active/waiting questions, approvals,
-  // running subagents, and singleton summaries first.
+  // running subagents, user follow-ups (steer), and singleton summaries first.
   const overflow = kept.length - limit;
   let removed = 0;
   const bounded: TaskEvent[] = [];
@@ -33,6 +33,7 @@ function trimMergedTaskEvents(list: TaskEvent[], limit = MAX_MERGED_TASK_EVENTS)
     const mustKeep =
       (e.kind === "question" && (e.status === "waiting" || !e.status || e.approval === true)) ||
       (e.kind === "subagent" && (e.status === "running" || !e.status)) ||
+      e.kind === "steer" ||
       e.kind === "usage" ||
       e.kind === "session" ||
       e.kind === "background";

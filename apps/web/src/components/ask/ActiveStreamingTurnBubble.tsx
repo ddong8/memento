@@ -3,6 +3,7 @@
 import type { Translations } from "@/lib/i18n/zh-CN";
 import { memo, useEffect, useState } from "react";
 import { AssistantBubble } from "@/components/ask/bubbles";
+import type { PendingFollowUpInput } from "@/lib/ask/followups";
 import type { Source, Turn } from "@/lib/ask/turns";
 
 export interface ActiveWaitingQuestion {
@@ -110,7 +111,7 @@ export const ActiveStreamingTurnBubble = memo(function ActiveStreamingTurnBubble
   onSourcesClick: (sources: Source[]) => void;
   onSmartCompactAndRetry: (sid?: string) => void;
   onShareTurn?: (index: number) => void;
-  pendingFollowUps?: readonly string[];
+  pendingFollowUps?: readonly PendingFollowUpInput[];
   t: Translations;
 }) {
   const [turn, setTurn] = useState<Turn | null>(() => store.get());

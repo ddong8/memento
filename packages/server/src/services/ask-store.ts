@@ -17,8 +17,9 @@ import { slimHistoricalToolCall } from "./turn-slim";
 
 import { DEFAULT_TITLE } from "./ask-store/config-and-session";
 import {
-  compactToolCallForStorage, keepInline, mergeCheckedTaskIds, RECENT_FULL_TURNS, RICH_RECENT_TURNS,
-  sanitizeToolCallEntry, slimToolCallEntry, storeImages,
+  compactToolCallForStorage, keepInline, mergeCheckedTaskIds,
+  RECENT_FULL_TURNS, RICH_RECENT_TURNS, sanitizeToolCallEntry,
+  signToolCallSteerMedia, slimToolCallEntry, storeImages,
 } from "./ask-store/turns-format";
 import {
   ASK_CONV_META_COLUMNS, buildTurnInsertRow, ensureConvTableBackedTx, markConversationTableBackedTx, normalizeTurnObj,
@@ -32,7 +33,8 @@ export {
 export { fillStoppedTurn, recordStoppedOrphans, recoverFinishedTaskHook, recoverOrphanedTasksForConv } from "./ask-store/recovery";
 export {
   buildToolCallFromDeviceTask, compactToolCallForStorage, extractRealAssistantContent, extractThinkingFromEvents,
-  MAX_INLINE_IMAGE_CHARS, sanitizeToolCallEntry, storeImages,
+  MAX_INLINE_IMAGE_CHARS, normalizeSteerEventMediaForStorage, sanitizeToolCallEntry, signSteerEventMedia,
+  signSteerEventsMedia, signToolCallSteerMedia, storeImages,
 } from "./ask-store/turns-format";
 export {
   ASK_CONV_META_COLUMNS, ASK_TURNS_BACKFILL_EMPTY_STREAK, ASK_TURNS_BACKFILL_SKIP_WINDOW_MS,
@@ -104,7 +106,8 @@ export function sanitizeTurnsForResponse(
       const nextCalls = t.toolCalls.map((tc) => {
         if (!tc || typeof tc !== "object") return tc;
         const clean = sanitizeToolCallEntry(tc as Record<string, unknown>);
-        const finalTc = isOlder ? slimHistoricalToolCall(clean, turnContent) : clean;
+        const slimmed = isOlder ? slimHistoricalToolCall(clean, turnContent) : clean;
+        const finalTc = signToolCallSteerMedia(slimmed, secretKey);
         if (finalTc !== tc) callsChanged = true;
         return finalTc;
       });
@@ -117,7 +120,10 @@ export function sanitizeTurnsForResponse(
         origin: typeof t.execution_mode === "string" && t.execution_mode ? t.execution_mode : "agent",
         stdout: turnContent,
       });
-      ensureOut().toolCalls = isOlder ? built.map((tc) => slimHistoricalToolCall(tc, turnContent)) : built;
+      ensureOut().toolCalls = built.map((tc) => {
+        const slimmed = isOlder ? slimHistoricalToolCall(tc, turnContent) : tc;
+        return signToolCallSteerMedia(slimmed, secretKey);
+      });
     }
 
     return out ?? t;

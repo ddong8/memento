@@ -22,9 +22,11 @@ import { pgToIso } from "../pytime";
 import { cleanSessionId, reportedSessionId } from "../services/agent-ids";
 import { classifyAgentFailure, extractWorktreeFromEvents, markUsageLimit, usageLimitMessage } from "../services/agent-limits";
 import { addFollowup, noteSteer } from "../services/ask-followups";
-import { fillStoppedTurn } from "../services/ask-store";
-import { normalizeTurnAttachments, prepareAgentAttachments, resolveMaxAttachmentBytes } from "../services/chat-attachments";
+import { fillStoppedTurn, signSteerEventMedia, signSteerEventsMedia, storeImages } from "../services/ask-store";
+import { normalizeTurnAttachments, prepareAgentAttachments, resolveMaxAttachmentBytes, signTurnAttachments } from "../services/chat-attachments";
 import { prepareAgentImages } from "../services/chat-images";
+import { enrichFinishedSteerEvents, enrichLiveSteerEvent, rememberSteerMedia } from "../services/steer-media";
+import { signMediaUrl } from "../services/storage";
 import { cluster } from "../services/cluster";
 import { deliverTask, type DeviceTaskRow } from "../services/device-dispatch";
 import type { MachineRow } from "../services/device-merge";
@@ -98,7 +100,7 @@ function listPayload(payload: unknown): unknown {
   return out;
 }
 
-export function serializeTask(t: DeviceTaskRow, opts: { truncateOutput?: boolean; includeEvents?: boolean } = {}) {
+export function serializeTask(t: DeviceTaskRow, opts: { truncateOutput?: boolean; includeEvents?: boolean; secretKey?: string } = {}) {
   let stdout = t.stdout;
   let stderr = t.stderr;
   let payload: unknown = t.payload;
@@ -166,7 +168,7 @@ export function serializeTask(t: DeviceTaskRow, opts: { truncateOutput?: boolean
     dispatched_at: pgToIso(t.dispatchedAt),
     finished_at: pgToIso(t.finishedAt),
     alerts: Array.isArray(t.alerts) ? t.alerts : [],
-    events: opts.includeEvents === false ? [] : eventsArr,
+    events: opts.includeEvents === false ? [] : opts.secretKey ? signSteerEventsMedia(eventsArr, opts.secretKey) : eventsArr,
     session_id: t.sessionId,
   };
 }
@@ -329,7 +331,8 @@ export async function saveFinishedTask(db: Db, tidStr: string, data: Record<stri
         const runBinary = typeof pl?.binary === "string" ? pl.binary : null;
         patch.sessionId = cleanSessionId(data.session_id, runBinary) ?? reportedSessionId(typeof data.stderr === "string" ? data.stderr : null, runBinary);
         if (attempt === "full" && Array.isArray(data.events)) {
-          patch.events = withoutNul(data.events.slice(-MAX_TASK_EVENTS));
+          const enrichedEvents = await enrichFinishedSteerEvents(tidStr, data.events);
+          patch.events = withoutNul((Array.isArray(enrichedEvents) ? enrichedEvents : data.events).slice(-MAX_TASK_EVENTS));
         }
       }
       await db.update(deviceTasks).set(withoutNul(patch)).where(eq(deviceTasks.id, tid));
@@ -350,7 +353,10 @@ async function saveCancelledOutput(db: Db, t: DeviceTaskRow, data: Record<string
     stderr: typeof data.stderr === "string" && data.stderr ? data.stderr.slice(0, MAX_OUTPUT_CHARS) : null,
     sessionId: t.sessionId ?? cleanSessionId(data.session_id, runBinary),
   };
-  if (withEvents && Array.isArray(data.events)) patch.events = withoutNul(data.events.slice(-MAX_TASK_EVENTS));
+  if (withEvents && Array.isArray(data.events)) {
+    const enrichedEvents = await enrichFinishedSteerEvents(String(t.id), data.events);
+    patch.events = withoutNul((Array.isArray(enrichedEvents) ? enrichedEvents : data.events).slice(-MAX_TASK_EVENTS));
+  }
   await db.update(deviceTasks).set(withoutNul(patch)).where(eq(deviceTasks.id, t.id));
 }
 
@@ -605,12 +611,18 @@ export async function handleDeviceWsConnection(
         const tid = data.task_id ? String(data.task_id) : "";
         if (tid && data.event && typeof data.event === "object") {
           const ev = data.event as Record<string, unknown>;
-          wsManager.pushEvent(tid, ev);
-          if (ev.kind === "question" && (ev.status === undefined || ev.status === null || ev.status === "waiting")) {
-            cluster.spawn(() => handleWaitingQuestion(deps, machine.userId, tid, ev));
+          if (ev.kind === "steer") {
+            const enriched = await enrichLiveSteerEvent(tid, ev);
+            const liveEv = signSteerEventMedia(enriched, deps.settings.secretKey) as Record<string, unknown>;
+            wsManager.pushEvent(tid, liveEv);
+            cluster.spawn(() => noteSteer(deps.db, tid, enriched));
+          } else {
+            wsManager.pushEvent(tid, ev);
+            if (ev.kind === "question" && (ev.status === undefined || ev.status === null || ev.status === "waiting")) {
+              cluster.spawn(() => handleWaitingQuestion(deps, machine.userId, tid, ev));
+            }
+            if (ev.kind === "session" && ev.session_id) cluster.spawn(() => noteTaskSession(deps.db, tid, String(ev.session_id)));
           }
-          if (ev.kind === "steer") cluster.spawn(() => noteSteer(deps.db, tid, ev));
-          if (ev.kind === "session" && ev.session_id) cluster.spawn(() => noteTaskSession(deps.db, tid, String(ev.session_id)));
         }
       } else if (msgType === "agent_tool_use") {
         cluster.spawn(() => handleAgentToolUse(deps, machine.id, machine.name, data));
@@ -638,8 +650,16 @@ export async function handleDeviceWsConnection(
             wsManager.pushFinished(tidStr, data);
           } else {
             const watched = await wsManager.isWatched(tidStr);
-            wsManager.pushFinished(tidStr, data);
-            const saved = await saveFinishedTask(deps.db, tidStr, data);
+            const canonicalEvents = Array.isArray(data.events)
+              ? await enrichFinishedSteerEvents(tidStr, data.events, { cleanup: true })
+              : data.events;
+            const canonicalData = canonicalEvents === data.events ? data : { ...data, events: canonicalEvents };
+            const signedEvents = Array.isArray(canonicalEvents)
+              ? signSteerEventsMedia(canonicalEvents, deps.settings.secretKey)
+              : canonicalEvents;
+            const liveData = signedEvents === canonicalData.events ? canonicalData : { ...canonicalData, events: signedEvents };
+            wsManager.pushFinished(tidStr, liveData);
+            const saved = await saveFinishedTask(deps.db, tidStr, canonicalData);
             if (saved) {
               for (const hook of taskFinishedHooks) cluster.spawn(() => hook(deps, tidStr, watched));
             } else {
@@ -938,7 +958,7 @@ taskRoutes.get("/:task_id", async (c) => {
   if (!task || (!seesAll(user, c.var.deps.settings) && task.userId !== user.id)) {
     throw new HttpError(404, "Not Found");
   }
-  return c.json(serializeTask(task));
+  return c.json(serializeTask(task, { secretKey: c.var.deps.settings.secretKey }));
 });
 
 taskRoutes.post("/:task_id/cancel", async (c) => {
@@ -1031,6 +1051,9 @@ taskRoutes.post("/:task_id/input", async (c) => {
 
   const agentInput = [preparedImages?.note, preparedAtts?.note, inputText.trim()].filter(Boolean).join("\n\n") || inputText;
   const displayAtts = preparedAtts?.updated.length ? preparedAtts.updated : normalizedAtts;
+  const storedDisplayImages = preparedImgCount > 0 ? await storeImages(settings, images).catch(() => []) : [];
+  const signedDisplayImages = storedDisplayImages.map((u) => signMediaUrl(u, settings.secretKey));
+  const signedDisplayAtts = displayAtts.length > 0 ? signTurnAttachments(displayAtts, settings.secretKey) : [];
   const displayText =
     inputText.trim() ||
     [
@@ -1044,14 +1067,28 @@ taskRoutes.post("/:task_id/input", async (c) => {
       .filter(Boolean)
       .join(" ");
 
+  if (storedDisplayImages.length > 0 || displayAtts.length > 0) {
+    await rememberSteerMedia(String(task.id), {
+      text: displayText,
+      ...(storedDisplayImages.length > 0 ? { images: storedDisplayImages } : {}),
+      ...(displayAtts.length > 0 ? { attachments: displayAtts } : {}),
+    });
+  }
+
   const sent = await wsManager.sendInput(task.deviceId, String(task.id), agentInput, questionId, {
     displayText,
     conversationId: mediaConvId,
     ...(preparedImgCount > 0 && preparedImages ? { images: preparedImages.data, imageNames: preparedImages.names } : {}),
     ...(preparedAttCount > 0 && preparedAtts ? { attachments: preparedAtts.dispatch } : {}),
+    ...(storedDisplayImages.length > 0 ? { displayImages: storedDisplayImages } : {}),
+    ...(displayAtts.length > 0 ? { displayAttachments: displayAtts } : {}),
   });
   if (!sent) {
     return c.json({ ok: false, queued: false });
   }
-  return c.json({ ok: true });
+  return c.json({
+    ok: true,
+    ...(signedDisplayImages.length > 0 ? { images: signedDisplayImages } : {}),
+    ...(signedDisplayAtts.length > 0 ? { attachments: signedDisplayAtts } : {}),
+  });
 });

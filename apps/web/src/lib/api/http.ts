@@ -3,6 +3,7 @@ import {
   getApiBase,
   getStoredRefreshToken,
   isAuthBootstrapUrl,
+  isPublicSharePathname,
   isServerSwitchingInProgress,
   redirectToLogin,
   revokeClientAuthSession,
@@ -177,8 +178,11 @@ export async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promis
         if (isServerSwitchingInProgress()) throw new Error("Unauthorized");
         const onAuthPage = window.location.pathname.startsWith("/auth/");
         const onLanding = window.location.pathname === "/";
-        revokeClientAuthSession();
-        if (!onAuthPage && !onLanding) redirectToLogin();
+        const onPublicShare = isPublicSharePathname();
+        if (jwt || !onPublicShare) {
+          revokeClientAuthSession();
+        }
+        if (!onAuthPage && !onLanding && !onPublicShare) redirectToLogin();
         throw new Error("Unauthorized");
       }
       const text = await res.text().catch(() => "");

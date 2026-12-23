@@ -935,28 +935,36 @@ async function handleStreamDeviceFile(c: Context<AppEnv>, filenameParam?: string
   let cleanPath = cleanDevicePath(pathParam);
   const rawCleanPath = cleanPath;
   let isShareAccess = false;
-  let user: UserRow | null = await optionalUser(c);
+  const viewer: UserRow | null = await optionalUser(c);
+  let user: UserRow | null = viewer;
 
-  if (!user) {
-    const effectiveToken = shareToken || c.req.query("token") || null;
-    if (effectiveToken) {
-      const [stLink] = await db
-        .select()
-        .from(shareLinks)
-        .where(and(eq(shareLinks.token, effectiveToken), isNull(shareLinks.revokedAt)))
-        .limit(1);
-      if (stLink) {
-        const expMs = parsePgTsMs(stLink.expiresAt);
-        const expired = expMs !== null && expMs <= Date.now();
-        if (expired || stLink.targetUserId !== null) throw new HttpError(403, "Share link expired or restricted");
-        if (deviceId === "auto" || !shareFileSignatureOk(settings.secretKey, effectiveToken, deviceId, rawCleanPath, fileExp, fileSig)) {
-          throw new HttpError(403, "Share file link expired or not signed");
+  // Evaluate explicit share_token even when the visitor is logged in as another Memento user
+  // (e.g. User B viewing User A's public or directed share link); keep ?token= fallback only when anonymous.
+  const effectiveToken = shareToken || (!viewer ? c.req.query("token") || null : null);
+  if (effectiveToken) {
+    const [stLink] = await db
+      .select()
+      .from(shareLinks)
+      .where(and(eq(shareLinks.token, effectiveToken), isNull(shareLinks.revokedAt)))
+      .limit(1);
+    if (stLink) {
+      const expMs = parsePgTsMs(stLink.expiresAt);
+      const expired = expMs !== null && expMs <= Date.now();
+      if (expired) throw new HttpError(403, "Share link expired or restricted");
+      if (stLink.targetUserId !== null) {
+        if (!viewer || (viewer.id !== stLink.targetUserId && viewer.id !== stLink.ownerUserId)) {
+          throw new HttpError(403, "Share link expired or restricted");
         }
-        const [owner] = await db.select(AUTH_USER_COLUMNS).from(users).where(eq(users.id, stLink.ownerUserId)).limit(1);
-        if (!owner || owner.status !== "active") throw new HttpError(403, "Share owner inactive");
-        user = hydrateAuthUser(owner);
-        isShareAccess = true;
       }
+      if (deviceId === "auto" || !shareFileSignatureOk(settings.secretKey, effectiveToken, deviceId, rawCleanPath, fileExp, fileSig)) {
+        throw new HttpError(403, "Share file link expired or not signed");
+      }
+      const [owner] = await db.select(AUTH_USER_COLUMNS).from(users).where(eq(users.id, stLink.ownerUserId)).limit(1);
+      if (!owner || owner.status !== "active") throw new HttpError(403, "Share owner inactive");
+      user = hydrateAuthUser(owner);
+      isShareAccess = true;
+    } else if (shareToken) {
+      throw new HttpError(403, "Share link expired or restricted");
     }
   }
   if (!user) user = await currentUserFlexible(c);

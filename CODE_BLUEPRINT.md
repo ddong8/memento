@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `92683405` · Updated: `2026-12-23`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `9087fa18` · Updated: `2026-12-23`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,11 +13,11 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 407 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 420 个测试文件
+- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 407 个接口 · 39 个前端页面 · 46 个数据模型 · 100 个服务模块 · 422 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `92683405` (2026-12-23): fix(desktop,web): 根治 Windows 切回应用渲染崩溃重刷（移除 Win11 Mica、两级稳定降级、离线转储与温和发版热更，v1.0.253）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEVICE-POLICY`, `R-CLIENT-VERSION-REAL`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-LATEX-MATH`, `R-ENT-SSO`
+- 最近改动 (Latest): `9087fa18` (2026-12-23): test(web): 保持 build-update 用例标题与业务蓝图 R-LATEX-MATH 锚点一致
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-CLIENT-VERSION-REAL`, `R-LATEX-MATH`, `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-ENT-SSO`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L773-L790 |
 | 9. Recent Architectural Evolutions | L792-L799 |
 | 10. Key Environment Variables & Configuration | L801-L813 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L815-L823 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L815-L824 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -746,8 +746,8 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 143 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
-| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 122 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 144 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
+| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 123 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
 | packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 101 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 20 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `file-share.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 10 | `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `notifications.test.ts` |
@@ -791,12 +791,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `9087fa18` (2026-12-23): test(web): 保持 build-update 用例标题与业务蓝图 R-LATEX-MATH 锚点一致
 - `92683405` (2026-12-23): fix(desktop,web): 根治 Windows 切回应用渲染崩溃重刷（移除 Win11 Mica、两级稳定降级、离线转储与温和发版热更，v1.0.253）
 - `2975ace6` (2026-12-23): fix(admin): 修复桌面受限令牌进入管理后台崩溃并新增页内管理员身份解锁门禁 (v1.0.252)
 - `b5d66b55` (2026-12-23): feat(share): 全面精雕公开分享对话页 Apple 级多设备响应式排版与宽屏目录大纲 (v1.0.251)
 - `adffa368` (2026-12-23): chore(k8s): 升级 filmkit 生产演播台镜像至 v4.9.4
 - `2cf9c8e1` (2026-12-23): fix(mobile): 全面修复移动端 Display P3 底栏图标消失、菜单重叠与窄屏适配 (v1.0.250)
-- `825d581c` (2026-12-23): ci(release): 桌面端 macOS 构建默认切回 macos-latest 主力池并支持手动切换 runner 池
 
 ## 10. Key Environment Variables & Configuration
 
@@ -819,6 +819,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `9087fa18` test(web): 保持 build-update 用例标题与业务蓝图 R-LATEX-MATH 锚点一致 → `R-CLIENT-VERSION-REAL`, `R-LATEX-MATH`
 - `92683405` fix(desktop,web): 根治 Windows 切回应用渲染崩溃重刷（移除 Win11 Mica、两级稳定降级、离线转储与温和发版热更，v1.0.25 → `R-ENT-DEVICE-POLICY`, `R-CLIENT-VERSION-REAL`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-LATEX-MATH`
 - `2975ace6` fix(admin): 修复桌面受限令牌进入管理后台崩溃并新增页内管理员身份解锁门禁 (v1.0.252) → `R-ENT-SSO`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 

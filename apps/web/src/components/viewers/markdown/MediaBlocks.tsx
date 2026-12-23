@@ -278,7 +278,8 @@ export function renderMarkdownLink(
 
     if (!inspectorActions) {
       const isLocal = isLocalFilePath(href);
-      const resolvedHref = isLocal ? resolveMediaUrl(href).downloadUrl : href;
+      const isApiMedia = href.startsWith("/api/devices/") || href.startsWith("/api/media/");
+      const resolvedHref = isLocal || isApiMedia ? resolveMediaUrl(href).downloadUrl : href;
       return (
         <a
           href={resolvedHref}
@@ -336,9 +337,13 @@ export function renderMarkdownLink(
     const cleanHref = safeDecodePath(href);
 
     if (!inspectorActions) {
+      const resolvedHref =
+        isLocalFilePath(href) || href.startsWith("/api/devices/") || href.startsWith("/api/media/")
+          ? resolveMediaUrl(href).downloadUrl
+          : href;
       return (
         <a
-          href={href}
+          href={resolvedHref}
           target="_blank"
           rel="noopener noreferrer"
           className="inline-flex items-center gap-1 text-[var(--aurora-accent)] hover:underline underline-offset-2 break-all font-medium transition-colors"
@@ -398,7 +403,10 @@ export function renderMarkdownLink(
       </a>
     );
   }
-  const resolvedHref = isLocal ? resolveMediaUrl(href).downloadUrl : href;
+  const resolvedHref =
+    isLocal || href.startsWith("/api/devices/") || href.startsWith("/api/media/")
+      ? resolveMediaUrl(href).downloadUrl
+      : href;
 
   return (
     <a

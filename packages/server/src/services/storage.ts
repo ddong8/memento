@@ -19,12 +19,16 @@ export {
   mediaUrlEpoch,
   shareFileSignatureOk,
   signFileUrl,
+  signMediaLinksInText,
   signMediaUrl,
+  signSharedDeviceLinksInText,
+  signSharedImageEntry,
   signShareFileParams,
   signVideoLinksInText,
   signVideoUrl,
   videoMediaKey,
   videoSignatureOk,
+  type SignSharedDeviceLinksOptions,
 } from "./storage-signing";
 
 export {

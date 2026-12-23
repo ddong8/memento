@@ -213,6 +213,12 @@ export function isOwnUrl(url: string): boolean {
   }
 }
 
+/** True when the current (or given) route is a public share page (`/s` or `/s/<token>`) that must never auto-redirect on 401. */
+export function isPublicSharePathname(pathname?: string | null): boolean {
+  const path = pathname ?? (typeof window !== "undefined" ? window.location.pathname : "");
+  return path === "/s" || path.startsWith("/s/");
+}
+
 /**
  * Hard-navigate to the login page on 401 outside React router context so all
  * in-memory caches and state are cleanly reset.
@@ -434,8 +440,11 @@ export async function authFetch(url: string, init?: RequestInit): Promise<Respon
       }
     }
     const onAuthPage = window.location.pathname.startsWith("/auth/");
-    revokeClientAuthSession();
-    if (!onAuthPage) {
+    const onPublicShare = isPublicSharePathname();
+    if (token || !onPublicShare) {
+      revokeClientAuthSession();
+    }
+    if (!onAuthPage && !onPublicShare) {
       redirectToLogin();
     }
   }

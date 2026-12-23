@@ -1,5 +1,5 @@
 import { logWebDiagIfUnexpected } from "../diag-log";
-import { _getToken, authFetch, getApiBase, isOwnUrl, isServerSwitchingInProgress, redirectToLogin, revokeClientAuthSession } from "../server-endpoint";
+import { _getToken, authFetch, getApiBase, isOwnUrl, isPublicSharePathname, isServerSwitchingInProgress, redirectToLogin, revokeClientAuthSession } from "../server-endpoint";
 import type { ChatAttachment } from "../ask/turns";
 import { apiFetch } from "./http";
 
@@ -116,8 +116,11 @@ async function sendUploadRequest(
       const status = xhr.status || 0;
       if (status === 401 && own && typeof window !== "undefined" && !isServerSwitchingInProgress()) {
         const onAuthPage = window.location.pathname.startsWith("/auth/");
-        revokeClientAuthSession();
-        if (!onAuthPage) redirectToLogin();
+        const onPublicShare = isPublicSharePathname();
+        if (token || !onPublicShare) {
+          revokeClientAuthSession();
+        }
+        if (!onAuthPage && !onPublicShare) redirectToLogin();
       }
       resolve({ ok: status >= 200 && status < 300, status, text: xhr.responseText || "" });
     };

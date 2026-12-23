@@ -388,7 +388,11 @@ export function resolveMediaUrl(rawUrl: string | null | undefined): ResolvedMedi
   }
 
   const trimmed = rawUrl.trim();
-  if (trimmed.startsWith("/api/media/") || trimmed.startsWith("/api/studio/")) {
+  if (
+    trimmed.startsWith("/api/media/") ||
+    trimmed.startsWith("/api/studio/") ||
+    trimmed.startsWith("/api/devices/")
+  ) {
     let base = "";
     try {
       base = getApiBase().replace(/\/+$/, "");

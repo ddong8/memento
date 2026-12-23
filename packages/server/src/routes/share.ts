@@ -14,6 +14,7 @@ import {
   documents,
   knowledgeEntities,
   knowledgeRelations,
+  machines,
   permissions,
   projects,
   shareLinks,
@@ -26,9 +27,16 @@ import * as rateLimit from "../rate-limit";
 import { lookupGeoIp } from "../services/geoip";
 import { ASK_CONV_META_COLUMNS, loadTurnsMapForConversations } from "../services/ask-store";
 import { canViewDocument } from "../services/permissions";
-import { signMediaUrl, signVideoLinksInText } from "../services/storage";
+import {
+  signMediaLinksInText,
+  signMediaUrl,
+  signSharedDeviceLinksInText,
+  signSharedImageEntry,
+} from "../services/storage";
 import { signTurnAttachments } from "../services/chat-attachments";
+import { normalizeDeviceName } from "../services/user-filter";
 import { machineFilter, userMachineIds } from "../services/visibility";
+import { wsManager } from "../services/ws-manager";
 import { getDailyData } from "./daily";
 import { getProjectConversationsData } from "./projects";
 
@@ -167,6 +175,169 @@ async function recordView(db: Db, linkId: string, c: Context<AppEnv>): Promise<v
     userAgent: c.req.header("user-agent") ?? null,
     referer: c.req.header("referer") ?? null,
   });
+}
+
+interface OwnerMachineSummary {
+  id: string;
+  name: string;
+  collectorTokenHash: string;
+  lastHeartbeat: string | null;
+}
+
+function tryParseJsonRecord(val: unknown): Record<string, unknown> | null {
+  if (!val) return null;
+  if (typeof val === "object" && !Array.isArray(val)) return val as Record<string, unknown>;
+  if (typeof val === "string" && val.trim().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(val);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function pickNonAutoDeviceHint(...values: unknown[]): string | null {
+  for (const raw of values) {
+    if (typeof raw !== "string") continue;
+    const v = raw.trim();
+    if (!v || v === "auto" || v === "ask_only" || v === "all") continue;
+    return v;
+  }
+  return null;
+}
+
+function extractDeviceHintsFromToolCalls(toolCalls: unknown): string[] {
+  if (!Array.isArray(toolCalls)) return [];
+  const out: string[] = [];
+  for (const tc of toolCalls) {
+    if (!tc || typeof tc !== "object") continue;
+    const rec = tc as Record<string, unknown>;
+    const resultObj = tryParseJsonRecord(rec.result);
+    const argsObj = tryParseJsonRecord(rec.args);
+    const candidates = [
+      resultObj?.device_id,
+      resultObj?.machine_id,
+      resultObj?.device,
+      argsObj?.device_id,
+      argsObj?.machine_id,
+      argsObj?.device,
+      rec.device_id,
+      rec.machine_id,
+    ];
+    for (const c of candidates) {
+      const hit = pickNonAutoDeviceHint(c);
+      if (hit && !out.includes(hit)) out.push(hit);
+    }
+  }
+  return out;
+}
+
+function isMachineOnlineInWs(m: OwnerMachineSummary): boolean {
+  return Boolean(
+    (m.collectorTokenHash && wsManager.hasDevice(m.collectorTokenHash)) ||
+      (m.name && wsManager.hasDevice(m.name)) ||
+      (m.name && wsManager.hasDevice(normalizeDeviceName(m.name))),
+  );
+}
+
+function machineMatchesPathOs(name: string, cleanPath: string): boolean {
+  const lowerName = name.toLowerCase();
+  if (/^[a-zA-Z]:\//.test(cleanPath)) return lowerName.includes("(windows)");
+  if (cleanPath.startsWith("/Users/") || cleanPath.startsWith("/Volumes/") || cleanPath.startsWith("/Library/")) {
+    return lowerName.includes("(darwin)") || lowerName.includes("mac");
+  }
+  if (cleanPath.startsWith("/home/") || cleanPath.startsWith("/root/") || /^\/data\d*\//.test(cleanPath)) {
+    return lowerName.includes("(linux)");
+  }
+  return false;
+}
+
+function resolveMachineFromList(
+  ownerMachines: OwnerMachineSummary[],
+  cleanPath: string,
+  hints: Array<string | null | undefined>,
+): string | null {
+  if (!ownerMachines.length) return null;
+
+  const findByHint = (hint: string): OwnerMachineSummary | undefined => {
+    const base = normalizeDeviceName(hint).toLowerCase();
+    const lower = hint.toLowerCase();
+    return (
+      ownerMachines.find((m) => m.collectorTokenHash === hint || m.id === hint) ||
+      ownerMachines.find((m) => m.name.toLowerCase() === lower || normalizeDeviceName(m.name).toLowerCase() === base)
+    );
+  };
+
+  for (const h of hints) {
+    const cleanHint = pickNonAutoDeviceHint(h);
+    if (!cleanHint) continue;
+    const matched = findByHint(cleanHint);
+    if (matched) return matched.collectorTokenHash || matched.id;
+  }
+
+  // Fallback by OS path style (prefer online device, then most recent heartbeat).
+  const osMatches = ownerMachines.filter((m) => machineMatchesPathOs(m.name, cleanPath));
+  if (osMatches.length) {
+    const online = osMatches.find(isMachineOnlineInWs);
+    const chosen = online ?? osMatches[0]!;
+    return chosen.collectorTokenHash || chosen.id;
+  }
+
+  if (ownerMachines.length === 1) {
+    const only = ownerMachines[0]!;
+    return only.collectorTokenHash || only.id;
+  }
+
+  return null;
+}
+
+function mayContainLocalDeviceRef(text: string): boolean {
+  if (!text) return false;
+  return text.includes("](") || text.includes("/api/devices/");
+}
+
+function makeShareDeviceContentSigner(
+  secretKey: string,
+  shareToken: string,
+  ownerMachines: OwnerMachineSummary[],
+  defaultHints: Array<string | null | undefined>,
+) {
+  return {
+    secretKey,
+    shareToken,
+    resolveDeviceId: (cleanPath: string, hintDeviceId?: string | null) =>
+      resolveMachineFromList(ownerMachines, cleanPath, [hintDeviceId, ...defaultHints]),
+  };
+}
+
+async function loadOwnerMachinesForShare(db: Db, ownerId: string): Promise<OwnerMachineSummary[]> {
+  return db
+    .select({
+      id: machines.id,
+      name: machines.name,
+      collectorTokenHash: machines.collectorTokenHash,
+      lastHeartbeat: machines.lastHeartbeat,
+    })
+    .from(machines)
+    .where(and(eq(machines.userId, ownerId), eq(machines.isArchived, false), isNull(machines.mergedInto)))
+    .orderBy(desc(machines.lastHeartbeat));
+}
+
+function sanitizeSharedTurnContent(
+  rawContent: string,
+  secretKey: string,
+  shareToken: string,
+  ownerMachines: OwnerMachineSummary[],
+  hints: Array<string | null | undefined>,
+): string {
+  const mediaSigned = signMediaLinksInText(rawContent, secretKey);
+  if (!ownerMachines.length || !mayContainLocalDeviceRef(mediaSigned)) return mediaSigned;
+  return signSharedDeviceLinksInText(
+    mediaSigned,
+    makeShareDeviceContentSigner(secretKey, shareToken, ownerMachines, hints),
+  );
 }
 
 // ---- Owner & Viewer Routes ----
@@ -400,6 +571,35 @@ shareRoutes.get("/public/:token/data", async (c) => {
       artifacts: true,
       asOfIso,
     });
+    const sessions = Array.isArray((data as { sessions?: unknown[] }).sessions)
+      ? ((data as { sessions: Array<Record<string, unknown>> }).sessions)
+      : [];
+    const needsMachineLookup = sessions.some((sess) => {
+      const msgs = Array.isArray(sess.messages) ? (sess.messages as Array<Record<string, unknown>>) : [];
+      const arts = Array.isArray(sess.artifacts) ? (sess.artifacts as Array<Record<string, unknown>>) : [];
+      return (
+        msgs.some((m) => mayContainLocalDeviceRef(String(m.content ?? ""))) ||
+        arts.some((a) => mayContainLocalDeviceRef(String(a.content ?? "")))
+      );
+    });
+    const ownerMachines = needsMachineLookup ? await loadOwnerMachinesForShare(db, owner.id) : [];
+    for (const sess of sessions) {
+      const sessHints = [typeof sess.machine_id === "string" ? sess.machine_id : null];
+      if (Array.isArray(sess.messages)) {
+        for (const m of sess.messages as Array<Record<string, unknown>>) {
+          if (typeof m.content === "string" && m.content) {
+            m.content = sanitizeSharedTurnContent(m.content, settings.secretKey, link.token, ownerMachines, sessHints);
+          }
+        }
+      }
+      if (Array.isArray(sess.artifacts)) {
+        for (const a of sess.artifacts as Array<Record<string, unknown>>) {
+          if (typeof a.content === "string" && a.content) {
+            a.content = sanitizeSharedTurnContent(a.content, settings.secretKey, link.token, ownerMachines, sessHints);
+          }
+        }
+      }
+    }
     return c.json({ kind: "timeline", data });
   }
 
@@ -457,6 +657,14 @@ shareRoutes.get("/public/:token/data", async (c) => {
       }
     }
 
+    let ownerMachinesCache: OwnerMachineSummary[] | null = null;
+    const getOwnerMachines = async (): Promise<OwnerMachineSummary[]> => {
+      if (ownerMachinesCache === null) {
+        ownerMachinesCache = await loadOwnerMachinesForShare(db, owner.id);
+      }
+      return ownerMachinesCache;
+    };
+
     const conversationsData: Record<string, unknown>[] = [];
     for (const [cid, turnIndices] of parsedTargets) {
       const askConv = askMap.get(cid);
@@ -476,20 +684,53 @@ shareRoutes.get("/public/:token/data", async (c) => {
           }
         }
         const idxSet = effective ? new Set(effective) : null;
-        const turns = rawTurns
+        const selectedTurns = rawTurns
           .map((t, idx) => ({ idx, t }))
-          .filter(({ idx, t }) => Boolean(t && typeof t === "object") && (!idxSet || idxSet.has(idx)))
-          .map(({ idx, t }) => ({
+          .filter(({ idx, t }) => Boolean(t && typeof t === "object") && (!idxSet || idxSet.has(idx)));
+
+        const convConfig = tryParseJsonRecord(askConv.config);
+        const convFallbackHints: string[] = [];
+        for (const h of [
+          askConv.deviceId,
+          convConfig?.device_id,
+          convConfig?.device,
+          convConfig?.machine_id,
+        ]) {
+          const hit = pickNonAutoDeviceHint(h);
+          if (hit && !convFallbackHints.includes(hit)) convFallbackHints.push(hit);
+        }
+        for (let rIdx = rawTurns.length - 1; rIdx >= 0; rIdx--) {
+          for (const h of extractDeviceHintsFromToolCalls(rawTurns[rIdx]?.toolCalls)) {
+            if (!convFallbackHints.includes(h)) convFallbackHints.push(h);
+          }
+        }
+
+        const needsMachines = selectedTurns.some(({ t }) => {
+          if (mayContainLocalDeviceRef(String(t.content ?? ""))) return true;
+          if (Array.isArray(t.images)) {
+            return t.images.some((img) => typeof img === "string" && !img.startsWith("/api/media/") && !img.startsWith("data:") && !/^https?:\/\//i.test(img));
+          }
+          return false;
+        });
+        const ownerMachines = needsMachines ? await getOwnerMachines() : [];
+
+        const turns = selectedTurns.map(({ idx, t }) => {
+          const turnHints = [...extractDeviceHintsFromToolCalls(t.toolCalls), ...convFallbackHints];
+          const signerOpts = makeShareDeviceContentSigner(settings.secretKey, link.token, ownerMachines, turnHints);
+          return {
             index: idx,
             role: t.role || "user",
-            content: signVideoLinksInText(String(t.content ?? ""), settings.secretKey),
-            images: (Array.isArray(t.images) ? t.images : []).map((i) => signMediaUrl(String(i), settings.secretKey)),
+            content: sanitizeSharedTurnContent(String(t.content ?? ""), settings.secretKey, link.token, ownerMachines, turnHints),
+            images: (Array.isArray(t.images) ? t.images : []).map((i) =>
+              ownerMachines.length ? signSharedImageEntry(String(i), signerOpts) : signMediaUrl(String(i), settings.secretKey),
+            ),
             ...(Array.isArray(t.attachments) && t.attachments.length ? { attachments: signTurnAttachments(t.attachments, settings.secretKey) } : {}),
             thinking: t.thinking ?? null,
             toolCalls: Array.isArray(t.toolCalls) ? t.toolCalls : [],
             sources: Array.isArray(t.sources) ? t.sources : [],
             created_at: t.created_at ?? null,
-          }));
+          };
+        });
         conversationsData.push({
           id: askConv.id,
           title: askConv.title || "对话",
@@ -511,21 +752,24 @@ shareRoutes.get("/public/:token/data", async (c) => {
           .where(eq(conversationMessages.documentId, d.id))
           .orderBy(asc(conversationMessages.lineNumber));
         const idxSet = turnIndices ? new Set(turnIndices) : null;
-        const turns = msgs
+        const selectedMsgs = msgs
           .map((m, idx) => ({ idx, m }))
-          .filter(({ idx }) => !idxSet || idxSet.has(idx))
-          .map(({ idx, m }) => {
-            const md = (m.metadata && typeof m.metadata === "object" ? m.metadata : {}) as Record<string, unknown>;
-            const isTool = m.messageType && !["user", "assistant", "system", "message"].includes(m.messageType);
-            return {
-              index: idx,
-              role: m.role || "user",
-              content: m.content,
-              thinking: md.thinking ?? null,
-              toolCalls: isTool ? [{ name: m.messageType, args: md.tool_input }] : [],
-              created_at: pgToIso(m.timestamp ?? m.createdAt),
-            };
-          });
+          .filter(({ idx }) => !idxSet || idxSet.has(idx));
+        const needsMachines = selectedMsgs.some(({ m }) => mayContainLocalDeviceRef(String(m.content ?? "")));
+        const ownerMachines = needsMachines ? await getOwnerMachines() : [];
+        const docHints = [d.machineId];
+        const turns = selectedMsgs.map(({ idx, m }) => {
+          const md = (m.metadata && typeof m.metadata === "object" ? m.metadata : {}) as Record<string, unknown>;
+          const isTool = m.messageType && !["user", "assistant", "system", "message"].includes(m.messageType);
+          return {
+            index: idx,
+            role: m.role || "user",
+            content: sanitizeSharedTurnContent(String(m.content ?? ""), settings.secretKey, link.token, ownerMachines, docHints),
+            thinking: md.thinking ?? null,
+            toolCalls: isTool ? [{ name: m.messageType, args: md.tool_input }] : [],
+            created_at: pgToIso(m.timestamp ?? m.createdAt),
+          };
+        });
         conversationsData.push({
           id: d.id,
           title: d.title || d.relativePath || "会话",

@@ -6,6 +6,7 @@
  * data channel, so <video> streams and seeks as usual. Any failure leaves the page on the stream URL.
  */
 import { authFetch, getApiBase } from "./api-client";
+import { _getToken, isPublicSharePathname } from "./server-endpoint";
 
 const CONNECT_BUDGET_MS = 4000;
 const SESSION_TIMEOUT_MS = 8000;
@@ -64,12 +65,16 @@ interface Located {
  */
 async function locate(streamUrl: string): Promise<Located | null> {
   if (typeof window === "undefined" || typeof RTCPeerConnection === "undefined") return null;
+  // /api/devices/:id/files/locate requires an authenticated owner session; never probe it
+  // anonymously, on public share pages (/s/*), or for share-signed device file URLs.
+  if (isPublicSharePathname() || !_getToken()) return null;
   let url: URL;
   try {
     url = new URL(streamUrl, window.location.href);
   } catch {
     return null;
   }
+  if (url.searchParams.has("share_token") || url.searchParams.has("file_sig")) return null;
   const m = /\/api\/devices\/([^/]+)\/files\/stream(?:\/([^/?]+))?$/.exec(url.pathname);
   const path = url.searchParams.get("path");
   if (!m || !path) return null;
@@ -145,7 +150,10 @@ export async function directFetch(streamUrl: string, maxBytes = MAX_FETCH): Prom
  * disk is quicker still that way.
  */
 export function viaRelay(r: { playUrl: string; relayUrl?: string | null }): r is { playUrl: string; relayUrl: string } {
-  return !!r.relayUrl && r.relayUrl.includes("/files/stream") && r.playUrl === r.relayUrl;
+  if (!r.relayUrl || !r.relayUrl.includes("/files/stream") || r.playUrl !== r.relayUrl) return false;
+  if (/(?:^|[?&])(?:share_token|file_sig)=/.test(r.relayUrl)) return false;
+  if (typeof window !== "undefined" && (isPublicSharePathname() || !_getToken())) return false;
+  return true;
 }
 
 /** The direct path to a device broke mid-play: don't try it again for a while. */

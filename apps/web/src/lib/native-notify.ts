@@ -91,7 +91,7 @@ function positionToastContainer(container: HTMLDivElement): boolean {
     container.style.width = "auto";
     container.style.maxWidth = "360px";
   } else {
-    container.style.top = "calc(16px + env(safe-area-inset-top, 0px))";
+    container.style.top = "calc(64px + env(safe-area-inset-top, 0px))";
     container.style.left = "auto";
     container.style.right = "16px";
     container.style.marginLeft = "0";

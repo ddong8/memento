@@ -171,18 +171,22 @@ function applyAttrs(skin: Skin, theme: Theme, glass: boolean) {
     lastComputedChrome = chrome;
   }
 
+  // Update every existing <meta name="theme-color"> in place (never .remove() React/Next-managed <head> tags,
+  // which causes React 19 router reconciliation to throw `Cannot read properties of null (reading 'removeChild')`).
+  // Setting `content` on both light/dark media-scoped tags guarantees the active theme-color matches `chrome.topBarBg`
+  // regardless of OS prefers-color-scheme overrides.
   const allThemeMetas = Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'));
-  let meta = allThemeMetas.find((m) => !m.hasAttribute("media")) ?? null;
-  for (const existing of allThemeMetas) {
-    if (existing !== meta) existing.remove();
-  }
-  if (!meta) {
-    meta = document.createElement("meta");
+  if (allThemeMetas.length === 0) {
+    const meta = document.createElement("meta");
     meta.name = "theme-color";
-    document.head.appendChild(meta);
-  }
-  if (meta.content !== chrome.topBarBg) {
     meta.content = chrome.topBarBg;
+    document.head.appendChild(meta);
+  } else {
+    for (const meta of allThemeMetas) {
+      if (meta.content !== chrome.topBarBg) {
+        meta.content = chrome.topBarBg;
+      }
+    }
   }
 
   // The desktop app: what the system draws (title bar on Windows, macOS vibrancy, scroll bars, menus).

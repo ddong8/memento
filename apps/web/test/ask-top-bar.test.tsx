@@ -95,15 +95,23 @@ describe("AskTopBar button placement", () => {
       moreBtn?.click();
     });
 
-    // Verify more menu dropdown does NOT duplicate the history button, marks itself open for ActiveRunsMonitor coordination, and localizes theme name
+    // Verify more menu dropdown does NOT duplicate the history or quota buttons, marks itself open for ActiveRunsMonitor coordination, and localizes theme name
     const moreMenuDropdown = host.querySelector('[role="menu"]');
     expect(moreMenuDropdown).toBeDefined();
     expect(moreMenuDropdown?.className).toContain("memento-pop-in");
     expect(moreMenuDropdown?.getAttribute("data-ask-more-menu-open")).toBe("true");
     const dropdownText = moreMenuDropdown?.textContent ?? "";
     expect(dropdownText).not.toContain("历史对话");
+    expect(dropdownText).not.toContain("AI 额度");
     expect(dropdownText).toContain("浅色");
     expect(dropdownText).not.toMatch(/\bLight\b|\bDark\b/);
+
+    // Verify AI quota trigger is ALWAYS directly visible in the top bar (never hidden behind askbar-show-520 on mobile)
+    // and never falsely reports "未启动" while quotasData is still null.
+    const quotaWrap = host.querySelector('[data-ask-quota-trigger-wrap="true"]');
+    expect(quotaWrap).not.toBeNull();
+    expect(quotaWrap?.className).not.toContain("askbar-show-520");
+    expect(quotaWrap?.textContent).not.toContain("未启动");
   });
 
   it("uses @container askbar responsive tiers and Windows titlebar safe clearance so ThemeToggle never overlaps caption buttons", async () => {

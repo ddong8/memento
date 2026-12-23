@@ -141,7 +141,6 @@ export const AskTopBar = memo(function AskTopBar({
       if (studioReady) {
         items.push({ id: "studio", label: tb.aiStudioPlugin });
       }
-      items.push({ id: "quota", label: tb.aiQuotas });
     }
     if (hideTheme) {
       items.push({ id: "theme", label: tb.toggleTheme });
@@ -329,17 +328,16 @@ export const AskTopBar = memo(function AskTopBar({
           <span className="askbar-show-680 h-3.5 w-px bg-[var(--aurora-border)] mx-0.5 shrink-0" aria-hidden="true" />
         ) : null}
 
-        {/* AI 订阅与额度监控唯一权威入口 */}
-        <div className="askbar-show-520 shrink-0">
+        {/* AI 订阅与额度监控唯一权威入口（全端常驻顶栏；<520px 手机端以紧凑状态徽标直接展示，不藏进更多菜单） */}
+        <div className="inline-flex shrink-0" data-ask-quota-trigger-wrap="true">
           <Btn
             variant="ghost"
             size="sm"
-            icon="activity"
             onMouseEnter={() => {
               void api.getAgentQuotas(selectedDevice);
             }}
             onClick={() => onOpenQuota()}
-            className="memento-touch-target"
+            className="memento-touch-target !px-1.5 sm:!px-2"
             aria-label={
               modelQuota?.perModel && modelQuota.percent != null
                 ? `${tb.currentModelQuota} ${modelQuota.label}: ${Math.round(modelQuota.percent)}%`
@@ -347,6 +345,9 @@ export const AskTopBar = memo(function AskTopBar({
             }
           >
             <span className="flex items-center gap-1">
+              <span className="askbar-show-520 items-center shrink-0">
+                <Icon name="activity" size={13} />
+              </span>
               <span
                 className="askbar-show-1380-block w-1.5 h-1.5 rounded-full"
                 style={{
@@ -355,14 +356,21 @@ export const AskTopBar = memo(function AskTopBar({
               />
               <span className="askbar-show-1380 text-xs font-medium">{tb.aiQuotaShort}</span>
               {(() => {
-                if (quotasData?.device_online === false) {
+                if (!quotasData) {
+                  return (
+                    <span className="quota-badge-neutral text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full tabular-nums">
+                      …
+                    </span>
+                  );
+                }
+                if (quotasData.device_online === false) {
                   return (
                     <span className="quota-badge-amber text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full">
                       {tb.quotaOffline}
                     </span>
                   );
                 }
-                if (quotasData?.is_fallback) {
+                if (quotasData.is_fallback) {
                   return (
                     <span className="quota-badge-neutral text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full">
                       {tb.quotaUnreported}
@@ -370,12 +378,12 @@ export const AskTopBar = memo(function AskTopBar({
                   );
                 }
                 const targetTool = executionMode === "claude"
-                  ? quotasData?.tools?.claude_code
+                  ? quotasData.tools?.claude_code
                   : executionMode === "codex"
-                  ? quotasData?.tools?.codex
+                  ? quotasData.tools?.codex
                   : executionMode === "workbuddy"
-                  ? quotasData?.tools?.workbuddy
-                  : quotasData?.tools?.antigravity;
+                  ? quotasData.tools?.workbuddy
+                  : quotasData.tools?.antigravity;
                 if (!targetTool?.available) {
                   return (
                     <span className="quota-badge-neutral text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full">
@@ -514,40 +522,6 @@ export const AskTopBar = memo(function AskTopBar({
                     </span>
                   </button>
                 )}
-
-                {/* 窄顶栏专属：AI 额度查看 */}
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    onOpenQuota();
-                  }}
-                  className="askbar-only-lt-520 px-3 py-2 text-xs items-center justify-between hover:bg-[var(--aurora-chip)] transition-[background-color,color,transform] duration-150 active:scale-[0.985] text-left text-[var(--aurora-fg1)]"
-                >
-                  <span className="flex items-center gap-2">
-                    <Icon name="activity" size={14} style={{ color: "var(--aurora-info)" }} />
-                    <span>{tb.aiQuotas}</span>
-                  </span>
-                  {(() => {
-                    const targetTool = executionMode === "claude"
-                      ? quotasData?.tools?.claude_code
-                      : executionMode === "codex"
-                      ? quotasData?.tools?.codex
-                      : executionMode === "workbuddy"
-                      ? quotasData?.tools?.workbuddy
-                      : quotasData?.tools?.antigravity;
-                    const percent = modelQuota?.percent ?? targetTool?.remaining_percent;
-                    if (percent != null) {
-                      return (
-                        <span className="text-[10.5px] font-bold px-1.5 py-0.5 rounded-full quota-badge-teal tabular-nums">
-                          {Math.round(percent)}%
-                        </span>
-                      );
-                    }
-                    return null;
-                  })()}
-                </button>
 
                 {/* 窄顶栏及三栏模式专属：主题切换（< 860px 时由顶栏收拢至此） */}
                 <button

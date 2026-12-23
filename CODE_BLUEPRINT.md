@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `b6af678a` · Updated: `2026-12-23`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `e4546358` · Updated: `2026-12-23`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 407 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 425 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `b6af678a` (2026-12-23): feat(ui,desktop,mobile): 全端 Apple 级 UI/UX 视觉质感与跨端一致性深度升级 (v1.0.258)
+- 最近改动 (Latest): `e4546358` (2026-12-23): fix(web): 原地同步 theme-color 避免路由卸载异常，并将桌面 Toast 下移避让全屏关闭按钮
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-ASK`, `R-ISLAND-CLEANUP`, `R-ENT-SSO`, `R-ENT-DEVICE-POLICY`, `R-PROJECT-EXCLUDE`, `R-QUOTA-PANEL-TRUE`, `R-APP-NAME`, `R-LINT-EVERYWHERE`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -30,9 +30,9 @@
 | 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L639-L718 |
 | 7. CI/CD Pipelines, Code Hotspots & Test Suites | L720-L771 |
 | 8. Development & Verification Commands | L773-L790 |
-| 9. Recent Architectural Evolutions | L792-L798 |
-| 10. Key Environment Variables & Configuration | L800-L812 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L814-L822 |
+| 9. Recent Architectural Evolutions | L792-L799 |
+| 10. Key Environment Variables & Configuration | L801-L813 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L815-L823 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -762,8 +762,8 @@ flowchart TD
 - [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (16 commits)
 - [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (12 commits)
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (12 commits)
+- [`apps/web/src/lib/theme-context.tsx`](apps/web/src/lib/theme-context.tsx) (12 commits)
 - [`apps/web/src/components/viewers/MermaidBlock.tsx`](apps/web/src/components/viewers/MermaidBlock.tsx) (11 commits)
-- [`apps/web/src/lib/theme-context.tsx`](apps/web/src/lib/theme-context.tsx) (11 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (10 commits)
 - [`apps/desktop/static/booting.html`](apps/desktop/static/booting.html) (10 commits)
 - [`apps/desktop/static/offline.html`](apps/desktop/static/offline.html) (10 commits)
@@ -791,6 +791,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `e4546358` (2026-12-23): fix(web): 原地同步 theme-color 避免路由卸载异常，并将桌面 Toast 下移避让全屏关闭按钮
 - `b6af678a` (2026-12-23): feat(ui,desktop,mobile): 全端 Apple 级 UI/UX 视觉质感与跨端一致性深度升级 (v1.0.258)
 - `ca919fc3` (2026-12-23): fix(desktop): 根治 macOS 桌面端静默白屏（禁用遮挡冻结、锁屏重绘、像素级合成器自愈与升级清缓存时序，v1.0.257）
 - `ec0e25a4` (2026-12-23): feat(ask,server,daemon): 追问气泡完整展示并持久化图片与文件附件 (v1.0.256)

@@ -126,6 +126,18 @@ test.describe("Long-term memory categories/search & live agent quota panel", () 
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
 
+    // Verify mobile viewport (390px) ALSO renders the live AI quota badge directly in the top bar and opens the panel
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mobileQuotaTrigger = page
+      .locator(
+        'header button[aria-label*="AI 额度"], header button[aria-label*="模型"], header button[aria-label*="Quotas" i]',
+      )
+      .first();
+    await expect(mobileQuotaTrigger).toBeVisible({ timeout: 10_000 });
+    await expect(mobileQuotaTrigger).toContainText(/%/);
+    await mobileQuotaTrigger.click();
+    await expect(page.getByRole("dialog", { name: "智能体实时额度面板" })).toBeVisible({ timeout: 10_000 });
+
     const state = await (await request.get("/api/__e2e/state")).json();
     expect(state.observedQueryMainJwt).toEqual([]);
   });

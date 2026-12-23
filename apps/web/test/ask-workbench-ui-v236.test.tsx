@@ -11,7 +11,6 @@ import { QuestionPrompt } from "../src/components/QuestionPrompt";
 import ExecutionCard, { type ToolCallItem } from "../src/components/ExecutionCard";
 import ExecutionTabs from "../src/components/ExecutionTabs";
 import TaskTimeline from "../src/components/TaskTimeline";
-import { SpeechHintPill } from "../src/components/ask/AskInputBanners";
 import { AskComposer } from "../src/components/ask/AskComposer";
 import { AskConfigSummaryBar, type AskConfigSummaryBarProps } from "../src/components/ask/AskConfigSummaryBar";
 import { AskPageSkeleton } from "../src/components/ask/AskPageSkeleton";
@@ -156,12 +155,6 @@ describe("v1.0.236 /ask Workbench Commercial Craft", () => {
     expect(cardDevicesHtml).toContain("离线");
     expect(cardDevicesHtml).not.toMatch(/[●○]/);
 
-    const speechHtml = renderToString(
-      React.createElement(SpeechHintPill, { speechHint: "未检测到麦克风", onDismiss: noop }),
-    );
-    expect(speechHtml).not.toContain("✕");
-    expect(speechHtml).toContain("<svg");
-
     const runningEvents: TaskEvent[] = [
       { kind: "tool", id: "t1", name: "Bash", detail: "npm run build", status: "running" },
       { kind: "subagent", id: "s1", name: "Worker", agent_type: "subagent", status: "running" },
@@ -292,7 +285,6 @@ describe("v1.0.236 /ask Workbench Commercial Craft", () => {
         onStop: noop,
         onPaste: noop,
         onOpenFilePicker: noop,
-        onToggleVoice: noop,
         onFocusMobileCollapse: noop,
         onWarmupAsk: noop,
         onDeviceSwitch: noop,
@@ -304,7 +296,6 @@ describe("v1.0.236 /ask Workbench Commercial Craft", () => {
         executionMode: "claude",
         streaming: true,
         isReconnecting: false,
-        isRecordingVoice: false,
         attachedImageCount: 0,
         placeholderText: "输入任务…",
         sendLabel: "发送",
@@ -317,6 +308,8 @@ describe("v1.0.236 /ask Workbench Commercial Craft", () => {
     expect(composerHtml).toContain('data-ask-composer-toolbar="true"');
     expect(composerHtml.indexOf("<textarea")).toBeLessThan(composerHtml.indexOf('data-ask-composer-toolbar="true"'));
     expect(composerHtml).not.toContain("aurora-btn-danger");
+    expect(composerHtml).not.toContain("语音输入");
+    expect(composerHtml).not.toContain("Voice input");
 
     // 2) AskConfigSummaryBar omits duplicate quota badge while keeping click-to-open-quota handler
     const setQuotaOpen = vi.fn();

@@ -35,7 +35,6 @@ export interface AskComposerProps {
   onStop: () => void;
   onPaste: (e: ClipboardEvent<HTMLTextAreaElement>) => void;
   onOpenFilePicker: () => void;
-  onToggleVoice: () => void;
   onFocusMobileCollapse: () => void;
   onWarmupAsk: () => void;
   onDeviceSwitch: (deviceId: string) => void;
@@ -47,7 +46,6 @@ export interface AskComposerProps {
   executionMode: ExecutionMode;
   streaming: boolean;
   isReconnecting: boolean;
-  isRecordingVoice: boolean;
   attachedImageCount: number;
   attachedFileCount?: number;
   isUploadingAttachments?: boolean;
@@ -112,7 +110,6 @@ export const AskComposer = memo(
       onStop,
       onPaste,
       onOpenFilePicker,
-      onToggleVoice,
       onFocusMobileCollapse,
       onWarmupAsk,
       onDeviceSwitch,
@@ -124,7 +121,6 @@ export const AskComposer = memo(
       executionMode,
       streaming,
       isReconnecting,
-      isRecordingVoice,
       attachedImageCount,
       attachedFileCount = 0,
       isUploadingAttachments = false,
@@ -454,28 +450,6 @@ export const AskComposer = memo(
                   {totalAttachments}
                 </span>
               )}
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleVoice}
-              aria-label={isRecordingVoice ? (isZh ? "停止倾听" : "Stop listening") : (isZh ? "语音输入" : "Voice input")}
-              style={
-                isRecordingVoice
-                  ? {
-                      background: "var(--aurora-danger-soft)",
-                      border: "1px solid color-mix(in srgb, var(--aurora-danger) 50%, transparent)",
-                      color: "var(--aurora-danger)",
-                    }
-                  : undefined
-              }
-              className={`memento-touch-target flex items-center justify-center w-9 h-9 shrink-0 box-border rounded-full border transition-[background-color,border-color,color,transform] duration-150 cursor-pointer active:scale-95 ${
-                isRecordingVoice
-                  ? "animate-pulse"
-                  : "bg-transparent border-transparent text-[var(--aurora-fg3)] hover:bg-[var(--aurora-chip)] hover:text-[var(--aurora-fg1)]"
-              }`}
-            >
-              <Icon name="microphone" size={16} />
             </button>
 
             {streaming && (

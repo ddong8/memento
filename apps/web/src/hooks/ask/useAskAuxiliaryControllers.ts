@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
+import { useEffect, useLayoutEffect, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
 import type { ActiveStreamingTurnStore } from "@/components/ask/ActiveStreamingTurnBubble";
 import type { AskComposerHandle } from "@/components/ask/AskComposer";
 import { useAskConversationActions } from "@/components/ask/useAskConversationActions";
@@ -19,7 +19,6 @@ import { useAskRunWatchdog } from "@/hooks/ask/useAskRunWatchdog";
 import { useAskScrollGestures } from "@/hooks/ask/useAskScrollGestures";
 import type { useAskSelectionState } from "@/hooks/ask/useAskSelectionState";
 import { useAskTurnSelection } from "@/hooks/ask/useAskTurnSelection";
-import { useAskVoiceInput } from "@/hooks/ask/useAskVoiceInput";
 import type { AskConversationDetail } from "@/lib/api-client";
 import { getLocalCachedQuotas, type CachedAskState, type LocalConvSnapshot } from "@/lib/ask/cache";
 import type { createConversationMutationTracker } from "@/lib/ask/conversation-mutations";
@@ -148,7 +147,7 @@ export function useAskCoreHelpers(params: {
 }
 
 /**
- * Wires post-load interactive controllers: navigation sync, run watchdog, voice input,
+ * Wires post-load interactive controllers: navigation sync, run watchdog,
  * Git/Handoff workbench controllers, and workspace cascade manager.
  */
 export function useAskInteractiveControllers(params: {
@@ -210,21 +209,6 @@ export function useAskInteractiveControllers(params: {
     wakeCoalesceMs: params.wakeCoalesceMs,
   });
 
-  const syncVoiceInputCache = useCallback(
-    (nextVal: string) => {
-      const cache = getAskCache();
-      if (cache) cache.input = nextVal;
-    },
-    [getAskCache],
-  );
-  const voice = useAskVoiceInput({
-    isZh: params.isZh,
-    composerRef: params.composerRef,
-    bottomRef: rt.bottomRef,
-    setInput: params.setInput,
-    onInputSync: syncVoiceInputCache,
-  });
-
   const workbench = useAskWorkbenchControllers({
     ...selection,
     ...aiComp,
@@ -268,5 +252,5 @@ export function useAskInteractiveControllers(params: {
     isZh: params.isZh,
   });
 
-  return { voice, workbench, cascade };
+  return { workbench, cascade };
 }

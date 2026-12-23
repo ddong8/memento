@@ -15,7 +15,6 @@ export interface AskComposerDockProps {
   onFileChange: ChangeEventHandler<HTMLInputElement>;
   onPaste: ClipboardEventHandler<HTMLTextAreaElement>;
   onOpenFilePicker: () => void;
-  onToggleVoice: () => void;
   onFocusMobileCollapse: () => void;
   onWarmupAsk: () => void;
   onDeviceSwitch: (dev: string) => void;
@@ -27,7 +26,6 @@ export interface AskComposerDockProps {
   executionMode: ExecutionMode;
   streaming: boolean;
   isReconnecting: boolean;
-  isRecordingVoice: boolean;
   attachedImageCount: number;
   attachedFileCount: number;
   isUploadingAttachments: boolean;
@@ -49,7 +47,6 @@ export function AskComposerDock({
   onFileChange,
   onPaste,
   onOpenFilePicker,
-  onToggleVoice,
   onFocusMobileCollapse,
   onWarmupAsk,
   onDeviceSwitch,
@@ -61,7 +58,6 @@ export function AskComposerDock({
   executionMode,
   streaming,
   isReconnecting,
-  isRecordingVoice,
   attachedImageCount,
   attachedFileCount,
   isUploadingAttachments,
@@ -90,7 +86,6 @@ export function AskComposerDock({
         onStop={onStop}
         onPaste={onPaste}
         onOpenFilePicker={onOpenFilePicker}
-        onToggleVoice={onToggleVoice}
         onFocusMobileCollapse={onFocusMobileCollapse}
         onWarmupAsk={onWarmupAsk}
         onDeviceSwitch={onDeviceSwitch}
@@ -102,7 +97,6 @@ export function AskComposerDock({
         executionMode={executionMode}
         streaming={streaming}
         isReconnecting={isReconnecting}
-        isRecordingVoice={isRecordingVoice}
         attachedImageCount={attachedImageCount}
         attachedFileCount={attachedFileCount}
         isUploadingAttachments={isUploadingAttachments}

@@ -666,7 +666,7 @@ function AskPageContent() {
     sendWithTextRef.current = sendWithText;
   });
 
-  const { voice, workbench, cascade } = useAskInteractiveControllers({
+  const { workbench, cascade } = useAskInteractiveControllers({
     selection,
     aiComp,
     rt,
@@ -1098,10 +1098,6 @@ function AskPageContent() {
               isZh={isZh}
             >
               <AskFooterBanners
-                isRecordingVoice={voice.isRecordingVoice}
-                onStopVoice={voice.toggleVoiceInput}
-                speechHint={voice.speechHint}
-                onDismissSpeechHint={voice.clearSpeechHint}
                 streaming={streaming}
                 waitingFollowUps={waitingFollowUps}
                 onRemoveFollowUp={fq.removeWaitingFollowUp}
@@ -1138,7 +1134,6 @@ function AskPageContent() {
                 onFileChange={attachments.handleFileChange}
                 onPaste={attachments.handlePaste}
                 onOpenFilePicker={handleOpenFilePicker}
-                onToggleVoice={voice.toggleVoiceInput}
                 onFocusMobileCollapse={handleFocusMobileCollapse}
                 onWarmupAsk={convActions.handleWarmupAsk}
                 onDeviceSwitch={stableHandleDeviceChange}
@@ -1150,7 +1145,6 @@ function AskPageContent() {
                 executionMode={executionMode}
                 streaming={streaming}
                 isReconnecting={isReconnecting}
-                isRecordingVoice={voice.isRecordingVoice}
                 attachedImageCount={attachments.attachedImages.length}
                 attachedFileCount={attachments.attachedFiles.length}
                 isUploadingAttachments={attachments.isUploadingAttachments}

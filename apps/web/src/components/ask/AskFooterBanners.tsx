@@ -2,13 +2,11 @@
 
 import { memo } from "react";
 import dynamic from "next/dynamic";
-import { AskVoiceRecordingBanner } from "@/components/ask/AskFooterParts";
 
 const AiContextBar = dynamic(() => import("@/components/ask/AiContextBar"), { ssr: false });
 import {
   AttachedImagesPreview,
   QueuedFollowUpsTray,
-  SpeechHintPill,
   type AttachedFileItem,
   type AttachedImageItem,
 } from "@/components/ask/AskInputBanners";
@@ -16,10 +14,6 @@ import type { FollowUp } from "@/lib/ask/followups";
 import type { AiContextStats, ExecutionMode } from "@/lib/ask/turns";
 
 export interface AskFooterBannersProps {
-  isRecordingVoice: boolean;
-  onStopVoice: () => void;
-  speechHint: string | null;
-  onDismissSpeechHint: () => void;
   streaming: boolean;
   backgroundTasks?: Array<{ id: string; description?: string }>;
   waitingFollowUps: FollowUp[];
@@ -41,10 +35,6 @@ export interface AskFooterBannersProps {
 }
 
 export const AskFooterBanners = memo(function AskFooterBanners({
-  isRecordingVoice,
-  onStopVoice,
-  speechHint,
-  onDismissSpeechHint,
   streaming,
   waitingFollowUps,
   onRemoveFollowUp,
@@ -65,9 +55,6 @@ export const AskFooterBanners = memo(function AskFooterBanners({
 }: AskFooterBannersProps) {
   return (
     <>
-      <AskVoiceRecordingBanner isRecordingVoice={isRecordingVoice} isZh={isZh} onStop={onStopVoice} />
-      <SpeechHintPill speechHint={speechHint} onDismiss={onDismissSpeechHint} />
-
       {waitingFollowUps.length > 0 && (
         <QueuedFollowUpsTray items={waitingFollowUps} isZh={isZh} onRemove={onRemoveFollowUp} />
       )}

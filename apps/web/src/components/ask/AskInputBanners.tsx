@@ -62,50 +62,6 @@ export interface SuggestedDeviceItem {
   };
 }
 
-export const SpeechHintPill = memo(function SpeechHintPill({
-  speechHint,
-  onDismiss,
-}: {
-  speechHint: string | null;
-  onDismiss: () => void;
-}) {
-  if (!speechHint) return null;
-  return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        padding: "5px 12px",
-        marginBottom: 6,
-        borderRadius: 10,
-        background: "var(--aurora-accent-soft)",
-        border: "1px solid var(--aurora-accent-border, var(--aurora-border-strong))",
-        fontSize: 12.5,
-        color: "var(--aurora-accent)",
-      }}
-    >
-      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-        <Icon name="microphone" size={13} />
-        <span>{speechHint}</span>
-      </div>
-      <button
-        type="button"
-        onClick={onDismiss}
-        aria-label="关闭语音提示"
-        className="inline-flex items-center justify-center rounded-md p-1 opacity-75 hover:opacity-100 transition-opacity cursor-pointer"
-        style={{
-          background: "none",
-          border: "none",
-          color: "inherit",
-        }}
-      >
-        <Icon name="close" size={12} />
-      </button>
-    </div>
-  );
-});
-
 export interface BackgroundTaskSummary {
   title: string;
   detail?: string;

@@ -19,6 +19,7 @@ import {
   uploadBytes,
 } from "../storage";
 import { getRuntimeSystemSettings } from "../system-settings";
+import { backfillHistoricalTokenUsage } from "../token-usage";
 import type { SchedulerDeps } from "./types";
 
 const HEALTH_ALERT_COOLDOWN = 6 * 3600;
@@ -95,6 +96,15 @@ export async function runAskTurnsBackfill(
     skipWindowMs: opts?.skipWindowMs,
     emptyStreakThreshold: opts?.emptyStreakThreshold,
   });
+}
+
+// 27) token-usage-backfill (*/2 * * * *) — idempotently populates `token_usage_events` from existing
+// historical conversation documents using a cursor in `system_settings` (zero UPDATE churn on `documents`).
+export async function runTokenUsageBackfill(
+  deps: SchedulerDeps,
+  opts?: { batchSize?: number; force?: boolean },
+): Promise<{ processed_docs: number; persisted_events: number; done: boolean; skipped?: boolean }> {
+  return backfillHistoricalTokenUsage(deps.db, opts);
 }
 
 export const DOC_VERSIONS_RETENTION_DAYS = 30;

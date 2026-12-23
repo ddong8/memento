@@ -48,7 +48,7 @@ describe.skipIf(!TEST_DB)("P5 learning, health & 21 scheduled jobs", () => {
   });
 
   it("registers all 22 scheduled jobs (21 Celery-equivalent + memory-compaction) with Asia/Shanghai schedules", () => {
-    expect(SCHEDULED_JOBS.length).toBe(26);
+    expect(SCHEDULED_JOBS.length).toBe(27);
     const names = new Set(SCHEDULED_JOBS.map((j) => j.name));
     expect(names.has("storage-orphan-gc")).toBe(true);
     expect(names.has("ask-turns-backfill")).toBe(true);

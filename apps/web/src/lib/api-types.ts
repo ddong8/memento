@@ -107,12 +107,41 @@ export interface MessagesResponse {
 export interface DailyDate {
   date: string;
   document_count: number;
+  message_count?: number;
   tools?: string[];
+  tokens_total?: number;
+  tokens_input?: number;
+  tokens_cache_read?: number;
+  tokens_cache_write?: number;
+  tokens_output?: number;
+  token_calls?: number;
+}
+
+export interface DailyToolTokenSummary {
+  total_tokens: number;
+  input_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  output_tokens: number;
+  calls: number;
+}
+
+export interface DailyTokenUsage {
+  total_tokens: number;
+  input_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  output_tokens: number;
+  calls: number;
+  by_tool: Record<string, DailyToolTokenSummary>;
+  by_model: Array<{ model: string; tool_id: string; total_tokens: number; calls: number }>;
 }
 
 export interface DailyDetail {
   date: string;
   total_documents: number;
+  total_messages?: number;
+  token_usage?: DailyTokenUsage;
   tools: Record<string, DocumentSummary[]>;
   summaries: { id: string; tool_id: string | null; title: string; summary: string; highlights: unknown }[];
 }

@@ -1051,6 +1051,44 @@ export const metricsSnapshots = pgTable("metrics_snapshots", {
 	index("idx_metrics_snapshots_build_sha").using("btree", table.buildSha.asc().nullsLast().op("text_ops"), table.capturedAt.desc().nullsFirst().op("timestamptz_ops")),
 ]);
 
+export const tokenUsageEvents = pgTable("token_usage_events", {
+	id: bigserial({ mode: "bigint" }).primaryKey().notNull(),
+	sessionKey: varchar("session_key", { length: 255 }).notNull(),
+	callId: varchar("call_id", { length: 191 }).notNull(),
+	documentId: uuid("document_id"),
+	machineId: uuid("machine_id"),
+	userId: uuid("user_id"),
+	toolId: varchar("tool_id", { length: 50 }).notNull(),
+	model: varchar({ length: 128 }).default('').notNull(),
+	occurredAt: timestamp("occurred_at", { withTimezone: true, mode: 'string' }).notNull(),
+	inputTokens: bigint("input_tokens", { mode: "number" }).default(0).notNull(),
+	cacheReadTokens: bigint("cache_read_tokens", { mode: "number" }).default(0).notNull(),
+	cacheWriteTokens: bigint("cache_write_tokens", { mode: "number" }).default(0).notNull(),
+	outputTokens: bigint("output_tokens", { mode: "number" }).default(0).notNull(),
+	totalTokens: bigint("total_tokens", { mode: "number" }).default(0).notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	uniqueIndex("uq_token_usage_session_call").using("btree", table.sessionKey.asc().nullsLast().op("text_ops"), table.callId.asc().nullsLast().op("text_ops")),
+	index("idx_token_usage_user_time").using("btree", table.userId.asc().nullsLast().op("uuid_ops"), table.occurredAt.desc().nullsFirst().op("timestamptz_ops")),
+	index("idx_token_usage_machine_time").using("btree", table.machineId.asc().nullsLast().op("uuid_ops"), table.occurredAt.desc().nullsFirst().op("timestamptz_ops")).where(sql`(machine_id IS NOT NULL)`),
+	index("idx_token_usage_doc").using("btree", table.documentId.asc().nullsLast().op("uuid_ops")).where(sql`(document_id IS NOT NULL)`),
+	foreignKey({
+			columns: [table.documentId],
+			foreignColumns: [documents.id],
+			name: "token_usage_events_document_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.machineId],
+			foreignColumns: [machines.id],
+			name: "token_usage_events_machine_id_fkey"
+		}).onDelete("set null"),
+	foreignKey({
+			columns: [table.userId],
+			foreignColumns: [users.id],
+			name: "token_usage_events_user_id_fkey"
+		}).onDelete("cascade"),
+]);
+
 export const schemaMigrations = pgTable("schema_migrations", {
 	version: varchar({ length: 64 }).primaryKey().notNull(),
 	appliedAt: timestamp("applied_at", { withTimezone: true, mode: 'string' }).default(sql`CURRENT_TIMESTAMP`).notNull(),

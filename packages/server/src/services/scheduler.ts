@@ -41,6 +41,7 @@ import {
   runHealthCheck,
   runMetricsAnomalyCheck,
   runStorageOrphanGc,
+  runTokenUsageBackfill,
   runWeeklyBackup,
 } from "./scheduler/maintenance-jobs";
 import type { JobSpec, SchedulerDeps } from "./scheduler/types";
@@ -68,6 +69,7 @@ export {
   runReviewSessions,
   runStorageOrphanGc,
   runTitleBackfill,
+  runTokenUsageBackfill,
   runTsvectorBackfill,
   runWeeklyBackup,
   type JobSpec,
@@ -213,7 +215,7 @@ export async function runCloseStaleTasks(deps: SchedulerDeps) {
   return { open: openTasks.length, closed };
 }
 
-// All 26 scheduled jobs (Asia/Shanghai)
+// All 27 scheduled jobs (Asia/Shanghai)
 export const SCHEDULED_JOBS: JobSpec[] = [
   { name: "daily-digest", cron: "30 23 * * *", leaseSeconds: 600, heavy: true, run: (d) => runDailyDigest(d, 0) },
   { name: "daily-digest-late", cron: "30 3 * * *", leaseSeconds: 600, heavy: true, run: (d) => runDailyDigest(d, -1) },
@@ -241,6 +243,7 @@ export const SCHEDULED_JOBS: JobSpec[] = [
   { name: "ask-turns-backfill", cron: "*/5 * * * *", leaseSeconds: 240, run: runAskTurnsBackfill },
   { name: "daily-table-retention", cron: "35 4 * * *", leaseSeconds: 900, heavy: true, run: runDailyTableRetention },
   { name: "metrics-anomaly-check", cron: "*/5 * * * *", leaseSeconds: 60, perReplica: true, run: (d) => runMetricsAnomalyCheck(d) },
+  { name: "token-usage-backfill", cron: "*/2 * * * *", leaseSeconds: 180, run: runTokenUsageBackfill },
 ];
 
 export const SCHEDULER_SLOW_JOB_LOG_MS = 1000;

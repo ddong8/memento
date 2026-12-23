@@ -4,9 +4,10 @@ import { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { getApiBase, authFetch, ConversationMessage } from "@/lib/api-client";
+import { getApiBase, authFetch, ConversationMessage, type DailyTokenUsage } from "@/lib/api-client";
 import { logWebDiag } from "@/lib/diag-log";
 import { useI18n, fmt } from "@/lib/i18n";
+import { computeTokenCacheHitPct, formatTokenCompact, formatTokenReadable } from "@/lib/token-format";
 import { ChatBubble } from "@/components/viewers/ConversationViewer";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import { ToolGlyph } from "@/components/aurora/Icon";
@@ -33,6 +34,7 @@ interface DailyOverview {
 }
 interface DailyDetail {
   total_messages?: number;
+  token_usage?: DailyTokenUsage;
   overview?: DailyOverview;
   summaries?: DailySummary[];
 }
@@ -107,17 +109,27 @@ export default function DailyDetailPage() {
   const conversations = overview.conversations || [];
   const keyChanges = overview.key_changes || [];
   const toolStats = overview.tool_stats || {};
+  const tokenUsage = data.token_usage;
+  const hasTokenUsage = Boolean(tokenUsage && tokenUsage.total_tokens > 0);
+  const cacheHitPct = hasTokenUsage
+    ? computeTokenCacheHitPct(tokenUsage!.input_tokens, tokenUsage!.cache_read_tokens, tokenUsage!.cache_write_tokens)
+    : null;
+  const baseSubtitle = fmt(t.daily.subtitle, {
+    conversations: conversations.length,
+    tools: Object.keys(toolStats).length,
+    messages: data.total_messages || 0,
+  });
 
   return (
     <div className="max-w-4xl mx-auto pb-12">
       <TopBar
         keepMobileTitle
         title={dateStr}
-        subtitle={fmt(t.daily.subtitle, {
-          conversations: conversations.length,
-          tools: Object.keys(toolStats).length,
-          messages: data.total_messages || 0,
-        })}
+        subtitle={
+          hasTokenUsage
+            ? `${baseSubtitle} · ${formatTokenReadable(tokenUsage!.total_tokens, locale)} Token`
+            : baseSubtitle
+        }
         right={
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
             <Btn variant="glass" size="sm" icon="link" onClick={() => setShareOpen(true)}>
@@ -150,6 +162,74 @@ export default function DailyDetailPage() {
         </Glass>
       )}
 
+      {hasTokenUsage && tokenUsage && (
+        <Glass padding={18} radius={20} style={{ marginBottom: 18 }}>
+          <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+            <SectionLabel style={{ margin: 0 }}>{t.daily.dailyTokenUsage}</SectionLabel>
+            <div className="flex items-center gap-2 text-[12px] text-[var(--aurora-fg3)] [font-variant-numeric:tabular-nums]">
+              <span>{fmt(t.daily.tokenCalls, { count: tokenUsage.calls.toLocaleString() })}</span>
+              {cacheHitPct !== null && (
+                <>
+                  <span>·</span>
+                  <span style={{ color: "var(--aurora-accent)", fontWeight: 500 }}>
+                    {fmt(t.daily.cacheHitRate, { pct: cacheHitPct })}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 mb-3">
+            <div className="rounded-xl bg-[var(--aurora-bg-grouped)] border border-[var(--aurora-border)] px-3 py-2.5 col-span-2 sm:col-span-1">
+              <div className="text-[11px] text-[var(--aurora-fg3)]">Token</div>
+              <div className="text-[18px] font-semibold text-[var(--aurora-fg1)] mt-0.5 [font-variant-numeric:tabular-nums]">
+                {formatTokenReadable(tokenUsage.total_tokens, locale)}
+              </div>
+            </div>
+            <div className="rounded-xl bg-[var(--aurora-bg-grouped)] border border-[var(--aurora-border)] px-3 py-2.5">
+              <div className="text-[11px] text-[var(--aurora-fg3)]">{t.daily.tokenCacheRead}</div>
+              <div className="text-[15px] font-semibold text-[var(--aurora-fg1)] mt-0.5 [font-variant-numeric:tabular-nums]">
+                {formatTokenReadable(tokenUsage.cache_read_tokens, locale)}
+              </div>
+            </div>
+            <div className="rounded-xl bg-[var(--aurora-bg-grouped)] border border-[var(--aurora-border)] px-3 py-2.5">
+              <div className="text-[11px] text-[var(--aurora-fg3)]">{t.daily.tokenInput}</div>
+              <div className="text-[15px] font-semibold text-[var(--aurora-fg1)] mt-0.5 [font-variant-numeric:tabular-nums]">
+                {formatTokenReadable(tokenUsage.input_tokens, locale)}
+              </div>
+            </div>
+            <div className="rounded-xl bg-[var(--aurora-bg-grouped)] border border-[var(--aurora-border)] px-3 py-2.5">
+              <div className="text-[11px] text-[var(--aurora-fg3)]">{t.daily.tokenCacheWrite}</div>
+              <div className="text-[15px] font-semibold text-[var(--aurora-fg1)] mt-0.5 [font-variant-numeric:tabular-nums]">
+                {formatTokenReadable(tokenUsage.cache_write_tokens, locale)}
+              </div>
+            </div>
+            <div className="rounded-xl bg-[var(--aurora-bg-grouped)] border border-[var(--aurora-border)] px-3 py-2.5">
+              <div className="text-[11px] text-[var(--aurora-fg3)]">{t.daily.tokenOutput}</div>
+              <div className="text-[15px] font-semibold text-[var(--aurora-fg1)] mt-0.5 [font-variant-numeric:tabular-nums]">
+                {formatTokenReadable(tokenUsage.output_tokens, locale)}
+              </div>
+            </div>
+          </div>
+
+          {tokenUsage.by_model.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <span className="text-[11px] text-[var(--aurora-fg3)] mr-1">{t.daily.topModels}:</span>
+              {tokenUsage.by_model.slice(0, 6).map((m) => (
+                <span
+                  key={`${m.tool_id}:${m.model}`}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] bg-[var(--aurora-chip)] border border-[var(--aurora-border)] text-[var(--aurora-fg2)] [font-variant-numeric:tabular-nums]"
+                >
+                  <ToolGlyph id={m.tool_id} size={13} />
+                  <span className="font-mono truncate max-w-[160px]">{m.model}</span>
+                  <span className="font-semibold text-[var(--aurora-fg1)]">{formatTokenCompact(m.total_tokens)}</span>
+                </span>
+              ))}
+            </div>
+          )}
+        </Glass>
+      )}
+
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" style={{ marginBottom: 18 }}>
         <Glass padding={18} radius={20}>
           <SectionLabel style={{ margin: "0 0 12px" }}>{t.daily.toolUsage}</SectionLabel>
@@ -157,17 +237,27 @@ export default function DailyDetailPage() {
             <p style={{ fontSize: 12, color: "var(--aurora-fg4)" }}>{t.daily.noToolMessages}</p>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              {Object.entries(toolStats).sort(([, a], [, b]) => (b as number) - (a as number)).map(([tid, count]) => (
-                <div key={tid} style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                    <ToolGlyph id={tid} size={22} />
-                    <span style={{ fontSize: 13, color: "var(--aurora-fg1)", textTransform: "capitalize" }}>
-                      {tid.replace("_", " ")}
-                    </span>
+              {Object.entries(toolStats).sort(([, a], [, b]) => (b as number) - (a as number)).map(([tid, count]) => {
+                const toolTok = tokenUsage?.by_tool?.[tid]?.total_tokens ?? 0;
+                return (
+                  <div key={tid} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                      <ToolGlyph id={tid} size={22} />
+                      <span style={{ fontSize: 13, color: "var(--aurora-fg1)", textTransform: "capitalize" }}>
+                        {tid.replace("_", " ")}
+                      </span>
+                    </div>
+                    <div className="flex items-baseline gap-2 shrink-0 [font-variant-numeric:tabular-nums]">
+                      {toolTok > 0 && (
+                        <span className="text-[11.5px] font-mono text-[var(--aurora-fg3)]">
+                          {formatTokenCompact(toolTok)} tok
+                        </span>
+                      )}
+                      <span style={{ fontSize: 13, fontWeight: 600, color: "var(--aurora-fg1)" }}>{count as number}</span>
+                    </div>
                   </div>
-                  <span style={{ fontSize: 13, fontWeight: 600, color: "var(--aurora-fg1)" }}>{count as number}</span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </Glass>

@@ -229,6 +229,53 @@ ALTER SEQUENCE public.metrics_snapshots_id_seq OWNED BY public.metrics_snapshots
 
 
 --
+-- Name: token_usage_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.token_usage_events (
+    id bigint NOT NULL,
+    session_key character varying(255) NOT NULL,
+    call_id character varying(191) NOT NULL,
+    document_id uuid,
+    machine_id uuid,
+    user_id uuid,
+    tool_id character varying(50) NOT NULL,
+    model character varying(128) DEFAULT ''::character varying NOT NULL,
+    occurred_at timestamp with time zone NOT NULL,
+    input_tokens bigint DEFAULT 0 NOT NULL,
+    cache_read_tokens bigint DEFAULT 0 NOT NULL,
+    cache_write_tokens bigint DEFAULT 0 NOT NULL,
+    output_tokens bigint DEFAULT 0 NOT NULL,
+    total_tokens bigint DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: token_usage_events_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.token_usage_events_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: token_usage_events_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.token_usage_events_id_seq OWNED BY public.token_usage_events.id;
+
+ALTER TABLE ONLY public.token_usage_events ALTER COLUMN id SET DEFAULT nextval('public.token_usage_events_id_seq'::regclass);
+
+ALTER TABLE ONLY public.token_usage_events
+    ADD CONSTRAINT token_usage_events_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: conversation_messages; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2264,6 +2311,34 @@ CREATE INDEX idx_metrics_snapshots_build_sha ON public.metrics_snapshots USING b
 
 
 --
+-- Name: uq_token_usage_session_call; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX uq_token_usage_session_call ON public.token_usage_events USING btree (session_key, call_id);
+
+
+--
+-- Name: idx_token_usage_user_time; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_token_usage_user_time ON public.token_usage_events USING btree (user_id, occurred_at DESC);
+
+
+--
+-- Name: idx_token_usage_machine_time; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_token_usage_machine_time ON public.token_usage_events USING btree (machine_id, occurred_at DESC) WHERE (machine_id IS NOT NULL);
+
+
+--
+-- Name: idx_token_usage_doc; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_token_usage_doc ON public.token_usage_events USING btree (document_id) WHERE (document_id IS NOT NULL);
+
+
+--
 -- Name: ix_users_github_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -2765,6 +2840,30 @@ ALTER TABLE ONLY public.todos
 
 ALTER TABLE ONLY public.todos
     ADD CONSTRAINT todos_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: token_usage_events token_usage_events_document_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.token_usage_events
+    ADD CONSTRAINT token_usage_events_document_id_fkey FOREIGN KEY (document_id) REFERENCES public.documents(id) ON DELETE SET NULL;
+
+
+--
+-- Name: token_usage_events token_usage_events_machine_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.token_usage_events
+    ADD CONSTRAINT token_usage_events_machine_id_fkey FOREIGN KEY (machine_id) REFERENCES public.machines(id) ON DELETE SET NULL;
+
+
+--
+-- Name: token_usage_events token_usage_events_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.token_usage_events
+    ADD CONSTRAINT token_usage_events_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
 
 --

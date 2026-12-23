@@ -20,6 +20,7 @@ import { dropExcluded, updateSyncState } from "./project-exclusion";
 import { publishEventThrottled } from "./sse";
 import { scheduleForDocument } from "./session-timeline";
 import { MAX_INPUT_CHARS, tokenizeForIndex } from "./tokenize";
+import { isCodexExternalImportContent, recordTokenUsageForIngest } from "./token-usage";
 import { stripMementoContext } from "./injected-context";
 import { logServerDiagIfUnexpected } from "../diag-log";
 
@@ -765,6 +766,10 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
           validNew = true;
         }
       }
+      if (params.content && isCodexExternalImportContent(toolId, params.content) && curMd.is_external_import !== true) {
+        curMd = { ...curMd, is_external_import: true };
+        docPatch.metadata = curMd;
+      }
       if (
         validNew &&
         newTitle &&
@@ -929,6 +934,9 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
     if (detectedParentSid) {
       metadata.parent_session_id = detectedParentSid;
       if (!("is_subagent" in metadata)) metadata.is_subagent = true;
+    }
+    if (content && isCodexExternalImportContent(toolId, content)) {
+      metadata.is_external_import = true;
     }
   }
   if (titleIsJunk && content && category === "conversation") {
@@ -1158,6 +1166,21 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
         postDocPatch.title = annTitle;
       }
     }
+  }
+
+  // Persist per-call token telemetry idempotently from the raw incoming slice BEFORE any 10MB content capping or local retention pruning.
+  if (category === "conversation" && content && finalMeta.is_external_import !== true) {
+    await recordTokenUsageForIngest(db, {
+      toolId,
+      contentType,
+      relativePath,
+      content,
+      sessionId: sid,
+      fallbackTimestamp: timestamp ? new Date(timestamp * 1000).toISOString() : nowIso,
+      documentId: docId,
+      machineId: machUuid,
+      userId: userId ?? null,
+    });
   }
 
   // Extract conversation messages

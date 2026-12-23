@@ -951,7 +951,7 @@ describe("4. P2-3 /health/ready cluster.available gate & Prometheus /api/metrics
 // ============================================================================
 describe("5. P1-1 storage.ts & scheduler.ts decomposition preserves 100% exports", () => {
   it("preserves all expected storage exports and all 26 scheduled jobs", () => {
-    expect(SCHEDULED_JOBS).toHaveLength(26);
+    expect(SCHEDULED_JOBS).toHaveLength(27);
     for (const fn of [
       "signMediaUrl",
       "signVideoUrl",

@@ -1,14 +1,14 @@
 // /api/daily: browse daily activity, messages and AI summaries (server/server/api/daily.py).
 import { randomUUID } from "node:crypto";
 
-import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, ne, notLike, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, ne, notLike, or, sql, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { currentUser, type UserRow } from "../auth/current-user";
 import { cacheDeletePrefix, cacheGet, cacheSet } from "../cache";
 import type { AppEnv, Deps } from "../context";
 import { withoutNul } from "../db/client";
-import { conversationMessages, dailySummaries, documents } from "../db/pulled/schema";
+import { conversationMessages, dailySummaries, documents, tokenUsageEvents } from "../db/pulled/schema";
 import { HttpError, queryInt } from "../http";
 import { pgToIso, pyDateFromIso } from "../pytime";
 import * as rateLimit from "../rate-limit";
@@ -17,6 +17,34 @@ import { CHAT_MESSAGE_SQL } from "../services/pulse";
 import { seesAll, userMachineIds } from "../services/visibility";
 
 export const dailyRoutes = new Hono<AppEnv>();
+
+/**
+ * Shared document-level filter aligned across calendar (/api/daily), single-day detail (/api/daily/:date),
+ * daily message stream, and AI daily summaries:
+ * - excludes system internal docs
+ * - excludes tool_id = 'memento' duplicate Ask wrappers
+ * - excludes Claude/agent subagent transcripts (%/subagents/%)
+ * - excludes Codex Desktop external-import sessions (tagged in metadata.is_external_import without scanning TOAST)
+ */
+export const DAILY_DOCUMENT_FILTER_SQL = and(
+  ne(documents.toolId, "system"),
+  ne(documents.toolId, "memento"),
+  notLike(documents.relativePath, "%/subagents/%"),
+  sql`coalesce((${documents.metadata}->>'is_external_import')::boolean, false) = false`,
+);
+
+function tokenVisibilityCondition(user: UserRow, mids: string[] | null): SQL | undefined {
+  if (mids === null) return undefined;
+  if (mids.length > 0) {
+    return or(eq(tokenUsageEvents.userId, user.id), inArray(tokenUsageEvents.machineId, mids));
+  }
+  return eq(tokenUsageEvents.userId, user.id);
+}
+
+function toSafeNum(v: unknown): number {
+  const n = Number(v ?? 0);
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
+}
 
 function clampTzOffset(raw: number): number {
   return Math.max(-840, Math.min(840, raw));
@@ -41,7 +69,7 @@ export async function getDailyData(
   const { db, settings } = deps;
   const redis = deps.redis();
   const asOfKey = asOfIso || "live";
-  const cacheKey = `daily:detail:${user.id}:${dateStr}:${tzOffset}:${asOfKey}`;
+  const cacheKey = `daily:detail:v2:${user.id}:${dateStr}:${tzOffset}:${asOfKey}`;
   const cached = await cacheGet(redis, cacheKey);
   if (cached != null) return cached;
 
@@ -52,12 +80,13 @@ export async function getDailyData(
 
   const mids = await userMachineIds(db, user, settings);
   const [dayStart, dayEnd] = dayBoundsUtc(targetDate, tzOffset);
+  const tokenVisCond = tokenVisibilityCondition(user, mids);
 
   const msgConds: (SQL | undefined)[] = [
     gte(conversationMessages.timestamp, dayStart),
     lt(conversationMessages.timestamp, dayEnd),
     CHAT_MESSAGE_SQL,
-    notLike(documents.relativePath, "%/subagents/%"),
+    DAILY_DOCUMENT_FILTER_SQL,
     mids !== null ? (mids.length ? inArray(documents.machineId, mids) : sql`false`) : undefined,
     asOfIso ? lte(conversationMessages.timestamp, asOfIso) : undefined,
   ];
@@ -68,7 +97,14 @@ export async function getDailyData(
     asOfIso ? lte(dailySummaries.createdAt, asOfIso) : undefined,
   ];
 
-  const [msgRows, summaries] = await Promise.all([
+  const tokConds: (SQL | undefined)[] = [
+    gte(tokenUsageEvents.occurredAt, dayStart),
+    lt(tokenUsageEvents.occurredAt, dayEnd),
+    tokenVisCond,
+    asOfIso ? lte(tokenUsageEvents.occurredAt, asOfIso) : undefined,
+  ];
+
+  const [msgRows, summaries, tokenRows] = await Promise.all([
     db
       .select({
         docId: documents.id,
@@ -84,6 +120,20 @@ export async function getDailyData(
       .where(and(...msgConds))
       .groupBy(documents.id, documents.toolId, documents.title, documents.relativePath, documents.contentType, conversationMessages.role),
     db.select().from(dailySummaries).where(and(...sumConds)),
+    db
+      .select({
+        toolId: tokenUsageEvents.toolId,
+        model: tokenUsageEvents.model,
+        totalTokens: sql<string>`coalesce(sum(${tokenUsageEvents.totalTokens}), 0)::text`,
+        inputTokens: sql<string>`coalesce(sum(${tokenUsageEvents.inputTokens}), 0)::text`,
+        cacheReadTokens: sql<string>`coalesce(sum(${tokenUsageEvents.cacheReadTokens}), 0)::text`,
+        cacheWriteTokens: sql<string>`coalesce(sum(${tokenUsageEvents.cacheWriteTokens}), 0)::text`,
+        outputTokens: sql<string>`coalesce(sum(${tokenUsageEvents.outputTokens}), 0)::text`,
+        calls: count(),
+      })
+      .from(tokenUsageEvents)
+      .where(and(...tokConds))
+      .groupBy(tokenUsageEvents.toolId, tokenUsageEvents.model),
   ]);
 
   const convMap = new Map<
@@ -116,9 +166,69 @@ export async function getDailyData(
   conversations.sort((a, b) => b.user_messages - a.user_messages);
   const totalMessages = conversations.reduce((s, x) => s + x.user_messages + x.assistant_messages, 0);
 
+  const byTool: Record<
+    string,
+    { total_tokens: number; input_tokens: number; cache_read_tokens: number; cache_write_tokens: number; output_tokens: number; calls: number }
+  > = {};
+  const byModel: Array<{ model: string; tool_id: string; total_tokens: number; calls: number }> = [];
+  let tokTotal = 0;
+  let tokInput = 0;
+  let tokCacheRead = 0;
+  let tokCacheWrite = 0;
+  let tokOutput = 0;
+  let tokCalls = 0;
+
+  for (const tr of tokenRows) {
+    const tTotal = toSafeNum(tr.totalTokens);
+    const tIn = toSafeNum(tr.inputTokens);
+    const tCr = toSafeNum(tr.cacheReadTokens);
+    const tCw = toSafeNum(tr.cacheWriteTokens);
+    const tOut = toSafeNum(tr.outputTokens);
+    const tCalls = toSafeNum(tr.calls);
+    if (tTotal <= 0) continue;
+
+    tokTotal += tTotal;
+    tokInput += tIn;
+    tokCacheRead += tCr;
+    tokCacheWrite += tCw;
+    tokOutput += tOut;
+    tokCalls += tCalls;
+
+    const existing = byTool[tr.toolId] ?? {
+      total_tokens: 0,
+      input_tokens: 0,
+      cache_read_tokens: 0,
+      cache_write_tokens: 0,
+      output_tokens: 0,
+      calls: 0,
+    };
+    existing.total_tokens += tTotal;
+    existing.input_tokens += tIn;
+    existing.cache_read_tokens += tCr;
+    existing.cache_write_tokens += tCw;
+    existing.output_tokens += tOut;
+    existing.calls += tCalls;
+    byTool[tr.toolId] = existing;
+
+    if (tr.model) {
+      byModel.push({ model: tr.model, tool_id: tr.toolId, total_tokens: tTotal, calls: tCalls });
+    }
+  }
+  byModel.sort((a, b) => b.total_tokens - a.total_tokens);
+
   const payload = {
     date: dateStr,
     total_messages: totalMessages,
+    token_usage: {
+      total_tokens: tokTotal,
+      input_tokens: tokInput,
+      cache_read_tokens: tokCacheRead,
+      cache_write_tokens: tokCacheWrite,
+      output_tokens: tokOutput,
+      calls: tokCalls,
+      by_tool: byTool,
+      by_model: byModel.slice(0, 10),
+    },
     overview: {
       conversations,
       key_changes: [],
@@ -140,47 +250,138 @@ dailyRoutes.get("/", async (c) => {
   const { db, settings } = c.var.deps;
   const redis = c.var.deps.redis();
   const user = await currentUser(c);
-  const days = queryInt(c, "days", 365, { ge: 1, le: 3650 });
+  const days = queryInt(c, "days", 365, { ge: 1, le: 7300 });
   const tzOffset = clampTzOffset(queryInt(c, "tz_offset", 0));
 
-  const cacheKey = `daily:dates:${user.id}:${days}:${tzOffset}`;
+  const cacheKey = `daily:dates:v2:${user.id}:${days}:${tzOffset}`;
   const cached = await cacheGet(redis, cacheKey);
   if (cached != null) return c.json(cached);
 
   const mids = await userMachineIds(db, user, settings);
-  if (mids !== null && !mids.length) {
-    await cacheSet(redis, cacheKey, [], 1800);
-    return c.json([]);
-  }
   const cutoffIso = new Date(Date.now() - days * 86400_000).toISOString();
   const shiftMinutes = -tzOffset;
-  const dayExpr = sql<string>`CAST((${conversationMessages.timestamp} + make_interval(mins => ${shiftMinutes})) AS date)::text`;
+  const msgDayExpr = sql<string>`CAST((${conversationMessages.timestamp} + make_interval(mins => ${shiftMinutes})) AS date)::text`;
+  const tokDayExpr = sql<string>`CAST((${tokenUsageEvents.occurredAt} + make_interval(mins => ${shiftMinutes})) AS date)::text`;
+  const tokenVisCond = tokenVisibilityCondition(user, mids);
 
-  const rows = await db
-    .select({
-      day: dayExpr.as("day"),
-      total: count(),
-      tools: sql<string[]>`array_agg(DISTINCT ${documents.toolId})`,
-    })
-    .from(conversationMessages)
-    .innerJoin(documents, eq(conversationMessages.documentId, documents.id))
-    .where(
-      and(
-        gte(conversationMessages.timestamp, cutoffIso),
-        CHAT_MESSAGE_SQL,
-        ne(documents.toolId, "system"),
-        mids !== null ? inArray(documents.machineId, mids) : undefined,
-      ),
-    )
-    .groupBy(sql.raw("day"))
-    .orderBy(sql.raw("day DESC"));
+  const [msgRows, tokRows] = await Promise.all([
+    mids !== null && !mids.length
+      ? Promise.resolve([] as { day: string; total: number; tools: string[] }[])
+      : db
+          .select({
+            day: msgDayExpr.as("day"),
+            total: count(),
+            tools: sql<string[]>`array_agg(DISTINCT ${documents.toolId})`,
+          })
+          .from(conversationMessages)
+          .innerJoin(documents, eq(conversationMessages.documentId, documents.id))
+          .where(
+            and(
+              gte(conversationMessages.timestamp, cutoffIso),
+              CHAT_MESSAGE_SQL,
+              DAILY_DOCUMENT_FILTER_SQL,
+              mids !== null ? inArray(documents.machineId, mids) : undefined,
+            ),
+          )
+          .groupBy(sql.raw("day"))
+          .orderBy(sql.raw("day DESC")),
+    db
+      .select({
+        day: tokDayExpr.as("day"),
+        totalTokens: sql<string>`coalesce(sum(${tokenUsageEvents.totalTokens}), 0)::text`,
+        inputTokens: sql<string>`coalesce(sum(${tokenUsageEvents.inputTokens}), 0)::text`,
+        cacheReadTokens: sql<string>`coalesce(sum(${tokenUsageEvents.cacheReadTokens}), 0)::text`,
+        cacheWriteTokens: sql<string>`coalesce(sum(${tokenUsageEvents.cacheWriteTokens}), 0)::text`,
+        outputTokens: sql<string>`coalesce(sum(${tokenUsageEvents.outputTokens}), 0)::text`,
+        calls: count(),
+        tools: sql<string[]>`array_agg(DISTINCT ${tokenUsageEvents.toolId})`,
+      })
+      .from(tokenUsageEvents)
+      .where(and(gte(tokenUsageEvents.occurredAt, cutoffIso), tokenVisCond))
+      .groupBy(sql.raw("day"))
+      .orderBy(sql.raw("day DESC")),
+  ]);
 
-  const payload = rows.map((r) => ({
-    date: r.day,
-    document_count: Number(r.total),
-    message_count: Number(r.total),
-    tools: (Array.isArray(r.tools) ? r.tools : []).filter(Boolean).sort(),
-  }));
+  const byDay = new Map<
+    string,
+    {
+      date: string;
+      document_count: number;
+      message_count: number;
+      tools: Set<string>;
+      tokens_total: number;
+      tokens_input: number;
+      tokens_cache_read: number;
+      tokens_cache_write: number;
+      tokens_output: number;
+      token_calls: number;
+    }
+  >();
+
+  for (const r of msgRows) {
+    const cnt = Number(r.total);
+    const toolsSet = new Set((Array.isArray(r.tools) ? r.tools : []).filter(Boolean));
+    byDay.set(r.day, {
+      date: r.day,
+      document_count: cnt,
+      message_count: cnt,
+      tools: toolsSet,
+      tokens_total: 0,
+      tokens_input: 0,
+      tokens_cache_read: 0,
+      tokens_cache_write: 0,
+      tokens_output: 0,
+      token_calls: 0,
+    });
+  }
+
+  for (const tr of tokRows) {
+    const tTotal = toSafeNum(tr.totalTokens);
+    if (tTotal <= 0) continue;
+    let entry = byDay.get(tr.day);
+    if (!entry) {
+      entry = {
+        date: tr.day,
+        document_count: 0,
+        message_count: 0,
+        tools: new Set<string>(),
+        tokens_total: 0,
+        tokens_input: 0,
+        tokens_cache_read: 0,
+        tokens_cache_write: 0,
+        tokens_output: 0,
+        token_calls: 0,
+      };
+      byDay.set(tr.day, entry);
+    }
+    entry.tokens_total += tTotal;
+    entry.tokens_input += toSafeNum(tr.inputTokens);
+    entry.tokens_cache_read += toSafeNum(tr.cacheReadTokens);
+    entry.tokens_cache_write += toSafeNum(tr.cacheWriteTokens);
+    entry.tokens_output += toSafeNum(tr.outputTokens);
+    entry.token_calls += toSafeNum(tr.calls);
+    if (Array.isArray(tr.tools)) {
+      for (const tid of tr.tools) {
+        if (tid) entry.tools.add(tid);
+      }
+    }
+  }
+
+  const payload = [...byDay.values()]
+    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
+    .map((e) => ({
+      date: e.date,
+      document_count: e.document_count,
+      message_count: e.message_count,
+      tools: [...e.tools].sort(),
+      tokens_total: e.tokens_total,
+      tokens_input: e.tokens_input,
+      tokens_cache_read: e.tokens_cache_read,
+      tokens_cache_write: e.tokens_cache_write,
+      tokens_output: e.tokens_output,
+      token_calls: e.token_calls,
+    }));
+
   await cacheSet(redis, cacheKey, payload, 1800);
   return c.json(payload);
 });
@@ -208,7 +409,7 @@ dailyRoutes.get("/:dateStr/messages", async (c) => {
     gte(conversationMessages.timestamp, dayStart),
     lt(conversationMessages.timestamp, dayEnd),
     CHAT_MESSAGE_SQL,
-    notLike(documents.relativePath, "%/subagents/%"),
+    DAILY_DOCUMENT_FILTER_SQL,
     mids !== null ? (mids.length ? inArray(documents.machineId, mids) : sql`false`) : undefined,
   );
 
@@ -267,16 +468,16 @@ dailyRoutes.get("/:dateStr/summary", async (c) => {
   const [dayStart, dayEnd] = dayBoundsUtc(targetDate, -480); // CST UTC+8
   let newestTs: string | null = null;
   if (mids === null || mids.length) {
-    const base = db
+    const [row] = await db
       .select({ ts: conversationMessages.timestamp })
-      .from(conversationMessages);
-    const q = mids !== null ? base.innerJoin(documents, eq(conversationMessages.documentId, documents.id)) : base;
-    const [row] = await q
+      .from(conversationMessages)
+      .innerJoin(documents, eq(conversationMessages.documentId, documents.id))
       .where(
         and(
           gte(conversationMessages.timestamp, dayStart),
           lt(conversationMessages.timestamp, dayEnd),
-          inArray(conversationMessages.role, ["user", "assistant"]),
+          CHAT_MESSAGE_SQL,
+          DAILY_DOCUMENT_FILTER_SQL,
           mids !== null ? inArray(documents.machineId, mids) : undefined,
         ),
       )
@@ -315,20 +516,20 @@ dailyRoutes.post("/:dateStr/generate-summary", async (c) => {
   const [dayStart, dayEnd] = dayBoundsUtc(targetDate, -480); // CST UTC+8
   if (mids !== null && !mids.length) throw new HttpError(404, "No conversation messages on this date");
 
-  const base = db
+  const msgs = await db
     .select({
       docId: conversationMessages.documentId,
       role: conversationMessages.role,
       content: conversationMessages.content,
     })
-    .from(conversationMessages);
-  const q = mids !== null ? base.innerJoin(documents, eq(conversationMessages.documentId, documents.id)) : base;
-  const msgs = await q
+    .from(conversationMessages)
+    .innerJoin(documents, eq(conversationMessages.documentId, documents.id))
     .where(
       and(
         gte(conversationMessages.timestamp, dayStart),
         lt(conversationMessages.timestamp, dayEnd),
         CHAT_MESSAGE_SQL,
+        DAILY_DOCUMENT_FILTER_SQL,
         mids !== null ? inArray(documents.machineId, mids) : undefined,
       ),
     )
@@ -392,5 +593,6 @@ dailyRoutes.post("/:dateStr/generate-summary", async (c) => {
     );
   }
   await cacheDeletePrefix(redis, `daily:detail:${user.id}:${dateStr}:`);
+  await cacheDeletePrefix(redis, `daily:detail:v2:${user.id}:${dateStr}:`);
   return c.json({ date: dateStr, title, summary: summaryText, status: "generated" });
 });

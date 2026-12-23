@@ -10,7 +10,7 @@ import type postgres from "postgres";
 
 // Hex 0x6D656D656E746F == "memento" (same advisory lock key as legacy Python migrations.py)
 export const MIGRATION_LOCK_ID = "30792277001925743";
-export const CURRENT_SCHEMA_VERSION = "20261222_017_perf_indexes_and_hot_tuning";
+export const CURRENT_SCHEMA_VERSION = "20261223_018_token_usage_events_and_daily_filters";
 export const ALTER_LOCK_TIMEOUT = "5s";
 
 /**
@@ -310,6 +310,23 @@ export const IDEMPOTENT_TABLES: string[] = [
     anomalies_count INTEGER NOT NULL DEFAULT 0,
     payload JSONB NOT NULL DEFAULT '{}'::jsonb
   )`,
+  `CREATE TABLE IF NOT EXISTS token_usage_events (
+    id BIGSERIAL PRIMARY KEY,
+    session_key VARCHAR(255) NOT NULL,
+    call_id VARCHAR(191) NOT NULL,
+    document_id UUID REFERENCES documents(id) ON DELETE SET NULL,
+    machine_id UUID REFERENCES machines(id) ON DELETE SET NULL,
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+    tool_id VARCHAR(50) NOT NULL,
+    model VARCHAR(128) NOT NULL DEFAULT '',
+    occurred_at TIMESTAMPTZ NOT NULL,
+    input_tokens BIGINT NOT NULL DEFAULT 0,
+    cache_read_tokens BIGINT NOT NULL DEFAULT 0,
+    cache_write_tokens BIGINT NOT NULL DEFAULT 0,
+    output_tokens BIGINT NOT NULL DEFAULT 0,
+    total_tokens BIGINT NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
 ];
 
 export const IDEMPOTENT_ALTERS: string[] = [
@@ -438,6 +455,10 @@ export const IDEMPOTENT_INDEXES: string[] = [
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_storage_object_refs_ref ON storage_object_refs (ref_type, ref_id)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_metrics_snapshots_captured_at ON metrics_snapshots (captured_at DESC)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_metrics_snapshots_build_sha ON metrics_snapshots (build_sha, captured_at DESC)",
+  "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS uq_token_usage_session_call ON token_usage_events (session_key, call_id)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_token_usage_user_time ON token_usage_events (user_id, occurred_at DESC)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_token_usage_machine_time ON token_usage_events (machine_id, occurred_at DESC) WHERE machine_id IS NOT NULL",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_token_usage_doc ON token_usage_events (document_id) WHERE document_id IS NOT NULL",
 ];
 
 // Verified duplicate / unused indexes safe to drop concurrently on existing databases:
@@ -564,6 +585,21 @@ export async function runAllMigrations(
       await q`UPDATE machines SET user_id = ${owner.id}::uuid WHERE user_id IS NULL`;
       await q`UPDATE ask_conversations SET user_id = ${owner.id}::uuid WHERE user_id IS NULL`;
     }
+
+    // Tag Codex Desktop external-import sessions non-destructively so /api/daily excludes synthetic import peaks without scanning TOAST content.
+    await execSavepoint(
+      q,
+      "sp_codex_ext_import_tag",
+      `UPDATE documents
+       SET metadata = jsonb_set(coalesce(metadata, '{}'::jsonb), '{is_external_import}', 'true'::jsonb)
+       WHERE tool_id = 'codex'
+         AND coalesce((metadata->>'is_external_import')::boolean, false) = false
+         AND (
+           content LIKE '%"external-import-turn-%'
+           OR content LIKE '%[external_agent_tool_call:%'
+           OR content LIKE '%[external_agent_tool_result]%'
+         )`,
+    );
   });
 
   if (alreadyApplied) return CURRENT_SCHEMA_VERSION;
@@ -603,6 +639,7 @@ export async function checkSchemaReady(sqlClient: postgres.Sql): Promise<boolean
   await sqlClient`SELECT 1 FROM storage_object_refs LIMIT 1`;
   await sqlClient`SELECT 1 FROM system_settings LIMIT 1`;
   await sqlClient`SELECT 1 FROM metrics_snapshots LIMIT 1`;
+  await sqlClient`SELECT 1 FROM token_usage_events LIMIT 1`;
   await sqlClient`SELECT 1 FROM schema_migrations LIMIT 1`;
   return true;
 }

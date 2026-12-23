@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `detached-HEAD` · Commit: `27883b3c` · Updated: `2026-12-24`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `adf12d2b` · Updated: `2026-12-24`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 408 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 431 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `27883b3c` (2026-12-24): chore(studio): 升级 filmkit 镜像至 v5.7.1（首页防报错全链路加固与零停机验收）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 最近改动 (Latest): `adf12d2b` (2026-12-24): perf(all): 全栈 20 项性能、安全与三端细节深度优化并升版 (v1.0.259)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-RESUME`, `F-FOLLOWUP`, `F-CLIENT-UPGRADE`, `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-STOP-ALL-AGENTS`, `R-ENT-ADMIN-SCOPE`, `R-ENT-SECRETS`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L774-L791 |
 | 9. Recent Architectural Evolutions | L793-L800 |
 | 10. Key Environment Variables & Configuration | L802-L814 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L816-L819 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L816-L823 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -762,14 +762,14 @@ flowchart TD
 
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (18 commits)
 - [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (16 commits)
-- [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (12 commits)
+- [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (13 commits)
 - [`apps/web/src/lib/theme-context.tsx`](apps/web/src/lib/theme-context.tsx) (12 commits)
+- [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (11 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (11 commits)
 - [`apps/desktop/static/booting.html`](apps/desktop/static/booting.html) (10 commits)
 - [`apps/desktop/static/offline.html`](apps/desktop/static/offline.html) (10 commits)
 - [`apps/desktop/test/native-shell-ui.test.ts`](apps/desktop/test/native-shell-ui.test.ts) (10 commits)
-- [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (10 commits)
 - [`apps/mobile/test/glass-surface.test.ts`](apps/mobile/test/glass-surface.test.ts) (10 commits)
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (10 commits)
 
 ## 8. Development & Verification Commands
 
@@ -792,12 +792,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `adf12d2b` (2026-12-24): perf(all): 全栈 20 项性能、安全与三端细节深度优化并升版 (v1.0.259)
 - `27883b3c` (2026-12-24): chore(studio): 升级 filmkit 镜像至 v5.7.1（首页防报错全链路加固与零停机验收）
 - `ffbf6f42` (2026-12-23): fix(studio): 切换 filmkit 为零停机 RollingUpdate 并放宽健康探针超时至 5s（消除发版期首页 503）
 - `1eb83ff9` (2026-12-23): chore(studio): 升级 filmkit 镜像至 v5.7.0（电影级台词松弛节奏与呼吸留白体系）
 - `5464f712` (2026-12-23): chore(studio): 升级 filmkit 镜像至 v5.6.0（商业级黑曜石+朱砂红工作台指挥台重构）
 - `919e2a72` (2026-12-23): chore(studio): 升级 filmkit 镜像至 v5.5.1（清洗早期合集重号与内部制片备注）
-- `2a116082` (2026-12-23): chore(studio): 升级 filmkit 镜像至 v5.5.0（原帧影视商业级影视站首页与巨幕轮播）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -817,6 +817,10 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 - 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 结论：✅ 没有失效或违规
+
+### 最近提交碰到的业务条目（改动后复查它们还成不成立）
+
+- `adf12d2b` perf(all): 全栈 20 项性能、安全与三端细节深度优化并升版 (v1.0.259) → `T-RESUME`, `F-FOLLOWUP`, `F-CLIENT-UPGRADE`, `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-STOP-ALL-AGENTS`, `R-ENT-ADMIN-SCOPE`, `R-ENT-SECRETS`, `R-ENT-DEVICE-POLICY`, `R-PROJECT-EXCLUDE`, `R-RESUME-LABEL`, `R-CONFIG-LOCK`, `R-REPLICA-STATE`, `R-SHOW-TIMES`, `R-UPGRADE-SAFE`, `R-APP-NAME`, `R-AUTO-UPDATE-IDLE`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-SESSION-HISTORY`, `R-INJECTED-NOT-USER`, `R-MEMORY-NO-STALE-FACT`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-PUSH-PUBLIC-ONLY`, `R-STANDALONE-PHONE-QR`, `R-ALL-TYPESCRIPT`, `R-MEDIA-VIEW`, `R-DAEMON-EVENT-PATH-MCP`, `R-CLIENT-HARDENING-20261209`, `R-ASK-ESC-NO-STOP`, `S-MODEL-CHOICE`, `S-AGENT-SESSION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

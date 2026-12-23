@@ -343,10 +343,15 @@ var ReadOnlySqliteCache = class {
   get size() {
     return this.conns.size;
   }
-  /** Runs a read-only SELECT reusing an open `DatabaseSync` handle when path & inode are unchanged. */
+  /**
+   * Runs a read-only SELECT reusing an open `DatabaseSync` handle on POSIX when path & inode are
+   * unchanged. On Windows, NTFS mandatory locking causes a persistent SQLite reader handle to block
+   * external WAL deletion/checkpointing and atomic DB replacement (`EBUSY`), so queries delegate to
+   * short-lived `sqliteRows()` while callers still skip unchanged polls via `sqliteStatFingerprint()`.
+   */
   query(path, sql, params = [], timeout = 3e3) {
     const sqlite = nodeSqlite();
-    if (!sqlite) return sqliteRows(path, sql, params, timeout);
+    if (!sqlite || process.platform === "win32") return sqliteRows(path, sql, params, timeout);
     const fp = sqliteStatFingerprint(path);
     if (!fp) {
       this.close(path);

@@ -304,12 +304,14 @@ describe("SQLite stat fingerprint, ReadOnlySqliteCache, and AgyConversationState
     const fp1 = sqliteStatFingerprint(dbPath);
     expect(fp1).not.toBeNull();
 
+    const isWin = process.platform === "win32";
+    const expectedCacheSize = isWin ? 0 : 1;
     const cache = new ReadOnlySqliteCache(4);
     try {
-      // Repeated queries reuse one cached connection.
+      // Repeated queries reuse one cached connection on POSIX, while Windows closes immediately to avoid NTFS WAL EBUSY locks.
       const rows1 = cache.query(dbPath, "SELECT status, step_count FROM conversation_summaries WHERE conversation_id = ?", ["cid-1"]);
       expect(rows1).toEqual([["CASCADE_RUN_STATUS_RUNNING", 3]]);
-      expect(cache.size).toBe(1);
+      expect(cache.size).toBe(expectedCacheSize);
 
       // Update row via separate writer (WAL write) -> cached read-only handle immediately sees committed change & fingerprint changes.
       expect(
@@ -324,9 +326,9 @@ describe("SQLite stat fingerprint, ReadOnlySqliteCache, and AgyConversationState
 
       const rows2 = cache.query(dbPath, "SELECT status, step_count FROM conversation_summaries WHERE conversation_id = ?", ["cid-1"]);
       expect(rows2).toEqual([["CASCADE_RUN_STATUS_IDLE", 7]]);
-      expect(cache.size).toBe(1);
+      expect(cache.size).toBe(expectedCacheSize);
 
-      // Atomic file replacement (new inode) closes stale handle and opens the replacement DB cleanly.
+      // Atomic file replacement (new inode on POSIX, clean replace without EBUSY on Windows) opens the replacement DB cleanly.
       const replacement = join(dir, "replacement.db");
       expect(
         sqliteRunBatch(replacement, [
@@ -338,11 +340,14 @@ describe("SQLite stat fingerprint, ReadOnlySqliteCache, and AgyConversationState
       rmSync(`${dbPath}-shm`, { force: true });
       renameSync(replacement, dbPath);
       const fp3 = sqliteStatFingerprint(dbPath);
-      expect(fp3?.inodeKey).not.toBe(fp2?.inodeKey);
+      expect(fp3).not.toBeNull();
+      if (!isWin) {
+        expect(fp3?.inodeKey).not.toBe(fp2?.inodeKey);
+      }
 
       const rows3 = cache.query(dbPath, "SELECT status, step_count FROM conversation_summaries WHERE conversation_id = ?", ["cid-1"]);
       expect(rows3).toEqual([["CASCADE_RUN_STATUS_DONE", 99]]);
-      expect(cache.size).toBe(1);
+      expect(cache.size).toBe(expectedCacheSize);
     } finally {
       cache.closeAll();
       expect(cache.size).toBe(0);

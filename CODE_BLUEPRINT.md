@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `detached-HEAD` · Commit: `09d36e03` · Updated: `2026-12-23`
+> **Living Blueprint Auto-Generated** · Branch: `detached-HEAD` · Commit: `e6a52d54` · Updated: `2026-12-23`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 407 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 425 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `09d36e03` (2026-12-23): chore(studio): 升级 filmkit 镜像至 v5.2.0（三段式运镜编排与防推近泛滥纠偏）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ASK-ANY-ATTACHMENT`, `R-ASK-ESC-NO-STOP`, `R-LATEX-MATH`
+- 最近改动 (Latest): `e6a52d54` (2026-12-23): chore(studio): 升级 filmkit 镜像至 v5.3.0（声音母带/悬念砸黑/光源地理锁/声学混响/防穿帮/多角LoRA）
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ASK-ANY-ATTACHMENT`, `R-ASK-ESC-NO-STOP`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L773-L790 |
 | 9. Recent Architectural Evolutions | L792-L799 |
 | 10. Key Environment Variables & Configuration | L801-L813 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L815-L823 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L815-L822 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -759,16 +759,16 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (17 commits)
+- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (16 commits)
 - [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (12 commits)
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (12 commits)
 - [`apps/web/src/lib/theme-context.tsx`](apps/web/src/lib/theme-context.tsx) (12 commits)
-- [`apps/web/src/components/viewers/MermaidBlock.tsx`](apps/web/src/components/viewers/MermaidBlock.tsx) (11 commits)
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (11 commits)
-- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (10 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (12 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (11 commits)
 - [`apps/desktop/static/booting.html`](apps/desktop/static/booting.html) (10 commits)
 - [`apps/desktop/static/offline.html`](apps/desktop/static/offline.html) (10 commits)
 - [`apps/desktop/test/native-shell-ui.test.ts`](apps/desktop/test/native-shell-ui.test.ts) (10 commits)
+- [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (10 commits)
+- [`apps/mobile/test/glass-surface.test.ts`](apps/mobile/test/glass-surface.test.ts) (10 commits)
 
 ## 8. Development & Verification Commands
 
@@ -791,12 +791,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `e6a52d54` (2026-12-23): chore(studio): 升级 filmkit 镜像至 v5.3.0（声音母带/悬念砸黑/光源地理锁/声学混响/防穿帮/多角LoRA）
 - `09d36e03` (2026-12-23): chore(studio): 升级 filmkit 镜像至 v5.2.0（三段式运镜编排与防推近泛滥纠偏）
 - `2b1f2b84` (2026-12-23): chore(studio): 升级 filmkit 镜像至 v5.1.0（清透白皙人像审美与局限提示词解绑）
 - `a06cdd29` (2026-12-23): chore(studio): 升级 filmkit 镜像至 v5.0.0（SOTA 编剧室五大支柱）
 - `88094c9f` (2026-12-23): refactor(ask): 移除输入区冗余语音输入按钮及 Web Speech 钩子，释放窄屏输入栏空间
 - `f88803ca` (2026-12-23): chore(k8s): 升级 filmkit 生产演播台镜像至 v4.9.5
-- `14c6cbd2` (2026-12-23): fix(web,mobile): 根治触屏 touch-target 层叠覆盖导致的大图放大偏右与箭头重叠，并补齐灯箱底部原生 TabBar 安全留白
 
 ## 10. Key Environment Variables & Configuration
 
@@ -820,7 +820,6 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
 - `88094c9f` refactor(ask): 移除输入区冗余语音输入按钮及 Web Speech 钩子，释放窄屏输入栏空间 → `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ASK-ANY-ATTACHMENT`, `R-ASK-ESC-NO-STOP`
-- `14c6cbd2` fix(web,mobile): 根治触屏 touch-target 层叠覆盖导致的大图放大偏右与箭头重叠，并补齐灯箱底部原生 TabBar 安全留白 → `R-LATEX-MATH`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

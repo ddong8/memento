@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `adf12d2b` · Updated: `2026-12-24`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `6281e00c` · Updated: `2026-12-23`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 408 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 431 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `adf12d2b` (2026-12-24): perf(all): 全栈 20 项性能、安全与三端细节深度优化并升版 (v1.0.259)
+- 最近改动 (Latest): `f98bb3f2` (2026-12-24): fix(daemon): Windows 下 ReadOnlySqliteCache 避免长持 WAL 句柄引发 NTFS EBUSY 锁冲突
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-RESUME`, `F-FOLLOWUP`, `F-CLIENT-UPGRADE`, `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-STOP-ALL-AGENTS`, `R-ENT-ADMIN-SCOPE`, `R-ENT-SECRETS`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -763,13 +763,13 @@ flowchart TD
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (18 commits)
 - [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (16 commits)
 - [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (13 commits)
-- [`apps/web/src/lib/theme-context.tsx`](apps/web/src/lib/theme-context.tsx) (12 commits)
 - [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (11 commits)
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (11 commits)
+- [`apps/web/src/lib/theme-context.tsx`](apps/web/src/lib/theme-context.tsx) (11 commits)
 - [`apps/desktop/static/booting.html`](apps/desktop/static/booting.html) (10 commits)
 - [`apps/desktop/static/offline.html`](apps/desktop/static/offline.html) (10 commits)
 - [`apps/desktop/test/native-shell-ui.test.ts`](apps/desktop/test/native-shell-ui.test.ts) (10 commits)
 - [`apps/mobile/test/glass-surface.test.ts`](apps/mobile/test/glass-surface.test.ts) (10 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (10 commits)
 
 ## 8. Development & Verification Commands
 
@@ -792,12 +792,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `f98bb3f2` (2026-12-24): fix(daemon): Windows 下 ReadOnlySqliteCache 避免长持 WAL 句柄引发 NTFS EBUSY 锁冲突
 - `adf12d2b` (2026-12-24): perf(all): 全栈 20 项性能、安全与三端细节深度优化并升版 (v1.0.259)
 - `27883b3c` (2026-12-24): chore(studio): 升级 filmkit 镜像至 v5.7.1（首页防报错全链路加固与零停机验收）
 - `ffbf6f42` (2026-12-23): fix(studio): 切换 filmkit 为零停机 RollingUpdate 并放宽健康探针超时至 5s（消除发版期首页 503）
 - `1eb83ff9` (2026-12-23): chore(studio): 升级 filmkit 镜像至 v5.7.0（电影级台词松弛节奏与呼吸留白体系）
 - `5464f712` (2026-12-23): chore(studio): 升级 filmkit 镜像至 v5.6.0（商业级黑曜石+朱砂红工作台指挥台重构）
-- `919e2a72` (2026-12-23): chore(studio): 升级 filmkit 镜像至 v5.5.1（清洗早期合集重号与内部制片备注）
 
 ## 10. Key Environment Variables & Configuration
 

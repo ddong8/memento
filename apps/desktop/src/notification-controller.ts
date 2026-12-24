@@ -50,6 +50,7 @@ function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
 export class DesktopNotificationController {
   private pollTimer: NodeJS.Timeout | null = null;
   private streamAbort: AbortController | null = null;
+  private activeStreamAbort: AbortController | null = null;
   private stopped = true;
   private generation = 0;
   private notifyStartedAt: string;
@@ -57,6 +58,7 @@ export class DesktopNotificationController {
   private lastEventId: string | null = null;
   private readonly notifiedDesktopIds = new Set<string>();
   private live = false;
+  private rendererSseActive = false;
   private authPaused = false;
   private wakeStreamWait: (() => void) | null = null;
   private currentDelay = 10_000;
@@ -82,6 +84,7 @@ export class DesktopNotificationController {
   getState(): {
     running: boolean;
     live: boolean;
+    rendererSseActive: boolean;
     authPaused: boolean;
     lastEventId: string | null;
     notifyStartedAt: string;
@@ -91,6 +94,7 @@ export class DesktopNotificationController {
     return {
       running: !this.stopped,
       live: this.live,
+      rendererSseActive: this.rendererSseActive,
       authPaused: this.authPaused,
       lastEventId: this.lastEventId,
       notifyStartedAt: this.notifyStartedAt,
@@ -105,8 +109,8 @@ export class DesktopNotificationController {
     wake?.();
   }
 
-  private waitUntilAuthUpdated(signal: AbortSignal): Promise<void> {
-    if (signal.aborted || !this.authPaused) return Promise.resolve();
+  private waitUntilStreamAllowed(signal: AbortSignal): Promise<void> {
+    if (signal.aborted || (!this.authPaused && !this.rendererSseActive)) return Promise.resolve();
     return new Promise((resolve) => {
       const finish = () => {
         if (this.wakeStreamWait === finish) this.wakeStreamWait = null;
@@ -154,21 +158,84 @@ export class DesktopNotificationController {
     this.authPaused = false;
     this.triggerStreamWake();
     if (this.stopped || this.deps.isQuitting()) return;
-    if (wasPaused || !this.live) {
+    if (wasPaused || (!this.live && !this.rendererSseActive)) {
       this.currentDelay = 10_000;
       this.scheduleNext(this.generation, 0);
     }
+  }
+
+  /**
+   * Track whether the alive renderer window currently holds an active `/api/events/stream` SSE connection.
+   * When active, main pauses its own duplicate SSE stream and receives forwarded notifications via
+   * {@link handleForwardedNotification}. When the window closes, crashes, or SSE drops, main immediately
+   * wakes up and resumes its direct SSE connection + a catch-up feed poll so background notifications never drop.
+   */
+  setRendererSseActive(active: boolean): void {
+    const next = active === true;
+    if (this.rendererSseActive === next) return;
+    this.rendererSseActive = next;
+    if (next) {
+      this.live = false;
+      if (this.activeStreamAbort) {
+        this.activeStreamAbort.abort();
+        this.activeStreamAbort = null;
+      }
+      if (!this.stopped && !this.deps.isQuitting() && !this.authPaused) {
+        this.currentDelay = 600_000;
+        this.scheduleNext(this.generation, this.currentDelay);
+      }
+      return;
+    }
+    this.triggerStreamWake();
+    if (!this.stopped && !this.deps.isQuitting() && !this.authPaused) {
+      this.currentDelay = 10_000;
+      this.scheduleNext(this.generation, 0);
+    }
+  }
+
+  /**
+   * Handle a notification event forwarded from the renderer's active SSE connection.
+   * Accepts either a `{ type: "notification", data: DesktopFeedItem }` envelope or a direct
+   * notification object, reusing the exact deduplication, cursor, and click-to-focus notification path.
+   */
+  handleForwardedNotification(event: unknown): boolean {
+    if (this.stopped || this.deps.isQuitting() || !event || typeof event !== "object") return false;
+    const rec = event as Record<string, unknown>;
+    let raw: Record<string, unknown> = rec;
+    if (rec.type !== undefined) {
+      if (rec.type !== "notification") return false;
+      if (!rec.data || typeof rec.data !== "object" || Array.isArray(rec.data)) return false;
+      raw = rec.data as Record<string, unknown>;
+    } else if (rec.data && typeof rec.data === "object" && !Array.isArray(rec.data) && typeof rec.title !== "string") {
+      raw = rec.data as Record<string, unknown>;
+    }
+    const id = typeof raw.id === "string" ? raw.id.trim() : "";
+    const title = typeof raw.title === "string" ? raw.title : "";
+    if (!id || !title) return false;
+    const item: DesktopFeedItem = {
+      id,
+      title,
+      body: typeof raw.body === "string" ? raw.body : "",
+      url: typeof raw.url === "string" ? raw.url : undefined,
+      created_at: typeof raw.created_at === "string" ? raw.created_at : "",
+    };
+    return this.showFeedItem(item);
   }
 
   stop(): void {
     this.stopped = true;
     this.generation += 1;
     this.live = false;
+    this.rendererSseActive = false;
     this.authPaused = false;
     this.triggerStreamWake();
     if (this.pollTimer) {
       clearTimeout(this.pollTimer);
       this.pollTimer = null;
+    }
+    if (this.activeStreamAbort) {
+      this.activeStreamAbort.abort();
+      this.activeStreamAbort = null;
     }
     if (this.streamAbort) {
       this.streamAbort.abort();
@@ -208,7 +275,7 @@ export class DesktopNotificationController {
 
   /** Called from EVERY BrowserWindow's `focus` listener (including recreated windows). */
   onWindowFocus(): void {
-    if (this.stopped || this.deps.isQuitting() || this.live || this.authPaused) return;
+    if (this.stopped || this.deps.isQuitting() || this.live || this.rendererSseActive || this.authPaused) return;
     this.currentDelay = 10_000;
     this.scheduleNext(this.generation, 150);
   }
@@ -263,7 +330,7 @@ export class DesktopNotificationController {
         }
       }
 
-      if (this.live) {
+      if (this.live || this.rendererSseActive) {
         this.currentDelay = 600_000;
       } else if (hasNewItems) {
         this.currentDelay = 5_000;
@@ -283,18 +350,20 @@ export class DesktopNotificationController {
   private async runStreamLoop(gen: number, lifecycleCtrl: AbortController): Promise<void> {
     let delay = this.initialReconnectDelayMs;
     while (!this.stopped && this.generation === gen && !lifecycleCtrl.signal.aborted && !this.deps.isQuitting()) {
-      if (this.authPaused) {
-        await this.waitUntilAuthUpdated(lifecycleCtrl.signal);
+      if (this.authPaused || this.rendererSseActive) {
+        await this.waitUntilStreamAllowed(lifecycleCtrl.signal);
         delay = this.initialReconnectDelayMs;
         continue;
       }
       const jwt = await this.deps.getAuthToken();
       if (this.stopped || this.generation !== gen || lifecycleCtrl.signal.aborted) break;
+      if (this.authPaused || this.rendererSseActive) continue;
       if (!jwt) {
         await this.sleepWakeable(this.noTokenRetryMs, lifecycleCtrl.signal);
         continue;
       }
       const ctrl = new AbortController();
+      this.activeStreamAbort = ctrl;
       const onLifecycleAbort = () => ctrl.abort();
       lifecycleCtrl.signal.addEventListener("abort", onLifecycleAbort, { once: true });
       let watchdog: NodeJS.Timeout | null = null;
@@ -324,7 +393,7 @@ export class DesktopNotificationController {
           throw new Error(`events ${res.status}`);
         } else {
           delay = this.initialReconnectDelayMs;
-          if (this.generation === gen && !this.stopped) {
+          if (this.generation === gen && !this.stopped && !this.rendererSseActive) {
             this.live = true;
             // Each time the stream comes (back) up, catch up on what was sent while it was down
             this.scheduleNext(gen, 0);
@@ -369,16 +438,23 @@ export class DesktopNotificationController {
           }
         }
       } catch (streamErr) {
-        logDesktopDiagIfUnexpected("notify.sse_stream", streamErr, undefined, { extraExpectedCodes: ["ECONNREFUSED"] });
+        const expectedHandoverAbort =
+          ctrl.signal.aborted && (this.rendererSseActive || this.stopped || lifecycleCtrl.signal.aborted);
+        if (!expectedHandoverAbort) {
+          logDesktopDiagIfUnexpected("notify.sse_stream", streamErr, undefined, { extraExpectedCodes: ["ECONNREFUSED"] });
+        }
       } finally {
         lifecycleCtrl.signal.removeEventListener("abort", onLifecycleAbort);
         if (watchdog) clearTimeout(watchdog);
+        if (this.activeStreamAbort === ctrl) {
+          this.activeStreamAbort = null;
+        }
         if (this.generation === gen) {
           this.live = false;
         }
       }
       if (this.stopped || this.generation !== gen || lifecycleCtrl.signal.aborted || this.deps.isQuitting()) break;
-      if (authRejected || this.authPaused) {
+      if (authRejected || this.authPaused || this.rendererSseActive) {
         delay = this.initialReconnectDelayMs;
         continue;
       }

@@ -9,7 +9,7 @@ import type { AppEnv } from "../context";
 import { conversationMessages, documents } from "../db/pulled/schema";
 import { HttpError, parseJsonObject, parseOptionalJsonObject, pathUuid, queryInt } from "../http";
 import { pgToIso } from "../pytime";
-import { countConversationMessages, parseConversation } from "../services/conversation-parser";
+import { countConversationMessages, parseConversationPage } from "../services/conversation-parser";
 import { extractCustomTitle, isJunkOrUuidTitle, titleFromUserMessages } from "../services/ingest-service";
 import { buildCompactedContinuation, getSessionStats } from "../services/session-compactor";
 import { userMachineIds } from "../services/visibility";
@@ -70,20 +70,22 @@ conversationRoutes.get("/:doc_id/messages", async (c) => {
     .limit(1);
   if (!doc || (mids !== null && (!doc.machineId || !mids.includes(doc.machineId)))) throw new HttpError(404, "Not Found");
 
-  const [cntRow] = await db
-    .select({ c: sql<number>`count(*)::int` })
-    .from(conversationMessages)
-    .where(eq(conversationMessages.documentId, docId));
-  let total = Number(cntRow?.c ?? 0);
-
-  if (total > 0) {
-    const msgs = await db
+  const [[cntRow], msgs] = await Promise.all([
+    db
+      .select({ c: sql<number>`count(*)::int` })
+      .from(conversationMessages)
+      .where(eq(conversationMessages.documentId, docId)),
+    db
       .select()
       .from(conversationMessages)
       .where(eq(conversationMessages.documentId, docId))
       .orderBy(asc(conversationMessages.lineNumber))
       .offset(offset)
-      .limit(limit);
+      .limit(limit),
+  ]);
+  const total = Number(cntRow?.c ?? 0);
+
+  if (total > 0) {
     return c.json({
       total,
       offset,
@@ -110,13 +112,12 @@ conversationRoutes.get("/:doc_id/messages", async (c) => {
 
   const [cRow] = await db.select({ content: documents.content }).from(documents).where(eq(documents.id, docId)).limit(1);
   if (cRow?.content) {
-    total = countConversationMessages(cRow.content, doc.toolId);
-    const page = parseConversation(cRow.content, doc.toolId, offset, limit);
+    const parsed = parseConversationPage(cRow.content, doc.toolId, offset, limit);
     return c.json({
-      total,
+      total: parsed.total,
       offset,
       limit,
-      messages: page.map((m, i) => ({
+      messages: parsed.messages.map((m, i) => ({
         id: offset + i,
         line_number: offset + i + 1,
         role: m.role,

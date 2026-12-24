@@ -361,7 +361,7 @@ export function buildWebViewAuthSyncScript(opts: {
       ? `window.dispatchEvent(new CustomEvent("memento_api_base_changed",{detail:${JSON.stringify(nextVal)}}));`
       : `if(__prevSrv!==${JSON.stringify(nextVal)}){window.dispatchEvent(new CustomEvent("memento_api_base_changed",{detail:${JSON.stringify(nextVal)}}));}`;
     parts.push(
-      `var __prevSrv=localStorage.getItem("memento_custom_server");${applyServer}localStorage.setItem("memento_custom_server_ts",${JSON.stringify(String(ts))});${dispatch}`,
+      `var __prevSrv=localStorage.getItem("memento_custom_server")||null;${applyServer}localStorage.setItem("memento_custom_server_ts",${JSON.stringify(String(ts))});${dispatch}`,
     );
   }
 

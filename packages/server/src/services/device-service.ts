@@ -11,6 +11,7 @@ import { pgMs } from "../pytime";
 import { resolveMerged, type MachineRow } from "./device-merge";
 import { publishEvent } from "./sse";
 import { normalizeDeviceName } from "./user-filter";
+import { invalidateUserMachineIdsCache } from "./visibility";
 import { wsManager } from "./ws-manager";
 
 export const HEARTBEAT_WRITE_EVERY_MS = 60_000;
@@ -20,6 +21,25 @@ export function shouldWriteHeartbeat(lastHeartbeat: string | null | undefined, n
   const t = pgMs(lastHeartbeat);
   if (t === null) return true;
   return nowMs - t >= HEARTBEAT_WRITE_EVERY_MS;
+}
+
+function stableCollectDigest(obj: Record<string, unknown>): string {
+  const entries = Object.entries(obj)
+    .filter(([k]) => k !== "reported_at")
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return JSON.stringify(entries);
+}
+
+export function shouldWriteCollectStatus(
+  prevStatus: unknown,
+  nextCollect: Record<string, unknown>,
+  nowMs: number,
+): boolean {
+  if (!prevStatus || typeof prevStatus !== "object" || Array.isArray(prevStatus)) return true;
+  const prevRec = prevStatus as Record<string, unknown>;
+  const reportedAt = typeof prevRec.reported_at === "string" ? prevRec.reported_at : null;
+  if (stableCollectDigest(prevRec) !== stableCollectDigest(nextCollect)) return true;
+  return shouldWriteHeartbeat(reportedAt, nowMs);
 }
 
 export function isHeartbeatOnline(lastHeartbeat: string | null | undefined, nowMs: number): boolean {
@@ -63,10 +83,16 @@ export async function ensureDeviceWithState(
   deviceName: string,
   _devicePlatform: string,
   userId: string | null = null,
+  opts?: { collectStatus?: Record<string, unknown> | null },
 ): Promise<{ machine: MachineRow; becameOnline: boolean }> {
   const now = new Date();
   const nowIso = now.toISOString();
   const nowMs = now.getTime();
+  const collectInput = opts?.collectStatus ?? null;
+  const makeCollectStatus = (input: Record<string, unknown>) => ({
+    ...input,
+    reported_at: nowIso.replace("Z", "+00:00"),
+  });
 
   const [machine] = await db.select().from(machines).where(eq(machines.collectorTokenHash, deviceId)).limit(1);
 
@@ -74,10 +100,15 @@ export async function ensureDeviceWithState(
     const resolved = await resolveMerged(db, machine);
     if (resolved) {
       const wasOnline = isMachineOnlineBeforeHeartbeat(resolved, nowMs);
-      if (shouldWriteHeartbeat(resolved.lastHeartbeat, nowMs)) {
+      const patch: Partial<typeof machines.$inferInsert> = {};
+      if (shouldWriteHeartbeat(resolved.lastHeartbeat, nowMs)) patch.lastHeartbeat = nowIso;
+      if (collectInput && shouldWriteCollectStatus(resolved.collectStatus, collectInput, nowMs)) {
+        patch.collectStatus = makeCollectStatus(collectInput);
+      }
+      if (Object.keys(patch).length) {
         const [updated] = await db
           .update(machines)
-          .set({ lastHeartbeat: nowIso })
+          .set(patch)
           .where(eq(machines.id, resolved.id))
           .returning();
         return { machine: updated ?? resolved, becameOnline: !wasOnline };
@@ -95,15 +126,20 @@ export async function ensureDeviceWithState(
       .limit(1);
     if (existing) {
       const wasOnline = isMachineOnlineBeforeHeartbeat(existing, nowMs);
+      const patch: Partial<typeof machines.$inferInsert> = {
+        collectorTokenHash: deviceId,
+        lastHeartbeat: nowIso,
+        ...(existing.isArchived ? { isArchived: false, archivedAt: null } : {}),
+      };
+      if (collectInput && shouldWriteCollectStatus(existing.collectStatus, collectInput, nowMs)) {
+        patch.collectStatus = makeCollectStatus(collectInput);
+      }
       const [updated] = await db
         .update(machines)
-        .set({
-          collectorTokenHash: deviceId,
-          lastHeartbeat: nowIso,
-          ...(existing.isArchived ? { isArchived: false, archivedAt: null } : {}),
-        })
+        .set(patch)
         .where(eq(machines.id, existing.id))
         .returning();
+      if (existing.isArchived) invalidateUserMachineIdsCache(userId);
       return { machine: updated ?? existing, becameOnline: !wasOnline };
     }
   }
@@ -117,8 +153,10 @@ export async function ensureDeviceWithState(
         collectorTokenHash: deviceId,
         userId,
         lastHeartbeat: nowIso,
+        ...(collectInput ? { collectStatus: makeCollectStatus(collectInput) } : {}),
       })
       .returning();
+    if (userId) invalidateUserMachineIdsCache(userId);
     return { machine: inserted!, becameOnline: true };
   }
 
@@ -131,8 +169,14 @@ export async function ensureDeviceWithState(
     patch.archivedAt = null;
   }
   if (userId && !machine.userId) patch.userId = userId;
+  if (collectInput && shouldWriteCollectStatus(machine.collectStatus, collectInput, nowMs)) {
+    patch.collectStatus = makeCollectStatus(collectInput);
+  }
   if (Object.keys(patch).length) {
     const [updated] = await db.update(machines).set(patch).where(eq(machines.id, machine.id)).returning();
+    if ((userId && !machine.userId) || machine.isArchived) {
+      invalidateUserMachineIdsCache(userId ?? machine.userId);
+    }
     return { machine: updated ?? machine, becameOnline: !wasOnline };
   }
   return { machine, becameOnline: !wasOnline };

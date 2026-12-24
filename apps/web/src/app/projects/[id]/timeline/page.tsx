@@ -10,9 +10,13 @@ import { sessionsUrl } from "@/lib/session-preview";
 import { MoreMessages } from "@/components/viewers/MoreMessages";
 import { useI18n } from "@/lib/i18n";
 import { ChatBubble } from "@/components/viewers/ConversationViewer";
-import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import { Icon } from "@/components/aurora/Icon";
 import { Btn, Glass, Skeleton, TopBar } from "@/components/aurora/primitives";
+
+const MarkdownViewer = dynamic(() => import("@/components/viewers/MarkdownViewer"), {
+  ssr: false,
+  loading: () => <div className="aurora-skeleton h-4 w-3/4 rounded" aria-hidden="true" />,
+});
 
 const ShareModal = dynamic(
   () => import("@/components/ShareModal").then((m) => m.ShareModal),

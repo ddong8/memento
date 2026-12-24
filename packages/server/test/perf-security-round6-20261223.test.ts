@@ -209,6 +209,7 @@ function makeQueueDb(selectQueue: unknown[][] = [], executeQueue: unknown[][] = 
         captured.inserts.push(vals);
         const chain: Record<string, unknown> = {
           onConflictDoNothing: () => chain,
+          onConflictDoUpdate: () => chain,
           returning: () => Promise.resolve(Array.isArray(vals) ? vals : [vals]),
           then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => Promise.resolve([]).then(res, rej),
         };

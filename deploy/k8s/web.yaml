@@ -12,6 +12,10 @@ spec:
     metadata: { labels: { app: web } }
     spec:
       automountServiceAccountToken: false
+      dnsConfig:
+        options:
+          - name: ndots
+            value: "2"
       terminationGracePeriodSeconds: 30
       securityContext:
         fsGroup: 1000
@@ -42,19 +46,19 @@ spec:
           ports:
             - containerPort: 3000
           startupProbe:
-            httpGet: { path: /, port: 3000 }
+            httpGet: { path: /build-id, port: 3000 }
             periodSeconds: 3
             timeoutSeconds: 3
             failureThreshold: 20
-          # 启动不到 1 秒就绪;容忍时间不变(连续失败 30 秒才摘流量)
+          # 启动不到 1 秒就绪;命中 ~40 字节的 /build-id 避免反复拉取 105KB 首页 HTML;容忍时间不变(连续失败 30 秒才摘流量)
           readinessProbe:
-            httpGet: { path: /, port: 3000 }
+            httpGet: { path: /build-id, port: 3000 }
             initialDelaySeconds: 2
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 6
           livenessProbe:
-            httpGet: { path: /, port: 3000 }
+            httpGet: { path: /build-id, port: 3000 }
             initialDelaySeconds: 10
             periodSeconds: 20
             timeoutSeconds: 3

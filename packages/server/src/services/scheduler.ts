@@ -1,9 +1,10 @@
 // Scheduled job registry & multi-replica cron runner (Asia/Shanghai timezone + cluster mutex leasing).
 // Domain jobs are organized under `./scheduler/` while preserving 100% of original exports & blueprint anchors.
 import { Cron } from "croner";
-import { and, eq, inArray, isNull, lt } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 
 import { deviceTasks } from "../db/pulled/schema";
+import { logServerDiagIfUnexpected } from "../diag-log";
 import { formatErr, logErrorThrottled } from "../lib/throttled-log";
 import { pgMs } from "../pytime";
 import { CLAIM_PREFIX } from "./ask-run-remote";
@@ -176,7 +177,16 @@ export async function runCloseStaleTasks(deps: SchedulerDeps) {
   const graceMs = 3600_000;
   const cutoffIso = new Date(nowMs - graceMs).toISOString();
   const openTasks = await deps.db
-    .select()
+    .select({
+      id: deviceTasks.id,
+      action: deviceTasks.action,
+      status: deviceTasks.status,
+      createdAt: deviceTasks.createdAt,
+      dispatchedAt: deviceTasks.dispatchedAt,
+      timeoutSeconds: deviceTasks.timeoutSeconds,
+      error: deviceTasks.error,
+      conversationId: sql<string | null>`${deviceTasks.payload}->>'conversation_id'`,
+    })
     .from(deviceTasks)
     .where(and(inArray(deviceTasks.status, ["queued", "running", "still_running"]), isNull(deviceTasks.finishedAt), lt(deviceTasks.createdAt, cutoffIso)));
   let closed = 0;
@@ -193,14 +203,17 @@ export async function runCloseStaleTasks(deps: SchedulerDeps) {
         watched = await wsManager.isWatched(t.id);
         if (!watched) {
           lastActivityMs = await wsManager.getTaskActivityMs(t.id);
-          const pl = t.payload && typeof t.payload === "object" && !Array.isArray(t.payload) ? (t.payload as Record<string, unknown>) : null;
-          const convId = typeof pl?.conversation_id === "string" ? pl.conversation_id.trim() : "";
+          const fallbackPayload = (t as { payload?: unknown }).payload;
+          const pl = fallbackPayload && typeof fallbackPayload === "object" && !Array.isArray(fallbackPayload) ? (fallbackPayload as Record<string, unknown>) : null;
+          const rawConvId = typeof t.conversationId === "string" ? t.conversationId : typeof pl?.conversation_id === "string" ? pl.conversation_id : "";
+          const convId = rawConvId.trim();
           if (convId) {
             activeRun = (await cluster.owner(CLAIM_PREFIX + convId)) !== null;
           }
         }
-      } catch {
+      } catch (diagErr) {
         // Transient Redis/cluster read error: fail safe and retry on the next 10-minute tick.
+        logServerDiagIfUnexpected("scheduler.runCloseStaleTasks.clusterCheck", diagErr);
         continue;
       }
     }
@@ -220,7 +233,7 @@ export const SCHEDULED_JOBS: JobSpec[] = [
   { name: "daily-digest", cron: "30 23 * * *", leaseSeconds: 600, heavy: true, run: (d) => runDailyDigest(d, 0) },
   { name: "daily-digest-late", cron: "30 3 * * *", leaseSeconds: 600, heavy: true, run: (d) => runDailyDigest(d, -1) },
   { name: "nightly-dreaming", cron: "0 3 * * *", leaseSeconds: 1800, heavy: true, run: (d) => runAllUsersNightlyDreaming(d, 1) },
-  { name: "embedding-retry", cron: "* * * * *", leaseSeconds: 55, run: (d) => embedPendingDocuments(d.db, d.settings, 50) },
+  { name: "embedding-retry", cron: "* * * * *", leaseSeconds: 55, run: (d) => embedPendingDocuments(d.db, d.settings, 50, d.redis()) },
   { name: "merge-staged-deltas", cron: "* * * * *", leaseSeconds: 55, run: (d) => mergeDue(d.db, 50, d.redis()) },
   { name: "message-audit", cron: "3-58/5 * * * *", leaseSeconds: 240, run: (d) => auditDue(d.db, d.settings.messageAuditMode, d.redis(), 120) },
   { name: "knowledge-retry", cron: "2,17,32,47 * * * *", leaseSeconds: 600, run: runKnowledgeRetry },

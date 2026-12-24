@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { api } from "@/lib/api-client";
+import { notifyTodosChanged } from "@/lib/api/memory";
 import { fmt, useI18n } from "@/lib/i18n";
 import { Btn, Glass } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
@@ -63,8 +64,10 @@ export default function TodoPanel() {
   const reload = useCallback(async () => {
     try {
       const data = await api.getTodos();
-      setOpen(Array.isArray(data.open) ? (data.open as Todo[]) : []);
+      const nextOpen = Array.isArray(data.open) ? (data.open as Todo[]) : [];
+      setOpen(nextOpen);
       setClosed(Array.isArray(data.closed) ? (data.closed as Todo[]) : []);
+      notifyTodosChanged(nextOpen.length);
       setState("ready");
       setError(null);
     } catch (e) {
@@ -83,8 +86,10 @@ export default function TodoPanel() {
       .getTodos()
       .then((data) => {
         if (!alive) return;
-        setOpen(Array.isArray(data.open) ? (data.open as Todo[]) : []);
+        const nextOpen = Array.isArray(data.open) ? (data.open as Todo[]) : [];
+        setOpen(nextOpen);
         setClosed(Array.isArray(data.closed) ? (data.closed as Todo[]) : []);
+        notifyTodosChanged(nextOpen.length);
         setState("ready");
         setError(null);
       })

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useI18n } from "@/lib/i18n";
+import { requestI18nNamespace, useI18n } from "@/lib/i18n";
 import { authFetch, getApiBase } from "@/lib/api-client";
 import { Btn, Chip, Glass } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
@@ -78,6 +78,10 @@ export function ShareModal({ open, onClose, kind, targetId, title, content, init
   const dialogRef = useRef<HTMLDivElement>(null);
   useMobileOverlay(open);
   useDialogFocusTrap(dialogRef, open);
+
+  useEffect(() => {
+    if (open) requestI18nNamespace("studio");
+  }, [open]);
 
   const openSig = open ? `${defaultTab}:${content ?? ""}` : "";
   const [prevOpenSig, setPrevOpenSig] = useState(openSig);

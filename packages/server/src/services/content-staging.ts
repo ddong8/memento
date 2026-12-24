@@ -131,7 +131,28 @@ export function pastStageThreshold(content: string | null | undefined): boolean 
   return !!content && content.length >= STAGE_MIN_CHARS;
 }
 
-export async function shouldStage(db: Db, docId: string, redis?: Redis | null): Promise<boolean> {
+export async function shouldStage(
+  db: Db,
+  docId: string,
+  redis?: Redis | null,
+  opts?: { contentOctetLen?: number | null },
+): Promise<boolean> {
+  const octetLen = opts?.contentOctetLen;
+  if (typeof octetLen === "number" && Number.isFinite(octetLen)) {
+    // >= 4 * STAGE_MIN_CHARS UTF-8 bytes guarantees char_length >= STAGE_MIN_CHARS (0 DB & 0 Redis calls).
+    if (octetLen >= STAGE_MIN_CHARS * 4) return true;
+    if (octetLen < STAGE_MIN_CHARS) {
+      const hintSaysPending = await mightHavePendingDeltas(db, docId, redis);
+      if (!hintSaysPending) return false;
+      const [pRow] = await db
+        .select({ id: documentPendingDeltas.id })
+        .from(documentPendingDeltas)
+        .where(eq(documentPendingDeltas.documentId, docId))
+        .limit(1);
+      return Boolean(pRow);
+    }
+  }
+
   const hintSaysPending = await mightHavePendingDeltas(db, docId, redis);
   const hasPendingExpr = hintSaysPending
     ? sql<boolean>`exists(select 1 from document_pending_deltas where document_id = ${docId})`

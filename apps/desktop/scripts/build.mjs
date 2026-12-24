@@ -5,7 +5,12 @@ import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readF
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { shouldCopyEmbeddedPublicFile, shouldCopyNodeDatachannelFile } from "./packaging-filters.mjs";
+import {
+  shouldCopyEmbeddedJiebaFile,
+  shouldCopyEmbeddedPublicFile,
+  shouldCopyEmbeddedWebStandaloneFile,
+  shouldCopyNodeDatachannelFile,
+} from "./packaging-filters.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const dist = join(root, "dist");
@@ -141,7 +146,11 @@ if (existsSync(join(serverSrc, "main.mjs"))) {
   }
   const jiebaRoot = join(root, "../../node_modules/@node-rs");
   if (existsSync(jiebaRoot)) {
-    cpSync(jiebaRoot, join(serverOut, "node_modules/@node-rs"), { recursive: true, dereference: true });
+    cpSync(jiebaRoot, join(serverOut, "node_modules/@node-rs"), {
+      recursive: true,
+      dereference: true,
+      filter: (src) => shouldCopyEmbeddedJiebaFile(src),
+    });
   }
 }
 
@@ -153,7 +162,7 @@ if (existsSync(join(webStandaloneSrc, "apps/web/server.js"))) {
   cpSync(webStandaloneSrc, webOut, {
     recursive: true,
     dereference: true,
-    filter: (src) => !src.replace(/\\/g, "/").includes("/.next/cache") && shouldCopyEmbeddedPublicFile(src),
+    filter: (src) => shouldCopyEmbeddedWebStandaloneFile(src),
   });
   if (existsSync(webStaticSrc)) {
     cpSync(webStaticSrc, join(webOut, "apps/web/.next/static"), { recursive: true, dereference: true });

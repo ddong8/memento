@@ -43,6 +43,7 @@ import {
   exchangeCollectorTokenForHandoff,
   handleDesktopPageNavigation,
   HANDOFF_TIMEOUT_MS,
+  isLoginPageUrl,
   WebTokenCache,
 } from "./desktop-auth";
 import {
@@ -596,8 +597,20 @@ function createWindow(show: boolean, opts: CreateWindowOptions = {}): void {
     onDiagnostic: (line) => daemon.log(line),
   });
   rendererRecovery = recovery;
+  created.webContents.on("render-process-gone", () => {
+    if (win === created) notificationController.setRendererSseActive(false);
+  });
+  created.webContents.on("did-fail-load", (_e, _code, _desc, _url, isMainFrame) => {
+    if (isMainFrame && win === created) notificationController.setRendererSseActive(false);
+  });
+  created.webContents.on("did-navigate", (_e, url) => {
+    if (win === created && (!isCurrentServerUrl(url) || isLoginPageUrl(url))) {
+      notificationController.setRendererSseActive(false);
+    }
+  });
   created.once("closed", () => {
     if (win === created) {
+      notificationController.setRendererSseActive(false);
       win = undefined;
       overlayDark = false;
     }
@@ -1112,6 +1125,20 @@ function setupIpc(): void {
   );
   handle("share:copy-text-for-wechat", (_e, rawOpts: unknown) => copyTextForWeChat(rawOpts));
   handle("share:open-system-link", (_e, rawOpts: unknown) => openSystemShareLinkMenu(rawOpts, win));
+
+  // Renderer SSE handoff: while the renderer window owns an active /api/events/stream connection,
+  // main pauses its duplicate SSE stream and displays forwarded notifications with identical dedup/focus logic.
+  ipcMain.removeAllListeners("desktop:sse-state");
+  ipcMain.on("desktop:sse-state", (event, rawConnected: unknown) => {
+    if (!fromApp(event)) return;
+    const senderAlive = Boolean(win && !win.isDestroyed() && event.sender === win.webContents);
+    notificationController.setRendererSseActive(senderAlive && rawConnected === true);
+  });
+  ipcMain.removeAllListeners("desktop:forward-notification");
+  ipcMain.on("desktop:forward-notification", (event, rawPayload: unknown) => {
+    if (!fromApp(event)) return;
+    notificationController.handleForwardedNotification(rawPayload);
+  });
 
   // Native OS file drag-out so users can drag attachments straight into WeChat Desktop chat windows
   ipcMain.removeAllListeners("share:start-drag");

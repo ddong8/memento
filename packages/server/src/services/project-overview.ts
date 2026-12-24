@@ -4,7 +4,7 @@ import { and, count, desc, eq, ilike, inArray, not, notInArray, notLike, or, sql
 
 import type { UserRow } from "../auth/current-user";
 import { cacheGet, cacheSet, getLocalKeyEpochToken } from "../cache";
-import { projectBlueprintPrefix, projectsListKey } from "./cache-keys";
+import { projectBlueprintPrefix, projectDetailPrefix, projectsListKey } from "./cache-keys";
 import type { Deps } from "../context";
 import {
   documents,
@@ -272,36 +272,49 @@ export async function listUserProjectsData(
 }
 
 const INLINE_CATS = new Set(["identity", "memory", "plan", "learning", "note"]);
+export const PROJECT_DETAIL_L1_TTL_SEC = 15;
+export const PROJECT_DETAIL_REDIS_TTL_SEC = 60;
 
 export async function getProjectDetailData(deps: Deps, user: UserRow, projectId: string, includeContent: boolean) {
   const { db, settings } = deps;
-  const mids = await userMachineIds(db, user, settings);
-  const [project] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
+  const redis = deps.redis();
+  const cacheKey = `${projectDetailPrefix(user.id, projectId)}${includeContent ? 1 : 0}`;
+  const cached = await cacheGet(redis, cacheKey, PROJECT_DETAIL_L1_TTL_SEC);
+  if (cached != null) return cached;
+
+  const [mids, projRows] = await Promise.all([
+    userMachineIds(db, user, settings),
+    db.select().from(projects).where(eq(projects.id, projectId)).limit(1),
+  ]);
+  const project = projRows[0];
   if (!project) throw new HttpError(404, "Not Found");
 
   const docConds: SQL[] = [eq(documents.projectId, projectId)];
   const mf = machineFilter(mids, documents.machineId);
   if (mf) docConds.push(mf);
 
-  const docs = await db
-    .select({
-      id: documents.id,
-      relativePath: documents.relativePath,
-      category: documents.category,
-      title: documents.title,
-      fileSizeBytes: documents.fileSizeBytes,
-      syncedAt: documents.syncedAt,
-      ...(includeContent
-        ? {
-            content: sql<string | null>`CASE WHEN ${documents.category} IN ('identity', 'memory', 'plan', 'learning', 'note') THEN ${documents.content} ELSE NULL END`,
-            aiSummary: sql<string | null>`CASE WHEN ${documents.category} IN ('identity', 'memory', 'plan', 'learning', 'note') THEN ${documents.aiSummary} ELSE NULL END`,
-          }
-        : {}),
-    })
-    .from(documents)
-    .where(and(...docConds))
-    .orderBy(desc(documents.syncedAt))
-    .limit(50);
+  const [docs, codeCopy] = await Promise.all([
+    db
+      .select({
+        id: documents.id,
+        relativePath: documents.relativePath,
+        category: documents.category,
+        title: documents.title,
+        fileSizeBytes: documents.fileSizeBytes,
+        syncedAt: documents.syncedAt,
+        ...(includeContent
+          ? {
+              content: sql<string | null>`CASE WHEN ${documents.category} IN ('identity', 'memory', 'plan', 'learning', 'note') THEN ${documents.content} ELSE NULL END`,
+              aiSummary: sql<string | null>`CASE WHEN ${documents.category} IN ('identity', 'memory', 'plan', 'learning', 'note') THEN ${documents.aiSummary} ELSE NULL END`,
+            }
+          : {}),
+      })
+      .from(documents)
+      .where(and(...docConds))
+      .orderBy(desc(documents.syncedAt))
+      .limit(50),
+    biz.codebaseBlueprintCopy(deps.db, project, mids),
+  ]);
 
   const docRows = docs.map((d) => {
     const row: Record<string, unknown> = {
@@ -321,11 +334,10 @@ export async function getProjectDetailData(deps: Deps, user: UserRow, projectId:
   });
 
   const cleanPath = cleanSourcePath(project.sourcePath);
-  const codeCopy = await biz.codebaseBlueprintCopy(deps.db, project, mids);
   const codebaseBlueprint = codeCopy ? codeCopy[0] : null;
   const bizFields = await businessBlueprintFields(deps, project, mids, user, codeCopy);
 
-  return {
+  const payload = {
     id: project.id,
     slug: project.slug,
     title: project.title,
@@ -336,6 +348,8 @@ export async function getProjectDetailData(deps: Deps, user: UserRow, projectId:
     ...bizFields,
     documents: docRows,
   };
+  await cacheSet(redis, cacheKey, payload, PROJECT_DETAIL_REDIS_TTL_SEC);
+  return payload;
 }
 
 const CATEGORY_ORDER = ["memory", "plan", "identity", "config", "skill", "learning", "note", "conversation"];
@@ -572,8 +586,11 @@ export async function getProjectBlueprintData(deps: Deps, user: UserRow, project
   const cached = await cacheGet(redis, cacheKey);
   if (cached != null) return cached;
 
-  const mids = await userMachineIds(db, user, settings);
-  const [project] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
+  const [mids, projRows] = await Promise.all([
+    userMachineIds(db, user, settings),
+    db.select().from(projects).where(eq(projects.id, projectId)).limit(1),
+  ]);
+  const project = projRows[0];
   if (!project) throw new HttpError(404, "Not Found");
 
   const mf = machineFilter(mids, documents.machineId);
@@ -584,8 +601,11 @@ export async function getProjectBlueprintData(deps: Deps, user: UserRow, project
     notLike(documents.relativePath, "%/BUSINESS_BLUEPRINT.md"),
   ];
   if (mf) curatedConds.push(mf);
-  const curatedDocs = (
-    await db
+  const convConds: SQL[] = [eq(documents.projectId, projectId), eq(documents.category, "conversation")];
+  if (mf) convConds.push(mf);
+
+  const [curatedRaw, convsRaw, { entities, observationsByEntity, relationsByEntity }, codeCopy] = await Promise.all([
+    db
       .select({
         id: documents.id,
         category: documents.category,
@@ -599,41 +619,38 @@ export async function getProjectBlueprintData(deps: Deps, user: UserRow, project
       .from(documents)
       .where(and(...curatedConds))
       .orderBy(desc(sql`coalesce(${documents.sourceModifiedAt}, ${documents.syncedAt})`))
-      .limit(100)
-  ).filter((d) => !isExportNoise(d.relativePath));
-
-  let convs: {
-    id: string;
-    title: string | null;
-    relativePath: string;
-    toolId: string;
-    syncedAt: string;
-    sourceModifiedAt: string | null;
-    aiSummary: string | null;
-  }[] = [];
-  if (recentConvs > 0) {
-    const convConds: SQL[] = [eq(documents.projectId, projectId), eq(documents.category, "conversation")];
-    if (mf) convConds.push(mf);
-    convs = (
-      await db
-        .select({
-          id: documents.id,
-          title: documents.title,
-          relativePath: documents.relativePath,
-          toolId: documents.toolId,
-          syncedAt: documents.syncedAt,
-          sourceModifiedAt: documents.sourceModifiedAt,
-          aiSummary: documents.aiSummary,
-        })
-        .from(documents)
-        .where(and(...convConds))
-        .orderBy(desc(sql`coalesce(${documents.sourceModifiedAt}, ${documents.syncedAt})`))
-        .limit(recentConvs)
-    ).filter((d) => !isExportNoise(d.relativePath));
-  }
-
-  const { entities, observationsByEntity, relationsByEntity } = await loadProjectKnowledgeContext(deps, project, user, mids);
-  const codeCopy = await biz.codebaseBlueprintCopy(deps.db, project, mids);
+      .limit(100),
+    recentConvs > 0
+      ? db
+          .select({
+            id: documents.id,
+            title: documents.title,
+            relativePath: documents.relativePath,
+            toolId: documents.toolId,
+            syncedAt: documents.syncedAt,
+            sourceModifiedAt: documents.sourceModifiedAt,
+            aiSummary: documents.aiSummary,
+          })
+          .from(documents)
+          .where(and(...convConds))
+          .orderBy(desc(sql`coalesce(${documents.sourceModifiedAt}, ${documents.syncedAt})`))
+          .limit(recentConvs)
+      : Promise.resolve(
+          [] as {
+            id: string;
+            title: string | null;
+            relativePath: string;
+            toolId: string;
+            syncedAt: string;
+            sourceModifiedAt: string | null;
+            aiSummary: string | null;
+          }[],
+        ),
+    loadProjectKnowledgeContext(deps, project, user, mids),
+    biz.codebaseBlueprintCopy(deps.db, project, mids),
+  ]);
+  const curatedDocs = curatedRaw.filter((d) => !isExportNoise(d.relativePath));
+  const convs = convsRaw.filter((d) => !isExportNoise(d.relativePath));
   const codebaseBlueprint = codeCopy ? codeCopy[0] : null;
   const bizFields = await businessBlueprintFields(deps, project, mids, user, codeCopy);
 

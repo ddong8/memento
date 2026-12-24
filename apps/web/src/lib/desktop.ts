@@ -163,6 +163,10 @@ export interface MementoDesktop {
   /** v1.0.212+: subscribe to live auto-updater status & download progress from main process. */
   onUpdateProgress?(cb: (progress: DesktopUpdateProgress) => void): () => void;
   notify?(options: { title: string; body: string; url?: string }): Promise<boolean>;
+  /** Report renderer live SSE connection state so desktop main can pause its duplicate SSE stream. */
+  reportSseState?(connected: boolean): void | Promise<void>;
+  /** Forward an incoming SSE notification payload from renderer to desktop main for native OS popup. */
+  forwardNotification?(payload: Record<string, unknown>): void | Promise<void>;
   openExternal?(url: string): Promise<void>;
   openPath?(path: string): Promise<string>;
   showItemInFolder?(path: string): Promise<void>;

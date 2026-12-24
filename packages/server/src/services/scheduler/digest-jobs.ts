@@ -203,7 +203,11 @@ export async function runTitleBackfill(deps: SchedulerDeps): Promise<{ scanned: 
 
     let parentSid = typeof meta.parent_session_id === "string" ? meta.parent_session_id : null;
     if (!parentSid && recent && (r.relativePath.includes("agent-") || r.relativePath.includes("rollout-"))) {
-      const [cRow] = await deps.db.select({ content: documents.content }).from(documents).where(eq(documents.id, r.id)).limit(1);
+      const [cRow] = await deps.db
+        .select({ content: sql<string | null>`left(${documents.content}, 4096)` })
+        .from(documents)
+        .where(eq(documents.id, r.id))
+        .limit(1);
       if (cRow?.content) parentSid = parentSessionIdFromContent(cRow.content);
     }
     if (parentSid && (recent || isJunkOrUuidTitle(r.title, sid))) {
@@ -243,7 +247,13 @@ export async function runTitleBackfill(deps: SchedulerDeps): Promise<{ scanned: 
       }
     }
     if (!cand && recent && r.relativePath.includes("projects/") && r.relativePath.endsWith(".jsonl") && !parentSid) {
-      const [cRow] = await deps.db.select({ content: documents.content }).from(documents).where(eq(documents.id, r.id)).limit(1);
+      const [cRow] = await deps.db
+        .select({
+          content: sql<string | null>`substring(${documents.content} FROM position('"aiTitle"' in ${documents.content}))`,
+        })
+        .from(documents)
+        .where(and(eq(documents.id, r.id), sql`position('"aiTitle"' in ${documents.content}) > 0`))
+        .limit(1);
       const aiCand = extractLatestAiTitle(cRow?.content);
       if (aiCand && !isJunkOrUuidTitle(aiCand, sid)) cand = aiCand;
     }

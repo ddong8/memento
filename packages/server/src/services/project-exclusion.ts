@@ -88,16 +88,29 @@ export function keysOf(user: Pick<UserRow, "collectSettings">): string[] {
     .filter((k): k is string => Boolean(k));
 }
 
-export async function excludedKeys(db: Db, userId: string | null | undefined): Promise<string[]> {
-  const uid = normalizeUuid(userId);
-  if (!uid) return [];
-  const [row] = await db.select({ collectSettings: users.collectSettings }).from(users).where(eq(users.id, uid)).limit(1);
-  if (!row) return [];
-  const cs = (row.collectSettings ?? {}) as Record<string, unknown>;
+export type SyncStateRow = typeof syncState.$inferSelect;
+
+export function keysFromCollectSettings(collectSettings: unknown): string[] {
+  const cs = (collectSettings && typeof collectSettings === "object" ? collectSettings : {}) as Record<string, unknown>;
   const list = Array.isArray(cs.excluded_projects) ? cs.excluded_projects : [];
   return list
     .map((e) => (e && typeof e === "object" ? (e as Record<string, unknown>).key : null))
     .filter((k): k is string => typeof k === "string" && k.length > 0);
+}
+
+export async function excludedKeys(
+  db: Db,
+  userId: string | null | undefined,
+  collectSettings?: unknown,
+): Promise<string[]> {
+  if (collectSettings !== undefined) {
+    return keysFromCollectSettings(collectSettings);
+  }
+  const uid = normalizeUuid(userId);
+  if (!uid) return [];
+  const [row] = await db.select({ collectSettings: users.collectSettings }).from(users).where(eq(users.id, uid)).limit(1);
+  if (!row) return [];
+  return keysFromCollectSettings(row.collectSettings);
 }
 
 function keyCondition(key: string): SQL {
@@ -551,15 +564,38 @@ export async function updateSyncState(
   endOffset: number | null = null,
 ): Promise<void> {
   const mid = normalizeUuid(machineId);
+  const now = new Date().toISOString();
+  if (mid) {
+    await db
+      .insert(syncState)
+      .values({
+        machineId: mid,
+        toolId,
+        relativePath,
+        lastHash: contentHash,
+        lastOffset: offset,
+        lastEndOffset: endOffset,
+        lastSyncedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: [syncState.machineId, syncState.toolId, syncState.relativePath],
+        set: {
+          lastHash: contentHash,
+          lastOffset: offset,
+          lastEndOffset: endOffset,
+          lastSyncedAt: now,
+        },
+      });
+    return;
+  }
   const [existing] = await db
     .select()
     .from(syncState)
-    .where(and(eq(syncState.toolId, toolId), eq(syncState.relativePath, relativePath), mid ? eq(syncState.machineId, mid) : isNull(syncState.machineId)))
+    .where(and(eq(syncState.toolId, toolId), eq(syncState.relativePath, relativePath), isNull(syncState.machineId)))
     .limit(1);
-  const now = new Date().toISOString();
   if (!existing) {
     await db.insert(syncState).values({
-      machineId: mid,
+      machineId: null,
       toolId,
       relativePath,
       lastHash: contentHash,
@@ -585,8 +621,9 @@ export async function dropExcluded(
   contentHash: string,
   offset: number,
   endOffset: number | null,
+  opts?: { collectSettings?: unknown },
 ): Promise<void> {
-  const key = matchAnyExclusion(await excludedKeys(db, userId), projectName);
+  const key = matchAnyExclusion(await excludedKeys(db, userId, opts?.collectSettings), projectName);
   if (key === null) return;
   await updateSyncState(db, toolId, relativePath, contentHash, offset, machineId, endOffset);
   await markFileExcluded(db, machineId, toolId, relativePath, key);
@@ -602,17 +639,24 @@ export async function droppedSlice(
   contentHash: string,
   offset: number,
   endOffset: number | null,
+  opts?: { collectSettings?: unknown; syncRow?: Pick<SyncStateRow, "excludedProject"> | null },
 ): Promise<boolean> {
   const mid = normalizeUuid(machineId);
   if (!mid) return false;
-  const [row] = await db
-    .select({ excludedProject: syncState.excludedProject })
-    .from(syncState)
-    .where(and(eq(syncState.machineId, mid), eq(syncState.toolId, toolId), eq(syncState.relativePath, relativePath)))
-    .limit(1);
+  let row: Pick<SyncStateRow, "excludedProject"> | null | undefined;
+  if (opts && "syncRow" in opts) {
+    row = opts.syncRow;
+  } else {
+    const [fetched] = await db
+      .select({ excludedProject: syncState.excludedProject })
+      .from(syncState)
+      .where(and(eq(syncState.machineId, mid), eq(syncState.toolId, toolId), eq(syncState.relativePath, relativePath)))
+      .limit(1);
+    row = fetched ?? null;
+  }
   const key = row?.excludedProject;
   if (!key) return false;
-  const keys = await excludedKeys(db, userId);
+  const keys = await excludedKeys(db, userId, opts?.collectSettings);
   if (!keys.includes(key)) {
     await markFileExcluded(db, machineId, toolId, relativePath, null);
     return false;

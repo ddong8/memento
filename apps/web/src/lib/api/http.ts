@@ -20,6 +20,8 @@ export interface FetchOptions extends RequestInit {
   useEtag?: boolean;
   /** Coalesce simultaneous in-flight GETs even when skipCache is true (used by fresh() / quotas mount bursts). */
   dedupInflight?: boolean;
+  /** Optional short freshness window (ms) for `fresh()` so burst mount callers share a just-completed response. */
+  freshCoalesceMs?: number;
   timeoutMs?: number;
 }
 
@@ -88,7 +90,7 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
 }
 
 export async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promise<T> {
-  const { token, skipCache, useEtag, dedupInflight, timeoutMs, ...init } = opts;
+  const { token, skipCache, useEtag, dedupInflight, freshCoalesceMs: _freshCoalesceMs, timeoutMs, ...init } = opts;
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(init.headers as Record<string, string>),
@@ -125,6 +127,8 @@ export async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promis
   } else if (freshKey) {
     const pendingFresh = _freshInflight.get(freshKey) as Promise<T> | undefined;
     if (pendingFresh) return pendingFresh;
+    const pendingGet = _inflight.get(freshKey) as Promise<T> | undefined;
+    if (pendingGet) return pendingGet;
   }
 
   const reqEpoch = _cacheEpoch;
@@ -249,12 +253,27 @@ export function fresh<T>(path: string, opts: FetchOptions = {}): Promise<T> {
   const isPublic = path.startsWith("/api/public/");
   const jwt = isPublic ? undefined : (opts.token || _getToken());
   const inflightKey = inflightKeyFor(fullUrl, jwt);
-  // Reuse an already in-flight fresh GET for the same URL instead of aborting/duplicating it;
-  // only drop stale cached entries when starting a brand-new network refresh.
-  if (!_freshInflight.has(inflightKey)) {
-    _cache.delete(fullUrl);
-    _etagCache.delete(fullUrl);
+  const allowInflightReuse = opts.dedupInflight !== false && !opts.signal;
+  // Reuse any already in-flight GET (whether `fresh:` or `get:`) for the same URL + token
+  // unless the caller explicitly bypassed in-flight deduplication (`dedupInflight: false` / `force: true`).
+  if (allowInflightReuse) {
+    const pendingFresh = _freshInflight.get(inflightKey) as Promise<T> | undefined;
+    if (pendingFresh) return pendingFresh;
+    const pendingGet = _inflight.get(inflightKey) as Promise<T> | undefined;
+    if (pendingGet) return pendingGet;
   }
+
+  // Optional short coalescing window: if a response for this URL just landed moments ago
+  // (and was not invalidated by SSE / mutations), reuse it to suppress mount-burst duplicates.
+  if (allowInflightReuse && opts.freshCoalesceMs && opts.freshCoalesceMs > 0) {
+    const hit = _cache.get(fullUrl);
+    if (hit && Date.now() - hit.ts < opts.freshCoalesceMs) {
+      return Promise.resolve(hit.data as T);
+    }
+  }
+
+  _cache.delete(fullUrl);
+  _etagCache.delete(fullUrl);
   return apiFetch<T>(path, { skipCache: true, dedupInflight: true, ...opts });
 }
 

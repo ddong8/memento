@@ -1,7 +1,10 @@
 // Chinese-aware tokenization for Postgres full-text search (server/server/services/tokenize.py).
 // Uses @node-rs/jieba (verified 100% segment-for-segment identical to Python jieba 0.42.1 in P0).
+// Loads only dict.txt directly instead of @node-rs/jieba/dict.js, avoiding the unused 5.9 MB idf.txt sync read.
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+
 import { Jieba } from "@node-rs/jieba";
-import { dict as defaultDict } from "@node-rs/jieba/dict.js";
 
 const PUNCT_RE =
   /[\s\u3000]+|[.,;:!?\-_/\\()[\]{}"'`~@#$%^&*+=<>|]+|[，。？！、；：“”‘’（）【】《》〈〉「」『』…—～·]+/;
@@ -23,7 +26,12 @@ export const MAX_QUERY_TOKENS = 16;
 
 let jiebaInst: Jieba | null = null;
 function getJieba(): Jieba {
-  return (jiebaInst ??= Jieba.withDict(defaultDict));
+  if (!jiebaInst) {
+    const req = createRequire(import.meta.url);
+    const dictPath = req.resolve("@node-rs/jieba/dict.txt");
+    jiebaInst = Jieba.withDict(readFileSync(dictPath));
+  }
+  return jiebaInst;
 }
 
 export function segment(text: string): string[] {

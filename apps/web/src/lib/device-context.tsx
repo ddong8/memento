@@ -38,18 +38,38 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
     if (!activeToken) return;
     let alive = true;
     const load = (bypassCache: boolean) => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       const req = bypassCache ? api.getDevicesFresh() : api.getDevices();
       req
         .then((list) => {
-          if (alive) setDevices(Array.isArray(list) ? list : []);
+          if (!alive) return;
+          const now = Date.now();
+          const normalized = Array.isArray(list)
+            ? list.map((d) => ({
+                ...d,
+                online:
+                  d.online ??
+                  (Boolean(d.last_heartbeat) && now - new Date(d.last_heartbeat as string).getTime() < 180_000),
+              }))
+            : [];
+          setDevices(normalized);
         })
         .catch((err) => { logWebDiagIfUnexpected("device-context:load", err); });
     };
     load(false);
     const off = subscribeDeviceWakeups(() => load(true));
+    const onVisible = () => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        load(true);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("memento_app_active", onVisible);
     return () => {
       alive = false;
       off();
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("memento_app_active", onVisible);
     };
   }, [token]);
 

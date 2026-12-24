@@ -120,11 +120,25 @@ memoryRoutes.get("/stats", async (c) => {
   const cached = await cacheGet(redis, cacheKey);
   if (cached != null) return c.json(cached);
 
-  const typeRows = await db
-    .select({ entityType: knowledgeEntities.entityType, n: count() })
-    .from(knowledgeEntities)
-    .where(admin ? undefined : eq(knowledgeEntities.userId, user.id))
-    .groupBy(knowledgeEntities.entityType);
+  const [typeRows, [relRow], [obsRow], [embRow]] = await Promise.all([
+    db
+      .select({ entityType: knowledgeEntities.entityType, n: count() })
+      .from(knowledgeEntities)
+      .where(admin ? undefined : eq(knowledgeEntities.userId, user.id))
+      .groupBy(knowledgeEntities.entityType),
+    db
+      .select({ n: count() })
+      .from(knowledgeRelations)
+      .where(admin ? undefined : sql`${knowledgeRelations.sourceId} IN (SELECT id FROM knowledge_entities WHERE user_id = ${user.id}::uuid)`),
+    db
+      .select({ n: count() })
+      .from(knowledgeObservations)
+      .where(admin ? undefined : sql`${knowledgeObservations.entityId} IN (SELECT id FROM knowledge_entities WHERE user_id = ${user.id}::uuid)`),
+    db
+      .select({ n: count() })
+      .from(documentEmbeddings)
+      .where(admin ? undefined : sql`${documentEmbeddings.documentId} IN ${userDocIdsSq(user.id)}`),
+  ]);
   const entityTypes: Record<string, number> = {};
   let entities = 0;
   for (const r of typeRows) {
@@ -132,19 +146,6 @@ memoryRoutes.get("/stats", async (c) => {
     entityTypes[r.entityType] = n;
     entities += n;
   }
-
-  const [relRow] = await db
-    .select({ n: count() })
-    .from(knowledgeRelations)
-    .where(admin ? undefined : sql`${knowledgeRelations.sourceId} IN (SELECT id FROM knowledge_entities WHERE user_id = ${user.id}::uuid)`);
-  const [obsRow] = await db
-    .select({ n: count() })
-    .from(knowledgeObservations)
-    .where(admin ? undefined : sql`${knowledgeObservations.entityId} IN (SELECT id FROM knowledge_entities WHERE user_id = ${user.id}::uuid)`);
-  const [embRow] = await db
-    .select({ n: count() })
-    .from(documentEmbeddings)
-    .where(admin ? undefined : sql`${documentEmbeddings.documentId} IN ${userDocIdsSq(user.id)}`);
 
   const payload = {
     entities,
@@ -680,7 +681,7 @@ memoryRoutes.post("/core/:memory_id/revive", async (c) => {
   const user = await currentUser(c);
   const mid = pathUuid(c, "memory_id");
   const [mem] = await deps.db
-    .select()
+    .select({ id: userMemories.id })
     .from(userMemories)
     .where(and(eq(userMemories.id, mid), eq(userMemories.userId, user.id)))
     .limit(1);
@@ -712,7 +713,7 @@ memoryRoutes.post("/core", async (c) => {
   if (!treePath) {
     if (parentId) {
       const [parent] = await db
-        .select()
+        .select({ treePath: userMemories.treePath, category: userMemories.category, key: userMemories.key })
         .from(userMemories)
         .where(and(eq(userMemories.id, parentId), eq(userMemories.userId, user.id)))
         .limit(1);
@@ -733,7 +734,7 @@ memoryRoutes.post("/core", async (c) => {
   }
 
   const [existing] = await db
-    .select()
+    .select({ id: userMemories.id })
     .from(userMemories)
     .where(and(eq(userMemories.userId, user.id), eq(userMemories.category, cat), eq(userMemories.key, key)))
     .limit(1);
@@ -786,7 +787,7 @@ memoryRoutes.put("/core/:memory_id", async (c) => {
   const body = await parseJsonBody(c, upsertCoreMemoryBodySchema);
 
   const [mem] = await db
-    .select()
+    .select({ id: userMemories.id })
     .from(userMemories)
     .where(and(eq(userMemories.id, mid), eq(userMemories.userId, user.id)))
     .limit(1);

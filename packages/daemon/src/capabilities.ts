@@ -206,7 +206,11 @@ async function readJson(path: string): Promise<Record<string, unknown> | undefin
   }
 }
 
-async function claudeCapabilities(claudePath: string, home: string): Promise<Record<string, unknown>> {
+export async function claudeCapabilities(
+  claudePath: string,
+  home: string,
+  scanFile: typeof scanClaudeSlugsFromFile = scanClaudeSlugsFromFile,
+): Promise<Record<string, unknown>> {
   const settings = await readJson(join(home, ".claude", "settings.json"));
   const defaultModel = String(settings?.model ?? "").trim();
   const defaultEffort = String(settings?.effortLevel ?? "").trim();
@@ -287,54 +291,76 @@ async function claudeCapabilities(claudePath: string, home: string): Promise<Rec
     }
   }
 
-  const candidates: string[] = [];
-  try {
-    const ext = join(home, ".vscode", "extensions");
-    for (const d of readdirSync(ext)) {
-      if (!d.includes("anthropic.claude-code")) continue;
-      const bin = join(ext, d, "resources", "native-binary", "claude");
-      if (existsSync(bin)) candidates.push(bin);
-    }
-  } catch (err) {
-    logDaemonDiagIfUnexpected("capabilities.scanVscodeClaudeBin", err);
-  }
-
-  // 扫描 Node/NVM 版本目录中的全局 Claude Code 二进制与脚本
-  const nvmDir = process.env.NVM_DIR || join(home, ".nvm");
-  try {
-    const nvmVersions = join(nvmDir, "versions", "node");
-    if (existsSync(nvmVersions)) {
-      for (const ver of readdirSync(nvmVersions)) {
-        candidates.push(
-          join(nvmVersions, ver, "lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe"),
-          join(nvmVersions, ver, "lib/node_modules/@anthropic-ai/claude-code/cli.js"),
-          join(nvmVersions, ver, "bin/claude"),
-        );
-      }
-    }
-  } catch (err) {
-    logDaemonDiagIfUnexpected("capabilities.scanClaudeVersions", err);
-  }
-
-  candidates.push(
-    join(home, ".claude/local/node_modules/@anthropic-ai/claude-code/bin/claude.exe"),
-    join(home, ".claude/local/node_modules/@anthropic-ai/claude-code/cli.js"),
-    join(home, ".claude/local/claude"),
-    join(home, ".local/bin/claude"),
-    claudePath,
-  );
-  const targets = new Set<string>();
-  for (const p of candidates) {
-    if (!existsSync(p)) continue;
-    try {
-      targets.add(realpathSync(p));
-    } catch (err) {
-      logDaemonDiagIfUnexpected("capabilities.realpathClaudeBin", err, { path: p });
-      targets.add(p);
-    }
-  }
+  const scannedTargets = new Set<string>();
   const discovered = new Set<string>();
-  for (const t of targets) for (const s of await scanClaudeSlugsFromFile(t)) discovered.add(s);
+
+  const scanCandidatesUntilHit = async (paths: Iterable<string>): Promise<boolean> => {
+    for (const p of paths) {
+      if (!p || !existsSync(p)) continue;
+      let target = p;
+      try {
+        target = realpathSync(p);
+      } catch (err) {
+        logDaemonDiagIfUnexpected("capabilities.realpathClaudeBin", err, { path: p });
+      }
+      if (scannedTargets.has(target)) continue;
+      scannedTargets.add(target);
+      for (const s of await scanFile(target)) discovered.add(s);
+      if (discovered.size > 0) return true;
+    }
+    return false;
+  };
+
+  // Prioritize active claudePath first: short-circuit immediately on hit instead of scanning historical 200-300 MB binaries.
+  let hit = await scanCandidatesUntilHit([claudePath]);
+
+  if (!hit) {
+    hit = await scanCandidatesUntilHit([
+      join(home, ".claude/local/node_modules/@anthropic-ai/claude-code/cli.js"),
+      join(home, ".claude/local/node_modules/@anthropic-ai/claude-code/bin/claude.exe"),
+      join(home, ".claude/local/claude"),
+      join(home, ".local/bin/claude"),
+    ]);
+  }
+
+  if (!hit) {
+    const vscodeCandidates: string[] = [];
+    try {
+      const ext = join(home, ".vscode", "extensions");
+      const dirs = readdirSync(ext)
+        .filter((d) => d.includes("anthropic.claude-code"))
+        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+      for (const d of dirs) {
+        const bin = join(ext, d, "resources", "native-binary", "claude");
+        if (existsSync(bin)) vscodeCandidates.push(bin);
+      }
+    } catch (err) {
+      logDaemonDiagIfUnexpected("capabilities.scanVscodeClaudeBin", err);
+    }
+    hit = await scanCandidatesUntilHit(vscodeCandidates);
+  }
+
+  if (!hit) {
+    const nvmCandidates: string[] = [];
+    const nvmDir = process.env.NVM_DIR || join(home, ".nvm");
+    try {
+      const nvmVersions = join(nvmDir, "versions", "node");
+      if (existsSync(nvmVersions)) {
+        const versions = readdirSync(nvmVersions).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+        for (const ver of versions) {
+          nvmCandidates.push(
+            join(nvmVersions, ver, "lib/node_modules/@anthropic-ai/claude-code/cli.js"),
+            join(nvmVersions, ver, "lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe"),
+            join(nvmVersions, ver, "bin/claude"),
+          );
+        }
+      }
+    } catch (err) {
+      logDaemonDiagIfUnexpected("capabilities.scanClaudeVersions", err);
+    }
+    await scanCandidatesUntilHit(nvmCandidates);
+  }
+
   const slugs = discovered.size ? [...discovered].sort((a, b) => claudeModelRank(a) - claudeModelRank(b)) : FALLBACK_CLAUDE;
   for (const slug of slugs) {
     if (seen.has(slug)) continue;

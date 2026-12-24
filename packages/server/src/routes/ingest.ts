@@ -13,7 +13,7 @@ import { loadSettings } from "../config";
 import type { AppEnv } from "../context";
 import type { Db } from "../db/client";
 import { documents, machines, syncState } from "../db/pulled/schema";
-import { HttpError, parseJsonObject, parseOptionalJsonObject } from "../http";
+import { HttpError, normalizeUuid, parseJsonObject, parseOptionalJsonObject } from "../http";
 import { cleanLogLines, storeDeviceLog } from "../services/device-logs";
 import { ensureDevice, ensureDeviceWithState, notifyDeviceStatusChange } from "../services/device-service";
 import {
@@ -29,7 +29,7 @@ import {
   prettifyProjectName,
   type IngestSideEffects,
 } from "../services/ingest-service";
-import { droppedSlice, ProjectExcluded } from "../services/project-exclusion";
+import { droppedSlice, ProjectExcluded, type SyncStateRow } from "../services/project-exclusion";
 import { syncNativeSessionTitle } from "../services/session-timeline";
 import { publishEvent } from "../services/sse";
 import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
@@ -133,17 +133,35 @@ async function ingestOne(
   machineId: string,
   userId: string,
   sideEffects: IngestSideEffects,
+  collectSettings?: unknown,
 ): Promise<[string, number | null]> {
   return db.transaction(async (tx) => {
     const tdb = tx as unknown as Db;
-    if (await droppedSlice(tdb, userId, machineId, f.tool, f.relative_path, f.hash, f.offset, f.end_offset)) {
+    await lockSlice(tdb, machineId, f.tool, f.relative_path);
+    const mid = normalizeUuid(machineId);
+    let syncRow: SyncStateRow | null | undefined;
+    if (mid) {
+      const [fetched] = await tdb
+        .select()
+        .from(syncState)
+        .where(and(eq(syncState.machineId, mid), eq(syncState.toolId, f.tool), eq(syncState.relativePath, f.relative_path)))
+        .limit(1);
+      syncRow = fetched ?? null;
+    }
+    if (
+      await droppedSlice(tdb, userId, machineId, f.tool, f.relative_path, f.hash, f.offset, f.end_offset, {
+        collectSettings,
+        ...(mid ? { syncRow } : {}),
+      })
+    ) {
       return ["", f.end_offset];
     }
     if (f.end_offset !== null) {
-      const claimed = await claimSlice(tdb, f.tool, f.relative_path, machineId, f.mode, f.offset, f.end_offset);
+      const claimed = await claimSlice(tdb, f.tool, f.relative_path, machineId, f.mode, f.offset, f.end_offset, {
+        alreadyLocked: true,
+        ...(mid ? { syncRow } : {}),
+      });
       if (claimed) return [claimed[0], claimed[1]];
-    } else {
-      await lockSlice(tdb, machineId, f.tool, f.relative_path);
     }
     try {
       const doc = await ingestFile({
@@ -164,6 +182,9 @@ async function ingestOne(
         userId,
         endOffset: f.end_offset,
         sideEffects,
+        collectSettings,
+        ...(mid ? { preloadedSyncRow: syncRow } : {}),
+        cacheDb: db,
       });
       return [doc.id, f.end_offset];
     } catch (e) {
@@ -187,7 +208,7 @@ ingestRoutes.post("/file", async (c) => {
     const fx = createIngestSideEffects();
     const r = redis();
     try {
-      const [docId, nextOffset] = await ingestOne(db, r, req, machine.id, user.id, fx);
+      const [docId, nextOffset] = await ingestOne(db, r, req, machine.id, user.id, fx, user.collectSettings);
       await flushIngestSideEffects(db, r, fx);
       return c.json({ status: "ok", document_id: docId, message: "Ingested successfully", next_offset: nextOffset });
     } catch (e) {
@@ -218,7 +239,7 @@ ingestRoutes.post("/files", async (c) => {
     const fx = createIngestSideEffects();
     for (const f of files) {
       try {
-        const [docId, nextOffset] = await ingestOne(db, r, f, machine.id, user.id, fx);
+        const [docId, nextOffset] = await ingestOne(db, r, f, machine.id, user.id, fx, user.collectSettings);
         results.push({ ok: true, document_id: docId, next_offset: nextOffset });
       } catch (e) {
         if (e instanceof OffsetMismatch) {
@@ -457,47 +478,46 @@ ingestRoutes.post("/heartbeat", async (c) => {
   const deviceName = c.req.header("x-device-name") ?? "unknown";
   const devicePlatform = c.req.header("x-device-platform") ?? "unknown";
 
-  return withIngestSlot(async () => {
-    const ensured = await ensureDeviceWithState(db, deviceId, deviceName, devicePlatform, user.id);
-    let machine = ensured.machine;
-    let body: Record<string, unknown> | null = null;
-    try {
-      body = await parseOptionalJsonObject(c);
-    } catch {
-      body = null;
-    }
-    const collect = body?.collect;
-    if (collect && typeof collect === "object" && !Array.isArray(collect) && JSON.stringify(collect).length <= 16_000) {
-      const nextStatus = { ...(collect as Record<string, unknown>), reported_at: new Date().toISOString().replace("Z", "+00:00") };
-      const [updated] = await db.update(machines).set({ collectStatus: nextStatus }).where(eq(machines.id, machine.id)).returning();
-      if (updated) machine = updated;
-    }
-    if (ensured.becameOnline) {
-      await notifyDeviceStatusChange(c.var.deps, machine, { online: true });
-    }
+  let body: Record<string, unknown> | null = null;
+  try {
+    body = await parseOptionalJsonObject(c);
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("ingest.heartbeat.parseBody", diagErr, undefined, { ignoreSyntaxError: true });
+    body = null;
+  }
+  const collect = body?.collect;
+  const collectStatus =
+    collect && typeof collect === "object" && !Array.isArray(collect) && JSON.stringify(collect).length <= 16_000
+      ? (collect as Record<string, unknown>)
+      : null;
 
-    const resp: Record<string, unknown> = {
-      status: "ok",
-      device_id: machine.id,
-      received_at: new Date().toISOString().replace("Z", "+00:00"),
-    };
-    const lanUrls = settings.lanUrls
-      .split(",")
-      .map((u) => u.trim().replace(/\/+$/, ""))
-      .filter(Boolean);
-    if (lanUrls.length) {
-      resp.lan = { urls: lanUrls, key: lanKey(settings.secretKey, deviceId) };
+  const ensured = await ensureDeviceWithState(db, deviceId, deviceName, devicePlatform, user.id, { collectStatus });
+  const machine = ensured.machine;
+  if (ensured.becameOnline) {
+    await notifyDeviceStatusChange(c.var.deps, machine, { online: true });
+  }
+
+  const resp: Record<string, unknown> = {
+    status: "ok",
+    device_id: machine.id,
+    received_at: new Date().toISOString().replace("Z", "+00:00"),
+  };
+  const lanUrls = settings.lanUrls
+    .split(",")
+    .map((u) => u.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+  if (lanUrls.length) {
+    resp.lan = { urls: lanUrls, key: lanKey(settings.secretKey, deviceId) };
+  }
+  if (settings.remoteExec) {
+    let key = machine.remoteExecKey;
+    if (!key) {
+      key = randomBytes(32).toString("base64url");
+      await db.update(machines).set({ remoteExecKey: key }).where(eq(machines.id, machine.id));
     }
-    if (settings.remoteExec) {
-      let key = machine.remoteExecKey;
-      if (!key) {
-        key = randomBytes(32).toString("base64url");
-        await db.update(machines).set({ remoteExecKey: key }).where(eq(machines.id, machine.id));
-      }
-      resp.remote_exec_key = key;
-    }
-    return c.json(resp);
-  });
+    resp.remote_exec_key = key;
+  }
+  return c.json(resp);
 });
 
 // The device's log, sent when the user (or an agent through MCP) asked for it

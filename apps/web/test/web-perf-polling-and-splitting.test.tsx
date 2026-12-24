@@ -580,8 +580,8 @@ describe("web bundle splitting & layout hygiene guards", () => {
     expect(clientLayout).not.toContain('from "@/components/layout/RouteKeepAlive"');
 
     const authedShell = readWebSource("src/components/layout/AuthenticatedAppShell.tsx");
-    expect(authedShell).toContain('import("@/components/layout/Sidebar")');
-    expect(authedShell).toContain('import("@/components/layout/Header")');
+    expect(authedShell).toContain('import Sidebar from "@/components/layout/Sidebar"');
+    expect(authedShell).toContain('import Header from "@/components/layout/Header"');
     expect(authedShell).toContain('import("@/components/agent/ActiveRunsMonitor")');
     expect(authedShell).toContain('import RouteKeepAlive from "@/components/layout/RouteKeepAlive"');
 

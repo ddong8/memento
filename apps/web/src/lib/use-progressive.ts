@@ -30,5 +30,11 @@ export function useProgressiveCount(total: number, first = 60, step = 120, margi
   }, [el, done, count, step, margin]);
 
   const reset = useCallback(() => setCount(first), [first]);
-  return { count, done, sentinelRef, reset };
+  const revealTo = useCallback((target: number) => {
+    setCount((c) => (target > c ? target : c));
+  }, []);
+  const revealAll = useCallback(() => {
+    setCount((c) => (total > c ? total : c));
+  }, [total]);
+  return { count, done, sentinelRef, reset, revealTo, revealAll };
 }

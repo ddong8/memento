@@ -355,7 +355,7 @@ describe("embedded single-installer server helpers", () => {
       const isWeb = entry.endsWith("server.js");
       const port = Number(isWeb ? env.PORT : env.MEMENTO_PORT);
       const srv = createServer((req, res) => {
-        if (isWeb && req.url === "/auth/login") {
+        if (isWeb && (req.url === "/build-id" || req.url === "/auth/login")) {
           res.writeHead(200);
           res.end("ok");
           return;

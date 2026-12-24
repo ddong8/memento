@@ -1,17 +1,46 @@
 # memento 的统一入口。MEMENTO_SITE 和 MEMENTO_TLS 来自 .env（见 .env.example）。
 {$MEMENTO_SITE} {
 	{$MEMENTO_TLS}
-	encode gzip
 
-	@api path /api/* /health /health/* /docs /docs/* /openapi.json /install /install/* /install.sh /install.ps1 /agent/quotas /agent/quotas/* /quotas /quotas/*
-	handle @api {
-		# Answers stream (SSE) and devices hold WebSockets: pass everything through as it comes
+	# SSE 与实时流通道：不经响应压缩缓冲，逐块即时 flush
+	@sse {
+		path /api/events/stream /api/ask /api/ask/ /api/ask/conversations/*/stream /api/terminal/*/stream /api/relay/*
+	}
+	handle @sse {
 		reverse_proxy api:8000 {
 			flush_interval -1
 			header_up X-Real-IP {remote_host}
 		}
 	}
+
+	# 其他 API 与 WebSocket 路由：启用 zstd/gzip 压缩并保持实时透传
+	@api path /api/* /health /health/* /docs /docs/* /openapi.json /install /install/* /install.sh /install.ps1 /agent/quotas /agent/quotas/* /quotas /quotas/*
+	handle @api {
+		encode zstd gzip
+		reverse_proxy api:8000 {
+			flush_interval -1
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	# 不可变哈希前端静态资源：1 年强缓存
+	@immutable_static path /_next/static/*
+	handle @immutable_static {
+		encode zstd gzip
+		header Cache-Control "public, max-age=31536000, immutable"
+		reverse_proxy web:3000
+	}
+
+	# 落地页与 3D/品牌模型静态资源：长效缓存
+	@public_assets path /landing/* /models/*
+	handle @public_assets {
+		encode zstd gzip
+		header Cache-Control "public, max-age=604800, stale-while-revalidate=86400"
+		reverse_proxy web:3000
+	}
+
 	handle {
+		encode zstd gzip
 		reverse_proxy web:3000
 	}
 

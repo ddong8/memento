@@ -1,5 +1,6 @@
 // Auth dependencies matching server/server/middleware/auth.py, hardened with
 // scoped short-lived media/SSE tickets, HttpOnly cookie auth, and sliding refresh tokens.
+import { createHash } from "node:crypto";
 import {
   isScopedMediaTokenScope,
   isTokenScope,
@@ -34,6 +35,8 @@ const TOKEN_VERSION_CACHE_TTL_MS = 30_000;
 const TOKEN_VERSION_CACHE_MAX = 5000;
 export const AUTH_USER_CACHE_TTL_MS = 10_000;
 export const AUTH_USER_CACHE_MAX = 2000;
+export const COLLECTOR_TOKEN_CACHE_TTL_MS = 20_000;
+export const COLLECTOR_TOKEN_CACHE_MAX = 256;
 const USER_INVALIDATION_EPOCH_MAX = 10_000;
 
 interface TokenVersionEntry {
@@ -52,6 +55,9 @@ interface AuthUserCacheEntry {
 const tokenVersionFloorCache = new Map<string, TokenVersionEntry>();
 // Per-Db bounded LRU cache for hot-path userFromToken() lookups; WeakMap isolates fresh mock Dbs in tests.
 const authUserCachesByDb = new WeakMap<object, Map<string, AuthUserCacheEntry>>();
+// Per-Db bounded L1 cache for verifyCollectorTokenValue() (keyed by SHA-256(token), positive active hits only).
+const collectorTokenCachesByDb = new WeakMap<object, Map<string, AuthUserCacheEntry>>();
+const collectorOwnerCacheByDb = new WeakMap<object, AuthUserCacheEntry>();
 const userInvalidationEpoch = new Map<string, number>();
 let globalUserCacheEpoch = 0;
 
@@ -118,6 +124,84 @@ function setCachedAuthUser(db: Db, user: UserRow, expectedEpoch: number, expecte
   map.set(user.id, {
     user: { ...user },
     expiresAt: now + AUTH_USER_CACHE_TTL_MS,
+    epoch: expectedEpoch,
+    globalEpoch: expectedGlobalEpoch,
+  });
+}
+
+function hashCollectorTokenKey(token: string): string {
+  return createHash("sha256").update(token, "utf8").digest("hex");
+}
+
+function isCollectorEntryFresh(entry: AuthUserCacheEntry, now: number): boolean {
+  const curEpoch = userInvalidationEpoch.get(entry.user.id) ?? 0;
+  return entry.globalEpoch === globalUserCacheEpoch && entry.epoch === curEpoch && entry.expiresAt > now;
+}
+
+function getCachedCollectorUser(db: Db, tokenHash: string): UserRow | null {
+  const map = collectorTokenCachesByDb.get(db as unknown as object);
+  if (!map) return null;
+  const entry = map.get(tokenHash);
+  if (!entry) return null;
+  if (!isCollectorEntryFresh(entry, Date.now())) {
+    map.delete(tokenHash);
+    return null;
+  }
+  map.delete(tokenHash);
+  map.set(tokenHash, entry);
+  return { ...entry.user };
+}
+
+function setCachedCollectorUser(db: Db, tokenHash: string, user: UserRow, expectedEpoch: number, expectedGlobalEpoch: number): void {
+  if (user.status !== "active") return;
+  if (globalUserCacheEpoch !== expectedGlobalEpoch || (userInvalidationEpoch.get(user.id) ?? 0) !== expectedEpoch) {
+    return;
+  }
+  const dbKey = db as unknown as object;
+  let map = collectorTokenCachesByDb.get(dbKey);
+  if (!map) {
+    map = new Map();
+    collectorTokenCachesByDb.set(dbKey, map);
+  }
+  const now = Date.now();
+  map.delete(tokenHash);
+  if (map.size >= COLLECTOR_TOKEN_CACHE_MAX) {
+    for (const [k, e] of map) {
+      if (!isCollectorEntryFresh(e, now)) map.delete(k);
+    }
+    while (map.size >= COLLECTOR_TOKEN_CACHE_MAX) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
+  map.set(tokenHash, {
+    user: { ...user },
+    expiresAt: now + COLLECTOR_TOKEN_CACHE_TTL_MS,
+    epoch: expectedEpoch,
+    globalEpoch: expectedGlobalEpoch,
+  });
+}
+
+function getCachedCollectorOwner(db: Db): UserRow | null {
+  const dbKey = db as unknown as object;
+  const entry = collectorOwnerCacheByDb.get(dbKey);
+  if (!entry) return null;
+  if (!isCollectorEntryFresh(entry, Date.now())) {
+    collectorOwnerCacheByDb.delete(dbKey);
+    return null;
+  }
+  return { ...entry.user };
+}
+
+function setCachedCollectorOwner(db: Db, owner: UserRow, expectedEpoch: number, expectedGlobalEpoch: number): void {
+  if (owner.status !== "active") return;
+  if (globalUserCacheEpoch !== expectedGlobalEpoch || (userInvalidationEpoch.get(owner.id) ?? 0) !== expectedEpoch) {
+    return;
+  }
+  collectorOwnerCacheByDb.set(db as unknown as object, {
+    user: { ...owner },
+    expiresAt: Date.now() + COLLECTOR_TOKEN_CACHE_TTL_MS,
     epoch: expectedEpoch,
     globalEpoch: expectedGlobalEpoch,
   });
@@ -206,6 +290,15 @@ export function invalidateUserCache(userId: string, opts?: { broadcast?: boolean
   if (opts?.broadcast !== false) {
     cluster.publish(USER_CACHE_BUST_CHANNEL, { user_id: userId });
   }
+}
+
+export function invalidateCollectorTokenCache(userId?: string | null, opts?: { broadcast?: boolean }): void {
+  if (userId) {
+    invalidateUserCache(userId, opts);
+    return;
+  }
+  globalUserCacheEpoch += 1;
+  userInvalidationEpoch.clear();
 }
 
 export function clearAuthUserCacheForTests(): void {
@@ -468,18 +561,37 @@ export async function optionalUser(c: Context<AppEnv>): Promise<UserRow | null> 
 
 export async function verifyCollectorTokenValue(c: Context<AppEnv>, token: string): Promise<UserRow> {
   const { settings, db } = c.var.deps;
-  const [user] = await db.select(AUTH_USER_COLUMNS).from(users).where(eq(users.collectorToken, token)).limit(1);
-  if (user) {
-    if (user.status !== "active") throw new HttpError(401, "Account is not active");
-    return hydrateAuthUser(user);
-  }
-  if (safeEqual(token, settings.collectorToken)) {
+
+  // Short-circuit global collectorToken directly via per-Db cached active owner (avoids missed user-token lookup).
+  if (settings.collectorToken && safeEqual(token, settings.collectorToken)) {
+    const cachedOwner = getCachedCollectorOwner(db);
+    if (cachedOwner) return cachedOwner;
+    const globalBefore = globalUserCacheEpoch;
     const [owner] = await db
       .select(AUTH_USER_COLUMNS)
       .from(users)
       .where(and(eq(users.role, "owner"), eq(users.status, "active")))
       .limit(1);
-    if (owner) return hydrateAuthUser(owner);
+    if (owner) {
+      const hydratedOwner = hydrateAuthUser(owner);
+      const ownerEpoch = userInvalidationEpoch.get(hydratedOwner.id) ?? 0;
+      setCachedCollectorOwner(db, hydratedOwner, ownerEpoch, globalBefore);
+      return hydratedOwner;
+    }
+  }
+
+  const tokenHash = hashCollectorTokenKey(token);
+  const cachedUser = getCachedCollectorUser(db, tokenHash);
+  if (cachedUser) return cachedUser;
+
+  const globalBefore = globalUserCacheEpoch;
+  const [user] = await db.select(AUTH_USER_COLUMNS).from(users).where(eq(users.collectorToken, token)).limit(1);
+  if (user) {
+    if (user.status !== "active") throw new HttpError(401, "Account is not active");
+    const hydrated = hydrateAuthUser(user);
+    const userEpoch = userInvalidationEpoch.get(hydrated.id) ?? 0;
+    setCachedCollectorUser(db, tokenHash, hydrated, userEpoch, globalBefore);
+    return hydrated;
   }
   throw new HttpError(401, "Invalid collector token");
 }

@@ -72,7 +72,7 @@ import { isHeartbeatOnline, notifyDeviceStatusChange, shouldWriteHeartbeat } fro
 import { openRangeStream, shareFileSignatureOk } from "../services/storage";
 import { getRuntimeSystemSettings } from "../services/system-settings";
 import { findMachineByIdOrHash, normalizeDeviceName } from "../services/user-filter";
-import { seesAll, userMachineIds } from "../services/visibility";
+import { invalidateUserMachineIdsCache, seesAll, userMachineIds } from "../services/visibility";
 import { wsManager } from "../services/ws-manager";
 import { matchesEtag } from "../utils/common";
 import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
@@ -215,72 +215,98 @@ function machineHasFeature(caps: Record<string, unknown> | null, name: string | 
   return deviceHasFeature(name, feature, user, settings);
 }
 
+const collectMetricsInflightByDb = new WeakMap<object, Map<string, Promise<Record<string, Record<string, unknown>>>>>();
+
 async function collectMetrics(deps: Deps, machineIds: string[]): Promise<Record<string, Record<string, unknown>>> {
+  if (!machineIds.length) return {};
   const key = `devices:collect:${[...machineIds].sort().join(",")}`;
   const cached = (await cacheGet(deps.redis(), key)) as Record<string, Record<string, unknown>> | null;
   if (cached) return cached;
 
-  const out: Record<string, Record<string, unknown>> = {};
-  if (!machineIds.length) return out;
-  const idArray = sql`ARRAY[${sql.join(
-    machineIds.map((id) => sql`${id}::uuid`),
-    sql`, `,
-  )}]::uuid[]`;
-
-  const lagRes = await deps.db.execute(sql`
-    SELECT d.machine_id, count(*)::int AS cnt,
-           percentile_cont(0.5) WITHIN GROUP (ORDER BY x.lag) AS p50,
-           percentile_cont(0.99) WITHIN GROUP (ORDER BY x.lag) AS p99,
-           max(x.lag) AS mx
-    FROM (
-      SELECT m.document_id, greatest(extract(epoch from m.created_at - m."timestamp"), 0) AS lag
-      FROM conversation_messages m
-      WHERE m."timestamp" > now() - interval '24 hours'
-    ) x
-    JOIN documents d ON d.id = x.document_id
-    WHERE d.machine_id = ANY(${idArray}) AND d.tool_id NOT IN ('memento', 'system')
-    GROUP BY d.machine_id
-  `);
-  for (const r of lagRes as unknown as Record<string, unknown>[]) {
-    const mid = String(r.machine_id);
-    out[mid] ??= {};
-    out[mid]!.lag = {
-      messages: Number(r.cnt ?? 0),
-      p50: Math.round(Number(r.p50 ?? 0) * 10) / 10,
-      p99: Math.round(Number(r.p99 ?? 0) * 10) / 10,
-      max: Math.round(Number(r.mx ?? 0)),
-    };
+  const dbKey = deps.db as unknown as object;
+  let inflightMap = collectMetricsInflightByDb.get(dbKey);
+  if (!inflightMap) {
+    inflightMap = new Map();
+    collectMetricsInflightByDb.set(dbKey, inflightMap);
   }
+  const existing = inflightMap.get(key);
+  if (existing) return existing;
 
-  const auditRes = await deps.db.execute(sql`
-    SELECT d.machine_id, a.outcome, count(*)::int AS cnt,
-           coalesce(sum(a.missing), 0)::int AS missing,
-           coalesce(sum(a.duplicates), 0)::int AS dups
-    FROM message_audit a
-    JOIN documents d ON d.id = a.document_id
-    WHERE d.machine_id = ANY(${idArray})
-    GROUP BY d.machine_id, a.outcome
-  `);
-  for (const r of auditRes as unknown as Record<string, unknown>[]) {
-    const mid = String(r.machine_id);
-    const outcome = String(r.outcome ?? "");
-    const n = Number(r.cnt ?? 0);
-    out[mid] ??= {};
-    let audit = out[mid]!.audit as Record<string, number> | undefined;
-    if (!audit) {
-      audit = { checked: 0, ok: 0, needs_repair: 0, repaired: 0, missing: 0, duplicates: 0 };
-      out[mid]!.audit = audit;
+  const compute = async (): Promise<Record<string, Record<string, unknown>>> => {
+    const out: Record<string, Record<string, unknown>> = {};
+    const idArray = sql`ARRAY[${sql.join(
+      machineIds.map((id) => sql`${id}::uuid`),
+      sql`, `,
+    )}]::uuid[]`;
+
+    const [lagRes, auditRes] = await Promise.all([
+      deps.db.execute(sql`
+        SELECT d.machine_id, count(*)::int AS cnt,
+               percentile_cont(0.5) WITHIN GROUP (ORDER BY x.lag) AS p50,
+               percentile_cont(0.99) WITHIN GROUP (ORDER BY x.lag) AS p99,
+               max(x.lag) AS mx
+        FROM (
+          SELECT m.document_id, greatest(extract(epoch from m.created_at - m."timestamp"), 0) AS lag
+          FROM conversation_messages m
+          WHERE m."timestamp" > now() - interval '24 hours'
+        ) x
+        JOIN documents d ON d.id = x.document_id
+        WHERE d.machine_id = ANY(${idArray}) AND d.tool_id NOT IN ('memento', 'system')
+        GROUP BY d.machine_id
+      `),
+      deps.db.execute(sql`
+        SELECT d.machine_id, a.outcome, count(*)::int AS cnt,
+               coalesce(sum(a.missing), 0)::int AS missing,
+               coalesce(sum(a.duplicates), 0)::int AS dups
+        FROM message_audit a
+        JOIN documents d ON d.id = a.document_id
+        WHERE d.machine_id = ANY(${idArray})
+        GROUP BY d.machine_id, a.outcome
+      `),
+    ]);
+
+    for (const r of lagRes as unknown as Record<string, unknown>[]) {
+      const mid = String(r.machine_id);
+      out[mid] ??= {};
+      out[mid]!.lag = {
+        messages: Number(r.cnt ?? 0),
+        p50: Math.round(Number(r.p50 ?? 0) * 10) / 10,
+        p99: Math.round(Number(r.p99 ?? 0) * 10) / 10,
+        max: Math.round(Number(r.mx ?? 0)),
+      };
     }
-    audit.checked! += n;
-    if (outcome === "ok" || outcome === "needs_repair" || outcome === "repaired") audit[outcome]! += n;
-    if (outcome === "needs_repair" || outcome === "repaired") {
-      audit.missing! += Number(r.missing ?? 0);
-      audit.duplicates! += Number(r.dups ?? 0);
+
+    for (const r of auditRes as unknown as Record<string, unknown>[]) {
+      const mid = String(r.machine_id);
+      const outcome = String(r.outcome ?? "");
+      const n = Number(r.cnt ?? 0);
+      out[mid] ??= {};
+      let audit = out[mid]!.audit as Record<string, number> | undefined;
+      if (!audit) {
+        audit = { checked: 0, ok: 0, needs_repair: 0, repaired: 0, missing: 0, duplicates: 0 };
+        out[mid]!.audit = audit;
+      }
+      audit.checked! += n;
+      if (outcome === "ok" || outcome === "needs_repair" || outcome === "repaired") audit[outcome]! += n;
+      if (outcome === "needs_repair" || outcome === "repaired") {
+        audit.missing! += Number(r.missing ?? 0);
+        audit.duplicates! += Number(r.dups ?? 0);
+      }
+    }
+
+    await cacheSet(deps.redis(), key, out, 300);
+    return out;
+  };
+
+  const promise = compute();
+  inflightMap.set(key, promise);
+  try {
+    return await promise;
+  } finally {
+    if (inflightMap.get(key) === promise) {
+      inflightMap.delete(key);
     }
   }
-
-  await cacheSet(deps.redis(), key, out, 300);
-  return out;
 }
 
 async function verifyDeviceOwnership(db: Db, settings: Settings, deviceDbId: string, user: UserRow): Promise<MachineRow> {
@@ -364,7 +390,11 @@ export async function purgeDeviceData(
   });
 }
 
-async function invalidateDeviceCaches(deps: Deps, userId: string): Promise<void> {
+async function invalidateDeviceCaches(deps: Deps, userId: string, machineOwnerId?: string | null): Promise<void> {
+  invalidateUserMachineIdsCache(userId);
+  if (machineOwnerId && machineOwnerId !== userId) {
+    invalidateUserMachineIdsCache(machineOwnerId);
+  }
   await cacheDeletePrefixes(deps.redis(), deviceInvalidationPrefixes(userId));
 }
 
@@ -537,31 +567,33 @@ deviceRoutes.get("", async (c) => {
   if (machineList.length) {
     const machineIds = machineList.map((m) => m.id);
     const statsCacheKey = devicesStatsKey(user.id, incArch);
-    let totalsByName: Record<string, number> = {};
-    let toolsByName: Record<string, string[]> = {};
-    const cachedStats = (await cacheGet(c.var.deps.redis(), statsCacheKey)) as { totals?: Record<string, number>; tools?: Record<string, string[]> } | null;
-    if (cachedStats && typeof cachedStats === "object") {
-      totalsByName = cachedStats.totals ?? {};
-      toolsByName = cachedStats.tools ?? {};
-    } else {
-      const statsRows = await db
-        .select({ machineId: documents.machineId, toolId: documents.toolId, cnt: sql<number>`count(*)::int` })
-        .from(documents)
-        .where(and(inArray(documents.machineId, machineIds), ne(documents.toolId, "system")))
-        .groupBy(documents.machineId, documents.toolId);
+    const loadStats = async (): Promise<{ totals: Record<string, number>; tools: Record<string, string[]> }> => {
+      const cachedStats = (await cacheGet(c.var.deps.redis(), statsCacheKey)) as { totals?: Record<string, number>; tools?: Record<string, string[]> } | null;
+      if (cachedStats && typeof cachedStats === "object") {
+        return { totals: cachedStats.totals ?? {}, tools: cachedStats.tools ?? {} };
+      }
+      const totals: Record<string, number> = {};
+      const toolsByM: Record<string, string[]> = {};
+      const [statsRows, discRows] = await Promise.all([
+        db
+          .select({ machineId: documents.machineId, toolId: documents.toolId, cnt: sql<number>`count(*)::int` })
+          .from(documents)
+          .where(and(inArray(documents.machineId, machineIds), ne(documents.toolId, "system")))
+          .groupBy(documents.machineId, documents.toolId),
+        // Include tools discovered by the daemon before any session files have finished uploading
+        db
+          .select({ machineId: documents.machineId, content: documents.content })
+          .from(documents)
+          .where(and(inArray(documents.machineId, machineIds), eq(documents.toolId, "system"), eq(documents.category, "discovery")))
+          .orderBy(desc(documents.syncedAt)),
+      ]);
       const nameByMid = new Map(machineList.map((m) => [m.id, m.name]));
       for (const r of statsRows) {
         const mname = r.machineId ? (nameByMid.get(r.machineId) ?? "") : "";
-        totalsByName[mname] = (totalsByName[mname] ?? 0) + Number(r.cnt ?? 0);
-        const list = (toolsByName[mname] ??= []);
+        totals[mname] = (totals[mname] ?? 0) + Number(r.cnt ?? 0);
+        const list = (toolsByM[mname] ??= []);
         if (r.toolId && r.toolId !== "workspace" && !list.includes(r.toolId)) list.push(r.toolId);
       }
-      // Include tools discovered by the daemon before any session files have finished uploading
-      const discRows = await db
-        .select({ machineId: documents.machineId, content: documents.content })
-        .from(documents)
-        .where(and(inArray(documents.machineId, machineIds), eq(documents.toolId, "system"), eq(documents.category, "discovery")))
-        .orderBy(desc(documents.syncedAt));
       const seenDiscMid = new Set<string>();
       for (const dr of discRows) {
         if (!dr.machineId || seenDiscMid.has(dr.machineId) || !dr.content) continue;
@@ -571,7 +603,7 @@ deviceRoutes.get("", async (c) => {
         try {
           const parsed = JSON.parse(dr.content) as Record<string, unknown>;
           if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-            const list = (toolsByName[mname] ??= []);
+            const list = (toolsByM[mname] ??= []);
             for (const tid of Object.keys(parsed)) {
               if (tid && tid !== "system" && tid !== "workspace" && !list.includes(tid)) list.push(tid);
             }
@@ -580,10 +612,14 @@ deviceRoutes.get("", async (c) => {
           logServerDiagIfUnexpected("devices.top.L592", diagErr, undefined, { ignoreSyntaxError: true });
         }
       }
-      await cacheSet(c.var.deps.redis(), statsCacheKey, { totals: totalsByName, tools: toolsByName }, 60);
-    }
+      await cacheSet(c.var.deps.redis(), statsCacheKey, { totals, tools: toolsByM }, 60);
+      return { totals, tools: toolsByM };
+    };
 
-    const collectByMid = await collectMetrics(c.var.deps, machineIds);
+    const [{ totals: totalsByName, tools: toolsByName }, collectByMid] = await Promise.all([
+      loadStats(),
+      collectMetrics(c.var.deps, machineIds),
+    ]);
     const seenNames = new Set<string>();
     const nowMs = Date.now();
     for (const m of machineList) {
@@ -717,7 +753,7 @@ deviceRoutes.delete("/:device_db_id", async (c) => {
       .update(machines)
       .set({ isArchived: true, archivedAt: new Date().toISOString() })
       .where(eq(machines.id, deviceDbId));
-    await invalidateDeviceCaches(c.var.deps, user.id);
+    await invalidateDeviceCaches(c.var.deps, user.id, machine.userId);
     return c.json({
       status: "archived",
       device_id: deviceDbId,
@@ -729,7 +765,7 @@ deviceRoutes.delete("/:device_db_id", async (c) => {
     });
   }
   const stats = await purgeDeviceData(c.var.deps.db, machine, true, { deleteMachine: true });
-  await invalidateDeviceCaches(c.var.deps, user.id);
+  await invalidateDeviceCaches(c.var.deps, user.id, machine.userId);
   return c.json({ status: "deleted", device_id: deviceDbId, name: machine.name, keep_data: false, ...stats });
 });
 
@@ -741,7 +777,7 @@ deviceRoutes.post("/:device_db_id/archive", async (c) => {
     .update(machines)
     .set({ isArchived: true, archivedAt: new Date().toISOString() })
     .where(eq(machines.id, deviceDbId));
-  await invalidateDeviceCaches(c.var.deps, user.id);
+  await invalidateDeviceCaches(c.var.deps, user.id, machine.userId);
   return c.json({ status: "archived", device_id: deviceDbId, name: machine.name, keep_data: true });
 });
 
@@ -750,7 +786,7 @@ deviceRoutes.post("/:device_db_id/unarchive", async (c) => {
   const deviceDbId = pathUuid(c, "device_db_id");
   const machine = await verifyDeviceOwnership(c.var.deps.db, c.var.deps.settings, deviceDbId, user);
   await c.var.deps.db.update(machines).set({ isArchived: false, archivedAt: null }).where(eq(machines.id, deviceDbId));
-  await invalidateDeviceCaches(c.var.deps, user.id);
+  await invalidateDeviceCaches(c.var.deps, user.id, machine.userId);
   return c.json({ status: "unarchived", device_id: deviceDbId, name: machine.name });
 });
 
@@ -759,7 +795,7 @@ deviceRoutes.delete("/:device_db_id/purge", async (c) => {
   const deviceDbId = pathUuid(c, "device_db_id");
   const machine = await verifyDeviceOwnership(c.var.deps.db, c.var.deps.settings, deviceDbId, user);
   const stats = await purgeDeviceData(c.var.deps.db, machine, false);
-  await invalidateDeviceCaches(c.var.deps, user.id);
+  await invalidateDeviceCaches(c.var.deps, user.id, machine.userId);
   return c.json({ status: "purged", device_id: deviceDbId, name: machine.name, ...stats });
 });
 

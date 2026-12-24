@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { Icon } from "@/components/aurora/Icon";
 import { MementoMark } from "@/components/aurora/MementoMark";
@@ -17,15 +18,12 @@ import {
   sanitizeExportFilename,
 } from "@/lib/share-export";
 import { useTheme } from "@/lib/theme-context";
-import { SharedConversationView } from "./SharedConversationView";
-import { SharedDailyView, SharedMemoryView } from "./SharedDailyMemoryView";
 import { SharedHeaderBar } from "./SharedHeaderBar";
 import {
   ShareLoadingSkeleton,
   ShareStateShell,
   SharedImageLightbox,
 } from "./SharedMediaWidgets";
-import { SharedTimelineView } from "./SharedTimelineView";
 import {
   copyTextSafe,
   formatDateReadable,
@@ -34,6 +32,33 @@ import {
   type ShareErrState,
   type ShareMeta,
 } from "./types";
+
+function SharedViewFallback() {
+  return (
+    <div className="space-y-4 py-2" aria-busy="true">
+      <div className="aurora-skeleton h-20 w-full rounded-2xl" />
+      <div className="aurora-skeleton h-32 w-full rounded-2xl" />
+      <div className="aurora-skeleton h-24 w-4/5 rounded-2xl" />
+    </div>
+  );
+}
+
+const SharedConversationView = dynamic(
+  () => import("./SharedConversationView").then((m) => m.SharedConversationView),
+  { ssr: false, loading: () => <SharedViewFallback /> },
+);
+const SharedTimelineView = dynamic(
+  () => import("./SharedTimelineView").then((m) => m.SharedTimelineView),
+  { ssr: false, loading: () => <SharedViewFallback /> },
+);
+const SharedDailyView = dynamic(
+  () => import("./SharedDailyMemoryView").then((m) => m.SharedDailyView),
+  { ssr: false, loading: () => <SharedViewFallback /> },
+);
+const SharedMemoryView = dynamic(
+  () => import("./SharedDailyMemoryView").then((m) => m.SharedMemoryView),
+  { ssr: false, loading: () => <SharedViewFallback /> },
+);
 
 export function SharedPageClient({ token }: { token: string }) {
   const { t, locale } = useI18n();

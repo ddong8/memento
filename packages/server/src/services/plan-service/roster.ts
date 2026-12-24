@@ -333,35 +333,37 @@ export async function refreshQuotas(deps: Deps, deviceIds: string[], user: UserR
 }
 
 export async function capabilitySnapshot(deps: Deps, user: UserRow, fresh = false): Promise<CapabilitySnapshot> {
-  const listing = await listUserDevices(deps, user);
-  if (fresh) {
-    const onlineIds = listing.filter((d) => d.device_id && d.online).map((d) => String(d.device_id));
-    await refreshQuotas(deps, onlineIds, user);
-  }
-
   const dayAgo = new Date(Date.now() - 86400_000).toISOString();
   const monthAgo = new Date(Date.now() - 30 * 86400_000).toISOString();
 
-  const runningRows = await deps.db
-    .select({ dev: deviceTasks.deviceId, n: count() })
-    .from(deviceTasks)
-    .where(and(eq(deviceTasks.userId, user.id), inArray(deviceTasks.status, ["queued", "running"]), gt(deviceTasks.createdAt, dayAgo)))
-    .groupBy(deviceTasks.deviceId);
+  const [listing, runningRows, statRows] = await Promise.all([
+    listUserDevices(deps, user).then(async (list) => {
+      if (fresh) {
+        const onlineIds = list.filter((d) => d.device_id && d.online).map((d) => String(d.device_id));
+        await refreshQuotas(deps, onlineIds, user);
+      }
+      return list;
+    }),
+    deps.db
+      .select({ dev: deviceTasks.deviceId, n: count() })
+      .from(deviceTasks)
+      .where(and(eq(deviceTasks.userId, user.id), inArray(deviceTasks.status, ["queued", "running"]), gt(deviceTasks.createdAt, dayAgo)))
+      .groupBy(deviceTasks.deviceId),
+    deps.db.execute(sql`
+      SELECT device_id,
+             payload->>'binary' AS bin,
+             count(*)::int AS runs,
+             count(*) FILTER (WHERE status = 'succeeded')::int AS ok,
+             coalesce(avg(extract(epoch FROM (finished_at - dispatched_at))), 0)::int AS avg_sec
+      FROM device_tasks
+      WHERE user_id = ${user.id}::uuid
+        AND action = 'agent'
+        AND created_at > ${monthAgo}::timestamptz
+        AND status IN ('succeeded', 'failed', 'timeout')
+      GROUP BY device_id, payload->>'binary'
+    `) as unknown as Promise<{ device_id: string; bin: string | null; runs: number; ok: number; avg_sec: number }[]>,
+  ]);
   const runningMap = new Map(runningRows.map((r) => [String(r.dev), Number(r.n ?? 0)]));
-
-  const statRows = (await deps.db.execute(sql`
-    SELECT device_id,
-           payload->>'binary' AS bin,
-           count(*)::int AS runs,
-           count(*) FILTER (WHERE status = 'succeeded')::int AS ok,
-           coalesce(avg(extract(epoch FROM (finished_at - dispatched_at))), 0)::int AS avg_sec
-    FROM device_tasks
-    WHERE user_id = ${user.id}::uuid
-      AND action = 'agent'
-      AND created_at > ${monthAgo}::timestamptz
-      AND status IN ('succeeded', 'failed', 'timeout')
-    GROUP BY device_id, payload->>'binary'
-  `)) as unknown as { device_id: string; bin: string | null; runs: number; ok: number; avg_sec: number }[];
 
   const stats: Record<string, { runs: number; ok: number; avg_seconds: number }> = {};
   for (const r of statRows) {

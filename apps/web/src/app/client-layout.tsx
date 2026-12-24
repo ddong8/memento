@@ -22,6 +22,19 @@ const ServerSwitchModal = dynamic(() => import("@/components/server/ServerSwitch
 // "/s/*", and unauthenticated "/privacy" & "/support") never download PluginProvider, DeviceProvider,
 // SidebarProvider, RouteKeepAlive, GlobalDialogHost, Sidebar, Header, ActiveRunsMonitor, CommandPalette,
 // or full authenticated i18n slices in their initial JS bundle.
+let authedShellPreloadPromise: Promise<unknown> | null = null;
+
+/** Eagerly fetch the AuthenticatedAppShell chunk in parallel with `/api/auth/me` once a token is present. */
+export function preloadAuthenticatedAppShell(): Promise<unknown> {
+  if (!authedShellPreloadPromise) {
+    authedShellPreloadPromise = import("@/components/layout/AuthenticatedAppShell").catch((err) => {
+      authedShellPreloadPromise = null;
+      throw err;
+    });
+  }
+  return authedShellPreloadPromise;
+}
+
 const AuthenticatedAppShell = dynamic(() => import("@/components/layout/AuthenticatedAppShell"), {
   ssr: false,
   loading: () => <AuthTransitionShell />,
@@ -274,6 +287,32 @@ function AppShell({
 
   const isAuthedApp = isAuthedAppLayout(pathname, loading, token);
   const isPublicRoute = isPublicRoutePath(pathname);
+
+  // Kick off AuthenticatedAppShell chunk download as soon as a token is present on an app route,
+  // running in parallel with `/api/auth/me` instead of waiting serially behind it.
+  useEffect(() => {
+    const path = pathname || "";
+    const isPlainPublic =
+      path === "/" ||
+      path === "/s" ||
+      path.startsWith("/s/") ||
+      path === "/auth" ||
+      path.startsWith("/auth/");
+    if (isPlainPublic) return;
+    let hasToken = Boolean(token);
+    if (!hasToken && typeof window !== "undefined") {
+      try {
+        hasToken = Boolean(localStorage.getItem("dr_token"));
+      } catch {
+        hasToken = false;
+      }
+    }
+    if (hasToken) {
+      void preloadAuthenticatedAppShell().catch((err) => {
+        logWebDiag("layout.preload_authed_shell_failed", err);
+      });
+    }
+  }, [pathname, token]);
 
   // Lazy-mount ServerSwitchModal only when actually invoked (works on /auth/login as well as authed routes)
   useEffect(() => {

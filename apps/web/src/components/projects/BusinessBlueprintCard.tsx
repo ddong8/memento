@@ -1,11 +1,16 @@
 "use client";
 
 import { useState } from "react";
+import dynamic from "next/dynamic";
 import { authFetch, getApiBase } from "@/lib/api-client";
 import { Icon } from "@/components/aurora/Icon";
 import { Btn, Glass, SectionLabel } from "@/components/aurora/primitives";
 import { CustomSelect } from "@/components/ui/CustomSelect";
-import MarkdownViewer from "@/components/viewers/MarkdownViewer";
+
+const MarkdownViewer = dynamic(() => import("@/components/viewers/MarkdownViewer"), {
+  ssr: false,
+  loading: () => <div className="aurora-skeleton h-24 w-full rounded-xl" aria-hidden="true" />,
+});
 
 export interface BusinessCheck {
   rules: number;

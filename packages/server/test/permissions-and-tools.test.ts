@@ -110,14 +110,18 @@ describe("routes/tools: /api/tools/* and /api/public/stats", () => {
     const toolRows = [
       { id: "claude_code", displayName: "Claude Code", icon: "claude", totalFiles: 12, totalSizeBytes: 4096, lastSyncAt: "2026-12-08T00:00:00Z" },
     ];
-    // 1) currentUser -> [owner], 2) tools list -> toolRows
-    const db = makeQueueDb([[owner], toolRows]);
+    const catRows = [
+      { tool: "claude_code", category: "conversation", n: 10 },
+      { tool: "claude_code", category: "plan", n: 2 },
+    ];
+    // 1) currentUser -> [owner], 2) tools list -> toolRows, 3) document categories -> catRows
+    const db = makeQueueDb([[owner], toolRows, catRows]);
     const app = createApp({ settings, db, redis: () => null });
     const token = await createAccessToken(owner.id, owner.role, SECRET, 60);
 
     const r1 = await app.request("/api/tools", { headers: { authorization: `Bearer ${token}` } });
     expect(r1.status).toBe(200);
-    const body = (await r1.json()) as { id: string; total_files: number; display_name: string }[];
+    const body = (await r1.json()) as { id: string; total_files: number; display_name: string; categories: Record<string, number> }[];
     expect(body).toEqual([
       {
         id: "claude_code",
@@ -126,6 +130,7 @@ describe("routes/tools: /api/tools/* and /api/public/stats", () => {
         total_files: 12,
         total_size_bytes: 4096,
         last_sync_at: "2026-12-08T00:00:00+00:00",
+        categories: { conversation: 10, plan: 2 },
       },
     ]);
   });

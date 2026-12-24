@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { BrandMark } from "@/components/aurora/BrandMark";
 import { Icon } from "@/components/aurora/Icon";
 import { MementoMark } from "@/components/aurora/MementoMark";
@@ -20,6 +20,7 @@ import {
   resolveToolBrandId,
   type OutlineItem,
 } from "@/lib/share-export";
+import { useProgressiveCount } from "@/lib/use-progressive";
 import { SharedAttachmentsList, SharedImagesGrid } from "./SharedMediaWidgets";
 import {
   copyTextSafe,
@@ -32,6 +33,9 @@ import {
 interface RailOutlineEntry extends OutlineItem {
   convIndex: number;
 }
+
+export const SHARED_CONVERSATION_INITIAL_TURNS = 16;
+const SHARED_CONVERSATION_STEP_TURNS = 24;
 
 export const SharedConversationView = memo(function SharedConversationView({
   data,
@@ -47,7 +51,28 @@ export const SharedConversationView = memo(function SharedConversationView({
   const [activeIdx, setActiveIdx] = useState<number>(0);
   const [showAll, setShowAll] = useState<boolean>(false);
   const [activeAnchor, setActiveAnchor] = useState<string | null>(null);
+  const [minVisibleByConv, setMinVisibleByConv] = useState<Record<number, number>>({});
+  const [printExpanded, setPrintExpanded] = useState<boolean>(false);
+  const pendingJumpAnchorRef = useRef<string | null>(null);
   const isMulti = data.conversations.length > 1;
+
+  // Ensure printing always renders the complete conversation without progressive truncation.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const expandAllForPrint = () => {
+      setPrintExpanded(true);
+    };
+    window.addEventListener("beforeprint", expandAllForPrint);
+    const mq = typeof window.matchMedia === "function" ? window.matchMedia("print") : null;
+    const onPrintMediaChange = (e: MediaQueryListEvent) => {
+      if (e.matches) expandAllForPrint();
+    };
+    mq?.addEventListener?.("change", onPrintMediaChange);
+    return () => {
+      window.removeEventListener("beforeprint", expandAllForPrint);
+      mq?.removeEventListener?.("change", onPrintMediaChange);
+    };
+  }, []);
 
   const visibleConversations = useMemo(
     () =>
@@ -72,6 +97,17 @@ export const SharedConversationView = memo(function SharedConversationView({
     }
     return out;
   }, [visibleConversations]);
+
+  // Complete deferred smooth scroll after expanding progressive turns for an outline jump.
+  useEffect(() => {
+    const anchor = pendingJumpAnchorRef.current;
+    if (!anchor) return;
+    const el = document.getElementById(anchor);
+    if (el) {
+      pendingJumpAnchorRef.current = null;
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [minVisibleByConv, printExpanded, activeIdx, showAll]);
 
   // Live scroll-spy for desktop sticky outline rail
   useEffect(() => {
@@ -99,14 +135,21 @@ export const SharedConversationView = memo(function SharedConversationView({
     );
     for (const el of elements) io.observe(el);
     return () => io.disconnect();
-  }, [enableDesktopRail, railOutline]);
+  }, [enableDesktopRail, railOutline, minVisibleByConv, printExpanded]);
 
-  const jumpToAnchor = (anchorId: string) => {
-    const el = document.getElementById(anchorId);
+  const jumpToOutlineItem = (item: RailOutlineEntry) => {
+    setActiveAnchor(item.anchorId);
+    const el = document.getElementById(item.anchorId);
     if (el) {
+      pendingJumpAnchorRef.current = null;
       el.scrollIntoView({ behavior: "smooth", block: "start" });
-      setActiveAnchor(anchorId);
+      return;
     }
+    pendingJumpAnchorRef.current = item.anchorId;
+    setMinVisibleByConv((prev) => ({
+      ...prev,
+      [item.convIndex]: Math.max(prev[item.convIndex] ?? 0, item.turnIndex + 2),
+    }));
   };
 
   const resolvedActiveAnchor = activeAnchor ?? railOutline[0]?.anchorId ?? null;
@@ -191,6 +234,8 @@ export const SharedConversationView = memo(function SharedConversationView({
               index={idx}
               total={data.conversations.length}
               hideInlineOutlineOnXl={enableDesktopRail}
+              minVisibleCount={minVisibleByConv[idx] ?? 0}
+              forceRevealAll={printExpanded}
               onOpenImage={onOpenImage}
             />
           ))}
@@ -259,7 +304,7 @@ export const SharedConversationView = memo(function SharedConversationView({
                     <button
                       key={item.anchorId}
                       type="button"
-                      onClick={() => jumpToAnchor(item.anchorId)}
+                      onClick={() => jumpToOutlineItem(item)}
                       className={`-ml-px pl-3 py-1.5 text-left text-[12.5px] leading-[1.45] border-l-2 transition-[color,border-color,transform] duration-150 active:scale-95 flex items-baseline gap-1.5 cursor-pointer ${
                         isActive
                           ? "border-[var(--aurora-accent)] text-[var(--aurora-fg1)] font-medium"
@@ -288,6 +333,8 @@ const ConversationEditorialBlock = memo(function ConversationEditorialBlock({
   index,
   total,
   hideInlineOutlineOnXl,
+  minVisibleCount = 0,
+  forceRevealAll = false,
   onOpenImage,
 }: {
   conv: SharedConversationItem;
@@ -295,12 +342,42 @@ const ConversationEditorialBlock = memo(function ConversationEditorialBlock({
   index: number;
   total: number;
   hideInlineOutlineOnXl: boolean;
+  minVisibleCount?: number;
+  forceRevealAll?: boolean;
   onOpenImage: (src: string, name: string) => void;
 }) {
   const { t } = useI18n();
   const s = t.share;
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [outlineOpen, setOutlineOpen] = useState(false);
+  const pendingLocalAnchorRef = useRef<string | null>(null);
+
+  const totalTurns = conv?.turns?.length || 0;
+  const {
+    count: progressiveCount,
+    sentinelRef,
+    revealTo,
+    revealAll,
+  } = useProgressiveCount(
+    totalTurns,
+    SHARED_CONVERSATION_INITIAL_TURNS,
+    SHARED_CONVERSATION_STEP_TURNS,
+    "1200px 0px",
+  );
+  const visibleCount = forceRevealAll
+    ? totalTurns
+    : Math.min(totalTurns, Math.max(progressiveCount, minVisibleCount));
+  const allTurnsRendered = visibleCount >= totalTurns;
+
+  useEffect(() => {
+    const anchor = pendingLocalAnchorRef.current;
+    if (!anchor) return;
+    const el = document.getElementById(anchor);
+    if (el) {
+      pendingLocalAnchorRef.current = null;
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [visibleCount]);
 
   const convPrefix = `c${index}-t`;
   const outline = useMemo(
@@ -407,7 +484,12 @@ const ConversationEditorialBlock = memo(function ConversationEditorialBlock({
                   type="button"
                   onClick={() => {
                     const el = document.getElementById(item.anchorId);
-                    el?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    if (el) {
+                      el.scrollIntoView({ behavior: "smooth", block: "start" });
+                    } else {
+                      pendingLocalAnchorRef.current = item.anchorId;
+                      revealTo(item.turnIndex + 2);
+                    }
                     setOutlineOpen(false);
                   }}
                   className="text-left px-2.5 py-2 rounded-lg text-[13px] text-[var(--aurora-fg2)] hover:text-[var(--aurora-accent)] hover:bg-[var(--aurora-surface-solid)] transition-[background-color,color,transform] duration-150 active:scale-95 flex items-baseline gap-2 cursor-pointer"
@@ -424,7 +506,7 @@ const ConversationEditorialBlock = memo(function ConversationEditorialBlock({
       )}
 
       <div className="space-y-6 sm:space-y-7">
-        {conv.turns.map((turn, idx) => {
+        {conv.turns.slice(0, visibleCount).map((turn, idx) => {
           const isUser = turn.role === "user";
           const questionNumber = questionNumberByIdx.get(idx) ?? 1;
           const anchorId = `${convPrefix}-${idx}`;
@@ -633,6 +715,26 @@ const ConversationEditorialBlock = memo(function ConversationEditorialBlock({
           );
         })}
       </div>
+
+      {!allTurnsRendered && (
+        <div
+          ref={sentinelRef}
+          data-testid="share-progressive-sentinel"
+          className="memento-share-no-print mt-6 flex items-center justify-center"
+        >
+          <button
+            type="button"
+            onClick={() => revealAll()}
+            className="memento-touch-target inline-flex items-center gap-2 rounded-full border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] px-4 py-2 text-[12.5px] font-medium text-[var(--aurora-fg2)] hover:border-[var(--aurora-accent-border)] hover:text-[var(--aurora-accent)] transition-colors cursor-pointer"
+          >
+            <span>
+              {locale.startsWith("zh")
+                ? `展开剩余 ${totalTurns - visibleCount} 条消息`
+                : `Show remaining ${totalTurns - visibleCount} messages`}
+            </span>
+          </button>
+        </div>
+      )}
     </section>
   );
 });

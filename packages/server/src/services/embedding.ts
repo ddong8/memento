@@ -4,10 +4,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { and, asc, eq, gte, inArray, sql, type SQL } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
-import { cacheGet, cacheSet } from "../cache";
+import { cacheDeletePrefix, cacheGet, cacheSet } from "../cache";
 import type { Settings } from "../config";
 import type { Db } from "../db/client";
 import { conversationMessages, documentEmbeddings, documents, machines, users } from "../db/pulled/schema";
+import { CACHE_KEY_PREFIXES } from "./cache-keys";
 import { cluster } from "./cluster";
 import { isExplicitlyAllowedModelHost, modelEndpointViolation } from "./enterprise-policy";
 import { metrics } from "./metrics";
@@ -934,7 +935,12 @@ export async function embedDocument(
   return { status: "ok", sent };
 }
 
-export async function embedPendingDocuments(db: Db, settings: Settings, budgetSeconds = 50): Promise<Record<string, unknown>> {
+export async function embedPendingDocuments(
+  db: Db,
+  settings: Settings,
+  budgetSeconds = 50,
+  redis: Redis | null = null,
+): Promise<Record<string, unknown>> {
   const stats: Record<string, unknown> = { embedded: 0, skipped: 0, partial: 0, failed: 0, chunks: 0 };
   const deadline = performance.now() + budgetSeconds * 1000;
   const lock = await cluster.mutex("embedding:sweep-pending", Math.max(60, budgetSeconds + 15));
@@ -1059,6 +1065,11 @@ export async function embedPendingDocuments(db: Db, settings: Settings, budgetSe
       }
     }
   } finally {
+    if (Number(stats.chunks ?? 0) > 0) {
+      await cacheDeletePrefix(redis, CACHE_KEY_PREFIXES.memoryStats).catch((diagErr) => {
+        logServerDiagIfUnexpected("embedding.embedPendingDocuments.cacheBust", diagErr);
+      });
+    }
     await lock.release();
   }
   return stats;

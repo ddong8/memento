@@ -36,3 +36,32 @@ export function shouldCopyEmbeddedPublicFile(srcPath) {
   const normalized = String(srcPath).replace(/\\/g, "/");
   return !/(?:^|\/)public\/article(?:\/|$)/i.test(normalized);
 }
+
+/**
+ * Filter for copying `@node-rs/jieba*` into `dist-embedded/server/node_modules/@node-rs`.
+ * Excludes the unused TF-IDF dictionary (`idf.txt`, ~5.9 MB — server only loads `dict.txt`),
+ * TypeScript declarations (`*.d.ts`/`*.d.mts`/`*.d.cts`), and README docs while preserving
+ * `dict.txt`, JS entrypoints, `package.json`, and native `.node` binaries.
+ */
+export function shouldCopyEmbeddedJiebaFile(srcPath) {
+  const normalized = String(srcPath).replace(/\\/g, "/");
+  if (/(?:^|\/)idf\.txt$/i.test(normalized)) return false;
+  if (/(?:^|\/)README\.md$/i.test(normalized)) return false;
+  if (/\.d\.[cm]?ts$/i.test(normalized)) return false;
+  return true;
+}
+
+/**
+ * Filter for copying Next.js standalone output (`apps/web/.next/standalone`) into `dist-embedded/web`.
+ * Excludes `.next/cache`, promotional `public/article/`, Next.js's unused `capsize-font-metrics.json`
+ * (~4.1 MB; app uses system UI fonts only), TypeScript declarations, and README docs.
+ */
+export function shouldCopyEmbeddedWebStandaloneFile(srcPath) {
+  const normalized = String(srcPath).replace(/\\/g, "/");
+  if (normalized.includes("/.next/cache")) return false;
+  if (!shouldCopyEmbeddedPublicFile(normalized)) return false;
+  if (/(?:^|\/)next\/dist\/server\/capsize-font-metrics\.json$/i.test(normalized)) return false;
+  if (/(?:^|\/)README\.md$/i.test(normalized)) return false;
+  if (/\.d\.[cm]?ts$/i.test(normalized)) return false;
+  return true;
+}

@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { access } from "node:fs/promises";
 
 import type { UploadResult } from "../ingest.js";
 import {
@@ -34,6 +35,21 @@ export interface UploadQueueCallbacks {
  */
 /** Upper bound on per-file tracking maps so deleted or virtual entries cannot grow unboundedly. */
 const MAX_TRACKED_FILES = 10_000;
+const PRUNE_CONCURRENCY = 32;
+
+function diskPathOf(key: string): string {
+  const hashIdx = key.indexOf("#");
+  return hashIdx > 0 ? key.slice(0, hashIdx) : key;
+}
+
+async function defaultExistsAsync(p: string): Promise<boolean> {
+  try {
+    await access(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export class UploadQueue {
   private readonly failures = new Map<string, number>();
@@ -51,6 +67,7 @@ export class UploadQueue {
   private backoffTimer: NodeJS.Timeout | undefined;
   private backoffResolve: (() => void) | undefined;
   private _processing = false;
+  private pruning: Promise<number> | null = null;
   private readonly counters = { uploads: 0, bytes: 0, conflicts: 0, reconciled: 0, resent: 0 };
   private lastUploadAt: number | null = null;
   private lastReconcileAt: number | null = null;
@@ -159,16 +176,90 @@ export class UploadQueue {
     }
   }
 
-  /** Prunes stale entries for files that no longer exist on disk. */
+  /** Prunes stale entries for files that no longer exist on disk (sync compatibility helper). */
   pruneMissing(exists: (p: string) => boolean = existsSync): void {
+    const checked = new Map<string, boolean>();
     const fileGone = (key: string): boolean => {
-      const hashIdx = key.indexOf("#");
-      const diskPath = hashIdx > 0 ? key.slice(0, hashIdx) : key;
-      return !exists(diskPath);
+      const diskPath = diskPathOf(key);
+      let ok = checked.get(diskPath);
+      if (ok === undefined) {
+        ok = exists(diskPath);
+        checked.set(diskPath, ok);
+      }
+      return !ok;
     };
     for (const f of [...this.failures.keys()]) if (fileGone(f)) this.failures.delete(f);
     for (const f of [...this.retryAt.keys()]) if (fileGone(f)) this.retryAt.delete(f);
     for (const f of [...this.lastUpload.keys()]) if (fileGone(f)) this.lastUpload.delete(f);
+  }
+
+  /**
+   * Asynchronously prunes stale entries with bounded concurrency (`fs.promises.access` by default),
+   * avoiding synchronous `existsSync` stalls on the event loop during periodic rescans.
+   */
+  pruneMissingAsync(
+    exists: (p: string) => Promise<boolean> = defaultExistsAsync,
+    concurrency = PRUNE_CONCURRENCY,
+  ): Promise<number> {
+    if (this.pruning) return this.pruning;
+    const run = (async (): Promise<number> => {
+      const failureSnap = [...this.failures.entries()];
+      const retrySnap = [...this.retryAt.entries()];
+      const uploadSnap = [...this.lastUpload.entries()];
+      const uniquePaths = new Set<string>();
+      for (const [k] of failureSnap) uniquePaths.add(diskPathOf(k));
+      for (const [k] of retrySnap) uniquePaths.add(diskPathOf(k));
+      for (const [k] of uploadSnap) uniquePaths.add(diskPathOf(k));
+      if (uniquePaths.size === 0) return 0;
+
+      const paths = [...uniquePaths];
+      const missing = new Set<string>();
+      let cursor = 0;
+      const workers = Math.min(Math.max(1, concurrency), paths.length);
+      await Promise.all(
+        Array.from({ length: workers }, async () => {
+          for (;;) {
+            if (this.cb.isDisposed()) return;
+            const idx = cursor++;
+            if (idx >= paths.length) return;
+            const p = paths[idx]!;
+            let ok = false;
+            try {
+              ok = await exists(p);
+            } catch {
+              ok = false;
+            }
+            if (!ok) missing.add(p);
+          }
+        }),
+      );
+      if (this.cb.isDisposed() || missing.size === 0) return 0;
+
+      let pruned = 0;
+      for (const [k, val] of failureSnap) {
+        if (missing.has(diskPathOf(k)) && this.failures.get(k) === val) {
+          this.failures.delete(k);
+          pruned++;
+        }
+      }
+      for (const [k, val] of retrySnap) {
+        if (missing.has(diskPathOf(k)) && this.retryAt.get(k) === val) {
+          this.retryAt.delete(k);
+          pruned++;
+        }
+      }
+      for (const [k, val] of uploadSnap) {
+        if (missing.has(diskPathOf(k)) && this.lastUpload.get(k) === val) {
+          this.lastUpload.delete(k);
+          pruned++;
+        }
+      }
+      return pruned;
+    })().finally(() => {
+      if (this.pruning === run) this.pruning = null;
+    });
+    this.pruning = run;
+    return run;
   }
 
   private trimMap<V>(map: Map<string, V>): void {

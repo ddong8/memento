@@ -55,6 +55,7 @@ import {
 } from "../lib/injected-client-helpers";
 import { markAsNotified, triggerLocalNotification } from "../lib/notifications";
 import {
+  getCachedPersistedThemeSnapshot,
   loadLocalSnapshot,
   loadPersistedThemeSnapshot,
   saveLocalSnapshot,
@@ -179,6 +180,10 @@ function isLoginPage(url: string, origin: string): boolean {
   return sameOrigin(url, origin) && /^\/auth\/login(?:[/?#]|$)/.test(url.slice(origin.length));
 }
 
+function tabBarLayoutKey(layout: TabBarLayout): string {
+  return `${layout.inset}:${layout.compact ? 1 : 0}:${layout.side}:${layout.bottom}`;
+}
+
 export default function WebShell() {
   const t = useTheme();
   const insets = useSafeAreaInsets();
@@ -231,27 +236,40 @@ export default function WebShell() {
       logMobileDiagIfUnexpected("webview.native_sse_health_sync", err);
     }
   }, []);
-  const [page, setPage] = useState<PersistedThemeSnapshot | null>(null);
-  const [themeHydrated, setThemeHydrated] = useState(false);
+  const initialThemeSnapshot = getCachedPersistedThemeSnapshot();
+  const [page, setPage] = useState<PersistedThemeSnapshot | null>(() => initialThemeSnapshot ?? null);
+  const [themeHydrated, setThemeHydrated] = useState<boolean>(() => initialThemeSnapshot !== undefined);
   const [overlayState, setOverlayState] = useState<{ active: boolean; bg?: string; dark?: boolean } | null>(null);
   const overlayActiveRef = useRef(false);
   overlayActiveRef.current = Boolean(overlayState?.active);
-  const [glassEnabled, setGlassEnabled] = useState(true);
+  const [glassEnabled, setGlassEnabled] = useState<boolean>(() =>
+    typeof initialThemeSnapshot?.glass === "boolean" ? initialThemeSnapshot.glass : true,
+  );
   const glassEnabledRef = useRef(glassEnabled);
   glassEnabledRef.current = glassEnabled;
   const liveThemeReceivedRef = useRef(false);
-  const lastPersistedThemeRef = useRef<PersistedThemeSnapshot | null>(null);
+  const lastPersistedThemeRef = useRef<PersistedThemeSnapshot | null>(initialThemeSnapshot ?? null);
   const [activeTab, setActiveTab] = useState<TabId | null>("ask");
   const [keyboardVisible, setKeyboardVisible] = useState(false);
-  const keyboardHeightAnim = useRef(new Animated.Value(0)).current;
+  const [iosKeyboardHeight, setIosKeyboardHeight] = useState(0);
   const lastKeyboardHeightRef = useRef(0);
   const [initialLoaded, setInitialLoaded] = useState(false);
   const [webViewErrored, setWebViewErrored] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [offlineSnapshot, setOfflineSnapshot] = useState<OfflineSnapshotItem[] | null>(null);
+  const bootstrappedSnapshotRef = useRef<{
+    origin: string;
+    token: string | null;
+    refreshToken: string | null;
+    customApiBase: string | null;
+    tabBarKey: string;
+  } | null>(null);
+  const prevCustomApiBaseRef = useRef<string | null | undefined>(undefined);
+  const lastInjectedAuthRef = useRef<{ token: string | null; refreshToken: string | null } | null>(null);
+  const lastInjectedTabBarKeyRef = useRef<string | null>(null);
 
-  // Hydrate the last received Web theme snapshot before the first WebView paint so manual light/dark
-  // overrides or custom skins never flash the wrong OS palette on cold start.
+  // Hydrate the last received Web theme snapshot via the shared singleton Promise before the first WebView paint
+  // so manual light/dark overrides or custom skins never flash the wrong OS palette on cold start.
   useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -259,7 +277,7 @@ export default function WebShell() {
         const cached = await loadPersistedThemeSnapshot();
         if (cancelled || liveThemeReceivedRef.current || !cached) return;
         lastPersistedThemeRef.current = cached;
-        setPage(cached);
+        setPage((prev) => (areThemeSnapshotsEqual(prev, cached) ? prev : cached));
         if (typeof cached.glass === "boolean") {
           setGlassEnabled(cached.glass);
         }
@@ -304,18 +322,14 @@ export default function WebShell() {
   }, [token]);
 
   useEffect(() => {
-    const animateIosKeyboardHeight = (nextHeight: number, duration?: number) => {
+    // Apply final keyboard height in a single layout update instead of JS-driven per-frame
+    // margin animation, preventing 15+ WKWebView reflows per keyboard open/close.
+    const applyIosKeyboardHeight = (nextHeight: number) => {
       if (Platform.OS !== "ios") return;
       const clamped = Math.max(0, nextHeight);
       if (clamped === lastKeyboardHeightRef.current) return;
       lastKeyboardHeightRef.current = clamped;
-      const ms = typeof duration === "number" && duration > 0 ? duration : 220;
-      Animated.timing(keyboardHeightAnim, {
-        toValue: clamped,
-        duration: ms,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: false,
-      }).start();
+      setIosKeyboardHeight(clamped);
     };
 
     const showEvt = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
@@ -326,26 +340,26 @@ export default function WebShell() {
           ? computeIosKeyboardHeight(e.endCoordinates, Dimensions.get("window").height)
           : Math.max(0, Math.round(e.endCoordinates.height));
       setKeyboardVisible(nextHeight > 0);
-      animateIosKeyboardHeight(nextHeight, e.duration);
+      applyIosKeyboardHeight(nextHeight);
     });
     const frameSub =
       Platform.OS === "ios"
         ? Keyboard.addListener("keyboardWillChangeFrame", (e: KeyboardEvent) => {
             const nextHeight = computeIosKeyboardHeight(e.endCoordinates, Dimensions.get("window").height);
             setKeyboardVisible(nextHeight > 0);
-            animateIosKeyboardHeight(nextHeight, e.duration);
+            applyIosKeyboardHeight(nextHeight);
           })
         : null;
-    const hideSub = Keyboard.addListener(hideEvt, (e: KeyboardEvent) => {
+    const hideSub = Keyboard.addListener(hideEvt, () => {
       setKeyboardVisible(false);
-      animateIosKeyboardHeight(0, e?.duration);
+      applyIosKeyboardHeight(0);
     });
     return () => {
       showSub.remove();
       frameSub?.remove();
       hideSub.remove();
     };
-  }, [keyboardHeightAnim]);
+  }, []);
 
   const origin = useMemo(() => server.match(/^https?:\/\/[^/]+/i)?.[0] ?? server, [server]);
   const originRef = useRef(origin);
@@ -398,15 +412,17 @@ export default function WebShell() {
     setOverlayState(null);
   }, [origin, clearReconnectTimer, syncWebSseHealthToNative]);
 
-  // Smoothly propagate customApiBase changes into an already-mounted WebView without tearing down active streams
+  // Smoothly propagate real customApiBase changes into an already-mounted WebView without tearing down
+  // freshly connected cold-start SSE streams or wiping API caches when the seeded value has not changed.
   useEffect(() => {
     if (!initialLoaded || !web.current) return;
+    if (prevCustomApiBaseRef.current === customApiBase) return;
+    prevCustomApiBaseRef.current = customApiBase;
     web.current.injectJavaScript(
       buildWebViewAuthSyncScript({
         origin: originRef.current,
         customApiBase,
         syncCustomApiBase: true,
-        dispatchApiBaseChanged: true,
         updatedAt: Date.now(),
       }),
     );
@@ -415,6 +431,13 @@ export default function WebShell() {
   // Smoothly propagate refreshed JWT & refresh_token into an already-mounted WebView without reloading the page or losing drafts
   useEffect(() => {
     if (!initialLoaded || !token || !web.current) return;
+    if (
+      lastInjectedAuthRef.current?.token === token &&
+      lastInjectedAuthRef.current?.refreshToken === refreshToken
+    ) {
+      return;
+    }
+    lastInjectedAuthRef.current = { token, refreshToken };
     web.current.injectJavaScript(
       buildWebViewAuthSyncScript({
         origin: originRef.current,
@@ -453,6 +476,12 @@ export default function WebShell() {
           ? (resolved.webOrigin.match(/^https?:\/\/[^/]+/i)?.[0] ?? resolved.webOrigin)
           : beforeOrigin;
         if (nextOrigin === beforeOrigin) {
+          const seeded = bootstrappedSnapshotRef.current;
+          prevCustomApiBaseRef.current = seeded ? seeded.customApiBase : undefined;
+          lastInjectedAuthRef.current = seeded
+            ? { token: seeded.token, refreshToken: seeded.refreshToken }
+            : null;
+          lastInjectedTabBarKeyRef.current = seeded ? seeded.tabBarKey : null;
           if (tokenRef.current) {
             web.current?.injectJavaScript(
               buildWebViewAuthSyncScript({
@@ -727,7 +756,14 @@ export default function WebShell() {
         },
         reconnect: () => reconnectWebViewRef.current({ force: true }),
       });
-      if (event.token && web.current && initialLoadedRef.current) {
+      if (
+        event.token &&
+        web.current &&
+        initialLoadedRef.current &&
+        (lastInjectedAuthRef.current?.token !== event.token ||
+          lastInjectedAuthRef.current?.refreshToken !== refreshTokenRef.current)
+      ) {
+        lastInjectedAuthRef.current = { token: event.token, refreshToken: refreshTokenRef.current };
         web.current.injectJavaScript(
           buildWebViewAuthSyncScript({
             origin: originRef.current,
@@ -951,11 +987,18 @@ export default function WebShell() {
       }, 15_000);
       const beforeOrigin = originRef.current;
       const syncAndReload = () => {
+        const seeded = bootstrappedSnapshotRef.current;
+        prevCustomApiBaseRef.current = seeded ? seeded.customApiBase : undefined;
+        lastInjectedAuthRef.current = seeded
+          ? { token: seeded.token, refreshToken: seeded.refreshToken }
+          : null;
+        lastInjectedTabBarKeyRef.current = seeded ? seeded.tabBarKey : null;
         if (tokenRef.current) {
           web.current?.injectJavaScript(
             buildWebViewAuthSyncScript({
               origin: beforeOrigin,
               token: tokenRef.current,
+              refreshToken: refreshTokenRef.current,
               customApiBase: customApiBaseRef.current,
               syncToken: true,
               syncCustomApiBase: true,
@@ -1174,8 +1217,34 @@ export default function WebShell() {
     return `${bootstrap}\n${INJECTED_CLIENT_HELPERS}\n${tabBarInsetScript(tabBarLayoutRef.current)}`;
   }, [origin, hasToken]);
 
+  // Snapshot the exact values baked into `frozenBeforeContentLoadedScript` for this WebView mount
+  // so cold-start `onLoadEnd` and state effects skip redundant `injectJavaScript` calls when unchanged.
+  useEffect(() => {
+    if (!hasToken) {
+      bootstrappedSnapshotRef.current = null;
+      prevCustomApiBaseRef.current = undefined;
+      lastInjectedAuthRef.current = null;
+      lastInjectedTabBarKeyRef.current = null;
+      return;
+    }
+    const seeded = {
+      origin,
+      token: tokenRef.current,
+      refreshToken: refreshTokenRef.current,
+      customApiBase: customApiBaseRef.current,
+      tabBarKey: tabBarLayoutKey(tabBarLayoutRef.current),
+    };
+    bootstrappedSnapshotRef.current = seeded;
+    prevCustomApiBaseRef.current = seeded.customApiBase;
+    lastInjectedAuthRef.current = { token: seeded.token, refreshToken: seeded.refreshToken };
+    lastInjectedTabBarKeyRef.current = seeded.tabBarKey;
+  }, [origin, hasToken]);
+
   useEffect(() => {
     if (!initialLoaded || !web.current) return;
+    const nextKey = tabBarLayoutKey(tabBarLayout);
+    if (lastInjectedTabBarKeyRef.current === nextKey) return;
+    lastInjectedTabBarKeyRef.current = nextKey;
     web.current.injectJavaScript(tabBarInsetScript(tabBarLayout));
   }, [initialLoaded, tabBarLayout]);
 
@@ -1227,7 +1296,7 @@ export default function WebShell() {
       <Stack.Screen options={stackScreenOptions} />
       <StatusBar style={desiredStatusBarStyle} hidden={false} />
       <View style={{ height: insets.top, backgroundColor: topBarBg }} />
-      <Animated.View style={{ flex: 1, marginBottom: Platform.OS === "ios" ? keyboardHeightAnim : 0 }}>
+      <View style={{ flex: 1, marginBottom: Platform.OS === "ios" ? iosKeyboardHeight : 0 }}>
         <BlurTargetView ref={blurTargetRef} style={{ flex: 1 }}>
           <WebView<object>
             {...MEMENTO_WEBVIEW_STATIC_PROPS}
@@ -1248,6 +1317,8 @@ export default function WebShell() {
             onLoadStart={(e) => {
               loadHadErrorRef.current = false;
               mainFrameLoadingRef.current = true;
+              // A full main-frame document load resets CSS vars on <html> back to the frozen bootstrap snapshot.
+              lastInjectedTabBarKeyRef.current = bootstrappedSnapshotRef.current?.tabBarKey ?? null;
               const nextUrl = e.nativeEvent?.url;
               if (nextUrl && sameOrigin(nextUrl, originRef.current)) {
                 mainNavigationUrlRef.current = nextUrl;
@@ -1322,20 +1393,40 @@ export default function WebShell() {
               setInitialLoaded(true);
               rescheduleFeedPollRef.current?.();
               hideSplashOnce();
-              web.current?.injectJavaScript(
-                buildWebViewAuthSyncScript({
-                  origin: originRef.current,
-                  token: tokenRef.current,
-                  refreshToken: refreshTokenRef.current,
-                  customApiBase: customApiBaseRef.current,
-                  syncToken: Boolean(tokenRef.current),
-                  syncCustomApiBase: true,
-                  updatedAt: tokenUpdatedAtRef.current || Date.now(),
-                }),
-              );
-              web.current?.injectJavaScript(
-                tabBarInsetScript(tabBarLayoutRef.current),
-              );
+              // Only inject auth / customApiBase / tabBarLayout deltas that drifted after `frozenBeforeContentLoadedScript`
+              // ran, eliminating 5 redundant cold-start `injectJavaScript` calls and protecting initial SSE + caches.
+              const curToken = tokenRef.current;
+              const curRefresh = refreshTokenRef.current;
+              const curCustomApiBase = customApiBaseRef.current;
+              const needTokenSync =
+                Boolean(curToken) &&
+                (lastInjectedAuthRef.current?.token !== curToken ||
+                  lastInjectedAuthRef.current?.refreshToken !== curRefresh);
+              const needCustomApiBaseSync = prevCustomApiBaseRef.current !== curCustomApiBase;
+              if ((needTokenSync || needCustomApiBaseSync) && web.current) {
+                if (needTokenSync) {
+                  lastInjectedAuthRef.current = { token: curToken, refreshToken: curRefresh };
+                }
+                if (needCustomApiBaseSync) {
+                  prevCustomApiBaseRef.current = curCustomApiBase;
+                }
+                web.current.injectJavaScript(
+                  buildWebViewAuthSyncScript({
+                    origin: originRef.current,
+                    token: needTokenSync ? curToken : undefined,
+                    refreshToken: needTokenSync ? curRefresh : undefined,
+                    customApiBase: curCustomApiBase,
+                    syncToken: needTokenSync,
+                    syncCustomApiBase: needCustomApiBaseSync,
+                    updatedAt: tokenUpdatedAtRef.current || Date.now(),
+                  }),
+                );
+              }
+              const nextTabBarKey = tabBarLayoutKey(tabBarLayoutRef.current);
+              if (lastInjectedTabBarKeyRef.current !== nextTabBarKey && web.current) {
+                lastInjectedTabBarKeyRef.current = nextTabBarKey;
+                web.current.injectJavaScript(tabBarInsetScript(tabBarLayoutRef.current));
+              }
               if (pendingUrlRef.current && web.current) {
                 const fullUrl = pendingUrlRef.current;
                 pendingUrlRef.current = null;
@@ -1443,7 +1534,7 @@ export default function WebShell() {
             </ScrollView>
           ) : null}
         </BlurTargetView>
-      </Animated.View>
+      </View>
       <Animated.View
         pointerEvents={tabBarHidden ? "none" : "box-none"}
         accessibilityElementsHidden={tabBarHidden}

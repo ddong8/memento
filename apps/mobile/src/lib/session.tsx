@@ -1,4 +1,5 @@
 import type { RefreshTokenPayload } from "@memento/core";
+import * as FileSystem from "expo-file-system";
 import * as Notifications from "expo-notifications";
 import * as SecureStore from "expo-secure-store";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -57,19 +58,40 @@ const NATIVE_KEYCHAIN_OPTIONS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
 };
 
+let persistedThemeSnapshotPromise: Promise<PersistedThemeSnapshot | null> | null = null;
+let cachedThemeSnapshot: PersistedThemeSnapshot | null | undefined = undefined;
+let themeSnapshotEpoch = 0;
+
+/** Synchronously read the in-memory cached theme snapshot if already hydrated (`undefined` while still loading). */
+export function getCachedPersistedThemeSnapshot(): PersistedThemeSnapshot | null | undefined {
+  return cachedThemeSnapshot;
+}
+
+/** Reset the module-level persisted theme snapshot singleton (test helper). */
+export function resetPersistedThemeSnapshotCacheForTests(): void {
+  themeSnapshotEpoch += 1;
+  persistedThemeSnapshotPromise = null;
+  cachedThemeSnapshot = undefined;
+}
+
 /** Persist non-sensitive offline snapshots in the app document directory (bypassing SecureStore's 2KB cap). */
 export async function saveLocalSnapshot(key: string, data: unknown): Promise<void> {
+  if (key === SNAPSHOT_THEME_KEY) {
+    const normalized = normalizeThemeSnapshot(data);
+    themeSnapshotEpoch += 1;
+    cachedThemeSnapshot = normalized;
+    persistedThemeSnapshotPromise = Promise.resolve(normalized);
+  }
   try {
     const serialized = serializeSnapshotPayload(data);
     if (!serialized) return;
-    const fsMod = await import("expo-file-system");
-    const dir = new fsMod.Directory(fsMod.Paths.document, SNAPSHOT_DIR_NAME);
+    const dir = new FileSystem.Directory(FileSystem.Paths.document, SNAPSHOT_DIR_NAME);
     try {
       dir.create({ intermediates: true, idempotent: true });
     } catch (err) {
       logMobileDiagIfUnexpected("session.snapshot_dir_create", err, undefined, { extraExpectedCodes: ["EEXIST"] });
     }
-    const file = new fsMod.File(dir, snapshotFileName(key));
+    const file = new FileSystem.File(dir, snapshotFileName(key));
     file.write(serialized);
   } catch (err) {
     logMobileDiagIfUnexpected("session.snapshot_save", err, { key });
@@ -79,8 +101,7 @@ export async function saveLocalSnapshot(key: string, data: unknown): Promise<voi
 /** Load offline snapshots from the app document directory, transparently migrating any legacy SecureStore entry. */
 export async function loadLocalSnapshot<T>(key: string): Promise<T | null> {
   try {
-    const fsMod = await import("expo-file-system");
-    const file = new fsMod.File(fsMod.Paths.document, SNAPSHOT_DIR_NAME, snapshotFileName(key));
+    const file = new FileSystem.File(FileSystem.Paths.document, SNAPSHOT_DIR_NAME, snapshotFileName(key));
     if (file.exists) {
       const raw = await file.text();
       if (raw) return JSON.parse(raw) as T;
@@ -102,24 +123,49 @@ export async function loadLocalSnapshot<T>(key: string): Promise<T | null> {
   return null;
 }
 
-/** Persist the latest Web theme snapshot to local file storage so cold start paints the right theme immediately. */
+/** Persist the latest Web theme snapshot to local file storage and update the shared singleton cache immediately. */
 export async function savePersistedThemeSnapshot(snapshot: PersistedThemeSnapshot): Promise<void> {
   const normalized = normalizeThemeSnapshot(snapshot);
   if (!normalized) return;
+  themeSnapshotEpoch += 1;
+  cachedThemeSnapshot = normalized;
+  persistedThemeSnapshotPromise = Promise.resolve(normalized);
   await saveLocalSnapshot(SNAPSHOT_THEME_KEY, normalized);
 }
 
-/** Load and validate the last persisted Web theme snapshot before the first WebView paint. */
-export async function loadPersistedThemeSnapshot(): Promise<PersistedThemeSnapshot | null> {
-  const raw = await loadLocalSnapshot<unknown>(SNAPSHOT_THEME_KEY);
-  return normalizeThemeSnapshot(raw);
+/**
+ * Load and validate the last persisted Web theme snapshot via a shared module-level singleton Promise
+ * so `_layout.tsx`, `SessionProvider`, `index.tsx`, and `login.tsx` share a single cold-start disk read.
+ */
+export function loadPersistedThemeSnapshot(): Promise<PersistedThemeSnapshot | null> {
+  if (persistedThemeSnapshotPromise) return persistedThemeSnapshotPromise;
+  const epoch = themeSnapshotEpoch;
+  const pending = loadLocalSnapshot<unknown>(SNAPSHOT_THEME_KEY)
+    .then((raw) => {
+      const normalized = normalizeThemeSnapshot(raw);
+      if (epoch === themeSnapshotEpoch) {
+        cachedThemeSnapshot = normalized;
+        return normalized;
+      }
+      return cachedThemeSnapshot ?? null;
+    })
+    .catch(() => {
+      if (epoch === themeSnapshotEpoch) {
+        persistedThemeSnapshotPromise = null;
+      }
+      return null;
+    });
+  persistedThemeSnapshotPromise = pending;
+  return pending;
 }
 
 /** Remove all locally persisted offline snapshot files and any legacy SecureStore snapshot entries. */
 export async function clearLocalSnapshots(): Promise<void> {
+  themeSnapshotEpoch += 1;
+  cachedThemeSnapshot = null;
+  persistedThemeSnapshotPromise = Promise.resolve(null);
   try {
-    const fsMod = await import("expo-file-system");
-    const dir = new fsMod.Directory(fsMod.Paths.document, SNAPSHOT_DIR_NAME);
+    const dir = new FileSystem.Directory(FileSystem.Paths.document, SNAPSHOT_DIR_NAME);
     if (dir.exists) {
       dir.delete();
     }
@@ -127,10 +173,9 @@ export async function clearLocalSnapshots(): Promise<void> {
     logMobileDiagIfUnexpected("session.snapshot_clear_dir", dirErr);
     // Fallback: best-effort delete known snapshot files individually if directory removal failed
     try {
-      const fsMod = await import("expo-file-system");
-      const dir = new fsMod.Directory(fsMod.Paths.document, SNAPSHOT_DIR_NAME);
+      const dir = new FileSystem.Directory(FileSystem.Paths.document, SNAPSHOT_DIR_NAME);
       for (const key of [SNAPSHOT_CONVOS_KEY, SNAPSHOT_TODOS_KEY, SNAPSHOT_THEME_KEY]) {
-        const file = new fsMod.File(dir, snapshotFileName(key));
+        const file = new FileSystem.File(dir, snapshotFileName(key));
         if (file.exists) file.delete();
       }
     } catch (err) {
@@ -269,6 +314,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
+      // Kick off the shared theme snapshot read in parallel with Keychain reads so WebShell
+      // renders with the hydrated theme immediately on cold start without duplicate disk I/O.
+      void loadPersistedThemeSnapshot();
       const [s, t, rt, rawProfile] = await Promise.all([
         SecureStore.getItemAsync(SERVER_KEY),
         SecureStore.getItemAsync(TOKEN_KEY),

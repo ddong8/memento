@@ -63,7 +63,7 @@ export class AppUsageTracker {
     if (this.sampleTimer) return;
     this.sampleTimer = setInterval(() => void this.sample(), ACTIVE_APP_SAMPLE_MS);
     this.sampleTimer.unref?.();
-    this.syncTimer = setInterval(() => void this.sync(), 60_000);
+    this.syncTimer = setInterval(() => void this.sync(), APP_USAGE_SYNC_GAP_MS);
     this.syncTimer.unref?.();
   }
 
@@ -112,7 +112,8 @@ export class AppUsageTracker {
     const body = this.bodyFor(day);
     if (!body) return true;
     if (this.sent.get(day) === body) return true;
-    if (!force && this.now() - this.sentAt < APP_USAGE_SYNC_GAP_MS) return false;
+    const startedAt = this.now();
+    if (!force && startedAt - this.sentAt < APP_USAGE_SYNC_GAP_MS) return false;
     const target = await this.deps.endpoint();
     if (!target) return false;
     try {
@@ -124,10 +125,10 @@ export class AppUsageTracker {
       });
       if (!res.ok) return false;
       this.sent.set(day, body);
-      this.sentAt = this.now();
+      this.sentAt = startedAt;
       return true;
     } catch {
-      return false; // network errors: the next minute tries again
+      return false; // network errors: the next sync cycle tries again
     }
   }
 }

@@ -96,7 +96,7 @@ describe("official landing website & promo video showcase", () => {
 
   it("ships the promo video poster asset and configures valid 10-chapter timeline markers", async () => {
     expect(fs.existsSync(path.join(PUBLIC_DIR, PROMO_POSTER_PATH.replace(/^\//, "")))).toBe(true);
-    expect(PROMO_POSTER_PATH.endsWith(".jpg")).toBe(true);
+    expect(PROMO_POSTER_PATH.endsWith(".webp")).toBe(true);
     expect(PROMO_VIDEO_CDN_URL).toBe("https://media.ihasy.com/memento-promo-1080p.mp4");
     expect(PROMO_VIDEO_PATH).toBe("/api/media/public/memento-promo-1080p.mp4");
     expect(PROMO_VIDEO_FALLBACK).toBe("https://mem.ihasy.com/api/media/public/memento-promo-1080p.mp4");

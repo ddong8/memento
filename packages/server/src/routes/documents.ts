@@ -10,6 +10,7 @@ import { Hono } from "hono";
 import { currentUser, type UserRow } from "../auth/current-user";
 import { requestIp, type AppEnv } from "../context";
 import { accessLogs, documents, knowledgeEntities, knowledgeObservations } from "../db/pulled/schema";
+import { logServerDiag } from "../diag-log";
 import { HttpError, pathUuid, queryInt, queryRequiredString } from "../http";
 import { pgToIso } from "../pytime";
 import * as rateLimit from "../rate-limit";
@@ -280,14 +281,24 @@ documentRoutes.get("/:docId", async (c) => {
     sliceRequested ? { includeContent: true, slice: { offsetChars, maxChars } } : true,
   );
 
-  await db.insert(accessLogs).values({
-    userId: authUser.id,
-    documentId: doc.id,
-    action: "view_document",
-    ipAddress: requestIp(c),
-    userAgent: c.req.header("user-agent") ?? null,
-    metadata: { path: c.req.path, method: c.req.method },
-  });
+  const viewIp = requestIp(c);
+  const viewUa = c.req.header("user-agent") ?? null;
+  const viewPath = c.req.path;
+  const viewMethod = c.req.method;
+  void Promise.resolve()
+    .then(() =>
+      db.insert(accessLogs).values({
+        userId: authUser.id,
+        documentId: doc.id,
+        action: "view_document",
+        ipAddress: viewIp,
+        userAgent: viewUa,
+        metadata: { path: viewPath, method: viewMethod },
+      }),
+    )
+    .catch((diagErr) => {
+      logServerDiag("documents.view.accessLog", diagErr, { docId: doc.id });
+    });
 
   let finalContent: string | null;
   let totalChars: number;

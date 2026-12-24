@@ -3,16 +3,20 @@ import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
-import { loadPersistedThemeSnapshot, SessionProvider } from "../lib/session";
+import { getCachedPersistedThemeSnapshot, loadPersistedThemeSnapshot, SessionProvider } from "../lib/session";
 import { armSplashFallbackTimer, preventSplashAutoHide } from "../lib/splash";
 import { getTheme, useTheme } from "../lib/theme";
 
-// Hold the native splash screen until WebShell completes initial load or auth routes to /login.
+// Hold the native splash screen until WebShell completes initial load or auth routes to /login,
+// and kick off the shared persisted theme snapshot read immediately at module load.
 preventSplashAutoHide();
+void loadPersistedThemeSnapshot();
 
 function Root() {
   const osTheme = useTheme();
-  const [persistedDark, setPersistedDark] = useState<boolean | null>(null);
+  const [persistedDark, setPersistedDark] = useState<boolean | null>(
+    () => getCachedPersistedThemeSnapshot()?.dark ?? null,
+  );
   useEffect(() => {
     let cancelled = false;
     void loadPersistedThemeSnapshot().then((snap) => {

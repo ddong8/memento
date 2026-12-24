@@ -12,6 +12,7 @@ import { clearMediaTicket, ensureMediaTicket, startMediaTicketRenewal } from "./
 import {
   _getToken,
   clearStoredRefreshToken,
+  getApiBase,
   getStoredRefreshToken,
   isServerSwitchingInProgress,
   setStoredRefreshToken,
@@ -36,12 +37,245 @@ function wakeLiveEventsLazy(): void {
     });
 }
 
+export const AUTH_USER_SNAPSHOT_KEY = "memento_auth_user_snapshot_v1";
+export const LAST_REFRESH_AT_KEY = "memento_auth_last_refresh_at_v1";
+export const SLIDING_REFRESH_MIN_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const AUTH_USER_SNAPSHOT_TTL_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_ACCESS_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+export interface JwtExpiryInfo {
+  exp: number;
+  iat?: number;
+}
+
+/**
+ * Decode JWT payload `exp` (and optional `iat`) on the client without signature verification.
+ * Used strictly for optimistic cold-start rendering and refresh throttling; server remains authoritative.
+ */
+export function parseJwtExpiry(token: string | null | undefined): JwtExpiryInfo | null {
+  if (!token || typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 3 || !parts[1]) return null;
+  try {
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+    let jsonStr: string;
+    if (typeof atob === "function") {
+      const binary = atob(padded);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      jsonStr = new TextDecoder().decode(bytes);
+    } else if (typeof Buffer !== "undefined") {
+      jsonStr = Buffer.from(padded, "base64").toString("utf8");
+    } else {
+      return null;
+    }
+    const payload = JSON.parse(jsonStr) as { exp?: unknown; iat?: unknown };
+    if (typeof payload?.exp !== "number" || !Number.isFinite(payload.exp)) return null;
+    const iat = typeof payload.iat === "number" && Number.isFinite(payload.iat) ? payload.iat : undefined;
+    return { exp: payload.exp, iat };
+  } catch {
+    return null;
+  }
+}
+
+/** True only when the token is a JWT with a numeric `exp` strictly in the future beyond `leewaySec`. */
+export function isJwtUnexpired(token: string | null | undefined, nowMs = Date.now(), leewaySec = 30): boolean {
+  const info = parseJwtExpiry(token);
+  if (!info) return false;
+  return info.exp * 1000 > nowMs + leewaySec * 1000;
+}
+
+interface StoredUserSnapshot {
+  id: string;
+  email: string;
+  name: string | null;
+  role: string;
+  status: string;
+  avatar_url?: string | null;
+  api_base?: string;
+  saved_at: number;
+}
+
+function getSafeLocalStorage(): Storage | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return typeof localStorage !== "undefined" && typeof localStorage.getItem === "function" ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+let clientUserSnapshotInitialized = false;
+let clientUserSnapshotValue: UserInfo | null = null;
+const userSnapshotListeners = new Set<() => void>();
+
+function notifyUserSnapshotListeners(): void {
+  for (const cb of userSnapshotListeners) cb();
+}
+
+export function readCachedUserSnapshot(nowMs = Date.now()): UserInfo | null {
+  const storage = getSafeLocalStorage();
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(AUTH_USER_SNAPSHOT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredUserSnapshot> | null;
+    if (!parsed || typeof parsed !== "object") return null;
+    if (typeof parsed.id !== "string" || !parsed.id || typeof parsed.role !== "string" || !parsed.role) {
+      return null;
+    }
+    if (typeof parsed.saved_at !== "number" || !Number.isFinite(parsed.saved_at)) return null;
+    if (nowMs - parsed.saved_at > AUTH_USER_SNAPSHOT_TTL_MS || nowMs + 60_000 < parsed.saved_at) {
+      return null;
+    }
+    const currentBase = getApiBase();
+    if (parsed.api_base && parsed.api_base !== currentBase) {
+      return null;
+    }
+    return {
+      id: parsed.id,
+      email: typeof parsed.email === "string" ? parsed.email : "",
+      name: typeof parsed.name === "string" ? parsed.name : null,
+      role: parsed.role,
+      status: typeof parsed.status === "string" ? parsed.status : "active",
+      avatar_url: typeof parsed.avatar_url === "string" ? parsed.avatar_url : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Store only non-sensitive profile identity fields (never `collector_token`) for optimistic cold-start paint. */
+export function saveCachedUserSnapshot(user: UserInfo, nowMs = Date.now()): void {
+  const sanitized: UserInfo = {
+    id: user.id,
+    email: user.email,
+    name: user.name ?? null,
+    role: user.role,
+    status: user.status,
+    avatar_url: user.avatar_url ?? null,
+  };
+  clientUserSnapshotInitialized = true;
+  clientUserSnapshotValue = sanitized;
+  const storage = getSafeLocalStorage();
+  if (storage && typeof storage.setItem === "function") {
+    try {
+      const payload: StoredUserSnapshot = {
+        ...sanitized,
+        api_base: getApiBase(),
+        saved_at: nowMs,
+      };
+      storage.setItem(AUTH_USER_SNAPSHOT_KEY, JSON.stringify(payload));
+    } catch (err) {
+      logWebDiagIfUnexpected("auth-context:save-user-snapshot", err);
+    }
+  }
+  notifyUserSnapshotListeners();
+}
+
+export function clearCachedUserSnapshot(): void {
+  clientUserSnapshotInitialized = true;
+  clientUserSnapshotValue = null;
+  const storage = getSafeLocalStorage();
+  if (storage && typeof storage.removeItem === "function") {
+    try {
+      storage.removeItem(AUTH_USER_SNAPSHOT_KEY);
+    } catch (err) {
+      logWebDiagIfUnexpected("auth-context:clear-user-snapshot", err);
+    }
+  }
+  notifyUserSnapshotListeners();
+}
+
+function subscribeUserSnapshot(cb: () => void) {
+  userSnapshotListeners.add(cb);
+  return () => {
+    userSnapshotListeners.delete(cb);
+    if (userSnapshotListeners.size === 0) {
+      clientUserSnapshotInitialized = false;
+      clientUserSnapshotValue = null;
+    }
+  };
+}
+
+function getClientUserSnapshot(): UserInfo | null {
+  if (!clientUserSnapshotInitialized && typeof window !== "undefined") {
+    clientUserSnapshotInitialized = true;
+    clientUserSnapshotValue = readCachedUserSnapshot();
+  }
+  return clientUserSnapshotValue;
+}
+
+function getServerUserSnapshot(): UserInfo | null {
+  return null;
+}
+
+export function readLastRefreshAt(): number | null {
+  const storage = getSafeLocalStorage();
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(LAST_REFRESH_AT_KEY);
+    if (!raw) return null;
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+export function recordLastRefreshAt(nowMs = Date.now()): void {
+  const storage = getSafeLocalStorage();
+  if (!storage || typeof storage.setItem !== "function") return;
+  try {
+    storage.setItem(LAST_REFRESH_AT_KEY, String(nowMs));
+  } catch (err) {
+    logWebDiagIfUnexpected("auth-context:write-last-refresh", err);
+  }
+}
+
+export function clearLastRefreshAt(): void {
+  const storage = getSafeLocalStorage();
+  if (!storage || typeof storage.removeItem !== "function") return;
+  try {
+    storage.removeItem(LAST_REFRESH_AT_KEY);
+  } catch (err) {
+    logWebDiagIfUnexpected("auth-context:clear-last-refresh", err);
+  }
+}
+
+/**
+ * Throttle mount-time sliding refreshes to avoid unnecessary `POST /api/auth/refresh` DB writes:
+ * skip if refreshed within the last 6 hours OR if JWT still has > 50% of its lifetime remaining.
+ */
+export function shouldSkipSlidingRefresh(
+  token: string | null | undefined,
+  nowMs = Date.now(),
+  opts?: { lastRefreshAt?: number | null; defaultTtlMs?: number },
+): boolean {
+  const lastAt = opts?.lastRefreshAt !== undefined ? opts.lastRefreshAt : readLastRefreshAt();
+  if (lastAt && nowMs >= lastAt && nowMs - lastAt < SLIDING_REFRESH_MIN_INTERVAL_MS) {
+    return true;
+  }
+  const jwt = parseJwtExpiry(token);
+  if (!jwt) return false;
+  const remainingMs = jwt.exp * 1000 - nowMs;
+  if (remainingMs <= 0) return false;
+  const totalMs =
+    jwt.iat !== undefined && jwt.exp > jwt.iat
+      ? (jwt.exp - jwt.iat) * 1000
+      : (opts?.defaultTtlMs ?? DEFAULT_ACCESS_TOKEN_TTL_MS);
+  return remainingMs > totalMs * 0.5;
+}
+
 /**
  * Flush all user-scoped in-memory caches, ETag tables, live SSE connections,
  * Ask local snapshots, refresh tokens, scoped media tickets, and video cache entries
  * when signing out or switching accounts.
  */
 export function resetUserSessionState(): void {
+  clearCachedUserSnapshot();
+  clearLastRefreshAt();
   clearStoredRefreshToken();
   clearMediaTicket();
   invalidateApiCache();
@@ -144,20 +378,39 @@ function publishAuthToken(next: string | null) {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<UserInfo | null>(null);
+  const [user, setUserState] = useState<UserInfo | null>(null);
   // Hydrate with SSR's (token=null, loading=true) first, then switch immediately to the client's
-  // stored token via useSyncExternalStore — avoids React #418 hydration mismatch on "/" and auth pages.
+  // stored token + lightweight user snapshot via useSyncExternalStore — avoids React #418 hydration
+  // mismatch on "/" and auth pages while unblocking cold-start workspace paint when JWT is unexpired.
   const hydrated = useSyncExternalStore(noopSubscribe, getHydratedTrue, getHydratedFalse);
   const token = useSyncExternalStore(subscribeAuthToken, getClientAuthToken, getServerAuthToken);
+  const cachedSnapshot = useSyncExternalStore(
+    subscribeUserSnapshot,
+    getClientUserSnapshot,
+    getServerUserSnapshot,
+  );
   const setToken = useCallback((next: string | null) => {
     publishAuthToken(next);
+  }, []);
+  const setUser = useCallback((next: UserInfo | null) => {
+    setUserState(next);
+    if (next) {
+      saveCachedUserSnapshot(next);
+    } else {
+      clearCachedUserSnapshot();
+    }
   }, []);
   const [mePending, setMePending] = useState<boolean>(true);
   const pathname = usePathname();
   const router = useRouter();
   const isHandoffPath = pathname === "/auth/handoff" || pathname === "/auth/desktop";
   const hasRecoverableRefresh = hydrated && Boolean(getStoredRefreshToken());
-  const loading = !hydrated || (!isHandoffPath && (Boolean(token) || hasRecoverableRefresh) && !user && mePending);
+  const optimisticUser =
+    hydrated && !user && token && cachedSnapshot && isJwtUnexpired(token) ? cachedSnapshot : null;
+  const effectiveUser = user ?? optimisticUser;
+  const loading =
+    !hydrated ||
+    (!isHandoffPath && (Boolean(token) || hasRecoverableRefresh) && !effectiveUser && mePending);
   const didVerifyMountRef = useRef(false);
 
   const persistRefreshedSession = useCallback(
@@ -170,6 +423,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setStoredRefreshToken(nextRefresh);
       }
       if (nextAccess) {
+        recordLastRefreshAt();
         void ensureMediaTicket(nextAccess);
         wakeLiveEventsLazy();
       }
@@ -178,11 +432,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const refreshSlidingSession = useCallback(
-    async (activeToken: string, diagTag: string) => {
+    async (activeToken: string, diagTag: string, opts?: { force?: boolean }) => {
+      if (!opts?.force && shouldSkipSlidingRefresh(activeToken)) {
+        return;
+      }
       try {
         if (getStoredRefreshToken()) {
           const refreshed = await trySingleFlightRefresh({ fallbackAccessToken: activeToken });
           if (refreshed.status === "refreshed" && refreshed.accessToken) {
+            recordLastRefreshAt();
             void ensureMediaTicket(refreshed.accessToken);
             wakeLiveEventsLazy();
           }
@@ -201,6 +459,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     return subscribeAuthSessionChange((event) => {
       if (event.type === "refreshed") {
+        recordLastRefreshAt();
         setToken(event.accessToken);
         wakeLiveEventsLazy();
         return;
@@ -209,7 +468,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setMePending(false);
       setToken(null);
     });
-  }, [setToken]);
+  }, [setToken, setUser]);
 
   useEffect(() => {
     if (!hydrated || didVerifyMountRef.current) return;
@@ -302,6 +561,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (!finalStored || finalStored === token || finalStored === latestToken) {
             localStorage.removeItem("dr_token");
             resetUserSessionState();
+            setUserState(null);
             setToken(null);
           }
         }
@@ -311,7 +571,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
 
     void verifyMountSession();
-  }, [hydrated, isHandoffPath, token, setToken, refreshSlidingSession]);
+  }, [hydrated, isHandoffPath, token, setToken, setUser, refreshSlidingSession]);
 
   // Periodic refresh while the tab stays open. Keeps long-running web
   // sessions (Memento dashboard left open across days) from hitting the
@@ -333,7 +593,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Start real-time local native notification feed listener across all pages
   useEffect(() => {
-    if (!user) return;
+    if (!effectiveUser) return;
     let cancelled = false;
     let stopPoller: (() => void) | undefined;
     void import("./native-notify")
@@ -348,7 +608,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       stopPoller?.();
     };
-  }, [user]);
+  }, [effectiveUser]);
 
   // Redirect to login if not authenticated and not on a public page.
   // /s/<token> is a share URL — recipient has no account, must stay public.
@@ -375,6 +635,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (res.refresh_token) {
       setStoredRefreshToken(res.refresh_token);
     }
+    recordLastRefreshAt();
     void ensureMediaTicket(res.access_token);
     wakeLiveEventsLazy();
     const me = await authApi.getMe(res.access_token);
@@ -384,7 +645,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(me);
     setMePending(false);
     setToken(res.access_token);
-  }, [setToken]);
+  }, [setToken, setUser]);
 
   const setAccessToken = useCallback(async (newToken: string, newRefreshToken?: string | null) => {
     resetUserSessionState();
@@ -392,6 +653,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (newRefreshToken) {
       setStoredRefreshToken(newRefreshToken);
     }
+    recordLastRefreshAt();
     void ensureMediaTicket(newToken);
     wakeLiveEventsLazy();
     const me = await authApi.getMe(newToken);
@@ -400,7 +662,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setMePending(false);
     setToken(newToken);
     return me;
-  }, [setToken]);
+  }, [setToken, setUser]);
 
   const register = useCallback(async (email: string, password: string, name?: string, inviteCode?: string) => {
     const res = await authApi.register(email, password, name, inviteCode);
@@ -419,7 +681,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     localStorage.removeItem("dr_token");
     resetUserSessionState();
-    setUser(null);
+    setUserState(null);
     setMePending(false);
     setToken(null);
     router.replace("/auth/login");
@@ -435,11 +697,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logWebDiagIfUnexpected("auth-context:refresh-me", err);
       return null;
     }
-  }, [token]);
+  }, [token, setUser]);
 
   const contextValue = useMemo(
-    () => ({ user, token, loading, login, setAccessToken, register, logout, refreshMe, setUser }),
-    [user, token, loading, login, setAccessToken, register, logout, refreshMe],
+    () => ({ user: effectiveUser, token, loading, login, setAccessToken, register, logout, refreshMe, setUser }),
+    [effectiveUser, token, loading, login, setAccessToken, register, logout, refreshMe, setUser],
   );
 
   return (

@@ -11,8 +11,146 @@ import {
 
 export { DEFAULT_LOCALE, LOCALE_META, SUPPORTED_LOCALES, isLocale };
 
+export type LazyI18nNamespace = "admin" | "studio" | "memory" | "tasks-plans";
+
 const translationCache = new Map<Locale, Translations>();
 const inFlightLoads = new Map<Locale, Promise<Translations>>();
+const namespaceSliceCache = new Map<string, Record<string, unknown>>();
+const inFlightNamespaceLoads = new Map<string, Promise<Record<string, unknown>>>();
+const namespaceRequestListeners = new Set<(ns: LazyI18nNamespace) => void>();
+
+function nsCacheKey(locale: Locale, ns: LazyI18nNamespace): string {
+  return `${locale}:${ns}`;
+}
+
+/** Route-to-namespace map for lazy-loaded heavy i18n slices (`admin`, `studio`, `memory`, `tasks-plans`). */
+export function namespacesForPathname(pathname: string | null | undefined): LazyI18nNamespace[] {
+  if (!pathname) return [];
+  const p = pathname.split(/[?#]/)[0] || pathname;
+  const needed: LazyI18nNamespace[] = [];
+  if (p === "/admin" || p.startsWith("/admin/") || p === "/status" || p.startsWith("/status/")) {
+    needed.push("admin");
+  }
+  if (
+    p === "/studio" ||
+    p.startsWith("/studio/") ||
+    p === "/s" ||
+    p.startsWith("/s/") ||
+    p === "/conversations" ||
+    p.startsWith("/conversations/") ||
+    p === "/daily" ||
+    p.startsWith("/daily/") ||
+    p === "/projects" ||
+    p.startsWith("/projects/")
+  ) {
+    needed.push("studio");
+  }
+  if (p === "/memory" || p.startsWith("/memory/") || p === "/skills" || p.startsWith("/skills/")) {
+    needed.push("memory");
+  }
+  if (
+    p === "/ask" ||
+    p.startsWith("/ask/") ||
+    p === "/inbox" ||
+    p.startsWith("/inbox/") ||
+    p === "/tasks" ||
+    p.startsWith("/tasks/") ||
+    p === "/plans" ||
+    p.startsWith("/plans/")
+  ) {
+    needed.push("tasks-plans");
+  }
+  return needed;
+}
+
+export function getLoadedNamespaceSlice(
+  locale: Locale,
+  ns: LazyI18nNamespace,
+): Record<string, unknown> | undefined {
+  return namespaceSliceCache.get(nsCacheKey(locale, ns));
+}
+
+export function getAllLoadedNamespaceSlices(locale: Locale): Record<string, unknown> {
+  const merged: Record<string, unknown> = {};
+  for (const ns of ["admin", "studio", "memory", "tasks-plans"] as const) {
+    const slice = namespaceSliceCache.get(nsCacheKey(locale, ns));
+    if (slice) Object.assign(merged, slice);
+  }
+  return merged;
+}
+
+function importNamespaceSlice(locale: Locale, ns: LazyI18nNamespace): Promise<{ default: Record<string, unknown> }> {
+  if (locale === "en-US") {
+    switch (ns) {
+      case "admin":
+        return import("./en-US/admin") as Promise<{ default: Record<string, unknown> }>;
+      case "studio":
+        return import("./en-US/studio") as Promise<{ default: Record<string, unknown> }>;
+      case "memory":
+        return import("./en-US/memory") as Promise<{ default: Record<string, unknown> }>;
+      case "tasks-plans":
+        return import("./en-US/tasks-plans") as Promise<{ default: Record<string, unknown> }>;
+    }
+  }
+  switch (ns) {
+    case "admin":
+      return import("./zh-CN/admin") as Promise<{ default: Record<string, unknown> }>;
+    case "studio":
+      return import("./zh-CN/studio") as Promise<{ default: Record<string, unknown> }>;
+    case "memory":
+      return import("./zh-CN/memory") as Promise<{ default: Record<string, unknown> }>;
+    case "tasks-plans":
+      return import("./zh-CN/tasks-plans") as Promise<{ default: Record<string, unknown> }>;
+  }
+}
+
+export function loadI18nNamespace(
+  locale: Locale,
+  ns: LazyI18nNamespace,
+): Promise<Record<string, unknown>> {
+  const key = nsCacheKey(locale, ns);
+  const cached = namespaceSliceCache.get(key);
+  if (cached) return Promise.resolve(cached);
+
+  const pending = inFlightNamespaceLoads.get(key);
+  if (pending) return pending;
+
+  const p = importNamespaceSlice(locale, ns)
+    .then((mod) => {
+      const slice = mod.default;
+      namespaceSliceCache.set(key, slice);
+      inFlightNamespaceLoads.delete(key);
+      return slice;
+    })
+    .catch((err) => {
+      inFlightNamespaceLoads.delete(key);
+      throw err;
+    });
+  inFlightNamespaceLoads.set(key, p);
+  return p;
+}
+
+export function preloadI18nNamespacesForPath(locale: Locale, pathname: string | null | undefined): void {
+  for (const ns of namespacesForPathname(pathname)) {
+    if (!getLoadedNamespaceSlice(locale, ns)) {
+      void loadI18nNamespace(locale, ns).catch(() => {});
+    }
+  }
+}
+
+/** Signal the active I18nProvider to load an extra lazy namespace (e.g. ShareModal opening on /ask). */
+export function requestI18nNamespace(ns: LazyI18nNamespace): void {
+  for (const cb of namespaceRequestListeners) {
+    cb(ns);
+  }
+}
+
+export function subscribeI18nNamespaceRequest(cb: (ns: LazyI18nNamespace) => void): () => void {
+  namespaceRequestListeners.add(cb);
+  return () => {
+    namespaceRequestListeners.delete(cb);
+  };
+}
 
 function getCachedZhCN(): Translations | undefined {
   const existing = translationCache.get(DEFAULT_LOCALE);
@@ -70,4 +208,6 @@ export function resetLocaleCacheForTests(): void {
     if (key !== DEFAULT_LOCALE) translationCache.delete(key);
   }
   inFlightLoads.clear();
+  namespaceSliceCache.clear();
+  inFlightNamespaceLoads.clear();
 }

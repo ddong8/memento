@@ -25,13 +25,19 @@ const TOOL_DISPLAY_NAMES: Record<string, string> = {
 const ofDevice = (db: Parameters<typeof userMachineIds>[0], deviceId: string) =>
   inArray(documents.machineId, db.select({ id: machines.id }).from(machines).where(eq(machines.collectorTokenHash, deviceId)));
 
-const summary = (t: typeof tools.$inferSelect, totalFiles: number, totalSize: number) => ({
+const summary = (
+  t: typeof tools.$inferSelect,
+  totalFiles: number,
+  totalSize: number,
+  categories: Record<string, number>,
+) => ({
   id: t.id,
   display_name: t.displayName,
   icon: t.icon,
   total_files: totalFiles,
   total_size_bytes: totalSize,
   last_sync_at: pgToIso(t.lastSyncAt),
+  categories,
 });
 
 toolRoutes.get("/", async (c) => {
@@ -44,15 +50,39 @@ toolRoutes.get("/", async (c) => {
   if (cached != null) return c.json(cached);
 
   const mids = await userMachineIds(db, user, settings);
-  const all = await db.select().from(tools).orderBy(tools.displayName);
+  const conds = [deviceId ? ofDevice(db, deviceId) : undefined, machineFilter(mids, documents.machineId)].filter(
+    (cond): cond is SQL => Boolean(cond),
+  );
+  const [all, catRows] = await Promise.all([
+    db.select().from(tools).orderBy(tools.displayName),
+    db
+      .select({ tool: documents.toolId, category: documents.category, n: count() })
+      .from(documents)
+      .where(conds.length ? and(...conds) : undefined)
+      .groupBy(documents.toolId, documents.category),
+  ]);
+  const counts = new Map<string, number>();
+  const categoriesByTool = new Map<string, Record<string, number>>();
+  for (const r of catRows) {
+    if (!r.tool) continue;
+    const n = Number(r.n ?? 0);
+    counts.set(r.tool, (counts.get(r.tool) ?? 0) + n);
+    if (r.category) {
+      let cats = categoriesByTool.get(r.tool);
+      if (!cats) {
+        cats = {};
+        categoriesByTool.set(r.tool, cats);
+      }
+      cats[r.category] = (cats[r.category] ?? 0) + n;
+    }
+  }
   let res;
   if (!deviceId && mids === null) {
-    res = all.map((t) => summary(t, t.totalFiles, t.totalSizeBytes));
+    res = all.map((t) => summary(t, t.totalFiles, t.totalSizeBytes, categoriesByTool.get(t.id) ?? {}));
   } else {
-    const conds: (SQL | undefined)[] = [deviceId ? ofDevice(db, deviceId) : undefined, machineFilter(mids, documents.machineId)];
-    const rows = await db.select({ tool: documents.toolId, n: count() }).from(documents).where(and(...conds)).groupBy(documents.toolId);
-    const counts = new Map(rows.map((r) => [r.tool, Number(r.n)]));
-    res = all.filter((t) => counts.has(t.id)).map((t) => summary(t, counts.get(t.id)!, 0));
+    res = all
+      .filter((t) => counts.has(t.id))
+      .map((t) => summary(t, counts.get(t.id)!, 0, categoriesByTool.get(t.id) ?? {}));
   }
   await cacheSet(redis, key, res, 30);
   return c.json(res);

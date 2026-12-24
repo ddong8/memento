@@ -1,7 +1,7 @@
 // Project timeline & multi-session conversation aggregation extracted from routes/projects.ts.
 import { randomUUID } from "node:crypto";
 
-import { and, asc, count, desc, eq, ilike, inArray, isNull, lte, max, min, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, inArray, isNull, lte, or, sql, type SQL } from "drizzle-orm";
 
 import type { UserRow } from "../auth/current-user";
 import { cacheGet, cacheSet, getLocalKeyEpochToken } from "../cache";
@@ -194,51 +194,61 @@ export async function getProjectTimelineData(
 
   const msgCounts = new Map<string, number>();
   const previews = new Map<string, Record<string, unknown>[]>();
-  if (pageConvIds.size) {
-    const convIdArr = [...pageConvIds];
-    const cntRows = await db
-      .select({ did: conversationMessages.documentId, n: count() })
-      .from(conversationMessages)
-      .where(and(inArray(conversationMessages.documentId, convIdArr), sql`${conversationMessages.role} IN ('user', 'assistant')`))
-      .groupBy(conversationMessages.documentId);
-    for (const r of cntRows) msgCounts.set(r.did, Number(r.n ?? 0));
+  const planPreviews = new Map<string, string>();
+  const convIdArr = [...pageConvIds];
+  const planIdArr = [...pagePlanIds];
+  const convIdsLit = `{${convIdArr.join(",")}}`;
 
-    const prevRows = (await db.execute(sql`
-      SELECT document_id, role, content, timestamp, line_number FROM (
-        SELECT document_id, role, content, timestamp, line_number,
-               row_number() OVER (PARTITION BY document_id ORDER BY line_number) AS rn
-        FROM conversation_messages
-        WHERE document_id IN (${sql.join(convIdArr.map((id) => sql`${id}::uuid`), sql`, `)})
-          AND role IN ('user', 'assistant')
-      ) sub WHERE rn <= 4 ORDER BY document_id, line_number
-    `)) as unknown as { document_id: string; role: string; content: string | null; timestamp: string | null }[];
-    for (const r of prevRows) {
-      const lst = previews.get(r.document_id) ?? [];
-      if (lst.length < 4) {
-        lst.push({
-          role: r.role,
-          content: (r.content || "").slice(0, 300),
-          tool_name: "",
-          timestamp: pgToIso(r.timestamp),
-        });
-        previews.set(r.document_id, lst);
-      }
+  const [cntRows, prevRows, pRows] = await Promise.all([
+    convIdArr.length
+      ? db
+          .select({ did: conversationMessages.documentId, n: count() })
+          .from(conversationMessages)
+          .where(and(inArray(conversationMessages.documentId, convIdArr), sql`${conversationMessages.role} IN ('user', 'assistant')`))
+          .groupBy(conversationMessages.documentId)
+      : Promise.resolve([]),
+    convIdArr.length
+      ? (db.execute(sql`
+          SELECT sub.document_id, sub.role, sub.content, sub.timestamp, sub.line_number
+          FROM unnest(${convIdsLit}::uuid[]) AS d(id)
+          CROSS JOIN LATERAL (
+            SELECT document_id, role, left(content, 300) AS content, timestamp, line_number
+            FROM conversation_messages
+            WHERE document_id = d.id
+              AND role IN ('user', 'assistant')
+            ORDER BY line_number ASC
+            LIMIT 4
+          ) sub
+          ORDER BY sub.document_id, sub.line_number
+        `) as unknown as Promise<{ document_id: string; role: string; content: string | null; timestamp: string | null }[]>)
+      : Promise.resolve([]),
+    planIdArr.length
+      ? db
+          .select({
+            id: documents.id,
+            category: documents.category,
+            content: sql<string | null>`left(${documents.content}, 500)`,
+          })
+          .from(documents)
+          .where(inArray(documents.id, planIdArr))
+      : Promise.resolve([]),
+  ]);
+
+  for (const r of cntRows) msgCounts.set(r.did, Number(r.n ?? 0));
+  for (const r of prevRows) {
+    const lst = previews.get(r.document_id) ?? [];
+    if (lst.length < 4) {
+      lst.push({
+        role: r.role,
+        content: (r.content || "").slice(0, 300),
+        tool_name: "",
+        timestamp: pgToIso(r.timestamp),
+      });
+      previews.set(r.document_id, lst);
     }
   }
-
-  const planPreviews = new Map<string, string>();
-  if (pagePlanIds.size) {
-    const pRows = await db
-      .select({
-        id: documents.id,
-        category: documents.category,
-        content: sql<string | null>`left(${documents.content}, 500)`,
-      })
-      .from(documents)
-      .where(inArray(documents.id, [...pagePlanIds]));
-    for (const r of pRows) {
-      if (r.content) planPreviews.set(r.id, r.content.slice(0, r.category === "plan" ? 500 : 300));
-    }
+  for (const r of pRows) {
+    if (r.content) planPreviews.set(r.id, r.content.slice(0, r.category === "plan" ? 500 : 300));
   }
 
   for (const ev of page) {
@@ -539,27 +549,46 @@ export async function getProjectConversationsData(
   }
 
   const convTs = new Map<string, number>();
-  const toMs = (s: string | null | undefined) => {
+  const toMs = (s: string | Date | null | undefined) => {
     if (!s) return 0;
+    if (s instanceof Date) return Number.isNaN(s.getTime()) ? 0 : s.getTime();
     const iso = pgToIso(s) ?? s;
     const t = Date.parse(iso);
     return Number.isNaN(t) ? 0 : t;
   };
   if (mainConvs.length) {
-    const allQueryIds: string[] = [];
+    const queryIdSet = new Set<string>();
     for (const d of mainConvs) {
-      allQueryIds.push(d.id);
-      for (const ch of subagentMap.get(d.relativePath) ?? []) allQueryIds.push(ch.id);
+      queryIdSet.add(d.id);
+      for (const ch of subagentMap.get(d.relativePath) ?? []) queryIdSet.add(ch.id);
     }
-    const tsRows = await db
-      .select({
-        did: conversationMessages.documentId,
-        ts: order === "desc" ? max(conversationMessages.timestamp) : min(conversationMessages.timestamp),
-      })
-      .from(conversationMessages)
-      .where(inArray(conversationMessages.documentId, allQueryIds))
-      .groupBy(conversationMessages.documentId);
-    const aggTsMap = new Map(tsRows.map((r) => [r.did, toMs(r.ts)]));
+    const queryIdsLit = `{${[...queryIdSet].join(",")}}`;
+    const tsRows = (await db.execute(
+      order === "desc"
+        ? sql`
+            SELECT d.id AS did, sub.ts
+            FROM unnest(${queryIdsLit}::uuid[]) AS d(id)
+            CROSS JOIN LATERAL (
+              SELECT timestamp AS ts
+              FROM conversation_messages
+              WHERE document_id = d.id AND timestamp IS NOT NULL
+              ORDER BY timestamp DESC
+              LIMIT 1
+            ) sub
+          `
+        : sql`
+            SELECT d.id AS did, sub.ts
+            FROM unnest(${queryIdsLit}::uuid[]) AS d(id)
+            CROSS JOIN LATERAL (
+              SELECT timestamp AS ts
+              FROM conversation_messages
+              WHERE document_id = d.id AND timestamp IS NOT NULL
+              ORDER BY timestamp ASC
+              LIMIT 1
+            ) sub
+          `,
+    )) as unknown as { did: string; ts: string | Date | null }[];
+    const aggTsMap = new Map(tsRows.map((r) => [String(r.did), toMs(r.ts)]));
 
     for (const d of mainConvs) {
       const cands: number[] = [];

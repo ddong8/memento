@@ -6,6 +6,7 @@ import type { Db } from "../db/client";
 import { deviceTasks, documents, machineMerges, machines, syncState } from "../db/pulled/schema";
 import { pgMs } from "../pytime";
 import { normalizeDeviceName } from "./user-filter";
+import { invalidateUserMachineIdsCache } from "./visibility";
 
 export type MachineRow = typeof machines.$inferSelect;
 
@@ -88,13 +89,16 @@ export interface MergedMachineSummary {
 }
 
 export async function mergeDuplicateMachines(db: Db): Promise<MergedMachineSummary[]> {
-  return await db.transaction(async (tx) => {
+  const affectedUserIds = new Set<string>();
+  const merged = await db.transaction(async (tx) => {
     await tx.execute(sql`SET LOCAL statement_timeout = '15min'`);
     await tx.execute(sql`SELECT pg_advisory_xact_lock(${LOCK_KEY})`);
     const all = await tx.select().from(machines);
     const done: MergedMachineSummary[] = [];
     for (const [keep, fold] of planMerges(all)) {
+      if (keep.userId) affectedUserIds.add(keep.userId);
       for (const old of fold) {
+        if (old.userId) affectedUserIds.add(old.userId);
         const [movedDocs, keptDocs] = await moveScopedRows(tx, documents, old.id, keep.id);
         const [movedSync, keptSync] = await moveScopedRows(tx, syncState, old.id, keep.id);
         const taskRows = await tx
@@ -132,6 +136,14 @@ export async function mergeDuplicateMachines(db: Db): Promise<MergedMachineSumma
     }
     return done;
   });
+  if (merged.length) {
+    if (affectedUserIds.size) {
+      for (const uid of affectedUserIds) invalidateUserMachineIdsCache(uid);
+    } else {
+      invalidateUserMachineIdsCache();
+    }
+  }
+  return merged;
 }
 
 export async function resolveMerged(db: Db, machine: MachineRow | null | undefined): Promise<MachineRow | null> {

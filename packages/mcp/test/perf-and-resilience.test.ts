@@ -246,6 +246,7 @@ describe("memory_recall skips empty tools", () => {
             { id: "cursor", total_files: 0, categories: {} },
             { id: "obsidian", total_files: 40, categories: { notes: 40 } },
             { id: "codex", total_files: 5, categories: { conversation: 0, plan: 5 } },
+            { id: "windsurf", total_files: 3, categories: {} }, // stale total_files > 0 but empty categories -> skipped
             { id: "legacy_tool" }, // older server omitting counts -> still queried
           ],
         }),
@@ -268,6 +269,7 @@ describe("memory_recall skips empty tools", () => {
     expect(fileCalls.some((c) => c.includes("/api/tools/cursor/files"))).toBe(false);
     expect(fileCalls.some((c) => c.includes("/api/tools/obsidian/files"))).toBe(false);
     expect(fileCalls.some((c) => c.includes("/api/tools/codex/files"))).toBe(false);
+    expect(fileCalls.some((c) => c.includes("/api/tools/windsurf/files"))).toBe(false);
   });
 
   it("makes zero /files requests when all tools have total_files === 0, and errors properly when all non-empty tools fail", async () => {

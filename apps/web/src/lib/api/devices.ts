@@ -10,6 +10,9 @@ import { getApiBase } from "../server-endpoint";
 import { dedupeFetch } from "../request-dedupe";
 import { apiFetch, fresh, invalidateApiCache, post } from "./http";
 
+/** Short burst-coalescing window for `getDevicesFresh()` so overlapping mount callers share one request. */
+export const DEVICES_FRESH_COALESCE_MS = 1_500;
+
 export const devicesApi = {
   // === Devices ===
   getDevices: () =>
@@ -18,12 +21,12 @@ export const devicesApi = {
       () => apiFetch<DeviceSummary[]>("/api/devices"),
       3_000,
     ),
-  /** The device list straight from the server (who is online changes by the second; the 60 s cache would hide it). */
+  /** The device list straight from the server (coalesces concurrent/burst calls within 1.5s; bypassed immediately on invalidation). */
   getDevicesFresh: () =>
     dedupeFetch(
       `fresh:${getApiBase()}/api/devices`,
-      () => fresh<DeviceSummary[]>("/api/devices"),
-      0,
+      () => fresh<DeviceSummary[]>("/api/devices", { freshCoalesceMs: DEVICES_FRESH_COALESCE_MS }),
+      DEVICES_FRESH_COALESCE_MS,
     ),
   listDeviceDirectories: (deviceId: string, path = "", showHidden = false) => {
     const qs = new URLSearchParams();

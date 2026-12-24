@@ -2,10 +2,12 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { memo, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useI18n } from "@/lib/i18n";
+import { memo, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { preloadI18nNamespacesForPath, useI18n } from "@/lib/i18n";
 import { getApiBase, authFetch, api } from "@/lib/api-client";
-import { subscribeDeviceWakeups } from "@/lib/ask/device-polling";
+import { TODOS_CHANGED_EVENT } from "@/lib/api/memory";
+import { useDevice } from "@/lib/device-context";
+import { onLiveEvent } from "@/lib/live-events";
 import {
   getLastAskHref,
   getServerAskHrefSnapshot,
@@ -37,19 +39,17 @@ export function formatVersionTag(version: string): string {
 type IconName = Parameters<typeof Icon>[0]["name"];
 
 export default function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
-  // The timers below read whether the drawer is open now: a closure kept the first value (closed on a
-  // phone), so the device and todo counts never refreshed while it was open
-  const openRef = useRef(open);
-  useEffect(() => {
-    openRef.current = open;
-  }, [open]);
   useMobileOverlay(open);
   const pathname = usePathname();
   const router = useRouter();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { collapsed, toggleCollapsed } = useSidebar();
-  const [onlineCount, setOnlineCount] = useState<number>(0);
-  const [totalDevices, setTotalDevices] = useState<number>(0);
+  const { devices } = useDevice();
+  const { totalDevices, onlineCount } = useMemo(() => {
+    const list = Array.isArray(devices) ? devices : [];
+    const online = list.filter((d) => Boolean(d.online)).length;
+    return { totalDevices: list.length, onlineCount: online };
+  }, [devices]);
   const [todoCount, setTodoCount] = useState<number>(0);
   const isMacDesktop = useIsMacDesktop();
   const macKeys = useIsClient() && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -103,65 +103,57 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
     };
   }, [isMacDesktop]);
 
-  // Fetch online devices
+  // Fetch uncompleted todos once on mount, then update via todo mutation events & live SSE (no 60s full polling)
   useEffect(() => {
     const token = typeof window !== "undefined" ? localStorage.getItem("dr_token") : null;
     if (!token) return;
+    let alive = true;
 
-    const fetchDevices = (force = false) => {
+    const fetchTodos = async () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      if (!force && typeof window !== "undefined" && window.innerWidth < 1024 && !openRef.current) return;
-      // Who is online changes by the minute: not through the 60 s response cache
-      api.getDevicesFresh()
-        .then((devs) => {
-          if (!Array.isArray(devs)) return;
-          setTotalDevices(devs.length);
-          const now = Date.now();
-          const online = devs.filter(
-            (d) =>
-              d.online ??
-              (!!d.last_heartbeat && now - new Date(d.last_heartbeat).getTime() < 180000)
-          ).length;
-          setOnlineCount(online);
-        })
-        .catch((err) => { logWebDiagIfUnexpected("Sidebar:fetchDevices", err); });
-    };
-
-    fetchDevices(true);
-    const timer = setInterval(() => fetchDevices(false), 60_000);
-    const offWake = subscribeDeviceWakeups(() => fetchDevices(true));
-    const onVisible = () => {
-      if (document.visibilityState === "visible") fetchDevices(false);
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    window.addEventListener("memento_app_active", onVisible);
-    return () => {
-      clearInterval(timer);
-      offWake();
-      document.removeEventListener("visibilitychange", onVisible);
-      window.removeEventListener("memento_app_active", onVisible);
-    };
-  }, []);
-
-  // Fetch uncompleted todos for badge
-  useEffect(() => {
-    const token = typeof window !== "undefined" ? localStorage.getItem("dr_token") : null;
-    if (!token) return;
-
-    const fetchTodos = async (force = false) => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      if (!force && typeof window !== "undefined" && window.innerWidth < 1024 && !openRef.current) return;
       try {
         const data = (await api.getTodos()) as { counts?: Record<string, number>; open?: unknown[] };
+        if (!alive) return;
         const counts = data?.counts;
         const openTodos = typeof counts?.open === "number" ? counts.open : (Array.isArray(data?.open) ? data.open.length : 0);
         setTodoCount(openTodos);
       } catch (err) { logWebDiagIfUnexpected("Sidebar:fetchTodos", err); }
     };
 
-    void fetchTodos(true);
-    const timer = setInterval(() => void fetchTodos(false), 60_000);
-    return () => clearInterval(timer);
+    void fetchTodos();
+
+    const onTodosChanged = (e: Event) => {
+      const detail = (e as CustomEvent<{ openCount?: unknown }>).detail;
+      if (typeof detail?.openCount === "number" && Number.isFinite(detail.openCount)) {
+        setTodoCount(detail.openCount);
+        return;
+      }
+      void fetchTodos();
+    };
+    window.addEventListener(TODOS_CHANGED_EVENT, onTodosChanged);
+    const offTodoLive = onLiveEvent("todo_updated", (ev) => {
+      const openCount = (ev.data as { open_count?: unknown } | undefined)?.open_count;
+      if (typeof openCount === "number" && Number.isFinite(openCount)) {
+        setTodoCount(openCount);
+        return;
+      }
+      void fetchTodos();
+    });
+    const offNotifLive = onLiveEvent("notification", (ev) => {
+      const data = ev.data as { kind?: unknown; url?: unknown } | undefined;
+      const kind = typeof data?.kind === "string" ? data.kind : "";
+      const url = typeof data?.url === "string" ? data.url : "";
+      if (kind.includes("todo") || url.startsWith("/inbox")) {
+        void fetchTodos();
+      }
+    });
+
+    return () => {
+      alive = false;
+      window.removeEventListener(TODOS_CHANGED_EVENT, onTodosChanged);
+      offTodoLive();
+      offNotifLive();
+    };
   }, []);
 
   // Check update version (only desktop app has an in-app updater; mobile updates via TestFlight/APK and web reloads via /build-id)
@@ -249,6 +241,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
 
   const handleItemHover = (targetHref: string) => {
     const resolvedHref = targetHref === "/ask" || targetHref.startsWith("/ask?") ? getLastAskHref() : targetHref;
+    preloadI18nNamespacesForPath(locale, targetHref);
     try {
       router.prefetch(resolvedHref);
     } catch (err) { logWebDiagIfUnexpected("Sidebar:handleItemHover", err); }

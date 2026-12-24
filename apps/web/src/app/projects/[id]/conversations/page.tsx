@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { authFetch } from "@/lib/api-client";
@@ -8,10 +9,14 @@ import { sessionsUrl } from "@/lib/session-preview";
 import { MoreMessages } from "@/components/viewers/MoreMessages";
 import { useI18n } from "@/lib/i18n";
 import { ChatBubble } from "@/components/viewers/ConversationViewer";
-import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import { Icon } from "@/components/aurora/Icon";
 import { Btn, Glass, Skeleton, TopBar } from "@/components/aurora/primitives";
 import { useProgressiveCount } from "@/lib/use-progressive";
+
+const MarkdownViewer = dynamic(() => import("@/components/viewers/MarkdownViewer"), {
+  ssr: false,
+  loading: () => <div className="aurora-skeleton h-4 w-3/4 rounded" aria-hidden="true" />,
+});
 
 interface Message {
   role: string;

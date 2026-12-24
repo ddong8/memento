@@ -4,8 +4,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
+import { cacheDeletePrefix } from "../cache";
 import type { Settings } from "../config";
 import { withoutNul, type Db } from "../db/client";
+import { logServerDiagIfUnexpected } from "../diag-log";
+import { CACHE_KEY_PREFIXES } from "./cache-keys";
 import {
   conversationMessages,
   documents,
@@ -249,7 +252,7 @@ export async function extractKnowledgeFromDocument(
       return 0;
     }
 
-    return await db.transaction(async (tx) => {
+    const extractedCount = await db.transaction(async (tx) => {
       const tdb = tx as unknown as Db;
       await tdb.delete(knowledgeObservations).where(eq(knowledgeObservations.sourceDocumentId, doc.id));
       let count = 0;
@@ -393,6 +396,12 @@ export async function extractKnowledgeFromDocument(
         .where(eq(documents.id, doc.id));
       return count;
     });
+    if (extractedCount > 0) {
+      await cacheDeletePrefix(redis, CACHE_KEY_PREFIXES.memoryStats).catch((diagErr) => {
+        logServerDiagIfUnexpected("graph-service.extractKnowledgeFromDocument.cacheBust", diagErr);
+      });
+    }
+    return extractedCount;
   } finally {
     await lock.release();
   }

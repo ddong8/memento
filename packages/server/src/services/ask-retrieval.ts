@@ -933,15 +933,17 @@ export async function retrieveDocuments(
     try {
       const convIdsLit = `{${needMsgConvIds.join(",")}}`;
       const rows = (await db.execute(sql`
-        SELECT document_id, role, content FROM (
-          SELECT document_id, role, content,
-                 row_number() OVER (PARTITION BY document_id ORDER BY line_number) AS rn
+        SELECT sub.document_id, sub.role, sub.content
+        FROM unnest(${convIdsLit}::uuid[]) AS d(id)
+        CROSS JOIN LATERAL (
+          SELECT document_id, role, left(content, 300) AS content, line_number
           FROM conversation_messages
-          WHERE document_id = ANY(${convIdsLit}::uuid[])
+          WHERE document_id = d.id
             AND role IN ('user', 'assistant')
+          ORDER BY line_number ASC
+          LIMIT 4
         ) sub
-        WHERE rn <= 4
-        ORDER BY document_id, rn
+        ORDER BY sub.document_id, sub.line_number
       `)) as unknown as { document_id: string; role: string; content: string }[];
       for (const r of rows) {
         const docId = String(r.document_id);

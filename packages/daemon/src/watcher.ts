@@ -197,7 +197,7 @@ export class FileWatcher {
     this.ensureNativeTitleWatchers();
     this.nativeTitleSyncer.syncIfChanged();
     this.maybeHealAntigravity();
-    this.uploadQueue.pruneMissing();
+    void this.uploadQueue.pruneMissingAsync();
   }
 
   /** Forget what was uploaded and send everything again (the server's "resync" command). */

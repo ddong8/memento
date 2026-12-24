@@ -39,7 +39,10 @@ vi.mock("@/lib/auth-context", () => ({
   useAuth: () => ({ user: { id: "u1", name: "Ada", email: "ada@example.com", role: "owner" }, token: "tok", loading: false }),
 }));
 vi.mock("@/lib/plugins-context", () => ({ PluginProvider: ({ children }: { children: ReactNode }) => <>{children}</> }));
-vi.mock("@/lib/device-context", () => ({ DeviceProvider: ({ children }: { children: ReactNode }) => <>{children}</> }));
+vi.mock("@/lib/device-context", () => ({
+  DeviceProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+  useDevice: () => ({ devices: [], selectedDeviceId: null, setSelectedDeviceId: vi.fn(), deviceParam: "" }),
+}));
 vi.mock("@/lib/theme-context", () => ({ ThemeProvider: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock("@/components/layout/Header", () => ({ default: () => <header data-testid="header" /> }));
 vi.mock("@/components/agent/ActiveRunsMonitor", () => ({ default: () => null }));

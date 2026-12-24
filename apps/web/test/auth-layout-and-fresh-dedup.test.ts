@@ -331,7 +331,13 @@ describe("fresh GET in-flight deduplication for HTTP/1.1 standalone", () => {
     expect(calls).toBe(1);
     expect(r5).toEqual(r1);
 
-    // A later fresh call after completion fetches again cleanly
+    // Within the 1.5s coalescing window, another fresh call reuses the just-landed payload
+    const r5b = await api.getDevicesFresh();
+    expect(calls).toBe(1);
+    expect(r5b).toEqual(r1);
+
+    // Once invalidated (e.g. SSE device_status), a fresh call fetches again immediately
+    invalidateApiCache("/api/devices");
     const p6 = api.getDevicesFresh();
     const r6 = await p6;
     expect(calls).toBe(2);

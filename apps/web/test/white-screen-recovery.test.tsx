@@ -92,6 +92,19 @@ vi.mock("@/lib/plugins-context", () => ({
 }));
 vi.mock("@/lib/device-context", () => ({
   DeviceProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+  useDevice: () => ({ devices: [], selectedDeviceId: null, setSelectedDeviceId: vi.fn(), deviceParam: "" }),
+}));
+vi.mock("@/components/layout/Sidebar", () => ({
+  default: () => {
+    if (chromeCrashFlags.sidebar) throw new Error("ChunkLoadError: Loading chunk sidebar failed.");
+    return <nav data-testid="mock-sidebar" />;
+  },
+}));
+vi.mock("@/components/layout/Header", () => ({
+  default: () => {
+    if (chromeCrashFlags.header) throw new Error("Failed to fetch dynamically imported module: header.js");
+    return <header data-testid="mock-header" />;
+  },
 }));
 vi.mock("@/lib/theme-context", () => ({
   ThemeProvider: ({ children }: { children: ReactNode }) => <>{children}</>,

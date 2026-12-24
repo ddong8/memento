@@ -28,6 +28,9 @@ const nextConfig: NextConfig = {
       "**/node_modules/@img/**",
       "../../node_modules/sharp/**",
       "../../node_modules/@img/**",
+      "**/next/dist/server/capsize-font-metrics.json",
+      "node_modules/next/dist/server/capsize-font-metrics.json",
+      "../../node_modules/next/dist/server/capsize-font-metrics.json",
     ],
     "next-server": [
       "node_modules/sharp/**",
@@ -36,6 +39,9 @@ const nextConfig: NextConfig = {
       "**/node_modules/@img/**",
       "../../node_modules/sharp/**",
       "../../node_modules/@img/**",
+      "**/next/dist/server/capsize-font-metrics.json",
+      "node_modules/next/dist/server/capsize-font-metrics.json",
+      "../../node_modules/next/dist/server/capsize-font-metrics.json",
     ],
   },
   images: { unoptimized: true },
@@ -82,8 +88,16 @@ const nextConfig: NextConfig = {
     // referencing deleted chunk hashes after a web rollout, while leaving `/_next/static/*`
     // content-hashed chunks immutable.
     const noCache = [{ key: "Cache-Control", value: "no-cache, must-revalidate" }];
+    // Public static media assets (landing previews, 3D models, promo poster) benefit from 7-day
+    // browser/CDN caching with 1-day stale-while-revalidate.
+    const staticAssetCache = [
+      { key: "Cache-Control", value: "public, max-age=604800, stale-while-revalidate=86400" },
+    ];
     return [
       { source: "/:path*", headers: securityHeaders },
+      { source: "/landing/:path*", headers: staticAssetCache },
+      { source: "/models/:path*", headers: staticAssetCache },
+      { source: "/promo-poster.:ext*", headers: staticAssetCache },
       { source: "/", headers: noCache },
       { source: "/ask", headers: noCache },
       { source: "/auth/:path*", headers: noCache },

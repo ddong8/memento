@@ -53,7 +53,10 @@ function cleanNativeTitle(raw: unknown, sessionId?: string): string | undefined 
 }
 
 const NATIVE_TITLES_CACHE_TTL_MS = 5_000;
+const WORKBUDDY_TITLES_CACHE_TTL_MS = 30_000;
+const ANTIGRAVITY_TITLES_CACHE_TTL_MS = 20_000;
 const MAX_CACHED_HOMES = 16;
+const MAX_CACHED_SUBDIRS = 256;
 
 interface CachedTitlesEntry {
   at: number;
@@ -61,13 +64,22 @@ interface CachedTitlesEntry {
   titles: Map<string, string>;
 }
 
+interface CachedSubdirEntry {
+  mtimeMs: number;
+  titles: [string, string][];
+}
+
 const codexTitlesCache = new Map<string, CachedTitlesEntry>();
 const workbuddyTitlesCache = new Map<string, CachedTitlesEntry>();
+const workbuddySubdirCache = new Map<string, CachedSubdirEntry>();
+const antigravityTitlesCache = new Map<string, CachedTitlesEntry>();
 
 /** Clears cached native title snapshots (for tests). */
 export function clearNativeTitlesCache(): void {
   codexTitlesCache.clear();
   workbuddyTitlesCache.clear();
+  workbuddySubdirCache.clear();
+  antigravityTitlesCache.clear();
 }
 
 function rememberCache(cache: Map<string, CachedTitlesEntry>, home: string, entry: CachedTitlesEntry): void {
@@ -109,13 +121,46 @@ function codexTitlesSignature(home: string): string {
   return parts.join("|");
 }
 
-function workbuddyTitlesSignature(home: string): string {
-  const candidates = [
-    join(home, ".workbuddy", "workbuddy.db"),
-    join(home, ".workbuddy", "workbuddy.db-wal"),
+function workbuddyProjectsRoots(home: string): string[] {
+  return [
     join(workbuddyCliDir(home), "projects"),
     join(home, ".codebuddy", "projects"),
     join(home, ".workbuddy", "projects"),
+  ];
+}
+
+function workbuddyTitlesSignature(home: string): string {
+  const parts: string[] = [];
+  for (const p of [join(home, ".workbuddy", "workbuddy.db"), join(home, ".workbuddy", "workbuddy.db-wal")]) {
+    const sp = statPart(p);
+    if (sp) parts.push(sp);
+  }
+  for (const root of workbuddyProjectsRoots(home)) {
+    const rp = statPart(root);
+    if (!rp) continue;
+    parts.push(rp);
+    try {
+      const dirs = readdirSync(root).sort();
+      for (const dir of dirs) {
+        const sp = statPart(join(root, dir));
+        if (sp) parts.push(sp);
+      }
+    } catch (err) {
+      logDaemonDiagIfUnexpected("native-titles.workbuddySignature", err, { root });
+    }
+  }
+  return parts.join("|");
+}
+
+function antigravityTitlesSignature(home: string): string {
+  const candidates = [
+    join(home, ".gemini", "antigravity-cli", "conversation_summaries.db"),
+    join(home, ".gemini", "antigravity-cli", "conversation_summaries.db-wal"),
+    join(home, ".gemini", "antigravity", "conversation_summaries.db"),
+    join(home, ".gemini", "antigravity", "conversation_summaries.db-wal"),
+    join(home, ".gemini", "antigravity-cli", "conversations"),
+    join(home, ".gemini", "antigravity", "conversations"),
+    join(home, ".gemini", "antigravity", "annotations"),
   ];
   const parts: string[] = [];
   for (const p of candidates) {
@@ -209,35 +254,54 @@ export function readCodexNativeTitle(sessionId: string, home = homeDir()): strin
   return loadCodexNativeTitles(home).get(sessionId);
 }
 
+function rememberSubdirCache(sub: string, entry: CachedSubdirEntry): void {
+  if (!workbuddySubdirCache.has(sub) && workbuddySubdirCache.size >= MAX_CACHED_SUBDIRS) {
+    const oldest = workbuddySubdirCache.keys().next().value;
+    if (oldest !== undefined) workbuddySubdirCache.delete(oldest);
+  }
+  workbuddySubdirCache.set(sub, entry);
+}
+
 function loadWorkbuddyNativeTitles(home: string, opts?: { force?: boolean }): Map<string, string> {
   const now = Date.now();
   const signature = workbuddyTitlesSignature(home);
-  if (!opts?.force) {
-    const cached = workbuddyTitlesCache.get(home);
-    if (cached && now - cached.at < NATIVE_TITLES_CACHE_TTL_MS && cached.signature === signature) {
-      return cached.titles;
-    }
+  const cached = workbuddyTitlesCache.get(home);
+  const withinTtl = Boolean(cached && now - cached.at < WORKBUDDY_TITLES_CACHE_TTL_MS);
+  if (!opts?.force && withinTtl && cached!.signature === signature) {
+    return cached!.titles;
   }
 
   const out = new Map<string, string>();
+  const reuseSubdirCache = !opts?.force && withinTtl;
 
   // 1) `.meta.json` fallback across managed CLI / Desktop / CodeBuddy roots
-  const roots = [
-    join(workbuddyCliDir(home), "projects"),
-    join(home, ".codebuddy", "projects"),
-    join(home, ".workbuddy", "projects"),
-  ];
-  for (const root of roots) {
+  for (const root of workbuddyProjectsRoots(home)) {
     if (!existsSync(root)) continue;
     try {
       for (const dir of readdirSync(root)) {
         const sub = join(root, dir);
+        let dirMtimeMs = -1;
+        try {
+          const st = statSync(sub);
+          if (!st.isDirectory()) continue;
+          dirMtimeMs = st.mtimeMs;
+        } catch {
+          continue;
+        }
+        if (reuseSubdirCache) {
+          const subHit = workbuddySubdirCache.get(sub);
+          if (subHit && subHit.mtimeMs === dirMtimeMs) {
+            for (const [sid, title] of subHit.titles) out.set(sid, title);
+            continue;
+          }
+        }
         let files: string[];
         try {
           files = readdirSync(sub);
         } catch {
           continue;
         }
+        const subEntries: [string, string][] = [];
         for (const f of files) {
           if (!f.endsWith(".meta.json")) continue;
           const sid = f.slice(0, -".meta.json".length);
@@ -245,11 +309,15 @@ function loadWorkbuddyNativeTitles(home: string, opts?: { force?: boolean }): Ma
           try {
             const parsed = JSON.parse(readFileSync(join(sub, f), "utf8")) as { title?: unknown };
             const title = cleanNativeTitle(parsed?.title, sid);
-            if (title) out.set(sid, title);
+            if (title) {
+              out.set(sid, title);
+              subEntries.push([sid, title]);
+            }
           } catch (err) {
             logDaemonDiagIfUnexpected("native-titles.workbuddyMetaFile", err, { file: f }, { ignoreSyntaxError: true });
           }
         }
+        rememberSubdirCache(sub, { mtimeMs: dirMtimeMs, titles: subEntries });
       }
     } catch (err) {
       logDaemonDiagIfUnexpected("native-titles.workbuddyMetaDir", err);
@@ -298,8 +366,16 @@ export function readWorkbuddyNativeTitle(sessionId: string, home = homeDir()): s
   return loadWorkbuddyNativeTitles(home).get(sessionId);
 }
 
-/** Reads Antigravity native session titles from `conversation_summaries.db` (Desktop overrides CLI). */
-export function readAntigravityNativeTitles(home = homeDir()): Map<string, string> {
+function loadAntigravityNativeTitles(home: string, opts?: { force?: boolean }): Map<string, string> {
+  const now = Date.now();
+  const signature = antigravityTitlesSignature(home);
+  if (!opts?.force) {
+    const cached = antigravityTitlesCache.get(home);
+    if (cached && now - cached.at < ANTIGRAVITY_TITLES_CACHE_TTL_MS && cached.signature === signature) {
+      return cached.titles;
+    }
+  }
+
   const out = new Map<string, string>();
   for (const subdir of ["antigravity-cli", "antigravity"] as const) {
     const dbPath = join(home, ".gemini", subdir, "conversation_summaries.db");
@@ -320,7 +396,14 @@ export function readAntigravityNativeTitles(home = homeDir()): Map<string, strin
       db.close();
     }
   }
+
+  rememberCache(antigravityTitlesCache, home, { at: now, signature, titles: out });
   return out;
+}
+
+/** Reads Antigravity native session titles from `conversation_summaries.db` (Desktop overrides CLI). */
+export function readAntigravityNativeTitles(home = homeDir(), opts?: { force?: boolean }): Map<string, string> {
+  return new Map(loadAntigravityNativeTitles(home, opts));
 }
 
 /** Collects all known native session titles across Codex, WorkBuddy, and Antigravity metadata stores. */
@@ -332,7 +415,7 @@ export function readAllNativeTitles(home = homeDir(), opts?: { force?: boolean }
   for (const [session_id, title] of loadWorkbuddyNativeTitles(home, opts)) {
     out.push({ tool: "workbuddy", session_id, title });
   }
-  for (const [session_id, title] of readAntigravityNativeTitles(home)) {
+  for (const [session_id, title] of loadAntigravityNativeTitles(home, opts)) {
     out.push({ tool: "antigravity", session_id, title });
   }
   return out;

@@ -24,6 +24,21 @@ import type {
 } from "../api-types";
 import { apiFetch, fresh, invalidateProfileCache, post, put } from "./http";
 
+export const TODOS_CHANGED_EVENT = "memento:todos-changed";
+
+export function notifyTodosChanged(openCount?: number): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.dispatchEvent(
+      new CustomEvent(TODOS_CHANGED_EVENT, {
+        detail: typeof openCount === "number" ? { openCount } : undefined,
+      }),
+    );
+  } catch {
+    // ignore in non-browser environments
+  }
+}
+
 export const memoryApi = {
   // === Health, learning, evals ===
   getHealthOverview: () => fresh<Json>("/api/health/overview"),
@@ -70,9 +85,16 @@ export const memoryApi = {
   /** {open, closed, counts} */
   getTodos: () => fresh<Json>("/api/todos"),
   addTodo: (title: string, extra: { detail?: string; due?: string; project?: string } = {}) =>
-    post("/api/todos", { title, ...extra }),
+    post("/api/todos", { title, ...extra }).then((res) => {
+      notifyTodosChanged();
+      return res;
+    }),
   /** fields: title / detail / project / due ("" clears) / status (open | done | dropped) */
-  updateTodo: (id: string, fields: Json) => put(`/api/todos/${id}`, fields),
+  updateTodo: (id: string, fields: Json) =>
+    put(`/api/todos/${id}`, fields).then((res) => {
+      notifyTodosChanged();
+      return res;
+    }),
 
   // === Push notifications ===
   getNotifySettings: () => fresh<Json>("/api/notify/settings"),

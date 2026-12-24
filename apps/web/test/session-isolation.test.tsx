@@ -34,6 +34,7 @@ vi.mock("@/lib/plugins-context", () => ({
 }));
 vi.mock("@/lib/device-context", () => ({
   DeviceProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+  useDevice: () => ({ devices: [], selectedDeviceId: null, setSelectedDeviceId: vi.fn(), deviceParam: "" }),
 }));
 vi.mock("@/lib/theme-context", () => ({
   ThemeProvider: ({ children }: { children: ReactNode }) => <>{children}</>,

@@ -522,6 +522,8 @@ dailyRoutes.post("/:dateStr/generate-summary", async (c) => {
       docId: conversationMessages.documentId,
       role: conversationMessages.role,
       content: conversationMessages.content,
+      toolId: documents.toolId,
+      title: documents.title,
     })
     .from(conversationMessages)
     .innerJoin(documents, eq(conversationMessages.documentId, documents.id))
@@ -539,17 +541,16 @@ dailyRoutes.post("/:dateStr/generate-summary", async (c) => {
   if (!msgs.length) throw new HttpError(404, "No conversation messages on this date");
 
   const byDoc = new Map<string, typeof msgs>();
+  const docMap = new Map<string, { toolId: string | null; title: string | null }>();
   for (const m of msgs) {
     const arr = byDoc.get(m.docId) ?? [];
     arr.push(m);
     byDoc.set(m.docId, arr);
+    if (!docMap.has(m.docId)) {
+      docMap.set(m.docId, { toolId: m.toolId, title: m.title });
+    }
   }
   const docIds = [...byDoc.keys()];
-  const docRows = await db
-    .select({ id: documents.id, toolId: documents.toolId, title: documents.title })
-    .from(documents)
-    .where(inArray(documents.id, docIds));
-  const docMap = new Map(docRows.map((d) => [d.id, d]));
 
   const convData = docIds.map((docId) => {
     const d = docMap.get(docId);

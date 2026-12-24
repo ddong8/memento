@@ -11,7 +11,6 @@ import {
   dailyDetailPrefix,
   dashboardPrefix,
   devicesStatsPrefix,
-  memoryStatsPrefix,
   projectBlueprintPrefix,
   projectConvPrefix,
   projectDetailPrefix,
@@ -31,7 +30,7 @@ import { jsonSessionMessagesToStore, messagesToStore, type StoredMessage } from 
 import { EMBED_CATEGORIES } from "./embedding";
 import * as messageStore from "./message-store";
 import { stripProfileBlock } from "./profile-scopes";
-import { dropExcluded, updateSyncState } from "./project-exclusion";
+import { dropExcluded, updateSyncState, type SyncStateRow } from "./project-exclusion";
 import { publishEventThrottled } from "./sse";
 import { scheduleForDocument } from "./session-timeline";
 import { MAX_INPUT_CHARS, tokenizeForIndex } from "./tokenize";
@@ -420,16 +419,57 @@ export function extractWorkspaceFromContent(content: string): [string | null, st
   return [null, null];
 }
 
-export async function ensureTool(db: Db, toolId: string) {
+const KNOWN_TOOLS_CACHE_MAX = 512;
+const knownToolsByDb = new WeakMap<object, Set<string>>();
+
+export function markToolKnown(db: Db, toolId: string): void {
+  const key = db as unknown as object;
+  let set = knownToolsByDb.get(key);
+  if (!set) {
+    set = new Set();
+    knownToolsByDb.set(key, set);
+  }
+  if (set.size >= KNOWN_TOOLS_CACHE_MAX && !set.has(toolId)) return;
+  set.add(toolId);
+}
+
+export function clearKnownToolsCacheForTests(db?: Db): void {
+  if (db) knownToolsByDb.delete(db as unknown as object);
+}
+
+export async function ensureTool(db: Db, toolId: string, cacheDb?: Db) {
+  if (knownToolsByDb.get(db as unknown as object)?.has(toolId) || (cacheDb && knownToolsByDb.get(cacheDb as unknown as object)?.has(toolId))) {
+    return {
+      id: toolId,
+      displayName: TOOL_DISPLAY_NAMES[toolId] ?? toolId,
+      icon: null,
+      description: null,
+      totalFiles: 0,
+      totalSizeBytes: 0,
+      lastSyncAt: null,
+    };
+  }
   const [existing] = await db.select().from(tools).where(eq(tools.id, toolId)).limit(1);
-  if (existing) return existing;
+  if (existing) {
+    markToolKnown(db, toolId);
+    if (cacheDb && cacheDb !== db) markToolKnown(cacheDb, toolId);
+    return existing;
+  }
   const [inserted] = await db
     .insert(tools)
     .values({ id: toolId, displayName: TOOL_DISPLAY_NAMES[toolId] ?? toolId, totalFiles: 0, totalSizeBytes: 0 })
     .onConflictDoNothing()
     .returning();
-  if (inserted) return inserted;
+  if (inserted) {
+    markToolKnown(db, toolId);
+    if (!cacheDb || cacheDb === db) markToolKnown(db, toolId);
+    return inserted;
+  }
   const [refetched] = await db.select().from(tools).where(eq(tools.id, toolId)).limit(1);
+  if (refetched) {
+    markToolKnown(db, toolId);
+    if (cacheDb && cacheDb !== db) markToolKnown(cacheDb, toolId);
+  }
   return refetched!;
 }
 
@@ -439,7 +479,13 @@ async function hasRealProject(db: Db, projectId: string | null): Promise<boolean
   return Boolean(proj && !isInvalidProjectName(proj.title) && !isJunkProject(proj.title, proj.sourcePath));
 }
 
-export async function ensureProject(db: Db, toolId: string, rawHash: string, rawSourcePath?: string | null) {
+async function ensureProjectWithState(
+  db: Db,
+  toolId: string,
+  rawHash: string,
+  rawSourcePath?: string | null,
+  cacheDb?: Db,
+): Promise<{ project: typeof projects.$inferSelect; created: boolean }> {
   let projectHash = (rawHash || "").replace(STRIP_EDGE_RE, "");
   let sourcePath: string | null = rawSourcePath ?? null;
   if (isAgyScratch(sourcePath)) {
@@ -462,15 +508,19 @@ export async function ensureProject(db: Db, toolId: string, rawHash: string, raw
     // A brand-new standalone database starts with an empty `tools` table, while `projects.tool_id`
     // has a foreign key to `tools.id`: ensure the tool row exists before inserting the project so
     // POST /api/ingest/discovery and GET /api/projects never silently drop discovered projects.
-    await ensureTool(db, toolId);
+    if (cacheDb) {
+      await ensureTool(db, toolId, cacheDb);
+    } else {
+      await ensureTool(db, toolId);
+    }
     const [inserted] = await db
       .insert(projects)
       .values({ id: randomUUID(), slug, title: projectHash, toolId, sourcePath: sourcePath || projectHash, visibility: "private" })
       .onConflictDoNothing()
       .returning();
-    if (inserted) return inserted;
+    if (inserted) return { project: inserted, created: true };
     const [again] = await db.select().from(projects).where(eq(projects.slug, slug)).limit(1);
-    return again!;
+    return { project: again!, created: false };
   }
   if (sourcePath) {
     const oldSp = existing.sourcePath ?? "";
@@ -478,10 +528,15 @@ export async function ensureProject(db: Db, toolId: string, rawHash: string, raw
     const dirty = /["\r\n]/.test(oldSp);
     if (!oldSp || oldSp === existing.title || oldSp.length < 10 || isInvalidProjectName(oldLast) || dirty) {
       const [updated] = await db.update(projects).set({ sourcePath }).where(eq(projects.id, existing.id)).returning();
-      return updated ?? existing;
+      return { project: updated ?? existing, created: false };
     }
   }
-  return existing;
+  return { project: existing, created: false };
+}
+
+export async function ensureProject(db: Db, toolId: string, rawHash: string, rawSourcePath?: string | null) {
+  const { project } = await ensureProjectWithState(db, toolId, rawHash, rawSourcePath);
+  return project;
 }
 
 export class OffsetMismatch extends Error {
@@ -506,8 +561,11 @@ export async function claimSlice(
   mode: string,
   offset: number,
   endOffset: number,
+  opts?: { alreadyLocked?: boolean; syncRow?: Pick<SyncStateRow, "lastEndOffset"> | null },
 ): Promise<[string, number] | null> {
-  await lockSlice(db, machineId, toolId, relativePath);
+  if (!opts?.alreadyLocked) {
+    await lockSlice(db, machineId, toolId, relativePath);
+  }
   if (mode !== "delta") return null;
   const mach = normalizeUuid(machineId);
   if (!mach) throw new OffsetMismatch(0);
@@ -517,11 +575,17 @@ export async function claimSlice(
     .where(and(eq(documents.toolId, toolId), eq(documents.relativePath, relativePath), or(eq(documents.machineId, mach), isNull(documents.machineId))))
     .limit(1);
   if (!doc) throw new OffsetMismatch(0);
-  const [st] = await db
-    .select({ lastEndOffset: syncState.lastEndOffset })
-    .from(syncState)
-    .where(and(eq(syncState.toolId, toolId), eq(syncState.relativePath, relativePath), eq(syncState.machineId, mach)))
-    .limit(1);
+  let st: Pick<SyncStateRow, "lastEndOffset"> | null | undefined;
+  if (opts && "syncRow" in opts) {
+    st = opts.syncRow;
+  } else {
+    const [fetched] = await db
+      .select({ lastEndOffset: syncState.lastEndOffset })
+      .from(syncState)
+      .where(and(eq(syncState.toolId, toolId), eq(syncState.relativePath, relativePath), eq(syncState.machineId, mach)))
+      .limit(1);
+    st = fetched ?? null;
+  }
   const end = st?.lastEndOffset ?? null;
   if (end === null || offset === end) return null;
   if (endOffset <= end) return [doc.id, end];
@@ -567,6 +631,7 @@ export interface IngestSideEffects {
   timelineSyncs: Map<string, string>; // docId -> sid
   touchToolIds: Set<string>;
   touchProjectIds: Set<string>;
+  confirmedToolIds: Set<string>;
 }
 
 export function createIngestSideEffects(): IngestSideEffects {
@@ -576,6 +641,7 @@ export function createIngestSideEffects(): IngestSideEffects {
     timelineSyncs: new Map(),
     touchToolIds: new Set(),
     touchProjectIds: new Set(),
+    confirmedToolIds: new Set(),
   };
 }
 
@@ -612,6 +678,9 @@ export async function flushIngestSideEffects(
   redis: Redis | null,
   fx: IngestSideEffects,
 ): Promise<void> {
+  for (const tid of fx.confirmedToolIds) {
+    markToolKnown(db, tid);
+  }
   const nowMs = Date.now();
   const staleToolIds: string[] = [];
   for (const tid of fx.touchToolIds) {
@@ -667,6 +736,19 @@ export interface IngestFileParams {
   userId?: string | null;
   endOffset?: number | null;
   sideEffects?: IngestSideEffects;
+  collectSettings?: unknown;
+  preloadedSyncRow?: SyncStateRow | null;
+  cacheDb?: Db;
+}
+
+function crossedCalendarDay(prevIso: string | null | undefined, nextIso: string | null | undefined): boolean {
+  if (!prevIso || !nextIso) return true;
+  const prevMs = pgMs(prevIso);
+  const nextMs = pgMs(nextIso);
+  if (prevMs === null || nextMs === null) return true;
+  if (Math.floor(prevMs / 86_400_000) !== Math.floor(nextMs / 86_400_000)) return true;
+  const cstOffsetMs = 8 * 3600_000;
+  return Math.floor((prevMs + cstOffsetMs) / 86_400_000) !== Math.floor((nextMs + cstOffsetMs) / 86_400_000);
 }
 
 async function findParentDocTitle(db: Db, toolId: string, parentSid: string): Promise<string | null> {
@@ -694,12 +776,18 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
   const now = new Date();
   const nowIso = now.toISOString();
 
-  // Fast-path dedup
-  const [syncRow] = await db
-    .select()
-    .from(syncState)
-    .where(and(eq(syncState.toolId, toolId), eq(syncState.relativePath, relativePath), machUuid ? eq(syncState.machineId, machUuid) : sql`true`))
-    .limit(1);
+  // Fast-path dedup (reuse transaction-preloaded syncRow when provided by ingestOne)
+  let syncRow: SyncStateRow | undefined;
+  if ("preloadedSyncRow" in params && params.preloadedSyncRow !== undefined) {
+    syncRow = params.preloadedSyncRow ?? undefined;
+  } else {
+    const [fetched] = await db
+      .select()
+      .from(syncState)
+      .where(and(eq(syncState.toolId, toolId), eq(syncState.relativePath, relativePath), machUuid ? eq(syncState.machineId, machUuid) : sql`true`))
+      .limit(1);
+    syncRow = fetched;
+  }
   if (category !== "discovery" && syncRow && syncRow.lastHash === contentHash && (mode !== "delta" || syncRow.lastOffset === offset)) {
     await db.update(syncState).set({ lastSyncedAt: nowIso, lastEndOffset: endOffset }).where(eq(syncState.id, syncRow.id));
     const [existingDoc] = await db
@@ -811,7 +899,7 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
   const hadSensitive = sanitized.hadSensitive;
   if (category !== "conversation") content = stripProfileBlock(content);
 
-  await ensureTool(db, toolId);
+  await ensureTool(db, toolId, params.cacheDb);
 
   // Project resolution
   let projectId: string | null = null;
@@ -882,10 +970,12 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
   if (projectHash && isJunkProject(projectHash, projectPath)) projectHash = null;
 
   let resolvedProjectTitle: string | null = null;
+  let projectCreated = false;
   if (projectHash) {
-    const proj = await ensureProject(db, toolId, projectHash, projectPath ?? metaProjectPath);
+    const { project: proj, created: pCreated } = await ensureProjectWithState(db, toolId, projectHash, projectPath ?? metaProjectPath, params.cacheDb);
     projectId = proj.id;
     resolvedProjectTitle = proj.title;
+    projectCreated = pCreated;
   }
   if (!projectId) {
     const sid = (metadata.session_id || metadata.cascade_id) as string | undefined;
@@ -905,10 +995,12 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
       const [p] = await db.select({ title: projects.title }).from(projects).where(eq(projects.id, projectId)).limit(1);
       pName = p?.title ?? null;
     }
-    await dropExcluded(db, userId, machineId, toolId, relativePath, pName, contentHash, offset, endOffset);
+    await dropExcluded(db, userId, machineId, toolId, relativePath, pName, contentHash, offset, endOffset, {
+      collectSettings: params.collectSettings,
+    });
   }
 
-  // Existing document lookup (without loading content column)
+  // Existing document lookup (without loading content column; O(1) TOAST header octet_length avoids re-querying in shouldStage)
   const [existing] = await db
     .select({
       id: documents.id,
@@ -922,6 +1014,7 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
       embeddingStatus: documents.embeddingStatus,
       sourceModifiedAt: documents.sourceModifiedAt,
       syncedAt: documents.syncedAt,
+      contentOctetLen: sql<number>`coalesce(octet_length(${documents.content}), 0)::int`,
     })
     .from(documents)
     .where(
@@ -1070,7 +1163,14 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
       pendingDocPatch.embeddingStatus = "pending";
     }
 
-    staged = isConvDelta && (await contentStaging.shouldStage(db, docId, redis));
+    const rawOctetLen = (existing as { contentOctetLen?: unknown }).contentOctetLen;
+    const contentOctetLen =
+      typeof rawOctetLen === "number" && Number.isFinite(rawOctetLen)
+        ? rawOctetLen
+        : typeof rawOctetLen === "string" && rawOctetLen !== "" && Number.isFinite(Number(rawOctetLen))
+          ? Number(rawOctetLen)
+          : undefined;
+    staged = isConvDelta && (await contentStaging.shouldStage(db, docId, redis, { contentOctetLen }));
     let current: string | null = null;
     if (mode === "delta" && !staged) {
       const [cRow] = await db.select({ content: documents.content }).from(documents).where(eq(documents.id, docId)).limit(1);
@@ -1313,20 +1413,36 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
   await updateSyncState(db, toolId, relativePath, contentHash, offset, machineId, endOffset);
 
   const fx = params.sideEffects ?? createIngestSideEffects();
+  fx.confirmedToolIds.add(toolId);
   if (!created) fx.touchToolIds.add(toolId);
   if (finalProjectId) fx.touchProjectIds.add(finalProjectId);
 
   // Collect user cache prefixes to invalidate post-commit
   if (userId) {
     const machineAssigned = Boolean(!created && machUuid && !existing.machineId);
+    const isExistingDelta = !created && mode === "delta";
+    const isBlueprintFile = ["CODE_BLUEPRINT.md", "PROJECT_BLUEPRINT.md", "BUSINESS_BLUEPRINT.md"].some((f) => relativePath.endsWith(f));
+    const projectChanged = Boolean(!created && finalProjectId !== existing.projectId);
+    const isFirstDelta = offset === 0 || !syncRow || syncRow.lastOffset === 0;
+    const dayCrossed = crossedCalendarDay(prevSourceMod ?? existing?.syncedAt, nextSourceMod ?? nowIso);
+
+    // Note: `memory:stats` only queries knowledge_* / document_embeddings tables and is invalidated
+    // directly when graph-service / embedding pipelines write rows, rather than on every raw ingest.
     const prefixes = [
       dailyDetailPrefix(userId),
-      dailyDatesPrefix(userId),
       dashboardPrefix(userId),
-      memoryStatsPrefix(userId),
-      projectsListPrefix(userId),
       searchPrefix(userId),
     ];
+    // Preserve 30-min `daily:dates` cache across same-day incremental deltas of an existing doc;
+    // invalidate only on new docs, full overwrites, first delta, or calendar day rollover.
+    if (!isExistingDelta || isFirstDelta || dayCrossed) {
+      prefixes.push(dailyDatesPrefix(userId));
+    }
+    // Only bust `projects:list` when a new doc/project is created, project assignment changes,
+    // device binding changes, or discovery updates tool/project inventory.
+    if (created || projectCreated || projectChanged || machineAssigned || category === "discovery") {
+      prefixes.push(projectsListPrefix(userId));
+    }
     // Pure delta/content updates to an existing doc do not alter per-machine document counts or tool sets;
     // avoid busting devices:stats (which triggers expensive GROUP BY machine_id, tool_id) unless counts/tools can change.
     if (created || category === "discovery" || machineAssigned) {
@@ -1335,12 +1451,14 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
     if (finalProjectId) {
       prefixes.push(
         projectConvPrefix(userId, finalProjectId),
-        projectBlueprintPrefix(userId, finalProjectId),
         projectDetailPrefix(userId, finalProjectId),
         projectTimelinePrefix(userId, finalProjectId),
       );
+      if (!isExistingDelta || isBlueprintFile) {
+        prefixes.push(projectBlueprintPrefix(userId, finalProjectId));
+      }
     }
-    if (["CODE_BLUEPRINT.md", "PROJECT_BLUEPRINT.md", "BUSINESS_BLUEPRINT.md"].some((f) => relativePath.endsWith(f))) {
+    if (isBlueprintFile) {
       invalidateBlueprintCopyCache();
       prefixes.push(
         projectBlueprintPrefix(userId),

@@ -25,7 +25,7 @@ set -euo pipefail
 
 : "${DOMAIN:?Set DOMAIN=your-domain.example.com}"
 : "${BACKEND_IP:?Set BACKEND_IP=<Tailscale or LAN IP of your workstation>}"
-: "${EMAIL:?Set EMAIL=you@example.com (for Let's Encrypt notices)}"
+: "${EMAIL:?Set EMAIL=you@example.com (for ACME / SSL expiry notices)}"
 WEB_PORT="${WEB_PORT:-3001}"
 API_PORT="${API_PORT:-8001}"
 LEGACY_DOMAIN="${LEGACY_DOMAIN:-}"
@@ -68,6 +68,21 @@ chown -R www-data:www-data /var/cache/nginx/memento_media 2>/dev/null || true
 cat > /etc/nginx/sites-available/${DOMAIN} <<NGINX
 proxy_cache_path /var/cache/nginx/memento_media levels=1:2 keys_zone=memento_media_cache:20m max_size=20g inactive=7d use_temp_path=off;
 
+map \$http_upgrade \$connection_upgrade {
+    default upgrade;
+    ""      "";
+}
+
+upstream memento_web {
+    server ${BACKEND_IP}:${WEB_PORT};
+    keepalive 64;
+}
+
+upstream memento_api {
+    server ${BACKEND_IP}:${API_PORT};
+    keepalive 64;
+}
+
 server {
     listen 80;
     server_name ${DOMAIN};
@@ -75,7 +90,7 @@ server {
 }
 
 server {
-    listen 443 ssl;
+    listen 443 ssl http2;
     server_name ${DOMAIN};
 
     ssl_certificate /etc/letsencrypt/live/${DOMAIN}/fullchain.pem;
@@ -83,12 +98,31 @@ server {
     include /etc/letsencrypt/options-ssl-nginx.conf;
     ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
 
+    gzip on;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_comp_level 5;
+    gzip_min_length 1024;
+    gzip_types text/plain text/css text/xml application/json application/javascript application/xml image/svg+xml;
+
+    # Next.js 不可变哈希静态资源：强缓存 + upstream keepalive 连接池
+    location ^~ /_next/static/ {
+        proxy_pass http://memento_web;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+    }
+
     # Next.js frontend
     location / {
-        proxy_pass http://${BACKEND_IP}:${WEB_PORT};
+        proxy_pass http://memento_web;
         proxy_http_version 1.1;
         proxy_set_header Upgrade \$http_upgrade;
-        proxy_set_header Connection "upgrade";
+        proxy_set_header Connection \$connection_upgrade;
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
@@ -98,8 +132,9 @@ server {
 
     # 针对媒体流与大文件开启 Range 切片缓存加速，减轻公网穿透回源延迟
     location ~* ^/api/devices/.+/files/stream {
-        proxy_pass http://${BACKEND_IP}:${API_PORT};
+        proxy_pass http://memento_api;
         proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
@@ -119,9 +154,9 @@ server {
 
     # 附件上传专用：关闭请求体落盘缓冲（实时流式透传，消除双跳延迟），并放宽收发超时避免慢网报 499/504
     location ^~ /api/media/upload {
-        proxy_pass http://${BACKEND_IP}:${API_PORT};
+        proxy_pass http://memento_api;
         proxy_http_version 1.1;
-        proxy_set_header Connection '';
+        proxy_set_header Connection "";
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
@@ -134,32 +169,76 @@ server {
         client_body_timeout 600s;
     }
 
-    # FastAPI backend
-    location /api/ {
-        proxy_pass http://${BACKEND_IP}:${API_PORT}/api/;
+    # SSE 实时事件、对话流与终端流：独立拆分，关闭缓冲与 gzip，保留 HTTP/1.1 keepalive
+    location ~* ^/api/(events/stream|ask/?\$|ask/conversations/[^/]+/stream|terminal/[^/]+/stream) {
+        proxy_pass http://memento_api;
         proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto \$scheme;
-
-        # SSE support
-        proxy_set_header Connection '';
+        gzip off;
         proxy_buffering off;
         proxy_cache off;
-        chunked_transfer_encoding off;
         proxy_read_timeout 86400;
         proxy_send_timeout 600s;
         client_body_timeout 600s;
     }
 
-    location /health      { proxy_pass http://${BACKEND_IP}:${API_PORT}/health; }
-    location /docs        { proxy_pass http://${BACKEND_IP}:${API_PORT}/docs; }
-    location /openapi.json { proxy_pass http://${BACKEND_IP}:${API_PORT}/openapi.json; }
+    # WebSocket 设备通道与盲隧道（同时兼容 WS 升级与 SSE 流式转发）
+    location ~* ^/api/(devices/.+/ws|relay/) {
+        proxy_pass http://memento_api;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection \$connection_upgrade;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        gzip off;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 86400;
+        proxy_send_timeout 600s;
+        client_body_timeout 600s;
+    }
+
+    # 普通 API 路由：启用 gzip 压缩与 upstream keepalive 连接池
+    location /api/ {
+        proxy_pass http://memento_api/api/;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+        client_body_timeout 600s;
+    }
+
+    location /health {
+        proxy_pass http://memento_api/health;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+    }
+    location /docs {
+        proxy_pass http://memento_api/docs;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+    }
+    location /openapi.json {
+        proxy_pass http://memento_api/openapi.json;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+    }
 
     # One-click installer bootstrap
     location ^~ /install {
-        proxy_pass http://${BACKEND_IP}:${API_PORT};
+        proxy_pass http://memento_api;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
@@ -182,7 +261,7 @@ server {
 }
 
 server {
-    listen 443 ssl;
+    listen 443 ssl http2;
     server_name ${LEGACY_DOMAIN};
     ssl_certificate /etc/letsencrypt/live/${LEGACY_DOMAIN}/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/${LEGACY_DOMAIN}/privkey.pem;

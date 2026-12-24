@@ -5,11 +5,15 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { api, ConversationMessage } from "@/lib/api-client";
 import { useI18n, fmt } from "@/lib/i18n";
-import MarkdownViewer from "./MarkdownViewer";
 import { Icon } from "@/components/aurora/Icon";
 import { stripHallucinatedSystemMessages } from "@/lib/ask/turns";
 import { MediaInspectorProvider, useMediaInspector } from "./MediaInspectorContext";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
+
+const MarkdownViewer = dynamic(() => import("./MarkdownViewer"), {
+  ssr: false,
+  loading: () => <div className="aurora-skeleton h-4 w-3/4 rounded" aria-hidden="true" />,
+});
 
 const MediaInspectorPanel = dynamic(
   () => import("./MediaInspectorPanel").then((m) => m.MediaInspectorPanel),

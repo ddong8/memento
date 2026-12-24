@@ -32,6 +32,9 @@ contextBridge.exposeInMainWorld("mementoDesktop", {
   consumePendingSnapshot: () => ipcRenderer.invoke("desktop:consume-pending-snapshot"),
   notify: (options: { title: string; body: string; url?: string }) =>
     ipcRenderer.invoke("app:notify", options),
+  reportSseState: (connected: boolean) => ipcRenderer.send("desktop:sse-state", connected === true),
+  forwardNotification: (payload: Record<string, unknown>) =>
+    ipcRenderer.send("desktop:forward-notification", payload),
   openExternal: (url: string) => ipcRenderer.invoke("shell:open-external", url),
   openPath: (path: string) => ipcRenderer.invoke("shell:open-path", path),
   showItemInFolder: (path: string) => ipcRenderer.invoke("shell:show-item-in-folder", path),

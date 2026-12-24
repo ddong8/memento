@@ -141,9 +141,33 @@ export function resetLiveEvents(): void {
   stopLiveEvents();
 }
 
+function reportDesktopSseState(value: boolean): void {
+  if (typeof window === "undefined") return;
+  const fn = window.mementoDesktop?.reportSseState;
+  if (typeof fn !== "function") return;
+  try {
+    void fn(value);
+  } catch (err) {
+    logWebDiagIfUnexpected("live-events:setConnected:desktop-bridge", err);
+  }
+}
+
+function forwardDesktopNotification(event: LiveEvent): void {
+  if (typeof window === "undefined") return;
+  const fn = window.mementoDesktop?.forwardNotification;
+  if (typeof fn !== "function") return;
+  if (!event.data || typeof event.data !== "object") return;
+  try {
+    void fn(event.data);
+  } catch (err) {
+    logWebDiagIfUnexpected("live-events:dispatch:desktop-notification", err);
+  }
+}
+
 function setConnected(value: boolean): void {
   if (connected === value) return;
   connected = value;
+  reportDesktopSseState(value);
   if (typeof window !== "undefined" && typeof window.ReactNativeWebView?.postMessage === "function") {
     try {
       window.ReactNativeWebView.postMessage(JSON.stringify({ type: "sse_status", connected: value }));
@@ -195,6 +219,8 @@ function dispatch(event: LiveEvent): void {
     invalidateApiCache("/api/devices");
     invalidateApiCache("/api/projects");
     invalidateApiCache("/api/tools");
+  } else if (event.type === "notification") {
+    forwardDesktopNotification(event);
   }
   const set = handlers.get(event.type);
   if (!set) return;
@@ -300,6 +326,11 @@ function ensureStarted(): void {
     }
     reconnectSoon(0);
   };
+  const onPageUnload = () => {
+    if (connected) {
+      reportDesktopSseState(false);
+    }
+  };
   document.addEventListener("visibilitychange", onPassiveWake);
   window.addEventListener("online", onPassiveWake);
   window.addEventListener("focus", onPassiveWake);
@@ -307,6 +338,8 @@ function ensureStarted(): void {
   window.addEventListener("memento_app_active", onAppResumeWake);
   window.addEventListener("memento_wake_stream", onRouteWake);
   window.addEventListener("memento_api_base_changed", onApiBaseChanged);
+  window.addEventListener("pagehide", onPageUnload);
+  window.addEventListener("beforeunload", onPageUnload);
   void connect();
 }
 

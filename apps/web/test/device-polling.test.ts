@@ -68,6 +68,14 @@ vi.mock("@/lib/native-notify", () => ({
   sendLocalNotification: vi.fn(),
 }));
 
+vi.mock("@/lib/auth-context", () => ({
+  useAuth: () => ({
+    user: { id: "u1", email: "a@b.com", name: "Ada", role: "owner", status: "active" },
+    token: "tok-poll",
+    loading: false,
+  }),
+}));
+
 import {
   createDeviceWarmupGuard,
   FAST_POLL_MS,
@@ -76,6 +84,7 @@ import {
   type PolledDevice,
 } from "../src/lib/ask/device-polling";
 import { clearAllAskCaches } from "../src/lib/ask/cache";
+import { DeviceProvider } from "../src/lib/device-context";
 import AskPage from "../src/app/ask/page";
 import { DevicesView } from "../src/components/devices/DevicesView";
 import Sidebar from "../src/components/layout/Sidebar";
@@ -347,14 +356,24 @@ describe("ask page device polling", () => {
       });
       expect(getDevicesFreshMock.mock.calls.length).toBeGreaterThan(initialFreshCalls);
 
-      // 3) Sidebar subscribes to device wakeups and refreshes via getDevicesFresh
+      // 3) DeviceProvider subscribes to device wakeups and refreshes via getDevicesFresh; Sidebar consumes useDevice()
+      getDevicesMock.mockClear();
       getDevicesFreshMock.mockClear();
       await act(async () => {
-        root.render(React.createElement(Sidebar, { open: true, onClose: vi.fn() }));
+        root.render(
+          React.createElement(
+            DeviceProvider,
+            null,
+            React.createElement(Sidebar, { open: true, onClose: vi.fn() }),
+          ),
+        );
       });
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
       });
+      // Mount triggers DeviceProvider's single getDevices() (not an extra duplicate Sidebar getDevicesFresh)
+      expect(getDevicesMock).toHaveBeenCalledTimes(1);
+      expect(getDevicesFreshMock).toHaveBeenCalledTimes(0);
       const sidebarCallsBefore = getDevicesFreshMock.mock.calls.length;
       await act(async () => {
         window.dispatchEvent(new Event("memento_app_active"));

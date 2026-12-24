@@ -18,6 +18,12 @@ export {
   getSyncTranslations,
   loadTranslations,
   resetLocaleCacheForTests,
+  namespacesForPathname,
+  loadI18nNamespace,
+  getLoadedNamespaceSlice,
+  preloadI18nNamespacesForPath,
+  requestI18nNamespace,
+  type LazyI18nNamespace,
 } from "./loader";
 export {
   I18nProvider,

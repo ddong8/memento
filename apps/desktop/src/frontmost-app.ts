@@ -264,8 +264,16 @@ export class WindowsFrontmostAppWatcher {
   }
 }
 
+interface MacFrontmostAsnCacheEntry {
+  asn: string;
+  name: string;
+  bundleId: string;
+  resolvedAppName: string | null;
+}
+
 let windowsWatcher: WindowsFrontmostAppWatcher | null = null;
 let macLsappinfoUnavailableUntil = 0;
+let macLastFrontmostAsn: MacFrontmostAsnCacheEntry | null = null;
 let linuxXpropUnavailableUntil = 0;
 let linuxXdotoolUnavailableUntil = 0;
 let linuxProbeUnavailableUntil = 0;
@@ -279,6 +287,7 @@ export function disposeFrontmostAppWatcher(): void {
 
 export function resetFrontmostAppProbeStateForTests(): void {
   macLsappinfoUnavailableUntil = 0;
+  macLastFrontmostAsn = null;
   linuxXpropUnavailableUntil = 0;
   linuxXdotoolUnavailableUntil = 0;
   linuxProbeUnavailableUntil = 0;
@@ -364,10 +373,16 @@ export async function getFrontmostAppName(
       const { stdout: asnOut } = await runExec("lsappinfo", ["front"], { timeout: 2_000 });
       const asn = (asnOut || "").trim();
       if (!asn || asn === "[ NULL ]") return null;
+      if (macLastFrontmostAsn && macLastFrontmostAsn.asn === asn) {
+        return macLastFrontmostAsn.resolvedAppName;
+      }
       const { stdout: infoOut } = await runExec("lsappinfo", ["info", "-only", "name,bundleID", asn], { timeout: 2_000 });
       const { name, bundleId } = parseMacLsappinfoOutput(infoOut || "");
-      return resolveMacFrontmostAppName(name, bundleId);
+      const resolvedAppName = resolveMacFrontmostAppName(name, bundleId);
+      macLastFrontmostAsn = { asn, name, bundleId, resolvedAppName };
+      return resolvedAppName;
     } catch {
+      macLastFrontmostAsn = null;
       macLsappinfoUnavailableUntil = now() + FRONTMOST_UNAVAILABLE_BACKOFF_MS;
       return null;
     }

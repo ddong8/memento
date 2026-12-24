@@ -19,7 +19,7 @@ export const PROMO_VIDEO_SOURCES = [
   PROMO_VIDEO_CDN_URL,
   PROMO_VIDEO_FALLBACK,
 ] as const;
-export const PROMO_POSTER_PATH = "/promo-poster.jpg";
+export const PROMO_POSTER_PATH = "/promo-poster.webp";
 export const PROMO_DURATION_SEC = 208;
 const STARTUP_FALLBACK_TIMEOUT_MS = 10_000;
 

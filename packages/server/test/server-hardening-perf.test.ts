@@ -165,9 +165,10 @@ describe("P0/P1 Server Security, Streaming, Concurrency, Multi-Replica & Storage
       lastHeartbeat: new Date().toISOString(),
       collectorVersion: "1.0.200",
     };
+    // Collector token L1 cache hits on the 2nd request for the same token/Db, so only 1 user lookup runs per token.
     const appCrossTenant = createApp({
       settings,
-      db: makeQueueDb([[bob], [aliceMachine], [bob], [aliceMachine]]),
+      db: makeQueueDb([[bob], [aliceMachine], [aliceMachine]]),
       redis: () => null,
     });
     const crossGet = await appCrossTenant.request("/api/devices/commands", {
@@ -184,7 +185,7 @@ describe("P0/P1 Server Security, Streaming, Concurrency, Multi-Replica & Storage
     const queuedId = await enqueueCommand("dev-alice", "resync");
     const appOwn = createApp({
       settings,
-      db: makeQueueDb([[alice], [aliceMachine], [alice], [aliceMachine]]),
+      db: makeQueueDb([[alice], [aliceMachine], [aliceMachine]]),
       redis: () => null,
     });
     const ownGet = await appOwn.request("/api/devices/commands", {

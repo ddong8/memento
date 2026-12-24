@@ -8,7 +8,16 @@ import { fileURLToPath } from "node:url";
 import { homeDir } from "./config.js";
 import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { getAntigravityWorkspaces } from "./antigravity.js";
-import { findKiroDb, findOpenCodeDb, readCopilotWorkspaceCwd, readGeminiProjectRoot, readKiroSessions, readOpenCodeSessions } from "./acp-sync.js";
+import {
+  findKiroDb,
+  findOpenCodeDb,
+  readCopilotWorkspaceCwd,
+  readGeminiProjectRoot,
+  readKiroDirectories,
+  readKiroSessions,
+  readOpenCodeDirectories,
+  readOpenCodeSessions,
+} from "./acp-sync.js";
 import { workbuddyCliDir } from "./workbuddy.js";
 
 /** A project found inside an AI tool's data directory. */
@@ -384,30 +393,184 @@ export async function scanStateVscdbStream(
   }
 }
 
+const VSCDB_WORKSPACE_KEYS = [
+  "history.recentlyOpenedPathsList",
+  "storage.openedPathsList",
+  "workspaces.recentlyOpenedPathsList",
+  "backupWorkspaces",
+  "profileAssociations",
+] as const;
+
+const MAX_VSC_STAT_CANDIDATES = 500;
+const VSC_STAT_CONCURRENCY = 16;
+const NON_WORKSPACE_EXT_RE =
+  /\.(?:json|ya?ml|py|md|tsx|jsx|mjs|cjs|css|scss|less|html?|svg|png|jpe?g|gif|webp|ico|wasm|node|dylib|dll|exe|zip|tar|gz|pdf|txt|log|lock|toml|sql|sqlite3?|vscdb|jsonl|csv|xml|map|vsix|code-workspace|pb|pbtxt|woff2?|ttf|otf|mp4|mp3|wav)$/;
+
+interface VscdbSqliteRo {
+  prepare: (sql: string) => {
+    all: (...args: unknown[]) => Record<string, unknown>[];
+    get: (...args: unknown[]) => Record<string, unknown> | undefined;
+  };
+  exec: (sql: string) => void;
+  close: () => void;
+}
+
+function collectWorkspaceUrisFromJson(node: unknown, out: string[], seen: Set<string>, depth = 0): void {
+  if (depth > 8 || node === null || node === undefined) return;
+  const push = (val: unknown) => {
+    if (typeof val !== "string") return;
+    const trimmed = val.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    out.push(trimmed);
+  };
+  if (typeof node === "string") {
+    if (node.startsWith("file://") || node.startsWith("/") || /^[a-zA-Z]:[\\/]/.test(node)) {
+      push(node);
+    }
+    return;
+  }
+  if (Array.isArray(node)) {
+    for (const item of node) collectWorkspaceUrisFromJson(item, out, seen, depth + 1);
+    return;
+  }
+  if (typeof node === "object") {
+    for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+      if (k === "fileUri" || k === "file" || k === "files" || k === "files2" || k === "configPath") continue;
+      if ((k === "folderUri" || k === "folder" || k === "uri" || k === "path") && typeof v === "string") {
+        push(v);
+        continue;
+      }
+      if (k === "workspaces" && v && typeof v === "object" && !Array.isArray(v)) {
+        for (const wsKey of Object.keys(v as Record<string, unknown>)) push(wsKey);
+        continue;
+      }
+      if (v && typeof v === "object") {
+        collectWorkspaceUrisFromJson(v, out, seen, depth + 1);
+      }
+    }
+  }
+}
+
+function collectWorkspaceUrisFromValue(text: string, out: string[], seen: Set<string>): void {
+  const trimmed = text.trim();
+  if (!trimmed) return;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    collectWorkspaceUrisFromJson(parsed, out, seen);
+    return;
+  } catch {
+    // Non-JSON payload: fall back to targeted URI matching on this row value only.
+  }
+  const push = (candidate: string) => {
+    if (!candidate || seen.has(candidate)) return;
+    seen.add(candidate);
+    out.push(candidate);
+  };
+  for (const m of trimmed.matchAll(/"folderUri"\s*:\s*"([^"]+)"/g)) {
+    if (m[1]) push(m[1]);
+  }
+  for (const m of trimmed.matchAll(/file:\/\/\/[^"'`<>\r\n\x00-\x1f\\]+/g)) {
+    const candidate = m[0].replace(/[\]},);]+$/, "");
+    if (candidate.length > 8) push(candidate);
+  }
+}
+
+/**
+ * Reads known workspace keys directly from a VS Code / Cursor / Windsurf / Antigravity `state.vscdb`
+ * via read-only `node:sqlite` (`ItemTable` primary key lookup) without scanning the entire file.
+ * Returns `null` when SQLite is unavailable or cannot query `ItemTable`, signaling stream fallback.
+ */
+export function readVscdbWorkspaceUris(dbPath: string): string[] | null {
+  if (!existsSync(dbPath)) return null;
+  let db: VscdbSqliteRo | null = null;
+  try {
+    const sqlite = (
+      process as unknown as {
+        getBuiltinModule?: (id: string) => {
+          DatabaseSync?: new (path: string, opts?: { readOnly?: boolean }) => VscdbSqliteRo;
+        };
+      }
+    ).getBuiltinModule?.("node:sqlite");
+    if (!sqlite?.DatabaseSync) return null;
+    db = new sqlite.DatabaseSync(dbPath, { readOnly: true });
+    try {
+      db.exec("PRAGMA busy_timeout = 1000");
+    } catch (err) {
+      logDaemonDiagIfUnexpected("discovery.vscode.sqliteBusyTimeout", err, { dbPath });
+    }
+    const hasTable = db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='ItemTable'").get();
+    if (!hasTable) return null;
+    const placeholders = VSCDB_WORKSPACE_KEYS.map(() => "?").join(", ");
+    const rows = db.prepare(`SELECT key, value FROM ItemTable WHERE key IN (${placeholders})`).all(...VSCDB_WORKSPACE_KEYS);
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const rawVal = row.value;
+      const text =
+        typeof rawVal === "string"
+          ? rawVal
+          : rawVal instanceof Uint8Array
+            ? Buffer.from(rawVal).toString("utf8")
+            : "";
+      if (text) collectWorkspaceUrisFromValue(text, out, seen);
+    }
+    return out;
+  } catch {
+    return null;
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // ignore close errors on invalid/non-sqlite files
+    }
+  }
+}
+
+async function filterExistingDirs(candidates: readonly string[], concurrency = VSC_STAT_CONCURRENCY): Promise<string[]> {
+  if (candidates.length === 0) return [];
+  const keep = new Array<boolean>(candidates.length).fill(false);
+  let cursor = 0;
+  const workers = Math.min(concurrency, candidates.length);
+  await Promise.all(
+    Array.from({ length: workers }, async () => {
+      for (;;) {
+        const idx = cursor++;
+        if (idx >= candidates.length) return;
+        try {
+          keep[idx] = (await stat(candidates[idx]!)).isDirectory();
+        } catch {
+          keep[idx] = false;
+        }
+      }
+    }),
+  );
+  const out: string[] = [];
+  for (let i = 0; i < candidates.length; i++) {
+    if (keep[i]) out.push(candidates[i]!);
+  }
+  return out;
+}
+
 /** Workspace folders a VS Code style app (Antigravity, Cursor, Windsurf) remembers. */
 export async function extractVscWorkspaces(globalStorage: string, platform: NodeJS.Platform = process.platform): Promise<string[]> {
-  const paths: string[] = [];
-  const seen = new Set<string>();
-  const add = (rawUri: string) => {
+  const candidates: string[] = [];
+  const seenCandidates = new Set<string>();
+  const addCandidate = (rawUri: string) => {
+    if (seenCandidates.size >= MAX_VSC_STAT_CANDIDATES) return;
     const cleaned = cleanPath(rawUri, platform);
-    if (!cleaned || !isVolumeMounted(cleaned, platform) || isInvalidProjectName(basename(cleaned))) return;
+    if (!cleaned || seenCandidates.has(cleaned)) return;
+    if (!isVolumeMounted(cleaned, platform) || isInvalidProjectName(basename(cleaned))) return;
     const lower = cleaned.toLowerCase();
     if (
       lower.includes("/.gemini/antigravity/playground/") ||
       lower.includes("\\.gemini\\antigravity\\playground\\") ||
-      /\.(json|ya?ml|py|md)$/.test(lower)
+      NON_WORKSPACE_EXT_RE.test(lower)
     ) {
       return;
     }
-    try {
-      if (!statSync(cleaned).isDirectory()) return;
-    } catch {
-      return;
-    }
-    if (!seen.has(cleaned)) {
-      seen.add(cleaned);
-      paths.push(cleaned);
-    }
+    seenCandidates.add(cleaned);
+    candidates.push(cleaned);
   };
 
   try {
@@ -416,21 +579,26 @@ export async function extractVscWorkspaces(globalStorage: string, platform: Node
       backupWorkspaces?: { folders?: Array<{ folderUri?: unknown }> };
       profileAssociations?: { workspaces?: Record<string, unknown> };
     };
-    for (const f of data.backupWorkspaces?.folders ?? []) if (f?.folderUri) add(String(f.folderUri));
-    for (const k of Object.keys(data.profileAssociations?.workspaces ?? {})) add(k);
-    for (const m of raw.matchAll(/"(?:folderUri|path)"\s*:\s*"([^"]+)"/g)) if (m[1]) add(m[1]);
+    for (const f of data.backupWorkspaces?.folders ?? []) if (f?.folderUri) addCandidate(String(f.folderUri));
+    for (const k of Object.keys(data.profileAssociations?.workspaces ?? {})) addCandidate(k);
+    for (const m of raw.matchAll(/"(?:folderUri|path)"\s*:\s*"([^"]+)"/g)) if (m[1]) addCandidate(m[1]);
   } catch (err) {
     logDaemonDiagIfUnexpected("discovery.vscode.storageJson", err);
   }
   const dbPath = join(globalStorage, "state.vscdb");
   if (existsSync(dbPath)) {
-    try {
-      await vscdbScanLimit(() => scanStateVscdbStream(dbPath, add));
-    } catch (err) {
-      logDaemonDiagIfUnexpected("discovery.vscode.stateDb", err);
+    const sqlUris = readVscdbWorkspaceUris(dbPath);
+    if (sqlUris && sqlUris.length > 0) {
+      for (const uri of sqlUris) addCandidate(uri);
+    } else {
+      try {
+        await vscdbScanLimit(() => scanStateVscdbStream(dbPath, addCandidate));
+      } catch (err) {
+        logDaemonDiagIfUnexpected("discovery.vscode.stateDb", err);
+      }
     }
   }
-  return paths;
+  return filterExistingDirs(candidates);
 }
 
 async function vscTool(
@@ -610,9 +778,10 @@ export async function discoverOpenCode(env = defaultEnv()): Promise<DiscoveredTo
   if (!dbPath) return null;
   const projects: DiscoveredProject[] = [];
   const seen = new Set<string>();
-  for (const s of readOpenCodeSessions(dbPath)) {
-    if (!s.cwd) continue;
-    const clean = cleanPath(s.cwd, env.platform);
+  const dirs = readOpenCodeDirectories(dbPath);
+  const rawCwds = dirs !== null ? dirs : readOpenCodeSessions(dbPath).map((s) => s.cwd).filter((c): c is string => Boolean(c));
+  for (const cwd of rawCwds) {
+    const clean = cleanPath(cwd, env.platform);
     const name = basename(clean);
     if (clean && isVolumeMounted(clean, env.platform) && !seen.has(clean) && !isInvalidProjectName(name)) {
       seen.add(clean);
@@ -627,9 +796,10 @@ export async function discoverKiroCli(env = defaultEnv()): Promise<DiscoveredToo
   if (!dbPath) return null;
   const projects: DiscoveredProject[] = [];
   const seen = new Set<string>();
-  for (const s of readKiroSessions(dbPath)) {
-    if (!s.cwd) continue;
-    const clean = cleanPath(s.cwd, env.platform);
+  const dirs = readKiroDirectories(dbPath);
+  const rawCwds = dirs !== null ? dirs : readKiroSessions(dbPath).map((s) => s.cwd).filter((c): c is string => Boolean(c));
+  for (const cwd of rawCwds) {
+    const clean = cleanPath(cwd, env.platform);
     const name = basename(clean);
     if (clean && isVolumeMounted(clean, env.platform) && !seen.has(clean) && !isInvalidProjectName(name)) {
       seen.add(clean);

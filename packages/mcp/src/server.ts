@@ -528,8 +528,7 @@ export function createServer(remote: RemoteClient, version = PACKAGE_VERSION, op
           if (tool.categories && typeof tool.categories === "object" && !Array.isArray(tool.categories)) {
             const cats = tool.categories as Record<string, unknown>;
             const catCount = cats[category];
-            if (typeof catCount === "number") return catCount > 0;
-            if (Object.keys(cats).length > 0 && !(category in cats)) return false;
+            return typeof catCount === "number" ? catCount > 0 : false;
           }
           return true;
         });

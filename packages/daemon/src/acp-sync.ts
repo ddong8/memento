@@ -139,9 +139,44 @@ export function findOpenCodeDb(
 }
 
 /**
+ * Lightweight read-only query of distinct non-empty session directories in OpenCode's SQLite DB.
+ * Returns `null` when `node:sqlite` is unavailable or the DB cannot be queried, allowing callers to fall back.
+ */
+export function readOpenCodeDirectories(dbPath: string): string[] | null {
+  const db = openReadOnlySqlite(dbPath);
+  if (!db) return null;
+  try {
+    const tables = tableSet(db);
+    const sessionTbl = tables.has("session") ? "session" : tables.has("session_v2") ? "session_v2" : null;
+    if (!sessionTbl) return [];
+    const sCols = columnSet(db, sessionTbl);
+    const dirCol = sCols.has("directory") ? "directory" : sCols.has("cwd") ? "cwd" : null;
+    if (!dirCol) return [];
+    const rows = db
+      .prepare(`SELECT DISTINCT ${dirCol} AS directory FROM ${sessionTbl} WHERE ${dirCol} IS NOT NULL AND ${dirCol} != '' LIMIT 500`)
+      .all();
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const r of rows) {
+      const dir = typeof r.directory === "string" ? r.directory.trim() : "";
+      if (dir && !seen.has(dir)) {
+        seen.add(dir);
+        out.push(dir);
+      }
+    }
+    return out;
+  } catch (err) {
+    logDaemonDiagIfUnexpected("acp-sync.readOpenCodeDirectories", err, { dbPath });
+    return null;
+  } finally {
+    db.close();
+  }
+}
+
+/**
  * Reads non-empty sessions from OpenCode's SQLite DB (`opencode.db`, read-only).
  * When `knownUpdatedMs` is supplied (`sessionId -> updatedMs`), unchanged sessions are skipped
- * before issuing N+1 message/part child queries and JSON parsing.
+ * before issuing child queries and JSON parsing.
  */
 export function readOpenCodeSessions(dbPath: string, knownUpdatedMs?: ReadonlyMap<string, number>): ExtractedAcpSession[] {
   const db = openReadOnlySqlite(dbPath);
@@ -176,6 +211,7 @@ export function readOpenCodeSessions(dbPath: string, knownUpdatedMs?: ReadonlyMa
 
     const mSessCol = mCols.has("session_id") ? "session_id" : null;
     if (!mSessCol) return [];
+    const mIdCol = mCols.has("id") ? "id" : "rowid";
     const mDataCol = mCols.has("data") ? "data" : null;
     const mRoleCol = mCols.has("role") ? "role" : null;
     const mContentCol = mCols.has("content") ? "content" : null;
@@ -191,21 +227,35 @@ export function readOpenCodeSessions(dbPath: string, knownUpdatedMs?: ReadonlyMa
       `SELECT ${selectMsg} FROM ${messageTbl} WHERE ${mSessCol} = ? ORDER BY ${mCrtCol ?? "rowid"} ASC, rowid ASC`,
     );
 
-    let partStmt: ReturnType<SqliteDbLike["prepare"]> | null = null;
+    let sessionPartStmt: ReturnType<SqliteDbLike["prepare"]> | null = null;
     if (partTbl && pCols.has("message_id")) {
       const pDataCol = pCols.has("data") ? "data" : null;
       const pTypeCol = pCols.has("type") ? "type" : null;
       const pTextCol = pCols.has("text") ? "text" : pCols.has("content") ? "content" : null;
       const pCrtCol = pCols.has("time_created") ? "time_created" : pCols.has("created_at") ? "created_at" : null;
-      const selectPart = [
-        pDataCol ? `${pDataCol} AS data` : "NULL AS data",
-        pTypeCol ? `${pTypeCol} AS type` : "NULL AS type",
-        pTextCol ? `${pTextCol} AS text` : "NULL AS text",
-        pCrtCol ? `${pCrtCol} AS created_at` : "0 AS created_at",
-      ].join(", ");
-      partStmt = db.prepare(
-        `SELECT ${selectPart} FROM ${partTbl} WHERE message_id = ? ORDER BY ${pCrtCol ?? "rowid"} ASC, rowid ASC`,
-      );
+      if (pCols.has("session_id")) {
+        const selectPart = [
+          "message_id AS message_id",
+          pDataCol ? `${pDataCol} AS data` : "NULL AS data",
+          pTypeCol ? `${pTypeCol} AS type` : "NULL AS type",
+          pTextCol ? `${pTextCol} AS text` : "NULL AS text",
+          pCrtCol ? `${pCrtCol} AS created_at` : "0 AS created_at",
+        ].join(", ");
+        sessionPartStmt = db.prepare(
+          `SELECT ${selectPart} FROM ${partTbl} WHERE session_id = ? ORDER BY message_id ASC, ${pCrtCol ?? "rowid"} ASC, rowid ASC`,
+        );
+      } else {
+        const selectPart = [
+          "p.message_id AS message_id",
+          pDataCol ? `p.${pDataCol} AS data` : "NULL AS data",
+          pTypeCol ? `p.${pTypeCol} AS type` : "NULL AS type",
+          pTextCol ? `p.${pTextCol} AS text` : "NULL AS text",
+          pCrtCol ? `p.${pCrtCol} AS created_at` : "0 AS created_at",
+        ].join(", ");
+        sessionPartStmt = db.prepare(
+          `SELECT ${selectPart} FROM ${partTbl} p INNER JOIN ${messageTbl} m ON m.${mIdCol} = p.message_id WHERE m.${mSessCol} = ? ORDER BY p.message_id ASC, p.${pCrtCol ?? "rowid"} ASC, p.rowid ASC`,
+        );
+      }
     }
 
     const results: ExtractedAcpSession[] = [];
@@ -217,6 +267,22 @@ export function readOpenCodeSessions(dbPath: string, knownUpdatedMs?: ReadonlyMa
       const cwd = typeof s.directory === "string" && s.directory.trim() ? s.directory.trim() : undefined;
       const rawTitle = typeof s.title === "string" && s.title.trim() ? s.title.trim() : undefined;
       const msgs = msgStmt.all(sid);
+      if (!msgs.length) continue;
+
+      const partsByMsg = new Map<string, Record<string, unknown>[]>();
+      if (sessionPartStmt) {
+        for (const p of sessionPartStmt.all(sid)) {
+          if (p.message_id === null || p.message_id === undefined) continue;
+          const key = String(p.message_id);
+          let bucket = partsByMsg.get(key);
+          if (!bucket) {
+            bucket = [];
+            partsByMsg.set(key, bucket);
+          }
+          bucket.push(p);
+        }
+      }
+
       const lines: string[] = [];
       let derivedTitle = rawTitle;
 
@@ -225,7 +291,7 @@ export function readOpenCodeSessions(dbPath: string, knownUpdatedMs?: ReadonlyMa
         const role = String(m.role ?? mData?.role ?? "").toLowerCase();
         const timeObj = parseJsonSafe(mData?.time);
         const ts = toIsoTimestamp(timeObj?.created ?? m.created_at ?? mData?.created_at);
-        const parts = partStmt ? partStmt.all(m.id) : [];
+        const parts = m.id !== null && m.id !== undefined ? (partsByMsg.get(String(m.id)) ?? []) : [];
 
         if (parts.length > 0) {
           for (const p of parts) {
@@ -366,6 +432,68 @@ function extractKiroAssistantEntries(asstEntry: Record<string, unknown>, ts: str
   }
   if (typeof asstEntry.content === "string" && asstEntry.content.trim()) {
     out.push(JSON.stringify({ type: "assistant", role: "assistant", content: asstEntry.content.trim(), timestamp: ts }));
+  }
+}
+
+/**
+ * Lightweight read-only query of distinct non-empty workspace directories in Kiro CLI's SQLite DB.
+ * Avoids reading and parsing full conversation `value` JSON blobs when the directory column (`key`) is present.
+ * Returns `null` when `node:sqlite` is unavailable or the DB cannot be queried.
+ */
+export function readKiroDirectories(dbPath: string): string[] | null {
+  const db = openReadOnlySqlite(dbPath);
+  if (!db) return null;
+  try {
+    const tables = tableSet(db);
+    const tbl = tables.has("conversations_v2") ? "conversations_v2" : tables.has("conversations") ? "conversations" : null;
+    if (!tbl) return [];
+    const cols = columnSet(db, tbl);
+    const dirCol = cols.has("key")
+      ? "key"
+      : cols.has("workspace_path")
+        ? "workspace_path"
+        : cols.has("directory")
+          ? "directory"
+          : cols.has("cwd")
+            ? "cwd"
+            : null;
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const addRows = (rows: Record<string, unknown>[]) => {
+      for (const r of rows) {
+        const dir = typeof r.directory === "string" ? r.directory.trim() : "";
+        if (dir && !seen.has(dir)) {
+          seen.add(dir);
+          out.push(dir);
+        }
+      }
+    };
+    if (dirCol) {
+      addRows(
+        db
+          .prepare(`SELECT DISTINCT ${dirCol} AS directory FROM ${tbl} WHERE ${dirCol} IS NOT NULL AND ${dirCol} != '' LIMIT 500`)
+          .all(),
+      );
+    }
+    if (out.length === 0 && cols.has("value")) {
+      try {
+        addRows(
+          db
+            .prepare(
+              `SELECT DISTINCT json_extract(value, '$.workspace_path') AS directory FROM ${tbl} WHERE value IS NOT NULL AND json_valid(value) AND json_extract(value, '$.workspace_path') IS NOT NULL AND json_extract(value, '$.workspace_path') != '' LIMIT 500`,
+            )
+            .all(),
+        );
+      } catch (err) {
+        logDaemonDiagIfUnexpected("acp-sync.readKiroDirectories.jsonExtract", err, { dbPath });
+      }
+    }
+    return out;
+  } catch (err) {
+    logDaemonDiagIfUnexpected("acp-sync.readKiroDirectories", err, { dbPath });
+    return null;
+  } finally {
+    db.close();
   }
 }
 

@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { readdirSync, statSync } from "node:fs";
+import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { homeDir } from "../config.js";
@@ -111,6 +111,40 @@ class TrackedMap<K, V> extends Map<K, V> {
   }
 }
 
+const PATH_CHECK_CONCURRENCY = 32;
+
+async function checkPathsExist(
+  paths: readonly string[],
+  known: Map<string, boolean>,
+  concurrency = PATH_CHECK_CONCURRENCY,
+): Promise<void> {
+  const pending: string[] = [];
+  for (const p of paths) {
+    if (!known.has(p)) {
+      known.set(p, false);
+      pending.push(p);
+    }
+  }
+  if (pending.length === 0) return;
+  let cursor = 0;
+  const workers = Math.min(concurrency, pending.length);
+  await Promise.all(
+    Array.from({ length: workers }, async () => {
+      for (;;) {
+        const idx = cursor++;
+        if (idx >= pending.length) return;
+        const p = pending[idx]!;
+        try {
+          await access(p);
+          known.set(p, true);
+        } catch {
+          known.set(p, false);
+        }
+      }
+    }),
+  );
+}
+
 /**
  * Persists incremental byte offsets (`offsets.json`), whole-file modification times (`synced-mtimes.json`),
  * and SQLite ACP sync stamps (`sqlite-synced.json`) with debounced, serialized atomic writes.
@@ -141,19 +175,27 @@ export class WatcherStateStore {
   /** Whether there were offsets to load (none: a first run, or the file was lost). */
   async loadOffsets(): Promise<boolean> {
     let loaded = false;
+    const existsCache = new Map<string, boolean>();
     // The file itself, else what a write that never got renamed in left (written whole, see flushOffsets)
     for (const path of [this.offsetsPath, `${this.offsetsPath}.tmp`]) {
       try {
         const map = JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>;
+        const entries: [string, number][] = [];
+        for (const [k, v] of Object.entries(map)) {
+          if (typeof v === "number") entries.push([k, Math.trunc(v)]);
+        }
+        await checkPathsExist(
+          entries.map(([k]) => k),
+          existsCache,
+        );
         this.offsets.clear();
         let pruned = 0;
-        for (const [k, v] of Object.entries(map)) {
-          if (typeof v !== "number") continue;
-          if (!existsSync(k)) {
+        for (const [k, v] of entries) {
+          if (!existsCache.get(k)) {
             pruned++;
             continue;
           }
-          this.offsets.set(k, Math.trunc(v));
+          this.offsets.set(k, v);
         }
         this.offsetsDirty = pruned > 0;
         loaded = true;
@@ -164,9 +206,19 @@ export class WatcherStateStore {
     }
     try {
       const map = JSON.parse(await readFile(this.mtimesPath, "utf8")) as Record<string, unknown>;
+      const entries: [string, number][] = [];
+      for (const [k, v] of Object.entries(map)) {
+        if (typeof v === "number") entries.push([k, v]);
+      }
+      await checkPathsExist(
+        entries.map(([k]) => k),
+        existsCache,
+      );
       this.mtimes.clear();
       // A file since deleted is dropped (with the next save)
-      for (const [k, v] of Object.entries(map)) if (typeof v === "number" && existsSync(k)) this.mtimes.set(k, v);
+      for (const [k, v] of entries) {
+        if (existsCache.get(k)) this.mtimes.set(k, v);
+      }
     } catch (err) {
       logDaemonDiagIfUnexpected("watcher.loadMtimes", err);
     }

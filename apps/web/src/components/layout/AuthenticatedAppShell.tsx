@@ -13,9 +13,11 @@ import { PluginProvider } from "@/lib/plugins-context";
 import { DeviceProvider, useDevice } from "@/lib/device-context";
 import { I18nProvider } from "@/lib/i18n/provider";
 import { useI18n } from "@/lib/i18n";
-import zhCN from "@/lib/i18n/zh-CN";
+import zhCNCore, { zhCNCoreRaw } from "@/lib/i18n/zh-CN-core";
 import type { Locale } from "@/lib/i18n/types";
 import { SidebarProvider, useSidebar } from "@/lib/sidebar-context";
+import Sidebar from "@/components/layout/Sidebar";
+import Header from "@/components/layout/Header";
 import RouteKeepAlive from "@/components/layout/RouteKeepAlive";
 import { GlobalDialogHost } from "@/components/ui/ConfirmDialog";
 import { ErrorBoundary } from "@/components/aurora/ErrorBoundary";
@@ -23,8 +25,6 @@ import { Icon } from "@/components/aurora/Icon";
 
 const CommandPalette = dynamic(() => import("@/components/CommandPalette"), { ssr: false });
 const MobileConnectModal = dynamic(() => import("@/components/server/MobileConnectModal"), { ssr: false });
-const Sidebar = dynamic(() => import("@/components/layout/Sidebar"), { ssr: false });
-const Header = dynamic(() => import("@/components/layout/Header"), { ssr: false });
 const ActiveRunsMonitor = dynamic(() => import("@/components/agent/ActiveRunsMonitor"), { ssr: false });
 const AgentQuotaPopover = dynamic(
   () => import("@/components/quota/AgentQuotaPopover").then((m) => m.AgentQuotaPopover),
@@ -269,8 +269,16 @@ export default function AuthenticatedAppShell({
   onLocaleChange,
   children,
 }: AuthenticatedAppShellProps) {
+  const pathname = usePathname();
   return (
-    <I18nProvider locale={locale} onLocaleChange={onLocaleChange} initialTranslations={zhCN}>
+    <I18nProvider
+      locale={locale}
+      onLocaleChange={onLocaleChange}
+      initialTranslations={zhCNCore}
+      coreBaseTranslations={zhCNCoreRaw as unknown as Record<string, unknown>}
+      lazyNamespaces
+      pathname={pathname}
+    >
       <PluginProvider>
         <SidebarProvider>
           <DeviceProvider>

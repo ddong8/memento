@@ -96,6 +96,7 @@ services:
       MEMENTO_S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
       MEMENTO_PORT: "8000"
       MEMENTO_ENABLE_SCHEDULER: "true"
+      NODE_OPTIONS: "--max-old-space-size=1536"
     command: ["node", "--enable-source-maps", "dist/main.mjs"]
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
@@ -107,6 +108,8 @@ services:
   web:
     image: ${MEMENTO_WEB_IMAGE:-ghcr.io/ddong8/memento-web}:${MEMENTO_WEB_TAG:?先运行 ./memento.sh init}
     restart: unless-stopped
+    environment:
+      NODE_OPTIONS: "--max-old-space-size=512"
     depends_on:
       - api
 

@@ -37,6 +37,7 @@ import { formatPrometheusMetrics, metrics, queryMetricsHistory } from "../servic
 import { wsManager } from "../services/ws-manager";
 import { cleanupConversationMedia } from "../services/storage";
 import { getSystemSettingsView, updateSystemSettings } from "../services/system-settings";
+import { invalidateUserMachineIdsCache } from "../services/visibility";
 import { logServerDiagIfUnexpected } from "../diag-log";
 
 const VALID_ROLES = new Set<string>(["pending", ...USER_ROLES]);
@@ -353,6 +354,7 @@ adminRoutes.delete("/users/:user_id", async (c) => {
   });
 
   noteTokenVersionBump(uid, deleted.tokenVersion + 1);
+  invalidateUserMachineIdsCache(uid);
 
   if (deleted.userConvTurns.length) {
     void Promise.allSettled(deleted.userConvTurns.map((turns) => cleanupConversationMedia(settings, turns, uid, { db }))).catch((diagErr) => { logServerDiagIfUnexpected("admin.top.L347", diagErr); });

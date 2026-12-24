@@ -76,10 +76,14 @@ export async function deliverTask(
     ? { status: "running", dispatchedAt: nowIso }
     : { status: "failed", error: alias ? SEND_FAILED_ERROR : OFFLINE_ERROR, finishedAt: nowIso };
 
-  await db
+  const [updated] = await db
     .update(deviceTasks)
     .set(patch)
-    .where(and(eq(deviceTasks.id, task.id), eq(deviceTasks.status, "queued")));
+    .where(and(eq(deviceTasks.id, task.id), eq(deviceTasks.status, "queued")))
+    .returning();
+  if (updated) {
+    return { sent, task: updated.id ? updated : { ...task, ...updated } };
+  }
 
   const [fresh] = await db.select().from(deviceTasks).where(eq(deviceTasks.id, task.id)).limit(1);
   return { sent, task: fresh ?? { ...task, ...patch } };

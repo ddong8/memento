@@ -1283,6 +1283,40 @@ export function countConversationMessages(rawContent: string, toolId: string): n
   return count;
 }
 
+/** Single-pass parse returning both total message count and the requested `[offset, offset + limit)` page. */
+export function parseConversationPage(
+  rawContent: string,
+  toolId: string,
+  offset = 0,
+  limit = 50,
+): { total: number; messages: NormalizedMessage[] } {
+  if (toolId === "hermes") {
+    const all = parseHermesSession(rawContent, 0, null);
+    return { total: all.length, messages: all.slice(offset, offset + limit) };
+  }
+  if (toolId === "gemini") {
+    const all = parseGeminiSession(rawContent);
+    return { total: all.length, messages: all.slice(offset, offset + limit) };
+  }
+  const messages: NormalizedMessage[] = [];
+  const copies = new DialogueCopies();
+  let total = 0;
+  for (const line of iterJsonObjects(rawContent)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const msg = parseConversationLine(trimmed, toolId);
+    if (!msg) continue;
+    if ((msg.role === "user" || msg.role === "assistant") && copies.repeat(msg.role, msg.rawType, msg.timestamp, msg.content)) {
+      continue;
+    }
+    if (total >= offset && messages.length < limit) {
+      messages.push(msg);
+    }
+    total++;
+  }
+  return { total, messages };
+}
+
 function normalizedToStored(msg: NormalizedMessage): StoredMessage {
   const content = (msg.content || "").replaceAll("\u0000", "");
   const ts = parseTimestamp(msg.timestamp);

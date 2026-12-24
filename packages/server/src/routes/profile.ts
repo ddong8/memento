@@ -51,6 +51,7 @@ import { INJECTION_TARGETS, profileTargets, targetsOff } from "../services/profi
 import { deviceProjects } from "../services/project-placement";
 import { devicePitfalls } from "../services/retrospective-service";
 import { buildUserBlueprint } from "../services/user-blueprint-service";
+import { invalidateUserMachineIdsCache } from "../services/visibility";
 import { respondWithEtag } from "../utils/common";
 import { logServerDiagIfUnexpected } from "../diag-log";
 
@@ -353,7 +354,7 @@ profileRoutes.post("/injection/status", async (c) => {
     ...kept,
   };
   await deps.db.update(machines).set({ profileStatus: withoutNul(nextStatus) }).where(eq(machines.id, machine.id));
-  await bustUserProfileCache(deps, user.id);
+  await cacheDeletePrefix(deps.redis(), `profile:summary:${user.id}`);
   return c.json({ status: "ok" });
 });
 
@@ -754,6 +755,8 @@ profileRoutes.delete("/account", async (c) => {
   await db.delete(userProfiles).where(eq(userProfiles.userId, uid));
   await db.delete(accessLogs).where(eq(accessLogs.userId, uid));
   await db.delete(users).where(eq(users.id, uid));
+  invalidateUserCache(uid);
+  invalidateUserMachineIdsCache(uid);
 
   if (userConvTurns.length) {
     void Promise.allSettled(userConvTurns.map((turns) => cleanupConversationMedia(settings, turns, uid, { db }))).catch((diagErr) => { logServerDiagIfUnexpected("profile.top.L731", diagErr); });

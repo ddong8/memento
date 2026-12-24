@@ -665,7 +665,7 @@ llmRoutes.put("/retrieval", async (c) => {
           .set({ embeddingStatus: "pending", embeddingNextAt: null })
           .where(and(inArray(documents.machineId, mids), eq(documents.embeddingStatus, "failed")));
       }
-      await embedPendingDocuments(db, settings, 20);
+      await embedPendingDocuments(db, settings, 20, redis);
     })().catch((diagErr) => { logServerDiag("llm.top.L655", diagErr); });
   }
 

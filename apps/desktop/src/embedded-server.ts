@@ -127,6 +127,13 @@ export const PG_LOG_MAX_BYTES = 5 * 1024 * 1024;
 export const MAX_BACKUP_KEEP = 5;
 export const EMBEDDED_CHILD_MAX_OLD_SPACE_MB = 512;
 
+/** Short-step backoff for embedded web/api startup readiness polling: 50ms -> 100ms -> 200ms. */
+export function embeddedReadinessPollDelayMs(attempt: number): number {
+  if (attempt <= 0) return 50;
+  if (attempt === 1) return 100;
+  return 200;
+}
+
 /**
  * Append `--max-old-space-size=<maxMb>` to `NODE_OPTIONS` without clobbering existing flags
  * or overriding a caller-configured `--max-old-space-size` / `--max_old_space_size` setting.
@@ -655,7 +662,7 @@ export class EmbeddedServer {
 
   private async webReady(url: string): Promise<boolean> {
     try {
-      const res = await fetch(`${url}/auth/login`, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(2500) });
+      const res = await fetch(`${url}/build-id`, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(2500) });
       return res.status > 0 && res.status < 500;
     } catch {
       return false;
@@ -1017,8 +1024,9 @@ export class EmbeddedServer {
     if (!this.restartExhausted && (await this.healthy(preferredUrl))) {
       return { ok: true, url: preferredUrl };
     }
-    if (!this.restartExhausted && (await this.healthy())) {
-      return { ok: true, url: this.url() };
+    const currentUrl = this.url();
+    if (!this.restartExhausted && currentUrl !== preferredUrl && (await this.healthy(currentUrl))) {
+      return { ok: true, url: currentUrl };
     }
     const entry = this.serverEntry();
     if (!existsSync(entry)) {
@@ -1149,25 +1157,12 @@ export class EmbeddedServer {
         }
       }
 
-      // 2) Start embedded PostgreSQL via pg_ctl (works on Windows admin accounts too)
-      progress("启动内置数据库…");
-      if (!pgAlreadyRunning) {
-        const started = await this.startEmbeddedPg(pgNative, pgPort, pgLog);
-        if (!started.ok) {
-          if (attempt < MAX_PORT_BIND_RETRIES && isAddressInUseError(started.error || "")) {
-            excludedPgPorts.add(pgPort);
-            progress(`[supervisor] 数据库端口 ${pgPort} 被占用，自动换端口重试（${attempt}/${MAX_PORT_BIND_RETRIES}）…`);
-            continue;
-          }
-          const err = started.error || "内置数据库启动失败";
-          this.setHealth("crashed", { lastError: err, crashedRole: "pg", restartExhausted: false });
-          return { ok: false, error: err };
-        }
-      }
-
-      // 3) Concurrently launch Next.js standalone Web UI and @memento/server to minimize cold boot latency
+      // 2) Launch Next.js standalone Web UI in parallel with embedded PostgreSQL startup
+      // (Web UI does not depend on PG; overlapping ~0.8-1.5s of cold boot latency).
+      // Only @memento/server waits for PG readiness before launching.
       let webExitedEarly = false;
       let apiExitedEarly = false;
+      let startupAborted = false;
       let webStartupLog = "";
       let apiStartupLog = "";
 
@@ -1198,14 +1193,35 @@ export class EmbeddedServer {
           },
         );
         const webBase = `http://127.0.0.1:${webPort}`;
-        for (let i = 0; i < 40; i++) {
-          if (webExitedEarly || this.stopping) return false;
+        const webDeadline = Date.now() + 10_000;
+        for (let i = 0; ; i++) {
+          if (webExitedEarly || startupAborted || this.stopping) return false;
           if (await this.webReady(webBase)) return true;
-          await new Promise((r) => setTimeout(r, 250));
+          if (Date.now() >= webDeadline) return false;
+          await new Promise((r) => setTimeout(r, embeddedReadinessPollDelayMs(i)));
         }
-        return false;
       })();
 
+      // Start embedded PostgreSQL via pg_ctl concurrently while Web UI boots
+      progress("启动内置数据库…");
+      if (!pgAlreadyRunning) {
+        const started = await this.startEmbeddedPg(pgNative, pgPort, pgLog);
+        if (!started.ok) {
+          startupAborted = true;
+          await this.stopChildrenGracefully(Math.min(1500, this.stopTimeoutMs));
+          await waitWeb.catch(() => false);
+          if (attempt < MAX_PORT_BIND_RETRIES && isAddressInUseError(started.error || "")) {
+            excludedPgPorts.add(pgPort);
+            progress(`[supervisor] 数据库端口 ${pgPort} 被占用，自动换端口重试（${attempt}/${MAX_PORT_BIND_RETRIES}）…`);
+            continue;
+          }
+          const err = started.error || "内置数据库启动失败";
+          this.setHealth("crashed", { lastError: err, crashedRole: "pg", restartExhausted: false });
+          return { ok: false, error: err };
+        }
+      }
+
+      // 3) Start @memento/server once PostgreSQL is ready and wait for both Web + API readiness
       const url = `http://127.0.0.1:${httpPort}`;
       const waitApi = (async (): Promise<boolean> => {
         progress("启动 Memento 内置服务端…");
@@ -1227,12 +1243,13 @@ export class EmbeddedServer {
             apiExitedEarly = true;
           },
         );
-        for (let i = 0; i < 60; i++) {
+        const apiDeadline = Date.now() + 30_000;
+        for (let i = 0; ; i++) {
           if (apiExitedEarly || this.stopping) return false;
           if (await this.readyCheck(url)) return true;
-          await new Promise((r) => setTimeout(r, 500));
+          if (Date.now() >= apiDeadline) return false;
+          await new Promise((r) => setTimeout(r, embeddedReadinessPollDelayMs(i)));
         }
-        return false;
       })();
 
       const [webOk, apiOk] = await Promise.all([waitWeb, waitApi]);

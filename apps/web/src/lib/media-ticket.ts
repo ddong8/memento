@@ -314,6 +314,37 @@ subscribeAuthSessionChange((event) => {
     clearMediaTicket();
     return;
   }
+  const nextToken = event.accessToken.trim();
+  if (!nextToken) {
+    clearMediaTicket();
+    return;
+  }
+  const base = getApiBase().replace(/\/+$/, "");
+  const now = Date.now();
+  // Same-session JWT rotation (e.g. mount sliding refresh or 12h periodic refresh)
+  // does not invalidate an already-valid scoped media_ticket for the same API base:
+  // rebind ownership to the rotated access token instead of discarding and double-minting.
+  if (cachedTicket && cachedApiBase === base && cachedExpiresAtMs > now) {
+    cachedOwnerToken = nextToken;
+    if (inflightPromise && (inflightOwnerToken !== nextToken || inflightApiBase !== base)) {
+      ticketEpoch += 1;
+      inflightController?.abort();
+      inflightController = null;
+      inflightPromise = null;
+      inflightOwnerToken = null;
+      inflightApiBase = null;
+    }
+    if (now >= refreshAtMs && !inflightPromise) {
+      void ensureMediaTicket(nextToken);
+    } else if (!inflightPromise) {
+      scheduleRenewal();
+    }
+    return;
+  }
+  // If a mint request is already in flight for the exact same token + API base, let it finish.
+  if (inflightPromise && inflightOwnerToken === nextToken && inflightApiBase === base) {
+    return;
+  }
   clearMediaTicket();
-  void ensureMediaTicket(event.accessToken);
+  void ensureMediaTicket(nextToken);
 });

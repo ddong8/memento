@@ -965,6 +965,17 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(webShellSrc).toContain("loadPersistedThemeSnapshot()");
     expect(webShellSrc).toContain("savePersistedThemeSnapshot(");
     expect(webShellSrc).toContain("themeHydrated");
+
+    // iOS UIViewControllerBasedStatusBarAppearance=YES delegates preferredStatusBarStyle to react-native-screens'
+    // RNSScreen, so Stack / Stack.Screen must explicitly sync statusBarStyle & statusBarHidden=false alongside <StatusBar>.
+    const layoutSrc = readFileSync(join(__dirname, "../src/app/_layout.tsx"), "utf8");
+    const loginSrc = readFileSync(join(__dirname, "../src/app/login.tsx"), "utf8");
+    expect(layoutSrc).toContain("statusBarStyle");
+    expect(layoutSrc).toContain("statusBarHidden: false");
+    expect(webShellSrc).toContain("<Stack.Screen options={stackScreenOptions} />");
+    expect(webShellSrc).toContain("statusBarStyle: desiredStatusBarStyle, statusBarHidden: false");
+    expect(loginSrc).toContain("<Stack.Screen options={stackScreenOptions} />");
+    expect(loginSrc).toContain("statusBarStyle, statusBarHidden: false");
   });
 
   it("round-trips persisted Web theme snapshot via file storage and rejects corrupt or transparent payloads", async () => {

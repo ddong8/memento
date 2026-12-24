@@ -1,5 +1,5 @@
 import Constants from "expo-constants";
-import { Redirect } from "expo-router";
+import { Redirect, Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -1179,38 +1179,44 @@ export default function WebShell() {
     web.current.injectJavaScript(tabBarInsetScript(tabBarLayout));
   }, [initialLoaded, tabBarLayout]);
 
-  if (ready && (!token || !start)) return <Redirect href="/login" />;
-  if (!ready || !themeHydrated) {
-    const bootDark = page ? page.dark : t.scheme === "dark";
-    const bootTheme = getTheme(bootDark ? "dark" : "light");
-    const bootBg = page?.pageBg ?? bootTheme.bg;
-    const bootAccent = page?.accent ?? bootTheme.accent;
-    return (
-      <View style={{ flex: 1, backgroundColor: bootBg }}>
-        <StatusBar style={bootDark ? "light" : "dark"} />
-        <SplashHandoffView bg={bootBg} accent={bootAccent} labelColor={bootTheme.fg3} dark={bootDark} />
-      </View>
-    );
-  }
-  if (!token || !start) return <Redirect href="/login" />;
-
   const dark = page ? page.dark : t.scheme === "dark";
   const effectiveTheme = getTheme(dark ? "dark" : "light");
-  const offlineTheme = page?.accent
-    ? { ...effectiveTheme, accentPrimary: page.accent, accent: page.accent }
-    : effectiveTheme;
-  const surface = page?.surface ?? page?.bg ?? effectiveTheme.surface;
   const pageBg = page?.pageBg ?? effectiveTheme.bg;
-  const tabBorder = page?.border ?? effectiveTheme.borderStrong;
-  const tabActiveColor = page?.accent ?? effectiveTheme.accent;
-  const tabActiveBg = page?.accentSoft ?? effectiveTheme.accentSoft;
-  const tabInactiveColor = page?.fg ?? effectiveTheme.fg2;
   const baseTopBarBg = webViewErrored ? pageBg : (page?.topBarBg ?? pageBg);
   const { bg: topBarBg, statusBarIsLight } = resolveStatusBarSpacerBg({
     baseTopBarBg,
     dark,
     overlayState,
   });
+  const desiredStatusBarStyle: "light" | "dark" =
+    !ready || !themeHydrated ? (dark ? "light" : "dark") : statusBarIsLight ? "light" : "dark";
+  const stackScreenOptions = useMemo(
+    () => ({ statusBarStyle: desiredStatusBarStyle, statusBarHidden: false }),
+    [desiredStatusBarStyle],
+  );
+
+  if (ready && (!token || !start)) return <Redirect href="/login" />;
+  if (!ready || !themeHydrated) {
+    const bootBg = page?.pageBg ?? effectiveTheme.bg;
+    const bootAccent = page?.accent ?? effectiveTheme.accent;
+    return (
+      <View style={{ flex: 1, backgroundColor: bootBg }}>
+        <Stack.Screen options={stackScreenOptions} />
+        <StatusBar style={desiredStatusBarStyle} hidden={false} />
+        <SplashHandoffView bg={bootBg} accent={bootAccent} labelColor={effectiveTheme.fg3} dark={dark} />
+      </View>
+    );
+  }
+  if (!token || !start) return <Redirect href="/login" />;
+
+  const offlineTheme = page?.accent
+    ? { ...effectiveTheme, accentPrimary: page.accent, accent: page.accent }
+    : effectiveTheme;
+  const surface = page?.surface ?? page?.bg ?? effectiveTheme.surface;
+  const tabBorder = page?.border ?? effectiveTheme.borderStrong;
+  const tabActiveColor = page?.accent ?? effectiveTheme.accent;
+  const tabActiveBg = page?.accentSoft ?? effectiveTheme.accentSoft;
+  const tabInactiveColor = page?.fg ?? effectiveTheme.fg2;
   const tabBarTranslateY = tabBarVisibility.interpolate({
     inputRange: [0, 1],
     outputRange: [24, 0],
@@ -1218,7 +1224,8 @@ export default function WebShell() {
 
   return (
     <View style={{ flex: 1, backgroundColor: pageBg }}>
-      <StatusBar style={statusBarIsLight ? "light" : "dark"} />
+      <Stack.Screen options={stackScreenOptions} />
+      <StatusBar style={desiredStatusBarStyle} hidden={false} />
       <View style={{ height: insets.top, backgroundColor: topBarBg }} />
       <Animated.View style={{ flex: 1, marginBottom: Platform.OS === "ios" ? keyboardHeightAnim : 0 }}>
         <BlurTargetView ref={blurTargetRef} style={{ flex: 1 }}>

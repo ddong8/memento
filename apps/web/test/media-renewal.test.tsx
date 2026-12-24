@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { deviceRelayUrl } from "../src/lib/file-devices";
 import { clearMediaTicket, ensureMediaTicket, getCachedMediaTicket, startMediaTicketRenewal } from "../src/lib/media-ticket";
 import { readyMediaSource, useFreshMediaSource, useMediaSource } from "../src/lib/media-source";
+import { resetRefreshFlight, setStoredRefreshToken, trySingleFlightRefresh } from "../src/lib/server-endpoint";
 import { studioAssetUrl } from "../src/lib/studio-api";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -245,4 +246,60 @@ it("force-refreshes a ticket on explicit 401 recovery even before local expiry o
   expect(fetch).toHaveBeenCalledTimes(3);
   expect(await readyMediaSource(raw, { force: true })).toContain(ticket(3));
   expect(fetch).toHaveBeenCalledTimes(4);
+});
+
+it("preserves a valid cached media ticket across same-session sliding JWT refresh and clears it on revocation", async () => {
+  const store = new Map<string, string>([
+    ["dr_token", "main-login-credential"],
+    ["dr_refresh_token", "refresh-1"],
+  ]);
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+      if (k === "dr_token") token = v;
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+      if (k === "dr_token") token = "";
+    },
+  });
+  resetRefreshFlight();
+  setStoredRefreshToken("refresh-1");
+
+  let mediaCalls = 0;
+  let refreshStatus = 200;
+  const mediaAuthHeaders: string[] = [];
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (String(url).includes("/api/auth/refresh")) {
+      if (refreshStatus !== 200) return new Response("revoked", { status: refreshStatus });
+      return Response.json({ access_token: "rotated-login-credential", refresh_token: "refresh-2" });
+    }
+    mediaCalls += 1;
+    mediaAuthHeaders.push((init?.headers as Record<string, string>)?.Authorization || "");
+    return issue(mediaCalls, mediaCalls === 1 ? 60 : 900);
+  });
+  vi.stubGlobal("fetch", fetch);
+
+  stop = startMediaTicketRenewal();
+  expect(await ensureMediaTicket()).toBe(ticket(1));
+  expect(mediaCalls).toBe(1);
+
+  // Sliding refresh rotates the access JWT for the same session: must NOT discard ticket(1) or double-mint!
+  const refreshed = await trySingleFlightRefresh({ fallbackAccessToken: "main-login-credential" });
+  expect(refreshed.status).toBe("refreshed");
+  expect(getCachedMediaTicket()).toBe(ticket(1));
+  expect(mediaCalls).toBe(1);
+
+  // Scheduled renewal at ~40s rotates ticket(1) -> ticket(2) using the rotated access JWT
+  await vi.advanceTimersByTimeAsync(40_000);
+  expect(mediaCalls).toBe(2);
+  expect(mediaAuthHeaders).toEqual(["Bearer main-login-credential", "Bearer rotated-login-credential"]);
+  expect(getCachedMediaTicket()).toBe(ticket(2));
+
+  // Revocation on refresh must immediately wipe the cached media ticket
+  refreshStatus = 401;
+  const revoked = await trySingleFlightRefresh();
+  expect(revoked.status).toBe("revoked");
+  expect(getCachedMediaTicket()).toBeNull();
 });

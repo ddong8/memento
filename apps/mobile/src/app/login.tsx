@@ -6,9 +6,9 @@ import {
 } from "@memento/core";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
-import { Redirect } from "expo-router";
+import { Redirect, Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AppState,
   KeyboardAvoidingView,
@@ -289,6 +289,12 @@ export default function LoginScreen() {
     }
   };
 
+  const statusBarStyle: "light" | "dark" = t.scheme === "dark" ? "light" : "dark";
+  const stackScreenOptions = useMemo(
+    () => ({ statusBarStyle, statusBarHidden: false }),
+    [statusBarStyle],
+  );
+
   if (token) return <Redirect href="/" />;
 
   const submit = async () => {
@@ -364,7 +370,8 @@ export default function LoginScreen() {
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: t.bgGrouped }}>
-      <StatusBar style={t.scheme === "dark" ? "light" : "dark"} />
+      <Stack.Screen options={stackScreenOptions} />
+      <StatusBar style={statusBarStyle} hidden={false} />
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
         <ScrollView
           keyboardShouldPersistTaps="handled"

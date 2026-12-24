@@ -1,7 +1,11 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
   buildDeepLinkActionConfirmPrompt,
+  createDeepLinkDeduper,
+  DEEPLINK_DEDUPE_TTL_MS,
   emitDeepLinkTarget,
   normalizeDeepLinkTarget,
   parseDeepLinkAction,
@@ -52,6 +56,39 @@ describe("deep links", () => {
     off();
     emitDeepLinkTarget("memento://daily");
     expect(got).toEqual(["/ask?id=late", "/tasks"]);
+  });
+
+  it("safely decodes conversationId once without double-decoding, deduplicates +native-intent/Linking within 1.5s, and buffers cold-start actions in index.tsx", () => {
+    // 1) Decodes encoded conversationId exactly once (avoiding double-encoding on fetch cancel URL)
+    const encoded = parseDeepLinkAction("memento://ask?action=cancel&conversationId=conv%2F123%3Aabc");
+    expect(encoded?.action).toBe("cancel");
+    expect(encoded?.conversationId).toBe("conv/123:abc");
+
+    // Already double-encoded input is decoded only once (not recursively)
+    const doubleEncoded = parseDeepLinkAction("memento://ask?action=cancel&conversationId=conv%252F123");
+    expect(doubleEncoded?.conversationId).toBe("conv%2F123");
+
+    // Malformed percent encoding never throws
+    const malformed = parseDeepLinkAction("memento://ask?action=cancel&conversationId=bad%ZZid");
+    expect(malformed?.conversationId).toBe("bad%ZZid");
+
+    // 2) Deduplicates normalized +native-intent path and raw Linking URL within 1.5s TTL
+    expect(DEEPLINK_DEDUPE_TTL_MS).toBe(1_500);
+    let clock = 10_000;
+    const deduper = createDeepLinkDeduper(DEEPLINK_DEDUPE_TTL_MS, () => clock);
+    expect(deduper.isDuplicate("/ask?action=cancel&conversationId=c1")).toBe(false);
+    clock += 120;
+    expect(deduper.isDuplicate("memento://ask?action=cancel&conversationId=c1")).toBe(true);
+    clock += DEEPLINK_DEDUPE_TTL_MS;
+    // After TTL expires, an intentional second tap is allowed through
+    expect(deduper.isDuplicate("memento://ask?action=cancel&conversationId=c1")).toBe(false);
+
+    // 3) index.tsx buffers cold-start actions in pendingActionRef until ready && token hydrate
+    const indexSrc = readFileSync(join(__dirname, "../src/app/index.tsx"), "utf8");
+    expect(indexSrc).toContain("pendingActionRef");
+    expect(indexSrc).toContain("createDeepLinkDeduper()");
+    expect(indexSrc).toContain("deepLinkDeduperRef.current.isDuplicate");
+    expect(indexSrc).toContain("if (!readyRef.current || !tokenRef.current)");
   });
 });
 

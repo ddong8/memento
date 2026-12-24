@@ -87,6 +87,7 @@ import {
   navigateWindowToPath,
   performServerSwitch,
   performStandaloneRecoverySwitch,
+  recoverDesktopServicesAfterFailedExit,
   runDesktopStartupMode,
   showOrRestoreWindow,
   shutdownDesktopServices,
@@ -113,6 +114,7 @@ import {
   buildMainWindowBaseOptions,
   clampWindowBoundsToWorkAreas,
   clearWebCacheOnNewVersion,
+  createAppActiveDispatchGate,
   findSavedCollectorConfigFile,
   getWindowTitleBarWidth,
   hasSavedCollectorConfig,
@@ -127,6 +129,7 @@ import {
   showNativeMessageBox,
   spawnEmbeddedServerProcess,
   updateWindowTitleBarOverlay,
+  type WindowBoundsPersistenceHandle,
 } from "./desktop-window-chrome";
 import { logDesktopDiagIfUnexpected } from "./diag-log";
 import { disposeFrontmostAppWatcher } from "./frontmost-app";
@@ -181,7 +184,11 @@ let savedLastAuthOrigin: string | undefined;
 let updateController: DesktopUpdateController | null = null;
 let rendererRecovery: RendererRecoveryController | null = null;
 let disposeGpuRecovery: (() => void) | null = null;
+let boundsPersistence: WindowBoundsPersistenceHandle | null = null;
 let shuttingDownServices = false;
+let embeddedActiveBeforeShutdown = false;
+let suspendListenerInstalled = false;
+const appActiveGate = createAppActiveDispatchGate();
 /** An update downloaded and waiting: the tray offers to restart into it; installs on its own when idle. */
 let pendingUpdate: { version: string; install: () => Promise<void> } | null = null;
 
@@ -521,10 +528,13 @@ function createWindow(show: boolean, opts: CreateWindowOptions = {}): void {
   bindMacTrafficLightResize(win);
   bindOverlayDarkNavigationReset(win, () => setOverlayDark(false));
   bindWindowActivityThrottling(win);
-  bindWindowBoundsPersistence(win, (bounds) => {
+  boundsPersistence?.dispose();
+  const boundsHandle = bindWindowBoundsPersistence(win, (bounds) => {
     savedWindowBounds = bounds;
     persistDesktopPrefs();
   });
+  boundsPersistence = boundsHandle;
+  appActiveGate.reset();
 
   // Native context menu for text copying, pasting, and selection in Desktop app
   win.webContents.on("context-menu", (_e, params) => {
@@ -592,9 +602,11 @@ function createWindow(show: boolean, opts: CreateWindowOptions = {}): void {
       overlayDark = false;
     }
     if (rendererRecovery === recovery) rendererRecovery = null;
+    if (boundsPersistence === boundsHandle) boundsPersistence = null;
   });
 
   win.on("close", (event) => {
+    boundsPersistence?.flush();
     void routeSaver.flush();
     // Closing the window keeps Memento in the tray; quit from the tray menu.
     if (!quitting) {
@@ -603,7 +615,16 @@ function createWindow(show: boolean, opts: CreateWindowOptions = {}): void {
     }
   });
 
+  win.on("blur", () => {
+    appActiveGate.noteBlurred();
+  });
+
+  win.on("hide", () => {
+    appActiveGate.noteBlurred();
+  });
+
   win.on("minimize", () => {
+    appActiveGate.noteBlurred();
     // macOS: 点击黄色最小化按钮时直接隐藏至托盘菜单栏，符合“Mac 客户端要支持最小化到托盘”的铁律
     if (process.platform === "darwin") {
       hideWindowToTray(win);
@@ -616,8 +637,9 @@ function createWindow(show: boolean, opts: CreateWindowOptions = {}): void {
       void webTokenCache.refreshFromWindow();
     }
     notificationController.onWindowFocus();
+    if (!appActiveGate.consumeFocusShouldDispatch()) return;
     if (!isCurrentServerUrl(win.webContents.getURL())) return;
-    // 切换回桌面端窗口时，立即向 web 发出应用激活事件（各模块均统一监听 memento_app_active，避免双事件重复唤醒）
+    // 仅在系统休眠/解锁或长时间失焦（>=30s）后切回窗口时派发 memento_app_active，避免短时间 Alt/Cmd-Tab 引发 SSE 重连风暴
     win.webContents.executeJavaScript("window.dispatchEvent(new Event('memento_app_active')); true;").catch(() => {});
   });
 
@@ -692,10 +714,14 @@ const appUsage = createDesktopAppUsageTracker({
 function startActiveAppTracker(): void {
   if (appUsage.running) return;
   appUsage.start();
-  try {
-    powerMonitor.on("suspend", () => void appUsage.sync(true));
-  } catch (err) {
-    logDesktopDiagIfUnexpected("main.power_monitor_suspend", err);
+  if (!suspendListenerInstalled) {
+    suspendListenerInstalled = true;
+    try {
+      powerMonitor.on("suspend", () => void appUsage.sync(true));
+    } catch (err) {
+      suspendListenerInstalled = false;
+      logDesktopDiagIfUnexpected("main.power_monitor_suspend", err);
+    }
   }
 }
 
@@ -773,6 +799,7 @@ function createTray(): void {
 async function shutdownBackgroundServices(): Promise<void> {
   if (shuttingDownServices) return;
   shuttingDownServices = true;
+  embeddedActiveBeforeShutdown = localServer.embedded.isActive();
   await shutdownDesktopServices({
     flushPendingRoute: () => routeSaver.flush(),
     stopAppUsage: () => appUsage.stop(),
@@ -784,6 +811,24 @@ async function shutdownBackgroundServices(): Promise<void> {
     stopDaemon: () => daemon.stop(),
     isEmbeddedActive: () => localServer.embedded.isActive(),
     stopEmbedded: () => localServer.embedded.stop(),
+  });
+}
+
+async function recoverBackgroundServicesAfterFailedExit(): Promise<void> {
+  if (!shuttingDownServices) return;
+  const wasEmbeddedActive = embeddedActiveBeforeShutdown;
+  shuttingDownServices = false;
+  embeddedActiveBeforeShutdown = false;
+  await recoverDesktopServicesAfterFailedExit({
+    wasEmbeddedActive,
+    isEmbeddedAvailable: () => localServer.embedded.isAvailable(),
+    startEmbedded: () => localServer.embedded.start((line) => daemon.log(`[embedded] ${line}`)),
+    startMobileConnect: (url) => mobileConnect.startIfEnabled(url),
+    startNotifications: () => notificationController.start(),
+    startAppUsage: () => startActiveAppTracker(),
+    hasToken: Boolean(config?.token),
+    ensureDaemon: () => daemon.ensure(config.serverUrl),
+    refreshTray,
   });
 }
 
@@ -847,6 +892,7 @@ function setupUpdater(): void {
       app.quit();
     },
     prepareForExit: shutdownBackgroundServices,
+    recoverAfterFailedExit: recoverBackgroundServicesAfterFailedExit,
     installMac: installMacUpdate,
     onPendingUpdateChange: (next) => {
       pendingUpdate = next;
@@ -1025,12 +1071,15 @@ function setupIpc(): void {
     const progress = (line: string) => {
       if (!e.sender.isDestroyed()) e.sender.send("local-server:progress", line);
     };
+    const parent = BrowserWindow.fromWebContents(e.sender) ?? win;
     return executeLocalServerMigration(raw, {
       localServer,
       getConfig: () => config,
       getWebToken: webToken,
       serverProfiles,
       onProgress: progress,
+      managedServerUrl: managedPolicy().serverUrl,
+      confirmMigration: (ask) => showAppMessageBox(ask, parent),
     });
   });
 
@@ -1087,6 +1136,7 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.on("second-instance", () => showWindow());
   app.on("before-quit", (event) => {
+    boundsPersistence?.flush();
     void routeSaver.flush();
     if (updateController?.handleBeforeQuit(() => event.preventDefault())) return;
     quitting = true;
@@ -1181,11 +1231,22 @@ if (!app.requestSingleInstanceLock()) {
     setupUpdater();
     notificationController.start();
     void startActiveAppTracker();
+    const onSystemWake = () => {
+      if (quitting) return;
+      appActiveGate.noteSystemWake();
+      if (!switchingServer && win && !win.isDestroyed() && win.isVisible() && win.isFocused()) {
+        if (appActiveGate.consumeFocusShouldDispatch() && isCurrentServerUrl(win.webContents.getURL())) {
+          win.webContents.executeJavaScript("window.dispatchEvent(new Event('memento_app_active')); true;").catch(() => {});
+        }
+      }
+    };
     try {
       powerMonitor.on("resume", () => {
         if (quitting) return;
+        onSystemWake();
         void probeDaemonAfterResume(readLocalApiInfo);
       });
+      powerMonitor.on("unlock-screen", onSystemWake);
     } catch (err) {
       logDesktopDiagIfUnexpected("main.power_monitor_resume", err);
     }

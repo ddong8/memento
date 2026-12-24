@@ -6,7 +6,8 @@ kind: Deployment
 metadata:
   name: api-ts
 spec:
-  replicas: 2
+  # Replica count is managed by HorizontalPodAutoscaler/api-ts (minReplicas: 2, maxReplicas: 6);
+  # omit spec.replicas here so GitOps/Fleet reconciles never reset live scaled replicas back to 2.
   selector: { matchLabels: { app: api-ts } }
   strategy:
     rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }

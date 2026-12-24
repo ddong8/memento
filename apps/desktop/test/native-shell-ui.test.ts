@@ -820,7 +820,30 @@ describe("desktop native shell UI polish contracts", () => {
       bEmitter.emit("resize");
       await vi.advanceTimersByTimeAsync(250);
       expect(savedList).toHaveLength(1);
+
+      // Flush immediately persists pending resize/move within the debounce window (e.g. on close / before-quit) without double-saving
+      maximized = false;
+      bEmitter.emit("move");
+      await vi.advanceTimersByTimeAsync(50);
+      expect(savedList).toHaveLength(1);
+      expect(unbind.flush()).toBe(true);
+      expect(savedList).toHaveLength(2);
+      // Second flush or timer elapse does not duplicate the save
+      expect(unbind.flush()).toBe(false);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(savedList).toHaveLength(2);
+
+      // Flush while maximized cancels pending timer without overwriting normal bounds
+      bEmitter.emit("resize");
+      maximized = true;
+      expect(unbind.flush()).toBe(false);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(savedList).toHaveLength(2);
       unbind();
+
+      // main.ts flushes bounds persistence on both window close and before-quit
+      const mainSrc = readFileSync(join(root, "src/main.ts"), "utf8");
+      expect(mainSrc.match(/boundsPersistence\?\.flush\(\)/g)?.length).toBeGreaterThanOrEqual(2);
     } finally {
       vi.useRealTimers();
     }

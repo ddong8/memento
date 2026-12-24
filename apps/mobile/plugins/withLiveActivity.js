@@ -58,6 +58,9 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
   private var cachedPushToStartToken: String?
   private var lastUploadedPushToStartKey: String?
   private var pushToStartUploadInFlightKey: String?
+  private var pendingActivityPushTokens: [String: String] = [:]
+  private var lastUploadedActivityTokenKeys: [String: String] = [:]
+  private var activityTokenUploadInFlightKeys: [String: String] = [:]
   private var lastSyncedCredKey: String?
   private var isSyncingRuns = false
   private var commandQueue: [[String: Any]] = []
@@ -323,6 +326,12 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
   private func setupTokenObservers() {
     guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
 
+    for activity in Activity<MementoTaskAttributes>.activities {
+      if activity.activityState == .active || activity.activityState == .stale {
+        self.observeActivityPushToken(activity)
+      }
+    }
+
     Task {
       for await activity in Activity<MementoTaskAttributes>.activityUpdates {
         let convId = activity.attributes.conversationId
@@ -340,6 +349,60 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
           let hex = tokenData.map { String(format: "%02x", $0) }.joined()
           self.cacheAndUploadPushToStartToken(hex)
         }
+      }
+    }
+  }
+
+  private func cacheAndUploadActivityPushToken(_ hex: String, conversationId: String) {
+    guard !hex.isEmpty, !conversationId.isEmpty else { return }
+    stateLock.lock()
+    pendingActivityPushTokens[conversationId] = hex
+    stateLock.unlock()
+    flushCachedActivityPushTokensIfReady()
+  }
+
+  private func flushCachedActivityPushTokensIfReady() {
+    let defaults = UserDefaults.standard
+    guard let server = defaults.string(forKey: "memento_server"),
+          let token = readAuthToken(),
+          !server.isEmpty, !token.isEmpty else {
+      return
+    }
+    let cleanServer = server.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    let activeConvIds = Set(
+      Activity<MementoTaskAttributes>.activities
+        .filter { $0.activityState == .active || $0.activityState == .stale }
+        .map { $0.attributes.conversationId }
+    )
+
+    var toUpload: [(convId: String, hex: String, uploadKey: String)] = []
+    stateLock.lock()
+    for convId in Array(pendingActivityPushTokens.keys) where !activeConvIds.contains(convId) {
+      pendingActivityPushTokens.removeValue(forKey: convId)
+      lastUploadedActivityTokenKeys.removeValue(forKey: convId)
+      activityTokenUploadInFlightKeys.removeValue(forKey: convId)
+    }
+    for (convId, hex) in pendingActivityPushTokens {
+      let uploadKey = "\\(cleanServer)|\\(token)|\\(hex)"
+      if lastUploadedActivityTokenKeys[convId] == uploadKey || activityTokenUploadInFlightKeys[convId] == uploadKey {
+        continue
+      }
+      activityTokenUploadInFlightKeys[convId] = uploadKey
+      toUpload.append((convId: convId, hex: hex, uploadKey: uploadKey))
+    }
+    stateLock.unlock()
+
+    for item in toUpload {
+      uploadTokenToServer(pushToStartToken: nil, activityPushToken: item.hex, conversationId: item.convId) { [weak self] ok in
+        guard let self = self else { return }
+        self.stateLock.lock()
+        if self.activityTokenUploadInFlightKeys[item.convId] == item.uploadKey {
+          self.activityTokenUploadInFlightKeys.removeValue(forKey: item.convId)
+        }
+        if ok {
+          self.lastUploadedActivityTokenKeys[item.convId] = item.uploadKey
+        }
+        self.stateLock.unlock()
       }
     }
   }
@@ -415,11 +478,16 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
       }
     }
 
+    if let existingTokenData = activity.pushToken {
+      let hex = existingTokenData.map { String(format: "%02x", $0) }.joined()
+      self.cacheAndUploadActivityPushToken(hex, conversationId: convId)
+    }
+
     Task {
       defer { self.removeObservedActivity(actId) }
       for await tokenData in activity.pushTokenUpdates {
         let hex = tokenData.map { String(format: "%02x", $0) }.joined()
-        self.uploadTokenToServer(pushToStartToken: nil, activityPushToken: hex, conversationId: convId)
+        self.cacheAndUploadActivityPushToken(hex, conversationId: convId)
       }
     }
   }
@@ -571,6 +639,7 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
         stateLock.unlock()
         if shouldSync {
           flushCachedPushToStartTokenIfReady()
+          flushCachedActivityPushTokensIfReady()
           syncWithActiveServerRuns()
         }
       }

@@ -10,6 +10,7 @@ import {
   type UserBlueprintData,
 } from "@/lib/api-client";
 import { logWebDiag } from "@/lib/diag-log";
+import { registerAskCacheCleanup } from "@/lib/ask/cache-reset";
 import { fmt, useI18n } from "@/lib/i18n";
 import {
   assembleMarkdown,
@@ -32,6 +33,16 @@ import type {
 } from "./types";
 
 let cachedPersonaData: CachedPersonaData | null = null;
+
+/** Clear module-level persona cache on logout, account switch, or API base switch. */
+export function clearPersonaDataCache(): void {
+  cachedPersonaData = null;
+}
+
+registerAskCacheCleanup(clearPersonaDataCache);
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("memento_api_base_changed", clearPersonaDataCache);
+}
 
 export function usePersonaData({
   onAvatarLoaded,

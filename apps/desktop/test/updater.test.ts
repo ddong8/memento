@@ -1145,4 +1145,187 @@ describe("desktop updater (standalone feed, quit install, safe macOS script)", (
     expect(s3.fakeUpdater.quitAndInstallMock).toHaveBeenCalledWith(true, false);
     s3.controller.dispose();
   });
+
+  it("performMacUpdateInstall never runs prepareForExit before fallback paths that may keep the app open, and DesktopUpdateController runs recoverAfterFailedExit on macOS & Windows/Linux failures", async () => {
+    const work = mkdtempSync(join(tmpdir(), "memento-upd-zombie-"));
+    tempDirs.push(work);
+
+    // 1) macOS missing zip fallback: prepareForExit must NOT be called before quitAndInstallFallback
+    const prepareMissing = vi.fn(async () => {});
+    const fallbackMissing = vi.fn();
+    const okMissing = await performMacUpdateInstall(
+      { version: "1.0.260", downloadedFile: join(work, "does-not-exist.zip") },
+      {
+        homeDir: work,
+        tempDir: work,
+        execPath: "/Applications/Memento.app/Contents/MacOS/Memento",
+        pid: 12345,
+        developerIdAuthority: "Authority=Developer ID Application",
+        prepareForExit: prepareMissing,
+        quitAndInstallFallback: fallbackMissing,
+        exitProcess: vi.fn(),
+      },
+    );
+    expect(okMissing).toBe(false);
+    expect(prepareMissing).not.toHaveBeenCalled();
+    expect(fallbackMissing).toHaveBeenCalledTimes(1);
+
+    // 2) macOS unzip error fallback: prepareForExit must NOT be called before quitAndInstallFallback
+    const badZip = join(work, "broken.zip");
+    writeFileSync(badZip, "not-a-valid-zip");
+    const prepareUnzipErr = vi.fn(async () => {});
+    const fallbackUnzipErr = vi.fn();
+    const okUnzipErr = await performMacUpdateInstall(
+      { version: "1.0.260", downloadedFile: badZip },
+      {
+        homeDir: work,
+        tempDir: work,
+        execPath: "/Applications/Memento.app/Contents/MacOS/Memento",
+        pid: 12345,
+        developerIdAuthority: "Authority=Developer ID Application",
+        prepareForExit: prepareUnzipErr,
+        quitAndInstallFallback: fallbackUnzipErr,
+        exitProcess: vi.fn(),
+        unzipFn: async () => {
+          throw new Error("unzip ENOENT");
+        },
+      },
+    );
+    expect(okUnzipErr).toBe(false);
+    expect(prepareUnzipErr).not.toHaveBeenCalled();
+    expect(fallbackUnzipErr).toHaveBeenCalledTimes(1);
+
+    // 3) macOS spawn throws AFTER prepareForExit ran -> DesktopUpdateController calls recoverAfterFailedExit to revive services
+    const validZip = join(work, "valid.zip");
+    writeFileSync(validZip, "valid-zip");
+    let macShuttingDown = false;
+    let macServicesAlive = true;
+    const macFakeUpdater = new FakeAutoUpdater();
+    macFakeUpdater.checkMock.mockResolvedValue({ isUpdateAvailable: false });
+    const macRecoverSpy = vi.fn(async () => {
+      if (macShuttingDown) {
+        macShuttingDown = false;
+        macServicesAlive = true;
+      }
+    });
+    const macController = new DesktopUpdateController({
+      platform: "darwin",
+      isPackaged: () => true,
+      getVersion: () => "1.0.259",
+      getServerUrl: () => "https://mem.ihasy.com",
+      getOfficialServerUrl: () => DEFAULT_OFFICIAL_SERVER_URL,
+      autoUpdater: macFakeUpdater,
+      showMessageBox: vi.fn().mockResolvedValue({ response: 1 }),
+      showNotification: vi.fn(),
+      openExternal: vi.fn(),
+      setProgressBar: vi.fn(),
+      setTrayTooltip: vi.fn(),
+      refreshTray: vi.fn(),
+      runningAgentTasks: async () => 0,
+      getSystemIdleTime: () => 0,
+      isWindowFocused: () => true,
+      idleInstallSeconds: 300,
+      isQuitting: () => false,
+      markQuitting: vi.fn(),
+      unmarkQuitting: vi.fn(),
+      prepareForExit: async () => {
+        macShuttingDown = true;
+        macServicesAlive = false;
+      },
+      recoverAfterFailedExit: macRecoverSpy,
+      installMac: (info) =>
+        performMacUpdateInstall(info, {
+          homeDir: work,
+          tempDir: work,
+          execPath: "/Applications/Memento.app/Contents/MacOS/Memento",
+          pid: 12345,
+          developerIdAuthority: "Authority=Developer ID Application",
+          prepareForExit: async () => {
+            macShuttingDown = true;
+            macServicesAlive = false;
+          },
+          quitAndInstallFallback: vi.fn(),
+          exitProcess: vi.fn(),
+          unzipFn: async (_zip, dir) => {
+            mkdirSync(join(dir, "Memento.app", "Contents", "MacOS"), { recursive: true });
+            writeFileSync(join(dir, "Memento.app", "Contents", "Info.plist"), makeValidPlistXml(EXPECTED_MAC_BUNDLE_ID, "1.0.260"));
+          },
+          spawnFn: (() => {
+            throw new Error("EACCES spawn /bin/sh");
+          }) as unknown as typeof import("node:child_process").spawn,
+        }),
+      onPendingUpdateChange: vi.fn(),
+    });
+    macController.init(0);
+    macFakeUpdater.emit("update-downloaded", { version: "1.0.260", downloadedFile: validZip });
+    await new Promise((r) => setTimeout(r, 10));
+    const macRes = await macController.installDownloadedUpdate();
+    expect(macRes).toBe(false);
+    expect(macRecoverSpy).toHaveBeenCalledTimes(1);
+    expect(macShuttingDown).toBe(false);
+    expect(macServicesAlive).toBe(true);
+    expect(macController.isInstalling).toBe(false);
+    macController.dispose();
+
+    // 4) Windows & Linux: quitAndInstall throws AFTER prepareForExit -> recoverAfterFailedExit revives services
+    for (const platform of ["win32", "linux"] as const) {
+      let shuttingDown = false;
+      let servicesAlive = true;
+      let quitting = false;
+      const fakeUpdater = new FakeAutoUpdater();
+      fakeUpdater.checkMock.mockResolvedValue({ isUpdateAvailable: false });
+      fakeUpdater.quitAndInstallMock.mockImplementation(() => {
+        throw new Error(`${platform} installer handoff failed`);
+      });
+      const recoverSpy = vi.fn(async () => {
+        if (shuttingDown) {
+          shuttingDown = false;
+          servicesAlive = true;
+        }
+      });
+      const ctrl = new DesktopUpdateController({
+        platform,
+        isPackaged: () => true,
+        getVersion: () => "1.0.259",
+        getServerUrl: () => "https://mem.ihasy.com",
+        getOfficialServerUrl: () => DEFAULT_OFFICIAL_SERVER_URL,
+        autoUpdater: fakeUpdater,
+        showMessageBox: vi.fn().mockResolvedValue({ response: 1 }),
+        showNotification: vi.fn(),
+        openExternal: vi.fn(),
+        setProgressBar: vi.fn(),
+        setTrayTooltip: vi.fn(),
+        refreshTray: vi.fn(),
+        runningAgentTasks: async () => 0,
+        getSystemIdleTime: () => 0,
+        isWindowFocused: () => true,
+        idleInstallSeconds: 300,
+        isQuitting: () => quitting,
+        markQuitting: () => {
+          quitting = true;
+        },
+        unmarkQuitting: () => {
+          quitting = false;
+        },
+        prepareForExit: async () => {
+          shuttingDown = true;
+          servicesAlive = false;
+        },
+        recoverAfterFailedExit: recoverSpy,
+        installMac: async () => true,
+        onPendingUpdateChange: vi.fn(),
+      });
+      ctrl.init(0);
+      fakeUpdater.emit("update-downloaded", { version: "1.0.260" });
+      await new Promise((r) => setTimeout(r, 10));
+      const res = await ctrl.installDownloadedUpdate();
+      expect(res).toBe(false);
+      expect(recoverSpy).toHaveBeenCalledTimes(1);
+      expect(shuttingDown).toBe(false);
+      expect(servicesAlive).toBe(true);
+      expect(quitting).toBe(false);
+      expect(ctrl.isInstalling).toBe(false);
+      ctrl.dispose();
+    }
+  });
 });

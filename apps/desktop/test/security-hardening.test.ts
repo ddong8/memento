@@ -45,6 +45,7 @@ vi.mock("electron", () => ({
 }));
 
 import {
+  executeLocalServerMigration,
   handleRendererServerSet,
   openGuardedLocalPath,
   showGuardedItemInFolder,
@@ -481,5 +482,95 @@ describe("P1-5 desktop server:set confirmation lock, server:test and net:fetch-t
         })
       ).ok,
     ).toBe(false);
+  });
+
+  it("local-server:migrate enforces managedPolicy MDM lock, SSRF validation, and native source/target origin confirmation", async () => {
+    const confirmMigration = vi.fn(async () => ({ response: 0 }));
+    const startLocal = vi.fn(async () => ({ ok: true, url: "http://127.0.0.1:8770" }));
+    const migrateFn = vi.fn(async () => ({ ok: true, counts: { documents: 2 } }));
+    const exchangeFn = vi.fn(async () => "jwt-ok");
+    const baseDeps = {
+      localServer: {
+        url: () => "http://127.0.0.1:8770",
+        healthy: async () => true,
+        start: startLocal,
+        collectorToken: () => "local-tok",
+      },
+      getConfig: () => ({ serverUrl: "http://127.0.0.1:8770" } as never),
+      getWebToken: async () => "web-jwt",
+      serverProfiles: { get: () => null },
+      onProgress: vi.fn(),
+      managedServerUrl: "",
+      confirmMigration,
+      dnsLookup: async () => [{ address: "93.184.216.34", family: 4 }],
+      exchangeFn,
+      migrateFn,
+    };
+
+    // 1) MDM managedPolicy serverUrl lock refuses cross-origin migration before any dialog or network call
+    for (const req of [
+      { direction: "to-remote" as const, remoteUrl: "https://evil.attacker.example", remoteToken: "rt" },
+      { direction: "to-local" as const, remoteUrl: "https://corp.example.com", remoteToken: "rt" },
+      { direction: "to-remote" as const, remoteUrl: "https://corp.example.com", remoteToken: "rt" },
+    ]) {
+      const lockedRes = await executeLocalServerMigration(req, {
+        ...baseDeps,
+        managedServerUrl: "https://corp.example.com",
+      });
+      expect(lockedRes.ok).toBe(false);
+      expect(lockedRes.error).toContain("禁止跨源数据迁移");
+    }
+    expect(confirmMigration).not.toHaveBeenCalled();
+    expect(migrateFn).not.toHaveBeenCalled();
+
+    // 2) SSRF validation rejects metadata IPs, non-http schemes, dangerous ports, and DNS-to-metadata
+    for (const badRemote of [
+      "file:///etc/passwd",
+      "http://169.254.169.254/latest/meta-data/",
+      "http://100.100.100.200/",
+      "http://127.0.0.1:6379",
+      "http://metadata.google.internal/",
+    ]) {
+      const badRes = await executeLocalServerMigration(
+        { direction: "to-remote", remoteUrl: badRemote, remoteToken: "rt" },
+        baseDeps,
+      );
+      expect(badRes.ok, `should reject SSRF remoteUrl ${badRemote}`).toBe(false);
+    }
+    const dnsMetaRes = await executeLocalServerMigration(
+      { direction: "to-remote", remoteUrl: "https://imds.attacker.example", remoteToken: "rt" },
+      {
+        ...baseDeps,
+        dnsLookup: async () => [{ address: "169.254.169.254", family: 4 }],
+      },
+    );
+    expect(dnsMetaRes.ok).toBe(false);
+    expect(confirmMigration).not.toHaveBeenCalled();
+    expect(migrateFn).not.toHaveBeenCalled();
+
+    // 3) Native confirmation displays source and target origins; cancelling aborts before local start / exchange / migrate
+    confirmMigration.mockResolvedValueOnce({ response: 1 });
+    const cancelled = await executeLocalServerMigration(
+      { direction: "to-remote", remoteUrl: "https://mem.ihasy.com/", remoteToken: "rt" },
+      baseDeps,
+    );
+    expect(cancelled).toEqual({ ok: false, error: "已取消数据迁移" });
+    expect(confirmMigration).toHaveBeenCalledTimes(1);
+    const askToRemote = confirmMigration.mock.calls[0]?.[0];
+    expect(askToRemote?.detail).toContain("源服务器：http://127.0.0.1:8770");
+    expect(askToRemote?.detail).toContain("目标服务器：https://mem.ihasy.com");
+    expect(migrateFn).not.toHaveBeenCalled();
+
+    // 4) Confirming (response: 0) executes migration (including self-hosted LAN server via allow-private-server)
+    confirmMigration.mockResolvedValueOnce({ response: 0 });
+    const confirmed = await executeLocalServerMigration(
+      { direction: "to-local", remoteUrl: "http://192.168.1.50:8000", remoteToken: "rt" },
+      baseDeps,
+    );
+    expect(confirmed.ok).toBe(true);
+    const askToLocal = confirmMigration.mock.calls[1]?.[0];
+    expect(askToLocal?.detail).toContain("源服务器：http://192.168.1.50:8000");
+    expect(askToLocal?.detail).toContain("目标服务器：http://127.0.0.1:8770");
+    expect(migrateFn).toHaveBeenCalledTimes(1);
   });
 });

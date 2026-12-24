@@ -5,7 +5,7 @@ import { and, asc, desc, eq, gte, inArray, isNull, notLike, sql, type SQL } from
 
 import { conversationMessages, dailySummaries, documents } from "../../db/pulled/schema";
 import { generateDailySummaryFromDigests } from "../ai-summary";
-import { extractKnowledgeFromDocument } from "../graph-service";
+import { extractKnowledgeFromDocument, GRAPH_HEAD_CHARS, GRAPH_TAIL_CHARS, MAX_GRAPH_CHARS } from "../graph-service";
 import {
   extractLatestAiTitle,
   isJunkOrUuidTitle,
@@ -114,19 +114,44 @@ export async function runDailyDigest(deps: SchedulerDeps, offsetDays = 0): Promi
   return { date: dateStr, generated };
 }
 
-// 7) knowledge-retry (2,17,32,47 * * * *) — explicit projection skips TOASTed `rendered_html`,
-//    and literal predicate aligns with partial index `idx_documents_knowledge_status`.
+// 7) knowledge-retry (2,17,32,47 * * * *) — explicit TOAST-free projection avoids loading 8x10MB
+//    full `documents.content` / `rendered_html` into api-worker heap; conversations only fetch
+//    char_length + left/right 2000 for change hashing (dialogue comes from conversation_messages),
+//    and non-conversation graph categories fetch bounded head/tail slices.
+//    Literal predicate aligns with partial index `idx_documents_knowledge_status`.
 export async function runKnowledgeRetry(deps: SchedulerDeps): Promise<Record<string, number>> {
   const docs = await deps.db
     .select({
       id: documents.id,
-      content: documents.content,
       category: documents.category,
       metadata: documents.metadata,
       machineId: documents.machineId,
       knowledgeAttempts: documents.knowledgeAttempts,
       sourceModifiedAt: documents.sourceModifiedAt,
       syncedAt: documents.syncedAt,
+      contentLen: sql<number>`CASE
+        WHEN ${documents.category} IN ('conversation', 'memory', 'learning', 'plan', 'identity')
+          THEN coalesce(char_length(${documents.content}), 0)
+        ELSE 0
+      END`,
+      contentHead: sql<string | null>`CASE
+        WHEN ${documents.category} = 'conversation' THEN left(${documents.content}, 2000)
+        WHEN ${documents.category} IN ('memory', 'learning', 'plan', 'identity') THEN
+          CASE
+            WHEN coalesce(char_length(${documents.content}), 0) <= ${MAX_GRAPH_CHARS} THEN left(${documents.content}, ${MAX_GRAPH_CHARS})
+            ELSE left(${documents.content}, ${GRAPH_HEAD_CHARS})
+          END
+        ELSE NULL
+      END`,
+      contentTail: sql<string | null>`CASE
+        WHEN ${documents.category} = 'conversation' THEN right(${documents.content}, 2000)
+        WHEN ${documents.category} IN ('memory', 'learning', 'plan', 'identity') THEN
+          CASE
+            WHEN coalesce(char_length(${documents.content}), 0) <= ${MAX_GRAPH_CHARS} THEN NULL
+            ELSE right(${documents.content}, ${GRAPH_TAIL_CHARS})
+          END
+        ELSE NULL
+      END`,
     })
     .from(documents)
     .where(sql`${documents.knowledgeStatus} IN ('failed', 'pending') AND ${documents.knowledgeAttempts} < 5`)

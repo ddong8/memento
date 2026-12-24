@@ -1,6 +1,6 @@
 # Prometheus alert rules for Memento production deployment (memento namespace).
 # Apply manually or wire into your Prometheus / kube-prometheus-stack once cluster monitoring is active:
-#   kubectl -n monitoring apply -f deploy/monitoring/prometheus-rules.yaml
+#   kubectl -n memento apply -f deploy/monitoring/prometheus-rules.yaml
 # Note: api-ts Pods already carry standard `prometheus.io/scrape`, `prometheus.io/path: /api/metrics/prometheus`,
 # and `prometheus.io/port: "8000"` annotations for automatic scrape discovery.
 apiVersion: monitoring.coreos.com/v1
@@ -28,31 +28,39 @@ spec:
         - alert: MementoApiHigh5xxRate
           expr: |
             (
-              sum(rate(memento_http_requests_total{status=~"5.."}[5m]))
+              sum(rate(memento_http_api_status_5xx_total[5m]))
               /
-              clamp_min(sum(rate(memento_http_requests_total[5m])), 1)
+              clamp_min(sum(rate(memento_http_api_requests_total[5m])), 1e-9)
             ) > 0.05
+            and
+            sum(increase(memento_http_api_requests_total[5m])) >= 20
           for: 5m
           labels:
             severity: warning
           annotations:
             summary: "Memento API 5xx error ratio above 5%"
-            description: "5xx ratio is {{ $value | humanizePercentage }} over the last 5 minutes."
+            description: "HTTP API 5xx ratio is {{ $value | humanizePercentage }} over the last 5 minutes."
 
         - alert: MementoApiSlowKeyPaths
-          expr: memento_key_path_latency_p95_ms > 2000
+          expr: |
+            histogram_quantile(
+              0.95,
+              sum by (le) (rate(memento_http_api_request_duration_ms_bucket[5m]))
+            ) > 2000
+            and
+            sum(increase(memento_http_api_request_duration_ms_count[5m])) >= 10
           for: 5m
           labels:
             severity: warning
           annotations:
-            summary: "Memento key-path p95 latency > 2000ms"
-            description: "Path {{ $labels.path }} p95 latency is {{ $value }}ms."
+            summary: "Memento HTTP API p95 latency > 2000ms"
+            description: "HTTP API p95 latency is {{ $value | printf \"%.0f\" }}ms over the last 5 minutes."
 
         - alert: MementoRedisOrDbDegraded
-          expr: memento_dependency_ready == 0
+          expr: memento_cluster_redis_configured == 1 and memento_cluster_available == 0
           for: 1m
           labels:
             severity: critical
           annotations:
-            summary: "Memento backend dependency not ready"
-            description: "Dependency {{ $labels.dependency }} reported ready=0 on {{ $labels.pod }}."
+            summary: "Memento Redis cluster coordination unavailable"
+            description: "Redis cluster coordination is unavailable (memento_cluster_available=0 while memento_cluster_redis_configured=1) on {{ if $labels.pod }}{{ $labels.pod }}{{ else }}{{ $labels.instance }}{{ end }} for 1 minute."

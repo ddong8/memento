@@ -409,8 +409,17 @@ export default function MemoryPage() {
     };
   }, [activeTab]);
 
+  const entitySelectSeqRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      entitySelectSeqRef.current += 1;
+    };
+  }, []);
+
   // 5. Select & Fetch Entity Detail
   const handleSelectNode = async (node: GalaxyNode | null) => {
+    const seq = ++entitySelectSeqRef.current;
     if (!node) {
       setSelectedNodeId(null);
       setSelectedEntity(null);
@@ -418,6 +427,7 @@ export default function MemoryPage() {
     }
     setSelectedNodeId(node.id);
     const detail = await fetchEntityDetail(node.id, getMemory);
+    if (seq !== entitySelectSeqRef.current) return;
     setSelectedEntity(
       detail ?? {
         id: node.id,
@@ -439,10 +449,12 @@ export default function MemoryPage() {
       (n) => n.id === entityIdOrName || n.name.toLowerCase() === entityIdOrName.toLowerCase()
     );
     if (targetNode) {
-      handleSelectNode(targetNode);
+      void handleSelectNode(targetNode);
       return;
     }
+    const seq = ++entitySelectSeqRef.current;
     const detail = await findEntityDetail(entityIdOrName, getMemory);
+    if (seq !== entitySelectSeqRef.current) return;
     if (!detail) {
       // e.g. a core-memory rule: its key is not an entity
       setNotice(`图谱中没有与「${entityIdOrName}」对应的实体`);
@@ -464,9 +476,15 @@ export default function MemoryPage() {
   };
 
   const copyPath = (path: string) => {
-    navigator.clipboard.writeText(path);
-    setCopyFeedback(path);
-    setTimeout(() => setCopyFeedback(null), 1500);
+    if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
+    void Promise.resolve(navigator.clipboard.writeText(path))
+      .then(() => {
+        setCopyFeedback(path);
+        setTimeout(() => setCopyFeedback((cur) => (cur === path ? null : cur)), 1500);
+      })
+      .catch(() => {
+        setNotice("剪贴板不可用，请手动复制");
+      });
   };
 
   // Filter tree
@@ -803,8 +821,10 @@ export default function MemoryPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      navigator.clipboard.writeText(selectedEntity.name);
-                      setNotice(`已复制实体名称「${selectedEntity.name}」到剪贴板`);
+                      if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
+                      void Promise.resolve(navigator.clipboard.writeText(selectedEntity.name))
+                        .then(() => setNotice(`已复制实体名称「${selectedEntity.name}」到剪贴板`))
+                        .catch(() => setNotice("剪贴板不可用，请手动复制"));
                     }}
                     className="px-2.5 py-1.5 rounded-lg bg-[var(--aurora-chip)] hover:bg-[var(--aurora-border)] text-[var(--aurora-fg1)] transition-[background-color,color,transform] duration-150 active:scale-[0.98] flex items-center gap-1 cursor-pointer"
                     aria-label="复制实体名称"
@@ -1480,8 +1500,10 @@ export default function MemoryPage() {
                     size="sm"
                     icon="copy"
                     onClick={() => {
-                      navigator.clipboard.writeText(markdownContent);
-                      setNotice("已复制 MEMORY.md 全文到剪贴板");
+                      if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
+                      void Promise.resolve(navigator.clipboard.writeText(markdownContent))
+                        .then(() => setNotice("已复制 MEMORY.md 全文到剪贴板"))
+                        .catch(() => setNotice("剪贴板不可用，请手动复制"));
                     }}
                   >
                     复制全文

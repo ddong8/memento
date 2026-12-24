@@ -1,14 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { useParams, useRouter } from "next/navigation";
 import { api, type DeviceTask, getApiBase, invalidateApiCache } from "@/lib/api-client";
-import { logWebDiag } from "@/lib/diag-log";
+import { useAuth } from "@/lib/auth-context";
 import { fmt, useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
 import { Btn, Chip, Glass, Skeleton, TopBar } from "@/components/aurora/primitives";
-import MarkdownViewer from "@/components/viewers/MarkdownViewer";
 import { useVisibilityPoll } from "@/hooks/useVisibilityPoll";
+
+const MarkdownViewer = dynamic(
+  () => import("@/components/viewers/MarkdownViewer"),
+  { ssr: false },
+);
 
 const TERMINAL = new Set(["succeeded", "failed", "timeout", "cancelled"]);
 const POLL_MS = 4000;
@@ -28,6 +33,7 @@ function formatTime(iso: string | null | undefined, locale: string): string {
 export default function TaskPage() {
   const { t, locale } = useI18n();
   const tk = t.tasks;
+  const { token, loading: authLoading } = useAuth();
   const params = useParams();
   const router = useRouter();
   const taskId = params.id as string;
@@ -58,12 +64,7 @@ export default function TaskPage() {
   }, [taskId, router, tk.notFound]);
 
   useEffect(() => {
-    let token: string | null = null;
-    try {
-      token = localStorage.getItem("dr_token");
-    } catch (err) {
-      logWebDiag("tasks.detail_read_auth_token_failed", err);
-    }
+    if (authLoading) return;
     if (!token) {
       router.replace(`/auth/login?next=${encodeURIComponent(`/tasks/${taskId}`)}`);
       return;
@@ -96,7 +97,7 @@ export default function TaskPage() {
     return () => {
       cancelled = true;
     };
-  }, [router, taskId, tk.notFound]);
+  }, [authLoading, token, router, taskId, tk.notFound]);
 
   const isPolling = Boolean(task && !TERMINAL.has(task.status));
   useVisibilityPoll(

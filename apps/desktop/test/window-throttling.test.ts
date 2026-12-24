@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,6 +29,8 @@ vi.mock("electron", () => ({
 import {
   bindWindowActivityThrottling,
   buildMainWindowBaseOptions,
+  createAppActiveDispatchGate,
+  DESKTOP_APP_ACTIVE_MIN_BLUR_MS,
   syncWindowInactiveAttribute,
 } from "../src/desktop-window-chrome";
 
@@ -152,5 +155,47 @@ describe("desktop Electron backgroundThrottling & inactive animation pausing", (
       },
     });
     expect(() => syncWindowInactiveAttribute(throwingWin.win, false)).not.toThrow();
+  });
+
+  it("gates desktop memento_app_active on OS sleep/unlock or long blur (>=30s), suppressing short Alt/Cmd-Tab SSE storms", () => {
+    expect(DESKTOP_APP_ACTIVE_MIN_BLUR_MS).toBe(30_000);
+    let now = 1_000_000;
+    const gate = createAppActiveDispatchGate(DESKTOP_APP_ACTIVE_MIN_BLUR_MS, () => now);
+
+    // 1) Initial focus without prior blur does not dispatch
+    expect(gate.consumeFocusShouldDispatch()).toBe(false);
+
+    // 2) Short Alt/Cmd-Tab switch (< 30s) suppresses memento_app_active
+    gate.noteBlurred();
+    now += 5_000;
+    expect(gate.consumeFocusShouldDispatch()).toBe(false);
+
+    gate.noteBlurred();
+    now += DESKTOP_APP_ACTIVE_MIN_BLUR_MS - 1;
+    expect(gate.consumeFocusShouldDispatch()).toBe(false);
+
+    // 3) Long blur (>= 30s) dispatches once, and duplicate focus does not re-fire
+    gate.noteBlurred();
+    now += 10_000;
+    // Subsequent hide/minimize while already blurred preserves the earliest blur timestamp
+    gate.noteBlurred();
+    now += 20_000;
+    expect(gate.consumeFocusShouldDispatch()).toBe(true);
+    expect(gate.consumeFocusShouldDispatch()).toBe(false);
+
+    // 4) OS sleep resume / screen unlock dispatches immediately even after a short blur
+    gate.noteBlurred();
+    now += 2_000;
+    gate.noteSystemWake();
+    expect(gate.consumeFocusShouldDispatch()).toBe(true);
+    expect(gate.consumeFocusShouldDispatch()).toBe(false);
+
+    // 5) main.ts wires appActiveGate on blur/hide/minimize/focus and powerMonitor resume/unlock-screen
+    const mainSrc = readFileSync(join(__dirname, "../src/main.ts"), "utf8");
+    expect(mainSrc).toContain("createAppActiveDispatchGate()");
+    expect(mainSrc).toContain("appActiveGate.noteBlurred()");
+    expect(mainSrc).toContain("appActiveGate.noteSystemWake()");
+    expect(mainSrc).toContain("appActiveGate.consumeFocusShouldDispatch()");
+    expect(mainSrc).toContain('powerMonitor.on("unlock-screen"');
   });
 });

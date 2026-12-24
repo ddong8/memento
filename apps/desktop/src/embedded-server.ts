@@ -494,6 +494,7 @@ interface ManagedChildRecord {
   handle: EmbeddedProcessHandle;
   exited: boolean;
   exitPromise: Promise<void>;
+  intentionalStop?: boolean;
 }
 
 const MAX_PORT_BIND_RETRIES = 3;
@@ -768,7 +769,18 @@ export class EmbeddedServer {
       const apiOk = Boolean(this.proc && !this.proc.exited) && (await this.readyCheck(this.url()));
       if (!apiOk && !this.stopping && this.ready && this.lastApiSpec) {
         onLog("[supervisor] PostgreSQL 恢复后正在重建内置服务端连接…");
+        if (this.apiRestartTimer) {
+          clearTimeout(this.apiRestartTimer);
+          this.apiRestartTimer = null;
+        }
+        if (this.proc) {
+          this.proc.intentionalStop = true;
+        }
         await this.terminateManagedChild(this.proc, Math.min(2000, this.stopTimeoutMs));
+        if (this.apiRestartTimer) {
+          clearTimeout(this.apiRestartTimer);
+          this.apiRestartTimer = null;
+        }
         if (!this.stopping && this.ready) {
           this.proc = null;
           this.spawnManaged(this.lastApiSpec);
@@ -782,8 +794,27 @@ export class EmbeddedServer {
     }
   }
 
+  private async waitForApiReadyAndMarkRunning(record: ManagedChildRecord): Promise<void> {
+    const maxAttempts = 30;
+    for (let i = 0; i < maxAttempts; i++) {
+      if (this.stopping || !this.ready || record.exited || this.proc !== record) return;
+      if (await this.readyCheck(this.url())) {
+        if (!this.stopping && this.ready && !record.exited && this.proc === record) {
+          this.setHealth("running", { lastError: null, crashedRole: null, restartExhausted: false });
+        }
+        return;
+      }
+      const waitMs = i < 3 ? 50 : 250;
+      await new Promise<void>((resolve) => {
+        const t = setTimeout(resolve, waitMs);
+        t.unref?.();
+      });
+    }
+  }
+
   private async terminateManagedChild(record: ManagedChildRecord | null, timeoutMs: number): Promise<void> {
     if (!record || record.exited) return;
+    record.intentionalStop = true;
     record.handle.kill();
     const waitWithTimeout = (ms: number) =>
       new Promise<boolean>((resolve) => {
@@ -850,7 +881,7 @@ export class EmbeddedServer {
         this.proc = null;
       }
 
-      if (this.stopping) return;
+      if (this.stopping || record.intentionalStop) return;
       if (!this.ready) {
         onUnexpectedStartupExit?.();
         return;
@@ -894,10 +925,20 @@ export class EmbeddedServer {
         if (spec.role === "api") {
           void this.ensureEmbeddedPgRunning(spec.onLog)
             .catch(() => false)
-            .then(() => {
+            .then((pgOk) => {
               if (this.stopping || !this.ready) return;
-              this.spawnManaged(spec);
-              this.setHealth("running", { lastError: null, crashedRole: null, restartExhausted: false });
+              if (!pgOk) {
+                spec.onLog("[supervisor] 内置 PostgreSQL 恢复失败，已中止本次 API 自动重启");
+                this.setHealth("degraded", {
+                  lastError: "内置 PostgreSQL 恢复失败，已中止自动重启内置服务端",
+                  crashedRole: "pg",
+                  restartExhausted: false,
+                });
+                return;
+              }
+              if (this.proc && !this.proc.exited) return;
+              const spawned = this.spawnManaged(spec);
+              void this.waitForApiReadyAndMarkRunning(spawned);
             });
           return;
         }

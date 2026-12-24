@@ -748,7 +748,7 @@ describe("P0-3: Database migration fail-loud SQLSTATE allowlist & zombie invalid
     );
 
     // 4) Schema version & token_version column alter present
-    expect(CURRENT_SCHEMA_VERSION).toBe("20261223_018_token_usage_events_and_daily_filters");
+    expect(CURRENT_SCHEMA_VERSION).toBe("20261224_019_documents_hot_fillfactor");
     expect(IDEMPOTENT_ALTERS).toContain("ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1");
   });
 });

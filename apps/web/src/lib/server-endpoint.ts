@@ -358,8 +358,12 @@ export function trySingleFlightRefresh(opts?: {
       }
 
       if (res.status === 401 || res.status === 403) {
-        revokeClientAuthSession();
-        return { status: "revoked" };
+        const latestRefresh = getStoredRefreshToken();
+        if (!latestRefresh || latestRefresh === refreshToken) {
+          revokeClientAuthSession();
+          return { status: "revoked" };
+        }
+        return { status: "unavailable" };
       }
 
       if (!res.ok) {
@@ -424,28 +428,47 @@ export async function authFetch(url: string, init?: RequestInit): Promise<Respon
     headers["Authorization"] = `Bearer ${token}`;
   }
   let res = await fetch(url, { ...init, headers });
+  let attemptedToken = token;
   if (res.status === 401 && own && typeof window !== "undefined") {
     if (_serverSwitchingInProgress) return res;
-    if (!isAuthBootstrapUrl(url) && getStoredRefreshToken()) {
-      const refreshed = await trySingleFlightRefresh({ fallbackAccessToken: token });
-      if (refreshed.status === "refreshed" && refreshed.accessToken) {
+    if (!isAuthBootstrapUrl(url)) {
+      const latestToken = _getToken();
+      if (latestToken && latestToken !== attemptedToken) {
+        attemptedToken = latestToken;
         const retryHeaders: Record<string, string> = {
           ...(init?.headers as Record<string, string>),
-          Authorization: `Bearer ${refreshed.accessToken}`,
+          Authorization: `Bearer ${latestToken}`,
         };
         res = await fetch(url, { ...init, headers: retryHeaders });
         if (res.status !== 401) return res;
-      } else if (refreshed.status === "transient_error") {
-        return res;
+      }
+      if (getStoredRefreshToken()) {
+        const refreshed = await trySingleFlightRefresh({ fallbackAccessToken: attemptedToken });
+        if (refreshed.status === "refreshed" && refreshed.accessToken) {
+          attemptedToken = refreshed.accessToken;
+          const retryHeaders: Record<string, string> = {
+            ...(init?.headers as Record<string, string>),
+            Authorization: `Bearer ${refreshed.accessToken}`,
+          };
+          res = await fetch(url, { ...init, headers: retryHeaders });
+          if (res.status !== 401) return res;
+        } else if (refreshed.status === "transient_error") {
+          return res;
+        }
       }
     }
     const onAuthPage = window.location.pathname.startsWith("/auth/");
+    const onLanding = window.location.pathname === "/";
     const onPublicShare = isPublicSharePathname();
-    if (token || !onPublicShare) {
-      revokeClientAuthSession();
-    }
-    if (!onAuthPage && !onPublicShare) {
-      redirectToLogin();
+    const currentStoredToken = _getToken();
+    const tokenStillMatches = !currentStoredToken || currentStoredToken === attemptedToken;
+    if (tokenStillMatches) {
+      if (attemptedToken || !onPublicShare) {
+        revokeClientAuthSession();
+      }
+      if (!onAuthPage && !onLanding && !onPublicShare) {
+        redirectToLogin();
+      }
     }
   }
   return res;

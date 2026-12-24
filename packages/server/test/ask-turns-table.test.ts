@@ -417,7 +417,7 @@ function makeConv(id: string, overrides: Partial<FakeConvRow> = {}): FakeConvRow
 
 describe("Wave 2 ask_conversation_turns split-table schema & migration contracts", () => {
   it("bumps CURRENT_SCHEMA_VERSION and defines idempotent DDL without touching legacy ask_conversations.turns data", () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe("20261223_018_token_usage_events_and_daily_filters");
+    expect(CURRENT_SCHEMA_VERSION).toBe("20261224_019_documents_hot_fillfactor");
 
     const tableDdl = IDEMPOTENT_TABLES.join("\n");
     expect(tableDdl).toContain("CREATE TABLE IF NOT EXISTS ask_conversation_turns");

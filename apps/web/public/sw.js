@@ -25,7 +25,20 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("message", (event) => {
   const data = event && event.data;
   if (data && data.type === "memento-clear-static-cache") {
-    const clearPromise = caches.delete(CACHE_NAME).catch(() => false);
+    const replyPort = event.ports && event.ports[0];
+    const clearPromise = caches
+      .delete(CACHE_NAME)
+      .catch(() => false)
+      .then((ok) => {
+        if (replyPort && typeof replyPort.postMessage === "function") {
+          try {
+            replyPort.postMessage({ ok: Boolean(ok) });
+          } catch {
+            // Ignore closed port errors
+          }
+        }
+        return ok;
+      });
     if (typeof event.waitUntil === "function") {
       event.waitUntil(clearPromise);
     }
@@ -58,11 +71,21 @@ function shouldCacheStaticResponse(pathname, response) {
 function askClient(client, msg) {
   return new Promise((resolve) => {
     const channel = new MessageChannel();
-    const timer = setTimeout(() => resolve(null), 30000);
-    channel.port1.onmessage = (e) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
-      resolve(e.data);
+      channel.port1.onmessage = null;
+      try {
+        channel.port1.close();
+      } catch {
+        // Ignore close errors in non-standard environments
+      }
+      resolve(value);
     };
+    const timer = setTimeout(() => finish(null), 30000);
+    channel.port1.onmessage = (e) => finish(e.data);
     client.postMessage(msg, [channel.port2]);
   });
 }
@@ -99,8 +122,8 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // 2. Cache-First for static assets (Next.js chunks, fonts, artwork, webp)
-  if (STATIC_EXTENSIONS.test(url.pathname) || url.pathname.startsWith("/_next/static/")) {
+  // 2. Cache-First strictly for content-hashed Next.js build assets (/_next/static/)
+  if (url.pathname.startsWith("/_next/static/")) {
     event.respondWith(
       caches
         .match(event.request)
@@ -109,13 +132,46 @@ self.addEventListener("fetch", (event) => {
           return fetch(event.request).then((response) => {
             if (url.origin === self.location.origin && shouldCacheStaticResponse(url.pathname, response)) {
               const clone = response.clone();
-              caches
+              const writePromise = caches
                 .open(CACHE_NAME)
                 .then((cache) => cache.put(event.request, clone).then(() => trimStaticCache(cache)))
                 .catch(() => undefined);
+              if (typeof event.waitUntil === "function") event.waitUntil(writePromise);
             }
             return response;
           });
+        })
+        .catch(() => Response.error())
+    );
+    return;
+  }
+
+  // 3. Stale-While-Revalidate for unhashed public static assets (images, QR codes, fonts, etc.)
+  // so updated assets refresh in the background without requiring manual cache version bumps.
+  if (STATIC_EXTENSIONS.test(url.pathname)) {
+    event.respondWith(
+      caches
+        .match(event.request)
+        .then((cached) => {
+          const networkPromise = fetch(event.request)
+            .then((response) => {
+              if (url.origin === self.location.origin && shouldCacheStaticResponse(url.pathname, response)) {
+                const clone = response.clone();
+                const writePromise = caches
+                  .open(CACHE_NAME)
+                  .then((cache) => cache.put(event.request, clone).then(() => trimStaticCache(cache)))
+                  .catch(() => undefined);
+                if (typeof event.waitUntil === "function") event.waitUntil(writePromise);
+              }
+              return response;
+            })
+            .catch(() => (cached ? cached : Response.error()));
+
+          if (cached) {
+            if (typeof event.waitUntil === "function") event.waitUntil(networkPromise);
+            return cached;
+          }
+          return networkPromise;
         })
         .catch(() => Response.error())
     );

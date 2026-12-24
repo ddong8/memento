@@ -3,3 +3,19 @@
 # 只管「无状态应用 + configmap」;Secret(memento-secret)与有状态组件
 # (postgres/redis/minio + PVC)不在此,留在集群内手工维护(公开仓库不能放密钥)。
 defaultNamespace: memento
+# api-ts 与 web 均由同清单内的 HorizontalPodAutoscaler 弹性扩缩容，
+# 忽略 /spec/replicas 差异，避免 HPA 扩缩后 Fleet 将 Bundle 标记为 Modified。
+diff:
+  comparePatches:
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: api-ts
+      namespace: memento
+      jsonPointers:
+        - /spec/replicas
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: web
+      namespace: memento
+      jsonPointers:
+        - /spec/replicas

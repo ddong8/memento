@@ -16,7 +16,12 @@ vi.mock("electron", () => ({
 import type { DaemonHost } from "../src/daemon-host";
 import { WebTokenCache } from "../src/desktop-auth";
 import { executeLocalServerMigration, registerDaemonIpc } from "../src/desktop-ipc-server";
-import { performServerSwitch, runDesktopStartupMode, shutdownDesktopServices } from "../src/desktop-navigation";
+import {
+  performServerSwitch,
+  recoverDesktopServicesAfterFailedExit,
+  runDesktopStartupMode,
+  shutdownDesktopServices,
+} from "../src/desktop-navigation";
 import type { LocalServer } from "../src/local-server";
 import { DesktopNotificationController } from "../src/notification-controller";
 import { normalizeServerProfileKey, ServerProfileStore } from "../src/server-profiles";
@@ -273,10 +278,58 @@ describe("desktop server profile persistence, notification SSE restart & lifecyc
     });
     expect(stopEmbeddedActive).toHaveBeenCalledTimes(1);
 
+    // 3b) recoverDesktopServicesAfterFailedExit revives embedded server (if previously active), notifications, usage tracker, daemon, and tray
+    const recoveredOrder: string[] = [];
+    await recoverDesktopServicesAfterFailedExit({
+      wasEmbeddedActive: true,
+      isEmbeddedAvailable: () => true,
+      startEmbedded: async () => {
+        recoveredOrder.push("embedded:start");
+        return { ok: true, url: "http://127.0.0.1:8770" };
+      },
+      startMobileConnect: async (url) => {
+        recoveredOrder.push(`mobile:${url}`);
+      },
+      startNotifications: () => recoveredOrder.push("notifications:start"),
+      startAppUsage: () => recoveredOrder.push("appUsage:start"),
+      hasToken: true,
+      ensureDaemon: async () => {
+        recoveredOrder.push("daemon:ensure");
+      },
+      refreshTray: () => recoveredOrder.push("tray:refresh"),
+    });
+    expect(recoveredOrder).toEqual([
+      "embedded:start",
+      "mobile:http://127.0.0.1:8770",
+      "notifications:start",
+      "appUsage:start",
+      "daemon:ensure",
+      "tray:refresh",
+    ]);
+
+    const cloudOrder: string[] = [];
+    await recoverDesktopServicesAfterFailedExit({
+      wasEmbeddedActive: false,
+      isEmbeddedAvailable: () => true,
+      startEmbedded: async () => {
+        cloudOrder.push("embedded:start");
+        return { ok: true, url: "http://127.0.0.1:8770" };
+      },
+      startNotifications: () => cloudOrder.push("notifications:start"),
+      startAppUsage: () => cloudOrder.push("appUsage:start"),
+      hasToken: true,
+      ensureDaemon: async () => {
+        cloudOrder.push("daemon:ensure");
+      },
+      refreshTray: () => cloudOrder.push("tray:refresh"),
+    });
+    expect(cloudOrder).toEqual(["notifications:start", "appUsage:start", "daemon:ensure", "tray:refresh"]);
+
     // 4) executeLocalServerMigration auto-starts unhealthy local server for `to-local` and exchanges local collector token
     const startLocalSpy = vi.fn(async () => ({ ok: true, url: "http://127.0.0.1:8775" }));
     const migrateSpy = vi.fn(async () => ({ ok: true, counts: { documents: 4 } }));
     const exchangeSpy = vi.fn(async (_base: string, tok?: string | null) => (tok === "local-collector-tok" ? "local-jwt" : null));
+    const confirmMigrationSpy = vi.fn(async () => ({ response: 0 }));
 
     const migRes = await executeLocalServerMigration(
       { direction: "to-local", remoteUrl: "https://mem.ihasy.com", remoteToken: "remote-jwt" },
@@ -291,10 +344,14 @@ describe("desktop server profile persistence, notification SSE restart & lifecyc
         getWebToken: async () => null,
         serverProfiles: { get: () => null },
         onProgress: vi.fn(),
+        managedServerUrl: "",
+        confirmMigration: confirmMigrationSpy,
+        dnsLookup: async () => [{ address: "93.184.216.34", family: 4 }],
         exchangeFn: exchangeSpy,
         migrateFn: migrateSpy,
       },
     );
+    expect(confirmMigrationSpy).toHaveBeenCalledTimes(1);
     expect(startLocalSpy).toHaveBeenCalledTimes(1);
     expect(exchangeSpy).toHaveBeenCalledWith("http://127.0.0.1:8775", "local-collector-tok");
     expect(migrateSpy).toHaveBeenCalledWith(

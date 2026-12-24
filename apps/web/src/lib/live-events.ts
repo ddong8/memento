@@ -18,6 +18,7 @@
 
 import { useSyncExternalStore } from "react";
 import { forgetRunStatus, getApiBase, invalidateApiCache } from "./api-client";
+import { getStoredRefreshToken, trySingleFlightRefresh } from "./server-endpoint";
 import { logWebDiag, logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export interface LiveEvent<T = Record<string, unknown>> {
@@ -41,6 +42,7 @@ let retryDelay = 2_000;
 let lastEventId: string | null = null;
 let lastDataAt = 0;
 let hiddenAt = 0;
+let blurredAt = 0;
 let connectStartedAt = 0;
 let wakeTriggered = false;
 let apiBaseChangedTriggered = false;
@@ -51,7 +53,19 @@ const OPEN_TIMEOUT_MS = 12_000;
 const SILENCE_TIMEOUT_MS = 50_000;
 // Returning from another app after >=2.5s on mobile usually leaves WKWebView's old TCP socket silently frozen.
 const RESUME_REOPEN_AWAY_MS = 2_500;
-const RESUME_REOPEN_SILENCE_MS = 12_000;
+// On desktop/browser passive focus events without a visibilityState hidden transition, only force-reopen
+// after a long OS sleep / away window (>=30s) so brief Alt/Cmd-Tab focus switches keep healthy SSE alive.
+const PASSIVE_LONG_AWAY_MS = 30_000;
+
+function readStoredToken(): string | null {
+  try {
+    return typeof localStorage !== "undefined" && typeof localStorage.getItem === "function"
+      ? localStorage.getItem("dr_token")
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Whether pushes are arriving: callers stretch their polling while this holds. */
 export function isLiveConnected(): boolean {
@@ -106,6 +120,7 @@ export function stopLiveEvents(): void {
   connectStartedAt = 0;
   lastDataAt = 0;
   hiddenAt = 0;
+  blurredAt = 0;
   wakeTriggered = false;
   apiBaseChangedTriggered = false;
   retryDelay = 2_000;
@@ -206,21 +221,29 @@ function ensureStarted(): void {
   }
   started = true;
   stopped = false;
-  const markHidden = () => {
+  const markDocumentHidden = () => {
     if (!hiddenAt) hiddenAt = Date.now();
   };
+  const markBlurred = () => {
+    if (!blurredAt) blurredAt = Date.now();
+  };
   // Come back right away when the tab/app is shown again or the network returns.
-  // Separate true OS background resumes (`memento_app_active`) from in-app route switches (`memento_wake_stream`):
-  // switching from /devices back to /ask keeps the TCP socket healthy, so only reconnect when disconnected or truly silent.
+  // Separate true OS background resumes (`memento_app_active`), passive visibility/focus wakes, and
+  // in-app route switches (`memento_wake_stream`): brief desktop Alt/Cmd-Tab blur/focus keeps the
+  // healthy TCP socket alive instead of triggering a reconnect storm.
   const wake = (mode: "passive" | "app_resume" | "route" = "passive") => {
     if (stopped) return;
     if (document.visibilityState === "hidden") {
-      markHidden();
+      markDocumentHidden();
       return;
     }
     const now = Date.now();
-    const awayMs = hiddenAt > 0 ? now - hiddenAt : 0;
+    const wasDocumentHidden = hiddenAt > 0;
+    const hiddenAwayMs = wasDocumentHidden ? now - hiddenAt : 0;
+    const blurAwayMs = blurredAt > 0 ? now - blurredAt : 0;
+    const awayMs = Math.max(hiddenAwayMs, blurAwayMs);
     hiddenAt = 0;
+    blurredAt = 0;
     if (!connected) {
       // If a pre-background connect() attempt is hung on a dead socket, cancel it so a fresh one starts now.
       if (abort) {
@@ -242,10 +265,23 @@ function ensureStarted(): void {
       }
       return;
     }
-    // Back from another app, iOS/Android usually froze the old TCP socket without firing close/error:
-    // reopen immediately instead of waiting 50s for SILENCE_TIMEOUT_MS.
-    const silenceLimit = mode === "app_resume" ? RESUME_REOPEN_AWAY_MS : RESUME_REOPEN_SILENCE_MS;
-    if (awayMs >= RESUME_REOPEN_AWAY_MS || now - lastDataAt > silenceLimit) {
+    if (mode === "app_resume") {
+      // Back from another app, iOS/Android usually froze the old TCP socket without firing close/error:
+      // reopen immediately instead of waiting 50s for SILENCE_TIMEOUT_MS.
+      if (awayMs >= RESUME_REOPEN_AWAY_MS || now - lastDataAt > RESUME_REOPEN_AWAY_MS) {
+        wakeTriggered = true;
+        abort?.abort();
+      }
+      return;
+    }
+    // Passive visibilitychange / focus / online while already connected:
+    // Reopen only if the document was genuinely hidden for >=2.5s, away for >=30s (OS sleep),
+    // or the stream actually went silent past SILENCE_TIMEOUT_MS.
+    const shouldReopenPassive =
+      (wasDocumentHidden && hiddenAwayMs >= RESUME_REOPEN_AWAY_MS) ||
+      awayMs >= PASSIVE_LONG_AWAY_MS ||
+      now - lastDataAt >= SILENCE_TIMEOUT_MS;
+    if (shouldReopenPassive) {
       wakeTriggered = true;
       abort?.abort();
     }
@@ -267,7 +303,7 @@ function ensureStarted(): void {
   document.addEventListener("visibilitychange", onPassiveWake);
   window.addEventListener("online", onPassiveWake);
   window.addEventListener("focus", onPassiveWake);
-  window.addEventListener("blur", markHidden);
+  window.addEventListener("blur", markBlurred);
   window.addEventListener("memento_app_active", onAppResumeWake);
   window.addEventListener("memento_wake_stream", onRouteWake);
   window.addEventListener("memento_api_base_changed", onApiBaseChanged);
@@ -288,15 +324,7 @@ function reconnectSoon(delay: number): void {
 async function connect(): Promise<void> {
   if (stopped || abort) return;
   const myEpoch = sessionEpoch;
-  let token: string | null = null;
-  try {
-    token =
-      typeof localStorage !== "undefined" && typeof localStorage.getItem === "function"
-        ? localStorage.getItem("dr_token")
-        : null;
-  } catch {
-    token = null;
-  }
+  const token = readStoredToken();
   if (!token) {
     reconnectSoon(10_000); // not logged in yet
     return;
@@ -305,6 +333,7 @@ async function connect(): Promise<void> {
   abort = ctrl;
   connectStartedAt = Date.now();
   let openedAt = 0;
+  let immediateRetry = false;
   let watchdog = setTimeout(() => ctrl.abort(), OPEN_TIMEOUT_MS);
   try {
     const headers: Record<string, string> = { Authorization: `Bearer ${token}`, Accept: "text/event-stream" };
@@ -315,46 +344,80 @@ async function connect(): Promise<void> {
       signal: ctrl.signal,
     });
     if (myEpoch !== sessionEpoch || stopped) return;
-    if (res.status === 401 || res.status === 403) {
-      // Credentials expired or revoked — stop reconnecting immediately until a new token wakes the stream.
+    if (res.status === 401) {
+      clearTimeout(watchdog);
+      const latestToken = readStoredToken();
+      if (latestToken && latestToken !== token) {
+        // Another request/tab already rotated dr_token — reconnect immediately with the fresh token.
+        authFailedToken = null;
+        immediateRetry = true;
+      } else if (getStoredRefreshToken()) {
+        const refreshed = await trySingleFlightRefresh({ fallbackAccessToken: token });
+        if (myEpoch !== sessionEpoch || stopped) return;
+        if (refreshed.status === "refreshed" && refreshed.accessToken) {
+          authFailedToken = null;
+          immediateRetry = true;
+        } else if (refreshed.status === "transient_error") {
+          throw new Error("events auth refresh temporarily unavailable");
+        } else {
+          const afterToken = readStoredToken();
+          if (afterToken && afterToken !== token) {
+            authFailedToken = null;
+            immediateRetry = true;
+          } else {
+            authFailedToken = token;
+            stopLiveEvents();
+            return;
+          }
+        }
+      } else {
+        // No refresh token available — stop reconnecting until a fresh token wakes the stream.
+        authFailedToken = token;
+        stopLiveEvents();
+        return;
+      }
+    } else if (res.status === 403) {
+      // Credentials explicitly forbidden — stop reconnecting until a new token wakes the stream.
       authFailedToken = token;
       stopLiveEvents();
       return;
     }
-    if (!res.ok || !res.body) throw new Error(`events ${res.status}`);
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buf = "";
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done || myEpoch !== sessionEpoch || stopped) break;
-      clearTimeout(watchdog);
-      watchdog = setTimeout(() => ctrl.abort(), SILENCE_TIMEOUT_MS);
-      lastDataAt = Date.now();
-      if (!openedAt) {
-        openedAt = lastDataAt;
-        retryDelay = 2_000;
-        setConnected(true);
-      }
-      buf += decoder.decode(value, { stream: true });
-      let sep: number;
-      while ((sep = buf.indexOf("\n\n")) !== -1) {
-        if (myEpoch !== sessionEpoch || stopped) break;
-        const block = buf.slice(0, sep);
-        buf = buf.slice(sep + 2);
-        const lines = block.split("\n");
-        const id = lines.find((l) => l.startsWith("id:"));
-        if (id) lastEventId = id.slice(3).trim();
-        const data = lines
-          .filter((l) => l.startsWith("data:"))
-          .map((l) => l.slice(5).trimStart())
-          .join("\n");
-        if (!data) continue;
-        try {
-          const event = JSON.parse(data) as LiveEvent;
-          if (event?.type && event.type !== "keepalive") dispatch(event);
-        } catch (err) {
-          logWebDiagIfUnexpected("live-events:connect", err, undefined, { ignoreSyntaxError: true });
+    if (!immediateRetry) {
+      if (!res.ok || !res.body) throw new Error(`events ${res.status}`);
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done || myEpoch !== sessionEpoch || stopped) break;
+        clearTimeout(watchdog);
+        watchdog = setTimeout(() => ctrl.abort(), SILENCE_TIMEOUT_MS);
+        lastDataAt = Date.now();
+        if (!openedAt) {
+          openedAt = lastDataAt;
+          retryDelay = 2_000;
+          setConnected(true);
+        }
+        buf += decoder.decode(value, { stream: true });
+        let sep: number;
+        while ((sep = buf.indexOf("\n\n")) !== -1) {
+          if (myEpoch !== sessionEpoch || stopped) break;
+          const block = buf.slice(0, sep);
+          buf = buf.slice(sep + 2);
+          const lines = block.split("\n");
+          const id = lines.find((l) => l.startsWith("id:"));
+          if (id) lastEventId = id.slice(3).trim();
+          const data = lines
+            .filter((l) => l.startsWith("data:"))
+            .map((l) => l.slice(5).trimStart())
+            .join("\n");
+          if (!data) continue;
+          try {
+            const event = JSON.parse(data) as LiveEvent;
+            if (event?.type && event.type !== "keepalive") dispatch(event);
+          } catch (err) {
+            logWebDiagIfUnexpected("live-events:connect", err, undefined, { ignoreSyntaxError: true });
+          }
         }
       }
     }
@@ -371,6 +434,13 @@ async function connect(): Promise<void> {
     }
   }
   if (stopped || myEpoch !== sessionEpoch) return;
+  if (immediateRetry) {
+    wakeTriggered = false;
+    apiBaseChangedTriggered = false;
+    retryDelay = 2_000;
+    reconnectSoon(0);
+    return;
+  }
   // Wake-triggered abort reopens immediately (no backoff); otherwise a connection that was up a while
   // reopens fast, while one that failed straight away backs off up to a minute.
   const woke = wakeTriggered;

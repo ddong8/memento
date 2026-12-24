@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { open, stat, readFile } from "node:fs/promises";
 import { extname } from "node:path";
@@ -54,12 +55,16 @@ export async function syncJsonlFile(
     // instead of repeating it on every 512KB slice.
     let cachedHead: string[] | undefined;
     let baseMeta: Record<string, unknown> | undefined;
-    // Reuse one fixed 512 KB read buffer across slices so catching up on multi-hundred-MB logs never churns allocations.
-    const readBuf = Buffer.allocUnsafe(Math.min(MAX_BATCH, Math.max(1, size0 - offset)));
+    // Reuse one read buffer across slices, growing up to MAX_BATCH if a 409 rewind or burst growth increases remaining bytes.
+    let readBuf = Buffer.allocUnsafe(Math.min(MAX_BATCH, Math.max(1, size0 - offset)));
     while (!ctx.isDisposed()) {
       const size = (await handle.stat()).size;
       if (size <= pos) break;
-      const want = Math.min(readBuf.length, size - pos);
+      const remaining = size - pos;
+      if (remaining > readBuf.length && readBuf.length < MAX_BATCH) {
+        readBuf = Buffer.allocUnsafe(Math.min(MAX_BATCH, remaining));
+      }
+      const want = Math.min(readBuf.length, remaining);
       const { bytesRead } = await handle.read(readBuf, 0, want, pos);
       if (!bytesRead) break;
       // Whole lines only: half of a line goes up now and the rest with the next slice, neither half
@@ -280,7 +285,39 @@ export async function syncWholeFilesBatch(
   return attempted;
 }
 
-/** Reads changed sessions from a SQLite-backed ACP store (OpenCode / Kiro) and uploads normalized JSONL. */
+interface ParsedSqliteSyncStamp {
+  updatedMs: number;
+  contentHash: string;
+  bytes?: number;
+  sha256?: string;
+}
+
+function sha256Hex(data: Buffer): string {
+  return createHash("sha256").update(data).digest("hex");
+}
+
+function parseSqliteSyncStamp(stamp: string | undefined): ParsedSqliteSyncStamp | undefined {
+  if (!stamp) return undefined;
+  const parts = stamp.split(":");
+  if (parts.length < 2) return undefined;
+  const updatedMs = Number(parts[0]);
+  const hash = parts[1];
+  if (!Number.isFinite(updatedMs) || updatedMs < 0 || !hash) return undefined;
+  if (parts.length >= 4) {
+    const bytes = Number(parts[2]);
+    const sha256 = parts[3];
+    if (Number.isFinite(bytes) && bytes > 0 && sha256 && /^[0-9a-f]{64}$/i.test(sha256)) {
+      return { updatedMs, contentHash: hash, bytes, sha256 };
+    }
+  }
+  return { updatedMs, contentHash: hash };
+}
+
+function formatSqliteSyncStamp(updatedMs: number, hash: string, bytes: number, sha256: string): string {
+  return `${updatedMs}:${hash}:${bytes}:${sha256}`;
+}
+
+/** Reads changed sessions from a SQLite-backed ACP store (OpenCode / Kiro) and uploads normalized JSONL incrementally. */
 export async function syncSqliteAcpStore(
   ctx: SyncFilesContext,
   toolId: "opencode" | "kiro",
@@ -288,6 +325,10 @@ export async function syncSqliteAcpStore(
   opts?: { force?: boolean },
 ): Promise<number> {
   if (ctx.isDisposed() || !existsSync(dbPath)) return 0;
+  if (ctx.queue.isBackedOff()) {
+    ctx.sqliteDbSignatures.delete(dbPath);
+    return 0;
+  }
   await ctx.state.loadSqliteSynced();
   const sig = sqliteFileSignature(dbPath);
   if (!opts?.force && sig && ctx.sqliteDbSignatures.get(dbPath) === sig) {
@@ -298,57 +339,107 @@ export async function syncSqliteAcpStore(
   for (const [key, stamp] of ctx.state.sqliteSynced) {
     if (!key.startsWith(prefix)) continue;
     const sid = key.slice(prefix.length);
-    const colon = stamp.indexOf(":");
-    if (!sid || colon <= 0) continue;
-    const ms = Number(stamp.slice(0, colon));
-    if (Number.isFinite(ms) && ms > 0) knownUpdatedMs.set(sid, ms);
+    const parsed = parseSqliteSyncStamp(stamp);
+    if (sid && parsed && parsed.updatedMs > 0) knownUpdatedMs.set(sid, parsed.updatedMs);
   }
   const sessions =
     toolId === "opencode" ? readOpenCodeSessions(dbPath, knownUpdatedMs) : readKiroSessions(dbPath, knownUpdatedMs);
   let uploaded = 0;
   let failed = 0;
+  let skippedBackoff = false;
+  let stampUpdated = false;
   for (const s of sessions) {
     if (ctx.isDisposed()) break;
-    const hash = contentHash(s.content);
+    if (ctx.queue.isBackedOff()) {
+      skippedBackoff = true;
+      break;
+    }
+    const entryKey = `${dbPath}#${s.sessionId}`;
+    if (ctx.queue.isBackedOff(entryKey)) {
+      skippedBackoff = true;
+      continue;
+    }
+    const fullHash = contentHash(s.content);
     const key = `${toolId}:${s.sessionId}`;
-    const stamp = `${s.updatedMs}:${hash}`;
-    if (ctx.state.sqliteSynced.get(key) === stamp) continue;
-    const size = Buffer.byteLength(s.content, "utf8");
-    const result = await ctx.ingest.ingestDocument({
+    const prev = parseSqliteSyncStamp(ctx.state.sqliteSynced.get(key));
+    const buf = Buffer.from(s.content, "utf8");
+    const nextBytes = buf.byteLength;
+    const nextSha256 = sha256Hex(buf);
+    const nextStamp = formatSqliteSyncStamp(s.updatedMs, fullHash, nextBytes, nextSha256);
+
+    if (prev && prev.updatedMs === s.updatedMs && prev.contentHash === fullHash && (!prev.sha256 || prev.sha256 === nextSha256)) {
+      continue;
+    }
+    if (prev && prev.bytes === nextBytes && prev.sha256 === nextSha256) {
+      ctx.state.sqliteSynced.set(key, nextStamp);
+      ctx.state.sqliteSyncedDirty = true;
+      stampUpdated = true;
+      continue;
+    }
+
+    const metadata = {
+      session_id: s.sessionId,
+      ...(s.title ? { title: s.title } : {}),
+      ...(s.cwd ? { project_path: s.cwd } : {}),
+      ...(s.project ? { project_hash: s.project } : {}),
+    };
+    const buildDoc = (mode: "full" | "delta", content: string, offset: number): IngestDocument => ({
       toolId,
       category: "conversation",
       contentType: "jsonl",
       relativePath: s.relativePath,
-      content: s.content,
-      contentHash: hash,
-      fileSize: size,
-      offset: 0,
-      endOffset: size,
-      mode: "full",
+      content,
+      contentHash: mode === "full" ? fullHash : contentHash(content),
+      fileSize: nextBytes,
+      offset,
+      endOffset: nextBytes,
+      mode,
       mtimeMs: s.updatedMs,
-      metadata: {
-        session_id: s.sessionId,
-        ...(s.title ? { title: s.title } : {}),
-        ...(s.cwd ? { project_path: s.cwd } : {}),
-        ...(s.project ? { project_hash: s.project } : {}),
-      },
+      metadata,
     });
+
+    const canDelta =
+      Boolean(prev?.bytes && prev.sha256) &&
+      nextBytes > prev!.bytes! &&
+      buf[prev!.bytes!] === 0x0a &&
+      prev!.bytes! + 1 < nextBytes &&
+      sha256Hex(buf.subarray(0, prev!.bytes!)) === prev!.sha256;
+
+    let payloadContent = s.content;
+    let result: UploadResult;
+    if (canDelta) {
+      const prevBytes = prev!.bytes!;
+      payloadContent = buf.subarray(prevBytes + 1).toString("utf8");
+      result = await ctx.ingest.ingestDocument(buildDoc("delta", payloadContent, prevBytes));
+      if (!result.ok && result.expectedOffset !== undefined) {
+        ctx.queue.recordConflict();
+        ctx.log(
+          `SQLite ACP ${s.relativePath} offset mismatch (expected ${result.expectedOffset}, sent ${prevBytes}): falling back to full upload`,
+        );
+        payloadContent = s.content;
+        result = await ctx.ingest.ingestDocument(buildDoc("full", s.content, 0));
+      }
+    } else {
+      result = await ctx.ingest.ingestDocument(buildDoc("full", s.content, 0));
+    }
+
     if (result.ok) {
-      ctx.state.sqliteSynced.set(key, stamp);
+      ctx.state.sqliteSynced.set(key, nextStamp);
       ctx.state.sqliteSyncedDirty = true;
-      ctx.queue.recordUploaded(`${dbPath}#${s.sessionId}`, s.content.length);
+      ctx.queue.recordUploaded(entryKey, payloadContent.length);
       uploaded++;
     } else {
       failed++;
-      ctx.queue.recordFailed(`${dbPath}#${s.sessionId}`, result, false);
+      ctx.queue.recordFailed(entryKey, result, true);
+      if (result.retryable !== false) break;
     }
   }
-  if (uploaded > 0) {
+  if (uploaded > 0 || stampUpdated) {
     void ctx.state.saveOffsets();
   }
-  if (!ctx.isDisposed() && failed === 0 && sig) {
+  if (!ctx.isDisposed() && failed === 0 && !skippedBackoff && sig) {
     ctx.sqliteDbSignatures.set(dbPath, sig);
-  } else if (failed > 0) {
+  } else if (failed > 0 || skippedBackoff) {
     ctx.sqliteDbSignatures.delete(dbPath);
   }
   return uploaded;

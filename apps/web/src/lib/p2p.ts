@@ -6,18 +6,23 @@
  * data channel, so <video> streams and seeks as usual. Any failure leaves the page on the stream URL.
  */
 import { authFetch, getApiBase } from "./api-client";
+import { LruMap } from "./lru-map";
 import { _getToken, isPublicSharePathname } from "./server-endpoint";
 
 const CONNECT_BUDGET_MS = 4000;
 const SESSION_TIMEOUT_MS = 8000;
+const READ_TIMEOUT_MS = 18_000;
 const FAILED_TTL_MS = 5 * 60_000;
 const MAX_RANGE = 2 * 1024 * 1024;
 const MAX_WHOLE = 32 * 1024 * 1024;
+const MAX_MEDIA_ENTRIES = 128;
 
 interface Pending {
   chunks: Uint8Array[];
   resolve: (bytes: Uint8Array) => void;
   reject: (e: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+  resetTimer: () => void;
 }
 
 interface Session {
@@ -35,7 +40,7 @@ interface DirectMedia {
 
 const sessions = new Map<string, Promise<Session>>();
 const failedAt = new Map<string, number>();
-const media = new Map<string, DirectMedia>();
+const media = new LruMap<string, DirectMedia>(MAX_MEDIA_ENTRIES);
 let listening = false;
 
 const MIME: Record<string, string> = {
@@ -81,19 +86,24 @@ async function locate(streamUrl: string): Promise<Located | null> {
   const filename = decodeURIComponent(m[2] || path.split(/[\\/]/).pop() || "file");
   const deadline = Date.now() + CONNECT_BUDGET_MS;
   let device = "";
+  const locateCtrl = new AbortController();
+  const locateTimer = setTimeout(() => locateCtrl.abort(new Error("timed out")), CONNECT_BUDGET_MS);
   try {
-    const res = await withTimeout(
-      authFetch(`${getApiBase()}/api/devices/${m[1]}/files/locate?path=${encodeURIComponent(path)}`),
-      deadline - Date.now(),
-    );
+    const res = await authFetch(`${getApiBase()}/api/devices/${m[1]}/files/locate?path=${encodeURIComponent(path)}`, {
+      signal: locateCtrl.signal,
+    });
+    clearTimeout(locateTimer);
     if (!res.ok) return null;
     const loc = (await res.json()) as { local?: boolean; device?: string; size?: number; ice_servers?: string[] };
     if (loc.local || !loc.device || !loc.size) return null;
     device = loc.device;
     if (Date.now() - (failedAt.get(device) ?? 0) < FAILED_TTL_MS) return null;
-    const s = await withTimeout(session(device, loc.ice_servers ?? []), deadline - Date.now());
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error("timed out");
+    const s = await withTimeout(session(device, loc.ice_servers ?? [], remaining), remaining);
     return { device, path, size: loc.size, filename, session: s };
   } catch {
+    clearTimeout(locateTimer);
     if (device) failedAt.set(device, Date.now());
     return null;
   }
@@ -163,29 +173,51 @@ export function markDirectFailed(directUrl: string): void {
   if (m) failedAt.set(m.device, Date.now());
 }
 
-function session(device: string, iceServers: string[]): Promise<Session> {
+function session(device: string, iceServers: string[], timeoutMs = SESSION_TIMEOUT_MS): Promise<Session> {
   const existing = sessions.get(device);
   if (existing) return existing;
-  const p = withTimeout(connect(device, iceServers), SESSION_TIMEOUT_MS);
+  const ctrl = new AbortController();
+  const budget = Math.max(1, Math.min(SESSION_TIMEOUT_MS, timeoutMs));
+  const timer = setTimeout(() => ctrl.abort(new Error("timed out")), budget);
+  const p = connect(device, iceServers, ctrl.signal).finally(() => clearTimeout(timer));
   sessions.set(device, p);
-  p.catch(() => sessions.delete(device));
+  p.catch(() => {
+    if (sessions.get(device) === p) sessions.delete(device);
+  });
   return p;
 }
 
-async function connect(device: string, iceServers: string[]): Promise<Session> {
+async function connect(device: string, iceServers: string[], signal?: AbortSignal): Promise<Session> {
+  if (signal?.aborted) throw new Error("timed out");
   const pc = new RTCPeerConnection({ iceServers: iceServers.map((urls) => ({ urls })) });
   const dc = pc.createDataChannel("files", { ordered: true });
   dc.binaryType = "arraybuffer";
   const s: Session = { dc, nextId: 1, pending: new Map() };
   const drop = () => {
     sessions.delete(device);
-    for (const w of s.pending.values()) w.reject(new Error("direct connection closed"));
+    for (const w of s.pending.values()) {
+      clearTimeout(w.timer);
+      w.reject(new Error("direct connection closed"));
+    }
     s.pending.clear();
   };
   dc.onmessage = (e) => onMessage(s, e.data);
   dc.onclose = drop;
+  dc.onerror = drop;
+
+  const onAbort = () => {
+    drop();
+    pc.close();
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+
   // Don't leave a half-open connection behind when no path came up in time
-  const giveUp = setTimeout(() => dc.readyState !== "open" && pc.close(), SESSION_TIMEOUT_MS);
+  const giveUp = setTimeout(() => {
+    if (dc.readyState !== "open") {
+      drop();
+      pc.close();
+    }
+  }, SESSION_TIMEOUT_MS);
   dc.addEventListener("open", () => clearTimeout(giveUp), { once: true });
   pc.onconnectionstatechange = () => {
     if (pc.connectionState === "failed" || pc.connectionState === "closed") {
@@ -195,28 +227,90 @@ async function connect(device: string, iceServers: string[]): Promise<Session> {
   };
   try {
     await pc.setLocalDescription(await pc.createOffer());
+    if (signal?.aborted) throw new Error("timed out");
     // Send every candidate at once (LAN, IPv6, STUN-mapped): one round trip through the server
-    await new Promise<void>((resolve) => {
+    await new Promise<void>((resolve, reject) => {
+      if (signal?.aborted) return reject(new Error("timed out"));
       if (pc.iceGatheringState === "complete") return resolve();
-      const t = setTimeout(resolve, 2500);
-      pc.addEventListener("icegatheringstatechange", () => {
+      const cleanup = () => {
+        clearTimeout(t);
+        pc.removeEventListener("icegatheringstatechange", onIce);
+        signal?.removeEventListener("abort", onIceAbort);
+      };
+      const onIce = () => {
         if (pc.iceGatheringState === "complete") {
-          clearTimeout(t);
+          cleanup();
           resolve();
         }
-      });
+      };
+      const onIceAbort = () => {
+        cleanup();
+        reject(new Error("timed out"));
+      };
+      const t = setTimeout(() => {
+        cleanup();
+        resolve();
+      }, 2500);
+      pc.addEventListener("icegatheringstatechange", onIce);
+      signal?.addEventListener("abort", onIceAbort, { once: true });
     });
+    if (signal?.aborted) throw new Error("timed out");
     const res = await authFetch(`${getApiBase()}/api/devices/${encodeURIComponent(device)}/p2p/offer`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ sdp: pc.localDescription?.sdp ?? "" }),
+      signal,
     });
     if (!res.ok) throw new Error(`device declined (${res.status})`);
     const { sdp } = (await res.json()) as { sdp: string };
+    if (signal?.aborted) throw new Error("timed out");
     await pc.setRemoteDescription({ type: "answer", sdp });
-    if (dc.readyState !== "open") await new Promise<void>((resolve) => dc.addEventListener("open", () => resolve(), { once: true }));
+    if (dc.readyState !== "open") {
+      if (
+        signal?.aborted ||
+        dc.readyState === "closing" ||
+        dc.readyState === "closed" ||
+        pc.connectionState === "failed" ||
+        pc.connectionState === "closed"
+      ) {
+        throw new Error("direct connection closed");
+      }
+      await new Promise<void>((resolve, reject) => {
+        const cleanup = () => {
+          dc.removeEventListener("open", onOpen);
+          dc.removeEventListener("close", onFail);
+          dc.removeEventListener("error", onFail);
+          pc.removeEventListener("connectionstatechange", onPcState);
+          signal?.removeEventListener("abort", onFail);
+        };
+        const onOpen = () => {
+          cleanup();
+          resolve();
+        };
+        const onFail = () => {
+          cleanup();
+          reject(new Error(signal?.aborted ? "timed out" : "direct connection closed"));
+        };
+        const onPcState = () => {
+          if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+            onFail();
+          }
+        };
+        dc.addEventListener("open", onOpen);
+        dc.addEventListener("close", onFail);
+        dc.addEventListener("error", onFail);
+        pc.addEventListener("connectionstatechange", onPcState);
+        signal?.addEventListener("abort", onFail, { once: true });
+      });
+    }
+    if (signal?.aborted) throw new Error("timed out");
+    clearTimeout(giveUp);
+    signal?.removeEventListener("abort", onAbort);
     return s;
   } catch (e) {
+    clearTimeout(giveUp);
+    signal?.removeEventListener("abort", onAbort);
+    drop();
     pc.close();
     throw e;
   }
@@ -232,6 +326,7 @@ function onMessage(s: Session, data: unknown): void {
     }
     const w = s.pending.get(Number(msg.id));
     if (!w) return;
+    clearTimeout(w.timer);
     s.pending.delete(Number(msg.id));
     if (msg.error) w.reject(new Error(msg.error));
     else {
@@ -248,15 +343,45 @@ function onMessage(s: Session, data: unknown): void {
   }
   if (data instanceof ArrayBuffer && data.byteLength >= 4) {
     const id = new DataView(data).getUint32(0);
-    s.pending.get(id)?.chunks.push(new Uint8Array(data, 4));
+    const w = s.pending.get(id);
+    if (w) {
+      w.chunks.push(new Uint8Array(data, 4));
+      w.resetTimer();
+    }
   }
 }
 
 function read(s: Session, path: string, start: number, end: number): Promise<Uint8Array> {
+  if (s.dc.readyState !== "open") {
+    return Promise.reject(new Error("direct connection closed"));
+  }
   const id = s.nextId++;
   return new Promise((resolve, reject) => {
-    s.pending.set(id, { chunks: [], resolve, reject });
-    s.dc.send(JSON.stringify({ id, op: "read", path, start, end }));
+    const onTimeout = () => {
+      const entry = s.pending.get(id);
+      if (!entry) return;
+      s.pending.delete(id);
+      entry.chunks.length = 0;
+      reject(new Error("direct read timed out"));
+    };
+    const pending: Pending = {
+      chunks: [],
+      resolve,
+      reject,
+      timer: setTimeout(onTimeout, READ_TIMEOUT_MS),
+      resetTimer: () => {
+        clearTimeout(pending.timer);
+        pending.timer = setTimeout(onTimeout, READ_TIMEOUT_MS);
+      },
+    };
+    s.pending.set(id, pending);
+    try {
+      s.dc.send(JSON.stringify({ id, op: "read", path, start, end }));
+    } catch (err) {
+      clearTimeout(pending.timer);
+      s.pending.delete(id);
+      reject(err instanceof Error ? err : new Error(String(err)));
+    }
   });
 }
 
@@ -289,13 +414,31 @@ async function serve(m: DirectMedia, range: string): Promise<{ status: number; h
     start = Number(r[1]);
     if (r[2]) end = Number(r[2]);
   } else if (r?.[2]) {
-    start = Math.max(0, m.size - Number(r[2]));
+    const suffix = Number(r[2]);
+    if (!Number.isFinite(suffix) || suffix <= 0) {
+      return {
+        status: 416,
+        headers: { "Content-Range": `bytes */${m.size}` },
+        body: new ArrayBuffer(0),
+      };
+    }
+    start = Math.max(0, m.size - suffix);
+  }
+  if (m.size <= 0 || !Number.isFinite(start) || !Number.isFinite(end) || start >= m.size || end < start) {
+    return {
+      status: 416,
+      headers: { "Content-Range": `bytes */${m.size}` },
+      body: new ArrayBuffer(0),
+    };
   }
   // A whole small file in one 200; otherwise ranges of up to 2 MB, which <video> keeps asking for
   const whole = !r && m.size <= MAX_WHOLE;
   if (!whole) end = Math.min(end, start + MAX_RANGE - 1, m.size - 1);
   const bytes = await read(s, m.path, start, end);
   const body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  if (!whole && body.byteLength === 0) {
+    throw new Error("short read");
+  }
   const headers: Record<string, string> = {
     "Content-Type": m.mime,
     "Accept-Ranges": "bytes",
@@ -304,4 +447,17 @@ async function serve(m: DirectMedia, range: string): Promise<{ status: number; h
   if (whole) return { status: 200, headers, body };
   headers["Content-Range"] = `bytes ${start}-${start + body.byteLength - 1}/${m.size}`;
   return { status: 206, headers, body };
+}
+
+/** Reset module-level P2P state for deterministic unit tests. */
+export function resetP2pStateForTests(): void {
+  sessions.clear();
+  failedAt.clear();
+  media.clear();
+  listening = false;
+}
+
+/** Inspect bounded media registry size in unit tests. */
+export function getDirectMediaCacheSizeForTests(): number {
+  return media.size;
 }

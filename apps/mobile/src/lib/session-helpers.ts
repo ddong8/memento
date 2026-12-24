@@ -19,6 +19,7 @@ export const ROUTE_UPGRADE_POLL_INTERVAL_MS = 60_000;
 /** Dedicated Keychain service shared between Expo SecureStore (JS) and iOS Live Activity native code. */
 export const NATIVE_CREDENTIAL_KEYCHAIN_SERVICE = "com.ihasy.memento.native";
 export const NATIVE_TOKEN_KEYCHAIN_KEY = "memento_token";
+export const REFRESH_TOKEN_KEY = "memento.refresh_token";
 export const SNAPSHOT_DIR_NAME = "memento_snapshots";
 
 /**
@@ -159,7 +160,7 @@ export function pickOptimisticStandaloneRoute(
 }
 
 export type TokenRefreshOutcome =
-  | { kind: "refreshed"; token: string }
+  | { kind: "refreshed"; token: string; refreshToken?: string }
   | { kind: "unauthorized" }
   | { kind: "keep-existing"; token: string };
 
@@ -171,31 +172,44 @@ export function validateAuthSessionSummary(raw: unknown): AuthSessionSummary | n
 }
 
 /**
- * Refresh the persisted JWT during cold start with an 8s AbortController timeout so poor networks
+ * Refresh the persisted session via `POST /api/auth/refresh` with an 8s AbortController timeout so poor networks
  * never trap the mobile app on a permanent blank screen.
+ * Sends `{ refresh_token }` in the JSON body when available (enabling permanent sliding login across >24h offline gaps),
+ * while retaining the `Authorization: Bearer` header for legacy server fallback when `refreshToken` is absent.
  */
 export async function refreshStoredToken(
   activeApi: string,
   storedToken: string,
-  opts: { timeoutMs?: number; fetchImpl?: FetchLike } = {},
+  opts: { timeoutMs?: number; fetchImpl?: FetchLike; refreshToken?: string | null } = {},
 ): Promise<TokenRefreshOutcome> {
   const timeoutMs = opts.timeoutMs ?? COLD_START_REFRESH_TIMEOUT_MS;
   const fetchImpl = opts.fetchImpl ?? fetch;
+  const cleanRefresh = typeof opts.refreshToken === "string" ? opts.refreshToken.trim() : "";
   try {
     const base = activeApi.replace(/\/+$/, "");
-    const res = await fetchWithTimeout(
-      `${base}/api/auth/refresh`,
-      {
-        method: "POST",
-        headers: { Authorization: `Bearer ${storedToken}` },
-      },
-      timeoutMs,
-      fetchImpl,
-    );
+    const headers: Record<string, string> = {};
+    if (storedToken) {
+      headers.Authorization = `Bearer ${storedToken}`;
+    }
+    const init: RequestInit = {
+      method: "POST",
+      headers,
+    };
+    if (cleanRefresh) {
+      headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify({ refresh_token: cleanRefresh });
+    }
+    const res = await fetchWithTimeout(`${base}/api/auth/refresh`, init, timeoutMs, fetchImpl);
     if (res.ok) {
       const body = (await res.json().catch(() => null)) as Partial<RefreshTokenPayload> | null;
       if (body?.access_token) {
-        return { kind: "refreshed", token: body.access_token };
+        const rotatedRefresh =
+          typeof body.refresh_token === "string" && body.refresh_token.trim() ? body.refresh_token.trim() : undefined;
+        return {
+          kind: "refreshed",
+          token: body.access_token,
+          ...(rotatedRefresh ? { refreshToken: rotatedRefresh } : {}),
+        };
       }
       return { kind: "keep-existing", token: storedToken };
     }
@@ -217,7 +231,7 @@ export interface ColdStartBackgroundOptions {
   resolveRoute: (profile: StandaloneProfile) => Promise<ResolvedRoute>;
   refreshToken: (apiBase: string, token: string) => Promise<TokenRefreshOutcome>;
   onRouteResolved: (route: ResolvedRoute) => Promise<void> | void;
-  onTokenRefreshed: (apiBase: string, newToken: string) => Promise<void> | void;
+  onTokenRefreshed: (apiBase: string, newToken: string, newRefreshToken?: string) => Promise<void> | void;
   onTokenKept: (apiBase: string, token: string) => Promise<void> | void;
   onUnauthorized: () => Promise<void> | void;
 }
@@ -253,7 +267,11 @@ export async function runColdStartBackgroundTasks(opts: ColdStartBackgroundOptio
         if (opts.isCancelled() || !opts.isTokenStillCurrent(stored)) return;
 
         if (initialOutcome.kind === "refreshed") {
-          await opts.onTokenRefreshed(latestApiBase, initialOutcome.token);
+          if (initialOutcome.refreshToken) {
+            await opts.onTokenRefreshed(latestApiBase, initialOutcome.token, initialOutcome.refreshToken);
+          } else {
+            await opts.onTokenRefreshed(latestApiBase, initialOutcome.token);
+          }
           return;
         }
         if (initialOutcome.kind === "unauthorized") {
@@ -269,7 +287,11 @@ export async function runColdStartBackgroundTasks(opts: ColdStartBackgroundOptio
           const retryOutcome = await opts.refreshToken(resolved.apiBase, stored);
           if (opts.isCancelled() || !opts.isTokenStillCurrent(stored)) return;
           if (retryOutcome.kind === "refreshed") {
-            await opts.onTokenRefreshed(resolved.apiBase, retryOutcome.token);
+            if (retryOutcome.refreshToken) {
+              await opts.onTokenRefreshed(resolved.apiBase, retryOutcome.token, retryOutcome.refreshToken);
+            } else {
+              await opts.onTokenRefreshed(resolved.apiBase, retryOutcome.token);
+            }
             return;
           }
           if (retryOutcome.kind === "unauthorized") {

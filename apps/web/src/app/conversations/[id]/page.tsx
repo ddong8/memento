@@ -6,7 +6,7 @@ import { useParams } from "next/navigation";
 import { api, ConversationMeta, ExportDiagnostics } from "@/lib/api-client";
 import { fmt, useI18n } from "@/lib/i18n";
 import ConversationViewer from "@/components/viewers/ConversationViewer";
-import { ToolGlyph } from "@/components/aurora/Icon";
+import { Icon, ToolGlyph } from "@/components/aurora/Icon";
 import { Chip, Btn, Glass, Skeleton } from "@/components/aurora/primitives";
 
 const ShareModal = dynamic(
@@ -49,11 +49,77 @@ function cleanConversationDisplayTitle(rawTitle?: string | null, fallback?: stri
 export default function ConversationPage() {
   const params = useParams();
   const docId = params.id as string;
+  return <ConversationDetailInner key={docId} docId={docId} />;
+}
+
+function ConversationDetailInner({ docId }: { docId: string }) {
   const [meta, setMeta] = useState<ConversationMetaWithPlans | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [shareOpen, setShareOpen] = useState(false);
   const { t, locale } = useI18n();
+  const isZh = locale.startsWith("zh");
 
-  useEffect(() => { api.getConversation(docId).then(setMeta).catch(console.error); }, [docId]);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    api
+      .getConversation(docId, ctrl.signal)
+      .then((next) => {
+        if (ctrl.signal.aborted) return;
+        setError(null);
+        setMeta(next as ConversationMetaWithPlans);
+      })
+      .catch((err: unknown) => {
+        if (ctrl.signal.aborted) return;
+        setError(err instanceof Error ? err.message : String(err));
+      });
+    return () => ctrl.abort();
+  }, [docId, reloadNonce]);
+
+  const handleRetry = () => {
+    setError(null);
+    setMeta(null);
+    setReloadNonce((n) => n + 1);
+  };
+
+  if (error && !meta) {
+    const isNotFound = /\b404\b/.test(error);
+    return (
+      <div className="max-w-4xl mx-auto py-10" role="alert">
+        <Glass padding={28} radius={20} className="max-w-md mx-auto text-center space-y-3">
+          <div
+            className="w-11 h-11 rounded-2xl mx-auto flex items-center justify-center"
+            style={{ background: "var(--aurora-danger-soft)", color: "var(--aurora-danger)" }}
+          >
+            <Icon name="alert" size={20} />
+          </div>
+          <div className="text-[15px] font-semibold" style={{ color: "var(--aurora-fg1)" }}>
+            {isNotFound
+              ? isZh
+                ? "未找到该会话记录"
+                : "Conversation not found"
+              : isZh
+                ? "会话加载失败"
+                : "Unable to load conversation"}
+          </div>
+          <p className="text-[13px] leading-relaxed" style={{ color: "var(--aurora-fg3)" }}>
+            {isNotFound
+              ? isZh
+                ? "该会话可能已被删除或暂时无法访问。"
+                : "This conversation may have been deleted or is unavailable."
+              : isZh
+                ? `请检查网络连接或稍后重试。（${error}）`
+                : `Please check your connection and try again. (${error})`}
+          </p>
+          <div className="pt-1 flex justify-center">
+            <Btn size="sm" icon="refresh" onClick={handleRetry}>
+              {isZh ? "重新加载" : "Retry"}
+            </Btn>
+          </div>
+        </Glass>
+      </div>
+    );
+  }
 
   if (!meta) {
     return (

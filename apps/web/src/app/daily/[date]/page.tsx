@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useParams } from "next/navigation";
 import Link from "next/link";
@@ -9,10 +9,14 @@ import { logWebDiag } from "@/lib/diag-log";
 import { useI18n, fmt } from "@/lib/i18n";
 import { computeTokenCacheHitPct, formatTokenCompact, formatTokenReadable } from "@/lib/token-format";
 import { ChatBubble } from "@/components/viewers/ConversationViewer";
-import MarkdownViewer from "@/components/viewers/MarkdownViewer";
-import { ToolGlyph } from "@/components/aurora/Icon";
+import { Icon, ToolGlyph } from "@/components/aurora/Icon";
 import { Btn, Chip, Glass, TopBar, SectionLabel, Skeleton } from "@/components/aurora/primitives";
 import { alertDialog } from "@/components/ui/ConfirmDialog";
+
+const MarkdownViewer = dynamic(
+  () => import("@/components/viewers/MarkdownViewer"),
+  { ssr: false }
+);
 
 const ShareModal = dynamic(
   () => import("@/components/ShareModal").then((m) => m.ShareModal),
@@ -50,27 +54,56 @@ interface RawDailyMessage {
 export default function DailyDetailPage() {
   const params = useParams();
   const dateStr = params.date as string;
+  return <DailyDetailInner key={dateStr} dateStr={dateStr} />;
+}
+
+function DailyDetailInner({ dateStr }: { dateStr: string }) {
   const [data, setData] = useState<DailyDetail | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [generating, setGenerating] = useState(false);
   const [aiSummary, setAiSummary] = useState<string | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const { t, locale } = useI18n();
+  const isZh = locale.startsWith("zh");
 
   useEffect(() => {
+    const ctrl = new AbortController();
     const tz = new Date().getTimezoneOffset();
-    authFetch(`${getApiBase()}/api/daily/${dateStr}?tz_offset=${tz}`).then((r) => r.json()).then((d: DailyDetail) => {
-      setData(d);
-      // summary title is produced server-side by the AI summary pipeline; match any title that
-      // contains a known marker. The English pipeline emits "AI Daily Summary", Chinese "AI 日报".
-      const existing = d.summaries?.find((s) => !!s.title && /AI\s*(?:\u65e5\u62a5|Daily)/i.test(s.title));
-      if (existing?.summary) setAiSummary(existing.summary);
-    }).catch(console.error);
-  }, [dateStr]);
+    authFetch(`${getApiBase()}/api/daily/${encodeURIComponent(dateStr)}?tz_offset=${tz}`, {
+      signal: ctrl.signal,
+    })
+      .then(async (r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return (await r.json()) as DailyDetail;
+      })
+      .then((d: DailyDetail) => {
+        if (ctrl.signal.aborted) return;
+        setLoadError(null);
+        setData(d);
+        // summary title is produced server-side by the AI summary pipeline; match any title that
+        // contains a known marker. The English pipeline emits "AI Daily Summary", Chinese "AI 日报".
+        const existing = d.summaries?.find((s) => !!s.title && /AI\s*(?:\u65e5\u62a5|Daily)/i.test(s.title));
+        setAiSummary(existing?.summary ?? null);
+      })
+      .catch((err: unknown) => {
+        if (ctrl.signal.aborted) return;
+        setLoadError(err instanceof Error ? err.message : String(err));
+      });
+    return () => ctrl.abort();
+  }, [dateStr, reloadNonce]);
+
+  const handleRetry = () => {
+    setLoadError(null);
+    setData(null);
+    setAiSummary(null);
+    setReloadNonce((n) => n + 1);
+  };
 
   const handleGenerate = async () => {
     setGenerating(true);
     try {
-      const res = await authFetch(`${getApiBase()}/api/daily/${dateStr}/generate-summary`, { method: "POST" });
+      const res = await authFetch(`${getApiBase()}/api/daily/${encodeURIComponent(dateStr)}/generate-summary`, { method: "POST" });
       if (res.ok) {
         const result = await res.json();
         setAiSummary(result.summary);
@@ -82,6 +115,34 @@ export default function DailyDetailPage() {
     }
     finally { setGenerating(false); }
   };
+
+  if (loadError && !data) {
+    return (
+      <div className="max-w-4xl mx-auto py-10" role="alert">
+        <Glass padding={28} radius={20} className="max-w-md mx-auto text-center space-y-3">
+          <div
+            className="w-11 h-11 rounded-2xl mx-auto flex items-center justify-center"
+            style={{ background: "var(--aurora-danger-soft)", color: "var(--aurora-danger)" }}
+          >
+            <Icon name="alert" size={20} />
+          </div>
+          <div className="text-[15px] font-semibold" style={{ color: "var(--aurora-fg1)" }}>
+            {isZh ? "日报详情加载失败" : "Unable to load daily report"}
+          </div>
+          <p className="text-[13px] leading-relaxed" style={{ color: "var(--aurora-fg3)" }}>
+            {isZh
+              ? `请检查网络连接或稍后重试。（${loadError}）`
+              : `Please check your connection and try again. (${loadError})`}
+          </p>
+          <div className="pt-1 flex justify-center">
+            <Btn size="sm" icon="refresh" onClick={handleRetry}>
+              {isZh ? "重新加载" : "Retry"}
+            </Btn>
+          </div>
+        </Glass>
+      </div>
+    );
+  }
 
   if (!data) {
     return (
@@ -328,17 +389,32 @@ function DailyConversationFlow({ dateStr, t, locale }: { dateStr: string; t: I18
   const [loaded, setLoaded] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [visibleCount, setVisibleCount] = useState(40);
+  const flowAbortRef = useRef<AbortController | null>(null);
   const PAGE_SIZE = 200;
   const BATCH_STEP = 40;
 
+  useEffect(() => {
+    return () => {
+      flowAbortRef.current?.abort();
+    };
+  }, []);
+
   const loadMessages = async (append = false) => {
+    flowAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    flowAbortRef.current = ctrl;
     setLoading(true);
     try {
       const currentOffset = append ? messages.length : 0;
       const tz = new Date().getTimezoneOffset();
-      const res = await authFetch(`${getApiBase()}/api/daily/${dateStr}/messages?offset=${currentOffset}&limit=${PAGE_SIZE}&tz_offset=${tz}`);
+      const res = await authFetch(
+        `${getApiBase()}/api/daily/${encodeURIComponent(dateStr)}/messages?offset=${currentOffset}&limit=${PAGE_SIZE}&tz_offset=${tz}`,
+        { signal: ctrl.signal },
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      const newMsgs = data.messages || [];
+      if (ctrl.signal.aborted) return;
+      const newMsgs = Array.isArray(data?.messages) ? data.messages : [];
       if (append) {
         setMessages((prev) => [...prev, ...newMsgs]);
         setVisibleCount((prev) => prev + BATCH_STEP);
@@ -350,9 +426,12 @@ function DailyConversationFlow({ dateStr, t, locale }: { dateStr: string; t: I18
       setHasMore(currentOffset + newMsgs.length < (data.total || 0));
       setLoaded(true);
     } catch (err) {
+      if (ctrl.signal.aborted) return;
       logWebDiag("daily.load_messages_failed", err, { dateStr, append });
     }
-    finally { setLoading(false); }
+    finally {
+      if (!ctrl.signal.aborted) setLoading(false);
+    }
   };
 
   // Convert to ChatBubble format with useMemo to avoid re-allocating on unrelated renders

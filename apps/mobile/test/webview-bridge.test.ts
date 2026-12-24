@@ -531,6 +531,18 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
       | undefined;
     expect(notifPlugin?.[1]?.color).toBe("#0071E3");
 
+    // Disable auto-injected unused English Face ID & microphone permissions in app.json plugins
+    const secureStorePlugin = appJson.expo.plugins?.find((p) => Array.isArray(p) && p[0] === "expo-secure-store") as
+      | [string, { faceIDPermission?: boolean }]
+      | undefined;
+    expect(secureStorePlugin?.[1]?.faceIDPermission).toBe(false);
+
+    const cameraPlugin = appJson.expo.plugins?.find((p) => Array.isArray(p) && p[0] === "expo-camera") as
+      | [string, { microphonePermission?: boolean; recordAudioAndroid?: boolean }]
+      | undefined;
+    expect(cameraPlugin?.[1]?.microphonePermission).toBe(false);
+    expect(cameraPlugin?.[1]?.recordAudioAndroid).toBe(false);
+
     // `android/` and `ios/` are gitignored Expo prebuild outputs (only assert when `MEMENTO_VERIFY_PREBUILD=1`).
     if (process.env.MEMENTO_VERIFY_PREBUILD === "1") {
       const manifestPath = join(__dirname, "../android/app/src/main/AndroidManifest.xml");
@@ -600,6 +612,22 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(defaultsBody).toContain("if prev == snapshot");
     expect(defaultsBody.indexOf("if prev == snapshot")).toBeLessThan(defaultsBody.indexOf("readAuthToken()"));
     expect(defaultsBody.indexOf("if prev == snapshot")).toBeLessThan(defaultsBody.indexOf("JSONSerialization.jsonObject"));
+
+    // Startup re-attaches observeActivityPushToken for pre-existing Live Activities and retries failed activityPushTokens on credential sync
+    const setupObserversMatch = pluginSrc.match(/private func setupTokenObservers\(\)\s*\{[\s\S]*?\n  \}/);
+    expect(setupObserversMatch).not.toBeNull();
+    expect(setupObserversMatch![0]).toContain("for activity in Activity<MementoTaskAttributes>.activities");
+    expect(setupObserversMatch![0]).toContain("self.observeActivityPushToken(activity)");
+    expect(pluginSrc).toContain("pendingActivityPushTokens");
+    expect(pluginSrc).toContain("cacheAndUploadActivityPushToken(");
+    expect(pluginSrc).toContain("flushCachedActivityPushTokensIfReady()");
+    expect(defaultsBody).toContain("flushCachedActivityPushTokensIfReady()");
+
+    // PairScanner handles cold-start permission === null race via didAutoRequestRef + [visible, permission] deps
+    const pairScannerSrc = readFileSync(join(__dirname, "../src/components/PairScanner.tsx"), "utf8");
+    expect(pairScannerSrc).toContain("didAutoRequestRef");
+    expect(pairScannerSrc).toContain("didAutoRequestRef.current = false");
+    expect(pairScannerSrc).toContain("}, [visible, permission]);");
 
     const liveActivitySrc = readFileSync(
       join(__dirname, "../targets/MementoLiveActivity/MementoLiveActivity.swift"),

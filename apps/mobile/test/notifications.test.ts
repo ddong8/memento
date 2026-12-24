@@ -6,6 +6,16 @@ const scheduleNotificationAsync = vi.fn();
 const setNotificationChannelAsync = vi.fn();
 const getExpoPushTokenAsync = vi.fn();
 const getDevicePushTokenAsync = vi.fn();
+const pushTokenListeners: Array<(event: { data: unknown; type: string }) => void> = [];
+const addPushTokenListener = vi.fn((cb: (event: { data: unknown; type: string }) => void) => {
+  pushTokenListeners.push(cb);
+  return {
+    remove: () => {
+      const idx = pushTokenListeners.indexOf(cb);
+      if (idx >= 0) pushTokenListeners.splice(idx, 1);
+    },
+  };
+});
 
 vi.mock("expo-constants", () => ({
   default: {
@@ -19,6 +29,7 @@ vi.mock("expo-notifications", () => ({
   setNotificationHandler: vi.fn(),
   addNotificationReceivedListener: vi.fn(),
   addNotificationResponseReceivedListener: vi.fn(),
+  addPushTokenListener,
   getPermissionsAsync,
   requestPermissionsAsync,
   scheduleNotificationAsync,
@@ -210,5 +221,65 @@ describe("mobile notifications (entitlement safety & real push tokens only)", ()
     await triggerLocalNotification("构建 9", "复用通道缓存", undefined, "cache-9");
     expect(setNotificationChannelAsync).toHaveBeenCalledTimes(2);
     expect(scheduleNotificationAsync).toHaveBeenCalledTimes(2);
+  });
+
+  it("handles APNs/FCM push token rotations via addPushTokenListener and retries failed cold-start sync on foreground resume", async () => {
+    const {
+      createPushTokenSyncCoordinator,
+      serializeDevicePushTokenData,
+      subscribePushTokenUpdates,
+    } = await import("../src/lib/notifications");
+
+    pushTokenListeners.length = 0;
+    const receivedRotations: string[] = [];
+    const unsub = subscribePushTokenUpdates((tok) => receivedRotations.push(tok));
+    expect(addPushTokenListener).toHaveBeenCalledTimes(1);
+
+    // Valid APNs/FCM token updates are delivered; fake client_* / empty payloads are ignored
+    pushTokenListeners[0]?.({ data: "  apns-token-v2  ", type: "ios" });
+    pushTokenListeners[0]?.({ data: "client_ios_fake", type: "ios" });
+    pushTokenListeners[0]?.({ data: "", type: "ios" });
+    expect(receivedRotations).toEqual(["apns-token-v2"]);
+    expect(serializeDevicePushTokenData({ key: "obj" })).toBe('{"key":"obj"}');
+    unsub();
+    expect(pushTokenListeners).toHaveLength(0);
+
+    // PushTokenSyncCoordinator: cold-start failure retains unsynced state and retries on foreground resume
+    const persisted: string[] = [];
+    const syncToServer = vi
+      .fn<(apiBase: string, authToken: string, pushToken: string) => Promise<boolean>>()
+      .mockResolvedValueOnce(false) // cold start fails (offline/502)
+      .mockResolvedValueOnce(true) // foreground resume retry succeeds
+      .mockResolvedValueOnce(true); // rotated token re-syncs immediately
+
+    const coord = createPushTokenSyncCoordinator({
+      persistToken: (tok) => {
+        persisted.push(tok);
+      },
+      syncToServer,
+    });
+
+    // 1) Initial cold-start sync returns false -> token is persisted, pair is NOT marked synced
+    expect(await coord.syncToken({ apiBase: "https://mem.ihasy.com/", authToken: "jwt-1", pushToken: "apns-v1" })).toBe(false);
+    expect(persisted).toEqual(["apns-v1"]);
+    expect(coord.isSynced("https://mem.ihasy.com", "apns-v1")).toBe(false);
+
+    // 2) Foreground resume retries and succeeds -> subsequent resume skips redundant network call
+    expect(await coord.retryIfNeeded({ apiBase: "https://mem.ihasy.com", authToken: "jwt-1" })).toBe(true);
+    expect(coord.isSynced("https://mem.ihasy.com", "apns-v1")).toBe(true);
+    expect(syncToServer).toHaveBeenCalledTimes(2);
+
+    expect(await coord.retryIfNeeded({ apiBase: "https://mem.ihasy.com", authToken: "jwt-1" })).toBe(true);
+    expect(syncToServer).toHaveBeenCalledTimes(2);
+
+    // 3) OS rotates push token -> persists & syncs new token right away
+    expect(await coord.syncToken({ apiBase: "https://mem.ihasy.com", authToken: "jwt-1", pushToken: "apns-v2" })).toBe(true);
+    expect(persisted).toEqual(["apns-v1", "apns-v2"]);
+    expect(syncToServer).toHaveBeenCalledTimes(3);
+    expect(syncToServer).toHaveBeenLastCalledWith("https://mem.ihasy.com", "jwt-1", "apns-v2");
+
+    // 4) Reset clears synced state (on signOut)
+    coord.reset();
+    expect(coord.isSynced("https://mem.ihasy.com", "apns-v2")).toBe(false);
   });
 });

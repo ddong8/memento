@@ -604,7 +604,8 @@ export async function performMacUpdateInstall(
   const usedFallbackCachePath = !info?.downloadedFile;
   const downloadedZip = info?.downloadedFile || join(deps.homeDir, "Library/Caches/@mementodesktop-updater/update.zip");
   if (!existsSync(downloadedZip)) {
-    await runWithTimeout(deps.prepareForExit, deps.shutdownTimeoutMs ?? INSTALL_SHUTDOWN_TIMEOUT_MS);
+    // Never shut down background services before fallback quitAndInstall (unsigned Squirrel may silently stay open);
+    // if Squirrel does trigger an actual quit, Electron's will-quit handler runs shutdownBackgroundServices().
     deps.quitAndInstallFallback();
     return false;
   }
@@ -680,7 +681,8 @@ export async function performMacUpdateInstall(
       return false;
     }
     console.error("Failed to perform in-place Mac update, falling back to quitAndInstall:", err);
-    await runWithTimeout(deps.prepareForExit, deps.shutdownTimeoutMs ?? INSTALL_SHUTDOWN_TIMEOUT_MS);
+    // Do NOT invoke prepareForExit before fallback quitAndInstall; unsigned macOS builds may keep the app open,
+    // and real quits still run graceful shutdown via Electron's will-quit hook.
     deps.quitAndInstallFallback();
     return false;
   }
@@ -731,6 +733,8 @@ export interface UpdateControllerDeps {
   /** Re-trigger app quit (e.g. `() => app.quit()`) when user chooses to skip pending update and quit immediately. */
   requestQuit?: () => void;
   prepareForExit: () => Promise<void>;
+  /** Restart background services if update installation fails after `prepareForExit` already shut them down. */
+  recoverAfterFailedExit?: () => Promise<void> | void;
   installMac: (info: DownloadedUpdateInfo, opts?: { relaunch?: boolean }) => Promise<boolean>;
   onPendingUpdateChange: (pending: { version: string; install: () => Promise<void> } | null) => void;
   onProgress?: (progress: DesktopUpdateProgress) => void;
@@ -937,7 +941,7 @@ export class DesktopUpdateController {
     this.updateWhenIdleTimer.unref?.();
   }
 
-  private recoverFromFailedInstall(info: DownloadedUpdateInfo, message: string): void {
+  private async recoverFromFailedInstall(info: DownloadedUpdateInfo, message: string): Promise<void> {
     this.installInProgress = false;
     this.downloadedInfo = null;
     this.deps.unmarkQuitting();
@@ -946,6 +950,13 @@ export class DesktopUpdateController {
     this.deps.refreshTray();
     this.emitProgress({ status: "error", version: String(info.version), message });
     this.deps.showNotification("更新安装失败", message);
+    if (this.deps.recoverAfterFailedExit) {
+      try {
+        await this.deps.recoverAfterFailedExit();
+      } catch (err) {
+        console.error("Failed to recover desktop services after failed update install:", err);
+      }
+    }
   }
 
   async installDownloadedUpdate(opts: InstallUpdateOptions = {}): Promise<boolean> {
@@ -1019,7 +1030,7 @@ export class DesktopUpdateController {
       try {
         const installed = await this.deps.installMac(info, { relaunch });
         if (!installed) {
-          this.recoverFromFailedInstall(
+          await this.recoverFromFailedInstall(
             info,
             `Memento ${info.version} 更新包完整性校验未通过或安装未完成，已取消重启，请重新检查更新或从官网下载。`,
           );
@@ -1027,7 +1038,7 @@ export class DesktopUpdateController {
         }
         return true;
       } catch (err) {
-        this.recoverFromFailedInstall(info, formatUpdaterError(err));
+        await this.recoverFromFailedInstall(info, formatUpdaterError(err));
         return false;
       }
     } else {
@@ -1036,7 +1047,7 @@ export class DesktopUpdateController {
         this.deps.autoUpdater.quitAndInstall(true, relaunch);
         return true;
       } catch (err) {
-        this.recoverFromFailedInstall(info, formatUpdaterError(err));
+        await this.recoverFromFailedInstall(info, formatUpdaterError(err));
         return false;
       }
     }

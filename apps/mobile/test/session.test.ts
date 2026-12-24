@@ -9,6 +9,7 @@ import {
   MAX_FILE_SNAPSHOT_BYTES,
   MAX_SECURE_SNAPSHOT_BYTES,
   pickOptimisticStandaloneRoute,
+  REFRESH_TOKEN_KEY,
   refreshStoredToken,
   resolvePostSignOutServer,
   ROUTE_UPGRADE_POLL_INTERVAL_MS,
@@ -447,5 +448,75 @@ describe("mobile session helpers (timeout, refresh, bounded SecureStore snapshot
     expect(sessionSrc).toContain("resolvePostSignOutServer(");
     expect(sessionSrc).toContain("SecureStore.setItemAsync(SERVER_KEY, nextServer)");
     expect(sessionSrc).toContain("setServer(nextServer)");
+  });
+
+  it("persists and rotates refresh_token via JSON /api/auth/refresh body with legacy bearer fallback, and cleans up on signOut", async () => {
+    expect(REFRESH_TOKEN_KEY).toBe("memento.refresh_token");
+
+    // 1) When refreshToken is present, refreshStoredToken sends JSON { refresh_token } body and returns rotated refreshToken
+    let capturedInit: RequestInit | undefined;
+    const rotated = await refreshStoredToken("https://mem.ihasy.com/", "expired-access-jwt", {
+      refreshToken: "rt-old-1",
+      fetchImpl: async (_url, init) => {
+        capturedInit = init;
+        return new Response(
+          JSON.stringify({ access_token: "fresh-access-jwt", refresh_token: "rt-rotated-2" }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+    });
+    expect(rotated).toEqual({
+      kind: "refreshed",
+      token: "fresh-access-jwt",
+      refreshToken: "rt-rotated-2",
+    });
+    expect(capturedInit?.method).toBe("POST");
+    expect((capturedInit?.headers as Record<string, string>)?.["Content-Type"]).toBe("application/json");
+    expect((capturedInit?.headers as Record<string, string>)?.Authorization).toBe("Bearer expired-access-jwt");
+    expect(JSON.parse(String(capturedInit?.body))).toEqual({ refresh_token: "rt-old-1" });
+
+    // 2) Legacy bearer-only fallback when refreshToken is absent omits JSON body yet captures newly issued refresh_token
+    let legacyInit: RequestInit | undefined;
+    const legacy = await refreshStoredToken("https://mem.ihasy.com", "active-access-jwt", {
+      fetchImpl: async (_url, init) => {
+        legacyInit = init;
+        return new Response(
+          JSON.stringify({ access_token: "new-access-jwt", refresh_token: "rt-bootstrapped-1" }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+    });
+    expect(legacy).toEqual({
+      kind: "refreshed",
+      token: "new-access-jwt",
+      refreshToken: "rt-bootstrapped-1",
+    });
+    expect(legacyInit?.body).toBeUndefined();
+    expect((legacyInit?.headers as Record<string, string>)?.Authorization).toBe("Bearer active-access-jwt");
+
+    // 3) runColdStartBackgroundTasks forwards rotated refreshToken to onTokenRefreshed
+    const onRefreshed = vi.fn();
+    await runColdStartBackgroundTasks({
+      initialApiBase: "https://mem.ihasy.com",
+      storedToken: "old-jwt",
+      standaloneProfile: null,
+      isCancelled: () => false,
+      isTokenStillCurrent: () => true,
+      resolveRoute: async () => ({ mode: "relay", webOrigin: "", apiBase: "", customApiBase: null }),
+      refreshToken: async () => ({ kind: "refreshed", token: "fresh-jwt", refreshToken: "rt-next" }),
+      onRouteResolved: () => {},
+      onTokenRefreshed: onRefreshed,
+      onTokenKept: () => {},
+      onUnauthorized: () => {},
+    });
+    expect(onRefreshed).toHaveBeenCalledWith("https://mem.ihasy.com", "fresh-jwt", "rt-next");
+
+    // 4) session.tsx wires REFRESH_TOKEN_KEY persistence, rotation, signOut cleanup, and push token rotation/retry
+    const sessionSrc = readFileSync(join(__dirname, "../src/lib/session.tsx"), "utf8");
+    expect(sessionSrc).toContain("SecureStore.getItemAsync(REFRESH_TOKEN_KEY)");
+    expect(sessionSrc).toContain("SecureStore.setItemAsync(REFRESH_TOKEN_KEY");
+    expect(sessionSrc).toContain("SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY)");
+    expect(sessionSrc).toContain("Notifications.addPushTokenListener");
+    expect(sessionSrc).toContain("pushTokenSyncRef.current.retryIfNeeded");
   });
 });

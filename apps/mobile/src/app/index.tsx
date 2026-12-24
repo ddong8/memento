@@ -36,6 +36,8 @@ import { fetchWithTimeout } from "../lib/api";
 import { logMobileDiagIfUnexpected } from "../lib/diag-log";
 import {
   buildDeepLinkActionConfirmPrompt,
+  createDeepLinkDeduper,
+  type DeepLinkAction,
   isPairingDeepLink,
   parseDeepLinkAction,
   requiresDeepLinkActionConfirmation,
@@ -188,6 +190,7 @@ export default function WebShell() {
     routeMode,
     standaloneProfile,
     token,
+    refreshToken,
     tokenUpdatedAt,
     signOut,
     expireAuthSession,
@@ -200,6 +203,8 @@ export default function WebShell() {
   const blurTargetRef = useRef<ComponentRef<typeof View> | null>(null);
   const canGoBack = useRef(false);
   const pendingUrlRef = useRef<string | null>(null);
+  const pendingActionRef = useRef<DeepLinkAction | null>(null);
+  const deepLinkDeduperRef = useRef(createDeepLinkDeduper());
   const liveActivitySeqRef = useRef(lastLiveActivitySeq);
   const liveActivityQueueRef = useRef<Array<Record<string, unknown>>>([]);
   const initialLoadedRef = useRef(false);
@@ -346,8 +351,14 @@ export default function WebShell() {
   const originRef = useRef(origin);
   originRef.current = origin;
   const activeApiBase = useMemo(() => (apiBase || origin).replace(/\/+$/, ""), [apiBase, origin]);
+  const activeApiBaseRef = useRef(activeApiBase);
+  activeApiBaseRef.current = activeApiBase;
+  const readyRef = useRef(ready);
+  readyRef.current = ready;
   const tokenRef = useRef<string | null>(token);
   tokenRef.current = token;
+  const refreshTokenRef = useRef<string | null>(refreshToken);
+  refreshTokenRef.current = refreshToken;
   const tokenUpdatedAtRef = useRef<number>(tokenUpdatedAt);
   tokenUpdatedAtRef.current = tokenUpdatedAt;
   const customApiBaseRef = useRef<string | null>(customApiBase);
@@ -401,18 +412,19 @@ export default function WebShell() {
     );
   }, [initialLoaded, customApiBase]);
 
-  // Smoothly propagate refreshed JWT tokens into an already-mounted WebView without reloading the page or losing drafts
+  // Smoothly propagate refreshed JWT & refresh_token into an already-mounted WebView without reloading the page or losing drafts
   useEffect(() => {
     if (!initialLoaded || !token || !web.current) return;
     web.current.injectJavaScript(
       buildWebViewAuthSyncScript({
         origin: originRef.current,
         token,
+        refreshToken,
         syncToken: true,
         updatedAt: tokenUpdatedAtRef.current || Date.now(),
       }),
     );
-  }, [initialLoaded, token]);
+  }, [initialLoaded, token, refreshToken]);
 
   const recoverWebViewProcess = useCallback(() => {
     initialLoadedRef.current = false;
@@ -446,6 +458,7 @@ export default function WebShell() {
               buildWebViewAuthSyncScript({
                 origin: beforeOrigin,
                 token: tokenRef.current,
+                refreshToken: refreshTokenRef.current,
                 customApiBase: customApiBaseRef.current,
                 syncToken: true,
                 syncCustomApiBase: true,
@@ -477,38 +490,56 @@ export default function WebShell() {
     return () => sub.remove();
   }, []);
 
+  const promptDeepLinkCancel = useCallback((actionData: DeepLinkAction) => {
+    const convId = actionData.conversationId;
+    if (!convId || !tokenRef.current) return;
+    const prompt = buildDeepLinkActionConfirmPrompt(actionData);
+    const executeCancel = () => {
+      const activeTok = tokenRef.current;
+      if (!activeTok) return;
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      void fetchWithTimeout(
+        `${activeApiBaseRef.current}/api/ask/conversations/${encodeURIComponent(convId)}/cancel`,
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${activeTok}` },
+        },
+        8_000,
+      ).catch(() => undefined);
+      web.current?.injectJavaScript(`
+        try {
+          if (typeof window.__memento_stop_task === 'function') {
+            window.__memento_stop_task(${JSON.stringify(convId)});
+          }
+        } catch(e) { void e; }
+        true;
+      `);
+    };
+    Alert.alert(prompt.title, prompt.message, [
+      { text: prompt.cancelText, style: "cancel" },
+      { text: prompt.confirmText, style: "destructive", onPress: executeCancel },
+    ]);
+  }, []);
+
+  // Execute any buffered cold-start deep-link action as soon as SecureStore finishes hydrating `ready && token`
+  useEffect(() => {
+    if (!ready || !token || !pendingActionRef.current) return;
+    const pending = pendingActionRef.current;
+    pendingActionRef.current = null;
+    promptDeepLinkCancel(pending);
+  }, [ready, token, promptDeepLinkCancel]);
+
   const handleUrl = useCallback(
     (rawTarget?: string | null) => {
       if (isPairingDeepLink(rawTarget)) return;
+      if (deepLinkDeduperRef.current.isDuplicate(rawTarget)) return;
       const actionData = parseDeepLinkAction(rawTarget);
-      if (actionData?.action === "cancel" && actionData.conversationId && token && requiresDeepLinkActionConfirmation(actionData)) {
-        const convId = actionData.conversationId;
-        const prompt = buildDeepLinkActionConfirmPrompt(actionData);
-        const executeCancel = () => {
-          const activeTok = tokenRef.current;
-          if (!activeTok) return;
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-          void fetchWithTimeout(
-            `${activeApiBase}/api/ask/conversations/${encodeURIComponent(convId)}/cancel`,
-            {
-              method: "POST",
-              headers: { Authorization: `Bearer ${activeTok}` },
-            },
-            8_000,
-          ).catch(() => undefined);
-          web.current?.injectJavaScript(`
-            try {
-              if (typeof window.__memento_stop_task === 'function') {
-                window.__memento_stop_task(${JSON.stringify(convId)});
-              }
-            } catch(e) { void e; }
-            true;
-          `);
-        };
-        Alert.alert(prompt.title, prompt.message, [
-          { text: prompt.cancelText, style: "cancel" },
-          { text: prompt.confirmText, style: "destructive", onPress: executeCancel },
-        ]);
+      if (actionData?.action === "cancel" && actionData.conversationId && requiresDeepLinkActionConfirmation(actionData)) {
+        if (!readyRef.current || !tokenRef.current) {
+          pendingActionRef.current = actionData;
+        } else {
+          promptDeepLinkCancel(actionData);
+        }
       }
 
       const nav = parseDeepLinkNavigation(rawTarget, origin);
@@ -523,7 +554,7 @@ export default function WebShell() {
         pendingUrlRef.current = nav.fullUrl;
       }
     },
-    [origin, activeApiBase, initialLoaded, token],
+    [origin, initialLoaded, promptDeepLinkCancel],
   );
   const handleUrlRef = useRef(handleUrl);
   handleUrlRef.current = handleUrl;
@@ -701,6 +732,7 @@ export default function WebShell() {
           buildWebViewAuthSyncScript({
             origin: originRef.current,
             token: event.token,
+            refreshToken: refreshTokenRef.current,
             syncToken: true,
             updatedAt: tokenUpdatedAtRef.current || Date.now(),
           }),
@@ -1135,6 +1167,7 @@ export default function WebShell() {
     const bootstrap = buildWebViewAuthBootstrapScript({
       origin,
       token: tokenRef.current,
+      refreshToken: refreshTokenRef.current,
       customApiBase: customApiBaseRef.current,
       tokenUpdatedAt: tokenUpdatedAtRef.current,
     });
@@ -1286,6 +1319,7 @@ export default function WebShell() {
                 buildWebViewAuthSyncScript({
                   origin: originRef.current,
                   token: tokenRef.current,
+                  refreshToken: refreshTokenRef.current,
                   customApiBase: customApiBaseRef.current,
                   syncToken: Boolean(tokenRef.current),
                   syncCustomApiBase: true,

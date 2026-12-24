@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   agedClaudeUsage,
   agyCliQuotaModels,
@@ -15,7 +15,11 @@ import {
   probeCodexQuota,
   probeAntigravityQuota,
   probeAntigravityCliQuota,
+  resetAntigravityCliQuotaState,
+  resetQuotaRefreshWaves,
+  resetQuotasReportCache,
   usableClaudeAccessToken,
+  type AgyQuotaSummaryRaw,
 } from "../src/quotas.js";
 import { agentLoginHint, usageLimitMessage } from "../src/task-runner.js";
 import { parseAgyModels } from "../src/agy-models.js";
@@ -392,8 +396,263 @@ describe("quota reads that stay readable", () => {
       });
       expect(missing).toBeUndefined();
     } finally {
-      rmSync(homeOk, { recursive: true, force: true });
-      rmSync(homeMissing, { recursive: true, force: true });
+      rmSync(homeOk, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      rmSync(homeMissing, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
+  });
+});
+
+describe("Antigravity CLI quota cache TTL, force refresh, and CloudCode freshness", () => {
+  const dirs: string[] = [];
+
+  function tempHome(prefix: string): string {
+    const d = mkdtempSync(join(tmpdir(), prefix));
+    dirs.push(d);
+    return d;
+  }
+
+  function makeSummary(claudeFraction: number, geminiFraction?: number, claudeDisplay = "Claude and GPT models"): AgyQuotaSummaryRaw {
+    const groups: NonNullable<AgyQuotaSummaryRaw["groups"]> = [
+      {
+        displayName: claudeDisplay,
+        description: "Models within this group: Claude Opus, Claude Sonnet, GPT-OSS",
+        buckets: [{ window: "weekly", remainingFraction: claudeFraction, resetTime: "2099-01-01T00:00:00Z" }],
+      },
+    ];
+    if (geminiFraction !== undefined) {
+      groups.push({
+        displayName: "Gemini Models",
+        description: "Models within this group: Gemini 4 Neon, Gemini 3.8 Flash",
+        buckets: [{ window: "5h", remainingFraction: geminiFraction, resetTime: "2099-01-01T00:00:00Z" }],
+      });
+    }
+    return { groups };
+  }
+
+  function readDiskCache(home: string): { updated_at: number; usage: AgyQuotaSummaryRaw } {
+    return JSON.parse(readFileSync(join(home, ".memento", "antigravity-cli-quota.json"), "utf8")) as {
+      updated_at: number;
+      usage: AgyQuotaSummaryRaw;
+    };
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    resetQuotaRefreshWaves();
+    resetQuotasReportCache();
+    resetAntigravityCliQuotaState();
+    for (const d of dirs.splice(0)) {
+      rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
+
+  it("enforces 60s TTL, triggers non-blocking background refresh with onRefreshed when expired, never overwrites fresh CloudCode summary, and never re-stamps stale disk cache", async () => {
+    const home = tempHome("memento-agy-ttl-");
+    let now = 1_700_000_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+
+    const models = [
+      { id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" },
+      { id: "claude-opus-5-5-high", label: "Claude Opus 5.5 (High)" },
+    ];
+    let cloudcodeClaudeFraction = 0.9;
+    let readUsageCalls = 0;
+    const readUsageForceArgs: Array<boolean | undefined> = [];
+    let pendingResolve: ((v: AgyQuotaSummaryRaw) => void) | undefined;
+
+    const deps = {
+      readAccessToken: async () => ({ token: "agy-tok", email: "user@example.com", models }),
+      fetchCloudcode: async (method: string) => {
+        if (method === "loadCodeAssist") return { paidTier: { id: "pro", name: "Google AI Pro" } };
+        if (method === "fetchAvailableModels") return { defaultAgentModelId: "gemini-4-neon-high", models: {} };
+        if (method === "retrieveUserQuota") return { buckets: [] };
+        if (method === "retrieveUserQuotaSummary") return makeSummary(cloudcodeClaudeFraction);
+        return undefined;
+      },
+      readUsage: async (_h: string, f?: boolean) => {
+        readUsageCalls++;
+        readUsageForceArgs.push(f);
+        if (readUsageCalls === 1) return makeSummary(0.9, 0.8);
+        return new Promise<AgyQuotaSummaryRaw>((resolve) => {
+          pendingResolve = resolve;
+        });
+      },
+      readModels: async () => models,
+    };
+
+    // 1) Initial blocking call populates memory + disk cache at t0
+    const r1 = await probeAntigravityCliQuota(home, { deps });
+    expect(r1?.available).toBe(true);
+    expect(readUsageCalls).toBe(1);
+    expect(r1?.models?.find((m) => m.model_id === "claude-opus-5-5-high")?.remaining_percent).toBe(90);
+    expect(r1?.models?.find((m) => m.model_id === "gemini-4-neon-high")?.remaining_percent).toBe(80);
+    expect(readDiskCache(home).updated_at).toBe(1_700_000_000_000);
+
+    // 2) Within 60s TTL (t0 + 30s): reuses cached usage without invoking readUsage,
+    //    prefers fresh CloudCode summary (35%) over cached usage (90%), and does NOT re-stamp disk cache.
+    now += 30_000;
+    cloudcodeClaudeFraction = 0.35;
+    const r2 = await probeAntigravityCliQuota(home, { nonBlocking: true, deps });
+    expect(readUsageCalls).toBe(1);
+    expect(r2?.models?.find((m) => m.model_id === "claude-opus-5-5-high")?.remaining_percent).toBe(35);
+    expect(r2?.models?.find((m) => m.model_id === "gemini-4-neon-high")?.remaining_percent).toBe(80);
+    expect(readDiskCache(home).updated_at).toBe(1_700_000_000_000);
+
+    // 3) Past 60s TTL (t0 + 65s): nonBlocking returns immediately with fresh CloudCode summary (25%),
+    //    does NOT re-stamp stale disk cache, and triggers background readUsage(home, true) + onRefreshed.
+    now += 35_000;
+    cloudcodeClaudeFraction = 0.25;
+    let refreshedCount = 0;
+    const r3 = await probeAntigravityCliQuota(home, {
+      nonBlocking: true,
+      onRefreshed: () => {
+        refreshedCount++;
+      },
+      deps,
+    });
+    expect(r3?.models?.find((m) => m.model_id === "claude-opus-5-5-high")?.remaining_percent).toBe(25);
+    expect(readUsageCalls).toBe(2);
+    expect(readUsageForceArgs[1]).toBe(true);
+    expect(refreshedCount).toBe(0);
+    expect(readDiskCache(home).updated_at).toBe(1_700_000_000_000);
+    expect(pendingResolve).toBeDefined();
+
+    // Complete background refresh -> updates memory + disk cache and notifies onRefreshed
+    now += 1_000;
+    pendingResolve!(makeSummary(0.25, 0.45));
+    for (let i = 0; i < 50 && refreshedCount === 0; i++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    expect(refreshedCount).toBe(1);
+    expect(readDiskCache(home).updated_at).toBe(now);
+
+    // 4) Next non-blocking call sees freshly cached Gemini 45% without re-running readUsage
+    const r4 = await probeAntigravityCliQuota(home, { nonBlocking: true, deps });
+    expect(readUsageCalls).toBe(2);
+    expect(r4?.models?.find((m) => m.model_id === "gemini-4-neon-high")?.remaining_percent).toBe(45);
+    expect(r4?.models?.find((m) => m.model_id === "claude-opus-5-5-high")?.remaining_percent).toBe(25);
+  });
+
+  it("bypasses fresh < 60s cache on force: true in both non-blocking (background + onRefreshed) and blocking modes", async () => {
+    const home = tempHome("memento-agy-force-");
+    let now = 1_700_001_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+
+    const models = [
+      { id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" },
+      { id: "claude-opus-5-5-high", label: "Claude Opus 5.5 (High)" },
+    ];
+    let readUsageCalls = 0;
+    const forceFlags: Array<boolean | undefined> = [];
+    let releaseBg: ((v: AgyQuotaSummaryRaw) => void) | undefined;
+
+    const deps = {
+      readAccessToken: async () => ({ token: "agy-tok", email: "user@example.com", models }),
+      fetchCloudcode: async (method: string) => {
+        if (method === "loadCodeAssist") return { paidTier: { id: "pro", name: "Google AI Pro" } };
+        if (method === "fetchAvailableModels") return { defaultAgentModelId: "gemini-4-neon-high", models: {} };
+        if (method === "retrieveUserQuota") return { buckets: [] };
+        if (method === "retrieveUserQuotaSummary") return makeSummary(0.4);
+        return undefined;
+      },
+      readUsage: async (_h: string, f?: boolean) => {
+        readUsageCalls++;
+        forceFlags.push(f);
+        if (readUsageCalls === 1) return makeSummary(0.88, 0.88);
+        if (readUsageCalls === 2) {
+          return new Promise<AgyQuotaSummaryRaw>((resolve) => {
+            releaseBg = resolve;
+          });
+        }
+        return makeSummary(0.12, 0.12);
+      },
+      readModels: async () => models,
+    };
+
+    // Seed fresh cache at t0
+    await probeAntigravityCliQuota(home, { deps });
+    expect(readUsageCalls).toBe(1);
+    const t0Disk = readDiskCache(home).updated_at;
+
+    // 5s later (well within 60s TTL): force + nonBlocking triggers background readUsage(home, true)
+    now += 5_000;
+    let refreshed = 0;
+    const rForceNb = await probeAntigravityCliQuota(home, {
+      force: true,
+      nonBlocking: true,
+      onRefreshed: () => {
+        refreshed++;
+      },
+      deps,
+    });
+    // Immediate return prefers fresh CloudCode summary (40%) over cached usage (88%) and does NOT re-stamp disk cache
+    expect(rForceNb?.models?.find((m) => m.model_id === "claude-opus-5-5-high")?.remaining_percent).toBe(40);
+    expect(readUsageCalls).toBe(2);
+    expect(forceFlags[1]).toBe(true);
+    expect(readDiskCache(home).updated_at).toBe(t0Disk);
+    expect(refreshed).toBe(0);
+
+    // Resolve background force refresh -> notifies onRefreshed and updates disk cache
+    now += 1_000;
+    releaseBg!(makeSummary(0.4, 0.33));
+    for (let i = 0; i < 50 && refreshed === 0; i++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    expect(refreshed).toBe(1);
+    expect(readDiskCache(home).updated_at).toBe(now);
+
+    // Blocking force: true awaits readUsage(home, true) directly and returns fresh 12%
+    now += 2_000;
+    const rForceBlocking = await probeAntigravityCliQuota(home, { force: true, nonBlocking: false, deps });
+    expect(readUsageCalls).toBe(3);
+    expect(forceFlags[2]).toBe(true);
+    expect(rForceBlocking?.models?.find((m) => m.model_id === "gemini-4-neon-high")?.remaining_percent).toBe(12);
+    expect(rForceBlocking?.models?.find((m) => m.model_id === "claude-opus-5-5-high")?.remaining_percent).toBe(12);
+  });
+
+  it("never lets stale cached usage overwrite fresh CloudCode summary groups (even with different displayName casing)", async () => {
+    const home = tempHome("memento-agy-fresh-cc-");
+    let now = 1_700_002_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+
+    const models = [
+      { id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" },
+      { id: "claude-opus-5-5-high", label: "Claude Opus 5.5 (High)" },
+    ];
+    let cloudSummary: AgyQuotaSummaryRaw | undefined = undefined;
+    let readUsageCalls = 0;
+
+    const deps = {
+      readAccessToken: async () => ({ token: "agy-tok", email: "user@example.com", models }),
+      fetchCloudcode: async (method: string) => {
+        if (method === "loadCodeAssist") return { paidTier: { id: "pro", name: "Google AI Pro" } };
+        if (method === "fetchAvailableModels") return { defaultAgentModelId: "gemini-4-neon-high", models: {} };
+        if (method === "retrieveUserQuota") return { buckets: [] };
+        if (method === "retrieveUserQuotaSummary") return cloudSummary;
+        return undefined;
+      },
+      readUsage: async () => {
+        readUsageCalls++;
+        return makeSummary(0.95, 0.92, "Claude and GPT Models");
+      },
+      readModels: async () => models,
+    };
+
+    // Call 1 seeds agyUsageCache with 95% Claude / 92% Gemini
+    const r1 = await probeAntigravityCliQuota(home, { deps });
+    expect(readUsageCalls).toBe(1);
+    expect(r1?.models?.find((m) => m.model_id === "claude-opus-5-5-high")?.remaining_percent).toBe(95);
+    expect(r1?.models?.find((m) => m.model_id === "gemini-4-neon-high")?.remaining_percent).toBe(92);
+    const initialDiskTs = readDiskCache(home).updated_at;
+
+    // Call 2 (10s later, blocking, !force): reuses cached usage, while CloudCode returns fresh 15% Claude & 20% Gemini
+    now += 10_000;
+    cloudSummary = makeSummary(0.15, 0.2, "Claude and GPT models");
+    const r2 = await probeAntigravityCliQuota(home, { deps });
+    expect(readUsageCalls).toBe(1);
+    expect(r2?.models?.find((m) => m.model_id === "claude-opus-5-5-high")?.remaining_percent).toBe(15);
+    expect(r2?.models?.find((m) => m.model_id === "gemini-4-neon-high")?.remaining_percent).toBe(20);
+    expect((r2?.details?.quota_groups as unknown[])?.length).toBe(2);
+    expect(readDiskCache(home).updated_at).toBe(initialDiskTs);
   });
 });

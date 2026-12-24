@@ -604,7 +604,71 @@ describe("native shell helpers injected into the web view", () => {
     expect(store.get("dr_token")).toBe(jwtUser2);
     runScript(buildWebViewAuthClearScript(origin), loc, store);
     expect(store.has("dr_token")).toBe(false);
+    expect(store.has("dr_refresh_token")).toBe(false);
     expect(store.has("memento_dr_token_ts")).toBe(false);
+
+    // 10) dr_refresh_token syncs via bootstrap & runtime sync scripts, respects origin/login guards, rotates cleanly, and clears on sign-out / account switch
+    const rtStore = new Map<string, string>();
+    const rtBootstrap = buildWebViewAuthBootstrapScript({
+      origin,
+      token: jwtT0,
+      refreshToken: "rt-seed-1",
+      customApiBase: null,
+      tokenUpdatedAt: 1000,
+    });
+    runScript(rtBootstrap, loc, rtStore);
+    expect(rtStore.get("dr_token")).toBe(jwtT0);
+    expect(rtStore.get("dr_refresh_token")).toBe("rt-seed-1");
+
+    // Runtime sync rotates both dr_token and dr_refresh_token
+    runScript(
+      buildWebViewAuthSyncScript({
+        origin,
+        token: jwtT1,
+        refreshToken: "rt-rotated-2",
+        syncToken: true,
+        updatedAt: 2000,
+      }),
+      loc,
+      rtStore,
+    );
+    expect(rtStore.get("dr_token")).toBe(jwtT1);
+    expect(rtStore.get("dr_refresh_token")).toBe("rt-rotated-2");
+
+    // Frozen bootstrap replay on WKWebView reload MUST NOT downgrade dr_refresh_token back to rt-seed-1
+    runScript(rtBootstrap, loc, rtStore);
+    expect(rtStore.get("dr_token")).toBe(jwtT1);
+    expect(rtStore.get("dr_refresh_token")).toBe("rt-rotated-2");
+
+    // Switching to another user without a refreshToken removes previous user's dr_refresh_token
+    runScript(
+      buildWebViewAuthBootstrapScript({
+        origin,
+        token: jwtUser2,
+        refreshToken: null,
+        customApiBase: null,
+        tokenUpdatedAt: 3000,
+      }),
+      loc,
+      rtStore,
+    );
+    expect(rtStore.get("dr_token")).toBe(jwtUser2);
+    expect(rtStore.has("dr_refresh_token")).toBe(false);
+
+    // Cross-origin and /auth/login never receive dr_refresh_token
+    const foreignRtStore = new Map<string, string>();
+    runScript(rtBootstrap, { origin: "https://evil.example", pathname: "/ask" }, foreignRtStore);
+    expect(foreignRtStore.has("dr_refresh_token")).toBe(false);
+    const loginRtStore = new Map<string, string>();
+    runScript(rtBootstrap, { origin, pathname: "/auth/login" }, loginRtStore);
+    expect(loginRtStore.has("dr_refresh_token")).toBe(false);
+
+    // Clear script wipes dr_refresh_token on matching origin only
+    rtStore.set("dr_refresh_token", "rt-active");
+    runScript(buildWebViewAuthClearScript(origin), { origin: "https://evil.example", pathname: "/ask" }, rtStore);
+    expect(rtStore.get("dr_refresh_token")).toBe("rt-active");
+    runScript(buildWebViewAuthClearScript(origin), loc, rtStore);
+    expect(rtStore.has("dr_refresh_token")).toBe(false);
   });
 
   it("deduplicates postTheme() bridge traffic and isolates overlay MutationObserver from getComputedStyle reads", () => {

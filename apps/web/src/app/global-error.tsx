@@ -28,8 +28,9 @@ export default function GlobalError({
 
   const handleReload = () => {
     if (typeof window === "undefined") return;
-    clearSwStaticCacheBeforeReload();
-    window.location.reload();
+    void clearSwStaticCacheBeforeReload().finally(() => {
+      window.location.reload();
+    });
   };
 
   return (

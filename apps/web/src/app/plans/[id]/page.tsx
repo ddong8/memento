@@ -1,15 +1,20 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { api, type AgentPlan, type PlanExcludedModel, type PlanStep } from "@/lib/api-client";
-import { logWebDiag } from "@/lib/diag-log";
+import { useAuth } from "@/lib/auth-context";
 import { fmt, useI18n } from "@/lib/i18n";
 import { Icon } from "@/components/aurora/Icon";
 import { Btn, Chip, Glass, Skeleton, TopBar } from "@/components/aurora/primitives";
 import { CustomSelect } from "@/components/ui/CustomSelect";
-import MarkdownViewer from "@/components/viewers/MarkdownViewer";
+
+const MarkdownViewer = dynamic(
+  () => import("@/components/viewers/MarkdownViewer"),
+  { ssr: false },
+);
 import {
   AGENTS,
   agentName,
@@ -280,6 +285,7 @@ function StepCard({
 export default function PlanPage() {
   const { t } = useI18n();
   const pl = t.plans;
+  const { token, loading: authLoading } = useAuth();
   const params = useParams();
   const router = useRouter();
   const planId = params.id as string;
@@ -298,12 +304,7 @@ export default function PlanPage() {
   }, [planId, pl.notFound]);
 
   useEffect(() => {
-    let token: string | null = null;
-    try {
-      token = localStorage.getItem("dr_token");
-    } catch (err) {
-      logWebDiag("plans.read_auth_token_failed", err);
-    }
+    if (authLoading) return;
     if (!token) {
       router.replace(`/auth/login?next=${encodeURIComponent(`/plans/${planId}`)}`);
       return;
@@ -324,7 +325,7 @@ export default function PlanPage() {
     return () => {
       cancelled = true;
     };
-  }, [router, planId, pl.notFound]);
+  }, [authLoading, token, router, planId, pl.notFound]);
 
   const open = !!plan && OPEN_PLAN.has(plan.status);
   useVisibilityPoll(

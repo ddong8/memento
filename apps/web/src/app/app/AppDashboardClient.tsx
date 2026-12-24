@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { fmt, useI18n } from "@/lib/i18n";
 import { getApiBase, authFetch } from "@/lib/api-client";
+import { registerAskCacheCleanup } from "@/lib/ask/cache-reset";
 import { onLiveEvent } from "@/lib/live-events";
 import { useNow } from "@/lib/use-now";
 import { timeAgo } from "@/lib/constants";
@@ -63,6 +64,16 @@ interface DashboardData {
 }
 
 let cachedDashboardData: DashboardData | null = null;
+
+/** Clear module-level dashboard cache on logout, account switch, or API base switch. */
+export function clearAppDashboardCache(): void {
+  cachedDashboardData = null;
+}
+
+registerAskCacheCleanup(clearAppDashboardCache);
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("memento_api_base_changed", clearAppDashboardCache);
+}
 
 export default function Dashboard() {
   const router = useRouter();

@@ -109,17 +109,30 @@ export function useStudioWorkspace() {
     setNotice({ ok, text });
   }, []);
 
+  const projectReqSeqRef = useRef(0);
+  const episodeReqSeqRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      projectReqSeqRef.current += 1;
+      episodeReqSeqRef.current += 1;
+    };
+  }, []);
+
   const loadEpisode = useCallback(
     async (eid: string) => {
       if (!eid) return;
+      const seq = ++episodeReqSeqRef.current;
       try {
         const epDetail = await studioApi.getEpisode(eid);
+        if (seq !== episodeReqSeqRef.current) return;
         setDetail(epDetail);
         setStoryDraft(epDetail.episode.story_text || "");
         setRenderTask(epDetail.last_task || null);
         setPublishedVideoUrl("");
         setRenderVersionOverride("");
       } catch (e) {
+        if (seq !== episodeReqSeqRef.current) return;
         notify(false, fmt(st.loadEpisodeFailed, { msg: (e as Error).message }));
       }
     },
@@ -129,8 +142,11 @@ export function useStudioWorkspace() {
   const loadProject = useCallback(
     async (pid: string, preferEpisodeId?: string) => {
       if (!pid) return;
+      const seq = ++projectReqSeqRef.current;
+      episodeReqSeqRef.current += 1;
       try {
         const data = await studioApi.getProject(pid);
+        if (seq !== projectReqSeqRef.current) return;
         setEpisodes(data.episodes || []);
         const pick =
           (preferEpisodeId && data.episodes.find((ep) => ep.id === preferEpisodeId)?.id) ||
@@ -143,6 +159,7 @@ export function useStudioWorkspace() {
           setDetail(null);
         }
       } catch (e) {
+        if (seq !== projectReqSeqRef.current) return;
         notify(false, fmt(st.loadProjectFailed, { msg: (e as Error).message }));
       }
     },

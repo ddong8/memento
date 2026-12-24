@@ -23,6 +23,8 @@ export interface UploadQueueCallbacks {
   onDebounceDue?: (file: string, toolId: string) => void;
   backoffMinMs?: number;
   backoffMaxMs?: number;
+  fileBackoffMinMs?: number;
+  fileBackoffMaxMs?: number;
   log: Log;
 }
 
@@ -128,6 +130,13 @@ export class UploadQueue {
     return this.failures.has(file);
   }
 
+  /** Whether uploads are currently paused by global retryable backoff or (when `file` is given) per-file rejection backoff. */
+  isBackedOff(file?: string, now = Date.now()): boolean {
+    if (this.backoffUntil > now) return true;
+    if (file !== undefined && (this.retryAt.get(file) ?? 0) > now) return true;
+    return false;
+  }
+
   clearAllFailures(): void {
     this.failures.clear();
     this.retryAt.clear();
@@ -202,8 +211,10 @@ export class UploadQueue {
       const maxMs = this.cb.backoffMaxMs ?? BACKOFF_MAX_MS;
       this.backoffUntil = Date.now() + Math.min(minMs * 2 ** (this.retryableFailures - 1), maxMs);
     } else {
+      const fileMinMs = this.cb.fileBackoffMinMs ?? FILE_BACKOFF_MIN_MS;
+      const fileMaxMs = this.cb.fileBackoffMaxMs ?? FILE_BACKOFF_MAX_MS;
       this.retryAt.delete(file);
-      this.retryAt.set(file, Date.now() + Math.min(FILE_BACKOFF_MIN_MS * 2 ** (fails - 1), FILE_BACKOFF_MAX_MS));
+      this.retryAt.set(file, Date.now() + Math.min(fileMinMs * 2 ** (fails - 1), fileMaxMs));
       this.trimMap(this.retryAt);
     }
     return fails;

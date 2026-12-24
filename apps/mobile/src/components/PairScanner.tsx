@@ -69,6 +69,9 @@ export function PairScanner({ visible, onClose, onScanned }: { visible: boolean;
   const [hint, setHint] = useState<string | null>(null);
   const [torchOn, setTorchOn] = useState(false);
   const done = useRef(false);
+  const didAutoRequestRef = useRef(false);
+  const requestPermissionRef = useRef(requestPermission);
+  requestPermissionRef.current = requestPermission;
   const lastErrorHapticAtRef = useRef(0);
   const hintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scanBeamY = useRef(new Animated.Value(0)).current;
@@ -86,15 +89,26 @@ export function PairScanner({ visible, onClose, onScanned }: { visible: boolean;
       clearHintTimer();
       setTorchOn(false);
       setHint(null);
+      didAutoRequestRef.current = false;
       return;
     }
     done.current = false;
     setHint(null);
     setTorchOn(false);
-    if (permission && !permission.granted && permission.canAskAgain) void requestPermission();
-    // Only on open: asking again after a denial is the button's job.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
+
+  // Auto-request camera permission once per modal open, even when `permission` starts as `null` on cold start.
+  useEffect(() => {
+    if (!visible) {
+      didAutoRequestRef.current = false;
+      return;
+    }
+    if (didAutoRequestRef.current || !permission) return;
+    didAutoRequestRef.current = true;
+    if (!permission.granted && permission.canAskAgain) {
+      void requestPermissionRef.current();
+    }
+  }, [visible, permission]);
 
   useEffect(() => {
     return () => clearHintTimer();

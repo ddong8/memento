@@ -298,6 +298,7 @@ const JWT_PAYLOAD_DECODER_SNIPPET = `var __jwt=function(t){try{var p=String(t||"
 export function buildWebViewAuthBootstrapScript(opts: {
   origin: string;
   token: string | null;
+  refreshToken?: string | null;
   customApiBase: string | null;
   tokenUpdatedAt?: number;
 }): string {
@@ -306,12 +307,20 @@ export function buildWebViewAuthBootstrapScript(opts: {
     typeof opts.tokenUpdatedAt === "number" && Number.isFinite(opts.tokenUpdatedAt) && opts.tokenUpdatedAt > 0
       ? Math.floor(opts.tokenUpdatedAt)
       : 0;
+  const cleanRefresh =
+    typeof opts.refreshToken === "string" && opts.refreshToken.trim() ? opts.refreshToken.trim() : null;
   const serverApply = opts.customApiBase
     ? `localStorage.setItem("memento_custom_server",${JSON.stringify(opts.customApiBase)});`
     : `localStorage.removeItem("memento_custom_server");`;
   const serverOp = `var __srvTs=Number(localStorage.getItem("memento_custom_server_ts")||"0")||0;if(!(__srvTs>0&&__srvTs>${seedTs})){${serverApply}${seedTs > 0 ? `localStorage.setItem("memento_custom_server_ts",${JSON.stringify(String(seedTs))});` : ""}}`;
+  const refreshOnSeed = cleanRefresh
+    ? `localStorage.setItem("dr_refresh_token",${JSON.stringify(cleanRefresh)});`
+    : `if(__diffUser){localStorage.removeItem("dr_refresh_token");}`;
+  const refreshFillIfMissing = cleanRefresh
+    ? `else if(!localStorage.getItem("dr_refresh_token")){localStorage.setItem("dr_refresh_token",${JSON.stringify(cleanRefresh)});}`
+    : "";
   const tokenOp = opts.token
-    ? `if(!/^\\/auth\\/(?:login|register)(?:\\/|$)/.test(window.location.pathname||"")){${JWT_PAYLOAD_DECODER_SNIPPET}var __cur=localStorage.getItem("dr_token");var __curTs=Number(localStorage.getItem("memento_dr_token_ts")||"0")||0;var __seed=${JSON.stringify(opts.token)};var __cj=__cur?__jwt(__cur):null;var __sj=__jwt(__seed);var __diffUser=Boolean(__cj&&__sj&&__cj.sub&&__sj.sub&&__cj.sub!==__sj.sub);var __sameUserJwt=Boolean(__cj&&__sj&&__cj.sub&&__sj.sub&&__cj.sub===__sj.sub&&typeof __cj.exp==="number"&&typeof __sj.exp==="number");var __curNewerJwt=Boolean(__sameUserJwt&&__cj.exp>=__sj.exp);var __seedStrictlyNewerJwt=Boolean(__sameUserJwt&&__sj.exp>__cj.exp);var __shouldSeed=!__cur||__diffUser||__seedStrictlyNewerJwt||(${seedTs}>0&&__curTs>0&&${seedTs}>__curTs&&!__curNewerJwt);if(__shouldSeed){localStorage.setItem("dr_token",__seed);${seedTs > 0 ? `localStorage.setItem("memento_dr_token_ts",${JSON.stringify(String(seedTs))});` : ""}}}`
+    ? `if(!/^\\/auth\\/(?:login|register)(?:\\/|$)/.test(window.location.pathname||"")){${JWT_PAYLOAD_DECODER_SNIPPET}var __cur=localStorage.getItem("dr_token");var __curTs=Number(localStorage.getItem("memento_dr_token_ts")||"0")||0;var __seed=${JSON.stringify(opts.token)};var __cj=__cur?__jwt(__cur):null;var __sj=__jwt(__seed);var __diffUser=Boolean(__cj&&__sj&&__cj.sub&&__sj.sub&&__cj.sub!==__sj.sub);var __sameUserJwt=Boolean(__cj&&__sj&&__cj.sub&&__sj.sub&&__cj.sub===__sj.sub&&typeof __cj.exp==="number"&&typeof __sj.exp==="number");var __curNewerJwt=Boolean(__sameUserJwt&&__cj.exp>=__sj.exp);var __seedStrictlyNewerJwt=Boolean(__sameUserJwt&&__sj.exp>__cj.exp);var __shouldSeed=!__cur||__diffUser||__seedStrictlyNewerJwt||(${seedTs}>0&&__curTs>0&&${seedTs}>__curTs&&!__curNewerJwt);if(__shouldSeed){localStorage.setItem("dr_token",__seed);${seedTs > 0 ? `localStorage.setItem("memento_dr_token_ts",${JSON.stringify(String(seedTs))});` : ""}${refreshOnSeed}}${refreshFillIfMissing}}`
     : "";
   return `(function(){try{if(!window.location||window.location.origin!==${JSON.stringify(normalizedOrigin)})return;${serverOp}${tokenOp}}catch(e){void e;}})();`;
 }
@@ -324,6 +333,7 @@ export function buildWebViewAuthBootstrapScript(opts: {
 export function buildWebViewAuthSyncScript(opts: {
   origin: string;
   token?: string | null;
+  refreshToken?: string | null;
   customApiBase?: string | null;
   syncToken?: boolean;
   syncCustomApiBase?: boolean;
@@ -335,6 +345,8 @@ export function buildWebViewAuthSyncScript(opts: {
     typeof opts.updatedAt === "number" && Number.isFinite(opts.updatedAt) && opts.updatedAt > 0
       ? Math.floor(opts.updatedAt)
       : Date.now();
+  const cleanRefresh =
+    typeof opts.refreshToken === "string" && opts.refreshToken.trim() ? opts.refreshToken.trim() : null;
   const parts: string[] = [];
 
   if (opts.syncCustomApiBase) {
@@ -351,8 +363,14 @@ export function buildWebViewAuthSyncScript(opts: {
   }
 
   if (opts.syncToken && opts.token) {
+    const refreshSyncOp = cleanRefresh
+      ? `localStorage.setItem("dr_refresh_token",${JSON.stringify(cleanRefresh)});`
+      : "";
+    const refreshFallbackOp = cleanRefresh
+      ? `else if(!localStorage.getItem("dr_refresh_token")){localStorage.setItem("dr_refresh_token",${JSON.stringify(cleanRefresh)});}`
+      : "";
     parts.push(
-      `if(!/^\\/auth\\/(?:login|register)(?:\\/|$)/.test(window.location.pathname||"")){${JWT_PAYLOAD_DECODER_SNIPPET}var __cur=localStorage.getItem("dr_token");var __next=${JSON.stringify(opts.token)};var __cj=__cur?__jwt(__cur):null;var __nj=__jwt(__next);var __curStrictlyNewerSameUser=Boolean(__cj&&__nj&&__cj.sub&&__nj.sub&&__cj.sub===__nj.sub&&typeof __cj.exp==="number"&&typeof __nj.exp==="number"&&__cj.exp>__nj.exp);if(!__curStrictlyNewerSameUser){localStorage.setItem("dr_token",__next);localStorage.setItem("memento_dr_token_ts",${JSON.stringify(String(ts))});}}`,
+      `if(!/^\\/auth\\/(?:login|register)(?:\\/|$)/.test(window.location.pathname||"")){${JWT_PAYLOAD_DECODER_SNIPPET}var __cur=localStorage.getItem("dr_token");var __next=${JSON.stringify(opts.token)};var __cj=__cur?__jwt(__cur):null;var __nj=__jwt(__next);var __curStrictlyNewerSameUser=Boolean(__cj&&__nj&&__cj.sub&&__nj.sub&&__cj.sub===__nj.sub&&typeof __cj.exp==="number"&&typeof __nj.exp==="number"&&__cj.exp>__nj.exp);if(!__curStrictlyNewerSameUser){localStorage.setItem("dr_token",__next);localStorage.setItem("memento_dr_token_ts",${JSON.stringify(String(ts))});${refreshSyncOp}}${refreshFallbackOp}}`,
     );
   }
 
@@ -363,7 +381,7 @@ export function buildWebViewAuthSyncScript(opts: {
 /** Best-effort localStorage auth cleanup script injected before explicit native sign-out. */
 export function buildWebViewAuthClearScript(origin: string): string {
   const normalizedOrigin = origin.trim().replace(/\/+$/, "");
-  return `(function(){try{if(!window.location||window.location.origin!==${JSON.stringify(normalizedOrigin)})return;localStorage.removeItem("dr_token");localStorage.removeItem("memento_dr_token_ts");localStorage.removeItem("memento_custom_server");localStorage.removeItem("memento_custom_server_ts");}catch(e){void e;}})();true;`;
+  return `(function(){try{if(!window.location||window.location.origin!==${JSON.stringify(normalizedOrigin)})return;localStorage.removeItem("dr_token");localStorage.removeItem("dr_refresh_token");localStorage.removeItem("memento_dr_token_ts");localStorage.removeItem("memento_custom_server");localStorage.removeItem("memento_custom_server_ts");}catch(e){void e;}})();true;`;
 }
 
 /**

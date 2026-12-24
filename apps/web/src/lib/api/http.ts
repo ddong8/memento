@@ -155,18 +155,30 @@ export async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promis
     };
 
     let res = await fetchOnce(headers);
+    let attemptedToken = jwt;
     if (res.status === 401 && typeof window !== "undefined" && !isPublic) {
       if (isServerSwitchingInProgress()) throw new Error("Unauthorized");
-      if (!isAuthBootstrapUrl(path) && getStoredRefreshToken()) {
-        const refreshed = await trySingleFlightRefresh({ fallbackAccessToken: jwt });
-        if (refreshed.status === "refreshed" && refreshed.accessToken) {
-          const retryHeaders: Record<string, string> = {
+      if (!isAuthBootstrapUrl(path)) {
+        const latestToken = _getToken();
+        if (latestToken && latestToken !== attemptedToken) {
+          attemptedToken = latestToken;
+          res = await fetchOnce({
             ...headers,
-            Authorization: `Bearer ${refreshed.accessToken}`,
-          };
-          res = await fetchOnce(retryHeaders);
-        } else if (refreshed.status === "transient_error") {
-          throw new Error("Auth refresh temporarily unavailable");
+            Authorization: `Bearer ${latestToken}`,
+          });
+        }
+        if (res.status === 401 && getStoredRefreshToken()) {
+          const refreshed = await trySingleFlightRefresh({ fallbackAccessToken: attemptedToken });
+          if (refreshed.status === "refreshed" && refreshed.accessToken) {
+            attemptedToken = refreshed.accessToken;
+            const retryHeaders: Record<string, string> = {
+              ...headers,
+              Authorization: `Bearer ${refreshed.accessToken}`,
+            };
+            res = await fetchOnce(retryHeaders);
+          } else if (refreshed.status === "transient_error") {
+            throw new Error("Auth refresh temporarily unavailable");
+          }
         }
       }
     }
@@ -179,10 +191,16 @@ export async function apiFetch<T>(path: string, opts: FetchOptions = {}): Promis
         const onAuthPage = window.location.pathname.startsWith("/auth/");
         const onLanding = window.location.pathname === "/";
         const onPublicShare = isPublicSharePathname();
-        if (jwt || !onPublicShare) {
-          revokeClientAuthSession();
+        const currentStoredToken = _getToken();
+        // Only revoke / redirect when the stored token still matches the failed token (or was already cleared);
+        // never clobber a newer login or concurrently refreshed session.
+        const tokenStillMatches = !currentStoredToken || currentStoredToken === attemptedToken;
+        if (tokenStillMatches) {
+          if (attemptedToken || !onPublicShare) {
+            revokeClientAuthSession();
+          }
+          if (!onAuthPage && !onLanding && !onPublicShare) redirectToLogin();
         }
-        if (!onAuthPage && !onLanding && !onPublicShare) redirectToLogin();
         throw new Error("Unauthorized");
       }
       const text = await res.text().catch(() => "");

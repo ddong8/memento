@@ -163,6 +163,7 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
   }, [modalTarget, actionBusy]);
 
   const devicesRef = useRef<Device[]>([]);
+  const devicesReqSeqRef = useRef(0);
   const localDesktopDeviceIdRef = useRef<string | null>(null);
   const discoveriesRef = useRef<Record<string, Record<string, { root?: string }>>>({});
   const fetchedDiscoveryIdsRef = useRef<Set<string>>(new Set());
@@ -254,9 +255,14 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
 
   const fetchDevices = useCallback(
     (includeArch: boolean = showArchived, preferFresh = false) => {
+      const seq = ++devicesReqSeqRef.current;
       fetchDevicesList(includeArch, preferFresh)
-        .then((devs) => applyDevices(devs))
+        .then((devs) => {
+          if (!mountedRef.current || seq !== devicesReqSeqRef.current) return;
+          applyDevices(devs);
+        })
         .catch((err) => {
+          if (!mountedRef.current || seq !== devicesReqSeqRef.current) return;
           console.error(err);
           setLoaded(true);
         });
@@ -265,11 +271,15 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
   );
 
   useEffect(() => {
+    let active = true;
     fetchDevices(showArchived, false);
     const stopPolling = startDevicePolling({
       fetch: () => fetchDevicesList(showArchived, true),
       current: () => devicesRef.current,
-      apply: applyDevices,
+      apply: (devs) => {
+        if (!active || !mountedRef.current) return;
+        applyDevices(devs);
+      },
       shouldPollFast: createDeviceWarmupGuard({
         localDeviceId: () => localDesktopDeviceIdRef.current,
       }),
@@ -290,6 +300,8 @@ export function DevicesView({ hideTopBar = false }: { hideTopBar?: boolean }) {
       enqueueDiscoveryFetches(devicesRef.current);
     });
     return () => {
+      active = false;
+      devicesReqSeqRef.current += 1;
       stopPolling();
       offDiscovery();
     };

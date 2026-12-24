@@ -45,7 +45,55 @@ export const shareRoutes = new Hono<AppEnv>();
 const VALID_KINDS = ["timeline", "daily", "memory", "conversation"] as const;
 const MAX_SHARE_CONVERSATIONS = 50;
 const MAX_SHARE_EXPIRES_DAYS = 3650;
+export const MAX_SHARE_MESSAGES_PER_DOC = 500;
+export const MAX_SHARE_MESSAGES_TOTAL = 2000;
 const B32_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567";
+
+// Lightweight projection for public/directed conversation shares: skips multi-MB TOAST
+// columns (`content`, `renderedHtml`, `metadata`, `aiSummary`) to prevent unauthenticated OOM.
+export const SHARE_DOC_COLUMNS = {
+  id: documents.id,
+  visibility: documents.visibility,
+  projectId: documents.projectId,
+  toolId: documents.toolId,
+  machineId: documents.machineId,
+  title: documents.title,
+  relativePath: documents.relativePath,
+  createdAt: documents.createdAt,
+};
+
+type ShareDocRow = {
+  id: string;
+  visibility: string;
+  projectId: string | null;
+  toolId: string;
+  machineId: string | null;
+  title: string | null;
+  relativePath: string;
+  createdAt: string;
+};
+
+const SHARE_CONV_MSG_COLUMNS = {
+  documentId: conversationMessages.documentId,
+  lineNumber: conversationMessages.lineNumber,
+  messageType: conversationMessages.messageType,
+  role: conversationMessages.role,
+  content: conversationMessages.content,
+  metadata: conversationMessages.metadata,
+  timestamp: conversationMessages.timestamp,
+  createdAt: conversationMessages.createdAt,
+};
+
+type ShareConvMsgRow = {
+  documentId: string;
+  lineNumber: number;
+  messageType: string | null;
+  role: string | null;
+  content: string;
+  metadata: unknown;
+  timestamp: string | null;
+  createdAt: string;
+};
 
 function genToken(): string {
   const bytes = randomBytes(24);
@@ -640,19 +688,70 @@ shareRoutes.get("/public/:token/data", async (c) => {
     const askTurnsMap = askRows.length ? await loadTurnsMapForConversations(db, askRows) : new Map<string, Record<string, unknown>[]>();
 
     const remIds = convIds.filter((cid) => !askMap.has(cid));
-    const docMap = new Map<string, typeof documents.$inferSelect>();
+    const docMap = new Map<string, ShareDocRow>();
     if (remIds.length) {
       const ownerMids = await userMachineIds(db, owner, settings);
       const docConds: SQL[] = [inArray(documents.id, remIds), eq(documents.category, "conversation")];
       const mf = machineFilter(ownerMids, documents.machineId);
       if (mf) docConds.push(mf);
       const docRows = await db
-        .select()
+        .select(SHARE_DOC_COLUMNS)
         .from(documents)
         .where(and(...docConds));
       for (const d of docRows) {
         if (await canViewDocument(db, settings, owner, d)) {
           docMap.set(d.id, d);
+        }
+      }
+    }
+
+    // Single batched query for all shared collected-conversation documents, bounded by asOfIso snapshot
+    // and safe per-document/total message caps (prevents N+1 scans, post-share leakage & TOAST OOM).
+    const docIds = [...docMap.keys()];
+    const msgsByDoc = new Map<string, ShareConvMsgRow[]>();
+    if (docIds.length) {
+      const msgConds: SQL[] = [inArray(conversationMessages.documentId, docIds)];
+      if (asOfIso) {
+        msgConds.push(
+          or(
+            lte(conversationMessages.timestamp, asOfIso),
+            and(isNull(conversationMessages.timestamp), lte(conversationMessages.createdAt, asOfIso)),
+          )!,
+        );
+      }
+      const perDocCapMap = new Map<string, number>();
+      let totalCap = 0;
+      for (const [cid, turnIndices] of parsedTargets) {
+        if (!docMap.has(cid)) continue;
+        const maxReq = turnIndices && turnIndices.length ? Math.max(...turnIndices) + 1 : 0;
+        const docCap = Math.min(MAX_SHARE_MESSAGES_TOTAL, Math.max(MAX_SHARE_MESSAGES_PER_DOC, maxReq));
+        const prev = perDocCapMap.get(cid) ?? 0;
+        if (docCap > prev) {
+          totalCap += docCap - prev;
+          perDocCapMap.set(cid, docCap);
+        }
+      }
+      const queryLimit = Math.min(MAX_SHARE_MESSAGES_TOTAL, Math.max(MAX_SHARE_MESSAGES_PER_DOC, totalCap));
+      const allMsgs = await db
+        .select(SHARE_CONV_MSG_COLUMNS)
+        .from(conversationMessages)
+        .where(and(...msgConds))
+        .orderBy(asc(conversationMessages.documentId), asc(conversationMessages.lineNumber))
+        .limit(queryLimit);
+
+      const asOfMs = asOfIso ? Date.parse(asOfIso) : Number.NaN;
+      for (const m of allMsgs) {
+        if (Number.isFinite(asOfMs)) {
+          const msgTsRaw = m.timestamp ?? m.createdAt;
+          const msgIso = pgToIso(msgTsRaw) ?? msgTsRaw;
+          const msgMs = msgIso ? Date.parse(msgIso) : Number.NaN;
+          if (Number.isFinite(msgMs) && msgMs > asOfMs) continue;
+        }
+        const list = msgsByDoc.get(m.documentId) ?? [];
+        const docCap = perDocCapMap.get(m.documentId) ?? MAX_SHARE_MESSAGES_PER_DOC;
+        if (list.length < docCap) {
+          list.push(m);
+          msgsByDoc.set(m.documentId, list);
         }
       }
     }
@@ -748,11 +847,7 @@ shareRoutes.get("/public/:token/data", async (c) => {
       } else {
         const d = docMap.get(cid);
         if (!d) continue;
-        const msgs = await db
-          .select()
-          .from(conversationMessages)
-          .where(eq(conversationMessages.documentId, d.id))
-          .orderBy(asc(conversationMessages.lineNumber));
+        const msgs = msgsByDoc.get(d.id) ?? [];
         const idxSet = turnIndices ? new Set(turnIndices) : null;
         const selectedMsgs = msgs
           .map((m, idx) => ({ idx, m }))

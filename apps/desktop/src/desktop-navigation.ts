@@ -743,3 +743,41 @@ export async function shutdownDesktopServices(deps: {
   }
   await Promise.allSettled(tasks);
 }
+
+/**
+ * Restarts background desktop services (embedded server if it was active before shutdown,
+ * notifications, app usage tracker, mobile connect, and daemon) when an update handover fails
+ * after `shutdownDesktopServices` already ran, preventing the app from staying alive as a zombie.
+ */
+export async function recoverDesktopServicesAfterFailedExit(deps: {
+  wasEmbeddedActive: boolean;
+  isEmbeddedAvailable: () => boolean;
+  startEmbedded: () => Promise<{ ok: boolean; url?: string }>;
+  startMobileConnect?: (url: string) => Promise<unknown>;
+  startNotifications: () => void;
+  startAppUsage: () => void;
+  hasToken: boolean;
+  ensureDaemon: () => Promise<unknown>;
+  refreshTray: () => void;
+}): Promise<void> {
+  if (deps.wasEmbeddedActive && deps.isEmbeddedAvailable()) {
+    try {
+      const started = await deps.startEmbedded();
+      if (started.ok && started.url && deps.startMobileConnect) {
+        void deps.startMobileConnect(started.url).catch(() => {});
+      }
+    } catch (err) {
+      logDesktopDiagIfUnexpected("navigation.recover_embedded_after_failed_exit", err);
+    }
+  }
+  deps.startNotifications();
+  deps.startAppUsage();
+  if (deps.hasToken) {
+    try {
+      await deps.ensureDaemon();
+    } catch (err) {
+      logDesktopDiagIfUnexpected("navigation.recover_daemon_after_failed_exit", err);
+    }
+  }
+  deps.refreshTray();
+}

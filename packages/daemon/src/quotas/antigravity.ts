@@ -489,11 +489,67 @@ async function writeAgyCliDiskCache(home: string, usage: AgyQuotaSummaryRaw | un
 
 const agyBgRefreshInFlight = new Map<string, Promise<void>>();
 const agyBgRefreshListeners = new Map<string, Set<() => void>>();
+const AGY_USAGE_CACHE_TTL_MS = 60_000;
 const AGY_CLOUDCODE_META_TTL_MS = 15 * 60_000;
 const agyCloudcodeMetaCache = new Map<
   string,
   { at: number; token: string; assist?: AgyLoadCodeAssistRaw; available?: AgyAvailableModelsRaw }
 >();
+
+function summaryGroupKey(g: AgySummaryGroupRaw): string {
+  const display = String(g?.displayName || "").trim();
+  if (/claude/i.test(display) && /gpt/i.test(display)) return "claude_gpt";
+  if (/^gemini models$/i.test(display)) return "gemini_models";
+  return display.toLowerCase();
+}
+
+function summaryGroupMembers(g: AgySummaryGroupRaw): string[] {
+  const desc = String(g?.description || "");
+  const listed = /Models within this group:/i.exec(desc);
+  if (!listed) return [];
+  return desc
+    .slice(listed.index + listed[0].length)
+    .split(",")
+    .map((m) => m.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+function hasValidSummaryBuckets(g: AgySummaryGroupRaw | undefined): boolean {
+  return Boolean(g?.buckets?.some((b) => typeof b?.remainingFraction === "number" || Boolean(b?.resetTime)));
+}
+
+/**
+ * Merges two quota summaries, preferring `preferred`'s groups whenever both provide the same group
+ * (matched by canonical group key or overlapping member names) so stale cached data never overwrites
+ * freshly fetched data while preserving extra groups only present in `fallback`.
+ */
+export function mergeQuotaSummaries(
+  preferred: AgyQuotaSummaryRaw | undefined,
+  fallback: AgyQuotaSummaryRaw | undefined,
+): AgyQuotaSummaryRaw | undefined {
+  const prefGroups = preferred?.groups?.filter(hasValidSummaryBuckets) ?? [];
+  const fbGroups = fallback?.groups?.filter(hasValidSummaryBuckets) ?? [];
+  if (!prefGroups.length) return fbGroups.length ? { groups: fbGroups } : undefined;
+  if (!fbGroups.length) return { groups: prefGroups };
+
+  const seenKeys = new Set<string>();
+  const seenMembers = new Set<string>();
+  for (const g of prefGroups) {
+    const key = summaryGroupKey(g);
+    if (key) seenKeys.add(key);
+    for (const m of summaryGroupMembers(g)) seenMembers.add(m);
+  }
+
+  const merged: AgySummaryGroupRaw[] = [...prefGroups];
+  for (const g of fbGroups) {
+    const key = summaryGroupKey(g);
+    if (key && seenKeys.has(key)) continue;
+    const members = summaryGroupMembers(g);
+    if (members.length > 0 && members.some((m) => seenMembers.has(m))) continue;
+    merged.push(g);
+  }
+  return { groups: merged };
+}
 
 /** Clears cached Antigravity CLI usage/models state and pending refresh listeners (for tests). */
 export function resetAntigravityCliQuotaState(): void {
@@ -523,8 +579,26 @@ export async function probeAntigravityCliQuota(
   const readAccessToken = options?.deps?.readAccessToken ?? agyCliAccessToken;
   const fetchCloudcode = options?.deps?.fetchCloudcode ?? cloudcode;
   const runUsageCommand = options?.deps?.runUsageCommand ?? defaultRunUsageCommand;
-  const readUsage = options?.deps?.readUsage ?? ((h: string, f?: boolean) => agyCliUsage(h, f, runUsageCommand));
+  const customReadUsage = options?.deps?.readUsage;
   const readModels = options?.deps?.readModels ?? agyCliModelList;
+
+  const invokeReadUsage = async (
+    h: string,
+    f: boolean,
+  ): Promise<{ summary: AgyQuotaSummaryRaw | undefined; refreshed: boolean }> => {
+    if (customReadUsage) {
+      const res = await customReadUsage(h, f);
+      if (res) {
+        agyUsageCache = { home: h, at: Date.now(), ok: true, summary: res };
+        return { summary: res, refreshed: true };
+      }
+      return { summary: undefined, refreshed: false };
+    }
+    const prevEntry = agyUsageCache;
+    const res = await agyCliUsage(h, f, runUsageCommand);
+    const refreshed = Boolean(res && agyUsageCache !== prevEntry && agyUsageCache?.home === h && agyUsageCache.ok);
+    return { summary: res, refreshed };
+  };
 
   const login = await readAccessToken(home);
   let assist: AgyLoadCodeAssistRaw | undefined;
@@ -532,17 +606,55 @@ export async function probeAntigravityCliQuota(
   let quota: AgyRetrieveQuotaRaw | undefined;
   let summary: AgyQuotaSummaryRaw | undefined;
   let usage: AgyQuotaSummaryRaw | undefined;
+  let usageRefreshed = false;
+  let usageSourceAt: number | undefined;
   let usageCapturedAt = Date.now();
   let modelList: AgyModel[] | undefined = login?.models;
 
+  const scheduleBgRefresh = (forceRefresh: boolean, refreshModels: boolean): void => {
+    if (options?.onRefreshed) {
+      let listeners = agyBgRefreshListeners.get(home);
+      if (!listeners) {
+        listeners = new Set();
+        agyBgRefreshListeners.set(home, listeners);
+      }
+      listeners.add(options.onRefreshed);
+    }
+    if (agyBgRefreshInFlight.has(home)) return;
+    const bgTask = (async () => {
+      const [usageRes, freshModels] = await Promise.all([
+        invokeReadUsage(home, forceRefresh),
+        refreshModels ? readModels(home, forceRefresh) : Promise.resolve(modelList),
+      ]);
+      if (!usageRes.summary || !usageRes.refreshed) return;
+      await writeAgyCliDiskCache(home, usageRes.summary, freshModels);
+      invalidateQuotasReportCache();
+      const listeners = agyBgRefreshListeners.get(home);
+      agyBgRefreshListeners.delete(home);
+      if (listeners) {
+        for (const fn of listeners) fn();
+      }
+    })()
+      .catch(() => {})
+      .finally(() => {
+        if (agyBgRefreshInFlight.get(home) === bgTask) {
+          agyBgRefreshInFlight.delete(home);
+          agyBgRefreshListeners.delete(home);
+        }
+      });
+    agyBgRefreshInFlight.set(home, bgTask);
+  };
+
   if (login) {
-    const reuseMemUsage = nonBlocking && agyUsageCache?.home === home && agyUsageCache.ok;
     const now = Date.now();
+    const memUsage = agyUsageCache?.home === home && agyUsageCache.ok ? agyUsageCache : undefined;
+    const reuseMemUsage = !force && Boolean(memUsage && now - memUsage.at < AGY_USAGE_CACHE_TTL_MS);
+    const deferUsageRefresh = nonBlocking && !reuseMemUsage;
     const cachedMeta = !force ? agyCloudcodeMetaCache.get(home) : undefined;
     const metaFresh = Boolean(cachedMeta && cachedMeta.token === login.token && now - cachedMeta.at < AGY_CLOUDCODE_META_TTL_MS);
     const hasAssistCache = metaFresh && cachedMeta!.assist !== undefined;
     const hasAvailableCache = metaFresh && cachedMeta!.available !== undefined;
-    const [rawAssist, rawAvailable, rawQuota, rawSummary, rawUsage] = await Promise.all([
+    const [rawAssist, rawAvailable, rawQuota, rawSummary, usageRes] = await Promise.all([
       hasAssistCache
         ? Promise.resolve(cachedMeta!.assist)
         : fetchCloudcode("loadCodeAssist", login.token, { metadata: { ideType: "ANTIGRAVITY" } }),
@@ -551,7 +663,11 @@ export async function probeAntigravityCliQuota(
         : fetchCloudcode("fetchAvailableModels", login.token, {}),
       fetchCloudcode("retrieveUserQuota", login.token, {}),
       fetchCloudcode("retrieveUserQuotaSummary", login.token, {}),
-      reuseMemUsage ? Promise.resolve(agyUsageCache!.summary) : readUsage(home, force),
+      reuseMemUsage
+        ? Promise.resolve({ summary: memUsage!.summary, refreshed: false })
+        : deferUsageRefresh
+          ? Promise.resolve({ summary: memUsage?.summary, refreshed: false })
+          : invokeReadUsage(home, force),
     ]);
     assist = rawAssist as AgyLoadCodeAssistRaw | undefined;
     available = rawAvailable as AgyAvailableModelsRaw | undefined;
@@ -565,11 +681,21 @@ export async function probeAntigravityCliQuota(
     }
     quota = rawQuota as AgyRetrieveQuotaRaw | undefined;
     summary = rawSummary as AgyQuotaSummaryRaw | undefined;
-    usage = rawUsage;
-    usageCapturedAt = reuseMemUsage ? agyUsageCache!.at : agyUsageCache?.home === home && agyUsageCache.ok ? agyUsageCache.at : Date.now();
+    usage = usageRes.summary;
+    usageRefreshed = usageRes.refreshed;
+    usageSourceAt = usageRefreshed
+      ? agyUsageCache?.home === home && agyUsageCache.ok
+        ? agyUsageCache.at
+        : Date.now()
+      : memUsage?.at;
     if (!modelList?.length) modelList = nonBlocking && agyModelsCache?.home === home ? agyModelsCache.models : await readModels(home, force);
-    if (usage) await writeAgyCliDiskCache(home, usage, modelList);
-    if (!available && !quota && !usage) {
+    if (deferUsageRefresh) {
+      scheduleBgRefresh(true, force || !modelList?.length);
+    } else if (agyBgRefreshInFlight.has(home) && options?.onRefreshed) {
+      scheduleBgRefresh(true, false);
+    }
+    if (usage && usageRefreshed) await writeAgyCliDiskCache(home, usage, modelList);
+    if (!available && !quota && !summary && !usage) {
       return { tool: "antigravity", name: "Google Antigravity", available: false, error: "无法读取 Antigravity 额度（agy 命令行）" };
     }
   } else {
@@ -585,44 +711,19 @@ export async function probeAntigravityCliQuota(
       usageCapturedAt = memUsage?.at ?? disk?.updated_at ?? 0;
       modelList = memModels ?? disk?.models;
       const ageMs = memUsage ? Date.now() - memUsage.at : disk ? Date.now() - disk.updated_at : Infinity;
-      const needsRefresh = !usage || ageMs >= 60_000;
+      const needsRefresh = force || !usage || ageMs >= AGY_USAGE_CACHE_TTL_MS;
       if (needsRefresh || agyBgRefreshInFlight.has(home)) {
-        if (options?.onRefreshed) {
-          let listeners = agyBgRefreshListeners.get(home);
-          if (!listeners) {
-            listeners = new Set();
-            agyBgRefreshListeners.set(home, listeners);
-          }
-          listeners.add(options.onRefreshed);
-        }
-        if (!agyBgRefreshInFlight.has(home)) {
-          const bgTask = Promise.all([readUsage(home, false), readModels(home, false)])
-            .then(async ([freshUsage, freshModels]) => {
-              if (!freshUsage) return;
-              await writeAgyCliDiskCache(home, freshUsage, freshModels);
-              invalidateQuotasReportCache();
-              const listeners = agyBgRefreshListeners.get(home);
-              agyBgRefreshListeners.delete(home);
-              if (listeners) {
-                for (const fn of listeners) fn();
-              }
-            })
-            .catch(() => {})
-            .finally(() => {
-              if (agyBgRefreshInFlight.get(home) === bgTask) {
-                agyBgRefreshInFlight.delete(home);
-                agyBgRefreshListeners.delete(home);
-              }
-            });
-          agyBgRefreshInFlight.set(home, bgTask);
-        }
+        scheduleBgRefresh(force || ageMs >= AGY_USAGE_CACHE_TTL_MS, true);
       }
       if (!usage) return undefined;
     } else {
-      [usage, modelList] = await Promise.all([readUsage(home, force), readModels(home, force)]);
+      const [usageRes, freshModels] = await Promise.all([invokeReadUsage(home, force), readModels(home, force)]);
+      usage = usageRes.summary;
+      usageRefreshed = usageRes.refreshed;
+      modelList = freshModels;
       if (usage) {
         usageCapturedAt = agyUsageCache?.home === home && agyUsageCache.ok ? agyUsageCache.at : Date.now();
-        await writeAgyCliDiskCache(home, usage, modelList);
+        if (usageRefreshed) await writeAgyCliDiskCache(home, usage, modelList);
       } else {
         const disk = await readAgyCliDiskCache(home);
         if (disk?.usage) {
@@ -635,7 +736,20 @@ export async function probeAntigravityCliQuota(
     }
   }
 
-  const { models, defaultId, groups } = agyCliQuotaModels({ list: modelList, available, quota, summary: usage ?? summary });
+  const effectiveSummary = usageRefreshed
+    ? mergeQuotaSummaries(usage, summary)
+    : mergeQuotaSummaries(summary, usage);
+  if (login) {
+    const freshSummaryCount = summary?.groups?.filter(hasValidSummaryBuckets).length ?? 0;
+    const effectiveCount = effectiveSummary?.groups?.length ?? 0;
+    const usedCachedUsage = !usageRefreshed && Boolean(usage) && effectiveCount > freshSummaryCount;
+    usageCapturedAt = usageRefreshed
+      ? usageSourceAt ?? Date.now()
+      : usedCachedUsage && usageSourceAt !== undefined
+        ? usageSourceAt
+        : Date.now();
+  }
+  const { models, defaultId, groups } = agyCliQuotaModels({ list: modelList, available, quota, summary: effectiveSummary });
   const held = limitedModels("antigravity");
   for (const m of models) {
     // A model whose quota no API reports, known to be spent because a task ran into its limit

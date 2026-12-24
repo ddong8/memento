@@ -27,6 +27,34 @@ export type DreamJournalRow = typeof dreamJournals.$inferSelect;
 
 export const DREAM_EXISTING_MEMORIES_LIMIT = 120;
 export const DREAM_EXISTING_MEMORIES_MAX_CHARS = 8000;
+export const USER_MEMORY_CATEGORY_MAX_LEN = 50;
+export const USER_MEMORY_KEY_MAX_LEN = 120;
+export const USER_MEMORY_TREE_PATH_MAX_LEN = 255;
+
+export function sanitizeDreamMemoryFields(raw: {
+  category?: unknown;
+  key?: unknown;
+  treePath?: unknown;
+  lowercaseCategory?: boolean;
+}): { category: string; key: string; treePath: string } {
+  let cat = String(raw.category ?? "general").replaceAll("\u0000", "").trim();
+  if (raw.lowercaseCategory) cat = cat.toLowerCase();
+  cat = (cat || "general").slice(0, USER_MEMORY_CATEGORY_MAX_LEN);
+
+  const keyRaw = String(raw.key ?? "note")
+    .replaceAll("\u0000", "")
+    .trim()
+    .toLowerCase()
+    .replaceAll(" ", "_");
+  const key = (keyRaw || "note").slice(0, USER_MEMORY_KEY_MAX_LEN);
+
+  const defaultPath = `/${cat}/${key}`;
+  const hasExplicitPath = raw.treePath !== undefined && raw.treePath !== null && String(raw.treePath).trim().length > 0;
+  const treeRaw = hasExplicitPath ? String(raw.treePath).replaceAll("\u0000", "").trim() : defaultPath;
+  const treePath = (treeRaw || defaultPath).slice(0, USER_MEMORY_TREE_PATH_MAX_LEN);
+
+  return { category: cat, key, treePath };
+}
 
 export interface DreamExistingMemoryInput {
   category: string;
@@ -448,67 +476,77 @@ export async function runDreamingPipeline(
 
   for (const item of promoted) {
     if (!item || typeof item !== "object") continue;
-    const cat = String(item.category ?? "general").trim();
-    const key = String(item.key ?? "note").trim().toLowerCase().replaceAll(" ", "_");
-    const content = String(item.content ?? "").trim();
+    const { category: cat, key, treePath } = sanitizeDreamMemoryFields({
+      category: item.category,
+      key: item.key,
+      treePath: item.tree_path,
+    });
+    const content = String(item.content ?? "").replaceAll("\u0000", "").trim();
     const confidence = Number(item.confidence ?? 0.9);
-    const treePath = String(item.tree_path ?? `/${cat}/${key}`).trim();
-    if (!content || confidence < 0.7) continue;
+    if (!content || !Number.isFinite(confidence) || confidence < 0.7) continue;
 
-    const [existing] = await db
-      .select()
-      .from(userMemories)
-      .where(and(eq(userMemories.userId, user.id), eq(userMemories.category, cat), eq(userMemories.key, key)))
-      .limit(1);
-    if (existing) {
-      if (existing.source === "manual") {
-        promotedDetails.push(`- ⏸️ 保留手写【${existing.treePath || treePath}】，未采纳梦境改写: ${content}`);
-        continue;
-      }
-      if (existing.status === "superseded") {
-        promotedDetails.push(`- ⏸️ 【${existing.treePath || treePath}】已被新的记忆取代，不再恢复`);
-        continue;
-      }
-      await db
-        .update(userMemories)
-        .set(
+    try {
+      const [existing] = await db
+        .select()
+        .from(userMemories)
+        .where(and(eq(userMemories.userId, user.id), eq(userMemories.category, cat), eq(userMemories.key, key)))
+        .limit(1);
+      if (existing) {
+        if (existing.source === "manual") {
+          promotedDetails.push(`- ⏸️ 保留手写【${existing.treePath || treePath}】，未采纳梦境改写: ${content}`);
+          continue;
+        }
+        if (existing.status === "superseded") {
+          promotedDetails.push(`- ⏸️ 【${existing.treePath || treePath}】已被新的记忆取代，不再恢复`);
+          continue;
+        }
+        await db
+          .update(userMemories)
+          .set(
+            withoutNul({
+              status: existing.status === "dormant" ? "active" : existing.status,
+              statusReason: existing.status === "dormant" ? null : existing.statusReason,
+              content,
+              embedding: null,
+              confidence: Math.max(existing.confidence, confidence),
+              source: "dreaming",
+              treePath,
+              updatedAt: nowIso,
+            }),
+          )
+          .where(eq(userMemories.id, existing.id));
+        touchedIds.push({ id: existing.id, content });
+        promotedDetails.push(`- 🔄 更新【${treePath}】: ${content}`);
+      } else {
+        const id = randomUUID();
+        await db.insert(userMemories).values(
           withoutNul({
-            status: existing.status === "dormant" ? "active" : existing.status,
-            statusReason: existing.status === "dormant" ? null : existing.statusReason,
+            id,
+            userId: user.id,
+            category: cat,
+            key,
             content,
-            embedding: null,
-            confidence: Math.max(existing.confidence, confidence),
+            confidence,
             source: "dreaming",
             treePath,
+            isFolder: false,
+            recallCount: 0,
+            status: "active",
+            createdAt: nowIso,
             updatedAt: nowIso,
           }),
-        )
-        .where(eq(userMemories.id, existing.id));
-      touchedIds.push({ id: existing.id, content });
-      promotedDetails.push(`- 🔄 更新【${treePath}】: ${content}`);
-    } else {
-      const id = randomUUID();
-      await db.insert(userMemories).values(
-        withoutNul({
-          id,
-          userId: user.id,
-          category: cat,
-          key,
-          content,
-          confidence,
-          source: "dreaming",
-          treePath,
-          isFolder: false,
-          recallCount: 0,
-          status: "active",
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        }),
-      );
-      touchedIds.push({ id, content });
-      promotedDetails.push(`- 🌟 新增【${treePath}】: ${content}`);
+        );
+        touchedIds.push({ id, content });
+        promotedDetails.push(`- 🌟 新增【${treePath}】: ${content}`);
+      }
+      promotedCount++;
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("dreaming-service.runDreamingPipeline.promoteMemory", diagErr, {
+        userId: user.id,
+        category: cat,
+        key,
+      });
     }
-    promotedCount++;
   }
 
   for (const rel of relations) {
@@ -575,41 +613,53 @@ export async function runDreamingPipeline(
       if (!scen || !scen.id) continue;
       const reg = registerScenario(scen, { userId: user.id });
       const scenContent = JSON.stringify(reg);
-      const scenKey = `scenario_${reg.id}`;
-      const scenPath = `/scenario/${reg.id}`;
-      const [existingScen] = await db
-        .select()
-        .from(userMemories)
-        .where(and(eq(userMemories.userId, user.id), eq(userMemories.category, "resonance_scenario"), eq(userMemories.key, scenKey)))
-        .limit(1);
-      if (existingScen) {
-        await db
-          .update(userMemories)
-          .set({ content: scenContent, embedding: null, confidence: 0.95, source: "dreaming", treePath: scenPath, updatedAt: nowIso })
-          .where(eq(userMemories.id, existingScen.id));
-        touchedIds.push({ id: existingScen.id, content: scenContent });
-      } else {
-        const id = randomUUID();
-        await db.insert(userMemories).values({
-          id,
+      const { category: scenCat, key: scenKey, treePath: scenPath } = sanitizeDreamMemoryFields({
+        category: "resonance_scenario",
+        key: `scenario_${reg.id}`,
+        treePath: `/scenario/${reg.id}`,
+      });
+      try {
+        const [existingScen] = await db
+          .select()
+          .from(userMemories)
+          .where(and(eq(userMemories.userId, user.id), eq(userMemories.category, scenCat), eq(userMemories.key, scenKey)))
+          .limit(1);
+        if (existingScen) {
+          await db
+            .update(userMemories)
+            .set(withoutNul({ content: scenContent, embedding: null, confidence: 0.95, source: "dreaming", treePath: scenPath, updatedAt: nowIso }))
+            .where(eq(userMemories.id, existingScen.id));
+          touchedIds.push({ id: existingScen.id, content: scenContent });
+        } else {
+          const id = randomUUID();
+          await db.insert(userMemories).values(
+            withoutNul({
+              id,
+              userId: user.id,
+              category: scenCat,
+              key: scenKey,
+              content: scenContent,
+              confidence: 0.95,
+              source: "dreaming",
+              treePath: scenPath,
+              isFolder: false,
+              recallCount: 0,
+              status: "active",
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            }),
+          );
+          touchedIds.push({ id, content: scenContent });
+        }
+        learnedScenariosCount++;
+        // Said in the journal, as the Python server did: the port learned the scenario without telling anyone (2026-12-04)
+        promotedDetails.push(`- 🧬 自主学习新兴心智场景【${reg.name} (${reg.id})】: 沉淀 ${(reg.defense_rules ?? []).length} 条避雷规则`);
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("dreaming-service.runDreamingPipeline.persistScenario", diagErr, {
           userId: user.id,
-          category: "resonance_scenario",
           key: scenKey,
-          content: scenContent,
-          confidence: 0.95,
-          source: "dreaming",
-          treePath: scenPath,
-          isFolder: false,
-          recallCount: 0,
-          status: "active",
-          createdAt: nowIso,
-          updatedAt: nowIso,
         });
-        touchedIds.push({ id, content: scenContent });
       }
-      learnedScenariosCount++;
-      // Said in the journal, as the Python server did: the port learned the scenario without telling anyone (2026-12-04)
-      promotedDetails.push(`- 🧬 自主学习新兴心智场景【${reg.name} (${reg.id})】: 沉淀 ${(reg.defense_rules ?? []).length} 条避雷规则`);
     }
     if (learnedScenariosCount) {
       remNotes += `\n- 🧠 场景自进化：提炼并注册 ${learnedScenariosCount} 个新兴业务心智场景。`;
@@ -994,12 +1044,18 @@ export async function bootstrapMemoriesFromKnowledgeGraph(
       if (Array.isArray(parsed.memories) && parsed.memories.length) {
         summaryText = String(parsed.summary || summaryText);
         for (const item of parsed.memories as Record<string, unknown>[]) {
-          const cat = String(item.category ?? "general").trim().toLowerCase();
-          const key = String(item.key ?? "note").trim().toLowerCase().replaceAll(" ", "_");
-          const content = String(item.content ?? "").trim();
+          if (!item || typeof item !== "object") continue;
+          const { category: cat, key, treePath } = sanitizeDreamMemoryFields({
+            category: item.category,
+            key: item.key,
+            treePath: item.tree_path,
+            lowercaseCategory: true,
+          });
+          const content = String(item.content ?? "").replaceAll("\u0000", "").trim();
           const confidence = Number(item.confidence ?? 0.92);
-          const treePath = String(item.tree_path ?? `/${cat}/${key}`).trim();
-          if (content && confidence >= 0.7) memoriesToPersist.push({ category: cat, key, content, confidence, tree_path: treePath });
+          if (content && Number.isFinite(confidence) && confidence >= 0.7) {
+            memoriesToPersist.push({ category: cat, key, content, confidence, tree_path: treePath });
+          }
         }
       }
     } catch (diagErr) {
@@ -1009,12 +1065,18 @@ export async function bootstrapMemoriesFromKnowledgeGraph(
 
   if (!memoriesToPersist.length) {
     for (const p of canonicalProjects) {
-      memoriesToPersist.push({
+      const { category: cat, key, treePath } = sanitizeDreamMemoryFields({
         category: "project",
         key: `proj_${p.slug}_overview`,
+        treePath: `/project/${p.slug}/overview`,
+        lowercaseCategory: true,
+      });
+      memoriesToPersist.push({
+        category: cat,
+        key,
         content: `【${p.title}】${p.summary}`,
         confidence: 0.92,
-        tree_path: `/project/${p.slug}/overview`,
+        tree_path: treePath,
       });
     }
   }
@@ -1022,46 +1084,68 @@ export async function bootstrapMemoriesFromKnowledgeGraph(
   let promotedCount = 0;
   const details: string[] = [];
   for (const item of memoriesToPersist) {
-    const [existing] = await db
-      .select()
-      .from(userMemories)
-      .where(and(eq(userMemories.userId, user.id), eq(userMemories.category, item.category), eq(userMemories.key, item.key)))
-      .limit(1);
-    if (existing) {
-      if (existing.source === "manual" || existing.status === "superseded") continue;
-      await db
-        .update(userMemories)
-        .set({
-          status: existing.status === "dormant" ? "active" : existing.status,
-          statusReason: existing.status === "dormant" ? null : existing.statusReason,
-          content: item.content,
-          embedding: null,
-          confidence: Math.max(existing.confidence, item.confidence),
-          source: "bootstrap",
-          treePath: item.tree_path,
-          updatedAt: nowIso,
-        })
-        .where(eq(userMemories.id, existing.id));
-      details.push(`- 🔄 更新【${item.tree_path}】: ${item.content}`);
-    } else {
-      await db.insert(userMemories).values({
-        id: randomUUID(),
+    const { category: cat, key, treePath } = sanitizeDreamMemoryFields({
+      category: item.category,
+      key: item.key,
+      treePath: item.tree_path,
+      lowercaseCategory: true,
+    });
+    const content = String(item.content ?? "").replaceAll("\u0000", "").trim();
+    const confidence = Number(item.confidence ?? 0.92);
+    if (!content || !Number.isFinite(confidence)) continue;
+
+    try {
+      const [existing] = await db
+        .select()
+        .from(userMemories)
+        .where(and(eq(userMemories.userId, user.id), eq(userMemories.category, cat), eq(userMemories.key, key)))
+        .limit(1);
+      if (existing) {
+        if (existing.source === "manual" || existing.status === "superseded") continue;
+        await db
+          .update(userMemories)
+          .set(
+            withoutNul({
+              status: existing.status === "dormant" ? "active" : existing.status,
+              statusReason: existing.status === "dormant" ? null : existing.statusReason,
+              content,
+              embedding: null,
+              confidence: Math.max(existing.confidence, confidence),
+              source: "bootstrap",
+              treePath,
+              updatedAt: nowIso,
+            }),
+          )
+          .where(eq(userMemories.id, existing.id));
+        details.push(`- 🔄 更新【${treePath}】: ${content}`);
+      } else {
+        await db.insert(userMemories).values(
+          withoutNul({
+            id: randomUUID(),
+            userId: user.id,
+            category: cat,
+            key,
+            content,
+            confidence,
+            source: "bootstrap",
+            treePath,
+            isFolder: false,
+            recallCount: 0,
+            status: "active",
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          }),
+        );
+        details.push(`- 🌟 新增【${treePath}】: ${content}`);
+      }
+      promotedCount++;
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("dreaming-service.bootstrapMemoriesFromKnowledgeGraph.persistMemory", diagErr, {
         userId: user.id,
-        category: item.category,
-        key: item.key,
-        content: item.content,
-        confidence: item.confidence,
-        source: "bootstrap",
-        treePath: item.tree_path,
-        isFolder: false,
-        recallCount: 0,
-        status: "active",
-        createdAt: nowIso,
-        updatedAt: nowIso,
+        category: cat,
+        key,
       });
-      details.push(`- 🌟 新增【${item.tree_path}】: ${item.content}`);
     }
-    promotedCount++;
   }
 
   const report = `# 🌌 全量知识图谱冷启动自举报告 (Knowledge Bootstrap)\n\n自举时间: ${nowIso.replace("T", " ").slice(0, 19)} UTC\n晋升记忆数量: ${promotedCount}\n\n## 📋 自举总结\n${summaryText}\n\n## 🌟 沉淀的长期核心记忆\n${details.join("\n")}`;

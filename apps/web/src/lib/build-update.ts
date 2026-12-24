@@ -127,23 +127,120 @@ export function isChunkLoadError(err: unknown): boolean {
   return isChunkLoadErrorAtDepth(err, 0);
 }
 
-/**
- * Best-effort, non-blocking message instructing the active Service Worker to clear its static
- * chunk cache immediately before reloading the window.
- */
-export function clearSwStaticCacheBeforeReload(): void {
-  if (typeof navigator === "undefined") return;
-  try {
-    navigator.serviceWorker?.controller?.postMessage({ type: "memento-clear-static-cache" });
-  } catch {
-    return;
+const STATIC_CACHE_CLEAR_TIMEOUT_MS = 300;
+const STATIC_CACHE_PREFIX = "memento-static-";
+
+function hasAsyncStaticCacheTarget(): boolean {
+  const hasCaches = typeof caches !== "undefined" && typeof caches.keys === "function";
+  let hasSwController = false;
+  if (typeof navigator !== "undefined") {
+    try {
+      hasSwController = typeof navigator.serviceWorker?.controller?.postMessage === "function";
+    } catch {
+      hasSwController = false;
+    }
   }
+  return hasCaches || hasSwController;
+}
+
+/**
+ * Clears `memento-static-*` CacheStorage buckets directly and requests an acked Service Worker
+ * cache clear (bounded to ~300ms) so stale chunks are deleted BEFORE `window.location.reload()`.
+ */
+export async function clearSwStaticCacheBeforeReload(
+  timeoutMs = STATIC_CACHE_CLEAR_TIMEOUT_MS,
+): Promise<void> {
+  const tasks: Promise<unknown>[] = [];
+
+  if (typeof caches !== "undefined" && typeof caches.keys === "function") {
+    tasks.push(
+      caches
+        .keys()
+        .then((keys) =>
+          Promise.all(
+            keys
+              .filter((k) => k.startsWith(STATIC_CACHE_PREFIX))
+              .map((k) => caches.delete(k).catch(() => false)),
+          ),
+        )
+        .catch(() => undefined),
+    );
+  }
+
+  if (typeof navigator !== "undefined") {
+    try {
+      const controller = navigator.serviceWorker?.controller;
+      if (controller && typeof controller.postMessage === "function") {
+        if (typeof MessageChannel !== "undefined") {
+          const channel = new MessageChannel();
+          tasks.push(
+            new Promise<void>((resolve) => {
+              let settled = false;
+              const finish = () => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(portTimer);
+                channel.port1.onmessage = null;
+                try {
+                  channel.port1.close();
+                } catch {
+                  // Ignore close errors
+                }
+                resolve();
+              };
+              const portTimer = setTimeout(finish, timeoutMs);
+              channel.port1.onmessage = () => finish();
+              try {
+                controller.postMessage({ type: "memento-clear-static-cache" }, [channel.port2]);
+              } catch {
+                try {
+                  controller.postMessage({ type: "memento-clear-static-cache" });
+                } catch {
+                  // Ignore postMessage failure
+                }
+                finish();
+              }
+            }),
+          );
+        } else {
+          controller.postMessage({ type: "memento-clear-static-cache" });
+        }
+      }
+    } catch {
+      // Ignore SW controller errors
+    }
+  }
+
+  if (tasks.length === 0) return;
+
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    void Promise.allSettled(tasks).then(finish);
+  });
+}
+
+async function reloadWindowAfterCacheClear(): Promise<boolean> {
+  if (typeof window === "undefined" || isOffline()) return false;
+  await clearSwStaticCacheBeforeReload();
+  if (typeof window === "undefined" || isOffline()) return false;
+  window.location.reload();
+  return true;
 }
 
 function reloadWindowSafely(): boolean {
   if (typeof window === "undefined" || isOffline()) return false;
-  clearSwStaticCacheBeforeReload();
-  window.location.reload();
+  if (!hasAsyncStaticCacheTarget()) {
+    window.location.reload();
+    return true;
+  }
+  void reloadWindowAfterCacheClear();
   return true;
 }
 
@@ -242,7 +339,7 @@ async function probeBuild(current: string, opts?: { reloadNow?: boolean }): Prom
     }
   }
   if (opts?.reloadNow && stale && !writing() && !isOffline()) {
-    return reloadWindowSafely();
+    return await reloadWindowAfterCacheClear();
   }
   return false;
 }
@@ -307,7 +404,7 @@ export async function recoverFromChunkError(
   const reloadNow = Date.now();
   if (!canAutoReloadForChunk(reloadNow)) return false;
   recordChunkReload(reloadNow);
-  return reloadWindowSafely();
+  return await reloadWindowAfterCacheClear();
 }
 
 function isNextChunkAssetUrl(url: string): boolean {

@@ -101,23 +101,70 @@ export function extractedRecently(doc: { metadata?: unknown }): boolean {
   return typeof at === "number" && Date.now() / 1000 - at < GRAPH_MIN_INTERVAL;
 }
 
+export type GraphDocumentInput = Pick<
+  typeof documents.$inferSelect,
+  "id" | "category" | "metadata" | "machineId" | "knowledgeAttempts" | "sourceModifiedAt" | "syncedAt"
+> & {
+  content?: string | null;
+  contentLen?: number | null;
+  contentHead?: string | null;
+  contentTail?: string | null;
+};
+
+export function resolveGraphDocumentContent(
+  doc: Pick<GraphDocumentInput, "content" | "contentLen" | "contentHead" | "contentTail">,
+): {
+  length: number;
+  hashHead: string;
+  hashTail: string;
+  fallbackContent: string;
+} {
+  if (typeof doc.content === "string") {
+    const raw = doc.content;
+    return {
+      length: raw.length,
+      hashHead: raw.slice(0, 2000),
+      hashTail: raw.slice(-2000),
+      fallbackContent:
+        raw.length <= MAX_GRAPH_CHARS
+          ? raw
+          : `${raw.slice(0, GRAPH_HEAD_CHARS)}\n\n...\n\n${raw.slice(-GRAPH_TAIL_CHARS)}`,
+    };
+  }
+  const length = Math.max(0, Number(doc.contentLen ?? 0));
+  const head = typeof doc.contentHead === "string" ? doc.contentHead : "";
+  const tail = typeof doc.contentTail === "string" ? doc.contentTail : null;
+  if (!length || !head) {
+    return { length: 0, hashHead: "", hashTail: "", fallbackContent: "" };
+  }
+  const hashHead = head.slice(0, 2000);
+  const hashTail = (tail ?? head).slice(-2000);
+  let fallbackContent: string;
+  if (tail === null || length <= head.length) {
+    fallbackContent = head;
+  } else if (head.length + tail.length >= length) {
+    const overlap = head.length + tail.length - length;
+    fallbackContent = `${head}${tail.slice(overlap)}`;
+  } else {
+    fallbackContent = `${head}\n\n...\n\n${tail}`;
+  }
+  return { length, hashHead, hashTail, fallbackContent };
+}
+
 export async function extractKnowledgeFromDocument(
   db: Db,
   settings: Settings,
   redis: Redis | null,
-  doc: Pick<
-    typeof documents.$inferSelect,
-    "id" | "content" | "category" | "metadata" | "machineId" | "knowledgeAttempts" | "sourceModifiedAt" | "syncedAt"
-  >,
+  doc: GraphDocumentInput,
   explicitUserId?: string | null,
 ): Promise<number> {
-  if (!doc.content || doc.content.length < 200 || !GRAPH_CATEGORIES.has(doc.category)) {
+  const resolved = resolveGraphDocumentContent(doc);
+  if (resolved.length < 200 || !GRAPH_CATEGORIES.has(doc.category)) {
     await db.update(documents).set({ knowledgeStatus: "skipped" }).where(eq(documents.id, doc.id));
     return 0;
   }
 
-  const contentRaw = doc.content;
-  const hashSeed = `${contentRaw.length}:${contentRaw.slice(0, 2000)}:${contentRaw.slice(-2000)}`;
+  const hashSeed = `${resolved.length}:${resolved.hashHead}:${resolved.hashTail}`;
   const contentHash = createHash("md5").update(hashSeed, "utf8").digest("hex");
   const docMeta = doc.metadata && typeof doc.metadata === "object" ? (doc.metadata as Record<string, unknown>) : {};
 
@@ -166,10 +213,7 @@ export async function extractKnowledgeFromDocument(
     content = assembleGraphConversationText(headRows, tailRows);
   }
   if (!content) {
-    content =
-      contentRaw.length <= MAX_GRAPH_CHARS
-        ? contentRaw
-        : `${contentRaw.slice(0, GRAPH_HEAD_CHARS)}\n\n...\n\n${contentRaw.slice(-GRAPH_TAIL_CHARS)}`;
+    content = resolved.fallbackContent;
   }
 
   let userId = explicitUserId ?? null;

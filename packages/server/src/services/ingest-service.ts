@@ -580,6 +580,7 @@ export function createIngestSideEffects(): IngestSideEffects {
 
 const TOOL_LAST_SYNC_TOUCH_MS = 60_000;
 const PROJECT_UPDATED_TOUCH_MS = 60_000;
+export const SYNCED_AT_THROTTLE_MS = 60_000;
 export const DOC_VERSION_THROTTLE_MS = 30 * 60_000;
 const MAX_TOUCH_TRACK_ENTRIES = 2000;
 const lastToolSyncTouch = new Map<string, number>();
@@ -917,6 +918,7 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
       title: documents.title,
       metadata: documents.metadata,
       needsReview: documents.needsReview,
+      embeddingStatus: documents.embeddingStatus,
       sourceModifiedAt: documents.sourceModifiedAt,
       syncedAt: documents.syncedAt,
     })
@@ -1017,9 +1019,11 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
   let prevTitle: string | null = null;
   let indexUnchanged = false;
   let indexBody: string | null = null;
+  let staged = false;
   const created = !existing;
   let finalMeta = metadata;
   let prevSourceMod: string | null = null;
+  const pendingDocPatch: Partial<typeof documents.$inferInsert> = {};
 
   if (!existing) {
     docId = randomUUID();
@@ -1052,21 +1056,25 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
     docId = existing.id;
     prevTitle = existing.title;
     prevSourceMod = existing.sourceModifiedAt;
-    const patch: Partial<typeof documents.$inferInsert> = {
-      contentHash,
-      fileSizeBytes: fileSize,
-      needsReview: existing.needsReview || hadSensitive,
-      syncedAt: nowIso,
-    };
-    if (existing.category !== category && existing.category === "conversation") patch.category = category;
-    if ((EMBED_CATEGORIES as readonly string[]).includes(category)) patch.embeddingStatus = "pending";
+    const isConvDelta = mode === "delta" && existing.category === "conversation";
+    const prevSyncedMs = existing.syncedAt ? (pgMs(existing.syncedAt) ?? 0) : 0;
+    const shouldUpdateSyncedAt = !isConvDelta || !prevSyncedMs || now.getTime() - prevSyncedMs >= SYNCED_AT_THROTTLE_MS;
 
-    let staged = mode === "delta" && existing.category === "conversation" && (await contentStaging.shouldStage(db, docId, redis));
+    pendingDocPatch.contentHash = contentHash;
+    pendingDocPatch.fileSizeBytes = fileSize;
+    if (hadSensitive && !existing.needsReview) pendingDocPatch.needsReview = true;
+    if (shouldUpdateSyncedAt) pendingDocPatch.syncedAt = nowIso;
+    if (existing.category !== category && existing.category === "conversation") pendingDocPatch.category = category;
+    if ((EMBED_CATEGORIES as readonly string[]).includes(category) && existing.embeddingStatus !== "pending") {
+      pendingDocPatch.embeddingStatus = "pending";
+    }
+
+    staged = isConvDelta && (await contentStaging.shouldStage(db, docId, redis));
     let current: string | null = null;
     if (mode === "delta" && !staged) {
       const [cRow] = await db.select({ content: documents.content }).from(documents).where(eq(documents.id, docId)).limit(1);
       current = cRow?.content ?? null;
-      staged = existing.category === "conversation" && contentStaging.pastIndex(current);
+      staged = existing.category === "conversation" && contentStaging.pastStageThreshold(current);
     }
     if (staged) {
       await contentStaging.stageDelta(db, docId, content, redis);
@@ -1075,12 +1083,12 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
     } else if (mode === "delta") {
       indexUnchanged = Boolean(current) && current!.length >= MAX_INPUT_CHARS;
       const nextContent = contentStaging.appendContent(current, content);
-      patch.content = nextContent;
-      if (!current) patch.contentS3Key = null;
+      pendingDocPatch.content = nextContent;
+      if (!current) pendingDocPatch.contentS3Key = null;
       indexBody = nextContent;
     } else {
-      patch.content = content;
-      patch.contentS3Key = null;
+      pendingDocPatch.content = content;
+      pendingDocPatch.contentS3Key = null;
       if (existing.category === "conversation") {
         await contentStaging.dropPending(db, docId, { category: existing.category, redis });
       }
@@ -1097,11 +1105,11 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
       }
     }
     finalMeta = newMd;
-    patch.metadata = newMd;
-    if (machUuid && !existing.machineId) patch.machineId = machUuid;
+    pendingDocPatch.metadata = newMd;
+    if (machUuid && !existing.machineId) pendingDocPatch.machineId = machUuid;
     if (title && !isJunkOrUuidTitle(title, sid)) {
-      patch.title = title;
       finalTitle = title;
+      if (title !== existing.title) pendingDocPatch.title = title;
     } else {
       finalTitle = existing.title ?? title;
     }
@@ -1118,16 +1126,14 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
         }
       }
       if (shouldReplace) {
-        patch.projectId = projectId;
+        pendingDocPatch.projectId = projectId;
         finalProjectId = projectId;
       }
     }
-    await db.update(documents).set(patch).where(eq(documents.id, docId));
     // Skip delta churn in `document_versions` and throttle frequent full-file updates to >= 30 min per doc.
     if (mode !== "delta") {
       const nowMs = now.getTime();
       const prevLocalMs = lastDocVersionWrite.get(docId) ?? 0;
-      const prevSyncedMs = existing.syncedAt ? (pgMs(existing.syncedAt) ?? 0) : 0;
       const lastVerMs = Math.max(prevLocalMs, prevSyncedMs);
       if (nowMs - lastVerMs >= DOC_VERSION_THROTTLE_MS) {
         recordTouch(lastDocVersionWrite, docId, nowMs);
@@ -1135,26 +1141,6 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
       }
     }
   }
-
-  // Full-text index upsert
-  if (!(indexUnchanged && finalTitle === prevTitle)) {
-    if (indexBody === null) {
-      const [sub] = await db
-        .select({ body: sql<string>`substr(${documents.content}, 1, ${MAX_INPUT_CHARS})` })
-        .from(documents)
-        .where(eq(documents.id, docId))
-        .limit(1);
-      indexBody = sub?.body ?? "";
-    }
-    const tsvInput = tokenizeForIndex(`${finalTitle || ""} ${indexBody || ""}`);
-    await db.execute(sql`
-      INSERT INTO document_search (document_id, content_tsv)
-      VALUES (${docId}::uuid, to_tsvector('simple', ${tsvInput}))
-      ON CONFLICT (document_id) DO UPDATE SET content_tsv = EXCLUDED.content_tsv
-    `);
-  }
-
-  const postDocPatch: Partial<typeof documents.$inferInsert> = {};
 
   // Antigravity annotation propagates title to parent conversation
   if (toolId === "antigravity" && relativePath.includes("annotations")) {
@@ -1177,7 +1163,7 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
         .where(and(eq(documents.toolId, "antigravity"), eq(documents.category, "conversation"), or(sql`${documents.metadata}->>'session_id' = ${annSid}`, like(documents.relativePath, `%${annSid}%`))));
       if (finalTitle !== annTitle) {
         finalTitle = annTitle;
-        postDocPatch.title = annTitle;
+        pendingDocPatch.title = annTitle;
       }
     }
   }
@@ -1197,7 +1183,8 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
     });
   }
 
-  // Extract conversation messages
+  // Extract conversation messages before updating `documents` so self-healed `title` and `sourceModifiedAt`
+  // merge into a single `UPDATE documents` statement per ingest transaction.
   let latestMsg: Date | null = null;
   if (category === "conversation" && (contentType === "jsonl" || (contentType === "json" && (toolId === "hermes" || toolId === "gemini")))) {
     const complete = endOffset !== null && endOffset >= fileSize;
@@ -1212,13 +1199,15 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
       const userMsgs = msgs.filter((m) => m.role === "user").slice(0, 25).map((m) => m.content);
       const aiCand = extractLatestAiTitle(content);
       if (aiCand && !isJunkOrUuidTitle(aiCand, sid)) {
-        finalTitle = aiCand;
-        postDocPatch.title = aiCand;
+        if (aiCand !== finalTitle) {
+          finalTitle = aiCand;
+          pendingDocPatch.title = aiCand;
+        }
       } else if (isJunkOrUuidTitle(finalTitle, sid)) {
         const cand = extractCustomTitle(content, sid) || (userMsgs.length ? titleFromUserMessages(userMsgs, sid) : null);
-        if (cand) {
+        if (cand && cand !== finalTitle) {
           finalTitle = cand;
-          postDocPatch.title = cand;
+          pendingDocPatch.title = cand;
         }
       }
       // Codex history / first_user_message supplement (batched insert with onConflictDoNothing)
@@ -1276,10 +1265,34 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
 
   const nextSourceMod = computeSourceTime(prevSourceMod, category, timestamp, latestMsg, now, created);
   if (nextSourceMod !== undefined) {
-    postDocPatch.sourceModifiedAt = nextSourceMod;
+    const prevMs = prevSourceMod ? pgMs(prevSourceMod) : null;
+    const nextMs = nextSourceMod ? Date.parse(nextSourceMod) : Number.NaN;
+    if (prevMs === null || Number.isNaN(nextMs) || nextMs !== prevMs) {
+      pendingDocPatch.sourceModifiedAt = nextSourceMod;
+    }
   }
-  if (Object.keys(postDocPatch).length) {
-    await db.update(documents).set(postDocPatch).where(eq(documents.id, docId));
+  if (Object.keys(pendingDocPatch).length) {
+    await db.update(documents).set(pendingDocPatch).where(eq(documents.id, docId));
+  }
+
+  // Full-text index upsert: skip synchronous GIN rebuilds for staged conversation deltas (high-frequency
+  // incremental appends) — mergePending / tsvector-backfill refresh document_search once the session settles.
+  if (!staged && !(indexUnchanged && finalTitle === prevTitle)) {
+    if (indexBody === null) {
+      const [sub] = await db
+        .select({ body: sql<string>`substr(${documents.content}, 1, ${MAX_INPUT_CHARS})` })
+        .from(documents)
+        .where(eq(documents.id, docId))
+        .limit(1);
+      indexBody = sub?.body ?? "";
+    }
+    const tsvInput = tokenizeForIndex(`${finalTitle || ""} ${indexBody || ""}`);
+    await db.execute(sql`
+      INSERT INTO document_search (document_id, content_tsv)
+      VALUES (${docId}::uuid, to_tsvector('simple', ${tsvInput}))
+      ON CONFLICT (document_id) DO UPDATE SET content_tsv = EXCLUDED.content_tsv
+      WHERE document_search.content_tsv IS DISTINCT FROM EXCLUDED.content_tsv
+    `);
   }
 
   // Tool stats: avoid full `SELECT COUNT(*)` + hot `UPDATE tools` row-lock contention on every delta ingest.

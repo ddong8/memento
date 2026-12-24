@@ -47,14 +47,16 @@ services:
   redis:
     image: ${REDIS_IMAGE:-redis:7-alpine}
     restart: unless-stopped
+    # 默认 512mb 内存上限 + volatile-lru：仅淘汰设置了 TTL 的缓存键，
+    # 避免内存压力下误淘汰无 TTL 的长生命周期协调键（如 SharedDict 哈希表）。
     command:
       - redis-server
       - --appendonly
       - "yes"
       - --maxmemory
-      - "${REDIS_MAXMEMORY:-256mb}"
+      - "${REDIS_MAXMEMORY:-512mb}"
       - --maxmemory-policy
-      - "${REDIS_MAXMEMORY_POLICY:-allkeys-lru}"
+      - "${REDIS_MAXMEMORY_POLICY:-volatile-lru}"
     volumes:
       - redisdata:/data
     healthcheck:

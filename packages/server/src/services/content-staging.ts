@@ -6,12 +6,12 @@ import type { Db } from "../db/client";
 import { documentPendingDeltas, documents } from "../db/pulled/schema";
 import { logServerDiagIfUnexpected } from "../diag-log";
 import { cluster } from "./cluster";
-import { MAX_INPUT_CHARS } from "./tokenize";
+import { MAX_INPUT_CHARS, tokenizeForIndex } from "./tokenize";
 
 export const STAGE_MIN_BYTES = 1 << 20;
-export const STAGE_MIN_CHARS = MAX_INPUT_CHARS;
-export const QUIET_SECONDS = 600;
-export const MAX_WAIT_SECONDS = 3600;
+export const STAGE_MIN_CHARS = 16_384;
+export const QUIET_SECONDS = 3600;
+export const MAX_WAIT_SECONDS = 21_600;
 export const MAX_CONTENT_CHARS = 10_000_000;
 export const HEAD_CHARS = 1_000_000;
 
@@ -124,13 +124,17 @@ export function pastIndex(content: string | null | undefined): boolean {
   return !!content && content.length >= MAX_INPUT_CHARS;
 }
 
+export function pastStageThreshold(content: string | null | undefined): boolean {
+  return !!content && content.length >= STAGE_MIN_CHARS;
+}
+
 export async function shouldStage(db: Db, docId: string, redis?: Redis | null): Promise<boolean> {
   const hintSaysPending = await mightHavePendingDeltas(db, docId, redis);
   const hasPendingExpr = hintSaysPending
     ? sql<boolean>`exists(select 1 from document_pending_deltas where document_id = ${docId})`
     : sql<boolean>`false`;
-  // Short-circuit at MAX_INPUT_CHARS (200,000) before ingest fetches full TOAST `documents.content`:
-  // O(1) TOAST header `octet_length` bounds skip decompression for <200KB and >=800KB docs.
+  // Short-circuit at STAGE_MIN_CHARS (16,384) before ingest fetches full TOAST `documents.content`:
+  // O(1) TOAST header `octet_length` bounds skip decompression for <16KB and >=64KB docs.
   const pastThresholdExpr = sql<boolean>`(
     CASE
       WHEN coalesce(octet_length(${documents.content}), 0) < ${STAGE_MIN_CHARS} THEN false
@@ -305,17 +309,22 @@ export async function mergePending(db: Db, docId: string, redis?: Redis | null):
     if (!deltas.length) return 0;
     const ids = deltas.map(([id]) => id);
     const [lenRow] = await tx
-      .select({ len: sql<number>`coalesce(char_length(${documents.content}), 0)` })
+      .select({
+        len: sql<number>`coalesce(char_length(${documents.content}), 0)`,
+        title: documents.title,
+      })
       .from(documents)
       .where(eq(documents.id, docId))
       .limit(1);
     const length = Number(lenRow?.len ?? 0);
+    const nowIso = new Date().toISOString();
+    let indexBody: string | null = null;
     if (length > 0 && joinedSize(length, deltas) <= MAX_CONTENT_CHARS) {
       const texts = await fetcher(tdb)(ids);
       const tail = texts.map((t) => `\n${t}`).join("");
       await tx
         .update(documents)
-        .set({ content: sql`${documents.content} || ${tail}` })
+        .set({ content: sql`${documents.content} || ${tail}`, syncedAt: nowIso })
         .where(eq(documents.id, docId));
     } else {
       let current: string | null = null;
@@ -324,8 +333,24 @@ export async function mergePending(db: Db, docId: string, redis?: Redis | null):
         current = curRow?.content ?? null;
       }
       const nextContent = await joined(current, deltas, fetcher(tdb));
-      await tx.update(documents).set({ content: nextContent }).where(eq(documents.id, docId));
+      await tx.update(documents).set({ content: nextContent, syncedAt: nowIso }).where(eq(documents.id, docId));
+      indexBody = nextContent.slice(0, MAX_INPUT_CHARS);
     }
+    if (indexBody === null) {
+      const [sub] = await tx
+        .select({ body: sql<string>`substr(${documents.content}, 1, ${MAX_INPUT_CHARS})` })
+        .from(documents)
+        .where(eq(documents.id, docId))
+        .limit(1);
+      indexBody = sub?.body ?? "";
+    }
+    const tsvInput = tokenizeForIndex(`${lenRow?.title || ""} ${indexBody}`);
+    await tx.execute(sql`
+      INSERT INTO document_search (document_id, content_tsv)
+      VALUES (${docId}::uuid, to_tsvector('simple', ${tsvInput}))
+      ON CONFLICT (document_id) DO UPDATE SET content_tsv = EXCLUDED.content_tsv
+      WHERE document_search.content_tsv IS DISTINCT FROM EXCLUDED.content_tsv
+    `);
     await tx.delete(documentPendingDeltas).where(inArray(documentPendingDeltas.id, ids));
     return deltas.length;
   });

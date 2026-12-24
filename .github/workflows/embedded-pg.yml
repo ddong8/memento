@@ -97,6 +97,34 @@ jobs:
           Enter-VsDevShell -VsInstallPath $vsPath -HostArch amd64 -Arch amd64 -SkipAutomaticLocation
           packages/server/embedded/build-pgvector.ps1
 
+      - name: Restore embedded PostgreSQL cache on main
+        id: embedded-pg-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/server/embedded/.cache/${{ matrix.platform }}
+          key: ${{ matrix.platform }}-embedded-pg-${{ env.EMBEDDED_PG }}
+
+      - name: Warm embedded PostgreSQL cache on miss
+        if: steps.embedded-pg-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          PLAT="${{ matrix.platform }}"
+          PG_PLAT="${PLAT/win32-/windows-}"
+          CACHE_DIR="packages/server/embedded/.cache/${PLAT}"
+          rm -rf "$CACHE_DIR"
+          mkdir -p "$CACHE_DIR"
+          printf '{"name":"memento-embedded-pg-cache","private":true}\n' > "$CACHE_DIR/package.json"
+          (cd "$CACHE_DIR" && npm install --no-audit --no-fund "@embedded-postgres/${PG_PLAT}@${EMBEDDED_PG}")
+          printf '%s\n' "${EMBEDDED_PG}" > "$CACHE_DIR/.embedded-pg-version"
+
+      - name: Save embedded PostgreSQL cache (shared with Desktop Release tag builds)
+        if: steps.embedded-pg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/server/embedded/.cache/${{ matrix.platform }}
+          key: ${{ matrix.platform }}-embedded-pg-${{ env.EMBEDDED_PG }}
+
       - name: Load into embedded Postgres and check
         shell: bash
         run: |

@@ -2,14 +2,13 @@ import { count, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { conversationMessages, documentPendingDeltas, documents, machines, tools } from "../src/db/pulled/schema";
-import { MAX_WAIT_SECONDS, mergeDue, mergePending, QUIET_SECONDS, stageDelta, STAGE_MIN_BYTES, withPending } from "../src/services/content-staging";
+import { MAX_WAIT_SECONDS, mergeDue, mergePending, QUIET_SECONDS, stageDelta, STAGE_MIN_BYTES, STAGE_MIN_CHARS, withPending } from "../src/services/content-staging";
 import { ingestFile } from "../src/services/ingest-service";
-import { MAX_INPUT_CHARS } from "../src/services/tokenize";
 import { addUser, setupApp, TEST_DB } from "./helpers";
 
 // Ported from server/tests/test_ingest_large_content.py: a long conversation keeps its whole text as deltas arrive.
-// Past what the full-text index reads (200k characters) the deltas wait in document_pending_deltas and are appended
-// in one write once the conversation goes quiet (rewriting 8 MB for each 1.5 KB delta wrote 24 GB a day).
+// Past STAGE_MIN_CHARS (16,384 characters) the deltas wait in document_pending_deltas and are appended
+// in one write once the conversation goes quiet (rewriting multi-MB TOAST on each 1.5 KB delta amplified WAL).
 const line = (i: number, size: number) => `{"type":"user","uuid":"u${String(i).padStart(6, "0")}","message":{"content":"m${String(i).padStart(6, "0")} ${"x".repeat(size)}"}}`;
 
 describe.skipIf(!TEST_DB)("a long conversation's text as deltas arrive (against Postgres)", () => {
@@ -42,14 +41,14 @@ describe.skipIf(!TEST_DB)("a long conversation's text as deltas arrive (against 
   const doc = async (rel: string) => (await ctx.db.select().from(documents).where(eq(documents.relativePath, rel)))[0]!;
   const pending = async (id: string) => (await ctx.db.select({ n: count() }).from(documentPendingDeltas).where(eq(documentPendingDeltas.documentId, id)))[0]!.n;
 
-  it("deltas past what the index reads wait, the whole text is still readable, and one merge writes it", async () => {
+  it("deltas past STAGE_MIN_CHARS wait, the whole text is still readable, and one merge writes it", async () => {
     const rel = "projects/-Users-me-dev-memento/big.jsonl";
-    const slices = Array.from({ length: 6 }, (_, s) => Array.from({ length: 10 }, (_, i) => line(s * 10 + i, 6000)).join("\n"));
+    const slices = Array.from({ length: 6 }, (_, s) => Array.from({ length: 10 }, (_, i) => line(s * 10 + i, 450)).join("\n"));
     await ingest(rel, slices);
     const d = await doc(rel);
     expect(d.content).toBe(slices.slice(0, 4).join("\n"));
-    expect(d.content!.length).toBeGreaterThanOrEqual(MAX_INPUT_CHARS);
-    expect(slices.slice(0, 3).join("\n").length).toBeLessThan(MAX_INPUT_CHARS);
+    expect(d.content!.length).toBeGreaterThanOrEqual(STAGE_MIN_CHARS);
+    expect(slices.slice(0, 3).join("\n").length).toBeLessThan(STAGE_MIN_CHARS);
     expect(Buffer.byteLength(d.content!)).toBeLessThan(STAGE_MIN_BYTES);
     expect(await pending(d.id)).toBe(2);
     expect(await withPending(ctx.db, d.id, d.content)).toBe(slices.join("\n"));
@@ -61,7 +60,7 @@ describe.skipIf(!TEST_DB)("a long conversation's text as deltas arrive (against 
 
   it("the sweep merges quiet conversations only", async () => {
     const rel = "projects/-Users-me-dev-memento/sweep.jsonl";
-    const slices = Array.from({ length: 5 }, (_, s) => Array.from({ length: 10 }, (_, i) => line(s * 10 + i, 6000)).join("\n"));
+    const slices = Array.from({ length: 5 }, (_, s) => Array.from({ length: 10 }, (_, i) => line(s * 10 + i, 450)).join("\n"));
     await ingest(rel, slices);
     const d = await doc(rel);
     expect(await pending(d.id)).toBe(1);
@@ -94,7 +93,7 @@ describe.skipIf(!TEST_DB)("a long conversation's text as deltas arrive (against 
 
   it("a full upload supersedes waiting deltas", async () => {
     const rel = "projects/-Users-me-dev-memento/full.jsonl";
-    const slices = Array.from({ length: 5 }, (_, s) => Array.from({ length: 10 }, (_, i) => line(s * 10 + i, 6000)).join("\n"));
+    const slices = Array.from({ length: 5 }, (_, s) => Array.from({ length: 10 }, (_, i) => line(s * 10 + i, 450)).join("\n"));
     await ingest(rel, slices);
     const d = await doc(rel);
     expect(await pending(d.id)).toBe(1);

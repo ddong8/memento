@@ -37,7 +37,9 @@ RUN pip install ${PIP_INDEX_URL:+--index-url $PIP_INDEX_URL} \
 
 # Multi-source model fetch — mirrors scripts/install/embedding-host.mts
 # so users on either side of the GFW get a working source.
-RUN python - <<'PY'
+# Set ownership in this same RUN layer so subsequent code changes never trigger
+# an overlayfs copy-up of ~1.3-2.2 GB of model weights.
+RUN python - <<'PY' && chown -R appuser:appuser /app/cache /app/.model_path
 import os, sys
 model = os.environ['MODEL_NAME']
 load_path = None
@@ -74,7 +76,6 @@ PY
 
 # Copied after the model download so a code change doesn't re-download 1.3 GB.
 COPY --chown=appuser:appuser embedding_server.py .
-RUN chown -R appuser:appuser /app
 
 USER appuser
 

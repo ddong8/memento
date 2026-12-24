@@ -112,16 +112,58 @@ export function buildDeepLinkActionConfirmPrompt(action: DeepLinkAction): {
   };
 }
 
+export const DEEPLINK_DEDUPE_TTL_MS = 1_500;
+
+/**
+ * Deduplicates identical deep links delivered back-to-back by both Expo Router `+native-intent`
+ * and React Native `Linking` (`getInitialURL` / `url` listener) within a short TTL window.
+ */
+export function createDeepLinkDeduper(ttlMs = DEEPLINK_DEDUPE_TTL_MS, now: () => number = Date.now) {
+  const recent = new Map<string, number>();
+  return {
+    isDuplicate(rawUrl?: string | null): boolean {
+      const key = normalizeDeepLinkTarget(rawUrl) ?? (rawUrl?.trim() || "");
+      if (!key) return false;
+      const t = now();
+      for (const [k, ts] of recent.entries()) {
+        if (t - ts >= ttlMs) recent.delete(k);
+      }
+      const prev = recent.get(key);
+      if (prev !== undefined && t - prev < ttlMs) {
+        return true;
+      }
+      recent.set(key, t);
+      return false;
+    },
+    clear(): void {
+      recent.clear();
+    },
+  };
+}
+
+function safeDecodeUriComponentOnce(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  try {
+    return decodeURIComponent(raw);
+  } catch (err) {
+    logMobileDiagIfUnexpected("deeplink.decode_param", err);
+    return raw;
+  }
+}
+
 export function parseDeepLinkAction(rawUrl?: string | null): DeepLinkAction | null {
   if (!rawUrl) return null;
-  const str = rawUrl.trim();
-  const actionMatch = str.match(/[?&]action=([^&#]+)/i);
-  const idMatch = str.match(/[?&](?:conversationId|id)=([^&#]+)/i);
+  const normalized = normalizeDeepLinkTarget(rawUrl);
+  const source = normalized || rawUrl.trim();
+  const actionMatch = source.match(/[?&]action=([^&#]+)/i);
+  const idMatch = source.match(/[?&](?:conversationId|id)=([^&#]+)/i);
   if (!actionMatch && !idMatch) return null;
+  const decodedAction = safeDecodeUriComponentOnce(actionMatch?.[1])?.toLowerCase();
+  const decodedId = safeDecodeUriComponentOnce(idMatch?.[1]);
   return {
-    action: actionMatch?.[1]?.toLowerCase(),
-    conversationId: idMatch?.[1],
-    targetPath: normalizeDeepLinkTarget(rawUrl) || undefined,
+    action: decodedAction,
+    conversationId: decodedId,
+    targetPath: normalized || undefined,
   };
 }
 

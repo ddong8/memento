@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useI18n } from "@/lib/i18n";
 import { api, type DeviceSummary } from "@/lib/api-client";
@@ -71,12 +71,30 @@ export default function ProjectsPage() {
       });
   }, []);
 
+  const projectsReqSeqRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      projectsReqSeqRef.current += 1;
+    };
+  }, []);
+
   const fetchProjectsList = useCallback(() => {
+    const seq = ++projectsReqSeqRef.current;
     api
       .listProjects(filterTool || undefined, filterDevice || undefined)
-      .then((data) => setProjects(Array.isArray(data) ? (data as ProjectItem[]) : []))
-      .catch(console.error)
-      .finally(() => setLoaded(true));
+      .then((data) => {
+        if (seq !== projectsReqSeqRef.current) return;
+        setProjects(Array.isArray(data) ? (data as ProjectItem[]) : []);
+      })
+      .catch((err) => {
+        if (seq !== projectsReqSeqRef.current) return;
+        console.error(err);
+      })
+      .finally(() => {
+        if (seq !== projectsReqSeqRef.current) return;
+        setLoaded(true);
+      });
   }, [filterTool, filterDevice]);
 
   useEffect(() => {

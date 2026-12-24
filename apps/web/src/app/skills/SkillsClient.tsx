@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { api } from "@/lib/api-client";
+import { registerAskCacheCleanup } from "@/lib/ask/cache-reset";
 import { fmt, useI18n } from "@/lib/i18n";
 import { Btn, Glass } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
@@ -27,6 +28,16 @@ interface CachedSkillsData {
 }
 
 let cachedSkillsData: CachedSkillsData | null = null;
+
+/** Clear module-level skills cache on logout, account switch, or API base switch. */
+export function clearSkillsClientCache(): void {
+  cachedSkillsData = null;
+}
+
+registerAskCacheCleanup(clearSkillsClientCache);
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("memento_api_base_changed", clearSkillsClientCache);
+}
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : {});
@@ -360,9 +371,15 @@ export default function SkillsPage() {
   }, [published, drafts, selectedSkillSlug]);
 
   const handleCopySkillBody = (text: string, slug: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedSkillSlug(slug);
-    setTimeout(() => setCopiedSkillSlug(null), 2000);
+    if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
+    void Promise.resolve(navigator.clipboard.writeText(text))
+      .then(() => {
+        setCopiedSkillSlug(slug);
+        setTimeout(() => setCopiedSkillSlug((cur) => (cur === slug ? null : cur)), 2000);
+      })
+      .catch(() => {
+        setNotice("剪贴板不可用，请手动复制");
+      });
   };
 
   const reviewList = list(reviews.reviews);

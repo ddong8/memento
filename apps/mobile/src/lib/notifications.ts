@@ -124,6 +124,140 @@ export function isValidPushToken(token: string | null | undefined): token is str
   return true;
 }
 
+/** Normalize raw Expo / native APNs / FCM push token payloads to a validated string (or null). */
+export function serializeDevicePushTokenData(data: unknown): string | null {
+  if (!data) return null;
+  const serialized = typeof data === "string" ? data.trim() : JSON.stringify(data);
+  return isValidPushToken(serialized) ? serialized : null;
+}
+
+/**
+ * Subscribe to OS APNs/FCM push token rotations and emit normalized valid token strings.
+ * Never calls `getDevicePushTokenAsync` inside the callback to avoid listener re-entry loops.
+ */
+export function subscribePushTokenUpdates(onToken: (pushToken: string) => void): () => void {
+  if (Platform.OS === "web") return () => {};
+  try {
+    const sub = Notifications.addPushTokenListener((event) => {
+      const normalized = serializeDevicePushTokenData(event?.data);
+      if (normalized) {
+        onToken(normalized);
+      }
+    });
+    return () => {
+      try {
+        sub.remove();
+      } catch (err) {
+        logMobileDiagIfUnexpected("notifications.remove_push_token_listener", err);
+      }
+    };
+  } catch (err) {
+    logMobileDiagIfUnexpected("notifications.add_push_token_listener", err);
+    return () => {};
+  }
+}
+
+export interface PushTokenSyncCoordinator {
+  /** Persist and sync a push token to `apiBase`. Skips redundant network calls when `(apiBase, pushToken)` already succeeded. */
+  syncToken: (params: { apiBase: string; authToken: string; pushToken: string }) => Promise<boolean>;
+  /** Retry syncing on foreground resume if the previous sync failed or `apiBase` changed (optionally registering if no token yet). */
+  retryIfNeeded: (params: {
+    apiBase: string;
+    authToken: string;
+    registerIfMissing?: () => Promise<string | null>;
+  }) => Promise<boolean>;
+  /** Check whether `(apiBase, pushToken)` has already been acknowledged by the server. */
+  isSynced: (apiBase: string, pushToken: string) => boolean;
+  /** Clear tracked sync state (e.g. on sign-out or server auth reset). */
+  reset: () => void;
+}
+
+/**
+ * Tracks the last successfully synced `(apiBase, pushToken)` pair so:
+ * 1) Cold-start sync failures (`false`) are automatically retried on foreground resume;
+ * 2) Rotated APNs/FCM tokens are persisted immediately and re-synced;
+ * 3) Already-synced pairs incur zero redundant network calls on resume.
+ */
+export function createPushTokenSyncCoordinator(deps: {
+  persistToken: (pushToken: string) => Promise<void> | void;
+  syncToServer: (apiBase: string, authToken: string, pushToken: string) => Promise<boolean>;
+}): PushTokenSyncCoordinator {
+  let lastSyncedKey: string | null = null;
+  let inFlightKey: string | null = null;
+  let lastPersistedToken: string | null = null;
+  let latestPushToken: string | null = null;
+
+  const makeKey = (apiBase: string, pushToken: string) => `${apiBase.trim().replace(/\/+$/, "")}|${pushToken.trim()}`;
+
+  const syncToken = async (params: { apiBase: string; authToken: string; pushToken: string }): Promise<boolean> => {
+    const cleanBase = params.apiBase.trim().replace(/\/+$/, "");
+    const cleanToken = params.pushToken.trim();
+    if (!cleanBase || !params.authToken || !isValidPushToken(cleanToken)) return false;
+
+    latestPushToken = cleanToken;
+    if (lastPersistedToken !== cleanToken) {
+      try {
+        await deps.persistToken(cleanToken);
+        lastPersistedToken = cleanToken;
+      } catch (err) {
+        logMobileDiagIfUnexpected("notifications.persist_push_token", err);
+      }
+    }
+
+    const key = makeKey(cleanBase, cleanToken);
+    if (lastSyncedKey === key) return true;
+    if (inFlightKey === key) return false;
+
+    inFlightKey = key;
+    try {
+      const ok = await deps.syncToServer(cleanBase, params.authToken, cleanToken);
+      if (ok) {
+        lastSyncedKey = key;
+      }
+      return ok;
+    } catch (err) {
+      logMobileDiagIfUnexpected("notifications.sync_push_token", err);
+      return false;
+    } finally {
+      if (inFlightKey === key) {
+        inFlightKey = null;
+      }
+    }
+  };
+
+  return {
+    syncToken,
+    async retryIfNeeded(params) {
+      const cleanBase = params.apiBase.trim().replace(/\/+$/, "");
+      if (!cleanBase || !params.authToken) return false;
+      if (latestPushToken && lastSyncedKey === makeKey(cleanBase, latestPushToken)) {
+        return true;
+      }
+      let candidate = latestPushToken;
+      if (!candidate && params.registerIfMissing) {
+        try {
+          candidate = await params.registerIfMissing();
+        } catch (err) {
+          logMobileDiagIfUnexpected("notifications.retry_register_push_token", err);
+          candidate = null;
+        }
+      }
+      if (!candidate) return false;
+      return syncToken({ apiBase: cleanBase, authToken: params.authToken, pushToken: candidate });
+    },
+    isSynced(apiBase: string, pushToken: string) {
+      if (!isValidPushToken(pushToken)) return false;
+      return lastSyncedKey === makeKey(apiBase, pushToken);
+    },
+    reset() {
+      lastSyncedKey = null;
+      inFlightKey = null;
+      lastPersistedToken = null;
+      latestPushToken = null;
+    },
+  };
+}
+
 /**
  * Trigger an immediate native system notification with sound and banner on device.
  * Deduplicates by `dedupeId` (when provided) or `title + body` within the sliding window.
@@ -208,14 +342,9 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
   // 2. Fallback to native APNs / FCM device push token
   try {
     const deviceToken = await Notifications.getDevicePushTokenAsync();
-    if (deviceToken?.data) {
-      const serialized =
-        typeof deviceToken.data === "string"
-          ? deviceToken.data.trim()
-          : JSON.stringify(deviceToken.data);
-      if (isValidPushToken(serialized)) {
-        return serialized;
-      }
+    const serialized = serializeDevicePushTokenData(deviceToken?.data);
+    if (serialized) {
+      return serialized;
     }
   } catch (err) {
     console.warn("Native device push token error:", err);

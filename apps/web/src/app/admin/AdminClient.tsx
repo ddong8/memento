@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { canAccessAdminScope, isAdminRole } from "@memento/core";
 import { AUDIT_ACTION_LABELS, auditSummary } from "@/lib/audit-labels";
@@ -57,9 +57,26 @@ export default function AdminPage() {
   const [banner, setBanner] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
   const [elevatedRequiredToken, setElevatedRequiredToken] = useState<string | null>(null);
 
+  const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current) {
+        clearTimeout(flashTimerRef.current);
+        flashTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const flash = useCallback((tone: "ok" | "err", text: string) => {
+    if (flashTimerRef.current) {
+      clearTimeout(flashTimerRef.current);
+    }
     setBanner({ tone, text });
-    setTimeout(() => setBanner(null), 4000);
+    flashTimerRef.current = setTimeout(() => {
+      flashTimerRef.current = null;
+      setBanner(null);
+    }, 4000);
   }, []);
 
   const headers = useMemo<Headers>(
@@ -1014,18 +1031,45 @@ function AuditTab({
   const [hasMore, setHasMore] = useState(true);
   const [filterUser, setFilterUser] = useState("");
   const [filterAction, setFilterAction] = useState("");
+  const [debouncedFilterUser, setDebouncedFilterUser] = useState("");
+  const [debouncedFilterAction, setDebouncedFilterAction] = useState("");
   // Admin actions, sign-ins and remote commands only (not every document view)
   const [auditOnly, setAuditOnly] = useState(true);
+  const abortRef = useRef<AbortController | null>(null);
+  const reqSeqRef = useRef(0);
   const LIMIT = 50;
   const dateFmt = locale === "zh-CN" ? "zh-CN" : "en-US";
 
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedFilterUser(filterUser);
+      setDebouncedFilterAction(filterAction);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [filterUser, filterAction]);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      reqSeqRef.current += 1;
+    };
+  }, []);
+
   const load = useCallback((append: boolean, off: number) => {
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    const seq = ++reqSeqRef.current;
     const params = new URLSearchParams({ limit: String(LIMIT), offset: String(off) });
-    if (filterUser) params.set("user_id", filterUser);
-    if (filterAction) params.set("action", filterAction);
+    if (debouncedFilterUser) params.set("user_id", debouncedFilterUser);
+    if (debouncedFilterAction) params.set("action", debouncedFilterAction);
     if (auditOnly) params.set("audit_only", "true");
-    fetchAdminJson<{ items?: AuditEntry[] }>(`${getApiBase()}/api/admin/audit-log?${params}`, { headers })
+    fetchAdminJson<{ items?: AuditEntry[] }>(`${getApiBase()}/api/admin/audit-log?${params}`, {
+      headers,
+      signal: ctrl.signal,
+    })
       .then((d) => {
+        if (ctrl.signal.aborted || seq !== reqSeqRef.current) return;
         const rows = Array.isArray(d?.items) ? d.items : [];
         setLoadError(null);
         setItems((prev) => append ? [...prev, ...rows] : rows);
@@ -1033,6 +1077,7 @@ function AuditTab({
         setHasMore(rows.length === LIMIT);
       })
       .catch((err: unknown) => {
+        if (ctrl.signal.aborted || seq !== reqSeqRef.current) return;
         if (err instanceof AdminRequestError && err.requiresElevation) {
           onRequireElevation();
           return;
@@ -1040,10 +1085,19 @@ function AuditTab({
         setLoadError(err instanceof Error ? err.message : String(err));
         logWebDiag("admin.audit_log_load_failed", err, { offset: off });
       })
-      .finally(() => setLoading(false));
-  }, [headers, filterUser, filterAction, auditOnly, onRequireElevation]);
+      .finally(() => {
+        if (!ctrl.signal.aborted && seq === reqSeqRef.current) {
+          setLoading(false);
+        }
+      });
+  }, [headers, debouncedFilterUser, debouncedFilterAction, auditOnly, onRequireElevation]);
 
-  useEffect(() => { load(false, 0); }, [load]);
+  useEffect(() => {
+    load(false, 0);
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, [load]);
 
   return (
     <>
@@ -1099,7 +1153,7 @@ function AuditTab({
         ))}
         {hasMore && items.length >= LIMIT && (
           <div style={{ textAlign: "center", padding: 12, borderTop: "1px solid var(--aurora-border)" }}>
-            <Btn variant="ghost" size="sm" onClick={() => { const n = offset + LIMIT; setOffset(n); load(true, n); }}>
+            <Btn variant="ghost" size="sm" onClick={() => load(true, offset + LIMIT)}>
               {t.admin.auditLoadMore}
             </Btn>
           </div>

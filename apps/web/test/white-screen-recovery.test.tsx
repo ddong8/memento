@@ -169,7 +169,9 @@ describe("1) ChunkLoadError detection, offline safety & loop-safe auto-recovery"
       },
     });
 
-    swPostMessageMock = vi.fn();
+    swPostMessageMock = vi.fn((_msg: unknown, ports?: MessagePort[]) => {
+      ports?.[0]?.postMessage({ ok: true });
+    });
     Object.defineProperty(navigator, "serviceWorker", {
       configurable: true,
       value: {
@@ -252,10 +254,11 @@ describe("1) ChunkLoadError detection, offline safety & loop-safe auto-recovery"
       reloadIfNewBuild();
       expect(reloadMock).not.toHaveBeenCalled();
 
-      // Back online -> reloadIfNewBuild clears SW static cache and reloads
+      // Back online -> reloadIfNewBuild clears SW static cache and reloads once acked
       setOnline(true);
       reloadIfNewBuild();
-      expect(swPostMessageMock).toHaveBeenCalledWith({ type: "memento-clear-static-cache" });
+      await vi.advanceTimersByTimeAsync(350);
+      expect(swPostMessageMock).toHaveBeenCalledWith({ type: "memento-clear-static-cache" }, expect.any(Array));
       expect(reloadMock).toHaveBeenCalledTimes(1);
     } finally {
       stop();
@@ -298,7 +301,7 @@ describe("1) ChunkLoadError detection, offline safety & loop-safe auto-recovery"
 
       // 1st reload at t=0 with forceEvenIfWriting: true -> succeeds
       expect(await recoverFromChunkError(chunkErr, { forceEvenIfWriting: true })).toBe(true);
-      expect(swPostMessageMock).toHaveBeenCalledWith({ type: "memento-clear-static-cache" });
+      expect(swPostMessageMock).toHaveBeenCalledWith({ type: "memento-clear-static-cache" }, expect.any(Array));
       expect(reloadMock).toHaveBeenCalledTimes(1);
 
       document.querySelector("textarea")!.value = "";
@@ -336,7 +339,7 @@ describe("1) ChunkLoadError detection, offline safety & loop-safe auto-recovery"
       script.src = "https://mem.ihasy.com/_next/static/chunks/app-123.js";
       document.head.appendChild(script);
       script.dispatchEvent(new Event("error", { bubbles: false }));
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(350);
       expect(reloadMock).toHaveBeenCalledTimes(1);
 
       // Non-chunk resource should NOT trigger recovery even after cooldown
@@ -346,7 +349,7 @@ describe("1) ChunkLoadError detection, offline safety & loop-safe auto-recovery"
       otherScript.src = "https://example.com/analytics.js";
       document.head.appendChild(otherScript);
       otherScript.dispatchEvent(new Event("error", { bubbles: false }));
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(350);
       expect(reloadMock).toHaveBeenCalledTimes(1);
 
       // 2) Failed <link href="/_next/static/chunks/layout.css"> in capture phase
@@ -355,7 +358,7 @@ describe("1) ChunkLoadError detection, offline safety & loop-safe auto-recovery"
       link.href = "https://mem.ihasy.com/_next/static/chunks/layout-456.css";
       document.head.appendChild(link);
       link.dispatchEvent(new Event("error", { bubbles: false }));
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(350);
       expect(reloadMock).toHaveBeenCalledTimes(2);
 
       // Advance past 120s window so guard allows next recovery
@@ -367,7 +370,7 @@ describe("1) ChunkLoadError detection, offline safety & loop-safe auto-recovery"
         value: new TypeError("Failed to fetch dynamically imported module: /_next/static/chunks/page.js"),
       });
       window.dispatchEvent(rejEvent);
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(350);
       expect(reloadMock).toHaveBeenCalledTimes(3);
 
       // Cleanup detaches listeners cleanly
@@ -431,7 +434,9 @@ describe("2) ErrorBoundary, AppError, GlobalError & ClientLayout chrome isolatio
       },
     });
 
-    swPostMessageMock = vi.fn();
+    swPostMessageMock = vi.fn((_msg: unknown, ports?: MessagePort[]) => {
+      ports?.[0]?.postMessage({ ok: true });
+    });
     Object.defineProperty(navigator, "serviceWorker", {
       configurable: true,
       value: {
@@ -489,13 +494,12 @@ describe("2) ErrorBoundary, AppError, GlobalError & ClientLayout chrome isolatio
             <ChunkBoom />
           </ErrorBoundary>,
         );
-        await Promise.resolve();
-        await Promise.resolve();
+        await new Promise((r) => setTimeout(r, 20));
       });
 
       // Auto-recovery triggered with forceEvenIfWriting=true
       expect(reloadMock).toHaveBeenCalledTimes(1);
-      expect(swPostMessageMock).toHaveBeenCalledWith({ type: "memento-clear-static-cache" });
+      expect(swPostMessageMock).toHaveBeenCalledWith({ type: "memento-clear-static-cache" }, expect.any(Array));
 
       // Friendly update message + manual "立即刷新" button rendered
       expect(host.textContent).toContain("检测到界面版本更新，正在自动刷新恢复…");
@@ -508,8 +512,9 @@ describe("2) ErrorBoundary, AppError, GlobalError & ClientLayout chrome isolatio
       swPostMessageMock.mockClear();
       await act(async () => {
         manualBtn!.click();
+        await new Promise((r) => setTimeout(r, 20));
       });
-      expect(swPostMessageMock).toHaveBeenCalledWith({ type: "memento-clear-static-cache" });
+      expect(swPostMessageMock).toHaveBeenCalledWith({ type: "memento-clear-static-cache" }, expect.any(Array));
       expect(reloadMock).toHaveBeenCalledTimes(1);
 
       // Verify English copy too
@@ -544,8 +549,7 @@ describe("2) ErrorBoundary, AppError, GlobalError & ClientLayout chrome isolatio
       // ChunkLoadError in AppError -> auto-reloads
       await act(async () => {
         root.render(<AppError error={new Error("Loading chunk 99 failed")} reset={vi.fn()} />);
-        await Promise.resolve();
-        await Promise.resolve();
+        await new Promise((r) => setTimeout(r, 20));
       });
       expect(reloadMock).toHaveBeenCalledTimes(1);
 
@@ -560,8 +564,7 @@ describe("2) ErrorBoundary, AppError, GlobalError & ClientLayout chrome isolatio
           globalRoot.render(
             <GlobalError error={new TypeError("Importing a module script failed.")} reset={vi.fn()} />,
           );
-          await Promise.resolve();
-          await Promise.resolve();
+          await new Promise((r) => setTimeout(r, 20));
         });
         expect(reloadMock).toHaveBeenCalledTimes(1);
         expect(globalHost.textContent).toContain("检测到界面版本更新，正在自动刷新恢复…");
@@ -937,7 +940,7 @@ describe("4) Auth-transition skeleton shell vs public routes", () => {
         script.dispatchEvent(new Event("error", { bubbles: false }));
         await Promise.resolve();
         await Promise.resolve();
-        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(350);
         expect(reloadMock).toHaveBeenCalledTimes(1);
         script.remove();
       } finally {
@@ -980,6 +983,7 @@ describe("4) Auth-transition skeleton shell vs public routes", () => {
         // Once streaming finishes, route change reloadIfNewBuild reloads cleanly
         document.body.innerHTML = "";
         reloadIfNewBuild();
+        await vi.advanceTimersByTimeAsync(350);
         expect(reloadMock).toHaveBeenCalledTimes(1);
       } finally {
         stopWatch();

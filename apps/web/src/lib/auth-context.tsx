@@ -156,8 +156,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const isHandoffPath = pathname === "/auth/handoff" || pathname === "/auth/desktop";
-  const loading = !hydrated || (!isHandoffPath && Boolean(token) && !user && mePending);
+  const hasRecoverableRefresh = hydrated && Boolean(getStoredRefreshToken());
+  const loading = !hydrated || (!isHandoffPath && (Boolean(token) || hasRecoverableRefresh) && !user && mePending);
   const didVerifyMountRef = useRef(false);
+
+  const persistRefreshedSession = useCallback(
+    (nextAccess: string, nextRefresh?: string | null, prevAccess?: string | null) => {
+      if (nextAccess && nextAccess !== prevAccess) {
+        localStorage.setItem("dr_token", nextAccess);
+        setToken(nextAccess);
+      }
+      if (nextRefresh) {
+        setStoredRefreshToken(nextRefresh);
+      }
+      if (nextAccess) {
+        void ensureMediaTicket(nextAccess);
+        wakeLiveEventsLazy();
+      }
+    },
+    [setToken],
+  );
+
+  const refreshSlidingSession = useCallback(
+    async (activeToken: string, diagTag: string) => {
+      try {
+        if (getStoredRefreshToken()) {
+          const refreshed = await trySingleFlightRefresh({ fallbackAccessToken: activeToken });
+          if (refreshed.status === "refreshed" && refreshed.accessToken) {
+            void ensureMediaTicket(refreshed.accessToken);
+            wakeLiveEventsLazy();
+          }
+          return;
+        }
+        const res = await authApi.refreshToken(activeToken);
+        persistRefreshedSession(res.access_token, res.refresh_token, activeToken);
+      } catch (err) {
+        logWebDiagIfUnexpected(diagTag, err);
+      }
+    },
+    [persistRefreshedSession],
+  );
 
   // Stay in sync when background apiFetch/authFetch silently rotates or revokes tokens on 401.
   useEffect(() => {
@@ -180,19 +218,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // via URL fragment and immediately navigate to their destination.
     if (isHandoffPath) return;
 
-    const persistRefreshed = (nextAccess: string, nextRefresh?: string | null, prevAccess?: string | null) => {
-      if (nextAccess && nextAccess !== prevAccess) {
-        localStorage.setItem("dr_token", nextAccess);
-        setToken(nextAccess);
-      }
-      if (nextRefresh) {
-        setStoredRefreshToken(nextRefresh);
-      }
-      if (nextAccess) {
-        void ensureMediaTicket(nextAccess);
-      }
-    };
-
     const verifyMountSession = async () => {
       try {
         // Recover from a stored refresh token even if access token is missing.
@@ -205,6 +230,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             setUser(me);
             setToken(refreshed.accessToken);
             void ensureMediaTicket(refreshed.accessToken);
+            wakeLiveEventsLazy();
           } else if (refreshed.status === "revoked") {
             resetUserSessionState();
             setToken(null);
@@ -223,13 +249,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
           // Sliding window: ask the server for a fresh JWT + refresh token on every app
           // mount so active users stay logged in indefinitely. Best-effort — /me already succeeded.
-          authApi.refreshToken(activeToken, getStoredRefreshToken() ?? undefined)
-            .then((res) => {
-              persistRefreshed(res.access_token, res.refresh_token, activeToken);
-            })
-            .catch((err) => {
-              logWebDiagIfUnexpected("auth-context:mount-sliding-refresh", err);
-            });
+          void refreshSlidingSession(activeToken, "auth-context:mount-sliding-refresh");
         } catch (err) {
           // Only clear credentials if the server explicitly returned 401 Unauthorized.
           // Aborted requests (e.g. user clicked reload or page navigated away),
@@ -239,27 +259,51 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             return;
           }
 
-          const storedRefresh = getStoredRefreshToken();
-          if (storedRefresh) {
+          const latestToken = _getToken();
+          if (latestToken && latestToken !== token) {
             try {
-              const refreshed = await authApi.refreshToken(token, storedRefresh);
-              if (refreshed.access_token) {
-                persistRefreshed(refreshed.access_token, refreshed.refresh_token, token);
-                const me = await authApi.getMe(refreshed.access_token);
-                setUser(me);
-                return;
-              }
-            } catch (refreshErr) {
-              if (!isAuth401Error(refreshErr)) {
-                logWebDiagIfUnexpected("auth-context:mount-401-refresh", refreshErr);
+              const me = await authApi.getMe(latestToken);
+              setUser(me);
+              setToken(latestToken);
+              void ensureMediaTicket(latestToken);
+              wakeLiveEventsLazy();
+              return;
+            } catch (retryErr) {
+              if (!isAuth401Error(retryErr)) {
+                logWebDiagIfUnexpected("auth-context:mount-retry-me", retryErr);
                 return;
               }
             }
           }
 
-          localStorage.removeItem("dr_token");
-          resetUserSessionState();
-          setToken(null);
+          const storedRefresh = getStoredRefreshToken();
+          if (storedRefresh) {
+            const refreshed = await trySingleFlightRefresh({ fallbackAccessToken: latestToken || token });
+            if (refreshed.status === "refreshed" && refreshed.accessToken) {
+              try {
+                const me = await authApi.getMe(refreshed.accessToken);
+                setUser(me);
+                setToken(refreshed.accessToken);
+                void ensureMediaTicket(refreshed.accessToken);
+                wakeLiveEventsLazy();
+                return;
+              } catch (refreshMeErr) {
+                if (!isAuth401Error(refreshMeErr)) {
+                  logWebDiagIfUnexpected("auth-context:mount-401-refresh-me", refreshMeErr);
+                  return;
+                }
+              }
+            } else if (refreshed.status === "transient_error") {
+              return;
+            }
+          }
+
+          const finalStored = _getToken();
+          if (!finalStored || finalStored === token || finalStored === latestToken) {
+            localStorage.removeItem("dr_token");
+            resetUserSessionState();
+            setToken(null);
+          }
         }
       } finally {
         setMePending(false);
@@ -267,7 +311,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
 
     void verifyMountSession();
-  }, [hydrated, isHandoffPath, token, setToken]);
+  }, [hydrated, isHandoffPath, token, setToken, refreshSlidingSession]);
 
   // Periodic refresh while the tab stays open. Keeps long-running web
   // sessions (Memento dashboard left open across days) from hitting the
@@ -277,25 +321,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!token) return;
     const id = setInterval(() => {
       const activeToken = _getToken() || token;
-      authApi.refreshToken(activeToken, getStoredRefreshToken() ?? undefined)
-        .then((res) => {
-          if (res.access_token && res.access_token !== activeToken) {
-            localStorage.setItem("dr_token", res.access_token);
-            setToken(res.access_token);
-          }
-          if (res.refresh_token) {
-            setStoredRefreshToken(res.refresh_token);
-          }
-          if (res.access_token) {
-            void ensureMediaTicket(res.access_token);
-          }
-        })
-        .catch((err) => {
-          logWebDiagIfUnexpected("auth-context:periodic-refresh", err);
-        });
+      void refreshSlidingSession(activeToken, "auth-context:periodic-refresh");
     }, 12 * 60 * 60 * 1000);
     return () => clearInterval(id);
-  }, [token, setToken]);
+  }, [token, refreshSlidingSession]);
 
   useEffect(() => {
     if (!token || typeof window === "undefined") return;

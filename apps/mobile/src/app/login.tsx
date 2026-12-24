@@ -204,7 +204,7 @@ export default function LoginScreen() {
           if (data.status === "success" && data.access_token) {
             completedRef.current = true;
             setTicketStatus("success");
-            await signInWithToken(debouncedServer, data.access_token);
+            await signInWithToken(debouncedServer, data.access_token, data.refresh_token);
           } else if (data.status === "expired" || data.status === "not_found") {
             setTicketStatus("expired");
           } else if (data.status === "account_disabled" || data.status === "registration_closed") {

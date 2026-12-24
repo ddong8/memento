@@ -3,7 +3,8 @@ kind: Deployment
 metadata:
   name: web
 spec:
-  replicas: 2
+  # Replica count is managed by HorizontalPodAutoscaler/web (minReplicas: 2, maxReplicas: 5);
+  # omit spec.replicas here so GitOps/Fleet reconciles never reset live scaled replicas back to 2.
   selector: { matchLabels: { app: web } }
   strategy:
     rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }

@@ -394,6 +394,9 @@ export class DeviceConnectionManager {
         for (const [a, p] of [...this.remote.entries()]) {
           if (p === pod) this.remote.delete(a);
         }
+        for (const [tid, entry] of [...this.remoteTasks.entries()]) {
+          if (entry.pod === pod) this.remoteTasks.delete(tid);
+        }
       }
       return fallback;
     }
@@ -491,11 +494,60 @@ export class DeviceConnectionManager {
     }
   }
 
+  private async sendRemoteTaskOp(
+    deviceId: string,
+    tid: string,
+    op: "ws.send_cancel" | "ws.send_input",
+    payload: Record<string, unknown>,
+    localRetry: () => Promise<boolean>,
+  ): Promise<boolean> {
+    const cachedPod = this.getRemoteTaskPod(tid);
+    if (cachedPod) {
+      const ok = await this.remoteCall(cachedPod, op, payload, 5, false);
+      if (ok) return true;
+      // Cached pod failed (pod dead/rolled over or device reconnected elsewhere): evict stale 24h entry immediately.
+      this.remoteTasks.delete(tid);
+      if (this.taskConnections.has(tid) || this.connections.has(deviceId)) {
+        return localRetry();
+      }
+      if (this.remote.get(deviceId) === cachedPod) {
+        this.remote.delete(deviceId);
+      }
+      const currentPod = await this.ownerOf(deviceId);
+      if (currentPod && currentPod !== cachedPod) {
+        const retried = await this.remoteCall(currentPod, op, payload, 5, false);
+        if (retried) this.rememberRemoteTask(tid, currentPod);
+        return retried;
+      }
+      return false;
+    }
+    const pod = await this.ownerOf(deviceId);
+    if (!pod) return false;
+    const ok = await this.remoteCall(pod, op, payload, 5, false);
+    if (ok) return true;
+    // Presence cache might still point to the previous replica before refresh; re-query authoritative cluster owner once.
+    if (this.remote.get(deviceId) === pod) {
+      this.remote.delete(deviceId);
+      const freshPod = await this.ownerOf(deviceId);
+      if (freshPod && freshPod !== pod) {
+        const retried = await this.remoteCall(freshPod, op, payload, 5, false);
+        if (retried) this.rememberRemoteTask(tid, freshPod);
+        return retried;
+      }
+    }
+    return false;
+  }
+
   async sendCancel(deviceId: string, taskId: string): Promise<boolean> {
     const tid = String(taskId);
-    if (this.taskConnections.has(tid) || this.connections.has(deviceId)) return this.sendCancelLocal(deviceId, tid);
-    const pod = this.getRemoteTaskPod(tid) ?? (await this.ownerOf(deviceId));
-    return this.remoteCall(pod, "ws.send_cancel", { device_id: deviceId, task_id: tid }, 5, false);
+    if (this.taskConnections.has(tid) || this.connections.has(deviceId)) {
+      this.remoteTasks.delete(tid);
+      if (await this.sendCancelLocal(deviceId, tid)) return true;
+      if (this.connections.has(deviceId)) return false;
+    }
+    return this.sendRemoteTaskOp(deviceId, tid, "ws.send_cancel", { device_id: deviceId, task_id: tid }, () =>
+      this.sendCancelLocal(deviceId, tid),
+    );
   }
 
   async cancelWhenBack(deviceId: string, taskId: string): Promise<boolean> {
@@ -550,12 +602,24 @@ export class DeviceConnectionManager {
   }
 
   private async sendCancelLocal(deviceId: string, tid: string): Promise<boolean> {
-    const ws = this.taskConnections.get(tid) ?? this.connections.get(deviceId);
+    const taskWs = this.taskConnections.get(tid);
+    const devWs = this.connections.get(deviceId);
+    const ws = taskWs ?? devWs;
     if (!ws) return false;
     try {
       await wsSendJson(ws, { type: "task_cancel", task_id: tid });
       return true;
     } catch {
+      if (taskWs) this.taskConnections.delete(tid);
+      if (taskWs && devWs && devWs !== taskWs) {
+        try {
+          await wsSendJson(devWs, { type: "task_cancel", task_id: tid });
+          this.taskConnections.set(tid, devWs);
+          return true;
+        } catch {
+          return false;
+        }
+      }
       return false;
     }
   }
@@ -568,22 +632,24 @@ export class DeviceConnectionManager {
     media?: SendInputMediaOptions,
   ): Promise<boolean> {
     const tid = String(taskId);
+    const qid = questionId ?? null;
     if (this.taskConnections.has(tid) || this.connections.has(deviceId)) {
-      return this.sendInputLocal(deviceId, tid, inputText, questionId ?? null, media);
+      this.remoteTasks.delete(tid);
+      if (await this.sendInputLocal(deviceId, tid, inputText, qid, media)) return true;
+      if (this.connections.has(deviceId)) return false;
     }
-    const pod = this.getRemoteTaskPod(tid) ?? (await this.ownerOf(deviceId));
-    return this.remoteCall(
-      pod,
+    return this.sendRemoteTaskOp(
+      deviceId,
+      tid,
       "ws.send_input",
       {
         device_id: deviceId,
         task_id: tid,
         input: String(inputText),
-        question_id: questionId ?? null,
+        question_id: qid,
         ...encodeSendInputMedia(media),
       },
-      5,
-      false,
+      () => this.sendInputLocal(deviceId, tid, inputText, qid, media),
     );
   }
 
@@ -594,18 +660,31 @@ export class DeviceConnectionManager {
     questionId: string | null,
     media?: SendInputMediaOptions,
   ): Promise<boolean> {
-    const ws = this.taskConnections.get(tid) ?? this.connections.get(deviceId);
+    const taskWs = this.taskConnections.get(tid);
+    const devWs = this.connections.get(deviceId);
+    const ws = taskWs ?? devWs;
     if (!ws) return false;
+    const payload = {
+      type: "task_input",
+      task_id: tid,
+      input: String(inputText),
+      ...(questionId ? { question_id: questionId } : {}),
+      ...encodeSendInputMedia(media),
+    };
     try {
-      await wsSendJson(ws, {
-        type: "task_input",
-        task_id: tid,
-        input: String(inputText),
-        ...(questionId ? { question_id: questionId } : {}),
-        ...encodeSendInputMedia(media),
-      });
+      await wsSendJson(ws, payload);
       return true;
     } catch {
+      if (taskWs) this.taskConnections.delete(tid);
+      if (taskWs && devWs && devWs !== taskWs) {
+        try {
+          await wsSendJson(devWs, payload);
+          this.taskConnections.set(tid, devWs);
+          return true;
+        } catch {
+          return false;
+        }
+      }
       return false;
     }
   }

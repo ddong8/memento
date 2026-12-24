@@ -2,12 +2,23 @@
 
 import { useEffect, useState } from "react";
 import { api, type AgentRunSettings } from "@/lib/api-client";
+import { registerAskCacheCleanup } from "@/lib/ask/cache-reset";
 import { Glass, SectionLabel } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
 import { SmoothToggle } from "@/components/aurora/SmoothToggle";
 
 // Kept across tab switches so the card shows at once
 let cached: AgentRunSettings | null = null;
+
+/** Clear module-level agent run settings cache on logout, account switch, or API base switch. */
+export function clearAgentRunSettingsCache(): void {
+  cached = null;
+}
+
+registerAskCacheCleanup(clearAgentRunSettingsCache);
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("memento_api_base_changed", clearAgentRunSettingsCache);
+}
 
 /** The client name Claude Code runs under in memento's runs. */
 export function AgentRunSettingsCard() {

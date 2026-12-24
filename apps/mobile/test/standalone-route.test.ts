@@ -167,13 +167,19 @@ describe("mobile standalone pairing & 3-channel auto-routing", () => {
       if (url === "http://192.168.1.10:8771/health") return okHealth();
       if (url === "http://192.168.1.10:8771/api/auth/pair/claim") return Promise.reject(new Error("Local network denied"));
       if (url.endsWith("/api/auth/pair/claim")) {
-        return Promise.resolve(new Response(JSON.stringify({ access_token: "jwt-standalone-ok" }), { status: 200 }));
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ access_token: "jwt-standalone-ok", refresh_token: "rt-standalone-ok" }),
+            { status: 200 },
+          ),
+        );
       }
       return okHealth();
     };
 
     const res = await claimPairingCode(profile, "code_1234567890abcdef1234", fetchMock);
     expect(res.accessToken).toBe("jwt-standalone-ok");
+    expect(res.refreshToken).toBe("rt-standalone-ok");
     expect(res.route.mode).toBe("relay");
     expect(calls).toContain("http://192.168.1.10:8771/api/auth/pair/claim");
     expect(calls).toContain("https://mem.ihasy.com/api/relay/t/t_abcdefghijklmnopqrstuv/api/auth/pair/claim");

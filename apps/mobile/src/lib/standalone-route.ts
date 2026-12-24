@@ -84,6 +84,7 @@ export interface ParsedPairingLink {
 
 export interface ClaimPairingResult {
   accessToken: string;
+  refreshToken?: string;
   route: ResolvedRoute;
   profile: StandaloneProfile;
 }
@@ -423,7 +424,14 @@ export async function claimPairingCode(
       if (res.ok) {
         const data = (await res.json()) as Partial<RefreshTokenPayload>;
         if (data.access_token) {
-          return { accessToken: data.access_token, route, profile };
+          const refreshToken =
+            typeof data.refresh_token === "string" && data.refresh_token.trim() ? data.refresh_token.trim() : undefined;
+          return {
+            accessToken: data.access_token,
+            ...(refreshToken ? { refreshToken } : {}),
+            route,
+            profile,
+          };
         }
         lastError = "桌面端未返回登录凭据";
         continue;

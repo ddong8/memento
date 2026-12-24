@@ -484,7 +484,8 @@ ALTER SEQUENCE public.document_pending_deltas_id_seq OWNED BY public.document_pe
 CREATE TABLE public.document_search (
     document_id uuid NOT NULL,
     content_tsv tsvector NOT NULL
-);
+)
+WITH (fillfactor='80');
 
 
 --
@@ -553,7 +554,8 @@ CREATE TABLE public.documents (
     synced_at timestamp with time zone DEFAULT now() NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
-);
+)
+WITH (fillfactor='80');
 
 
 --

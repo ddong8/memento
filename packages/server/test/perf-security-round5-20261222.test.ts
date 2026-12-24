@@ -361,7 +361,7 @@ describe("2. P0 MEMENTO_REMOTE_EXEC=0 gates & hardened mission approval", () => 
 // ============================================================================
 describe("3. P0 Migration 20261222_017_perf_indexes_and_hot_tuning & schema.sql parity", () => {
   it("declares all new concurrent indexes, partial index tightening, LZ4 columns, and autovacuum/fillfactor tuning in both migrate.ts and schema.sql", async () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe("20261223_018_token_usage_events_and_daily_filters");
+    expect(CURRENT_SCHEMA_VERSION).toBe("20261224_019_documents_hot_fillfactor");
 
     const idxJoined = IDEMPOTENT_INDEXES.join("\n");
     const dropJoined = REDUNDANT_INDEX_DROPS.join("\n");
@@ -536,8 +536,9 @@ describe("4. P0 Live Postgres hotspot fixes", () => {
     expect(captured.executes[0]!.sql).toContain("regexp_replace(lower(e.name)");
   });
 
-  it("content-staging aligns shouldStage to MAX_INPUT_CHARS, restricts non-conversation dropPending/withPending, and honors Redis staged hint", async () => {
-    expect(STAGE_MIN_CHARS).toBe(MAX_INPUT_CHARS);
+  it("content-staging stages at 16,384 chars, restricts non-conversation dropPending/withPending, and honors Redis staged hint", async () => {
+    expect(STAGE_MIN_CHARS).toBe(16_384);
+    expect(STAGE_MIN_CHARS).toBeLessThan(MAX_INPUT_CHARS);
 
     // Non-conversation skips DB completely for dropPending & withPending
     const nonConv = makeQueueDb();

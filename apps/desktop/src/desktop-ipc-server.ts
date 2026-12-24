@@ -445,15 +445,21 @@ export interface ExecuteLocalServerMigrationDeps {
   getWebToken: () => Promise<string | null>;
   serverProfiles: Pick<ServerProfileStore, "get">;
   onProgress: (line: string) => void;
+  /** Managed IT server URL lock (defaults to `managedPolicy().serverUrl`). */
+  managedServerUrl?: string;
+  /** Native main-process confirmation prompt displaying source and target origins before migrating. */
+  confirmMigration: (options: Electron.MessageBoxOptions) => Promise<{ response: number }>;
+  dnsLookup?: DnsLookupFn;
   exchangeFn?: (base: string, token?: string | null) => Promise<string | null>;
   loginFn?: (base: string, email?: string, password?: string) => Promise<string | null>;
   migrateFn?: typeof migrateServerData;
 }
 
 /**
- * Full `local-server:migrate` orchestration: auto-starts local server for `to-local` when down,
- * resolves local/remote JWTs via active web token, `/api/auth/token-exchange`, local collector token,
- * or password login, and dispatches bidirectional migration.
+ * Full `local-server:migrate` orchestration: enforces MDM `managedPolicy().serverUrl` lock,
+ * validates `remoteUrl` against SSRF (`allow-private-server`), prompts a native confirmation
+ * showing exact source & target origins, auto-starts local server for `to-local` when down,
+ * resolves local/remote JWTs, and dispatches bidirectional migration.
  */
 export async function executeLocalServerMigration(
   raw: unknown,
@@ -461,8 +467,60 @@ export async function executeLocalServerMigration(
 ): Promise<MigrationResult> {
   const parsed = parseMigrationRequest(raw);
   if (!parsed.ok) return { ok: false, error: parsed.error };
-  const { direction, remoteBase, remoteEmail, remotePassword, remoteToken: presetRemote } = parsed;
+  const { direction, remoteBase: rawRemoteBase, remoteEmail, remotePassword, remoteToken: presetRemote } = parsed;
+
+  const checkedRemote = await validateRemoteUrl(rawRemoteBase, {
+    mode: "allow-private-server",
+    dnsLookup: deps.dnsLookup,
+  });
+  if (!checkedRemote.ok) {
+    return { ok: false, error: checkedRemote.error };
+  }
+  const remoteBase = checkedRemote.normalizedUrl.replace(/\/+$/, "");
   let localBase = deps.localServer.url().replace(/\/+$/, "");
+
+  const lockedServer = (
+    deps.managedServerUrl !== undefined ? deps.managedServerUrl : managedPolicy().serverUrl
+  )
+    ?.trim()
+    .replace(/\/+$/, "");
+  if (lockedServer) {
+    const lockedOrigin = normalizeServerProfileKey(lockedServer);
+    const remoteOriginKey = normalizeServerProfileKey(remoteBase);
+    const localOriginKey = normalizeServerProfileKey(localBase);
+    if (remoteOriginKey !== lockedOrigin || localOriginKey !== lockedOrigin) {
+      return {
+        ok: false,
+        error: `这台电脑的管理员已指定服务器 ${lockedServer}，禁止跨源数据迁移`,
+      };
+    }
+  }
+
+  const remoteOriginDisplay = checkedRemote.url.origin;
+  let localOriginDisplay = localBase;
+  try {
+    localOriginDisplay = new URL(localBase).origin;
+  } catch {
+    localOriginDisplay = localBase;
+  }
+  const sourceOrigin = direction === "to-remote" ? localOriginDisplay : remoteOriginDisplay;
+  const targetOrigin = direction === "to-remote" ? remoteOriginDisplay : localOriginDisplay;
+
+  if (typeof deps.confirmMigration !== "function") {
+    return { ok: false, error: "缺少迁移确认对话框" };
+  }
+  const ask: Electron.MessageBoxOptions = {
+    type: "question",
+    buttons: ["开始迁移", "取消"],
+    defaultId: 1,
+    cancelId: 1,
+    message: direction === "to-remote" ? "确认将本机数据迁移到远程服务器？" : "确认从远程服务器迁入数据到本机？",
+    detail: `源服务器：${sourceOrigin}\n目标服务器：${targetOrigin}\n\n将导出源服务器账号数据（并保留本地备份）后导入目标服务器。请确认源与目标地址无误后再继续。`,
+  };
+  const { response } = await deps.confirmMigration(ask);
+  if (response !== 0) {
+    return { ok: false, error: "已取消数据迁移" };
+  }
 
   if (direction === "to-local" && !(await deps.localServer.healthy(localBase))) {
     deps.onProgress("本机单机服务未启动，正在自动启动…");

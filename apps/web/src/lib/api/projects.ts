@@ -32,7 +32,8 @@ export const projectsApi = {
   },
   getDocument: (id: string, signal?: AbortSignal) =>
     apiFetch<DocumentDetail>(`/api/documents/${id}`, { signal, skipCache: !!signal, timeoutMs: 20000 }),
-  getConversation: (id: string) => apiFetch<ConversationMeta>(`/api/conversations/${id}`),
+  getConversation: (id: string, signal?: AbortSignal) =>
+    apiFetch<ConversationMeta>(`/api/conversations/${id}`, signal ? { signal, skipCache: true } : undefined),
   getMessages: (id: string, offset = 0, limit = 50) =>
     apiFetch<MessagesResponse>(`/api/conversations/${id}/messages?offset=${offset}&limit=${limit}`),
   getDailyDates: (days = 30) => {

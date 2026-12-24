@@ -21,6 +21,7 @@ import os
 import signal
 import socket
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -44,6 +45,7 @@ DEFAULT_MAX_TEXTS = 256
 DEFAULT_MAX_QUEUE = 64
 DEFAULT_MAX_WORKERS = 64
 DEFAULT_REQUEST_TIMEOUT_SEC = 30.0
+DEFAULT_SHUTDOWN_GRACE_SEC = 8.0
 
 
 class QueueFullError(RuntimeError):
@@ -88,6 +90,10 @@ def max_worker_threads() -> int:
 
 def request_socket_timeout() -> float:
     return _float_env("MEMENTO_EMBEDDING_SOCKET_TIMEOUT", DEFAULT_REQUEST_TIMEOUT_SEC, 0.5)
+
+
+def shutdown_grace_seconds() -> float:
+    return _float_env("MEMENTO_EMBEDDING_SHUTDOWN_GRACE_SEC", DEFAULT_SHUTDOWN_GRACE_SEC, 0.1)
 
 
 def bulk_slice() -> int:
@@ -212,29 +218,135 @@ def encode(texts: list[str]) -> list[list[float]]:
 
 
 class BoundedThreadingHTTPServer(HTTPServer):
-    """HTTPServer backed by a bounded worker pool so connection bursts never spawn unbounded threads."""
+    """HTTPServer backed by a bounded worker pool so connection bursts never spawn unbounded threads.
+
+    Also tracks active client sockets and distinguishes idle keep-alive sockets from in-flight
+    requests so SIGTERM drops idle keep-alive connections immediately instead of stalling up to
+    the 30s socket timeout while still allowing in-flight inference to complete cleanly.
+    """
 
     allow_reuse_address = True
     request_queue_size = 128
 
-    def __init__(self, server_address, RequestHandlerClass, max_workers: int | None = None):
+    def __init__(
+        self,
+        server_address,
+        RequestHandlerClass,
+        max_workers: int | None = None,
+        shutdown_grace: float | None = None,
+    ):
         self.max_workers = max(2, max_workers if max_workers is not None else max_worker_threads())
+        self.shutdown_grace = max(
+            0.1,
+            shutdown_grace if shutdown_grace is not None else shutdown_grace_seconds(),
+        )
         self._worker_slots = threading.BoundedSemaphore(self.max_workers)
         self._pool = ThreadPoolExecutor(max_workers=self.max_workers, thread_name_prefix="embed-worker")
+        self._conn_cond = threading.Condition()
+        self._closing = False
+        # Maps active client socket -> [busy (in-flight request/inference), shutdown_called]
+        self._conns: dict[socket.socket, list[bool]] = {}
         super().__init__(server_address, RequestHandlerClass)
 
+    def is_closing(self) -> bool:
+        with self._conn_cond:
+            return self._closing
+
+    def _register_connection(self, sock: socket.socket) -> bool:
+        with self._conn_cond:
+            if self._closing:
+                return False
+            self._conns[sock] = [False, False]
+            return True
+
+    def _unregister_connection(self, sock: socket.socket) -> None:
+        with self._conn_cond:
+            self._conns.pop(sock, None)
+            self._conn_cond.notify_all()
+
+    def mark_connection_busy(self, sock: socket.socket) -> bool:
+        with self._conn_cond:
+            state = self._conns.get(sock)
+            if state is None or state[1]:
+                return False
+            state[0] = True
+            return True
+
+    def mark_connection_idle(self, sock: socket.socket) -> None:
+        with self._conn_cond:
+            state = self._conns.get(sock)
+            if state is not None:
+                state[0] = False
+            self._conn_cond.notify_all()
+
+    def active_connection_counts(self) -> tuple[int, int]:
+        """Return (busy_count, idle_count) across currently tracked client sockets."""
+        with self._conn_cond:
+            busy = sum(1 for state in self._conns.values() if state[0])
+            idle = len(self._conns) - busy
+            return busy, idle
+
+    def close_idle_connections(self) -> int:
+        """Immediately unblock idle keep-alive sockets waiting in rfile.readline()."""
+        to_drop: list[socket.socket] = []
+        with self._conn_cond:
+            for sock, state in self._conns.items():
+                if not state[0] and not state[1]:
+                    state[1] = True
+                    to_drop.append(sock)
+        for sock in to_drop:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        return len(to_drop)
+
+    def close_all_connections(self) -> int:
+        """Force-unblock any remaining tracked client sockets after the grace window expires."""
+        to_drop: list[socket.socket] = []
+        with self._conn_cond:
+            for sock, state in self._conns.items():
+                if not state[1]:
+                    state[1] = True
+                    to_drop.append(sock)
+        for sock in to_drop:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        return len(to_drop)
+
+    def wait_for_connections(self, timeout: float) -> int:
+        """Wait up to timeout seconds for tracked client handlers to finish; return remaining count."""
+        deadline = time.monotonic() + max(0.0, timeout)
+        with self._conn_cond:
+            while self._conns:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return len(self._conns)
+                self._conn_cond.wait(timeout=remaining)
+            return 0
+
     def _run_request(self, request, client_address):
+        registered = self._register_connection(request)
         try:
-            self.finish_request(request, client_address)
+            if registered:
+                self.finish_request(request, client_address)
         except Exception:
-            self.handle_error(request, client_address)
+            if not (self.is_closing() or _shutting_down.is_set()):
+                self.handle_error(request, client_address)
         finally:
+            if registered:
+                self._unregister_connection(request)
             try:
                 self.shutdown_request(request)
             finally:
                 self._worker_slots.release()
 
     def process_request(self, request, client_address):
+        if self.is_closing():
+            self.shutdown_request(request)
+            return
         if not self._worker_slots.acquire(blocking=False):
             try:
                 request.sendall(
@@ -254,7 +366,25 @@ class BoundedThreadingHTTPServer(HTTPServer):
             self._worker_slots.release()
             self.shutdown_request(request)
 
+    def shutdown(self):
+        with self._conn_cond:
+            self._closing = True
+        self.close_idle_connections()
+        super().shutdown()
+
     def server_close(self):
+        with self._conn_cond:
+            self._closing = True
+        self.close_idle_connections()
+        remaining = self.wait_for_connections(timeout=self.shutdown_grace)
+        if remaining > 0:
+            logger.warning(
+                "Shutdown grace window (%.1fs) elapsed with %d active connection(s); forcing close",
+                self.shutdown_grace,
+                remaining,
+            )
+            self.close_all_connections()
+            self.wait_for_connections(timeout=1.0)
         super().server_close()
         self._pool.shutdown(wait=False, cancel_futures=True)
 
@@ -273,10 +403,15 @@ class IPv4HTTPServer(BoundedThreadingHTTPServer):
     pass
 
 
-def create_server(host: str, port: int, max_workers: int | None = None) -> BoundedThreadingHTTPServer:
+def create_server(
+    host: str,
+    port: int,
+    max_workers: int | None = None,
+    shutdown_grace: float | None = None,
+) -> BoundedThreadingHTTPServer:
     if ":" in host:
-        return DualStackHTTPServer((host, port), Handler, max_workers=max_workers)
-    return IPv4HTTPServer((host, port), Handler, max_workers=max_workers)
+        return DualStackHTTPServer((host, port), Handler, max_workers=max_workers, shutdown_grace=shutdown_grace)
+    return IPv4HTTPServer((host, port), Handler, max_workers=max_workers, shutdown_grace=shutdown_grace)
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -322,6 +457,67 @@ class Handler(BaseHTTPRequestHandler):
     def setup(self):
         self.timeout = request_socket_timeout()
         super().setup()
+
+    def handle_one_request(self):
+        """Track idle keep-alive wait vs in-flight request execution for fast SIGTERM drain."""
+        closing = getattr(self.server, "is_closing", lambda: False)
+        if closing():
+            self.close_connection = True
+            return
+        try:
+            self.raw_requestline = self.rfile.readline(65537)
+        except TimeoutError as e:
+            self.log_error("Request timed out: %r", e)
+            self.close_connection = True
+            return
+        except OSError:
+            if _shutting_down.is_set() or closing():
+                self.close_connection = True
+                return
+            raise
+
+        if not self.raw_requestline:
+            self.close_connection = True
+            return
+
+        mark_busy = getattr(self.server, "mark_connection_busy", None)
+        mark_idle = getattr(self.server, "mark_connection_idle", None)
+        if mark_busy is not None and not mark_busy(self.request):
+            self.close_connection = True
+            return
+
+        try:
+            if len(self.raw_requestline) > 65536:
+                self.requestline = ""
+                self.request_version = ""
+                self.command = ""
+                self.send_error(414)
+                self.wfile.flush()
+                return
+            if not self.parse_request():
+                return
+            mname = "do_" + self.command
+            if not hasattr(self, mname):
+                self.send_error(501, f"Unsupported method ({self.command!r})")
+                self.wfile.flush()
+                return
+            method = getattr(self, mname)
+            method()
+            self.wfile.flush()
+        except TimeoutError as e:
+            self.log_error("Request timed out: %r", e)
+            self.close_connection = True
+            return
+        except OSError:
+            if _shutting_down.is_set() or closing():
+                self.close_connection = True
+                return
+            raise
+        finally:
+            if _shutting_down.is_set() or closing():
+                self.close_connection = True
+            if mark_idle is not None:
+                mark_idle(self.request)
 
     def do_POST(self):
         if self.path != "/embed":
@@ -400,7 +596,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _json_response(self, data, status: int = 200, force_close: bool = False):
         body = json.dumps(data).encode("utf-8")
-        want_close = force_close or _shutting_down.is_set() or (
+        closing = getattr(self.server, "is_closing", lambda: False)
+        want_close = force_close or _shutting_down.is_set() or closing() or (
             self.headers.get("Connection", "").strip().lower() == "close"
         )
         if want_close:

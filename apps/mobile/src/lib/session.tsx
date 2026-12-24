@@ -1,4 +1,5 @@
 import type { RefreshTokenPayload } from "@memento/core";
+import * as Notifications from "expo-notifications";
 import * as SecureStore from "expo-secure-store";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, AppState, type AppStateStatus, Linking, Platform, Settings } from "react-native";
@@ -6,12 +7,19 @@ import { Alert, AppState, type AppStateStatus, Linking, Platform, Settings } fro
 import { ApiError, fetchWithTimeout, readApiErrorMessage } from "./api";
 import { isPairingDeepLink, subscribePairingDeepLink } from "./deeplink";
 import { logMobileDiagIfUnexpected } from "./diag-log";
-import { registerForPushNotificationsAsync, syncPushTokenToServer, unregisterPushTokenFromServer } from "./notifications";
+import {
+  createPushTokenSyncCoordinator,
+  registerForPushNotificationsAsync,
+  serializeDevicePushTokenData,
+  syncPushTokenToServer,
+  unregisterPushTokenFromServer,
+} from "./notifications";
 import {
   type ForegroundResumeEvent,
   NATIVE_CREDENTIAL_KEYCHAIN_SERVICE,
   NATIVE_TOKEN_KEYCHAIN_KEY,
   pickOptimisticStandaloneRoute,
+  REFRESH_TOKEN_KEY,
   refreshStoredToken,
   resolvePostSignOutServer,
   ROUTE_UPGRADE_POLL_INTERVAL_MS,
@@ -187,10 +195,11 @@ interface Session {
   pairingBusy: boolean;
   pairingError: string | null;
   token: string | null;
+  refreshToken: string | null;
   /** Epoch ms when the current token was freshly obtained via login, pairing, or refresh (0 on unrefreshed cold start). */
   tokenUpdatedAt: number;
   signIn(server: string, email: string, password: string): Promise<void>;
-  signInWithToken(server: string, token: string): Promise<void>;
+  signInWithToken(server: string, token: string, refreshToken?: string | null): Promise<void>;
   pairFromUrl(rawUrl: string): Promise<void>;
   reprobeRoute(): Promise<ResolvedRoute | null>;
   refreshSessionToken(opts?: { force?: boolean; apiBaseOverride?: string; timeoutMs?: number }): Promise<string | null>;
@@ -215,10 +224,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [pairingBusy, setPairingBusy] = useState(false);
   const [pairingError, setPairingError] = useState<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
+  const [refreshToken, setRefreshToken] = useState<string | null>(null);
   const [tokenUpdatedAt, setTokenUpdatedAt] = useState(0);
   const handledPairCodesRef = useRef<Set<string>>(new Set());
   const tokenRef = useRef<string | null>(null);
   tokenRef.current = token;
+  const refreshTokenRef = useRef<string | null>(null);
+  refreshTokenRef.current = refreshToken;
+  const pushTokenSyncRef = useRef(
+    createPushTokenSyncCoordinator({
+      persistToken: (tok) => SecureStore.setItemAsync(PUSH_TOKEN_KEY, tok),
+      syncToServer: syncPushTokenToServer,
+    }),
+  );
   const serverRef = useRef<string>(DEFAULT_SERVER);
   serverRef.current = server;
   const apiBaseRef = useRef<string>(DEFAULT_SERVER);
@@ -251,9 +269,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const [s, t, rawProfile] = await Promise.all([
+      const [s, t, rt, rawProfile] = await Promise.all([
         SecureStore.getItemAsync(SERVER_KEY),
         SecureStore.getItemAsync(TOKEN_KEY),
+        SecureStore.getItemAsync(REFRESH_TOKEN_KEY),
         SecureStore.getItemAsync(STANDALONE_PROFILE_KEY),
       ]);
       if (cancelled) return;
@@ -288,6 +307,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       apiBaseRef.current = activeApi;
       setCustomApiBase(activeCustom);
       setRouteMode(activeMode);
+      if (rt) {
+        refreshTokenRef.current = rt;
+        setRefreshToken(rt);
+      }
       if (t) {
         tokenRef.current = t;
         setToken(t);
@@ -295,7 +318,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       // Mount WebView immediately without waiting on 3.5s route probe or 8s token refresh.
       setReady(true);
 
-      // Run standalone route probing and 24h JWT refresh concurrently in the background.
+      // Run standalone route probing and sliding JWT refresh concurrently in the background.
       void runColdStartBackgroundTasks({
         initialApiBase: activeApi,
         storedToken: t,
@@ -303,7 +326,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         isCancelled: () => cancelled,
         isTokenStillCurrent: (stored) => tokenRef.current === stored,
         resolveRoute: (profile) => resolveBestStandaloneRoute(profile),
-        refreshToken: (targetApi, stored) => refreshStoredToken(targetApi, stored),
+        refreshToken: (targetApi, stored) =>
+          refreshStoredToken(targetApi, stored, { refreshToken: refreshTokenRef.current }),
         onRouteResolved: async (resolved) => {
           apiBaseRef.current = resolved.apiBase;
           setServer((prev) => (prev === resolved.webOrigin ? prev : resolved.webOrigin));
@@ -312,12 +336,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           setRouteMode((prev) => (prev === resolved.mode ? prev : resolved.mode));
           await SecureStore.setItemAsync(SERVER_KEY, resolved.webOrigin).catch(() => {});
         },
-        onTokenRefreshed: async (targetApi, freshToken) => {
+        onTokenRefreshed: async (targetApi, freshToken, freshRefreshToken) => {
           const now = Date.now();
           lastTokenRefreshAtRef.current = now;
-          await SecureStore.setItemAsync(TOKEN_KEY, freshToken);
+          const writes: Array<Promise<void>> = [SecureStore.setItemAsync(TOKEN_KEY, freshToken)];
+          if (freshRefreshToken) {
+            writes.push(SecureStore.setItemAsync(REFRESH_TOKEN_KEY, freshRefreshToken));
+          }
+          await Promise.all(writes);
           await syncCredentialsToNative(targetApi, freshToken, { triggerSync: true });
           tokenRef.current = freshToken;
+          if (freshRefreshToken) {
+            refreshTokenRef.current = freshRefreshToken;
+            setRefreshToken(freshRefreshToken);
+          }
           setTokenUpdatedAt(now);
           setToken(freshToken);
         },
@@ -369,6 +401,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     });
     const storageOps: Array<Promise<void>> = [
       SecureStore.deleteItemAsync(TOKEN_KEY),
+      SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY),
       SecureStore.deleteItemAsync(PUSH_TOKEN_KEY),
       clearLocalSnapshots(),
     ];
@@ -379,8 +412,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
     }
     await Promise.all(storageOps);
+    pushTokenSyncRef.current.reset();
     lastTokenRefreshAtRef.current = 0;
     tokenRef.current = null;
+    refreshTokenRef.current = null;
     if (preserveStandalone) {
       await syncCredentialsToNative(apiBaseRef.current, null);
     } else {
@@ -396,6 +431,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setApiBase(nextServer);
     }
     setTokenUpdatedAt(0);
+    setRefreshToken(null);
     setToken(null);
   }, []);
 
@@ -416,6 +452,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const task = (async (): Promise<string | null> => {
         const outcome = await refreshStoredToken(activeApi, currentToken, {
           timeoutMs: opts.timeoutMs ?? 6_000,
+          refreshToken: refreshTokenRef.current,
         });
         if (tokenRef.current !== currentToken) {
           return tokenRef.current;
@@ -423,9 +460,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (outcome.kind === "refreshed") {
           const now = Date.now();
           lastTokenRefreshAtRef.current = now;
-          await SecureStore.setItemAsync(TOKEN_KEY, outcome.token);
+          const writes: Array<Promise<void>> = [SecureStore.setItemAsync(TOKEN_KEY, outcome.token)];
+          if (outcome.refreshToken) {
+            writes.push(SecureStore.setItemAsync(REFRESH_TOKEN_KEY, outcome.refreshToken));
+          }
+          await Promise.all(writes);
           await syncCredentialsToNative(activeApi, outcome.token, { triggerSync: true });
           tokenRef.current = outcome.token;
+          if (outcome.refreshToken) {
+            refreshTokenRef.current = outcome.refreshToken;
+            setRefreshToken(outcome.refreshToken);
+          }
           setTokenUpdatedAt(now);
           setToken(outcome.token);
           return outcome.token;
@@ -483,6 +528,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
               syncCredentialsToNative(targetApi, freshToken, { triggerSync: true }),
             onComplete: (event) => {
               if (cancelled) return;
+              if (event.token) {
+                void pushTokenSyncRef.current.retryIfNeeded({
+                  apiBase: event.apiBase,
+                  authToken: event.token,
+                  registerIfMissing: registerForPushNotificationsAsync,
+                });
+              }
               for (const listener of foregroundResumeListenersRef.current) {
                 try {
                   listener(event);
@@ -530,21 +582,46 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     });
   }, [ready, standaloneProfile, token, routeMode, subscribeForegroundResume, subscribeAppBackground]);
 
-  // Whenever a valid user token is available, ensure mobile push token is registered to the server
+  // Whenever a valid user token is available, ensure mobile push token is registered & synced to the server
   useEffect(() => {
     if (!ready || !token) return;
+    let cancelled = false;
     void (async () => {
       try {
         const pushToken = await registerForPushNotificationsAsync();
-        if (pushToken) {
-          await SecureStore.setItemAsync(PUSH_TOKEN_KEY, pushToken);
-          await syncPushTokenToServer(apiBase, token, pushToken);
+        if (!cancelled && pushToken) {
+          await pushTokenSyncRef.current.syncToken({ apiBase, authToken: token, pushToken });
         }
       } catch (err) {
         console.warn("Mobile push token auto-register failed:", err);
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [ready, apiBase, token]);
+
+  // Listen for OS APNs/FCM push token rotations so rotated tokens persist and immediately re-sync to the backend
+  useEffect(() => {
+    if (!ready || !hasToken || Platform.OS === "web") return;
+    let active = true;
+    const sub = Notifications.addPushTokenListener((event) => {
+      if (!active) return;
+      const rotated = serializeDevicePushTokenData(event?.data);
+      const authTok = tokenRef.current;
+      const targetApi = apiBaseRef.current;
+      if (!rotated || !authTok || !targetApi) return;
+      void pushTokenSyncRef.current.syncToken({
+        apiBase: targetApi,
+        authToken: authTok,
+        pushToken: rotated,
+      });
+    });
+    return () => {
+      active = false;
+      sub.remove();
+    };
+  }, [ready, hasToken]);
 
   // Keep iOS native Keychain + server URL mirror updated without racing an unverified cold-start sync
   useEffect(() => {
@@ -560,10 +637,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setPairingBusy(true);
     setPairingError(null);
     try {
-      const { accessToken, route, profile } = await claimPairingCode(parsed.profile, parsed.code);
+      const { accessToken, refreshToken: pairedRefresh, route, profile } = await claimPairingCode(parsed.profile, parsed.code);
+      const cleanRefresh = pairedRefresh?.trim() || null;
       await Promise.all([
         SecureStore.setItemAsync(SERVER_KEY, route.webOrigin),
         SecureStore.setItemAsync(TOKEN_KEY, accessToken),
+        cleanRefresh
+          ? SecureStore.setItemAsync(REFRESH_TOKEN_KEY, cleanRefresh)
+          : SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY),
         SecureStore.setItemAsync(STANDALONE_PROFILE_KEY, JSON.stringify(profile)),
       ]);
       await syncCredentialsToNative(route.apiBase, accessToken, { triggerSync: true });
@@ -574,12 +655,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       apiBaseRef.current = route.apiBase;
       routeModeRef.current = route.mode;
       tokenRef.current = accessToken;
+      refreshTokenRef.current = cleanRefresh;
       setStandaloneProfile(profile);
       setServer(route.webOrigin);
       setApiBase(route.apiBase);
       setCustomApiBase(route.customApiBase);
       setRouteMode(route.mode);
       setTokenUpdatedAt(now);
+      setRefreshToken(cleanRefresh);
       setToken(accessToken);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "连接单机桌面失败";
@@ -650,10 +733,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const msg = res.status === 401 ? "邮箱或密码不对" : await readApiErrorMessage(res, `登录失败（${res.status}）`);
       throw new ApiError(msg, res.status);
     }
-    const { access_token } = (await res.json()) as RefreshTokenPayload;
+    const { access_token, refresh_token } = (await res.json()) as RefreshTokenPayload;
+    const cleanRefresh = typeof refresh_token === "string" && refresh_token.trim() ? refresh_token.trim() : null;
     await Promise.all([
       SecureStore.setItemAsync(SERVER_KEY, base),
       SecureStore.setItemAsync(TOKEN_KEY, access_token),
+      cleanRefresh
+        ? SecureStore.setItemAsync(REFRESH_TOKEN_KEY, cleanRefresh)
+        : SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY),
       SecureStore.deleteItemAsync(STANDALONE_PROFILE_KEY),
     ]);
     await syncCredentialsToNative(base, access_token, { triggerSync: true });
@@ -664,20 +751,27 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     apiBaseRef.current = base;
     routeModeRef.current = "cloud";
     tokenRef.current = access_token;
+    refreshTokenRef.current = cleanRefresh;
     setStandaloneProfile(null);
     setCustomApiBase(null);
     setRouteMode("cloud");
     setServer(base);
     setApiBase(base);
     setTokenUpdatedAt(now);
+    setRefreshToken(cleanRefresh);
     setToken(access_token);
   }, []);
 
-  const signInWithToken = useCallback(async (serverUrl: string, accessToken: string) => {
+  const signInWithToken = useCallback(async (serverUrl: string, accessToken: string, nextRefreshToken?: string | null) => {
     const base = (serverUrl.trim() || DEFAULT_SERVER).replace(/\/+$/, "");
+    const cleanRefresh =
+      typeof nextRefreshToken === "string" && nextRefreshToken.trim() ? nextRefreshToken.trim() : null;
     await Promise.all([
       SecureStore.setItemAsync(SERVER_KEY, base),
       SecureStore.setItemAsync(TOKEN_KEY, accessToken),
+      cleanRefresh
+        ? SecureStore.setItemAsync(REFRESH_TOKEN_KEY, cleanRefresh)
+        : SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY),
       SecureStore.deleteItemAsync(STANDALONE_PROFILE_KEY),
     ]);
     await syncCredentialsToNative(base, accessToken, { triggerSync: true });
@@ -688,12 +782,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     apiBaseRef.current = base;
     routeModeRef.current = "cloud";
     tokenRef.current = accessToken;
+    refreshTokenRef.current = cleanRefresh;
     setStandaloneProfile(null);
     setCustomApiBase(null);
     setRouteMode("cloud");
     setServer(base);
     setApiBase(base);
     setTokenUpdatedAt(now);
+    setRefreshToken(cleanRefresh);
     setToken(accessToken);
   }, []);
 
@@ -711,14 +807,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       await Promise.all([
         SecureStore.setItemAsync(SERVER_KEY, base),
         SecureStore.deleteItemAsync(TOKEN_KEY),
+        SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY),
         SecureStore.deleteItemAsync(PUSH_TOKEN_KEY),
         clearLocalSnapshots(),
       ]);
+      pushTokenSyncRef.current.reset();
       await syncCredentialsToNative(base, null);
       tokenRef.current = null;
+      refreshTokenRef.current = null;
       setServer(base);
       setApiBase(base);
       setTokenUpdatedAt(0);
+      setRefreshToken(null);
       setToken(null);
     } else {
       await SecureStore.setItemAsync(SERVER_KEY, base);
@@ -759,6 +859,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       pairingBusy,
       pairingError,
       token,
+      refreshToken,
       tokenUpdatedAt,
       signIn,
       signInWithToken,
@@ -782,6 +883,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       pairingBusy,
       pairingError,
       token,
+      refreshToken,
       tokenUpdatedAt,
       signIn,
       signInWithToken,

@@ -499,16 +499,82 @@ export function clampWindowBoundsToWorkAreas(
   return { width, height, x, y };
 }
 
+export const DESKTOP_APP_ACTIVE_MIN_BLUR_MS = 30_000;
+
+export interface AppActiveDispatchGate {
+  /** Record that the window lost focus / hid / minimized (keeps the earliest inactive timestamp until refocused). */
+  noteBlurred: (nowMs?: number) => void;
+  /** Record an OS resume from sleep or screen unlock so the next focus immediately dispatches `memento_app_active`. */
+  noteSystemWake: () => void;
+  /**
+   * Consume focus and return true only when returning from OS sleep/unlock OR after a long blur (`>= minBlurMs`).
+   * Quick Alt/Cmd-Tab switches return false to avoid triggering SSE reconnect storms.
+   */
+  consumeFocusShouldDispatch: (nowMs?: number) => boolean;
+  /** Reset gate state (e.g. when a new BrowserWindow is created). */
+  reset: () => void;
+}
+
+export function createAppActiveDispatchGate(
+  minBlurMs = DESKTOP_APP_ACTIVE_MIN_BLUR_MS,
+  now: () => number = Date.now,
+): AppActiveDispatchGate {
+  let blurredAt: number | null = null;
+  let pendingSystemWake = false;
+  return {
+    noteBlurred(nowMs = now()) {
+      if (blurredAt === null) {
+        blurredAt = nowMs;
+      }
+    },
+    noteSystemWake() {
+      pendingSystemWake = true;
+    },
+    consumeFocusShouldDispatch(nowMs = now()) {
+      const fromSystemWake = pendingSystemWake;
+      const longBlur = blurredAt !== null && nowMs - blurredAt >= minBlurMs;
+      pendingSystemWake = false;
+      blurredAt = null;
+      return fromSystemWake || longBlur;
+    },
+    reset() {
+      blurredAt = null;
+      pendingSystemWake = false;
+    },
+  };
+}
+
+export interface WindowBoundsPersistenceHandle {
+  (): void;
+  /** Immediately persist any pending debounced resize/move bounds without waiting for the debounce timer. */
+  flush: () => boolean;
+  /** Remove resize/move/closed listeners and cancel any pending timer. */
+  dispose: () => void;
+}
+
 /**
  * Persists normal (non-minimized, non-maximized, non-fullscreen) window bounds debounced on resize/move.
+ * Exposes `flush()` so `close` / `before-quit` handlers never drop geometry changes made within the debounce window.
  */
 export function bindWindowBoundsPersistence(
   w: BrowserWindow,
   onSave: (bounds: WindowBounds) => void,
   debounceMs = 400,
-): () => void {
+): WindowBoundsPersistenceHandle {
   let timer: NodeJS.Timeout | null = null;
   let disposed = false;
+
+  const saveCurrentBounds = (): boolean => {
+    if (disposed || w.isDestroyed()) return false;
+    if (w.isMinimized() || w.isMaximized() || (typeof w.isFullScreen === "function" && w.isFullScreen())) {
+      return false;
+    }
+    const raw = typeof w.getNormalBounds === "function" ? w.getNormalBounds() : w.getBounds();
+    const normalized = normalizeWindowBounds(raw);
+    if (!normalized) return false;
+    onSave(normalized);
+    return true;
+  };
 
   const scheduleSave = () => {
     if (disposed || w.isDestroyed()) return;
@@ -518,15 +584,16 @@ export function bindWindowBoundsPersistence(
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
-      if (disposed || w.isDestroyed()) return;
-      if (w.isMinimized() || w.isMaximized() || (typeof w.isFullScreen === "function" && w.isFullScreen())) {
-        return;
-      }
-      const raw = typeof w.getNormalBounds === "function" ? w.getNormalBounds() : w.getBounds();
-      const normalized = normalizeWindowBounds(raw);
-      if (normalized) onSave(normalized);
+      saveCurrentBounds();
     }, debounceMs);
     timer.unref?.();
+  };
+
+  const flush = (): boolean => {
+    if (!timer) return false;
+    clearTimeout(timer);
+    timer = null;
+    return saveCurrentBounds();
   };
 
   const unbind = () => {
@@ -546,7 +613,7 @@ export function bindWindowBoundsPersistence(
   w.on("resize", scheduleSave);
   w.on("move", scheduleSave);
   w.once("closed", unbind);
-  return unbind;
+  return Object.assign(unbind, { flush, dispose: unbind });
 }
 
 /**

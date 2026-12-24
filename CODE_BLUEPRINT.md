@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `64c64d8e` · Updated: `2026-12-24`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `ca7811d3` · Updated: `2026-12-24`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 408 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 436 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `4c26ee3e` (2026-12-24): fix(server,admin,auth): 默认永久保留任务输出与文档版本、新增表保留热配置并隔离刷新令牌域密钥 (v1.0.264)
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-WS-EXEC-REMIND`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-ASK-ANY-ATTACHMENT`, `R-CONVERSATION-DATA-PERMANENT`
+- 最近改动 (Latest): `ca7811d3` (2026-12-24): perf(server,web,deploy): 第八轮全栈性能优化（k8s ndots:2、蓝图与图谱L1缓存、增量队列覆盖索引与0-SQL短路、算力状态SWR、异步IO及/ask首屏JS减重227KB，v1.0.265）
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-BIZ-AUTO`, `R-ENT-DEPLOY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-CONTEXT-BAR`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -30,9 +30,9 @@
 | 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L640-L719 |
 | 7. CI/CD Pipelines, Code Hotspots & Test Suites | L721-L772 |
 | 8. Development & Verification Commands | L774-L791 |
-| 9. Recent Architectural Evolutions | L793-L799 |
-| 10. Key Environment Variables & Configuration | L801-L813 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L815-L822 |
+| 9. Recent Architectural Evolutions | L793-L800 |
+| 10. Key Environment Variables & Configuration | L802-L814 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L816-L824 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -761,15 +761,15 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (21 commits)
-- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (14 commits)
-- [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (12 commits)
-- [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (11 commits)
-- [`apps/desktop/static/booting.html`](apps/desktop/static/booting.html) (10 commits)
-- [`apps/desktop/static/offline.html`](apps/desktop/static/offline.html) (10 commits)
-- [`apps/desktop/test/native-shell-ui.test.ts`](apps/desktop/test/native-shell-ui.test.ts) (10 commits)
-- [`apps/mobile/test/glass-surface.test.ts`](apps/mobile/test/glass-surface.test.ts) (9 commits)
-- [`apps/web/test/ui-polish-v238.test.tsx`](apps/web/test/ui-polish-v238.test.tsx) (9 commits)
-- [`apps/mobile/src/lib/theme.ts`](apps/mobile/src/lib/theme.ts) (8 commits)
+- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (13 commits)
+- [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (11 commits)
+- [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (10 commits)
+- [`apps/desktop/static/booting.html`](apps/desktop/static/booting.html) (9 commits)
+- [`apps/desktop/static/offline.html`](apps/desktop/static/offline.html) (9 commits)
+- [`apps/desktop/test/native-shell-ui.test.ts`](apps/desktop/test/native-shell-ui.test.ts) (9 commits)
+- [`apps/mobile/test/glass-surface.test.ts`](apps/mobile/test/glass-surface.test.ts) (8 commits)
+- [`apps/web/src/lib/theme-context.tsx`](apps/web/src/lib/theme-context.tsx) (8 commits)
+- [`apps/web/test/ui-polish-guard.test.ts`](apps/web/test/ui-polish-guard.test.ts) (8 commits)
 
 ## 8. Development & Verification Commands
 
@@ -792,6 +792,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `ca7811d3` (2026-12-24): perf(server,web,deploy): 第八轮全栈性能优化（k8s ndots:2、蓝图与图谱L1缓存、增量队列覆盖索引与0-SQL短路、算力状态SWR、异步IO及/ask首屏JS减重227KB，v1.0.265）
 - `4c26ee3e` (2026-12-24): fix(server,admin,auth): 默认永久保留任务输出与文档版本、新增表保留热配置并隔离刷新令牌域密钥 (v1.0.264)
 - `28f74462` (2026-12-24): chore(studio): 升级 FilmKit 至 v5.10.2，保护成片并统一剪辑和质检
 - `cbc14ba3` (2026-12-24): fix(icons,ui,desktop,mobile,web): 全端逐字节还原官方渐变双星应用与品牌图标并永久锁入蓝图门禁 (v1.0.263)
@@ -819,6 +820,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `ca7811d3` perf(server,web,deploy): 第八轮全栈性能优化（k8s ndots:2、蓝图与图谱L1缓存、增量队列覆盖索引与0-SQL短路、算力状态SW → `R-BIZ-AUTO`, `R-ENT-DEPLOY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-CONTEXT-BAR`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-CODE-BLUEPRINT-NAME`, `R-DOCS-WRITE-LIGHT`, `R-NO-CONFIGMAP-HOTFIX`, `R-ALL-TYPESCRIPT`, `R-ASK-TURNS-TABLE`
 - `4c26ee3e` fix(server,admin,auth): 默认永久保留任务输出与文档版本、新增表保留热配置并隔离刷新令牌域密钥 (v1.0.264) → `R-WS-EXEC-REMIND`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-ASK-ANY-ATTACHMENT`, `R-CONVERSATION-DATA-PERMANENT`
 
 ---

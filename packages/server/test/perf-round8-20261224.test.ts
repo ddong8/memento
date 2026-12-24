@@ -43,7 +43,7 @@ describe("Round 8 performance optimizations (2026-12-24)", () => {
     };
 
     let selectCount = 0;
-    const queue = [[bizRow], [codeRow], [bizRow]];
+    const queue = [[], [bizRow], [codeRow], [bizRow]];
     const fakeDb = {
       select: () => {
         selectCount++;
@@ -57,22 +57,26 @@ describe("Round 8 performance optimizations (2026-12-24)", () => {
     } as unknown as Db;
 
     const proj = { id: "00000000-0000-0000-0000-000000000001", title: "demo", slug: "demo" };
+    // Negative lookups (null) are never cached so newly uploaded blueprints appear immediately
+    expect(await resolveBusinessBlueprint(fakeDb, proj, ["00000000-0000-0000-0000-000000000002"])).toBeNull();
+    expect(selectCount).toBe(1);
+
     const r1 = await resolveBusinessBlueprint(fakeDb, proj, ["00000000-0000-0000-0000-000000000002"]);
     const r2 = await resolveBusinessBlueprint(fakeDb, proj, ["00000000-0000-0000-0000-000000000002"]);
     expect(r1?.[0]).toContain("# Business Blueprint: demo");
     expect(r2).toEqual(r1);
-    expect(selectCount).toBe(1);
+    expect(selectCount).toBe(2);
 
     const c1 = await codebaseBlueprintCopy(fakeDb, proj, ["00000000-0000-0000-0000-000000000002"]);
     const c2 = await codebaseBlueprintCopy(fakeDb, proj, ["00000000-0000-0000-0000-000000000002"]);
     expect(c1?.[0]).toContain("# Code Blueprint: demo");
     expect(c2).toEqual(c1);
-    expect(selectCount).toBe(2);
+    expect(selectCount).toBe(3);
 
     invalidateBlueprintCopyCache({ broadcast: false });
     const r3 = await resolveBusinessBlueprint(fakeDb, proj, ["00000000-0000-0000-0000-000000000002"]);
     expect(r3?.[0]).toContain("# Business Blueprint: demo");
-    expect(selectCount).toBe(3);
+    expect(selectCount).toBe(4);
   });
 
   it("skips redundant SQL in mergeDue when Redis staging set is bootstrapped & empty within safety sweep window", async () => {

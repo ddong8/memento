@@ -241,7 +241,7 @@ export async function resolveBusinessBlueprint(
       result = [own.content!, own.machineId];
     }
   }
-  writeBlueprintL1(db, cacheKey, result);
+  if (result) writeBlueprintL1(db, cacheKey, result);
   return result;
 }
 
@@ -322,7 +322,7 @@ export async function codebaseBlueprintCopy(
         : {};
       result = [best.content, best.machineId, md];
     }
-    writeBlueprintL1(db, cacheKey, result);
+    if (result) writeBlueprintL1(db, cacheKey, result);
     return result;
   } catch (diagErr) {
     logServerDiag("business-blueprint.codebaseBlueprintCopy.L232", diagErr);

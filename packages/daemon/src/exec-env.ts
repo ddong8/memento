@@ -601,7 +601,7 @@ export async function prepareCommand(
     if (exists(exe)) {
       const content = (await readText(exe)) ?? "";
       const dir = win32.dirname(exe);
-      const node = /["']?%(?:~)?dp0%?[\\/]([^"\r\n']+\.(?:m|c)?js)["']?/i.exec(content);
+      const node = /["']?%(?:~)?dp0%?[\\/]?([^"\r\n']+\.(?:m|c)?js)["']?/i.exec(content);
       if (node) {
         const js = win32.normalize(win32.join(dir, node[1]!.replaceAll("/", "\\")));
         if (exists(js)) {

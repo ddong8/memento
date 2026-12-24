@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `detached-HEAD` · Commit: `585a5984` · Updated: `2026-12-24`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `5852142d` · Updated: `2026-12-24`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 408 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 435 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `7fb8bf47` (2026-12-24): fix(mobile,web): 修复 iOS 顶部状态栏随系统深色隐身与同会话媒体票据重复签发
+- 最近改动 (Latest): `5852142d` (2026-12-24): chore(studio): 零停机升级 filmkit 至 v5.9.1（全栈 40 项深度审计修复）
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-STANDALONE-PHONE-QR`, `F-FOLLOWUP`, `F-STOP`, `F-CLIENT-UPGRADE`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-UPGRADE-SAFE`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -760,16 +760,16 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (19 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (20 commits)
 - [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (16 commits)
-- [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (14 commits)
+- [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (13 commits)
 - [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (11 commits)
 - [`apps/desktop/static/booting.html`](apps/desktop/static/booting.html) (10 commits)
 - [`apps/desktop/static/offline.html`](apps/desktop/static/offline.html) (10 commits)
 - [`apps/desktop/test/native-shell-ui.test.ts`](apps/desktop/test/native-shell-ui.test.ts) (10 commits)
-- [`apps/web/src/components/viewers/MermaidBlock.tsx`](apps/web/src/components/viewers/MermaidBlock.tsx) (10 commits)
 - [`apps/web/src/lib/theme-context.tsx`](apps/web/src/lib/theme-context.tsx) (10 commits)
 - [`apps/mobile/src/lib/theme.ts`](apps/mobile/src/lib/theme.ts) (9 commits)
+- [`apps/mobile/test/glass-surface.test.ts`](apps/mobile/test/glass-surface.test.ts) (9 commits)
 
 ## 8. Development & Verification Commands
 
@@ -792,12 +792,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `5852142d` (2026-12-24): chore(studio): 零停机升级 filmkit 至 v5.9.1（全栈 40 项深度审计修复）
 - `7fb8bf47` (2026-12-24): fix(mobile,web): 修复 iOS 顶部状态栏随系统深色隐身与同会话媒体票据重复签发
 - `d389dd89` (2026-12-24): perf(all): 第七轮全栈 18 项深度治理（WAL 降写放大、WS/额度/永久续期、三端容错、监控镜像与零高危依赖）(v1.0.260)
 - `2c174c11` (2026-12-24): chore(studio): 零停机升级 filmkit 至 v5.8.2（叙事观赏性与单镜聚焦引擎）
 - `f98bb3f2` (2026-12-24): fix(daemon): Windows 下 ReadOnlySqliteCache 避免长持 WAL 句柄引发 NTFS EBUSY 锁冲突
 - `adf12d2b` (2026-12-24): perf(all): 全栈 20 项性能、安全与三端细节深度优化并升版 (v1.0.259)
-- `27883b3c` (2026-12-24): chore(studio): 升级 filmkit 镜像至 v5.7.1（首页防报错全链路加固与零停机验收）
 
 ## 10. Key Environment Variables & Configuration
 

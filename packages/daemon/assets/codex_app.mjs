@@ -8,6 +8,8 @@
 // stdin, one line each: {"type":"memento_answer","question_id":..,"answer":..} answers a question it printed;
 // any other text answers the oldest open question, or else is steered into the running turn.
 import { execFile, spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { win32 } from "node:path";
 import { createInterface } from "node:readline";
 
 const STARTUP_RPC_TIMEOUT_MS = Number(process.env.MEMENTO_CODEX_RPC_TIMEOUT_MS) || 60_000;
@@ -36,15 +38,81 @@ const fail = (message, code = 1) => {
   void shutdown(code);
 };
 
+function resolveWindowsNativeCodex(jsScriptPath) {
+  const norm = win32.normalize(jsScriptPath.replaceAll("/", "\\"));
+  if (!/[\\/]@openai[\\/]codex[\\/]bin[\\/]codex\.js$/i.test(norm)) return undefined;
+  const pkgName = process.arch === "arm64" ? "codex-win32-arm64" : "codex-win32-x64";
+  const triple = process.arch === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc";
+  const pkgRoot = win32.dirname(win32.dirname(norm));
+  const candidates = [
+    win32.join(pkgRoot, "node_modules", "@openai", pkgName, "vendor", triple, "bin", "codex.exe"),
+    win32.join(win32.dirname(pkgRoot), pkgName, "vendor", triple, "bin", "codex.exe"),
+    win32.join(pkgRoot, "vendor", triple, "bin", "codex.exe"),
+  ];
+  return candidates.find((p) => existsSync(p));
+}
+
+function resolveServerSpawn(codexBin, serverArgs) {
+  if (process.platform !== "win32") {
+    return { command: codexBin, args: serverArgs, viaShell: false };
+  }
+  const lower = codexBin.toLowerCase();
+  if (lower.endsWith(".mjs") || lower.endsWith(".js") || lower.endsWith(".cjs")) {
+    const native = resolveWindowsNativeCodex(codexBin);
+    if (native) return { command: native, args: serverArgs, viaShell: false };
+    return { command: process.execPath, args: [codexBin, ...serverArgs], viaShell: false };
+  }
+  if (lower.endsWith(".cmd") || lower.endsWith(".bat")) {
+    try {
+      if (existsSync(codexBin)) {
+        const content = readFileSync(codexBin, "utf8");
+        const dir = win32.dirname(codexBin);
+        const dp0Match = /["']?%(?:~)?dp0%?[\\/]?([^"\r\n']+\.(?:m|c)?js)["']?/i.exec(content);
+        const js = dp0Match
+          ? win32.normalize(win32.join(dir, dp0Match[1].replaceAll("/", "\\")))
+          : /node(?:\.exe)?\s+["']?([^"\r\n']+\.(?:m|c)?js)["']?/i.exec(content)?.[1];
+        if (js && existsSync(js)) {
+          const native = resolveWindowsNativeCodex(js);
+          if (native) return { command: native, args: serverArgs, viaShell: false };
+          const localNode = win32.join(dir, "node.exe");
+          return { command: existsSync(localNode) ? localNode : "node", args: [js, ...serverArgs], viaShell: false };
+        }
+      }
+    } catch {
+      // Fall through to cmd.exe wrapper for non-npm batch shims.
+    }
+    return { command: codexBin, args: serverArgs, viaShell: true };
+  }
+  return { command: codexBin, args: serverArgs, viaShell: false };
+}
+
 // Without the flag Codex refuses request_user_input outside Plan mode ("unavailable in Default mode").
-// npm installs Codex on Windows as codex.cmd, which only a shell can start. The shell gets the command
-// line joined as is, so a path with spaces (C:\Program Files\...) has to be quoted or cmd stops at the space.
-// The whole line goes in as one string: with shell:true, Node warns (DEP0190) about any args passed apart.
-const viaShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(args.codex);
+// On Windows, NEVER pass detached:true — libuv translates it to CREATE_NEW_CONSOLE / DETACHED_PROCESS,
+// which pops up a black console window and breaks/hangs stdio JSON-RPC pipes on codex.cmd shims.
+// Process-tree cleanup on Windows uses `taskkill /T /F` in killServerTree() and does not need detached:true.
+const detachServer = process.platform !== "win32";
 const serverArgs = ["app-server", "--enable", "default_mode_request_user_input"];
-const server = viaShell
-  ? spawn(`"${args.codex}" ${serverArgs.join(" ")}`, { cwd: args.cwd || undefined, stdio: ["pipe", "pipe", "pipe"], detached: true, windowsHide: true, shell: true })
-  : spawn(args.codex, serverArgs, { cwd: args.cwd || undefined, stdio: ["pipe", "pipe", "pipe"], detached: true, windowsHide: true });
+const serverLaunch = resolveServerSpawn(args.codex, serverArgs);
+const serverEnv = { ...process.env };
+if (serverLaunch.command !== process.execPath) {
+  delete serverEnv.ELECTRON_RUN_AS_NODE;
+}
+const server = serverLaunch.viaShell
+  ? spawn(`"${serverLaunch.command}" ${serverLaunch.args.join(" ")}`, {
+      cwd: args.cwd || undefined,
+      env: serverEnv,
+      stdio: ["pipe", "pipe", "pipe"],
+      detached: detachServer,
+      windowsHide: true,
+      shell: true,
+    })
+  : spawn(serverLaunch.command, serverLaunch.args, {
+      cwd: args.cwd || undefined,
+      env: serverEnv,
+      stdio: ["pipe", "pipe", "pipe"],
+      detached: detachServer,
+      windowsHide: true,
+    });
 // Eliminate unhandled EPIPE crashes when turn/steer or turn/interrupt writes race with server exit.
 server.stdin?.on("error", () => {});
 

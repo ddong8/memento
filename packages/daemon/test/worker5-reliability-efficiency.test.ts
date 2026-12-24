@@ -80,6 +80,100 @@ afterEach(() => {
 });
 
 describe("codex_app.mjs process tree cleanup, EPIPE safety & startup RPC timeout", () => {
+  it("never passes detached:true unconditionally on Windows and completes stdio RPC handshake across platforms", async () => {
+    const src = readFileSync(CODEX_RUNNER, "utf8");
+    const codeOnly = src.replace(/\/\/.*$/gm, "");
+    expect(codeOnly).not.toMatch(/detached\s*:\s*true\b/);
+    expect(src).toContain('process.platform !== "win32"');
+    expect(src).toContain("resolveWindowsNativeCodex");
+
+    const dir = tempDir("memento-codex-handshake-");
+    const fakeServerJs = join(dir, "fake-codex-server.cjs");
+    writeFileSync(
+      fakeServerJs,
+      `const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+let buf = "";
+process.stdin.on("data", (c) => {
+  buf += c;
+  let i;
+  while ((i = buf.indexOf("\\n")) >= 0) {
+    const m = JSON.parse(buf.slice(0, i));
+    buf = buf.slice(i + 1);
+    if (m.method === "initialize") send({ id: m.id, result: {} });
+    else if (m.method === "thread/start") send({ id: m.id, result: { thread: { id: "th-win-ok" }, model: "gpt-6.3-astra" } });
+    else if (m.method === "turn/start") {
+      send({ id: m.id, result: { turn: { id: "tu-win-ok" } } });
+      send({ method: "item/completed", params: { threadId: "th-win-ok", item: { id: "a1", type: "agentMessage", text: "handshake-ok" } } });
+      send({ method: "turn/completed", params: { threadId: "th-win-ok", turn: { id: "tu-win-ok", status: "completed" } } });
+    }
+  }
+});
+`,
+    );
+
+    let bin: string;
+    if (process.platform === "win32") {
+      bin = join(dir, "codex.cmd");
+      writeFileSync(bin, `@ECHO off\r\n"${process.execPath}" "%~dp0fake-codex-server.cjs" %*\r\n`);
+    } else {
+      bin = join(dir, "codex");
+      writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${fakeServerJs}" "$@"\n`);
+      chmodSync(bin, 0o755);
+    }
+
+    let stdout = "";
+    let stderr = "";
+    const code = await new Promise<number | null>((resolve) => {
+      const proc = spawn(process.execPath, [CODEX_RUNNER, "--codex", bin, "--", "hello"], {
+        stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
+        env: { ...process.env, MEMENTO_CODEX_RPC_TIMEOUT_MS: "8000" },
+      });
+      proc.stdout.on("data", (c: Buffer) => {
+        stdout += c.toString("utf8");
+      });
+      proc.stderr.on("data", (c: Buffer) => {
+        stderr += c.toString("utf8");
+      });
+      proc.on("exit", resolve);
+    });
+
+    expect(stderr).toBe("");
+    expect(code).toBe(0);
+    const events = stdout
+      .trim()
+      .split(/\r?\n/)
+      .map((l) => JSON.parse(l) as { type?: string; thread_id?: string; item?: { text?: string } });
+    expect(events.some((e) => e.type === "thread.started" && e.thread_id === "th-win-ok")).toBe(true);
+    expect(events.some((e) => e.type === "item.completed" && e.item?.text === "handshake-ok")).toBe(true);
+    expect(events.some((e) => e.type === "turn.completed")).toBe(true);
+
+    // On Windows, also verify the fallback cmd.exe `viaShell` path (non-npm custom .cmd) completes RPC with detached:false
+    if (process.platform === "win32") {
+      const customCmd = join(dir, "custom-codex.cmd");
+      writeFileSync(customCmd, `@ECHO off\r\nset _ENTRY=fake-codex-server.cjs\r\n"${process.execPath}" "%~dp0%_ENTRY%" %*\r\n`);
+      let viaShellOut = "";
+      let viaShellErr = "";
+      const viaShellCode = await new Promise<number | null>((resolve) => {
+        const proc = spawn(process.execPath, [CODEX_RUNNER, "--codex", customCmd, "--", "hello-via-shell"], {
+          stdio: ["pipe", "pipe", "pipe"],
+          windowsHide: true,
+          env: { ...process.env, MEMENTO_CODEX_RPC_TIMEOUT_MS: "8000" },
+        });
+        proc.stdout.on("data", (c: Buffer) => {
+          viaShellOut += c.toString("utf8");
+        });
+        proc.stderr.on("data", (c: Buffer) => {
+          viaShellErr += c.toString("utf8");
+        });
+        proc.on("exit", resolve);
+      });
+      expect(viaShellErr).toBe("");
+      expect(viaShellCode).toBe(0);
+      expect(viaShellOut).toContain("handshake-ok");
+    }
+  }, 15_000);
+
   it.skipIf(process.platform === "win32")(
     "times out hung startup RPC quickly and tears down the detached server process tree",
     async () => {
@@ -113,7 +207,7 @@ process.stdin.on("data", (c) => {
       const code = await new Promise<number | null>((resolve) => {
         const proc = spawn(process.execPath, [CODEX_RUNNER, "--codex", bin, "--", "hello"], {
           stdio: ["pipe", "pipe", "pipe"],
-          env: { ...process.env, MEMENTO_CODEX_RPC_TIMEOUT_MS: "500" },
+          env: { ...process.env, MEMENTO_CODEX_RPC_TIMEOUT_MS: "1500" },
         });
         proc.stderr.on("data", (c: Buffer) => {
           stderr += c.toString("utf8");

@@ -19,7 +19,7 @@ import { IdleCompactor, matchingBuild } from "../claude-cache.js";
 import { codexRunner } from "../codex.js";
 import { windowsConsoleEncoding } from "../console-text.js";
 import { logDaemonDiagIfUnexpected } from "../diag-log.js";
-import { executionEnvironment, shellInvocation, withExeDirOnPath } from "../exec-env.js";
+import { executionEnvironment, prepareCommand, shellInvocation, withExeDirOnPath } from "../exec-env.js";
 import type { HookBridge } from "../hook-bridge.js";
 import { wrapMementoContext } from "../memento-context.js";
 import { CLAUDE_MODELS, codexModels, type LimitAgent, type ModelChoice } from "../model-limits.js";
@@ -269,6 +269,20 @@ export async function prepareAcpAgentLaunch(opts: {
   };
 }
 
+/**
+ * Resolves a Windows `codex.cmd` / `codex.js` npm wrapper directly to its native `codex.exe` binary
+ * when available, avoiding `cmd.exe` + `codex.js` intermediate spawns that lack `windowsHide: true`.
+ */
+export async function resolveCodexBinary(
+  exe: string,
+  options?: Parameters<typeof prepareCommand>[2],
+): Promise<string> {
+  const isWin = options?.isWindows ?? process.platform === "win32";
+  if (!isWin) return exe;
+  const prep = await prepareCommand(exe, [], options);
+  return prep.args.length === 0 ? prep.executable : exe;
+}
+
 export async function prepareCodexAgentLaunch(opts: {
   taskId: string;
   exe: string;
@@ -288,7 +302,8 @@ export async function prepareCodexAgentLaunch(opts: {
   args: string[];
   parser: CodexStreamParser;
 }> {
-  const codex = { runner: await codexRunner(), codex: opts.exe };
+  const codexBin = await resolveCodexBinary(opts.exe);
+  const codex = { runner: await codexRunner(), codex: codexBin };
   const model = opts.skipLimitedModel(opts.taskId, "codex", opts.model, await codexModels(), opts.effort);
   if (opts.fetchRemoteSession) await opts.fetchRemoteSession();
   const args = codexArgs({

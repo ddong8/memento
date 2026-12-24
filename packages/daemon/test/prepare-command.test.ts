@@ -9,6 +9,7 @@ import {
   withAgySilentEnv,
   withExeDirOnPath,
 } from "../src/exec-env.js";
+import { resolveCodexBinary } from "../src/task-runner/agent-launch.js";
 
 describe("prepareCommand", () => {
   it("runs the executable directly off Windows", async () => {
@@ -67,6 +68,23 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node
         exists: (p) => p.toLowerCase() === hoistedArm64.toLowerCase(),
       }),
     ).toBe(hoistedArm64);
+
+    // Also resolves %~dp0 without trailing backslash and prepareCodexAgentLaunch's resolveCodexBinary helper
+    const noSlashCmd = `@ECHO off\r\n"%_prog%" "%~dp0node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n`;
+    expect(
+      await resolveCodexBinary("C:\\Users\\Admin\\AppData\\Roaming\\nvm\\v22.18.0\\codex.cmd", {
+        isWindows: true,
+        arch: "x64",
+        readText: async () => noSlashCmd,
+        exists: (p) =>
+          p.endsWith("codex.cmd") ||
+          p.endsWith("codex.js") ||
+          p.toLowerCase() === nestedExe.toLowerCase(),
+      }),
+    ).toBe(nestedExe);
+
+    // Non-Windows keeps the original binary path untouched
+    expect(await resolveCodexBinary("/opt/homebrew/bin/codex", { isWindows: false })).toBe("/opt/homebrew/bin/codex");
   });
 
   it("withAgySilentEnv injects AGY_CLI_DISABLE_AUTO_UPDATE=1 without mutating caller env", () => {

@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `5339bb48` · Updated: `2026-12-24`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `dbaf0f25` · Updated: `2026-12-24`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 408 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 435 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `e5174b32` (2026-12-24): feat(mobile,ui,web): 灵动岛突破8小时计时上限、全端统一Apple蓝白品牌图标并根治iOS聚焦缩放错位 (v1.0.262)
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 130（✅ 130 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ISLAND-CLEANUP`, `R-NEWCHAT-WORKS`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-ASK-ANY-ATTACHMENT`
+- 最近改动 (Latest): `cbc14ba3` (2026-12-24): fix(icons,ui,desktop,mobile,web): 全端逐字节还原官方渐变双星应用与品牌图标并永久锁入蓝图门禁 (v1.0.263)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-OFFLINE-RECOVERY`, `R-BRAND-ICON-IMMUTABLE`, `R-ISLAND-CLEANUP`, `R-NEWCHAT-WORKS`, `R-DEVICE-LIVE-STATUS`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -761,15 +761,15 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (20 commits)
-- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (16 commits)
+- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (15 commits)
 - [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (13 commits)
+- [`apps/desktop/static/booting.html`](apps/desktop/static/booting.html) (11 commits)
+- [`apps/desktop/static/offline.html`](apps/desktop/static/offline.html) (11 commits)
+- [`apps/desktop/test/native-shell-ui.test.ts`](apps/desktop/test/native-shell-ui.test.ts) (11 commits)
 - [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (11 commits)
-- [`apps/desktop/static/booting.html`](apps/desktop/static/booting.html) (10 commits)
-- [`apps/desktop/static/offline.html`](apps/desktop/static/offline.html) (10 commits)
-- [`apps/desktop/test/native-shell-ui.test.ts`](apps/desktop/test/native-shell-ui.test.ts) (10 commits)
+- [`apps/mobile/test/glass-surface.test.ts`](apps/mobile/test/glass-surface.test.ts) (10 commits)
+- [`apps/web/test/ui-polish-v238.test.tsx`](apps/web/test/ui-polish-v238.test.tsx) (10 commits)
 - [`apps/mobile/src/lib/theme.ts`](apps/mobile/src/lib/theme.ts) (9 commits)
-- [`apps/mobile/test/glass-surface.test.ts`](apps/mobile/test/glass-surface.test.ts) (9 commits)
-- [`apps/web/src/lib/theme-context.tsx`](apps/web/src/lib/theme-context.tsx) (9 commits)
 
 ## 8. Development & Verification Commands
 
@@ -792,12 +792,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `cbc14ba3` (2026-12-24): fix(icons,ui,desktop,mobile,web): 全端逐字节还原官方渐变双星应用与品牌图标并永久锁入蓝图门禁 (v1.0.263)
 - `e5174b32` (2026-12-24): feat(mobile,ui,web): 灵动岛突破8小时计时上限、全端统一Apple蓝白品牌图标并根治iOS聚焦缩放错位 (v1.0.262)
 - `8c9af760` (2026-12-24): fix(daemon): 修复 Windows 下 Codex 弹出黑窗与 app-server 握手卡死 (v1.0.261)
 - `5852142d` (2026-12-24): chore(studio): 零停机升级 filmkit 至 v5.9.1（全栈 40 项深度审计修复）
 - `7fb8bf47` (2026-12-24): fix(mobile,web): 修复 iOS 顶部状态栏随系统深色隐身与同会话媒体票据重复签发
 - `d389dd89` (2026-12-24): perf(all): 第七轮全栈 18 项深度治理（WAL 降写放大、WS/额度/永久续期、三端容错、监控镜像与零高危依赖）(v1.0.260)
-- `2c174c11` (2026-12-24): chore(studio): 零停机升级 filmkit 至 v5.8.2（叙事观赏性与单镜聚焦引擎）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -815,13 +815,13 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 11. 业务蓝图核对 (Business Blueprint Check)
 
-- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 130（✅ 130 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 结论：✅ 没有失效或违规
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `cbc14ba3` fix(icons,ui,desktop,mobile,web): 全端逐字节还原官方渐变双星应用与品牌图标并永久锁入蓝图门禁 (v1.0.263) → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-OFFLINE-RECOVERY`, `R-BRAND-ICON-IMMUTABLE`
 - `e5174b32` feat(mobile,ui,web): 灵动岛突破8小时计时上限、全端统一Apple蓝白品牌图标并根治iOS聚焦缩放错位 (v1.0.262) → `R-ISLAND-CLEANUP`, `R-NEWCHAT-WORKS`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-ASK-ANY-ATTACHMENT`, `R-LATEX-MATH`, `R-OFFLINE-RECOVERY`, `R-ASK-ESC-NO-STOP`, `R-BRAND-ICON-IMMUTABLE`
-- `8c9af760` fix(daemon): 修复 Windows 下 Codex 弹出黑窗与 app-server 握手卡死 (v1.0.261) → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

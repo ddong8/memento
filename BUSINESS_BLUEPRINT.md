@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 130（✅ 130 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L990 |
-| 4. 状态归属 | L992-L1042 |
-| 自动核对 (Auto Check) | L1045-L1217 |
+| 3. 业务规则 | L130-L997 |
+| 4. 状态归属 | L999-L1049 |
+| 自动核对 (Auto Check) | L1052-L1225 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -982,6 +982,13 @@
 - 测试: `apps/web/test/ui-design-system-v236.test.tsx#renders MementoMark with official App Icon gradient parity and BrandMark antigravity with zero <feGaussianBlur>`, `apps/web/test/ui-polish-v238.test.tsx#restores official App Icon gradient stops in MementoMark with unique per-instance gradient IDs`, `apps/mobile/test/glass-surface.test.ts#uses Aurora Dark #242426 fallback in GlassSurface, official 3-stop App Icon gradient in MementoMark, and solid UI controls`, `apps/desktop/test/native-shell-ui.test.ts#booting.html and offline.html eliminate theme/skin flash, use 100dvh, official App Icon brand mark (zero CSS gradients), and --titlebar-h drag bar`
 - 要求: `#7C3AED` @ `scripts/brand-icons.mjs`; `#EC4899` @ `scripts/brand-icons.mjs`; `#06B6D4` @ `scripts/brand-icons.mjs`; `#7C3AED` @ `apps/web/src/components/aurora/MementoMark.tsx`; `#EC4899` @ `apps/web/src/components/aurora/MementoMark.tsx`; `#06B6D4` @ `apps/web/src/components/aurora/MementoMark.tsx`; `#7C3AED` @ `apps/mobile/src/components/ui.tsx`; `#7C3AED` @ `apps/web/public/favicon.svg`; `#7C3AED` @ `apps/desktop/static/booting.html`; `#7C3AED` @ `apps/desktop/static/offline.html`
 
+### R-CONVERSATION-DATA-PERMANENT 对话数据与任务执行记录为永久资产，默认严禁后台自动删除或裁剪，且刷新令牌须独立域密钥隔离
+- 来源: 用户 2026-12-24 审阅外部升级审计报告后明确定调「对话数据为什么要删除？？这个是永久资产啊」并确认彻底关闭默认清理与加固刷新令牌
+- 说明: 1) 所有核心对话资产（`documents`、`conversation_messages`、`ask_conversations`、`ask_conversation_turns`）永久保存，严禁加入任何后台自动删除或裁剪任务。2) `daily-table-retention` 中 `MEMENTO_TASK_RETENTION_DAYS`（`device_tasks` 输出与过程事件）和 `MEMENTO_DOC_VERSIONS_RETENTION_DAYS`（`document_versions` 同步元数据记录）默认均为 `0`（永久保留、默认不裁剪也不删除），仅在管理员显式通过环境变量或管理后台「系统参数」设为正天数时才按有界批次执行；纯系统监控快照 `metrics_snapshots` 默认保留 30 天，且可通过 `MEMENTO_METRICS_RETENTION_DAYS=0` 或总开关 `MEMENTO_TABLE_RETENTION_ENABLED=false` 关闭。3) Refresh Token 使用由 `MEMENTO_SECRET_KEY` 经 SHA-256 域分离派生的独立密钥签名（`memento:refresh-jwt:v1:`），即使服务端回滚至不检 `scope` 的旧版本也绝不会把 365 天 refresh token 当作普通登录凭证接受；`/api/auth/refresh` 向下兼容已签发的旧 refresh token 并在刷新时无感轮换为新域密钥令牌。
+- 代码: `packages/server/src/config.ts#loadSettings`, `packages/server/src/services/system-settings.ts#SYSTEM_SETTINGS_SPECS`, `packages/server/src/services/scheduler/maintenance-jobs.ts#runDailyTableRetention`, `packages/server/src/auth/jwt.ts#createRefreshToken`, `packages/server/src/auth/jwt.ts#decodeRefreshToken`, `packages/server/src/auth/current-user.ts#userFromRefreshToken`
+- 测试: `packages/server/test/backend-hardening-20261218.test.ts#runDailyTableRetention keeps device_tasks and document_versions permanent by default, honors MEMENTO_TABLE_RETENTION_ENABLED=false, and trims/prunes only when explicitly opted in`, `packages/server/test/server-security-diag-modular-20261219.test.ts#enforces strict scope isolation: media_ticket, stream_ticket & refresh tokens cannot access /api/auth/me or /api/admin/**`, `packages/server/test/compat.test.ts#reads the same MEMENTO_* variables and defaults as config.py`
+- 要求: `taskRetentionDays: parseIntClamped(s("task_retention_days"), 0, 0)` @ `packages/server/src/config.ts`; `docVersionsRetentionDays: parseIntClamped(s("doc_versions_retention_days"), 0, 0)` @ `packages/server/src/config.ts`; `tableRetentionEnabled: parseBool(s("table_retention_enabled"), true)` @ `packages/server/src/config.ts`; `decodeRefreshToken(` @ `packages/server/src/auth/current-user.ts`; `memento:refresh-jwt:v1:` @ `packages/server/src/auth/jwt.ts`
+
 ### R-BUSINESS-CHECKED 业务规则挂到代码和测试上，每次提交自动核对
 - 来源: 用户 2026-11-14「是不是也要增加业务类似的蓝图才能更加准确的反映业务和代码之间的联系，甚至是否有bug，是否有优化的空间也可以从这两个之间找」「做详细，做到完美，一次性做完」
 - 说明: 本文件就是它。生成器随提交核对并写回结果，代码蓝图第 11 节列出最近提交碰到的条目，CI 有 ❌ 不部署；设备上传后项目页显示核对结果和还没写进来的项目规则，可以派智能体去写。
@@ -1046,7 +1053,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 130（✅ 130 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1200,6 +1207,7 @@
 | `R-ASK-ESC-NO-STOP` | 问答页按单键 Esc 严禁停止运行中的智能体任务，且上层弹窗打开时不穿透底层抽屉 | 4/4 | 4/4 | 3/3 | ✅ |
 | `R-STREAM-REPLAY-ANCHOR` | 长任务流式回放即使超出帧缓冲上限或跨发版交接，也绝不丢失执行过程卡片与阶段正文输出 | 7/7 | 5/5 | 4/4 | ✅ |
 | `R-BRAND-ICON-IMMUTABLE` | 官方渐变双星应用图标与品牌标志永久锁定，全端严禁修改或替换 | 7/7 | 4/4 | 10/10 | ✅ |
+| `R-CONVERSATION-DATA-PERMANENT` | 对话数据与任务执行记录为永久资产，默认严禁后台自动删除或裁剪，且刷新令牌须独立域密钥隔离 | 6/6 | 3/3 | 5/5 | ✅ |
 | `R-BUSINESS-CHECKED` | 业务规则挂到代码和测试上，每次提交自动核对 | 6/6 | 3/3 | 1/1 | ✅ |
 | `S-CONV-LIST` | 对话列表 | 8/8 | — | — | ✅ |
 | `S-RUN-STATE` | 运行状态与灵动岛 | 5/5 | — | — | ✅ |

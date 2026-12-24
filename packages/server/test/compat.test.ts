@@ -76,9 +76,26 @@ describe("settings", () => {
     expect(s.refreshTokenExpireMinutes).toBe(60 * 24 * 365);
     expect(s.mediaTicketTtlSeconds).toBe(900);
     expect(s.allowLegacyQueryJwt).toBe(false);
+    expect(s.tableRetentionEnabled).toBe(true);
+    expect(s.taskRetentionDays).toBe(0);
+    expect(s.docVersionsRetentionDays).toBe(0);
+    expect(s.docVersionsKeepPerDoc).toBe(20);
+    expect(s.metricsRetentionDays).toBe(30);
     expect(loadSettings({ MEMENTO_MEDIA_TICKET_TTL_SECONDS: "10" }).mediaTicketTtlSeconds).toBe(60);
     expect(loadSettings({ MEMENTO_MEDIA_TICKET_TTL_SECONDS: "99999" }).mediaTicketTtlSeconds).toBe(3600);
     expect(loadSettings({ MEMENTO_ALLOW_LEGACY_QUERY_JWT: "1" }).allowLegacyQueryJwt).toBe(true);
+    const customRet = loadSettings({
+      MEMENTO_TABLE_RETENTION_ENABLED: "false",
+      MEMENTO_TASK_RETENTION_DAYS: "90",
+      MEMENTO_DOC_VERSIONS_RETENTION_DAYS: "180",
+      MEMENTO_DOC_VERSIONS_KEEP_PER_DOC: "50",
+      MEMENTO_METRICS_RETENTION_DAYS: "0",
+    });
+    expect(customRet.tableRetentionEnabled).toBe(false);
+    expect(customRet.taskRetentionDays).toBe(90);
+    expect(customRet.docVersionsRetentionDays).toBe(180);
+    expect(customRet.docVersionsKeepPerDoc).toBe(50);
+    expect(customRet.metricsRetentionDays).toBe(0);
     expect(s.oidcDisplayName).toBe("企业账号");
     expect(plainDatabaseUrl("postgresql://a@b/c")).toBe("postgres://a@b/c");
     expect(parseBool("on", false)).toBe(true);

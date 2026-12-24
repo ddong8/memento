@@ -1152,7 +1152,21 @@ describe("4. api-worker cron observability & bounded pruneOldDocumentVersions", 
     expect(capturedQueries[0]!.sql).toContain("DELETE FROM document_versions");
     expect(capturedQueries[0]!.params).toEqual([30, 20, 5000]);
 
-    // Also verify runDailyTableRetention wires pruneOldDocumentVersions with defaults (30d, 20 keep, 5000 limit)
+    // Default runDailyTableRetention MUST keep user assets permanent (0 deletes on document_versions, 0 trims on device_tasks)
+    const defaultQueries: string[] = [];
+    const defaultDb = {
+      execute: async (q: unknown) => {
+        defaultQueries.push(compileSql(q).sql);
+        return [];
+      },
+    } as unknown as Db;
+    const defaultRes = await runDailyTableRetention({ db: defaultDb, settings: makeSettings(), redis: () => null });
+    expect(defaultRes).toEqual({ tasks_trimmed: 0, document_versions_deleted: 0, metrics_snapshots_deleted: 0 });
+    expect(defaultQueries.some((q) => q.includes("UPDATE device_tasks"))).toBe(false);
+    expect(defaultQueries.some((q) => q.includes("DELETE FROM document_versions"))).toBe(false);
+    expect(defaultQueries.some((q) => q.includes("DELETE FROM metrics_snapshots"))).toBe(true);
+
+    // Explicit opt-in wires pruneOldDocumentVersions with configured days/keep/limit
     const retentionParams: unknown[][] = [];
     const retentionDb = {
       execute: async (q: unknown) => {
@@ -1160,8 +1174,10 @@ describe("4. api-worker cron observability & bounded pruneOldDocumentVersions", 
         return [];
       },
     } as unknown as Db;
-    await runDailyTableRetention({ db: retentionDb, settings: makeSettings(), redis: () => null });
-    expect(retentionParams[1]).toEqual([30, 20, 5000]);
+    await runDailyTableRetention(
+      { db: retentionDb, settings: makeSettings({ MEMENTO_DOC_VERSIONS_RETENTION_DAYS: "30" }), redis: () => null },
+    );
+    expect(retentionParams[0]).toEqual([30, 20, 5000]);
   });
 });
 

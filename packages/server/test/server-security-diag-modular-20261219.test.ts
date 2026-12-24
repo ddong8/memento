@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createApp } from "../src/app";
 import { clearTokenVersionCacheForTests, MEDIA_TICKET_COOKIE, readCookieValue } from "../src/auth/current-user";
-import { createAccessToken, createRefreshToken, createScopedTicket, decodeToken } from "../src/auth/jwt";
+import { createAccessToken, createRefreshToken, createScopedTicket, decodeRefreshToken, decodeToken } from "../src/auth/jwt";
 import { hashPassword } from "../src/auth/password";
 import { loadSettings } from "../src/config";
 import type { Db } from "../src/db/client";
@@ -237,6 +237,26 @@ describe("Task 1: Short-lived media tickets, HttpOnly cookie, scope isolation & 
       expect(adminRes.status, `${label} -> /api/admin/users`).toBe(401);
     }
 
+    // Refresh tokens use a domain-separated signing key so an older rolled-back server
+    // verifying with raw SECRET can NEVER mistake a refresh token for a normal access token.
+    await expect(decodeToken(refreshToken, SECRET)).rejects.toMatchObject({ status: 401 });
+    expect((await decodeRefreshToken(refreshToken, SECRET)).scope).toBe("refresh");
+
+    // Backwards-compat: a legacy same-secret refresh token (scope="refresh") still refreshes cleanly
+    // and rotates to a domain-separated refresh token (zero forced logouts on upgrade).
+    const legacyRefresh = await createAccessToken(owner.id, owner.role, SECRET, 60 * 24, "HS256", { scope: "refresh" });
+    const appLegacyRefresh = createApp({ settings, db: makeQueueDb([[owner]]), redis: () => null });
+    const legacyRes = await appLegacyRefresh.request("/api/auth/refresh", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ refresh_token: legacyRefresh }),
+    });
+    expect(legacyRes.status).toBe(200);
+    const legacyBody = (await legacyRes.json()) as { access_token: string; refresh_token: string };
+    expect((await decodeToken(legacyBody.access_token, SECRET)).sub).toBe(owner.id);
+    await expect(decodeToken(legacyBody.refresh_token, SECRET)).rejects.toMatchObject({ status: 401 });
+    expect((await decodeRefreshToken(legacyBody.refresh_token, SECRET)).sub).toBe(owner.id);
+
     // collector_exchange still blocked on /api/admin/** (403) and never receives a full refresh_token from /refresh
     const appCollector = createApp({ settings, db: makeQueueDb([[owner], [owner]]), redis: () => null });
     expect(
@@ -443,7 +463,8 @@ describe("Task 1: Short-lived media tickets, HttpOnly cookie, scope isolation & 
     };
     expect(loginBody.token_type).toBe("bearer");
     expect(loginBody.expires_in).toBe(60 * 24 * 7 * 60);
-    expect((await decodeToken(loginBody.refresh_token, SECRET)).scope).toBe("refresh");
+    await expect(decodeToken(loginBody.refresh_token, SECRET)).rejects.toMatchObject({ status: 401 });
+    expect((await decodeRefreshToken(loginBody.refresh_token, SECRET)).scope).toBe("refresh");
 
     // 2) Exchange { refresh_token } -> new access_token (full) + new refresh_token
     const refreshApp = createApp({ settings, db: makeQueueDb([[owner]]), redis: () => null });
@@ -457,7 +478,8 @@ describe("Task 1: Short-lived media tickets, HttpOnly cookie, scope isolation & 
     expect(refBody.access_token).toBeTruthy();
     expect(refBody.refresh_token).toBeTruthy();
     expect((await decodeToken(refBody.access_token, SECRET)).scope).toBeUndefined();
-    expect((await decodeToken(refBody.refresh_token, SECRET)).scope).toBe("refresh");
+    await expect(decodeToken(refBody.refresh_token, SECRET)).rejects.toMatchObject({ status: 401 });
+    expect((await decodeRefreshToken(refBody.refresh_token, SECRET)).scope).toBe("refresh");
 
     // 3) Reject non-refresh token (e.g. media_ticket) in { refresh_token }
     const mediaTicket = await createScopedTicket(owner.id, owner.role, SECRET, 900, "media_ticket");

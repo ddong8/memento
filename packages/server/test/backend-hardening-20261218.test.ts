@@ -706,7 +706,37 @@ describe("Task 4: MinIO orphan GC cursor, storage_object_refs & safe bucket life
 // Task 5: Daily retention, lock_timeout, CONCURRENTLY & redundant index cleanup
 // ============================================================================
 describe("Task 5: Table retention, migration lock_timeout, CONCURRENTLY & redundant indexes", () => {
-  it("runDailyTableRetention trims >30d terminal device_tasks and prunes >50 & >90d document_versions", async () => {
+  it("runDailyTableRetention keeps device_tasks and document_versions permanent by default, honors MEMENTO_TABLE_RETENTION_ENABLED=false, and trims/prunes only when explicitly opted in", async () => {
+    // 1) Default settings: NEVER trims device_tasks or deletes document_versions; only prunes 30d metrics_snapshots
+    const defaultExecuted: string[] = [];
+    const defaultDb = makeQueueDb([], {
+      onExecute: (q) => {
+        defaultExecuted.push(JSON.stringify(q));
+        return [{ id: "m1" }];
+      },
+    });
+    const defaultRes = await runDailyTableRetention({ db: defaultDb, settings: makeSettings(), redis: () => null });
+    expect(defaultRes).toEqual({ tasks_trimmed: 0, document_versions_deleted: 0, metrics_snapshots_deleted: 1 });
+    expect(defaultExecuted).toHaveLength(1);
+    expect(defaultExecuted[0]).toContain("metrics_snapshots");
+
+    // 2) Master switch disabled: skips all tables including metrics_snapshots
+    const disabledExecuted: string[] = [];
+    const disabledDb = makeQueueDb([], {
+      onExecute: (q) => {
+        disabledExecuted.push(JSON.stringify(q));
+        return [];
+      },
+    });
+    const disabledRes = await runDailyTableRetention({
+      db: disabledDb,
+      settings: makeSettings({ MEMENTO_TABLE_RETENTION_ENABLED: "false" }),
+      redis: () => null,
+    });
+    expect(disabledRes).toEqual({ tasks_trimmed: 0, document_versions_deleted: 0, metrics_snapshots_deleted: 0, skipped: true });
+    expect(disabledExecuted).toHaveLength(0);
+
+    // 3) Explicit opt-in via env vars: trims >30d terminal device_tasks and prunes >20 & >30d document_versions
     const executed: string[] = [];
     const fakeDb = makeQueueDb([], {
       onExecute: (q) => {
@@ -715,7 +745,11 @@ describe("Task 5: Table retention, migration lock_timeout, CONCURRENTLY & redund
         return executed.length === 1 ? [{ id: "t1" }, { id: "t2" }] : [{ id: "v1" }];
       },
     });
-    const res = await runDailyTableRetention({ db: fakeDb, settings: makeSettings(), redis: () => null });
+    const res = await runDailyTableRetention({
+      db: fakeDb,
+      settings: makeSettings({ MEMENTO_TASK_RETENTION_DAYS: "30", MEMENTO_DOC_VERSIONS_RETENTION_DAYS: "30" }),
+      redis: () => null,
+    });
     expect(res.tasks_trimmed).toBe(2);
     expect(res.document_versions_deleted).toBe(1);
     expect(res.metrics_snapshots_deleted).toBe(1);
@@ -1211,9 +1245,12 @@ describe("Closing gaps: storage_object_refs backfill, trgm dedupe, system_settin
       items: Array<{ key: string; value: unknown; default_value: unknown; source: string; updated_at: string | null }>;
       values: Record<string, unknown>;
     };
-    expect(body1.items).toHaveLength(7);
+    expect(body1.items).toHaveLength(10);
     expect(body1.values.max_attachment_mb).toBe(500);
     expect(body1.values.ai_balance_alert).toBe(10);
+    expect(body1.values.task_retention_days).toBe(0);
+    expect(body1.values.doc_versions_retention_days).toBe(0);
+    expect(body1.values.metrics_retention_days).toBe(30);
     expect(body1.items.find((i) => i.key === "max_attachment_mb")?.source).toBe("default");
     expect(settingsSelects).toBe(1);
 

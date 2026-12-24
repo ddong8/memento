@@ -168,6 +168,12 @@ const admin: DeepStringify<typeof zhSlice> = {
     setting_relay_max_tunnels_desc: "Maximum simultaneous blind-tunnel connections allowed by the relay service",
     setting_allow_public_registration_label: "Allow public self-registration",
     setting_allow_public_registration_desc: "Allow new users to register without an invite code (disable to restrict to invites or admins)",
+    setting_task_retention_days_label: "Task output retention (days)",
+    setting_task_retention_days_desc: "Retention days for full remote task stdout/stderr & events (0 = keep forever; set >= 7 to opt in to trimming)",
+    setting_doc_versions_retention_days_label: "Document sync-version log retention (days)",
+    setting_doc_versions_retention_days_desc: "Retention days for document_versions metadata rows (0 = keep forever; conversation content is always permanent)",
+    setting_metrics_retention_days_label: "System metrics snapshot retention (days)",
+    setting_metrics_retention_days_desc: "Retention days for operational metrics_snapshots telemetry (default 30; set 0 to keep forever)",
     // Users — row actions
     userRole: "Role",
     userStatus: "Status",

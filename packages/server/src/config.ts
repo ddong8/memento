@@ -146,6 +146,16 @@ export function loadSettings(env: Env = process.env) {
     allowedModelHosts: s("allowed_model_hosts"),
     passwordLogin: parseBool(s("password_login"), true),
     auditRetentionDays: parseIntStrict(s("audit_retention_days"), 365, "AUDIT_RETENTION_DAYS"),
+    /** Master switch for daily-table-retention cron (default true, but user data tables default to 0 = keep forever). */
+    tableRetentionEnabled: parseBool(s("table_retention_enabled"), true),
+    /** Days before trimming terminal device_tasks outputs/events (default 0 = keep forever; never trim user task assets by default). */
+    taskRetentionDays: parseIntClamped(s("task_retention_days"), 0, 0),
+    /** Days before pruning old document_versions sync-hash logs (default 0 = keep forever; never delete by default). */
+    docVersionsRetentionDays: parseIntClamped(s("doc_versions_retention_days"), 0, 0),
+    /** Minimum recent document_versions rows kept per document when docVersionsRetentionDays > 0. */
+    docVersionsKeepPerDoc: parseIntClamped(s("doc_versions_keep_per_doc"), 20, 1),
+    /** Days to keep operational metrics_snapshots telemetry (default 30; 0 = keep forever). */
+    metricsRetentionDays: parseIntClamped(s("metrics_retention_days"), 30, 0),
     remoteExec: (env.MEMENTO_REMOTE_EXEC ?? "").trim() === "1",
     remoteExecPolicy: s("remote_exec_policy", "off"),
     // OAuth / SSO / SCIM

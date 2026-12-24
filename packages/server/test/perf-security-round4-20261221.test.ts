@@ -131,6 +131,22 @@ afterEach(() => {
 // ============================================================================
 describe("1. P0 Retention jobs: device_tasks trim termination & bounded runAuditRetention", () => {
   it("runDailyTableRetention trims to 500 chars (490 + '…[trimmed]') and excludes already-trimmed rows in WHERE", async () => {
+    // Default (taskRetentionDays=0) must NOT trim device_tasks
+    const defaultSqlQueries: string[] = [];
+    const defaultMockDb = {
+      execute: async (expr: unknown) => {
+        defaultSqlQueries.push(compileSql(expr).sql);
+        return [];
+      },
+    } as unknown as Db;
+    await runDailyTableRetention({
+      db: defaultMockDb,
+      settings: makeSettings(),
+      redis: () => null,
+    });
+    expect(defaultSqlQueries.some((q) => q.includes("UPDATE device_tasks"))).toBe(false);
+
+    // Explicit opt-in (taskDays=30) trims safely to 500 chars and excludes already-trimmed rows
     const sqlQueries: string[] = [];
     const mockDb = {
       execute: async (expr: unknown) => {
@@ -139,11 +155,13 @@ describe("1. P0 Retention jobs: device_tasks trim termination & bounded runAudit
       },
     } as unknown as Db;
 
-    await runDailyTableRetention({
-      db: mockDb,
-      settings: makeSettings(),
-      redis: () => null,
-    });
+    await runDailyTableRetention(
+      {
+        db: mockDb,
+        settings: makeSettings({ MEMENTO_TASK_RETENTION_DAYS: "30" }),
+        redis: () => null,
+      },
+    );
 
     const trimSql = sqlQueries.find((q) => q.includes("UPDATE device_tasks")) ?? "";
     expect(trimSql).toContain("left(t.stdout, 490) || '…[trimmed]'");

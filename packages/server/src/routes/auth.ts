@@ -20,7 +20,7 @@ import {
   noteTokenVersionBump,
   readCookieValue,
   requireFullAuth,
-  userFromToken,
+  userFromRefreshToken,
   type UserRow,
 } from "../auth/current-user";
 import { createAccessToken, createRefreshToken, createScopedTicket, type TokenScope } from "../auth/jwt";
@@ -519,7 +519,7 @@ authRoutes.post("/refresh", async (c) => {
   const rawRefresh = typeof body?.refresh_token === "string" ? body.refresh_token.trim() : "";
 
   if (rawRefresh) {
-    const user = await userFromToken(c, rawRefresh, { allowedScopes: ["refresh"] });
+    const user = await userFromRefreshToken(c, rawRefresh);
     if (user.status !== "active") throw new HttpError(403, "Account not active");
     const tokenVersion = normalizeTokenVersion(user.tokenVersion);
     const [token, nextRefresh] = await Promise.all([

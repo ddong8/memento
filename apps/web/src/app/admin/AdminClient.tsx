@@ -1297,6 +1297,9 @@ const SETTING_UNITS: Record<string, string> = {
   max_attachment_mb: "MB",
   media_cache_max_mb: "MB",
   plan_step_timeout_s: "s",
+  task_retention_days: "d",
+  doc_versions_retention_days: "d",
+  metrics_retention_days: "d",
 };
 
 function SystemSettingsTab({

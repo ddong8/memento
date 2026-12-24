@@ -166,6 +166,12 @@ const admin = {
     setting_relay_max_tunnels_desc: "单机远程盲隧道中继服务允许同时保持的最大连接数",
     setting_allow_public_registration_label: "允许公开自主注册",
     setting_allow_public_registration_desc: "开启后新用户无需邀请码即可注册账号（关闭则仅限邀请或管理员创建）",
+    setting_task_retention_days_label: "任务原始输出保留天数",
+    setting_task_retention_days_desc: "远程任务完整 stdout/stderr 与过程事件的保留天数（默认 0 为永久保留不裁剪，设 >= 7 才启用裁剪）",
+    setting_doc_versions_retention_days_label: "文档同步版本记录保留天数",
+    setting_doc_versions_retention_days_desc: "document_versions 同步元数据记录的保留天数（默认 0 为永久保留不删除；对话正文始终永久保存）",
+    setting_metrics_retention_days_label: "系统监控快照保留天数",
+    setting_metrics_retention_days_desc: "纯系统运行指标 metrics_snapshots 的保留天数（默认 30 天，设 0 为永久保留）",
     // Users — row actions
     userRole: "角色",
     userStatus: "状态",

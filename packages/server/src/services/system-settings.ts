@@ -25,7 +25,10 @@ export type SystemSettingKey =
   | "plan_step_timeout_s"
   | "media_cache_max_mb"
   | "relay_max_tunnels"
-  | "allow_public_registration";
+  | "allow_public_registration"
+  | "task_retention_days"
+  | "doc_versions_retention_days"
+  | "metrics_retention_days";
 
 export interface RuntimeSystemSettings {
   max_attachment_mb: number;
@@ -35,6 +38,9 @@ export interface RuntimeSystemSettings {
   media_cache_max_mb: number;
   relay_max_tunnels: number;
   allow_public_registration: boolean;
+  task_retention_days: number;
+  doc_versions_retention_days: number;
+  metrics_retention_days: number;
 }
 
 export interface SystemSettingItem {
@@ -88,6 +94,9 @@ export type SystemSettingSpec =
       | "plan_step_timeout_s"
       | "media_cache_max_mb"
       | "relay_max_tunnels"
+      | "task_retention_days"
+      | "doc_versions_retention_days"
+      | "metrics_retention_days"
     >
   | BooleanSettingSpec<"allow_public_registration">;
 
@@ -188,6 +197,45 @@ export const SYSTEM_SETTINGS_SPECS: readonly SystemSettingSpec[] = [
       if (typeof explicit === "boolean") return explicit;
       return typeof s?.registrationMode === "string" ? s.registrationMode === "open" : true;
     },
+  },
+  {
+    key: "task_retention_days",
+    type: "number",
+    integer: true,
+    min: 0,
+    max: 3650,
+    label: "任务原始输出保留天数",
+    description: "远程任务完整输出与过程事件的保留天数（默认 0 为永久保留、不裁剪；设 >= 7 天后才裁剪超期旧任务）。",
+    defaultValue: (s) =>
+      typeof s?.taskRetentionDays === "number" && Number.isFinite(s.taskRetentionDays)
+        ? clampInt(s.taskRetentionDays, 0, 3650)
+        : 0,
+  },
+  {
+    key: "doc_versions_retention_days",
+    type: "number",
+    integer: true,
+    min: 0,
+    max: 3650,
+    label: "文档同步版本记录保留天数",
+    description: "document_versions 同步元数据记录的保留天数（默认 0 为永久保留、不删除；正文对话始终永久保存）。",
+    defaultValue: (s) =>
+      typeof s?.docVersionsRetentionDays === "number" && Number.isFinite(s.docVersionsRetentionDays)
+        ? clampInt(s.docVersionsRetentionDays, 0, 3650)
+        : 0,
+  },
+  {
+    key: "metrics_retention_days",
+    type: "number",
+    integer: true,
+    min: 0,
+    max: 3650,
+    label: "系统监控快照保留天数",
+    description: "纯系统运行指标 metrics_snapshots 的保留天数（默认 30 天，设 0 为永久保留）。",
+    defaultValue: (s) =>
+      typeof s?.metricsRetentionDays === "number" && Number.isFinite(s.metricsRetentionDays)
+        ? clampInt(s.metricsRetentionDays, 0, 3650)
+        : 30,
   },
 ] as const;
 

@@ -128,8 +128,11 @@ export async function pruneOldDocumentVersions(
   },
 ): Promise<{ deleted: number; batches: number; keep_per_doc: number; retention_days: number; limit: number }> {
   const keepPerDoc = Math.max(1, Math.trunc(opts?.keepPerDoc ?? DOC_VERSIONS_KEEP_PER_DOC));
-  const retentionDays = Math.max(1, Math.trunc(opts?.retentionDays ?? DOC_VERSIONS_RETENTION_DAYS));
   const limit = Math.max(1, Math.min(50_000, Math.trunc(opts?.limit ?? DOC_VERSIONS_PRUNE_LIMIT)));
+  if (opts?.retentionDays !== undefined && opts.retentionDays <= 0) {
+    return { deleted: 0, batches: 0, keep_per_doc: keepPerDoc, retention_days: 0, limit };
+  }
+  const retentionDays = Math.max(1, Math.trunc(opts?.retentionDays ?? DOC_VERSIONS_RETENTION_DAYS));
   const maxBatches = Math.max(1, Math.min(100, Math.trunc(opts?.maxBatches ?? DOC_VERSIONS_MAX_BATCHES)));
 
   let totalDeleted = 0;
@@ -178,8 +181,11 @@ export async function pruneOldDocumentVersions(
   };
 }
 
-// 24) daily-table-retention (35 4 * * *) — trims heavy blobs on >30d terminal device_tasks,
-// prunes >20 and >30d document_versions (bounded to 5000 rows/run), and removes >30d metrics_snapshots rows.
+// 24) daily-table-retention (35 4 * * *) — user conversation & task records are permanent assets:
+// `device_tasks` and `document_versions` default to 0 (keep forever, never trimmed/deleted unless an admin
+// explicitly opts in via MEMENTO_TASK_RETENTION_DAYS / MEMENTO_DOC_VERSIONS_RETENTION_DAYS or Admin System Settings).
+// Pure operational telemetry (`metrics_snapshots`) defaults to 30 days and can also be disabled with 0 or
+// MEMENTO_TABLE_RETENTION_ENABLED=false.
 export async function runDailyTableRetention(
   deps: SchedulerDeps,
   opts?: {
@@ -193,11 +199,22 @@ export async function runDailyTableRetention(
     metricsBatchSize?: number;
     maxBatches?: number;
   },
-): Promise<{ tasks_trimmed: number; document_versions_deleted: number; metrics_snapshots_deleted: number }> {
-  const taskDays = Math.max(7, opts?.taskDays ?? 30);
-  const versionKeepPerDoc = Math.max(1, opts?.versionKeepPerDoc ?? DOC_VERSIONS_KEEP_PER_DOC);
-  const versionDays = Math.max(1, opts?.versionDays ?? DOC_VERSIONS_RETENTION_DAYS);
-  const metricsDays = Math.max(7, opts?.metricsDays ?? 30);
+): Promise<{ tasks_trimmed: number; document_versions_deleted: number; metrics_snapshots_deleted: number; skipped?: boolean }> {
+  const hasExplicitOptOverride =
+    opts?.taskDays !== undefined || opts?.versionDays !== undefined || opts?.metricsDays !== undefined;
+  if (deps.settings?.tableRetentionEnabled === false && !hasExplicitOptOverride) {
+    return { tasks_trimmed: 0, document_versions_deleted: 0, metrics_snapshots_deleted: 0, skipped: true };
+  }
+
+  const runtimeCfg = await getRuntimeSystemSettings(deps.db, deps.settings, deps.redis?.() ?? null);
+  const rawTaskDays = opts?.taskDays !== undefined ? opts.taskDays : runtimeCfg.task_retention_days;
+  const rawVersionDays = opts?.versionDays !== undefined ? opts.versionDays : runtimeCfg.doc_versions_retention_days;
+  const rawMetricsDays = opts?.metricsDays !== undefined ? opts.metricsDays : runtimeCfg.metrics_retention_days;
+
+  const taskDays = rawTaskDays > 0 ? Math.max(7, Math.trunc(rawTaskDays)) : 0;
+  const versionKeepPerDoc = Math.max(1, Math.trunc(opts?.versionKeepPerDoc ?? deps.settings?.docVersionsKeepPerDoc ?? DOC_VERSIONS_KEEP_PER_DOC));
+  const versionDays = rawVersionDays > 0 ? Math.max(1, Math.trunc(rawVersionDays)) : 0;
+  const metricsDays = rawMetricsDays > 0 ? Math.max(7, Math.trunc(rawMetricsDays)) : 0;
   const taskBatchSize = Math.max(10, opts?.taskBatchSize ?? 200);
   const metricsBatchSize = Math.max(10, opts?.metricsBatchSize ?? 1000);
   const maxBatches = Math.max(1, opts?.maxBatches ?? 10);
@@ -208,63 +225,69 @@ export async function runDailyTableRetention(
   );
 
   const nowMs = Date.now();
-  const taskCutoffIso = new Date(nowMs - taskDays * 86400_000).toISOString();
-  const metricsCutoffIso = new Date(nowMs - metricsDays * 86400_000).toISOString();
-
   let tasksTrimmed = 0;
-  for (let i = 0; i < maxBatches; i++) {
-    const trimmed = (await deps.db.execute(sql`
-      WITH doomed AS (
-        SELECT id FROM device_tasks
-        WHERE (status IN ('succeeded', 'failed', 'timeout', 'cancelled') OR (status = 'still_running' AND finished_at IS NOT NULL))
-          AND coalesce(finished_at, created_at) < ${taskCutoffIso}::timestamptz
-          AND (
-            jsonb_array_length(coalesce(events, '[]'::jsonb)) > 0
-            OR (length(coalesce(stdout, '')) > 500 AND right(coalesce(stdout, ''), 10) <> '…[trimmed]')
-            OR (length(coalesce(stderr, '')) > 500 AND right(coalesce(stderr, ''), 10) <> '…[trimmed]')
-            OR (payload ? 'system_prompt_append')
-          )
-        LIMIT ${taskBatchSize}
-      )
-      UPDATE device_tasks t
-      SET
-        events = '[]'::jsonb,
-        stdout = CASE WHEN length(coalesce(t.stdout, '')) > 500 AND right(coalesce(t.stdout, ''), 10) <> '…[trimmed]' THEN left(t.stdout, 490) || '…[trimmed]' ELSE t.stdout END,
-        stderr = CASE WHEN length(coalesce(t.stderr, '')) > 500 AND right(coalesce(t.stderr, ''), 10) <> '…[trimmed]' THEN left(t.stderr, 490) || '…[trimmed]' ELSE t.stderr END,
-        payload = CASE WHEN t.payload ? 'system_prompt_append' THEN t.payload - 'system_prompt_append' ELSE t.payload END
-      FROM doomed
-      WHERE t.id = doomed.id
-      RETURNING t.id
-    `)) as unknown as { id: string }[];
-    const count = Array.isArray(trimmed) ? trimmed.length : 0;
-    tasksTrimmed += count;
-    if (count < taskBatchSize) break;
+  if (taskDays > 0) {
+    const taskCutoffIso = new Date(nowMs - taskDays * 86400_000).toISOString();
+    for (let i = 0; i < maxBatches; i++) {
+      const trimmed = (await deps.db.execute(sql`
+        WITH doomed AS (
+          SELECT id FROM device_tasks
+          WHERE (status IN ('succeeded', 'failed', 'timeout', 'cancelled') OR (status = 'still_running' AND finished_at IS NOT NULL))
+            AND coalesce(finished_at, created_at) < ${taskCutoffIso}::timestamptz
+            AND (
+              jsonb_array_length(coalesce(events, '[]'::jsonb)) > 0
+              OR (length(coalesce(stdout, '')) > 500 AND right(coalesce(stdout, ''), 10) <> '…[trimmed]')
+              OR (length(coalesce(stderr, '')) > 500 AND right(coalesce(stderr, ''), 10) <> '…[trimmed]')
+              OR (payload ? 'system_prompt_append')
+            )
+          LIMIT ${taskBatchSize}
+        )
+        UPDATE device_tasks t
+        SET
+          events = '[]'::jsonb,
+          stdout = CASE WHEN length(coalesce(t.stdout, '')) > 500 AND right(coalesce(t.stdout, ''), 10) <> '…[trimmed]' THEN left(t.stdout, 490) || '…[trimmed]' ELSE t.stdout END,
+          stderr = CASE WHEN length(coalesce(t.stderr, '')) > 500 AND right(coalesce(t.stderr, ''), 10) <> '…[trimmed]' THEN left(t.stderr, 490) || '…[trimmed]' ELSE t.stderr END,
+          payload = CASE WHEN t.payload ? 'system_prompt_append' THEN t.payload - 'system_prompt_append' ELSE t.payload END
+        FROM doomed
+        WHERE t.id = doomed.id
+        RETURNING t.id
+      `)) as unknown as { id: string }[];
+      const count = Array.isArray(trimmed) ? trimmed.length : 0;
+      tasksTrimmed += count;
+      if (count < taskBatchSize) break;
+    }
   }
 
-  const prunedVersions = await pruneOldDocumentVersions(deps, {
-    keepPerDoc: versionKeepPerDoc,
-    retentionDays: versionDays,
-    limit: opts?.versionBatchSize ?? versionLimit,
-    maxBatches: opts?.maxBatches ?? DOC_VERSIONS_MAX_BATCHES,
-  });
-  const docVersionsDeleted = prunedVersions.deleted;
+  let docVersionsDeleted = 0;
+  if (versionDays > 0) {
+    const prunedVersions = await pruneOldDocumentVersions(deps, {
+      keepPerDoc: versionKeepPerDoc,
+      retentionDays: versionDays,
+      limit: opts?.versionBatchSize ?? versionLimit,
+      maxBatches: opts?.maxBatches ?? DOC_VERSIONS_MAX_BATCHES,
+    });
+    docVersionsDeleted = prunedVersions.deleted;
+  }
 
   let metricsSnapshotsDeleted = 0;
-  for (let i = 0; i < maxBatches; i++) {
-    const deleted = (await deps.db.execute(sql`
-      WITH doomed AS (
-        SELECT id FROM metrics_snapshots
-        WHERE captured_at < ${metricsCutoffIso}::timestamptz
-        LIMIT ${metricsBatchSize}
-      )
-      DELETE FROM metrics_snapshots ms
-      USING doomed
-      WHERE ms.id = doomed.id
-      RETURNING ms.id
-    `)) as unknown as { id: string }[];
-    const count = Array.isArray(deleted) ? deleted.length : 0;
-    metricsSnapshotsDeleted += count;
-    if (count < metricsBatchSize) break;
+  if (metricsDays > 0) {
+    const metricsCutoffIso = new Date(nowMs - metricsDays * 86400_000).toISOString();
+    for (let i = 0; i < maxBatches; i++) {
+      const deleted = (await deps.db.execute(sql`
+        WITH doomed AS (
+          SELECT id FROM metrics_snapshots
+          WHERE captured_at < ${metricsCutoffIso}::timestamptz
+          LIMIT ${metricsBatchSize}
+        )
+        DELETE FROM metrics_snapshots ms
+        USING doomed
+        WHERE ms.id = doomed.id
+        RETURNING ms.id
+      `)) as unknown as { id: string }[];
+      const count = Array.isArray(deleted) ? deleted.length : 0;
+      metricsSnapshotsDeleted += count;
+      if (count < metricsBatchSize) break;
+    }
   }
 
   return {

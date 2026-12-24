@@ -18,7 +18,7 @@ import { logServerDiagIfUnexpected } from "../diag-log";
 import { HttpError, normalizeUuid, requiredHeader } from "../http";
 import { cluster, PREFIX } from "../services/cluster";
 import { safeEqual } from "../utils/common";
-import { decodeToken } from "./jwt";
+import { decodeRefreshToken, decodeToken } from "./jwt";
 
 export type UserRow = typeof users.$inferSelect;
 
@@ -330,7 +330,10 @@ export async function userFromToken(
     return cachedAuth.user;
   }
   const { settings, db } = c.var.deps;
-  const payload = await decodeToken(token, settings.secretKey, settings.algorithm);
+  const useRefreshVerifier = allowedScopes.length === 1 && allowedScopes[0] === "refresh";
+  const payload = useRefreshVerifier
+    ? await decodeRefreshToken(token, settings.secretKey, settings.algorithm)
+    : await decodeToken(token, settings.secretKey, settings.algorithm);
   const scope = resolveTokenScope(payload.scope);
   if (!allowedScopes.includes(scope)) {
     throw new HttpError(401, "Token scope is not permitted for this endpoint");
@@ -362,6 +365,10 @@ export async function userFromToken(
   c.set("tokenScope", scope);
   c.set("authCache", { token, user: hydrated, scope });
   return hydrated;
+}
+
+export async function userFromRefreshToken(c: Context<AppEnv>, token: string): Promise<UserRow> {
+  return userFromToken(c, token, { allowedScopes: ["refresh"] });
 }
 
 export function requireFullAuth(c: Context<AppEnv>): void {

@@ -1,9 +1,9 @@
-version: 1.0.264
+version: 1.0.265
 files:
-  - url: Memento-1.0.264-linux-x86_64.AppImage
-    sha512: YZV52ttj6BLGhf0cuyb31zhy8kwW5Pp373GwS3TpEOLdq336ZhtZIldid5Bt8ufripCtl4tmkYaOUGe9sRSM2Q==
-    size: 167000754
-    blockMapSize: 174790
-path: Memento-1.0.264-linux-x86_64.AppImage
-sha512: YZV52ttj6BLGhf0cuyb31zhy8kwW5Pp373GwS3TpEOLdq336ZhtZIldid5Bt8ufripCtl4tmkYaOUGe9sRSM2Q==
-releaseDate: '2026-12-24T09:52:04.328Z'
+  - url: Memento-1.0.265-linux-x86_64.AppImage
+    sha512: 8VX038zgIXrsVFOXNbQLMJjiLyd2c4LQOisUI8gaL53HapYrU3DHuiCVrcyVVPQS352WSrDFritKiDNPq5bYwQ==
+    size: 167025390
+    blockMapSize: 174850
+path: Memento-1.0.265-linux-x86_64.AppImage
+sha512: 8VX038zgIXrsVFOXNbQLMJjiLyd2c4LQOisUI8gaL53HapYrU3DHuiCVrcyVVPQS352WSrDFritKiDNPq5bYwQ==
+releaseDate: '2026-12-24T12:41:54.113Z'

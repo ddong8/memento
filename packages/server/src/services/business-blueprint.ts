@@ -1,5 +1,5 @@
 // BUSINESS_BLUEPRINT.md parser, rule coverage, resolution & generation dispatch (server/server/services/business_blueprint.py).
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { and, desc, eq, inArray, isNotNull, or, type SQL } from "drizzle-orm";
 import type { Redis } from "ioredis";
@@ -11,6 +11,7 @@ import { deviceTasks, documents, machines, projects } from "../db/pulled/schema"
 import { assertRemoteExec } from "../http";
 import * as aiHealth from "./ai-health";
 import { businessBlueprintPath, codeBlueprintPath, pickFreshest } from "./blueprint-pick";
+import { cluster, PREFIX as CLUSTER_PREFIX } from "./cluster";
 import { deliverTask } from "./device-dispatch";
 import { getPublishedProfileContent } from "./profile-read";
 import { normScopeName, splitProfileScopes } from "./profile-scopes";
@@ -25,6 +26,81 @@ const FIELD_RE = /^\s*[-*]\s*(来源|说明|定义)\s*[:：]\s*(.*)$/;
 const SUMMARY_RE = /规则\s*(\d+)（✅\s*(\d+)\s*·\s*⚠️\s*(\d+)\s*·\s*❌\s*(\d+)）\s*·\s*流程\s*(\d+)\s*·\s*术语\s*(\d+)\s*·\s*状态\s*(\d+)/;
 const CHECK_START = "<!-- memento:business-check:start";
 const NOISE_RE = /[\s，。、；：:;,.!?！？「」『』“”"'`（）()【】[\]<>《》\-—_/\\|*#]+/g;
+
+// Short bounded L1 cache keyed WeakMap<Db> -> Map<cacheKey, entry> so repeated blueprint lookups
+// across project overview / detail / auto-gen avoid decompressing TOAST `documents.content` ~180k times.
+// Fresh mock Dbs in unit tests are automatically isolated; ingest-service broadcasts instant cross-replica bust.
+const BLUEPRINT_L1_TTL_MS = 30_000;
+const BLUEPRINT_L1_MAX = 256;
+const BLUEPRINT_BUST_CHANNEL = `${CLUSTER_PREFIX}blueprint-copy-bust`;
+
+type BlueprintCacheMap = Map<string, { value: unknown; expiresAt: number }>;
+let blueprintL1ByDb = new WeakMap<object, BlueprintCacheMap>();
+
+export function invalidateBlueprintCopyCache(opts?: { broadcast?: boolean }): void {
+  blueprintL1ByDb = new WeakMap();
+  if (opts?.broadcast !== false) {
+    cluster.publish(BLUEPRINT_BUST_CHANNEL, { origin: cluster.podId });
+  }
+}
+
+cluster.on(BLUEPRINT_BUST_CHANNEL, (_ch, msg) => {
+  if (typeof msg.origin === "string" && msg.origin === cluster.podId) return;
+  blueprintL1ByDb = new WeakMap();
+});
+
+function blueprintL1Key(
+  kind: "biz" | "code",
+  project: Pick<typeof projects.$inferSelect, "id" | "title" | "slug">,
+  mids: string[] | null,
+  preferMachine?: string | null,
+): string {
+  const midsSig =
+    mids === null
+      ? "*"
+      : mids.length <= 6
+        ? [...mids].sort().join(",")
+        : createHash("sha1").update([...mids].sort().join(",")).digest("hex").slice(0, 12);
+  return `${kind}:${project.id}:${project.title || ""}:${project.slug || ""}:${midsSig}:${preferMachine || ""}`;
+}
+
+function readBlueprintL1<T>(db: Db, key: string): { hit: true; value: T } | { hit: false } {
+  if (!db || typeof db !== "object") return { hit: false };
+  const map = blueprintL1ByDb.get(db as unknown as object);
+  if (!map) return { hit: false };
+  const entry = map.get(key);
+  if (!entry) return { hit: false };
+  if (entry.expiresAt <= Date.now()) {
+    map.delete(key);
+    return { hit: false };
+  }
+  map.delete(key);
+  map.set(key, entry);
+  return { hit: true, value: entry.value as T };
+}
+
+function writeBlueprintL1(db: Db, key: string, value: unknown): void {
+  if (!db || typeof db !== "object") return;
+  const dbKey = db as unknown as object;
+  let map = blueprintL1ByDb.get(dbKey);
+  if (!map) {
+    map = new Map();
+    blueprintL1ByDb.set(dbKey, map);
+  }
+  const now = Date.now();
+  map.delete(key);
+  if (map.size >= BLUEPRINT_L1_MAX) {
+    for (const [k, e] of map) {
+      if (e.expiresAt <= now) map.delete(k);
+    }
+    while (map.size >= BLUEPRINT_L1_MAX) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
+  map.set(key, { value, expiresAt: now + BLUEPRINT_L1_TTL_MS });
+}
 
 export interface BusinessEntry {
   id: string;
@@ -129,6 +205,10 @@ export async function resolveBusinessBlueprint(
   mids: string[] | null,
   preferMachine?: string | null,
 ): Promise<[string, string | null] | null> {
+  const cacheKey = blueprintL1Key("biz", project, mids, preferMachine);
+  const cached = readBlueprintL1<[string, string | null] | null>(db, cacheKey);
+  if (cached.hit) return cached.value;
+
   const conds: SQL[] = [eq(documents.projectId, project.id)];
   for (const key of [project.title, project.slug]) {
     if (key) {
@@ -150,13 +230,19 @@ export async function resolveBusinessBlueprint(
       .orderBy(desc(documents.syncedAt))
       .limit(20)
   ).filter((r) => Boolean(r.content));
-  if (!rows.length) return null;
-  if (preferMachine) {
-    const same = rows.find((r) => r.machineId === preferMachine);
-    if (same) return [same.content!, same.machineId];
+  let result: [string, string | null] | null = null;
+  if (rows.length) {
+    if (preferMachine) {
+      const same = rows.find((r) => r.machineId === preferMachine);
+      if (same) result = [same.content!, same.machineId];
+    }
+    if (!result) {
+      const own = rows.find((r) => r.projectId === project.id) ?? rows[0]!;
+      result = [own.content!, own.machineId];
+    }
   }
-  const own = rows.find((r) => r.projectId === project.id) ?? rows[0]!;
-  return [own.content!, own.machineId];
+  writeBlueprintL1(db, cacheKey, result);
+  return result;
 }
 
 export async function projectRules(
@@ -198,6 +284,10 @@ export async function codebaseBlueprintCopy(
   project: Pick<typeof projects.$inferSelect, "id" | "title" | "slug">,
   mids: string[] | null,
 ): Promise<[string, string | null, Record<string, unknown>] | null> {
+  const cacheKey = blueprintL1Key("code", project, mids);
+  const cached = readBlueprintL1<[string, string | null, Record<string, unknown>] | null>(db, cacheKey);
+  if (cached.hit) return cached.value;
+
   try {
     const conds: SQL[] = [eq(documents.projectId, project.id)];
     for (const key of [project.title, project.slug]) {
@@ -225,12 +315,15 @@ export async function codebaseBlueprintCopy(
     const best =
       pickFreshest(own, (r) => r.content, (r) => r.syncedAt) ??
       pickFreshest(rows, (r) => r.content, (r) => r.syncedAt);
+    let result: [string, string | null, Record<string, unknown>] | null = null;
     if (best?.content) {
       const md = best.metadata && typeof best.metadata === "object" && !Array.isArray(best.metadata)
         ? { ...(best.metadata as Record<string, unknown>) }
         : {};
-      return [best.content, best.machineId, md];
+      result = [best.content, best.machineId, md];
     }
+    writeBlueprintL1(db, cacheKey, result);
+    return result;
   } catch (diagErr) {
     logServerDiag("business-blueprint.codebaseBlueprintCopy.L232", diagErr);
   }
@@ -315,25 +408,34 @@ export async function autoGenerateBusinessBlueprints(deps: Deps, user: UserRow, 
   if (!deps.settings.remoteExec) return [];
   const proactive = user.proactiveSettings && typeof user.proactiveSettings === "object" ? (user.proactiveSettings as Record<string, unknown>) : {};
   if (proactive.blueprint_auto === false) return [];
-  const own = (await deps.db.select({ id: machines.id }).from(machines).where(eq(machines.userId, user.id))).map((m) => m.id);
+  const ownMachines = await deps.db.select().from(machines).where(eq(machines.userId, user.id));
+  const own = ownMachines.map((m) => m.id);
   if (!own.length) return [];
+  const machineById = new Map(ownMachines.map((m) => [m.id, m]));
   const rows = await deps.db
     .select({ pid: documents.projectId })
     .from(documents)
     .where(and(inArray(documents.machineId, own), isNotNull(documents.projectId), codeBlueprintPath(documents.relativePath)))
     .groupBy(documents.projectId);
-  const excluded = await excludedKeys(deps.db, user.id);
+  const pids = rows.map((r) => r.pid).filter((id): id is string => Boolean(id));
+  if (!pids.length) return [];
+  const [excluded, projectRows] = await Promise.all([
+    excludedKeys(deps.db, user.id),
+    deps.db.select().from(projects).where(inArray(projects.id, pids)),
+  ]);
+  const projectById = new Map(projectRows.map((p) => [p.id, p]));
   const sent: string[] = [];
-  for (const r of rows) {
-    if (sent.length >= limit || !r.pid) break;
-    const [project] = await deps.db.select().from(projects).where(eq(projects.id, r.pid)).limit(1);
+  for (const pid of pids) {
+    if (sent.length >= limit) break;
+    const project = projectById.get(pid);
     if (!project || matchAny(excluded, project.title)) continue;
     const rules = await projectRules(deps.db, deps.redis(), user, project);
+    if (!rules.length) continue;
     const existing = await resolveBusinessBlueprint(deps.db, project, own);
     if (!needsGeneration(existing ? existing[0] : null, rules)) continue;
     const code = await codebaseBlueprintCopy(deps.db, project, own);
     if (!code?.[1]) continue;
-    const [machine] = await deps.db.select().from(machines).where(eq(machines.id, code[1])).limit(1);
+    const machine = machineById.get(code[1]);
     if (!machine || !wsManager.isOnline(machine.collectorTokenHash || "")) continue;
     if (!(await aiHealth.claimAlert(deps.redis(), `business-blueprint-auto:${project.id}`, AUTO_EVERY_SECONDS))) continue;
     try {

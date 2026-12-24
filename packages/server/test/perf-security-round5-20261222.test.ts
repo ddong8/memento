@@ -361,7 +361,7 @@ describe("2. P0 MEMENTO_REMOTE_EXEC=0 gates & hardened mission approval", () => 
 // ============================================================================
 describe("3. P0 Migration 20261222_017_perf_indexes_and_hot_tuning & schema.sql parity", () => {
   it("declares all new concurrent indexes, partial index tightening, LZ4 columns, and autovacuum/fillfactor tuning in both migrate.ts and schema.sql", async () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe("20261224_019_documents_hot_fillfactor");
+    expect(CURRENT_SCHEMA_VERSION).toBe("20261224_020_pending_deltas_doc_created");
 
     const idxJoined = IDEMPOTENT_INDEXES.join("\n");
     const dropJoined = REDUNDANT_INDEX_DROPS.join("\n");

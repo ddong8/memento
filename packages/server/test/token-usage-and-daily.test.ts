@@ -437,7 +437,7 @@ describe("persistent token usage extraction & daily activity alignment", () => {
   });
 
   it("declares token_usage_events DDL, ON DELETE SET NULL FK, indexes, and token-usage-backfill job across migrate.ts & db/schema.sql", () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe("20261224_019_documents_hot_fillfactor");
+    expect(CURRENT_SCHEMA_VERSION).toBe("20261224_020_pending_deltas_doc_created");
     expect(IDEMPOTENT_TABLES.some((s) => s.includes("CREATE TABLE IF NOT EXISTS token_usage_events"))).toBe(true);
     expect(IDEMPOTENT_TABLES.some((s) => s.includes("document_id UUID REFERENCES documents(id) ON DELETE SET NULL"))).toBe(true);
 

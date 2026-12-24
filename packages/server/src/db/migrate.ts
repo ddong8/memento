@@ -10,7 +10,7 @@ import type postgres from "postgres";
 
 // Hex 0x6D656D656E746F == "memento" (same advisory lock key as legacy Python migrations.py)
 export const MIGRATION_LOCK_ID = "30792277001925743";
-export const CURRENT_SCHEMA_VERSION = "20261224_019_documents_hot_fillfactor";
+export const CURRENT_SCHEMA_VERSION = "20261224_020_pending_deltas_doc_created";
 export const ALTER_LOCK_TIMEOUT = "5s";
 
 /**
@@ -461,6 +461,7 @@ export const IDEMPOTENT_INDEXES: string[] = [
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_token_usage_user_time ON token_usage_events (user_id, occurred_at DESC)",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_token_usage_machine_time ON token_usage_events (machine_id, occurred_at DESC) WHERE machine_id IS NOT NULL",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_token_usage_doc ON token_usage_events (document_id) WHERE document_id IS NOT NULL",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_pending_deltas_doc_created ON document_pending_deltas (document_id, created_at)",
 ];
 
 // Verified duplicate / unused indexes safe to drop concurrently on existing databases:

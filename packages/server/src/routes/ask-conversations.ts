@@ -49,6 +49,54 @@ import { logServerDiagIfUnexpected } from "../diag-log";
 
 export const CHECKPOINT_CONFIG_KEY = "_ai_compact";
 
+const DOC_FALLBACK_TURNS_TTL_MS = 120_000;
+const DOC_FALLBACK_TURNS_MAX = 24;
+type DocFallbackEntry = {
+  turns: ReturnType<typeof sanitizeTurnsForResponse>;
+  convDev: string | null;
+  projTitle: string | null;
+  expiresAt: number;
+};
+const docFallbackTurnsByDb = new WeakMap<object, Map<string, DocFallbackEntry>>();
+
+function readDocFallbackCache(db: Db, key: string): DocFallbackEntry | null {
+  if (!db || typeof db !== "object") return null;
+  const map = docFallbackTurnsByDb.get(db as unknown as object);
+  if (!map) return null;
+  const hit = map.get(key);
+  if (!hit) return null;
+  if (hit.expiresAt <= Date.now()) {
+    map.delete(key);
+    return null;
+  }
+  map.delete(key);
+  map.set(key, hit);
+  return hit;
+}
+
+function writeDocFallbackCache(db: Db, key: string, entry: DocFallbackEntry): void {
+  if (!db || typeof db !== "object") return;
+  const dbKey = db as unknown as object;
+  let map = docFallbackTurnsByDb.get(dbKey);
+  if (!map) {
+    map = new Map();
+    docFallbackTurnsByDb.set(dbKey, map);
+  }
+  const now = Date.now();
+  map.delete(key);
+  if (map.size >= DOC_FALLBACK_TURNS_MAX) {
+    for (const [k, v] of map) {
+      if (v.expiresAt <= now) map.delete(k);
+    }
+    while (map.size >= DOC_FALLBACK_TURNS_MAX) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
+  map.set(key, entry);
+}
+
 const HANDOFF_MODES: Record<string, string> = {
   ai: "AI 编排",
   claude: "Claude Code",
@@ -637,29 +685,54 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
       }
     }
 
-    const [msgs, machRows, projTitle] = await Promise.all([
-      deps.db
-        .select({
-          lineNumber: conversationMessages.lineNumber,
-          role: conversationMessages.role,
-          messageType: conversationMessages.messageType,
-          content: conversationMessages.content,
-          metadata: conversationMessages.metadata,
-          timestamp: conversationMessages.timestamp,
-        })
-        .from(conversationMessages)
-        .where(eq(conversationMessages.documentId, doc.id))
-        .orderBy(asc(conversationMessages.lineNumber)),
-      doc.machineId
-        ? deps.db.select().from(machines).where(eq(machines.id, doc.machineId)).limit(1)
-        : Promise.resolve([]),
-      lookupProjectTitle(deps.db, doc.projectId),
-    ]);
+    const fallbackCacheKey = `${doc.id}:${doc.syncedAt ?? ""}`;
+    let cachedDoc = readDocFallbackCache(deps.db, fallbackCacheKey);
+    if (!cachedDoc) {
+      const [msgs, machRows, projTitle] = await Promise.all([
+        deps.db
+          .select({
+            lineNumber: conversationMessages.lineNumber,
+            role: conversationMessages.role,
+            messageType: conversationMessages.messageType,
+            content: conversationMessages.content,
+            metadata: conversationMessages.metadata,
+            timestamp: conversationMessages.timestamp,
+          })
+          .from(conversationMessages)
+          .where(eq(conversationMessages.documentId, doc.id))
+          .orderBy(asc(conversationMessages.lineNumber)),
+        doc.machineId
+          ? deps.db.select().from(machines).where(eq(machines.id, doc.machineId)).limit(1)
+          : Promise.resolve([]),
+        lookupProjectTitle(deps.db, doc.projectId),
+      ]);
+      const initTurns = sanitizeTurnsForResponse(messagesToTurns(msgs, doc.toolId || "agent"), deps.settings.secretKey);
+      const m = machRows[0];
+      const convDev: string | null = m ? m.collectorTokenHash || m.name : null;
+      cachedDoc = {
+        turns: initTurns,
+        convDev,
+        projTitle,
+        expiresAt: Date.now() + DOC_FALLBACK_TURNS_TTL_MS,
+      };
+      writeDocFallbackCache(deps.db, fallbackCacheKey, cachedDoc);
+    }
 
-    const initTurns = sanitizeTurnsForResponse(messagesToTurns(msgs, doc.toolId || "agent"), deps.settings.secretKey);
+    const initTurns = cachedDoc.turns;
+    const convDev = cachedDoc.convDev;
+    const projTitle = cachedDoc.projTitle;
+    const totalTurns = initTurns.length;
+    let pagedTurns = initTurns;
+    let respOffset = 0;
+    let hasMore = false;
+    if (limit > 0 || before !== null) {
+      const end = before !== null ? Math.min(before, totalTurns) : totalTurns;
+      const start = limit > 0 ? Math.max(0, end - limit) : 0;
+      pagedTurns = initTurns.slice(start, end);
+      respOffset = start;
+      hasMore = start > 0;
+    }
     const meta = (doc.metadata && typeof doc.metadata === "object" ? doc.metadata : {}) as Record<string, unknown>;
-    const m = machRows[0];
-    const convDev: string | null = m ? m.collectorTokenHash || m.name : null;
     const modeMap: Record<string, string> = {
       claude_code: "claude",
       codex: "codex",
@@ -682,10 +755,10 @@ askConversationRoutes.get("/conversations/:conv_id", async (c) => {
     return c.json({
       id: String(doc.id),
       title: doc.title || "历史会话",
-      turns: initTurns,
-      total_turns: initTurns.length,
-      has_more: false,
-      offset: 0,
+      turns: pagedTurns,
+      total_turns: totalTurns,
+      has_more: hasMore,
+      offset: respOffset,
       device_id: convDev,
       device_name: null,
       cwd: cfg.cwd || null,

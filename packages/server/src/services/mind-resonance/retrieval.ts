@@ -2,7 +2,7 @@
 // pitfalls, stubborn rules, project resolution, and online graph observations.
 import { randomUUID } from "node:crypto";
 
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
 import { cacheDeletePrefix, cacheGet, cacheSet } from "../../cache";
@@ -199,6 +199,42 @@ export function isNonEmptyGraphEntity(ent: {
 // pg_trgm extracts trigrams for unanchored `~*` only from contiguous runs of >= 3 word chars;
 // any shorter branch inside an alternation (`|`) disables idx_knowledge_entities_search_trgm and forces a full scan.
 const TRGM_SAFE_TERM_RE = /[\p{L}\p{N}]{3,}/u;
+const MAX_TRGM_TERMS = 8;
+const GRAPH_ENTITY_L1_TTL_MS = 30_000;
+const GRAPH_ENTITY_L1_MAX = 256;
+
+type GraphEntityResult = { name: string; type: string; summary: string; observations: string[]; relations: string[] };
+let graphEntityL1ByDb = new WeakMap<object, Map<string, { value: GraphEntityResult[]; expiresAt: number }>>();
+
+export function clearGraphEntityCacheForTests(): void {
+  graphEntityL1ByDb = new WeakMap();
+}
+
+function writeGraphEntityL1(db: Db, l1Key: string, out: GraphEntityResult[]): void {
+  if (!db || typeof db !== "object") return;
+  const dbKey = db as unknown as object;
+  let dbMap = graphEntityL1ByDb.get(dbKey);
+  if (!dbMap) {
+    dbMap = new Map();
+    graphEntityL1ByDb.set(dbKey, dbMap);
+  }
+  const now = Date.now();
+  dbMap.delete(l1Key);
+  if (dbMap.size >= GRAPH_ENTITY_L1_MAX) {
+    for (const [k, v] of dbMap) {
+      if (v.expiresAt <= now) dbMap.delete(k);
+    }
+    while (dbMap.size >= GRAPH_ENTITY_L1_MAX) {
+      const oldest = dbMap.keys().next().value;
+      if (oldest === undefined) break;
+      dbMap.delete(oldest);
+    }
+  }
+  dbMap.set(l1Key, {
+    value: out.map((e) => ({ ...e, observations: [...e.observations], relations: [...e.relations] })),
+    expiresAt: now + GRAPH_ENTITY_L1_TTL_MS,
+  });
+}
 
 export function splitGraphSearchTerms(
   terms: string[],
@@ -211,6 +247,11 @@ export function splitGraphSearchTerms(
   for (const t of raw) {
     if (TRGM_SAFE_TERM_RE.test(t)) trgmTerms.push(t);
     else shortTerms.push(t);
+  }
+  // Keep up to MAX_TRGM_TERMS longest/most specific terms to prevent 12-way GIN bitmap explosion.
+  if (trgmTerms.length > MAX_TRGM_TERMS) {
+    trgmTerms.sort((a, b) => b.length - a.length);
+    trgmTerms.length = MAX_TRGM_TERMS;
   }
   return { trgmTerms, shortTerms };
 }
@@ -229,9 +270,20 @@ export async function fetchGraphEntities(
   opts?: { query?: string; settings?: Settings },
 ) {
   const rk = rankTerms ?? terms;
-  const out: { name: string; type: string; summary: string; observations: string[]; relations: string[] }[] = [];
+  const out: GraphEntityResult[] = [];
   const { trgmTerms, shortTerms } = splitGraphSearchTerms(terms, targetProject);
   if (!trgmTerms.length && !shortTerms.length) return out;
+  const l1Key = `${user.id}:${limitEntities}:${targetProject || ""}:${trgmTerms.join("\0")}|${shortTerms.join("\0")}|${rk.slice(0, 8).join("\0")}`;
+  if (db && typeof db === "object") {
+    const dbMap = graphEntityL1ByDb.get(db as unknown as object);
+    const hit = dbMap?.get(l1Key);
+    if (hit && hit.expiresAt > Date.now()) {
+      dbMap!.delete(l1Key);
+      dbMap!.set(l1Key, hit);
+      return hit.value.map((e) => ({ ...e, observations: [...e.observations], relations: [...e.relations] }));
+    }
+    if (hit) dbMap?.delete(l1Key);
+  }
   try {
     const trgmPattern = trgmTerms.length ? trgmTerms.map(escapeRegex).join("|") : "";
     const shortNorms = [...new Set(shortTerms.map((t) => normName(t)).filter(Boolean))];
@@ -244,6 +296,7 @@ export async function fetchGraphEntities(
             .where(
               and(
                 eq(knowledgeEntities.userId, user.id),
+                isNull(knowledgeEntities.staleAt),
                 sql`(knowledge_entities.name || ' ' || coalesce(knowledge_entities.summary, '')) ~* ${trgmPattern}`,
               ),
             )
@@ -260,6 +313,7 @@ export async function fetchGraphEntities(
             .where(
               and(
                 eq(knowledgeEntities.userId, user.id),
+                isNull(knowledgeEntities.staleAt),
                 sql`regexp_replace(lower(${knowledgeEntities.name}), '[-_\\s]+', '', 'g') = ANY(${toPgTextArray(shortNorms)}::text[])`,
               ),
             )
@@ -317,7 +371,10 @@ export async function fetchGraphEntities(
 
     const candidateCap = Math.min(20, Math.max(limitEntities * 3, 12));
     const sortedEnts = [...entRows].sort((a, b) => affinity(b) - affinity(a)).slice(0, candidateCap);
-    if (!sortedEnts.length) return out;
+    if (!sortedEnts.length) {
+      writeGraphEntityL1(db, l1Key, out);
+      return out;
+    }
 
     const entIds = sortedEnts.map((e) => e.id);
     const obsMap = new Map<string, string[]>(entIds.map((id) => [id, []]));
@@ -423,6 +480,7 @@ export async function fetchGraphEntities(
         relations: e.relations,
       });
     }
+    writeGraphEntityL1(db, l1Key, out);
   } catch (err) {
     logServerDiagIfUnexpected("mindResonance.fetchGraphEntities", err);
   }

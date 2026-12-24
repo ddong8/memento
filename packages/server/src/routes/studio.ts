@@ -71,6 +71,11 @@ const computeAccountCache = new Map<string, ComputeAccountCacheEntry>();
 const computeAccountInflight = new Map<string, Promise<unknown>>();
 const computeAccountEpoch = new Map<string, number>();
 
+export const COMPUTE_STATUS_CACHE_TTL_MS = 10_000;
+export const COMPUTE_STATUS_STALE_TTL_MS = 60_000;
+const computeStatusCache = new Map<string, { data: unknown; freshUntil: number; staleUntil: number }>();
+const computeStatusInflight = new Map<string, Promise<unknown>>();
+
 function computeAccountCacheKey(userId: string, base: string): string {
   return `${userId}\0${base}`;
 }
@@ -302,6 +307,8 @@ async function invalidateComputeAccountCache(redis: Redis | null, userId: string
   const rKeys = computeAccountRedisKeys(userId, base);
   computeAccountCache.delete(key);
   computeAccountInflight.delete(key);
+  computeStatusCache.delete(key);
+  computeStatusInflight.delete(key);
   const localNext = bumpLocalComputeAccountEpoch(key);
   if (!redis) return;
   await Promise.allSettled([
@@ -321,6 +328,8 @@ export function clearComputeAccountCacheForTests(): void {
   computeAccountCache.clear();
   computeAccountInflight.clear();
   computeAccountEpoch.clear();
+  computeStatusCache.clear();
+  computeStatusInflight.clear();
 }
 
 export function getComputeAccountCacheSizeForTests(): number {
@@ -507,9 +516,56 @@ studioRoutes.get("/health", async (c) => {
   }
 });
 
+function fetchComputeStatus(key: string, base: string, token: string, trustedDefault: boolean): Promise<unknown> {
+  const existing = computeStatusInflight.get(key);
+  if (existing) return existing;
+  const reqPromise = (async () => {
+    const data = await proxyJson(base, token, "GET", "/api/studio/compute/status", { trustedDefault, timeoutSec: 15 });
+    const now = Date.now();
+    computeStatusCache.delete(key);
+    while (computeStatusCache.size >= COMPUTE_ACCOUNT_CACHE_MAX) {
+      const oldest = computeStatusCache.keys().next().value;
+      if (oldest === undefined) break;
+      computeStatusCache.delete(oldest);
+    }
+    computeStatusCache.set(key, {
+      data,
+      freshUntil: now + COMPUTE_STATUS_CACHE_TTL_MS,
+      staleUntil: now + COMPUTE_STATUS_STALE_TTL_MS,
+    });
+    return data;
+  })();
+  computeStatusInflight.set(key, reqPromise);
+  void reqPromise.then(
+    () => {
+      if (computeStatusInflight.get(key) === reqPromise) computeStatusInflight.delete(key);
+    },
+    () => {
+      if (computeStatusInflight.get(key) === reqPromise) computeStatusInflight.delete(key);
+    },
+  );
+  return reqPromise;
+}
+
 studioRoutes.get("/compute/status", async (c) => {
-  const { base, token, trustedDefault } = await requireStudio(c);
-  return c.json(await proxyJson(base, token, "GET", "/api/studio/compute/status", { trustedDefault, timeoutSec: 15 }));
+  const { user, base, token, trustedDefault } = await requireStudio(c);
+  const refresh = (c.req.query("refresh") ?? "").toLowerCase() === "true" || c.req.query("refresh") === "1";
+  const key = computeAccountCacheKey(user.id, base);
+  if (!refresh) {
+    const hit = computeStatusCache.get(key);
+    const now = Date.now();
+    if (hit) {
+      if (hit.freshUntil > now) return c.json(hit.data);
+      if (hit.staleUntil > now) {
+        void fetchComputeStatus(key, base, token, trustedDefault).catch((err) => {
+          logServerDiagIfUnexpected("studio.computeStatus.swrRefresh", err);
+        });
+        return c.json(hit.data);
+      }
+      computeStatusCache.delete(key);
+    }
+  }
+  return c.json(await fetchComputeStatus(key, base, token, trustedDefault));
 });
 
 studioRoutes.get("/compute/account", async (c) => {

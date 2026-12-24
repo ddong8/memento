@@ -3,9 +3,6 @@
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { PreviewPanel } from "@/components/ask/PreviewPanel";
-import { PullRequestsPanel } from "@/components/ask/PullRequestsPanel";
-import { WorkspaceFilesPanel } from "@/components/ask/WorkspaceFilesPanel";
 import { Icon } from "@/components/aurora/Icon";
 import { Btn, Skeleton } from "@/components/aurora/primitives";
 import { CustomSelect } from "@/components/ui/CustomSelect";
@@ -26,8 +23,17 @@ import { buildSplitRows } from "./git-diff/utils";
 
 export { buildSplitRows };
 
-// xterm.js only loads when the terminal tab is opened
+// Secondary tabs (xterm.js, Markdown PR reviews, live preview & workspace file tree) load only when opened
 const TerminalPanel = dynamic(() => import("@/components/ask/TerminalPanel").then((m) => m.TerminalPanel), { ssr: false });
+const PullRequestsPanel = dynamic(
+  () => import("@/components/ask/PullRequestsPanel").then((m) => m.PullRequestsPanel),
+  { ssr: false },
+);
+const PreviewPanel = dynamic(() => import("@/components/ask/PreviewPanel").then((m) => m.PreviewPanel), { ssr: false });
+const WorkspaceFilesPanel = dynamic(
+  () => import("@/components/ask/WorkspaceFilesPanel").then((m) => m.WorkspaceFilesPanel),
+  { ssr: false },
+);
 
 export function GitDiffDrawer({
   open,

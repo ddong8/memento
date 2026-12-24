@@ -2166,6 +2166,13 @@ CREATE INDEX idx_pending_deltas_doc ON public.document_pending_deltas USING btre
 
 
 --
+-- Name: idx_pending_deltas_doc_created; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_pending_deltas_doc_created ON public.document_pending_deltas USING btree (document_id, created_at);
+
+
+--
 -- Name: idx_relation_source; Type: INDEX; Schema: public; Owner: -
 --
 

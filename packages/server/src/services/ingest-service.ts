@@ -24,6 +24,7 @@ import type { Db } from "../db/client";
 import { conversationMessages, documents, documentVersions, projects, syncState, tools } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
 import { pgMs } from "../pytime";
+import { invalidateBlueprintCopyCache } from "./business-blueprint";
 import { sessionActivity } from "./claude-session";
 import * as contentStaging from "./content-staging";
 import { jsonSessionMessagesToStore, messagesToStore, type StoredMessage } from "./conversation-parser";
@@ -1340,6 +1341,7 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
       );
     }
     if (["CODE_BLUEPRINT.md", "PROJECT_BLUEPRINT.md", "BUSINESS_BLUEPRINT.md"].some((f) => relativePath.endsWith(f))) {
+      invalidateBlueprintCopyCache();
       prefixes.push(
         projectBlueprintPrefix(userId),
         projectConvPrefix(userId),

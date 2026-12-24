@@ -1,7 +1,7 @@
 // /api/profile: resident profile review/publish, device injection, avatar, blueprints & account deletion
 // (server/server/api/profile.py).
 import { createHash, createPrivateKey, randomUUID, sign } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -147,7 +147,7 @@ function wantsLegacyGenerator(collectorVersion: string | null | undefined): bool
   return false;
 }
 
-function getBlueprintGeneratorBundle(legacy = false): { version: number; hash: string; sha256: string; content: string } | null {
+async function getBlueprintGeneratorBundle(legacy = false): Promise<{ version: number; hash: string; sha256: string; content: string } | null> {
   const name = legacy ? `legacy/${LEGACY_GENERATOR}` : "project_blueprint.mjs";
   const here = dirname(fileURLToPath(import.meta.url));
   const candidates = [
@@ -157,13 +157,27 @@ function getBlueprintGeneratorBundle(legacy = false): { version: number; hash: s
     resolve("/app/scripts", name),
   ];
   if (!legacy) candidates.push(resolve(homedir(), ".memento/scripts/project_blueprint.mjs"));
-  const found = candidates.find((p) => existsSync(p));
+  let found: string | null = null;
+  let mtime = 0;
+  for (const p of candidates) {
+    try {
+      const st = await stat(p);
+      if (st.isFile()) {
+        found = p;
+        mtime = st.mtimeMs;
+        break;
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+        logServerDiagIfUnexpected("profile.getBlueprintGeneratorBundle.stat", err, { path: p });
+      }
+    }
+  }
   if (!found) return null;
   try {
-    const mtime = statSync(found).mtimeMs;
     const hit = bpGeneratorCache.get(found);
     if (hit && hit[0] === mtime) return hit[1];
-    const content = readFileSync(found, "utf8");
+    const content = await readFile(found, "utf8");
     const sha256 = createHash("sha256").update(content, "utf8").digest("hex");
     const hash = sha256.slice(0, 16);
     const vm = BP_GENERATOR_VERSION_RE.exec(content);
@@ -260,7 +274,7 @@ profileRoutes.get("/blueprint", async (c) => {
 profileRoutes.get("/blueprint-generator", async (c) => {
   await verifyCollectorToken(c);
   const ver = c.req.header("x-collector-version") ?? null;
-  const bundle = getBlueprintGeneratorBundle(wantsLegacyGenerator(ver));
+  const bundle = await getBlueprintGeneratorBundle(wantsLegacyGenerator(ver));
   if (!bundle) throw new HttpError(404, "Blueprint generator not found on server");
   const signingKey = c.var.deps.settings.blueprintSigningKey || process.env.MEMENTO_BLUEPRINT_SIGNING_KEY || "";
   const signature = signBlueprintContent(bundle.content, signingKey);
@@ -306,7 +320,7 @@ profileRoutes.get("/injection", async (c) => {
     const content = renderDeviceProfile(published.content, machine.name, projsHere, pits);
     block = renderProfileBlock(published.version ?? 0, content);
   }
-  const bpBundle = getBlueprintGeneratorBundle(legacyBp);
+  const bpBundle = await getBlueprintGeneratorBundle(legacyBp);
   const res = {
     version: published ? published.version : null,
     block,

@@ -26,12 +26,15 @@ const localStagedDocs = new Set<string>();
 let localStagedOverflow = false;
 let localStagedBootstrapped = false;
 let redisReadyVerifiedAt = 0;
+let lastMergeDueDbSweepAt = 0;
+const MERGE_DUE_SAFETY_SWEEP_MS = 5 * 60_000;
 
 export function resetStagingHintForTests(): void {
   localStagedDocs.clear();
   localStagedOverflow = false;
   localStagedBootstrapped = false;
   redisReadyVerifiedAt = 0;
+  lastMergeDueDbSweepAt = 0;
 }
 
 function trackLocalStaged(docId: string): void {
@@ -373,12 +376,32 @@ export async function mergeDue(db: Db, budgetSeconds = 50, redis?: Redis | null)
   const lock = await cluster.mutex("content-staging:merge-due", Math.max(60, budgetSeconds + 15));
   if (!lock) return { ...stats, busy: true };
   try {
+    // Fast-path: when Redis tracks staged doc IDs and reports an empty set within the 5-minute DB safety sweep window,
+    // skip the periodic GROUP BY scan entirely (0 DB queries when idle; still sweeps DB every 5 minutes as a crash-safe backstop).
+    const nowMs = Date.now();
+    if (
+      redis &&
+      typeof redis.scard === "function" &&
+      lastMergeDueDbSweepAt > 0 &&
+      nowMs - lastMergeDueDbSweepAt < MERGE_DUE_SAFETY_SWEEP_MS &&
+      (await ensureRedisStagingBootstrapped(db, redis))
+    ) {
+      try {
+        const count = await redis.scard(STAGED_DOCS_REDIS_KEY);
+        if (count === 0) {
+          return { ...stats, skipped: true };
+        }
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("content-staging.mergeDue.scard", diagErr);
+      }
+    }
     const due = (await db.execute(sql`
       SELECT document_id FROM document_pending_deltas
       GROUP BY document_id
       HAVING max(created_at) <= now() - (${QUIET_SECONDS} * interval '1 second')
           OR min(created_at) <= now() - (${MAX_WAIT_SECONDS} * interval '1 second')
     `)) as unknown as { document_id: string }[];
+    lastMergeDueDbSweepAt = nowMs;
     for (const row of due) {
       if (performance.now() >= deadline) break;
       try {

@@ -841,6 +841,7 @@ export const documentPendingDeltas = pgTable("document_pending_deltas", {
 	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
 }, (table) => [
 	index("idx_pending_deltas_doc").using("btree", table.documentId.asc().nullsLast().op("int8_ops"), table.id.asc().nullsLast().op("int8_ops")),
+	index("idx_pending_deltas_doc_created").using("btree", table.documentId.asc().nullsLast().op("uuid_ops"), table.createdAt.asc().nullsLast().op("timestamptz_ops")),
 	foreignKey({
 			columns: [table.documentId],
 			foreignColumns: [documents.id],

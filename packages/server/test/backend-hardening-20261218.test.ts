@@ -763,7 +763,7 @@ describe("Task 5: Table retention, migration lock_timeout, CONCURRENTLY & redund
 
   it("migrate.ts uses 5s lock_timeout, CONCURRENTLY on all indexes, drops 8 redundant indexes including summary/name/obs_content trgm, and keeps idx_doc_versions_doc_synced & idx_documents_title_trgm", async () => {
     expect(ALTER_LOCK_TIMEOUT).toBe("5s");
-    expect(CURRENT_SCHEMA_VERSION).toBe("20261224_019_documents_hot_fillfactor");
+    expect(CURRENT_SCHEMA_VERSION).toBe("20261224_020_pending_deltas_doc_created");
     expect(IDEMPOTENT_TABLES.join("\n")).toContain("conversation_messages_removed");
     expect(IDEMPOTENT_TABLES.join("\n")).toContain("storage_object_refs");
     expect(IDEMPOTENT_TABLES.join("\n")).toContain("system_settings");
@@ -774,6 +774,7 @@ describe("Task 5: Table retention, migration lock_timeout, CONCURRENTLY & redund
     }
     const idxJoined = IDEMPOTENT_INDEXES.join("\n");
     expect(idxJoined).toContain("idx_doc_versions_doc_synced");
+    expect(idxJoined).toContain("idx_pending_deltas_doc_created");
     expect(idxJoined).toContain("idx_documents_title_trgm");
     expect(idxJoined).toContain("idx_knowledge_entities_search_trgm");
     expect(idxJoined).toContain("idx_conv_msg_removed_doc");

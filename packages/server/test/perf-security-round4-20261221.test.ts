@@ -671,7 +671,7 @@ describe("5. Unit tests for routes/collect-exclusions.ts and routes/health-overv
 // ============================================================================
 describe("6. Schema partial indexes, ask-stream throttle/projection & dead code cleanup", () => {
   it("declares idx_conv_msg_doc_chat and idx_documents_blueprint_paths in migrate.ts and db/schema.sql, and deletes dead guard-verify.ts", () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe("20261224_019_documents_hot_fillfactor");
+    expect(CURRENT_SCHEMA_VERSION).toBe("20261224_020_pending_deltas_doc_created");
 
     const migrateJoined = IDEMPOTENT_INDEXES.join("\n");
     expect(migrateJoined).toContain("idx_conv_msg_doc_chat");

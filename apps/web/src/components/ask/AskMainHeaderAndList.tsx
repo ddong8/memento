@@ -2,15 +2,27 @@
 
 import type { Dispatch, MutableRefObject, RefObject, SetStateAction } from "react";
 import dynamic from "next/dynamic";
-import { insertShortcut } from "@/components/ask/AskEmptyState";
-import { AskMessageList } from "@/components/ask/AskMessageList";
+import { AskEmptyState, insertShortcut } from "@/components/ask/AskEmptyState";
 import { AskTopBar } from "@/components/ask/AskTopBar";
+
+const AskMessageList = dynamic(
+  () => import("@/components/ask/AskMessageList").then((m) => m.AskMessageList),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex-1 min-h-0 flex flex-col gap-3 ask-gutter-x py-6 max-w-[780px] w-full mx-auto">
+        <div className="h-14 w-3/4 rounded-2xl bg-[var(--aurora-chip)]/70 animate-pulse" />
+        <div className="h-24 w-full rounded-2xl bg-[var(--aurora-chip)]/50 animate-pulse" />
+      </div>
+    ),
+  },
+);
 
 const MultiSelectShareBar = dynamic(
   () => import("@/components/ask/MultiSelectShareBar").then((m) => m.MultiSelectShareBar),
   { ssr: false },
 );
-import type { ActiveStreamingTurnStore } from "@/components/ask/ActiveStreamingTurnBubble";
+import type { ActiveStreamingTurnStore } from "@/lib/ask/streaming-turn-store";
 import type { AskComposerHandle } from "@/components/ask/AskComposer";
 import type { useAskConversationActions } from "@/components/ask/useAskConversationActions";
 import type { useAskWorkbenchControllers } from "@/components/ask/useAskWorkbenchControllers";
@@ -117,54 +129,82 @@ export function AskMainHeaderAndList({
         onShare={turnSel.handleShareActiveConversation}
       />
 
-      <AskMessageList
-        chatScrollRef={chatScrollRef}
-        bottomRef={rt.bottomRef}
-        userScrolledAwayRef={userScrolledAwayRef}
-        isUserInteractingRef={rt.isUserInteractingRef}
-        pendingPrependAnchorRef={rt.pendingPrependAnchorRef}
-        streamingTurnStore={streamingTurnStore}
-        getAskCache={getAskCache}
-        turns={turns}
-        staticTurns={staticTurns}
-        previewTurns={previewTurns}
-        totalTurns={selection.totalTurns}
-        hasMoreTurns={selection.hasMoreTurns}
-        loadingMoreTurns={selection.loadingMoreTurns}
-        visibleTailCount={visibleTailCount}
-        setVisibleTailCount={setVisibleTailCount}
-        activeConversationId={selection.activeConversationId}
-        streaming={streaming}
-        isReconnecting={isReconnecting}
-        selectTurnsMode={turnSel.selectTurnsMode}
-        selectedTurnIndices={turnSel.selectedTurnIndices}
-        sentFollowUps={sentFollowUps}
-        sentFollowUpTexts={sentFollowUpTexts}
-        handoffOrigin={workbench.handoffOrigin}
-        initialConvId={initialConvId}
-        onTouchStart={scrollGestures.handleTouchStart}
-        onTouchEnd={scrollGestures.handleTouchEnd}
-        onTouchCancel={scrollGestures.handleTouchCancel}
-        onWheel={scrollGestures.handleWheel}
-        onOpenFromHistory={onOpenFromHistory}
-        onPickEmptyPrompt={
-          selection.executionMode === "shell"
-            ? undefined
-            : (q) => {
-                composerRef.current?.resetHistory();
-                setInput((draft) => insertShortcut(draft, q));
-                composerRef.current?.focus();
-              }
-        }
-        onLoadAllHistoryTurns={onLoadAllHistoryTurns}
-        onToggleSelectTurn={turnSel.toggleSelectTurn}
-        onSourcesClick={selection.handleSourcesClick}
-        onSmartCompactAndRetry={workbench.handleSmartCompactAndRetry}
-        onRetryLastTurn={workbench.handleRetryLastTurn}
-        onShareAssistantTurn={turnSel.handleShareAssistantTurn}
-        isZh={isZh}
-        t={t}
-      />
+      {turns.length === 0 &&
+      previewTurns.length === 0 &&
+      !streaming &&
+      !selection.activeConversationId &&
+      !initialConvId &&
+      !workbench.handoffOrigin ? (
+        <div
+          ref={chatScrollRef}
+          onTouchStart={scrollGestures.handleTouchStart}
+          onTouchEnd={scrollGestures.handleTouchEnd}
+          onTouchCancel={scrollGestures.handleTouchCancel}
+          onWheel={scrollGestures.handleWheel}
+          className="flex-1 min-h-0 overflow-y-auto overflow-x-clip overscroll-contain flex flex-col"
+        >
+          <div className="flex-1 flex flex-col justify-center ask-gutter-x py-4 max-w-[780px] w-full mx-auto">
+            {selection.executionMode !== "shell" && (
+              <AskEmptyState
+                onPick={(q: string) => {
+                  composerRef.current?.resetHistory();
+                  setInput((draft) => insertShortcut(draft, q));
+                  composerRef.current?.focus();
+                }}
+              />
+            )}
+          </div>
+        </div>
+      ) : (
+        <AskMessageList
+          chatScrollRef={chatScrollRef}
+          bottomRef={rt.bottomRef}
+          userScrolledAwayRef={userScrolledAwayRef}
+          isUserInteractingRef={rt.isUserInteractingRef}
+          pendingPrependAnchorRef={rt.pendingPrependAnchorRef}
+          streamingTurnStore={streamingTurnStore}
+          getAskCache={getAskCache}
+          turns={turns}
+          staticTurns={staticTurns}
+          previewTurns={previewTurns}
+          totalTurns={selection.totalTurns}
+          hasMoreTurns={selection.hasMoreTurns}
+          loadingMoreTurns={selection.loadingMoreTurns}
+          visibleTailCount={visibleTailCount}
+          setVisibleTailCount={setVisibleTailCount}
+          activeConversationId={selection.activeConversationId}
+          streaming={streaming}
+          isReconnecting={isReconnecting}
+          selectTurnsMode={turnSel.selectTurnsMode}
+          selectedTurnIndices={turnSel.selectedTurnIndices}
+          sentFollowUps={sentFollowUps}
+          sentFollowUpTexts={sentFollowUpTexts}
+          handoffOrigin={workbench.handoffOrigin}
+          initialConvId={initialConvId}
+          onTouchStart={scrollGestures.handleTouchStart}
+          onTouchEnd={scrollGestures.handleTouchEnd}
+          onTouchCancel={scrollGestures.handleTouchCancel}
+          onWheel={scrollGestures.handleWheel}
+          onOpenFromHistory={onOpenFromHistory}
+          onPickEmptyPrompt={
+            selection.executionMode === "shell"
+              ? undefined
+              : (q) => {
+                  composerRef.current?.resetHistory();
+                  setInput((draft) => insertShortcut(draft, q));
+                  composerRef.current?.focus();
+                }
+          }
+          onLoadAllHistoryTurns={onLoadAllHistoryTurns}
+          onToggleSelectTurn={turnSel.toggleSelectTurn}
+          onSourcesClick={selection.handleSourcesClick}
+          onSmartCompactAndRetry={workbench.handleSmartCompactAndRetry}
+          onRetryLastTurn={workbench.handleRetryLastTurn}
+          onShareAssistantTurn={turnSel.handleShareAssistantTurn}
+          isZh={isZh}
+          t={t}
+        />
+      )}
 
       {turnSel.selectTurnsMode && (
         <div className="shrink-0 bg-[var(--aurora-bg)] ask-gutter-x pt-1">

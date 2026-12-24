@@ -21,6 +21,10 @@ spec:
         prometheus.io/port: "8000"
     spec:
       automountServiceAccountToken: false
+      dnsConfig:
+        options:
+          - name: ndots
+            value: "2"
       # 10s preStop + graceful shutdown + up to 600s for active agent runs to finish or hand over
       terminationGracePeriodSeconds: 660
       securityContext:

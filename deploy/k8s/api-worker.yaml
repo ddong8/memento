@@ -15,6 +15,10 @@ spec:
     metadata: { labels: { app: api-worker } }
     spec:
       automountServiceAccountToken: false
+      dnsConfig:
+        options:
+          - name: ndots
+            value: "2"
       terminationGracePeriodSeconds: 180
       securityContext:
         fsGroup: 1000

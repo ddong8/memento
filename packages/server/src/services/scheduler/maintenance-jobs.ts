@@ -1,5 +1,8 @@
 // Maintenance, retention, storage GC, health & observability scheduled jobs.
-import { gzipSync } from "node:zlib";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
+
+const gzipAsync = promisify(gzip);
 
 import { and, eq, inArray, sql } from "drizzle-orm";
 
@@ -59,7 +62,7 @@ export async function runWeeklyBackup(deps: SchedulerDeps): Promise<Record<strin
     counts,
     table_stats: tableStats,
   };
-  const manifest = gzipSync(Buffer.from(JSON.stringify(snapshot), "utf8"));
+  const manifest = await gzipAsync(Buffer.from(JSON.stringify(snapshot), "utf8"));
   await uploadBytes(deps.settings, key, manifest, "application/gzip");
   console.log(`[scheduler] weekly-db-stats-snapshot uploaded: ${key} (${Object.keys(counts).length} tables)`);
   return { ok: true, kind: "weekly-db-stats-snapshot", key, tables: Object.keys(counts).length, counts };

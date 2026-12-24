@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `dbaf0f25` · Updated: `2026-12-24`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `64c64d8e` · Updated: `2026-12-24`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,11 +13,11 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 408 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 435 个测试文件
+- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 408 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 436 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `cbc14ba3` (2026-12-24): fix(icons,ui,desktop,mobile,web): 全端逐字节还原官方渐变双星应用与品牌图标并永久锁入蓝图门禁 (v1.0.263)
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-OFFLINE-RECOVERY`, `R-BRAND-ICON-IMMUTABLE`, `R-ISLAND-CLEANUP`, `R-NEWCHAT-WORKS`, `R-DEVICE-LIVE-STATUS`
+- 最近改动 (Latest): `4c26ee3e` (2026-12-24): fix(server,admin,auth): 默认永久保留任务输出与文档版本、新增表保留热配置并隔离刷新令牌域密钥 (v1.0.264)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-WS-EXEC-REMIND`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-ASK-ANY-ATTACHMENT`, `R-CONVERSATION-DATA-PERMANENT`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -30,9 +30,9 @@
 | 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L640-L719 |
 | 7. CI/CD Pipelines, Code Hotspots & Test Suites | L721-L772 |
 | 8. Development & Verification Commands | L774-L791 |
-| 9. Recent Architectural Evolutions | L793-L800 |
-| 10. Key Environment Variables & Configuration | L802-L814 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L816-L824 |
+| 9. Recent Architectural Evolutions | L793-L799 |
+| 10. Key Environment Variables & Configuration | L801-L813 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L815-L822 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -748,7 +748,7 @@ flowchart TD
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
 | apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 149 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
-| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 126 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
+| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 127 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
 | packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 103 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 21 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `file-share.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 11 | `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts`, `login.test.ts` |
@@ -760,16 +760,16 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (20 commits)
-- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (15 commits)
-- [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (13 commits)
-- [`apps/desktop/static/booting.html`](apps/desktop/static/booting.html) (11 commits)
-- [`apps/desktop/static/offline.html`](apps/desktop/static/offline.html) (11 commits)
-- [`apps/desktop/test/native-shell-ui.test.ts`](apps/desktop/test/native-shell-ui.test.ts) (11 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (21 commits)
+- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (14 commits)
+- [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (12 commits)
 - [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (11 commits)
-- [`apps/mobile/test/glass-surface.test.ts`](apps/mobile/test/glass-surface.test.ts) (10 commits)
-- [`apps/web/test/ui-polish-v238.test.tsx`](apps/web/test/ui-polish-v238.test.tsx) (10 commits)
-- [`apps/mobile/src/lib/theme.ts`](apps/mobile/src/lib/theme.ts) (9 commits)
+- [`apps/desktop/static/booting.html`](apps/desktop/static/booting.html) (10 commits)
+- [`apps/desktop/static/offline.html`](apps/desktop/static/offline.html) (10 commits)
+- [`apps/desktop/test/native-shell-ui.test.ts`](apps/desktop/test/native-shell-ui.test.ts) (10 commits)
+- [`apps/mobile/test/glass-surface.test.ts`](apps/mobile/test/glass-surface.test.ts) (9 commits)
+- [`apps/web/test/ui-polish-v238.test.tsx`](apps/web/test/ui-polish-v238.test.tsx) (9 commits)
+- [`apps/mobile/src/lib/theme.ts`](apps/mobile/src/lib/theme.ts) (8 commits)
 
 ## 8. Development & Verification Commands
 
@@ -792,12 +792,11 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `4c26ee3e` (2026-12-24): fix(server,admin,auth): 默认永久保留任务输出与文档版本、新增表保留热配置并隔离刷新令牌域密钥 (v1.0.264)
+- `28f74462` (2026-12-24): chore(studio): 升级 FilmKit 至 v5.10.2，保护成片并统一剪辑和质检
 - `cbc14ba3` (2026-12-24): fix(icons,ui,desktop,mobile,web): 全端逐字节还原官方渐变双星应用与品牌图标并永久锁入蓝图门禁 (v1.0.263)
 - `e5174b32` (2026-12-24): feat(mobile,ui,web): 灵动岛突破8小时计时上限、全端统一Apple蓝白品牌图标并根治iOS聚焦缩放错位 (v1.0.262)
 - `8c9af760` (2026-12-24): fix(daemon): 修复 Windows 下 Codex 弹出黑窗与 app-server 握手卡死 (v1.0.261)
-- `5852142d` (2026-12-24): chore(studio): 零停机升级 filmkit 至 v5.9.1（全栈 40 项深度审计修复）
-- `7fb8bf47` (2026-12-24): fix(mobile,web): 修复 iOS 顶部状态栏随系统深色隐身与同会话媒体票据重复签发
-- `d389dd89` (2026-12-24): perf(all): 第七轮全栈 18 项深度治理（WAL 降写放大、WS/额度/永久续期、三端容错、监控镜像与零高危依赖）(v1.0.260)
 
 ## 10. Key Environment Variables & Configuration
 
@@ -820,8 +819,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
-- `cbc14ba3` fix(icons,ui,desktop,mobile,web): 全端逐字节还原官方渐变双星应用与品牌图标并永久锁入蓝图门禁 (v1.0.263) → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-OFFLINE-RECOVERY`, `R-BRAND-ICON-IMMUTABLE`
-- `e5174b32` feat(mobile,ui,web): 灵动岛突破8小时计时上限、全端统一Apple蓝白品牌图标并根治iOS聚焦缩放错位 (v1.0.262) → `R-ISLAND-CLEANUP`, `R-NEWCHAT-WORKS`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-ASK-ANY-ATTACHMENT`, `R-LATEX-MATH`, `R-OFFLINE-RECOVERY`, `R-ASK-ESC-NO-STOP`, `R-BRAND-ICON-IMMUTABLE`
+- `4c26ee3e` fix(server,admin,auth): 默认永久保留任务输出与文档版本、新增表保留热配置并隔离刷新令牌域密钥 (v1.0.264) → `R-WS-EXEC-REMIND`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-ASK-ANY-ATTACHMENT`, `R-CONVERSATION-DATA-PERMANENT`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

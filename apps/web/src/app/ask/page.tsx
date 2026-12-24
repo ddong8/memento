@@ -16,7 +16,7 @@ import {
   useMediaInspectorActions,
 } from "@/components/viewers/MediaInspectorContext";
 import { OfflineCapsule } from "@/components/ask/StatusCapsules";
-import { ActiveStreamingTurnStore, findWaitingQuestionInTurns } from "@/components/ask/ActiveStreamingTurnBubble";
+import { ActiveStreamingTurnStore, findWaitingQuestionInTurns } from "@/lib/ask/streaming-turn-store";
 import { ActiveWaitingQuestionBanner, BackgroundTasksBanner } from "@/components/ask/AskInputBanners";
 import { AskConfigSummaryBar } from "@/components/ask/AskConfigSummaryBar";
 import { AskFooterBanners } from "@/components/ask/AskFooterBanners";

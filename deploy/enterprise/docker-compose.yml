@@ -30,8 +30,10 @@ services:
       postgres
       -c max_connections=${POSTGRES_MAX_CONNECTIONS:-200}
       -c shared_buffers=${POSTGRES_SHARED_BUFFERS:-512MB}
-      -c work_mem=${POSTGRES_WORK_MEM:-16MB}
+      -c work_mem=${POSTGRES_WORK_MEM:-32MB}
       -c maintenance_work_mem=${POSTGRES_MAINTENANCE_WORK_MEM:-256MB}
+      -c wal_buffers=${POSTGRES_WAL_BUFFERS:-64MB}
+      -c jit=${POSTGRES_JIT:-off}
       -c random_page_cost=${POSTGRES_RANDOM_PAGE_COST:-1.1}
       -c idle_in_transaction_session_timeout=60000
       -c statement_timeout=120000

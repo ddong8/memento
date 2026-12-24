@@ -563,7 +563,7 @@ describe("1. device_tasks still_running terminal-vs-active consistency & sync_st
   });
 
   it("includes sync_state autovacuum tuning in migrate.ts & db/schema.sql and bumps CURRENT_SCHEMA_VERSION", () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe("20261224_019_documents_hot_fillfactor");
+    expect(CURRENT_SCHEMA_VERSION).toBe("20261224_020_pending_deltas_doc_created");
     expect(IDEMPOTENT_ALTERS).toContain(
       "ALTER TABLE sync_state SET (autovacuum_vacuum_threshold = 50, autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_threshold = 50, autovacuum_analyze_scale_factor = 0.05)",
     );

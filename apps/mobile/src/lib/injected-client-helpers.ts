@@ -16,12 +16,14 @@ export interface TabBarLayout {
 }
 
 /**
- * Accessible mobile viewport meta content:
- * keeps `width=device-width, initial-scale=1.0, viewport-fit=cover` without locking
- * `user-scalable=no` or `maximum-scale=1.0`, so users can pinch-zoom freely while
- * horizontal overflow stays constrained by `NATIVE_SHELL_CSS` and 16px inputs avoid iOS auto-zoom.
+ * Native mobile App shell viewport meta content:
+ * locks page scale at 1.0 (`maximum-scale=1.0, user-scalable=no`) inside WKWebView / Android WebView
+ * so tapping compact inputs or accidental two-finger swipes never zoom the entire App chrome off-screen
+ * or push the Ask config drawer underneath the native floating TabBar. Fullscreen media viewers provide
+ * their own dedicated pinch-to-zoom gestures.
  */
-export const VIEWPORT_META_CONTENT = "width=device-width, initial-scale=1.0, viewport-fit=cover";
+export const VIEWPORT_META_CONTENT =
+  "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover";
 
 /** Ultra-native mobile shell CSS eliminating browser artifacts and horizontal overflow. */
 export const NATIVE_SHELL_CSS = `
@@ -36,6 +38,7 @@ export const NATIVE_SHELL_CSS = `
       max-width: 100vw !important;
       width: 100% !important;
       overflow-x: clip !important;
+      touch-action: pan-x pan-y;
       -webkit-text-size-adjust: 100% !important;
     }
     /* The page (viewport) only, not body: overflow-x: clip avoids turning body into a scroll

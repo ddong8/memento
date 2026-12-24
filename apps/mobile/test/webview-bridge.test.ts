@@ -644,6 +644,14 @@ describe("mobile WebView bridge security, deep links, and native contracts", () 
     expect(liveActivitySrc).not.toContain("red: 124.0 / 255.0");
     expect(liveActivitySrc).not.toContain("red: 167.0 / 255.0");
     expect(liveActivitySrc).not.toContain("red: 11.0 / 255.0");
+    // Open-ended count-up timer past 8 hours (never capped at addingTimeInterval(28800) / 8:00:00)
+    expect(liveActivitySrc).not.toContain("addingTimeInterval(28800)");
+    expect(liveActivitySrc).not.toContain("timerInterval:");
+    expect(liveActivitySrc).toContain("Text(startDate, style: .timer)");
+    expect(liveActivitySrc).toContain("min(Date(), Date(timeIntervalSince1970: context.attributes.startedAtEpoch))");
+    expect(pluginSrc).toContain("needsStaleRefresh");
+    expect(pluginSrc).toContain("min(act.attributes.startedAtEpoch, startedAt)");
+    expect(pluginSrc).toContain("Date().addingTimeInterval(3600)");
   });
 
   it("computes safe-area tab bar insets accurately and dims overlay status-bar colors", () => {

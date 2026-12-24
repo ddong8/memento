@@ -41,7 +41,7 @@ describe("web view props", () => {
     expect(MEMENTO_WEBVIEW_STATIC_PROPS.mediaCapturePermissionGrantType).toBe("prompt");
   });
 
-  it("injected mobile CSS avoids optimizeLegibility and wildcard overflow-scrolling and does not disable user pinch-zoom", () => {
+  it("injected mobile CSS avoids optimizeLegibility and wildcard overflow-scrolling and locks native shell viewport against accidental WKWebView zoom", () => {
     expect(NATIVE_SHELL_CSS).not.toContain("optimizeLegibility");
     expect(NATIVE_SHELL_CSS).not.toContain("-webkit-overflow-scrolling");
     expect(NATIVE_SHELL_CSS).toContain("overflow-x: clip !important");
@@ -49,8 +49,9 @@ describe("web view props", () => {
     expect(NATIVE_SHELL_CSS).not.toMatch(/transform:\s*scale\(/);
     expect(NATIVE_SHELL_CSS).not.toContain("white-space: pre-wrap");
     expect(NATIVE_SHELL_CSS).toContain("max-width: 100vw !important");
-    expect(VIEWPORT_META_CONTENT).not.toContain("user-scalable=no");
-    expect(VIEWPORT_META_CONTENT).not.toContain("maximum-scale=1.0");
+    expect(NATIVE_SHELL_CSS).toContain("touch-action: pan-x pan-y");
+    expect(VIEWPORT_META_CONTENT).toContain("user-scalable=no");
+    expect(VIEWPORT_META_CONTENT).toContain("maximum-scale=1.0");
     expect(VIEWPORT_META_CONTENT).toContain("width=device-width");
     expect(VIEWPORT_META_CONTENT).toContain("viewport-fit=cover");
   });

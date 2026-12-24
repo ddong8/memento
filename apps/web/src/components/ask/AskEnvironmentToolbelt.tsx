@@ -511,6 +511,7 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
               type="text"
               value={cwd}
               readOnly={configLocked}
+              tabIndex={configLocked ? -1 : undefined}
               onChange={(e) => {
                 takeOverCascade();
                 cwdRef.current = e.target.value;
@@ -531,12 +532,12 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
                 }
               }}
               placeholder={t.ask.cwdPlaceholder}
+              className={`${configLocked ? "pointer-events-none text-[12px]" : "text-[16px] md:text-[12px]"}`}
               style={{
                 background: "transparent",
                 border: "none",
                 outline: "none",
                 color: "var(--aurora-fg1)",
-                fontSize: 12,
                 fontFamily: "var(--font-mono)",
                 width: "100%",
                 flex: "1 1 auto",

@@ -124,14 +124,13 @@ describe("Memento v1.0.236 design system, skins & prose invariants", () => {
     }
   });
 
-  it("renders MementoMark with official App Icon gradient parity and BrandMark antigravity with zero <feGaussianBlur>", () => {
+  it("renders MementoMark with unified solid Apple Studio Blue #0071E3 parity and BrandMark antigravity with zero <feGaussianBlur>", () => {
     const accentHtml = renderToString(createElement(MementoMark, { size: 32, tone: "accent" }));
     const monoHtml = renderToString(createElement(MementoMark, { size: 24, tone: "mono" }));
-    expect(accentHtml).toContain("linearGradient");
-    expect(accentHtml).toContain("#7C3AED");
-    expect(accentHtml).toContain("#EC4899");
-    expect(accentHtml).toContain("#06B6D4");
-    expect(accentHtml).toContain("url(#memento-mark-");
+    expect(accentHtml).not.toContain("linearGradient");
+    expect(accentHtml).not.toContain("#7C3AED");
+    expect(accentHtml).not.toContain("#EC4899");
+    expect(accentHtml).toContain('fill="#0071E3"');
     expect(monoHtml).not.toContain("linearGradient");
 
     const agHtml = renderToString(createElement(BrandMark, { id: "antigravity", size: 16, colored: true }));

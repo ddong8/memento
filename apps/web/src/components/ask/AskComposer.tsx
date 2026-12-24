@@ -361,7 +361,7 @@ export const AskComposer = memo(
           <textarea
             ref={textareaRef}
             rows={2}
-            className="ask-composer-textarea block w-full min-h-[44px] bg-transparent border-0 outline-none resize-none text-[14.5px] leading-[22px] text-[var(--aurora-fg1)] placeholder:text-[var(--aurora-fg4)]"
+            className="ask-composer-textarea block w-full min-h-[44px] bg-transparent border-0 outline-none resize-none text-[16px] md:text-[14.5px] leading-[22px] text-[var(--aurora-fg1)] placeholder:text-[var(--aurora-fg4)]"
             aria-label={isZh ? "任务或问题" : "Task or question"}
             value={input}
             onChange={handleChange}
@@ -401,7 +401,6 @@ export const AskComposer = memo(
               resize: "none",
               overflowY: "hidden",
               wordBreak: "break-word",
-              fontSize: 14.5,
             }}
           />
         </label>

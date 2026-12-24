@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `5852142d` · Updated: `2026-12-24`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `52efebf4` · Updated: `2026-12-24`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 408 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 435 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `5852142d` (2026-12-24): chore(studio): 零停机升级 filmkit 至 v5.9.1（全栈 40 项深度审计修复）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-STANDALONE-PHONE-QR`, `F-FOLLOWUP`, `F-STOP`, `F-CLIENT-UPGRADE`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-UPGRADE-SAFE`
+- 最近改动 (Latest): `8c9af760` (2026-12-24): fix(daemon): 修复 Windows 下 Codex 弹出黑窗与 app-server 握手卡死 (v1.0.261)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L774-L791 |
 | 9. Recent Architectural Evolutions | L793-L800 |
 | 10. Key Environment Variables & Configuration | L802-L814 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L816-L824 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L816-L823 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -792,12 +792,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `8c9af760` (2026-12-24): fix(daemon): 修复 Windows 下 Codex 弹出黑窗与 app-server 握手卡死 (v1.0.261)
 - `5852142d` (2026-12-24): chore(studio): 零停机升级 filmkit 至 v5.9.1（全栈 40 项深度审计修复）
 - `7fb8bf47` (2026-12-24): fix(mobile,web): 修复 iOS 顶部状态栏随系统深色隐身与同会话媒体票据重复签发
 - `d389dd89` (2026-12-24): perf(all): 第七轮全栈 18 项深度治理（WAL 降写放大、WS/额度/永久续期、三端容错、监控镜像与零高危依赖）(v1.0.260)
 - `2c174c11` (2026-12-24): chore(studio): 零停机升级 filmkit 至 v5.8.2（叙事观赏性与单镜聚焦引擎）
 - `f98bb3f2` (2026-12-24): fix(daemon): Windows 下 ReadOnlySqliteCache 避免长持 WAL 句柄引发 NTFS EBUSY 锁冲突
-- `adf12d2b` (2026-12-24): perf(all): 全栈 20 项性能、安全与三端细节深度优化并升版 (v1.0.259)
 
 ## 10. Key Environment Variables & Configuration
 
@@ -820,8 +820,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
-- `7fb8bf47` fix(mobile,web): 修复 iOS 顶部状态栏随系统深色隐身与同会话媒体票据重复签发 → `R-STANDALONE-PHONE-QR`
-- `d389dd89` perf(all): 第七轮全栈 18 项深度治理（WAL 降写放大、WS/额度/永久续期、三端容错、监控镜像与零高危依赖）(v1.0.260) → `F-FOLLOWUP`, `F-STOP`, `F-CLIENT-UPGRADE`, `R-ISLAND-CLEANUP`, `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-UPGRADE-SAFE`, `R-APP-NAME`, `R-AUTO-UPDATE-IDLE`, `R-LINT-EVERYWHERE`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-STANDALONE-PHONE-QR`, `R-DOCS-WRITE-LIGHT`, `R-NO-CONFIGMAP-HOTFIX`, `R-ALL-TYPESCRIPT`, `R-SELF-EVOLVE`, `R-LOGIN-PERSIST`, `R-MAC-TRAY`, `R-MEDIA-VIEW`, `R-SERVER-SECURITY-HARDENING`, `R-CLIENT-HARDENING-20261209`, `R-ASK-TURNS-TABLE`
+- `8c9af760` fix(daemon): 修复 Windows 下 Codex 弹出黑窗与 app-server 握手卡死 (v1.0.261) → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

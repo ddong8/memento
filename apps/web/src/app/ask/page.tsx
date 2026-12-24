@@ -1236,7 +1236,7 @@ function AskPageContent() {
                 style={{ maxHeight: viewportBottomOffset > 0 ? "40dvh" : "min(72dvh, 760px)" }}
               >
                 {!isConfigCollapsed && (
-                  <div className="w-full max-w-full min-w-0 overflow-x-hidden box-border pt-2.5 mt-2 border-t border-[var(--aurora-border)]/50">
+                  <div className="w-full max-w-full min-w-0 overflow-x-hidden box-border pt-2.5 pb-2 mt-2 border-t border-[var(--aurora-border)]/50">
                     <AskModeSelectorBar
                       modes={availableModes}
                       executionMode={executionMode}
@@ -1248,28 +1248,32 @@ function AskPageContent() {
                     {configLocked && (
                       <div
                         role="note"
-                        className="flex items-center gap-2 mb-2 px-2.5 py-1.5 rounded-[10px] bg-[var(--aurora-chip)] border border-[var(--aurora-border)] text-[11.5px] text-[var(--aurora-fg2)] min-w-0 box-border"
+                        className="flex flex-wrap items-center gap-x-2 gap-y-1.5 mb-2 px-2.5 py-1.5 rounded-[10px] bg-[var(--aurora-chip)] border border-[var(--aurora-border)] text-[11.5px] text-[var(--aurora-fg2)] min-w-0 box-border"
                       >
-                        <Icon name="lock" size={12} style={{ color: "var(--aurora-fg3)", flexShrink: 0 }} />
-                        <span className="flex-1 min-w-0 leading-[1.45]">{t.ask.configLocked}</span>
-                        <button
-                          type="button"
-                          onClick={startNewChat}
-                          className="inline-flex items-center gap-1 px-2.5 py-[3px] rounded-lg border border-transparent bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:opacity-90 text-[11.5px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-opacity"
-                        >
-                          <Icon name="plus" size={11} />
-                          {t.ask.newChat}
-                        </button>
-                        {activeConversationId && turns.length > 0 && (
+                        <div className="flex items-start gap-1.5 flex-1 min-w-[200px]">
+                          <Icon name="lock" size={12} style={{ color: "var(--aurora-fg3)", flexShrink: 0, marginTop: 2 }} />
+                          <span className="flex-1 min-w-0 leading-[1.45]">{t.ask.configLocked}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0 ml-auto">
                           <button
                             type="button"
-                            onClick={workbench.handleOpenHandoffTopBar}
-                            className="inline-flex items-center gap-1 px-2.5 py-[3px] rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg1)] text-[11.5px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                            onClick={startNewChat}
+                            className="inline-flex items-center gap-1 px-2.5 py-[3px] rounded-lg border border-transparent bg-[var(--aurora-send-bg)] text-[var(--aurora-send-fg)] hover:opacity-90 text-[11.5px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-opacity"
                           >
-                            <Icon name="arrow_right" size={11} />
-                            {t.ask.handoffAgent}
+                            <Icon name="plus" size={11} />
+                            {t.ask.newChat}
                           </button>
-                        )}
+                          {activeConversationId && turns.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={workbench.handleOpenHandoffTopBar}
+                              className="inline-flex items-center gap-1 px-2.5 py-[3px] rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg1)] text-[11.5px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              <Icon name="arrow_right" size={11} />
+                              {t.ask.handoffAgent}
+                            </button>
+                          )}
+                        </div>
                       </div>
                     )}
 

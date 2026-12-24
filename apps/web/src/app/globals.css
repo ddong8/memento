@@ -2167,6 +2167,9 @@ html[data-theme="dark"] .workspace-mark-emblem::after {
   html.memento-glass-tabbar .ask-center-pane > * {
     --ask-gutter: 10px;
   }
+  .ask-footer-extras {
+    max-height: min(42dvh, 360px) !important;
+  }
   .thinking-scroll-content {
     padding: 6px 8px !important;
   }

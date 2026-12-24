@@ -120,7 +120,7 @@ describe("v1.0.238 UI, UX & Palette Polish", () => {
     vi.restoreAllMocks();
   });
 
-  it("restores official App Icon gradient stops in MementoMark with unique per-instance gradient IDs", () => {
+  it("renders unified solid Apple Studio Blue #0071E3 in MementoMark with zero purple or decorative gradients", () => {
     const html = renderToString(
       createElement(
         "div",
@@ -129,14 +129,10 @@ describe("v1.0.238 UI, UX & Palette Polish", () => {
         createElement(MementoMark, { size: 40 }),
       ),
     );
-    const ids = [...html.matchAll(/<linearGradient id="([^"]+)"/g)].map((m) => m[1]);
-    expect(ids.length).toBe(2);
-    expect(new Set(ids).size).toBe(2);
-    expect(html).toContain("#7C3AED");
-    expect(html).toContain("#EC4899");
-    expect(html).toContain("#06B6D4");
-    expect(html).toContain(`url(#${ids[0]})`);
-    expect(html).toContain(`url(#${ids[1]})`);
+    expect(html).not.toContain("<linearGradient");
+    expect(html).not.toContain("#7C3AED");
+    expect(html).not.toContain("#EC4899");
+    expect(html).toContain('fill="#0071E3"');
   });
 
   it("separates center canvas from sidebar surfaces and neutralizes primary/nav/avatar chrome across Aurora/Arc/Baseline", () => {

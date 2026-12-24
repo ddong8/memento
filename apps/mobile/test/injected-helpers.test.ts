@@ -320,11 +320,11 @@ describe("native shell helpers injected into the web view", () => {
     observers.forEach((o) => o.cb());
     expect(posted.at(-1)).toEqual({ type: "overlay", active: false });
 
-    // Viewport meta preserves safe-area coverage without disabling pinch-zoom (no user-scalable=no / maximum-scale=1.0)
+    // Native App shell viewport locks 1.0 scale so iOS WKWebView never auto-zooms chrome off-screen
     const viewportMeta = createdElements.find((el) => el.tag === "meta" && el.name === "viewport");
     expect(viewportMeta?.content).toBe(VIEWPORT_META_CONTENT);
-    expect(viewportMeta?.content).not.toContain("user-scalable=no");
-    expect(viewportMeta?.content).not.toContain("maximum-scale=1.0");
+    expect(viewportMeta?.content).toContain("user-scalable=no");
+    expect(viewportMeta?.content).toContain("maximum-scale=1.0");
     expect(viewportMeta?.content).toContain("viewport-fit=cover");
 
     // Injected CSS avoids overriding compact code blocks and excludes data-compact-input

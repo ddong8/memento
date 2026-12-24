@@ -749,17 +749,21 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
 
     if let act = existing {
       let existingEng = normalizeEngine(act.attributes.engine)
-      if isAppActive && !engine.isEmpty && engine != "AI" && existingEng != engine {
+      let needsEngineSwap = !engine.isEmpty && engine != "AI" && existingEng != engine
+      let needsStaleRefresh = act.activityState == .stale
+      if isAppActive && (needsEngineSwap || needsStaleRefresh) {
         // Request the replacement activity BEFORE ending the old one (only while confirmed active in foreground)
         // so a failed request (e.g. visibility transition while switching out) can never kill the live island.
+        // Preserve the earliest true task start epoch across >8h stale rotations so elapsed time stays continuous.
+        let preservedStart = min(act.attributes.startedAtEpoch, startedAt)
         let attrs = MementoTaskAttributes(
           conversationId: convId,
           title: title,
-          engine: engine,
+          engine: needsEngineSwap ? engine : act.attributes.engine,
           deviceName: deviceName,
-          startedAtEpoch: startedAt
+          startedAtEpoch: preservedStart
         )
-        let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(900))
+        let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(3600))
         do {
           stateLock.lock()
           replacingActivityIds.insert(act.id)
@@ -786,7 +790,7 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
       }
 
       if !shouldSkipContentUpdate(for: act, nextState: state) {
-        let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(900))
+        let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(3600))
         await act.update(content)
         self.setCachedContentSignature(for: act.id, state: state)
       }
@@ -806,7 +810,7 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
         deviceName: deviceName,
         startedAtEpoch: startedAt
       )
-      let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(900))
+      let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(3600))
       do {
         let newAct = try Activity<MementoTaskAttributes>.request(
           attributes: attrs,

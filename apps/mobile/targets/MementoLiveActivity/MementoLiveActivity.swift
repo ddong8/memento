@@ -195,8 +195,7 @@ private struct MementoLockScreenView: View {
   var body: some View {
     let palette = MementoActivityPalette(isDark: colorScheme == .dark)
     let theme = MementoStatusTheme(status: context.state.status, currentStep: context.state.currentStep, palette: palette)
-    let startDate = Date(timeIntervalSince1970: context.attributes.startedAtEpoch)
-    let endDate = startDate.addingTimeInterval(28800)
+    let startDate = min(Date(), Date(timeIntervalSince1970: context.attributes.startedAtEpoch))
 
     VStack(alignment: .leading, spacing: 9) {
       // Row 1: Brand + Engine capsule, device name, status badge (never wraps even at 280pt SE/mini width)
@@ -243,14 +242,14 @@ private struct MementoLockScreenView: View {
 
         if !theme.isFinished {
           HStack(spacing: 6) {
-            Text(timerInterval: startDate...endDate, countsDown: false)
+            Text(startDate, style: .timer)
               .monospacedDigit()
               .font(.system(size: 12, weight: .bold, design: .monospaced))
               .foregroundColor(palette.fg1)
               .lineLimit(1)
-              .minimumScaleFactor(0.8)
+              .minimumScaleFactor(0.75)
               .multilineTextAlignment(.trailing)
-              .frame(minWidth: 34, idealWidth: 48, maxWidth: 66, alignment: .trailing)
+              .frame(minWidth: 36, idealWidth: 54, maxWidth: 78, alignment: .trailing)
 
             if let cancelURL = MementoActivityURL.cancelURL(conversationId: context.attributes.conversationId) {
               Link(destination: cancelURL) {
@@ -340,8 +339,7 @@ public struct MementoTaskLiveActivity: Widget {
     } dynamicIsland: { context in
       let palette = MementoActivityPalette(isDark: true)
       let theme = MementoStatusTheme(status: context.state.status, currentStep: context.state.currentStep, palette: palette)
-      let startDate = Date(timeIntervalSince1970: context.attributes.startedAtEpoch)
-      let endDate = startDate.addingTimeInterval(28800)
+      let startDate = min(Date(), Date(timeIntervalSince1970: context.attributes.startedAtEpoch))
 
       return DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
@@ -374,14 +372,14 @@ public struct MementoTaskLiveActivity: Widget {
               .fixedSize(horizontal: true, vertical: false)
             if !theme.isFinished {
               HStack(spacing: 5) {
-                Text(timerInterval: startDate...endDate, countsDown: false)
+                Text(startDate, style: .timer)
                   .monospacedDigit()
                   .font(.system(size: 12, weight: .bold, design: .monospaced))
                   .foregroundColor(palette.fg1)
                   .lineLimit(1)
-                  .minimumScaleFactor(0.8)
+                  .minimumScaleFactor(0.75)
                   .multilineTextAlignment(.trailing)
-                  .frame(minWidth: 34, idealWidth: 48, maxWidth: 66, alignment: .trailing)
+                  .frame(minWidth: 36, idealWidth: 54, maxWidth: 78, alignment: .trailing)
 
                 if let cancelURL = MementoActivityURL.cancelURL(conversationId: context.attributes.conversationId) {
                   Link(destination: cancelURL) {
@@ -460,14 +458,14 @@ public struct MementoTaskLiveActivity: Widget {
         .padding(.leading, 2)
       } compactTrailing: {
         if !theme.isFinished {
-          Text(timerInterval: startDate...endDate, countsDown: false)
+          Text(startDate, style: .timer)
             .monospacedDigit()
             .font(.system(size: 11, weight: .bold, design: .monospaced))
             .foregroundColor(theme.accentColor)
             .lineLimit(1)
-            .minimumScaleFactor(0.8)
+            .minimumScaleFactor(0.72)
             .multilineTextAlignment(.trailing)
-            .frame(minWidth: 32, idealWidth: 46, maxWidth: 64, alignment: .trailing)
+            .frame(minWidth: 32, idealWidth: 50, maxWidth: 68, alignment: .trailing)
         } else {
           Text(theme.badgeLabel)
             .font(.system(size: 11, weight: .bold))

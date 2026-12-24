@@ -186,12 +186,12 @@ describe("UI polish guard", () => {
     expect(css).not.toMatch(/html,\s*\n?body\s*\{[^}]*overflow-x:\s*hidden/);
   });
 
-  it("uses solid Apple Studio Blue #0071E3 in MementoMark (zero purple/gradient) and avoids Canvas linear gradients in 3D viewers", () => {
+  it("keeps official Memento App Icon gradient in MementoMark and avoids Canvas linear gradients in 3D viewers", () => {
     const mark = readFileSync(join(SRC, "components/aurora/MementoMark.tsx"), "utf8");
-    expect(mark).not.toContain("<linearGradient");
-    expect(mark).not.toContain("#7C3AED");
-    expect(mark).not.toContain("#EC4899");
-    expect(mark).toContain("#0071E3");
+    expect(mark).toContain("<linearGradient");
+    expect(mark).toContain("#7C3AED");
+    expect(mark).toContain("#EC4899");
+    expect(mark).toContain("#06B6D4");
     const galaxy = readFileSync(join(SRC, "components/memory/MemoryGalaxy3D.tsx"), "utf8");
     const matrix = readFileSync(join(SRC, "components/skills/SkillMatrix3D.tsx"), "utf8");
     expect(galaxy).not.toContain("createLinearGradient");
@@ -279,6 +279,8 @@ describe("UI polish guard", () => {
     const hits: string[] = [];
     for (const f of files(SRC, /\.(tsx|ts|css)$/)) {
       const rel = f.slice(SRC.length + 1).replaceAll("\\", "/");
+      // Allowlist (a): official Memento App Icon 3-stop gradient
+      if (rel === "components/aurora/MementoMark.tsx") continue;
 
       readFileSync(f, "utf8").split("\n").forEach((line, i) => {
         const t = line.trim();

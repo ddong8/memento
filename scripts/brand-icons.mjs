@@ -17,10 +17,14 @@ const GLYPH_CX = 14;
 const GLYPH_CY = 11.5;
 const APPLE_SQUIRCLE_RX_RATIO = 0.225;
 
-// Unified Apple Studio Blue brand tile (zero purple, zero neon-pink, zero decorative gradients)
-const BRAND_BLUE = "#0071E3";
-const BRAND_BLUE_DARK_STROKE = "#70BCFF";
-const BRAND_TINTED_BG = "#1C1C1E";
+const auroraDefs = (id = "g") => `
+  <defs>
+    <linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#7C3AED"/>
+      <stop offset="55%" stop-color="#EC4899"/>
+      <stop offset="100%" stop-color="#06B6D4"/>
+    </linearGradient>
+  </defs>`;
 
 const sparkles = (cx, cy, scale = 1.4, strokeColor = "#ffffff", strokeWidth = 2) => `
   <g transform="translate(${cx}, ${cy}) scale(${scale}) translate(${-GLYPH_CX}, ${-GLYPH_CY})" fill="none" stroke="${strokeColor}" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round">
@@ -33,26 +37,33 @@ const rounded = (pad, strokeWidth = 2) => {
   const size = 64 - pad * 2;
   const rx = +(size * APPLE_SQUIRCLE_RX_RATIO).toFixed(2);
   const scale = +((size / 60) * 1.4).toFixed(4);
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect x="${pad}" y="${pad}" width="${size}" height="${size}" rx="${rx}" fill="${BRAND_BLUE}"/>${sparkles(32, 32, scale, "#ffffff", strokeWidth)}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">${auroraDefs()}<rect x="${pad}" y="${pad}" width="${size}" height="${size}" rx="${rx}" fill="url(#g)"/>${sparkles(32, 32, scale, "#ffffff", strokeWidth)}</svg>`;
 };
 
 /** Full-bleed square (iOS AppIcon, apple-touch-icon, PWA maskable icon — OS applies the mask). */
 const square = (scale = 1.42) =>
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${BRAND_BLUE}"/>${sparkles(32, 32, scale)}</svg>`;
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">${auroraDefs()}<rect width="64" height="64" fill="url(#g)"/>${sparkles(32, 32, scale)}</svg>`;
 
-/** iOS 18+/26 Dark Mode AppIcon: transparent canvas + luminous Apple Sky Blue optically centered sparkles. */
+/** iOS 18+/26 Dark Mode AppIcon: transparent canvas + luminous Aurora-stroked optically centered sparkles. */
 const iosDark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  ${sparkles(32, 32, 1.42, BRAND_BLUE_DARK_STROKE, 2.1)}
+  <defs>
+    <linearGradient id="gdark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#A78BFA"/>
+      <stop offset="52%" stop-color="#F472B6"/>
+      <stop offset="100%" stop-color="#22D3EE"/>
+    </linearGradient>
+  </defs>
+  ${sparkles(32, 32, 1.42, "url(#gdark)", 2.1)}
 </svg>`;
 
-/** iOS 18+/26 Tinted Mode AppIcon: opaque Apple Graphite Dark background + crisp pure white sparkles. */
+/** iOS 18+/26 Tinted Mode AppIcon: opaque dark grayscale background + crisp pure white sparkles. */
 const iosTinted = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" fill="${BRAND_TINTED_BG}"/>
+  <rect width="64" height="64" fill="#121216"/>
   ${sparkles(32, 32, 1.42, "#ffffff", 2.1)}
 </svg>`;
 
 /** Android adaptive icon layers (108dp canvas, 66dp safe circle = 61.1%). */
-const androidBg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${BRAND_BLUE}"/></svg>`;
+const androidBg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">${auroraDefs()}<rect width="64" height="64" fill="url(#g)"/></svg>`;
 // 18 * 1.58 = 28.44 / 64 = 44.4% width (centered inside the 61.1% safe circle with generous breathing room)
 const androidFg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">${sparkles(32, 32, 1.58, "#ffffff", 2)}</svg>`;
 const androidMono = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">${sparkles(32, 32, 1.58, "#ffffff", 2)}</svg>`;
@@ -79,7 +90,7 @@ const trayTemplateSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18
 
 /**
  * Lock Screen / MediaSession & OpenGraph cover artwork (512x512 & 192x192):
- * Full-bleed opaque Apple Studio Blue brand canvas (identical to the official iOS AppIcon) with optically
+ * Full-bleed opaque Aurora brand canvas (identical to the official iOS AppIcon) with optically
  * centered sparkles. iOS Lock Screen & Control Center apply their own continuous squircle mask
  * to the artwork slot — using a full-bleed canvas eliminates any dark/black outer frame and
  * keeps the icon at normal full size alongside other system apps.
@@ -88,7 +99,8 @@ const mediaArtworkSvg = square(1.42);
 
 /** macOS 26 Icon Composer (.icon) layers (1024x1024) */
 const macIconBgSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <rect width="1024" height="1024" fill="${BRAND_BLUE}"/>
+  ${auroraDefs()}
+  <rect width="1024" height="1024" fill="url(#g)"/>
 </svg>`;
 
 const macIconSparklesSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
@@ -100,13 +112,27 @@ const macIconSparklesSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="1024"
 
 const macIconJson = {
   fill: {
-    solid: "srgb:0.00000,0.44314,0.89020,1.00000",
+    "linear-gradient": [
+      "srgb:0.48627,0.22745,0.92941,1.00000",
+      "srgb:0.02353,0.71373,0.83137,1.00000",
+    ],
+    orientation: {
+      start: { x: 0.0, y: 0.0 },
+      stop: { x: 1.0, y: 1.0 },
+    },
   },
   "fill-specializations": [
     {
       appearance: "dark",
       value: {
-        solid: "srgb:0.10980,0.10980,0.11765,1.00000",
+        "linear-gradient": [
+          "srgb:0.13333,0.09412,0.24314,1.00000",
+          "srgb:0.06275,0.07059,0.13333,1.00000",
+        ],
+        orientation: {
+          start: { x: 0.0, y: 0.0 },
+          stop: { x: 1.0, y: 1.0 },
+        },
       },
     },
   ],
@@ -125,11 +151,11 @@ const macIconJson = {
       ],
       shadow: {
         kind: "neutral",
-        opacity: 0.3,
+        opacity: 0.35,
       },
       translucency: {
         enabled: true,
-        value: 0.14,
+        value: 0.15,
       },
     },
     {
@@ -138,7 +164,7 @@ const macIconJson = {
           glass: false,
           hidden: false,
           "image-name": "bg.svg",
-          name: "apple-blue-bg",
+          name: "aurora-bg",
           position: {
             scale: 1.0,
             "translation-in-points": [0, 0],
@@ -159,7 +185,7 @@ const macIconJson = {
   },
 };
 
-async function renderPngBuffer(svg, size, { opaque = false, background = BRAND_BLUE } = {}) {
+async function renderPngBuffer(svg, size, { opaque = false, background = "#0B0A14" } = {}) {
   const density = Math.min(2048, Math.max(512, size * 4));
   let pipe = sharp(Buffer.from(svg), { density }).resize(size, size);
   if (opaque) {

@@ -1,13 +1,11 @@
 "use client";
 
-import type { CSSProperties } from "react";
+import { useId, type CSSProperties } from "react";
 
 /**
- * Memento official App Icon mark — 1:1 parity with public/favicon.svg and native App Icons
- * (solid Apple Studio Blue #0071E3 rounded-square emblem with double white four-point sparkles).
+ * Memento official App Icon mark — 1:1 parity with public/favicon.svg
+ * (violet -> magenta -> cyan rounded-square emblem with double white four-point sparkles).
  */
-export const MEMENTO_BRAND_COLOR = "#0071E3";
-
 export function MementoMark({
   size = 32,
   radius,
@@ -16,10 +14,13 @@ export function MementoMark({
 }: {
   size?: number;
   radius?: number;
-  /** "accent" renders the official Apple Blue App Icon tile; "mono" renders bare sparkles in currentColor. */
+  /** "accent" renders the official App Icon tile; "mono" renders bare sparkles in currentColor. */
   tone?: "accent" | "mono";
   style?: CSSProperties;
 }) {
+  const rawId = useId();
+  const gradId = `memento-mark-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+
   if (tone === "mono") {
     return (
       <svg
@@ -51,7 +52,14 @@ export function MementoMark({
       aria-hidden="true"
       style={{ flexShrink: 0, display: "block", ...style }}
     >
-      <rect x="0" y="0" width="64" height="64" rx={svgR} fill={MEMENTO_BRAND_COLOR} />
+      <defs>
+        <linearGradient id={gradId} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#7C3AED" />
+          <stop offset="55%" stopColor="#EC4899" />
+          <stop offset="100%" stopColor="#06B6D4" />
+        </linearGradient>
+      </defs>
+      <rect x="0" y="0" width="64" height="64" rx={svgR} fill={`url(#${gradId})`} />
       <g
         transform="translate(32, 32) scale(1.45) translate(-14, -11.5)"
         fill="none"

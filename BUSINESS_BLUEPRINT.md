@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 130（✅ 130 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L983 |
-| 4. 状态归属 | L985-L1035 |
-| 自动核对 (Auto Check) | L1038-L1209 |
+| 3. 业务规则 | L130-L990 |
+| 4. 状态归属 | L992-L1042 |
+| 自动核对 (Auto Check) | L1045-L1217 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -975,6 +975,13 @@
 - 测试: `packages/server/test/handover-and-metrics.test.ts#buildAnchorToolCallFrame and createReplayAnchorTracker re-emit tool_call only when evicted or skipped on fromIndex=0 replay`, `packages/server/test/handover-and-metrics.test.ts#AskRun.stream(0) emits anchor tool_call before truncated local frames after frame eviction/handover`, `packages/server/test/handover-and-metrics.test.ts#coalesces rapid thinking tokens into single-frame SSE updates without redundant task_event duplicates and tags task_chunk with action/binary`, `apps/web/test/run-events.test.ts#self-heals missing initial tool_call during truncated mid-stream replay so process and stdout are never dropped`, `apps/web/test/ask-reading-and-persona-rules.test.tsx#formats live thinking elapsed time concisely across seconds, minutes, and hours`
 - 要求: `createReplayAnchorTracker(` @ `packages/server/src/services/ask-runs.ts`; `createReplayAnchorTracker(` @ `packages/server/src/services/ask-run-remote.ts`; `buildSyntheticDeviceCall(` @ `apps/web/src/lib/ask/run-events.ts`; `flushThinking(` @ `packages/server/src/services/ask-stream.ts`
 
+### R-BRAND-ICON-IMMUTABLE 官方渐变双星应用图标与品牌标志永久锁定，全端严禁修改或替换
+- 来源: 用户 2026-12-24 连续严正重申「红框里的图标不要换，不要改，你怎么记不住？」「把我的应用的图标也改了」（`v1.0.262` 误将三端官方应用图标与侧边栏品牌图标替换为纯蓝 `#0071E3`，已于 `v1.0.263` 逐字节还原）
+- 说明: 1) Memento 官方应用图标与界面品牌图标（左上角/启动页/登录页/桌面 App Icon/iOS 与 Android App Icon/Web favicon 与 PWA 图标）永久固定为官方三色渐变圆角方形双星图标（`#7C3AED` → `#EC4899` → `#06B6D4` + 白色双四角星芒），严禁因任何配色、皮肤、Apple 风格或「去紫色」调整而修改、改色或替换。2) 规则「不要用紫色」「应用图标要与品牌图标保持一致」仅约束应用界面控件/装饰配色避免纯紫，并要求界面内品牌图标与官方应用图标保持 1:1 一致，绝不允许反向去改官方应用图标本身。3) 任何对 `scripts/brand-icons.mjs`、`MementoMark`、桌面/移动端/Web 图标资产的改动若破坏 `#7C3AED`/`#EC4899`/`#06B6D4` 三段官方渐变，必须由本规则和单测在 CI 阶段直接阻断。
+- 代码: `scripts/brand-icons.mjs`, `apps/web/src/components/aurora/MementoMark.tsx#MementoMark`, `apps/mobile/src/components/ui.tsx#MementoMark`, `apps/mobile/src/components/ui.tsx#MEMENTO_ICON_GRADIENT_STOPS`, `apps/desktop/static/booting.html`, `apps/desktop/static/offline.html`, `apps/web/public/favicon.svg`
+- 测试: `apps/web/test/ui-design-system-v236.test.tsx#renders MementoMark with official App Icon gradient parity and BrandMark antigravity with zero <feGaussianBlur>`, `apps/web/test/ui-polish-v238.test.tsx#restores official App Icon gradient stops in MementoMark with unique per-instance gradient IDs`, `apps/mobile/test/glass-surface.test.ts#uses Aurora Dark #242426 fallback in GlassSurface, official 3-stop App Icon gradient in MementoMark, and solid UI controls`, `apps/desktop/test/native-shell-ui.test.ts#booting.html and offline.html eliminate theme/skin flash, use 100dvh, official App Icon brand mark (zero CSS gradients), and --titlebar-h drag bar`
+- 要求: `#7C3AED` @ `scripts/brand-icons.mjs`; `#EC4899` @ `scripts/brand-icons.mjs`; `#06B6D4` @ `scripts/brand-icons.mjs`; `#7C3AED` @ `apps/web/src/components/aurora/MementoMark.tsx`; `#EC4899` @ `apps/web/src/components/aurora/MementoMark.tsx`; `#06B6D4` @ `apps/web/src/components/aurora/MementoMark.tsx`; `#7C3AED` @ `apps/mobile/src/components/ui.tsx`; `#7C3AED` @ `apps/web/public/favicon.svg`; `#7C3AED` @ `apps/desktop/static/booting.html`; `#7C3AED` @ `apps/desktop/static/offline.html`
+
 ### R-BUSINESS-CHECKED 业务规则挂到代码和测试上，每次提交自动核对
 - 来源: 用户 2026-11-14「是不是也要增加业务类似的蓝图才能更加准确的反映业务和代码之间的联系，甚至是否有bug，是否有优化的空间也可以从这两个之间找」「做详细，做到完美，一次性做完」
 - 说明: 本文件就是它。生成器随提交核对并写回结果，代码蓝图第 11 节列出最近提交碰到的条目，CI 有 ❌ 不部署；设备上传后项目页显示核对结果和还没写进来的项目规则，可以派智能体去写。
@@ -1039,7 +1046,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 129（✅ 129 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 130（✅ 130 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1192,6 +1199,7 @@
 | `R-WIN-NO-CONSOLE-FLASH` | Windows 后台探测与智能体调用严禁触发孙进程或外壳黑窗闪烁 | 6/6 | 3/3 | 5/5 | ✅ |
 | `R-ASK-ESC-NO-STOP` | 问答页按单键 Esc 严禁停止运行中的智能体任务，且上层弹窗打开时不穿透底层抽屉 | 4/4 | 4/4 | 3/3 | ✅ |
 | `R-STREAM-REPLAY-ANCHOR` | 长任务流式回放即使超出帧缓冲上限或跨发版交接，也绝不丢失执行过程卡片与阶段正文输出 | 7/7 | 5/5 | 4/4 | ✅ |
+| `R-BRAND-ICON-IMMUTABLE` | 官方渐变双星应用图标与品牌标志永久锁定，全端严禁修改或替换 | 7/7 | 4/4 | 10/10 | ✅ |
 | `R-BUSINESS-CHECKED` | 业务规则挂到代码和测试上，每次提交自动核对 | 6/6 | 3/3 | 1/1 | ✅ |
 | `S-CONV-LIST` | 对话列表 | 8/8 | — | — | ✅ |
 | `S-RUN-STATE` | 运行状态与灵动岛 | 5/5 | — | — | ✅ |

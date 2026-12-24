@@ -1,18 +1,30 @@
 import * as Haptics from "expo-haptics";
 import type { ReactNode } from "react";
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from "react-native";
-import Svg, { G, Path, Rect } from "react-native-svg";
+import Svg, { Defs, G, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 
 import { radius, useTheme, type Theme } from "../lib/theme";
 import { Icon, type IconName } from "./Icon";
 
-/** Unified solid Apple Studio Blue brand color (1:1 parity across Mobile AppIcon, Desktop & Web). */
+/** Official Memento App Icon gradient stops (1:1 parity with apps/mobile/assets/icon.png & apps/web/public/favicon.svg). */
+export const MEMENTO_ICON_GRADIENT_STOPS = ["#7C3AED", "#EC4899", "#06B6D4"] as const;
+
+/** Unified solid Memento brand accent matching Web & Desktop (used for monochrome fallback and UI accents). */
 export const MEMENTO_BRAND_COLOR = "#0071E3";
 
 export function MementoMark({ size = 60, color }: { size?: number; color?: string }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 64 64">
-      <Rect x={0} y={0} width={64} height={64} rx={14.4} fill={color ?? MEMENTO_BRAND_COLOR} />
+      {!color && (
+        <Defs>
+          <LinearGradient id="memento-app-icon" x1="0" y1="0" x2="1" y2="1">
+            <Stop offset="0%" stopColor="#7C3AED" />
+            <Stop offset="55%" stopColor="#EC4899" />
+            <Stop offset="100%" stopColor="#06B6D4" />
+          </LinearGradient>
+        </Defs>
+      )}
+      <Rect x={0} y={0} width={64} height={64} rx={14.4} fill={color ?? "url(#memento-app-icon)"} />
       <G transform="translate(32, 32) scale(1.45) translate(-14, -11.5)" fill="none" stroke="#FFFFFF" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
         <Path d="M12 3l1.5 4.5L18 9l-4.5 1.5L12 15l-1.5-4.5L6 9l4.5-1.5z" />
         <Path d="M19 14l.7 2.3L22 17l-2.3.7L19 20l-.7-2.3L16 17l2.3-.7z" />

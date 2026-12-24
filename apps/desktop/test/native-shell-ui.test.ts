@@ -164,10 +164,11 @@ describe("desktop native shell UI polish contracts", () => {
       expect(bodyMatch?.[1]).toContain("padding: calc(var(--titlebar-h, 44px) + 16px) 20px 24px;");
       expect(bodyMatch?.[1]).toContain("font-optical-sizing: auto;");
       expect(bodyMatch?.[1]).toContain('"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"');
-      expect(html).not.toContain("#7C3AED");
-      expect(html).not.toContain("#EC4899");
-      expect(html).not.toContain("<linearGradient");
-      expect(html).toContain('fill="#0071E3"');
+      expect(html).toContain('id="memento-app-icon"');
+      expect(html).toContain("#7C3AED");
+      expect(html).toContain("#EC4899");
+      expect(html).toContain("#06B6D4");
+      expect(html).toContain('fill="url(#memento-app-icon)"');
       const styleMatch = html.match(/<style>([\s\S]*?)<\/style>/i);
       expect(styleMatch?.[1]).toBeTruthy();
       const style = styleMatch![1]!;

@@ -65,7 +65,7 @@ import {
   resolveMobileGlassMode,
   withAlpha,
 } from "../src/components/GlassSurface";
-import { Button, MEMENTO_BRAND_COLOR, MementoMark } from "../src/components/ui";
+import { Button, MEMENTO_BRAND_COLOR, MEMENTO_ICON_GRADIENT_STOPS, MementoMark } from "../src/components/ui";
 import { INJECTED_CLIENT_HELPERS, tabBarInsetScript } from "../src/lib/injected-client-helpers";
 import { getTheme, radius } from "../src/lib/theme";
 import { matchTabForPath } from "../src/lib/webview-bridge";
@@ -271,7 +271,7 @@ describe("mobile native glass surface", () => {
     expect(state.liquidGlassProbeSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("uses Aurora Dark #242426 fallback in GlassSurface, unified solid Apple Studio Blue #0071E3 in MementoMark, and solid UI controls", () => {
+  it("uses Aurora Dark #242426 fallback in GlassSurface, official 3-stop App Icon gradient in MementoMark, and solid UI controls", () => {
     expect(DEFAULT_DARK_SURFACE).toBe("#242426");
 
     // 1) GlassSurface dark fallback (when surfaceColor is omitted) matches Aurora Dark --aurora-surface-solid (#242426)
@@ -302,21 +302,35 @@ describe("mobile native glass surface", () => {
     expect(glassSrc).toContain("#242426");
     expect(glassSrc).not.toContain("#15131F");
 
-    // 2) MementoMark uses unified solid Apple Studio Blue #0071E3 (zero purple/pink gradients) with custom color override
+    // 2) MementoMark restores official 3-stop App Icon gradient (#7C3AED / #EC4899 / #06B6D4) with optional solid fallback
+    expect(MEMENTO_ICON_GRADIENT_STOPS).toEqual(["#7C3AED", "#EC4899", "#06B6D4"]);
     expect(MEMENTO_BRAND_COLOR).toBe("#0071E3");
 
     const logoEl = MementoMark({ size: 52 }) as ReactElement<{ children?: (ReactElement<Record<string, unknown>> | false | null)[] }>;
     expect(logoEl.type).toBe("Svg");
     const children = (logoEl.props.children ?? []).filter(Boolean) as ReactElement<Record<string, unknown>>[];
-    expect(children.find((child) => child.type === "Defs")).toBeUndefined();
+    const defsChild = children.find((child) => child.type === "Defs");
+    expect(defsChild).toBeDefined();
+    const gradientEl = defsChild?.props.children as ReactElement<{ id?: string; x1?: string; y1?: string; x2?: string; y2?: string; children?: ReactElement<{ offset?: string; stopColor?: string }>[] }>;
+    expect(gradientEl.type).toBe("LinearGradient");
+    expect(gradientEl.props.id).toBe("memento-app-icon");
+    expect(gradientEl.props.x1).toBe("0");
+    expect(gradientEl.props.y1).toBe("0");
+    expect(gradientEl.props.x2).toBe("1");
+    expect(gradientEl.props.y2).toBe("1");
+    expect(gradientEl.props.children?.map((s) => [s.props.offset, s.props.stopColor])).toEqual([
+      ["0%", "#7C3AED"],
+      ["55%", "#EC4899"],
+      ["100%", "#06B6D4"],
+    ]);
     const rectChild = children.find((child) => child.type === "Rect");
-    expect(rectChild?.props.fill).toBe("#0071E3");
+    expect(rectChild?.props.fill).toBe("url(#memento-app-icon)");
 
-    // Explicit color prop overrides fill cleanly
-    const monoLogoEl = MementoMark({ size: 52, color: "#1C1C1E" }) as ReactElement<{ children?: (ReactElement<Record<string, unknown>> | false | null)[] }>;
+    // Explicit color prop still falls back to monochrome solid fill
+    const monoLogoEl = MementoMark({ size: 52, color: MEMENTO_BRAND_COLOR }) as ReactElement<{ children?: (ReactElement<Record<string, unknown>> | false | null)[] }>;
     const monoChildren = (monoLogoEl.props.children ?? []).filter(Boolean) as ReactElement<Record<string, unknown>>[];
     expect(monoChildren.find((child) => child.type === "Defs")).toBeUndefined();
-    expect(monoChildren.find((child) => child.type === "Rect")?.props.fill).toBe("#1C1C1E");
+    expect(monoChildren.find((child) => child.type === "Rect")?.props.fill).toBe("#0071E3");
 
     // 3) UI controls (Button / Note) stay strictly solid with zero decorative gradients and synced palette
     expect(radius.card).toBe(16);

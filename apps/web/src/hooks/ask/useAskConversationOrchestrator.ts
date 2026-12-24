@@ -90,7 +90,7 @@ export async function commitLoadedConversation(params: {
   params.setTurns(loadedTurns);
   if (!preserveScroll) {
     rt.pendingScrollToBottomRef.current = true;
-    params.scrollConversationToBottom(true);
+    params.scrollConversationToBottom(true, true);
   }
   selection.setHistoryOpen(false);
   selection.setSourcesOpen(false);

@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `97fe34bb` · Updated: `2026-12-24`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `9406a15e` · Updated: `2026-12-24`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,11 +13,11 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 408 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 441 个测试文件
+- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 408 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 442 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `c1de33f9` (2026-12-24): fix(server): 蓝图L1缓存仅缓存命中结果避免空值滞留
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-BIZ-AUTO`, `R-ENT-DEPLOY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-CONTEXT-BAR`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`
+- 最近改动 (Latest): `91aa91a2` (2026-12-24): perf(full-stack): 第九轮全栈性能优化与v1.0.266发布（鉴权冷启乐观挂载、移动端零误杀SSE、入库去重与L1缓存、LATERAL索引、10.5MB包体瘦身与k8s探针网关调优）
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-DEVICE`, `R-ENT-ADMIN-SCOPE`, `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-PROJECT-EXCLUDE`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -747,7 +747,7 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 150 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 151 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
 | packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 128 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
 | packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 104 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 22 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `file-share.test.ts` |
@@ -761,9 +761,9 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (21 commits)
-- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (13 commits)
+- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (14 commits)
+- [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (11 commits)
 - [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (11 commits)
-- [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (10 commits)
 - [`apps/desktop/static/booting.html`](apps/desktop/static/booting.html) (9 commits)
 - [`apps/desktop/static/offline.html`](apps/desktop/static/offline.html) (9 commits)
 - [`apps/desktop/test/native-shell-ui.test.ts`](apps/desktop/test/native-shell-ui.test.ts) (9 commits)
@@ -792,12 +792,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `91aa91a2` (2026-12-24): perf(full-stack): 第九轮全栈性能优化与v1.0.266发布（鉴权冷启乐观挂载、移动端零误杀SSE、入库去重与L1缓存、LATERAL索引、10.5MB包体瘦身与k8s探针网关调优）
+- `88bfe25b` (2026-12-24): chore(studio): 零停机升级 filmkit 至 v5.10.3（全栈 40 项深度审计修复）
 - `c1de33f9` (2026-12-24): fix(server): 蓝图L1缓存仅缓存命中结果避免空值滞留
 - `ca7811d3` (2026-12-24): perf(server,web,deploy): 第八轮全栈性能优化（k8s ndots:2、蓝图与图谱L1缓存、增量队列覆盖索引与0-SQL短路、算力状态SWR、异步IO及/ask首屏JS减重227KB，v1.0.265）
 - `4c26ee3e` (2026-12-24): fix(server,admin,auth): 默认永久保留任务输出与文档版本、新增表保留热配置并隔离刷新令牌域密钥 (v1.0.264)
 - `28f74462` (2026-12-24): chore(studio): 升级 FilmKit 至 v5.10.2，保护成片并统一剪辑和质检
-- `cbc14ba3` (2026-12-24): fix(icons,ui,desktop,mobile,web): 全端逐字节还原官方渐变双星应用与品牌图标并永久锁入蓝图门禁 (v1.0.263)
-- `e5174b32` (2026-12-24): feat(mobile,ui,web): 灵动岛突破8小时计时上限、全端统一Apple蓝白品牌图标并根治iOS聚焦缩放错位 (v1.0.262)
 
 ## 10. Key Environment Variables & Configuration
 
@@ -820,7 +820,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
-- `ca7811d3` perf(server,web,deploy): 第八轮全栈性能优化（k8s ndots:2、蓝图与图谱L1缓存、增量队列覆盖索引与0-SQL短路、算力状态SW → `R-BIZ-AUTO`, `R-ENT-DEPLOY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-CONTEXT-BAR`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-CODE-BLUEPRINT-NAME`, `R-DOCS-WRITE-LIGHT`, `R-NO-CONFIGMAP-HOTFIX`, `R-ALL-TYPESCRIPT`, `R-ASK-TURNS-TABLE`
+- `91aa91a2` perf(full-stack): 第九轮全栈性能优化与v1.0.266发布（鉴权冷启乐观挂载、移动端零误杀SSE、入库去重与L1缓存、LATERAL索引、10 → `T-DEVICE`, `R-ENT-ADMIN-SCOPE`, `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-PROJECT-EXCLUDE`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-INJECTED-NOT-USER`, `R-DEVICE-LIVE-STATUS`, `R-PG-TIMESTAMPS`, `R-PUSH-PUBLIC-ONLY`, `R-ALL-TYPESCRIPT`, `R-LOGIN-PERSIST`, `R-MENU-KEEPALIVE`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-ALL-AGENTS-BIDIRECTIONAL`, `R-STANDALONE-DISCOVERY-SYNC`, `R-DAEMON-EVENT-PATH-MCP`, `R-FULLSTACK-HARDENING-20261213`, `R-LONG-AGENT-ACTIVITY-TIMEOUT`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

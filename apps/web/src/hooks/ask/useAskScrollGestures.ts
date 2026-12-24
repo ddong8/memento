@@ -81,14 +81,38 @@ export function useAskScrollGestures({
         doScroll();
       });
 
-      const timer = setTimeout(() => {
-        if (!force && isUserInteractingRef.current) return;
-        doScroll();
-      }, 120);
-      scrollSettleTimersRef.current.push(timer);
+      const settleDelays = force ? [120, 320, 600] : [120];
+      for (const delay of settleDelays) {
+        const timer = setTimeout(() => {
+          if (!force && isUserInteractingRef.current) return;
+          if (userScrolledAwayRef.current) return;
+          doScroll();
+        }, delay);
+        scrollSettleTimersRef.current.push(timer);
+      }
     },
     [chatScrollRef, getAskCache, isUserInteractingRef, userScrolledAwayRef],
   );
+
+  // Mobile foreground resume (from Dynamic Island, Lock Screen, or another app):
+  // Clear any stuck touch interaction (iOS home-bar swipe can drop touchend) and jump to the latest answer.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onMobileAppActive = () => {
+      isUserInteractingRef.current = false;
+      if (touchInteractionTimeoutRef.current) {
+        clearTimeout(touchInteractionTimeoutRef.current);
+        touchInteractionTimeoutRef.current = null;
+      }
+      if (!window.location.pathname.startsWith("/ask")) return;
+      pendingScrollToBottomRef.current = true;
+      scrollConversationToBottom(true, true);
+    };
+    window.addEventListener("memento_app_active", onMobileAppActive);
+    return () => {
+      window.removeEventListener("memento_app_active", onMobileAppActive);
+    };
+  }, [isUserInteractingRef, pendingScrollToBottomRef, scrollConversationToBottom]);
 
   useEffect(() => {
     return () => {

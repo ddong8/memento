@@ -17,7 +17,7 @@ export interface UseAskNavigationParams {
     id: string,
     options?: { limit?: number; preserveScroll?: boolean; force?: boolean },
   ) => Promise<void> | void;
-  scrollConversationToBottom: (instant?: boolean) => void;
+  scrollConversationToBottom: (instant?: boolean, force?: boolean) => void;
 }
 
 /** Strips `?new=1` from the active `/ask` URL via replaceState without touching dormant keep-alive routes. */
@@ -66,17 +66,17 @@ export function useAskNavigation({
     const showOpenConversation = (id: string, reload: boolean, toBottom: boolean) => {
       const following = streamingRef.current && Boolean(abortRef.current && !abortRef.current.signal.aborted);
       if (following) {
-        window.dispatchEvent(new CustomEvent("memento_wake_stream", { detail: { force: true } }));
+        window.dispatchEvent(new CustomEvent("memento_wake_stream", { detail: { force: true, scrollToBottom: toBottom } }));
       } else if (reload || streamingRef.current || getAskCache()?.streaming) {
         void loadConversation(id, { force: true, preserveScroll: !toBottom });
         return;
       } else {
         // Already open and idle: still force-sync with the server in case a run started or finished meanwhile.
-        window.dispatchEvent(new CustomEvent("memento_wake_stream", { detail: { force: true } }));
+        window.dispatchEvent(new CustomEvent("memento_wake_stream", { detail: { force: true, scrollToBottom: toBottom } }));
       }
       if (toBottom) {
         pendingScrollToBottomRef.current = true;
-        scrollConversationToBottom(true);
+        scrollConversationToBottom(true, true);
       }
     };
 
@@ -185,7 +185,7 @@ export function useAskNavigation({
                   );
                 }
               }
-              showOpenConversation(id, false, parsed.searchParams.get("scroll") === "bottom");
+              showOpenConversation(id, false, parsed.searchParams.get("scroll") !== "preserve");
               return;
             }
             lastRestoredIdRef.current = null;

@@ -55,7 +55,7 @@ export interface UseAskRunWatchdogParams {
   setStreaming: Dispatch<SetStateAction<boolean>>;
   setHasMoreTurns: Dispatch<SetStateAction<boolean>>;
   setTotalTurns: Dispatch<SetStateAction<number>>;
-  scrollConversationToBottom: (instant?: boolean) => void;
+  scrollConversationToBottom: (instant?: boolean, force?: boolean) => void;
   loadConversations: (filterDev?: string, opts?: { force?: boolean }) => Promise<void> | void;
   onConversationFileSyncedRef?: MutableRefObject<((toolId: string) => void) | null>;
   wakeCoalesceMs?: number;
@@ -105,7 +105,7 @@ export function useAskRunWatchdog({
     const streamAlive = () => following() && Date.now() - lastStreamActivityRef.current < STREAM_SILENT_MS;
 
     // false: the server couldn't be asked (no network yet, its trouble), a later wake tries again
-    const checkServerRun = async (resumed = false, wasAwayMs = 0): Promise<false | void> => {
+    const checkServerRun = async (resumed = false, wasAwayMs = 0, jumpToBottom = false): Promise<false | void> => {
       const convId = activeConversationIdRef.current;
       if (!convId || !isMounted) return;
       if (!resumed && typeof document !== "undefined" && document.visibilityState === "hidden") {
@@ -118,6 +118,10 @@ export function useAskRunWatchdog({
         return;
       }
       const stillOpen = () => isMounted && activeConversationIdRef.current === convId;
+      const syncScrollToBottom = (forceScroll = jumpToBottom) => {
+        pendingScrollToBottomRef.current = true;
+        scrollConversationToBottom(true, forceScroll);
+      };
 
       try {
         // Idle resume fast-path: single conditional-ETag GET /conversations/:id carries atomic `active_run`.
@@ -129,6 +133,7 @@ export function useAskRunWatchdog({
           try {
             data = await api.getAskConversation(convId, 40, { timeoutMs: 8_000 });
           } catch {
+            if (jumpToBottom && stillOpen()) syncScrollToBottom(true);
             return false;
           }
           if (!stillOpen()) return;
@@ -139,6 +144,7 @@ export function useAskRunWatchdog({
                 const maybeFrozen =
                   wasAwayMs >= RESUME_STREAM_KICK_AWAY_MS ||
                   Date.now() - lastStreamActivityRef.current >= RESUME_STREAM_KICK_SILENT_MS;
+                if (jumpToBottom) syncScrollToBottom(true);
                 if (!maybeFrozen && streamAlive()) return;
                 kickStreamRef.current?.();
                 return;
@@ -171,23 +177,27 @@ export function useAskRunWatchdog({
                     activeRun.events,
                   );
                 }
-                pendingScrollToBottomRef.current = true;
-                scrollConversationToBottom(true);
+                syncScrollToBottom(jumpToBottom);
               } else {
                 void loadConversationRef.current?.(convId, { force: true, preserveScroll: false });
               }
               return;
             }
-            if (streamingRef.current || !data.turns) return;
+            if (streamingRef.current || !data.turns) {
+              if (jumpToBottom) syncScrollToBottom(true);
+              return;
+            }
             const prev = turnsRef.current;
             const next = mergeFinishedTurns(prev, data.turns as Turn[]);
-            if (!turnsChanged(prev, next, 40)) return;
+            if (!turnsChanged(prev, next, 40)) {
+              if (jumpToBottom) syncScrollToBottom(true);
+              return;
+            }
             turnsRef.current = next;
             setTurns(next);
             setHasMoreTurns(Boolean(data.has_more));
             setTotalTurns(data.total_turns ?? next.length);
-            pendingScrollToBottomRef.current = true;
-            scrollConversationToBottom(true);
+            syncScrollToBottom(jumpToBottom);
             return;
           }
           // Backward-compatible fallback if a pre-atomic cached snapshot lacks `active_run`:
@@ -196,7 +206,10 @@ export function useAskRunWatchdog({
 
         const status = await api.getAskRunStatus(convId, undefined, resumed ? { force: true, timeoutMs: 8_000 } : undefined);
         if (!stillOpen()) return;
-        if (!status.ok) return false; // the server's trouble: the next tick retries
+        if (!status.ok) {
+          if (jumpToBottom) syncScrollToBottom(true);
+          return false; // the server's trouble: the next tick retries
+        }
         const run = status.run;
 
         if (run && !run.done && !run.cancelled) {
@@ -208,6 +221,7 @@ export function useAskRunWatchdog({
               resumed &&
               (wasAwayMs >= RESUME_STREAM_KICK_AWAY_MS ||
                 Date.now() - lastStreamActivityRef.current >= RESUME_STREAM_KICK_SILENT_MS);
+            if (jumpToBottom) syncScrollToBottom(true);
             if (!maybeFrozen && streamAlive()) return;
             kickStreamRef.current?.();
             return;
@@ -222,8 +236,7 @@ export function useAskRunWatchdog({
           } else {
             void attachRunRef.current?.(convId, run.question || "", turnsRef.current, run.images, run.started_at, run.events);
           }
-          pendingScrollToBottomRef.current = true;
-          scrollConversationToBottom(true);
+          syncScrollToBottom(jumpToBottom);
           return;
         }
 
@@ -232,13 +245,14 @@ export function useAskRunWatchdog({
           const serverConfirmedEnded = Boolean(run && (run.done || run.cancelled));
           const settleNow = resumed && (wasAwayMs >= RESUME_STREAM_KICK_AWAY_MS || serverConfirmedEnded);
           if (streamingRef.current && streamAlive() && !settleNow) {
+            if (jumpToBottom) syncScrollToBottom(true);
             // Its done frame may still be on the way; if the server already confirmed done, re-check shortly
             // instead of waiting 15–30 s on a stale heartbeat.
             if (serverConfirmedEnded && !doneGraceTimer) {
               doneGraceTimer = setTimeout(() => {
                 doneGraceTimer = null;
                 if (isMounted && activeConversationIdRef.current === convId && streamingRef.current) {
-                  void checkServerRun(true, RESUME_STREAM_KICK_AWAY_MS);
+                  void checkServerRun(true, RESUME_STREAM_KICK_AWAY_MS, jumpToBottom);
                 }
               }, 1500);
             }
@@ -256,10 +270,11 @@ export function useAskRunWatchdog({
             const changed = wasStreaming || turnsChanged(prev, merged, 40);
             turnsRef.current = merged;
             setTurns(merged);
-            if (changed) {
-              pendingScrollToBottomRef.current = true;
-              scrollConversationToBottom(true);
+            if (changed || jumpToBottom) {
+              syncScrollToBottom(jumpToBottom);
             }
+          } else if (jumpToBottom) {
+            syncScrollToBottom(true);
           }
           streamingRef.current = false;
           setStreaming(false);
@@ -288,16 +303,21 @@ export function useAskRunWatchdog({
         if (resumed) {
           // Legacy fallback path when initial snapshot lacked `active_run`
           const data = await api.getAskConversation(convId, 40, { timeoutMs: 8_000 }).catch(() => null);
-          if (!stillOpen() || streamingRef.current || !data?.turns) return;
+          if (!stillOpen() || streamingRef.current || !data?.turns) {
+            if (jumpToBottom && stillOpen()) syncScrollToBottom(true);
+            return;
+          }
           const prev = turnsRef.current;
           const next = mergeFinishedTurns(prev, data.turns as Turn[]);
-          if (!turnsChanged(prev, next, 40)) return;
+          if (!turnsChanged(prev, next, 40)) {
+            if (jumpToBottom) syncScrollToBottom(true);
+            return;
+          }
           turnsRef.current = next;
           setTurns(next);
           setHasMoreTurns(Boolean(data.has_more));
           setTotalTurns(data.total_turns ?? next.length);
-          pendingScrollToBottomRef.current = true;
-          scrollConversationToBottom(true);
+          syncScrollToBottom(jumpToBottom);
         }
       } catch {
         // Network errors are ignored; next tick will retry
@@ -359,6 +379,7 @@ export function useAskRunWatchdog({
     let waking = false;
     let pendingForceWake = false;
     let pendingForceAwayMs = 0;
+    let pendingForceScroll = false;
     let hiddenAt = 0;
     const markHidden = () => {
       if (!hiddenAt) hiddenAt = Date.now();
@@ -366,18 +387,20 @@ export function useAskRunWatchdog({
     const onWake = (e?: Event) => {
       const detail =
         typeof CustomEvent !== "undefined" && e instanceof CustomEvent
-          ? (e.detail as { force?: boolean; wasAwayMs?: number } | undefined)
+          ? (e.detail as { force?: boolean; wasAwayMs?: number; scrollToBottom?: boolean } | undefined)
           : undefined;
-      const forceWake = e?.type === "online" || Boolean(detail?.force);
+      const forceWake = e?.type === "online" || e?.type === "memento_app_active" || Boolean(detail?.force);
+      const jumpToBottom = e?.type === "memento_app_active" || Boolean(detail?.scrollToBottom);
       const now = Date.now();
       const hiddenAwayMs = hiddenAt > 0 ? now - hiddenAt : 0;
       const detailAwayMs = typeof detail?.wasAwayMs === "number" && detail.wasAwayMs > 0 ? detail.wasAwayMs : 0;
       const wasAwayMs = Math.max(hiddenAwayMs, detailAwayMs);
       hiddenAt = 0;
       if (waking) {
-        if (forceWake) {
+        if (forceWake || jumpToBottom) {
           pendingForceWake = true;
           pendingForceAwayMs = Math.max(pendingForceAwayMs, wasAwayMs);
+          if (jumpToBottom) pendingForceScroll = true;
         }
         return;
       }
@@ -386,7 +409,7 @@ export function useAskRunWatchdog({
       waking = true;
       forgetRunStatus(activeConversationIdRef.current || undefined);
       void loadConversations(undefined, { force: true });
-      void checkServerRun(true, wasAwayMs)
+      void checkServerRun(true, wasAwayMs, jumpToBottom)
         .then((learned) => {
           if (learned === false) lastWakeAtRef.current = 0;
         })
@@ -394,9 +417,11 @@ export function useAskRunWatchdog({
           waking = false;
           if (pendingForceWake && isMounted) {
             const nextAway = pendingForceAwayMs;
+            const nextScroll = pendingForceScroll;
             pendingForceWake = false;
             pendingForceAwayMs = 0;
-            onWake(new CustomEvent("memento_wake_stream", { detail: { force: true, wasAwayMs: nextAway } }));
+            pendingForceScroll = false;
+            onWake(new CustomEvent("memento_wake_stream", { detail: { force: true, wasAwayMs: nextAway, scrollToBottom: nextScroll } }));
           }
         });
     };

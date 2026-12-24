@@ -611,10 +611,10 @@ export function useAskConversationLoader(params: UseAskConversationLoaderParams)
         } catch (err) { logWebDiagIfUnexpected("useAskConversationLoader:checkAndRestore", err); }
         if (toBottom) {
           pendingScrollToBottomRef.current = true;
-          scrollConversationToBottom(true);
+          scrollConversationToBottom(true, true);
         }
         if (cameBack) {
-          window.dispatchEvent(new CustomEvent("memento_wake_stream", { detail: { force: true, wasAwayMs: awayFromAskMs } }));
+          window.dispatchEvent(new CustomEvent("memento_wake_stream", { detail: { force: true, wasAwayMs: awayFromAskMs, scrollToBottom: toBottom } }));
         }
         return;
       }
@@ -771,7 +771,7 @@ export function useAskConversationLoader(params: UseAskConversationLoaderParams)
           activeRunToAttach.attachments,
         );
         pendingScrollToBottomRef.current = true;
-        scrollConversationToBottom(true);
+        scrollConversationToBottom(true, true);
         void restoring.catch((err) => { logWebDiagIfUnexpected("useAskConversationLoader:checkAndRestore:L736", err); }).finally(() => endRestore(gen));
         return;
       }

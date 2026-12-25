@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `c1fc8c7a` · Updated: `2026-12-24`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `286e4798` · Updated: `2026-12-25`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -17,7 +17,7 @@
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
 - 最近改动 (Latest): `39de5099` (2026-12-24): fix(web): 移动端从灵动岛或其它应用切回时直达最新回答位置（v1.0.267）
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `T-DEVICE`, `R-ENT-ADMIN-SCOPE`, `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-PROJECT-EXCLUDE`
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -30,9 +30,9 @@
 | 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L640-L719 |
 | 7. CI/CD Pipelines, Code Hotspots & Test Suites | L721-L772 |
 | 8. Development & Verification Commands | L774-L791 |
-| 9. Recent Architectural Evolutions | L793-L800 |
-| 10. Key Environment Variables & Configuration | L802-L814 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L816-L824 |
+| 9. Recent Architectural Evolutions | L793-L799 |
+| 10. Key Environment Variables & Configuration | L801-L813 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L815-L822 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -797,7 +797,6 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 - `88bfe25b` (2026-12-24): chore(studio): 零停机升级 filmkit 至 v5.10.3（全栈 40 项深度审计修复）
 - `c1de33f9` (2026-12-24): fix(server): 蓝图L1缓存仅缓存命中结果避免空值滞留
 - `ca7811d3` (2026-12-24): perf(server,web,deploy): 第八轮全栈性能优化（k8s ndots:2、蓝图与图谱L1缓存、增量队列覆盖索引与0-SQL短路、算力状态SWR、异步IO及/ask首屏JS减重227KB，v1.0.265）
-- `4c26ee3e` (2026-12-24): fix(server,admin,auth): 默认永久保留任务输出与文档版本、新增表保留热配置并隔离刷新令牌域密钥 (v1.0.264)
 
 ## 10. Key Environment Variables & Configuration
 
@@ -821,7 +820,6 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
 - `39de5099` fix(web): 移动端从灵动岛或其它应用切回时直达最新回答位置（v1.0.267） → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
-- `91aa91a2` perf(full-stack): 第九轮全栈性能优化与v1.0.266发布（鉴权冷启乐观挂载、移动端零误杀SSE、入库去重与L1缓存、LATERAL索引、10 → `T-DEVICE`, `R-ENT-ADMIN-SCOPE`, `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-PROJECT-EXCLUDE`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-INJECTED-NOT-USER`, `R-DEVICE-LIVE-STATUS`, `R-PG-TIMESTAMPS`, `R-PUSH-PUBLIC-ONLY`, `R-ALL-TYPESCRIPT`, `R-LOGIN-PERSIST`, `R-MENU-KEEPALIVE`, `R-MEDIA-VIEW`, `R-LATEX-MATH`, `R-ALL-AGENTS-BIDIRECTIONAL`, `R-STANDALONE-DISCOVERY-SYNC`, `R-DAEMON-EVENT-PATH-MCP`, `R-FULLSTACK-HARDENING-20261213`, `R-LONG-AGENT-ACTIVITY-TIMEOUT`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

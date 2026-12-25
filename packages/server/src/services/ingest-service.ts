@@ -1167,6 +1167,8 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
     docId = randomUUID();
     const srcMod = timestamp ? new Date(timestamp * 1000).toISOString() : nowIso;
     prevSourceMod = srcMod;
+    const initialEmbeddingStatus =
+      (EMBED_CATEGORIES as readonly string[]).includes(category) || category === "notes" ? "pending" : "skipped";
     await db.insert(documents).values({
       id: docId,
       toolId,
@@ -1182,7 +1184,7 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
       metadata,
       visibility: "private",
       needsReview: hadSensitive,
-      embeddingStatus: "pending",
+      embeddingStatus: initialEmbeddingStatus,
       embeddingAttempts: 0,
       knowledgeStatus: "pending",
       knowledgeAttempts: 0,

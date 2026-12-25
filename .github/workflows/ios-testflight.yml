@@ -19,10 +19,10 @@ on:
         description: "macOS arm64 runner pool"
         required: false
         type: choice
-        default: "macos-15"
+        default: "macos-latest"
         options:
-          - macos-15
           - macos-latest
+          - macos-15
           - self-hosted-macos-arm64
 
 concurrency:
@@ -35,7 +35,7 @@ permissions:
 jobs:
   build-and-upload:
     name: Build & Upload iOS TestFlight
-    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
+    runs-on: ${{ inputs.macos_runner || 'macos-latest' }}
     environment: ios-release
     timeout-minutes: 60
     steps:

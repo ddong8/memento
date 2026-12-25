@@ -264,7 +264,7 @@ describe("critical path E2E journeys", () => {
       (rules.find((r) => r.source === "/:path*")?.headers ?? []).map((h) => [h.key, h.value]),
     );
     expect(globalHeaders.get("X-Frame-Options")).toBe("DENY");
-    expect(globalHeaders.get("Content-Security-Policy")).toBe("frame-ancestors 'none'");
+    expect(globalHeaders.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
     expect(globalHeaders.get("X-Content-Type-Options")).toBe("nosniff");
   });
 });

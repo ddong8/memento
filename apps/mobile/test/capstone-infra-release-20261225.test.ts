@@ -61,19 +61,19 @@ describe("capstone round 10 infra, release pipelines, K8s headers/probes, and mo
     vi.clearAllMocks();
   });
 
-  it("desktop-release.yml builds web standalone once in build-web (ubuntu-latest), defaults macOS runner to macos-15, and shares artifact cleanly", () => {
+  it("desktop-release.yml builds web standalone once in build-web (ubuntu-latest), defaults macOS runner to macos-latest, and shares artifact cleanly", () => {
     const workflow = readFileSync(join(REPO_ROOT, ".github/workflows/desktop-release.yml"), "utf8");
 
     // 1) Never triggers on pull_request (self-hosted macOS runner security iron rule)
     expect(workflow).not.toMatch(/^\s*pull_request\s*:/m);
     expect(workflow).toContain('tags:\n      - "v*"');
 
-    // 2) macos_runner defaults to macos-15 (both workflow_dispatch default & push-tag fallback) and supports self-hosted-macos-arm64
-    expect(workflow).toMatch(/macos_runner:[\s\S]*?default:\s*"macos-15"/);
+    // 2) macos_runner defaults to macos-latest (both workflow_dispatch default & push-tag fallback) and retains macos-15 & self-hosted-macos-arm64
+    expect(workflow).toMatch(/macos_runner:[\s\S]*?default:\s*"macos-latest"/);
     expect(workflow).toContain("- macos-15");
     expect(workflow).toContain("- macos-latest");
     expect(workflow).toContain("- self-hosted-macos-arm64");
-    expect(workflow).toContain("os: ${{ inputs.macos_runner || 'macos-15' }}");
+    expect(workflow).toContain("os: ${{ inputs.macos_runner || 'macos-latest' }}");
 
     // 3) Dedicated Linux build-web job verifies zero native binaries & tars standalone + static + public
     const buildWebStart = workflow.indexOf("  build-web:\n");
@@ -117,9 +117,9 @@ describe("capstone round 10 infra, release pipelines, K8s headers/probes, and mo
     expect(workflow).toContain("workflow_dispatch:");
     expect(workflow).not.toMatch(/^\s*pull_request\s*:/m);
     expect(workflow).toContain("environment: ios-release");
-    expect(workflow).toMatch(/macos_runner:[\s\S]*?default:\s*"macos-15"/);
+    expect(workflow).toMatch(/macos_runner:[\s\S]*?default:\s*"macos-latest"/);
     expect(workflow).toContain("- self-hosted-macos-arm64");
-    expect(workflow).toContain("runs-on: ${{ inputs.macos_runner || 'macos-15' }}");
+    expect(workflow).toContain("runs-on: ${{ inputs.macos_runner || 'macos-latest' }}");
 
     // Validates all 7 required Secrets with clear Chinese guidance
     for (const secretName of [

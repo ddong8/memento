@@ -14,10 +14,10 @@ on:
         description: "macOS arm64 runner pool"
         required: false
         type: choice
-        default: "macos-15"
+        default: "macos-latest"
         options:
-          - macos-15
           - macos-latest
+          - macos-15
           - self-hosted-macos-arm64
 
 concurrency:
@@ -129,7 +129,7 @@ jobs:
       matrix:
         include:
           - name: macOS
-            os: ${{ inputs.macos_runner || 'macos-15' }}
+            os: ${{ inputs.macos_runner || 'macos-latest' }}
             platform: darwin-arm64
             args: --mac
           - name: Windows

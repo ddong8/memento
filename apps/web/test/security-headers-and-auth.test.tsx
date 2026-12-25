@@ -74,7 +74,8 @@ describe("next.config.ts security headers", () => {
 
     const headerMap = new Map(globalRule!.headers.map((h) => [h.key, h.value]));
     expect(headerMap.get("X-Frame-Options")).toBe("DENY");
-    expect(headerMap.get("Content-Security-Policy")).toBe("frame-ancestors 'none'");
+    expect(headerMap.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
+    expect(headerMap.get("Content-Security-Policy")).toContain("object-src 'none'");
     expect(headerMap.get("X-Content-Type-Options")).toBe("nosniff");
     expect(headerMap.get("Referrer-Policy")).toBe("strict-origin-when-cross-origin");
     expect(headerMap.get("Permissions-Policy")).toBe("camera=(self), microphone=(), geolocation=()");

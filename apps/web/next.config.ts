@@ -75,11 +75,10 @@ const nextConfig: NextConfig = {
     optimizePackageImports: ["three", "highlight.js"],
   },
   async headers() {
-    // Baseline security headers applied to every route: block clickjacking/framing,
-    // MIME sniffing, overly broad referrer leaks, and unsolicited sensor access.
-    // Report-Only CSP audits document-level resource origins without risking runtime breakage
-    // across desktop (memento-media://), LAN standalone, and Office Online embeds.
-    const reportOnlyCsp = [
+    // Enforced baseline security headers applied to every route: block clickjacking/framing,
+    // MIME sniffing, object/plugin execution, base/form hijacking, and unsolicited sensor access
+    // while allowing PreviewPanel (http/https), Office Online, PDF blobs, LAN standalone, and desktop memento-media://.
+    const enforcedCsp = [
       "default-src 'self'",
       "object-src 'none'",
       "base-uri 'self'",
@@ -92,12 +91,11 @@ const nextConfig: NextConfig = {
       "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
       "worker-src 'self' blob:",
       "connect-src 'self' https: http: ws: wss: memento-media: blob: data:",
-      "frame-src 'self' https://view.officeapps.live.com blob: data: memento-media:",
+      "frame-src 'self' https: http: blob: data: memento-media:",
     ].join("; ");
     const securityHeaders = [
       { key: "X-Frame-Options", value: "DENY" },
-      { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
-      { key: "Content-Security-Policy-Report-Only", value: reportOnlyCsp },
+      { key: "Content-Security-Policy", value: enforcedCsp },
       { key: "X-Content-Type-Options", value: "nosniff" },
       { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
       { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=()" },

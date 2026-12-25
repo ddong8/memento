@@ -440,6 +440,38 @@ describe("2. Ingest transaction hygiene, non-throwing claimSlice, exclusion orde
     expect(docUpdate?.set.category).toBe("note");
   });
 
+  it("inserts non-embeddable categories (e.g. discovery) with embeddingStatus='skipped' instead of leaving orphan pending rows", async () => {
+    const { db, captured } = makeQueueDb([
+      [], // syncState lookup
+      [{ id: "system", displayName: "System", icon: null, description: null, totalFiles: 0, totalSizeBytes: 0, lastSyncAt: null }], // ensureTool
+      [], // existing doc (not found -> create)
+    ]);
+
+    const res = await ingestFile({
+      db,
+      redis: null,
+      toolId: "system",
+      category: "discovery",
+      contentType: "json",
+      relativePath: "discovery/machine-abc.json",
+      content: '{"tools":["claude_code"]}',
+      contentHash: "hash-disc-1",
+      fileSize: 25,
+      mode: "full",
+      offset: 0,
+      metadata: {},
+      machineId: MACHINE_A_ID,
+      userId: OWNER_ID,
+    });
+    clearKnownToolsCacheForTests(db);
+    expect(res.category).toBe("discovery");
+    const docInsert = captured.inserts.find(
+      (ins): ins is { table: unknown; values: Record<string, unknown> } =>
+        typeof ins.values === "object" && ins.values !== null && "embeddingStatus" in ins.values,
+    );
+    expect(docInsert?.values.embeddingStatus).toBe("skipped");
+  });
+
   it("claimSlice returns structured { ok: false, mismatch } without throwing/rolling back DB transaction, and POST /api/ingest/file returns 409", async () => {
     // Direct claimSlice test: missing doc -> { ok: false, mismatch: 0 }, offset gap -> { ok: false, mismatch: 100 }
     const noDocDb = makeQueueDb([[]]);

@@ -442,29 +442,29 @@ describe("Capstone Round 10 (3): live-events cross-tab cleanup & HTTP/1.1 Leader
   });
 });
 
-describe("Capstone Round 10 (4): next.config.ts headers, CSP-Report-Only, SW/manifest no-store & HTML noCache", () => {
-  it("keeps enforcing headers, adds full Content-Security-Policy-Report-Only, disables caching for /sw.js & /manifest.json, and covers /ask/:path* & /artifacts/:path*", async () => {
+describe("Capstone Round 10 (4): next.config.ts headers, enforced CSP, SW/manifest no-store & HTML noCache", () => {
+  it("enforces full Content-Security-Policy (including PreviewPanel & Office frames), removes Report-Only duplicate, disables caching for /sw.js & /manifest.json, and covers /ask/:path* & /artifacts/:path*", async () => {
     const rules = await nextConfig.headers!();
     const bySource = new Map(rules.map((r) => [r.source, new Map(r.headers.map((h) => [h.key, h.value]))]));
 
     const globalHeaders = bySource.get("/:path*")!;
     expect(globalHeaders.get("X-Frame-Options")).toBe("DENY");
     expect(globalHeaders.get("Permissions-Policy")).toBe("camera=(self), microphone=(), geolocation=()");
-    expect(globalHeaders.get("Content-Security-Policy")).toBe("frame-ancestors 'none'");
+    expect(globalHeaders.get("Content-Security-Policy-Report-Only")).toBeUndefined();
 
-    const reportOnly = globalHeaders.get("Content-Security-Policy-Report-Only") ?? "";
-    expect(reportOnly).toContain("default-src 'self'");
-    expect(reportOnly).toContain("object-src 'none'");
-    expect(reportOnly).toContain("base-uri 'self'");
-    expect(reportOnly).toContain("form-action 'self'");
-    expect(reportOnly).toContain("frame-ancestors 'none'");
-    expect(reportOnly).toContain("img-src 'self' data: blob:");
-    expect(reportOnly).toContain("media-src 'self' data: blob:");
-    expect(reportOnly).toContain("font-src 'self' data:");
-    expect(reportOnly).toContain("style-src 'self' 'unsafe-inline'");
-    expect(reportOnly).toContain("script-src 'self' 'unsafe-inline' 'unsafe-eval'");
-    expect(reportOnly).toContain("connect-src 'self' https: http: ws: wss:");
-    expect(reportOnly).toContain("frame-src 'self' https://view.officeapps.live.com");
+    const csp = globalHeaders.get("Content-Security-Policy") ?? "";
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain("object-src 'none'");
+    expect(csp).toContain("base-uri 'self'");
+    expect(csp).toContain("form-action 'self'");
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).toContain("img-src 'self' data: blob:");
+    expect(csp).toContain("media-src 'self' data: blob:");
+    expect(csp).toContain("font-src 'self' data:");
+    expect(csp).toContain("style-src 'self' 'unsafe-inline'");
+    expect(csp).toContain("script-src 'self' 'unsafe-inline' 'unsafe-eval'");
+    expect(csp).toContain("connect-src 'self' https: http: ws: wss:");
+    expect(csp).toContain("frame-src 'self' https: http: blob: data: memento-media:");
 
     expect(bySource.get("/sw.js")?.get("Cache-Control")).toBe("no-cache, no-store, must-revalidate");
     expect(bySource.get("/manifest.json")?.get("Cache-Control")).toBe("no-cache, no-store, must-revalidate");

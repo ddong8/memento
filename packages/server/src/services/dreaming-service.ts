@@ -441,7 +441,8 @@ export async function runDreamingPipeline(
       } else {
         llmStatus = "failed";
       }
-    } catch {
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("dreaming-service.runDreamingPipeline.llm", diagErr, { userId: user.id });
       llmStatus = "failed";
     }
   }

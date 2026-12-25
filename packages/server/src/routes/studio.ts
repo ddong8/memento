@@ -21,7 +21,7 @@ import type { AppEnv } from "../context";
 import { logServerDiagIfUnexpected } from "../diag-log";
 import { HttpError, parseJsonObject } from "../http";
 import { appendConversationTurns, getOrCreateConversation } from "../services/ask-store";
-import { isPluginReady, resolveStudioConnection } from "../services/plugins";
+import { canUseServerStudioDefault, isPluginReady, resolveStudioConnection } from "../services/plugins";
 import { isSameOrigin, verifyPublicUrl } from "../services/public-address";
 import { safeFetch, SsrfBlockedError, summarizeUpstreamStatus } from "../services/safe-fetch";
 import {
@@ -348,8 +348,34 @@ function filmkitHeaders(token: string, extra?: Record<string, string>): Record<s
   return h;
 }
 
-async function assertStudioBaseAllowed(settings: Settings, base: string): Promise<boolean> {
-  if (isSameOrigin(base, settings.studioFilmkitUrl)) return true;
+const STUDIO_ACTIVE_CONTENT_TYPES = new Set([
+  "text/html",
+  "application/xhtml+xml",
+  "image/svg+xml",
+  "text/javascript",
+  "application/javascript",
+  "application/x-javascript",
+  "text/xml",
+  "application/xml",
+]);
+
+const STUDIO_SANDBOX_CSP = "sandbox; default-src 'none'; img-src 'self' data: blob:; style-src 'unsafe-inline'";
+
+function isActiveStudioAssetType(contentType: string): boolean {
+  const baseType = (contentType || "application/octet-stream").split(";", 1)[0]!.trim().toLowerCase();
+  return (
+    STUDIO_ACTIVE_CONTENT_TYPES.has(baseType) ||
+    baseType.endsWith("+xml") ||
+    baseType.includes("svg") ||
+    baseType.includes("html") ||
+    baseType.includes("javascript")
+  );
+}
+
+async function assertStudioBaseAllowed(settings: Settings, base: string, user?: Pick<UserRow, "role"> | null): Promise<boolean> {
+  if (isSameOrigin(base, settings.studioFilmkitUrl) && (!user || canUseServerStudioDefault(user, settings))) {
+    return true;
+  }
   const checked = await verifyPublicUrl(base);
   if (!checked.ok) {
     throw new HttpError(403, `不允许的演播台引擎地址: ${checked.reason}`);
@@ -360,14 +386,14 @@ async function assertStudioBaseAllowed(settings: Settings, base: string): Promis
 async function requireStudio(c: Context<AppEnv>): Promise<{ user: UserRow; base: string; token: string; trustedDefault: boolean }> {
   const user = await currentUser(c);
   const [base, token] = resolveStudioConnection(c.var.deps.settings, user);
-  const trustedDefault = await assertStudioBaseAllowed(c.var.deps.settings, base);
+  const trustedDefault = await assertStudioBaseAllowed(c.var.deps.settings, base, user);
   return { user, base, token, trustedDefault };
 }
 
 async function requireAgentDevice(c: Context<AppEnv>): Promise<{ user: UserRow; base: string; token: string; trustedDefault: boolean }> {
   const user = await currentUserOrCollector(c);
   const [base, token] = resolveStudioConnection(c.var.deps.settings, user);
-  const trustedDefault = await assertStudioBaseAllowed(c.var.deps.settings, base);
+  const trustedDefault = await assertStudioBaseAllowed(c.var.deps.settings, base, user);
   return { user, base, token, trustedDefault };
 }
 
@@ -384,7 +410,7 @@ async function requireMediaUser(c: Context<AppEnv>): Promise<{ user: UserRow; ba
     user = await currentUserMedia(c);
   }
   const [base, token] = resolveStudioConnection(c.var.deps.settings, user);
-  const trustedDefault = await assertStudioBaseAllowed(c.var.deps.settings, base);
+  const trustedDefault = await assertStudioBaseAllowed(c.var.deps.settings, base, user);
   return { user, base, token, trustedDefault };
 }
 
@@ -483,7 +509,7 @@ studioRoutes.get("/health", async (c) => {
   let trustedDefault = false;
   try {
     [base, token] = resolveStudioConnection(c.var.deps.settings, user);
-    trustedDefault = await assertStudioBaseAllowed(c.var.deps.settings, base);
+    trustedDefault = await assertStudioBaseAllowed(c.var.deps.settings, base, user);
   } catch (e) {
     const detail = e instanceof HttpError ? String(e.detail) : String(e);
     return c.json({
@@ -854,6 +880,10 @@ studioRoutes.get("/assets", async (c) => {
     if (v) outHeaders.set(hk, v);
   }
   if (!outHeaders.has("content-type")) outHeaders.set("content-type", "application/octet-stream");
+  outHeaders.set("x-content-type-options", "nosniff");
+  if (isActiveStudioAssetType(outHeaders.get("content-type") || "")) {
+    outHeaders.set("content-security-policy", STUDIO_SANDBOX_CSP);
+  }
   outHeaders.set("cache-control", "private, max-age=300");
   return new Response(resp.body, { status: resp.status, headers: outHeaders });
 });

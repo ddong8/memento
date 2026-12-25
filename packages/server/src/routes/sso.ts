@@ -1,7 +1,7 @@
 // /api/auth/oidc: OpenID Connect SSO with PKCE (server/server/api/sso.py).
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { createLocalJWKSet, jwtVerify, type JSONWebKeySet } from "jose";
 
@@ -18,6 +18,8 @@ import { requestOrigin, safeEqual } from "../utils/common";
 const STATE_TTL = 600;
 const DISCOVERY_TTL = 3600;
 const MAX_OIDC_CACHE = 64;
+/** Shared advisory lock key with `routes/auth.ts` so concurrent first-user sign-ups cannot mint multiple owners. */
+export const FIRST_USER_LOCK_KEY = 728391041;
 const oidcCache = new Map<string, [number, Record<string, unknown>]>();
 
 export function oidcEnabled(settings: Pick<Settings, "oidcIssuer" | "oidcClientId" | "oidcClientSecret">): boolean {
@@ -155,23 +157,33 @@ export async function resolveSsoUser(
     const [dup] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
     if (dup) return [null, "sso_email_unverified"];
     if (!settings.oidcAutoCreate) return [null, "sso_no_account"];
-    const [anyUser] = await db.select({ id: users.id }).from(users).limit(1);
-    const first = !anyUser;
-    const [created] = await db
-      .insert(users)
-      .values({
-        id: randomUUID(),
-        email,
-        name: String(claims.name || claims.preferred_username || email.split("@")[0]),
-        avatarUrl: typeof claims.picture === "string" ? claims.picture : null,
-        hashedPassword: null,
-        role: first ? "owner" : (roleFromGroups(settings, claims) ?? "viewer"),
-        status: "active",
-        collectorToken: randomBytes(32).toString("hex"),
-        oidcSubject: subject,
-      })
-      .returning();
-    return [created!, null];
+    return db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(${FIRST_USER_LOCK_KEY})`);
+      const [existingBySub] = await tx.select().from(users).where(eq(users.oidcSubject, subject)).limit(1);
+      if (existingBySub) {
+        if (existingBySub.status !== "active") return [null, "account_disabled"] as [UserRow | null, string | null];
+        return [existingBySub, null] as [UserRow | null, string | null];
+      }
+      const [dupInTx] = await tx.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
+      if (dupInTx) return [null, "sso_email_unverified"] as [UserRow | null, string | null];
+      const [anyUser] = await tx.select({ id: users.id }).from(users).limit(1);
+      const first = !anyUser;
+      const [created] = await tx
+        .insert(users)
+        .values({
+          id: randomUUID(),
+          email,
+          name: String(claims.name || claims.preferred_username || email.split("@")[0]),
+          avatarUrl: typeof claims.picture === "string" ? claims.picture : null,
+          hashedPassword: null,
+          role: first ? "owner" : (roleFromGroups(settings, claims) ?? "viewer"),
+          status: "active",
+          collectorToken: randomBytes(32).toString("hex"),
+          oidcSubject: subject,
+        })
+        .returning();
+      return [created!, null] as [UserRow | null, string | null];
+    });
   }
 
   if (user.status !== "active") return [null, "account_disabled"];

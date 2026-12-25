@@ -23,6 +23,13 @@ const SHARED_DICT_PRUNE_INTERVAL_MS = 60_000;
 export const MAX_WRITE_CHAIN_PENDING = 4096;
 export type ClusterWritePriority = "high" | "normal";
 const OWNER_INDEX_PREFIX = `${PREFIX}own-idx:`;
+export const CLUSTER_RECONNECT_BACKOFF_MS = [1000, 2000, 5000, 15_000, 30_000] as const;
+
+export interface ClusterOptions {
+  podId?: string;
+  redisFactory?: (url: string, opts: Record<string, unknown>) => Redis;
+  reconnectBackoffMs?: readonly number[];
+}
 
 const LUA_TRANSFER = `if redis.call("get", KEYS[1]) ~= ARGV[1] then return 0 end
 redis.call("set", KEYS[1], ARGV[2], "EX", ARGV[3])
@@ -70,6 +77,7 @@ export class Cluster {
   readonly podId: string;
   private cmd: Redis | null = null;
   private sub: Redis | null = null;
+  private redisUrl = "";
   private redisConfigured = false;
   available = false;
   private ops = new Map<string, OpHandler>();
@@ -81,12 +89,29 @@ export class Cluster {
   private onStartHooks: (() => Promise<void>)[] = [];
   private onStopHooks: (() => Promise<void>)[] = [];
   private hbTimer: NodeJS.Timeout | null = null;
+  private reconnectTimer: NodeJS.Timeout | null = null;
+  private reconnectAttempt = 0;
+  private connecting = false;
+  private startEpoch = 0;
+  private onStartExecuted = false;
+  private readonly redisFactory: (url: string, opts: Record<string, unknown>) => Redis;
+  private readonly reconnectBackoffMs: readonly number[];
   private inFlightWrites = new Set<Promise<void>>();
   private backgroundTasks = new Set<Promise<void>>();
 
-  constructor(podId?: string) {
-    this.podId = podId || `ts-${process.env.HOSTNAME || hostname()}-${randomUUID().replaceAll("-", "").slice(0, 6)}`;
+  constructor(podIdOrOpts?: string | ClusterOptions) {
+    const opts: ClusterOptions = typeof podIdOrOpts === "string" ? { podId: podIdOrOpts } : (podIdOrOpts ?? {});
+    this.podId = opts.podId || `ts-${process.env.HOSTNAME || hostname()}-${randomUUID().replaceAll("-", "").slice(0, 6)}`;
+    this.redisFactory = opts.redisFactory ?? ((url, redisOpts) => new Redis(url, redisOpts));
+    this.reconnectBackoffMs =
+      opts.reconnectBackoffMs && opts.reconnectBackoffMs.length > 0
+        ? opts.reconnectBackoffMs
+        : CLUSTER_RECONNECT_BACKOFF_MS;
     this.ops.set("ping", () => this.podId);
+  }
+
+  get reconnecting(): boolean {
+    return this.reconnectTimer !== null;
   }
 
   get podChannel(): string {
@@ -147,70 +172,190 @@ export class Cluster {
     this.onStopHooks.push(fn);
   }
 
-  async start(redisUrl: string): Promise<void> {
-    const trimmed = (redisUrl || "").trim();
-    if (!trimmed) {
-      this.redisConfigured = false;
-      return;
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
     }
-    this.redisConfigured = true;
+  }
+
+  private safeDisconnect(client: Redis | null, tag: string): void {
+    if (!client) return;
     try {
-      const cmd = new Redis(trimmed, { maxRetriesPerRequest: 2, connectTimeout: 3000, enableOfflineQueue: true });
+      client.disconnect();
+    } catch (diagErr) {
+      logServerDiagIfUnexpected(tag, diagErr);
+    }
+  }
+
+  private nextReconnectDelayMs(): number {
+    const idx = Math.min(this.reconnectAttempt, this.reconnectBackoffMs.length - 1);
+    return this.reconnectBackoffMs[idx] ?? 30_000;
+  }
+
+  private scheduleReconnect(epoch: number): void {
+    if (epoch !== this.startEpoch || !this.redisConfigured || !this.redisUrl || this.reconnectTimer) return;
+    const delayMs = this.nextReconnectDelayMs();
+    this.reconnectAttempt += 1;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (epoch !== this.startEpoch || !this.redisConfigured) return;
+      void this.connectOnce(epoch).then((ok) => {
+        if (!ok && epoch === this.startEpoch && this.redisConfigured) {
+          this.scheduleReconnect(epoch);
+        }
+      });
+    }, delayMs);
+    this.reconnectTimer.unref?.();
+  }
+
+  private async connectOnce(epoch: number): Promise<boolean> {
+    if (this.connecting || epoch !== this.startEpoch || !this.redisConfigured || !this.redisUrl) {
+      return false;
+    }
+    this.connecting = true;
+    let cmd: Redis | null = null;
+    let sub: Redis | null = null;
+    try {
+      cmd = this.redisFactory(this.redisUrl, {
+        maxRetriesPerRequest: 2,
+        connectTimeout: 3000,
+        enableOfflineQueue: true,
+      });
       cmd.on("error", (err) => {
         logWarnThrottled("cluster:cmd-error", "Cluster Redis cmd connection error", { err: formatErr(err) });
       });
       await cmd.ping();
-      const sub = new Redis(trimmed, { maxRetriesPerRequest: null, connectTimeout: 3000 });
+      if (epoch !== this.startEpoch || !this.redisConfigured) {
+        this.safeDisconnect(cmd, "cluster.connectOnce.abortedCmd");
+        return false;
+      }
+
+      sub = this.redisFactory(this.redisUrl, { maxRetriesPerRequest: null, connectTimeout: 3000 });
       sub.on("error", (err) => {
         logWarnThrottled("cluster:sub-error", "Cluster Redis sub connection error", { err: formatErr(err) });
       });
-      this.cmd = cmd;
-      this.sub = sub;
-      this.available = true;
-
-      cmd.on("ready", () => {
-        if (this.cmd === cmd) this.available = true;
-      });
-      cmd.on("close", () => {
-        if (this.cmd === cmd) this.available = false;
-      });
-      cmd.on("end", () => {
-        if (this.cmd === cmd) this.available = false;
-      });
-
       sub.on("message", (channel, raw) => this.dispatch("message", channel, "", raw));
       sub.on("pmessage", (pattern, channel, raw) => this.dispatch("pmessage", channel, pattern, raw));
-      sub.on("ready", () => {
-        const chs = [this.podChannel, ...this.channels.keys()];
-        if (chs.length) void sub.subscribe(...chs).catch((diagErr) => { logServerDiagIfUnexpected("cluster.start.L180", diagErr); });
-        const pats = [...this.patterns.keys()];
-        if (pats.length) void sub.psubscribe(...pats).catch((diagErr) => { logServerDiagIfUnexpected("cluster.start.L182", diagErr); });
-      });
 
       const chs = [this.podChannel, ...this.channels.keys()];
       if (chs.length) await sub.subscribe(...chs);
       const pats = [...this.patterns.keys()];
       if (pats.length) await sub.psubscribe(...pats);
 
-      this.hbTimer = setInterval(() => void this.heartbeat(), HEARTBEAT_SECONDS * 1000);
-      this.hbTimer.unref?.();
-
-      for (const fn of this.onStartHooks) {
-        await fn().catch((err) => {
-          logWarnThrottled("cluster:onstart", "Cluster onStart hook failed", { err: formatErr(err) });
-        });
+      if (epoch !== this.startEpoch || !this.redisConfigured) {
+        this.safeDisconnect(sub, "cluster.connectOnce.abortedSub");
+        this.safeDisconnect(cmd, "cluster.connectOnce.abortedCmd2");
+        return false;
       }
+
+      const prevCmd = this.cmd;
+      const prevSub = this.sub;
+      this.cmd = cmd;
+      this.sub = sub;
+      this.available = true;
+      this.reconnectAttempt = 0;
+      if (prevCmd && prevCmd !== cmd) this.safeDisconnect(prevCmd, "cluster.connectOnce.prevCmd");
+      if (prevSub && prevSub !== sub) this.safeDisconnect(prevSub, "cluster.connectOnce.prevSub");
+
+      const activeCmd = cmd;
+      const activeSub = sub;
+      activeCmd.on("ready", () => {
+        if (this.cmd === activeCmd) {
+          this.available = true;
+          this.reconnectAttempt = 0;
+        }
+      });
+      activeCmd.on("close", () => {
+        if (this.cmd === activeCmd) this.available = false;
+      });
+      activeCmd.on("end", () => {
+        if (this.cmd !== activeCmd) return;
+        this.available = false;
+        this.cmd = null;
+        if (this.sub === activeSub) {
+          this.sub = null;
+          this.safeDisconnect(activeSub, "cluster.cmdEnd.subDisconnect");
+        }
+        if (epoch === this.startEpoch && this.redisConfigured) {
+          this.scheduleReconnect(epoch);
+        }
+      });
+
+      activeSub.on("ready", () => {
+        if (this.sub !== activeSub) return;
+        const resubChs = [this.podChannel, ...this.channels.keys()];
+        if (resubChs.length) void activeSub.subscribe(...resubChs).catch((diagErr) => { logServerDiagIfUnexpected("cluster.start.L180", diagErr); });
+        const resubPats = [...this.patterns.keys()];
+        if (resubPats.length) void activeSub.psubscribe(...resubPats).catch((diagErr) => { logServerDiagIfUnexpected("cluster.start.L182", diagErr); });
+      });
+      activeSub.on("end", () => {
+        if (this.sub !== activeSub) return;
+        this.sub = null;
+        if (this.cmd === activeCmd) {
+          this.available = false;
+          this.cmd = null;
+          this.safeDisconnect(activeCmd, "cluster.subEnd.cmdDisconnect");
+        }
+        if (epoch === this.startEpoch && this.redisConfigured) {
+          this.scheduleReconnect(epoch);
+        }
+      });
+
+      if (!this.hbTimer) {
+        this.hbTimer = setInterval(() => void this.heartbeat(), HEARTBEAT_SECONDS * 1000);
+        this.hbTimer.unref?.();
+      }
+      if (this.owned.size > 0) {
+        void this.heartbeat();
+      }
+
+      if (!this.onStartExecuted) {
+        this.onStartExecuted = true;
+        for (const fn of this.onStartHooks) {
+          await fn().catch((err) => {
+            logWarnThrottled("cluster:onstart", "Cluster onStart hook failed", { err: formatErr(err) });
+          });
+        }
+      }
+      return true;
     } catch (err) {
-      logWarnThrottled("cluster:degraded", "Cluster Redis unavailable; degrading to single-process mode", { err: formatErr(err) });
-      this.cmd?.disconnect();
-      this.sub?.disconnect();
-      this.cmd = null;
-      this.sub = null;
       this.available = false;
+      this.safeDisconnect(sub, "cluster.connectOnce.failSub");
+      this.safeDisconnect(cmd, "cluster.connectOnce.failCmd");
+      logWarnThrottled("cluster:degraded", "Cluster Redis unavailable; scheduling background reconnect", {
+        err: formatErr(err),
+        nextRetryMs: this.nextReconnectDelayMs(),
+      });
+      return false;
+    } finally {
+      this.connecting = false;
+    }
+  }
+
+  async start(redisUrl: string): Promise<void> {
+    this.clearReconnectTimer();
+    this.startEpoch += 1;
+    const epoch = this.startEpoch;
+    const trimmed = (redisUrl || "").trim();
+    if (!trimmed) {
+      this.redisUrl = "";
+      this.redisConfigured = false;
+      this.available = false;
+      return;
+    }
+    this.redisUrl = trimmed;
+    this.redisConfigured = true;
+    this.reconnectAttempt = 0;
+    const ok = await this.connectOnce(epoch);
+    if (!ok && epoch === this.startEpoch && this.redisConfigured) {
+      this.scheduleReconnect(epoch);
     }
   }
 
   async stop(): Promise<void> {
+    this.startEpoch += 1;
+    this.clearReconnectTimer();
     if (this.hbTimer) {
       clearInterval(this.hbTimer);
       this.hbTimer = null;
@@ -225,9 +370,14 @@ export class Cluster {
     this.owned.clear();
     this.available = false;
     this.redisConfigured = false;
-    await Promise.allSettled([this.sub?.quit(), this.cmd?.quit()]);
+    this.redisUrl = "";
+    this.onStartExecuted = false;
+    this.reconnectAttempt = 0;
+    const sub = this.sub;
+    const cmd = this.cmd;
     this.sub = null;
     this.cmd = null;
+    await Promise.allSettled([sub?.quit(), cmd?.quit()]);
   }
 
   get pendingWriteCount(): number {

@@ -22,7 +22,7 @@ import { pgToIso } from "../pytime";
 import { callPlainChat, getAiProviders } from "./ai-provider";
 import { cluster } from "./cluster";
 import { safeJsonLoads } from "./dreaming-core";
-import { findEntity, isGone, summaryUpdate } from "./entity-canon";
+import { findEntity, isGone, mergeDuplicateEntities, summaryUpdate } from "./entity-canon";
 
 export const GRAPH_MIN_INTERVAL = 600;
 export const GRAPH_HEAD_MESSAGES = 120;
@@ -31,7 +31,7 @@ export const MAX_GRAPH_CHARS = 12000;
 export const GRAPH_HEAD_CHARS = 4000;
 export const GRAPH_TAIL_CHARS = 8000;
 const GRAPH_OMIT_MARKER = "\n\n... [省略部分中间交互，保留开头意图与最终技术决策结论] ...\n\n";
-const GRAPH_CATEGORIES = new Set(["conversation", "memory", "learning", "plan", "identity"]);
+export const GRAPH_CATEGORIES = new Set(["conversation", "memory", "learning", "plan", "identity", "note", "notes"]);
 
 export interface GraphMessageRow {
   lineNumber: number;
@@ -409,8 +409,8 @@ export async function extractKnowledgeFromDocument(
 
 /**
  * Nightly knowledge graph hygiene:
- * 1) Merge exact case-insensitive duplicate entities (lower(trim(name))) per user,
- *    preserving all observations, relations (summing colliding edge strengths), and aliases on the canonical row.
+ * 1) Delegate duplicate entity deduplication & parallel edge collapsing to canonical `entity-canon#mergeDuplicateEntities`,
+ *    preserving structured alias audit objects and sanitizing any legacy `"[object Object]"` entries.
  * 2) Soft-mark stale orphan `concept` entities (> orphanDays old, 0 observations, 0 relations) with `stale_at`
  *    instead of hard deleting, keeping the audit trail intact.
  */
@@ -419,180 +419,14 @@ export async function deduplicateAndPruneGraph(
   userId: string,
   opts: { maxGroups?: number; orphanDays?: number; maxOrphans?: number; nowMs?: number } = {},
 ): Promise<{ groups_merged: number; duplicates_removed: number; orphans_marked_stale: number }> {
-  const maxGroups = opts.maxGroups ?? 200;
   const orphanDays = opts.orphanDays ?? 60;
   const maxOrphans = opts.maxOrphans ?? 500;
   const nowMs = opts.nowMs ?? Date.now();
-  const nowIso = new Date(nowMs).toISOString();
+  const nowDate = new Date(nowMs);
+  const nowIso = nowDate.toISOString();
 
-  // 1) Single batched CTE fetch for case-insensitive duplicate entity groups + observation counts
-  //    using `idx_knowledge_entities_norm_name` (eliminates up to 200 sequential per-group scans).
-  type DupMemberRow = {
-    norm_name: string;
-    id: string;
-    name: string;
-    summary: string | null;
-    aliases: unknown;
-    created_at: string;
-    obs_cnt: number;
-  };
-  const dupMemberRows = (await db.execute(sql`
-    WITH dup_groups AS (
-      SELECT lower(btrim(name)) AS norm_name,
-             array_agg(DISTINCT regexp_replace(lower(name), '[-_\\s]+', '', 'g')) AS idx_keys,
-             count(*)::int AS cnt
-      FROM knowledge_entities
-      WHERE user_id = ${userId}::uuid
-      GROUP BY lower(btrim(name))
-      HAVING count(*) > 1
-      ORDER BY count(*) DESC
-      LIMIT ${maxGroups}
-    ),
-    target_keys AS (
-      SELECT DISTINCT unnest(idx_keys) AS k FROM dup_groups
-    ),
-    candidate_entities AS (
-      SELECT e.id, e.name, e.summary, e.aliases, e.created_at, lower(btrim(e.name)) AS norm_name
-      FROM knowledge_entities e
-      JOIN dup_groups g ON lower(btrim(e.name)) = g.norm_name
-      WHERE e.user_id = ${userId}::uuid
-        AND regexp_replace(lower(e.name), '[-_\\s]+', '', 'g') = ANY(SELECT k FROM target_keys)
-    ),
-    obs_counts AS (
-      SELECT entity_id, count(*)::int AS obs_cnt
-      FROM knowledge_observations
-      WHERE entity_id IN (SELECT id FROM candidate_entities)
-      GROUP BY entity_id
-    )
-    SELECT c.norm_name, c.id, c.name, c.summary, c.aliases, c.created_at,
-           coalesce(oc.obs_cnt, 0)::int AS obs_cnt
-    FROM candidate_entities c
-    LEFT JOIN obs_counts oc ON oc.entity_id = c.id
-    ORDER BY c.norm_name, obs_cnt DESC, c.created_at ASC
-  `)) as unknown as DupMemberRow[];
-
-  const membersByNorm = new Map<string, DupMemberRow[]>();
-  for (const row of dupMemberRows) {
-    const list = membersByNorm.get(row.norm_name) ?? [];
-    list.push(row);
-    membersByNorm.set(row.norm_name, list);
-  }
-
-  let groupsMerged = 0;
-  let duplicatesRemoved = 0;
-
-  for (const members of membersByNorm.values()) {
-    if (members.length < 2) continue;
-
-    const canonical = members[0]!;
-    const dupes = members.slice(1);
-    const dupeIds = dupes.map((d) => d.id);
-
-    const aliasSet = new Set<string>(
-      Array.isArray(canonical.aliases) ? canonical.aliases.map((a) => String(a).trim()).filter(Boolean) : [],
-    );
-    let bestSummary = canonical.summary || null;
-    for (const d of dupes) {
-      if (d.name && d.name !== canonical.name) aliasSet.add(d.name);
-      if (Array.isArray(d.aliases)) {
-        for (const a of d.aliases) {
-          const s = String(a).trim();
-          if (s && s !== canonical.name) aliasSet.add(s);
-        }
-      }
-      if (!bestSummary && d.summary) bestSummary = d.summary;
-    }
-
-    await db.transaction(async (tx) => {
-      // Re-point observations to canonical entity
-      await tx
-        .update(knowledgeObservations)
-        .set({ entityId: canonical.id })
-        .where(inArray(knowledgeObservations.entityId, dupeIds));
-
-      // Re-point relations while collapsing duplicate edges & eliminating self-loops
-      const rels = await tx
-        .select()
-        .from(knowledgeRelations)
-        .where(inArray(knowledgeRelations.sourceId, dupeIds));
-      for (const rel of rels) {
-        const nextSource = canonical.id;
-        const nextTarget = dupeIds.includes(rel.targetId) ? canonical.id : rel.targetId;
-        if (nextSource === nextTarget) {
-          await tx.delete(knowledgeRelations).where(eq(knowledgeRelations.id, rel.id));
-          continue;
-        }
-        const [existing] = await tx
-          .select()
-          .from(knowledgeRelations)
-          .where(
-            and(
-              eq(knowledgeRelations.sourceId, nextSource),
-              eq(knowledgeRelations.targetId, nextTarget),
-              eq(knowledgeRelations.relationType, rel.relationType),
-            ),
-          )
-          .limit(1);
-        if (existing && existing.id !== rel.id) {
-          await tx
-            .update(knowledgeRelations)
-            .set({ strength: (existing.strength ?? 1) + (rel.strength ?? 1) })
-            .where(eq(knowledgeRelations.id, existing.id));
-          await tx.delete(knowledgeRelations).where(eq(knowledgeRelations.id, rel.id));
-        } else {
-          await tx
-            .update(knowledgeRelations)
-            .set({ sourceId: nextSource, targetId: nextTarget })
-            .where(eq(knowledgeRelations.id, rel.id));
-        }
-      }
-
-      const incomingRels = await tx
-        .select()
-        .from(knowledgeRelations)
-        .where(inArray(knowledgeRelations.targetId, dupeIds));
-      for (const rel of incomingRels) {
-        const nextSource = dupeIds.includes(rel.sourceId) ? canonical.id : rel.sourceId;
-        const nextTarget = canonical.id;
-        if (nextSource === nextTarget) {
-          await tx.delete(knowledgeRelations).where(eq(knowledgeRelations.id, rel.id));
-          continue;
-        }
-        const [existing] = await tx
-          .select()
-          .from(knowledgeRelations)
-          .where(
-            and(
-              eq(knowledgeRelations.sourceId, nextSource),
-              eq(knowledgeRelations.targetId, nextTarget),
-              eq(knowledgeRelations.relationType, rel.relationType),
-            ),
-          )
-          .limit(1);
-        if (existing && existing.id !== rel.id) {
-          await tx
-            .update(knowledgeRelations)
-            .set({ strength: (existing.strength ?? 1) + (rel.strength ?? 1) })
-            .where(eq(knowledgeRelations.id, existing.id));
-          await tx.delete(knowledgeRelations).where(eq(knowledgeRelations.id, rel.id));
-        } else {
-          await tx
-            .update(knowledgeRelations)
-            .set({ sourceId: nextSource, targetId: nextTarget })
-            .where(eq(knowledgeRelations.id, rel.id));
-        }
-      }
-
-      await tx
-        .update(knowledgeEntities)
-        .set({ summary: bestSummary, aliases: [...aliasSet], updatedAt: nowIso })
-        .where(eq(knowledgeEntities.id, canonical.id));
-
-      await tx.delete(knowledgeEntities).where(inArray(knowledgeEntities.id, dupeIds));
-    });
-    groupsMerged++;
-    duplicatesRemoved += dupeIds.length;
-  }
+  // 1) Unified canonical entity deduplication & alias hygiene (single source of truth in entity-canon.ts)
+  const mergeStats = await mergeDuplicateEntities(db, userId, nowDate);
 
   // 2) Soft-mark orphan concept entities older than orphanDays with 0 observations & 0 relations
   const cutoffIso = new Date(nowMs - orphanDays * 86400_000).toISOString();
@@ -615,8 +449,8 @@ export async function deduplicateAndPruneGraph(
   `)) as unknown as { id: string }[];
 
   return {
-    groups_merged: groupsMerged,
-    duplicates_removed: duplicatesRemoved,
+    groups_merged: mergeStats.merged_groups ?? 0,
+    duplicates_removed: mergeStats.merged_entities ?? 0,
     orphans_marked_stale: orphans.length,
   };
 }

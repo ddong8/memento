@@ -3,6 +3,7 @@ import { logWebDiag, logWebDiagIfUnexpected } from "./diag-log";
 export const DEFAULT_OFFICIAL_SERVER = "https://mem.ihasy.com";
 export const DEFAULT_LOCAL_SERVER = "http://localhost:8001";
 export const REFRESH_TOKEN_STORAGE_KEY = "dr_refresh_token";
+export const AUTH_REFRESH_LOCK_NAME = "memento-auth-refresh";
 
 const RELAY_TUNNEL_PATH_RE = /^\/api\/relay\/t\/t_[A-Za-z0-9_-]{22}$/;
 
@@ -320,15 +321,40 @@ export function revokeClientAuthSession(): void {
   emitAuthSessionChange({ type: "revoked" });
 }
 
+async function withCrossTabRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+  if (!locks || typeof locks.request !== "function") {
+    return fn();
+  }
+  let entered = false;
+  try {
+    return await locks.request(AUTH_REFRESH_LOCK_NAME, async () => {
+      entered = true;
+      return fn();
+    });
+  } catch (err) {
+    // If the browser rejected acquiring the lock itself (e.g. opaque origin / restricted WebView),
+    // fall back gracefully to in-process single-flight refresh.
+    if (!entered) {
+      logWebDiagIfUnexpected("auth-refresh:web-lock", err);
+      return fn();
+    }
+    throw err;
+  }
+}
+
 /**
  * Single-flight sliding refresh using stored `dr_refresh_token` via `POST /api/auth/refresh`.
- * Concurrent 401 callers share the same in-flight promise so refresh tokens are rotated at most once.
+ * Concurrent 401 callers share the same in-flight promise within a tab AND coordinate across
+ * tabs via Web Locks (`navigator.locks.request("memento-auth-refresh", ...)`), re-reading
+ * `localStorage` after acquiring the lock so a second tab reuses the freshly rotated token
+ * instead of racing with a stale `refresh_token`.
  */
 export function trySingleFlightRefresh(opts?: {
   fallbackAccessToken?: string | null;
 }): Promise<SingleFlightRefreshResult> {
-  const refreshToken = getStoredRefreshToken();
-  if (!refreshToken) {
+  const initialRefreshToken = getStoredRefreshToken();
+  if (!initialRefreshToken) {
     return Promise.resolve({ status: "unavailable" });
   }
   if (inflightRefresh) {
@@ -336,73 +362,124 @@ export function trySingleFlightRefresh(opts?: {
   }
 
   const myEpoch = refreshEpoch;
+  const initialAccessToken = _getToken();
   let run: Promise<SingleFlightRefreshResult> | null = null;
   run = (async (): Promise<SingleFlightRefreshResult> => {
     try {
-      const base = getApiBase().replace(/\/+$/, "");
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-      };
-      if (opts?.fallbackAccessToken) {
-        headers.Authorization = `Bearer ${opts.fallbackAccessToken}`;
-      }
-      const res = await fetch(`${base}/api/auth/refresh`, {
-        method: "POST",
-        credentials: "include",
-        headers,
-        body: JSON.stringify({ refresh_token: refreshToken }),
-      });
-
-      if (myEpoch !== refreshEpoch) {
-        return { status: "unavailable" };
-      }
-
-      if (res.status === 401 || res.status === 403) {
-        const latestRefresh = getStoredRefreshToken();
-        if (!latestRefresh || latestRefresh === refreshToken) {
-          revokeClientAuthSession();
-          return { status: "revoked" };
+      return await withCrossTabRefreshLock(async (): Promise<SingleFlightRefreshResult> => {
+        if (myEpoch !== refreshEpoch) {
+          return { status: "unavailable" };
         }
-        return { status: "unavailable" };
-      }
 
-      if (!res.ok) {
-        logWebDiag("auth-refresh:http-error", new Error(`HTTP ${res.status}`), { status: res.status });
-        return { status: "transient_error" };
-      }
+        // Re-read storage after acquiring the cross-tab lock: another tab may have just rotated
+        // the access/refresh tokens while we were queued on the lock.
+        const currentAccessToken = _getToken();
+        const currentRefreshToken = getStoredRefreshToken();
+        const accessRotatedByPeer =
+          Boolean(currentAccessToken) &&
+          (currentAccessToken !== initialAccessToken ||
+            (Boolean(opts?.fallbackAccessToken) && currentAccessToken !== opts?.fallbackAccessToken));
+        const refreshRotatedByPeer =
+          Boolean(currentAccessToken) &&
+          Boolean(currentRefreshToken) &&
+          currentRefreshToken !== initialRefreshToken;
 
-      const data = (await res.json()) as {
-        access_token?: string;
-        refresh_token?: string;
-      };
-      if (myEpoch !== refreshEpoch) {
-        return { status: "unavailable" };
-      }
-      if (!data?.access_token || typeof data.access_token !== "string") {
-        logWebDiag("auth-refresh:invalid-payload", new Error("Missing access_token in refresh response"));
-        return { status: "transient_error" };
-      }
-
-      try {
-        if (typeof localStorage !== "undefined" && typeof localStorage.setItem === "function") {
-          localStorage.setItem("dr_token", data.access_token);
+        if (accessRotatedByPeer || refreshRotatedByPeer) {
+          emitAuthSessionChange({
+            type: "refreshed",
+            accessToken: currentAccessToken!,
+            refreshToken: currentRefreshToken ?? undefined,
+          });
+          return {
+            status: "refreshed",
+            accessToken: currentAccessToken!,
+            refreshToken: currentRefreshToken ?? undefined,
+          };
         }
-      } catch (err) {
-        logWebDiagIfUnexpected("auth-refresh:persist-access", err);
-      }
-      if (data.refresh_token && typeof data.refresh_token === "string") {
-        setStoredRefreshToken(data.refresh_token);
-      }
-      emitAuthSessionChange({
-        type: "refreshed",
-        accessToken: data.access_token,
-        refreshToken: data.refresh_token,
+
+        if (!currentRefreshToken) {
+          return currentAccessToken ? { status: "unavailable" } : { status: "revoked" };
+        }
+
+        const base = getApiBase().replace(/\/+$/, "");
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+        };
+        const bearerFallback = opts?.fallbackAccessToken ?? currentAccessToken;
+        if (bearerFallback) {
+          headers.Authorization = `Bearer ${bearerFallback}`;
+        }
+        const res = await fetch(`${base}/api/auth/refresh`, {
+          method: "POST",
+          credentials: "include",
+          headers,
+          body: JSON.stringify({ refresh_token: currentRefreshToken }),
+        });
+
+        if (myEpoch !== refreshEpoch) {
+          return { status: "unavailable" };
+        }
+
+        if (res.status === 401 || res.status === 403) {
+          const latestRefresh = getStoredRefreshToken();
+          const latestAccess = _getToken();
+          if (latestAccess && latestAccess !== initialAccessToken && latestRefresh && latestRefresh !== currentRefreshToken) {
+            emitAuthSessionChange({
+              type: "refreshed",
+              accessToken: latestAccess,
+              refreshToken: latestRefresh,
+            });
+            return {
+              status: "refreshed",
+              accessToken: latestAccess,
+              refreshToken: latestRefresh,
+            };
+          }
+          if (!latestRefresh || latestRefresh === currentRefreshToken) {
+            revokeClientAuthSession();
+            return { status: "revoked" };
+          }
+          return { status: "unavailable" };
+        }
+
+        if (!res.ok) {
+          logWebDiag("auth-refresh:http-error", new Error(`HTTP ${res.status}`), { status: res.status });
+          return { status: "transient_error" };
+        }
+
+        const data = (await res.json()) as {
+          access_token?: string;
+          refresh_token?: string;
+        };
+        if (myEpoch !== refreshEpoch) {
+          return { status: "unavailable" };
+        }
+        if (!data?.access_token || typeof data.access_token !== "string") {
+          logWebDiag("auth-refresh:invalid-payload", new Error("Missing access_token in refresh response"));
+          return { status: "transient_error" };
+        }
+
+        try {
+          if (typeof localStorage !== "undefined" && typeof localStorage.setItem === "function") {
+            localStorage.setItem("dr_token", data.access_token);
+          }
+        } catch (err) {
+          logWebDiagIfUnexpected("auth-refresh:persist-access", err);
+        }
+        if (data.refresh_token && typeof data.refresh_token === "string") {
+          setStoredRefreshToken(data.refresh_token);
+        }
+        emitAuthSessionChange({
+          type: "refreshed",
+          accessToken: data.access_token,
+          refreshToken: data.refresh_token,
+        });
+        return {
+          status: "refreshed",
+          accessToken: data.access_token,
+          refreshToken: data.refresh_token,
+        };
       });
-      return {
-        status: "refreshed",
-        accessToken: data.access_token,
-        refreshToken: data.refresh_token,
-      };
     } catch (err) {
       logWebDiagIfUnexpected("auth-refresh:network", err);
       return { status: "transient_error" };

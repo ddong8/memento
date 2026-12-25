@@ -266,7 +266,7 @@ export async function syncWholeFilesBatch(
       mtime: s.mtimeMs,
       doc: {
         toolId,
-        category: toolId === "obsidian" ? "notes" : "conversation",
+        category: toolId === "obsidian" ? "note" : "conversation",
         contentType: extname(file).replace(".", ""),
         relativePath: relPath,
         content,
@@ -472,7 +472,8 @@ export async function reconcileLogOffsets(ctx: SyncFilesContext, files?: string[
       let size = 0;
       try {
         size = (await stat(file)).size;
-      } catch {
+      } catch (err) {
+        ctx.log(`Reconcile skipped unreadable file ${d.relativePath}: ${err instanceof Error ? err.message : String(err)}`);
         continue;
       }
       const next = d.expectedOffset > size ? 0 : d.expectedOffset;

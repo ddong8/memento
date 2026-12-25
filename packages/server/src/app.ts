@@ -264,6 +264,15 @@ export function createApp(deps: Deps) {
     c.header("x-request-id", requestId);
     // Which server answered: the deploy job checks the migrated paths are live on this build
     c.header("x-memento-server", `ts ${deps.settings.buildSha}`);
+    if (!c.res.headers.has("x-content-type-options")) {
+      c.header("x-content-type-options", "nosniff");
+    }
+    if (!c.res.headers.has("referrer-policy")) {
+      c.header("referrer-policy", "strict-origin-when-cross-origin");
+    }
+    if (!c.res.headers.has("x-frame-options")) {
+      c.header("x-frame-options", "SAMEORIGIN");
+    }
   });
   app.use(
     "*",

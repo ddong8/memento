@@ -527,13 +527,14 @@ describe("4. P0 Live Postgres hotspot fixes", () => {
     expect(ot.captured.executes.some((q) => q.sql.includes("CROSS JOIN LATERAL") && q.sql.includes("LIMIT 2"))).toBe(true);
   });
 
-  it("deduplicateAndPruneGraph uses a single batched CTE aligned with idx_knowledge_entities_norm_name", async () => {
-    const { db, captured } = makeQueueDb([], [[], []]);
+  it("deduplicateAndPruneGraph delegates entity dedup to entity-canon#mergeDuplicateEntities and marks stale orphans", async () => {
+    const { db, captured } = makeQueueDb([], [[], [], []]);
     const res = await deduplicateAndPruneGraph(db, USER_ID);
     expect(res).toEqual({ groups_merged: 0, duplicates_removed: 0, orphans_marked_stale: 0 });
-    expect(captured.executes).toHaveLength(2); // 1 batched dup CTE + 1 orphan update (never 200 sequential scans)
-    expect(captured.executes[0]!.sql).toContain("WITH dup_groups AS");
-    expect(captured.executes[0]!.sql).toContain("regexp_replace(lower(e.name)");
+    expect(captured.executes).toHaveLength(3); // 1 canonical entity CTE + 1 parallel-edge collapse + 1 orphan update
+    expect(captured.executes[0]!.sql).toContain("WITH obs AS");
+    expect(captured.executes[1]!.sql).toContain("DELETE FROM knowledge_relations");
+    expect(captured.executes[2]!.sql).toContain("SET stale_at =");
   });
 
   it("content-staging stages at 16,384 chars, restricts non-conversation dropPending/withPending, and honors Redis staged hint", async () => {

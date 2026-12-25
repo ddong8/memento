@@ -792,17 +792,17 @@ describe("3) Service Worker (public/sw.js) cache versioning, pruning, message cl
     expect(offlineRes).toBeDefined();
     expect(offlineRes?.type).toBe("error");
 
-    // 4) Bounded pruning trims oldest entries when exceeding MAX_STATIC_CACHE_ENTRIES (220)
+    // 4) Bounded pruning trims oldest entries when exceeding MAX_STATIC_CACHE_ENTRIES (480)
     const v5 = sw.cacheStore.get("memento-static-v5")!;
     v5.clear();
-    for (let i = 0; i < 222; i += 1) {
+    for (let i = 0; i < 482; i += 1) {
       v5.set(`https://mem.ihasy.com/_next/static/chunks/chunk-${i}.js`, new Response(`// ${i}`));
     }
     nextResponse = async () =>
       new Response("// newest", { status: 200, headers: { "content-type": "application/javascript" } });
     await sw.dispatchFetch("https://mem.ihasy.com/_next/static/chunks/newest.js");
     await new Promise((r) => setTimeout(r, 15));
-    expect(v5.size).toBe(220);
+    expect(v5.size).toBe(480);
     expect(v5.has("https://mem.ihasy.com/_next/static/chunks/chunk-0.js")).toBe(false);
     expect(v5.has("https://mem.ihasy.com/_next/static/chunks/chunk-1.js")).toBe(false);
     expect(v5.has("https://mem.ihasy.com/_next/static/chunks/chunk-2.js")).toBe(false);

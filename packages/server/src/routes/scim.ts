@@ -6,7 +6,7 @@ import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
 import { record as recordAudit } from "../audit";
-import { invalidateUserCache, type UserRow } from "../auth/current-user";
+import { bumpUserTokenVersion, invalidateUserCache, type UserRow } from "../auth/current-user";
 import { auditRequest, type AppEnv } from "../context";
 import type { Db } from "../db/client";
 import { users } from "../db/pulled/schema";
@@ -104,6 +104,9 @@ async function setActive(db: Db, c: Context<AppEnv>, u: UserRow, active: boolean
     .set({ status: nextStatus, role: nextRole, collectorToken: nextToken, updatedAt: new Date().toISOString() })
     .where(eq(users.id, u.id))
     .returning();
+  if (!active) {
+    await bumpUserTokenVersion(db, u.id);
+  }
   invalidateUserCache(u.id);
   if (before !== nextStatus) {
     await recordAudit(db, null, active ? "scim.user.activate" : "scim.user.deactivate", auditRequest(c), {

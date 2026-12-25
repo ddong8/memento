@@ -7,7 +7,8 @@ import type { Redis } from "ioredis";
 import { cacheDeletePrefix, cacheGet, cacheSet } from "../cache";
 import type { Settings } from "../config";
 import type { Db } from "../db/client";
-import { conversationMessages, documentEmbeddings, documents, machines, users } from "../db/pulled/schema";
+import { conversationMessages, documentEmbeddings, documents, machines, projects, users } from "../db/pulled/schema";
+import { pgToIso } from "../pytime";
 import { CACHE_KEY_PREFIXES } from "./cache-keys";
 import { cluster } from "./cluster";
 import { isExplicitlyAllowedModelHost, modelEndpointViolation } from "./enterprise-policy";
@@ -42,7 +43,7 @@ export function isUserCustomEmbedding(settings: object): boolean {
 export const CHUNK_SIZE = 2000;
 export const CHUNK_OVERLAP = 200;
 export const MAX_CHUNKS = 20_000;
-export const EMBED_CATEGORIES = ["conversation", "memory", "learning", "plan", "identity", "note", "skill", "document"] as const;
+export const EMBED_CATEGORIES = ["conversation", "memory", "learning", "plan", "identity", "note", "notes", "skill", "document"] as const;
 export const QUIET_SECONDS = 300;
 export const MAX_WAIT_SECONDS = 1800;
 export const SLICE = 128;
@@ -396,7 +397,8 @@ async function cachedQueryVector(redis: Redis | null, settings: Settings, normal
     for (let i = 0; i < expectedDim; i++) vec[i] = raw.readFloatLE(i * 4);
     rememberQuery(mk, vec);
     return [...vec];
-  } catch {
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("embedding.cachedQueryVector.decode", diagErr);
     return null;
   }
 }
@@ -812,7 +814,48 @@ export async function semanticChunkHits(
   };
 }
 
-async function documentTextForEmbed(db: Db, docId: string, category: string): Promise<string> {
+export interface EmbedDocumentMeta {
+  title?: string | null;
+  project?: string | null;
+  sourceModifiedAt?: string | null;
+}
+
+const UUID_LIKE_TITLE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const EMBED_CONTEXT_HEADER_RE = /^\[(?:项目|标题|日期): [^\n]+\]\n\n/;
+
+/**
+ * Build a concise Contextual Retrieval prefix from valid document metadata.
+ * Returns "" when no meaningful metadata is present so unannotated docs incur zero extra chars.
+ */
+export function formatEmbedContextHeader(meta?: EmbedDocumentMeta | null): string {
+  if (!meta) return "";
+  const parts: string[] = [];
+  const project = typeof meta.project === "string" ? meta.project.trim() : "";
+  if (project) parts.push(`项目: ${project.slice(0, 80)}`);
+  const rawTitle = typeof meta.title === "string" ? meta.title.trim() : "";
+  if (rawTitle && !UUID_LIKE_TITLE_RE.test(rawTitle) && rawTitle.toLowerCase() !== "transcript" && rawTitle.toLowerCase() !== "untitled") {
+    parts.push(`标题: ${rawTitle.slice(0, 120)}`);
+  }
+  const isoDate = meta.sourceModifiedAt ? pgToIso(meta.sourceModifiedAt) : null;
+  if (isoDate && isoDate.length >= 10) {
+    parts.push(`日期: ${isoDate.slice(0, 10)}`);
+  }
+  return parts.length ? `[${parts.join(" | ")}]` : "";
+}
+
+export function applyEmbedContextPrefix(body: string, meta?: EmbedDocumentMeta | null): string {
+  if (!body || !body.trim()) return body;
+  const header = formatEmbedContextHeader(meta);
+  if (!header || body.startsWith(header)) return body;
+  return `${header}\n\n${body}`;
+}
+
+export async function documentTextForEmbed(
+  db: Db,
+  docId: string,
+  category: string,
+  meta?: EmbedDocumentMeta,
+): Promise<string> {
   if (category === "conversation") {
     const msgs = await db
       .select({ role: conversationMessages.role, content: conversationMessages.content })
@@ -822,10 +865,28 @@ async function documentTextForEmbed(db: Db, docId: string, category: string): Pr
     const lines = msgs
       .filter((m) => m.content && m.content.trim())
       .map((m) => `${m.role === "user" ? "用户" : "助手"}: ${m.content.trim()}`);
-    if (lines.length) return lines.join("\n\n");
+    if (lines.length) return applyEmbedContextPrefix(lines.join("\n\n"), meta);
   }
-  const [row] = await db.select({ content: documents.content }).from(documents).where(eq(documents.id, docId)).limit(1);
-  return row?.content ?? "";
+  const [row] = await db
+    .select({
+      content: documents.content,
+      title: documents.title,
+      sourceModifiedAt: documents.sourceModifiedAt,
+      projectSlug: projects.slug,
+      projectTitle: projects.title,
+    })
+    .from(documents)
+    .leftJoin(projects, eq(documents.projectId, projects.id))
+    .where(eq(documents.id, docId))
+    .limit(1);
+  const content = row?.content ?? "";
+  if (!content) return "";
+  const resolvedMeta: EmbedDocumentMeta = {
+    title: meta?.title ?? row?.title ?? null,
+    project: meta?.project ?? row?.projectTitle ?? row?.projectSlug ?? null,
+    sourceModifiedAt: meta?.sourceModifiedAt ?? row?.sourceModifiedAt ?? null,
+  };
+  return applyEmbedContextPrefix(content, resolvedMeta);
 }
 
 async function finishEmbed(db: Db, docId: string, status: string, seenSyncedAt: string): Promise<void> {
@@ -851,7 +912,15 @@ function toPgTextArray(values: readonly string[]): string {
 export async function embedDocument(
   db: Db,
   settings: Settings,
-  doc: { id: string; category: string; contentType: string; syncedAt: string },
+  doc: {
+    id: string;
+    category: string;
+    contentType: string;
+    syncedAt: string;
+    title?: string | null;
+    project?: string | null;
+    sourceModifiedAt?: string | null;
+  },
   deadlineMs?: number,
 ): Promise<{ status: "ok" | "skipped" | "partial"; sent: number }> {
   if (["sqlite", "sqlite_export", "binary"].includes(doc.contentType)) {
@@ -859,8 +928,13 @@ export async function embedDocument(
     await finishEmbed(db, doc.id, "skipped", doc.syncedAt);
     return { status: "skipped", sent: 0 };
   }
-  const body = await documentTextForEmbed(db, doc.id, doc.category);
-  const chunks = body.length >= 100 ? chunkText(body).slice(0, MAX_CHUNKS) : [];
+  const body = await documentTextForEmbed(db, doc.id, doc.category, {
+    title: doc.title,
+    project: doc.project,
+    sourceModifiedAt: doc.sourceModifiedAt,
+  });
+  const bodyWithoutHeader = body.replace(EMBED_CONTEXT_HEADER_RE, "");
+  const chunks = bodyWithoutHeader.length >= 100 ? chunkText(body).slice(0, MAX_CHUNKS) : [];
   if (!chunks.length) {
     await db.delete(documentEmbeddings).where(eq(documentEmbeddings.documentId, doc.id));
     await finishEmbed(db, doc.id, "skipped", doc.syncedAt);
@@ -1000,13 +1074,16 @@ export async function embedPendingDocuments(
       const quietIso = new Date(Date.now() - QUIET_SECONDS * 1000).toISOString();
       const waitIso = new Date(Date.now() - MAX_WAIT_SECONDS * 1000).toISOString();
       const rows = (await db.execute(sql`
-        SELECT id, tool_id, category, content_type, relative_path, synced_at, embedding_attempts, machine_id
-        FROM documents
-        WHERE embedding_status IN ('pending', 'failed')
-          AND category IN (${sql.join(EMBED_CATEGORIES.map((c) => sql`${c}`), sql`, `)})
-          AND (embedding_next_at IS NULL OR embedding_next_at <= ${nowIso}::timestamptz)
-          AND (synced_at <= ${quietIso}::timestamptz OR embedded_at IS NULL OR embedded_at <= ${waitIso}::timestamptz)
-        ORDER BY embedding_status DESC, synced_at DESC
+        SELECT d.id, d.tool_id, d.category, d.content_type, d.relative_path, d.synced_at,
+               d.embedding_attempts, d.machine_id, d.title, d.source_modified_at,
+               p.slug AS project_slug, p.title AS project_title
+        FROM documents d
+        LEFT JOIN projects p ON p.id = d.project_id
+        WHERE d.embedding_status IN ('pending', 'failed')
+          AND d.category IN (${sql.join(EMBED_CATEGORIES.map((c) => sql`${c}`), sql`, `)})
+          AND (d.embedding_next_at IS NULL OR d.embedding_next_at <= ${nowIso}::timestamptz)
+          AND (d.synced_at <= ${quietIso}::timestamptz OR d.embedded_at IS NULL OR d.embedded_at <= ${waitIso}::timestamptz)
+        ORDER BY d.embedding_status DESC, d.synced_at DESC
         LIMIT 20
       `)) as unknown as {
         id: string;
@@ -1017,6 +1094,10 @@ export async function embedPendingDocuments(
         synced_at: string;
         embedding_attempts: number | null;
         machine_id: string | null;
+        title: string | null;
+        source_modified_at: string | null;
+        project_slug: string | null;
+        project_title: string | null;
       }[];
       const docs = rows.filter((d) => !tried.has(String(d.id)));
       if (!docs.length) break;
@@ -1033,7 +1114,15 @@ export async function embedPendingDocuments(
           const res = await embedDocument(
             db,
             effSettings,
-            { id: docId, category: doc.category, contentType: doc.content_type, syncedAt: String(doc.synced_at) },
+            {
+              id: docId,
+              category: doc.category,
+              contentType: doc.content_type,
+              syncedAt: String(doc.synced_at),
+              title: doc.title ?? null,
+              project: doc.project_title || doc.project_slug || null,
+              sourceModifiedAt: doc.source_modified_at ?? null,
+            },
             deadline,
           );
           recordEndpointSuccess(epKey);

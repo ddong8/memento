@@ -71,7 +71,7 @@ export function clearAskLocalStorageKeys(): void {
   }
 }
 
-export function clearRegisteredAskCaches(): void {
+export function clearRegisteredAskMemoryCaches(): void {
   for (const cleanup of askCacheCleanups) {
     try {
       cleanup();
@@ -79,5 +79,9 @@ export function clearRegisteredAskCaches(): void {
       logWebDiagIfUnexpected("cache-reset:clearRegisteredAskCaches", err);
     }
   }
+}
+
+export function clearRegisteredAskCaches(): void {
+  clearRegisteredAskMemoryCaches();
   clearAskLocalStorageKeys();
 }

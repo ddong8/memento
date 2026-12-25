@@ -34,7 +34,12 @@ import { dropExcluded, updateSyncState, type SyncStateRow } from "./project-excl
 import { publishEventThrottled } from "./sse";
 import { scheduleForDocument } from "./session-timeline";
 import { MAX_INPUT_CHARS, tokenizeForIndex } from "./tokenize";
-import { isCodexExternalImportContent, recordTokenUsageForIngest } from "./token-usage";
+import {
+  extractTokenUsageEvents,
+  isCodexExternalImportContent,
+  persistTokenUsageEvents,
+  type ExtractedTokenEvent,
+} from "./token-usage";
 import { stripMementoContext } from "./injected-context";
 import { logServerDiagIfUnexpected } from "../diag-log";
 
@@ -185,8 +190,9 @@ export function extractCustomTitle(content: string | null | undefined, sessionId
 
 const NON_TRANSCRIPT_TOOLS = new Set(["claude_code", "workbuddy", "cursor"]);
 
-function inferCategory(toolId: string, category: string, _contentType: string, relativePath: string): string {
-  if (category !== "conversation" || !NON_TRANSCRIPT_TOOLS.has(toolId)) return category;
+export function inferCategory(toolId: string, category: string, _contentType: string, relativePath: string): string {
+  const normalized = category === "notes" ? "note" : category;
+  if (normalized !== "conversation" || !NON_TRANSCRIPT_TOOLS.has(toolId)) return normalized;
   const low = relativePath.replaceAll("\\", "/").toLowerCase();
   if (low.endsWith(".md")) {
     if (toolId === "cursor" || `/${low}`.includes("/memory/")) return "memory";
@@ -194,7 +200,7 @@ function inferCategory(toolId: string, category: string, _contentType: string, r
   } else if (toolId === "cursor" && low.endsWith(".json")) {
     return "config";
   }
-  return category;
+  return normalized;
 }
 
 export function parentSessionIdFromContent(content: string | null | undefined): string | null {
@@ -479,13 +485,7 @@ async function hasRealProject(db: Db, projectId: string | null): Promise<boolean
   return Boolean(proj && !isInvalidProjectName(proj.title) && !isJunkProject(proj.title, proj.sourcePath));
 }
 
-async function ensureProjectWithState(
-  db: Db,
-  toolId: string,
-  rawHash: string,
-  rawSourcePath?: string | null,
-  cacheDb?: Db,
-): Promise<{ project: typeof projects.$inferSelect; created: boolean }> {
+function normalizeProjectSpec(rawHash: string, rawSourcePath?: string | null): { title: string; sourcePath: string | null } {
   let projectHash = (rawHash || "").replace(STRIP_EDGE_RE, "");
   let sourcePath: string | null = rawSourcePath ?? null;
   if (isAgyScratch(sourcePath)) {
@@ -502,6 +502,17 @@ async function ensureProjectWithState(
     projectHash = cleanedHash;
   }
   sourcePath = cleanSourcePath(sourcePath);
+  return { title: projectHash, sourcePath };
+}
+
+async function ensureProjectWithState(
+  db: Db,
+  toolId: string,
+  rawHash: string,
+  rawSourcePath?: string | null,
+  cacheDb?: Db,
+): Promise<{ project: typeof projects.$inferSelect; created: boolean }> {
+  const { title: projectHash, sourcePath } = normalizeProjectSpec(rawHash, rawSourcePath);
   const slug = `${toolId}/${projectHash}`;
   const [existing] = await db.select().from(projects).where(eq(projects.slug, slug)).limit(1);
   if (!existing) {
@@ -553,6 +564,10 @@ export async function lockSlice(db: Db, machineId: string, toolId: string, relat
   await db.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${sliceLockKey(machineId, toolId, relativePath)}, 0))`);
 }
 
+export type ClaimSliceResult =
+  | { ok: true; claimed: [string, number] | null }
+  | { ok: false; mismatch: number };
+
 export async function claimSlice(
   db: Db,
   toolId: string,
@@ -562,19 +577,19 @@ export async function claimSlice(
   offset: number,
   endOffset: number,
   opts?: { alreadyLocked?: boolean; syncRow?: Pick<SyncStateRow, "lastEndOffset"> | null },
-): Promise<[string, number] | null> {
+): Promise<ClaimSliceResult> {
   if (!opts?.alreadyLocked) {
     await lockSlice(db, machineId, toolId, relativePath);
   }
-  if (mode !== "delta") return null;
+  if (mode !== "delta") return { ok: true, claimed: null };
   const mach = normalizeUuid(machineId);
-  if (!mach) throw new OffsetMismatch(0);
+  if (!mach) return { ok: false, mismatch: 0 };
   const [doc] = await db
     .select({ id: documents.id })
     .from(documents)
     .where(and(eq(documents.toolId, toolId), eq(documents.relativePath, relativePath), or(eq(documents.machineId, mach), isNull(documents.machineId))))
     .limit(1);
-  if (!doc) throw new OffsetMismatch(0);
+  if (!doc) return { ok: false, mismatch: 0 };
   let st: Pick<SyncStateRow, "lastEndOffset"> | null | undefined;
   if (opts && "syncRow" in opts) {
     st = opts.syncRow;
@@ -587,9 +602,9 @@ export async function claimSlice(
     st = fetched ?? null;
   }
   const end = st?.lastEndOffset ?? null;
-  if (end === null || offset === end) return null;
-  if (endOffset <= end) return [doc.id, end];
-  throw new OffsetMismatch(end);
+  if (end === null || offset === end) return { ok: true, claimed: null };
+  if (endOffset <= end) return { ok: true, claimed: [doc.id, end] };
+  return { ok: false, mismatch: end };
 }
 
 export function latestTime(msgs: StoredMessage[]): Date | null {
@@ -625,6 +640,14 @@ export function computeSourceTime(
   return (!prev || when.getTime() > prev.getTime() ? when : prev).toISOString();
 }
 
+export interface DeferredTokenUsageWrite {
+  toolId: string;
+  documentId: string;
+  machineId: string | null;
+  userId: string | null;
+  events: ExtractedTokenEvent[];
+}
+
 export interface IngestSideEffects {
   cachePrefixes: Set<string>;
   events: Array<{ type: string; payload: Record<string, unknown>; userId: string | null }>;
@@ -632,6 +655,7 @@ export interface IngestSideEffects {
   touchToolIds: Set<string>;
   touchProjectIds: Set<string>;
   confirmedToolIds: Set<string>;
+  tokenUsageWrites: DeferredTokenUsageWrite[];
 }
 
 export function createIngestSideEffects(): IngestSideEffects {
@@ -642,6 +666,7 @@ export function createIngestSideEffects(): IngestSideEffects {
     touchToolIds: new Set(),
     touchProjectIds: new Set(),
     confirmedToolIds: new Set(),
+    tokenUsageWrites: [],
   };
 }
 
@@ -704,6 +729,23 @@ export async function flushIngestSideEffects(
       ...staleToolIds.map((tid) => db.update(tools).set({ lastSyncAt: nowIso }).where(eq(tools.id, tid))),
       ...staleProjectIds.map((pid) => db.update(projects).set({ updatedAt: nowIso }).where(eq(projects.id, pid))),
     ]);
+  }
+  for (const item of fx.tokenUsageWrites) {
+    if (!item.events.length) continue;
+    try {
+      await persistTokenUsageEvents({
+        db,
+        events: item.events,
+        documentId: item.documentId,
+        machineId: item.machineId,
+        userId: item.userId,
+      });
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("token-usage.flushIngestSideEffects", diagErr, {
+        toolId: item.toolId,
+        documentId: item.documentId,
+      });
+    }
   }
   if (fx.cachePrefixes.size) {
     await cacheDeletePrefixes(redis, fx.cachePrefixes).catch((diagErr) => {
@@ -969,12 +1011,17 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
   if (projectHash) projectHash = projectHash.replace(/[\x00-\x1f].*/, "").replace(STRIP_EDGE_RE, "");
   if (projectHash && isJunkProject(projectHash, projectPath)) projectHash = null;
 
-  let resolvedProjectTitle: string | null = null;
   let projectCreated = false;
   if (projectHash) {
+    const normalizedSpec = normalizeProjectSpec(projectHash, projectPath ?? metaProjectPath);
+    // Check project exclusion BEFORE creating any row in `projects` so excluded projects never leave orphan rows.
+    if (category !== "discovery" && category !== "system") {
+      await dropExcluded(db, userId, machineId, toolId, relativePath, normalizedSpec.title, contentHash, offset, endOffset, {
+        collectSettings: params.collectSettings,
+      });
+    }
     const { project: proj, created: pCreated } = await ensureProjectWithState(db, toolId, projectHash, projectPath ?? metaProjectPath, params.cacheDb);
     projectId = proj.id;
-    resolvedProjectTitle = proj.title;
     projectCreated = pCreated;
   }
   if (!projectId) {
@@ -985,19 +1032,16 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
         .from(documents)
         .where(and(eq(documents.toolId, toolId), sql`${documents.metadata}->>'session_id' = ${sid}`, sql`${documents.projectId} IS NOT NULL`))
         .limit(1);
-      if (row?.projectId) projectId = row.projectId;
+      if (row?.projectId) {
+        projectId = row.projectId;
+        if (category !== "discovery" && category !== "system") {
+          const [p] = await db.select({ title: projects.title }).from(projects).where(eq(projects.id, projectId)).limit(1);
+          await dropExcluded(db, userId, machineId, toolId, relativePath, p?.title ?? null, contentHash, offset, endOffset, {
+            collectSettings: params.collectSettings,
+          });
+        }
+      }
     }
-  }
-
-  if (projectId && category !== "discovery" && category !== "system") {
-    let pName = resolvedProjectTitle;
-    if (!pName) {
-      const [p] = await db.select({ title: projects.title }).from(projects).where(eq(projects.id, projectId)).limit(1);
-      pName = p?.title ?? null;
-    }
-    await dropExcluded(db, userId, machineId, toolId, relativePath, pName, contentHash, offset, endOffset, {
-      collectSettings: params.collectSettings,
-    });
   }
 
   // Existing document lookup (without loading content column; O(1) TOAST header octet_length avoids re-querying in shouldStage)
@@ -1158,8 +1202,10 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
     pendingDocPatch.fileSizeBytes = fileSize;
     if (hadSensitive && !existing.needsReview) pendingDocPatch.needsReview = true;
     if (shouldUpdateSyncedAt) pendingDocPatch.syncedAt = nowIso;
-    if (existing.category !== category && existing.category === "conversation") pendingDocPatch.category = category;
-    if ((EMBED_CATEGORIES as readonly string[]).includes(category) && existing.embeddingStatus !== "pending") {
+    if (existing.category !== category && (existing.category === "conversation" || existing.category === "notes")) {
+      pendingDocPatch.category = category;
+    }
+    if (((EMBED_CATEGORIES as readonly string[]).includes(category) || category === "notes") && existing.embeddingStatus !== "pending") {
       pendingDocPatch.embeddingStatus = "pending";
     }
 
@@ -1269,19 +1315,24 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
     }
   }
 
-  // Persist per-call token telemetry idempotently from the raw incoming slice BEFORE any 10MB content capping or local retention pruning.
+  // Extract per-call token telemetry in memory BEFORE any 10MB content capping or retention pruning,
+  // and defer DB persistence to post-commit `flushIngestSideEffects` so telemetry write errors can never
+  // poison the active ingest transaction (Postgres 25P02).
+  let extractedTokenEvents: ExtractedTokenEvent[] = [];
   if (category === "conversation" && content && finalMeta.is_external_import !== true) {
-    await recordTokenUsageForIngest(db, {
-      toolId,
-      contentType,
-      relativePath,
-      content,
-      sessionId: sid,
-      fallbackTimestamp: timestamp ? new Date(timestamp * 1000).toISOString() : nowIso,
-      documentId: docId,
-      machineId: machUuid,
-      userId: userId ?? null,
-    });
+    try {
+      extractedTokenEvents = extractTokenUsageEvents({
+        toolId,
+        contentType,
+        relativePath,
+        content,
+        sessionId: sid,
+        fallbackTimestamp: timestamp ? new Date(timestamp * 1000).toISOString() : nowIso,
+        userId: userId ?? null,
+      });
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("token-usage.extractInIngest", diagErr, { toolId, documentId: docId });
+    }
   }
 
   // Extract conversation messages before updating `documents` so self-healed `title` and `sourceModifiedAt`
@@ -1416,6 +1467,15 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
   fx.confirmedToolIds.add(toolId);
   if (!created) fx.touchToolIds.add(toolId);
   if (finalProjectId) fx.touchProjectIds.add(finalProjectId);
+  if (extractedTokenEvents.length) {
+    fx.tokenUsageWrites.push({
+      toolId,
+      documentId: docId,
+      machineId: machUuid,
+      userId: userId ?? null,
+      events: extractedTokenEvents,
+    });
+  }
 
   // Collect user cache prefixes to invalidate post-commit
   if (userId) {
@@ -1481,7 +1541,7 @@ export async function ingestFile(params: IngestFileParams): Promise<{ id: string
 
   // If caller did not pass a post-commit collector (direct unit call), flush immediately.
   if (!params.sideEffects) {
-    await flushIngestSideEffects(db, redis, fx);
+    await flushIngestSideEffects(params.cacheDb ?? db, redis, fx);
   }
 
   return { id: docId, title: finalTitle, toolId, category };

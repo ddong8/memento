@@ -1,7 +1,7 @@
 // Device registration, online presence transitions & heartbeat throttling (server/server/services/device_service.py).
 import { randomUUID } from "node:crypto";
 
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
 import { cacheDeletePrefix } from "../cache";
@@ -77,26 +77,21 @@ export async function notifyDeviceStatusChange(
   );
 }
 
-export async function ensureDeviceWithState(
+export function deviceCreateLockKey(collectorTokenHash: string): string {
+  return `device|${collectorTokenHash}`;
+}
+
+async function updateMatchedMachine(
   db: Db,
-  deviceId: string,
+  machine: MachineRow,
   deviceName: string,
-  _devicePlatform: string,
-  userId: string | null = null,
-  opts?: { collectStatus?: Record<string, unknown> | null },
+  userId: string | null,
+  collectInput: Record<string, unknown> | null,
+  nowIso: string,
+  nowMs: number,
+  makeCollectStatus: (input: Record<string, unknown>) => Record<string, unknown>,
 ): Promise<{ machine: MachineRow; becameOnline: boolean }> {
-  const now = new Date();
-  const nowIso = now.toISOString();
-  const nowMs = now.getTime();
-  const collectInput = opts?.collectStatus ?? null;
-  const makeCollectStatus = (input: Record<string, unknown>) => ({
-    ...input,
-    reported_at: nowIso.replace("Z", "+00:00"),
-  });
-
-  const [machine] = await db.select().from(machines).where(eq(machines.collectorTokenHash, deviceId)).limit(1);
-
-  if (machine && machine.mergedInto) {
+  if (machine.mergedInto) {
     const resolved = await resolveMerged(db, machine);
     if (resolved) {
       const wasOnline = isMachineOnlineBeforeHeartbeat(resolved, nowMs);
@@ -115,49 +110,6 @@ export async function ensureDeviceWithState(
       }
       return { machine: resolved, becameOnline: !wasOnline };
     }
-  }
-
-  if (!machine && userId && deviceName) {
-    const [existing] = await db
-      .select()
-      .from(machines)
-      .where(and(eq(machines.name, deviceName), eq(machines.userId, userId), isNull(machines.mergedInto)))
-      .orderBy(desc(sql`coalesce(${machines.lastHeartbeat}, '1970-01-01'::timestamptz)`))
-      .limit(1);
-    if (existing) {
-      const wasOnline = isMachineOnlineBeforeHeartbeat(existing, nowMs);
-      const patch: Partial<typeof machines.$inferInsert> = {
-        collectorTokenHash: deviceId,
-        lastHeartbeat: nowIso,
-        ...(existing.isArchived ? { isArchived: false, archivedAt: null } : {}),
-      };
-      if (collectInput && shouldWriteCollectStatus(existing.collectStatus, collectInput, nowMs)) {
-        patch.collectStatus = makeCollectStatus(collectInput);
-      }
-      const [updated] = await db
-        .update(machines)
-        .set(patch)
-        .where(eq(machines.id, existing.id))
-        .returning();
-      if (existing.isArchived) invalidateUserMachineIdsCache(userId);
-      return { machine: updated ?? existing, becameOnline: !wasOnline };
-    }
-  }
-
-  if (!machine) {
-    const [inserted] = await db
-      .insert(machines)
-      .values({
-        id: randomUUID(),
-        name: deviceName,
-        collectorTokenHash: deviceId,
-        userId,
-        lastHeartbeat: nowIso,
-        ...(collectInput ? { collectStatus: makeCollectStatus(collectInput) } : {}),
-      })
-      .returning();
-    if (userId) invalidateUserMachineIdsCache(userId);
-    return { machine: inserted!, becameOnline: true };
   }
 
   const wasOnline = isMachineOnlineBeforeHeartbeat(machine, nowMs);
@@ -180,6 +132,96 @@ export async function ensureDeviceWithState(
     return { machine: updated ?? machine, becameOnline: !wasOnline };
   }
   return { machine, becameOnline: !wasOnline };
+}
+
+export async function ensureDeviceWithState(
+  db: Db,
+  deviceId: string,
+  deviceName: string,
+  _devicePlatform: string,
+  userId: string | null = null,
+  opts?: { collectStatus?: Record<string, unknown> | null },
+): Promise<{ machine: MachineRow; becameOnline: boolean }> {
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const nowMs = now.getTime();
+  const collectInput = opts?.collectStatus ?? null;
+  const makeCollectStatus = (input: Record<string, unknown>) => ({
+    ...input,
+    reported_at: nowIso.replace("Z", "+00:00"),
+  });
+
+  const [machine] = await db.select().from(machines).where(eq(machines.collectorTokenHash, deviceId)).limit(1);
+  if (machine) {
+    return updateMatchedMachine(db, machine, deviceName, userId, collectInput, nowIso, nowMs, makeCollectStatus);
+  }
+
+  // Brand-new or re-tokenized device: serialize concurrent boot bursts (heartbeat + discovery + files)
+  // via pg_advisory_xact_lock on collectorTokenHash so duplicate `machines` rows are never inserted.
+  const runInTx =
+    typeof db.transaction === "function"
+      ? <T>(fn: (tx: Db) => Promise<T>) => db.transaction((tx) => fn(tx as unknown as Db))
+      : <T>(fn: (tx: Db) => Promise<T>) => fn(db);
+
+  return runInTx(async (tdb) => {
+    if (typeof tdb.execute === "function") {
+      await tdb.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${deviceCreateLockKey(deviceId)}, 0))`);
+    }
+
+    const matchCond =
+      userId && deviceName
+        ? or(
+            eq(machines.collectorTokenHash, deviceId),
+            and(eq(machines.name, deviceName), eq(machines.userId, userId), isNull(machines.mergedInto)),
+          )
+        : eq(machines.collectorTokenHash, deviceId);
+
+    const [existing] = await tdb
+      .select()
+      .from(machines)
+      .where(matchCond)
+      .orderBy(
+        sql`CASE WHEN ${machines.collectorTokenHash} = ${deviceId} THEN 0 ELSE 1 END`,
+        desc(sql`coalesce(${machines.lastHeartbeat}, '1970-01-01'::timestamptz)`),
+      )
+      .limit(1);
+
+    if (existing) {
+      if (existing.collectorTokenHash === deviceId) {
+        return updateMatchedMachine(tdb, existing, deviceName, userId, collectInput, nowIso, nowMs, makeCollectStatus);
+      }
+      const wasOnline = isMachineOnlineBeforeHeartbeat(existing, nowMs);
+      const patch: Partial<typeof machines.$inferInsert> = {
+        collectorTokenHash: deviceId,
+        lastHeartbeat: nowIso,
+        ...(existing.isArchived ? { isArchived: false, archivedAt: null } : {}),
+      };
+      if (collectInput && shouldWriteCollectStatus(existing.collectStatus, collectInput, nowMs)) {
+        patch.collectStatus = makeCollectStatus(collectInput);
+      }
+      const [updated] = await tdb
+        .update(machines)
+        .set(patch)
+        .where(eq(machines.id, existing.id))
+        .returning();
+      if (existing.isArchived && userId) invalidateUserMachineIdsCache(userId);
+      return { machine: updated ?? existing, becameOnline: !wasOnline };
+    }
+
+    const [inserted] = await tdb
+      .insert(machines)
+      .values({
+        id: randomUUID(),
+        name: deviceName,
+        collectorTokenHash: deviceId,
+        userId,
+        lastHeartbeat: nowIso,
+        ...(collectInput ? { collectStatus: makeCollectStatus(collectInput) } : {}),
+      })
+      .returning();
+    if (userId) invalidateUserMachineIdsCache(userId);
+    return { machine: inserted!, becameOnline: true };
+  });
 }
 
 export async function ensureDevice(

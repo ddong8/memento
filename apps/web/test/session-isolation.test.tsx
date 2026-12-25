@@ -300,10 +300,12 @@ describe("multi-account & server-switch session isolation", () => {
 
     resetUserSessionState();
 
-    // All user-scoped caches are flushed: API re-fetches, Ask caches empty, video cache cleared
+    // All user-scoped caches are flushed: API re-fetches, Ask caches empty, lazy video cache cleared
     expect(conversationTurnsCache.size).toBe(0);
     expect(store.has(SNAPSHOT_KEY)).toBe(false);
-    expect(clearVideoCacheMock).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => {
+      expect(clearVideoCacheMock).toHaveBeenCalledTimes(1);
+    });
     await api.getDevices();
     expect(fetchCount).toBe(2);
 

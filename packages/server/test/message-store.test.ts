@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { documents, machines, tools } from "../src/db/pulled/schema";
 import { countConversationMessages, messagesToStore, parseConversation, replyKey, rowKey, type StoredMessage } from "../src/services/conversation-parser";
 import { pendingCommands } from "../src/services/device-commands";
-import { claimSlice, ingestFile, OffsetMismatch } from "../src/services/ingest-service";
+import { claimSlice, ingestFile } from "../src/services/ingest-service";
 import { AUDIT_VERSION, auditDocument, auditDue, TOO_BIG_CHARS } from "../src/services/message-audit";
 import { LOOSE_KEY_SQL, PARKED, planAlignment, ROW_KEY_SQL, type StoredRow } from "../src/services/message-store";
 import { addUser, setupApp, TEST_DB } from "./helpers";
@@ -215,9 +215,9 @@ describe.skipIf(!TEST_DB)("storing and checking a conversation's messages (Postg
     const id = await docId();
     await ctx.db.transaction(async (tx) => {
       const t = tx as unknown as typeof ctx.db;
-      expect(await claimSlice(t, "claude_code", REL, machineId, "delta", sa, sab)).toEqual([id, sab]); // stored already
-      await expect(claimSlice(t, "claude_code", REL, machineId, "delta", sab + 10, sab + 20)).rejects.toEqual(new OffsetMismatch(sab));
-      expect(await claimSlice(t, "claude_code", REL, machineId, "delta", sab, sab + 5)).toBeNull(); // the next one fits
+      expect(await claimSlice(t, "claude_code", REL, machineId, "delta", sa, sab)).toEqual({ ok: true, claimed: [id, sab] }); // stored already
+      expect(await claimSlice(t, "claude_code", REL, machineId, "delta", sab + 10, sab + 20)).toEqual({ ok: false, mismatch: sab });
+      expect(await claimSlice(t, "claude_code", REL, machineId, "delta", sab, sab + 5)).toEqual({ ok: true, claimed: null }); // the next one fits
     });
     expect((await rows()).map((r) => r[2])).toEqual(["一", "二"]);
   });

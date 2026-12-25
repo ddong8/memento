@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { authApi } from "./api/auth";
 import { invalidateApiCache } from "./api/http";
 import type { UserInfo } from "./api-types";
-import { clearRegisteredAskCaches } from "./ask/cache-reset";
+import { clearRegisteredAskCaches, clearRegisteredAskMemoryCaches } from "./ask/cache-reset";
 import { desktop } from "./desktop";
 import { logWebDiagIfUnexpected } from "./diag-log";
 import { clearMediaTicket, ensureMediaTicket, startMediaTicketRenewal } from "./media-ticket";
@@ -15,11 +15,20 @@ import {
   getApiBase,
   getStoredRefreshToken,
   isServerSwitchingInProgress,
+  resetRefreshFlight,
   setStoredRefreshToken,
   subscribeAuthSessionChange,
   trySingleFlightRefresh,
 } from "./server-endpoint";
-import { clearVideoCache } from "./video-cache";
+
+async function clearVideoCacheLazy(): Promise<void> {
+  try {
+    const mod = await import("./video-cache");
+    await mod.clearVideoCache();
+  } catch (err) {
+    logWebDiagIfUnexpected("auth-context:clear-video-cache", err);
+  }
+}
 
 function resetLiveEventsLazy(): void {
   void import("./live-events")
@@ -48,11 +57,7 @@ export interface JwtExpiryInfo {
   iat?: number;
 }
 
-/**
- * Decode JWT payload `exp` (and optional `iat`) on the client without signature verification.
- * Used strictly for optimistic cold-start rendering and refresh throttling; server remains authoritative.
- */
-export function parseJwtExpiry(token: string | null | undefined): JwtExpiryInfo | null {
+function parseJwtPayload(token: string | null | undefined): Record<string, unknown> | null {
   if (!token || typeof token !== "string") return null;
   const parts = token.split(".");
   if (parts.length !== 3 || !parts[1]) return null;
@@ -70,13 +75,35 @@ export function parseJwtExpiry(token: string | null | undefined): JwtExpiryInfo 
     } else {
       return null;
     }
-    const payload = JSON.parse(jsonStr) as { exp?: unknown; iat?: unknown };
-    if (typeof payload?.exp !== "number" || !Number.isFinite(payload.exp)) return null;
-    const iat = typeof payload.iat === "number" && Number.isFinite(payload.iat) ? payload.iat : undefined;
-    return { exp: payload.exp, iat };
+    const payload = JSON.parse(jsonStr);
+    return payload && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * Decode JWT payload `exp` (and optional `iat`) on the client without signature verification.
+ * Used strictly for optimistic cold-start rendering and refresh throttling; server remains authoritative.
+ */
+export function parseJwtExpiry(token: string | null | undefined): JwtExpiryInfo | null {
+  const payload = parseJwtPayload(token);
+  if (!payload) return null;
+  if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp)) return null;
+  const iat = typeof payload.iat === "number" && Number.isFinite(payload.iat) ? payload.iat : undefined;
+  return { exp: payload.exp, iat };
+}
+
+/** Decode JWT subject/user identifier without signature verification for cross-tab account-switch detection. */
+export function parseJwtSubject(token: string | null | undefined): string | null {
+  const payload = parseJwtPayload(token);
+  if (!payload) return null;
+  for (const key of ["sub", "user_id", "uid", "id"] as const) {
+    const val = payload[key];
+    if (typeof val === "string" && val.trim()) return val.trim();
+    if (typeof val === "number" && Number.isFinite(val)) return String(val);
+  }
+  return null;
 }
 
 /** True only when the token is a JWT with a numeric `exp` strictly in the future beyond `leewaySec`. */
@@ -188,6 +215,14 @@ export function clearCachedUserSnapshot(): void {
   notifyUserSnapshotListeners();
 }
 
+function syncClientUserSnapshotInMemory(override?: UserInfo | null): UserInfo | null {
+  const next = override !== undefined ? override : readCachedUserSnapshot();
+  clientUserSnapshotInitialized = true;
+  clientUserSnapshotValue = next;
+  notifyUserSnapshotListeners();
+  return next;
+}
+
 function subscribeUserSnapshot(cb: () => void) {
   userSnapshotListeners.add(cb);
   return () => {
@@ -269,6 +304,19 @@ export function shouldSkipSlidingRefresh(
 }
 
 /**
+ * Flush only in-memory user-scoped caches & live connections for the current tab without
+ * erasing localStorage keys freshly written by a peer tab (e.g. during cross-tab account/server switch).
+ */
+function resetLocalTabSessionCaches(): void {
+  resetRefreshFlight();
+  clearMediaTicket();
+  invalidateApiCache();
+  resetLiveEventsLazy();
+  clearRegisteredAskMemoryCaches();
+  void clearVideoCacheLazy();
+}
+
+/**
  * Flush all user-scoped in-memory caches, ETag tables, live SSE connections,
  * Ask local snapshots, refresh tokens, scoped media tickets, and video cache entries
  * when signing out or switching accounts.
@@ -281,7 +329,7 @@ export function resetUserSessionState(): void {
   invalidateApiCache();
   resetLiveEventsLazy();
   clearRegisteredAskCaches();
-  void clearVideoCache();
+  void clearVideoCacheLazy();
 }
 
 interface AuthState {
@@ -412,6 +460,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     !hydrated ||
     (!isHandoffPath && (Boolean(token) || hasRecoverableRefresh) && !effectiveUser && mePending);
   const didVerifyMountRef = useRef(false);
+  const latestUserRef = useRef<UserInfo | null>(null);
+  const latestTokenRef = useRef<string | null>(null);
+  const storageSyncSeqRef = useRef<number>(0);
+
+  useEffect(() => {
+    latestUserRef.current = user;
+    latestTokenRef.current = token;
+  }, [user, token]);
 
   const persistRefreshedSession = useCallback(
     (nextAccess: string, nextRefresh?: string | null, prevAccess?: string | null) => {
@@ -468,6 +524,143 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setMePending(false);
       setToken(null);
     });
+  }, [setToken, setUser]);
+
+  // Cross-tab synchronization via localStorage `storage` events: when another tab logs out,
+  // switches accounts, rotates credentials, or switches server endpoints, immediately flush
+  // stale in-memory user state / caches and tear down or rebuild the live stream here too.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const clearTabAuthState = () => {
+      storageSyncSeqRef.current += 1;
+      resetLocalTabSessionCaches();
+      syncClientUserSnapshotInMemory(null);
+      setUserState(null);
+      setMePending(false);
+      setToken(null);
+    };
+
+    const rehydrateTabWithToken = (nextToken: string, seq: number) => {
+      setUserState(null);
+      setMePending(true);
+      setToken(nextToken);
+      void authApi
+        .getMe(nextToken)
+        .then((me) => {
+          if (storageSyncSeqRef.current !== seq) return;
+          setUser(me);
+          void ensureMediaTicket(nextToken);
+          wakeLiveEventsLazy();
+        })
+        .catch((err) => {
+          if (storageSyncSeqRef.current !== seq) return;
+          if (isAuth401Error(err)) {
+            const latest = _getToken();
+            if (!latest || latest === nextToken) {
+              resetLocalTabSessionCaches();
+              syncClientUserSnapshotInMemory(null);
+              setUserState(null);
+              setToken(null);
+            }
+          } else {
+            logWebDiagIfUnexpected("auth-context:storage-sync-me", err);
+          }
+        })
+        .finally(() => {
+          if (storageSyncSeqRef.current === seq) {
+            setMePending(false);
+          }
+        });
+    };
+
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null) {
+        clearTabAuthState();
+        return;
+      }
+
+      if (event.key === "memento_custom_server") {
+        if (event.newValue === event.oldValue) return;
+        const seq = ++storageSyncSeqRef.current;
+        resetLocalTabSessionCaches();
+        syncClientUserSnapshotInMemory();
+        try {
+          window.dispatchEvent(new CustomEvent("memento_api_base_changed"));
+        } catch (err) {
+          logWebDiagIfUnexpected("auth-context:storage-api-base-event", err);
+        }
+        const nextToken = _getToken();
+        if (!nextToken) {
+          syncClientUserSnapshotInMemory(null);
+          setUserState(null);
+          setMePending(false);
+          setToken(null);
+          return;
+        }
+        rehydrateTabWithToken(nextToken, seq);
+        return;
+      }
+
+      if (event.key === "dr_token") {
+        if (event.newValue === event.oldValue) return;
+        const nextToken = event.newValue && event.newValue.trim() ? event.newValue : null;
+        if (!nextToken) {
+          clearTabAuthState();
+          return;
+        }
+        const prevToken = event.oldValue ?? latestTokenRef.current;
+        const prevSub = parseJwtSubject(prevToken);
+        const nextSub = parseJwtSubject(nextToken);
+        const currentUserId = latestUserRef.current?.id ?? null;
+        const snap = readCachedUserSnapshot();
+        const snapshotChangedAccount = Boolean(snap && currentUserId && snap.id !== currentUserId);
+        const isSameAccountRefresh =
+          Boolean(prevToken) &&
+          !snapshotChangedAccount &&
+          ((Boolean(prevSub) && Boolean(nextSub) && prevSub === nextSub) ||
+            (Boolean(currentUserId) && Boolean(nextSub) && currentUserId === nextSub));
+
+        if (isSameAccountRefresh) {
+          setToken(nextToken);
+          void ensureMediaTicket(nextToken);
+          wakeLiveEventsLazy();
+          return;
+        }
+
+        const seq = ++storageSyncSeqRef.current;
+        resetLocalTabSessionCaches();
+        syncClientUserSnapshotInMemory();
+        rehydrateTabWithToken(nextToken, seq);
+        return;
+      }
+
+      if (event.key === AUTH_USER_SNAPSHOT_KEY) {
+        if (event.newValue === event.oldValue) return;
+        const nextSnap = syncClientUserSnapshotInMemory();
+        if (!nextSnap) {
+          if (!_getToken()) {
+            clearTabAuthState();
+          }
+          return;
+        }
+        if (latestUserRef.current && nextSnap.id !== latestUserRef.current.id) {
+          const seq = ++storageSyncSeqRef.current;
+          resetLocalTabSessionCaches();
+          const currentStored = _getToken();
+          if (currentStored) {
+            rehydrateTabWithToken(currentStored, seq);
+          } else {
+            setUserState(null);
+            setMePending(false);
+            setToken(null);
+          }
+        }
+      }
+    };
+
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, [setToken, setUser]);
 
   useEffect(() => {

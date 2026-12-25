@@ -13,9 +13,18 @@ import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
 import { officeKind } from "@/lib/office-kind";
 import { directFetch, viaRelay } from "@/lib/p2p";
 import type { MediaItem } from "./MediaInspectorContext";
-import { isLocalFilePath, resolveMediaUrl, safeDecodePath, useDirectSrc } from "./media-utils";
+import { isLocalFilePath, resolveMediaUrl, safeDecodePath } from "./media-utils";
+import { useDirectSrc } from "./use-direct-src";
 import { tokenizeCodeToLines, type CodeLineToken } from "./markdown/highlight";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
+
+/**
+ * Minimal sandbox capability set required for Microsoft Office Online Viewer
+ * (`view.officeapps.live.com`) to render cross-origin Word/Excel/PowerPoint previews
+ * while blocking top-level navigation hijacks and modal traps.
+ */
+export const OFFICE_ONLINE_IFRAME_SANDBOX =
+  "allow-scripts allow-same-origin allow-forms allow-popups";
 
 const OfficePreview = dynamic(
   () => import("./OfficePreview").then((m) => m.OfficePreview),
@@ -245,7 +254,9 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
   const [prevTextFetchSig, setPrevTextFetchSig] = useState(textFetchSig);
   if (textFetchSig !== prevTextFetchSig) {
     setPrevTextFetchSig(textFetchSig);
+    setTextData(null);
     setError(null);
+    setSearch("");
     setTextCopied(false);
     setLineNumbersPref(null);
     setFindOpen(false);
@@ -676,6 +687,8 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               src={`https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(resolved.playUrl)}`}
               className="w-full h-full border-0 bg-white"
               title={displayTitle}
+              referrerPolicy="no-referrer"
+              sandbox={OFFICE_ONLINE_IFRAME_SANDBOX}
               allowFullScreen
             />
           ) : (
@@ -790,7 +803,14 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
     );
   }
 
-  // 2. CSV / TSV 动态交互表格
+  // 2. CSV / TSV 动态交互表格（切文件加载中占位，杜绝闪现旧文件内容或跌入二进制 Office 提示）
+  if (["csv", "tsv"].includes(ext) && loading && !parsedTable) {
+    return (
+      <div className="w-full p-6 bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg3)] text-xs text-center">
+        正在加载表格内容…
+      </div>
+    );
+  }
   if (["csv", "tsv"].includes(ext) && parsedTable) {
     return (
       <div className="w-full flex flex-col gap-3">
@@ -1345,6 +1365,8 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               src={`https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(resolved.playUrl)}`}
               className="w-full h-[560px] sm:h-[640px] border-0 bg-white"
               title={displayTitle}
+              referrerPolicy="no-referrer"
+              sandbox={OFFICE_ONLINE_IFRAME_SANDBOX}
               allowFullScreen
             />
           ) : (

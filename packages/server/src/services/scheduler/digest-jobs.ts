@@ -130,13 +130,13 @@ export async function runKnowledgeRetry(deps: SchedulerDeps): Promise<Record<str
       sourceModifiedAt: documents.sourceModifiedAt,
       syncedAt: documents.syncedAt,
       contentLen: sql<number>`CASE
-        WHEN ${documents.category} IN ('conversation', 'memory', 'learning', 'plan', 'identity')
+        WHEN ${documents.category} IN ('conversation', 'memory', 'learning', 'plan', 'identity', 'note', 'notes')
           THEN coalesce(char_length(${documents.content}), 0)
         ELSE 0
       END`,
       contentHead: sql<string | null>`CASE
         WHEN ${documents.category} = 'conversation' THEN left(${documents.content}, 2000)
-        WHEN ${documents.category} IN ('memory', 'learning', 'plan', 'identity') THEN
+        WHEN ${documents.category} IN ('memory', 'learning', 'plan', 'identity', 'note', 'notes') THEN
           CASE
             WHEN coalesce(char_length(${documents.content}), 0) <= ${MAX_GRAPH_CHARS} THEN left(${documents.content}, ${MAX_GRAPH_CHARS})
             ELSE left(${documents.content}, ${GRAPH_HEAD_CHARS})
@@ -145,7 +145,7 @@ export async function runKnowledgeRetry(deps: SchedulerDeps): Promise<Record<str
       END`,
       contentTail: sql<string | null>`CASE
         WHEN ${documents.category} = 'conversation' THEN right(${documents.content}, 2000)
-        WHEN ${documents.category} IN ('memory', 'learning', 'plan', 'identity') THEN
+        WHEN ${documents.category} IN ('memory', 'learning', 'plan', 'identity', 'note', 'notes') THEN
           CASE
             WHEN coalesce(char_length(${documents.content}), 0) <= ${MAX_GRAPH_CHARS} THEN NULL
             ELSE right(${documents.content}, ${GRAPH_TAIL_CHARS})

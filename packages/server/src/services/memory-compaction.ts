@@ -124,18 +124,24 @@ export async function compactEntity(
   return oldIds.length - merged.length;
 }
 
+export const STALE_RELATION_MIN_AGE_DAYS = 30;
+export const STALE_RELATION_STRENGTH_THRESHOLD = 1.5;
+
 export async function compactStaleRelations(
   db: Db,
-  opts?: { batchSize?: number; maxBatches?: number },
+  opts?: { batchSize?: number; maxBatches?: number; minAgeDays?: number; nowMs?: number },
 ): Promise<number> {
   const batchSize = Math.max(100, Math.min(20_000, Math.trunc(opts?.batchSize ?? 2000)));
   const maxBatches = Math.max(1, Math.min(50, Math.trunc(opts?.maxBatches ?? 10)));
+  const minAgeDays = Math.max(1, Math.trunc(opts?.minAgeDays ?? STALE_RELATION_MIN_AGE_DAYS));
+  const cutoffIso = new Date((opts?.nowMs ?? Date.now()) - minAgeDays * 86400_000).toISOString();
   let total = 0;
   for (let i = 0; i < maxBatches; i++) {
     const deleted = (await db.execute(sql`
       WITH doomed AS (
         SELECT id FROM knowledge_relations
-        WHERE strength < 1.5
+        WHERE strength < ${STALE_RELATION_STRENGTH_THRESHOLD}
+          AND created_at < ${cutoffIso}::timestamptz
         LIMIT ${batchSize}
       )
       DELETE FROM knowledge_relations kr

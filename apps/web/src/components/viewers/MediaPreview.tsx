@@ -29,12 +29,12 @@ export {
   resolveInternalAppLink,
   resolveRelativeLink,
   dirOfPath,
-  useDirectSrc,
   resolveMediaUrl,
   type MediaType,
   type SubtitleCue,
   type ResolvedMedia,
 } from "./media-utils";
+export { useDirectSrc } from "./use-direct-src";
 
 /* ========================================================================= */
 /*                          4. Media Attachment Card                         */

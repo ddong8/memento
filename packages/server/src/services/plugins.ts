@@ -3,7 +3,9 @@ import type { UserRow } from "../auth/current-user";
 import type { Settings } from "../config";
 import { HttpError } from "../http";
 import { checkPublicUrlSync } from "./public-address";
+import { isStandaloneMode } from "./safe-fetch";
 import { maskSecret, reveal, seal } from "./secret-box";
+import { seesAll } from "./visibility";
 
 export interface PluginFieldSpec {
   key: string;
@@ -136,6 +138,21 @@ export function serverHasStudioEngine(settings: Pick<Settings, "studioFilmkitUrl
   return true;
 }
 
+/**
+ * Only users with global visibility (`seesAll`, i.e. owner/admin with default adminScope=all) or embedded
+ * single-user standalone/personal deployments may bind the server's shared managed filmkit engine/token.
+ */
+export function canUseServerStudioDefault(
+  user: Partial<Pick<UserRow, "role">> | null | undefined,
+  settings: Partial<Pick<Settings, "adminScope" | "redisUrl" | "storageDir" | "webUpstream">>,
+): boolean {
+  if (isStandaloneMode(settings as Pick<Settings, "redisUrl" | "storageDir" | "webUpstream">)) {
+    return true;
+  }
+  if (!user?.role) return false;
+  return seesAll({ role: user.role }, settings as Settings);
+}
+
 export function validateHttpUrl(raw: string, label: string): string {
   const val = (raw || "").trim().replace(/\/+$/, "");
   if (!val) return "";
@@ -151,6 +168,7 @@ export function sanitizeAndSealConfig(
   pluginId: string,
   incoming: Record<string, unknown>,
   existingSealed?: Record<string, unknown> | null,
+  user?: Partial<Pick<UserRow, "role">> | null,
 ): Record<string, unknown> {
   const spec = CATALOG_BY_ID[pluginId];
   if (!spec) throw new HttpError(404, `未知插件: ${pluginId}`);
@@ -184,20 +202,36 @@ export function sanitizeAndSealConfig(
     }
   }
 
-  if (pluginId === "studio" && out.use_server_default && !serverHasStudioEngine(settings)) {
-    out.use_server_default = false;
+  if (pluginId === "studio") {
+    if (Boolean(incoming.use_server_default) && user !== undefined && !canUseServerStudioDefault(user, settings)) {
+      throw new HttpError(403, "仅管理员可使用服务端托管的预置演播台引擎，请填写你自己的 filmkit 引擎地址");
+    }
+    if (out.use_server_default && user !== undefined && !canUseServerStudioDefault(user, settings)) {
+      out.use_server_default = false;
+    }
+    if (out.use_server_default && !serverHasStudioEngine(settings)) {
+      out.use_server_default = false;
+    }
   }
   return out;
 }
 
 export function isPluginConfigured(
-  settings: Pick<Settings, "studioFilmkitUrl" | "studioFilmkitToken">,
+  settings: Pick<Settings, "studioFilmkitUrl" | "studioFilmkitToken"> &
+    Partial<Pick<Settings, "adminScope" | "redisUrl" | "storageDir" | "webUpstream">>,
   pluginId: string,
   rawConfig?: Record<string, unknown> | null,
+  user?: Partial<Pick<UserRow, "role">> | null,
 ): boolean {
   const cfg = rawConfig ?? {};
   if (pluginId === "studio") {
-    if (cfg.use_server_default && serverHasStudioEngine(settings)) return true;
+    if (
+      cfg.use_server_default &&
+      serverHasStudioEngine(settings) &&
+      (user === undefined || canUseServerStudioDefault(user, settings))
+    ) {
+      return true;
+    }
     return Boolean(String(cfg.filmkit_url ?? "").trim());
   }
   if (pluginId === "wechat_publish") {
@@ -238,14 +272,18 @@ export function publicPluginConfig(
   return out;
 }
 
-export function getUserPluginsPayload(settings: Settings, user: Pick<UserRow, "pluginSettings"> | null | undefined) {
-  const serverCaps = { studio_default: serverHasStudioEngine(settings) };
+export function getUserPluginsPayload(
+  settings: Settings,
+  user: (Pick<UserRow, "pluginSettings"> & Partial<Pick<UserRow, "role">>) | null | undefined,
+) {
+  const allowStudioDefault = serverHasStudioEngine(settings) && canUseServerStudioDefault(user, settings);
+  const serverCaps = { studio_default: allowStudioDefault };
   const items = PLUGIN_CATALOG.map((spec) => {
     const entry = userPluginEntry(user, spec.id);
     const installed = Boolean(entry.installed ?? false);
     const enabled = installed ? Boolean(entry.enabled ?? true) : false;
     const rawCfg = entry.config && typeof entry.config === "object" && !Array.isArray(entry.config) ? (entry.config as Record<string, unknown>) : {};
-    const configured = isPluginConfigured(settings, spec.id, rawCfg);
+    const configured = isPluginConfigured(settings, spec.id, rawCfg, user);
     const ready = installed && enabled && configured;
     return {
       ...structuredClone(spec),
@@ -265,19 +303,21 @@ export function getUserPluginsPayload(settings: Settings, user: Pick<UserRow, "p
 }
 
 export function isPluginReady(
-  settings: Pick<Settings, "studioFilmkitUrl" | "studioFilmkitToken">,
-  user: Pick<UserRow, "pluginSettings"> | null | undefined,
+  settings: Pick<Settings, "studioFilmkitUrl" | "studioFilmkitToken"> &
+    Partial<Pick<Settings, "adminScope" | "redisUrl" | "storageDir" | "webUpstream">>,
+  user: (Pick<UserRow, "pluginSettings"> & Partial<Pick<UserRow, "role">>) | null | undefined,
   pluginId: string,
 ): boolean {
   const entry = userPluginEntry(user, pluginId);
   if (!entry.installed || entry.enabled === false) return false;
   const cfg = entry.config && typeof entry.config === "object" && !Array.isArray(entry.config) ? (entry.config as Record<string, unknown>) : {};
-  return isPluginConfigured(settings, pluginId, cfg);
+  return isPluginConfigured(settings, pluginId, cfg, user);
 }
 
 export function resolveStudioConnection(
-  settings: Pick<Settings, "studioFilmkitUrl" | "studioFilmkitToken" | "dataKey" | "secretKey">,
-  user: Pick<UserRow, "pluginSettings"> | null | undefined,
+  settings: Pick<Settings, "studioFilmkitUrl" | "studioFilmkitToken" | "dataKey" | "secretKey"> &
+    Partial<Pick<Settings, "adminScope" | "redisUrl" | "storageDir" | "webUpstream">>,
+  user: (Pick<UserRow, "pluginSettings"> & Partial<Pick<UserRow, "role">>) | null | undefined,
 ): [string, string] {
   const entry = userPluginEntry(user, "studio");
   if (!entry.installed || entry.enabled === false) {
@@ -285,6 +325,9 @@ export function resolveStudioConnection(
   }
   const cfg = entry.config && typeof entry.config === "object" && !Array.isArray(entry.config) ? (entry.config as Record<string, unknown>) : {};
   if (cfg.use_server_default) {
+    if (!canUseServerStudioDefault(user, settings)) {
+      throw new HttpError(403, "仅管理员可使用服务端托管的预置演播台引擎，请在「插件市场」填写你自己的 filmkit 引擎地址。");
+    }
     if (!serverHasStudioEngine(settings)) {
       throw new HttpError(412, "当前服务端未托管预置演播台引擎，请在「插件市场」为「AI 演播台」填写你的 filmkit 引擎地址。");
     }

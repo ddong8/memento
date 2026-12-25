@@ -57,6 +57,47 @@ const RESUME_REOPEN_AWAY_MS = 2_500;
 // after a long OS sleep / away window (>=30s) so brief Alt/Cmd-Tab focus switches keep healthy SSE alive.
 const PASSIVE_LONG_AWAY_MS = 30_000;
 
+// Plain-HTTP (HTTP/1.1) LAN / standalone single-SSE Leader Tab coordination:
+// browsers enforce a 6-connection-per-origin limit on HTTP/1.1, so multiple tabs opening
+// independent EventStreams quickly starve API requests. On HTTPS (HTTP/2 multiplexed), each
+// tab connects directly with zero coordination overhead.
+export const LIVE_SSE_CHANNEL_PREFIX = "memento_live_sse_v1:";
+export const LIVE_SSE_LEASE_PREFIX = "memento_live_sse_lease_v1:";
+export const LEADER_HEARTBEAT_MS = 4_000;
+export const LEADER_LEASE_TTL_MS = 10_000;
+const FOLLOWER_CHECK_MS = 3_000;
+const WINDOW_CLEANUP_SYM = Symbol.for("memento.liveEvents.cleanup");
+
+interface LeaderLease {
+  id: string;
+  ts: number;
+  claimedAt: number;
+  connected: boolean;
+  tokenFp: string;
+}
+
+type LeaderMessage =
+  | { type: "leader_claim"; leaderId: string; claimedAt: number; connected: boolean; tokenFp: string }
+  | { type: "heartbeat"; leaderId: string; claimedAt: number; connected: boolean; tokenFp: string }
+  | { type: "status"; leaderId: string; connected: boolean; tokenFp: string }
+  | { type: "event"; leaderId: string; tokenFp: string; event: LiveEvent }
+  | { type: "leader_bye"; leaderId: string; tokenFp: string }
+  | { type: "follower_hello"; tabId: string; tokenFp: string };
+
+const tabId =
+  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `tab-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+let coordinatorRole: "direct" | "leader" | "follower" = "direct";
+let leaderChannel: BroadcastChannel | null = null;
+let leaderChannelApiBase: string | null = null;
+let leaderTokenFp: string | null = null;
+let leaderClaimedAt = 0;
+let leaderHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
+let followerCheckTimer: ReturnType<typeof setInterval> | null = null;
+let lastLeaderHeartbeatAt = 0;
+
 function readStoredToken(): string | null {
   try {
     return typeof localStorage !== "undefined" && typeof localStorage.getItem === "function"
@@ -65,6 +106,411 @@ function readStoredToken(): string | null {
   } catch {
     return null;
   }
+}
+
+/** Lightweight non-reversible FNV-1a token fingerprint so lease/BroadcastChannel never store raw JWTs. */
+function tokenFingerprint(token: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < token.length; i += 1) {
+    h ^= token.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+function parseTokenSubject(token: string | null | undefined): string | null {
+  if (!token || typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 3 || !parts[1]) return null;
+  try {
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+    const jsonStr =
+      typeof atob === "function"
+        ? new TextDecoder().decode(Uint8Array.from(atob(padded), (c) => c.charCodeAt(0)))
+        : typeof Buffer !== "undefined"
+          ? Buffer.from(padded, "base64").toString("utf8")
+          : "";
+    if (!jsonStr) return null;
+    const payload = JSON.parse(jsonStr) as Record<string, unknown> | null;
+    if (!payload || typeof payload !== "object") return null;
+    for (const key of ["sub", "user_id", "uid", "id"] as const) {
+      const val = payload[key];
+      if (typeof val === "string" && val.trim()) return val.trim();
+      if (typeof val === "number" && Number.isFinite(val)) return String(val);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function isHttpLeaderSyncEnabled(): boolean {
+  if (typeof window === "undefined") return false;
+  if (window.location?.protocol !== "http:") return false;
+  if (typeof BroadcastChannel !== "function") return false;
+  try {
+    return (
+      typeof localStorage !== "undefined" &&
+      typeof localStorage.getItem === "function" &&
+      typeof localStorage.setItem === "function" &&
+      typeof localStorage.removeItem === "function"
+    );
+  } catch {
+    return false;
+  }
+}
+
+function leaseKeyFor(apiBase: string): string {
+  return `${LIVE_SSE_LEASE_PREFIX}${apiBase}`;
+}
+
+function readLeaderLease(apiBase: string): LeaderLease | null {
+  try {
+    if (typeof localStorage === "undefined" || typeof localStorage.getItem !== "function") return null;
+    const raw = localStorage.getItem(leaseKeyFor(apiBase));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LeaderLease> | null;
+    if (
+      !parsed ||
+      typeof parsed.id !== "string" ||
+      typeof parsed.ts !== "number" ||
+      typeof parsed.tokenFp !== "string"
+    ) {
+      return null;
+    }
+    return {
+      id: parsed.id,
+      ts: parsed.ts,
+      claimedAt: typeof parsed.claimedAt === "number" ? parsed.claimedAt : parsed.ts,
+      connected: Boolean(parsed.connected),
+      tokenFp: parsed.tokenFp,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeLeaderLease(apiBase: string, lease: LeaderLease): void {
+  try {
+    if (typeof localStorage === "undefined" || typeof localStorage.setItem !== "function") return;
+    localStorage.setItem(leaseKeyFor(apiBase), JSON.stringify(lease));
+  } catch {
+    // Ignore private-browsing / quota errors
+  }
+}
+
+function releaseOwnLeaderLease(apiBase: string | null): void {
+  if (!apiBase) return;
+  try {
+    const existing = readLeaderLease(apiBase);
+    if (existing && existing.id === tabId && typeof localStorage !== "undefined" && typeof localStorage.removeItem === "function") {
+      localStorage.removeItem(leaseKeyFor(apiBase));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function postLeaderMessage(msg: LeaderMessage): void {
+  if (!leaderChannel) return;
+  try {
+    leaderChannel.postMessage(msg);
+  } catch {
+    // Channel may already be closed during unload
+  }
+}
+
+function clearCoordinatorTimers(): void {
+  if (leaderHeartbeatTimer) {
+    clearInterval(leaderHeartbeatTimer);
+    leaderHeartbeatTimer = null;
+  }
+  if (followerCheckTimer) {
+    clearInterval(followerCheckTimer);
+    followerCheckTimer = null;
+  }
+}
+
+function teardownCoordinator(broadcastBye: boolean): void {
+  const wasLeader = coordinatorRole === "leader";
+  const prevBase = leaderChannelApiBase;
+  const prevFp = leaderTokenFp;
+  clearCoordinatorTimers();
+  if (wasLeader) {
+    releaseOwnLeaderLease(prevBase);
+    if (broadcastBye && prevFp) {
+      postLeaderMessage({ type: "leader_bye", leaderId: tabId, tokenFp: prevFp });
+    }
+  }
+  if (leaderChannel) {
+    try {
+      leaderChannel.close();
+    } catch {
+      // Ignore close errors
+    }
+    leaderChannel = null;
+  }
+  leaderChannelApiBase = null;
+  leaderTokenFp = null;
+  leaderClaimedAt = 0;
+  lastLeaderHeartbeatAt = 0;
+  coordinatorRole = "direct";
+}
+
+function abortActiveStreamOnly(): void {
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+  const active = abort;
+  abort = null;
+  connectStartedAt = 0;
+  lastDataAt = 0;
+  if (active) {
+    try {
+      active.abort();
+    } catch (err) {
+      logWebDiagIfUnexpected("live-events:abortActiveStreamOnly", err);
+    }
+  }
+}
+
+function openLeaderChannel(apiBase: string): BroadcastChannel | null {
+  if (leaderChannel && leaderChannelApiBase === apiBase) {
+    return leaderChannel;
+  }
+  if (leaderChannel) {
+    try {
+      leaderChannel.close();
+    } catch {
+      // Ignore close errors
+    }
+    leaderChannel = null;
+  }
+  try {
+    const ch = new BroadcastChannel(`${LIVE_SSE_CHANNEL_PREFIX}${apiBase}`);
+    ch.onmessage = (ev: MessageEvent<LeaderMessage>) => {
+      handleLeaderChannelMessage(ev.data);
+    };
+    leaderChannel = ch;
+    leaderChannelApiBase = apiBase;
+    return ch;
+  } catch {
+    leaderChannel = null;
+    leaderChannelApiBase = null;
+    return null;
+  }
+}
+
+function shouldYieldLeadershipTo(peerId: string, peerClaimedAt: number): boolean {
+  if (peerClaimedAt < leaderClaimedAt) return true;
+  if (peerClaimedAt > leaderClaimedAt) return false;
+  return peerId < tabId;
+}
+
+function becomeLeader(apiBase: string, fp: string): void {
+  clearCoordinatorTimers();
+  coordinatorRole = "leader";
+  leaderTokenFp = fp;
+  leaderClaimedAt = Date.now();
+  openLeaderChannel(apiBase);
+  writeLeaderLease(apiBase, {
+    id: tabId,
+    ts: leaderClaimedAt,
+    claimedAt: leaderClaimedAt,
+    connected,
+    tokenFp: fp,
+  });
+  postLeaderMessage({
+    type: "leader_claim",
+    leaderId: tabId,
+    claimedAt: leaderClaimedAt,
+    connected,
+    tokenFp: fp,
+  });
+  leaderHeartbeatTimer = setInterval(() => {
+    if (stopped || coordinatorRole !== "leader" || !leaderChannelApiBase || !leaderTokenFp) return;
+    const now = Date.now();
+    const existing = readLeaderLease(leaderChannelApiBase);
+    if (
+      existing &&
+      existing.id !== tabId &&
+      existing.tokenFp === leaderTokenFp &&
+      now - existing.ts < LEADER_LEASE_TTL_MS &&
+      shouldYieldLeadershipTo(existing.id, existing.claimedAt)
+    ) {
+      demoteToFollower(leaderChannelApiBase, leaderTokenFp, existing.connected);
+      return;
+    }
+    writeLeaderLease(leaderChannelApiBase, {
+      id: tabId,
+      ts: now,
+      claimedAt: leaderClaimedAt,
+      connected,
+      tokenFp: leaderTokenFp,
+    });
+    postLeaderMessage({
+      type: "heartbeat",
+      leaderId: tabId,
+      claimedAt: leaderClaimedAt,
+      connected,
+      tokenFp: leaderTokenFp,
+    });
+  }, LEADER_HEARTBEAT_MS);
+  void connect();
+}
+
+function demoteToFollower(apiBase: string, fp: string, leaderConnected: boolean): void {
+  const myBase = apiBase;
+  clearCoordinatorTimers();
+  releaseOwnLeaderLease(myBase);
+  coordinatorRole = "follower";
+  leaderTokenFp = fp;
+  leaderClaimedAt = 0;
+  lastLeaderHeartbeatAt = Date.now();
+  // Bump sessionEpoch so any aborted leader stream finally block does not flip follower status or retry
+  sessionEpoch += 1;
+  abortActiveStreamOnly();
+  openLeaderChannel(myBase);
+  setConnected(leaderConnected);
+  postLeaderMessage({ type: "follower_hello", tabId, tokenFp: fp });
+  followerCheckTimer = setInterval(() => {
+    if (stopped || coordinatorRole !== "follower") return;
+    const curToken = readStoredToken();
+    if (!curToken) {
+      stopLiveEvents();
+      return;
+    }
+    const curBase = getApiBase();
+    const curFp = tokenFingerprint(curToken);
+    if (curBase !== leaderChannelApiBase || curFp !== leaderTokenFp) {
+      startOrCoordinate();
+      return;
+    }
+    const now = Date.now();
+    const lease = readLeaderLease(curBase);
+    const leaseAlive =
+      Boolean(lease) &&
+      lease!.id !== tabId &&
+      lease!.tokenFp === curFp &&
+      now - lease!.ts < LEADER_LEASE_TTL_MS;
+    if (!leaseAlive && now - lastLeaderHeartbeatAt >= LEADER_LEASE_TTL_MS) {
+      setConnected(false);
+      becomeLeader(curBase, curFp);
+    }
+  }, FOLLOWER_CHECK_MS);
+}
+
+function handleLeaderChannelMessage(msg: LeaderMessage | null | undefined): void {
+  if (!msg || typeof msg !== "object" || stopped) return;
+  const curToken = readStoredToken();
+  if (!curToken) return;
+  const curFp = tokenFingerprint(curToken);
+  if (msg.tokenFp !== curFp) return;
+
+  if (msg.type === "follower_hello") {
+    if (coordinatorRole === "leader") {
+      postLeaderMessage({ type: "status", leaderId: tabId, connected, tokenFp: curFp });
+    }
+    return;
+  }
+
+  if (msg.type === "leader_claim" || msg.type === "heartbeat") {
+    if (msg.leaderId === tabId) return;
+    lastLeaderHeartbeatAt = Date.now();
+    if (coordinatorRole === "leader") {
+      if (shouldYieldLeadershipTo(msg.leaderId, msg.claimedAt)) {
+        demoteToFollower(getApiBase(), curFp, msg.connected);
+      } else {
+        postLeaderMessage({
+          type: "leader_claim",
+          leaderId: tabId,
+          claimedAt: leaderClaimedAt,
+          connected,
+          tokenFp: curFp,
+        });
+      }
+      return;
+    }
+    if (coordinatorRole === "follower") {
+      setConnected(Boolean(msg.connected));
+    }
+    return;
+  }
+
+  if (msg.type === "status") {
+    if (msg.leaderId === tabId) return;
+    if (coordinatorRole === "follower") {
+      lastLeaderHeartbeatAt = Date.now();
+      setConnected(Boolean(msg.connected));
+    }
+    return;
+  }
+
+  if (msg.type === "event") {
+    if (msg.leaderId === tabId) return;
+    if (coordinatorRole === "follower" && msg.event?.type) {
+      lastLeaderHeartbeatAt = Date.now();
+      if (!connected) setConnected(true);
+      dispatch(msg.event);
+    }
+    return;
+  }
+
+  if (msg.type === "leader_bye") {
+    if (msg.leaderId === tabId) return;
+    if (coordinatorRole === "follower") {
+      setConnected(false);
+      const apiBase = getApiBase();
+      const lease = readLeaderLease(apiBase);
+      if (!lease || lease.id === msg.leaderId || Date.now() - lease.ts >= LEADER_LEASE_TTL_MS) {
+        becomeLeader(apiBase, curFp);
+      }
+    }
+  }
+}
+
+function startOrCoordinate(): void {
+  if (stopped) return;
+  const token = readStoredToken();
+  if (!token) {
+    teardownCoordinator(false);
+    reconnectSoon(10_000);
+    return;
+  }
+  if (!isHttpLeaderSyncEnabled()) {
+    if (coordinatorRole !== "direct") {
+      teardownCoordinator(false);
+    }
+    void connect();
+    return;
+  }
+  const apiBase = getApiBase();
+  const fp = tokenFingerprint(token);
+  if (coordinatorRole === "leader" && leaderChannelApiBase === apiBase && leaderTokenFp === fp) {
+    if (!connected && !abort) {
+      void connect();
+    }
+    return;
+  }
+  if (coordinatorRole === "leader" && (leaderChannelApiBase !== apiBase || leaderTokenFp !== fp)) {
+    teardownCoordinator(false);
+    sessionEpoch += 1;
+    abortActiveStreamOnly();
+  }
+  const lease = readLeaderLease(apiBase);
+  const now = Date.now();
+  if (lease && lease.id !== tabId && lease.tokenFp === fp && now - lease.ts < LEADER_LEASE_TTL_MS) {
+    demoteToFollower(apiBase, fp, lease.connected);
+    return;
+  }
+  becomeLeader(apiBase, fp);
+}
+
+/** Expose current coordination role (`"direct" | "leader" | "follower"`) for diagnostics & unit tests. */
+export function getLiveCoordinatorRoleForTests(): "direct" | "leader" | "follower" {
+  return coordinatorRole;
 }
 
 /** Whether pushes are arriving: callers stretch their polling while this holds. */
@@ -111,6 +557,7 @@ export function onLiveStatus(handler: (connected: boolean) => void): () => void 
 export function stopLiveEvents(): void {
   sessionEpoch += 1;
   stopped = true;
+  teardownCoordinator(false);
   if (retryTimer) {
     clearTimeout(retryTimer);
     retryTimer = null;
@@ -167,6 +614,16 @@ function forwardDesktopNotification(event: LiveEvent): void {
 function setConnected(value: boolean): void {
   if (connected === value) return;
   connected = value;
+  if (coordinatorRole === "leader" && leaderChannelApiBase && leaderTokenFp) {
+    writeLeaderLease(leaderChannelApiBase, {
+      id: tabId,
+      ts: Date.now(),
+      claimedAt: leaderClaimedAt || Date.now(),
+      connected: value,
+      tokenFp: leaderTokenFp,
+    });
+    postLeaderMessage({ type: "status", leaderId: tabId, connected: value, tokenFp: leaderTokenFp });
+  }
   reportDesktopSseState(value);
   if (typeof window !== "undefined" && typeof window.ReactNativeWebView?.postMessage === "function") {
     try {
@@ -190,12 +647,20 @@ function setConnected(value: boolean): void {
  */
 export function wakeLiveEvents(): void {
   if (typeof window === "undefined") return;
-  const currentToken = localStorage.getItem("dr_token");
+  const currentToken = readStoredToken();
   if (!currentToken) return;
   if (authFailedToken !== null && currentToken === authFailedToken) return;
   authFailedToken = null;
   stopped = false;
   if (!started) return;
+  if (isHttpLeaderSyncEnabled()) {
+    const fp = tokenFingerprint(currentToken);
+    if (coordinatorRole === "leader" && leaderTokenFp === fp && (connected || abort)) return;
+    if (coordinatorRole === "follower" && leaderTokenFp === fp && connected) return;
+    retryDelay = 2_000;
+    reconnectSoon(0);
+    return;
+  }
   if (connected || abort) return;
   retryDelay = 2_000;
   reconnectSoon(0);
@@ -245,6 +710,17 @@ function ensureStarted(): void {
     }
     return;
   }
+  // If this window previously loaded an earlier module instance (e.g. HMR or isolated test reload),
+  // cleanly shut down its orphaned BroadcastChannel/timers before binding the new instance.
+  const winRecord = window as unknown as Record<symbol, (() => void) | undefined>;
+  const prevCleanup = winRecord[WINDOW_CLEANUP_SYM];
+  if (typeof prevCleanup === "function") {
+    try {
+      prevCleanup();
+    } catch {
+      // Ignore cleanup errors from stale instance
+    }
+  }
   started = true;
   stopped = false;
   const markDocumentHidden = () => {
@@ -261,6 +737,25 @@ function ensureStarted(): void {
     if (stopped) return;
     if (document.visibilityState === "hidden") {
       markDocumentHidden();
+      return;
+    }
+    if (coordinatorRole === "follower") {
+      const curToken = readStoredToken();
+      if (!curToken) return;
+      const curBase = getApiBase();
+      const curFp = tokenFingerprint(curToken);
+      const lease = readLeaderLease(curBase);
+      const leaseAlive =
+        Boolean(lease) &&
+        lease!.id !== tabId &&
+        lease!.tokenFp === curFp &&
+        Date.now() - lease!.ts < LEADER_LEASE_TTL_MS;
+      if (!leaseAlive) {
+        setConnected(false);
+        becomeLeader(curBase, curFp);
+      } else {
+        postLeaderMessage({ type: "follower_hello", tabId, tokenFp: curFp });
+      }
       return;
     }
     const now = Date.now();
@@ -317,7 +812,20 @@ function ensureStarted(): void {
   const onRouteWake = () => wake("route");
   const onApiBaseChanged = () => {
     if (stopped) return;
+    lastEventId = null;
     retryDelay = 2_000;
+    if (!readStoredToken()) {
+      stopLiveEvents();
+      return;
+    }
+    if (isHttpLeaderSyncEnabled()) {
+      teardownCoordinator(false);
+      sessionEpoch += 1;
+      abortActiveStreamOnly();
+      setConnected(false);
+      startOrCoordinate();
+      return;
+    }
     if (abort) {
       wakeTriggered = true;
       apiBaseChangedTriggered = true;
@@ -326,7 +834,60 @@ function ensureStarted(): void {
     }
     reconnectSoon(0);
   };
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null) {
+      authFailedToken = null;
+      stopLiveEvents();
+      return;
+    }
+    if (event.key === "memento_custom_server") {
+      if (event.newValue === event.oldValue) return;
+      authFailedToken = null;
+      lastEventId = null;
+      if (!readStoredToken()) {
+        stopLiveEvents();
+        return;
+      }
+      stopped = false;
+      onApiBaseChanged();
+      return;
+    }
+    if (event.key === "dr_token") {
+      if (event.newValue === event.oldValue) return;
+      const nextToken = event.newValue && event.newValue.trim() ? event.newValue : null;
+      if (!nextToken) {
+        authFailedToken = null;
+        stopLiveEvents();
+        return;
+      }
+      const oldSub = parseTokenSubject(event.oldValue);
+      const newSub = parseTokenSubject(nextToken);
+      const isSameAccount = Boolean(oldSub && newSub && oldSub === newSub);
+      authFailedToken = null;
+      if (!event.oldValue || !isSameAccount) {
+        // Cross-tab login or account switch: discard old cursor/connection and connect fresh
+        lastEventId = null;
+        stopped = false;
+        retryDelay = 2_000;
+        teardownCoordinator(false);
+        sessionEpoch += 1;
+        abortActiveStreamOnly();
+        setConnected(false);
+        startOrCoordinate();
+        return;
+      }
+      if (stopped || (!connected && !abort && coordinatorRole !== "follower")) {
+        wakeLiveEvents();
+      }
+    }
+  };
   const onPageUnload = () => {
+    if (coordinatorRole === "leader") {
+      teardownCoordinator(true);
+      abortActiveStreamOnly();
+    } else if (coordinatorRole === "follower") {
+      teardownCoordinator(false);
+    }
     if (connected) {
       reportDesktopSseState(false);
     }
@@ -335,12 +896,26 @@ function ensureStarted(): void {
   window.addEventListener("online", onPassiveWake);
   window.addEventListener("focus", onPassiveWake);
   window.addEventListener("blur", markBlurred);
+  window.addEventListener("storage", onStorage);
   window.addEventListener("memento_app_active", onAppResumeWake);
   window.addEventListener("memento_wake_stream", onRouteWake);
   window.addEventListener("memento_api_base_changed", onApiBaseChanged);
   window.addEventListener("pagehide", onPageUnload);
   window.addEventListener("beforeunload", onPageUnload);
-  void connect();
+  winRecord[WINDOW_CLEANUP_SYM] = () => {
+    document.removeEventListener("visibilitychange", onPassiveWake);
+    window.removeEventListener("online", onPassiveWake);
+    window.removeEventListener("focus", onPassiveWake);
+    window.removeEventListener("blur", markBlurred);
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener("memento_app_active", onAppResumeWake);
+    window.removeEventListener("memento_wake_stream", onRouteWake);
+    window.removeEventListener("memento_api_base_changed", onApiBaseChanged);
+    window.removeEventListener("pagehide", onPageUnload);
+    window.removeEventListener("beforeunload", onPageUnload);
+    stopLiveEvents();
+  };
+  startOrCoordinate();
 }
 
 function reconnectSoon(delay: number): void {
@@ -350,7 +925,7 @@ function reconnectSoon(delay: number): void {
   retryTimer = setTimeout(() => {
     retryTimer = null;
     if (stopped || myEpoch !== sessionEpoch) return;
-    void connect();
+    startOrCoordinate();
   }, delay);
 }
 
@@ -447,7 +1022,17 @@ async function connect(): Promise<void> {
           if (!data) continue;
           try {
             const event = JSON.parse(data) as LiveEvent;
-            if (event?.type && event.type !== "keepalive") dispatch(event);
+            if (event?.type && event.type !== "keepalive") {
+              dispatch(event);
+              if (coordinatorRole === "leader" && leaderTokenFp) {
+                postLeaderMessage({
+                  type: "event",
+                  leaderId: tabId,
+                  tokenFp: leaderTokenFp,
+                  event,
+                });
+              }
+            }
           } catch (err) {
             logWebDiagIfUnexpected("live-events:connect", err, undefined, { ignoreSyntaxError: true });
           }

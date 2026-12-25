@@ -126,6 +126,10 @@ function parseIngestFileReq(raw: unknown, prefix: (string | number)[] = ["body"]
   };
 }
 
+type IngestOneResult =
+  | { ok: true; documentId: string; nextOffset: number | null }
+  | { ok: false; expectedOffset: number };
+
 async function ingestOne(
   db: Db,
   redis: Redis | null,
@@ -134,7 +138,7 @@ async function ingestOne(
   userId: string,
   sideEffects: IngestSideEffects,
   collectSettings?: unknown,
-): Promise<[string, number | null]> {
+): Promise<IngestOneResult> {
   return db.transaction(async (tx) => {
     const tdb = tx as unknown as Db;
     await lockSlice(tdb, machineId, f.tool, f.relative_path);
@@ -154,14 +158,15 @@ async function ingestOne(
         ...(mid ? { syncRow } : {}),
       })
     ) {
-      return ["", f.end_offset];
+      return { ok: true, documentId: "", nextOffset: f.end_offset };
     }
     if (f.end_offset !== null) {
-      const claimed = await claimSlice(tdb, f.tool, f.relative_path, machineId, f.mode, f.offset, f.end_offset, {
+      const claim = await claimSlice(tdb, f.tool, f.relative_path, machineId, f.mode, f.offset, f.end_offset, {
         alreadyLocked: true,
         ...(mid ? { syncRow } : {}),
       });
-      if (claimed) return [claimed[0], claimed[1]];
+      if (!claim.ok) return { ok: false, expectedOffset: claim.mismatch };
+      if (claim.claimed) return { ok: true, documentId: claim.claimed[0], nextOffset: claim.claimed[1] };
     }
     try {
       const doc = await ingestFile({
@@ -186,9 +191,9 @@ async function ingestOne(
         ...(mid ? { preloadedSyncRow: syncRow } : {}),
         cacheDb: db,
       });
-      return [doc.id, f.end_offset];
+      return { ok: true, documentId: doc.id, nextOffset: f.end_offset };
     } catch (e) {
-      if (e instanceof ProjectExcluded) return ["", f.end_offset];
+      if (e instanceof ProjectExcluded) return { ok: true, documentId: "", nextOffset: f.end_offset };
       throw e;
     }
   });
@@ -208,9 +213,12 @@ ingestRoutes.post("/file", async (c) => {
     const fx = createIngestSideEffects();
     const r = redis();
     try {
-      const [docId, nextOffset] = await ingestOne(db, r, req, machine.id, user.id, fx, user.collectSettings);
+      const res = await ingestOne(db, r, req, machine.id, user.id, fx, user.collectSettings);
+      if (!res.ok) {
+        throw new HttpError(409, { expected_offset: res.expectedOffset });
+      }
       await flushIngestSideEffects(db, r, fx);
-      return c.json({ status: "ok", document_id: docId, message: "Ingested successfully", next_offset: nextOffset });
+      return c.json({ status: "ok", document_id: res.documentId, message: "Ingested successfully", next_offset: res.nextOffset });
     } catch (e) {
       if (e instanceof OffsetMismatch) {
         throw new HttpError(409, { expected_offset: e.expected });
@@ -239,8 +247,12 @@ ingestRoutes.post("/files", async (c) => {
     const fx = createIngestSideEffects();
     for (const f of files) {
       try {
-        const [docId, nextOffset] = await ingestOne(db, r, f, machine.id, user.id, fx, user.collectSettings);
-        results.push({ ok: true, document_id: docId, next_offset: nextOffset });
+        const res = await ingestOne(db, r, f, machine.id, user.id, fx, user.collectSettings);
+        if (!res.ok) {
+          results.push({ ok: false, expected_offset: res.expectedOffset });
+        } else {
+          results.push({ ok: true, document_id: res.documentId, next_offset: res.nextOffset });
+        }
       } catch (e) {
         if (e instanceof OffsetMismatch) {
           results.push({ ok: false, expected_offset: e.expected });

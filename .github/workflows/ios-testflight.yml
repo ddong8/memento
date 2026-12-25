@@ -1,0 +1,424 @@
+name: iOS TestFlight Release
+
+# Manual-only iOS release pipeline protected by the `ios-release` environment.
+# Never triggers on pull_request (keeps optional self-hosted macOS arm64 release runners isolated from PRs).
+on:
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Release tag or version (e.g. v1.0.268; blank uses current ref & apps/mobile/package.json)"
+        required: false
+        type: string
+        default: ""
+      build_number:
+        description: "iOS CFBundleVersion override (optional; blank uses apps/mobile/app.json buildNumber)"
+        required: false
+        type: string
+        default: ""
+      macos_runner:
+        description: "macOS arm64 runner pool"
+        required: false
+        type: choice
+        default: "macos-15"
+        options:
+          - macos-15
+          - macos-latest
+          - self-hosted-macos-arm64
+
+concurrency:
+  group: ios-testflight-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-upload:
+    name: Build & Upload iOS TestFlight
+    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
+    environment: ios-release
+    timeout-minutes: 60
+    steps:
+      - name: Validate required iOS release secrets
+        shell: bash
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+          IOS_CERT_P12_BASE64: ${{ secrets.IOS_CERT_P12_BASE64 }}
+          IOS_CERT_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
+          IOS_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_PROVISION_PROFILE_BASE64 }}
+          IOS_LIVE_ACTIVITY_PROFILE_BASE64: ${{ secrets.IOS_LIVE_ACTIVITY_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          MISSING=()
+          [ -n "$ASC_KEY_ID" ] || MISSING+=("ASC_KEY_ID（App Store Connect API Key ID）")
+          [ -n "$ASC_ISSUER_ID" ] || MISSING+=("ASC_ISSUER_ID（App Store Connect Issuer ID）")
+          [ -n "$ASC_API_KEY_P8" ] || MISSING+=("ASC_API_KEY_P8（AuthKey_*.p8 原文或 Base64）")
+          [ -n "$IOS_CERT_P12_BASE64" ] || MISSING+=("IOS_CERT_P12_BASE64（Apple Distribution .p12 证书 Base64）")
+          [ -n "$IOS_CERT_PASSWORD" ] || MISSING+=("IOS_CERT_PASSWORD（.p12 证书导出密码）")
+          [ -n "$IOS_PROVISION_PROFILE_BASE64" ] || MISSING+=("IOS_PROVISION_PROFILE_BASE64（主应用 com.ihasy.memento App Store 描述文件 Base64）")
+          [ -n "$IOS_LIVE_ACTIVITY_PROFILE_BASE64" ] || MISSING+=("IOS_LIVE_ACTIVITY_PROFILE_BASE64（灵动岛扩展 com.ihasy.memento.MementoLiveActivity 描述文件 Base64）")
+
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            echo "::error::缺少 iOS TestFlight 发布所需凭据，已中止构建。"
+            echo ""
+            echo "请在 GitHub 仓库 Settings -> Environments -> ios-release -> Environment secrets 补齐以下缺失项："
+            for item in "${MISSING[@]}"; do
+              echo "  - $item"
+            done
+            echo ""
+            echo "Base64 编码示例（macOS 本地执行）："
+            echo "  base64 -i distribution.p12 | pbcopy"
+            echo "  base64 -i Memento_AppStore.mobileprovision | pbcopy"
+            echo "  base64 -i MementoLiveActivity_AppStore.mobileprovision | pbcopy"
+            exit 1
+          fi
+          echo "[ios-testflight] 全部 7 项必需发布凭据已就绪。"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag_name || github.ref }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Resolve npm cache info
+        id: npm-cache
+        shell: bash
+        run: |
+          echo "dir=$(npm config get cache | tr -d '\r')" >> "$GITHUB_OUTPUT"
+          echo "arch=$(node -p 'process.arch' | tr -d '\r')" >> "$GITHUB_OUTPUT"
+
+      - name: Restore npm cache
+        id: npm-cache-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.npm-cache.outputs.dir }}
+          key: node-cache-${{ runner.os }}-${{ steps.npm-cache.outputs.arch }}-npm-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            node-cache-${{ runner.os }}-${{ steps.npm-cache.outputs.arch }}-npm-
+
+      - name: Install mobile & core dependencies
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+        run: npm ci --workspace @memento/mobile --workspace @memento/core --include-workspace-root
+
+      - name: Save macOS npm cache on main
+        if: github.ref == 'refs/heads/main' && steps.npm-cache-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.npm-cache.outputs.dir }}
+          key: node-cache-${{ runner.os }}-${{ steps.npm-cache.outputs.arch }}-npm-${{ hashFiles('package-lock.json') }}
+
+      - name: Resolve version & stamp apps/mobile/app.json
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          set -euo pipefail
+          node - <<'EOF'
+          const fs = require("node:fs");
+          const pkg = JSON.parse(fs.readFileSync("apps/mobile/package.json", "utf8"));
+          const cfg = JSON.parse(fs.readFileSync("apps/mobile/app.json", "utf8"));
+
+          let version = (process.env.INPUT_TAG || "").trim().replace(/^v/, "");
+          if (!/^\d+\.\d+\.\d+$/.test(version)) {
+            version = pkg.version;
+          }
+          const buildOverride = (process.env.INPUT_BUILD_NUMBER || "").trim();
+          const buildNumber = /^\d+$/.test(buildOverride)
+            ? buildOverride
+            : String(cfg.expo?.ios?.buildNumber || "1");
+          const teamId = String(cfg.expo?.ios?.appleTeamId || "WHNZV34GK4").trim();
+
+          cfg.expo.version = version;
+          cfg.expo.ios = { ...cfg.expo.ios, buildNumber, appleTeamId: teamId };
+          fs.writeFileSync("apps/mobile/app.json", `${JSON.stringify(cfg, null, 2)}\n`);
+
+          fs.appendFileSync(
+            process.env.GITHUB_ENV,
+            `APP_VERSION=${version}\nAPP_BUILD_NUMBER=${buildNumber}\nAPPLE_TEAM_ID=${teamId}\n`,
+          );
+          console.log(`[ios-testflight] Stamped version=${version}, buildNumber=${buildNumber}, teamId=${teamId}`);
+          EOF
+
+      - name: Build shared package (@memento/core)
+        run: npm run build -w @memento/core
+
+      - name: Prebuild clean iOS project (Expo)
+        working-directory: apps/mobile
+        run: npx expo prebuild --platform ios --clean
+
+      - name: Install CocoaPods dependencies
+        working-directory: apps/mobile/ios
+        shell: bash
+        run: |
+          set -euo pipefail
+          pod install || pod install --repo-update
+
+      - name: Configure temporary keychain, provisioning profiles & manual signing
+        shell: bash
+        env:
+          IOS_CERT_P12_BASE64: ${{ secrets.IOS_CERT_P12_BASE64 }}
+          IOS_CERT_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
+          IOS_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_PROVISION_PROFILE_BASE64 }}
+          IOS_LIVE_ACTIVITY_PROFILE_BASE64: ${{ secrets.IOS_LIVE_ACTIVITY_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          WORK_DIR="$RUNNER_TEMP/ios-signing"
+          mkdir -p "$WORK_DIR"
+          chmod 700 "$WORK_DIR"
+
+          KEYCHAIN_PATH="$WORK_DIR/memento-ios-build.keychain-db"
+          KEYCHAIN_PASS=$(openssl rand -hex 24)
+          CERT_PATH="$WORK_DIR/dist.p12"
+          MAIN_PROFILE_SRC="$WORK_DIR/main.mobileprovision"
+          WIDGET_PROFILE_SRC="$WORK_DIR/live-activity.mobileprovision"
+
+          # Preserve original user keychain search list so self-hosted macOS runners stay clean after the run.
+          security list-keychains -d user | tr -d '"' | awk '{$1=$1; print}' > "$WORK_DIR/orig-keychains.txt"
+
+          echo "$IOS_CERT_P12_BASE64" | tr -d '[:space:]' | base64 --decode > "$CERT_PATH"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$IOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+
+          ORIG_KEYCHAINS=()
+          while IFS= read -r line; do
+            [ -n "$line" ] && ORIG_KEYCHAINS+=("$line")
+          done < "$WORK_DIR/orig-keychains.txt"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" "${ORIG_KEYCHAINS[@]}"
+
+          install_profile() {
+            local b64="$1"
+            local dst="$2"
+            local out_prefix="$3"
+            echo "$b64" | tr -d '[:space:]' | base64 --decode > "$dst"
+            local plist="$WORK_DIR/${out_prefix}.plist"
+            security cms -D -i "$dst" > "$plist"
+            local uuid name team_id
+            uuid=$(/usr/libexec/PlistBuddy -c "Print :UUID" "$plist")
+            name=$(/usr/libexec/PlistBuddy -c "Print :Name" "$plist")
+            team_id=$(/usr/libexec/PlistBuddy -c "Print :TeamIdentifier:0" "$plist")
+
+            for dir in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+              mkdir -p "$dir"
+              cp "$dst" "$dir/${uuid}.mobileprovision"
+              echo "$dir/${uuid}.mobileprovision" >> "$WORK_DIR/installed-profiles.txt"
+            done
+
+            echo "${out_prefix}_UUID=${uuid}" >> "$GITHUB_ENV"
+            echo "${out_prefix}_NAME=${name}" >> "$GITHUB_ENV"
+            echo "${out_prefix}_TEAM=${team_id}" >> "$GITHUB_ENV"
+          }
+
+          install_profile "$IOS_PROVISION_PROFILE_BASE64" "$MAIN_PROFILE_SRC" "MAIN_PROFILE"
+          install_profile "$IOS_LIVE_ACTIVITY_PROFILE_BASE64" "$WIDGET_PROFILE_SRC" "WIDGET_PROFILE"
+
+          echo "IOS_SIGNING_DIR=$WORK_DIR" >> "$GITHUB_ENV"
+          echo "IOS_BUILD_KEYCHAIN=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+
+      - name: Patch Xcode targets for manual Release signing & write ExportOptions.plist
+        shell: bash
+        run: |
+          set -euo pipefail
+          node - <<'EOF'
+          const fs = require("node:fs");
+          const path = require("node:path");
+
+          const teamId = process.env.MAIN_PROFILE_TEAM || process.env.APPLE_TEAM_ID || "WHNZV34GK4";
+          const mainProfileName = process.env.MAIN_PROFILE_NAME;
+          const mainProfileUuid = process.env.MAIN_PROFILE_UUID;
+          const widgetProfileName = process.env.WIDGET_PROFILE_NAME;
+          const widgetProfileUuid = process.env.WIDGET_PROFILE_UUID;
+          if (!mainProfileName || !widgetProfileName) {
+            throw new Error("Missing decoded provisioning profile names");
+          }
+
+          const pbxPath = "apps/mobile/ios/Memento.xcodeproj/project.pbxproj";
+          let pbx = fs.readFileSync(pbxPath, "utf8");
+          const profilesByBundle = new Map([
+            ["com.ihasy.memento", { name: mainProfileName, uuid: mainProfileUuid }],
+            ["com.ihasy.memento.MementoLiveActivity", { name: widgetProfileName, uuid: widgetProfileUuid }],
+          ]);
+
+          let patchedBlocks = 0;
+          pbx = pbx.replace(
+            /(buildSettings\s*=\s*\{[\s\S]*?\n\s*\};)/g,
+            (block) => {
+              const bundleMatch = block.match(/PRODUCT_BUNDLE_IDENTIFIER\s*=\s*"?([^";]+)"?;/);
+              if (!bundleMatch) return block;
+              const profile = profilesByBundle.get(bundleMatch[1].trim());
+              if (!profile) return block;
+              patchedBlocks += 1;
+
+              let updated = block;
+              const setKey = (key, value) => {
+                const re = new RegExp(`(${key}\\s*=\\s*)[^;]+;`);
+                if (re.test(updated)) {
+                  updated = updated.replace(re, `$1${value};`);
+                } else {
+                  updated = updated.replace(
+                    /(\n\s*\};)$/,
+                    `\n\t\t\t\t${key} = ${value};$1`,
+                  );
+                }
+              };
+              setKey("CODE_SIGN_STYLE", "Manual");
+              setKey("DEVELOPMENT_TEAM", teamId);
+              setKey("CODE_SIGN_IDENTITY", '"Apple Distribution"');
+              setKey('"CODE_SIGN_IDENTITY[sdk=iphoneos*]"', '"Apple Distribution"');
+              setKey("PROVISIONING_PROFILE_SPECIFIER", JSON.stringify(profile.name));
+              return updated;
+            },
+          );
+          if (patchedBlocks < 2) {
+            throw new Error(`Expected to patch >= 2 iOS buildSettings blocks, patched ${patchedBlocks}`);
+          }
+          fs.writeFileSync(pbxPath, pbx);
+
+          const xmlEsc = (s) =>
+            String(s)
+              .replace(/&/g, "&amp;")
+              .replace(/</g, "&lt;")
+              .replace(/>/g, "&gt;")
+              .replace(/"/g, "&quot;");
+
+          const exportOptionsPath = path.join(process.env.IOS_SIGNING_DIR, "ExportOptions.plist");
+          const exportPlist = `<?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>destination</key>
+            <string>export</string>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>signingCertificate</key>
+            <string>Apple Distribution</string>
+            <key>teamID</key>
+            <string>${xmlEsc(teamId)}</string>
+            <key>stripSwiftSymbols</key>
+            <true/>
+            <key>uploadSymbols</key>
+            <true/>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>com.ihasy.memento</key>
+              <string>${xmlEsc(mainProfileUuid || mainProfileName)}</string>
+              <key>com.ihasy.memento.MementoLiveActivity</key>
+              <string>${xmlEsc(widgetProfileUuid || widgetProfileName)}</string>
+            </dict>
+          </dict>
+          </plist>
+          `;
+          fs.writeFileSync(exportOptionsPath, exportPlist.replace(/^ {10}/gm, ""));
+          console.log(`[ios-testflight] Patched ${patchedBlocks} buildSettings blocks and wrote ${exportOptionsPath}`);
+          EOF
+
+      - name: Archive iOS Release (.xcarchive)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARCHIVE_PATH="$RUNNER_TEMP/Memento.xcarchive"
+          rm -rf "$ARCHIVE_PATH"
+          xcodebuild archive \
+            -workspace apps/mobile/ios/Memento.xcworkspace \
+            -scheme Memento \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$ARCHIVE_PATH" \
+            OTHER_CODE_SIGN_FLAGS="--keychain $IOS_BUILD_KEYCHAIN"
+
+      # CRITICAL: Explicitly pin clean system PATH="/usr/bin:/bin:/usr/sbin:/sbin" so Homebrew rsync
+      # never intercepts Apple's internal rsync flags and breaks `xcodebuild -exportArchive` with Copy failed.
+      - name: Export App Store IPA (clean system PATH)
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXPORT_PATH="$RUNNER_TEMP/export"
+          rm -rf "$EXPORT_PATH"
+          mkdir -p "$EXPORT_PATH"
+          PATH="/usr/bin:/bin:/usr/sbin:/sbin" xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Memento.xcarchive" \
+            -exportPath "$EXPORT_PATH" \
+            -exportOptionsPlist "$IOS_SIGNING_DIR/ExportOptions.plist"
+          IPA_PATH=$(find "$EXPORT_PATH" -maxdepth 2 -name "*.ipa" | head -n 1)
+          if [ -z "$IPA_PATH" ] || [ ! -f "$IPA_PATH" ]; then
+            echo "::error::Export finished without producing an .ipa file"
+            exit 1
+          fi
+          echo "IPA_PATH=$IPA_PATH" >> "$GITHUB_ENV"
+          ls -lh "$IPA_PATH"
+
+      - name: Upload IPA to App Store Connect / TestFlight
+        shell: bash
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          KEY_DIR="$RUNNER_TEMP/asc-keys"
+          mkdir -p "$KEY_DIR" "$HOME/.appstoreconnect/private_keys"
+          chmod 700 "$KEY_DIR"
+          KEY_FILE="$KEY_DIR/AuthKey_${ASC_KEY_ID}.p8"
+          if printf '%s' "$ASC_API_KEY_P8" | grep -q "BEGIN PRIVATE KEY"; then
+            printf '%s\n' "$ASC_API_KEY_P8" > "$KEY_FILE"
+          else
+            printf '%s' "$ASC_API_KEY_P8" | tr -d '[:space:]' | base64 --decode > "$KEY_FILE"
+          fi
+          chmod 600 "$KEY_FILE"
+          cp "$KEY_FILE" "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          chmod 600 "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+
+          API_PRIVATE_KEYS_DIR="$KEY_DIR" xcrun altool --upload-app \
+            -f "$IPA_PATH" \
+            -t ios \
+            --apiKey "$ASC_KEY_ID" \
+            --apiIssuer "$ASC_ISSUER_ID"
+
+      - name: Upload IPA artifact (diagnostics)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-testflight-${{ env.APP_VERSION }}-${{ env.APP_BUILD_NUMBER }}
+          path: ${{ env.IPA_PATH }}
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Clean up temporary signing keychain, profiles & ASC key
+        if: always()
+        shell: bash
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+        run: |
+          set +e
+          if [ -n "${IOS_SIGNING_DIR:-}" ] && [ -f "$IOS_SIGNING_DIR/orig-keychains.txt" ]; then
+            ORIG_KEYCHAINS=()
+            while IFS= read -r line; do
+              [ -n "$line" ] && ORIG_KEYCHAINS+=("$line")
+            done < "$IOS_SIGNING_DIR/orig-keychains.txt"
+            if [ "${#ORIG_KEYCHAINS[@]}" -gt 0 ]; then
+              security list-keychains -d user -s "${ORIG_KEYCHAINS[@]}"
+            fi
+          fi
+          if [ -n "${IOS_BUILD_KEYCHAIN:-}" ] && [ -f "$IOS_BUILD_KEYCHAIN" ]; then
+            security delete-keychain "$IOS_BUILD_KEYCHAIN"
+          fi
+          if [ -n "${IOS_SIGNING_DIR:-}" ] && [ -f "$IOS_SIGNING_DIR/installed-profiles.txt" ]; then
+            while IFS= read -r prof; do
+              [ -n "$prof" ] && rm -f "$prof"
+            done < "$IOS_SIGNING_DIR/installed-profiles.txt"
+          fi
+          if [ -n "${ASC_KEY_ID:-}" ]; then
+            rm -f "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          fi
+          rm -rf "${IOS_SIGNING_DIR:-}" "$RUNNER_TEMP/asc-keys"

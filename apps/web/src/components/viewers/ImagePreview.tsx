@@ -3,7 +3,8 @@
 import { useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { Icon } from "@/components/aurora/Icon";
-import { resolveMediaUrl, useDirectSrc } from "./media-utils";
+import { resolveMediaUrl } from "./media-utils";
+import { useDirectSrc } from "./use-direct-src";
 
 const ImageViewerModal = dynamic(
   () => import("./ImageViewerModal").then((m) => m.ImageViewerModal),

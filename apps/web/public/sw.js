@@ -1,6 +1,6 @@
 // Memento PWA Service Worker — High performance cache-first for static assets
 const CACHE_NAME = "memento-static-v5";
-const MAX_STATIC_CACHE_ENTRIES = 220;
+const MAX_STATIC_CACHE_ENTRIES = 480;
 const STATIC_EXTENSIONS = /\.(?:js|css|woff2?|ttf|png|jpe?g|webp|svg|ico)$/i;
 const JS_OR_CSS_EXTENSION = /\.(?:js|mjs|css)$/i;
 const BYPASS_ICON_PATH = /^\/(?:favicon|apple-touch-icon|memento-artwork|pwa-|notification-badge)/i;
@@ -122,8 +122,8 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // 2. Cache-First strictly for content-hashed Next.js build assets (/_next/static/)
-  if (url.pathname.startsWith("/_next/static/")) {
+  // 2. Cache-First strictly for same-origin content-hashed Next.js build assets (/_next/static/)
+  if (url.origin === self.location.origin && url.pathname.startsWith("/_next/static/")) {
     event.respondWith(
       caches
         .match(event.request)
@@ -146,9 +146,10 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // 3. Stale-While-Revalidate for unhashed public static assets (images, QR codes, fonts, etc.)
-  // so updated assets refresh in the background without requiring manual cache version bumps.
-  if (STATIC_EXTENSIONS.test(url.pathname)) {
+  // 3. Stale-While-Revalidate strictly for same-origin unhashed public static assets (images, QR codes, fonts, etc.)
+  // so updated assets refresh in the background without requiring manual cache version bumps, while
+  // cross-origin static resources bypass SW interception entirely.
+  if (url.origin === self.location.origin && STATIC_EXTENSIONS.test(url.pathname)) {
     event.respondWith(
       caches
         .match(event.request)

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage, Server as HttpServer } from "node:http";
 import type { Duplex } from "node:stream";
 
-import { and, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
 import { WebSocket, WebSocketServer } from "ws";
 
@@ -55,6 +55,158 @@ export const DEVICE_WS_PING_INTERVAL_MS = 25_000;
 export const DEVICE_WS_IDLE_TIMEOUT_MS = 65_000;
 
 const lastWsHeartbeat = new Map<string, number>();
+
+const TASK_OWNER_CACHE_MAX = 4096;
+const TASK_OWNER_CACHE_TTL_MS = 10 * 60_000;
+
+export type DeviceOwnerIdentity = Pick<MachineRow, "id" | "collectorTokenHash" | "name" | "userId">;
+
+interface TaskOwnerEntry {
+  deviceId: string | null;
+  machineId: string | null;
+  userId: string | null;
+  expiresAt: number;
+  epoch: number;
+}
+
+// Per-Db bounded L1 cache of positive verified task ownership (`taskId -> owner identity`).
+// Strictly positive-only: unknown or unauthorized taskIds are NEVER cached.
+const taskOwnerCacheByDb = new WeakMap<object, Map<string, TaskOwnerEntry>>();
+const inflightTaskOwnerByDb = new WeakMap<object, Map<string, Promise<TaskOwnerEntry | null>>>();
+let taskOwnerCacheEpoch = 0;
+
+export function clearTaskOwnerCacheForTests(): void {
+  taskOwnerCacheEpoch += 1;
+}
+
+function getCachedTaskOwner(db: Db, taskId: string): TaskOwnerEntry | null {
+  const map = taskOwnerCacheByDb.get(db as unknown as object);
+  if (!map) return null;
+  const entry = map.get(taskId);
+  if (!entry) return null;
+  if (entry.epoch !== taskOwnerCacheEpoch || entry.expiresAt <= Date.now()) {
+    map.delete(taskId);
+    return null;
+  }
+  map.delete(taskId);
+  map.set(taskId, entry);
+  return entry;
+}
+
+function setCachedTaskOwner(
+  db: Db,
+  taskId: string,
+  owner: { deviceId: string | null; machineId: string | null; userId: string | null },
+): void {
+  const dbKey = db as unknown as object;
+  let map = taskOwnerCacheByDb.get(dbKey);
+  if (!map) {
+    map = new Map();
+    taskOwnerCacheByDb.set(dbKey, map);
+  }
+  const now = Date.now();
+  map.delete(taskId);
+  if (map.size >= TASK_OWNER_CACHE_MAX) {
+    for (const [k, v] of map) {
+      if (v.epoch !== taskOwnerCacheEpoch || v.expiresAt <= now) map.delete(k);
+    }
+    while (map.size >= TASK_OWNER_CACHE_MAX) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
+  map.set(taskId, {
+    deviceId: owner.deviceId,
+    machineId: owner.machineId,
+    userId: owner.userId,
+    expiresAt: now + TASK_OWNER_CACHE_TTL_MS,
+    epoch: taskOwnerCacheEpoch,
+  });
+}
+
+function deleteCachedTaskOwner(db: Db, taskId: string): void {
+  const uuid = normalizeUuid(taskId);
+  if (!uuid) return;
+  taskOwnerCacheByDb.get(db as unknown as object)?.delete(uuid);
+}
+
+export function taskBelongsToMachine(
+  task: { deviceId: string | null | undefined; machineId: string | null | undefined; userId?: string | null },
+  machine: DeviceOwnerIdentity,
+): boolean {
+  const realDeviceId = machine.collectorTokenHash;
+  if (task.machineId) {
+    if (task.machineId === machine.id) return true;
+    if (
+      realDeviceId &&
+      realDeviceId !== "unknown" &&
+      task.deviceId === realDeviceId &&
+      (!task.userId || !machine.userId || task.userId === machine.userId)
+    ) {
+      return true;
+    }
+    return false;
+  }
+  if (realDeviceId && realDeviceId !== "unknown" && task.deviceId === realDeviceId) {
+    return true;
+  }
+  if (task.deviceId && task.deviceId === String(machine.id)) {
+    return true;
+  }
+  if (
+    task.deviceId &&
+    machine.name &&
+    (task.deviceId === machine.name || task.deviceId === normalizeDeviceName(machine.name))
+  ) {
+    return !task.userId || !machine.userId || task.userId === machine.userId;
+  }
+  return false;
+}
+
+export interface SaveFinishedTaskOptions {
+  ownerMachine?: DeviceOwnerIdentity;
+  ownerDeviceId?: string;
+}
+
+function buildTaskOwnerWhere(opts?: SaveFinishedTaskOptions): SQL | undefined {
+  if (opts?.ownerMachine) {
+    const m = opts.ownerMachine;
+    const conds: SQL[] = [eq(deviceTasks.machineId, m.id)];
+    if (m.collectorTokenHash && m.collectorTokenHash !== "unknown") {
+      conds.push(and(isNull(deviceTasks.machineId), eq(deviceTasks.deviceId, m.collectorTokenHash))!);
+      conds.push(
+        m.userId
+          ? and(eq(deviceTasks.deviceId, m.collectorTokenHash), or(eq(deviceTasks.userId, m.userId), isNull(deviceTasks.userId)))!
+          : eq(deviceTasks.deviceId, m.collectorTokenHash),
+      );
+    }
+    conds.push(and(isNull(deviceTasks.machineId), eq(deviceTasks.deviceId, String(m.id)))!);
+    if (m.name) {
+      const nameCond = or(eq(deviceTasks.deviceId, m.name), eq(deviceTasks.deviceId, normalizeDeviceName(m.name)))!;
+      conds.push(
+        m.userId
+          ? and(isNull(deviceTasks.machineId), nameCond, or(eq(deviceTasks.userId, m.userId), isNull(deviceTasks.userId)))!
+          : and(isNull(deviceTasks.machineId), nameCond)!,
+      );
+    }
+    return or(...conds)!;
+  }
+  if (opts?.ownerDeviceId) {
+    return eq(deviceTasks.deviceId, opts.ownerDeviceId);
+  }
+  return undefined;
+}
+
+function rememberBounded(set: Set<string>, value: string, max: number): void {
+  set.delete(value);
+  set.add(value);
+  while (set.size > max) {
+    const oldest = set.values().next().value;
+    if (oldest === undefined) break;
+    set.delete(oldest);
+  }
+}
 
 type TaskFinishedHook = (deps: Deps, taskId: string, watched: boolean) => Promise<void>;
 const taskFinishedHooks: TaskFinishedHook[] = [];
@@ -296,18 +448,51 @@ async function noteTaskSession(db: Db, taskId: string, sessionId: string): Promi
   }
 }
 
-export async function saveFinishedTask(db: Db, tidStr: string, data: Record<string, unknown>): Promise<boolean> {
+export async function saveFinishedTask(
+  db: Db,
+  tidStr: string,
+  data: Record<string, unknown>,
+  opts?: SaveFinishedTaskOptions,
+): Promise<boolean> {
   const tid = normalizeUuid(tidStr);
   if (!tid) return false;
+  const ownerWhere = buildTaskOwnerWhere(opts);
+  const taskWhere = ownerWhere ? and(eq(deviceTasks.id, tid), ownerWhere)! : eq(deviceTasks.id, tid);
   let lastErr: unknown = null;
   for (const attempt of FINISH_ATTEMPTS) {
     try {
-      const [t] = await db.select().from(deviceTasks).where(eq(deviceTasks.id, tid)).limit(1);
-      if (!t) return false;
+      const [t] = await db.select().from(deviceTasks).where(taskWhere).limit(1);
+      if (!t) {
+        if (opts?.ownerMachine || opts?.ownerDeviceId) {
+          logServerDiag("tasks.saveFinishedTask.unauthorized", new Error("task not owned by reporting device"), {
+            taskId: tid,
+            machineId: opts.ownerMachine?.id ?? null,
+            deviceId: opts.ownerMachine?.collectorTokenHash ?? opts.ownerDeviceId ?? null,
+          });
+        }
+        return false;
+      }
+      if (opts?.ownerMachine && !taskBelongsToMachine(t, opts.ownerMachine)) {
+        logServerDiag("tasks.saveFinishedTask.unauthorized", new Error("task ownership mismatch"), {
+          taskId: tid,
+          machineId: opts.ownerMachine.id,
+          taskMachineId: t.machineId,
+          taskDeviceId: t.deviceId,
+        });
+        return false;
+      }
+      if (!opts?.ownerMachine && opts?.ownerDeviceId && t.deviceId !== opts.ownerDeviceId) {
+        logServerDiag("tasks.saveFinishedTask.unauthorized", new Error("task deviceId mismatch"), {
+          taskId: tid,
+          deviceId: opts.ownerDeviceId,
+          taskDeviceId: t.deviceId,
+        });
+        return false;
+      }
       if (t.status === "cancelled") {
         // Stopped here first, then the device's result arrived: keep what the agent said and did (it used to be
         // dropped, leaving the conversation with only "⏹ 任务已被用户停止" after 70 minutes of work, 2026-12-03)
-        await saveCancelledOutput(db, t, data, attempt === "full");
+        await saveCancelledOutput(db, t, data, attempt === "full", taskWhere);
         return false;
       }
       const patch: Partial<typeof deviceTasks.$inferInsert> = {
@@ -335,7 +520,7 @@ export async function saveFinishedTask(db: Db, tidStr: string, data: Record<stri
           patch.events = withoutNul((Array.isArray(enrichedEvents) ? enrichedEvents : data.events).slice(-MAX_TASK_EVENTS));
         }
       }
-      await db.update(deviceTasks).set(withoutNul(patch)).where(eq(deviceTasks.id, tid));
+      await db.update(deviceTasks).set(withoutNul(patch)).where(taskWhere);
       return true;
     } catch (e) {
       lastErr = e;
@@ -344,7 +529,13 @@ export async function saveFinishedTask(db: Db, tidStr: string, data: Record<stri
   return false;
 }
 
-async function saveCancelledOutput(db: Db, t: DeviceTaskRow, data: Record<string, unknown>, withEvents: boolean): Promise<void> {
+async function saveCancelledOutput(
+  db: Db,
+  t: DeviceTaskRow,
+  data: Record<string, unknown>,
+  withEvents: boolean,
+  updateWhere: SQL = eq(deviceTasks.id, t.id),
+): Promise<void> {
   if (t.stdout || (Array.isArray(t.events) && t.events.length)) return;
   const pl = t.payload && typeof t.payload === "object" ? (t.payload as Record<string, unknown>) : null;
   const runBinary = typeof pl?.binary === "string" ? pl.binary : null;
@@ -357,10 +548,15 @@ async function saveCancelledOutput(db: Db, t: DeviceTaskRow, data: Record<string
     const enrichedEvents = await enrichFinishedSteerEvents(String(t.id), data.events);
     patch.events = withoutNul((Array.isArray(enrichedEvents) ? enrichedEvents : data.events).slice(-MAX_TASK_EVENTS));
   }
-  await db.update(deviceTasks).set(withoutNul(patch)).where(eq(deviceTasks.id, t.id));
+  await db.update(deviceTasks).set(withoutNul(patch)).where(updateWhere);
 }
 
-export async function settleLostTasks(deps: Deps, deviceId: string, data: Record<string, unknown>): Promise<string[]> {
+export async function settleLostTasks(
+  deps: Deps,
+  deviceId: string,
+  data: Record<string, unknown>,
+  ownerMachine?: DeviceOwnerIdentity,
+): Promise<string[]> {
   const uptimeMs = Number(data.uptime_ms);
   if (!Number.isFinite(uptimeMs)) return [];
   const uptime = uptimeMs / 1000;
@@ -380,7 +576,8 @@ export async function settleLostTasks(deps: Deps, deviceId: string, data: Record
           sql`coalesce(${deviceTasks.dispatchedAt}, ${deviceTasks.createdAt}) < ${sinceIso}::timestamptz`,
         ),
       );
-  } catch {
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("tasks.settleLostTasks.select", diagErr, { deviceId });
     return [];
   }
 
@@ -399,7 +596,8 @@ export async function settleLostTasks(deps: Deps, deviceId: string, data: Record
     };
     const watched = await wsManager.isWatched(tidStr);
     wsManager.pushFinished(tidStr, result);
-    if (await saveFinishedTask(deps.db, tidStr, result)) {
+    const saveOpts: SaveFinishedTaskOptions = ownerMachine ? { ownerMachine } : { ownerDeviceId: deviceId };
+    if (await saveFinishedTask(deps.db, tidStr, result, saveOpts)) {
       for (const hook of taskFinishedHooks) void hook(deps, tidStr, watched).catch((diagErr) => { logServerDiagIfUnexpected("tasks.settleLostTasks.L392", diagErr); });
     }
     ended.push(tidStr);
@@ -531,6 +729,152 @@ export async function handleDeviceWsConnection(
   ws.on("close", (code) => logLine("device_ws", { ev: "closed", dev: deviceId, code }));
 
   const realDeviceId = machine.collectorTokenHash;
+  const dispatchedEphemeralIds = new Set<string>();
+
+  // Observe outbound `task_dispatch` (gitrpc-*) and `term_open` (term-*) sent over this authenticated
+  // device socket so ephemeral non-DB task/terminal ids can be bound strictly to this device connection.
+  if (typeof ws.send === "function") {
+    const origSend = ws.send.bind(ws);
+    (ws as unknown as { send: typeof ws.send }).send = ((payload: unknown, ...rest: unknown[]) => {
+      if (typeof payload === "string" && (payload.includes('"task_dispatch"') || payload.includes('"term_open"'))) {
+        try {
+          const parsedOut = JSON.parse(payload) as Record<string, unknown>;
+          if (parsedOut.type === "task_dispatch" && parsedOut.task && typeof parsedOut.task === "object") {
+            const outTid = String((parsedOut.task as Record<string, unknown>).id ?? "").trim();
+            if (outTid.startsWith("gitrpc-")) {
+              rememberBounded(dispatchedEphemeralIds, outTid, 512);
+            }
+          } else if (parsedOut.type === "term_open" && typeof parsedOut.term_id === "string") {
+            const outTermId = parsedOut.term_id.trim();
+            if (outTermId.startsWith("term-")) {
+              rememberBounded(dispatchedEphemeralIds, outTermId, 512);
+            }
+          }
+        } catch (diagErr) {
+          logServerDiagIfUnexpected("tasks.ws.observeOutbound", diagErr, undefined, { ignoreSyntaxError: true });
+        }
+      }
+      return (origSend as (...args: unknown[]) => unknown)(payload, ...rest);
+    }) as typeof ws.send;
+  }
+
+  const lookupTaskOwner = async (uuid: string): Promise<TaskOwnerEntry | null> => {
+    const cached = getCachedTaskOwner(deps.db, uuid);
+    if (cached) return cached;
+    const dbKey = deps.db as unknown as object;
+    let inflight = inflightTaskOwnerByDb.get(dbKey);
+    if (!inflight) {
+      inflight = new Map();
+      inflightTaskOwnerByDb.set(dbKey, inflight);
+    }
+    const existingPromise = inflight.get(uuid);
+    if (existingPromise) return existingPromise;
+    const promise = (async (): Promise<TaskOwnerEntry | null> => {
+      try {
+        const [row] = await deps.db
+          .select({
+            deviceId: deviceTasks.deviceId,
+            machineId: deviceTasks.machineId,
+            userId: deviceTasks.userId,
+          })
+          .from(deviceTasks)
+          .where(eq(deviceTasks.id, uuid))
+          .limit(1);
+        if (!row) return null;
+        setCachedTaskOwner(deps.db, uuid, {
+          deviceId: row.deviceId,
+          machineId: row.machineId,
+          userId: row.userId,
+        });
+        return {
+          deviceId: row.deviceId,
+          machineId: row.machineId,
+          userId: row.userId,
+          expiresAt: Date.now() + TASK_OWNER_CACHE_TTL_MS,
+          epoch: taskOwnerCacheEpoch,
+        };
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("tasks.ws.lookupTaskOwner", diagErr, { taskId: uuid, machineId: machine.id });
+        return null;
+      } finally {
+        inflight?.delete(uuid);
+      }
+    })();
+    inflight.set(uuid, promise);
+    return promise;
+  };
+
+  const verifyWsTaskOwnership = async (
+    tid: string,
+    kind: "task_progress" | "task_chunk" | "agent_event" | "task_finished" | "term_exit",
+  ): Promise<boolean> => {
+    if (!tid) return false;
+    if (tid.startsWith("term-")) {
+      if (dispatchedEphemeralIds.has(tid)) return true;
+      const r = cluster.redis ?? deps.redis();
+      if (r) {
+        try {
+          const raw = await r.get(`memento:term:${tid}`);
+          if (raw) {
+            const info = JSON.parse(raw) as { user?: string; devices?: string[] };
+            const devs = Array.isArray(info.devices) ? info.devices : [];
+            const sameUser = !info.user || !machine.userId || info.user === String(machine.userId);
+            const devMatch =
+              devs.includes(realDeviceId) ||
+              devs.includes(String(machine.id)) ||
+              (sameUser && Boolean(machine.name) && (devs.includes(machine.name) || devs.includes(normalizeDeviceName(machine.name))));
+            if (devMatch) {
+              rememberBounded(dispatchedEphemeralIds, tid, 512);
+              return true;
+            }
+          }
+        } catch (diagErr) {
+          logServerDiagIfUnexpected("tasks.ws.verifyTermOwner", diagErr, { termId: tid, machineId: machine.id });
+        }
+      }
+      logServerDiag("tasks.ws.unauthorizedTask", new Error(`unauthorized ${kind} for term_id`), {
+        kind,
+        taskId: tid,
+        machineId: machine.id,
+        deviceId: realDeviceId,
+      });
+      return false;
+    }
+    if (tid.startsWith("gitrpc-")) {
+      if (dispatchedEphemeralIds.has(tid)) return true;
+      logServerDiag("tasks.ws.unauthorizedTask", new Error(`unauthorized ${kind} for gitrpc task`), {
+        kind,
+        taskId: tid,
+        machineId: machine.id,
+        deviceId: realDeviceId,
+      });
+      return false;
+    }
+    const uuid = normalizeUuid(tid);
+    if (!uuid) {
+      logServerDiag("tasks.ws.unauthorizedTask", new Error(`invalid task_id for ${kind}`), {
+        kind,
+        taskId: tid.slice(0, 80),
+        machineId: machine.id,
+        deviceId: realDeviceId,
+      });
+      return false;
+    }
+    const owner = await lookupTaskOwner(uuid);
+    if (owner && taskBelongsToMachine(owner, machine)) {
+      return true;
+    }
+    logServerDiag("tasks.ws.unauthorizedTask", new Error(`unauthorized ${kind} for foreign or unknown task_id`), {
+      kind,
+      taskId: uuid,
+      machineId: machine.id,
+      deviceId: realDeviceId,
+      ownerMachineId: owner?.machineId ?? null,
+      ownerDeviceId: owner?.deviceId ?? null,
+    });
+    return false;
+  };
+
   const aliases = [realDeviceId, deviceId, machine.name, machine.name ? normalizeDeviceName(machine.name) : null, String(machine.id)];
   await wsManager.register(realDeviceId, ws, ...aliases);
   recordOwner(aliases, machine.userId ? String(machine.userId) : null);
@@ -596,10 +940,12 @@ export async function handleDeviceWsConnection(
         );
       } else if (msgType === "task_progress") {
         const tid = data.task_id ? String(data.task_id) : "";
-        if (tid) wsManager.pushProgress(tid, String(data.status || "running"));
+        if (tid && (await verifyWsTaskOwnership(tid, "task_progress"))) {
+          wsManager.pushProgress(tid, String(data.status || "running"));
+        }
       } else if (msgType === "task_chunk") {
         const tid = data.task_id ? String(data.task_id) : "";
-        if (tid) {
+        if (tid && (await verifyWsTaskOwnership(tid, "task_chunk"))) {
           wsManager.pushChunk(
             tid,
             String(data.stream || "stdout"),
@@ -609,7 +955,7 @@ export async function handleDeviceWsConnection(
         }
       } else if (msgType === "agent_event") {
         const tid = data.task_id ? String(data.task_id) : "";
-        if (tid && data.event && typeof data.event === "object") {
+        if (tid && data.event && typeof data.event === "object" && (await verifyWsTaskOwnership(tid, "agent_event"))) {
           const ev = data.event as Record<string, unknown>;
           if (ev.kind === "steer") {
             const enriched = await enrichLiveSteerEvent(tid, ev);
@@ -630,7 +976,10 @@ export async function handleDeviceWsConnection(
         cluster.spawn(() => handleWorkspaceRelay(deps, data, realDeviceId, machine.userId));
       } else if (msgType === "term_exit") {
         const tid = String(data.term_id ?? "");
-        if (tid.startsWith("term-")) wsManager.pushEvent(tid, { kind: "term_exit", exit_code: data.exit_code ?? null });
+        if (tid.startsWith("term-") && (await verifyWsTaskOwnership(tid, "term_exit"))) {
+          dispatchedEphemeralIds.delete(tid);
+          wsManager.pushEvent(tid, { kind: "term_exit", exit_code: data.exit_code ?? null });
+        }
       } else if (FILE_RESP_TYPES.has(msgType)) {
         wsManager.handleFileResponse(data);
       } else if (msgType === "running_tasks") {
@@ -641,12 +990,13 @@ export async function handleDeviceWsConnection(
           }
         }
         cluster.spawn(async () => {
-          await settleLostTasks(deps, realDeviceId, data);
+          await settleLostTasks(deps, realDeviceId, data, machine);
         });
       } else if (msgType === "task_finished") {
         const tidStr = data.task_id ? String(data.task_id) : "";
-        if (tidStr) {
+        if (tidStr && (await verifyWsTaskOwnership(tidStr, "task_finished"))) {
           if (tidStr.startsWith("gitrpc-")) {
+            dispatchedEphemeralIds.delete(tidStr);
             wsManager.pushFinished(tidStr, data);
           } else {
             const watched = await wsManager.isWatched(tidStr);
@@ -659,7 +1009,8 @@ export async function handleDeviceWsConnection(
               : canonicalEvents;
             const liveData = signedEvents === canonicalData.events ? canonicalData : { ...canonicalData, events: signedEvents };
             wsManager.pushFinished(tidStr, liveData);
-            const saved = await saveFinishedTask(deps.db, tidStr, canonicalData);
+            const saved = await saveFinishedTask(deps.db, tidStr, canonicalData, { ownerMachine: machine });
+            deleteCachedTaskOwner(deps.db, tidStr);
             if (saved) {
               for (const hook of taskFinishedHooks) cluster.spawn(() => hook(deps, tidStr, watched));
             } else {

@@ -91,6 +91,20 @@ function tsOf(d: string | null | undefined): number {
   return pgMs(d) ?? Number.POSITIVE_INFINITY;
 }
 
+export function isCorruptedAliasEntry(entry: unknown): boolean {
+  if (entry === null || entry === undefined) return true;
+  if (typeof entry === "string") {
+    const trimmed = entry.trim();
+    return !trimmed || trimmed === "[object Object]";
+  }
+  return false;
+}
+
+export function sanitizeEntityAliases(raw: unknown): unknown[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((item) => !isCorruptedAliasEntry(item));
+}
+
 export function planMerges(rows: EntityRow[], now = new Date()): MergePlan[] {
   const groups = new Map<string, EntityRow[]>();
   for (const r of rows) {
@@ -116,7 +130,7 @@ export function planMerges(rows: EntityRow[], now = new Date()): MergePlan[] {
     });
     const keep = group[0]!;
     const dups = group.slice(1);
-    const aliases: unknown[] = [...(keep.aliases || [])];
+    const aliases: unknown[] = [...sanitizeEntityAliases(keep.aliases)];
     for (const d of dups) {
       aliases.push({
         id: d.id,
@@ -127,7 +141,7 @@ export function planMerges(rows: EntityRow[], now = new Date()): MergePlan[] {
         relations: d.relations,
         merged_at: at,
       });
-      aliases.push(...(d.aliases || []));
+      aliases.push(...sanitizeEntityAliases(d.aliases));
     }
     let summary = keep.summary;
     let clearStale = false;
@@ -168,7 +182,15 @@ export async function collapseParallelEdges(db: Db, userId: string): Promise<num
 }
 
 export async function mergeDuplicateEntities(db: Db, userId: string, now = new Date()): Promise<Record<string, number>> {
-  const stats = { merged_entities: 0, merged_groups: 0, cross_type: 0, merged_observations: 0, updated_relations: 0, collapsed_edges: 0 };
+  const stats = {
+    merged_entities: 0,
+    merged_groups: 0,
+    cross_type: 0,
+    merged_observations: 0,
+    updated_relations: 0,
+    collapsed_edges: 0,
+    cleaned_corrupted_aliases: 0,
+  };
   const rawRows = (await db.execute(sql`
     WITH obs AS (
       SELECT o.entity_id AS eid, count(*)::int AS n
@@ -204,10 +226,13 @@ export async function mergeDuplicateEntities(db: Db, userId: string, now = new D
   }));
 
   const plans = planMerges(rows, now);
+  const touchedIds = new Set<string>();
   if (plans.length) {
     const dups = plans.flatMap((p) => p.duplicates.map((d) => d.id));
     const canons = plans.flatMap((p) => p.duplicates.map(() => p.canonical.id));
     const kept = plans.map((p) => p.canonical.id);
+    for (const id of dups) touchedIds.add(id);
+    for (const id of kept) touchedIds.add(id);
     const dupsLit = `{${dups.join(",")}}`;
     const canonsLit = `{${canons.join(",")}}`;
     const keptLit = `{${kept.join(",")}}`;
@@ -255,6 +280,19 @@ export async function mergeDuplicateEntities(db: Db, userId: string, now = new D
     stats.merged_entities = dups.length;
     stats.merged_groups = plans.length;
     stats.cross_type = plans.filter((p) => p.duplicates.some((d) => d.entityType !== p.canonical.entityType)).length;
+  }
+
+  for (const r of rows) {
+    if (touchedIds.has(r.id)) continue;
+    if (!r.aliases.some(isCorruptedAliasEntry)) continue;
+    const cleaned = sanitizeEntityAliases(r.aliases);
+    await db.execute(sql`
+      UPDATE knowledge_entities
+      SET aliases = ${JSON.stringify(cleaned)}::jsonb,
+          updated_at = updated_at
+      WHERE id = ${r.id}::uuid
+    `);
+    stats.cleaned_corrupted_aliases++;
   }
 
   stats.collapsed_edges = await collapseParallelEdges(db, userId);

@@ -77,9 +77,27 @@ const nextConfig: NextConfig = {
   async headers() {
     // Baseline security headers applied to every route: block clickjacking/framing,
     // MIME sniffing, overly broad referrer leaks, and unsolicited sensor access.
+    // Report-Only CSP audits document-level resource origins without risking runtime breakage
+    // across desktop (memento-media://), LAN standalone, and Office Online embeds.
+    const reportOnlyCsp = [
+      "default-src 'self'",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "form-action 'self'",
+      "frame-ancestors 'none'",
+      "img-src 'self' data: blob: memento-media: https: http:",
+      "media-src 'self' data: blob: memento-media: https: http:",
+      "font-src 'self' data:",
+      "style-src 'self' 'unsafe-inline'",
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+      "worker-src 'self' blob:",
+      "connect-src 'self' https: http: ws: wss: memento-media: blob: data:",
+      "frame-src 'self' https://view.officeapps.live.com blob: data: memento-media:",
+    ].join("; ");
     const securityHeaders = [
       { key: "X-Frame-Options", value: "DENY" },
       { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+      { key: "Content-Security-Policy-Report-Only", value: reportOnlyCsp },
       { key: "X-Content-Type-Options", value: "nosniff" },
       { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
       { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=()" },
@@ -88,6 +106,9 @@ const nextConfig: NextConfig = {
     // referencing deleted chunk hashes after a web rollout, while leaving `/_next/static/*`
     // content-hashed chunks immutable.
     const noCache = [{ key: "Cache-Control", value: "no-cache, must-revalidate" }];
+    // Service worker and PWA manifest must always be fetched fresh from origin so SW updates
+    // and manifest icon/scope changes propagate immediately.
+    const noStore = [{ key: "Cache-Control", value: "no-cache, no-store, must-revalidate" }];
     // Public static media assets (landing previews, 3D models, promo poster) benefit from 7-day
     // browser/CDN caching with 1-day stale-while-revalidate.
     const staticAssetCache = [
@@ -95,11 +116,15 @@ const nextConfig: NextConfig = {
     ];
     return [
       { source: "/:path*", headers: securityHeaders },
+      { source: "/sw.js", headers: noStore },
+      { source: "/manifest.json", headers: noStore },
       { source: "/landing/:path*", headers: staticAssetCache },
       { source: "/models/:path*", headers: staticAssetCache },
       { source: "/promo-poster.:ext*", headers: staticAssetCache },
       { source: "/", headers: noCache },
       { source: "/ask", headers: noCache },
+      { source: "/ask/:path*", headers: noCache },
+      { source: "/artifacts/:path*", headers: noCache },
       { source: "/auth/:path*", headers: noCache },
       { source: "/collector", headers: noCache },
       { source: "/conversations/:path*", headers: noCache },

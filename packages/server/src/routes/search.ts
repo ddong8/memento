@@ -12,9 +12,9 @@ import { HttpError, queryInt, queryRequiredString } from "../http";
 import { pgToIso } from "../pytime";
 import { documentHappenedAt, RRF_K, semanticDocRanks } from "../services/ask-retrieval";
 import { resolveUserEmbeddingSettings } from "../services/embedding";
-import { useFulltextIndex } from "../services/fulltext";
+import { keywordMatch, useFulltextIndex } from "../services/fulltext";
 import { expandQueryForSearch } from "../services/query-expand";
-import { tokenizeForQuery } from "../services/tokenize";
+import { queryTerms } from "../services/tokenize";
 import { machineFilter, userMachineIds } from "../services/visibility";
 
 export const searchRoutes = new Hono<AppEnv>();
@@ -49,52 +49,53 @@ searchRoutes.get("/", async (c) => {
 
   const mids = await userMachineIds(db, user, settings);
   const searchTerm = `%${cleanQ}%`;
-  const tsquery = tokenizeForQuery(cleanQ);
+  const terms = queryTerms(cleanQ);
   const happenedExpr = sql`coalesce(${documents.sourceModifiedAt}, ${documents.syncedAt})`;
 
-  const conds: SQL[] = [ilike(documents.title, searchTerm), ilike(documents.relativePath, searchTerm)];
-  if (tsquery) {
-    conds.push(sql`${documents.id} IN (SELECT document_id FROM document_search WHERE content_tsv @@ to_tsquery('simple', ${tsquery}))`);
-  }
-
-  const filters: SQL[] = [or(...conds)!];
-  if (tool) filters.push(eq(documents.toolId, tool));
-  if (category) filters.push(eq(documents.category, category));
+  const baseFilters: SQL[] = [];
+  if (tool) baseFilters.push(eq(documents.toolId, tool));
+  if (category) baseFilters.push(eq(documents.category, category));
   if (deviceId) {
-    filters.push(sql`${documents.machineId} IN (SELECT id FROM machines WHERE collector_token_hash = ${deviceId})`);
+    baseFilters.push(sql`${documents.machineId} IN (SELECT id FROM machines WHERE collector_token_hash = ${deviceId})`);
   }
   if (days) {
     const cutoff = new Date(Date.now() - days * 86400_000).toISOString();
-    filters.push(sql`${happenedExpr} >= ${cutoff}::timestamptz`);
+    baseFilters.push(sql`${happenedExpr} >= ${cutoff}::timestamptz`);
   }
   const mf = machineFilter(mids, documents.machineId);
-  if (mf) filters.push(mf);
+  if (mf) baseFilters.push(mf);
 
   const fetchPaged = async () => {
+    const titlePathConds: SQL[] = [ilike(documents.title, searchTerm), ilike(documents.relativePath, searchTerm)];
+    if (!terms.length) {
+      const rows = await db
+        .select({
+          id: documents.id,
+          toolId: documents.toolId,
+          relativePath: documents.relativePath,
+          category: documents.category,
+          title: documents.title,
+          fileSizeBytes: documents.fileSizeBytes,
+          syncedAt: documents.syncedAt,
+          sourceModifiedAt: documents.sourceModifiedAt,
+          _total: sql<number>`count(*) OVER ()::int`,
+        })
+        .from(documents)
+        .where(and(or(...titlePathConds)!, ...baseFilters))
+        .orderBy(sql`${happenedExpr} DESC`)
+        .offset(offset)
+        .limit(limit);
+      const total = rows.length ? Number(rows[0]!._total) : 0;
+      return { docs: rows, total };
+    }
+
     return db.transaction(async (tx) => {
+      const tdb = tx as unknown as Db;
+      await useFulltextIndex(tdb);
+      const { tsquery, rankExpr } = await keywordMatch(tdb, terms);
+      const conds: SQL[] = [...titlePathConds];
       if (tsquery) {
-        await useFulltextIndex(tx as unknown as Db);
-        const rankExpr = sql`coalesce(ts_rank(${documentSearch.contentTsv}, to_tsquery('simple', ${tsquery}), 1), 0)`;
-        const rows = await tx
-          .select({
-            id: documents.id,
-            toolId: documents.toolId,
-            relativePath: documents.relativePath,
-            category: documents.category,
-            title: documents.title,
-            fileSizeBytes: documents.fileSizeBytes,
-            syncedAt: documents.syncedAt,
-            sourceModifiedAt: documents.sourceModifiedAt,
-            _total: sql<number>`count(*) OVER ()::int`,
-          })
-          .from(documents)
-          .leftJoin(documentSearch, eq(documentSearch.documentId, documents.id))
-          .where(and(...filters))
-          .orderBy(sql`${rankExpr} DESC`, sql`${happenedExpr} DESC`)
-          .offset(offset)
-          .limit(limit);
-        const total = rows.length ? Number(rows[0]!._total) : 0;
-        return { docs: rows, total };
+        conds.push(sql`${documents.id} IN (SELECT document_id FROM document_search WHERE content_tsv @@ to_tsquery('simple', ${tsquery}))`);
       }
       const rows = await tx
         .select({
@@ -109,8 +110,9 @@ searchRoutes.get("/", async (c) => {
           _total: sql<number>`count(*) OVER ()::int`,
         })
         .from(documents)
-        .where(and(...filters))
-        .orderBy(sql`${happenedExpr} DESC`)
+        .leftJoin(documentSearch, eq(documentSearch.documentId, documents.id))
+        .where(and(or(...conds)!, ...baseFilters))
+        .orderBy(sql`coalesce(${rankExpr}, 0) DESC`, sql`${happenedExpr} DESC`)
         .offset(offset)
         .limit(limit);
       const total = rows.length ? Number(rows[0]!._total) : 0;
@@ -183,14 +185,27 @@ searchRoutes.get("/", async (c) => {
   }
 
   const lowerQ = cleanQ.toLowerCase();
+  const longestTerms = [...terms].sort((a, b) => b.length - a.length);
   const items = docs.map((d) => {
     let snippet = "";
     const sample = samples.get(d.id) ?? "";
     if (sample) {
-      const idx = sample.toLowerCase().indexOf(lowerQ);
+      const lowSample = sample.toLowerCase();
+      let idx = lowSample.indexOf(lowerQ);
+      let matchLen = cleanQ.length;
+      if (idx < 0) {
+        for (const t of longestTerms) {
+          const at = lowSample.indexOf(t);
+          if (at >= 0) {
+            idx = at;
+            matchLen = t.length;
+            break;
+          }
+        }
+      }
       if (idx >= 0) {
         const start = Math.max(0, idx - 100);
-        const end = Math.min(sample.length, idx + cleanQ.length + 100);
+        const end = Math.min(sample.length, idx + matchLen + 100);
         snippet = sample.slice(start, end);
         if (start > 0) snippet = `...${snippet}`;
         if (end < (d.fileSizeBytes || sample.length)) snippet = `${snippet}...`;

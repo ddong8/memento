@@ -395,7 +395,7 @@ describe("round 9 desktop & infra performance optimizations (v1.0.266)", () => {
     expect(ingressYaml).toContain("memento-memento-compress@kubernetescrd");
     expect(ingressYaml).toContain("name: memento-static");
     expect(ingressYaml).toContain("path: /_next/static");
-    expect(ingressYaml).toContain("customFrameOptionsValue: SAMEORIGIN");
+    expect(ingressYaml).toContain("customFrameOptionsValue: DENY");
 
     // 3) deploy/enterprise/Caddyfile & docker-compose.yml
     const caddyfile = readFileSync(join(repoRoot, "deploy/enterprise/Caddyfile"), "utf8");

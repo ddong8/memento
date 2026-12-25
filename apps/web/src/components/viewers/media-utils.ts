@@ -1,11 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
 import { getApiBase } from "@/lib/api-client";
 import { desktop } from "@/lib/desktop";
 import { deviceRelayUrl, fileDevice, foreignPathStyle, onThisDevice } from "@/lib/file-devices";
-import { useMediaSource } from "@/lib/media-source";
-import { directMediaUrl, markDirectFailed, viaRelay as isRelayed } from "@/lib/p2p";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 export type MediaType =
@@ -291,34 +288,6 @@ export function dirOfPath(path: string): string {
   const clean = safeDecodePath(path).replace(/^file:\/\//, "");
   const i = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
   return i > 0 ? clean.slice(0, i) : clean.slice(0, i + 1);
-}
-
-/**
- * A relayed file's URL straight from its device over WebRTC (lib/p2p) when a direct path comes up, else
- * the relay URL; null while finding out (a few seconds at most, at once when the device recently had no
- * direct path). `fail` goes back to the relay when the direct URL breaks.
- */
-export function useDirectSrc(r: ResolvedMedia, enabled = true): { src: string | null; fail: () => void } {
-  const relayed = enabled && isRelayed(r);
-  const [got, setGot] = useState<{ for: string; url: string } | null>(null);
-  useEffect(() => {
-    if (!relayed) return;
-    let cancelled = false;
-    void directMediaUrl(r.playUrl).then((u) => {
-      if (!cancelled) setGot({ for: r.playUrl, url: u ?? r.playUrl });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [relayed, r.playUrl]);
-  const src = useMediaSource(!relayed ? r.playUrl : got?.for === r.playUrl ? got.url : null);
-  const fail = useCallback(() => {
-    if (src && src.startsWith("/p2p/")) {
-      markDirectFailed(src);
-      setGot({ for: r.playUrl, url: r.playUrl });
-    }
-  }, [src, r.playUrl]);
-  return { src, fail };
 }
 
 /** Resolve media path into a streamable/playable URL and local path */

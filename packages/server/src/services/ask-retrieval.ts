@@ -9,7 +9,7 @@ import type { Settings } from "../config";
 import type { Db } from "../db/client";
 import { documents, documentSearch, projects, userMemories } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
-import { pgToIso } from "../pytime";
+import { pgMs, pgToIso } from "../pytime";
 import { iterJsonObjects, parseConversationLine } from "./conversation-parser";
 import {
   callEmbeddingServer,
@@ -21,6 +21,7 @@ import {
   toVectorLiteral,
 } from "./embedding";
 import { keywordMatch, useFulltextIndex } from "./fulltext";
+import { feedbackMultiplier } from "./guidance-service";
 import { isJunkOrUuidTitle } from "./ingest-service";
 import { isRerankConfigured, rerankPassages, resolveUserRerankSettings } from "./rerank";
 import { queryTerms } from "./tokenize";
@@ -33,6 +34,12 @@ export const CHARS_PER_DOC = 2000;
 export const DEFAULT_SEARCH_MAX_TOKENS = 4000;
 export const RETRIEVAL_WEIGHT_MIN = 0.65;
 export const RETRIEVAL_WEIGHT_MAX = 1.45;
+export const RECENCY_BOOST_MAX = 1.15;
+export const RECENCY_BOOST_HALF_LIFE_DAYS = 30;
+export const DURABLE_RULE_CATEGORIES = new Set(["iron_rule", "rule", "pitfall"]);
+export const DEFAULT_MEMORY_DECAY_LAMBDA = 0.05;
+export const DURABLE_RULE_DECAY_LAMBDA = 0.008;
+export const DURABLE_RULE_DECAY_FLOOR = 0.45;
 const FALLBACK_EXCERPT_LEAD = 300;
 
 function clampRetrievalWeight(v: number): number {
@@ -119,36 +126,67 @@ export async function semanticDocRanks(
       similarities[h.documentId] = h.similarity;
     }
     return { order, snippets, similarities };
-  } catch {
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("ask-retrieval.semanticDocRanks", diagErr);
     return { order: [], snippets: {}, similarities: {} };
   }
 }
 
-export function fuseRanks<T extends { id: string; title: string | null; relativePath: string }>(
+/**
+ * Gentle, bounded recency multiplier in [1.0, RECENCY_BOOST_MAX] for non-exact queries.
+ * Fresh documents receive up to 1.15x and decay smoothly toward 1.0 (~1.075 at 30d, ~1.002 at 180d);
+ * exact-token queries or docs without timestamps stay strictly at 1.0.
+ */
+export function recencyBoost(
+  doc: { sourceModifiedAt?: string | null; syncedAt?: string | null },
+  opts: { exact?: boolean; nowMs?: number } = {},
+): number {
+  if (opts.exact) return 1.0;
+  const rawTs = doc.sourceModifiedAt || doc.syncedAt;
+  if (!rawTs) return 1.0;
+  const tsMs = pgMs(rawTs);
+  if (tsMs === null || !Number.isFinite(tsMs)) return 1.0;
+  const ageDays = Math.max(0, ((opts.nowMs ?? Date.now()) - tsMs) / 86_400_000);
+  return 1.0 + (RECENCY_BOOST_MAX - 1.0) * Math.exp((-Math.LN2 * ageDays) / RECENCY_BOOST_HALF_LIFE_DAYS);
+}
+
+export function computeDocRrfScore(
+  d: { id: string; title: string | null; relativePath: string; sourceModifiedAt?: string | null; syncedAt?: string | null },
+  kwRank: ReadonlyMap<string, number>,
+  semRank: ReadonlyMap<string, number>,
+  opts: { exact: boolean; kwW: number; semW: number; qLower: string; nowMs?: number },
+): number {
+  let s = 0;
+  const kr = kwRank.get(d.id);
+  const sr = semRank.get(d.id);
+  if (kr !== undefined) s += opts.kwW / (RRF_K + kr + 1);
+  if (sr !== undefined) s += opts.semW / (RRF_K + sr + 1);
+  if (kr !== undefined && sr !== undefined) s *= 1.3;
+  if (opts.qLower && ((d.title ?? "").toLowerCase().includes(opts.qLower) || (d.relativePath ?? "").toLowerCase().includes(opts.qLower))) {
+    s *= 1.2;
+  }
+  if (s > 0) {
+    s *= recencyBoost(d, { exact: opts.exact, nowMs: opts.nowMs });
+  }
+  return s;
+}
+
+export function fuseRanks<
+  T extends { id: string; title: string | null; relativePath: string; sourceModifiedAt?: string | null; syncedAt?: string | null },
+>(
   docs: T[],
   kwIds: string[],
   semIds: string[],
   q: string,
-  weights?: { kwWeight?: number; semWeight?: number } | null,
+  weights?: { kwWeight?: number; semWeight?: number; nowMs?: number } | null,
 ): T[] {
   const kwRank = new Map<string, number>(kwIds.map((id, i) => [id, i]));
   const semRank = new Map<string, number>(semIds.map((id, i) => [id, i]));
-  const { kwW, semW } = effectiveRrfWeights(q, weights);
+  const { exact, kwW, semW } = effectiveRrfWeights(q, weights);
   const qLower = q.toLowerCase().trim();
+  const scoreOpts = { exact, kwW, semW, qLower, nowMs: weights?.nowMs };
 
-  const score = (d: T): number => {
-    let s = 0;
-    const kr = kwRank.get(d.id);
-    const sr = semRank.get(d.id);
-    if (kr !== undefined) s += kwW / (RRF_K + kr + 1);
-    if (sr !== undefined) s += semW / (RRF_K + sr + 1);
-    if (kr !== undefined && sr !== undefined) s *= 1.3;
-    if (qLower && ((d.title ?? "").toLowerCase().includes(qLower) || (d.relativePath ?? "").toLowerCase().includes(qLower))) {
-      s *= 1.2;
-    }
-    return s;
-  };
-  return [...docs].sort((a, b) => score(b) - score(a));
+  return [...docs].sort((a, b) => computeDocRrfScore(b, kwRank, semRank, scoreOpts) - computeDocRrfScore(a, kwRank, semRank, scoreOpts));
 }
 
 const CJK_CHAR_RE = /[\u3000-\u9fff\uf900-\ufaff\uff00-\uffef]/;
@@ -624,7 +662,8 @@ export async function retrieveMemoryPassages(
       const chunkIds = [...new Set([...chunks.map((c) => c.chunkId), ...docHits.map((d) => d.chunkId)])];
       const texts = await chunkTexts(db, chunkIds);
       return { chunks, docHits, texts };
-    } catch {
+    } catch (diagErr) {
+      logServerDiagIfUnexpected("ask-retrieval.retrieveMemoryPassages.fetchSemChunks", diagErr);
       return {
         chunks: [] as { documentId: string; chunkId: string; chunkIndex: number; similarity: number }[],
         docHits: [] as { documentId: string; chunkId: string; similarity: number }[],
@@ -687,28 +726,19 @@ export async function retrieveMemoryPassages(
 
   // Only fuse within `rankWindow` for primary ranking so deep tail candidates don't inflate 1.3x synergy
   const tuningWeights = resolveUserRetrievalTuning(user);
+  const rankNowMs = Date.now();
   const kwTop = kwOrder.slice(0, rankWindow);
   const semTop = semOrder.slice(0, rankWindow);
-  const fusedDocs = fuseRanks(allDocs, kwTop, semTop, q, tuningWeights);
+  const fusedDocs = fuseRanks(allDocs, kwTop, semTop, q, { ...tuningWeights, nowMs: rankNowMs });
   const docsById = new Map(fusedDocs.map((d) => [d.id, d]));
 
-  // Compute exact same document-level RRF score so passage priors preserve tuned dual-channel & exact-token ranking
+  // Compute exact same document-level RRF score so passage priors preserve tuned dual-channel, exact-token & recency ranking
   const kwRank = new Map(kwTop.map((id, i) => [id, i]));
   const semRank = new Map(semTop.map((id, i) => [id, i]));
   const { exact, kwW, semW } = effectiveRrfWeights(q, tuningWeights);
   const qLower = q.toLowerCase().trim();
-  const docRrfScore = (d: DocCandidate): number => {
-    let s = 0;
-    const kr = kwRank.get(d.id);
-    const sr = semRank.get(d.id);
-    if (kr !== undefined) s += kwW / (RRF_K + kr + 1);
-    if (sr !== undefined) s += semW / (RRF_K + sr + 1);
-    if (kr !== undefined && sr !== undefined) s *= 1.3;
-    if (qLower && ((d.title ?? "").toLowerCase().includes(qLower) || (d.relativePath ?? "").toLowerCase().includes(qLower))) {
-      s *= 1.2;
-    }
-    return s;
-  };
+  const docRrfScore = (d: DocCandidate): number =>
+    computeDocRrfScore(d, kwRank, semRank, { exact, kwW, semW, qLower, nowMs: rankNowMs });
 
   // Fetch keyword-matched full passages for top keyword-matched docs (and any docs needing fallback)
   const kwDocsInTop = fusedDocs.filter((d) => kwSet.has(d.id)).slice(0, candidateDocLimit);
@@ -1004,17 +1034,29 @@ export function computeEbbinghausMemoryScore(
   lastRecalledAt: string | null,
   recallCount: number,
   createdAt: string | null = null,
-  lambdaDecay = 0.05,
+  lambdaDecay?: number,
   nowMs = Date.now(),
+  opts?: { category?: string | null; decayFloor?: number },
 ): number {
   const sim = Math.max(0.0, cosineSim);
   const ref = lastRecalledAt || createdAt;
   let deltaDays = 0;
   if (ref) {
-    const t = Date.parse(ref.includes("T") ? ref : ref.replace(" ", "T").replace(/([+-]\d{2})$/, "$1:00"));
-    if (!Number.isNaN(t)) deltaDays = Math.max(0, (nowMs - t) / 86_400_000);
+    const t = pgMs(ref);
+    if (t !== null && Number.isFinite(t)) deltaDays = Math.max(0, (nowMs - t) / 86_400_000);
   }
-  return sim * Math.exp(-lambdaDecay * deltaDays) * Math.log(2.0 + Math.max(0, Math.trunc(recallCount || 0)));
+  const isDurable = Boolean(opts?.category && DURABLE_RULE_CATEGORIES.has(opts.category));
+  const baseLambda =
+    typeof lambdaDecay === "number" && Number.isFinite(lambdaDecay) ? lambdaDecay : DEFAULT_MEMORY_DECAY_LAMBDA;
+  const effectiveLambda = isDurable ? Math.min(baseLambda, DURABLE_RULE_DECAY_LAMBDA) : baseLambda;
+  const decayFloor =
+    typeof opts?.decayFloor === "number" && Number.isFinite(opts.decayFloor)
+      ? Math.max(0, Math.min(1, opts.decayFloor))
+      : isDurable
+        ? DURABLE_RULE_DECAY_FLOOR
+        : 0;
+  const decayFactor = Math.max(decayFloor, Math.exp(-effectiveLambda * deltaDays));
+  return sim * decayFactor * Math.log(2.0 + Math.max(0, Math.trunc(recallCount || 0)));
 }
 
 interface CoreMemoryCandidateRaw {
@@ -1220,17 +1262,20 @@ export async function retrieveCoreMemories(
     } else {
       sim = !cleanQ ? 0.5 : 0.0;
     }
-    const ebb = computeEbbinghausMemoryScore(sim, m.lastRecalledAt, m.recallCount, m.createdAt, 0.05, nowMs);
+    const ebb = computeEbbinghausMemoryScore(sim, m.lastRecalledAt, m.recallCount, m.createdAt, undefined, nowMs, {
+      category: m.category,
+    });
     const conf = m.confidence ?? 1.0;
     let score = ebb * conf;
     if (score <= 0) {
-      if (["iron_rule", "rule", "pitfall"].includes(m.category)) score = 0.15 * conf;
+      if (DURABLE_RULE_CATEGORIES.has(m.category)) score = 0.15 * conf;
       else if (isProjectMatch) score = 0.12 * conf;
       else if (["preference", "general"].includes(m.category)) score = 0.05 * conf;
       else score = 0.01;
     }
     if (isProjectMatch) score *= 1.4;
-    if (["iron_rule", "rule", "pitfall"].includes(m.category)) score *= 1.25;
+    if (DURABLE_RULE_CATEGORIES.has(m.category)) score *= 1.25;
+    score *= feedbackMultiplier(m.feedbackPos, m.feedbackNeg);
     scored.push([score, m]);
   }
   scored.sort((a, b) => b[0] - a[0]);

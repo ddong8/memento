@@ -4,11 +4,11 @@ metadata:
   name: memento-security-headers
 spec:
   headers:
-    # 与 Next.js 统一使用 SAMEORIGIN，避免网关与前端响应头冲突
-    customFrameOptionsValue: SAMEORIGIN
+    # 与 Next.js (apps/web/next.config.ts) 统一使用 DENY 与最小权限策略，避免网关与前端响应头冲突
+    customFrameOptionsValue: DENY
     contentTypeNosniff: true
     referrerPolicy: strict-origin-when-cross-origin
-    permissionsPolicy: camera=(self), microphone=(self), geolocation=()
+    permissionsPolicy: camera=(self), microphone=(), geolocation=()
     stsSeconds: 31536000
     stsIncludeSubdomains: true
     customResponseHeaders:

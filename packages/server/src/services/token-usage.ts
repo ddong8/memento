@@ -29,6 +29,7 @@ export interface ExtractTokenUsageParams {
   content: string;
   sessionId?: string | null;
   fallbackTimestamp?: string | null;
+  userId?: string | null;
 }
 
 const SKIP_TOKEN_TOOLS = new Set(["system", "memento"]);
@@ -83,23 +84,30 @@ function stableHash(input: string): string {
   return createHash("sha256").update(input, "utf8").digest("hex").slice(0, 24);
 }
 
-export function deriveCanonicalSessionKey(toolId: string, relativePath: string, sessionId?: string | null): string {
+export function deriveCanonicalSessionKey(
+  toolId: string,
+  relativePath: string,
+  sessionId?: string | null,
+  userId?: string | null,
+): string {
   const normPath = (relativePath || "").replaceAll("\\", "/");
   const cleanSid = (sessionId || "").trim();
+  const cleanUser = (userId || "").trim();
+  const scopePrefix = cleanUser ? `u:${cleanUser}:` : "";
   // Keep subagent transcripts scoped distinctly from their parent session while remaining stable across machines.
   if (normPath.includes("/subagents/")) {
     const stem = normPath.split("/").pop()?.replace(/\.[^.]+$/, "") || stableHash(normPath);
-    return `${toolId}:sub:${stem}`.slice(0, 255);
+    return `${scopePrefix}${toolId}:sub:${stem}`.slice(0, 255);
   }
   if (cleanSid && cleanSid !== "transcript") {
-    return `${toolId}:${cleanSid}`.slice(0, 255);
+    return `${scopePrefix}${toolId}:${cleanSid}`.slice(0, 255);
   }
   if (normPath.includes("brain/")) {
     const m = /brain\/([0-9a-fA-F-]{8,})\//.exec(normPath);
-    if (m) return `${toolId}:${m[1]!}`.slice(0, 255);
+    if (m) return `${scopePrefix}${toolId}:${m[1]!}`.slice(0, 255);
   }
   const stem = normPath.split("/").pop()?.replace(/\.[^.]+$/, "") || stableHash(normPath);
-  return `${toolId}:${stem}`.slice(0, 255);
+  return `${scopePrefix}${toolId}:${stem}`.slice(0, 255);
 }
 
 function asObj(val: unknown): Record<string, unknown> | null {
@@ -486,7 +494,7 @@ function extractFromGenericObject(
 
 /** Extract deduplicated per-call token usage events from a raw conversation file or incremental delta slice. */
 export function extractTokenUsageEvents(params: ExtractTokenUsageParams): ExtractedTokenEvent[] {
-  const { toolId, contentType, relativePath, content, sessionId, fallbackTimestamp } = params;
+  const { toolId, contentType, relativePath, content, sessionId, fallbackTimestamp, userId } = params;
   if (!content || SKIP_TOKEN_TOOLS.has(toolId)) return [];
   if (isCodexExternalImportContent(toolId, content)) return [];
 
@@ -501,7 +509,7 @@ export function extractTokenUsageEvents(params: ExtractTokenUsageParams): Extrac
   }
 
   const fallbackIso = normalizeTimestampIso(fallbackTimestamp, new Date().toISOString());
-  const sessionKey = deriveCanonicalSessionKey(toolId, relativePath, sessionId);
+  const sessionKey = deriveCanonicalSessionKey(toolId, relativePath, sessionId, userId);
   const events = new Map<string, ExtractedTokenEvent>();
 
   if (contentType === "json" && toolId === "gemini") {
@@ -570,9 +578,25 @@ export async function persistTokenUsageEvents(params: PersistTokenUsageParams): 
   const { db, events, documentId = null, machineId = null, userId = null } = params;
   if (!events.length) return 0;
 
+  // Canonical key order prevents AB-BA index lock deadlocks (40P01) under concurrent batch upserts.
+  const ordered =
+    events.length > 1
+      ? [...events].sort((a, b) =>
+          a.sessionKey < b.sessionKey
+            ? -1
+            : a.sessionKey > b.sessionKey
+              ? 1
+              : a.callId < b.callId
+                ? -1
+                : a.callId > b.callId
+                  ? 1
+                  : 0,
+        )
+      : events;
+
   let persisted = 0;
-  for (let i = 0; i < events.length; i += INSERT_BATCH_SIZE) {
-    const chunk = events.slice(i, i + INSERT_BATCH_SIZE);
+  for (let i = 0; i < ordered.length; i += INSERT_BATCH_SIZE) {
+    const chunk = ordered.slice(i, i + INSERT_BATCH_SIZE);
     await db
       .insert(tokenUsageEvents)
       .values(
@@ -712,6 +736,7 @@ export async function backfillHistoricalTokenUsage(
       content: row.content || "",
       sessionId: sid,
       fallbackTimestamp: row.sourceModifiedAt || row.syncedAt,
+      userId: row.userId,
     });
     if (events.length) {
       persistedEvents += await persistTokenUsageEvents({

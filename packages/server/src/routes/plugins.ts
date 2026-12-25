@@ -8,6 +8,7 @@ import { withoutNul } from "../db/client";
 import { users } from "../db/pulled/schema";
 import { HttpError, parseJsonObject, parseOptionalJsonObject } from "../http";
 import {
+  canUseServerStudioDefault,
   CATALOG_BY_ID,
   getUserPluginsPayload,
   isPluginConfigured,
@@ -52,11 +53,17 @@ pluginRoutes.post("/:pluginId/install", async (c) => {
   const prevCfg = asObj(existing.config);
 
   const incomingCfg = { ...(rawCfg as Record<string, unknown>) };
-  if (pluginId === "studio" && !Object.keys(incomingCfg).length && !Object.keys(prevCfg).length && serverHasStudioEngine(settings)) {
+  if (
+    pluginId === "studio" &&
+    !Object.keys(incomingCfg).length &&
+    !Object.keys(prevCfg).length &&
+    serverHasStudioEngine(settings) &&
+    canUseServerStudioDefault(user, settings)
+  ) {
     incomingCfg.use_server_default = true;
   }
 
-  const sealedCfg = sanitizeAndSealConfig(settings, pluginId, incomingCfg, prevCfg);
+  const sealedCfg = sanitizeAndSealConfig(settings, pluginId, incomingCfg, prevCfg, user);
   const ts = nowIso();
   allSettings[pluginId] = {
     installed: true,
@@ -92,7 +99,7 @@ pluginRoutes.patch("/:pluginId/config", async (c) => {
   if (!existing.installed) throw new HttpError(400, "请先安装该插件再进行配置");
 
   const prevCfg = asObj(existing.config);
-  const nextCfg = hasConfig ? sanitizeAndSealConfig(settings, pluginId, body.config as Record<string, unknown>, prevCfg) : prevCfg;
+  const nextCfg = hasConfig ? sanitizeAndSealConfig(settings, pluginId, body.config as Record<string, unknown>, prevCfg, user) : prevCfg;
   const nextEnabled = body.enabled === null || body.enabled === undefined ? Boolean(existing.enabled ?? true) : Boolean(body.enabled);
 
   allSettings[pluginId] = {
@@ -123,9 +130,9 @@ pluginRoutes.post("/:pluginId/test", async (c) => {
   const existing = asObj(allSettings[pluginId]);
   const prevCfg = asObj(existing.config);
   const incoming = body && body.config !== null && body.config !== undefined ? asObj(body.config) : null;
-  const merged = incoming ? sanitizeAndSealConfig(settings, pluginId, incoming, prevCfg) : prevCfg;
+  const merged = incoming ? sanitizeAndSealConfig(settings, pluginId, incoming, prevCfg, user) : prevCfg;
 
-  if (!isPluginConfigured(settings, pluginId, merged)) {
+  if (!isPluginConfigured(settings, pluginId, merged, user)) {
     return c.json({ ok: false, latency_ms: 0, message: "请先填写必填的服务地址后再测试连接" });
   }
 
@@ -133,7 +140,8 @@ pluginRoutes.post("/:pluginId/test", async (c) => {
   if (pluginId === "studio") {
     let base: string;
     let token: string;
-    const useServerDefault = Boolean(merged.use_server_default && serverHasStudioEngine(settings));
+    const allowDefault = canUseServerStudioDefault(user, settings);
+    const useServerDefault = Boolean(merged.use_server_default && serverHasStudioEngine(settings) && allowDefault);
     let trustedDefault = false;
     if (useServerDefault) {
       base = (settings.studioFilmkitUrl || "").trim().replace(/\/+$/, "");
@@ -142,7 +150,7 @@ pluginRoutes.post("/:pluginId/test", async (c) => {
     } else {
       base = String(merged.filmkit_url ?? "").trim().replace(/\/+$/, "");
       token = typeof merged.filmkit_token === "string" && merged.filmkit_token ? reveal(merged.filmkit_token, settings) : "";
-      if (isSameOrigin(base, settings.studioFilmkitUrl)) {
+      if (allowDefault && isSameOrigin(base, settings.studioFilmkitUrl)) {
         trustedDefault = true;
       } else {
         const checked = await verifyPublicUrl(base);
@@ -215,6 +223,7 @@ pluginRoutes.delete("/:pluginId", async (c) => {
       .set({ pluginSettings: withoutNul(allSettings) })
       .where(eq(users.id, user.id))
       .returning();
+    invalidateUserCache(user.id);
     return c.json(getUserPluginsPayload(settings, updated ?? { ...user, pluginSettings: allSettings }));
   }
   return c.json(getUserPluginsPayload(settings, user));

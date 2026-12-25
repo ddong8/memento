@@ -838,9 +838,34 @@ describe("native shell helpers injected into the web view", () => {
     ]);
   });
 
-  it("deduplicates later SSR viewport metas via head MutationObserver so maximum-scale=5 never overrides native lock", () => {
-    type FakeMeta = { name: string; content: string; parentNode: unknown };
+  it("replaces only our early placeholder and locks React-owned SSR viewport metas in-place via head MutationObserver", () => {
+    type FakeMeta = {
+      name: string;
+      content: string;
+      parentNode: unknown;
+      attrs: Map<string, string>;
+      getAttribute: (k: string) => string | null;
+      setAttribute: (k: string, v: string) => void;
+    };
     const metas: FakeMeta[] = [];
+    const mkEl = (tag: string): FakeMeta & { tag: string; innerHTML: string } => {
+      const attrs = new Map<string, string>();
+      return {
+        tag,
+        name: "",
+        content: "",
+        innerHTML: "",
+        parentNode: null,
+        attrs,
+        getAttribute(k: string) {
+          return k === "content" ? this.content : (this.attrs.get(k) ?? null);
+        },
+        setAttribute(k: string, v: string) {
+          if (k === "content") this.content = v;
+          else this.attrs.set(k, v);
+        },
+      };
+    };
     const head = {
       appendChild: (el: FakeMeta) => {
         el.parentNode = head;
@@ -873,7 +898,7 @@ describe("native shell helpers injected into the web view", () => {
     const doc = {
       documentElement: html,
       head,
-      createElement: (tag: string) => ({ tag, name: "", content: "", innerHTML: "", parentNode: null }),
+      createElement: (tag: string) => mkEl(tag),
       querySelector: () => metas[0] ?? null,
       querySelectorAll: () => [...metas],
       addEventListener: () => undefined,
@@ -900,19 +925,22 @@ describe("native shell helpers injected into the web view", () => {
     )(doc, win, FakeObserver, win.history, win.location, { getItem: () => null }, {});
 
     expect(metas).toHaveLength(1);
-    expect(metas[0].content).toBe(VIEWPORT_META_CONTENT);
+    const placeholder = metas[0];
+    expect(placeholder.getAttribute("data-memento-vp")).toBe("1");
+    expect(placeholder.content).toBe(VIEWPORT_META_CONTENT);
 
-    // Simulate Next.js appending a second viewport meta with maximum-scale=5 after document-start
-    head.appendChild({
-      name: "viewport",
-      content: "width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover",
-      parentNode: head,
-    });
+    // Simulate Next.js appending its React-owned viewport meta with maximum-scale=5 after document-start
+    const reactMeta = mkEl("meta");
+    reactMeta.name = "viewport";
+    reactMeta.content = "width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover";
+    head.appendChild(reactMeta);
     expect(metas).toHaveLength(2);
 
-    // Firing the head MutationObserver deduplicates and restores the single locked viewport
+    // Firing head MutationObserver removes ONLY our placeholder and locks React's meta in-place
     observers.filter((o) => o.target === head).forEach((o) => o.cb());
     expect(metas).toHaveLength(1);
-    expect(metas[0].content).toBe(VIEWPORT_META_CONTENT);
+    expect(metas[0]).toBe(reactMeta);
+    expect(placeholder.parentNode).toBeNull();
+    expect(reactMeta.content).toBe(VIEWPORT_META_CONTENT);
   });
 });

@@ -273,33 +273,44 @@ ${HAPTIC_AND_SHARE_BRIDGE}
   nativeStyle.innerHTML = ${encodedCss};
   (document.head || document.documentElement).appendChild(nativeStyle);
 
-  // 6. Viewport lock: deduplicate any later SSR <meta name="viewport"> (e.g. Next.js maximum-scale=5)
-  // and keep a single locked viewport in <head> so iOS WKWebView never zooms the shell off-screen.
+  // 6. Viewport lock: keep all <meta name="viewport"> nodes locked to 1.0 scale in-place without
+  // ever calling removeChild on framework-managed SSR meta nodes (React 19 hydration safety);
+  // only remove our own early placeholder (data-memento-vp="1") once the page's own meta exists.
   const enforceViewport = () => {
     try {
       const metas = document.querySelectorAll
         ? document.querySelectorAll('meta[name="viewport"], meta[name="VIEWPORT"]')
         : [];
-      let vMeta =
-        metas && metas.length > 0
-          ? metas[0]
-          : document.querySelector
-            ? document.querySelector('meta[name="viewport"]')
-            : null;
-      if (metas && metas.length > 1) {
-        for (let i = 1; i < metas.length; i += 1) {
-          if (metas[i] && metas[i].parentNode) metas[i].parentNode.removeChild(metas[i]);
+      if (!metas || metas.length === 0) {
+        let vMeta = document.querySelector ? document.querySelector('meta[name="viewport"]') : null;
+        if (!vMeta) {
+          vMeta = document.createElement("meta");
+          vMeta.name = "viewport";
+          if (vMeta.setAttribute) vMeta.setAttribute("data-memento-vp", "1");
+          (document.head || document.documentElement).appendChild(vMeta);
+        }
+        if (vMeta.content !== ${encodedViewport}) {
+          vMeta.content = ${encodedViewport};
+        }
+        return;
+      }
+      let hasPageMeta = false;
+      for (let i = 0; i < metas.length; i += 1) {
+        const el = metas[i];
+        if (el && (!el.getAttribute || el.getAttribute("data-memento-vp") !== "1")) {
+          hasPageMeta = true;
         }
       }
-      if (!vMeta) {
-        vMeta = document.createElement("meta");
-        vMeta.name = "viewport";
-        (document.head || document.documentElement).appendChild(vMeta);
-      } else if (document.head && vMeta.parentNode && vMeta.parentNode !== document.head) {
-        document.head.appendChild(vMeta);
-      }
-      if (vMeta.content !== ${encodedViewport}) {
-        vMeta.content = ${encodedViewport};
+      for (let i = 0; i < metas.length; i += 1) {
+        const el = metas[i];
+        if (!el) continue;
+        if (hasPageMeta && el.getAttribute && el.getAttribute("data-memento-vp") === "1") {
+          if (el.parentNode) el.parentNode.removeChild(el);
+          continue;
+        }
+        if (el.content !== ${encodedViewport}) {
+          el.content = ${encodedViewport};
+        }
       }
     } catch (e) { void e; }
   };

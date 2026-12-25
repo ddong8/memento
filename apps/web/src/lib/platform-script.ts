@@ -18,7 +18,7 @@ var m=/MementoMobile\\/(\\d+)\\.(\\d+)\\.(\\d+)/.exec(u);
 if(m&&d.classList&&(+m[1]*1e6+ +m[2]*1e3+ +m[3])>=1000156)d.classList.add("memento-native-shell","memento-glass-tabbar");
 if(c==="mobile"&&typeof document.querySelectorAll==="function"){
 var vp="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover";
-var lockVp=function(){try{var list=document.querySelectorAll('meta[name="viewport"],meta[name="VIEWPORT"]');var keep=null;for(var i=0;i<list.length;i++){if(!keep){keep=list[i];}else if(list[i]&&list[i].parentNode){list[i].parentNode.removeChild(list[i]);}}if(!keep&&typeof document.createElement==="function"){keep=document.createElement("meta");keep.name="viewport";(document.head||d).appendChild(keep);}else if(keep&&document.head&&keep.parentNode&&keep.parentNode!==document.head){document.head.appendChild(keep);}if(keep&&keep.getAttribute&&keep.getAttribute("content")!==vp){keep.setAttribute("content",vp);}}catch(e){}};
+var lockVp=function(){try{var list=document.querySelectorAll('meta[name="viewport"],meta[name="VIEWPORT"]');var hasOwned=false;for(var i=0;i<list.length;i++){var el=list[i];if(el&&(!el.getAttribute||el.getAttribute("data-memento-vp")!=="1")){hasOwned=true;}}for(var j=0;j<list.length;j++){var mEl=list[j];if(!mEl)continue;if(hasOwned&&mEl.getAttribute&&mEl.getAttribute("data-memento-vp")==="1"){if(mEl.parentNode)mEl.parentNode.removeChild(mEl);continue;}if(mEl.getAttribute&&mEl.getAttribute("content")!==vp){mEl.setAttribute("content",vp);}}}catch(e){}};
 lockVp();
 if(typeof document.addEventListener==="function"){
 document.addEventListener("DOMContentLoaded",lockVp,{once:true});

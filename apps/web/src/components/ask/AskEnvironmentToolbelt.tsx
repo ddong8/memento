@@ -644,12 +644,12 @@ export const AskEnvironmentToolbelt = memo(function AskEnvironmentToolbelt({
               }}
               placeholder={isZh ? "输入模型名称" : "Enter model name"}
               autoFocus
+              className="text-[16px] md:text-[12px]"
               style={{
                 background: "transparent",
                 border: "none",
                 outline: "none",
                 color: "var(--aurora-fg1)",
-                fontSize: 12,
                 fontFamily: "var(--font-mono)",
                 width: "min(160px, 35vw)",
                 flex: "1 1 auto",

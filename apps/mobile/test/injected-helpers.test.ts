@@ -837,4 +837,82 @@ describe("native shell helpers injected into the web view", () => {
       },
     ]);
   });
+
+  it("deduplicates later SSR viewport metas via head MutationObserver so maximum-scale=5 never overrides native lock", () => {
+    type FakeMeta = { name: string; content: string; parentNode: unknown };
+    const metas: FakeMeta[] = [];
+    const head = {
+      appendChild: (el: FakeMeta) => {
+        el.parentNode = head;
+        if (el.name === "viewport" && !metas.includes(el)) metas.push(el);
+      },
+      removeChild: (el: FakeMeta) => {
+        const idx = metas.indexOf(el);
+        if (idx >= 0) metas.splice(idx, 1);
+        el.parentNode = null;
+      },
+    };
+    const observers: Array<{ target: unknown; cb: () => void }> = [];
+    class FakeObserver {
+      cb: () => void;
+      target: unknown = null;
+      constructor(cb: () => void) {
+        this.cb = cb;
+      }
+      observe(target: unknown) {
+        this.target = target;
+        observers.push(this);
+      }
+      disconnect() {}
+    }
+    const html = {
+      classList: { add: () => undefined },
+      getAttribute: () => null,
+      appendChild: (el: FakeMeta) => head.appendChild(el),
+    };
+    const doc = {
+      documentElement: html,
+      head,
+      createElement: (tag: string) => ({ tag, name: "", content: "", innerHTML: "", parentNode: null }),
+      querySelector: () => metas[0] ?? null,
+      querySelectorAll: () => [...metas],
+      addEventListener: () => undefined,
+    };
+    const win: Record<string, unknown> = {
+      location: { pathname: "/ask" },
+      history: { pushState: () => undefined, replaceState: () => undefined },
+      navigator: {},
+      addEventListener: () => undefined,
+      matchMedia: () => ({ matches: false }),
+      getComputedStyle: () => ({ getPropertyValue: () => "" }),
+      ReactNativeWebView: { postMessage: () => undefined },
+    };
+
+    new Function(
+      "document",
+      "window",
+      "MutationObserver",
+      "history",
+      "location",
+      "localStorage",
+      "navigator",
+      helperScript(),
+    )(doc, win, FakeObserver, win.history, win.location, { getItem: () => null }, {});
+
+    expect(metas).toHaveLength(1);
+    expect(metas[0].content).toBe(VIEWPORT_META_CONTENT);
+
+    // Simulate Next.js appending a second viewport meta with maximum-scale=5 after document-start
+    head.appendChild({
+      name: "viewport",
+      content: "width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover",
+      parentNode: head,
+    });
+    expect(metas).toHaveLength(2);
+
+    // Firing the head MutationObserver deduplicates and restores the single locked viewport
+    observers.filter((o) => o.target === head).forEach((o) => o.cb());
+    expect(metas).toHaveLength(1);
+    expect(metas[0].content).toBe(VIEWPORT_META_CONTENT);
+  });
 });

@@ -54,5 +54,34 @@ describe("web view props", () => {
     expect(VIEWPORT_META_CONTENT).toContain("maximum-scale=1.0");
     expect(VIEWPORT_META_CONTENT).toContain("width=device-width");
     expect(VIEWPORT_META_CONTENT).toContain("viewport-fit=cover");
+    // Mobile .ask-footer-extras inputs stay >=16px so iOS WKWebView never triggers focus auto-zoom
+    expect(NATIVE_SHELL_CSS).toMatch(/\.ask-footer-extras select,\s*\.ask-footer-extras input\s*\{\s*font-size:\s*16px;/);
+  });
+
+  it("registers withDisableWebViewZoom Expo config plugin and idempotently injects native iOS WKWebView anti-zoom guard", () => {
+    const appJson = JSON.parse(readFileSync(join(import.meta.dirname, "../app.json"), "utf8"));
+    expect(appJson.expo.plugins).toContain("./plugins/withDisableWebViewZoom.js");
+
+    const plugin = require("../plugins/withDisableWebViewZoom.js");
+    const sampleAppDelegate = [
+      "import React",
+      "import UIKit",
+      "@main",
+      "class AppDelegate: ExpoAppDelegate {",
+      "  public override func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {",
+      "    return super.application(application, didFinishLaunchingWithOptions: launchOptions)",
+      "  }",
+      "}",
+    ].join("\n");
+
+    const once = plugin.modifyAppDelegate(sampleAppDelegate);
+    expect(once).toContain("import WebKit");
+    expect(once).toContain("MementoWebViewZoomGuard.shared.install()");
+    expect(once).toContain("ignoresViewportScaleLimits = false");
+    expect(once).toContain("pinchGestureRecognizer?.isEnabled = false");
+    expect(once).toContain("sv.maximumZoomScale = 1.0");
+    expect(once).toContain("sv.setZoomScale(1.0, animated: false)");
+    // Idempotent across repeated prebuild runs
+    expect(plugin.modifyAppDelegate(once)).toBe(once);
   });
 });

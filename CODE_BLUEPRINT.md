@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `0dec6642` · Updated: `2026-12-25`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `6b81e1d8` · Updated: `2026-12-25`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 

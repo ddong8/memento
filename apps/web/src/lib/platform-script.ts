@@ -15,4 +15,24 @@ d.setAttribute("data-client",c);d.setAttribute("data-os",o);d.setAttribute("data
 d.setAttribute("data-theme",t);d.setAttribute("data-skin",s);
 d.setAttribute("data-native-glass",w.mementoDesktop&&w.mementoDesktop.nativeGlass?"1":"0");
 var m=/MementoMobile\\/(\\d+)\\.(\\d+)\\.(\\d+)/.exec(u);
-if(m&&d.classList&&(+m[1]*1e6+ +m[2]*1e3+ +m[3])>=1000156)d.classList.add("memento-native-shell","memento-glass-tabbar");}catch(e){}})();`;
+if(m&&d.classList&&(+m[1]*1e6+ +m[2]*1e3+ +m[3])>=1000156)d.classList.add("memento-native-shell","memento-glass-tabbar");
+if(c==="mobile"&&typeof document.querySelectorAll==="function"){
+var vp="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover";
+var lockVp=function(){try{var list=document.querySelectorAll('meta[name="viewport"],meta[name="VIEWPORT"]');var keep=null;for(var i=0;i<list.length;i++){if(!keep){keep=list[i];}else if(list[i]&&list[i].parentNode){list[i].parentNode.removeChild(list[i]);}}if(!keep&&typeof document.createElement==="function"){keep=document.createElement("meta");keep.name="viewport";(document.head||d).appendChild(keep);}else if(keep&&document.head&&keep.parentNode&&keep.parentNode!==document.head){document.head.appendChild(keep);}if(keep&&keep.getAttribute&&keep.getAttribute("content")!==vp){keep.setAttribute("content",vp);}}catch(e){}};
+lockVp();
+if(typeof document.addEventListener==="function"){
+document.addEventListener("DOMContentLoaded",lockVp,{once:true});
+var stopG=function(ev){try{if(d.getAttribute&&d.getAttribute("data-overlay")==="1")return;if(ev&&ev.cancelable)ev.preventDefault();}catch(e){}};
+document.addEventListener("gesturestart",stopG,{passive:false});
+document.addEventListener("gesturechange",stopG,{passive:false});
+}
+if(typeof MutationObserver==="function"){
+var watchHead=function(){var h=document.head;if(!h)return false;new MutationObserver(function(){lockVp();}).observe(h,{childList:true,attributes:true,attributeFilter:["content"]});return true;};
+if(!watchHead()&&d){var wh=new MutationObserver(function(){if(watchHead()){lockVp();wh.disconnect();}});wh.observe(d,{childList:true});}
+}
+if(w.addEventListener){
+w.addEventListener("pageshow",lockVp);
+w.addEventListener("memento_app_active",lockVp);
+if(w.visualViewport&&w.visualViewport.addEventListener){w.visualViewport.addEventListener("resize",function(){try{if(w.visualViewport.scale>1.01){lockVp();if(w.scrollX>0&&w.scrollTo)w.scrollTo(0,w.scrollY||0);}}catch(e){}});}
+}
+}}catch(e){}})();`;

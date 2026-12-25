@@ -79,4 +79,108 @@ describe("platform markers before the first paint", () => {
     expect(classesFor(android("1.0.155"))).toEqual([]);
     expect(classesFor("Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 Safari/605.1.15")).toEqual([]);
   });
+
+  it("deduplicates duplicate SSR viewport metas and locks scale=1.0 inside MementoMobile without affecting regular mobile browsers", () => {
+    const runViewport = (ua: string) => {
+      const attrs = new Map<string, string>();
+      const metas: Array<{
+        name: string;
+        content: string;
+        parentNode: unknown;
+        getAttribute: (k: string) => string | null;
+        setAttribute: (k: string, v: string) => void;
+      }> = [];
+      const head = {
+        appendChild: (el: (typeof metas)[number]) => {
+          el.parentNode = head;
+          if (!metas.includes(el)) metas.push(el);
+        },
+        removeChild: (el: (typeof metas)[number]) => {
+          const idx = metas.indexOf(el);
+          if (idx >= 0) metas.splice(idx, 1);
+          el.parentNode = null;
+        },
+      };
+      const mkMeta = (content: string) => {
+        const el = {
+          name: "viewport",
+          content,
+          parentNode: head as unknown,
+          getAttribute(k: string) {
+            return k === "content" ? this.content : null;
+          },
+          setAttribute(k: string, v: string) {
+            if (k === "content") this.content = v;
+          },
+        };
+        metas.push(el);
+        return el;
+      };
+      // Simulate AtDocumentStart early viewport + later Next.js SSR maximum-scale=5 duplicate
+      mkMeta("width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover");
+      mkMeta("width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover");
+
+      const observers: Array<{ cb: () => void }> = [];
+      class FakeObserver {
+        cb: () => void;
+        constructor(cb: () => void) {
+          this.cb = cb;
+          observers.push(this);
+        }
+        observe() {}
+        disconnect() {}
+      }
+      const docListeners = new Map<string, Array<(ev: { cancelable: boolean; preventDefault: () => void }) => void>>();
+      const fakeDoc = {
+        head,
+        documentElement: {
+          setAttribute: (k: string, v: string) => attrs.set(k, v),
+          getAttribute: (k: string) => attrs.get(k) ?? null,
+          classList: { add: () => undefined },
+        },
+        querySelectorAll: () => [...metas],
+        createElement: () => mkMeta(""),
+        addEventListener: (ev: string, fn: (e: { cancelable: boolean; preventDefault: () => void }) => void) => {
+          const arr = docListeners.get(ev) ?? [];
+          arr.push(fn);
+          docListeners.set(ev, arr);
+        },
+      };
+      const fakeWin = { addEventListener: () => undefined };
+      new Function("document", "navigator", "window", "MutationObserver", PLATFORM_SCRIPT)(
+        fakeDoc,
+        { userAgent: ua, maxTouchPoints: 5 },
+        fakeWin,
+        FakeObserver,
+      );
+      return { metas, mkMeta, observers, attrs, docListeners };
+    };
+
+    // 1) Inside MementoMobile, duplicate Next.js viewport meta is removed and locked to maximum-scale=1.0
+    const mobile = runViewport("Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 MementoMobile/1.0.269");
+    expect(mobile.metas).toHaveLength(1);
+    expect(mobile.metas[0].content).toContain("maximum-scale=1.0");
+    expect(mobile.metas[0].content).toContain("user-scalable=no");
+
+    // 2) Re-inserting a maximum-scale=5 meta later in <head> is immediately removed by the head MutationObserver
+    mobile.mkMeta("width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover");
+    expect(mobile.metas).toHaveLength(2);
+    mobile.observers.forEach((o) => o.cb());
+    expect(mobile.metas).toHaveLength(1);
+    expect(mobile.metas[0].content).toContain("maximum-scale=1.0");
+
+    // 3) gesturestart is blocked on normal pages but allowed when a fullscreen media overlay is active
+    let prevented = false;
+    mobile.docListeners.get("gesturestart")?.forEach((fn) => fn({ cancelable: true, preventDefault: () => (prevented = true) }));
+    expect(prevented).toBe(true);
+    prevented = false;
+    mobile.attrs.set("data-overlay", "1");
+    mobile.docListeners.get("gesturestart")?.forEach((fn) => fn({ cancelable: true, preventDefault: () => (prevented = true) }));
+    expect(prevented).toBe(false);
+
+    // 4) Regular mobile Safari keeps its original viewport untouched
+    const browser = runViewport("Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 Safari/605.1.15");
+    expect(browser.metas).toHaveLength(2);
+    expect(browser.metas[1].content).toContain("maximum-scale=5");
+  });
 });

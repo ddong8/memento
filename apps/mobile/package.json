@@ -1,6 +1,6 @@
 {
   "name": "@memento/mobile",
-  "version": "1.0.268",
+  "version": "1.0.269",
   "main": "expo-router/entry",
   "dependencies": {
     "@memento/core": "*",

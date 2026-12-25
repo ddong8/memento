@@ -57,8 +57,13 @@ export const NATIVE_SHELL_CSS = `
       overflow-x: hidden !important;
     }
     .ask-footer-extras select, .ask-footer-extras input {
-      font-size: 12px;
+      font-size: 16px;
       min-width: 0;
+    }
+    @media (min-width: 768px) {
+      .ask-footer-extras select, .ask-footer-extras input {
+        font-size: 12px;
+      }
     }
     body {
       -webkit-user-select: none !important;
@@ -263,19 +268,89 @@ export function buildInjectedClientHelpersScript(): string {
   window.__memento_native_helpers_installed = true;
 ${THEME_AND_OVERLAY_BRIDGE}
 ${HAPTIC_AND_SHARE_BRIDGE}
-  // 5. Inject native mobile shell styles without blocking user zoom
+  // 5. Inject native mobile shell styles
   const nativeStyle = document.createElement("style");
   nativeStyle.innerHTML = ${encodedCss};
   (document.head || document.documentElement).appendChild(nativeStyle);
 
-  // 6. Viewport configuration: preserve safe-area viewport-fit without disabling pinch-to-zoom
-  let vMeta = document.querySelector('meta[name="viewport"]');
-  if (!vMeta) {
-    vMeta = document.createElement('meta');
-    vMeta.name = 'viewport';
-    (document.head || document.documentElement).appendChild(vMeta);
+  // 6. Viewport lock: deduplicate any later SSR <meta name="viewport"> (e.g. Next.js maximum-scale=5)
+  // and keep a single locked viewport in <head> so iOS WKWebView never zooms the shell off-screen.
+  const enforceViewport = () => {
+    try {
+      const metas = document.querySelectorAll
+        ? document.querySelectorAll('meta[name="viewport"], meta[name="VIEWPORT"]')
+        : [];
+      let vMeta =
+        metas && metas.length > 0
+          ? metas[0]
+          : document.querySelector
+            ? document.querySelector('meta[name="viewport"]')
+            : null;
+      if (metas && metas.length > 1) {
+        for (let i = 1; i < metas.length; i += 1) {
+          if (metas[i] && metas[i].parentNode) metas[i].parentNode.removeChild(metas[i]);
+        }
+      }
+      if (!vMeta) {
+        vMeta = document.createElement("meta");
+        vMeta.name = "viewport";
+        (document.head || document.documentElement).appendChild(vMeta);
+      } else if (document.head && vMeta.parentNode && vMeta.parentNode !== document.head) {
+        document.head.appendChild(vMeta);
+      }
+      if (vMeta.content !== ${encodedViewport}) {
+        vMeta.content = ${encodedViewport};
+      }
+    } catch (e) { void e; }
+  };
+  enforceViewport();
+  if (document.addEventListener) {
+    document.addEventListener("DOMContentLoaded", enforceViewport, { once: true });
+    const blockPinchGesture = (ev) => {
+      if (document.documentElement && document.documentElement.getAttribute && document.documentElement.getAttribute("data-overlay") === "1") return;
+      if (ev && ev.cancelable) ev.preventDefault();
+    };
+    document.addEventListener("gesturestart", blockPinchGesture, { passive: false });
+    document.addEventListener("gesturechange", blockPinchGesture, { passive: false });
+    document.addEventListener("focusout", () => {
+      enforceViewport();
+      if (window.visualViewport && window.visualViewport.scale > 1.01 && window.scrollTo) {
+        window.scrollTo(0, window.scrollY || 0);
+      }
+    }, { passive: true });
   }
-  vMeta.content = ${encodedViewport};
+  if (typeof MutationObserver === "function") {
+    const observeHead = () => {
+      const headEl = document.head;
+      if (!headEl) return false;
+      new MutationObserver(() => enforceViewport()).observe(headEl, {
+        childList: true,
+        attributes: true,
+        attributeFilter: ["content"],
+      });
+      return true;
+    };
+    if (!observeHead() && document.documentElement) {
+      const waitHead = new MutationObserver(() => {
+        if (observeHead()) {
+          enforceViewport();
+          waitHead.disconnect();
+        }
+      });
+      waitHead.observe(document.documentElement, { childList: true });
+    }
+  }
+  if (window.addEventListener) {
+    window.addEventListener("pageshow", enforceViewport);
+    if (window.visualViewport && window.visualViewport.addEventListener) {
+      window.visualViewport.addEventListener("resize", () => {
+        if (window.visualViewport.scale > 1.01) {
+          enforceViewport();
+          if (window.scrollX > 0 && window.scrollTo) window.scrollTo(0, window.scrollY || 0);
+        }
+      });
+    }
+  }
 ${ROUTE_AND_ALERT_BRIDGE}
  };
  if (document.documentElement) __mementoInstall();

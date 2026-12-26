@@ -642,6 +642,99 @@ describe("Round 9 (3): SharedConversationView progressive rendering, outline jum
       host.remove();
     }
   });
+
+  it("reflects Sidebar hover-preloaded namespaces immediately on route change (/ask -> /studio) and auto-loads missing sections via proxy fallback", async () => {
+    resetLocaleCacheForTests();
+    const I18nProviderEl = I18nProvider as React.ComponentType<Omit<I18nProviderProps, "children">>;
+
+    function StudioAndShareProbe({ readShare }: { readShare: boolean }) {
+      const { t } = useI18n();
+      return React.createElement(
+        "div",
+        null,
+        React.createElement("span", { "data-testid": "studio-tab" }, t.studio.tabStoryboard),
+        React.createElement("span", { "data-testid": "studio-render" }, t.studio.renderMaster),
+        readShare ? React.createElement("span", { "data-testid": "share-title" }, t.share.title) : null,
+      );
+    }
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      // 1) Mount on /ask first (loads tasks-plans only)
+      await act(async () => {
+        root.render(
+          React.createElement(
+            I18nProviderEl,
+            {
+              locale: "zh-CN",
+              initialTranslations: zhCNCore,
+              coreBaseTranslations: zhCNCoreRaw as unknown as Record<string, unknown>,
+              lazyNamespaces: true,
+              pathname: "/ask",
+            },
+            React.createElement("div", { "data-testid": "ask-only" }, "ask"),
+          ),
+        );
+      });
+      await act(async () => {
+        await loadI18nNamespace("zh-CN", "tasks-plans");
+      });
+
+      // 2) Simulate Sidebar hover preloading "studio" BEFORE pathname changes to "/studio"
+      await act(async () => {
+        await loadI18nNamespace("zh-CN", "studio");
+      });
+
+      // 3) Navigate to /studio -> t.studio.* MUST render full Chinese labels immediately (never empty strings)
+      await act(async () => {
+        root.render(
+          React.createElement(
+            I18nProviderEl,
+            {
+              locale: "zh-CN",
+              initialTranslations: zhCNCore,
+              coreBaseTranslations: zhCNCoreRaw as unknown as Record<string, unknown>,
+              lazyNamespaces: true,
+              pathname: "/studio",
+            },
+            React.createElement(StudioAndShareProbe, { readShare: false }),
+          ),
+        );
+      });
+      expect(host.querySelector('[data-testid="studio-tab"]')?.textContent).toBe("分镜剧场 ({count})");
+      expect(host.querySelector('[data-testid="studio-render"]')?.textContent).toBe("合成母带");
+
+      // 4) Reset cache and test proxy auto-load self-healing when an unmapped route reads t.share.title
+      await act(async () => {
+        resetLocaleCacheForTests();
+      });
+      await act(async () => {
+        root.render(
+          React.createElement(
+            I18nProviderEl,
+            {
+              locale: "zh-CN",
+              initialTranslations: zhCNCore,
+              coreBaseTranslations: zhCNCoreRaw as unknown as Record<string, unknown>,
+              lazyNamespaces: true,
+              pathname: "/ask",
+            },
+            React.createElement(StudioAndShareProbe, { readShare: true }),
+          ),
+        );
+      });
+      // Let microtask + dynamic import resolve and trigger useSyncExternalStore re-render
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      expect(host.querySelector('[data-testid="share-title"]')?.textContent).toBe("分享链接");
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
 });
 
 describe("Round 9 (4): Static cache headers, capsize exclusion, Tailwind @source not & WebP promo poster", () => {

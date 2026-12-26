@@ -1,17 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Translations } from "./zh-CN";
 import {
   DEFAULT_LOCALE,
   getAllLoadedNamespaceSlices,
   getLoadedNamespaceSlice,
   getLoadedTranslations,
+  getNamespaceCacheVersion,
   getSyncTranslations,
   loadI18nNamespace,
   loadTranslations,
+  namespaceForSectionKey,
   namespacesForPathname,
   subscribeI18nNamespaceRequest,
+  subscribeNamespaceCacheVersion,
   type LazyI18nNamespace,
 } from "./loader";
 import { I18nContext, createSafeTranslationsProxy, fmt, useI18n, type I18nContextValue } from "./context";
@@ -64,7 +67,24 @@ export function I18nProvider({
     return null;
   });
   const [extraNamespaces, setExtraNamespaces] = useState<LazyI18nNamespace[]>([]);
-  const [nsLoadedTick, setNsLoadedTick] = useState(0);
+  // Subscribe directly to module-level namespace cache version so namespaces preloaded
+  // outside I18nProvider (e.g. Sidebar hover preloads before pathname switches to /studio)
+  // are reflected immediately instead of leaving `t` stuck on a stale memoized snapshot.
+  const nsCacheVersion = useSyncExternalStore(
+    subscribeNamespaceCacheVersion,
+    getNamespaceCacheVersion,
+    getNamespaceCacheVersion,
+  );
+
+  const handleMissingSection = useCallback((sectionKey: string) => {
+    const ns = namespaceForSectionKey(sectionKey);
+    if (!ns || getLoadedNamespaceSlice(DEFAULT_LOCALE, ns)) return;
+    queueMicrotask(() => {
+      void loadI18nNamespace(DEFAULT_LOCALE, ns).catch((err) => {
+        logWebDiag("i18n.autoload_namespace_failed", err, { locale: DEFAULT_LOCALE, ns, sectionKey });
+      });
+    });
+  }, []);
 
   const setLocale = useCallback(
     (next: Locale) => {
@@ -126,30 +146,22 @@ export function I18nProvider({
     if (getLoadedTranslations(DEFAULT_LOCALE)) return;
     const missing = requiredNamespaces.filter((ns) => !getLoadedNamespaceSlice(DEFAULT_LOCALE, ns));
     if (missing.length === 0) return;
-    let cancelled = false;
-    void Promise.all(missing.map((ns) => loadI18nNamespace(DEFAULT_LOCALE, ns)))
-      .then(() => {
-        if (!cancelled) setNsLoadedTick((v) => v + 1);
-      })
-      .catch((err) => {
-        logWebDiag("i18n.load_namespace_failed", err, { locale: activeLocale, missing });
-      });
-    return () => {
-      cancelled = true;
-    };
+    void Promise.all(missing.map((ns) => loadI18nNamespace(DEFAULT_LOCALE, ns))).catch((err) => {
+      logWebDiag("i18n.load_namespace_failed", err, { locale: activeLocale, missing });
+    });
   }, [lazyNamespaces, coreBaseTranslations, activeLocale, requiredNamespaces]);
 
   const cachedFull = getLoadedTranslations(activeLocale);
   const t = useMemo<Translations>(() => {
     if (cachedFull) return cachedFull;
     if (activeLocale === DEFAULT_LOCALE && lazyNamespaces && coreBaseTranslations) {
-      // `nsLoadedTick` triggers recomputation when a route-specific lazy namespace resolves.
-      void nsLoadedTick;
+      // `nsCacheVersion` invalidates this memo whenever ANY lazy namespace slice finishes loading.
+      void nsCacheVersion;
       const loadedSlices = getAllLoadedNamespaceSlices(DEFAULT_LOCALE);
-      if (Object.keys(loadedSlices).length === 0 && initialTranslations) {
-        return initialTranslations;
-      }
-      return createSafeTranslationsProxy({ ...coreBaseTranslations, ...loadedSlices });
+      return createSafeTranslationsProxy(
+        { ...coreBaseTranslations, ...loadedSlices },
+        handleMissingSection,
+      );
     }
     if (asyncDict?.locale === activeLocale) return asyncDict.translations;
     if (activeLocale === DEFAULT_LOCALE && initialTranslations) return initialTranslations;
@@ -159,7 +171,8 @@ export function I18nProvider({
     activeLocale,
     lazyNamespaces,
     coreBaseTranslations,
-    nsLoadedTick,
+    nsCacheVersion,
+    handleMissingSection,
     initialTranslations,
     asyncDict,
   ]);

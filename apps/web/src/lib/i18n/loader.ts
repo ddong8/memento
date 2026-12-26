@@ -18,6 +18,48 @@ const inFlightLoads = new Map<Locale, Promise<Translations>>();
 const namespaceSliceCache = new Map<string, Record<string, unknown>>();
 const inFlightNamespaceLoads = new Map<string, Promise<Record<string, unknown>>>();
 const namespaceRequestListeners = new Set<(ns: LazyI18nNamespace) => void>();
+let namespaceCacheVersion = 0;
+const namespaceCacheListeners = new Set<() => void>();
+
+function notifyNamespaceCacheChanged(): void {
+  namespaceCacheVersion += 1;
+  for (const listener of namespaceCacheListeners) {
+    listener();
+  }
+}
+
+export function getNamespaceCacheVersion(): number {
+  return namespaceCacheVersion;
+}
+
+export function subscribeNamespaceCacheVersion(listener: () => void): () => void {
+  namespaceCacheListeners.add(listener);
+  return () => {
+    namespaceCacheListeners.delete(listener);
+  };
+}
+
+/** Reverse map from top-level lazy i18n section key to its lazy chunk namespace. */
+export const LAZY_SECTION_TO_NAMESPACE: Readonly<Record<string, LazyI18nNamespace>> = {
+  admin: "admin",
+  health: "admin",
+  share: "studio",
+  studio: "studio",
+  persona: "memory",
+  memoryShare: "memory",
+  dreaming: "memory",
+  skills: "memory",
+  tasks: "tasks-plans",
+  plans: "tasks-plans",
+  todos: "tasks-plans",
+  taskRun: "tasks-plans",
+};
+
+export function namespaceForSectionKey(sectionKey: string): LazyI18nNamespace | null {
+  return Object.prototype.hasOwnProperty.call(LAZY_SECTION_TO_NAMESPACE, sectionKey)
+    ? LAZY_SECTION_TO_NAMESPACE[sectionKey]
+    : null;
+}
 
 function nsCacheKey(locale: Locale, ns: LazyI18nNamespace): string {
   return `${locale}:${ns}`;
@@ -120,6 +162,7 @@ export function loadI18nNamespace(
       const slice = mod.default;
       namespaceSliceCache.set(key, slice);
       inFlightNamespaceLoads.delete(key);
+      notifyNamespaceCacheChanged();
       return slice;
     })
     .catch((err) => {
@@ -210,4 +253,5 @@ export function resetLocaleCacheForTests(): void {
   inFlightLoads.clear();
   namespaceSliceCache.clear();
   inFlightNamespaceLoads.clear();
+  notifyNamespaceCacheChanged();
 }

@@ -30,11 +30,16 @@ const EMPTY_SECTION_PROXY: Record<string, string> = new Proxy(
 );
 
 /**
- * Wraps a partial (public-only) translation dictionary so any accidental mid-load access
- * to an authenticated namespace (e.g. `t.share.loadingShare`) safely returns an empty string
- * rather than throwing `Cannot read properties of undefined` or passing a Proxy to React JSX.
+ * Wraps a partial (public-only or lazy-core) translation dictionary so any accidental mid-load access
+ * to an unloaded namespace (e.g. `t.studio.tabStoryboard` or `t.share.loadingShare`) safely returns an
+ * empty string rather than throwing `Cannot read properties of undefined` or passing a Proxy to React JSX.
+ * When `onMissingSection` is provided, accessing an unloaded top-level section key automatically triggers
+ * on-demand loading so no page or modal can ever remain stuck on empty labels.
  */
-export function createSafeTranslationsProxy(partial: Record<string, unknown>): Translations {
+export function createSafeTranslationsProxy(
+  partial: Record<string, unknown>,
+  onMissingSection?: (prop: string) => void,
+): Translations {
   return new Proxy(partial as unknown as Translations, {
     get(target, prop, receiver) {
       if (prop in target) {
@@ -42,6 +47,9 @@ export function createSafeTranslationsProxy(partial: Record<string, unknown>): T
       }
       if (typeof prop === "symbol") return undefined;
       if (prop === "toJSON") return () => partial;
+      if (typeof prop === "string" && onMissingSection) {
+        onMissingSection(prop);
+      }
       return EMPTY_SECTION_PROXY;
     },
   });

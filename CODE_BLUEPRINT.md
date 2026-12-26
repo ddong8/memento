@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `f5419833` · Updated: `2026-12-25`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `10d4f3b4` · Updated: `2026-12-25`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 408 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 446 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `510e07bc` (2026-12-25): fix(mobile,web): 就地锁定 viewport 防 React 19 水合删除节点报错 (iOS Build 56)
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
+- 最近改动 (Latest): `24bcb2b0` (2026-12-25): chore(security,ci,server,web): 升级安全补丁依赖、强制启用完整CSP、切换高速macOS构建池并根治非嵌入文档滞留 (v1.0.270)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEPLOY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -793,10 +793,10 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `24bcb2b0` (2026-12-25): chore(security,ci,server,web): 升级安全补丁依赖、强制启用完整CSP、切换高速macOS构建池并根治非嵌入文档滞留 (v1.0.270)
 - `510e07bc` (2026-12-25): fix(mobile,web): 就地锁定 viewport 防 React 19 水合删除节点报错 (iOS Build 56)
 - `4c13e8a6` (2026-12-25): fix(mobile,web): 根治手机端重复 viewport 覆盖与 WKWebView 异常放大裁切 (v1.0.269)
 - `418516b4` (2026-12-25): feat(full-stack): 第十轮封顶升级与v1.0.268发布（AI图谱关系老化与去重统一、Obsidian笔记入图谱与记忆召回升级、Redis自愈与多租户安全闭环、跨标签页同步、单次编Web发版与移动端主壳拆瘦）
-- `39de5099` (2026-12-24): fix(web): 移动端从灵动岛或其它应用切回时直达最新回答位置（v1.0.267）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -819,7 +819,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
-- `4c13e8a6` fix(mobile,web): 根治手机端重复 viewport 覆盖与 WKWebView 异常放大裁切 (v1.0.269) → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
+- `24bcb2b0` chore(security,ci,server,web): 升级安全补丁依赖、强制启用完整CSP、切换高速macOS构建池并根治非嵌入文档滞留 (v1.0.2 → `R-ENT-DEPLOY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

@@ -76,7 +76,15 @@ conversationRoutes.get("/:doc_id/messages", async (c) => {
       .from(conversationMessages)
       .where(eq(conversationMessages.documentId, docId)),
     db
-      .select()
+      .select({
+        id: conversationMessages.id,
+        lineNumber: conversationMessages.lineNumber,
+        messageType: conversationMessages.messageType,
+        role: conversationMessages.role,
+        content: conversationMessages.content,
+        metadata: conversationMessages.metadata,
+        timestamp: conversationMessages.timestamp,
+      })
       .from(conversationMessages)
       .where(eq(conversationMessages.documentId, docId))
       .orderBy(asc(conversationMessages.lineNumber))

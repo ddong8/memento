@@ -5,6 +5,7 @@ import { eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { deviceTasks, documents, machineMerges, machines, syncState } from "../db/pulled/schema";
 import { pgMs } from "../pytime";
+import { invalidateMachineLookupCache } from "./device-cache";
 import { normalizeDeviceName } from "./user-filter";
 import { invalidateUserMachineIdsCache } from "./visibility";
 
@@ -137,6 +138,7 @@ export async function mergeDuplicateMachines(db: Db): Promise<MergedMachineSumma
     return done;
   });
   if (merged.length) {
+    invalidateMachineLookupCache(db);
     if (affectedUserIds.size) {
       for (const uid of affectedUserIds) invalidateUserMachineIdsCache(uid);
     } else {

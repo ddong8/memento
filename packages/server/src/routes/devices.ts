@@ -65,6 +65,15 @@ import {
   setCachedStat,
   setInitialChunk,
 } from "../services/device-media-cache";
+import {
+  captureMachineLookupSnapshot,
+  getCachedMachine,
+  invalidateMachineLookupCache,
+  isCacheableMachine,
+  machineTokenLookupKey,
+  refreshCachedMachineById,
+  setCachedMachine,
+} from "../services/device-cache";
 import type { MachineRow } from "../services/device-merge";
 import { deviceHasFeature, getCachedDeviceCapabilities } from "../services/device-reports";
 import { createRemoteDirectory, listRemoteDirectories } from "../services/device-dirs";
@@ -390,7 +399,15 @@ export async function purgeDeviceData(
   });
 }
 
-async function invalidateDeviceCaches(deps: Deps, userId: string, machineOwnerId?: string | null): Promise<void> {
+async function invalidateDeviceCaches(
+  deps: Deps,
+  userId: string,
+  machineOwnerId?: string | null,
+  machineId?: string | null,
+): Promise<void> {
+  if (machineId) {
+    invalidateMachineLookupCache(deps.db, machineId);
+  }
   invalidateUserMachineIdsCache(userId);
   if (machineOwnerId && machineOwnerId !== userId) {
     invalidateUserMachineIdsCache(machineOwnerId);
@@ -681,7 +698,16 @@ deviceRoutes.get("/commands", async (c) => {
   const collectorUser = await verifyCollectorToken(c);
   const xDeviceId = requiredHeader(c, "x-device-id");
   const xVersion = c.req.header("x-collector-version") ?? "";
-  const [machine] = await c.var.deps.db.select().from(machines).where(eq(machines.collectorTokenHash, xDeviceId)).limit(1);
+  const tokenKey = machineTokenLookupKey(xDeviceId);
+  let machine = getCachedMachine(c.var.deps.db, tokenKey);
+  if (!machine) {
+    const lookupSnap = captureMachineLookupSnapshot(c.var.deps.db, tokenKey);
+    const [fetched] = await c.var.deps.db.select().from(machines).where(eq(machines.collectorTokenHash, xDeviceId)).limit(1);
+    machine = fetched ?? null;
+    if (machine && isCacheableMachine(machine)) {
+      setCachedMachine(c.var.deps.db, tokenKey, machine, lookupSnap);
+    }
+  }
   if (machine) {
     if (machine.userId && machine.userId !== collectorUser.id && !seesAll(collectorUser, c.var.deps.settings)) {
       throw new HttpError(403, "Device access denied");
@@ -693,6 +719,10 @@ deviceRoutes.get("/commands", async (c) => {
     if (xVersion && machine.collectorVersion !== xVersion) patch.collectorVersion = xVersion;
     if (Object.keys(patch).length) {
       await c.var.deps.db.update(machines).set(patch).where(eq(machines.id, machine.id));
+      const updatedMachine: MachineRow = { ...machine, ...(patch as Partial<MachineRow>) };
+      if (isCacheableMachine(updatedMachine)) {
+        refreshCachedMachineById(c.var.deps.db, updatedMachine, { ensureTokenKey: true });
+      }
     }
     if (wasOffline) {
       await notifyDeviceStatusChange(c.var.deps, machine, { online: true });
@@ -704,11 +734,16 @@ deviceRoutes.get("/commands", async (c) => {
 deviceRoutes.post("/commands/:cmd_id/ack", async (c) => {
   const collectorUser = await verifyCollectorToken(c);
   const xDeviceId = requiredHeader(c, "x-device-id");
-  const [machine] = await c.var.deps.db
-    .select({ id: machines.id, userId: machines.userId })
-    .from(machines)
-    .where(eq(machines.collectorTokenHash, xDeviceId))
-    .limit(1);
+  const cachedMachine = getCachedMachine(c.var.deps.db, machineTokenLookupKey(xDeviceId));
+  const machine =
+    cachedMachine ??
+    (
+      await c.var.deps.db
+        .select({ id: machines.id, userId: machines.userId })
+        .from(machines)
+        .where(eq(machines.collectorTokenHash, xDeviceId))
+        .limit(1)
+    )[0];
   if (machine && machine.userId && machine.userId !== collectorUser.id && !seesAll(collectorUser, c.var.deps.settings)) {
     throw new HttpError(403, "Device access denied");
   }
@@ -753,7 +788,7 @@ deviceRoutes.delete("/:device_db_id", async (c) => {
       .update(machines)
       .set({ isArchived: true, archivedAt: new Date().toISOString() })
       .where(eq(machines.id, deviceDbId));
-    await invalidateDeviceCaches(c.var.deps, user.id, machine.userId);
+    await invalidateDeviceCaches(c.var.deps, user.id, machine.userId, machine.id);
     return c.json({
       status: "archived",
       device_id: deviceDbId,
@@ -765,7 +800,7 @@ deviceRoutes.delete("/:device_db_id", async (c) => {
     });
   }
   const stats = await purgeDeviceData(c.var.deps.db, machine, true, { deleteMachine: true });
-  await invalidateDeviceCaches(c.var.deps, user.id, machine.userId);
+  await invalidateDeviceCaches(c.var.deps, user.id, machine.userId, machine.id);
   return c.json({ status: "deleted", device_id: deviceDbId, name: machine.name, keep_data: false, ...stats });
 });
 
@@ -777,7 +812,7 @@ deviceRoutes.post("/:device_db_id/archive", async (c) => {
     .update(machines)
     .set({ isArchived: true, archivedAt: new Date().toISOString() })
     .where(eq(machines.id, deviceDbId));
-  await invalidateDeviceCaches(c.var.deps, user.id, machine.userId);
+  await invalidateDeviceCaches(c.var.deps, user.id, machine.userId, machine.id);
   return c.json({ status: "archived", device_id: deviceDbId, name: machine.name, keep_data: true });
 });
 
@@ -786,7 +821,7 @@ deviceRoutes.post("/:device_db_id/unarchive", async (c) => {
   const deviceDbId = pathUuid(c, "device_db_id");
   const machine = await verifyDeviceOwnership(c.var.deps.db, c.var.deps.settings, deviceDbId, user);
   await c.var.deps.db.update(machines).set({ isArchived: false, archivedAt: null }).where(eq(machines.id, deviceDbId));
-  await invalidateDeviceCaches(c.var.deps, user.id, machine.userId);
+  await invalidateDeviceCaches(c.var.deps, user.id, machine.userId, machine.id);
   return c.json({ status: "unarchived", device_id: deviceDbId, name: machine.name });
 });
 

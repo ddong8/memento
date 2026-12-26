@@ -13,6 +13,7 @@ import { cluster } from "./cluster";
 import { safeJsonLoads } from "./dreaming-core";
 import { resolveUserEmbeddingSettings } from "./embedding";
 import { embedMemories, nearestMemories, type UserMemoryRow } from "./memory-vectors";
+import { invalidateActiveUserMemoriesCache } from "./mind-resonance/active-memories-cache";
 import { bustProfileCaches } from "./profile-draft";
 import { getDraftProfile, getPublishedProfile, isNearDuplicateRule, ruleLineSimilarity, sanitizeProfileContent } from "./profile-read";
 import { logServerDiagIfUnexpected } from "../diag-log";
@@ -95,7 +96,9 @@ export async function sweepDormant(db: Db, user: Pick<UserRow, "id">, nowMs = Da
     RETURNING id
   `)) as unknown as { id: string }[];
 
-  return res1.length + res2.length + res3.length + res4.length;
+  const total = res1.length + res2.length + res3.length + res4.length;
+  if (total > 0) invalidateActiveUserMemoriesCache(user.id, db);
+  return total;
 }
 
 export function groupKey(mem: Pick<UserMemoryRow, "category" | "treePath">): string {
@@ -353,6 +356,7 @@ export async function reconcileGroup(
       changes.push([k, d, reason]);
     }
   }
+  if (changes.length > 0) invalidateActiveUserMemoriesCache(user.id, db);
   return changes;
 }
 

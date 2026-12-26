@@ -8,11 +8,24 @@ import { cacheDeletePrefix } from "../cache";
 import type { Db } from "../db/client";
 import { machines } from "../db/pulled/schema";
 import { pgMs } from "../pytime";
+import {
+  captureMachineLookupSnapshot,
+  clearMachineLookupCacheForTests,
+  getCachedMachine,
+  invalidateMachineLookupCache,
+  isCacheableMachine,
+  machineTokenLookupKey,
+  refreshCachedMachineById,
+  setCachedMachine,
+  type MachineLookupSnapshot,
+} from "./device-cache";
 import { resolveMerged, type MachineRow } from "./device-merge";
 import { publishEvent } from "./sse";
 import { normalizeDeviceName } from "./user-filter";
 import { invalidateUserMachineIdsCache } from "./visibility";
 import { wsManager } from "./ws-manager";
+
+export { clearMachineLookupCacheForTests, invalidateMachineLookupCache };
 
 export const HEARTBEAT_WRITE_EVERY_MS = 60_000;
 export const DEVICE_ONLINE_WINDOW_MS = 180_000;
@@ -83,6 +96,7 @@ export function deviceCreateLockKey(collectorTokenHash: string): string {
 
 async function updateMatchedMachine(
   db: Db,
+  cacheDb: Db | null,
   machine: MachineRow,
   deviceName: string,
   userId: string | null,
@@ -90,7 +104,8 @@ async function updateMatchedMachine(
   nowIso: string,
   nowMs: number,
   makeCollectStatus: (input: Record<string, unknown>) => Record<string, unknown>,
-): Promise<{ machine: MachineRow; becameOnline: boolean }> {
+  lookupSnap?: MachineLookupSnapshot,
+): Promise<{ machine: MachineRow; becameOnline: boolean; mutatedIdentity: boolean }> {
   if (machine.mergedInto) {
     const resolved = await resolveMerged(db, machine);
     if (resolved) {
@@ -106,9 +121,11 @@ async function updateMatchedMachine(
           .set(patch)
           .where(eq(machines.id, resolved.id))
           .returning();
-        return { machine: updated ?? resolved, becameOnline: !wasOnline };
+        const nextResolved: MachineRow = updated ? { ...resolved, ...updated } : { ...resolved, ...(patch as Partial<MachineRow>) };
+        if (cacheDb) refreshCachedMachineById(cacheDb, nextResolved);
+        return { machine: updated ?? resolved, becameOnline: !wasOnline, mutatedIdentity: false };
       }
-      return { machine: resolved, becameOnline: !wasOnline };
+      return { machine: resolved, becameOnline: !wasOnline, mutatedIdentity: false };
     }
   }
 
@@ -124,14 +141,29 @@ async function updateMatchedMachine(
   if (collectInput && shouldWriteCollectStatus(machine.collectStatus, collectInput, nowMs)) {
     patch.collectStatus = makeCollectStatus(collectInput);
   }
+  const mutatedIdentity = Boolean(patch.name !== undefined || patch.userId !== undefined || machine.isArchived);
   if (Object.keys(patch).length) {
     const [updated] = await db.update(machines).set(patch).where(eq(machines.id, machine.id)).returning();
     if ((userId && !machine.userId) || machine.isArchived) {
       invalidateUserMachineIdsCache(userId ?? machine.userId);
     }
-    return { machine: updated ?? machine, becameOnline: !wasOnline };
+    const nextRow: MachineRow = updated ? { ...machine, ...updated } : { ...machine, ...(patch as Partial<MachineRow>) };
+    if (cacheDb) {
+      if (mutatedIdentity) {
+        invalidateMachineLookupCache(cacheDb, machine.id);
+        if (isCacheableMachine(nextRow)) {
+          setCachedMachine(cacheDb, machineTokenLookupKey(nextRow.collectorTokenHash), nextRow);
+        }
+      } else {
+        refreshCachedMachineById(cacheDb, nextRow, { ensureTokenKey: true });
+      }
+    }
+    return { machine: updated ?? machine, becameOnline: !wasOnline, mutatedIdentity };
   }
-  return { machine, becameOnline: !wasOnline };
+  if (cacheDb && lookupSnap && isCacheableMachine(machine)) {
+    setCachedMachine(cacheDb, machineTokenLookupKey(machine.collectorTokenHash), machine, lookupSnap);
+  }
+  return { machine, becameOnline: !wasOnline, mutatedIdentity: false };
 }
 
 export async function ensureDeviceWithState(
@@ -151,9 +183,39 @@ export async function ensureDeviceWithState(
     reported_at: nowIso.replace("Z", "+00:00"),
   });
 
+  const tokenKey = machineTokenLookupKey(deviceId);
+  const cachedMachine = getCachedMachine(db, tokenKey);
+  if (cachedMachine) {
+    const { machine, becameOnline } = await updateMatchedMachine(
+      db,
+      db,
+      cachedMachine,
+      deviceName,
+      userId,
+      collectInput,
+      nowIso,
+      nowMs,
+      makeCollectStatus,
+    );
+    return { machine, becameOnline };
+  }
+
+  const lookupSnap = captureMachineLookupSnapshot(db, tokenKey);
   const [machine] = await db.select().from(machines).where(eq(machines.collectorTokenHash, deviceId)).limit(1);
   if (machine) {
-    return updateMatchedMachine(db, machine, deviceName, userId, collectInput, nowIso, nowMs, makeCollectStatus);
+    const { machine: matched, becameOnline } = await updateMatchedMachine(
+      db,
+      db,
+      machine,
+      deviceName,
+      userId,
+      collectInput,
+      nowIso,
+      nowMs,
+      makeCollectStatus,
+      lookupSnap,
+    );
+    return { machine: matched, becameOnline };
   }
 
   // Brand-new or re-tokenized device: serialize concurrent boot bursts (heartbeat + discovery + files)
@@ -163,7 +225,7 @@ export async function ensureDeviceWithState(
       ? <T>(fn: (tx: Db) => Promise<T>) => db.transaction((tx) => fn(tx as unknown as Db))
       : <T>(fn: (tx: Db) => Promise<T>) => fn(db);
 
-  return runInTx(async (tdb) => {
+  const txOut = await runInTx(async (tdb) => {
     if (typeof tdb.execute === "function") {
       await tdb.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${deviceCreateLockKey(deviceId)}, 0))`);
     }
@@ -188,7 +250,13 @@ export async function ensureDeviceWithState(
 
     if (existing) {
       if (existing.collectorTokenHash === deviceId) {
-        return updateMatchedMachine(tdb, existing, deviceName, userId, collectInput, nowIso, nowMs, makeCollectStatus);
+        const res = await updateMatchedMachine(tdb, null, existing, deviceName, userId, collectInput, nowIso, nowMs, makeCollectStatus);
+        const cacheCandidate: MachineRow | null = existing.mergedInto ? null : { ...existing, ...res.machine };
+        return {
+          result: { machine: res.machine, becameOnline: res.becameOnline },
+          invalidateTarget: res.mutatedIdentity ? existing.id : null,
+          cacheCandidate,
+        };
       }
       const wasOnline = isMachineOnlineBeforeHeartbeat(existing, nowMs);
       const patch: Partial<typeof machines.$inferInsert> = {
@@ -205,7 +273,12 @@ export async function ensureDeviceWithState(
         .where(eq(machines.id, existing.id))
         .returning();
       if (existing.isArchived && userId) invalidateUserMachineIdsCache(userId);
-      return { machine: updated ?? existing, becameOnline: !wasOnline };
+      const nextRow: MachineRow = updated ? { ...existing, ...updated } : { ...existing, ...(patch as Partial<MachineRow>) };
+      return {
+        result: { machine: updated ?? existing, becameOnline: !wasOnline },
+        invalidateTarget: existing.id,
+        cacheCandidate: nextRow,
+      };
     }
 
     const [inserted] = await tdb
@@ -220,8 +293,20 @@ export async function ensureDeviceWithState(
       })
       .returning();
     if (userId) invalidateUserMachineIdsCache(userId);
-    return { machine: inserted!, becameOnline: true };
+    return {
+      result: { machine: inserted!, becameOnline: true },
+      invalidateTarget: inserted?.id ?? null,
+      cacheCandidate: inserted ?? null,
+    };
   });
+
+  if (txOut.invalidateTarget) {
+    invalidateMachineLookupCache(db, txOut.invalidateTarget);
+  }
+  if (txOut.cacheCandidate && isCacheableMachine(txOut.cacheCandidate) && txOut.cacheCandidate.collectorTokenHash === deviceId) {
+    setCachedMachine(db, tokenKey, txOut.cacheCandidate);
+  }
+  return txOut.result;
 }
 
 export async function ensureDevice(

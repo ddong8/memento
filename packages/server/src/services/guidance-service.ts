@@ -11,6 +11,7 @@ import type { Db } from "../db/client";
 import { skills, userMemories, users } from "../db/pulled/schema";
 import { callEmbeddingServer, resolveUserEmbeddingSettings } from "./embedding";
 import { nearestMemories } from "./memory-vectors";
+import { invalidateActiveUserMemoriesCache } from "./mind-resonance/active-memories-cache";
 import { isRerankConfigured, rerankPassages, resolveUserRerankSettings } from "./rerank";
 import { readSkillOutcomes, skillEffectivenessMultiplier, type SkillOutcomeStat } from "./skills";
 import { segment } from "./tokenize";
@@ -127,6 +128,7 @@ export async function recordMemoryFeedback(
             })
             .where(inArray(userMemories.id, list))
             .returning({ id: userMemories.id });
+    if (updated.length > 0) invalidateActiveUserMemoriesCache(undefined, db);
     return updated.length;
   } catch {
     return 0;

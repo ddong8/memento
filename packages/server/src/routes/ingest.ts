@@ -15,7 +15,7 @@ import type { Db } from "../db/client";
 import { documents, machines, syncState } from "../db/pulled/schema";
 import { HttpError, normalizeUuid, parseJsonObject, parseOptionalJsonObject } from "../http";
 import { cleanLogLines, storeDeviceLog } from "../services/device-logs";
-import { ensureDevice, ensureDeviceWithState, notifyDeviceStatusChange } from "../services/device-service";
+import { ensureDevice, ensureDeviceWithState, invalidateMachineLookupCache, notifyDeviceStatusChange } from "../services/device-service";
 import {
   claimSlice,
   createIngestSideEffects,
@@ -526,6 +526,7 @@ ingestRoutes.post("/heartbeat", async (c) => {
     if (!key) {
       key = randomBytes(32).toString("base64url");
       await db.update(machines).set({ remoteExecKey: key }).where(eq(machines.id, machine.id));
+      invalidateMachineLookupCache(db, machine.id);
     }
     resp.remote_exec_key = key;
   }

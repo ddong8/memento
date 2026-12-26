@@ -1,0 +1,36 @@
+export const GPU_FALLBACK_FILENAME = "gpu-fallback.json";
+export const GPU_CRASH_WINDOW_MS = 10 * 60 * 1_000;
+export const GPU_CRASH_THRESHOLD = 2;
+export const GPU_FALLBACK_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
+export const RENDERER_CRASH_WINDOW_MS = 30 * 60 * 1_000;
+export const RENDERER_STABILIZE_THRESHOLD = 2;
+export const RENDERER_SOFTWARE_THRESHOLD = 4;
+export const MAX_LOCAL_CRASH_DUMPS = 5;
+
+export const RECOVERY_WINDOW_MS = 60_000;
+export const MAX_AUTO_RECOVERIES_PER_WINDOW = 3;
+export const RENDERER_CRASH_DELAYS_MS = [350, 1_500, 3_000] as const;
+export const UNRESPONSIVE_GRACE_MS = 25_000;
+export const UNRESPONSIVE_PING_TIMEOUT_MS = 3_000;
+
+export const HTTP_5XX_RETRY_DELAY_MS = 1_500;
+export const HTTP_5XX_WINDOW_MS = 30_000;
+export const HTTP_5XX_MAX_CONSECUTIVE_RETRIES = 2;
+
+export const DID_FAIL_LOAD_RETRY_DELAY_MS = 1_000;
+export const DID_FAIL_LOAD_RETRY_WINDOW_MS = 30_000;
+
+export const BLANK_PROBE_COOLDOWN_MS = 10_000;
+export const BLANK_PROBE_TIMEOUT_MS = 1_500;
+export const BLANK_CONFIRM_DELAY_MS = 1_500;
+export const RESUME_BLANK_CHECK_DELAY_MS = 1_800;
+export const DID_FINISH_LOAD_BLANK_CHECK_DELAY_MS = 3_000;
+export const WINDOW_ACTIVATE_BLANK_CHECK_DELAY_MS = 1_500;
+export const DISPLAY_CHANGE_BLANK_CHECK_DELAY_MS = 1_200;
+export const GPU_RESET_BLANK_CHECK_DELAY_MS = 1_200;
+export const FOREGROUND_BLANK_WATCHDOG_MS = 300_000;
+export const CLEAR_CACHE_TIMEOUT_MS = 3_000;
+export const STUCK_LOADING_SHELL_MS = 15_000;
+export const COMPOSITOR_PROBE_TIMEOUT_MS = 1_500;
+export const MAC_NORMAL_DISABLE_FEATURES = "MacWebContentsOcclusion";
+export const MAC_STABILIZED_DISABLE_FEATURES = "MacWebContentsOcclusion,SkiaGraphite";

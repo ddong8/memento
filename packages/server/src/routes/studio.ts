@@ -38,9 +38,14 @@ const SAFE_ID_RE = /^[A-Za-z0-9_\-.:]{1,80}$/;
 
 export const COMPUTE_ACCOUNT_CACHE_TTL_MS = 60_000;
 export const COMPUTE_ACCOUNT_STALE_TTL_MS = 45 * 60_000;
-export const COMPUTE_ACCOUNT_CACHE_MAX = 64;
+export const COMPUTE_ACCOUNT_CACHE_MAX = 128;
 const COMPUTE_ACCOUNT_REDIS_TTL_S = Math.ceil(COMPUTE_ACCOUNT_STALE_TTL_MS / 1000);
 const COMPUTE_ACCOUNT_EPOCH_TTL_S = 7 * 86_400;
+
+function isTruthyQueryFlag(val: string | undefined): boolean {
+  const norm = (val ?? "").trim().toLowerCase();
+  return norm === "true" || norm === "1";
+}
 
 interface ComputeAccountCacheEntry {
   data: unknown;
@@ -247,6 +252,10 @@ function startComputeAccountFetch(
   trustedDefault: boolean,
   refresh: boolean,
 ): Promise<unknown> {
+  if (!refresh) {
+    const existing = computeAccountInflight.get(key);
+    if (existing) return existing;
+  }
   const initialLocalEpoch = refresh ? bumpLocalComputeAccountEpoch(key) : (computeAccountEpoch.get(key) ?? 0);
   const reqPromise = (async () => {
     let fetchEpoch = initialLocalEpoch;
@@ -264,12 +273,16 @@ function startComputeAccountFetch(
         fetchEpoch = current;
       }
     }
+    let upstreamStatus = 0;
     const data = await proxyJson(base, token, "GET", "/api/studio/compute/account", {
       trustedDefault,
       params: { refresh: refresh ? "true" : "false" },
       timeoutSec: 45,
+      onResponseStatus: (status) => {
+        upstreamStatus = status;
+      },
     });
-    if (invalidatedBeforeStart || (computeAccountEpoch.get(key) ?? 0) !== fetchEpoch) {
+    if (upstreamStatus !== 200 || invalidatedBeforeStart || (computeAccountEpoch.get(key) ?? 0) !== fetchEpoch) {
       return data;
     }
     if (redis) {
@@ -324,12 +337,65 @@ async function invalidateComputeAccountCache(redis: Redis | null, userId: string
   ]);
 }
 
+export async function invalidateStudioComputeAccountCache(
+  userId?: string,
+  base?: string,
+  redis: Redis | null = null,
+): Promise<void> {
+  if (userId && base) {
+    await invalidateComputeAccountCache(redis, userId, base);
+    return;
+  }
+  if (userId) {
+    const prefix = `${userId}\0`;
+    const matchedKeys = new Set<string>();
+    for (const k of computeAccountCache.keys()) if (k.startsWith(prefix)) matchedKeys.add(k);
+    for (const k of computeAccountInflight.keys()) if (k.startsWith(prefix)) matchedKeys.add(k);
+    for (const k of computeAccountEpoch.keys()) if (k.startsWith(prefix)) matchedKeys.add(k);
+    for (const k of computeStatusCache.keys()) if (k.startsWith(prefix)) matchedKeys.add(k);
+    for (const k of computeStatusInflight.keys()) if (k.startsWith(prefix)) matchedKeys.add(k);
+    for (const k of matchedKeys) {
+      computeAccountCache.delete(k);
+      computeAccountInflight.delete(k);
+      computeStatusCache.delete(k);
+      computeStatusInflight.delete(k);
+      bumpLocalComputeAccountEpoch(k);
+    }
+    if (redis) {
+      await cacheDeletePrefix(redis, `studio:compute_account:${userId}:`).catch((err) => {
+        logServerDiagIfUnexpected("studio.computeAccount.invalidateUserPrefix", err);
+      });
+    }
+    return;
+  }
+
+  const allKeys = new Set<string>([
+    ...computeAccountCache.keys(),
+    ...computeAccountInflight.keys(),
+    ...computeAccountEpoch.keys(),
+  ]);
+  computeAccountCache.clear();
+  computeAccountInflight.clear();
+  computeStatusCache.clear();
+  computeStatusInflight.clear();
+  for (const k of allKeys) bumpLocalComputeAccountEpoch(k);
+  if (redis) {
+    await cacheDeletePrefix(redis, "studio:compute_account:").catch((err) => {
+      logServerDiagIfUnexpected("studio.computeAccount.invalidateAllPrefix", err);
+    });
+  }
+}
+
 export function clearComputeAccountCacheForTests(): void {
   computeAccountCache.clear();
   computeAccountInflight.clear();
   computeAccountEpoch.clear();
   computeStatusCache.clear();
   computeStatusInflight.clear();
+}
+
+export function clearStudioComputeAccountCacheForTests(): void {
+  clearComputeAccountCacheForTests();
 }
 
 export function getComputeAccountCacheSizeForTests(): number {
@@ -425,6 +491,7 @@ async function proxyJson(
     params?: Record<string, string>;
     extraHeaders?: Record<string, string>;
     timeoutSec?: number;
+    onResponseStatus?: (status: number) => void;
   },
 ): Promise<unknown> {
   let url = `${base}${path}`;
@@ -457,6 +524,8 @@ async function proxyJson(
     }
     throw new HttpError(502, opts.trustedDefault ? `演播台引擎通信失败: ${err.message}` : "演播台引擎通信失败");
   }
+
+  opts.onResponseStatus?.(resp.status);
 
   if (resp.status >= 300 && resp.status < 400) {
     await resp.body?.cancel().catch((diagErr) => { logServerDiagIfUnexpected("studio.proxyJson.L133", diagErr); });
@@ -575,7 +644,7 @@ function fetchComputeStatus(key: string, base: string, token: string, trustedDef
 
 studioRoutes.get("/compute/status", async (c) => {
   const { user, base, token, trustedDefault } = await requireStudio(c);
-  const refresh = (c.req.query("refresh") ?? "").toLowerCase() === "true" || c.req.query("refresh") === "1";
+  const refresh = isTruthyQueryFlag(c.req.query("refresh")) || isTruthyQueryFlag(c.req.query("fresh"));
   const key = computeAccountCacheKey(user.id, base);
   if (!refresh) {
     const hit = computeStatusCache.get(key);
@@ -597,7 +666,7 @@ studioRoutes.get("/compute/status", async (c) => {
 studioRoutes.get("/compute/account", async (c) => {
   const { user, base, token, trustedDefault } = await requireStudio(c);
   const redis = c.var.deps.redis();
-  const refresh = (c.req.query("refresh") ?? "").toLowerCase() === "true" || c.req.query("refresh") === "1";
+  const refresh = isTruthyQueryFlag(c.req.query("refresh")) || isTruthyQueryFlag(c.req.query("fresh"));
   const key = computeAccountCacheKey(user.id, base);
   const rKeys = computeAccountRedisKeys(user.id, base);
 

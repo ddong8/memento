@@ -15,7 +15,6 @@ import {
   knowledgeRelations,
   learningEvals,
   projects,
-  userMemories,
 } from "../../db/pulled/schema";
 import { logServerDiagIfUnexpected } from "../../diag-log";
 import { normalizeUuid } from "../../http";
@@ -26,7 +25,27 @@ import { getPublishedProfile } from "../profile-read";
 import { splitProfileScopes } from "../profile-scopes";
 import { isRerankConfigured, rerankPassages, resolveUserRerankSettings } from "../rerank";
 import { segment, STOPWORDS } from "../tokenize";
+import {
+  ACTIVE_USER_MEMORIES_L1_MAX_USERS,
+  ACTIVE_USER_MEMORIES_L1_TTL_MS,
+  getActiveUserMemoriesCacheSizeForTests,
+  invalidateActiveUserMemoriesCache,
+  loadActiveUserMemoriesWithEmbeddings,
+  type ActiveUserMemoryRow,
+} from "./active-memories-cache";
 import type { DomainScenario } from "./scenarios";
+
+export {
+  ACTIVE_USER_MEMORIES_L1_MAX_USERS,
+  ACTIVE_USER_MEMORIES_L1_TTL_MS,
+  getActiveUserMemoriesCacheSizeForTests,
+  invalidateActiveUserMemoriesCache,
+  loadActiveUserMemoriesWithEmbeddings,
+  type ActiveUserMemoryRow,
+};
+
+const RULE_MEMORY_CATEGORIES = new Set(["rule", "rules", "preference"]);
+const PITFALL_MEMORY_CATEGORIES = new Set(["pitfall", "rule", "architecture"]);
 
 const ENTITY_CANDIDATES = 200;
 const FILLER_EN = new Set(
@@ -128,27 +147,12 @@ export async function fetchScopedAndGeneralRules(
       generalRules = genLines.sort((a, b) => score(b, terms) - score(a, terms)).slice(0, 4);
     }
 
-    const ruleMems = await db
-      .select({
-        id: userMemories.id,
-        content: userMemories.content,
-        source: userMemories.source,
-        feedbackPos: userMemories.feedbackPos,
-        feedbackNeg: userMemories.feedbackNeg,
-        treePath: userMemories.treePath,
-        embedding: userMemories.embedding,
-      })
-      .from(userMemories)
-      .where(
-        and(
-          eq(userMemories.userId, user.id),
-          eq(userMemories.status, "active"),
-          eq(userMemories.isFolder, false),
-          inArray(userMemories.category, ["rule", "rules", "preference"]),
-        ),
-      )
-      .orderBy(desc(userMemories.updatedAt))
-      .limit(100);
+    const activeMems = await loadActiveUserMemoriesWithEmbeddings(db, user.id, {
+      includeEmbedding: Boolean(queryVector?.length),
+    });
+    const ruleMems = activeMems
+      .filter((m) => !m.category || RULE_MEMORY_CATEGORIES.has(m.category))
+      .slice(0, 100);
     if (ruleMems.length) {
       const existingNorm = new Set(
         [...scopedRules, ...generalRules].map((s) => s.replace(/[\s，,。.；;：:！!？?、\-*]+/g, "").toLowerCase()),
@@ -207,6 +211,23 @@ type GraphEntityResult = { name: string; type: string; summary: string; observat
 let graphEntityL1ByDb = new WeakMap<object, Map<string, { value: GraphEntityResult[]; expiresAt: number }>>();
 
 export function clearGraphEntityCacheForTests(): void {
+  graphEntityL1ByDb = new WeakMap();
+}
+
+export function invalidateGraphEntityCache(userId?: string, db?: Db): void {
+  if (db && typeof db === "object") {
+    const dbMap = graphEntityL1ByDb.get(db as unknown as object);
+    if (!dbMap) return;
+    if (!userId) {
+      dbMap.clear();
+      return;
+    }
+    const prefix = `${userId}:`;
+    for (const k of dbMap.keys()) {
+      if (k.startsWith(prefix)) dbMap.delete(k);
+    }
+    return;
+  }
   graphEntityL1ByDb = new WeakMap();
 }
 
@@ -500,37 +521,10 @@ export async function fetchPitfalls(
   const hasVec = Boolean(opts?.queryVector?.length);
   if (!terms.length && !hasVec) return out;
   try {
-    const baseCols = {
-      id: userMemories.id,
-      key: userMemories.key,
-      category: userMemories.category,
-      content: userMemories.content,
-      treePath: userMemories.treePath,
-      feedbackPos: userMemories.feedbackPos,
-      feedbackNeg: userMemories.feedbackNeg,
-    };
-    const allMems: Array<{
-      id: string;
-      key: string;
-      category: string;
-      content: string;
-      treePath: string | null;
-      feedbackPos: number | null;
-      feedbackNeg: number | null;
-      embedding?: unknown;
-    }> = await db
-      .select(hasVec ? { ...baseCols, embedding: userMemories.embedding } : baseCols)
-      .from(userMemories)
-      .where(
-        and(
-          eq(userMemories.userId, user.id),
-          eq(userMemories.status, "active"),
-          eq(userMemories.isFolder, false),
-          inArray(userMemories.category, ["pitfall", "rule", "architecture"]),
-        ),
-      )
-      .orderBy(desc(userMemories.updatedAt))
-      .limit(300);
+    const activeMems = await loadActiveUserMemoriesWithEmbeddings(db, user.id, {
+      includeEmbedding: hasVec,
+    });
+    const allMems = activeMems.filter((m) => !m.category || PITFALL_MEMORY_CATEGORIES.has(m.category));
     const texts = allMems.map((m) => `${m.key} ${m.treePath || ""} ${m.content}`.toLowerCase());
     const n = Math.max(texts.length, PITFALL_MIN_CORPUS);
     const weight = new Map<string, number>();
@@ -767,6 +761,7 @@ export async function recordOnlineGraphObservation(
       .insert(knowledgeObservations)
       .values({ id: randomUUID(), entityId: entity.id, content: cleanObs, observedAt: nowIso })
       .returning();
+    invalidateGraphEntityCache(userId, db);
     await cacheDeletePrefix(redis, `memory:resonance:${userId}`).catch((err) => {
       logServerDiagIfUnexpected("mindResonance.recordOnlineGraphObservation.bust", err);
     });

@@ -7,6 +7,13 @@ import type { AppEnv, Deps } from "../context";
 import { machines } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
 import { wsAlias } from "../services/device-dispatch";
+import {
+  captureMachineLookupSnapshot,
+  getCachedMachine,
+  isCacheableMachine,
+  machineScopedLookupKey,
+  setCachedMachine,
+} from "../services/device-cache";
 import { resolveMerged, type MachineRow } from "../services/device-merge";
 import { getCachedDeviceQuotas } from "../services/device-reports";
 import { normalizeDeviceName } from "../services/user-filter";
@@ -33,6 +40,12 @@ function isSpecificDevice(deviceId: string | null | undefined): deviceId is stri
 
 /** Exact machine match by collector token hash, UUID, or exact/platform-normalized hostname (never substring). */
 async function findMachine(deps: Deps, user: UserRow, deviceId: string): Promise<MachineRow | null> {
+  const scope = seesAll(user, deps.settings) ? "*" : user.id;
+  const cacheKey = machineScopedLookupKey(scope, deviceId);
+  const cached = getCachedMachine(deps.db, cacheKey);
+  if (cached) return cached;
+
+  const lookupSnap = captureMachineLookupSnapshot(deps.db, cacheKey);
   const baseName = normalizeDeviceName(deviceId);
   const nameCandidates = new Set<string>([deviceId]);
   if (baseName) {
@@ -57,6 +70,9 @@ async function findMachine(deps: Deps, user: UserRow, deviceId: string): Promise
     .limit(1);
   if (!row) return null;
   if (row.mergedInto) return (await resolveMerged(deps.db, row)) ?? row;
+  if (isCacheableMachine(row)) {
+    setCachedMachine(deps.db, cacheKey, row, lookupSnap);
+  }
   return row;
 }
 

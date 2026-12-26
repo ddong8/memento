@@ -38,6 +38,7 @@ import { callEmbeddingServer, isEmbeddingConfigured, resolveUserEmbeddingSetting
 import { findEntity } from "../services/entity-canon";
 import { touchRecalled } from "../services/guidance-service";
 import { renderMindResonanceMarkdown, senseResonance } from "../services/mind-resonance-service";
+import { invalidateActiveUserMemoriesCache } from "../services/mind-resonance/active-memories-cache";
 import { isRerankConfigured, resolveUserRerankSettings } from "../services/rerank";
 import { seesAll } from "../services/visibility";
 import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
@@ -73,6 +74,7 @@ const dreamBackfillBodySchema = z.object({
 });
 
 async function bustUserMemoryCache(deps: Deps, userId: string): Promise<void> {
+  invalidateActiveUserMemoriesCache(userId, deps.db);
   const redis = deps.redis();
   await Promise.allSettled([
     cacheDeletePrefix(redis, `memory:tree:${userId}:`),

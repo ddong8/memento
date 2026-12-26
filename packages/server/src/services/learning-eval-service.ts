@@ -13,6 +13,7 @@ import { callPlainChat } from "./ai-provider";
 import { GENERATED_PROMPT_SQL_RE, SUBAGENT_IMAGE_SQL_RE, SUBAGENT_PATH_REGEX } from "./dreaming-voice";
 import { guardStats } from "./guard-service";
 import { truncateAtSentenceBoundary } from "./guidance-service";
+import { invalidateActiveUserMemoriesCache } from "./mind-resonance/active-memories-cache";
 import { getPublishedProfile } from "./profile-read";
 import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
 
@@ -508,6 +509,7 @@ export async function remediateStubbornRules(
           .returning({ id: userMemories.id });
         memoryId = ins?.id ?? null;
       }
+      invalidateActiveUserMemoriesCache(user.id, db);
     } catch (diagErr) {
       logServerDiag("learning-eval-service.remediateStubbornRules.L509", diagErr);
     }

@@ -10,6 +10,7 @@ import { loadSettings, type Settings } from "../config";
 import { withoutNul, type Db } from "../db/client";
 import { knowledgeEntities, knowledgeObservations, users } from "../db/pulled/schema";
 import { callPlainChat, getAiProviders } from "./ai-provider";
+import { invalidateGraphEntityCache } from "./mind-resonance/retrieval";
 import { logServerDiagIfUnexpected } from "../diag-log";
 
 const COMPACTION_AGE_DAYS = loadSettings().compactionAgeDays;
@@ -121,6 +122,7 @@ export async function compactEntity(
     await tx.delete(knowledgeObservations).where(inArray(knowledgeObservations.id, oldIds));
     await tx.insert(knowledgeObservations).values(merged.map((m) => withoutNul({ id: randomUUID(), entityId: entity.id, ...m })));
   });
+  invalidateGraphEntityCache(entity.userId ?? undefined, db);
   return oldIds.length - merged.length;
 }
 
@@ -153,6 +155,7 @@ export async function compactStaleRelations(
     total += count;
     if (count < batchSize) break;
   }
+  if (total > 0) invalidateGraphEntityCache(undefined, db);
   return total;
 }
 

@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `10d4f3b4` · Updated: `2026-12-25`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `5858fc81` · Updated: `2026-12-26`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 408 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 446 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `24bcb2b0` (2026-12-25): chore(security,ci,server,web): 升级安全补丁依赖、强制启用完整CSP、切换高速macOS构建池并根治非嵌入文档滞留 (v1.0.270)
+- 最近改动 (Latest): `5858fc81` (2026-12-26): chore(k8s): upgrade filmkit studio to v5.11.8
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEPLOY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -30,9 +30,9 @@
 | 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L640-L719 |
 | 7. CI/CD Pipelines, Code Hotspots & Test Suites | L721-L773 |
 | 8. Development & Verification Commands | L775-L792 |
-| 9. Recent Architectural Evolutions | L794-L799 |
-| 10. Key Environment Variables & Configuration | L801-L813 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L815-L822 |
+| 9. Recent Architectural Evolutions | L794-L800 |
+| 10. Key Environment Variables & Configuration | L802-L814 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L816-L823 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -761,7 +761,7 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (19 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (20 commits)
 - [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (13 commits)
 - [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (13 commits)
 - [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (11 commits)
@@ -793,6 +793,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `5858fc81` (2026-12-26): chore(k8s): upgrade filmkit studio to v5.11.8
 - `24bcb2b0` (2026-12-25): chore(security,ci,server,web): 升级安全补丁依赖、强制启用完整CSP、切换高速macOS构建池并根治非嵌入文档滞留 (v1.0.270)
 - `510e07bc` (2026-12-25): fix(mobile,web): 就地锁定 viewport 防 React 19 水合删除节点报错 (iOS Build 56)
 - `4c13e8a6` (2026-12-25): fix(mobile,web): 根治手机端重复 viewport 覆盖与 WKWebView 异常放大裁切 (v1.0.269)

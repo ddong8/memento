@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `eefea035` · Updated: `2026-12-27`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `fb189127` · Updated: `2026-12-27`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 408 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 452 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `eefea035` (2026-12-27): deploy(filmkit): upgrade filmkit studio & theater to v5.12.0
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-DEVICE`, `R-SESSION-TIMELINE`, `R-TITLE-CONSISTENT`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-INJECTED-NOT-USER`, `R-MEMORY-NO-STALE-FACT`, `R-DEVICE-LIVE-STATUS`
+- 最近改动 (Latest): `fb189127` (2026-12-27): feat(mobile,web): 优化移动端前后台切换体验并彻底修复流式输出自动跟滚 (v1.0.273)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ISLAND-CLEANUP`, `R-REPLY-VISIBLE`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L775-L792 |
 | 9. Recent Architectural Evolutions | L794-L801 |
 | 10. Key Environment Variables & Configuration | L803-L815 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L817-L824 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L817-L825 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -763,13 +763,13 @@ flowchart TD
 
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (22 commits)
 - [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (10 commits)
-- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (10 commits)
-- [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (8 commits)
+- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (9 commits)
+- [`apps/mobile/src/app/index.tsx`](apps/mobile/src/app/index.tsx) (8 commits)
 - [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (8 commits)
-- [`apps/mobile/src/app/index.tsx`](apps/mobile/src/app/index.tsx) (7 commits)
 - [`apps/mobile/test/injected-helpers.test.ts`](apps/mobile/test/injected-helpers.test.ts) (7 commits)
+- [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (7 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (6 commits)
-- [`apps/desktop/test/native-shell-ui.test.ts`](apps/desktop/test/native-shell-ui.test.ts) (6 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (6 commits)
 - [`apps/web/src/components/layout/AuthenticatedAppShell.tsx`](apps/web/src/components/layout/AuthenticatedAppShell.tsx) (6 commits)
 
 ## 8. Development & Verification Commands
@@ -793,12 +793,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `fb189127` (2026-12-27): feat(mobile,web): 优化移动端前后台切换体验并彻底修复流式输出自动跟滚 (v1.0.273)
 - `eefea035` (2026-12-27): deploy(filmkit): upgrade filmkit studio & theater to v5.12.0
 - `fcf5c30d` (2026-12-26): perf(server,web,desktop): 后端热路径缓存提速、四大核心文件模块化拆瘦与全依赖安全告警清零 (v1.0.272)
 - `be45bf1a` (2026-12-26): fix(web,i18n): 修复悬停预加载懒词典未通知 Provider 导致演播台等页面文字空白并补齐 Proxy 自动补载 (v1.0.271)
 - `aff4aa7f` (2026-12-26): chore(k8s): upgrade filmkit studio to v5.11.10 with Cloudflare R2 CDN
 - `c201fce4` (2026-12-26): chore(k8s): upgrade filmkit studio to v5.11.9
-- `5858fc81` (2026-12-26): chore(k8s): upgrade filmkit studio to v5.11.8
 
 ## 10. Key Environment Variables & Configuration
 
@@ -821,6 +821,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `fb189127` feat(mobile,web): 优化移动端前后台切换体验并彻底修复流式输出自动跟滚 (v1.0.273) → `R-ISLAND-CLEANUP`, `R-REPLY-VISIBLE`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`, `R-CLIENT-HARDENING-20261209`, `R-ASK-ESC-NO-STOP`
 - `fcf5c30d` perf(server,web,desktop): 后端热路径缓存提速、四大核心文件模块化拆瘦与全依赖安全告警清零 (v1.0.272) → `T-DEVICE`, `R-SESSION-TIMELINE`, `R-TITLE-CONSISTENT`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-INJECTED-NOT-USER`, `R-MEMORY-NO-STALE-FACT`, `R-DEVICE-LIVE-STATUS`, `R-ALL-TYPESCRIPT`, `R-SELF-EVOLVE`, `R-STANDALONE-DISCOVERY-SYNC`, `S-CONV-TITLE`
 
 ---

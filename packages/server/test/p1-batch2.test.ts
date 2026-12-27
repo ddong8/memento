@@ -140,38 +140,39 @@ describe.skipIf(!TEST_DB)("P1 batch 2 routes (against Postgres)", () => {
       fileSizeBytes: 42, metadata: {}, visibility: "private", needsReview: false,
       embeddingStatus: "done", embeddingAttempts: 0, knowledgeStatus: "done", knowledgeAttempts: 0,
     });
+    const testDate = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
     await db.insert(conversationMessages).values([
-      { documentId: dId, lineNumber: 1, role: "user", content: "帮我测试日报接口", metadata: {}, timestamp: "2026-11-27 04:00:00+00" },
-      { documentId: dId, lineNumber: 2, role: "assistant", content: "好的，已完成测试", metadata: {}, timestamp: "2026-11-27 04:05:00+00" },
+      { documentId: dId, lineNumber: 1, role: "user", content: "帮我测试日报接口", metadata: {}, timestamp: `${testDate} 04:00:00+00` },
+      { documentId: dId, lineNumber: 2, role: "assistant", content: "好的，已完成测试", metadata: {}, timestamp: `${testDate} 04:05:00+00` },
     ]);
     await db.insert(dailySummaries).values({
-      id: crypto.randomUUID(), userId: u.id, summaryDate: "2026-11-27", toolId: null,
-      title: "AI 日报 - 2026-11-27", summary: "今日完成迁移",
+      id: crypto.randomUUID(), userId: u.id, summaryDate: testDate, toolId: null,
+      title: `AI 日报 - ${testDate}`, summary: "今日完成迁移",
     });
 
     // Daily endpoints
     const dates = (await (await app.request("/api/daily?days=30&tz_offset=-480", { headers: auth })).json()) as { date: string; message_count: number }[];
-    expect(dates).toMatchObject([{ date: "2026-11-27", message_count: 2 }]);
+    expect(dates).toMatchObject([{ date: testDate, message_count: 2 }]);
 
-    const dayDetail = (await (await app.request("/api/daily/2026-11-27?tz_offset=-480", { headers: auth })).json()) as { total_messages: number; summaries: { title: string }[] };
+    const dayDetail = (await (await app.request(`/api/daily/${testDate}?tz_offset=-480`, { headers: auth })).json()) as { total_messages: number; summaries: { title: string }[] };
     expect(dayDetail.total_messages).toBe(2);
     expect(dayDetail.summaries).toHaveLength(1);
 
-    const dayMsgs = (await (await app.request("/api/daily/2026-11-27/messages?tz_offset=-480", { headers: auth })).json()) as { total: number; messages: { role: string }[] };
+    const dayMsgs = (await (await app.request(`/api/daily/${testDate}/messages?tz_offset=-480`, { headers: auth })).json()) as { total: number; messages: { role: string }[] };
     expect(dayMsgs.total).toBe(2);
 
-    const daySum = await app.request("/api/daily/2026-11-27/summary", { headers: auth });
+    const daySum = await app.request(`/api/daily/${testDate}/summary`, { headers: auth });
     expect(daySum.status).toBe(200);
 
     // Life rhythm record + get + clear
     const rec = await app.request(
       "/api/life/rhythm",
-      json({ log_date: "2026-11-27", wakeup_time: "07:30", bedtime: "23:30", app_usages: [{ name: "Cursor", minutes: 120 }, { name: "抖音", minutes: 30 }] }, auth),
+      json({ log_date: testDate, wakeup_time: "07:30", bedtime: "23:30", app_usages: [{ name: "Cursor", minutes: 120 }, { name: "抖音", minutes: 30 }] }, auth),
     );
     expect(rec.status).toBe(200);
     expect(await rec.json()).toMatchObject({ total_screen_minutes: 150, productive_minutes: 120, distraction_minutes: 30 });
 
-    const clr = await app.request("/api/life/rhythm?log_date=2026-11-27", { method: "DELETE", headers: auth });
+    const clr = await app.request(`/api/life/rhythm?log_date=${testDate}`, { method: "DELETE", headers: auth });
     expect(await clr.json()).toEqual({ status: "ok", deleted_count: 1 });
 
     // Data export -> ZIP inspect -> import into a fresh account + zip rejection test

@@ -12,6 +12,7 @@ import { HttpError, normalizeUuid, parseJsonObject, queryInt } from "../http";
 import { pgToIso } from "../pytime";
 import { cluster } from "../services/cluster";
 import { acceptTopic, correctionStats, ProfileFull, topicOut } from "../services/correction-service";
+import { invalidateMachineLookupCache } from "../services/device-cache";
 import {
   applyRetrievalTuning,
   buildSet,
@@ -438,5 +439,6 @@ learningRoutes.post("/guard/status", async (c) => {
   const machine = await collectorMachine(deps.db, user, deviceId);
   const nextStatus = mergeGuardStatus(machine.profileStatus, body.results);
   await deps.db.update(machines).set({ profileStatus: nextStatus }).where(eq(machines.id, machine.id));
+  invalidateMachineLookupCache(deps.db, machine.id);
   return c.json({ status: "ok" });
 });

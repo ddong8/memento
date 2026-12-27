@@ -1,5 +1,5 @@
 // /api/dashboard: aggregated overview for the home page (server/server/api/dashboard.py).
-import { and, count, countDistinct, desc, eq, gte, inArray, isNull, sql, type SQL } from "drizzle-orm";
+import { and, count, countDistinct, desc, eq, gte, inArray, sql, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { currentUser } from "../auth/current-user";
@@ -9,6 +9,7 @@ import { conversationMessages, documents, machines, projects, tools } from "../d
 import { queryInt } from "../http";
 import { pgToIso } from "../pytime";
 import { dashboardKey } from "../services/cache-keys";
+import { listActiveMachinesCached } from "../services/device-cache";
 import { machineFilter, userMachineIds } from "../services/visibility";
 
 export const dashboardRoutes = new Hono<AppEnv>();
@@ -84,12 +85,12 @@ dashboardRoutes.get("/", async (c) => {
       .orderBy(sql.raw("day")),
     mids !== null && mids.length === 0
       ? Promise.resolve([])
-      : db
-          .select()
-          .from(machines)
-          .where(and(isNull(machines.mergedInto), eq(machines.isArchived, false), mids !== null ? inArray(machines.id, mids) : undefined))
-          .orderBy(machines.name)
-          .limit(10),
+      : listActiveMachinesCached(db).then((rows) => {
+          const idSet = mids !== null ? new Set(mids) : null;
+          return (idSet ? rows.filter((m) => idSet.has(m.id)) : rows)
+            .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+            .slice(0, 10);
+        }),
     db
       .select({
         totalDocs: count(),

@@ -21,12 +21,12 @@ import {
   getProjectDetailData,
   listUserProjectsData,
 } from "../services/project-overview";
-import { getProjectConversationsData, getProjectTimelineData } from "../services/project-timeline";
+import { getProjectConversationsData, getProjectTimelineData, invalidateProjectConvL1 } from "../services/project-timeline";
 import { seesAll, userMachineIds } from "../services/visibility";
 import { matchesEtag } from "../utils/common";
 import { logServerDiagIfUnexpected } from "../diag-log";
 
-export { businessBlueprintFields, getProjectConversationsData };
+export { businessBlueprintFields, getProjectConversationsData, invalidateProjectConvL1 };
 
 export const projectRoutes = new Hono<AppEnv>();
 
@@ -53,7 +53,8 @@ function respondWithCachedEtag(c: Context<AppEnv>, payload: unknown): Response {
   return c.json(payload);
 }
 
-async function bustProjectCache(deps: Deps, projectId?: string | null, userId?: string | null): Promise<void> {
+export async function bustProjectCache(deps: Deps, projectId?: string | null, userId?: string | null): Promise<void> {
+  invalidateProjectConvL1(projectId, userId, deps.db);
   const redis = deps.redis();
   try {
     const prefixes = projectInvalidationPrefixes(userId, projectId, { includeBlueprint: Boolean(projectId) });

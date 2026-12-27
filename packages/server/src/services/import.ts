@@ -32,6 +32,7 @@ import {
   users,
 } from "../db/pulled/schema";
 import { replaceConversationTurnsTx, resetAskTurnsBackfillCache, TURNS_STORAGE_TABLE } from "./ask-store";
+import { invalidateMachineLookupCache } from "./device-cache";
 import { tokenizeForIndex } from "./tokenize";
 import { invalidateUserMachineIdsCache } from "./visibility";
 
@@ -856,7 +857,10 @@ export async function runImport(db: Db, user: UserRow, zipBytes: Uint8Array): Pr
     }
   });
   if ((counts.user_settings ?? 0) > 0) invalidateUserCache(user.id);
-  if ((counts.machines ?? 0) > 0) invalidateUserMachineIdsCache(user.id);
+  if ((counts.machines ?? 0) > 0) {
+    invalidateUserMachineIdsCache(user.id);
+    invalidateMachineLookupCache(db);
+  }
 
   return { machine_id: fallbackMachineId, counts, warnings };
 }

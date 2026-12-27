@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `759c65eb` · Updated: `2026-12-27`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `c360eae0` · Updated: `2026-12-27`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,10 +13,10 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 408 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 452 个测试文件
+- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 408 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 457 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `fa22826c` (2026-12-27): test(server): 将 p1-batch2 日报测试日期改为相对昨天以消除 30 天滚动窗口边界失效
+- 最近改动 (Latest): `c360eae0` (2026-12-27): chore(filmkit): upgrade studio image to v5.12.1 (H3 realism/motion LoRAs & title dedup)
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ISLAND-CLEANUP`, `R-REPLY-VISIBLE`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -520,7 +520,7 @@ flowchart TD
 | `conversation-parser` | [`packages/server/src/services/conversation-parser.ts`](packages/server/src/services/conversation-parser.ts) | Unified conversation parser for Claude Code, WorkBuddy, Codex, OpenClaw, Antigravity, Cursor, Hermes |
 | `correction-service` | [`packages/server/src/services/correction-service.ts`](packages/server/src/services/correction-service.ts) | Learn from user corrections & measure repeat-correction rate (server/server/services/correction_service.py). |
 | `detach` | [`packages/server/src/services/detach.ts`](packages/server/src/services/detach.ts) | Abort reason for "stop following, keep the work going" (Python's ask_runs.keeps_device_tasks). |
-| `device-cache` | [`packages/server/src/services/device-cache.ts`](packages/server/src/services/device-cache.ts) | Bounded per-Db L1 cache for active, unmerged machine lookups (device-service, quotas, devices). |
+| `device-cache` | [`packages/server/src/services/device-cache.ts`](packages/server/src/services/device-cache.ts) | Bounded per-Db L1 cache for active, unmerged machine lookups & active list (device-service, quotas, devices). |
 | `device-commands` | [`packages/server/src/services/device-commands.ts`](packages/server/src/services/device-commands.ts) | Redis-backed command queue for collectors (server/server/services/device_commands.py). |
 | `device-dirs` | [`packages/server/src/services/device-dirs.ts`](packages/server/src/services/device-dirs.ts) | Remote directory browsing & folder creation on online devices: |
 | `device-dispatch` | [`packages/server/src/services/device-dispatch.ts`](packages/server/src/services/device-dispatch.ts) | Handing a device_tasks row to its device over WebSocket (server/server/services/device_dispatch.py). |
@@ -606,15 +606,21 @@ flowchart TD
 | :--- | :--- |
 | `memory_search` | Hybrid semantic + full-text search across past conversations, decisions, and knowledge. |
 | `memory_recall` | List recent memories by category, project, or specific date. |
-| `memory_context` | Get project meta, code blueprint summary, curated docs, and doc IDs (use memory_open/memory_conversa |
-| `memory_blueprint` | Fetch a project blueprint (code + business + curated docs + graph) or |
 | `memory_store` | Save an observation, decision, or fact to long-term memory. |
-| `daily_summary` | Get daily activity summary for a date (default today). |
 | `memory_open` | Read a document by ID with optional character pagination. |
 | `memory_conversation` | Read conversation messages by doc ID with pagination and optional thinking blocks. |
 | `memory_graph` | Inspect a knowledge-graph entity: summary, observations, and relations. |
 | `memory_core` | Get consolidated core memory (MEMORY.md); omits pitfalls unless category= |
+| `memory_context` | Get project meta, code blueprint summary, curated docs, and doc IDs (use memory_open/memory_conversa |
+| `memory_blueprint` | Fetch a project blueprint (code + business + curated docs + graph) or |
+| `daily_summary` | Get daily activity summary for a date (default today). |
 | `memory_project_map` | List all tracked projects with primary tool and document count. |
+| `task_start` | Launch a coding agent or shell command on a device; returns task ID immediately for task_status/task |
+| `task_status` | Check a task |
+| `task_wait_all` | Wait for parallel tasks until any asks a question, mode ( |
+| `task_list` | List recent or running agent/shell tasks across devices. |
+| `task_reply` | Answer a task |
+| `task_stop` | Stop a running task and its delegated child tasks. |
 | `mind_resonance` | 心领神会: align with the user |
 | `memory_check_rule` | Pre-flight check of user iron rules, past pitfalls, and skills before deploy/release/migration/data  |
 | `memory_pitfall` | Record a root-caused and fixed project/service pitfall so Memento warns next time. |
@@ -624,12 +630,6 @@ flowchart TD
 | `todo_update` | Close or edit a todo by full ID or 8-char prefix. |
 | `device_list` | List user devices with online status, ACP agents, and live model quotas. |
 | `device_logs` | Fetch a device |
-| `task_start` | Launch a coding agent or shell command on a device; returns task ID immediately for task_status/task |
-| `task_status` | Check a task |
-| `task_wait_all` | Wait for parallel tasks until any asks a question, mode ( |
-| `task_list` | List recent or running agent/shell tasks across devices. |
-| `task_reply` | Answer a task |
-| `task_stop` | Stop a running task and its delegated child tasks. |
 | `plan_create` | Create a quota-aware multi-agent collaborative plan (DAG) across devices. |
 | `plan_status` | Inspect a collaborative plan |
 
@@ -677,6 +677,15 @@ flowchart TD
 
 | Schema Name | Type | Source File | Core Fields |
 | :--- | :--- | :--- | :--- |
+| `EmbeddedHealthSnapshot` | TS Interface | [`apps/desktop/src/embedded-server/types.ts`](apps/desktop/src/embedded-server/types.ts) | `state`, `lastError`, `crashedRole`, `restartExhausted`, `pgRestartAttempts`, `webRestartAttempts` |
+| `EmbeddedServerConfig` | TS Interface | [`apps/desktop/src/embedded-server/types.ts`](apps/desktop/src/embedded-server/types.ts) | `bundleDir`, `dataDir`, `port`, `requireWeb`, `spawnServer`, `runFileFn` |
+| `EmbeddedProcessHandle` | TS Interface | [`apps/desktop/src/embedded-server/types.ts`](apps/desktop/src/embedded-server/types.ts) | `kill`, `forceKill`, `onExit` |
+| `EmbeddedStatus` | TS Interface | [`apps/desktop/src/embedded-server/types.ts`](apps/desktop/src/embedded-server/types.ts) | `available`, `hasEmbeddedPg`, `hasEmbeddedWeb`, `hasExternalPg`, `installed`, `running` |
+| `EmbeddedStartResult` | TS Interface | [`apps/desktop/src/embedded-server/types.ts`](apps/desktop/src/embedded-server/types.ts) | `ok`, `url`, `error` |
+| `MigrationOptions` | TS Interface | [`apps/desktop/src/embedded-server/types.ts`](apps/desktop/src/embedded-server/types.ts) | `fromUrl`, `fromToken`, `toUrl`, `toToken`, `backupDir`, `onProgress` |
+| `MigrationResult` | TS Interface | [`apps/desktop/src/embedded-server/types.ts`](apps/desktop/src/embedded-server/types.ts) | `ok`, `backupPath`, `counts`, `warnings`, `error` |
+| `ManagedChildSpec` | TS Interface | [`apps/desktop/src/embedded-server/types.ts`](apps/desktop/src/embedded-server/types.ts) | `role`, `entry`, `env`, `cwd`, `onLog` |
+| `ManagedChildRecord` | TS Interface | [`apps/desktop/src/embedded-server/types.ts`](apps/desktop/src/embedded-server/types.ts) | `handle`, `exited`, `exitPromise`, `intentionalStop` |
 | `GpuFallbackState` | TS Interface | [`apps/desktop/src/renderer-recovery/types.ts`](apps/desktop/src/renderer-recovery/types.ts) | `disableHardwareAcceleration`, `stabilityMode`, `appVersion`, `updatedAt`, `recentCrashTimestamps`, `recentRendererCrashTimestamps` |
 | `GpuCrashRecordResult` | TS Interface | [`apps/desktop/src/renderer-recovery/types.ts`](apps/desktop/src/renderer-recovery/types.ts) | `crashCount`, `fallbackEnabled`, `stabilityMode`, `newlyEnabled`, `persisted` |
 | `RendererCrashRecordResult` | TS Interface | [`apps/desktop/src/renderer-recovery/types.ts`](apps/desktop/src/renderer-recovery/types.ts) | `crashCount`, `stabilityMode`, `softwareFallback`, `upgraded`, `persisted` |
@@ -693,15 +702,6 @@ flowchart TD
 | `HistoryDrawerProps` | TS Interface | [`apps/web/src/components/ask/history/types.ts`](apps/web/src/components/ask/history/types.ts) | `open`, `onClose`, `conversations`, `activeConversationId`, `selectedDevice`, `devices` |
 | `ConversationGroup` | TS Interface | [`apps/web/src/components/ask/history/types.ts`](apps/web/src/components/ask/history/types.ts) | `id`, `title`, `items` |
 | `VirtualHistoryLayout` | TS Interface | [`apps/web/src/components/ask/history/types.ts`](apps/web/src/components/ask/history/types.ts) | `rows`, `totalHeight` |
-| `SynapsePulse` | TS Interface | [`apps/web/src/components/persona/avatar3d/types.ts`](apps/web/src/components/persona/avatar3d/types.ts) | `text`, `dimension`, `complianceStatus`, `timestamp` |
-| `PersonaRuleStats` | TS Interface | [`apps/web/src/components/persona/avatar3d/types.ts`](apps/web/src/components/persona/avatar3d/types.ts) | `ironLaws`, `communication`, `tech`, `execution`, `project` |
-| `DigitalTwinAvatar3DProps` | TS Interface | [`apps/web/src/components/persona/avatar3d/types.ts`](apps/web/src/components/persona/avatar3d/types.ts) | `activeDimension`, `onSelectDimension`, `activeSynapse`, `evolutionLevel`, `evolutionExp`, `evolutionStage` |
-| `BonePose` | TS Interface | [`apps/web/src/components/persona/avatar3d/types.ts`](apps/web/src/components/persona/avatar3d/types.ts) | `head` |
-| `CachedAvatarModel` | TS Interface | [`apps/web/src/components/persona/avatar3d/types.ts`](apps/web/src/components/persona/avatar3d/types.ts) | `scene`, `animations` |
-| `StageMutableState` | TS Interface | [`apps/web/src/components/persona/avatar3d/types.ts`](apps/web/src/components/persona/avatar3d/types.ts) | `isPaused`, `isPanelCollapsed`, `isRotating`, `activeDimension`, `isIntercept`, `pulseIntensity` |
-| `CachedPersonaData` | TS Interface | [`apps/web/src/components/persona-page/types.ts`](apps/web/src/components/persona-page/types.ts) | `state`, `pending`, `dailyHistory`, `avatarSettings`, `userBlueprint` |
-| `PersonaSandboxResult` | TS Interface | [`apps/web/src/components/persona-page/types.ts`](apps/web/src/components/persona-page/types.ts) | `reply`, `triggered_dimension`, `triggered_rule`, `compliance_status`, `latency_ms`, `prompt` |
-| `PersonaRuleStats` | TS Interface | [`apps/web/src/components/persona-page/types.ts`](apps/web/src/components/persona-page/types.ts) | `ironLaws`, `communication`, `tech`, `execution`, `project` |
 
 ### CLI Binaries & Automation Entrypoints
 
@@ -748,29 +748,29 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 154 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
-| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 132 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 104 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
-| apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 23 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `file-share.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 155 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
+| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 133 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 105 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
+| apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 24 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server-modular-20261228.test.ts`, `embedded-server.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 14 | `capstone-infra-release-20261225.test.ts`, `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts` |
 | apps/web/e2e (vitest / jest) | [`apps/web/e2e`](apps/web/e2e) | 9 | `ask-streaming-virtualization.spec.ts`, `auth-lifecycle.spec.ts`, `embedded-lifecycle.spec.ts`, `memory-and-quota.spec.ts`, `mobile-viewport-overflow.spec.ts` |
-| packages/mcp/test (vitest / jest) | [`packages/mcp/test`](packages/mcp/test) | 7 | `diag-log.test.ts`, `hardening.test.ts`, `perf-and-resilience.test.ts`, `remote-and-tools.test.ts`, `server.test.ts` |
+| packages/mcp/test (vitest / jest) | [`packages/mcp/test`](packages/mcp/test) | 8 | `diag-log.test.ts`, `hardening.test.ts`, `mcp-modular-20261228.test.ts`, `perf-and-resilience.test.ts`, `remote-and-tools.test.ts` |
 | packages/core/test (vitest / jest) | [`packages/core/test`](packages/core/test) | 4 | `ask-stream.test.ts`, `contracts.test.ts`, `diag-log.test.ts`, `task-events.test.ts` |
 | scripts/test (node --test) | [`scripts/test`](scripts/test) | 4 | `deploy-bump.test.mts`, `installer.test.mts`, `release-metadata.test.mts`, `upnp-map.test.mts` |
 | embedding (pytest) | [`embedding`](embedding) | 1 | `test_embedding_server.py` |
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (21 commits)
-- [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (10 commits)
-- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (9 commits)
-- [`apps/mobile/src/app/index.tsx`](apps/mobile/src/app/index.tsx) (8 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (22 commits)
+- [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (9 commits)
+- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (8 commits)
 - [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (8 commits)
+- [`apps/mobile/src/app/index.tsx`](apps/mobile/src/app/index.tsx) (7 commits)
 - [`apps/mobile/test/injected-helpers.test.ts`](apps/mobile/test/injected-helpers.test.ts) (7 commits)
-- [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (7 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (6 commits)
+- [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (6 commits)
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (6 commits)
-- [`apps/web/src/components/layout/AuthenticatedAppShell.tsx`](apps/web/src/components/layout/AuthenticatedAppShell.tsx) (6 commits)
+- [`apps/web/src/components/layout/AuthenticatedAppShell.tsx`](apps/web/src/components/layout/AuthenticatedAppShell.tsx) (5 commits)
 
 ## 8. Development & Verification Commands
 
@@ -793,12 +793,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `c360eae0` (2026-12-27): chore(filmkit): upgrade studio image to v5.12.1 (H3 realism/motion LoRAs & title dedup)
 - `fa22826c` (2026-12-27): test(server): 将 p1-batch2 日报测试日期改为相对昨天以消除 30 天滚动窗口边界失效
 - `fb189127` (2026-12-27): feat(mobile,web): 优化移动端前后台切换体验并彻底修复流式输出自动跟滚 (v1.0.273)
 - `eefea035` (2026-12-27): deploy(filmkit): upgrade filmkit studio & theater to v5.12.0
 - `fcf5c30d` (2026-12-26): perf(server,web,desktop): 后端热路径缓存提速、四大核心文件模块化拆瘦与全依赖安全告警清零 (v1.0.272)
 - `be45bf1a` (2026-12-26): fix(web,i18n): 修复悬停预加载懒词典未通知 Provider 导致演播台等页面文字空白并补齐 Proxy 自动补载 (v1.0.271)
-- `aff4aa7f` (2026-12-26): chore(k8s): upgrade filmkit studio to v5.11.10 with Cloudflare R2 CDN
 
 ## 10. Key Environment Variables & Configuration
 

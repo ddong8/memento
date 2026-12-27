@@ -1,7 +1,7 @@
 {
   "name": "@memento/desktop",
   "productName": "Memento",
-  "version": "1.0.273",
+  "version": "1.0.274",
   "private": true,
   "description": "Memento: the web app in a window, with the local daemon, tray and auto-update",
   "author": "Memento",

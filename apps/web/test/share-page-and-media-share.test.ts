@@ -262,9 +262,11 @@ describe("public share page editorial helpers & cross-platform media sharing", (
       await act(async () => {
         root.render(React.createElement(SharedPageClient, { token }));
       });
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 20));
-      });
+      for (let i = 0; i < 50 && !host.textContent?.includes("spec.pdf"); i += 1) {
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 20));
+        });
+      }
 
       expect(host.innerHTML).not.toContain("text-amber-300");
       expect(host.innerHTML).not.toContain("bg-[var(--aurora-primary-grad)]");

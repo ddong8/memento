@@ -1,5 +1,5 @@
 // Proactive agent settings, morning brief & evening reflection helpers (server/server/services/pulse_service.py).
-import { and, count, countDistinct, eq, gte, inArray, isNull, lt, ne, notLike, sql, type SQL } from "drizzle-orm";
+import { and, count, countDistinct, eq, gte, inArray, lt, ne, notLike, sql, type SQL } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
 import type { UserRow } from "../auth/current-user";
@@ -10,11 +10,11 @@ import {
   correctionEvents,
   correctionTopics,
   documents,
-  machines,
   todos,
   userMemories,
 } from "../db/pulled/schema";
 import { callPlainChat } from "./ai-provider";
+import { listActiveMachinesCached } from "./device-cache";
 import { notifyUser } from "./notify";
 import { userMachineIds } from "./visibility";
 
@@ -92,10 +92,7 @@ export async function sendMorningBrief(
     .orderBy(sql`${todos.dueAt} ASC NULLS LAST`)
     .limit(5);
 
-  const activeMachines = await deps.db
-    .select()
-    .from(machines)
-    .where(and(eq(machines.userId, user.id), isNull(machines.mergedInto), ne(machines.isArchived, true)));
+  const activeMachines = (await listActiveMachinesCached(deps.db)).filter((m) => m.userId === user.id);
 
   const nowMs = Date.now();
   const onlineCount = activeMachines.filter((m) => {

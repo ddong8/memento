@@ -33,6 +33,7 @@ import { pgToIso } from "../pytime";
 import { loadAllUserConversationTurns } from "../services/ask-store";
 import { askRuns } from "../services/ask-runs";
 import { cluster } from "../services/cluster";
+import { invalidateMachineLookupCache } from "../services/device-cache";
 import { formatPrometheusMetrics, metrics, queryMetricsHistory } from "../services/metrics";
 import { wsManager } from "../services/ws-manager";
 import { cleanupConversationMedia } from "../services/storage";
@@ -355,6 +356,7 @@ adminRoutes.delete("/users/:user_id", async (c) => {
 
   noteTokenVersionBump(uid, deleted.tokenVersion + 1);
   invalidateUserMachineIdsCache(uid);
+  if (deleted.machinesDeleted > 0) invalidateMachineLookupCache(db);
 
   if (deleted.userConvTurns.length) {
     void Promise.allSettled(deleted.userConvTurns.map((turns) => cleanupConversationMedia(settings, turns, uid, { db }))).catch((diagErr) => { logServerDiagIfUnexpected("admin.top.L347", diagErr); });

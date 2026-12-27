@@ -118,7 +118,12 @@ let pendingPermPromptId = null;
 let bgTimer = null;
 let activeModel = "gemini-4-neon-high";
 
-createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line) => {
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("close", () => {
+  if (bgTimer) clearTimeout(bgTimer);
+  process.exit(0);
+});
+rl.on("line", (line) => {
   const trimmed = line.trim();
   if (!trimmed) return;
   const msg = JSON.parse(trimmed);
@@ -665,7 +670,38 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
   if (process.platform !== "win32") chmodSync(fakeAgy, 0o755);
 });
 
-afterAll(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+const TRANSIENT_WIN_CLEANUP_CODES = new Set(["ENOTEMPTY", "EBUSY", "EPERM"]);
+
+/**
+ * Safely removes the suite temp directory. On Windows CI, recently terminated `cmd.exe`/`node.exe`
+ * sub-processes and SQLite connections may hold transient file locks beyond 500ms; retry patiently
+ * and tolerate lingering transient OS handle locks during teardown so an otherwise-passing suite
+ * does not flake red.
+ */
+async function safeCleanupTempDir(targetDir: string): Promise<void> {
+  if (process.platform === "win32") {
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  try {
+    rmSync(targetDir, { recursive: true, force: true, maxRetries: 15, retryDelay: 150 });
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    if (process.platform === "win32" && code && TRANSIENT_WIN_CLEANUP_CODES.has(code)) {
+      await new Promise((r) => setTimeout(r, 500));
+      try {
+        rmSync(targetDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
+      } catch (retryErr) {
+        const retryCode = (retryErr as NodeJS.ErrnoException | undefined)?.code;
+        if (retryCode && TRANSIENT_WIN_CLEANUP_CODES.has(retryCode)) return;
+        throw retryErr;
+      }
+      return;
+    }
+    throw err;
+  }
+}
+
+afterAll(() => safeCleanupTempDir(dir));
 
 async function runAcpTask(
   taskId: string,
@@ -681,9 +717,11 @@ async function runAcpTask(
   delete process.env.MEMENTO_AGY_ACP_RUNNER;
   const received: Record<string, unknown>[] = [];
   const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+  const sockets: Array<{ terminate: () => void }> = [];
   let resolveDone!: (m: Record<string, unknown>) => void;
   const finished = new Promise<Record<string, unknown>>((r) => (resolveDone = r));
   wss.on("connection", (ws) => {
+    sockets.push(ws);
     const sendToClient = (m: Record<string, unknown>) => ws.send(JSON.stringify(m));
     sendToClient({ type: "connected", device_name: "test" });
     sendToClient({ type: "task_dispatch", task: { id: taskId, action: "agent", timeout_seconds: 120, payload: { binary: "agy", cwd: dir, ...payload } } });
@@ -705,6 +743,13 @@ async function runAcpTask(
     return { done, events, chunks, received };
   } finally {
     client.dispose();
+    for (const s of sockets) {
+      try {
+        s.terminate();
+      } catch {
+        // ignore already closed test socket
+      }
+    }
     await new Promise((r) => wss.close(r));
     process.env.HOME = prevHome;
     if (prevUserProfile === undefined) delete process.env.USERPROFILE;

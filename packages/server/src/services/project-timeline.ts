@@ -6,6 +6,7 @@ import { and, asc, count, desc, eq, ilike, inArray, isNull, lte, or, sql, type S
 import type { UserRow } from "../auth/current-user";
 import { cacheGet, cacheSet, getLocalKeyEpochToken } from "../cache";
 import type { Deps } from "../context";
+import type { Db } from "../db/client";
 import { conversationMessages, documents, projects, tools } from "../db/pulled/schema";
 import { HttpError } from "../http";
 import { pgToIso } from "../pytime";
@@ -300,12 +301,170 @@ export interface ProjectConversationsOptions {
 }
 
 export const PROJECT_CONV_L1_TTL_SEC = 15;
+export const PROJECT_CONV_L1_TTL_MS = PROJECT_CONV_L1_TTL_SEC * 1000;
+export const PROJECT_CONV_L1_MAX = 128;
 export const PROJECT_CONV_REDIS_TTL_SEC = 60;
 
-const projectConvInflight = new Map<string, Promise<unknown>>();
+const PROJECT_CONV_EPOCH_MAX = 4096;
+
+interface ProjectConvL1Entry {
+  value: unknown;
+  expiresAt: number;
+  cacheEpochToken: string;
+  globalEpoch: number;
+  userEpoch: number;
+  projectEpoch: number;
+}
+
+interface ProjectConvEpochSnapshot {
+  cacheEpochToken: string;
+  globalEpoch: number;
+  userEpoch: number;
+  projectEpoch: number;
+}
+
+const projectConvInflightByDb = new WeakMap<object, Map<string, Promise<unknown>>>();
+const projectConvL1ByDb = new WeakMap<object, Map<string, ProjectConvL1Entry>>();
+const projectConvUserEpochs = new Map<string, number>();
+const projectConvProjectEpochs = new Map<string, number>();
+let projectConvGlobalEpoch = 0;
+
+function bumpBoundedEpoch(map: Map<string, number>, key: string): void {
+  if (!key) return;
+  const prev = map.get(key) ?? 0;
+  map.delete(key);
+  map.set(key, prev + 1);
+  while (map.size > PROJECT_CONV_EPOCH_MAX) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+/**
+ * Tight per-document message fetch cap for preview mode (`maxMessagesPerSession > 0`).
+ * Leaves headroom for a handful of agent-injected rows stripped in Node while cutting
+ * over-fetch on small previews (e.g. max=5 drops from 51 rows down to 14 rows per doc).
+ */
+export function computeProjectConvPerDocCap(maxMessagesPerSession: number): number {
+  if (!Number.isFinite(maxMessagesPerSession) || maxMessagesPerSession <= 0) return 0;
+  return Math.min(Math.max(maxMessagesPerSession * 2 + 4, 14), Math.max(maxMessagesPerSession * 3, 60));
+}
+
+export function invalidateProjectConvL1(
+  projectId?: string | null,
+  userId?: string | null,
+  db?: Db | null,
+): void {
+  if (projectId) {
+    bumpBoundedEpoch(projectConvProjectEpochs, projectId);
+  } else if (userId) {
+    bumpBoundedEpoch(projectConvUserEpochs, userId);
+  } else {
+    projectConvGlobalEpoch += 1;
+    projectConvUserEpochs.clear();
+    projectConvProjectEpochs.clear();
+  }
+  if (db) {
+    const map = projectConvL1ByDb.get(db as unknown as object);
+    if (map) {
+      if (!projectId && !userId) {
+        map.clear();
+      } else {
+        const prefix = userId ? projectConvPrefix(userId, projectId) : null;
+        const projNeedle = projectId ? `:${projectId}:` : null;
+        for (const k of [...map.keys()]) {
+          if ((prefix && k.startsWith(prefix)) || (!prefix && projNeedle && k.includes(projNeedle))) {
+            map.delete(k);
+          }
+        }
+      }
+    }
+  }
+}
+
+export function getProjectConvL1SizeForTests(db: Db): number {
+  return projectConvL1ByDb.get(db as unknown as object)?.size ?? 0;
+}
 
 export function clearProjectConversationsInflightForTests(): void {
-  projectConvInflight.clear();
+  projectConvGlobalEpoch += 1;
+  projectConvUserEpochs.clear();
+  projectConvProjectEpochs.clear();
+}
+
+function captureProjectConvEpochSnapshot(cacheKey: string, userId: string, projectId: string): ProjectConvEpochSnapshot {
+  return {
+    cacheEpochToken: getLocalKeyEpochToken(cacheKey),
+    globalEpoch: projectConvGlobalEpoch,
+    userEpoch: projectConvUserEpochs.get(userId) ?? 0,
+    projectEpoch: projectConvProjectEpochs.get(projectId) ?? 0,
+  };
+}
+
+function isProjectConvSnapshotCurrent(cacheKey: string, userId: string, projectId: string, snap: ProjectConvEpochSnapshot): boolean {
+  return (
+    getLocalKeyEpochToken(cacheKey) === snap.cacheEpochToken &&
+    projectConvGlobalEpoch === snap.globalEpoch &&
+    (projectConvUserEpochs.get(userId) ?? 0) === snap.userEpoch &&
+    (projectConvProjectEpochs.get(projectId) ?? 0) === snap.projectEpoch
+  );
+}
+
+function getProjectConvL1(db: Db, cacheKey: string, userId: string, projectId: string): unknown {
+  const map = projectConvL1ByDb.get(db as unknown as object);
+  if (!map) return undefined;
+  const entry = map.get(cacheKey);
+  if (!entry) return undefined;
+  if (
+    entry.expiresAt <= Date.now() ||
+    !isProjectConvSnapshotCurrent(cacheKey, userId, projectId, entry)
+  ) {
+    map.delete(cacheKey);
+    return undefined;
+  }
+  map.delete(cacheKey);
+  map.set(cacheKey, entry);
+  return entry.value;
+}
+
+function setProjectConvL1(
+  db: Db,
+  cacheKey: string,
+  userId: string,
+  projectId: string,
+  value: unknown,
+  snap: ProjectConvEpochSnapshot,
+): void {
+  if (!isProjectConvSnapshotCurrent(cacheKey, userId, projectId, snap)) return;
+  const dbKey = db as unknown as object;
+  let map = projectConvL1ByDb.get(dbKey);
+  if (!map) {
+    map = new Map();
+    projectConvL1ByDb.set(dbKey, map);
+  }
+  const nowMs = Date.now();
+  map.delete(cacheKey);
+  if (map.size >= PROJECT_CONV_L1_MAX) {
+    for (const [k, e] of map) {
+      if (e.expiresAt <= nowMs || e.globalEpoch !== projectConvGlobalEpoch || e.cacheEpochToken !== getLocalKeyEpochToken(k)) {
+        map.delete(k);
+      }
+    }
+    while (map.size >= PROJECT_CONV_L1_MAX) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
+  map.set(cacheKey, {
+    value,
+    expiresAt: nowMs + PROJECT_CONV_L1_TTL_MS,
+    cacheEpochToken: snap.cacheEpochToken,
+    globalEpoch: snap.globalEpoch,
+    userEpoch: snap.userEpoch,
+    projectEpoch: snap.projectEpoch,
+  });
 }
 
 export function projectConversationsCacheKey(
@@ -342,7 +501,7 @@ export async function getProjectConversationsData(
   const artifactsFlag = opts.artifacts ?? true;
   const asOfIso = opts.asOfIso ?? null;
 
-  // Check L1 + Redis cache BEFORE issuing any PostgreSQL metadata/project/machine queries.
+  // Check per-Db L1 + Redis cache BEFORE issuing any PostgreSQL metadata/project/machine queries.
   const cacheKey = projectConversationsCacheKey(user.id, projectId, {
     sessionOffset,
     sessionLimit,
@@ -353,12 +512,26 @@ export async function getProjectConversationsData(
     conversationId,
     asOfIso,
   });
-  const cached = await cacheGet(redis, cacheKey, PROJECT_CONV_L1_TTL_SEC);
-  if (cached != null) return cached;
+  const l1Hit = getProjectConvL1(db, cacheKey, user.id, projectId);
+  if (l1Hit !== undefined && l1Hit !== null) return l1Hit;
 
-  const epochBefore = getLocalKeyEpochToken(cacheKey);
-  const inflightKey = `${cacheKey}@${epochBefore}`;
-  const existing = projectConvInflight.get(inflightKey);
+  const snapBefore = captureProjectConvEpochSnapshot(cacheKey, user.id, projectId);
+  if (redis) {
+    const cached = await cacheGet(redis, cacheKey, PROJECT_CONV_L1_TTL_SEC);
+    if (cached != null) {
+      setProjectConvL1(db, cacheKey, user.id, projectId, cached, snapBefore);
+      return cached;
+    }
+  }
+
+  const dbKey = db as unknown as object;
+  let inflightMap = projectConvInflightByDb.get(dbKey);
+  if (!inflightMap) {
+    inflightMap = new Map();
+    projectConvInflightByDb.set(dbKey, inflightMap);
+  }
+  const inflightKey = `${cacheKey}@${snapBefore.cacheEpochToken}:${snapBefore.globalEpoch}:${snapBefore.userEpoch}:${snapBefore.projectEpoch}`;
+  const existing = inflightMap.get(inflightKey);
   if (existing) return existing;
 
   const compute = async () => {
@@ -556,7 +729,9 @@ export async function getProjectConversationsData(
     const t = Date.parse(iso);
     return Number.isNaN(t) ? 0 : t;
   };
-  if (mainConvs.length) {
+  const filteredPreSort = conversationId ? mainConvs.filter((d) => d.id === conversationId) : mainConvs;
+  // Single-session fetch (`conversationId` specified) yields <=1 session; skip full-project timestamp LATERAL scan.
+  if (!conversationId && mainConvs.length) {
     const queryIdSet = new Set<string>();
     for (const d of mainConvs) {
       queryIdSet.add(d.id);
@@ -604,15 +779,14 @@ export async function getProjectConversationsData(
         convTs.set(d.id, toMs(d.sourceModifiedAt ?? d.syncedAt));
       }
     }
+    mainConvs.sort((a, b) => {
+      const ta = convTs.get(a.id) ?? toMs(a.syncedAt);
+      const tb = convTs.get(b.id) ?? toMs(b.syncedAt);
+      return order === "asc" ? ta - tb : tb - ta;
+    });
   }
 
-  mainConvs.sort((a, b) => {
-    const ta = convTs.get(a.id) ?? toMs(a.syncedAt);
-    const tb = convTs.get(b.id) ?? toMs(b.syncedAt);
-    return order === "asc" ? ta - tb : tb - ta;
-  });
-
-  const filteredMain = conversationId ? mainConvs.filter((d) => d.id === conversationId) : mainConvs;
+  const filteredMain = conversationId ? filteredPreSort : mainConvs;
   const totalSessions = filteredMain.length;
   const pageConvs = filteredMain.slice(sessionOffset, sessionOffset + sessionLimit);
 
@@ -695,7 +869,7 @@ export async function getProjectConversationsData(
     if (maxMessagesPerSession > 0) {
       // Slice per-document in PostgreSQL via LATERAL + idx_conv_msg_doc_dialogue instead of shipping every row of
       // multi-thousand-message sessions into Node. Fetch cap+1 to know which docs actually need an exact count query.
-      const perDocCap = Math.max(maxMessagesPerSession * 5, 50);
+      const perDocCap = computeProjectConvPerDocCap(maxMessagesPerSession);
       const idsLit = `{${neededIds.join(",")}}`;
       const asOfFilter = asOfIso
         ? sql`AND (cm.timestamp IS NULL OR cm.timestamp <= ${asOfIso}::timestamptz)`
@@ -728,10 +902,12 @@ export async function getProjectConversationsData(
       }[];
 
       const truncatedDocIds: string[] = [];
+      const rawCountByDoc = new Map<string, number>();
       for (const r of lateralRows) {
         const docId = String(r.document_id);
-        const list = msgsByDoc.get(docId) ?? [];
-        if (list.length >= perDocCap) {
+        const seenRaw = (rawCountByDoc.get(docId) ?? 0) + 1;
+        rawCountByDoc.set(docId, seenRaw);
+        if (seenRaw > perDocCap) {
           if (!truncatedDocIds.includes(docId)) truncatedDocIds.push(docId);
           continue;
         }
@@ -809,7 +985,7 @@ export async function getProjectConversationsData(
 
   // Run all mutually independent page enrichment queries concurrently on cache miss.
   const [devRefs, codebaseBlueprint] = await Promise.all([
-    deviceIndex(db, settings, user),
+    pageConvs.length ? deviceIndex(db, settings, user) : Promise.resolve(new Map()),
     resolveCodebaseBlueprint(deps, project, mids),
     (async () => {
       if (!docsNeedingTitle.length) return;
@@ -1070,19 +1246,22 @@ export async function getProjectConversationsData(
     order,
     sessions,
   };
-  if (getLocalKeyEpochToken(cacheKey) === epochBefore) {
-    await cacheSet(redis, cacheKey, payload, PROJECT_CONV_REDIS_TTL_SEC);
+  if (isProjectConvSnapshotCurrent(cacheKey, user.id, projectId, snapBefore)) {
+    setProjectConvL1(db, cacheKey, user.id, projectId, payload, snapBefore);
+    if (redis) {
+      await cacheSet(redis, cacheKey, payload, PROJECT_CONV_REDIS_TTL_SEC);
+    }
   }
   return payload;
   };
 
   const promise = compute();
-  projectConvInflight.set(inflightKey, promise);
+  inflightMap.set(inflightKey, promise);
   try {
     return await promise;
   } finally {
-    if (projectConvInflight.get(inflightKey) === promise) {
-      projectConvInflight.delete(inflightKey);
+    if (inflightMap.get(inflightKey) === promise) {
+      inflightMap.delete(inflightKey);
     }
   }
 }

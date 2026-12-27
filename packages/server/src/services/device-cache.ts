@@ -1,10 +1,15 @@
-// Bounded per-Db L1 cache for active, unmerged machine lookups (device-service, quotas, devices).
+// Bounded per-Db L1 cache for active, unmerged machine lookups & active list (device-service, quotas, devices).
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
+
 import type { Db } from "../db/client";
+import { machines } from "../db/pulled/schema";
+import { pgMs } from "../pytime";
 import { cluster, PREFIX } from "./cluster";
 import type { MachineRow } from "./device-merge";
 
 export const MACHINE_LOOKUP_CACHE_TTL_MS = 30_000;
 export const MACHINE_LOOKUP_CACHE_MAX = 256;
+export const ACTIVE_MACHINES_LIST_CACHE_TTL_MS = 15_000;
 
 const MACHINE_LOOKUP_BUST_CHANNEL = `${PREFIX}machine-lookup-bust`;
 const MACHINE_EPOCH_MAX = 4096;
@@ -19,10 +24,22 @@ interface MachineLookupEntry {
   globalHashEpoch: number;
 }
 
+interface ActiveMachinesListEntry {
+  expiresAt: number;
+  rows: MachineRow[];
+  dbEpoch: number;
+  listEpoch: number;
+  globalEpoch: number;
+  globalListEpoch: number;
+}
+
 interface DbCacheState {
   dbEpoch: number;
+  listEpoch: number;
   mutationSeq: number;
   map: Map<string, MachineLookupEntry>;
+  activeList: ActiveMachinesListEntry | null;
+  activeListInflight: { key: string; promise: Promise<MachineRow[]> } | null;
 }
 
 export interface MachineLookupSnapshot {
@@ -35,12 +52,13 @@ export interface MachineLookupSnapshot {
 const cacheByDb = new WeakMap<object, DbCacheState>();
 const globalTargetEpochs = new Map<string, number>();
 let globalEpoch = 0;
+let globalListEpoch = 0;
 
 function getOrCreateDbState(db: Db): DbCacheState {
   const dbKey = db as unknown as object;
   let state = cacheByDb.get(dbKey);
   if (!state) {
-    state = { dbEpoch: 0, mutationSeq: 0, map: new Map() };
+    state = { dbEpoch: 0, listEpoch: 0, mutationSeq: 0, map: new Map(), activeList: null, activeListInflight: null };
     cacheByDb.set(dbKey, state);
   }
   return state;
@@ -59,6 +77,7 @@ function bumpGlobalTargetEpoch(target: string): void {
 }
 
 cluster.on(MACHINE_LOOKUP_BUST_CHANNEL, (_ch, msg) => {
+  globalListEpoch += 1;
   if (msg.all === true) {
     globalEpoch += 1;
     globalTargetEpochs.clear();
@@ -163,6 +182,83 @@ export function setCachedMachine(
   });
 }
 
+function isActiveListFresh(entry: ActiveMachinesListEntry, state: DbCacheState, nowMs: number): boolean {
+  return (
+    entry.expiresAt > nowMs &&
+    entry.dbEpoch === state.dbEpoch &&
+    entry.listEpoch === state.listEpoch &&
+    entry.globalEpoch === globalEpoch &&
+    entry.globalListEpoch === globalListEpoch
+  );
+}
+
+function heartbeatSortMs(ts: string | null | undefined): number {
+  return pgMs(ts) ?? 0;
+}
+
+/**
+ * Short-lived (15s) per-Db L1 cache for active, unmerged machines (`merged_into IS NULL AND is_archived = false`),
+ * ordered by `coalesce(last_heartbeat, '1970-01-01'::timestamptz) DESC`.
+ * Always returns a shallow copy of the array and rows so callers cannot mutate cached state.
+ * Coalesces concurrent cold misses per Db and invalidates immediately on any `invalidateMachineLookupCache` call.
+ */
+export async function listActiveMachinesCached(db: Db): Promise<MachineRow[]> {
+  const state = getOrCreateDbState(db);
+  const nowMs = Date.now();
+  if (state.activeList) {
+    if (isActiveListFresh(state.activeList, state, nowMs)) {
+      return state.activeList.rows.map((r) => ({ ...r }));
+    }
+    state.activeList = null;
+  }
+
+  const dbEpochSnap = state.dbEpoch;
+  const listEpochSnap = state.listEpoch;
+  const globalEpochSnap = globalEpoch;
+  const globalListEpochSnap = globalListEpoch;
+  const inflightKey = `${dbEpochSnap}:${listEpochSnap}:${globalEpochSnap}:${globalListEpochSnap}`;
+
+  if (state.activeListInflight && state.activeListInflight.key === inflightKey) {
+    const shared = await state.activeListInflight.promise;
+    return shared.map((r) => ({ ...r }));
+  }
+
+  const promise = (async (): Promise<MachineRow[]> => {
+    const rows = await db
+      .select()
+      .from(machines)
+      .where(and(isNull(machines.mergedInto), eq(machines.isArchived, false)))
+      .orderBy(desc(sql`coalesce(${machines.lastHeartbeat}, '1970-01-01'::timestamptz)`));
+    const cloned = rows.map((r) => ({ ...r }));
+    if (
+      state.dbEpoch === dbEpochSnap &&
+      state.listEpoch === listEpochSnap &&
+      globalEpoch === globalEpochSnap &&
+      globalListEpoch === globalListEpochSnap
+    ) {
+      state.activeList = {
+        expiresAt: Date.now() + ACTIVE_MACHINES_LIST_CACHE_TTL_MS,
+        rows: cloned,
+        dbEpoch: dbEpochSnap,
+        listEpoch: listEpochSnap,
+        globalEpoch: globalEpochSnap,
+        globalListEpoch: globalListEpochSnap,
+      };
+    }
+    return cloned;
+  })();
+
+  state.activeListInflight = { key: inflightKey, promise };
+  try {
+    const rows = await promise;
+    return rows.map((r) => ({ ...r }));
+  } finally {
+    if (state.activeListInflight?.promise === promise) {
+      state.activeListInflight = null;
+    }
+  }
+}
+
 /**
  * Refresh cached entries pointing to `row.id` after an in-place heartbeat/collectStatus/version update.
  * If the updated row is no longer active/unmerged, evicts all entries matching that machine instead.
@@ -194,6 +290,23 @@ export function refreshCachedMachineById(
       globalHashEpoch: globalTargetEpochs.get(row.collectorTokenHash) ?? 0,
     });
   }
+  if (state.activeList) {
+    if (!isActiveListFresh(state.activeList, state, nowMs)) {
+      state.activeList = null;
+    } else {
+      const idx = state.activeList.rows.findIndex((r) => r.id === row.id);
+      if (idx >= 0) {
+        const nextRows = state.activeList.rows.map((r, i) => (i === idx ? { ...row } : r));
+        nextRows.sort((a, b) => heartbeatSortMs(b.lastHeartbeat) - heartbeatSortMs(a.lastHeartbeat));
+        state.activeList = { ...state.activeList, rows: nextRows };
+      } else {
+        // Machine not present in cached active list (e.g. newly created or unarchived): invalidate list to avoid stale omission.
+        state.listEpoch += 1;
+        state.activeList = null;
+        state.activeListInflight = null;
+      }
+    }
+  }
   if (opts?.ensureTokenKey) {
     setCachedMachine(db, machineTokenLookupKey(row.collectorTokenHash), row);
   }
@@ -208,6 +321,9 @@ export function invalidateMachineLookupCache(
   if (db) {
     const state = getOrCreateDbState(db);
     state.mutationSeq += 1;
+    state.listEpoch += 1;
+    state.activeList = null;
+    state.activeListInflight = null;
     if (key) {
       const tokKey = key.startsWith("tok:") || key.startsWith("q:") ? key : machineTokenLookupKey(key);
       for (const [k, entry] of [...state.map.entries()]) {
@@ -228,6 +344,7 @@ export function invalidateMachineLookupCache(
     return;
   }
 
+  globalListEpoch += 1;
   if (key) {
     bumpGlobalTargetEpoch(key);
     if (!key.startsWith("tok:") && !key.startsWith("q:")) {

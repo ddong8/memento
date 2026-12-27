@@ -1,17 +1,18 @@
 // Autonomous Background Missions (server/server/services/mission_service.py).
 import { randomBytes, randomUUID } from "node:crypto";
 
-import { and, asc, desc, eq, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 
 import type { UserRow } from "../auth/current-user";
 import type { Deps } from "../context";
 import { withoutNul, type Db } from "../db/client";
-import { agentMissions, deviceTasks, machines, users } from "../db/pulled/schema";
+import { agentMissions, deviceTasks, users } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
 import { asObj as asPlainObj, safeEqual } from "../utils/common";
 import { callPlainChat } from "./ai-provider";
 import { claudeEntrypoint } from "./claude-session";
 import { cluster } from "./cluster";
+import { listActiveMachinesCached } from "./device-cache";
 import { deliverTask, wsAlias } from "./device-dispatch";
 import type { MachineRow } from "./device-merge";
 import { notifyUser } from "./notify";
@@ -96,11 +97,7 @@ export async function createMission(
 
 async function userMachines(db: Db, userId: string): Promise<MachineRow[]> {
   try {
-    return await db
-      .select()
-      .from(machines)
-      .where(and(eq(machines.userId, userId), isNull(machines.mergedInto), ne(machines.isArchived, true)))
-      .orderBy(desc(sql`coalesce(${machines.lastHeartbeat}, '1970-01-01'::timestamptz)`));
+    return (await listActiveMachinesCached(db)).filter((m) => m.userId === userId);
   } catch {
     return [];
   }

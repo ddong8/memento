@@ -1,5 +1,5 @@
 // /api/skills: review & publish skills, collector injection endpoints (server/server/api/skills.py).
-import { and, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { currentUser, verifyCollectorToken, type UserRow } from "../auth/current-user";
@@ -9,6 +9,7 @@ import type { AppEnv } from "../context";
 import { withoutNul, type Db } from "../db/client";
 import { machines, skills } from "../db/pulled/schema";
 import { HttpError, normalizeUuid, parseJsonObject, parseOptionalJsonObject, requiredHeader } from "../http";
+import { invalidateMachineLookupCache, listActiveMachinesCached } from "../services/device-cache";
 import { profileTargets } from "../services/profile-targets";
 import {
   batchPublishSkills,
@@ -83,11 +84,7 @@ skillRoutes.get("/", async (c) => {
       .from(skills)
       .where(eq(skills.userId, user.id))
       .orderBy(sql`${skills.lastSeenAt} DESC NULLS LAST`, desc(skills.createdAt)),
-    db
-      .select()
-      .from(machines)
-      .where(and(eq(machines.userId, user.id), isNull(machines.mergedInto), eq(machines.isArchived, false)))
-      .orderBy(sql`${machines.lastHeartbeat} DESC NULLS LAST`),
+    listActiveMachinesCached(db).then((mRows) => mRows.filter((m) => m.userId === user.id)),
     skillCounts(db, user),
   ]);
 
@@ -166,6 +163,7 @@ skillRoutes.post("/injection/status", async (c) => {
     .update(machines)
     .set({ skillStatus: withoutNul({ results: cleanResults, reported_at: reportedAt }) })
     .where(eq(machines.id, machine.id));
+  invalidateMachineLookupCache(db, machine.id);
   return c.json({ status: "ok" });
 });
 

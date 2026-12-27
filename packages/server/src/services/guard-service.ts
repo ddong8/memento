@@ -1,10 +1,11 @@
 // Completion check (Stop hook) settings, device status & event stats (server/server/services/guard_service.py).
-import { and, count, desc, eq, gte, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, lt, ne, or, sql } from "drizzle-orm";
 
 import type { UserRow } from "../auth/current-user";
 import { withoutNul, type Db } from "../db/client";
-import { guardEvents, machines } from "../db/pulled/schema";
+import { guardEvents } from "../db/pulled/schema";
 import { pgToIso } from "../pytime";
+import { listActiveMachinesCached } from "./device-cache";
 import { profileTargets } from "./profile-targets";
 import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
 
@@ -431,11 +432,7 @@ export async function guardStats(db: Db, userId: string, sinceIso: string, until
 
 export async function guardOverview(db: Db, user: UserRow, days = 30) {
   const sinceIso = new Date(Date.now() - days * 86400_000).toISOString();
-  const machineRows = await db
-    .select()
-    .from(machines)
-    .where(and(eq(machines.userId, user.id), isNull(machines.mergedInto), eq(machines.isArchived, false)))
-    .orderBy(sql`${machines.lastHeartbeat} DESC NULLS LAST`);
+  const machineRows = (await listActiveMachinesCached(db)).filter((m) => m.userId === user.id);
 
   const devices: Record<string, unknown>[] = [];
   const names = new Map<string, string>();

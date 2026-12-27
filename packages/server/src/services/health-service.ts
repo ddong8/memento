@@ -1,5 +1,5 @@
 // System health overview for /api/health/overview & health-check alerts (server/server/services/health_service.py).
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import type { Redis } from "ioredis";
 
 import type { UserRow } from "../auth/current-user";
@@ -10,6 +10,7 @@ import { pgToIso } from "../pytime";
 import * as aiHealth from "./ai-health";
 import { getAiProviders } from "./ai-provider";
 import { correctionStats } from "./correction-service";
+import { listActiveMachinesCached } from "./device-cache";
 import { isEmbeddingConfigured, resolveUserEmbeddingSettings } from "./embedding";
 import { describeRetrievalTuning, evalSummary } from "./eval-service";
 import { outcomeSummary, regressionText } from "./learning-eval-service";
@@ -207,10 +208,7 @@ async function getProfile(db: Db, redis: Redis | null, user: UserRow, nowMs: num
       .sort((a, b) => (b.version ?? 0) - (a.version ?? 0))[0] ?? null;
   const draft = rows.find((r) => r.status === "draft") ?? null;
 
-  const machineRows = await db
-    .select()
-    .from(machines)
-    .where(and(eq(machines.userId, user.id), isNull(machines.mergedInto), eq(machines.isArchived, false)));
+  const machineRows = (await listActiveMachinesCached(db)).filter((m) => m.userId === user.id);
   const devices: Record<string, unknown>[] = [];
   for (const m of machineRows) {
     const targets = profileTargets(m);
@@ -321,12 +319,9 @@ async function getPipeline(db: Db, user: UserRow) {
 }
 
 async function getDevices(db: Db, user: UserRow, nowMs: number) {
-  const rows = await db
-    .select({ hb: machines.lastHeartbeat })
-    .from(machines)
-    .where(and(eq(machines.userId, user.id), isNull(machines.mergedInto), eq(machines.isArchived, false)));
+  const rows = (await listActiveMachinesCached(db)).filter((m) => m.userId === user.id);
   const online = rows.filter((r) => {
-    const ms = parseTs(r.hb);
+    const ms = parseTs(r.lastHeartbeat);
     return ms > 0 && nowMs - ms < ONLINE_WINDOW_MS;
   }).length;
   return { total: rows.length, online };

@@ -10,6 +10,7 @@ import type { Db } from "../db/client";
 import { documents, machines, projects, tools } from "../db/pulled/schema";
 import { normalizeUuid, queryInt } from "../http";
 import { pgToIso } from "../pytime";
+import { listActiveMachinesCached } from "../services/device-cache";
 import { resolveMerged, type MachineRow } from "../services/device-merge";
 import { seesAll } from "../services/visibility";
 
@@ -38,13 +39,10 @@ hierarchyRoutes.get("/devices", async (c) => {
   const cached = await cacheGet(redis, cacheKey);
   if (cached != null) return c.json(cached);
 
-  const conds: (SQL | undefined)[] = [isNull(machines.mergedInto), eq(machines.isArchived, false)];
-  if (!seesAll(user, settings)) conds.push(eq(machines.userId, user.id));
-  const machinesList = await db
-    .select()
-    .from(machines)
-    .where(and(...conds))
-    .orderBy(machines.name);
+  const activeAll = await listActiveMachinesCached(db);
+  const machinesList = (seesAll(user, settings) ? activeAll : activeAll.filter((m) => m.userId === user.id)).sort((a, b) =>
+    a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+  );
   if (!machinesList.length) return c.json([]);
 
   const mids = machinesList.map((m) => m.id);

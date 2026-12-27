@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { currentUser, currentUserOrCollector, invalidateUserCache, verifyCollectorToken, type UserRow } from "../auth/current-user";
@@ -33,6 +33,7 @@ import { HttpError, parseJsonObject, requiredHeader } from "../http";
 import { pgToIso } from "../pytime";
 import * as aiHealth from "../services/ai-health";
 import { callPlainChat } from "../services/ai-provider";
+import { invalidateMachineLookupCache, listActiveMachinesCached } from "../services/device-cache";
 import type { MachineRow } from "../services/device-merge";
 import { guardTools } from "../services/guard-service";
 import { buildProfileDraft, publishProfile } from "../services/profile-draft";
@@ -245,6 +246,7 @@ profileRoutes.post("/blueprint/status", async (c) => {
     reported_at: new Date().toISOString().replace("Z", "+00:00"),
   };
   await deps.db.update(machines).set({ profileStatus: withoutNul(cur) }).where(eq(machines.id, machine.id));
+  invalidateMachineLookupCache(deps.db, machine.id);
   return c.json({ status: "ok" });
 });
 
@@ -262,6 +264,7 @@ profileRoutes.post("/mcp/status", async (c) => {
   }
   cur.mcp = { results: filtered, reported_at: new Date().toISOString().replace("Z", "+00:00") };
   await deps.db.update(machines).set({ profileStatus: withoutNul(cur) }).where(eq(machines.id, machine.id));
+  invalidateMachineLookupCache(deps.db, machine.id);
   return c.json({ status: "ok" });
 });
 
@@ -354,6 +357,7 @@ profileRoutes.post("/injection/status", async (c) => {
     ...kept,
   };
   await deps.db.update(machines).set({ profileStatus: withoutNul(nextStatus) }).where(eq(machines.id, machine.id));
+  invalidateMachineLookupCache(deps.db, machine.id);
   await cacheDeletePrefix(deps.redis(), `profile:summary:${user.id}`);
   return c.json({ status: "ok" });
 });
@@ -377,18 +381,7 @@ profileRoutes.get("", async (c) => {
       .where(and(eq(userProfiles.userId, user.id), eq(userProfiles.status, "published")))
       .orderBy(desc(userProfiles.version))
       .limit(10),
-    db
-      .select({
-        id: machines.id,
-        collectorTokenHash: machines.collectorTokenHash,
-        name: machines.name,
-        lastHeartbeat: machines.lastHeartbeat,
-        profileTargetsOff: machines.profileTargetsOff,
-        profileStatus: machines.profileStatus,
-      })
-      .from(machines)
-      .where(and(eq(machines.userId, user.id), isNull(machines.mergedInto), eq(machines.isArchived, false)))
-      .orderBy(sql`${machines.lastHeartbeat} DESC NULLS LAST`),
+    listActiveMachinesCached(db).then((rows) => rows.filter((m) => m.userId === user.id)),
   ]);
 
   const nowMs = Date.now();
@@ -532,6 +525,7 @@ profileRoutes.put("/devices/:device_id/targets", async (c) => {
   const off = targetsOff(targets);
   const nextTargets = profileTargets({ profileTargetsOff: off });
   await deps.db.update(machines).set({ profileTargetsOff: off, profileTargets: nextTargets }).where(eq(machines.id, machine.id));
+  invalidateMachineLookupCache(deps.db, machine.id);
   await bustUserProfileCache(deps, user.id);
   return c.json({ device_id: deviceId, targets: nextTargets });
 });
@@ -738,7 +732,10 @@ profileRoutes.delete("/account", async (c) => {
     }
     await db.delete(syncState).where(eq(syncState.machineId, mid));
   }
-  if (machineIds.length) await db.delete(machines).where(inArray(machines.id, machineIds));
+  if (machineIds.length) {
+    await db.delete(machines).where(inArray(machines.id, machineIds));
+    invalidateMachineLookupCache(db);
+  }
 
   const entIds = (await db.select({ id: knowledgeEntities.id }).from(knowledgeEntities).where(eq(knowledgeEntities.userId, uid))).map((r) => r.id);
   if (entIds.length) {

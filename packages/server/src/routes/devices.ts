@@ -9,7 +9,7 @@ import { Hono, type Context } from "hono";
 
 import { record as recordAudit } from "../audit";
 import { AUTH_USER_COLUMNS, currentUser, currentUserFlexible, hydrateAuthUser, optionalUser, verifyCollectorToken, type UserRow } from "../auth/current-user";
-import { cacheDeletePrefixes, cacheGet, cacheSet } from "../cache";
+import { cacheDeletePrefixes, cacheGet, cacheSet, getLocalKeyEpochToken } from "../cache";
 import { deviceInvalidationPrefixes, devicesStatsKey } from "../services/cache-keys";
 import type { Settings } from "../config";
 import { auditRequest, type AppEnv, type Deps } from "../context";
@@ -70,6 +70,7 @@ import {
   getCachedMachine,
   invalidateMachineLookupCache,
   isCacheableMachine,
+  listActiveMachinesCached,
   machineTokenLookupKey,
   refreshCachedMachineById,
   setCachedMachine,
@@ -224,13 +225,295 @@ function machineHasFeature(caps: Record<string, unknown> | null, name: string | 
   return deviceHasFeature(name, feature, user, settings);
 }
 
+export const DEVICES_COLLECT_L1_TTL_MS = 60_000;
+export const DEVICES_COLLECT_L1_MAX = 64;
+export const DEVICES_STATS_L1_TTL_MS = 30_000;
+export const DEVICES_STATS_L1_MAX = 128;
+
+interface CollectMetricsL1Entry {
+  value: Record<string, Record<string, unknown>>;
+  expiresAt: number;
+  epoch: number;
+}
+
+export interface DeviceStatsResult {
+  totals: Record<string, number>;
+  tools: Record<string, string[]>;
+}
+
+interface DeviceStatsL1Entry {
+  value: DeviceStatsResult;
+  expiresAt: number;
+  cacheEpochToken: string;
+  globalEpoch: number;
+  userEpoch: number;
+}
+
+const collectMetricsL1ByDb = new WeakMap<object, Map<string, CollectMetricsL1Entry>>();
 const collectMetricsInflightByDb = new WeakMap<object, Map<string, Promise<Record<string, Record<string, unknown>>>>>();
+let collectMetricsL1Epoch = 0;
+
+const deviceStatsL1ByDb = new WeakMap<object, Map<string, DeviceStatsL1Entry>>();
+const deviceStatsInflightByDb = new WeakMap<object, Map<string, Promise<DeviceStatsResult>>>();
+const deviceStatsUserEpochs = new Map<string, number>();
+let deviceStatsGlobalEpoch = 0;
+
+function bumpDeviceStatsUserEpoch(userId: string): void {
+  if (!userId) return;
+  const prev = deviceStatsUserEpochs.get(userId) ?? 0;
+  deviceStatsUserEpochs.delete(userId);
+  deviceStatsUserEpochs.set(userId, prev + 1);
+  while (deviceStatsUserEpochs.size > 4096) {
+    const oldest = deviceStatsUserEpochs.keys().next().value;
+    if (oldest === undefined) break;
+    deviceStatsUserEpochs.delete(oldest);
+  }
+}
+
+export function invalidateDeviceStatsL1(userId?: string | null, db?: Db | null): void {
+  if (userId) {
+    bumpDeviceStatsUserEpoch(userId);
+    if (db) {
+      const map = deviceStatsL1ByDb.get(db as unknown as object);
+      if (map) {
+        const prefix = `devices:stats:${userId}:`;
+        for (const k of [...map.keys()]) {
+          if (k.startsWith(prefix)) map.delete(k);
+        }
+      }
+    }
+    return;
+  }
+  deviceStatsGlobalEpoch += 1;
+  deviceStatsUserEpochs.clear();
+  if (db) {
+    deviceStatsL1ByDb.get(db as unknown as object)?.clear();
+  }
+}
+
+export function clearDeviceMetricsCachesForTests(): void {
+  collectMetricsL1Epoch += 1;
+  deviceStatsGlobalEpoch += 1;
+  deviceStatsUserEpochs.clear();
+}
+
+function getCollectMetricsL1(db: Db, key: string): Record<string, Record<string, unknown>> | null {
+  const map = collectMetricsL1ByDb.get(db as unknown as object);
+  if (!map) return null;
+  const entry = map.get(key);
+  if (!entry) return null;
+  if (entry.epoch !== collectMetricsL1Epoch || entry.expiresAt <= Date.now()) {
+    map.delete(key);
+    return null;
+  }
+  map.delete(key);
+  map.set(key, entry);
+  return entry.value;
+}
+
+function setCollectMetricsL1(db: Db, key: string, value: Record<string, Record<string, unknown>>, expectedEpoch: number): void {
+  if (collectMetricsL1Epoch !== expectedEpoch) return;
+  const dbKey = db as unknown as object;
+  let map = collectMetricsL1ByDb.get(dbKey);
+  if (!map) {
+    map = new Map();
+    collectMetricsL1ByDb.set(dbKey, map);
+  }
+  const nowMs = Date.now();
+  map.delete(key);
+  if (map.size >= DEVICES_COLLECT_L1_MAX) {
+    for (const [k, e] of map) {
+      if (e.epoch !== collectMetricsL1Epoch || e.expiresAt <= nowMs) map.delete(k);
+    }
+    while (map.size >= DEVICES_COLLECT_L1_MAX) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
+  map.set(key, { value, expiresAt: nowMs + DEVICES_COLLECT_L1_TTL_MS, epoch: expectedEpoch });
+}
+
+function getDeviceStatsL1(db: Db, key: string, userId: string): DeviceStatsResult | null {
+  const map = deviceStatsL1ByDb.get(db as unknown as object);
+  if (!map) return null;
+  const entry = map.get(key);
+  if (!entry) return null;
+  const curUserEpoch = deviceStatsUserEpochs.get(userId) ?? 0;
+  if (
+    entry.expiresAt <= Date.now() ||
+    entry.globalEpoch !== deviceStatsGlobalEpoch ||
+    entry.userEpoch !== curUserEpoch ||
+    entry.cacheEpochToken !== getLocalKeyEpochToken(key)
+  ) {
+    map.delete(key);
+    return null;
+  }
+  map.delete(key);
+  map.set(key, entry);
+  return entry.value;
+}
+
+function setDeviceStatsL1(
+  db: Db,
+  key: string,
+  userId: string,
+  value: DeviceStatsResult,
+  snap: { cacheEpochToken: string; globalEpoch: number; userEpoch: number },
+): void {
+  if (
+    deviceStatsGlobalEpoch !== snap.globalEpoch ||
+    (deviceStatsUserEpochs.get(userId) ?? 0) !== snap.userEpoch ||
+    getLocalKeyEpochToken(key) !== snap.cacheEpochToken
+  ) {
+    return;
+  }
+  const dbKey = db as unknown as object;
+  let map = deviceStatsL1ByDb.get(dbKey);
+  if (!map) {
+    map = new Map();
+    deviceStatsL1ByDb.set(dbKey, map);
+  }
+  const nowMs = Date.now();
+  map.delete(key);
+  if (map.size >= DEVICES_STATS_L1_MAX) {
+    for (const [k, e] of map) {
+      if (e.expiresAt <= nowMs || e.globalEpoch !== deviceStatsGlobalEpoch || e.cacheEpochToken !== getLocalKeyEpochToken(k)) {
+        map.delete(k);
+      }
+    }
+    while (map.size >= DEVICES_STATS_L1_MAX) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
+  map.set(key, {
+    value,
+    expiresAt: nowMs + DEVICES_STATS_L1_TTL_MS,
+    cacheEpochToken: snap.cacheEpochToken,
+    globalEpoch: snap.globalEpoch,
+    userEpoch: snap.userEpoch,
+  });
+}
+
+async function loadDeviceStats(
+  deps: Deps,
+  userId: string,
+  includeArchived: boolean,
+  machineList: Pick<MachineRow, "id" | "name">[],
+): Promise<DeviceStatsResult> {
+  if (!machineList.length) return { totals: {}, tools: {} };
+  const statsCacheKey = devicesStatsKey(userId, includeArchived);
+  const l1Hit = getDeviceStatsL1(deps.db, statsCacheKey, userId);
+  if (l1Hit) return l1Hit;
+
+  const snap = {
+    cacheEpochToken: getLocalKeyEpochToken(statsCacheKey),
+    globalEpoch: deviceStatsGlobalEpoch,
+    userEpoch: deviceStatsUserEpochs.get(userId) ?? 0,
+  };
+  const redis = deps.redis();
+  if (redis) {
+    const cachedStats = (await cacheGet(redis, statsCacheKey, 15)) as { totals?: Record<string, number>; tools?: Record<string, string[]> } | null;
+    if (cachedStats && typeof cachedStats === "object") {
+      const normalized: DeviceStatsResult = { totals: cachedStats.totals ?? {}, tools: cachedStats.tools ?? {} };
+      setDeviceStatsL1(deps.db, statsCacheKey, userId, normalized, snap);
+      return normalized;
+    }
+  }
+
+  const dbKey = deps.db as unknown as object;
+  let inflightMap = deviceStatsInflightByDb.get(dbKey);
+  if (!inflightMap) {
+    inflightMap = new Map();
+    deviceStatsInflightByDb.set(dbKey, inflightMap);
+  }
+  const inflightKey = `${statsCacheKey}@${snap.cacheEpochToken}:${snap.globalEpoch}:${snap.userEpoch}`;
+  const existing = inflightMap.get(inflightKey);
+  if (existing) return existing;
+
+  const compute = async (): Promise<DeviceStatsResult> => {
+    const machineIds = machineList.map((m) => m.id);
+    const totals: Record<string, number> = {};
+    const toolsByM: Record<string, string[]> = {};
+    const [statsRows, discRows] = await Promise.all([
+      deps.db
+        .select({ machineId: documents.machineId, toolId: documents.toolId, cnt: sql<number>`count(*)::int` })
+        .from(documents)
+        .where(and(inArray(documents.machineId, machineIds), ne(documents.toolId, "system")))
+        .groupBy(documents.machineId, documents.toolId),
+      // Include tools discovered by the daemon before any session files have finished uploading
+      deps.db
+        .select({ machineId: documents.machineId, content: documents.content })
+        .from(documents)
+        .where(and(inArray(documents.machineId, machineIds), eq(documents.toolId, "system"), eq(documents.category, "discovery")))
+        .orderBy(desc(documents.syncedAt)),
+    ]);
+    const nameByMid = new Map(machineList.map((m) => [m.id, m.name]));
+    for (const r of statsRows) {
+      const mname = r.machineId ? (nameByMid.get(r.machineId) ?? "") : "";
+      totals[mname] = (totals[mname] ?? 0) + Number(r.cnt ?? 0);
+      const list = (toolsByM[mname] ??= []);
+      if (r.toolId && r.toolId !== "workspace" && !list.includes(r.toolId)) list.push(r.toolId);
+    }
+    const seenDiscMid = new Set<string>();
+    for (const dr of discRows) {
+      if (!dr.machineId || seenDiscMid.has(dr.machineId) || !dr.content) continue;
+      seenDiscMid.add(dr.machineId);
+      const mname = nameByMid.get(dr.machineId) ?? "";
+      if (!mname) continue;
+      try {
+        const parsed = JSON.parse(dr.content) as Record<string, unknown>;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          const list = (toolsByM[mname] ??= []);
+          for (const tid of Object.keys(parsed)) {
+            if (tid && tid !== "system" && tid !== "workspace" && !list.includes(tid)) list.push(tid);
+          }
+        }
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("devices.top.L592", diagErr, undefined, { ignoreSyntaxError: true });
+      }
+    }
+    const result: DeviceStatsResult = { totals, tools: toolsByM };
+    setDeviceStatsL1(deps.db, statsCacheKey, userId, result, snap);
+    if (
+      redis &&
+      deviceStatsGlobalEpoch === snap.globalEpoch &&
+      (deviceStatsUserEpochs.get(userId) ?? 0) === snap.userEpoch &&
+      getLocalKeyEpochToken(statsCacheKey) === snap.cacheEpochToken
+    ) {
+      await cacheSet(redis, statsCacheKey, result, 60);
+    }
+    return result;
+  };
+
+  const promise = compute();
+  inflightMap.set(inflightKey, promise);
+  try {
+    return await promise;
+  } finally {
+    if (inflightMap.get(inflightKey) === promise) {
+      inflightMap.delete(inflightKey);
+    }
+  }
+}
 
 async function collectMetrics(deps: Deps, machineIds: string[]): Promise<Record<string, Record<string, unknown>>> {
   if (!machineIds.length) return {};
   const key = `devices:collect:${[...machineIds].sort().join(",")}`;
-  const cached = (await cacheGet(deps.redis(), key)) as Record<string, Record<string, unknown>> | null;
-  if (cached) return cached;
+  const l1Hit = getCollectMetricsL1(deps.db, key);
+  if (l1Hit) return l1Hit;
+
+  const epochBefore = collectMetricsL1Epoch;
+  const redis = deps.redis();
+  if (redis) {
+    const cached = (await cacheGet(redis, key, 15)) as Record<string, Record<string, unknown>> | null;
+    if (cached) {
+      setCollectMetricsL1(deps.db, key, cached, epochBefore);
+      return cached;
+    }
+  }
 
   const dbKey = deps.db as unknown as object;
   let inflightMap = collectMetricsInflightByDb.get(dbKey);
@@ -238,7 +521,8 @@ async function collectMetrics(deps: Deps, machineIds: string[]): Promise<Record<
     inflightMap = new Map();
     collectMetricsInflightByDb.set(dbKey, inflightMap);
   }
-  const existing = inflightMap.get(key);
+  const inflightKey = `${key}@${epochBefore}`;
+  const existing = inflightMap.get(inflightKey);
   if (existing) return existing;
 
   const compute = async (): Promise<Record<string, Record<string, unknown>>> => {
@@ -303,17 +587,20 @@ async function collectMetrics(deps: Deps, machineIds: string[]): Promise<Record<
       }
     }
 
-    await cacheSet(deps.redis(), key, out, 300);
+    setCollectMetricsL1(deps.db, key, out, epochBefore);
+    if (redis) {
+      await cacheSet(redis, key, out, 300);
+    }
     return out;
   };
 
   const promise = compute();
-  inflightMap.set(key, promise);
+  inflightMap.set(inflightKey, promise);
   try {
     return await promise;
   } finally {
-    if (inflightMap.get(key) === promise) {
-      inflightMap.delete(key);
+    if (inflightMap.get(inflightKey) === promise) {
+      inflightMap.delete(inflightKey);
     }
   }
 }
@@ -408,8 +695,10 @@ async function invalidateDeviceCaches(
   if (machineId) {
     invalidateMachineLookupCache(deps.db, machineId);
   }
+  invalidateDeviceStatsL1(userId, deps.db);
   invalidateUserMachineIdsCache(userId);
   if (machineOwnerId && machineOwnerId !== userId) {
+    invalidateDeviceStatsL1(machineOwnerId, deps.db);
     invalidateUserMachineIdsCache(machineOwnerId);
   }
   await cacheDeletePrefixes(deps.redis(), deviceInvalidationPrefixes(userId));
@@ -570,71 +859,26 @@ deviceRoutes.get("", async (c) => {
     });
   }
 
-  const conds = [isNull(machines.mergedInto)];
-  if (!incArch) conds.push(eq(machines.isArchived, false));
-  if (!seesAll(user, settings)) conds.push(eq(machines.userId, user.id));
-
-  const machineList = await db
-    .select()
-    .from(machines)
-    .where(and(...conds))
-    .orderBy(desc(sql`coalesce(${machines.lastHeartbeat}, '1970-01-01'::timestamptz)`));
+  const canSeeAll = seesAll(user, settings);
+  let machineList: MachineRow[];
+  if (!incArch) {
+    const activeAll = await listActiveMachinesCached(db);
+    machineList = canSeeAll ? activeAll : activeAll.filter((m) => m.userId === user.id);
+  } else {
+    const conds = [isNull(machines.mergedInto)];
+    if (!canSeeAll) conds.push(eq(machines.userId, user.id));
+    machineList = await db
+      .select()
+      .from(machines)
+      .where(and(...conds))
+      .orderBy(desc(sql`coalesce(${machines.lastHeartbeat}, '1970-01-01'::timestamptz)`));
+  }
 
   const items: Record<string, unknown>[] = [];
   if (machineList.length) {
     const machineIds = machineList.map((m) => m.id);
-    const statsCacheKey = devicesStatsKey(user.id, incArch);
-    const loadStats = async (): Promise<{ totals: Record<string, number>; tools: Record<string, string[]> }> => {
-      const cachedStats = (await cacheGet(c.var.deps.redis(), statsCacheKey)) as { totals?: Record<string, number>; tools?: Record<string, string[]> } | null;
-      if (cachedStats && typeof cachedStats === "object") {
-        return { totals: cachedStats.totals ?? {}, tools: cachedStats.tools ?? {} };
-      }
-      const totals: Record<string, number> = {};
-      const toolsByM: Record<string, string[]> = {};
-      const [statsRows, discRows] = await Promise.all([
-        db
-          .select({ machineId: documents.machineId, toolId: documents.toolId, cnt: sql<number>`count(*)::int` })
-          .from(documents)
-          .where(and(inArray(documents.machineId, machineIds), ne(documents.toolId, "system")))
-          .groupBy(documents.machineId, documents.toolId),
-        // Include tools discovered by the daemon before any session files have finished uploading
-        db
-          .select({ machineId: documents.machineId, content: documents.content })
-          .from(documents)
-          .where(and(inArray(documents.machineId, machineIds), eq(documents.toolId, "system"), eq(documents.category, "discovery")))
-          .orderBy(desc(documents.syncedAt)),
-      ]);
-      const nameByMid = new Map(machineList.map((m) => [m.id, m.name]));
-      for (const r of statsRows) {
-        const mname = r.machineId ? (nameByMid.get(r.machineId) ?? "") : "";
-        totals[mname] = (totals[mname] ?? 0) + Number(r.cnt ?? 0);
-        const list = (toolsByM[mname] ??= []);
-        if (r.toolId && r.toolId !== "workspace" && !list.includes(r.toolId)) list.push(r.toolId);
-      }
-      const seenDiscMid = new Set<string>();
-      for (const dr of discRows) {
-        if (!dr.machineId || seenDiscMid.has(dr.machineId) || !dr.content) continue;
-        seenDiscMid.add(dr.machineId);
-        const mname = nameByMid.get(dr.machineId) ?? "";
-        if (!mname) continue;
-        try {
-          const parsed = JSON.parse(dr.content) as Record<string, unknown>;
-          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-            const list = (toolsByM[mname] ??= []);
-            for (const tid of Object.keys(parsed)) {
-              if (tid && tid !== "system" && tid !== "workspace" && !list.includes(tid)) list.push(tid);
-            }
-          }
-        } catch (diagErr) {
-          logServerDiagIfUnexpected("devices.top.L592", diagErr, undefined, { ignoreSyntaxError: true });
-        }
-      }
-      await cacheSet(c.var.deps.redis(), statsCacheKey, { totals, tools: toolsByM }, 60);
-      return { totals, tools: toolsByM };
-    };
-
     const [{ totals: totalsByName, tools: toolsByName }, collectByMid] = await Promise.all([
-      loadStats(),
+      loadDeviceStats(c.var.deps, user.id, incArch, machineList),
       collectMetrics(c.var.deps, machineIds),
     ]);
     const seenNames = new Set<string>();

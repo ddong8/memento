@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, type MutableRefObject } from "react";
 import type { ActiveStreamingTurnStore } from "@/components/ask/ActiveStreamingTurnBubble";
 import type { Turn } from "@/lib/ask/turns";
+import { APP_ACTIVE_EVENT } from "@/lib/mobile-lifecycle";
 
 /**
  * RAF-batched streaming updater: mutates turnsRef in place and publishes into the decoupled
@@ -91,11 +92,11 @@ export function useAskStreamingFlush(params: {
     [cancelScheduledTurnFlush, hiddenFlushTimerRef, streamingTurnStoreRef, turnsRef],
   );
 
-  // Flush deferred hidden-tab streaming updates immediately when tab returns to foreground
+  // Flush deferred hidden-tab streaming updates immediately when tab or WKWebView returns to foreground
   useEffect(() => {
     if (typeof document === "undefined") return;
-    const handleVisibilityFlush = () => {
-      if (document.visibilityState === "visible" && (hiddenFlushTimerRef.current || turnsDirtyRef.current)) {
+    const flushDeferred = () => {
+      if (hiddenFlushTimerRef.current || turnsDirtyRef.current) {
         cancelScheduledTurnFlush();
         if (streamingRef.current) {
           const currentLast = turnsRef.current[turnsRef.current.length - 1];
@@ -105,9 +106,23 @@ export function useAskStreamingFlush(params: {
         }
       }
     };
+    const handleVisibilityFlush = () => {
+      if (document.visibilityState === "visible") {
+        flushDeferred();
+      }
+    };
+    const handleAppActiveFlush = () => {
+      flushDeferred();
+    };
     document.addEventListener("visibilitychange", handleVisibilityFlush);
+    if (typeof window !== "undefined") {
+      window.addEventListener(APP_ACTIVE_EVENT, handleAppActiveFlush);
+    }
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityFlush);
+      if (typeof window !== "undefined") {
+        window.removeEventListener(APP_ACTIVE_EVENT, handleAppActiveFlush);
+      }
       cancelScheduledTurnFlush();
     };
   }, [cancelScheduledTurnFlush, hiddenFlushTimerRef, streamingRef, streamingTurnStoreRef, turnsRef]);

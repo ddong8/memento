@@ -111,6 +111,8 @@ export interface WebViewBridgeDispatchContext {
   onOverlayChange: (overlay: WebViewOverlayState | null) => void;
   onGlassChange: (enabled: boolean) => void;
   onRouteChange: (tab: MobileTabId | null) => void;
+  onRouteHrefChange?: (href: string) => void;
+  onPong?: (id: number) => void;
   onSseStatusChange: (connected: boolean) => void;
   onSwitchServer: (target: string, resetAuth: boolean) => void;
   onSnapshotUpdate: (items: OfflineSnapshotItem[]) => void;
@@ -175,6 +177,18 @@ export function dispatchWebViewBridgeMessage(msg: WebViewBridgeMessage, ctx: Web
   if (msg.type === "route") {
     const path = typeof msg.path === "string" ? msg.path : "";
     ctx.onRouteChange(matchTabForPath(path));
+    const rawHref = typeof msg.href === "string" && msg.href.trim() ? msg.href.trim() : path.trim();
+    if (rawHref && ctx.onRouteHrefChange) {
+      ctx.onRouteHrefChange(rawHref);
+    }
+    return;
+  }
+
+  if (msg.type === "pong") {
+    const pongId = typeof msg.id === "number" ? msg.id : Number(msg.id);
+    if (Number.isFinite(pongId) && ctx.onPong) {
+      ctx.onPong(pongId);
+    }
     return;
   }
 

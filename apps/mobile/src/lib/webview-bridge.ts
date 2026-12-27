@@ -9,7 +9,7 @@ export interface OfflineSnapshotItem {
 
 export interface WebViewBridgeMessage {
   type?: string;
-  id?: string;
+  id?: string | number;
   bg?: string;
   pageBg?: string;
   surface?: string;
@@ -29,6 +29,7 @@ export interface WebViewBridgeMessage {
   topBarBg?: string;
   statusBarStyle?: "light" | "dark";
   path?: string;
+  href?: string;
   style?: string;
   title?: string;
   body?: string;
@@ -68,6 +69,7 @@ export const PRIVILEGED_BRIDGE_TYPES = new Set<string>([
   "overlay",
   "snapshot",
   "sse_status",
+  "pong",
 ]);
 
 export type MobileTabId = "ask" | "memory" | "daily" | "inbox" | "profile";
@@ -372,6 +374,72 @@ export const MAX_FAST_RECOVERY_ATTEMPTS = 3;
 export const FAST_RECOVERY_BASE_MS = 2_500;
 export const OFFLINE_PROBE_INTERVAL_MS = 15_000;
 export const OFFLINE_PROBE_TIMEOUT_MS = 4_000;
+export const LIVENESS_PROBE_MIN_AWAY_MS = 15_000;
+export const LIVENESS_PROBE_TIMEOUT_MS = 3_500;
+
+const UNTRACKABLE_AUTH_PATH_RE = /^\/auth\/(?:login|register|handoff)(?:\/|$)/i;
+
+/**
+ * Validate whether a candidate URL is a same-origin app route suitable for persisting as `lastKnownUrl`
+ * (excludes cross-origin URLs, non-http(s) schemes, and `/auth/login` / `/auth/register` / `/auth/handoff`).
+ */
+export function isTrackableLastKnownUrl(
+  rawUrl: string | null | undefined,
+  expectedOrigin: string,
+): boolean {
+  if (!rawUrl || typeof rawUrl !== "string") return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\r\n\0]/.test(trimmed)) return false;
+  try {
+    const expected = new URL(expectedOrigin.trim().replace(/\/+$/, ""));
+    if (expected.protocol !== "http:" && expected.protocol !== "https:") return false;
+    const parsed = trimmed.startsWith("/") && !trimmed.startsWith("//")
+      ? new URL(trimmed, expected.origin)
+      : new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    if (parsed.origin.toLowerCase() !== expected.origin.toLowerCase()) return false;
+    if (UNTRACKABLE_AUTH_PATH_RE.test(parsed.pathname)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Compute the exact same-origin URL to restore after WKWebView / Android WebView process termination:
+ * - Preserves valid same-origin routes including query params (e.g. `/ask?id=conv-123`).
+ * - For `/ask?id=...` routes missing `scroll=bottom`, appends `scroll=bottom` so recovery lands on the latest answer.
+ * - Rejects empty, malformed, cross-origin, non-http(s), or `/auth/{login,register,handoff}` URLs, falling back to `${origin}/ask`.
+ */
+export function buildProcessRecoveryRestoreUrl(
+  lastKnownUrl: string | null | undefined,
+  origin: string,
+): string {
+  const cleanOrigin = origin.trim().replace(/\/+$/, "");
+  const fallback = `${cleanOrigin}/ask`;
+  if (!lastKnownUrl || typeof lastKnownUrl !== "string") return fallback;
+  const trimmed = lastKnownUrl.trim();
+  if (!trimmed || /[\r\n\0]/.test(trimmed)) return fallback;
+  try {
+    const expected = new URL(cleanOrigin);
+    if (expected.protocol !== "http:" && expected.protocol !== "https:") return fallback;
+    const parsed = trimmed.startsWith("/") && !trimmed.startsWith("//")
+      ? new URL(trimmed, expected.origin)
+      : new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return fallback;
+    if (parsed.origin.toLowerCase() !== expected.origin.toLowerCase()) return fallback;
+    if (UNTRACKABLE_AUTH_PATH_RE.test(parsed.pathname)) return fallback;
+
+    const normPath = parsed.pathname.replace(/\/+$/, "") || "/";
+    const convId = parsed.searchParams.get("id")?.trim();
+    if (normPath === "/ask" && convId && parsed.searchParams.get("scroll") !== "bottom") {
+      parsed.searchParams.set("scroll", "bottom");
+    }
+    return parsed.toString();
+  } catch {
+    return fallback;
+  }
+}
 
 /**
  * Lightweight reachability check (`GET <origin>/health`, `cache: "no-store"`, 4s timeout)

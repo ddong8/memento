@@ -17,6 +17,7 @@ import { ExecutionMode,Turn } from "@/lib/ask/turns";
 import { LruMap } from "@/lib/lru-map";
 import type { ToolCallItem } from "@/components/ExecutionCard";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
+import { APP_BACKGROUND_EVENT } from "@/lib/mobile-lifecycle";
 
 export const FALLBACK_AGENT_MODELS: Record<string, Array<{ id: string; name: string; desc?: string }>> = {
   codex: [
@@ -252,6 +253,7 @@ export function flushAskCacheWrites() {
 
 if (typeof window !== "undefined") {
   window.addEventListener("pagehide", flushAskCacheWrites);
+  window.addEventListener(APP_BACKGROUND_EVENT, flushAskCacheWrites);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") flushAskCacheWrites();
   });

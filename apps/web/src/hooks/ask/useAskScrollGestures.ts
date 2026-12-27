@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, type MutableRefObject } from "react";
 import type { CachedAskState } from "@/lib/ask/cache";
+import { markProgrammaticScroll, recordProgrammaticScrollTop } from "@/lib/ask/scroll-guard";
+import type { ActiveStreamingTurnStore } from "@/lib/ask/streaming-turn-store";
 import type { Turn } from "@/lib/ask/turns";
+import { APP_ACTIVE_EVENT, APP_BACKGROUND_EVENT, parseAppActiveEvent } from "@/lib/mobile-lifecycle";
 
 export interface UseAskScrollGesturesParams {
   chatScrollRef: MutableRefObject<HTMLDivElement | null>;
@@ -11,6 +14,8 @@ export interface UseAskScrollGesturesParams {
   turns: Turn[];
   activeConversationId: string | null;
   getAskCache: () => CachedAskState | null;
+  streamingTurnStore?: ActiveStreamingTurnStore;
+  programmaticScrollUntilRef?: MutableRefObject<number>;
 }
 
 /**
@@ -26,13 +31,28 @@ export function useAskScrollGestures({
   turns,
   activeConversationId,
   getAskCache,
+  streamingTurnStore,
+  programmaticScrollUntilRef,
 }: UseAskScrollGesturesParams) {
   const scrollSettleTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const touchInteractionTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollRafRef = useRef<number>(0);
+  const streamFollowRafRef = useRef<number>(0);
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isInitialScrollMountRef = useRef<boolean>(true);
   const touchStartY = useRef<number | null>(null);
+  const localProgrammaticScrollUntilRef = useRef<number>(0);
+  const effectiveProgrammaticScrollUntilRef = programmaticScrollUntilRef ?? localProgrammaticScrollUntilRef;
+  const lastFollowedScrollHeightRef = useRef<number>(0);
+
+  const clearStuckTouchInteraction = useCallback(() => {
+    isUserInteractingRef.current = false;
+    touchStartY.current = null;
+    if (touchInteractionTimeoutRef.current) {
+      clearTimeout(touchInteractionTimeoutRef.current);
+      touchInteractionTimeoutRef.current = null;
+    }
+  }, [isUserInteractingRef]);
 
   const scrollConversationToBottom = useCallback(
     (_instant = true, force = false) => {
@@ -49,6 +69,7 @@ export function useAskScrollGestures({
       if (force) {
         userScrolledAwayRef.current = false;
         isUserInteractingRef.current = false;
+        markProgrammaticScroll(chatScrollRef.current, effectiveProgrammaticScrollUntilRef);
       }
 
       scrollSettleTimersRef.current.forEach(clearTimeout);
@@ -66,9 +87,13 @@ export function useAskScrollGestures({
         }
         const el = chatScrollRef.current;
         if (!el) return;
-        const maxTop = el.scrollHeight - el.clientHeight;
-        if (maxTop > 0 && maxTop - el.scrollTop > 1) {
-          el.scrollTop = el.scrollHeight;
+        const sh = el.scrollHeight;
+        const maxTop = sh - el.clientHeight;
+        if (maxTop > 0 && (maxTop - el.scrollTop > 1 || (force && sh > lastFollowedScrollHeightRef.current))) {
+          lastFollowedScrollHeightRef.current = sh;
+          markProgrammaticScroll(el, effectiveProgrammaticScrollUntilRef);
+          el.scrollTop = sh;
+          recordProgrammaticScrollTop(el, el.scrollTop);
           const cache = getAskCache();
           if (cache) {
             cache.scrollTop = el.scrollTop;
@@ -91,37 +116,91 @@ export function useAskScrollGestures({
         scrollSettleTimersRef.current.push(timer);
       }
     },
-    [chatScrollRef, getAskCache, isUserInteractingRef, userScrolledAwayRef],
+    [chatScrollRef, effectiveProgrammaticScrollUntilRef, getAskCache, isUserInteractingRef, userScrolledAwayRef],
   );
 
-  // Mobile foreground resume (from Dynamic Island, Lock Screen, or another app):
-  // Clear any stuck touch interaction (iOS home-bar swipe can drop touchend) and jump to the latest answer.
+  // Direct subscription to ActiveStreamingTurnStore: token chunks bypass top-level `turns` state,
+  // so subscribe here and coalesce auto-follow to one rAF per frame while the user stays at bottom.
+  useEffect(() => {
+    if (!streamingTurnStore) return;
+    const unsubscribe = streamingTurnStore.subscribe((turn) => {
+      if (!turn) return;
+      if (!streamingRef.current || isUserInteractingRef.current || userScrolledAwayRef.current) return;
+      if (streamFollowRafRef.current) return;
+      streamFollowRafRef.current = requestAnimationFrame(() => {
+        streamFollowRafRef.current = 0;
+        if (!streamingRef.current || isUserInteractingRef.current || userScrolledAwayRef.current) return;
+        const el = chatScrollRef.current;
+        if (!el) return;
+        const sh = el.scrollHeight;
+        const maxTop = sh - el.clientHeight;
+        if (maxTop > 0 && (maxTop - el.scrollTop > 1 || sh > lastFollowedScrollHeightRef.current)) {
+          lastFollowedScrollHeightRef.current = sh;
+          markProgrammaticScroll(el, effectiveProgrammaticScrollUntilRef);
+          el.scrollTop = sh;
+          recordProgrammaticScrollTop(el, el.scrollTop);
+          const cache = getAskCache();
+          if (cache) {
+            cache.scrollTop = el.scrollTop;
+          }
+        }
+      });
+    });
+    return () => {
+      unsubscribe();
+      if (streamFollowRafRef.current) {
+        cancelAnimationFrame(streamFollowRafRef.current);
+        streamFollowRafRef.current = 0;
+      }
+    };
+  }, [
+    chatScrollRef,
+    effectiveProgrammaticScrollUntilRef,
+    getAskCache,
+    isUserInteractingRef,
+    streamingRef,
+    streamingTurnStore,
+    userScrolledAwayRef,
+  ]);
+
+  // Mobile background/foreground lifecycle bridge:
+  // - On `memento_app_background`, immediately clear touch interaction state (iOS home-bar swipe drops touchend).
+  // - On `memento_app_active`, always clear stuck touch state; skip forced jump-to-bottom for brief system overlays
+  //   (Control Center, Notification Center, Face ID, screenshot: fromBackground === false && wasAwayMs < 2000).
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const onMobileAppActive = () => {
-      isUserInteractingRef.current = false;
-      if (touchInteractionTimeoutRef.current) {
-        clearTimeout(touchInteractionTimeoutRef.current);
-        touchInteractionTimeoutRef.current = null;
-      }
+    const onMobileAppBackground = () => {
+      clearStuckTouchInteraction();
+    };
+    const onMobileAppActive = (e: Event) => {
+      clearStuckTouchInteraction();
+      const { isTransientOverlay } = parseAppActiveEvent(e);
+      if (isTransientOverlay) return;
       if (!window.location.pathname.startsWith("/ask")) return;
       pendingScrollToBottomRef.current = true;
       scrollConversationToBottom(true, true);
     };
-    window.addEventListener("memento_app_active", onMobileAppActive);
+    window.addEventListener(APP_BACKGROUND_EVENT, onMobileAppBackground);
+    window.addEventListener(APP_ACTIVE_EVENT, onMobileAppActive);
     return () => {
-      window.removeEventListener("memento_app_active", onMobileAppActive);
+      window.removeEventListener(APP_BACKGROUND_EVENT, onMobileAppBackground);
+      window.removeEventListener(APP_ACTIVE_EVENT, onMobileAppActive);
     };
-  }, [isUserInteractingRef, pendingScrollToBottomRef, scrollConversationToBottom]);
+  }, [clearStuckTouchInteraction, pendingScrollToBottomRef, scrollConversationToBottom]);
 
   useEffect(() => {
     return () => {
       scrollSettleTimersRef.current.forEach(clearTimeout);
       if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
+      if (streamFollowRafRef.current) cancelAnimationFrame(streamFollowRafRef.current);
       if (touchInteractionTimeoutRef.current) clearTimeout(touchInteractionTimeoutRef.current);
       if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    lastFollowedScrollHeightRef.current = 0;
+  }, [activeConversationId]);
 
   useEffect(() => {
     if (pendingScrollToBottomRef.current) {
@@ -136,9 +215,13 @@ export function useAskScrollGestures({
       isInitialScrollMountRef.current = false;
       const targetScroll = getAskCache()?.scrollTop;
       if (typeof targetScroll === "number" && targetScroll > 0 && chatScrollRef.current) {
+        markProgrammaticScroll(chatScrollRef.current, effectiveProgrammaticScrollUntilRef);
         chatScrollRef.current.scrollTop = targetScroll;
         requestAnimationFrame(() => {
-          if (chatScrollRef.current) chatScrollRef.current.scrollTop = targetScroll;
+          if (chatScrollRef.current) {
+            markProgrammaticScroll(chatScrollRef.current, effectiveProgrammaticScrollUntilRef);
+            chatScrollRef.current.scrollTop = targetScroll;
+          }
         });
         return;
       }
@@ -157,7 +240,13 @@ export function useAskScrollGestures({
         if (isUserInteractingRef.current || userScrolledAwayRef.current) return;
         if (streamingRef.current && chatScrollRef.current) {
           const el = chatScrollRef.current;
-          el.scrollTop = el.scrollHeight;
+          const sh = el.scrollHeight;
+          lastFollowedScrollHeightRef.current = sh;
+          markProgrammaticScroll(el, effectiveProgrammaticScrollUntilRef);
+          el.scrollTop = sh;
+          recordProgrammaticScrollTop(el, el.scrollTop);
+          const cache = getAskCache();
+          if (cache) cache.scrollTop = el.scrollTop;
         }
       });
     }, 60);
@@ -165,6 +254,7 @@ export function useAskScrollGestures({
     turns,
     activeConversationId,
     chatScrollRef,
+    effectiveProgrammaticScrollUntilRef,
     getAskCache,
     isUserInteractingRef,
     pendingScrollToBottomRef,

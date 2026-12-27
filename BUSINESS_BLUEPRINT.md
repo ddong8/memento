@@ -10,9 +10,9 @@
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L997 |
-| 4. 状态归属 | L999-L1049 |
-| 自动核对 (Auto Check) | L1052-L1225 |
+| 3. 业务规则 | L130-L998 |
+| 4. 状态归属 | L1000-L1050 |
+| 自动核对 (Auto Check) | L1053-L1226 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -378,10 +378,11 @@
 - 要求: `deliveredFollowUpEntries(` @ `apps/web/src/components/ask/bubbles.tsx`; `splitReplyWithFollowUps(` @ `apps/web/src/components/ask/bubbles.tsx`
 
 ### R-REPLY-VISIBLE 回答区不被输入区遮住，回答时跟到最底部
-- 来源: 用户 2026-11-14「有后台任务的时候撑高的输入区域会遮盖回答区域」「回答问题时怎么不会自动滑动到页面最底下啊，有时还要手动往上滑一下」
-- 说明: 只有用户自己往上滚才算离开底部；内容后来长高（代码高亮、图片、工具卡片）也要跟。展开的配置完整显示（用户 2026-11-16「展开配置项只弹开一半，下面的要向下滑动才能看到」），会话上下文的消息列表在自己 170px 里滚动，外层只兜底（桌面 72dvh、手机键盘弹起 40dvh）。
-- 代码: `apps/web/src/app/ask/page.tsx#chatScrollRef`, `apps/web/src/app/ask/page.tsx#userScrolledAwayRef`
-- 要求: `ro.observe(content)` @ `apps/web/src/app/ask/page.tsx`; `ask-footer-extras` @ `apps/web/src/app/ask/page.tsx`; `maxHeight: viewportBottomOffset > 0 ? "40dvh" : "min(72dvh, 760px)"` @ `apps/web/src/app/ask/page.tsx`; `maxHeight: "min(170px, 25vh)"` @ `apps/web/src/components/ask/SessionResumeBanner.tsx`
+- 来源: 用户 2026-11-14「有后台任务的时候撑高的输入区域会遮盖回答区域」「回答问题时怎么不会自动滑动到页面最底下啊，有时还要手动往上滑一下」；用户 2026-12-27「还有输出的时候，自动滚动到最新输出的位置」
+- 说明: 只有用户自己往上滚才算离开底部；内容后来长高（代码高亮、图片、工具卡片、流式逐字刷新）也要跟，且把内容增高 ResizeObserver 放进 `AskMessageList` 内部同时直连 `ActiveStreamingTurnStore`，避免空白新对话首次发消息切换容器后监听器失联。展开的配置完整显示（用户 2026-11-16「展开配置项只弹开一半，下面的要向下滑动才能看到」），会话上下文的消息列表在自己 170px 里滚动，外层只兜底（桌面 72dvh、手机键盘弹起 40dvh）。
+- 代码: `apps/web/src/app/ask/page.tsx#chatScrollRef`, `apps/web/src/app/ask/page.tsx#userScrolledAwayRef`, `apps/web/src/components/ask/AskMessageList.tsx#AskMessageList`, `apps/web/src/hooks/ask/useAskScrollGestures.ts#useAskScrollGestures`
+- 测试: `apps/web/test/mobile-lifecycle-and-autoscroll-20261227.test.tsx`
+- 要求: `ro.observe(content)` @ `apps/web/src/components/ask/AskMessageList.tsx`; `ask-footer-extras` @ `apps/web/src/app/ask/page.tsx`; `maxHeight: viewportBottomOffset > 0 ? "40dvh" : "min(72dvh, 760px)"` @ `apps/web/src/app/ask/page.tsx`; `maxHeight: "min(170px, 25vh)"` @ `apps/web/src/components/ask/SessionResumeBanner.tsx`
 - 禁止: `/distFromBottom > 80\) \{$/` @ `apps/web/src/app/ask/page.tsx`
 
 ### R-SHOW-TIMES 对话显示发送和回复时间
@@ -1115,7 +1116,7 @@
 | `R-DELETE-GONE-EVERYWHERE` | 删除的对话立即在所有页面、所有副本都看不到 | 3/3 | 1/1 | 2/2 | ✅ |
 | `R-REPLICA-STATE` | 会变的状态不放进单个 api 副本的内存 | 3/3 | 1/1 | 1/1 | ✅ |
 | `R-FOLLOWUP-NOT-LOST` | 追问不丢；送达的显示在回答里，不留在输入区 | 7/7 | 6/6 | 2/2 | ✅ |
-| `R-REPLY-VISIBLE` | 回答区不被输入区遮住，回答时跟到最底部 | 2/2 | — | 5/5 | ✅ |
+| `R-REPLY-VISIBLE` | 回答区不被输入区遮住，回答时跟到最底部 | 4/4 | 1/1 | 5/5 | ✅ |
 | `R-SHOW-TIMES` | 对话显示发送和回复时间 | 2/2 | 2/2 | — | ✅ |
 | `R-NO-STDERR` | 回复里不输出无用的 stderr | 2/2 | 2/2 | — | ✅ |
 | `R-CLAUDE-TUI-SYNC` | memento 里的 Claude Code 对话要能在 Claude Code 的 TUI 里续上 | 3/3 | 2/2 | 1/1 | ✅ |

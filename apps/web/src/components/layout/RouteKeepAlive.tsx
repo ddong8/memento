@@ -3,6 +3,7 @@
 import React, { Activity, createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { ErrorBoundary } from "@/components/aurora/ErrorBoundary";
+import { APP_BACKGROUND_EVENT } from "@/lib/mobile-lifecycle";
 import { LayoutRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import {
   NavigationPromisesContext,
@@ -246,7 +247,9 @@ export default function RouteKeepAlive({ children }: RouteKeepAliveProps) {
 
     const isMobile =
       typeof window !== "undefined" &&
-      (window.innerWidth < 768 || /Mobi|Android|iPhone/i.test(navigator.userAgent));
+      (window.innerWidth < 768 ||
+        /Mobi|Android|iPhone/i.test(navigator.userAgent) ||
+        Boolean(window.ReactNativeWebView));
 
     let updatedKeys = [...lruOrderRef.current];
 
@@ -334,11 +337,18 @@ export default function RouteKeepAlive({ children }: RouteKeepAliveProps) {
         evictDormantWebGL();
       }
     };
+    const onAppBackground = () => {
+      if (isMobile) {
+        evictDormantWebGL();
+      }
+    };
     document.addEventListener("visibilitychange", onVisChange);
+    window.addEventListener(APP_BACKGROUND_EVENT, onAppBackground);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisChange);
+      window.removeEventListener(APP_BACKGROUND_EVENT, onAppBackground);
     };
   }, [currentKey]);
 

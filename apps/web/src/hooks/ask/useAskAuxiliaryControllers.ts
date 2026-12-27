@@ -87,6 +87,8 @@ export function useAskCoreHelpers(params: {
     turns,
     activeConversationId: selection.activeConversationId,
     getAskCache: params.getAskCache,
+    streamingTurnStore: params.streamingTurnStoreRef.current,
+    programmaticScrollUntilRef: rt.programmaticScrollUntilRef,
   });
 
   const turnSel = useAskTurnSelection({

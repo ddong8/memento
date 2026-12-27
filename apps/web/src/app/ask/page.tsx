@@ -485,40 +485,6 @@ function AskPageContent() {
     [selectionHandles],
   );
 
-  // Keep the bottom in view as message content or footer size changes
-  useEffect(() => {
-    const el = chatScrollRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    let prevHeight = el.clientHeight;
-    let prevScrollHeight = el.scrollHeight;
-    let rafId = 0;
-    const ro = new ResizeObserver(() => {
-      if (rafId) return;
-      rafId = requestAnimationFrame(() => {
-        rafId = 0;
-        const h = el.clientHeight;
-        const shrunk = prevHeight - h;
-        const distBefore = prevScrollHeight - el.scrollTop - prevHeight;
-        prevHeight = h;
-        prevScrollHeight = el.scrollHeight;
-        if (rt.isUserInteractingRef.current || rt.pendingPrependAnchorRef.current) return;
-        if (!userScrolledAwayRef.current && (rt.streamingRef.current || distBefore < 40)) {
-          const maxTop = el.scrollHeight - el.clientHeight;
-          if (maxTop > 0 && maxTop - el.scrollTop > 1) el.scrollTop = el.scrollHeight;
-          return;
-        }
-        if (shrunk > 0) el.scrollTop += shrunk;
-      });
-    });
-    ro.observe(el);
-    const content = el.firstElementChild;
-    if (content) ro.observe(content);
-    return () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      ro.disconnect();
-    };
-  }, [rt.isUserInteractingRef, rt.pendingPrependAnchorRef, rt.streamingRef]);
-
   const postNativeLiveActivity = useCallback(
     (
       action: LiveActivityAction,

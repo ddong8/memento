@@ -46,6 +46,49 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
     let rawCmd: String
   }
 
+  private final class BackgroundTaskGuard: @unchecked Sendable {
+    private let lock = NSLock()
+    private var taskId: UIBackgroundTaskIdentifier = .invalid
+    private var finished = false
+
+    func begin(name: String) {
+      let id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+        self?.end()
+      }
+      lock.lock()
+      if finished {
+        lock.unlock()
+        if id != .invalid {
+          DispatchQueue.main.async {
+            UIApplication.shared.endBackgroundTask(id)
+          }
+        }
+        return
+      }
+      taskId = id
+      lock.unlock()
+    }
+
+    func end() {
+      let finish = { [weak self] in
+        guard let self = self else { return }
+        self.lock.lock()
+        self.finished = true
+        let id = self.taskId
+        self.taskId = .invalid
+        self.lock.unlock()
+        if id != .invalid {
+          UIApplication.shared.endBackgroundTask(id)
+        }
+      }
+      if Thread.isMainThread {
+        finish()
+      } else {
+        DispatchQueue.main.async(execute: finish)
+      }
+    }
+  }
+
   private let logger = Logger(subsystem: "com.ihasy.memento", category: "LiveActivity")
   private let stateLock = NSLock()
   private var lastHandledCmdSeq: Int64 = 0
@@ -63,8 +106,10 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
   private var activityTokenUploadInFlightKeys: [String: String] = [:]
   private var lastSyncedCredKey: String?
   private var isSyncingRuns = false
+  private var syncRunsCompletionHandlers: [() -> Void] = []
   private var commandQueue: [[String: Any]] = []
   private var isDrainingCommands = false
+  private var commandDrainWaiters: [CheckedContinuation<Void, Never>] = []
   private var isForegroundActive = false
   private var pollTimer: Timer?
   private var currentPollIntervalSec: TimeInterval = 0
@@ -243,25 +288,51 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
     // JS refreshes/validates the token, persists to Keychain, and signals sync via memento_cred_sync_ts.
   }
 
+  private func hasActiveLiveActivity() -> Bool {
+    Activity<MementoTaskAttributes>.activities.contains {
+      $0.activityState == .active || $0.activityState == .stale
+    }
+  }
+
+  private func hasValidServerCredentials() -> Bool {
+    guard let server = UserDefaults.standard.string(forKey: "memento_server"),
+          !server.isEmpty,
+          let token = readAuthToken(),
+          !token.isEmpty else {
+      return false
+    }
+    return true
+  }
+
   @objc private func onAppWillResignActive() {
     stateLock.lock()
     isForegroundActive = false
     stateLock.unlock()
     stopPollTimer()
-    // Give any in-flight command queue drain or token upload a brief background execution window
-    // so swiping out of the app right after starting a task never truncates Activity.request / token upload.
-    var bgTaskId: UIBackgroundTaskIdentifier = .invalid
-    bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "MementoLiveActivityFlush") {
-      if bgTaskId != .invalid {
-        UIApplication.shared.endBackgroundTask(bgTaskId)
-        bgTaskId = .invalid
-      }
-    }
+    // Drain in-flight commands and backfill active server runs when no Live Activity is active yet,
+    // releasing the UIBackgroundTask as soon as work finishes (with a 3.5s hard ceiling).
+    let bgGuard = BackgroundTaskGuard()
+    bgGuard.begin(name: "MementoLiveActivityFlush")
+
     onDefaultsChanged()
-    DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
-      if bgTaskId != .invalid {
-        UIApplication.shared.endBackgroundTask(bgTaskId)
-        bgTaskId = .invalid
+
+    let timeoutWork = DispatchWorkItem {
+      bgGuard.end()
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: timeoutWork)
+
+    Task { [weak self] in
+      defer {
+        timeoutWork.cancel()
+        bgGuard.end()
+      }
+      guard let self = self else { return }
+      await self.waitUntilCommandQueueDrained()
+      if ActivityAuthorizationInfo().areActivitiesEnabled,
+         !self.hasActiveLiveActivity(),
+         self.hasValidServerCredentials() {
+        await self.syncWithActiveServerRunsAsync(timeoutInterval: 2.5)
+        await self.waitUntilCommandQueueDrained()
       }
     }
   }
@@ -689,12 +760,30 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
     }
   }
 
+  private func waitUntilCommandQueueDrained() async {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      stateLock.lock()
+      if !isDrainingCommands && commandQueue.isEmpty {
+        stateLock.unlock()
+        continuation.resume()
+        return
+      }
+      commandDrainWaiters.append(continuation)
+      stateLock.unlock()
+    }
+  }
+
   private func drainCommandQueue() async {
     while true {
       stateLock.lock()
       if commandQueue.isEmpty {
         isDrainingCommands = false
+        let waiters = commandDrainWaiters
+        commandDrainWaiters.removeAll()
         stateLock.unlock()
+        for waiter in waiters {
+          waiter.resume()
+        }
         return
       }
       let next = commandQueue.removeFirst()
@@ -828,21 +917,48 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
   private func finishSyncRuns() {
     stateLock.lock()
     isSyncingRuns = false
+    let handlers = syncRunsCompletionHandlers
+    syncRunsCompletionHandlers.removeAll()
     stateLock.unlock()
+    for handler in handlers {
+      handler()
+    }
   }
 
   @objc public func syncWithActiveServerRuns() {
-    guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+    syncWithActiveServerRuns(timeoutInterval: 8, completion: nil)
+  }
+
+  private func syncWithActiveServerRunsAsync(timeoutInterval: TimeInterval = 8) async {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      syncWithActiveServerRuns(timeoutInterval: timeoutInterval) {
+        continuation.resume()
+      }
+    }
+  }
+
+  private func syncWithActiveServerRuns(timeoutInterval: TimeInterval, completion: (() -> Void)?) {
+    guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+      completion?()
+      return
+    }
     let defaults = UserDefaults.standard
     guard let server = defaults.string(forKey: "memento_server"),
           let token = readAuthToken(),
           !server.isEmpty, !token.isEmpty else {
+      completion?()
       return
     }
     let cleanServer = server.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-    guard let url = URL(string: "\\(cleanServer)/api/ask/runs?recent=60") else { return }
+    guard let url = URL(string: "\\(cleanServer)/api/ask/runs?recent=60") else {
+      completion?()
+      return
+    }
 
     stateLock.lock()
+    if let completion = completion {
+      syncRunsCompletionHandlers.append(completion)
+    }
     if isSyncingRuns {
       stateLock.unlock()
       return
@@ -852,7 +968,7 @@ const MANAGER_SWIFT = `@available(iOS 16.2, *)
 
     var req = URLRequest(url: url)
     req.httpMethod = "GET"
-    req.timeoutInterval = 8
+    req.timeoutInterval = timeoutInterval
     req.setValue("Bearer \\(token)", forHTTPHeaderField: "Authorization")
 
     URLSession.shared.dataTask(with: req) { [weak self] data, response, error in

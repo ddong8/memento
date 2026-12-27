@@ -6,6 +6,7 @@ export const LEGACY_SNAPSHOT_KEY = "memento_last_conv_snapshot";
 export const CONVERSATIONS_CACHE_KEY = "memento_cached_ask_convs";
 export const QUOTAS_CACHE_KEY = "memento_agent_quotas_cache";
 export const RECENT_TURNS_CACHE_KEY = "memento_recent_conv_turns_cache_v1";
+export const ASK_DRAFT_STORAGE_KEY = "memento_ask_draft_v1";
 
 export const USER_LOCAL_STORAGE_EXACT_KEYS = [
   SNAPSHOT_KEY,
@@ -65,6 +66,9 @@ export function clearAskLocalStorageKeys(): void {
     }
     for (const k of keysToRemove) {
       localStorage.removeItem(k);
+    }
+    if (typeof sessionStorage !== "undefined" && typeof sessionStorage.removeItem === "function") {
+      sessionStorage.removeItem(ASK_DRAFT_STORAGE_KEY);
     }
   } catch (err) {
     logWebDiagIfUnexpected("cache-reset:clearAskLocalStorageKeys", err);

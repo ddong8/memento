@@ -9,14 +9,19 @@ import { ApiError, fetchWithTimeout, readApiErrorMessage } from "./api";
 import { isPairingDeepLink, subscribePairingDeepLink } from "./deeplink";
 import { logMobileDiagIfUnexpected } from "./diag-log";
 import {
+  clearAppBadgeAsync,
   createPushTokenSyncCoordinator,
+  refreshNotificationPermissionStatus,
   registerForPushNotificationsAsync,
   serializeDevicePushTokenData,
   syncPushTokenToServer,
   unregisterPushTokenFromServer,
 } from "./notifications";
 import {
+  type AppBackgroundEvent,
+  createAppStateLifecycleTracker,
   type ForegroundResumeEvent,
+  type ImmediateForegroundEvent,
   NATIVE_CREDENTIAL_KEYCHAIN_SERVICE,
   NATIVE_TOKEN_KEYCHAIN_KEY,
   pickOptimisticStandaloneRoute,
@@ -26,6 +31,7 @@ import {
   ROUTE_UPGRADE_POLL_INTERVAL_MS,
   runColdStartBackgroundTasks,
   runForegroundResumePipeline,
+  runTwoPhaseForegroundWakeup,
   serializeSnapshotPayload,
   shouldRefreshTokenOnResume,
   SNAPSHOT_DIR_NAME,
@@ -248,8 +254,9 @@ interface Session {
   pairFromUrl(rawUrl: string): Promise<void>;
   reprobeRoute(): Promise<ResolvedRoute | null>;
   refreshSessionToken(opts?: { force?: boolean; apiBaseOverride?: string; timeoutMs?: number }): Promise<string | null>;
+  subscribeImmediateForeground(listener: (event: ImmediateForegroundEvent) => void): () => void;
   subscribeForegroundResume(listener: (event: ForegroundResumeEvent) => void): () => void;
-  subscribeAppBackground(listener: () => void): () => void;
+  subscribeAppBackground(listener: (event: AppBackgroundEvent) => void): () => void;
   signOut(opts?: SignOutOptions): Promise<void>;
   expireAuthSession(): Promise<void>;
   switchServer(server: string, resetAuth?: boolean): Promise<void>;
@@ -292,10 +299,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   profileRef.current = standaloneProfile;
   const lastTokenRefreshAtRef = useRef<number>(0);
   const refreshInFlightRef = useRef<Promise<string | null> | null>(null);
-  const resumeInFlightRef = useRef<Promise<void> | null>(null);
+  const resumeInFlightRef = useRef<Promise<ForegroundResumeEvent> | null>(null);
+  const immediateForegroundListenersRef = useRef<Set<(event: ImmediateForegroundEvent) => void>>(new Set());
   const foregroundResumeListenersRef = useRef<Set<(event: ForegroundResumeEvent) => void>>(new Set());
-  const appBackgroundListenersRef = useRef<Set<() => void>>(new Set());
+  const appBackgroundListenersRef = useRef<Set<(event: AppBackgroundEvent) => void>>(new Set());
   const expireAuthSessionRef = useRef<() => Promise<void>>(async () => {});
+
+  const subscribeImmediateForeground = useCallback((listener: (event: ImmediateForegroundEvent) => void) => {
+    immediateForegroundListenersRef.current.add(listener);
+    return () => {
+      immediateForegroundListenersRef.current.delete(listener);
+    };
+  }, []);
 
   const subscribeForegroundResume = useCallback((listener: (event: ForegroundResumeEvent) => void) => {
     foregroundResumeListenersRef.current.add(listener);
@@ -304,11 +319,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const subscribeAppBackground = useCallback((listener: () => void) => {
+  const subscribeAppBackground = useCallback((listener: (event: AppBackgroundEvent) => void) => {
     appBackgroundListenersRef.current.add(listener);
     return () => {
       appBackgroundListenersRef.current.delete(listener);
     };
+  }, []);
+
+  // Clear any lingering desktop badge count immediately on cold start mount.
+  useEffect(() => {
+    void clearAppBadgeAsync();
   }, []);
 
   useEffect(() => {
@@ -542,22 +562,26 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const hasToken = Boolean(token);
 
   // Single unified foreground/background lifecycle pipeline:
-  // On leaving foreground, pause native fallback pollers; on returning to foreground, execute strictly:
-  // 1) re-probe standalone route (if paired) -> 2) refresh 24h JWT against the freshly resolved reachable apiBase
-  // -> 3) sync credentials to native Keychain -> 4) notify WebShell to inject token & dispatch memento_app_active.
+  // - Leaving active distinguishes brief "inactive" system overlays from true "background" entries.
+  // - Returning to active clears app badge & triggers 0ms immediate foreground wakeup first;
+  //   only non-transient returns proceed to async route probe -> throttled JWT refresh -> Keychain sync
+  //   -> notification permission refresh & push token retry -> WebShell phase-2 sync.
   useEffect(() => {
-    if (!ready || !hasToken) return;
+    if (!ready) return;
     let cancelled = false;
-    let lastState = AppState.currentState;
+    const tracker = createAppStateLifecycleTracker(AppState.currentState);
     const sub = AppState.addEventListener("change", (nextState: AppStateStatus) => {
       if (cancelled) return;
-      const wasActive = lastState === "active";
-      lastState = nextState;
+      const transition = tracker.onStateChange(nextState);
 
-      if (nextState !== "active") {
+      if (transition.kind === "entered-background" || transition.kind === "left-active") {
+        const bgEvent: AppBackgroundEvent = {
+          reason: transition.reason ?? (nextState === "background" ? "background" : "inactive"),
+          ts: transition.ts,
+        };
         for (const listener of appBackgroundListenersRef.current) {
           try {
-            listener();
+            listener(bgEvent);
           } catch (err) {
             logMobileDiagIfUnexpected("session.app_background_listener", err);
           }
@@ -565,46 +589,85 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      if (!wasActive && !resumeInFlightRef.current) {
-        const task = (async () => {
-          await runForegroundResumePipeline({
+      if (transition.kind !== "became-active") {
+        return;
+      }
+
+      void clearAppBadgeAsync();
+
+      if (!tokenRef.current) return;
+
+      const fromBackground = Boolean(transition.fromBackground);
+      const wasAwayMs = transition.wasAwayMs ?? 0;
+      const isTransientOverlay = Boolean(transition.isTransientOverlay);
+      const beforeApiBase = apiBaseRef.current.replace(/\/+$/, "");
+      const beforeToken = tokenRef.current;
+
+      runTwoPhaseForegroundWakeup({
+        fromBackground,
+        wasAwayMs,
+        isTransientOverlay,
+        apiBase: beforeApiBase,
+        token: beforeToken,
+        onImmediate: (immEvent) => {
+          for (const listener of immediateForegroundListenersRef.current) {
+            try {
+              listener(immEvent);
+            } catch (err) {
+              logMobileDiagIfUnexpected("session.immediate_foreground_listener", err);
+            }
+          }
+        },
+        shouldRunPipeline: () => !resumeInFlightRef.current,
+        runPipeline: () => {
+          const task = runForegroundResumePipeline({
             hasStandaloneProfile: Boolean(profileRef.current),
             getCurrentApiBase: () => apiBaseRef.current,
             reprobeRoute,
             refreshToken: (targetApi) => refreshSessionToken({ apiBaseOverride: targetApi, timeoutMs: 5_000 }),
             syncNativeCredentials: (targetApi, freshToken) =>
               syncCredentialsToNative(targetApi, freshToken, { triggerSync: true }),
-            onComplete: (event) => {
+            onComplete: async (rawEvent) => {
               if (cancelled) return;
-              if (event.token) {
+              await refreshNotificationPermissionStatus();
+              if (cancelled) return;
+              if (rawEvent.token) {
                 void pushTokenSyncRef.current.retryIfNeeded({
-                  apiBase: event.apiBase,
-                  authToken: event.token,
+                  apiBase: rawEvent.apiBase,
+                  authToken: rawEvent.token,
                   registerIfMissing: registerForPushNotificationsAsync,
                 });
               }
+              const enrichedEvent: ForegroundResumeEvent = {
+                ...rawEvent,
+                fromBackground,
+                wasAwayMs,
+                apiBaseChanged: rawEvent.apiBase.replace(/\/+$/, "") !== beforeApiBase,
+                tokenChanged: rawEvent.token !== beforeToken,
+              };
               for (const listener of foregroundResumeListenersRef.current) {
                 try {
-                  listener(event);
+                  listener(enrichedEvent);
                 } catch (err) {
                   logMobileDiagIfUnexpected("session.foreground_resume_listener", err);
                 }
               }
             },
+          }).finally(() => {
+            if (resumeInFlightRef.current === task) {
+              resumeInFlightRef.current = null;
+            }
           });
-        })().finally(() => {
-          if (resumeInFlightRef.current === task) {
-            resumeInFlightRef.current = null;
-          }
-        });
-        resumeInFlightRef.current = task;
-      }
+          resumeInFlightRef.current = task;
+          return task;
+        },
+      });
     });
     return () => {
       cancelled = true;
       sub.remove();
     };
-  }, [ready, hasToken, reprobeRoute, refreshSessionToken]);
+  }, [ready, reprobeRoute, refreshSessionToken]);
 
   // Gently check for higher-priority route upgrade (e.g. arriving on home Wi-Fi) while on Tailscale/Relay.
   // Pauses the interval cleanly when entering background (zero background JS wakeups) and restarts on foreground resume.
@@ -625,10 +688,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           setRouteMode(upgraded.mode);
         });
       },
-      subscribeForeground: (cb) => subscribeForegroundResume(() => cb()),
-      subscribeBackground: subscribeAppBackground,
+      subscribeForeground: (cb) => subscribeImmediateForeground(() => cb()),
+      subscribeBackground: (cb) => subscribeAppBackground(() => cb()),
     });
-  }, [ready, standaloneProfile, token, routeMode, subscribeForegroundResume, subscribeAppBackground]);
+  }, [ready, standaloneProfile, token, routeMode, subscribeImmediateForeground, subscribeAppBackground]);
 
   // Whenever a valid user token is available, ensure mobile push token is registered & synced to the server
   useEffect(() => {
@@ -914,6 +977,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       pairFromUrl,
       reprobeRoute,
       refreshSessionToken,
+      subscribeImmediateForeground,
       subscribeForegroundResume,
       subscribeAppBackground,
       signOut,
@@ -938,6 +1002,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       pairFromUrl,
       reprobeRoute,
       refreshSessionToken,
+      subscribeImmediateForeground,
       subscribeForegroundResume,
       subscribeAppBackground,
       signOut,

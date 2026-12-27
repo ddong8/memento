@@ -18,6 +18,12 @@ import {
 } from "react";
 import type { ConversationHandoffOrigin } from "@/lib/api-client";
 import type { CachedAskState } from "@/lib/ask/cache";
+import {
+  consumeProgrammaticScrollTop,
+  isProgrammaticScrollActive,
+  markProgrammaticScroll,
+  recordProgrammaticScrollTop,
+} from "@/lib/ask/scroll-guard";
 import type { PendingFollowUpInput } from "@/lib/ask/followups";
 import { handoffModeLabel } from "@/lib/ask/git-review";
 import type { Source, Turn } from "@/lib/ask/turns";
@@ -95,8 +101,11 @@ export interface AskMessageListProps {
   userScrolledAwayRef: MutableRefObject<boolean>;
   isUserInteractingRef: MutableRefObject<boolean>;
   pendingPrependAnchorRef: MutableRefObject<{ scrollHeight: number; scrollTop: number } | null>;
+  streamingRef?: MutableRefObject<boolean>;
+  programmaticScrollUntilRef?: MutableRefObject<number>;
   streamingTurnStore: ActiveStreamingTurnStore;
   getAskCache: () => CachedAskState | null;
+  onScrollToBottom?: (instant?: boolean, force?: boolean) => void;
 
   turns: Turn[];
   staticTurns: Turn[];
@@ -148,8 +157,11 @@ export function AskMessageList({
   userScrolledAwayRef,
   isUserInteractingRef,
   pendingPrependAnchorRef,
+  streamingRef,
+  programmaticScrollUntilRef,
   streamingTurnStore,
   getAskCache,
+  onScrollToBottom,
   turns,
   staticTurns,
   previewTurns,
@@ -188,6 +200,8 @@ export function AskMessageList({
 }: AskMessageListProps) {
   const prevTurnsConvIdRef = useRef<string | null>(initialConvId);
   const lastScrollTopRef = useRef<number>(0);
+  const localProgrammaticScrollUntilRef = useRef<number>(0);
+  const effectiveProgrammaticScrollUntilRef = programmaticScrollUntilRef ?? localProgrammaticScrollUntilRef;
   const [showScrollBottom, setShowScrollBottom] = useState<boolean>(false);
   const showScrollBottomRef = useRef<boolean>(false);
 
@@ -306,22 +320,93 @@ export function AskMessageList({
     [readScrollMetrics],
   );
 
-  // Measure viewport on mount and when the scroll container resizes
+  const measureCtxRef = useRef({
+    activeConversationId,
+    visibleTurnStart,
+    visibleSlice,
+    chatScrollRef,
+    userScrolledAwayRef,
+    pendingPrependAnchorRef,
+    isUserInteractingRef,
+    streamingRef,
+    streaming,
+    getAskCache,
+  });
+  useLayoutEffect(() => {
+    measureCtxRef.current = {
+      activeConversationId,
+      visibleTurnStart,
+      visibleSlice,
+      chatScrollRef,
+      userScrolledAwayRef,
+      pendingPrependAnchorRef,
+      isUserInteractingRef,
+      streamingRef,
+      streaming,
+      getAskCache,
+    };
+  });
+
+  // Measure viewport on mount and follow content growth / container shrink (e.g. mobile keyboard)
+  // directly inside AskMessageList so empty-state -> message-list transitions never orphan the observer.
   useLayoutEffect(() => {
     const raf = requestAnimationFrame(() => commitViewportMetrics(true));
     const scrollEl = chatScrollRef.current;
     if (!scrollEl || typeof ResizeObserver === "undefined") {
       return () => cancelAnimationFrame(raf);
     }
+    let prevHeight = scrollEl.clientHeight;
+    let prevScrollHeight = scrollEl.scrollHeight;
+    lastScrollTopRef.current = scrollEl.scrollTop;
+    let resizeRaf = 0;
     const ro = new ResizeObserver(() => {
       commitViewportMetrics(false);
+      if (resizeRaf) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        const el = chatScrollRef.current;
+        if (!el) return;
+        const h = el.clientHeight;
+        const nextScrollHeight = el.scrollHeight;
+        const shrunk = prevHeight - h;
+        const grew = nextScrollHeight > prevScrollHeight;
+        const distBefore = prevScrollHeight - el.scrollTop - prevHeight;
+        prevHeight = h;
+        prevScrollHeight = nextScrollHeight;
+        const ctx = measureCtxRef.current;
+        if (ctx.isUserInteractingRef.current || ctx.pendingPrependAnchorRef.current) return;
+        const isStreamingNow = Boolean(ctx.streamingRef?.current || ctx.streaming);
+        if (!ctx.userScrolledAwayRef.current && (isStreamingNow || distBefore < 48)) {
+          const maxTop = nextScrollHeight - h;
+          if (maxTop > 0 && (maxTop - el.scrollTop > 1 || (grew && el.scrollTop < nextScrollHeight))) {
+            markProgrammaticScroll(el, effectiveProgrammaticScrollUntilRef);
+            el.scrollTop = nextScrollHeight;
+            lastScrollTopRef.current = el.scrollTop;
+            recordProgrammaticScrollTop(el, el.scrollTop);
+            const cache = ctx.getAskCache();
+            if (cache) cache.scrollTop = el.scrollTop;
+          }
+          return;
+        }
+        if (shrunk > 0) {
+          markProgrammaticScroll(el, effectiveProgrammaticScrollUntilRef);
+          el.scrollTop += shrunk;
+          lastScrollTopRef.current = el.scrollTop;
+          recordProgrammaticScrollTop(el, el.scrollTop);
+        }
+      });
     });
     ro.observe(scrollEl);
+    const content = scrollEl.firstElementChild;
+    if (content) ro.observe(content);
+    const turnsEl = turnsContainerRef.current;
+    if (turnsEl && turnsEl !== content) ro.observe(turnsEl);
     return () => {
       cancelAnimationFrame(raf);
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
       ro.disconnect();
     };
-  }, [chatScrollRef, commitViewportMetrics, activeConversationId]);
+  }, [chatScrollRef, commitViewportMetrics, activeConversationId, effectiveProgrammaticScrollUntilRef]);
 
   const turnHeights = useMemo(() => {
     return visibleSlice.map((turn, offset) => {
@@ -416,27 +501,6 @@ export function AskMessageList({
     userScrolledAwayRef,
     commitViewportMetrics,
   ]);
-
-  const measureCtxRef = useRef({
-    activeConversationId,
-    visibleTurnStart,
-    visibleSlice,
-    chatScrollRef,
-    userScrolledAwayRef,
-    pendingPrependAnchorRef,
-    isUserInteractingRef,
-  });
-  useLayoutEffect(() => {
-    measureCtxRef.current = {
-      activeConversationId,
-      visibleTurnStart,
-      visibleSlice,
-      chatScrollRef,
-      userScrolledAwayRef,
-      pendingPrependAnchorRef,
-      isUserInteractingRef,
-    };
-  });
 
   // Single shared ResizeObserver for all mounted turn rows in this list (eliminates N*2 observers
   // and enforces strict two-phase read-then-write batching to prevent layout thrashing).
@@ -720,19 +784,26 @@ export function AskMessageList({
             cache.scrollTop = el.scrollTop;
           }
           const st = el.scrollTop;
-          const prevTop = lastScrollTopRef.current;
+          const syncedProgrammaticTop = consumeProgrammaticScrollTop(el);
+          const prevTop = syncedProgrammaticTop !== undefined ? syncedProgrammaticTop : lastScrollTopRef.current;
           lastScrollTopRef.current = st;
           const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-          const shouldShow = dist > 180;
+          const shouldShow = dist > 140;
           if (shouldShow !== showScrollBottomRef.current) {
             showScrollBottomRef.current = shouldShow;
             setShowScrollBottom(shouldShow);
           }
-          // Away from the bottom only when the user moved it (wheel/touch, or the view went up: scrollbar,
-          // keys); our own scrolls only go down, and content growing doesn't scroll at all.
-          if (dist < 20) {
+          // Re-engage auto-follow seamlessly near the bottom; only pause auto-follow outside the
+          // programmatic scroll guard window when the user clearly moves upward away from the bottom,
+          // preventing content expansion, casual taps, or iOS overscroll bounce from disabling follow.
+          const inProgrammaticGuard = isProgrammaticScrollActive(el, effectiveProgrammaticScrollUntilRef);
+          if (dist <= 48) {
             userScrolledAwayRef.current = false;
-          } else if (dist > 80 && (isUserInteractingRef.current || st < prevTop - 2)) {
+          } else if (
+            !inProgrammaticGuard &&
+            dist > 96 &&
+            (st < prevTop - 4 || (isUserInteractingRef.current && st <= prevTop - 2))
+          ) {
             userScrolledAwayRef.current = true;
           }
           // Update bidirectional virtualization window (coalesced per animation frame)
@@ -898,13 +969,24 @@ export function AskMessageList({
       </div>
 
       {/* 回到底部悬浮快捷键 */}
-      {showScrollBottom && turns.length > 0 && (
+      {showScrollBottom && (turns.length > 0 || streaming) && (
         <button
           type="button"
           onClick={() => {
             userScrolledAwayRef.current = false;
             isUserInteractingRef.current = false;
-            chatScrollRef.current?.scrollTo({ top: chatScrollRef.current.scrollHeight, behavior: "smooth" });
+            const el = chatScrollRef.current;
+            if (el) {
+              markProgrammaticScroll(el, effectiveProgrammaticScrollUntilRef, 240);
+              el.scrollTop = el.scrollHeight;
+              lastScrollTopRef.current = el.scrollTop;
+              recordProgrammaticScrollTop(el, el.scrollTop);
+              const cache = getAskCache();
+              if (cache) cache.scrollTop = el.scrollTop;
+            }
+            showScrollBottomRef.current = false;
+            setShowScrollBottom(false);
+            onScrollToBottom?.(true, true);
           }}
           className="absolute bottom-4 z-30 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold shadow-xl transition-[background-color,border-color,color,transform,opacity] duration-150 hover:scale-105 active:scale-95 cursor-pointer"
           style={{

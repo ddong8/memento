@@ -32,6 +32,8 @@ import {
   requiresDeepLinkActionConfirmation,
 } from "../lib/deeplink";
 import {
+  buildAppActiveEventScript,
+  buildAppBackgroundEventScript,
   buildEscapeKeyEventScript,
   buildWebViewAuthBootstrapScript,
   buildWebViewAuthSyncScript,
@@ -54,7 +56,11 @@ import {
 } from "../lib/use-notify-and-deeplinks";
 import {
   type BootstrappedWebViewSnapshot,
+  resolveOriginSwitchRestoreUrl,
+  syncWebViewAfterPhase2Resume,
+  syncWebViewAuthOnLoadEnd,
   useOfflineConversationSnapshot,
+  useWebViewLivenessProbe,
   useWebViewNavigationAndRecovery,
 } from "../lib/use-webview-recovery";
 import {
@@ -65,7 +71,9 @@ import {
   computeTabBarInset,
   handleWebShellForegroundResume,
   isTabBarHidden,
+  isTrackableLastKnownUrl,
   isTrustedWebViewOrigin,
+  LIVENESS_PROBE_MIN_AWAY_MS,
   matchTabForPath,
   MEMENTO_WEBVIEW_STATIC_PROPS,
   parseDeepLinkNavigation,
@@ -111,6 +119,7 @@ export default function WebShell() {
     expireAuthSession,
     switchServer,
     reprobeRoute,
+    subscribeImmediateForeground,
     subscribeForegroundResume,
     subscribeAppBackground,
   } = useSession();
@@ -119,6 +128,7 @@ export default function WebShell() {
   const blurTargetRef = useRef<ComponentRef<typeof View> | null>(null);
   const canGoBack = useRef(false);
   const pendingUrlRef = useRef<string | null>(null);
+  const lastKnownUrlRef = useRef<string | null>(null);
   const pendingActionRef = useRef<DeepLinkAction | null>(null);
   const deepLinkDeduperRef = useRef(createDeepLinkDeduper());
   const liveActivitySeqRef = useRef(getLastLiveActivitySeq());
@@ -129,13 +139,17 @@ export default function WebShell() {
   const mainFrameLoadingRef = useRef(false);
   const mainNavigationUrlRef = useRef<string | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dispatchedImmediateActiveRef = useRef(false);
   const webSseHealthyRef = useRef(false);
   const lastNativeSseHealthyRef = useRef<boolean | null>(null);
   const pendingProcessRecoveryRef = useRef(false);
   const recoveringWebViewRef = useRef(false);
+  const processRecoveringRef = useRef(false);
   const recoveryAttempts = useRef(0);
   const rescheduleFeedPollRef = useRef<(() => void) | null>(null);
   const reconnectWebViewRef = useRef<(opts?: { force?: boolean }) => void>(() => {});
+  const standaloneProfileRef = useRef(standaloneProfile);
+  standaloneProfileRef.current = standaloneProfile;
 
   const syncWebSseHealthToNative = useCallback((healthy: boolean) => {
     syncWebSseHealthToNativeSetting(healthy, lastNativeSseHealthyRef);
@@ -156,10 +170,13 @@ export default function WebShell() {
   const lastPersistedThemeRef = useRef<PersistedThemeSnapshot | null>(initialThemeSnapshot ?? null);
   const [activeTab, setActiveTab] = useState<MobileTabId | null>("ask");
   const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const keyboardVisibleRef = useRef(false);
+  keyboardVisibleRef.current = keyboardVisible;
   const [iosKeyboardHeight, setIosKeyboardHeight] = useState(0);
   const lastKeyboardHeightRef = useRef(0);
   const [initialLoaded, setInitialLoaded] = useState(false);
   const [webViewErrored, setWebViewErrored] = useState(false);
+  const [processRecovering, setProcessRecovering] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [offlineSnapshot, setOfflineSnapshot] = useState<OfflineSnapshotItem[] | null>(null);
   const bootstrappedSnapshotRef = useRef<BootstrappedWebViewSnapshot | null>(null);
@@ -264,54 +281,33 @@ export default function WebShell() {
     if (ready && (!token || !start)) hideSplashOnce();
   }, [ready, token, start]);
 
-  useEffect(() => {
-    initialLoadedRef.current = false;
-    webViewErroredRef.current = false;
-    loadHadErrorRef.current = false;
-    mainFrameLoadingRef.current = false;
-    mainNavigationUrlRef.current = `${origin}/ask`;
-    webSseHealthyRef.current = false;
-    recoveryAttempts.current = 0;
-    syncWebSseHealthToNative(false);
-    clearReconnectTimer();
-    setInitialLoaded(false);
-    setWebViewErrored(false);
-    setReconnecting(false);
-    setOverlayState(null);
-  }, [origin, clearReconnectTimer, syncWebSseHealthToNative]);
-
-  useEffect(() => {
-    if (!initialLoaded || !web.current || prevCustomApiBaseRef.current === customApiBase) return;
-    prevCustomApiBaseRef.current = customApiBase;
-    web.current.injectJavaScript(
-      buildWebViewAuthSyncScript({
-        origin: originRef.current,
-        customApiBase,
-        syncCustomApiBase: true,
-        updatedAt: Date.now(),
-      }),
-    );
-  }, [initialLoaded, customApiBase]);
-
-  useEffect(() => {
-    if (!initialLoaded || !token || !web.current) return;
-    if (
-      lastInjectedAuthRef.current?.token === token &&
-      lastInjectedAuthRef.current?.refreshToken === refreshToken
-    ) {
-      return;
+  const recordLastKnownUrl = useCallback((rawUrl: string | null | undefined) => {
+    if (isTrackableLastKnownUrl(rawUrl, originRef.current)) {
+      lastKnownUrlRef.current = rawUrl!.trim();
     }
-    lastInjectedAuthRef.current = { token, refreshToken };
+  }, []);
+
+  useEffect(() => {
+    if (!initialLoaded || !web.current) return;
+    const needToken =
+      Boolean(token) &&
+      (lastInjectedAuthRef.current?.token !== token || lastInjectedAuthRef.current?.refreshToken !== refreshToken);
+    const needCustom = prevCustomApiBaseRef.current !== customApiBase;
+    if (!needToken && !needCustom) return;
+    if (needToken) lastInjectedAuthRef.current = { token, refreshToken };
+    if (needCustom) prevCustomApiBaseRef.current = customApiBase;
     web.current.injectJavaScript(
       buildWebViewAuthSyncScript({
         origin: originRef.current,
-        token,
-        refreshToken,
-        syncToken: true,
+        token: needToken ? token : undefined,
+        refreshToken: needToken ? refreshToken : undefined,
+        customApiBase,
+        syncToken: needToken,
+        syncCustomApiBase: needCustom,
         updatedAt: tokenUpdatedAtRef.current || Date.now(),
       }),
     );
-  }, [initialLoaded, token, refreshToken]);
+  }, [initialLoaded, token, refreshToken, customApiBase]);
 
   const {
     onNavigation,
@@ -320,18 +316,22 @@ export default function WebShell() {
     recoverWebViewProcess,
     reconnectWebView,
     handleEscapeToLogin,
+    clearProcessRecoveryTimer,
   } = useWebViewNavigationAndRecovery({
     origin,
     originRef,
     web,
     canGoBack,
     mainNavigationUrlRef,
+    pendingUrlRef,
+    lastKnownUrlRef,
     initialLoadedRef,
     webViewErroredRef,
     loadHadErrorRef,
     webSseHealthyRef,
     pendingProcessRecoveryRef,
     recoveringWebViewRef,
+    processRecoveringRef,
     reconnectTimerRef,
     rescheduleFeedPollRef,
     bootstrappedSnapshotRef,
@@ -346,9 +346,11 @@ export default function WebShell() {
     reconnecting,
     setInitialLoaded,
     setWebViewErrored,
+    setProcessRecovering,
     setReconnecting,
     clearOverlayState,
     clearReconnectTimer,
+    onRecordLastKnownUrl: recordLastKnownUrl,
     syncWebSseHealthToNative,
     reprobeRoute,
     expireAuthSession,
@@ -359,6 +361,37 @@ export default function WebShell() {
   recoverWebViewProcessRef.current = recoverWebViewProcess;
   reconnectWebViewRef.current = reconnectWebView;
   const handleReconnect = useCallback(() => reconnectWebView(), [reconnectWebView]);
+
+  const { startLivenessProbe, cancelLivenessProbe, markBridgeAlive } = useWebViewLivenessProbe({
+    web,
+    initialLoadedRef,
+    webViewErroredRef,
+    pendingProcessRecoveryRef,
+    recoveringWebViewRef,
+    processRecoveringRef,
+    recoverWebViewProcessRef,
+  });
+
+  useEffect(() => {
+    initialLoadedRef.current = false;
+    webViewErroredRef.current = false;
+    processRecoveringRef.current = false;
+    loadHadErrorRef.current = false;
+    mainFrameLoadingRef.current = false;
+    mainNavigationUrlRef.current = `${origin}/ask`;
+    lastKnownUrlRef.current = null;
+    webSseHealthyRef.current = false;
+    recoveryAttempts.current = 0;
+    syncWebSseHealthToNative(false);
+    clearReconnectTimer();
+    clearProcessRecoveryTimer();
+    cancelLivenessProbe();
+    setInitialLoaded(false);
+    setWebViewErrored(false);
+    setProcessRecovering(false);
+    setReconnecting(false);
+    setOverlayState(null);
+  }, [origin, clearReconnectTimer, clearProcessRecoveryTimer, cancelLivenessProbe, syncWebSseHealthToNative]);
 
   useEffect(() => {
     if (Platform.OS !== "android") return;
@@ -431,10 +464,62 @@ export default function WebShell() {
     rescheduleFeedPollRef,
   });
 
+  const resetKeyboardState = useCallback((dismiss: boolean) => {
+    if (!keyboardVisibleRef.current && lastKeyboardHeightRef.current <= 0) return;
+    if (dismiss) Keyboard.dismiss();
+    lastKeyboardHeightRef.current = 0;
+    setKeyboardVisible(false);
+    setIosKeyboardHeight(0);
+  }, []);
+
   useEffect(() => {
     if (!ready || !hasToken) return;
+
+    const unsubImmediate = subscribeImmediateForeground((event) => {
+      dispatchedImmediateActiveRef.current = false;
+      if (typeof Keyboard.isVisible === "function" && !Keyboard.isVisible()) {
+        resetKeyboardState(false);
+      }
+
+      scheduleNextRef.current();
+      if (event.isTransientOverlay) return;
+
+      if (pendingProcessRecoveryRef.current && !standaloneProfileRef.current) {
+        pendingProcessRecoveryRef.current = false;
+        recoveryAttempts.current = 0;
+        recoverWebViewProcessRef.current();
+        return;
+      }
+
+      if (
+        web.current &&
+        initialLoadedRef.current &&
+        !webViewErroredRef.current &&
+        !pendingProcessRecoveryRef.current &&
+        !recoveringWebViewRef.current &&
+        !processRecoveringRef.current
+      ) {
+        dispatchedImmediateActiveRef.current = true;
+        web.current.injectJavaScript(
+          buildAppActiveEventScript({
+            wasAwayMs: event.wasAwayMs,
+            fromBackground: event.fromBackground,
+            immediate: true,
+          }),
+        );
+        if (pendingUrlRef.current) {
+          const u = pendingUrlRef.current;
+          pendingUrlRef.current = null;
+          handleUrlRef.current(u);
+        }
+        if (event.fromBackground && event.wasAwayMs >= LIVENESS_PROBE_MIN_AWAY_MS) {
+          startLivenessProbe();
+        }
+      }
+    });
+
     const unsubResume = subscribeForegroundResume((event) => {
-      handleWebShellForegroundResume({
+      const resumeResult = handleWebShellForegroundResume({
         pendingProcessRecovery: pendingProcessRecoveryRef.current,
         webViewErrored: webViewErroredRef.current,
         currentOrigin: originRef.current,
@@ -448,42 +533,67 @@ export default function WebShell() {
         },
         reconnect: () => reconnectWebViewRef.current({ force: true }),
       });
-      if (
-        event.token &&
-        web.current &&
-        initialLoadedRef.current &&
-        (lastInjectedAuthRef.current?.token !== event.token ||
-          lastInjectedAuthRef.current?.refreshToken !== refreshTokenRef.current)
-      ) {
-        lastInjectedAuthRef.current = { token: event.token, refreshToken: refreshTokenRef.current };
-        web.current.injectJavaScript(
-          buildWebViewAuthSyncScript({
-            origin: originRef.current,
-            token: event.token,
-            refreshToken: refreshTokenRef.current,
-            syncToken: true,
-            updatedAt: tokenUpdatedAtRef.current || Date.now(),
-          }),
-        );
+      const routeOrigin = event.route?.webOrigin
+        ? (event.route.webOrigin.match(/^https?:\/\/[^/]+/i)?.[0] ?? event.route.webOrigin)
+        : originRef.current;
+      const originWillSwitch = routeOrigin !== originRef.current;
+      if (originWillSwitch && !pendingUrlRef.current) {
+        pendingUrlRef.current = resolveOriginSwitchRestoreUrl(lastKnownUrlRef.current, routeOrigin);
       }
+
+      if (!originWillSwitch) {
+        syncWebViewAfterPhase2Resume({
+          event,
+          resumeResult,
+          dispatchedImmediateActive: dispatchedImmediateActiveRef.current,
+          origin: originRef.current,
+          refreshToken: refreshTokenRef.current,
+          tokenUpdatedAt: tokenUpdatedAtRef.current,
+          web,
+          initialLoaded: initialLoadedRef.current,
+          lastInjectedAuthRef,
+          prevCustomApiBaseRef,
+        });
+      }
+      dispatchedImmediateActiveRef.current = false;
+
       void fetchFeedRef.current(true, event.apiBase);
       scheduleNextRef.current();
-      web.current?.injectJavaScript("window.dispatchEvent(new Event('memento_app_active')); true;");
-      if (pendingUrlRef.current) {
+      if (pendingUrlRef.current && resumeResult === "noop" && !originWillSwitch) {
         const u = pendingUrlRef.current;
         pendingUrlRef.current = null;
         handleUrlRef.current(u);
       }
     });
 
-    const unsubBackground = subscribeAppBackground(() => {
+    const unsubBackground = subscribeAppBackground((event) => {
       stopTimerRef.current();
+      cancelLivenessProbe();
+      if (event.reason === "background") {
+        if (web.current && initialLoadedRef.current && !webViewErroredRef.current) {
+          web.current.injectJavaScript(buildAppBackgroundEventScript(event.ts));
+        }
+        resetKeyboardState(true);
+      }
     });
     return () => {
+      unsubImmediate();
       unsubResume();
       unsubBackground();
     };
-  }, [ready, hasToken, subscribeForegroundResume, subscribeAppBackground, fetchFeedRef, scheduleNextRef, stopTimerRef]);
+  }, [
+    ready,
+    hasToken,
+    subscribeImmediateForeground,
+    subscribeForegroundResume,
+    subscribeAppBackground,
+    fetchFeedRef,
+    scheduleNextRef,
+    stopTimerRef,
+    startLivenessProbe,
+    cancelLivenessProbe,
+    resetKeyboardState,
+  ]);
 
   const onMessage = useCallback(
     (e: WebViewMessageEvent) => {
@@ -492,8 +602,12 @@ export default function WebShell() {
         if (!msg || typeof msg !== "object" || typeof msg.type !== "string") return;
 
         // Enforce strict same-origin / bundled-local-page verification for every sensitive bridge command.
-        if (PRIVILEGED_BRIDGE_TYPES.has(msg.type) && !isTrustedWebViewOrigin(e.nativeEvent.url, origin)) {
+        const trustedOrigin = isTrustedWebViewOrigin(e.nativeEvent.url, origin);
+        if (PRIVILEGED_BRIDGE_TYPES.has(msg.type) && !trustedOrigin) {
           return;
+        }
+        if (trustedOrigin) {
+          markBridgeAlive();
         }
 
         dispatchWebViewBridgeMessage(msg, {
@@ -522,6 +636,10 @@ export default function WebShell() {
             }
           },
           onRouteChange: setActiveTab,
+          onRouteHrefChange: (href) => {
+            recordLastKnownUrl(href.startsWith("/") ? `${originRef.current}${href}` : href);
+          },
+          onPong: cancelLivenessProbe,
           onSseStatusChange: (connected) => {
             if (webSseHealthyRef.current !== connected) {
               webSseHealthyRef.current = connected;
@@ -536,7 +654,7 @@ export default function WebShell() {
         logMobileDiagIfUnexpected("webview.bridge_message", err, undefined, { ignoreSyntaxError: true });
       }
     },
-    [activeApiBase, origin, switchServer, syncWebSseHealthToNative],
+    [activeApiBase, origin, switchServer, syncWebSseHealthToNative, cancelLivenessProbe, markBridgeAlive, recordLastKnownUrl],
   );
 
   useEffect(() => {
@@ -684,10 +802,14 @@ export default function WebShell() {
     mainFrameLoadingRef.current = false;
     loadHadErrorRef.current = true;
     webViewErroredRef.current = true;
+    processRecoveringRef.current = false;
     webSseHealthyRef.current = false;
     syncWebSseHealthToNative(false);
     setWebViewErrored(true);
+    setProcessRecovering(false);
     clearReconnectTimer();
+    clearProcessRecoveryTimer();
+    cancelLivenessProbe();
     setReconnecting(false);
     setOverlayState(null);
     rescheduleFeedPollRef.current?.();
@@ -722,7 +844,10 @@ export default function WebShell() {
               mainFrameLoadingRef.current = true;
               lastInjectedTabBarKeyRef.current = bootstrappedSnapshotRef.current?.tabBarKey ?? null;
               const nextUrl = e.nativeEvent?.url;
-              if (nextUrl && sameOrigin(nextUrl, originRef.current)) mainNavigationUrlRef.current = nextUrl;
+              if (nextUrl && sameOrigin(nextUrl, originRef.current)) {
+                mainNavigationUrlRef.current = nextUrl;
+                recordLastKnownUrl(nextUrl);
+              }
               setOverlayState(null);
             }}
             onError={(e) => {
@@ -760,40 +885,34 @@ export default function WebShell() {
               }
               const loadedUrl = e.nativeEvent?.url || "";
               if (loadedUrl.includes("/auth/handoff")) return;
-              if (loadedUrl && sameOrigin(loadedUrl, originRef.current)) mainNavigationUrlRef.current = loadedUrl;
+              if (loadedUrl && sameOrigin(loadedUrl, originRef.current)) {
+                mainNavigationUrlRef.current = loadedUrl;
+                recordLastKnownUrl(loadedUrl);
+              }
               initialLoadedRef.current = true;
               webViewErroredRef.current = false;
+              processRecoveringRef.current = false;
               syncWebSseHealthToNative(webSseHealthyRef.current);
               setWebViewErrored(false);
+              setProcessRecovering(false);
               clearReconnectTimer();
+              clearProcessRecoveryTimer();
+              cancelLivenessProbe();
               setReconnecting(false);
               setInitialLoaded(true);
               rescheduleFeedPollRef.current?.();
               hideSplashOnce();
 
-              const curToken = tokenRef.current;
-              const curRefresh = refreshTokenRef.current;
-              const curCustomApiBase = customApiBaseRef.current;
-              const needTokenSync =
-                Boolean(curToken) &&
-                (lastInjectedAuthRef.current?.token !== curToken ||
-                  lastInjectedAuthRef.current?.refreshToken !== curRefresh);
-              const needCustomApiBaseSync = prevCustomApiBaseRef.current !== curCustomApiBase;
-              if ((needTokenSync || needCustomApiBaseSync) && web.current) {
-                if (needTokenSync) lastInjectedAuthRef.current = { token: curToken, refreshToken: curRefresh };
-                if (needCustomApiBaseSync) prevCustomApiBaseRef.current = curCustomApiBase;
-                web.current.injectJavaScript(
-                  buildWebViewAuthSyncScript({
-                    origin: originRef.current,
-                    token: needTokenSync ? curToken : undefined,
-                    refreshToken: needTokenSync ? curRefresh : undefined,
-                    customApiBase: curCustomApiBase,
-                    syncToken: needTokenSync,
-                    syncCustomApiBase: needCustomApiBaseSync,
-                    updatedAt: tokenUpdatedAtRef.current || Date.now(),
-                  }),
-                );
-              }
+              syncWebViewAuthOnLoadEnd({
+                origin: originRef.current,
+                token: tokenRef.current,
+                refreshToken: refreshTokenRef.current,
+                customApiBase: customApiBaseRef.current,
+                tokenUpdatedAt: tokenUpdatedAtRef.current,
+                web,
+                lastInjectedAuthRef,
+                prevCustomApiBaseRef,
+              });
               const nextTabBarKey = tabBarLayoutKey(tabBarLayoutRef.current);
               if (lastInjectedTabBarKeyRef.current !== nextTabBarKey && web.current) {
                 lastInjectedTabBarKeyRef.current = nextTabBarKey;
@@ -802,7 +921,9 @@ export default function WebShell() {
               if (pendingUrlRef.current && web.current) {
                 const fullUrl = pendingUrlRef.current;
                 pendingUrlRef.current = null;
-                web.current.injectJavaScript(buildPendingUrlNavigationScript(fullUrl));
+                if (fullUrl !== loadedUrl) {
+                  web.current.injectJavaScript(buildPendingUrlNavigationScript(fullUrl));
+                }
               }
             }}
             renderLoading={() => (
@@ -816,6 +937,16 @@ export default function WebShell() {
             )}
             renderError={() => <View style={[StyleSheet.absoluteFill, { backgroundColor: pageBg }]} />}
           />
+          {processRecovering && !webViewErrored ? (
+            <SplashHandoffView
+              bg={pageBg}
+              accent={tabActiveColor}
+              labelColor={effectiveTheme.fg3}
+              dark={dark}
+              absolute
+              label="正在恢复…"
+            />
+          ) : null}
           {webViewErrored ? (
             <OfflineFallbackView
               pageBg={pageBg}

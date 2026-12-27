@@ -162,8 +162,11 @@ export function AskMainHeaderAndList({
           userScrolledAwayRef={userScrolledAwayRef}
           isUserInteractingRef={rt.isUserInteractingRef}
           pendingPrependAnchorRef={rt.pendingPrependAnchorRef}
+          streamingRef={rt.streamingRef}
+          programmaticScrollUntilRef={rt.programmaticScrollUntilRef}
           streamingTurnStore={streamingTurnStore}
           getAskCache={getAskCache}
+          onScrollToBottom={scrollGestures.scrollConversationToBottom}
           turns={turns}
           staticTurns={staticTurns}
           previewTurns={previewTurns}

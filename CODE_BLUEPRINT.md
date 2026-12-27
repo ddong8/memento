@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `892ba4a1` · Updated: `2026-12-26`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `eefea035` · Updated: `2026-12-27`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,10 +13,10 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 408 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 450 个测试文件
+- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 408 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 452 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `fcf5c30d` (2026-12-26): perf(server,web,desktop): 后端热路径缓存提速、四大核心文件模块化拆瘦与全依赖安全告警清零 (v1.0.272)
+- 最近改动 (Latest): `eefea035` (2026-12-27): deploy(filmkit): upgrade filmkit studio & theater to v5.12.0
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-DEVICE`, `R-SESSION-TIMELINE`, `R-TITLE-CONSISTENT`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-INJECTED-NOT-USER`, `R-MEMORY-NO-STALE-FACT`, `R-DEVICE-LIVE-STATUS`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L775-L792 |
 | 9. Recent Architectural Evolutions | L794-L801 |
 | 10. Key Environment Variables & Configuration | L803-L815 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L817-L825 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L817-L824 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -748,11 +748,11 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 153 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 154 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
 | packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 132 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
 | packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 104 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 23 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server.test.ts`, `file-share.test.ts` |
-| apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 13 | `capstone-infra-release-20261225.test.ts`, `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts` |
+| apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 14 | `capstone-infra-release-20261225.test.ts`, `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts` |
 | apps/web/e2e (vitest / jest) | [`apps/web/e2e`](apps/web/e2e) | 9 | `ask-streaming-virtualization.spec.ts`, `auth-lifecycle.spec.ts`, `embedded-lifecycle.spec.ts`, `memory-and-quota.spec.ts`, `mobile-viewport-overflow.spec.ts` |
 | packages/mcp/test (vitest / jest) | [`packages/mcp/test`](packages/mcp/test) | 7 | `diag-log.test.ts`, `hardening.test.ts`, `perf-and-resilience.test.ts`, `remote-and-tools.test.ts`, `server.test.ts` |
 | packages/core/test (vitest / jest) | [`packages/core/test`](packages/core/test) | 4 | `ask-stream.test.ts`, `contracts.test.ts`, `diag-log.test.ts`, `task-events.test.ts` |
@@ -761,16 +761,16 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (21 commits)
-- [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (11 commits)
-- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (11 commits)
-- [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (9 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (22 commits)
+- [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (10 commits)
+- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (10 commits)
+- [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (8 commits)
 - [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (8 commits)
-- [`apps/desktop/test/native-shell-ui.test.ts`](apps/desktop/test/native-shell-ui.test.ts) (7 commits)
 - [`apps/mobile/src/app/index.tsx`](apps/mobile/src/app/index.tsx) (7 commits)
 - [`apps/mobile/test/injected-helpers.test.ts`](apps/mobile/test/injected-helpers.test.ts) (7 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (6 commits)
-- [`apps/desktop/static/booting.html`](apps/desktop/static/booting.html) (6 commits)
+- [`apps/desktop/test/native-shell-ui.test.ts`](apps/desktop/test/native-shell-ui.test.ts) (6 commits)
+- [`apps/web/src/components/layout/AuthenticatedAppShell.tsx`](apps/web/src/components/layout/AuthenticatedAppShell.tsx) (6 commits)
 
 ## 8. Development & Verification Commands
 
@@ -793,12 +793,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `eefea035` (2026-12-27): deploy(filmkit): upgrade filmkit studio & theater to v5.12.0
 - `fcf5c30d` (2026-12-26): perf(server,web,desktop): 后端热路径缓存提速、四大核心文件模块化拆瘦与全依赖安全告警清零 (v1.0.272)
 - `be45bf1a` (2026-12-26): fix(web,i18n): 修复悬停预加载懒词典未通知 Provider 导致演播台等页面文字空白并补齐 Proxy 自动补载 (v1.0.271)
 - `aff4aa7f` (2026-12-26): chore(k8s): upgrade filmkit studio to v5.11.10 with Cloudflare R2 CDN
 - `c201fce4` (2026-12-26): chore(k8s): upgrade filmkit studio to v5.11.9
 - `5858fc81` (2026-12-26): chore(k8s): upgrade filmkit studio to v5.11.8
-- `24bcb2b0` (2026-12-25): chore(security,ci,server,web): 升级安全补丁依赖、强制启用完整CSP、切换高速macOS构建池并根治非嵌入文档滞留 (v1.0.270)
 
 ## 10. Key Environment Variables & Configuration
 
@@ -822,7 +822,6 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
 - `fcf5c30d` perf(server,web,desktop): 后端热路径缓存提速、四大核心文件模块化拆瘦与全依赖安全告警清零 (v1.0.272) → `T-DEVICE`, `R-SESSION-TIMELINE`, `R-TITLE-CONSISTENT`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-INJECTED-NOT-USER`, `R-MEMORY-NO-STALE-FACT`, `R-DEVICE-LIVE-STATUS`, `R-ALL-TYPESCRIPT`, `R-SELF-EVOLVE`, `R-STANDALONE-DISCOVERY-SYNC`, `S-CONV-TITLE`
-- `be45bf1a` fix(web,i18n): 修复悬停预加载懒词典未通知 Provider 导致演播台等页面文字空白并补齐 Proxy 自动补载 (v1.0.271) → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

@@ -57,6 +57,7 @@ export function useAskRuntimeRefs(askCache: CachedAskState | null) {
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const pendingScrollToBottomRef = useRef<boolean>(false);
+  const programmaticScrollUntilRef = useRef<number>(0);
   const pendingPrependAnchorRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
   const lastStreamActivityRef = useRef<number>(0);
   useEffect(() => {
@@ -150,6 +151,7 @@ export function useAskRuntimeRefs(askCache: CachedAskState | null) {
       abortRef,
       bottomRef,
       pendingScrollToBottomRef,
+      programmaticScrollUntilRef,
       pendingPrependAnchorRef,
       lastStreamActivityRef,
       kickStreamRef,

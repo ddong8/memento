@@ -15,6 +15,7 @@ export const MAX_FILE_SNAPSHOT_BYTES = 256 * 1024;
 export const COLD_START_REFRESH_TIMEOUT_MS = 8_000;
 export const FOREGROUND_TOKEN_REFRESH_INTERVAL_MS = 30 * 60 * 1000;
 export const ROUTE_UPGRADE_POLL_INTERVAL_MS = 60_000;
+export const DEFAULT_TRANSIENT_OVERLAY_THRESHOLD_MS = 2_000;
 
 /** Dedicated Keychain service shared between Expo SecureStore (JS) and iOS Live Activity native code. */
 export const NATIVE_CREDENTIAL_KEYCHAIN_SERVICE = "com.ihasy.memento.native";
@@ -307,10 +308,186 @@ export async function runColdStartBackgroundTasks(opts: ColdStartBackgroundOptio
   await Promise.allSettled([routePromise, refreshPromise]);
 }
 
+export type AppBackgroundReason = "background" | "inactive";
+
+export interface AppBackgroundEvent {
+  reason: AppBackgroundReason;
+  ts: number;
+}
+
+export interface ForegroundTransitionClassification {
+  fromBackground: boolean;
+  isTransientOverlay: boolean;
+}
+
+/**
+ * Distinguish true background returns or extended absences from brief iOS system overlays
+ * (Notification Center, Control Center, Face ID, screenshots, permission alerts).
+ * Only `!sawBackground && wasAwayMs < transientThresholdMs` is treated as a transient overlay.
+ */
+export function classifyForegroundTransition(opts: {
+  sawBackground: boolean;
+  wasAwayMs: number;
+  transientThresholdMs?: number;
+}): ForegroundTransitionClassification {
+  const threshold = opts.transientThresholdMs ?? DEFAULT_TRANSIENT_OVERLAY_THRESHOLD_MS;
+  const awayMs = Number.isFinite(opts.wasAwayMs) ? Math.max(0, opts.wasAwayMs) : 0;
+  const fromBackground = Boolean(opts.sawBackground);
+  const isTransientOverlay = !fromBackground && awayMs < threshold;
+  return { fromBackground, isTransientOverlay };
+}
+
+export interface ImmediateForegroundEvent {
+  fromBackground: boolean;
+  wasAwayMs: number;
+  isTransientOverlay: boolean;
+  apiBase: string;
+  token: string | null;
+}
+
+export interface AppStateTransitionResult {
+  kind: "noop" | "left-active" | "entered-background" | "became-active";
+  reason?: AppBackgroundReason;
+  ts: number;
+  fromBackground?: boolean;
+  wasAwayMs?: number;
+  isTransientOverlay?: boolean;
+}
+
+export interface AppStateLifecycleTracker {
+  onStateChange(nextState: string, nowMs?: number): AppStateTransitionResult;
+}
+
+/**
+ * Pure AppState transition tracker distinguishing `"background"` from `"inactive"` overlays:
+ * - Entering `"background"` sets `enteredBackgroundAt` and `sawBackground = true` and emits `entered-background`.
+ * - Leaving `"active"` to `"inactive"` sets `leftActiveAt` without setting `sawBackground`, emitting `left-active`.
+ * - Intermediate `background -> inactive` transitions preserve `sawBackground` & `enteredBackgroundAt`.
+ * - Returning to `"active"` computes `wasAwayMs = Math.max(0, now - (enteredBackgroundAt || leftActiveAt || now))`,
+ *   classifies the transition, and resets all markers cleanly.
+ */
+export function createAppStateLifecycleTracker(
+  initialState: string | null | undefined = "active",
+  opts: { transientThresholdMs?: number; now?: () => number } = {},
+): AppStateLifecycleTracker {
+  const nowFn = opts.now ?? Date.now;
+  let lastState = initialState || "active";
+  let enteredBackgroundAt: number | null = lastState === "background" ? nowFn() : null;
+  let leftActiveAt: number | null = lastState !== "active" ? nowFn() : null;
+  let sawBackground = lastState === "background";
+
+  return {
+    onStateChange(nextState: string, nowMs = nowFn()): AppStateTransitionResult {
+      if (nextState === "background") {
+        if (enteredBackgroundAt === null) {
+          enteredBackgroundAt = nowMs;
+        }
+        if (leftActiveAt === null) {
+          leftActiveAt = nowMs;
+        }
+        sawBackground = true;
+        const alreadyBackground = lastState === "background";
+        lastState = nextState;
+        if (alreadyBackground) {
+          return { kind: "noop", ts: nowMs };
+        }
+        return { kind: "entered-background", reason: "background", ts: nowMs };
+      }
+
+      if (nextState !== "active") {
+        const wasActive = lastState === "active";
+        lastState = nextState;
+        if (wasActive) {
+          leftActiveAt = nowMs;
+          return { kind: "left-active", reason: "inactive", ts: nowMs };
+        }
+        return { kind: "noop", ts: nowMs };
+      }
+
+      const wasActive = lastState === "active";
+      lastState = "active";
+      if (wasActive) {
+        return { kind: "noop", ts: nowMs };
+      }
+
+      const anchor = enteredBackgroundAt || leftActiveAt || nowMs;
+      const wasAwayMs = Math.max(0, nowMs - anchor);
+      const { fromBackground, isTransientOverlay } = classifyForegroundTransition({
+        sawBackground,
+        wasAwayMs,
+        transientThresholdMs: opts.transientThresholdMs,
+      });
+
+      enteredBackgroundAt = null;
+      leftActiveAt = null;
+      sawBackground = false;
+
+      return {
+        kind: "became-active",
+        ts: nowMs,
+        fromBackground,
+        wasAwayMs,
+        isTransientOverlay,
+      };
+    },
+  };
+}
+
 export interface ForegroundResumeEvent {
   apiBase: string;
   token: string | null;
   route: ResolvedRoute | null;
+  fromBackground?: boolean;
+  wasAwayMs?: number;
+  apiBaseChanged?: boolean;
+  tokenChanged?: boolean;
+}
+
+export interface TwoPhaseForegroundWakeupOptions {
+  fromBackground: boolean;
+  wasAwayMs: number;
+  isTransientOverlay: boolean;
+  apiBase: string;
+  token: string | null;
+  onImmediate: (event: ImmediateForegroundEvent) => void;
+  shouldRunPipeline?: () => boolean;
+  runPipeline: () => Promise<ForegroundResumeEvent>;
+}
+
+export interface TwoPhaseForegroundWakeupResult {
+  immediateEvent: ImmediateForegroundEvent;
+  pipelinePromise: Promise<ForegroundResumeEvent | null>;
+}
+
+/**
+ * Two-phase foreground wakeup decoupling 0ms UI wake from slow network/auth work:
+ * - Phase 1 (0ms synchronous): invokes `onImmediate` right away so WebShell wakes SSE and UI instantly.
+ * - Phase 2 (async background): skipped completely for transient system overlays (`isTransientOverlay === true`);
+ *   otherwise runs the heavy route probe + throttled JWT refresh + native sync pipeline.
+ */
+export function runTwoPhaseForegroundWakeup(
+  opts: TwoPhaseForegroundWakeupOptions,
+): TwoPhaseForegroundWakeupResult {
+  const immediateEvent: ImmediateForegroundEvent = {
+    fromBackground: opts.fromBackground,
+    wasAwayMs: opts.wasAwayMs,
+    isTransientOverlay: opts.isTransientOverlay,
+    apiBase: opts.apiBase,
+    token: opts.token,
+  };
+  opts.onImmediate(immediateEvent);
+
+  if (opts.isTransientOverlay || (opts.shouldRunPipeline && !opts.shouldRunPipeline())) {
+    return {
+      immediateEvent,
+      pipelinePromise: Promise.resolve(null),
+    };
+  }
+
+  return {
+    immediateEvent,
+    pipelinePromise: opts.runPipeline(),
+  };
 }
 
 export interface ForegroundResumePipelineOptions {

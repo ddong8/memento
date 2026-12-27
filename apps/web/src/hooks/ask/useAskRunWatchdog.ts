@@ -5,6 +5,7 @@ import type { LiveActivityAction } from "@/lib/ask/live-activity";
 import { clearRunningTurnSnapshot } from "@/lib/ask/run-snapshot";
 import { mergeFinishedTurns, turnsChanged, type ChatAttachment, type Turn } from "@/lib/ask/turns";
 import { isLiveConnected, onLiveEvent } from "@/lib/live-events";
+import { APP_ACTIVE_EVENT, APP_BACKGROUND_EVENT, parseAppActiveEvent } from "@/lib/mobile-lifecycle";
 
 export interface LiveActivityPatch {
   conversationId?: string | null;
@@ -389,12 +390,19 @@ export function useAskRunWatchdog({
         typeof CustomEvent !== "undefined" && e instanceof CustomEvent
           ? (e.detail as { force?: boolean; wasAwayMs?: number; scrollToBottom?: boolean } | undefined)
           : undefined;
-      const forceWake = e?.type === "online" || e?.type === "memento_app_active" || Boolean(detail?.force);
-      const jumpToBottom = e?.type === "memento_app_active" || Boolean(detail?.scrollToBottom);
+      const isAppActive = e?.type === APP_ACTIVE_EVENT;
+      const appActive = isAppActive ? parseAppActiveEvent(e) : null;
+      const isRealAppResume = Boolean(appActive && !appActive.isTransientOverlay);
+      const forceWake = e?.type === "online" || isRealAppResume || Boolean(detail?.force);
+      const jumpToBottom = isRealAppResume || Boolean(detail?.scrollToBottom);
       const now = Date.now();
       const hiddenAwayMs = hiddenAt > 0 ? now - hiddenAt : 0;
-      const detailAwayMs = typeof detail?.wasAwayMs === "number" && detail.wasAwayMs > 0 ? detail.wasAwayMs : 0;
-      const wasAwayMs = Math.max(hiddenAwayMs, detailAwayMs);
+      const rawDetailAwayMs = isAppActive
+        ? (appActive?.wasAwayMs ?? 0)
+        : typeof detail?.wasAwayMs === "number" && detail.wasAwayMs > 0
+          ? detail.wasAwayMs
+          : 0;
+      const wasAwayMs = Math.max(hiddenAwayMs, rawDetailAwayMs);
       hiddenAt = 0;
       if (waking) {
         if (forceWake || jumpToBottom) {
@@ -439,7 +447,8 @@ export function useAskRunWatchdog({
     window.addEventListener("blur", markHidden);
     window.addEventListener("pageshow", onWake);
     window.addEventListener("memento_wake_stream", onWake);
-    window.addEventListener("memento_app_active", onWake);
+    window.addEventListener(APP_BACKGROUND_EVENT, markHidden);
+    window.addEventListener(APP_ACTIVE_EVENT, onWake);
 
     return () => {
       isMounted = false;
@@ -455,7 +464,8 @@ export function useAskRunWatchdog({
       window.removeEventListener("blur", markHidden);
       window.removeEventListener("pageshow", onWake);
       window.removeEventListener("memento_wake_stream", onWake);
-      window.removeEventListener("memento_app_active", onWake);
+      window.removeEventListener(APP_BACKGROUND_EVENT, markHidden);
+      window.removeEventListener(APP_ACTIVE_EVENT, onWake);
     };
   }, [
     abortRef,

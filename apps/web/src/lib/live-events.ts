@@ -20,6 +20,7 @@ import { useSyncExternalStore } from "react";
 import { forgetRunStatus, getApiBase, invalidateApiCache } from "./api-client";
 import { getStoredRefreshToken, trySingleFlightRefresh } from "./server-endpoint";
 import { logWebDiag, logWebDiagIfUnexpected } from "@/lib/diag-log";
+import { APP_ACTIVE_EVENT, APP_BACKGROUND_EVENT, parseAppActiveEvent } from "@/lib/mobile-lifecycle";
 
 export interface LiveEvent<T = Record<string, unknown>> {
   type: string;
@@ -733,7 +734,7 @@ function ensureStarted(): void {
   // Separate true OS background resumes (`memento_app_active`), passive visibility/focus wakes, and
   // in-app route switches (`memento_wake_stream`): brief desktop Alt/Cmd-Tab blur/focus keeps the
   // healthy TCP socket alive instead of triggering a reconnect storm.
-  const wake = (mode: "passive" | "app_resume" | "route" = "passive") => {
+  const wake = (mode: "passive" | "app_resume" | "route" = "passive", extraAwayMs = 0) => {
     if (stopped) return;
     if (document.visibilityState === "hidden") {
       markDocumentHidden();
@@ -762,7 +763,7 @@ function ensureStarted(): void {
     const wasDocumentHidden = hiddenAt > 0;
     const hiddenAwayMs = wasDocumentHidden ? now - hiddenAt : 0;
     const blurAwayMs = blurredAt > 0 ? now - blurredAt : 0;
-    const awayMs = Math.max(hiddenAwayMs, blurAwayMs);
+    const awayMs = Math.max(hiddenAwayMs, blurAwayMs, extraAwayMs);
     hiddenAt = 0;
     blurredAt = 0;
     if (!connected) {
@@ -789,13 +790,17 @@ function ensureStarted(): void {
     if (mode === "app_resume") {
       // Back from another app, iOS/Android usually froze the old TCP socket without firing close/error:
       // reopen immediately instead of waiting 50s for SILENCE_TIMEOUT_MS.
-      if (awayMs >= RESUME_REOPEN_AWAY_MS || now - lastDataAt > RESUME_REOPEN_AWAY_MS) {
+      if (
+        awayMs >= RESUME_REOPEN_AWAY_MS ||
+        now - lastDataAt > RESUME_REOPEN_AWAY_MS ||
+        now - lastDataAt >= SILENCE_TIMEOUT_MS
+      ) {
         wakeTriggered = true;
         abort?.abort();
       }
       return;
     }
-    // Passive visibilitychange / focus / online while already connected:
+    // Passive visibilitychange / focus / online / brief system overlay while already connected:
     // Reopen only if the document was genuinely hidden for >=2.5s, away for >=30s (OS sleep),
     // or the stream actually went silent past SILENCE_TIMEOUT_MS.
     const shouldReopenPassive =
@@ -808,7 +813,14 @@ function ensureStarted(): void {
     }
   };
   const onPassiveWake = () => wake("passive");
-  const onAppResumeWake = () => wake("app_resume");
+  const onAppResumeWake = (e?: Event) => {
+    const parsed = parseAppActiveEvent(e);
+    if (parsed.isTransientOverlay) {
+      wake("passive", parsed.wasAwayMs);
+      return;
+    }
+    wake("app_resume", parsed.wasAwayMs);
+  };
   const onRouteWake = () => wake("route");
   const onApiBaseChanged = () => {
     if (stopped) return;
@@ -897,7 +909,8 @@ function ensureStarted(): void {
   window.addEventListener("focus", onPassiveWake);
   window.addEventListener("blur", markBlurred);
   window.addEventListener("storage", onStorage);
-  window.addEventListener("memento_app_active", onAppResumeWake);
+  window.addEventListener(APP_BACKGROUND_EVENT, markDocumentHidden);
+  window.addEventListener(APP_ACTIVE_EVENT, onAppResumeWake);
   window.addEventListener("memento_wake_stream", onRouteWake);
   window.addEventListener("memento_api_base_changed", onApiBaseChanged);
   window.addEventListener("pagehide", onPageUnload);
@@ -908,7 +921,8 @@ function ensureStarted(): void {
     window.removeEventListener("focus", onPassiveWake);
     window.removeEventListener("blur", markBlurred);
     window.removeEventListener("storage", onStorage);
-    window.removeEventListener("memento_app_active", onAppResumeWake);
+    window.removeEventListener(APP_BACKGROUND_EVENT, markDocumentHidden);
+    window.removeEventListener(APP_ACTIVE_EVENT, onAppResumeWake);
     window.removeEventListener("memento_wake_stream", onRouteWake);
     window.removeEventListener("memento_api_base_changed", onApiBaseChanged);
     window.removeEventListener("pagehide", onPageUnload);

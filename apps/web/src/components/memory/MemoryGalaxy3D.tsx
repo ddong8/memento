@@ -49,6 +49,7 @@ import { Icon } from "@/components/aurora/Icon";
 import { ErrorBoundary } from "@/components/aurora/ErrorBoundary";
 import { useTheme } from "@/lib/theme-context";
 import { disposeThreeScene } from "@/lib/three-dispose";
+import { APP_ACTIVE_EVENT, APP_BACKGROUND_EVENT } from "@/lib/mobile-lifecycle";
 
 export interface GalaxyNode {
   id: string;
@@ -240,10 +241,13 @@ function MemoryGalaxy3DInner({
   const containerRef = useRef<HTMLDivElement>(null);
   const [hoveredNode, setHoveredNode] = useState<GalaxyNode | null>(null);
   const [isRotating, setIsRotating] = useState(true);
+  const [isNativeBackgrounded, setIsNativeBackgrounded] = useState(false);
   const resetCameraRef = useRef<() => void>(() => {});
   const ensureLoopRunningRef = useRef<(() => void) | null>(null);
+  const pauseLoopNowRef = useRef<(() => void) | null>(null);
 
   const isPausedRef = useRef(isPaused);
+  const isNativeBackgroundedRef = useRef(isNativeBackgrounded);
   const isPanelCollapsedRef = useRef(isPanelCollapsed);
   const isRotatingRef = useRef(isRotating);
 
@@ -281,20 +285,47 @@ function MemoryGalaxy3DInner({
   const dreamingActiveRef = useRef(dreamingActive);
 
   useEffect(() => {
-    isPausedRef.current = isPaused;
+    isPausedRef.current = isPaused || isNativeBackgrounded;
+    isNativeBackgroundedRef.current = isNativeBackgrounded;
     isPanelCollapsedRef.current = isPanelCollapsed;
     isRotatingRef.current = isRotating;
     onSelectNodeRef.current = onSelectNode;
     selectedNodeIdRef.current = selectedNodeId;
     dreamingActiveRef.current = dreamingActive;
-  }, [isPaused, isPanelCollapsed, isRotating, onSelectNode, selectedNodeId, dreamingActive]);
+  }, [isPaused, isNativeBackgrounded, isPanelCollapsed, isRotating, onSelectNode, selectedNodeId, dreamingActive]);
+
+  // Immediately pause WebGL rAF on mobile native backgrounding to avoid GPU/battery burn,
+  // and resume seamlessly when returning to the foreground.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onNativeBackground = () => {
+      isNativeBackgroundedRef.current = true;
+      isPausedRef.current = true;
+      pauseLoopNowRef.current?.();
+      setIsNativeBackgrounded(true);
+    };
+    const onNativeActive = () => {
+      isNativeBackgroundedRef.current = false;
+      isPausedRef.current = isPaused;
+      setIsNativeBackgrounded(false);
+      if (!isPaused) {
+        ensureLoopRunningRef.current?.();
+      }
+    };
+    window.addEventListener(APP_BACKGROUND_EVENT, onNativeBackground);
+    window.addEventListener(APP_ACTIVE_EVENT, onNativeActive);
+    return () => {
+      window.removeEventListener(APP_BACKGROUND_EVENT, onNativeBackground);
+      window.removeEventListener(APP_ACTIVE_EVENT, onNativeActive);
+    };
+  }, [isPaused]);
 
   // Wake up render loop immediately when unpaused or interacted (e.g. tab switch in RouteKeepAlive)
   useEffect(() => {
-    if (!isPaused) {
+    if (!isPaused && !isNativeBackgrounded) {
       ensureLoopRunningRef.current?.();
     }
-  }, [isPaused, isPanelCollapsed, selectedNodeId, filterType, dreamingActive, nodes.length, isDark]);
+  }, [isPaused, isNativeBackgrounded, isPanelCollapsed, selectedNodeId, filterType, dreamingActive, nodes.length, isDark]);
 
   // Effect 1: Initialize WebGLRenderer, Scene, Camera, Lights & Controls (rebuilds cleanly on theme change)
   useEffect(() => {
@@ -656,7 +687,7 @@ function MemoryGalaxy3DInner({
     container.addEventListener("touchstart", markActive, { passive: true });
 
     const shouldRun = () => {
-      if (!isPageVisible || !isElementIntersecting || isPausedRef.current) return false;
+      if (!isPageVisible || !isElementIntersecting || isPausedRef.current || isNativeBackgroundedRef.current) return false;
       if (!isPanelCollapsedRef.current && typeof window !== "undefined" && window.innerWidth < 1024) {
         return false;
       }
@@ -806,7 +837,15 @@ function MemoryGalaxy3DInner({
         animId = requestAnimationFrame(animate);
       }
     };
+    const pauseLoopNow = () => {
+      if (animId) {
+        cancelAnimationFrame(animId);
+        animId = 0;
+      }
+      isLoopRunning = false;
+    };
     ensureLoopRunningRef.current = ensureLoopRunning;
+    pauseLoopNowRef.current = pauseLoopNow;
 
     const handleVisibilityChange = () => {
       isPageVisible = !document.hidden;
@@ -854,6 +893,7 @@ function MemoryGalaxy3DInner({
     return () => {
       if (animId) cancelAnimationFrame(animId);
       ensureLoopRunningRef.current = null;
+      pauseLoopNowRef.current = null;
       resizeObserver.disconnect();
       intersectionObserver?.disconnect();
       document.removeEventListener("visibilitychange", handleVisibilityChange);

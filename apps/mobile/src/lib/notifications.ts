@@ -55,6 +55,41 @@ export function resetNotificationCacheForTest(): void {
   androidDefaultChannelInFlight = null;
 }
 
+/**
+ * Clear the native app icon badge count back to 0 when the app launches or returns to foreground.
+ * Swallows platform errors safely via diagnostic logging so callers are never disrupted.
+ */
+export async function clearAppBadgeAsync(): Promise<void> {
+  if (Platform.OS === "web") return;
+  if (typeof Notifications.setBadgeCountAsync !== "function") return;
+  try {
+    await Notifications.setBadgeCountAsync(0);
+  } catch (err) {
+    logMobileDiagIfUnexpected("notifications.clear_badge", err);
+  }
+}
+
+/**
+ * Re-query OS notification permission status and keep per-process caches synchronized in both directions:
+ * - Newly granted (e.g. enabled in system Settings): updates cache to `true` and resets the one-shot prompt flag.
+ * - Revoked in system Settings: resets cached `true` back to `false` so future checks stay accurate.
+ */
+export async function refreshNotificationPermissionStatus(): Promise<boolean> {
+  if (Platform.OS === "web") return false;
+  try {
+    const { status } = await Notifications.getPermissionsAsync();
+    const granted = status === "granted";
+    cachedNotificationPermissionGranted = granted;
+    if (granted) {
+      hasPromptedForNotificationPermission = false;
+    }
+    return granted;
+  } catch (err) {
+    logMobileDiagIfUnexpected("notifications.refresh_permission", err);
+    return cachedNotificationPermissionGranted;
+  }
+}
+
 async function ensureNotificationPermissionGranted(): Promise<boolean> {
   if (cachedNotificationPermissionGranted) {
     return true;

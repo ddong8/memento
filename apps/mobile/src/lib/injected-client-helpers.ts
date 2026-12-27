@@ -220,10 +220,13 @@ const HAPTIC_AND_SHARE_BRIDGE = `
 `;
 
 const ROUTE_AND_ALERT_BRIDGE = `
-  // 7. Route tracking for native TabBar synchronization
+  // 7. Route tracking for native TabBar synchronization & process-recovery URL restore
   const postRoute = () => {
     if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
-      window.ReactNativeWebView.postMessage(JSON.stringify({ type: "route", path: window.location.pathname }));
+      const path = window.location.pathname;
+      const search = window.location.search || "";
+      const href = search ? path + search : undefined;
+      window.ReactNativeWebView.postMessage(JSON.stringify({ type: "route", path, href }));
     }
   };
   postRoute();
@@ -479,6 +482,58 @@ export function buildWebViewAuthClearScript(origin: string): string {
  */
 export function buildEscapeKeyEventScript(): string {
   return `(function(){try{var ev=new KeyboardEvent("keydown",{key:"Escape",code:"Escape",keyCode:27,which:27,bubbles:true,cancelable:true});var ae=document.activeElement;var target=ae&&ae!==document.body&&(!document.contains||document.contains(ae))?ae:document;target.dispatchEvent(ev);}catch(e){try{window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",code:"Escape",keyCode:27,which:27,bubbles:true,cancelable:true}));}catch(e2){void e2;}}})();true;`;
+}
+
+/**
+ * Notify the WebView synchronously when the native app truly enters `"background"`
+ * so Web can pause WebGL/3D canvases, flush drafts, and clear stuck touch state immediately.
+ */
+export function buildAppBackgroundEventScript(ts = Date.now()): string {
+  const safeTs = typeof ts === "number" && Number.isFinite(ts) ? Math.floor(ts) : Date.now();
+  return `(function(){try{window.dispatchEvent(new CustomEvent("memento_app_background",{detail:{ts:${safeTs}}}));}catch(e){try{window.dispatchEvent(new Event("memento_app_background"));}catch(e2){void e2;}}})();true;`;
+}
+
+/**
+ * Notify the WebView when returning to `"active"` with structured away-duration & phase metadata.
+ */
+export function buildAppActiveEventScript(opts: {
+  wasAwayMs: number;
+  fromBackground: boolean;
+  immediate?: boolean;
+}): string {
+  const detail = {
+    wasAwayMs:
+      typeof opts.wasAwayMs === "number" && Number.isFinite(opts.wasAwayMs)
+        ? Math.max(0, Math.round(opts.wasAwayMs))
+        : 0,
+    fromBackground: Boolean(opts.fromBackground),
+    immediate: Boolean(opts.immediate),
+  };
+  return `(function(){try{window.dispatchEvent(new CustomEvent("memento_app_active",{detail:${JSON.stringify(detail)}}));}catch(e){try{window.dispatchEvent(new Event("memento_app_active"));}catch(e2){void e2;}}})();true;`;
+}
+
+/**
+ * Notify the WebView to refresh streams/data using updated credentials or API base
+ * without forcing a duplicate `memento_app_active` jump-to-bottom scroll.
+ */
+export function buildWakeStreamEventScript(opts: { force?: boolean; wasAwayMs?: number } = {}): string {
+  const detail = {
+    force: opts.force !== false,
+    wasAwayMs:
+      typeof opts.wasAwayMs === "number" && Number.isFinite(opts.wasAwayMs)
+        ? Math.max(0, Math.round(opts.wasAwayMs))
+        : 0,
+  };
+  return `(function(){try{window.dispatchEvent(new CustomEvent("memento_wake_stream",{detail:${JSON.stringify(detail)}}));}catch(e){try{window.dispatchEvent(new Event("memento_wake_stream"));}catch(e2){void e2;}}})();true;`;
+}
+
+/**
+ * Lightweight JS bridge liveness probe injected after extended background stays (>15s).
+ * A responsive WebView replies immediately with `{ type: "pong", id }`; silence after 3.5s triggers seamless recovery.
+ */
+export function buildWebViewLivenessPingScript(id: number): string {
+  const safeId = typeof id === "number" && Number.isFinite(id) ? Math.floor(id) : 0;
+  return `(function(){try{if(window.ReactNativeWebView&&typeof window.ReactNativeWebView.postMessage==="function"){window.ReactNativeWebView.postMessage(JSON.stringify({type:"pong",id:${safeId}}));}}catch(e){void e;}})();true;`;
 }
 
 /**

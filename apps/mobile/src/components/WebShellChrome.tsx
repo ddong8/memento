@@ -58,12 +58,14 @@ export function SplashHandoffView({
   labelColor,
   dark,
   absolute = false,
+  label = "正在连接…",
 }: {
   bg: string;
   accent: string;
   labelColor: string;
   dark: boolean;
   absolute?: boolean;
+  label?: string;
 }) {
   const enter = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -94,7 +96,7 @@ export function SplashHandoffView({
         </View>
         <View style={styles.loadingRow}>
           <ActivityIndicator size="small" color={accent} />
-          <Text style={[styles.loadingText, { color: labelColor }]}>正在连接…</Text>
+          <Text style={[styles.loadingText, { color: labelColor }]}>{label}</Text>
         </View>
       </Animated.View>
     </View>

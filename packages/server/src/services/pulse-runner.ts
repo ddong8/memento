@@ -1,7 +1,7 @@
 // 24/7 Proactive Pulse Service: advances missions, auto-generates business blueprints,
 // sends morning briefs, evening recaps and device offline alerts (server/server/services/pulse_service.py).
 import { pgMs } from "../pytime";
-import { and, asc, count, eq, gte, inArray, lt, ne, notLike, sql } from "drizzle-orm";
+import { and, asc, count, eq, gte, inArray, isNull, lt, ne, notLike, sql } from "drizzle-orm";
 
 import type { UserRow } from "../auth/current-user";
 import type { Deps } from "../context";
@@ -10,6 +10,7 @@ import {
   correctionEvents,
   correctionTopics,
   documents,
+  machines,
   todos,
   userMemories,
   users,
@@ -18,7 +19,6 @@ import * as aiHealth from "./ai-health";
 import { callPlainChat } from "./ai-provider";
 import { autoGenerateBusinessBlueprints } from "./business-blueprint";
 import { cluster } from "./cluster";
-import { listActiveMachinesCached } from "./device-cache";
 import { wsAlias } from "./device-dispatch";
 import type { MachineRow } from "./device-merge";
 import { advanceUserMissions } from "./mission-service";
@@ -31,7 +31,10 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let running = false;
 
 async function activeMachines(deps: Deps, userId: string): Promise<MachineRow[]> {
-  return (await listActiveMachinesCached(deps.db)).filter((m) => m.userId === userId);
+  return deps.db
+    .select()
+    .from(machines)
+    .where(and(eq(machines.userId, userId), isNull(machines.mergedInto), ne(machines.isArchived, true)));
 }
 
 function hbMs(m: MachineRow): number | null {

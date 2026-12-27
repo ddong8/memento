@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `c360eae0` · Updated: `2026-12-27`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `0ae7905f` · Updated: `2026-12-28`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 408 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 457 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `c360eae0` (2026-12-27): chore(filmkit): upgrade studio image to v5.12.1 (H3 realism/motion LoRAs & title dedup)
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ISLAND-CLEANUP`, `R-REPLY-VISIBLE`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`
+- 最近改动 (Latest): `0ae7905f` (2026-12-28): perf(server,daemon,mcp,web,desktop): 项目会话与设备热查询减压、Windows 测试清理加固与六大核心文件模块化拆瘦 (v1.0.274)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-ASK`, `F-FOLLOWUP`, `R-AGY-WORKDIR`, `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-BIZ-AUTO`, `R-ENT-ADMIN-SCOPE`, `R-ENT-DEVICE-POLICY`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L775-L792 |
 | 9. Recent Architectural Evolutions | L794-L801 |
 | 10. Key Environment Variables & Configuration | L803-L815 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L817-L824 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L817-L825 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -793,12 +793,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `0ae7905f` (2026-12-28): perf(server,daemon,mcp,web,desktop): 项目会话与设备热查询减压、Windows 测试清理加固与六大核心文件模块化拆瘦 (v1.0.274)
 - `c360eae0` (2026-12-27): chore(filmkit): upgrade studio image to v5.12.1 (H3 realism/motion LoRAs & title dedup)
 - `fa22826c` (2026-12-27): test(server): 将 p1-batch2 日报测试日期改为相对昨天以消除 30 天滚动窗口边界失效
 - `fb189127` (2026-12-27): feat(mobile,web): 优化移动端前后台切换体验并彻底修复流式输出自动跟滚 (v1.0.273)
 - `eefea035` (2026-12-27): deploy(filmkit): upgrade filmkit studio & theater to v5.12.0
 - `fcf5c30d` (2026-12-26): perf(server,web,desktop): 后端热路径缓存提速、四大核心文件模块化拆瘦与全依赖安全告警清零 (v1.0.272)
-- `be45bf1a` (2026-12-26): fix(web,i18n): 修复悬停预加载懒词典未通知 Provider 导致演播台等页面文字空白并补齐 Proxy 自动补载 (v1.0.271)
 
 ## 10. Key Environment Variables & Configuration
 
@@ -821,6 +821,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `0ae7905f` perf(server,daemon,mcp,web,desktop): 项目会话与设备热查询减压、Windows 测试清理加固与六大核心文件模块化拆瘦 (v1 → `F-ASK`, `F-FOLLOWUP`, `R-AGY-WORKDIR`, `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-BIZ-AUTO`, `R-ENT-ADMIN-SCOPE`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-QUOTA-PANEL-TRUE`, `R-SESSION-TIMELINE`, `R-TITLE-CONSISTENT`, `R-SHOW-TIMES`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-EXEC-KEY-PER-SERVER`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-SESSION-HISTORY`, `R-INJECTED-NOT-USER`, `R-CODE-BLUEPRINT-NAME`, `R-ALL-TYPESCRIPT`, `R-THINKING-FULL`, `R-ASK-ANY-ATTACHMENT`, `R-LATEX-MATH`, `R-SESSION-PREVIEW-WHOLE`, `R-DAEMON-EVENT-PATH-MCP`, `R-WIN-NO-CONSOLE-FLASH`, `R-STREAM-REPLAY-ANCHOR`, `R-BUSINESS-CHECKED`, `S-RUN-STATE`, `S-QUOTA`, `S-CONV-TITLE`
 - `fb189127` feat(mobile,web): 优化移动端前后台切换体验并彻底修复流式输出自动跟滚 (v1.0.273) → `R-ISLAND-CLEANUP`, `R-REPLY-VISIBLE`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`, `R-CLIENT-HARDENING-20261209`, `R-ASK-ESC-NO-STOP`
 
 ---

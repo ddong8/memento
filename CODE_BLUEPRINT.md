@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `81f9f89d` · Updated: `2026-12-28`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `23edff00` · Updated: `2026-12-28`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 49 组 API 路由 / 431 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 465 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `22493a85` (2026-12-28): chore(deps): bump the expo-sdk-minor-and-patch group across 1 directory with 4 updates (#78)
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEPLOY`, `F-BLUEPRINT`, `R-ENT-SSO`, `R-ENT-SECRETS`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`, `R-DAEMON-FOLLOWS-SERVER`
+- 最近改动 (Latest): `e1569150` (2026-12-28): feat(web): 升级官网 17+ 工具矩阵、远程 MCP 与官方导出导入卖点并更新脱敏高清截图
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEPLOY`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L798-L815 |
 | 9. Recent Architectural Evolutions | L817-L824 |
 | 10. Key Environment Variables & Configuration | L826-L838 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L840-L848 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L840-L847 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -816,12 +816,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `e1569150` (2026-12-28): feat(web): 升级官网 17+ 工具矩阵、远程 MCP 与官方导出导入卖点并更新脱敏高清截图
 - `22493a85` (2026-12-28): chore(deps): bump the expo-sdk-minor-and-patch group across 1 directory with 4 updates (#78)
 - `308822e4` (2026-12-28): chore(deps): bump the production-minor-and-patch group across 1 directory with 2 updates (#79)
 - `89c94c00` (2026-12-28): chore(ci): bump softprops/action-gh-release (#77)
 - `faf09a49` (2026-12-28): feat(server,daemon,web): 远程 MCP 独立吊销与接入记录、大 ZIP 筛选解压预览、Gemini 密钥托管同步及模块瘦身拆分 (v1.0.279)
 - `8c7ecd88` (2026-12-28): feat(daemon,web): 补齐 Gemini CLI 无界面目录信任防卡死、鉴权诊断、模型发现与独立额度面板卡片 (v1.0.278)
-- `62990c06` (2026-12-28): fix(deploy): 允许 packages/mcp 源码进入服务端 Docker 构建上下文
 
 ## 10. Key Environment Variables & Configuration
 
@@ -845,7 +845,6 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
 - `89c94c00` chore(ci): bump softprops/action-gh-release (#77) → `R-ENT-DEPLOY`
-- `faf09a49` feat(server,daemon,web): 远程 MCP 独立吊销与接入记录、大 ZIP 筛选解压预览、Gemini 密钥托管同步及模块瘦身拆分 (v1. → `F-BLUEPRINT`, `R-ENT-SSO`, `R-ENT-SECRETS`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-GZIP-UPLOAD`, `R-ALL-TYPESCRIPT`, `R-LLM-IN-PROFILE`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

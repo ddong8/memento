@@ -134,36 +134,23 @@ export function ToolMatrix() {
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
-                  flexWrap: "wrap",
-                  gap: 8,
+                  gap: 10,
                 }}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-                  <div
-                    style={{
-                      width: 36,
-                      height: 36,
-                      borderRadius: 10,
-                      background: "var(--aurora-surface-mute)",
-                      border: "1px solid var(--aurora-border)",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      flexShrink: 0,
-                    }}
-                  >
-                    <BrandMark id={tool.id} size={20} colored />
-                  </div>
-                  <span
-                    style={{
-                      fontSize: 15.5,
-                      fontWeight: 600,
-                      color: "var(--aurora-fg1)",
-                      letterSpacing: "-0.02em",
-                    }}
-                  >
-                    {tool.name}
-                  </span>
+                <div
+                  style={{
+                    width: 38,
+                    height: 38,
+                    borderRadius: 10,
+                    background: "var(--aurora-surface-mute)",
+                    border: "1px solid var(--aurora-border)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                  }}
+                >
+                  <BrandMark id={tool.id} size={22} colored />
                 </div>
                 <span
                   style={{
@@ -180,9 +167,21 @@ export function ToolMatrix() {
                   {tool.format}
                 </span>
               </div>
-              <p style={{ margin: 0, fontSize: 13.5, color: "var(--aurora-fg3)", lineHeight: 1.55 }}>
-                {isEn ? tool.enContent : tool.zhContent}
-              </p>
+              <div>
+                <div
+                  style={{
+                    fontSize: 16,
+                    fontWeight: 600,
+                    color: "var(--aurora-fg1)",
+                    letterSpacing: "-0.02em",
+                  }}
+                >
+                  {tool.name}
+                </div>
+                <p style={{ margin: "6px 0 0", fontSize: 13.5, color: "var(--aurora-fg3)", lineHeight: 1.55 }}>
+                  {isEn ? tool.enContent : tool.zhContent}
+                </p>
+              </div>
             </div>
           ))}
         </div>

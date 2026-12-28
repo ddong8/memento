@@ -245,6 +245,7 @@
   .links[data-open="true"] { display: grid; }
   .links a { padding-block: 12px; font-size: 15px; }
   .tools { display: grid; grid-template-columns: repeat(3, 1fr); justify-items: center; gap: 20px; }
+  .tools span:nth-of-type(3n + 1):last-of-type { grid-column: 1 / -1; }
   .tools a { grid-column: 1 / -1; }
   .tour { gap: 4%; grid-template-columns: 36% minmax(0,1fr); }
   .actions { gap: 9px; }
@@ -272,6 +273,7 @@
   .tourCopy h2 { text-align: center; }
   .options { grid-template-columns: repeat(2, 1fr); gap: 4px; margin: 20px 0 12px; }
   .options button { justify-content: center; padding: 10px 2px; font-size: 14px; }
+  .options button:nth-child(odd):last-child { grid-column: 1 / -1; }
   .options svg { display: none; }
   .tourCopy p { min-height: 4.8em; font-size: 14px; line-height: 1.6; text-align: center; }
   .zoom { width: 96vw; }

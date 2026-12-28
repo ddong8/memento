@@ -1,4 +1,8 @@
-// Tests for Workstream 3A: Active Chat Archive API + Official Chat Export Importer (ChatGPT / Claude / Google Gemini)
+// Tests for Workstream 3A & Workstream 2: Active Chat Archive API + Official Chat Export Importer (ChatGPT / Claude / Google Gemini)
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import type { SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { strToU8, zipSync } from "fflate";
@@ -17,16 +21,19 @@ import {
   CHAT_IMPORT_MAX_CONVERSATIONS,
   CLOUD_ARCHIVE_MACHINE_NAME,
   decodeHtmlEntities,
+  extractRelevantZipEntries,
   htmlToReadableText,
   importExternalChats,
   normalizeExternalSourceToToolId,
   parseChatGptExport,
   parseClaudeExport,
   parseExternalChatExportBytes,
+  parseExternalChatPackage,
   parseGeminiTakeoutHtml,
   parseGeminiTakeoutJson,
   parseGenericGeminiJson,
   parseTakeoutTimestamp,
+  previewExternalChats,
 } from "../src/services/chat-import";
 import { clearMachineLookupCacheForTests } from "../src/services/device-cache";
 import { ImportPackageError } from "../src/services/import";
@@ -1236,5 +1243,256 @@ describe("HTTP routes integration", () => {
       gemini_cli: "installed",
       claude_code: "installed",
     });
+  });
+});
+
+// ============================================================================
+// 9. Selective ZIP Filtering, Pre-Decompression Zip-Bomb Defense & Dry-Run Preview
+// ============================================================================
+describe("Selective ZIP extraction, pre-decompression zip-bomb filter & preview API", () => {
+  const sampleClaudeChats = Array.from({ length: 8 }, (_, idx) => ({
+    uuid: `preview-claude-${idx + 1}`,
+    name: `Preview Conversation ${idx + 1}`,
+    created_at: "2026-04-20T10:00:00.000Z",
+    updated_at: "2026-04-20T10:05:00.000Z",
+    chat_messages: [
+      { sender: "human", text: `Question ${idx + 1}`, created_at: "2026-04-20T10:00:00.000Z" },
+      { sender: "assistant", text: `Answer ${idx + 1}`, created_at: "2026-04-20T10:05:00.000Z" },
+    ],
+  }));
+
+  it("skips binary/media attachments before decompression without blowing memory budget and surfaces warning", async () => {
+    const fakeLargePng = new Uint8Array(256 * 1024);
+    const fakeLargeMp4 = new Uint8Array(256 * 1024);
+    for (let i = 0; i < 1024; i++) {
+      fakeLargePng[i] = (i * 31) & 0xff;
+      fakeLargeMp4[i] = (i * 17) & 0xff;
+    }
+
+    const zipBytes = zipSync({
+      "__MACOSX/._conversations.json": strToU8("macos noise"),
+      ".DS_Store": strToU8("finder noise"),
+      "images/": new Uint8Array(0),
+      "conversations.json": strToU8(JSON.stringify(sampleClaudeChats.slice(0, 2))),
+      "photo.png": fakeLargePng,
+      "clip.mp4": fakeLargeMp4,
+      "dalle-generations/img.webp": new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x01, 0x02]),
+      "audio/voice.m4a": new Uint8Array([0x00, 0x00, 0x00, 0x20]),
+      "media/recording.wav": new Uint8Array([0x52, 0x49, 0x46, 0x46]),
+      "docs/spec.pdf": strToU8("%PDF-1.7"),
+      "fonts/ui.woff2": new Uint8Array([0x77, 0x4f, 0x46, 0x32]),
+    });
+
+    // Strict 64 KiB cap would fail if 256 KiB PNG/MP4 were decompressed, but selective filter skips them first
+    const extracted = extractRelevantZipEntries(zipBytes, {
+      maxEntryBytes: 64 * 1024,
+      maxTotalBytes: 128 * 1024,
+    });
+    expect(Object.keys(extracted.entries)).toEqual(["conversations.json"]);
+    expect(extracted.skippedAttachments).toBe(7);
+
+    const parsed = parseExternalChatPackage(zipBytes, { filename: "claude-with-media.zip" });
+    expect(parsed.detectedSource).toBe("claude_web");
+    expect(parsed.toolId).toBe("claude_desktop");
+    expect(parsed.conversations).toHaveLength(2);
+    expect(parsed.chats).toHaveLength(2);
+    expect(parsed.skippedAttachments).toBe(7);
+    expect(parsed.warnings).toContain("已自动跳过 7 个图片/音视频附件，仅提取文字对话记录");
+
+    const user = makeUser();
+    const { db } = createStatefulMockDb([user]);
+    const imported = await importExternalChats(db, null, user, zipBytes, { filename: "claude-with-media.zip" });
+    expect(imported.imported).toBe(2);
+    expect(imported.warnings).toContain("已自动跳过 7 个图片/音视频附件，仅提取文字对话记录");
+  });
+
+  it("rejects zip bombs and path-traversal entries inside filter before decompression", () => {
+    // 1) Declared single-entry originalSize exceeds cap inside filter
+    const bigJson = strToU8(JSON.stringify(sampleClaudeChats));
+    const singleOversizedZip = zipSync({ "conversations.json": bigJson });
+    expect(() =>
+      extractRelevantZipEntries(singleOversizedZip, { maxEntryBytes: 256, maxTotalBytes: 1024 * 1024 }),
+    ).toThrow(ImportPackageError);
+    expect(() =>
+      extractRelevantZipEntries(singleOversizedZip, { maxEntryBytes: 256, maxTotalBytes: 1024 * 1024 }),
+    ).toThrow(/超过单文件上限|entry cap/);
+
+    // 2) Cumulative declared total size across shards exceeds cap inside filter
+    const multiShardZip = zipSync({
+      "conversations-000.json": bigJson,
+      "conversations-001.json": bigJson,
+    });
+    expect(() =>
+      extractRelevantZipEntries(multiShardZip, {
+        maxEntryBytes: bigJson.byteLength + 100,
+        maxTotalBytes: bigJson.byteLength + 100,
+      }),
+    ).toThrow(/总解压体积超过上限|total uncompressed/);
+
+    // 3) Compression ratio bomb on text entry rejected inside filter
+    const ratioBombZip = zipSync({ "conversations.json": new Uint8Array(2 * 1024 * 1024) }, { level: 9 });
+    expect(() => extractRelevantZipEntries(ratioBombZip)).toThrow(/zip-bomb|压缩率/);
+
+    // 4) Traversal disguised as attachment or OS noise still rejected immediately inside filter
+    const traversalImgZip = zipSync({ "../images/evil.png": new Uint8Array([1, 2, 3]) });
+    expect(() => extractRelevantZipEntries(traversalImgZip)).toThrow(/unsafe|不安全/);
+    const traversalNoiseZip = zipSync({ "../.DS_Store": strToU8("x") });
+    expect(() => extractRelevantZipEntries(traversalNoiseZip)).toThrow(/unsafe|不安全/);
+  });
+
+  it("previewExternalChats returns accurate dry-run counts, capped sample_titles, and skipped_attachments", () => {
+    const zipBytes = zipSync({
+      "conversations.json": strToU8(JSON.stringify(sampleClaudeChats)),
+      "dalle-generations/pic1.webp": new Uint8Array([1, 2, 3, 4]),
+      "attachments/demo.png": new Uint8Array([5, 6, 7, 8]),
+      "media/clip.mp4": new Uint8Array([9, 10, 11, 12]),
+    });
+
+    const preview = previewExternalChats(zipBytes, { filename: "export.zip" });
+    expect(preview).toEqual({
+      ok: true,
+      detected_source: "claude_web",
+      tool_id: "claude_desktop",
+      total_conversations: 8,
+      total_messages: 16,
+      skipped_attachments: 3,
+      sample_titles: [
+        "Preview Conversation 1",
+        "Preview Conversation 2",
+        "Preview Conversation 3",
+        "Preview Conversation 4",
+        "Preview Conversation 5",
+        "Preview Conversation 6",
+      ],
+      warnings: ["已自动跳过 3 个图片/音视频附件，仅提取文字对话记录"],
+    });
+  });
+
+  it("handles POST /api/data/import-chats/preview end-to-end with ZERO DB writes, error handling, and rate limiting", async () => {
+    const user = makeUser();
+    const { db, store } = createStatefulMockDb([user]);
+    const settings = makeSettings({ MEMENTO_IMPORT_MAX_UPLOAD_BYTES: String(1024 * 1024) });
+    const app = createApp({ settings, db, redis: () => null });
+    const token = await createAccessToken(user.id, user.role, settings.secretKey, 60);
+
+    // Unauthenticated -> 401
+    const unauth = await app.request("/api/data/import-chats/preview", { method: "POST" });
+    expect(unauth.status).toBe(401);
+
+    // Missing file -> 422
+    const missingRes = await app.request("/api/data/import-chats/preview", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      body: new FormData(),
+    });
+    expect(missingRes.status).toBe(422);
+
+    // Unrecognized content -> 400
+    const badForm = new FormData();
+    badForm.set("file", new File([JSON.stringify({ nope: true })], "bad.json", { type: "application/json" }));
+    const badRes = await app.request("/api/data/import-chats/preview", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      body: badForm,
+    });
+    expect(badRes.status).toBe(400);
+
+    // Oversized file -> 413
+    const bigForm = new FormData();
+    bigForm.set("file", new File([new Uint8Array(1024 * 1024 + 10)], "big.zip", { type: "application/zip" }));
+    const bigRes = await app.request("/api/data/import-chats/preview", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      body: bigForm,
+    });
+    expect(bigRes.status).toBe(413);
+
+    // Valid ZIP with attachments -> 200 dry-run preview with ZERO DB writes
+    const zipBytes = zipSync({
+      "conversations.json": strToU8(JSON.stringify(sampleClaudeChats)),
+      "dalle-generations/img.webp": new Uint8Array([1, 2, 3]),
+      "images/screenshot.png": new Uint8Array([4, 5, 6]),
+    });
+    const okForm = new FormData();
+    okForm.set("file", new File([zipBytes], "claude-export.zip", { type: "application/zip" }));
+    const okRes = await app.request("/api/data/import-chats/preview", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      body: okForm,
+    });
+    expect(okRes.status).toBe(200);
+    const body = (await okRes.json()) as Record<string, unknown>;
+    expect(body).toEqual({
+      ok: true,
+      detected_source: "claude_web",
+      tool_id: "claude_desktop",
+      total_conversations: 8,
+      total_messages: 16,
+      skipped_attachments: 2,
+      sample_titles: [
+        "Preview Conversation 1",
+        "Preview Conversation 2",
+        "Preview Conversation 3",
+        "Preview Conversation 4",
+        "Preview Conversation 5",
+        "Preview Conversation 6",
+      ],
+      warnings: ["已自动跳过 2 个图片/音视频附件，仅提取文字对话记录"],
+    });
+
+    // Assert ZERO DB writes occurred during dry-run preview
+    expect(store.machines).toHaveLength(0);
+    expect(store.tools).toHaveLength(0);
+    expect(store.documents).toHaveLength(0);
+    expect(store.conversationMessages).toHaveLength(0);
+    expect(store.documentSearch.size).toBe(0);
+    expect(store.userMemories).toHaveLength(0);
+    expect(store.counts).toEqual({
+      docInserts: 0,
+      docUpdates: 0,
+      msgInserts: 0,
+      msgDeletes: 0,
+      searchUpserts: 0,
+      memoryInserts: 0,
+      memoryUpdates: 0,
+    });
+
+    // Rate limit check: 20 requests / 10 min allowed (already made 4 authed requests above), 21st returns 429
+    for (let i = 0; i < 16; i++) {
+      const f = new FormData();
+      f.set("file", new File([zipBytes], "claude-export.zip", { type: "application/zip" }));
+      const r = await app.request("/api/data/import-chats/preview", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+        body: f,
+      });
+      expect(r.status).toBe(200);
+    }
+    const overLimitForm = new FormData();
+    overLimitForm.set("file", new File([zipBytes], "claude-export.zip", { type: "application/zip" }));
+    const throttled = await app.request("/api/data/import-chats/preview", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      body: overLimitForm,
+    });
+    expect(throttled.status).toBe(429);
+  });
+
+  it("keeps chat-import.ts and every module under services/chat-import/ cleanly under 600 lines", () => {
+    const testDir = dirname(fileURLToPath(import.meta.url));
+    const servicesDir = join(testDir, "..", "src", "services");
+    const barrelPath = join(servicesDir, "chat-import.ts");
+    const modularDir = join(servicesDir, "chat-import");
+
+    const barrelLines = readFileSync(barrelPath, "utf8").split("\n").length;
+    expect(barrelLines).toBeLessThan(600);
+
+    const files = readdirSync(modularDir).filter((f) => f.endsWith(".ts")).sort();
+    expect(files).toEqual(["parsers.ts", "store.ts", "types.ts", "zip-filter.ts"]);
+
+    for (const file of files) {
+      const lineCount = readFileSync(join(modularDir, file), "utf8").split("\n").length;
+      expect(lineCount, `${file} must be < 600 lines (got ${lineCount})`).toBeLessThan(600);
+    }
   });
 });

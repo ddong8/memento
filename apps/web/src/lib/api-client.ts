@@ -69,7 +69,13 @@ export const api = {
   // Key contract facades preserved on the main barrel for direct auditability
   listProjects: projectsApi.listProjects,
   createMcpToken: authApi.createMcpToken,
+  getMcpStatus: authApi.getMcpStatus,
+  revokeMcpTokens: authApi.revokeMcpTokens,
+  previewExternalChats: authApi.previewExternalChats,
   importExternalChats: authApi.importExternalChats,
+  getGeminiCliKey: memoryApi.getGeminiCliKey,
+  saveGeminiCliKey: memoryApi.saveGeminiCliKey,
+  deleteGeminiCliKey: memoryApi.deleteGeminiCliKey,
   refreshToken: (token?: string, refreshToken?: string) =>
     apiFetch<TokenResponse>("/api/auth/refresh", {
       method: "POST",

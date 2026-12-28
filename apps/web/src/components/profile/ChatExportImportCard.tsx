@@ -2,7 +2,7 @@
 
 import { useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
-import { api, type ChatImportResponse } from "@/lib/api-client";
+import { api, type ChatImportPreviewResponse, type ChatImportResponse } from "@/lib/api-client";
 import { fmt, useI18n } from "@/lib/i18n";
 import { BrandMark } from "@/components/aurora/BrandMark";
 import { Icon } from "@/components/aurora/Icon";
@@ -84,10 +84,14 @@ export function ChatExportImportCard({ style }: { style?: CSSProperties }) {
 
   const [source, setSource] = useState<ImportSource>("auto");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const [preview, setPreview] = useState<ChatImportPreviewResponse | null>(null);
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<NormalizedImportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const previewSeqRef = useRef(0);
 
   const sourceOptions: { id: ImportSource; label: string; brandId?: string }[] = [
     { id: "auto", label: c.sourceAuto },
@@ -96,14 +100,69 @@ export function ChatExportImportCard({ style }: { style?: CSSProperties }) {
     { id: "gemini", label: c.sourceGemini, brandId: "gemini_app" },
   ];
 
-  const handleUpload = async () => {
-    if (!selectedFile || importing) return;
+  const resolveSourceLabel = (rawSource: string): { brandId: string; label: string } => {
+    const info = resolveDetectedBrand(rawSource);
+    const label =
+      info.key === "chatgpt"
+        ? c.sourceChatgpt
+        : info.key === "claude"
+          ? c.sourceClaude
+          : info.key === "gemini"
+            ? c.sourceGemini
+            : info.key === "external"
+              ? c.sourceExternal
+              : rawSource;
+    return { brandId: info.brandId, label };
+  };
+
+  const runPreview = async (file: File, nextSource: ImportSource) => {
+    const seq = ++previewSeqRef.current;
+    setSelectedFile(file);
+    setPreview(null);
+    setResult(null);
+    setError(null);
+    setPreviewing(true);
+    try {
+      const res = await api.previewExternalChats(file, nextSource);
+      if (previewSeqRef.current !== seq) return;
+      setPreview(res);
+    } catch (err: unknown) {
+      if (previewSeqRef.current !== seq) return;
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(fmt(c.previewErrorPrefix, { error: msg }));
+    } finally {
+      if (previewSeqRef.current === seq) {
+        setPreviewing(false);
+      }
+    }
+  };
+
+  const handleSourceSelect = (nextSource: ImportSource) => {
+    if (importing || nextSource === source) return;
+    setSource(nextSource);
+    if (selectedFile) {
+      void runPreview(selectedFile, nextSource);
+    }
+  };
+
+  const handleResetSelection = () => {
+    previewSeqRef.current += 1;
+    setSelectedFile(null);
+    setPreview(null);
+    setPreviewing(false);
+    setError(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
+  const handleConfirmImport = async () => {
+    if (!selectedFile || importing || previewing) return;
     setImporting(true);
     setError(null);
     setResult(null);
     try {
       const res = await api.importExternalChats(selectedFile, source);
       setResult(normalizeChatImportResult(res));
+      setPreview(null);
       setSelectedFile(null);
       if (fileInputRef.current) fileInputRef.current.value = "";
     } catch (err: unknown) {
@@ -114,18 +173,22 @@ export function ChatExportImportCard({ style }: { style?: CSSProperties }) {
     }
   };
 
-  const detectedInfo = result ? resolveDetectedBrand(result.detectedSource) : null;
-  const detectedLabel = detectedInfo
-    ? detectedInfo.key === "chatgpt"
-      ? c.sourceChatgpt
-      : detectedInfo.key === "claude"
-        ? c.sourceClaude
-        : detectedInfo.key === "gemini"
-          ? c.sourceGemini
-          : detectedInfo.key === "external"
-            ? c.sourceExternal
-            : result!.detectedSource
-    : "";
+  const previewSourceMeta = preview
+    ? resolveSourceLabel((preview.detected_source || preview.tool_id || "").trim())
+    : null;
+  const previewSampleTitles = preview
+    ? (Array.isArray(preview.sample_titles) ? preview.sample_titles : [])
+        .filter((s) => typeof s === "string" && s.trim().length > 0)
+        .slice(0, 4)
+    : [];
+  const previewWarnings = preview
+    ? (Array.isArray(preview.warnings) ? preview.warnings : []).filter(
+        (w) => typeof w === "string" && w.trim().length > 0,
+      )
+    : [];
+
+  const resultSourceMeta = result ? resolveSourceLabel(result.detectedSource) : null;
+  const busy = previewing || importing;
 
   return (
     <Glass
@@ -170,7 +233,7 @@ export function ChatExportImportCard({ style }: { style?: CSSProperties }) {
                 aria-pressed={active}
                 data-testid={`chat-import-source-${opt.id}`}
                 disabled={importing}
-                onClick={() => setSource(opt.id)}
+                onClick={() => handleSourceSelect(opt.id)}
                 className="memento-segmented-pill min-h-[34px] flex-1 basis-[calc(50%-2px)] whitespace-nowrap sm:flex-none sm:basis-auto"
               >
                 {opt.brandId ? (
@@ -208,25 +271,29 @@ export function ChatExportImportCard({ style }: { style?: CSSProperties }) {
         </div>
       </div>
 
-      {/* File Picker & Upload Button */}
+      {/* Step 1: File Picker */}
       <input
         ref={fileInputRef}
         type="file"
         accept=".zip,.json,.html"
         data-testid="chat-import-file-input"
         onChange={(e) => {
-          setSelectedFile(e.target.files?.[0] ?? null);
-          setError(null);
+          const picked = e.target.files?.[0] ?? null;
+          if (!picked) {
+            handleResetSelection();
+            return;
+          }
+          void runPreview(picked, source);
         }}
         className="hidden"
       />
       <div className="mt-4 flex flex-wrap items-center gap-2.5">
         <Btn
           type="button"
-          variant="glass"
+          variant={selectedFile ? "glass" : "primary"}
           size="sm"
           icon="folder"
-          disabled={importing}
+          disabled={busy}
           data-testid="chat-import-choose-file"
           onClick={() => fileInputRef.current?.click()}
         >
@@ -251,10 +318,7 @@ export function ChatExportImportCard({ style }: { style?: CSSProperties }) {
               type="button"
               aria-label={c.removeFileAria}
               disabled={importing}
-              onClick={() => {
-                setSelectedFile(null);
-                if (fileInputRef.current) fileInputRef.current.value = "";
-              }}
+              onClick={handleResetSelection}
               className="ml-0.5 inline-flex min-h-[24px] min-w-[24px] cursor-pointer items-center justify-center rounded hover:bg-[var(--aurora-chip)]"
               style={{ color: "var(--aurora-fg4)" }}
             >
@@ -262,28 +326,226 @@ export function ChatExportImportCard({ style }: { style?: CSSProperties }) {
             </button>
           </span>
         )}
-
-        <Btn
-          type="button"
-          variant="primary"
-          size="sm"
-          icon={importing ? "refresh" : "upload"}
-          disabled={!selectedFile || importing}
-          data-testid="chat-import-submit"
-          onClick={handleUpload}
-        >
-          {importing ? c.uploadingBtn : c.uploadBtn}
-        </Btn>
       </div>
 
+      {/* Step 1 Progress Bar: Analyzing Export */}
+      {previewing && (
+        <div
+          data-testid="chat-import-preview-loading"
+          className="mt-4 space-y-2 rounded-xl p-3"
+          style={{
+            background: "var(--aurora-surface-mute)",
+            border: "1px solid var(--aurora-border)",
+          }}
+        >
+          <div className="flex items-center gap-2 text-[12px]" style={{ color: "var(--aurora-fg2)" }}>
+            <Icon name="refresh" size={13} className="shrink-0 animate-spin" style={{ color: "var(--aurora-accent)" }} />
+            <span>{c.previewingHint}</span>
+          </div>
+          <div
+            role="progressbar"
+            aria-label={c.previewingHint}
+            className="h-1.5 w-full overflow-hidden rounded-full"
+            style={{ background: "var(--aurora-chip)" }}
+          >
+            <div
+              className="h-full w-2/3 animate-pulse rounded-full"
+              style={{ background: "var(--aurora-accent)" }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Step 2: Preview Summary Card */}
+      {preview && !previewing && !importing && (
+        <div
+          data-testid="chat-import-preview"
+          className="mt-4 space-y-3 rounded-2xl p-3.5"
+          style={{
+            background: "var(--aurora-surface-mute)",
+            border: "1px solid var(--aurora-accent-border)",
+          }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Icon name="sparkles" size={15} style={{ color: "var(--aurora-accent)" }} />
+              <span className="text-[13.5px] font-semibold" style={{ color: "var(--aurora-fg1)" }}>
+                {c.previewTitle}
+              </span>
+            </div>
+            {previewSourceMeta && (
+              <span
+                data-testid="chat-import-preview-source"
+                className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium"
+                style={{
+                  background: "var(--aurora-surface-solid)",
+                  border: "1px solid var(--aurora-border)",
+                  color: "var(--aurora-fg2)",
+                }}
+              >
+                <span style={{ color: "var(--aurora-fg4)" }}>{c.detectedSourceLabel}</span>
+                <BrandMark id={previewSourceMeta.brandId} size={13} colored />
+                <span>{previewSourceMeta.label}</span>
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div
+              data-testid="chat-import-preview-conversations"
+              className="rounded-xl px-3 py-2"
+              style={{
+                background: "var(--aurora-surface-solid)",
+                border: "1px solid var(--aurora-border)",
+              }}
+            >
+              <div className="text-[11px]" style={{ color: "var(--aurora-fg4)" }}>
+                {c.previewConversations}
+              </div>
+              <div
+                className="mt-0.5 text-[17px] font-semibold"
+                style={{ color: "var(--aurora-fg1)", fontVariantNumeric: "tabular-nums" }}
+              >
+                {preview.total_conversations.toLocaleString()}
+              </div>
+            </div>
+            <div
+              data-testid="chat-import-preview-messages"
+              className="rounded-xl px-3 py-2"
+              style={{
+                background: "var(--aurora-surface-solid)",
+                border: "1px solid var(--aurora-border)",
+              }}
+            >
+              <div className="text-[11px]" style={{ color: "var(--aurora-fg4)" }}>
+                {c.previewMessages}
+              </div>
+              <div
+                className="mt-0.5 text-[17px] font-semibold"
+                style={{ color: "var(--aurora-fg1)", fontVariantNumeric: "tabular-nums" }}
+              >
+                {preview.total_messages.toLocaleString()}
+              </div>
+            </div>
+          </div>
+
+          {preview.skipped_attachments > 0 && (
+            <div
+              data-testid="chat-import-preview-skipped-attachments"
+              className="flex items-start gap-2 rounded-xl px-3 py-2 text-[12px]"
+              style={{
+                background: "var(--aurora-surface-solid)",
+                border: "1px solid var(--aurora-border)",
+                color: "var(--aurora-fg2)",
+              }}
+            >
+              <Icon name="image" size={14} className="mt-0.5 shrink-0" style={{ color: "var(--aurora-info)" }} />
+              <span className="min-w-0 flex-1 break-words">
+                {fmt(c.previewSkippedAttachments, { count: preview.skipped_attachments })}
+              </span>
+            </div>
+          )}
+
+          {previewSampleTitles.length > 0 && (
+            <div
+              data-testid="chat-import-preview-samples"
+              className="space-y-1.5 rounded-xl px-3 py-2.5"
+              style={{
+                background: "var(--aurora-surface-solid)",
+                border: "1px solid var(--aurora-border)",
+              }}
+            >
+              <div className="text-[11.5px] font-medium" style={{ color: "var(--aurora-fg4)" }}>
+                {c.previewSamplesLabel}
+              </div>
+              <ul className="m-0 list-none space-y-1.5 p-0">
+                {previewSampleTitles.map((title, idx) => (
+                  <li
+                    key={`${title}-${idx}`}
+                    className="flex items-center gap-2 text-[12.5px]"
+                    style={{ color: "var(--aurora-fg2)" }}
+                  >
+                    <Icon name="message" size={12} className="shrink-0" style={{ color: "var(--aurora-fg4)" }} />
+                    <span className="min-w-0 flex-1 truncate">{title}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {previewWarnings.length > 0 && (
+            <details
+              data-testid="chat-import-preview-warnings"
+              className="rounded-xl px-3 py-2 text-[12px]"
+              style={{
+                background: "var(--aurora-surface-solid)",
+                border: "1px solid var(--aurora-border)",
+                color: "var(--aurora-fg3)",
+              }}
+            >
+              <summary className="cursor-pointer font-medium" style={{ color: "var(--aurora-fg2)" }}>
+                {fmt(c.warningsToggle, { count: previewWarnings.length })}
+              </summary>
+              <ul className="mt-2 mb-0 list-disc space-y-1 pl-4">
+                {previewWarnings.map((w, i) => (
+                  <li key={i} className="break-words" style={{ color: "var(--aurora-fg3)" }}>
+                    {w}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
+            <Btn
+              type="button"
+              variant="primary"
+              size="sm"
+              icon="upload"
+              data-testid="chat-import-confirm"
+              onClick={handleConfirmImport}
+            >
+              {c.confirmImportBtn}
+            </Btn>
+            <Btn
+              type="button"
+              variant="glass"
+              size="sm"
+              icon="close"
+              data-testid="chat-import-cancel"
+              onClick={handleResetSelection}
+            >
+              {c.cancelPreviewBtn}
+            </Btn>
+          </div>
+        </div>
+      )}
+
+      {/* Importing Progress State */}
       {importing && (
         <div
           data-testid="chat-import-loading"
-          className="mt-3 flex items-center gap-2 text-[12px]"
-          style={{ color: "var(--aurora-fg3)" }}
+          className="mt-4 space-y-2 rounded-xl p-3"
+          style={{
+            background: "var(--aurora-surface-mute)",
+            border: "1px solid var(--aurora-border)",
+          }}
         >
-          <Icon name="refresh" size={13} className="shrink-0 animate-spin" style={{ color: "var(--aurora-accent)" }} />
-          <span>{c.uploadingHint}</span>
+          <div className="flex items-center gap-2 text-[12px]" style={{ color: "var(--aurora-fg2)" }}>
+            <Icon name="refresh" size={13} className="shrink-0 animate-spin" style={{ color: "var(--aurora-accent)" }} />
+            <span>{c.uploadingHint}</span>
+          </div>
+          <div
+            role="progressbar"
+            aria-label={c.uploadingBtn}
+            className="h-1.5 w-full overflow-hidden rounded-full"
+            style={{ background: "var(--aurora-chip)" }}
+          >
+            <div
+              className="h-full w-4/5 animate-pulse rounded-full"
+              style={{ background: "var(--aurora-accent)" }}
+            />
+          </div>
         </div>
       )}
 
@@ -304,7 +566,7 @@ export function ChatExportImportCard({ style }: { style?: CSSProperties }) {
                 {c.resultTitle}
               </span>
             </div>
-            {detectedInfo && (
+            {resultSourceMeta && (
               <span
                 data-testid="chat-import-detected-source"
                 className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium"
@@ -315,8 +577,8 @@ export function ChatExportImportCard({ style }: { style?: CSSProperties }) {
                 }}
               >
                 <span style={{ color: "var(--aurora-fg4)" }}>{c.detectedSourceLabel}</span>
-                <BrandMark id={detectedInfo.brandId} size={13} colored />
-                <span>{detectedLabel}</span>
+                <BrandMark id={resultSourceMeta.brandId} size={13} colored />
+                <span>{resultSourceMeta.label}</span>
               </span>
             )}
           </div>
@@ -377,7 +639,7 @@ export function ChatExportImportCard({ style }: { style?: CSSProperties }) {
 
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
             <Link
-              href="/search"
+              href="/tools"
               className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-medium transition-colors"
               style={{
                 background: "var(--aurora-surface-solid)",
@@ -385,8 +647,8 @@ export function ChatExportImportCard({ style }: { style?: CSSProperties }) {
                 color: "var(--aurora-fg1)",
               }}
             >
-              <Icon name="search" size={13} style={{ color: "var(--aurora-accent)" }} />
-              <span>{c.goSearch}</span>
+              <Icon name="grid" size={13} style={{ color: "var(--aurora-accent)" }} />
+              <span>{c.goTools}</span>
             </Link>
             <Link
               href="/daily"
@@ -399,6 +661,18 @@ export function ChatExportImportCard({ style }: { style?: CSSProperties }) {
             >
               <Icon name="calendar" size={13} style={{ color: "var(--aurora-accent)" }} />
               <span>{c.goDaily}</span>
+            </Link>
+            <Link
+              href="/search"
+              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-medium transition-colors"
+              style={{
+                background: "var(--aurora-surface-solid)",
+                border: "1px solid var(--aurora-border)",
+                color: "var(--aurora-fg1)",
+              }}
+            >
+              <Icon name="search" size={13} style={{ color: "var(--aurora-accent)" }} />
+              <span>{c.goSearch}</span>
             </Link>
           </div>
         </div>

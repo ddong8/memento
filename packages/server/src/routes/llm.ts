@@ -3,11 +3,11 @@ import { and, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { record } from "../audit";
-import { currentUser, invalidateUserCache } from "../auth/current-user";
+import { currentUser, invalidateUserCache, verifyCollectorToken } from "../auth/current-user";
 import { cacheDeletePrefixes } from "../cache";
 import { hybridRankPrefix, semanticPrefix } from "../services/cache-keys";
 import { auditRequest, type AppEnv } from "../context";
-import { withoutNul } from "../db/client";
+import { withoutNul, type Db } from "../db/client";
 import { documents, machines, users } from "../db/pulled/schema";
 import { HttpError, parseJsonObject } from "../http";
 import { getSystemDefaultLlmInfo } from "../services/ai-provider";
@@ -16,8 +16,10 @@ import { isExplicitlyAllowedModelHost, modelEndpointViolation } from "../service
 import { isSameOrigin, verifyPublicUrl } from "../services/public-address";
 import { isRerankConfigured, markUserCustomRerank, rerankPassages, resolveRerankApiKey, resolveRerankEndpoint } from "../services/rerank";
 import { isStandaloneMode, safeFetch, SsrfBlockedError, summarizeUpstreamStatus } from "../services/safe-fetch";
-import { revealLlmSettings, sealLlmSettings } from "../services/secret-box";
+import { maskSecret, revealLlmSettings, sealLlmSettings } from "../services/secret-box";
+import { wsManager } from "../services/ws-manager";
 import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
+import { enqueueCommand } from "./devices";
 
 export const llmRoutes = new Hono<AppEnv>();
 
@@ -313,6 +315,9 @@ llmRoutes.put("/", async (c) => {
   if (existing.embedding && typeof existing.embedding === "object" && !Array.isArray(existing.embedding)) {
     data.embedding = existing.embedding;
   }
+  if (existing.gemini_cli && typeof existing.gemini_cli === "object" && !Array.isArray(existing.gemini_cli)) {
+    data.gemini_cli = existing.gemini_cli;
+  }
 
   if (!data.model && data.primary_model) data.model = data.primary_model;
   else if (!data.primary_model && data.model) data.primary_model = data.model;
@@ -370,7 +375,9 @@ llmRoutes.put("/", async (c) => {
   });
 
   const rest: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(data)) if (k !== "api_key" && k !== "fallback_api_key") rest[k] = v;
+  for (const [k, v] of Object.entries(data)) {
+    if (k !== "api_key" && k !== "fallback_api_key" && k !== "gemini_cli") rest[k] = v;
+  }
   const settingsResp = {
     ...rest,
     api_key_masked: maskKey(String(data.api_key ?? "")),
@@ -831,4 +838,111 @@ llmRoutes.post("/retrieval/test-embedding", async (c) => {
       error: msg.includes("Abort") ? "请求超时（超过 15 秒），请检查接口地址与网络" : `向量服务连接失败：${msg}`,
     });
   }
+});
+
+const GEMINI_API_KEY_RE = /^[\x21-\x7e]{10,256}$/;
+
+async function nudgeUserDevicesForGeminiKey(db: Db, userId: string): Promise<void> {
+  try {
+    const rows = await db
+      .select({ collectorTokenHash: machines.collectorTokenHash })
+      .from(machines)
+      .where(and(eq(machines.userId, userId), eq(machines.isArchived, false)));
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const tokenHash = typeof row.collectorTokenHash === "string" ? row.collectorTokenHash.trim() : "";
+      if (!tokenHash || seen.has(tokenHash)) continue;
+      seen.add(tokenHash);
+      await enqueueCommand(tokenHash, "sync_gemini_key").catch((diagErr) => {
+        logServerDiagIfUnexpected("llm.geminiCli.enqueueCommand", diagErr);
+      });
+      await wsManager.sendJson(tokenHash, { type: "commands_pending" }).catch((diagErr) => {
+        logServerDiagIfUnexpected("llm.geminiCli.wsNudge", diagErr);
+      });
+    }
+  } catch (diagErr) {
+    logServerDiagIfUnexpected("llm.geminiCli.nudgeDevices", diagErr);
+  }
+}
+
+llmRoutes.get("/gemini-cli", async (c) => {
+  const { settings } = c.var.deps;
+  const user = await currentUser(c);
+  const saved = revealLlmSettings((user.llmSettings as Record<string, unknown>) ?? {}, settings);
+  const gc = objRec(saved.gemini_cli);
+  const rawKey = typeof gc.api_key === "string" ? gc.api_key.trim() : "";
+  const updatedAt = typeof gc.updated_at === "string" && gc.updated_at.trim() ? gc.updated_at.trim() : null;
+  c.header("Cache-Control", "no-store");
+  return c.json({
+    configured: Boolean(rawKey),
+    masked_key: rawKey ? maskSecret(rawKey) : "",
+    updated_at: rawKey ? updatedAt : null,
+  });
+});
+
+llmRoutes.put("/gemini-cli", async (c) => {
+  const { db, settings } = c.var.deps;
+  const user = await currentUser(c);
+  const body = await parseJsonObject(c);
+  const apiKey = typeof body.api_key === "string" ? body.api_key.trim() : "";
+  if (!apiKey || !GEMINI_API_KEY_RE.test(apiKey)) {
+    throw new HttpError(422, "Gemini API Key 格式无效：需为 10～256 位可见 ASCII 字符且不能包含空白或控制字符");
+  }
+  const existing = { ...((user.llmSettings as Record<string, unknown>) ?? {}) };
+  const updatedAt = new Date().toISOString();
+  const nextData: Record<string, unknown> = {
+    ...existing,
+    gemini_cli: {
+      api_key: apiKey,
+      updated_at: updatedAt,
+    },
+  };
+  await db.update(users).set({ llmSettings: withoutNul(sealLlmSettings(nextData, settings)) }).where(eq(users.id, user.id));
+  invalidateUserCache(user.id);
+  await record(db, user, "llm.gemini_cli_key_updated", auditRequest(c), {
+    detail: { configured: true, updated_at: updatedAt },
+  });
+  await nudgeUserDevicesForGeminiKey(db, user.id);
+  c.header("Cache-Control", "no-store");
+  return c.json({
+    ok: true,
+    configured: true,
+    masked_key: maskSecret(apiKey),
+    updated_at: updatedAt,
+  });
+});
+
+llmRoutes.delete("/gemini-cli", async (c) => {
+  const { db, settings } = c.var.deps;
+  const user = await currentUser(c);
+  const nextData = { ...((user.llmSettings as Record<string, unknown>) ?? {}) };
+  delete nextData.gemini_cli;
+  await db.update(users).set({ llmSettings: withoutNul(sealLlmSettings(nextData, settings)) }).where(eq(users.id, user.id));
+  invalidateUserCache(user.id);
+  await record(db, user, "llm.gemini_cli_key_cleared", auditRequest(c), {
+    detail: { configured: false },
+  });
+  await nudgeUserDevicesForGeminiKey(db, user.id);
+  c.header("Cache-Control", "no-store");
+  return c.json({
+    ok: true,
+    configured: false,
+    masked_key: "",
+    updated_at: null,
+  });
+});
+
+llmRoutes.get("/gemini-cli/runtime", async (c) => {
+  const { settings } = c.var.deps;
+  const user = await verifyCollectorToken(c);
+  const saved = revealLlmSettings((user.llmSettings as Record<string, unknown>) ?? {}, settings);
+  const gc = objRec(saved.gemini_cli);
+  const key = typeof gc.api_key === "string" ? gc.api_key.trim() : "";
+  const updatedAt = typeof gc.updated_at === "string" && gc.updated_at.trim() ? gc.updated_at.trim() : null;
+  c.header("Cache-Control", "no-store");
+  return c.json({
+    configured: Boolean(key),
+    api_key: key || null,
+    updated_at: key ? updatedAt : null,
+  });
 });

@@ -21,11 +21,13 @@ import { homeDir, loadConfig, mementoDir, saveConfig, withRemoteExecKey, type Co
 import { logDaemonDiagIfUnexpected, setDaemonDiagForwarder } from "./diag-log.js";
 import { discoverAll, toolReport, type DiscoveredTool } from "./discovery.js";
 import { resetExecutionEnvironmentCache, waitForPendingProcessKills } from "./exec-env.js";
+import { syncLocalGeminiApiKey } from "./gemini-env.js";
 import { checkStop, GUARD_TOOLS, type GuardTool, type StopInput, type Verdict } from "./guard.js";
 import { applyGuards } from "./guard-inject.js";
 import { IngestClient } from "./ingest.js";
 import { applyMcpRegistration, bundledMcpLauncher, MCP_ADD_TOOLS, MCP_AUTO_ADD_DESKTOP_TOOLS } from "./mcp-register.js";
 import { applyProfileInjection, PROFILE_SYNC_MS } from "./profile-inject.js";
+import { resetQuotasReportCache } from "./quotas.js";
 import { contentHash } from "./sanitizer.js";
 import { ServerRoute } from "./server-route.js";
 import { renameLocalSession } from "./session-sync.js";
@@ -522,6 +524,10 @@ export class Daemon extends EventEmitter {
             this.log(`Applied queued rename for ${tool} session ${sid.slice(0, 8)} -> ${title.slice(0, 40)} (${r.detail ?? "ok"})`);
           }
         }
+      } else if (action === "sync_gemini_key") {
+        await this.syncGeminiCliKey().catch((e: unknown) => {
+          this.log(`Gemini CLI key sync skipped: ${e instanceof Error ? e.message : e}`);
+        });
       }
     }
   }
@@ -672,8 +678,30 @@ export class Daemon extends EventEmitter {
       }
     } catch (e) {
       this.log(`MCP registration skipped: ${e instanceof Error ? e.message : e}`);
+    }
+    try {
+      await this.syncGeminiCliKey(ingest);
+    } catch (e) {
+      this.log(`Gemini CLI key sync skipped: ${e instanceof Error ? e.message : e}`);
     } finally {
       this.syncing = false;
+    }
+  }
+
+  /** Syncs the server-managed Gemini CLI API key to ~/.memento/gemini-cli.env and refreshes quota cache on change. */
+  private async syncGeminiCliKey(ingest: IngestClient | undefined = this.ingest): Promise<void> {
+    if (!ingest || typeof ingest.fetchGeminiCliRuntimeKey !== "function") return;
+    const res = await ingest.fetchGeminiCliRuntimeKey();
+    if (!res) return;
+    const outcome = await syncLocalGeminiApiKey(res.api_key);
+    if (outcome === "updated") {
+      this.log("Gemini CLI API key synced from server");
+      resetQuotasReportCache();
+      void this.ws?.refreshCapabilitiesAndQuotas();
+    } else if (outcome === "removed") {
+      this.log("Gemini CLI API key removed");
+      resetQuotasReportCache();
+      void this.ws?.refreshCapabilitiesAndQuotas();
     }
   }
 

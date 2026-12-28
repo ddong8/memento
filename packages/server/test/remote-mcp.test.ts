@@ -2,7 +2,10 @@
 // OAuth 2.1 (PKCE S256), RFC 9728 / RFC 8414 discovery, RFC 7591 stateless DCR,
 // and personal MCP Bearer tokens (POST /api/auth/mcp-token).
 import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
+import { SignJWT } from "jose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { createApp } from "../src/app";
@@ -19,9 +22,14 @@ import type { Deps } from "../src/context";
 import { todos, users } from "../src/db/pulled/schema";
 import { resetLocalForTests } from "../src/rate-limit";
 import {
+  clearMcpActivityForTests,
   clearOAuthCodesForTests,
   consumeAuthCode,
   issueRegisteredClient,
+  listMcpClientActivity,
+  readUserMcpRevokedAt,
+  readUserMcpTokenVersion,
+  recordMcpClientActivity,
   storeAuthCode,
   validateRedirectUri,
   verifyRegisteredClient,
@@ -90,6 +98,8 @@ function createMockEnv(user: MockUserRecord, openTodoRows: MockTodoRecord[], env
     ...envOverrides,
   });
 
+  const auditEvents: { action?: string; detail?: unknown }[] = [];
+
   const fakeDb = {
     execute: async () => [{ "?column?": 1 }],
     select: (cols?: Record<string, unknown>) => ({
@@ -127,17 +137,43 @@ function createMockEnv(user: MockUserRecord, openTodoRows: MockTodoRecord[], env
         return chain;
       },
     }),
-    insert: () => ({
-      values: () => ({
-        returning: async () => [],
-        then: (resolve: (val: unknown) => void, reject?: (err: unknown) => void) =>
-          Promise.resolve([]).then(resolve, reject),
+    update: (table: unknown) => ({
+      set: (values: Record<string, unknown>) => ({
+        where: () => ({
+          returning: async () => {
+            if (table === users && values && "proactiveSettings" in values) {
+              const prev = readUserMcpTokenVersion(user);
+              const revokedAt =
+                typeof values.updatedAt === "string" ? values.updatedAt : new Date().toISOString();
+              user.proactiveSettings = {
+                ...(user.proactiveSettings ?? {}),
+                mcp_token_version: prev + 1,
+                mcp_revoked_at: revokedAt,
+              };
+              user.updatedAt = revokedAt;
+              return [{ proactiveSettings: user.proactiveSettings }];
+            }
+            return [];
+          },
+        }),
       }),
+    }),
+    insert: () => ({
+      values: (row?: Record<string, unknown>) => {
+        if (row && typeof row.action === "string") {
+          auditEvents.push({ action: row.action, detail: row.detail });
+        }
+        return {
+          returning: async () => [],
+          then: (resolve: (val: unknown) => void, reject?: (err: unknown) => void) =>
+            Promise.resolve([]).then(resolve, reject),
+        };
+      },
     }),
   } as unknown as Deps["db"];
 
   const app = createApp({ settings, db: fakeDb, redis: () => null });
-  return { app, settings, db: fakeDb };
+  return { app, settings, db: fakeDb, auditEvents };
 }
 
 describe("Remote Streamable HTTP MCP & OAuth 2.1", () => {
@@ -145,6 +181,7 @@ describe("Remote Streamable HTTP MCP & OAuth 2.1", () => {
   let openTodoRows: MockTodoRecord[];
   let app: ReturnType<typeof createApp>;
   let settings: ReturnType<typeof loadSettings>;
+  let auditEvents: { action?: string; detail?: unknown }[];
   let passwordHash: string;
 
   beforeAll(async () => {
@@ -157,6 +194,7 @@ describe("Remote Streamable HTTP MCP & OAuth 2.1", () => {
     clearAuthUserCacheForTests();
     clearTokenVersionCacheForTests();
     clearOAuthCodesForTests();
+    clearMcpActivityForTests();
 
     const nowIso = new Date().toISOString();
     user = {
@@ -193,7 +231,7 @@ describe("Remote Streamable HTTP MCP & OAuth 2.1", () => {
         closedAt: null,
       },
     ];
-    ({ app, settings } = createMockEnv(user, openTodoRows));
+    ({ app, settings, auditEvents } = createMockEnv(user, openTodoRows));
   });
 
   // ---- Discovery Metadata (RFC 9728 & RFC 8414) -----------------------------
@@ -986,6 +1024,321 @@ describe("Remote Streamable HTTP MCP & OAuth 2.1", () => {
     const second = await consumeAuthCode(fakeRedis, code);
     expect(second).toBeNull();
   });
+
+  // ---- Independent MCP Revocation, Status, Activity Log & Modularity --------
+
+  it("revokes all OAuth & personal MCP tokens independently without bumping tokenVersion or invalidating session JWTs", async () => {
+    // Unauthenticated requests are rejected
+    expect((await app.request("/api/auth/mcp-revoke", { method: "POST" })).status).toBe(401);
+    expect((await app.request("/api/auth/mcp-status")).status).toBe(401);
+
+    const sessionJwt = await createAccessToken(user.id, user.role, settings.secretKey, 60, settings.algorithm, {
+      tokenVersion: user.tokenVersion,
+    });
+
+    // 1) Mint a personal MCP Bearer token (v1)
+    const personalRes1 = await app.request("https://mem.ihasy.com/api/auth/mcp-token", {
+      method: "POST",
+      headers: { authorization: `Bearer ${sessionJwt}`, "content-type": "application/json" },
+      body: JSON.stringify({ scope: "mcp:full" }),
+    });
+    expect(personalRes1.status).toBe(200);
+    const personalToken1 = ((await personalRes1.json()) as { access_token: string }).access_token;
+
+    // 2) Complete OAuth 2.1 flow to get an OAuth access_token + refresh_token (v1)
+    const redirectUri = "https://claude.ai/api/mcp/auth_callback";
+    const reg = issueRegisteredClient(settings.secretKey, {
+      client_name: "Claude Remote",
+      redirect_uris: [redirectUri],
+    });
+    const pkce = makePkcePair();
+    const authGet = await app.request(
+      `/oauth/authorize?${new URLSearchParams({
+        response_type: "code",
+        client_id: reg.client_id,
+        redirect_uri: redirectUri,
+        code_challenge: pkce.challenge,
+        code_challenge_method: "S256",
+        scope: "mcp:full",
+        state: "rev-test",
+      }).toString()}`,
+    );
+    const csrf = extractHiddenInput(await authGet.text(), "csrf_token");
+    const authPost = await app.request("/oauth/authorize", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        response_type: "code",
+        client_id: reg.client_id,
+        redirect_uri: redirectUri,
+        code_challenge: pkce.challenge,
+        code_challenge_method: "S256",
+        state: "rev-test",
+        scope: "mcp:full",
+        csrf_token: csrf,
+        decision: "approve",
+        email: "alice@example.com",
+        password: "secret-pass-123",
+      }).toString(),
+    });
+    const code = new URL(authPost.headers.get("location")!).searchParams.get("code")!;
+    const tokRes = await app.request("/oauth/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: redirectUri,
+        client_id: reg.client_id,
+        code_verifier: pkce.verifier,
+      }).toString(),
+    });
+    expect(tokRes.status).toBe(200);
+    const oauthTokens1 = (await tokRes.json()) as { access_token: string; refresh_token: string };
+
+    // OAuth token issuance recorded activity with auth_method="oauth" and registered client name
+    const oauthStatusRes = await app.request("https://mem.ihasy.com/api/auth/mcp-status", {
+      headers: { authorization: `Bearer ${sessionJwt}` },
+    });
+    expect(oauthStatusRes.status).toBe(200);
+    const oauthStatusBody = (await oauthStatusRes.json()) as {
+      recent_activity: { client_name: string; auth_method: string; scope: string }[];
+    };
+    expect(oauthStatusBody.recent_activity).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          client_name: "Claude Remote",
+          auth_method: "oauth",
+          scope: "mcp:full",
+        }),
+      ]),
+    );
+
+    // 3) Craft a legacy v1 MCP token WITHOUT `mtv` claim to verify smooth backwards compatibility before revoke
+    const legacyKey = new Uint8Array(
+      createHash("sha256").update(`memento:mcp-oauth-access:v1:${settings.secretKey}`, "utf8").digest(),
+    );
+    const nowSec = Math.floor(Date.now() / 1000);
+    const legacyV1Token = await new SignJWT({
+      sub: user.id,
+      role: user.role,
+      tv: user.tokenVersion,
+      mcp_scope: "mcp:memory",
+      typ: "mcp_access",
+      iat: nowSec,
+      exp: nowSec + 3600,
+    })
+      .setProtectedHeader({ alg: settings.algorithm || "HS256", typ: "at+jwt" })
+      .sign(legacyKey);
+
+    const mcpInit = (bearer: string) =>
+      app.request("https://mem.ihasy.com/mcp", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${bearer}`,
+          "content-type": "application/json",
+          accept: "application/json",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-03-26",
+            capabilities: {},
+            clientInfo: { name: "RevokeCheckClient", version: "1.0.0" },
+          },
+        }),
+      });
+
+    // All three v1 tokens work before revocation
+    expect((await mcpInit(personalToken1)).status).toBe(200);
+    expect((await mcpInit(oauthTokens1.access_token)).status).toBe(200);
+    expect((await mcpInit(legacyV1Token)).status).toBe(200);
+
+    // 4) POST /api/auth/mcp-revoke bumps mcp_token_version WITHOUT touching users.tokenVersion
+    const originalTokenVersion = user.tokenVersion;
+    const revokeRes = await app.request("https://mem.ihasy.com/api/auth/mcp-revoke", {
+      method: "POST",
+      headers: { authorization: `Bearer ${sessionJwt}` },
+    });
+    expect(revokeRes.status).toBe(200);
+    expect(revokeRes.headers.get("cache-control")).toBe("no-store");
+    const revokeBody = (await revokeRes.json()) as {
+      ok: boolean;
+      mcp_token_version: number;
+      revoked_at: string;
+    };
+    expect(revokeBody.ok).toBe(true);
+    expect(revokeBody.mcp_token_version).toBe(2);
+    expect(revokeBody.revoked_at).toBeTruthy();
+    expect(user.tokenVersion).toBe(originalTokenVersion);
+    expect(readUserMcpTokenVersion(user)).toBe(2);
+    expect(readUserMcpRevokedAt(user)).toBe(revokeBody.revoked_at);
+    expect(auditEvents.some((e) => e.action === "auth.mcp_tokens_revoked")).toBe(true);
+
+    // 5) Previously issued OAuth access token, OAuth refresh token, personal token, AND legacy v1 token are ALL rejected!
+    expect((await mcpInit(personalToken1)).status).toBe(401);
+    expect((await mcpInit(oauthTokens1.access_token)).status).toBe(401);
+    expect((await mcpInit(legacyV1Token)).status).toBe(401);
+
+    const revokedRefresh = await app.request("/oauth/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: oauthTokens1.refresh_token,
+        client_id: reg.client_id,
+      }).toString(),
+    });
+    expect(revokedRefresh.status).toBe(400);
+    expect((await revokedRefresh.json()) as Record<string, unknown>).toMatchObject({ error: "invalid_grant" });
+
+    // 6) Normal Memento session JWT remains 100% valid!
+    const meRes = await app.request("/api/auth/me", {
+      headers: { authorization: `Bearer ${sessionJwt}` },
+    });
+    expect(meRes.status).toBe(200);
+
+    // 7) Freshly minted personal token after revocation carries mtv=2 and succeeds immediately!
+    const personalRes2 = await app.request("https://mem.ihasy.com/api/auth/mcp-token", {
+      method: "POST",
+      headers: { authorization: `Bearer ${sessionJwt}`, "content-type": "application/json" },
+      body: JSON.stringify({ scope: "mcp:full" }),
+    });
+    expect(personalRes2.status).toBe(200);
+    const personalToken2 = ((await personalRes2.json()) as { access_token: string }).access_token;
+    expect((await mcpInit(personalToken2)).status).toBe(200);
+  });
+
+  it("reports mcp_url, mcp_token_version, revoked_at, and recent_activity via GET /api/auth/mcp-status and throttles/caps activity", async () => {
+    const sessionJwt = await createAccessToken(user.id, user.role, settings.secretKey, 60, settings.algorithm, {
+      tokenVersion: user.tokenVersion,
+    });
+
+    // Initial status before any activity or revocation
+    const initialStatus = await app.request("https://mem.ihasy.com/api/auth/mcp-status", {
+      headers: { authorization: `Bearer ${sessionJwt}` },
+    });
+    expect(initialStatus.status).toBe(200);
+    expect(initialStatus.headers.get("cache-control")).toBe("no-store");
+    expect(await initialStatus.json()).toEqual({
+      mcp_url: "https://mem.ihasy.com/mcp",
+      mcp_token_version: 1,
+      revoked_at: null,
+      recent_activity: [],
+    });
+
+    // Mint personal token and invoke POST /mcp to record activity
+    const tokRes = await app.request("https://mem.ihasy.com/api/auth/mcp-token", {
+      method: "POST",
+      headers: { authorization: `Bearer ${sessionJwt}`, "content-type": "application/json" },
+      body: JSON.stringify({ scope: "mcp:memory" }),
+    });
+    const { access_token: mcpToken } = (await tokRes.json()) as { access_token: string };
+
+    const initRes = await app.request("https://mem.ihasy.com/mcp", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${mcpToken}`,
+        "content-type": "application/json",
+        accept: "application/json",
+        "x-forwarded-for": "203.0.113.42",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "Claude Desktop", version: "1.0.0" },
+        },
+      }),
+    });
+    expect(initRes.status).toBe(200);
+
+    // Status now includes the recorded activity
+    const afterCallStatus = await app.request("https://mem.ihasy.com/api/auth/mcp-status", {
+      headers: { authorization: `Bearer ${sessionJwt}` },
+    });
+    expect(afterCallStatus.status).toBe(200);
+    const statusBody = (await afterCallStatus.json()) as {
+      mcp_url: string;
+      mcp_token_version: number;
+      revoked_at: string | null;
+      recent_activity: {
+        client_name: string;
+        scope: string;
+        auth_method: string;
+        last_used_at: string;
+        ip_hint?: string;
+      }[];
+    };
+    expect(statusBody.mcp_url).toBe("https://mem.ihasy.com/mcp");
+    expect(statusBody.mcp_token_version).toBe(1);
+    expect(statusBody.revoked_at).toBeNull();
+    expect(statusBody.recent_activity).toHaveLength(1);
+    expect(statusBody.recent_activity[0]).toMatchObject({
+      client_name: "Claude Desktop",
+      scope: "mcp:memory",
+      auth_method: "personal_token",
+    });
+    expect(statusBody.recent_activity[0]?.last_used_at).toBeTruthy();
+
+    // Redis activity tracker: throttling, deduplication, 10-entry cap, and 30-day TTL
+    clearMcpActivityForTests();
+    const kv = new Map<string, { val: string; ttl: number }>();
+    let redisSets = 0;
+    const fakeRedis = {
+      get: async (key: string) => kv.get(key)?.val ?? null,
+      set: async (key: string, val: string, _ex: string, ttl: number) => {
+        redisSets += 1;
+        kv.set(key, { val, ttl });
+        return "OK";
+      },
+    } as unknown as NonNullable<ReturnType<Deps["redis"]>>;
+
+    // Same (userId, client_name, auth_method, scope) written twice within 60s -> throttled to 1 Redis write
+    await recordMcpClientActivity(fakeRedis, user.id, {
+      client_name: "Cursor",
+      scope: "mcp:full",
+      auth_method: "oauth",
+      last_used_at: "2026-12-28T09:00:00.000Z",
+      ip_hint: "198.51.100.*",
+    });
+    await recordMcpClientActivity(fakeRedis, user.id, {
+      client_name: "Cursor",
+      scope: "mcp:full",
+      auth_method: "oauth",
+      last_used_at: "2026-12-28T09:00:05.000Z",
+      ip_hint: "198.51.100.*",
+    });
+    expect(redisSets).toBe(1);
+    expect(kv.get(`memento:mcp_activity:${user.id}`)?.ttl).toBe(30 * 86400);
+
+    // Writing 12 distinct clients caps stored entries to 10 (most recent first)
+    for (let i = 1; i <= 12; i += 1) {
+      await recordMcpClientActivity(fakeRedis, user.id, {
+        client_name: `Client-${i}`,
+        scope: "mcp:full",
+        auth_method: "personal_token",
+        last_used_at: new Date(Date.UTC(2026, 11, 28, 9, 0, i)).toISOString(),
+      });
+    }
+    const stored = await listMcpClientActivity(fakeRedis, user.id);
+    expect(stored).toHaveLength(10);
+    expect(stored[0]?.client_name).toBe("Client-12");
+    expect(stored[9]?.client_name).toBe("Client-3");
+  });
+
+  it("keeps modularized routes/mcp-oauth.ts and routes/mcp-oauth-page.ts cleanly under 600 lines each", () => {
+    const routesDir = resolve(__dirname, "../src/routes");
+    const oauthLines = readFileSync(resolve(routesDir, "mcp-oauth.ts"), "utf8").split("\n").length;
+    const pageLines = readFileSync(resolve(routesDir, "mcp-oauth-page.ts"), "utf8").split("\n").length;
+    expect(oauthLines).toBeLessThan(600);
+    expect(pageLines).toBeLessThan(600);
+  });
 });
 
 describe.skipIf(!TEST_DB)("Remote Streamable HTTP MCP (Postgres integration)", () => {
@@ -1060,5 +1413,40 @@ describe.skipIf(!TEST_DB)("Remote Streamable HTTP MCP (Postgres integration)", (
       body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/list", params: {} }),
     });
     expect(afterRevoke.status).toBe(401);
+  });
+
+  it("atomically revokes MCP tokens in Postgres via POST /api/auth/mcp-revoke without bumping tokenVersion", async () => {
+    const u = await addUser(ctx.db, { email: "pg-mcp-revoke@example.com", role: "owner" });
+    const jwt = await createAccessToken(u.id, u.role, ctx.settings.secretKey, 60, ctx.settings.algorithm, {
+      tokenVersion: u.tokenVersion,
+    });
+    const tokRes = await ctx.app.request("/api/auth/mcp-token", {
+      method: "POST",
+      headers: { authorization: `Bearer ${jwt}`, "content-type": "application/json" },
+      body: JSON.stringify({ scope: "mcp:memory", expires_days: 7 }),
+    });
+    const { access_token: oldToken } = (await tokRes.json()) as { access_token: string };
+
+    const revRes = await ctx.app.request("/api/auth/mcp-revoke", {
+      method: "POST",
+      headers: { authorization: `Bearer ${jwt}` },
+    });
+    expect(revRes.status).toBe(200);
+    expect((await revRes.json()) as Record<string, unknown>).toMatchObject({ ok: true, mcp_token_version: 2 });
+
+    // Old MCP token fails
+    const oldCall = await ctx.app.request("/mcp", {
+      method: "POST",
+      headers: { authorization: `Bearer ${oldToken}`, "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+    });
+    expect(oldCall.status).toBe(401);
+
+    // Session JWT still works and status reflects version 2
+    const statusRes = await ctx.app.request("/api/auth/mcp-status", {
+      headers: { authorization: `Bearer ${jwt}` },
+    });
+    expect(statusRes.status).toBe(200);
+    expect((await statusRes.json()) as Record<string, unknown>).toMatchObject({ mcp_token_version: 2 });
   });
 });

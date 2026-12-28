@@ -20,6 +20,7 @@ import { codexRunner } from "../codex.js";
 import { windowsConsoleEncoding } from "../console-text.js";
 import { logDaemonDiagIfUnexpected } from "../diag-log.js";
 import { executionEnvironment, prepareCommand, shellInvocation, withExeDirOnPath } from "../exec-env.js";
+import { readSavedGeminiApiKey } from "../gemini-env.js";
 import type { HookBridge } from "../hook-bridge.js";
 import { wrapMementoContext } from "../memento-context.js";
 import { CLAUDE_MODELS, codexModels, type LimitAgent, type ModelChoice } from "../model-limits.js";
@@ -251,6 +252,14 @@ export async function prepareAcpAgentLaunch(opts: {
   const runner = await acpRunnerScript();
   opts.env0.ELECTRON_RUN_AS_NODE = "1";
   opts.env0.MEMENTO_ACP_AGENT_ID = opts.acp.id;
+  if (
+    opts.acp.id.trim().toLowerCase() === "gemini" &&
+    !opts.env0.GEMINI_API_KEY?.trim() &&
+    !opts.env0.GOOGLE_API_KEY?.trim()
+  ) {
+    const savedKey = readSavedGeminiApiKey();
+    if (savedKey) opts.env0.GEMINI_API_KEY = savedKey;
+  }
   const args = acpRunnerArgs({
     runner,
     agent: opts.acp,

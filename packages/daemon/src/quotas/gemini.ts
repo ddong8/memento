@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { homeDir } from "../config.js";
 import { logDaemonDiagIfUnexpected } from "../diag-log.js";
 import { executionEnvironment, findExecutable } from "../exec-env.js";
+import { readSavedGeminiApiKey } from "../gemini-env.js";
 import { runQuotaCommand } from "./helpers.js";
 import type { QuotaModelItem, ToolQuotaInfo } from "./types.js";
 
@@ -248,11 +249,14 @@ async function probeGeminiCliQuotaOnce(
     const env = options?.env ?? (await executionEnvironment());
     const binPath = options?.binPath !== undefined ? options.binPath : await findExecutable(["gemini"], env);
     const hasApiKeyEnv = Boolean(readStr(env.GEMINI_API_KEY) || readStr(env.GOOGLE_API_KEY));
+    const savedManagedKey = hasApiKeyEnv ? undefined : readSavedGeminiApiKey(home);
+    const hasManagedApiKey = Boolean(savedManagedKey);
 
-    if (!binPath && !hasApiKeyEnv) {
+    if (!binPath && !hasApiKeyEnv && !hasManagedApiKey) {
       return undefined;
     }
 
+    const modelProbeEnv = savedManagedKey ? { ...env, GEMINI_API_KEY: savedManagedKey } : env;
     const geminiDir = join(home, ".gemini");
     const [settings, accounts, oauthCreds, rawModels] = await Promise.all([
       readJsonFile(join(geminiDir, "settings.json"), "quotas.gemini.settings"),
@@ -261,7 +265,7 @@ async function probeGeminiCliQuotaOnce(
       binPath
         ? (options?.listModels
             ? options.listModels(binPath)
-            : probeGeminiCliModels(binPath, env, { force: options?.force })
+            : probeGeminiCliModels(binPath, modelProbeEnv, { force: options?.force })
           ).catch(() => [] as GeminiCliModel[])
         : Promise.resolve([] as GeminiCliModel[]),
     ]);
@@ -272,8 +276,53 @@ async function probeGeminiCliQuotaOnce(
     const accountEmail = readStr(accounts?.active) || undefined;
     const expiryMs = parseExpiryMs(oauthCreds?.expiry_date);
 
-    // 1) API Key channel
-    if (hasApiKeyEnv || selectedAuth === "gemini-api-key") {
+    // 1) API Key channel (explicit env > Memento-managed key > settings.json)
+    if (hasApiKeyEnv) {
+      return {
+        tool: "gemini",
+        name: "Gemini CLI",
+        available: true,
+        logged_in: true,
+        ...(accountEmail ? { account_email: accountEmail } : {}),
+        plan_name: "Gemini API Key",
+        tier: "API",
+        quota_type: "token_payg",
+        quota_desc: "AI Studio API Key 独立通道（按量计费，与 Antigravity 额度独立）",
+        probe_source: "GEMINI_API_KEY",
+        remaining_percent: null,
+        reset_time: null,
+        models: mapModels(rawModels, "API Key 通道可用"),
+        details: {
+          auth_type: "gemini-api-key",
+          ...(binPath ? { bin_path: binPath } : {}),
+        },
+      };
+    }
+
+    if (hasManagedApiKey) {
+      return {
+        tool: "gemini",
+        name: "Gemini CLI",
+        available: true,
+        logged_in: true,
+        ...(accountEmail ? { account_email: accountEmail } : {}),
+        plan_name: "Gemini API Key",
+        tier: "API",
+        quota_type: "token_payg",
+        quota_desc: "Memento 托管的 AI Studio API Key 独立通道（按量计费，与 Antigravity 额度独立）",
+        probe_source: "Memento 安全托管密钥",
+        remaining_percent: null,
+        reset_time: null,
+        models: mapModels(rawModels, "API Key 通道可用"),
+        details: {
+          auth_type: "gemini-api-key",
+          key_source: "memento_managed",
+          ...(binPath ? { bin_path: binPath } : {}),
+        },
+      };
+    }
+
+    if (selectedAuth === "gemini-api-key") {
       return {
         tool: "gemini",
         name: "Gemini CLI",

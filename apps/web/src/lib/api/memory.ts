@@ -5,6 +5,7 @@ import type {
   AvatarSettings,
   DailyLifeRhythm,
   EmbeddingTestResponse,
+  GeminiCliKeyStatusResponse,
   GuardOverview,
   Json,
   LLMProfileResponse,
@@ -221,6 +222,21 @@ export const memoryApi = {
     apiFetch<AgentRunSettings>("/api/profile/llm/agent", {
       method: "PUT",
       body: JSON.stringify(body),
+    }),
+  getGeminiCliKey: () =>
+    apiFetch<GeminiCliKeyStatusResponse>("/api/profile/llm/gemini-cli", {
+      skipCache: true,
+    }),
+  saveGeminiCliKey: (apiKey: string) =>
+    apiFetch<GeminiCliKeyStatusResponse>("/api/profile/llm/gemini-cli", {
+      method: "PUT",
+      body: JSON.stringify({ api_key: apiKey }),
+      skipCache: true,
+    }),
+  deleteGeminiCliKey: () =>
+    apiFetch<GeminiCliKeyStatusResponse>("/api/profile/llm/gemini-cli", {
+      method: "DELETE",
+      skipCache: true,
     }),
   testLLMConnection: (body: LLMTestRequest) =>
     apiFetch<LLMTestResponse>("/api/profile/llm/test", {

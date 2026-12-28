@@ -36,7 +36,15 @@ import { HttpError, jsonBody, parseOptionalJsonObject } from "../http";
 import { pgToIso } from "../pytime";
 import * as rateLimit from "../rate-limit";
 import { resolveEffectiveRegistrationMode } from "../services/system-settings";
-import { createMcpAccessToken, derivePublicOrigin, type McpScope } from "../services/mcp-oauth";
+import {
+  createMcpAccessToken,
+  derivePublicOrigin,
+  listMcpClientActivity,
+  readUserMcpRevokedAt,
+  readUserMcpTokenVersion,
+  revokeUserMcpTokens,
+  type McpScope,
+} from "../services/mcp-oauth";
 import { requestOrigin, safeEqual } from "../utils/common";
 import { oidcEnabled, sanitizeNext } from "./sso";
 
@@ -537,16 +545,23 @@ authRoutes.post("/mcp-token", async (c) => {
     expiresDays = Math.max(1, Math.min(365, Math.floor(body.expires_days)));
   }
 
+  const [fresh] = await db
+    .select({ proactiveSettings: users.proactiveSettings })
+    .from(users)
+    .where(eq(users.id, user.id))
+    .limit(1);
+  const tokenUser = fresh ? { ...user, proactiveSettings: fresh.proactiveSettings } : user;
+
   const origin = derivePublicOrigin(c);
   const mcpUrl = `${origin}/mcp`;
-  const issued = await createMcpAccessToken(user, settings, {
+  const issued = await createMcpAccessToken(tokenUser, settings, {
     scope,
     resource: mcpUrl,
     expiresInSeconds: expiresDays * 86400,
   });
 
   await record(db, user, "auth.mcp_token_create", auditRequest(c), {
-    detail: { scope, expires_days: expiresDays },
+    detail: { scope, expires_days: expiresDays, mcp_token_version: readUserMcpTokenVersion(tokenUser) },
   });
 
   const payload: McpTokenResponse = {
@@ -558,6 +573,49 @@ authRoutes.post("/mcp-token", async (c) => {
     mcp_url: mcpUrl,
   };
   return c.json(payload);
+});
+
+authRoutes.get("/mcp-status", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const { db } = c.var.deps;
+  const redis = c.var.deps.redis();
+  const user = await currentUser(c);
+  if (user.status !== "active") throw new HttpError(403, "Account not active");
+
+  const [fresh] = await db
+    .select({ proactiveSettings: users.proactiveSettings })
+    .from(users)
+    .where(eq(users.id, user.id))
+    .limit(1);
+  const settingsSource = fresh ?? user;
+
+  const recentActivity = await listMcpClientActivity(redis, user.id);
+  return c.json({
+    mcp_url: `${derivePublicOrigin(c)}/mcp`,
+    mcp_token_version: readUserMcpTokenVersion(settingsSource),
+    revoked_at: readUserMcpRevokedAt(settingsSource),
+    recent_activity: recentActivity,
+  });
+});
+
+authRoutes.post("/mcp-revoke", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const { db } = c.var.deps;
+  const user = await currentUser(c);
+  if (user.status !== "active") throw new HttpError(403, "Account not active");
+
+  const result = await revokeUserMcpTokens(db, user);
+  await record(db, user, "auth.mcp_tokens_revoked", auditRequest(c), {
+    detail: {
+      mcp_token_version: result.mcp_token_version,
+      revoked_at: result.revoked_at,
+    },
+  });
+  return c.json({
+    ok: true,
+    mcp_token_version: result.mcp_token_version,
+    revoked_at: result.revoked_at,
+  });
 });
 
 authRoutes.post("/refresh", async (c) => {

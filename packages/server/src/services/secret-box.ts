@@ -11,7 +11,7 @@ import { users } from "../db/pulled/schema";
 
 export const PREFIX = "enc:v1:";
 export const LLM_SECRET_FIELDS = ["api_key", "fallback_api_key"] as const;
-export const LLM_NESTED_SECRET_SECTIONS = ["rerank", "embedding"] as const;
+export const LLM_NESTED_SECRET_SECTIONS = ["rerank", "embedding", "gemini_cli"] as const;
 
 function deriveKeys(settings: Pick<Settings, "dataKey" | "secretKey">) {
   const raw = settings.dataKey || settings.secretKey;

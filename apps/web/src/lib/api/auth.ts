@@ -1,10 +1,53 @@
 import type { TokenScope, WechatTicketPayload, WechatTicketPollResponse } from "@memento/core";
 import { logWebDiagIfUnexpected } from "../diag-log";
 import { authFetch, getApiBase } from "../server-endpoint";
-import type { ChatImportResponse, McpTokenResponse, McpTokenScope, TokenResponse, UserInfo } from "../api-types";
+import type {
+  ChatImportPreviewResponse,
+  ChatImportResponse,
+  McpRevokeResponse,
+  McpStatusResponse,
+  McpTokenResponse,
+  McpTokenScope,
+  TokenResponse,
+  UserInfo,
+} from "../api-types";
 import { apiFetch } from "./http";
 
 export type { TokenScope, WechatTicketPayload, WechatTicketPollResponse };
+
+async function postExternalChatsForm<T>(
+  path: string,
+  file: File,
+  source: string | undefined,
+  diagKey: string,
+  fallbackLabel: string,
+): Promise<T> {
+  const form = new FormData();
+  form.append("file", file);
+  if (source && source !== "auto") {
+    form.append("source", source);
+  }
+  const res = await authFetch(`${getApiBase()}${path}`, {
+    method: "POST",
+    body: form,
+  });
+  if (!res.ok) {
+    const txt = await res.text().catch(() => "");
+    let msg = txt;
+    try {
+      const parsed = JSON.parse(txt) as { detail?: unknown; error?: unknown };
+      if (typeof parsed.detail === "string" && parsed.detail.trim()) {
+        msg = parsed.detail;
+      } else if (typeof parsed.error === "string" && parsed.error.trim()) {
+        msg = parsed.error;
+      }
+    } catch (err) {
+      logWebDiagIfUnexpected(diagKey, err, undefined, { ignoreSyntaxError: true });
+    }
+    throw new Error(msg || `${fallbackLabel}: HTTP ${res.status}`);
+  }
+  return (await res.json()) as T;
+}
 
 export const authApi = {
   register: (email: string, password: string, name?: string, inviteCode?: string) =>
@@ -126,34 +169,35 @@ export const authApi = {
       body: JSON.stringify({ scope }),
       skipCache: true,
     }),
-  importExternalChats: async (
+  getMcpStatus: () =>
+    apiFetch<McpStatusResponse>("/api/auth/mcp-status", {
+      skipCache: true,
+    }),
+  revokeMcpTokens: () =>
+    apiFetch<McpRevokeResponse>("/api/auth/mcp-revoke", {
+      method: "POST",
+      skipCache: true,
+    }),
+  previewExternalChats: (
     file: File,
     source?: string,
-  ): Promise<ChatImportResponse> => {
-    const form = new FormData();
-    form.append("file", file);
-    if (source && source !== "auto") {
-      form.append("source", source);
-    }
-    const res = await authFetch(`${getApiBase()}/api/data/import-chats`, {
-      method: "POST",
-      body: form,
-    });
-    if (!res.ok) {
-      const txt = await res.text().catch(() => "");
-      let msg = txt;
-      try {
-        const parsed = JSON.parse(txt) as { detail?: unknown; error?: unknown };
-        if (typeof parsed.detail === "string" && parsed.detail.trim()) {
-          msg = parsed.detail;
-        } else if (typeof parsed.error === "string" && parsed.error.trim()) {
-          msg = parsed.error;
-        }
-      } catch (err) {
-        logWebDiagIfUnexpected("auth:import-chats-parse-err", err, undefined, { ignoreSyntaxError: true });
-      }
-      throw new Error(msg || `Import failed: HTTP ${res.status}`);
-    }
-    return (await res.json()) as ChatImportResponse;
-  },
+  ): Promise<ChatImportPreviewResponse> =>
+    postExternalChatsForm<ChatImportPreviewResponse>(
+      "/api/data/import-chats/preview",
+      file,
+      source,
+      "auth:preview-chats-parse-err",
+      "Preview failed",
+    ),
+  importExternalChats: (
+    file: File,
+    source?: string,
+  ): Promise<ChatImportResponse> =>
+    postExternalChatsForm<ChatImportResponse>(
+      "/api/data/import-chats",
+      file,
+      source,
+      "auth:import-chats-parse-err",
+      "Import failed",
+    ),
 };

@@ -99,6 +99,12 @@ export interface SkillInjectionPayload {
   targets?: string[];
 }
 
+export interface GeminiCliRuntimeKeyPayload {
+  configured: boolean;
+  api_key: string | null;
+  updated_at?: string | null;
+}
+
 /** HTTP calls a device makes as itself (collector token + device id), not as the user. */
 export class IngestClient {
   private route: ServerRoute | undefined;
@@ -473,6 +479,29 @@ export class IngestClient {
   /** Conditional skill injection fetch exposing HTTP 304 `notModified` metadata. */
   async fetchSkillInjectionConditional(): Promise<ConditionalJsonResult<SkillInjectionPayload>> {
     return this.getJsonConditional<SkillInjectionPayload>("/api/skills/injection");
+  }
+
+  /** Fetches the user's server-managed Gemini CLI API key for this device; null on 404 or network error. */
+  async fetchGeminiCliRuntimeKey(): Promise<GeminiCliRuntimeKeyPayload | null> {
+    try {
+      const res = await this.request("/api/profile/llm/gemini-cli/runtime");
+      if (!res.ok) return null;
+      const body = (await res.json()) as {
+        configured?: unknown;
+        api_key?: unknown;
+        updated_at?: unknown;
+      };
+      if (!body || typeof body !== "object") return null;
+      const apiKey = typeof body.api_key === "string" && body.api_key.trim() ? body.api_key.trim() : null;
+      const updatedAt = typeof body.updated_at === "string" && body.updated_at.trim() ? body.updated_at.trim() : null;
+      return {
+        configured: Boolean(body.configured && apiKey),
+        api_key: apiKey,
+        updated_at: updatedAt,
+      };
+    } catch {
+      return null;
+    }
   }
 
   async reportSkillInjection(results: Record<string, string>): Promise<void> {

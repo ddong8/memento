@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -9,12 +9,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import { acpSpawnEnv, formatAcpFailureMessage } from "../src/acp-runner/protocol.js";
 import { probeCapabilities } from "../src/capabilities.js";
 import { resetExecutionEnvironmentCache } from "../src/exec-env.js";
+import { geminiApiKeyFile, readSavedGeminiApiKey, syncLocalGeminiApiKey } from "../src/gemini-env.js";
+import { IngestClient } from "../src/ingest.js";
 import {
   parseGeminiListModelsOutput,
   probeGeminiCliModels,
   probeGeminiCliQuota,
   resetGeminiCliModelsCache,
 } from "../src/quotas/gemini.js";
+import { prepareAcpAgentLaunch } from "../src/task-runner/agent-launch.js";
 
 const RUNNER = fileURLToPath(new URL("../assets/acp_runner.mjs", import.meta.url));
 
@@ -461,4 +464,208 @@ describe("Gemini CLI model discovery & quota probe", () => {
       resetExecutionEnvironmentCache();
     }
   }, 15_000);
+});
+
+describe("Memento-managed Gemini CLI API key sync & runtime injection", () => {
+  it("syncLocalGeminiApiKey writes atomically with 0600 perms on POSIX, detects unchanged, and removes cleanly", async () => {
+    const home = makeTempDir("memento-gemini-env-");
+    const envFile = geminiApiKeyFile(home);
+
+    expect(readSavedGeminiApiKey(home)).toBeUndefined();
+    expect(await syncLocalGeminiApiKey(null, home)).toBe("unchanged");
+
+    // Initial write
+    expect(await syncLocalGeminiApiKey("AIzaSyManagedKey_1234567890", home)).toBe("updated");
+    expect(existsSync(envFile)).toBe(true);
+    expect(readFileSync(envFile, "utf8")).toBe("GEMINI_API_KEY=AIzaSyManagedKey_1234567890\n");
+    expect(readSavedGeminiApiKey(home)).toBe("AIzaSyManagedKey_1234567890");
+    if (process.platform !== "win32") {
+      expect(statSync(envFile).mode & 0o777).toBe(0o600);
+    }
+
+    // Same key -> unchanged
+    expect(await syncLocalGeminiApiKey("  AIzaSyManagedKey_1234567890  ", home)).toBe("unchanged");
+
+    // Rotated key -> updated
+    expect(await syncLocalGeminiApiKey("AIzaSyRotatedKey_0987654321", home)).toBe("updated");
+    expect(readSavedGeminiApiKey(home)).toBe("AIzaSyRotatedKey_0987654321");
+    if (process.platform !== "win32") {
+      expect(statSync(envFile).mode & 0o777).toBe(0o600);
+    }
+
+    // Clear -> removed, second clear -> unchanged
+    expect(await syncLocalGeminiApiKey("", home)).toBe("removed");
+    expect(existsSync(envFile)).toBe(false);
+    expect(readSavedGeminiApiKey(home)).toBeUndefined();
+    expect(await syncLocalGeminiApiKey(null, home)).toBe("unchanged");
+  });
+
+  it("readSavedGeminiApiKey parses GEMINI_API_KEY=..., export/quoted forms, raw single-line keys, and never throws", () => {
+    const home = makeTempDir("memento-gemini-parse-");
+    const envFile = geminiApiKeyFile(home);
+    mkdirSync(join(home, ".memento"), { recursive: true });
+
+    // Quoted export form with comments
+    writeFileSync(envFile, '# comment\nexport GEMINI_API_KEY="AIzaSyQuotedKey_111"\n', "utf8");
+    expect(readSavedGeminiApiKey(home)).toBe("AIzaSyQuotedKey_111");
+
+    // Plain single-line key
+    writeFileSync(envFile, "  AIzaSyBareKey_222  \n", "utf8");
+    expect(readSavedGeminiApiKey(home)).toBe("AIzaSyBareKey_222");
+
+    // Empty / comment-only
+    writeFileSync(envFile, "# nothing here\n\n", "utf8");
+    expect(readSavedGeminiApiKey(home)).toBeUndefined();
+
+    // Directory in place of file -> graceful undefined, never throws
+    rmSync(envFile, { force: true });
+    mkdirSync(envFile, { recursive: true });
+    expect(readSavedGeminiApiKey(home)).toBeUndefined();
+  });
+
+  it("probeGeminiCliQuota picks up Memento-managed key when env vars are absent and preserves explicit env precedence", async () => {
+    const home = makeTempDir("memento-gemini-managed-quota-");
+    const stubModels = parseGeminiListModelsOutput(REAL_GEMINI_LIST_MODELS_OUTPUT);
+    await syncLocalGeminiApiKey("AIzaSyManagedQuotaKey_555", home);
+
+    // Picks up managed key even if stale expired OAuth exists
+    mkdirSync(join(home, ".gemini"), { recursive: true });
+    writeFileSync(
+      join(home, ".gemini", "settings.json"),
+      JSON.stringify({ security: { auth: { selectedType: "oauth-personal" } } }),
+      "utf8",
+    );
+    writeFileSync(join(home, ".gemini", "oauth_creds.json"), JSON.stringify({ expiry_date: Date.now() - 60_000 }), "utf8");
+
+    const managed = await probeGeminiCliQuota(home, {
+      env: {},
+      binPath: "/usr/local/bin/gemini",
+      listModels: async () => stubModels,
+    });
+    expect(managed?.available).toBe(true);
+    expect(managed?.logged_in).toBe(true);
+    expect(managed?.plan_name).toBe("Gemini API Key");
+    expect(managed?.tier).toBe("API");
+    expect(managed?.quota_type).toBe("token_payg");
+    expect(managed?.quota_desc).toBe("Memento 托管的 AI Studio API Key 独立通道（按量计费，与 Antigravity 额度独立）");
+    expect(managed?.probe_source).toBe("Memento 安全托管密钥");
+    expect(managed?.models?.map((m) => m.model_id)).toEqual([
+      "auto",
+      "gemini-2.5-pro",
+      "gemini-3.5-flash",
+      "gemini-3.1-flash-lite",
+    ]);
+
+    // Explicit env GEMINI_API_KEY still takes precedence
+    const explicit = await probeGeminiCliQuota(home, {
+      env: { GEMINI_API_KEY: "AIzaSyExplicitEnvKey" },
+      binPath: "/usr/local/bin/gemini",
+      listModels: async () => stubModels,
+    });
+    expect(explicit?.available).toBe(true);
+    expect(explicit?.probe_source).toBe("GEMINI_API_KEY");
+    expect(explicit?.quota_desc).toBe("AI Studio API Key 独立通道（按量计费，与 Antigravity 额度独立）");
+  });
+
+  it("IngestClient.fetchGeminiCliRuntimeKey sends collector token and gracefully returns null on 404 or network error", async () => {
+    const config = {
+      serverUrl: "https://mem.example.com",
+      token: "ct-device-token-123",
+      deviceId: "dev-1",
+      deviceName: "Mac",
+      platform: "Darwin",
+      extraWatchDirs: [],
+    };
+
+    let capturedUrl = "";
+    let capturedToken = "";
+    const okClient = new IngestClient(config, () => {}, async (input, init) => {
+      capturedUrl = String(input);
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      capturedToken = headers["X-Collector-Token"] ?? "";
+      return new Response(
+        JSON.stringify({ configured: true, api_key: "AIzaSyFetchedKey_999", updated_at: "2026-12-28T09:00:00Z" }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+    const fetched = await okClient.fetchGeminiCliRuntimeKey();
+    expect(capturedUrl).toBe("https://mem.example.com/api/profile/llm/gemini-cli/runtime");
+    expect(capturedToken).toBe("ct-device-token-123");
+    expect(fetched).toEqual({
+      configured: true,
+      api_key: "AIzaSyFetchedKey_999",
+      updated_at: "2026-12-28T09:00:00Z",
+    });
+
+    // 404 from older server -> null
+    const oldServerClient = new IngestClient(config, () => {}, async () => new Response("Not Found", { status: 404 }));
+    expect(await oldServerClient.fetchGeminiCliRuntimeKey()).toBeNull();
+
+    // Network failure -> null
+    const errClient = new IngestClient(config, () => {}, async () => {
+      throw new Error("ECONNREFUSED");
+    });
+    expect(await errClient.fetchGeminiCliRuntimeKey()).toBeNull();
+  });
+
+  it("prepareAcpAgentLaunch injects saved GEMINI_API_KEY for gemini when env lacks it without overriding explicit env", async () => {
+    const home = makeTempDir("memento-gemini-launch-");
+    await syncLocalGeminiApiKey("AIzaSyLaunchKey_777", home);
+
+    const prevHome = process.env.HOME;
+    const prevUserProfile = process.env.USERPROFILE;
+    process.env.HOME = home;
+    process.env.USERPROFILE = home;
+    try {
+      const geminiEnv: NodeJS.ProcessEnv = {};
+      await prepareAcpAgentLaunch({
+        agentExe: "/usr/local/bin/gemini",
+        acp: { id: "gemini", label: "Gemini CLI", bins: ["gemini"], args: ["--acp"] },
+        workDir: home,
+        sessionId: "",
+        model: "",
+        permissionMode: "full",
+        sysAppend: "",
+        prompt: "hi",
+        env0: geminiEnv,
+      });
+      expect(geminiEnv.GEMINI_API_KEY).toBe("AIzaSyLaunchKey_777");
+
+      // Does not override existing GOOGLE_API_KEY
+      const withGoogleKey: NodeJS.ProcessEnv = { GOOGLE_API_KEY: "AIzaSyExistingGoogleKey" };
+      await prepareAcpAgentLaunch({
+        agentExe: "/usr/local/bin/gemini",
+        acp: { id: "gemini", label: "Gemini CLI", bins: ["gemini"], args: ["--acp"] },
+        workDir: home,
+        sessionId: "",
+        model: "",
+        permissionMode: "full",
+        sysAppend: "",
+        prompt: "hi",
+        env0: withGoogleKey,
+      });
+      expect(withGoogleKey.GEMINI_API_KEY).toBeUndefined();
+      expect(withGoogleKey.GOOGLE_API_KEY).toBe("AIzaSyExistingGoogleKey");
+
+      // Does not inject for non-gemini ACP agents
+      const otherEnv: NodeJS.ProcessEnv = {};
+      await prepareAcpAgentLaunch({
+        agentExe: "/usr/local/bin/opencode",
+        acp: { id: "opencode", label: "OpenCode", bins: ["opencode"], args: ["acp"] },
+        workDir: home,
+        sessionId: "",
+        model: "",
+        permissionMode: "full",
+        sysAppend: "",
+        prompt: "hi",
+        env0: otherEnv,
+      });
+      expect(otherEnv.GEMINI_API_KEY).toBeUndefined();
+    } finally {
+      if (prevHome === undefined) delete process.env.HOME;
+      else process.env.HOME = prevHome;
+      if (prevUserProfile === undefined) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = prevUserProfile;
+    }
+  });
 });

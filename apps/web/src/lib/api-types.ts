@@ -1218,6 +1218,44 @@ export interface McpTokenResponse {
   token?: string;
 }
 
+export interface McpClientActivity {
+  client_name: string;
+  scope: McpTokenScope;
+  auth_method: "oauth" | "personal_token" | "session_jwt" | "collector_token";
+  last_used_at: string;
+  ip_hint?: string;
+}
+
+export interface McpStatusResponse {
+  mcp_url: string;
+  mcp_token_version: number;
+  revoked_at: string | null;
+  recent_activity: McpClientActivity[];
+}
+
+export interface McpRevokeResponse {
+  ok: true;
+  mcp_token_version: number;
+  revoked_at: string;
+}
+
+export interface ChatImportPreviewResponse {
+  ok: true;
+  detected_source: string;
+  tool_id: string;
+  total_conversations: number;
+  total_messages: number;
+  skipped_attachments: number;
+  sample_titles: string[];
+  warnings: string[];
+}
+
+export interface GeminiCliKeyStatusResponse {
+  configured: boolean;
+  masked_key: string;
+  updated_at: string | null;
+}
+
 export interface ChatImportResponse {
   ok?: boolean;
   source?: string;

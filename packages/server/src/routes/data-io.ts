@@ -9,7 +9,7 @@ import type { AppEnv } from "../context";
 import { HttpError } from "../http";
 import { optionalNullableString, parseJsonBody, z } from "../lib/validate";
 import * as rateLimit from "../rate-limit";
-import { archiveExternalChat, importExternalChats } from "../services/chat-import";
+import { archiveExternalChat, importExternalChats, previewExternalChats } from "../services/chat-import";
 import { cluster } from "../services/cluster";
 import { buildExport } from "../services/export";
 import { ImportPackageError, runImport } from "../services/import";
@@ -20,6 +20,8 @@ const DATA_IO_LIMIT_MAX = 10;
 const DATA_IO_LIMIT_WINDOW = 600;
 const ARCHIVE_CHAT_LIMIT_MAX = 120;
 const ARCHIVE_CHAT_LIMIT_WINDOW = 600;
+const CHAT_PREVIEW_LIMIT_MAX = 20;
+const CHAT_PREVIEW_LIMIT_WINDOW = 600;
 
 const archivedChatMessageSchema = z.object({
   role: z.enum(["user", "assistant", "system"]),
@@ -263,5 +265,54 @@ dataIoRoutes.post("/import-chats", async (c) => {
     }
   } finally {
     await lock.release();
+  }
+});
+
+dataIoRoutes.post("/import-chats/preview", async (c) => {
+  const { settings } = c.var.deps;
+  const maxUploadBytes = settings.importMaxUploadBytes;
+  const user = await currentUser(c);
+  const redis = c.var.deps.redis();
+  const rlKey = `chat_preview:user:${user.id}`;
+  await rateLimit.check(redis, rlKey, CHAT_PREVIEW_LIMIT_MAX);
+  await rateLimit.hit(redis, rlKey, CHAT_PREVIEW_LIMIT_WINDOW);
+
+  const clHeader = c.req.header("content-length");
+  if (clHeader && Number(clHeader) > maxUploadBytes) {
+    throw new HttpError(413, `upload exceeds ${Math.floor(maxUploadBytes / (1024 * 1024))} MiB cap`);
+  }
+
+  const form = await c.req.formData().catch(() => null);
+  const file = form?.get("file");
+  if (!file || !(file instanceof File)) {
+    throw new HttpError(422, [{ type: "missing", loc: ["body", "file"], msg: "Field required", input: null }]);
+  }
+  if (file.size > maxUploadBytes) {
+    throw new HttpError(413, `upload exceeds ${Math.floor(maxUploadBytes / (1024 * 1024))} MiB cap`);
+  }
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (bytes.byteLength > maxUploadBytes) {
+    throw new HttpError(413, `upload exceeds ${Math.floor(maxUploadBytes / (1024 * 1024))} MiB cap`);
+  }
+  const rawSource = form?.get("source");
+  const source = typeof rawSource === "string" && rawSource.trim() ? rawSource.trim() : undefined;
+
+  try {
+    const result = previewExternalChats(bytes, { filename: file.name, source });
+    return c.json(result);
+  } catch (e) {
+    if (e instanceof ImportPackageError) throw new HttpError(400, e.message);
+    if (e instanceof HttpError) throw e;
+    console.error(
+      JSON.stringify({
+        level: "error",
+        event: "import_chats_preview_failed",
+        user_id: user.id,
+        message: e instanceof Error ? e.message : String(e),
+        stack: e instanceof Error ? e.stack : undefined,
+        ts: new Date().toISOString(),
+      }),
+    );
+    throw new HttpError(500, "chat preview failed; check server logs");
   }
 });

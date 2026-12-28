@@ -12,14 +12,18 @@ import { Hono, type Context } from "hono";
 
 import { userFromToken, verifyCollectorTokenValue, type UserRow } from "../auth/current-user";
 import { createAccessToken } from "../auth/jwt";
-import type { AppEnv } from "../context";
+import { requestIp, type AppEnv } from "../context";
 import { logServerDiagIfUnexpected } from "../diag-log";
 import { readBoundedBody } from "../gzip-request";
 import { DEFAULT_JSON_BODY_MAX_BYTES, HttpError } from "../http";
 import {
   derivePublicOrigin,
+  formatIpHint,
   McpTokenRevokedError,
+  recordMcpClientActivity,
+  resolveRegisteredClientName,
   verifyMcpAccessToken,
+  type McpAuthMethod,
   type McpScope,
 } from "../services/mcp-oauth";
 
@@ -71,9 +75,16 @@ function unauthorizedMcpResponse(c: Context<AppEnv>, message = "Authentication r
   );
 }
 
+interface AuthenticatedMcpRequest {
+  user: UserRow;
+  mcpScope: McpScope;
+  authMethod: McpAuthMethod;
+  clientId?: string;
+}
+
 async function authenticateMcpBearer(
   c: Context<AppEnv>,
-): Promise<{ user: UserRow; mcpScope: McpScope } | null> {
+): Promise<AuthenticatedMcpRequest | null> {
   const header = c.req.header("authorization");
   if (!header || header.length <= 7 || header.slice(0, 7).toLowerCase() !== "bearer ") {
     return null;
@@ -84,7 +95,12 @@ async function authenticateMcpBearer(
   // 1) Domain-separated MCP OAuth / personal MCP access token
   try {
     const verified = await verifyMcpAccessToken(token, c.var.deps);
-    return { user: verified.user, mcpScope: verified.mcpScope };
+    return {
+      user: verified.user,
+      mcpScope: verified.mcpScope,
+      authMethod: verified.clientId ? "oauth" : "personal_token",
+      clientId: verified.clientId,
+    };
   } catch (err) {
     if (err instanceof McpTokenRevokedError) return null;
     if (!(err instanceof HttpError && err.status === 401)) throw err;
@@ -93,7 +109,7 @@ async function authenticateMcpBearer(
   // 2) Standard Memento JWT (full or collector_exchange)
   try {
     const user = await userFromToken(c, token);
-    return { user, mcpScope: "mcp:full" };
+    return { user, mcpScope: "mcp:full", authMethod: "session_jwt" };
   } catch (err) {
     if (!(err instanceof HttpError && err.status === 401)) throw err;
   }
@@ -101,12 +117,55 @@ async function authenticateMcpBearer(
   // 3) Collector token fallback
   try {
     const user = await verifyCollectorTokenValue(c, token);
-    return { user, mcpScope: "mcp:full" };
+    return { user, mcpScope: "mcp:full", authMethod: "collector_token" };
   } catch (err) {
     if (!(err instanceof HttpError && err.status === 401)) throw err;
   }
 
   return null;
+}
+
+function extractInitializeClientName(bodyBytes: Uint8Array): string | null {
+  if (bodyBytes.byteLength === 0 || bodyBytes.byteLength > 16_384) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(bodyBytes).toString("utf8")) as {
+      params?: { clientInfo?: { name?: unknown } };
+    };
+    const infoName = parsed?.params?.clientInfo?.name;
+    return typeof infoName === "string" && infoName.trim() ? infoName.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveActivityClientName(
+  c: Context<AppEnv>,
+  auth: AuthenticatedMcpRequest,
+  bodyBytes: Uint8Array,
+): string {
+  if (auth.clientId) {
+    const registeredName = resolveRegisteredClientName(c.var.deps.settings.secretKey, auth.clientId);
+    if (registeredName) return registeredName;
+  }
+  const initClientName = extractInitializeClientName(bodyBytes);
+  if (initClientName) return initClientName;
+
+  const ua = (c.req.header("user-agent") ?? "").trim();
+  if (ua) {
+    const firstToken = ua.split(/\s+/, 1)[0]?.trim();
+    if (firstToken) return firstToken.slice(0, 64);
+  }
+
+  switch (auth.authMethod) {
+    case "oauth":
+      return "OAuth MCP Client";
+    case "personal_token":
+      return "Personal MCP Token";
+    case "session_jwt":
+      return "Memento Session";
+    case "collector_token":
+      return "Collector Client";
+  }
 }
 
 function resolveRequestToolsets(mcpScope: McpScope, rawQuery: string | undefined): ToolsetName[] {
@@ -167,6 +226,16 @@ export function createRemoteMcpRoutes(internalFetch: typeof fetch): Hono<AppEnv>
 
     const { settings } = c.var.deps;
     const toolsets = resolveRequestToolsets(auth.mcpScope, c.req.query("toolsets"));
+
+    void recordMcpClientActivity(c.var.deps.redis(), auth.user.id, {
+      client_name: resolveActivityClientName(c, auth, bodyBytes),
+      scope: auth.mcpScope,
+      auth_method: auth.authMethod,
+      last_used_at: new Date().toISOString(),
+      ip_hint: formatIpHint(requestIp(c)),
+    }).catch((err) => {
+      logServerDiagIfUnexpected("remote-mcp.recordActivity", err);
+    });
 
     // Mint a short-lived (1 min) collector_exchange JWT so in-process MCP calls never escalate to /api/admin/**
     const internalJwt = await createAccessToken(

@@ -1,7 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { api, getApiBase, type McpTokenResponse, type McpTokenScope } from "@/lib/api-client";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  api,
+  getApiBase,
+  type McpClientActivity,
+  type McpStatusResponse,
+  type McpTokenResponse,
+  type McpTokenScope,
+} from "@/lib/api-client";
 import { desktop } from "@/lib/desktop";
 import { fmt, useI18n } from "@/lib/i18n";
 import { BrandMark } from "@/components/aurora/BrandMark";
@@ -20,6 +27,28 @@ export function computeRemoteMcpUrl(overrideBase?: string | null): string {
     return `${window.location.origin.replace(/\/+$/, "")}/mcp`;
   }
   return "http://localhost:8001/mcp";
+}
+
+function formatActivityTime(
+  iso: string,
+  locale: string,
+  labels: { justNow: string; minsAgo: string; hoursAgo: string; daysAgo: string },
+): string {
+  const date = new Date(iso);
+  if (!iso || Number.isNaN(date.getTime())) return iso || "—";
+  const diffMs = Math.max(0, Date.now() - date.getTime());
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 1) return labels.justNow;
+  if (mins < 60) return fmt(labels.minsAgo, { count: mins });
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return fmt(labels.hoursAgo, { count: hours });
+  const days = Math.floor(hours / 24);
+  if (days < 30) return fmt(labels.daysAgo, { count: days });
+  try {
+    return date.toLocaleDateString(locale, { month: "short", day: "numeric" });
+  } catch {
+    return iso.slice(0, 10);
+  }
 }
 
 async function copyToClipboard(text: string): Promise<boolean> {
@@ -49,7 +78,7 @@ async function copyToClipboard(text: string): Promise<boolean> {
 }
 
 export function RemoteMcpCard({ style }: { style?: CSSProperties }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const r = t.remoteMcp;
 
   const [mcpUrl, setMcpUrl] = useState<string>(() => computeRemoteMcpUrl());
@@ -63,20 +92,40 @@ export function RemoteMcpCard({ style }: { style?: CSSProperties }) {
   const [generatedToken, setGeneratedToken] = useState<{ value: string; expiresDays: number | null } | null>(null);
   const [tokenError, setTokenError] = useState<string | null>(null);
 
+  // Authorization management & recent client activity
+  const [mcpStatus, setMcpStatus] = useState<McpStatusResponse | null>(null);
+  const [confirmingRevoke, setConfirmingRevoke] = useState(false);
+  const [revoking, setRevoking] = useState(false);
+  const [revokeSuccess, setRevokeSuccess] = useState(false);
+  const [revokeError, setRevokeError] = useState<string | null>(null);
+
+  const aliveRef = useRef(true);
   const urlTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tokenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const refreshMcpStatus = useCallback(async () => {
+    if (typeof api.getMcpStatus !== "function") return;
+    try {
+      const status = await api.getMcpStatus();
+      if (aliveRef.current && status) {
+        setMcpStatus(status);
+      }
+    } catch {
+      // Gracefully tolerate offline or older server without error spam
+    }
+  }, []);
+
   useEffect(() => {
-    let alive = true;
+    aliveRef.current = true;
     const syncUrl = () => {
-      if (alive) setMcpUrl(computeRemoteMcpUrl());
+      if (aliveRef.current) setMcpUrl(computeRemoteMcpUrl());
     };
     const d = desktop();
     if (d?.server?.get) {
       void d.server
         .get()
         .then((info) => {
-          if (alive && info?.current) {
+          if (aliveRef.current && info?.current) {
             setMcpUrl(computeRemoteMcpUrl(info.current));
           }
         })
@@ -84,11 +133,23 @@ export function RemoteMcpCard({ style }: { style?: CSSProperties }) {
           syncUrl();
         });
     }
+    if (typeof api.getMcpStatus === "function") {
+      void api
+        .getMcpStatus()
+        .then((status) => {
+          if (aliveRef.current && status) {
+            setMcpStatus(status);
+          }
+        })
+        .catch(() => {
+          // Gracefully tolerate offline or older server without error spam
+        });
+    }
     if (typeof window !== "undefined") {
       window.addEventListener("memento_api_base_changed", syncUrl);
     }
     return () => {
-      alive = false;
+      aliveRef.current = false;
       if (typeof window !== "undefined") {
         window.removeEventListener("memento_api_base_changed", syncUrl);
       }
@@ -127,6 +188,7 @@ export function RemoteMcpCard({ style }: { style?: CSSProperties }) {
     setTokenError(null);
     setCopyError(null);
     setCopiedToken(false);
+    setRevokeSuccess(false);
     try {
       const res: McpTokenResponse = await api.createMcpToken(scope);
       const tokenValue = (res.access_token || res.token || "").trim();
@@ -150,6 +212,52 @@ export function RemoteMcpCard({ style }: { style?: CSSProperties }) {
       setGenerating(false);
     }
   };
+
+  const handleRevokeAll = async () => {
+    if (revoking) return;
+    setRevoking(true);
+    setRevokeError(null);
+    setRevokeSuccess(false);
+    try {
+      const res = await api.revokeMcpTokens();
+      if (!aliveRef.current) return;
+      // Clear any displayed one-time token since it has just been invalidated
+      setGeneratedToken(null);
+      setCopiedToken(false);
+      setConfirmingRevoke(false);
+      setRevokeSuccess(true);
+      setMcpStatus((prev) => ({
+        mcp_url: prev?.mcp_url ?? mcpUrl,
+        mcp_token_version: res.mcp_token_version,
+        revoked_at: res.revoked_at,
+        recent_activity: prev?.recent_activity ?? [],
+      }));
+      await refreshMcpStatus();
+    } catch (err: unknown) {
+      if (!aliveRef.current) return;
+      const msg = err instanceof Error ? err.message : String(err);
+      setRevokeError(fmt(r.revokeError, { error: msg }));
+    } finally {
+      if (aliveRef.current) setRevoking(false);
+    }
+  };
+
+  const authMethodLabel = (method: McpClientActivity["auth_method"]): string => {
+    switch (method) {
+      case "oauth":
+        return r.authMethodOauth;
+      case "personal_token":
+        return r.authMethodPersonalToken;
+      case "session_jwt":
+        return r.authMethodSessionJwt;
+      case "collector_token":
+        return r.authMethodCollectorToken;
+      default:
+        return method;
+    }
+  };
+
+  const recentActivity = mcpStatus?.recent_activity ?? [];
 
   const tabs: { id: ClientTab; label: string; brandId?: string }[] = [
     { id: "claude", label: r.tabClaude, brandId: "claude_desktop" },
@@ -455,6 +563,189 @@ export function RemoteMcpCard({ style }: { style?: CSSProperties }) {
             )}
           </div>
         )}
+      </div>
+
+      {/* Bottom Section: Authorization Management & Recent Activity */}
+      <div
+        data-testid="remote-mcp-auth-section"
+        className="mt-5 space-y-3 pt-4"
+        style={{ borderTop: "1px solid var(--aurora-border)" }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Icon name="activity" size={14} style={{ color: "var(--aurora-accent)" }} />
+            <span className="text-[13px] font-semibold" style={{ color: "var(--aurora-fg1)" }}>
+              {r.authSectionTitle}
+            </span>
+          </div>
+          {mcpStatus?.revoked_at && (
+            <span
+              data-testid="remote-mcp-revoked-at"
+              className="text-[11.5px]"
+              style={{ color: "var(--aurora-fg4)", fontVariantNumeric: "tabular-nums" }}
+            >
+              {fmt(r.lastRevokedAt, { time: formatActivityTime(mcpStatus.revoked_at, locale, r) })}
+            </span>
+          )}
+        </div>
+
+        {/* Recent Remote Client Activity */}
+        {recentActivity.length > 0 ? (
+          <ul data-testid="remote-mcp-activity-list" className="m-0 list-none space-y-2 p-0">
+            {recentActivity.map((item, idx) => (
+              <li
+                key={`${item.client_name}-${item.last_used_at}-${idx}`}
+                data-testid="remote-mcp-activity-item"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2.5"
+                style={{
+                  background: "var(--aurora-surface-mute)",
+                  border: "1px solid var(--aurora-border)",
+                }}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[13px] font-medium" style={{ color: "var(--aurora-fg1)" }}>
+                    {item.client_name}
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11.5px]" style={{ color: "var(--aurora-fg4)" }}>
+                    <span>{authMethodLabel(item.auth_method)}</span>
+                    {item.ip_hint && (
+                      <>
+                        <span>·</span>
+                        <span className="font-mono">{item.ip_hint}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <Chip tone={item.scope === "mcp:full" ? "accent" : "neutral"}>
+                    {item.scope === "mcp:full" ? r.scopeFullShort : r.scopeMemoryShort}
+                  </Chip>
+                  <span
+                    className="text-[11.5px]"
+                    style={{ color: "var(--aurora-fg4)", fontVariantNumeric: "tabular-nums" }}
+                  >
+                    {formatActivityTime(item.last_used_at, locale, r)}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <div
+            data-testid="remote-mcp-activity-empty"
+            className="rounded-xl px-3 py-2.5 text-[12px]"
+            style={{
+              background: "var(--aurora-surface-mute)",
+              border: "1px solid var(--aurora-border)",
+              color: "var(--aurora-fg4)",
+            }}
+          >
+            {r.activityEmpty}
+          </div>
+        )}
+
+        {/* Independent Revocation Controls */}
+        <div
+          className="space-y-2.5 rounded-xl p-3"
+          style={{
+            background: "var(--aurora-surface-mute)",
+            border: "1px solid var(--aurora-border)",
+          }}
+        >
+          <p className="m-0 text-[12px] leading-relaxed" style={{ color: "var(--aurora-fg3)" }}>
+            {r.revokeReassurance}
+          </p>
+
+          {!confirmingRevoke ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Btn
+                type="button"
+                variant="glass"
+                size="sm"
+                icon="log_out"
+                data-testid="remote-mcp-revoke-btn"
+                onClick={() => {
+                  setConfirmingRevoke(true);
+                  setRevokeError(null);
+                  setRevokeSuccess(false);
+                }}
+                style={{
+                  color: "var(--aurora-danger)",
+                  borderColor: "color-mix(in srgb, var(--aurora-danger) 28%, transparent)",
+                }}
+              >
+                {r.revokeBtn}
+              </Btn>
+            </div>
+          ) : (
+            <div
+              data-testid="remote-mcp-revoke-confirm-box"
+              className="space-y-2.5 rounded-xl p-3"
+              style={{
+                background: "var(--aurora-danger-soft)",
+                border: "1px solid color-mix(in srgb, var(--aurora-danger) 28%, transparent)",
+              }}
+            >
+              <div className="text-[12px] leading-relaxed" style={{ color: "var(--aurora-danger)" }}>
+                {r.revokeConfirmHint}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Btn
+                  type="button"
+                  variant="danger"
+                  size="sm"
+                  icon={revoking ? "refresh" : "check"}
+                  disabled={revoking}
+                  data-testid="remote-mcp-revoke-confirm"
+                  onClick={handleRevokeAll}
+                >
+                  {revoking ? r.revokingBtn : r.revokeConfirmBtn}
+                </Btn>
+                <Btn
+                  type="button"
+                  variant="glass"
+                  size="sm"
+                  disabled={revoking}
+                  data-testid="remote-mcp-revoke-cancel"
+                  onClick={() => setConfirmingRevoke(false)}
+                >
+                  {r.revokeCancelBtn}
+                </Btn>
+              </div>
+            </div>
+          )}
+
+          {revokeSuccess && (
+            <div
+              data-testid="remote-mcp-revoke-success"
+              className="flex items-start gap-2 rounded-xl px-3 py-2 text-[12px] leading-relaxed"
+              style={{
+                background: "var(--aurora-success-soft)",
+                border: "1px solid color-mix(in srgb, var(--aurora-success) 26%, transparent)",
+                color: "var(--aurora-success)",
+              }}
+            >
+              <Icon name="check_circle" size={14} className="mt-0.5 shrink-0" />
+              <span className="min-w-0 flex-1 break-words">{r.revokeSuccess}</span>
+            </div>
+          )}
+
+          {revokeError && (
+            <div
+              role="alert"
+              data-testid="remote-mcp-revoke-error"
+              className="flex items-start gap-2 rounded-xl px-3 py-2 text-[12px] leading-relaxed"
+              style={{
+                background: "var(--aurora-danger-soft)",
+                border: "1px solid color-mix(in srgb, var(--aurora-danger) 28%, transparent)",
+                color: "var(--aurora-danger)",
+              }}
+            >
+              <Icon name="alert_circle" size={14} className="mt-0.5 shrink-0" />
+              <span className="min-w-0 flex-1 break-words">{revokeError}</span>
+            </div>
+          )}
+        </div>
       </div>
     </Glass>
   );

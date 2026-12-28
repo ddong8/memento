@@ -14,6 +14,7 @@ import { SmoothToggle } from "@/components/aurora/SmoothToggle";
 import { alertDialog } from "@/components/ui/ConfirmDialog";
 import { AgentQuotaCard } from "@/components/quota/AgentQuotaCard";
 import { AgentRunSettingsCard } from "@/components/profile/AgentRunSettingsCard";
+import { GeminiCliKeyCard } from "@/components/profile/GeminiCliKeyCard";
 import { RetrievalSettingsCard } from "@/components/profile/RetrievalSettingsCard";
 
 export function LLMSettingsView() {
@@ -646,6 +647,9 @@ export function LLMSettingsView() {
 
       {/* AI 原生工具订阅与配额实时监控 */}
       <AgentQuotaCard />
+
+      {/* Gemini CLI 独立通道密钥 */}
+      <GeminiCliKeyCard />
 
       {/* Claude Code 运行时的上下文压缩 */}
       <AgentRunSettingsCard />

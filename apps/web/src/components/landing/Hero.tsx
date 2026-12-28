@@ -11,10 +11,20 @@ import { BrandMark } from "@/components/aurora/BrandMark";
 import { SUPPORTED_TOOLS } from "./tools-data";
 import styles from "./Landing.module.css";
 
-const featuredIds = ["claude_code", "codex", "cursor", "gemini", "antigravity", "obsidian"];
-const featured = SUPPORTED_TOOLS.filter(tool => featuredIds.includes(tool.id));
+const featuredIds = [
+  "claude_code",
+  "claude_desktop",
+  "chatgpt",
+  "gemini_app",
+  "antigravity",
+  "codex",
+  "cursor",
+] as const;
+const featured = featuredIds
+  .map(id => SUPPORTED_TOOLS.find(tool => tool.id === id))
+  .filter((tool): tool is (typeof SUPPORTED_TOOLS)[number] => Boolean(tool));
 
-type StageViewKey = "memory" | "skills" | "persona" | "devices";
+type StageViewKey = "memory" | "skills" | "persona" | "devices" | "remote_mcp";
 
 interface StageView {
   label: string;
@@ -49,6 +59,12 @@ const SCENARIOS_BY_LOCALE: Record<Locale, Record<StageViewKey, StageView>> = {
       image: "/landing/shot-devices.webp",
       alt: "Memento 多设备采集与在线调度控制台",
     },
+    remote_mcp: {
+      label: "远程 MCP 与导入",
+      caption: "通过统一 OAuth 2.1 远程 MCP 连接 Claude、ChatGPT 与 Gemini 桌面/网页端，支持一键独立吊销与百兆官方导出包预览导入。",
+      image: "/landing/shot-remote-mcp.webp",
+      alt: "Memento 远程 MCP 连接中心与官方聊天导出导入界面",
+    },
   },
   "en-US": {
     memory: {
@@ -74,6 +90,12 @@ const SCENARIOS_BY_LOCALE: Record<Locale, Record<StageViewKey, StageView>> = {
       caption: "Incremental sync, live quota probing, and remote agent dispatch across macOS, Windows, and Linux.",
       image: "/landing/shot-devices.webp",
       alt: "Memento multi-device collector and dispatch console",
+    },
+    remote_mcp: {
+      label: "Remote MCP & Import",
+      caption: "Connect Claude, ChatGPT, and Gemini desktop/web apps over OAuth 2.1 Streamable HTTP MCP with independent token revocation and selective-ZIP export preview.",
+      image: "/landing/shot-remote-mcp.webp",
+      alt: "Memento Remote MCP hub and official chat export importer",
     },
   },
 };
@@ -107,11 +129,13 @@ export function Hero() {
             srcSet="/landing/memory-loop-sm.webp 648w, /landing/memory-loop.webp 1152w"
             sizes="(max-width: 760px) 95vw, (max-width: 1280px) 53vw, 680px" />
         </div>
-        <div className={styles.tools}>
+        <div className={styles.tools} style={{ flexWrap: "wrap", rowGap: 14 }}>
           {featured.map(tool => (
-            <span key={tool.id}><BrandMark id={tool.id} size={24} colored={tool.id !== "cursor"} />{tool.name}</span>
+            <span key={tool.id} style={{ whiteSpace: "nowrap" }}>
+              <BrandMark id={tool.id} size={24} colored={tool.id !== "cursor"} />{tool.name}
+            </span>
           ))}
-          <a href="#tools">{copy.hero_tools}<Icon name="arrow_right" size={15} /></a>
+          <a href="#tools" style={{ whiteSpace: "nowrap" }}>{copy.hero_tools}<Icon name="arrow_right" size={15} /></a>
         </div>
       </section>
       <ProductTour />

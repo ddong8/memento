@@ -134,10 +134,13 @@ describe("Landing page SSR hydration integrity (no React #418)", () => {
       expect(menu.getAttribute("aria-expanded")).toBe("false");
 
       const views = host.querySelectorAll<HTMLButtonElement>("#tour button[aria-pressed]");
-      expect(views).toHaveLength(4);
+      expect(views).toHaveLength(5);
       await act(async () => views[3]!.click());
       expect(views[3]!.getAttribute("aria-pressed")).toBe("true");
       expect(host.querySelector("#tour button img")?.getAttribute("src")).toBe("/landing/shot-devices.webp");
+      await act(async () => views[4]!.click());
+      expect(views[4]!.getAttribute("aria-pressed")).toBe("true");
+      expect(host.querySelector("#tour button img")?.getAttribute("src")).toBe("/landing/shot-remote-mcp.webp");
 
       const more = host.querySelector<HTMLButtonElement>('[aria-controls="tool-ecosystem"]')!;
       await act(async () => more.click());

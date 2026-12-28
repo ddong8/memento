@@ -47,7 +47,7 @@ import { Footer } from "../src/components/landing/Footer";
 import { WorkbenchBlock } from "../src/components/landing/WorkbenchBlock";
 import { DesktopBlock } from "../src/components/landing/DesktopBlock";
 import { INLINE_VIDEO_ATTRS, appendIosFirstFrameHash } from "../src/lib/video-compat";
-import { SUPPORTED_TOOLS } from "../src/components/landing/ToolMatrix";
+import { SUPPORTED_TOOLS, ToolMatrix } from "../src/components/landing/ToolMatrix";
 import { BRAND_COLORS } from "../src/components/aurora/BrandMark";
 import { TOOL_HUE } from "../src/components/aurora/Icon";
 import zhCN from "../src/lib/i18n/zh-CN";
@@ -168,25 +168,53 @@ describe("official landing website & promo video showcase", () => {
     expect(host.querySelector('a[href="/support"]')?.textContent).toBe(zhCN.landing.footer_support);
   });
 
-  it("lists all 14+ supported tools including built-in ACP agents with matching BrandMark & TOOL_HUE entries", () => {
-    expect(SUPPORTED_TOOLS.length).toBeGreaterThanOrEqual(14);
+  it("lists all 14+ supported tools including built-in ACP agents with matching BrandMark & TOOL_HUE entries", async () => {
+    expect(SUPPORTED_TOOLS.length).toBeGreaterThanOrEqual(17);
     const ids = SUPPORTED_TOOLS.map((item) => item.id);
-    for (const required of ["claude_code", "antigravity", "codex", "workbuddy", "gemini", "opencode", "kiro", "copilot", "cursor", "obsidian"]) {
+    for (const required of [
+      "claude_code",
+      "antigravity",
+      "codex",
+      "workbuddy",
+      "claude_desktop",
+      "chatgpt",
+      "gemini_app",
+      "gemini",
+      "opencode",
+      "kiro",
+      "copilot",
+      "cursor",
+      "obsidian",
+    ]) {
       expect(ids).toContain(required);
       expect(BRAND_COLORS[required], `BrandMark missing ${required}`).toBeTruthy();
       expect(TOOL_HUE[required], `TOOL_HUE missing ${required}`).toBeTruthy();
     }
     for (const tool of SUPPORTED_TOOLS) {
+      expect(BRAND_COLORS[tool.id], `BrandMark missing ${tool.id}`).toBeTruthy();
+      expect(TOOL_HUE[tool.id], `TOOL_HUE missing ${tool.id}`).toBeTruthy();
       expect(tool.zhContent.trim().length).toBeGreaterThan(0);
       expect(tool.enContent.trim().length).toBeGreaterThan(0);
     }
+
+    expect(SUPPORTED_TOOLS.filter((item) => item.tier === "flagship")).toHaveLength(4);
+    expect(SUPPORTED_TOOLS.filter((item) => item.tier === "desktop_cloud")).toHaveLength(3);
+    expect(SUPPORTED_TOOLS.filter((item) => item.tier === "ecosystem")).toHaveLength(10);
+
+    await renderWithLocale(<ToolMatrix />, "zh-CN");
+    expect(host.textContent).toContain("Claude Desktop");
+    expect(host.textContent).toContain("ChatGPT");
+    expect(host.textContent).toContain("Google Gemini");
+    expect(host.textContent).toContain(zhCN.landing.tools_cloud_strip);
   });
 
   it("fully localizes Hero and WorkbenchBlock and removes obsolete 90-degree immersive phrasing", async () => {
     await renderWithLocale(<Hero />, "en-US");
     expect(host.textContent).toContain("3D Memory Graph");
+    expect(host.textContent).toContain("Remote MCP & Import");
     await renderWithLocale(<Hero />, "zh-CN");
     expect(host.textContent).toContain("3D 认知图谱");
+    expect(host.textContent).toContain("远程 MCP 与导入");
 
     await renderWithLocale(<WorkbenchBlock />, "en-US");
     expect(host.textContent).toContain(enUS.landing.workbench_tab_code);
@@ -218,6 +246,7 @@ describe("official landing website & promo video showcase", () => {
       "landing/shot-skills.webp",
       "landing/shot-persona.webp",
       "landing/shot-devices.webp",
+      "landing/shot-remote-mcp.webp",
       "landing/shot-health.webp",
       "landing/shot-mobile-persona.webp",
     ];

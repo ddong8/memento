@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `1d466664` · Updated: `2026-12-28`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `81f9f89d` · Updated: `2026-12-28`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 49 组 API 路由 / 431 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 465 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `8c7ecd88` (2026-12-28): feat(daemon,web): 补齐 Gemini CLI 无界面目录信任防卡死、鉴权诊断、模型发现与独立额度面板卡片 (v1.0.278)
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-ASK-ANY-ATTACHMENT`, `R-STANDALONE-DISCOVERY-SYNC`, `F-BLUEPRINT`, `R-ENT-SSO`, `R-ENT-DEPLOY`
+- 最近改动 (Latest): `22493a85` (2026-12-28): chore(deps): bump the expo-sdk-minor-and-patch group across 1 directory with 4 updates (#78)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEPLOY`, `F-BLUEPRINT`, `R-ENT-SSO`, `R-ENT-SECRETS`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`, `R-DAEMON-FOLLOWS-SERVER`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -785,15 +785,15 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (24 commits)
-- [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (8 commits)
-- [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (8 commits)
-- [`apps/mobile/src/app/index.tsx`](apps/mobile/src/app/index.tsx) (7 commits)
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (7 commits)
-- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (7 commits)
-- [`apps/mobile/test/injected-helpers.test.ts`](apps/mobile/test/injected-helpers.test.ts) (6 commits)
-- [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (5 commits)
-- [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (5 commits)
-- [`apps/web/src/components/share/SharedConversationView.tsx`](apps/web/src/components/share/SharedConversationView.tsx) (5 commits)
+- [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (7 commits)
+- [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (7 commits)
+- [`apps/mobile/src/app/index.tsx`](apps/mobile/src/app/index.tsx) (6 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (6 commits)
+- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (6 commits)
+- [`apps/mobile/test/injected-helpers.test.ts`](apps/mobile/test/injected-helpers.test.ts) (5 commits)
+- [`packages/server/src/routes/profile.ts`](packages/server/src/routes/profile.ts) (5 commits)
+- [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) (4 commits)
+- [`apps/mobile/src/lib/session.tsx`](apps/mobile/src/lib/session.tsx) (4 commits)
 
 ## 8. Development & Verification Commands
 
@@ -816,12 +816,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `22493a85` (2026-12-28): chore(deps): bump the expo-sdk-minor-and-patch group across 1 directory with 4 updates (#78)
+- `308822e4` (2026-12-28): chore(deps): bump the production-minor-and-patch group across 1 directory with 2 updates (#79)
+- `89c94c00` (2026-12-28): chore(ci): bump softprops/action-gh-release (#77)
+- `faf09a49` (2026-12-28): feat(server,daemon,web): 远程 MCP 独立吊销与接入记录、大 ZIP 筛选解压预览、Gemini 密钥托管同步及模块瘦身拆分 (v1.0.279)
 - `8c7ecd88` (2026-12-28): feat(daemon,web): 补齐 Gemini CLI 无界面目录信任防卡死、鉴权诊断、模型发现与独立额度面板卡片 (v1.0.278)
 - `62990c06` (2026-12-28): fix(deploy): 允许 packages/mcp 源码进入服务端 Docker 构建上下文
-- `c345f822` (2026-12-28): feat(mcp,server,daemon,web): 全面接入桌面端与云端 AI 客户端（远程 Streamable HTTP MCP、OAuth 2.1、桌面自动注册、Gemini CLI 正式 ACP 协议与官方聊天记录导入）(v1.0.277)
-- `1c573be0` (2026-12-28): chore(filmkit): deploy v5.15.0 (multi-scene fast-pacing director, J/L-Cut, H3 last_frame lock)
-- `d146e89f` (2026-12-28): deploy(filmkit): bump production studio image to v5.14.0
-- `ce366cf9` (2026-12-28): fix(desktop,web): 根治全平台切回窗口聚焦触发 Blink 展示锁断言崩溃白屏刷新并升级 Electron 45.8.2 (v1.0.276)
 
 ## 10. Key Environment Variables & Configuration
 
@@ -844,8 +844,8 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
-- `8c7ecd88` feat(daemon,web): 补齐 Gemini CLI 无界面目录信任防卡死、鉴权诊断、模型发现与独立额度面板卡片 (v1.0.278) → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-ASK-ANY-ATTACHMENT`, `R-STANDALONE-DISCOVERY-SYNC`
-- `c345f822` feat(mcp,server,daemon,web): 全面接入桌面端与云端 AI 客户端（远程 Streamable HTTP MCP、OAuth 2.1、 → `F-BLUEPRINT`, `R-ENT-SSO`, `R-ENT-DEPLOY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-EXEC-KEY-PER-SERVER`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-RELEASE-KEEPS-AGENTS-RUNNING`, `R-GZIP-UPLOAD`, `R-CI-KUSTOMIZE-PINNED`, `R-DEPLOY-AFTER-CI`, `R-DEPLOY-BUMP-RACE`, `R-ALL-TYPESCRIPT`, `R-ASK-ANY-ATTACHMENT`, `R-LLM-IN-PROFILE`, `R-STANDALONE-DISCOVERY-SYNC`, `R-DAEMON-EVENT-PATH-MCP`
+- `89c94c00` chore(ci): bump softprops/action-gh-release (#77) → `R-ENT-DEPLOY`
+- `faf09a49` feat(server,daemon,web): 远程 MCP 独立吊销与接入记录、大 ZIP 筛选解压预览、Gemini 密钥托管同步及模块瘦身拆分 (v1. → `F-BLUEPRINT`, `R-ENT-SSO`, `R-ENT-SECRETS`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-GZIP-UPLOAD`, `R-ALL-TYPESCRIPT`, `R-LLM-IN-PROFILE`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

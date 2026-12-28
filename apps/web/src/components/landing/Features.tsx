@@ -11,26 +11,28 @@ export function Features() {
 
   const standaloneBullets = isEn
     ? [
-        "Bundled PostgreSQL 16 + pgvector + MCP — double-click and run",
-        "Pair iOS & Android via QR code over LAN or blind HTTPS tunnel",
-        "Lossless two-way migration to cloud or self-hosted servers anytime",
+        "Bundled PostgreSQL 16 + pgvector + auto local MCP — double-click and run",
+        "Pair iOS & Android via QR code, or connect Claude, ChatGPT & Gemini over OAuth 2.1 Remote MCP",
+        "Preview & selectively import 100MB+ ChatGPT, Claude & Google Takeout exports (skipping heavy media)",
+        "Track independent Gemini CLI / Antigravity / Codex quotas with encrypted web-managed API keys",
       ]
     : [
-        "内置 PostgreSQL 16 + pgvector + MCP，双击即跑零配置",
-        "手机端扫码经局域网或中继盲隧道直连本机单机，锁屏灵动岛实时看进度",
-        "数据 100% 留在本机，随时一键备份并无损切换至云端或团队服务版",
+        "内置 PostgreSQL 16 + pgvector 与本机 MCP 自动配置，双击即跑零门槛",
+        "手机扫码直连本机单机，并支持 OAuth 2.1 远程 MCP 连接 Claude、ChatGPT 与 Google Gemini",
+        "百兆级 ChatGPT / Claude / Google Takeout 官方导出包跳过附件预览导入，历史记忆零丢失",
+        "独立追踪 Gemini CLI、Antigravity 与 Codex 实时额度，支持网页端加密托管密钥随时切服务版",
       ];
 
   const evolveBullets = isEn
     ? [
-        "BGE-M3 vectors + bilingual FTS + online Rerank with live test",
-        "Nightly dreaming distills Skills into ~/.claude/skills & ~/.agents/skills",
-        "CODE / BUSINESS / USER Living Blueprints + weekly regression scoring",
+        "BGE-M3 vectors + bilingual FTS + online Rerank across coding agents & imported cloud chats",
+        "Nightly dreaming distills Skills into ~/.claude/skills & ~/.agents/skills with pitfall guardrails",
+        "CODE / BUSINESS / USER Living Blueprints + weekly regression scoring across 17+ AI tools",
       ]
     : [
-        "BGE-M3 向量叠加中英文全文与在线重排（Rerank），个人设置即配即测",
-        "每晚自动复盘提炼 Skills 写入本地工具目录，避坑规则动手前自动提醒",
-        "自动维护代码、业务与个人三位一体蓝图，每周量化追踪学过不再犯走势",
+        "BGE-M3 向量叠加中英文全文与在线重排（Rerank），贯通编程智能体与云端聊天记录",
+        "每晚自动复盘提炼 Skills 写入本地工具目录，避坑规则动手前经 MCP 主动提醒",
+        "自动维护代码、业务与个人三位一体蓝图，每周量化追踪跨 17+ 工具的学过不再犯走势",
       ];
 
   const capabilities: { icon: IconName; title: string; desc: string }[] = [

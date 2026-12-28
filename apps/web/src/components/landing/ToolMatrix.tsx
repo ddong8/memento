@@ -4,6 +4,7 @@ import { useState } from "react";
 import styles from "./Landing.module.css";
 import { useI18n } from "@/lib/i18n";
 import { BrandMark } from "@/components/aurora/BrandMark";
+import { Icon } from "@/components/aurora/Icon";
 import { SUPPORTED_TOOLS } from "./tools-data";
 
 export { SUPPORTED_TOOLS };
@@ -12,8 +13,9 @@ export function ToolMatrix() {
   const { t, locale } = useI18n();
   const isEn = locale === "en-US";
   const [expanded, setExpanded] = useState(false);
-  const flagship = SUPPORTED_TOOLS.slice(0, 4);
-  const ecosystem = SUPPORTED_TOOLS.slice(4);
+  const flagship = SUPPORTED_TOOLS.filter((tool) => tool.tier === "flagship");
+  const desktopCloud = SUPPORTED_TOOLS.filter((tool) => tool.tier === "desktop_cloud");
+  const ecosystem = SUPPORTED_TOOLS.filter((tool) => tool.tier === "ecosystem");
 
   return (
     <section
@@ -45,7 +47,7 @@ export function ToolMatrix() {
       {/* Tier 1: 4 Deeply Integrated Flagship Agents */}
       <div
         className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"
-        style={{ gap: 14, marginBottom: 14 }}
+        style={{ gap: 14, marginBottom: 20 }}
       >
         {flagship.map((tool) => (
           <div
@@ -92,7 +94,101 @@ export function ToolMatrix() {
         ))}
       </div>
 
-      {/* Tier 2: 10 ACP & Ecosystem Tools in a Clean Hairline Wall */}
+      {/* Tier 2: 3 Desktop & Cloud AI Chat Clients (Remote MCP + Official Export Import) */}
+      <div style={{ marginBottom: 16 }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            marginBottom: 10,
+            paddingInline: 2,
+            fontSize: 12.5,
+            fontWeight: 600,
+            letterSpacing: "0.01em",
+            color: "var(--aurora-fg3)",
+          }}
+        >
+          <Icon name="link" size={14} style={{ color: "var(--aurora-accent)" }} />
+          <span>{t.landing.tools_cloud_strip}</span>
+        </div>
+        <div
+          className="grid grid-cols-1 md:grid-cols-3"
+          style={{ gap: 14 }}
+        >
+          {desktopCloud.map((tool) => (
+            <div
+              key={tool.id}
+              style={{
+                padding: "18px 20px 20px",
+                borderRadius: 16,
+                background: "var(--aurora-surface-solid)",
+                border: "1px solid var(--aurora-border-strong)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 12,
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                  <div
+                    style={{
+                      width: 36,
+                      height: 36,
+                      borderRadius: 10,
+                      background: "var(--aurora-surface-mute)",
+                      border: "1px solid var(--aurora-border)",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      flexShrink: 0,
+                    }}
+                  >
+                    <BrandMark id={tool.id} size={20} colored />
+                  </div>
+                  <span
+                    style={{
+                      fontSize: 15.5,
+                      fontWeight: 600,
+                      color: "var(--aurora-fg1)",
+                      letterSpacing: "-0.02em",
+                    }}
+                  >
+                    {tool.name}
+                  </span>
+                </div>
+                <span
+                  style={{
+                    padding: "3px 9px",
+                    borderRadius: 999,
+                    background: "var(--aurora-accent-soft)",
+                    color: "var(--aurora-accent)",
+                    fontSize: 11.5,
+                    fontWeight: 500,
+                    fontFamily: "var(--font-mono)",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {tool.format}
+                </span>
+              </div>
+              <p style={{ margin: 0, fontSize: 13.5, color: "var(--aurora-fg3)", lineHeight: 1.55 }}>
+                {isEn ? tool.enContent : tool.zhContent}
+              </p>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Tier 3: 10 ACP & Ecosystem Tools in a Clean 5x2 Hairline Wall */}
       <div
         id="tool-ecosystem"
         className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 ${styles.ecosystem}`}

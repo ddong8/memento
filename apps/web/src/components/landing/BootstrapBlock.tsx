@@ -19,6 +19,8 @@ substantive work, load it via these MCP tools:
 4. memory_graph("<project name>") — entities + relations + observations.
 5. memory_open(doc_id) on any interesting hit to read the full text,
    or memory_conversation(doc_id) for full message history.
+6. memory_archive_chat(...) — archive a key Claude Desktop, ChatGPT,
+   or Gemini conversation back into your shared Memento memory.
 
 For ad-hoc lookups across all tools use memory_search(q) with optional
 tool_filter and days.`;
@@ -98,6 +100,44 @@ export function BootstrapBlock() {
           <p style={{ margin: 0, fontSize: 14, color: "var(--aurora-fg3)", lineHeight: 1.6 }}>
             {t.landing.bootstrap_path_live_subtitle}
           </p>
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              gap: "6px 10px",
+              padding: "9px 12px",
+              borderRadius: 10,
+              background: "var(--aurora-surface-mute)",
+              border: "1px solid var(--aurora-border)",
+              fontSize: 12.5,
+              color: "var(--aurora-fg2)",
+            }}
+          >
+            <span
+              style={{
+                padding: "2px 8px",
+                borderRadius: 999,
+                background: "var(--aurora-accent-soft)",
+                color: "var(--aurora-accent)",
+                fontWeight: 600,
+                fontSize: 11.5,
+                whiteSpace: "nowrap",
+              }}
+            >
+              OAuth 2.1 Remote MCP
+            </span>
+            <code
+              style={{
+                fontFamily: "var(--font-mono)",
+                fontSize: 12,
+                color: "var(--aurora-fg1)",
+                wordBreak: "break-all",
+              }}
+            >
+              https://mem.ihasy.com/mcp
+            </code>
+          </div>
           <ol
             style={{
               margin: "2px 0 6px",

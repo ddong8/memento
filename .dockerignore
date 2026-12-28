@@ -32,5 +32,5 @@ packages/core/test
 apps/web/test
 apps/web/e2e
 packages/daemon
-packages/mcp
+packages/mcp/test
 docs

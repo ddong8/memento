@@ -405,3 +405,61 @@ export function buildAcpSpawnSpec(
     windowsVerbatimArguments: true,
   };
 }
+
+const GEMINI_AUTH_FAILURE_MESSAGE =
+  "Gemini CLI 尚未配置有效鉴权（2026 年 6 月起个人免费/Pro/Ultra 订阅已迁至 Antigravity）。如需在 Memento 远程调用 Gemini CLI，请配置 GEMINI_API_KEY（AI Studio）、Vertex AI 或重新登录企业版 Gemini Code Assist。";
+
+const GEMINI_AUTH_FAILURE_RE =
+  /Please set an Auth method|Manual authorization is required|GEMINI_API_KEY|GOOGLE_GENAI_USE_GCA/i;
+
+function acpExecutableBasename(cmd: string): string {
+  const trimmed = cmd.trim();
+  if (!trimmed) return "";
+  const sepIdx = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  const base = sepIdx >= 0 ? trimmed.slice(sepIdx + 1) : trimmed;
+  return base.replace(/\.(?:exe|cmd|bat)$/i, "").toLowerCase();
+}
+
+/**
+ * Returns the spawn environment for an ACP agent.
+ * For Gemini CLI (0.74.0+), ensures `GEMINI_CLI_TRUST_WORKSPACE=true` and `NO_BROWSER=true`
+ * unless explicitly overridden so headless ACP never hangs or exits with code 55 on untrusted workspaces.
+ */
+export function acpSpawnEnv(
+  agentId: string,
+  cmd: string,
+  baseEnv: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const isGemini = agentId.trim().toLowerCase() === "gemini" || acpExecutableBasename(cmd) === "gemini";
+  if (!isGemini) return baseEnv;
+  return {
+    ...baseEnv,
+    GEMINI_CLI_TRUST_WORKSPACE: baseEnv.GEMINI_CLI_TRUST_WORKSPACE ?? "true",
+    NO_BROWSER: baseEnv.NO_BROWSER ?? "true",
+  };
+}
+
+/**
+ * Formats a clear, actionable failure message for an ACP agent exit or RPC error.
+ * Detects Gemini CLI auth failures (exit code 41 or known auth diagnostics) and returns targeted guidance.
+ */
+export function formatAcpFailureMessage(
+  label: string,
+  agentId: string,
+  errMessage: string,
+  stderrTail: string,
+  exitCode?: number | null,
+): string {
+  const trimmedErr = errMessage.trim();
+  const trimmedStderr = stderrTail.trim();
+  const combined = `${trimmedErr} ${trimmedStderr}`;
+  const isGemini = agentId.trim().toLowerCase() === "gemini" || /gemini/i.test(label);
+  if (isGemini && (exitCode === 41 || GEMINI_AUTH_FAILURE_RE.test(combined))) {
+    return GEMINI_AUTH_FAILURE_MESSAGE;
+  }
+  const hint = /auth|login|unauthor/i.test(combined) ? `（${label} 可能还没登录）` : "";
+  if (trimmedErr) {
+    return `${label} 出错：${trimmedErr}${hint}${trimmedStderr ? `\n${clip(trimmedStderr, 800)}` : ""}`;
+  }
+  return `${label} 意外退出（${exitCode ?? "signal"}）${hint}${trimmedStderr ? `：${clip(trimmedStderr, 800)}` : ""}`;
+}

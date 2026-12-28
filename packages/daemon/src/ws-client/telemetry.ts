@@ -77,7 +77,17 @@ export class WsTelemetryReporter {
       while (!this.opts.isDisposed()) {
         this.reportingCapabilitiesIsForce = currentForce;
         try {
-          const capabilities = await this.opts.probeCapabilities(undefined, { force: currentForce });
+          const capabilities = await this.opts.probeCapabilities(undefined, {
+            force: currentForce,
+            nonBlocking: !currentForce,
+            onRefreshed: !currentForce
+              ? () => {
+                  if (!this.opts.isDisposed() && this.opts.isConnected()) {
+                    void this.reportCapabilities(false);
+                  }
+                }
+              : undefined,
+          });
           if (this.opts.isDisposed() || !this.opts.isConnected()) break;
           const sig = capabilitiesPayloadSignature(capabilities);
           if (currentForce || this.lastCapabilitiesPayloadSig !== sig) {

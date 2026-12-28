@@ -28,6 +28,14 @@ import {
   readCodexRateLimits,
   resetCodexRateLimits,
 } from "./quotas/codex.js";
+import {
+  parseGeminiListModelsOutput,
+  probeGeminiCliModels,
+  probeGeminiCliQuota,
+  resetGeminiCliModelsCache,
+  type GeminiCliModel,
+  type GeminiQuotaOptions,
+} from "./quotas/gemini.js";
 import { registerQuotasReportCacheResetter, runQuotaCommand } from "./quotas/helpers.js";
 import type {
   AgyCliQuotaDeps,
@@ -48,19 +56,25 @@ export {
   claudePlanTier,
   codexQuotaFromLimits,
   invalidateCodexRateLimitsCache,
+  parseGeminiListModelsOutput,
   probeClaudeCodeQuota,
   probeCodexQuota,
+  probeGeminiCliModels,
+  probeGeminiCliQuota,
   probeWorkbuddyQuota,
   readCodexRateLimits,
   resetAntigravityCliQuotaState,
   resetClaudeQuotaCache,
   resetCodexRateLimits,
+  resetGeminiCliModelsCache,
   usableClaudeAccessToken,
   type AgyCliQuotaDeps,
   type AgyQuotaSummaryRaw,
   type ClaudeQuotaOptions,
   type CodexRateLimits,
   type DeviceQuotasReport,
+  type GeminiCliModel,
+  type GeminiQuotaOptions,
   type QuotaModelItem,
   type ToolQuotaInfo,
 };
@@ -198,7 +212,7 @@ export async function probeAllQuotas(
   if (existing) return existing;
 
   const task = (async (): Promise<DeviceQuotasReport> => {
-    const [agy, claude, codex, wb] = await Promise.all([
+    const [agy, claude, codex, wb, gemini] = await Promise.all([
       probeAntigravityQuota(undefined, () =>
         probeAntigravityCliQuota(home, {
           force: options?.force,
@@ -209,6 +223,7 @@ export async function probeAllQuotas(
       probeClaudeCodeQuota(home, { force: options?.force }),
       probeCodexQuota(home, { force: options?.force }),
       probeWorkbuddyQuota(home),
+      probeGeminiCliQuota(home, { force: options?.force }),
     ]);
 
     const withLimits = (info: ToolQuotaInfo, agent: LimitAgent): ToolQuotaInfo => {
@@ -234,6 +249,7 @@ export async function probeAllQuotas(
         claude_code: withLimits(claude, "claude"),
         codex: withLimits(codex, "codex"),
         workbuddy: wb,
+        ...(gemini ? { gemini } : {}),
       },
     };
 

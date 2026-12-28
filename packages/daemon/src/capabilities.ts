@@ -13,6 +13,7 @@ import { antigravityExecutable, findAntigravityLanguageServer, officialAgyCli, t
 import { homeDir } from "./config.js";
 import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { executionEnvironment, findExecutable, findPython, resetExecutionEnvironmentCache } from "./exec-env.js";
+import { getCachedGeminiCliModels, probeGeminiCliModels } from "./quotas/gemini.js";
 import { ensureWorkbuddyCliInstalled, isWorkbuddyInstalled } from "./workbuddy.js";
 import { workbuddyProductModels } from "./workbuddy-models.js";
 
@@ -863,16 +864,28 @@ export async function probeEnvironmentFingerprint(home = homeDir()): Promise<Rec
   };
 }
 
-let cachedCapabilities: { caps: Capabilities; expiresAt: number; home: string } | null = null;
+let cachedCapabilities: { caps: Capabilities; expiresAt: number; home: string; pendingModels?: boolean } | null = null;
 const capabilitiesInFlight = new Map<string, Promise<Capabilities>>();
 
-export async function probeCapabilities(home = homeDir(), options?: { force?: boolean }): Promise<Capabilities> {
+export async function probeCapabilities(
+  home = homeDir(),
+  options?: { force?: boolean; nonBlocking?: boolean; onRefreshed?: () => void },
+): Promise<Capabilities> {
   const now = Date.now();
-  if (!options?.force && cachedCapabilities && cachedCapabilities.home === home && cachedCapabilities.expiresAt > now) {
+  if (
+    !options?.force &&
+    cachedCapabilities &&
+    cachedCapabilities.home === home &&
+    cachedCapabilities.expiresAt > now &&
+    (!cachedCapabilities.pendingModels || options?.nonBlocking)
+  ) {
     return cachedCapabilities.caps;
   }
-  const key = `${home}\0${options?.force ? "force" : "std"}`;
-  const existing = capabilitiesInFlight.get(key) ?? (!options?.force ? capabilitiesInFlight.get(`${home}\0force`) : undefined);
+  const key = `${home}\0${options?.force ? "force" : options?.nonBlocking ? "nb" : "std"}`;
+  const existing =
+    capabilitiesInFlight.get(key) ??
+    (!options?.force ? capabilitiesInFlight.get(`${home}\0force`) : undefined) ??
+    (!options?.force && options?.nonBlocking ? capabilitiesInFlight.get(`${home}\0std`) : undefined);
   if (existing) return existing;
 
   const task = (async (): Promise<Capabilities> => {
@@ -887,6 +900,7 @@ export async function probeCapabilities(home = homeDir(), options?: { force?: bo
     }
     const env = await executionEnvironment({ refresh: Boolean(options?.force) });
     const caps: Capabilities = {};
+    let pendingModels = false;
     const wbExtraDirs = [
       join(home, ".workbuddy", "bin"),
       join(home, "AppData", "Local", "workbuddy", "bin"),
@@ -919,7 +933,35 @@ export async function probeCapabilities(home = homeDir(), options?: { force?: bo
         } catch {
           customAcp = allAcpAgents();
         }
-        return Promise.all(customAcp.map(async (a) => [a, await findExecutable(a.bins, env)] as const));
+        return Promise.all(
+          customAcp.map(async (a) => {
+            const path = await findExecutable(a.bins, env);
+            if (!path) return [a, undefined, undefined] as const;
+            const cached = readCachedAcpModels(a.id, home);
+            let discovered = cached?.models ?? [];
+            if (a.id === "gemini" && !discovered.length) {
+              if (options?.nonBlocking) {
+                const memCached = getCachedGeminiCliModels(path);
+                if (memCached !== undefined) {
+                  discovered = memCached.filter((m) => m.id.trim().length > 0);
+                } else {
+                  pendingModels = true;
+                  const notify = options.onRefreshed;
+                  void probeGeminiCliModels(path, env).then((probed) => {
+                    if (probed.length > 0) {
+                      if (cachedCapabilities?.home === home) cachedCapabilities = null;
+                      notify?.();
+                    }
+                  });
+                }
+              } else {
+                const probed = await probeGeminiCliModels(path, env);
+                discovered = probed.filter((m) => m.id.trim().length > 0);
+              }
+            }
+            return [a, path, { models: discovered, defaultModel: cached?.defaultModel ?? "" }] as const;
+          }),
+        );
       })(),
       probeEnvironmentFingerprint(home).catch((err) => {
         logDaemonDiagIfUnexpected("capabilities.probeEnvironment", err);
@@ -933,12 +975,11 @@ export async function probeCapabilities(home = homeDir(), options?: { force?: bo
     if (codexInfo) caps.codex = codexInfo;
     if (agyInfo) caps.antigravity = agyInfo;
     if (wbInfo) caps.workbuddy = wbInfo;
-    for (const [a, path] of acpFound) {
+    for (const [a, path, acpModels] of acpFound) {
       if (!path) continue;
-      const cached = readCachedAcpModels(a.id, home);
       const models = [
         { id: "", name: `默认模型（跟随 ${a.label} 配置）`, desc: "", is_default: true },
-        ...(cached?.models ?? []),
+        ...(acpModels?.models ?? []),
       ];
       caps[a.id] = {
         tool: a.id,
@@ -947,7 +988,7 @@ export async function probeCapabilities(home = homeDir(), options?: { force?: bo
         protocol: "acp",
         path,
         models,
-        default_model: cached?.defaultModel ?? "",
+        default_model: acpModels?.defaultModel ?? "",
         supports_effort: false,
         default_effort: "",
         effort_options: [],
@@ -956,7 +997,7 @@ export async function probeCapabilities(home = homeDir(), options?: { force?: bo
     if (envFingerprint) {
       caps.environment = envFingerprint;
     }
-    cachedCapabilities = { caps, expiresAt: Date.now() + 15000, home };
+    cachedCapabilities = { caps, expiresAt: Date.now() + 15000, home, pendingModels };
     return caps;
   })().finally(() => {
     if (capabilitiesInFlight.get(key) === task) capabilitiesInFlight.delete(key);

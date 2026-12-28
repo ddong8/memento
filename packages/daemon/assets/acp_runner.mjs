@@ -395,6 +395,39 @@ function buildAcpSpawnSpec(cmd, args, platform = process.platform, options = {})
     windowsVerbatimArguments: true
   };
 }
+var GEMINI_AUTH_FAILURE_MESSAGE = "Gemini CLI 尚未配置有效鉴权（2026 年 6 月起个人免费/Pro/Ultra 订阅已迁至 Antigravity）。如需在 Memento 远程调用 Gemini CLI，请配置 GEMINI_API_KEY（AI Studio）、Vertex AI 或重新登录企业版 Gemini Code Assist。";
+var GEMINI_AUTH_FAILURE_RE = /Please set an Auth method|Manual authorization is required|GEMINI_API_KEY|GOOGLE_GENAI_USE_GCA/i;
+function acpExecutableBasename(cmd) {
+  const trimmed = cmd.trim();
+  if (!trimmed) return "";
+  const sepIdx = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  const base = sepIdx >= 0 ? trimmed.slice(sepIdx + 1) : trimmed;
+  return base.replace(/\.(?:exe|cmd|bat)$/i, "").toLowerCase();
+}
+function acpSpawnEnv(agentId, cmd, baseEnv = process.env) {
+  const isGemini = agentId.trim().toLowerCase() === "gemini" || acpExecutableBasename(cmd) === "gemini";
+  if (!isGemini) return baseEnv;
+  return {
+    ...baseEnv,
+    GEMINI_CLI_TRUST_WORKSPACE: baseEnv.GEMINI_CLI_TRUST_WORKSPACE ?? "true",
+    NO_BROWSER: baseEnv.NO_BROWSER ?? "true"
+  };
+}
+function formatAcpFailureMessage(label, agentId, errMessage, stderrTail2, exitCode) {
+  const trimmedErr = errMessage.trim();
+  const trimmedStderr = stderrTail2.trim();
+  const combined = `${trimmedErr} ${trimmedStderr}`;
+  const isGemini = agentId.trim().toLowerCase() === "gemini" || /gemini/i.test(label);
+  if (isGemini && (exitCode === 41 || GEMINI_AUTH_FAILURE_RE.test(combined))) {
+    return GEMINI_AUTH_FAILURE_MESSAGE;
+  }
+  const hint = /auth|login|unauthor/i.test(combined) ? `（${label} 可能还没登录）` : "";
+  if (trimmedErr) {
+    return `${label} 出错：${trimmedErr}${hint}${trimmedStderr ? `
+${clip(trimmedStderr, 800)}` : ""}`;
+  }
+  return `${label} 意外退出（${exitCode ?? "signal"}）${hint}${trimmedStderr ? `：${clip(trimmedStderr, 800)}` : ""}`;
+}
 
 // packages/daemon/src/process-tree.ts
 import { execFile } from "node:child_process";
@@ -665,6 +698,7 @@ if (!opts.cmd) {
 var spawnSpec = buildAcpSpawnSpec(opts.cmd, opts.args);
 var agent = spawn(spawnSpec.command, spawnSpec.args, {
   cwd: opts.cwd,
+  env: acpSpawnEnv(opts.agentId, opts.cmd, process.env),
   stdio: ["pipe", "pipe", "pipe"],
   shell: false,
   windowsVerbatimArguments: spawnSpec.windowsVerbatimArguments,
@@ -884,7 +918,7 @@ agent.on("exit", (code) => {
   }
   pending.clear();
   if (finished) return;
-  fail(`${opts.label} 意外退出（${code ?? "signal"}）${stderrTail.trim() ? `：${clip(stderrTail.trim(), 800)}` : ""}`, code || 1);
+  fail(formatAcpFailureMessage(opts.label, opts.agentId, "", stderrTail, code), code || 1);
 });
 (async () => {
   const init = await request("initialize", {
@@ -998,7 +1032,5 @@ agent.on("exit", (code) => {
   else if (stop === "max_tokens" || stop === "max_turn_requests") emit({ kind: "error", message: `${opts.label} 达到单轮上限（${stop}），回复可能不完整` });
   await terminateAndExit(stop === "end_turn" || stop === "max_tokens" || stop === "max_turn_requests" ? 0 : 1);
 })().catch((e) => {
-  const hint = /auth|login|unauthor/i.test(`${e.message} ${stderrTail}`) ? `（${opts.label} 可能还没登录）` : "";
-  fail(`${opts.label} 出错：${e.message}${hint}${stderrTail.trim() ? `
-${clip(stderrTail.trim(), 800)}` : ""}`);
+  fail(formatAcpFailureMessage(opts.label, opts.agentId, e.message, stderrTail, agent.exitCode));
 });

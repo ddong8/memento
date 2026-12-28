@@ -29,6 +29,7 @@ import {
 import { AntigravityQuotaCard } from "./AntigravityQuotaCard";
 import { ClaudeCodeQuotaCard } from "./ClaudeCodeQuotaCard";
 import { CodexQuotaCard, WorkbuddyQuotaCard } from "./CodexWorkbuddyQuotaCards";
+import { GeminiQuotaCard } from "./GeminiQuotaCard";
 
 export { DEFAULT_QUOTA_TOOLS_ORDER, normalizeToolKey, resolveQuotaToolsOrder, type QuotaToolKey };
 
@@ -65,12 +66,14 @@ export function AgentQuotaPopover({
   const [data, setData] = useState<AgentQuotasResponse | null>(() => initialData || getLocalCachedQuotas(deviceId));
   const [settledKey, setSettledKey] = useState("");
   const [refreshing, setRefreshing] = useState(false);
+  const isGeminiActive = activeTool?.toLowerCase() === "gemini";
   const [expandedMap, setExpandedMap] = useState<Record<QuotaToolKey, boolean>>({
     antigravity: true,
     claude_code: true,
     codex: false,
     workbuddy: false,
   });
+  const [geminiExpanded, setGeminiExpanded] = useState<boolean>(() => activeTool?.toLowerCase() === "gemini");
   const [, startTransition] = useTransition();
   const dialogRef = useRef<HTMLDivElement>(null);
   useMobileOverlay(isOpen);
@@ -84,12 +87,14 @@ export function AgentQuotaPopover({
   const toolsOrder = useMemo(() => resolveQuotaToolsOrder(activeTool, recentTools), [activeTool, recentTools]);
 
   // Auto-expand current active tool when popover opens or active tool changes
-  const expandKey = isOpen && normalizedActive ? normalizedActive : "";
+  const expandKey = isOpen ? (normalizedActive ?? (isGeminiActive ? "gemini" : "")) : "";
   const [prevExpandKey, setPrevExpandKey] = useState(expandKey);
   if (expandKey !== prevExpandKey) {
     setPrevExpandKey(expandKey);
     if (isOpen && normalizedActive) {
       setExpandedMap((prev) => (prev[normalizedActive] ? prev : { ...prev, [normalizedActive]: true }));
+    } else if (isOpen && isGeminiActive) {
+      setGeminiExpanded(true);
     }
   }
 
@@ -116,10 +121,12 @@ export function AgentQuotaPopover({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isOpen, onClose]);
 
-  const allExpanded = Object.values(expandedMap).every(Boolean);
+  const hasGemini = Boolean(data?.tools?.gemini);
+  const allExpanded = Object.values(expandedMap).every(Boolean) && (!hasGemini || geminiExpanded);
   const toggleAll = () => {
     const next = !allExpanded;
     setExpandedMap({ antigravity: next, claude_code: next, codex: next, workbuddy: next });
+    setGeminiExpanded(next);
   };
 
   const openFetchKey = isOpen ? (deviceId ?? "") : "";
@@ -276,6 +283,19 @@ export function AgentQuotaPopover({
     }
   };
 
+  const geminiCard = tools.gemini ? (
+    <GeminiQuotaCard
+      key="gemini"
+      gemini={tools.gemini}
+      isActive={isGeminiActive}
+      deviceOffline={deviceOffline}
+      isStaleLive={isStaleLive}
+      expanded={geminiExpanded}
+      onToggleExpand={() => setGeminiExpanded((prev) => !prev)}
+      qt={qt}
+    />
+  ) : null;
+
   return (
     <div
       ref={dialogRef}
@@ -339,7 +359,9 @@ export function AgentQuotaPopover({
                 qt={qt}
               />
             )}
+            {isGeminiActive && geminiCard}
             {toolsOrder.map((key) => renderToolCard(key))}
+            {!isGeminiActive && geminiCard}
           </div>
         )}
 

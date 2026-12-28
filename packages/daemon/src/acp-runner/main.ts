@@ -16,11 +16,13 @@ import { createInterface } from "node:readline";
 
 import { logDaemonDiagIfUnexpected } from "../diag-log.js";
 import {
+  acpSpawnEnv,
   autoPermissionOption,
   buildAcpSpawnSpec,
   chosenPermissionOption,
   clip,
   extractAcpModels,
+  formatAcpFailureMessage,
   isObj,
   resolveAcpRequestedModel,
   str,
@@ -73,6 +75,7 @@ if (!opts.cmd) {
 const spawnSpec = buildAcpSpawnSpec(opts.cmd, opts.args);
 const agent = spawn(spawnSpec.command, spawnSpec.args, {
   cwd: opts.cwd,
+  env: acpSpawnEnv(opts.agentId, opts.cmd, process.env),
   stdio: ["pipe", "pipe", "pipe"],
   shell: false,
   windowsVerbatimArguments: spawnSpec.windowsVerbatimArguments,
@@ -310,7 +313,7 @@ agent.on("exit", (code) => {
   }
   pending.clear();
   if (finished) return;
-  fail(`${opts.label} 意外退出（${code ?? "signal"}）${stderrTail.trim() ? `：${clip(stderrTail.trim(), 800)}` : ""}`, code || 1);
+  fail(formatAcpFailureMessage(opts.label, opts.agentId, "", stderrTail, code), code || 1);
 });
 
 (async () => {
@@ -425,6 +428,5 @@ agent.on("exit", (code) => {
   else if (stop === "max_tokens" || stop === "max_turn_requests") emit({ kind: "error", message: `${opts.label} 达到单轮上限（${stop}），回复可能不完整` });
   await terminateAndExit(stop === "end_turn" || stop === "max_tokens" || stop === "max_turn_requests" ? 0 : 1);
 })().catch((e: Error) => {
-  const hint = /auth|login|unauthor/i.test(`${e.message} ${stderrTail}`) ? `（${opts.label} 可能还没登录）` : "";
-  fail(`${opts.label} 出错：${e.message}${hint}${stderrTail.trim() ? `\n${clip(stderrTail.trim(), 800)}` : ""}`);
+  fail(formatAcpFailureMessage(opts.label, opts.agentId, e.message, stderrTail, agent.exitCode));
 });

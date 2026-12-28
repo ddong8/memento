@@ -383,6 +383,8 @@ export const AskTopBar = memo(function AskTopBar({
                   ? quotasData.tools?.codex
                   : executionMode === "workbuddy"
                   ? quotasData.tools?.workbuddy
+                  : executionMode === "gemini"
+                  ? quotasData.tools?.gemini
                   : quotasData.tools?.antigravity;
                 if (!targetTool?.available) {
                   return (

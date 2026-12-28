@@ -565,7 +565,7 @@ export interface QuotaModelItem {
 }
 
 export interface ToolQuotaInfo {
-  tool: "antigravity" | "claude_code" | "codex" | "workbuddy";
+  tool: "antigravity" | "claude_code" | "codex" | "workbuddy" | "gemini";
   name: string;
   available: boolean;
   logged_in?: boolean;
@@ -628,6 +628,7 @@ export interface AgentQuotasResponse {
     claude_code?: ToolQuotaInfo;
     codex?: ToolQuotaInfo;
     workbuddy?: ToolQuotaInfo;
+    gemini?: ToolQuotaInfo;
   };
 }
 

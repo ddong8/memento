@@ -62,7 +62,7 @@ export const PROFILE_INJECTION_CACHE_TTL_SEC = 600;
 const ONLINE_WINDOW_MS = 180_000;
 const BLUEPRINT_AUTO_SETTING = "blueprint_auto";
 const PITFALLS_SETTING = "profile_pitfalls";
-const MCP_TOOLS = new Set(["claude_code", "codex", "antigravity", "cursor"]);
+const MCP_TOOLS = new Set(["claude_code", "codex", "antigravity", "cursor", "claude_desktop", "gemini_cli"]);
 const CODE_BLUEPRINT_CLIENT = [1, 0, 134] as const;
 const LEGACY_GENERATOR = "project_blueprint.v20261123.mjs";
 const BP_GENERATOR_VERSION_RE = /^(?:(?:export\s+)?(?:const|let|var)\s+)?BLUEPRINT_SCRIPT_VERSION\s*=\s*(\d+)/m;

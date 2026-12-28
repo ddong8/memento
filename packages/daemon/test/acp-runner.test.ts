@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { acpRunnerArgs, readCachedAcpModels } from "../src/acp.js";
+import { probeCapabilities } from "../src/capabilities.js";
+import { resetExecutionEnvironmentCache } from "../src/exec-env.js";
 import {
   ACP_AGENTS,
   acpAgent,
@@ -129,10 +131,47 @@ describe("ACP protocol pieces", () => {
 
   it("knows the agents and how memento starts them", () => {
     expect(ACP_AGENTS.map((a) => a.id)).toEqual(["opencode", "gemini", "cursor", "kiro", "copilot"]);
-    expect(acpAgent("Gemini")?.args).toEqual(["--experimental-acp"]);
+    expect(acpAgent("Gemini")?.args).toEqual(["--acp"]);
+    expect(acpAgent("Gemini")?.label).toBe("Gemini CLI");
+    const geminiArgs = acpRunnerArgs({ runner: "/r.mjs", agent: acpAgent("gemini")!, agentExe: "/bin/gemini", workDir: "/w", permissionMode: "full", prompt: "hi" });
+    expect(geminiArgs).toEqual(["/r.mjs", "--cmd", "/bin/gemini", "--arg", "--acp", "-C", "/w", "--permission", "full", "--label", "Gemini CLI", "--", "hi"]);
     const args = acpRunnerArgs({ runner: "/r.mjs", agent: acpAgent("opencode")!, agentExe: "/bin/opencode", workDir: "/w", sessionId: "s", permissionMode: "auto", prompt: "hi" });
     expect(args).toEqual(["/r.mjs", "--cmd", "/bin/opencode", "--arg", "acp", "-C", "/w", "--session", "s", "--permission", "auto", "--label", "OpenCode", "--", "hi"]);
   });
+
+  it("detects Gemini CLI in probeCapabilities with Gemini CLI label and ACP metadata", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "memento-gemini-cap-"));
+    const fakeHome = join(tmp, "home");
+    const binDir = join(tmp, "bin");
+    mkdirSync(fakeHome, { recursive: true });
+    mkdirSync(binDir, { recursive: true });
+    const fakeGemini = join(binDir, process.platform === "win32" ? "gemini.cmd" : "gemini");
+    writeFileSync(fakeGemini, process.platform === "win32" ? "@echo off\r\n" : "#!/bin/sh\nexit 0\n", "utf8");
+    if (process.platform !== "win32") chmodSync(fakeGemini, 0o755);
+
+    const prevPath = process.env.PATH;
+    const sep = process.platform === "win32" ? ";" : ":";
+    process.env.PATH = prevPath ? `${prevPath}${sep}${binDir}` : binDir;
+    resetExecutionEnvironmentCache();
+    try {
+      const caps = await probeCapabilities(fakeHome, { force: true });
+      const gemini = caps.gemini;
+      expect(gemini).toBeDefined();
+      expect(gemini?.tool).toBe("gemini");
+      expect(gemini?.label).toBe("Gemini CLI");
+      expect(gemini?.available).toBe(true);
+      expect(gemini?.protocol).toBe("acp");
+      expect(typeof gemini?.path).toBe("string");
+      expect((gemini?.path as string).length).toBeGreaterThan(0);
+      expect(Array.isArray(gemini?.models)).toBe(true);
+      expect((gemini?.models as Array<{ id: string; is_default?: boolean }>)[0]?.is_default).toBe(true);
+    } finally {
+      if (prevPath === undefined) delete process.env.PATH;
+      else process.env.PATH = prevPath;
+      resetExecutionEnvironmentCache();
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }, 15_000);
 
   it("turns plans and thoughts into thinking, unknown updates into nothing", () => {
     const st = { tools: new Map<string, string>() };

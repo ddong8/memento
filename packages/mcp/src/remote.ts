@@ -37,6 +37,8 @@ export interface RemoteClientOptions {
   timeoutMs?: number;
   /** Exponential backoff retry policy for idempotent read requests. */
   retry?: RetryOptions;
+  /** Custom fetch implementation (e.g. in-process HTTP dispatch or test stub). Defaults to global fetch. */
+  fetchImpl?: typeof fetch;
 }
 
 const JWT_MAX_AGE_MS = 20 * 60 * 60_000; // tokens expire at 24 h
@@ -194,6 +196,8 @@ export class RemoteClient {
   private jwt: string | undefined;
   private jwtAt = 0;
   private jwtInFlight: { key: string; promise: Promise<string> } | undefined;
+  private readonly tokenLoader?: () => Promise<string | undefined>;
+  private readonly fetchImpl: typeof fetch;
   private readonly configLoader?: () => Promise<RemoteCredentials | undefined>;
   private readonly timeoutOverride?: number;
   private readonly retryOverride?: RetryOptions;
@@ -201,14 +205,26 @@ export class RemoteClient {
   constructor(
     serverUrl: string,
     private token: string,
-    private readonly tokenLoader?: () => Promise<string | undefined>,
-    private readonly fetchImpl: typeof fetch = globalThis.fetch,
+    tokenLoader?: (() => Promise<string | undefined>) | RemoteClientOptions,
+    fetchImpl?: typeof fetch | RemoteClientOptions,
     options?: RemoteClientOptions,
   ) {
     this._baseUrl = normalizeBaseUrl(serverUrl);
-    this.configLoader = options?.configLoader;
-    this.timeoutOverride = options?.timeoutMs;
-    this.retryOverride = options?.retry;
+    const resolvedTokenLoader = typeof tokenLoader === "function" ? tokenLoader : undefined;
+    const resolvedFetchArg = typeof fetchImpl === "function" ? fetchImpl : undefined;
+    const resolvedOptions: RemoteClientOptions | undefined =
+      options ??
+      (fetchImpl && typeof fetchImpl === "object"
+        ? fetchImpl
+        : tokenLoader && typeof tokenLoader === "object"
+          ? tokenLoader
+          : undefined);
+
+    this.tokenLoader = resolvedTokenLoader;
+    this.fetchImpl = resolvedOptions?.fetchImpl ?? resolvedFetchArg ?? globalThis.fetch;
+    this.configLoader = resolvedOptions?.configLoader;
+    this.timeoutOverride = resolvedOptions?.timeoutMs;
+    this.retryOverride = resolvedOptions?.retry;
   }
 
   get baseUrl(): string {

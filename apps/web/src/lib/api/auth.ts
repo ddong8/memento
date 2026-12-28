@@ -1,7 +1,7 @@
 import type { TokenScope, WechatTicketPayload, WechatTicketPollResponse } from "@memento/core";
 import { logWebDiagIfUnexpected } from "../diag-log";
-import { getApiBase } from "../server-endpoint";
-import type { TokenResponse, UserInfo } from "../api-types";
+import { authFetch, getApiBase } from "../server-endpoint";
+import type { ChatImportResponse, McpTokenResponse, McpTokenScope, TokenResponse, UserInfo } from "../api-types";
 import { apiFetch } from "./http";
 
 export type { TokenScope, WechatTicketPayload, WechatTicketPollResponse };
@@ -120,4 +120,40 @@ export const authApi = {
   },
   rotateCollectorToken: (token: string) =>
     apiFetch<UserInfo>("/api/auth/me/rotate-collector-token", { method: "POST", token }),
+  createMcpToken: (scope: McpTokenScope = "mcp:full") =>
+    apiFetch<McpTokenResponse>("/api/auth/mcp-token", {
+      method: "POST",
+      body: JSON.stringify({ scope }),
+      skipCache: true,
+    }),
+  importExternalChats: async (
+    file: File,
+    source?: string,
+  ): Promise<ChatImportResponse> => {
+    const form = new FormData();
+    form.append("file", file);
+    if (source && source !== "auto") {
+      form.append("source", source);
+    }
+    const res = await authFetch(`${getApiBase()}/api/data/import-chats`, {
+      method: "POST",
+      body: form,
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => "");
+      let msg = txt;
+      try {
+        const parsed = JSON.parse(txt) as { detail?: unknown; error?: unknown };
+        if (typeof parsed.detail === "string" && parsed.detail.trim()) {
+          msg = parsed.detail;
+        } else if (typeof parsed.error === "string" && parsed.error.trim()) {
+          msg = parsed.error;
+        }
+      } catch (err) {
+        logWebDiagIfUnexpected("auth:import-chats-parse-err", err, undefined, { ignoreSyntaxError: true });
+      }
+      throw new Error(msg || `Import failed: HTTP ${res.status}`);
+    }
+    return (await res.json()) as ChatImportResponse;
+  },
 };

@@ -4,11 +4,13 @@ FROM node:22-alpine AS build
 WORKDIR /repo
 COPY package.json package-lock.json ./
 COPY packages/core/package.json packages/core/
+COPY packages/mcp/package.json packages/mcp/
 COPY packages/server/package.json packages/server/
-RUN npm ci --workspace @memento/core --workspace @memento/server --include-workspace-root --ignore-scripts --no-audit --no-fund
+RUN npm ci --workspace @memento/core --workspace @memento/mcp --workspace @memento/server --include-workspace-root --ignore-scripts --no-audit --no-fund
 COPY packages/core packages/core
+COPY packages/mcp packages/mcp
 COPY packages/server packages/server
-RUN NODE_ENV=production npm run build -w @memento/core && NODE_ENV=production npm run build -w @memento/server && rm -f packages/server/dist/*.map
+RUN NODE_ENV=production npm run build -w @memento/core && NODE_ENV=production npm run build -w @memento/mcp && NODE_ENV=production npm run build -w @memento/server && rm -f packages/server/dist/*.map
 
 # One bundled file + native @node-rs/jieba binding (~6 MB)
 FROM node:22-alpine

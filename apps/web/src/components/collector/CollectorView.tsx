@@ -9,6 +9,7 @@ import { useNow } from "@/lib/use-now";
 import { Btn, Chip, Glass, TopBar } from "@/components/aurora/primitives";
 import { BrandMark } from "@/components/aurora/BrandMark";
 import { ExcludedProjectsCard } from "./ProjectExclusion";
+import { RemoteMcpCard } from "./RemoteMcpCard";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 const RELEASES = "https://github.com/ddong8/memento/releases/latest";
@@ -87,6 +88,7 @@ export function CollectorView({ hideTopBar = false }: { hideTopBar?: boolean }) 
     return (
       <div className="w-full">
         {!hideTopBar && <TopBar title={c.title} subtitle={c.subtitle} />}
+        <RemoteMcpCard style={{ marginBottom: 14 }} />
         <Glass padding={22} radius={18}>
           <p style={{ margin: "0 0 14px", fontSize: 13.5, color: "var(--aurora-fg2)", lineHeight: 1.6 }}>{c.desktopOnly}</p>
           <a href={RELEASES} target="_blank" rel="noreferrer">
@@ -183,6 +185,8 @@ export function CollectorView({ hideTopBar = false }: { hideTopBar?: boolean }) 
           )}
         </Glass>
       )}
+
+      <RemoteMcpCard style={{ marginBottom: 14 }} />
 
       {info?.mcp && (
         <Glass padding="clamp(14px, 3vw, 20px)" radius={18} style={{ marginBottom: 14 }}>

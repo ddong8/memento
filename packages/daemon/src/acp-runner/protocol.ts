@@ -3,7 +3,7 @@
 // session/update notifications become memento's agent events.
 // Start commands are from each vendor's docs (checked 2026-11-26): OpenCode https://opencode.ai/docs/acp/ ,
 // Cursor https://cursor.com/docs/cli/acp , Kiro https://kiro.dev/docs/cli/acp/ , Copilot CLI (GitHub changelog
-// 2026-01-28), Gemini CLI `gemini --help` ("--experimental-acp  Starts the agent in ACP mode").
+// 2026-01-28), Gemini CLI `gemini --help` ("--acp  Starts the agent in ACP mode").
 
 import { existsSync, readFileSync } from "node:fs";
 import { win32 } from "node:path";
@@ -24,7 +24,7 @@ export interface AcpAgent {
 
 export const ACP_AGENTS: readonly AcpAgent[] = [
   { id: "opencode", label: "OpenCode", bins: ["opencode"], args: ["acp"] },
-  { id: "gemini", label: "Gemini CLI", bins: ["gemini"], args: ["--experimental-acp"] },
+  { id: "gemini", label: "Gemini CLI", bins: ["gemini"], args: ["--acp"] },
   { id: "cursor", label: "Cursor", bins: ["cursor-agent", "agent"], args: ["acp"] },
   { id: "kiro", label: "Kiro", bins: ["kiro-cli"], args: ["acp"] },
   { id: "copilot", label: "Copilot CLI", bins: ["copilot"], args: ["--acp"] },

@@ -937,17 +937,19 @@ export async function probeCapabilities(home = homeDir(), options?: { force?: bo
       if (!path) continue;
       const cached = readCachedAcpModels(a.id, home);
       const models = [
-        { id: "", name: `默认模型（跟随 ${a.label} 配置）`, desc: "" },
+        { id: "", name: `默认模型（跟随 ${a.label} 配置）`, desc: "", is_default: true },
         ...(cached?.models ?? []),
       ];
       caps[a.id] = {
         tool: a.id,
         label: a.label,
+        available: true,
         protocol: "acp",
         path,
         models,
         default_model: cached?.defaultModel ?? "",
         supports_effort: false,
+        default_effort: "",
         effort_options: [],
       };
     }

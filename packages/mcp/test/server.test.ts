@@ -52,6 +52,7 @@ describe("memento MCP", () => {
         "daily_summary",
         "device_list",
         "device_logs",
+        "memory_archive_chat",
         "memory_blueprint",
         "memory_check_rule",
         "memory_context",

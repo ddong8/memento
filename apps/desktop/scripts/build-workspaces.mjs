@@ -1,5 +1,6 @@
-// Cross-platform parallel builder for desktop's sibling workspaces (@memento/daemon, @memento/mcp, @memento/server).
-// Runs @memento/core first only when its dist output is missing, then builds the three independent workspaces concurrently.
+// Cross-platform builder for desktop's sibling workspaces (@memento/daemon, @memento/mcp, @memento/server).
+// Runs @memento/core first when its dist output is missing, then builds @memento/daemon and @memento/mcp
+// concurrently, and finally @memento/server (which imports @memento/mcp for remote Streamable HTTP MCP).
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -36,5 +37,5 @@ if (!existsSync(join(repoRoot, "packages/core/dist/index.js"))) {
 await Promise.all([
   runWorkspaceBuild("@memento/daemon"),
   runWorkspaceBuild("@memento/mcp"),
-  runWorkspaceBuild("@memento/server"),
 ]);
+await runWorkspaceBuild("@memento/server");

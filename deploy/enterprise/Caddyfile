@@ -4,7 +4,7 @@
 
 	# SSE 与实时流通道：不经响应压缩缓冲，逐块即时 flush
 	@sse {
-		path /api/events/stream /api/ask /api/ask/ /api/ask/conversations/*/stream /api/terminal/*/stream /api/relay/*
+		path /api/events/stream /api/ask /api/ask/ /api/ask/conversations/*/stream /api/terminal/*/stream /api/relay/* /mcp /mcp/*
 	}
 	handle @sse {
 		reverse_proxy api:8000 {
@@ -14,7 +14,7 @@
 	}
 
 	# 其他 API 与 WebSocket 路由：启用 zstd/gzip 压缩并保持实时透传
-	@api path /api/* /health /health/* /docs /docs/* /openapi.json /install /install/* /install.sh /install.ps1 /agent/quotas /agent/quotas/* /quotas /quotas/*
+	@api path /api/* /health /health/* /docs /docs/* /openapi.json /install /install/* /install.sh /install.ps1 /agent/quotas /agent/quotas/* /quotas /quotas/* /.well-known/* /oauth/*
 	handle @api {
 		encode zstd gzip
 		reverse_proxy api:8000 {

@@ -55,7 +55,14 @@ export interface Device {
   agent_login?: boolean;
 }
 
-const MCP_TOOL_LABELS: Record<string, string> = { claude_code: "Claude Code", codex: "Codex", antigravity: "Antigravity", cursor: "Cursor" };
+const MCP_TOOL_LABELS: Record<string, string> = {
+  claude_code: "Claude Code",
+  claude_desktop: "Claude Desktop",
+  codex: "Codex",
+  antigravity: "Antigravity",
+  gemini_cli: "Gemini CLI",
+  cursor: "Cursor",
+};
 const DISCOVERY_CONCURRENCY = 3;
 const UPDATE_CHECK_TTL_MS = 5 * 60_000;
 const DISCOVERY_CACHE_TTL_MS = 30_000;

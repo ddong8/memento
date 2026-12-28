@@ -29,6 +29,8 @@
     "@aws-sdk/client-s3": "^3.1195.0",
     "@hono/node-server": "^2.1.13",
     "@memento/core": "*",
+    "@memento/mcp": "*",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@node-rs/jieba": "^2.0.4",
     "bcryptjs": "^3.0.3",
     "croner": "^11.1.0",

@@ -4,7 +4,7 @@ import { z } from "zod";
 export const ALL_TOOLSETS = ["memory", "resonance", "todos", "devices", "tasks", "plans"] as const;
 export type ToolsetName = (typeof ALL_TOOLSETS)[number];
 
-/** Complete mapping from each logical toolset to its registered MCP tool names (28 tools total). */
+/** Complete mapping from each logical toolset to its registered MCP tool names (29 tools total). */
 export const TOOL_GROUPS: Record<ToolsetName, readonly string[]> = {
   memory: [
     "memory_search",
@@ -12,6 +12,7 @@ export const TOOL_GROUPS: Record<ToolsetName, readonly string[]> = {
     "memory_context",
     "memory_blueprint",
     "memory_store",
+    "memory_archive_chat",
     "daily_summary",
     "memory_open",
     "memory_conversation",
@@ -130,6 +131,7 @@ export function buildInstructions(enabled: ReadonlySet<ToolsetName>): string {
   if (enabled.has("memory")) {
     parts.push(
       'Start sessions by reading "0. 速览与章节索引" of CODE_BLUEPRINT.md (or memory_blueprint; project_name="me" for USER_BLUEPRINT.md).',
+      "Desktop/web AI clients can call memory_archive_chat when the user asks to save or archive the current conversation into Memento.",
     );
   }
   if (enabled.has("resonance")) {

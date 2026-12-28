@@ -48,9 +48,17 @@ export interface DesktopInfo {
 }
 
 /** Ready-to-paste MCP setup for the common AI tools. */
-export function mcpSnippets(mcp: NonNullable<DesktopInfo["mcp"]>): { claude: string; codex: string; json: string } {
+export function mcpSnippets(mcp: NonNullable<DesktopInfo["mcp"]>): {
+  claude: string;
+  codex: string;
+  json: string;
+  claudeDesktop: string;
+  geminiCli: string;
+} {
   const q = (v: string) => JSON.stringify(v);
   const envFlags = Object.entries(mcp.env).map(([k, v]) => `-e ${k}=${v}`).join(" ");
+  const mcpServer = { command: mcp.command, args: mcp.args, env: mcp.env };
+  const json = JSON.stringify({ mcpServers: { "memento-memory": mcpServer } }, null, 2);
   return {
     claude: `claude mcp add memento-memory -s user ${envFlags} -- ${[mcp.command, ...mcp.args].map(q).join(" ")}`,
     codex: [
@@ -59,7 +67,9 @@ export function mcpSnippets(mcp: NonNullable<DesktopInfo["mcp"]>): { claude: str
       `args = [${mcp.args.map(q).join(", ")}]`,
       `env = { ${Object.entries(mcp.env).map(([k, v]) => `${k} = ${q(v)}`).join(", ")} }`,
     ].join("\n"),
-    json: JSON.stringify({ mcpServers: { "memento-memory": { command: mcp.command, args: mcp.args, env: mcp.env } } }, null, 2),
+    json,
+    claudeDesktop: json,
+    geminiCli: json,
   };
 }
 

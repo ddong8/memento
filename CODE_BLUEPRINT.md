@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `d146e89f` · Updated: `2026-12-28`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `1c573be0` · Updated: `2026-12-28`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,10 +13,10 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 408 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 458 个测试文件
+- 规模 (Scale): 9 个子系统 · 49 组 API 路由 / 424 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 462 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `d146e89f` (2026-12-28): deploy(filmkit): bump production studio image to v5.14.0
+- 最近改动 (Latest): `1c573be0` (2026-12-28): chore(filmkit): deploy v5.15.0 (multi-scene fast-pacing director, J/L-Cut, H3 last_frame lock)
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`, `R-LATEX-MATH`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -24,15 +24,15 @@
 | 1. Project Overview & Tech Stack | L37-L43 |
 | 2. High-Level Architecture Topology | L45-L76 |
 | 3. Subsystem Breakdown & Responsibilities | L78-L90 |
-| 4. Key Entry Points & API Endpoints | L92-L492 |
-| 5. Core Domain Services & Background Schedules | L494-L599 |
-| 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols | L601-L638 |
-| 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L640-L719 |
-| 7. CI/CD Pipelines, Code Hotspots & Test Suites | L721-L773 |
-| 8. Development & Verification Commands | L775-L792 |
-| 9. Recent Architectural Evolutions | L794-L801 |
-| 10. Key Environment Variables & Configuration | L803-L815 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L817-L824 |
+| 4. Key Entry Points & API Endpoints | L92-L512 |
+| 5. Core Domain Services & Background Schedules | L514-L619 |
+| 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols | L621-L659 |
+| 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L661-L741 |
+| 7. CI/CD Pipelines, Code Hotspots & Test Suites | L743-L795 |
+| 8. Development & Verification Commands | L797-L814 |
+| 9. Recent Architectural Evolutions | L816-L823 |
+| 10. Key Environment Variables & Configuration | L825-L837 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L839-L846 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -168,8 +168,8 @@ flowchart TD
 - `POST /api/auth/register`
 - `POST /api/auth/login`
 - `POST /api/auth/media-ticket`
-- `POST /api/auth/refresh`
-- _... (17 more endpoints)_
+- `POST /api/auth/mcp-token`
+- _... (18 more endpoints)_
 
 #### `/api/collect/exclusions` (collect-exclusions.ts)
 
@@ -203,6 +203,8 @@ flowchart TD
 
 - `GET /api/data/export`
 - `POST /api/data/import`
+- `POST /api/data/archive-chat`
+- `POST /api/data/import-chats`
 
 #### `/api/devices` (devices.ts)
 
@@ -294,6 +296,15 @@ flowchart TD
 - `PUT /api/profile/llm/agent`
 - `POST /api/profile/llm/test`
 - _... (4 more endpoints)_
+
+#### `/` (mcp-oauth.ts)
+
+- `GET /.well-known/oauth-protected-resource`
+- `GET /.well-known/oauth-protected-resource/mcp`
+- `GET /.well-known/oauth-authorization-server`
+- `POST /oauth/register`
+- `GET /oauth/authorize`
+- _... (2 more endpoints)_
 
 #### `/api/media` (media.ts)
 
@@ -390,6 +401,15 @@ flowchart TD
 #### `/api/relay` (relay.ts)
 
 - `GET /api/relay/health`
+
+#### `/remote-mcp` (remote-mcp.ts)
+
+- `GET /`
+- `GET /*`
+- `DELETE /`
+- `DELETE /*`
+- `POST /`
+- _... (1 more endpoints)_
 
 #### `/api/scheduled-tasks` (scheduled-tasks.ts)
 
@@ -514,6 +534,7 @@ flowchart TD
 | `cache-keys` | [`packages/server/src/services/cache-keys.ts`](packages/server/src/services/cache-keys.ts) | Centralized versioned cache keys and prefix builders so cache writers and invalidators stay in lockstep. |
 | `chat-attachments` | [`packages/server/src/services/chat-attachments.ts`](packages/server/src/services/chat-attachments.ts) | General chat attachments (audio, video, documents, text/code, archives, images) stored under |
 | `chat-images` | [`packages/server/src/services/chat-images.ts`](packages/server/src/services/chat-images.ts) | Chat images persisted in object storage under /tmp/memento_images/<conv>/<name> (server/server/services/chat_i |
+| `chat-import` | [`packages/server/src/services/chat-import.ts`](packages/server/src/services/chat-import.ts) | Active chat archiving (MCP / API) and official export importer for ChatGPT, Claude, and Google Gemini. |
 | `claude-session` | [`packages/server/src/services/claude-session.ts`](packages/server/src/services/claude-session.ts) | Claude Code session context & resume-cost metadata (server/server/services/claude_session.py). |
 | `cluster` | [`packages/server/src/services/cluster.ts`](packages/server/src/services/cluster.ts) | Cross-replica coordination over Redis, wire-compatible with server/server/services/cluster.py. |
 | `content-staging` | [`packages/server/src/services/content-staging.ts`](packages/server/src/services/content-staging.ts) | Content staging for large conversations (server/server/services/content_staging.py). |
@@ -550,6 +571,7 @@ flowchart TD
 | `jobs` | [`packages/server/src/services/jobs.ts`](packages/server/src/services/jobs.ts) | Manually triggered long jobs (review now, run retrieval eval) with status in Redis (server/server/services/job |
 | `learning-eval-service` | [`packages/server/src/services/learning-eval-service.ts`](packages/server/src/services/learning-eval-service.ts) | Weekly learning evaluation (server/server/services/learning_eval_service.py). |
 | `life` | [`packages/server/src/services/life.ts`](packages/server/src/services/life.ts) | Daily life rhythm, sleep tracking, screen time & AI lifestyle advice (server/server/services/life_service.py). |
+| `mcp-oauth` | [`packages/server/src/services/mcp-oauth.ts`](packages/server/src/services/mcp-oauth.ts) | OAuth 2.1 (PKCE S256) + RFC 7591 stateless Dynamic Client Registration + domain-separated |
 | `media-ref-lookup` | [`packages/server/src/services/media-ref-lookup.ts`](packages/server/src/services/media-ref-lookup.ts) | Shared media object ownership & reference lookup (`storage_object_refs` PK fast-path + |
 | `memory-compaction` | [`packages/server/src/services/memory-compaction.ts`](packages/server/src/services/memory-compaction.ts) | Memory compaction: compress old observations (>7 days) into summaries & prune weak relations |
 | `memory-lifecycle` | [`packages/server/src/services/memory-lifecycle.ts`](packages/server/src/services/memory-lifecycle.ts) | Memory lifecycle: dormancy, deduplication & contradiction reconciliation (server/server/services/memory_lifecy |
@@ -595,8 +617,6 @@ flowchart TD
 | `sse` | [`packages/server/src/services/sse.ts`](packages/server/src/services/sse.ts) | SSE real-time event bus, cross-replica compatible with server/server/services/sse_service.py. |
 | `steer-media` | [`packages/server/src/services/steer-media.ts`](packages/server/src/services/steer-media.ts) | Multi-replica correlation store for mid-run follow-up (steer) display media. |
 | `storage-gc` | [`packages/server/src/services/storage-gc.ts`](packages/server/src/services/storage-gc.ts) | Storage reference index (`storage_object_refs`), media key extraction, conversation cleanup & bounded orphan G |
-| `storage-local` | [`packages/server/src/services/storage-local.ts`](packages/server/src/services/storage-local.ts) | Local filesystem storage backend, MIME lookup, safe path resolution, Range streams & stale local multipart cle |
-| `storage-multipart` | [`packages/server/src/services/storage-multipart.ts`](packages/server/src/services/storage-multipart.ts) | Multipart upload operations (S3/MinIO & local storageDir), streaming video uploads & stale S3 multipart cleanu |
 
 ## 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols
 
@@ -607,6 +627,7 @@ flowchart TD
 | `memory_search` | Hybrid semantic + full-text search across past conversations, decisions, and knowledge. |
 | `memory_recall` | List recent memories by category, project, or specific date. |
 | `memory_store` | Save an observation, decision, or fact to long-term memory. |
+| `memory_archive_chat` | Archive a conversation summary or full transcript from a desktop/web/mobile AI client (Claude Deskto |
 | `memory_open` | Read a document by ID with optional character pagination. |
 | `memory_conversation` | Read conversation messages by doc ID with pagination and optional thinking blocks. |
 | `memory_graph` | Inspect a knowledge-graph entity: summary, observations, and relations. |
@@ -649,6 +670,7 @@ flowchart TD
 - `packages/daemon` ➔ `packages/core` (`@memento/core`)
 - `packages/mcp` ➔ `packages/core` (`@memento/core`)
 - `packages/server` ➔ `packages/core` (`@memento/core`)
+- `packages/server` ➔ `packages/mcp` (`@memento/mcp`)
 
 ### AST Cross-Layer Call & Import Graph (Entry ➔ Service / Store)
 
@@ -748,20 +770,20 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 156 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
-| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 133 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 157 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
+| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 135 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
 | packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 105 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 24 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server-modular-20261228.test.ts`, `embedded-server.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 14 | `capstone-infra-release-20261225.test.ts`, `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts` |
 | apps/web/e2e (vitest / jest) | [`apps/web/e2e`](apps/web/e2e) | 9 | `ask-streaming-virtualization.spec.ts`, `auth-lifecycle.spec.ts`, `embedded-lifecycle.spec.ts`, `memory-and-quota.spec.ts`, `mobile-viewport-overflow.spec.ts` |
-| packages/mcp/test (vitest / jest) | [`packages/mcp/test`](packages/mcp/test) | 8 | `diag-log.test.ts`, `hardening.test.ts`, `mcp-modular-20261228.test.ts`, `perf-and-resilience.test.ts`, `remote-and-tools.test.ts` |
+| packages/mcp/test (vitest / jest) | [`packages/mcp/test`](packages/mcp/test) | 9 | `archive-chat-and-fetch.test.ts`, `diag-log.test.ts`, `hardening.test.ts`, `mcp-modular-20261228.test.ts`, `perf-and-resilience.test.ts` |
 | packages/core/test (vitest / jest) | [`packages/core/test`](packages/core/test) | 4 | `ask-stream.test.ts`, `contracts.test.ts`, `diag-log.test.ts`, `task-events.test.ts` |
 | scripts/test (node --test) | [`scripts/test`](scripts/test) | 4 | `deploy-bump.test.mts`, `installer.test.mts`, `release-metadata.test.mts`, `upnp-map.test.mts` |
 | embedding (pytest) | [`embedding`](embedding) | 1 | `test_embedding_server.py` |
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (23 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (24 commits)
 - [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (8 commits)
 - [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (8 commits)
 - [`apps/mobile/src/app/index.tsx`](apps/mobile/src/app/index.tsx) (7 commits)
@@ -793,12 +815,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `1c573be0` (2026-12-28): chore(filmkit): deploy v5.15.0 (multi-scene fast-pacing director, J/L-Cut, H3 last_frame lock)
 - `d146e89f` (2026-12-28): deploy(filmkit): bump production studio image to v5.14.0
 - `ce366cf9` (2026-12-28): fix(desktop,web): 根治全平台切回窗口聚焦触发 Blink 展示锁断言崩溃白屏刷新并升级 Electron 45.8.2 (v1.0.276)
 - `aab911b7` (2026-12-28): feat(web): 底部输入栏以所在设备胶囊替代重复智能体图标并智能缩略设备名 (v1.0.275)
 - `b100fa27` (2026-12-28): deploy(filmkit): bump image to v5.13.0
 - `6e240ce8` (2026-12-28): fix(server): 后台任务调度与掉线告警服务直读实时设备心跳不走 15 秒列表缓存
-- `0ae7905f` (2026-12-28): perf(server,daemon,mcp,web,desktop): 项目会话与设备热查询减压、Windows 测试清理加固与六大核心文件模块化拆瘦 (v1.0.274)
 
 ## 10. Key Environment Variables & Configuration
 

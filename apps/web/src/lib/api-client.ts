@@ -68,6 +68,8 @@ export const api = {
 
   // Key contract facades preserved on the main barrel for direct auditability
   listProjects: projectsApi.listProjects,
+  createMcpToken: authApi.createMcpToken,
+  importExternalChats: authApi.importExternalChats,
   refreshToken: (token?: string, refreshToken?: string) =>
     apiFetch<TokenResponse>("/api/auth/refresh", {
       method: "POST",

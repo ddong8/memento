@@ -3,7 +3,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
-import { antigravityMcpFile, applyMcpRegistration, bundledMcpLauncher, convergeCodex, defaultMcpTargets, isOurEntry, standaloneMcpLauncher, type McpLauncher, type McpTarget } from "../src/mcp-register.js";
+import { Daemon } from "../src/daemon.js";
+import {
+  antigravityMcpFile,
+  applyMcpRegistration,
+  bundledMcpLauncher,
+  convergeCodex,
+  defaultMcpTargets,
+  isOurEntry,
+  MCP_ADD_TOOLS,
+  MCP_AUTO_ADD_DESKTOP_TOOLS,
+  standaloneMcpLauncher,
+  type McpLauncher,
+  type McpTarget,
+} from "../src/mcp-register.js";
 
 const EXE = "C:\\Users\\Admin\\AppData\\Local\\Programs\\@mementodesktop\\Memento.exe";
 const MJS = "C:\\Users\\Admin\\AppData\\Local\\Programs\\@mementodesktop\\resources\\app.asar.unpacked\\dist\\mcp.mjs";
@@ -310,4 +323,251 @@ it("a daemon without the desktop app registers the packages/mcp built next to it
   expect(readFileSync(targets.codex!.file, "utf8")).toBe(`[mcp_servers.memento-memory]\ncommand = "/opt/node/bin/node"\nargs = [${JSON.stringify(cli)}]\n`);
   expect(await sync()).toEqual({ claude_code: "unchanged", codex: "unchanged" });
   expect(isOurEntry("my-memory", "/usr/bin/node", [cli])).toBe(true);
+});
+
+it("resolves claude_desktop paths across darwin/win32/linux and adds or repairs without touching other servers", async () => {
+  const mac = defaultMcpTargets(home, {}, "darwin").claude_desktop!;
+  expect(mac).toEqual({
+    toolHome: join(home, "Library", "Application Support", "Claude"),
+    file: join(home, "Library", "Application Support", "Claude", "claude_desktop_config.json"),
+    format: "json",
+  });
+
+  const winDefault = defaultMcpTargets(home, {}, "win32").claude_desktop!;
+  expect(winDefault).toEqual({
+    toolHome: join(home, "AppData", "Roaming", "Claude"),
+    file: join(home, "AppData", "Roaming", "Claude", "claude_desktop_config.json"),
+    format: "json",
+  });
+
+  const customAppData = join(home, "CustomRoaming");
+  const winEnv = defaultMcpTargets(home, { APPDATA: customAppData }, "win32").claude_desktop!;
+  expect(winEnv).toEqual({
+    toolHome: join(customAppData, "Claude"),
+    file: join(customAppData, "Claude", "claude_desktop_config.json"),
+    format: "json",
+  });
+
+  const linuxDefault = defaultMcpTargets(home, {}, "linux").claude_desktop!;
+  expect(linuxDefault).toEqual({
+    toolHome: join(home, ".config", "Claude"),
+    file: join(home, ".config", "Claude", "claude_desktop_config.json"),
+    format: "json",
+  });
+
+  const customXdg = join(home, "xdg-cfg");
+  const linuxXdg = defaultMcpTargets(home, { XDG_CONFIG_HOME: customXdg }, "linux").claude_desktop!;
+  expect(linuxXdg).toEqual({
+    toolHome: join(customXdg, "Claude"),
+    file: join(customXdg, "Claude", "claude_desktop_config.json"),
+    format: "json",
+  });
+
+  // Absent when Claude Desktop directory doesn't exist
+  expect(await applyMcpRegistration({ launcher, add: ["claude_desktop"], home, targets: { claude_desktop: mac } })).toEqual({
+    claude_desktop: "absent",
+  });
+  expect(existsSync(mac.file)).toBe(false);
+
+  // Adding alongside existing servers preserves them and other top-level keys
+  mkdirSync(mac.toolHome, { recursive: true });
+  writeFileSync(
+    mac.file,
+    JSON.stringify(
+      {
+        globalShortcut: "Ctrl+Space",
+        mcpServers: {
+          filesystem: { command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"] },
+        },
+      },
+      null,
+      2,
+    ),
+  );
+  expect(await applyMcpRegistration({ launcher, add: ["claude_desktop"], home, targets: { claude_desktop: mac } })).toEqual({
+    claude_desktop: "added",
+  });
+  const addedDoc = JSON.parse(readFileSync(mac.file, "utf8")) as Record<string, unknown> & McpConfigDoc;
+  expect(addedDoc.globalShortcut).toBe("Ctrl+Space");
+  expect(addedDoc.mcpServers.filesystem).toEqual({ command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"] });
+  expect(addedDoc.mcpServers["memento-memory"]).toEqual({ command: EXE, args: [MJS], env: { ELECTRON_RUN_AS_NODE: "1" } });
+
+  // Repairing a stale memento entry keeps user-owned keys and leaves other servers untouched
+  writeFileSync(
+    mac.file,
+    JSON.stringify(
+      {
+        globalShortcut: "Ctrl+Space",
+        mcpServers: {
+          filesystem: { command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"] },
+          "memento-memory": { command: "python", args: ["-m", "mcp_server", "--token", "stale"], disabled: false },
+        },
+      },
+      null,
+      2,
+    ),
+  );
+  expect(await applyMcpRegistration({ launcher, add: [], home, targets: { claude_desktop: mac } })).toEqual({
+    claude_desktop: "repaired",
+  });
+  const repairedDoc = JSON.parse(readFileSync(mac.file, "utf8")) as Record<string, unknown> & McpConfigDoc;
+  expect(repairedDoc.globalShortcut).toBe("Ctrl+Space");
+  expect(repairedDoc.mcpServers.filesystem).toEqual({ command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"] });
+  expect(repairedDoc.mcpServers["memento-memory"]).toEqual({ command: EXE, args: [MJS], disabled: false, env: { ELECTRON_RUN_AS_NODE: "1" } });
+  expect(await applyMcpRegistration({ launcher, add: ["claude_desktop"], home, targets: { claude_desktop: mac } })).toEqual({
+    claude_desktop: "unchanged",
+  });
+});
+
+it("guards gemini_cli detection when only Antigravity exists and preserves existing settings.json keys", async () => {
+  const geminiRoot = join(home, ".gemini");
+  const settingsFile = join(geminiRoot, "settings.json");
+
+  // Only Antigravity installed under ~/.gemini -> gemini_cli must be skipped without creating settings.json
+  mkdirSync(join(geminiRoot, "antigravity"), { recursive: true });
+  const tOnlyAgy = defaultMcpTargets(home, {}, "darwin");
+  expect(tOnlyAgy.gemini_cli!.toolHome).toBe(geminiRoot);
+  expect(tOnlyAgy.gemini_cli!.file).toBe(settingsFile);
+  expect(tOnlyAgy.gemini_cli!.detect?.()).toBe(false);
+  expect(
+    await applyMcpRegistration({
+      launcher,
+      add: ["gemini_cli"],
+      home,
+      targets: { gemini_cli: tOnlyAgy.gemini_cli! },
+    }),
+  ).toEqual({ gemini_cli: "absent" });
+  expect(existsSync(settingsFile)).toBe(false);
+
+  // Presence of oauth_creds.json signals Gemini CLI is installed -> creates settings.json cleanly
+  writeFileSync(join(geminiRoot, "oauth_creds.json"), '{"access_token":"x"}');
+  expect(tOnlyAgy.gemini_cli!.detect?.()).toBe(true);
+  expect(
+    await applyMcpRegistration({
+      launcher,
+      add: ["gemini_cli"],
+      home,
+      targets: { gemini_cli: tOnlyAgy.gemini_cli! },
+    }),
+  ).toEqual({ gemini_cli: "added" });
+  expect(readJson(settingsFile)).toEqual({
+    mcpServers: { "memento-memory": { command: EXE, args: [MJS], env: { ELECTRON_RUN_AS_NODE: "1" } } },
+  });
+
+  // Pre-existing settings.json with Gemini CLI top-level keys (security, theme, selectedAuthType, etc.)
+  rmSync(join(geminiRoot, "oauth_creds.json"));
+  writeFileSync(
+    settingsFile,
+    JSON.stringify(
+      {
+        theme: "Default",
+        selectedAuthType: "oauth-personal",
+        security: { auth: { selectedType: "oauth-personal" }, folderTrust: { enabled: true } },
+        mcpServers: {
+          github: { command: "npx", args: ["-y", "@modelcontextprotocol/server-github"] },
+        },
+      },
+      null,
+      2,
+    ),
+  );
+  expect(tOnlyAgy.gemini_cli!.detect?.()).toBe(true);
+  expect(
+    await applyMcpRegistration({
+      launcher,
+      add: ["gemini_cli"],
+      home,
+      targets: { gemini_cli: tOnlyAgy.gemini_cli! },
+    }),
+  ).toEqual({ gemini_cli: "added" });
+  const merged = JSON.parse(readFileSync(settingsFile, "utf8")) as Record<string, unknown> & McpConfigDoc;
+  expect(merged.theme).toBe("Default");
+  expect(merged.selectedAuthType).toBe("oauth-personal");
+  expect(merged.security).toEqual({ auth: { selectedType: "oauth-personal" }, folderTrust: { enabled: true } });
+  expect(merged.mcpServers.github).toEqual({ command: "npx", args: ["-y", "@modelcontextprotocol/server-github"] });
+  expect(merged.mcpServers["memento-memory"]).toEqual({ command: EXE, args: [MJS], env: { ELECTRON_RUN_AS_NODE: "1" } });
+  expect(
+    await applyMcpRegistration({
+      launcher,
+      add: ["gemini_cli"],
+      home,
+      targets: { gemini_cli: tOnlyAgy.gemini_cli! },
+    }),
+  ).toEqual({ gemini_cli: "unchanged" });
+
+  // Also detects google_accounts.json and tmp, and honors APPDATA\.gemini on win32 when present
+  rmSync(settingsFile);
+  writeFileSync(join(geminiRoot, "google_accounts.json"), "{}");
+  expect(tOnlyAgy.gemini_cli!.detect?.()).toBe(true);
+  rmSync(join(geminiRoot, "google_accounts.json"));
+  mkdirSync(join(geminiRoot, "tmp"), { recursive: true });
+  expect(tOnlyAgy.gemini_cli!.detect?.()).toBe(true);
+
+  const winAppData = join(home, "WinAppData");
+  mkdirSync(join(winAppData, ".gemini"), { recursive: true });
+  const tWin = defaultMcpTargets(home, { APPDATA: winAppData }, "win32");
+  expect(tWin.gemini_cli!.toolHome).toBe(join(winAppData, ".gemini"));
+  expect(tWin.gemini_cli!.file).toBe(join(winAppData, ".gemini", "settings.json"));
+});
+
+it("auto-adds cursor when included in add and .cursor exists", async () => {
+  expect(MCP_ADD_TOOLS).toEqual(["claude_code", "codex", "antigravity"]);
+  expect(MCP_AUTO_ADD_DESKTOP_TOOLS).toEqual(["claude_desktop", "gemini_cli", "cursor"]);
+
+  // Absent when ~/.cursor does not exist
+  expect(await run(["cursor"])).toEqual({ cursor: "absent" });
+  expect(existsSync(targets.cursor!.file)).toBe(false);
+
+  // Added cleanly when ~/.cursor exists
+  mkdirSync(join(home, ".cursor"), { recursive: true });
+  expect(await run([...MCP_AUTO_ADD_DESKTOP_TOOLS])).toEqual({ cursor: "added" });
+  expect(readJson(targets.cursor!.file)).toEqual({
+    mcpServers: { "memento-memory": { command: EXE, args: [MJS], env: { ELECTRON_RUN_AS_NODE: "1" } } },
+  });
+  expect(await run([...MCP_AUTO_ADD_DESKTOP_TOOLS])).toEqual({ cursor: "unchanged" });
+});
+
+it("Daemon.syncProfileAndSkills appends MCP_AUTO_ADD_DESKTOP_TOOLS when profile has any target", async () => {
+  const recordedAdds: string[][] = [];
+  const makeDaemon = (profileTargets: string[]) => {
+    const daemon = new Daemon();
+    const internals = daemon as unknown as {
+      ingest: {
+        fetchProfileInjectionConditional: () => Promise<{ data: Record<string, unknown> | null; notModified: boolean }>;
+        fetchUserBlueprintConditional: () => Promise<{ data: { hash?: string; markdown?: string } | null; notModified: boolean }>;
+        fetchSkillInjectionConditional: () => Promise<{ data: { skills?: unknown[]; targets?: string[] } | null; notModified: boolean }>;
+        reportProfileInjection: () => Promise<void>;
+        reportGuardStatus: () => Promise<void>;
+        reportSkillInjection: () => Promise<void>;
+      };
+      applyBlueprintSwitch: () => Promise<void>;
+      syncMcpRegistration: (_ingest: unknown, add: string[]) => Promise<void>;
+    };
+    internals.ingest = {
+      fetchProfileInjectionConditional: async () => ({
+        data: { version: 1, block: null, targets: profileTargets, guards: { completion_evidence: [] } },
+        notModified: false,
+      }),
+      fetchUserBlueprintConditional: async () => ({ data: { hash: "h1", markdown: "" }, notModified: false }),
+      fetchSkillInjectionConditional: async () => ({ data: { skills: [], targets: [] }, notModified: false }),
+      reportProfileInjection: async () => {},
+      reportGuardStatus: async () => {},
+      reportSkillInjection: async () => {},
+    };
+    internals.applyBlueprintSwitch = async () => {};
+    internals.syncMcpRegistration = async (_ingest, add) => {
+      recordedAdds.push(add);
+    };
+    return daemon;
+  };
+
+  await makeDaemon([]).syncProfileAndSkills(1_700_000_000_000);
+  await makeDaemon(["claude_code", "codex"]).syncProfileAndSkills(1_700_000_000_000);
+  await makeDaemon(["claude_code", "cursor"]).syncProfileAndSkills(1_700_000_000_000);
+
+  expect(recordedAdds).toEqual([
+    [],
+    ["claude_code", "codex", "claude_desktop", "gemini_cli", "cursor"],
+    ["claude_code", "claude_desktop", "gemini_cli", "cursor"],
+  ]);
 });

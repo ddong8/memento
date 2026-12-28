@@ -32,6 +32,7 @@ import { installRoutes } from "./routes/install";
 import { learningRoutes } from "./routes/learning";
 import { lifeRoutes } from "./routes/life";
 import { llmRoutes } from "./routes/llm";
+import { mcpOauthRoutes } from "./routes/mcp-oauth";
 import { mediaRoutes } from "./routes/media";
 import { memoryRoutes } from "./routes/memory";
 import { metricsRoutes } from "./routes/metrics";
@@ -45,6 +46,7 @@ import { profileRoutes } from "./routes/profile";
 import { projectRoutes } from "./routes/projects";
 import { quotaRoutes } from "./routes/quotas";
 import { relayRoutes } from "./routes/relay";
+import { createRemoteMcpRoutes } from "./routes/remote-mcp";
 import { scheduledTaskRoutes } from "./routes/scheduled-tasks";
 import { scimRoutes } from "./routes/scim";
 import { searchRoutes } from "./routes/search";
@@ -78,6 +80,12 @@ export function skipStreamMiddleware(path: string): boolean {
     path.includes("/files/stream") ||
     path.startsWith("/api/preview/t/") ||
     path.startsWith("/api/relay/t/") ||
+    path === "/mcp" ||
+    path.startsWith("/mcp/") ||
+    path === "/.well-known" ||
+    path.startsWith("/.well-known/") ||
+    path === "/oauth" ||
+    path.startsWith("/oauth/") ||
     path === "/api/studio/assets" ||
     (path.startsWith("/api/studio/tasks/") && path.endsWith("/video")) ||
     (path.startsWith("/api/studio/episodes/") && (path.endsWith("/latest-video") || path.endsWith("/bundle.zip")))
@@ -112,7 +120,25 @@ function isServerOwnedPath(path: string): boolean {
     path === "/agent/quotas" ||
     path.startsWith("/agent/quotas/") ||
     path === "/quotas" ||
-    path.startsWith("/quotas/")
+    path.startsWith("/quotas/") ||
+    path === "/mcp" ||
+    path.startsWith("/mcp/") ||
+    path === "/.well-known" ||
+    path.startsWith("/.well-known/") ||
+    path === "/oauth" ||
+    path.startsWith("/oauth/")
+  );
+}
+
+function isPublicMcpCorsPath(path: string): boolean {
+  return (
+    path === "/mcp" ||
+    path.startsWith("/mcp/") ||
+    path === "/.well-known/oauth-protected-resource" ||
+    path === "/.well-known/oauth-protected-resource/mcp" ||
+    path === "/.well-known/oauth-authorization-server" ||
+    path === "/oauth/register" ||
+    path === "/oauth/token"
   );
 }
 
@@ -274,31 +300,32 @@ export function createApp(deps: Deps) {
       c.header("x-frame-options", "SAMEORIGIN");
     }
   });
-  app.use(
-    "*",
-    cors({
-      origin: (origin, c) => {
-        if (!origin) return null;
-        if (originRe.test(origin)) return origin;
-        const reqHost = c.req.header("host")?.trim();
-        if (reqHost) {
-          try {
-            const u = new URL(origin);
-            if ((u.protocol === "http:" || u.protocol === "https:") && u.host.toLowerCase() === reqHost.toLowerCase()) {
-              return origin;
-            }
-          } catch (diagErr) {
-            logServerDiagIfUnexpected("app.origin.L241", diagErr);
+  const appCors = cors({
+    origin: (origin, c) => {
+      if (!origin) return null;
+      if (originRe.test(origin)) return origin;
+      const reqHost = c.req.header("host")?.trim();
+      if (reqHost) {
+        try {
+          const u = new URL(origin);
+          if ((u.protocol === "http:" || u.protocol === "https:") && u.host.toLowerCase() === reqHost.toLowerCase()) {
+            return origin;
           }
+        } catch (diagErr) {
+          logServerDiagIfUnexpected("app.origin.L241", diagErr);
         }
-        return null;
-      },
-      credentials: true,
-      allowMethods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-      allowHeaders: [],
-      maxAge: 600,
-    }),
-  );
+      }
+      return null;
+    },
+    credentials: true,
+    allowMethods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowHeaders: [],
+    maxAge: 600,
+  });
+  app.use("*", (c, next) => {
+    if (isPublicMcpCorsPath(c.req.path)) return next();
+    return appCors(c, next);
+  });
   // Collectors gzip what they upload: inflated here so every route reads plain JSON
   app.use("*", gzipRequest());
   app.use("*", async (c, next) => {
@@ -325,6 +352,8 @@ export function createApp(deps: Deps) {
   });
   app.route("/", healthRoutes);
   app.route("/", installRoutes);
+  app.route("/", mcpOauthRoutes);
+  app.route("/mcp", createRemoteMcpRoutes(async (input, init) => app.fetch(new Request(input, init))));
   app.route("/api/auth/oidc", ssoRoutes);
   app.route("/api/auth", authRoutes);
   app.route("/api/scim/v2", scimRoutes);

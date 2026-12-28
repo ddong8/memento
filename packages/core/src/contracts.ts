@@ -775,3 +775,60 @@ export function extractApiErrorMessage(input: unknown, fallback = "Request faile
   }
   return fallback;
 }
+
+/** Normalized external AI desktop/web client identifiers for chat archiving & export import. */
+export const EXTERNAL_CHAT_SOURCES = [
+  "claude_desktop",
+  "claude_web",
+  "gemini_app",
+  "gemini",
+  "chatgpt",
+  "other",
+] as const;
+export type ExternalChatSource = (typeof EXTERNAL_CHAT_SOURCES)[number];
+
+export interface ArchivedChatMessage {
+  role: "user" | "assistant" | "system";
+  content: string;
+  timestamp?: string;
+}
+
+export interface ChatArchiveRequest {
+  title: string;
+  source?: ExternalChatSource | string;
+  summary?: string;
+  messages?: ArchivedChatMessage[];
+  external_id?: string;
+  project?: string;
+  happened_at?: string;
+}
+
+export interface ChatArchiveResponse {
+  ok: true;
+  document_id: string;
+  tool_id: string;
+  relative_path: string;
+  message_count: number;
+  updated: boolean;
+  memory_saved: boolean;
+}
+
+export interface ChatImportResponse {
+  ok: true;
+  detected_source: ExternalChatSource;
+  tool_id: string;
+  imported: number;
+  updated: number;
+  skipped: number;
+  messages: number;
+  warnings: string[];
+}
+
+export interface McpTokenResponse {
+  access_token: string;
+  token_type: "Bearer";
+  scope: "mcp:memory" | "mcp:full";
+  expires_in: number;
+  expires_at: number;
+  mcp_url: string;
+}

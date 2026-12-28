@@ -51,16 +51,16 @@ describe("MCP toolset gating (MEMENTO_MCP_TOOLSETS / MEMENTO_MCP_DISABLE_TOOLSET
     vi.restoreAllMocks();
   });
 
-  it("partitions all 28 tools into 6 disjoint logical toolsets and defaults to all enabled", async () => {
+  it("partitions all 29 tools into 6 disjoint logical toolsets and defaults to all enabled", async () => {
     const allGrouped = ALL_TOOLSETS.flatMap((g) => [...TOOL_GROUPS[g]]);
     expect(new Set(allGrouped).size).toBe(allGrouped.length);
-    expect(allGrouped).toHaveLength(28);
+    expect(allGrouped).toHaveLength(29);
 
     const { client } = await connect(new RemoteClient("http://m", "ct-1", undefined, stubFetch({})));
     const listed = (await client.listTools()).tools;
     expect(listed.map((t) => t.name).sort()).toEqual([...allGrouped].sort());
-    // Trimmed tool descriptions keep base payload compact even with strict schemas
-    expect(JSON.stringify(listed).length).toBeLessThan(18_000);
+    // Trimmed tool descriptions keep base payload compact even with strict schemas (29 tools)
+    expect(JSON.stringify(listed).length).toBeLessThan(19_500);
   });
 
   it("filters registered tools via MEMENTO_MCP_TOOLSETS and MEMENTO_MCP_DISABLE_TOOLSETS", async () => {

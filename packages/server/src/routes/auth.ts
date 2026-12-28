@@ -4,6 +4,7 @@ import { createHash, createHmac, randomBytes, randomInt, randomUUID } from "node
 
 import {
   isScopedMediaTokenScope,
+  type McpTokenResponse,
   type MediaTicketPayload,
   type RefreshTokenPayload,
   type ScopedMediaTokenScope,
@@ -35,6 +36,7 @@ import { HttpError, jsonBody, parseOptionalJsonObject } from "../http";
 import { pgToIso } from "../pytime";
 import * as rateLimit from "../rate-limit";
 import { resolveEffectiveRegistrationMode } from "../services/system-settings";
+import { createMcpAccessToken, derivePublicOrigin, type McpScope } from "../services/mcp-oauth";
 import { requestOrigin, safeEqual } from "../utils/common";
 import { oidcEnabled, sanitizeNext } from "./sso";
 
@@ -508,6 +510,52 @@ authRoutes.post("/media-ticket", async (c) => {
     scope,
     expires_in: ttl,
     expires_at: nowSec + ttl,
+  };
+  return c.json(payload);
+});
+
+authRoutes.post("/mcp-token", async (c) => {
+  c.header("Cache-Control", "no-cache, no-store, must-revalidate");
+  const { settings, db } = c.var.deps;
+  const user = await currentUser(c);
+  if (user.status !== "active") throw new HttpError(403, "Account not active");
+
+  const body = await parseOptionalJsonObject(c);
+  let scope: McpScope = "mcp:full";
+  if (body && body.scope !== undefined && body.scope !== null && body.scope !== "") {
+    if (body.scope !== "mcp:memory" && body.scope !== "mcp:full") {
+      throw new HttpError(400, "Invalid MCP scope (expected mcp:memory or mcp:full)");
+    }
+    scope = body.scope;
+  }
+
+  let expiresDays = 90;
+  if (body && body.expires_days !== undefined && body.expires_days !== null) {
+    if (typeof body.expires_days !== "number" || !Number.isFinite(body.expires_days)) {
+      throw new HttpError(400, "expires_days must be a valid number");
+    }
+    expiresDays = Math.max(1, Math.min(365, Math.floor(body.expires_days)));
+  }
+
+  const origin = derivePublicOrigin(c);
+  const mcpUrl = `${origin}/mcp`;
+  const issued = await createMcpAccessToken(user, settings, {
+    scope,
+    resource: mcpUrl,
+    expiresInSeconds: expiresDays * 86400,
+  });
+
+  await record(db, user, "auth.mcp_token_create", auditRequest(c), {
+    detail: { scope, expires_days: expiresDays },
+  });
+
+  const payload: McpTokenResponse = {
+    access_token: issued.token,
+    token_type: "Bearer",
+    scope,
+    expires_in: issued.expiresIn,
+    expires_at: issued.expiresAt,
+    mcp_url: mcpUrl,
   };
   return c.json(payload);
 });

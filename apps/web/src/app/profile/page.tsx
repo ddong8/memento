@@ -15,6 +15,8 @@ import { useSheetViewport } from "@/hooks/useSheetViewport";
 import { Btn, Chip, Glass, SectionLabel, GhostInput, Skeleton } from "@/components/aurora/primitives";
 import { Icon } from "@/components/aurora/Icon";
 import { openMobileConnect, useStandaloneMobileConnect } from "@/components/server/mobile-connect-trigger";
+import { RemoteMcpCard } from "@/components/collector/RemoteMcpCard";
+import { ChatExportImportCard } from "@/components/profile/ChatExportImportCard";
 
 function ProfileTabFallback() {
   return (
@@ -520,6 +522,12 @@ function AccountTab() {
 
       <SectionLabel>{t.notify.title}</SectionLabel>
       <NotifySettings />
+
+      <SectionLabel>{t.remoteMcp.sectionTitle}</SectionLabel>
+      <RemoteMcpCard style={{ marginBottom: 20 }} />
+
+      <SectionLabel>{t.chatImport.sectionTitle}</SectionLabel>
+      <ChatExportImportCard style={{ marginBottom: 20 }} />
 
       <SectionLabel>{t.profile.backup}</SectionLabel>
       <Glass padding={22} radius={20} style={{ marginBottom: 20 }}>

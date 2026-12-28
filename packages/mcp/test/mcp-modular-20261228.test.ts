@@ -201,7 +201,7 @@ describe("Round 13 MCP server modularization guard", () => {
     await expect(resolveDevice(remote, "win-old")).rejects.toThrow(/No device matches/);
   });
 
-  it("registers all 28 tools and all 6 resources (3 static + 3 templates) cleanly after modular split", async () => {
+  it("registers all 29 tools and all 6 resources (3 static + 3 templates) cleanly after modular split", async () => {
     const fakeFetch = (async () => new Response("{}", { status: 404 })) as typeof fetch;
     const server = serverFacade.createServer(new RemoteClient("http://m", "ct-1", undefined, fakeFetch));
     const [a, b] = InMemoryTransport.createLinkedPair();
@@ -211,7 +211,7 @@ describe("Round 13 MCP server modularization guard", () => {
     const toolNames = (await client.listTools()).tools.map((t) => t.name).sort();
     const expectedTools = serverFacade.ALL_TOOLSETS.flatMap((g) => [...serverFacade.TOOL_GROUPS[g]]).sort();
     expect(toolNames).toEqual(expectedTools);
-    expect(toolNames).toHaveLength(28);
+    expect(toolNames).toHaveLength(29);
 
     const staticResources = (await client.listResources()).resources.map((r) => r.uri).sort();
     expect(staticResources).toEqual(["memory://core", "memory://projects", "memory://resonance"]);

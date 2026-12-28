@@ -1204,3 +1204,42 @@ export interface RemoteDirectoryCreateResponse {
   created: boolean;
   error?: string;
 }
+
+export type McpTokenScope = "mcp:memory" | "mcp:full";
+
+export interface McpTokenResponse {
+  access_token: string;
+  token_type?: string;
+  scope?: string;
+  expires_in?: number;
+  expires_at?: string | null;
+  mcp_url?: string;
+  token?: string;
+}
+
+export interface ChatImportResponse {
+  ok?: boolean;
+  source?: string;
+  detected_source?: string;
+  tool_id?: string;
+  machine_id?: string;
+  imported?: number;
+  imported_conversations?: number;
+  conversations_imported?: number;
+  created?: number;
+  documents_created?: number;
+  updated?: number;
+  updated_conversations?: number;
+  conversations_updated?: number;
+  documents_updated?: number;
+  skipped?: number;
+  skipped_duplicates?: number;
+  conversations_skipped?: number;
+  documents_skipped?: number;
+  messages?: number;
+  imported_messages?: number;
+  messages_imported?: number;
+  total_messages?: number;
+  counts?: Record<string, number>;
+  warnings?: string[];
+}

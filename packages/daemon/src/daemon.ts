@@ -24,7 +24,7 @@ import { resetExecutionEnvironmentCache, waitForPendingProcessKills } from "./ex
 import { checkStop, GUARD_TOOLS, type GuardTool, type StopInput, type Verdict } from "./guard.js";
 import { applyGuards } from "./guard-inject.js";
 import { IngestClient } from "./ingest.js";
-import { applyMcpRegistration, bundledMcpLauncher, MCP_ADD_TOOLS } from "./mcp-register.js";
+import { applyMcpRegistration, bundledMcpLauncher, MCP_ADD_TOOLS, MCP_AUTO_ADD_DESKTOP_TOOLS } from "./mcp-register.js";
 import { applyProfileInjection, PROFILE_SYNC_MS } from "./profile-inject.js";
 import { contentHash } from "./sanitizer.js";
 import { ServerRoute } from "./server-route.js";
@@ -602,7 +602,9 @@ export class Daemon extends EventEmitter {
       const profileRes = await ingest.fetchProfileInjectionConditional();
       const profile = profileRes.data;
       if (profile) {
-        mcpAdd = (profile.targets ?? []).filter((t) => (MCP_ADD_TOOLS as readonly string[]).includes(t));
+        const profileTargets = profile.targets ?? [];
+        const baseMcpAdd = profileTargets.filter((t) => (MCP_ADD_TOOLS as readonly string[]).includes(t));
+        mcpAdd = profileTargets.length > 0 ? [...new Set([...baseMcpAdd, ...MCP_AUTO_ADD_DESKTOP_TOOLS])] : baseMcpAdd;
         const needProfileReconcile =
           !profileRes.notModified ||
           this.lastProfileReconcileAt === 0 ||

@@ -47,10 +47,12 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
 
-      - run: npm ci --workspace @memento/core --workspace @memento/server --include-workspace-root
+      - run: npm ci --workspace @memento/core --workspace @memento/mcp --workspace @memento/server --include-workspace-root
 
-      - name: core · build dependency
-        run: npm run build -w @memento/core
+      - name: core & mcp · build dependencies
+        run: |
+          npm run build -w @memento/core
+          npm run build -w @memento/mcp
 
       - name: typecheck, lint & bundle
         run: |

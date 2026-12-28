@@ -198,6 +198,93 @@ export function registerMemoryTools(server: McpServer, ctx: McpToolContext): voi
   );
 
   server.registerTool(
+    "memory_archive_chat",
+    {
+      description:
+        "Archive a conversation summary or full transcript from a desktop/web/mobile AI client (Claude Desktop, Gemini, ChatGPT, etc.) into Memento's permanent conversation archive (idempotent via external_id) and optionally save key takeaways into long-term memory.",
+      inputSchema: {
+        title: nonEmptyString(200).describe("Conversation title"),
+        source: z
+          .enum(["claude_desktop", "claude_web", "gemini_app", "gemini", "chatgpt", "other"])
+          .optional()
+          .describe("Source client (claude_desktop, claude_web, gemini_app, gemini, chatgpt, other)"),
+        summary: nonEmptyString(8000)
+          .optional()
+          .describe("Concise summary / key conclusions to archive and store in long-term memory"),
+        messages: z
+          .array(
+            z.object({
+              role: z.enum(["user", "assistant", "system"]),
+              content: nonEmptyString(40_000),
+              timestamp: nonEmptyString(64).optional(),
+            }),
+          )
+          .max(500)
+          .optional()
+          .describe("Optional ordered conversation messages to archive"),
+        external_id: nonEmptyString(200)
+          .optional()
+          .describe("Optional external conversation ID for idempotent updates without duplicates"),
+        project: nonEmptyString(200).optional().describe("Optional related project name"),
+        happened_at: nonEmptyString(64)
+          .optional()
+          .describe("Optional ISO date or timestamp when the conversation took place"),
+      },
+    },
+    async ({ title, source, summary, messages, external_id, project, happened_at }) => {
+      const hasSummary = Boolean(summary);
+      const hasMessages = Array.isArray(messages) && messages.length > 0;
+      if (!hasSummary && !hasMessages) {
+        return failed("Archive failed", "Provide at least summary or non-empty messages");
+      }
+      try {
+        const body: Record<string, unknown> = {
+          title,
+          ...(source ? { source } : {}),
+          ...(summary ? { summary } : {}),
+          ...(hasMessages ? { messages } : {}),
+          ...(external_id ? { external_id } : {}),
+          ...(project ? { project } : {}),
+          ...(happened_at ? { happened_at } : {}),
+        };
+        const res = await remote.post<Json>("/api/data/archive-chat", body);
+        const isUpdated =
+          res.updated === true ||
+          res.deduplicated === true ||
+          res.created === false ||
+          s(res.status).toLowerCase() === "updated" ||
+          s(res.action).toLowerCase() === "updated";
+        const docId = s(res.doc_id || res.document_id || res.id);
+        const sourceTool = s(res.tool_id || res.source || res.source_tool) || source || "other";
+        const rawMsgCount = res.message_count ?? res.messages_count ?? res.messages_saved;
+        const messageCount =
+          typeof rawMsgCount === "number" && Number.isFinite(rawMsgCount)
+            ? rawMsgCount
+            : hasMessages
+              ? messages.length
+              : 0;
+        const memorySaved =
+          res.memory_saved === true ||
+          res.observation_saved === true ||
+          Boolean(res.memory_id) ||
+          Boolean(res.observation_id) ||
+          (res.memory_saved !== false && res.observation_saved !== false && Boolean(res.entity_id));
+        const actionLabel = isUpdated ? "Updated archived conversation (deduplicated)" : "Archived conversation";
+        const resolvedTitle = s(res.title) || title;
+        const details: string[] = [];
+        if (docId) details.push(`Doc ID: \`${docId}\``);
+        details.push(`Source: ${sourceTool}`);
+        details.push(`Messages: ${messageCount}`);
+        details.push(`Long-term memory: ${memorySaved ? "saved" : "not saved"}`);
+        if (project) details.push(`Project: ${project}`);
+        return text(`${actionLabel}: ${resolvedTitle}\n${details.join(" · ")}`);
+      } catch (e) {
+        return failed("Archive failed", e);
+      }
+    },
+  );
+
+  server.registerTool(
     "memory_open",
     {
       description: "Read a document by ID with optional character pagination.",

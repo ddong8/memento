@@ -19,6 +19,10 @@ export const TOOL_DISPLAY_NAMES: Record<string, string> = {
   vscode: "VS Code",
   hermes: "Hermes",
   workspace: "本地项目",
+  claude_desktop: "Claude Desktop",
+  gemini_app: "Google Gemini",
+  chatgpt: "ChatGPT",
+  external_chat: "外部对话归档",
 };
 
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;

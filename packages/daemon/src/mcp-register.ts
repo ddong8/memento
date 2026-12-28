@@ -34,8 +34,10 @@ import { homeDir, mementoDir } from "./config.js";
  */
 
 export const MCP_SERVER_NAME = "memento-memory";
-/** Tools Memento can add the entry to (resident-profile targets). Cursor's entries are only repaired. */
+/** Tools Memento adds the entry to when selected as resident-profile targets. */
 export const MCP_ADD_TOOLS = ["claude_code", "codex", "antigravity"] as const;
+/** Installed desktop/editor clients without a separate resident-profile toggle; auto-registered when resident profile has any target. */
+export const MCP_AUTO_ADD_DESKTOP_TOOLS = ["claude_desktop", "gemini_cli", "cursor"] as const;
 const BACKUPS_KEPT = 5;
 
 export interface McpLauncher {
@@ -84,6 +86,8 @@ export interface McpTarget {
   toolHome: string;
   file: string;
   format: McpFormat;
+  /** Optional presence check (defaults to `() => existsSync(toolHome)`). Useful when `toolHome` is shared with other tools. */
+  detect?: () => boolean;
 }
 
 /**
@@ -101,22 +105,47 @@ export function antigravityMcpFile(geminiRoot: string): string {
   return join(config, "mcp_config.json");
 }
 
-export function defaultMcpTargets(home = homeDir(), env: NodeJS.ProcessEnv = process.env): Record<string, McpTarget> {
+export function defaultMcpTargets(
+  home = homeDir(),
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, McpTarget> {
   const claudeDir = env.CLAUDE_CONFIG_DIR;
   const codexHome = env.CODEX_HOME || join(home, ".codex");
   // Same choice as the resident profile (profile-inject.ts)
   let geminiRoot = join(home, ".gemini");
-  if (process.platform === "win32" && env.APPDATA && existsSync(join(env.APPDATA, ".gemini"))) geminiRoot = join(env.APPDATA, ".gemini");
+  if (platform === "win32" && env.APPDATA && existsSync(join(env.APPDATA, ".gemini"))) geminiRoot = join(env.APPDATA, ".gemini");
   // The app's data dir, or the CLI's when only agy is installed
   const agHome = [join(geminiRoot, "antigravity"), join(geminiRoot, "antigravity-cli")].find((d) => existsSync(d)) ?? join(geminiRoot, "antigravity");
+  const claudeDesktopHome =
+    platform === "darwin"
+      ? join(home, "Library", "Application Support", "Claude")
+      : platform === "win32"
+        ? join(env.APPDATA || join(home, "AppData", "Roaming"), "Claude")
+        : join(env.XDG_CONFIG_HOME || join(home, ".config"), "Claude");
   return {
     claude_code: {
       toolHome: claudeDir || join(home, ".claude"),
       file: claudeDir ? join(claudeDir, ".claude.json") : join(home, ".claude.json"),
       format: "claude",
     },
+    claude_desktop: {
+      toolHome: claudeDesktopHome,
+      file: join(claudeDesktopHome, "claude_desktop_config.json"),
+      format: "json",
+    },
     codex: { toolHome: codexHome, file: join(codexHome, "config.toml"), format: "codex" },
     antigravity: { toolHome: agHome, file: antigravityMcpFile(geminiRoot), format: "json" },
+    gemini_cli: {
+      toolHome: geminiRoot,
+      file: join(geminiRoot, "settings.json"),
+      format: "json",
+      detect: () =>
+        existsSync(join(geminiRoot, "settings.json")) ||
+        existsSync(join(geminiRoot, "oauth_creds.json")) ||
+        existsSync(join(geminiRoot, "google_accounts.json")) ||
+        existsSync(join(geminiRoot, "tmp")),
+    },
     cursor: { toolHome: join(home, ".cursor"), file: join(home, ".cursor", "mcp.json"), format: "json" },
   };
 }
@@ -594,7 +623,8 @@ export async function applyMcpRegistration(o: ApplyMcpOptions): Promise<Record<s
   for (const [tool, t] of Object.entries(targets)) {
     const add = o.add.includes(tool);
     try {
-      if (!existsSync(t.toolHome)) {
+      const detected = t.detect ? t.detect() : existsSync(t.toolHome);
+      if (!detected) {
         if (add) results[tool] = "absent";
         continue;
       }

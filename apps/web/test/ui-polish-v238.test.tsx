@@ -246,10 +246,10 @@ describe("v1.0.238 UI, UX & Palette Polish", () => {
     expect(sendBtn!.className).toContain("rounded-full");
     expect(sendBtn!.textContent?.trim()).toBe("");
 
-    // Desktop model label displays readable "Neon XHigh" instead of raw overflowing string
-    const desktopModel = host.querySelector(".hidden.sm\\:inline");
+    // Summary bar leads with device chip ("Mac mini") and readable model label ("Neon XHigh")
+    const deviceChip = host.querySelector('[data-testid="ask-device-chip"]');
+    expect(deviceChip?.textContent).toBe("Mac mini");
     expect(host.textContent).toContain("Neon XHigh");
-    expect(desktopModel).not.toBeNull();
   });
 
   it("uses document/media-aware action copy, collapses transient logs cleanly, and avoids duplicate filename headers in plain-text preview", async () => {

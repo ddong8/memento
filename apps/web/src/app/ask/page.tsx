@@ -1021,6 +1021,7 @@ function AskPageContent() {
           executionMode={executionMode}
           selectedDevice={selectedDevice}
           currentDev={cascade.currentDev}
+          devices={selection.devices}
           isCurrentDevOnline={cascade.isCurrentDevOnline}
           selectedProjectId={selection.selectedProjectId}
           selectedProjectTitle={selection.selectedProjectTitle}
@@ -1057,6 +1058,7 @@ function AskPageContent() {
       executionMode,
       selectedDevice,
       cascade.currentDev,
+      selection.devices,
       cascade.isCurrentDevOnline,
       selection.selectedProjectId,
       selection.selectedProjectTitle,

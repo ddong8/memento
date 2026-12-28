@@ -263,11 +263,11 @@
 - 测试: `packages/server/test/p4.test.ts#handles warmup, capabilities, runs, followups, ensure-by-session, ETag 304, patch, handoff & delete`
 
 ### R-QUOTA-PER-MODEL 额度按当前对话用的模型显示
-- 来源: 用户 2026-11-14「额度能根据当前会话使用的模型显示吗，有的会话，像antigravity 里的多个模型额度是不一样的」
-- 代码: `apps/web/src/lib/ask/model-limits.ts#modelQuotaOf`, `apps/web/src/app/ask/page.tsx#quotaModelId`, `apps/web/src/components/quota/AgentQuotaPopover.tsx#AgentQuotaPopover`
-- 测试: `apps/web/test/model-limits.test.ts#gives the quota of the model a conversation runs on, not the default model's`
-- 说明: 输入框上方收起的配置栏里，点智能体胶囊（如「Claude Code 94%」）打开额度详情，点栏的其它地方才展开配置；3b1f1013 曾去掉胶囊的点击，导致点它弹出配置表单（用户 2026-11-16 截图反馈）。
-- 要求: `modelQuotaOf(quotasData` @ `apps/web/src/app/ask/page.tsx`; `/onClick=\{\(e\) => \{ if \(isAgentMode\) \{ e\.stopPropagation\(\)[^}]*setQuotaOpen\(true\)/` @ `apps/web/src/components/ask/AskConfigSummaryBar.tsx`
+- 来源: 用户 2026-11-14「额度能根据当前会话使用的模型显示吗，有的会话，像antigravity 里的多个模型额度是不一样的」；用户 2026-12-28 截图反馈「这两个有点重复，下面这个改成所在设备是不是更好一些」
+- 代码: `apps/web/src/lib/ask/model-limits.ts#modelQuotaOf`, `apps/web/src/app/ask/page.tsx#quotaModelId`, `apps/web/src/components/ask/AskTopBar.tsx#AskTopBar`, `apps/web/src/components/ask/AskConfigSummaryBar.tsx#AskConfigSummaryBar`, `apps/web/src/components/quota/AgentQuotaPopover.tsx#AgentQuotaPopover`
+- 测试: `apps/web/test/model-limits.test.ts#gives the quota of the model a conversation runs on, not the default model's`, `apps/web/test/ask-config-summary-bar.test.tsx#leads with the device chip instead of duplicating the top-bar agent icon and formats Mac names cleanly`
+- 说明: 顶栏常驻当前智能体图标与按当前模型计算的额度徽标（手机端与桌面端均唯一展示于顶栏，点击打开额度详情）；底部输入框收起的配置摘要条不再重复展示智能体图标，首位直接展示所在设备胶囊（含在线状态与智能缩略设备名），点击摘要条展开完整配置面板。
+- 要求: `modelQuotaOf(quotasData` @ `apps/web/src/app/ask/page.tsx`; `onClick={() => onOpenQuota()}` @ `apps/web/src/components/ask/AskTopBar.tsx`; `data-testid="ask-device-chip"` @ `apps/web/src/components/ask/AskConfigSummaryBar.tsx`
 
 ### R-QUOTA-AGY-GROUPS Antigravity 每个模型都显示额度，并显示各组的周额度和 5 小时额度
 - 来源: 用户 2026-11-19「为什么antigravity的有些模型额度没显示，而且没有周额度使用量呢」（vps3 截图：Gemini 4 Neon/Argon 显示「额度未公开」）
@@ -1098,7 +1098,7 @@
 | `R-WS-EXEC-REMIND` | 远程智能体在代码所在设备上的命令默认不拦截，有风险的推送提醒 | 5/5 | 1/1 | 2/2 | ✅ |
 | `R-PROJECT-EXCLUDE` | 测试用的项目可以不采集，已采集的数据和从中学到的东西一并清掉 | 8/8 | 2/2 | 3/3 | ✅ |
 | `R-RUN-OUTLIVES-PAGE` | 运行不因页面关闭、切后台、发版而中断 | 2/2 | 1/1 | — | ✅ |
-| `R-QUOTA-PER-MODEL` | 额度按当前对话用的模型显示 | 3/3 | 1/1 | 2/2 | ✅ |
+| `R-QUOTA-PER-MODEL` | 额度按当前对话用的模型显示 | 5/5 | 2/2 | 3/3 | ✅ |
 | `R-QUOTA-AGY-GROUPS` | Antigravity 每个模型都显示额度，并显示各组的周额度和 5 小时额度 | 4/4 | 2/2 | 2/2 | ✅ |
 | `R-QUOTA-PANEL-TRUE` | 实时额度面板如实反映各设备上智能体的真实状态，不显示错误状态 | 13/13 | 10/10 | 7/7 | ✅ |
 | `R-MODEL-SWITCH` | 某个模型额度用完，能换同一工具的其它模型，三个工具都要支持 | 4/4 | 3/3 | — | ✅ |

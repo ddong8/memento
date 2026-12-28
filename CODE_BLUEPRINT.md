@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `047f0c79` · Updated: `2026-12-27`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `b100fa27` · Updated: `2026-12-28`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 408 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 457 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `6e240ce8` (2026-12-28): fix(server): 后台任务调度与掉线告警服务直读实时设备心跳不走 15 秒列表缓存
+- 最近改动 (Latest): `b100fa27` (2026-12-28): deploy(filmkit): bump image to v5.13.0
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-ASK`, `F-FOLLOWUP`, `R-AGY-WORKDIR`, `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-BIZ-AUTO`, `R-ENT-ADMIN-SCOPE`, `R-ENT-DEVICE-POLICY`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -761,7 +761,7 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (22 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (23 commits)
 - [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (9 commits)
 - [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (8 commits)
 - [`apps/mobile/src/app/index.tsx`](apps/mobile/src/app/index.tsx) (7 commits)
@@ -793,12 +793,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `b100fa27` (2026-12-28): deploy(filmkit): bump image to v5.13.0
 - `6e240ce8` (2026-12-28): fix(server): 后台任务调度与掉线告警服务直读实时设备心跳不走 15 秒列表缓存
 - `0ae7905f` (2026-12-28): perf(server,daemon,mcp,web,desktop): 项目会话与设备热查询减压、Windows 测试清理加固与六大核心文件模块化拆瘦 (v1.0.274)
 - `c360eae0` (2026-12-27): chore(filmkit): upgrade studio image to v5.12.1 (H3 realism/motion LoRAs & title dedup)
 - `fa22826c` (2026-12-27): test(server): 将 p1-batch2 日报测试日期改为相对昨天以消除 30 天滚动窗口边界失效
 - `fb189127` (2026-12-27): feat(mobile,web): 优化移动端前后台切换体验并彻底修复流式输出自动跟滚 (v1.0.273)
-- `eefea035` (2026-12-27): deploy(filmkit): upgrade filmkit studio & theater to v5.12.0
 
 ## 10. Key Environment Variables & Configuration
 

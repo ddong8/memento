@@ -311,7 +311,7 @@ describe("v1.0.236 /ask Workbench Commercial Craft", () => {
     expect(composerHtml).not.toContain("语音输入");
     expect(composerHtml).not.toContain("Voice input");
 
-    // 2) AskConfigSummaryBar omits duplicate quota badge while keeping click-to-open-quota handler
+    // 2) AskConfigSummaryBar leads with the active device pill and omits duplicate agent/quota badges
     const setQuotaOpen = vi.fn();
     const summaryProps: AskConfigSummaryBarProps = {
       t: zhCN as AskConfigSummaryBarProps["t"],
@@ -343,7 +343,9 @@ describe("v1.0.236 /ask Workbench Commercial Craft", () => {
       setQuotaOpen,
     };
     const summaryHtml = renderToString(React.createElement(AskConfigSummaryBar, summaryProps));
-    expect(summaryHtml).toContain("Claude Code");
+    expect(summaryHtml).toContain("Mac mini");
+    expect(summaryHtml).toContain('data-testid="ask-device-chip"');
+    expect(summaryHtml).not.toContain("Claude Code");
     expect(summaryHtml).not.toContain("78%");
 
     // 3) SessionResumeBanner uses 25dvh in rendered style

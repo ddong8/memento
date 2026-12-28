@@ -2198,6 +2198,7 @@ html[data-theme="dark"] .workspace-mark-emblem::after {
 
   .workspace-nav a { min-height: 44px; }
   .ask-topbar-inner .memento-touch-target { min-width: 38px; min-height: 38px; }
+  .ask-device-chip,
   .ask-mode-chip { min-height: 32px; }
   .ask-start { padding: 10px 4px 20px; }
   .ask-footer-card button[aria-pressed] { min-height: 38px; }

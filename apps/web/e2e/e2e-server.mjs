@@ -17,6 +17,7 @@ import { cpSync, existsSync, mkdirSync } from "node:fs";
 import http from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { deflateSync } from "node:zlib";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const webRoot = dirname(__dirname);
@@ -171,22 +172,54 @@ const WORKBENCH_CONV_TURNS = [
   },
 ];
 
-const MULTI_IMAGE_SVG_1 =
-  "data:image/svg+xml;charset=utf-8," +
-  encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844" viewBox="0 0 390 844"><rect width="390" height="844" fill="#F2F2F7"/><rect x="24" y="48" width="342" height="748" rx="28" fill="#FFFFFF" stroke="#D1D1D6" stroke-width="2"/><text x="195" y="422" text-anchor="middle" font-size="28" fill="#1D1D1F">SHOT 1</text></svg>',
-  );
-const MULTI_IMAGE_SVG_2 =
-  "data:image/svg+xml;charset=utf-8," +
-  encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844" viewBox="0 0 390 844"><rect width="390" height="844" fill="#E5E5EA"/><rect x="24" y="48" width="342" height="748" rx="28" fill="#FFFFFF" stroke="#007AFF" stroke-width="2"/><text x="195" y="422" text-anchor="middle" font-size="28" fill="#1D1D1F">SHOT 2</text></svg>',
-  );
+function pngCrc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i += 1) {
+    c ^= buf[i];
+    for (let k = 0; k < 8; k += 1) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function makePngChunk(type, data) {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
+  const tag = Buffer.from(type, "ascii");
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(pngCrc32(Buffer.concat([tag, data])), 0);
+  return Buffer.concat([len, tag, data, crc]);
+}
+
+function makeSolidPngDataUrl(width, height, r, g, b) {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2; // 8-bit RGB
+  const row = Buffer.alloc(1 + width * 3);
+  for (let x = 0; x < width; x += 1) {
+    row[1 + x * 3] = r;
+    row[2 + x * 3] = g;
+    row[3 + x * 3] = b;
+  }
+  const raw = Buffer.concat(Array.from({ length: height }, () => row));
+  const png = Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    makePngChunk("IHDR", ihdr),
+    makePngChunk("IDAT", deflateSync(raw)),
+    makePngChunk("IEND", Buffer.alloc(0)),
+  ]);
+  return `data:image/png;base64,${png.toString("base64")}`;
+}
+
+const MULTI_IMAGE_PNG_1 = makeSolidPngDataUrl(390, 844, 0xf2, 0xf2, 0xf7);
+const MULTI_IMAGE_PNG_2 = makeSolidPngDataUrl(390, 844, 0xe5, 0xe5, 0xea);
 const MULTI_IMAGE_CONV_ID = "conv-e2e-multi-image";
 const MULTI_IMAGE_CONV_TURNS = [
   {
     role: "user",
     content: "检查多图放大在触控手机屏上是否严格居中",
-    images: [MULTI_IMAGE_SVG_1, MULTI_IMAGE_SVG_2],
+    images: [MULTI_IMAGE_PNG_1, MULTI_IMAGE_PNG_2],
     created_at: "2026-12-19T14:10:00.000Z",
   },
   {

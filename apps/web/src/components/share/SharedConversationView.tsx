@@ -518,7 +518,6 @@ const ConversationEditorialBlock = memo(function ConversationEditorialBlock({
               <div
                 key={idx}
                 id={anchorId}
-                style={{ contentVisibility: "auto", containIntrinsicSize: "auto 200px" }}
                 className="memento-share-prompt scroll-mt-20 rounded-2xl bg-[var(--aurora-bg-grouped)] border border-[var(--aurora-border)] shadow-[var(--aurora-rim-top)] px-4 sm:px-5 py-3.5 sm:py-4 min-w-0"
               >
                 <div className="flex items-center justify-between gap-2 mb-2">
@@ -561,7 +560,6 @@ const ConversationEditorialBlock = memo(function ConversationEditorialBlock({
             <div
               key={idx}
               id={anchorId}
-              style={{ contentVisibility: "auto", containIntrinsicSize: "auto 280px" }}
               className="scroll-mt-20 pb-7 border-b border-[var(--aurora-border)]/70 last:border-b-0 last:pb-0 min-w-0"
             >
               <div className="flex items-center justify-between gap-2 mb-3">

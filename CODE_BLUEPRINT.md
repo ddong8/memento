@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `b100fa27` · Updated: `2026-12-28`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `dda4f74c` · Updated: `2026-12-28`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,11 +13,11 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 408 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 457 个测试文件
+- 规模 (Scale): 9 个子系统 · 47 组 API 路由 / 408 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 458 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `b100fa27` (2026-12-28): deploy(filmkit): bump image to v5.13.0
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-ASK`, `F-FOLLOWUP`, `R-AGY-WORKDIR`, `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-BIZ-AUTO`, `R-ENT-ADMIN-SCOPE`, `R-ENT-DEVICE-POLICY`
+- 最近改动 (Latest): `aab911b7` (2026-12-28): feat(web): 底部输入栏以所在设备胶囊替代重复智能体图标并智能缩略设备名 (v1.0.275)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-QUOTA-PER-MODEL`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-LATEX-MATH`, `R-ASK-ESC-NO-STOP`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -748,7 +748,7 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 155 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 156 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
 | packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 133 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
 | packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 105 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 24 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server-modular-20261228.test.ts`, `embedded-server.test.ts` |
@@ -762,15 +762,15 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (23 commits)
-- [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (9 commits)
+- [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (8 commits)
 - [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (8 commits)
 - [`apps/mobile/src/app/index.tsx`](apps/mobile/src/app/index.tsx) (7 commits)
-- [`apps/mobile/test/injected-helpers.test.ts`](apps/mobile/test/injected-helpers.test.ts) (7 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (7 commits)
 - [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (7 commits)
 - [`apps/desktop/src/main.ts`](apps/desktop/src/main.ts) (6 commits)
-- [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (6 commits)
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (6 commits)
-- [`apps/web/src/components/layout/AuthenticatedAppShell.tsx`](apps/web/src/components/layout/AuthenticatedAppShell.tsx) (5 commits)
+- [`apps/mobile/test/injected-helpers.test.ts`](apps/mobile/test/injected-helpers.test.ts) (6 commits)
+- [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (5 commits)
+- [`apps/web/src/components/share/SharedConversationView.tsx`](apps/web/src/components/share/SharedConversationView.tsx) (5 commits)
 
 ## 8. Development & Verification Commands
 
@@ -793,12 +793,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `aab911b7` (2026-12-28): feat(web): 底部输入栏以所在设备胶囊替代重复智能体图标并智能缩略设备名 (v1.0.275)
 - `b100fa27` (2026-12-28): deploy(filmkit): bump image to v5.13.0
 - `6e240ce8` (2026-12-28): fix(server): 后台任务调度与掉线告警服务直读实时设备心跳不走 15 秒列表缓存
 - `0ae7905f` (2026-12-28): perf(server,daemon,mcp,web,desktop): 项目会话与设备热查询减压、Windows 测试清理加固与六大核心文件模块化拆瘦 (v1.0.274)
 - `c360eae0` (2026-12-27): chore(filmkit): upgrade studio image to v5.12.1 (H3 realism/motion LoRAs & title dedup)
 - `fa22826c` (2026-12-27): test(server): 将 p1-batch2 日报测试日期改为相对昨天以消除 30 天滚动窗口边界失效
-- `fb189127` (2026-12-27): feat(mobile,web): 优化移动端前后台切换体验并彻底修复流式输出自动跟滚 (v1.0.273)
 
 ## 10. Key Environment Variables & Configuration
 
@@ -821,7 +821,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
-- `0ae7905f` perf(server,daemon,mcp,web,desktop): 项目会话与设备热查询减压、Windows 测试清理加固与六大核心文件模块化拆瘦 (v1 → `F-ASK`, `F-FOLLOWUP`, `R-AGY-WORKDIR`, `R-AGY-APP-CSRF`, `R-TRACK-BACKGROUND`, `R-BIZ-AUTO`, `R-ENT-ADMIN-SCOPE`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-QUOTA-PANEL-TRUE`, `R-SESSION-TIMELINE`, `R-TITLE-CONSISTENT`, `R-SHOW-TIMES`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-EXEC-KEY-PER-SERVER`, `R-STOPPED-RUN-KEEPS-REPLY`, `R-SESSION-HISTORY`, `R-INJECTED-NOT-USER`, `R-CODE-BLUEPRINT-NAME`, `R-ALL-TYPESCRIPT`, `R-THINKING-FULL`, `R-ASK-ANY-ATTACHMENT`, `R-LATEX-MATH`, `R-SESSION-PREVIEW-WHOLE`, `R-DAEMON-EVENT-PATH-MCP`, `R-WIN-NO-CONSOLE-FLASH`, `R-STREAM-REPLAY-ANCHOR`, `R-BUSINESS-CHECKED`, `S-RUN-STATE`, `S-QUOTA`, `S-CONV-TITLE`
+- `aab911b7` feat(web): 底部输入栏以所在设备胶囊替代重复智能体图标并智能缩略设备名 (v1.0.275) → `R-QUOTA-PER-MODEL`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-LATEX-MATH`, `R-ASK-ESC-NO-STOP`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

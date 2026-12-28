@@ -50,9 +50,9 @@ export interface AskTurnRowProps {
   /** The question this reply answers (the turn before it, when that is the user's) */
   prevUser?: Turn;
   isLast: boolean;
-  /** Among the last three: drawn always; earlier rows let the browser skip off-screen layout */
+  /** Reserved for callers tracking tail turns (deliberately avoids CSS DisplayLock containment that triggers Blink @container crashes). */
   isNearEnd: boolean;
-  /** True when parent list virtualization is active (omits redundant content-visibility: auto). */
+  /** True when parent list virtualization is active. */
   virtualized?: boolean;
   streaming: boolean;
   isReconnecting: boolean;
@@ -72,8 +72,6 @@ export const AskTurnRow = memo(function AskTurnRow({
   index,
   prevUser,
   isLast,
-  isNearEnd,
-  virtualized = false,
   streaming,
   isReconnecting,
   selectMode,
@@ -88,7 +86,6 @@ export const AskTurnRow = memo(function AskTurnRow({
   return (
     <div
       className={selectMode ? "flex items-start gap-2.5 my-1.5 transition-colors group/turn-row" : ""}
-      style={!isNearEnd && !virtualized ? { contentVisibility: "auto", containIntrinsicSize: "0 140px" } : undefined}
     >
       {selectMode && (
         <div

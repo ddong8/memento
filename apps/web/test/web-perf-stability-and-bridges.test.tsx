@@ -592,7 +592,7 @@ describe("P2: Theme deduplication, shared ResizeObserver, and visibility-aware p
   it("uses single shared ResizeObserver in AskMessageList and visibility-aware polling in AdminMetricsPanel & CollectorView", () => {
     const turnRowSrc = readSource("apps/web/src/components/ask/AskTurnRow.tsx");
     expect(turnRowSrc).not.toContain("ResizeObserver");
-    expect(turnRowSrc).toContain("!isNearEnd && !virtualized");
+    expect(turnRowSrc).not.toContain("contentVisibility");
 
     const msgListSrc = readSource("apps/web/src/components/ask/AskMessageList.tsx");
     expect(msgListSrc).toContain("sharedRowObserverRef");

@@ -408,7 +408,7 @@ export default function RouteKeepAlive({ children }: RouteKeepAliveProps) {
             style={{
               display: isCurrent ? "block" : "none",
               height: "100%",
-              contain: isCurrent ? "style" : "strict",
+              contain: "style",
               pointerEvents: isCurrent ? "auto" : "none",
             }}
           >

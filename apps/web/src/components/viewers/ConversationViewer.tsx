@@ -356,13 +356,7 @@ function ConversationViewerContent({
               </>
             ) : (
               messages.map((msg, idx) => (
-                <div
-                  key={`${msg.id}-${idx}`}
-                  style={{
-                    contentVisibility: "auto",
-                    containIntrinsicSize: msg.role === "user" ? "0 80px" : "0 160px",
-                  }}
-                >
+                <div key={`${msg.id}-${idx}`}>
                   <ChatBubble
                     msg={msg}
                     prevUserTimestamp={prevUserTimestamps[idx]}

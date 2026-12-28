@@ -493,13 +493,7 @@ function DailyConversationFlow({ dateStr, t, locale }: { dateStr: string; t: I18
               const toolId = raw?.tool_id || "";
               const showHeader = Boolean(convTitle && convTitle !== prevTitle);
               return (
-                <div
-                  key={idx}
-                  style={{
-                    contentVisibility: "auto",
-                    containIntrinsicSize: "0 80px",
-                  }}
-                >
+                <div key={idx}>
                   {showHeader && (
                     <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "12px 0" }}>
                       <div style={{ flex: 1, borderTop: "1px solid var(--aurora-border)" }} />

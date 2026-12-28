@@ -1771,16 +1771,12 @@ html[data-glass="off"] .memento-header-bar[data-grouped="1"] {
 
 .quota-badge-neutral { background: var(--aurora-chip); color: var(--aurora-fg2); border: 1px solid var(--aurora-border-strong); }
 
-/* Ask Assistant Bubble Footer (@container askbubble) */
-.ask-assistant-bubble-footer {
-  container-type: inline-size;
-  container-name: askbubble;
-}
+/* Ask Assistant Bubble Footer (driven by outer @container askpane to avoid per-bubble nested size containers) */
 .ask-bar-reply-prefix,
 .ask-bar-btn-text {
   display: inline;
 }
-@container askbubble (max-width: 640px) {
+@container askpane (max-width: 672px) {
   .ask-bar-reply-prefix,
   .ask-bar-btn-text {
     display: none;

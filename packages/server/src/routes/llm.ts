@@ -1,4 +1,6 @@
 // /api/profile/llm: user-level custom LLM, rerank & embedding configuration, presets, agent settings & connectivity test.
+import { createHash } from "node:crypto";
+
 import { and, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 
@@ -18,6 +20,7 @@ import { isRerankConfigured, markUserCustomRerank, rerankPassages, resolveRerank
 import { isStandaloneMode, safeFetch, SsrfBlockedError, summarizeUpstreamStatus } from "../services/safe-fetch";
 import { maskSecret, revealLlmSettings, sealLlmSettings } from "../services/secret-box";
 import { wsManager } from "../services/ws-manager";
+import { matchesEtag } from "../utils/common";
 import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
 import { enqueueCommand } from "./devices";
 
@@ -935,10 +938,21 @@ llmRoutes.delete("/gemini-cli", async (c) => {
 llmRoutes.get("/gemini-cli/runtime", async (c) => {
   const { settings } = c.var.deps;
   const user = await verifyCollectorToken(c);
+  const rawSettings = objRec(user.llmSettings);
+  const rawGc = objRec(rawSettings.gemini_cli);
+  const rawKey = typeof rawGc.api_key === "string" ? rawGc.api_key.trim() : "";
+  const rawUpdatedAt = rawKey && typeof rawGc.updated_at === "string" && rawGc.updated_at.trim() ? rawGc.updated_at.trim() : "";
+  const etag = `"${createHash("sha256")
+    .update(`gemini-cli-runtime:v1\0${rawUpdatedAt}\0${rawKey}`, "utf8")
+    .digest("hex")}"`;
+  if (matchesEtag(c.req.header("if-none-match"), etag)) {
+    return c.body(null, 304, { ETag: etag, "Cache-Control": "no-store" });
+  }
   const saved = revealLlmSettings((user.llmSettings as Record<string, unknown>) ?? {}, settings);
   const gc = objRec(saved.gemini_cli);
   const key = typeof gc.api_key === "string" ? gc.api_key.trim() : "";
   const updatedAt = typeof gc.updated_at === "string" && gc.updated_at.trim() ? gc.updated_at.trim() : null;
+  c.header("ETag", etag);
   c.header("Cache-Control", "no-store");
   return c.json({
     configured: Boolean(key),

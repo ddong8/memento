@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `23edff00` · Updated: `2026-12-28`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `87c82df4` · Updated: `2026-12-28`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -9,15 +9,15 @@
 
 > 先读这一节定位全局；要细节时按下表行号只读对应章节（Read 的 offset/limit，或 `sed -n 'A,Bp' CODE_BLUEPRINT.md`），不必整份读入。
 
-- 简介 (About): 给你的 AI 工具建个共享大脑与多模态工作台。跨设备、跨工具自动采集与统一操控 Claude Code、Antigravity、Codex、WorkBuddy、Gemini CLI、OpenCode、Kiro、Copilot CLI、Cursor 等 14+ AI 工具；
+- 简介 (About): 给你的 AI 工具建个共享大脑与多模态工作台。跨设备、跨工具自动采集与统一操控 Claude Code、Antigravity、Codex、WorkBuddy、Gemini CLI、OpenCode、Kiro、Copilot CLI、Cursor 等编程智能体，并通过 OAuth 2.1 远程 MCP 与官方导出导入打通 Claude Desktop、ChatGPT、Google Gemini 共…
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 49 组 API 路由 / 431 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 465 个测试文件
+- 规模 (Scale): 9 个子系统 · 49 组 API 路由 / 431 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 468 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `e1569150` (2026-12-28): feat(web): 升级官网 17+ 工具矩阵、远程 MCP 与官方导出导入卖点并更新脱敏高清截图
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEPLOY`
+- 最近改动 (Latest): `f5bf6fdd` (2026-12-28): style(web): 对齐官网工具矩阵卡片头部基线与手机端末行居中布局
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 134（✅ 134 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEPLOY`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -36,7 +36,7 @@
 
 ## 1. Project Overview & Tech Stack
 
-- **About**: 给你的 AI 工具建个共享大脑与多模态工作台。跨设备、跨工具自动采集与统一操控 Claude Code、Antigravity、Codex、WorkBuddy、Gemini CLI、OpenCode、Kiro、Copilot CLI、Cursor 等 14+ AI 工具；
+- **About**: 给你的 AI 工具建个共享大脑与多模态工作台。跨设备、跨工具自动采集与统一操控 Claude Code、Antigravity、Codex、WorkBuddy、Gemini CLI、OpenCode、Kiro、Copilot CLI、Cursor 等编程智能体，并通过 OAuth 2.1 远程 MCP 与官方导出导入打通 Claude Desktop、ChatGPT、Google Gemini 共…
 - **Project Type**: Monorepo (Workspaces)
 - **Core Languages**: TypeScript/JavaScript, Python, Shell / Bash
 - **Key Frameworks**: React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker, Kubernetes / Fleet
@@ -771,9 +771,9 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 158 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
-| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 136 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 106 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 159 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
+| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 137 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 107 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 24 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server-modular-20261228.test.ts`, `embedded-server.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 14 | `capstone-infra-release-20261225.test.ts`, `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts` |
 | apps/web/e2e (vitest / jest) | [`apps/web/e2e`](apps/web/e2e) | 9 | `ask-streaming-virtualization.spec.ts`, `auth-lifecycle.spec.ts`, `embedded-lifecycle.spec.ts`, `memory-and-quota.spec.ts`, `mobile-viewport-overflow.spec.ts` |
@@ -816,12 +816,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `f5bf6fdd` (2026-12-28): style(web): 对齐官网工具矩阵卡片头部基线与手机端末行居中布局
 - `e1569150` (2026-12-28): feat(web): 升级官网 17+ 工具矩阵、远程 MCP 与官方导出导入卖点并更新脱敏高清截图
 - `22493a85` (2026-12-28): chore(deps): bump the expo-sdk-minor-and-patch group across 1 directory with 4 updates (#78)
 - `308822e4` (2026-12-28): chore(deps): bump the production-minor-and-patch group across 1 directory with 2 updates (#79)
 - `89c94c00` (2026-12-28): chore(ci): bump softprops/action-gh-release (#77)
 - `faf09a49` (2026-12-28): feat(server,daemon,web): 远程 MCP 独立吊销与接入记录、大 ZIP 筛选解压预览、Gemini 密钥托管同步及模块瘦身拆分 (v1.0.279)
-- `8c7ecd88` (2026-12-28): feat(daemon,web): 补齐 Gemini CLI 无界面目录信任防卡死、鉴权诊断、模型发现与独立额度面板卡片 (v1.0.278)
 
 ## 10. Key Environment Variables & Configuration
 
@@ -839,7 +839,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 11. 业务蓝图核对 (Business Blueprint Check)
 
-- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 134（✅ 134 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 结论：✅ 没有失效或违规
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）

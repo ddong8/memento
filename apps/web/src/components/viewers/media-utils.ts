@@ -158,8 +158,11 @@ export function isLocalFilePath(url: string | null | undefined): boolean {
   if (decoded.startsWith("file://")) return true;
   // Windows absolute path: e.g. C:\... or C:/...
   if (/^[a-zA-Z]:[/\\]/.test(decoded)) return true;
-  // POSIX absolute path
+  // POSIX absolute path (never protocol-relative URLs like `//evil.example/x` or `/\evil.example/x`)
   if (decoded.startsWith("/")) {
+    if (decoded.startsWith("//") || decoded.startsWith("/\\")) {
+      return false;
+    }
     if (
       decoded.startsWith("/api/") ||
       decoded.startsWith("/p2p/") ||

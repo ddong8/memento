@@ -105,6 +105,18 @@ export interface GeminiCliRuntimeKeyPayload {
   updated_at?: string | null;
 }
 
+function normalizeGeminiCliRuntimeKeyPayload(body: unknown): GeminiCliRuntimeKeyPayload | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const raw = body as { configured?: unknown; api_key?: unknown; updated_at?: unknown };
+  const apiKey = typeof raw.api_key === "string" && raw.api_key.trim() ? raw.api_key.trim() : null;
+  const updatedAt = typeof raw.updated_at === "string" && raw.updated_at.trim() ? raw.updated_at.trim() : null;
+  return {
+    configured: Boolean(raw.configured && apiKey),
+    api_key: apiKey,
+    updated_at: updatedAt,
+  };
+}
+
 /** HTTP calls a device makes as itself (collector token + device id), not as the user. */
 export class IngestClient {
   private route: ServerRoute | undefined;
@@ -482,26 +494,19 @@ export class IngestClient {
   }
 
   /** Fetches the user's server-managed Gemini CLI API key for this device; null on 404 or network error. */
-  async fetchGeminiCliRuntimeKey(): Promise<GeminiCliRuntimeKeyPayload | null> {
-    try {
-      const res = await this.request("/api/profile/llm/gemini-cli/runtime");
-      if (!res.ok) return null;
-      const body = (await res.json()) as {
-        configured?: unknown;
-        api_key?: unknown;
-        updated_at?: unknown;
-      };
-      if (!body || typeof body !== "object") return null;
-      const apiKey = typeof body.api_key === "string" && body.api_key.trim() ? body.api_key.trim() : null;
-      const updatedAt = typeof body.updated_at === "string" && body.updated_at.trim() ? body.updated_at.trim() : null;
-      return {
-        configured: Boolean(body.configured && apiKey),
-        api_key: apiKey,
-        updated_at: updatedAt,
-      };
-    } catch {
-      return null;
-    }
+  async fetchGeminiCliRuntimeKey(options?: { force?: boolean }): Promise<GeminiCliRuntimeKeyPayload | null> {
+    return (await this.fetchGeminiCliRuntimeKeyConditional(options)).data;
+  }
+
+  /** Conditional Gemini CLI runtime key fetch exposing HTTP 304 `notModified` metadata. */
+  async fetchGeminiCliRuntimeKeyConditional(
+    options?: { force?: boolean },
+  ): Promise<ConditionalJsonResult<GeminiCliRuntimeKeyPayload>> {
+    const res = await this.getJsonConditional<unknown>("/api/profile/llm/gemini-cli/runtime", options);
+    return {
+      data: normalizeGeminiCliRuntimeKeyPayload(res.data),
+      notModified: res.notModified,
+    };
   }
 
   async reportSkillInjection(results: Record<string, string>): Promise<void> {
@@ -541,9 +546,9 @@ export class IngestClient {
     this.etagCache.set(path, { etag, value: cloneCachedJson(value) });
   }
 
-  async getJsonConditional<T>(path: string): Promise<ConditionalJsonResult<T>> {
+  async getJsonConditional<T>(path: string, options?: { force?: boolean }): Promise<ConditionalJsonResult<T>> {
     try {
-      const cached = this.etagCache.get(path);
+      const cached = options?.force ? undefined : this.etagCache.get(path);
       const res = await this.request(path, cached ? { headers: { "If-None-Match": cached.etag } } : undefined);
       if (res.status === 304) {
         if (!cached) return { data: null, notModified: true };

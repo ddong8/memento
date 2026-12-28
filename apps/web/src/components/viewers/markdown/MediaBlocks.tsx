@@ -19,7 +19,26 @@ import {
 } from "../media-utils";
 import { useMediaInspector, type MediaInspectorActions } from "../MediaInspectorContext";
 import { INLINE_VIDEO_ATTRS, appendIosFirstFrameHash, applyInlineVideoAttributes } from "@/lib/video-compat";
+import { hasControlChars, sanitizeSafeHref, sanitizeSafeMediaSrc } from "@/lib/safe-url";
 import { UNSAFE_MEDIA_PROTOCOL_RE, UNSAFE_URI_PROTOCOL_RE } from "./sanitize";
+
+function sanitizeMarkdownAnchorHref(raw: string): string {
+  const trimmed = (raw || "").trim();
+  if (!trimmed || hasControlChars(trimmed)) return "";
+  if (trimmed.startsWith("#")) return trimmed;
+  if (/^mailto:/i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === "mailto:") {
+        return `mailto:${parsed.href.slice("mailto:".length)}`;
+      }
+    } catch {
+      return "";
+    }
+    return "";
+  }
+  return sanitizeSafeHref(trimmed);
+}
 
 let videoPlayerChunkLoaded = false;
 const videoPlayerChunkListeners = new Set<() => void>();
@@ -61,6 +80,9 @@ export function LazyVideoPlayer({ src, title }: { src: string; title?: string })
   );
   const resolved = useMemo(() => resolveMediaUrl(src), [src]);
   const previewSrc = useMediaSource(loaded ? null : resolved.playUrl);
+  const safePreviewSrc = previewSrc
+    ? sanitizeSafeMediaSrc(appendIosFirstFrameHash(previewSrc), { allowDataAudioVideo: true })
+    : "";
 
   return (
     <>
@@ -69,7 +91,7 @@ export function LazyVideoPlayer({ src, title }: { src: string; title?: string })
         <div className="my-4 rounded-2xl border border-[var(--aurora-border-strong)] bg-black/90 overflow-hidden">
           <video
             ref={applyInlineVideoAttributes}
-            src={previewSrc ? appendIosFirstFrameHash(previewSrc) : undefined}
+            src={safePreviewSrc || undefined}
             aria-label={title}
             controls
             playsInline
@@ -187,18 +209,25 @@ export function renderMarkdownImage(
   ctx: MediaRenderContext,
   markVideoRendered: (cleanHref: string) => boolean,
 ) {
-  if (rawSrc && UNSAFE_MEDIA_PROTOCOL_RE.test(String(rawSrc))) return null;
+  if (rawSrc && (hasControlChars(String(rawSrc)) || UNSAFE_MEDIA_PROTOCOL_RE.test(String(rawSrc)))) return null;
   const src = rawSrc ? resolveRelativeLink(String(rawSrc), ctx.baseDir) : null;
-  if (!src || UNSAFE_MEDIA_PROTOCOL_RE.test(src)) return null;
-  const type = detectMediaType(src);
+  if (!src || hasControlChars(src) || src.startsWith("//") || src.startsWith("/\\") || UNSAFE_MEDIA_PROTOCOL_RE.test(src)) {
+    return null;
+  }
+  const safeSrc =
+    isLocalFilePath(src) || /^(?:\.\.?\/)*assets\//.test(src)
+      ? src
+      : sanitizeSafeMediaSrc(src, { allowDataImage: true, allowDataAudioVideo: true });
+  if (!safeSrc) return null;
+  const type = detectMediaType(safeSrc);
   if (type === "video") {
-    const cleanHref = safeDecodePath(src);
+    const cleanHref = safeDecodePath(safeSrc);
     const isDuplicate = markVideoRendered(cleanHref);
     if (ctx.inspectorActions || ctx.compactMedia || isDuplicate) {
-      const label = alt || getFilenameFromUrl(src);
+      const label = alt || getFilenameFromUrl(safeSrc);
       return (
         <VideoInspectorCard
-          href={src}
+          href={safeSrc}
           cleanHref={cleanHref}
           label={label}
           activeBadgeText={ctx.m.shownInRightViewport}
@@ -207,12 +236,12 @@ export function renderMarkdownImage(
         />
       );
     }
-    return <LazyVideoPlayer src={src} title={alt} />;
+    return <LazyVideoPlayer src={safeSrc} title={alt} />;
   }
   if (type === "audio") {
-    return <AudioPlayer src={src} title={alt} />;
+    return <AudioPlayer src={safeSrc} title={alt} />;
   }
-  return <ImagePreview src={src} alt={alt} className={ctx.compactText ? "my-1.5" : "my-2.5"} />;
+  return <ImagePreview src={safeSrc} alt={alt} className={ctx.compactText ? "my-1.5" : "my-2.5"} />;
 }
 
 export function renderMarkdownLink(
@@ -223,9 +252,16 @@ export function renderMarkdownLink(
   void _node;
   const { m, inspectorActions, baseDir, compactMedia } = ctx;
   // A relative link with nothing to resolve it against opens no file: plain text, not a link
-  if (rawHref && UNSAFE_URI_PROTOCOL_RE.test(String(rawHref))) return <span {...props}>{children}</span>;
+  if (rawHref && (hasControlChars(String(rawHref)) || UNSAFE_URI_PROTOCOL_RE.test(String(rawHref)))) {
+    return <span {...props}>{children}</span>;
+  }
   const href = rawHref ? resolveRelativeLink(String(rawHref), baseDir) : null;
-  if (!href || UNSAFE_URI_PROTOCOL_RE.test(href)) return <span {...props}>{children}</span>;
+  if (!href || hasControlChars(href) || href.startsWith("//") || href.startsWith("/\\") || UNSAFE_URI_PROTOCOL_RE.test(href)) {
+    return <span {...props}>{children}</span>;
+  }
+  if (!isLocalFilePath(href) && !sanitizeMarkdownAnchorHref(href)) {
+    return <span {...props}>{children}</span>;
+  }
   const type = detectMediaType(href);
 
   if (type === "video") {
@@ -279,7 +315,8 @@ export function renderMarkdownLink(
     if (!inspectorActions) {
       const isLocal = isLocalFilePath(href);
       const isApiMedia = href.startsWith("/api/devices/") || href.startsWith("/api/media/");
-      const resolvedHref = isLocal || isApiMedia ? resolveMediaUrl(href).downloadUrl : href;
+      const resolvedHref = sanitizeSafeHref(isLocal || isApiMedia ? resolveMediaUrl(href).downloadUrl : href);
+      if (!resolvedHref) return <span {...props}>{children}</span>;
       return (
         <a
           href={resolvedHref}
@@ -337,10 +374,12 @@ export function renderMarkdownLink(
     const cleanHref = safeDecodePath(href);
 
     if (!inspectorActions) {
-      const resolvedHref =
+      const resolvedHref = sanitizeSafeHref(
         isLocalFilePath(href) || href.startsWith("/api/devices/") || href.startsWith("/api/media/")
           ? resolveMediaUrl(href).downloadUrl
-          : href;
+          : href,
+      );
+      if (!resolvedHref) return <span {...props}>{children}</span>;
       return (
         <a
           href={resolvedHref}
@@ -382,18 +421,19 @@ export function renderMarkdownLink(
 
   const isLocal = isLocalFilePath(href);
   const internalAppPath = !isLocal ? resolveInternalAppLink(href) : null;
-  if (internalAppPath) {
+  const safeInternalPath = internalAppPath ? sanitizeSafeHref(internalAppPath) : "";
+  if (safeInternalPath) {
     return (
       <a
-        href={internalAppPath}
+        href={safeInternalPath}
         onClick={(e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
           if (typeof window.__memento_navigate === "function") {
             e.preventDefault();
-            window.__memento_navigate(internalAppPath);
+            window.__memento_navigate(safeInternalPath);
           } else if (typeof window.__memento_client_push === "function") {
             e.preventDefault();
-            window.__memento_client_push(internalAppPath);
+            window.__memento_client_push(safeInternalPath);
           }
         }}
         className="text-[var(--aurora-accent)] hover:underline underline-offset-2 break-all font-medium transition-colors"
@@ -403,15 +443,17 @@ export function renderMarkdownLink(
       </a>
     );
   }
-  const resolvedHref =
+  const resolvedHref = sanitizeMarkdownAnchorHref(
     isLocal || href.startsWith("/api/devices/") || href.startsWith("/api/media/")
       ? resolveMediaUrl(href).downloadUrl
-      : href;
+      : href,
+  );
+  if (!resolvedHref) return <span {...props}>{children}</span>;
 
   return (
     <a
       href={resolvedHref}
-      target={isLocal ? undefined : "_blank"}
+      target={isLocal || resolvedHref.startsWith("#") ? undefined : "_blank"}
       download={isLocal ? getFilenameFromUrl(href) || true : undefined}
       rel="noopener noreferrer"
       className="text-[var(--aurora-accent)] hover:underline underline-offset-2 break-all font-medium transition-colors"

@@ -301,6 +301,12 @@ export class TaskRunner {
     return true;
   }
 
+  private tryInvokeAnswerer(taskId: string, questionId: string | undefined, text: string): boolean {
+    const fn = this.answerers.get(taskId);
+    if (typeof fn !== "function") return false;
+    return Boolean(fn(questionId, text));
+  }
+
   /**
    * A reply from the user. When it answers a question the agent asked (by id, or the one waiting), it goes
    * back the way that agent takes answers: Claude Code over its control channel, memento's runners as a
@@ -319,7 +325,7 @@ export class TaskRunner {
           }
         : undefined;
     if (!hasImages && !hasAttachments) {
-      if (this.answerers.get(taskId)?.(questionId, text)) return this.echoInput(taskId, displayText);
+      if (this.tryInvokeAnswerer(taskId, questionId, text)) return this.echoInput(taskId, displayText);
     }
     if (this.noSteerTasks.has(taskId)) {
       this.emitEvent(taskId, { kind: "steer", text: displayText, status: "unsupported", ...displayMedia });
@@ -354,7 +360,7 @@ export class TaskRunner {
       })
         .then((finalText) => {
           if (this.cancelledTasks.has(taskId)) return;
-          if (this.answerers.get(taskId)?.(questionId, finalText)) {
+          if (this.tryInvokeAnswerer(taskId, questionId, finalText)) {
             this.echoInput(taskId, displayText);
             return;
           }
@@ -373,7 +379,7 @@ export class TaskRunner {
       return;
     }
 
-    if (hasImages && this.answerers.get(taskId)?.(questionId, textAfterImages)) {
+    if (hasImages && this.tryInvokeAnswerer(taskId, questionId, textAfterImages)) {
       return this.echoInput(taskId, displayText);
     }
     this.writeSteerInput(taskId, sink, textAfterImages, displayText, questionId, displayMedia);

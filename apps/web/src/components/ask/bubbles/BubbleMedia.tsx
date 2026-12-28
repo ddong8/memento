@@ -8,6 +8,7 @@ import { useMediaInspector } from "@/components/viewers/MediaInspectorContext";
 import { applyMediaSessionMetadata } from "@/components/viewers/media-session";
 import { detectMediaType } from "@/components/viewers/media-utils";
 import { type ChatAttachment, formatAttachmentSize } from "@/lib/ask/turns";
+import { openSafeUrlInNewTab, sanitizeSafeHref, sanitizeSafeMediaSrc } from "@/lib/safe-url";
 import { downloadAttachmentHref, resolveAttachmentHref, userAttachmentStyle } from "./helpers";
 
 const ImageViewerModal = dynamic(
@@ -27,7 +28,10 @@ export const BubbleImagesGrid = memo(function BubbleImagesGrid({
   marginBottom?: number;
 }) {
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
-  if (!images.length) return null;
+  const safeImages = images
+    .map((raw) => sanitizeSafeMediaSrc(raw, { allowDataImage: true }))
+    .filter(Boolean);
+  if (!safeImages.length) return null;
 
   return (
     <div
@@ -38,12 +42,12 @@ export const BubbleImagesGrid = memo(function BubbleImagesGrid({
         marginBottom,
       }}
     >
-      {images.map((imgUrl, idx) => (
+      {safeImages.map((imgUrl, idx) => (
         <div
           key={`${idx}-${imgUrl.slice(0, 48)}`}
           className="group/img relative overflow-hidden rounded-xl border border-[var(--aurora-border)] shadow-sm cursor-zoom-in transition-[border-color,box-shadow,transform] duration-150 hover:border-[var(--aurora-accent)] hover:shadow-md hover:scale-[1.01]"
           style={{
-            maxWidth: images.length === 1 ? "100%" : multiMaxWidth,
+            maxWidth: safeImages.length === 1 ? "100%" : multiMaxWidth,
             maxHeight,
             background: "rgba(0,0,0,0.08)",
           }}
@@ -75,7 +79,7 @@ export const BubbleImagesGrid = memo(function BubbleImagesGrid({
 
       {lightboxIndex !== null && (
         <ImageViewerModal
-          images={[...images]}
+          images={safeImages}
           initialIndex={lightboxIndex}
           isOpen={lightboxIndex !== null}
           onClose={() => setLightboxIndex(null)}
@@ -108,12 +112,14 @@ export const BubbleAttachmentsList = memo(function BubbleAttachmentsList({
       {attachments.map((att, idx) => {
         const vis = userAttachmentStyle(att.kind);
         const sizeStr = formatAttachmentSize(att.size);
-        const href = resolveAttachmentHref(att.url);
-        const dlHref = downloadAttachmentHref(att);
+        const href = sanitizeSafeHref(resolveAttachmentHref(att.url));
+        const audioSrc = href || sanitizeSafeMediaSrc(att.url, { allowDataAudioVideo: true });
+        const dlHref = sanitizeSafeHref(downloadAttachmentHref(att));
         const ext = (att.name || "").split(".").pop()?.toUpperCase() || "";
         const mediaType = detectMediaType(att.name || att.url);
         const canInspect = Boolean(
           inspector &&
+            href &&
             (mediaType !== "unknown" ||
               att.kind === "audio" ||
               att.kind === "video" ||
@@ -156,10 +162,10 @@ export const BubbleAttachmentsList = memo(function BubbleAttachmentsList({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (canInspect && inspector) {
-                    inspector.openMediaByUrl(att.url, att.name);
+                  if (canInspect && inspector && href) {
+                    inspector.openMediaByUrl(href, att.name);
                   } else if (dlHref) {
-                    window.open(dlHref, "_blank", "noopener,noreferrer");
+                    openSafeUrlInNewTab(dlHref);
                   }
                 }}
                 style={{
@@ -203,12 +209,12 @@ export const BubbleAttachmentsList = memo(function BubbleAttachmentsList({
                   {sizeStr && <span>· {sizeStr}</span>}
                 </div>
               </button>
-              {canInspect && inspector && (
+              {canInspect && inspector && href && (
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    inspector.openMediaByUrl(att.url, att.name);
+                    inspector.openMediaByUrl(href, att.name);
                   }}
                   aria-label="在工作台预览"
                   className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg text-[var(--aurora-fg3)] hover:text-[var(--aurora-accent)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer shrink-0"
@@ -251,11 +257,11 @@ export const BubbleAttachmentsList = memo(function BubbleAttachmentsList({
                 </a>
               )}
             </div>
-            {att.kind === "audio" && href && (
+            {att.kind === "audio" && audioSrc && (
               <audio
                 controls
                 preload="metadata"
-                src={href}
+                src={audioSrc}
                 onClick={(e) => e.stopPropagation()}
                 onPlay={() =>
                   applyMediaSessionMetadata({

@@ -1,10 +1,10 @@
 # Memento — 项目架构文档
 
-> 更新日期：2026-12-19 · 架构形态：全 TypeScript Monorepo（Node 22 + Hono + Drizzle + Next.js 16 + Electron + Expo）
+> 更新日期：2026-12-28 · 架构形态：全 TypeScript Monorepo（Node 22 + Hono + Drizzle + Next.js 16 + Electron + Expo）
 
 ## 系统概览
 
-Memento 是一个面向多设备、多智能体工具的个人与团队 AI 记忆中枢与远程协作工作台。它通过本机守护进程（`@memento/daemon`）自动采集 Claude Code、Antigravity、Codex、WorkBuddy、Cursor、Windsurf、Gemini CLI 等 14+ AI 工具的会话、记忆与项目上下文，经脱敏后增量同步至中心服务端（`@memento/server`），并通过 Web / 桌面端 / 移动端工作台与标准 MCP 协议（`@memento/mcp`）为全部智能体提供跨设备记忆检索、实时协作与远程调度能力。
+Memento 是一个面向多设备、多智能体工具的个人与团队 AI 记忆中枢与远程协作工作台。它通过本机守护进程（`@memento/daemon`）自动采集并操控 Claude Code、Antigravity、Codex、WorkBuddy、Cursor、Windsurf、Gemini CLI（正式 `--acp` 远程操控、独立额度监测与网页端 Fernet 加密托管 `GEMINI_API_KEY` 同步）等编程智能体，并通过 OAuth 2.1 远程 Streamable HTTP MCP（`/mcp`）、主动归档工具 `memory_archive_chat`（共 29 个 MCP 工具）及官方导出筛选解压预览/幂等导入（解压前跳过图片与音视频等重型附件）打通 Claude Desktop、ChatGPT、Google Gemini 共 17+ AI 工具；经脱敏后增量同步至中心服务端（`@memento/server`），在 Web / 桌面端 / 移动端与标准 MCP 协议下统一提供跨设备记忆检索、实时协作与远程调度能力。
 
 ```mermaid
 flowchart TD
@@ -12,7 +12,7 @@ flowchart TD
         WEB["Web 前端 (apps/web · Next.js 16 + React 19)"]
         DESK["桌面端 (apps/desktop · Electron + 内置 Daemon + 可选内置 PG/Server)"]
         MOB["移动端 (apps/mobile · Expo / React Native + iOS Live Activity)"]
-        MCP["MCP 服务 (packages/mcp · 工具分组按需注册)"]
+        MCP["MCP 接入 (本机 stdio @memento/mcp + 远程 OAuth 2.1 Streamable HTTP /mcp · 29 工具分组按需注册)"]
     end
 
     subgraph Devices["设备守护层"]
@@ -33,7 +33,7 @@ flowchart TD
     WEB -->|HTTP / SSE| API
     DESK -->|HTTP / SSE / 自动更新| API
     MOB -->|HTTP / APNs / WebView Bridge| API
-    MCP -->|HTTP RPC + 幂等重试| API
+    MCP -->|HTTP RPC / Streamable HTTP + OAuth 2.1| API
     DAEMON -->|长连接 WS / 增量 Ingest| API
     API --> PG
     API --> REDIS
@@ -51,11 +51,11 @@ memento/
 │   │   ├── src/
 │   │   │   ├── auth/          # JWT（含 token_version 吊销与作用域隔离）、OIDC、SCIM
 │   │   │   ├── db/            # Drizzle schema、连接池（含超时护栏）与幂等迁移器（migrate.ts）
-│   │   │   ├── routes/        # 46 组 REST / SSE / WS 路由（ask、ingest、devices、admin、plans、studio 等）
-│   │   │   └── services/      # 领域服务（cluster 多副本协同、ask-runs、ask-stream、storage、safe-fetch、metrics 等）
+│   │   │   ├── routes/        # 49 组 REST / SSE / WS / MCP 路由（ask、ingest、devices、remote-mcp、mcp-oauth、data-io、llm 等）
+│   │   │   └── services/      # 领域服务（cluster 多副本协同、ask-runs、mcp-oauth、chat-import、secret-box、storage、safe-fetch 等）
 │   │   └── db/schema.sql      # 空库基线 DDL（与 migrate.ts 保持索引一致）
-│   ├── daemon/        # @memento/daemon：设备守护进程（采集、脱敏、派活执行、MDM 策略、P2P 与跨设备工作区）
-│   └── mcp/           # @memento/mcp：标准 stdio MCP Server（支持 MEMENTO_MCP_TOOLSETS 分组启停）
+│   ├── daemon/        # @memento/daemon：设备守护进程（采集、脱敏、ACP/派活执行、独立额度探测、Gemini 密钥同步、MDM 策略与 P2P）
+│   └── mcp/           # @memento/mcp：标准 stdio & 进程内远程 MCP Server（29 工具，支持 MEMENTO_MCP_TOOLSETS 分组启停）
 ├── apps/
 │   ├── web/           # Next.js 16 + React 19 + Tailwind CSS 4 前端控制台与 AI 执事工作台
 │   ├── desktop/       # Electron 桌面客户端（原生托盘、内置 daemon、离线模式、原地自更新）
@@ -67,7 +67,7 @@ memento/
 │   └── bootstrap/     # 终端一键安装引导脚本
 ├── scripts/           # 蓝图生成器（project_blueprint.mjs）、发布元数据校验与安装工具
 ├── CODE_BLUEPRINT.md  # 自动生成的代码架构地图（按行号索引读取）
-└── BUSINESS_BLUEPRINT.md # 业务规则与流程真值表（129 条规则与源码/单测绑定，CI 强校验）
+└── BUSINESS_BLUEPRINT.md # 业务规则与流程真值表（134 条规则与源码/单测绑定，CI 强校验）
 ```
 
 ## 核心架构特性
@@ -86,6 +86,8 @@ memento/
 
 ### 3. 纵深安全边界
 - 认证与 RBAC：JWT 支持 `token_version` 实时吊销与 `collector_exchange` 作用域隔离；严格隔离 owner 权限与用户私有文件目录；统一 `safeFetch` IP 钉死防 DNS Rebinding 与 SSRF。
+- 远程 MCP 与外接客户端隔离：`/mcp`（Streamable HTTP）采用 OAuth 2.1（PKCE S256 + RFC 7591 无状态动态客户端注册）与域分离签名令牌，按 `mcp:memory` / `mcp:full` 约束工具组，并通过 `POST /api/auth/mcp-revoke` 递增独立 `mcp_token_version` 吊销外接客户端令牌，绝不影响 Memento 网页/桌面/移动端登录态。
+- 导出导入与托管密钥防护：ChatGPT / Claude / Google Takeout 官方导出包在 `unzipSync` filter 阶段解压前跳过重型媒体/二进制附件并拦截路径穿越与 zip 炸弹，先干跑预览（`/api/data/import-chats/preview`）再幂等去重入库；网页端托管的 `GEMINI_API_KEY` 以 Fernet（`enc:v1:`）加密存入 `users.llm_settings`，仅允许采集令牌拉取并原子同步至守护进程 `~/.memento/gemini-cli.env`（POSIX `0600`），且 Gemini CLI 额度与 Antigravity 完全独立探测展示。
 - Web 与客户端安全：Markdown 渲染接入 `rehype-sanitize`、Mermaid SVG 接入 `DOMPurify`；全站强制安全响应头；Electron 统一本地文件守卫（`realpath` + 敏感路径黑名单 + 企业 `allowedRoots`）；Daemon 禁止执行第三方仓库内置脚本并强制验证 OTA 哈希与 MDM 策略。
 
 ## 参考文档

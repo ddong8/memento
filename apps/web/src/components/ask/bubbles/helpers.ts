@@ -1,6 +1,7 @@
 import type { IconName } from "@/components/aurora/Icon";
 import { getApiBase } from "@/lib/api-client";
 import type { ChatAttachment, ChatAttachmentKind, Turn } from "@/lib/ask/turns";
+import { sanitizeSafeHref } from "@/lib/safe-url";
 
 /** Fast check for simple user prompts that need no full micromark/remark AST pass. */
 export const PLAIN_USER_TEXT_UNSAFE_RE =
@@ -41,17 +42,20 @@ export function resolveAttachmentHref(rawUrl: string): string {
   const trimmed = (rawUrl || "").trim();
   if (!trimmed) return "";
   if (trimmed.startsWith("/api/")) {
+    const safePath = sanitizeSafeHref(trimmed);
+    if (!safePath) return "";
     const base = getApiBase().replace(/\/+$/, "");
-    return base ? `${base}${trimmed}` : trimmed;
+    return sanitizeSafeHref(base ? `${base}${safePath}` : safePath);
   }
-  return trimmed;
+  return sanitizeSafeHref(trimmed);
 }
 
 export function downloadAttachmentHref(att: ChatAttachment): string {
   const base = resolveAttachmentHref(att.url);
   if (!base) return "";
+  if (base.startsWith("blob:")) return base;
   const sep = base.includes("?") ? "&" : "?";
-  return `${base}${sep}download=1&name=${encodeURIComponent(att.name || "attachment")}`;
+  return sanitizeSafeHref(`${base}${sep}download=1&name=${encodeURIComponent(att.name || "attachment")}`);
 }
 
 export function cleanUserMessage(raw: string): string {
@@ -114,6 +118,7 @@ export function formatModelBadgeName(rawName: string): string {
   if (lower === "antigravity") return "Antigravity";
   if (lower === "claude" || lower === "claude_code") return "Claude Code";
   if (lower === "codex") return "Codex";
+  if (lower === "gemini" || lower === "gemini_cli") return "Gemini CLI";
   if (lower === "workbuddy") return "WorkBuddy";
   return rawName;
 }

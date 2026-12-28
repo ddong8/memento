@@ -4,8 +4,8 @@ import { dirname, join, resolve } from "node:path";
 import { homeDir } from "../config.js";
 import { logDaemonDiagIfUnexpected } from "../diag-log.js";
 import { sqliteRows, sqliteRun } from "../sqlite.js";
-import { invalidateSummariesCache } from "./titles.js";
-import type { AntigravityAppDataDir } from "./types.js";
+import { extractXmlTagBlock, invalidateSummariesCache, stripXmlTagBlock } from "./titles.js";
+import { trimTrailingSlashes, type AntigravityAppDataDir } from "./types.js";
 
 /** Whether Google's official agy CLI (~/.gemini/antigravity-cli) owns the trajectory for sessionId. */
 export function antigravityCliHasConversation(sessionId: string, home = homeDir()): boolean {
@@ -67,7 +67,7 @@ function normalizeFolderForCompare(raw: string): string {
     }
     if (/^\/[a-zA-Z]:/.test(s)) s = s.slice(1);
   }
-  s = s.replace(/\\/g, "/").replace(/\/+$/, "");
+  s = trimTrailingSlashes(s.replace(/\\/g, "/"));
   if (process.platform === "win32" || /^[a-zA-Z]:/.test(s)) {
     return s.toLowerCase();
   }
@@ -266,14 +266,12 @@ export function bindAntigravitySessionProject(
 }
 
 function cleanTranscriptTurnText(raw: string): string {
-  let s = raw
-    .replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/gi, "")
-    .replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/gi, "")
-    .replace(/<CONTEXT_SUMMARY>[\s\S]*?<\/CONTEXT_SUMMARY>/gi, "")
-    .replace(/<system>[\s\S]*?<\/system>/gi, "")
-    .trim();
-  const req = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/i.exec(s);
-  if (req?.[1]) s = req[1].trim();
+  let s = stripXmlTagBlock(raw, "ADDITIONAL_METADATA");
+  s = stripXmlTagBlock(s, "USER_SETTINGS_CHANGE");
+  s = stripXmlTagBlock(s, "CONTEXT_SUMMARY");
+  s = stripXmlTagBlock(s, "system").trim();
+  const req = extractXmlTagBlock(s, "USER_REQUEST");
+  if (req) s = req.trim();
   return s;
 }
 

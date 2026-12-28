@@ -76,21 +76,31 @@ const INJECTED_CONTEXT_RES = [
 
 export function safeDecodePbtxtString(s: string): string {
   if (!s) return "";
-  const decoded = s.replace(/(?:\\[0-7]{1,3})+/g, (match) => {
-    const bytes: number[] = [];
-    for (const m of match.matchAll(/\\([0-7]{1,3})/g)) bytes.push(parseInt(m[1]!, 8));
-    try {
-      return new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(bytes));
-    } catch {
-      return bytes.map((b) => String.fromCharCode(b)).join("");
-    }
-  });
-  return decoded
-    .replaceAll("\\\\", "\\")
-    .replaceAll('\\"', '"')
-    .replaceAll("\\n", " ")
-    .replaceAll("\\r", "")
-    .replaceAll("\\t", " ")
+  return s
+    .replace(/\\([\\nrt"])|(?:\\[0-7]{1,3})+/g, (match, ch?: string) => {
+      if (ch !== undefined) {
+        switch (ch) {
+          case "\\":
+            return "\\";
+          case '"':
+            return '"';
+          case "n":
+          case "t":
+            return " ";
+          case "r":
+            return "";
+          default:
+            return match;
+        }
+      }
+      const bytes: number[] = [];
+      for (const m of match.matchAll(/\\([0-7]{1,3})/g)) bytes.push(parseInt(m[1]!, 8));
+      try {
+        return new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(bytes));
+      } catch {
+        return bytes.map((b) => String.fromCharCode(b)).join("");
+      }
+    })
     .trim();
 }
 

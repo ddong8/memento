@@ -23,6 +23,14 @@ export interface AntigravityLanguageServer {
   binary?: string;
 }
 
+export function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47 /* '/' */) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 export function antigravityTranscriptFile(sessionId: string, home = homeDir(), allowFull = false): string | undefined {
   if (!/^[\w-]+$/.test(sessionId)) return undefined;
   for (const subdir of ["antigravity", "antigravity-cli"] as const) {

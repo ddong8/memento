@@ -49,9 +49,16 @@ spec:
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
           env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: TMPDIR
+              value: /tmp
+            - name: XDG_CACHE_HOME
+              value: /tmp/xdg-cache
             - name: FILMKIT_ROOT
               value: /data/filmkit
             - name: FILMKIT_COLAB_PROXY
@@ -165,10 +172,18 @@ spec:
           volumeMounts:
             - name: filmkit-data
               mountPath: /data/filmkit
+            - name: tmp
+              mountPath: /tmp
+            - name: filmkit-cache
+              mountPath: /home/filmkit/.cache
       volumes:
         - name: filmkit-data
           persistentVolumeClaim:
             claimName: filmkit-data
+        - name: tmp
+          emptyDir: {}
+        - name: filmkit-cache
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service

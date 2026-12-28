@@ -21,10 +21,10 @@ import { homeDir, loadConfig, mementoDir, saveConfig, withRemoteExecKey, type Co
 import { logDaemonDiagIfUnexpected, setDaemonDiagForwarder } from "./diag-log.js";
 import { discoverAll, toolReport, type DiscoveredTool } from "./discovery.js";
 import { resetExecutionEnvironmentCache, waitForPendingProcessKills } from "./exec-env.js";
-import { syncLocalGeminiApiKey } from "./gemini-env.js";
+import { geminiApiKeyFile, syncLocalGeminiApiKey } from "./gemini-env.js";
 import { checkStop, GUARD_TOOLS, type GuardTool, type StopInput, type Verdict } from "./guard.js";
 import { applyGuards } from "./guard-inject.js";
-import { IngestClient } from "./ingest.js";
+import { IngestClient, type ConditionalJsonResult, type GeminiCliRuntimeKeyPayload } from "./ingest.js";
 import { applyMcpRegistration, bundledMcpLauncher, MCP_ADD_TOOLS, MCP_AUTO_ADD_DESKTOP_TOOLS } from "./mcp-register.js";
 import { applyProfileInjection, PROFILE_SYNC_MS } from "./profile-inject.js";
 import { resetQuotasReportCache } from "./quotas.js";
@@ -104,6 +104,8 @@ export class Daemon extends EventEmitter {
   private lastSkillReconcileAt = 0;
   private lastUserBlueprintReconcileAt = 0;
   private lastMcpReconcileAt = 0;
+  private lastGeminiKeyReconcileAt = 0;
+  private lastGeminiKeyConfigured: boolean | undefined;
   /** The automatic-blueprint switch last applied (undefined until the first profile sync). */
   private blueprintAuto: boolean | undefined;
   private blueprintCycle: Promise<boolean> | undefined;
@@ -295,6 +297,8 @@ export class Daemon extends EventEmitter {
     this.lastSkillReconcileAt = 0;
     this.lastUserBlueprintReconcileAt = 0;
     this.lastMcpReconcileAt = 0;
+    this.lastGeminiKeyReconcileAt = 0;
+    this.lastGeminiKeyConfigured = undefined;
     this.lastRepoDiscoveryAt = 0;
     this.cachedLocalGitRepos = [];
     this.blueprintFileStats.clear();
@@ -525,7 +529,7 @@ export class Daemon extends EventEmitter {
           }
         }
       } else if (action === "sync_gemini_key") {
-        await this.syncGeminiCliKey().catch((e: unknown) => {
+        await this.syncGeminiCliKey(this.ingest, { force: true }).catch((e: unknown) => {
           this.log(`Gemini CLI key sync skipped: ${e instanceof Error ? e.message : e}`);
         });
       }
@@ -680,7 +684,7 @@ export class Daemon extends EventEmitter {
       this.log(`MCP registration skipped: ${e instanceof Error ? e.message : e}`);
     }
     try {
-      await this.syncGeminiCliKey(ingest);
+      await this.syncGeminiCliKey(ingest, { now });
     } catch (e) {
       this.log(`Gemini CLI key sync skipped: ${e instanceof Error ? e.message : e}`);
     } finally {
@@ -689,11 +693,39 @@ export class Daemon extends EventEmitter {
   }
 
   /** Syncs the server-managed Gemini CLI API key to ~/.memento/gemini-cli.env and refreshes quota cache on change. */
-  private async syncGeminiCliKey(ingest: IngestClient | undefined = this.ingest): Promise<void> {
-    if (!ingest || typeof ingest.fetchGeminiCliRuntimeKey !== "function") return;
-    const res = await ingest.fetchGeminiCliRuntimeKey();
-    if (!res) return;
-    const outcome = await syncLocalGeminiApiKey(res.api_key);
+  private async syncGeminiCliKey(
+    ingest: IngestClient | undefined = this.ingest,
+    opts?: { force?: boolean; now?: number; home?: string },
+  ): Promise<void> {
+    if (!ingest) return;
+    const now = opts?.now ?? Date.now();
+    const home = opts?.home ?? homeDir();
+    const localFileMissingBefore = this.lastGeminiKeyConfigured === true && !existsSync(geminiApiKeyFile(home));
+    const forceFetch = Boolean(opts?.force || localFileMissingBefore);
+
+    let res: ConditionalJsonResult<GeminiCliRuntimeKeyPayload>;
+    if (typeof ingest.fetchGeminiCliRuntimeKeyConditional === "function") {
+      res = await ingest.fetchGeminiCliRuntimeKeyConditional({ force: forceFetch });
+    } else if (typeof ingest.fetchGeminiCliRuntimeKey === "function") {
+      res = { data: await ingest.fetchGeminiCliRuntimeKey({ force: forceFetch }), notModified: false };
+    } else {
+      return;
+    }
+    if (!res.data) return;
+
+    const configured = Boolean(res.data.configured && res.data.api_key);
+    this.lastGeminiKeyConfigured = configured;
+    const localFileMissing = configured && !existsSync(geminiApiKeyFile(home));
+    const needReconcile =
+      Boolean(opts?.force) ||
+      !res.notModified ||
+      localFileMissing ||
+      this.lastGeminiKeyReconcileAt === 0 ||
+      now - this.lastGeminiKeyReconcileAt >= SELF_HEAL_RECONCILE_MS;
+    if (!needReconcile) return;
+
+    const outcome = await syncLocalGeminiApiKey(res.data.api_key, home);
+    this.lastGeminiKeyReconcileAt = now;
     if (outcome === "updated") {
       this.log("Gemini CLI API key synced from server");
       resetQuotasReportCache();

@@ -4,7 +4,7 @@
 
 **A shared brain and multimodal workbench for your AI coding tools**
 
-Auto-collect and orchestrate 14+ AI tools — Claude Code, Antigravity, Codex, WorkBuddy, Gemini CLI, OpenCode, Kiro, Copilot CLI, Cursor, and Obsidian — across devices. Ships standalone by default with zero Docker required, lets phones pair via QR code, and scales seamlessly to cloud or self-hosted servers via Web, Desktop, Mobile, and MCP.
+Auto-collect and orchestrate coding agents — Claude Code, Antigravity, Codex, WorkBuddy, Gemini CLI, OpenCode, Kiro, Copilot CLI, Cursor, and Obsidian — and connect desktop & cloud AI chat clients (Claude Desktop, ChatGPT, Google Gemini) via OAuth 2.1 Remote MCP and official export import across 17+ AI tools. Ships standalone by default with zero Docker required, lets phones pair via QR code, and scales seamlessly to cloud or self-hosted servers via Web, Desktop, Mobile, and MCP.
 
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![Node.js ≥22](https://img.shields.io/badge/node.js-≥22-green.svg)](#-tech-stack)
@@ -21,7 +21,8 @@ Auto-collect and orchestrate 14+ AI tools — Claude Code, Antigravity, Codex, W
 
 ## ✨ What it does
 
-- 🧠 **Sync & orchestrate 14+ AI tools** — Conversations and notes across Claude Code / Antigravity / Codex / WorkBuddy / Gemini CLI / OpenCode / Kiro / Copilot CLI / Cursor / Windsurf / Cline and Obsidian; cross-device lossless resume & two-way rename for Claude Code, Codex, and WorkBuddy
+- 🧠 **Sync & orchestrate 17+ AI tools** — Conversations and notes across Claude Code / Antigravity / Codex / WorkBuddy / Gemini CLI (formal `--acp` remote orchestration, independent quota tracking separate from Antigravity, and Fernet-encrypted web-managed `GEMINI_API_KEY` synced to daemon with `0600` permissions) / OpenCode / Kiro / Copilot CLI / Cursor / Windsurf / Cline and Obsidian; cross-device lossless resume & two-way rename for Claude Code, Codex, and WorkBuddy
+- 🌐 **Desktop & cloud AI chat clients (Remote MCP + official export import)** — Native OAuth 2.1 Remote Streamable HTTP MCP (`/mcp`) for Claude Desktop, ChatGPT, and Google Gemini with independent client revocation (`POST /api/auth/mcp-revoke`, never logging out Memento sessions); selective-ZIP official export preview & idempotent import for ChatGPT, Claude, and Google Takeout (Gemini) that skips heavy binary/media attachments before decompression
 - 🖥️ **Multimodal engineering workbench** — Session-scoped Git Worktrees, side-by-side Git Diff review, linked code-checkpoint Rewind, one-click PR/CI fixes, LaTeX math rendering, Office / PDF / 100-row sliced big tables, chunked 500MB universal file uploads, GPU hardware-accelerated media & LAN WebRTC P2P transfer, redesigned public share pages, direct WeChat file sharing, and one-click WeChat Official Account draft publishing
 - 🤖 **All-day AI Butler & interactive assistant** — Fullscreen responsive conversation flow, full-screen thinking mode, live mid-run Steer, in-thread agent/model switching, cross-device remote folder browsing & creation, online LLM / Embedding / Rerank settings with live connectivity tests, and real-time quota probing
 - 🛰️ **Zero-Docker standalone & cross-device dispatch** — Desktop installer embeds PostgreSQL 16 + pgvector + Web UI + MCP out of the box with mobile QR direct connect over LAN or blind HTTPS tunnel; in server mode, dispatch tasks over WebSocket to any online device with live streaming and instant stop (shell commands require `MEMENTO_REMOTE_EXEC=1`)
@@ -32,7 +33,7 @@ Auto-collect and orchestrate 14+ AI tools — Claude Code, Antigravity, Codex, W
 - 🌅 **Circadian rhythm & two-stage AI digest** — Circadian cognitive cycle with a nightly 23:30 two-stage summary: per-document summaries first, then aggregated cross-tool daily digest
 - 🔍 **Hybrid retrieval** — BGE-M3 vectors + jieba-tokenized full-text index; high-precision retrieval across both English and Chinese
 - 🕸️ **Knowledge graph** — LLM extracts entities (projects / tools / technologies / people / concepts), relations and observations from conversations; observations older than 7 days are auto-compacted into summaries
-- 🔗 **Native MCP service** — Find, drill, write, and overview tools, plus pre-flight rule check (`memory_check_rule`), skills (`memory_skill`), pitfalls (`memory_pitfall`), and todos (`todo_list` / `todo_add` / `todo_update`); any AI IDE can inspect and update your memory directly
+- 🔗 **Local & Remote MCP service (29 tools)** — Supports both local stdio and OAuth 2.1 Remote Streamable HTTP (`/mcp`) with find, drill, write, active archiving (`memory_archive_chat`), pre-flight rule checks (`memory_check_rule`), skills (`memory_skill`), pitfalls (`memory_pitfall`), todos, and multi-device orchestration; independent client revocation via `POST /api/auth/mcp-revoke` leaves Memento web/desktop/mobile sessions intact
 - ♻️ **Memory metabolism** — Tracks how often the AI uses each memory; duplicates and memories overturned by newer statements are marked superseded (the persona drops the old line too), and memories unused for 60 days are summarized into dormancy; only marked, never deleted, and can be woken any time
 - 📏 **Retrieval evaluation** — A versioned question set generated from your own documents is scored weekly through the same retrieval Ask uses; drops in hit@5 / MRR raise an alert
 - 🔒 **Sanitized before upload** — On your machine the daemon applies 15 rules to strip secrets (OpenAI / Anthropic / GitHub / Slack / Telegram / AWS / Bearer tokens / private keys / URL-embedded credentials / `password=…` …), drops inline base64 images, and blanks the values of JSON keys such as `token` / `password` / `api_key` — secrets never leave the machine
@@ -91,21 +92,17 @@ graph TB
 
     subgraph CLT["🤖 AI tools MCP clients"]
         direction LR
-        MCC["Claude Code"]
-        MCDX["Codex"]
-        MCUR["Cursor"]
-        MAG["Antigravity"]
+        MCC["Claude Code / Codex<br/>Cursor / Antigravity / Gemini CLI"]
+        MEXT["Claude Desktop / ChatGPT<br/>Google Gemini"]
     end
 
-    MCP["@memento/mcp<br/>MCP Server"]
+    MCP["@memento/mcp<br/>Local stdio MCP"]
     MCC --> MCP
-    MCDX --> MCP
-    MCUR --> MCP
-    MAG --> MCP
 
     COL ==>|"HTTPS + collector token"| NGX
     NGX -.->|"tasks over WebSocket"| COL
     MCP ==>|"HTTPS + JWT"| NGX
+    MEXT ==>|"Streamable HTTP /mcp<br/>OAuth 2.1"| NGX
 
     subgraph PUB["🌍 Public access"]
         SHARE["Share link /s/&lt;token&gt;"]
@@ -120,7 +117,7 @@ graph TB
     classDef public fill:#dcfce7,stroke:#16a34a,color:#14532d
     class CC,CDX,CUR,AG,WB,WS,CL,OBS,COL device
     class API,WEB,CW,CB,PG,RD,S3,EMB,NGX server
-    class MCC,MCDX,MCUR,MAG,MCP client
+    class MCC,MEXT,MCP client
     class SHARE,GEO public
 ```
 
@@ -163,7 +160,10 @@ sequenceDiagram
 | **Codex** | sessions `~/.codex/sessions` | JSONL / JSON |
 | **Antigravity** | conversations `~/.gemini/antigravity/brain/<session>/…/transcript.jsonl` (the copy without base64 images) | JSONL |
 | **WorkBuddy / CodeBuddy** | sessions `~/.workbuddy/projects`, `~/.codebuddy/projects`, local ACP gateway & cross-device resume | ACP / JSONL |
-| **Gemini CLI** | built-in ACP orchestration, persona synced to `~/.gemini/GEMINI.md` | ACP / Markdown |
+| **Claude Desktop** | auto local MCP registration, OAuth 2.1 Remote Streamable HTTP MCP (`/mcp`), `memory_archive_chat` archiving, selective-ZIP export preview & idempotent import | Remote MCP / OAuth 2.1 |
+| **ChatGPT** | OAuth 2.1 Remote MCP connector, `memory_archive_chat` archiving, selective-ZIP official export preview & deduplicated import | Remote MCP / ZIP Import |
+| **Google Gemini** | OAuth 2.1 Remote MCP connected app, `memory_archive_chat` archiving, Google Takeout preview & deduplicated import | Remote MCP / Takeout |
+| **Gemini CLI** | formal `--acp` remote orchestration, independent quota tracking (separate from Antigravity), Fernet-encrypted web-managed `GEMINI_API_KEY` synced to daemon (`0600`), auto MCP registration & persona in `~/.gemini/GEMINI.md` | ACP / MCP / API Key |
 | **OpenCode** | built-in ACP orchestration for multi-model coding sessions | ACP / JSON-RPC |
 | **Kiro** | built-in ACP orchestration for spec-driven workflows | ACP / JSON-RPC |
 | **GitHub Copilot CLI** | built-in ACP orchestration for remote CLI agent dispatch | ACP / JSON-RPC |
@@ -314,16 +314,20 @@ Read / write through MCP tools: write with `memory_store`; read with `memory_gra
 
 ## 🧠 MCP memory service
 
-The desktop app ships the MCP server (`@memento/mcp`), and its config needs no token: the server reads this device's sign-in (`~/.memento/collector.json`), so signing in again or switching accounts never touches the config. Every 5 minutes the desktop app checks the `memento-memory` entry of Claude Code, Codex, Antigravity and Cursor: one still on an old launcher (the Python server, the removed sidecar, a hardcoded token) is pointed at the bundled server, a tool chosen for the resident profile gets one when it has none, each change is backed up to `~/.memento/backups/mcp` first, and the devices page shows how each tool stands. For other tools, the "This computer" page has ready-to-copy setup (`mcpServers` JSON). On a machine without the desktop app, run `npm ci && npm run build -w @memento/mcp` in a checkout, then `node packages/mcp/dist/cli.js` (it reads the sign-in from `~/.memento/collector.json`, or pass `--server URL --token TOKEN`). Where each tool keeps its MCP config:
+The desktop app ships the MCP server (`@memento/mcp`), and its config needs no token: the server reads this device's sign-in (`~/.memento/collector.json`), so signing in again or switching accounts never touches the config. Every 5 minutes the desktop app checks the `memento-memory` entry of Claude Code, Codex, Antigravity, Cursor, Claude Desktop and Gemini CLI: one still on an old launcher (the Python server, the removed sidecar, a hardcoded token) is pointed at the bundled server, installed clients without an entry get one automatically, each change is backed up to `~/.memento/backups/mcp` first, and the devices page shows how each tool stands. For other tools, the "This computer" page has ready-to-copy setup (`mcpServers` JSON). On a machine without the desktop app, run `npm ci && npm run build -w @memento/mcp` in a checkout, then `node packages/mcp/dist/cli.js` (it reads the sign-in from `~/.memento/collector.json`, or pass `--server URL --token TOKEN`).
+
+For **Claude Desktop, ChatGPT, and Google Gemini** (desktop & cloud AI chat clients), the server exposes a stateless **OAuth 2.1 Remote Streamable HTTP MCP** endpoint at `<server>/mcp` (PKCE S256, RFC 7591 stateless Dynamic Client Registration, and personal MCP Bearer tokens scoped to `mcp:memory` or `mcp:full`). Recent client activity and independent revocation (`POST /api/auth/mcp-revoke`) live in the web "Collector → Remote MCP" card — revoking external MCP tokens bumps `mcp_token_version` without logging out your Memento web, desktop, or mobile sessions. Where each tool keeps its MCP config:
 
 | AI tool | MCP config file | How it's written |
 |---|---|---|
-| Claude Code | `~/.claude.json` | run the copied `claude mcp add` command |
+| Claude Code | `~/.claude.json` | auto-managed or run the copied `claude mcp add` command |
+| Claude Desktop | `~/Library/Application Support/Claude/claude_desktop_config.json` (`%APPDATA%\Claude\claude_desktop_config.json` on Windows) | JSON `mcpServers.memento-memory` (or remote OAuth 2.1 `/mcp`) |
 | Cursor | `~/.cursor/mcp.json` | JSON `mcpServers.memento-memory` |
 | Windsurf | `~/.codeium/windsurf/mcp_config.json` | same |
 | Antigravity | `~/.gemini/config/mcp_config.json` (shared by the app, the IDE and the agy CLI; older versions used `~/.gemini/antigravity/mcp_config.json`, which is no longer read once they move) | same |
 | Gemini CLI | `~/.gemini/settings.json` | same |
 | **Codex** | `~/.codex/config.toml` | TOML `[mcp_servers.memento-memory]` |
+| ChatGPT / Google Gemini | Remote connector URL: `https://<your-domain>/mcp` | OAuth 2.1 authorization or personal MCP Bearer token |
 
 After installation, AI IDEs can call:
 
@@ -339,8 +343,9 @@ After installation, AI IDEs can call:
 | `memory_open(doc_id)` | Fetch the full content of a document (use after `memory_search` returns a snippet) |
 | `memory_conversation(doc_id, limit, offset)` | Unfold a conversation document into role/content/timestamp messages, with pagination |
 | `memory_graph(entity_name, limit)` | Knowledge-graph drill-in: entity summary + incoming/outgoing relations + recent observations |
-| **Write** | |
+| **Write & archive** | |
 | `memory_store(content, entity_name, entity_type)` | Save an observation into the knowledge graph |
+| `memory_archive_chat(title, source, summary, messages, external_id, project, happened_at)` | Actively archive a desktop/cloud AI chat into Memento with `external_id` deduplication and long-term summary memory |
 | **Overview** | |
 | `daily_summary(date_str)` | Cross-tool activity digest + AI summary for a given day |
 | `memory_core(category)` | Long-term core memory (MEMORY.md) distilled by the nightly review: rules, architecture decisions, project knowledge, pitfalls |
@@ -350,10 +355,14 @@ After installation, AI IDEs can call:
 | `memory_skill(query)` | Full steps of a published skill (no argument lists them all) |
 | `memory_pitfall(title, symptom, fix, cause, project)` | Record a failure whose cause you found and fixed, to be warned next time |
 | `todo_list(project)` / `todo_add(title, detail, due, project)` / `todo_update(todo_id, status, title, due)` | Todos: list, record "do this later", close or drop |
+| **Multi-device orchestration** | |
+| `device_list()` / `device_logs(device, lines)` | Inspect online devices, capabilities, and daemon logs |
+| `task_start` / `task_status` / `task_wait_all` / `task_list` / `task_reply` / `task_stop` | Dispatch, monitor, reply to, or cancel remote agent/shell tasks across devices |
+| `plan_create` / `plan_status` | Create and track multi-step collaborative plans scheduled by device & quota |
 
 On a machine running the collector the MCP server needs no `--token`: it reads the server URL and device token from `~/.memento/collector.json`, and picks up a rotated token by itself.
 
-That is 18 tools in all, plus 6 MCP **resources** exposed as URIs (subscribable from any IDE):
+That is 29 tools in all (grouped into 6 toggleable toolsets via `MEMENTO_MCP_TOOLSETS`: `memory`, `resonance`, `todos`, `devices`, `tasks`, `plans`), plus 6 MCP **resources** exposed as URIs (subscribable from any IDE):
 
 | URI | Content |
 |---|---|
@@ -452,9 +461,9 @@ memento/
 │   ├── daemon/               # @memento/daemon: collection, dispatched tasks, profile/skills
 │   ├── mcp/                  # @memento/mcp: MCP memory server (ships with the desktop app)
 │   └── server/               # @memento/server: TypeScript server (Hono API + SSE/WebSocket + built-in scheduler)
-│       ├── src/routes/       # 45 route groups
+│       ├── src/routes/       # 49 route groups (incl. Remote MCP, OAuth 2.1, chat export import)
 │       ├── src/services/     # ingest / embedding / graph / dispatch / proactive butler / nightly review / cross-replica coordination …
-│       ├── src/db/           # Drizzle table definitions (42 tables) + migrations
+│       ├── src/db/           # Drizzle table definitions (47 tables) + migrations
 │       └── db/schema.sql     # schema snapshot for empty databases
 ├── apps/
 │   ├── desktop/              # Electron desktop app (Memento)

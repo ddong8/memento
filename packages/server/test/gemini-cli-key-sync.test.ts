@@ -383,4 +383,149 @@ describe("Gemini CLI encrypted API key management & collector runtime sync", () 
     });
     expect(JSON.stringify(bobBody)).not.toContain(plainKey);
   });
+
+  it("supports ETag / If-None-Match 304 on GET /api/profile/llm/gemini-cli/runtime without decrypting on hit and invalidates on update/delete", async () => {
+    const settings = loadSettings({
+      MEMENTO_SECRET_KEY: SECRET,
+      MEMENTO_DEBUG: "1",
+      MEMENTO_REDIS_URL: "none",
+      MEMENTO_STORAGE_DIR: "/tmp/memento-standalone",
+    });
+    const key1 = "AIzaSyRuntimeEtagKeyOne_1234567890";
+    const key2 = "AIzaSyRuntimeEtagKeyTwo_0987654321";
+    const updatedAt1 = "2026-12-28T10:00:00.000Z";
+    const sealed1 = sealLlmSettings(
+      { api_key: "sk-chat-key-for-trap", gemini_cli: { api_key: key1, updated_at: updatedAt1 } },
+      settings,
+    );
+    let revealTouchedTopLevelApiKey = 0;
+    const sealedChatCipher = sealed1.api_key;
+    delete sealed1.api_key;
+    Object.defineProperty(sealed1, "api_key", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        revealTouchedTopLevelApiKey += 1;
+        return sealedChatCipher;
+      },
+    });
+
+    const alice = makeUser({
+      id: "33333333-3333-4333-8333-333333333333",
+      collectorToken: "ct-alice-etag-token-0123456789",
+      llmSettings: sealed1,
+    });
+    const { db } = makeMockDb([alice]);
+    const app = createApp({ settings, db, redis: () => null });
+    const jwt = await createAccessToken(alice.id, alice.role, SECRET, 60);
+    const collectorHeaders = { "x-collector-token": alice.collectorToken };
+    const authHeaders = { authorization: `Bearer ${jwt}`, "content-type": "application/json" };
+
+    // 1) First call -> 200 with ETag, Cache-Control: no-store, and decrypted payload
+    const r1 = await app.request("/api/profile/llm/gemini-cli/runtime", { headers: collectorHeaders });
+    expect(r1.status).toBe(200);
+    expect(r1.headers.get("cache-control")).toBe("no-store");
+    const etag1 = r1.headers.get("etag");
+    expect(etag1).toMatch(/^"[0-9a-f]{64}"$/);
+    expect(await r1.json()).toEqual({
+      configured: true,
+      api_key: key1,
+      updated_at: updatedAt1,
+    });
+    expect(revealTouchedTopLevelApiKey).toBeGreaterThan(0);
+
+    // 2) Second call with matching If-None-Match -> 304 empty body, skips revealLlmSettings decryption
+    const countBefore304 = revealTouchedTopLevelApiKey;
+    const r2 = await app.request("/api/profile/llm/gemini-cli/runtime", {
+      headers: { ...collectorHeaders, "if-none-match": etag1! },
+    });
+    expect(r2.status).toBe(304);
+    expect(r2.headers.get("etag")).toBe(etag1);
+    expect(r2.headers.get("cache-control")).toBe("no-store");
+    expect(await r2.text()).toBe("");
+    expect(revealTouchedTopLevelApiKey).toBe(countBefore304);
+
+    // 3) Weak ETag (W/"...") and comma-separated If-None-Match also match and return 304
+    const rWeak = await app.request("/api/profile/llm/gemini-cli/runtime", {
+      headers: { ...collectorHeaders, "if-none-match": `"other", W/${etag1!}` },
+    });
+    expect(rWeak.status).toBe(304);
+    expect(rWeak.headers.get("etag")).toBe(etag1);
+    expect(rWeak.headers.get("cache-control")).toBe("no-store");
+    expect(await rWeak.text()).toBe("");
+    expect(revealTouchedTopLevelApiKey).toBe(countBefore304);
+
+    // 4) Non-matching If-None-Match -> 200 with payload
+    const rMiss = await app.request("/api/profile/llm/gemini-cli/runtime", {
+      headers: { ...collectorHeaders, "if-none-match": '"deadbeef"' },
+    });
+    expect(rMiss.status).toBe(200);
+    expect(rMiss.headers.get("etag")).toBe(etag1);
+    expect(await rMiss.json()).toEqual({
+      configured: true,
+      api_key: key1,
+      updated_at: updatedAt1,
+    });
+
+    // 5) Updating key via PUT changes ETag; stale ETag gets 200 with fresh key, new ETag gets 304
+    const putRes = await app.request("/api/profile/llm/gemini-cli", {
+      method: "PUT",
+      headers: authHeaders,
+      body: JSON.stringify({ api_key: key2 }),
+    });
+    expect(putRes.status).toBe(200);
+    const putBody = (await putRes.json()) as { updated_at: string };
+
+    const r3 = await app.request("/api/profile/llm/gemini-cli/runtime", {
+      headers: { ...collectorHeaders, "if-none-match": etag1! },
+    });
+    expect(r3.status).toBe(200);
+    expect(r3.headers.get("cache-control")).toBe("no-store");
+    const etag2 = r3.headers.get("etag");
+    expect(etag2).toMatch(/^"[0-9a-f]{64}"$/);
+    expect(etag2).not.toBe(etag1);
+    expect(await r3.json()).toEqual({
+      configured: true,
+      api_key: key2,
+      updated_at: putBody.updated_at,
+    });
+
+    const r3Hit = await app.request("/api/profile/llm/gemini-cli/runtime", {
+      headers: { ...collectorHeaders, "if-none-match": etag2! },
+    });
+    expect(r3Hit.status).toBe(304);
+    expect(r3Hit.headers.get("etag")).toBe(etag2);
+    expect(r3Hit.headers.get("cache-control")).toBe("no-store");
+    expect(await r3Hit.text()).toBe("");
+
+    // 6) Deleting key via DELETE changes ETag again; previous ETag gets 200 unconfigured, new ETag gets 304
+    const delRes = await app.request("/api/profile/llm/gemini-cli", {
+      method: "DELETE",
+      headers: authHeaders,
+    });
+    expect(delRes.status).toBe(200);
+
+    const r4 = await app.request("/api/profile/llm/gemini-cli/runtime", {
+      headers: { ...collectorHeaders, "if-none-match": etag2! },
+    });
+    expect(r4.status).toBe(200);
+    expect(r4.headers.get("cache-control")).toBe("no-store");
+    const etag3 = r4.headers.get("etag");
+    expect(etag3).toMatch(/^"[0-9a-f]{64}"$/);
+    expect(etag3).not.toBe(etag2);
+    expect(etag3).not.toBe(etag1);
+    expect(await r4.json()).toEqual({
+      configured: false,
+      api_key: null,
+      updated_at: null,
+    });
+
+    const r4Hit = await app.request("/api/profile/llm/gemini-cli/runtime", {
+      headers: { ...collectorHeaders, "if-none-match": etag3! },
+    });
+    expect(r4Hit.status).toBe(304);
+    expect(r4Hit.headers.get("etag")).toBe(etag3);
+    expect(r4Hit.headers.get("cache-control")).toBe("no-store");
+    expect(await r4Hit.text()).toBe("");
+  });
 });

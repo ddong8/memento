@@ -377,10 +377,10 @@ describe("Task 2a: fetchGraphEntities splits trigram-safe vs short terms with ze
 });
 
 // ============================================================================
-// Task 2b: Popular Entities pre-aggregated CTE (user-blueprint-service & dreaming-service)
+// Task 2b: Popular Entities direct LEFT JOIN + GROUP BY primary key (user-blueprint-service & dreaming-service)
 // ============================================================================
-describe("Task 2b: Popular Entities queries use pre-aggregated obs_counts CTE over entity_id only", () => {
-  it("extractCanonicalProjects and bootstrapMemoriesFromKnowledgeGraph use target_entities + obs_counts CTE instead of raw LEFT JOIN GROUP BY ke.id", async () => {
+describe("Task 2b: Popular Entities queries use direct LEFT JOIN + GROUP BY te.id without nested-loop CTEs", () => {
+  it("extractCanonicalProjects and bootstrapMemoriesFromKnowledgeGraph use direct LEFT JOIN knowledge_observations + GROUP BY te.id", async () => {
     const capturedExec: { sql: string; params: unknown[] }[] = [];
     const responses = [
       // extractCanonicalProjects: docProjects, keProjects
@@ -406,12 +406,12 @@ describe("Task 2b: Popular Entities queries use pre-aggregated obs_counts CTE ov
     ]);
 
     const keSql = capturedExec[1]!.sql;
-    expect(keSql).toContain("WITH target_entities AS");
-    expect(keSql).toContain("obs_counts AS");
-    expect(keSql).toContain("SELECT ko.entity_id, count(*)::int AS cnt");
-    expect(keSql).toContain("GROUP BY ko.entity_id");
-    expect(keSql).not.toContain("count(ko.id)");
-    expect(keSql).not.toContain("GROUP BY ke.id");
+    expect(keSql).toContain("FROM knowledge_entities te");
+    expect(keSql).toContain("LEFT JOIN knowledge_observations ko ON ko.entity_id = te.id");
+    expect(keSql).toContain("count(ko.id)::int AS cnt");
+    expect(keSql).toContain("GROUP BY te.id");
+    expect(keSql).not.toContain("WITH target_entities AS");
+    expect(keSql).not.toContain("obs_counts AS");
 
     // bootstrapMemoriesFromKnowledgeGraph (without AI providers so it finishes cleanly after DB reads)
     const bootExec: { sql: string; params: unknown[] }[] = [];
@@ -452,15 +452,17 @@ describe("Task 2b: Popular Entities queries use pre-aggregated obs_counts CTE ov
     expect(bootRes).toBeDefined();
 
     const techSql = bootExec[2]!.sql;
-    expect(techSql).toContain("WITH target_entities AS");
-    expect(techSql).toContain("obs_counts AS");
-    expect(techSql).toContain("SELECT ko.entity_id, count(*)::int AS cnt");
-    expect(techSql).toContain("ORDER BY COALESCE(oc.cnt, 0) DESC");
-    expect(techSql).not.toContain("count(ko.id)");
-    expect(techSql).not.toContain("GROUP BY ke.id");
+    expect(techSql).toContain("FROM knowledge_entities te");
+    expect(techSql).toContain("LEFT JOIN knowledge_observations ko ON ko.entity_id = te.id");
+    expect(techSql).toContain("count(ko.id)::int AS cnt");
+    expect(techSql).toContain("GROUP BY te.id");
+    expect(techSql).toContain("ORDER BY count(ko.id) DESC");
+    expect(techSql).toContain("LIMIT 20");
+    expect(techSql).not.toContain("WITH target_entities AS");
+    expect(techSql).not.toContain("obs_counts AS");
   });
 
-  it("buildUserBlueprint fetches popular entities via pre-aggregated obs_counts CTE", async () => {
+  it("buildUserBlueprint fetches popular entities via direct LEFT JOIN knowledge_observations + GROUP BY te.id", async () => {
     const capturedExec: { sql: string; params: unknown[] }[] = [];
     const selectQueues: unknown[][] = [
       [], // machines (none -> skips doc/blueprint queries)
@@ -493,14 +495,16 @@ describe("Task 2b: Popular Entities queries use pre-aggregated obs_counts CTE ov
     expect(bp.markdown).toContain("Living User Blueprint");
     expect(capturedExec.length).toBe(1);
     const popSql = capturedExec[0]!.sql;
-    expect(popSql).toContain("WITH target_entities AS");
-    expect(popSql).toContain("stale_at IS NULL");
-    expect(popSql).toContain("entity_type NOT IN ('file', 'person')");
-    expect(popSql).toContain("obs_counts AS");
-    expect(popSql).toContain("SELECT ko.entity_id, count(*)::int AS cnt");
-    expect(popSql).toContain("ORDER BY COALESCE(oc.cnt, 0) DESC");
-    expect(popSql).not.toContain("count(ko.id)");
-    expect(popSql).not.toContain("GROUP BY ke.id");
+    expect(popSql).toContain("FROM knowledge_entities te");
+    expect(popSql).toContain("LEFT JOIN knowledge_observations ko ON ko.entity_id = te.id");
+    expect(popSql).toContain("te.stale_at IS NULL");
+    expect(popSql).toContain("te.entity_type NOT IN ('file', 'person')");
+    expect(popSql).toContain("count(ko.id)::int AS n");
+    expect(popSql).toContain("GROUP BY te.id");
+    expect(popSql).toContain("ORDER BY count(ko.id) DESC");
+    expect(popSql).toContain("LIMIT 150");
+    expect(popSql).not.toContain("WITH target_entities AS");
+    expect(popSql).not.toContain("obs_counts AS");
   });
 });
 

@@ -1173,10 +1173,10 @@ describe("Area 4 [P1]: /api/search ts_rank, fulltext negative cache & reltuples,
 });
 
 // ============================================================================
-// 5. [P1] /api/profile/blueprint cold build: singleflight, Promise.all, scoped obs_counts CTE
+// 5. [P1] /api/profile/blueprint cold build: singleflight, Promise.all, direct LEFT JOIN + GROUP BY te.id
 // ============================================================================
-describe("Area 5 [P1]: user-blueprint-service singleflight, parallel stages & scoped obs_counts CTE", () => {
-  it("coalesces concurrent cold builds per userId, runs independent queries in parallel, and scopes obs_counts CTE to target_entities", async () => {
+describe("Area 5 [P1]: user-blueprint-service singleflight, parallel stages & direct LEFT JOIN observation counts", () => {
+  it("coalesces concurrent cold builds per userId, runs independent queries in parallel, and uses direct LEFT JOIN + GROUP BY te.id", async () => {
     const user = makeUser({ id: "99999999-9999-4999-8999-999999999999" });
     let activeQueries = 0;
     let maxConcurrent = 0;
@@ -1243,10 +1243,13 @@ describe("Area 5 [P1]: user-blueprint-service singleflight, parallel stages & sc
     expect(executeCount).toBe(1);
     expect(b1).toBe(b2);
     expect(b2).toBe(b3);
-    // Parallelism: independent queries overlapped concurrently (machines + mems + profile + obs_counts => >= 3)
+    // Parallelism: independent queries overlapped concurrently (machines + mems + profile + obs query => >= 3)
     expect(maxConcurrent).toBeGreaterThanOrEqual(3);
-    // Scoped obs_counts CTE
-    expect(capturedExecSqls[0]).toContain("WHERE ko.entity_id IN (SELECT id FROM target_entities)");
+    // Direct LEFT JOIN + GROUP BY te.id (no nested-loop obs_counts CTE)
+    expect(capturedExecSqls[0]).toContain("LEFT JOIN knowledge_observations ko ON ko.entity_id = te.id");
+    expect(capturedExecSqls[0]).toContain("GROUP BY te.id");
+    expect(capturedExecSqls[0]).toContain("count(ko.id)::int AS n");
+    expect(capturedExecSqls[0]).not.toContain("obs_counts");
   });
 
   it("releases singleflight slot on build error so subsequent retries succeed cleanly", async () => {

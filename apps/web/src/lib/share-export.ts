@@ -1,4 +1,5 @@
 import { getApiBase } from "./api-client";
+import { sanitizeSafeHref, sanitizeSafeMediaSrc } from "./safe-url";
 
 export interface SharedAttachment {
   id?: string;
@@ -50,20 +51,21 @@ export interface OutlineItem {
 export function resolveSharedMediaUrl(rawUrl: string): string {
   const trimmed = (rawUrl || "").trim();
   if (!trimmed) return "";
-  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith("data:") || trimmed.startsWith("blob:")) {
-    return trimmed;
+  if (trimmed.startsWith("/")) {
+    const safeRel = sanitizeSafeHref(trimmed);
+    if (!safeRel) return "";
+    const base = getApiBase().replace(/\/+$/, "");
+    return sanitizeSafeHref(base ? `${base}${safeRel}` : safeRel);
   }
-  const base = getApiBase();
-  const normalizedPath = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
-  return `${base}${normalizedPath}`;
+  return sanitizeSafeMediaSrc(trimmed, { allowDataImage: true, allowDataAudioVideo: true });
 }
 
 /** Append `download=1` safely onto a signed media URL when appropriate. */
 export function buildSharedDownloadUrl(rawUrl: string): string {
-  const href = resolveSharedMediaUrl(rawUrl);
-  if (!href || href.startsWith("data:") || href.startsWith("blob:")) return href;
+  const href = sanitizeSafeHref(resolveSharedMediaUrl(rawUrl));
+  if (!href || href.startsWith("blob:")) return href;
   if (href.includes("download=1")) return href;
-  return `${href}${href.includes("?") ? "&" : "?"}download=1`;
+  return sanitizeSafeHref(`${href}${href.includes("?") ? "&" : "?"}download=1`);
 }
 
 /** Format bytes to concise human-readable text. */
@@ -133,13 +135,15 @@ export function normalizeSharedSources(raw?: unknown[]): SharedSource[] {
     if (!item) continue;
     if (typeof item === "string") {
       const s = item.trim();
-      if (s) out.push({ title: s, url: /^https?:\/\//i.test(s) ? s : undefined });
+      const safeUrl = /^https?:\/\//i.test(s) ? sanitizeSafeHref(s) || undefined : undefined;
+      if (s) out.push({ title: s, url: safeUrl });
       continue;
     }
     if (typeof item === "object") {
       const obj = item as Record<string, unknown>;
       const title = String(obj.title || obj.name || obj.path || obj.url || "").trim();
-      const url = typeof obj.url === "string" && /^https?:\/\//i.test(obj.url) ? obj.url : undefined;
+      const rawItemUrl = typeof obj.url === "string" ? obj.url.trim() : "";
+      const url = /^https?:\/\//i.test(rawItemUrl) ? sanitizeSafeHref(rawItemUrl) || undefined : undefined;
       const path = typeof obj.path === "string" ? obj.path : undefined;
       const snippet = typeof obj.snippet === "string" ? obj.snippet : undefined;
       if (title || url) {
@@ -176,7 +180,8 @@ export function buildSharedConversationsMarkdown(
       lines.push("");
       if (turn.attachments && turn.attachments.length > 0) {
         for (const att of turn.attachments) {
-          lines.push(`- 附件：[${att.name}](${resolveSharedMediaUrl(att.url)})`);
+          const safeAttUrl = sanitizeSafeHref(resolveSharedMediaUrl(att.url));
+          lines.push(safeAttUrl ? `- 附件：[${att.name}](${safeAttUrl})` : `- 附件：${att.name}`);
         }
         lines.push("");
       }

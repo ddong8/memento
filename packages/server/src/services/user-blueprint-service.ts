@@ -309,25 +309,16 @@ async function buildUserBlueprintUncached(
       .orderBy(desc(userMemories.recallCount), desc(userMemories.confidence), desc(userMemories.updatedAt))
       .limit(120),
     getPublishedProfile(db, user),
-    // Scope obs_counts CTE strictly to target_entities instead of grouping the entire knowledge_observations table.
+    // Direct LEFT JOIN + GROUP BY primary key avoids nested-loop CTE re-scans over knowledge_observations.
     db.execute(sql`
-      WITH target_entities AS (
-        SELECT id, name, entity_type, summary
-        FROM knowledge_entities
-        WHERE user_id = ${user.id}::uuid
-          AND stale_at IS NULL
-          AND entity_type NOT IN ('file', 'person')
-      ),
-      obs_counts AS (
-        SELECT ko.entity_id, count(*)::int AS cnt
-        FROM knowledge_observations ko
-        WHERE ko.entity_id IN (SELECT id FROM target_entities)
-        GROUP BY ko.entity_id
-      )
-      SELECT te.name, te.entity_type, te.summary, COALESCE(oc.cnt, 0)::int AS n
-      FROM target_entities te
-      LEFT JOIN obs_counts oc ON oc.entity_id = te.id
-      ORDER BY COALESCE(oc.cnt, 0) DESC
+      SELECT te.name, te.entity_type, te.summary, count(ko.id)::int AS n
+      FROM knowledge_entities te
+      LEFT JOIN knowledge_observations ko ON ko.entity_id = te.id
+      WHERE te.user_id = ${user.id}::uuid
+        AND te.stale_at IS NULL
+        AND te.entity_type NOT IN ('file', 'person')
+      GROUP BY te.id
+      ORDER BY count(ko.id) DESC
       LIMIT 150
     `),
   ]);

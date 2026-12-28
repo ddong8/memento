@@ -110,8 +110,16 @@ export function estimateOutboxBytes(message: Record<string, unknown>): number {
   return bytes;
 }
 
+export function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47 /* '/' */) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 export function taskSocketUrl(serverUrl: string, deviceId: string): string {
-  const base = serverUrl.replace(/^http:\/\//, "ws://").replace(/^https:\/\//, "wss://").replace(/\/+$/, "");
+  const base = trimTrailingSlashes(serverUrl.replace(/^http:\/\//, "ws://").replace(/^https:\/\//, "wss://"));
   return `${base}/api/tasks/ws/${encodeURIComponent(deviceId)}`;
 }
 

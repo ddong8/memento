@@ -178,20 +178,11 @@ export async function extractCanonicalProjects(
   `)) as unknown as { slug: string | null; title: string | null; cnt: number }[];
 
   const keProjects = (await db.execute(sql`
-    WITH target_entities AS (
-      SELECT id, name, summary
-      FROM knowledge_entities
-      WHERE user_id = ${user.id}::uuid AND entity_type = 'project'
-    ),
-    obs_counts AS (
-      SELECT ko.entity_id, count(*)::int AS cnt
-      FROM knowledge_observations ko
-      WHERE ko.entity_id IN (SELECT id FROM target_entities)
-      GROUP BY ko.entity_id
-    )
-    SELECT te.name, te.summary, COALESCE(oc.cnt, 0)::int AS cnt
-    FROM target_entities te
-    LEFT JOIN obs_counts oc ON oc.entity_id = te.id
+    SELECT te.name, te.summary, count(ko.id)::int AS cnt
+    FROM knowledge_entities te
+    LEFT JOIN knowledge_observations ko ON ko.entity_id = te.id
+    WHERE te.user_id = ${user.id}::uuid AND te.entity_type = 'project'
+    GROUP BY te.id
   `)) as unknown as { name: string | null; summary: string | null; cnt: number }[];
 
   const results = new Map<string, CanonicalProject>();
@@ -995,21 +986,12 @@ export async function bootstrapMemoriesFromKnowledgeGraph(
   const today = nowIso.slice(0, 10);
   const canonicalProjects = await extractCanonicalProjects(db, user);
   const techs = (await db.execute(sql`
-    WITH target_entities AS (
-      SELECT id, name, entity_type, summary
-      FROM knowledge_entities
-      WHERE user_id = ${user.id}::uuid AND entity_type IN ('technology', 'tool')
-    ),
-    obs_counts AS (
-      SELECT ko.entity_id, count(*)::int AS cnt
-      FROM knowledge_observations ko
-      WHERE ko.entity_id IN (SELECT id FROM target_entities)
-      GROUP BY ko.entity_id
-    )
-    SELECT te.name, te.entity_type, te.summary, COALESCE(oc.cnt, 0)::int AS cnt
-    FROM target_entities te
-    LEFT JOIN obs_counts oc ON oc.entity_id = te.id
-    ORDER BY COALESCE(oc.cnt, 0) DESC
+    SELECT te.name, te.entity_type, te.summary, count(ko.id)::int AS cnt
+    FROM knowledge_entities te
+    LEFT JOIN knowledge_observations ko ON ko.entity_id = te.id
+    WHERE te.user_id = ${user.id}::uuid AND te.entity_type IN ('technology', 'tool')
+    GROUP BY te.id
+    ORDER BY count(ko.id) DESC
     LIMIT 20
   `)) as unknown as { name: string; entity_type: string; summary: string | null; cnt: number }[];
   const obs = (await db.execute(sql`

@@ -15,6 +15,14 @@ import type { MobileConnectManager, MobileConnectUpdate } from "./mobile-connect
 import { normalizeServerProfileKey, type ServerProfileStore } from "./server-profiles";
 import { buildServerHealthUrl, fetchWithSafeRedirects, validateRemoteUrl, type DnsLookupFn, type SafeFetchLike } from "./url-safety";
 
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47 /* '/' */) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 export type IpcHandleRegistrar = (
   channel: string,
   fn: (e: Electron.IpcMainInvokeEvent, ...args: unknown[]) => unknown,
@@ -304,7 +312,7 @@ export function registerServerAndLocalIpc(handle: IpcHandleRegistrar, deps: Serv
   });
 
   // 单机模式连接手机：局域网直连 + Tailscale Serve + 无状态 HTTPS 盲隧道
-  const standaloneTarget = () => deps.localServer.url().replace(/\/+$/, "");
+  const standaloneTarget = () => trimTrailingSlashes(deps.localServer.url());
   const isUsingStandalone = () => isSameLocalOrigin(deps.getConfig()?.serverUrl, deps.localServer.url());
   handle("mobile-connect:status", () => deps.mobileConnect.status(isUsingStandalone(), standaloneTarget()));
   handle("mobile-connect:update", (_e, patch: unknown) => {
@@ -395,7 +403,7 @@ export function parseMigrationRequest(raw: unknown): ParsedMigrationRequest | { 
     remoteToken?: string;
   };
   const direction = opt.direction === "to-local" ? "to-local" : "to-remote";
-  const remoteBase = String(opt.remoteUrl || "").trim().replace(/\/+$/, "");
+  const remoteBase = trimTrailingSlashes(String(opt.remoteUrl || "").trim());
   if (!remoteBase) return { ok: false, error: "请填写服务版地址" };
   return {
     ok: true,
@@ -476,14 +484,13 @@ export async function executeLocalServerMigration(
   if (!checkedRemote.ok) {
     return { ok: false, error: checkedRemote.error };
   }
-  const remoteBase = checkedRemote.normalizedUrl.replace(/\/+$/, "");
-  let localBase = deps.localServer.url().replace(/\/+$/, "");
+  const remoteBase = trimTrailingSlashes(checkedRemote.normalizedUrl);
+  let localBase = trimTrailingSlashes(deps.localServer.url());
 
-  const lockedServer = (
+  const lockedServerRaw = (
     deps.managedServerUrl !== undefined ? deps.managedServerUrl : managedPolicy().serverUrl
-  )
-    ?.trim()
-    .replace(/\/+$/, "");
+  )?.trim();
+  const lockedServer = lockedServerRaw ? trimTrailingSlashes(lockedServerRaw) : undefined;
   if (lockedServer) {
     const lockedOrigin = normalizeServerProfileKey(lockedServer);
     const remoteOriginKey = normalizeServerProfileKey(remoteBase);
@@ -526,10 +533,10 @@ export async function executeLocalServerMigration(
     deps.onProgress("本机单机服务未启动，正在自动启动…");
     const started = await deps.localServer.start(deps.onProgress);
     if (!started.ok) return { ok: false, error: started.error || "无法自动启动本机单机服务" };
-    localBase = (started.url || deps.localServer.url()).replace(/\/+$/, "");
+    localBase = trimTrailingSlashes(started.url || deps.localServer.url());
   }
 
-  const currentUrl = (deps.getConfig()?.serverUrl || "").replace(/\/+$/, "");
+  const currentUrl = trimTrailingSlashes(deps.getConfig()?.serverUrl || "");
   const currentJwt = await deps.getWebToken();
   const exchange =
     deps.exchangeFn ??

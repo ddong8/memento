@@ -12,6 +12,7 @@ import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { showInAppToast, triggerHapticFeedback } from "@/lib/native-notify";
 import { officeKind } from "@/lib/office-kind";
 import { directFetch, viaRelay } from "@/lib/p2p";
+import { openSafeUrlInNewTab, sanitizeSafeHref } from "@/lib/safe-url";
 import type { MediaItem } from "./MediaInspectorContext";
 import { isLocalFilePath, resolveMediaUrl, safeDecodePath } from "./media-utils";
 import { useDirectSrc } from "./use-direct-src";
@@ -198,13 +199,17 @@ const getServerMounted = () => false;
 
 export function OfficeDocViewer({ item }: { item: MediaItem }) {
   const resolved = resolveMediaUrl(item.url);
+  const safeDownloadHref = sanitizeSafeHref(resolved.downloadUrl);
+  const safePlayHref = sanitizeSafeHref(resolved.playUrl);
+  const safeExternalHref = sanitizeSafeHref(resolved.downloadUrl || item.url);
   const displayTitle = item.title || resolved.filename || "办公文档";
   const ext = (/\.([a-z0-9]{1,8})$/i.exec(displayTitle)?.[1] ?? /\.([a-z0-9]{1,8})$/i.exec(resolved.filename || "")?.[1] ?? item.type).toLowerCase();
   const isLocal = isLocalFilePath(item.url);
   // A PDF on another device straight from it (lib/p2p) when a direct path exists
   const { src: pdfSrc } = useDirectSrc(resolved, ext === "pdf" || item.type === "pdf");
+  const safePdfSrc = pdfSrc ? sanitizeSafeHref(pdfSrc) : "";
   // Office's online viewer fetches the file itself: only a public web address works there
-  const officeOnline = /^https?:\/\//.test(item.url) && !isOwnUrl(item.url);
+  const officeOnline = /^https?:\/\//i.test(safePlayHref) && !isOwnUrl(item.url);
 
   const [textData, setTextData] = useState<string | null>(null);
   const [settledTextSig, setSettledTextSig] = useState<string>("");
@@ -384,9 +389,11 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
       }
     }
     if (d && typeof d.openExternal === "function") {
-      d.openExternal(resolved.downloadUrl || item.url);
-    } else {
-      window.open(resolved.downloadUrl || item.url, "_blank", "noopener,noreferrer");
+      if (safeExternalHref) {
+        d.openExternal(safeExternalHref);
+      }
+    } else if (safeExternalHref) {
+      openSafeUrlInNewTab(safeExternalHref);
     }
   };
 
@@ -617,14 +624,16 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               <span className="hidden xs:inline">{isDocLandscape ? "竖屏" : "横屏放映"}</span>
             </button>
 
-            <a
-              href={resolved.downloadUrl}
-              download={displayTitle}
-              className="px-2.5 py-1.5 rounded-lg bg-white text-black text-xs font-semibold flex items-center gap-1 hover:bg-white/90 transition-colors cursor-pointer"
-            >
-              <Icon name="download" size={14} />
-              <span className="hidden sm:inline">下载</span>
-            </a>
+            {safeDownloadHref && (
+              <a
+                href={safeDownloadHref}
+                download={displayTitle}
+                className="px-2.5 py-1.5 rounded-lg bg-white text-black text-xs font-semibold flex items-center gap-1 hover:bg-white/90 transition-colors cursor-pointer"
+              >
+                <Icon name="download" size={14} />
+                <span className="hidden sm:inline">下载</span>
+              </a>
+            )}
           </div>
         </div>
 
@@ -632,7 +641,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
         <div className="flex-1 w-full h-full min-h-0 bg-[var(--aurora-surface-solid)] relative overflow-hidden flex flex-col">
           {ext === "pdf" ? (
             <iframe
-              src={pdfSrc ?? undefined}
+              src={safePdfSrc || undefined}
               className="w-full h-full border-0 bg-white"
               title={displayTitle}
               allowFullScreen
@@ -682,9 +691,9 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 {renderPaginationBar()}
               </div>
             </div>
-          ) : viewEngine === "office" ? (
+          ) : viewEngine === "office" && safePlayHref ? (
             <iframe
-              src={`https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(resolved.playUrl)}`}
+              src={`https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(safePlayHref)}`}
               className="w-full h-full border-0 bg-white"
               title={displayTitle}
               referrerPolicy="no-referrer"
@@ -764,19 +773,21 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 <span className="hidden sm:inline">系统预览打开</span>
               </button>
             )}
-            <a
-              href={resolved.downloadUrl}
-              download={displayTitle}
-              className="px-2.5 py-1 rounded-lg bg-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)] text-[var(--aurora-send-fg)] text-[11px] font-medium flex items-center gap-1 transition-colors"
-            >
-              <Icon name="download" size={12} />
-              <span>下载</span>
-            </a>
+            {safeDownloadHref && (
+              <a
+                href={safeDownloadHref}
+                download={displayTitle}
+                className="px-2.5 py-1 rounded-lg bg-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)] text-[var(--aurora-send-fg)] text-[11px] font-medium flex items-center gap-1 transition-colors"
+              >
+                <Icon name="download" size={12} />
+                <span>下载</span>
+              </a>
+            )}
           </div>
         </div>
         {!isDocFullscreen ? (
           <iframe
-            src={pdfSrc ?? undefined}
+            src={safePdfSrc || undefined}
             className="w-full h-[600px] rounded-xl border border-[var(--aurora-border)] bg-white shadow-inner"
             title={displayTitle}
           />
@@ -859,14 +870,16 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 <span className="hidden sm:inline">用 Excel 打开</span>
               </button>
             )}
-            <a
-              href={resolved.downloadUrl}
-              download={displayTitle}
-              className="px-2.5 py-1 rounded-lg bg-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)] text-[var(--aurora-send-fg)] text-[11px] font-medium flex items-center gap-1 transition-colors"
-            >
-              <Icon name="download" size={12} />
-              <span>导出</span>
-            </a>
+            {safeDownloadHref && (
+              <a
+                href={safeDownloadHref}
+                download={displayTitle}
+                className="px-2.5 py-1 rounded-lg bg-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)] text-[var(--aurora-send-fg)] text-[11px] font-medium flex items-center gap-1 transition-colors"
+              >
+                <Icon name="download" size={12} />
+                <span>导出</span>
+              </a>
+            )}
           </div>
         </div>
 
@@ -1133,9 +1146,9 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
         ) : error ? (
           <div className="w-full p-5 bg-[var(--aurora-surface-solid)] text-[var(--aurora-fg3)] text-xs flex flex-col items-center gap-2">
             <span className="text-[var(--aurora-fg1)] font-medium">无法预览文本内容：{error}</span>
-            {resolved.downloadUrl && (
+            {safeDownloadHref && (
               <a
-                href={resolved.downloadUrl}
+                href={safeDownloadHref}
                 download={displayTitle}
                 className="px-3 py-1.5 rounded-lg bg-[var(--aurora-send-bg)] hover:bg-[var(--aurora-send-bg-hover)] text-[var(--aurora-send-fg)] text-[11px] font-medium transition-colors"
               >
@@ -1358,11 +1371,11 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
       )}
 
       {/* 2. 微软官方云端 Office Web Viewer 视窗 */}
-      {viewEngine === "office" && (
+      {viewEngine === "office" && safePlayHref && (
         <div className="w-full flex flex-col bg-[var(--aurora-surface-solid)]">
           {!isDocFullscreen ? (
             <iframe
-              src={`https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(resolved.playUrl)}`}
+              src={`https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(safePlayHref)}`}
               className="w-full h-[560px] sm:h-[640px] border-0 bg-white"
               title={displayTitle}
               referrerPolicy="no-referrer"
@@ -1449,14 +1462,16 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               <span>显示位置</span>
             </button>
           )}
-          <a
-            href={resolved.downloadUrl}
-            download={displayTitle}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] font-medium transition-colors cursor-pointer"
-          >
-            <Icon name="download" size={12} />
-            <span>下载原件</span>
-          </a>
+          {safeDownloadHref && (
+            <a
+              href={safeDownloadHref}
+              download={displayTitle}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] font-medium transition-colors cursor-pointer"
+            >
+              <Icon name="download" size={12} />
+              <span>下载原件</span>
+            </a>
+          )}
         </div>
       </div>
     </div>

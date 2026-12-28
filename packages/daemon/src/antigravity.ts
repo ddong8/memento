@@ -34,12 +34,14 @@ import {
 import {
   extractTitleFromTranscript,
   extractUserTitleFromText,
+  extractXmlTagBlock,
   getAntigravitySessionInfo,
   getAntigravityWorkspaces,
   healAllAntigravitySessions,
   healAntigravitySession,
   isJunkAntigravityTitle,
   resetHealFailureCache,
+  stripXmlTagBlock,
   updateAntigravitySessionTitle,
 } from "./antigravity/titles.js";
 import type { AntigravityAppDataDir, AntigravityLanguageServer, AntigravitySessionInfo } from "./antigravity/types.js";
@@ -68,6 +70,7 @@ export {
   ensureOfficialAgyCli,
   extractTitleFromTranscript,
   extractUserTitleFromText,
+  extractXmlTagBlock,
   findAntigravityLanguageServer,
   getAntigravitySessionInfo,
   getAntigravityWorkspaces,
@@ -87,6 +90,7 @@ export {
   resetHealFailureCache,
   resolveAntigravityDesktopProjectId,
   selectAntigravityAppDataDir,
+  stripXmlTagBlock,
   updateAntigravitySessionTitle,
   WINDOWS_LS_REPORT,
   type AntigravityAppDataDir,

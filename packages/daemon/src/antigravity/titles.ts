@@ -5,7 +5,7 @@ import { homeDir } from "../config.js";
 import { logDaemonDiagIfUnexpected } from "../diag-log.js";
 import { stripMementoContext } from "../memento-context.js";
 import { sqliteRows, sqliteRun } from "../sqlite.js";
-import { antigravityTranscriptFile, type AntigravitySessionInfo } from "./types.js";
+import { antigravityTranscriptFile, trimTrailingSlashes, type AntigravitySessionInfo } from "./types.js";
 
 let summariesCache: { home: string; map: Map<string, AntigravitySessionInfo>; at: number } | undefined;
 
@@ -46,7 +46,7 @@ function readSummariesDb(dbPath: string, map: Map<string, AntigravitySessionInfo
           } else {
             if (!cleaned.startsWith("/")) cleaned = "/" + cleaned;
           }
-          wsPath = cleaned.replace(/\\/g, "/").replace(/\/+$/, "");
+          wsPath = trimTrailingSlashes(cleaned.replace(/\\/g, "/"));
           const leaf = wsPath.split("/").pop();
           if (leaf && !["", "-", "--", "tmp", "temp", "dev", "desktop"].includes(leaf.toLowerCase())) {
             pName = leaf;
@@ -173,17 +173,71 @@ export function isJunkAntigravityTitle(title?: string | null, sessionId?: string
   return false;
 }
 
+function asciiLower(text: string): string {
+  const lower = text.toLowerCase();
+  if (lower.length === text.length) return lower;
+  let out = "";
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    out += code >= 65 && code <= 90 ? String.fromCharCode(code + 32) : text[i]!;
+  }
+  return out;
+}
+
+/**
+ * Removes all case-insensitive `<tagName>...</tagName>` blocks in O(n) linear time
+ * without regex backtracking. Unclosed opening tags are left untouched.
+ */
+export function stripXmlTagBlock(text: string, tagName: string): string {
+  if (!text || !tagName) return text;
+  const openTag = `<${tagName.toLowerCase()}>`;
+  const closeTag = `</${tagName.toLowerCase()}>`;
+  const lower = asciiLower(text);
+  let openIdx = lower.indexOf(openTag);
+  if (openIdx === -1) return text;
+
+  const parts: string[] = [];
+  let cursor = 0;
+  while (openIdx !== -1) {
+    const closeIdx = lower.indexOf(closeTag, openIdx + openTag.length);
+    if (closeIdx === -1) break;
+    if (openIdx > cursor) parts.push(text.slice(cursor, openIdx));
+    cursor = closeIdx + closeTag.length;
+    openIdx = lower.indexOf(openTag, cursor);
+  }
+  if (cursor === 0) return text;
+  if (cursor < text.length) parts.push(text.slice(cursor));
+  return parts.join("");
+}
+
+/**
+ * Extracts the inner body of the first case-insensitive `<tagName>...</tagName>` block
+ * in O(n) linear time without regex backtracking.
+ */
+export function extractXmlTagBlock(text: string, tagName: string): string | undefined {
+  if (!text || !tagName) return undefined;
+  const openTag = `<${tagName.toLowerCase()}>`;
+  const closeTag = `</${tagName.toLowerCase()}>`;
+  const lower = asciiLower(text);
+  const openIdx = lower.indexOf(openTag);
+  if (openIdx === -1) return undefined;
+  const bodyStart = openIdx + openTag.length;
+  const closeIdx = lower.indexOf(closeTag, bodyStart);
+  if (closeIdx === -1) return undefined;
+  return text.slice(bodyStart, closeIdx);
+}
+
 export function extractUserTitleFromText(text: string): string | undefined {
   if (!text) return undefined;
   let cleaned = text;
-  cleaned = cleaned.replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/gi, "");
-  cleaned = cleaned.replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/gi, "");
-  cleaned = cleaned.replace(/<CONTEXT_SUMMARY>[\s\S]*?<\/CONTEXT_SUMMARY>/gi, "");
-  cleaned = cleaned.replace(/<system>[\s\S]*?<\/system>/gi, "");
+  cleaned = stripXmlTagBlock(cleaned, "ADDITIONAL_METADATA");
+  cleaned = stripXmlTagBlock(cleaned, "USER_SETTINGS_CHANGE");
+  cleaned = stripXmlTagBlock(cleaned, "CONTEXT_SUMMARY");
+  cleaned = stripXmlTagBlock(cleaned, "system");
   cleaned = stripMementoContext(cleaned);
-  const reqMatch = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/i.exec(cleaned);
-  if (reqMatch?.[1]) {
-    cleaned = reqMatch[1];
+  const reqBody = extractXmlTagBlock(cleaned, "USER_REQUEST");
+  if (reqBody) {
+    cleaned = reqBody;
   }
   cleaned = cleaned.replace(/\\n/g, "\n").replace(/\\r/g, "").trim();
   // Strip multi-turn continuation preambles

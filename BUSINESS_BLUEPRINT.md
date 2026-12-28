@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 134（✅ 134 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L998 |
-| 4. 状态归属 | L1000-L1050 |
-| 自动核对 (Auto Check) | L1053-L1226 |
+| 3. 业务规则 | L130-L1019 |
+| 4. 状态归属 | L1021-L1071 |
+| 自动核对 (Auto Check) | L1074-L1250 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -990,6 +990,27 @@
 - 测试: `packages/server/test/backend-hardening-20261218.test.ts#runDailyTableRetention keeps device_tasks and document_versions permanent by default, honors MEMENTO_TABLE_RETENTION_ENABLED=false, and trims/prunes only when explicitly opted in`, `packages/server/test/server-security-diag-modular-20261219.test.ts#enforces strict scope isolation: media_ticket, stream_ticket & refresh tokens cannot access /api/auth/me or /api/admin/**`, `packages/server/test/compat.test.ts#reads the same MEMENTO_* variables and defaults as config.py`
 - 要求: `taskRetentionDays: parseIntClamped(s("task_retention_days"), 0, 0)` @ `packages/server/src/config.ts`; `docVersionsRetentionDays: parseIntClamped(s("doc_versions_retention_days"), 0, 0)` @ `packages/server/src/config.ts`; `tableRetentionEnabled: parseBool(s("table_retention_enabled"), true)` @ `packages/server/src/config.ts`; `decodeRefreshToken(` @ `packages/server/src/auth/current-user.ts`; `memento:refresh-jwt:v1:` @ `packages/server/src/auth/jwt.ts`
 
+### R-REMOTE-MCP-INDEPENDENT-REVOKE 远程 Streamable HTTP MCP 独立版本吊销与域隔离，绝不踢出 Memento 网页/桌面/移动端登录态
+- 来源: v1.0.277～v1.0.279（2026-12-28 全面接入 Claude Desktop / ChatGPT / Google Gemini 远程 MCP 与独立吊销改造）
+- 说明: 1) 服务端通过无状态 Streamable HTTP 端点 `/mcp` 与 OAuth 2.1（PKCE S256 + RFC 7591 无状态动态客户端注册）及个人 MCP Bearer 令牌向外部桌面/云端 AI 客户端开放受 `mcp:memory` / `mcp:full` 作用域约束的 MCP 能力（含主动归档工具 `memory_archive_chat`，共 29 个工具），内部统一经短效 `collector_exchange` JWT 桥接避免越权访问 `/api/admin/**`。2) 外部 OAuth MCP 访问/刷新令牌与个人 MCP 令牌使用独立域分离签名密钥（`memento:mcp-oauth-access:v1` / `memento:mcp-oauth-refresh:v1`）并携带独立版本号 `mtv`（`users.proactive_settings.mcp_token_version`）。3) `POST /api/auth/mcp-revoke` 仅原子递增 `mcp_token_version` 并记录 `mcp_revoked_at`，严禁递增 `users.token_version`，确保吊销外接 AI 客户端令牌时绝不令用户正在使用的 Memento 网页端、桌面端或移动端退出登录；全局登出递增 `users.token_version` 时仍同步令旧 MCP 令牌失效。
+- 代码: `packages/server/src/routes/remote-mcp.ts#createRemoteMcpRoutes`, `packages/server/src/routes/mcp-oauth.ts#mcpOauthRoutes`, `packages/server/src/routes/auth.ts#authRoutes`, `packages/server/src/services/mcp-oauth.ts#revokeUserMcpTokens`, `packages/server/src/services/mcp-oauth.ts#verifyMcpAccessToken`, `packages/server/src/services/mcp-oauth.ts#verifyMcpRefreshToken`, `packages/server/src/services/mcp-oauth.ts#readUserMcpTokenVersion`
+- 测试: `packages/server/test/remote-mcp.test.ts#revokes all OAuth & personal MCP tokens independently without bumping tokenVersion or invalidating session JWTs`, `packages/server/test/remote-mcp.test.ts#atomically revokes MCP tokens in Postgres via POST /api/auth/mcp-revoke without bumping tokenVersion`, `packages/server/test/remote-mcp.test.ts#reports mcp_url, mcp_token_version, revoked_at, and recent_activity via GET /api/auth/mcp-status and throttles/caps activity`, `packages/server/test/remote-mcp.test.ts#enforces mcp:memory vs mcp:full toolsets and executes real in-process Hono tools via POST /mcp`
+- 要求: `revokeUserMcpTokens(` @ `packages/server/src/routes/auth.ts`; `mcp_token_version` @ `packages/server/src/services/mcp-oauth.ts`; `memento:mcp-oauth-access:v1` @ `packages/server/src/services/mcp-oauth.ts`; `McpTokenRevokedError` @ `packages/server/src/routes/remote-mcp.ts`
+
+### R-CHAT-EXPORT-SELECTIVE-ZIP-IMPORT ChatGPT / Claude / Gemini Takeout 官方导出包须解压前跳过重型附件、支持零落库预览并幂等去重导入
+- 来源: v1.0.277～v1.0.279（2026-12-28 官方聊天记录导出导入与百兆 ZIP 筛选解压预览改造）
+- 说明: 1) 解析 ChatGPT、Claude 或 Google Takeout（Gemini）官方导出 ZIP 时，`extractRelevantZipEntries` 必须在 `unzipSync` 的 `filter` 阶段解压前拦截路径穿越与 zip 炸弹（单文件/总解压上限与压缩率校验），并经 `isAttachmentZipMember` 直接跳过非 JSON/HTML/文本的图片、音视频与二进制附件，绝不为重型媒体分配解压内存，同时向前端汇总已跳过附件数告警。2) `POST /api/data/import-chats/preview` 经 `previewExternalChats` 执行零落库干跑预览（返回识别来源、对话/消息总数、抽样标题与 `skipped_attachments`），严禁写入任何数据库表。3) `POST /api/data/import-chats` 经 `importExternalChats` 按稳定 `externalKey` 批量查重并比对 SHA-256 `contentHash`，完全一致的重复导入直接跳过（零额外写库），有变更时原地更新，单次上传受 5000 条对话上限与同用户互斥锁保护。
+- 代码: `packages/server/src/services/chat-import/zip-filter.ts#extractRelevantZipEntries`, `packages/server/src/services/chat-import/zip-filter.ts#isAttachmentZipMember`, `packages/server/src/services/chat-import/store.ts#previewExternalChats`, `packages/server/src/services/chat-import/store.ts#importExternalChats`, `packages/server/src/services/chat-import/store.ts#archiveExternalChat`, `packages/server/src/routes/data-io.ts#dataIoRoutes`
+- 测试: `packages/server/test/chat-import.test.ts#skips binary/media attachments before decompression without blowing memory budget and surfaces warning`, `packages/server/test/chat-import.test.ts#rejects zip bombs and path-traversal entries inside filter before decompression`, `packages/server/test/chat-import.test.ts#previewExternalChats returns accurate dry-run counts, capped sample_titles, and skipped_attachments`, `packages/server/test/chat-import.test.ts#handles POST /api/data/import-chats/preview end-to-end with ZERO DB writes, error handling, and rate limiting`, `packages/server/test/chat-import.test.ts#imports new chats, skips identical re-imports with zero extra DB writes, and updates modified chats`
+- 要求: `isAttachmentZipMember(` @ `packages/server/src/services/chat-import/zip-filter.ts`; `previewExternalChats(` @ `packages/server/src/routes/data-io.ts`; `importExternalChats(` @ `packages/server/src/routes/data-io.ts`; `existing.contentHash === item.contentHash` @ `packages/server/src/services/chat-import/store.ts`
+
+### R-GEMINI-CLI-QUOTA-AND-MANAGED-KEY Gemini CLI 独立额度追踪与网页端 Fernet 加密托管 GEMINI_API_KEY 自动同步至守护进程 0600 文件
+- 来源: v1.0.278～v1.0.279（2026-12-28 Gemini CLI 正式 --acp 协议、独立额度卡片与安全托管密钥同步改造）
+- 说明: 1) Gemini CLI 采用官方正式 `--acp` 协议远程调度（`ACP_AGENTS`），其额度与可用模型经 `probeGeminiCliQuota` 独立探测上报为 `tools.gemini`，前端由独立 `GeminiQuotaCard` 展示，严禁与 Antigravity 额度混用或回落。2) 网页端托管的 `GEMINI_API_KEY` 通过 `PUT /api/profile/llm/gemini-cli` 经 `secret-box`（`LLM_NESTED_SECRET_SECTIONS` 含 `gemini_cli`）以 Fernet（`enc:v1:`）加密存入 `users.llm_settings`，浏览器读取仅返回脱敏掩码；明文拉取接口 `GET /api/profile/llm/gemini-cli/runtime` 严格限制 `verifyCollectorToken` 校验与用户隔离，并在保存/清空时下发 `sync_gemini_key` 唤醒设备同步。3) 守护进程经 `syncLocalGeminiApiKey` 将托管密钥原子写入 `~/.memento/gemini-cli.env` 并强制 POSIX `0600` 权限（清空时删除文件）；`prepareAcpAgentLaunch` 与 `probeGeminiCliQuota` 仅在本机环境变量未显式提供 `GEMINI_API_KEY` / `GOOGLE_API_KEY` 时注入托管密钥，保持显式环境变量优先。
+- 代码: `packages/daemon/src/acp-runner/protocol.ts#ACP_AGENTS`, `packages/daemon/src/quotas/gemini.ts#probeGeminiCliQuota`, `packages/daemon/src/gemini-env.ts#syncLocalGeminiApiKey`, `packages/daemon/src/gemini-env.ts#readSavedGeminiApiKey`, `packages/daemon/src/task-runner/agent-launch.ts#prepareAcpAgentLaunch`, `packages/server/src/services/secret-box.ts#LLM_NESTED_SECRET_SECTIONS`, `packages/server/src/routes/llm.ts#llmRoutes`, `apps/web/src/components/quota/GeminiQuotaCard.tsx#GeminiQuotaCard`
+- 测试: `packages/server/test/gemini-cli-key-sync.test.ts#includes gemini_cli in LLM_NESTED_SECRET_SECTIONS and encrypts/decrypts via secret-box`, `packages/server/test/gemini-cli-key-sync.test.ts#supports masked browser GET, validated PUT (encrypted at rest + audit + device nudge), chat LLM preservation, and DELETE clear`, `packages/server/test/gemini-cli-key-sync.test.ts#restricts GET /api/profile/llm/gemini-cli/runtime strictly to collector token and isolates users`, `packages/daemon/test/gemini-cli-acp-and-quota.test.ts#syncLocalGeminiApiKey writes atomically with 0600 perms on POSIX, detects unchanged, and removes cleanly`, `packages/daemon/test/gemini-cli-acp-and-quota.test.ts#probeGeminiCliQuota picks up Memento-managed key when env vars are absent and preserves explicit env precedence`, `packages/daemon/test/gemini-cli-acp-and-quota.test.ts#prepareAcpAgentLaunch injects saved GEMINI_API_KEY for gemini when env lacks it without overriding explicit env`, `apps/web/test/gemini-quota-card.test.tsx#uses tools.gemini instead of falling through to antigravity when executionMode is gemini`
+- 要求: `"gemini_cli"` @ `packages/server/src/services/secret-box.ts`; `verifyCollectorToken(` @ `packages/server/src/routes/llm.ts`; `0o600` @ `packages/daemon/src/gemini-env.ts`; `readSavedGeminiApiKey(` @ `packages/daemon/src/task-runner/agent-launch.ts`; `probeGeminiCliQuota(` @ `packages/daemon/src/quotas.ts`
+
 ### R-BUSINESS-CHECKED 业务规则挂到代码和测试上，每次提交自动核对
 - 来源: 用户 2026-11-14「是不是也要增加业务类似的蓝图才能更加准确的反映业务和代码之间的联系，甚至是否有bug，是否有优化的空间也可以从这两个之间找」「做详细，做到完美，一次性做完」
 - 说明: 本文件就是它。生成器随提交核对并写回结果，代码蓝图第 11 节列出最近提交碰到的条目，CI 有 ❌ 不部署；设备上传后项目页显示核对结果和还没写进来的项目规则，可以派智能体去写。
@@ -1054,7 +1075,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 131（✅ 131 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 134（✅ 134 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1209,6 +1230,9 @@
 | `R-STREAM-REPLAY-ANCHOR` | 长任务流式回放即使超出帧缓冲上限或跨发版交接，也绝不丢失执行过程卡片与阶段正文输出 | 7/7 | 5/5 | 4/4 | ✅ |
 | `R-BRAND-ICON-IMMUTABLE` | 官方渐变双星应用图标与品牌标志永久锁定，全端严禁修改或替换 | 7/7 | 4/4 | 10/10 | ✅ |
 | `R-CONVERSATION-DATA-PERMANENT` | 对话数据与任务执行记录为永久资产，默认严禁后台自动删除或裁剪，且刷新令牌须独立域密钥隔离 | 6/6 | 3/3 | 5/5 | ✅ |
+| `R-REMOTE-MCP-INDEPENDENT-REVOKE` | 远程 Streamable HTTP MCP 独立版本吊销与域隔离，绝不踢出 Memento 网页/桌面/移动端登录态 | 7/7 | 4/4 | 4/4 | ✅ |
+| `R-CHAT-EXPORT-SELECTIVE-ZIP-IMPORT` | ChatGPT / Claude / Gemini Takeout 官方导出包须解压前跳过重型附件、支持零落库预览并幂等去重导入 | 6/6 | 5/5 | 4/4 | ✅ |
+| `R-GEMINI-CLI-QUOTA-AND-MANAGED-KEY` | Gemini CLI 独立额度追踪与网页端 Fernet 加密托管 GEMINI_API_KEY 自动同步至守护进程 0600 文件 | 8/8 | 7/7 | 5/5 | ✅ |
 | `R-BUSINESS-CHECKED` | 业务规则挂到代码和测试上，每次提交自动核对 | 6/6 | 3/3 | 1/1 | ✅ |
 | `S-CONV-LIST` | 对话列表 | 8/8 | — | — | ✅ |
 | `S-RUN-STATE` | 运行状态与灵动岛 | 5/5 | — | — | ✅ |

@@ -4,7 +4,7 @@
 
 **给你的 AI 工具建个共享大脑与多模态工作台**
 
-跨设备、跨工具自动采集与统一操控 Claude Code、Antigravity、Codex、WorkBuddy、Gemini CLI、OpenCode、Kiro、Copilot CLI、Cursor 等 14+ AI 工具；桌面安装包免 Docker 单机开箱即用，支持手机扫码直连单机与随时切云端/私有化服务版，Web + 桌面端 + 移动端 + MCP 统一查看、搜索、召回与协作。
+跨设备、跨工具自动采集与统一操控 Claude Code、Antigravity、Codex、WorkBuddy、Gemini CLI、OpenCode、Kiro、Copilot CLI、Cursor 等编程智能体，并通过 OAuth 2.1 远程 MCP 与官方导出导入打通 Claude Desktop、ChatGPT、Google Gemini 共 17+ AI 工具；桌面安装包免 Docker 单机开箱即用，支持手机扫码直连单机与随时切云端/私有化服务版，Web + 桌面端 + 移动端 + MCP 统一查看、搜索、召回与协作。
 
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![Node.js ≥22](https://img.shields.io/badge/node.js-≥22-green.svg)](#技术栈)
@@ -21,7 +21,8 @@
 
 ## ✨ 它能做什么
 
-- 🧠 **跨设备同步与操控 14+ AI 工具** — 统一采集与操控 Claude Code / Antigravity / Codex / WorkBuddy / Gemini CLI / OpenCode / Kiro / Copilot CLI / Cursor / Windsurf / Cline 与 Obsidian 笔记；Claude Code、Codex、WorkBuddy 均支持跨机原样续接与双向改名
+- 🧠 **跨设备同步与操控 17+ AI 工具** — 统一采集与操控 Claude Code / Antigravity / Codex / WorkBuddy / Gemini CLI（正式 `--acp` 远程操控、独立额度监测与网页端 Fernet 加密托管 `GEMINI_API_KEY` 自动同步至守护进程 `0600` 文件）/ OpenCode / Kiro / Copilot CLI / Cursor / Windsurf / Cline 与 Obsidian 笔记；Claude Code、Codex、WorkBuddy 均支持跨机原样续接与双向改名
+- 🌐 **桌面与云端 AI 客户端互通（远程 MCP + 官方记录导入）** — 原生提供 OAuth 2.1 远程 Streamable HTTP MCP（`/mcp`）直连 Claude Desktop、ChatGPT、Google Gemini，支持 `POST /api/auth/mcp-revoke` 独立吊销外部令牌且不影响 Memento 自身会话；支持上传 ChatGPT / Claude / Google Takeout（Gemini）官方导出包，解压前自动跳过图片/音视频等重型附件，先预览再幂等去重导入
 - 🖥️ **全能多模态研发工作台** — 内置会话级 Git Worktree 隔离、分栏 Git Diff 代码审阅、代码检查点 Rewind、PR/CI 一键修复、LaTeX 公式渲染、Office / PDF / 万行 CSV/TSV 切片表、全类型 500MB 附件分片上传、GPU 硬件加速音视频与局域网 WebRTC P2P 直传；支持高质感公开分享页、系统直发微信好友及微信公众号草稿直推
 - 🤖 **全天候 AI 执事与智能交互** — 全屏自适应会话流、深度思考全屏阅读、运行中随时插话纠偏（Steer）、会话内无缝切换智能体与模型、跨机远程目录浏览与新建目录；个人设置支持大模型、Embedding 与重排（Rerank）在线配置与连通性测试，实时探测各设备剩余额度
 - 🛰️ **免 Docker 单机与跨设备派活** — 桌面安装包内置 PostgreSQL 16 + pgvector + Web 工作台与 MCP，双击即跑、数据全留本机，手机 App 扫码即可经局域网或中继盲隧道直连单机；切到服务版后可将任务经 WebSocket 派给任一在线设备，实时流式回传、随时中止（shell 命令需服务端设 `MEMENTO_REMOTE_EXEC=1`）
@@ -32,7 +33,7 @@
 - 🌅 **作息节律与两阶段 AI 日报** — 昼夜节律认知循环，每天 23:30 自动跑两阶段：先对每篇文档生成摘要，再聚合成跨工具每日 digest，清晰掌握全天产出
 - 🔍 **混合检索** — BGE-M3 语义向量 + jieba 分词的全文索引，中英文均能精准召回
 - 🕸️ **知识图谱** — LLM 自动从对话抽实体(项目 / 工具 / 技术 / 人物 / 概念)、关系、观察；超过 7 天的老观察自动压缩成 summary
-- 🔗 **MCP 原生服务** — 查、钻、写、总览之外，还有动手前的检查(`memory_check_rule`)、技能(`memory_skill`)、踩坑(`memory_pitfall`)和待办(`todo_list` / `todo_add` / `todo_update`)；任何 AI IDE 都能直接查、读、改你的记忆
+- 🔗 **本地与远程双模 MCP 原生服务（29 个工具）** — 同时支持本机 stdio 与 OAuth 2.1 远程 Streamable HTTP（`/mcp`），覆盖检索、钻取、写入/主动归档（`memory_archive_chat`）、动手前规则校验（`memory_check_rule`）、技能（`memory_skill`）、踩坑（`memory_pitfall`）、待办及多设备任务编排；`POST /api/auth/mcp-revoke` 可独立吊销外接客户端令牌而不踢出 Memento 登录态
 - ♻️ **记忆新陈代谢** — 记录每条记忆被 AI 用到的次数；重复和被新说法推翻的旧记忆标记为"已取代"(画像同步删掉旧行)，60 天没用的自动总结转为"沉睡"；只打标记不删除，随时可唤醒
 - 📏 **检索评测** — 从你的资料生成带版本号的固定题集，每周用问答同一套检索作答，前 5 命中率 / MRR 下降时告警
 - 🔒 **上传前脱敏** — 守护进程在本机先用 15 条规则抹掉密钥(OpenAI / Anthropic / GitHub / Slack / Telegram / AWS / Bearer / 私钥 / URL 内嵌凭证 / `password=…` 等)并去掉内嵌的 base64 大图，JSON 里 `token` / `password` / `api_key` 等字段的值也一并抹掉，密钥不出本机
@@ -91,21 +92,17 @@ graph TB
 
     subgraph CLT["🤖 AI 工具 MCP 客户端"]
         direction LR
-        MCC["Claude Code"]
-        MCDX["Codex"]
-        MCUR["Cursor"]
-        MAG["Antigravity"]
+        MCC["Claude Code / Codex<br/>Cursor / Antigravity / Gemini CLI"]
+        MEXT["Claude Desktop / ChatGPT<br/>Google Gemini"]
     end
 
-    MCP["@memento/mcp<br/>MCP Server"]
+    MCP["@memento/mcp<br/>本机 stdio MCP"]
     MCC --> MCP
-    MCDX --> MCP
-    MCUR --> MCP
-    MAG --> MCP
 
     COL ==>|"HTTPS + collector token"| NGX
     NGX -.->|"WebSocket 下发任务"| COL
     MCP ==>|"HTTPS + JWT"| NGX
+    MEXT ==>|"Streamable HTTP /mcp<br/>OAuth 2.1"| NGX
 
     subgraph PUB["🌍 公开访问"]
         SHARE["分享链接 /s/&lt;token&gt;"]
@@ -120,7 +117,7 @@ graph TB
     classDef public fill:#dcfce7,stroke:#16a34a,color:#14532d
     class CC,CDX,CUR,AG,WB,WS,CL,OBS,COL device
     class API,WEB,CW,CB,PG,RD,S3,EMB,NGX server
-    class MCC,MCDX,MCUR,MAG,MCP client
+    class MCC,MEXT,MCP client
     class SHARE,GEO public
 ```
 
@@ -163,7 +160,10 @@ sequenceDiagram
 | **Codex** | 会话 `~/.codex/sessions` | JSONL / JSON |
 | **Antigravity** | 对话 `~/.gemini/antigravity/brain/<会话>/…/transcript.jsonl`(不带 base64 图片的那份) | JSONL |
 | **WorkBuddy / CodeBuddy** | 会话 `~/.workbuddy/projects`、`~/.codebuddy/projects`、本地 ACP 网关与跨机续接 | ACP / JSONL |
-| **Gemini CLI** | 内置 ACP 实时操控、个人画像写入 `~/.gemini/GEMINI.md` | ACP / Markdown |
+| **Claude Desktop** | 本机 MCP 自动配置、OAuth 2.1 远程 Streamable HTTP MCP（`/mcp`）、`memory_archive_chat` 主动归档、官方导出包筛选预览与幂等导入 | Remote MCP / OAuth 2.1 |
+| **ChatGPT** | OAuth 2.1 远程 MCP 连接器、`memory_archive_chat` 归档、官方导出 ZIP 跳附件预览与幂等去重导入 | Remote MCP / ZIP Import |
+| **Google Gemini** | OAuth 2.1 远程 MCP 连接应用、`memory_archive_chat` 归档、Google Takeout 官方记录筛选预览与幂等导入 | Remote MCP / Takeout |
+| **Gemini CLI** | 正式 `--acp` 协议远程操控、独立额度监测（与 Antigravity 分离）、网页端 Fernet 加密托管 `GEMINI_API_KEY` 自动同步至守护进程（`0600`）、MCP 自动注册与画像写入 `~/.gemini/GEMINI.md` | ACP / MCP / API Key |
 | **OpenCode** | 内置 ACP 实时操控与多模型会话调度 | ACP / JSON-RPC |
 | **Kiro** | 内置 ACP 实时操控与 Spec 驱动研发会话 | ACP / JSON-RPC |
 | **GitHub Copilot CLI** | 内置 ACP 实时操控与命令行智能体远程派活 | ACP / JSON-RPC |
@@ -314,16 +314,20 @@ LLM 自动从同步进来的对话和文档里抽:
 
 ## 🧠 MCP 记忆服务
 
-桌面端自带 MCP 服务(`@memento/mcp`),配置里不需要 token:它直接读这台设备的登录(`~/.memento/collector.json`),换号、重新登录都不用改配置。桌面端每 5 分钟检查一次 Claude Code、Codex、Antigravity、Cursor 的 `memento-memory` 条目,指向旧启动方式(Python 版、已删除的 sidecar、写死的 token)的会自动改成自带的这份,常驻画像选中的工具没有条目时自动加上,改之前备份到 `~/.memento/backups/mcp`,设备页能看到每个工具的状态。其他工具在「本机采集」页一键复制配置(`mcpServers` JSON);没装桌面端的机器可以在仓库里 `npm ci && npm run build -w @memento/mcp` 后运行 `node packages/mcp/dist/cli.js`(读取 `~/.memento/collector.json` 的登录信息,也可以传 `--server URL --token TOKEN`)。各工具的配置位置:
+桌面端自带 MCP 服务(`@memento/mcp`),配置里不需要 token:它直接读这台设备的登录(`~/.memento/collector.json`),换号、重新登录都不用改配置。桌面端每 5 分钟检查一次 Claude Code、Codex、Antigravity、Cursor、Claude Desktop 与 Gemini CLI 的 `memento-memory` 条目,指向旧启动方式(Python 版、已删除的 sidecar、写死的 token)的会自动改成自带的这份,已安装客户端没有条目时自动加上,改之前备份到 `~/.memento/backups/mcp`,设备页能看到每个工具的状态。其他工具在「本机采集」页一键复制配置(`mcpServers` JSON);没装桌面端的机器可以在仓库里 `npm ci && npm run build -w @memento/mcp` 后运行 `node packages/mcp/dist/cli.js`(读取 `~/.memento/collector.json` 的登录信息,也可以传 `--server URL --token TOKEN`)。
+
+对于 **Claude Desktop、ChatGPT、Google Gemini** 等桌面与云端 AI 客户端,服务端直接提供无状态 **OAuth 2.1 远程 Streamable HTTP MCP**（`<服务器>/mcp`,支持 PKCE S256、RFC 7591 动态客户端注册与个人 MCP Bearer 令牌,按 `mcp:memory` / `mcp:full` 隔离作用域）。在网页端「本机采集 → 远程 MCP」可查看近期接入记录,并可通过 `POST /api/auth/mcp-revoke` 独立吊销所有外部客户端令牌（仅递增 `mcp_token_version`,绝不影响 Memento 网页/桌面/移动端自身登录态）。各本机工具的 MCP 配置位置:
 
 | AI 工具 | MCP 配置文件 | 写入方式 |
 |---|---|---|
-| Claude Code | `~/.claude.json` | 运行复制的 `claude mcp add` 命令 |
+| Claude Code | `~/.claude.json` | 自动维护或运行复制的 `claude mcp add` 命令 |
+| Claude Desktop | `~/Library/Application Support/Claude/claude_desktop_config.json`（Windows 为 `%APPDATA%\Claude\claude_desktop_config.json`） | JSON `mcpServers.memento-memory`（亦支持远程 OAuth 2.1 `/mcp`） |
 | Cursor | `~/.cursor/mcp.json` | JSON `mcpServers.memento-memory` |
 | Windsurf | `~/.codeium/windsurf/mcp_config.json` | 同上 |
 | Antigravity | `~/.gemini/config/mcp_config.json`(应用、IDE、agy 命令行共用;更早的版本是 `~/.gemini/antigravity/mcp_config.json`,迁移后不再读) | 同上 |
 | Gemini CLI | `~/.gemini/settings.json` | 同上 |
 | **Codex** | `~/.codex/config.toml` | TOML `[mcp_servers.memento-memory]` |
+| ChatGPT / Google Gemini | 远程连接器 URL：`https://<你的域名>/mcp` | OAuth 2.1 授权或个人 MCP Bearer 令牌 |
 
 接入后在任何 AI IDE 里可以调:
 
@@ -339,8 +343,9 @@ LLM 自动从同步进来的对话和文档里抽:
 | `memory_open(doc_id)` | 拿一篇文档的全文(配合 search 用,先找到再"打开") |
 | `memory_conversation(doc_id, limit, offset)` | 把对话展开成 role/content/timestamp 消息序列,支持分页 |
 | `memory_graph(entity_name, limit)` | 知识图谱钻取:实体 summary + 出/入向关系 + 近期观察 |
-| **写入** | |
+| **写入与归档** | |
 | `memory_store(content, entity_name, entity_type)` | 主动保存观察到知识图谱 |
+| `memory_archive_chat(title, source, summary, messages, external_id, project, happened_at)` | 桌面/云端 AI 客户端主动归档当前对话并按 `external_id` 幂等去重,同步沉淀长期记忆 |
 | **总览** | |
 | `daily_summary(date_str)` | 某天的跨工具活动汇总 + AI 摘要 |
 | `memory_core(category)` | 每晚复盘沉淀的长期核心记忆(MEMORY.md):规矩、架构决定、项目知识、踩坑 |
@@ -350,10 +355,14 @@ LLM 自动从同步进来的对话和文档里抽:
 | `memory_skill(query)` | 取出一个已发布技能的完整步骤(不带参数列出全部) |
 | `memory_pitfall(title, symptom, fix, cause, project)` | 查明原因并解决一个失败后记下来,下次同类操作前提醒 |
 | `todo_list(project)` / `todo_add(title, detail, due, project)` / `todo_update(todo_id, status, title, due)` | 待办:列出、记下"以后再做"的事、完成或放弃 |
+| **多设备派活与协作** | |
+| `device_list()` / `device_logs(device, lines)` | 查看在线设备、能力与守护进程日志 |
+| `task_start` / `task_status` / `task_wait_all` / `task_list` / `task_reply` / `task_stop` | 跨设备启动、等待、追问交互或停止远程智能体/命令任务 |
+| `plan_create` / `plan_status` | 创建并追踪按设备与额度自动编排的多步协作计划 |
 
 本机装了采集器时,MCP 服务不需要传 `--token`:自动读取 `~/.memento/collector.json` 里的服务地址和设备令牌,令牌轮换后也会自动换用新的。
 
-以上共 18 个工具,外加 6 个 MCP **resources**(以 URI 形式暴露,IDE 可订阅):
+以上共 29 个工具（按 `memory` / `resonance` / `todos` / `devices` / `tasks` / `plans` 6 个工具组经 `MEMENTO_MCP_TOOLSETS` 按需启停）,外加 6 个 MCP **resources**(以 URI 形式暴露,IDE 可订阅):
 
 | URI | 内容 |
 |---|---|
@@ -452,9 +461,9 @@ memento/
 │   ├── daemon/               # @memento/daemon:本机采集 + 派活执行 + 画像/技能写入
 │   ├── mcp/                  # @memento/mcp:MCP 记忆服务(随桌面端分发)
 │   └── server/               # @memento/server:TS 服务端(Hono 接口 + SSE/WebSocket + 内置定时任务)
-│       ├── src/routes/       # 45 组接口
+│       ├── src/routes/       # 49 组接口（含远程 MCP / OAuth 2.1 / 导出导入等）
 │       ├── src/services/     # 采集入库 / 向量 / 图谱 / 派活 / 主动执事 / 夜间复盘 / 跨副本协调 …
-│       ├── src/db/           # Drizzle 表定义(42 张表)+ 迁移
+│       ├── src/db/           # Drizzle 表定义(47 张表)+ 迁移
 │       └── db/schema.sql     # 空库建表快照
 ├── apps/
 │   ├── desktop/              # Electron 桌面端(Memento)

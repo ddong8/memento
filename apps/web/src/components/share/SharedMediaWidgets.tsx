@@ -11,6 +11,7 @@ import { useDialogFocusTrap } from "@/lib/dialog-focus-trap";
 import { useI18n } from "@/lib/i18n";
 import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { getShareToWeChatLabel, shareMediaFile } from "@/lib/media-share";
+import { sanitizeSafeHref, sanitizeSafeMediaSrc } from "@/lib/safe-url";
 import {
   buildSharedDownloadUrl,
   formatByteSize,
@@ -102,7 +103,7 @@ export function SharedImagesGrid({
   if (!images || images.length === 0) return null;
   const resolvedList = images
     .map((raw, idx) => ({
-      src: resolveSharedMediaUrl(raw),
+      src: sanitizeSafeMediaSrc(resolveSharedMediaUrl(raw), { allowDataImage: true }),
       name: `memento-image-${idx + 1}.png`,
     }))
     .filter((x) => Boolean(x.src));
@@ -168,8 +169,13 @@ export function SharedAttachmentsList({
     <div className="mb-3.5 flex flex-col gap-2.5">
       {attachments.map((att, idx) => {
         const category = inferAttachmentCategory(att);
-        const src = resolveSharedMediaUrl(att.url);
-        const dlHref = buildSharedDownloadUrl(att.url);
+        const resolvedUrl = resolveSharedMediaUrl(att.url);
+        const src = sanitizeSafeMediaSrc(resolvedUrl, { allowDataImage: true, allowDataAudioVideo: true });
+        const audioSrc = sanitizeSafeMediaSrc(src, { allowDataAudioVideo: true });
+        const videoSrc = src
+          ? sanitizeSafeMediaSrc(appendIosFirstFrameHash(src), { allowDataAudioVideo: true })
+          : "";
+        const dlHref = sanitizeSafeHref(buildSharedDownloadUrl(att.url));
         const sizeStr = formatByteSize(att.size);
         const ext = (att.name || "").split(".").pop()?.toUpperCase() || "";
         const iconName: IconName =
@@ -250,11 +256,11 @@ export function SharedAttachmentsList({
               </div>
             </div>
 
-            {category === "audio" && src && (
+            {category === "audio" && audioSrc && (
               <audio
                 controls
                 preload="metadata"
-                src={src}
+                src={audioSrc}
                 onPlay={() =>
                   applyMediaSessionMetadata({
                     title: att.name || s.voiceAttachment,
@@ -271,14 +277,14 @@ export function SharedAttachmentsList({
               />
             )}
 
-            {category === "video" && src && (
+            {category === "video" && videoSrc && (
               <video
                 ref={applyInlineVideoAttributes}
                 controls
                 playsInline
                 {...INLINE_VIDEO_ATTRS}
                 preload="metadata"
-                src={appendIosFirstFrameHash(src)}
+                src={videoSrc}
                 className="w-full max-h-[420px] rounded-lg bg-black block"
               />
             )}
@@ -301,6 +307,8 @@ export function SharedImageLightbox({
   const sheet = useSheetViewport(true);
   useMobileOverlay(true, { bg: "#000000" });
   useDialogFocusTrap(sheet, true);
+  const safeImageSrc = sanitizeSafeMediaSrc(image.src, { allowDataImage: true });
+  const safeDownloadHref = sanitizeSafeHref(buildSharedDownloadUrl(image.src));
 
   return (
     <div
@@ -322,29 +330,33 @@ export function SharedImageLightbox({
       >
         <span className="text-[13px] font-medium truncate opacity-90 min-w-0">{image.name}</span>
         <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() =>
-              void shareMediaFile({
-                url: image.src,
-                filename: image.name,
-                title: image.name,
-              })
-            }
-            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg text-[12px] font-medium bg-[#07C160] text-white hover:opacity-95 transition-opacity cursor-pointer"
-          >
-            <SiWechat size={14} />
-            <span>{getShareToWeChatLabel()}</span>
-          </button>
-          <a
-            href={buildSharedDownloadUrl(image.src)}
-            download={image.name}
-            className="memento-touch-target inline-flex items-center gap-1.5 h-9 px-3 rounded-lg text-[12px] font-medium bg-[var(--aurora-send-fg)]/14 text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-fg)]/22 transition-[background-color,transform] duration-150 active:scale-95"
-            style={{ textDecoration: "none" }}
-          >
-            <Icon name="download" size={13} />
-            <span className="hidden xs:inline">{s.download}</span>
-          </a>
+          {safeImageSrc && (
+            <button
+              type="button"
+              onClick={() =>
+                void shareMediaFile({
+                  url: safeImageSrc,
+                  filename: image.name,
+                  title: image.name,
+                })
+              }
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg text-[12px] font-medium bg-[#07C160] text-white hover:opacity-95 transition-opacity cursor-pointer"
+            >
+              <SiWechat size={14} />
+              <span>{getShareToWeChatLabel()}</span>
+            </button>
+          )}
+          {safeDownloadHref && (
+            <a
+              href={safeDownloadHref}
+              download={image.name}
+              className="memento-touch-target inline-flex items-center gap-1.5 h-9 px-3 rounded-lg text-[12px] font-medium bg-[var(--aurora-send-fg)]/14 text-[var(--aurora-send-fg)] hover:bg-[var(--aurora-send-fg)]/22 transition-[background-color,transform] duration-150 active:scale-95"
+              style={{ textDecoration: "none" }}
+            >
+              <Icon name="download" size={13} />
+              <span className="hidden xs:inline">{s.download}</span>
+            </a>
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -355,12 +367,14 @@ export function SharedImageLightbox({
           </button>
         </div>
       </div>
-      <img
-        src={image.src}
-        alt={image.name}
-        onClick={(e) => e.stopPropagation()}
-        className="min-h-0 max-w-full max-h-[min(82dvh,calc(100dvh-6rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)))] rounded-xl object-contain shadow-2xl"
-      />
+      {safeImageSrc && (
+        <img
+          src={safeImageSrc}
+          alt={image.name}
+          onClick={(e) => e.stopPropagation()}
+          className="min-h-0 max-w-full max-h-[min(82dvh,calc(100dvh-6rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)))] rounded-xl object-contain shadow-2xl"
+        />
+      )}
     </div>
   );
 }

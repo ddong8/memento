@@ -20,7 +20,7 @@ const MAX_STANDALONE_BANNER_LENGTH = 600;
 
 /** Core timeout-overload signatures in dedicated error channels (`error`, `stderr`, `events[kind="error"]`). */
 const TIMEOUT_SIGNAL_RE =
-  /stream\s+idle\s+timeout|context\s+deadline\s+exceeded|首字响应超时|次超时/i;
+  /stream\s+idle\s+timeout|context\s+deadline\s+exceeded|stream\s+disconnected|首字响应超时|次超时|Codex\s*请求暂忙或超时[，,]\s*正在自动重试/i;
 
 /**
  * Standalone runtime/executor timeout banner line.
@@ -29,14 +29,18 @@ const TIMEOUT_SIGNAL_RE =
 const STANDALONE_TIMEOUT_BANNER_LINE_RE = new RegExp(
   "^(?:" +
     "(?:[\\u26a0\\u26a1]\\ufe0f?\\s*|\\[error\\]\\s*|error\\s*[:：]\\s*)" +
-    ".*(?:stream\\s+idle\\s+timeout|context\\s+deadline\\s+exceeded|首字响应超时|次超时)" +
+    ".*(?:stream\\s+idle\\s+timeout|context\\s+deadline\\s+exceeded|stream\\s+disconnected|首字响应超时|次超时|Codex\\s*请求暂忙或超时[，,]\\s*正在自动重试)" +
     "|" +
     "(?:agent\\s+executor\\s+error|generating\\s+and\\s+executing|request\\s+failed|api\\s+error(?:\\s*\\([^)]*\\))?)\\s*[:：]" +
-    ".*(?:stream\\s+idle\\s+timeout|context\\s+deadline\\s+exceeded)" +
+    ".*(?:stream\\s+idle\\s+timeout|context\\s+deadline\\s+exceeded|stream\\s+disconnected)" +
     "|" +
     "(?:antigravity\\s*)?(?:模型首字响应超时|已?连续\\s*\\d+\\s*次(?:首字响应)?超时)" +
     "|" +
+    "Codex\\s*请求暂忙或超时[，,]\\s*正在自动重试(?:\\s*[（(][^）)\\n]*[）)])?(?:\\s*[:：][^\\n]*)?(?:\\s*(?:\\.{2,3}|…))?\\s*$" +
+    "|" +
     "stream\\s+idle\\s+timeout\\s*(?:\\([^)]*\\))?(?:\\s*[:：]\\s*context\\s+deadline\\s+exceeded)?\\s*$" +
+    "|" +
+    "stream\\s+disconnected(?:\\s+before\\s+completion)?(?:\\s*\\([^)]*\\))?(?:\\s*[:：]\\s*[^\\n]*)?\\s*$" +
   ")",
   "i",
 );
@@ -48,10 +52,10 @@ const STANDALONE_TIMEOUT_BANNER_LINE_RE = new RegExp(
 const TERMINAL_EXECUTOR_TIMEOUT_LINE_RE = new RegExp(
   "^(?:" +
     "(?:[\\u26a0\\u26a1]\\ufe0f?\\s*|\\[error\\]\\s*|error\\s*[:：]\\s*)" +
-    ".*(?:stream\\s+idle\\s+timeout|context\\s+deadline\\s+exceeded|首字响应超时|次超时)" +
+    ".*(?:stream\\s+idle\\s+timeout|context\\s+deadline\\s+exceeded|stream\\s+disconnected|首字响应超时|次超时|Codex\\s*请求暂忙或超时[，,]\\s*正在自动重试)" +
     "|" +
     "(?:agent\\s+executor\\s+error|generating\\s+and\\s+executing|request\\s+failed|api\\s+error(?:\\s*\\([^)]*\\))?)\\s*[:：]" +
-    ".*(?:stream\\s+idle\\s+timeout|context\\s+deadline\\s+exceeded)" +
+    ".*(?:stream\\s+idle\\s+timeout|context\\s+deadline\\s+exceeded|stream\\s+disconnected)" +
   ")",
   "i",
 );
@@ -66,6 +70,7 @@ const RETRY_COUNT_PATTERNS: readonly RegExp[] = [
   /\bretries?\s*[:=]\s*(\d+)\b/gi,
   /\bretried\s+(\d+)\s+times?\b/gi,
   /\b(\d+)(?:st|nd|rd|th)\s+(?:attempt|retry|timeout)\b/gi,
+  /\breconnecting\b[^\d\n]{0,8}(\d+)\s*\/\s*\d+/gi,
 ];
 
 function extractMaxRetryNumber(text: string): number {

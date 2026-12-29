@@ -18,6 +18,12 @@ import {
   readOpenCodeDirectories,
   readOpenCodeSessions,
 } from "./acp-sync.js";
+import {
+  canDecompressZstd,
+  decompressCodexZstd,
+  readCodexGlobalStateWorkspaces,
+  readCodexStateThreads,
+} from "./codex-sqlite.js";
 import { workbuddyCliDir } from "./workbuddy.js";
 
 /** A project found inside an AI tool's data directory. */
@@ -229,7 +235,7 @@ async function collectRecentJsonlFiles(rootDir: string, limit = 80, maxDepth = 4
       const full = join(dir, entry.name);
       if (entry.isDirectory()) {
         await walk(full, depth + 1);
-      } else if (entry.isFile() && entry.name.endsWith(".jsonl")) {
+      } else if (entry.isFile() && (entry.name.endsWith(".jsonl") || entry.name.endsWith(".jsonl.zst"))) {
         try {
           const st = await stat(full);
           files.push({ path: full, mtimeMs: st.mtimeMs });
@@ -244,21 +250,44 @@ async function collectRecentJsonlFiles(rootDir: string, limit = 80, maxDepth = 4
   return files.slice(0, limit).map((f) => f.path);
 }
 
+function parseCodexCwdLine(line: string): string | undefined {
+  if (!line.includes('"cwd"')) return undefined;
+  try {
+    const obj = JSON.parse(line) as { cwd?: unknown; payload?: { cwd?: unknown } };
+    const cwd = typeof obj.payload?.cwd === "string" ? obj.payload.cwd : typeof obj.cwd === "string" ? obj.cwd : "";
+    if (cwd) return cwd.replace(/\\/g, "/");
+  } catch (err) {
+    logDaemonDiagIfUnexpected("discovery.firstCodexCwd.parseLine", err, undefined, { ignoreSyntaxError: true });
+  }
+  return undefined;
+}
+
 async function firstCodexCwd(filePath: string): Promise<string | undefined> {
+  if (filePath.endsWith(".jsonl.zst")) {
+    if (!canDecompressZstd()) return undefined;
+    try {
+      const raw = await readFile(filePath);
+      const decompressed = decompressCodexZstd(raw);
+      if (!decompressed) return undefined;
+      const headText = decompressed.subarray(0, Math.min(decompressed.byteLength, 256 * 1024)).toString("utf8");
+      const lines = headText.split("\n");
+      for (let i = 0; i < Math.min(lines.length, 15); i++) {
+        const cwd = parseCodexCwdLine(lines[i] ?? "");
+        if (cwd) return cwd;
+      }
+    } catch (err) {
+      logDaemonDiagIfUnexpected("discovery.firstCodexCwd.zst", err, { filePath });
+    }
+    return undefined;
+  }
   const stream = createReadStream(filePath, { encoding: "utf8" });
   const rl = createInterface({ input: stream });
   let n = 0;
   try {
     for await (const line of rl) {
       if (++n > 15) break;
-      if (!line.includes('"cwd"')) continue;
-      try {
-        const obj = JSON.parse(line) as { cwd?: unknown; payload?: { cwd?: unknown } };
-        const cwd = typeof obj.payload?.cwd === "string" ? obj.payload.cwd : typeof obj.cwd === "string" ? obj.cwd : "";
-        if (cwd) return cwd.replace(/\\/g, "/");
-      } catch (err) {
-        logDaemonDiagIfUnexpected("discovery.firstCodexCwd.parseLine", err, undefined, { ignoreSyntaxError: true });
-      }
+      const cwd = parseCodexCwdLine(line);
+      if (cwd) return cwd;
     }
   } finally {
     rl.close();
@@ -298,12 +327,15 @@ export async function discoverCodex(env = defaultEnv()): Promise<DiscoveredTool 
   } catch (err) {
     logDaemonDiagIfUnexpected("discovery.codex.globalState", err);
   }
-  let sessions = 0;
+  for (const ws of readCodexGlobalStateWorkspaces(root)) {
+    add(ws.path, ws.name);
+  }
+  let sessionFileCount = 0;
   const sessionsDir = join(root, "sessions");
   if (existsSync(sessionsDir)) {
     try {
       const sessionFiles = await collectRecentJsonlFiles(sessionsDir, 80, 4);
-      sessions = sessionFiles.length;
+      sessionFileCount = sessionFiles.length;
       for (const file of sessionFiles) {
         const cwd = await firstCodexCwd(file);
         if (cwd) add(cwd);
@@ -312,6 +344,8 @@ export async function discoverCodex(env = defaultEnv()): Promise<DiscoveredTool 
       logDaemonDiagIfUnexpected("discovery.codex.scanSessions", err);
     }
   }
+  const stateThreads = readCodexStateThreads(root);
+  const sessions = Math.max(sessionFileCount, stateThreads.length);
   return { id: "codex", name: "OpenAI Codex", root, projects, metadata: { total_sessions: sessions } };
 }
 

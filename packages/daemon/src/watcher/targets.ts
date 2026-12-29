@@ -96,7 +96,7 @@ export function isWatchedFile(filePath: string, toolId: string, home = homeDir()
       return true;
     }
     case "codex":
-      return name.endsWith(".jsonl") || name.endsWith(".json");
+      return name.endsWith(".jsonl") || name.endsWith(".jsonl.zst") || name.endsWith(".json");
     case "cursor":
       return normalized.includes("/agent-transcripts/") && name.endsWith(".jsonl");
     case "gemini":
@@ -123,7 +123,8 @@ export function relativePathFor(filePath: string, toolId: string, extraDirs: str
     }
   } else if (toolId === "codex") {
     const i = normalized.indexOf("/sessions/");
-    if (i !== -1) return normalized.slice(i + 1);
+    if (i !== -1) return normalized.slice(i + 1).replace(/\.zst$/i, "");
+    return basename(filePath).replace(/\.zst$/i, "");
   } else if (toolId === "gemini") {
     const marker = "/.gemini/tmp/";
     const gi = normalized.lastIndexOf(marker);

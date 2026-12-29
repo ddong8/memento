@@ -1,10 +1,12 @@
 import { type ChildProcess } from "node:child_process";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 
 import {
   AgentEventLog,
   AgyCliStreamParser,
   ClaudeStreamParser,
+  CodexStreamParser,
   UniversalStreamParser,
   cleanSessionId,
   type AgentEvent,
@@ -25,6 +27,7 @@ import { executionEnvironment, killProcessTree, withExeDirOnPath } from "./exec-
 import { HookBridge, type ToolUse } from "./hook-bridge.js";
 import { syncWorkbuddySessionToDesktop, type WorkbuddyGatewayHandle } from "./workbuddy.js";
 import { IdleCompactor } from "./claude-cache.js";
+import { CodexIdleCompactor } from "./codex-compact.js";
 import { fetchCodexSession, fetchWorkbuddySession, findClaudeSession } from "./session-sync.js";
 import { executorDenyReason, executorOnlyEdits, SourceExecBridge } from "./source-exec.js";
 import { TaskWorktree } from "./worktree.js";
@@ -38,6 +41,7 @@ export {
   cleanupExpiredImageDirs,
   localAttachmentPaths,
   localImagePaths,
+  materializeTaskImagesWithPaths,
   resolveAttachmentBaseDir,
   resolveImageBaseDir,
 } from "./task-runner-attachments.js";
@@ -57,7 +61,7 @@ import {
   type TaskDispatch,
 } from "./task-adapters.js";
 import { appendCappedOutput, runTaskProcess } from "./task-runner-process.js";
-import { materializeTaskAttachments, materializeTaskImages } from "./task-runner-attachments.js";
+import { materializeTaskAttachments, materializeTaskImagesWithPaths } from "./task-runner-attachments.js";
 import {
   ANTIGRAVITY_CLI_INSTALL_HELP,
   evaluateTaskOutcome,
@@ -128,6 +132,8 @@ export class TaskRunner {
   private readonly editOnly = new Map<string, { command: string; source: string }>();
   /** Compacts the Claude sessions memento ran once they sit idle, before their cache runs out (as Claude Code's terminal does). */
   private readonly idleCompactor: IdleCompactor;
+  /** Compacts the Codex sessions memento ran once they sit idle with a large context. */
+  private readonly codexIdleCompactor: CodexIdleCompactor;
   /** Tasks taken and not over yet, from receipt (preparing a workspace, waiting to start) to the end. */
   private readonly accepted = new Set<string>();
   /** Requests to the server over this device's connection: fetching code that lives on another device. */
@@ -143,6 +149,7 @@ export class TaskRunner {
   ) {
     this.gatewayPool = new WorkbuddyGatewayPool((m) => this.log(m));
     this.idleCompactor = new IdleCompactor((m) => this.log(m), { findSession: (id) => findClaudeSession(id) });
+    this.codexIdleCompactor = new CodexIdleCompactor((m) => this.log(m));
   }
 
   private emitChunkNow(taskId: string, stream: "stdout" | "stderr", text: string): TaskChunkMessage {
@@ -337,15 +344,17 @@ export class TaskRunner {
       return;
     }
     const convId = media?.conversationId || taskId;
-    const textAfterImages = hasImages
-      ? materializeTaskImages({
+    const materializedSteerImages = hasImages
+      ? materializeTaskImagesWithPaths({
           payload: { images: media!.images, image_names: media!.imageNames },
           prompt: text,
           taskId,
           conversationId: convId,
           log: this.log,
         })
-      : text;
+      : { prompt: text, imagePaths: [] as string[] };
+    const textAfterImages = materializedSteerImages.prompt;
+    const steerImagePaths = materializedSteerImages.imagePaths;
 
     if (hasAttachments) {
       void materializeTaskAttachments({
@@ -369,7 +378,7 @@ export class TaskRunner {
             this.emitEvent(taskId, { kind: "steer", text: displayText, status: "late", ...displayMedia });
             return;
           }
-          this.writeSteerInput(taskId, liveSink, finalText, displayText, questionId, displayMedia);
+          this.writeSteerInput(taskId, liveSink, finalText, displayText, questionId, displayMedia, steerImagePaths);
         })
         .catch((err) => {
           if (this.cancelledTasks.has(taskId)) return;
@@ -382,7 +391,7 @@ export class TaskRunner {
     if (hasImages && this.tryInvokeAnswerer(taskId, questionId, textAfterImages)) {
       return this.echoInput(taskId, displayText);
     }
-    this.writeSteerInput(taskId, sink, textAfterImages, displayText, questionId, displayMedia);
+    this.writeSteerInput(taskId, sink, textAfterImages, displayText, questionId, displayMedia, steerImagePaths);
   }
 
   private writeSteerInput(
@@ -392,6 +401,7 @@ export class TaskRunner {
     displayText: string,
     questionId?: string,
     displayMedia?: { images?: string[]; attachments?: unknown[] },
+    steerImagePaths: string[] = [],
   ): void {
     if (this.cancelledTasks.has(taskId)) return;
     if (!sink.writable) {
@@ -408,11 +418,13 @@ export class TaskRunner {
       let wireLine: string;
       if (this.claudeTasks.has(taskId)) {
         wireLine = `${JSON.stringify(claudeUserMessage(finalText))}\n`;
-      } else if (this.runnerTasks.has(taskId) && (finalText.includes("\n") || finalText.includes("\r"))) {
-        const steerPayload =
-          displayText !== finalText
-            ? { type: "memento_steer", text: finalText, display_text: displayText }
-            : { type: "memento_steer", text: finalText };
+      } else if (this.runnerTasks.has(taskId) && (steerImagePaths.length > 0 || finalText.includes("\n") || finalText.includes("\r"))) {
+        const steerPayload = {
+          type: "memento_steer",
+          text: finalText,
+          ...(displayText !== finalText ? { display_text: displayText } : {}),
+          ...(steerImagePaths.length ? { images: steerImagePaths } : {}),
+        };
         wireLine = `${JSON.stringify(steerPayload)}\n`;
       } else {
         wireLine = `${finalText}\n`;
@@ -481,6 +493,7 @@ export class TaskRunner {
     this.sourceExec?.dispose();
     this.sourceExec = undefined;
     this.idleCompactor.dispose();
+    this.codexIdleCompactor.dispose();
   }
 
   /** Starts one process for the task and resolves with its exit code (TIMED_OUT on timeout). */
@@ -616,6 +629,7 @@ export class TaskRunner {
     let turnCheckpoint: TurnCheckpoint | null = null;
     let checkpointFinished = false;
     let wbDesktopSync: WorkbuddyDesktopSyncHandle | undefined;
+    let codexDevInstructionsFile: string | undefined;
     let runStarted = false;
     let isCodexTask = false;
 
@@ -671,7 +685,7 @@ export class TaskRunner {
         log: this.log,
       });
       if (taskSignal.aborted || this.cancelledTasks.has(taskId)) return;
-      const { env0, sysAppend } = initialPrep;
+      const { env0, sysAppend, imagePaths } = initialPrep;
       let { prompt } = initialPrep;
 
       const sessionHome = text("session_home");
@@ -687,6 +701,7 @@ export class TaskRunner {
         permissionMode,
         sysAppend,
         prompt,
+        imagePaths,
         titleText: text("title"),
         userQuestionText: text("user_question"),
         commandText: text("command"),
@@ -704,6 +719,7 @@ export class TaskRunner {
           return this.hookBridge;
         },
         idleCompactor: this.idleCompactor,
+        codexIdleCompactor: this.codexIdleCompactor,
         skipLimitedModel: (tid, agent, m, models, eff) => this.skipLimitedModel(tid, agent, m, models, eff),
         runCrossDeviceFetch: (tid, label, sid, home, fn) => this.runCrossDeviceSessionFetch(tid, label, sid, home, fn),
         fetchCodexRemote: (targetDir) =>
@@ -741,6 +757,7 @@ export class TaskRunner {
 
       let { exe, args, model, agyRunner, parser } = launch;
       const { wbRunner, codex, acpExe, workbuddyManagedCwd, isAntigravity, stdinPrompt, claudeSettings, consoleEncoding, shellVerbatim } = launch;
+      codexDevInstructionsFile = launch.codexDevInstructionsFile;
       if (codex) isCodexTask = true;
       ({ workDir, worktree, turnCheckpoint } = launch);
       if (launch.steeringMode === "claude") this.claudeTasks.add(taskId);
@@ -889,6 +906,8 @@ export class TaskRunner {
         effort,
         permissionMode,
         sysAppend,
+        imagePaths,
+        codexDevInstructionsFile,
         claudeSettings,
         stdinPrompt,
         consoleEncoding,
@@ -980,6 +999,19 @@ export class TaskRunner {
           .schedule({ sessionId: parser.sessionId, cwd: workDir, exe, model: parser.model || model || undefined, env, contextTokens: parser.contextTokens })
           .catch(() => {});
       }
+      if (parser instanceof CodexStreamParser && parser.sessionId && workDir && codex && !usageLimit && !timedOut) {
+        void this.codexIdleCompactor
+          .schedule({
+            sessionId: parser.sessionId,
+            cwd: workDir,
+            codexBin: codex.codex,
+            runnerPath: codex.runner,
+            model: parser.model || model || undefined,
+            env,
+            contextTokens: parser.contextTokens,
+          })
+          .catch(() => {});
+      }
 
       this.flushTaskChunks(taskId);
       this.send(
@@ -1008,6 +1040,13 @@ export class TaskRunner {
       }
     } finally {
       this.clearPendingChunks(taskId);
+      if (codexDevInstructionsFile) {
+        try {
+          rmSync(codexDevInstructionsFile, { force: true });
+        } catch {
+          /* ignore */
+        }
+      }
       if (this.taskControllers.get(taskId) === taskController) this.taskControllers.delete(taskId);
       if (runStarted && isCodexTask) {
         invalidateCodexRateLimitsCache();

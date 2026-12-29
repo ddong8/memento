@@ -113,11 +113,12 @@ export interface MaterializeImagesOptions {
   log: (message: string) => void;
 }
 
-/** Materializes uploaded base64 images on the local device so local Agent CLIs can inspect them. */
-export function materializeTaskImages(opts: MaterializeImagesOptions): string {
+/** Materializes uploaded base64 images on the local device and returns both the updated prompt and local paths. */
+export function materializeTaskImagesWithPaths(opts: MaterializeImagesOptions): { prompt: string; imagePaths: string[] } {
   const { payload, taskId, conversationId, log } = opts;
   let { prompt } = opts;
-  if (!Array.isArray(payload.images) || payload.images.length === 0) return prompt;
+  const imagePaths: string[] = [];
+  if (!Array.isArray(payload.images) || payload.images.length === 0) return { prompt, imagePaths };
 
   const convId =
     conversationId ||
@@ -150,6 +151,7 @@ export function materializeTaskImages(opts: MaterializeImagesOptions): string {
           const given = names[idx] ?? "";
           const imgPath = join(imgDir, /^image_[A-Za-z0-9_]{1,40}\.[a-z0-9]{2,5}$/i.test(given) ? given : `image_${idx + 1}.${ext}`);
           writeFileSync(imgPath, Buffer.from(b64data, "base64"));
+          imagePaths.push(resolve(imgPath));
         }
       }
     }
@@ -158,7 +160,12 @@ export function materializeTaskImages(opts: MaterializeImagesOptions): string {
   }
   // Point /tmp/memento_images/<conv>/… at the actual writable path on Windows (or whenever redirected)
   if (process.platform === "win32") prompt = localImagePaths(prompt, convId, resolve(imgDir));
-  return prompt;
+  return { prompt, imagePaths };
+}
+
+/** Materializes uploaded base64 images on the local device so local Agent CLIs can inspect them. */
+export function materializeTaskImages(opts: MaterializeImagesOptions): string {
+  return materializeTaskImagesWithPaths(opts).prompt;
 }
 
 export interface MaterializeAttachmentsOptions {

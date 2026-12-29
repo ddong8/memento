@@ -1,3 +1,7 @@
+import { writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import {
   AgentEventLog,
   AgyCliStreamParser,
@@ -302,6 +306,11 @@ export async function prepareCodexAgentLaunch(opts: {
   fork: boolean;
   permissionMode: PermissionMode;
   prompt: string;
+  sysAppend?: string;
+  imagePaths?: string[];
+  compactBeforeTurn?: boolean;
+  env0?: NodeJS.ProcessEnv;
+  codexIdleCompactor?: { cancel: (sessionId: string) => void };
   skipLimitedModel: SkipLimitedModelFn;
   fetchRemoteSession?: () => Promise<void>;
 }): Promise<{
@@ -310,11 +319,30 @@ export async function prepareCodexAgentLaunch(opts: {
   model: string;
   args: string[];
   parser: CodexStreamParser;
+  codexDevInstructionsFile?: string;
 }> {
+  if (opts.sessionId) {
+    opts.codexIdleCompactor?.cancel(opts.sessionId);
+  }
   const codexBin = await resolveCodexBinary(opts.exe);
   const codex = { runner: await codexRunner(), codex: codexBin };
   const model = opts.skipLimitedModel(opts.taskId, "codex", opts.model, await codexModels(), opts.effort);
   if (opts.fetchRemoteSession) await opts.fetchRemoteSession();
+
+  let developerInstructions: string | undefined;
+  let developerInstructionsFile: string | undefined;
+  if (opts.sysAppend?.trim()) {
+    if (opts.sysAppend.length > 24_000) {
+      const safeTaskId = opts.taskId.replace(/[^A-Za-z0-9._-]/g, "_") || "task";
+      developerInstructionsFile = join(tmpdir(), `memento-codex-dev-${safeTaskId}-${Date.now()}.txt`);
+      writeFileSync(developerInstructionsFile, opts.sysAppend, { encoding: "utf8", mode: 0o600 });
+    } else if (opts.env0) {
+      opts.env0.MEMENTO_CODEX_DEVELOPER_INSTRUCTIONS = opts.sysAppend;
+    } else {
+      developerInstructions = opts.sysAppend;
+    }
+  }
+
   const args = codexArgs({
     ...codex,
     workDir: opts.workDir,
@@ -323,6 +351,10 @@ export async function prepareCodexAgentLaunch(opts: {
     effort: opts.effort,
     model,
     permissionMode: opts.permissionMode,
+    developerInstructions,
+    developerInstructionsFile,
+    images: opts.imagePaths,
+    compactBeforeTurn: opts.compactBeforeTurn,
     prompt: opts.prompt,
   });
   return {
@@ -331,6 +363,7 @@ export async function prepareCodexAgentLaunch(opts: {
     model,
     args,
     parser: new CodexStreamParser(),
+    codexDevInstructionsFile: developerInstructionsFile,
   };
 }
 
@@ -418,6 +451,7 @@ export interface ResolvedLaunchSpec {
   agyRunner: string | undefined;
   wbRunner: string | undefined;
   codex: { runner: string; codex: string } | undefined;
+  codexDevInstructionsFile?: string;
   acpExe: string | undefined;
   workbuddyManagedCwd: string | undefined;
   parser: AgentStreamParser | undefined;
@@ -442,6 +476,8 @@ export async function resolveTaskLaunchSpec(opts: {
   permissionMode: PermissionMode;
   sysAppend: string;
   prompt: string;
+  imagePaths?: string[];
+  compactBeforeTurn?: boolean;
   titleText: string;
   userQuestionText: string;
   commandText: string;
@@ -453,6 +489,7 @@ export async function resolveTaskLaunchSpec(opts: {
   claudeEnv: NodeJS.ProcessEnv;
   ensureHookBridge: () => HookBridge;
   idleCompactor: IdleCompactor;
+  codexIdleCompactor?: { cancel: (sessionId: string) => void };
   skipLimitedModel: SkipLimitedModelFn;
   runCrossDeviceFetch: CrossDeviceFetchRunner;
   fetchCodexRemote: (targetDir: string) => Promise<void>;
@@ -524,6 +561,7 @@ export async function resolveTaskLaunchSpec(opts: {
   let args: string[] = [];
   let wbRunner: string | undefined;
   let codex: { runner: string; codex: string } | undefined;
+  let codexDevInstructionsFile: string | undefined;
   let acpExe: string | undefined;
   let workbuddyManagedCwd: string | undefined;
   let parser: AgentStreamParser;
@@ -581,10 +619,15 @@ export async function resolveTaskLaunchSpec(opts: {
       fork: task.payload.fork === true,
       permissionMode: opts.permissionMode,
       prompt: opts.prompt,
+      sysAppend: opts.sysAppend,
+      imagePaths: opts.imagePaths,
+      compactBeforeTurn: opts.compactBeforeTurn ?? task.payload.compact_before_turn === true,
+      env0,
+      codexIdleCompactor: opts.codexIdleCompactor,
       skipLimitedModel: opts.skipLimitedModel,
       fetchRemoteSession: opts.sessionId && opts.sessionHome && workDir ? () => opts.fetchCodexRemote(workDir!) : undefined,
     });
-    ({ exe, codex, model, args, parser } = launched);
+    ({ exe, codex, model, args, parser, codexDevInstructionsFile } = launched);
     steeringMode = "runner";
   } else if (isWorkbuddy) {
     const launched = await prepareWorkbuddyAgentLaunch({
@@ -638,6 +681,7 @@ export async function resolveTaskLaunchSpec(opts: {
     agyRunner,
     wbRunner,
     codex,
+    codexDevInstructionsFile,
     acpExe,
     workbuddyManagedCwd,
     parser,

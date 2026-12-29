@@ -252,10 +252,15 @@ export function codexArgs(o: {
   model?: string;
   /** Below full access Codex runs in its workspace sandbox and asks (codex_app.mjs maps it to approvalPolicy) */
   permissionMode?: PermissionMode;
-  prompt: string;
+  developerInstructions?: string;
+  developerInstructionsFile?: string;
+  images?: string[];
+  compactBeforeTurn?: boolean;
+  compactOnly?: boolean;
+  prompt?: string;
 }): string[] {
   const sid = o.sessionId ? (UUID_RE.exec(o.sessionId)?.[0] ?? o.sessionId) : "";
-  return [
+  const args: string[] = [
     o.runner,
     "--codex",
     o.codex,
@@ -264,9 +269,21 @@ export function codexArgs(o: {
     ...(o.effort ? ["--effort", o.effort] : []),
     ...(o.model ? ["--model", o.model] : []),
     ...(o.permissionMode && o.permissionMode !== "full" ? ["--permission", o.permissionMode] : []),
-    "--",
-    o.prompt,
+    ...(o.developerInstructions?.trim() ? ["--developer-instructions", o.developerInstructions] : []),
+    ...(o.developerInstructionsFile?.trim() ? ["--developer-instructions-file", o.developerInstructionsFile] : []),
   ];
+  if (o.images?.length) {
+    for (const raw of o.images) {
+      const img = typeof raw === "string" ? raw.trim() : "";
+      if (img) args.push("--image", img);
+    }
+  }
+  if (sid && o.compactBeforeTurn) args.push("--compact-before-turn");
+  if (sid && o.compactOnly) args.push("--compact-only");
+  if (!(o.compactOnly && !o.prompt)) {
+    args.push("--", o.prompt ?? "");
+  }
+  return args;
 }
 
 /**

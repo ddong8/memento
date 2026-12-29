@@ -1,11 +1,14 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { open, stat, readFile } from "node:fs/promises";
-import { extname } from "node:path";
+import { basename, dirname, extname } from "node:path";
 
 import { readKiroSessions, readOpenCodeSessions } from "../acp-sync.js";
+import { decompressCodexZstd, readCodexSqliteFallbackSessions } from "../codex-sqlite.js";
 import type { CollectorConfig } from "../config.js";
+import { cleanPath, isInvalidProjectName } from "../discovery.js";
 import type { IngestClient, IngestDocument, UploadResult } from "../ingest.js";
+import { readCodexNativeTitle } from "../native-titles.js";
 import { contentHash } from "../sanitizer.js";
 import { isJsonl, MAX_BATCH, RECONCILE_BATCH, sleep, WHOLE_BATCH_BYTES, WHOLE_BATCH_FILES, type Log } from "./constants.js";
 import { cleanLines, extractSliceTitle, isQuiet, readHead, readLongLine } from "./jsonl-lines.js";
@@ -232,8 +235,11 @@ export async function syncWholeFilesBatch(
   for (let idx = 0; idx < items.length; idx++) {
     if (ctx.isDisposed()) break;
     const [file, toolId] = items[idx]!;
+    const isCodexZst = toolId === "codex" && file.toLowerCase().endsWith(".jsonl.zst");
     let s: Awaited<ReturnType<typeof stat>>;
     let content: string;
+    let contentType = extname(file).replace(".", "");
+    let codexLines: string[] | undefined;
     try {
       if (!existsSync(file)) {
         ctx.queue.forgetFile(file);
@@ -245,7 +251,25 @@ export async function syncWholeFilesBatch(
         ctx.log(`Skipping ${file}: larger than 20MB (${s.size} bytes)`);
         continue;
       }
-      content = await readFile(file, "utf8");
+      if (isCodexZst) {
+        const raw = await readFile(file);
+        const decompressed = decompressCodexZstd(raw);
+        if (!decompressed) {
+          ctx.log(`Skipping ${file}: unable to decompress zstd rollout`);
+          continue;
+        }
+        const rawText = decompressed.toString("utf8");
+        codexLines = rawText.trim() ? cleanLines(rawText) : [];
+        if (!codexLines.length) {
+          ctx.state.mtimes.set(file, s.mtimeMs);
+          ctx.state.mtimesDirty = true;
+          continue;
+        }
+        content = codexLines.join("\n");
+        contentType = "jsonl";
+      } else {
+        content = await readFile(file, "utf8");
+      }
     } catch (e) {
       ctx.log(`Error syncing ${file}: ${e instanceof Error ? e.message : e}`); // the next scan tries it again
       continue;
@@ -259,7 +283,46 @@ export async function syncWholeFilesBatch(
         break;
       }
     }
-    const wholeMeta = toolId === "gemini" ? sessionMetadata(file, toolId, relPath, [content], ctx.home, [content]) : undefined;
+    let wholeMeta: Record<string, unknown> | undefined;
+    if (isCodexZst && codexLines) {
+      const virtualPath = file.replace(/\.zst$/i, "");
+      const head = codexLines.slice(0, 50);
+      wholeMeta = sessionMetadata(virtualPath, toolId, relPath, codexLines, ctx.home, head);
+      for (const line of head.slice(0, 5)) {
+        if (!line.includes('"session_meta"')) continue;
+        try {
+          const parsed = JSON.parse(line) as {
+            type?: unknown;
+            payload?: { id?: unknown; session_id?: unknown; cwd?: unknown };
+          };
+          if (parsed?.type !== "session_meta" || !parsed.payload || typeof parsed.payload !== "object") continue;
+          const ownId =
+            (typeof parsed.payload.id === "string" && parsed.payload.id.trim()) ||
+            (typeof parsed.payload.session_id === "string" && parsed.payload.session_id.trim()) ||
+            "";
+          if (ownId) {
+            wholeMeta.session_id = ownId;
+            if (!wholeMeta.title) {
+              const nativeTitle = readCodexNativeTitle(ownId, ctx.home);
+              if (nativeTitle) wholeMeta.title = nativeTitle;
+            }
+          }
+          if (!wholeMeta.project_path && parsed.payload.cwd != null) {
+            const c = cleanPath(String(parsed.payload.cwd));
+            if (c) {
+              wholeMeta.project_path = c;
+              const name = basename(c);
+              if (!isInvalidProjectName(name)) wholeMeta.project_hash = name;
+            }
+          }
+          break;
+        } catch {
+          // ignore malformed session_meta line
+        }
+      }
+    } else if (toolId === "gemini") {
+      wholeMeta = sessionMetadata(file, toolId, relPath, [content], ctx.home, [content]);
+    }
     group.push({
       file,
       toolId,
@@ -267,14 +330,15 @@ export async function syncWholeFilesBatch(
       doc: {
         toolId,
         category: toolId === "obsidian" ? "note" : "conversation",
-        contentType: extname(file).replace(".", ""),
+        contentType,
         relativePath: relPath,
         content,
         contentHash: contentHash(content),
-        fileSize: s.size,
+        fileSize: isCodexZst ? size : s.size,
         mtimeMs: s.mtimeMs,
         mode: "full",
         offset: 0,
+        ...(isCodexZst ? { endOffset: size } : {}),
         ...(wholeMeta ? { metadata: wholeMeta } : {}),
       },
     });
@@ -317,10 +381,10 @@ function formatSqliteSyncStamp(updatedMs: number, hash: string, bytes: number, s
   return `${updatedMs}:${hash}:${bytes}:${sha256}`;
 }
 
-/** Reads changed sessions from a SQLite-backed ACP store (OpenCode / Kiro) and uploads normalized JSONL incrementally. */
+/** Reads changed sessions from a SQLite-backed store (OpenCode / Kiro / Codex fallback) and uploads normalized JSONL incrementally. */
 export async function syncSqliteAcpStore(
   ctx: SyncFilesContext,
-  toolId: "opencode" | "kiro",
+  toolId: "opencode" | "kiro" | "codex",
   dbPath: string,
   opts?: { force?: boolean },
 ): Promise<number> {
@@ -343,7 +407,11 @@ export async function syncSqliteAcpStore(
     if (sid && parsed && parsed.updatedMs > 0) knownUpdatedMs.set(sid, parsed.updatedMs);
   }
   const sessions =
-    toolId === "opencode" ? readOpenCodeSessions(dbPath, knownUpdatedMs) : readKiroSessions(dbPath, knownUpdatedMs);
+    toolId === "opencode"
+      ? readOpenCodeSessions(dbPath, knownUpdatedMs)
+      : toolId === "kiro"
+        ? readKiroSessions(dbPath, knownUpdatedMs)
+        : readCodexSqliteFallbackSessions(dirname(dbPath), knownUpdatedMs);
   let uploaded = 0;
   let failed = 0;
   let skippedBackoff = false;

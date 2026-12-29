@@ -45,6 +45,16 @@ export class CodexStreamParser extends AgentStreamParser {
   private readonly subagents = new Map<string, { name: string; status: "running" | "done" | "failed" }>();
   private readonly snapshots = new Set<string>();
   private readonly pendingSpawns = new Set<string>();
+  private readonly streamedTextByItem = new Map<string, string>();
+  private readonly completedTextItems = new Set<string>();
+  private readonly streamedReasoningIds = new Set<string>();
+  private readonly streamedPlanIds = new Set<string>();
+  private readonly commandDetails = new Map<string, string>();
+  private readonly commandOutputs = new Map<string, string>();
+  private readonly commandLastEmitAt = new Map<string, number>();
+  private readonly commandPendingChars = new Map<string, number>();
+  private readonly commandConfirmEmitted = new Set<string>();
+  contextTokens = 0;
   rootFinished = false;
   sawCommand = false;
   sawDetachedCommand = false;
@@ -108,6 +118,97 @@ export class CodexStreamParser extends AgentStreamParser {
         this.model = str(d.model) ?? "";
         if (this.sessionId) events.push({ kind: "session", session_id: this.sessionId });
         break;
+      case "item.delta": {
+        const deltaType = str(d.delta_type) ?? "";
+        const itemId = str(d.item_id) ?? "";
+        const delta = typeof d.delta === "string" ? d.delta : "";
+        if (!delta) break;
+        const subThreadId = str(d.subagent_thread_id);
+        switch (deltaType) {
+          case "agent_message": {
+            if (subThreadId) break;
+            const key = itemId || "__default_msg__";
+            if (itemId && this.completedTextItems.has(key)) break;
+            if (!this.streamedTextByItem.has(key)) {
+              if (this.combinedMessages.trim().length > 0) {
+                this.combinedMessages = appendCappedText(this.combinedMessages, "\n\n");
+                events.push({ kind: "text_delta", text: "\n\n" });
+              }
+              this.streamedTextByItem.set(key, "");
+            }
+            const prev = this.streamedTextByItem.get(key) ?? "";
+            this.streamedTextByItem.set(key, appendCappedText(prev, delta));
+            this.combinedMessages = appendCappedText(this.combinedMessages, delta);
+            events.push({ kind: "text_delta", text: delta });
+            break;
+          }
+          case "reasoning_summary":
+          case "reasoning_text": {
+            if (subThreadId) break;
+            if (itemId) this.streamedReasoningIds.add(itemId);
+            events.push({ kind: "thinking", text: delta });
+            break;
+          }
+          case "command_output": {
+            if (subThreadId && !this.subagents.has(subThreadId)) {
+              events.push(...this.childEvent({ kind: "subagent", id: subThreadId, status: "running" }));
+            }
+            const subTag = subThreadId
+              ? { subagent_id: subThreadId, ...(this.subagents.get(subThreadId)?.name ? { subagent_name: this.subagents.get(subThreadId)!.name } : {}) }
+              : {};
+            const key = `${subThreadId ?? ""}:${itemId}`;
+            const prev = this.commandOutputs.get(key) ?? "";
+            const acc = appendCappedText(prev, delta, "", 32_768);
+            this.commandOutputs.set(key, acc);
+            const now = Date.now();
+            const lastAt = this.commandLastEmitAt.get(key);
+            const pendingChars = (this.commandPendingChars.get(key) ?? 0) + delta.length;
+            this.commandPendingChars.set(key, pendingChars);
+            const ynMatch = /(?:^|\s)(?:\[y\/n\]|\[y\/N\]|\[Y\/n\]|\(y\/n\)|\(Y\/N\)|是否继续\?|确认执行\?)/i.exec(acc);
+            const isNewConfirm = Boolean(ynMatch && !this.commandConfirmEmitted.has(key));
+            const shouldEmit =
+              lastAt === undefined ||
+              now - lastAt >= 250 ||
+              pendingChars >= 1024 ||
+              isNewConfirm;
+            if (shouldEmit) {
+              this.commandLastEmitAt.set(key, now);
+              this.commandPendingChars.set(key, 0);
+              const toolId = subThreadId && itemId ? `${subThreadId}:${itemId}` : itemId || undefined;
+              events.push({
+                kind: "tool",
+                id: toolId,
+                name: "Shell",
+                detail: this.commandDetails.get(key) ?? "",
+                status: "running",
+                output: clipOutput(acc),
+                ...subTag,
+              });
+            }
+            if (isNewConfirm) {
+              this.commandConfirmEmitted.add(key);
+              const lastLine = acc.trim().split("\n").pop()?.trim() ?? acc;
+              events.push({
+                kind: "question",
+                id: `cmd_q_${itemId || Date.now()}`,
+                tool: "confirm",
+                question: clip(lastLine, 200),
+                options: ["y", "n"],
+                is_multi_select: false,
+                status: "waiting",
+              });
+            }
+            break;
+          }
+          case "plan": {
+            if (subThreadId) break;
+            if (itemId) this.streamedPlanIds.add(itemId);
+            events.push({ kind: "thinking", text: delta });
+            break;
+          }
+        }
+        break;
+      }
       case "item.started":
       case "item.updated":
       case "item.completed": {
@@ -122,18 +223,40 @@ export class CodexStreamParser extends AgentStreamParser {
           ? { subagent_id: subThreadId, ...(this.subagents.get(subThreadId)?.name ? { subagent_name: this.subagents.get(subThreadId)!.name } : {}) }
           : {};
         switch (item.type) {
-          case "agent_message":
-            if (done && String(item.text ?? "").trim()) {
-              const msg = String(item.text).trim();
-              if (subThreadId) {
-                events.push({ kind: "subagent", id: subThreadId, output: clipOutput(msg) });
-              } else {
-                this.combinedMessages = appendCappedText(this.combinedMessages, msg, "\n\n");
-                events.push({ kind: "text", text: msg });
+          case "agent_message": {
+            if (!done) break;
+            const rawText = String(item.text ?? "");
+            if (subThreadId) {
+              if (rawText.trim()) events.push({ kind: "subagent", id: subThreadId, output: clipOutput(rawText.trim()) });
+              break;
+            }
+            const itemId = str(item.id) ?? "";
+            const key = itemId || "__default_msg__";
+            if (this.streamedTextByItem.has(key)) {
+              const streamed = this.streamedTextByItem.get(key)!;
+              this.streamedTextByItem.delete(key);
+              if (itemId) this.completedTextItems.add(key);
+              if (rawText.length > streamed.length && rawText.startsWith(streamed)) {
+                const tail = rawText.slice(streamed.length);
+                this.combinedMessages = appendCappedText(this.combinedMessages, tail);
+                events.push({ kind: "text_delta", text: tail });
               }
+            } else if (rawText.trim()) {
+              const msg = rawText.trim();
+              if (itemId) this.completedTextItems.add(itemId);
+              this.combinedMessages = appendCappedText(this.combinedMessages, msg, "\n\n");
+              events.push({ kind: "text", text: msg });
             }
             break;
+          }
           case "reasoning": {
+            const itemId = str(item.id) ?? "";
+            if (done && itemId && this.streamedReasoningIds.delete(itemId)) {
+              break;
+            }
+            if (!done && itemId && this.streamedReasoningIds.has(itemId)) {
+              break;
+            }
             const rText = str(item.text) || str(item.summary) || (Array.isArray(item.rawContent) ? item.rawContent.map((c) => isObject(c) ? str(c.text) : "").join("") : "");
             if (rText && rText.trim() && !subThreadId) {
               events.push({ kind: "thinking", text: rText.trim() });
@@ -146,6 +269,11 @@ export class CodexStreamParser extends AgentStreamParser {
             const outText = str(item.aggregated_output) ?? "";
             this.sawCommand = true;
             const toolId = str(item.id);
+            const cmdKey = `${subThreadId ?? ""}:${toolId ?? ""}`;
+            const detail = clip(firstLine(codexCommand(cmd)), 200);
+            if (!done && toolId !== undefined) {
+              this.commandDetails.set(cmdKey, detail);
+            }
             const jobId = (subThreadId ?? "") + ":" + (toolId ?? cmd);
             const shell = codexCommand(cmd);
             const detached = /(?:^|[^&\\])&\s*$/.test(shell) || (
@@ -170,7 +298,7 @@ export class CodexStreamParser extends AgentStreamParser {
               kind: "tool",
               id: subThreadId && toolId ? `${subThreadId}:${toolId}` : toolId,
               name: "Shell",
-              detail: clip(firstLine(codexCommand(cmd)), 200),
+              detail,
               status: running(exit !== undefined && exit !== 0),
               ...(done ? { output: clipOutput(outText) } : {}),
               ...subTag,
@@ -178,7 +306,8 @@ export class CodexStreamParser extends AgentStreamParser {
 
             // Interactive confirmation prompt detection in shell output
             const ynMatch = /(?:^|\s)(?:\[y\/n\]|\[y\/N\]|\[Y\/n\]|\(y\/n\)|\(Y\/N\)|是否继续\?|确认执行\?)/i.exec(outText);
-            if (!done && ynMatch) {
+            if (!done && ynMatch && !this.commandConfirmEmitted.has(cmdKey)) {
+              this.commandConfirmEmitted.add(cmdKey);
               const lastLine = outText.trim().split("\n").pop()?.trim() ?? outText;
               events.push({
                 kind: "question",
@@ -189,12 +318,19 @@ export class CodexStreamParser extends AgentStreamParser {
                 is_multi_select: false,
                 status: "waiting",
               });
-            } else if (done && ynMatch && toolId) {
+            } else if (done && (ynMatch || this.commandConfirmEmitted.has(cmdKey)) && toolId) {
               events.push({
                 kind: "question",
                 id: `cmd_q_${toolId}`,
                 status: "answered",
               });
+            }
+            if (done) {
+              this.commandDetails.delete(cmdKey);
+              this.commandOutputs.delete(cmdKey);
+              this.commandLastEmitAt.delete(cmdKey);
+              this.commandPendingChars.delete(cmdKey);
+              this.commandConfirmEmitted.delete(cmdKey);
             }
             break;
           }
@@ -331,6 +467,55 @@ export class CodexStreamParser extends AgentStreamParser {
             }
             break;
           }
+          case "plan": {
+            const rawId = str(item.id);
+            const text = str(item.text) ?? "";
+            if (done && rawId) this.streamedPlanIds.delete(rawId);
+            events.push({
+              kind: "tool",
+              id: subThreadId && rawId ? `${subThreadId}:${rawId}` : rawId,
+              name: "Plan",
+              detail: clip(firstLine(text), 200) || "执行计划",
+              status: done ? "done" : "running",
+              ...(done && text ? { output: clipOutput(text) } : {}),
+              ...subTag,
+            });
+            break;
+          }
+          case "image_view": {
+            const rawId = str(item.id);
+            events.push({
+              kind: "tool",
+              id: subThreadId && rawId ? `${subThreadId}:${rawId}` : rawId,
+              name: "ImageView",
+              detail: clip(str(item.path) ?? "", 200),
+              status: done ? "done" : "running",
+              ...subTag,
+            });
+            break;
+          }
+          case "image_generation": {
+            const rawId = str(item.id);
+            events.push({
+              kind: "tool",
+              id: subThreadId && rawId ? `${subThreadId}:${rawId}` : rawId,
+              name: "ImageGen",
+              detail: clip(str(item.saved_path) || str(item.prompt) || "", 200),
+              status: running(item.status === "failed"),
+              ...subTag,
+            });
+            break;
+          }
+          case "context_compaction": {
+            if (done && !subThreadId) {
+              events.push({
+                kind: "compact",
+                trigger: "auto",
+                ...(this.contextTokens > 0 ? { pre_tokens: this.contextTokens } : {}),
+              });
+            }
+            break;
+          }
           case "error":
             if (done) {
               const message = str(item.message) ?? "error";
@@ -341,13 +526,25 @@ export class CodexStreamParser extends AgentStreamParser {
         }
         break;
       }
+      case "thread.token_usage":
       case "turn.completed": {
-        this.rootFinished = true;
+        if (d.type === "turn.completed") this.rootFinished = true;
         const usage = isObject(d.usage) ? d.usage : {};
+        const inputTokens = num(usage.input_tokens);
+        const outputTokens = num(usage.output_tokens);
+        const cacheReadTokens = num(usage.cache_read_tokens);
+        const cacheWriteTokens = num(usage.cache_write_tokens);
+        const rawCtx = num(usage.context_tokens);
+        const ctxTokens = rawCtx !== undefined && rawCtx > 0 ? rawCtx : inputTokens;
+        if (ctxTokens !== undefined && ctxTokens > 0) {
+          this.contextTokens = ctxTokens;
+        }
         events.push({
           kind: "usage",
-          ...(num(usage.input_tokens) !== undefined ? { input_tokens: usage.input_tokens } : {}),
-          ...(num(usage.output_tokens) !== undefined ? { output_tokens: usage.output_tokens } : {}),
+          ...(inputTokens !== undefined ? { input_tokens: inputTokens } : {}),
+          ...(cacheReadTokens !== undefined ? { cache_read_tokens: cacheReadTokens } : {}),
+          ...(cacheWriteTokens !== undefined ? { cache_write_tokens: cacheWriteTokens } : {}),
+          ...(outputTokens !== undefined ? { output_tokens: outputTokens } : {}),
         });
         break;
       }

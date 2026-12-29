@@ -11,6 +11,13 @@ import {
   getAntigravitySessionInfo,
   updateAntigravitySessionTitle,
 } from "./antigravity.js";
+import {
+  clearCodexThreadHistoryProjection,
+  codexHomeDir,
+  decompressCodexZstd,
+  exportCodexThreadFromSqlite,
+  readCodexStateThreadById,
+} from "./codex-sqlite.js";
 import { homeDir } from "./config.js";
 import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { DirectPullError, pullDirect } from "./p2p.js";
@@ -404,11 +411,16 @@ export async function fetchClaudeSession(o: {
 // ── OpenAI Codex cross-device session sync ────────────────────────────────
 
 export function codexSessionsDir(home = homeDir()): string {
-  return join(home, ".codex", "sessions");
+  return join(codexHomeDir(home), "sessions");
 }
 
 function isCodexSessionFile(fileName: string, sessionId: string): boolean {
-  return fileName === `${sessionId}.jsonl` || fileName.endsWith(`-${sessionId}.jsonl`);
+  return (
+    fileName === `${sessionId}.jsonl` ||
+    fileName.endsWith(`-${sessionId}.jsonl`) ||
+    fileName === `${sessionId}.jsonl.zst` ||
+    fileName.endsWith(`-${sessionId}.jsonl.zst`)
+  );
 }
 
 async function scanCodexDir(dir: string, sessionId: string, depth: number, best: { path: string; mtime: number } | undefined): Promise<{ path: string; mtime: number } | undefined> {
@@ -420,20 +432,40 @@ async function scanCodexDir(dir: string, sessionId: string, depth: number, best:
       best = await scanCodexDir(full, sessionId, depth + 1, best);
     } else if (e.isFile() && isCodexSessionFile(e.name, sessionId)) {
       const st = await stat(full).catch(() => null);
-      if (st?.isFile() && (!best || st.mtimeMs > best.mtime)) best = { path: full, mtime: st.mtimeMs };
+      if (
+        st?.isFile() &&
+        (!best ||
+          st.mtimeMs > best.mtime ||
+          (st.mtimeMs === best.mtime && !full.endsWith(".zst") && best.path.endsWith(".zst")))
+      ) {
+        best = { path: full, mtime: st.mtimeMs };
+      }
     }
   }
   return best;
 }
 
-/** Finds a Codex rollout transcript on this device (`~/.codex/sessions/YYYY/MM/DD/rollout-*-<id>.jsonl`, fallback archived_sessions). */
+/** Finds a Codex rollout transcript on this device (`~/.codex/sessions/YYYY/MM/DD/rollout-*-<id>.jsonl[.zst]`, fallback archived_sessions & state_*.sqlite). */
 export async function findCodexSession(sessionId: string, home = homeDir()): Promise<string | undefined> {
   if (!SESSION_ID.test(sessionId)) return undefined;
+  const codexRoot = codexHomeDir(home);
   let best = await scanCodexDir(codexSessionsDir(home), sessionId, 0, undefined);
   if (!best) {
-    best = await scanCodexDir(join(home, ".codex", "archived_sessions"), sessionId, 0, undefined);
+    best = await scanCodexDir(join(codexRoot, "archived_sessions"), sessionId, 0, undefined);
   }
-  return best?.path;
+  if (best) return best.path;
+
+  const stateThread = readCodexStateThreadById(codexRoot, sessionId);
+  if (stateThread?.rolloutPath) {
+    const candidates = stateThread.rolloutPath.endsWith(".zst")
+      ? [stateThread.rolloutPath, stateThread.rolloutPath.replace(/\.zst$/i, "")]
+      : [stateThread.rolloutPath, `${stateThread.rolloutPath}.zst`];
+    for (const candidate of candidates) {
+      const st = await stat(candidate).catch(() => null);
+      if (st?.isFile()) return candidate;
+    }
+  }
+  return undefined;
 }
 
 function codexLineHash(line: string): string {
@@ -484,7 +516,8 @@ function defaultCodexRelativePath(sessionId: string, mtimeMs = Date.now()): stri
 
 function sanitizeCodexRelativePath(raw: unknown, sessionId: string): string {
   if (typeof raw !== "string" || !raw.trim()) return defaultCodexRelativePath(sessionId);
-  const parts = raw.replaceAll("\\", "/").split("/").filter(Boolean);
+  const stripped = raw.trim().replace(/\.zst$/i, "");
+  const parts = stripped.replaceAll("\\", "/").split("/").filter(Boolean);
   if (!parts.length || parts.length > 5) return defaultCodexRelativePath(sessionId);
   for (const p of parts) {
     if (p === "." || p === ".." || p.includes(":") || /[\0\r\n]/.test(p)) return defaultCodexRelativePath(sessionId);
@@ -494,26 +527,100 @@ function sanitizeCodexRelativePath(raw: unknown, sessionId: string): string {
   return parts.join("/");
 }
 
-/** Source side for Codex cross-device resume: where the rollout file is and its tail marker. */
+async function materializeCodexTempExport(home: string, sessionId: string, data: Buffer): Promise<string> {
+  const dir = join(home, ".memento", "tmp-session-export");
+  await mkdir(dir, { recursive: true });
+  const target = join(dir, `${sessionId}.jsonl`);
+  const tmp = `${target}.${randomBytes(4).toString("hex")}.tmp`;
+  await writeFile(tmp, data);
+  await rename(tmp, target).catch(async (e) => {
+    await rm(tmp, { force: true }).catch(() => {});
+    throw e;
+  });
+  return target;
+}
+
+/** Source side for Codex cross-device resume: where the rollout file is (decompressing `.jsonl.zst` or projecting from SQLite if needed) and its tail marker. */
 export async function exportCodexSession(sessionId: string, home = homeDir()): Promise<SessionExport> {
+  if (!SESSION_ID.test(sessionId)) throw new Error(`会话号不对：${sessionId}`);
+  const codexRoot = codexHomeDir(home);
+  const sessionsRoot = codexSessionsDir(home);
   const path = await findCodexSession(sessionId, home);
-  if (!path) throw new Error(`这台设备上没有会话 ${sessionId.slice(0, 8)}`);
-  const st = await stat(path);
-  const handle = await open(path, "r");
-  try {
-    const len = Math.min(st.size, 256 * 1024);
-    const buf = Buffer.alloc(len);
-    await handle.read(buf, 0, len, st.size - len);
-    const sessionsRoot = codexSessionsDir(home);
-    const rel = relative(sessionsRoot, path);
-    const relPosix =
-      rel && !rel.startsWith("..") && !rel.startsWith(sep)
-        ? rel.split(sep).join("/")
-        : defaultCodexRelativePath(sessionId, st.mtimeMs);
-    return { path, size: st.size, last_uuid: lastCodexEntryMarker(buf.toString("utf8")), relative_path: relPosix };
-  } finally {
-    await handle.close();
+
+  if (path && !path.toLowerCase().endsWith(".jsonl.zst")) {
+    const st = await stat(path);
+    const handle = await open(path, "r");
+    try {
+      const len = Math.min(st.size, 256 * 1024);
+      const buf = Buffer.alloc(len);
+      await handle.read(buf, 0, len, st.size - len);
+      const rel = relative(sessionsRoot, path);
+      const relPosix =
+        rel && !rel.startsWith("..") && !rel.startsWith(sep)
+          ? rel.split(sep).join("/")
+          : defaultCodexRelativePath(sessionId, st.mtimeMs);
+      return { path, size: st.size, last_uuid: lastCodexEntryMarker(buf.toString("utf8")), relative_path: relPosix };
+    } finally {
+      await handle.close();
+    }
   }
+
+  if (path && path.toLowerCase().endsWith(".jsonl.zst")) {
+    const st = await stat(path);
+    const raw = await readFile(path);
+    const decompressed = decompressCodexZstd(raw);
+    if (decompressed) {
+      const tmpPath = await materializeCodexTempExport(home, sessionId, decompressed);
+      const rel = relative(sessionsRoot, path);
+      const relPosix =
+        rel && !rel.startsWith("..") && !rel.startsWith(sep)
+          ? rel.split(sep).join("/").replace(/\.zst$/i, "")
+          : defaultCodexRelativePath(sessionId, st.mtimeMs);
+      const tail = decompressed.subarray(Math.max(0, decompressed.byteLength - 256 * 1024)).toString("utf8");
+      return {
+        path: tmpPath,
+        size: decompressed.byteLength,
+        last_uuid: lastCodexEntryMarker(tail),
+        relative_path: relPosix,
+      };
+    }
+  }
+
+  const projected = exportCodexThreadFromSqlite(codexRoot, sessionId);
+  if (!projected) throw new Error(`这台设备上没有会话 ${sessionId.slice(0, 8)}`);
+  const text = projected.content.endsWith("\n") ? projected.content : `${projected.content}\n`;
+  const buf = Buffer.from(text, "utf8");
+  const tmpPath = await materializeCodexTempExport(home, sessionId, buf);
+  const relFromProjected = projected.relativePath.replace(/^sessions\//, "").replace(/\.zst$/i, "");
+  const relPosix = sanitizeCodexRelativePath(relFromProjected, sessionId);
+  const tail = buf.subarray(Math.max(0, buf.byteLength - 256 * 1024)).toString("utf8");
+  return {
+    path: tmpPath,
+    size: buf.byteLength,
+    last_uuid: lastCodexEntryMarker(tail),
+    relative_path: relPosix,
+  };
+}
+
+async function codexFileHasLineMarker(filePath: string, marker: string): Promise<boolean> {
+  if (!marker) return false;
+  if (filePath.toLowerCase().endsWith(".jsonl.zst")) {
+    try {
+      const raw = await readFile(filePath);
+      const decompressed = decompressCodexZstd(raw);
+      if (!decompressed) return false;
+      const lines = decompressed.toString("utf8").split("\n");
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const trimmed = (lines[i] ?? "").trim();
+        if (!trimmed) continue;
+        if (codexLineHash(trimmed) === marker) return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+  return fileHasLineMarker(filePath, marker, codexLineHash);
 }
 
 async function fileHasLineMarker(filePath: string, marker: string, hashLine: (line: string) => string): Promise<boolean> {
@@ -627,7 +734,7 @@ export async function streamMoveCodexSessionCwd(srcPath: string, destPath: strin
 
 /** Updates `rollout_path` and `cwd` in Codex's local `state_*.sqlite` index if a prior row for `sessionId` exists. */
 export function updateCodexStateDb(home: string, sessionId: string, rolloutPath: string, cwd: string): boolean {
-  const codexRoot = join(home, ".codex");
+  const codexRoot = codexHomeDir(home);
   if (!existsSync(codexRoot)) return false;
   let updated = false;
   try {
@@ -696,14 +803,36 @@ export async function fetchCodexSession(o: {
 
   const sessionsRoot = codexSessionsDir(home);
   const local = await findCodexSession(o.sessionId, home);
-  const localInSessions = local && local.startsWith(`${sessionsRoot}${sep}`) ? local : undefined;
+  const localIsZst = Boolean(local && local.toLowerCase().endsWith(".jsonl.zst"));
+  const localInSessions =
+    local && local.startsWith(`${sessionsRoot}${sep}`) ? local.replace(/\.zst$/i, "") : undefined;
   const target = localInSessions ?? join(sessionsRoot, ...sanitizeCodexRelativePath(info.relative_path, o.sessionId).split("/"));
+  const staleZst = `${target}.zst`;
+  const olderToMove = local && local !== staleZst ? local : undefined;
 
-  if (local && lastMarker && (await fileHasLineMarker(local, lastMarker, codexLineHash))) {
+  if (local && lastMarker && (await codexFileHasLineMarker(local, lastMarker))) {
     if (local !== target) {
       const outTmp = `${target}.${randomBytes(4).toString("hex")}.tmp`;
-      await streamMoveCodexSessionCwd(local, outTmp, o.workDir);
-      await placeFileAtomic(outTmp, target, local);
+      if (localIsZst) {
+        const rawTmp = `${target}.${randomBytes(4).toString("hex")}.zst.tmp`;
+        try {
+          const decompressed = decompressCodexZstd(await readFile(local));
+          if (decompressed) {
+            await mkdir(dirname(rawTmp), { recursive: true });
+            await writeFile(rawTmp, decompressed);
+            await streamMoveCodexSessionCwd(rawTmp, outTmp, o.workDir);
+            await placeFileAtomic(outTmp, target, olderToMove);
+            await rm(staleZst, { force: true }).catch(() => {});
+            clearCodexThreadHistoryProjection(home, o.sessionId);
+          }
+        } finally {
+          await rm(rawTmp, { force: true }).catch(() => {});
+        }
+      } else {
+        await streamMoveCodexSessionCwd(local, outTmp, o.workDir);
+        await placeFileAtomic(outTmp, target, olderToMove);
+        await rm(staleZst, { force: true }).catch(() => {});
+      }
     }
     updateCodexStateDb(home, o.sessionId, target, o.workDir);
     return { status: "current", path: target };
@@ -716,8 +845,10 @@ export async function fetchCodexSession(o: {
     const { direct } = await pullSessionToFile({ size, token, iceServers, relay: o.relay, destTmp: rawTmp, signal: o.signal });
     throwIfSessionAborted(o.signal);
     await streamMoveCodexSessionCwd(rawTmp, outTmp, o.workDir);
-    await placeFileAtomic(outTmp, target, local);
+    await placeFileAtomic(outTmp, target, olderToMove);
+    await rm(staleZst, { force: true }).catch(() => {});
     updateCodexStateDb(home, o.sessionId, target, o.workDir);
+    clearCodexThreadHistoryProjection(home, o.sessionId);
     return { status: "fetched", path: target, bytes: size, ...(direct ? { direct } : {}) };
   } finally {
     await rm(rawTmp, { force: true }).catch(() => {});
@@ -908,7 +1039,7 @@ async function appendJsonlLine(filePath: string, obj: Record<string, unknown>): 
 }
 
 function renameCodexStateDb(home: string, sessionId: string, title: string): boolean {
-  const codexRoot = join(home, ".codex");
+  const codexRoot = codexHomeDir(home);
   if (!existsSync(codexRoot)) return false;
   let updated = false;
   for (const name of readdirSync(codexRoot)) {
@@ -1030,7 +1161,7 @@ export async function renameLocalSession(
     const dbUpdated = renameCodexStateDb(home, sessionId, clean);
     const rollout = await findCodexSession(sessionId, home);
     if (!dbUpdated && !rollout) return { updated: false };
-    const codexRoot = join(home, ".codex");
+    const codexRoot = codexHomeDir(home);
     await mkdir(codexRoot, { recursive: true });
     await appendJsonlLine(join(codexRoot, "session_index.jsonl"), {
       id: sessionId,

@@ -152,9 +152,9 @@ export type TaskToolKind = "command" | "read" | "edit" | "write" | "list" | "sea
 
 const TOOL_KINDS: Record<string, TaskToolKind> = {
   Bash: "command", BashOutput: "command", Shell: "command", run_command: "command", command_status: "command",
-  Read: "read", read_file: "read", view_file: "read", view_file_outline: "read", view_code_item: "read", NotebookRead: "read",
-  Edit: "edit", MultiEdit: "edit", NotebookEdit: "edit", edit_file: "edit", replace_file_content: "edit", multi_replace_file_content: "edit",
-  Write: "write", write_file: "write", write_to_file: "write",
+  Read: "read", read_file: "read", view_file: "read", view_file_outline: "read", view_code_item: "read", NotebookRead: "read", ImageView: "read",
+  Edit: "edit", MultiEdit: "edit", NotebookEdit: "edit", edit_file: "edit", replace_file_content: "edit", multi_replace_file_content: "edit", Diff: "edit",
+  Write: "write", write_file: "write", write_to_file: "write", ImageGen: "write",
   LS: "list", list_dir: "list",
   Grep: "search", Glob: "search", grep_search: "search", find_by_name: "search", codebase_search: "search", ToolSearch: "search",
   WebSearch: "web", WebFetch: "web", search_web: "web", read_url_content: "web", view_content_chunk: "web",
@@ -162,7 +162,7 @@ const TOOL_KINDS: Record<string, TaskToolKind> = {
   swarm: "agent", run_workflow: "agent",
   spawn_agent: "agent", send_input: "agent", wait_agent: "agent", close_agent: "agent", collab_agent_tool_call: "agent",
   TeamCreate: "agent", TeamDelete: "agent", SendMessage: "agent",
-  TodoWrite: "todo",
+  TodoWrite: "todo", Plan: "todo",
   TaskOutput: "task", TaskStop: "task", KillShell: "task", manage_task: "task", schedule: "task", Monitor: "task",
   AskUserQuestion: "question", ask_question: "question",
 };
@@ -180,9 +180,9 @@ export function taskToolKind(name: string | undefined): TaskToolKind {
 
 const TOOL_LABELS: Record<string, string> = {
   Bash: "运行命令", BashOutput: "运行命令", Shell: "运行命令", run_command: "运行命令", command_status: "命令进度",
-  Read: "读取", read_file: "读取", view_file: "读取", view_file_outline: "查看大纲", view_code_item: "读取", NotebookRead: "读取",
-  Write: "新建文件", write_file: "写入文件", write_to_file: "写入文件",
-  Edit: "修改", MultiEdit: "修改", NotebookEdit: "修改", edit_file: "修改", replace_file_content: "修改", multi_replace_file_content: "修改",
+  Read: "读取", read_file: "读取", view_file: "读取", view_file_outline: "查看大纲", view_code_item: "读取", NotebookRead: "读取", ImageView: "查看图片",
+  Write: "新建文件", write_file: "写入文件", write_to_file: "写入文件", ImageGen: "生成图片",
+  Edit: "修改", MultiEdit: "修改", NotebookEdit: "修改", edit_file: "修改", replace_file_content: "修改", multi_replace_file_content: "修改", Diff: "本轮改动",
   LS: "查看目录", list_dir: "查看目录",
   Grep: "查找", Glob: "查找", grep_search: "查找", find_by_name: "查找", codebase_search: "查找",
   WebSearch: "搜索网页", search_web: "搜索网页", WebFetch: "打开网页", read_url_content: "打开网页", view_content_chunk: "打开网页",
@@ -191,15 +191,15 @@ const TOOL_LABELS: Record<string, string> = {
   spawn_agent: "派子智能体", send_input: "向子智能体发消息", wait_agent: "等待子智能体", close_agent: "关闭子智能体", collab_agent_tool_call: "多智能体协同",
   TeamCreate: "创建协作团队", TeamDelete: "解散团队", SendMessage: "团队消息",
   TaskOutput: "任务输出", TaskStop: "停止后台任务", KillShell: "停止后台任务", manage_task: "管理后台任务", schedule: "定时",
-  Monitor: "监视", TodoWrite: "更新待办", ToolSearch: "加载工具", Skill: "使用技能",
+  Monitor: "监视", TodoWrite: "更新待办", Plan: "制定计划", ToolSearch: "加载工具", Skill: "使用技能",
   AskUserQuestion: "提问", ask_question: "提问",
 };
 
 const TOOL_LABELS_EN: Record<string, string> = {
   Bash: "Run command", BashOutput: "Run command", Shell: "Run command", run_command: "Run command", command_status: "Command status",
-  Read: "Read", read_file: "Read", view_file: "Read", view_file_outline: "View outline", view_code_item: "Read", NotebookRead: "Read",
-  Write: "Create file", write_file: "Write file", write_to_file: "Write file",
-  Edit: "Edit", MultiEdit: "Edit", NotebookEdit: "Edit", edit_file: "Edit", replace_file_content: "Edit", multi_replace_file_content: "Edit",
+  Read: "Read", read_file: "Read", view_file: "Read", view_file_outline: "View outline", view_code_item: "Read", NotebookRead: "Read", ImageView: "View image",
+  Write: "Create file", write_file: "Write file", write_to_file: "Write file", ImageGen: "Generate image",
+  Edit: "Edit", MultiEdit: "Edit", NotebookEdit: "Edit", edit_file: "Edit", replace_file_content: "Edit", multi_replace_file_content: "Edit", Diff: "Turn diff",
   LS: "List directory", list_dir: "List directory",
   Grep: "Search", Glob: "Search", grep_search: "Search", find_by_name: "Search", codebase_search: "Search",
   WebSearch: "Web search", search_web: "Web search", WebFetch: "Open web page", read_url_content: "Open web page", view_content_chunk: "Open web page",
@@ -208,7 +208,7 @@ const TOOL_LABELS_EN: Record<string, string> = {
   spawn_agent: "Spawn subagent", send_input: "Message subagent", wait_agent: "Wait for subagent", close_agent: "Close subagent", collab_agent_tool_call: "Multi-agent swarm",
   TeamCreate: "Create team", TeamDelete: "Disband team", SendMessage: "Team message",
   TaskOutput: "Task output", TaskStop: "Stop task", KillShell: "Stop task", manage_task: "Manage task", schedule: "Schedule",
-  Monitor: "Monitor", TodoWrite: "Update todos", ToolSearch: "Load tool", Skill: "Use skill",
+  Monitor: "Monitor", TodoWrite: "Update todos", Plan: "Plan", ToolSearch: "Load tool", Skill: "Use skill",
   AskUserQuestion: "Question", ask_question: "Question",
 };
 

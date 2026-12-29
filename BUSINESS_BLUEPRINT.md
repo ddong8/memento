@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 134（✅ 134 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 135（✅ 135 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L1019 |
-| 4. 状态归属 | L1021-L1071 |
-| 自动核对 (Auto Check) | L1074-L1250 |
+| 3. 业务规则 | L130-L1026 |
+| 4. 状态归属 | L1028-L1078 |
+| 自动核对 (Auto Check) | L1081-L1258 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -61,8 +61,8 @@
 - 代码: `packages/server/src/services/plan-service.ts#normalizeSteps`, `packages/server/src/services/plan-service.ts#modelRoster`
 
 ### T-COMPACT 瘦身续接与空闲压缩
-- 定义: 两件容易混的事。空闲压缩：会话闲置够久且上下文够大时，守护进程在同一个 Claude Code 会话里发 `/compact`，会话号不变，之后照常原地续。瘦身续接：用会话的核心记忆快照新开一个会话接着做，原会话不再写入；只在用户点了瘦身、或会话所在设备取不到时用，回答里会明说「已新开会话…接续自…」。Claude Code 和 Codex 的会话在另一台在线设备上时既不压缩也不新开，而是把会话文件拉过来原样续（跨设备续接）。
-- 代码: `packages/daemon/src/claude-cache.ts#IdleCompactor`, `packages/server/src/services/session-compactor.ts#buildCompactedContinuation`, `packages/server/src/services/ask-stream.ts#continuedNote`, `packages/daemon/src/session-sync.ts#fetchClaudeSession`, `packages/daemon/src/session-sync.ts#fetchCodexSession`
+- 定义: 两件容易混的事。空闲压缩：会话闲置够久且上下文够大时，守护进程在同一个 Claude Code（发 `/compact`）或 Codex（调官方 `thread/compact/start`）会话里原地压缩，会话号不变，之后照常原地续。瘦身续接：用会话的核心记忆快照新开一个会话接着做，原会话不再写入；只在用户点了瘦身、或会话所在设备取不到时用，回答里会明说「已新开会话…接续自…」。Claude Code 和 Codex 的会话在另一台在线设备上时既不压缩也不新开，而是把会话文件拉过来原样续（跨设备续接）。
+- 代码: `packages/daemon/src/claude-cache.ts#IdleCompactor`, `packages/daemon/src/codex-compact.ts#CodexIdleCompactor`, `packages/server/src/services/session-compactor.ts#buildCompactedContinuation`, `packages/server/src/services/ask-stream.ts#continuedNote`, `packages/daemon/src/session-sync.ts#fetchClaudeSession`, `packages/daemon/src/session-sync.ts#fetchCodexSession`
 
 ### T-BLUEPRINT 蓝图
 - 定义: 三种。代码蓝图 CODE_BLUEPRINT.md（生成器扫代码得来；1.0.134 之前叫 PROJECT_BLUEPRINT.md）；业务蓝图 BUSINESS_BLUEPRINT.md（本文件，人和智能体写、生成器核对）；个人蓝图 USER_BLUEPRINT.md（服务端综合用户所有项目的代码蓝图、业务蓝图、画像和记忆得来）。前两种只来自设备上传，服务端从多份设备副本里挑最新的。
@@ -1011,6 +1011,13 @@
 - 测试: `packages/server/test/gemini-cli-key-sync.test.ts#includes gemini_cli in LLM_NESTED_SECRET_SECTIONS and encrypts/decrypts via secret-box`, `packages/server/test/gemini-cli-key-sync.test.ts#supports masked browser GET, validated PUT (encrypted at rest + audit + device nudge), chat LLM preservation, and DELETE clear`, `packages/server/test/gemini-cli-key-sync.test.ts#restricts GET /api/profile/llm/gemini-cli/runtime strictly to collector token and isolates users`, `packages/daemon/test/gemini-cli-acp-and-quota.test.ts#syncLocalGeminiApiKey writes atomically with 0600 perms on POSIX, detects unchanged, and removes cleanly`, `packages/daemon/test/gemini-cli-acp-and-quota.test.ts#probeGeminiCliQuota picks up Memento-managed key when env vars are absent and preserves explicit env precedence`, `packages/daemon/test/gemini-cli-acp-and-quota.test.ts#prepareAcpAgentLaunch injects saved GEMINI_API_KEY for gemini when env lacks it without overriding explicit env`, `apps/web/test/gemini-quota-card.test.tsx#uses tools.gemini instead of falling through to antigravity when executionMode is gemini`
 - 要求: `"gemini_cli"` @ `packages/server/src/services/secret-box.ts`; `verifyCollectorToken(` @ `packages/server/src/routes/llm.ts`; `0o600` @ `packages/daemon/src/gemini-env.ts`; `readSavedGeminiApiKey(` @ `packages/daemon/src/task-runner/agent-launch.ts`; `probeGeminiCliQuota(` @ `packages/daemon/src/quotas.ts`
 
+### R-CODEX-V2-FULL-ADAPTATION Codex 全量适配 app-server v2 流式协议、动态指令与原生看图、压缩会话采集及原地上下文压缩
+- 来源: 用户 2026-12-29 追问「codex有做完整的适配吗」后确认「全部优化」（对照本机官方 `codex-cli 0.178.0` 协议与真实 `~/.codex/` 存储实查补齐 7 处缺口）
+- 说明: 1) `codex_app.mjs` 与 `CodexStreamParser` 完整接入 `item/agentMessage/delta`、`item/reasoning/summaryTextDelta`、`item/reasoning/textDelta`、`item/commandExecution/outputDelta` 与 `item/plan/delta` 逐字流式增量，且在 `item.completed` 时严格去重避免正文与思考重复，同时向下兼容无 delta 的旧版 CLI。2) `prepareCodexAgentLaunch` 与 `codexArgs` 经 `developerInstructions`（环境变量/大文本临时文件，旧 CLI 报错自动降级）无痕注入每轮动态心领神会与代码蓝图指引，并在首轮 `turn/start` 与运行中 `memento_steer` 追问里以官方 `localImage` 块原生传入本地图片路径（三处自动重试路径同步保留）。3) `codex_app.mjs` 对 `willRetry: true` 瞬态报错实时推送重试提醒且不污染终态错误，完整聚合 `cachedInputTokens`/`cacheWriteInputTokens` 与 `context_tokens` 驱动运行摘要缓存命中率，并完整处理 `item/permissions/requestApproval`、`thread/compacted`/`contextCompaction` 去重、`turn/plan/updated` 与 `turn/diff/updated`。4) 发现、采集与跨机同步全面兼容新版 `.jsonl.zst`（基于 `node:zlib` 透明解压并剥离 `.zst` 保持与历史路径完全一致的文档键）以及 `thread_history_*.sqlite` / `state_*.sqlite` / `.codex-global-state.sqlite`（有磁盘 rollout 时严格去重不重复入库，跨机落盘新 `.jsonl` 后清理过时 `.zst` 并重置 `thread_history` 投影缓存）。5) `CodexIdleCompactor` 与 `codex_app.mjs`（`--compact-only` / `--compact-before-turn`）接入官方 `thread/compact/start`，支持空闲自动原地压缩（54 分钟且 >= 200k token，有其他客户端新写入自动跳过，新轮开始立即取消）。
+- 代码: `packages/daemon/assets/codex_app.mjs`, `packages/daemon/src/agent-stream/codex-parser.ts#CodexStreamParser`, `packages/daemon/src/codex-compact.ts#CodexIdleCompactor`, `packages/daemon/src/codex-sqlite.ts#readCodexSqliteFallbackSessions`, `packages/daemon/src/task-runner/agent-launch.ts#prepareCodexAgentLaunch`, `packages/daemon/src/session-sync.ts#fetchCodexSession`, `packages/daemon/src/watcher/sync-files.ts#syncWholeFilesBatch`, `apps/web/src/components/execution-timeout.ts#detectSessionTimeoutOverload`
+- 测试: `packages/daemon/test/codex-v2-protocol.test.ts#streams deltas token-by-token through CodexStreamParser with zero duplication, plus live usage, retry notices, plan/diff, v2 items, and deduplicated compaction`, `packages/daemon/test/codex-v2-protocol.test.ts#handles item/permissions/requestApproval for turn, session, and decline responses`, `packages/daemon/test/codex-compact.test.ts#executes --compact-only via codex_app.mjs, skips active/small/disabled sessions`, `packages/daemon/test/codex-sqlite-sync.test.ts#decompresses .jsonl.zst rollouts in syncWholeFilesBatch with jsonl contentType, canonical path, and extracted metadata`, `packages/daemon/test/codex-sqlite-sync.test.ts#handles .jsonl.zst sources, SQLite-only sources, stale .zst cleanup, state_5.sqlite update, and thread_history projection reset in cross-device sync`, `packages/daemon/test/codex-launch-wiring.test.ts#prepareCodexAgentLaunch injects sysAppend into env0, passes imagePaths and compactBeforeTurn, and cancels codexIdleCompactor on resume`, `apps/web/test/execution-timeout.test.ts#recognizes Codex live retry notices and stream disconnected errors while running`
+- 要求: `developerInstructions` @ `packages/daemon/assets/codex_app.mjs`; `localImage` @ `packages/daemon/assets/codex_app.mjs`; `item/permissions/requestApproval` @ `packages/daemon/assets/codex_app.mjs`; `thread/compact/start` @ `packages/daemon/assets/codex_app.mjs`; `cache_read_tokens` @ `packages/daemon/src/agent-stream/codex-parser.ts`; `CodexIdleCompactor` @ `packages/daemon/src/task-runner.ts`; `clearCodexThreadHistoryProjection(` @ `packages/daemon/src/session-sync.ts`
+
 ### R-BUSINESS-CHECKED 业务规则挂到代码和测试上，每次提交自动核对
 - 来源: 用户 2026-11-14「是不是也要增加业务类似的蓝图才能更加准确的反映业务和代码之间的联系，甚至是否有bug，是否有优化的空间也可以从这两个之间找」「做详细，做到完美，一次性做完」
 - 说明: 本文件就是它。生成器随提交核对并写回结果，代码蓝图第 11 节列出最近提交碰到的条目，CI 有 ❌ 不部署；设备上传后项目页显示核对结果和还没写进来的项目规则，可以派智能体去写。
@@ -1075,7 +1082,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 134（✅ 134 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 135（✅ 135 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1089,7 +1096,7 @@
 | `T-BACKGROUND-TASK` | 后台任务 | 2/2 | — | — | ✅ |
 | `T-RUN` | 运行 | 2/2 | — | — | ✅ |
 | `T-PLAN` | 协作任务 | 2/2 | — | — | ✅ |
-| `T-COMPACT` | 瘦身续接与空闲压缩 | 5/5 | — | — | ✅ |
+| `T-COMPACT` | 瘦身续接与空闲压缩 | 6/6 | — | — | ✅ |
 | `T-BLUEPRINT` | 蓝图 | 3/3 | — | — | ✅ |
 | `F-ASK` | 提问到收尾 | 16/16 | — | — | ✅ |
 | `F-RESUME` | 挑历史会话续接 | 9/9 | — | — | ✅ |
@@ -1233,6 +1240,7 @@
 | `R-REMOTE-MCP-INDEPENDENT-REVOKE` | 远程 Streamable HTTP MCP 独立版本吊销与域隔离，绝不踢出 Memento 网页/桌面/移动端登录态 | 7/7 | 4/4 | 4/4 | ✅ |
 | `R-CHAT-EXPORT-SELECTIVE-ZIP-IMPORT` | ChatGPT / Claude / Gemini Takeout 官方导出包须解压前跳过重型附件、支持零落库预览并幂等去重导入 | 6/6 | 5/5 | 4/4 | ✅ |
 | `R-GEMINI-CLI-QUOTA-AND-MANAGED-KEY` | Gemini CLI 独立额度追踪与网页端 Fernet 加密托管 GEMINI_API_KEY 自动同步至守护进程 0600 文件 | 8/8 | 7/7 | 5/5 | ✅ |
+| `R-CODEX-V2-FULL-ADAPTATION` | Codex 全量适配 app-server v2 流式协议、动态指令与原生看图、压缩会话采集及原地上下文压缩 | 8/8 | 7/7 | 7/7 | ✅ |
 | `R-BUSINESS-CHECKED` | 业务规则挂到代码和测试上，每次提交自动核对 | 6/6 | 3/3 | 1/1 | ✅ |
 | `S-CONV-LIST` | 对话列表 | 8/8 | — | — | ✅ |
 | `S-RUN-STATE` | 运行状态与灵动岛 | 5/5 | — | — | ✅ |

@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `85c45e49` · Updated: `2026-12-29`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `e050bb1f` · Updated: `2026-12-29`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,11 +13,11 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 49 组 API 路由 / 431 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 472 个测试文件
+- 规模 (Scale): 9 个子系统 · 49 组 API 路由 / 431 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 477 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `85c45e49` (2026-12-29): chore(k8s): bump filmkit studio to v6.0.1 with /readyz readiness probe
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 134（✅ 134 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-AGY-APP-CSRF`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `T-COMPACT`, `R-CLAUDE-RESUME-IN-PLACE`, `R-DOCS-WRITE-LIGHT`, `R-ASK-TURNS-TABLE`
+- 最近改动 (Latest): `e050bb1f` (2026-12-29): chore(filmkit): upgrade to v6.1.0 with PostgreSQL backend, 2 replicas and least-privilege NetworkPolicy
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 135（✅ 135 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-AGY-APP-CSRF`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-CODEX-V2-FULL-ADAPTATION`, `T-COMPACT`, `R-CLAUDE-RESUME-IN-PLACE`, `R-DOCS-WRITE-LIGHT`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -771,9 +771,9 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 161 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 162 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
 | packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 137 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 109 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 113 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 24 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server-modular-20261228.test.ts`, `embedded-server.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 14 | `capstone-infra-release-20261225.test.ts`, `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts` |
 | apps/web/e2e (vitest / jest) | [`apps/web/e2e`](apps/web/e2e) | 9 | `ask-streaming-virtualization.spec.ts`, `auth-lifecycle.spec.ts`, `embedded-lifecycle.spec.ts`, `memory-and-quota.spec.ts`, `mobile-viewport-overflow.spec.ts` |
@@ -816,12 +816,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `e050bb1f` (2026-12-29): chore(filmkit): upgrade to v6.1.0 with PostgreSQL backend, 2 replicas and least-privilege NetworkPolicy
 - `85c45e49` (2026-12-29): chore(k8s): bump filmkit studio to v6.0.1 with /readyz readiness probe
 - `7cec33ad` (2026-12-29): feat(daemon,web): 实时透传 Antigravity 超时重试状态并新增折叠态一键瘦身续接恢复卡片 (v1.0.282)
 - `a629e034` (2026-12-29): perf(web,server,daemon): 官网视频零预加载瘦身、新增会话热查覆盖局部索引、清零依赖漏洞与安全扫描告警 (v1.0.281)
 - `d884bea3` (2026-12-29): test(web): 使用真实 PNG 替换多图灯箱 E2E 夹具中的内联 SVG 数据地址
 - `196f7790` (2026-12-29): fix(security,perf,docs): 加固全端链接与正则安全边界、优化知识图谱统计查询、补齐密钥 304 缓存并同步 17+ 文档与业务蓝图 (v1.0.280)
-- `f5bf6fdd` (2026-12-28): style(web): 对齐官网工具矩阵卡片头部基线与手机端末行居中布局
 
 ## 10. Key Environment Variables & Configuration
 
@@ -839,12 +839,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 11. 业务蓝图核对 (Business Blueprint Check)
 
-- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 134（✅ 134 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 135（✅ 135 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 结论：✅ 没有失效或违规
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
-- `7cec33ad` feat(daemon,web): 实时透传 Antigravity 超时重试状态并新增折叠态一键瘦身续接恢复卡片 (v1.0.282) → `R-AGY-APP-CSRF`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
+- `7cec33ad` feat(daemon,web): 实时透传 Antigravity 超时重试状态并新增折叠态一键瘦身续接恢复卡片 (v1.0.282) → `R-AGY-APP-CSRF`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-CODEX-V2-FULL-ADAPTATION`
 - `a629e034` perf(web,server,daemon): 官网视频零预加载瘦身、新增会话热查覆盖局部索引、清零依赖漏洞与安全扫描告警 (v1.0.281) → `T-COMPACT`, `R-CLAUDE-RESUME-IN-PLACE`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DOCS-WRITE-LIGHT`, `R-ALL-TYPESCRIPT`, `R-ASK-TURNS-TABLE`
 
 ---

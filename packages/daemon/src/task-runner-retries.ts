@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { AcpAgent } from "./acp-runner/protocol.js";
@@ -164,6 +164,8 @@ export interface RetryContext {
   effort: string;
   permissionMode: PermissionMode;
   sysAppend: string;
+  imagePaths?: string[];
+  codexDevInstructionsFile?: string;
   claudeSettings: string | undefined;
   stdinPrompt: string | undefined;
   consoleEncoding: string | null | undefined;
@@ -187,6 +189,17 @@ export interface RetryContext {
 export async function runAgentRecoveryRetries(state: RetryState, ctx: RetryContext): Promise<void> {
   const errScan = () => `${ctx.out.stderr}\n${state.parser?.errors ?? ""}`;
   const lastErrors = () => `${ctx.out.stderr.slice(ctx.getRunFrom())}\n${state.parser?.errors ?? ""}`;
+  const codexDevFile = (): string | undefined => {
+    if (!ctx.codexDevInstructionsFile) return undefined;
+    if (!existsSync(ctx.codexDevInstructionsFile) && ctx.sysAppend) {
+      try {
+        writeFileSync(ctx.codexDevInstructionsFile, ctx.sysAppend, { encoding: "utf8", mode: 0o600 });
+      } catch {
+        return undefined;
+      }
+    }
+    return ctx.codexDevInstructionsFile;
+  };
   const runAgy = (o: Omit<Parameters<typeof antigravityArgs>[0], "official">) => {
     const spec = ctx.agyRun(o);
     state.parser = spec.parser;
@@ -293,6 +306,8 @@ export async function runAgentRecoveryRetries(state: RetryState, ctx: RetryConte
           effort: ctx.effort,
           model: state.model,
           permissionMode: ctx.permissionMode,
+          developerInstructionsFile: codexDevFile(),
+          images: ctx.imagePaths,
           prompt: state.prompt,
         }),
         parser: state.parser,
@@ -377,6 +392,8 @@ export async function runAgentRecoveryRetries(state: RetryState, ctx: RetryConte
         effort: ctx.effort,
         model: state.model,
         permissionMode: ctx.permissionMode,
+        developerInstructionsFile: codexDevFile(),
+        images: ctx.imagePaths,
         prompt: state.prompt,
       }),
       parser: state.parser,
@@ -410,7 +427,16 @@ export async function runAgentRecoveryRetries(state: RetryState, ctx: RetryConte
     } else if (ctx.binary.includes("codex")) {
       state.parser = new CodexStreamParser();
       state.exitCode = await ctx.run({
-        args: codexArgs({ ...ctx.codex!, workDir: ctx.workDir, effort: ctx.effort, model: state.model, permissionMode: ctx.permissionMode, prompt: state.prompt }),
+        args: codexArgs({
+          ...ctx.codex!,
+          workDir: ctx.workDir,
+          effort: ctx.effort,
+          model: state.model,
+          permissionMode: ctx.permissionMode,
+          developerInstructionsFile: codexDevFile(),
+          images: ctx.imagePaths,
+          prompt: state.prompt,
+        }),
         parser: state.parser,
       });
     } else if (ctx.binary.includes("workbuddy") || ctx.binary.includes("codebuddy")) {

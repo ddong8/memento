@@ -5,7 +5,7 @@ import { managedPolicy, pathAllowed } from "../managed-policy.js";
 import { getOfflineMindSnapshot } from "../profile-inject.js";
 import { SourceExecBridge, sourceExecHint } from "../source-exec.js";
 import { resolveWorkingDirStrict, taskFinishedMessage, type TaskDispatch } from "../task-adapters.js";
-import { materializeTaskAttachments, materializeTaskImages } from "../task-runner-attachments.js";
+import { materializeTaskAttachments, materializeTaskImagesWithPaths } from "../task-runner-attachments.js";
 import { appendRepoBlueprintGuidance, refreshRepoBlueprintBeforeRun } from "../task-runner-retries.js";
 import { isWorkbuddyDirGateway, stopWorkbuddyGateway } from "../workbuddy.js";
 import {
@@ -135,7 +135,7 @@ export async function prepareTaskPromptAndEnv(opts: {
   fetchServerFile?: (urlPath: string, signal?: AbortSignal) => Promise<Buffer>;
   signal?: AbortSignal;
   log: (message: string) => void;
-}): Promise<{ env0: NodeJS.ProcessEnv; prompt: string; sysAppend: string }> {
+}): Promise<{ env0: NodeJS.ProcessEnv; prompt: string; sysAppend: string; imagePaths: string[] }> {
   const { taskId, action, payload, binary, workDir, sessionId, convEnvId, rawSysAppend, wsRun, signal, log } = opts;
   if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error("任务已取消");
   const env0: NodeJS.ProcessEnv = {
@@ -162,8 +162,8 @@ export async function prepareTaskPromptAndEnv(opts: {
       env0.MEMENTO_SOURCE_URL = cli.url;
       opts.setEditOnly({ command: cli.command, source: wsRun.spec.sourceName });
       const hint = sourceExecHint(cli.command, wsRun.spec.sourceName);
-      // Codex and Antigravity take no appended system prompt here: the rules go at the top of the task instead
-      if (binary.includes("claude") || binary.includes("workbuddy") || binary.includes("codebuddy")) {
+      // Antigravity takes no appended system prompt here: the rules go at the top of the task instead
+      if (binary.includes("claude") || binary.includes("codex") || binary.includes("workbuddy") || binary.includes("codebuddy")) {
         sysAppend = sysAppend ? `${sysAppend}\n\n${hint}` : hint;
       } else {
         prompt = `${hint}\n\n---\n\n${prompt}`;
@@ -171,7 +171,9 @@ export async function prepareTaskPromptAndEnv(opts: {
     }
   }
 
-  prompt = materializeTaskImages({ payload, prompt, taskId, conversationId: convEnvId, log });
+  const materializedImages = materializeTaskImagesWithPaths({ payload, prompt, taskId, conversationId: convEnvId, log });
+  prompt = materializedImages.prompt;
+  const imagePaths = materializedImages.imagePaths;
   prompt = await materializeTaskAttachments({
     payload,
     prompt,
@@ -183,7 +185,7 @@ export async function prepareTaskPromptAndEnv(opts: {
     log,
   });
 
-  return { env0, prompt, sysAppend };
+  return { env0, prompt, sysAppend, imagePaths };
 }
 
 export async function setupTaskIsolation(opts: {

@@ -4,6 +4,7 @@ import { basename, dirname, join } from "node:path";
 
 import { findKiroDb, findOpenCodeDb } from "./acp-sync.js";
 import { healAllAntigravitySessions } from "./antigravity.js";
+import { codexHomeDir, findLatestCodexSqlite } from "./codex-sqlite.js";
 import { homeDir, type CollectorConfig } from "./config.js";
 import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import type { DiscoveredTool } from "./discovery.js";
@@ -78,7 +79,7 @@ export class FileWatcher {
   private reconcileTimer: NodeJS.Timeout | undefined;
   private reconcileInterval: NodeJS.Timeout | undefined;
   private readonly watchers: FSWatcher[] = [];
-  private readonly sqliteTargets = new Map<string, "opencode" | "kiro">();
+  private readonly sqliteTargets = new Map<string, "opencode" | "kiro" | "codex">();
   /** Last observed `(mtimeMs, size)` signature of `<db>` + `<db>-wal` so unchanged DBs skip full SQLite scans. */
   private readonly sqliteDbSignatures = new Map<string, string>();
   private readonly sqliteDebounce = new Map<string, NodeJS.Timeout>();
@@ -225,10 +226,21 @@ export class FileWatcher {
     const wanted = new Set(files.map((f) => `${f.tool}\u0000${f.relative_path}`));
     let found = 0;
     for (const [dir, toolId] of this.targets) {
-      for (const file of await this.listLogs(dir, toolId)) {
+      const filesToCheck =
+        toolId === "codex"
+          ? await walkWatchedFiles(dir, toolId, this.home, () => this.disposed)
+          : await this.listLogs(dir, toolId);
+      for (const file of filesToCheck) {
+        const isPlainJsonl = isJsonl(file);
+        if (!isPlainJsonl && !(toolId === "codex" && file.toLowerCase().endsWith(".jsonl.zst"))) continue;
         if (!wanted.has(`${toolId}\u0000${relativePathFor(file, toolId, this.config.extraWatchDirs)}`)) continue;
-        this.state.offsets.set(file, 0);
-        this.state.offsetsDirty = true;
+        if (isPlainJsonl) {
+          this.state.offsets.set(file, 0);
+          this.state.offsetsDirty = true;
+        } else {
+          this.state.mtimes.delete(file);
+          this.state.mtimesDirty = true;
+        }
         this.scannedStats.delete(file);
         this.uploadQueue.clearFileFailure(file);
         this.enqueue(file, toolId);
@@ -285,8 +297,8 @@ export class FileWatcher {
     return true;
   }
 
-  /** Reads changed sessions from a SQLite-backed ACP store (OpenCode / Kiro) and uploads normalized JSONL. */
-  async syncSqliteAcp(toolId: "opencode" | "kiro", dbPath: string, opts?: { force?: boolean }): Promise<number> {
+  /** Reads changed sessions from a SQLite-backed store (OpenCode / Kiro / Codex fallback) and uploads normalized JSONL. */
+  async syncSqliteAcp(toolId: "opencode" | "kiro" | "codex", dbPath: string, opts?: { force?: boolean }): Promise<number> {
     return syncSqliteAcpStore(this.syncCtx(), toolId, dbPath, opts);
   }
 
@@ -314,9 +326,10 @@ export class FileWatcher {
   }
 
   private ensureSqliteAcpWatchers(): void {
-    const found: [string | null, "opencode" | "kiro"][] = [
+    const found: [string | null, "opencode" | "kiro" | "codex"][] = [
       [findOpenCodeDb(this.home), "opencode"],
       [findKiroDb(this.home), "kiro"],
+      [findLatestCodexSqlite(codexHomeDir(this.home), "thread_history_"), "codex"],
     ];
     for (const [dbPath, toolId] of found) {
       if (!dbPath || this.sqliteTargets.has(dbPath)) continue;

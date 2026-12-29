@@ -670,19 +670,50 @@ describe("5. Unit tests for routes/collect-exclusions.ts and routes/health-overv
 // 6. Schema Indexes, Ask-Stream Projection/Throttle & Dead-Code Guardrails
 // ============================================================================
 describe("6. Schema partial indexes, ask-stream throttle/projection & dead code cleanup", () => {
-  it("declares idx_conv_msg_doc_chat and idx_documents_blueprint_paths in migrate.ts and db/schema.sql, and deletes dead guard-verify.ts", () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe("20261224_020_pending_deltas_doc_created");
+  it("declares idx_conv_msg_doc_chat, idx_conv_msg_doc_chat_visible, and idx_documents_blueprint_paths in migrate.ts and db/schema.sql, and deletes dead guard-verify.ts", () => {
+    expect(CURRENT_SCHEMA_VERSION).toBe("20261229_021_conv_msg_doc_chat_visible");
 
     const migrateJoined = IDEMPOTENT_INDEXES.join("\n");
     expect(migrateJoined).toContain("idx_conv_msg_doc_chat");
+    expect(migrateJoined).toContain("idx_conv_msg_doc_chat_visible");
     expect(migrateJoined).toContain("idx_documents_blueprint_paths");
+
+    // Preserve idx_conv_msg_doc_chat intact for callers without the tool_use_id filter
+    const chatIdx = IDEMPOTENT_INDEXES.find((s) => s.includes("idx_conv_msg_doc_chat ON ")) ?? "";
+    expect(chatIdx).toBe(
+      "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_conv_msg_doc_chat ON conversation_messages (document_id, line_number) WHERE role IN ('user', 'assistant') AND content NOT LIKE '[Result]%' AND content NOT LIKE '[Tool:%'",
+    );
+    expect(chatIdx).not.toContain("tool_use_id");
+
+    // Verify idx_conv_msg_doc_chat_visible matches project-timeline.ts's LATERAL & count(*) predicates 1:1
+    const visibleIdx = IDEMPOTENT_INDEXES.find((s) => s.includes("idx_conv_msg_doc_chat_visible ON ")) ?? "";
+    expect(visibleIdx).toBe(
+      "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_conv_msg_doc_chat_visible ON conversation_messages (document_id, line_number) WHERE role IN ('user', 'assistant') AND content NOT LIKE '[Result]%' AND content NOT LIKE '[Tool:%' AND NOT (role = 'user' AND content LIKE '{\"tool_use_id\"%')",
+    );
+
+    const projectTimelineSrc = readFileSync(new URL("../src/services/project-timeline.ts", import.meta.url), "utf8");
+    const toolUseMatches = projectTimelineSrc.match(
+      /AND NOT \(cm\.role = 'user' AND cm\.content LIKE '\{"tool_use_id"%'/g,
+    );
+    expect(toolUseMatches?.length).toBeGreaterThanOrEqual(2);
+
     // Ensure blueprint index does NOT touch synced_at (preserves HOT updates on documents)
     const bpIdx = IDEMPOTENT_INDEXES.find((s) => s.includes("idx_documents_blueprint_paths")) ?? "";
     expect(bpIdx).not.toContain("synced_at");
 
     const schemaSql = readFileSync(new URL("../db/schema.sql", import.meta.url), "utf8");
-    expect(schemaSql).toContain("idx_conv_msg_doc_chat");
+    expect(schemaSql).toContain(
+      "CREATE INDEX idx_conv_msg_doc_chat ON public.conversation_messages USING btree (document_id, line_number) WHERE (((role)::text = ANY ((ARRAY['user'::character varying, 'assistant'::character varying])::text[])) AND (content !~~ '[Result]%'::text) AND (content !~~ '[Tool:%'::text));",
+    );
+    expect(schemaSql).toContain(
+      "CREATE INDEX idx_conv_msg_doc_chat_visible ON public.conversation_messages USING btree (document_id, line_number) WHERE (((role)::text = ANY ((ARRAY['user'::character varying, 'assistant'::character varying])::text[])) AND (content !~~ '[Result]%'::text) AND (content !~~ '[Tool:%'::text) AND (NOT (((role)::text = 'user'::text) AND (content ~~ '{\"tool_use_id\"%'::text))));",
+    );
     expect(schemaSql).toContain("idx_documents_blueprint_paths");
+
+    const pulledSchemaSrc = readFileSync(new URL("../src/db/pulled/schema.ts", import.meta.url), "utf8");
+    expect(pulledSchemaSrc).toContain('index("idx_conv_msg_doc_chat")');
+    expect(pulledSchemaSrc).toContain('index("idx_conv_msg_doc_chat_visible")');
+    expect(pulledSchemaSrc).toContain(`(NOT (((role)::text = 'user'::text) AND (content ~~ '{"tool_use_id"%'::text)))`);
 
     // Verify dead guard-verify.ts is gone
     const guardPath = new URL("../src/services/ask-stream/guard-verify.ts", import.meta.url);

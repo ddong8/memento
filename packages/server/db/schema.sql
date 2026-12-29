@@ -1830,6 +1830,13 @@ CREATE INDEX idx_conv_msg_doc_chat ON public.conversation_messages USING btree (
 
 
 --
+-- Name: idx_conv_msg_doc_chat_visible; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_conv_msg_doc_chat_visible ON public.conversation_messages USING btree (document_id, line_number) WHERE (((role)::text = ANY ((ARRAY['user'::character varying, 'assistant'::character varying])::text[])) AND (content !~~ '[Result]%'::text) AND (content !~~ '[Tool:%'::text) AND (NOT (((role)::text = 'user'::text) AND (content ~~ '{"tool_use_id"%'::text))));
+
+
+--
 -- Name: idx_conv_msg_doc_dialogue; Type: INDEX; Schema: public; Owner: -
 --
 

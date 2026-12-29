@@ -783,18 +783,45 @@ function isTransientAgyError(message) {
     message
   );
 }
-var STANDALONE_AGY_QUOTA_HEAD_RE = /^(?:(?:⚠\uFE0F?|⚠️|❌|error:|warning:)\s*)*(?:(?:RESOURCE_EXHAUSTED(?:\s*\(code\s*\d+\))?:\s*)?(?:Individual quota reached|(?:5-hour|weekly|third-party)\s+[^\n"]*usage limit reached|quota exhausted)[^\n"]*)/i;
+var AGY_QUOTA_BANNER_PREFIXES = ["⚠️", "⚠", "❌", "error:", "warning:"];
+function isBannerWhitespace(text, idx) {
+  const code = text.charCodeAt(idx);
+  if (code === 32 || code >= 9 && code <= 13) return true;
+  return code >= 160 && text[idx].trim() === "";
+}
+function stripAgyQuotaBannerPrefix(text) {
+  let pos = 0;
+  const len = text.length;
+  while (pos < len) {
+    while (pos < len && isBannerWhitespace(text, pos)) pos++;
+    let matched = false;
+    for (const prefix of AGY_QUOTA_BANNER_PREFIXES) {
+      const pLen = prefix.length;
+      if (pos + pLen <= len) {
+        if (text.startsWith(prefix, pos) || text.slice(pos, pos + pLen).toLowerCase() === prefix) {
+          pos += pLen;
+          matched = true;
+          break;
+        }
+      }
+    }
+    if (!matched) break;
+  }
+  return text.slice(pos);
+}
+var STANDALONE_AGY_QUOTA_BODY_RE = /^(?:RESOURCE_EXHAUSTED(?:\s*\(code\s*\d+\))?:\s*)?(?:Individual quota reached|(?:5-hour|weekly|third-party)\s+(?:[^\s"][^\n"]*)?usage limit reached|quota exhausted)/i;
 var QUOTA_TAIL_LINE_RE = /^(?:Resets in\s+\S|Please (?:try again|upgrade|wait)\b|Switch to another model\b|AGY_ERROR:|You can switch\b|Upgrade your\b)/i;
 function detectStandaloneAgyQuotaBanner(text) {
   const trimmed = text.trim();
   if (!trimmed || trimmed.length > 500) return void 0;
   const lines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   if (!lines.length || lines.length > 3) return void 0;
-  if (!STANDALONE_AGY_QUOTA_HEAD_RE.test(lines[0])) return void 0;
+  const headBody = stripAgyQuotaBannerPrefix(lines[0]);
+  if (!STANDALONE_AGY_QUOTA_BODY_RE.test(headBody)) return void 0;
   for (let i = 1; i < lines.length; i++) {
     if (!QUOTA_TAIL_LINE_RE.test(lines[i])) return void 0;
   }
-  return lines.join(" ").replace(/^(?:(?:⚠\uFE0F?|⚠️|❌|error:|warning:)\s*)+/i, "").trim();
+  return stripAgyQuotaBannerPrefix(lines.join(" ")).trim();
 }
 var STREAM_PREAMBLE = "The following is a <SYSTEM_MESSAGE> not actually sent by the user.";
 var STREAM_OPEN_TAG = "<SYSTEM_MESSAGE>";

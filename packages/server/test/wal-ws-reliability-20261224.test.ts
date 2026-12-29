@@ -804,7 +804,7 @@ describe("3. [P1] PostgreSQL WAL write amplification root-fix (staging, ingest, 
   });
 
   it("declares fillfactor = 80 on documents & document_search in migrate.ts and schema.sql", async () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe("20261224_020_pending_deltas_doc_created");
+    expect(CURRENT_SCHEMA_VERSION).toBe("20261229_021_conv_msg_doc_chat_visible");
     expect(IDEMPOTENT_ALTERS).toContain("ALTER TABLE documents SET (fillfactor = 80)");
     expect(IDEMPOTENT_ALTERS).toContain("ALTER TABLE document_search SET (fillfactor = 80)");
 

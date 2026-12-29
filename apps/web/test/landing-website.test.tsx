@@ -115,6 +115,7 @@ describe("official landing website & promo video showcase", () => {
     expect(video!.getAttribute("webkit-playsinline")).toBe("true");
     expect(video!.getAttribute("x5-playsinline")).toBe("true");
     expect(video!.getAttribute("x5-video-player-type")).toBe("h5-page");
+    expect(video!.getAttribute("preload")).toBe("none");
     expect(video!.getAttribute("poster")).toBe(PROMO_POSTER_PATH);
     expect(video!.getAttribute("src")).toBe(PROMO_VIDEO_PATH);
 
@@ -137,6 +138,81 @@ describe("official landing website & promo video showcase", () => {
     expect(findActiveChapter(0).id).toBe("s01_intro");
     expect(findActiveChapter(45).id).toBe("s03_ask");
     expect(findActiveChapter(200).id).toBe("s10_outro");
+  });
+
+  it("plays synchronously on user click and applies deferred chapter seek once metadata loads under preload='none'", async () => {
+    await renderWithLocale(<PromoVideoBlock />);
+    const video = host.querySelector("video") as HTMLVideoElement | null;
+    expect(video).not.toBeNull();
+    expect(video!.getAttribute("preload")).toBe("none");
+    expect(video!.readyState).toBe(0);
+
+    const playSpy = vi.mocked(window.HTMLMediaElement.prototype.play);
+    playSpy.mockClear();
+
+    // 1) Clicking the main Play CTA while readyState === 0 calls play() synchronously inside the click handler
+    const playCta = host.querySelector(`button[aria-label="${zhCN.landing.video_play_cta}"]`) as HTMLButtonElement | null;
+    expect(playCta).not.toBeNull();
+    await act(async () => {
+      playCta!.click();
+    });
+    expect(playSpy).toHaveBeenCalledTimes(1);
+    expect(video!.controls).toBe(true);
+
+    // 2) Clicking a chapter while readyState === 0 calls play() synchronously and defers seeking until loadedmetadata
+    const targetChapter = PROMO_CHAPTERS[2]!;
+    const chapterButtons = Array.from(host.querySelectorAll("button")).filter((btn) =>
+      btn.textContent?.includes(targetChapter.zhTitle),
+    );
+    expect(chapterButtons).toHaveLength(1);
+
+    await act(async () => {
+      chapterButtons[0]!.click();
+    });
+    expect(playSpy).toHaveBeenCalledTimes(2);
+    expect(video!.controls).toBe(true);
+
+    // Once metadata loads, pendingSeekRef applies the chapter timestamp
+    await act(async () => {
+      video!.dispatchEvent(new Event("loadedmetadata"));
+    });
+    expect(video!.currentTime).toBe(targetChapter.start);
+
+    // 3) If loadedmetadata seek throws, onCanPlay still applies the deferred chapter seek
+    const nextChapter = PROMO_CHAPTERS[4]!;
+    const nextButtons = Array.from(host.querySelectorAll("button")).filter((btn) =>
+      btn.textContent?.includes(nextChapter.zhTitle),
+    );
+    expect(nextButtons).toHaveLength(1);
+
+    let storedTime = video!.currentTime;
+    let shouldThrowOnSeek = true;
+    Object.defineProperty(video!, "currentTime", {
+      configurable: true,
+      get: () => storedTime,
+      set: (val: number) => {
+        if (shouldThrowOnSeek) {
+          throw new DOMException("Not ready to seek", "InvalidStateError");
+        }
+        storedTime = val;
+      },
+    });
+
+    await act(async () => {
+      nextButtons[0]!.click();
+    });
+    expect(playSpy).toHaveBeenCalledTimes(3);
+
+    await act(async () => {
+      video!.dispatchEvent(new Event("loadedmetadata"));
+    });
+    expect(storedTime).toBe(targetChapter.start);
+
+    shouldThrowOnSeek = false;
+    await act(async () => {
+      video!.dispatchEvent(new Event("canplay"));
+    });
+    expect(storedTime).toBe(nextChapter.start);
   });
 
   it("mounts PromoVideoBlock in Landing and links to #video from LandingNav, Hero, and Footer", async () => {

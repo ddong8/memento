@@ -336,7 +336,7 @@ export function PromoVideoBlock() {
               controls={started}
               playsInline
               {...INLINE_VIDEO_ATTRS}
-              preload="metadata"
+              preload="none"
               poster={PROMO_POSTER_PATH}
               aria-label={t.landing.video_title}
               onPlay={() => {
@@ -378,9 +378,9 @@ export function PromoVideoBlock() {
                 }
                 if (pendingSeekRef.current !== null) {
                   const target = pendingSeekRef.current;
-                  pendingSeekRef.current = null;
                   try {
                     v.currentTime = target;
+                    pendingSeekRef.current = null;
                   } catch (err) {
                     logWebDiag("landing.promo_metadata_seek_failed", err, { target });
                   }

@@ -23,7 +23,8 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("message", (event) => {
-  const data = event && event.data;
+  if (!event || event.origin !== self.location.origin) return;
+  const data = event.data;
   if (data && data.type === "memento-clear-static-cache") {
     const replyPort = event.ports && event.ports[0];
     const clearPromise = caches

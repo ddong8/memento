@@ -394,8 +394,42 @@ export function isTransientAgyError(message: string): boolean {
   );
 }
 
-const STANDALONE_AGY_QUOTA_HEAD_RE =
-  /^(?:(?:⚠\uFE0F?|⚠️|❌|error:|warning:)\s*)*(?:(?:RESOURCE_EXHAUSTED(?:\s*\(code\s*\d+\))?:\s*)?(?:Individual quota reached|(?:5-hour|weekly|third-party)\s+[^\n"]*usage limit reached|quota exhausted)[^\n"]*)/i;
+const AGY_QUOTA_BANNER_PREFIXES = ["⚠️", "⚠", "❌", "error:", "warning:"] as const;
+
+function isBannerWhitespace(text: string, idx: number): boolean {
+  const code = text.charCodeAt(idx);
+  if (code === 0x20 || (code >= 0x09 && code <= 0x0d)) return true;
+  return code >= 0x00a0 && text[idx]!.trim() === "";
+}
+
+/**
+ * Strips leading whitespace and repeated Antigravity quota-banner prefixes (`"⚠️"`, `"⚠"`,
+ * `"❌"`, `"error:"`, `"warning:"`, case-insensitively) in strict O(n) linear time with zero
+ * regex backtracking.
+ */
+export function stripAgyQuotaBannerPrefix(text: string): string {
+  let pos = 0;
+  const len = text.length;
+  while (pos < len) {
+    while (pos < len && isBannerWhitespace(text, pos)) pos++;
+    let matched = false;
+    for (const prefix of AGY_QUOTA_BANNER_PREFIXES) {
+      const pLen = prefix.length;
+      if (pos + pLen <= len) {
+        if (text.startsWith(prefix, pos) || text.slice(pos, pos + pLen).toLowerCase() === prefix) {
+          pos += pLen;
+          matched = true;
+          break;
+        }
+      }
+    }
+    if (!matched) break;
+  }
+  return text.slice(pos);
+}
+
+const STANDALONE_AGY_QUOTA_BODY_RE =
+  /^(?:RESOURCE_EXHAUSTED(?:\s*\(code\s*\d+\))?:\s*)?(?:Individual quota reached|(?:5-hour|weekly|third-party)\s+(?:[^\s"][^\n"]*)?usage limit reached|quota exhausted)/i;
 const QUOTA_TAIL_LINE_RE =
   /^(?:Resets in\s+\S|Please (?:try again|upgrade|wait)\b|Switch to another model\b|AGY_ERROR:|You can switch\b|Upgrade your\b)/i;
 
@@ -412,14 +446,12 @@ export function detectStandaloneAgyQuotaBanner(text: string): string | undefined
     .map((l) => l.trim())
     .filter(Boolean);
   if (!lines.length || lines.length > 3) return undefined;
-  if (!STANDALONE_AGY_QUOTA_HEAD_RE.test(lines[0]!)) return undefined;
+  const headBody = stripAgyQuotaBannerPrefix(lines[0]!);
+  if (!STANDALONE_AGY_QUOTA_BODY_RE.test(headBody)) return undefined;
   for (let i = 1; i < lines.length; i++) {
     if (!QUOTA_TAIL_LINE_RE.test(lines[i]!)) return undefined;
   }
-  return lines
-    .join(" ")
-    .replace(/^(?:(?:⚠\uFE0F?|⚠️|❌|error:|warning:)\s*)+/i, "")
-    .trim();
+  return stripAgyQuotaBannerPrefix(lines.join(" ")).trim();
 }
 
 const STREAM_PREAMBLE = "The following is a <SYSTEM_MESSAGE> not actually sent by the user.";

@@ -833,6 +833,7 @@ describe("Workstream 3B: Service Worker SWR & port1 cleanup + build-update cache
     const waitMsg: Promise<unknown>[] = [];
     for (const fn of listeners.get("message") ?? []) {
       fn({
+        origin: selfMock.location.origin,
         data: { type: "memento-clear-static-cache" },
         ports: [{ postMessage: ackMock }],
         waitUntil: (p: Promise<unknown>) => waitMsg.push(p),

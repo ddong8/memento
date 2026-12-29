@@ -36,14 +36,49 @@ export interface ClaudeBuild {
 const VERSION = /(\d+\.\d+\.\d+)/;
 const versionCache = new Map<string, { mtime: number; version: string }>();
 
+const SAFE_CLAUDE_SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const SAFE_CLAUDE_MODEL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;
+const WINDOWS_BATCH_META_RE = /["&|<>^%!]/;
+const WINDOWS_CMD_EXE_RE = /(?:^|[\\/])cmd(?:\.exe)?$/i;
+
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/** Validates a Claude session ID before passing it as a CLI argument (blocks leading `-`, whitespace, shell chars, path traversal). */
+export function isSafeClaudeSessionId(id: string): boolean {
+  return typeof id === "string" && SAFE_CLAUDE_SESSION_ID_RE.test(id);
+}
+
+/** Validates a Claude model identifier before passing it as a `--model` CLI argument (blocks leading `-`, whitespace, control/shell chars). */
+export function isSafeClaudeModelName(model: string): boolean {
+  return typeof model === "string" && SAFE_CLAUDE_MODEL_NAME_RE.test(model);
+}
+
+/** Validates a Claude CLI executable path before spawning (blocks empty strings, NUL/CR/LF/control chars, and Windows batch metacharacters). */
+export function isSafeClaudeExecutablePath(exe: string): boolean {
+  if (typeof exe !== "string" || !exe.trim() || hasControlChars(exe)) return false;
+  if (/\.(?:cmd|bat)$/i.test(exe) && WINDOWS_BATCH_META_RE.test(exe)) return false;
+  return true;
+}
+
 async function buildVersion(path: string): Promise<string | undefined> {
+  if (!isSafeClaudeExecutablePath(path)) return undefined;
   const st = await stat(path).catch(() => null);
   if (!st?.isFile()) return undefined;
   const hit = versionCache.get(path);
   if (hit && hit.mtime === st.mtimeMs) return hit.version;
   try {
     const prep = await prepareCommand(path, ["--version"]);
-    const { stdout } = await run(prep.executable, prep.args, { timeout: 20_000, windowsHide: true });
+    if (!isSafeClaudeExecutablePath(prep.executable)) return undefined;
+    if (WINDOWS_CMD_EXE_RE.test(prep.executable) && prep.args.some((a) => hasControlChars(a) || WINDOWS_BATCH_META_RE.test(a))) {
+      return undefined;
+    }
+    const { stdout } = await run(prep.executable, prep.args, { timeout: 20_000, windowsHide: true, shell: false });
     const version = VERSION.exec(stdout)?.[1];
     if (version) versionCache.set(path, { mtime: st.mtimeMs, version });
     return version;
@@ -175,7 +210,19 @@ export class IdleCompactor {
 
   /** After a run of the session ended: compact it when it's still idle a while from now. */
   async schedule(job: IdleCompactJob): Promise<void> {
+    if (!isSafeClaudeSessionId(job.sessionId)) {
+      this.log("Idle compaction skipped: invalid sessionId");
+      return;
+    }
     this.cancel(job.sessionId);
+    if (job.model !== undefined && job.model !== "" && !isSafeClaudeModelName(job.model)) {
+      this.log(`Idle compaction of ${job.sessionId} skipped: invalid model`);
+      return;
+    }
+    if (!isSafeClaudeExecutablePath(job.exe)) {
+      this.log(`Idle compaction of ${job.sessionId} skipped: invalid executable`);
+      return;
+    }
     const policy = await idleCompactPolicy(job.env, this.opts.home);
     if (!policy.on || job.contextTokens < policy.minTokens) return;
     const file = await this.opts.findSession?.(job.sessionId);
@@ -208,13 +255,30 @@ export class IdleCompactor {
   }
 
   private async fire(job: IdleCompactJob, file: string, mtime: number): Promise<void> {
+    if (!isSafeClaudeSessionId(job.sessionId)) {
+      this.log("Idle compaction skipped: invalid sessionId");
+      return;
+    }
+    const safeSessionId = job.sessionId;
+    let safeModel: string | undefined;
+    if (job.model !== undefined && job.model !== "") {
+      if (!isSafeClaudeModelName(job.model)) {
+        this.log(`Idle compaction of ${safeSessionId} skipped: invalid model`);
+        return;
+      }
+      safeModel = job.model;
+    }
+    if (!isSafeClaudeExecutablePath(job.exe)) {
+      this.log(`Idle compaction of ${safeSessionId} skipped: invalid executable`);
+      return;
+    }
     const now = (await stat(file).catch(() => null))?.mtimeMs;
     if (now !== mtime) return; // someone went on with it (another client, or memento again)
-    if (!existsSync(job.cwd)) return; // run in a worktree that is gone: it can't be resumed from there
+    if (!job.cwd || hasControlChars(job.cwd) || !existsSync(job.cwd)) return; // run in a worktree that is gone: it can't be resumed from there
     const args = [
       "-p",
       "-r",
-      job.sessionId,
+      safeSessionId,
       "--input-format",
       "stream-json",
       "--output-format",
@@ -222,13 +286,22 @@ export class IdleCompactor {
       "--verbose",
       "--dangerously-skip-permissions",
       // The model it ran with: another one shares no cache with it
-      ...(job.model ? ["--model", job.model] : []),
+      ...(safeModel ? ["--model", safeModel] : []),
     ];
     const prep = await prepareCommand(job.exe, args);
+    if (!isSafeClaudeExecutablePath(prep.executable)) {
+      this.log(`Idle compaction of ${safeSessionId} skipped: invalid resolved executable`);
+      return;
+    }
+    if (WINDOWS_CMD_EXE_RE.test(prep.executable) && prep.args.some((a) => hasControlChars(a) || WINDOWS_BATCH_META_RE.test(a))) {
+      this.log(`Idle compaction of ${safeSessionId} skipped: unsafe cmd.exe arguments`);
+      return;
+    }
     const proc = spawn(prep.executable, prep.args, {
       cwd: job.cwd,
       env: job.env,
       detached: process.platform !== "win32",
+      shell: false,
       windowsHide: true,
       stdio: ["pipe", "pipe", "ignore"],
     });

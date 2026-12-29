@@ -721,10 +721,10 @@ describe("3) Service Worker (public/sw.js) cache versioning, pruning, message cl
         }
         await Promise.all(promises);
       },
-      async dispatchMessage(data: unknown) {
+      async dispatchMessage(data: unknown, origin: string | undefined = selfMock.location.origin) {
         const promises: Promise<unknown>[] = [];
         for (const fn of listeners.get("message") ?? []) {
-          fn({ data, waitUntil: (p: Promise<unknown>) => promises.push(p) });
+          fn({ origin, data, waitUntil: (p: Promise<unknown>) => promises.push(p) });
         }
         await Promise.all(promises);
       },

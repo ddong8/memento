@@ -16,7 +16,7 @@ metadata:
   name: filmkit
   namespace: memento
 spec:
-  replicas: 1
+  replicas: 2
   minReadySeconds: 5
   strategy:
     type: RollingUpdate
@@ -45,7 +45,7 @@ spec:
         - name: ghcr-pull
       containers:
         - name: filmkit
-          image: ghcr.io/ddong8/filmkit:v6.0.1
+          image: ghcr.io/ddong8/filmkit:v6.1.0
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -61,6 +61,11 @@ spec:
               value: /tmp/xdg-cache
             - name: FILMKIT_ROOT
               value: /data/filmkit
+            - name: FILMKIT_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: memento-studio
+                  key: filmkit_database_url
             - name: FILMKIT_COLAB_PROXY
               valueFrom:
                 secretKeyRef:

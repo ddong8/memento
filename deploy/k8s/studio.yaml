@@ -45,7 +45,7 @@ spec:
         - name: ghcr-pull
       containers:
         - name: filmkit
-          image: ghcr.io/ddong8/filmkit:v5.15.0
+          image: ghcr.io/ddong8/filmkit:v6.0.1
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -144,7 +144,7 @@ spec:
             failureThreshold: 30
           readinessProbe:
             httpGet:
-              path: /health
+              path: /readyz
               port: 8765
             initialDelaySeconds: 5
             periodSeconds: 10

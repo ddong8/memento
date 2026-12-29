@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `5b8c5680` · Updated: `2026-12-29`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `ac33a552` · Updated: `2026-12-29`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 49 组 API 路由 / 431 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 478 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `77342ba5` (2026-12-29): feat(daemon,core,web): 完成 Codex app-server v2 全量协议适配、压缩会话同步与原生原地压缩 (v1.0.283)
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 135（✅ 135 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-FOLLOWUP`, `T-COMPACT`, `F-FOLLOWUP`, `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-ALL-AGENTS-BIDIRECTIONAL`
+- 最近改动 (Latest): `ac33a552` (2026-12-29): fix(daemon): 自动匹配并创建 Codex 项目归属及历史会话归位自愈 (v1.0.284)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 135（✅ 135 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-ALL-AGENTS-BIDIRECTIONAL`, `R-CODEX-V2-FULL-ADAPTATION`, `T-FOLLOWUP`, `T-COMPACT`, `F-FOLLOWUP`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L798-L815 |
 | 9. Recent Architectural Evolutions | L817-L824 |
 | 10. Key Environment Variables & Configuration | L826-L838 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L840-L847 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L840-L848 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -760,12 +760,12 @@ flowchart TD
 | K8s / GitOps | `gitrepo.yaml` | [`deploy/fleet/gitrepo.yaml`](deploy/fleet/gitrepo.yaml) | Resources: GitRepo |
 | K8s / GitOps | `api-ts.yaml` | [`deploy/k8s/api-ts.yaml`](deploy/k8s/api-ts.yaml) | Resources: Deployment, Service, PodDisruptionBudget, HorizontalPodAutoscaler |
 | K8s / GitOps | `api-worker.yaml` | [`deploy/k8s/api-worker.yaml`](deploy/k8s/api-worker.yaml) | Resources: Deployment |
+| K8s / GitOps | `filmkit-pg-backup.yaml` | [`deploy/k8s/filmkit-pg-backup.yaml`](deploy/k8s/filmkit-pg-backup.yaml) | Resources: CronJob |
 | K8s / GitOps | `fleet-watchdog.yaml` | [`deploy/k8s/fleet-watchdog.yaml`](deploy/k8s/fleet-watchdog.yaml) | Resources: ServiceAccount, ClusterRole, ClusterRoleBinding, Role, RoleBinding |
 | K8s / GitOps | `ingress.yaml` | [`deploy/k8s/ingress.yaml`](deploy/k8s/ingress.yaml) | Resources: Middleware, Ingress |
 | K8s / GitOps | `kustomization.yaml` | [`deploy/k8s/kustomization.yaml`](deploy/k8s/kustomization.yaml) | Resources: Kustomization |
 | K8s / GitOps | `network-policy.yaml` | [`deploy/k8s/network-policy.yaml`](deploy/k8s/network-policy.yaml) | Resources: NetworkPolicy |
 | K8s / GitOps | `studio.yaml` | [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) | Resources: PersistentVolumeClaim, Deployment, Service |
-| K8s / GitOps | `web.yaml` | [`deploy/k8s/web.yaml`](deploy/k8s/web.yaml) | Resources: Deployment, Service, PodDisruptionBudget, HorizontalPodAutoscaler |
 
 ### Automated Test Suite Matrix
 
@@ -784,7 +784,7 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (23 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (22 commits)
 - [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (7 commits)
 - [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (7 commits)
 - [`apps/mobile/src/app/index.tsx`](apps/mobile/src/app/index.tsx) (6 commits)
@@ -816,12 +816,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `ac33a552` (2026-12-29): fix(daemon): 自动匹配并创建 Codex 项目归属及历史会话归位自愈 (v1.0.284)
 - `77342ba5` (2026-12-29): feat(daemon,core,web): 完成 Codex app-server v2 全量协议适配、压缩会话同步与原生原地压缩 (v1.0.283)
 - `e050bb1f` (2026-12-29): chore(filmkit): upgrade to v6.1.0 with PostgreSQL backend, 2 replicas and least-privilege NetworkPolicy
 - `85c45e49` (2026-12-29): chore(k8s): bump filmkit studio to v6.0.1 with /readyz readiness probe
 - `7cec33ad` (2026-12-29): feat(daemon,web): 实时透传 Antigravity 超时重试状态并新增折叠态一键瘦身续接恢复卡片 (v1.0.282)
 - `a629e034` (2026-12-29): perf(web,server,daemon): 官网视频零预加载瘦身、新增会话热查覆盖局部索引、清零依赖漏洞与安全扫描告警 (v1.0.281)
-- `d884bea3` (2026-12-29): test(web): 使用真实 PNG 替换多图灯箱 E2E 夹具中的内联 SVG 数据地址
 
 ## 10. Key Environment Variables & Configuration
 
@@ -844,6 +844,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `ac33a552` fix(daemon): 自动匹配并创建 Codex 项目归属及历史会话归位自愈 (v1.0.284) → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-ALL-AGENTS-BIDIRECTIONAL`, `R-CODEX-V2-FULL-ADAPTATION`
 - `77342ba5` feat(daemon,core,web): 完成 Codex app-server v2 全量协议适配、压缩会话同步与原生原地压缩 (v1.0.283) → `T-FOLLOWUP`, `T-COMPACT`, `F-FOLLOWUP`, `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-ALL-AGENTS-BIDIRECTIONAL`, `R-CODEX-V2-FULL-ADAPTATION`
 
 ---

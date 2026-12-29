@@ -1,0 +1,82 @@
+# Daily automated PostgreSQL backup for FilmKit's dedicated `filmkit` database.
+# Produces custom-format verified pg_dump snapshots on the persistent volume and retains 14 copies.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: filmkit-pg-backup
+  namespace: memento
+spec:
+  schedule: "30 3 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 300
+      template:
+        metadata:
+          labels:
+            app: filmkit-pg-backup
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: pg-backup
+              image: pgvector/pgvector:pg16
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              env:
+                - name: FILMKIT_DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: memento-studio
+                      key: filmkit_database_url
+                - name: TMPDIR
+                  value: /tmp
+              command:
+                - /bin/bash
+                - -euo
+                - pipefail
+                - -c
+                - |
+                  BAK_DIR="/data/filmkit/.filmkit_serve/backups/pg"
+                  mkdir -p "$BAK_DIR"
+                  TS="$(date -u +%Y%m%d_%H%M%S)"
+                  TMP_FILE="$BAK_DIR/.filmkit_${TS}.dump.tmp"
+                  DST_FILE="$BAK_DIR/filmkit_${TS}.dump"
+                  pg_dump --format=custom --no-owner --no-acl "$FILMKIT_DATABASE_URL" -f "$TMP_FILE"
+                  pg_restore --list "$TMP_FILE" >/dev/null
+                  mv "$TMP_FILE" "$DST_FILE"
+                  chmod 600 "$DST_FILE" || true
+                  ls -1t "$BAK_DIR"/filmkit_*.dump 2>/dev/null | tail -n +15 | xargs -r rm -f
+                  echo "[OK] filmkit PG backup verified: $DST_FILE ($(wc -c < "$DST_FILE") bytes)"
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+              volumeMounts:
+                - name: filmkit-data
+                  mountPath: /data/filmkit
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: filmkit-data
+              persistentVolumeClaim:
+                claimName: filmkit-data
+            - name: tmp
+              emptyDir: {}

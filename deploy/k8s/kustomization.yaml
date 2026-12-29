@@ -8,6 +8,7 @@ resources:
 - api-worker.yaml
 - web.yaml
 - studio.yaml
+- filmkit-pg-backup.yaml
 - ingress.yaml
 - network-policy.yaml
 - fleet-watchdog.yaml

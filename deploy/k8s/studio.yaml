@@ -30,6 +30,10 @@ spec:
     metadata:
       labels:
         app: filmkit
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: "8765"
     spec:
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 120
@@ -45,7 +49,7 @@ spec:
         - name: ghcr-pull
       containers:
         - name: filmkit
-          image: ghcr.io/ddong8/filmkit:v6.1.0
+          image: ghcr.io/ddong8/filmkit:v6.2.0
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false

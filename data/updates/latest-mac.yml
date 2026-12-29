@@ -1,11 +1,11 @@
-version: 1.0.283
+version: 1.0.284
 files:
-  - url: Memento-1.0.283-mac-arm64.zip
-    sha512: mzAnn+DA8d4ntfTR61W2+j52Ct6h7ONCvrhqNU59pVMPo9QD02LPOb05PuIR4xl0XOb7S8+k4Ro4of67uRCErg==
-    size: 183591578
-  - url: Memento-1.0.283-mac-arm64.dmg
-    sha512: 6NJrzcJxrK87+Vi0PFQR3SMAcOW4q8+C7pv+mJxPDUb98PUAIf61ZsgfFr/08KyJGvw8CkgheLARcBagCovOqw==
-    size: 188189914
-path: Memento-1.0.283-mac-arm64.zip
-sha512: mzAnn+DA8d4ntfTR61W2+j52Ct6h7ONCvrhqNU59pVMPo9QD02LPOb05PuIR4xl0XOb7S8+k4Ro4of67uRCErg==
-releaseDate: '2026-12-29T04:48:44.085Z'
+  - url: Memento-1.0.284-mac-arm64.zip
+    sha512: kHG0s6AGzFpWyXDNd3NfkQr1M3PnATuHSwvRt/J1WV7UIkdrLqG1m9lMchkVse+oy2F9dpnbeSspVQgPO4VQOQ==
+    size: 183595829
+  - url: Memento-1.0.284-mac-arm64.dmg
+    sha512: 0X6SOZrPOBwdA36yQLLgyyR6oaSxeUMUQHN0zq34nT3yPf6odtuUajHANvur8uaXrcAGz5ycNn+AZKRI2r6KAQ==
+    size: 188173850
+path: Memento-1.0.284-mac-arm64.zip
+sha512: kHG0s6AGzFpWyXDNd3NfkQr1M3PnATuHSwvRt/J1WV7UIkdrLqG1m9lMchkVse+oy2F9dpnbeSspVQgPO4VQOQ==
+releaseDate: '2026-12-29T06:05:45.627Z'

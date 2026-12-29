@@ -17,6 +17,13 @@ import { cluster } from "../services/cluster";
 import type { MachineRow } from "../services/device-merge";
 import { deviceHasFeature, getCachedDeviceCapabilities } from "../services/device-reports";
 import { notifyUser } from "../services/notify";
+import {
+  listUserPrWatches,
+  pollPrWatchOnce,
+  serializePrWatch,
+  stopUserPrWatch,
+  upsertPrWatch,
+} from "../services/pr-watcher";
 import { findMachineByIdOrHash } from "../services/user-filter";
 import { seesAll, userMachineIds } from "../services/visibility";
 import { wsManager } from "../services/ws-manager";
@@ -673,7 +680,7 @@ function reqInt(body: Record<string, unknown>, field: string, ge = 1): number {
   return n;
 }
 
-async function runGh(deps: Deps, user: UserRow, deviceId: string, cwd: string, args: string, timeoutSec = 30): Promise<string> {
+export async function runGh(deps: Deps, user: UserRow, deviceId: string, cwd: string, args: string, timeoutSec = 30): Promise<string> {
   const [, candidates] = await resolveDevice(deps.db, deps.settings, deviceId, user);
   const [code, out, err, transport] = await runEphemeralShell(candidates, cwd.trim(), `gh ${args}`, timeoutSec);
   if (transport === "offline") throw new HttpError(503, "目标设备当前不在线");
@@ -729,7 +736,7 @@ async function computeGitDiff(
   return resp;
 }
 
-async function watchPrChecks(deps: Deps, user: UserRow, deviceId: string, cwd: string, num: number, intervalSec = 60, maxWaitSec = 3 * 3600): Promise<string> {
+export async function watchPrChecks(deps: Deps, user: UserRow, deviceId: string, cwd: string, num: number, intervalSec = 60, maxWaitSec = 3 * 3600): Promise<string> {
   const key = `memento:prwatch:${user.id}:${deviceId}:${cwd}:${num}`;
   const tok = await cluster.tryLock(key, Math.trunc(maxWaitSec) + 300);
   if (!tok) return "already";
@@ -1390,11 +1397,58 @@ gitReviewRoutes.post("/pr/watch-checks", async (c) => {
   await rateLimit.hit(c.var.deps.redis(), rlKey, 60);
   const body = await parseJsonObject(c);
   const deviceId = reqStr(body, "device_id");
-  const cwd = reqStr(body, "cwd");
+  const cwd = reqStr(body, "cwd").trim();
   const num = reqInt(body, "number", 1);
   const deps = c.var.deps;
-  cluster.spawn(() => watchPrChecks(deps, user, deviceId, cwd, num).then(() => {}));
-  return c.json({ ok: true });
+
+  let conversationId: string | null = null;
+  if (body.conversation_id !== undefined && body.conversation_id !== null && String(body.conversation_id).trim() !== "") {
+    const parsedConvId = normalizeUuid(String(body.conversation_id).trim());
+    if (!parsedConvId) {
+      throw new HttpError(400, "无效的 conversation_id");
+    }
+    const convConds = [eq(askConversations.id, parsedConvId)];
+    if (!seesAll(user, deps.settings)) convConds.push(eq(askConversations.userId, user.id));
+    const [conv] = await deps.db
+      .select({ id: askConversations.id })
+      .from(askConversations)
+      .where(and(...convConds))
+      .limit(1);
+    if (!conv) {
+      throw new HttpError(404, "对话不存在");
+    }
+    conversationId = parsedConvId;
+  }
+
+  const watch = await upsertPrWatch(deps, {
+    userId: user.id,
+    deviceId,
+    cwd,
+    prNumber: num,
+    conversationId,
+    prTitle: typeof body.pr_title === "string" ? body.pr_title : undefined,
+    prUrl: typeof body.pr_url === "string" ? body.pr_url : undefined,
+    repo: typeof body.repo === "string" ? body.repo : undefined,
+    headSha: typeof body.head_sha === "string" ? body.head_sha : undefined,
+  });
+
+  cluster.spawn(() => pollPrWatchOnce(deps, watch, runGh, { user }).then(() => {}));
+  return c.json({ ok: true, watching: true, watch_id: watch.id, status: watch.status, watch: serializePrWatch(watch) });
+});
+
+gitReviewRoutes.get("/pr/watches", async (c) => {
+  const user = await currentUser(c);
+  const watches = await listUserPrWatches(c.var.deps.db, user.id);
+  return c.json({ watches: watches.map(serializePrWatch) });
+});
+
+gitReviewRoutes.delete("/pr/watches/:id", async (c) => {
+  const user = await currentUser(c);
+  const watchId = normalizeUuid(c.req.param("id"));
+  if (!watchId) throw new HttpError(400, "无效的 watch id");
+  const stopped = await stopUserPrWatch(c.var.deps.db, user.id, watchId);
+  if (!stopped) throw new HttpError(404, "未找到该 PR 盯控记录");
+  return c.json({ ok: true, watch: serializePrWatch(stopped) });
 });
 
 gitReviewRoutes.post("/repos", async (c) => {

@@ -4,7 +4,7 @@ import WebSocket from "ws";
 
 import { AgentLogins } from "./agent-login.js";
 import { probeCapabilities } from "./capabilities.js";
-import type { CollectorConfig } from "./config.js";
+import { serverOrigin, type CollectorConfig } from "./config.js";
 import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { resetExecutionEnvironmentCache } from "./exec-env.js";
 import { deviceFilePath } from "./file-path.js";
@@ -16,6 +16,7 @@ import { probeAllQuotas } from "./quotas.js";
 import { streamHostDownload, type ServerRoute } from "./server-route.js";
 import { cancelSourceExec, execStatus, sourceCommandsActive } from "./source-exec.js";
 import { computeBackoffWithJitter, parseTaskDispatch, TaskRunner } from "./task-runner.js";
+import { isEphemeralTaskId, isUnisolatedVitestHome, TaskResultOutbox } from "./task-outbox.js";
 import { TerminalManager } from "./terminal.js";
 import { WorkspaceError } from "./workspace.js";
 import { flushPendingPatches, type Relay } from "./workspace-sync.js";
@@ -46,7 +47,7 @@ import {
   type WsHandlerContext,
   type WsLog,
   type WsProbeResult,
-  type WsTimingOptions,
+  type WsTimingOptions as BaseWsTimingOptions,
 } from "./ws-client/protocol.js";
 import { handleAgentLogin, handleSessionExport, handleSessionRename, handleTermOpen } from "./ws-client/session-handlers.js";
 import { WsTelemetryReporter, type QuotaReportOptions } from "./ws-client/telemetry.js";
@@ -60,7 +61,12 @@ import {
   handleWorkspacePut,
 } from "./ws-client/workspace-handlers.js";
 
-export { capabilitiesPayloadSignature, taskSocketUrl, type WsProbeResult, type WsTimingOptions };
+export interface WsTimingOptions extends BaseWsTimingOptions {
+  /** Custom root directory for the durable local `task_finished` disk outbox. */
+  outboxDir?: string;
+}
+
+export { capabilitiesPayloadSignature, taskSocketUrl, type WsProbeResult };
 
 /**
  * The device's live link to the server: receives dispatched tasks, cancels and
@@ -73,6 +79,10 @@ export class WsTaskClient {
   private pingTimer: NodeJS.Timeout | undefined;
   private wakeUp: (() => void) | undefined;
   private readonly pendingOutbox: Record<string, unknown>[] = [];
+  private _resultOutbox: TaskResultOutbox;
+  /** Tracks which open WebSocket instance already transmitted each persisted `task_finished` frame. */
+  private readonly outboxSentSockets = new Map<string, WebSocket>();
+  private readonly outboxDirOverride?: string;
   readonly runner: TaskRunner;
   /** Direct (WebRTC) file transfer to pages; the server only relays its offer and answer. */
   private readonly p2p: P2PHost;
@@ -117,6 +127,15 @@ export class WsTaskClient {
     this.staleTimeoutMs = timings?.staleTimeoutMs ?? PONG_STALE_MS;
     this.rerouteCloseGraceMs = timings?.rerouteCloseGraceMs ?? REROUTE_CLOSE_GRACE_MS;
     this.probeTimeoutMs = timings?.probeTimeoutMs ?? PROBE_TIMEOUT_MS;
+    this.outboxDirOverride = timings?.outboxDir;
+    this._resultOutbox = new TaskResultOutbox({
+      deviceId: config.deviceId,
+      serverOrigin: serverOrigin(config.serverUrl),
+      outboxDir: timings?.outboxDir,
+      disabled: isUnisolatedVitestHome(timings?.outboxDir),
+      log: this.log,
+    });
+    this.hydratePendingOutboxFromDisk({ expireExhausted: true });
     this.telemetry = new WsTelemetryReporter({
       quotaDebounceMs: timings?.quotaDebounceMs ?? QUOTA_DEBOUNCE_MS,
       quotaPushCooldownMs: timings?.quotaPushCooldownMs ?? QUOTA_PUSH_COOLDOWN_MS,
@@ -211,8 +230,26 @@ export class WsTaskClient {
     }
   }
 
+  get resultOutbox(): TaskResultOutbox {
+    return this._resultOutbox;
+  }
+
   updateConfig(config: CollectorConfig): void {
+    const prevDeviceId = this.config.deviceId;
+    const prevOrigin = serverOrigin(this.config.serverUrl);
+    const nextOrigin = serverOrigin(config.serverUrl);
     this.config = config;
+    if (config.deviceId !== prevDeviceId || nextOrigin !== prevOrigin) {
+      this._resultOutbox = new TaskResultOutbox({
+        deviceId: config.deviceId,
+        serverOrigin: nextOrigin,
+        outboxDir: this.outboxDirOverride,
+        disabled: isUnisolatedVitestHome(this.outboxDirOverride),
+        log: this.log,
+      });
+      this.outboxSentSockets.clear();
+      this.hydratePendingOutboxFromDisk({ expireExhausted: true });
+    }
   }
 
   useRoute(route: ServerRoute): void {
@@ -494,7 +531,7 @@ export class WsTaskClient {
         case "connected":
           this.onConnection(true);
           this.log(`Handshake verified by server (${String(data.device_name ?? "")})`);
-          this.flushPendingOutbox();
+          this.flushPendingOutbox({ fromReconnect: true });
           this.reportRunningTasks();
           this.telemetry.resetQuotaSignature();
           void this.reportQuotas({ explicit: true });
@@ -502,6 +539,15 @@ export class WsTaskClient {
           // Immediately drain any offline commands (e.g. queued session_rename / resync) upon reconnect
           this.commandsPending?.();
           break;
+        case "task_finished_ack": {
+          const taskId = data.task_id != null ? String(data.task_id).trim() : "";
+          if (taskId) {
+            this.resultOutbox.ack(taskId);
+            this.outboxSentSockets.delete(taskId);
+            this.removeQueuedTaskFinished(taskId);
+          }
+          break;
+        }
         case "pong":
           break;
         case "commands_pending":
@@ -651,16 +697,75 @@ export class WsTaskClient {
     }
   }
 
+  private removeQueuedTaskFinished(taskId: string): void {
+    for (let i = this.pendingOutbox.length - 1; i >= 0; i--) {
+      const m = this.pendingOutbox[i]!;
+      if (m.type === "task_finished" && String(m.task_id ?? "") === taskId) {
+        this.pendingOutbox.splice(i, 1);
+        this.pendingOutboxBytes = Math.max(0, this.pendingOutboxBytes - estimateOutboxBytes(m));
+      }
+    }
+    if (this.pendingOutbox.length === 0) this.pendingOutboxBytes = 0;
+  }
+
+  private hydratePendingOutboxFromDisk(opts?: { expireExhausted?: boolean; skipSentOnSocket?: WebSocket }): void {
+    const persisted = this.resultOutbox.loadPending({ expireExhausted: opts?.expireExhausted ?? false });
+    if (persisted.length === 0) return;
+
+    const existingIds = new Set<string>();
+    for (const m of this.pendingOutbox) {
+      if (m.type === "task_finished" && typeof m.task_id === "string" && m.task_id) {
+        existingIds.add(m.task_id);
+      }
+    }
+
+    const toPrepend: Record<string, unknown>[] = [];
+    for (const entry of persisted) {
+      if (existingIds.has(entry.taskId)) continue;
+      if (opts?.skipSentOnSocket && this.outboxSentSockets.get(entry.taskId) === opts.skipSentOnSocket) {
+        continue;
+      }
+      toPrepend.push(entry.payload);
+      existingIds.add(entry.taskId);
+    }
+
+    if (toPrepend.length === 0) return;
+    this.pendingOutbox.unshift(...toPrepend);
+    for (const m of toPrepend) {
+      this.pendingOutboxBytes += estimateOutboxBytes(m);
+    }
+  }
+
+  private notePersistedResultSent(message: Record<string, unknown>, ws: WebSocket): void {
+    if (message.type !== "task_finished" || typeof message.task_id !== "string") return;
+    const taskId = message.task_id.trim();
+    if (!taskId || isEphemeralTaskId(taskId)) return;
+    this.outboxSentSockets.set(taskId, ws);
+    this.resultOutbox.recordSent(taskId);
+  }
+
   private enqueuePending(message: Record<string, unknown>): void {
     const type = String(message.type ?? "");
     if (!type || NON_QUEUED_OFFLINE_TYPES.has(type)) return;
 
-    // Idempotent deduplication: avoid duplicate chunks on reconnect
+    // Idempotent deduplication: avoid duplicate chunks or task_finished frames on reconnect
     if (type === "task_chunk" && message.task_id && message.seq !== undefined) {
       const exists = this.pendingOutbox.some(
         (m) => m.type === "task_chunk" && m.task_id === message.task_id && m.seq === message.seq,
       );
       if (exists) return;
+    }
+    if (type === "task_finished" && typeof message.task_id === "string" && message.task_id) {
+      const existingIdx = this.pendingOutbox.findIndex(
+        (m) => m.type === "task_finished" && m.task_id === message.task_id,
+      );
+      if (existingIdx !== -1) {
+        const prev = this.pendingOutbox[existingIdx]!;
+        this.pendingOutboxBytes = Math.max(0, this.pendingOutboxBytes - estimateOutboxBytes(prev));
+        this.pendingOutbox[existingIdx] = message;
+        this.pendingOutboxBytes += estimateOutboxBytes(message);
+        return;
+      }
     }
     this.pendingOutbox.push(message);
     this.pendingOutboxBytes += estimateOutboxBytes(message);
@@ -693,6 +798,15 @@ export class WsTaskClient {
       return;
     }
 
+    // Persist non-ephemeral task_finished to disk BEFORE attempting ws.send so offline completions
+    // and half-open disconnects survive daemon restarts until the server acknowledges them.
+    if (type === "task_finished" && typeof message.task_id === "string") {
+      const taskId = message.task_id.trim();
+      if (taskId && !isEphemeralTaskId(taskId)) {
+        this.resultOutbox.save(message);
+      }
+    }
+
     // Preserve strict FIFO order: flush pending messages before sending new frames on an open socket
     if (ws?.readyState === WebSocket.OPEN) {
       if (this.pendingOutbox.length > 0) {
@@ -701,6 +815,7 @@ export class WsTaskClient {
       if (this.pendingOutbox.length === 0) {
         try {
           ws.send(JSON.stringify(message));
+          this.notePersistedResultSent(message, ws);
           return;
         } catch (e) {
           this.log(`Failed to send frame: ${e instanceof Error ? e.message : e}`);
@@ -721,18 +836,22 @@ export class WsTaskClient {
     const finishing = this.pendingOutbox
       .filter((m) => m.type === "task_finished" && typeof m.task_id === "string")
       .map((m) => String(m.task_id));
+    const persistedPending = this.resultOutbox.pendingTaskIds();
     this.sendJson({
       type: "running_tasks",
-      task_ids: [...new Set([...this.runner.activeTaskIds, ...finishing])],
+      task_ids: [...new Set([...this.runner.activeTaskIds, ...finishing, ...persistedPending])],
       // How long it has run (not a start time: the server's clock may differ from this device's)
       uptime_ms: Math.round(process.uptime() * 1000),
     });
   }
 
-  private flushPendingOutbox(): void {
-    if (this.pendingOutbox.length === 0) return;
+  private flushPendingOutbox(opts?: { fromReconnect?: boolean }): void {
     const ws = this.ws;
     if (ws?.readyState !== WebSocket.OPEN) return;
+    if (opts?.fromReconnect) {
+      this.hydratePendingOutboxFromDisk({ expireExhausted: true, skipSentOnSocket: ws });
+    }
+    if (this.pendingOutbox.length === 0) return;
     this.log(`Flushing ${this.pendingOutbox.length} queued messages after reconnect...`);
     while (this.pendingOutbox.length > 0) {
       const msg = this.pendingOutbox[0]!;
@@ -740,6 +859,7 @@ export class WsTaskClient {
         ws.send(JSON.stringify(msg));
         this.pendingOutbox.shift();
         this.pendingOutboxBytes = Math.max(0, this.pendingOutboxBytes - estimateOutboxBytes(msg));
+        this.notePersistedResultSent(msg, ws);
       } catch (e) {
         this.log(`Failed flushing queued message: ${e instanceof Error ? e.message : e}`);
         break;

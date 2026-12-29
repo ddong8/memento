@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useI18n } from "@/lib/i18n";
 import { authFetch, getApiBase } from "@/lib/api-client";
 import { Btn, Chip, Glass, Skeleton, TopBar } from "@/components/aurora/primitives";
+import AttentionPanel from "@/components/todos/AttentionPanel";
 import TodoPanel from "@/components/todos/TodoPanel";
 import ScheduledTasksPanel from "@/components/todos/ScheduledTasksPanel";
 
@@ -41,6 +42,7 @@ export default function InboxPage() {
   return (
     <div className="max-w-6xl mx-auto space-y-6">
       <TopBar title={t.nav.inbox || "工作待办"} />
+      <AttentionPanel />
       <TodoPanel />
       <ScheduledTasksPanel />
 

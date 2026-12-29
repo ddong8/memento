@@ -1,12 +1,12 @@
 // Ask API: RAG, AI Orchestrator, direct device agent SSE streaming, background run lifecycle & capabilities
 // (server/server/api/ask.py).
-import { and, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 
 import { currentUser, type UserRow } from "../auth/current-user";
 import type { AppEnv, Deps } from "../context";
 import { withoutNul } from "../db/client";
-import { askConversations } from "../db/pulled/schema";
+import { askConversations, deviceTasks } from "../db/pulled/schema";
 import { HttpError, parseJsonObject, pathUuid, queryInt } from "../http";
 import * as rateLimit from "../rate-limit";
 import { addFollowup, peekFollowups, popFollowups, removeFollowup } from "../services/ask-followups";
@@ -26,6 +26,7 @@ import { directAgentStream, runResponse, SSE_HEADERS } from "../services/ask-str
 import { createSseRunStream } from "../services/ask-stream/persistence";
 import { getAiProviders, streamChatCompletion } from "../services/ai-provider";
 import { getCachedDeviceCapabilities, getCachedDeviceQuotas } from "../services/device-reports";
+import { buildHandoffEvidenceBlock } from "../services/handoff-evidence";
 import {
   cleanGuardrailOutput,
   extractLiveCorrectionRules,
@@ -70,9 +71,10 @@ function isDirectAgentMode(mode: string, deviceCaps?: Record<string, unknown> | 
  */
 export function buildPortableHandoffContext(
   turns: readonly HistoryTurn[],
-  opts: { fromMode?: string | null; toMode: string; rewound?: boolean; maxChars?: number },
+  opts: { fromMode?: string | null; toMode: string; rewound?: boolean; maxChars?: number; evidenceBlock?: string | null },
 ): string {
-  if (!turns.length) return "";
+  const evidence = (opts.evidenceBlock ?? "").trim();
+  if (!turns.length && !evidence) return "";
   const budget = Math.max(2000, Math.min(opts.maxChars ?? 14_000, 32_000));
   const lines: string[] = [];
   if (opts.rewound) {
@@ -81,6 +83,19 @@ export function buildPortableHandoffContext(
   } else {
     lines.push(`[同线程智能体无缝切换: ${opts.fromMode || "previous"} -> ${opts.toMode}]`);
     lines.push("你正在同一条对话内接手前序智能体的工作。以下是按预算保留的原始目标与近期进展（你的新任务在用户最新消息中）：");
+  }
+
+  let total = lines.join("\n\n").length;
+  if (evidence) {
+    const maxEvidenceBudget = Math.max(0, Math.min(budget - total - 2, Math.max(1200, Math.floor(budget * 0.45))));
+    if (maxEvidenceBudget > 32) {
+      const clippedEvidence =
+        evidence.length <= maxEvidenceBudget
+          ? evidence
+          : `${evidence.slice(0, maxEvidenceBudget - 1)}…`;
+      lines.push(clippedEvidence);
+      total += clippedEvidence.length + 2;
+    }
   }
 
   const fmtTurn = (t: HistoryTurn, maxBody: number): string => {
@@ -97,13 +112,13 @@ export function buildPortableHandoffContext(
   }
 
   const recent = turns.slice(-8);
-  const perTurnLimit = Math.max(600, Math.floor((budget - 2000) / Math.max(1, recent.length)));
+  const remainingBudget = Math.max(1200, budget - total - 400);
+  const perTurnLimit = Math.max(400, Math.floor(remainingBudget / Math.max(1, recent.length)));
   for (const t of recent) {
     if (!String(t.content || "").trim()) continue;
     selected.push(fmtTurn(t, perTurnLimit));
   }
 
-  let total = lines.join("\n").length;
   for (const block of selected) {
     if (total + block.length + 2 > budget) break;
     lines.push(block);
@@ -628,14 +643,56 @@ askRoutes.post("/", async (c) => {
 
     let effSid = effMode === "shell" ? null : chosen(body.session_id, "session_id");
     let portableContext: string | null = null;
-    if (isRewoundContinuation) {
-      effSid = null;
-      portableContext = buildPortableHandoffContext(await getTurns(), { toMode: effMode, rewound: true });
-    } else if (switchedProvider) {
-      // Never pass the previous provider's incompatible session_id to a different provider;
-      // reuse this provider's own stored session_id if returning, and carry budgeted portable context.
-      effSid = sessionId && sessionId !== effCfg.session_id ? sessionId : prevProviderSessions[effMode] || null;
-      portableContext = buildPortableHandoffContext(await getTurns(), { fromMode: prevExecutionMode, toMode: effMode });
+    if (isRewoundContinuation || switchedProvider) {
+      const priorTurns = await getTurns();
+      let evidenceBlock = "";
+      try {
+        const recentTasks = await deps.db
+          .select({
+            id: deviceTasks.id,
+            status: deviceTasks.status,
+            payload: deviceTasks.payload,
+            events: deviceTasks.events,
+            error: deviceTasks.error,
+            createdAt: deviceTasks.createdAt,
+          })
+          .from(deviceTasks)
+          .where(and(eq(deviceTasks.userId, user.id), sql`${deviceTasks.payload}->>'conversation_id' = ${convId}`))
+          .orderBy(desc(deviceTasks.createdAt))
+          .limit(8);
+        let scopedTasks = recentTasks;
+        if (isRewoundContinuation && priorTurns.length) {
+          const lastKeptRaw = (priorTurns[priorTurns.length - 1] as Record<string, unknown> | undefined)?.created_at;
+          const cutoffMs = typeof lastKeptRaw === "string" ? Date.parse(lastKeptRaw) : NaN;
+          if (Number.isFinite(cutoffMs)) {
+            scopedTasks = recentTasks.filter((t) => {
+              const tMs = typeof t.createdAt === "string" ? Date.parse(t.createdAt) : NaN;
+              return !Number.isFinite(tMs) || tMs <= cutoffMs + 60_000;
+            });
+          }
+        }
+        evidenceBlock = buildHandoffEvidenceBlock(scopedTasks, { conversationId: convId });
+      } catch (diagErr) {
+        logServerDiagIfUnexpected("ask.handoffEvidence.query", diagErr, { convId });
+      }
+
+      if (isRewoundContinuation) {
+        effSid = null;
+        portableContext = buildPortableHandoffContext(priorTurns, {
+          toMode: effMode,
+          rewound: true,
+          evidenceBlock,
+        });
+      } else {
+        // Never pass the previous provider's incompatible session_id to a different provider;
+        // reuse this provider's own stored session_id if returning, and carry budgeted portable context.
+        effSid = sessionId && sessionId !== effCfg.session_id ? sessionId : prevProviderSessions[effMode] || null;
+        portableContext = buildPortableHandoffContext(priorTurns, {
+          fromMode: prevExecutionMode,
+          toMode: effMode,
+          evidenceBlock,
+        });
+      }
     }
 
     if (effMode !== "shell" && effSid) {

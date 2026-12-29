@@ -6,9 +6,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { Icon } from "@/components/aurora/Icon";
 import { api, type PullRequestChecks, type PullRequestDetail, type PullRequestSummary } from "@/lib/api-client";
+import type { PullRequestWatch } from "@/lib/api/git";
 import { formatApiError, formatCiFailurePrompt, formatPrCommentsPrompt } from "@/lib/ask/git-review";
 import { showInAppToast } from "@/lib/native-notify";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
+
+function normalizeWatchCwd(p: string): string {
+  return p.replace(/[\\/]+$/, "");
+}
 
 type PrState = "open" | "merged" | "closed";
 
@@ -64,24 +69,63 @@ export function PullRequestsPanel({
   cwd,
   isZh,
   onSendToAgent,
+  conversationId,
 }: {
   deviceId: string;
   cwd: string;
   isZh: boolean;
   onSendToAgent?: (prompt: string) => void;
+  conversationId?: string | null;
 }) {
   const [state, setState] = useState<PrState>("open");
   const [prs, setPrs] = useState<PullRequestSummary[] | null>(null);
+  const [watches, setWatches] = useState<PullRequestWatch[]>([]);
   const [error, setError] = useState("");
   const [refreshSeq, setRefreshSeq] = useState(0);
   const [settledSig, setSettledSig] = useState("");
   const [open, setOpen] = useState<PullRequestDetail | null>(null);
   const [opening, setOpening] = useState<number | null>(null);
-  const [busy, setBusy] = useState<"" | "merge" | "watch" | "fix_ci">("");
+  const [busy, setBusy] = useState<"" | "merge" | "watch" | "unwatch" | "fix_ci">("");
   const [fixingCheck, setFixingCheck] = useState<string | null>(null);
 
   const reqSig = deviceId && cwd ? `${deviceId}\0${cwd}\0${state}\0${refreshSeq}` : "";
   const loading = Boolean(reqSig) && settledSig !== reqSig;
+
+  const resolveConversationId = useCallback((): string | null => {
+    if (conversationId && conversationId.trim()) return conversationId.trim();
+    if (typeof window !== "undefined") {
+      const fromUrl = new URLSearchParams(window.location.search).get("conv");
+      if (fromUrl && fromUrl.trim()) return fromUrl.trim();
+    }
+    return null;
+  }, [conversationId]);
+
+  const refreshWatches = useCallback(async () => {
+    if (typeof api.listPullRequestWatches !== "function") return;
+    try {
+      const res = await api.listPullRequestWatches();
+      const list = Array.isArray(res) ? (res as unknown as PullRequestWatch[]) : Array.isArray(res?.watches) ? res.watches : [];
+      setWatches(list);
+    } catch {
+      // Silently ignore on older servers or offline state so PR viewing stays unaffected
+    }
+  }, []);
+
+  const activeWatchFor = useCallback(
+    (prNumber: number): PullRequestWatch | null => {
+      const targetCwd = normalizeWatchCwd(cwd);
+      return (
+        watches.find(
+          (w) =>
+            w.status === "watching" &&
+            w.pr_number === prNumber &&
+            w.device_id === deviceId &&
+            normalizeWatchCwd(w.cwd) === targetCwd,
+        ) ?? null
+      );
+    },
+    [cwd, deviceId, watches],
+  );
 
   useEffect(() => {
     if (!deviceId || !cwd) return;
@@ -101,6 +145,18 @@ export function PullRequestsPanel({
       .finally(() => {
         if (!cancelled) setSettledSig(reqSig);
       });
+    if (typeof api.listPullRequestWatches === "function") {
+      api
+        .listPullRequestWatches()
+        .then((res) => {
+          if (cancelled) return;
+          const list = Array.isArray(res) ? (res as unknown as PullRequestWatch[]) : Array.isArray(res?.watches) ? res.watches : [];
+          setWatches(list);
+        })
+        .catch(() => {
+          // Non-fatal fallback
+        });
+    }
     return () => {
       cancelled = true;
     };
@@ -141,10 +197,62 @@ export function PullRequestsPanel({
     if (!open) return;
     setBusy("watch");
     try {
-      await api.watchPullRequestChecks({ device_id: deviceId, cwd, number: open.number });
+      const resolvedConvId = resolveConversationId();
+      const res = await api.watchPullRequestChecks({
+        device_id: deviceId,
+        cwd,
+        number: open.number,
+        ...(resolvedConvId ? { conversation_id: resolvedConvId } : {}),
+      });
+      const watchId = res?.watch_id ?? res?.id;
+      const returnedWatch =
+        res?.watch ??
+        (watchId
+          ? {
+              id: watchId,
+              device_id: deviceId,
+              cwd,
+              pr_number: open.number,
+              pr_title: open.title,
+              pr_url: open.url,
+              conversation_id: resolvedConvId,
+              status: res?.status || "watching",
+            }
+          : null);
+      if (returnedWatch) {
+        setWatches((prev) => [
+          returnedWatch,
+          ...prev.filter(
+            (w) =>
+              w.id !== returnedWatch.id &&
+              !(
+                w.pr_number === open.number &&
+                w.device_id === deviceId &&
+                normalizeWatchCwd(w.cwd) === normalizeWatchCwd(cwd)
+              ),
+          ),
+        ]);
+      } else {
+        void refreshWatches();
+      }
       showInAppToast(isZh ? "盯着了" : "Watching", isZh ? "检查跑完会推送到手机" : "You'll get a push when the checks finish");
     } catch (e) {
       showInAppToast(isZh ? "没盯上" : "Couldn't watch", formatApiError(e, ""));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const stopWatch = async (watchItem: PullRequestWatch) => {
+    setBusy("unwatch");
+    const prev = watches;
+    setWatches((cur) => cur.filter((w) => w.id !== watchItem.id));
+    try {
+      await api.stopPullRequestWatch(watchItem.id);
+      showInAppToast(isZh ? "已停止监听" : "Stopped watching", `#${watchItem.pr_number}`);
+    } catch (e) {
+      setWatches(prev);
+      showInAppToast(isZh ? "停止监听失败" : "Couldn't stop watch", formatApiError(e, ""));
     } finally {
       setBusy("");
     }
@@ -184,6 +292,7 @@ export function PullRequestsPanel({
 
   if (open) {
     const canMerge = open.state === "OPEN" && !open.isDraft;
+    const activeWatch = activeWatchFor(open.number);
     return (
       <div className="flex flex-col gap-3 p-3 sm:p-4 min-w-0" data-testid="pr-detail">
         <button
@@ -234,16 +343,56 @@ export function PullRequestsPanel({
               </button>
             </>
           )}
-          {open.checks.state === "pending" && (
-            <button
-              type="button"
-              disabled={busy !== ""}
-              onClick={() => void watch()}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[12.5px] font-medium text-[var(--aurora-accent)] border border-[var(--aurora-accent)]/40 bg-[var(--aurora-accent-soft)] disabled:opacity-60 cursor-pointer"
+          {activeWatch ? (
+            <div
+              data-testid="pr-active-watch"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12px] font-medium"
+              style={{
+                color: "var(--aurora-success)",
+                background: "var(--aurora-success-soft)",
+                border: "1px solid color-mix(in srgb, var(--aurora-success) 28%, transparent)",
+              }}
             >
-              <Icon name="eye" size={13} />
-              {isZh ? "盯 CI，跑完推送" : "Watch CI"}
-            </button>
+              <span
+                aria-hidden="true"
+                className="inline-block h-1.5 w-1.5 rounded-full animate-pulse"
+                style={{ background: "var(--aurora-success)" }}
+              />
+              <Icon name="eye" size={12} />
+              <span>{isZh ? "监听中" : "Watching"}</span>
+              <button
+                type="button"
+                disabled={busy !== ""}
+                onClick={() => void stopWatch(activeWatch)}
+                data-testid="pr-stop-watch"
+                className="ml-1 px-1.5 py-0.5 rounded-md text-[11px] font-semibold cursor-pointer disabled:opacity-50 transition-colors hover:opacity-85"
+                style={{
+                  color: "var(--aurora-fg2)",
+                  background: "var(--aurora-surface-solid)",
+                  border: "1px solid var(--aurora-border)",
+                }}
+              >
+                {busy === "unwatch" ? (isZh ? "取消中…" : "Stopping…") : isZh ? "停止监听" : "Stop"}
+              </button>
+            </div>
+          ) : (
+            (open.checks.state === "pending" || open.state === "OPEN") && (
+              <button
+                type="button"
+                disabled={busy !== ""}
+                onClick={() => void watch()}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[12.5px] font-medium text-[var(--aurora-accent)] border border-[var(--aurora-accent)]/40 bg-[var(--aurora-accent-soft)] disabled:opacity-60 cursor-pointer"
+              >
+                <Icon name="eye" size={13} />
+                {open.checks.state === "pending"
+                  ? isZh
+                    ? "盯 CI，跑完推送"
+                    : "Watch CI"
+                  : isZh
+                    ? "监听 PR 动态"
+                    : "Watch PR"}
+              </button>
+            )
           )}
           {onSendToAgent && open.checks.state === "failure" && (() => {
             const firstFailed = open.check_runs.find((c) => {
@@ -450,6 +599,22 @@ export function PullRequestsPanel({
                 <span>{pr.author}</span>
                 <span className="font-mono truncate max-w-[180px]">{pr.headRefName}</span>
                 <ChecksBadge checks={pr.checks} isZh={isZh} />
+                {activeWatchFor(pr.number) && (
+                  <span
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] font-medium whitespace-nowrap"
+                    style={{
+                      color: "var(--aurora-success)",
+                      background: "var(--aurora-success-soft)",
+                    }}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="inline-block h-1.5 w-1.5 rounded-full"
+                      style={{ background: "var(--aurora-success)" }}
+                    />
+                    {isZh ? "监听中" : "Watching"}
+                  </span>
+                )}
               </div>
             </button>
           ))}

@@ -213,7 +213,9 @@ describe("agy-acp-runner/main.ts structural & live runtime timeout observability
     expect(src).toContain("parseAgyRetryableError(errMsg)");
     expect(src).toContain("formatAgyRetryNotice(errMsg, consecutiveStreamTimeouts)");
     expect(src).toContain('emit({ kind: "thinking", text: `${notice}\\n` })');
-    expect(src).toContain('emit({ kind: "error", message: notice })');
+    expect(src).toContain('kind: "error"');
+    expect(src).toContain('transient: true');
+    expect(src).toContain('retry_group: "reconnect"');
     expect(src).toContain("if (!isTransientAgyError(errMsg) && awaitingWakeup)");
 
     // 3) Standalone timeout banner turns terminal end_turn banner into fail(..., 1)

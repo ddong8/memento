@@ -7,6 +7,28 @@ import type {
 } from "../api-types";
 import { apiFetch } from "./http";
 
+export interface PullRequestWatch {
+  id: string;
+  device_id: string;
+  cwd: string;
+  repo?: string;
+  pr_number: number;
+  pr_url?: string;
+  pr_title?: string;
+  head_sha?: string;
+  conversation_id?: string | null;
+  status: "watching" | "completed" | "stopped" | "expired" | string;
+  last_check_state?: string;
+  last_check_summary?: string;
+  has_unread_attention?: boolean;
+  attention_kind?: string;
+  attention_summary?: string;
+  last_checked_at?: string | null;
+  expires_at?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export const gitApi = {
   getGitDiff: (body: {
     device_id: string;
@@ -81,11 +103,25 @@ export const gitApi = {
       body: JSON.stringify(body),
       skipCache: true,
     }),
-  watchPullRequestChecks: (body: { device_id: string; cwd: string; number: number }) =>
-    apiFetch<{ ok: boolean }>("/api/git/pr/watch-checks", {
+  watchPullRequestChecks: (body: {
+    device_id: string;
+    cwd: string;
+    number: number;
+    conversation_id?: string | null;
+  }) =>
+    apiFetch<{ ok: boolean; watching?: boolean; watch_id?: string; status?: string; watch?: PullRequestWatch; id?: string }>("/api/git/pr/watch-checks", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
+      skipCache: true,
+    }),
+  listPullRequestWatches: () =>
+    apiFetch<{ watches: PullRequestWatch[] }>("/api/git/pr/watches", {
+      skipCache: true,
+    }),
+  stopPullRequestWatch: (id: string) =>
+    apiFetch<{ ok: boolean; watch?: PullRequestWatch }>(`/api/git/pr/watches/${encodeURIComponent(id)}`, {
+      method: "DELETE",
       skipCache: true,
     }),
   getPullRequestCheckLogs: (body: {

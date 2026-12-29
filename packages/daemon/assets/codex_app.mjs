@@ -838,7 +838,16 @@ function onNotification(msg) {
         const cleanMsg = cleanErrorMessage(p.error?.message ?? p.message ?? "temporary error");
         const notice = `Codex 请求暂忙或超时，正在自动重试（第 ${transientRetryCount} 次）：${cleanMsg}`;
         out({ type: "memento_event", event: { kind: "thinking", text: `${notice}\n` } });
-        out({ type: "memento_event", event: { kind: "error", message: notice } });
+        out({
+          type: "memento_event",
+          event: {
+            kind: "error",
+            message: notice,
+            transient: true,
+            retry_group: "reconnect",
+            retry_attempt: transientRetryCount,
+          },
+        });
       } else {
         out({ type: "error", message: p.error?.message ?? "error" });
       }

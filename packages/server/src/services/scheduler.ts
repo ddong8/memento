@@ -15,6 +15,8 @@ import { embedPendingDocuments } from "./embedding";
 import { runCompaction } from "./memory-compaction";
 import { backfillMemoryVectors } from "./memory-vectors";
 import { auditDue } from "./message-audit";
+import { tickActivePrWatches } from "./pr-watcher";
+import { runGh } from "../routes/git-review";
 import {
   runDailyDigest,
   runKnowledgeRetry,
@@ -260,6 +262,7 @@ export const SCHEDULED_JOBS: JobSpec[] = [
 ];
 
 export const SCHEDULER_SLOW_JOB_LOG_MS = 1000;
+export const PR_WATCH_TICK_INTERVAL_MS = 60_000;
 
 export function shouldLogScheduledJob(
   spec: Pick<JobSpec, "heavy">,
@@ -330,6 +333,7 @@ export async function executeScheduledJob(
 export class Scheduler {
   private tasks: Cron[] = [];
   private running = new Set<string>();
+  private prWatchTimer: NodeJS.Timeout | null = null;
 
   start(deps: SchedulerDeps): void {
     if (this.tasks.length) return;
@@ -373,6 +377,23 @@ export class Scheduler {
       });
       this.tasks.push(cronTask);
     }
+    if (deps.settings.enableScheduler && !this.prWatchTimer) {
+      this.prWatchTimer = setInterval(() => {
+        if (!deps.settings.remoteExec || this.running.has("pr-watch-tick")) return;
+        this.running.add("pr-watch-tick");
+        void tickActivePrWatches(deps, runGh)
+          .catch((err) => {
+            logErrorThrottled("scheduler:job:pr-watch-tick", "scheduled job pr-watch-tick failed", {
+              job: "pr-watch-tick",
+              err: formatErr(err),
+            });
+          })
+          .finally(() => {
+            this.running.delete("pr-watch-tick");
+          });
+      }, PR_WATCH_TICK_INTERVAL_MS);
+      this.prWatchTimer.unref?.();
+    }
     if (deps.settings.enableScheduler) {
       console.log(`[scheduler] started ${this.tasks.length} cron jobs (${TZ})`);
     } else {
@@ -383,6 +404,10 @@ export class Scheduler {
   stop(): void {
     for (const t of this.tasks) t.stop();
     this.tasks = [];
+    if (this.prWatchTimer) {
+      clearInterval(this.prWatchTimer);
+      this.prWatchTimer = null;
+    }
   }
 }
 

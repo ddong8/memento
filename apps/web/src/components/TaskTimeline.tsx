@@ -86,6 +86,139 @@ export function stepFiles(detail: string): StepFile[] {
 
 const str = (v: unknown) => (v == null ? "" : String(v));
 
+const TRANSIENT_RECONNECT_RE =
+  /Codex 请求暂忙或超时，正在自动重试|Antigravity 接口暂时波动|Antigravity 模型首字响应超时|云端目录重试|Reconnecting\.\.\.\s*\d+\/\d+/i;
+
+const RECOVERY_ACTIVITY_KINDS = new Set<TaskEvent["kind"]>([
+  "tool",
+  "subagent",
+  "text_delta",
+  "text",
+  "usage",
+  "compact",
+  "source_exec",
+  "steer",
+  "session_sync",
+]);
+
+const RETRY_BURST_BRIDGE_KINDS = new Set<TaskEvent["kind"]>(["thinking", "session", "background"]);
+
+export interface ReconnectSummaryEvent {
+  kind: "reconnect_summary";
+  count: number;
+  recovered: boolean;
+  latestMessage: string;
+  firstAt?: string;
+  lastAt?: string;
+}
+
+export type CollapsedTimelineItem = TaskEvent | ReconnectSummaryEvent;
+
+/**
+ * Identifies transient network/upstream reconnect retry errors that should be
+ * collapsed into a calm single-row status rather than stacked as red fatal errors.
+ */
+export function isTransientReconnectError(ev: TaskEvent): boolean {
+  if (ev.kind !== "error") return false;
+  const raw = ev as TaskEvent & Record<string, unknown>;
+  if (raw.transient === true || raw.retry_group === "reconnect") return true;
+  return TRANSIENT_RECONNECT_RE.test(str(raw.message));
+}
+
+function formatReconnectDetail(message: string): string | null {
+  const trimmed = message.trim();
+  if (!trimmed) return null;
+  const match = trimmed.match(/Reconnecting\.\.\.\s*\d+\/\d+/i);
+  if (match) return match[0];
+  return trimmed.length > 72 ? `${trimmed.slice(0, 71)}…` : trimmed;
+}
+
+/**
+ * Collapses consecutive (or same-burst) transient reconnect `error` events into one
+ * summary item and derives whether the connection subsequently recovered.
+ */
+export function collapseTransientReconnectEvents(
+  events: readonly TaskEvent[],
+  running: boolean,
+): CollapsedTimelineItem[] {
+  const out: CollapsedTimelineItem[] = [];
+  let i = 0;
+
+  while (i < events.length) {
+    const current = events[i]!;
+    if (!isTransientReconnectError(current)) {
+      out.push(current);
+      i += 1;
+      continue;
+    }
+
+    let count = 0;
+    let latestMessage = "";
+    let firstAt: string | undefined;
+    let lastAt: string | undefined;
+    let burstEnd = i;
+    const bridgedTelemetry: TaskEvent[] = [];
+
+    let k = i;
+    while (k < events.length) {
+      const candidate = events[k]!;
+      if (isTransientReconnectError(candidate)) {
+        count += 1;
+        const msg = str((candidate as TaskEvent & Record<string, unknown>).message).trim();
+        if (msg) latestMessage = msg;
+        if (!firstAt && candidate.at) firstAt = candidate.at;
+        if (candidate.at) lastAt = candidate.at;
+        burstEnd = k;
+        k += 1;
+        continue;
+      }
+      if (RETRY_BURST_BRIDGE_KINDS.has(candidate.kind)) {
+        let look = k + 1;
+        while (look < events.length && RETRY_BURST_BRIDGE_KINDS.has(events[look]!.kind)) {
+          look += 1;
+        }
+        if (look < events.length && isTransientReconnectError(events[look]!)) {
+          for (let m = k; m < look; m++) bridgedTelemetry.push(events[m]!);
+          k = look;
+          continue;
+        }
+      }
+      break;
+    }
+
+    let hasRecoveryActivity = false;
+    let followedByTerminalError = false;
+    for (let j = burstEnd + 1; j < events.length; j++) {
+      const after = events[j]!;
+      if (RECOVERY_ACTIVITY_KINDS.has(after.kind)) {
+        hasRecoveryActivity = true;
+        break;
+      }
+      if (after.kind === "error" && !isTransientReconnectError(after)) {
+        followedByTerminalError = true;
+        break;
+      }
+    }
+
+    const recovered = hasRecoveryActivity || (!running && !followedByTerminalError);
+    out.push({
+      kind: "reconnect_summary",
+      count,
+      recovered,
+      latestMessage,
+      ...(firstAt ? { firstAt } : {}),
+      ...(lastAt ? { lastAt } : {}),
+    });
+    for (const telemetry of bridgedTelemetry) {
+      out.push(telemetry);
+    }
+
+    i = burstEnd + 1;
+  }
+
+  return out;
+}
+
 const WORKSPACE_VISIBLE_STATUSES = new Set([
   "syncing",
   "synced",
@@ -178,15 +311,20 @@ const TaskTimeline = memo(function TaskTimeline({
   const [copied, setCopied] = useState(false);
 
   const { rows, subagentChildren } = useMemo(() => {
+    const collapsed = collapseTransientReconnectEvents(events, running);
     const knownSubagents = new Set<string>();
     for (const e of events) {
       if (e.kind === "subagent" && e.id) knownSubagents.add(e.id);
     }
     const childrenMap = new Map<string, TaskEvent[]>();
     const synthesized = new Set<string>();
-    const rawTopRows: TaskEvent[] = [];
+    const rawTopRows: CollapsedTimelineItem[] = [];
 
-    for (const e of events) {
+    for (const e of collapsed) {
+      if (e.kind === "reconnect_summary") {
+        rawTopRows.push(e);
+        continue;
+      }
       if (e.kind === "tool" && e.subagent_id) {
         const sid = e.subagent_id;
         const list = childrenMap.get(sid) ?? [];
@@ -231,7 +369,7 @@ const TaskTimeline = memo(function TaskTimeline({
           });
 
     return { rows: topRows, subagentChildren: childrenMap };
-  }, [events]);
+  }, [events, running]);
 
   const kept = useMemo(() => {
     for (let i = events.length - 1; i >= 0; i--) {
@@ -254,20 +392,20 @@ const TaskTimeline = memo(function TaskTimeline({
     [events],
   );
 
-  const isPinnedRow = (e: TaskEvent) =>
-    (e.kind === "question" && (e.status === "waiting" || !e.status)) ||
-    (e.kind === "subagent" && (e.status === "running" || !e.status)) ||
-    (e.kind === "tool" && e.status === "background") ||
-    e.kind === "checkpoint";
-
-  // Guaranteed unhide protection: any active question or running subagent is never hidden
+  // Guaranteed unhide protection: any active question, active reconnect, or running subagent is never hidden
   const visible = useMemo(() => {
     if (showAll || rows.length <= COLLAPSED) return rows;
+    const isPinnedRow = (e: CollapsedTimelineItem) =>
+      (e.kind === "reconnect_summary" && !e.recovered && running) ||
+      (e.kind === "question" && (e.status === "waiting" || !e.status)) ||
+      (e.kind === "subagent" && (e.status === "running" || !e.status)) ||
+      (e.kind === "tool" && e.status === "background") ||
+      e.kind === "checkpoint";
     const recent = rows.slice(-COLLAPSED);
     const olderPinned = rows.slice(0, rows.length - COLLAPSED).filter(isPinnedRow);
     if (olderPinned.length === 0) return recent;
     return [...olderPinned, ...recent];
-  }, [showAll, rows]);
+  }, [showAll, rows, running]);
 
   const hidden = rows.length - visible.length;
 
@@ -584,7 +722,93 @@ const TaskTimeline = memo(function TaskTimeline({
     );
   };
 
-  const row = (e: TaskEvent, i: number) => {
+  const row = (e: CollapsedTimelineItem, i: number) => {
+    if (e.kind === "reconnect_summary") {
+      const detail = formatReconnectDetail(e.latestMessage);
+      const retryUnit = e.count === 1 ? "retry" : "retries";
+      if (e.recovered) {
+        const label = isZh
+          ? `网络短暂波动，已自动重连恢复（共重试 ${e.count} 次）`
+          : `Brief network hiccup, reconnected automatically (${e.count} ${retryUnit})`;
+        return (
+          <div
+            key={`reconnect:${i}`}
+            data-testid="reconnect-summary"
+            data-reconnect-state="recovered"
+            data-reconnect-count={e.count}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              padding: "5px 8px",
+              margin: "3px 0",
+              borderRadius: 8,
+              background: "var(--aurora-success-soft)",
+              border: "1px solid color-mix(in srgb, var(--aurora-success) 26%, transparent)",
+              fontSize: 12,
+              lineHeight: 1.45,
+              minWidth: 0,
+              maxWidth: "100%",
+              overflow: "hidden",
+            }}
+          >
+            <Icon name="check" size={13} style={{ color: "var(--aurora-success)", flexShrink: 0 }} />
+            <span style={{ color: "var(--aurora-success)", fontWeight: 500, minWidth: 0, flex: 1, overflowWrap: "anywhere" }}>
+              {label}
+            </span>
+          </div>
+        );
+      }
+
+      const active = running;
+      const label = active
+        ? isZh
+          ? `网络波动，正在自动重连（已重试 ${e.count} 次）`
+          : `Network hiccup, reconnecting automatically (${e.count} ${retryUnit})`
+        : isZh
+          ? `网络波动，自动重连未恢复（共重试 ${e.count} 次）`
+          : `Network hiccup, reconnect did not recover (${e.count} ${retryUnit})`;
+      return (
+        <div
+          key={`reconnect:${i}`}
+          data-testid="reconnect-summary"
+          data-reconnect-state={active ? "retrying" : "unrecovered"}
+          data-reconnect-count={e.count}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            padding: "5px 8px",
+            margin: "3px 0",
+            borderRadius: 8,
+            background: "var(--aurora-warn-soft)",
+            border: "1px solid color-mix(in srgb, var(--aurora-warn) 28%, transparent)",
+            fontSize: 12,
+            lineHeight: 1.45,
+            minWidth: 0,
+            maxWidth: "100%",
+            overflow: "hidden",
+            flexWrap: "wrap",
+          }}
+        >
+          <Icon
+            name={active ? "refresh" : "clock"}
+            size={13}
+            className={active ? "animate-spin" : undefined}
+            style={{ color: "var(--aurora-warn)", flexShrink: 0 }}
+          />
+          <span style={{ color: "var(--aurora-warn)", fontWeight: 500, minWidth: 0, overflowWrap: "anywhere" }}>
+            {label}
+          </span>
+          {detail && (
+            <span style={{ ...mono, fontSize: 11.5, color: "var(--aurora-fg3)", minWidth: 0, overflowWrap: "anywhere" }}>
+              {detail}
+            </span>
+          )}
+        </div>
+      );
+    }
+
     const ev = e as TaskEvent & Record<string, unknown>;
     switch (e.kind) {
       case "tool":

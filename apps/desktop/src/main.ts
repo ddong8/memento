@@ -156,6 +156,7 @@ import { LocalServer } from "./local-server";
 import { fetchTextWithLimits } from "./media-and-notify";
 import { MobileConnectManager } from "./mobile-connect";
 import { DesktopNotificationController } from "./notification-controller";
+import { DesktopQuitGuard, parseDaemonStatusTaskCount, type RunningTasksProbeResult } from "./quit-guard";
 import { ServerProfileStore } from "./server-profiles";
 import { DesktopUpdateController, performMacUpdateInstall, runWithTimeout, type DownloadedUpdateInfo } from "./updater";
 
@@ -832,6 +833,7 @@ async function recoverBackgroundServicesAfterFailedExit(): Promise<void> {
   const wasEmbeddedActive = embeddedActiveBeforeShutdown;
   shuttingDownServices = false;
   embeddedActiveBeforeShutdown = false;
+  quitGuard.reset();
   await recoverDesktopServicesAfterFailedExit({
     wasEmbeddedActive,
     isEmbeddedAvailable: () => localServer.embedded.isAvailable(),
@@ -867,6 +869,32 @@ async function installMacUpdate(info: DownloadedUpdateInfo, opts?: { relaunch?: 
 async function runningAgentTasks(): Promise<number> {
   return daemon.activeTaskCount();
 }
+
+/** Strict daemon `/status` probe for quit-time protection (never silently treats failures as 0). */
+async function queryRunningAgentTasksForQuit(timeoutMs: number): Promise<RunningTasksProbeResult> {
+  try {
+    const status = await daemon.call("GET", "/status", timeoutMs);
+    return parseDaemonStatusTaskCount(status);
+  } catch (err) {
+    return {
+      status: "unknown",
+      reason: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+const quitGuard = new DesktopQuitGuard({
+  isQuitting: () => quitting,
+  isSwitchingServer: () => switchingServer,
+  isDaemonActive: () => daemon.mode === "running" || daemon.mode === "starting",
+  queryRunningAgentTasks: (timeoutMs) => queryRunningAgentTasksForQuit(timeoutMs),
+  showMessageBox: (opts) => showAppMessageBox(opts),
+  proceedQuit: () => {
+    quitting = true;
+    app.quit();
+  },
+  onDiagnostic: (line) => daemon.log(line),
+});
 
 function setupUpdater(): void {
   if (app.isPackaged) {
@@ -1166,6 +1194,7 @@ if (!app.requestSingleInstanceLock()) {
     boundsPersistence?.flush();
     void routeSaver.flush();
     if (updateController?.handleBeforeQuit(() => event.preventDefault())) return;
+    if (quitGuard.handleBeforeQuit(() => event.preventDefault())) return;
     quitting = true;
   });
   app.on("will-quit", (event) => {

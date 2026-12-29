@@ -1092,6 +1092,61 @@ export const tokenUsageEvents = pgTable("token_usage_events", {
 		}).onDelete("cascade"),
 ]);
 
+export const prWatches = pgTable("pr_watches", {
+	id: uuid().primaryKey().notNull(),
+	userId: uuid("user_id").notNull(),
+	deviceId: varchar("device_id", { length: 128 }).notNull(),
+	cwd: text().notNull(),
+	repo: varchar({ length: 255 }).default('').notNull(),
+	prNumber: integer("pr_number").notNull(),
+	prUrl: text("pr_url").default('').notNull(),
+	prTitle: text("pr_title").default('').notNull(),
+	headSha: varchar("head_sha", { length: 64 }).default('').notNull(),
+	conversationId: uuid("conversation_id"),
+	status: varchar({ length: 24 }).default('watching').notNull(),
+	lastCheckState: varchar("last_check_state", { length: 32 }).default('pending').notNull(),
+	lastCheckSummary: text("last_check_summary").default('').notNull(),
+	lastNotifiedCheckKey: varchar("last_notified_check_key", { length: 255 }).default('').notNull(),
+	lastNotifiedCommentId: varchar("last_notified_comment_id", { length: 128 }).default('').notNull(),
+	lastNotifiedMergeable: varchar("last_notified_mergeable", { length: 32 }).default('').notNull(),
+	hasUnreadAttention: boolean("has_unread_attention").default(false).notNull(),
+	attentionKind: varchar("attention_kind", { length: 32 }).default('').notNull(),
+	attentionSummary: text("attention_summary").default('').notNull(),
+	emptyChecksSince: timestamp("empty_checks_since", { withTimezone: true, mode: 'string' }),
+	lastCheckedAt: timestamp("last_checked_at", { withTimezone: true, mode: 'string' }),
+	expiresAt: timestamp("expires_at", { withTimezone: true, mode: 'string' }).notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	uniqueIndex("uq_pr_watches_user_device_cwd_num").using("btree", table.userId.asc().nullsLast().op("uuid_ops"), table.deviceId.asc().nullsLast().op("text_ops"), table.cwd.asc().nullsLast().op("text_ops"), table.prNumber.asc().nullsLast().op("int4_ops")),
+	index("idx_pr_watches_active").using("btree", table.status.asc().nullsLast().op("text_ops"), table.updatedAt.desc().nullsFirst().op("timestamptz_ops")).where(sql`(status = 'watching'::text)`),
+	index("idx_pr_watches_user_updated").using("btree", table.userId.asc().nullsLast().op("uuid_ops"), table.updatedAt.desc().nullsFirst().op("timestamptz_ops")),
+	foreignKey({
+			columns: [table.userId],
+			foreignColumns: [users.id],
+			name: "pr_watches_user_id_fkey"
+		}).onDelete("cascade"),
+	foreignKey({
+			columns: [table.conversationId],
+			foreignColumns: [askConversations.id],
+			name: "pr_watches_conversation_id_fkey"
+		}).onDelete("set null"),
+]);
+
+export const attentionDismissals = pgTable("attention_dismissals", {
+	userId: uuid("user_id").notNull(),
+	itemKey: varchar("item_key", { length: 200 }).notNull(),
+	dismissedAt: timestamp("dismissed_at", { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (table) => [
+	primaryKey({ columns: [table.userId, table.itemKey], name: "attention_dismissals_pkey" }),
+	index("idx_attention_dismissals_user_time").using("btree", table.userId.asc().nullsLast().op("uuid_ops"), table.dismissedAt.desc().nullsFirst().op("timestamptz_ops")),
+	foreignKey({
+			columns: [table.userId],
+			foreignColumns: [users.id],
+			name: "attention_dismissals_user_id_fkey"
+		}).onDelete("cascade"),
+]);
+
 export const schemaMigrations = pgTable("schema_migrations", {
 	version: varchar({ length: 64 }).primaryKey().notNull(),
 	appliedAt: timestamp("applied_at", { withTimezone: true, mode: 'string' }).default(sql`CURRENT_TIMESTAMP`).notNull(),

@@ -10,7 +10,7 @@ import type postgres from "postgres";
 
 // Hex 0x6D656D656E746F == "memento" (same advisory lock key as legacy Python migrations.py)
 export const MIGRATION_LOCK_ID = "30792277001925743";
-export const CURRENT_SCHEMA_VERSION = "20261229_021_conv_msg_doc_chat_visible";
+export const CURRENT_SCHEMA_VERSION = "20261230_022_pr_watches_and_attention_dismissals";
 export const ALTER_LOCK_TIMEOUT = "5s";
 
 /**
@@ -327,6 +327,38 @@ export const IDEMPOTENT_TABLES: string[] = [
     total_tokens BIGINT NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
+  `CREATE TABLE IF NOT EXISTS pr_watches (
+    id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    device_id VARCHAR(128) NOT NULL,
+    cwd TEXT NOT NULL,
+    repo VARCHAR(255) NOT NULL DEFAULT '',
+    pr_number INTEGER NOT NULL,
+    pr_url TEXT NOT NULL DEFAULT '',
+    pr_title TEXT NOT NULL DEFAULT '',
+    head_sha VARCHAR(64) NOT NULL DEFAULT '',
+    conversation_id UUID REFERENCES ask_conversations(id) ON DELETE SET NULL,
+    status VARCHAR(24) NOT NULL DEFAULT 'watching',
+    last_check_state VARCHAR(32) NOT NULL DEFAULT 'pending',
+    last_check_summary TEXT NOT NULL DEFAULT '',
+    last_notified_check_key VARCHAR(255) NOT NULL DEFAULT '',
+    last_notified_comment_id VARCHAR(128) NOT NULL DEFAULT '',
+    last_notified_mergeable VARCHAR(32) NOT NULL DEFAULT '',
+    has_unread_attention BOOLEAN NOT NULL DEFAULT FALSE,
+    attention_kind VARCHAR(32) NOT NULL DEFAULT '',
+    attention_summary TEXT NOT NULL DEFAULT '',
+    empty_checks_since TIMESTAMPTZ,
+    last_checked_at TIMESTAMPTZ,
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE TABLE IF NOT EXISTS attention_dismissals (
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    item_key VARCHAR(200) NOT NULL,
+    dismissed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (user_id, item_key)
+  )`,
 ];
 
 export const IDEMPOTENT_ALTERS: string[] = [
@@ -463,6 +495,10 @@ export const IDEMPOTENT_INDEXES: string[] = [
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_token_usage_machine_time ON token_usage_events (machine_id, occurred_at DESC) WHERE machine_id IS NOT NULL",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_token_usage_doc ON token_usage_events (document_id) WHERE document_id IS NOT NULL",
   "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_pending_deltas_doc_created ON document_pending_deltas (document_id, created_at)",
+  "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS uq_pr_watches_user_device_cwd_num ON pr_watches (user_id, device_id, cwd, pr_number)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_pr_watches_active ON pr_watches (status, updated_at DESC) WHERE status = 'watching'",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_pr_watches_user_updated ON pr_watches (user_id, updated_at DESC)",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_attention_dismissals_user_time ON attention_dismissals (user_id, dismissed_at DESC)",
 ];
 
 // Verified duplicate / unused indexes safe to drop concurrently on existing databases:
@@ -644,6 +680,8 @@ export async function checkSchemaReady(sqlClient: postgres.Sql): Promise<boolean
   await sqlClient`SELECT 1 FROM system_settings LIMIT 1`;
   await sqlClient`SELECT 1 FROM metrics_snapshots LIMIT 1`;
   await sqlClient`SELECT 1 FROM token_usage_events LIMIT 1`;
+  await sqlClient`SELECT 1 FROM pr_watches LIMIT 1`;
+  await sqlClient`SELECT 1 FROM attention_dismissals LIMIT 1`;
   await sqlClient`SELECT 1 FROM schema_migrations LIMIT 1`;
   return true;
 }

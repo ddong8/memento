@@ -389,6 +389,31 @@ export async function handleDeviceWsConnection(
             wsManager.pushFinished(tidStr, liveData);
             const saved = await saveFinishedTask(deps.db, tidStr, canonicalData, { ownerMachine: machine });
             deleteCachedTaskOwner(deps.db, tidStr);
+            let shouldAck = saved;
+            if (!shouldAck) {
+              try {
+                const tidUuid = normalizeUuid(tidStr);
+                if (tidUuid) {
+                  const [row] = await deps.db
+                    .select({ status: deviceTasks.status })
+                    .from(deviceTasks)
+                    .where(eq(deviceTasks.id, tidUuid))
+                    .limit(1);
+                  if (row && (row.status === "succeeded" || row.status === "failed" || row.status === "cancelled")) {
+                    shouldAck = true;
+                  }
+                }
+              } catch (diagErr) {
+                logServerDiagIfUnexpected("tasks.ws.taskFinishedAckCheck", diagErr);
+              }
+            }
+            if (shouldAck && ws.readyState === 1) {
+              try {
+                ws.send(JSON.stringify({ type: "task_finished_ack", task_id: tidStr, saved }));
+              } catch (diagErr) {
+                logServerDiagIfUnexpected("tasks.ws.taskFinishedAckSend", diagErr);
+              }
+            }
             if (saved) {
               for (const hook of getTaskFinishedHooks()) cluster.spawn(() => hook(deps, tidStr, watched));
             } else {

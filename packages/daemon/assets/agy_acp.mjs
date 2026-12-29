@@ -2885,13 +2885,27 @@ function pollParentTranscript() {
           if (parsed.isStreamTimeout) {
             consecutiveStreamTimeouts = Math.max(consecutiveStreamTimeouts + 1, parsed.attempt ?? 0);
             const notice = formatAgyRetryNotice(errMsg, consecutiveStreamTimeouts);
+            const retryAttempt = Math.max(1, consecutiveStreamTimeouts, parsed.attempt ?? 1);
             emit({ kind: "thinking", text: `${notice}
 ` });
-            emit({ kind: "error", message: notice });
+            emit({
+              kind: "error",
+              message: notice,
+              transient: true,
+              retry_group: "reconnect",
+              retry_attempt: retryAttempt
+            });
             markActivity();
           } else if (parsed.isTransient) {
             const notice = formatAgyRetryNotice(errMsg, consecutiveStreamTimeouts);
-            emit({ kind: "error", message: notice });
+            const retryAttempt = Math.max(1, consecutiveStreamTimeouts, parsed.attempt ?? 1);
+            emit({
+              kind: "error",
+              message: notice,
+              transient: true,
+              retry_group: "reconnect",
+              retry_attempt: retryAttempt
+            });
             markActivity();
           }
         }

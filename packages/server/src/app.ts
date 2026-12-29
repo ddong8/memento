@@ -14,6 +14,7 @@ import { gzipRequest } from "./gzip-request";
 import { errorResponse, HttpError } from "./http";
 import { adminRoutes } from "./routes/admin";
 import { agentCapabilitiesRoutes, askRoutes } from "./routes/ask";
+import { attentionRoutes } from "./routes/attention";
 import { authRoutes } from "./routes/auth";
 import { collectExclusionRoutes } from "./routes/collect-exclusions";
 import { conversationRoutes } from "./routes/conversations";
@@ -360,6 +361,7 @@ export function createApp(deps: Deps) {
   app.route("/api/admin", adminRoutes);
   app.route("/api/metrics", metricsRoutes);
   app.route("/api/todos", todoRoutes);
+  app.route("/api/inbox", attentionRoutes);
   app.route("/api/tools", toolRoutes);
   app.route("/api/public", publicRoutes);
   app.route("/api/dashboard", dashboardRoutes);

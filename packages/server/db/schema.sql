@@ -2923,6 +2923,117 @@ ALTER TABLE ONLY public.user_profiles
 
 
 --
+-- Name: pr_watches; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.pr_watches (
+    id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    device_id character varying(128) NOT NULL,
+    cwd text NOT NULL,
+    repo character varying(255) DEFAULT ''::character varying NOT NULL,
+    pr_number integer NOT NULL,
+    pr_url text DEFAULT ''::text NOT NULL,
+    pr_title text DEFAULT ''::text NOT NULL,
+    head_sha character varying(64) DEFAULT ''::character varying NOT NULL,
+    conversation_id uuid,
+    status character varying(24) DEFAULT 'watching'::character varying NOT NULL,
+    last_check_state character varying(32) DEFAULT 'pending'::character varying NOT NULL,
+    last_check_summary text DEFAULT ''::text NOT NULL,
+    last_notified_check_key character varying(255) DEFAULT ''::character varying NOT NULL,
+    last_notified_comment_id character varying(128) DEFAULT ''::character varying NOT NULL,
+    last_notified_mergeable character varying(32) DEFAULT ''::character varying NOT NULL,
+    has_unread_attention boolean DEFAULT false NOT NULL,
+    attention_kind character varying(32) DEFAULT ''::character varying NOT NULL,
+    attention_summary text DEFAULT ''::text NOT NULL,
+    empty_checks_since timestamp with time zone,
+    last_checked_at timestamp with time zone,
+    expires_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: pr_watches pr_watches_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pr_watches
+    ADD CONSTRAINT pr_watches_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: uq_pr_watches_user_device_cwd_num; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX uq_pr_watches_user_device_cwd_num ON public.pr_watches USING btree (user_id, device_id, cwd, pr_number);
+
+
+--
+-- Name: idx_pr_watches_active; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_pr_watches_active ON public.pr_watches USING btree (status, updated_at DESC) WHERE ((status)::text = 'watching'::text);
+
+
+--
+-- Name: idx_pr_watches_user_updated; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_pr_watches_user_updated ON public.pr_watches USING btree (user_id, updated_at DESC);
+
+
+--
+-- Name: pr_watches pr_watches_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pr_watches
+    ADD CONSTRAINT pr_watches_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: pr_watches pr_watches_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.pr_watches
+    ADD CONSTRAINT pr_watches_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES public.ask_conversations(id) ON DELETE SET NULL;
+
+
+--
+-- Name: attention_dismissals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.attention_dismissals (
+    user_id uuid NOT NULL,
+    item_key character varying(200) NOT NULL,
+    dismissed_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: attention_dismissals attention_dismissals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.attention_dismissals
+    ADD CONSTRAINT attention_dismissals_pkey PRIMARY KEY (user_id, item_key);
+
+
+--
+-- Name: idx_attention_dismissals_user_time; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_attention_dismissals_user_time ON public.attention_dismissals USING btree (user_id, dismissed_at DESC);
+
+
+--
+-- Name: attention_dismissals attention_dismissals_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.attention_dismissals
+    ADD CONSTRAINT attention_dismissals_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
 -- PostgreSQL database dump complete
 --
 

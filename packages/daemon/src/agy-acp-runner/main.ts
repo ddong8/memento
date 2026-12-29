@@ -458,16 +458,32 @@ function pollParentTranscript(): void {
         if (!alreadySeenError) {
           if (idx >= 0) seenErrorSteps.add(idx);
           else seenErrorFallbackKeys.add(errFallbackKey);
+          // Emit structured transient reconnect metadata alongside `message: notice`
+          // so UI/log consumers can group and recover retry notices cleanly.
           const parsed = parseAgyRetryableError(errMsg);
           if (parsed.isStreamTimeout) {
             consecutiveStreamTimeouts = Math.max(consecutiveStreamTimeouts + 1, parsed.attempt ?? 0);
             const notice = formatAgyRetryNotice(errMsg, consecutiveStreamTimeouts);
+            const retryAttempt = Math.max(1, consecutiveStreamTimeouts, parsed.attempt ?? 1);
             emit({ kind: "thinking", text: `${notice}\n` });
-            emit({ kind: "error", message: notice });
+            emit({
+              kind: "error",
+              message: notice,
+              transient: true,
+              retry_group: "reconnect",
+              retry_attempt: retryAttempt,
+            });
             markActivity();
           } else if (parsed.isTransient) {
             const notice = formatAgyRetryNotice(errMsg, consecutiveStreamTimeouts);
-            emit({ kind: "error", message: notice });
+            const retryAttempt = Math.max(1, consecutiveStreamTimeouts, parsed.attempt ?? 1);
+            emit({
+              kind: "error",
+              message: notice,
+              transient: true,
+              retry_group: "reconnect",
+              retry_attempt: retryAttempt,
+            });
             markActivity();
           }
         }

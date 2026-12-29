@@ -31,7 +31,7 @@ import type { Settings } from "../config";
 import { auditRequest, requestIp, type AppEnv } from "../context";
 import { withoutNul } from "../db/client";
 import { inviteCodes, users } from "../db/pulled/schema";
-import { logServerDiagIfUnexpected } from "../diag-log";
+import { logServerDiag, logServerDiagIfUnexpected } from "../diag-log";
 import { HttpError, jsonBody, parseOptionalJsonObject } from "../http";
 import { pgToIso } from "../pytime";
 import * as rateLimit from "../rate-limit";
@@ -60,7 +60,7 @@ export const PAIR_CLAIM_WINDOW = 600;
 export const PAIR_CODE_TTL_SECONDS = 90;
 export const WECHAT_TICKET_MAX_PER_IP = 30;
 export const WECHAT_TICKET_WINDOW = 600;
-export const WECHAT_POLL_MAX_PER_IP = 180;
+export const WECHAT_POLL_MAX_PER_IP = 600;
 export const WECHAT_POLL_WINDOW = 600;
 export const WECHAT_CHALLENGE_FAIL_MAX_PER_IP = 20;
 export const WECHAT_TICKETS_MAX = 2000;
@@ -1066,6 +1066,10 @@ authRoutes.get("/wechat/webhook", (c) => {
   const echostr = c.req.query("echostr") ?? "";
   if (!signature || !echostr) return c.text("Memento WeChat Webhook is active.", 200);
   if (wechatTokenUsed(c.var.deps.settings, signature, timestamp, nonce)) return c.text(echostr, 200);
+  logServerDiag("auth.wechat.webhook.verify_rejected", new Error("WeChat webhook GET signature mismatch"), {
+    currentConfigured: Boolean(c.var.deps.settings.wechatToken),
+    previousConfigured: Boolean(c.var.deps.settings.wechatTokenPrevious),
+  });
   return c.text("Invalid signature", 403);
 });
 
@@ -1074,8 +1078,22 @@ authRoutes.post("/wechat/webhook", async (c) => {
   const timestamp = c.req.query("timestamp") ?? "";
   const nonce = c.req.query("nonce") ?? "";
   const used = wechatTokenUsed(c.var.deps.settings, signature, timestamp, nonce);
-  if (!used || !/^\d+$/.test(timestamp) || Math.abs(Date.now() / 1000 - Number(timestamp)) > WECHAT_MAX_SKEW_SECONDS) {
+  const validTimestamp = /^\d+$/.test(timestamp);
+  const skewSec = validTimestamp ? Math.abs(Date.now() / 1000 - Number(timestamp)) : null;
+  if (!used || !validTimestamp || (skewSec !== null && skewSec > WECHAT_MAX_SKEW_SECONDS)) {
+    const reason = !used ? "signature_mismatch" : !validTimestamp ? "invalid_timestamp" : "timestamp_skew";
+    logServerDiag("auth.wechat.webhook.rejected", new Error(`WeChat webhook POST rejected: ${reason}`), {
+      reason,
+      currentConfigured: Boolean(c.var.deps.settings.wechatToken),
+      previousConfigured: Boolean(c.var.deps.settings.wechatTokenPrevious),
+      ...(skewSec !== null ? { skewSec: Math.round(skewSec) } : {}),
+    });
     return c.text("forbidden", 403);
+  }
+  if (used === "previous") {
+    logServerDiag("auth.wechat.webhook.previous_token", new Error("WeChat push signed with previous token"), {
+      slot: "previous",
+    });
   }
   const xml = await c.req.text();
   if (!xml) return c.text("success", 200);

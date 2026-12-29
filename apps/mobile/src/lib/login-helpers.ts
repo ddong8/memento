@@ -4,7 +4,17 @@
  */
 
 export const WECHAT_TICKET_DEFAULT_TTL_SEC = 300;
+export const WECHAT_POLL_INTERVAL_MS = 2_000;
+export const WECHAT_POLL_RATE_LIMIT_BACKOFF_MS = 10_000;
 export const SERVER_INPUT_DEBOUNCE_MS = 500;
+
+/** Build the `/api/auth/wechat/poll` URL carrying both ticket and anti-hijack challenge when present. */
+export function buildWechatPollUrl(serverUrl: string, ticket: string, challenge?: string): string {
+  const base = serverUrl.replace(/\/+$/, "");
+  const params = new URLSearchParams({ ticket });
+  if (challenge) params.set("challenge", challenge);
+  return `${base}/api/auth/wechat/poll?${params.toString()}`;
+}
 
 /**
  * Compute remaining countdown seconds from an absolute expiry epoch timestamp (`expiresAtMs - nowMs`).

@@ -13,6 +13,8 @@ import { Icon } from "@/components/aurora/Icon";
 const noopSubscribe = () => () => {};
 const getClientUa = () => (typeof window !== "undefined" ? window.navigator.userAgent.toLowerCase() : "");
 const getServerUa = () => "";
+export const WECHAT_POLL_INTERVAL_MS = 2_000;
+export const WECHAT_POLL_RATE_LIMIT_BACKOFF_MS = 10_000;
 
 /** WeChat logo mark SVG */
 export function WechatMark({ size = 18 }: { size?: number }) {
@@ -42,6 +44,8 @@ export function WechatLoginSection({
   const countdownTimerRef = useRef<NodeJS.Timeout | null>(null);
   const fetchingRef = useRef<boolean>(false);
   const completedRef = useRef<boolean>(false);
+  const pollInFlightRef = useRef<boolean>(false);
+  const pollBackoffUntilRef = useRef<number>(0);
   const challengeRef = useRef<string>("");
   const { setAccessToken } = useAuth();
   const { locale } = useI18n();
@@ -64,6 +68,7 @@ export function WechatLoginSection({
       setCountdown(300);
       challengeRef.current = "";
       completedRef.current = false;
+      pollBackoffUntilRef.current = 0;
       const res = await authApi.getWechatTicket();
       applyTicket(res);
     } catch {
@@ -177,9 +182,12 @@ export function WechatLoginSection({
   }, [setAccessToken, onAuthenticated]);
 
   const checkPoll = useCallback(async () => {
-    if (!ticket || status !== "pending" || completedRef.current) return;
+    if (!ticket || status !== "pending" || completedRef.current || pollInFlightRef.current) return;
+    if (Date.now() < pollBackoffUntilRef.current) return;
+    pollInFlightRef.current = true;
     try {
       const res = await authApi.pollWechatTicket(ticket, challengeRef.current);
+      pollBackoffUntilRef.current = 0;
       if (res.status === "success" && res.access_token) {
         handleSuccess(res.access_token, res.refresh_token);
       } else if (res.status === "expired" || res.status === "not_found") {
@@ -199,11 +207,16 @@ export function WechatLoginSection({
         if (pollTimerRef.current) clearInterval(pollTimerRef.current);
       }
     } catch (err) {
+      if (err instanceof Error && /\b429\b/.test(err.message)) {
+        pollBackoffUntilRef.current = Date.now() + WECHAT_POLL_RATE_LIMIT_BACKOFF_MS;
+      }
       logWebDiag("auth.wechat_poll_failed", err);
+    } finally {
+      pollInFlightRef.current = false;
     }
   }, [ticket, status, handleSuccess, zh]);
 
-  // Polling ticket status every 1000ms
+  // Polling ticket status every 2000ms (with immediate check on focus/visibility return)
   useEffect(() => {
     if (pollTimerRef.current) {
       clearInterval(pollTimerRef.current);
@@ -211,7 +224,7 @@ export function WechatLoginSection({
     }
     if (!ticket || status !== "pending") return;
 
-    pollTimerRef.current = setInterval(checkPoll, 1000);
+    pollTimerRef.current = setInterval(checkPoll, WECHAT_POLL_INTERVAL_MS);
 
     return () => {
       if (pollTimerRef.current) clearInterval(pollTimerRef.current);

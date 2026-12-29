@@ -3,11 +3,14 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  buildWechatPollUrl,
   computeRemainingSeconds,
   isValidHttpServerUrl,
   runWithInFlightGuard,
   SERVER_INPUT_DEBOUNCE_MS,
   startActiveOnlyInterval,
+  WECHAT_POLL_INTERVAL_MS,
+  WECHAT_POLL_RATE_LIMIT_BACKOFF_MS,
   WECHAT_TICKET_DEFAULT_TTL_SEC,
 } from "../src/lib/login-helpers";
 
@@ -110,7 +113,18 @@ describe("mobile login WeChat polling, absolute countdown, and self-hosted serve
     }
   });
 
-  it("login.tsx wires 500ms server debounce, absolute expiresAtRef countdown, inFlightRef guard, and AppState pause/resume", () => {
+  it("buildWechatPollUrl encodes ticket and challenge cleanly without trailing slash issues", () => {
+    expect(WECHAT_POLL_INTERVAL_MS).toBe(2000);
+    expect(WECHAT_POLL_RATE_LIMIT_BACKOFF_MS).toBeGreaterThanOrEqual(5000);
+    expect(buildWechatPollUrl("https://mem.ihasy.com/", "123456", "ch_abc-123")).toBe(
+      "https://mem.ihasy.com/api/auth/wechat/poll?ticket=123456&challenge=ch_abc-123",
+    );
+    expect(buildWechatPollUrl("https://mem.ihasy.com", "123456", "")).toBe(
+      "https://mem.ihasy.com/api/auth/wechat/poll?ticket=123456",
+    );
+  });
+
+  it("login.tsx wires 500ms server debounce, challenge forwarding, 2s poll interval, 429 backoff, and AppState pause/resume", () => {
     expect(SERVER_INPUT_DEBOUNCE_MS).toBe(500);
     const loginSrc = readFileSync(join(__dirname, "../src/app/login.tsx"), "utf8");
     expect(loginSrc).toContain("SERVER_INPUT_DEBOUNCE_MS");
@@ -121,6 +135,12 @@ describe("mobile login WeChat polling, absolute countdown, and self-hosted serve
     expect(loginSrc).toContain("runWithInFlightGuard(");
     expect(loginSrc).toContain("startActiveOnlyInterval(");
     expect(loginSrc).toContain("setAppActive(");
+    expect(loginSrc).toContain("challengeRef");
+    expect(loginSrc).toContain("buildWechatPollUrl(");
+    expect(loginSrc).toContain("X-Wechat-Challenge");
+    expect(loginSrc).toContain("WECHAT_POLL_INTERVAL_MS");
+    expect(loginSrc).toContain("WECHAT_POLL_RATE_LIMIT_BACKOFF_MS");
+    expect(loginSrc).toContain("res.status === 429");
     expect(loginSrc).not.toContain("setInterval(");
   });
 });

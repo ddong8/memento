@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `42f60f73` · Updated: `2026-12-29`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `aa39e6a9` · Updated: `2026-12-29`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 49 组 API 路由 / 431 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 479 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `42f60f73` (2026-12-29): chore(filmkit): upgrade to v6.2.0 with Prometheus scrape, monitoring NetworkPolicy & daily PG backup CronJob
+- 最近改动 (Latest): `aa39e6a9` (2026-12-29): chore(k8s): bump filmkit image to v6.2.1
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-PUBLIC-REPO-CLEAN`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-ALL-AGENTS-BIDIRECTIONAL`, `R-CODEX-V2-FULL-ADAPTATION`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -816,12 +816,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `aa39e6a9` (2026-12-29): chore(k8s): bump filmkit image to v6.2.1
 - `42f60f73` (2026-12-29): chore(filmkit): upgrade to v6.2.0 with Prometheus scrape, monitoring NetworkPolicy & daily PG backup CronJob
 - `ac33a552` (2026-12-29): fix(daemon): 自动匹配并创建 Codex 项目归属及历史会话归位自愈 (v1.0.284)
 - `77342ba5` (2026-12-29): feat(daemon,core,web): 完成 Codex app-server v2 全量协议适配、压缩会话同步与原生原地压缩 (v1.0.283)
 - `e050bb1f` (2026-12-29): chore(filmkit): upgrade to v6.1.0 with PostgreSQL backend, 2 replicas and least-privilege NetworkPolicy
 - `85c45e49` (2026-12-29): chore(k8s): bump filmkit studio to v6.0.1 with /readyz readiness probe
-- `7cec33ad` (2026-12-29): feat(daemon,web): 实时透传 Antigravity 超时重试状态并新增折叠态一键瘦身续接恢复卡片 (v1.0.282)
 
 ## 10. Key Environment Variables & Configuration
 

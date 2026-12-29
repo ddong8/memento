@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 135（✅ 135 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L1026 |
-| 4. 状态归属 | L1028-L1078 |
-| 自动核对 (Auto Check) | L1081-L1258 |
+| 3. 业务规则 | L130-L1033 |
+| 4. 状态归属 | L1035-L1085 |
+| 自动核对 (Auto Check) | L1088-L1266 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -1018,6 +1018,13 @@
 - 测试: `packages/daemon/test/codex-v2-protocol.test.ts#streams deltas token-by-token through CodexStreamParser with zero duplication, plus live usage, retry notices, plan/diff, v2 items, and deduplicated compaction`, `packages/daemon/test/codex-v2-protocol.test.ts#handles item/permissions/requestApproval for turn, session, and decline responses`, `packages/daemon/test/codex-compact.test.ts#executes --compact-only via codex_app.mjs, skips active/small/disabled sessions`, `packages/daemon/test/codex-sqlite-sync.test.ts#decompresses .jsonl.zst rollouts in syncWholeFilesBatch with jsonl contentType, canonical path, and extracted metadata`, `packages/daemon/test/codex-sqlite-sync.test.ts#handles .jsonl.zst sources, SQLite-only sources, stale .zst cleanup, state_5.sqlite update, and thread_history projection reset in cross-device sync`, `packages/daemon/test/codex-project-binding.test.ts#codex_app.mjs matches existing project, auto-creates missing local project, binds resumed threads, and skips temp/mirror dirs`, `packages/daemon/test/codex-project-binding.test.ts#healCodexThreadProjects and updateCodexStateDb bind ungrouped threads, auto-register memento projects, and stay idempotent`, `packages/daemon/test/codex-launch-wiring.test.ts#prepareCodexAgentLaunch injects sysAppend into env0, passes imagePaths and compactBeforeTurn, and cancels codexIdleCompactor on resume`, `apps/web/test/execution-timeout.test.ts#recognizes Codex live retry notices and stream disconnected errors while running`
 - 要求: `developerInstructions` @ `packages/daemon/assets/codex_app.mjs`; `localImage` @ `packages/daemon/assets/codex_app.mjs`; `item/permissions/requestApproval` @ `packages/daemon/assets/codex_app.mjs`; `thread/compact/start` @ `packages/daemon/assets/codex_app.mjs`; `project/create` @ `packages/daemon/assets/codex_app.mjs`; `thread/metadata/update` @ `packages/daemon/assets/codex_app.mjs`; `cache_read_tokens` @ `packages/daemon/src/agent-stream/codex-parser.ts`; `CodexIdleCompactor` @ `packages/daemon/src/task-runner.ts`; `clearCodexThreadHistoryProjection(` @ `packages/daemon/src/session-sync.ts`; `healCodexThreadProjects(` @ `packages/daemon/src/watcher.ts`
 
+### R-OFFICE-ONLINE-NO-LOCAL-LEAK 微软云端文档预览严格限于公开外网地址，严禁外发本机路径、本站中转地址或媒体票据
+- 来源: 2026-12-29 社区安全私下反馈（`196f7790` 将 `OfficeDocViewer.tsx` 的协议检查改为检查解析后的 `safePlayHref`，但 `isOwnUrl` 仍只检查原始 `item.url`，导致 `C:\...` 与 `file:///...` 本机设备文件在解析成服务端中转地址后误显「微软引擎」按钮，点击后可能向 `view.officeapps.live.com` 外发本机路径与 900 秒有效 `media_ticket`）
+- 说明: 1) `canUseOfficeOnlineViewer` 必须同时要求非本机文件（`!isLocal && !localPath && !relayUrl`）、原始地址与解析后地址均以 `http(s)://` 开头、两者均通过 `!isOwnUrl(...)` 非本站校验，且排除 `/api/devices/`、`/api/media/` 路径、含 `ticket`/`token`/`access_token` 或账号密码的链接以及本机回环/局域网/私有地址。2) 切换文档（`item.url` 变化）或不再满足外网白名单时，`OfficeDocViewer` 必须立刻重置回「原生视窗」，且主视窗与全屏视窗两处 `view.officeapps.live.com` 内嵌框均须同时受 `activeViewEngine === "office" && officeOnline && safePlayHref` 双重门控，彻底消除切文档状态残留外泄风险。
+- 代码: `apps/web/src/components/viewers/OfficeDocViewer.tsx#canUseOfficeOnlineViewer`, `apps/web/src/components/viewers/OfficeDocViewer.tsx#OfficeDocViewer`
+- 测试: `apps/web/test/office-online-privacy.test.tsx#blocks Windows local paths, file:// URLs, POSIX paths, and own/relay/ticket/LAN URLs in canUseOfficeOnlineViewer`, `apps/web/test/office-online-privacy.test.tsx#never renders the Microsoft Office Online button or iframe for Windows C:\\, file:///, POSIX, or /api/ device documents`, `apps/web/test/office-online-privacy.test.tsx#allows Microsoft Office Online viewer for a public external URL and immediately resets & unmounts iframe when switching to a local device file`, `apps/web/test/office-online-privacy.test.tsx#never shows the Microsoft Office button in fullscreen portal for local device files`
+- 要求: `canUseOfficeOnlineViewer(` @ `apps/web/src/components/viewers/OfficeDocViewer.tsx`; `isOwnUrl(opts.safePlayHref)` @ `apps/web/src/components/viewers/OfficeDocViewer.tsx`; `activeViewEngine === "office" && officeOnline && safePlayHref` @ `apps/web/src/components/viewers/OfficeDocViewer.tsx`
+
 ### R-BUSINESS-CHECKED 业务规则挂到代码和测试上，每次提交自动核对
 - 来源: 用户 2026-11-14「是不是也要增加业务类似的蓝图才能更加准确的反映业务和代码之间的联系，甚至是否有bug，是否有优化的空间也可以从这两个之间找」「做详细，做到完美，一次性做完」
 - 说明: 本文件就是它。生成器随提交核对并写回结果，代码蓝图第 11 节列出最近提交碰到的条目，CI 有 ❌ 不部署；设备上传后项目页显示核对结果和还没写进来的项目规则，可以派智能体去写。
@@ -1082,7 +1089,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 135（✅ 135 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1241,6 +1248,7 @@
 | `R-CHAT-EXPORT-SELECTIVE-ZIP-IMPORT` | ChatGPT / Claude / Gemini Takeout 官方导出包须解压前跳过重型附件、支持零落库预览并幂等去重导入 | 6/6 | 5/5 | 4/4 | ✅ |
 | `R-GEMINI-CLI-QUOTA-AND-MANAGED-KEY` | Gemini CLI 独立额度追踪与网页端 Fernet 加密托管 GEMINI_API_KEY 自动同步至守护进程 0600 文件 | 8/8 | 7/7 | 5/5 | ✅ |
 | `R-CODEX-V2-FULL-ADAPTATION` | Codex 全量适配 app-server v2 流式协议、动态指令与原生看图、压缩会话采集、项目归属绑定及原地上下文压缩 | 9/9 | 9/9 | 10/10 | ✅ |
+| `R-OFFICE-ONLINE-NO-LOCAL-LEAK` | 微软云端文档预览严格限于公开外网地址，严禁外发本机路径、本站中转地址或媒体票据 | 2/2 | 4/4 | 3/3 | ✅ |
 | `R-BUSINESS-CHECKED` | 业务规则挂到代码和测试上，每次提交自动核对 | 6/6 | 3/3 | 1/1 | ✅ |
 | `S-CONV-LIST` | 对话列表 | 8/8 | — | — | ✅ |
 | `S-RUN-STATE` | 运行状态与灵动岛 | 5/5 | — | — | ✅ |

@@ -197,6 +197,54 @@ const subscribeNoop = () => () => {};
 const getClientMounted = () => true;
 const getServerMounted = () => false;
 
+const PRIVATE_OR_LOOPBACK_HOST_RE =
+  /^(?:localhost|.*\.localhost|.*\.local|127(?:\.\d{1,3}){3}|10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[0-1])(?:\.\d{1,3}){2}|169\.254(?:\.\d{1,3}){2}|0\.0\.0\.0|\[?::1\]?|\[?fe80:.*\]?|\[?fc[0-9a-f]{2}:.*\]?|\[?fd[0-9a-f]{2}:.*\]?)$/i;
+
+function isPrivateOrInternalOfficeUrl(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return true;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return true;
+  if (parsed.username || parsed.password) return true;
+  if (PRIVATE_OR_LOOPBACK_HOST_RE.test(parsed.hostname)) return true;
+  if (/^\/api\/(?:devices|media)\//i.test(parsed.pathname)) return true;
+  if (
+    parsed.searchParams.has("ticket") ||
+    parsed.searchParams.has("token") ||
+    parsed.searchParams.has("access_token")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Strict allowlist deciding whether a document URL may be sent to Microsoft's
+ * public cloud viewer (`view.officeapps.live.com`).
+ *
+ * Local device files (`C:\...`, `file:///...`, `/Users/...`), Memento server
+ * relay URLs (`/api/devices/...`, `/api/media/...`), URLs bearing auth tickets
+ * or credentials, and loopback/LAN hosts must NEVER be sent to a third-party viewer.
+ */
+export function canUseOfficeOnlineViewer(opts: {
+  rawUrl: string;
+  safePlayHref: string;
+  isLocal: boolean;
+  localPath?: string | null;
+  relayUrl?: string | null;
+}): boolean {
+  if (opts.isLocal || opts.localPath || opts.relayUrl) return false;
+  const raw = opts.rawUrl.trim();
+  if (!/^https?:\/\//i.test(raw)) return false;
+  if (!/^https?:\/\//i.test(opts.safePlayHref)) return false;
+  if (isOwnUrl(raw) || isOwnUrl(opts.safePlayHref)) return false;
+  if (isPrivateOrInternalOfficeUrl(raw) || isPrivateOrInternalOfficeUrl(opts.safePlayHref)) return false;
+  return true;
+}
+
 export function OfficeDocViewer({ item }: { item: MediaItem }) {
   const resolved = resolveMediaUrl(item.url);
   const safeDownloadHref = sanitizeSafeHref(resolved.downloadUrl);
@@ -208,8 +256,14 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
   // A PDF on another device straight from it (lib/p2p) when a direct path exists
   const { src: pdfSrc } = useDirectSrc(resolved, ext === "pdf" || item.type === "pdf");
   const safePdfSrc = pdfSrc ? sanitizeSafeHref(pdfSrc) : "";
-  // Office's online viewer fetches the file itself: only a public web address works there
-  const officeOnline = /^https?:\/\//i.test(safePlayHref) && !isOwnUrl(item.url);
+  // Office's online viewer fetches the file itself: only a public external web address works there
+  const officeOnline = canUseOfficeOnlineViewer({
+    rawUrl: item.url,
+    safePlayHref,
+    isLocal,
+    localPath: resolved.localPath,
+    relayUrl: resolved.relayUrl,
+  });
 
   const [textData, setTextData] = useState<string | null>(null);
   const [settledTextSig, setSettledTextSig] = useState<string>("");
@@ -226,6 +280,15 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
   const [visibleCodeLimit, setVisibleCodeLimit] = useState<number>(INITIAL_VISIBLE_CODE_LINES);
   const findInputRef = useRef<HTMLInputElement>(null);
   const [viewEngine, setViewEngine] = useState<"embed" | "office" | "meta">("embed");
+  const [prevItemUrl, setPrevItemUrl] = useState<string>(item.url);
+  if (item.url !== prevItemUrl) {
+    setPrevItemUrl(item.url);
+    if (viewEngine !== "embed") {
+      setViewEngine("embed");
+    }
+  }
+  const activeViewEngine: "embed" | "office" | "meta" =
+    viewEngine === "office" && !officeOnline ? "embed" : viewEngine;
   const [isDocFullscreen, setIsDocFullscreen] = useState<boolean>(false);
   const mounted = useSyncExternalStore(subscribeNoop, getClientMounted, getServerMounted);
 
@@ -590,7 +653,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                   type="button"
                   onClick={() => setViewEngine("embed")}
                   className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
-                    viewEngine === "embed" ? "bg-white text-black font-semibold" : "text-white/70 hover:text-white"
+                    activeViewEngine === "embed" ? "bg-white text-black font-semibold" : "text-white/70 hover:text-white"
                   }`}
                 >
                   原生
@@ -600,7 +663,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                     type="button"
                     onClick={() => setViewEngine("office")}
                     className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
-                      viewEngine === "office" ? "bg-white text-black font-semibold" : "text-white/70 hover:text-white"
+                      activeViewEngine === "office" ? "bg-white text-black font-semibold" : "text-white/70 hover:text-white"
                     }`}
                   >
                     微软
@@ -691,7 +754,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
                 {renderPaginationBar()}
               </div>
             </div>
-          ) : viewEngine === "office" && safePlayHref ? (
+          ) : activeViewEngine === "office" && officeOnline && safePlayHref ? (
             <iframe
               src={`https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(safePlayHref)}`}
               className="w-full h-full border-0 bg-white"
@@ -1283,7 +1346,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
             <button
               type="button"
               role="tab"
-              aria-selected={viewEngine === "embed"}
+              aria-selected={activeViewEngine === "embed"}
               onClick={() => setViewEngine("embed")}
               className="memento-segmented-pill !py-1 !px-2 !text-[11px]"
             >
@@ -1293,7 +1356,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
               <button
                 type="button"
                 role="tab"
-                aria-selected={viewEngine === "office"}
+                aria-selected={activeViewEngine === "office"}
                 onClick={() => setViewEngine("office")}
                 className="memento-segmented-pill !py-1 !px-2 !text-[11px]"
               >
@@ -1303,7 +1366,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
             <button
               type="button"
               role="tab"
-              aria-selected={viewEngine === "meta"}
+              aria-selected={activeViewEngine === "meta"}
               onClick={() => setViewEngine("meta")}
               className="memento-segmented-pill !py-1 !px-2 !text-[11px]"
             >
@@ -1342,7 +1405,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
       </div>
 
       {/* 1. 原生应用内嵌视窗（自然铺满工作台视窗，去除冗余黑框与双层圆角） */}
-      {viewEngine === "embed" && (
+      {activeViewEngine === "embed" && (
         <div className="w-full flex flex-col bg-[var(--aurora-surface-solid)]">
           {!isDocFullscreen ? (
             <div className="w-full p-2">
@@ -1371,7 +1434,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
       )}
 
       {/* 2. 微软官方云端 Office Web Viewer 视窗 */}
-      {viewEngine === "office" && safePlayHref && (
+      {activeViewEngine === "office" && officeOnline && safePlayHref && (
         <div className="w-full flex flex-col bg-[var(--aurora-surface-solid)]">
           {!isDocFullscreen ? (
             <iframe
@@ -1405,7 +1468,7 @@ export function OfficeDocViewer({ item }: { item: MediaItem }) {
       )}
 
       {/* 3. 本地文件元数据与路径详情 */}
-      {viewEngine === "meta" && (
+      {activeViewEngine === "meta" && (
         <div className="p-3 flex flex-col gap-2.5">
           {resolved.localPath ? (
             <div className="p-3 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-chip)]/40 flex flex-col gap-2">

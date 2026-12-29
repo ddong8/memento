@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `a44c2ee1` · Updated: `2026-12-29`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `70261494` · Updated: `2026-12-29`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,11 +13,11 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 49 组 API 路由 / 431 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 470 个测试文件
+- 规模 (Scale): 9 个子系统 · 49 组 API 路由 / 431 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 472 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `d884bea3` (2026-12-29): test(web): 使用真实 PNG 替换多图灯箱 E2E 夹具中的内联 SVG 数据地址
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 134（✅ 134 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-FOLLOWUP`, `F-FOLLOWUP`, `F-BLUEPRINT`, `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`, `R-DAEMON-FOLLOWS-SERVER`
+- 最近改动 (Latest): `a629e034` (2026-12-29): perf(web,server,daemon): 官网视频零预加载瘦身、新增会话热查覆盖局部索引、清零依赖漏洞与安全扫描告警 (v1.0.281)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 134（✅ 134 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `T-COMPACT`, `R-CLAUDE-RESUME-IN-PLACE`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DOCS-WRITE-LIGHT`, `R-ALL-TYPESCRIPT`, `R-ASK-TURNS-TABLE`, `T-FOLLOWUP`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L798-L815 |
 | 9. Recent Architectural Evolutions | L817-L824 |
 | 10. Key Environment Variables & Configuration | L826-L838 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L840-L847 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L840-L848 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -771,9 +771,9 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 160 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 161 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
 | packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 137 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 108 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 109 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 24 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server-modular-20261228.test.ts`, `embedded-server.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 14 | `capstone-infra-release-20261225.test.ts`, `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts` |
 | apps/web/e2e (vitest / jest) | [`apps/web/e2e`](apps/web/e2e) | 9 | `ask-streaming-virtualization.spec.ts`, `auth-lifecycle.spec.ts`, `embedded-lifecycle.spec.ts`, `memory-and-quota.spec.ts`, `mobile-viewport-overflow.spec.ts` |
@@ -784,7 +784,7 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (25 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (24 commits)
 - [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (7 commits)
 - [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (7 commits)
 - [`apps/mobile/src/app/index.tsx`](apps/mobile/src/app/index.tsx) (6 commits)
@@ -816,12 +816,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `a629e034` (2026-12-29): perf(web,server,daemon): 官网视频零预加载瘦身、新增会话热查覆盖局部索引、清零依赖漏洞与安全扫描告警 (v1.0.281)
 - `d884bea3` (2026-12-29): test(web): 使用真实 PNG 替换多图灯箱 E2E 夹具中的内联 SVG 数据地址
 - `196f7790` (2026-12-29): fix(security,perf,docs): 加固全端链接与正则安全边界、优化知识图谱统计查询、补齐密钥 304 缓存并同步 17+ 文档与业务蓝图 (v1.0.280)
 - `f5bf6fdd` (2026-12-28): style(web): 对齐官网工具矩阵卡片头部基线与手机端末行居中布局
 - `e1569150` (2026-12-28): feat(web): 升级官网 17+ 工具矩阵、远程 MCP 与官方导出导入卖点并更新脱敏高清截图
 - `22493a85` (2026-12-28): chore(deps): bump the expo-sdk-minor-and-patch group across 1 directory with 4 updates (#78)
-- `308822e4` (2026-12-28): chore(deps): bump the production-minor-and-patch group across 1 directory with 2 updates (#79)
 
 ## 10. Key Environment Variables & Configuration
 
@@ -844,6 +844,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `a629e034` perf(web,server,daemon): 官网视频零预加载瘦身、新增会话热查覆盖局部索引、清零依赖漏洞与安全扫描告警 (v1.0.281) → `T-COMPACT`, `R-CLAUDE-RESUME-IN-PLACE`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DOCS-WRITE-LIGHT`, `R-ALL-TYPESCRIPT`, `R-ASK-TURNS-TABLE`
 - `196f7790` fix(security,perf,docs): 加固全端链接与正则安全边界、优化知识图谱统计查询、补齐密钥 304 缓存并同步 17+ 文档与业务蓝图 (v1 → `T-FOLLOWUP`, `F-FOLLOWUP`, `F-BLUEPRINT`, `R-ENT-DEVICE-POLICY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-EXEC-KEY-PER-SERVER`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-GZIP-UPLOAD`, `R-ALL-TYPESCRIPT`, `R-SELF-EVOLVE`
 
 ---

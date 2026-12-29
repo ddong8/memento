@@ -389,9 +389,49 @@ export function isTransientAgyError(message: string): boolean {
   if (/\b(?:Individual quota reached|usage limit reached|quota exhausted)\b/i.test(message)) {
     return false;
   }
-  return /\b(?:attempt\s+\d+|503|429|502|504|UNAVAILABLE|RESOURCE_EXHAUSTED|DEADLINE_EXCEEDED|ECONNRESET|ETIMEDOUT|overloaded|rate limit|No capacity|temporarily unavailable)\b/i.test(
+  return /\b(?:attempt\s+\d+|503|429|502|504|UNAVAILABLE|RESOURCE_EXHAUSTED|DEADLINE_EXCEEDED|ECONNRESET|ETIMEDOUT|overloaded|rate limit|No capacity|temporarily unavailable|stream\s+idle\s+timeout|context\s+deadline\s+exceeded|deadline\s+exceeded)\b/i.test(
     message,
   );
+}
+
+const AGY_RETRY_ATTEMPT_RE = /\battempt\s+(\d+)\b/i;
+const AGY_STREAM_TIMEOUT_RE = /\b(?:stream\s+idle\s+timeout|context\s+deadline\s+exceeded)\b/i;
+const AGY_STREAM_IDLE_WINDOW_RE = /\bstream\s+idle\s+timeout\s*\(([^)]{1,24})\)/i;
+
+export interface ParsedAgyRetryableError {
+  isStreamTimeout: boolean;
+  isTransient: boolean;
+  attempt?: number;
+  idleWindow?: string;
+}
+
+export function parseAgyRetryableError(message: string): ParsedAgyRetryableError {
+  const attemptMatch = AGY_RETRY_ATTEMPT_RE.exec(message);
+  const parsedAttempt = attemptMatch?.[1] ? Number.parseInt(attemptMatch[1], 10) : undefined;
+  const attempt = parsedAttempt !== undefined && Number.isFinite(parsedAttempt) && parsedAttempt > 0 ? parsedAttempt : undefined;
+  const isStreamTimeout = AGY_STREAM_TIMEOUT_RE.test(message);
+  const idleWindow = AGY_STREAM_IDLE_WINDOW_RE.exec(message)?.[1]?.trim() || undefined;
+  const isTransient = isStreamTimeout || isTransientAgyError(message);
+  return {
+    isStreamTimeout,
+    isTransient,
+    ...(attempt !== undefined ? { attempt } : {}),
+    ...(idleWindow ? { idleWindow } : {}),
+  };
+}
+
+export function formatAgyRetryNotice(message: string, consecutiveTimeouts: number): string {
+  const parsed = parseAgyRetryableError(message);
+  if (parsed.isStreamTimeout) {
+    const safeConsecutive = Number.isFinite(consecutiveTimeouts) && consecutiveTimeouts > 0 ? Math.floor(consecutiveTimeouts) : 0;
+    const count = Math.max(1, safeConsecutive, parsed.attempt ?? 0);
+    const win = parsed.idleWindow;
+    if (count >= 3) {
+      return `⚠ Antigravity 已连续 ${count} 次首字响应超时（${win ? `单次等待 ${win}，` : ""}当前会话上下文可能已超载）— 建议停止后点击「压缩上下文并轻装重试」以恢复秒回`;
+    }
+    return `⚠ Antigravity 模型首字响应超时（第 ${count} 次重试${win ? `，单次等待 ${win}` : ""}）— 上下文较长或含高清图/视频时会变慢，正在自动重试…`;
+  }
+  return `⚠ Antigravity 接口暂时波动${parsed.attempt ? `（第 ${parsed.attempt} 次自动重试中）` : "（自动重试中）"}…`;
 }
 
 const AGY_QUOTA_BANNER_PREFIXES = ["⚠️", "⚠", "❌", "error:", "warning:"] as const;
@@ -452,6 +492,35 @@ export function detectStandaloneAgyQuotaBanner(text: string): string | undefined
     if (!QUOTA_TAIL_LINE_RE.test(lines[i]!)) return undefined;
   }
   return stripAgyQuotaBannerPrefix(lines.join(" ")).trim();
+}
+
+const STANDALONE_AGY_TIMEOUT_HEAD_RE =
+  /^(?:agent\s+executor\s+error:|api\s+error(?:\s*\([^)\n]{1,40}\))?\s*:|api\s+error\s*\([^)\n]{1,40}\)\s+(?:request\s+failed:|stream\s+idle\s+timeout\b|context\s+deadline\s+exceeded\b)|request\s+failed:)/i;
+const TIMEOUT_TAIL_LINE_RE =
+  /^(?:request\s+failed:|stream\s+idle\s+timeout\b|context\s+deadline\s+exceeded\b|caused\s+by:|error:|AGY_ERROR:|Please\s+(?:try\s+again|retry|wait)\b)/i;
+
+/**
+ * Detects when `agy acp` emits an unambiguous standalone terminal executor/API timeout banner
+ * as assistant output (e.g. `⚠ agent executor error: generating and executing: request failed:
+ * stream idle timeout (5m0s): context deadline exceeded`) instead of failing via JSON-RPC error.
+ * Returns the normalized single-line message or undefined; never false-positives on normal prose.
+ */
+export function detectStandaloneAgyTimeoutBanner(text: string): string | undefined {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 600) return undefined;
+  const lines = trimmed
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (!lines.length || lines.length > 3) return undefined;
+  const headBody = stripAgyQuotaBannerPrefix(lines[0]!);
+  if (!STANDALONE_AGY_TIMEOUT_HEAD_RE.test(headBody)) return undefined;
+  for (let i = 1; i < lines.length; i++) {
+    if (!TIMEOUT_TAIL_LINE_RE.test(lines[i]!)) return undefined;
+  }
+  const normalized = stripAgyQuotaBannerPrefix(lines.join(" ")).trim();
+  if (!AGY_STREAM_TIMEOUT_RE.test(normalized)) return undefined;
+  return normalized;
 }
 
 const STREAM_PREAMBLE = "The following is a <SYSTEM_MESSAGE> not actually sent by the user.";

@@ -15,6 +15,14 @@ import {
   getToolMeta,
   isNonDeviceTool,
 } from "@/lib/ask/tool-meta";
+import { detectSessionTimeoutOverload } from "./execution-timeout";
+import { ExecutionTimeoutLiveBanner, ExecutionTimeoutRecoveryBanner } from "./ExecutionTimeoutBanner";
+
+export {
+  detectSessionTimeoutOverload,
+  type SessionTimeoutOverloadInput,
+  type SessionTimeoutOverloadResult,
+} from "./execution-timeout";
 
 export interface ToolCallItem {
   id?: string;
@@ -116,6 +124,7 @@ const ExecutionCard = memo(function ExecutionCard({
   onSmartCompactAndRetry,
 }: ExecutionCardProps) {
   const { t, locale } = useI18n();
+  const isZh = locale?.startsWith("zh") ?? true;
   const inspector = useMediaInspector?.() || null;
   const rawDevice = deviceOfCall(call);
   const rawDeviceId = rawDevice?.id;
@@ -326,9 +335,24 @@ const ExecutionCard = memo(function ExecutionCard({
   );
   const isExit1NoMatch = result?.exit_code === 1 && isMatchFilter && (!cleanStderr || cleanStderr.length === 0);
   const isPromptTooLong = Boolean(
+    result?.error_type === "prompt_too_long" ||
     (result?.stdout && result.stdout.includes("Prompt is too long")) ||
     (cleanStderr && cleanStderr.includes("Prompt is too long"))
   );
+  const timeoutOverload = useMemo(
+    () =>
+      detectSessionTimeoutOverload({
+        stdout: result?.stdout,
+        stderr: result?.stderr,
+        error: result?.error,
+        parentContent,
+        events: result?.events,
+        isRunning,
+      }),
+    [result?.stdout, result?.stderr, result?.error, parentContent, result?.events, isRunning],
+  );
+  const showLiveTimeoutBanner = Boolean(isRunning && timeoutOverload.isLiveRetrying && !isPromptTooLong);
+  const showTerminalTimeoutBanner = Boolean(!isRunning && timeoutOverload.matched && !isPromptTooLong);
   // The session's latest copy is on another device and couldn't be fetched from it (the device says why)
   const sessionUnavailable = String(result?.error || "").includes("没能取到原会话");
 
@@ -338,7 +362,7 @@ const ExecutionCard = memo(function ExecutionCard({
     (isNonDevice && Boolean(result?.error)) ||
     (result && typeof result.exit_code === "number" && result.exit_code !== 0)
   );
-  const isSuccess = !isRunning && !isStillRunning && !isFailed && !awaitingAnswer && (
+  const isSuccess = !isRunning && !isStillRunning && !isFailed && !awaitingAnswer && result?.status !== "timeout" && (
     isTerminal ||
     result?.status === "succeeded" ||
     callStatus === "executed" ||
@@ -424,7 +448,7 @@ const ExecutionCard = memo(function ExecutionCard({
           alignItems: "center",
           justifyContent: "space-between",
           background: "var(--aurora-thinking-header)",
-          borderBottom: expanded ? "1px solid var(--aurora-border)" : "none",
+          borderBottom: expanded || showLiveTimeoutBanner || showTerminalTimeoutBanner ? "1px solid var(--aurora-border)" : "none",
           cursor: "pointer",
           userSelect: "none",
           gap: 8,
@@ -565,18 +589,18 @@ const ExecutionCard = memo(function ExecutionCard({
                 flexShrink: 0,
                 whiteSpace: "nowrap",
                 background:
-                  waitingQuestion || hasActiveBackground || result?.status === "queued"
+                  waitingQuestion || hasActiveBackground || showLiveTimeoutBanner || result?.status === "queued"
                     ? "var(--aurora-warn-soft)"
                     : "var(--aurora-accent-soft)",
                 color:
-                  waitingQuestion || hasActiveBackground || result?.status === "queued"
+                  waitingQuestion || hasActiveBackground || showLiveTimeoutBanner || result?.status === "queued"
                     ? "var(--aurora-warn)"
                     : "var(--aurora-accent)",
                 fontWeight: 600,
                 border: `1px solid ${
                   waitingQuestion
                     ? "color-mix(in srgb, var(--aurora-warn) 42%, transparent)"
-                    : hasActiveBackground
+                    : hasActiveBackground || showLiveTimeoutBanner
                     ? "color-mix(in srgb, var(--aurora-warn) 34%, transparent)"
                     : result?.status === "queued"
                     ? "color-mix(in srgb, var(--aurora-warn) 26%, transparent)"
@@ -591,15 +615,17 @@ const ExecutionCard = memo(function ExecutionCard({
                   height: 6,
                   borderRadius: "50%",
                   background:
-                    waitingQuestion || hasActiveBackground || result?.status === "queued"
+                    waitingQuestion || hasActiveBackground || showLiveTimeoutBanner || result?.status === "queued"
                       ? "var(--aurora-warn)"
                       : "var(--aurora-accent)",
                 }}
               />
               {waitingQuestion
-                ? (locale === "zh-CN" ? "等待回复选择..." : "Waiting for response...")
+                ? (isZh ? "等待回复选择..." : "Waiting for response...")
                 : hasActiveBackground
-                ? (locale === "zh-CN" ? "后台运行中..." : "Running in background...")
+                ? (isZh ? "后台运行中..." : "Running in background...")
+                : showLiveTimeoutBanner
+                ? (isZh ? "超时重试中..." : "Retrying...")
                 : result?.status === "queued"
                 ? (t.ask.statusWaitingPoll || "等待设备拉取...")
                 : (result?.stdout || result?.stderr) && isRunning
@@ -731,6 +757,15 @@ const ExecutionCard = memo(function ExecutionCard({
           />
         </span>
       </button>
+
+      {/* Live stream-timeout retry notice (always visible right beneath header, even when collapsed) */}
+      {showLiveTimeoutBanner && (
+        <ExecutionTimeoutLiveBanner
+          retryCount={timeoutOverload.retryCount}
+          isZh={isZh}
+          hasExpandedBody={expanded}
+        />
+      )}
 
       {/* Content Box */}
       {expanded && (
@@ -1124,7 +1159,7 @@ const ExecutionCard = memo(function ExecutionCard({
             </div>
           )}
 
-          {isFailed && !isPromptTooLong && !sessionUnavailable && (
+          {isFailed && !isPromptTooLong && !sessionUnavailable && !timeoutOverload.matched && (
             <div
               style={{
                 marginTop: 10,
@@ -1177,6 +1212,23 @@ const ExecutionCard = memo(function ExecutionCard({
             </div>
           )}
         </div>
+      )}
+
+      {/* Terminal stream-timeout overload recovery banner (always visible outside collapsed details) */}
+      {showTerminalTimeoutBanner && (
+        <ExecutionTimeoutRecoveryBanner
+          retryCount={timeoutOverload.retryCount}
+          isZh={isZh}
+          hasExpandedBody={expanded}
+          onCompactAndRetry={
+            onSmartCompactAndRetry
+              ? () => {
+                  const sid = result?.session_id || (args?.session_id as string) || "";
+                  onSmartCompactAndRetry(sid);
+                }
+              : undefined
+          }
+        />
       )}
     </div>
   );

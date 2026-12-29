@@ -282,6 +282,7 @@ function backgroundEnd(content, id, system) {
 }
 
 // packages/daemon/src/agy-acp-runner/main.ts
+import { existsSync as existsSync4 } from "node:fs";
 import { join as join3 } from "node:path";
 import { createInterface as createInterface2 } from "node:readline";
 
@@ -779,9 +780,39 @@ function isTransientAgyError(message) {
   if (/\b(?:Individual quota reached|usage limit reached|quota exhausted)\b/i.test(message)) {
     return false;
   }
-  return /\b(?:attempt\s+\d+|503|429|502|504|UNAVAILABLE|RESOURCE_EXHAUSTED|DEADLINE_EXCEEDED|ECONNRESET|ETIMEDOUT|overloaded|rate limit|No capacity|temporarily unavailable)\b/i.test(
+  return /\b(?:attempt\s+\d+|503|429|502|504|UNAVAILABLE|RESOURCE_EXHAUSTED|DEADLINE_EXCEEDED|ECONNRESET|ETIMEDOUT|overloaded|rate limit|No capacity|temporarily unavailable|stream\s+idle\s+timeout|context\s+deadline\s+exceeded|deadline\s+exceeded)\b/i.test(
     message
   );
+}
+var AGY_RETRY_ATTEMPT_RE = /\battempt\s+(\d+)\b/i;
+var AGY_STREAM_TIMEOUT_RE = /\b(?:stream\s+idle\s+timeout|context\s+deadline\s+exceeded)\b/i;
+var AGY_STREAM_IDLE_WINDOW_RE = /\bstream\s+idle\s+timeout\s*\(([^)]{1,24})\)/i;
+function parseAgyRetryableError(message) {
+  const attemptMatch = AGY_RETRY_ATTEMPT_RE.exec(message);
+  const parsedAttempt = attemptMatch?.[1] ? Number.parseInt(attemptMatch[1], 10) : void 0;
+  const attempt = parsedAttempt !== void 0 && Number.isFinite(parsedAttempt) && parsedAttempt > 0 ? parsedAttempt : void 0;
+  const isStreamTimeout = AGY_STREAM_TIMEOUT_RE.test(message);
+  const idleWindow = AGY_STREAM_IDLE_WINDOW_RE.exec(message)?.[1]?.trim() || void 0;
+  const isTransient = isStreamTimeout || isTransientAgyError(message);
+  return {
+    isStreamTimeout,
+    isTransient,
+    ...attempt !== void 0 ? { attempt } : {},
+    ...idleWindow ? { idleWindow } : {}
+  };
+}
+function formatAgyRetryNotice(message, consecutiveTimeouts) {
+  const parsed = parseAgyRetryableError(message);
+  if (parsed.isStreamTimeout) {
+    const safeConsecutive = Number.isFinite(consecutiveTimeouts) && consecutiveTimeouts > 0 ? Math.floor(consecutiveTimeouts) : 0;
+    const count = Math.max(1, safeConsecutive, parsed.attempt ?? 0);
+    const win = parsed.idleWindow;
+    if (count >= 3) {
+      return `⚠ Antigravity 已连续 ${count} 次首字响应超时（${win ? `单次等待 ${win}，` : ""}当前会话上下文可能已超载）— 建议停止后点击「压缩上下文并轻装重试」以恢复秒回`;
+    }
+    return `⚠ Antigravity 模型首字响应超时（第 ${count} 次重试${win ? `，单次等待 ${win}` : ""}）— 上下文较长或含高清图/视频时会变慢，正在自动重试…`;
+  }
+  return `⚠ Antigravity 接口暂时波动${parsed.attempt ? `（第 ${parsed.attempt} 次自动重试中）` : "（自动重试中）"}…`;
 }
 var AGY_QUOTA_BANNER_PREFIXES = ["⚠️", "⚠", "❌", "error:", "warning:"];
 function isBannerWhitespace(text, idx) {
@@ -822,6 +853,22 @@ function detectStandaloneAgyQuotaBanner(text) {
     if (!QUOTA_TAIL_LINE_RE.test(lines[i])) return void 0;
   }
   return stripAgyQuotaBannerPrefix(lines.join(" ")).trim();
+}
+var STANDALONE_AGY_TIMEOUT_HEAD_RE = /^(?:agent\s+executor\s+error:|api\s+error(?:\s*\([^)\n]{1,40}\))?\s*:|api\s+error\s*\([^)\n]{1,40}\)\s+(?:request\s+failed:|stream\s+idle\s+timeout\b|context\s+deadline\s+exceeded\b)|request\s+failed:)/i;
+var TIMEOUT_TAIL_LINE_RE = /^(?:request\s+failed:|stream\s+idle\s+timeout\b|context\s+deadline\s+exceeded\b|caused\s+by:|error:|AGY_ERROR:|Please\s+(?:try\s+again|retry|wait)\b)/i;
+function detectStandaloneAgyTimeoutBanner(text) {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 600) return void 0;
+  const lines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length || lines.length > 3) return void 0;
+  const headBody = stripAgyQuotaBannerPrefix(lines[0]);
+  if (!STANDALONE_AGY_TIMEOUT_HEAD_RE.test(headBody)) return void 0;
+  for (let i = 1; i < lines.length; i++) {
+    if (!TIMEOUT_TAIL_LINE_RE.test(lines[i])) return void 0;
+  }
+  const normalized = stripAgyQuotaBannerPrefix(lines.join(" ")).trim();
+  if (!AGY_STREAM_TIMEOUT_RE.test(normalized)) return void 0;
+  return normalized;
 }
 var STREAM_PREAMBLE = "The following is a <SYSTEM_MESSAGE> not actually sent by the user.";
 var STREAM_OPEN_TAG = "<SYSTEM_MESSAGE>";
@@ -2549,6 +2596,9 @@ var dbStateReader = new AgyConversationStateReader(
 var lastDbState = null;
 var parentTailer;
 var seenParentStepKeys = /* @__PURE__ */ new Set();
+var seenErrorSteps = /* @__PURE__ */ new Set();
+var seenErrorFallbackKeys = /* @__PURE__ */ new Set();
+var consecutiveStreamTimeouts = 0;
 var earlyInputs = [];
 var rpc = new AcpStdioClient({
   onServerRequest: (msg) => onServerRequest(msg),
@@ -2591,8 +2641,14 @@ var acpFlags = buildAgyAcpFlags({ permission: args.permission, appDataDir: safeA
 var agyEnv = { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: "1" };
 rpc.spawn({ bin: args.agy, flags: acpFlags, cwd: args.cwd || void 0, env: agyEnv });
 function cleanupTimers() {
-  if (pollTimer) clearInterval(pollTimer);
-  if (timeoutTimer) clearTimeout(timeoutTimer);
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = void 0;
+  }
+  if (timeoutTimer) {
+    clearTimeout(timeoutTimer);
+    timeoutTimer = void 0;
+  }
 }
 function shutdown(code) {
   if (exiting) return;
@@ -2620,6 +2676,7 @@ ${chunk}`;
   }
   hasEmittedText = true;
   textEndsWithNewline = chunk.endsWith("\n");
+  consecutiveStreamTimeouts = 0;
   emit({ kind: "text_delta", text: chunk });
   if (isWakeupChunk) {
     wakeupSeenRunning = true;
@@ -2797,11 +2854,33 @@ function pollParentTranscript() {
         wakeupIdleSince = 0;
       }
     } else if (type === "ERROR_MESSAGE") {
-      const errMsg = str(step.error) || str(step.message) || content;
-      if (errMsg && !isTransientAgyError(errMsg) && awaitingWakeup) {
-        wakeupError = errMsg;
+      const errMsg = (isObj(step.error) ? str(step.error.message) || str(step.error.detail) : str(step.error)) || str(step.message) || content;
+      if (errMsg) {
+        const errFallbackKey = `${str(step.created_at)}|${errMsg}`;
+        const alreadySeenError = idx >= 0 ? seenErrorSteps.has(idx) : seenErrorFallbackKeys.has(errFallbackKey);
+        if (!alreadySeenError) {
+          if (idx >= 0) seenErrorSteps.add(idx);
+          else seenErrorFallbackKeys.add(errFallbackKey);
+          const parsed = parseAgyRetryableError(errMsg);
+          if (parsed.isStreamTimeout) {
+            consecutiveStreamTimeouts = Math.max(consecutiveStreamTimeouts + 1, parsed.attempt ?? 0);
+            const notice = formatAgyRetryNotice(errMsg, consecutiveStreamTimeouts);
+            emit({ kind: "thinking", text: `${notice}
+` });
+            emit({ kind: "error", message: notice });
+            markActivity();
+          } else if (parsed.isTransient) {
+            const notice = formatAgyRetryNotice(errMsg, consecutiveStreamTimeouts);
+            emit({ kind: "error", message: notice });
+            markActivity();
+          }
+        }
+        if (!isTransientAgyError(errMsg) && awaitingWakeup) {
+          wakeupError = errMsg;
+        }
       }
     } else if (type === "PLANNER_RESPONSE" && source === "MODEL" && statusRaw === "DONE") {
+      consecutiveStreamTimeouts = 0;
       bg.resetPendingTimerConditions();
       const calls = Array.isArray(step.tool_calls) ? step.tool_calls.filter(isObj) : [];
       for (const rawCall of calls) {
@@ -3060,6 +3139,11 @@ function sendPrompt(text, isSteer = false, displayText) {
       fail(quotaMsg, 1);
       return;
     }
+    const standaloneTimeout = detectStandaloneAgyTimeoutBanner(currentTurnText) || (resErr ? detectStandaloneAgyTimeoutBanner(resErr) : void 0);
+    if (standaloneTimeout) {
+      fail(standaloneTimeout, 1);
+      return;
+    }
     pollParentTranscript();
     subagents.pollSubagents();
     bg.promoteOpenToolsToBackground();
@@ -3159,7 +3243,7 @@ async function main() {
   const baseParams = buildAcpSessionParams(args.cwd || process.cwd(), args.systemAppend, isResume);
   if (args.conversation) {
     const prePath = join3(cliBrainRoot, args.conversation, ".system_generated", "logs", "transcript.jsonl");
-    parentTailer = new JsonlTailer(prePath, true);
+    parentTailer = new JsonlTailer(prePath, existsSync4(prePath));
     parentTailer.snapshotEof();
   }
   const opened = await openAcpSession({
@@ -3182,9 +3266,9 @@ async function main() {
   }
   err(`session id: ${sessionId}
 `);
-  if (!parentTailer) {
-    const transcriptPath = join3(cliBrainRoot, sessionId, ".system_generated", "logs", "transcript.jsonl");
-    parentTailer = new JsonlTailer(transcriptPath, false);
+  const expectedTranscriptPath = join3(cliBrainRoot, sessionId, ".system_generated", "logs", "transcript.jsonl");
+  if (!parentTailer || parentTailer.path !== expectedTranscriptPath) {
+    parentTailer = new JsonlTailer(expectedTranscriptPath, false);
   }
   const modelRes = await configureAcpModel({
     request: rpcReq,

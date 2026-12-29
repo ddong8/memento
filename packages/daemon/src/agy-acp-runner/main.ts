@@ -11,6 +11,7 @@ import { isSubagentLaunch } from "../agy-subagent.js";
 //
 // Usage:
 //   node agy_acp.mjs --agy BIN [--app-data-dir DIR] [-C DIR] [--conversation ID] [--model M] [--effort E] [--timeout S] [--] PROMPT
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -23,7 +24,9 @@ import {
   buildAgyAcpFlags,
   clip,
   detectStandaloneAgyQuotaBanner,
+  detectStandaloneAgyTimeoutBanner,
   extractAcpToolOutput,
+  formatAgyRetryNotice,
   HallucinatedSystemMessageFilter,
   hasBackgroundEndMarker,
   isCascadeIdle,
@@ -31,6 +34,7 @@ import {
   isObj,
   isTransientAgyError,
   JsonlTailer,
+  parseAgyRetryableError,
   parseBackgroundStart,
   parseSubagentLaunch,
   readAgyConversationState,
@@ -150,6 +154,9 @@ let lastDbState: AgyConversationState | null = null;
 
 let parentTailer: JsonlTailer | undefined;
 const seenParentStepKeys = new Set<string>();
+const seenErrorSteps = new Set<number>();
+const seenErrorFallbackKeys = new Set<string>();
+let consecutiveStreamTimeouts = 0;
 const earlyInputs: Array<{ qid?: string; text: string; displayText?: string }> = [];
 
 // ── Sub-module instances (RPC transport, permissions, subagents, background tasks, ask_question) ──
@@ -200,8 +207,14 @@ const agyEnv: NodeJS.ProcessEnv = { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE:
 rpc.spawn({ bin: args.agy, flags: acpFlags, cwd: args.cwd || undefined, env: agyEnv });
 
 function cleanupTimers(): void {
-  if (pollTimer) clearInterval(pollTimer);
-  if (timeoutTimer) clearTimeout(timeoutTimer);
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = undefined;
+  }
+  if (timeoutTimer) {
+    clearTimeout(timeoutTimer);
+    timeoutTimer = undefined;
+  }
 }
 
 function shutdown(code: number): void {
@@ -229,6 +242,7 @@ function emitFilteredText(raw: string, isWakeupChunk = false): void {
   }
   hasEmittedText = true;
   textEndsWithNewline = chunk.endsWith("\n");
+  consecutiveStreamTimeouts = 0;
   emit({ kind: "text_delta", text: chunk });
   if (isWakeupChunk) {
     wakeupSeenRunning = true;
@@ -432,11 +446,35 @@ function pollParentTranscript(): void {
         wakeupIdleSince = 0;
       }
     } else if (type === "ERROR_MESSAGE") {
-      const errMsg = str(step.error) || str(step.message) || content;
-      if (errMsg && !isTransientAgyError(errMsg) && awaitingWakeup) {
-        wakeupError = errMsg;
+      const errMsg =
+        (isObj(step.error) ? str(step.error.message) || str(step.error.detail) : str(step.error)) ||
+        str(step.message) ||
+        content;
+      if (errMsg) {
+        const errFallbackKey = `${str(step.created_at)}|${errMsg}`;
+        const alreadySeenError = idx >= 0 ? seenErrorSteps.has(idx) : seenErrorFallbackKeys.has(errFallbackKey);
+        if (!alreadySeenError) {
+          if (idx >= 0) seenErrorSteps.add(idx);
+          else seenErrorFallbackKeys.add(errFallbackKey);
+          const parsed = parseAgyRetryableError(errMsg);
+          if (parsed.isStreamTimeout) {
+            consecutiveStreamTimeouts = Math.max(consecutiveStreamTimeouts + 1, parsed.attempt ?? 0);
+            const notice = formatAgyRetryNotice(errMsg, consecutiveStreamTimeouts);
+            emit({ kind: "thinking", text: `${notice}\n` });
+            emit({ kind: "error", message: notice });
+            markActivity();
+          } else if (parsed.isTransient) {
+            const notice = formatAgyRetryNotice(errMsg, consecutiveStreamTimeouts);
+            emit({ kind: "error", message: notice });
+            markActivity();
+          }
+        }
+        if (!isTransientAgyError(errMsg) && awaitingWakeup) {
+          wakeupError = errMsg;
+        }
       }
     } else if (type === "PLANNER_RESPONSE" && source === "MODEL" && statusRaw === "DONE") {
+      consecutiveStreamTimeouts = 0;
       bg.resetPendingTimerConditions();
       const calls = Array.isArray(step.tool_calls) ? step.tool_calls.filter(isObj) : [];
       for (const rawCall of calls) {
@@ -760,6 +798,12 @@ function sendPrompt(text: string, isSteer = false, displayText?: string): void {
         fail(quotaMsg, 1);
         return;
       }
+      const standaloneTimeout =
+        detectStandaloneAgyTimeoutBanner(currentTurnText) || (resErr ? detectStandaloneAgyTimeoutBanner(resErr) : undefined);
+      if (standaloneTimeout) {
+        fail(standaloneTimeout, 1);
+        return;
+      }
       // Pull any transcript entries written just before end_turn (e.g. background task / subagent launch)
       pollParentTranscript();
       subagents.pollSubagents();
@@ -874,7 +918,7 @@ async function main(): Promise<void> {
   if (args.conversation) {
     // Snapshot transcript EOF before resuming so older turns are never replayed by parentTailer
     const prePath = join(cliBrainRoot, args.conversation, ".system_generated", "logs", "transcript.jsonl");
-    parentTailer = new JsonlTailer(prePath, true);
+    parentTailer = new JsonlTailer(prePath, existsSync(prePath));
     parentTailer.snapshotEof();
   }
 
@@ -899,9 +943,9 @@ async function main(): Promise<void> {
   }
   err(`session id: ${sessionId}\n`);
 
-  if (!parentTailer) {
-    const transcriptPath = join(cliBrainRoot, sessionId, ".system_generated", "logs", "transcript.jsonl");
-    parentTailer = new JsonlTailer(transcriptPath, false);
+  const expectedTranscriptPath = join(cliBrainRoot, sessionId, ".system_generated", "logs", "transcript.jsonl");
+  if (!parentTailer || parentTailer.path !== expectedTranscriptPath) {
+    parentTailer = new JsonlTailer(expectedTranscriptPath, false);
   }
 
   const modelRes = await configureAcpModel({
@@ -920,7 +964,9 @@ async function main(): Promise<void> {
 
   emit({ kind: "session", session_id: sessionId, ...(activeModel ? { model: activeModel } : {}) });
 
-  // Background transcript/subagent/wakeup watcher (200ms poll for background task IDs, log growth, subagents, DB state & keepalive)
+  // Background transcript/subagent/wakeup watcher (200ms poll for background task IDs, log growth, subagents, DB state & keepalive).
+  // Runs continuously while inFlightPrompts > 0 as well so ERROR_MESSAGE retry entries written to transcript.jsonl
+  // during long silent waits are picked up and emitted within milliseconds instead of being held until turn end.
   pollTimer = setInterval(() => {
     if (finished || exiting) return;
     pollParentTranscript();

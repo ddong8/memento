@@ -8,9 +8,9 @@
 // stdin, one line each: {"type":"memento_answer","question_id":..,"answer":..} answers a question it printed;
 // {"type":"memento_steer","text":..,"display_text":..,"images":[..]} or any other text answers the oldest open question, or else is steered into the running turn.
 import { execFile, spawn } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, resolve, sep, win32 } from "node:path";
+import { existsSync, readFileSync, realpathSync, statSync, unlinkSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, join, resolve, sep, win32 } from "node:path";
 import { createInterface } from "node:readline";
 
 const STARTUP_RPC_TIMEOUT_MS = Number(process.env.MEMENTO_CODEX_RPC_TIMEOUT_MS) || 60_000;
@@ -282,6 +282,8 @@ let usage = null;
 let lastContextTokens = 0;
 let lastUsageEmitAt = 0;
 let transientRetryCount = 0;
+let pendingProjectBind = "";
+let supportsProjectRpc = false;
 let compactModeTrigger = "auto";
 let compactionPhase = false;
 let compactRunSeq = 0;
@@ -869,16 +871,25 @@ function onNotification(msg) {
       if (p.threadId !== threadId || (turnId && p.turn?.id !== turnId)) return;
       flushPendingDiffs();
       finished = true;
+      const finalizeTurn = async (code, drainChildren) => {
+        if (pendingProjectBind && supportsProjectRpc && threadId) {
+          const pid = pendingProjectBind;
+          pendingProjectBind = "";
+          await request("thread/metadata/update", { threadId, projectId: pid }, 5_000).catch(() => {});
+        }
+        if (drainChildren) process.stdin.once("end", () => void shutdown(0));
+        else await shutdown(code);
+      };
       if (p.turn?.status === "failed" || p.turn?.error) {
         out({ type: "turn.failed", error: { message: p.turn?.error?.message ?? "turn failed" } });
-        void shutdown(1);
+        void finalizeTurn(1, false);
       } else {
         out({ type: "turn.completed", usage: totalUsage() });
-        if (p.turn?.status === "interrupted") void shutdown(130);
+        if (p.turn?.status === "interrupted") void finalizeTurn(130, false);
         // The daemon closes stdin after its stream parser has also seen the last child finish.
         // Keep the server connected for child events arriving after the root's final answer.
-        else if (process.env.MEMENTO_CODEX_DRAIN_CHILDREN !== "1" || process.stdin.readableEnded) void shutdown(0);
-        else process.stdin.once("end", () => void shutdown(0));
+        else if (process.env.MEMENTO_CODEX_DRAIN_CHILDREN !== "1" || process.stdin.readableEnded) void finalizeTurn(0, false);
+        else void finalizeTurn(0, true);
       }
       return;
     }
@@ -1066,23 +1077,204 @@ function isUnknownDeveloperInstructionsError(message) {
     /unknown|invalid|unexpected|unrecognized|unsupported|not allowed|additional/i.test(message);
 }
 
-async function openThread(common) {
-  const send = (params) => {
+function isUnknownProjectIdError(message) {
+  return /projectId|project_id|experimentalApi|experimental/i.test(message) &&
+    /unknown|invalid|unexpected|unrecognized|unsupported|not allowed|additional|requires|opt[- ]?in/i.test(message);
+}
+
+function normalizeProjectPath(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return "";
+  let p = raw.trim();
+  if (process.platform === "win32" && p.startsWith("\\\\?\\")) {
+    p = p.slice(4);
+  }
+  try {
+    if (existsSync(p)) p = realpathSync(p);
+    else p = resolve(p);
+  } catch {
+    try {
+      p = resolve(p);
+    } catch {}
+  }
+  p = p.replaceAll("\\", "/");
+  if (p.length > 1 && !/^[A-Za-z]:\/$/.test(p)) {
+    p = p.replace(/\/+$/, "");
+  }
+  return process.platform === "win32" ? p.toLowerCase() : p;
+}
+
+function resolveGitMainRoot(dir) {
+  if (!dir) return "";
+  let current;
+  try {
+    current = existsSync(dir) ? realpathSync(dir) : resolve(dir);
+  } catch {
+    current = dir;
+  }
+  for (let depth = 0; depth < 6; depth++) {
+    const dotGit = join(current, ".git");
+    try {
+      const st = statSync(dotGit);
+      if (st.isFile()) {
+        const txt = readFileSync(dotGit, "utf8");
+        const m = /^gitdir:\s*(.+)$/im.exec(txt);
+        if (m?.[1]) {
+          const gitDir = resolve(current, m[1].trim());
+          const commonDirFile = join(gitDir, "commondir");
+          if (existsSync(commonDirFile)) {
+            const commonRel = readFileSync(commonDirFile, "utf8").trim();
+            if (commonRel) {
+              const commonDir = resolve(gitDir, commonRel);
+              if (basename(commonDir) === ".git") return dirname(commonDir);
+            }
+          }
+          const wtMatch = /^(.+)[\\/]\.git[\\/]worktrees[\\/][^\\/]+$/.exec(gitDir);
+          if (wtMatch?.[1]) return wtMatch[1];
+        }
+      } else if (st.isDirectory()) {
+        return current;
+      }
+    } catch {}
+    const parent = dirname(current);
+    if (!parent || parent === current) break;
+    current = parent;
+  }
+  return "";
+}
+
+function isEligibleCodexProjectRoot(dir) {
+  if (!dir) return false;
+  try {
+    if (!statSync(dir).isDirectory()) return false;
+  } catch {
+    return false;
+  }
+  const norm = normalizeProjectPath(dir);
+  if (!norm || norm === "/" || /^[a-z]:\/?$/i.test(norm)) return false;
+  const homeNorm = normalizeProjectPath(homedir());
+  if (homeNorm && norm === homeNorm) return false;
+  const tmpNorm = normalizeProjectPath(tmpdir());
+  const homeInsideTmp = Boolean(homeNorm && tmpNorm && homeNorm.startsWith(`${tmpNorm}/`));
+  const insideHome = Boolean(homeNorm && norm.startsWith(`${homeNorm}/`));
+  if (tmpNorm && (norm === tmpNorm || (norm.startsWith(`${tmpNorm}/`) && !(homeInsideTmp && insideHome)))) return false;
+  const lower = norm.toLowerCase();
+  const skipUnixTmp = homeInsideTmp && insideHome;
+  if (
+    (!skipUnixTmp && (
+      lower === "/tmp" ||
+      lower.startsWith("/tmp/") ||
+      lower === "/private/tmp" ||
+      lower.startsWith("/private/tmp/") ||
+      lower.startsWith("/var/folders/") ||
+      lower.includes("/appdata/local/temp/") ||
+      lower.endsWith("/appdata/local/temp")
+    )) ||
+    lower.includes("/.memento/workspaces/") ||
+    lower.includes("/.memento/mirrors/") ||
+    lower.includes("/.memento/tmp") ||
+    lower.includes("/.memento/worktrees/") ||
+    lower.includes("/.codex/") ||
+    lower.endsWith("/.codex") ||
+    lower.includes("/.claude/") ||
+    lower.endsWith("/.claude") ||
+    lower.includes("/.gemini/") ||
+    lower.endsWith("/.gemini")
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function findMatchingCodexProject(projects, targetDir) {
+  const targetNorm = normalizeProjectPath(targetDir);
+  if (!targetNorm) return null;
+  let best = null;
+  let bestLen = -1;
+  for (const proj of projects) {
+    if (!proj?.id || !Array.isArray(proj.roots)) continue;
+    for (const root of proj.roots) {
+      const rootNorm = normalizeProjectPath(typeof root === "string" ? root : root?.path);
+      if (!rootNorm) continue;
+      if (targetNorm === rootNorm) return proj;
+      const prefix = rootNorm.endsWith("/") ? rootNorm : `${rootNorm}/`;
+      if (targetNorm.startsWith(prefix) && rootNorm.length > bestLen) {
+        best = proj;
+        bestLen = rootNorm.length;
+      }
+    }
+  }
+  return best;
+}
+
+const PROJECT_RPC_TIMEOUT_MS = 5_000;
+
+async function resolveOrCreateCodexProject(cwd) {
+  if (!cwd) return "";
+  const gitRoot = resolveGitMainRoot(cwd);
+  const candidates = [];
+  if (gitRoot) candidates.push(gitRoot);
+  if (!gitRoot || normalizeProjectPath(gitRoot) !== normalizeProjectPath(cwd)) candidates.push(cwd);
+  try {
+    const allProjects = [];
+    let cursor = null;
+    for (let page = 0; page < 10; page++) {
+      const res = await request("project/list", cursor ? { cursor } : {}, PROJECT_RPC_TIMEOUT_MS);
+      const data = Array.isArray(res?.data) ? res.data : [];
+      allProjects.push(...data);
+      cursor = typeof res?.nextCursor === "string" && res.nextCursor ? res.nextCursor : null;
+      if (!cursor) break;
+    }
+    for (const dir of candidates) {
+      const match = findMatchingCodexProject(allProjects, dir);
+      if (match?.id) return String(match.id);
+    }
+    const createDir = candidates.find((d) => isEligibleCodexProjectRoot(d));
+    if (!createDir) return "";
+    let canonicalRoot = createDir;
+    try {
+      if (existsSync(createDir)) canonicalRoot = realpathSync(createDir);
+    } catch {}
+    const projectName = basename(canonicalRoot.replace(/[\\/]+$/, "")) || "project";
+    const created = await request(
+      "project/create",
+      {
+        name: projectName,
+        roots: [{ path: canonicalRoot }],
+        idempotencyKey: `memento-project:${normalizeProjectPath(canonicalRoot)}`,
+      },
+      PROJECT_RPC_TIMEOUT_MS,
+    );
+    return typeof created?.project?.id === "string" ? created.project.id : "";
+  } catch {
+    return "";
+  }
+}
+
+async function openThread(common, projectId) {
+  const send = (params, includeProject) => {
     if (args.resume && args.fork) return request("thread/fork", { threadId: args.resume, ...params }, STARTUP_RPC_TIMEOUT_MS);
     if (args.resume) return request("thread/resume", { threadId: args.resume, ...params }, STARTUP_RPC_TIMEOUT_MS);
-    return request("thread/start", params, STARTUP_RPC_TIMEOUT_MS);
+    return request("thread/start", { ...params, ...(includeProject && projectId ? { projectId } : {}) }, STARTUP_RPC_TIMEOUT_MS);
   };
-  try {
-    return await send(common);
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
-    if (common.developerInstructions && isUnknownDeveloperInstructionsError(message)) {
-      const fallback = { ...common };
-      delete fallback.developerInstructions;
-      return await send(fallback);
+  let curParams = { ...common };
+  let includeProject = Boolean(projectId && !args.resume);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await send(curParams, includeProject);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      if (curParams.developerInstructions && isUnknownDeveloperInstructionsError(message)) {
+        delete curParams.developerInstructions;
+        continue;
+      }
+      if (includeProject && isUnknownProjectIdError(message)) {
+        includeProject = false;
+        continue;
+      }
+      throw e;
     }
-    throw e;
   }
+  return await send(curParams, includeProject);
 }
 
 async function runNativeCompaction(targetThreadId, timeoutMs = DEFAULT_COMPACT_TIMEOUT_MS) {
@@ -1138,12 +1330,26 @@ async function main() {
   } else if (!args.prompt) {
     return fail("Error: no prompt given");
   }
-  await request(
-    "initialize",
-    { clientInfo: { name: "memento", title: "Memento", version: process.env.MEMENTO_DESKTOP_VERSION || "0.0.0" }, capabilities: null },
-    STARTUP_RPC_TIMEOUT_MS,
-  );
+  const clientInfo = { name: "memento", title: "Memento", version: process.env.MEMENTO_DESKTOP_VERSION || "0.0.0" };
+  let experimentalApiEnabled = false;
+  let initResult = null;
+  try {
+    initResult = await request(
+      "initialize",
+      { clientInfo, capabilities: { experimentalApi: true } },
+      STARTUP_RPC_TIMEOUT_MS,
+    );
+    experimentalApiEnabled = true;
+  } catch (e) {
+    if (serverExited) throw e;
+    initResult = await request("initialize", { clientInfo, capabilities: null }, STARTUP_RPC_TIMEOUT_MS);
+  }
   notify("initialized");
+  supportsProjectRpc = experimentalApiEnabled && Boolean(initResult?.codexHome || initResult?.userAgent || initResult?.projectsSupported);
+
+  const resolvedProjectId = supportsProjectRpc && args.cwd && !args.compactOnly
+    ? await resolveOrCreateCodexProject(args.cwd)
+    : "";
 
   // Full access (the default): unattended, as `codex exec --dangerously-bypass-approvals-and-sandbox` did.
   // The other permission modes keep Codex in its workspace sandbox and let it ask (approval cards in memento):
@@ -1159,7 +1365,7 @@ async function main() {
   };
   let started;
   try {
-    started = await openThread(common);
+    started = await openThread(common, resolvedProjectId);
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     if (/timed out/i.test(message)) return fail(`Error: ${message}`);
@@ -1168,6 +1374,15 @@ async function main() {
   }
   threadId = started?.thread?.id ?? "";
   if (!threadId) return fail("Error: Codex app-server returned no thread");
+  if (supportsProjectRpc && resolvedProjectId && !started?.thread?.projectId) {
+    if (args.resume && !args.fork) {
+      await request("thread/metadata/update", { threadId, projectId: resolvedProjectId }, PROJECT_RPC_TIMEOUT_MS).catch(() => {
+        pendingProjectBind = resolvedProjectId;
+      });
+    } else {
+      pendingProjectBind = resolvedProjectId;
+    }
+  }
   out({ type: "thread.started", thread_id: threadId, ...(started?.model ? { model: started.model } : {}) });
 
   const compactTimeoutMs = args.timeout > 0 ? Math.min(DEFAULT_COMPACT_TIMEOUT_MS, args.timeout * 1000) : DEFAULT_COMPACT_TIMEOUT_MS;

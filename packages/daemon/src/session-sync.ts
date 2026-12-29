@@ -15,6 +15,7 @@ import {
   clearCodexThreadHistoryProjection,
   codexHomeDir,
   decompressCodexZstd,
+  ensureCodexProjectInDb,
   exportCodexThreadFromSqlite,
   readCodexStateThreadById,
 } from "./codex-sqlite.js";
@@ -758,7 +759,19 @@ export function updateCodexStateDb(home: string, sessionId: string, rolloutPath:
         db.exec("PRAGMA busy_timeout = 1500");
         const hasThreads = db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='threads'").get();
         if (!hasThreads) continue;
-        const res = db.prepare("UPDATE threads SET rollout_path = ?, cwd = ? WHERE id = ?").run(rolloutPath, cwd, sessionId);
+        const tCols = new Set(
+          ((db.prepare("PRAGMA table_info(threads)") as unknown as { all: () => Record<string, unknown>[] }).all?.() ?? [])
+            .map((c) => String(c.name ?? "")),
+        );
+        const projectId = tCols.has("project_id")
+          ? ensureCodexProjectInDb(db as unknown as Parameters<typeof ensureCodexProjectInDb>[0], cwd, { home, autoCreate: true })
+          : null;
+        const res =
+          projectId && tCols.has("project_id")
+            ? db
+                .prepare("UPDATE threads SET rollout_path = ?, cwd = ?, project_id = COALESCE(NULLIF(project_id, ''), ?) WHERE id = ?")
+                .run(rolloutPath, cwd, projectId, sessionId)
+            : db.prepare("UPDATE threads SET rollout_path = ?, cwd = ? WHERE id = ?").run(rolloutPath, cwd, sessionId);
         if ((res?.changes ?? 0) > 0) updated = true;
       } catch (err) {
         logDaemonDiagIfUnexpected("session-sync.updateCodexStateDb.query", err, { sessionId });

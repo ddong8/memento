@@ -1,5 +1,7 @@
-import { existsSync, readdirSync } from "node:fs";
-import { basename, join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 import * as zlib from "node:zlib";
 
 import { homeDir } from "./config.js";
@@ -1005,4 +1007,343 @@ export function clearCodexThreadHistoryProjection(home: string, sessionId: strin
     }
   }
   return cleared;
+}
+
+/** Generates an RFC 9562 UUIDv7 matching Codex's Rust `Uuid::now_v7()` format. */
+export function generateUuidV7(nowMs = Date.now()): string {
+  const bytes = randomBytes(16);
+  const ts = BigInt(Math.max(0, Math.floor(nowMs)));
+  bytes[0] = Number((ts >> 40n) & 0xffn);
+  bytes[1] = Number((ts >> 32n) & 0xffn);
+  bytes[2] = Number((ts >> 24n) & 0xffn);
+  bytes[3] = Number((ts >> 16n) & 0xffn);
+  bytes[4] = Number((ts >> 8n) & 0xffn);
+  bytes[5] = Number(ts & 0xffn);
+  bytes[6] = (bytes[6]! & 0x0f) | 0x70;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = bytes.toString("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export function normalizeCodexProjectPath(raw: string, platform: NodeJS.Platform = process.platform): string {
+  if (typeof raw !== "string" || !raw.trim()) return "";
+  let p = raw.trim();
+  if (platform === "win32" && p.startsWith("\\\\?\\")) {
+    p = p.slice(4);
+  }
+  try {
+    if (existsSync(p)) p = realpathSync(p);
+    else p = resolve(p);
+  } catch {
+    try {
+      p = resolve(p);
+    } catch {
+      // keep raw
+    }
+  }
+  p = p.replaceAll("\\", "/");
+  if (p.length > 1 && !/^[A-Za-z]:\/$/.test(p)) {
+    p = p.replace(/\/+$/, "");
+  }
+  return platform === "win32" ? p.toLowerCase() : p;
+}
+
+/** Resolves a Git worktree (or subdirectory inside a repo) to its main Git repo root when present. */
+export function resolveCodexGitMainRoot(dir: string): string {
+  if (!dir) return "";
+  let current: string;
+  try {
+    current = existsSync(dir) ? realpathSync(dir) : resolve(dir);
+  } catch {
+    current = dir;
+  }
+  for (let depth = 0; depth < 6; depth++) {
+    const dotGit = join(current, ".git");
+    try {
+      const st = statSync(dotGit);
+      if (st.isFile()) {
+        const txt = readFileSync(dotGit, "utf8");
+        const m = /^gitdir:\s*(.+)$/im.exec(txt);
+        if (m?.[1]) {
+          const gitDir = resolve(current, m[1].trim());
+          const commonDirFile = join(gitDir, "commondir");
+          if (existsSync(commonDirFile)) {
+            const commonRel = readFileSync(commonDirFile, "utf8").trim();
+            if (commonRel) {
+              const commonDir = resolve(gitDir, commonRel);
+              if (basename(commonDir) === ".git") return dirname(commonDir);
+            }
+          }
+          const wtMatch = /^(.+)[\\/]\.git[\\/]worktrees[\\/][^\\/]+$/.exec(gitDir);
+          if (wtMatch?.[1]) return wtMatch[1];
+        }
+      } else if (st.isDirectory()) {
+        return current;
+      }
+    } catch {
+      // walk up
+    }
+    const parent = dirname(current);
+    if (!parent || parent === current) break;
+    current = parent;
+  }
+  return "";
+}
+
+/** Returns true when `dir` is a real local project folder eligible to be auto-registered as a Codex project. */
+export function isEligibleCodexProjectDir(
+  dir: string,
+  home = homeDir(),
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (!dir) return false;
+  try {
+    if (!statSync(dir).isDirectory()) return false;
+  } catch {
+    return false;
+  }
+  const norm = normalizeCodexProjectPath(dir, platform);
+  if (!norm || norm === "/" || /^[a-z]:\/?$/i.test(norm)) return false;
+  const homeNorm = normalizeCodexProjectPath(home, platform);
+  if (homeNorm && norm === homeNorm) return false;
+  const tmpNorm = normalizeCodexProjectPath(tmpdir(), platform);
+  const homeInsideTmp = Boolean(homeNorm && tmpNorm && homeNorm.startsWith(`${tmpNorm}/`));
+  const insideHome = Boolean(homeNorm && norm.startsWith(`${homeNorm}/`));
+  if (tmpNorm && (norm === tmpNorm || (norm.startsWith(`${tmpNorm}/`) && !(homeInsideTmp && insideHome)))) return false;
+  const lower = norm.toLowerCase();
+  const skipUnixTmp = homeInsideTmp && insideHome;
+  if (
+    (!skipUnixTmp && (
+      lower === "/tmp" ||
+      lower.startsWith("/tmp/") ||
+      lower === "/private/tmp" ||
+      lower.startsWith("/private/tmp/") ||
+      lower.startsWith("/var/folders/") ||
+      lower.includes("/appdata/local/temp/") ||
+      lower.endsWith("/appdata/local/temp")
+    )) ||
+    lower.includes("/.memento/workspaces/") ||
+    lower.includes("/.memento/mirrors/") ||
+    lower.includes("/.memento/tmp") ||
+    lower.includes("/.memento/worktrees/") ||
+    lower.includes("/.codex/") ||
+    lower.endsWith("/.codex") ||
+    lower.includes("/.claude/") ||
+    lower.endsWith("/.claude") ||
+    lower.includes("/.gemini/") ||
+    lower.endsWith("/.gemini")
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function matchProjectRootRows(
+  roots: Array<{ projectId: string; rootNorm: string }>,
+  cwd: string,
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  const gitRoot = resolveCodexGitMainRoot(cwd);
+  const candidates = gitRoot ? [gitRoot, cwd] : [cwd];
+  for (const dir of candidates) {
+    const targetNorm = normalizeCodexProjectPath(dir, platform);
+    if (!targetNorm) continue;
+    let bestId: string | null = null;
+    let bestLen = -1;
+    for (const r of roots) {
+      if (targetNorm === r.rootNorm) return r.projectId;
+      const prefix = r.rootNorm.endsWith("/") ? r.rootNorm : `${r.rootNorm}/`;
+      if (targetNorm.startsWith(prefix) && r.rootNorm.length > bestLen) {
+        bestId = r.projectId;
+        bestLen = r.rootNorm.length;
+      }
+    }
+    if (bestId) return bestId;
+  }
+  return null;
+}
+
+function loadProjectRootIndex(db: SqliteRoDb, platform: NodeJS.Platform = process.platform): Array<{ projectId: string; rootNorm: string }> {
+  const tables = tableSet(db);
+  if (!tables.has("project_roots")) return [];
+  const rows = db.prepare("SELECT project_id, path FROM project_roots WHERE project_id IS NOT NULL AND path IS NOT NULL").all();
+  const out: Array<{ projectId: string; rootNorm: string }> = [];
+  for (const r of rows) {
+    const pid = typeof r.project_id === "string" ? r.project_id.trim() : "";
+    const p = typeof r.path === "string" ? r.path.trim() : "";
+    const rootNorm = normalizeCodexProjectPath(p, platform);
+    if (pid && rootNorm) out.push({ projectId: pid, rootNorm });
+  }
+  return out;
+}
+
+/** Matches `cwd` against `project_roots` in an already-open Codex `state_*.sqlite` database. */
+export function matchCodexProjectIdInDb(
+  db: SqliteRoDb,
+  cwd: string,
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  if (!cwd) return null;
+  const roots = loadProjectRootIndex(db, platform);
+  return matchProjectRootRows(roots, cwd, platform);
+}
+
+/**
+ * Matches `cwd` to an existing Codex project in `state_*.sqlite`, or creates one (for eligible local
+ * project folders) when `autoCreate` is true. Must be called inside a read-write DB handle.
+ */
+export function ensureCodexProjectInDb(
+  db: SqliteRwDb,
+  cwd: string,
+  opts?: { home?: string; platform?: NodeJS.Platform; autoCreate?: boolean; rootsCache?: Array<{ projectId: string; rootNorm: string }> },
+): string | null {
+  const home = opts?.home ?? homeDir();
+  const platform = opts?.platform ?? process.platform;
+  const roots = opts?.rootsCache ?? loadProjectRootIndex(db, platform);
+  const existing = matchProjectRootRows(roots, cwd, platform);
+  if (existing) return existing;
+  if (!opts?.autoCreate) return null;
+
+  const tables = tableSet(db);
+  if (!tables.has("projects") || !tables.has("project_roots")) return null;
+
+  const gitRoot = resolveCodexGitMainRoot(cwd);
+  const createDir = [gitRoot, cwd].find((d) => Boolean(d) && isEligibleCodexProjectDir(d, home, platform));
+  if (!createDir) return null;
+  let canonicalRoot = createDir;
+  try {
+    if (existsSync(createDir)) canonicalRoot = realpathSync(createDir);
+  } catch {
+    // keep createDir
+  }
+  const rootNorm = normalizeCodexProjectPath(canonicalRoot, platform);
+  const idemKey = `memento-project:${rootNorm}`;
+  const hasIdem = tables.has("project_idempotency_keys");
+  if (hasIdem) {
+    const hit = db.prepare("SELECT project_id FROM project_idempotency_keys WHERE key = ? LIMIT 1").get(idemKey);
+    const existingId = typeof hit?.project_id === "string" ? hit.project_id.trim() : "";
+    if (existingId) {
+      roots.push({ projectId: existingId, rootNorm });
+      return existingId;
+    }
+  }
+
+  const nowMs = Date.now();
+  const newId = generateUuidV7(nowMs);
+  const name = basename(canonicalRoot.replace(/[\\/]+$/, "")) || "project";
+  const posRow = db.prepare("SELECT COALESCE(MAX(position), -1) + 1 AS next_pos FROM projects").get();
+  const nextPos = typeof posRow?.next_pos === "number" && Number.isFinite(posRow.next_pos) ? posRow.next_pos : 0;
+
+  db.prepare(
+    "INSERT INTO projects (id, name, metadata, position, created_at_ms, updated_at_ms) VALUES (?, ?, '{}', ?, ?, ?)",
+  ).run(newId, name, nextPos, nowMs, nowMs);
+  db.prepare(
+    "INSERT INTO project_roots (project_id, position, path) VALUES (?, 0, ?)",
+  ).run(newId, canonicalRoot);
+  if (hasIdem) {
+    db.prepare(
+      "INSERT OR IGNORE INTO project_idempotency_keys (key, project_id, created_at_ms) VALUES (?, ?, ?)",
+    ).run(idemKey, newId, nowMs);
+  }
+  roots.push({ projectId: newId, rootNorm });
+  return newId;
+}
+
+/**
+ * Self-heals existing Codex Desktop threads stuck in "最近" (project_id IS NULL) in `state_*.sqlite`:
+ * 1) Binds any unarchived root thread whose `cwd` matches an existing `project_roots` entry.
+ * 2) For Memento-created threads (`originator = 'memento'`) in a valid existing local project folder,
+ *    auto-registers the project in `projects` + `project_roots` and assigns `project_id`.
+ * Read-only pre-check ensures zero DB writes when already clean.
+ */
+export function healCodexThreadProjects(home = homeDir(), platform: NodeJS.Platform = process.platform): number {
+  const codexRoot = codexHomeDir(home);
+  const stateDbPath = findLatestCodexSqlite(codexRoot, "state_");
+  if (!stateDbPath) return 0;
+
+  // Step 1: cheap read-only scan to see whether anything actually needs healing
+  const roDb = openReadOnlySqlite(stateDbPath);
+  if (!roDb) return 0;
+  const candidates: Array<{ id: string; cwd: string; originator: string }> = [];
+  let roRoots: Array<{ projectId: string; rootNorm: string }> = [];
+  try {
+    const tables = tableSet(roDb);
+    if (!tables.has("threads") || !tables.has("projects") || !tables.has("project_roots")) return 0;
+    const tCols = columnSet(roDb, "threads");
+    if (!tCols.has("id") || !tCols.has("cwd") || !tCols.has("project_id")) return 0;
+
+    roRoots = loadProjectRootIndex(roDb, platform);
+    const filters = [
+      "(project_id IS NULL OR project_id = '')",
+      "cwd IS NOT NULL",
+      "cwd <> ''",
+    ];
+    if (tCols.has("archived")) filters.push("archived = 0");
+    if (tCols.has("attached_thread_parent_id")) filters.push("attached_thread_parent_id IS NULL");
+    if (tCols.has("source")) filters.push("source NOT LIKE '{\"subagent\"%'");
+
+    const origExpr = tCols.has("originator") ? "COALESCE(originator, '')" : "''";
+    const rows = roDb
+      .prepare(`SELECT id, cwd, ${origExpr} AS originator FROM threads WHERE ${filters.join(" AND ")}`)
+      .all();
+    for (const r of rows) {
+      const id = typeof r.id === "string" ? r.id.trim() : "";
+      const cwd = typeof r.cwd === "string" ? r.cwd.trim() : "";
+      const originator = typeof r.originator === "string" ? r.originator.trim() : "";
+      if (!id || !cwd) continue;
+      if (matchProjectRootRows(roRoots, cwd, platform)) {
+        candidates.push({ id, cwd, originator });
+      } else if (originator === "memento") {
+        const gitRoot = resolveCodexGitMainRoot(cwd);
+        const eligible = [gitRoot, cwd].some((d) => Boolean(d) && isEligibleCodexProjectDir(d, home, platform));
+        if (eligible) candidates.push({ id, cwd, originator });
+      }
+    }
+  } catch (err) {
+    logDaemonDiagIfUnexpected("codex-sqlite.healProjects.scan", err, { stateDbPath });
+    return 0;
+  } finally {
+    roDb.close();
+  }
+
+  if (!candidates.length) return 0;
+
+  // Step 2: apply bindings atomically inside BEGIN IMMEDIATE transaction
+  const rwDb = openReadWriteSqlite(stateDbPath);
+  if (!rwDb) return 0;
+  let healed = 0;
+  try {
+    rwDb.exec("BEGIN IMMEDIATE");
+    try {
+      const rootsCache = loadProjectRootIndex(rwDb, platform);
+      const updateStmt = rwDb.prepare(
+        "UPDATE threads SET project_id = ? WHERE id = ? AND (project_id IS NULL OR project_id = '')",
+      );
+      for (const item of candidates) {
+        const projectId = ensureCodexProjectInDb(rwDb, item.cwd, {
+          home,
+          platform,
+          autoCreate: item.originator === "memento",
+          rootsCache,
+        });
+        if (!projectId) continue;
+        const res = updateStmt.run(projectId, item.id);
+        if ((res?.changes ?? 0) > 0) healed++;
+      }
+      rwDb.exec("COMMIT");
+    } catch (txErr) {
+      try {
+        rwDb.exec("ROLLBACK");
+      } catch {
+        // ignore rollback error
+      }
+      throw txErr;
+    }
+  } catch (err) {
+    logDaemonDiagIfUnexpected("codex-sqlite.healProjects.write", err, { stateDbPath });
+    return 0;
+  } finally {
+    rwDb.close();
+  }
+  return healed;
 }

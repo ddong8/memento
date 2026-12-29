@@ -4,7 +4,7 @@ import { basename, dirname, join } from "node:path";
 
 import { findKiroDb, findOpenCodeDb } from "./acp-sync.js";
 import { healAllAntigravitySessions } from "./antigravity.js";
-import { codexHomeDir, findLatestCodexSqlite } from "./codex-sqlite.js";
+import { codexHomeDir, findLatestCodexSqlite, healCodexThreadProjects } from "./codex-sqlite.js";
 import { homeDir, type CollectorConfig } from "./config.js";
 import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import type { DiscoveredTool } from "./discovery.js";
@@ -24,7 +24,7 @@ import {
 import { cleanLines, extractSliceTitle as extractSliceTitleImpl, userTexts } from "./watcher/jsonl-lines.js";
 import { isAgentInternalPath, sessionMetadata } from "./watcher/metadata.js";
 import { NativeTitleSyncer } from "./watcher/native-titles-sync.js";
-import { antigravityDbSignature, nativeTitleStoreSignature, WatcherStateStore } from "./watcher/state-store.js";
+import { antigravityDbSignature, nativeTitleStoreSignature, sqliteFileSignature, WatcherStateStore } from "./watcher/state-store.js";
 import { reconcileLogOffsets, syncJsonlFile, syncSqliteAcpStore, syncWholeFilesBatch, type SyncFilesContext } from "./watcher/sync-files.js";
 import {
   isWatchedFile as isWatchedFileImpl,
@@ -84,6 +84,7 @@ export class FileWatcher {
   private readonly sqliteDbSignatures = new Map<string, string>();
   private readonly sqliteDebounce = new Map<string, NodeJS.Timeout>();
   private lastAntigravityHealSig = "";
+  private lastCodexProjectHealSig = "";
   private readonly watchLimitWarned = new Set<string>();
   private readonly degradedDirs = new Set<string>();
   private toolsSnapshot: Record<string, DiscoveredTool> = {};
@@ -174,6 +175,7 @@ export class FileWatcher {
     this.ensureNativeTitleWatchers();
     void this.syncNativeTitles().catch(() => {});
     this.maybeHealAntigravity();
+    this.maybeHealCodexProjects();
     // Catch anything missed while offline or during a watcher hiccup, plus newly created tool dirs.
     this.rescan = setInterval(() => this.rescanNow(), RESCAN_MS);
     this.rescan.unref?.();
@@ -198,6 +200,7 @@ export class FileWatcher {
     this.ensureNativeTitleWatchers();
     this.nativeTitleSyncer.syncIfChanged();
     this.maybeHealAntigravity();
+    this.maybeHealCodexProjects();
     void this.uploadQueue.pruneMissingAsync();
   }
 
@@ -208,12 +211,14 @@ export class FileWatcher {
     this.scannedByDir.clear();
     this.sqliteDbSignatures.clear();
     this.lastAntigravityHealSig = "";
+    this.lastCodexProjectHealSig = "";
     this.uploadQueue.clearAllFailures();
     await this.state.saveOffsets(true);
     this.log("Resync: re-uploading all watched files");
     for (const [dir, toolId] of this.targets) this.scheduleScan(dir, toolId);
     for (const [dbPath, toolId] of this.sqliteTargets) void this.syncSqliteAcp(toolId, dbPath, { force: true });
     this.maybeHealAntigravity(true);
+    this.maybeHealCodexProjects(true);
   }
 
   /**
@@ -294,6 +299,27 @@ export class FileWatcher {
       .catch(() => {
         this.lastAntigravityHealSig = "";
       });
+    return true;
+  }
+
+  /** Binds ungrouped Codex threads (`project_id IS NULL`) to their matching project in `state_*.sqlite`. */
+  maybeHealCodexProjects(force = false): boolean {
+    if (this.disposed) return false;
+    const stateDb = findLatestCodexSqlite(codexHomeDir(this.home), "state_");
+    if (!stateDb) return false;
+    const sig = sqliteFileSignature(stateDb);
+    if (!sig) return false;
+    if (!force && sig === this.lastCodexProjectHealSig) return false;
+    this.lastCodexProjectHealSig = sig;
+    try {
+      const healed = healCodexThreadProjects(this.home);
+      if (healed > 0) {
+        this.lastCodexProjectHealSig = sqliteFileSignature(stateDb);
+        this.log(`Bound ${healed} ungrouped Codex thread(s) to their matching projects`);
+      }
+    } catch {
+      this.lastCodexProjectHealSig = "";
+    }
     return true;
   }
 

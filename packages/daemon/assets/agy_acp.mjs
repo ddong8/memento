@@ -870,6 +870,21 @@ function detectStandaloneAgyTimeoutBanner(text) {
   if (!AGY_STREAM_TIMEOUT_RE.test(normalized)) return void 0;
   return normalized;
 }
+var AGY_MODEL_CATALOG_UNAVAILABLE_PREFIX = "AGY_MODEL_CATALOG_UNAVAILABLE:";
+var STANDALONE_AGY_CATALOG_HEAD_RE = /^(?:failed\s+to\s+construct\s+executor:\s*unknown\s+model\s+key\b|unknown\s+model\s+key\s+MODEL_[A-Z0-9_]+\b|agent\s+executor\s+error:[^\n]{0,120}\bunknown\s+model\s+key\b|failed\s+to\s+get\s+model\s+config:)/i;
+var CATALOG_TAIL_LINE_RE = /^(?:unknown\s+model\s+key\b|model\s+not\s+found\b|failed\s+to\s+get\s+load\s+code\s+assist\s+response\b|caused\s+by:|error:|AGY_ERROR:)/i;
+function detectStandaloneAgyModelCatalogBanner(text) {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 500) return void 0;
+  const lines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length || lines.length > 3) return void 0;
+  const headBody = stripAgyQuotaBannerPrefix(lines[0]);
+  if (!STANDALONE_AGY_CATALOG_HEAD_RE.test(headBody)) return void 0;
+  for (let i = 1; i < lines.length; i++) {
+    if (!CATALOG_TAIL_LINE_RE.test(lines[i])) return void 0;
+  }
+  return stripAgyQuotaBannerPrefix(lines.join(" ")).trim();
+}
 var STREAM_PREAMBLE = "The following is a <SYSTEM_MESSAGE> not actually sent by the user.";
 var STREAM_OPEN_TAG = "<SYSTEM_MESSAGE>";
 var STREAM_CLOSE_TAG = "</SYSTEM_MESSAGE>";
@@ -2293,6 +2308,11 @@ async function configureAcpModel(opts) {
     } catch (e) {
       const m = e instanceof Error ? e.message : String(e);
       if (/unknown model|not recognized|invalid model/i.test(m)) {
+        if (availableModels.length === 0) {
+          return {
+            error: `${AGY_MODEL_CATALOG_UNAVAILABLE_PREFIX} Antigravity 启动时未能从云端加载可用模型目录（availableModels=0，多为网络或代理短暂抖动），无法设置模型 ${requestedModel}（${m}）`
+          };
+        }
         return { error: `invalid model selection (--model "${requestedModel}"): ${m}` };
       }
       return { error: `Error setting model ${resolved.modelId}: ${m}` };
@@ -3142,6 +3162,11 @@ function sendPrompt(text, isSteer = false, displayText) {
     const standaloneTimeout = detectStandaloneAgyTimeoutBanner(currentTurnText) || (resErr ? detectStandaloneAgyTimeoutBanner(resErr) : void 0);
     if (standaloneTimeout) {
       fail(standaloneTimeout, 1);
+      return;
+    }
+    const standaloneCatalogErr = detectStandaloneAgyModelCatalogBanner(currentTurnText) || (resErr ? detectStandaloneAgyModelCatalogBanner(resErr) : void 0);
+    if (standaloneCatalogErr) {
+      fail(`${AGY_MODEL_CATALOG_UNAVAILABLE_PREFIX} ${standaloneCatalogErr}`, 1);
       return;
     }
     pollParentTranscript();

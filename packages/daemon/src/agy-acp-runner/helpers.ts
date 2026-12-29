@@ -523,6 +523,43 @@ export function detectStandaloneAgyTimeoutBanner(text: string): string | undefin
   return normalized;
 }
 
+export const AGY_MODEL_CATALOG_UNAVAILABLE_PREFIX = "AGY_MODEL_CATALOG_UNAVAILABLE:";
+
+const STANDALONE_AGY_CATALOG_HEAD_RE =
+  /^(?:failed\s+to\s+construct\s+executor:\s*unknown\s+model\s+key\b|unknown\s+model\s+key\s+MODEL_[A-Z0-9_]+\b|agent\s+executor\s+error:[^\n]{0,120}\bunknown\s+model\s+key\b|failed\s+to\s+get\s+model\s+config:)/i;
+const CATALOG_TAIL_LINE_RE =
+  /^(?:unknown\s+model\s+key\b|model\s+not\s+found\b|failed\s+to\s+get\s+load\s+code\s+assist\s+response\b|caused\s+by:|error:|AGY_ERROR:)/i;
+
+/**
+ * Detects when `agy acp` fails to fetch Google's cloud model catalog at startup (`loadCodeAssist` EOF/timeout)
+ * and emits an unambiguous standalone executor-init failure banner as assistant text
+ * (e.g. `⚠ failed to construct executor: unknown model key MODEL_PLACEHOLDER_M535: model not found`)
+ * while exiting 0. Returns the normalized single-line error or undefined; never false-positives on normal prose.
+ */
+export function detectStandaloneAgyModelCatalogBanner(text: string): string | undefined {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 500) return undefined;
+  const lines = trimmed
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (!lines.length || lines.length > 3) return undefined;
+  const headBody = stripAgyQuotaBannerPrefix(lines[0]!);
+  if (!STANDALONE_AGY_CATALOG_HEAD_RE.test(headBody)) return undefined;
+  for (let i = 1; i < lines.length; i++) {
+    if (!CATALOG_TAIL_LINE_RE.test(lines[i]!)) return undefined;
+  }
+  return stripAgyQuotaBannerPrefix(lines.join(" ")).trim();
+}
+
+const AGY_MODEL_CATALOG_ERROR_RE =
+  /AGY_MODEL_CATALOG_UNAVAILABLE:|failed\s+to\s+construct\s+executor:\s*unknown\s+model\s+key\b|unknown\s+model\s+key\s+MODEL_[A-Z0-9_]+\s*:\s*model\s+not\s+found|failed\s+to\s+get\s+model\s+config:\s*failed\s+to\s+get\s+load\s+code\s+assist/i;
+
+/** Whether an Antigravity CLI/ACP error indicates the cloud model catalog failed to load transiently at startup. */
+export function isAgyModelCatalogUnavailableError(text: string): boolean {
+  return AGY_MODEL_CATALOG_ERROR_RE.test(text);
+}
+
 const STREAM_PREAMBLE = "The following is a <SYSTEM_MESSAGE> not actually sent by the user.";
 const STREAM_OPEN_TAG = "<SYSTEM_MESSAGE>";
 const STREAM_CLOSE_TAG = "</SYSTEM_MESSAGE>";

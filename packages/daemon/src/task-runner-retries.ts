@@ -20,6 +20,7 @@ import {
   isAppAuthRejection,
   type AntigravityAppDataDir,
 } from "./antigravity.js";
+import { isAgyModelCatalogUnavailableError } from "./agy-acp-runner/helpers.js";
 import { agyQuotaMessage, listAgyModels, nextAgyModel, noteDefaultModel, noteQuotaExhausted, quotaResetMs } from "./agy-models.js";
 import { ensureProjectBlueprint, findGitRoot } from "./blueprint-auto.js";
 import {
@@ -183,6 +184,33 @@ export interface RetryContext {
   agyRun: (o: Omit<Parameters<typeof antigravityArgs>[0], "official">) => { args: string[]; parser: AgentStreamParser };
   resetAgyAcpAppDataDir: () => void;
   run: (spec: Omit<RunSpec, "exe" | "cwd" | "env">) => Promise<number>;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const DEFAULT_AGY_CATALOG_RETRY_DELAYS_MS = [2_000, 5_000, 10_000] as const;
+
+export function parseAgyCatalogRetryDelaysMs(env: NodeJS.ProcessEnv = process.env): number[] {
+  const raw = env.MEMENTO_AGY_CATALOG_RETRY_DELAYS_MS?.trim();
+  if (!raw) return [...DEFAULT_AGY_CATALOG_RETRY_DELAYS_MS];
+  const parsed = raw
+    .split(",")
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isFinite(n) && n >= 0 && n <= 60_000);
+  return parsed.length ? parsed : [...DEFAULT_AGY_CATALOG_RETRY_DELAYS_MS];
+}
+
+async function waitRetryDelay(ms: number, isCancelled: () => boolean, sleepFn?: (ms: number) => Promise<void>): Promise<void> {
+  if (ms <= 0 || isCancelled()) return;
+  if (sleepFn) {
+    await sleepFn(ms);
+    return;
+  }
+  const deadline = Date.now() + ms;
+  while (!isCancelled()) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    await new Promise<void>((r) => setTimeout(r, Math.min(remaining, 250)));
+  }
 }
 
 /** Runs all self-healing recovery retries (CSRF fallback, quota model switches, 503 downgrade, Codex lock fork, missing session reset). */
@@ -218,6 +246,32 @@ export async function runAgentRecoveryRetries(state: RetryState, ctx: RetryConte
       state.parser = first.parser;
       state.agyModel = state.model;
       state.exitCode = await ctx.run({ args: first.args, parser: state.parser, stdinPrompt: ctx.stdinPrompt, consoleEncoding: ctx.consoleEncoding });
+    }
+  }
+
+  // Retry 0.25: Antigravity CLI failed to load Google's cloud model catalog at startup (transient proxy /
+  // network blip -> availableModels=[], Unknown model ID, or "failed to construct executor: unknown model
+  // key MODEL_PLACEHOLDER_..."). Back off and retry while PRESERVING the user's requested model instead of
+  // falsely downgrading to the CLI default.
+  if (state.exitCode !== 0 && state.officialAgy && !ctx.isCancelled() && isAgyModelCatalogUnavailableError(lastErrors())) {
+    const delays = parseAgyCatalogRetryDelaysMs(state.env);
+    const preservedModel = state.agyModel || state.model;
+    for (let i = 0; i < delays.length && state.exitCode !== 0 && !ctx.isCancelled() && isAgyModelCatalogUnavailableError(lastErrors()); i++) {
+      const delayMs = delays[i]!;
+      const delayLabel = delayMs >= 1000 ? `${Math.round(delayMs / 100) / 10}s` : `${delayMs}ms`;
+      ctx.notice(
+        `\n⚡ [云端目录重试] Antigravity 启动拉取模型目录失败（网络或代理短暂波动），等待 ${delayLabel} 后保留原模型${preservedModel ? `（${preservedModel}）` : ""}第 ${i + 1}/${delays.length} 次重试...\n\n`,
+      );
+      await waitRetryDelay(delayMs, ctx.isCancelled, ctx.sleep);
+      if (ctx.isCancelled()) break;
+      state.agyModel = preservedModel;
+      state.exitCode = await runAgy({
+        sessionId: ctx.sessionId,
+        model: preservedModel,
+        effort: ctx.effort,
+        timeoutSeconds: ctx.timeoutSeconds,
+        prompt: state.prompt,
+      });
     }
   }
 
@@ -372,8 +426,17 @@ export async function runAgentRecoveryRetries(state: RetryState, ctx: RetryConte
     }
   }
 
-  // Retry 0.6: Google's CLI doesn't know the model (memento's tier names, or one it dropped): its default
-  if (state.exitCode !== 0 && state.officialAgy && state.model && !ctx.isCancelled() && /invalid model selection|not recognized as a known model|unknown model id/i.test(errScan())) {
+  // Retry 0.6: Google's CLI genuinely doesn't recognize the model ID (catalog WAS loaded, e.g. memento's legacy
+  // tier alias or a model retired by Google): fall back to its default. Never downgrade when the failure was a
+  // transient cloud model-catalog load outage (handled above by Retry 0.25 with original model preserved).
+  if (
+    state.exitCode !== 0 &&
+    state.officialAgy &&
+    state.model &&
+    !ctx.isCancelled() &&
+    !isAgyModelCatalogUnavailableError(lastErrors()) &&
+    /invalid model selection|not recognized as a known model|unknown model id/i.test(lastErrors())
+  ) {
     ctx.notice(`\n⚡ [模型自适应] agy 不认识模型 ${state.model}，已改用它的默认模型重试...\n\n`);
     state.agyModel = "";
     state.exitCode = await runAgy({ sessionId: ctx.sessionId, effort: ctx.effort, timeoutSeconds: ctx.timeoutSeconds, prompt: state.prompt });
@@ -579,7 +642,13 @@ export function evaluateTaskOutcome(input: TaskOutcomeInput): TaskOutcome {
       ? undefined
       : // The last run's: a model that ran out before another one went on doesn't count
         (usageLimitMessage(lastErrors) ?? (isAntigravity && exitCode !== 0 ? agyQuotaMessage(lastErrors) : undefined));
-  const effectiveExitCode = (sessionFailedFinal || usageLimit) && exitCode === 0 ? 1 : exitCode;
+  const catalogBannerFailed =
+    isAntigravity &&
+    exitCode === 0 &&
+    Boolean(fullOut) &&
+    fullOut.length <= 500 &&
+    isAgyModelCatalogUnavailableError(fullOut);
+  const effectiveExitCode = (sessionFailedFinal || usageLimit || catalogBannerFailed) && exitCode === 0 ? 1 : exitCode;
 
   return {
     fullOut,

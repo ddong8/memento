@@ -20,9 +20,11 @@ import { AskQuestionBridge } from "./ask-question-bridge.js";
 import { BackgroundTaskTracker } from "./background-tracker.js";
 import {
   acpToolDetail,
+  AGY_MODEL_CATALOG_UNAVAILABLE_PREFIX,
   AgyConversationStateReader,
   buildAgyAcpFlags,
   clip,
+  detectStandaloneAgyModelCatalogBanner,
   detectStandaloneAgyQuotaBanner,
   detectStandaloneAgyTimeoutBanner,
   extractAcpToolOutput,
@@ -802,6 +804,13 @@ function sendPrompt(text: string, isSteer = false, displayText?: string): void {
         detectStandaloneAgyTimeoutBanner(currentTurnText) || (resErr ? detectStandaloneAgyTimeoutBanner(resErr) : undefined);
       if (standaloneTimeout) {
         fail(standaloneTimeout, 1);
+        return;
+      }
+      const standaloneCatalogErr =
+        detectStandaloneAgyModelCatalogBanner(currentTurnText) ||
+        (resErr ? detectStandaloneAgyModelCatalogBanner(resErr) : undefined);
+      if (standaloneCatalogErr) {
+        fail(`${AGY_MODEL_CATALOG_UNAVAILABLE_PREFIX} ${standaloneCatalogErr}`, 1);
         return;
       }
       // Pull any transcript entries written just before end_turn (e.g. background task / subagent launch)

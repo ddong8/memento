@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `60f63bb4` · Updated: `2026-12-29`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `3312dbbd` · Updated: `2026-12-29`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,11 +13,11 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 49 组 API 路由 / 431 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 481 个测试文件
+- 规模 (Scale): 9 个子系统 · 49 组 API 路由 / 431 个接口 · 39 个前端页面 · 47 个数据模型 · 100 个服务模块 · 482 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `48eb36d7` (2026-12-29): fix(web): 严格限制微软在线预览仅限公开外网文档，杜绝本机路径与媒体票据外泄 (v1.0.285)
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-OFFICE-ONLINE-NO-LOCAL-LEAK`, `R-PUBLIC-REPO-CLEAN`
+- 最近改动 (Latest): `2daeea81` (2026-12-29): fix(auth,web,mobile): 优化微信登录轮询限流与退避节奏、补齐手机端校验参数及回调验签诊断 (v1.0.286)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-STANDALONE-PHONE-QR`, `R-ALL-TYPESCRIPT`, `R-OFFICE-ONLINE-NO-LOCAL-LEAK`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -773,7 +773,7 @@ flowchart TD
 | :--- | :--- | :--- | :--- |
 | apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 164 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
 | packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 138 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 114 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 115 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 24 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server-modular-20261228.test.ts`, `embedded-server.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 14 | `capstone-infra-release-20261225.test.ts`, `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts` |
 | apps/web/e2e (vitest / jest) | [`apps/web/e2e`](apps/web/e2e) | 9 | `ask-streaming-virtualization.spec.ts`, `auth-lifecycle.spec.ts`, `embedded-lifecycle.spec.ts`, `memory-and-quota.spec.ts`, `mobile-viewport-overflow.spec.ts` |
@@ -784,16 +784,16 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (21 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (20 commits)
 - [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (7 commits)
 - [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (7 commits)
 - [`apps/mobile/src/app/index.tsx`](apps/mobile/src/app/index.tsx) (6 commits)
 - [`apps/mobile/test/injected-helpers.test.ts`](apps/mobile/test/injected-helpers.test.ts) (5 commits)
 - [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (5 commits)
+- [`packages/server/src/routes/auth.ts`](packages/server/src/routes/auth.ts) (5 commits)
 - [`packages/server/src/routes/profile.ts`](packages/server/src/routes/profile.ts) (5 commits)
 - [`.github/workflows/desktop-release.yml`](.github/workflows/desktop-release.yml) (4 commits)
-- [`apps/mobile/src/lib/session.tsx`](apps/mobile/src/lib/session.tsx) (4 commits)
-- [`apps/mobile/test/webview-bridge.test.ts`](apps/mobile/test/webview-bridge.test.ts) (4 commits)
+- [`apps/mobile/src/app/login.tsx`](apps/mobile/src/app/login.tsx) (4 commits)
 
 ## 8. Development & Verification Commands
 
@@ -816,12 +816,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `2daeea81` (2026-12-29): fix(auth,web,mobile): 优化微信登录轮询限流与退避节奏、补齐手机端校验参数及回调验签诊断 (v1.0.286)
 - `48eb36d7` (2026-12-29): fix(web): 严格限制微软在线预览仅限公开外网文档，杜绝本机路径与媒体票据外泄 (v1.0.285)
 - `aa39e6a9` (2026-12-29): chore(k8s): bump filmkit image to v6.2.1
 - `42f60f73` (2026-12-29): chore(filmkit): upgrade to v6.2.0 with Prometheus scrape, monitoring NetworkPolicy & daily PG backup CronJob
 - `ac33a552` (2026-12-29): fix(daemon): 自动匹配并创建 Codex 项目归属及历史会话归位自愈 (v1.0.284)
 - `77342ba5` (2026-12-29): feat(daemon,core,web): 完成 Codex app-server v2 全量协议适配、压缩会话同步与原生原地压缩 (v1.0.283)
-- `e050bb1f` (2026-12-29): chore(filmkit): upgrade to v6.1.0 with PostgreSQL backend, 2 replicas and least-privilege NetworkPolicy
 
 ## 10. Key Environment Variables & Configuration
 
@@ -844,8 +844,8 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `2daeea81` fix(auth,web,mobile): 优化微信登录轮询限流与退避节奏、补齐手机端校验参数及回调验签诊断 (v1.0.286) → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-STANDALONE-PHONE-QR`, `R-ALL-TYPESCRIPT`
 - `48eb36d7` fix(web): 严格限制微软在线预览仅限公开外网文档，杜绝本机路径与媒体票据外泄 (v1.0.285) → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-OFFICE-ONLINE-NO-LOCAL-LEAK`
-- `42f60f73` chore(filmkit): upgrade to v6.2.0 with Prometheus scrape, monitoring NetworkPoli → `R-PUBLIC-REPO-CLEAN`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

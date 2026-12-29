@@ -1,5 +1,6 @@
 // ACP session open/resume handshake and model/effort negotiation for Antigravity ACP runner.
 import {
+  AGY_MODEL_CATALOG_UNAVAILABLE_PREFIX,
   isObj,
   normalizeAcpEffort,
   resolveAcpModel,
@@ -99,7 +100,7 @@ export async function configureAcpModel(opts: {
   startupTimeoutMs: number;
 }): Promise<{ activeModel?: string; error?: string }> {
   const { request, sessionId, sessionRes, requestedModel, requestedEffort, startupTimeoutMs } = opts;
-  const modelsObj = isObj(sessionRes.models) ? sessionRes.models : {};
+  const modelsObj: Json = isObj(sessionRes.models) ? sessionRes.models : {};
   const availableModels: AcpModelOption[] = (Array.isArray(modelsObj.availableModels) ? modelsObj.availableModels : [])
     .filter(isObj)
     .map((m) => ({ modelId: str(m.modelId), name: str(m.name) || undefined }))
@@ -121,6 +122,11 @@ export async function configureAcpModel(opts: {
     } catch (e) {
       const m = e instanceof Error ? e.message : String(e);
       if (/unknown model|not recognized|invalid model/i.test(m)) {
+        if (availableModels.length === 0) {
+          return {
+            error: `${AGY_MODEL_CATALOG_UNAVAILABLE_PREFIX} Antigravity 启动时未能从云端加载可用模型目录（availableModels=0，多为网络或代理短暂抖动），无法设置模型 ${requestedModel}（${m}）`,
+          };
+        }
         return { error: `invalid model selection (--model "${requestedModel}"): ${m}` };
       }
       return { error: `Error setting model ${resolved.modelId}: ${m}` };

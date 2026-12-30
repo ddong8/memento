@@ -2794,3 +2794,257 @@ describe("RemoteDesktopViewer V4 Clarity UI: 2K/4K Labels, Live Metrics, Codec S
     expect(container.textContent).not.toMatch(/[\u4e00-\u9fff]/);
   });
 });
+
+describe("RemoteDesktopViewer Mobile Touchscreen Polish (Portrait 1:1 Trackpad, Direct Long-Press Right-Click, Ripple, Anti-Zoom & Scroll)", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    __resetMobileOverlayForTest();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    act(() => root.unmount());
+    container.remove();
+    vi.restoreAllMocks();
+    __resetMobileOverlayForTest();
+  });
+
+  function mockTouchStage(
+    video: HTMLVideoElement,
+    rect = { left: 0, top: 0, width: 390, height: 844 },
+    videoSize = { width: 1920, height: 1080 },
+  ) {
+    Object.defineProperty(video, "clientWidth", { configurable: true, value: rect.width });
+    Object.defineProperty(video, "clientHeight", { configurable: true, value: rect.height });
+    Object.defineProperty(video, "videoWidth", { configurable: true, value: videoSize.width });
+    Object.defineProperty(video, "videoHeight", { configurable: true, value: videoSize.height });
+    vi.spyOn(video, "getBoundingClientRect").mockReturnValue({
+      x: rect.left,
+      y: rect.top,
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+      right: rect.left + rect.width,
+      bottom: rect.top + rect.height,
+      toJSON: () => ({}),
+    } as DOMRect);
+  }
+
+  function dispatchTouch(
+    el: HTMLElement,
+    type: "touchstart" | "touchmove" | "touchend" | "touchcancel",
+    touches: Array<{ clientX: number; clientY: number }>,
+  ) {
+    const evt = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(evt, "touches", { configurable: true, value: touches });
+    Object.defineProperty(evt, "changedTouches", { configurable: true, value: touches });
+    el.dispatchEvent(evt);
+  }
+
+  async function mountMobileViewer() {
+    mockStatusResponse({
+      device_id: "mac-touch",
+      device_name: "Studio Mac (Darwin)",
+      online: true,
+      supported: true,
+      platform: "darwin",
+      displays: [
+        { id: "d1", label: "Display 1", width: 1920, height: 1080, x: 0, y: 0, scaleFactor: 2, primary: true },
+      ],
+      permissions: { screenRecording: "granted", accessibility: true, inputSupported: true },
+      ice_servers: [],
+      has_turn: false,
+    });
+
+    let fake: ReturnType<typeof createFakeClient> | null = null;
+    await act(async () => {
+      root.render(
+        <RemoteDesktopViewer
+          deviceId="mac-touch"
+          initialTouchMode={true}
+          clientFactory={(opts) => {
+            fake = createFakeClient(opts, {
+              telemetry: {
+                rttMs: 16,
+                fps: 60,
+                bitrateKbps: 5400,
+                codec: "VP9",
+                connectionType: "p2p",
+                width: 1920,
+                height: 1080,
+              },
+            });
+            return fake.client;
+          }}
+        />,
+      );
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const stage = container.querySelector('[data-testid="rd-video-stage"]') as HTMLDivElement;
+    const video = container.querySelector('[data-testid="rd-video"]') as HTMLVideoElement;
+    mockTouchStage(video);
+    return { fake: fake!, stage, video };
+  }
+
+  it("normalizes portrait trackpad X/Y speed against painted video sub-rect (1:1 physical feel) and releases stuck drag on touchcancel", async () => {
+    vi.useFakeTimers();
+    const { fake, stage } = await mountMobileViewer();
+
+    // 390x844 portrait container showing 16:9 video -> painted sub-rect is 390 x 219.375
+    // Drag +10px right and +10px down -> visual displacement deltaX * 390 should equal deltaY * 219.375!
+    await act(async () => {
+      dispatchTouch(stage, "touchstart", [{ clientX: 150, clientY: 400 }]);
+      dispatchTouch(stage, "touchmove", [{ clientX: 152, clientY: 402 }]);
+      dispatchTouch(stage, "touchend", []);
+    });
+
+    const move = fake.sentInputs.find((m) => m.type === "mouse_move");
+    expect(move).toBeTruthy();
+    if (move && move.type === "mouse_move") {
+      const dxNorm = move.x - 0.5;
+      const dyNorm = move.y - 0.5;
+      expect(dxNorm * 390).toBeCloseTo(dyNorm * (390 * (1080 / 1920)), 3);
+    }
+
+    // Long-press drag in trackpad mode -> touchcancel MUST emit mouse_up so button never sticks
+    fake.sentInputs.length = 0;
+    await act(async () => {
+      dispatchTouch(stage, "touchstart", [{ clientX: 180, clientY: 400 }]);
+      vi.advanceTimersByTime(400);
+    });
+    expect(fake.sentInputs.some((m) => m.type === "mouse_down" && m.button === "left")).toBe(true);
+
+    await act(async () => {
+      dispatchTouch(stage, "touchcancel", []);
+    });
+    expect(fake.sentInputs.some((m) => m.type === "mouse_up" && m.button === "left")).toBe(true);
+  });
+
+  it("supports direct-touch long-press right-click with ripple, exact start-point drag, and 2-finger midpoint right-click", async () => {
+    vi.useFakeTimers();
+    const { fake, stage } = await mountMobileViewer();
+
+    // Switch to direct-touch mode
+    const modeBtn = container.querySelector('[data-testid="rd-touch-mode-btn"]') as HTMLButtonElement;
+    await act(async () => {
+      modeBtn.click();
+    });
+    expect(modeBtn.getAttribute("aria-pressed")).toBe("true");
+
+    // 1) Long-press (420ms) inside painted video (top = (844 - 219.375)/2 = 312.3125, center Y = 422) -> right-click + ripple, no left click on release
+    fake.sentInputs.length = 0;
+    await act(async () => {
+      dispatchTouch(stage, "touchstart", [{ clientX: 195, clientY: 422 }]);
+      vi.advanceTimersByTime(430);
+    });
+    expect(fake.sentInputs.some((m) => m.type === "mouse_down" && m.button === "right")).toBe(true);
+    expect(fake.sentInputs.some((m) => m.type === "mouse_up" && m.button === "right")).toBe(true);
+    const ripple = container.querySelector('[data-testid="rd-touch-ripple"]');
+    expect(ripple).toBeTruthy();
+    expect(ripple!.getAttribute("data-ripple-kind")).toBe("right");
+
+    const countBeforeLift = fake.sentInputs.length;
+    await act(async () => {
+      dispatchTouch(stage, "touchend", []);
+    });
+    expect(fake.sentInputs.length).toBe(countBeforeLift);
+
+    // 2) Direct drag (>8px) emits mouse_down at initial start point (clientX=195 -> x=0.5), NOT at moved point (clientX=273 -> x=0.7)
+    fake.sentInputs.length = 0;
+    await act(async () => {
+      dispatchTouch(stage, "touchstart", [{ clientX: 195, clientY: 422 }]);
+      dispatchTouch(stage, "touchmove", [{ clientX: 273, clientY: 422 }]);
+      dispatchTouch(stage, "touchend", []);
+    });
+    const down = fake.sentInputs.find((m) => m.type === "mouse_down");
+    expect(down).toBeTruthy();
+    if (down && down.type === "mouse_down") {
+      expect(down.x).toBeCloseTo(0.5, 2);
+    }
+
+    // 3) Two-finger tap in direct mode right-clicks at midpoint of the two fingers (midX=97.5 -> x=0.25)
+    fake.sentInputs.length = 0;
+    await act(async () => {
+      dispatchTouch(stage, "touchstart", [
+        { clientX: 77.5, clientY: 422 },
+        { clientX: 117.5, clientY: 422 },
+      ]);
+      dispatchTouch(stage, "touchend", []);
+    });
+    const rDown = fake.sentInputs.find((m) => m.type === "mouse_down" && m.button === "right");
+    expect(rDown).toBeTruthy();
+    if (rDown && rDown.type === "mouse_down") {
+      expect(rDown.x).toBeCloseTo(0.25, 2);
+    }
+  });
+
+  it("requires spatial proximity for double-tap, blocks browser-synthesized post-touch dblclick, locks iOS gestures, uses 16px inputs, and exposes scroll buttons", async () => {
+    const { fake, stage } = await mountMobileViewer();
+
+    // Switch to direct-touch mode
+    const modeBtn = container.querySelector('[data-testid="rd-touch-mode-btn"]') as HTMLButtonElement;
+    await act(async () => {
+      modeBtn.click();
+    });
+
+    // 1) Two rapid taps 120px apart -> two separate left-clicks, ZERO mouse_dblclick
+    fake.sentInputs.length = 0;
+    await act(async () => {
+      dispatchTouch(stage, "touchstart", [{ clientX: 100, clientY: 422 }]);
+      dispatchTouch(stage, "touchend", []);
+      dispatchTouch(stage, "touchstart", [{ clientX: 220, clientY: 422 }]);
+      dispatchTouch(stage, "touchend", []);
+    });
+    expect(fake.sentInputs.filter((m) => m.type === "mouse_dblclick")).toHaveLength(0);
+    expect(fake.sentInputs.filter((m) => m.type === "mouse_down" && m.button === "left")).toHaveLength(2);
+
+    // 2) Two rapid taps at same spot (far from step 1) -> ONE mouse_dblclick, and immediate synthetic dblclick is suppressed
+    fake.sentInputs.length = 0;
+    await act(async () => {
+      dispatchTouch(stage, "touchstart", [{ clientX: 300, clientY: 422 }]);
+      dispatchTouch(stage, "touchend", []);
+      dispatchTouch(stage, "touchstart", [{ clientX: 305, clientY: 424 }]);
+      dispatchTouch(stage, "touchend", []);
+      stage.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, clientX: 305, clientY: 424 }));
+    });
+    expect(fake.sentInputs.filter((m) => m.type === "mouse_dblclick")).toHaveLength(1);
+    const doubleRipple = container.querySelector('[data-testid="rd-touch-ripple"]');
+    expect(doubleRipple?.getAttribute("data-ripple-kind")).toBe("double");
+
+    // 3) iOS Safari gesturestart on stage is prevented so native browser pinch never hijacks 1x-4x canvas zoom
+    const gestureEvt = new Event("gesturestart", { bubbles: true, cancelable: true });
+    stage.dispatchEvent(gestureEvt);
+    expect(gestureEvt.defaultPrevented).toBe(true);
+
+    // 4) IME input stays >= 16px on mobile to prevent iOS Safari/WKWebView focus auto-zoom
+    const kbBtn = container.querySelector('[data-testid="rd-touch-keyboard-btn"]') as HTMLButtonElement;
+    await act(async () => {
+      kbBtn.click();
+    });
+    const imeInput = container.querySelector('[data-testid="rd-ime-input"]') as HTMLInputElement;
+    expect(imeInput.className).toContain("text-[16px]");
+
+    // 5) Touch bar scroll up / scroll down buttons emit mouse_wheel events even while zoomed in
+    fake.sentInputs.length = 0;
+    const scrollUpBtn = container.querySelector('[data-testid="rd-touch-scroll-up"]') as HTMLButtonElement;
+    const scrollDownBtn = container.querySelector('[data-testid="rd-touch-scroll-down"]') as HTMLButtonElement;
+    expect(scrollUpBtn).toBeTruthy();
+    expect(scrollDownBtn).toBeTruthy();
+    await act(async () => {
+      scrollUpBtn.click();
+      scrollDownBtn.click();
+    });
+    const wheels = fake.sentInputs.filter((m) => m.type === "mouse_wheel");
+    expect(wheels).toHaveLength(2);
+    expect(wheels[0]).toMatchObject({ type: "mouse_wheel", deltaY: -240 });
+    expect(wheels[1]).toMatchObject({ type: "mouse_wheel", deltaY: 240 });
+  });
+});

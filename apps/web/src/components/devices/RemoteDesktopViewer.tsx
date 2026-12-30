@@ -42,6 +42,7 @@ import {
   applyTrackpadAcceleration,
   base64ToUint8Array,
   computeAutoFollowPan,
+  computeRenderedVideoSubRect,
   mapPointerToVideoNormalizedRotated,
   mapVideoNormalizedToElementPercent,
   remapCrossOsKeyModifiers,
@@ -233,6 +234,8 @@ interface ViewerCopy {
   zoomQuickToggle: string;
   leftClick: string;
   rightClick: string;
+  scrollUp: string;
+  scrollDown: string;
   keyCopy: string;
   keyPaste: string;
   keyEnter: string;
@@ -385,6 +388,8 @@ const ZH_COPY: ViewerCopy = {
   zoomQuickToggle: "快速缩放",
   leftClick: "左键",
   rightClick: "右键",
+  scrollUp: "上滚",
+  scrollDown: "下滚",
   keyCopy: "复制",
   keyPaste: "粘贴",
   keyEnter: "回车",
@@ -537,6 +542,8 @@ const EN_COPY: ViewerCopy = {
   zoomQuickToggle: "Quick Zoom",
   leftClick: "L-Click",
   rightClick: "R-Click",
+  scrollUp: "Scroll Up",
+  scrollDown: "Scroll Down",
   keyCopy: "Copy",
   keyPaste: "Paste",
   keyEnter: "Enter",
@@ -646,6 +653,13 @@ interface PulledClipboardImageState {
   mime: RemoteDesktopClipboardImageMime;
   dataUrl: string;
   b64: string;
+}
+
+interface TouchRippleState {
+  id: number;
+  x: number;
+  y: number;
+  kind: "left" | "double" | "right";
 }
 
 function computeBytesDigest(bytes: Uint8Array, mime: string): string {
@@ -857,6 +871,7 @@ export function RemoteDesktopViewer({
 
   const [pulledClipboard, setPulledClipboard] = useState<string | null>(null);
   const [pulledClipboardImage, setPulledClipboardImage] = useState<PulledClipboardImageState | null>(null);
+  const [touchRipple, setTouchRipple] = useState<TouchRippleState | null>(null);
   const [toast, setToast] = useState<{ level: "info" | "warn" | "error"; text: string } | null>(null);
   const [isFileDragActive, setIsFileDragActive] = useState(false);
   const [fileTransfer, setFileTransfer] = useState<ActiveFileUiState | null>(null);
@@ -871,6 +886,8 @@ export function RemoteDesktopViewer({
   const virtualCursorRef = useRef<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
   const autoConnectStartedRef = useRef(false);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchRippleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchRippleSeqRef = useRef(0);
   const fileClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const zoomScaleRef = useRef(1);
   const panOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -891,15 +908,24 @@ export function RemoteDesktopViewer({
     mode: "none" | "single" | "pinch";
     startX: number;
     startY: number;
+    startNormX: number;
+    startNormY: number;
+    startInside: boolean;
     lastX: number;
     lastY: number;
     startTime: number;
     moved: boolean;
     dragging: boolean;
+    longPressTriggered: boolean;
     longPressTimer: ReturnType<typeof setTimeout> | null;
     lastTapTime: number;
+    lastTapX: number;
+    lastTapY: number;
+    lastTouchEndAt: number;
     pinchStartDist: number;
     pinchStartScale: number;
+    pinchStartMidX: number;
+    pinchStartMidY: number;
     pinchLastMidX: number;
     pinchLastMidY: number;
     twoFingerMoved: boolean;
@@ -909,15 +935,24 @@ export function RemoteDesktopViewer({
     mode: "none",
     startX: 0,
     startY: 0,
+    startNormX: 0.5,
+    startNormY: 0.5,
+    startInside: false,
     lastX: 0,
     lastY: 0,
     startTime: 0,
     moved: false,
     dragging: false,
+    longPressTriggered: false,
     longPressTimer: null,
     lastTapTime: 0,
+    lastTapX: 0,
+    lastTapY: 0,
+    lastTouchEndAt: 0,
     pinchStartDist: 0,
     pinchStartScale: 1,
+    pinchStartMidX: 0,
+    pinchStartMidY: 0,
     pinchLastMidX: 0,
     pinchLastMidY: 0,
     twoFingerMoved: false,
@@ -961,9 +996,20 @@ export function RemoteDesktopViewer({
     }, 3200);
   }, []);
 
+  const showTouchRipple = useCallback((x: number, y: number, kind: "left" | "double" | "right") => {
+    const id = ++touchRippleSeqRef.current;
+    setTouchRipple({ id, x, y, kind });
+    if (touchRippleTimerRef.current !== null) clearTimeout(touchRippleTimerRef.current);
+    touchRippleTimerRef.current = setTimeout(() => {
+      touchRippleTimerRef.current = null;
+      setTouchRipple((cur) => (cur?.id === id ? null : cur));
+    }, 420);
+  }, []);
+
   useEffect(() => {
     return () => {
       if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
+      if (touchRippleTimerRef.current !== null) clearTimeout(touchRippleTimerRef.current);
       if (fileClearTimerRef.current !== null) clearTimeout(fileClearTimerRef.current);
     };
   }, []);
@@ -1071,6 +1117,7 @@ export function RemoteDesktopViewer({
       setToolbarCollapsed(false);
       setLatchedModifiers(EMPTY_LATCH);
       setIsTrackpadDragging(false);
+      setTouchRipple(null);
       setIsFileDragActive(false);
       setFileTransfer(null);
       setPrivacyScreenEnabled(false);
@@ -1502,6 +1549,24 @@ export function RemoteDesktopViewer({
     return () => stage.removeEventListener("wheel", handleWheel);
   }, [activeDisplayId, connectionState, fitMode, telemetry.height, telemetry.width, viewOnly, virtualLandscape]);
 
+  // Prevent iOS Safari / WKWebView native viewport pinch-zoom gestures from hijacking 1x-4x canvas pinch
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || connectionState !== "connected") return;
+
+    const blockBrowserGesture = (e: Event) => {
+      e.preventDefault();
+    };
+    stage.addEventListener("gesturestart", blockBrowserGesture, { passive: false });
+    stage.addEventListener("gesturechange", blockBrowserGesture, { passive: false });
+    stage.addEventListener("gestureend", blockBrowserGesture, { passive: false });
+    return () => {
+      stage.removeEventListener("gesturestart", blockBrowserGesture);
+      stage.removeEventListener("gesturechange", blockBrowserGesture);
+      stage.removeEventListener("gestureend", blockBrowserGesture);
+    };
+  }, [connectionState]);
+
   // Keyboard pass-through with smart Cross-OS Cmd/Ctrl swap & zero-race pre-paste clipboard sync
   useEffect(() => {
     if (connectionState !== "connected" || viewOnly) return;
@@ -1772,6 +1837,8 @@ export function RemoteDesktopViewer({
   const handleStageDoubleClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
       if (viewOnly || connectionState !== "connected") return;
+      // Ignore browser-synthesized dblclick fired right after a mobile touch double-tap
+      if (Date.now() - touchGestureRef.current.lastTouchEndAt < 650) return;
       const mapped = mapClientPoint(e.clientX, e.clientY);
       if (!mapped.inside) return;
       e.preventDefault();
@@ -1812,6 +1879,8 @@ export function RemoteDesktopViewer({
         g.startTime = Date.now();
         g.moved = false;
         g.dragging = false;
+        g.longPressTriggered = false;
+        g.startInside = false;
 
         if (!viewOnly && touchInputMode === "trackpad") {
           g.longPressTimer = setTimeout(() => {
@@ -1832,6 +1901,9 @@ export function RemoteDesktopViewer({
           }, 380);
         } else if (!viewOnly && touchInputMode === "direct") {
           const mapped = mapClientPoint(t0.clientX, t0.clientY);
+          g.startNormX = mapped.x;
+          g.startNormY = mapped.y;
+          g.startInside = mapped.inside;
           if (mapped.inside) {
             virtualCursorRef.current = { x: mapped.x, y: mapped.y };
             setVirtualCursor({ x: mapped.x, y: mapped.y });
@@ -1841,6 +1913,28 @@ export function RemoteDesktopViewer({
               y: mapped.y,
               displayId: activeDisplayId,
             });
+            g.longPressTimer = setTimeout(() => {
+              g.longPressTimer = null;
+              if (g.mode === "single" && !g.moved && g.startInside) {
+                g.longPressTriggered = true;
+                triggerHaptic("medium");
+                showTouchRipple(g.startNormX, g.startNormY, "right");
+                clientRef.current?.sendInput({
+                  type: "mouse_down",
+                  x: g.startNormX,
+                  y: g.startNormY,
+                  button: "right",
+                  displayId: activeDisplayId,
+                });
+                clientRef.current?.sendInput({
+                  type: "mouse_up",
+                  x: g.startNormX,
+                  y: g.startNormY,
+                  button: "right",
+                  displayId: activeDisplayId,
+                });
+              }
+            }, 420);
           }
         }
       } else if (e.touches.length >= 2) {
@@ -1859,26 +1953,41 @@ export function RemoteDesktopViewer({
           setIsTrackpadDragging(false);
         }
         g.mode = "pinch";
+        g.longPressTriggered = false;
         g.pinchStartDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
         g.pinchStartScale = zoomScaleRef.current;
-        g.pinchLastMidX = (t0.clientX + t1.clientX) / 2;
-        g.pinchLastMidY = (t0.clientY + t1.clientY) / 2;
+        const startMidX = (t0.clientX + t1.clientX) / 2;
+        const startMidY = (t0.clientY + t1.clientY) / 2;
+        g.pinchStartMidX = startMidX;
+        g.pinchStartMidY = startMidY;
+        g.pinchLastMidX = startMidX;
+        g.pinchLastMidY = startMidY;
         g.twoFingerMoved = false;
         g.twoFingerIsZoom = false;
         g.twoFingerStartTime = Date.now();
       }
     },
-    [activeDisplayId, clearLongPressTimer, connectionState, mapClientPoint, touchInputMode, viewOnly],
+    [
+      activeDisplayId,
+      clearLongPressTimer,
+      connectionState,
+      mapClientPoint,
+      showTouchRipple,
+      touchInputMode,
+      viewOnly,
+    ],
   );
 
   const handleStageTouchMove = useCallback(
     (e: ReactTouchEvent<HTMLDivElement>) => {
       if (connectionState !== "connected") return;
       const g = touchGestureRef.current;
-      const stageW = Math.max(240, videoRef.current?.clientWidth || stageRef.current?.clientWidth || 360);
-      const stageH = Math.max(180, videoRef.current?.clientHeight || stageRef.current?.clientHeight || 240);
+      const video = videoRef.current;
+      const stageW = Math.max(240, video?.clientWidth || stageRef.current?.clientWidth || 360);
+      const stageH = Math.max(180, video?.clientHeight || stageRef.current?.clientHeight || 240);
 
       if (g.mode === "single" && e.touches.length === 1) {
+        if (g.longPressTriggered) return;
         const t0 = e.touches[0]!;
         const rawDx = t0.clientX - g.lastX;
         const rawDy = t0.clientY - g.lastY;
@@ -1906,10 +2015,21 @@ export function RemoteDesktopViewer({
 
         if (touchInputMode === "trackpad") {
           const accel = applyTrackpadAcceleration(rotDelta.dx, rotDelta.dy);
+          // Normalize movement against the actual painted video sub-rect so X and Y track 1:1 on tall portrait phones
+          const vw = video?.videoWidth || telemetry.width || stageW;
+          const vh = video?.videoHeight || telemetry.height || stageH;
+          const paintedSub = computeRenderedVideoSubRect(
+            { left: 0, top: 0, width: stageW, height: stageH },
+            vw,
+            vh,
+            fitMode,
+          );
+          const effectiveW = Math.max(120, paintedSub.width || stageW);
+          const effectiveH = Math.max(120, paintedSub.height || stageH);
           // Scale movement inversely with zoom so close-up clicking stays ultra-precise
           const zoomDamping = zoomScaleRef.current > 1.05 ? zoomScaleRef.current : 1;
-          const nextX = Math.max(0, Math.min(1, virtualCursorRef.current.x + accel.dx / (stageW * zoomDamping)));
-          const nextY = Math.max(0, Math.min(1, virtualCursorRef.current.y + accel.dy / (stageH * zoomDamping)));
+          const nextX = Math.max(0, Math.min(1, virtualCursorRef.current.x + accel.dx / (effectiveW * zoomDamping)));
+          const nextY = Math.max(0, Math.min(1, virtualCursorRef.current.y + accel.dy / (effectiveH * zoomDamping)));
           virtualCursorRef.current = { x: nextX, y: nextY };
           setVirtualCursor({ x: nextX, y: nextY });
           clientRef.current?.sendInput({
@@ -1926,10 +2046,11 @@ export function RemoteDesktopViewer({
           if (mapped.inside) {
             if (!g.dragging && g.moved) {
               g.dragging = true;
+              const startPt = g.startInside ? { x: g.startNormX, y: g.startNormY } : mapped;
               clientRef.current?.sendInput({
                 type: "mouse_down",
-                x: mapped.x,
-                y: mapped.y,
+                x: startPt.x,
+                y: startPt.y,
                 button: "left",
                 displayId: activeDisplayId,
               });
@@ -2002,7 +2123,10 @@ export function RemoteDesktopViewer({
       applyAutoFollowForCursor,
       clearLongPressTimer,
       connectionState,
+      fitMode,
       mapClientPoint,
+      telemetry.height,
+      telemetry.width,
       touchInputMode,
       updateZoomPan,
       viewOnly,
@@ -2014,12 +2138,19 @@ export function RemoteDesktopViewer({
     (e: ReactTouchEvent<HTMLDivElement>) => {
       clearLongPressTimer();
       const g = touchGestureRef.current;
+      g.lastTouchEndAt = Date.now();
       if (connectionState !== "connected") {
         g.mode = "none";
+        g.longPressTriggered = false;
         return;
       }
 
       if (g.mode === "single" && e.touches.length === 0) {
+        if (g.longPressTriggered) {
+          g.longPressTriggered = false;
+          g.mode = "none";
+          return;
+        }
         const cur = virtualCursorRef.current;
         if (g.dragging) {
           g.dragging = false;
@@ -2031,7 +2162,7 @@ export function RemoteDesktopViewer({
             button: "left",
             displayId: activeDisplayId,
           });
-        } else if (!g.moved && !viewOnly && Date.now() - g.startTime < 280) {
+        } else if (!g.moved && !viewOnly && Date.now() - g.startTime < 360) {
           const now = Date.now();
           const point =
             touchInputMode === "direct"
@@ -2041,8 +2172,10 @@ export function RemoteDesktopViewer({
           if (point.inside) {
             virtualCursorRef.current = { x: point.x, y: point.y };
             setVirtualCursor({ x: point.x, y: point.y });
-            if (now - g.lastTapTime < 320) {
+            const isSameSpot = Math.hypot(g.startX - g.lastTapX, g.startY - g.lastTapY) <= 36;
+            if (now - g.lastTapTime < 320 && isSameSpot) {
               g.lastTapTime = 0;
+              showTouchRipple(point.x, point.y, "double");
               clientRef.current?.sendInput({
                 type: "mouse_dblclick",
                 x: point.x,
@@ -2052,6 +2185,9 @@ export function RemoteDesktopViewer({
               });
             } else {
               g.lastTapTime = now;
+              g.lastTapX = g.startX;
+              g.lastTapY = g.startY;
+              showTouchRipple(point.x, point.y, "left");
               clientRef.current?.sendInput({
                 type: "mouse_down",
                 x: point.x,
@@ -2072,19 +2208,28 @@ export function RemoteDesktopViewer({
         }
         g.mode = "none";
       } else if (g.mode === "pinch" && e.touches.length === 0) {
-        if (!g.twoFingerMoved && !viewOnly && Date.now() - g.twoFingerStartTime < 280) {
-          const cur = virtualCursorRef.current;
+        if (!g.twoFingerMoved && !viewOnly && Date.now() - g.twoFingerStartTime < 360) {
+          let target = virtualCursorRef.current;
+          if (touchInputMode === "direct") {
+            const mappedMid = mapClientPoint(g.pinchStartMidX, g.pinchStartMidY);
+            if (mappedMid.inside) {
+              target = { x: mappedMid.x, y: mappedMid.y };
+              virtualCursorRef.current = target;
+              setVirtualCursor(target);
+            }
+          }
+          showTouchRipple(target.x, target.y, "right");
           clientRef.current?.sendInput({
             type: "mouse_down",
-            x: cur.x,
-            y: cur.y,
+            x: target.x,
+            y: target.y,
             button: "right",
             displayId: activeDisplayId,
           });
           clientRef.current?.sendInput({
             type: "mouse_up",
-            x: cur.x,
-            y: cur.y,
+            x: target.x,
+            y: target.y,
             button: "right",
             displayId: activeDisplayId,
           });
@@ -2093,8 +2238,36 @@ export function RemoteDesktopViewer({
         g.mode = "none";
       }
     },
-    [activeDisplayId, clearLongPressTimer, connectionState, mapClientPoint, touchInputMode, viewOnly],
+    [
+      activeDisplayId,
+      clearLongPressTimer,
+      connectionState,
+      mapClientPoint,
+      showTouchRipple,
+      touchInputMode,
+      viewOnly,
+    ],
   );
+
+  const handleStageTouchCancel = useCallback(() => {
+    clearLongPressTimer();
+    const g = touchGestureRef.current;
+    g.lastTouchEndAt = Date.now();
+    if (g.dragging) {
+      const cur = virtualCursorRef.current;
+      g.dragging = false;
+      setIsTrackpadDragging(false);
+      clientRef.current?.sendInput({
+        type: "mouse_up",
+        x: cur.x,
+        y: cur.y,
+        button: "left",
+        displayId: activeDisplayId,
+      });
+    }
+    g.longPressTriggered = false;
+    g.mode = "none";
+  }, [activeDisplayId, clearLongPressTimer]);
 
   // Touch bar controls & latched modifier combos
   const toggleModifierLatch = useCallback((mod: keyof LatchedModifiers) => {
@@ -2118,6 +2291,7 @@ export function RemoteDesktopViewer({
       if (viewOnly || !clientRef.current) return;
       triggerHaptic("light");
       const cur = virtualCursorRef.current;
+      showTouchRipple(cur.x, cur.y, button === "right" ? "right" : "left");
       clientRef.current.sendInput({
         type: "mouse_down",
         x: cur.x,
@@ -2130,6 +2304,23 @@ export function RemoteDesktopViewer({
         x: cur.x,
         y: cur.y,
         button,
+        displayId: activeDisplayId,
+      });
+    },
+    [activeDisplayId, showTouchRipple, viewOnly],
+  );
+
+  const sendTouchScroll = useCallback(
+    (deltaY: number) => {
+      if (viewOnly || !clientRef.current) return;
+      triggerHaptic("light");
+      const cur = virtualCursorRef.current;
+      clientRef.current.sendInput({
+        type: "mouse_wheel",
+        x: cur.x,
+        y: cur.y,
+        deltaX: 0,
+        deltaY,
         displayId: activeDisplayId,
       });
     },
@@ -2765,6 +2956,34 @@ export function RemoteDesktopViewer({
     viewportSize.width,
     virtualCursor.x,
     virtualCursor.y,
+    virtualLandscape,
+  ]);
+
+  const ripplePositionPct = useMemo(() => {
+    if (!touchRipple) return null;
+    const boxW = videoMetrics.width || (virtualLandscape ? viewportSize.height : viewportSize.width) || 1920;
+    const boxH = videoMetrics.height || (virtualLandscape ? viewportSize.width : viewportSize.height) || 1080;
+    const vw = videoMetrics.videoWidth || telemetry.width || boxW;
+    const vh = videoMetrics.videoHeight || telemetry.height || boxH;
+    return mapVideoNormalizedToElementPercent(
+      touchRipple.x,
+      touchRipple.y,
+      { left: 0, top: 0, width: boxW, height: boxH },
+      vw,
+      vh,
+      fitMode,
+    );
+  }, [
+    fitMode,
+    telemetry.height,
+    telemetry.width,
+    touchRipple,
+    videoMetrics.height,
+    videoMetrics.videoHeight,
+    videoMetrics.videoWidth,
+    videoMetrics.width,
+    viewportSize.height,
+    viewportSize.width,
     virtualLandscape,
   ]);
 
@@ -4119,7 +4338,7 @@ export function RemoteDesktopViewer({
                   data-testid="rd-fs-search-input"
                   placeholder={copy.fsSearchPlaceholder}
                   onChange={(e) => setFsSearch(e.target.value)}
-                  className="flex-1 min-w-0 bg-transparent text-[12.5px] outline-none"
+                  className="flex-1 min-w-0 bg-transparent text-[16px] sm:text-[12.5px] outline-none"
                   style={{ color: "#F5F5F7" }}
                 />
                 {fsSearch && (
@@ -4285,12 +4504,16 @@ export function RemoteDesktopViewer({
         onTouchStart={handleStageTouchStart}
         onTouchMove={handleStageTouchMove}
         onTouchEnd={handleStageTouchEnd}
-        onTouchCancel={handleStageTouchEnd}
+        onTouchCancel={handleStageTouchCancel}
         className={`relative flex-1 w-full h-full flex items-center justify-center outline-none ${
           fitMode === "actual" ? "overflow-auto" : "overflow-hidden"
         }`}
         style={{
           touchAction: "none",
+          overscrollBehavior: "none",
+          WebkitTouchCallout: "none",
+          WebkitUserSelect: "none",
+          userSelect: "none",
           cursor: viewOnly
             ? "default"
             : touchBarEnabled && touchInputMode === "trackpad"
@@ -4331,6 +4554,42 @@ export function RemoteDesktopViewer({
               imageRendering: fitMode === "actual" ? "crisp-edges" : "auto",
             }}
           />
+
+          {/* Visual touch tap/right-click/double-tap ripple feedback */}
+          {connectionState === "connected" && touchRipple && ripplePositionPct && (
+            <div
+              key={touchRipple.id}
+              aria-hidden="true"
+              data-testid="rd-touch-ripple"
+              data-ripple-kind={touchRipple.kind}
+              className="pointer-events-none absolute z-20"
+              style={{
+                left: `${ripplePositionPct.leftPct.toFixed(3)}%`,
+                top: `${ripplePositionPct.topPct.toFixed(3)}%`,
+                transform: "translate(-50%, -50%)",
+              }}
+            >
+              <div
+                className="w-7 h-7 rounded-full flex items-center justify-center animate-ping"
+                style={{
+                  border: `2px solid ${
+                    touchRipple.kind === "right" ? "var(--aurora-accent)" : "rgba(255, 255, 255, 0.9)"
+                  }`,
+                  backgroundColor:
+                    touchRipple.kind === "right"
+                      ? "var(--aurora-accent-soft)"
+                      : "rgba(255, 255, 255, 0.16)",
+                }}
+              >
+                {touchRipple.kind === "double" && (
+                  <span
+                    className="w-3 h-3 rounded-full"
+                    style={{ border: "1.5px solid rgba(255, 255, 255, 0.95)" }}
+                  />
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Zero-misalignment virtual trackpad cursor indicator */}
           {connectionState === "connected" && touchBarEnabled && touchInputMode === "trackpad" && !viewOnly && (
@@ -4667,7 +4926,10 @@ export function RemoteDesktopViewer({
           style={{
             bottom: virtualLandscape ? 0 : `${keyboardInsetPx}px`,
             paddingLeft: topSafePaddingLeft,
-            paddingRight: topSafePaddingRight,
+            paddingRight:
+              virtualLandscape && keyboardInsetPx > 0
+                ? `calc(${keyboardInsetPx}px + 8px)`
+                : topSafePaddingRight,
             paddingBottom:
               keyboardInsetPx > 0 || virtualLandscape
                 ? "6px"
@@ -4717,7 +4979,7 @@ export function RemoteDesktopViewer({
                       onKeyDown={handleImeKeyDown}
                       autoComplete="off"
                       autoCorrect="off"
-                      className="flex-1 min-w-0 rounded-xl px-3 py-1.5 text-[14px] outline-none"
+                      className="flex-1 min-w-0 rounded-xl px-3 py-1.5 text-[16px] sm:text-[14px] outline-none"
                       style={{
                         backgroundColor: "rgba(255, 255, 255, 0.08)",
                         border: "1px solid rgba(255, 255, 255, 0.16)",
@@ -4771,7 +5033,10 @@ export function RemoteDesktopViewer({
               )}
 
               {/* Main Touch Shortcut Keys Row */}
-              <div className="flex items-center gap-1.5 overflow-x-auto py-0.5">
+              <div
+                className="flex items-center gap-1.5 overflow-x-auto py-0.5"
+                style={{ touchAction: "pan-x" }}
+              >
                 <TouchKeyButton
                   icon="edit"
                   label={copy.touchKeyboard}
@@ -4810,6 +5075,20 @@ export function RemoteDesktopViewer({
                   label={copy.rightClick}
                   disabled={viewOnly}
                   onClick={() => sendVirtualMouseClick("right")}
+                />
+                <TouchKeyButton
+                  icon="chevron_up"
+                  label={copy.scrollUp}
+                  disabled={viewOnly}
+                  testId="rd-touch-scroll-up"
+                  onClick={() => sendTouchScroll(-240)}
+                />
+                <TouchKeyButton
+                  icon="chevron_down"
+                  label={copy.scrollDown}
+                  disabled={viewOnly}
+                  testId="rd-touch-scroll-down"
+                  onClick={() => sendTouchScroll(240)}
                 />
                 <TouchKeyButton
                   label="Esc"

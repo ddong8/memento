@@ -15,6 +15,7 @@ export interface WebCodecsPipelineMetrics {
   decodeMs: number;
   queueSize: number;
   droppedFrames: number;
+  coalescedFrames: number;
   width: number;
   height: number;
   lastFrameId: number;
@@ -39,6 +40,28 @@ const HEVC_PROBE_CODECS = ["hvc1.1.6.L120.90"] as const;
 const DEFAULT_MAX_DECODE_QUEUE = 3;
 const DEFAULT_KEYFRAME_THROTTLE_MS = 500;
 const MAX_SUBMIT_TRACK_ENTRIES = 64;
+
+const WEBGL2_VERTEX_SHADER = `#version 300 es
+out vec2 v_uv;
+void main() {
+  vec2 pos = vec2(
+    (gl_VertexID == 1 || gl_VertexID == 3) ? 1.0 : -1.0,
+    (gl_VertexID >= 2) ? 1.0 : -1.0
+  );
+  v_uv = vec2(pos.x * 0.5 + 0.5, 0.5 - pos.y * 0.5);
+  gl_Position = vec4(pos, 0.0, 1.0);
+}
+`;
+
+const WEBGL2_FRAGMENT_SHADER = `#version 300 es
+precision mediump float;
+uniform sampler2D u_tex;
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  outColor = texture(u_tex, v_uv);
+}
+`;
 
 function nowMs(): number {
   if (typeof performance !== "undefined" && typeof performance.now === "function") {
@@ -288,7 +311,13 @@ export async function probeNativeVideoCapabilities(): Promise<RemoteDesktopNativ
  */
 export class WebCodecsVideoPipeline {
   private readonly canvas: HTMLCanvasElement;
-  private readonly ctx: CanvasRenderingContext2D | null;
+  private gl: WebGL2RenderingContext | null = null;
+  private glProgram: WebGLProgram | null = null;
+  private glTexture: WebGLTexture | null = null;
+  private glContextLost = false;
+  private ctx: CanvasRenderingContext2D | null = null;
+  private readonly onContextLost: (event: Event) => void;
+  private readonly onContextRestored: () => void;
   private readonly onRequestKeyframe?: () => void;
   private readonly onFatalError?: (message: string) => void;
   private readonly onDimensionsChange?: (width: number, height: number) => void;
@@ -318,6 +347,7 @@ export class WebCodecsVideoPipeline {
   private height = 0;
   private lastFrameId = 0;
   private droppedFrames = 0;
+  private coalescedFrames = 0;
   private decodeMs = 0;
   private lastKeyframeRequestAt = -Infinity;
   private readonly renderTimestamps: number[] = [];
@@ -334,10 +364,34 @@ export class WebCodecsVideoPipeline {
       options.keyframeRequestIntervalMs ?? DEFAULT_KEYFRAME_THROTTLE_MS,
     );
 
-    this.ctx =
-      this.canvas.getContext("2d", { alpha: false, desynchronized: true }) ??
-      this.canvas.getContext("2d", { alpha: false }) ??
-      this.canvas.getContext("2d");
+    this.onContextLost = (event: Event) => {
+      if (typeof event.preventDefault === "function") {
+        event.preventDefault();
+      }
+      this.glContextLost = true;
+    };
+    this.onContextRestored = () => {
+      if (this.disposed || this.fatalTriggered) return;
+      this.glContextLost = false;
+      this.disposeGlResources();
+      if (!this.tryInitWebGL2()) {
+        this.gl = null;
+        this.ctx =
+          this.canvas.getContext("2d", { alpha: false }) ??
+          this.canvas.getContext("2d");
+      }
+      this.requestKeyframeThrottled();
+    };
+
+    if (!this.tryInitWebGL2()) {
+      // VSync-locked 2D context fallback (never use desynchronized: true — it breaks CVDisplayLink VSync on macOS)
+      this.ctx =
+        this.canvas.getContext("2d", { alpha: false }) ??
+        this.canvas.getContext("2d");
+    } else if (typeof this.canvas.addEventListener === "function") {
+      this.canvas.addEventListener("webglcontextlost", this.onContextLost, false);
+      this.canvas.addEventListener("webglcontextrestored", this.onContextRestored, false);
+    }
   }
 
   public isDisposed(): boolean {
@@ -359,6 +413,7 @@ export class WebCodecsVideoPipeline {
       decodeMs: Math.round(this.decodeMs * 10) / 10,
       queueSize,
       droppedFrames: this.droppedFrames,
+      coalescedFrames: this.coalescedFrames,
       width: this.width,
       height: this.height,
       lastFrameId: this.lastFrameId,
@@ -373,7 +428,7 @@ export class WebCodecsVideoPipeline {
       this.handleFatalError("WebCodecs VideoDecoder is not available");
       return;
     }
-    if (!this.ctx) {
+    if (!this.gl && !this.ctx) {
       this.handleFatalError("Canvas 2D context is unavailable");
       return;
     }
@@ -641,11 +696,118 @@ export class WebCodecsVideoPipeline {
     this.recordDecodeLatency(frame.timestamp);
 
     if (this.latestFrame) {
+      // Normal VSync phase coalescing when two decoded frames arrive before the same rAF tick.
+      // Do NOT count as droppedFrames (which signals real decoder/network congestion to host ABR).
       this.closeFrameSafely(this.latestFrame);
-      this.droppedFrames += 1;
+      this.coalescedFrames += 1;
     }
     this.latestFrame = frame;
     this.scheduleRender();
+  }
+
+  private tryInitWebGL2(): boolean {
+    try {
+      const candidate = this.canvas.getContext("webgl2", {
+        alpha: false,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        preserveDrawingBuffer: false,
+        powerPreference: "high-performance",
+      }) as WebGL2RenderingContext | null;
+      if (
+        !candidate ||
+        typeof candidate.createShader !== "function" ||
+        typeof candidate.createProgram !== "function" ||
+        typeof candidate.createTexture !== "function" ||
+        typeof candidate.texImage2D !== "function" ||
+        typeof candidate.drawArrays !== "function"
+      ) {
+        return false;
+      }
+
+      const vs = candidate.createShader(candidate.VERTEX_SHADER);
+      const fs = candidate.createShader(candidate.FRAGMENT_SHADER);
+      if (!vs || !fs) return false;
+
+      candidate.shaderSource(vs, WEBGL2_VERTEX_SHADER);
+      candidate.compileShader(vs);
+      if (!candidate.getShaderParameter(vs, candidate.COMPILE_STATUS)) {
+        candidate.deleteShader(vs);
+        candidate.deleteShader(fs);
+        return false;
+      }
+
+      candidate.shaderSource(fs, WEBGL2_FRAGMENT_SHADER);
+      candidate.compileShader(fs);
+      if (!candidate.getShaderParameter(fs, candidate.COMPILE_STATUS)) {
+        candidate.deleteShader(vs);
+        candidate.deleteShader(fs);
+        return false;
+      }
+
+      const program = candidate.createProgram();
+      if (!program) {
+        candidate.deleteShader(vs);
+        candidate.deleteShader(fs);
+        return false;
+      }
+      candidate.attachShader(program, vs);
+      candidate.attachShader(program, fs);
+      candidate.linkProgram(program);
+      candidate.deleteShader(vs);
+      candidate.deleteShader(fs);
+
+      if (!candidate.getProgramParameter(program, candidate.LINK_STATUS)) {
+        candidate.deleteProgram(program);
+        return false;
+      }
+
+      const texture = candidate.createTexture();
+      if (!texture) {
+        candidate.deleteProgram(program);
+        return false;
+      }
+
+      candidate.useProgram(program);
+      candidate.activeTexture(candidate.TEXTURE0);
+      candidate.bindTexture(candidate.TEXTURE_2D, texture);
+      candidate.texParameteri(candidate.TEXTURE_2D, candidate.TEXTURE_WRAP_S, candidate.CLAMP_TO_EDGE);
+      candidate.texParameteri(candidate.TEXTURE_2D, candidate.TEXTURE_WRAP_T, candidate.CLAMP_TO_EDGE);
+      candidate.texParameteri(candidate.TEXTURE_2D, candidate.TEXTURE_MIN_FILTER, candidate.LINEAR);
+      candidate.texParameteri(candidate.TEXTURE_2D, candidate.TEXTURE_MAG_FILTER, candidate.LINEAR);
+      const uTex = candidate.getUniformLocation(program, "u_tex");
+      if (uTex !== null) {
+        candidate.uniform1i(uTex, 0);
+      }
+
+      this.gl = candidate;
+      this.glProgram = program;
+      this.glTexture = texture;
+      this.glContextLost = false;
+      return true;
+    } catch {
+      this.disposeGlResources();
+      this.gl = null;
+      return false;
+    }
+  }
+
+  private disposeGlResources(): void {
+    if (this.gl) {
+      try {
+        if (this.glTexture) {
+          this.gl.deleteTexture(this.glTexture);
+        }
+        if (this.glProgram) {
+          this.gl.deleteProgram(this.glProgram);
+        }
+      } catch {
+        // Ignore GL cleanup errors on lost context
+      }
+    }
+    this.glTexture = null;
+    this.glProgram = null;
   }
 
   private scheduleRender(): void {
@@ -692,7 +854,24 @@ export class WebCodecsVideoPipeline {
         }
       }
 
-      if (this.ctx) {
+      if (this.gl && this.glTexture && this.glProgram) {
+        if (this.glContextLost) {
+          return;
+        }
+        this.gl.viewport(0, 0, this.canvas.width || w, this.canvas.height || h);
+        this.gl.useProgram(this.glProgram);
+        this.gl.activeTexture(this.gl.TEXTURE0);
+        this.gl.bindTexture(this.gl.TEXTURE_2D, this.glTexture);
+        this.gl.texImage2D(
+          this.gl.TEXTURE_2D,
+          0,
+          this.gl.RGBA,
+          this.gl.RGBA,
+          this.gl.UNSIGNED_BYTE,
+          frame as unknown as TexImageSource,
+        );
+        this.gl.drawArrays(this.gl.TRIANGLE_STRIP, 0, 4);
+      } else if (this.ctx) {
         this.ctx.drawImage(frame as unknown as CanvasImageSource, 0, 0);
       }
 
@@ -787,6 +966,12 @@ export class WebCodecsVideoPipeline {
       }
       this.decoder = null;
     }
+    if (typeof this.canvas.removeEventListener === "function") {
+      this.canvas.removeEventListener("webglcontextlost", this.onContextLost, false);
+      this.canvas.removeEventListener("webglcontextrestored", this.onContextRestored, false);
+    }
+    this.disposeGlResources();
+    this.gl = null;
     this.configured = false;
     this.awaitingKeyFrame = true;
     this.activeCodec = null;

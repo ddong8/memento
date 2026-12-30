@@ -280,8 +280,8 @@ describe("RemoteDesktopClient V5 HyperStream Tri-Channel & Native GPU Video", ()
     expect(helloMsgs[0]).toEqual({
       type: "native_video_hello",
       codecs: ["h264"],
-      maxWidth: 2560,
-      maxHeight: 1600,
+      maxWidth: 3840,
+      maxHeight: 2160,
       maxFps: 60,
     });
 

@@ -339,7 +339,16 @@ describe("WebCodecsVideoPipeline", () => {
       onDimensionsChange,
     });
 
-    expect(getContext).toHaveBeenCalledWith("2d", { alpha: false, desynchronized: true });
+    expect(getContext).toHaveBeenCalledWith("webgl2", {
+      alpha: false,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      preserveDrawingBuffer: false,
+      powerPreference: "high-performance",
+    });
+    expect(getContext).toHaveBeenCalledWith("2d", { alpha: false });
+    expect(getContext).not.toHaveBeenCalledWith("2d", { alpha: false, desynchronized: true });
 
     // Pre-IDR delta frame must be dropped and request a keyframe
     pipeline.feedFrame(makeDeltaFrame(1));
@@ -396,7 +405,9 @@ describe("WebCodecsVideoPipeline", () => {
     expect(metrics.width).toBe(1920);
     expect(metrics.height).toBe(1080);
     expect(metrics.lastFrameId).toBe(3);
-    expect(metrics.droppedFrames).toBe(2); // 1 pre-IDR + 1 overwritten before rAF
+    // VSync phase coalescing before rAF MUST NOT inflate droppedFrames (prevents host ABR false bitrate crush!)
+    expect(metrics.droppedFrames).toBe(1); // ONLY the 1 pre-IDR delta drop
+    expect(metrics.coalescedFrames).toBe(1); // 1 frame coalesced before rAF
 
     pipeline.dispose();
     expect(dec.close).toHaveBeenCalledTimes(1);
@@ -527,5 +538,94 @@ describe("WebCodecsVideoPipeline", () => {
     expect(dec.configuredConfigs[1]!.codec).toBe("hvc1.1.6.L120.90");
 
     pipeline.dispose();
+  });
+
+  it("uses zero-copy WebGL2 GPU texture upload when available and cleans up GL resources on dispose", () => {
+    const texImage2D = vi.fn();
+    const drawArrays = vi.fn();
+    const viewport = vi.fn();
+    const deleteTexture = vi.fn();
+    const deleteProgram = vi.fn();
+    const listeners = new Map<string, EventListener>();
+
+    const mockGl = {
+      VERTEX_SHADER: 0x8b31,
+      FRAGMENT_SHADER: 0x8b30,
+      COMPILE_STATUS: 0x8b81,
+      LINK_STATUS: 0x8b82,
+      TEXTURE0: 0x84c0,
+      TEXTURE_2D: 0x0de1,
+      TEXTURE_WRAP_S: 0x2802,
+      TEXTURE_WRAP_T: 0x2803,
+      TEXTURE_MIN_FILTER: 0x2801,
+      TEXTURE_MAG_FILTER: 0x2800,
+      CLAMP_TO_EDGE: 0x812f,
+      LINEAR: 0x2601,
+      RGBA: 0x1908,
+      UNSIGNED_BYTE: 0x1401,
+      TRIANGLE_STRIP: 0x0005,
+      createShader: vi.fn(() => ({})),
+      shaderSource: vi.fn(),
+      compileShader: vi.fn(),
+      getShaderParameter: vi.fn(() => true),
+      deleteShader: vi.fn(),
+      createProgram: vi.fn(() => ({ id: "prog" })),
+      attachShader: vi.fn(),
+      linkProgram: vi.fn(),
+      getProgramParameter: vi.fn(() => true),
+      deleteProgram,
+      createTexture: vi.fn(() => ({ id: "tex" })),
+      deleteTexture,
+      useProgram: vi.fn(),
+      activeTexture: vi.fn(),
+      bindTexture: vi.fn(),
+      texParameteri: vi.fn(),
+      getUniformLocation: vi.fn(() => ({ id: "u_tex" })),
+      uniform1i: vi.fn(),
+      viewport,
+      texImage2D,
+      drawArrays,
+    };
+
+    const getContext = vi.fn((type: string) => (type === "webgl2" ? mockGl : null));
+    const canvas = {
+      width: 0,
+      height: 0,
+      getContext,
+      addEventListener: vi.fn((type: string, cb: EventListener) => listeners.set(type, cb)),
+      removeEventListener: vi.fn((type: string) => listeners.delete(type)),
+    } as unknown as HTMLCanvasElement;
+
+    const pipeline = new WebCodecsVideoPipeline({ canvas });
+    expect(getContext).toHaveBeenCalledTimes(1);
+    expect(getContext).toHaveBeenCalledWith("webgl2", expect.objectContaining({ alpha: false, powerPreference: "high-performance" }));
+
+    pipeline.feedFrame(makeIdrFrame(1, SAMPLE_SPS_HIGH, 3008, 1692));
+    const dec = decoders[0]!;
+    const frame = createMockVideoFrame(3008, 1692, 16_667);
+    dec.emitFrame(frame);
+    flushRaf();
+
+    expect(canvas.width).toBe(3008);
+    expect(canvas.height).toBe(1692);
+    expect(viewport).toHaveBeenCalledWith(0, 0, 3008, 1692);
+    expect(texImage2D).toHaveBeenCalledWith(mockGl.TEXTURE_2D, 0, mockGl.RGBA, mockGl.RGBA, mockGl.UNSIGNED_BYTE, frame);
+    expect(drawArrays).toHaveBeenCalledWith(mockGl.TRIANGLE_STRIP, 0, 4);
+    expect(frame.close).toHaveBeenCalledTimes(1);
+
+    // Context lost prevents GL calls without throwing fatal error
+    const lostEvt = { preventDefault: vi.fn() } as unknown as Event;
+    listeners.get("webglcontextlost")?.(lostEvt);
+    expect(lostEvt.preventDefault).toHaveBeenCalledTimes(1);
+    const frameDuringLost = createMockVideoFrame(3008, 1692, 33_334);
+    dec.emitFrame(frameDuringLost);
+    flushRaf();
+    expect(texImage2D).toHaveBeenCalledTimes(1);
+    expect(frameDuringLost.close).toHaveBeenCalledTimes(1);
+
+    pipeline.dispose();
+    expect(deleteTexture).toHaveBeenCalledTimes(1);
+    expect(deleteProgram).toHaveBeenCalledTimes(1);
+    expect(listeners.size).toBe(0);
   });
 });

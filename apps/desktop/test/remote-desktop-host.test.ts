@@ -1307,7 +1307,7 @@ describe("RemoteDesktopHostManager", () => {
     const secondBitrate = (videoSender.setParameters.mock.calls[1]?.[0] as { encodings: Array<{ maxBitrate: number }> })
       .encodings[0]?.maxBitrate;
     expect(firstBitrate).toBeLessThan(secondBitrate!);
-    expect(secondBitrate).toBe(14_000_000);
+    expect(secondBitrate).toBe(18_000_000);
 
     // 4) When getDisplayMedia fails on a fresh session, captureDesktopStream gracefully falls back to getUserMedia
     getDisplayMediaImpl = vi.fn(async () => {
@@ -2280,14 +2280,14 @@ describe("RemoteDesktopHostManager", () => {
       expect(answers).toHaveLength(1);
     });
 
-    // Initial auto bitrate starts at 4500 kbps (P2P default) with scaleResolutionDownBy=1.0 & balanced 60fps smoothness
+    // Initial auto bitrate starts at 8000 kbps (P2P default) with scaleResolutionDownBy=1.0 & balanced 60fps smoothness
     expect(setParametersCalls).toHaveLength(1);
     expect(setParametersCalls[0]).toMatchObject({
       degradationPreference: "balanced",
       encodings: [
         expect.objectContaining({
           scaleResolutionDownBy: 1,
-          maxBitrate: 4_500_000,
+          maxBitrate: 8_000_000,
           priority: "high",
           networkPriority: "high",
         }),
@@ -2316,8 +2316,8 @@ describe("RemoteDesktopHostManager", () => {
       return last.encodings[0]!.maxBitrate;
     };
 
-    // 1) Steady 200ms RTT with 0% loss MUST ramp UP smoothly (+2000 kbps/tick) from 4500 up to 16000 kbps on P2P
-    const expectedRamp = [6_500_000, 8_500_000, 10_500_000, 12_500_000, 14_500_000, 16_000_000];
+    // 1) Steady 200ms RTT with 0% loss MUST ramp UP smoothly (+2000 kbps/tick) from 8000 up to 22000 kbps on P2P
+    const expectedRamp = [10_000_000, 12_000_000, 14_000_000, 16_000_000, 18_000_000, 20_000_000, 22_000_000];
     for (const expectedBps of expectedRamp) {
       fakeNow += 2000;
       statsSample.bytesSent += 1_500_000;
@@ -2335,7 +2335,7 @@ describe("RemoteDesktopHostManager", () => {
     statsSample.framesEncoded += 60;
     statsSample.rttSec = 0.29;
     await runStatsTick();
-    expect(latestBitrateBps()).toBe(14_720_000);
+    expect(latestBitrateBps()).toBe(20_240_000);
 
     // 3) Heavy RTT inflation (>150ms above ~201ms baseline -> 365ms) reduces by 0.80x
     fakeNow += 2000;
@@ -2344,9 +2344,9 @@ describe("RemoteDesktopHostManager", () => {
     statsSample.framesEncoded += 60;
     statsSample.rttSec = 0.365;
     await runStatsTick();
-    expect(latestBitrateBps()).toBe(11_776_000);
+    expect(latestBitrateBps()).toBe(16_192_000);
 
-    // 4) Sustained heavy packet loss (>4%) steps down repeatedly and never drops below P2P 1200 kbps floor
+    // 4) Sustained heavy packet loss (>4%) steps down repeatedly and never drops below P2P 2500 kbps floor
     for (let i = 0; i < 16; i++) {
       fakeNow += 2000;
       statsSample.bytesSent += 400_000;
@@ -2356,7 +2356,7 @@ describe("RemoteDesktopHostManager", () => {
       statsSample.rttSec = 0.2;
       await runStatsTick();
     }
-    expect(latestBitrateBps()).toBe(1_200_000);
+    expect(latestBitrateBps()).toBe(2_500_000);
 
     onCmdCb!({ type: "stop", sessionId: "vm-abr" });
   });
@@ -2549,13 +2549,13 @@ describe("RemoteDesktopHostManager", () => {
     const appliedOfferSdp = remoteDescs[0]!;
     expect(appliedOfferSdp.endsWith("\r\n")).toBe(true);
     expect(appliedOfferSdp.replace(/\r\n/g, "")).not.toContain("\n");
-    expect(appliedOfferSdp).toContain("b=AS:14000\r\nb=TIAS:14000000\r\n");
+    expect(appliedOfferSdp).toContain("b=AS:18000\r\nb=TIAS:18000000\r\n");
     expect(appliedOfferSdp).toContain(
-      "a=fmtp:98 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f;x-google-min-bitrate=1000;x-google-start-bitrate=5500;x-google-max-bitrate=14000\r\n",
+      "a=fmtp:98 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f;x-google-min-bitrate=1500;x-google-start-bitrate=8000;x-google-max-bitrate=18000\r\n",
     );
-    expect(appliedOfferSdp).toContain("a=fmtp:96 x-google-min-bitrate=1000;x-google-start-bitrate=5500;x-google-max-bitrate=14000\r\n");
-    expect(appliedOfferSdp).toContain("a=fmtp:97 x-google-min-bitrate=1000;x-google-start-bitrate=5500;x-google-max-bitrate=14000\r\n");
-    expect(appliedOfferSdp).toContain("a=fmtp:99 x-google-min-bitrate=1000;x-google-start-bitrate=5500;x-google-max-bitrate=14000\r\n");
+    expect(appliedOfferSdp).toContain("a=fmtp:96 x-google-min-bitrate=1500;x-google-start-bitrate=8000;x-google-max-bitrate=18000\r\n");
+    expect(appliedOfferSdp).toContain("a=fmtp:97 x-google-min-bitrate=1500;x-google-start-bitrate=8000;x-google-max-bitrate=18000\r\n");
+    expect(appliedOfferSdp).toContain("a=fmtp:99 x-google-min-bitrate=1500;x-google-start-bitrate=8000;x-google-max-bitrate=18000\r\n");
     expect(appliedOfferSdp).toContain("a=fmtp:100 apt=98\r\n"); // RTX untouched
     // Audio section must NOT get video b=AS
     const audioPart = appliedOfferSdp.split("m=audio")[1] ?? "";
@@ -2568,9 +2568,9 @@ describe("RemoteDesktopHostManager", () => {
     const outgoingAnswerSdp = String(answers[0]!.payload.sdp);
     expect(outgoingAnswerSdp.endsWith("\r\n")).toBe(true);
     expect(outgoingAnswerSdp.replace(/\r\n/g, "")).not.toContain("\n");
-    expect(outgoingAnswerSdp).toContain("b=AS:14000\r\nb=TIAS:14000000\r\n");
+    expect(outgoingAnswerSdp).toContain("b=AS:18000\r\nb=TIAS:18000000\r\n");
     expect(outgoingAnswerSdp).toContain(
-      "a=fmtp:98 profile-level-id=42e01f;x-google-min-bitrate=1000;x-google-start-bitrate=5500;x-google-max-bitrate=14000\r\n",
+      "a=fmtp:98 profile-level-id=42e01f;x-google-min-bitrate=1500;x-google-start-bitrate=8000;x-google-max-bitrate=18000\r\n",
     );
 
     // 2) Mid-session in-place codec switch ("compat" -> "sharp") reuses RTCPeerConnection and ranks VP9 -> AV1 first
@@ -2616,8 +2616,8 @@ describe("RemoteDesktopHostManager", () => {
     });
     expect(answers[2]!.payload).toMatchObject({ ok: true, codecPreference: "compat" });
     expect(codecPrefHistory[3]).toEqual(["video/H264", "video/VP9", "video/AV1", "video/VP8", "video/rtx"]);
-    expect(String(answers[2]!.payload.sdp)).toContain("b=AS:16000\r\nb=TIAS:16000000\r\n");
-    expect(String(answers[2]!.payload.sdp)).toContain("x-google-min-bitrate=1200;x-google-start-bitrate=4500;x-google-max-bitrate=16000");
+    expect(String(answers[2]!.payload.sdp)).toContain("b=AS:22000\r\nb=TIAS:22000000\r\n");
+    expect(String(answers[2]!.payload.sdp)).toContain("x-google-min-bitrate=2500;x-google-start-bitrate=8000;x-google-max-bitrate=22000");
 
     onCmdCb!({ type: "stop", sessionId: "vm-codec-2" });
   });
@@ -2757,8 +2757,8 @@ describe("RemoteDesktopHostManager", () => {
       chromeMediaSourceId: "screen:101:0",
       minWidth: 1280,
       minHeight: 720,
-      maxWidth: 2474,
-      maxHeight: 1600,
+      maxWidth: 2970,
+      maxHeight: 1920,
       maxFrameRate: 60,
     });
     // contentHint="motion" MUST be set BEFORE pc.addTrack() in default HW H.264 60fps mode (avoids Chromium 5fps drop cliff)
@@ -2772,7 +2772,7 @@ describe("RemoteDesktopHostManager", () => {
           scaleResolutionDownBy: 1,
           priority: "high",
           networkPriority: "high",
-          maxBitrate: 14_000_000,
+          maxBitrate: 18_000_000,
         }),
       ],
     });
@@ -2781,7 +2781,7 @@ describe("RemoteDesktopHostManager", () => {
       encodings: [
         expect.objectContaining({
           scaleResolutionDownBy: 1,
-          maxBitrate: 14_000_000,
+          maxBitrate: 18_000_000,
         }),
       ],
     });
@@ -2802,8 +2802,8 @@ describe("RemoteDesktopHostManager", () => {
       chromeMediaSourceId: "screen:202:1",
       minWidth: 1280,
       minHeight: 720,
-      maxWidth: 2560,
-      maxHeight: 1440,
+      maxWidth: 3072,
+      maxHeight: 1728,
       maxFrameRate: 60,
     });
 
@@ -3152,7 +3152,7 @@ describe("RemoteDesktopHostManager", () => {
       }),
     );
 
-    // 2) Main-process IPC backpressure: >2 in-flight frames drops non-keyframe P-frames; draining to 0 requests keyframe
+    // 2) Main-process IPC backpressure: >6 in-flight frames drops non-keyframe P-frames; draining to 0 requests keyframe
     const makeFrame = (frameId: number, isKeyFrame: boolean): NativeCaptureFrame => ({
       codec: "h264",
       isKeyFrame,
@@ -3166,34 +3166,35 @@ describe("RemoteDesktopHostManager", () => {
     activeStartOpts!.onFrame(makeFrame(1, true));
     activeStartOpts!.onFrame(makeFrame(2, false));
     activeStartOpts!.onFrame(makeFrame(3, false));
-    activeStartOpts!.onFrame(makeFrame(4, false)); // nativeInFlightFrames=3 (>2) -> dropped & awaitingNativeKeyframe=true
+    activeStartOpts!.onFrame(makeFrame(4, false));
+    activeStartOpts!.onFrame(makeFrame(5, false));
+    activeStartOpts!.onFrame(makeFrame(6, false));
+    activeStartOpts!.onFrame(makeFrame(7, false));
+    activeStartOpts!.onFrame(makeFrame(8, false)); // nativeInFlightFrames=7 (>6) -> dropped & awaitingNativeKeyframe=true
 
     const sentVideoFrames = () =>
       hostWin.webContents.sent.filter((item) => item.channel === REMOTE_HOST_IPC_CHANNELS.videoFrame);
-    expect(sentVideoFrames()).toHaveLength(3);
+    expect(sentVideoFrames()).toHaveLength(7);
 
     // Drain in-flight frames back to 0 via frame_sent feedback -> triggers immediate keyframe request
-    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.videoFeedback, hostWin.webContents, {
-      sessionId: "sess-v5-native",
-      type: "frame_sent",
-      frameId: 1,
-    });
-    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.videoFeedback, hostWin.webContents, {
-      sessionId: "sess-v5-native",
-      type: "frame_sent",
-      frameId: 2,
-    });
+    for (let fid = 1; fid <= 6; fid++) {
+      ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.videoFeedback, hostWin.webContents, {
+        sessionId: "sess-v5-native",
+        type: "frame_sent",
+        frameId: fid,
+      });
+    }
     expect(fakeNativeCapture.requestKeyframe).not.toHaveBeenCalled();
     ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.videoFeedback, hostWin.webContents, {
       sessionId: "sess-v5-native",
       type: "frame_sent",
-      frameId: 3,
+      frameId: 7,
     });
     expect(fakeNativeCapture.requestKeyframe).toHaveBeenCalledTimes(1);
 
     // Next IDR clears awaitingNativeKeyframe and passes through
-    activeStartOpts!.onFrame(makeFrame(5, true));
-    expect(sentVideoFrames()).toHaveLength(4);
+    activeStartOpts!.onFrame(makeFrame(9, true));
+    expect(sentVideoFrames()).toHaveLength(8);
 
     // 3) switch_display, set_quality, request_keyframe, and native_video_ack congestion drive native encoder
     await manager.handleDaemonCommand({
@@ -3504,7 +3505,7 @@ describe("RemoteDesktopHostManager", () => {
       rawMessage: { type: "mouse_move", x: 0.42, y: 0.68, seq: 9 },
     });
 
-    // 3) TURN relay detection locks WebRTC auto bitrate into 600-2400 kbps & reports full telemetry
+    // 3) TURN relay detection locks WebRTC auto bitrate into 600-2500 kbps & reports full telemetry
     const statsTick = scheduledIntervals[0]!;
     candidateType = "relay";
     fakeNow += 2000;
@@ -3514,16 +3515,16 @@ describe("RemoteDesktopHostManager", () => {
       feedback: { type: "transport_mode", transportMode: "turn" },
     });
     const turnParams = setParamsHistory[setParamsHistory.length - 1] as { encodings: Array<{ maxBitrate: number }> };
-    expect(turnParams.encodings[0]!.maxBitrate).toBeLessThanOrEqual(2_400_000);
+    expect(turnParams.encodings[0]!.maxBitrate).toBeLessThanOrEqual(2_500_000);
     expect(turnParams.encodings[0]!.maxBitrate).toBeGreaterThanOrEqual(600_000);
 
-    // Repeated good ticks on TURN NEVER exceed 2400 kbps ceiling
+    // Repeated good ticks on TURN NEVER exceed 2500 kbps ceiling
     for (let i = 0; i < 6; i++) {
       fakeNow += 2000;
       await statsTick();
     }
     const afterRampTurn = setParamsHistory[setParamsHistory.length - 1] as { encodings: Array<{ maxBitrate: number }> };
-    expect(afterRampTurn.encodings[0]!.maxBitrate).toBe(2_400_000);
+    expect(afterRampTurn.encodings[0]!.maxBitrate).toBe(2_500_000);
 
     const webrtcStatsMsg = sentControlMessages.find((m) => m.type === "stats") as {
       stats: Record<string, unknown>;
@@ -3581,9 +3582,9 @@ describe("RemoteDesktopHostManager", () => {
       feedback: { type: "frame_sent", frameId: 10 },
     });
 
-    // 6) RustDesk-grade backpressure:
-    // 64..192 KB sends frame & throttles bitrate by -20%
-    videoChannel.bufferedAmount = 96 * 1024;
+    // 6) Transport-aware RustDesk-grade backpressure (TURN limits: soft=256KB, hard=640KB, resume=96KB):
+    // 256..640 KB sends frame & throttles bitrate by -20%
+    videoChannel.bufferedAmount = 320 * 1024;
     fakeNow += 500;
     const pktCountBeforeSoft = sentVideoPackets.length;
     onFrameCb!({
@@ -3603,8 +3604,8 @@ describe("RemoteDesktopHostManager", () => {
       feedback: { type: "bitrate", bitrateKbps: 1600 },
     });
 
-    // >= 192 KB drops non-keyframe P-frame & cuts bitrate by -35% (>=600 kbps)
-    videoChannel.bufferedAmount = 220 * 1024;
+    // >= 640 KB drops non-keyframe P-frame & cuts bitrate by -35% (>=600 kbps)
+    videoChannel.bufferedAmount = 700 * 1024;
     const pktCountBeforeHard = sentVideoPackets.length;
     onFrameCb!({
       sessionId: "vm-v5-1",
@@ -3623,9 +3624,9 @@ describe("RemoteDesktopHostManager", () => {
       feedback: { type: "bitrate", bitrateKbps: 1040 },
     });
 
-    // Once bufferedAmount drains < 32 KB, immediately requests fresh IDR keyframe
+    // Once bufferedAmount drains < 96 KB, immediately requests fresh IDR keyframe
     feedbackEvents.length = 0;
-    videoChannel.bufferedAmount = 16 * 1024;
+    videoChannel.bufferedAmount = 48 * 1024;
     videoChannel.onbufferedamountlow?.();
     expect(feedbackEvents).toContainEqual({
       sessionId: "vm-v5-1",

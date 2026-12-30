@@ -785,7 +785,7 @@ public:
 
         VARIANT vMax = {};
         vMax.vt = VT_UI4;
-        vMax.ulVal = static_cast<ULONG>(config_.kbps * 1250u); // 1.25x peak ceiling
+        vMax.ulVal = static_cast<ULONG>(config_.kbps * 1800u); // 1.8x peak ceiling for sharp scroll & IDR
         codecApi_->SetValue(&CODECAPI_AVEncCommonMaxBitRate, &vMax);
     }
 
@@ -1002,16 +1002,19 @@ private:
         vBFrames.ulVal = 0;
         codecApi_->SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &vBFrames);
 
-        // Rate control: prefer CBR for predictable TURN/uplink pacing, fallback Quality
+        // Rate control: prefer PeakConstrainedVBR for sharp desktop text + bounded peaks, fallback CBR -> Quality
         VARIANT vRc = {};
         vRc.vt = VT_UI4;
-        vRc.ulVal = eAVEncCommonRateControlMode_CBR;
+        vRc.ulVal = eAVEncCommonRateControlMode_PeakConstrainedVBR;
         if (FAILED(codecApi_->SetValue(&CODECAPI_AVEncCommonRateControlMode, &vRc))) {
-            vRc.ulVal = eAVEncCommonRateControlMode_Quality;
-            codecApi_->SetValue(&CODECAPI_AVEncCommonRateControlMode, &vRc);
+            vRc.ulVal = eAVEncCommonRateControlMode_CBR;
+            if (FAILED(codecApi_->SetValue(&CODECAPI_AVEncCommonRateControlMode, &vRc))) {
+                vRc.ulVal = eAVEncCommonRateControlMode_Quality;
+                codecApi_->SetValue(&CODECAPI_AVEncCommonRateControlMode, &vRc);
+            }
         }
 
-        // Mean & Max bitrate (peak 1.25x)
+        // Mean & Max bitrate (peak 1.8x)
         VARIANT vMean = {};
         vMean.vt = VT_UI4;
         vMean.ulVal = kbps * 1000u;
@@ -1019,13 +1022,13 @@ private:
 
         VARIANT vMax = {};
         vMax.vt = VT_UI4;
-        vMax.ulVal = static_cast<ULONG>(kbps * 1250u);
+        vMax.ulVal = static_cast<ULONG>(kbps * 1800u);
         codecApi_->SetValue(&CODECAPI_AVEncCommonMaxBitRate, &vMax);
 
-        // 3-second GOP interval
+        // 30-second long GOP (on-demand IDR via forceKeyframe eliminates periodic keyframe stutter)
         VARIANT vGop = {};
         vGop.vt = VT_UI4;
-        vGop.ulVal = fps * 3u;
+        vGop.ulVal = fps * 30u;
         codecApi_->SetValue(&CODECAPI_AVEncMPVGOPSize, &vGop);
 
         if (config_.codec == VideoCodec::H264) {
@@ -1052,7 +1055,7 @@ private:
         MFSetAttributeRatio(outType.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
         outType->SetUINT32(
             MF_MT_MPEG2_PROFILE,
-            (config_.codec == VideoCodec::HEVC) ? eAVEncH265VProfile_Main_420_8 : eAVEncH264VProfile_Main
+            (config_.codec == VideoCodec::HEVC) ? eAVEncH265VProfile_Main_420_8 : eAVEncH264VProfile_High
         );
 
         hr = mft_->SetOutputType(outStreamId_, outType.Get(), 0);

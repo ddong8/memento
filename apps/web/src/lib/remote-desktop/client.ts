@@ -1644,8 +1644,8 @@ export class RemoteDesktopClient {
       {
         type: "native_video_hello",
         codecs: [...this.probedNativeCodecs],
-        maxWidth: preset.maxWidth,
-        maxHeight: preset.maxHeight,
+        maxWidth: Math.max(3840, preset.maxWidth),
+        maxHeight: Math.max(2160, preset.maxHeight),
         maxFps: 60,
       },
       false,

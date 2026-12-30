@@ -88,13 +88,13 @@ const FILE_PROGRESS_ACK_BYTE_INTERVAL = 256 * 1024;
 const REMOTE_HOST_SESSION_PARTITION = "memento-rd-host";
 const HUD_HEIGHT = 46;
 const HUD_TOP_MARGIN = 10;
-const NATIVE_MAX_INFLIGHT_IPC_FRAMES = 2;
+const NATIVE_MAX_INFLIGHT_IPC_FRAMES = 6;
 const TURN_AUTO_MIN_BITRATE_KBPS = 600;
-const TURN_AUTO_MAX_BITRATE_KBPS = 2400;
-const TURN_AUTO_INITIAL_BITRATE_KBPS = 1800;
-const P2P_AUTO_MIN_BITRATE_KBPS = 1200;
-const P2P_AUTO_MAX_BITRATE_KBPS = 16_000;
-const P2P_AUTO_INITIAL_BITRATE_KBPS = 4500;
+const TURN_AUTO_MAX_BITRATE_KBPS = 2500;
+const TURN_AUTO_INITIAL_BITRATE_KBPS = 2000;
+const P2P_AUTO_MIN_BITRATE_KBPS = 2500;
+const P2P_AUTO_MAX_BITRATE_KBPS = 22_000;
+const P2P_AUTO_INITIAL_BITRATE_KBPS = 8000;
 const TURN_TARGET_MAX_WIDTH = 1920;
 const TURN_TARGET_MAX_HEIGHT = 1080;
 
@@ -3072,10 +3072,9 @@ export class RemoteDesktopHostManager {
       session.nativeCustomMaxBitrateKbps === null &&
       msg.queueSize <= 1 &&
       msg.decodeMs < 12 &&
-      msg.renderFps >= Math.min(25, Math.round(session.nativeFps * 0.7)) &&
       now - session.nativeLastBitrateAdjustAt >= 1500
     ) {
-      const step = session.transportMode === "turn" ? 200 : 800;
+      const step = session.transportMode === "turn" ? 200 : 2000;
       nextBitrate = Math.min(bounds.maxBitrateKbps, nextBitrate + step);
     }
 

@@ -28,7 +28,7 @@ private enum VideoCodec: String, Sendable {
 
     var profileLevel: CFString {
         switch self {
-        case .h264: return kVTProfileLevel_H264_Main_AutoLevel
+        case .h264: return kVTProfileLevel_H264_High_AutoLevel
         case .hevc: return kVTProfileLevel_HEVC_Main_AutoLevel
         }
     }
@@ -459,8 +459,8 @@ private final class VTEncoder: @unchecked Sendable {
         self.fps = clamped
         guard let session = self.session else { return }
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: clamped))
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: clamped * 3))
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: 3.0))
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: clamped * 30))
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: 30.0))
     }
 
     func requestKeyframe() {
@@ -591,9 +591,12 @@ private final class VTEncoder: @unchecked Sendable {
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: codec.profileLevel)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: fps))
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: fps * 3))
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: 3.0))
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanTrue)
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: fps * 30))
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: 30.0))
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanFalse)
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ColorPrimaries, value: kCVImageBufferColorPrimaries_ITU_R_709_2)
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_TransferFunction, value: kCVImageBufferTransferFunction_ITU_R_709_2)
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_YCbCrMatrix, value: kCVImageBufferYCbCrMatrix_ITU_R_709_2)
         applyBitrateProperties(session: session, kbps: kbps)
 
         let prepStatus = VTCompressionSessionPrepareToEncodeFrames(session)
@@ -612,8 +615,8 @@ private final class VTEncoder: @unchecked Sendable {
     private func applyBitrateProperties(session: VTCompressionSession, kbps: Int) {
         let bitsPerSec = kbps * 1000
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bitsPerSec))
-        // Peak 1.25x limit (bytes per second, 1.0 second window) to avoid TURN / uplink bursts
-        let peakBytesPerSec = max(62_500, Int(Double(bitsPerSec) * 1.25 / 8.0))
+        // Peak 1.8x ceiling (bytes per second, 1.0 second window) so keyframes & fast scrolling stay sharp
+        let peakBytesPerSec = max(100_000, Int(Double(bitsPerSec) * 1.8 / 8.0))
         let limits: [NSNumber] = [NSNumber(value: peakBytesPerSec), NSNumber(value: 1.0)]
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits, value: limits as CFArray)
     }
@@ -860,6 +863,8 @@ private actor CaptureController {
         sc.width = cfg.width
         sc.height = cfg.height
         sc.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        sc.colorSpaceName = CGColorSpace.sRGB
+        sc.colorMatrix = kCVImageBufferYCbCrMatrix_ITU_R_709_2
         sc.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(cfg.fps))
         sc.queueDepth = 3
         sc.showsCursor = true

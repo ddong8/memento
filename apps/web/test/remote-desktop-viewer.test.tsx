@@ -2592,19 +2592,19 @@ describe("RemoteDesktopClient V4 Clarity Engine: VP9/AV1 Codec Ranking, SDP Bitr
       "video/rtx",
     ]);
 
-    // 2) Outgoing offer carries codec_preference="compat" and enhanced bitrate hints (auto: 600 / 4000 / 16000 kbps)
+    // 2) Outgoing offer carries codec_preference="compat" and enhanced bitrate hints (auto: 600 / 8000 / 22000 kbps)
     expect(env.offerPayloads).toHaveLength(1);
     expect(env.offerPayloads[0]!.codec_preference).toBe("compat");
     const sentOfferSdp = String(env.offerPayloads[0]!.sdp);
-    expect(sentOfferSdp).toContain("b=AS:16000");
-    expect(sentOfferSdp).toContain("x-google-start-bitrate=4000");
+    expect(sentOfferSdp).toContain("b=AS:22000");
+    expect(sentOfferSdp).toContain("x-google-start-bitrate=8000");
     expect(sentOfferSdp).toContain("x-google-min-bitrate=600");
-    expect(sentOfferSdp).toContain("x-google-max-bitrate=16000");
+    expect(sentOfferSdp).toContain("x-google-max-bitrate=22000");
 
     // 3) Incoming answer SDP applied to pc.setRemoteDescription is also enhanced with bitrate hints
     expect(env.remoteDescriptionSdps).toHaveLength(1);
-    expect(env.remoteDescriptionSdps[0]).toContain("b=AS:16000");
-    expect(env.remoteDescriptionSdps[0]).toContain("x-google-start-bitrate=4000");
+    expect(env.remoteDescriptionSdps[0]).toContain("b=AS:22000");
+    expect(env.remoteDescriptionSdps[0]).toContain("x-google-start-bitrate=8000");
 
     // 4) setQuality forwards current codecPreference
     env.dcMessages.length = 0;

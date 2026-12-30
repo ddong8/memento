@@ -26,24 +26,42 @@
   const VIDEO_CODEC_H264 = 1;
   const VIDEO_CODEC_HEVC = 2;
 
-  const VIDEO_BUFFER_SOFT_BYTES = 64 * 1024;
-  const VIDEO_BUFFER_HARD_BYTES = 192 * 1024;
-  const VIDEO_BUFFER_RESUME_BYTES = 32 * 1024;
+  const P2P_VIDEO_BUFFER_SOFT_BYTES = 512 * 1024;
+  const P2P_VIDEO_BUFFER_HARD_BYTES = 1536 * 1024;
+  const P2P_VIDEO_BUFFER_RESUME_BYTES = 128 * 1024;
+  const TURN_VIDEO_BUFFER_SOFT_BYTES = 256 * 1024;
+  const TURN_VIDEO_BUFFER_HARD_BYTES = 640 * 1024;
+  const TURN_VIDEO_BUFFER_RESUME_BYTES = 96 * 1024;
   const NATIVE_MIN_BITRATE_KBPS = 600;
   const NATIVE_SOFT_THROTTLE_COOLDOWN_MS = 400;
 
   const STATS_INTERVAL_MS = 2000;
   const DISCONNECT_GRACE_MS = 30000;
 
-  const P2P_AUTO_MIN_BITRATE_KBPS = 1200;
-  const P2P_AUTO_MAX_BITRATE_KBPS = 16000;
-  const P2P_AUTO_INITIAL_BITRATE_KBPS = 4500;
+  const P2P_AUTO_MIN_BITRATE_KBPS = 2500;
+  const P2P_AUTO_MAX_BITRATE_KBPS = 22000;
+  const P2P_AUTO_INITIAL_BITRATE_KBPS = 8000;
 
   const TURN_AUTO_MIN_BITRATE_KBPS = 600;
-  const TURN_AUTO_MAX_BITRATE_KBPS = 2400;
-  const TURN_AUTO_INITIAL_BITRATE_KBPS = 1800;
+  const TURN_AUTO_MAX_BITRATE_KBPS = 2500;
+  const TURN_AUTO_INITIAL_BITRATE_KBPS = 2000;
   const TURN_TARGET_MAX_WIDTH = 1920;
   const TURN_TARGET_MAX_HEIGHT = 1080;
+
+  function resolveVideoBufferLimits(transportMode) {
+    if (transportMode === "turn") {
+      return {
+        soft: TURN_VIDEO_BUFFER_SOFT_BYTES,
+        hard: TURN_VIDEO_BUFFER_HARD_BYTES,
+        resume: TURN_VIDEO_BUFFER_RESUME_BYTES,
+      };
+    }
+    return {
+      soft: P2P_VIDEO_BUFFER_SOFT_BYTES,
+      hard: P2P_VIDEO_BUFFER_HARD_BYTES,
+      resume: P2P_VIDEO_BUFFER_RESUME_BYTES,
+    };
+  }
 
   const QUALITY_PRESETS = {
     smooth: {
@@ -58,12 +76,12 @@
     },
     hd: {
       id: "hd",
-      maxWidth: 2560,
-      maxHeight: 1600,
+      maxWidth: 3072,
+      maxHeight: 1920,
       maxFps: 60,
-      maxBitrateKbps: 14000,
-      minBitrateKbps: 1000,
-      startBitrateKbps: 5500,
+      maxBitrateKbps: 18000,
+      minBitrateKbps: 1500,
+      startBitrateKbps: 8000,
       contentHint: "motion",
     },
     ultra: {
@@ -78,8 +96,8 @@
     },
     auto: {
       id: "auto",
-      maxWidth: 2560,
-      maxHeight: 1600,
+      maxWidth: 3072,
+      maxHeight: 1920,
       maxFps: 60,
       maxBitrateKbps: P2P_AUTO_MAX_BITRATE_KBPS,
       minBitrateKbps: P2P_AUTO_MIN_BITRATE_KBPS,
@@ -748,8 +766,9 @@
     }
     const ch = session.videoChannel;
     if (!ch || ch.readyState !== "open") return;
+    const limits = resolveVideoBufferLimits(session.transportMode);
     const buffered = Number(ch.bufferedAmount) || 0;
-    if (buffered < VIDEO_BUFFER_RESUME_BYTES) {
+    if (buffered < limits.resume) {
       clearNativeResumeTimer(session);
       if (!session.nativeKeyframeRequested) {
         session.nativeKeyframeRequested = true;
@@ -782,12 +801,13 @@
       return;
     }
 
+    const limits = resolveVideoBufferLimits(session.transportMode);
     const buffered = Number(ch.bufferedAmount) || 0;
     const now = Date.now();
     const isKeyFrame = Boolean(frame.isKeyFrame);
 
     if (session.nativeAwaitingKeyframe) {
-      if (buffered < VIDEO_BUFFER_RESUME_BYTES && !session.nativeKeyframeRequested) {
+      if (buffered < limits.resume && !session.nativeKeyframeRequested) {
         session.nativeKeyframeRequested = true;
         clearNativeResumeTimer(session);
         sendVideoFeedback(session, { type: "keyframe" });
@@ -796,7 +816,7 @@
         sendVideoFeedback(session, { type: "frame_sent", frameId });
         return;
       }
-      if (buffered >= VIDEO_BUFFER_HARD_BYTES) {
+      if (buffered >= limits.hard) {
         sendVideoFeedback(session, { type: "frame_sent", frameId });
         return;
       }
@@ -805,7 +825,7 @@
       clearNativeResumeTimer(session);
     }
 
-    if (buffered >= VIDEO_BUFFER_HARD_BYTES) {
+    if (buffered >= limits.hard) {
       if (!isKeyFrame) {
         session.nativeAwaitingKeyframe = true;
         session.nativeKeyframeRequested = false;
@@ -817,7 +837,7 @@
         sendVideoFeedback(session, { type: "frame_sent", frameId });
         return;
       }
-    } else if (buffered >= VIDEO_BUFFER_SOFT_BYTES) {
+    } else if (buffered >= limits.soft) {
       if (now - (session.nativeLastThrottleAt || 0) >= NATIVE_SOFT_THROTTLE_COOLDOWN_MS) {
         const nextBitrate = Math.max(NATIVE_MIN_BITRATE_KBPS, Math.round((session.nativeBitrateKbps || 2400) * 0.8));
         session.nativeBitrateKbps = nextBitrate;
@@ -1256,6 +1276,11 @@
           session.transportMode = detectedMode;
           transportChanged = true;
           sendVideoFeedback(session, { type: "transport_mode", transportMode: detectedMode });
+          if (session.videoChannel) {
+            try {
+              session.videoChannel.bufferedAmountLowThreshold = resolveVideoBufferLimits(detectedMode).resume;
+            } catch (_) {}
+          }
           const nextRange = resolveAutoBitrateRange(detectedMode);
           if (detectedMode === "turn") {
             session.autoBitrateKbps = Math.max(
@@ -1305,11 +1330,12 @@
             }
           }
 
+          const nativeLimits = resolveVideoBufferLimits(session.transportMode);
           if (
             session.quality === "auto" &&
             session.customMaxBitrateKbps === null &&
             !session.nativeAwaitingKeyframe &&
-            buffered < VIDEO_BUFFER_SOFT_BYTES &&
+            buffered < nativeLimits.soft &&
             rttInflationMs < 30
           ) {
             const currentNativeKbps = session.nativeBitrateKbps || autoRange.initial;
@@ -1495,7 +1521,7 @@
       channel.binaryType = "arraybuffer";
     } catch (_) {}
     try {
-      channel.bufferedAmountLowThreshold = VIDEO_BUFFER_RESUME_BYTES;
+      channel.bufferedAmountLowThreshold = resolveVideoBufferLimits(session.transportMode).resume;
     } catch (_) {}
 
     channel.onbufferedamountlow = () => {

@@ -77,13 +77,14 @@ describe("remote-desktop core protocol", () => {
     expect(normalizeRemoteDesktopCodecPreference("VP9")).toBe("sharp");
     expect(normalizeRemoteDesktopCodecPreference("unknown")).toBe("compat");
 
-    expect(REMOTE_DESKTOP_QUALITY_PRESETS.hd.maxWidth).toBe(2560);
-    expect(REMOTE_DESKTOP_QUALITY_PRESETS.hd.maxBitrateKbps).toBe(14000);
+    expect(REMOTE_DESKTOP_QUALITY_PRESETS.hd.maxWidth).toBe(3072);
+    expect(REMOTE_DESKTOP_QUALITY_PRESETS.hd.maxBitrateKbps).toBe(18000);
     expect(REMOTE_DESKTOP_QUALITY_PRESETS.hd.maxFps).toBe(60);
-    expect(REMOTE_DESKTOP_QUALITY_PRESETS.auto.maxWidth).toBe(2560);
+    expect(REMOTE_DESKTOP_QUALITY_PRESETS.auto.maxWidth).toBe(3072);
     expect(REMOTE_DESKTOP_QUALITY_PRESETS.auto.maxFps).toBe(60);
     expect(REMOTE_DESKTOP_QUALITY_PRESETS.auto.minBitrateKbps).toBe(600);
-    expect(REMOTE_DESKTOP_QUALITY_PRESETS.auto.maxBitrateKbps).toBe(16000);
+    expect(REMOTE_DESKTOP_QUALITY_PRESETS.auto.maxBitrateKbps).toBe(22000);
+    expect(REMOTE_DESKTOP_QUALITY_PRESETS.auto.startBitrateKbps).toBe(8000);
     expect(REMOTE_DESKTOP_QUALITY_PRESETS.auto.contentHint).toBe("motion");
     expect(REMOTE_DESKTOP_QUALITY_PRESETS.ultra.maxWidth).toBe(3840);
     expect(REMOTE_DESKTOP_QUALITY_PRESETS.ultra.maxBitrateKbps).toBe(22000);

@@ -1,5 +1,6 @@
 // Built-in WebRTC Remote Desktop signaling, ICE relay, and view-only-enforced control API.
 import {
+  normalizeRemoteDesktopCodecPreference,
   normalizeRemoteDesktopQuality,
   parseRemoteDesktopInputMessage,
   type RemoteDesktopDeviceStatus,
@@ -68,6 +69,7 @@ const offerBodySchema = z.object({
   audio: z.boolean().optional(),
   view_only: z.boolean().optional(),
   ice_restart: z.boolean().optional(),
+  codec_preference: z.enum(["sharp", "compat"]).optional(),
 });
 
 const iceBodySchema = z.object({
@@ -437,6 +439,7 @@ remoteDesktopRoutes.post("/sessions/:sessionId/offer", async (c) => {
     ...(typeof body.fps === "number" ? { fps: body.fps } : {}),
     ...(typeof body.audio === "boolean" ? { audio: body.audio } : {}),
     ...(body.ice_restart === true ? { ice_restart: true } : {}),
+    ...(body.codec_preference ? { codec_preference: normalizeRemoteDesktopCodecPreference(body.codec_preference) } : {}),
   };
 
   const resp = await requestSessionDevice(session, offerPayload, 20);

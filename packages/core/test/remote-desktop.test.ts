@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   clampNormalizedCoord,
+  enhanceRemoteDesktopVideoSdp,
+  normalizeRemoteDesktopCodecPreference,
   normalizeRemoteDesktopCursorShape,
   normalizeRemoteDesktopQuality,
   parseRemoteDesktopInputMessage,
@@ -59,11 +61,55 @@ describe("remote-desktop core protocol", () => {
     expect(parseRemoteDesktopInputMessage({ type: "unknown_event" })).toBeNull();
   });
 
-  it("normalizes quality presets cleanly", () => {
+  it("normalizes quality presets, codec preferences, and enhances video SDP bitrate hints cleanly", () => {
     expect(normalizeRemoteDesktopQuality("ULTRA")).toBe("ultra");
     expect(normalizeRemoteDesktopQuality("bogus")).toBe("auto");
-    expect(REMOTE_DESKTOP_QUALITY_PRESETS.hd.maxBitrateKbps).toBe(4000);
+    expect(normalizeRemoteDesktopCodecPreference("compat")).toBe("compat");
+    expect(normalizeRemoteDesktopCodecPreference("H264")).toBe("compat");
+    expect(normalizeRemoteDesktopCodecPreference("sharp")).toBe("sharp");
+    expect(normalizeRemoteDesktopCodecPreference("unknown")).toBe("sharp");
+
+    expect(REMOTE_DESKTOP_QUALITY_PRESETS.hd.maxWidth).toBe(2560);
+    expect(REMOTE_DESKTOP_QUALITY_PRESETS.hd.maxBitrateKbps).toBe(8000);
+    expect(REMOTE_DESKTOP_QUALITY_PRESETS.auto.maxWidth).toBe(2560);
+    expect(REMOTE_DESKTOP_QUALITY_PRESETS.auto.contentHint).toBe("detail");
+    expect(REMOTE_DESKTOP_QUALITY_PRESETS.ultra.maxWidth).toBe(3840);
+    expect(REMOTE_DESKTOP_QUALITY_PRESETS.ultra.maxBitrateKbps).toBe(20000);
     expect(REMOTE_DESKTOP_QUALITY_PRESETS.ultra.maxFps).toBe(60);
+    expect(REMOTE_DESKTOP_QUALITY_PRESETS.ultra.contentHint).toBe("detail");
+
+    expect(
+      parseRemoteDesktopInputMessage({ type: "set_quality", quality: "ultra", codecPreference: "compat" }),
+    ).toEqual({
+      type: "set_quality",
+      quality: "ultra",
+      codecPreference: "compat",
+    });
+
+    const sampleSdp = [
+      "v=0",
+      "m=video 9 UDP/TLS/RTP/SAVPF 96 98 97",
+      "c=IN IP4 0.0.0.0",
+      "a=rtpmap:96 VP9/90000",
+      "a=fmtp:96 profile-id=0",
+      "a=rtpmap:98 AV1/90000",
+      "a=rtpmap:97 rtx/90000",
+      "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
+      "a=max-message-size:262144",
+    ].join("\r\n");
+
+    const enhanced = enhanceRemoteDesktopVideoSdp(sampleSdp, {
+      startBitrateKbps: 5000,
+      minBitrateKbps: 2500,
+      maxBitrateKbps: 12000,
+    });
+    expect(enhanced.endsWith("\r\n")).toBe(true);
+    expect(enhanced).toContain("b=AS:12000\r\n");
+    expect(enhanced).toContain("b=TIAS:12000000\r\n");
+    expect(enhanced).toContain("a=fmtp:96 profile-id=0;x-google-min-bitrate=2500;x-google-start-bitrate=5000;x-google-max-bitrate=12000\r\n");
+    expect(enhanced).toContain("a=fmtp:98 x-google-min-bitrate=2500;x-google-start-bitrate=5000;x-google-max-bitrate=12000\r\n");
+    expect(enhanced).not.toContain("a=fmtp:97");
+    expect(enhanced).toContain("a=max-message-size:262144\r\n");
   });
 
   it("parses lock_screen, clipboard sync, keyframe, and file transfer messages safely", () => {

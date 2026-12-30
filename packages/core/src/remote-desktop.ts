@@ -5,46 +5,58 @@
 
 export type RemoteDesktopQuality = "auto" | "smooth" | "hd" | "ultra";
 
+export type RemoteDesktopCodecPreference = "sharp" | "compat";
+
 export interface RemoteDesktopQualityPreset {
   id: RemoteDesktopQuality;
   maxWidth: number;
   maxHeight: number;
   maxFps: number;
   maxBitrateKbps: number;
+  minBitrateKbps: number;
+  startBitrateKbps: number;
   contentHint: "detail" | "motion";
 }
 
 export const REMOTE_DESKTOP_QUALITY_PRESETS: Readonly<Record<RemoteDesktopQuality, RemoteDesktopQualityPreset>> = {
   smooth: {
     id: "smooth",
-    maxWidth: 1280,
-    maxHeight: 720,
+    maxWidth: 1600,
+    maxHeight: 1000,
     maxFps: 30,
-    maxBitrateKbps: 1500,
+    maxBitrateKbps: 3000,
+    minBitrateKbps: 1200,
+    startBitrateKbps: 2200,
     contentHint: "detail",
   },
   hd: {
     id: "hd",
-    maxWidth: 1920,
-    maxHeight: 1080,
+    maxWidth: 2560,
+    maxHeight: 1600,
     maxFps: 30,
-    maxBitrateKbps: 4000,
+    maxBitrateKbps: 8000,
+    minBitrateKbps: 2500,
+    startBitrateKbps: 5000,
     contentHint: "detail",
   },
   ultra: {
     id: "ultra",
-    maxWidth: 2560,
-    maxHeight: 1440,
+    maxWidth: 3840,
+    maxHeight: 2160,
     maxFps: 60,
-    maxBitrateKbps: 10000,
-    contentHint: "motion",
+    maxBitrateKbps: 20000,
+    minBitrateKbps: 4000,
+    startBitrateKbps: 8000,
+    contentHint: "detail",
   },
   auto: {
     id: "auto",
-    maxWidth: 1920,
-    maxHeight: 1080,
+    maxWidth: 2560,
+    maxHeight: 1600,
     maxFps: 45,
-    maxBitrateKbps: 5000,
+    maxBitrateKbps: 12000,
+    minBitrateKbps: 2500,
+    startBitrateKbps: 5000,
     contentHint: "detail",
   },
 };
@@ -191,6 +203,7 @@ export type RemoteDesktopInputMessage =
       quality: RemoteDesktopQuality;
       maxFps?: number;
       maxBitrateKbps?: number;
+      codecPreference?: RemoteDesktopCodecPreference;
     }
   | {
       type: "set_audio";
@@ -431,6 +444,131 @@ export function normalizeRemoteDesktopQuality(raw: unknown): RemoteDesktopQualit
   return "auto";
 }
 
+export function normalizeRemoteDesktopCodecPreference(raw: unknown): RemoteDesktopCodecPreference {
+  const s = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (s === "compat" || s === "h264") return "compat";
+  return "sharp";
+}
+
+/**
+ * Enhances the video media section of a WebRTC SDP with high start/min/max bitrate hints
+ * (`b=AS`, `b=TIAS`, and `x-google-start-bitrate` / `x-google-min-bitrate` / `x-google-max-bitrate`)
+ * so Chromium libwebrtc starts crisp from the very first second instead of ramping slowly from 300 kbps.
+ * Always preserves strict RFC 4566 CRLF endings and trailing `\r\n`.
+ */
+export function enhanceRemoteDesktopVideoSdp(
+  rawSdp: string,
+  opts: { startBitrateKbps: number; minBitrateKbps: number; maxBitrateKbps: number },
+): string {
+  if (typeof rawSdp !== "string") return "";
+  const lines = rawSdp
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+$/, ""))
+    .filter((line) => line.length > 0);
+  if (lines.length === 0) return "";
+
+  const maxKbps = Math.max(500, Math.min(25_000, Math.round(opts.maxBitrateKbps)));
+  const minKbps = Math.max(300, Math.min(maxKbps, Math.round(opts.minBitrateKbps)));
+  const startKbps = Math.max(minKbps, Math.min(maxKbps, Math.round(opts.startBitrateKbps)));
+
+  // Collect primary video payload types (VP9, AV1, H264, VP8 — skip rtx/red/ulpfec/flexfec)
+  const videoCodecPts = new Set<string>();
+  let inVideo = false;
+  for (const line of lines) {
+    if (line.startsWith("m=")) {
+      inVideo = line.startsWith("m=video ");
+      continue;
+    }
+    if (!inVideo) continue;
+    const rtpmap = /^a=rtpmap:(\d+)\s+([A-Za-z0-9_-]+)\//.exec(line);
+    if (rtpmap?.[1] && rtpmap[2]) {
+      const codec = rtpmap[2].toUpperCase();
+      if (codec === "VP9" || codec === "AV1" || codec === "H264" || codec === "VP8") {
+        videoCodecPts.add(rtpmap[1]);
+      }
+    }
+  }
+
+  const out: string[] = [];
+  const seenFmtpPts = new Set<string>();
+  let bwInsertedForVideo = false;
+  inVideo = false;
+
+  const injectBitrateParams = (params: string): string => {
+    const kept = params
+      .split(";")
+      .map((p) => p.trim())
+      .filter(
+        (p) =>
+          p.length > 0 &&
+          !/^x-google-(?:start|min|max)-bitrate=/i.test(p),
+      );
+    kept.push(
+      `x-google-min-bitrate=${minKbps}`,
+      `x-google-start-bitrate=${startKbps}`,
+      `x-google-max-bitrate=${maxKbps}`,
+    );
+    return kept.join(";");
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (line.startsWith("m=")) {
+      if (inVideo) {
+        for (const pt of videoCodecPts) {
+          if (!seenFmtpPts.has(pt)) {
+            out.push(`a=fmtp:${pt} ${injectBitrateParams("")}`);
+          }
+        }
+      }
+      inVideo = line.startsWith("m=video ");
+      bwInsertedForVideo = false;
+      out.push(line);
+      continue;
+    }
+
+    if (!inVideo) {
+      out.push(line);
+      continue;
+    }
+
+    if (line.startsWith("b=AS:") || line.startsWith("b=TIAS:")) {
+      continue;
+    }
+
+    if (line.startsWith("c=")) {
+      out.push(line);
+      if (!bwInsertedForVideo) {
+        out.push(`b=AS:${maxKbps}`);
+        out.push(`b=TIAS:${maxKbps * 1000}`);
+        bwInsertedForVideo = true;
+      }
+      continue;
+    }
+
+    const fmtp = /^a=fmtp:(\d+)\s+(.*)$/.exec(line);
+    if (fmtp?.[1] && videoCodecPts.has(fmtp[1])) {
+      seenFmtpPts.add(fmtp[1]);
+      out.push(`a=fmtp:${fmtp[1]} ${injectBitrateParams(fmtp[2] ?? "")}`);
+      continue;
+    }
+
+    out.push(line);
+  }
+
+  if (inVideo) {
+    for (const pt of videoCodecPts) {
+      if (!seenFmtpPts.has(pt)) {
+        out.push(`a=fmtp:${pt} ${injectBitrateParams("")}`);
+      }
+    }
+  }
+
+  return `${out.join("\r\n")}\r\n`;
+}
+
 function isMouseButton(raw: unknown): raw is RemoteDesktopMouseButton {
   return raw === "left" || raw === "right" || raw === "middle";
 }
@@ -544,13 +682,16 @@ export function parseRemoteDesktopInputMessage(raw: unknown): RemoteDesktopInput
       const maxFps = typeof m.maxFps === "number" && Number.isFinite(m.maxFps) ? Math.max(5, Math.min(60, Math.round(m.maxFps))) : undefined;
       const maxBitrateKbps =
         typeof m.maxBitrateKbps === "number" && Number.isFinite(m.maxBitrateKbps)
-          ? Math.max(250, Math.min(20_000, Math.round(m.maxBitrateKbps)))
+          ? Math.max(250, Math.min(25_000, Math.round(m.maxBitrateKbps)))
           : undefined;
+      const codecPreference =
+        m.codecPreference === "sharp" || m.codecPreference === "compat" ? m.codecPreference : undefined;
       return {
         type: "set_quality",
         quality,
         ...(maxFps !== undefined ? { maxFps } : {}),
         ...(maxBitrateKbps !== undefined ? { maxBitrateKbps } : {}),
+        ...(codecPreference !== undefined ? { codecPreference } : {}),
       };
     }
     case "set_audio":

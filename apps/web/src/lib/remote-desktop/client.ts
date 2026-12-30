@@ -3,10 +3,14 @@ import {
   REMOTE_DESKTOP_FILE_CHUNK_BYTES,
   REMOTE_DESKTOP_MAX_CLIPBOARD_IMAGE_B64,
   REMOTE_DESKTOP_MAX_FILE_BYTES,
+  REMOTE_DESKTOP_QUALITY_PRESETS,
   clampNormalizedCoord,
+  enhanceRemoteDesktopVideoSdp,
+  normalizeRemoteDesktopCodecPreference,
   normalizeRemoteDesktopCursorShape,
   sanitizeRemoteDesktopFileName,
   type RemoteDesktopClipboardImageMime,
+  type RemoteDesktopCodecPreference,
   type RemoteDesktopCursorShape,
   type RemoteDesktopDisplayInfo,
   type RemoteDesktopHostMessage,
@@ -538,6 +542,7 @@ export interface RemoteDesktopClientOptions {
   deviceId: string;
   displayId?: string;
   quality?: RemoteDesktopQuality;
+  codecPreference?: RemoteDesktopCodecPreference;
   audio?: boolean;
   viewOnly?: boolean;
   autoLock?: boolean;
@@ -783,23 +788,41 @@ function normalizeSdp(raw: string | undefined | null): string {
   return `${lines.join("\r\n")}\r\n`;
 }
 
-function preferH264Codec(transceiver: RTCRtpTransceiver): void {
+function rankVideoCodec(mimeType: string, codecPreference: RemoteDesktopCodecPreference): number {
+  const lower = mimeType.toLowerCase();
+  if (codecPreference === "compat") {
+    if (lower === "video/h264") return 0;
+    if (lower === "video/vp9") return 1;
+    if (lower === "video/av1") return 2;
+    if (lower === "video/vp8") return 3;
+    return 4;
+  }
+  if (lower === "video/vp9") return 0;
+  if (lower === "video/av1") return 1;
+  if (lower === "video/h264") return 2;
+  if (lower === "video/vp8") return 3;
+  return 4;
+}
+
+function preferVideoCodec(
+  transceiver: RTCRtpTransceiver,
+  codecPreference: RemoteDesktopCodecPreference,
+): void {
   if (typeof transceiver.setCodecPreferences !== "function") return;
   if (typeof RTCRtpReceiver === "undefined" || typeof RTCRtpReceiver.getCapabilities !== "function") return;
   try {
     const caps = RTCRtpReceiver.getCapabilities("video");
     if (!caps?.codecs?.length) return;
-    const h264: RTCRtpCodec[] = [];
-    const others: RTCRtpCodec[] = [];
-    for (const codec of caps.codecs) {
-      if (codec.mimeType.toLowerCase() === "video/h264") {
-        h264.push(codec);
-      } else {
-        others.push(codec);
-      }
-    }
-    if (h264.length > 0) {
-      transceiver.setCodecPreferences([...h264, ...others]);
+    const ordered = caps.codecs
+      .map((codec, idx) => ({
+        codec,
+        idx,
+        rank: rankVideoCodec(codec.mimeType, codecPreference),
+      }))
+      .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.idx - b.idx))
+      .map((item) => item.codec);
+    if (ordered.length > 0) {
+      transceiver.setCodecPreferences(ordered);
     }
   } catch {
     // Browser rejected codec preference order; fall back to default SDP negotiation
@@ -811,6 +834,7 @@ export class RemoteDesktopClient {
   private readonly callbacks: RemoteDesktopClientCallbacks;
   private displayId?: string;
   private quality: RemoteDesktopQuality;
+  private codecPreference: RemoteDesktopCodecPreference;
   private audio: boolean;
   private viewOnly: boolean;
   private autoLock: boolean;
@@ -829,11 +853,13 @@ export class RemoteDesktopClient {
   private state: RemoteDesktopConnectionState = "idle";
 
   private pc: RTCPeerConnection | null = null;
+  private videoTransceiver: RTCRtpTransceiver | null = null;
   private dc: RTCDataChannel | null = null;
   private mediaStream: MediaStream | null = null;
   private unsubscribeSse: (() => void) | null = null;
   private pendingRemoteIce: RTCIceCandidateInit[] = [];
   private remoteDescriptionApplied = false;
+  private codecRenegotiationSeq = 0;
 
   private statsTimer: ReturnType<typeof setInterval> | null = null;
   private prevVideoBytes: number | null = null;
@@ -877,6 +903,7 @@ export class RemoteDesktopClient {
     this.deviceId = options.deviceId;
     this.displayId = options.displayId;
     this.quality = options.quality ?? "auto";
+    this.codecPreference = normalizeRemoteDesktopCodecPreference(options.codecPreference);
     this.audio = options.audio ?? false;
     this.viewOnly = options.viewOnly ?? false;
     this.autoLock = options.autoLock ?? false;
@@ -922,6 +949,30 @@ export class RemoteDesktopClient {
 
   public hasTurnRelay(): boolean {
     return this.hasTurn;
+  }
+
+  public getCodecPreference(): RemoteDesktopCodecPreference {
+    return this.codecPreference;
+  }
+
+  private enhanceSdpForCurrentQuality(rawSdp: string | undefined | null): string {
+    const normalized = normalizeSdp(rawSdp);
+    if (!normalized) return "";
+    const preset = REMOTE_DESKTOP_QUALITY_PRESETS[this.quality] ?? REMOTE_DESKTOP_QUALITY_PRESETS.auto;
+    return enhanceRemoteDesktopVideoSdp(normalized, {
+      startBitrateKbps: preset.startBitrateKbps,
+      minBitrateKbps: preset.minBitrateKbps,
+      maxBitrateKbps: preset.maxBitrateKbps,
+    });
+  }
+
+  private async applyRemoteAnswerSdp(pc: RTCPeerConnection, rawAnswerSdp: string): Promise<void> {
+    const enhanced = this.enhanceSdpForCurrentQuality(rawAnswerSdp);
+    try {
+      await pc.setRemoteDescription({ type: "answer", sdp: enhanced });
+    } catch {
+      await pc.setRemoteDescription({ type: "answer", sdp: normalizeSdp(rawAnswerSdp) });
+    }
   }
 
   private setState(next: RemoteDesktopConnectionState, detail?: string): void {
@@ -1086,6 +1137,9 @@ export class RemoteDesktopClient {
     this.setState("reconnecting");
 
     try {
+      if (this.videoTransceiver) {
+        preferVideoCodec(this.videoTransceiver, this.codecPreference);
+      }
       if (typeof pc.restartIce === "function") {
         pc.restartIce();
       }
@@ -1097,9 +1151,10 @@ export class RemoteDesktopClient {
       await pc.setLocalDescription(offer);
 
       const answer = await sendRemoteDesktopOffer(sessionId, {
-        sdp: normalizeSdp(offer.sdp),
+        sdp: this.enhanceSdpForCurrentQuality(offer.sdp),
         ...(this.displayId ? { display_id: this.displayId } : {}),
         quality: this.quality,
+        codec_preference: this.codecPreference,
         audio: this.audio,
         view_only: this.viewOnly,
         ice_restart: true,
@@ -1121,7 +1176,7 @@ export class RemoteDesktopClient {
         this.callbacks.onPermissions?.(answer.permissions);
       }
 
-      await pc.setRemoteDescription({ type: "answer", sdp: normalizeSdp(answer.answer_sdp) });
+      await this.applyRemoteAnswerSdp(pc, answer.answer_sdp);
       this.remoteDescriptionApplied = true;
       this.recoveryInFlight = false;
 
@@ -1282,8 +1337,9 @@ export class RemoteDesktopClient {
       this.pc = pc;
 
       const videoTransceiver = pc.addTransceiver("video", { direction: "recvonly" });
+      this.videoTransceiver = videoTransceiver;
       pc.addTransceiver("audio", { direction: "recvonly" });
-      preferH264Codec(videoTransceiver);
+      preferVideoCodec(videoTransceiver, this.codecPreference);
 
       const dc = pc.createDataChannel(REMOTE_DESKTOP_CONTROL_CHANNEL, {
         ordered: true,
@@ -1343,9 +1399,10 @@ export class RemoteDesktopClient {
       await pc.setLocalDescription(offer);
 
       const answer = await sendRemoteDesktopOffer(session.session_id, {
-        sdp: normalizeSdp(offer.sdp),
+        sdp: this.enhanceSdpForCurrentQuality(offer.sdp),
         ...(this.displayId ? { display_id: this.displayId } : {}),
         quality: this.quality,
+        codec_preference: this.codecPreference,
         audio: this.audio,
         view_only: this.viewOnly,
       });
@@ -1363,7 +1420,7 @@ export class RemoteDesktopClient {
         this.callbacks.onPermissions?.(answer.permissions);
       }
 
-      await pc.setRemoteDescription({ type: "answer", sdp: normalizeSdp(answer.answer_sdp) });
+      await this.applyRemoteAnswerSdp(pc, answer.answer_sdp);
       this.remoteDescriptionApplied = true;
 
       const queued = this.pendingRemoteIce.splice(0);
@@ -1919,7 +1976,82 @@ export class RemoteDesktopClient {
 
   public setQuality(quality: RemoteDesktopQuality): boolean {
     this.quality = quality;
-    return this.sendInput({ type: "set_quality", quality });
+    return this.sendInput({
+      type: "set_quality",
+      quality,
+      codecPreference: this.codecPreference,
+    });
+  }
+
+  public async setCodecPreference(pref: RemoteDesktopCodecPreference): Promise<boolean> {
+    this.codecPreference = normalizeRemoteDesktopCodecPreference(pref);
+    if (this.closed) return false;
+
+    const sent = this.sendInput({
+      type: "set_quality",
+      quality: this.quality,
+      codecPreference: this.codecPreference,
+    });
+
+    const pc = this.pc;
+    const transceiver = this.videoTransceiver;
+    const sessionId = this.sessionId;
+    if (!pc || !transceiver || !sessionId || this.recoveryInFlight) {
+      return sent;
+    }
+    if (pc.signalingState === "closed" || pc.connectionState === "closed") {
+      return sent;
+    }
+
+    preferVideoCodec(transceiver, this.codecPreference);
+    const seq = ++this.codecRenegotiationSeq;
+    try {
+      const offer = await pc.createOffer({ iceRestart: true });
+      if (
+        this.closed ||
+        this.pc !== pc ||
+        this.sessionId !== sessionId ||
+        seq !== this.codecRenegotiationSeq
+      ) {
+        return sent;
+      }
+      await pc.setLocalDescription(offer);
+
+      const answer = await sendRemoteDesktopOffer(sessionId, {
+        sdp: this.enhanceSdpForCurrentQuality(offer.sdp),
+        ...(this.displayId ? { display_id: this.displayId } : {}),
+        quality: this.quality,
+        codec_preference: this.codecPreference,
+        audio: this.audio,
+        view_only: this.viewOnly,
+        ice_restart: true,
+      });
+      if (
+        this.closed ||
+        this.pc !== pc ||
+        this.sessionId !== sessionId ||
+        seq !== this.codecRenegotiationSeq
+      ) {
+        return sent;
+      }
+
+      if (answer.platform) this.platform = answer.platform;
+      if (Array.isArray(answer.displays) && answer.displays.length > 0) {
+        this.displays = answer.displays;
+        if (answer.active_display_id) this.displayId = answer.active_display_id;
+        this.callbacks.onDisplays?.(this.displays, this.displayId);
+      }
+      if (answer.permissions) {
+        this.permissions = answer.permissions;
+        this.callbacks.onPermissions?.(answer.permissions);
+      }
+
+      await this.applyRemoteAnswerSdp(pc, answer.answer_sdp);
+      this.remoteDescriptionApplied = true;
+      return true;
+    } catch {
+      return sent;
+    }
   }
 
   public setAudio(enabled: boolean): boolean {
@@ -2453,6 +2585,7 @@ export class RemoteDesktopClient {
       }
       this.pc = null;
     }
+    this.videoTransceiver = null;
     if (this.mediaStream && typeof this.mediaStream.getTracks === "function") {
       for (const track of this.mediaStream.getTracks()) {
         try {

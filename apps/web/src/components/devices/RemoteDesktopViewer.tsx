@@ -16,7 +16,9 @@ import {
 import Link from "next/link";
 import {
   REMOTE_DESKTOP_MAX_FILE_BYTES,
+  normalizeRemoteDesktopCodecPreference,
   type RemoteDesktopClipboardImageMime,
+  type RemoteDesktopCodecPreference,
   type RemoteDesktopCursorShape,
   type RemoteDesktopDeviceStatus,
   type RemoteDesktopDisplayInfo,
@@ -61,6 +63,7 @@ export interface RemoteDesktopClientLike {
   sendInput: (msg: RemoteDesktopInputMessage) => boolean;
   switchDisplay: (displayId: string) => boolean;
   setQuality: (quality: RemoteDesktopQuality) => boolean;
+  setCodecPreference?: (pref: RemoteDesktopCodecPreference) => Promise<boolean> | boolean;
   setAudio: (enabled: boolean) => boolean;
   setViewOnly: (viewOnly: boolean) => void;
   syncClipboardToHost: (text?: string) => Promise<boolean>;
@@ -143,6 +146,11 @@ interface ViewerCopy {
   qualityHd: string;
   qualityUltra: string;
   qualityMenuAria: string;
+  codecModeTitle: string;
+  codecSharpLabel: string;
+  codecCompatLabel: string;
+  codecSwitchedSharp: string;
+  codecSwitchedCompat: string;
   modeControl: string;
   modeViewOnly: string;
   fitContain: string;
@@ -285,11 +293,16 @@ const ZH_COPY: ViewerCopy = {
   routePending: "协商中",
   displayLabel: "显示器",
   primaryBadge: "主屏",
-  qualityAuto: "智能",
-  qualitySmooth: "流畅 720p",
-  qualityHd: "高清 1080p",
-  qualityUltra: "原画 60fps",
+  qualityAuto: "智能 (最高 2K)",
+  qualitySmooth: "流畅 900p",
+  qualityHd: "高清 2K",
+  qualityUltra: "原画 4K · 60fps",
   qualityMenuAria: "切换清晰度",
+  codecModeTitle: "编码模式",
+  codecSharpLabel: "文字超清 (VP9/AV1)",
+  codecCompatLabel: "流畅兼容 (H.264)",
+  codecSwitchedSharp: "已切换为文字超清编码",
+  codecSwitchedCompat: "已切换为 H.264 流畅兼容编码",
   modeControl: "操控",
   modeViewOnly: "仅观看",
   fitContain: "自适应",
@@ -432,11 +445,16 @@ const EN_COPY: ViewerCopy = {
   routePending: "Negotiating",
   displayLabel: "Display",
   primaryBadge: "Primary",
-  qualityAuto: "Auto",
-  qualitySmooth: "Smooth 720p",
-  qualityHd: "HD 1080p",
-  qualityUltra: "Ultra 60fps",
+  qualityAuto: "Auto (up to 2K)",
+  qualitySmooth: "Smooth 900p",
+  qualityHd: "HD 2K",
+  qualityUltra: "Ultra 4K · 60fps",
   qualityMenuAria: "Select stream quality",
+  codecModeTitle: "Codec Mode",
+  codecSharpLabel: "Sharp Text (VP9/AV1)",
+  codecCompatLabel: "Smooth Compat (H.264)",
+  codecSwitchedSharp: "Switched to Sharp Text codec (VP9/AV1)",
+  codecSwitchedCompat: "Switched to H.264 compatible codec",
   modeControl: "Control",
   modeViewOnly: "View Only",
   fitContain: "Fit",
@@ -562,6 +580,43 @@ const WIN_SHORTCUTS: ShortcutPreset[] = [
 
 const QUICK_COMBO_LETTERS = ["C", "V", "A", "X", "Z", "S", "W", "R"] as const;
 const FULLSCREEN_LOCK_KEYS = ["Escape", "Tab", "KeyW", "KeyR", "KeyT", "KeyN"];
+const CODEC_PREF_STORAGE_KEY = "memento_rd_codec_pref";
+
+function readStoredCodecPreference(): RemoteDesktopCodecPreference {
+  if (typeof window === "undefined") return "sharp";
+  try {
+    const raw = window.localStorage?.getItem(CODEC_PREF_STORAGE_KEY);
+    if (!raw) return "sharp";
+    return normalizeRemoteDesktopCodecPreference(raw);
+  } catch {
+    return "sharp";
+  }
+}
+
+function writeStoredCodecPreference(pref: RemoteDesktopCodecPreference): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage?.setItem(CODEC_PREF_STORAGE_KEY, pref);
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
+function formatBitrateMbps(kbps: number | null): string | null {
+  if (kbps === null || !Number.isFinite(kbps) || kbps <= 0) return null;
+  if (kbps >= 1000) {
+    return `${(kbps / 1000).toFixed(1)} Mbps`;
+  }
+  return `${Math.round(kbps)} kbps`;
+}
+
+function formatBitrateCompact(kbps: number | null): string | null {
+  if (kbps === null || !Number.isFinite(kbps) || kbps <= 0) return null;
+  if (kbps >= 1000) {
+    return `${(kbps / 1000).toFixed(1)}M`;
+  }
+  return `${Math.round(kbps)}k`;
+}
 
 type ToolbarPopover = "display" | "quality" | "clipboard" | "shortcuts" | "more" | null;
 type TouchInputMode = "trackpad" | "direct";
@@ -753,6 +808,9 @@ export function RemoteDesktopViewer({
   });
 
   const [quality, setQuality] = useState<RemoteDesktopQuality>("auto");
+  const [codecPreference, setCodecPreferenceState] = useState<RemoteDesktopCodecPreference>(() =>
+    readStoredCodecPreference(),
+  );
   const [viewOnly, setViewOnly] = useState<boolean>(initialViewOnly);
   const [fitMode, setFitMode] = useState<"contain" | "actual">("contain");
   const [audioEnabled, setAudioEnabled] = useState(false);
@@ -1052,6 +1110,7 @@ export function RemoteDesktopViewer({
         deviceId,
         displayId: targetDisplayId,
         quality,
+        codecPreference,
         audio: audioEnabled,
         viewOnly: targetViewOnly,
         autoLock: autoLockEnabled,
@@ -1168,6 +1227,7 @@ export function RemoteDesktopViewer({
       autoLockEnabled,
       clientFactory,
       clipboardSyncEnabled,
+      codecPreference,
       copy.clipboardImagePulled,
       copy.clipboardPulled,
       copy.clipboardPulledEmpty,
@@ -2329,6 +2389,20 @@ export function RemoteDesktopViewer({
     showToast("info", next ? copy.swapCmdCtrlEnabled : copy.swapCmdCtrlDisabled);
   }, [copy.swapCmdCtrlDisabled, copy.swapCmdCtrlEnabled, showToast, swapCmdCtrl]);
 
+  const handleSelectCodecPreference = useCallback(
+    (nextPref: RemoteDesktopCodecPreference) => {
+      const normalized = normalizeRemoteDesktopCodecPreference(nextPref);
+      setCodecPreferenceState(normalized);
+      writeStoredCodecPreference(normalized);
+      void Promise.resolve(clientRef.current?.setCodecPreference?.(normalized)).catch(() => undefined);
+      showToast(
+        "info",
+        normalized === "sharp" ? copy.codecSwitchedSharp : copy.codecSwitchedCompat,
+      );
+    },
+    [copy.codecSwitchedCompat, copy.codecSwitchedSharp, showToast],
+  );
+
   const handleRefreshScreen = useCallback(() => {
     clientRef.current?.requestKeyframe?.();
     showToast("info", copy.refreshSent);
@@ -2701,6 +2775,20 @@ export function RemoteDesktopViewer({
         ? copy.turnRelay
         : copy.routePending;
 
+  const liveStreamWidth = telemetry.width || videoMetrics.videoWidth || null;
+  const liveStreamHeight = telemetry.height || videoMetrics.videoHeight || null;
+  const liveResolutionText =
+    liveStreamWidth && liveStreamHeight ? `${liveStreamWidth}×${liveStreamHeight}` : null;
+  const bitrateCompact = formatBitrateCompact(telemetry.bitrateKbps);
+  const liveStreamSummary = useMemo(() => {
+    const parts: string[] = [];
+    if (liveResolutionText) parts.push(liveResolutionText);
+    if (telemetry.codec) parts.push(telemetry.codec);
+    const bitrateFull = formatBitrateMbps(telemetry.bitrateKbps);
+    if (bitrateFull) parts.push(bitrateFull);
+    return parts.length > 0 ? parts.join(" · ") : null;
+  }, [liveResolutionText, telemetry.bitrateKbps, telemetry.codec]);
+
   const statusDotColor =
     connectionState === "connected"
       ? "var(--aurora-success)"
@@ -2958,10 +3046,22 @@ export function RemoteDesktopViewer({
                   <span>{telemetry.rttMs !== null ? `${telemetry.rttMs}ms` : "--ms"}</span>
                   <span className="hidden xs:inline opacity-45">·</span>
                   <span className="hidden xs:inline">{telemetry.fps !== null ? `${telemetry.fps}fps` : "--fps"}</span>
+                  {liveResolutionText && (
+                    <>
+                      <span className="hidden lg:inline opacity-45">·</span>
+                      <span className="hidden lg:inline">{liveResolutionText}</span>
+                    </>
+                  )}
                   {telemetry.codec && (
                     <>
                       <span className="hidden sm:inline opacity-45">·</span>
                       <span className="hidden sm:inline">{telemetry.codec}</span>
+                    </>
+                  )}
+                  {bitrateCompact && (
+                    <>
+                      <span className="hidden lg:inline opacity-45">·</span>
+                      <span className="hidden lg:inline">{bitrateCompact}</span>
                     </>
                   )}
                 </div>
@@ -3186,6 +3286,9 @@ export function RemoteDesktopViewer({
                 <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-1" style={{ color: "#A1A1AA" }}>
                   {copy.qualityMenuAria}
                 </div>
+                {liveStreamSummary && (
+                  <LiveStreamMetricsBanner summary={liveStreamSummary} fps={telemetry.fps} />
+                )}
                 {(["auto", "smooth", "hd", "ultra"] as RemoteDesktopQuality[]).map((q) => {
                   const selected = q === quality;
                   return (
@@ -3209,6 +3312,13 @@ export function RemoteDesktopViewer({
                     </button>
                   );
                 })}
+                <CodecModeToggleSection
+                  title={copy.codecModeTitle}
+                  sharpLabel={copy.codecSharpLabel}
+                  compatLabel={copy.codecCompatLabel}
+                  value={codecPreference}
+                  onChange={handleSelectCodecPreference}
+                />
               </>
             )}
 
@@ -3438,6 +3548,9 @@ export function RemoteDesktopViewer({
                 <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5" style={{ color: "#A1A1AA" }}>
                   {copy.qualityMenuAria}
                 </div>
+                {liveStreamSummary && (
+                  <LiveStreamMetricsBanner summary={liveStreamSummary} fps={telemetry.fps} />
+                )}
                 <div className="grid grid-cols-2 gap-1.5">
                   {(["auto", "smooth", "hd", "ultra"] as RemoteDesktopQuality[]).map((q) => {
                     const selected = q === quality;
@@ -3461,6 +3574,13 @@ export function RemoteDesktopViewer({
                     );
                   })}
                 </div>
+                <CodecModeToggleSection
+                  title={copy.codecModeTitle}
+                  sharpLabel={copy.codecSharpLabel}
+                  compatLabel={copy.codecCompatLabel}
+                  value={codecPreference}
+                  onChange={handleSelectCodecPreference}
+                />
 
                 <div className="h-px my-1" style={{ backgroundColor: "rgba(255,255,255,0.10)" }} />
                 <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5" style={{ color: "#A1A1AA" }}>
@@ -4208,6 +4328,7 @@ export function RemoteDesktopViewer({
             style={{
               display: connectionState === "connected" || connectionState === "reconnecting" ? "block" : "none",
               backgroundColor: "#000000",
+              imageRendering: fitMode === "actual" ? "crisp-edges" : "auto",
             }}
           />
 
@@ -4788,6 +4909,113 @@ export function RemoteDesktopViewer({
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+function LiveStreamMetricsBanner({
+  summary,
+  fps,
+}: {
+  summary: string;
+  fps: number | null;
+}) {
+  return (
+    <div
+      data-testid="rd-live-stream-metrics"
+      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-[11.5px] font-medium min-w-0"
+      style={{
+        backgroundColor: "rgba(255, 255, 255, 0.06)",
+        border: "1px solid rgba(255, 255, 255, 0.10)",
+        color: "#E5E5EA",
+        fontVariantNumeric: "tabular-nums",
+      }}
+    >
+      <span className="inline-flex items-center gap-1.5 min-w-0 flex-1">
+        <span
+          aria-hidden="true"
+          className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
+          style={{ backgroundColor: "var(--aurora-success)" }}
+        />
+        <span className="truncate font-mono">{summary}</span>
+      </span>
+      {fps !== null && (
+        <span className="shrink-0 font-mono text-[11px]" style={{ color: "#A1A1AA" }}>
+          {fps}fps
+        </span>
+      )}
+    </div>
+  );
+}
+
+function CodecModeToggleSection({
+  title,
+  sharpLabel,
+  compatLabel,
+  value,
+  onChange,
+}: {
+  title: string;
+  sharpLabel: string;
+  compatLabel: string;
+  value: RemoteDesktopCodecPreference;
+  onChange: (pref: RemoteDesktopCodecPreference) => void;
+}) {
+  return (
+    <div
+      className="mt-1 pt-2 border-t flex flex-col gap-1.5"
+      style={{ borderColor: "rgba(255, 255, 255, 0.10)" }}
+    >
+      <div
+        className="text-[11px] font-semibold uppercase tracking-wider px-1"
+        style={{ color: "#A1A1AA" }}
+      >
+        {title}
+      </div>
+      <div
+        role="group"
+        aria-label={title}
+        className="grid grid-cols-2 gap-1 p-1 rounded-xl"
+        style={{
+          backgroundColor: "rgba(255, 255, 255, 0.06)",
+          border: "1px solid rgba(255, 255, 255, 0.10)",
+        }}
+      >
+        <button
+          type="button"
+          data-testid="rd-codec-sharp"
+          aria-pressed={value === "sharp"}
+          onClick={() => onChange("sharp")}
+          className="px-2 py-1.5 rounded-lg text-[11.5px] font-medium text-center transition-colors cursor-pointer min-w-0 truncate"
+          style={{
+            backgroundColor: value === "sharp" ? "var(--aurora-accent-soft)" : "transparent",
+            color: value === "sharp" ? "var(--aurora-accent)" : "#D4D4D8",
+            border:
+              value === "sharp"
+                ? "1px solid var(--aurora-accent-border)"
+                : "1px solid transparent",
+          }}
+        >
+          {sharpLabel}
+        </button>
+        <button
+          type="button"
+          data-testid="rd-codec-compat"
+          aria-pressed={value === "compat"}
+          onClick={() => onChange("compat")}
+          className="px-2 py-1.5 rounded-lg text-[11.5px] font-medium text-center transition-colors cursor-pointer min-w-0 truncate"
+          style={{
+            backgroundColor: value === "compat" ? "var(--aurora-accent-soft)" : "transparent",
+            color: value === "compat" ? "var(--aurora-accent)" : "#D4D4D8",
+            border:
+              value === "compat"
+                ? "1px solid var(--aurora-accent-border)"
+                : "1px solid transparent",
+          }}
+        >
+          {compatLabel}
+        </button>
+      </div>
     </div>
   );
 }

@@ -15,20 +15,62 @@
   const CONTROL_CHANNEL = "rd-control";
   const STATS_INTERVAL_MS = 2000;
   const DISCONNECT_GRACE_MS = 30000;
-  const AUTO_MIN_BITRATE_KBPS = 1200;
-  const AUTO_MAX_BITRATE_KBPS = 8000;
-  const AUTO_INITIAL_BITRATE_KBPS = 4500;
+  const AUTO_MIN_BITRATE_KBPS = 2500;
+  const AUTO_MAX_BITRATE_KBPS = 14000;
+  const AUTO_INITIAL_BITRATE_KBPS = 7500;
 
   const QUALITY_PRESETS = {
-    smooth: { id: "smooth", maxWidth: 1280, maxHeight: 720, maxFps: 30, maxBitrateKbps: 1500, contentHint: "detail" },
-    hd: { id: "hd", maxWidth: 1920, maxHeight: 1080, maxFps: 30, maxBitrateKbps: 4000, contentHint: "detail" },
-    ultra: { id: "ultra", maxWidth: 2560, maxHeight: 1440, maxFps: 60, maxBitrateKbps: 10000, contentHint: "motion" },
-    auto: { id: "auto", maxWidth: 1920, maxHeight: 1080, maxFps: 45, maxBitrateKbps: 5000, contentHint: "detail" },
+    smooth: {
+      id: "smooth",
+      maxWidth: 1600,
+      maxHeight: 1000,
+      maxFps: 30,
+      maxBitrateKbps: 3000,
+      minBitrateKbps: 1200,
+      startBitrateKbps: 2200,
+      contentHint: "detail",
+    },
+    hd: {
+      id: "hd",
+      maxWidth: 2560,
+      maxHeight: 1600,
+      maxFps: 30,
+      maxBitrateKbps: 8000,
+      minBitrateKbps: 2500,
+      startBitrateKbps: 5000,
+      contentHint: "detail",
+    },
+    ultra: {
+      id: "ultra",
+      maxWidth: 3840,
+      maxHeight: 2160,
+      maxFps: 60,
+      maxBitrateKbps: 20000,
+      minBitrateKbps: 4000,
+      startBitrateKbps: 8000,
+      contentHint: "detail",
+    },
+    auto: {
+      id: "auto",
+      maxWidth: 2560,
+      maxHeight: 1600,
+      maxFps: 45,
+      maxBitrateKbps: 12000,
+      minBitrateKbps: 2500,
+      startBitrateKbps: 5000,
+      contentHint: "detail",
+    },
   };
 
   function normalizeQuality(raw) {
     const key = typeof raw === "string" ? raw.trim().toLowerCase() : "";
     return Object.prototype.hasOwnProperty.call(QUALITY_PRESETS, key) ? key : "auto";
+  }
+
+  function normalizeCodecPreference(raw) {
+    const key = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+    if (key === "compat" || key === "h264") return "compat";
+    return "sharp";
   }
 
   function clampNumber(val, min, max) {
@@ -39,19 +81,79 @@
 
   let active = null;
 
-  function resolveQualityParams(state) {
+  function findDisplayForCapture(state, overrideDisplayId) {
+    if (!state || !Array.isArray(state.displays) || state.displays.length === 0) return null;
+    const targetId = overrideDisplayId || state.activeDisplayId;
+    if (targetId) {
+      const exact = state.displays.find((d) => d && String(d.id) === String(targetId));
+      if (exact) return exact;
+    }
+    return state.displays.find((d) => d && d.primary) || state.displays[0] || null;
+  }
+
+  function toEvenDimension(value, maxBound) {
+    const clamped = Math.max(2, Math.min(maxBound, Math.round(value)));
+    return clamped % 2 === 0 ? clamped : Math.max(2, clamped - 1);
+  }
+
+  function resolveCaptureBounds(state, preset, overrideDisplayId) {
+    const display = findDisplayForCapture(state, overrideDisplayId);
+    if (
+      display &&
+      Number.isFinite(display.width) &&
+      Number.isFinite(display.height) &&
+      display.width > 0 &&
+      display.height > 0
+    ) {
+      const scaleFactor =
+        typeof display.scaleFactor === "number" && Number.isFinite(display.scaleFactor) && display.scaleFactor > 0
+          ? display.scaleFactor
+          : 1;
+      const physWidth = Math.round(display.width * scaleFactor);
+      const physHeight = Math.round(display.height * scaleFactor);
+      if (physWidth > 0 && physHeight > 0) {
+        const scale = Math.min(1, preset.maxWidth / physWidth, preset.maxHeight / physHeight);
+        return {
+          maxWidth: toEvenDimension(physWidth * scale, preset.maxWidth),
+          maxHeight: toEvenDimension(physHeight * scale, preset.maxHeight),
+        };
+      }
+    }
+    return {
+      maxWidth: preset.maxWidth,
+      maxHeight: preset.maxHeight,
+    };
+  }
+
+  function resolveQualityParams(state, overrideDisplayId) {
     const preset = QUALITY_PRESETS[state.quality] || QUALITY_PRESETS.auto;
+    const bounds = resolveCaptureBounds(state, preset, overrideDisplayId);
     const maxFps = state.customMaxFps || preset.maxFps;
     const maxBitrateKbps =
       state.quality === "auto"
         ? state.customMaxBitrateKbps || state.autoBitrateKbps
         : state.customMaxBitrateKbps || preset.maxBitrateKbps;
     return {
-      maxWidth: preset.maxWidth,
-      maxHeight: preset.maxHeight,
+      maxWidth: bounds.maxWidth,
+      maxHeight: bounds.maxHeight,
       maxFps,
       maxBitrateKbps,
+      minBitrateKbps: preset.minBitrateKbps,
+      startBitrateKbps: preset.startBitrateKbps,
       contentHint: preset.contentHint,
+    };
+  }
+
+  function resolveSdpBitrateOpts(state, params) {
+    const preset = QUALITY_PRESETS[state.quality] || QUALITY_PRESETS.auto;
+    const maxBitrateKbps =
+      state.quality === "auto" && state.customMaxBitrateKbps === null
+        ? Math.max(AUTO_MAX_BITRATE_KBPS, preset.maxBitrateKbps, params.maxBitrateKbps)
+        : params.maxBitrateKbps;
+    return {
+      minBitrateKbps: params.minBitrateKbps,
+      startBitrateKbps: params.startBitrateKbps,
+      maxBitrateKbps,
     };
   }
 
@@ -181,23 +283,32 @@
     }
   }
 
-  async function captureDesktopStream(opts) {
-    const videoMandatory = {
+  function buildDesktopVideoMandatory(opts, includeMinBounds) {
+    const mandatory = {
       chromeMediaSource: "desktop",
       chromeMediaSourceId: opts.sourceId,
       maxWidth: opts.maxWidth,
       maxHeight: opts.maxHeight,
       maxFrameRate: opts.maxFps,
     };
+    if (includeMinBounds) {
+      mandatory.minWidth = Math.min(opts.maxWidth, 1280);
+      mandatory.minHeight = Math.min(opts.maxHeight, 720);
+    }
+    return mandatory;
+  }
+
+  async function captureDesktopStream(opts) {
+    const videoMandatory = buildDesktopVideoMandatory(opts, true);
 
     if (opts.audio) {
       if (navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === "function") {
         try {
           const displayStream = await navigator.mediaDevices.getDisplayMedia({
             video: {
-              width: { max: opts.maxWidth },
-              height: { max: opts.maxHeight },
-              frameRate: { max: opts.maxFps },
+              width: { ideal: opts.maxWidth, max: opts.maxWidth },
+              height: { ideal: opts.maxHeight, max: opts.maxHeight },
+              frameRate: { ideal: opts.maxFps, max: opts.maxFps },
             },
             audio: true,
           });
@@ -230,28 +341,42 @@
       }
     }
 
-    const videoOnly = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: {
-        mandatory: videoMandatory,
-      },
-    });
-    return { stream: videoOnly, audioDegraded: Boolean(opts.audio) };
+    try {
+      const videoOnly = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          mandatory: videoMandatory,
+        },
+      });
+      return { stream: videoOnly, audioDegraded: Boolean(opts.audio) };
+    } catch (_) {
+      const relaxedVideoOnly = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          mandatory: buildDesktopVideoMandatory(opts, false),
+        },
+      });
+      return { stream: relaxedVideoOnly, audioDegraded: Boolean(opts.audio) };
+    }
   }
 
   async function captureVideoOnlyTrack(opts) {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: {
-        mandatory: {
-          chromeMediaSource: "desktop",
-          chromeMediaSourceId: opts.sourceId,
-          maxWidth: opts.maxWidth,
-          maxHeight: opts.maxHeight,
-          maxFrameRate: opts.maxFps,
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          mandatory: buildDesktopVideoMandatory(opts, true),
         },
-      },
-    });
+      });
+    } catch (_) {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          mandatory: buildDesktopVideoMandatory(opts, false),
+        },
+      });
+    }
     const videoTrack = stream.getVideoTracks()[0];
     if (!videoTrack) {
       stopTracks(stream);
@@ -260,7 +385,7 @@
     return { stream, videoTrack };
   }
 
-  function prioritizeH264Codec(pc, videoSender) {
+  function prioritizeVideoCodec(pc, videoSender, codecPreference) {
     try {
       if (typeof RTCRtpSender === "undefined" || typeof RTCRtpSender.getCapabilities !== "function") return;
       const caps = RTCRtpSender.getCapabilities("video");
@@ -268,12 +393,20 @@
       const transceiver = pc.getTransceivers().find((item) => item.sender === videoSender);
       if (!transceiver || typeof transceiver.setCodecPreferences !== "function") return;
 
+      const pref = normalizeCodecPreference(codecPreference);
       const codecRank = (codec) => {
         const mime = String(codec.mimeType || "").toLowerCase();
-        if (mime === "video/h264") return 0;
-        if (mime === "video/vp9") return 1;
-        if (mime === "video/vp8") return 2;
-        if (mime === "video/av1") return 3;
+        if (pref === "compat") {
+          if (mime === "video/h264") return 0;
+          if (mime === "video/vp9") return 1;
+          if (mime === "video/av1") return 2;
+          if (mime === "video/vp8") return 3;
+          return 4;
+        }
+        if (mime === "video/vp9") return 0;
+        if (mime === "video/av1") return 1;
+        if (mime === "video/h264") return 2;
+        if (mime === "video/vp8") return 3;
         return 4;
       };
 
@@ -303,10 +436,28 @@
       if (!Array.isArray(rtpParams.encodings) || rtpParams.encodings.length === 0) {
         rtpParams.encodings = [{}];
       }
+      rtpParams.encodings[0].scaleResolutionDownBy = 1.0;
       rtpParams.encodings[0].maxBitrate = maxBitrateBps;
       rtpParams.encodings[0].maxFramerate = maxFramerate;
+      rtpParams.encodings[0].priority = "high";
+      rtpParams.encodings[0].networkPriority = "high";
       rtpParams.degradationPreference = "maintain-resolution";
       await sender.setParameters(rtpParams);
+      return;
+    } catch (_) {
+      // Fallback if runtime rejects priority / networkPriority.
+    }
+
+    try {
+      const midParams = sender.getParameters() || {};
+      if (!Array.isArray(midParams.encodings) || midParams.encodings.length === 0) {
+        midParams.encodings = [{}];
+      }
+      midParams.encodings[0].scaleResolutionDownBy = 1.0;
+      midParams.encodings[0].maxBitrate = maxBitrateBps;
+      midParams.encodings[0].maxFramerate = maxFramerate;
+      midParams.degradationPreference = "maintain-resolution";
+      await sender.setParameters(midParams);
       return;
     } catch (_) {
       // Fallback without degradationPreference on runtimes that disallow mutating it.
@@ -317,9 +468,21 @@
       if (!Array.isArray(fallbackParams.encodings) || fallbackParams.encodings.length === 0) {
         fallbackParams.encodings = [{}];
       }
+      fallbackParams.encodings[0].scaleResolutionDownBy = 1.0;
       fallbackParams.encodings[0].maxBitrate = maxBitrateBps;
       fallbackParams.encodings[0].maxFramerate = maxFramerate;
       await sender.setParameters(fallbackParams);
+      return;
+    } catch (_) {}
+
+    try {
+      const minimalParams = sender.getParameters() || {};
+      if (!Array.isArray(minimalParams.encodings) || minimalParams.encodings.length === 0) {
+        minimalParams.encodings = [{}];
+      }
+      minimalParams.encodings[0].maxBitrate = maxBitrateBps;
+      minimalParams.encodings[0].maxFramerate = maxFramerate;
+      await sender.setParameters(minimalParams);
     } catch (_) {}
   }
 
@@ -366,8 +529,8 @@
 
   async function replaceVideoTrackSeamless(session, opts) {
     if (!session || session.closed || !session.videoSender) return false;
-    const params = resolveQualityParams(session);
-    const targetSourceId = opts.sourceId || session.sourceId;
+    const params = resolveQualityParams(session, opts && opts.displayId);
+    const targetSourceId = (opts && opts.sourceId) || session.sourceId;
     const captured = await captureVideoOnlyTrack({
       sourceId: targetSourceId,
       maxWidth: params.maxWidth,
@@ -392,6 +555,9 @@
     const prevVideoTrack = session.videoTrack;
     session.videoTrack = newTrack;
     session.sourceId = targetSourceId;
+    if (opts && opts.displayId) {
+      session.activeDisplayId = opts.displayId;
+    }
     session.lastCaptureWidth = params.maxWidth;
     session.lastCaptureHeight = params.maxHeight;
     session.lastCaptureFps = params.maxFps;
@@ -420,7 +586,7 @@
     if (!targetSourceId) return;
 
     try {
-      const ok = await replaceVideoTrackSeamless(session, { sourceId: targetSourceId });
+      const ok = await replaceVideoTrackSeamless(session, { sourceId: targetSourceId, displayId: targetDisplayId });
       if (!ok || session.closed) return;
       if (targetDisplayId) {
         session.activeDisplayId = targetDisplayId;
@@ -441,15 +607,25 @@
 
   async function handleUpdateQuality(session, cmd) {
     if (!session || session.closed) return;
-    const nextQuality = normalizeQuality(cmd.quality);
+    const nextQuality = cmd.quality !== undefined ? normalizeQuality(cmd.quality) : session.quality;
     const nextMaxFps = cmd.maxFps !== undefined ? clampNumber(cmd.maxFps, 5, 60) : null;
-    const nextMaxBitrateKbps = cmd.maxBitrateKbps !== undefined ? clampNumber(cmd.maxBitrateKbps, 250, 20000) : null;
+    const nextMaxBitrateKbps = cmd.maxBitrateKbps !== undefined ? clampNumber(cmd.maxBitrateKbps, 250, 25000) : null;
 
     session.quality = nextQuality;
     session.customMaxFps = nextMaxFps;
     session.customMaxBitrateKbps = nextMaxBitrateKbps;
     if (nextQuality === "auto" && nextMaxBitrateKbps === null) {
       session.autoBitrateKbps = Math.max(AUTO_MIN_BITRATE_KBPS, Math.min(AUTO_MAX_BITRATE_KBPS, session.autoBitrateKbps));
+    }
+
+    if (cmd.codecPreference !== undefined || cmd.codec_preference !== undefined) {
+      const nextCodecPref = normalizeCodecPreference(cmd.codecPreference ?? cmd.codec_preference);
+      if (nextCodecPref !== session.codecPreference) {
+        session.codecPreference = nextCodecPref;
+        if (session.pc && session.videoSender) {
+          prioritizeVideoCodec(session.pc, session.videoSender, session.codecPreference);
+        }
+      }
     }
 
     const params = resolveQualityParams(session);
@@ -460,7 +636,7 @@
 
     if (needsReCapture && session.sourceId) {
       try {
-        await replaceVideoTrackSeamless(session, { sourceId: session.sourceId });
+        await replaceVideoTrackSeamless(session, { sourceId: session.sourceId, displayId: session.activeDisplayId });
         return;
       } catch (_) {
         // Fallback to in-place sender parameter update if recapturing fails.
@@ -664,7 +840,21 @@
             ? remoteInboundVideo.roundTripTime
             : null) ??
           (activePair && typeof activePair.currentRoundTripTime === "number" ? activePair.currentRoundTripTime : null);
-        const rttMs = rawRttSec !== null && Number.isFinite(rawRttSec) ? rawRttSec * 1000 : 0;
+        const rttMs = rawRttSec !== null && Number.isFinite(rawRttSec) && rawRttSec > 0 ? rawRttSec * 1000 : 0;
+
+        let rttInflationMs = 0;
+        if (rttMs > 0) {
+          if (session.baselineRttMs <= 0) {
+            session.baselineRttMs = rttMs;
+            rttInflationMs = 0;
+          } else if (rttMs < session.baselineRttMs) {
+            session.baselineRttMs = rttMs;
+            rttInflationMs = 0;
+          } else {
+            rttInflationMs = Math.max(0, rttMs - session.baselineRttMs);
+            session.baselineRttMs = session.baselineRttMs * 0.985 + rttMs * 0.015;
+          }
+        }
 
         session.prevStatsAt = now;
         session.prevBytesSent = bytesSent;
@@ -682,15 +872,20 @@
 
         if (session.quality === "auto" && session.customMaxBitrateKbps === null) {
           let nextBitrate = session.autoBitrateKbps;
-          if (lossRate > 0.03 || rttMs > 220) {
-            nextBitrate = Math.max(AUTO_MIN_BITRATE_KBPS, Math.round(nextBitrate * 0.75));
-          } else if (lossRate > 0.01 || rttMs > 140) {
-            nextBitrate = Math.max(AUTO_MIN_BITRATE_KBPS, Math.round(nextBitrate * 0.9));
-          } else if (lossRate < 0.005 && (rttMs === 0 || rttMs < 80)) {
-            nextBitrate = Math.min(AUTO_MAX_BITRATE_KBPS, nextBitrate + 600);
+          if (lossRate > 0.04 || rttInflationMs > 150) {
+            nextBitrate = Math.max(AUTO_MIN_BITRATE_KBPS, Math.round(nextBitrate * 0.80));
+          } else if (lossRate > 0.015 || rttInflationMs > 80) {
+            nextBitrate = Math.max(AUTO_MIN_BITRATE_KBPS, Math.round(nextBitrate * 0.92));
+          } else if (lossRate < 0.005 && rttInflationMs < 35) {
+            nextBitrate = Math.min(AUTO_MAX_BITRATE_KBPS, nextBitrate + 1200);
           }
 
-          if (Math.abs(nextBitrate - session.autoBitrateKbps) >= 150) {
+          if (
+            nextBitrate !== session.autoBitrateKbps &&
+            (Math.abs(nextBitrate - session.autoBitrateKbps) >= 150 ||
+              nextBitrate === AUTO_MIN_BITRATE_KBPS ||
+              nextBitrate === AUTO_MAX_BITRATE_KBPS)
+          ) {
             session.autoBitrateKbps = nextBitrate;
             await applyVideoSenderParameters(session.videoSender, session.videoTrack, resolveQualityParams(session));
           }
@@ -783,6 +978,113 @@
     return lines.join("\r\n") + "\r\n";
   }
 
+  function enhanceVideoSdpForClarity(rawSdp, opts) {
+    if (typeof rawSdp !== "string") return "";
+    const lines = rawSdp
+      .replace(/\r\n/g, "\n")
+      .replace(/\r/g, "\n")
+      .split("\n")
+      .map((line) => line.replace(/[ \t]+$/, ""))
+      .filter((line) => line.length > 0);
+    if (lines.length === 0) return "";
+
+    const safeOpts = opts && typeof opts === "object" ? opts : {};
+    const maxKbps = Math.max(500, Math.min(25000, Math.round(Number(safeOpts.maxBitrateKbps) || 8000)));
+    const minKbps = Math.max(300, Math.min(maxKbps, Math.round(Number(safeOpts.minBitrateKbps) || 2500)));
+    const startKbps = Math.max(minKbps, Math.min(maxKbps, Math.round(Number(safeOpts.startBitrateKbps) || 5000)));
+
+    const videoCodecPts = new Set();
+    let inVideo = false;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (line.startsWith("m=")) {
+        inVideo = line.startsWith("m=video ");
+        continue;
+      }
+      if (!inVideo) continue;
+      const rtpmap = /^a=rtpmap:(\d+)\s+([A-Za-z0-9_-]+)\//.exec(line);
+      if (rtpmap && rtpmap[1] && rtpmap[2]) {
+        const codec = rtpmap[2].toUpperCase();
+        if (codec === "VP9" || codec === "AV1" || codec === "H264" || codec === "VP8") {
+          videoCodecPts.add(rtpmap[1]);
+        }
+      }
+    }
+
+    const out = [];
+    const seenFmtpPts = new Set();
+    let bwInsertedForVideo = false;
+    inVideo = false;
+
+    const injectBitrateParams = (params) => {
+      const kept = String(params || "")
+        .split(";")
+        .map((p) => p.trim())
+        .filter((p) => p.length > 0 && !/^x-google-(?:start|min|max)-bitrate=/i.test(p));
+      kept.push(
+        "x-google-min-bitrate=" + minKbps,
+        "x-google-start-bitrate=" + startKbps,
+        "x-google-max-bitrate=" + maxKbps,
+      );
+      return kept.join(";");
+    };
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (line.startsWith("m=")) {
+        if (inVideo) {
+          for (const pt of videoCodecPts) {
+            if (!seenFmtpPts.has(pt)) {
+              out.push("a=fmtp:" + pt + " " + injectBitrateParams(""));
+            }
+          }
+        }
+        inVideo = line.startsWith("m=video ");
+        bwInsertedForVideo = false;
+        out.push(line);
+        continue;
+      }
+
+      if (!inVideo) {
+        out.push(line);
+        continue;
+      }
+
+      if (line.startsWith("b=AS:") || line.startsWith("b=TIAS:")) {
+        continue;
+      }
+
+      if (line.startsWith("c=")) {
+        out.push(line);
+        if (!bwInsertedForVideo) {
+          out.push("b=AS:" + maxKbps);
+          out.push("b=TIAS:" + maxKbps * 1000);
+          bwInsertedForVideo = true;
+        }
+        continue;
+      }
+
+      const fmtp = /^a=fmtp:(\d+)\s+(.*)$/.exec(line);
+      if (fmtp && fmtp[1] && videoCodecPts.has(fmtp[1])) {
+        seenFmtpPts.add(fmtp[1]);
+        out.push("a=fmtp:" + fmtp[1] + " " + injectBitrateParams(fmtp[2] || ""));
+        continue;
+      }
+
+      out.push(line);
+    }
+
+    if (inVideo) {
+      for (const pt of videoCodecPts) {
+        if (!seenFmtpPts.has(pt)) {
+          out.push("a=fmtp:" + pt + " " + injectBitrateParams(""));
+        }
+      }
+    }
+
+    return out.join("\r\n") + "\r\n";
+  }
+
   async function handleStartOffer(cmd) {
     const sessionId = String(cmd.sessionId || "");
     const offerSdp = normalizeSdp(cmd.sdp);
@@ -793,11 +1095,16 @@
       return;
     }
 
+    const hasIncomingCodecPref = cmd.codecPreference !== undefined || cmd.codec_preference !== undefined;
+    const incomingCodecPref = hasIncomingCodecPref
+      ? normalizeCodecPreference(cmd.codecPreference ?? cmd.codec_preference)
+      : null;
+
     if (
       active &&
       !active.closed &&
       active.sessionId === sessionId &&
-      cmd.iceRestart &&
+      (cmd.iceRestart || cmd.renegotiate || hasIncomingCodecPref) &&
       active.pc &&
       active.pc.signalingState !== "closed" &&
       active.pc.connectionState !== "closed"
@@ -808,15 +1115,38 @@
         existing.disconnectTimer = null;
       }
       try {
+        if (cmd.quality !== undefined) {
+          existing.quality = normalizeQuality(cmd.quality);
+        }
+        if (incomingCodecPref !== null) {
+          existing.codecPreference = incomingCodecPref;
+        }
+        if (cmd.iceRestart) {
+          existing.baselineRttMs = 0;
+        }
         if (Array.isArray(cmd.iceServers) && cmd.iceServers.length > 0 && typeof existing.pc.setConfiguration === "function") {
           try {
             existing.pc.setConfiguration({ iceServers: cmd.iceServers });
           } catch (_) {}
         }
+        const existingParams = resolveQualityParams(existing);
+        const existingSdpBitrateOpts = resolveSdpBitrateOpts(existing, existingParams);
+        const enhancedExistingOffer = enhanceVideoSdpForClarity(offerSdp, existingSdpBitrateOpts);
+
         existing.remoteDescReady = false;
-        await existing.pc.setRemoteDescription({ type: "offer", sdp: offerSdp });
+        try {
+          await existing.pc.setRemoteDescription({ type: "offer", sdp: enhancedExistingOffer });
+        } catch (err) {
+          if (enhancedExistingOffer !== offerSdp) {
+            await existing.pc.setRemoteDescription({ type: "offer", sdp: offerSdp });
+          } else {
+            throw err;
+          }
+        }
         if (existing.closed) return;
         existing.remoteDescReady = true;
+
+        prioritizeVideoCodec(existing.pc, existing.videoSender, existing.codecPreference);
 
         for (const candidate of existing.pendingIce.splice(0, existing.pendingIce.length)) {
           try {
@@ -832,17 +1162,18 @@
 
         bridge.sendAnswer(existing.sessionId, {
           ok: true,
-          sdp: normalizeSdp(answer.sdp),
+          sdp: enhanceVideoSdpForClarity(answer.sdp, existingSdpBitrateOpts),
           type: answer.type || "answer",
           displays: existing.displays,
           activeDisplayId: existing.activeDisplayId,
           audio: existing.audioEnabled,
           audioDegraded: false,
-          iceRestart: true,
+          codecPreference: existing.codecPreference,
+          ...(cmd.iceRestart ? { iceRestart: true } : {}),
         });
         return;
       } catch (_) {
-        // In-place ICE restart failed; fall through to full fresh capture & PC creation below.
+        // In-place renegotiation / ICE restart failed; fall through to full fresh capture & PC creation below.
       }
     }
 
@@ -851,16 +1182,19 @@
     }
 
     const quality = normalizeQuality(cmd.quality);
+    const codecPreference = incomingCodecPref ?? "sharp";
     const customMaxFps = cmd.fps !== undefined ? clampNumber(cmd.fps, 5, 60) : null;
-    const customMaxBitrateKbps = cmd.maxBitrateKbps !== undefined ? clampNumber(cmd.maxBitrateKbps, 250, 20000) : null;
+    const customMaxBitrateKbps = cmd.maxBitrateKbps !== undefined ? clampNumber(cmd.maxBitrateKbps, 250, 25000) : null;
 
     const session = {
       sessionId,
       sourceId: String(cmd.sourceId || ""),
       quality,
+      codecPreference,
       customMaxFps,
       customMaxBitrateKbps,
       autoBitrateKbps: AUTO_INITIAL_BITRATE_KBPS,
+      baselineRttMs: 0,
       audioEnabled: Boolean(cmd.audio),
       displays: Array.isArray(cmd.displays) ? cmd.displays : [],
       activeDisplayId: String(cmd.activeDisplayId || ""),
@@ -894,6 +1228,7 @@
 
     try {
       const params = resolveQualityParams(session);
+      const sdpBitrateOpts = resolveSdpBitrateOpts(session, params);
       const captured = await captureDesktopStream({
         sourceId: session.sourceId,
         audio: session.audioEnabled,
@@ -984,7 +1319,17 @@
 
       // RFC 8829 Unified Plan answerer order: apply remote offer FIRST so addTrack attaches
       // to the offer's recvonly video/audio transceivers cleanly without duplicate m-lines.
-      await pc.setRemoteDescription({ type: "offer", sdp: offerSdp });
+      // Enhance incoming offer SDP so libwebrtc's sender BWE immediately reads high start/min/max bitrates.
+      const enhancedOfferSdp = enhanceVideoSdpForClarity(offerSdp, sdpBitrateOpts);
+      try {
+        await pc.setRemoteDescription({ type: "offer", sdp: enhancedOfferSdp });
+      } catch (err) {
+        if (enhancedOfferSdp !== offerSdp) {
+          await pc.setRemoteDescription({ type: "offer", sdp: offerSdp });
+        } else {
+          throw err;
+        }
+      }
       if (session.closed) return;
       session.remoteDescReady = true;
 
@@ -1015,7 +1360,7 @@
         }
       }
 
-      prioritizeH264Codec(pc, session.videoSender);
+      prioritizeVideoCodec(pc, session.videoSender, session.codecPreference);
 
       for (const candidate of session.pendingIce.splice(0, session.pendingIce.length)) {
         try {
@@ -1031,12 +1376,13 @@
 
       bridge.sendAnswer(session.sessionId, {
         ok: true,
-        sdp: normalizeSdp(answer.sdp),
+        sdp: enhanceVideoSdpForClarity(answer.sdp, sdpBitrateOpts),
         type: answer.type || "answer",
         displays: session.displays,
         activeDisplayId: session.activeDisplayId,
         audio: session.audioEnabled,
         audioDegraded: captured.audioDegraded,
+        codecPreference: session.codecPreference,
       });
     } catch (err) {
       const message = err && err.message ? err.message : String(err);

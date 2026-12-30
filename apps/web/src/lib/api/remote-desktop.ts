@@ -1,4 +1,5 @@
 import type {
+  RemoteDesktopCodecPreference,
   RemoteDesktopDeviceStatus,
   RemoteDesktopDisplayInfo,
   RemoteDesktopIceServer,
@@ -37,6 +38,7 @@ export interface SendRemoteDesktopOfferRequest {
   sdp: string;
   display_id?: string;
   quality?: RemoteDesktopQuality;
+  codec_preference?: RemoteDesktopCodecPreference;
   fps?: number;
   audio?: boolean;
   view_only?: boolean;

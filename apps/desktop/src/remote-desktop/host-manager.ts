@@ -21,6 +21,7 @@ import { homedir } from "node:os";
 import { basename, dirname, extname, join, parse as parsePath, resolve as resolvePath } from "node:path";
 
 import {
+  normalizeRemoteDesktopCodecPreference,
   normalizeRemoteDesktopCursorShape,
   normalizeRemoteDesktopQuality,
   parseRemoteDesktopInputMessage,
@@ -33,6 +34,7 @@ import {
   REMOTE_DESKTOP_QUALITY_PRESETS,
   sanitizeRemoteDesktopFileName,
   type RemoteDesktopClipboardImageMime,
+  type RemoteDesktopCodecPreference,
   type RemoteDesktopCursorShape,
   type RemoteDesktopDisplayInfo,
   type RemoteDesktopFsEntry,
@@ -172,6 +174,7 @@ interface ActiveRemoteDesktopSession {
   viewerName: string;
   viewOnly: boolean;
   quality: RemoteDesktopQuality;
+  codecPreference: RemoteDesktopCodecPreference;
   audio: boolean;
   displays: RemoteDesktopDisplayInfo[];
   sourceIdMap: Record<string, string>;
@@ -656,6 +659,11 @@ export class RemoteDesktopHostManager {
     const iceServers = normalizeIceServers(cmd.ice_servers ?? cmd.iceServers);
     const requestedDisplayId = readString(cmd, "display_id", "displayId");
     const quality = normalizeRemoteDesktopQuality(cmd.quality);
+    const hasExplicitCodecPreference = cmd.codec_preference !== undefined || cmd.codecPreference !== undefined;
+    const requestedCodecPreference = hasExplicitCodecPreference
+      ? normalizeRemoteDesktopCodecPreference(cmd.codec_preference ?? cmd.codecPreference)
+      : undefined;
+    const codecPreference: RemoteDesktopCodecPreference = requestedCodecPreference ?? "sharp";
     const rawFps = readOptionalFiniteNumber(cmd.fps ?? cmd.maxFps ?? cmd.max_fps);
     const fps = rawFps !== undefined ? Math.max(5, Math.min(60, Math.round(rawFps))) : undefined;
     const audio = Boolean(cmd.audio);
@@ -664,9 +672,9 @@ export class RemoteDesktopHostManager {
     const viewerName =
       readString(cmd, "viewer_name", "viewerName", "viewer", "user_name", "client_name") || "远程端";
 
-    // Zero-flicker in-place ICE restart: reuse the existing session, capture window, HUD, and injector.
+    // Zero-flicker in-place ICE restart or codec renegotiation: reuse the existing session, capture window, HUD, and injector.
     if (
-      iceRestart &&
+      (iceRestart || requestedCodecPreference !== undefined) &&
       this.activeSession &&
       this.activeSession.sessionId === sessionId &&
       !this.activeSession.closing &&
@@ -678,22 +686,25 @@ export class RemoteDesktopHostManager {
         clearTimeout(session.pendingOffer.timer);
         const stalePending = session.pendingOffer;
         session.pendingOffer = null;
-        stalePending.resolve({ ok: false, error: "ICE 重连已被新请求替代" });
+        stalePending.resolve({ ok: false, error: iceRestart ? "ICE 重连已被新请求替代" : "编解码重协商已被新请求替代" });
       }
 
       try {
         const effectiveQuality = cmd.quality !== undefined ? quality : session.quality;
         const effectiveAudio = cmd.audio !== undefined ? audio : session.audio;
+        const effectiveCodecPreference = requestedCodecPreference ?? session.codecPreference;
         const preset = REMOTE_DESKTOP_QUALITY_PRESETS[effectiveQuality];
         const answerPromise = this.waitForOfferAnswer(session);
         this.sendToHostWindow(session, {
           type: "start_offer",
-          iceRestart: true,
+          iceRestart,
+          renegotiate: !iceRestart,
           sessionId,
           sdp,
           iceServers,
           sourceId: session.sourceIdMap[session.activeDisplay.id],
           quality: effectiveQuality,
+          codecPreference: effectiveCodecPreference,
           fps: fps ?? preset.maxFps,
           audio: effectiveAudio,
           displays: session.displays,
@@ -710,7 +721,7 @@ export class RemoteDesktopHostManager {
 
         const normalizedAnswerSdp = normalizeSdp(answer.sdp);
         if (!answer.ok || !normalizedAnswerSdp) {
-          const errMsg = answer.error || "被控端 ICE 重连创建 Answer 失败";
+          const errMsg = answer.error || (iceRestart ? "被控端 ICE 重连创建 Answer 失败" : "被控端重协商创建 Answer 失败");
           await this.closeActiveSession("offer_failed", { silentEmit: true });
           await this.replyToDaemon(reqId, {
             ok: false,
@@ -722,10 +733,15 @@ export class RemoteDesktopHostManager {
         }
 
         session.quality = effectiveQuality;
+        session.codecPreference = effectiveCodecPreference;
         if (typeof answer.audio === "boolean") {
           session.audio = answer.audio;
         }
-        this.log(`Remote desktop ICE restart answered: ${sessionId}`);
+        this.log(
+          iceRestart
+            ? `Remote desktop ICE restart answered: ${sessionId}`
+            : `Remote desktop renegotiation answered: ${sessionId} (codec=${effectiveCodecPreference})`,
+        );
 
         await this.replyToDaemon(reqId, {
           ok: true,
@@ -733,7 +749,8 @@ export class RemoteDesktopHostManager {
           sdp: normalizedAnswerSdp,
           answer_sdp: normalizedAnswerSdp,
           type: answer.type || "answer",
-          ice_restart: true,
+          ...(iceRestart ? { ice_restart: true } : {}),
+          codec_preference: session.codecPreference,
           displays: session.displays,
           active_display_id: session.activeDisplay.id,
           platform: this.platform,
@@ -825,6 +842,7 @@ export class RemoteDesktopHostManager {
       viewerName,
       viewOnly,
       quality,
+      codecPreference,
       audio,
       displays,
       sourceIdMap,
@@ -881,6 +899,7 @@ export class RemoteDesktopHostManager {
         iceServers,
         sourceId: sourceIdMap[activeDisplay.id],
         quality,
+        codecPreference,
         fps: fps ?? preset.maxFps,
         audio,
         displays,
@@ -922,6 +941,7 @@ export class RemoteDesktopHostManager {
         sdp: normalizedAnswerSdp,
         answer_sdp: normalizedAnswerSdp,
         type: answer.type || "answer",
+        codec_preference: session.codecPreference,
         displays,
         active_display_id: activeDisplay.id,
         platform: this.platform,
@@ -1068,6 +1088,9 @@ export class RemoteDesktopHostManager {
       }
       case "set_quality": {
         session.quality = msg.quality;
+        if (msg.codecPreference !== undefined) {
+          session.codecPreference = normalizeRemoteDesktopCodecPreference(msg.codecPreference);
+        }
         if (!opts.fromHostWindow) {
           this.sendToHostWindow(session, {
             type: "update_quality",
@@ -1075,6 +1098,7 @@ export class RemoteDesktopHostManager {
             quality: msg.quality,
             ...(msg.maxFps !== undefined ? { maxFps: msg.maxFps } : {}),
             ...(msg.maxBitrateKbps !== undefined ? { maxBitrateKbps: msg.maxBitrateKbps } : {}),
+            ...(msg.codecPreference !== undefined ? { codecPreference: session.codecPreference } : {}),
           });
         }
         return;

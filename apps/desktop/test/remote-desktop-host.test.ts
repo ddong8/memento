@@ -1297,7 +1297,7 @@ describe("RemoteDesktopHostManager", () => {
     const secondBitrate = (videoSender.setParameters.mock.calls[1]?.[0] as { encodings: Array<{ maxBitrate: number }> })
       .encodings[0]?.maxBitrate;
     expect(firstBitrate).toBeLessThan(secondBitrate!);
-    expect(secondBitrate).toBe(4_000_000);
+    expect(secondBitrate).toBe(8_000_000);
 
     // 4) When getDisplayMedia fails on a fresh session, captureDesktopStream gracefully falls back to getUserMedia
     getDisplayMediaImpl = vi.fn(async () => {
@@ -2067,7 +2067,11 @@ describe("RemoteDesktopHostManager", () => {
     const hostHtml = readFileSync(join(desktopRoot, "static/remote-host.html"), "utf8");
     expect(hostHtml).toContain("chromeMediaSource");
     expect(hostHtml).toContain("setCodecPreferences");
+    expect(hostHtml).toContain("video/vp9");
+    expect(hostHtml).toContain("video/av1");
     expect(hostHtml).toContain("video/h264");
+    expect(hostHtml).toContain("enhanceVideoSdpForClarity");
+    expect(hostHtml).toContain("scaleResolutionDownBy");
     expect(hostHtml).toContain("maintain-resolution");
     expect(hostHtml).toContain("replaceTrack");
     expect(hostHtml).toContain("getStats");
@@ -2108,6 +2112,813 @@ describe("RemoteDesktopHostManager", () => {
     for (const channel of Object.values(REMOTE_HOST_IPC_CHANNELS)) {
       expect(preloadTs).toContain(`"${channel}"`);
     }
+  });
+
+  it("Clarity Engine V4 ABR ramps UP under steady 200ms TURN/5G RTT and only steps down on real loss or RTT inflation (>=2500 kbps floor)", async () => {
+    const hostHtml = readFileSync(join(desktopRoot, "static/remote-host.html"), "utf8");
+    const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(hostHtml);
+    expect(scriptMatch).not.toBeNull();
+
+    type CmdCb = (cmd: Record<string, unknown>) => void;
+    let onCmdCb: CmdCb | null = null;
+    const answers: Array<{ sessionId: string; payload: Record<string, unknown> }> = [];
+    const scheduledIntervals: Array<() => Promise<void> | void> = [];
+
+    const makeTrack = (kind: "video" | "audio") => ({
+      kind,
+      readyState: "live",
+      enabled: true,
+      contentHint: "",
+      onended: null as (() => void) | null,
+      stop: vi.fn(),
+    });
+    const makeStream = (videoTracks: ReturnType<typeof makeTrack>[]) => ({
+      getVideoTracks: () => videoTracks,
+      getAudioTracks: () => [],
+      getTracks: () => [...videoTracks],
+    });
+
+    let fakeNow = 1_000_000;
+    const statsSample = {
+      bytesSent: 500_000,
+      packetsSent: 1000,
+      packetsLost: 0,
+      framesEncoded: 60,
+      rttSec: 0.2,
+    };
+
+    const setParametersCalls: Array<Record<string, unknown>> = [];
+    const createdPcs: Array<{
+      ondatachannel: ((ev: { channel: Record<string, unknown> }) => void) | null;
+    }> = [];
+
+    class FakeRTCPeerConnection {
+      signalingState = "stable";
+      connectionState = "connected";
+      iceConnectionState = "connected";
+      ondatachannel: ((ev: { channel: Record<string, unknown> }) => void) | null = null;
+      onconnectionstatechange: (() => void) | null = null;
+      oniceconnectionstatechange: (() => void) | null = null;
+      onicecandidate: ((ev: { candidate: unknown }) => void) | null = null;
+
+      setRemoteDescription = vi.fn(async () => undefined);
+      createAnswer = vi.fn(async () => ({ type: "answer", sdp: "v=0\r\nanswer\r\n" }));
+      setLocalDescription = vi.fn(async () => undefined);
+      addIceCandidate = vi.fn(async () => undefined);
+      getTransceivers = vi.fn(() => []);
+      close = vi.fn();
+      getStats = vi.fn(async () => {
+        const map = new Map<string, Record<string, unknown>>();
+        map.set("outbound-v", {
+          type: "outbound-rtp",
+          kind: "video",
+          bytesSent: statsSample.bytesSent,
+          packetsSent: statsSample.packetsSent,
+          framesEncoded: statsSample.framesEncoded,
+          framesPerSecond: 30,
+          frameWidth: 2560,
+          frameHeight: 1600,
+        });
+        map.set("remote-in-v", {
+          type: "remote-inbound-rtp",
+          kind: "video",
+          packetsLost: statsSample.packetsLost,
+          roundTripTime: statsSample.rttSec,
+        });
+        return map;
+      });
+      addTrack = vi.fn(() => ({
+        getParameters: vi.fn(() => ({ encodings: [{}] })),
+        setParameters: vi.fn(async (p: Record<string, unknown>) => {
+          setParametersCalls.push(JSON.parse(JSON.stringify(p)) as Record<string, unknown>);
+        }),
+        replaceTrack: vi.fn(async () => undefined),
+      }));
+
+      constructor() {
+        createdPcs.push(this);
+      }
+    }
+
+    const sandbox: Record<string, unknown> = {
+      window: {
+        mementoRemoteHost: {
+          onCommand: (cb: CmdCb) => {
+            onCmdCb = cb;
+          },
+          sendAnswer: (sessionId: string, payload: Record<string, unknown>) => {
+            answers.push({ sessionId, payload });
+          },
+          sendIce: vi.fn(),
+          sendInput: vi.fn(),
+          sendState: vi.fn(),
+          sendEnded: vi.fn(),
+        },
+      },
+      navigator: {
+        mediaDevices: {
+          getUserMedia: vi.fn(async () => makeStream([makeTrack("video")])),
+        },
+      },
+      RTCPeerConnection: FakeRTCPeerConnection,
+      RTCRtpSender: {},
+      TextDecoder,
+      setTimeout,
+      clearTimeout,
+      setInterval: (fn: () => Promise<void> | void) => {
+        scheduledIntervals.push(fn);
+        return scheduledIntervals.length;
+      },
+      clearInterval: vi.fn(),
+      Date: { now: () => fakeNow },
+      Math,
+      JSON,
+      Object,
+      Array,
+      Number,
+      String,
+      Boolean,
+      Error,
+      Uint8Array,
+      ArrayBuffer,
+    };
+
+    runInNewContext(scriptMatch![1]!, sandbox);
+
+    onCmdCb!({
+      type: "start_offer",
+      sessionId: "vm-abr",
+      sdp: "v=0\r\noffer\r\n",
+      sourceId: "screen:101:0",
+      quality: "auto",
+      audio: false,
+    });
+    await vi.waitFor(() => {
+      expect(answers).toHaveLength(1);
+    });
+
+    // Initial auto bitrate starts at 7500 kbps with scaleResolutionDownBy=1.0 & maintain-resolution
+    expect(setParametersCalls).toHaveLength(1);
+    expect(setParametersCalls[0]).toMatchObject({
+      degradationPreference: "maintain-resolution",
+      encodings: [
+        expect.objectContaining({
+          scaleResolutionDownBy: 1,
+          maxBitrate: 7_500_000,
+          priority: "high",
+          networkPriority: "high",
+        }),
+      ],
+    });
+
+    const fakeChannel = {
+      label: "rd-control",
+      readyState: "open",
+      send: vi.fn(),
+      close: vi.fn(),
+      onopen: null as (() => void) | null,
+      onmessage: null as ((e: { data: string }) => void) | null,
+      onclose: null as (() => void) | null,
+      onerror: null as (() => void) | null,
+    };
+    createdPcs[0]!.ondatachannel?.({ channel: fakeChannel });
+    fakeChannel.onopen?.();
+    expect(scheduledIntervals).toHaveLength(1);
+    const runStatsTick = scheduledIntervals[0]!;
+
+    const latestBitrateBps = (): number => {
+      const last = setParametersCalls[setParametersCalls.length - 1] as {
+        encodings: Array<{ maxBitrate: number }>;
+      };
+      return last.encodings[0]!.maxBitrate;
+    };
+
+    // 1) Steady 200ms RTT with 0% loss MUST ramp UP smoothly (+1200 kbps/tick) all the way to 14000 kbps
+    const expectedRamp = [8_700_000, 9_900_000, 11_100_000, 12_300_000, 13_500_000, 14_000_000];
+    for (const expectedBps of expectedRamp) {
+      fakeNow += 2000;
+      statsSample.bytesSent += 1_500_000;
+      statsSample.packetsSent += 1000;
+      statsSample.framesEncoded += 60;
+      statsSample.rttSec = 0.2;
+      await runStatsTick();
+      expect(latestBitrateBps()).toBe(expectedBps);
+    }
+
+    // 2) Moderate RTT inflation (+90ms above 200ms baseline -> 290ms) reduces by 0.92x
+    fakeNow += 2000;
+    statsSample.bytesSent += 1_500_000;
+    statsSample.packetsSent += 1000;
+    statsSample.framesEncoded += 60;
+    statsSample.rttSec = 0.29;
+    await runStatsTick();
+    expect(latestBitrateBps()).toBe(12_880_000);
+
+    // 3) Heavy RTT inflation (>150ms above ~201ms baseline -> 365ms) reduces by 0.80x
+    fakeNow += 2000;
+    statsSample.bytesSent += 1_000_000;
+    statsSample.packetsSent += 1000;
+    statsSample.framesEncoded += 60;
+    statsSample.rttSec = 0.365;
+    await runStatsTick();
+    expect(latestBitrateBps()).toBe(10_304_000);
+
+    // 4) Sustained heavy packet loss (>4%) steps down repeatedly and never drops below 2500 kbps floor
+    for (let i = 0; i < 12; i++) {
+      fakeNow += 2000;
+      statsSample.bytesSent += 400_000;
+      statsSample.packetsSent += 900;
+      statsSample.packetsLost += 100; // 10% loss
+      statsSample.framesEncoded += 40;
+      statsSample.rttSec = 0.2;
+      await runStatsTick();
+    }
+    expect(latestBitrateBps()).toBe(2_500_000);
+
+    onCmdCb!({ type: "stop", sessionId: "vm-abr" });
+  });
+
+  it("Clarity Engine V4 prioritizes VP9->AV1->H264 in sharp mode, H264->VP9->AV1 in compat mode, and enhances SDP with RFC 4566 CRLF + safe fallback", async () => {
+    const hostHtml = readFileSync(join(desktopRoot, "static/remote-host.html"), "utf8");
+    const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(hostHtml);
+    expect(scriptMatch).not.toBeNull();
+
+    type CmdCb = (cmd: Record<string, unknown>) => void;
+    let onCmdCb: CmdCb | null = null;
+    const answers: Array<{ sessionId: string; payload: Record<string, unknown> }> = [];
+    const codecPrefHistory: string[][] = [];
+    const remoteDescs: string[] = [];
+    const localDescs: Array<{ type: string; sdp: string }> = [];
+    let rejectFirstEnhancedRemoteDesc = false;
+
+    const sampleOfferSdp = [
+      "v=0",
+      "o=- 12345 2 IN IP4 127.0.0.1",
+      "s=-",
+      "t=0 0",
+      "m=video 9 UDP/TLS/RTP/SAVPF 96 97 98 99 100",
+      "c=IN IP4 0.0.0.0",
+      "a=rtpmap:96 VP9/90000",
+      "a=rtpmap:97 AV1/90000",
+      "a=rtpmap:98 H264/90000",
+      "a=fmtp:98 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+      "a=rtpmap:99 VP8/90000",
+      "a=rtpmap:100 rtx/90000",
+      "a=fmtp:100 apt=98",
+      "m=audio 9 UDP/TLS/RTP/SAVPF 111",
+      "c=IN IP4 0.0.0.0",
+      "a=rtpmap:111 opus/48000/2",
+    ].join("\n");
+
+    const sampleAnswerObj = {
+      type: "answer",
+      sdp: [
+        "v=0",
+        "o=- 54321 2 IN IP4 127.0.0.1",
+        "s=-",
+        "t=0 0",
+        "m=video 9 UDP/TLS/RTP/SAVPF 96 97 98 99 100",
+        "c=IN IP4 0.0.0.0",
+        "a=rtpmap:96 VP9/90000",
+        "a=rtpmap:97 AV1/90000",
+        "a=rtpmap:98 H264/90000",
+        "a=fmtp:98 profile-level-id=42e01f",
+        "a=rtpmap:99 VP8/90000",
+        "a=rtpmap:100 rtx/90000",
+        "a=fmtp:100 apt=98",
+        "m=audio 9 UDP/TLS/RTP/SAVPF 111",
+        "c=IN IP4 0.0.0.0",
+        "a=rtpmap:111 opus/48000/2",
+      ].join("\r\n") + "\r\n",
+    };
+
+    const scrambledCodecs = [
+      { mimeType: "video/VP8", clockRate: 90000 },
+      { mimeType: "video/H264", clockRate: 90000 },
+      { mimeType: "video/AV1", clockRate: 90000 },
+      { mimeType: "video/VP9", clockRate: 90000 },
+      { mimeType: "video/rtx", clockRate: 90000 },
+    ];
+
+    const makeTrack = (kind: "video" | "audio") => ({
+      kind,
+      readyState: "live",
+      enabled: true,
+      contentHint: "",
+      onended: null as (() => void) | null,
+      stop: vi.fn(),
+    });
+    const makeStream = (videoTracks: ReturnType<typeof makeTrack>[]) => ({
+      getVideoTracks: () => videoTracks,
+      getAudioTracks: () => [],
+      getTracks: () => [...videoTracks],
+    });
+
+    const createdPcs: FakeRTCPeerConnection[] = [];
+    class FakeRTCPeerConnection {
+      signalingState = "stable";
+      connectionState = "connected";
+      iceConnectionState = "connected";
+      ondatachannel: ((ev: { channel: Record<string, unknown> }) => void) | null = null;
+      onconnectionstatechange: (() => void) | null = null;
+      oniceconnectionstatechange: (() => void) | null = null;
+      onicecandidate: ((ev: { candidate: unknown }) => void) | null = null;
+      videoSender: Record<string, unknown> | null = null;
+
+      setRemoteDescription = vi.fn(async (desc: { type: string; sdp: string }) => {
+        remoteDescs.push(desc.sdp);
+        if (rejectFirstEnhancedRemoteDesc && desc.sdp.includes("x-google-start-bitrate")) {
+          rejectFirstEnhancedRemoteDesc = false;
+          throw new Error("Simulated SDP rejection");
+        }
+      });
+      createAnswer = vi.fn(async () => sampleAnswerObj);
+      setLocalDescription = vi.fn(async (desc: { type: string; sdp: string }) => {
+        localDescs.push(desc);
+      });
+      addIceCandidate = vi.fn(async () => undefined);
+      getTransceivers = vi.fn(() => [
+        {
+          sender: this.videoSender,
+          setCodecPreferences: (ordered: Array<{ mimeType: string }>) => {
+            codecPrefHistory.push(ordered.map((c) => c.mimeType));
+          },
+        },
+      ]);
+      close = vi.fn(() => {
+        this.signalingState = "closed";
+        this.connectionState = "closed";
+      });
+      addTrack = vi.fn((track: { kind: string }) => {
+        const sender = {
+          getParameters: vi.fn(() => ({ encodings: [{}] })),
+          setParameters: vi.fn(async () => undefined),
+          replaceTrack: vi.fn(async () => undefined),
+        };
+        if (track.kind === "video") this.videoSender = sender;
+        return sender;
+      });
+
+      constructor() {
+        createdPcs.push(this);
+      }
+    }
+
+    const sandbox: Record<string, unknown> = {
+      window: {
+        mementoRemoteHost: {
+          onCommand: (cb: CmdCb) => {
+            onCmdCb = cb;
+          },
+          sendAnswer: (sessionId: string, payload: Record<string, unknown>) => {
+            answers.push({ sessionId, payload });
+          },
+          sendIce: vi.fn(),
+          sendInput: vi.fn(),
+          sendState: vi.fn(),
+          sendEnded: vi.fn(),
+        },
+      },
+      navigator: {
+        mediaDevices: {
+          getUserMedia: vi.fn(async () => makeStream([makeTrack("video")])),
+        },
+      },
+      RTCPeerConnection: FakeRTCPeerConnection,
+      RTCRtpSender: {
+        getCapabilities: (kind: string) => (kind === "video" ? { codecs: scrambledCodecs } : null),
+      },
+      TextDecoder,
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+      Date,
+      Math,
+      JSON,
+      Object,
+      Array,
+      Number,
+      String,
+      Boolean,
+      Error,
+      Uint8Array,
+      ArrayBuffer,
+    };
+
+    runInNewContext(scriptMatch![1]!, sandbox);
+
+    // 1) Default ("sharp") mode in HD preset: VP9 -> AV1 -> H264 -> VP8 -> rtx, SDP enhanced with 2500/5000/8000
+    onCmdCb!({
+      type: "start_offer",
+      sessionId: "vm-codec-1",
+      sdp: sampleOfferSdp,
+      sourceId: "screen:101:0",
+      quality: "hd",
+      audio: false,
+    });
+    await vi.waitFor(() => {
+      expect(answers).toHaveLength(1);
+    });
+    expect(codecPrefHistory[0]).toEqual(["video/VP9", "video/AV1", "video/H264", "video/VP8", "video/rtx"]);
+
+    // Verify incoming offer SDP passed to setRemoteDescription has bitrate hints & strict RFC 4566 CRLF
+    const appliedOfferSdp = remoteDescs[0]!;
+    expect(appliedOfferSdp.endsWith("\r\n")).toBe(true);
+    expect(appliedOfferSdp.replace(/\r\n/g, "")).not.toContain("\n");
+    expect(appliedOfferSdp).toContain("b=AS:8000\r\nb=TIAS:8000000\r\n");
+    expect(appliedOfferSdp).toContain(
+      "a=fmtp:98 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f;x-google-min-bitrate=2500;x-google-start-bitrate=5000;x-google-max-bitrate=8000\r\n",
+    );
+    expect(appliedOfferSdp).toContain("a=fmtp:96 x-google-min-bitrate=2500;x-google-start-bitrate=5000;x-google-max-bitrate=8000\r\n");
+    expect(appliedOfferSdp).toContain("a=fmtp:97 x-google-min-bitrate=2500;x-google-start-bitrate=5000;x-google-max-bitrate=8000\r\n");
+    expect(appliedOfferSdp).toContain("a=fmtp:99 x-google-min-bitrate=2500;x-google-start-bitrate=5000;x-google-max-bitrate=8000\r\n");
+    expect(appliedOfferSdp).toContain("a=fmtp:100 apt=98\r\n"); // RTX untouched
+    // Audio section must NOT get video b=AS
+    const audioPart = appliedOfferSdp.split("m=audio")[1] ?? "";
+    expect(audioPart).not.toContain("b=AS:");
+
+    // setLocalDescription MUST receive the exact unmodified answer object from createAnswer()
+    expect(localDescs[0]).toBe(sampleAnswerObj);
+
+    // Outgoing answer SDP sent over the wire MUST be enhanced with strict CRLF
+    const outgoingAnswerSdp = String(answers[0]!.payload.sdp);
+    expect(outgoingAnswerSdp.endsWith("\r\n")).toBe(true);
+    expect(outgoingAnswerSdp.replace(/\r\n/g, "")).not.toContain("\n");
+    expect(outgoingAnswerSdp).toContain("b=AS:8000\r\nb=TIAS:8000000\r\n");
+    expect(outgoingAnswerSdp).toContain(
+      "a=fmtp:98 profile-level-id=42e01f;x-google-min-bitrate=2500;x-google-start-bitrate=5000;x-google-max-bitrate=8000\r\n",
+    );
+
+    // 2) Mid-session in-place codec switch ("sharp" -> "compat") reuses RTCPeerConnection and ranks H264 first
+    onCmdCb!({
+      type: "start_offer",
+      sessionId: "vm-codec-1",
+      sdp: sampleOfferSdp,
+      codecPreference: "compat",
+      renegotiate: true,
+    });
+    await vi.waitFor(() => {
+      expect(answers).toHaveLength(2);
+    });
+    expect(createdPcs).toHaveLength(1);
+    expect(codecPrefHistory[1]).toEqual(["video/H264", "video/VP9", "video/AV1", "video/VP8", "video/rtx"]);
+    expect(answers[1]!.payload).toMatchObject({ ok: true, codecPreference: "compat" });
+
+    // 3) Mid-session update_quality switches codecPreference back to "sharp"
+    onCmdCb!({
+      type: "update_quality",
+      sessionId: "vm-codec-1",
+      quality: "hd",
+      codecPreference: "sharp",
+    });
+    await vi.waitFor(() => {
+      expect(codecPrefHistory).toHaveLength(3);
+    });
+    expect(codecPrefHistory[2]).toEqual(["video/VP9", "video/AV1", "video/H264", "video/VP8", "video/rtx"]);
+
+    // 4) Fallback when setRemoteDescription rejects enhanced offer SDP, plus auto preset b=AS:14000 ceiling
+    rejectFirstEnhancedRemoteDesc = true;
+    onCmdCb!({
+      type: "start_offer",
+      sessionId: "vm-codec-2",
+      sdp: sampleOfferSdp,
+      sourceId: "screen:101:0",
+      quality: "auto",
+      codecPreference: "compat",
+      audio: false,
+    });
+    await vi.waitFor(() => {
+      expect(answers).toHaveLength(3);
+    });
+    expect(answers[2]!.payload).toMatchObject({ ok: true, codecPreference: "compat" });
+    expect(codecPrefHistory[3]).toEqual(["video/H264", "video/VP9", "video/AV1", "video/VP8", "video/rtx"]);
+    expect(String(answers[2]!.payload.sdp)).toContain("b=AS:14000\r\nb=TIAS:14000000\r\n");
+    expect(String(answers[2]!.payload.sdp)).toContain("x-google-min-bitrate=2500;x-google-start-bitrate=5000;x-google-max-bitrate=14000");
+
+    onCmdCb!({ type: "stop", sessionId: "vm-codec-2" });
+  });
+
+  it("Clarity Engine V4 captures Retina/5K physical resolution with aspect preservation, minWidth/minHeight, pre-addTrack contentHint, and sender parameter fallback", async () => {
+    const hostHtml = readFileSync(join(desktopRoot, "static/remote-host.html"), "utf8");
+    const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(hostHtml);
+    expect(scriptMatch).not.toBeNull();
+
+    type CmdCb = (cmd: Record<string, unknown>) => void;
+    let onCmdCb: CmdCb | null = null;
+    const answers: Array<{ sessionId: string; payload: Record<string, unknown> }> = [];
+    const gumCalls: Array<Record<string, unknown>> = [];
+    const addTrackContentHints: string[] = [];
+    const setParamsAttempts: Array<Record<string, unknown>> = [];
+    const replaceTrackCalls: unknown[] = [];
+    let rejectPriorityOnce = true;
+
+    const makeTrack = () => ({
+      kind: "video",
+      readyState: "live",
+      enabled: true,
+      contentHint: "",
+      onended: null as (() => void) | null,
+      stop: vi.fn(),
+    });
+
+    class FakeRTCPeerConnection {
+      signalingState = "stable";
+      connectionState = "connected";
+      iceConnectionState = "connected";
+      ondatachannel = null;
+      onconnectionstatechange = null;
+      oniceconnectionstatechange = null;
+      onicecandidate = null;
+
+      setRemoteDescription = vi.fn(async () => undefined);
+      createAnswer = vi.fn(async () => ({ type: "answer", sdp: "v=0\r\nanswer\r\n" }));
+      setLocalDescription = vi.fn(async () => undefined);
+      addIceCandidate = vi.fn(async () => undefined);
+      getTransceivers = vi.fn(() => []);
+      close = vi.fn();
+      addTrack = vi.fn((track: { kind: string; contentHint: string }) => {
+        if (track.kind === "video") {
+          addTrackContentHints.push(track.contentHint);
+        }
+        return {
+          getParameters: vi.fn(() => ({ encodings: [{}] })),
+          setParameters: vi.fn(async (params: { encodings: Array<Record<string, unknown>> }) => {
+            setParamsAttempts.push(JSON.parse(JSON.stringify(params)) as Record<string, unknown>);
+            if (rejectPriorityOnce && params.encodings[0]?.priority) {
+              rejectPriorityOnce = false;
+              throw new Error("priority rejected");
+            }
+          }),
+          replaceTrack: vi.fn(async (track: unknown) => {
+            replaceTrackCalls.push(track);
+          }),
+        };
+      });
+    }
+
+    const sandbox: Record<string, unknown> = {
+      window: {
+        mementoRemoteHost: {
+          onCommand: (cb: CmdCb) => {
+            onCmdCb = cb;
+          },
+          sendAnswer: (sessionId: string, payload: Record<string, unknown>) => {
+            answers.push({ sessionId, payload });
+          },
+          sendIce: vi.fn(),
+          sendInput: vi.fn(),
+          sendState: vi.fn(),
+          sendEnded: vi.fn(),
+        },
+      },
+      navigator: {
+        mediaDevices: {
+          getUserMedia: vi.fn(async (constraints: Record<string, unknown>) => {
+            gumCalls.push(constraints);
+            const t = makeTrack();
+            return {
+              getVideoTracks: () => [t],
+              getAudioTracks: () => [],
+              getTracks: () => [t],
+            };
+          }),
+        },
+      },
+      RTCPeerConnection: FakeRTCPeerConnection,
+      RTCRtpSender: {},
+      TextDecoder,
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+      Date,
+      Math,
+      JSON,
+      Object,
+      Array,
+      Number,
+      String,
+      Boolean,
+      Error,
+      Uint8Array,
+      ArrayBuffer,
+    };
+
+    runInNewContext(scriptMatch![1]!, sandbox);
+
+    const displays = [
+      { id: "101", label: "MacBook Pro 16", width: 1728, height: 1117, x: 0, y: 0, scaleFactor: 2, primary: true },
+      { id: "202", label: "Studio Display 5K", width: 2560, height: 1440, x: 1728, y: 0, scaleFactor: 2, primary: false },
+    ];
+
+    // 1) Retina 3456x2234 display in HD (2560x1600 cap) -> 2474x1600 aspect-preserved even bounds + minWidth 1280 / minHeight 720
+    onCmdCb!({
+      type: "start_offer",
+      sessionId: "vm-res-1",
+      sdp: "v=0\r\noffer\r\n",
+      sourceId: "screen:101:0",
+      quality: "hd",
+      audio: false,
+      displays,
+      activeDisplayId: "101",
+      displaySources: { "101": "screen:101:0", "202": "screen:202:1" },
+    });
+    await vi.waitFor(() => {
+      expect(answers).toHaveLength(1);
+    });
+
+    const firstMandatory = (gumCalls[0] as { video: { mandatory: Record<string, unknown> } }).video.mandatory;
+    expect(firstMandatory).toMatchObject({
+      chromeMediaSource: "desktop",
+      chromeMediaSourceId: "screen:101:0",
+      minWidth: 1280,
+      minHeight: 720,
+      maxWidth: 2474,
+      maxHeight: 1600,
+      maxFrameRate: 30,
+    });
+    // contentHint="detail" MUST be set BEFORE pc.addTrack()
+    expect(addTrackContentHints).toEqual(["detail"]);
+    // Attempt 1 tried priority/networkPriority + scaleResolutionDownBy=1.0 + maintain-resolution; fallback preserved scaleResolutionDownBy=1.0 + maintain-resolution
+    expect(setParamsAttempts).toHaveLength(2);
+    expect(setParamsAttempts[0]).toMatchObject({
+      degradationPreference: "maintain-resolution",
+      encodings: [
+        expect.objectContaining({
+          scaleResolutionDownBy: 1,
+          priority: "high",
+          networkPriority: "high",
+          maxBitrate: 8_000_000,
+        }),
+      ],
+    });
+    expect(setParamsAttempts[1]).toMatchObject({
+      degradationPreference: "maintain-resolution",
+      encodings: [
+        expect.objectContaining({
+          scaleResolutionDownBy: 1,
+          maxBitrate: 8_000_000,
+        }),
+      ],
+    });
+
+    // 2) Switch to 5K Studio Display (5120x2880) and ultra preset (3840x2160 @ 60fps)
+    onCmdCb!({
+      type: "switch_source",
+      sessionId: "vm-res-1",
+      displayId: "202",
+      sourceId: "screen:202:1",
+    });
+    await vi.waitFor(() => {
+      expect(gumCalls).toHaveLength(2);
+      expect(replaceTrackCalls).toHaveLength(1);
+    });
+    const switchedMandatory = (gumCalls[1] as { video: { mandatory: Record<string, unknown> } }).video.mandatory;
+    expect(switchedMandatory).toMatchObject({
+      chromeMediaSourceId: "screen:202:1",
+      minWidth: 1280,
+      minHeight: 720,
+      maxWidth: 2560,
+      maxHeight: 1440,
+      maxFrameRate: 30,
+    });
+
+    onCmdCb!({
+      type: "update_quality",
+      sessionId: "vm-res-1",
+      quality: "ultra",
+    });
+    await vi.waitFor(() => {
+      expect(gumCalls).toHaveLength(3);
+    });
+    const ultraMandatory = (gumCalls[2] as { video: { mandatory: Record<string, unknown> } }).video.mandatory;
+    expect(ultraMandatory).toMatchObject({
+      minWidth: 1280,
+      minHeight: 720,
+      maxWidth: 3840,
+      maxHeight: 2160,
+      maxFrameRate: 60,
+    });
+
+    onCmdCb!({ type: "stop", sessionId: "vm-res-1" });
+  });
+
+  it("RemoteDesktopHostManager forwards codec_preference on rd_offer, reuses session on codec renegotiation, and forwards codecPreference on set_quality", async () => {
+    const startPromise = manager.handleDaemonCommand({
+      type: "rd_offer",
+      req_id: "req-codec-init",
+      session_id: "sess-codec",
+      sdp: "v=0\r\noffer-init\r\n",
+      quality: "auto",
+      codec_preference: "compat",
+      view_only: false,
+    });
+
+    await vi.waitFor(() => {
+      expect(createdWindows).toHaveLength(2);
+    });
+    const hostWin = createdWindows[0]!;
+    const hudWin = createdWindows[1]!;
+    const injector = createdInjectors[0]!;
+
+    const firstStartOffer = hostWin.webContents.sent.find(
+      (item) =>
+        item.channel === REMOTE_HOST_IPC_CHANNELS.command &&
+        (item.payload as { type?: string })?.type === "start_offer",
+    );
+    expect(firstStartOffer?.payload).toMatchObject({
+      type: "start_offer",
+      sessionId: "sess-codec",
+      codecPreference: "compat",
+    });
+
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.answer, hostWin.webContents, {
+      sessionId: "sess-codec",
+      payload: { ok: true, sdp: "v=0\r\nanswer-compat", type: "answer", audio: false },
+    });
+    await startPromise;
+
+    const initReply = daemonCalls.find(
+      (c) => c.path === "/remote-desktop/reply" && (c.body as { req_id?: string })?.req_id === "req-codec-init",
+    );
+    expect(initReply?.body).toMatchObject({
+      req_id: "req-codec-init",
+      payload: { ok: true, codec_preference: "compat" },
+    });
+
+    // Forward codecPreference via out-of-band set_quality
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-codec",
+      command: { type: "set_quality", quality: "ultra", codecPreference: "sharp" },
+    });
+    expect(hostWin.webContents.sent).toContainEqual({
+      channel: REMOTE_HOST_IPC_CHANNELS.command,
+      payload: {
+        type: "update_quality",
+        sessionId: "sess-codec",
+        quality: "ultra",
+        codecPreference: "sharp",
+      },
+    });
+
+    // Same-session rd_offer with codec_preference change (without ice_restart) reuses active session in-place
+    const renegotiatePromise = manager.handleDaemonCommand({
+      type: "rd_offer",
+      req_id: "req-codec-reneg",
+      session_id: "sess-codec",
+      sdp: "v=0\r\noffer-reneg\r\n",
+      codec_preference: "compat",
+    });
+
+    await vi.waitFor(() => {
+      const startOffers = hostWin.webContents.sent.filter(
+        (item) =>
+          item.channel === REMOTE_HOST_IPC_CHANNELS.command &&
+          (item.payload as { type?: string })?.type === "start_offer",
+      );
+      expect(startOffers).toHaveLength(2);
+    });
+
+    expect(createdWindows).toHaveLength(2);
+    expect(hostWin.isDestroyed()).toBe(false);
+    expect(hudWin.isDestroyed()).toBe(false);
+    expect(injector.dispose).not.toHaveBeenCalled();
+    expect(powerSaveStop).not.toHaveBeenCalled();
+
+    const secondStartOffer = hostWin.webContents.sent
+      .filter(
+        (item) =>
+          item.channel === REMOTE_HOST_IPC_CHANNELS.command &&
+          (item.payload as { type?: string })?.type === "start_offer",
+      )[1];
+    expect(secondStartOffer?.payload).toMatchObject({
+      type: "start_offer",
+      sessionId: "sess-codec",
+      iceRestart: false,
+      renegotiate: true,
+      codecPreference: "compat",
+    });
+
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.answer, hostWin.webContents, {
+      sessionId: "sess-codec",
+      payload: { ok: true, sdp: "v=0\r\nanswer-reneg", type: "answer", audio: false },
+    });
+    await renegotiatePromise;
+
+    const renegReply = daemonCalls.find(
+      (c) => c.path === "/remote-desktop/reply" && (c.body as { req_id?: string })?.req_id === "req-codec-reneg",
+    );
+    expect(renegReply?.body).toMatchObject({
+      req_id: "req-codec-reneg",
+      payload: {
+        ok: true,
+        session_id: "sess-codec",
+        codec_preference: "compat",
+        answer_sdp: "v=0\r\nanswer-reneg\r\n",
+      },
+    });
   });
 });
 

@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+  RemoteDesktopCodecPreference,
   RemoteDesktopDeviceStatus,
   RemoteDesktopDisplayInfo,
   RemoteDesktopFsEntry,
@@ -71,6 +72,8 @@ function createFakeClient(
       bitrateKbps: number;
       codec: string;
       connectionType: "p2p" | "turn" | "unknown";
+      width?: number;
+      height?: number;
     };
     fsMap?: Record<string, { parentPath?: string; roots?: RemoteDesktopFsRoot[]; entries: RemoteDesktopFsEntry[] }>;
     onDownloadFile?: (
@@ -85,6 +88,7 @@ function createFakeClient(
   const texts: string[] = [];
   const switchedDisplays: string[] = [];
   const qualityChanges: string[] = [];
+  const codecChanges: RemoteDesktopCodecPreference[] = [];
   const audioChanges: boolean[] = [];
   const autoLockChanges: boolean[] = [];
   const privacyScreenChanges: boolean[] = [];
@@ -112,8 +116,8 @@ function createFakeClient(
         bitrateKbps: overrides?.telemetry?.bitrateKbps ?? 4200,
         codec: overrides?.telemetry?.codec ?? "H.264",
         connectionType: overrides?.telemetry?.connectionType ?? "p2p",
-        width: 1920,
-        height: 1080,
+        width: overrides?.telemetry?.width ?? 1920,
+        height: overrides?.telemetry?.height ?? 1080,
         dataChannelOpen: true,
       });
     }),
@@ -136,6 +140,10 @@ function createFakeClient(
     }),
     setQuality: vi.fn((quality) => {
       qualityChanges.push(quality);
+      return true;
+    }),
+    setCodecPreference: vi.fn(async (pref: RemoteDesktopCodecPreference) => {
+      codecChanges.push(pref);
       return true;
     }),
     setAudio: vi.fn((enabled: boolean) => {
@@ -287,6 +295,7 @@ function createFakeClient(
     texts,
     switchedDisplays,
     qualityChanges,
+    codecChanges,
     audioChanges,
     autoLockChanges,
     privacyScreenChanges,
@@ -615,7 +624,7 @@ describe("RemoteDesktopViewer", () => {
       qualityBtn!.click();
     });
     const ultraBtn = [...container.querySelectorAll('[data-testid="rd-popover-quality"] button')].find((b) =>
-      b.textContent?.includes("原画 60fps"),
+      b.textContent?.includes("原画 4K · 60fps"),
     ) as HTMLButtonElement | undefined;
     await act(async () => {
       ultraBtn!.click();
@@ -2300,6 +2309,488 @@ describe("RemoteDesktopViewer V3 Zero-Race Pre-Paste, Image Clipboard, Hot Audio
     expect(container.textContent).toContain("Home");
     expect(container.textContent).toContain("Desktop");
     expect(container.textContent).toContain("Privacy Screen On");
+    expect(container.textContent).not.toMatch(/[\u4e00-\u9fff]/);
+  });
+});
+
+describe("RemoteDesktopClient V4 Clarity Engine: VP9/AV1 Codec Ranking, SDP Bitrate Hints & In-Place Codec Switch", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const SAMPLE_VIDEO_OFFER_SDP = [
+    "v=0",
+    "o=- 1 2 IN IP4 127.0.0.1",
+    "s=-",
+    "t=0 0",
+    "m=video 9 UDP/TLS/RTP/SAVPF 98 96 102",
+    "c=IN IP4 0.0.0.0",
+    "a=rtpmap:98 VP9/90000",
+    "a=fmtp:98 profile-id=0",
+    "a=rtpmap:96 AV1/90000",
+    "a=rtpmap:102 H264/90000",
+    "a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1",
+    "m=audio 9 UDP/TLS/RTP/SAVPF 111",
+    "c=IN IP4 0.0.0.0",
+    "a=rtpmap:111 opus/48000/2",
+  ].join("\r\n") + "\r\n";
+
+  const SAMPLE_VIDEO_ANSWER_SDP = [
+    "v=0",
+    "o=- 2 2 IN IP4 127.0.0.1",
+    "s=-",
+    "t=0 0",
+    "m=video 9 UDP/TLS/RTP/SAVPF 98 102",
+    "c=IN IP4 0.0.0.0",
+    "a=rtpmap:98 VP9/90000",
+    "a=fmtp:98 profile-id=0",
+    "a=rtpmap:102 H264/90000",
+  ].join("\r\n") + "\r\n";
+
+  function setupV4CodecEnv(opts?: {
+    codecs?: Array<{ mimeType: string; clockRate: number }>;
+    rejectEnhancedRemoteSdpOnce?: boolean;
+  }) {
+    const dcMessages: string[] = [];
+    const offerPayloads: Array<Record<string, unknown>> = [];
+    const codecPreferenceCalls: Array<Array<{ mimeType: string }>> = [];
+    const remoteDescriptionSdps: string[] = [];
+    const createOfferOptions: Array<RTCOfferOptions | undefined> = [];
+    let rejectedOnce = false;
+
+    const fakeDc = {
+      readyState: "open" as string,
+      bufferedAmount: 0,
+      bufferedAmountLowThreshold: 0,
+      send: vi.fn((payload: string) => dcMessages.push(payload)),
+      close: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      onopen: null as null | (() => void),
+      onclose: null as null | (() => void),
+      onmessage: null as null | ((ev: { data: string }) => void),
+    };
+
+    const codecs = opts?.codecs ?? [
+      { mimeType: "video/VP8", clockRate: 90000 },
+      { mimeType: "video/H264", clockRate: 90000 },
+      { mimeType: "video/rtx", clockRate: 90000 },
+      { mimeType: "video/AV1", clockRate: 90000 },
+      { mimeType: "video/VP9", clockRate: 90000 },
+    ];
+
+    vi.stubGlobal("RTCRtpReceiver", {
+      getCapabilities: vi.fn((kind: string) => (kind === "video" ? { codecs } : { codecs: [] })),
+    });
+
+    class FakePc {
+      public iceConnectionState = "connected";
+      public connectionState = "connected";
+      public signalingState = "stable";
+      public ontrack: ((ev: unknown) => void) | null = null;
+      public onicecandidate: ((ev: unknown) => void) | null = null;
+      public oniceconnectionstatechange: (() => void) | null = null;
+      public onconnectionstatechange: (() => void) | null = null;
+      public addTransceiver = vi.fn(() => ({
+        setCodecPreferences: vi.fn((ordered: Array<{ mimeType: string }>) => {
+          codecPreferenceCalls.push(ordered);
+        }),
+      }));
+      public createDataChannel = vi.fn(() => fakeDc);
+      public createOffer = vi.fn(async (offerOpts?: RTCOfferOptions) => {
+        createOfferOptions.push(offerOpts);
+        return { type: "offer", sdp: SAMPLE_VIDEO_OFFER_SDP };
+      });
+      public setLocalDescription = vi.fn(async () => {});
+      public setRemoteDescription = vi.fn(async (desc: RTCSessionDescriptionInit) => {
+        remoteDescriptionSdps.push(desc.sdp ?? "");
+        if (
+          opts?.rejectEnhancedRemoteSdpOnce &&
+          !rejectedOnce &&
+          typeof desc.sdp === "string" &&
+          desc.sdp.includes("x-google-start-bitrate=")
+        ) {
+          rejectedOnce = true;
+          throw new Error("Simulated strict SDP parser rejection");
+        }
+      });
+      public addIceCandidate = vi.fn(async () => {});
+      public getStats = vi.fn(async () => new Map());
+      public close = vi.fn();
+    }
+
+    vi.stubGlobal("RTCPeerConnection", FakePc);
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/remote-desktop/sessions")) {
+        return new Response(
+          JSON.stringify({
+            session_id: "sess-v4",
+            device_id: "dev-v4",
+            ice_servers: [{ urls: "stun:stun.example.com:3478" }],
+            has_turn: false,
+            displays: [
+              { id: "d1", label: "5K Retina", width: 2560, height: 1440, x: 0, y: 0, scaleFactor: 2, primary: true },
+            ],
+            platform: "darwin",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/offer")) {
+        const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+        offerPayloads.push(body);
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            answer_sdp: SAMPLE_VIDEO_ANSWER_SDP,
+            displays: [
+              { id: "d1", label: "5K Retina", width: 2560, height: 1440, x: 0, y: 0, scaleFactor: 2, primary: true },
+            ],
+            active_display_id: "d1",
+            platform: "darwin",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/events")) {
+        return new Response("", { status: 200, headers: { "Content-Type": "text/event-stream" } });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    return { dcMessages, offerPayloads, codecPreferenceCalls, remoteDescriptionSdps, createOfferOptions };
+  }
+
+  it("defaults to sharp mode (VP9 -> AV1 -> H.264), injects SDP bitrate hints, sends codec_preference, and switches to compat in-place with zero reconnect flicker", async () => {
+    const env = setupV4CodecEnv();
+    const stateHistory: string[] = [];
+
+    const client = new RemoteDesktopClient({
+      deviceId: "dev-v4",
+      quality: "auto",
+      callbacks: {
+        onStateChange: (s) => stateHistory.push(s),
+      },
+    });
+
+    await client.connect();
+    expect(client.getCodecPreference()).toBe("sharp");
+    expect(client.getState()).toBe("connected");
+
+    // 1) Initial codec ranking prefers VP9 -> AV1 -> H.264 -> VP8 -> others
+    expect(env.codecPreferenceCalls).toHaveLength(1);
+    expect(env.codecPreferenceCalls[0]!.map((c) => c.mimeType)).toEqual([
+      "video/VP9",
+      "video/AV1",
+      "video/H264",
+      "video/VP8",
+      "video/rtx",
+    ]);
+
+    // 2) Outgoing offer carries codec_preference="sharp" and enhanced bitrate hints (auto: 2500 / 5000 / 12000 kbps)
+    expect(env.offerPayloads).toHaveLength(1);
+    expect(env.offerPayloads[0]!.codec_preference).toBe("sharp");
+    const sentOfferSdp = String(env.offerPayloads[0]!.sdp);
+    expect(sentOfferSdp).toContain("b=AS:12000");
+    expect(sentOfferSdp).toContain("x-google-start-bitrate=5000");
+    expect(sentOfferSdp).toContain("x-google-min-bitrate=2500");
+    expect(sentOfferSdp).toContain("x-google-max-bitrate=12000");
+
+    // 3) Incoming answer SDP applied to pc.setRemoteDescription is also enhanced with bitrate hints
+    expect(env.remoteDescriptionSdps).toHaveLength(1);
+    expect(env.remoteDescriptionSdps[0]).toContain("b=AS:12000");
+    expect(env.remoteDescriptionSdps[0]).toContain("x-google-start-bitrate=5000");
+
+    // 4) setQuality forwards current codecPreference
+    env.dcMessages.length = 0;
+    client.setQuality("ultra");
+    expect(env.dcMessages.map((m) => JSON.parse(m))).toContainEqual({
+      type: "set_quality",
+      quality: "ultra",
+      codecPreference: "sharp",
+    });
+
+    // 5) setCodecPreference("compat") updates codec order to H.264 -> VP9 -> AV1 -> VP8, sends set_quality, and triggers fast in-place renegotiation WITHOUT reconnecting state flicker
+    env.dcMessages.length = 0;
+    stateHistory.length = 0;
+    const switched = await client.setCodecPreference("compat");
+    expect(switched).toBe(true);
+    expect(client.getCodecPreference()).toBe("compat");
+
+    expect(env.dcMessages.map((m) => JSON.parse(m))).toContainEqual({
+      type: "set_quality",
+      quality: "ultra",
+      codecPreference: "compat",
+    });
+
+    expect(env.codecPreferenceCalls).toHaveLength(2);
+    expect(env.codecPreferenceCalls[1]!.map((c) => c.mimeType)).toEqual([
+      "video/H264",
+      "video/VP9",
+      "video/AV1",
+      "video/VP8",
+      "video/rtx",
+    ]);
+
+    expect(env.createOfferOptions[1]).toEqual({ iceRestart: true });
+    expect(env.offerPayloads).toHaveLength(2);
+    expect(env.offerPayloads[1]).toMatchObject({
+      ice_restart: true,
+      codec_preference: "compat",
+      quality: "ultra",
+    });
+    // Ultra preset bitrate hints (4000 / 8000 / 20000 kbps)
+    expect(String(env.offerPayloads[1]!.sdp)).toContain("b=AS:20000");
+    expect(String(env.offerPayloads[1]!.sdp)).toContain("x-google-start-bitrate=8000");
+    // Zero reconnect flicker: never entered "reconnecting"
+    expect(stateHistory).not.toContain("reconnecting");
+    expect(client.getState()).toBe("connected");
+
+    await client.disconnect({ notifyServer: true });
+  });
+
+  it("falls back safely to H.264 when VP9/AV1 are absent and retries setRemoteDescription with normalized SDP if enhanced SDP is rejected", async () => {
+    const env = setupV4CodecEnv({
+      codecs: [
+        { mimeType: "video/VP8", clockRate: 90000 },
+        { mimeType: "video/H264", clockRate: 90000 },
+        { mimeType: "video/rtx", clockRate: 90000 },
+      ],
+      rejectEnhancedRemoteSdpOnce: true,
+    });
+
+    const client = new RemoteDesktopClient({ deviceId: "dev-safari" });
+    await client.connect();
+
+    // Safari / H.264-only device cleanly selects H.264 first even under "sharp"
+    expect(env.codecPreferenceCalls[0]!.map((c) => c.mimeType)).toEqual([
+      "video/H264",
+      "video/VP8",
+      "video/rtx",
+    ]);
+    // First attempt used enhanced SDP, rejected -> second attempt succeeded with clean normalized SDP
+    expect(env.remoteDescriptionSdps).toHaveLength(2);
+    expect(env.remoteDescriptionSdps[0]).toContain("x-google-start-bitrate=");
+    expect(env.remoteDescriptionSdps[1]).not.toContain("x-google-start-bitrate=");
+    expect(client.getState()).toBe("connected");
+
+    await client.disconnect({ notifyServer: true });
+  });
+});
+
+describe("RemoteDesktopViewer V4 Clarity UI: 2K/4K Labels, Live Metrics, Codec Segmented Toggle & Crisp Rendering", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  const origInnerWidth = window.innerWidth;
+  const origInnerHeight = window.innerHeight;
+
+  beforeEach(() => {
+    __resetMobileOverlayForTest();
+    try {
+      window.localStorage.removeItem("memento_rd_codec_pref");
+    } catch {
+      // Ignore storage cleanup error
+    }
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: origInnerWidth });
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: origInnerHeight });
+    try {
+      window.localStorage.removeItem("memento_rd_codec_pref");
+    } catch {
+      // Ignore storage cleanup error
+    }
+    vi.restoreAllMocks();
+    __resetMobileOverlayForTest();
+  });
+
+  function mockV4DeviceStatus() {
+    mockStatusResponse({
+      device_id: "mac-v4",
+      device_name: "Studio Display Mac (Darwin)",
+      online: true,
+      supported: true,
+      platform: "darwin",
+      displays: [
+        { id: "d1", label: "Studio Display", width: 2560, height: 1440, x: 0, y: 0, scaleFactor: 2, primary: true },
+      ],
+      permissions: { screenRecording: "granted", accessibility: true, inputSupported: true },
+      ice_servers: [],
+      has_turn: false,
+    });
+  }
+
+  it("displays 2K/4K quality labels, live stream resolution & bitrate, crisp video rendering, and codec segmented toggle on Desktop", async () => {
+    mockV4DeviceStatus();
+    let fake: ReturnType<typeof createFakeClient> | null = null;
+
+    await act(async () => {
+      root.render(
+        <RemoteDesktopViewer
+          deviceId="mac-v4"
+          initialTouchMode={false}
+          clientFactory={(opts) => {
+            fake = createFakeClient(opts, {
+              telemetry: {
+                rttMs: 18,
+                fps: 60,
+                bitrateKbps: 8400,
+                codec: "VP9",
+                connectionType: "p2p",
+                width: 2560,
+                height: 1440,
+              },
+            });
+            return fake.client;
+          }}
+        />,
+      );
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    // Client initialized with default "sharp" codecPreference
+    expect(fake!.options.codecPreference).toBe("sharp");
+
+    // Expanded desktop telemetry badge displays live resolution and compact bitrate (8.4M)
+    const badge = container.querySelector('[data-testid="rd-telemetry-badge"]');
+    expect(badge).toBeTruthy();
+    expect(badge!.textContent).toContain("2560×1440");
+    expect(badge!.textContent).toContain("VP9");
+    expect(badge!.textContent).toContain("8.4M");
+
+    // <video> defaults to auto rendering in contain mode and switches to crisp-edges in 1:1 actual mode
+    const video = container.querySelector('[data-testid="rd-video"]') as HTMLVideoElement;
+    expect(video.style.imageRendering).toBe("auto");
+    const fitBtn = container.querySelector('button[aria-label="自适应"]') as HTMLButtonElement;
+    await act(async () => {
+      fitBtn.click();
+    });
+    expect(video.style.imageRendering).toBe("crisp-edges");
+
+    // Open Quality popover -> check 2K/4K labels, live metrics banner, and codec segmented toggle
+    const qualityBtn = container.querySelector('button[aria-label="切换清晰度"]') as HTMLButtonElement;
+    await act(async () => {
+      qualityBtn.click();
+    });
+    const qualityPopover = container.querySelector('[data-testid="rd-popover-quality"]');
+    expect(qualityPopover).toBeTruthy();
+    expect(qualityPopover!.textContent).toContain("智能 (最高 2K)");
+    expect(qualityPopover!.textContent).toContain("流畅 900p");
+    expect(qualityPopover!.textContent).toContain("高清 2K");
+    expect(qualityPopover!.textContent).toContain("原画 4K · 60fps");
+
+    const metricsHeader = qualityPopover!.querySelector('[data-testid="rd-live-stream-metrics"]');
+    expect(metricsHeader).toBeTruthy();
+    expect(metricsHeader!.textContent).toContain("2560×1440 · VP9 · 8.4 Mbps");
+
+    const sharpBtn = qualityPopover!.querySelector('[data-testid="rd-codec-sharp"]') as HTMLButtonElement;
+    const compatBtn = qualityPopover!.querySelector('[data-testid="rd-codec-compat"]') as HTMLButtonElement;
+    expect(sharpBtn).toBeTruthy();
+    expect(compatBtn).toBeTruthy();
+    expect(sharpBtn.textContent).toContain("文字超清 (VP9/AV1)");
+    expect(compatBtn.textContent).toContain("流畅兼容 (H.264)");
+    expect(sharpBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(compatBtn.getAttribute("aria-pressed")).toBe("false");
+
+    // Switch to H.264 compatible mode -> calls setCodecPreference, persists in localStorage, shows toast
+    await act(async () => {
+      compatBtn.click();
+      await flushMicrotasks();
+    });
+    expect(fake!.codecChanges).toEqual(["compat"]);
+    expect(window.localStorage.getItem("memento_rd_codec_pref")).toBe("compat");
+    expect(compatBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(container.textContent).toContain("已切换为 H.264 流畅兼容编码");
+
+    // Switch back to Sharp Text (VP9/AV1)
+    await act(async () => {
+      sharpBtn.click();
+      await flushMicrotasks();
+    });
+    expect(fake!.codecChanges).toEqual(["compat", "sharp"]);
+    expect(window.localStorage.getItem("memento_rd_codec_pref")).toBe("sharp");
+    expect(container.textContent).toContain("已切换为文字超清编码");
+  });
+
+  it("exposes live stream metrics and codec toggle inside Mobile More popover and keeps zero Chinese characters in en-US locale", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 390 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 844 });
+    mockV4DeviceStatus();
+
+    const enContext = {
+      locale: "en-US" as const,
+      t: createSafeTranslationsProxy({}),
+      setLocale: () => {},
+    };
+
+    let fake: ReturnType<typeof createFakeClient> | null = null;
+    await act(async () => {
+      root.render(
+        <I18nContext.Provider value={enContext}>
+          <RemoteDesktopViewer
+            deviceId="mac-v4"
+            initialTouchMode={true}
+            clientFactory={(opts) => {
+              fake = createFakeClient(opts, {
+                telemetry: {
+                  rttMs: 22,
+                  fps: 45,
+                  bitrateKbps: 6200,
+                  codec: "AV1",
+                  connectionType: "p2p",
+                  width: 2560,
+                  height: 1600,
+                },
+              });
+              return fake.client;
+            }}
+          />
+        </I18nContext.Provider>,
+      );
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    const moreBtn = container.querySelector('[data-testid="rd-more-btn"]') as HTMLButtonElement;
+    expect(moreBtn).toBeTruthy();
+    await act(async () => {
+      moreBtn.click();
+    });
+
+    const morePopover = container.querySelector('[data-testid="rd-popover-more"]');
+    expect(morePopover).toBeTruthy();
+    expect(morePopover!.textContent).toContain("Auto (up to 2K)");
+    expect(morePopover!.textContent).toContain("Smooth 900p");
+    expect(morePopover!.textContent).toContain("HD 2K");
+    expect(morePopover!.textContent).toContain("Ultra 4K · 60fps");
+    expect(morePopover!.textContent).toContain("2560×1600 · AV1 · 6.2 Mbps");
+    expect(morePopover!.textContent).toContain("Codec Mode");
+    expect(morePopover!.textContent).toContain("Sharp Text (VP9/AV1)");
+    expect(morePopover!.textContent).toContain("Smooth Compat (H.264)");
+
+    const compatBtn = morePopover!.querySelector('[data-testid="rd-codec-compat"]') as HTMLButtonElement;
+    expect(compatBtn).toBeTruthy();
+    await act(async () => {
+      compatBtn.click();
+      await flushMicrotasks();
+    });
+    expect(fake!.codecChanges).toEqual(["compat"]);
+    expect(container.textContent).toContain("Switched to H.264 compatible codec");
     expect(container.textContent).not.toMatch(/[\u4e00-\u9fff]/);
   });
 });

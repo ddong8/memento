@@ -13,6 +13,7 @@ import { assertPathAllowed } from "./managed-policy.js";
 import { P2PHost } from "./p2p.js";
 import { fetchLocal, listeningPorts, type PreviewRequest } from "./preview.js";
 import { probeAllQuotas } from "./quotas.js";
+import { RemoteDesktopBridge } from "./remote-desktop-bridge.js";
 import { streamHostDownload, type ServerRoute } from "./server-route.js";
 import { cancelSourceExec, execStatus, sourceCommandsActive } from "./source-exec.js";
 import { computeBackoffWithJitter, parseTaskDispatch, TaskRunner } from "./task-runner.js";
@@ -116,6 +117,9 @@ export class WsTaskClient {
   private readonly logins = new AgentLogins(() => void this.reportCapabilities(true));
   /** Terminals the web app opened on this device */
   readonly terminals = new TerminalManager((m) => this.sendJson(m));
+  /** WebRTC Remote Desktop signaling bridge to the local Electron desktop host. */
+  readonly remoteDesktopBridge: RemoteDesktopBridge;
+  private readonly ownsRemoteDesktopBridge: boolean;
 
   constructor(
     private config: CollectorConfig,
@@ -136,12 +140,16 @@ export class WsTaskClient {
       log: this.log,
     });
     this.hydratePendingOutboxFromDisk({ expireExhausted: true });
+    this.ownsRemoteDesktopBridge = !timings?.remoteDesktopBridge;
+    this.remoteDesktopBridge = timings?.remoteDesktopBridge ?? new RemoteDesktopBridge({ log: this.log });
+    const baseProbeCapabilities = timings?.probeCapabilities ?? probeCapabilities;
     this.telemetry = new WsTelemetryReporter({
       quotaDebounceMs: timings?.quotaDebounceMs ?? QUOTA_DEBOUNCE_MS,
       quotaPushCooldownMs: timings?.quotaPushCooldownMs ?? QUOTA_PUSH_COOLDOWN_MS,
       quotaDedupWindowMs: timings?.quotaDedupWindowMs ?? QUOTA_DEDUP_WINDOW_MS,
       probeQuotas: timings?.probeQuotas ?? probeAllQuotas,
-      probeCapabilities: timings?.probeCapabilities ?? probeCapabilities,
+      probeCapabilities: (home, opts) =>
+        baseProbeCapabilities(home, { ...opts, remoteDesktopSupported: this.remoteDesktopBridge.hasActiveSseHost() }),
       isDisposed: () => this.disposed,
       isConnected: () => this.connected,
       sendJson: (m) => this.sendJson(m),
@@ -415,6 +423,7 @@ export class WsTaskClient {
     this.wakeUp?.();
     this.runner.dispose();
     this.p2p.dispose();
+    if (this.ownsRemoteDesktopBridge) this.remoteDesktopBridge.dispose();
     this.terminals.closeAll();
     this.logins.stopAll();
   }
@@ -586,6 +595,13 @@ export class WsTaskClient {
           void this.p2p.answer(String(data.sdp ?? ""), ice).then((res) => this.sendJson({ type: "p2p_answer", req_id: reqId, ...res }));
           break;
         }
+        case "rd_probe":
+        case "rd_offer":
+        case "rd_ice":
+        case "rd_control":
+        case "rd_close":
+          this.remoteDesktopBridge.handleServerFrame(data, (m) => this.sendJson(m));
+          break;
         case "file_stat_req":
           void this.fileReader.handleFileStat(String(data.req_id ?? ""), String(data.path ?? ""));
           break;
@@ -889,7 +905,7 @@ export class WsTaskClient {
     }, this.pingIntervalMs);
   }
 
-  private reportCapabilities(force = false): Promise<void> {
+  reportCapabilities(force = false): Promise<void> {
     return this.telemetry.reportCapabilities(force);
   }
 

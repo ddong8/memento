@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { Icon } from "./aurora/Icon";
 import { BrandMark } from "./aurora/BrandMark";
 import MarkdownViewer from "./viewers/MarkdownViewer";
@@ -31,6 +32,7 @@ export interface ToolCallItem {
   status?: string;
   binary?: string;
   args: Record<string, unknown>;
+  device_id?: string;
   device_name?: string;
   result?: {
     task_id?: string;
@@ -98,6 +100,16 @@ function shortDirName(pathStr: string): string {
 
 const EXECUTION_SCAN_THROTTLE_MS = 1_500;
 
+const AUTH_EXPIRED_ERROR_RE =
+  /oauth\s+session\s+expired|登录已失效|登录失效|重新登录|manual\s+authorization\s+is\s+required|please\s+set\s+an\s+auth\s+method|not\s+authenticated|authentication\s+(?:required|expired|failed)|agent_login_required/i;
+
+export function isAuthExpiredExecutionError(result?: ToolCallItem["result"]): boolean {
+  if (!result) return false;
+  if (result.error_type === "agent_login_required") return true;
+  const haystack = [result.error, result.stderr, result.stdout, result.note].filter(Boolean).join("\n");
+  return Boolean(haystack && AUTH_EXPIRED_ERROR_RE.test(haystack));
+}
+
 const STDERR_NOISE_PATTERNS = [
   /^\s*session id:\s*[0-9a-fA-F-]+\s*$/i,
   /Tool is running as a background task/i,
@@ -137,6 +149,24 @@ const ExecutionCard = memo(function ExecutionCard({
   const { name, args, device_name, result } = call;
   const action = (result?.action || (args?.action as string) || (name === "run_on_device" ? "shell" : name));
   const machineName = result?.device_name || device_name || (args?.device_id as string) || "";
+  const targetDeviceId = useMemo(() => {
+    const candidates = [
+      result?.device_id,
+      call.device_id,
+      typeof args?.device_id === "string" ? args.device_id : undefined,
+      rawDeviceId,
+    ];
+    for (const candidate of candidates) {
+      if (typeof candidate === "string") {
+        const trimmed = candidate.trim();
+        if (trimmed && !["auto", "all", "ask_only"].includes(trimmed)) {
+          return trimmed;
+        }
+      }
+    }
+    return null;
+  }, [result?.device_id, call.device_id, args?.device_id, rawDeviceId]);
+  const isAuthExpiredError = useMemo(() => isAuthExpiredExecutionError(result), [result]);
   const command = (args?.command as string) || (args?.prompt as string) || "";
   const cwd = (args?.cwd as string) || "";
 
@@ -1177,38 +1207,63 @@ const ExecutionCard = memo(function ExecutionCard({
               <div style={{ fontSize: 12, color: "var(--aurora-danger)", display: "flex", alignItems: "center", gap: 6 }}>
                 <span>任务执行遇到错误 {result?.exit_code !== undefined ? `(exit ${result.exit_code})` : ""}</span>
               </div>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  const errMsg = (result?.error || result?.stderr || result?.stdout || "").trim().slice(-600);
-                  const cmd = (command || (args?.command as string) || "").trim();
-                  const fixPrompt = `我在执行以下命令/任务时遇到了报错：\n\`\`\`bash\n${cmd || name}\n\`\`\`\n报错信息如下：\n\`\`\`text\n${errMsg || "执行失败，未返回具体 stderr"}\n\`\`\`\n请帮我深入分析该错误根因，并提供修复方案或直接代我执行修复操作。`;
-                  if (typeof window !== "undefined") {
-                    window.dispatchEvent(
-                      new CustomEvent("memento_fill_input", {
-                        detail: { text: fixPrompt, autoSubmit: true },
-                      })
-                    );
-                  }
-                }}
-                className="aurora-btn-danger text-white transition-colors"
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 5,
-                  border: "none",
-                  borderRadius: 6,
-                  padding: "5px 12px",
-                  fontSize: 11.5,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-                aria-label="自动将此报错交给执事分析并尝试自动修复"
-              >
-                <Icon name="sparkles" size={12} />
-                <span>请求执事分析并修复</span>
-              </button>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                {isAuthExpiredError && targetDeviceId && (
+                  <Link
+                    href={`/devices/${encodeURIComponent(targetDeviceId)}/remote${machineName && machineName !== targetDeviceId ? `?name=${encodeURIComponent(machineName)}` : ""}`}
+                    data-testid="execution-open-remote-desktop"
+                    onClick={(e) => e.stopPropagation()}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 5,
+                      borderRadius: 6,
+                      padding: "5px 12px",
+                      fontSize: 11.5,
+                      fontWeight: 600,
+                      textDecoration: "none",
+                      background: "var(--aurora-accent-soft)",
+                      color: "var(--aurora-accent)",
+                      border: "1px solid var(--aurora-accent-border)",
+                    }}
+                  >
+                    <Icon name="devices" size={12} />
+                    <span>{isZh ? "打开远程桌面处理" : "Open Remote Desktop"}</span>
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const errMsg = (result?.error || result?.stderr || result?.stdout || "").trim().slice(-600);
+                    const cmd = (command || (args?.command as string) || "").trim();
+                    const fixPrompt = `我在执行以下命令/任务时遇到了报错：\n\`\`\`bash\n${cmd || name}\n\`\`\`\n报错信息如下：\n\`\`\`text\n${errMsg || "执行失败，未返回具体 stderr"}\n\`\`\`\n请帮我深入分析该错误根因，并提供修复方案或直接代我执行修复操作。`;
+                    if (typeof window !== "undefined") {
+                      window.dispatchEvent(
+                        new CustomEvent("memento_fill_input", {
+                          detail: { text: fixPrompt, autoSubmit: true },
+                        })
+                      );
+                    }
+                  }}
+                  className="aurora-btn-danger text-white transition-colors"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 5,
+                    border: "none",
+                    borderRadius: 6,
+                    padding: "5px 12px",
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                  aria-label="自动将此报错交给执事分析并尝试自动修复"
+                >
+                  <Icon name="sparkles" size={12} />
+                  <span>请求执事分析并修复</span>
+                </button>
+              </div>
             </div>
           )}
         </div>

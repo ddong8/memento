@@ -788,7 +788,10 @@ async function workbuddyCapabilities(wbPath: string, home: string): Promise<Reco
   };
 }
 
-export async function probeEnvironmentFingerprint(home = homeDir()): Promise<Record<string, unknown>> {
+export async function probeEnvironmentFingerprint(
+  home = homeDir(),
+  options?: { remoteDesktopSupported?: boolean },
+): Promise<Record<string, unknown>> {
   const [gitExe, pyExe, dockerExe, cargoExe, pnpmExe] = await Promise.all([
     findExecutable(["git"]),
     findPython(),
@@ -859,33 +862,44 @@ export async function probeEnvironmentFingerprint(home = homeDir()): Promise<Rec
       "media_steer",
       // Native remote directory browsing and folder creation over WS RPC
       "fs_browse",
+      // Built-in WebRTC remote desktop (only advertised when the desktop host has registered)
+      ...(options?.remoteDesktopSupported ? ["remote_desktop"] : []),
     ],
     probed_at: new Date().toISOString(),
   };
 }
 
-let cachedCapabilities: { caps: Capabilities; expiresAt: number; home: string; pendingModels?: boolean } | null = null;
+let cachedCapabilities: {
+  caps: Capabilities;
+  expiresAt: number;
+  home: string;
+  remoteDesktopSupported: boolean;
+  pendingModels?: boolean;
+} | null = null;
 const capabilitiesInFlight = new Map<string, Promise<Capabilities>>();
 
 export async function probeCapabilities(
   home = homeDir(),
-  options?: { force?: boolean; nonBlocking?: boolean; onRefreshed?: () => void },
+  options?: { force?: boolean; nonBlocking?: boolean; onRefreshed?: () => void; remoteDesktopSupported?: boolean },
 ): Promise<Capabilities> {
+  const remoteDesktopSupported = Boolean(options?.remoteDesktopSupported);
   const now = Date.now();
   if (
     !options?.force &&
     cachedCapabilities &&
     cachedCapabilities.home === home &&
+    cachedCapabilities.remoteDesktopSupported === remoteDesktopSupported &&
     cachedCapabilities.expiresAt > now &&
     (!cachedCapabilities.pendingModels || options?.nonBlocking)
   ) {
     return cachedCapabilities.caps;
   }
-  const key = `${home}\0${options?.force ? "force" : options?.nonBlocking ? "nb" : "std"}`;
+  const rdTag = remoteDesktopSupported ? "rd1" : "rd0";
+  const key = `${home}\0${rdTag}\0${options?.force ? "force" : options?.nonBlocking ? "nb" : "std"}`;
   const existing =
     capabilitiesInFlight.get(key) ??
-    (!options?.force ? capabilitiesInFlight.get(`${home}\0force`) : undefined) ??
-    (!options?.force && options?.nonBlocking ? capabilitiesInFlight.get(`${home}\0std`) : undefined);
+    (!options?.force ? capabilitiesInFlight.get(`${home}\0${rdTag}\0force`) : undefined) ??
+    (!options?.force && options?.nonBlocking ? capabilitiesInFlight.get(`${home}\0${rdTag}\0std`) : undefined);
   if (existing) return existing;
 
   const task = (async (): Promise<Capabilities> => {
@@ -963,7 +977,7 @@ export async function probeCapabilities(
           }),
         );
       })(),
-      probeEnvironmentFingerprint(home).catch((err) => {
+      probeEnvironmentFingerprint(home, { remoteDesktopSupported }).catch((err) => {
         logDaemonDiagIfUnexpected("capabilities.probeEnvironment", err);
         return undefined;
       }),
@@ -997,7 +1011,7 @@ export async function probeCapabilities(
     if (envFingerprint) {
       caps.environment = envFingerprint;
     }
-    cachedCapabilities = { caps, expiresAt: Date.now() + 15000, home, pendingModels };
+    cachedCapabilities = { caps, expiresAt: Date.now() + 15000, home, remoteDesktopSupported, pendingModels };
     return caps;
   })().finally(() => {
     if (capabilitiesInFlight.get(key) === task) capabilitiesInFlight.delete(key);

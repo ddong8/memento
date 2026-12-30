@@ -1,6 +1,10 @@
 // Settings from the environment, the same MEMENTO_* variables and defaults as server/server/config.py
 // (both servers run side by side during the migration and must agree on secrets, URLs and policies).
 
+import { createHmac } from "node:crypto";
+
+import type { RemoteDesktopIceServer } from "@memento/core";
+
 import { logServerDiagIfUnexpected } from "./diag-log";
 
 type Env = Record<string, string | undefined>;
@@ -194,6 +198,11 @@ export function loadSettings(env: Env = process.env) {
     // LAN / WebRTC / APNs
     lanUrls,
     stunUrls: s("stun_urls", "stun:stun.miwifi.com:3478,stun:stun.chat.bilibili.com:3478,stun:stun.cloudflare.com:3478"),
+    turnUrls: s("turn_urls", "").trim(),
+    turnSecret: s("turn_secret", "").trim(),
+    turnUsername: s("turn_username", "").trim(),
+    turnCredential: s("turn_credential", "").trim(),
+    turnTtlSec: Math.max(300, Math.min(86_400, parseIntStrict(s("turn_ttl_sec"), 3600, "TURN_TTL_SEC"))),
     apnsAuthKey: s("apns_auth_key"),
     apnsKeyId: s("apns_key_id", "JMF779PKS9"),
     apnsTeamId: s("apns_team_id", "WHNZV34GK4"),
@@ -259,6 +268,67 @@ export function loadSettings(env: Env = process.env) {
 }
 
 export type Settings = ReturnType<typeof loadSettings>;
+
+export type RemoteDesktopIceSettings = Pick<
+  Settings,
+  "stunUrls" | "turnUrls" | "turnSecret" | "turnUsername" | "turnCredential" | "turnTtlSec"
+>;
+
+function splitCsvUrls(raw: string | undefined): string[] {
+  if (!raw) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+/**
+ * Builds WebRTC ICE server entries for Remote Desktop sessions.
+ * When `turnUrls` + `turnSecret` are configured, mints short-lived coturn REST API
+ * HMAC-SHA1 ephemeral credentials (`<expiry>:<userId>`) so static secrets never reach browsers.
+ */
+export function buildRemoteDesktopIceServers(
+  settings: RemoteDesktopIceSettings,
+  userId: string,
+  nowSec: number = Math.floor(Date.now() / 1000),
+): { iceServers: RemoteDesktopIceServer[]; hasTurn: boolean } {
+  const iceServers: RemoteDesktopIceServer[] = [];
+  for (const url of splitCsvUrls(settings.stunUrls)) {
+    iceServers.push({ urls: url });
+  }
+
+  const turnUrls = splitCsvUrls(settings.turnUrls);
+  const turnSecret = (settings.turnSecret || "").trim();
+  const turnUsername = (settings.turnUsername || "").trim();
+  const turnCredential = (settings.turnCredential || "").trim();
+  let hasTurn = false;
+
+  if (turnUrls.length > 0 && turnSecret) {
+    const effectiveNow = Number.isFinite(nowSec) ? nowSec : Date.now() / 1000;
+    const ttl = Number.isFinite(settings.turnTtlSec)
+      ? Math.max(300, Math.min(86_400, Math.floor(settings.turnTtlSec)))
+      : 3600;
+    const safeUser = (userId || "anon").replaceAll(":", "").slice(0, 24) || "anon";
+    const username = `${Math.floor(effectiveNow + ttl)}:${safeUser}`;
+    const credential = createHmac("sha1", turnSecret).update(username, "utf8").digest("base64");
+    for (const url of turnUrls) {
+      iceServers.push({ urls: url, username, credential });
+    }
+    hasTurn = true;
+  } else if (turnUrls.length > 0 && turnUsername && turnCredential) {
+    for (const url of turnUrls) {
+      iceServers.push({ urls: url, username: turnUsername, credential: turnCredential });
+    }
+    hasTurn = true;
+  }
+
+  return { iceServers, hasTurn };
+}
 
 /** Refuse to start with the development defaults when debug is off (config.py validate_production). */
 export function validateProduction(settings: Settings, env: Env = process.env): void {

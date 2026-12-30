@@ -50,7 +50,10 @@ export default function Header({ onMenuToggle, className = "" }: { onMenuToggle:
         pathname.startsWith("/skills/")),
   );
   const isAskRoute = Boolean(pathname && (pathname === "/ask" || pathname.startsWith("/ask/")));
-  const isGroupedRoute = !isAskRoute && !isStageRoute;
+  const isRemoteDesktopRoute = Boolean(pathname && /^\/devices\/[^/]+\/remote(?:\/|$)/.test(pathname));
+  const isGroupedRoute = !isAskRoute && !isStageRoute && !isRemoteDesktopRoute;
+
+  if (isRemoteDesktopRoute) return null;
 
   const pageMeta = (() => {
     if (!pathname) return { title: t.app.title, icon: "sparkles" as const };

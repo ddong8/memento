@@ -1,0 +1,39 @@
+# Memento 自建 WebRTC TURN/STUN 中继服务（生产级 coturn 部署模板）
+# 使用方式：
+#   1. 在当前目录创建 .env，配置 TURN_EXTERNAL_IP、TURN_REALM、TURN_SECRET
+#   2. 执行：docker compose up -d
+#   3. 放行安全组：3478/TCP+UDP、49152-49252/UDP（启用 TLS 时另放行 5349/TCP+UDP）
+
+services:
+  coturn:
+    image: coturn/coturn:4.6-alpine
+    container_name: memento-coturn
+    restart: unless-stopped
+    # host 网络避免 Docker userland proxy 映射大范围 UDP 端口带来的高 CPU/内存开销
+    network_mode: host
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /var/tmp:rw,noexec,nosuid,size=64m
+    volumes:
+      - ./turnserver.conf:/etc/coturn/turnserver.conf:ro
+      # 如需开启 TURNS (5349 TLS)，将证书放入 ./certs 后取消下行注释，并在 turnserver.conf 启用 cert/pkey：
+      # - ./certs:/etc/coturn/certs:ro
+    command:
+      - -c
+      - /etc/coturn/turnserver.conf
+      - --realm=${TURN_REALM:?请在 .env 中设置 TURN_REALM（例如 turn.example.com）}
+      - --static-auth-secret=${TURN_SECRET:?请在 .env 中设置 TURN_SECRET（可用 openssl rand -hex 32 生成）}
+      - --external-ip=${TURN_EXTERNAL_IP:?请在 .env 中设置 TURN_EXTERNAL_IP（公网 IP，或 公网IP/内网IP）}
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 3478 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"

@@ -22,6 +22,7 @@ import RouteKeepAlive from "@/components/layout/RouteKeepAlive";
 import { GlobalDialogHost } from "@/components/ui/ConfirmDialog";
 import { ErrorBoundary } from "@/components/aurora/ErrorBoundary";
 import { Icon } from "@/components/aurora/Icon";
+import { useMobileOverlay } from "@/lib/mobile-overlay";
 
 const CommandPalette = dynamic(() => import("@/components/CommandPalette"), { ssr: false });
 const MobileConnectModal = dynamic(() => import("@/components/server/MobileConnectModal"), { ssr: false });
@@ -50,6 +51,8 @@ function AppShellInner({
   const { user } = useAuth();
   const pathname = usePathname();
   const isAskRoute = Boolean(pathname && (pathname === "/ask" || pathname.startsWith("/ask/")));
+  const isRemoteDesktopRoute = Boolean(pathname && /^\/devices\/[^/]+\/remote(?:\/|$)/.test(pathname));
+  const isFullViewportRoute = isAskRoute || isRemoteDesktopRoute;
   const isStageRoute = Boolean(
     pathname &&
       (pathname === "/memory" ||
@@ -59,13 +62,15 @@ function AppShellInner({
         pathname.startsWith("/skills/")),
   );
 
+  useMobileOverlay(isRemoteDesktopRoute, { bg: "#0B0D10" });
+
   useEffect(() => {
     const handleToggle = () => setSidebarOpen((v) => !v);
     window.addEventListener("memento_toggle_sidebar", handleToggle);
     return () => window.removeEventListener("memento_toggle_sidebar", handleToggle);
   }, [setSidebarOpen]);
 
-  const isGroupedRoute = !isAskRoute && !isStageRoute;
+  const isGroupedRoute = !isAskRoute && !isStageRoute && !isRemoteDesktopRoute;
 
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -78,19 +83,23 @@ function AppShellInner({
   }, [isGroupedRoute]);
 
   return (
-    <div data-memento-shell="1" className={`min-h-dvh ${isAskRoute ? "h-[100dvh] overflow-hidden" : ""}`}>
-      <ErrorBoundary label="Sidebar" variant="inline" className="fixed left-3 top-3 z-40 max-w-xs">
-        <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-      </ErrorBoundary>
+    <div data-memento-shell="1" className={`min-h-dvh ${isFullViewportRoute ? "h-[100dvh] overflow-hidden" : ""}`}>
+      {!isRemoteDesktopRoute && (
+        <ErrorBoundary label="Sidebar" variant="inline" className="fixed left-3 top-3 z-40 max-w-xs">
+          <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+        </ErrorBoundary>
+      )}
       <div
-        className={`memento-main-pane transition-[margin-left] duration-200 ease-in-out ${collapsed ? "lg:ml-[84px]" : "lg:ml-60"} relative ${isAskRoute ? "h-full overflow-hidden" : isGroupedRoute ? "memento-grouped-main min-h-dvh" : ""}`}
+        className={`memento-main-pane transition-[margin-left] duration-200 ease-in-out ${
+          isRemoteDesktopRoute ? "" : collapsed ? "lg:ml-[84px]" : "lg:ml-60"
+        } relative ${isFullViewportRoute ? "h-full overflow-hidden" : isGroupedRoute ? "memento-grouped-main min-h-dvh" : ""}`}
       >
-        <ErrorBoundary label="Header" variant="inline" className={isAskRoute ? "hidden" : "mx-3 mt-2"}>
-          <Header onMenuToggle={() => setSidebarOpen((v) => !v)} className={isAskRoute ? "hidden" : "flex"} />
+        <ErrorBoundary label="Header" variant="inline" className={isFullViewportRoute ? "hidden" : "mx-3 mt-2"}>
+          <Header onMenuToggle={() => setSidebarOpen((v) => !v)} className={isFullViewportRoute ? "hidden" : "flex"} />
         </ErrorBoundary>
         <main
           className={
-            isAskRoute
+            isFullViewportRoute
               ? "p-0 h-full overflow-hidden"
               : isStageRoute
                 ? "memento-scroll-main memento-stage-main pt-[calc(3.5rem+env(safe-area-inset-top,0px))] px-3 pb-2 sm:pt-[calc(4rem+env(safe-area-inset-top,0px))] sm:px-5 sm:pb-5 md:pt-[calc(4rem+env(safe-area-inset-top,0px))] md:px-7 md:pb-6"

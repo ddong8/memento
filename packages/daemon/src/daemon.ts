@@ -28,6 +28,11 @@ import { IngestClient, type ConditionalJsonResult, type GeminiCliRuntimeKeyPaylo
 import { applyMcpRegistration, bundledMcpLauncher, MCP_ADD_TOOLS, MCP_AUTO_ADD_DESKTOP_TOOLS } from "./mcp-register.js";
 import { applyProfileInjection, PROFILE_SYNC_MS } from "./profile-inject.js";
 import { resetQuotasReportCache } from "./quotas.js";
+import {
+  RemoteDesktopBridge,
+  type RemoteDesktopHostRegisterResult,
+  type RemoteDesktopHostRegistration,
+} from "./remote-desktop-bridge.js";
 import { contentHash } from "./sanitizer.js";
 import { ServerRoute } from "./server-route.js";
 import { renameLocalSession } from "./session-sync.js";
@@ -111,6 +116,45 @@ export class Daemon extends EventEmitter {
   private blueprintCycle: Promise<boolean> | undefined;
   /** The blueprint status last reported, so an unchanged pass is not sent again. */
   private lastBlueprintReport: string | undefined;
+  private _remoteDesktopBridge: RemoteDesktopBridge = this.createRemoteDesktopBridge();
+
+  private createRemoteDesktopBridge(): RemoteDesktopBridge {
+    const bridge = new RemoteDesktopBridge({
+      log: (msg) => this.log(msg),
+      onAvailabilityChange: () => {
+        if (this.ws?.connected) {
+          void this.ws.reportCapabilities(true);
+        }
+      },
+    });
+    bridge.on("remote_desktop", (frame: Record<string, unknown>) => {
+      this.emit("remote_desktop", frame);
+    });
+    return bridge;
+  }
+
+  get remoteDesktopBridge(): RemoteDesktopBridge {
+    return this._remoteDesktopBridge;
+  }
+
+  registerRemoteDesktopHost(input: RemoteDesktopHostRegistration): RemoteDesktopHostRegisterResult {
+    if (this._remoteDesktopBridge.isDisposed) {
+      this._remoteDesktopBridge = this.createRemoteDesktopBridge();
+    }
+    return this._remoteDesktopBridge.registerHost(input);
+  }
+
+  replyRemoteDesktop(reqId: string, payload: Record<string, unknown>): boolean {
+    return this._remoteDesktopBridge.handleHostReply(
+      reqId,
+      payload,
+      this.ws ? (m) => this.ws?.sendJson(m) : undefined,
+    );
+  }
+
+  emitRemoteDesktopEvent(event: Record<string, unknown>): boolean {
+    return this._remoteDesktopBridge.handleHostEmit(event, (m) => this.ws?.sendJson(m));
+  }
 
   get status(): DaemonStatus {
     return {
@@ -167,6 +211,9 @@ export class Daemon extends EventEmitter {
     this.lastHeartbeatCollectSig = undefined;
     if (!this.running) return;
 
+    if (this._remoteDesktopBridge.isDisposed) {
+      this._remoteDesktopBridge = this.createRemoteDesktopBridge();
+    }
     let hadDisconnect = false;
     this.ws = new WsTaskClient(config, this.log, (online) => {
       const wasOnline = this.online;
@@ -181,7 +228,7 @@ export class Daemon extends EventEmitter {
         // Catch up immediately on any local session files modified while disconnected or asleep
         this.watcher?.rescanNow();
       }
-    });
+    }, { remoteDesktopBridge: this._remoteDesktopBridge });
     this.ws.useRoute(route);
     // Refused (4003): most often a key from the other server after a switch. Ask for this server's key now
     // instead of at the next heartbeat (up to two minutes away), and reconnect at once when it changed.
@@ -287,6 +334,7 @@ export class Daemon extends EventEmitter {
     this.watcher = undefined;
     this.ws?.dispose();
     this.ws = undefined;
+    this._remoteDesktopBridge.dispose();
     await waitForPendingProcessKills(1_500);
     this.ingest = undefined;
     this.running = false;

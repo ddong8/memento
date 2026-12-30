@@ -1,0 +1,855 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Memento Remote Desktop Host</title>
+</head>
+<body>
+<script>
+(function () {
+  "use strict";
+
+  const bridge = window.mementoRemoteHost;
+  if (!bridge) return;
+
+  const CONTROL_CHANNEL = "rd-control";
+  const STATS_INTERVAL_MS = 2000;
+  const DISCONNECT_GRACE_MS = 8000;
+  const AUTO_MIN_BITRATE_KBPS = 1200;
+  const AUTO_MAX_BITRATE_KBPS = 8000;
+  const AUTO_INITIAL_BITRATE_KBPS = 4500;
+
+  const QUALITY_PRESETS = {
+    smooth: { id: "smooth", maxWidth: 1280, maxHeight: 720, maxFps: 30, maxBitrateKbps: 1500, contentHint: "detail" },
+    hd: { id: "hd", maxWidth: 1920, maxHeight: 1080, maxFps: 30, maxBitrateKbps: 4000, contentHint: "detail" },
+    ultra: { id: "ultra", maxWidth: 2560, maxHeight: 1440, maxFps: 60, maxBitrateKbps: 10000, contentHint: "motion" },
+    auto: { id: "auto", maxWidth: 1920, maxHeight: 1080, maxFps: 45, maxBitrateKbps: 5000, contentHint: "detail" },
+  };
+
+  function normalizeQuality(raw) {
+    const key = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+    return Object.prototype.hasOwnProperty.call(QUALITY_PRESETS, key) ? key : "auto";
+  }
+
+  function clampNumber(val, min, max) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return null;
+    return Math.max(min, Math.min(max, n));
+  }
+
+  let active = null;
+
+  function resolveQualityParams(state) {
+    const preset = QUALITY_PRESETS[state.quality] || QUALITY_PRESETS.auto;
+    const maxFps = state.customMaxFps || preset.maxFps;
+    const maxBitrateKbps =
+      state.quality === "auto"
+        ? state.customMaxBitrateKbps || state.autoBitrateKbps
+        : state.customMaxBitrateKbps || preset.maxBitrateKbps;
+    return {
+      maxWidth: preset.maxWidth,
+      maxHeight: preset.maxHeight,
+      maxFps,
+      maxBitrateKbps,
+      contentHint: preset.contentHint,
+    };
+  }
+
+  function stopTracks(stream) {
+    if (!stream) return;
+    try {
+      for (const track of stream.getTracks()) {
+        try {
+          track.onended = null;
+          track.stop();
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  function cleanupSession(session, opts) {
+    if (!session || session.closed) return;
+    session.closed = true;
+    if (active === session) {
+      active = null;
+    }
+    if (session.statsTimer) {
+      clearInterval(session.statsTimer);
+      session.statsTimer = null;
+    }
+    if (session.disconnectTimer) {
+      clearTimeout(session.disconnectTimer);
+      session.disconnectTimer = null;
+    }
+    if (session.controlChannel) {
+      try {
+        session.controlChannel.onopen = null;
+        session.controlChannel.onmessage = null;
+        session.controlChannel.onclose = null;
+        session.controlChannel.onerror = null;
+        session.controlChannel.close();
+      } catch (_) {}
+      session.controlChannel = null;
+    }
+    if (session.pc) {
+      try {
+        session.pc.onicecandidate = null;
+        session.pc.ondatachannel = null;
+        session.pc.oniceconnectionstatechange = null;
+        session.pc.onconnectionstatechange = null;
+        session.pc.close();
+      } catch (_) {}
+      session.pc = null;
+    }
+    stopTracks(session.stream);
+    session.stream = null;
+    if (session.extraAudioTrack) {
+      try {
+        session.extraAudioTrack.stop();
+      } catch (_) {}
+      session.extraAudioTrack = null;
+    }
+    if (opts && opts.notifyEnded) {
+      bridge.sendEnded(session.sessionId, opts.reason || "closed");
+    }
+  }
+
+  async function captureDesktopStream(opts) {
+    const videoMandatory = {
+      chromeMediaSource: "desktop",
+      chromeMediaSourceId: opts.sourceId,
+      maxWidth: opts.maxWidth,
+      maxHeight: opts.maxHeight,
+      maxFrameRate: opts.maxFps,
+    };
+
+    if (opts.audio) {
+      try {
+        const withAudio = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            mandatory: {
+              chromeMediaSource: "desktop",
+            },
+          },
+          video: {
+            mandatory: videoMandatory,
+          },
+        });
+        return { stream: withAudio, audioDegraded: false };
+      } catch (_) {
+        // Silent fallback to video-only capture so desktop audio issues never block connection.
+      }
+    }
+
+    const videoOnly = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        mandatory: videoMandatory,
+      },
+    });
+    return { stream: videoOnly, audioDegraded: Boolean(opts.audio) };
+  }
+
+  async function captureVideoOnlyTrack(opts) {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        mandatory: {
+          chromeMediaSource: "desktop",
+          chromeMediaSourceId: opts.sourceId,
+          maxWidth: opts.maxWidth,
+          maxHeight: opts.maxHeight,
+          maxFrameRate: opts.maxFps,
+        },
+      },
+    });
+    const videoTrack = stream.getVideoTracks()[0];
+    if (!videoTrack) {
+      stopTracks(stream);
+      throw new Error("未获取到桌面视频轨道");
+    }
+    return { stream, videoTrack };
+  }
+
+  function prioritizeH264Codec(pc, videoSender) {
+    try {
+      if (typeof RTCRtpSender === "undefined" || typeof RTCRtpSender.getCapabilities !== "function") return;
+      const caps = RTCRtpSender.getCapabilities("video");
+      if (!caps || !Array.isArray(caps.codecs) || caps.codecs.length === 0) return;
+      const transceiver = pc.getTransceivers().find((item) => item.sender === videoSender);
+      if (!transceiver || typeof transceiver.setCodecPreferences !== "function") return;
+
+      const codecRank = (codec) => {
+        const mime = String(codec.mimeType || "").toLowerCase();
+        if (mime === "video/h264") return 0;
+        if (mime === "video/vp9") return 1;
+        if (mime === "video/vp8") return 2;
+        if (mime === "video/av1") return 3;
+        return 4;
+      };
+
+      const ordered = caps.codecs
+        .map((codec, idx) => ({ codec, idx, rank: codecRank(codec) }))
+        .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.idx - b.idx))
+        .map((entry) => entry.codec);
+
+      transceiver.setCodecPreferences(ordered);
+    } catch (_) {
+      // Ignore if Chromium/Electron rejects a specific codec ordering; default negotiation remains intact.
+    }
+  }
+
+  async function applyVideoSenderParameters(sender, videoTrack, params) {
+    if (videoTrack) {
+      try {
+        videoTrack.contentHint = params.contentHint;
+      } catch (_) {}
+    }
+    if (!sender || typeof sender.getParameters !== "function" || typeof sender.setParameters !== "function") return;
+    const maxBitrateBps = Math.max(250_000, Math.round(params.maxBitrateKbps * 1000));
+    const maxFramerate = Math.max(5, Math.min(60, Math.round(params.maxFps)));
+
+    try {
+      const rtpParams = sender.getParameters() || {};
+      if (!Array.isArray(rtpParams.encodings) || rtpParams.encodings.length === 0) {
+        rtpParams.encodings = [{}];
+      }
+      rtpParams.encodings[0].maxBitrate = maxBitrateBps;
+      rtpParams.encodings[0].maxFramerate = maxFramerate;
+      rtpParams.degradationPreference = "maintain-resolution";
+      await sender.setParameters(rtpParams);
+      return;
+    } catch (_) {
+      // Fallback without degradationPreference on runtimes that disallow mutating it.
+    }
+
+    try {
+      const fallbackParams = sender.getParameters() || {};
+      if (!Array.isArray(fallbackParams.encodings) || fallbackParams.encodings.length === 0) {
+        fallbackParams.encodings = [{}];
+      }
+      fallbackParams.encodings[0].maxBitrate = maxBitrateBps;
+      fallbackParams.encodings[0].maxFramerate = maxFramerate;
+      await sender.setParameters(fallbackParams);
+    } catch (_) {}
+  }
+
+  function sendHostChannelMessage(session, message) {
+    if (!session || session.closed || !message) return;
+    const ch = session.controlChannel;
+    if (ch && ch.readyState === "open") {
+      try {
+        ch.send(JSON.stringify(message));
+      } catch (_) {}
+      return;
+    }
+    if (session.pendingHostMessages.length < 32) {
+      session.pendingHostMessages.push(message);
+    }
+  }
+
+  function flushPendingHostMessages(session) {
+    if (!session || session.closed) return;
+    const ch = session.controlChannel;
+    if (!ch || ch.readyState !== "open") return;
+    while (session.pendingHostMessages.length > 0) {
+      const next = session.pendingHostMessages.shift();
+      try {
+        ch.send(JSON.stringify(next));
+      } catch (_) {
+        break;
+      }
+    }
+  }
+
+  function parseChannelPayload(raw) {
+    try {
+      if (typeof raw === "string") return JSON.parse(raw);
+      if (raw instanceof ArrayBuffer) {
+        return JSON.parse(new TextDecoder().decode(new Uint8Array(raw)));
+      }
+      if (ArrayBuffer.isView(raw)) {
+        return JSON.parse(new TextDecoder().decode(raw));
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  async function replaceVideoTrackSeamless(session, opts) {
+    if (!session || session.closed || !session.videoSender) return false;
+    const params = resolveQualityParams(session);
+    const targetSourceId = opts.sourceId || session.sourceId;
+    const captured = await captureVideoOnlyTrack({
+      sourceId: targetSourceId,
+      maxWidth: params.maxWidth,
+      maxHeight: params.maxHeight,
+      maxFps: params.maxFps,
+    });
+    if (session.closed) {
+      stopTracks(captured.stream);
+      return false;
+    }
+    const newTrack = captured.videoTrack;
+    try {
+      newTrack.contentHint = params.contentHint;
+    } catch (_) {}
+    newTrack.onended = () => {
+      if (active === session && !session.closed) {
+        cleanupSession(session, { notifyEnded: true, reason: "capture_ended" });
+      }
+    };
+
+    await session.videoSender.replaceTrack(newTrack);
+    const prevVideoTrack = session.videoTrack;
+    session.videoTrack = newTrack;
+    session.sourceId = targetSourceId;
+    session.lastCaptureWidth = params.maxWidth;
+    session.lastCaptureHeight = params.maxHeight;
+    session.lastCaptureFps = params.maxFps;
+
+    if (prevVideoTrack && prevVideoTrack !== newTrack) {
+      try {
+        prevVideoTrack.onended = null;
+        prevVideoTrack.stop();
+      } catch (_) {}
+    }
+
+    await applyVideoSenderParameters(session.videoSender, newTrack, params);
+    return true;
+  }
+
+  async function handleSwitchSource(session, cmd) {
+    if (!session || session.closed) return;
+    if (Array.isArray(cmd.displays)) {
+      session.displays = cmd.displays;
+    }
+    if (cmd.displaySources && typeof cmd.displaySources === "object") {
+      session.displaySources = Object.assign({}, session.displaySources, cmd.displaySources);
+    }
+    const targetDisplayId = cmd.displayId || session.activeDisplayId;
+    const targetSourceId = cmd.sourceId || (targetDisplayId ? session.displaySources[targetDisplayId] : "");
+    if (!targetSourceId) return;
+
+    try {
+      const ok = await replaceVideoTrackSeamless(session, { sourceId: targetSourceId });
+      if (!ok || session.closed) return;
+      if (targetDisplayId) {
+        session.activeDisplayId = targetDisplayId;
+      }
+      sendHostChannelMessage(session, {
+        type: "displays",
+        displays: session.displays,
+        activeDisplayId: session.activeDisplayId,
+      });
+    } catch (err) {
+      sendHostChannelMessage(session, {
+        type: "notice",
+        level: "warn",
+        message: "切换显示器失败：" + (err && err.message ? err.message : String(err)),
+      });
+    }
+  }
+
+  async function handleUpdateQuality(session, cmd) {
+    if (!session || session.closed) return;
+    const nextQuality = normalizeQuality(cmd.quality);
+    const nextMaxFps = cmd.maxFps !== undefined ? clampNumber(cmd.maxFps, 5, 60) : null;
+    const nextMaxBitrateKbps = cmd.maxBitrateKbps !== undefined ? clampNumber(cmd.maxBitrateKbps, 250, 20000) : null;
+
+    session.quality = nextQuality;
+    session.customMaxFps = nextMaxFps;
+    session.customMaxBitrateKbps = nextMaxBitrateKbps;
+    if (nextQuality === "auto" && nextMaxBitrateKbps === null) {
+      session.autoBitrateKbps = Math.max(AUTO_MIN_BITRATE_KBPS, Math.min(AUTO_MAX_BITRATE_KBPS, session.autoBitrateKbps));
+    }
+
+    const params = resolveQualityParams(session);
+    const needsReCapture =
+      params.maxWidth !== session.lastCaptureWidth ||
+      params.maxHeight !== session.lastCaptureHeight ||
+      params.maxFps !== session.lastCaptureFps;
+
+    if (needsReCapture && session.sourceId) {
+      try {
+        await replaceVideoTrackSeamless(session, { sourceId: session.sourceId });
+        return;
+      } catch (_) {
+        // Fallback to in-place sender parameter update if recapturing fails.
+      }
+    }
+    await applyVideoSenderParameters(session.videoSender, session.videoTrack, params);
+  }
+
+  async function handleSetAudio(session, enabled) {
+    if (!session || session.closed) return;
+    const wantAudio = Boolean(enabled);
+    if (!wantAudio) {
+      if (session.audioTrack) {
+        session.audioTrack.enabled = false;
+      }
+      if (session.audioSender && typeof session.audioSender.replaceTrack === "function") {
+        try {
+          await session.audioSender.replaceTrack(null);
+        } catch (_) {}
+      }
+      if (session.audioTrack) {
+        try {
+          session.audioTrack.stop();
+        } catch (_) {}
+        session.audioTrack = null;
+      }
+      session.audioEnabled = false;
+      return;
+    }
+
+    if (session.audioTrack && session.audioTrack.readyState === "live") {
+      session.audioTrack.enabled = true;
+      session.audioEnabled = true;
+      return;
+    }
+
+    if (!session.audioSender) {
+      sendHostChannelMessage(session, {
+        type: "notice",
+        level: "info",
+        message: "当前会话未协商音频轨，重新连接并开启音频即可传输系统声音。",
+      });
+      return;
+    }
+
+    try {
+      const captured = await navigator.mediaDevices.getUserMedia({
+        audio: { mandatory: { chromeMediaSource: "desktop" } },
+        video: {
+          mandatory: {
+            chromeMediaSource: "desktop",
+            chromeMediaSourceId: session.sourceId,
+            maxWidth: 64,
+            maxHeight: 64,
+            maxFrameRate: 1,
+          },
+        },
+      });
+      for (const vt of captured.getVideoTracks()) {
+        try {
+          vt.stop();
+        } catch (_) {}
+      }
+      const nextAudio = captured.getAudioTracks()[0] || null;
+      if (!nextAudio) {
+        throw new Error("未检测到桌面音频源");
+      }
+      await session.audioSender.replaceTrack(nextAudio);
+      session.audioTrack = nextAudio;
+      session.extraAudioTrack = nextAudio;
+      session.audioEnabled = true;
+    } catch (_) {
+      session.audioEnabled = false;
+      sendHostChannelMessage(session, {
+        type: "notice",
+        level: "info",
+        message: "当前系统不支持桌面音频捕获，已保持仅视频传输。",
+      });
+    }
+  }
+
+  function startStatsLoop(session) {
+    if (session.statsTimer) clearInterval(session.statsTimer);
+    session.statsTimer = setInterval(async () => {
+      if (!session || session.closed || !session.pc) return;
+      try {
+        const stats = await session.pc.getStats();
+        let outboundVideo = null;
+        let remoteInboundVideo = null;
+        let activePair = null;
+
+        stats.forEach((report) => {
+          if (report.type === "outbound-rtp" && (report.kind === "video" || report.mediaType === "video")) {
+            outboundVideo = report;
+          } else if (report.type === "remote-inbound-rtp" && (report.kind === "video" || report.mediaType === "video")) {
+            remoteInboundVideo = report;
+          } else if (
+            report.type === "candidate-pair" &&
+            (report.selected || (report.nominated && report.state === "succeeded"))
+          ) {
+            activePair = report;
+          }
+        });
+
+        if (!outboundVideo) return;
+
+        const now = Date.now();
+        const dtMs = session.prevStatsAt > 0 ? Math.max(250, now - session.prevStatsAt) : STATS_INTERVAL_MS;
+        const bytesSent = typeof outboundVideo.bytesSent === "number" ? outboundVideo.bytesSent : 0;
+        const packetsSent = typeof outboundVideo.packetsSent === "number" ? outboundVideo.packetsSent : 0;
+        const framesEncoded = typeof outboundVideo.framesEncoded === "number" ? outboundVideo.framesEncoded : 0;
+        const packetsLost =
+          remoteInboundVideo && typeof remoteInboundVideo.packetsLost === "number"
+            ? remoteInboundVideo.packetsLost
+            : 0;
+
+        let bitrateKbps = 0;
+        if (session.prevStatsAt > 0 && bytesSent >= session.prevBytesSent) {
+          bitrateKbps = Math.round(((bytesSent - session.prevBytesSent) * 8) / dtMs);
+        }
+
+        let fps =
+          typeof outboundVideo.framesPerSecond === "number" && Number.isFinite(outboundVideo.framesPerSecond)
+            ? Math.round(outboundVideo.framesPerSecond)
+            : 0;
+        if (fps === 0 && session.prevStatsAt > 0 && framesEncoded >= session.prevFramesEncoded) {
+          fps = Math.round(((framesEncoded - session.prevFramesEncoded) * 1000) / dtMs);
+        }
+
+        const deltaPacketsSent = session.prevStatsAt > 0 ? Math.max(0, packetsSent - session.prevPacketsSent) : 0;
+        const deltaPacketsLost = session.prevStatsAt > 0 ? Math.max(0, packetsLost - session.prevPacketsLost) : 0;
+        const lossRate =
+          deltaPacketsSent + deltaPacketsLost > 0 ? deltaPacketsLost / (deltaPacketsSent + deltaPacketsLost) : 0;
+
+        const rawRttSec =
+          (remoteInboundVideo && typeof remoteInboundVideo.roundTripTime === "number"
+            ? remoteInboundVideo.roundTripTime
+            : null) ??
+          (activePair && typeof activePair.currentRoundTripTime === "number" ? activePair.currentRoundTripTime : null);
+        const rttMs = rawRttSec !== null && Number.isFinite(rawRttSec) ? rawRttSec * 1000 : 0;
+
+        session.prevStatsAt = now;
+        session.prevBytesSent = bytesSent;
+        session.prevFramesEncoded = framesEncoded;
+        session.prevPacketsSent = packetsSent;
+        session.prevPacketsLost = packetsLost;
+
+        let codecName;
+        if (outboundVideo.codecId) {
+          const codecReport = stats.get(outboundVideo.codecId);
+          if (codecReport && typeof codecReport.mimeType === "string") {
+            codecName = codecReport.mimeType.replace(/^video\//i, "").toUpperCase();
+          }
+        }
+
+        if (session.quality === "auto" && session.customMaxBitrateKbps === null) {
+          let nextBitrate = session.autoBitrateKbps;
+          if (lossRate > 0.03 || rttMs > 220) {
+            nextBitrate = Math.max(AUTO_MIN_BITRATE_KBPS, Math.round(nextBitrate * 0.75));
+          } else if (lossRate > 0.01 || rttMs > 140) {
+            nextBitrate = Math.max(AUTO_MIN_BITRATE_KBPS, Math.round(nextBitrate * 0.9));
+          } else if (lossRate < 0.005 && (rttMs === 0 || rttMs < 80)) {
+            nextBitrate = Math.min(AUTO_MAX_BITRATE_KBPS, nextBitrate + 600);
+          }
+
+          if (Math.abs(nextBitrate - session.autoBitrateKbps) >= 150) {
+            session.autoBitrateKbps = nextBitrate;
+            await applyVideoSenderParameters(session.videoSender, session.videoTrack, resolveQualityParams(session));
+          }
+        }
+
+        sendHostChannelMessage(session, {
+          type: "stats",
+          stats: {
+            fps,
+            bitrateKbps,
+            width: typeof outboundVideo.frameWidth === "number" ? outboundVideo.frameWidth : undefined,
+            height: typeof outboundVideo.frameHeight === "number" ? outboundVideo.frameHeight : undefined,
+            codec: codecName,
+            quality: session.quality,
+          },
+        });
+      } catch (_) {}
+    }, STATS_INTERVAL_MS);
+  }
+
+  function bindControlChannel(session, channel) {
+    session.controlChannel = channel;
+    channel.onopen = () => {
+      if (session.closed) return;
+      sendHostChannelMessage(session, {
+        type: "displays",
+        displays: session.displays,
+        activeDisplayId: session.activeDisplayId,
+      });
+      flushPendingHostMessages(session);
+      startStatsLoop(session);
+    };
+    channel.onmessage = (event) => {
+      if (session.closed) return;
+      const msg = parseChannelPayload(event.data);
+      if (!msg || typeof msg.type !== "string") return;
+
+      // 0-hop P2P RTT measurement inside the capture host window.
+      if (msg.type === "ping") {
+        const ts = typeof msg.ts === "number" && Number.isFinite(msg.ts) ? msg.ts : Date.now();
+        sendHostChannelMessage(session, { type: "pong", ts, hostTs: Date.now() });
+        return;
+      }
+
+      if (msg.type === "switch_display" && typeof msg.displayId === "string" && msg.displayId) {
+        const mappedSource = session.displaySources && session.displaySources[msg.displayId];
+        if (mappedSource) {
+          void handleSwitchSource(session, { displayId: msg.displayId, sourceId: mappedSource });
+        }
+        bridge.sendInput(session.sessionId, msg);
+        return;
+      }
+
+      if (msg.type === "set_quality") {
+        void handleUpdateQuality(session, msg);
+        bridge.sendInput(session.sessionId, msg);
+        return;
+      }
+
+      if (msg.type === "set_audio") {
+        void handleSetAudio(session, Boolean(msg.enabled));
+        bridge.sendInput(session.sessionId, msg);
+        return;
+      }
+
+      bridge.sendInput(session.sessionId, msg);
+    };
+    channel.onclose = () => {
+      if (session.statsTimer) {
+        clearInterval(session.statsTimer);
+        session.statsTimer = null;
+      }
+    };
+  }
+
+  async function handleStartOffer(cmd) {
+    const sessionId = String(cmd.sessionId || "");
+    if (!sessionId || typeof cmd.sdp !== "string" || !cmd.sdp) {
+      if (sessionId) {
+        bridge.sendAnswer(sessionId, { ok: false, error: "缺少有效的会话编号或 Offer SDP" });
+      }
+      return;
+    }
+
+    if (active) {
+      cleanupSession(active, { notifyEnded: false });
+    }
+
+    const quality = normalizeQuality(cmd.quality);
+    const customMaxFps = cmd.fps !== undefined ? clampNumber(cmd.fps, 5, 60) : null;
+    const customMaxBitrateKbps = cmd.maxBitrateKbps !== undefined ? clampNumber(cmd.maxBitrateKbps, 250, 20000) : null;
+
+    const session = {
+      sessionId,
+      sourceId: String(cmd.sourceId || ""),
+      quality,
+      customMaxFps,
+      customMaxBitrateKbps,
+      autoBitrateKbps: AUTO_INITIAL_BITRATE_KBPS,
+      audioEnabled: Boolean(cmd.audio),
+      displays: Array.isArray(cmd.displays) ? cmd.displays : [],
+      activeDisplayId: String(cmd.activeDisplayId || ""),
+      displaySources: cmd.displaySources && typeof cmd.displaySources === "object" ? Object.assign({}, cmd.displaySources) : {},
+      pc: null,
+      stream: null,
+      videoTrack: null,
+      audioTrack: null,
+      extraAudioTrack: null,
+      videoSender: null,
+      audioSender: null,
+      controlChannel: null,
+      pendingIce: [],
+      pendingHostMessages: [],
+      remoteDescReady: false,
+      statsTimer: null,
+      disconnectTimer: null,
+      lastCaptureWidth: 0,
+      lastCaptureHeight: 0,
+      lastCaptureFps: 0,
+      prevStatsAt: 0,
+      prevBytesSent: 0,
+      prevFramesEncoded: 0,
+      prevPacketsSent: 0,
+      prevPacketsLost: 0,
+      closed: false,
+    };
+    active = session;
+
+    try {
+      const params = resolveQualityParams(session);
+      const captured = await captureDesktopStream({
+        sourceId: session.sourceId,
+        audio: session.audioEnabled,
+        maxWidth: params.maxWidth,
+        maxHeight: params.maxHeight,
+        maxFps: params.maxFps,
+      });
+
+      if (session.closed) {
+        stopTracks(captured.stream);
+        return;
+      }
+
+      session.stream = captured.stream;
+      session.videoTrack = captured.stream.getVideoTracks()[0] || null;
+      session.audioTrack = captured.stream.getAudioTracks()[0] || null;
+      session.audioEnabled = Boolean(session.audioTrack);
+      session.lastCaptureWidth = params.maxWidth;
+      session.lastCaptureHeight = params.maxHeight;
+      session.lastCaptureFps = params.maxFps;
+
+      if (!session.videoTrack) {
+        throw new Error("屏幕捕获未返回可用视频轨道");
+      }
+
+      try {
+        session.videoTrack.contentHint = params.contentHint;
+      } catch (_) {}
+
+      session.videoTrack.onended = () => {
+        if (active === session && !session.closed) {
+          cleanupSession(session, { notifyEnded: true, reason: "capture_ended" });
+        }
+      };
+
+      const pc = new RTCPeerConnection({
+        iceServers: Array.isArray(cmd.iceServers) ? cmd.iceServers : [],
+      });
+      session.pc = pc;
+
+      pc.onicecandidate = (event) => {
+        if (session.closed || !event.candidate) return;
+        const candidateJson = typeof event.candidate.toJSON === "function" ? event.candidate.toJSON() : event.candidate;
+        bridge.sendIce(session.sessionId, candidateJson);
+      };
+
+      pc.ondatachannel = (event) => {
+        if (session.closed || !event.channel) return;
+        if (event.channel.label === CONTROL_CHANNEL || !session.controlChannel) {
+          bindControlChannel(session, event.channel);
+        }
+      };
+
+      const reportConnectionState = (state, detail) => {
+        if (session.closed) return;
+        bridge.sendState(session.sessionId, state, detail);
+        if (state === "connected" || state === "completed") {
+          if (session.disconnectTimer) {
+            clearTimeout(session.disconnectTimer);
+            session.disconnectTimer = null;
+          }
+          return;
+        }
+        if (state === "disconnected") {
+          if (!session.disconnectTimer) {
+            session.disconnectTimer = setTimeout(() => {
+              if (!session.closed && session.pc && (session.pc.connectionState === "disconnected" || session.pc.iceConnectionState === "disconnected")) {
+                cleanupSession(session, { notifyEnded: true, reason: "ice_disconnected" });
+              }
+            }, DISCONNECT_GRACE_MS);
+          }
+          return;
+        }
+        if (state === "failed" || state === "closed") {
+          cleanupSession(session, { notifyEnded: true, reason: state === "failed" ? "connection_failed" : "connection_closed" });
+        }
+      };
+
+      pc.onconnectionstatechange = () => {
+        reportConnectionState(pc.connectionState || "unknown", "peer");
+      };
+      pc.oniceconnectionstatechange = () => {
+        const iceState = pc.iceConnectionState;
+        if (iceState === "connected" || iceState === "completed" || iceState === "disconnected" || iceState === "failed") {
+          reportConnectionState(iceState === "completed" ? "connected" : iceState, "ice");
+        }
+      };
+
+      session.videoSender = pc.addTrack(session.videoTrack, session.stream);
+      if (session.audioTrack) {
+        session.audioSender = pc.addTrack(session.audioTrack, session.stream);
+      }
+
+      prioritizeH264Codec(pc, session.videoSender);
+
+      await pc.setRemoteDescription({ type: "offer", sdp: cmd.sdp });
+      if (session.closed) return;
+      session.remoteDescReady = true;
+
+      for (const candidate of session.pendingIce.splice(0, session.pendingIce.length)) {
+        try {
+          await pc.addIceCandidate(candidate);
+        } catch (_) {}
+      }
+
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      if (session.closed) return;
+
+      await applyVideoSenderParameters(session.videoSender, session.videoTrack, params);
+
+      bridge.sendAnswer(session.sessionId, {
+        ok: true,
+        sdp: answer.sdp,
+        type: answer.type || "answer",
+        displays: session.displays,
+        activeDisplayId: session.activeDisplayId,
+        audio: session.audioEnabled,
+        audioDegraded: captured.audioDegraded,
+      });
+    } catch (err) {
+      const message = err && err.message ? err.message : String(err);
+      cleanupSession(session, { notifyEnded: false });
+      bridge.sendAnswer(sessionId, { ok: false, error: message });
+    }
+  }
+
+  async function handleAddIce(cmd) {
+    if (!active || active.closed) return;
+    if (cmd.sessionId && cmd.sessionId !== active.sessionId) return;
+    if (!cmd.candidate) return;
+    if (!active.remoteDescReady || !active.pc) {
+      active.pendingIce.push(cmd.candidate);
+      return;
+    }
+    try {
+      await active.pc.addIceCandidate(cmd.candidate);
+    } catch (_) {}
+  }
+
+  bridge.onCommand((rawCmd) => {
+    if (!rawCmd || typeof rawCmd !== "object") return;
+    const type = rawCmd.type;
+    if (type === "start_offer" || type === "offer") {
+      void handleStartOffer(rawCmd);
+      return;
+    }
+    if (type === "add_ice" || type === "ice") {
+      void handleAddIce(rawCmd);
+      return;
+    }
+    if (type === "switch_source" || type === "switch_display") {
+      if (active && (!rawCmd.sessionId || rawCmd.sessionId === active.sessionId)) {
+        void handleSwitchSource(active, rawCmd);
+      }
+      return;
+    }
+    if (type === "update_quality" || type === "set_quality") {
+      if (active && (!rawCmd.sessionId || rawCmd.sessionId === active.sessionId)) {
+        void handleUpdateQuality(active, rawCmd);
+      }
+      return;
+    }
+    if (type === "set_audio") {
+      if (active && (!rawCmd.sessionId || rawCmd.sessionId === active.sessionId)) {
+        void handleSetAudio(active, Boolean(rawCmd.enabled));
+      }
+      return;
+    }
+    if (type === "send_host_message" || type === "host_message") {
+      if (active && (!rawCmd.sessionId || rawCmd.sessionId === active.sessionId)) {
+        sendHostChannelMessage(active, rawCmd.message);
+      }
+      return;
+    }
+    if (type === "stop" || type === "close") {
+      if (active && (!rawCmd.sessionId || rawCmd.sessionId === active.sessionId)) {
+        cleanupSession(active, { notifyEnded: false });
+      }
+    }
+  });
+})();
+</script>
+</body>
+</html>

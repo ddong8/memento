@@ -47,6 +47,7 @@ import { profileRoutes } from "./routes/profile";
 import { projectRoutes } from "./routes/projects";
 import { quotaRoutes } from "./routes/quotas";
 import { relayRoutes } from "./routes/relay";
+import { remoteDesktopRoutes } from "./routes/remote-desktop";
 import { createRemoteMcpRoutes } from "./routes/remote-mcp";
 import { scheduledTaskRoutes } from "./routes/scheduled-tasks";
 import { scimRoutes } from "./routes/scim";
@@ -81,6 +82,7 @@ export function skipStreamMiddleware(path: string): boolean {
     path.includes("/files/stream") ||
     path.startsWith("/api/preview/t/") ||
     path.startsWith("/api/relay/t/") ||
+    (path.startsWith("/api/remote-desktop/sessions/") && path.endsWith("/events")) ||
     path === "/mcp" ||
     path.startsWith("/mcp/") ||
     path === "/.well-known" ||
@@ -404,6 +406,7 @@ export function createApp(deps: Deps) {
   app.route("/api/plans", planRoutes);
   app.route("/api/missions", missionRoutes);
   app.route("/api/relay", relayRoutes);
+  app.route("/api/remote-desktop", remoteDesktopRoutes);
   if (webUpstream) {
     app.all("*", (c, next) => {
       if (isServerOwnedPath(c.req.path)) return next();

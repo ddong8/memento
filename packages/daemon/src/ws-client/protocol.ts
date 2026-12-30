@@ -1,5 +1,6 @@
 import type { probeCapabilities } from "../capabilities.js";
 import type { DeviceQuotasReport, probeAllQuotas } from "../quotas.js";
+import type { RemoteDesktopBridge } from "../remote-desktop-bridge.js";
 
 export type WsLog = (message: string) => void;
 
@@ -42,6 +43,15 @@ export const NON_QUEUED_OFFLINE_TYPES = new Set([
   "agent_login_resp",
   "agent_quotas",
   "agent_capabilities",
+  "rd_reply",
+  "rd_ice",
+  "rd_state",
+  "rd_displays",
+  "rd_ended",
+  "rd_probe",
+  "rd_offer",
+  "rd_control",
+  "rd_close",
 ]);
 
 export interface WsTimingOptions {
@@ -54,6 +64,7 @@ export interface WsTimingOptions {
   quotaDedupWindowMs?: number;
   probeQuotas?: typeof probeAllQuotas;
   probeCapabilities?: typeof probeCapabilities;
+  remoteDesktopBridge?: RemoteDesktopBridge;
 }
 
 export interface WsProbeResult {

@@ -46,6 +46,13 @@ await Promise.all([
     format: "cjs",
     external: ["electron"],
   }),
+  build({
+    ...common,
+    entryPoints: [join(root, "src/remote-desktop/host-preload.ts")],
+    outfile: join(dist, "remote-host-preload.cjs"),
+    format: "cjs",
+    external: ["electron"],
+  }),
   // ws's native speedups are optional; it falls back to JS without them.
   // node-datachannel (direct WebRTC transfer) is a native module, shipped as a package next to the bundle.
   build({

@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `4e396592` · Updated: `2026-12-30`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `13caa167` · Updated: `2026-12-30`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,26 +13,26 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 50 组 API 路由 / 437 个接口 · 39 个前端页面 · 49 个数据模型 · 100 个服务模块 · 488 个测试文件
+- 规模 (Scale): 9 个子系统 · 51 组 API 路由 / 444 个接口 · 40 个前端页面 · 49 个数据模型 · 100 个服务模块 · 494 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `5875339a` (2026-12-30): fix(web): 模型超时重试恢复后立即清除外层重试横幅并按轮次重置计数
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-WS-BIG-UNTRACKED`, `R-CODEX-V2-FULL-ADAPTATION`, `T-CONVERSATION`, `R-AGY-APP-CSRF`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-APP-NAME`, `R-LINT-EVERYWHERE`
+- 最近改动 (Latest): `13184cd9` (2026-12-30): perf(daemon): 静默自愈 Antigravity 与 Codex 首次瞬时波动、缓存不可达桌面探测并过滤预期超时诊断 (v1.0.289)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-AGY-WORKDIR`, `R-AGY-APP-CSRF`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-CODEX-V2-FULL-ADAPTATION`, `R-WS-BIG-UNTRACKED`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
 | 1. Project Overview & Tech Stack | L37-L43 |
 | 2. High-Level Architecture Topology | L45-L76 |
 | 3. Subsystem Breakdown & Responsibilities | L78-L90 |
-| 4. Key Entry Points & API Endpoints | L92-L520 |
-| 5. Core Domain Services & Background Schedules | L522-L627 |
-| 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols | L629-L667 |
-| 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L669-L749 |
-| 7. CI/CD Pipelines, Code Hotspots & Test Suites | L751-L803 |
-| 8. Development & Verification Commands | L805-L822 |
-| 9. Recent Architectural Evolutions | L824-L830 |
-| 10. Key Environment Variables & Configuration | L832-L844 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L846-L854 |
+| 4. Key Entry Points & API Endpoints | L92-L530 |
+| 5. Core Domain Services & Background Schedules | L532-L637 |
+| 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols | L639-L677 |
+| 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L679-L759 |
+| 7. CI/CD Pipelines, Code Hotspots & Test Suites | L761-L813 |
+| 8. Development & Verification Commands | L815-L832 |
+| 9. Recent Architectural Evolutions | L834-L840 |
+| 10. Key Environment Variables & Configuration | L842-L854 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L856-L864 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -107,6 +107,7 @@ flowchart TD
 - `/daily`
 - `/daily/[date]`
 - `/devices`
+- `/devices/[deviceId]/remote`
 - `/devices/[deviceId]/tools/[toolId]`
 - `/devices/[deviceId]/tools/[toolId]/projects/[projectId]`
 - `/documents/[id]`
@@ -410,6 +411,15 @@ flowchart TD
 
 - `GET /api/relay/health`
 
+#### `/api/remote-desktop` (remote-desktop.ts)
+
+- `GET /api/remote-desktop/devices/:deviceId/status`
+- `POST /api/remote-desktop/sessions`
+- `POST /api/remote-desktop/sessions/:sessionId/offer`
+- `POST /api/remote-desktop/sessions/:sessionId/ice`
+- `GET /api/remote-desktop/sessions/:sessionId/events`
+- _... (2 more endpoints)_
+
 #### `/remote-mcp` (remote-mcp.ts)
 
 - `GET /`
@@ -614,6 +624,7 @@ flowchart TD
 | `pulse` | [`packages/server/src/services/pulse.ts`](packages/server/src/services/pulse.ts) | Proactive agent settings, morning brief & evening reflection helpers (server/server/services/pulse_service.py) |
 | `query-expand` | [`packages/server/src/services/query-expand.ts`](packages/server/src/services/query-expand.ts) | Search query expansion & action synonym terms (guidance_service.terms_for + mind_resonance_service.expand_quer |
 | `relay-tunnel` | [`packages/server/src/services/relay-tunnel.ts`](packages/server/src/services/relay-tunnel.ts) | Stateless blind HTTPS reverse tunnel for standalone desktop <-> mobile access. |
+| `remote-desktop-service` | [`packages/server/src/services/remote-desktop-service.ts`](packages/server/src/services/remote-desktop-service.ts) | Built-in WebRTC Remote Desktop session manager & cross-replica host event relay. |
 | `reply-sanitize` | [`packages/server/src/services/reply-sanitize.ts`](packages/server/src/services/reply-sanitize.ts) | Core domain service module |
 | `rerank` | [`packages/server/src/services/rerank.ts`](packages/server/src/services/rerank.ts) | Optional cross-encoder reranker for memory search passages. |
 | `retrospective-service` | [`packages/server/src/services/retrospective-service.ts`](packages/server/src/services/retrospective-service.ts) | Session retrospective reviews, failed-task pitfalls & per-device recurring pitfalls (server/server/services/re |
@@ -624,7 +635,6 @@ flowchart TD
 | `secret-box` | [`packages/server/src/services/secret-box.ts`](packages/server/src/services/secret-box.ts) | Encrypt secrets users hand us before they go into the database (server/server/services/secret_box.py). |
 | `session-compactor` | [`packages/server/src/services/session-compactor.ts`](packages/server/src/services/session-compactor.ts) | Hierarchical sliding-window context compaction & session stats (server/server/services/session_compactor.py). |
 | `session-timeline` | [`packages/server/src/services/session-timeline.ts`](packages/server/src/services/session-timeline.ts) | Merge CLI/IDE transcripts (ConversationMessage) into AskConversation.turns |
-| `skills` | [`packages/server/src/services/skills.ts`](packages/server/src/services/skills.ts) | Skills business logic (server/server/services/skill_service.py). |
 
 ## 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols
 
@@ -664,7 +674,7 @@ flowchart TD
 
 ### WebSocket Control & Data Plane Events
 
-`connected`, `task_finished_ack`, `pong`, `commands_pending`, `get_agent_capabilities`, `get_agent_quotas`, `task_dispatch`, `task_cancel`, `task_input`, `p2p_offer`, `file_stat_req`, `file_chunk_req`, `ws_relay_reply`, `workspace_export_req`, `workspace_apply_req`, `workspace_exec_req`, `workspace_exec_status`, `workspace_exec_cancel`, `workspace_commit_req`, `workspace_get_req`, `workspace_put_req`, `session_export_req`, `session_rename`, `agent_login_req`, `git_diff_req`
+`connected`, `task_finished_ack`, `pong`, `commands_pending`, `get_agent_capabilities`, `get_agent_quotas`, `task_dispatch`, `task_cancel`, `task_input`, `p2p_offer`, `rd_probe`, `rd_offer`, `rd_ice`, `rd_control`, `rd_close`, `file_stat_req`, `file_chunk_req`, `ws_relay_reply`, `workspace_export_req`, `workspace_apply_req`, `workspace_exec_req`, `workspace_exec_status`, `workspace_exec_cancel`, `workspace_commit_req`, `workspace_get_req`
 
 ## 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints
 
@@ -778,29 +788,29 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 165 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
-| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 140 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 117 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
-| apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 25 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server-modular-20261228.test.ts`, `embedded-server.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 166 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
+| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 141 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 118 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
+| apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 27 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server-modular-20261228.test.ts`, `embedded-server.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 14 | `capstone-infra-release-20261225.test.ts`, `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts` |
 | apps/web/e2e (vitest / jest) | [`apps/web/e2e`](apps/web/e2e) | 9 | `ask-streaming-virtualization.spec.ts`, `auth-lifecycle.spec.ts`, `embedded-lifecycle.spec.ts`, `memory-and-quota.spec.ts`, `mobile-viewport-overflow.spec.ts` |
 | packages/mcp/test (vitest / jest) | [`packages/mcp/test`](packages/mcp/test) | 9 | `archive-chat-and-fetch.test.ts`, `diag-log.test.ts`, `hardening.test.ts`, `mcp-modular-20261228.test.ts`, `perf-and-resilience.test.ts` |
-| packages/core/test (vitest / jest) | [`packages/core/test`](packages/core/test) | 4 | `ask-stream.test.ts`, `contracts.test.ts`, `diag-log.test.ts`, `task-events.test.ts` |
+| packages/core/test (vitest / jest) | [`packages/core/test`](packages/core/test) | 5 | `ask-stream.test.ts`, `contracts.test.ts`, `diag-log.test.ts`, `remote-desktop.test.ts`, `task-events.test.ts` |
 | scripts/test (node --test) | [`scripts/test`](scripts/test) | 4 | `deploy-bump.test.mts`, `installer.test.mts`, `release-metadata.test.mts`, `upnp-map.test.mts` |
 | embedding (pytest) | [`embedding`](embedding) | 1 | `test_embedding_server.py` |
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (17 commits)
-- [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (7 commits)
-- [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (7 commits)
-- [`apps/mobile/src/app/index.tsx`](apps/mobile/src/app/index.tsx) (6 commits)
+- [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (6 commits)
 - [`packages/daemon/assets/agy_acp.mjs`](packages/daemon/assets/agy_acp.mjs) (6 commits)
-- [`apps/mobile/test/injected-helpers.test.ts`](apps/mobile/test/injected-helpers.test.ts) (5 commits)
-- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (5 commits)
-- [`packages/server/src/routes/auth.ts`](packages/server/src/routes/auth.ts) (5 commits)
-- [`packages/server/src/routes/profile.ts`](packages/server/src/routes/profile.ts) (5 commits)
-- [`packages/server/src/routes/tasks.ts`](packages/server/src/routes/tasks.ts) (5 commits)
+- [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (6 commits)
+- [`apps/mobile/src/app/index.tsx`](apps/mobile/src/app/index.tsx) (5 commits)
+- [`packages/daemon/assets/codex_app.mjs`](packages/daemon/assets/codex_app.mjs) (5 commits)
+- [`packages/server/test/backend-hardening-20261218.test.ts`](packages/server/test/backend-hardening-20261218.test.ts) (5 commits)
+- [`packages/server/test/perf-p0-p2-20261220.test.ts`](packages/server/test/perf-p0-p2-20261220.test.ts) (5 commits)
+- [`packages/server/test/perf-round3-20261221.test.ts`](packages/server/test/perf-round3-20261221.test.ts) (5 commits)
+- [`packages/server/test/perf-security-round4-20261221.test.ts`](packages/server/test/perf-security-round4-20261221.test.ts) (5 commits)
 
 ## 8. Development & Verification Commands
 
@@ -823,11 +833,11 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `13184cd9` (2026-12-30): perf(daemon): 静默自愈 Antigravity 与 Codex 首次瞬时波动、缓存不可达桌面探测并过滤预期超时诊断 (v1.0.289)
 - `5875339a` (2026-12-30): fix(web): 模型超时重试恢复后立即清除外层重试横幅并按轮次重置计数
 - `f441187c` (2026-12-30): feat(reliability,inbox,ask): 新增任务结果落盘回执、桌面退出守卫、PR 持久盯控、统一等我处理中心与跨智能体交接证据 (v1.0.288)
 - `934561b2` (2026-12-29): fix(daemon): 精准区分 Antigravity 云端模型目录未加载并保留原模型退避重试，拦截假成功横幅 (v1.0.287)
 - `2daeea81` (2026-12-29): fix(auth,web,mobile): 优化微信登录轮询限流与退避节奏、补齐手机端校验参数及回调验签诊断 (v1.0.286)
-- `48eb36d7` (2026-12-29): fix(web): 严格限制微软在线预览仅限公开外网文档，杜绝本机路径与媒体票据外泄 (v1.0.285)
 
 ## 10. Key Environment Variables & Configuration
 
@@ -850,8 +860,8 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `13184cd9` perf(daemon): 静默自愈 Antigravity 与 Codex 首次瞬时波动、缓存不可达桌面探测并过滤预期超时诊断 (v1.0.289) → `R-AGY-WORKDIR`, `R-AGY-APP-CSRF`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-CODEX-V2-FULL-ADAPTATION`
 - `5875339a` fix(web): 模型超时重试恢复后立即清除外层重试横幅并按轮次重置计数 → `R-WS-BIG-UNTRACKED`, `R-CODEX-V2-FULL-ADAPTATION`
-- `f441187c` feat(reliability,inbox,ask): 新增任务结果落盘回执、桌面退出守卫、PR 持久盯控、统一等我处理中心与跨智能体交接证据 (v1.0.2 → `T-CONVERSATION`, `R-AGY-APP-CSRF`, `R-WS-BIG-UNTRACKED`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-EXEC-KEY-PER-SERVER`, `R-AI-TARGET-DEVICE`, `R-GZIP-UPLOAD`, `R-DOCS-WRITE-LIGHT`, `R-ALL-TYPESCRIPT`, `R-ASK-TURNS-TABLE`, `R-CODEX-V2-FULL-ADAPTATION`, `S-CONV-LIST`, `S-MODEL-CHOICE`, `S-AGENT-SESSION`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

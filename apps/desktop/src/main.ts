@@ -17,6 +17,9 @@ app.setName("Memento");
 // Hardware accelerated rendering & smooth composite layers (tiered auto-fallback after repeated
 // GPU/renderer crashes on this version; expires after 7 days or app upgrade).
 const startupGraphics = applyStartupHardwareAccelerationPolicy(app);
+if (!startupGraphics.softwareFallback) {
+  app.commandLine.appendSwitch("enable-features", "WebRTC-H264HardwareEncode");
+}
 
 // Local-only Crashpad minidumps (zero network upload, pruned to latest 5 files) for native crash forensics.
 initOfflineCrashReporter(crashReporter, {
@@ -157,6 +160,7 @@ import { fetchTextWithLimits } from "./media-and-notify";
 import { MobileConnectManager } from "./mobile-connect";
 import { DesktopNotificationController } from "./notification-controller";
 import { DesktopQuitGuard, parseDaemonStatusTaskCount, type RunningTasksProbeResult } from "./quit-guard";
+import { RemoteDesktopHostManager } from "./remote-desktop/host-manager";
 import { ServerProfileStore } from "./server-profiles";
 import { DesktopUpdateController, performMacUpdateInstall, runWithTimeout, type DownloadedUpdateInfo } from "./updater";
 
@@ -207,6 +211,22 @@ const embeddedBundleDir = resolveEmbeddedBundleDir(__dirname);
 const localServer = new LocalServer(join(__dirname, "local-server"), undefined, process.platform, spawnEmbeddedServerProcess, embeddedBundleDir);
 const mobileConnect = new MobileConnectManager(localServer.embedded.dataDir);
 const staticDir = join(__dirname, "static");
+const remoteDesktopHost = new RemoteDesktopHostManager({
+  daemon,
+  preloadPath: join(__dirname, "remote-host-preload.cjs"),
+  staticDir,
+  log: (line) => daemon.log(`[remote-desktop] ${line}`),
+  isDarkTheme: () => isDarkWindowTheme(),
+});
+daemon.on("remote_desktop", (cmd: unknown) => {
+  void remoteDesktopHost.handleDaemonCommand(cmd);
+});
+daemon.on("health", (healthy: boolean) => {
+  if (healthy) void remoteDesktopHost.registerWithDaemon();
+});
+daemon.on("mode", (mode: string) => {
+  if (mode === "external") void remoteDesktopHost.registerWithDaemon();
+});
 
 /** Where the web app is: the server's origin, or a separate web URL on self-hosted setups. */
 const serverOrigin = () => new URL(config.webUrl || config.serverUrl).origin;
@@ -814,6 +834,9 @@ async function shutdownBackgroundServices(): Promise<void> {
   if (shuttingDownServices) return;
   shuttingDownServices = true;
   embeddedActiveBeforeShutdown = localServer.embedded.isActive();
+  await remoteDesktopHost.dispose().catch(() => {
+    /* best-effort remote desktop teardown during shutdown */
+  });
   await shutdownDesktopServices({
     flushPendingRoute: () => routeSaver.flush(),
     stopAppUsage: () => appUsage.stop(),
@@ -1215,6 +1238,9 @@ if (!app.requestSingleInstanceLock()) {
     updateController?.dispose();
     disposeFrontmostAppWatcher();
     appUsage.stop();
+    void remoteDesktopHost.dispose().catch(() => {
+      /* best-effort remote desktop teardown during quit */
+    });
     const needDaemonStop = daemon.mode === "running" || daemon.mode === "starting";
     const needEmbeddedStop = localServer.embedded.isActive();
     const needRouteFlush = routeSaver.hasPendingOrFlushing();

@@ -22,6 +22,23 @@ const sameServer = (a: string | undefined, b: string | undefined) => {
   return norm(a) === norm(b);
 };
 
+/** Parses a single SSE frame (`event:` + one or more `data:` lines), tolerating CRLF line endings. */
+export function parseDaemonSseFrame(frame: string): { event: string; data: string } | null {
+  let event = "";
+  const dataLines: string[] = [];
+  for (const rawLine of frame.split(/\r?\n/)) {
+    if (!rawLine || rawLine.startsWith(":")) continue;
+    if (rawLine.startsWith("event:")) {
+      event = rawLine.slice(6).trim();
+    } else if (rawLine.startsWith("data:")) {
+      const value = rawLine.slice(5);
+      dataLines.push(value.startsWith(" ") ? value.slice(1) : value);
+    }
+  }
+  if (!event || dataLines.length === 0) return null;
+  return { event, data: dataLines.join("\n") };
+}
+
 export type DaemonMode = "starting" | "running" | "external" | "stopped" | "no-token" | "crashed";
 
 /** Extract active agent task count from daemon `/status` payloads (`runningTasks` / `activeTasks`). */
@@ -543,17 +560,21 @@ export class DaemonHost extends EventEmitter {
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
-        buf += decoder.decode(value, { stream: true });
+        buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
         const frames = buf.split("\n\n");
         buf = frames.pop() ?? "";
         for (const frame of frames) {
-          const event = /^event: (.+)$/m.exec(frame)?.[1];
-          const data = /^data: (.+)$/m.exec(frame)?.[1];
-          if (!event || !data) continue;
+          const parsedFrame = parseDaemonSseFrame(frame);
+          if (!parsedFrame) continue;
+          const { event, data } = parsedFrame;
           try {
             const parsed: unknown = JSON.parse(data);
             if (event === "status") {
               this.lastKnownActiveTasks = extractActiveTaskCount(parsed);
+            }
+            if (event === "remote_desktop") {
+              this.emit("remote_desktop", parsed);
+              continue;
             }
             this.emit(event, parsed);
           } catch (err) {
@@ -571,13 +592,33 @@ export class DaemonHost extends EventEmitter {
     return opened;
   }
 
-  /** A call to the daemon's loopback API. */
-  async call(method: "GET" | "POST", path: string, timeoutMs = 60_000): Promise<unknown> {
+  /** A call to the daemon's loopback API. Supports optional JSON body on POST while keeping `call(method, path, timeoutMs)` compatible. */
+  async call(method: "GET" | "POST", path: string, timeoutMs?: number): Promise<unknown>;
+  async call(method: "POST", path: string, body: unknown, timeoutMs?: number): Promise<unknown>;
+  async call(
+    method: "GET" | "POST",
+    path: string,
+    bodyOrTimeout?: unknown,
+    maybeTimeoutMs?: number,
+  ): Promise<unknown> {
     const info: LocalApiInfo | undefined = await readLocalApiInfo();
     if (!info) throw new Error("本机守护进程没有运行");
+    let bodyPayload: string | undefined;
+    let timeoutMs = 60_000;
+    if (typeof bodyOrTimeout === "number") {
+      timeoutMs = bodyOrTimeout;
+    } else if (bodyOrTimeout !== undefined) {
+      bodyPayload = JSON.stringify(bodyOrTimeout);
+      if (typeof maybeTimeoutMs === "number") timeoutMs = maybeTimeoutMs;
+    }
+    const headers: Record<string, string> = { Authorization: `Bearer ${info.token}` };
+    if (bodyPayload !== undefined) {
+      headers["Content-Type"] = "application/json";
+    }
     const res = await fetch(`http://127.0.0.1:${info.port}${path}`, {
       method,
-      headers: { Authorization: `Bearer ${info.token}` },
+      headers,
+      ...(bodyPayload !== undefined ? { body: bodyPayload } : {}),
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) throw new Error(`守护进程返回 ${res.status}`);

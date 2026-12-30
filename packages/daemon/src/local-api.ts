@@ -16,13 +16,16 @@ import { curlConfigPath, curlConfigText } from "./guard-inject.js";
  *
  *   GET  /status        DaemonStatus
  *   GET  /quotas        live subscription tool quotas
- *   GET  /logs          recent log lines
- *   GET  /events        SSE: "status" and "log" events
- *   POST /rediscover    discover tools again and report them
- *   POST /resync        re-upload all watched files
- *   POST /sync-profile  apply the resident profile and skills now
- *   POST /ws/probe      probe live WebSocket health and reconnect immediately if stale
- *   POST /hooks/stop    Stop hook of Claude Code / Codex (guard.ts)
+ *   GET  /logs                    recent log lines
+ *   GET  /events                  SSE: "status", "log", and "remote_desktop" events
+ *   POST /rediscover              discover tools again and report them
+ *   POST /resync                  re-upload all watched files
+ *   POST /sync-profile            apply the resident profile and skills now
+ *   POST /ws/probe                probe live WebSocket health and reconnect immediately if stale
+ *   POST /remote-desktop/register register/unregister desktop host readiness for remote desktop
+ *   POST /remote-desktop/reply    return desktop host reply for an rd_probe / rd_offer request
+ *   POST /remote-desktop/emit     forward desktop host rd_ice / rd_state / rd_displays / rd_ended
+ *   POST /hooks/stop              Stop hook of Claude Code / Codex (guard.ts)
  *
  * The address and token are also written as a curl config for the hook script
  * (guard-inject.ts), and removed on stop so the hook lets turns end.
@@ -92,6 +95,16 @@ function readBody(req: IncomingMessage): Promise<string> {
 
 function json(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" }).end(JSON.stringify(body));
+}
+
+function parseJsonObject(raw: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(raw || "{}");
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
 }
 
 export class LocalApi {
@@ -164,6 +177,33 @@ export class LocalApi {
         const result = await this.daemon.probeWs();
         return json(res, 200, result);
       }
+      if (req.method === "POST" && path === "/remote-desktop/register") {
+        const body = parseJsonObject(await readBody(req));
+        if (!body) return json(res, 400, { error: "invalid json body" });
+        const supported = Boolean(body.supported);
+        const platform = typeof body.platform === "string" ? body.platform : undefined;
+        const result = this.daemon.registerRemoteDesktopHost({ supported, platform });
+        return json(res, 200, { ok: true, supported: result.supported });
+      }
+      if (req.method === "POST" && path === "/remote-desktop/reply") {
+        const body = parseJsonObject(await readBody(req));
+        if (!body) return json(res, 400, { error: "invalid json body" });
+        const reqId = typeof body.req_id === "string" ? body.req_id.trim() : "";
+        if (!reqId) return json(res, 400, { error: "missing req_id" });
+        if (body.payload !== undefined && (typeof body.payload !== "object" || body.payload === null || Array.isArray(body.payload))) {
+          return json(res, 400, { error: "invalid payload" });
+        }
+        const payload = (body.payload as Record<string, unknown> | undefined) ?? {};
+        this.daemon.replyRemoteDesktop(reqId, payload);
+        return json(res, 200, { ok: true });
+      }
+      if (req.method === "POST" && path === "/remote-desktop/emit") {
+        const body = parseJsonObject(await readBody(req));
+        if (!body) return json(res, 400, { error: "invalid json body" });
+        const accepted = this.daemon.emitRemoteDesktopEvent(body);
+        if (!accepted) return json(res, 400, { error: "unsupported remote desktop event type" });
+        return json(res, 200, { ok: true });
+      }
       if (req.method === "POST" && path === "/hooks/stop") {
         const header = String(req.headers["x-memento-tool"] ?? "claude_code");
         const tool: GuardTool = (GUARD_TOOLS as readonly string[]).includes(header) ? (header as GuardTool) : "claude_code";
@@ -187,13 +227,16 @@ export class LocalApi {
     send("status", this.daemon.status);
     const onStatus = (s: unknown) => send("status", s);
     const onLog = (line: string) => send("log", line);
+    const onRemoteDesktop = (payload: unknown) => send("remote_desktop", payload);
     this.daemon.on("status", onStatus);
     this.daemon.on("log", onLog);
+    this.daemon.on("remote_desktop", onRemoteDesktop);
     const keepAlive = setInterval(() => res.write(": ping\n\n"), 25_000);
     req.on("close", () => {
       clearInterval(keepAlive);
       this.daemon.off("status", onStatus);
       this.daemon.off("log", onLog);
+      this.daemon.off("remote_desktop", onRemoteDesktop);
     });
   }
 }

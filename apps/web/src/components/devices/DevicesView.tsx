@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { fmt, useI18n } from "@/lib/i18n";
 import { useNow } from "@/lib/use-now";
 import { api, authFetch, getApiBase, invalidateApiCache } from "@/lib/api-client";
@@ -574,7 +575,7 @@ node packages/daemon/dist/cli.js install-service`}
                     ))}
                   </div>
 
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                     {isArchived && (
                       <Btn
                         size="sm"
@@ -586,6 +587,46 @@ node packages/daemon/dist/cli.js install-service`}
                         {isBusy ? "…" : t.devices.restoreBtn}
                       </Btn>
                     )}
+                    {!isArchived && (() => {
+                      const isEn = locale === "en-US";
+                      const hasDesktopClient = !(d.collector_version && d.collector_version.startsWith("node-"));
+                      const remoteTargetId = d.device_id || d.id;
+                      const remoteHref = `/devices/${encodeURIComponent(remoteTargetId)}/remote?name=${encodeURIComponent(d.name)}`;
+                      if (isOnline && hasDesktopClient) {
+                        return (
+                          <Link
+                            href={remoteHref}
+                            data-testid="device-remote-desktop-link"
+                            aria-label={isEn ? `Open Remote Desktop for ${d.name}` : `打开 ${d.name} 的远程桌面`}
+                            className="aurora-btn aurora-btn-sm aurora-btn-glass"
+                            style={{ textDecoration: "none" }}
+                          >
+                            <Icon name="devices" size={13} />
+                            <span>{isEn ? "Remote Desktop" : "远程桌面"}</span>
+                          </Link>
+                        );
+                      }
+                      const disabledLabel = !isOnline
+                        ? isEn
+                          ? "Remote Desktop (Offline)"
+                          : "远程桌面（离线）"
+                        : isEn
+                          ? "Desktop App Required"
+                          : "需升级桌面端";
+                      return (
+                        <Btn
+                          size="sm"
+                          variant="ghost"
+                          icon="devices"
+                          disabled
+                          data-testid="device-remote-desktop-disabled"
+                          aria-label={disabledLabel}
+                          style={{ opacity: 0.52 }}
+                        >
+                          {disabledLabel}
+                        </Btn>
+                      );
+                    })()}
                     {d.agent_login && isOnline && (
                       <Btn size="sm" variant="glass" icon="lock" onClick={() => setLoginTarget(d)} aria-label={t.devices.loginTitle}>
                         {t.devices.loginBtn}

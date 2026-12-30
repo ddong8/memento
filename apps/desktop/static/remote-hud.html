@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memento 远程控制提示</title>
+<style>
+  :root {
+    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Adwaita Sans", Cantarell, Ubuntu, Roboto, "Noto Sans", "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Heiti SC", "Microsoft YaHei UI", "Microsoft YaHei", "HarmonyOS Sans SC", "MiSans", "Noto Sans CJK SC", "Source Han Sans SC", "Noto Sans SC", "WenQuanYi Micro Hei", "Liberation Sans", Arial, sans-serif;
+    --hud-bg: rgba(250, 250, 252, 0.86);
+    --hud-fg: #1D1D1F;
+    --hud-muted: #515154;
+    --hud-border: rgba(0, 0, 0, 0.10);
+    --hud-inner-glow: rgba(255, 255, 255, 0.72);
+    --hud-shadow: 0 10px 28px -8px rgba(0, 0, 0, 0.22), 0 2px 6px rgba(0, 0, 0, 0.08);
+    --badge-bg: rgba(0, 0, 0, 0.06);
+    --badge-fg: #424245;
+    --dot-active: #28CD41;
+    --dot-pulse: rgba(40, 205, 65, 0.34);
+    --dot-connecting: #FF9F0A;
+    --dot-connecting-pulse: rgba(255, 159, 10, 0.34);
+    --danger-bg: #FF3B30;
+    --danger-bg-hover: #E02B20;
+    --danger-fg: #FFFFFF;
+    --action-bg: rgba(0, 113, 227, 0.10);
+    --action-fg: #0066CC;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --hud-bg: rgba(30, 30, 34, 0.84);
+      --hud-fg: #F5F5F7;
+      --hud-muted: #AEAEB2;
+      --hud-border: rgba(255, 255, 255, 0.14);
+      --hud-inner-glow: rgba(255, 255, 255, 0.10);
+      --hud-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.32);
+      --badge-bg: rgba(255, 255, 255, 0.10);
+      --badge-fg: #E5E5EA;
+      --dot-active: #30D158;
+      --dot-pulse: rgba(48, 209, 88, 0.38);
+      --danger-bg: #FF453A;
+      --danger-bg-hover: #FF2D20;
+      --action-bg: rgba(10, 132, 255, 0.18);
+      --action-fg: #64B5FF;
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --hud-bg: rgba(30, 30, 34, 0.84);
+    --hud-fg: #F5F5F7;
+    --hud-muted: #AEAEB2;
+    --hud-border: rgba(255, 255, 255, 0.14);
+    --hud-inner-glow: rgba(255, 255, 255, 0.10);
+    --hud-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.32);
+    --badge-bg: rgba(255, 255, 255, 0.10);
+    --badge-fg: #E5E5EA;
+    --dot-active: #30D158;
+    --dot-pulse: rgba(48, 209, 88, 0.38);
+    --danger-bg: #FF453A;
+    --danger-bg-hover: #FF2D20;
+    --action-bg: rgba(10, 132, 255, 0.18);
+    --action-fg: #64B5FF;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    font-optical-sizing: auto;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+
+  .hud-shell {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4px 10px;
+  }
+
+  .hud-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    max-width: 100%;
+    height: 36px;
+    padding: 0 6px 0 12px;
+    border-radius: 999px;
+    background: var(--hud-bg);
+    backdrop-filter: saturate(180%) blur(20px);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    border: 1px solid var(--hud-border);
+    box-shadow: inset 0 1px 0 var(--hud-inner-glow), var(--hud-shadow);
+    color: var(--hud-fg);
+    font-size: 12.5px;
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  .status-dot {
+    position: relative;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--dot-active);
+    flex: 0 0 auto;
+  }
+
+  .status-dot::after {
+    content: "";
+    position: absolute;
+    inset: -3px;
+    border-radius: 50%;
+    background: var(--dot-pulse);
+    animation: hud-breathe 2.1s ease-in-out infinite;
+  }
+
+  .hud-pill[data-state="connecting"] .status-dot {
+    background: var(--dot-connecting);
+  }
+
+  .hud-pill[data-state="connecting"] .status-dot::after {
+    background: var(--dot-connecting-pulse);
+  }
+
+  @keyframes hud-breathe {
+    0%, 100% {
+      transform: scale(0.85);
+      opacity: 0.45;
+    }
+    50% {
+      transform: scale(1.45);
+      opacity: 0.95;
+    }
+  }
+
+  .hud-label {
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .hud-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 999px;
+    background: var(--badge-bg);
+    color: var(--badge-fg);
+    font-size: 11px;
+    font-weight: 500;
+    flex: 0 0 auto;
+  }
+
+  .hud-badge[hidden],
+  .hud-perm-btn[hidden] {
+    display: none;
+  }
+
+  .hud-perm-btn {
+    display: inline-flex;
+    align-items: center;
+    height: 24px;
+    padding: 0 9px;
+    border: none;
+    border-radius: 999px;
+    background: var(--action-bg);
+    color: var(--action-fg);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    flex: 0 0 auto;
+    transition: opacity 0.14s ease;
+  }
+
+  .hud-perm-btn:hover {
+    opacity: 0.85;
+  }
+
+  .disconnect-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 11px;
+    border: none;
+    border-radius: 999px;
+    background: var(--danger-bg);
+    color: var(--danger-fg);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    flex: 0 0 auto;
+    transition: background-color 0.14s ease, transform 0.1s ease;
+  }
+
+  .disconnect-btn:hover {
+    background: var(--danger-bg-hover);
+  }
+
+  .disconnect-btn:active {
+    transform: scale(0.96);
+  }
+
+  .icon {
+    width: 12px;
+    height: 12px;
+    display: block;
+    flex: 0 0 auto;
+  }
+</style>
+</head>
+<body>
+  <div class="hud-shell">
+    <div id="hud-pill" class="hud-pill" data-state="connected" role="status" aria-live="polite">
+      <span class="status-dot" aria-hidden="true"></span>
+      <span id="hud-label" class="hud-label">正在被远程控制</span>
+      <span id="hud-view-only" class="hud-badge" hidden>
+        <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M1.5 8s2.4-4 6.5-4 6.5 4 6.5 4-2.4 4-6.5 4-6.5-4-6.5-4Z" />
+          <circle cx="8" cy="8" r="1.8" />
+        </svg>
+        <span>仅观看</span>
+      </span>
+      <button id="hud-perm-btn" class="hud-perm-btn" type="button" hidden>开启控制权限</button>
+      <button id="hud-disconnect" class="disconnect-btn" type="button">
+        <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M8 2.2v5.2" />
+          <path d="M4.6 4.4a5.2 5.2 0 1 0 6.8 0" />
+        </svg>
+        <span>断开</span>
+      </button>
+    </div>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+
+  const bridge = window.mementoRemoteHost;
+  const pill = document.getElementById("hud-pill");
+  const labelEl = document.getElementById("hud-label");
+  const viewOnlyEl = document.getElementById("hud-view-only");
+  const permBtn = document.getElementById("hud-perm-btn");
+  const disconnectBtn = document.getElementById("hud-disconnect");
+
+  let pendingPermKind = null;
+
+  function applyState(state) {
+    if (!state || typeof state !== "object") return;
+    if (state.theme === "dark" || state.theme === "light") {
+      document.documentElement.dataset.theme = state.theme;
+    }
+    const viewer = typeof state.viewer === "string" ? state.viewer.trim() : "";
+    const connState = typeof state.connectionState === "string" ? state.connectionState : "connected";
+    if (pill) {
+      pill.dataset.state = connState === "connecting" ? "connecting" : "connected";
+    }
+    if (labelEl) {
+      labelEl.textContent = viewer ? "正在被远程控制（" + viewer + "）" : "正在被远程控制";
+    }
+    if (viewOnlyEl) {
+      viewOnlyEl.hidden = !state.viewOnly;
+    }
+    if (permBtn) {
+      if (state.permissionAction === "accessibility" || state.permissionAction === "screen") {
+        pendingPermKind = state.permissionAction;
+        permBtn.textContent = state.permissionAction === "screen" ? "屏幕录制设置" : "开启控制权限";
+        permBtn.hidden = false;
+      } else {
+        pendingPermKind = null;
+        permBtn.hidden = true;
+      }
+    }
+  }
+
+  try {
+    const params = new URLSearchParams(window.location.search);
+    applyState({
+      viewer: params.get("viewer") || "",
+      viewOnly: params.get("viewOnly") === "1",
+      theme: params.get("theme") || "",
+      connectionState: params.get("state") || "connecting",
+      permissionAction: params.get("perm") || "",
+    });
+  } catch (_) {}
+
+  if (disconnectBtn) {
+    disconnectBtn.addEventListener("click", () => {
+      if (bridge && typeof bridge.requestDisconnect === "function") {
+        bridge.requestDisconnect();
+      }
+    });
+  }
+
+  if (permBtn) {
+    permBtn.addEventListener("click", () => {
+      if (pendingPermKind && bridge && typeof bridge.openPermissionSettings === "function") {
+        bridge.openPermissionSettings(pendingPermKind);
+      }
+    });
+  }
+
+  if (bridge && typeof bridge.onHudState === "function") {
+    bridge.onHudState((state) => {
+      applyState(state);
+    });
+  }
+})();
+</script>
+</body>
+</html>

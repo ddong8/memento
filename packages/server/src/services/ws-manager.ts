@@ -407,6 +407,11 @@ export class DeviceConnectionManager {
     return this.remoteCall(await this.ownerOf(deviceId), "ws.send_json", { device_id: deviceId, payload }, 5, false);
   }
 
+  /** Semantic alias for sending a JSON control/signaling frame to a connected device across replicas. */
+  async sendToDevice(deviceId: string, payload: Record<string, unknown>): Promise<boolean> {
+    return this.sendJson(deviceId, payload);
+  }
+
   async broadcast(payload: Record<string, unknown>): Promise<void> {
     this.cl.publish(BROADCAST, { payload });
     await this.broadcastLocal(payload);
@@ -956,6 +961,15 @@ export class DeviceConnectionManager {
       if ((e as Error).message === "__timeout__") return { error: `设备 ${Math.trunc(timeoutSec)} 秒没有回应`, code: "timeout" };
       return { error: (e as Error).message || String(e) };
     }
+  }
+
+  resolveReq(reqId: string, data: Record<string, unknown>): void {
+    if (!reqId) return;
+    if (data.req_id === reqId) {
+      this.handleFileResponse(data);
+      return;
+    }
+    this.handleFileResponse({ ...data, req_id: reqId });
   }
 
   handleFileResponse(data: Record<string, unknown>): void {

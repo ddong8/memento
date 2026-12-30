@@ -26,6 +26,7 @@ import { deliverTask, type DeviceTaskRow } from "../services/device-dispatch";
 import type { MachineRow } from "../services/device-merge";
 import { recordOwner, setCachedDeviceQuotas } from "../services/device-reports";
 import { HEARTBEAT_WRITE_EVERY_MS, notifyDeviceStatusChange } from "../services/device-service";
+import { remoteDesktopService, type RemoteDesktopHostEventType } from "../services/remote-desktop-service";
 import { publishEventThrottled } from "../services/sse";
 import { enrichFinishedSteerEvents, enrichLiveSteerEvent } from "../services/steer-media";
 import { handleAgentToolUse, handleTaskFinished, handleWaitingQuestion } from "../services/task-alerts";
@@ -125,6 +126,13 @@ const FILE_RESP_TYPES = new Set([
   "term_open_resp",
   "preview_resp",
   "fs_resp",
+]);
+
+const RD_HOST_EVENT_TYPES = new Set<RemoteDesktopHostEventType>([
+  "rd_ice",
+  "rd_state",
+  "rd_displays",
+  "rd_ended",
 ]);
 
 export async function handleDeviceWsConnection(
@@ -360,6 +368,35 @@ export async function handleDeviceWsConnection(
         }
       } else if (FILE_RESP_TYPES.has(msgType)) {
         wsManager.handleFileResponse(data);
+      } else if (msgType === "rd_reply") {
+        const reqId = typeof data.req_id === "string" ? data.req_id : "";
+        if (reqId) wsManager.resolveReq(reqId, data);
+      } else if (RD_HOST_EVENT_TYPES.has(msgType as RemoteDesktopHostEventType)) {
+        const sid = typeof data.session_id === "string" ? data.session_id.trim() : "";
+        if (sid) {
+          const owned = await remoteDesktopService.verifyHostOwnership(sid, {
+            deviceId: realDeviceId,
+            machineId: String(machine.id),
+          });
+          if (owned) {
+            const eventType = msgType as RemoteDesktopHostEventType;
+            remoteDesktopService.publishHostEvent(sid, {
+              ...data,
+              type: eventType,
+              session_id: sid,
+            });
+            if (eventType === "rd_ended") {
+              await remoteDesktopService.deleteSession(sid);
+            }
+          } else {
+            logServerDiag("tasks.ws.unauthorizedRdEvent", new Error(`unauthorized ${msgType} for foreign or unknown session_id`), {
+              msgType,
+              sessionId: sid.slice(0, 80),
+              machineId: machine.id,
+              deviceId: realDeviceId,
+            });
+          }
+        }
       } else if (msgType === "running_tasks") {
         if (Array.isArray(data.task_ids)) {
           for (const rawTid of data.task_ids.slice(0, 64)) {
@@ -445,6 +482,7 @@ export async function handleDeviceWsConnection(
     }
     void wsManager.unregister(realDeviceId, ws).then(() => {
       if (!wsManager.hasDevice(realDeviceId)) {
+        remoteDesktopService.notifyDeviceDisconnected(String(machine.id), realDeviceId);
         return notifyDeviceStatusChange(deps, machine, { online: false, ws: false });
       }
       return undefined;

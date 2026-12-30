@@ -87,7 +87,7 @@ export function stepFiles(detail: string): StepFile[] {
 const str = (v: unknown) => (v == null ? "" : String(v));
 
 const TRANSIENT_RECONNECT_RE =
-  /Codex 请求暂忙或超时，正在自动重试|Antigravity 接口暂时波动|Antigravity 模型首字响应超时|云端目录重试|Reconnecting\.\.\.\s*\d+\/\d+/i;
+  /Codex 请求暂忙或超时，正在自动重试|Antigravity 接口暂时波动|Antigravity 模型首字响应超时|Antigravity 已?连续\s*\d+\s*次首字响应超时|云端目录重试|Reconnecting\.\.\.\s*\d+\/\d+/i;
 
 const RECOVERY_ACTIVITY_KINDS = new Set<TaskEvent["kind"]>([
   "tool",
@@ -99,6 +99,7 @@ const RECOVERY_ACTIVITY_KINDS = new Set<TaskEvent["kind"]>([
   "source_exec",
   "steer",
   "session_sync",
+  "question",
 ]);
 
 const RETRY_BURST_BRIDGE_KINDS = new Set<TaskEvent["kind"]>(["thinking", "session", "background"]);

@@ -459,4 +459,89 @@ describe("ExecutionCard stream-timeout overload banner & recovery", () => {
     expect(container.querySelector('[data-testid="execution-timeout-recovery-banner"]')).toBeNull();
     expect(container.querySelector('[data-testid="execution-timeout-live-banner"]')).toBeNull();
   });
+
+  it("clears the live retry banner immediately after normal model/tool activity resumes and resets streak across turns", () => {
+    // 1) After timeout -> tool/text recovery -> background polling, live banner MUST NOT stay stuck
+    const recoveredRunningCall: ToolCallItem = {
+      id: "call-filmkit-recovered-running",
+      name: "run_on_device",
+      args: { action: "agent", binary: "agy", cwd: "/Users/me/dev/filmkit", prompt: "修复全部问题" },
+      result: {
+        action: "agent",
+        status: "running",
+        events: [
+          { kind: "thinking", text: "⚠ Antigravity 模型首字响应超时（第 1 次重试，单次等待 5m0s）\n" },
+          { kind: "error", message: "⚠ Antigravity 模型首字响应超时（第 1 次重试，单次等待 5m0s）" },
+          { kind: "tool", id: "t1", name: "edit_file", detail: "scripts/test_a.py", status: "done" },
+          { kind: "thinking", text: "⚠ Antigravity 模型首字响应超时（第 1 次重试，单次等待 5m0s）\n" },
+          { kind: "error", message: "⚠ Antigravity 模型首字响应超时（第 1 次重试，单次等待 5m0s）" },
+          { kind: "text_delta", text: "已完成全部 6 项问题的代码修复..." },
+          { kind: "tool", id: "t2", name: "run_command", detail: "pytest", status: "running" },
+          { kind: "background", tasks: [{ id: "bg1", description: "pytest" }] },
+        ],
+      },
+    };
+
+    act(() => {
+      root.render(
+        <ExecutionCard
+          call={recoveredRunningCall}
+          parentContent="已完成全部 6 项问题的代码修复，正在后台执行全量离线 pytest 回归。"
+          onSmartCompactAndRetry={vi.fn()}
+        />,
+      );
+    });
+
+    expect(container.querySelector('[data-testid="execution-timeout-live-banner"]')).toBeNull();
+    expect(container.querySelector('[data-testid="execution-timeout-recovery-banner"]')).toBeNull();
+
+    // 2) New retry on a later turn after an earlier recovered turn reports attempt 1 (not accumulated 2)
+    expect(
+      detectSessionTimeoutOverload({
+        isRunning: true,
+        events: [
+          { kind: "error", message: "⚠ Antigravity 模型首字响应超时（第 1 次重试，单次等待 5m0s）" },
+          { kind: "tool", id: "t1", name: "edit_file", detail: "scripts/test_a.py", status: "done" },
+          { kind: "thinking", text: "⚠ Antigravity 模型首字响应超时（第 1 次重试，单次等待 5m0s）\n" },
+          { kind: "error", message: "⚠ Antigravity 模型首字响应超时（第 1 次重试，单次等待 5m0s）" },
+          { kind: "background", tasks: [{ id: "bg0", description: "watcher" }] },
+        ],
+      }),
+    ).toEqual({
+      matched: true,
+      retryCount: 1,
+      isLiveRetrying: true,
+    });
+
+    // 3) Task that recovered from mid-run transient timeouts and succeeded must NOT show terminal overload error banner
+    const recoveredSucceededCall: ToolCallItem = {
+      id: "call-filmkit-recovered-done",
+      name: "run_on_device",
+      args: { action: "agent", binary: "agy", cwd: "/Users/me/dev/filmkit", prompt: "修复全部问题" },
+      result: {
+        action: "agent",
+        status: "succeeded",
+        exit_code: 0,
+        stdout: "全部 6 项修复与全量测试回归均已通过。",
+        events: [
+          { kind: "error", message: "⚠ Antigravity 模型首字响应超时（第 1 次重试，单次等待 5m0s）" },
+          { kind: "tool", id: "t1", name: "edit_file", detail: "scripts/test_a.py", status: "done" },
+          { kind: "text", text: "全部 6 项修复与全量测试回归均已通过。" },
+        ],
+      },
+    };
+
+    act(() => {
+      root.render(
+        <ExecutionCard
+          call={recoveredSucceededCall}
+          parentContent="全部 6 项修复与全量测试回归均已通过。"
+          onSmartCompactAndRetry={vi.fn()}
+        />,
+      );
+    });
+
+    expect(container.querySelector('[data-testid="execution-timeout-live-banner"]')).toBeNull();
+    expect(container.querySelector('[data-testid="execution-timeout-recovery-banner"]')).toBeNull();
+  });
 });

@@ -22,6 +22,37 @@ const MAX_STANDALONE_BANNER_LENGTH = 600;
 const TIMEOUT_SIGNAL_RE =
   /stream\s+idle\s+timeout|context\s+deadline\s+exceeded|stream\s+disconnected|首字响应超时|次超时|Codex\s*请求暂忙或超时[，,]\s*正在自动重试/i;
 
+/** Synthetic retry notices echoed into `thinking` events by runners (must NOT count as model recovery). */
+const RETRY_NOTICE_THINKING_RE =
+  /正在自动重试|接口暂时波动|云端目录重试|Reconnecting\.\.\./i;
+
+/** Event kinds that prove the model has resumed normal generation/tool execution after a transient timeout retry. */
+const TIMEOUT_RECOVERY_EVENT_KINDS = new Set<TaskEvent["kind"]>([
+  "tool",
+  "subagent",
+  "text_delta",
+  "text",
+  "usage",
+  "compact",
+  "source_exec",
+  "steer",
+  "session_sync",
+  "question",
+]);
+
+function isRecoveryActivityEvent(ev: TaskEvent): boolean {
+  if (TIMEOUT_RECOVERY_EVENT_KINDS.has(ev.kind)) return true;
+  if (ev.kind === "thinking") {
+    const text = typeof ev.text === "string" ? ev.text.trim() : "";
+    if (!text) return false;
+    if (TIMEOUT_SIGNAL_RE.test(text) || RETRY_NOTICE_THINKING_RE.test(text)) {
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
+
 /**
  * Standalone runtime/executor timeout banner line.
  * Anchored to the start of a line so normal prose discussing "stream idle timeout" never triggers.
@@ -162,57 +193,77 @@ function inspectErrorChannel(text?: string | null): { matched: boolean; maxRetry
 
 /**
  * Detects stream-idle-timeout / context-deadline-exceeded session overload signals from a tool/agent run
- * while strictly avoiding false positives on normal assistant prose explaining timeout errors.
+ * while strictly avoiding false positives on normal assistant prose explaining timeout errors
+ * and clearing transient retry alerts once normal model/tool activity resumes.
  */
 export function detectSessionTimeoutOverload(
   input: SessionTimeoutOverloadInput,
 ): SessionTimeoutOverloadResult {
-  let matched = false;
-  let maxRetry = 0;
-  let timeoutEventCount = 0;
-
   const errorHit = inspectErrorChannel(input.error);
-  if (errorHit.matched) {
-    matched = true;
-    maxRetry = Math.max(maxRetry, errorHit.maxRetry);
-  }
-
   const stderrHit = inspectErrorChannel(input.stderr);
-  if (stderrHit.matched) {
-    matched = true;
-    maxRetry = Math.max(maxRetry, stderrHit.maxRetry);
-  }
-
   const stdoutBanner = matchStdoutBanner(input.stdout);
-  if (stdoutBanner) {
-    matched = true;
-    maxRetry = Math.max(maxRetry, extractMaxRetryNumber(stdoutBanner));
-  }
-
   const parentBanner = matchParentContentBanner(input.parentContent);
-  if (parentBanner) {
-    matched = true;
-    maxRetry = Math.max(maxRetry, extractMaxRetryNumber(parentBanner));
-  }
+
+  const hardMaxRetry = Math.max(
+    errorHit.maxRetry,
+    stderrHit.maxRetry,
+    stdoutBanner ? extractMaxRetryNumber(stdoutBanner) : 0,
+    parentBanner ? extractMaxRetryNumber(parentBanner) : 0,
+  );
+
+  let activeEventMatched = false;
+  let activeEventStreakCount = 0;
+  let activeEventMaxRetry = 0;
+  let anyEventMaxRetry = 0;
+  let totalEventTimeoutCount = 0;
+  let recoveredAfterTimeoutEvent = false;
 
   if (Array.isArray(input.events)) {
     for (const ev of input.events) {
-      if (!ev || ev.kind !== "error") continue;
-      const msg = typeof ev.message === "string" ? ev.message : "";
-      if (!msg || !TIMEOUT_SIGNAL_RE.test(msg)) continue;
-      matched = true;
-      timeoutEventCount += 1;
-      maxRetry = Math.max(maxRetry, extractMaxRetryNumber(msg));
+      if (!ev) continue;
+      if (ev.kind === "error") {
+        const msg = typeof ev.message === "string" ? ev.message : "";
+        if (!msg || !TIMEOUT_SIGNAL_RE.test(msg)) continue;
+        const n = extractMaxRetryNumber(msg);
+        totalEventTimeoutCount += 1;
+        anyEventMaxRetry = Math.max(anyEventMaxRetry, n);
+        activeEventMatched = true;
+        activeEventStreakCount += 1;
+        activeEventMaxRetry = Math.max(activeEventMaxRetry, n);
+        recoveredAfterTimeoutEvent = false;
+      } else if (activeEventMatched && isRecoveryActivityEvent(ev)) {
+        activeEventMatched = false;
+        activeEventStreakCount = 0;
+        activeEventMaxRetry = 0;
+        recoveredAfterTimeoutEvent = true;
+      }
     }
   }
 
-  if (!matched) {
-    return { matched: false, retryCount: 0, isLiveRetrying: false };
+  const effectiveHardMatched =
+    errorHit.matched ||
+    Boolean(stdoutBanner) ||
+    Boolean(parentBanner) ||
+    (stderrHit.matched && !recoveredAfterTimeoutEvent);
+
+  if (effectiveHardMatched) {
+    const eventRetry = activeEventMatched
+      ? Math.max(activeEventMaxRetry, activeEventStreakCount)
+      : Math.max(anyEventMaxRetry, totalEventTimeoutCount);
+    return {
+      matched: true,
+      retryCount: Math.max(1, hardMaxRetry, eventRetry),
+      isLiveRetrying: Boolean(input.isRunning),
+    };
   }
 
-  return {
-    matched: true,
-    retryCount: Math.max(1, maxRetry, timeoutEventCount),
-    isLiveRetrying: Boolean(input.isRunning),
-  };
+  if (activeEventMatched) {
+    return {
+      matched: true,
+      retryCount: Math.max(1, activeEventMaxRetry, activeEventStreakCount),
+      isLiveRetrying: Boolean(input.isRunning),
+    };
+  }
+
+  return { matched: false, retryCount: 0, isLiveRetrying: false };
 }

@@ -664,7 +664,7 @@ export class RemoteDesktopHostManager {
     const requestedCodecPreference = hasExplicitCodecPreference
       ? normalizeRemoteDesktopCodecPreference(cmd.codec_preference ?? cmd.codecPreference)
       : undefined;
-    const codecPreference: RemoteDesktopCodecPreference = requestedCodecPreference ?? "sharp";
+    const codecPreference: RemoteDesktopCodecPreference = requestedCodecPreference ?? "compat";
     const rawFps = readOptionalFiniteNumber(cmd.fps ?? cmd.maxFps ?? cmd.max_fps);
     const fps = rawFps !== undefined ? Math.max(5, Math.min(60, Math.round(rawFps))) : undefined;
     const audio = Boolean(cmd.audio);

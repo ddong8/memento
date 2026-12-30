@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `ca175227` · Updated: `2026-12-30`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `6119db9b` · Updated: `2026-12-30`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 51 组 API 路由 / 444 个接口 · 40 个前端页面 · 49 个数据模型 · 100 个服务模块 · 495 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `316d8d49` (2026-12-30): feat(remote-desktop): 工作区一键直达、去除常驻圆形准星、手机零发送实时直输键盘与P2P零迟滞优化 (v1.0.295)
+- 最近改动 (Latest): `160e7680` (2026-12-30): fix(remote-desktop): 消除双鼠标重影（控制时默认隐藏本地指针）并将手机触屏默认改为直点模式
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -802,12 +802,12 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (15 commits)
-- [`apps/web/src/components/devices/RemoteDesktopViewer.tsx`](apps/web/src/components/devices/RemoteDesktopViewer.tsx) (7 commits)
+- [`apps/web/src/components/devices/RemoteDesktopViewer.tsx`](apps/web/src/components/devices/RemoteDesktopViewer.tsx) (8 commits)
+- [`apps/web/test/remote-desktop-viewer.test.tsx`](apps/web/test/remote-desktop-viewer.test.tsx) (7 commits)
 - [`apps/desktop/src/remote-desktop/host-manager.ts`](apps/desktop/src/remote-desktop/host-manager.ts) (6 commits)
 - [`apps/desktop/static/remote-host.html`](apps/desktop/static/remote-host.html) (6 commits)
 - [`apps/desktop/test/remote-desktop-host.test.ts`](apps/desktop/test/remote-desktop-host.test.ts) (6 commits)
 - [`apps/web/src/lib/remote-desktop/client.ts`](apps/web/src/lib/remote-desktop/client.ts) (6 commits)
-- [`apps/web/test/remote-desktop-viewer.test.tsx`](apps/web/test/remote-desktop-viewer.test.tsx) (6 commits)
 - [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (5 commits)
 - [`packages/core/src/remote-desktop.ts`](packages/core/src/remote-desktop.ts) (5 commits)
 - [`packages/core/test/remote-desktop.test.ts`](packages/core/test/remote-desktop.test.ts) (5 commits)
@@ -833,11 +833,11 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `160e7680` (2026-12-30): fix(remote-desktop): 消除双鼠标重影（控制时默认隐藏本地指针）并将手机触屏默认改为直点模式
 - `316d8d49` (2026-12-30): feat(remote-desktop): 工作区一键直达、去除常驻圆形准星、手机零发送实时直输键盘与P2P零迟滞优化 (v1.0.295)
 - `a90f5e78` (2026-12-30): fix(remote-desktop): 完善手机触屏操控体验（竖屏1:1等速触控板、直点长按右键与精准起手拖拽、防误触双击、iOS防缩放与点击波纹）
 - `05113981` (2026-12-30): perf(remote-desktop): 升级清晰度引擎（文字超清VP9/AV1编码、原生2K/4K高码率采集、SDP起播码率注入与无高延迟误杀ABR）(v1.0.294)
 - `2c6fe519` (2026-12-30): feat(remote-desktop): 补齐远程桌面全链路体验（零竞态图文剪贴板、热开系统音频、macOS真锁屏、双向文件下载、防窥黑屏、光标同步与iPad大屏）(v1.0.293)
-- `eaa133c8` (2026-12-30): feat(remote-desktop): 全终端远控极致优化（手机原生横屏与防误触、光标零偏移与自动跟随缩放、30秒原地ICE自愈、双向自动剪贴板、文件传输与锁屏）(v1.0.292)
 
 ## 10. Key Environment Variables & Configuration
 

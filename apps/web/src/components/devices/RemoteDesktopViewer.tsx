@@ -307,10 +307,10 @@ const ZH_COPY: ViewerCopy = {
   qualityUltra: "原画 4K · 60fps",
   qualityMenuAria: "切换清晰度",
   codecModeTitle: "编码模式",
-  codecSharpLabel: "文字超清 (VP9/AV1)",
-  codecCompatLabel: "流畅兼容 (H.264)",
-  codecSwitchedSharp: "已切换为文字超清编码",
-  codecSwitchedCompat: "已切换为 H.264 流畅兼容编码",
+  codecSharpLabel: "低码率文字 (VP9/AV1)",
+  codecCompatLabel: "极速 60fps (硬件 H.264)",
+  codecSwitchedSharp: "已切换为低码率文字编码 (VP9/AV1)",
+  codecSwitchedCompat: "已切换为硬件加速 H.264 极速 60fps",
   modeControl: "操控",
   modeViewOnly: "仅观看",
   fitContain: "自适应",
@@ -465,10 +465,10 @@ const EN_COPY: ViewerCopy = {
   qualityUltra: "Ultra 4K · 60fps",
   qualityMenuAria: "Select stream quality",
   codecModeTitle: "Codec Mode",
-  codecSharpLabel: "Sharp Text (VP9/AV1)",
-  codecCompatLabel: "Smooth Compat (H.264)",
-  codecSwitchedSharp: "Switched to Sharp Text codec (VP9/AV1)",
-  codecSwitchedCompat: "Switched to H.264 compatible codec",
+  codecSharpLabel: "Low-Bitrate Text (VP9/AV1)",
+  codecCompatLabel: "Smooth 60fps (HW H.264)",
+  codecSwitchedSharp: "Switched to Low-Bitrate Text codec (VP9/AV1)",
+  codecSwitchedCompat: "Switched to Hardware H.264 60fps codec",
   modeControl: "Control",
   modeViewOnly: "View Only",
   fitContain: "Fit",
@@ -600,7 +600,7 @@ const WIN_SHORTCUTS: ShortcutPreset[] = [
 
 const QUICK_COMBO_LETTERS = ["C", "V", "A", "X", "Z", "S", "W", "R"] as const;
 const FULLSCREEN_LOCK_KEYS = ["Escape", "Tab", "KeyW", "KeyR", "KeyT", "KeyN"];
-const CODEC_PREF_STORAGE_KEY = "memento_rd_codec_pref";
+const CODEC_PREF_STORAGE_KEY = "memento_rd_codec_pref_v2";
 const TOUCH_MODE_STORAGE_KEY = "memento_rd_touch_mode";
 const IME_SENTINEL = "\u200B";
 
@@ -625,13 +625,13 @@ function writeStoredTouchInputMode(mode: TouchInputMode): void {
 }
 
 function readStoredCodecPreference(): RemoteDesktopCodecPreference {
-  if (typeof window === "undefined") return "sharp";
+  if (typeof window === "undefined") return "compat";
   try {
     const raw = window.localStorage?.getItem(CODEC_PREF_STORAGE_KEY);
-    if (!raw) return "sharp";
+    if (!raw) return "compat";
     return normalizeRemoteDesktopCodecPreference(raw);
   } catch {
-    return "sharp";
+    return "compat";
   }
 }
 
@@ -5539,23 +5539,6 @@ function CodecModeToggleSection({
       >
         <button
           type="button"
-          data-testid="rd-codec-sharp"
-          aria-pressed={value === "sharp"}
-          onClick={() => onChange("sharp")}
-          className="px-2 py-1.5 rounded-lg text-[11.5px] font-medium text-center transition-colors cursor-pointer min-w-0 truncate"
-          style={{
-            backgroundColor: value === "sharp" ? "var(--aurora-accent-soft)" : "transparent",
-            color: value === "sharp" ? "var(--aurora-accent)" : "#D4D4D8",
-            border:
-              value === "sharp"
-                ? "1px solid var(--aurora-accent-border)"
-                : "1px solid transparent",
-          }}
-        >
-          {sharpLabel}
-        </button>
-        <button
-          type="button"
           data-testid="rd-codec-compat"
           aria-pressed={value === "compat"}
           onClick={() => onChange("compat")}
@@ -5570,6 +5553,23 @@ function CodecModeToggleSection({
           }}
         >
           {compatLabel}
+        </button>
+        <button
+          type="button"
+          data-testid="rd-codec-sharp"
+          aria-pressed={value === "sharp"}
+          onClick={() => onChange("sharp")}
+          className="px-2 py-1.5 rounded-lg text-[11.5px] font-medium text-center transition-colors cursor-pointer min-w-0 truncate"
+          style={{
+            backgroundColor: value === "sharp" ? "var(--aurora-accent-soft)" : "transparent",
+            color: value === "sharp" ? "var(--aurora-accent)" : "#D4D4D8",
+            border:
+              value === "sharp"
+                ? "1px solid var(--aurora-accent-border)"
+                : "1px solid transparent",
+          }}
+        >
+          {sharpLabel}
         </button>
       </div>
     </div>

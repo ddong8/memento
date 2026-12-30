@@ -2517,7 +2517,7 @@ describe("RemoteDesktopClient V4 Clarity Engine: VP9/AV1 Codec Ranking, SDP Bitr
     return { dcMessages, fakeDc, videoReceivers, offerPayloads, codecPreferenceCalls, remoteDescriptionSdps, createOfferOptions };
   }
 
-  it("defaults to sharp mode (VP9 -> AV1 -> H.264), injects SDP bitrate hints, sends codec_preference, and switches to compat in-place with zero reconnect flicker", async () => {
+  it("defaults to HW H.264 compat mode (60fps), injects SDP bitrate hints, applies 20ms playout jitter hint, and switches to sharp VP9/AV1 in-place with zero reconnect flicker", async () => {
     const env = setupV4CodecEnv();
     const stateHistory: string[] = [];
 
@@ -2530,12 +2530,12 @@ describe("RemoteDesktopClient V4 Clarity Engine: VP9/AV1 Codec Ranking, SDP Bitr
     });
 
     await client.connect();
-    expect(client.getCodecPreference()).toBe("sharp");
+    expect(client.getCodecPreference()).toBe("compat");
     expect(client.getState()).toBe("connected");
 
-    // 1) Initial codec ranking prefers VP9 -> AV1 -> H.264 -> VP8 -> others, and low-latency video receiver hints are applied
-    expect(env.videoReceivers[0]?.playoutDelayHint).toBe(0);
-    expect(env.videoReceivers[0]?.jitterBufferTarget).toBe(0);
+    // 1) Initial codec ranking prefers H.264 (GPU hardware 60fps) -> VP9 -> AV1 -> VP8, and 20ms Wi-Fi anti-jitter hint is applied
+    expect(env.videoReceivers[0]?.playoutDelayHint).toBe(0.02);
+    expect(env.videoReceivers[0]?.jitterBufferTarget).toBe(20);
     // DataChannel backpressure skips stale mouse_move frames when bufferedAmount > 8192
     env.dcMessages.length = 0;
     env.fakeDc.bufferedAmount = 16384;
@@ -2553,26 +2553,26 @@ describe("RemoteDesktopClient V4 Clarity Engine: VP9/AV1 Codec Ranking, SDP Bitr
     });
     expect(env.codecPreferenceCalls).toHaveLength(1);
     expect(env.codecPreferenceCalls[0]!.map((c) => c.mimeType)).toEqual([
+      "video/H264",
       "video/VP9",
       "video/AV1",
-      "video/H264",
       "video/VP8",
       "video/rtx",
     ]);
 
-    // 2) Outgoing offer carries codec_preference="sharp" and enhanced bitrate hints (auto: 2500 / 5000 / 12000 kbps)
+    // 2) Outgoing offer carries codec_preference="compat" and enhanced bitrate hints (auto: 3000 / 8000 / 16000 kbps)
     expect(env.offerPayloads).toHaveLength(1);
-    expect(env.offerPayloads[0]!.codec_preference).toBe("sharp");
+    expect(env.offerPayloads[0]!.codec_preference).toBe("compat");
     const sentOfferSdp = String(env.offerPayloads[0]!.sdp);
-    expect(sentOfferSdp).toContain("b=AS:12000");
-    expect(sentOfferSdp).toContain("x-google-start-bitrate=5000");
-    expect(sentOfferSdp).toContain("x-google-min-bitrate=2500");
-    expect(sentOfferSdp).toContain("x-google-max-bitrate=12000");
+    expect(sentOfferSdp).toContain("b=AS:16000");
+    expect(sentOfferSdp).toContain("x-google-start-bitrate=8000");
+    expect(sentOfferSdp).toContain("x-google-min-bitrate=3000");
+    expect(sentOfferSdp).toContain("x-google-max-bitrate=16000");
 
     // 3) Incoming answer SDP applied to pc.setRemoteDescription is also enhanced with bitrate hints
     expect(env.remoteDescriptionSdps).toHaveLength(1);
-    expect(env.remoteDescriptionSdps[0]).toContain("b=AS:12000");
-    expect(env.remoteDescriptionSdps[0]).toContain("x-google-start-bitrate=5000");
+    expect(env.remoteDescriptionSdps[0]).toContain("b=AS:16000");
+    expect(env.remoteDescriptionSdps[0]).toContain("x-google-start-bitrate=8000");
 
     // 4) setQuality forwards current codecPreference
     env.dcMessages.length = 0;
@@ -2580,27 +2580,27 @@ describe("RemoteDesktopClient V4 Clarity Engine: VP9/AV1 Codec Ranking, SDP Bitr
     expect(env.dcMessages.map((m) => JSON.parse(m))).toContainEqual({
       type: "set_quality",
       quality: "ultra",
-      codecPreference: "sharp",
+      codecPreference: "compat",
     });
 
-    // 5) setCodecPreference("compat") updates codec order to H.264 -> VP9 -> AV1 -> VP8, sends set_quality, and triggers fast in-place renegotiation WITHOUT reconnecting state flicker
+    // 5) setCodecPreference("sharp") updates codec order to VP9 -> AV1 -> H.264 -> VP8, sends set_quality, and triggers fast in-place renegotiation WITHOUT reconnecting state flicker
     env.dcMessages.length = 0;
     stateHistory.length = 0;
-    const switched = await client.setCodecPreference("compat");
+    const switched = await client.setCodecPreference("sharp");
     expect(switched).toBe(true);
-    expect(client.getCodecPreference()).toBe("compat");
+    expect(client.getCodecPreference()).toBe("sharp");
 
     expect(env.dcMessages.map((m) => JSON.parse(m))).toContainEqual({
       type: "set_quality",
       quality: "ultra",
-      codecPreference: "compat",
+      codecPreference: "sharp",
     });
 
     expect(env.codecPreferenceCalls).toHaveLength(2);
     expect(env.codecPreferenceCalls[1]!.map((c) => c.mimeType)).toEqual([
-      "video/H264",
       "video/VP9",
       "video/AV1",
+      "video/H264",
       "video/VP8",
       "video/rtx",
     ]);
@@ -2609,12 +2609,12 @@ describe("RemoteDesktopClient V4 Clarity Engine: VP9/AV1 Codec Ranking, SDP Bitr
     expect(env.offerPayloads).toHaveLength(2);
     expect(env.offerPayloads[1]).toMatchObject({
       ice_restart: true,
-      codec_preference: "compat",
+      codec_preference: "sharp",
       quality: "ultra",
     });
-    // Ultra preset bitrate hints (4000 / 8000 / 20000 kbps)
+    // Ultra preset bitrate hints (5000 / 10000 / 20000 kbps)
     expect(String(env.offerPayloads[1]!.sdp)).toContain("b=AS:20000");
-    expect(String(env.offerPayloads[1]!.sdp)).toContain("x-google-start-bitrate=8000");
+    expect(String(env.offerPayloads[1]!.sdp)).toContain("x-google-start-bitrate=10000");
     // Zero reconnect flicker: never entered "reconnecting"
     expect(stateHistory).not.toContain("reconnecting");
     expect(client.getState()).toBe("connected");
@@ -2660,7 +2660,7 @@ describe("RemoteDesktopViewer V4 Clarity UI: 2K/4K Labels, Live Metrics, Codec S
   beforeEach(() => {
     __resetMobileOverlayForTest();
     try {
-      window.localStorage.removeItem("memento_rd_codec_pref");
+      window.localStorage.removeItem("memento_rd_codec_pref_v2");
     } catch {
       // Ignore storage cleanup error
     }
@@ -2675,7 +2675,7 @@ describe("RemoteDesktopViewer V4 Clarity UI: 2K/4K Labels, Live Metrics, Codec S
     Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: origInnerWidth });
     Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: origInnerHeight });
     try {
-      window.localStorage.removeItem("memento_rd_codec_pref");
+      window.localStorage.removeItem("memento_rd_codec_pref_v2");
     } catch {
       // Ignore storage cleanup error
     }
@@ -2729,8 +2729,8 @@ describe("RemoteDesktopViewer V4 Clarity UI: 2K/4K Labels, Live Metrics, Codec S
       await flushMicrotasks();
     });
 
-    // Client initialized with default "sharp" codecPreference
-    expect(fake!.options.codecPreference).toBe("sharp");
+    // Client initialized with default "compat" (HW H.264 60fps) codecPreference
+    expect(fake!.options.codecPreference).toBe("compat");
 
     // Expanded desktop telemetry badge displays live resolution and compact bitrate (8.4M)
     const badge = container.querySelector('[data-testid="rd-telemetry-badge"]');
@@ -2768,29 +2768,29 @@ describe("RemoteDesktopViewer V4 Clarity UI: 2K/4K Labels, Live Metrics, Codec S
     const compatBtn = qualityPopover!.querySelector('[data-testid="rd-codec-compat"]') as HTMLButtonElement;
     expect(sharpBtn).toBeTruthy();
     expect(compatBtn).toBeTruthy();
-    expect(sharpBtn.textContent).toContain("文字超清 (VP9/AV1)");
-    expect(compatBtn.textContent).toContain("流畅兼容 (H.264)");
-    expect(sharpBtn.getAttribute("aria-pressed")).toBe("true");
-    expect(compatBtn.getAttribute("aria-pressed")).toBe("false");
-
-    // Switch to H.264 compatible mode -> calls setCodecPreference, persists in localStorage, shows toast
-    await act(async () => {
-      compatBtn.click();
-      await flushMicrotasks();
-    });
-    expect(fake!.codecChanges).toEqual(["compat"]);
-    expect(window.localStorage.getItem("memento_rd_codec_pref")).toBe("compat");
+    expect(compatBtn.textContent).toContain("极速 60fps (硬件 H.264)");
+    expect(sharpBtn.textContent).toContain("低码率文字 (VP9/AV1)");
     expect(compatBtn.getAttribute("aria-pressed")).toBe("true");
-    expect(container.textContent).toContain("已切换为 H.264 流畅兼容编码");
+    expect(sharpBtn.getAttribute("aria-pressed")).toBe("false");
 
-    // Switch back to Sharp Text (VP9/AV1)
+    // Switch to Low-Bitrate Text (VP9/AV1) -> calls setCodecPreference, persists in localStorage, shows toast
     await act(async () => {
       sharpBtn.click();
       await flushMicrotasks();
     });
-    expect(fake!.codecChanges).toEqual(["compat", "sharp"]);
-    expect(window.localStorage.getItem("memento_rd_codec_pref")).toBe("sharp");
-    expect(container.textContent).toContain("已切换为文字超清编码");
+    expect(fake!.codecChanges).toEqual(["sharp"]);
+    expect(window.localStorage.getItem("memento_rd_codec_pref_v2")).toBe("sharp");
+    expect(sharpBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(container.textContent).toContain("已切换为低码率文字编码 (VP9/AV1)");
+
+    // Switch back to HW H.264 60fps
+    await act(async () => {
+      compatBtn.click();
+      await flushMicrotasks();
+    });
+    expect(fake!.codecChanges).toEqual(["sharp", "compat"]);
+    expect(window.localStorage.getItem("memento_rd_codec_pref_v2")).toBe("compat");
+    expect(container.textContent).toContain("已切换为硬件加速 H.264 极速 60fps");
   });
 
   it("exposes live stream metrics and codec toggle inside Mobile More popover and keeps zero Chinese characters in en-US locale", async () => {
@@ -2847,17 +2847,17 @@ describe("RemoteDesktopViewer V4 Clarity UI: 2K/4K Labels, Live Metrics, Codec S
     expect(morePopover!.textContent).toContain("Ultra 4K · 60fps");
     expect(morePopover!.textContent).toContain("2560×1600 · AV1 · 6.2 Mbps");
     expect(morePopover!.textContent).toContain("Codec Mode");
-    expect(morePopover!.textContent).toContain("Sharp Text (VP9/AV1)");
-    expect(morePopover!.textContent).toContain("Smooth Compat (H.264)");
+    expect(morePopover!.textContent).toContain("Smooth 60fps (HW H.264)");
+    expect(morePopover!.textContent).toContain("Low-Bitrate Text (VP9/AV1)");
 
-    const compatBtn = morePopover!.querySelector('[data-testid="rd-codec-compat"]') as HTMLButtonElement;
-    expect(compatBtn).toBeTruthy();
+    const sharpBtn = morePopover!.querySelector('[data-testid="rd-codec-sharp"]') as HTMLButtonElement;
+    expect(sharpBtn).toBeTruthy();
     await act(async () => {
-      compatBtn.click();
+      sharpBtn.click();
       await flushMicrotasks();
     });
-    expect(fake!.codecChanges).toEqual(["compat"]);
-    expect(container.textContent).toContain("Switched to H.264 compatible codec");
+    expect(fake!.codecChanges).toEqual(["sharp"]);
+    expect(container.textContent).toContain("Switched to Low-Bitrate Text codec (VP9/AV1)");
     expect(container.textContent).not.toMatch(/[\u4e00-\u9fff]/);
   });
 });

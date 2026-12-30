@@ -1297,7 +1297,7 @@ describe("RemoteDesktopHostManager", () => {
     const secondBitrate = (videoSender.setParameters.mock.calls[1]?.[0] as { encodings: Array<{ maxBitrate: number }> })
       .encodings[0]?.maxBitrate;
     expect(firstBitrate).toBeLessThan(secondBitrate!);
-    expect(secondBitrate).toBe(8_000_000);
+    expect(secondBitrate).toBe(10_000_000);
 
     // 4) When getDisplayMedia fails on a fresh session, captureDesktopStream gracefully falls back to getUserMedia
     getDisplayMediaImpl = vi.fn(async () => {
@@ -2257,14 +2257,14 @@ describe("RemoteDesktopHostManager", () => {
       expect(answers).toHaveLength(1);
     });
 
-    // Initial auto bitrate starts at 7500 kbps with scaleResolutionDownBy=1.0 & maintain-resolution
+    // Initial auto bitrate starts at 10000 kbps with scaleResolutionDownBy=1.0 & balanced 60fps smoothness
     expect(setParametersCalls).toHaveLength(1);
     expect(setParametersCalls[0]).toMatchObject({
-      degradationPreference: "maintain-resolution",
+      degradationPreference: "balanced",
       encodings: [
         expect.objectContaining({
           scaleResolutionDownBy: 1,
-          maxBitrate: 7_500_000,
+          maxBitrate: 10_000_000,
           priority: "high",
           networkPriority: "high",
         }),
@@ -2293,8 +2293,8 @@ describe("RemoteDesktopHostManager", () => {
       return last.encodings[0]!.maxBitrate;
     };
 
-    // 1) Steady 200ms RTT with 0% loss MUST ramp UP smoothly (+1200 kbps/tick) all the way to 14000 kbps
-    const expectedRamp = [8_700_000, 9_900_000, 11_100_000, 12_300_000, 13_500_000, 14_000_000];
+    // 1) Steady 200ms RTT with 0% loss MUST ramp UP smoothly (+2000 kbps/tick) from 10000 all the way to 16000 kbps
+    const expectedRamp = [12_000_000, 14_000_000, 16_000_000];
     for (const expectedBps of expectedRamp) {
       fakeNow += 2000;
       statsSample.bytesSent += 1_500_000;
@@ -2312,7 +2312,7 @@ describe("RemoteDesktopHostManager", () => {
     statsSample.framesEncoded += 60;
     statsSample.rttSec = 0.29;
     await runStatsTick();
-    expect(latestBitrateBps()).toBe(12_880_000);
+    expect(latestBitrateBps()).toBe(14_720_000);
 
     // 3) Heavy RTT inflation (>150ms above ~201ms baseline -> 365ms) reduces by 0.80x
     fakeNow += 2000;
@@ -2321,9 +2321,9 @@ describe("RemoteDesktopHostManager", () => {
     statsSample.framesEncoded += 60;
     statsSample.rttSec = 0.365;
     await runStatsTick();
-    expect(latestBitrateBps()).toBe(10_304_000);
+    expect(latestBitrateBps()).toBe(11_776_000);
 
-    // 4) Sustained heavy packet loss (>4%) steps down repeatedly and never drops below 2500 kbps floor
+    // 4) Sustained heavy packet loss (>4%) steps down repeatedly and never drops below 3000 kbps floor
     for (let i = 0; i < 12; i++) {
       fakeNow += 2000;
       statsSample.bytesSent += 400_000;
@@ -2333,7 +2333,7 @@ describe("RemoteDesktopHostManager", () => {
       statsSample.rttSec = 0.2;
       await runStatsTick();
     }
-    expect(latestBitrateBps()).toBe(2_500_000);
+    expect(latestBitrateBps()).toBe(3_000_000);
 
     onCmdCb!({ type: "stop", sessionId: "vm-abr" });
   });
@@ -2508,7 +2508,7 @@ describe("RemoteDesktopHostManager", () => {
 
     runInNewContext(scriptMatch![1]!, sandbox);
 
-    // 1) Default ("sharp") mode in HD preset: VP9 -> AV1 -> H264 -> VP8 -> rtx, SDP enhanced with 2500/5000/8000
+    // 1) Default ("compat" HW H.264 60fps) mode in HD preset: H264 -> VP9 -> AV1 -> VP8 -> rtx, SDP enhanced with 3000/6500/10000
     onCmdCb!({
       type: "start_offer",
       sessionId: "vm-codec-1",
@@ -2520,19 +2520,19 @@ describe("RemoteDesktopHostManager", () => {
     await vi.waitFor(() => {
       expect(answers).toHaveLength(1);
     });
-    expect(codecPrefHistory[0]).toEqual(["video/VP9", "video/AV1", "video/H264", "video/VP8", "video/rtx"]);
+    expect(codecPrefHistory[0]).toEqual(["video/H264", "video/VP9", "video/AV1", "video/VP8", "video/rtx"]);
 
     // Verify incoming offer SDP passed to setRemoteDescription has bitrate hints & strict RFC 4566 CRLF
     const appliedOfferSdp = remoteDescs[0]!;
     expect(appliedOfferSdp.endsWith("\r\n")).toBe(true);
     expect(appliedOfferSdp.replace(/\r\n/g, "")).not.toContain("\n");
-    expect(appliedOfferSdp).toContain("b=AS:8000\r\nb=TIAS:8000000\r\n");
+    expect(appliedOfferSdp).toContain("b=AS:10000\r\nb=TIAS:10000000\r\n");
     expect(appliedOfferSdp).toContain(
-      "a=fmtp:98 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f;x-google-min-bitrate=2500;x-google-start-bitrate=5000;x-google-max-bitrate=8000\r\n",
+      "a=fmtp:98 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f;x-google-min-bitrate=3000;x-google-start-bitrate=6500;x-google-max-bitrate=10000\r\n",
     );
-    expect(appliedOfferSdp).toContain("a=fmtp:96 x-google-min-bitrate=2500;x-google-start-bitrate=5000;x-google-max-bitrate=8000\r\n");
-    expect(appliedOfferSdp).toContain("a=fmtp:97 x-google-min-bitrate=2500;x-google-start-bitrate=5000;x-google-max-bitrate=8000\r\n");
-    expect(appliedOfferSdp).toContain("a=fmtp:99 x-google-min-bitrate=2500;x-google-start-bitrate=5000;x-google-max-bitrate=8000\r\n");
+    expect(appliedOfferSdp).toContain("a=fmtp:96 x-google-min-bitrate=3000;x-google-start-bitrate=6500;x-google-max-bitrate=10000\r\n");
+    expect(appliedOfferSdp).toContain("a=fmtp:97 x-google-min-bitrate=3000;x-google-start-bitrate=6500;x-google-max-bitrate=10000\r\n");
+    expect(appliedOfferSdp).toContain("a=fmtp:99 x-google-min-bitrate=3000;x-google-start-bitrate=6500;x-google-max-bitrate=10000\r\n");
     expect(appliedOfferSdp).toContain("a=fmtp:100 apt=98\r\n"); // RTX untouched
     // Audio section must NOT get video b=AS
     const audioPart = appliedOfferSdp.split("m=audio")[1] ?? "";
@@ -2545,39 +2545,39 @@ describe("RemoteDesktopHostManager", () => {
     const outgoingAnswerSdp = String(answers[0]!.payload.sdp);
     expect(outgoingAnswerSdp.endsWith("\r\n")).toBe(true);
     expect(outgoingAnswerSdp.replace(/\r\n/g, "")).not.toContain("\n");
-    expect(outgoingAnswerSdp).toContain("b=AS:8000\r\nb=TIAS:8000000\r\n");
+    expect(outgoingAnswerSdp).toContain("b=AS:10000\r\nb=TIAS:10000000\r\n");
     expect(outgoingAnswerSdp).toContain(
-      "a=fmtp:98 profile-level-id=42e01f;x-google-min-bitrate=2500;x-google-start-bitrate=5000;x-google-max-bitrate=8000\r\n",
+      "a=fmtp:98 profile-level-id=42e01f;x-google-min-bitrate=3000;x-google-start-bitrate=6500;x-google-max-bitrate=10000\r\n",
     );
 
-    // 2) Mid-session in-place codec switch ("sharp" -> "compat") reuses RTCPeerConnection and ranks H264 first
+    // 2) Mid-session in-place codec switch ("compat" -> "sharp") reuses RTCPeerConnection and ranks VP9 -> AV1 first
     onCmdCb!({
       type: "start_offer",
       sessionId: "vm-codec-1",
       sdp: sampleOfferSdp,
-      codecPreference: "compat",
+      codecPreference: "sharp",
       renegotiate: true,
     });
     await vi.waitFor(() => {
       expect(answers).toHaveLength(2);
     });
     expect(createdPcs).toHaveLength(1);
-    expect(codecPrefHistory[1]).toEqual(["video/H264", "video/VP9", "video/AV1", "video/VP8", "video/rtx"]);
-    expect(answers[1]!.payload).toMatchObject({ ok: true, codecPreference: "compat" });
+    expect(codecPrefHistory[1]).toEqual(["video/VP9", "video/AV1", "video/H264", "video/VP8", "video/rtx"]);
+    expect(answers[1]!.payload).toMatchObject({ ok: true, codecPreference: "sharp" });
 
-    // 3) Mid-session update_quality switches codecPreference back to "sharp"
+    // 3) Mid-session update_quality switches codecPreference back to "compat" (HW H.264)
     onCmdCb!({
       type: "update_quality",
       sessionId: "vm-codec-1",
       quality: "hd",
-      codecPreference: "sharp",
+      codecPreference: "compat",
     });
     await vi.waitFor(() => {
       expect(codecPrefHistory).toHaveLength(3);
     });
-    expect(codecPrefHistory[2]).toEqual(["video/VP9", "video/AV1", "video/H264", "video/VP8", "video/rtx"]);
+    expect(codecPrefHistory[2]).toEqual(["video/H264", "video/VP9", "video/AV1", "video/VP8", "video/rtx"]);
 
-    // 4) Fallback when setRemoteDescription rejects enhanced offer SDP, plus auto preset b=AS:14000 ceiling
+    // 4) Fallback when setRemoteDescription rejects enhanced offer SDP, plus auto preset b=AS:16000 ceiling
     rejectFirstEnhancedRemoteDesc = true;
     onCmdCb!({
       type: "start_offer",
@@ -2593,8 +2593,8 @@ describe("RemoteDesktopHostManager", () => {
     });
     expect(answers[2]!.payload).toMatchObject({ ok: true, codecPreference: "compat" });
     expect(codecPrefHistory[3]).toEqual(["video/H264", "video/VP9", "video/AV1", "video/VP8", "video/rtx"]);
-    expect(String(answers[2]!.payload.sdp)).toContain("b=AS:14000\r\nb=TIAS:14000000\r\n");
-    expect(String(answers[2]!.payload.sdp)).toContain("x-google-min-bitrate=2500;x-google-start-bitrate=5000;x-google-max-bitrate=14000");
+    expect(String(answers[2]!.payload.sdp)).toContain("b=AS:16000\r\nb=TIAS:16000000\r\n");
+    expect(String(answers[2]!.payload.sdp)).toContain("x-google-min-bitrate=3000;x-google-start-bitrate=8000;x-google-max-bitrate=16000");
 
     onCmdCb!({ type: "stop", sessionId: "vm-codec-2" });
   });
@@ -2738,27 +2738,27 @@ describe("RemoteDesktopHostManager", () => {
       maxHeight: 1600,
       maxFrameRate: 60,
     });
-    // contentHint="detail" MUST be set BEFORE pc.addTrack()
-    expect(addTrackContentHints).toEqual(["detail"]);
-    // Attempt 1 tried priority/networkPriority + scaleResolutionDownBy=1.0 + maintain-resolution; fallback preserved scaleResolutionDownBy=1.0 + maintain-resolution
+    // contentHint="motion" MUST be set BEFORE pc.addTrack() in default HW H.264 60fps mode (avoids Chromium 5fps drop cliff)
+    expect(addTrackContentHints).toEqual(["motion"]);
+    // Attempt 1 tried priority/networkPriority + scaleResolutionDownBy=1.0 + balanced; fallback preserved scaleResolutionDownBy=1.0 + balanced
     expect(setParamsAttempts).toHaveLength(2);
     expect(setParamsAttempts[0]).toMatchObject({
-      degradationPreference: "maintain-resolution",
+      degradationPreference: "balanced",
       encodings: [
         expect.objectContaining({
           scaleResolutionDownBy: 1,
           priority: "high",
           networkPriority: "high",
-          maxBitrate: 8_000_000,
+          maxBitrate: 10_000_000,
         }),
       ],
     });
     expect(setParamsAttempts[1]).toMatchObject({
-      degradationPreference: "maintain-resolution",
+      degradationPreference: "balanced",
       encodings: [
         expect.objectContaining({
           scaleResolutionDownBy: 1,
-          maxBitrate: 8_000_000,
+          maxBitrate: 10_000_000,
         }),
       ],
     });

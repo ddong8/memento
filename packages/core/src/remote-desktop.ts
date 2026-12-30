@@ -27,17 +27,17 @@ export const REMOTE_DESKTOP_QUALITY_PRESETS: Readonly<Record<RemoteDesktopQualit
     maxBitrateKbps: 3000,
     minBitrateKbps: 1200,
     startBitrateKbps: 2200,
-    contentHint: "detail",
+    contentHint: "motion",
   },
   hd: {
     id: "hd",
     maxWidth: 2560,
     maxHeight: 1600,
     maxFps: 60,
-    maxBitrateKbps: 8000,
-    minBitrateKbps: 2500,
-    startBitrateKbps: 5000,
-    contentHint: "detail",
+    maxBitrateKbps: 10000,
+    minBitrateKbps: 3000,
+    startBitrateKbps: 6500,
+    contentHint: "motion",
   },
   ultra: {
     id: "ultra",
@@ -45,19 +45,19 @@ export const REMOTE_DESKTOP_QUALITY_PRESETS: Readonly<Record<RemoteDesktopQualit
     maxHeight: 2160,
     maxFps: 60,
     maxBitrateKbps: 20000,
-    minBitrateKbps: 4000,
-    startBitrateKbps: 8000,
-    contentHint: "detail",
+    minBitrateKbps: 5000,
+    startBitrateKbps: 10000,
+    contentHint: "motion",
   },
   auto: {
     id: "auto",
     maxWidth: 2560,
     maxHeight: 1600,
     maxFps: 60,
-    maxBitrateKbps: 12000,
-    minBitrateKbps: 2500,
-    startBitrateKbps: 5000,
-    contentHint: "detail",
+    maxBitrateKbps: 16000,
+    minBitrateKbps: 3000,
+    startBitrateKbps: 8000,
+    contentHint: "motion",
   },
 };
 
@@ -446,8 +446,8 @@ export function normalizeRemoteDesktopQuality(raw: unknown): RemoteDesktopQualit
 
 export function normalizeRemoteDesktopCodecPreference(raw: unknown): RemoteDesktopCodecPreference {
   const s = typeof raw === "string" ? raw.trim().toLowerCase() : "";
-  if (s === "compat" || s === "h264") return "compat";
-  return "sharp";
+  if (s === "sharp" || s === "vp9" || s === "av1") return "sharp";
+  return "compat";
 }
 
 /**

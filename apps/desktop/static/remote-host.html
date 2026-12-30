@@ -15,9 +15,9 @@
   const CONTROL_CHANNEL = "rd-control";
   const STATS_INTERVAL_MS = 2000;
   const DISCONNECT_GRACE_MS = 30000;
-  const AUTO_MIN_BITRATE_KBPS = 2500;
-  const AUTO_MAX_BITRATE_KBPS = 14000;
-  const AUTO_INITIAL_BITRATE_KBPS = 7500;
+  const AUTO_MIN_BITRATE_KBPS = 3000;
+  const AUTO_MAX_BITRATE_KBPS = 16000;
+  const AUTO_INITIAL_BITRATE_KBPS = 10000;
 
   const QUALITY_PRESETS = {
     smooth: {
@@ -28,17 +28,17 @@
       maxBitrateKbps: 3000,
       minBitrateKbps: 1200,
       startBitrateKbps: 2200,
-      contentHint: "detail",
+      contentHint: "motion",
     },
     hd: {
       id: "hd",
       maxWidth: 2560,
       maxHeight: 1600,
       maxFps: 60,
-      maxBitrateKbps: 8000,
-      minBitrateKbps: 2500,
-      startBitrateKbps: 5000,
-      contentHint: "detail",
+      maxBitrateKbps: 10000,
+      minBitrateKbps: 3000,
+      startBitrateKbps: 6500,
+      contentHint: "motion",
     },
     ultra: {
       id: "ultra",
@@ -46,19 +46,19 @@
       maxHeight: 2160,
       maxFps: 60,
       maxBitrateKbps: 20000,
-      minBitrateKbps: 4000,
-      startBitrateKbps: 8000,
-      contentHint: "detail",
+      minBitrateKbps: 5000,
+      startBitrateKbps: 10000,
+      contentHint: "motion",
     },
     auto: {
       id: "auto",
       maxWidth: 2560,
       maxHeight: 1600,
       maxFps: 60,
-      maxBitrateKbps: 12000,
-      minBitrateKbps: 2500,
-      startBitrateKbps: 5000,
-      contentHint: "detail",
+      maxBitrateKbps: 16000,
+      minBitrateKbps: 3000,
+      startBitrateKbps: 8000,
+      contentHint: "motion",
     },
   };
 
@@ -69,8 +69,8 @@
 
   function normalizeCodecPreference(raw) {
     const key = typeof raw === "string" ? raw.trim().toLowerCase() : "";
-    if (key === "compat" || key === "h264") return "compat";
-    return "sharp";
+    if (key === "sharp" || key === "vp9" || key === "av1") return "sharp";
+    return "compat";
   }
 
   function clampNumber(val, min, max) {
@@ -133,6 +133,7 @@
       state.quality === "auto"
         ? state.customMaxBitrateKbps || state.autoBitrateKbps
         : state.customMaxBitrateKbps || preset.maxBitrateKbps;
+    const isSharpLowBitrate = state.codecPreference === "sharp";
     return {
       maxWidth: bounds.maxWidth,
       maxHeight: bounds.maxHeight,
@@ -140,8 +141,12 @@
       maxBitrateKbps,
       minBitrateKbps: preset.minBitrateKbps,
       startBitrateKbps: preset.startBitrateKbps,
-      contentHint: preset.contentHint,
-      degradationPreference: state.cpuStressed ? "balanced" : "maintain-resolution",
+      contentHint: isSharpLowBitrate ? "detail" : preset.contentHint,
+      degradationPreference: state.cpuStressed
+        ? "maintain-framerate"
+        : isSharpLowBitrate
+          ? "maintain-resolution"
+          : "balanced",
     };
   }
 
@@ -431,7 +436,7 @@
     if (!sender || typeof sender.getParameters !== "function" || typeof sender.setParameters !== "function") return;
     const maxBitrateBps = Math.max(250_000, Math.round(params.maxBitrateKbps * 1000));
     const maxFramerate = Math.max(5, Math.min(60, Math.round(params.maxFps)));
-    const degPref = params.degradationPreference || "maintain-resolution";
+    const degPref = params.degradationPreference || "balanced";
 
     try {
       const rtpParams = sender.getParameters() || {};
@@ -903,13 +908,14 @@
           } else if (lossRate > 0.015 || rttInflationMs > 80) {
             nextBitrate = Math.max(AUTO_MIN_BITRATE_KBPS, Math.round(nextBitrate * 0.92));
           } else if (lossRate < 0.005 && rttInflationMs < 35) {
-            nextBitrate = Math.min(AUTO_MAX_BITRATE_KBPS, nextBitrate + 1200);
+            nextBitrate = Math.min(AUTO_MAX_BITRATE_KBPS, nextBitrate + 2000);
           }
 
+          const minDelta = nextBitrate < session.autoBitrateKbps ? 250 : 1000;
           if (
             cpuPrefChanged ||
             (nextBitrate !== session.autoBitrateKbps &&
-              (Math.abs(nextBitrate - session.autoBitrateKbps) >= 150 ||
+              (Math.abs(nextBitrate - session.autoBitrateKbps) >= minDelta ||
                 nextBitrate === AUTO_MIN_BITRATE_KBPS ||
                 nextBitrate === AUTO_MAX_BITRATE_KBPS))
           ) {
@@ -1211,7 +1217,7 @@
     }
 
     const quality = normalizeQuality(cmd.quality);
-    const codecPreference = incomingCodecPref ?? "sharp";
+    const codecPreference = incomingCodecPref ?? "compat";
     const customMaxFps = cmd.fps !== undefined ? clampNumber(cmd.fps, 5, 60) : null;
     const customMaxBitrateKbps = cmd.maxBitrateKbps !== undefined ? clampNumber(cmd.maxBitrateKbps, 250, 25000) : null;
 

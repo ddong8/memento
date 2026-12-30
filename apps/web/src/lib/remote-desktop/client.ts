@@ -810,13 +810,14 @@ function applyLowLatencyVideoReceiver(receiver: RTCRtpReceiver | undefined | nul
     playoutDelayHint?: number;
     jitterBufferTarget?: number | null;
   };
+  // 20ms (~1 single 60Hz frame) absorbs Wi-Fi micro-jitter cleanly while staying 6-8x faster than browser defaults
   try {
-    r.playoutDelayHint = 0;
+    r.playoutDelayHint = 0.02;
   } catch {
     // Ignore runtimes that disallow playoutDelayHint
   }
   try {
-    r.jitterBufferTarget = 0;
+    r.jitterBufferTarget = 20;
   } catch {
     // Ignore runtimes that disallow jitterBufferTarget
   }

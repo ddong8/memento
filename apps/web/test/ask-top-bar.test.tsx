@@ -253,10 +253,15 @@ describe("AskTopBar button placement", () => {
     await act(async () => {
       rdBtn?.click();
     });
-    const popover = host.querySelector('[data-testid="ask-remote-desktop-popover"]');
+    // Popover portals to document.body with viewport-safe clamping so narrow phones NEVER clip the left edge
+    const popover = document.body.querySelector('[data-testid="ask-remote-desktop-popover"]') as HTMLElement | null;
     expect(popover).not.toBeNull();
+    expect(popover?.className).toContain("fixed");
+    expect(popover?.className).toContain("z-[80]");
+    const leftPx = Number.parseFloat(popover?.style.left || "0");
+    expect(leftPx).toBeGreaterThanOrEqual(12);
 
-    const manageAllBtn = host.querySelector('[data-testid="ask-rd-manage-all"]') as HTMLButtonElement | null;
+    const manageAllBtn = document.body.querySelector('[data-testid="ask-rd-manage-all"]') as HTMLButtonElement | null;
     expect(manageAllBtn).not.toBeNull();
     await act(async () => {
       manageAllBtn?.click();

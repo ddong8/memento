@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { api, type AgentQuotasResponse } from "@/lib/api-client";
 import { Icon, PlatformGlyph } from "@/components/aurora/Icon";
 import { BrandMark } from "@/components/aurora/BrandMark";
@@ -83,6 +84,35 @@ export const AskTopBar = memo(function AskTopBar({
   };
   const openStudio = () => navigateToPath("/studio");
   const [remoteMenuOpen, setRemoteMenuOpen] = useState(false);
+  const remoteBtnWrapRef = useRef<HTMLDivElement>(null);
+  const [remotePopoverPos, setRemotePopoverPos] = useState<{ top: number; left: number; width: number } | null>(null);
+  const computeRemotePopoverPos = () => {
+    if (typeof window === "undefined") return null;
+    const vw = window.innerWidth || 390;
+    const margin = 12;
+    const rect = remoteBtnWrapRef.current?.getBoundingClientRect();
+    const anchorTop = rect && rect.bottom > 0 ? Math.round(rect.bottom + 8) : 54;
+    if (vw < 640) {
+      const width = Math.min(380, Math.max(240, vw - margin * 2));
+      const left = Math.max(margin, Math.round((vw - width) / 2));
+      return { top: anchorTop, left, width };
+    }
+    const width = Math.min(300, Math.max(260, vw - margin * 2));
+    const idealLeft = rect ? Math.round(rect.right - width) : vw - width - margin;
+    const left = Math.max(margin, Math.min(vw - width - margin, idealLeft));
+    return { top: anchorTop, left, width };
+  };
+  useEffect(() => {
+    if (!remoteMenuOpen || typeof window === "undefined") return;
+    const syncPos = () => setRemotePopoverPos(computeRemotePopoverPos());
+    syncPos();
+    window.addEventListener("resize", syncPos);
+    window.addEventListener("orientationchange", syncPos);
+    return () => {
+      window.removeEventListener("resize", syncPos);
+      window.removeEventListener("orientationchange", syncPos);
+    };
+  }, [remoteMenuOpen]);
   const remoteDevices = useMemo(() => {
     const list = Array.isArray(devices) ? devices : [];
     return [...list].sort((a, b) => {
@@ -351,14 +381,18 @@ export const AskTopBar = memo(function AskTopBar({
           <span className="askbar-show-680 h-3.5 w-px bg-[var(--aurora-border)] mx-0.5 shrink-0" aria-hidden="true" />
         ) : null}
 
-        {/* 工作区常驻：远程桌面一键直达（全端可见，手机端直接点图标弹出设备快连，不再深埋个人中心） */}
-        <div className="relative shrink-0" data-ask-remote-desktop-wrap="true">
+        {/* 工作区常驻：远程桌面一键直达（全端可见，手机端居中自适应防裁切弹层，桌面端防越界锚定） */}
+        <div ref={remoteBtnWrapRef} className="relative shrink-0" data-ask-remote-desktop-wrap="true">
           <Btn
             variant="ghost"
             size="sm"
             onClick={() => {
               setMoreMenuOpen(false);
-              setRemoteMenuOpen((v) => !v);
+              setRemoteMenuOpen((v) => {
+                const next = !v;
+                if (next) setRemotePopoverPos(computeRemotePopoverPos());
+                return next;
+              });
             }}
             aria-label={remoteDesktopAria}
             aria-expanded={remoteMenuOpen}
@@ -389,108 +423,127 @@ export const AskTopBar = memo(function AskTopBar({
             </span>
           </Btn>
 
-          {remoteMenuOpen && (
-            <>
-              <div
-                className="fixed inset-0 z-[55]"
-                onClick={() => setRemoteMenuOpen(false)}
-              />
-              <div
-                role="menu"
-                data-testid="ask-remote-desktop-popover"
-                aria-label={remoteDesktopAria}
-                className="memento-popover-solid memento-pop-in absolute right-0 top-10 z-[60] w-[260px] max-w-[calc(100vw-20px)] py-1.5 rounded-2xl border border-[var(--aurora-border-strong)] flex flex-col gap-0.5"
-              >
-                <div className="px-3 py-1.5 flex items-center justify-between gap-2 border-b border-[var(--aurora-border)]">
-                  <span className="text-[11.5px] font-semibold text-[var(--aurora-fg1)]">
-                    {remoteDesktopLabel}
-                  </span>
-                  <span className="text-[10.5px] text-[var(--aurora-fg3)] tabular-nums">
-                    {isZh
-                      ? `${onlineRemoteCount} 台在线`
-                      : `${onlineRemoteCount} online`}
-                  </span>
-                </div>
-
-                {remoteDevices.length === 0 ? (
-                  <div className="px-3 py-3 text-[12px] text-[var(--aurora-fg3)] text-center">
-                    {isZh ? "暂未发现设备" : "No devices found yet"}
+          {remoteMenuOpen &&
+            typeof document !== "undefined" &&
+            createPortal(
+              <>
+                <div
+                  className="fixed inset-0 z-[75] bg-black/15 sm:bg-transparent"
+                  onClick={() => setRemoteMenuOpen(false)}
+                />
+                <div
+                  role="menu"
+                  data-testid="ask-remote-desktop-popover"
+                  aria-label={remoteDesktopAria}
+                  className="memento-popover-solid memento-pop-in fixed z-[80] py-1.5 rounded-2xl border border-[var(--aurora-border-strong)] flex flex-col gap-0.5 shadow-xl"
+                  style={
+                    remotePopoverPos
+                      ? {
+                          top: `${remotePopoverPos.top}px`,
+                          left: `${remotePopoverPos.left}px`,
+                          width: `${remotePopoverPos.width}px`,
+                          maxWidth: "calc(100vw - 24px)",
+                        }
+                      : {
+                          top: "calc(env(safe-area-inset-top, 0px) + 52px)",
+                          left: "12px",
+                          right: "12px",
+                          maxWidth: "380px",
+                          margin: "0 auto",
+                        }
+                  }
+                >
+                  <div className="px-3.5 py-2 flex items-center justify-between gap-2 border-b border-[var(--aurora-border)]">
+                    <span className="text-[12.5px] font-semibold text-[var(--aurora-fg1)]">
+                      {remoteDesktopLabel}
+                    </span>
+                    <span className="text-[11px] text-[var(--aurora-fg3)] tabular-nums">
+                      {isZh
+                        ? `${onlineRemoteCount} 台在线`
+                        : `${onlineRemoteCount} online`}
+                    </span>
                   </div>
-                ) : (
-                  <div className="max-h-[260px] overflow-y-auto py-1 flex flex-col gap-0.5">
-                    {remoteDevices.map((dev) => {
-                      const targetId = dev.device_id || dev.id;
-                      const devName = dev.name || targetId;
-                      const isCurrent = Boolean(
-                        selectedDevice && (dev.device_id === selectedDevice || dev.id === selectedDevice),
-                      );
-                      const isOnline = Boolean(dev.online);
-                      const href = `/devices/${encodeURIComponent(targetId)}/remote?name=${encodeURIComponent(devName)}`;
-                      return (
-                        <button
-                          key={dev.id || targetId}
-                          type="button"
-                          role="menuitem"
-                          data-testid={`ask-rd-device-${targetId}`}
-                          disabled={!isOnline}
-                          onClick={() => {
-                            setRemoteMenuOpen(false);
-                            navigateToPath(href);
-                          }}
-                          className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-[12.5px] hover:bg-[var(--aurora-chip)] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                          style={{ color: "var(--aurora-fg1)" }}
-                        >
-                          <span className="flex items-center gap-2 min-w-0 flex-1">
-                            <PlatformGlyph name={devName} size={22} />
-                            <span className="min-w-0 flex-1">
-                              <span className="block font-medium truncate">{devName}</span>
-                              {isCurrent && (
-                                <span className="block text-[10px]" style={{ color: "var(--aurora-accent)" }}>
-                                  {isZh ? "当前会话设备" : "Current device"}
-                                </span>
-                              )}
-                            </span>
-                          </span>
-                          <span
-                            className="inline-flex items-center gap-1 shrink-0 text-[10.5px] font-medium px-1.5 py-0.5 rounded-full"
-                            style={{
-                              background: isOnline ? "var(--aurora-success-soft)" : "var(--aurora-chip)",
-                              color: isOnline ? "var(--aurora-success)" : "var(--aurora-fg4)",
+
+                  {remoteDevices.length === 0 ? (
+                    <div className="px-3.5 py-4 text-[12.5px] text-[var(--aurora-fg3)] text-center">
+                      {isZh ? "暂未发现设备" : "No devices found yet"}
+                    </div>
+                  ) : (
+                    <div className="max-h-[min(56dvh,320px)] overflow-y-auto py-1 flex flex-col gap-0.5">
+                      {remoteDevices.map((dev) => {
+                        const targetId = dev.device_id || dev.id;
+                        const devName = dev.name || targetId;
+                        const isCurrent = Boolean(
+                          selectedDevice && (dev.device_id === selectedDevice || dev.id === selectedDevice),
+                        );
+                        const isOnline = Boolean(dev.online);
+                        const href = `/devices/${encodeURIComponent(targetId)}/remote?name=${encodeURIComponent(devName)}`;
+                        return (
+                          <button
+                            key={dev.id || targetId}
+                            type="button"
+                            role="menuitem"
+                            data-testid={`ask-rd-device-${targetId}`}
+                            disabled={!isOnline}
+                            onClick={() => {
+                              setRemoteMenuOpen(false);
+                              navigateToPath(href);
                             }}
+                            className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-left text-[13px] hover:bg-[var(--aurora-chip)] active:bg-[var(--aurora-chip)] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                            style={{ color: "var(--aurora-fg1)" }}
                           >
+                            <span className="flex items-center gap-2.5 min-w-0 flex-1">
+                              <PlatformGlyph name={devName} size={24} />
+                              <span className="min-w-0 flex-1">
+                                <span className="block font-medium truncate">{devName}</span>
+                                {isCurrent && (
+                                  <span className="block text-[10.5px]" style={{ color: "var(--aurora-accent)" }}>
+                                    {isZh ? "当前会话设备" : "Current device"}
+                                  </span>
+                                )}
+                              </span>
+                            </span>
                             <span
-                              aria-hidden="true"
-                              className="w-1.5 h-1.5 rounded-full"
+                              className="inline-flex items-center gap-1 shrink-0 text-[11px] font-medium px-2 py-0.5 rounded-full"
                               style={{
-                                background: isOnline ? "var(--aurora-success)" : "var(--aurora-fg4)",
+                                background: isOnline ? "var(--aurora-success-soft)" : "var(--aurora-chip)",
+                                color: isOnline ? "var(--aurora-success)" : "var(--aurora-fg4)",
                               }}
-                            />
-                            <span>{isOnline ? (isZh ? "连接" : "Connect") : (isZh ? "离线" : "Offline")}</span>
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                            >
+                              <span
+                                aria-hidden="true"
+                                className="w-1.5 h-1.5 rounded-full"
+                                style={{
+                                  background: isOnline ? "var(--aurora-success)" : "var(--aurora-fg4)",
+                                }}
+                              />
+                              <span>{isOnline ? (isZh ? "连接" : "Connect") : (isZh ? "离线" : "Offline")}</span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
 
-                <div className="mt-0.5 pt-1 border-t border-[var(--aurora-border)] px-1.5">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    data-testid="ask-rd-manage-all"
-                    onClick={() => {
-                      setRemoteMenuOpen(false);
-                      navigateToPath("/devices");
-                    }}
-                    className="w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between text-[11.5px] font-medium text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
-                  >
-                    <span>{isZh ? "管理全部设备" : "Manage All Devices"}</span>
-                    <Icon name="arrow_right" size={12} />
-                  </button>
+                  <div className="mt-0.5 pt-1 border-t border-[var(--aurora-border)] px-2 pb-0.5">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="ask-rd-manage-all"
+                      onClick={() => {
+                        setRemoteMenuOpen(false);
+                        navigateToPath("/devices");
+                      }}
+                      className="w-full px-2.5 py-2 rounded-xl flex items-center justify-between text-[12px] font-medium text-[var(--aurora-fg2)] hover:text-[var(--aurora-fg1)] hover:bg-[var(--aurora-chip)] transition-colors cursor-pointer"
+                    >
+                      <span>{isZh ? "管理全部设备" : "Manage All Devices"}</span>
+                      <Icon name="arrow_right" size={13} />
+                    </button>
+                  </div>
                 </div>
-              </div>
-            </>
-          )}
+              </>,
+              document.body,
+            )}
         </div>
 
         {/* AI 订阅与额度监控唯一权威入口（全端常驻顶栏；<520px 手机端以紧凑状态徽标直接展示，不藏进更多菜单） */}

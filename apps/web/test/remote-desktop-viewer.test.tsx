@@ -2118,11 +2118,26 @@ describe("RemoteDesktopViewer V3 Zero-Race Pre-Paste, Image Clipboard, Hot Audio
     expect(playSpy).toHaveBeenCalledTimes(1);
     expect(fake!.audioChanges).toEqual([true]);
 
-    // 2) Remote OS cursor shape updates stage style.cursor dynamically
+    // 2) Single remote cursor by default (cursor="none" prevents double-cursor ghosting on PC/Mac),
+    // while tracking data-remote-cursor-shape and syncing style.cursor when optional local cursor overlay is toggled ON
     const stage = container.querySelector('[data-testid="rd-video-stage"]') as HTMLDivElement;
-    expect(stage.style.cursor).toBe("default");
+    expect(stage.style.cursor).toBe("none");
+    expect(stage.getAttribute("data-remote-cursor-shape")).toBe("default");
     await act(async () => {
       fake!.options.callbacks?.onCursorShape?.("text");
+    });
+    expect(stage.style.cursor).toBe("none");
+    expect(stage.getAttribute("data-remote-cursor-shape")).toBe("text");
+
+    // 3) Privacy screen toggle + optional local cursor overlay toggle
+    const shortcutBtn = container.querySelector('button[aria-label="快捷键"]') as HTMLButtonElement;
+    await act(async () => {
+      shortcutBtn.click();
+    });
+    const localCursorToggle = container.querySelector('[data-testid="rd-local-cursor-toggle"]') as HTMLButtonElement;
+    expect(localCursorToggle).toBeTruthy();
+    await act(async () => {
+      localCursorToggle.click();
     });
     expect(stage.style.cursor).toBe("text");
     await act(async () => {
@@ -2134,11 +2149,6 @@ describe("RemoteDesktopViewer V3 Zero-Race Pre-Paste, Image Clipboard, Hot Audio
     });
     expect(stage.style.cursor).toBe("pointer");
 
-    // 3) Privacy screen toggle + active status pill badge + onPrivacyState sync
-    const shortcutBtn = container.querySelector('button[aria-label="快捷键"]') as HTMLButtonElement;
-    await act(async () => {
-      shortcutBtn.click();
-    });
     const privacyToggle = container.querySelector('[data-testid="rd-privacy-screen-toggle"]') as HTMLButtonElement;
     expect(privacyToggle).toBeTruthy();
     await act(async () => {
@@ -2858,6 +2868,11 @@ describe("RemoteDesktopViewer Mobile Touchscreen Polish (Portrait 1:1 Trackpad, 
 
   beforeEach(() => {
     __resetMobileOverlayForTest();
+    try {
+      window.localStorage.removeItem("memento_rd_touch_mode");
+    } catch {
+      // Ignore storage cleanup error
+    }
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -2867,6 +2882,11 @@ describe("RemoteDesktopViewer Mobile Touchscreen Polish (Portrait 1:1 Trackpad, 
     vi.useRealTimers();
     act(() => root.unmount());
     container.remove();
+    try {
+      window.localStorage.removeItem("memento_rd_touch_mode");
+    } catch {
+      // Ignore storage cleanup error
+    }
     vi.restoreAllMocks();
     __resetMobileOverlayForTest();
   });
@@ -2955,6 +2975,14 @@ describe("RemoteDesktopViewer Mobile Touchscreen Polish (Portrait 1:1 Trackpad, 
     vi.useFakeTimers();
     const { fake, stage } = await mountMobileViewer();
 
+    // Mobile opens in direct-touch mode by default; click mode toggle to switch to trackpad mode
+    const modeBtn = container.querySelector('[data-testid="rd-touch-mode-btn"]') as HTMLButtonElement;
+    expect(modeBtn.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => {
+      modeBtn.click();
+    });
+    expect(modeBtn.getAttribute("aria-pressed")).toBe("false");
+
     // No permanent circular knob/reticle sits on top of the controlled screen when idle
     expect(container.querySelector('[data-testid="rd-virtual-cursor"]')).toBeNull();
 
@@ -2991,16 +3019,25 @@ describe("RemoteDesktopViewer Mobile Touchscreen Polish (Portrait 1:1 Trackpad, 
     expect(container.querySelector('[data-testid="rd-virtual-cursor"]')).toBeNull();
   });
 
-  it("supports direct-touch long-press right-click with ripple, exact start-point drag, and 2-finger midpoint right-click", async () => {
+  it("defaults to direct-touch mode on mobile (tap anywhere clicks directly), supports long-press right-click, exact start-point drag, 2-finger midpoint right-click and scroll", async () => {
     vi.useFakeTimers();
     const { fake, stage } = await mountMobileViewer();
 
-    // Switch to direct-touch mode
+    // Defaults directly to direct-touch mode without needing any toggle click!
     const modeBtn = container.querySelector('[data-testid="rd-touch-mode-btn"]') as HTMLButtonElement;
-    await act(async () => {
-      modeBtn.click();
-    });
     expect(modeBtn.getAttribute("aria-pressed")).toBe("true");
+
+    // 0) Single direct tap at clientX=97.5 (x=0.25) immediately clicks right where the finger landed
+    fake.sentInputs.length = 0;
+    await act(async () => {
+      dispatchTouch(stage, "touchstart", [{ clientX: 97.5, clientY: 422 }]);
+      dispatchTouch(stage, "touchend", []);
+    });
+    const tapDown = fake.sentInputs.find((m) => m.type === "mouse_down" && m.button === "left");
+    expect(tapDown).toBeTruthy();
+    if (tapDown && tapDown.type === "mouse_down") {
+      expect(tapDown.x).toBeCloseTo(0.25, 2);
+    }
 
     // 1) Long-press (420ms) inside painted video (top = (844 - 219.375)/2 = 312.3125, center Y = 422) -> right-click + ripple, no left click on release
     fake.sentInputs.length = 0;
@@ -3052,11 +3089,9 @@ describe("RemoteDesktopViewer Mobile Touchscreen Polish (Portrait 1:1 Trackpad, 
   it("requires spatial proximity for double-tap, blocks browser-synthesized post-touch dblclick, locks iOS gestures, uses 16px inputs, and exposes scroll buttons", async () => {
     const { fake, stage } = await mountMobileViewer();
 
-    // Switch to direct-touch mode
+    // Already in direct-touch mode by default
     const modeBtn = container.querySelector('[data-testid="rd-touch-mode-btn"]') as HTMLButtonElement;
-    await act(async () => {
-      modeBtn.click();
-    });
+    expect(modeBtn.getAttribute("aria-pressed")).toBe("true");
 
     // 1) Two rapid taps 120px apart -> two separate left-clicks, ZERO mouse_dblclick
     fake.sentInputs.length = 0;

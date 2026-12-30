@@ -193,6 +193,9 @@ interface ViewerCopy {
   privacyScreenDisabled: string;
   privacyScreenUnsupported: string;
   privacyScreenActiveBadge: string;
+  showLocalCursor: string;
+  showLocalCursorEnabled: string;
+  showLocalCursorDisabled: string;
   sendFile: string;
   remoteFiles: string;
   fsParentDir: string;
@@ -348,6 +351,9 @@ const ZH_COPY: ViewerCopy = {
   privacyScreenDisabled: "已关闭远端隐私黑屏",
   privacyScreenUnsupported: "当前远端设备暂不支持隐私黑屏",
   privacyScreenActiveBadge: "隐私黑屏中",
+  showLocalCursor: "显示本地辅助光标",
+  showLocalCursorEnabled: "已开启本地辅助光标",
+  showLocalCursorDisabled: "已关闭本地辅助光标（仅显示远端单鼠标）",
   sendFile: "发送文件",
   remoteFiles: "远端文件",
   fsParentDir: "上一级",
@@ -503,6 +509,9 @@ const EN_COPY: ViewerCopy = {
   privacyScreenDisabled: "Remote privacy screen disabled",
   privacyScreenUnsupported: "Privacy screen is not supported on this host",
   privacyScreenActiveBadge: "Privacy Screen On",
+  showLocalCursor: "Show Local Cursor Overlay",
+  showLocalCursorEnabled: "Local cursor overlay enabled",
+  showLocalCursorDisabled: "Local cursor hidden (single remote cursor)",
   sendFile: "Send File",
   remoteFiles: "Remote Files",
   fsParentDir: "Up",
@@ -592,7 +601,28 @@ const WIN_SHORTCUTS: ShortcutPreset[] = [
 const QUICK_COMBO_LETTERS = ["C", "V", "A", "X", "Z", "S", "W", "R"] as const;
 const FULLSCREEN_LOCK_KEYS = ["Escape", "Tab", "KeyW", "KeyR", "KeyT", "KeyN"];
 const CODEC_PREF_STORAGE_KEY = "memento_rd_codec_pref";
+const TOUCH_MODE_STORAGE_KEY = "memento_rd_touch_mode";
 const IME_SENTINEL = "\u200B";
+
+function readStoredTouchInputMode(): TouchInputMode {
+  if (typeof window === "undefined") return "direct";
+  try {
+    const raw = window.localStorage?.getItem(TOUCH_MODE_STORAGE_KEY);
+    if (raw === "trackpad" || raw === "direct") return raw;
+    return "direct";
+  } catch {
+    return "direct";
+  }
+}
+
+function writeStoredTouchInputMode(mode: TouchInputMode): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage?.setItem(TOUCH_MODE_STORAGE_KEY, mode);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function readStoredCodecPreference(): RemoteDesktopCodecPreference {
   if (typeof window === "undefined") return "sharp";
@@ -730,8 +760,9 @@ function mouseButtonFromNumber(btn: number): RemoteDesktopMouseButton {
 
 function detectTouchDevice(): boolean {
   if (typeof window === "undefined") return false;
-  if (typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches) {
-    return true;
+  if (typeof window.matchMedia === "function") {
+    if (window.matchMedia("(pointer: coarse)").matches) return true;
+    if (window.matchMedia("(pointer: fine)").matches) return false;
   }
   return typeof navigator !== "undefined" && navigator.maxTouchPoints > 0;
 }
@@ -842,6 +873,7 @@ export function RemoteDesktopViewer({
   const [clipboardSyncEnabled, setClipboardSyncEnabled] = useState<boolean>(!initialViewOnly);
   const [autoLockEnabled, setAutoLockEnabled] = useState(false);
   const [privacyScreenEnabled, setPrivacyScreenEnabled] = useState(false);
+  const [showLocalCursor, setShowLocalCursor] = useState(false);
   const [remoteCursorShape, setRemoteCursorShape] = useState<RemoteDesktopCursorShape>("default");
   const [swapCmdCtrlOverride, setSwapCmdCtrlOverride] = useState<boolean | null>(null);
 
@@ -858,7 +890,7 @@ export function RemoteDesktopViewer({
     initialTouchMode !== undefined ? initialTouchMode : detectTouchDevice(),
   );
   const [touchBarCollapsed, setTouchBarCollapsed] = useState(false);
-  const [touchInputMode, setTouchInputMode] = useState<TouchInputMode>("trackpad");
+  const [touchInputMode, setTouchInputMode] = useState<TouchInputMode>(() => readStoredTouchInputMode());
   const [virtualCursor, setVirtualCursor] = useState<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
   const [videoMetrics, setVideoMetrics] = useState<{
     width: number;
@@ -2164,11 +2196,18 @@ export function RemoteDesktopViewer({
             y: Math.max(-maxPanY, Math.min(maxPanY, panOffsetRef.current.y + rotMid.dy)),
           });
         } else if (!viewOnly && g.twoFingerMoved) {
-          const cur = virtualCursorRef.current;
+          let scrollTarget = virtualCursorRef.current;
+          if (touchInputMode === "direct") {
+            const mappedMid = mapClientPoint(g.pinchStartMidX, g.pinchStartMidY);
+            if (mappedMid.inside) {
+              scrollTarget = { x: mappedMid.x, y: mappedMid.y };
+              virtualCursorRef.current = scrollTarget;
+            }
+          }
           clientRef.current?.sendInput({
             type: "mouse_wheel",
-            x: cur.x,
-            y: cur.y,
+            x: scrollTarget.x,
+            y: scrollTarget.y,
             deltaX: Math.round(-rotMid.dx * 3),
             deltaY: Math.round(-rotMid.dy * 3),
             displayId: activeDisplayId,
@@ -2755,6 +2794,12 @@ export function RemoteDesktopViewer({
     setSwapCmdCtrlOverride(next);
     showToast("info", next ? copy.swapCmdCtrlEnabled : copy.swapCmdCtrlDisabled);
   }, [copy.swapCmdCtrlDisabled, copy.swapCmdCtrlEnabled, showToast, swapCmdCtrl]);
+
+  const handleToggleLocalCursor = useCallback(() => {
+    const next = !showLocalCursor;
+    setShowLocalCursor(next);
+    showToast("info", next ? copy.showLocalCursorEnabled : copy.showLocalCursorDisabled);
+  }, [copy.showLocalCursorDisabled, copy.showLocalCursorEnabled, showLocalCursor, showToast]);
 
   const handleSelectCodecPreference = useCallback(
     (nextPref: RemoteDesktopCodecPreference) => {
@@ -3899,6 +3944,14 @@ export function RemoteDesktopViewer({
                   testId="rd-privacy-screen-toggle"
                   onClick={handleTogglePrivacyScreen}
                 />
+                <PopoverToggleRow
+                  icon="target"
+                  label={copy.showLocalCursor}
+                  checked={showLocalCursor}
+                  disabled={viewOnly}
+                  testId="rd-local-cursor-toggle"
+                  onClick={handleToggleLocalCursor}
+                />
               </>
             )}
 
@@ -4179,6 +4232,14 @@ export function RemoteDesktopViewer({
                   disabled={viewOnly}
                   testId="rd-privacy-screen-toggle"
                   onClick={handleTogglePrivacyScreen}
+                />
+                <PopoverToggleRow
+                  icon="target"
+                  label={copy.showLocalCursor}
+                  checked={showLocalCursor}
+                  disabled={viewOnly}
+                  testId="rd-local-cursor-toggle"
+                  onClick={handleToggleLocalCursor}
                 />
               </>
             )}
@@ -4672,6 +4733,7 @@ export function RemoteDesktopViewer({
         ref={stageRef}
         tabIndex={0}
         data-testid="rd-video-stage"
+        data-remote-cursor-shape={remoteCursorShape}
         onContextMenu={(e) => e.preventDefault()}
         onPointerDown={handleStagePointerDown}
         onPointerMove={handleStagePointerMove}
@@ -4690,11 +4752,12 @@ export function RemoteDesktopViewer({
           WebkitTouchCallout: "none",
           WebkitUserSelect: "none",
           userSelect: "none",
-          cursor: viewOnly
-            ? "default"
-            : touchBarEnabled && touchInputMode === "trackpad"
-              ? "none"
-              : remoteCursorShape,
+          cursor:
+            viewOnly || connectionState !== "connected"
+              ? "default"
+              : showLocalCursor && !(touchBarEnabled && touchInputMode === "trackpad")
+                ? remoteCursorShape
+                : "none",
         }}
       >
         <div
@@ -5264,7 +5327,13 @@ export function RemoteDesktopViewer({
                   label={touchInputMode === "trackpad" ? copy.touchTrackpad : copy.touchDirect}
                   active={touchInputMode === "direct"}
                   testId="rd-touch-mode-btn"
-                  onClick={() => setTouchInputMode((m) => (m === "trackpad" ? "direct" : "trackpad"))}
+                  onClick={() => {
+                    setTouchInputMode((m) => {
+                      const next: TouchInputMode = m === "trackpad" ? "direct" : "trackpad";
+                      writeStoredTouchInputMode(next);
+                      return next;
+                    });
+                  }}
                 />
                 <TouchKeyButton
                   icon={zoomScale > 1.05 ? "zoom_out" : "zoom_in"}

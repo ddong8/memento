@@ -98,21 +98,35 @@ export {
   type AntigravitySessionInfo,
 };
 
-let cached: { env: Record<string, string>; at: number } | undefined;
+const ANTIGRAVITY_ENV_POSITIVE_TTL_MS = 30_000;
+const ANTIGRAVITY_ENV_NEGATIVE_TTL_MS = 5 * 60_000;
+let cached: { env: Record<string, string> | null; at: number } | undefined;
+
+export function resetAntigravityEnvCache(): void {
+  cached = undefined;
+}
 
 /**
  * Where the running Antigravity app's language server listens, with its CSRF
- * token; null when Antigravity isn't running. On macOS the app
- * is started when it's installed but closed.
+ * token; null when Antigravity isn't running or doesn't expose a CSRF token
+ * (Antigravity 2.34+). Caches both positive (30s) and negative (5m) probes so
+ * task dispatch doesn't burn ~1.1s re-probing an unreachable desktop RPC on every run.
  */
 export async function discoverAntigravityEnv(forceRefresh = false): Promise<Record<string, string> | null> {
-  if (!forceRefresh && cached && Date.now() - cached.at < 30_000) return cached.env;
+  if (!forceRefresh && cached) {
+    const ttl = cached.env ? ANTIGRAVITY_ENV_POSITIVE_TTL_MS : ANTIGRAVITY_ENV_NEGATIVE_TTL_MS;
+    if (Date.now() - cached.at < ttl) return cached.env;
+  }
   cached = undefined;
   try {
     const ls = await findAntigravityLanguageServer({ launch: true, forceRefresh });
-    if (!ls) return null;
+    if (!ls) {
+      cached = { env: null, at: Date.now() };
+      return null;
+    }
     // No token to be had (Antigravity 2.34+ keeps it to its own processes, isAppAuthRejection): every
-    // agentapi call would be turned down, so tasks go to Google's CLI as on a machine without the app
+    // agentapi call would be turned down, so tasks go to Google's CLI as on a machine without the app.
+    if (!ls.csrf) cached = { env: null, at: Date.now() };
     if (!ls.csrf) return null;
     const env: Record<string, string> = { ANTIGRAVITY_LS_ADDRESS: `localhost:${ls.port}` };
     if (ls.csrf) env.ANTIGRAVITY_CSRF_TOKEN = ls.csrf;
@@ -123,6 +137,7 @@ export async function discoverAntigravityEnv(forceRefresh = false): Promise<Reco
     cached = { env, at: Date.now() };
     return env;
   } catch {
+    cached = { env: null, at: Date.now() };
     return null;
   }
 }

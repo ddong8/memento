@@ -159,6 +159,7 @@ const seenParentStepKeys = new Set<string>();
 const seenErrorSteps = new Set<number>();
 const seenErrorFallbackKeys = new Set<string>();
 let consecutiveStreamTimeouts = 0;
+let consecutiveTransientJitters = 0;
 const earlyInputs: Array<{ qid?: string; text: string; displayText?: string }> = [];
 
 // ── Sub-module instances (RPC transport, permissions, subagents, background tasks, ask_question) ──
@@ -245,6 +246,7 @@ function emitFilteredText(raw: string, isWakeupChunk = false): void {
   hasEmittedText = true;
   textEndsWithNewline = chunk.endsWith("\n");
   consecutiveStreamTimeouts = 0;
+  consecutiveTransientJitters = 0;
   emit({ kind: "text_delta", text: chunk });
   if (isWakeupChunk) {
     wakeupSeenRunning = true;
@@ -475,16 +477,20 @@ function pollParentTranscript(): void {
             });
             markActivity();
           } else if (parsed.isTransient) {
-            const notice = formatAgyRetryNotice(errMsg, consecutiveStreamTimeouts);
-            const retryAttempt = Math.max(1, consecutiveStreamTimeouts, parsed.attempt ?? 1);
-            emit({
-              kind: "error",
-              message: notice,
-              transient: true,
-              retry_group: "reconnect",
-              retry_attempt: retryAttempt,
-            });
+            consecutiveTransientJitters = Math.max(consecutiveTransientJitters + 1, parsed.attempt ?? 0);
             markActivity();
+            // Absorb single brief upstream blips (503/EOF/ECONNRESET on attempt 1) silently so
+            // 1–3s self-healing retries don't spam error events; only surface sustained retries (>= 2).
+            if (consecutiveTransientJitters >= 2) {
+              const notice = formatAgyRetryNotice(errMsg, consecutiveTransientJitters);
+              emit({
+                kind: "error",
+                message: notice,
+                transient: true,
+                retry_group: "reconnect",
+                retry_attempt: consecutiveTransientJitters,
+              });
+            }
           }
         }
         if (!isTransientAgyError(errMsg) && awaitingWakeup) {
@@ -493,6 +499,7 @@ function pollParentTranscript(): void {
       }
     } else if (type === "PLANNER_RESPONSE" && source === "MODEL" && statusRaw === "DONE") {
       consecutiveStreamTimeouts = 0;
+      consecutiveTransientJitters = 0;
       bg.resetPendingTimerConditions();
       const calls = Array.isArray(step.tool_calls) ? step.tool_calls.filter(isObj) : [];
       for (const rawCall of calls) {

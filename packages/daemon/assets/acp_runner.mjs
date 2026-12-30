@@ -50,11 +50,26 @@ function extractErrorCode(err) {
   }
   return void 0;
 }
+function hasExpectedErrorName(err, extraCodes) {
+  let cur = err;
+  for (let depth = 0; depth < 4 && cur && typeof cur === "object"; depth++) {
+    const rec = cur;
+    if (typeof rec.name === "string" && extraCodes.includes(rec.name.trim())) {
+      return true;
+    }
+    cur = rec.cause;
+  }
+  return false;
+}
 function isExpectedFsError(err, extraCodes) {
   const code = extractErrorCode(err);
-  if (!code) return false;
-  if (EXPECTED_FS_ERROR_CODES.has(code)) return true;
-  if (extraCodes && extraCodes.includes(code)) return true;
+  if (code) {
+    if (EXPECTED_FS_ERROR_CODES.has(code)) return true;
+    if (extraCodes && extraCodes.includes(code)) return true;
+  }
+  if (extraCodes && extraCodes.length > 0 && hasExpectedErrorName(err, extraCodes)) {
+    return true;
+  }
   return false;
 }
 function sanitizeDiagValue(value, maxLen = 160) {

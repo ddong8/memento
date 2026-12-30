@@ -300,11 +300,16 @@ process.stdin.on("data", (c) => {
       notify("item/agentMessage/delta", { threadId: "th_v2", itemId: "m2", delta: "第二段" });
       notify("item/completed", { threadId: "th_v2", item: { id: "m2", type: "agentMessage", text: "第二段收尾" } });
 
-      // Another transient retry after root delta -> counter should have reset to 1
+      // Another transient retry burst after root delta -> attempt 1 absorbed silently, attempt 2 emits as #2
       notify("error", {
         threadId: "th_v2",
         willRetry: true,
         error: { message: "rate limit" },
+      });
+      notify("error", {
+        threadId: "th_v2",
+        willRetry: true,
+        error: { message: "rate limit retry" },
       });
 
       notify("turn/completed", { threadId: "th_v2", turn: { id: "tu_v2", status: "completed" } });
@@ -331,12 +336,12 @@ process.stdin.on("data", (c) => {
     expect(thinkingTexts).toContain("协议细节");
     expect(thinkingTexts).not.toContain("先分析协议细节");
 
-    // 3) Transient retry notices emitted without poisoning parser.errors, and counter reset after root delta
+    // 3) Long timeouts emit on attempt 1; single brief blip absorbed silently; consecutive attempt 2 emits cleanly after reset
     expect(parser.errors).toBe("");
     const retryErrors = events.filter((e) => e.kind === "error").map((e) => String(e.message));
     expect(retryErrors).toEqual([
       "Codex 请求暂忙或超时，正在自动重试（第 1 次）：stream idle timeout",
-      "Codex 请求暂忙或超时，正在自动重试（第 1 次）：rate limit",
+      "Codex 请求暂忙或超时，正在自动重试（第 2 次）：rate limit retry",
     ]);
 
     // 4) Command output delta emitted running Shell tool with detail + output, then completed

@@ -91,11 +91,26 @@ function extractErrorCode(err2) {
   }
   return void 0;
 }
+function hasExpectedErrorName(err2, extraCodes) {
+  let cur = err2;
+  for (let depth = 0; depth < 4 && cur && typeof cur === "object"; depth++) {
+    const rec = cur;
+    if (typeof rec.name === "string" && extraCodes.includes(rec.name.trim())) {
+      return true;
+    }
+    cur = rec.cause;
+  }
+  return false;
+}
 function isExpectedFsError(err2, extraCodes) {
   const code = extractErrorCode(err2);
-  if (!code) return false;
-  if (EXPECTED_FS_ERROR_CODES.has(code)) return true;
-  if (extraCodes && extraCodes.includes(code)) return true;
+  if (code) {
+    if (EXPECTED_FS_ERROR_CODES.has(code)) return true;
+    if (extraCodes && extraCodes.includes(code)) return true;
+  }
+  if (extraCodes && extraCodes.length > 0 && hasExpectedErrorName(err2, extraCodes)) {
+    return true;
+  }
   return false;
 }
 function sanitizeDiagValue(value, maxLen = 160) {
@@ -803,8 +818,8 @@ function parseAgyRetryableError(message) {
 }
 function formatAgyRetryNotice(message, consecutiveTimeouts) {
   const parsed = parseAgyRetryableError(message);
+  const safeConsecutive = Number.isFinite(consecutiveTimeouts) && consecutiveTimeouts > 0 ? Math.floor(consecutiveTimeouts) : 0;
   if (parsed.isStreamTimeout) {
-    const safeConsecutive = Number.isFinite(consecutiveTimeouts) && consecutiveTimeouts > 0 ? Math.floor(consecutiveTimeouts) : 0;
     const count = Math.max(1, safeConsecutive, parsed.attempt ?? 0);
     const win = parsed.idleWindow;
     if (count >= 3) {
@@ -812,7 +827,8 @@ function formatAgyRetryNotice(message, consecutiveTimeouts) {
     }
     return `⚠ Antigravity 模型首字响应超时（第 ${count} 次重试${win ? `，单次等待 ${win}` : ""}）— 上下文较长或含高清图/视频时会变慢，正在自动重试…`;
   }
-  return `⚠ Antigravity 接口暂时波动${parsed.attempt ? `（第 ${parsed.attempt} 次自动重试中）` : "（自动重试中）"}…`;
+  const jitterAttempt = parsed.attempt ?? (safeConsecutive >= 2 ? safeConsecutive : void 0);
+  return `⚠ Antigravity 接口暂时波动${jitterAttempt ? `（第 ${jitterAttempt} 次自动重试中）` : "（自动重试中）"}…`;
 }
 var AGY_QUOTA_BANNER_PREFIXES = ["⚠️", "⚠", "❌", "error:", "warning:"];
 function isBannerWhitespace(text, idx) {
@@ -2619,6 +2635,7 @@ var seenParentStepKeys = /* @__PURE__ */ new Set();
 var seenErrorSteps = /* @__PURE__ */ new Set();
 var seenErrorFallbackKeys = /* @__PURE__ */ new Set();
 var consecutiveStreamTimeouts = 0;
+var consecutiveTransientJitters = 0;
 var earlyInputs = [];
 var rpc = new AcpStdioClient({
   onServerRequest: (msg) => onServerRequest(msg),
@@ -2697,6 +2714,7 @@ ${chunk}`;
   hasEmittedText = true;
   textEndsWithNewline = chunk.endsWith("\n");
   consecutiveStreamTimeouts = 0;
+  consecutiveTransientJitters = 0;
   emit({ kind: "text_delta", text: chunk });
   if (isWakeupChunk) {
     wakeupSeenRunning = true;
@@ -2897,16 +2915,18 @@ function pollParentTranscript() {
             });
             markActivity();
           } else if (parsed.isTransient) {
-            const notice = formatAgyRetryNotice(errMsg, consecutiveStreamTimeouts);
-            const retryAttempt = Math.max(1, consecutiveStreamTimeouts, parsed.attempt ?? 1);
-            emit({
-              kind: "error",
-              message: notice,
-              transient: true,
-              retry_group: "reconnect",
-              retry_attempt: retryAttempt
-            });
+            consecutiveTransientJitters = Math.max(consecutiveTransientJitters + 1, parsed.attempt ?? 0);
             markActivity();
+            if (consecutiveTransientJitters >= 2) {
+              const notice = formatAgyRetryNotice(errMsg, consecutiveTransientJitters);
+              emit({
+                kind: "error",
+                message: notice,
+                transient: true,
+                retry_group: "reconnect",
+                retry_attempt: consecutiveTransientJitters
+              });
+            }
           }
         }
         if (!isTransientAgyError(errMsg) && awaitingWakeup) {
@@ -2915,6 +2935,7 @@ function pollParentTranscript() {
       }
     } else if (type === "PLANNER_RESPONSE" && source === "MODEL" && statusRaw === "DONE") {
       consecutiveStreamTimeouts = 0;
+      consecutiveTransientJitters = 0;
       bg.resetPendingTimerConditions();
       const calls = Array.isArray(step.tool_calls) ? step.tool_calls.filter(isObj) : [];
       for (const rawCall of calls) {

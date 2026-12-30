@@ -422,8 +422,8 @@ export function parseAgyRetryableError(message: string): ParsedAgyRetryableError
 
 export function formatAgyRetryNotice(message: string, consecutiveTimeouts: number): string {
   const parsed = parseAgyRetryableError(message);
+  const safeConsecutive = Number.isFinite(consecutiveTimeouts) && consecutiveTimeouts > 0 ? Math.floor(consecutiveTimeouts) : 0;
   if (parsed.isStreamTimeout) {
-    const safeConsecutive = Number.isFinite(consecutiveTimeouts) && consecutiveTimeouts > 0 ? Math.floor(consecutiveTimeouts) : 0;
     const count = Math.max(1, safeConsecutive, parsed.attempt ?? 0);
     const win = parsed.idleWindow;
     if (count >= 3) {
@@ -431,7 +431,8 @@ export function formatAgyRetryNotice(message: string, consecutiveTimeouts: numbe
     }
     return `⚠ Antigravity 模型首字响应超时（第 ${count} 次重试${win ? `，单次等待 ${win}` : ""}）— 上下文较长或含高清图/视频时会变慢，正在自动重试…`;
   }
-  return `⚠ Antigravity 接口暂时波动${parsed.attempt ? `（第 ${parsed.attempt} 次自动重试中）` : "（自动重试中）"}…`;
+  const jitterAttempt = parsed.attempt ?? (safeConsecutive >= 2 ? safeConsecutive : undefined);
+  return `⚠ Antigravity 接口暂时波动${jitterAttempt ? `（第 ${jitterAttempt} 次自动重试中）` : "（自动重试中）"}…`;
 }
 
 const AGY_QUOTA_BANNER_PREFIXES = ["⚠️", "⚠", "❌", "error:", "warning:"] as const;

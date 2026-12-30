@@ -361,6 +361,7 @@ process.stdin.on("data", (c) => {
       notify("item/agentMessage/delta", { threadId: "th_retry", itemId: "m1", delta: "已恢复。" });
       notify("item/completed", { threadId: "th_retry", item: { id: "m1", type: "agentMessage", text: "已恢复。" } });
       notify("error", { threadId: "th_retry", willRetry: true, error: { message: "transient rate limit" } });
+      notify("error", { threadId: "th_retry", willRetry: true, error: { message: "upstream 503" } });
       notify("turn/completed", { threadId: "th_retry", turn: { id: "tu_retry", status: "completed" } });
     }
   }
@@ -390,15 +391,10 @@ process.stdin.on("data", (c) => {
       .filter((l) => l.trim())
       .flatMap((l) => parser.feed(l) ?? []);
 
+    // Single brief attempt-1 blips ("stream disconnected", "transient rate limit") are absorbed silently;
+    // sustained consecutive attempt-2 retries emit structured transient reconnect metadata.
     const retryErrors = events.filter((e) => e.kind === "error");
     expect(retryErrors).toEqual([
-      {
-        kind: "error",
-        message: "Codex 请求暂忙或超时，正在自动重试（第 1 次）：stream disconnected",
-        transient: true,
-        retry_group: "reconnect",
-        retry_attempt: 1,
-      },
       {
         kind: "error",
         message: "Codex 请求暂忙或超时，正在自动重试（第 2 次）：gateway 502",
@@ -408,13 +404,13 @@ process.stdin.on("data", (c) => {
       },
       {
         kind: "error",
-        message: "Codex 请求暂忙或超时，正在自动重试（第 1 次）：transient rate limit",
+        message: "Codex 请求暂忙或超时，正在自动重试（第 2 次）：upstream 503",
         transient: true,
         retry_group: "reconnect",
-        retry_attempt: 1,
+        retry_attempt: 2,
       },
     ]);
-    expect(events.filter((e) => e.kind === "thinking")).toHaveLength(3);
+    expect(events.filter((e) => e.kind === "thinking")).toHaveLength(2);
   }, 20_000);
 
   it.skipIf(isWin)("agy_acp.mjs emits transient, retry_group, and retry_attempt on transient ERROR_MESSAGE notices", async () => {
@@ -452,18 +448,27 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line)
         type: "ERROR_MESSAGE",
         status: "DONE",
         created_at: now,
-        content: "API error (attempt 1): request failed: stream idle timeout (5m0s): context deadline exceeded",
+        content: "503 No capacity available (attempt 1)",
       }) + "\\n");
-    }, 80);
+    }, 60);
     setTimeout(() => {
       appendFileSync(transcriptPath, JSON.stringify({
         step_index: 2,
         type: "ERROR_MESSAGE",
         status: "DONE",
         created_at: now,
+        content: "API error (attempt 1): request failed: stream idle timeout (5m0s): context deadline exceeded",
+      }) + "\\n");
+    }, 160);
+    setTimeout(() => {
+      appendFileSync(transcriptPath, JSON.stringify({
+        step_index: 3,
+        type: "ERROR_MESSAGE",
+        status: "DONE",
+        created_at: now,
         content: "503 No capacity available (attempt 3)",
       }) + "\\n");
-    }, 300);
+    }, 340);
     setTimeout(() => {
       update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "恢复完成" } });
       send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 5 } } });

@@ -81,15 +81,32 @@ export function extractErrorCode(err: unknown): string | undefined {
   return undefined;
 }
 
+/** Returns true when `err` or any `.cause` (up to 3 levels) has a `.name` listed in `extraCodes`. */
+function hasExpectedErrorName(err: unknown, extraCodes: readonly string[]): boolean {
+  let cur: unknown = err;
+  for (let depth = 0; depth < 4 && cur && typeof cur === "object"; depth++) {
+    const rec = cur as Record<string, unknown>;
+    if (typeof rec.name === "string" && extraCodes.includes(rec.name.trim())) {
+      return true;
+    }
+    cur = rec.cause;
+  }
+  return false;
+}
+
 /**
  * Returns true when `err` represents an expected benign filesystem/process/stream condition
  * (missing file, gone process, closed pipe/stream, cancelled I/O) that should remain silent.
  */
 export function isExpectedFsError(err: unknown, extraCodes?: readonly string[]): boolean {
   const code = extractErrorCode(err);
-  if (!code) return false;
-  if (EXPECTED_FS_ERROR_CODES.has(code)) return true;
-  if (extraCodes && extraCodes.includes(code)) return true;
+  if (code) {
+    if (EXPECTED_FS_ERROR_CODES.has(code)) return true;
+    if (extraCodes && extraCodes.includes(code)) return true;
+  }
+  if (extraCodes && extraCodes.length > 0 && hasExpectedErrorName(err, extraCodes)) {
+    return true;
+  }
   return false;
 }
 

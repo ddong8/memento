@@ -707,6 +707,7 @@ function onNotification(msg) {
       const delta = typeof p.delta === "string" ? p.delta : "";
       if (!delta) return;
       const isSubagent = Boolean(p.threadId && threadId && p.threadId !== threadId);
+      if (!isSubagent) transientRetryCount = 0;
       out({
         type: "item.delta",
         delta_type: "reasoning_summary",
@@ -721,6 +722,7 @@ function onNotification(msg) {
       const delta = typeof p.delta === "string" ? p.delta : "";
       if (!delta) return;
       const isSubagent = Boolean(p.threadId && threadId && p.threadId !== threadId);
+      if (!isSubagent) transientRetryCount = 0;
       out({
         type: "item.delta",
         delta_type: "reasoning_text",
@@ -836,24 +838,32 @@ function onNotification(msg) {
       if (p.willRetry) {
         transientRetryCount += 1;
         const cleanMsg = cleanErrorMessage(p.error?.message ?? p.message ?? "temporary error");
-        const notice = `Codex 请求暂忙或超时，正在自动重试（第 ${transientRetryCount} 次）：${cleanMsg}`;
-        out({ type: "memento_event", event: { kind: "thinking", text: `${notice}\n` } });
-        out({
-          type: "memento_event",
-          event: {
-            kind: "error",
-            message: notice,
-            transient: true,
-            retry_group: "reconnect",
-            retry_attempt: transientRetryCount,
-          },
-        });
+        const isLongTimeout = /stream\s+idle\s+timeout|context\s+deadline\s+exceeded/i.test(cleanMsg);
+        // Absorb a single brief transient blip silently; surface long timeouts immediately
+        // and consecutive retries starting at attempt 2 so short self-healing hiccups don't alarm users.
+        if (transientRetryCount >= 2 || isLongTimeout) {
+          const notice = `Codex 请求暂忙或超时，正在自动重试（第 ${transientRetryCount} 次）：${cleanMsg}`;
+          out({ type: "memento_event", event: { kind: "thinking", text: `${notice}\n` } });
+          out({
+            type: "memento_event",
+            event: {
+              kind: "error",
+              message: notice,
+              transient: true,
+              retry_group: "reconnect",
+              retry_attempt: transientRetryCount,
+            },
+          });
+        }
       } else {
         out({ type: "error", message: p.error?.message ?? "error" });
       }
       return;
     }
     case "turn/completed": {
+      if (!p.threadId || p.threadId === threadId) {
+        transientRetryCount = 0;
+      }
       if (p.threadId && threadId && p.threadId !== threadId) {
         const failed = p.turn?.status === "failed" || p.turn?.status === "interrupted" || Boolean(p.turn?.error);
         out({

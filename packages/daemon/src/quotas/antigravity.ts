@@ -338,7 +338,9 @@ async function cloudcode(method: string, token: string, body: unknown): Promise<
       });
       if (res.ok) return (await res.json()) as unknown;
     } catch (err) {
-      logDaemonDiagIfUnexpected("quotas.antigravityLsRpc", err, undefined, { extraExpectedCodes: ["ECONNREFUSED", "ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "ABORT_ERR"] });
+      logDaemonDiagIfUnexpected("quotas.antigravityLsRpc", err, undefined, {
+        extraExpectedCodes: ["ECONNREFUSED", "ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "ABORT_ERR", "TimeoutError", "AbortError"],
+      });
     }
   }
   return undefined;

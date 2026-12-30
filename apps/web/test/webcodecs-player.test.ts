@@ -1,0 +1,531 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { RemoteDesktopEncodedVideoFrame } from "@memento/core";
+import {
+  WebCodecsVideoPipeline,
+  buildAvcCDescription,
+  codecStringFromSps,
+  extractH264ParamSets,
+  nalusToAvcc,
+  parseAnnexBNalus,
+  probeNativeVideoCapabilities,
+} from "../src/lib/remote-desktop/webcodecs-player";
+
+function concatBytes(...parts: Uint8Array[]): Uint8Array {
+  const total = parts.reduce((sum, p) => sum + p.byteLength, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.byteLength;
+  }
+  return out;
+}
+
+const SC4 = new Uint8Array([0x00, 0x00, 0x00, 0x01]);
+const SC3 = new Uint8Array([0x00, 0x00, 0x01]);
+const SAMPLE_SPS = new Uint8Array([0x67, 0x4d, 0x00, 0x32, 0x9a, 0x74, 0x03, 0xc0]);
+const SAMPLE_SPS_HIGH = new Uint8Array([0x67, 0x64, 0x00, 0x33, 0xac, 0xd9, 0x40, 0x50]);
+const SAMPLE_PPS = new Uint8Array([0x68, 0xee, 0x3c, 0x80]);
+const SAMPLE_SEI = new Uint8Array([0x06, 0x05, 0x02, 0xaa, 0xbb]);
+const SAMPLE_IDR = new Uint8Array([0x65, 0x88, 0x84, 0x00, 0x33]);
+const SAMPLE_P_SLICE = new Uint8Array([0x41, 0x9a, 0x22, 0x11]);
+const SAMPLE_AUD = new Uint8Array([0x09, 0xf0]);
+
+interface MockVideoFrame {
+  displayWidth: number;
+  displayHeight: number;
+  codedWidth: number;
+  codedHeight: number;
+  timestamp: number;
+  closed: boolean;
+  close: ReturnType<typeof vi.fn>;
+}
+
+function createMockVideoFrame(width: number, height: number, timestamp: number): MockVideoFrame {
+  const frame: MockVideoFrame = {
+    displayWidth: width,
+    displayHeight: height,
+    codedWidth: width,
+    codedHeight: height,
+    timestamp,
+    closed: false,
+    close: vi.fn(() => {
+      frame.closed = true;
+    }),
+  };
+  return frame;
+}
+
+function createMockCanvas() {
+  const drawImage = vi.fn();
+  const ctx = { drawImage };
+  const getContext = vi.fn(() => ctx as unknown as CanvasRenderingContext2D);
+  const canvas = {
+    width: 0,
+    height: 0,
+    getContext,
+  } as unknown as HTMLCanvasElement;
+  return { canvas, ctx, drawImage, getContext };
+}
+
+describe("H.264 Annex-B / AVCC / avcC pure TypeScript converter", () => {
+  it("parses mixed 4-byte and 3-byte Annex-B start codes accurately without corrupting payloads", () => {
+    const stream = concatBytes(
+      SC4,
+      SAMPLE_SPS,
+      SC4,
+      SAMPLE_PPS,
+      SC3,
+      SAMPLE_SEI,
+      SC3,
+      SAMPLE_IDR,
+    );
+    const nalus = parseAnnexBNalus(stream);
+    expect(nalus).toHaveLength(4);
+    expect(Array.from(nalus[0]!)).toEqual(Array.from(SAMPLE_SPS));
+    expect(Array.from(nalus[1]!)).toEqual(Array.from(SAMPLE_PPS));
+    expect(Array.from(nalus[2]!)).toEqual(Array.from(SAMPLE_SEI));
+    expect(Array.from(nalus[3]!)).toEqual(Array.from(SAMPLE_IDR));
+
+    // Handles empty/short buffers and consecutive start codes cleanly
+    expect(parseAnnexBNalus(new Uint8Array(0))).toEqual([]);
+    expect(parseAnnexBNalus(new Uint8Array([0, 0, 1]))).toEqual([]);
+    const withEmptyGap = concatBytes(SC4, SC3, SAMPLE_P_SLICE);
+    const gapNalus = parseAnnexBNalus(withEmptyGap);
+    expect(gapNalus).toHaveLength(1);
+    expect(Array.from(gapNalus[0]!)).toEqual(Array.from(SAMPLE_P_SLICE));
+  });
+
+  it("extracts SPS/PPS and preserves VCL + SEI NALUs while skipping AUD", () => {
+    const extracted = extractH264ParamSets([
+      SAMPLE_AUD,
+      SAMPLE_SPS,
+      SAMPLE_PPS,
+      SAMPLE_SEI,
+      SAMPLE_IDR,
+    ]);
+    expect(Array.from(extracted.sps!)).toEqual(Array.from(SAMPLE_SPS));
+    expect(Array.from(extracted.pps!)).toEqual(Array.from(SAMPLE_PPS));
+    expect(extracted.hasIdr).toBe(true);
+    expect(extracted.vclNalus).toHaveLength(2);
+    expect(Array.from(extracted.vclNalus[0]!)).toEqual(Array.from(SAMPLE_SEI));
+    expect(Array.from(extracted.vclNalus[1]!)).toEqual(Array.from(SAMPLE_IDR));
+
+    const deltaExtracted = extractH264ParamSets([SAMPLE_P_SLICE]);
+    expect(deltaExtracted.sps).toBeNull();
+    expect(deltaExtracted.pps).toBeNull();
+    expect(deltaExtracted.hasIdr).toBe(false);
+    expect(deltaExtracted.vclNalus).toHaveLength(1);
+  });
+
+  it("builds standard ISO/IEC 14496-15 avcC description box and RFC 6381 codec string", () => {
+    expect(codecStringFromSps(SAMPLE_SPS)).toBe("avc1.4d0032");
+    expect(codecStringFromSps(SAMPLE_SPS_HIGH)).toBe("avc1.640033");
+    expect(codecStringFromSps(new Uint8Array([0x67, 0x42, 0xe0, 0x28]))).toBe("avc1.42e028");
+    expect(codecStringFromSps(new Uint8Array([0x67]))).toBe("avc1.4d0032");
+
+    const avcC = buildAvcCDescription(SAMPLE_SPS, SAMPLE_PPS);
+    expect(avcC.byteLength).toBe(11 + SAMPLE_SPS.byteLength + SAMPLE_PPS.byteLength);
+    expect(avcC[0]).toBe(0x01); // configurationVersion
+    expect(avcC[1]).toBe(0x4d); // profile
+    expect(avcC[2]).toBe(0x00); // compat
+    expect(avcC[3]).toBe(0x32); // level
+    expect(avcC[4]).toBe(0xff); // lengthSizeMinusOne
+    expect(avcC[5]).toBe(0xe1); // numOfSequenceParameterSets (1)
+    expect((avcC[6]! << 8) | avcC[7]!).toBe(SAMPLE_SPS.byteLength);
+    expect(Array.from(avcC.subarray(8, 8 + SAMPLE_SPS.byteLength))).toEqual(Array.from(SAMPLE_SPS));
+
+    const ppsOffset = 8 + SAMPLE_SPS.byteLength;
+    expect(avcC[ppsOffset]).toBe(0x01); // numOfPictureParameterSets (1)
+    expect((avcC[ppsOffset + 1]! << 8) | avcC[ppsOffset + 2]!).toBe(SAMPLE_PPS.byteLength);
+    expect(Array.from(avcC.subarray(ppsOffset + 3))).toEqual(Array.from(SAMPLE_PPS));
+
+    expect(() => buildAvcCDescription(new Uint8Array([0x67, 0x4d]), SAMPLE_PPS)).toThrow();
+    expect(() => buildAvcCDescription(SAMPLE_SPS, new Uint8Array(0))).toThrow();
+  });
+
+  it("converts NALUs to 4-byte big-endian length-prefixed AVCC payload", () => {
+    const avcc = nalusToAvcc([SAMPLE_SEI, SAMPLE_IDR]);
+    expect(avcc.byteLength).toBe(4 + SAMPLE_SEI.byteLength + 4 + SAMPLE_IDR.byteLength);
+    const view = new DataView(avcc.buffer, avcc.byteOffset, avcc.byteLength);
+
+    expect(view.getUint32(0, false)).toBe(SAMPLE_SEI.byteLength);
+    expect(Array.from(avcc.subarray(4, 4 + SAMPLE_SEI.byteLength))).toEqual(Array.from(SAMPLE_SEI));
+
+    const secondOffset = 4 + SAMPLE_SEI.byteLength;
+    expect(view.getUint32(secondOffset, false)).toBe(SAMPLE_IDR.byteLength);
+    expect(Array.from(avcc.subarray(secondOffset + 4))).toEqual(Array.from(SAMPLE_IDR));
+
+    expect(nalusToAvcc([]).byteLength).toBe(0);
+  });
+});
+
+describe("probeNativeVideoCapabilities", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("returns empty array cleanly when WebCodecs APIs are unavailable", async () => {
+    vi.stubGlobal("VideoDecoder", undefined);
+    vi.stubGlobal("EncodedVideoChunk", undefined);
+    expect(await probeNativeVideoCapabilities()).toEqual([]);
+  });
+
+  it("probes prefer-hardware first then falls back to no-preference, detecting H.264 and HEVC", async () => {
+    const calls: Array<{ codec: string; hardwareAcceleration?: string }> = [];
+    vi.stubGlobal("EncodedVideoChunk", class FakeChunk {});
+    vi.stubGlobal("VideoDecoder", {
+      isConfigSupported: vi.fn(async (cfg: { codec: string; hardwareAcceleration?: string }) => {
+        calls.push({ codec: cfg.codec, hardwareAcceleration: cfg.hardwareAcceleration });
+        if (cfg.codec === "avc1.640032" && cfg.hardwareAcceleration === "no-preference") {
+          return { supported: true };
+        }
+        if (cfg.codec === "hvc1.1.6.L120.90" && cfg.hardwareAcceleration === "prefer-hardware") {
+          return { supported: true };
+        }
+        return { supported: false };
+      }),
+    });
+
+    const codecs = await probeNativeVideoCapabilities();
+    expect(codecs).toEqual(["h264", "hevc"]);
+    expect(calls[0]).toEqual({ codec: "avc1.4d0032", hardwareAcceleration: "prefer-hardware" });
+    expect(calls.some((c) => c.codec === "avc1.640032" && c.hardwareAcceleration === "no-preference")).toBe(true);
+  });
+
+  it("returns empty array when no codec config is supported or isConfigSupported rejects", async () => {
+    vi.stubGlobal("EncodedVideoChunk", class FakeChunk {});
+    vi.stubGlobal("VideoDecoder", {
+      isConfigSupported: vi.fn(async () => {
+        throw new Error("Hardware codec missing");
+      }),
+    });
+
+    expect(await probeNativeVideoCapabilities()).toEqual([]);
+  });
+});
+
+describe("WebCodecsVideoPipeline", () => {
+  let rafCallbacks: Array<FrameRequestCallback>;
+  let decoders: FakeVideoDecoder[];
+  let failPreferHardware = false;
+  let throwOnDecode = false;
+
+  class FakeEncodedVideoChunk {
+    public readonly type: EncodedVideoChunkType;
+    public readonly timestamp: number;
+    public readonly data: Uint8Array;
+
+    constructor(init: EncodedVideoChunkInit) {
+      this.type = init.type;
+      this.timestamp = init.timestamp;
+      if (init.data instanceof ArrayBuffer) {
+        this.data = new Uint8Array(init.data);
+      } else {
+        const view = init.data as ArrayBufferView;
+        this.data = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+      }
+    }
+  }
+
+  class FakeVideoDecoder {
+    public state: CodecState = "unconfigured";
+    public decodeQueueSize = 0;
+    public readonly configuredConfigs: VideoDecoderConfig[] = [];
+    public readonly decodedChunks: FakeEncodedVideoChunk[] = [];
+    public readonly close = vi.fn(() => {
+      this.state = "closed";
+    });
+    public readonly outputCb: (frame: VideoFrame) => void;
+    public readonly errorCb: (err: DOMException) => void;
+
+    constructor(init: VideoDecoderInit) {
+      this.outputCb = init.output;
+      this.errorCb = init.error;
+      decoders.push(this);
+    }
+
+    public configure = vi.fn((config: VideoDecoderConfig) => {
+      if (failPreferHardware && config.hardwareAcceleration === "prefer-hardware") {
+        throw new Error("prefer-hardware rejected");
+      }
+      this.configuredConfigs.push(config);
+      this.state = "configured";
+    });
+
+    public decode = vi.fn((chunk: FakeEncodedVideoChunk) => {
+      if (throwOnDecode) {
+        throw new Error("Simulated decode failure");
+      }
+      this.decodedChunks.push(chunk);
+    });
+
+    public emitFrame(frame: MockVideoFrame): void {
+      this.outputCb(frame as unknown as VideoFrame);
+    }
+
+    public emitError(message: string): void {
+      this.errorCb(new DOMException(message, "EncodingError"));
+    }
+  }
+
+  beforeEach(() => {
+    rafCallbacks = [];
+    decoders = [];
+    failPreferHardware = false;
+    throwOnDecode = false;
+    vi.stubGlobal("EncodedVideoChunk", FakeEncodedVideoChunk);
+    vi.stubGlobal("VideoDecoder", FakeVideoDecoder);
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  function flushRaf() {
+    const queue = rafCallbacks.splice(0);
+    for (const cb of queue) {
+      cb(performance.now());
+    }
+  }
+
+  function makeIdrFrame(
+    frameId: number,
+    sps = SAMPLE_SPS,
+    width = 1920,
+    height = 1080,
+  ): RemoteDesktopEncodedVideoFrame {
+    return {
+      codec: "h264",
+      isKeyFrame: true,
+      isAnnexB: true,
+      width,
+      height,
+      frameId,
+      timestampUs: frameId * 16_667,
+      data: concatBytes(SC4, sps, SC4, SAMPLE_PPS, SC4, SAMPLE_IDR),
+    };
+  }
+
+  function makeDeltaFrame(frameId: number, width = 1920, height = 1080): RemoteDesktopEncodedVideoFrame {
+    return {
+      codec: "h264",
+      isKeyFrame: false,
+      isAnnexB: true,
+      width,
+      height,
+      frameId,
+      timestampUs: frameId * 16_667,
+      data: concatBytes(SC3, SAMPLE_P_SLICE),
+    };
+  }
+
+  it("drops pre-IDR delta frames, configures avcC on first IDR, converts to AVCC, renders on rAF and closes frames immediately", () => {
+    const { canvas, drawImage, getContext } = createMockCanvas();
+    const onRequestKeyframe = vi.fn();
+    const onDimensionsChange = vi.fn();
+
+    const pipeline = new WebCodecsVideoPipeline({
+      canvas,
+      onRequestKeyframe,
+      onDimensionsChange,
+    });
+
+    expect(getContext).toHaveBeenCalledWith("2d", { alpha: false, desynchronized: true });
+
+    // Pre-IDR delta frame must be dropped and request a keyframe
+    pipeline.feedFrame(makeDeltaFrame(1));
+    expect(decoders).toHaveLength(0);
+    expect(onRequestKeyframe).toHaveBeenCalledTimes(1);
+    expect(pipeline.getMetrics().droppedFrames).toBe(1);
+
+    // First IDR configures VideoDecoder with avcC description & codec string avc1.4d0032
+    pipeline.feedFrame(makeIdrFrame(2));
+    expect(decoders).toHaveLength(1);
+    const dec = decoders[0]!;
+    expect(dec.configuredConfigs).toHaveLength(1);
+    const cfg = dec.configuredConfigs[0]!;
+    expect(cfg.codec).toBe("avc1.4d0032");
+    expect(cfg.hardwareAcceleration).toBe("prefer-hardware");
+    expect(cfg.optimizeForLatency).toBe(true);
+    expect(cfg.description).toBeInstanceOf(Uint8Array);
+    expect((cfg.description as Uint8Array)[0]).toBe(0x01);
+
+    // Decoded chunk payload is 4-byte length-prefixed AVCC (only IDR, no SPS/PPS)
+    expect(dec.decodedChunks).toHaveLength(1);
+    expect(dec.decodedChunks[0]!.type).toBe("key");
+    const chunkView = new DataView(
+      dec.decodedChunks[0]!.data.buffer,
+      dec.decodedChunks[0]!.data.byteOffset,
+      dec.decodedChunks[0]!.data.byteLength,
+    );
+    expect(chunkView.getUint32(0, false)).toBe(SAMPLE_IDR.byteLength);
+
+    // Subsequent P-frame decodes as delta AVCC
+    pipeline.feedFrame(makeDeltaFrame(3));
+    expect(dec.decodedChunks).toHaveLength(2);
+    expect(dec.decodedChunks[1]!.type).toBe("delta");
+
+    // Output two VideoFrames before rAF fires -> first frame MUST be closed immediately (zero VRAM leak!)
+    const staleFrame = createMockVideoFrame(1920, 1080, 2 * 16_667);
+    const latestFrame = createMockVideoFrame(1920, 1080, 3 * 16_667);
+    dec.emitFrame(staleFrame);
+    dec.emitFrame(latestFrame);
+    expect(staleFrame.close).toHaveBeenCalledTimes(1);
+    expect(latestFrame.close).toHaveBeenCalledTimes(0);
+
+    // rAF draws ONLY latestFrame, resizes canvas once, and closes latestFrame immediately after drawImage
+    flushRaf();
+    expect(drawImage).toHaveBeenCalledTimes(1);
+    expect(drawImage).toHaveBeenCalledWith(latestFrame, 0, 0);
+    expect(canvas.width).toBe(1920);
+    expect(canvas.height).toBe(1080);
+    expect(onDimensionsChange).toHaveBeenCalledWith(1920, 1080);
+    expect(latestFrame.close).toHaveBeenCalledTimes(1);
+
+    const metrics = pipeline.getMetrics();
+    expect(metrics.renderFps).toBe(1);
+    expect(metrics.width).toBe(1920);
+    expect(metrics.height).toBe(1080);
+    expect(metrics.lastFrameId).toBe(3);
+    expect(metrics.droppedFrames).toBe(2); // 1 pre-IDR + 1 overwritten before rAF
+
+    pipeline.dispose();
+    expect(dec.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("reconfigures seamlessly on SPS/resolution change and retries no-preference if prefer-hardware throws", () => {
+    failPreferHardware = true;
+    const { canvas } = createMockCanvas();
+    const pipeline = new WebCodecsVideoPipeline({ canvas });
+
+    pipeline.feedFrame(makeIdrFrame(1, SAMPLE_SPS, 1920, 1080));
+    const dec = decoders[0]!;
+    expect(dec.configuredConfigs).toHaveLength(1);
+    expect(dec.configuredConfigs[0]!.codec).toBe("avc1.4d0032");
+    expect(dec.configuredConfigs[0]!.hardwareAcceleration).toBe("no-preference");
+
+    // Resolution & SPS profile change on new IDR -> reconfigures cleanly with new avcC
+    pipeline.feedFrame(makeIdrFrame(2, SAMPLE_SPS_HIGH, 2560, 1440));
+    expect(dec.configuredConfigs).toHaveLength(2);
+    expect(dec.configuredConfigs[1]!.codec).toBe("avc1.640033");
+    expect(dec.configuredConfigs[1]!.codedWidth).toBe(2560);
+    expect(dec.configuredConfigs[1]!.codedHeight).toBe(1440);
+
+    pipeline.dispose();
+  });
+
+  it("drops delta frames and requests keyframe when decodeQueueSize > 3 to prevent latency buildup", () => {
+    const { canvas } = createMockCanvas();
+    const onRequestKeyframe = vi.fn();
+    const pipeline = new WebCodecsVideoPipeline({
+      canvas,
+      onRequestKeyframe,
+      keyframeRequestIntervalMs: 50,
+    });
+
+    pipeline.feedFrame(makeIdrFrame(1));
+    const dec = decoders[0]!;
+    expect(dec.decodedChunks).toHaveLength(1);
+
+    // Simulate decoder congestion (decodeQueueSize = 4 > 3)
+    dec.decodeQueueSize = 4;
+    pipeline.feedFrame(makeDeltaFrame(2));
+    expect(dec.decodedChunks).toHaveLength(1); // Dropped!
+    expect(onRequestKeyframe).toHaveBeenCalledTimes(1);
+    expect(pipeline.getMetrics().droppedFrames).toBe(1);
+
+    // Even after queue drains, delta frames stay dropped until fresh keyframe arrives
+    dec.decodeQueueSize = 0;
+    pipeline.feedFrame(makeDeltaFrame(3));
+    expect(dec.decodedChunks).toHaveLength(1);
+    expect(pipeline.getMetrics().droppedFrames).toBe(2);
+
+    // New IDR arrives -> resumes decoding immediately
+    pipeline.feedFrame(makeIdrFrame(4));
+    expect(dec.decodedChunks).toHaveLength(2);
+    pipeline.feedFrame(makeDeltaFrame(5));
+    expect(dec.decodedChunks).toHaveLength(3);
+
+    pipeline.dispose();
+  });
+
+  it("cleans up queued VideoFrame and decoder and notifies onFatalError on VideoDecoder error", () => {
+    const { canvas } = createMockCanvas();
+    const onFatalError = vi.fn();
+    const pipeline = new WebCodecsVideoPipeline({ canvas, onFatalError });
+
+    pipeline.feedFrame(makeIdrFrame(1));
+    const dec = decoders[0]!;
+    const pendingFrame = createMockVideoFrame(1920, 1080, 16_667);
+    dec.emitFrame(pendingFrame);
+
+    // Trigger asynchronous VideoDecoder error
+    dec.emitError("Hardware decode session lost");
+    expect(pendingFrame.close).toHaveBeenCalledTimes(1);
+    expect(dec.close).toHaveBeenCalledTimes(1);
+    expect(onFatalError).toHaveBeenCalledTimes(1);
+    expect(onFatalError.mock.calls[0]![0]).toContain("Hardware decode session lost");
+
+    // Subsequent frames are ignored safely after fatal error
+    pipeline.feedFrame(makeIdrFrame(2));
+    expect(decoders).toHaveLength(1);
+
+    // Missing Canvas 2D context also triggers onFatalError cleanly so caller falls back to WebRTC
+    const nullCtxCanvas = {
+      width: 0,
+      height: 0,
+      getContext: vi.fn(() => null),
+    } as unknown as HTMLCanvasElement;
+    const onCtxError = vi.fn();
+    const brokenPipeline = new WebCodecsVideoPipeline({
+      canvas: nullCtxCanvas,
+      onFatalError: onCtxError,
+    });
+    brokenPipeline.feedFrame(makeIdrFrame(3));
+    expect(onCtxError).toHaveBeenCalledTimes(1);
+    expect(onCtxError.mock.calls[0]![0]).toContain("Canvas 2D context");
+  });
+
+  it("falls back to annexb format when H.264 IDR has no inline SPS/PPS and supports HEVC", () => {
+    const { canvas } = createMockCanvas();
+    const pipeline = new WebCodecsVideoPipeline({ canvas });
+
+    // H.264 IDR without SPS/PPS -> annexb fallback
+    pipeline.feedFrame({
+      codec: "h264",
+      isKeyFrame: true,
+      isAnnexB: true,
+      width: 1280,
+      height: 720,
+      frameId: 1,
+      timestampUs: 1000,
+      data: concatBytes(SC4, SAMPLE_IDR),
+    });
+    const dec = decoders[0]!;
+    expect((dec.configuredConfigs[0] as VideoDecoderConfig & { avc?: { format: string } }).avc?.format).toBe("annexb");
+
+    // HEVC keyframe switches cleanly to hvc1
+    pipeline.feedFrame({
+      codec: "hevc",
+      isKeyFrame: true,
+      isAnnexB: true,
+      width: 1920,
+      height: 1080,
+      frameId: 2,
+      timestampUs: 2000,
+      data: new Uint8Array([0x00, 0x00, 0x00, 0x01, 0x26, 0x01, 0xaf]),
+    });
+    expect(dec.configuredConfigs[1]!.codec).toBe("hvc1.1.6.L120.90");
+
+    pipeline.dispose();
+  });
+});

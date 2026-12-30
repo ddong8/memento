@@ -7,6 +7,10 @@ export type RemoteDesktopQuality = "auto" | "smooth" | "hd" | "ultra";
 
 export type RemoteDesktopCodecPreference = "sharp" | "compat";
 
+export type RemoteDesktopNativeVideoCodec = "h264" | "hevc";
+
+export type RemoteDesktopVideoPipeline = "native" | "webrtc";
+
 export interface RemoteDesktopQualityPreset {
   id: RemoteDesktopQuality;
   maxWidth: number;
@@ -23,10 +27,10 @@ export const REMOTE_DESKTOP_QUALITY_PRESETS: Readonly<Record<RemoteDesktopQualit
     id: "smooth",
     maxWidth: 1600,
     maxHeight: 1000,
-    maxFps: 30,
+    maxFps: 60,
     maxBitrateKbps: 3000,
-    minBitrateKbps: 1200,
-    startBitrateKbps: 2200,
+    minBitrateKbps: 400,
+    startBitrateKbps: 1800,
     contentHint: "motion",
   },
   hd: {
@@ -34,9 +38,9 @@ export const REMOTE_DESKTOP_QUALITY_PRESETS: Readonly<Record<RemoteDesktopQualit
     maxWidth: 2560,
     maxHeight: 1600,
     maxFps: 60,
-    maxBitrateKbps: 10000,
-    minBitrateKbps: 3000,
-    startBitrateKbps: 6500,
+    maxBitrateKbps: 14000,
+    minBitrateKbps: 1000,
+    startBitrateKbps: 5500,
     contentHint: "motion",
   },
   ultra: {
@@ -44,9 +48,9 @@ export const REMOTE_DESKTOP_QUALITY_PRESETS: Readonly<Record<RemoteDesktopQualit
     maxWidth: 3840,
     maxHeight: 2160,
     maxFps: 60,
-    maxBitrateKbps: 20000,
-    minBitrateKbps: 5000,
-    startBitrateKbps: 10000,
+    maxBitrateKbps: 22000,
+    minBitrateKbps: 1500,
+    startBitrateKbps: 8000,
     contentHint: "motion",
   },
   auto: {
@@ -55,8 +59,8 @@ export const REMOTE_DESKTOP_QUALITY_PRESETS: Readonly<Record<RemoteDesktopQualit
     maxHeight: 1600,
     maxFps: 60,
     maxBitrateKbps: 16000,
-    minBitrateKbps: 3000,
-    startBitrateKbps: 8000,
+    minBitrateKbps: 600,
+    startBitrateKbps: 4000,
     contentHint: "motion",
   },
 };
@@ -152,6 +156,7 @@ export type RemoteDesktopInputMessage =
       x: number;
       y: number;
       displayId?: string;
+      seq?: number;
     }
   | {
       type: "mouse_down" | "mouse_up" | "mouse_dblclick";
@@ -272,6 +277,25 @@ export type RemoteDesktopInputMessage =
   | {
       type: "ping";
       ts: number;
+    }
+  | {
+      type: "native_video_hello";
+      codecs: RemoteDesktopNativeVideoCodec[];
+      maxWidth?: number;
+      maxHeight?: number;
+      maxFps?: number;
+    }
+  | {
+      type: "native_video_ack";
+      frameId: number;
+      renderFps: number;
+      decodeMs: number;
+      queueSize: number;
+      droppedFrames?: number;
+    }
+  | {
+      type: "native_video_fallback";
+      reason?: string;
     };
 
 export interface RemoteDesktopHostStats {
@@ -281,6 +305,11 @@ export interface RemoteDesktopHostStats {
   height?: number;
   codec?: string;
   quality?: RemoteDesktopQuality;
+  encoder?: string;
+  pipeline?: RemoteDesktopVideoPipeline;
+  qualityLimitationReason?: string;
+  encodeMs?: number;
+  transportMode?: "p2p" | "turn";
 }
 
 export type RemoteDesktopHostMessage =
@@ -363,11 +392,32 @@ export type RemoteDesktopHostMessage =
       error?: string;
     }
   | {
+      type: "native_video_state";
+      active: boolean;
+      codec?: RemoteDesktopNativeVideoCodec;
+      encoder?: string;
+      width?: number;
+      height?: number;
+      fps?: number;
+      reason?: string;
+    }
+  | {
       type: "ended";
       reason: string;
     };
 
 export const REMOTE_DESKTOP_CONTROL_CHANNEL = "rd-control";
+export const REMOTE_DESKTOP_MOUSE_CHANNEL = "rd-mouse";
+export const REMOTE_DESKTOP_VIDEO_CHANNEL = "rd-video";
+export const REMOTE_DESKTOP_VIDEO_MAGIC = 0x4d525631; // "MRV1"
+export const REMOTE_DESKTOP_VIDEO_HEADER_BYTES = 24;
+export const REMOTE_DESKTOP_VIDEO_CHUNK_PAYLOAD_BYTES = 16_000;
+export const REMOTE_DESKTOP_VIDEO_MAX_FRAME_BYTES = 4 * 1024 * 1024;
+export const REMOTE_DESKTOP_VIDEO_FLAG_KEYFRAME = 0x01;
+export const REMOTE_DESKTOP_VIDEO_FLAG_END_OF_FRAME = 0x02;
+export const REMOTE_DESKTOP_VIDEO_FLAG_ANNEXB = 0x04;
+export const REMOTE_DESKTOP_VIDEO_CODEC_H264 = 1;
+export const REMOTE_DESKTOP_VIDEO_CODEC_HEVC = 2;
 export const REMOTE_DESKTOP_MAX_TEXT_CHARS = 8192;
 export const REMOTE_DESKTOP_MAX_CLIPBOARD_CHARS = 262_144;
 export const REMOTE_DESKTOP_MAX_CLIPBOARD_IMAGE_B64 = 196_608;
@@ -604,13 +654,19 @@ export function parseRemoteDesktopInputMessage(raw: unknown): RemoteDesktopInput
   const displayId = typeof m.displayId === "string" && m.displayId.trim() ? m.displayId.trim().slice(0, 64) : undefined;
 
   switch (type) {
-    case "mouse_move":
+    case "mouse_move": {
+      const seq =
+        typeof m.seq === "number" && Number.isInteger(m.seq) && m.seq >= 0 && m.seq <= 0xffffffff
+          ? m.seq
+          : undefined;
       return {
         type: "mouse_move",
         x: clampNormalizedCoord(m.x),
         y: clampNormalizedCoord(m.y),
         ...(displayId ? { displayId } : {}),
+        ...(seq !== undefined ? { seq } : {}),
       };
+    }
     case "mouse_down":
     case "mouse_up":
     case "mouse_dblclick": {
@@ -774,8 +830,297 @@ export function parseRemoteDesktopInputMessage(raw: unknown): RemoteDesktopInput
       const ts = typeof m.ts === "number" && Number.isFinite(m.ts) ? m.ts : Date.now();
       return { type: "ping", ts };
     }
+    case "native_video_hello": {
+      const rawCodecs = Array.isArray(m.codecs) ? m.codecs : [];
+      const codecs: RemoteDesktopNativeVideoCodec[] = [];
+      for (const item of rawCodecs) {
+        const s = typeof item === "string" ? item.trim().toLowerCase() : "";
+        if ((s === "h264" || s === "hevc") && !codecs.includes(s)) {
+          codecs.push(s);
+        }
+      }
+      const maxWidth =
+        typeof m.maxWidth === "number" && Number.isFinite(m.maxWidth)
+          ? Math.max(320, Math.min(7680, Math.round(m.maxWidth)))
+          : undefined;
+      const maxHeight =
+        typeof m.maxHeight === "number" && Number.isFinite(m.maxHeight)
+          ? Math.max(240, Math.min(4320, Math.round(m.maxHeight)))
+          : undefined;
+      const maxFps =
+        typeof m.maxFps === "number" && Number.isFinite(m.maxFps)
+          ? Math.max(15, Math.min(120, Math.round(m.maxFps)))
+          : undefined;
+      return {
+        type: "native_video_hello",
+        codecs,
+        ...(maxWidth !== undefined ? { maxWidth } : {}),
+        ...(maxHeight !== undefined ? { maxHeight } : {}),
+        ...(maxFps !== undefined ? { maxFps } : {}),
+      };
+    }
+    case "native_video_ack": {
+      const frameId =
+        typeof m.frameId === "number" && Number.isInteger(m.frameId) && m.frameId >= 0 ? m.frameId : 0;
+      const renderFps =
+        typeof m.renderFps === "number" && Number.isFinite(m.renderFps)
+          ? Math.max(0, Math.min(240, Math.round(m.renderFps)))
+          : 0;
+      const decodeMs =
+        typeof m.decodeMs === "number" && Number.isFinite(m.decodeMs)
+          ? Math.max(0, Math.min(5000, Math.round(m.decodeMs * 10) / 10))
+          : 0;
+      const queueSize =
+        typeof m.queueSize === "number" && Number.isFinite(m.queueSize)
+          ? Math.max(0, Math.min(1000, Math.round(m.queueSize)))
+          : 0;
+      const droppedFrames =
+        typeof m.droppedFrames === "number" && Number.isInteger(m.droppedFrames) && m.droppedFrames >= 0
+          ? m.droppedFrames
+          : undefined;
+      return {
+        type: "native_video_ack",
+        frameId,
+        renderFps,
+        decodeMs,
+        queueSize,
+        ...(droppedFrames !== undefined ? { droppedFrames } : {}),
+      };
+    }
+    case "native_video_fallback": {
+      const reason = typeof m.reason === "string" && m.reason.trim() ? m.reason.trim().slice(0, 256) : undefined;
+      return {
+        type: "native_video_fallback",
+        ...(reason ? { reason } : {}),
+      };
+    }
     default:
       return null;
+  }
+}
+
+export interface RemoteDesktopEncodedVideoFrame {
+  codec: RemoteDesktopNativeVideoCodec;
+  isKeyFrame: boolean;
+  isAnnexB?: boolean;
+  width: number;
+  height: number;
+  frameId: number;
+  timestampUs: number;
+  data: Uint8Array;
+}
+
+export interface DecodedRemoteDesktopVideoChunk {
+  codec: RemoteDesktopNativeVideoCodec;
+  isKeyFrame: boolean;
+  isEndOfFrame: boolean;
+  isAnnexB: boolean;
+  chunkIndex: number;
+  chunkCount: number;
+  width: number;
+  height: number;
+  frameId: number;
+  timestampUs: number;
+  payload: Uint8Array;
+}
+
+function nativeVideoCodecToId(codec: RemoteDesktopNativeVideoCodec): number {
+  return codec === "hevc" ? REMOTE_DESKTOP_VIDEO_CODEC_HEVC : REMOTE_DESKTOP_VIDEO_CODEC_H264;
+}
+
+function nativeVideoIdToCodec(id: number): RemoteDesktopNativeVideoCodec | null {
+  if (id === REMOTE_DESKTOP_VIDEO_CODEC_H264) return "h264";
+  if (id === REMOTE_DESKTOP_VIDEO_CODEC_HEVC) return "hevc";
+  return null;
+}
+
+/**
+ * Splits a single encoded H.264 / HEVC video frame into SCTP-safe binary packets
+ * prefixed with the 24-byte big-endian `MRV1` header for zero-copy WebRTC `rd-video` transport.
+ */
+export function encodeRemoteDesktopVideoChunks(
+  frame: RemoteDesktopEncodedVideoFrame,
+  maxPayloadBytes = REMOTE_DESKTOP_VIDEO_CHUNK_PAYLOAD_BYTES,
+): Uint8Array[] {
+  const payload = frame.data;
+  if (!(payload instanceof Uint8Array) || payload.byteLength === 0 || payload.byteLength > REMOTE_DESKTOP_VIDEO_MAX_FRAME_BYTES) {
+    return [];
+  }
+  const chunkLimit = Math.max(512, Math.min(60_000, Math.floor(maxPayloadBytes)));
+  const chunkCount = Math.ceil(payload.byteLength / chunkLimit);
+  if (chunkCount > 65_535) return [];
+
+  const codecId = nativeVideoCodecToId(frame.codec);
+  const width = Math.max(0, Math.min(65_535, Math.round(frame.width)));
+  const height = Math.max(0, Math.min(65_535, Math.round(frame.height)));
+  const frameId = frame.frameId >>> 0;
+  const timestampUs = frame.timestampUs >>> 0;
+  const baseFlags =
+    (frame.isKeyFrame ? REMOTE_DESKTOP_VIDEO_FLAG_KEYFRAME : 0) |
+    (frame.isAnnexB !== false ? REMOTE_DESKTOP_VIDEO_FLAG_ANNEXB : 0);
+
+  const chunks: Uint8Array[] = new Array(chunkCount);
+  for (let i = 0; i < chunkCount; i++) {
+    const start = i * chunkLimit;
+    const end = Math.min(payload.byteLength, start + chunkLimit);
+    const len = end - start;
+    const packet = new Uint8Array(REMOTE_DESKTOP_VIDEO_HEADER_BYTES + len);
+    const view = new DataView(packet.buffer, packet.byteOffset, REMOTE_DESKTOP_VIDEO_HEADER_BYTES);
+    const flags = baseFlags | (i === chunkCount - 1 ? REMOTE_DESKTOP_VIDEO_FLAG_END_OF_FRAME : 0);
+    view.setUint32(0, REMOTE_DESKTOP_VIDEO_MAGIC, false);
+    view.setUint8(4, flags);
+    view.setUint8(5, codecId);
+    view.setUint16(6, i, false);
+    view.setUint16(8, chunkCount, false);
+    view.setUint16(10, width, false);
+    view.setUint16(12, height, false);
+    view.setUint32(14, frameId, false);
+    view.setUint32(18, timestampUs, false);
+    view.setUint16(22, len, false);
+    packet.set(payload.subarray(start, end), REMOTE_DESKTOP_VIDEO_HEADER_BYTES);
+    chunks[i] = packet;
+  }
+  return chunks;
+}
+
+/**
+ * Decodes a single 24-byte `MRV1` binary chunk received on the `rd-video` DataChannel.
+ * Returns null for malformed, truncated, or unknown-magic buffers.
+ */
+export function decodeRemoteDesktopVideoChunk(raw: ArrayBuffer | Uint8Array): DecodedRemoteDesktopVideoChunk | null {
+  const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+  if (bytes.byteLength < REMOTE_DESKTOP_VIDEO_HEADER_BYTES) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, REMOTE_DESKTOP_VIDEO_HEADER_BYTES);
+  if (view.getUint32(0, false) !== REMOTE_DESKTOP_VIDEO_MAGIC) return null;
+  const flags = view.getUint8(4);
+  const codec = nativeVideoIdToCodec(view.getUint8(5));
+  if (!codec) return null;
+  const chunkIndex = view.getUint16(6, false);
+  const chunkCount = view.getUint16(8, false);
+  const width = view.getUint16(10, false);
+  const height = view.getUint16(12, false);
+  const frameId = view.getUint32(14, false);
+  const timestampUs = view.getUint32(18, false);
+  const payloadBytes = view.getUint16(22, false);
+  if (chunkCount === 0 || chunkIndex >= chunkCount) return null;
+  if (REMOTE_DESKTOP_VIDEO_HEADER_BYTES + payloadBytes > bytes.byteLength) return null;
+  return {
+    codec,
+    isKeyFrame: Boolean(flags & REMOTE_DESKTOP_VIDEO_FLAG_KEYFRAME),
+    isEndOfFrame: Boolean(flags & REMOTE_DESKTOP_VIDEO_FLAG_END_OF_FRAME),
+    isAnnexB: Boolean(flags & REMOTE_DESKTOP_VIDEO_FLAG_ANNEXB),
+    chunkIndex,
+    chunkCount,
+    width,
+    height,
+    frameId,
+    timestampUs,
+    payload: bytes.subarray(REMOTE_DESKTOP_VIDEO_HEADER_BYTES, REMOTE_DESKTOP_VIDEO_HEADER_BYTES + payloadBytes),
+  };
+}
+
+/**
+ * Reassembles chunked `MRV1` binary video packets into complete encoded H.264/HEVC frames.
+ * Automatically discards incomplete stale frames when a newer frameId arrives and caps
+ * assembly memory strictly to `REMOTE_DESKTOP_VIDEO_MAX_FRAME_BYTES`.
+ */
+export class RemoteDesktopVideoFrameAssembler {
+  private currentFrameId = -1;
+  private codec: RemoteDesktopNativeVideoCodec = "h264";
+  private isKeyFrame = false;
+  private isAnnexB = true;
+  private width = 0;
+  private height = 0;
+  private timestampUs = 0;
+  private expectedChunks = 0;
+  private receivedChunks = 0;
+  private totalBytes = 0;
+  private parts: Array<Uint8Array | undefined> = [];
+
+  public reset(): void {
+    this.currentFrameId = -1;
+    this.expectedChunks = 0;
+    this.receivedChunks = 0;
+    this.totalBytes = 0;
+    this.parts = [];
+  }
+
+  public push(raw: ArrayBuffer | Uint8Array): RemoteDesktopEncodedVideoFrame | null {
+    const chunk = decodeRemoteDesktopVideoChunk(raw);
+    if (!chunk) return null;
+
+    // Fast path for single-chunk P-frames (the vast majority of 60fps desktop deltas <= 16 KB)
+    if (chunk.chunkCount === 1 && chunk.chunkIndex === 0) {
+      this.reset();
+      return {
+        codec: chunk.codec,
+        isKeyFrame: chunk.isKeyFrame,
+        isAnnexB: chunk.isAnnexB,
+        width: chunk.width,
+        height: chunk.height,
+        frameId: chunk.frameId,
+        timestampUs: chunk.timestampUs,
+        data: chunk.payload,
+      };
+    }
+
+    if (chunk.frameId !== this.currentFrameId) {
+      this.currentFrameId = chunk.frameId;
+      this.codec = chunk.codec;
+      this.isKeyFrame = chunk.isKeyFrame;
+      this.isAnnexB = chunk.isAnnexB;
+      this.width = chunk.width;
+      this.height = chunk.height;
+      this.timestampUs = chunk.timestampUs;
+      this.expectedChunks = chunk.chunkCount;
+      this.receivedChunks = 0;
+      this.totalBytes = 0;
+      this.parts = new Array(chunk.chunkCount);
+    }
+
+    if (chunk.chunkCount !== this.expectedChunks || chunk.chunkIndex >= this.expectedChunks) {
+      this.reset();
+      return null;
+    }
+
+    if (this.parts[chunk.chunkIndex] === undefined) {
+      this.totalBytes += chunk.payload.byteLength;
+      if (this.totalBytes > REMOTE_DESKTOP_VIDEO_MAX_FRAME_BYTES) {
+        this.reset();
+        return null;
+      }
+      this.parts[chunk.chunkIndex] = chunk.payload;
+      this.receivedChunks += 1;
+    }
+
+    if (this.receivedChunks < this.expectedChunks) {
+      return null;
+    }
+
+    const assembled = new Uint8Array(this.totalBytes);
+    let offset = 0;
+    for (let i = 0; i < this.expectedChunks; i++) {
+      const part = this.parts[i];
+      if (!part) {
+        this.reset();
+        return null;
+      }
+      assembled.set(part, offset);
+      offset += part.byteLength;
+    }
+
+    const result: RemoteDesktopEncodedVideoFrame = {
+      codec: this.codec,
+      isKeyFrame: this.isKeyFrame,
+      isAnnexB: this.isAnnexB,
+      width: this.width,
+      height: this.height,
+      frameId: this.currentFrameId,
+      timestampUs: this.timestampUs,
+      data: assembled,
+    };
+    this.reset();
+    return result;
   }
 }
 

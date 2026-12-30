@@ -1,0 +1,2111 @@
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+
+#include <windows.h>
+#include <d3d11.h>
+#include <d3d11_4.h>
+#include <dxgi1_2.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mftransform.h>
+#include <mferror.h>
+#include <codecapi.h>
+#include <strmif.h>
+#include <wrl/client.h>
+#include <io.h>
+#include <fcntl.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <mutex>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+#pragma comment(lib, "d3d11.lib")
+#pragma comment(lib, "dxgi.lib")
+#pragma comment(lib, "mfplat.lib")
+#pragma comment(lib, "mfuuid.lib")
+#pragma comment(lib, "mf.lib")
+#pragma comment(lib, "mfreadwrite.lib")
+#pragma comment(lib, "strmiids.lib")
+#pragma comment(lib, "ole32.lib")
+
+using Microsoft::WRL::ComPtr;
+
+namespace {
+
+constexpr uint32_t kMaxPayloadBytes = 4u * 1024u * 1024u;
+constexpr size_t kHeaderSize = 24;
+constexpr uint8_t kStartCode[4] = {0x00, 0x00, 0x00, 0x01};
+constexpr uint32_t kNv12PoolSize = 3;
+
+enum class VideoCodec : uint8_t {
+    H264 = 1,
+    HEVC = 2,
+};
+
+const char* codecToString(VideoCodec c) {
+    return (c == VideoCodec::HEVC) ? "hevc" : "h264";
+}
+
+VideoCodec parseCodec(const std::string& raw) {
+    std::string lower;
+    lower.reserve(raw.size());
+    for (unsigned char ch : raw) {
+        if (!std::isspace(ch)) lower.push_back(static_cast<char>(std::tolower(ch)));
+    }
+    if (lower == "hevc" || lower == "h265" || lower == "h.265") {
+        return VideoCodec::HEVC;
+    }
+    return VideoCodec::H264;
+}
+
+uint32_t clampEven(int value, int minVal, int maxVal) {
+    int clamped = std::max(minVal, std::min(maxVal, value));
+    int even = clamped & ~1;
+    return static_cast<uint32_t>(std::max(minVal, even));
+}
+
+struct CaptureConfig {
+    std::string displayId = "0";
+    bool hasDisplayCoords = false;
+    int32_t displayX = 0;
+    int32_t displayY = 0;
+    uint32_t width = 1920;
+    uint32_t height = 1080;
+    uint32_t fps = 60;
+    uint32_t kbps = 4000;
+    VideoCodec codec = VideoCodec::H264;
+
+    void sanitize() {
+        width = clampEven(static_cast<int>(width), 320, 3840);
+        height = clampEven(static_cast<int>(height), 240, 2160);
+        fps = static_cast<uint32_t>(std::max(15, std::min(60, static_cast<int>(fps))));
+        kbps = static_cast<uint32_t>(std::max(400, std::min(25000, static_cast<int>(kbps))));
+        if (displayId.empty()) displayId = "0";
+    }
+};
+
+struct PendingReconfigure {
+    bool hasDisplayId = false;
+    std::string displayId;
+    bool hasDisplayCoords = false;
+    int32_t displayX = 0;
+    int32_t displayY = 0;
+    bool hasWidth = false;
+    uint32_t width = 0;
+    bool hasHeight = false;
+    uint32_t height = 0;
+    bool hasFps = false;
+    uint32_t fps = 0;
+    bool hasKbps = false;
+    uint32_t kbps = 0;
+    bool hasCodec = false;
+    VideoCodec codec = VideoCodec::H264;
+};
+
+// MARK: - String & JSON Utilities
+
+std::string wideToUtf8(const WCHAR* wide) {
+    if (!wide || !*wide) return {};
+    int needed = WideCharToMultiByte(CP_UTF8, 0, wide, -1, nullptr, 0, nullptr, nullptr);
+    if (needed <= 1) return {};
+    std::string out(static_cast<size_t>(needed - 1), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide, -1, &out[0], needed, nullptr, nullptr);
+    return out;
+}
+
+std::string jsonEscape(const std::string& input) {
+    std::string out;
+    out.reserve(input.size() + 16);
+    for (unsigned char c : input) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    char buf[8];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned>(c));
+                    out += buf;
+                } else {
+                    out.push_back(static_cast<char>(c));
+                }
+                break;
+        }
+    }
+    return out;
+}
+
+std::string hrToHex(HRESULT hr) {
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "0x%08X", static_cast<unsigned int>(hr));
+    return std::string(buf);
+}
+
+// Minimal dependency-free JSON key extractor for flat NDJSON control objects
+bool extractJsonString(const std::string& json, const std::string& key, std::string& outValue) {
+    const std::string pattern = "\"" + key + "\"";
+    size_t pos = json.find(pattern);
+    while (pos != std::string::npos) {
+        size_t i = pos + pattern.size();
+        while (i < json.size() && std::isspace(static_cast<unsigned char>(json[i]))) ++i;
+        if (i < json.size() && json[i] == ':') {
+            ++i;
+            while (i < json.size() && std::isspace(static_cast<unsigned char>(json[i]))) ++i;
+            if (i < json.size() && json[i] == '"') {
+                ++i;
+                std::string val;
+                while (i < json.size()) {
+                    char ch = json[i++];
+                    if (ch == '\\' && i < json.size()) {
+                        char esc = json[i++];
+                        switch (esc) {
+                            case '"': val.push_back('"'); break;
+                            case '\\': val.push_back('\\'); break;
+                            case '/': val.push_back('/'); break;
+                            case 'n': val.push_back('\n'); break;
+                            case 'r': val.push_back('\r'); break;
+                            case 't': val.push_back('\t'); break;
+                            default: val.push_back(esc); break;
+                        }
+                    } else if (ch == '"') {
+                        outValue = val;
+                        return true;
+                    } else {
+                        val.push_back(ch);
+                    }
+                }
+                return false;
+            }
+            // Also allow bare numeric displayId values converted to string
+            if (i < json.size() && (std::isdigit(static_cast<unsigned char>(json[i])) || json[i] == '-')) {
+                size_t start = i;
+                if (json[i] == '-') ++i;
+                while (i < json.size() && std::isdigit(static_cast<unsigned char>(json[i]))) ++i;
+                outValue = json.substr(start, i - start);
+                return true;
+            }
+        }
+        pos = json.find(pattern, pos + pattern.size());
+    }
+    return false;
+}
+
+bool extractJsonInt(const std::string& json, const std::string& key, int& outValue) {
+    const std::string pattern = "\"" + key + "\"";
+    size_t pos = json.find(pattern);
+    while (pos != std::string::npos) {
+        size_t i = pos + pattern.size();
+        while (i < json.size() && std::isspace(static_cast<unsigned char>(json[i]))) ++i;
+        if (i < json.size() && json[i] == ':') {
+            ++i;
+            while (i < json.size() && std::isspace(static_cast<unsigned char>(json[i]))) ++i;
+            bool quoted = false;
+            if (i < json.size() && json[i] == '"') {
+                quoted = true;
+                ++i;
+            }
+            if (i < json.size() && (std::isdigit(static_cast<unsigned char>(json[i])) || json[i] == '-')) {
+                char* endPtr = nullptr;
+                long val = std::strtol(json.c_str() + i, &endPtr, 10);
+                if (endPtr && endPtr > json.c_str() + i) {
+                    if (!quoted || (*endPtr == '"')) {
+                        outValue = static_cast<int>(val);
+                        return true;
+                    }
+                }
+            }
+        }
+        pos = json.find(pattern, pos + pattern.size());
+    }
+    return false;
+}
+
+// MARK: - Thread-Safe Stderr NDJSON & Stdout MFV1 Writer
+
+std::mutex g_stderrMutex;
+std::mutex g_stdoutMutex;
+std::atomic<bool> g_stopRequested{false};
+
+void emitStderrLine(const std::string& jsonLine) {
+    std::lock_guard<std::mutex> lk(g_stderrMutex);
+    std::fwrite(jsonLine.data(), 1, jsonLine.size(), stderr);
+    std::fputc('\n', stderr);
+    std::fflush(stderr);
+}
+
+void emitError(const std::string& message) {
+    emitStderrLine("{\"event\":\"error\",\"message\":\"" + jsonEscape(message) + "\"}");
+}
+
+void emitStatusEvent(
+    const char* eventName,
+    const std::string& encoderName,
+    const CaptureConfig& cfg,
+    const std::string& resolvedDisplayId
+) {
+    std::ostringstream oss;
+    oss << "{\"event\":\"" << eventName
+        << "\",\"encoder\":\"" << jsonEscape(encoderName)
+        << "\",\"codec\":\"" << codecToString(cfg.codec)
+        << "\",\"width\":" << cfg.width
+        << ",\"height\":" << cfg.height
+        << ",\"fps\":" << cfg.fps
+        << ",\"kbps\":" << cfg.kbps
+        << ",\"displayId\":\"" << jsonEscape(resolvedDisplayId) << "\"}";
+    emitStderrLine(oss.str());
+}
+
+bool writeStdoutAll(const uint8_t* data, size_t len) {
+    size_t offset = 0;
+    while (offset < len) {
+        size_t written = std::fwrite(data + offset, 1, len - offset, stdout);
+        if (written == 0) {
+            return false;
+        }
+        offset += written;
+    }
+    return std::fflush(stdout) == 0;
+}
+
+class MFV1Writer {
+public:
+    MFV1Writer() : startTime_(std::chrono::steady_clock::now()) {}
+
+    bool writeFrame(
+        bool isKeyFrame,
+        VideoCodec codec,
+        uint16_t width,
+        uint16_t height,
+        uint16_t encodeMsX10,
+        const uint8_t* payload,
+        size_t payloadLen
+    ) {
+        if (!payload || payloadLen == 0 || payloadLen > kMaxPayloadBytes) {
+            return true;
+        }
+
+        auto now = std::chrono::steady_clock::now();
+        uint64_t relUs = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(now - startTime_).count()
+        );
+        uint32_t tsUs = static_cast<uint32_t>(relUs & 0xFFFFFFFFull);
+        uint8_t flags = static_cast<uint8_t>((isKeyFrame ? 0x01u : 0x00u) | 0x04u);
+
+        std::lock_guard<std::mutex> lk(g_stdoutMutex);
+        if (pipeBroken_) return false;
+
+        uint32_t fid = nextFrameId_++;
+        if (nextFrameId_ == 0) nextFrameId_ = 1;
+
+        uint8_t header[kHeaderSize];
+        header[0] = 0x4D; // 'M'
+        header[1] = 0x46; // 'F'
+        header[2] = 0x56; // 'V'
+        header[3] = 0x31; // '1'
+        header[4] = flags;
+        header[5] = static_cast<uint8_t>(codec);
+        header[6] = static_cast<uint8_t>((width >> 8) & 0xFF);
+        header[7] = static_cast<uint8_t>(width & 0xFF);
+        header[8] = static_cast<uint8_t>((height >> 8) & 0xFF);
+        header[9] = static_cast<uint8_t>(height & 0xFF);
+        header[10] = static_cast<uint8_t>((fid >> 24) & 0xFF);
+        header[11] = static_cast<uint8_t>((fid >> 16) & 0xFF);
+        header[12] = static_cast<uint8_t>((fid >> 8) & 0xFF);
+        header[13] = static_cast<uint8_t>(fid & 0xFF);
+        header[14] = static_cast<uint8_t>((tsUs >> 24) & 0xFF);
+        header[15] = static_cast<uint8_t>((tsUs >> 16) & 0xFF);
+        header[16] = static_cast<uint8_t>((tsUs >> 8) & 0xFF);
+        header[17] = static_cast<uint8_t>(tsUs & 0xFF);
+        header[18] = static_cast<uint8_t>((encodeMsX10 >> 8) & 0xFF);
+        header[19] = static_cast<uint8_t>(encodeMsX10 & 0xFF);
+        uint32_t uLen = static_cast<uint32_t>(payloadLen);
+        header[20] = static_cast<uint8_t>((uLen >> 24) & 0xFF);
+        header[21] = static_cast<uint8_t>((uLen >> 16) & 0xFF);
+        header[22] = static_cast<uint8_t>((uLen >> 8) & 0xFF);
+        header[23] = static_cast<uint8_t>(uLen & 0xFF);
+
+        packetBuf_.clear();
+        packetBuf_.reserve(kHeaderSize + payloadLen);
+        packetBuf_.insert(packetBuf_.end(), header, header + kHeaderSize);
+        packetBuf_.insert(packetBuf_.end(), payload, payload + payloadLen);
+
+        if (!writeStdoutAll(packetBuf_.data(), packetBuf_.size())) {
+            pipeBroken_ = true;
+            g_stopRequested.store(true);
+            return false;
+        }
+        return true;
+    }
+
+private:
+    std::chrono::steady_clock::time_point startTime_;
+    uint32_t nextFrameId_ = 1;
+    bool pipeBroken_ = false;
+    std::vector<uint8_t> packetBuf_;
+};
+
+// MARK: - Control State (Updated by Stdin Thread)
+
+struct ControlState {
+    std::mutex mutex;
+    bool bitrateDirty = false;
+    uint32_t targetKbps = 4000;
+    bool keyframeRequested = true;
+    bool reconfigurePending = false;
+    PendingReconfigure pendingReconf;
+};
+
+// MARK: - Annex-B Normalizer & Parameter Set Cache
+
+class AnnexBProcessor {
+public:
+    void reset() {
+        cachedVps_.clear();
+        cachedSps_.clear();
+        cachedPps_.clear();
+    }
+
+    void ingestSequenceHeader(VideoCodec codec, const uint8_t* data, size_t len) {
+        if (!data || len < 4) return;
+        std::vector<uint8_t> dummy;
+        bool dummyKey = false;
+        process(codec, data, len, false, dummy, dummyKey);
+    }
+
+    void process(
+        VideoCodec codec,
+        const uint8_t* data,
+        size_t len,
+        bool hintKeyFrame,
+        std::vector<uint8_t>& outAnnexB,
+        bool& outIsKeyFrame
+    ) {
+        outAnnexB.clear();
+        outIsKeyFrame = hintKeyFrame;
+        if (!data || len == 0) return;
+
+        struct NalSlice {
+            const uint8_t* ptr;
+            size_t len;
+        };
+        std::vector<NalSlice> nalus;
+
+        // Parse 3-byte (00 00 01) or 4-byte (00 00 00 01) Annex-B start codes
+        size_t pos = 0;
+        auto findStartCode = [&](size_t from, size_t& scPos, size_t& scLen) -> bool {
+            for (size_t i = from; i + 2 < len; ++i) {
+                if (data[i] == 0x00 && data[i + 1] == 0x00) {
+                    if (data[i + 2] == 0x01) {
+                        scPos = i;
+                        scLen = 3;
+                        return true;
+                    }
+                    if (i + 3 < len && data[i + 2] == 0x00 && data[i + 3] == 0x01) {
+                        scPos = i;
+                        scLen = 4;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+
+        size_t scPos = 0, scLen = 0;
+        if (findStartCode(0, scPos, scLen)) {
+            pos = scPos + scLen;
+            while (pos < len) {
+                size_t nextPos = 0, nextLen = 0;
+                if (findStartCode(pos, nextPos, nextLen)) {
+                    if (nextPos > pos) {
+                        nalus.push_back({data + pos, nextPos - pos});
+                    }
+                    pos = nextPos + nextLen;
+                } else {
+                    if (len > pos) {
+                        nalus.push_back({data + pos, len - pos});
+                    }
+                    break;
+                }
+            }
+        } else {
+            // Fallback: treat entire buffer as a single raw NALU
+            nalus.push_back({data, len});
+        }
+
+        bool hasVps = false;
+        bool hasSps = false;
+        bool hasPps = false;
+
+        for (const auto& n : nalus) {
+            if (n.len == 0) continue;
+            if (codec == VideoCodec::H264) {
+                uint8_t nalType = n.ptr[0] & 0x1Fu;
+                if (nalType == 7) {
+                    hasSps = true;
+                    cachedSps_.assign(n.ptr, n.ptr + n.len);
+                } else if (nalType == 8) {
+                    hasPps = true;
+                    cachedPps_.assign(n.ptr, n.ptr + n.len);
+                } else if (nalType == 5) {
+                    outIsKeyFrame = true;
+                }
+            } else {
+                uint8_t nalType = (n.ptr[0] >> 1) & 0x3Fu;
+                if (nalType == 32) {
+                    hasVps = true;
+                    cachedVps_.assign(n.ptr, n.ptr + n.len);
+                } else if (nalType == 33) {
+                    hasSps = true;
+                    cachedSps_.assign(n.ptr, n.ptr + n.len);
+                } else if (nalType == 34) {
+                    hasPps = true;
+                    cachedPps_.assign(n.ptr, n.ptr + n.len);
+                } else if (nalType == 19 || nalType == 20 || nalType == 21) {
+                    outIsKeyFrame = true;
+                }
+            }
+        }
+
+        outAnnexB.reserve(len + 128);
+
+        // Ensure every IDR keyframe begins with inline Annex-B parameter sets
+        if (outIsKeyFrame) {
+            if (codec == VideoCodec::HEVC && !hasVps && !cachedVps_.empty()) {
+                outAnnexB.insert(outAnnexB.end(), kStartCode, kStartCode + 4);
+                outAnnexB.insert(outAnnexB.end(), cachedVps_.begin(), cachedVps_.end());
+            }
+            if (!hasSps && !cachedSps_.empty()) {
+                outAnnexB.insert(outAnnexB.end(), kStartCode, kStartCode + 4);
+                outAnnexB.insert(outAnnexB.end(), cachedSps_.begin(), cachedSps_.end());
+            }
+            if (!hasPps && !cachedPps_.empty()) {
+                outAnnexB.insert(outAnnexB.end(), kStartCode, kStartCode + 4);
+                outAnnexB.insert(outAnnexB.end(), cachedPps_.begin(), cachedPps_.end());
+            }
+        }
+
+        for (const auto& n : nalus) {
+            if (n.len == 0) continue;
+            outAnnexB.insert(outAnnexB.end(), kStartCode, kStartCode + 4);
+            outAnnexB.insert(outAnnexB.end(), n.ptr, n.ptr + n.len);
+        }
+    }
+
+private:
+    std::vector<uint8_t> cachedVps_;
+    std::vector<uint8_t> cachedSps_;
+    std::vector<uint8_t> cachedPps_;
+};
+
+// MARK: - MFT Enumeration & Probe
+
+std::string getFriendlyName(IMFActivate* activate, const char* fallback) {
+    if (!activate) return fallback;
+    WCHAR* wideName = nullptr;
+    UINT32 cch = 0;
+    if (SUCCEEDED(activate->GetAllocatedString(MFT_FRIENDLY_NAME_Attribute, &wideName, &cch)) && wideName) {
+        std::string utf8 = wideToUtf8(wideName);
+        CoTaskMemFree(wideName);
+        if (!utf8.empty()) return utf8;
+    }
+    return fallback;
+}
+
+bool findEncoderMftName(const GUID& subtype, UINT32 flags, std::string& outName) {
+    MFT_REGISTER_TYPE_INFO outInfo = {MFMediaType_Video, subtype};
+    IMFActivate** ppActivate = nullptr;
+    UINT32 count = 0;
+    HRESULT hr = MFTEnumEx(
+        MFT_CATEGORY_VIDEO_ENCODER,
+        flags,
+        nullptr,
+        &outInfo,
+        &ppActivate,
+        &count
+    );
+    if (FAILED(hr) || count == 0 || !ppActivate) {
+        if (ppActivate) CoTaskMemFree(ppActivate);
+        return false;
+    }
+    outName = getFriendlyName(ppActivate[0], "");
+    for (UINT32 i = 0; i < count; ++i) {
+        if (ppActivate[i]) ppActivate[i]->Release();
+    }
+    CoTaskMemFree(ppActivate);
+    return true;
+}
+
+int runProbe() {
+    HRESULT hrCom = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    HRESULT hrMf = MFStartup(MF_VERSION);
+    if (FAILED(hrMf)) {
+        std::string errMsg = "MFStartup failed " + hrToHex(hrMf);
+        std::string line = "{\"ok\":false,\"platform\":\"win32\",\"codecs\":[],\"encoder\":\"\",\"reason\":\"" + errMsg + "\",\"error\":\"" + errMsg + "\"}\n";
+        writeStdoutAll(reinterpret_cast<const uint8_t*>(line.data()), line.size());
+        if (SUCCEEDED(hrCom)) CoUninitialize();
+        return 0;
+    }
+
+    std::string encoderName;
+    bool hasH264 = false;
+    bool hasHevc = false;
+
+    if (findEncoderMftName(MFVideoFormat_H264, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, encoderName)) {
+        hasH264 = true;
+        if (encoderName.empty()) encoderName = "Windows H264 HW MFT";
+    } else if (findEncoderMftName(MFVideoFormat_H264, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER, encoderName)) {
+        hasH264 = true;
+        if (encoderName.empty()) encoderName = "Microsoft H264 SW";
+    } else {
+        // Fallback label when OS reports default software pipeline
+        hasH264 = true;
+        encoderName = "Microsoft H264 SW";
+    }
+
+    std::string hevcName;
+    if (findEncoderMftName(MFVideoFormat_HEVC, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, hevcName)) {
+        hasHevc = true;
+    }
+
+    std::ostringstream oss;
+    oss << "{\"ok\":" << (hasH264 ? "true" : "false")
+        << ",\"platform\":\"win32\",\"codecs\":[\"h264\"";
+    if (hasHevc) oss << ",\"hevc\"";
+    oss << "],\"encoder\":\"" << jsonEscape(encoderName) << "\"}\n";
+    std::string out = oss.str();
+    writeStdoutAll(reinterpret_cast<const uint8_t*>(out.data()), out.size());
+
+    MFShutdown();
+    if (SUCCEEDED(hrCom)) CoUninitialize();
+    return 0;
+}
+
+// MARK: - Display Discovery & DXGI Desktop Duplication + D3D11 VideoProcessor
+
+struct OutputCandidate {
+    UINT globalIndex = 0;
+    ComPtr<IDXGIAdapter1> adapter;
+    ComPtr<IDXGIOutput> output;
+    DXGI_OUTPUT_DESC desc = {};
+};
+
+std::vector<OutputCandidate> enumerateAttachedOutputs() {
+    std::vector<OutputCandidate> result;
+    ComPtr<IDXGIFactory1> factory;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf())))) {
+        return result;
+    }
+
+    UINT globalIdx = 0;
+    for (UINT a = 0;; ++a) {
+        ComPtr<IDXGIAdapter1> adapter;
+        if (factory->EnumAdapters1(a, adapter.GetAddressOf()) == DXGI_ERROR_NOT_FOUND) break;
+        for (UINT o = 0;; ++o) {
+            ComPtr<IDXGIOutput> output;
+            if (adapter->EnumOutputs(o, output.GetAddressOf()) == DXGI_ERROR_NOT_FOUND) break;
+            DXGI_OUTPUT_DESC desc = {};
+            if (SUCCEEDED(output->GetDesc(&desc)) && desc.AttachedToDesktop) {
+                OutputCandidate cand;
+                cand.globalIndex = globalIdx++;
+                cand.adapter = adapter;
+                cand.output = output;
+                cand.desc = desc;
+                result.push_back(std::move(cand));
+            }
+        }
+    }
+    return result;
+}
+
+size_t selectDisplayIndex(
+    const std::vector<OutputCandidate>& candidates,
+    const std::string& displayId,
+    bool hasCoords = false,
+    int32_t coordX = 0,
+    int32_t coordY = 0
+) {
+    if (candidates.empty()) return 0;
+
+    auto findPrimary = [&]() -> size_t {
+        for (size_t i = 0; i < candidates.size(); ++i) {
+            const RECT& r = candidates[i].desc.DesktopCoordinates;
+            if (r.left <= 0 && r.right > 0 && r.top <= 0 && r.bottom > 0) {
+                return i;
+            }
+        }
+        return 0;
+    };
+
+    auto findByCoords = [&](LONG x, LONG y, size_t& outIdx) -> bool {
+        for (size_t i = 0; i < candidates.size(); ++i) {
+            const RECT& r = candidates[i].desc.DesktopCoordinates;
+            if (r.left == x && r.top == y) {
+                outIdx = i;
+                return true;
+            }
+        }
+        for (size_t i = 0; i < candidates.size(); ++i) {
+            const RECT& r = candidates[i].desc.DesktopCoordinates;
+            if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) {
+                outIdx = i;
+                return true;
+            }
+        }
+        return false;
+    };
+
+    if (displayId.empty() || displayId == "primary") {
+        if (hasCoords) {
+            size_t matched = 0;
+            if (findByCoords(static_cast<LONG>(coordX), static_cast<LONG>(coordY), matched)) return matched;
+        }
+        return findPrimary();
+    }
+
+    // Coordinate matching: "x,y" or "x:y" or "x,y,w,h"
+    size_t sep = displayId.find_first_of(",:");
+    if (sep != std::string::npos) {
+        LONG x = std::strtol(displayId.c_str(), nullptr, 10);
+        LONG y = std::strtol(displayId.c_str() + sep + 1, nullptr, 10);
+        size_t matched = 0;
+        if (findByCoords(x, y, matched)) return matched;
+    }
+
+    // DeviceName matching (e.g. "\\.\DISPLAY1")
+    for (size_t i = 0; i < candidates.size(); ++i) {
+        std::string devName = wideToUtf8(candidates[i].desc.DeviceName);
+        if (_stricmp(devName.c_str(), displayId.c_str()) == 0) {
+            return i;
+        }
+    }
+
+    // Numeric 0-based index matching
+    char* endPtr = nullptr;
+    long idx = std::strtol(displayId.c_str(), &endPtr, 10);
+    if (endPtr && *endPtr == '\0' && idx >= 0 && static_cast<size_t>(idx) < candidates.size()) {
+        return static_cast<size_t>(idx);
+    }
+
+    // Fallback: match explicit (x, y) coordinates (e.g. when Electron passes hashed display.id alongside x/y)
+    if (hasCoords) {
+        size_t matched = 0;
+        if (findByCoords(static_cast<LONG>(coordX), static_cast<LONG>(coordY), matched)) return matched;
+    }
+
+    return findPrimary();
+}
+
+// MARK: - Media Foundation H.264 / HEVC Encoder (Hardware Async + Software Sync)
+
+class MFVideoEncoder {
+public:
+    ~MFVideoEncoder() { shutdown(); }
+
+    const std::string& encoderName() const { return encoderName_; }
+    bool usesDxgiSurfaces() const { return useDxgiInput_; }
+
+    HRESULT initialize(ID3D11Device* d3dDevice, const CaptureConfig& cfg) {
+        shutdown();
+        config_ = cfg;
+        annexB_.reset();
+        submitTimesNs_.clear();
+        pendingNeedInput_ = 0;
+
+        const GUID outSubtype = (cfg.codec == VideoCodec::HEVC) ? MFVideoFormat_HEVC : MFVideoFormat_H264;
+        HRESULT hr = createMftForCodec(outSubtype, d3dDevice);
+        if (FAILED(hr) && cfg.codec == VideoCodec::HEVC) {
+            // Fall back cleanly to H.264 if HEVC encoder cannot be initialized
+            config_.codec = VideoCodec::H264;
+            hr = createMftForCodec(MFVideoFormat_H264, d3dDevice);
+        }
+        if (FAILED(hr)) return hr;
+
+        // Apply low-latency & bitrate properties before and after media type setup
+        applyCodecApiSettings(cfg.kbps, cfg.fps);
+
+        hr = configureMediaTypes();
+        if (FAILED(hr)) {
+            shutdown();
+            return hr;
+        }
+
+        applyCodecApiSettings(cfg.kbps, cfg.fps);
+        readSequenceHeaderFromOutputType();
+
+        hr = mft_->GetOutputStreamInfo(outStreamId_, &outStreamInfo_);
+        if (FAILED(hr)) {
+            shutdown();
+            return hr;
+        }
+
+        hr = mft_->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
+        if (FAILED(hr) && hr != E_NOTIMPL) {
+            shutdown();
+            return hr;
+        }
+        hr = mft_->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
+        if (FAILED(hr) && hr != E_NOTIMPL) {
+            shutdown();
+            return hr;
+        }
+
+        return S_OK;
+    }
+
+    void updateBitrate(uint32_t kbps) {
+        config_.kbps = std::max(400u, std::min(25000u, kbps));
+        if (!codecApi_) return;
+
+        VARIANT vMean = {};
+        vMean.vt = VT_UI4;
+        vMean.ulVal = config_.kbps * 1000u;
+        codecApi_->SetValue(&CODECAPI_AVEncCommonMeanBitRate, &vMean);
+
+        VARIANT vMax = {};
+        vMax.vt = VT_UI4;
+        vMax.ulVal = static_cast<ULONG>(config_.kbps * 1250u); // 1.25x peak ceiling
+        codecApi_->SetValue(&CODECAPI_AVEncCommonMaxBitRate, &vMax);
+    }
+
+    void forceKeyframe() {
+        if (!codecApi_) return;
+        VARIANT vKey = {};
+        vKey.vt = VT_UI4;
+        vKey.ulVal = 1;
+        codecApi_->SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &vKey);
+    }
+
+    HRESULT encodeSample(IMFSample* inputSample, bool requestKeyframe, MFV1Writer& writer) {
+        if (!mft_ || !inputSample) return E_UNEXPECTED;
+
+        if (isAsync_) {
+            // Ensure MFT is ready to accept input; handle any pending outputs while waiting
+            while (pendingNeedInput_ == 0) {
+                if (g_stopRequested.load()) return S_OK;
+                HRESULT hrEvt = pumpSingleAsyncEvent(false, writer);
+                if (FAILED(hrEvt)) return hrEvt;
+            }
+        }
+
+        if (requestKeyframe) {
+            forceKeyframe();
+        }
+
+        uint64_t submitNs = nowNanoseconds();
+        submitTimesNs_.push_back(submitNs);
+        if (submitTimesNs_.size() > 32) {
+            submitTimesNs_.pop_front();
+        }
+
+        HRESULT hr = mft_->ProcessInput(inStreamId_, inputSample, 0);
+        if (FAILED(hr)) {
+            if (!submitTimesNs_.empty()) submitTimesNs_.pop_back();
+            return hr;
+        }
+
+        if (isAsync_) {
+            if (pendingNeedInput_ > 0) --pendingNeedInput_;
+            // Wait until either encoded output arrives or MFT requests another input (pipelined startup)
+            bool gotOutput = false;
+            while (!gotOutput && pendingNeedInput_ == 0 && !g_stopRequested.load()) {
+                HRESULT hrEvt = pumpSingleAsyncEvent(false, writer, &gotOutput);
+                if (FAILED(hrEvt)) return hrEvt;
+            }
+            // Drain any remaining ready events without blocking
+            drainAsyncEventsNoWait(writer);
+            return S_OK;
+        }
+
+        return drainSyncOutput(writer);
+    }
+
+    void drainAsyncEventsNoWait(MFV1Writer& writer) {
+        if (!isAsync_ || !eventGen_) return;
+        while (!g_stopRequested.load()) {
+            HRESULT hr = pumpSingleAsyncEvent(true, writer);
+            if (hr == MF_E_NO_EVENTS_AVAILABLE || FAILED(hr)) break;
+        }
+    }
+
+    void shutdown() {
+        if (mft_) {
+            mft_->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
+            mft_->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+        }
+        eventGen_.Reset();
+        codecApi_.Reset();
+        mft_.Reset();
+        dxgiManager_.Reset();
+        isAsync_ = false;
+        useDxgiInput_ = false;
+        pendingNeedInput_ = 0;
+        submitTimesNs_.clear();
+    }
+
+private:
+    static uint64_t nowNanoseconds() {
+        return static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()
+            ).count()
+        );
+    }
+
+    HRESULT createMftForCodec(const GUID& outSubtype, ID3D11Device* d3dDevice) {
+        // 1) Prefer hardware MFT (NVENC / Intel QSV / AMD AMF)
+        if (SUCCEEDED(activateFirstMatchingMft(outSubtype, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, d3dDevice, true))) {
+            return S_OK;
+        }
+        // 2) Clean fallback to software MFT (Microsoft H264 Video Encoder MFT)
+        return activateFirstMatchingMft(outSubtype, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER, d3dDevice, false);
+    }
+
+    HRESULT activateFirstMatchingMft(const GUID& outSubtype, UINT32 flags, ID3D11Device* d3dDevice, bool preferHardware) {
+        MFT_REGISTER_TYPE_INFO outInfo = {MFMediaType_Video, outSubtype};
+        IMFActivate** ppActivate = nullptr;
+        UINT32 count = 0;
+        HRESULT hr = MFTEnumEx(
+            MFT_CATEGORY_VIDEO_ENCODER,
+            flags,
+            nullptr,
+            &outInfo,
+            &ppActivate,
+            &count
+        );
+        if (FAILED(hr) || count == 0 || !ppActivate) {
+            if (ppActivate) CoTaskMemFree(ppActivate);
+            return E_FAIL;
+        }
+
+        HRESULT lastHr = E_FAIL;
+        for (UINT32 i = 0; i < count; ++i) {
+            ComPtr<IMFTransform> candidate;
+            lastHr = ppActivate[i]->ActivateObject(IID_PPV_ARGS(candidate.GetAddressOf()));
+            if (FAILED(lastHr) || !candidate) continue;
+
+            std::string friendly = getFriendlyName(
+                ppActivate[i],
+                preferHardware ? "Windows Hardware Encoder MFT" : "Microsoft H264 SW"
+            );
+
+            ComPtr<IMFAttributes> attrs;
+            bool isAsync = false;
+            if (SUCCEEDED(candidate->GetAttributes(attrs.GetAddressOf())) && attrs) {
+                UINT32 asyncFlag = 0;
+                if (SUCCEEDED(attrs->GetUINT32(MF_TRANSFORM_ASYNC, &asyncFlag)) && asyncFlag != 0) {
+                    isAsync = true;
+                    HRESULT hrUnlock = attrs->SetUINT32(MF_TRANSFORM_ASYNC_UNLOCK, TRUE);
+                    if (FAILED(hrUnlock)) {
+                        candidate.Reset();
+                        continue;
+                    }
+                }
+            }
+
+            ComPtr<IMFMediaEventGenerator> eventGen;
+            if (isAsync) {
+                if (FAILED(candidate.As(&eventGen))) {
+                    candidate.Reset();
+                    continue;
+                }
+            }
+
+            // Query stream IDs (E_NOTIMPL means 0 / 0 per MF specification)
+            DWORD inId = 0, outId = 0;
+            HRESULT hrStreams = candidate->GetStreamIDs(1, &inId, 1, &outId);
+            if (hrStreams == E_NOTIMPL) {
+                inId = 0;
+                outId = 0;
+            } else if (FAILED(hrStreams)) {
+                candidate.Reset();
+                continue;
+            }
+
+            // Bind IMFDXGIDeviceManager when D3D11 device is available
+            ComPtr<IMFDXGIDeviceManager> dxgiMgr;
+            bool dxgiBound = false;
+            if (d3dDevice) {
+                UINT resetToken = 0;
+                if (SUCCEEDED(MFCreateDXGIDeviceManager(&resetToken, dxgiMgr.GetAddressOf())) &&
+                    SUCCEEDED(dxgiMgr->ResetDevice(d3dDevice, resetToken))) {
+                    HRESULT hrD3D = candidate->ProcessMessage(
+                        MFT_MESSAGE_SET_D3D_MANAGER,
+                        reinterpret_cast<ULONG_PTR>(dxgiMgr.Get())
+                    );
+                    if (SUCCEEDED(hrD3D)) {
+                        dxgiBound = true;
+                    } else {
+                        dxgiMgr.Reset();
+                    }
+                }
+            }
+
+            mft_ = candidate;
+            eventGen_ = eventGen;
+            dxgiManager_ = dxgiMgr;
+            mft_.As(&codecApi_);
+            isAsync_ = isAsync;
+            useDxgiInput_ = dxgiBound;
+            inStreamId_ = inId;
+            outStreamId_ = outId;
+            encoderName_ = friendly;
+            lastHr = S_OK;
+            break;
+        }
+
+        for (UINT32 i = 0; i < count; ++i) {
+            if (ppActivate[i]) ppActivate[i]->Release();
+        }
+        CoTaskMemFree(ppActivate);
+        return lastHr;
+    }
+
+    void applyCodecApiSettings(uint32_t kbps, uint32_t fps) {
+        if (!codecApi_) return;
+
+        // Low-latency mode (zero frame buffering delay)
+        VARIANT vLowLat = {};
+        vLowLat.vt = VT_BOOL;
+        vLowLat.boolVal = VARIANT_TRUE;
+        if (FAILED(codecApi_->SetValue(&CODECAPI_AVLowLatencyMode, &vLowLat))) {
+            VARIANT vLowLatU32 = {};
+            vLowLatU32.vt = VT_UI4;
+            vLowLatU32.ulVal = 1;
+            codecApi_->SetValue(&CODECAPI_AVLowLatencyMode, &vLowLatU32);
+        }
+
+        // Zero B-frames for ultra-low latency interactive streaming
+        VARIANT vBFrames = {};
+        vBFrames.vt = VT_UI4;
+        vBFrames.ulVal = 0;
+        codecApi_->SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &vBFrames);
+
+        // Rate control: prefer CBR for predictable TURN/uplink pacing, fallback Quality
+        VARIANT vRc = {};
+        vRc.vt = VT_UI4;
+        vRc.ulVal = eAVEncCommonRateControlMode_CBR;
+        if (FAILED(codecApi_->SetValue(&CODECAPI_AVEncCommonRateControlMode, &vRc))) {
+            vRc.ulVal = eAVEncCommonRateControlMode_Quality;
+            codecApi_->SetValue(&CODECAPI_AVEncCommonRateControlMode, &vRc);
+        }
+
+        // Mean & Max bitrate (peak 1.25x)
+        VARIANT vMean = {};
+        vMean.vt = VT_UI4;
+        vMean.ulVal = kbps * 1000u;
+        codecApi_->SetValue(&CODECAPI_AVEncCommonMeanBitRate, &vMean);
+
+        VARIANT vMax = {};
+        vMax.vt = VT_UI4;
+        vMax.ulVal = static_cast<ULONG>(kbps * 1250u);
+        codecApi_->SetValue(&CODECAPI_AVEncCommonMaxBitRate, &vMax);
+
+        // 3-second GOP interval
+        VARIANT vGop = {};
+        vGop.vt = VT_UI4;
+        vGop.ulVal = fps * 3u;
+        codecApi_->SetValue(&CODECAPI_AVEncMPVGOPSize, &vGop);
+
+        if (config_.codec == VideoCodec::H264) {
+            VARIANT vCabac = {};
+            vCabac.vt = VT_BOOL;
+            vCabac.boolVal = VARIANT_TRUE;
+            codecApi_->SetValue(&CODECAPI_AVEncH264CABACEnable, &vCabac);
+        }
+    }
+
+    HRESULT configureMediaTypes() {
+        // Output media type MUST be set BEFORE input media type for MF video encoders
+        ComPtr<IMFMediaType> outType;
+        HRESULT hr = MFCreateMediaType(outType.GetAddressOf());
+        if (FAILED(hr)) return hr;
+
+        const GUID outSubtype = (config_.codec == VideoCodec::HEVC) ? MFVideoFormat_HEVC : MFVideoFormat_H264;
+        outType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+        outType->SetGUID(MF_MT_SUBTYPE, outSubtype);
+        outType->SetUINT32(MF_MT_AVG_BITRATE, config_.kbps * 1000u);
+        outType->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+        MFSetAttributeSize(outType.Get(), MF_MT_FRAME_SIZE, config_.width, config_.height);
+        MFSetAttributeRatio(outType.Get(), MF_MT_FRAME_RATE, config_.fps, 1);
+        MFSetAttributeRatio(outType.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+        outType->SetUINT32(
+            MF_MT_MPEG2_PROFILE,
+            (config_.codec == VideoCodec::HEVC) ? eAVEncH265VProfile_Main_420_8 : eAVEncH264VProfile_Main
+        );
+
+        hr = mft_->SetOutputType(outStreamId_, outType.Get(), 0);
+        if (FAILED(hr)) {
+            // Retry without explicit profile if driver rejects specific profile enum
+            outType->DeleteItem(MF_MT_MPEG2_PROFILE);
+            hr = mft_->SetOutputType(outStreamId_, outType.Get(), 0);
+            if (FAILED(hr)) return hr;
+        }
+
+        // Input media type: NV12 progressive BT.709 video range
+        ComPtr<IMFMediaType> inType;
+        hr = MFCreateMediaType(inType.GetAddressOf());
+        if (FAILED(hr)) return hr;
+
+        inType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+        inType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
+        inType->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+        MFSetAttributeSize(inType.Get(), MF_MT_FRAME_SIZE, config_.width, config_.height);
+        MFSetAttributeRatio(inType.Get(), MF_MT_FRAME_RATE, config_.fps, 1);
+        MFSetAttributeRatio(inType.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+        inType->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);
+        inType->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
+
+        hr = mft_->SetInputType(inStreamId_, inType.Get(), 0);
+        if (FAILED(hr)) {
+            // Retry with minimal NV12 attributes for strict MFTs
+            inType->DeleteItem(MF_MT_YUV_MATRIX);
+            inType->DeleteItem(MF_MT_VIDEO_NOMINAL_RANGE);
+            hr = mft_->SetInputType(inStreamId_, inType.Get(), 0);
+        }
+        return hr;
+    }
+
+    void readSequenceHeaderFromOutputType() {
+        ComPtr<IMFMediaType> currentOut;
+        if (FAILED(mft_->GetOutputCurrentType(outStreamId_, currentOut.GetAddressOf())) || !currentOut) {
+            return;
+        }
+        UINT32 blobSize = 0;
+        if (SUCCEEDED(currentOut->GetBlobSize(MF_MT_MPEG_SEQUENCE_HEADER, &blobSize)) && blobSize > 0) {
+            std::vector<uint8_t> blob(blobSize);
+            if (SUCCEEDED(currentOut->GetBlob(MF_MT_MPEG_SEQUENCE_HEADER, blob.data(), blobSize, nullptr))) {
+                annexB_.ingestSequenceHeader(config_.codec, blob.data(), blob.size());
+            }
+        }
+    }
+
+    HRESULT handleStreamChange() {
+        ComPtr<IMFMediaType> newOutType;
+        HRESULT hr = mft_->GetOutputAvailableType(outStreamId_, 0, newOutType.GetAddressOf());
+        if (FAILED(hr)) return hr;
+        hr = mft_->SetOutputType(outStreamId_, newOutType.Get(), 0);
+        if (FAILED(hr)) return hr;
+        readSequenceHeaderFromOutputType();
+        return mft_->GetOutputStreamInfo(outStreamId_, &outStreamInfo_);
+    }
+
+    HRESULT pullOneOutputSample(MFV1Writer& writer, bool& produced) {
+        produced = false;
+        const bool mftProvidesSamples =
+            (outStreamInfo_.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES)) != 0;
+
+        ComPtr<IMFSample> callerSample;
+        if (!mftProvidesSamples) {
+            HRESULT hrAlloc = MFCreateSample(callerSample.GetAddressOf());
+            if (FAILED(hrAlloc)) return hrAlloc;
+            DWORD bufSize = std::max<DWORD>(outStreamInfo_.cbSize, 1024u * 1024u);
+            ComPtr<IMFMediaBuffer> buf;
+            hrAlloc = MFCreateMemoryBuffer(bufSize, buf.GetAddressOf());
+            if (FAILED(hrAlloc)) return hrAlloc;
+            callerSample->AddBuffer(buf.Get());
+        }
+
+        MFT_OUTPUT_DATA_BUFFER outData = {};
+        outData.dwStreamID = outStreamId_;
+        outData.pSample = mftProvidesSamples ? nullptr : callerSample.Get();
+        DWORD status = 0;
+
+        HRESULT hr = mft_->ProcessOutput(0, 1, &outData, &status);
+        if (outData.pEvents) {
+            outData.pEvents->Release();
+            outData.pEvents = nullptr;
+        }
+
+        if (hr == MF_E_TRANSFORM_STREAM_CHANGE) {
+            if (mftProvidesSamples && outData.pSample) outData.pSample->Release();
+            return handleStreamChange();
+        }
+        if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT) {
+            if (mftProvidesSamples && outData.pSample) outData.pSample->Release();
+            return hr;
+        }
+        if (FAILED(hr)) {
+            if (mftProvidesSamples && outData.pSample) outData.pSample->Release();
+            return hr;
+        }
+
+        ComPtr<IMFSample> sample;
+        if (mftProvidesSamples) {
+            sample.Attach(outData.pSample);
+        } else {
+            sample = callerSample;
+        }
+        if (!sample) return S_OK;
+
+        produced = true;
+        emitOutputSample(sample.Get(), writer);
+        return S_OK;
+    }
+
+    void emitOutputSample(IMFSample* sample, MFV1Writer& writer) {
+        ComPtr<IMFMediaBuffer> contiguous;
+        if (FAILED(sample->ConvertToContiguousBuffer(contiguous.GetAddressOf())) || !contiguous) {
+            return;
+        }
+
+        BYTE* dataPtr = nullptr;
+        DWORD maxLen = 0;
+        DWORD curLen = 0;
+        if (FAILED(contiguous->Lock(&dataPtr, &maxLen, &curLen))) {
+            return;
+        }
+
+        UINT32 cleanPoint = 0;
+        bool hintKey = SUCCEEDED(sample->GetUINT32(MFSampleExtension_CleanPoint, &cleanPoint)) && cleanPoint != 0;
+
+        bool isKeyFrame = hintKey;
+        if (dataPtr && curLen > 0) {
+            annexB_.process(config_.codec, dataPtr, static_cast<size_t>(curLen), hintKey, annexBBuf_, isKeyFrame);
+        } else {
+            annexBBuf_.clear();
+        }
+        contiguous->Unlock();
+
+        uint16_t encodeMsX10 = 0;
+        if (!submitTimesNs_.empty()) {
+            uint64_t t0 = submitTimesNs_.front();
+            submitTimesNs_.pop_front();
+            uint64_t nowNs = nowNanoseconds();
+            uint64_t elapsedNs = (nowNs >= t0) ? (nowNs - t0) : 0;
+            encodeMsX10 = static_cast<uint16_t>(std::min<uint64_t>(65535ull, elapsedNs / 100000ull));
+        }
+
+        if (!annexBBuf_.empty()) {
+            writer.writeFrame(
+                isKeyFrame,
+                config_.codec,
+                static_cast<uint16_t>(config_.width),
+                static_cast<uint16_t>(config_.height),
+                encodeMsX10,
+                annexBBuf_.data(),
+                annexBBuf_.size()
+            );
+        }
+    }
+
+    HRESULT pumpSingleAsyncEvent(bool noWait, MFV1Writer& writer, bool* outGotOutput = nullptr) {
+        if (!eventGen_) return E_UNEXPECTED;
+        ComPtr<IMFMediaEvent> evt;
+        HRESULT hr = eventGen_->GetEvent(noWait ? MF_EVENT_FLAG_NO_WAIT : 0, evt.GetAddressOf());
+        if (FAILED(hr)) return hr;
+
+        MediaEventType met = MEUnknown;
+        evt->GetType(&met);
+        HRESULT evtStatus = S_OK;
+        evt->GetStatus(&evtStatus);
+        if (FAILED(evtStatus)) return evtStatus;
+
+        if (met == METransformNeedInput) {
+            ++pendingNeedInput_;
+        } else if (met == METransformHaveOutput) {
+            bool produced = false;
+            HRESULT hrOut = pullOneOutputSample(writer, produced);
+            if (FAILED(hrOut) && hrOut != MF_E_TRANSFORM_NEED_MORE_INPUT) {
+                return hrOut;
+            }
+            if (outGotOutput && produced) {
+                *outGotOutput = true;
+            }
+        }
+        return S_OK;
+    }
+
+    HRESULT drainSyncOutput(MFV1Writer& writer) {
+        while (!g_stopRequested.load()) {
+            bool produced = false;
+            HRESULT hr = pullOneOutputSample(writer, produced);
+            if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT) {
+                return S_OK;
+            }
+            if (FAILED(hr)) return hr;
+            if (!produced) return S_OK;
+        }
+        return S_OK;
+    }
+
+    CaptureConfig config_;
+    std::string encoderName_ = "Microsoft H264 SW";
+    ComPtr<IMFTransform> mft_;
+    ComPtr<IMFMediaEventGenerator> eventGen_;
+    ComPtr<ICodecAPI> codecApi_;
+    ComPtr<IMFDXGIDeviceManager> dxgiManager_;
+    MFT_OUTPUT_STREAM_INFO outStreamInfo_ = {};
+    DWORD inStreamId_ = 0;
+    DWORD outStreamId_ = 0;
+    bool isAsync_ = false;
+    bool useDxgiInput_ = false;
+    int pendingNeedInput_ = 0;
+    std::deque<uint64_t> submitTimesNs_;
+    AnnexBProcessor annexB_;
+    std::vector<uint8_t> annexBBuf_;
+};
+
+// MARK: - GPU Capture & Color-Conversion Pipeline
+
+class WindowsCaptureEngine {
+public:
+    WindowsCaptureEngine(CaptureConfig initialCfg, ControlState& control, MFV1Writer& writer)
+        : config_(std::move(initialCfg)), control_(control), writer_(writer) {
+        config_.sanitize();
+    }
+
+    ~WindowsCaptureEngine() { teardownAll(); }
+
+    int run() {
+        HRESULT hr = initPipeline();
+        if (FAILED(hr)) {
+            emitError("Failed to initialize Windows capture pipeline: " + hrToHex(hr));
+            return 1;
+        }
+
+        emitStatusEvent("ready", encoder_.encoderName(), config_, resolvedDisplayId_);
+
+        int64_t sampleTimeHns = 0;
+        const auto startClock = std::chrono::steady_clock::now();
+
+        while (!g_stopRequested.load()) {
+            // 1) Process real-time control commands from stdin thread
+            bool needReconfigure = false;
+            PendingReconfigure reconf;
+            bool needBitrateUpdate = false;
+            uint32_t newKbps = config_.kbps;
+            bool forceKey = false;
+
+            {
+                std::lock_guard<std::mutex> lk(control_.mutex);
+                if (control_.reconfigurePending) {
+                    needReconfigure = true;
+                    reconf = control_.pendingReconf;
+                    control_.reconfigurePending = false;
+                    control_.pendingReconf = {};
+                }
+                if (control_.bitrateDirty) {
+                    needBitrateUpdate = true;
+                    newKbps = control_.targetKbps;
+                    control_.bitrateDirty = false;
+                }
+                if (control_.keyframeRequested) {
+                    forceKey = true;
+                    control_.keyframeRequested = false;
+                }
+            }
+
+            if (needReconfigure) {
+                applyHotReconfigure(reconf);
+                forceKey = true;
+            } else if (needBitrateUpdate) {
+                config_.kbps = std::max(400u, std::min(25000u, newKbps));
+                encoder_.updateBitrate(config_.kbps);
+                emitStatusEvent("reconfigured", encoder_.encoderName(), config_, resolvedDisplayId_);
+            }
+
+            // Drain any asynchronous MFT outputs that completed while waiting
+            encoder_.drainAsyncEventsNoWait(writer_);
+
+            // 2) Ensure DXGI Desktop Duplication is active (handles UAC / lock screen / display switch)
+            if (!duplication_) {
+                if (FAILED(recreateDuplication())) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                    continue;
+                }
+                forceKey = true;
+            }
+
+            // 3) Frame pacing & Desktop Duplication AcquireNextFrame(16)
+            DXGI_OUTDUPL_FRAME_INFO frameInfo = {};
+            ComPtr<IDXGIResource> desktopRes;
+            HRESULT hrAcq = duplication_->AcquireNextFrame(16, &frameInfo, desktopRes.GetAddressOf());
+
+            bool gotNewDesktopFrame = false;
+            if (hrAcq == DXGI_ERROR_ACCESS_LOST || hrAcq == DXGI_ERROR_INVALID_CALL) {
+                duplication_.Reset();
+                std::this_thread::sleep_for(std::chrono::milliseconds(80));
+                continue;
+            } else if (hrAcq == DXGI_ERROR_WAIT_TIMEOUT) {
+                // Static screen: skip encoding unless a keyframe was explicitly requested
+                if (!forceKey || !hasCachedDesktopFrame_) {
+                    continue;
+                }
+            } else if (FAILED(hrAcq)) {
+                duplication_.Reset();
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                continue;
+            } else {
+                // Copy desktop GPU texture immediately and release DXGI frame lock right away
+                const bool desktopUpdated =
+                    (!hasCachedDesktopFrame_) ||
+                    (frameInfo.AccumulatedFrames > 0) ||
+                    (frameInfo.LastPresentTime.QuadPart != 0);
+                if (desktopUpdated) {
+                    ComPtr<ID3D11Texture2D> desktopTex;
+                    if (SUCCEEDED(desktopRes.As(&desktopTex)) && desktopTex) {
+                        D3D11_TEXTURE2D_DESC td = {};
+                        desktopTex->GetDesc(&td);
+                        if (td.Width != srcWidth_ || td.Height != srcHeight_ || !cachedBgraTex_) {
+                            if (FAILED(recreateVideoProcessor(td.Width, td.Height))) {
+                                duplication_->ReleaseFrame();
+                                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                                continue;
+                            }
+                        }
+                        context_->CopyResource(cachedBgraTex_.Get(), desktopTex.Get());
+                        hasCachedDesktopFrame_ = true;
+                        gotNewDesktopFrame = true;
+                    }
+                }
+                duplication_->ReleaseFrame();
+
+                // If DXGI only reported cursor metadata without desktop image update and no keyframe is forced, skip
+                if (!gotNewDesktopFrame && (!forceKey || !hasCachedDesktopFrame_)) {
+                    continue;
+                }
+            }
+
+            // Enforce target FPS ceiling (do not encode faster than requested fps unless forced keyframe)
+            auto now = std::chrono::steady_clock::now();
+            const int64_t minFrameIntervalUs = 1000000ll / static_cast<int64_t>(config_.fps);
+            if (!forceKey && hasEncodedAtLeastOne_) {
+                auto elapsedUs = std::chrono::duration_cast<std::chrono::microseconds>(now - lastEncodeTime_).count();
+                if (elapsedUs < minFrameIntervalUs - 1500) {
+                    continue;
+                }
+            }
+
+            // 4) Hardware GPU BGRA -> NV12 conversion & scaling via ID3D11VideoProcessor
+            const uint32_t poolIdx = nv12RingCursor_ % kNv12PoolSize;
+            ++nv12RingCursor_;
+
+            ComPtr<IMFSample> mfSample;
+            HRESULT hrSample = buildNv12Sample(poolIdx, sampleTimeHns, startClock, now, mfSample);
+            if (FAILED(hrSample) || !mfSample) {
+                continue;
+            }
+
+            // 5) Submit frame to MFT encoder (hardware GPU zero-copy or software fallback)
+            HRESULT hrEnc = encoder_.encodeSample(mfSample.Get(), forceKey, writer_);
+            if (FAILED(hrEnc)) {
+                // Re-initialize encoder once on transient GPU device/encoder error
+                if (SUCCEEDED(encoder_.initialize(device_.Get(), config_))) {
+                    encoder_.encodeSample(mfSample.Get(), true, writer_);
+                }
+            } else {
+                lastEncodeTime_ = now;
+                hasEncodedAtLeastOne_ = true;
+            }
+        }
+
+        teardownAll();
+        return 0;
+    }
+
+private:
+    HRESULT initPipeline() {
+        teardownAll();
+
+        auto candidates = enumerateAttachedOutputs();
+        if (candidates.empty()) {
+            return DXGI_ERROR_NOT_FOUND;
+        }
+        size_t chosenIdx = selectDisplayIndex(candidates, config_.displayId, config_.hasDisplayCoords, config_.displayX, config_.displayY);
+        const auto& chosen = candidates[chosenIdx];
+        resolvedDisplayId_ = std::to_string(chosen.globalIndex);
+        adapter_ = chosen.adapter;
+        output_ = chosen.output;
+
+        const D3D_FEATURE_LEVEL featureLevels[] = {
+            D3D_FEATURE_LEVEL_11_1,
+            D3D_FEATURE_LEVEL_11_0,
+            D3D_FEATURE_LEVEL_10_1,
+        };
+        D3D_FEATURE_LEVEL createdLevel = D3D_FEATURE_LEVEL_11_0;
+        UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
+
+        const UINT numFeatureLevels = static_cast<UINT>(sizeof(featureLevels) / sizeof(featureLevels[0]));
+        HRESULT hr = D3D11CreateDevice(
+            adapter_.Get(),
+            D3D_DRIVER_TYPE_UNKNOWN,
+            nullptr,
+            flags,
+            featureLevels,
+            numFeatureLevels,
+            D3D11_SDK_VERSION,
+            device_.GetAddressOf(),
+            &createdLevel,
+            context_.GetAddressOf()
+        );
+        if (FAILED(hr)) {
+            hr = D3D11CreateDevice(
+                adapter_.Get(),
+                D3D_DRIVER_TYPE_UNKNOWN,
+                nullptr,
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                featureLevels,
+                numFeatureLevels,
+                D3D11_SDK_VERSION,
+                device_.GetAddressOf(),
+                &createdLevel,
+                context_.GetAddressOf()
+            );
+        }
+        if (FAILED(hr)) return hr;
+
+        ComPtr<ID3D11Multithread> mt;
+        if (SUCCEEDED(device_.As(&mt)) && mt) {
+            mt->SetMultithreadProtected(TRUE);
+        }
+
+        const RECT& deskRect = chosen.desc.DesktopCoordinates;
+        UINT deskW = static_cast<UINT>(std::max<LONG>(2, deskRect.right - deskRect.left));
+        UINT deskH = static_cast<UINT>(std::max<LONG>(2, deskRect.bottom - deskRect.top));
+
+        hr = recreateDuplication();
+        if (FAILED(hr)) return hr;
+
+        hr = recreateVideoProcessor(deskW, deskH);
+        if (FAILED(hr)) return hr;
+
+        hr = encoder_.initialize(device_.Get(), config_);
+        if (FAILED(hr)) return hr;
+
+        if (!encoder_.usesDxgiSurfaces()) {
+            hr = createStagingNv12Texture();
+            if (FAILED(hr)) return hr;
+        }
+
+        return S_OK;
+    }
+
+    HRESULT recreateDuplication() {
+        duplication_.Reset();
+        if (!output_ || !device_) {
+            auto candidates = enumerateAttachedOutputs();
+            if (candidates.empty()) return DXGI_ERROR_NOT_FOUND;
+            size_t chosenIdx = selectDisplayIndex(candidates, config_.displayId, config_.hasDisplayCoords, config_.displayX, config_.displayY);
+            output_ = candidates[chosenIdx].output;
+            resolvedDisplayId_ = std::to_string(candidates[chosenIdx].globalIndex);
+        }
+
+        ComPtr<IDXGIOutput1> output1;
+        HRESULT hr = output_.As(&output1);
+        if (FAILED(hr)) return hr;
+        return output1->DuplicateOutput(device_.Get(), duplication_.GetAddressOf());
+    }
+
+    HRESULT recreateVideoProcessor(UINT srcWidth, UINT srcHeight) {
+        const bool preserveCachedBgra = (srcWidth == srcWidth_ && srcHeight == srcHeight_ && cachedBgraTex_ != nullptr);
+        srcWidth_ = srcWidth;
+        srcHeight_ = srcHeight;
+        if (!preserveCachedBgra) {
+            hasCachedDesktopFrame_ = false;
+            cachedBgraTex_.Reset();
+        }
+        vpInputView_.Reset();
+        videoProcessor_.Reset();
+        videoEnum_.Reset();
+        videoContext_.Reset();
+        videoDevice_.Reset();
+        stagingNv12Tex_.Reset();
+        stagingBgraTex_.Reset();
+        for (uint32_t i = 0; i < kNv12PoolSize; ++i) {
+            nv12Pool_[i].Reset();
+            vpOutputViews_[i].Reset();
+        }
+
+        HRESULT hr = S_OK;
+        if (!cachedBgraTex_) {
+            // GPU BGRA copy of acquired DXGI desktop surface
+            D3D11_TEXTURE2D_DESC bgraDesc = {};
+            bgraDesc.Width = srcWidth_;
+            bgraDesc.Height = srcHeight_;
+            bgraDesc.MipLevels = 1;
+            bgraDesc.ArraySize = 1;
+            bgraDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            bgraDesc.SampleDesc.Count = 1;
+            bgraDesc.Usage = D3D11_USAGE_DEFAULT;
+            bgraDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+
+            hr = device_->CreateTexture2D(&bgraDesc, nullptr, cachedBgraTex_.GetAddressOf());
+            if (FAILED(hr)) return hr;
+        }
+
+        // Try hardware ID3D11VideoProcessor (zero-copy GPU BGRA -> NV12 + scaling)
+        useHardwareVideoProcessor_ = false;
+        if (SUCCEEDED(device_.As(&videoDevice_)) && SUCCEEDED(context_.As(&videoContext_))) {
+            D3D11_VIDEO_PROCESSOR_CONTENT_DESC contentDesc = {};
+            contentDesc.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
+            contentDesc.InputFrameRate = {config_.fps, 1};
+            contentDesc.InputWidth = srcWidth_;
+            contentDesc.InputHeight = srcHeight_;
+            contentDesc.OutputFrameRate = {config_.fps, 1};
+            contentDesc.OutputWidth = config_.width;
+            contentDesc.OutputHeight = config_.height;
+            contentDesc.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
+
+            if (SUCCEEDED(videoDevice_->CreateVideoProcessorEnumerator(&contentDesc, videoEnum_.GetAddressOf())) &&
+                SUCCEEDED(videoDevice_->CreateVideoProcessor(videoEnum_.Get(), 0, videoProcessor_.GetAddressOf()))) {
+                videoContext_->VideoProcessorSetStreamAutoProcessingMode(videoProcessor_.Get(), 0, FALSE);
+
+                RECT srcRect = {0, 0, static_cast<LONG>(srcWidth_), static_cast<LONG>(srcHeight_)};
+                RECT dstRect = {0, 0, static_cast<LONG>(config_.width), static_cast<LONG>(config_.height)};
+                videoContext_->VideoProcessorSetStreamSourceRect(videoProcessor_.Get(), 0, TRUE, &srcRect);
+                videoContext_->VideoProcessorSetStreamDestRect(videoProcessor_.Get(), 0, TRUE, &dstRect);
+                videoContext_->VideoProcessorSetOutputTargetRect(videoProcessor_.Get(), TRUE, &dstRect);
+
+                D3D11_VIDEO_PROCESSOR_COLOR_SPACE inCs = {};
+                inCs.Usage = 0;
+                inCs.RGB_Range = 0; // Full 0..255 desktop RGB
+                inCs.YCbCr_Matrix = 1; // BT.709
+                inCs.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255;
+                videoContext_->VideoProcessorSetStreamColorSpace(videoProcessor_.Get(), 0, &inCs);
+
+                D3D11_VIDEO_PROCESSOR_COLOR_SPACE outCs = {};
+                outCs.Usage = 0;
+                outCs.RGB_Range = 0;
+                outCs.YCbCr_Matrix = 1; // BT.709
+                outCs.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
+                videoContext_->VideoProcessorSetOutputColorSpace(videoProcessor_.Get(), &outCs);
+
+                D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC inViewDesc = {};
+                inViewDesc.FourCC = 0;
+                inViewDesc.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+                inViewDesc.Texture2D.MipSlice = 0;
+                inViewDesc.Texture2D.ArraySlice = 0;
+                hr = videoDevice_->CreateVideoProcessorInputView(
+                    cachedBgraTex_.Get(),
+                    videoEnum_.Get(),
+                    &inViewDesc,
+                    vpInputView_.GetAddressOf()
+                );
+
+                if (SUCCEEDED(hr)) {
+                    D3D11_TEXTURE2D_DESC nv12Desc = {};
+                    nv12Desc.Width = config_.width;
+                    nv12Desc.Height = config_.height;
+                    nv12Desc.MipLevels = 1;
+                    nv12Desc.ArraySize = 1;
+                    nv12Desc.Format = DXGI_FORMAT_NV12;
+                    nv12Desc.SampleDesc.Count = 1;
+                    nv12Desc.Usage = D3D11_USAGE_DEFAULT;
+                    nv12Desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+
+                    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC outViewDesc = {};
+                    outViewDesc.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
+                    outViewDesc.Texture2D.MipSlice = 0;
+
+                    bool poolOk = true;
+                    for (uint32_t i = 0; i < kNv12PoolSize; ++i) {
+                        HRESULT hrTex = device_->CreateTexture2D(&nv12Desc, nullptr, nv12Pool_[i].GetAddressOf());
+                        if (FAILED(hrTex)) {
+                            // Some WDDM drivers reject combined SHADER_RESOURCE + RENDER_TARGET on NV12
+                            nv12Desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+                            hrTex = device_->CreateTexture2D(&nv12Desc, nullptr, nv12Pool_[i].GetAddressOf());
+                        }
+                        if (FAILED(hrTex) ||
+                            FAILED(videoDevice_->CreateVideoProcessorOutputView(
+                                nv12Pool_[i].Get(), videoEnum_.Get(), &outViewDesc, vpOutputViews_[i].GetAddressOf()))) {
+                            poolOk = false;
+                            break;
+                        }
+                    }
+                    useHardwareVideoProcessor_ = poolOk;
+                }
+            }
+        }
+
+        if (!useHardwareVideoProcessor_) {
+            // Fallback staging BGRA texture for CPU BT.709 BGRA -> NV12 conversion
+            D3D11_TEXTURE2D_DESC stagingDesc = {};
+            stagingDesc.Width = srcWidth_;
+            stagingDesc.Height = srcHeight_;
+            stagingDesc.MipLevels = 1;
+            stagingDesc.ArraySize = 1;
+            stagingDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            stagingDesc.SampleDesc.Count = 1;
+            stagingDesc.Usage = D3D11_USAGE_STAGING;
+            stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            hr = device_->CreateTexture2D(&stagingDesc, nullptr, stagingBgraTex_.GetAddressOf());
+            if (FAILED(hr)) return hr;
+        } else if (!encoder_.usesDxgiSurfaces()) {
+            hr = createStagingNv12Texture();
+            if (FAILED(hr)) return hr;
+        }
+
+        return S_OK;
+    }
+
+    HRESULT createStagingNv12Texture() {
+        if (!useHardwareVideoProcessor_) return S_OK;
+        stagingNv12Tex_.Reset();
+        D3D11_TEXTURE2D_DESC stDesc = {};
+        stDesc.Width = config_.width;
+        stDesc.Height = config_.height;
+        stDesc.MipLevels = 1;
+        stDesc.ArraySize = 1;
+        stDesc.Format = DXGI_FORMAT_NV12;
+        stDesc.SampleDesc.Count = 1;
+        stDesc.Usage = D3D11_USAGE_STAGING;
+        stDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        return device_->CreateTexture2D(&stDesc, nullptr, stagingNv12Tex_.GetAddressOf());
+    }
+
+    HRESULT buildNv12Sample(
+        uint32_t poolIdx,
+        int64_t& sampleTimeHns,
+        const std::chrono::steady_clock::time_point& startClock,
+        const std::chrono::steady_clock::time_point& now,
+        ComPtr<IMFSample>& outSample
+    ) {
+        ComPtr<IMFSample> sample;
+        HRESULT hr = MFCreateSample(sample.GetAddressOf());
+        if (FAILED(hr)) return hr;
+
+        const int64_t durationHns = 10000000ll / static_cast<int64_t>(config_.fps);
+        int64_t relHns = std::chrono::duration_cast<std::chrono::nanoseconds>(now - startClock).count() / 100ll;
+        if (relHns <= sampleTimeHns) {
+            relHns = sampleTimeHns + durationHns;
+        }
+        sampleTimeHns = relHns;
+        sample->SetSampleTime(sampleTimeHns);
+        sample->SetSampleDuration(durationHns);
+
+        if (useHardwareVideoProcessor_) {
+            D3D11_VIDEO_PROCESSOR_STREAM stream = {};
+            stream.Enable = TRUE;
+            stream.OutputIndex = 0;
+            stream.InputFrameOrField = 0;
+            stream.pInputSurface = vpInputView_.Get();
+
+            hr = videoContext_->VideoProcessorBlt(
+                videoProcessor_.Get(),
+                vpOutputViews_[poolIdx].Get(),
+                0,
+                1,
+                &stream
+            );
+            if (FAILED(hr)) return hr;
+
+            if (encoder_.usesDxgiSurfaces()) {
+                // Zero-copy GPU path: wrap NV12 ID3D11Texture2D directly as DXGI MediaBuffer
+                ComPtr<IMFMediaBuffer> dxgiBuf;
+                hr = MFCreateDXGISurfaceBuffer(
+                    __uuidof(ID3D11Texture2D),
+                    nv12Pool_[poolIdx].Get(),
+                    0,
+                    FALSE,
+                    dxgiBuf.GetAddressOf()
+                );
+                if (FAILED(hr)) return hr;
+
+                // Explicitly set buffer length via IMF2DBuffer (required by Intel QSV / AMD AMF)
+                DWORD contiguousLen = config_.width * config_.height * 3u / 2u;
+                ComPtr<IMF2DBuffer> buf2d;
+                if (SUCCEEDED(dxgiBuf.As(&buf2d)) && buf2d) {
+                    DWORD queried = 0;
+                    if (SUCCEEDED(buf2d->GetContiguousLength(&queried)) && queried > 0) {
+                        contiguousLen = queried;
+                    }
+                }
+                dxgiBuf->SetCurrentLength(contiguousLen);
+                sample->AddBuffer(dxgiBuf.Get());
+                outSample = sample;
+                return S_OK;
+            }
+
+            // Software MFT fallback with GPU VideoProcessor conversion
+            if (!stagingNv12Tex_) {
+                hr = createStagingNv12Texture();
+                if (FAILED(hr)) return hr;
+            }
+            context_->CopyResource(stagingNv12Tex_.Get(), nv12Pool_[poolIdx].Get());
+            D3D11_MAPPED_SUBRESOURCE mapped = {};
+            hr = context_->Map(stagingNv12Tex_.Get(), 0, D3D11_MAP_READ, 0, &mapped);
+            if (FAILED(hr)) return hr;
+
+            const DWORD nv12Bytes = config_.width * config_.height * 3u / 2u;
+            ComPtr<IMFMediaBuffer> memBuf;
+            hr = MFCreateMemoryBuffer(nv12Bytes, memBuf.GetAddressOf());
+            if (SUCCEEDED(hr)) {
+                BYTE* dst = nullptr;
+                if (SUCCEEDED(memBuf->Lock(&dst, nullptr, nullptr))) {
+                    const uint8_t* srcY = static_cast<const uint8_t*>(mapped.pData);
+                    for (uint32_t y = 0; y < config_.height; ++y) {
+                        std::memcpy(dst + y * config_.width, srcY + y * mapped.RowPitch, config_.width);
+                    }
+                    uint8_t* dstUV = dst + config_.width * config_.height;
+                    const uint8_t* srcUV = srcY + config_.height * mapped.RowPitch;
+                    for (uint32_t y = 0; y < config_.height / 2; ++y) {
+                        std::memcpy(dstUV + y * config_.width, srcUV + y * mapped.RowPitch, config_.width);
+                    }
+                    memBuf->Unlock();
+                    memBuf->SetCurrentLength(nv12Bytes);
+                    sample->AddBuffer(memBuf.Get());
+                }
+            }
+            context_->Unmap(stagingNv12Tex_.Get(), 0);
+            if (FAILED(hr)) return hr;
+            outSample = sample;
+            return S_OK;
+        }
+
+        // Pure CPU BGRA -> NV12 fallback (only if GPU lacks ID3D11VideoProcessor)
+        context_->CopyResource(stagingBgraTex_.Get(), cachedBgraTex_.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        hr = context_->Map(stagingBgraTex_.Get(), 0, D3D11_MAP_READ, 0, &mapped);
+        if (FAILED(hr)) return hr;
+
+        const DWORD nv12Bytes = config_.width * config_.height * 3u / 2u;
+        ComPtr<IMFMediaBuffer> memBuf;
+        hr = MFCreateMemoryBuffer(nv12Bytes, memBuf.GetAddressOf());
+        if (SUCCEEDED(hr)) {
+            BYTE* dst = nullptr;
+            if (SUCCEEDED(memBuf->Lock(&dst, nullptr, nullptr))) {
+                convertBgraToNv12Cpu(
+                    static_cast<const uint8_t*>(mapped.pData),
+                    mapped.RowPitch,
+                    srcWidth_,
+                    srcHeight_,
+                    dst,
+                    config_.width,
+                    config_.height
+                );
+                memBuf->Unlock();
+                memBuf->SetCurrentLength(nv12Bytes);
+                sample->AddBuffer(memBuf.Get());
+            }
+        }
+        context_->Unmap(stagingBgraTex_.Get(), 0);
+        if (FAILED(hr)) return hr;
+        outSample = sample;
+        return S_OK;
+    }
+
+    static void convertBgraToNv12Cpu(
+        const uint8_t* src,
+        uint32_t srcPitch,
+        uint32_t srcW,
+        uint32_t srcH,
+        uint8_t* dst,
+        uint32_t dstW,
+        uint32_t dstH
+    ) {
+        uint8_t* yPlane = dst;
+        uint8_t* uvPlane = dst + dstW * dstH;
+
+        for (uint32_t dy = 0; dy < dstH; ++dy) {
+            uint32_t sy = (dy * srcH) / dstH;
+            const uint8_t* row = src + sy * srcPitch;
+            uint8_t* yRow = yPlane + dy * dstW;
+            uint8_t* uvRow = uvPlane + (dy / 2) * dstW;
+
+            for (uint32_t dx = 0; dx < dstW; ++dx) {
+                uint32_t sx = (dx * srcW) / dstW;
+                const uint8_t* px = row + sx * 4;
+                int b = px[0];
+                int g = px[1];
+                int r = px[2];
+                // BT.709 video range (16..235)
+                int y = ((47 * r + 157 * g + 16 * b + 128) >> 8) + 16;
+                yRow[dx] = static_cast<uint8_t>(std::max(16, std::min(235, y)));
+
+                if ((dy & 1u) == 0 && (dx & 1u) == 0) {
+                    int u = ((-26 * r - 87 * g + 112 * b + 128) >> 8) + 128;
+                    int v = ((112 * r - 102 * g - 10 * b + 128) >> 8) + 128;
+                    uvRow[dx] = static_cast<uint8_t>(std::max(16, std::min(240, u)));
+                    uvRow[dx + 1] = static_cast<uint8_t>(std::max(16, std::min(240, v)));
+                }
+            }
+        }
+    }
+
+    void applyHotReconfigure(const PendingReconfigure& reconf) {
+        CaptureConfig prev = config_;
+        CaptureConfig next = config_;
+        if (reconf.hasDisplayId && !reconf.displayId.empty()) next.displayId = reconf.displayId;
+        if (reconf.hasDisplayCoords) {
+            next.hasDisplayCoords = true;
+            next.displayX = reconf.displayX;
+            next.displayY = reconf.displayY;
+        }
+        if (reconf.hasWidth) next.width = reconf.width;
+        if (reconf.hasHeight) next.height = reconf.height;
+        if (reconf.hasFps) next.fps = reconf.fps;
+        if (reconf.hasKbps) next.kbps = reconf.kbps;
+        if (reconf.hasCodec) next.codec = reconf.codec;
+        next.sanitize();
+
+        const bool coordsChanged =
+            reconf.hasDisplayCoords &&
+            (!prev.hasDisplayCoords || next.displayX != prev.displayX || next.displayY != prev.displayY);
+        const bool displayChanged = (next.displayId != prev.displayId) || coordsChanged;
+        const bool dimsOrCodecOrFpsChanged =
+            (next.width != prev.width) ||
+            (next.height != prev.height) ||
+            (next.codec != prev.codec) ||
+            (next.fps != prev.fps);
+
+        config_ = next;
+
+        if (displayChanged) {
+            HRESULT hr = initPipeline();
+            if (FAILED(hr)) {
+                emitError("Reconfigure display switch failed: " + hrToHex(hr));
+                return;
+            }
+        } else if (dimsOrCodecOrFpsChanged) {
+            HRESULT hr = recreateVideoProcessor(srcWidth_, srcHeight_);
+            if (SUCCEEDED(hr)) {
+                hr = encoder_.initialize(device_.Get(), config_);
+                if (SUCCEEDED(hr) && !encoder_.usesDxgiSurfaces()) {
+                    hr = createStagingNv12Texture();
+                }
+            }
+            if (FAILED(hr)) {
+                emitError("Reconfigure encoder rebuild failed: " + hrToHex(hr));
+                return;
+            }
+        } else if (next.kbps != prev.kbps) {
+            encoder_.updateBitrate(next.kbps);
+        }
+
+        emitStatusEvent("reconfigured", encoder_.encoderName(), config_, resolvedDisplayId_);
+    }
+
+    void teardownAll() {
+        encoder_.shutdown();
+        duplication_.Reset();
+        vpInputView_.Reset();
+        for (uint32_t i = 0; i < kNv12PoolSize; ++i) {
+            vpOutputViews_[i].Reset();
+            nv12Pool_[i].Reset();
+        }
+        stagingNv12Tex_.Reset();
+        stagingBgraTex_.Reset();
+        cachedBgraTex_.Reset();
+        videoProcessor_.Reset();
+        videoEnum_.Reset();
+        videoContext_.Reset();
+        videoDevice_.Reset();
+        context_.Reset();
+        device_.Reset();
+        output_.Reset();
+        adapter_.Reset();
+        hasCachedDesktopFrame_ = false;
+    }
+
+    CaptureConfig config_;
+    ControlState& control_;
+    MFV1Writer& writer_;
+    MFVideoEncoder encoder_;
+
+    std::string resolvedDisplayId_ = "0";
+    UINT srcWidth_ = 1920;
+    UINT srcHeight_ = 1080;
+    bool useHardwareVideoProcessor_ = false;
+    bool hasCachedDesktopFrame_ = false;
+    bool hasEncodedAtLeastOne_ = false;
+    uint32_t nv12RingCursor_ = 0;
+    std::chrono::steady_clock::time_point lastEncodeTime_{};
+
+    ComPtr<IDXGIAdapter1> adapter_;
+    ComPtr<IDXGIOutput> output_;
+    ComPtr<ID3D11Device> device_;
+    ComPtr<ID3D11DeviceContext> context_;
+    ComPtr<IDXGIOutputDuplication> duplication_;
+
+    ComPtr<ID3D11VideoDevice> videoDevice_;
+    ComPtr<ID3D11VideoContext> videoContext_;
+    ComPtr<ID3D11VideoProcessorEnumerator> videoEnum_;
+    ComPtr<ID3D11VideoProcessor> videoProcessor_;
+    ComPtr<ID3D11Texture2D> cachedBgraTex_;
+    ComPtr<ID3D11VideoProcessorInputView> vpInputView_;
+    ComPtr<ID3D11Texture2D> nv12Pool_[kNv12PoolSize];
+    ComPtr<ID3D11VideoProcessorOutputView> vpOutputViews_[kNv12PoolSize];
+    ComPtr<ID3D11Texture2D> stagingNv12Tex_;
+    ComPtr<ID3D11Texture2D> stagingBgraTex_;
+};
+
+// MARK: - Stdin Control Thread & Console Signal Handler
+
+BOOL WINAPI consoleCtrlHandler(DWORD ctrlType) {
+    switch (ctrlType) {
+        case CTRL_C_EVENT:
+        case CTRL_BREAK_EVENT:
+        case CTRL_CLOSE_EVENT:
+        case CTRL_SHUTDOWN_EVENT:
+            g_stopRequested.store(true);
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
+void stdinControlLoop(ControlState* control) {
+    char buf[8192];
+    while (!g_stopRequested.load()) {
+        if (!std::fgets(buf, sizeof(buf), stdin)) {
+            // Stdin EOF: gracefully terminate capture so no zombie process remains
+            g_stopRequested.store(true);
+            break;
+        }
+        std::string line(buf);
+        while (!line.empty() && (line.back() == '\n' || line.back() == '\r' || line.back() == ' ')) {
+            line.pop_back();
+        }
+        if (line.empty()) continue;
+
+        std::string cmd;
+        if (!extractJsonString(line, "cmd", cmd)) continue;
+        for (char& ch : cmd) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+
+        if (cmd == "stop") {
+            g_stopRequested.store(true);
+            break;
+        } else if (cmd == "keyframe") {
+            std::lock_guard<std::mutex> lk(control->mutex);
+            control->keyframeRequested = true;
+        } else if (cmd == "bitrate") {
+            int kbps = 0;
+            if (extractJsonInt(line, "kbps", kbps) || extractJsonInt(line, "bitrate", kbps)) {
+                std::lock_guard<std::mutex> lk(control->mutex);
+                control->targetKbps = static_cast<uint32_t>(std::max(400, std::min(25000, kbps)));
+                control->bitrateDirty = true;
+            }
+        } else if (cmd == "reconfigure") {
+            PendingReconfigure reconf;
+            std::string strVal;
+            int intVal = 0;
+            if (extractJsonString(line, "displayId", strVal) && !strVal.empty()) {
+                reconf.hasDisplayId = true;
+                reconf.displayId = strVal;
+            }
+            int xVal = 0, yVal = 0;
+            if (extractJsonInt(line, "x", xVal) && extractJsonInt(line, "y", yVal)) {
+                reconf.hasDisplayCoords = true;
+                reconf.displayX = static_cast<int32_t>(xVal);
+                reconf.displayY = static_cast<int32_t>(yVal);
+            }
+            if (extractJsonInt(line, "width", intVal)) {
+                reconf.hasWidth = true;
+                reconf.width = static_cast<uint32_t>(std::max(1, intVal));
+            }
+            if (extractJsonInt(line, "height", intVal)) {
+                reconf.hasHeight = true;
+                reconf.height = static_cast<uint32_t>(std::max(1, intVal));
+            }
+            if (extractJsonInt(line, "fps", intVal)) {
+                reconf.hasFps = true;
+                reconf.fps = static_cast<uint32_t>(std::max(1, intVal));
+            }
+            if (extractJsonInt(line, "kbps", intVal) || extractJsonInt(line, "bitrate", intVal)) {
+                reconf.hasKbps = true;
+                reconf.kbps = static_cast<uint32_t>(std::max(1, intVal));
+            }
+            if (extractJsonString(line, "codec", strVal) && !strVal.empty()) {
+                reconf.hasCodec = true;
+                reconf.codec = parseCodec(strVal);
+            }
+
+            std::lock_guard<std::mutex> lk(control->mutex);
+            control->pendingReconf = reconf;
+            control->reconfigurePending = true;
+        }
+    }
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    // CRITICAL: switch stdout to raw binary mode so 0x0A is never rewritten to 0x0D 0x0A
+    _setmode(_fileno(stdout), _O_BINARY);
+
+    bool isProbe = false;
+    CaptureConfig config;
+
+    for (int i = 1; i < argc; ++i) {
+        std::string arg = argv[i];
+        if (arg == "--probe") {
+            isProbe = true;
+        } else if (arg == "--display-id" && i + 1 < argc) {
+            config.displayId = argv[++i];
+        } else if (arg == "--width" && i + 1 < argc) {
+            config.width = static_cast<uint32_t>(std::max(1, std::atoi(argv[++i])));
+        } else if (arg == "--height" && i + 1 < argc) {
+            config.height = static_cast<uint32_t>(std::max(1, std::atoi(argv[++i])));
+        } else if (arg == "--fps" && i + 1 < argc) {
+            config.fps = static_cast<uint32_t>(std::max(1, std::atoi(argv[++i])));
+        } else if (arg == "--bitrate" && i + 1 < argc) {
+            config.kbps = static_cast<uint32_t>(std::max(1, std::atoi(argv[++i])));
+        } else if (arg == "--codec" && i + 1 < argc) {
+            config.codec = parseCodec(argv[++i]);
+        }
+    }
+
+    if (isProbe) {
+        return runProbe();
+    }
+
+    SetConsoleCtrlHandler(consoleCtrlHandler, TRUE);
+
+    HRESULT hrCom = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(hrCom)) {
+        emitError("CoInitializeEx failed: " + hrToHex(hrCom));
+        return 1;
+    }
+
+    HRESULT hrMf = MFStartup(MF_VERSION);
+    if (FAILED(hrMf)) {
+        emitError("MFStartup failed: " + hrToHex(hrMf));
+        CoUninitialize();
+        return 1;
+    }
+
+    config.sanitize();
+    ControlState control;
+    control.targetKbps = config.kbps;
+    MFV1Writer writer;
+
+    std::thread stdinThread(stdinControlLoop, &control);
+
+    int exitCode = 0;
+    {
+        WindowsCaptureEngine engine(config, control, writer);
+        exitCode = engine.run();
+    }
+
+    g_stopRequested.store(true);
+    MFShutdown();
+    CoUninitialize();
+
+    // Detach stdin reader so process exits immediately on {"cmd":"stop"} even if parent pipe is still open
+    if (stdinThread.joinable()) {
+        stdinThread.detach();
+    }
+    return exitCode;
+}

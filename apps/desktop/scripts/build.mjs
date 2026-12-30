@@ -1,6 +1,7 @@
 // Bundles the main process, preload and daemon into dist/, so the packaged app
 // needs no node_modules. The daemon's Antigravity runner ships next to it.
 import { build } from "esbuild";
+import { spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -222,6 +223,22 @@ if (!alreadyPreinstalled && existsSync(join(pgvSrc, "lib"))) {
   cpSync(pgvSrc, join(embeddedOut, "pgvector"), { recursive: true, dereference: true });
 }
 
+// 原生 GPU 采集与硬件编码二进制 (dist-native -> electron-builder extraResources/native)
+const distNative = join(root, "dist-native");
+const expectedNativeBin =
+  process.platform === "darwin"
+    ? join(distNative, "memento-capture")
+    : process.platform === "win32"
+      ? join(distNative, "memento-capture.exe")
+      : distNative;
+if (!existsSync(expectedNativeBin)) {
+  spawnSync(process.execPath, [join(root, "scripts/build-native-capture.mjs")], {
+    cwd: root,
+    stdio: "inherit",
+  });
+}
+mkdirSync(distNative, { recursive: true });
+
 if (process.env.MEMENTO_BUNDLE_EMBEDDED === "1") {
   const pgCtl = process.platform === "win32" ? "pg_ctl.exe" : "pg_ctl";
   const missing = [];
@@ -235,6 +252,12 @@ if (process.env.MEMENTO_BUNDLE_EMBEDDED === "1") {
     existsSync(join(embeddedOut, "embedded-pg/native/share/postgresql/extension/vector.control")) ||
     existsSync(join(embeddedOut, "embedded-pg/native/share/extension/vector.control"));
   if (!hasVecExt) missing.push("pgvector extension (vector.control)");
+  if (process.platform === "darwin" && !existsSync(join(distNative, "memento-capture"))) {
+    missing.push("dist-native/memento-capture");
+  }
+  if (process.platform === "win32" && !existsSync(join(distNative, "memento-capture.exe"))) {
+    missing.push("dist-native/memento-capture.exe");
+  }
   if (missing.length) {
     throw new Error(`MEMENTO_BUNDLE_EMBEDDED=1 要求完整单机产物，缺失：${missing.join(", ")}`);
   }

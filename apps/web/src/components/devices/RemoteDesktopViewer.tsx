@@ -23,11 +23,13 @@ import {
   type RemoteDesktopCursorShape,
   type RemoteDesktopDeviceStatus,
   type RemoteDesktopDisplayInfo,
+  type RemoteDesktopEncodedVideoFrame,
   type RemoteDesktopFsEntry,
   type RemoteDesktopFsRoot,
   type RemoteDesktopInputMessage,
   type RemoteDesktopModifiers,
   type RemoteDesktopMouseButton,
+  type RemoteDesktopNativeVideoCodec,
   type RemoteDesktopPermissions,
   type RemoteDesktopQuality,
 } from "@memento/core";
@@ -58,6 +60,7 @@ import {
   type RemoteDesktopSendFileOptions,
   type RemoteDesktopTelemetry,
 } from "@/lib/remote-desktop/client";
+import { WebCodecsVideoPipeline } from "@/lib/remote-desktop/webcodecs-player";
 
 export interface RemoteDesktopClientLike {
   connect: () => Promise<void>;
@@ -91,6 +94,15 @@ export interface RemoteDesktopClientLike {
     remotePath: string,
     onProgress?: (progress: RemoteDesktopDownloadProgress) => void,
   ) => RemoteDesktopDownloadHandle;
+  sendNativeVideoAck?: (ack: {
+    frameId: number;
+    renderFps: number;
+    decodeMs: number;
+    queueSize: number;
+    droppedFrames?: number;
+  }) => void;
+  requestNativeVideoFallback?: (reason: string) => void;
+  reportNativeRenderStats?: (stats: { fps: number; width: number; height: number }) => void;
 }
 
 export interface RemoteDesktopViewerProps {
@@ -141,6 +153,10 @@ interface ViewerCopy {
   p2pDirect: string;
   turnRelay: string;
   routePending: string;
+  gpuHwBadge: string;
+  webrtcBadge: string;
+  limitCpu: string;
+  limitBandwidth: string;
   displayLabel: string;
   primaryBadge: string;
   qualityAuto: string;
@@ -299,6 +315,10 @@ const ZH_COPY: ViewerCopy = {
   p2pDirect: "P2P 直连",
   turnRelay: "TURN 中继",
   routePending: "协商中",
+  gpuHwBadge: "GPU硬编",
+  webrtcBadge: "WebRTC",
+  limitCpu: "CPU受限",
+  limitBandwidth: "带宽受限",
   displayLabel: "显示器",
   primaryBadge: "主屏",
   qualityAuto: "智能 (最高 2K)",
@@ -457,6 +477,10 @@ const EN_COPY: ViewerCopy = {
   p2pDirect: "P2P Direct",
   turnRelay: "TURN Relay",
   routePending: "Negotiating",
+  gpuHwBadge: "HW GPU",
+  webrtcBadge: "WebRTC",
+  limitCpu: "CPU Limited",
+  limitBandwidth: "BW Limited",
   displayLabel: "Display",
   primaryBadge: "Primary",
   qualityAuto: "Auto (up to 2K)",
@@ -655,9 +679,61 @@ function formatBitrateMbps(kbps: number | null): string | null {
 function formatBitrateCompact(kbps: number | null): string | null {
   if (kbps === null || !Number.isFinite(kbps) || kbps <= 0) return null;
   if (kbps >= 1000) {
-    return `${(kbps / 1000).toFixed(1)}M`;
+    return `${(kbps / 1000).toFixed(1)}Mbps`;
   }
-  return `${Math.round(kbps)}k`;
+  return `${Math.round(kbps)}kbps`;
+}
+
+function formatEncoderLabel(
+  encoder: string | null | undefined,
+  codec: string | null | undefined,
+): string | null {
+  const cleanCodec = codec?.trim() || null;
+  const raw = encoder?.trim() || "";
+  if (!raw) return cleanCodec;
+
+  const lower = raw.toLowerCase();
+  if (lower === "h264_videotoolbox" || lower === "videotoolbox") {
+    return `VideoToolbox ${cleanCodec || "H.264"}`;
+  }
+  if (lower === "hevc_videotoolbox") {
+    return "VideoToolbox H.265";
+  }
+  if (lower === "h264_nvenc" || lower === "nvenc") {
+    return `NVENC ${cleanCodec || "H.264"}`;
+  }
+  if (lower === "hevc_nvenc") {
+    return "NVENC H.265";
+  }
+  if (lower === "h264_qsv" || lower === "qsv") {
+    return `QuickSync ${cleanCodec || "H.264"}`;
+  }
+  if (lower === "hevc_qsv") {
+    return "QuickSync H.265";
+  }
+  if (lower === "h264_amf" || lower === "amf") {
+    return `AMF ${cleanCodec || "H.264"}`;
+  }
+  if (lower === "h264_mf" || lower === "mf") {
+    return `MediaFoundation ${cleanCodec || "H.264"}`;
+  }
+  if (lower === "libx264") {
+    return "x264 H.264";
+  }
+  if (cleanCodec && !lower.includes(cleanCodec.toLowerCase())) {
+    return `${raw} ${cleanCodec}`;
+  }
+  return raw;
+}
+
+function formatQualityLimitationLabel(
+  reason: string | null | undefined,
+  copy: ViewerCopy,
+): string | null {
+  const normalized = reason?.trim().toLowerCase();
+  if (normalized === "cpu") return copy.limitCpu;
+  if (normalized === "bandwidth") return copy.limitBandwidth;
+  return null;
 }
 
 type ToolbarPopover = "display" | "quality" | "clipboard" | "shortcuts" | "more" | null;
@@ -855,7 +931,16 @@ export function RemoteDesktopViewer({
     width: null,
     height: null,
     dataChannelOpen: false,
+    pipeline: "webrtc",
+    encoder: null,
+    qualityLimitationReason: null,
+    encodeMs: null,
   });
+  const [nativeVideoActive, setNativeVideoActive] = useState(false);
+  const [nativeVideoInfo, setNativeVideoInfo] = useState<{
+    codec?: RemoteDesktopNativeVideoCodec;
+    encoder?: string;
+  } | null>(null);
 
   const [quality, setQuality] = useState<RemoteDesktopQuality>("auto");
   const [codecPreference, setCodecPreferenceState] = useState<RemoteDesktopCodecPreference>(() =>
@@ -916,6 +1001,10 @@ export function RemoteDesktopViewer({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const nativeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const nativeVideoActiveRef = useRef(false);
+  const webCodecsPipelineRef = useRef<WebCodecsVideoPipeline | null>(null);
+  const nativeAckTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const dragRingRef = useRef<HTMLDivElement | null>(null);
   const imeInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1092,14 +1181,34 @@ export function RemoteDesktopViewer({
     };
   }, []);
 
-  // Measure live <video> element layout box & media dimensions for 0px-error virtual cursor placement
+  const getActiveMediaElement = useCallback((): HTMLCanvasElement | HTMLVideoElement | null => {
+    return nativeVideoActiveRef.current ? nativeCanvasRef.current : videoRef.current;
+  }, []);
+
+  const getMediaIntrinsicSize = useCallback(
+    (el: HTMLCanvasElement | HTMLVideoElement | null): { width: number; height: number } => {
+      if (!el) return { width: 0, height: 0 };
+      if (typeof HTMLVideoElement !== "undefined" && el instanceof HTMLVideoElement) {
+        return { width: el.videoWidth || 0, height: el.videoHeight || 0 };
+      }
+      if ("videoWidth" in el && typeof el.videoWidth === "number") {
+        return { width: el.videoWidth || 0, height: el.videoHeight || 0 };
+      }
+      const canvas = el as HTMLCanvasElement;
+      return { width: canvas.width || 0, height: canvas.height || 0 };
+    },
+    [],
+  );
+
+  // Measure live <video> or native <canvas> layout box & media dimensions for 0px-error virtual cursor placement
   const syncVideoMetrics = useCallback(() => {
-    const video = videoRef.current;
-    if (!video) return;
-    const width = video.clientWidth || 0;
-    const height = video.clientHeight || 0;
-    const videoWidth = video.videoWidth || 0;
-    const videoHeight = video.videoHeight || 0;
+    const media = getActiveMediaElement();
+    if (!media) return;
+    const width = media.clientWidth || 0;
+    const height = media.clientHeight || 0;
+    const intrinsic = getMediaIntrinsicSize(media);
+    const videoWidth = intrinsic.width;
+    const videoHeight = intrinsic.height;
     setVideoMetrics((prev) => {
       if (
         prev.width === width &&
@@ -1111,17 +1220,72 @@ export function RemoteDesktopViewer({
       }
       return { width, height, videoWidth, videoHeight };
     });
-  }, []);
+  }, [getActiveMediaElement, getMediaIntrinsicSize]);
 
   useEffect(() => {
+    if (typeof ResizeObserver === "undefined") return;
     const video = videoRef.current;
-    if (!video || typeof ResizeObserver === "undefined") return;
+    const canvas = nativeCanvasRef.current;
+    if (!video && !canvas) return;
     const ro = new ResizeObserver(() => {
       syncVideoMetrics();
     });
-    ro.observe(video);
+    if (video) ro.observe(video);
+    if (canvas) ro.observe(canvas);
     return () => ro.disconnect();
-  }, [connectionState, fitMode, syncVideoMetrics, virtualLandscape]);
+  }, [connectionState, fitMode, nativeVideoActive, syncVideoMetrics, virtualLandscape]);
+
+  const teardownNativePipeline = useCallback(() => {
+    if (nativeAckTimerRef.current !== null) {
+      clearInterval(nativeAckTimerRef.current);
+      nativeAckTimerRef.current = null;
+    }
+    if (webCodecsPipelineRef.current) {
+      webCodecsPipelineRef.current.dispose();
+      webCodecsPipelineRef.current = null;
+    }
+  }, []);
+
+  const startNativePipeline = useCallback(() => {
+    const canvas = nativeCanvasRef.current;
+    if (!canvas) return;
+    teardownNativePipeline();
+    const pipeline = new WebCodecsVideoPipeline({
+      canvas,
+      onRequestKeyframe: () => {
+        clientRef.current?.requestKeyframe?.();
+      },
+      onDimensionsChange: () => {
+        syncVideoMetrics();
+      },
+      onFatalError: (errMsg) => {
+        teardownNativePipeline();
+        nativeVideoActiveRef.current = false;
+        setNativeVideoActive(false);
+        setNativeVideoInfo(null);
+        clientRef.current?.requestNativeVideoFallback?.(errMsg);
+      },
+    });
+    webCodecsPipelineRef.current = pipeline;
+    nativeAckTimerRef.current = setInterval(() => {
+      const activePipeline = webCodecsPipelineRef.current;
+      const activeClient = clientRef.current;
+      if (!activePipeline || !activeClient || !nativeVideoActiveRef.current) return;
+      const metrics = activePipeline.getMetrics();
+      activeClient.sendNativeVideoAck?.({
+        frameId: metrics.lastFrameId,
+        renderFps: metrics.renderFps,
+        decodeMs: metrics.decodeMs,
+        queueSize: metrics.queueSize,
+        droppedFrames: metrics.droppedFrames,
+      });
+      activeClient.reportNativeRenderStats?.({
+        fps: metrics.renderFps,
+        width: metrics.width,
+        height: metrics.height,
+      });
+    }, 500);
+  }, [syncVideoMetrics, teardownNativePipeline]);
 
   const updateZoomPan = useCallback((nextScale: number, nextPan: { x: number; y: number }) => {
     zoomScaleRef.current = nextScale;
@@ -1150,6 +1314,10 @@ export function RemoteDesktopViewer({
 
   const disconnectSession = useCallback(
     async (notifyServer = true) => {
+      teardownNativePipeline();
+      nativeVideoActiveRef.current = false;
+      setNativeVideoActive(false);
+      setNativeVideoInfo(null);
       const active = clientRef.current;
       clientRef.current = null;
       if (active) {
@@ -1177,7 +1345,7 @@ export function RemoteDesktopViewer({
       pendingPasteKeyUpRef.current = null;
       updateZoomPan(1, { x: 0, y: 0 });
     },
-    [attachStreamToVideo, updateZoomPan],
+    [attachStreamToVideo, teardownNativePipeline, updateZoomPan],
   );
 
   const startConnection = useCallback(
@@ -1192,6 +1360,10 @@ export function RemoteDesktopViewer({
         await clientRef.current.disconnect({ notifyServer: true });
         clientRef.current = null;
       }
+      teardownNativePipeline();
+      nativeVideoActiveRef.current = false;
+      setNativeVideoActive(false);
+      setNativeVideoInfo(null);
 
       setConnectionDetail(null);
       setConnectionState("connecting");
@@ -1281,7 +1453,34 @@ export function RemoteDesktopViewer({
           onNotice: (level, message) => {
             showToast(level, message);
           },
+          onNativeVideoState: (state) => {
+            if (state.active) {
+              nativeVideoActiveRef.current = true;
+              setNativeVideoActive(true);
+              setNativeVideoInfo({
+                ...(state.codec ? { codec: state.codec } : {}),
+                ...(state.encoder ? { encoder: state.encoder } : {}),
+              });
+              if (!webCodecsPipelineRef.current) {
+                startNativePipeline();
+              }
+              syncVideoMetrics();
+            } else {
+              teardownNativePipeline();
+              nativeVideoActiveRef.current = false;
+              setNativeVideoActive(false);
+              setNativeVideoInfo(null);
+              syncVideoMetrics();
+            }
+          },
+          onNativeVideoFrame: (frame: RemoteDesktopEncodedVideoFrame) => {
+            webCodecsPipelineRef.current?.feedFrame(frame);
+          },
           onEnded: (reason) => {
+            teardownNativePipeline();
+            nativeVideoActiveRef.current = false;
+            setNativeVideoActive(false);
+            setNativeVideoInfo(null);
             setConnectionDetail(reason || copy.endedByHost);
             setPrivacyScreenEnabled(false);
             setRemoteCursorShape("default");
@@ -1331,6 +1530,9 @@ export function RemoteDesktopViewer({
       deviceId,
       quality,
       showToast,
+      startNativePipeline,
+      syncVideoMetrics,
+      teardownNativePipeline,
       viewOnly,
     ],
   );
@@ -1406,16 +1608,18 @@ export function RemoteDesktopViewer({
     };
   }, [autoConnect, deviceId, initialDeviceName, initialViewOnly, statusRefreshTick]);
 
-  // Ensure clean session teardown on unmount
+  // Ensure clean session & WebCodecs pipeline teardown on unmount
   useEffect(() => {
     return () => {
+      teardownNativePipeline();
+      nativeVideoActiveRef.current = false;
       const active = clientRef.current;
       clientRef.current = null;
       if (active) {
         void active.disconnect({ notifyServer: true });
       }
     };
-  }, []);
+  }, [teardownNativePipeline]);
 
   // Sync video element muted state
   useEffect(() => {
@@ -1564,13 +1768,14 @@ export function RemoteDesktopViewer({
 
     const handleWheel = (e: WheelEvent) => {
       if (viewOnly) return;
-      const video = videoRef.current;
+      const media = getActiveMediaElement();
       const client = clientRef.current;
-      if (!video || !client) return;
+      if (!media || !client) return;
 
-      const rect = video.getBoundingClientRect();
-      const vw = video.videoWidth || telemetry.width || (virtualLandscape ? rect.height : rect.width);
-      const vh = video.videoHeight || telemetry.height || (virtualLandscape ? rect.width : rect.height);
+      const rect = media.getBoundingClientRect();
+      const intrinsic = getMediaIntrinsicSize(media);
+      const vw = intrinsic.width || telemetry.width || (virtualLandscape ? rect.height : rect.width);
+      const vh = intrinsic.height || telemetry.height || (virtualLandscape ? rect.width : rect.height);
       const mapped = mapPointerToVideoNormalizedRotated(
         e.clientX,
         e.clientY,
@@ -1595,7 +1800,17 @@ export function RemoteDesktopViewer({
 
     stage.addEventListener("wheel", handleWheel, { passive: false });
     return () => stage.removeEventListener("wheel", handleWheel);
-  }, [activeDisplayId, connectionState, fitMode, telemetry.height, telemetry.width, viewOnly, virtualLandscape]);
+  }, [
+    activeDisplayId,
+    connectionState,
+    fitMode,
+    getActiveMediaElement,
+    getMediaIntrinsicSize,
+    telemetry.height,
+    telemetry.width,
+    viewOnly,
+    virtualLandscape,
+  ]);
 
   // Prevent iOS Safari / WKWebView native viewport pinch-zoom gestures from hijacking 1x-4x canvas pinch
   useEffect(() => {
@@ -1762,11 +1977,12 @@ export function RemoteDesktopViewer({
 
   const mapClientPoint = useCallback(
     (clientX: number, clientY: number) => {
-      const video = videoRef.current;
-      if (!video) return { x: 0.5, y: 0.5, inside: false };
-      const rect = video.getBoundingClientRect();
-      const vw = video.videoWidth || telemetry.width || (virtualLandscape ? rect.height : rect.width);
-      const vh = video.videoHeight || telemetry.height || (virtualLandscape ? rect.width : rect.height);
+      const media = getActiveMediaElement();
+      if (!media) return { x: 0.5, y: 0.5, inside: false };
+      const rect = media.getBoundingClientRect();
+      const intrinsic = getMediaIntrinsicSize(media);
+      const vw = intrinsic.width || telemetry.width || (virtualLandscape ? rect.height : rect.width);
+      const vh = intrinsic.height || telemetry.height || (virtualLandscape ? rect.width : rect.height);
       return mapPointerToVideoNormalizedRotated(
         clientX,
         clientY,
@@ -1777,19 +1993,20 @@ export function RemoteDesktopViewer({
         virtualLandscape,
       );
     },
-    [fitMode, telemetry.height, telemetry.width, virtualLandscape],
+    [fitMode, getActiveMediaElement, getMediaIntrinsicSize, telemetry.height, telemetry.width, virtualLandscape],
   );
 
   // Helper to get stage-local dimensions and project cursor norm to stage-relative [0..1] for auto-follow pan
   const applyAutoFollowForCursor = useCallback(
     (cursorNorm: { x: number; y: number }, scale: number, basePan: { x: number; y: number }) => {
       if (scale <= 1.05) return;
-      const video = videoRef.current;
+      const media = getActiveMediaElement();
       const stage = stageRef.current;
-      const stageW = Math.max(240, video?.clientWidth || stage?.clientWidth || 360);
-      const stageH = Math.max(180, video?.clientHeight || stage?.clientHeight || 640);
-      const vw = video?.videoWidth || telemetry.width || stageW;
-      const vh = video?.videoHeight || telemetry.height || stageH;
+      const stageW = Math.max(240, media?.clientWidth || stage?.clientWidth || 360);
+      const stageH = Math.max(180, media?.clientHeight || stage?.clientHeight || 640);
+      const intrinsic = getMediaIntrinsicSize(media);
+      const vw = intrinsic.width || telemetry.width || stageW;
+      const vh = intrinsic.height || telemetry.height || stageH;
       const pct = mapVideoNormalizedToElementPercent(
         cursorNorm.x,
         cursorNorm.y,
@@ -1808,26 +2025,27 @@ export function RemoteDesktopViewer({
         updateZoomPan(scale, nextPan);
       }
     },
-    [fitMode, telemetry.height, telemetry.width, updateZoomPan],
+    [fitMode, getActiveMediaElement, getMediaIntrinsicSize, telemetry.height, telemetry.width, updateZoomPan],
   );
 
   const syncDragRingPosition = useCallback(
     (x: number, y: number) => {
       const ring = dragRingRef.current;
       if (!ring) return;
-      const video = videoRef.current;
+      const media = getActiveMediaElement();
+      const intrinsic = getMediaIntrinsicSize(media);
       const boxW =
-        video?.clientWidth ||
+        media?.clientWidth ||
         videoMetrics.width ||
         (virtualLandscape ? viewportSize.height : viewportSize.width) ||
         1920;
       const boxH =
-        video?.clientHeight ||
+        media?.clientHeight ||
         videoMetrics.height ||
         (virtualLandscape ? viewportSize.width : viewportSize.height) ||
         1080;
-      const vw = video?.videoWidth || videoMetrics.videoWidth || telemetry.width || boxW;
-      const vh = video?.videoHeight || videoMetrics.videoHeight || telemetry.height || boxH;
+      const vw = intrinsic.width || videoMetrics.videoWidth || telemetry.width || boxW;
+      const vh = intrinsic.height || videoMetrics.videoHeight || telemetry.height || boxH;
       const pct = mapVideoNormalizedToElementPercent(
         x,
         y,
@@ -1841,6 +2059,8 @@ export function RemoteDesktopViewer({
     },
     [
       fitMode,
+      getActiveMediaElement,
+      getMediaIntrinsicSize,
       telemetry.height,
       telemetry.width,
       videoMetrics.height,
@@ -2071,9 +2291,10 @@ export function RemoteDesktopViewer({
     (e: ReactTouchEvent<HTMLDivElement>) => {
       if (connectionState !== "connected") return;
       const g = touchGestureRef.current;
-      const video = videoRef.current;
-      const stageW = Math.max(240, video?.clientWidth || stageRef.current?.clientWidth || 360);
-      const stageH = Math.max(180, video?.clientHeight || stageRef.current?.clientHeight || 240);
+      const media = getActiveMediaElement();
+      const intrinsic = getMediaIntrinsicSize(media);
+      const stageW = Math.max(240, media?.clientWidth || stageRef.current?.clientWidth || 360);
+      const stageH = Math.max(180, media?.clientHeight || stageRef.current?.clientHeight || 240);
 
       if (g.mode === "single" && e.touches.length === 1) {
         if (g.longPressTriggered) return;
@@ -2105,8 +2326,8 @@ export function RemoteDesktopViewer({
         if (touchInputMode === "trackpad") {
           const accel = applyTrackpadAcceleration(rotDelta.dx, rotDelta.dy);
           // Normalize movement against the actual painted video sub-rect so X and Y track 1:1 on tall portrait phones
-          const vw = video?.videoWidth || telemetry.width || stageW;
-          const vh = video?.videoHeight || telemetry.height || stageH;
+          const vw = intrinsic.width || telemetry.width || stageW;
+          const vh = intrinsic.height || telemetry.height || stageH;
           const paintedSub = computeRenderedVideoSubRect(
             { left: 0, top: 0, width: stageW, height: stageH },
             vw,
@@ -2221,6 +2442,8 @@ export function RemoteDesktopViewer({
       clearLongPressTimer,
       connectionState,
       fitMode,
+      getActiveMediaElement,
+      getMediaIntrinsicSize,
       mapClientPoint,
       syncDragRingPosition,
       telemetry.height,
@@ -3215,6 +3438,30 @@ export function RemoteDesktopViewer({
         ? copy.turnRelay
         : copy.routePending;
 
+  const isNativePipeline = nativeVideoActive || telemetry.pipeline === "native";
+  const effectiveCodecLabel = nativeVideoActive
+    ? nativeVideoInfo?.codec === "hevc"
+      ? "H.265"
+      : nativeVideoInfo?.codec === "h264"
+        ? "H.264"
+        : telemetry.codec
+    : telemetry.codec;
+  const effectiveEncoderLabel = formatEncoderLabel(
+    nativeVideoInfo?.encoder ?? telemetry.encoder,
+    effectiveCodecLabel,
+  );
+  const qualityLimitationLabel = formatQualityLimitationLabel(
+    telemetry.qualityLimitationReason,
+    copy,
+  );
+  const engineBadgeText = isNativePipeline
+    ? effectiveEncoderLabel
+      ? `${copy.gpuHwBadge} · ${effectiveEncoderLabel}`
+      : copy.gpuHwBadge
+    : effectiveEncoderLabel
+      ? `${copy.webrtcBadge} · ${effectiveEncoderLabel}`
+      : copy.webrtcBadge;
+
   const liveStreamWidth = telemetry.width || videoMetrics.videoWidth || null;
   const liveStreamHeight = telemetry.height || videoMetrics.videoHeight || null;
   const liveResolutionText =
@@ -3223,11 +3470,11 @@ export function RemoteDesktopViewer({
   const liveStreamSummary = useMemo(() => {
     const parts: string[] = [];
     if (liveResolutionText) parts.push(liveResolutionText);
-    if (telemetry.codec) parts.push(telemetry.codec);
+    if (effectiveCodecLabel) parts.push(effectiveCodecLabel);
     const bitrateFull = formatBitrateMbps(telemetry.bitrateKbps);
     if (bitrateFull) parts.push(bitrateFull);
     return parts.length > 0 ? parts.join(" · ") : null;
-  }, [liveResolutionText, telemetry.bitrateKbps, telemetry.codec]);
+  }, [effectiveCodecLabel, liveResolutionText, telemetry.bitrateKbps]);
 
   const statusDotColor =
     connectionState === "connected"
@@ -3351,6 +3598,19 @@ export function RemoteDesktopViewer({
                 style={{ backgroundColor: statusDotColor }}
               />
               <span className="truncate max-w-[110px]">{displayName}</span>
+              {isNativePipeline && (
+                <span
+                  className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold shrink-0"
+                  style={{
+                    backgroundColor: "rgba(48, 209, 88, 0.18)",
+                    color: "#4ADE80",
+                    border: "1px solid rgba(48, 209, 88, 0.34)",
+                  }}
+                >
+                  <Icon name="zap" size={10} />
+                  <span>{copy.gpuHwBadge}</span>
+                </span>
+              )}
               <span className="opacity-50">|</span>
               <span className="shrink-0">{connectionRouteLabel}</span>
               {telemetry.rttMs !== null && <span className="shrink-0">{telemetry.rttMs}ms</span>}
@@ -3390,7 +3650,7 @@ export function RemoteDesktopViewer({
                 </span>
                 <div
                   data-testid="rd-telemetry-badge"
-                  className="inline-flex items-center gap-1 text-[10.5px] font-medium truncate"
+                  className="inline-flex items-center gap-1 text-[10.5px] font-medium min-w-0 overflow-hidden"
                   style={{ color: "#D4D4D8", fontVariantNumeric: "tabular-nums" }}
                 >
                   <span
@@ -3398,9 +3658,41 @@ export function RemoteDesktopViewer({
                     className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
                     style={{ backgroundColor: statusDotColor }}
                   />
+                  {isNativePipeline ? (
+                    <span
+                      data-testid="rd-engine-badge"
+                      className="inline-flex items-center gap-0.5 rounded px-1 py-0 text-[9.5px] font-semibold shrink-0"
+                      style={{
+                        backgroundColor: "rgba(48, 209, 88, 0.18)",
+                        color: "#4ADE80",
+                        border: "1px solid rgba(48, 209, 88, 0.34)",
+                      }}
+                    >
+                      <Icon name="zap" size={9} />
+                      <span>{copy.gpuHwBadge}</span>
+                    </span>
+                  ) : qualityLimitationLabel ? (
+                    <span
+                      data-testid="rd-limitation-badge"
+                      className="inline-flex items-center rounded px-1 py-0 text-[9.5px] font-semibold shrink-0"
+                      style={{
+                        backgroundColor: "rgba(255, 159, 10, 0.18)",
+                        color: "#FBBF24",
+                        border: "1px solid rgba(255, 159, 10, 0.34)",
+                      }}
+                    >
+                      {qualityLimitationLabel}
+                    </span>
+                  ) : null}
                   <span className="truncate">{connectionRouteLabel}</span>
-                  <span className="opacity-45">·</span>
+                  <span className="opacity-45 shrink-0">·</span>
                   <span className="shrink-0">{telemetry.rttMs !== null ? `${telemetry.rttMs}ms` : "--ms"}</span>
+                  {telemetry.fps !== null && (
+                    <>
+                      <span className="opacity-45 shrink-0">·</span>
+                      <span className="shrink-0">{telemetry.fps}fps</span>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -3481,6 +3773,40 @@ export function RemoteDesktopViewer({
                     className="inline-block w-2 h-2 rounded-full shrink-0"
                     style={{ backgroundColor: statusDotColor }}
                   />
+                  <span
+                    data-testid="rd-engine-badge"
+                    className="inline-flex items-center gap-1 rounded-full px-1.5 py-0 text-[10.5px] font-semibold shrink-0"
+                    style={
+                      isNativePipeline
+                        ? {
+                            backgroundColor: "rgba(48, 209, 88, 0.18)",
+                            color: "#4ADE80",
+                            border: "1px solid rgba(48, 209, 88, 0.34)",
+                          }
+                        : {
+                            backgroundColor: "rgba(255, 255, 255, 0.07)",
+                            color: "#D4D4D8",
+                            border: "1px solid rgba(255, 255, 255, 0.10)",
+                          }
+                    }
+                  >
+                    {isNativePipeline && <Icon name="zap" size={10} />}
+                    <span>{engineBadgeText}</span>
+                  </span>
+                  {qualityLimitationLabel && (
+                    <span
+                      data-testid="rd-limitation-badge"
+                      className="inline-flex items-center rounded-full px-1.5 py-0 text-[10px] font-semibold shrink-0"
+                      style={{
+                        backgroundColor: "rgba(255, 159, 10, 0.18)",
+                        color: "#FBBF24",
+                        border: "1px solid rgba(255, 159, 10, 0.34)",
+                      }}
+                    >
+                      {qualityLimitationLabel}
+                    </span>
+                  )}
+                  <span className="opacity-45">·</span>
                   <span>{connectionRouteLabel}</span>
                   <span className="opacity-45">·</span>
                   <span>{telemetry.rttMs !== null ? `${telemetry.rttMs}ms` : "--ms"}</span>
@@ -3490,12 +3816,6 @@ export function RemoteDesktopViewer({
                     <>
                       <span className="hidden lg:inline opacity-45">·</span>
                       <span className="hidden lg:inline">{liveResolutionText}</span>
-                    </>
-                  )}
-                  {telemetry.codec && (
-                    <>
-                      <span className="hidden sm:inline opacity-45">·</span>
-                      <span className="hidden sm:inline">{telemetry.codec}</span>
                     </>
                   )}
                   {bitrateCompact && (
@@ -3727,7 +4047,13 @@ export function RemoteDesktopViewer({
                   {copy.qualityMenuAria}
                 </div>
                 {liveStreamSummary && (
-                  <LiveStreamMetricsBanner summary={liveStreamSummary} fps={telemetry.fps} />
+                  <LiveStreamMetricsBanner
+                    summary={liveStreamSummary}
+                    fps={telemetry.fps}
+                    engineBadge={engineBadgeText}
+                    isNative={isNativePipeline}
+                    limitationLabel={qualityLimitationLabel}
+                  />
                 )}
                 {(["auto", "smooth", "hd", "ultra"] as RemoteDesktopQuality[]).map((q) => {
                   const selected = q === quality;
@@ -3997,7 +4323,13 @@ export function RemoteDesktopViewer({
                   {copy.qualityMenuAria}
                 </div>
                 {liveStreamSummary && (
-                  <LiveStreamMetricsBanner summary={liveStreamSummary} fps={telemetry.fps} />
+                  <LiveStreamMetricsBanner
+                    summary={liveStreamSummary}
+                    fps={telemetry.fps}
+                    engineBadge={engineBadgeText}
+                    isNative={isNativePipeline}
+                    limitationLabel={qualityLimitationLabel}
+                  />
                 )}
                 <div className="grid grid-cols-2 gap-1.5">
                   {(["auto", "smooth", "hd", "ultra"] as RemoteDesktopQuality[]).map((q) => {
@@ -4774,6 +5106,25 @@ export function RemoteDesktopViewer({
             transformOrigin: "center center",
           }}
         >
+          <canvas
+            ref={nativeCanvasRef}
+            data-testid="rd-native-canvas"
+            className={
+              fitMode === "contain"
+                ? "w-full h-full object-contain block"
+                : "max-w-none block"
+            }
+            style={{
+              display:
+                nativeVideoActive &&
+                (connectionState === "connected" || connectionState === "reconnecting")
+                  ? "block"
+                  : "none",
+              backgroundColor: "#000000",
+              imageRendering: fitMode === "actual" ? "crisp-edges" : "auto",
+            }}
+          />
+
           <video
             ref={videoRef}
             autoPlay
@@ -4788,7 +5139,11 @@ export function RemoteDesktopViewer({
                 : "max-w-none block"
             }
             style={{
-              display: connectionState === "connected" || connectionState === "reconnecting" ? "block" : "none",
+              display:
+                !nativeVideoActive &&
+                (connectionState === "connected" || connectionState === "reconnecting")
+                  ? "block"
+                  : "none",
               backgroundColor: "#000000",
               imageRendering: fitMode === "actual" ? "crisp-edges" : "auto",
             }}
@@ -5472,14 +5827,20 @@ export function RemoteDesktopViewer({
 function LiveStreamMetricsBanner({
   summary,
   fps,
+  engineBadge,
+  isNative,
+  limitationLabel,
 }: {
   summary: string;
   fps: number | null;
+  engineBadge?: string;
+  isNative?: boolean;
+  limitationLabel?: string | null;
 }) {
   return (
     <div
       data-testid="rd-live-stream-metrics"
-      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-[11.5px] font-medium min-w-0"
+      className="flex flex-col gap-1 px-2.5 py-1.5 rounded-xl text-[11.5px] font-medium min-w-0"
       style={{
         backgroundColor: "rgba(255, 255, 255, 0.06)",
         border: "1px solid rgba(255, 255, 255, 0.10)",
@@ -5487,18 +5848,57 @@ function LiveStreamMetricsBanner({
         fontVariantNumeric: "tabular-nums",
       }}
     >
-      <span className="inline-flex items-center gap-1.5 min-w-0 flex-1">
-        <span
-          aria-hidden="true"
-          className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
-          style={{ backgroundColor: "var(--aurora-success)" }}
-        />
-        <span className="truncate font-mono">{summary}</span>
-      </span>
-      {fps !== null && (
-        <span className="shrink-0 font-mono text-[11px]" style={{ color: "#A1A1AA" }}>
-          {fps}fps
+      <div className="flex items-center justify-between gap-2 min-w-0">
+        <span className="inline-flex items-center gap-1.5 min-w-0 flex-1">
+          <span
+            aria-hidden="true"
+            className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
+            style={{ backgroundColor: "var(--aurora-success)" }}
+          />
+          <span className="truncate font-mono">{summary}</span>
         </span>
+        {fps !== null && (
+          <span className="shrink-0 font-mono text-[11px]" style={{ color: "#A1A1AA" }}>
+            {fps}fps
+          </span>
+        )}
+      </div>
+      {(engineBadge || limitationLabel) && (
+        <div className="flex items-center gap-1.5 flex-wrap text-[10.5px]">
+          {engineBadge && (
+            <span
+              className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 font-semibold"
+              style={
+                isNative
+                  ? {
+                      backgroundColor: "rgba(48, 209, 88, 0.16)",
+                      color: "#4ADE80",
+                      border: "1px solid rgba(48, 209, 88, 0.30)",
+                    }
+                  : {
+                      backgroundColor: "rgba(255, 255, 255, 0.08)",
+                      color: "#D4D4D8",
+                      border: "1px solid rgba(255, 255, 255, 0.12)",
+                    }
+              }
+            >
+              {isNative && <Icon name="zap" size={10} />}
+              <span>{engineBadge}</span>
+            </span>
+          )}
+          {limitationLabel && (
+            <span
+              className="inline-flex items-center rounded-full px-1.5 py-0.5 font-semibold"
+              style={{
+                backgroundColor: "rgba(255, 159, 10, 0.16)",
+                color: "#FBBF24",
+                border: "1px solid rgba(255, 159, 10, 0.30)",
+              }}
+            >
+              {limitationLabel}
+            </span>
+          )}
+        </div>
       )}
     </div>
   );

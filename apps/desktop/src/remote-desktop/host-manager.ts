@@ -42,6 +42,7 @@ import {
   type RemoteDesktopHostMessage,
   type RemoteDesktopIceServer,
   type RemoteDesktopInputMessage,
+  type RemoteDesktopNativeVideoCodec,
   type RemoteDesktopPermissions,
   type RemoteDesktopQuality,
 } from "@memento/core";
@@ -49,6 +50,14 @@ import {
 import { logDesktopDiagIfUnexpected } from "../diag-log";
 import type { RemoteHostPermissionKind } from "./host-preload";
 import { RemoteDesktopInputInjector } from "./input-injector";
+import {
+  NativeCaptureController,
+  type NativeCaptureFrame,
+  type NativeCaptureProbeResult,
+  type NativeCaptureReadyInfo,
+  type NativeCaptureReconfigureOptions,
+  type NativeCaptureStartOptions,
+} from "./native-capture";
 import { openSystemPermissionSettings, probeRemoteDesktopPermissions } from "./permissions";
 
 export const REMOTE_HOST_IPC_CHANNELS = {
@@ -58,6 +67,8 @@ export const REMOTE_HOST_IPC_CHANNELS = {
   input: "remote-host:input",
   state: "remote-host:state",
   ended: "remote-host:ended",
+  videoFrame: "remote-host:video-frame",
+  videoFeedback: "remote-host:video-feedback",
   hudState: "remote-hud:state",
   hudDisconnect: "remote-hud:disconnect",
   hudOpenPermission: "remote-hud:open-permission",
@@ -76,6 +87,24 @@ const FILE_PROGRESS_ACK_BYTE_INTERVAL = 256 * 1024;
 const REMOTE_HOST_SESSION_PARTITION = "memento-rd-host";
 const HUD_HEIGHT = 46;
 const HUD_TOP_MARGIN = 10;
+const NATIVE_MAX_INFLIGHT_IPC_FRAMES = 2;
+const TURN_AUTO_MIN_BITRATE_KBPS = 600;
+const TURN_AUTO_MAX_BITRATE_KBPS = 2400;
+const TURN_AUTO_INITIAL_BITRATE_KBPS = 1800;
+const P2P_AUTO_MIN_BITRATE_KBPS = 1200;
+const P2P_AUTO_MAX_BITRATE_KBPS = 16_000;
+const P2P_AUTO_INITIAL_BITRATE_KBPS = 4500;
+const TURN_TARGET_MAX_WIDTH = 1920;
+const TURN_TARGET_MAX_HEIGHT = 1080;
+
+export interface NativeCaptureControllerLike {
+  probe(opts?: { force?: boolean }): Promise<NativeCaptureProbeResult>;
+  start(opts: NativeCaptureStartOptions): Promise<NativeCaptureReadyInfo>;
+  setBitrate(kbps: number): void;
+  requestKeyframe(): void;
+  reconfigure(opts: NativeCaptureReconfigureOptions): void;
+  stop(): Promise<void> | void;
+}
 
 export interface RemoteDesktopDaemonBridge {
   call(method: "GET" | "POST", path: string, timeoutMs?: number): Promise<unknown>;
@@ -140,6 +169,7 @@ export interface RemoteDesktopHostManagerDeps {
   ipcMain?: Pick<typeof electronIpcMain, "on" | "removeListener">;
   screenEvents?: Pick<typeof electronScreen, "on" | "removeListener">;
   createBrowserWindow?: (opts: BrowserWindowConstructorOptions) => BrowserWindow;
+  createNativeCapture?: () => NativeCaptureControllerLike;
   isDarkTheme?: () => boolean;
 }
 
@@ -202,6 +232,27 @@ interface ActiveRemoteDesktopSession {
   activeTransfers: Map<string, ActiveFileTransfer>;
   activeDownloads: Map<string, { cancelled: boolean }>;
   fileOpChain: Promise<void>;
+  lastMouseSeq: number;
+  nativeCapture: NativeCaptureControllerLike | null;
+  nativeVideoActive: boolean;
+  nativeVideoStarting: boolean;
+  nativeVideoCodec: RemoteDesktopNativeVideoCodec | null;
+  nativeEncoderName: string;
+  nativeInFlightFrames: number;
+  awaitingNativeKeyframe: boolean;
+  nativeKeyframeRequested: boolean;
+  nativeWidth: number;
+  nativeHeight: number;
+  nativeFps: number;
+  nativeBitrateKbps: number;
+  nativeCustomMaxFps: number | null;
+  nativeCustomMaxBitrateKbps: number | null;
+  nativeViewerMaxWidth: number | null;
+  nativeViewerMaxHeight: number | null;
+  nativeViewerMaxFps: number | null;
+  transportMode: "p2p" | "turn";
+  nativeLastBitrateAdjustAt: number;
+  nativeDroppedAckCount: number;
   closing: boolean;
 }
 
@@ -295,8 +346,25 @@ function isViewOnlyPermittedMessage(msg: RemoteDesktopInputMessage): boolean {
     msg.type === "set_audio" ||
     msg.type === "set_clipboard_sync" ||
     msg.type === "request_keyframe" ||
-    msg.type === "release_all"
+    msg.type === "release_all" ||
+    msg.type === "native_video_hello" ||
+    msg.type === "native_video_ack" ||
+    msg.type === "native_video_fallback"
   );
+}
+
+function isStaleMouseSeq(lastSeq: number, nextSeq: number): boolean {
+  if (lastSeq < 0) return false;
+  if (nextSeq === lastSeq) return true;
+  if (nextSeq < lastSeq) {
+    return lastSeq - nextSeq < 0x8000_0000;
+  }
+  return false;
+}
+
+function toEvenDimension(value: number, maxBound: number): number {
+  const clamped = Math.max(2, Math.min(maxBound, Math.round(value)));
+  return clamped % 2 === 0 ? clamped : Math.max(2, clamped - 1);
 }
 
 const MIME_BY_EXT: Readonly<Record<string, string>> = {
@@ -361,6 +429,7 @@ export class RemoteDesktopHostManager {
   private readonly ipcMainApi: Pick<typeof electronIpcMain, "on" | "removeListener">;
   private readonly screenEventsApi: Pick<typeof electronScreen, "on" | "removeListener"> | null;
   private readonly createBrowserWindowFn: (opts: BrowserWindowConstructorOptions) => BrowserWindow;
+  private readonly createNativeCaptureFn: () => NativeCaptureControllerLike;
   private readonly isDarkThemeFn: () => boolean;
 
   private activeSession: ActiveRemoteDesktopSession | null = null;
@@ -421,6 +490,8 @@ export class RemoteDesktopHostManager {
     this.ipcMainApi = deps.ipcMain ?? electronIpcMain;
     this.screenEventsApi = deps.screenEvents === undefined ? electronScreen : deps.screenEvents;
     this.createBrowserWindowFn = deps.createBrowserWindow ?? ((opts) => new BrowserWindow(opts));
+    this.createNativeCaptureFn =
+      deps.createNativeCapture ?? (() => new NativeCaptureController({ platform: this.platform, log: this.log }));
     this.isDarkThemeFn = deps.isDarkTheme ?? (() => Boolean(nativeTheme?.shouldUseDarkColors));
 
     this.bindIpcHandlers();
@@ -503,7 +574,7 @@ export class RemoteDesktopHostManager {
     try {
       sources = await this.getDesktopSourcesFn({
         types: ["screen"],
-        thumbnailSize: { width: 1, height: 1 },
+        thumbnailSize: { width: 0, height: 0 },
       });
     } catch (err) {
       logDesktopDiagIfUnexpected("remote_desktop.get_desktop_sources", err);
@@ -875,6 +946,27 @@ export class RemoteDesktopHostManager {
       activeTransfers: new Map<string, ActiveFileTransfer>(),
       activeDownloads: new Map<string, { cancelled: boolean }>(),
       fileOpChain: Promise.resolve(),
+      lastMouseSeq: -1,
+      nativeCapture: null,
+      nativeVideoActive: false,
+      nativeVideoStarting: false,
+      nativeVideoCodec: null,
+      nativeEncoderName: "",
+      nativeInFlightFrames: 0,
+      awaitingNativeKeyframe: false,
+      nativeKeyframeRequested: false,
+      nativeWidth: 0,
+      nativeHeight: 0,
+      nativeFps: fps ?? REMOTE_DESKTOP_QUALITY_PRESETS[quality].maxFps,
+      nativeBitrateKbps: P2P_AUTO_INITIAL_BITRATE_KBPS,
+      nativeCustomMaxFps: fps ?? null,
+      nativeCustomMaxBitrateKbps: null,
+      nativeViewerMaxWidth: null,
+      nativeViewerMaxHeight: null,
+      nativeViewerMaxFps: null,
+      transportMode: "p2p",
+      nativeLastBitrateAdjustAt: 0,
+      nativeDroppedAckCount: 0,
       closing: false,
     };
     this.activeSession = session;
@@ -1094,8 +1186,13 @@ export class RemoteDesktopHostManager {
       }
       case "set_quality": {
         session.quality = msg.quality;
+        session.nativeCustomMaxFps = msg.maxFps ?? null;
+        session.nativeCustomMaxBitrateKbps = msg.maxBitrateKbps ?? null;
         if (msg.codecPreference !== undefined) {
           session.codecPreference = normalizeRemoteDesktopCodecPreference(msg.codecPreference);
+        }
+        if (session.nativeVideoActive && session.nativeCapture) {
+          this.reconfigureNativeCapture(session);
         }
         if (!opts.fromHostWindow) {
           this.sendToHostWindow(session, {
@@ -1121,12 +1218,28 @@ export class RemoteDesktopHostManager {
         return;
       }
       case "request_keyframe": {
+        if (session.nativeVideoActive && session.nativeCapture) {
+          session.nativeCapture.requestKeyframe();
+          return;
+        }
         if (!opts.fromHostWindow) {
           this.sendToHostWindow(session, {
             type: "request_keyframe",
             sessionId: session.sessionId,
           });
         }
+        return;
+      }
+      case "native_video_hello": {
+        await this.handleNativeVideoHello(session, msg);
+        return;
+      }
+      case "native_video_ack": {
+        this.handleNativeVideoAck(session, msg);
+        return;
+      }
+      case "native_video_fallback": {
+        await this.deactivateNativeVideo(session, msg.reason || "viewer_fallback");
         return;
       }
       case "set_clipboard_sync": {
@@ -1221,6 +1334,20 @@ export class RemoteDesktopHostManager {
         }
         return;
       }
+      case "mouse_move": {
+        if (msg.seq !== undefined) {
+          if (isStaleMouseSeq(session.lastMouseSeq, msg.seq)) {
+            return;
+          }
+          session.lastMouseSeq = msg.seq;
+        }
+        try {
+          await Promise.resolve(session.inputInjector.handleInput(msg));
+        } catch (err) {
+          logDesktopDiagIfUnexpected("remote_desktop.handle_input", err, { type: msg.type });
+        }
+        return;
+      }
       default: {
         try {
           await Promise.resolve(session.inputInjector.handleInput(msg));
@@ -1255,6 +1382,10 @@ export class RemoteDesktopHostManager {
     session.inputInjector.setActiveDisplay(targetDisplay);
     this.repositionHudWindow(session);
 
+    if (session.nativeVideoActive && session.nativeCapture) {
+      this.reconfigureNativeCapture(session);
+    }
+
     if (!alreadySwitchedLocally || !hadSourceBeforeRefresh) {
       this.sendToHostWindow(session, {
         type: "switch_source",
@@ -1285,6 +1416,22 @@ export class RemoteDesktopHostManager {
     this.stopClipboardPoller(session);
     this.stopCursorPoller(session);
     this.destroyPrivacyWindows(session);
+
+    const nativeCapture = session.nativeCapture;
+    session.nativeCapture = null;
+    session.nativeVideoActive = false;
+    session.nativeVideoStarting = false;
+    session.nativeInFlightFrames = 0;
+    session.awaitingNativeKeyframe = false;
+    session.nativeKeyframeRequested = false;
+    if (nativeCapture) {
+      try {
+        await Promise.resolve(nativeCapture.stop());
+      } catch (err) {
+        logDesktopDiagIfUnexpected("remote_desktop.close_native_capture", err);
+      }
+    }
+
     for (const dl of session.activeDownloads.values()) {
       dl.cancelled = true;
     }
@@ -2270,7 +2417,7 @@ export class RemoteDesktopHostManager {
             try {
               const sources = await this.getDesktopSourcesFn({
                 types: ["screen"],
-                thumbnailSize: { width: 1, height: 1 },
+                thumbnailSize: { width: 0, height: 0 },
               });
               const expectedSourceId = session.sourceIdMap[session.activeDisplay.id];
               const matchedSource =
@@ -2539,6 +2686,456 @@ export class RemoteDesktopHostManager {
     void this.dispatchControlMessage(session, parsed, { fromHostWindow: true });
   };
 
+  private resolveNativeVideoBounds(session: ActiveRemoteDesktopSession): {
+    width: number;
+    height: number;
+    fps: number;
+    minBitrateKbps: number;
+    maxBitrateKbps: number;
+    initialBitrateKbps: number;
+  } {
+    const preset = REMOTE_DESKTOP_QUALITY_PRESETS[session.quality];
+    const isTurn = session.transportMode === "turn";
+    const maxWidthCap = Math.min(
+      preset.maxWidth,
+      session.nativeViewerMaxWidth ?? preset.maxWidth,
+      isTurn ? TURN_TARGET_MAX_WIDTH : preset.maxWidth,
+    );
+    const maxHeightCap = Math.min(
+      preset.maxHeight,
+      session.nativeViewerMaxHeight ?? preset.maxHeight,
+      isTurn ? TURN_TARGET_MAX_HEIGHT : preset.maxHeight,
+    );
+
+    const display = session.activeDisplay;
+    const scaleFactor =
+      typeof display.scaleFactor === "number" && Number.isFinite(display.scaleFactor) && display.scaleFactor > 0
+        ? display.scaleFactor
+        : 1;
+    const physW = Math.max(2, Math.round(display.width * scaleFactor));
+    const physH = Math.max(2, Math.round(display.height * scaleFactor));
+    const scale = Math.min(1, maxWidthCap / physW, maxHeightCap / physH);
+    const width = toEvenDimension(physW * scale, maxWidthCap);
+    const height = toEvenDimension(physH * scale, maxHeightCap);
+
+    const fps = Math.max(
+      5,
+      Math.min(60, Math.min(session.nativeCustomMaxFps ?? preset.maxFps, session.nativeViewerMaxFps ?? 60)),
+    );
+
+    let minBitrateKbps: number;
+    let maxBitrateKbps: number;
+    let initialBitrateKbps: number;
+    if (isTurn) {
+      minBitrateKbps = TURN_AUTO_MIN_BITRATE_KBPS;
+      const presetCap = Math.min(preset.maxBitrateKbps, TURN_AUTO_MAX_BITRATE_KBPS);
+      maxBitrateKbps =
+        session.nativeCustomMaxBitrateKbps !== null
+          ? Math.max(minBitrateKbps, Math.min(TURN_AUTO_MAX_BITRATE_KBPS, session.nativeCustomMaxBitrateKbps))
+          : presetCap;
+      initialBitrateKbps = Math.max(
+        minBitrateKbps,
+        Math.min(maxBitrateKbps, session.quality === "auto" ? TURN_AUTO_INITIAL_BITRATE_KBPS : preset.startBitrateKbps),
+      );
+    } else {
+      minBitrateKbps = session.quality === "auto" ? P2P_AUTO_MIN_BITRATE_KBPS : Math.max(600, preset.minBitrateKbps);
+      maxBitrateKbps =
+        session.nativeCustomMaxBitrateKbps ??
+        (session.quality === "auto" ? P2P_AUTO_MAX_BITRATE_KBPS : preset.maxBitrateKbps);
+      maxBitrateKbps = Math.max(minBitrateKbps, maxBitrateKbps);
+      initialBitrateKbps = Math.max(
+        minBitrateKbps,
+        Math.min(maxBitrateKbps, session.quality === "auto" ? P2P_AUTO_INITIAL_BITRATE_KBPS : preset.startBitrateKbps),
+      );
+    }
+
+    return { width, height, fps, minBitrateKbps, maxBitrateKbps, initialBitrateKbps };
+  }
+
+  private reconfigureNativeCapture(session: ActiveRemoteDesktopSession): void {
+    if (!session.nativeVideoActive || !session.nativeCapture || session.closing) return;
+    const target = this.resolveNativeVideoBounds(session);
+    const nextBitrate = Math.max(
+      target.minBitrateKbps,
+      Math.min(target.maxBitrateKbps, session.nativeBitrateKbps || target.initialBitrateKbps),
+    );
+    session.nativeWidth = target.width;
+    session.nativeHeight = target.height;
+    session.nativeFps = target.fps;
+    session.nativeBitrateKbps = nextBitrate;
+    session.nativeCapture.reconfigure({
+      displayId: session.activeDisplay.id,
+      x: session.activeDisplay.x,
+      y: session.activeDisplay.y,
+      width: target.width,
+      height: target.height,
+      fps: target.fps,
+      bitrateKbps: nextBitrate,
+    });
+    if (session.nativeVideoCodec) {
+      this.sendHostChannelMessage(session, {
+        type: "native_video_state",
+        active: true,
+        codec: session.nativeVideoCodec,
+        encoder: session.nativeEncoderName || undefined,
+        width: target.width,
+        height: target.height,
+        fps: target.fps,
+      });
+    }
+  }
+
+  private forwardNativeVideoFrame(session: ActiveRemoteDesktopSession, frame: NativeCaptureFrame): void {
+    if (this.activeSession !== session || session.closing || !session.nativeVideoActive) return;
+    const hostWin = session.hostWindow;
+    if (!hostWin || hostWin.isDestroyed()) return;
+
+    if (session.awaitingNativeKeyframe) {
+      if (!frame.isKeyFrame) {
+        return;
+      }
+      session.awaitingNativeKeyframe = false;
+      session.nativeKeyframeRequested = false;
+    }
+
+    if (session.nativeInFlightFrames > NATIVE_MAX_INFLIGHT_IPC_FRAMES) {
+      if (!frame.isKeyFrame) {
+        session.awaitingNativeKeyframe = true;
+        session.nativeKeyframeRequested = false;
+        return;
+      }
+    }
+
+    session.nativeInFlightFrames += 1;
+    try {
+      hostWin.webContents.send(REMOTE_HOST_IPC_CHANNELS.videoFrame, {
+        sessionId: session.sessionId,
+        codec: frame.codec,
+        isKeyFrame: frame.isKeyFrame,
+        width: frame.width,
+        height: frame.height,
+        frameId: frame.frameId,
+        timestampUs: frame.timestampUs,
+        encodeMs: frame.encodeMs,
+        payload: frame.payload,
+      });
+    } catch (err) {
+      session.nativeInFlightFrames = Math.max(0, session.nativeInFlightFrames - 1);
+      logDesktopDiagIfUnexpected("remote_desktop.send_native_video_frame", err);
+    }
+  }
+
+  private async handleNativeVideoHello(
+    session: ActiveRemoteDesktopSession,
+    msg: Extract<RemoteDesktopInputMessage, { type: "native_video_hello" }>,
+  ): Promise<void> {
+    if (this.activeSession !== session || session.closing) return;
+    session.nativeViewerMaxWidth = msg.maxWidth ?? null;
+    session.nativeViewerMaxHeight = msg.maxHeight ?? null;
+    session.nativeViewerMaxFps = msg.maxFps ?? null;
+
+    if (msg.codecs.length === 0) {
+      this.sendHostChannelMessage(session, {
+        type: "native_video_state",
+        active: false,
+        reason: "no_client_codecs",
+      });
+      return;
+    }
+
+    if (session.nativeVideoActive && session.nativeVideoCodec && msg.codecs.includes(session.nativeVideoCodec)) {
+      this.reconfigureNativeCapture(session);
+      this.sendToHostWindow(session, {
+        type: "native_video_mode",
+        sessionId: session.sessionId,
+        active: true,
+        codec: session.nativeVideoCodec,
+        encoder: session.nativeEncoderName,
+        width: session.nativeWidth,
+        height: session.nativeHeight,
+        fps: session.nativeFps,
+        bitrateKbps: session.nativeBitrateKbps,
+      });
+      return;
+    }
+
+    if (session.nativeVideoStarting) return;
+    session.nativeVideoStarting = true;
+
+    const controller = session.nativeCapture ?? this.createNativeCaptureFn();
+    session.nativeCapture = controller;
+
+    try {
+      const probe = await controller.probe();
+      if (this.activeSession !== session || session.closing) {
+        session.nativeVideoStarting = false;
+        return;
+      }
+
+      if (!probe.available || probe.codecs.length === 0) {
+        session.nativeVideoStarting = false;
+        this.sendHostChannelMessage(session, {
+          type: "native_video_state",
+          active: false,
+          reason: probe.reason || "native_capture_unavailable",
+        });
+        return;
+      }
+
+      const selectedCodec = msg.codecs.find((c) => probe.codecs.includes(c));
+      if (!selectedCodec) {
+        session.nativeVideoStarting = false;
+        this.sendHostChannelMessage(session, {
+          type: "native_video_state",
+          active: false,
+          reason: "no_matching_native_codec",
+        });
+        return;
+      }
+
+      const target = this.resolveNativeVideoBounds(session);
+      session.nativeInFlightFrames = 0;
+      session.awaitingNativeKeyframe = false;
+      session.nativeKeyframeRequested = false;
+      session.nativeDroppedAckCount = 0;
+      session.nativeBitrateKbps = target.initialBitrateKbps;
+
+      const readyInfo = await controller.start({
+        displayId: session.activeDisplay.id,
+        x: session.activeDisplay.x,
+        y: session.activeDisplay.y,
+        width: target.width,
+        height: target.height,
+        fps: target.fps,
+        bitrateKbps: target.initialBitrateKbps,
+        codec: selectedCodec,
+        onFrame: (frame) => {
+          this.forwardNativeVideoFrame(session, frame);
+        },
+        onError: (reason) => {
+          if (this.activeSession !== session || session.closing) return;
+          if (!session.nativeVideoActive) return;
+          void this.deactivateNativeVideo(session, reason);
+        },
+      });
+
+      if (this.activeSession !== session || session.closing) {
+        session.nativeVideoStarting = false;
+        await Promise.resolve(controller.stop()).catch(() => {
+          /* ignore */
+        });
+        return;
+      }
+
+      session.nativeVideoStarting = false;
+      session.nativeVideoActive = true;
+      session.nativeVideoCodec = readyInfo.codec;
+      session.nativeEncoderName = readyInfo.encoder;
+      session.nativeWidth = readyInfo.width;
+      session.nativeHeight = readyInfo.height;
+      session.nativeFps = readyInfo.fps;
+
+      this.log(
+        `Remote desktop native GPU pipeline active: ${session.sessionId} (codec=${readyInfo.codec}, encoder=${readyInfo.encoder}, ${readyInfo.width}x${readyInfo.height}@${readyInfo.fps}fps, ${session.nativeBitrateKbps}kbps)`,
+      );
+
+      this.sendToHostWindow(session, {
+        type: "native_video_mode",
+        sessionId: session.sessionId,
+        active: true,
+        codec: readyInfo.codec,
+        encoder: readyInfo.encoder,
+        width: readyInfo.width,
+        height: readyInfo.height,
+        fps: readyInfo.fps,
+        bitrateKbps: session.nativeBitrateKbps,
+      });
+
+      this.sendHostChannelMessage(session, {
+        type: "native_video_state",
+        active: true,
+        codec: readyInfo.codec,
+        encoder: readyInfo.encoder,
+        width: readyInfo.width,
+        height: readyInfo.height,
+        fps: readyInfo.fps,
+      });
+    } catch (err) {
+      session.nativeVideoStarting = false;
+      session.nativeVideoActive = false;
+      const reason = err instanceof Error ? err.message : String(err);
+      logDesktopDiagIfUnexpected("remote_desktop.native_video_start", err, { sessionId: session.sessionId });
+      if (this.activeSession === session && !session.closing) {
+        await Promise.resolve(controller.stop()).catch(() => {
+          /* ignore */
+        });
+        if (session.nativeCapture === controller) {
+          session.nativeCapture = null;
+        }
+        this.sendHostChannelMessage(session, {
+          type: "native_video_state",
+          active: false,
+          reason,
+        });
+      }
+    }
+  }
+
+  private handleNativeVideoAck(
+    session: ActiveRemoteDesktopSession,
+    msg: Extract<RemoteDesktopInputMessage, { type: "native_video_ack" }>,
+  ): void {
+    if (!session.nativeVideoActive || !session.nativeCapture || session.closing) return;
+    const bounds = this.resolveNativeVideoBounds(session);
+    const now = Date.now();
+    const droppedNow = msg.droppedFrames ?? session.nativeDroppedAckCount;
+    const hasNewDrops = droppedNow > session.nativeDroppedAckCount;
+    session.nativeDroppedAckCount = droppedNow;
+
+    let nextBitrate = session.nativeBitrateKbps || bounds.initialBitrateKbps;
+    const severeCongestion = msg.queueSize >= 6 || msg.decodeMs > 40;
+    const moderateCongestion = msg.queueSize >= 3 || msg.decodeMs > 24 || hasNewDrops;
+
+    if (severeCongestion) {
+      if (now - session.nativeLastBitrateAdjustAt >= 300) {
+        nextBitrate = Math.max(bounds.minBitrateKbps, Math.round(nextBitrate * 0.7));
+      }
+    } else if (moderateCongestion) {
+      if (now - session.nativeLastBitrateAdjustAt >= 600) {
+        nextBitrate = Math.max(bounds.minBitrateKbps, Math.round(nextBitrate * 0.85));
+      }
+    } else if (
+      session.quality === "auto" &&
+      session.nativeCustomMaxBitrateKbps === null &&
+      msg.queueSize <= 1 &&
+      msg.decodeMs < 12 &&
+      msg.renderFps >= Math.min(25, Math.round(session.nativeFps * 0.7)) &&
+      now - session.nativeLastBitrateAdjustAt >= 1500
+    ) {
+      const step = session.transportMode === "turn" ? 200 : 800;
+      nextBitrate = Math.min(bounds.maxBitrateKbps, nextBitrate + step);
+    }
+
+    nextBitrate = Math.max(bounds.minBitrateKbps, Math.min(bounds.maxBitrateKbps, nextBitrate));
+    if (nextBitrate !== session.nativeBitrateKbps) {
+      session.nativeBitrateKbps = nextBitrate;
+      session.nativeLastBitrateAdjustAt = now;
+      session.nativeCapture.setBitrate(nextBitrate);
+    }
+  }
+
+  private async deactivateNativeVideo(session: ActiveRemoteDesktopSession, reason: string): Promise<void> {
+    const wasActive = session.nativeVideoActive || session.nativeVideoStarting || session.nativeCapture !== null;
+    session.nativeVideoActive = false;
+    session.nativeVideoStarting = false;
+    session.nativeInFlightFrames = 0;
+    session.awaitingNativeKeyframe = false;
+    session.nativeKeyframeRequested = false;
+
+    const controller = session.nativeCapture;
+    session.nativeCapture = null;
+    if (controller) {
+      try {
+        await Promise.resolve(controller.stop());
+      } catch (err) {
+        logDesktopDiagIfUnexpected("remote_desktop.native_video_stop", err);
+      }
+    }
+
+    if (!wasActive || this.activeSession !== session || session.closing) return;
+
+    this.log(`Remote desktop native GPU pipeline fallback to WebRTC: ${session.sessionId} (reason=${reason})`);
+
+    this.sendToHostWindow(session, {
+      type: "native_video_mode",
+      sessionId: session.sessionId,
+      active: false,
+      reason,
+    });
+
+    this.sendHostChannelMessage(session, {
+      type: "native_video_state",
+      active: false,
+      reason,
+    });
+  }
+
+  private readonly onHostVideoFeedback = (event: IpcMainEvent, raw: unknown): void => {
+    if (!this.isFromHostWindow(event)) return;
+    const session = this.activeSession;
+    if (!session || session.closing) return;
+    const rec = asRecord(raw);
+    if (!rec) return;
+    const sessionId = readString(rec, "sessionId");
+    if (sessionId && sessionId !== session.sessionId) return;
+    const type = readString(rec, "type");
+    if (!type) return;
+
+    if (type === "frame_sent") {
+      session.nativeInFlightFrames = Math.max(0, session.nativeInFlightFrames - 1);
+      if (
+        session.nativeInFlightFrames === 0 &&
+        session.awaitingNativeKeyframe &&
+        !session.nativeKeyframeRequested &&
+        session.nativeVideoActive &&
+        session.nativeCapture
+      ) {
+        session.nativeKeyframeRequested = true;
+        session.nativeCapture.requestKeyframe();
+      }
+      return;
+    }
+
+    if (type === "bitrate") {
+      if (!session.nativeVideoActive || !session.nativeCapture) return;
+      const requested = readOptionalFiniteNumber(rec.bitrateKbps);
+      if (requested === undefined) return;
+      const bounds = this.resolveNativeVideoBounds(session);
+      const clamped = Math.max(bounds.minBitrateKbps, Math.min(bounds.maxBitrateKbps, Math.round(requested)));
+      if (clamped !== session.nativeBitrateKbps) {
+        session.nativeBitrateKbps = clamped;
+        session.nativeLastBitrateAdjustAt = Date.now();
+        session.nativeCapture.setBitrate(clamped);
+      }
+      return;
+    }
+
+    if (type === "keyframe") {
+      if (session.nativeVideoActive && session.nativeCapture) {
+        session.nativeKeyframeRequested = true;
+        session.nativeCapture.requestKeyframe();
+      }
+      return;
+    }
+
+    if (type === "transport_mode") {
+      const nextMode = rec.transportMode === "turn" ? "turn" : "p2p";
+      if (nextMode === session.transportMode) return;
+      session.transportMode = nextMode;
+      if (session.nativeVideoActive && session.nativeCapture) {
+        const bounds = this.resolveNativeVideoBounds(session);
+        const clampedBitrate = Math.max(
+          bounds.minBitrateKbps,
+          Math.min(bounds.maxBitrateKbps, nextMode === "turn" ? Math.min(session.nativeBitrateKbps, TURN_AUTO_INITIAL_BITRATE_KBPS) : session.nativeBitrateKbps),
+        );
+        const resChanged = bounds.width !== session.nativeWidth || bounds.height !== session.nativeHeight;
+        session.nativeBitrateKbps = clampedBitrate;
+        session.nativeLastBitrateAdjustAt = Date.now();
+        if (resChanged) {
+          this.reconfigureNativeCapture(session);
+        } else {
+          session.nativeCapture.setBitrate(clampedBitrate);
+        }
+      }
+      return;
+    }
+
+    if (type === "fallback") {
+      const reason = readString(rec, "reason") || "host_video_channel_fallback";
+      void this.deactivateNativeVideo(session, reason);
+    }
+  };
+
   private readonly onHostState = (event: IpcMainEvent, raw: unknown): void => {
     if (!this.isFromHostWindow(event)) return;
     const session = this.activeSession;
@@ -2619,6 +3216,9 @@ export class RemoteDesktopHostManager {
       session.activeDisplay = nextActive;
       session.inputInjector.setActiveDisplay(nextActive);
       this.repositionHudWindow(session);
+      if (session.nativeVideoActive && session.nativeCapture) {
+        this.reconfigureNativeCapture(session);
+      }
       this.sendToHostWindow(session, {
         type: "switch_source",
         sessionId: session.sessionId,
@@ -2631,6 +3231,9 @@ export class RemoteDesktopHostManager {
       session.activeDisplay = existingActive;
       session.inputInjector.setActiveDisplay(existingActive);
       this.repositionHudWindow(session);
+      if (session.nativeVideoActive && session.nativeCapture) {
+        this.reconfigureNativeCapture(session);
+      }
       this.sendHostChannelMessage(session, {
         type: "displays",
         displays: refreshed.displays,
@@ -2656,6 +3259,7 @@ export class RemoteDesktopHostManager {
     this.ipcMainApi.on(REMOTE_HOST_IPC_CHANNELS.input, this.onHostInput);
     this.ipcMainApi.on(REMOTE_HOST_IPC_CHANNELS.state, this.onHostState);
     this.ipcMainApi.on(REMOTE_HOST_IPC_CHANNELS.ended, this.onHostEnded);
+    this.ipcMainApi.on(REMOTE_HOST_IPC_CHANNELS.videoFeedback, this.onHostVideoFeedback);
     this.ipcMainApi.on(REMOTE_HOST_IPC_CHANNELS.hudDisconnect, this.onHudDisconnect);
     this.ipcMainApi.on(REMOTE_HOST_IPC_CHANNELS.hudOpenPermission, this.onHudOpenPermission);
   }
@@ -2666,6 +3270,7 @@ export class RemoteDesktopHostManager {
     this.ipcMainApi.removeListener(REMOTE_HOST_IPC_CHANNELS.input, this.onHostInput);
     this.ipcMainApi.removeListener(REMOTE_HOST_IPC_CHANNELS.state, this.onHostState);
     this.ipcMainApi.removeListener(REMOTE_HOST_IPC_CHANNELS.ended, this.onHostEnded);
+    this.ipcMainApi.removeListener(REMOTE_HOST_IPC_CHANNELS.videoFeedback, this.onHostVideoFeedback);
     this.ipcMainApi.removeListener(REMOTE_HOST_IPC_CHANNELS.hudDisconnect, this.onHudDisconnect);
     this.ipcMainApi.removeListener(REMOTE_HOST_IPC_CHANNELS.hudOpenPermission, this.onHudOpenPermission);
   }

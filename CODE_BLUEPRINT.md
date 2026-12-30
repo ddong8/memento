@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `72c39f68` · Updated: `2026-12-30`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `5399323a` · Updated: `2026-12-30`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,11 +13,11 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 51 组 API 路由 / 444 个接口 · 40 个前端页面 · 49 个数据模型 · 100 个服务模块 · 495 个测试文件
+- 规模 (Scale): 9 个子系统 · 51 组 API 路由 / 444 个接口 · 40 个前端页面 · 49 个数据模型 · 100 个服务模块 · 499 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `72c39f68` (2026-12-30): perf(remote-desktop): 默认切换硬件H.264稳锁60fps、解除5fps降帧、20ms抗抖动缓冲并修复手机端快连弹层左缘裁切 (v1.0.296)
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-DEVICE-LIVE-STATUS`, `R-MENU-KEEPALIVE`
+- 最近改动 (Latest): `6122d22e` (2026-12-30): fix(server): 按 offset_chars / max_chars 分段读取文档不再 500，也不再返回空内容
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-PUSH-PUBLIC-ONLY`, `R-AGY-APP-CSRF`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L815-L832 |
 | 9. Recent Architectural Evolutions | L834-L841 |
 | 10. Key Environment Variables & Configuration | L843-L855 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L857-L865 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L857-L866 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -788,10 +788,10 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 166 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
-| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 141 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 168 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
+| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 142 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
 | packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 118 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
-| apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 27 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server-modular-20261228.test.ts`, `embedded-server.test.ts` |
+| apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 28 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server-modular-20261228.test.ts`, `embedded-server.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 15 | `capstone-infra-release-20261225.test.ts`, `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts` |
 | apps/web/e2e (vitest / jest) | [`apps/web/e2e`](apps/web/e2e) | 9 | `ask-streaming-virtualization.spec.ts`, `auth-lifecycle.spec.ts`, `embedded-lifecycle.spec.ts`, `memory-and-quota.spec.ts`, `mobile-viewport-overflow.spec.ts` |
 | packages/mcp/test (vitest / jest) | [`packages/mcp/test`](packages/mcp/test) | 9 | `archive-chat-and-fetch.test.ts`, `diag-log.test.ts`, `hardening.test.ts`, `mcp-modular-20261228.test.ts`, `perf-and-resilience.test.ts` |
@@ -833,12 +833,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `6122d22e` (2026-12-30): fix(server): 按 offset_chars / max_chars 分段读取文档不再 500，也不再返回空内容
+- `4c0aad9d` (2026-12-30): test(daemon): 修复 Antigravity 测试 mock 未回传 task_finished_ack 且未校验 task_id 导致的端口复用串台
 - `72c39f68` (2026-12-30): perf(remote-desktop): 默认切换硬件H.264稳锁60fps、解除5fps降帧、20ms抗抖动缓冲并修复手机端快连弹层左缘裁切 (v1.0.296)
 - `160e7680` (2026-12-30): fix(remote-desktop): 消除双鼠标重影（控制时默认隐藏本地指针）并将手机触屏默认改为直点模式
 - `316d8d49` (2026-12-30): feat(remote-desktop): 工作区一键直达、去除常驻圆形准星、手机零发送实时直输键盘与P2P零迟滞优化 (v1.0.295)
 - `a90f5e78` (2026-12-30): fix(remote-desktop): 完善手机触屏操控体验（竖屏1:1等速触控板、直点长按右键与精准起手拖拽、防误触双击、iOS防缩放与点击波纹）
-- `05113981` (2026-12-30): perf(remote-desktop): 升级清晰度引擎（文字超清VP9/AV1编码、原生2K/4K高码率采集、SDP起播码率注入与无高延迟误杀ABR）(v1.0.294)
-- `2c6fe519` (2026-12-30): feat(remote-desktop): 补齐远程桌面全链路体验（零竞态图文剪贴板、热开系统音频、macOS真锁屏、双向文件下载、防窥黑屏、光标同步与iPad大屏）(v1.0.293)
 
 ## 10. Key Environment Variables & Configuration
 
@@ -861,8 +861,9 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `6122d22e` fix(server): 按 offset_chars / max_chars 分段读取文档不再 500，也不再返回空内容 → `R-PUSH-PUBLIC-ONLY`
+- `4c0aad9d` test(daemon): 修复 Antigravity 测试 mock 未回传 task_finished_ack 且未校验 task_id 导致的端口复用串 → `R-AGY-APP-CSRF`
 - `72c39f68` perf(remote-desktop): 默认切换硬件H.264稳锁60fps、解除5fps降帧、20ms抗抖动缓冲并修复手机端快连弹层左缘裁切 (v1.0. → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
-- `316d8d49` feat(remote-desktop): 工作区一键直达、去除常驻圆形准星、手机零发送实时直输键盘与P2P零迟滞优化 (v1.0.295) → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

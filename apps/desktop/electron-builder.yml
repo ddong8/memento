@@ -27,6 +27,10 @@ extraResources:
     filter:
       - "**/*"
       - "!**/public/article/**"
+  - from: dist-native
+    to: native
+    filter:
+      - "**/*"
 publish:
   provider: generic
   url: https://mem.ihasy.com/api/system/update

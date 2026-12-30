@@ -3,7 +3,10 @@ import {
   REMOTE_DESKTOP_FILE_CHUNK_BYTES,
   REMOTE_DESKTOP_MAX_CLIPBOARD_IMAGE_B64,
   REMOTE_DESKTOP_MAX_FILE_BYTES,
+  REMOTE_DESKTOP_MOUSE_CHANNEL,
   REMOTE_DESKTOP_QUALITY_PRESETS,
+  REMOTE_DESKTOP_VIDEO_CHANNEL,
+  RemoteDesktopVideoFrameAssembler,
   clampNormalizedCoord,
   enhanceRemoteDesktopVideoSdp,
   normalizeRemoteDesktopCodecPreference,
@@ -13,13 +16,16 @@ import {
   type RemoteDesktopCodecPreference,
   type RemoteDesktopCursorShape,
   type RemoteDesktopDisplayInfo,
+  type RemoteDesktopEncodedVideoFrame,
   type RemoteDesktopHostMessage,
   type RemoteDesktopHostStats,
   type RemoteDesktopIceServer,
   type RemoteDesktopInputMessage,
   type RemoteDesktopModifiers,
+  type RemoteDesktopNativeVideoCodec,
   type RemoteDesktopPermissions,
   type RemoteDesktopQuality,
+  type RemoteDesktopVideoPipeline,
 } from "@memento/core";
 import {
   closeRemoteDesktopSession,
@@ -29,6 +35,7 @@ import {
   sendRemoteDesktopOffer,
   subscribeRemoteDesktopEvents,
 } from "../api/remote-desktop";
+import { probeNativeVideoCapabilities } from "./webcodecs-player";
 
 export interface VideoRectLike {
   left: number;
@@ -465,6 +472,20 @@ export interface RemoteDesktopTelemetry {
   width: number | null;
   height: number | null;
   dataChannelOpen: boolean;
+  pipeline: RemoteDesktopVideoPipeline;
+  encoder: string | null;
+  qualityLimitationReason: string | null;
+  encodeMs: number | null;
+}
+
+export interface RemoteDesktopNativeVideoState {
+  active: boolean;
+  codec?: RemoteDesktopNativeVideoCodec;
+  encoder?: string;
+  width?: number;
+  height?: number;
+  fps?: number;
+  reason?: string;
 }
 
 export interface RemoteDesktopFileProgress {
@@ -535,6 +556,8 @@ export interface RemoteDesktopClientCallbacks {
   onCursorShape?: (shape: RemoteDesktopCursorShape) => void;
   onNotice?: (level: "info" | "warn" | "error", message: string) => void;
   onFileAck?: (ack: RemoteDesktopFileAckMessage) => void;
+  onNativeVideoState?: (state: RemoteDesktopNativeVideoState) => void;
+  onNativeVideoFrame?: (frame: RemoteDesktopEncodedVideoFrame) => void;
   onEnded?: (reason: string) => void;
 }
 
@@ -560,6 +583,9 @@ const VIEW_ONLY_ALLOWED_TYPES = new Set<RemoteDesktopInputMessage["type"]>([
   "request_keyframe",
   "release_all",
   "ping",
+  "native_video_hello",
+  "native_video_ack",
+  "native_video_fallback",
 ]);
 
 const HTTP_CONTROL_FALLBACK_TYPES = new Set<RemoteDesktopInputMessage["type"]>([
@@ -874,6 +900,21 @@ export class RemoteDesktopClient {
   private pc: RTCPeerConnection | null = null;
   private videoTransceiver: RTCRtpTransceiver | null = null;
   private dc: RTCDataChannel | null = null;
+  private mouseDc: RTCDataChannel | null = null;
+  private videoDc: RTCDataChannel | null = null;
+  private readonly videoFrameAssembler = new RemoteDesktopVideoFrameAssembler();
+  private mouseMoveSeq = 0;
+  private probedNativeCodecs: RemoteDesktopNativeVideoCodec[] | null = null;
+  private nativeHelloSentForDc: RTCDataChannel | null = null;
+  private nativeVideoActive = false;
+  private nativeVideoCodec: RemoteDesktopNativeVideoCodec | null = null;
+  private nativeEncoder: string | null = null;
+  private nativeRenderFps: number | null = null;
+  private nativeRenderWidth: number | null = null;
+  private nativeRenderHeight: number | null = null;
+  private nativeVideoBytesReceived = 0;
+  private prevNativeVideoBytes: number | null = null;
+  private prevNativeVideoTimestamp: number | null = null;
   private mediaStream: MediaStream | null = null;
   private unsubscribeSse: (() => void) | null = null;
   private pendingRemoteIce: RTCIceCandidateInit[] = [];
@@ -894,6 +935,10 @@ export class RemoteDesktopClient {
     width: null,
     height: null,
     dataChannelOpen: false,
+    pipeline: "webrtc",
+    encoder: null,
+    qualityLimitationReason: null,
+    encodeMs: null,
   };
 
   private readonly mouseCoalescer: MouseMoveCoalescer;
@@ -934,19 +979,13 @@ export class RemoteDesktopClient {
     this.callbacks = options.callbacks ?? {};
 
     this.mouseCoalescer = createMouseMoveCoalescer((msg) => {
-      // Skip intermediate mouse_move frames when the DataChannel send buffer is congested
-      // (e.g. during a concurrent file or clipboard image transfer); clicks/wheels always flush cleanly.
-      if (this.dc && typeof this.dc.bufferedAmount === "number" && this.dc.bufferedAmount > 8192) {
-        return;
-      }
-      this.transmitRaw(
-        {
-          ...msg,
-          x: Math.round(msg.x * 10000) / 10000,
-          y: Math.round(msg.y * 10000) / 10000,
-        },
-        false,
-      );
+      const seq = (this.mouseMoveSeq = (this.mouseMoveSeq + 1) >>> 0);
+      this.transmitMouseMove({
+        ...msg,
+        x: Math.round(msg.x * 10000) / 10000,
+        y: Math.round(msg.y * 10000) / 10000,
+        seq,
+      });
     }, 8);
   }
 
@@ -1379,6 +1418,23 @@ export class RemoteDesktopClient {
       this.dc = dc;
       this.bindDataChannel(dc);
 
+      const mouseDc = pc.createDataChannel(REMOTE_DESKTOP_MOUSE_CHANNEL, {
+        ordered: false,
+        maxRetransmits: 0,
+      });
+      if (mouseDc && mouseDc !== dc) {
+        this.mouseDc = mouseDc;
+        this.bindMouseDataChannel(mouseDc);
+      }
+
+      const videoDc = pc.createDataChannel(REMOTE_DESKTOP_VIDEO_CHANNEL, {
+        ordered: true,
+      });
+      if (videoDc && videoDc !== dc && videoDc !== mouseDc) {
+        this.videoDc = videoDc;
+        this.bindVideoDataChannel(videoDc);
+      }
+
       this.mediaStream = typeof MediaStream !== "undefined" ? new MediaStream() : null;
       pc.ontrack = (event) => {
         if (event.track?.kind === "video") {
@@ -1465,6 +1521,7 @@ export class RemoteDesktopClient {
 
       this.installFocusGuards();
       this.startTelemetryLoop();
+      this.startNativeVideoNegotiation(pc);
       if (
         pc.connectionState === "connected" ||
         pc.iceConnectionState === "connected" ||
@@ -1500,6 +1557,101 @@ export class RemoteDesktopClient {
     }
   }
 
+  private bindMouseDataChannel(mouseDc: RTCDataChannel): void {
+    mouseDc.onclose = () => {
+      if (this.mouseDc !== mouseDc) return;
+      this.mouseDc = null;
+    };
+  }
+
+  private bindVideoDataChannel(videoDc: RTCDataChannel): void {
+    try {
+      videoDc.binaryType = "arraybuffer";
+    } catch {
+      // Ignore read-only binaryType in minimal shims
+    }
+
+    videoDc.onopen = () => {
+      if (this.videoDc !== videoDc || this.closed) return;
+      this.maybeSendNativeVideoHello();
+    };
+
+    videoDc.onclose = () => {
+      if (this.videoDc !== videoDc) return;
+      this.videoFrameAssembler.reset();
+    };
+
+    videoDc.onmessage = (event) => {
+      if (this.videoDc !== videoDc || this.closed) return;
+      const data: unknown = event.data;
+      if (data instanceof ArrayBuffer) {
+        this.handleNativeVideoChunk(data);
+      } else if (ArrayBuffer.isView(data)) {
+        this.handleNativeVideoChunk(
+          new Uint8Array(data.buffer, data.byteOffset, data.byteLength),
+        );
+      } else if (typeof Blob !== "undefined" && data instanceof Blob) {
+        void readBlobBytes(data)
+          .then((bytes) => {
+            if (this.videoDc !== videoDc || this.closed) return;
+            this.handleNativeVideoChunk(bytes);
+          })
+          .catch(() => {
+            // Ignore malformed binary blob chunk
+          });
+      }
+    };
+  }
+
+  private handleNativeVideoChunk(raw: ArrayBuffer | Uint8Array): void {
+    this.nativeVideoBytesReceived += raw.byteLength;
+    const frame = this.videoFrameAssembler.push(raw);
+    if (frame) {
+      this.callbacks.onNativeVideoFrame?.(frame);
+    }
+  }
+
+  private startNativeVideoNegotiation(pc: RTCPeerConnection): void {
+    const probe =
+      this.probedNativeCodecs !== null
+        ? Promise.resolve(this.probedNativeCodecs)
+        : probeNativeVideoCapabilities()
+            .then((codecs) => {
+              this.probedNativeCodecs = codecs;
+              return codecs;
+            })
+            .catch(() => {
+              this.probedNativeCodecs = [];
+              return [];
+            });
+
+    void probe.then(() => {
+      if (this.closed || this.pc !== pc) return;
+      this.maybeSendNativeVideoHello();
+    });
+  }
+
+  private maybeSendNativeVideoHello(): void {
+    if (this.closed) return;
+    if (!this.dc || this.dc.readyState !== "open") return;
+    if (!this.videoDc || this.videoDc.readyState !== "open") return;
+    if (!this.probedNativeCodecs || this.probedNativeCodecs.length === 0) return;
+    if (this.nativeHelloSentForDc === this.dc) return;
+
+    this.nativeHelloSentForDc = this.dc;
+    const preset = REMOTE_DESKTOP_QUALITY_PRESETS[this.quality] ?? REMOTE_DESKTOP_QUALITY_PRESETS.auto;
+    this.transmitRaw(
+      {
+        type: "native_video_hello",
+        codecs: [...this.probedNativeCodecs],
+        maxWidth: preset.maxWidth,
+        maxHeight: preset.maxHeight,
+        maxFps: 60,
+      },
+      false,
+    );
+  }
+
   private bindDataChannel(dc: RTCDataChannel): void {
     dc.onopen = () => {
       if (this.dc !== dc || this.closed) return;
@@ -1515,6 +1667,7 @@ export class RemoteDesktopClient {
       if (this.privacyScreenConfigured && this.privacyScreen && !this.viewOnly) {
         this.transmitRaw({ type: "set_privacy_screen", enabled: true }, false);
       }
+      this.maybeSendNativeVideoHello();
     };
 
     dc.onclose = () => {
@@ -1605,7 +1758,96 @@ export class RemoteDesktopClient {
         case "stats": {
           if (parsed.stats && typeof parsed.stats === "object") {
             this.lastHostStats = parsed.stats;
+            const nextPipeline: RemoteDesktopVideoPipeline = this.nativeVideoActive
+              ? "native"
+              : parsed.stats.pipeline === "native" || parsed.stats.pipeline === "webrtc"
+                ? parsed.stats.pipeline
+                : this.lastTelemetry.pipeline;
+            const nextEncoder = this.nativeVideoActive
+              ? (this.nativeEncoder ?? parsed.stats.encoder ?? this.lastTelemetry.encoder)
+              : (parsed.stats.encoder ?? this.lastTelemetry.encoder);
+            const nextLimit =
+              typeof parsed.stats.qualityLimitationReason === "string"
+                ? parsed.stats.qualityLimitationReason
+                : this.lastTelemetry.qualityLimitationReason;
+            const nextEncodeMs =
+              typeof parsed.stats.encodeMs === "number" && Number.isFinite(parsed.stats.encodeMs)
+                ? parsed.stats.encodeMs
+                : this.lastTelemetry.encodeMs;
+            const nextConnectionType =
+              this.lastTelemetry.connectionType === "unknown" &&
+              (parsed.stats.transportMode === "p2p" || parsed.stats.transportMode === "turn")
+                ? parsed.stats.transportMode
+                : this.lastTelemetry.connectionType;
+
+            this.lastTelemetry = {
+              ...this.lastTelemetry,
+              pipeline: nextPipeline,
+              encoder: nextEncoder,
+              qualityLimitationReason: nextLimit,
+              encodeMs: nextEncodeMs,
+              connectionType: nextConnectionType,
+              ...(parsed.stats.codec && !this.nativeVideoActive
+                ? { codec: normalizeCodecName(parsed.stats.codec) ?? this.lastTelemetry.codec }
+                : {}),
+            };
+            this.callbacks.onTelemetry?.(this.lastTelemetry);
           }
+          break;
+        }
+        case "native_video_state": {
+          const active = Boolean(parsed.active);
+          this.nativeVideoActive = active;
+          if (active) {
+            this.nativeVideoCodec = parsed.codec ?? this.nativeVideoCodec ?? "h264";
+            this.nativeEncoder =
+              typeof parsed.encoder === "string" && parsed.encoder.trim()
+                ? parsed.encoder.trim()
+                : this.nativeEncoder;
+            if (typeof parsed.width === "number" && parsed.width > 0) {
+              this.nativeRenderWidth = Math.round(parsed.width);
+            }
+            if (typeof parsed.height === "number" && parsed.height > 0) {
+              this.nativeRenderHeight = Math.round(parsed.height);
+            }
+            if (typeof parsed.fps === "number" && parsed.fps > 0 && this.nativeRenderFps === null) {
+              this.nativeRenderFps = Math.round(parsed.fps);
+            }
+            this.prevNativeVideoBytes = this.nativeVideoBytesReceived;
+            this.prevNativeVideoTimestamp = Date.now();
+          } else {
+            this.nativeVideoCodec = null;
+            this.nativeEncoder = null;
+            this.nativeRenderFps = null;
+            this.nativeRenderWidth = null;
+            this.nativeRenderHeight = null;
+            this.prevNativeVideoBytes = null;
+            this.prevNativeVideoTimestamp = null;
+            this.videoFrameAssembler.reset();
+          }
+          this.lastTelemetry = {
+            ...this.lastTelemetry,
+            pipeline: active ? "native" : "webrtc",
+            encoder: active ? this.nativeEncoder : (this.lastHostStats?.encoder ?? null),
+            codec: active
+              ? this.nativeVideoCodec === "hevc"
+                ? "H.265"
+                : "H.264"
+              : this.lastTelemetry.codec,
+            ...(active && this.nativeRenderWidth ? { width: this.nativeRenderWidth } : {}),
+            ...(active && this.nativeRenderHeight ? { height: this.nativeRenderHeight } : {}),
+            ...(active && this.nativeRenderFps !== null ? { fps: this.nativeRenderFps } : {}),
+          };
+          this.callbacks.onTelemetry?.(this.lastTelemetry);
+          this.callbacks.onNativeVideoState?.({
+            active,
+            ...(parsed.codec ? { codec: parsed.codec } : {}),
+            ...(parsed.encoder ? { encoder: parsed.encoder } : {}),
+            ...(typeof parsed.width === "number" ? { width: parsed.width } : {}),
+            ...(typeof parsed.height === "number" ? { height: parsed.height } : {}),
+            ...(typeof parsed.fps === "number" ? { fps: parsed.fps } : {}),
+            ...(typeof parsed.reason === "string" ? { reason: parsed.reason } : {}),
+          });
           break;
         }
         case "permissions": {
@@ -1942,6 +2184,50 @@ export class RemoteDesktopClient {
       }
     }
 
+    if (connectionType === "unknown") {
+      if (this.lastHostStats?.transportMode === "p2p" || this.lastHostStats?.transportMode === "turn") {
+        connectionType = this.lastHostStats.transportMode;
+      }
+    }
+
+    if (this.nativeVideoActive) {
+      const now = Date.now();
+      if (this.prevNativeVideoBytes !== null && this.prevNativeVideoTimestamp !== null) {
+        const dtSec = (now - this.prevNativeVideoTimestamp) / 1000;
+        const dBytes = this.nativeVideoBytesReceived - this.prevNativeVideoBytes;
+        if (dtSec > 0 && dBytes >= 0) {
+          bitrateKbps = Math.round((dBytes * 8) / (dtSec * 1000));
+        }
+      }
+      this.prevNativeVideoBytes = this.nativeVideoBytesReceived;
+      this.prevNativeVideoTimestamp = now;
+
+      fps = this.nativeRenderFps ?? this.lastHostStats?.fps ?? fps;
+      width = this.nativeRenderWidth ?? this.lastHostStats?.width ?? width;
+      height = this.nativeRenderHeight ?? this.lastHostStats?.height ?? height;
+      codec =
+        this.nativeVideoCodec === "hevc"
+          ? "H.265"
+          : this.nativeVideoCodec === "h264"
+            ? "H.264"
+            : (codec ?? "H.264");
+    }
+
+    const pipeline: RemoteDesktopVideoPipeline = this.nativeVideoActive
+      ? "native"
+      : (this.lastHostStats?.pipeline ?? "webrtc");
+    const encoder: string | null = this.nativeVideoActive
+      ? (this.nativeEncoder ?? this.lastHostStats?.encoder ?? null)
+      : (this.lastHostStats?.encoder ?? null);
+    const qualityLimitationReason: string | null =
+      typeof this.lastHostStats?.qualityLimitationReason === "string"
+        ? this.lastHostStats.qualityLimitationReason
+        : null;
+    const encodeMs: number | null =
+      typeof this.lastHostStats?.encodeMs === "number" && Number.isFinite(this.lastHostStats.encodeMs)
+        ? this.lastHostStats.encodeMs
+        : null;
+
     const snapshot: RemoteDesktopTelemetry = {
       rttMs,
       fps,
@@ -1951,10 +2237,110 @@ export class RemoteDesktopClient {
       width,
       height,
       dataChannelOpen: dcOpen,
+      pipeline,
+      encoder,
+      qualityLimitationReason,
+      encodeMs,
     };
     this.lastTelemetry = snapshot;
     this.callbacks.onTelemetry?.(snapshot);
     return snapshot;
+  }
+
+  private transmitMouseMove(msg: MouseMoveMessage): boolean {
+    if (this.closed) return false;
+    if (this.mouseDc && this.mouseDc.readyState === "open") {
+      if (typeof this.mouseDc.bufferedAmount === "number" && this.mouseDc.bufferedAmount > 8192) {
+        return false;
+      }
+      try {
+        this.mouseDc.send(JSON.stringify(msg));
+        return true;
+      } catch {
+        // Fall back to ordered rd-control channel if rd-mouse send fails
+      }
+    }
+    if (this.dc && typeof this.dc.bufferedAmount === "number" && this.dc.bufferedAmount > 8192) {
+      return false;
+    }
+    return this.transmitRaw(msg, false);
+  }
+
+  public sendNativeVideoAck(ack: {
+    frameId: number;
+    renderFps: number;
+    decodeMs: number;
+    queueSize: number;
+    droppedFrames?: number;
+  }): void {
+    if (this.closed) return;
+    this.transmitRaw(
+      {
+        type: "native_video_ack",
+        frameId: Math.max(0, Math.floor(ack.frameId)),
+        renderFps: Math.max(0, Math.round(ack.renderFps)),
+        decodeMs: Math.max(0, Math.round(ack.decodeMs * 10) / 10),
+        queueSize: Math.max(0, Math.round(ack.queueSize)),
+        ...(ack.droppedFrames !== undefined
+          ? { droppedFrames: Math.max(0, Math.floor(ack.droppedFrames)) }
+          : {}),
+      },
+      false,
+    );
+  }
+
+  public requestNativeVideoFallback(reason: string): void {
+    if (this.closed) return;
+    const cleanReason = typeof reason === "string" ? reason.trim().slice(0, 256) : "";
+    this.nativeVideoActive = false;
+    this.nativeVideoCodec = null;
+    this.nativeEncoder = null;
+    this.nativeRenderFps = null;
+    this.nativeRenderWidth = null;
+    this.nativeRenderHeight = null;
+    this.prevNativeVideoBytes = null;
+    this.prevNativeVideoTimestamp = null;
+    this.videoFrameAssembler.reset();
+    this.lastTelemetry = {
+      ...this.lastTelemetry,
+      pipeline: "webrtc",
+      encoder: this.lastHostStats?.encoder ?? null,
+    };
+    this.callbacks.onTelemetry?.(this.lastTelemetry);
+    this.callbacks.onNativeVideoState?.({
+      active: false,
+      ...(cleanReason ? { reason: cleanReason } : {}),
+    });
+    this.transmitRaw(
+      {
+        type: "native_video_fallback",
+        ...(cleanReason ? { reason: cleanReason } : {}),
+      },
+      false,
+    );
+  }
+
+  public reportNativeRenderStats(stats: { fps: number; width: number; height: number }): void {
+    if (this.closed) return;
+    if (Number.isFinite(stats.fps) && stats.fps >= 0) {
+      this.nativeRenderFps = Math.round(stats.fps);
+    }
+    if (Number.isFinite(stats.width) && stats.width > 0) {
+      this.nativeRenderWidth = Math.round(stats.width);
+    }
+    if (Number.isFinite(stats.height) && stats.height > 0) {
+      this.nativeRenderHeight = Math.round(stats.height);
+    }
+    if (this.nativeVideoActive) {
+      this.lastTelemetry = {
+        ...this.lastTelemetry,
+        pipeline: "native",
+        fps: this.nativeRenderFps ?? this.lastTelemetry.fps,
+        width: this.nativeRenderWidth ?? this.lastTelemetry.width,
+        height: this.nativeRenderHeight ?? this.lastTelemetry.height,
+      };
+      this.callbacks.onTelemetry?.(this.lastTelemetry);
+    }
   }
 
   private transmitRaw(msg: RemoteDesktopInputMessage, allowHttpFallback: boolean): boolean {
@@ -2612,6 +2998,33 @@ export class RemoteDesktopClient {
       }
       this.dc = null;
     }
+    if (this.mouseDc) {
+      try {
+        this.mouseDc.close();
+      } catch {
+        // Ignore close error
+      }
+      this.mouseDc = null;
+    }
+    if (this.videoDc) {
+      try {
+        this.videoDc.close();
+      } catch {
+        // Ignore close error
+      }
+      this.videoDc = null;
+    }
+    this.videoFrameAssembler.reset();
+    this.nativeHelloSentForDc = null;
+    this.nativeVideoActive = false;
+    this.nativeVideoCodec = null;
+    this.nativeEncoder = null;
+    this.nativeRenderFps = null;
+    this.nativeRenderWidth = null;
+    this.nativeRenderHeight = null;
+    this.nativeVideoBytesReceived = 0;
+    this.prevNativeVideoBytes = null;
+    this.prevNativeVideoTimestamp = null;
     if (this.pc) {
       try {
         this.pc.close();

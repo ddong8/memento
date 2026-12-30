@@ -266,6 +266,25 @@ jobs:
       - name: Stage embedded PostgreSQL 16 + pgvector
         run: node packages/server/embedded/stage-embedded.mjs
 
+      - name: Build native GPU capture binary (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node apps/desktop/scripts/build-native-capture.mjs --strict
+
+      - name: Build native GPU capture binary (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsPath) { throw "Visual Studio with VC Tools not found via vswhere.exe" }
+          Import-Module (Join-Path $vsPath "Common7\Tools\Microsoft.VisualStudio.DevShell.dll")
+          Enter-VsDevShell -VsInstallPath $vsPath -HostArch amd64 -Arch amd64 -SkipAutomaticLocation
+          node apps/desktop/scripts/build-native-capture.mjs --strict
+
       # Reuse prebuilt Next.js standalone extracted from `build-web` above; build @memento/core + sibling
       # workspaces + @memento/desktop and assemble the zero-Docker standalone archive.
       - name: Build bundled desktop & standalone single-installer
@@ -325,7 +344,7 @@ jobs:
         run: |
           set -euo pipefail
           # Delete build-time staging folders first so any absolute runner-path symlink immediately breaks!
-          rm -rf packages/server/embedded/staged apps/desktop/dist-embedded
+          rm -rf packages/server/embedded/staged apps/desktop/dist-embedded apps/desktop/dist-native
           node - <<'EOF'
           const { execFileSync } = require("node:child_process");
           const { existsSync, lstatSync, mkdtempSync, readdirSync, readlinkSync, rmSync } = require("node:fs");
@@ -354,11 +373,22 @@ jobs:
             console.log(`[verify-embedded] ${label}: OK (${links} relative symlinks, ${ver})`);
           }
 
+          function verifyNativeCapture(binPath, label) {
+            if (!existsSync(binPath)) throw new Error(`${label}: missing packaged native capture binary ${binPath}`);
+            const out = execFileSync(binPath, ["--probe"], { encoding: "utf8" }).trim();
+            const probe = JSON.parse(out);
+            if (!probe || probe.ok !== true || probe.platform !== "darwin") {
+              throw new Error(`${label}: native capture --probe failed: ${out}`);
+            }
+            console.log(`[verify-native] ${label}: OK (${probe.encoder}, codecs=${(probe.codecs || []).join(",")})`);
+          }
+
           if (process.platform === "darwin") {
             const macDir = readdirSync("apps/desktop/release").find((d) => d.startsWith("mac"));
             if (!macDir) throw new Error("mac* unpacked directory not found");
             const appRes = join("apps/desktop/release", macDir, "Memento.app/Contents/Resources");
             checkTree(join(appRes, "embedded"), "mac-unpacked");
+            verifyNativeCapture(join(appRes, "native/memento-capture"), "mac-unpacked");
             const macMajor = Number(execFileSync("sw_vers", ["-productVersion"], { encoding: "utf8" }).trim().split(".")[0]) || 0;
             if (macMajor >= 26 && !existsSync(join(appRes, "Assets.car"))) throw new Error("mac-unpacked: missing Assets.car (macOS 26 Liquid Glass icon)");
             if (!existsSync(join(appRes, "icon.icns"))) throw new Error("mac-unpacked: missing icon.icns");
@@ -369,6 +399,7 @@ jobs:
             try {
               execFileSync("unzip", ["-q", join("apps/desktop/release", zipName), "-d", tmpZip]);
               checkTree(join(tmpZip, "Memento.app/Contents/Resources/embedded"), "mac-zip");
+              verifyNativeCapture(join(tmpZip, "Memento.app/Contents/Resources/native/memento-capture"), "mac-zip");
             } finally {
               rmSync(tmpZip, { recursive: true, force: true });
             }
@@ -405,7 +436,15 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          Remove-Item -Recurse -Force packages\server\embedded\staged, apps\desktop\dist-embedded -ErrorAction SilentlyContinue
+          Remove-Item -Recurse -Force packages\server\embedded\staged, apps\desktop\dist-embedded, apps\desktop\dist-native -ErrorAction SilentlyContinue
+          $nativeCap = "apps\desktop\release\win-unpacked\resources\native\memento-capture.exe"
+          if (-not (Test-Path $nativeCap)) { throw "Missing packaged Windows native capture binary: $nativeCap" }
+          $probeRaw = (& $nativeCap --probe).Trim()
+          $probeObj = $probeRaw | ConvertFrom-Json
+          if (-not $probeObj.ok -or $probeObj.platform -ne "win32") {
+            throw "Windows native capture --probe failed: $probeRaw"
+          }
+          Write-Host "[verify-native] win-unpacked: OK ($($probeObj.encoder), codecs=$($probeObj.codecs -join ','))"
           $pgNative = "apps\desktop\release\win-unpacked\resources\embedded\embedded-pg\native"
           foreach ($f in @("bin\cmd-noautorun.exe", "bin\initdb.exe", "bin\pg_ctl.exe", "bin\postgres.exe", "lib\vector.dll", "share\extension\vector.control")) {
             $p = Join-Path $pgNative $f

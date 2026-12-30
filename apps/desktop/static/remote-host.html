@@ -13,21 +13,47 @@
   if (!bridge) return;
 
   const CONTROL_CHANNEL = "rd-control";
+  const MOUSE_CHANNEL = "rd-mouse";
+  const VIDEO_CHANNEL = "rd-video";
+
+  const VIDEO_MAGIC = 0x4d525631; // "MRV1"
+  const VIDEO_HEADER_BYTES = 24;
+  const VIDEO_CHUNK_PAYLOAD_BYTES = 16000;
+  const VIDEO_MAX_FRAME_BYTES = 4 * 1024 * 1024;
+  const VIDEO_FLAG_KEYFRAME = 0x01;
+  const VIDEO_FLAG_END_OF_FRAME = 0x02;
+  const VIDEO_FLAG_ANNEXB = 0x04;
+  const VIDEO_CODEC_H264 = 1;
+  const VIDEO_CODEC_HEVC = 2;
+
+  const VIDEO_BUFFER_SOFT_BYTES = 64 * 1024;
+  const VIDEO_BUFFER_HARD_BYTES = 192 * 1024;
+  const VIDEO_BUFFER_RESUME_BYTES = 32 * 1024;
+  const NATIVE_MIN_BITRATE_KBPS = 600;
+  const NATIVE_SOFT_THROTTLE_COOLDOWN_MS = 400;
+
   const STATS_INTERVAL_MS = 2000;
   const DISCONNECT_GRACE_MS = 30000;
-  const AUTO_MIN_BITRATE_KBPS = 3000;
-  const AUTO_MAX_BITRATE_KBPS = 16000;
-  const AUTO_INITIAL_BITRATE_KBPS = 10000;
+
+  const P2P_AUTO_MIN_BITRATE_KBPS = 1200;
+  const P2P_AUTO_MAX_BITRATE_KBPS = 16000;
+  const P2P_AUTO_INITIAL_BITRATE_KBPS = 4500;
+
+  const TURN_AUTO_MIN_BITRATE_KBPS = 600;
+  const TURN_AUTO_MAX_BITRATE_KBPS = 2400;
+  const TURN_AUTO_INITIAL_BITRATE_KBPS = 1800;
+  const TURN_TARGET_MAX_WIDTH = 1920;
+  const TURN_TARGET_MAX_HEIGHT = 1080;
 
   const QUALITY_PRESETS = {
     smooth: {
       id: "smooth",
       maxWidth: 1600,
       maxHeight: 1000,
-      maxFps: 30,
+      maxFps: 60,
       maxBitrateKbps: 3000,
-      minBitrateKbps: 1200,
-      startBitrateKbps: 2200,
+      minBitrateKbps: 400,
+      startBitrateKbps: 1800,
       contentHint: "motion",
     },
     hd: {
@@ -35,9 +61,9 @@
       maxWidth: 2560,
       maxHeight: 1600,
       maxFps: 60,
-      maxBitrateKbps: 10000,
-      minBitrateKbps: 3000,
-      startBitrateKbps: 6500,
+      maxBitrateKbps: 14000,
+      minBitrateKbps: 1000,
+      startBitrateKbps: 5500,
       contentHint: "motion",
     },
     ultra: {
@@ -45,9 +71,9 @@
       maxWidth: 3840,
       maxHeight: 2160,
       maxFps: 60,
-      maxBitrateKbps: 20000,
-      minBitrateKbps: 5000,
-      startBitrateKbps: 10000,
+      maxBitrateKbps: 22000,
+      minBitrateKbps: 1500,
+      startBitrateKbps: 8000,
       contentHint: "motion",
     },
     auto: {
@@ -55,9 +81,9 @@
       maxWidth: 2560,
       maxHeight: 1600,
       maxFps: 60,
-      maxBitrateKbps: 16000,
-      minBitrateKbps: 3000,
-      startBitrateKbps: 8000,
+      maxBitrateKbps: P2P_AUTO_MAX_BITRATE_KBPS,
+      minBitrateKbps: P2P_AUTO_MIN_BITRATE_KBPS,
+      startBitrateKbps: P2P_AUTO_INITIAL_BITRATE_KBPS,
       contentHint: "motion",
     },
   };
@@ -79,6 +105,13 @@
     return Math.max(min, Math.min(max, n));
   }
 
+  function sendVideoFeedback(session, feedback) {
+    if (!session || session.closed || typeof bridge.sendVideoFeedback !== "function") return;
+    try {
+      bridge.sendVideoFeedback(session.sessionId, feedback);
+    } catch (_) {}
+  }
+
   let active = null;
 
   function findDisplayForCapture(state, overrideDisplayId) {
@@ -96,7 +129,28 @@
     return clamped % 2 === 0 ? clamped : Math.max(2, clamped - 1);
   }
 
+  function resolveAutoBitrateRange(transportMode) {
+    if (transportMode === "turn") {
+      return {
+        min: TURN_AUTO_MIN_BITRATE_KBPS,
+        max: TURN_AUTO_MAX_BITRATE_KBPS,
+        initial: TURN_AUTO_INITIAL_BITRATE_KBPS,
+        rampStep: 200,
+      };
+    }
+    return {
+      min: P2P_AUTO_MIN_BITRATE_KBPS,
+      max: P2P_AUTO_MAX_BITRATE_KBPS,
+      initial: P2P_AUTO_INITIAL_BITRATE_KBPS,
+      rampStep: 2000,
+    };
+  }
+
   function resolveCaptureBounds(state, preset, overrideDisplayId) {
+    const isTurn = state && state.transportMode === "turn";
+    const capWidth = isTurn ? Math.min(preset.maxWidth, TURN_TARGET_MAX_WIDTH) : preset.maxWidth;
+    const capHeight = isTurn ? Math.min(preset.maxHeight, TURN_TARGET_MAX_HEIGHT) : preset.maxHeight;
+
     const display = findDisplayForCapture(state, overrideDisplayId);
     if (
       display &&
@@ -112,35 +166,47 @@
       const physWidth = Math.round(display.width * scaleFactor);
       const physHeight = Math.round(display.height * scaleFactor);
       if (physWidth > 0 && physHeight > 0) {
-        const scale = Math.min(1, preset.maxWidth / physWidth, preset.maxHeight / physHeight);
+        const scale = Math.min(1, capWidth / physWidth, capHeight / physHeight);
         return {
-          maxWidth: toEvenDimension(physWidth * scale, preset.maxWidth),
-          maxHeight: toEvenDimension(physHeight * scale, preset.maxHeight),
+          maxWidth: toEvenDimension(physWidth * scale, capWidth),
+          maxHeight: toEvenDimension(physHeight * scale, capHeight),
         };
       }
     }
     return {
-      maxWidth: preset.maxWidth,
-      maxHeight: preset.maxHeight,
+      maxWidth: capWidth,
+      maxHeight: capHeight,
     };
   }
 
   function resolveQualityParams(state, overrideDisplayId) {
     const preset = QUALITY_PRESETS[state.quality] || QUALITY_PRESETS.auto;
+    const isTurn = state.transportMode === "turn";
+    const autoRange = resolveAutoBitrateRange(state.transportMode);
     const bounds = resolveCaptureBounds(state, preset, overrideDisplayId);
     const maxFps = state.customMaxFps || preset.maxFps;
-    const maxBitrateKbps =
+
+    let minBitrateKbps = state.quality === "auto" ? autoRange.min : preset.minBitrateKbps;
+    let startBitrateKbps = state.quality === "auto" ? autoRange.initial : preset.startBitrateKbps;
+    let maxBitrateKbps =
       state.quality === "auto"
         ? state.customMaxBitrateKbps || state.autoBitrateKbps
         : state.customMaxBitrateKbps || preset.maxBitrateKbps;
+
+    if (isTurn) {
+      minBitrateKbps = TURN_AUTO_MIN_BITRATE_KBPS;
+      maxBitrateKbps = Math.max(TURN_AUTO_MIN_BITRATE_KBPS, Math.min(TURN_AUTO_MAX_BITRATE_KBPS, maxBitrateKbps));
+      startBitrateKbps = Math.max(TURN_AUTO_MIN_BITRATE_KBPS, Math.min(maxBitrateKbps, TURN_AUTO_INITIAL_BITRATE_KBPS));
+    }
+
     const isSharpLowBitrate = state.codecPreference === "sharp";
     return {
       maxWidth: bounds.maxWidth,
       maxHeight: bounds.maxHeight,
       maxFps,
       maxBitrateKbps,
-      minBitrateKbps: preset.minBitrateKbps,
-      startBitrateKbps: preset.startBitrateKbps,
+      minBitrateKbps,
+      startBitrateKbps,
       contentHint: isSharpLowBitrate ? "detail" : preset.contentHint,
       degradationPreference: state.cpuStressed
         ? "maintain-framerate"
@@ -152,14 +218,15 @@
 
   function resolveSdpBitrateOpts(state, params) {
     const preset = QUALITY_PRESETS[state.quality] || QUALITY_PRESETS.auto;
+    const autoRange = resolveAutoBitrateRange(state.transportMode);
     const maxBitrateKbps =
       state.quality === "auto" && state.customMaxBitrateKbps === null
-        ? Math.max(AUTO_MAX_BITRATE_KBPS, preset.maxBitrateKbps, params.maxBitrateKbps)
+        ? Math.max(autoRange.max, state.transportMode === "turn" ? TURN_AUTO_MAX_BITRATE_KBPS : preset.maxBitrateKbps, params.maxBitrateKbps)
         : params.maxBitrateKbps;
     return {
       minBitrateKbps: params.minBitrateKbps,
       startBitrateKbps: params.startBitrateKbps,
-      maxBitrateKbps,
+      maxBitrateKbps: state.transportMode === "turn" ? Math.min(TURN_AUTO_MAX_BITRATE_KBPS, maxBitrateKbps) : maxBitrateKbps,
     };
   }
 
@@ -222,6 +289,18 @@
     } catch (_) {}
   }
 
+  function closeChannelSafely(ch) {
+    if (!ch) return;
+    try {
+      ch.onopen = null;
+      ch.onmessage = null;
+      ch.onclose = null;
+      ch.onerror = null;
+      ch.onbufferedamountlow = null;
+      ch.close();
+    } catch (_) {}
+  }
+
   function cleanupSession(session, opts) {
     if (!session || session.closed) return;
     session.closed = true;
@@ -236,16 +315,16 @@
       clearTimeout(session.disconnectTimer);
       session.disconnectTimer = null;
     }
-    if (session.controlChannel) {
-      try {
-        session.controlChannel.onopen = null;
-        session.controlChannel.onmessage = null;
-        session.controlChannel.onclose = null;
-        session.controlChannel.onerror = null;
-        session.controlChannel.close();
-      } catch (_) {}
-      session.controlChannel = null;
+    if (session.nativeResumeTimer) {
+      clearInterval(session.nativeResumeTimer);
+      session.nativeResumeTimer = null;
     }
+    closeChannelSafely(session.controlChannel);
+    session.controlChannel = null;
+    closeChannelSafely(session.mouseChannel);
+    session.mouseChannel = null;
+    closeChannelSafely(session.videoChannel);
+    session.videoChannel = null;
     if (session.pc) {
       try {
         session.pc.onicecandidate = null;
@@ -258,6 +337,13 @@
     }
     stopTracks(session.stream);
     session.stream = null;
+    if (session.videoTrack) {
+      try {
+        session.videoTrack.onended = null;
+        session.videoTrack.stop();
+      } catch (_) {}
+      session.videoTrack = null;
+    }
     if (session.audioTrack) {
       try {
         session.audioTrack.stop();
@@ -304,32 +390,47 @@
     return mandatory;
   }
 
+  /**
+   * Captures the desktop stream preferring modern zero-copy `getDisplayMedia`
+   * (ScreenCaptureKit on macOS / WGC on Windows) for BOTH audio=true and audio=false.
+   * Only falls back to legacy `chromeMediaSource: "desktop"` when `getDisplayMedia`
+   * is unavailable or rejects.
+   */
   async function captureDesktopStream(opts) {
+    const wantAudio = Boolean(opts.audio);
+
+    if (navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === "function") {
+      try {
+        const displayStream = await navigator.mediaDevices.getDisplayMedia({
+          video: {
+            width: { ideal: opts.maxWidth, max: opts.maxWidth },
+            height: { ideal: opts.maxHeight, max: opts.maxHeight },
+            frameRate: { ideal: opts.maxFps, max: opts.maxFps },
+          },
+          audio: wantAudio,
+        });
+        if (displayStream && displayStream.getVideoTracks().length > 0) {
+          if (!wantAudio) {
+            for (const at of displayStream.getAudioTracks()) {
+              try {
+                at.stop();
+              } catch (_) {}
+            }
+          }
+          return {
+            stream: displayStream,
+            audioDegraded: wantAudio && displayStream.getAudioTracks().length === 0,
+          };
+        }
+        stopTracks(displayStream);
+      } catch (_) {
+        // Fall back to legacy chromeMediaSource desktop capture below.
+      }
+    }
+
     const videoMandatory = buildDesktopVideoMandatory(opts, true);
 
-    if (opts.audio) {
-      if (navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === "function") {
-        try {
-          const displayStream = await navigator.mediaDevices.getDisplayMedia({
-            video: {
-              width: { ideal: opts.maxWidth, max: opts.maxWidth },
-              height: { ideal: opts.maxHeight, max: opts.maxHeight },
-              frameRate: { ideal: opts.maxFps, max: opts.maxFps },
-            },
-            audio: true,
-          });
-          if (displayStream && displayStream.getVideoTracks().length > 0) {
-            return {
-              stream: displayStream,
-              audioDegraded: displayStream.getAudioTracks().length === 0,
-            };
-          }
-          stopTracks(displayStream);
-        } catch (_) {
-          // Fall back to legacy chromeMediaSource desktop capture below.
-        }
-      }
-
+    if (wantAudio) {
       try {
         const withAudio = await navigator.mediaDevices.getUserMedia({
           audio: {
@@ -354,7 +455,7 @@
           mandatory: videoMandatory,
         },
       });
-      return { stream: videoOnly, audioDegraded: Boolean(opts.audio) };
+      return { stream: videoOnly, audioDegraded: wantAudio };
     } catch (_) {
       const relaxedVideoOnly = await navigator.mediaDevices.getUserMedia({
         audio: false,
@@ -362,27 +463,59 @@
           mandatory: buildDesktopVideoMandatory(opts, false),
         },
       });
-      return { stream: relaxedVideoOnly, audioDegraded: Boolean(opts.audio) };
+      return { stream: relaxedVideoOnly, audioDegraded: wantAudio };
     }
   }
 
+  /**
+   * Captures a video-only desktop track preferring modern `getDisplayMedia`
+   * and falling back to legacy `chromeMediaSource: "desktop"` only if unavailable/rejected.
+   */
   async function captureVideoOnlyTrack(opts) {
-    let stream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: {
-          mandatory: buildDesktopVideoMandatory(opts, true),
-        },
-      });
-    } catch (_) {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: {
-          mandatory: buildDesktopVideoMandatory(opts, false),
-        },
-      });
+    let stream = null;
+    if (navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === "function") {
+      try {
+        const displayStream = await navigator.mediaDevices.getDisplayMedia({
+          video: {
+            width: { ideal: opts.maxWidth, max: opts.maxWidth },
+            height: { ideal: opts.maxHeight, max: opts.maxHeight },
+            frameRate: { ideal: opts.maxFps, max: opts.maxFps },
+          },
+          audio: false,
+        });
+        if (displayStream && displayStream.getVideoTracks().length > 0) {
+          for (const at of displayStream.getAudioTracks()) {
+            try {
+              at.stop();
+            } catch (_) {}
+          }
+          stream = displayStream;
+        } else {
+          stopTracks(displayStream);
+        }
+      } catch (_) {
+        // Fall back to legacy getUserMedia desktop capture below.
+      }
     }
+
+    if (!stream) {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            mandatory: buildDesktopVideoMandatory(opts, true),
+          },
+        });
+      } catch (_) {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            mandatory: buildDesktopVideoMandatory(opts, false),
+          },
+        });
+      }
+    }
+
     const videoTrack = stream.getVideoTracks()[0];
     if (!videoTrack) {
       stopTracks(stream);
@@ -534,6 +667,258 @@
     return null;
   }
 
+  function encodeMrv1Chunks(frame) {
+    const rawPayload = frame && frame.payload;
+    let payload;
+    if (rawPayload instanceof Uint8Array) {
+      payload = rawPayload;
+    } else if (rawPayload instanceof ArrayBuffer) {
+      payload = new Uint8Array(rawPayload);
+    } else if (ArrayBuffer.isView(rawPayload)) {
+      payload = new Uint8Array(rawPayload.buffer, rawPayload.byteOffset, rawPayload.byteLength);
+    } else {
+      return [];
+    }
+    if (payload.byteLength === 0 || payload.byteLength > VIDEO_MAX_FRAME_BYTES) {
+      return [];
+    }
+    const chunkCount = Math.ceil(payload.byteLength / VIDEO_CHUNK_PAYLOAD_BYTES);
+    if (chunkCount > 65535) return [];
+
+    const codecId = frame.codec === "hevc" ? VIDEO_CODEC_HEVC : VIDEO_CODEC_H264;
+    const width = Math.max(0, Math.min(65535, Math.round(Number(frame.width) || 0)));
+    const height = Math.max(0, Math.min(65535, Math.round(Number(frame.height) || 0)));
+    const frameId = (Number(frame.frameId) || 0) >>> 0;
+    const timestampUs = (Number(frame.timestampUs) || 0) >>> 0;
+    const baseFlags = (frame.isKeyFrame ? VIDEO_FLAG_KEYFRAME : 0) | VIDEO_FLAG_ANNEXB;
+
+    const chunks = new Array(chunkCount);
+    for (let i = 0; i < chunkCount; i++) {
+      const start = i * VIDEO_CHUNK_PAYLOAD_BYTES;
+      const end = Math.min(payload.byteLength, start + VIDEO_CHUNK_PAYLOAD_BYTES);
+      const len = end - start;
+      const packet = new Uint8Array(VIDEO_HEADER_BYTES + len);
+      const view = new DataView(packet.buffer, packet.byteOffset, VIDEO_HEADER_BYTES);
+      const flags = baseFlags | (i === chunkCount - 1 ? VIDEO_FLAG_END_OF_FRAME : 0);
+      view.setUint32(0, VIDEO_MAGIC, false);
+      view.setUint8(4, flags);
+      view.setUint8(5, codecId);
+      view.setUint16(6, i, false);
+      view.setUint16(8, chunkCount, false);
+      view.setUint16(10, width, false);
+      view.setUint16(12, height, false);
+      view.setUint32(14, frameId, false);
+      view.setUint32(18, timestampUs, false);
+      view.setUint16(22, len, false);
+      packet.set(payload.subarray(start, end), VIDEO_HEADER_BYTES);
+      chunks[i] = packet;
+    }
+    return chunks;
+  }
+
+  function clearNativeResumeTimer(session) {
+    if (session && session.nativeResumeTimer) {
+      clearInterval(session.nativeResumeTimer);
+      session.nativeResumeTimer = null;
+    }
+  }
+
+  function checkAndRequestNativeKeyframeAfterDrain(session) {
+    if (!session || session.closed || !session.nativeVideoActive || !session.nativeAwaitingKeyframe) {
+      clearNativeResumeTimer(session);
+      return;
+    }
+    const ch = session.videoChannel;
+    if (!ch || ch.readyState !== "open") return;
+    const buffered = Number(ch.bufferedAmount) || 0;
+    if (buffered < VIDEO_BUFFER_RESUME_BYTES) {
+      clearNativeResumeTimer(session);
+      if (!session.nativeKeyframeRequested) {
+        session.nativeKeyframeRequested = true;
+        sendVideoFeedback(session, { type: "keyframe" });
+      }
+    }
+  }
+
+  function armNativeResumeWatcher(session) {
+    if (!session || session.closed || session.nativeResumeTimer) return;
+    session.nativeResumeTimer = setInterval(() => {
+      checkAndRequestNativeKeyframeAfterDrain(session);
+    }, 60);
+  }
+
+  function handleIncomingNativeVideoFrame(frame) {
+    const session = active;
+    if (!session || session.closed || !frame) return;
+    if (frame.sessionId && frame.sessionId !== session.sessionId) return;
+    const frameId = Number(frame.frameId) || 0;
+
+    if (!session.nativeVideoActive) {
+      sendVideoFeedback(session, { type: "frame_sent", frameId });
+      return;
+    }
+
+    const ch = session.videoChannel;
+    if (!ch || ch.readyState !== "open") {
+      sendVideoFeedback(session, { type: "frame_sent", frameId });
+      return;
+    }
+
+    const buffered = Number(ch.bufferedAmount) || 0;
+    const now = Date.now();
+    const isKeyFrame = Boolean(frame.isKeyFrame);
+
+    if (session.nativeAwaitingKeyframe) {
+      if (buffered < VIDEO_BUFFER_RESUME_BYTES && !session.nativeKeyframeRequested) {
+        session.nativeKeyframeRequested = true;
+        clearNativeResumeTimer(session);
+        sendVideoFeedback(session, { type: "keyframe" });
+      }
+      if (!isKeyFrame) {
+        sendVideoFeedback(session, { type: "frame_sent", frameId });
+        return;
+      }
+      if (buffered >= VIDEO_BUFFER_HARD_BYTES) {
+        sendVideoFeedback(session, { type: "frame_sent", frameId });
+        return;
+      }
+      session.nativeAwaitingKeyframe = false;
+      session.nativeKeyframeRequested = false;
+      clearNativeResumeTimer(session);
+    }
+
+    if (buffered >= VIDEO_BUFFER_HARD_BYTES) {
+      if (!isKeyFrame) {
+        session.nativeAwaitingKeyframe = true;
+        session.nativeKeyframeRequested = false;
+        const nextBitrate = Math.max(NATIVE_MIN_BITRATE_KBPS, Math.round((session.nativeBitrateKbps || 2400) * 0.65));
+        session.nativeBitrateKbps = nextBitrate;
+        session.nativeLastThrottleAt = now;
+        sendVideoFeedback(session, { type: "bitrate", bitrateKbps: nextBitrate });
+        armNativeResumeWatcher(session);
+        sendVideoFeedback(session, { type: "frame_sent", frameId });
+        return;
+      }
+    } else if (buffered >= VIDEO_BUFFER_SOFT_BYTES) {
+      if (now - (session.nativeLastThrottleAt || 0) >= NATIVE_SOFT_THROTTLE_COOLDOWN_MS) {
+        const nextBitrate = Math.max(NATIVE_MIN_BITRATE_KBPS, Math.round((session.nativeBitrateKbps || 2400) * 0.8));
+        session.nativeBitrateKbps = nextBitrate;
+        session.nativeLastThrottleAt = now;
+        sendVideoFeedback(session, { type: "bitrate", bitrateKbps: nextBitrate });
+      }
+    }
+
+    const chunks = encodeMrv1Chunks(frame);
+    if (chunks.length > 0) {
+      let bytesOut = 0;
+      try {
+        for (let i = 0; i < chunks.length; i++) {
+          const pkt = chunks[i];
+          ch.send(pkt);
+          bytesOut += pkt.byteLength;
+        }
+        session.nativeFramesSent += 1;
+        session.nativeBytesSent += bytesOut;
+        if (typeof frame.encodeMs === "number" && Number.isFinite(frame.encodeMs)) {
+          session.nativeEncodeMsSum += frame.encodeMs;
+          session.nativeEncodeMsCount += 1;
+        }
+        if (typeof frame.width === "number" && frame.width > 0) session.nativeWidth = frame.width;
+        if (typeof frame.height === "number" && frame.height > 0) session.nativeHeight = frame.height;
+      } catch (_) {
+        sendVideoFeedback(session, { type: "fallback", reason: "video_channel_send_failed" });
+      }
+    }
+
+    sendVideoFeedback(session, { type: "frame_sent", frameId });
+  }
+
+  async function suspendWebRtcVideoTrack(session) {
+    if (!session || session.closed || session.webrtcVideoSuspended) return;
+    session.webrtcVideoSuspended = true;
+    if (session.videoSender && typeof session.videoSender.replaceTrack === "function") {
+      try {
+        await session.videoSender.replaceTrack(null);
+      } catch (_) {}
+    }
+    const oldTrack = session.videoTrack;
+    session.videoTrack = null;
+    if (oldTrack) {
+      try {
+        oldTrack.onended = null;
+        oldTrack.stop();
+      } catch (_) {}
+    }
+    if (session.stream && typeof session.stream.getVideoTracks === "function") {
+      try {
+        for (const track of session.stream.getVideoTracks()) {
+          if (track === oldTrack) continue;
+          try {
+            track.onended = null;
+            track.stop();
+          } catch (_) {}
+        }
+      } catch (_) {}
+    }
+  }
+
+  async function resumeWebRtcVideoTrack(session) {
+    if (!session || session.closed || !session.videoSender) return;
+    if (!session.webrtcVideoSuspended && session.videoTrack && session.videoTrack.readyState === "live") {
+      return;
+    }
+    try {
+      const ok = await replaceVideoTrackSeamless(session, {
+        sourceId: session.sourceId,
+        displayId: session.activeDisplayId,
+      });
+      if (ok && !session.closed) {
+        session.webrtcVideoSuspended = false;
+      }
+    } catch (err) {
+      sendHostChannelMessage(session, {
+        type: "notice",
+        level: "warn",
+        message: "恢复 WebRTC 视频轨失败：" + (err && err.message ? err.message : String(err)),
+      });
+    }
+  }
+
+  async function handleNativeVideoMode(session, cmd) {
+    if (!session || session.closed) return;
+    const enable = Boolean(cmd.active);
+    if (enable) {
+      session.nativeVideoActive = true;
+      session.nativeCodec = typeof cmd.codec === "string" ? cmd.codec : "h264";
+      session.nativeEncoder = typeof cmd.encoder === "string" ? cmd.encoder : "Native HW";
+      session.nativeWidth = typeof cmd.width === "number" ? cmd.width : session.nativeWidth;
+      session.nativeHeight = typeof cmd.height === "number" ? cmd.height : session.nativeHeight;
+      session.nativeFps = typeof cmd.fps === "number" ? cmd.fps : session.nativeFps;
+      if (typeof cmd.bitrateKbps === "number" && Number.isFinite(cmd.bitrateKbps)) {
+        session.nativeBitrateKbps = cmd.bitrateKbps;
+      }
+      session.nativeAwaitingKeyframe = false;
+      session.nativeKeyframeRequested = false;
+      session.nativeFramesSent = 0;
+      session.nativeBytesSent = 0;
+      session.prevNativeFramesSent = 0;
+      session.prevNativeBytesSent = 0;
+      session.nativeEncodeMsSum = 0;
+      session.nativeEncodeMsCount = 0;
+      if (session.videoChannel && session.videoChannel.readyState === "open") {
+        await suspendWebRtcVideoTrack(session);
+        sendVideoFeedback(session, { type: "keyframe" });
+      }
+      return;
+    }
+
+    session.nativeVideoActive = false;
+    session.nativeAwaitingKeyframe = false;
+    session.nativeKeyframeRequested = false;
+    clearNativeResumeTimer(session);
+    await resumeWebRtcVideoTrack(session);
+  }
+
   async function replaceVideoTrackSeamless(session, opts) {
     if (!session || session.closed || !session.videoSender) return false;
     const params = resolveQualityParams(session, opts && opts.displayId);
@@ -553,7 +938,7 @@
       newTrack.contentHint = params.contentHint;
     } catch (_) {}
     newTrack.onended = () => {
-      if (active === session && !session.closed) {
+      if (active === session && !session.closed && !session.webrtcVideoSuspended) {
         cleanupSession(session, { notifyEnded: true, reason: "capture_ended" });
       }
     };
@@ -592,12 +977,23 @@
     const targetSourceId = cmd.sourceId || (targetDisplayId ? session.displaySources[targetDisplayId] : "");
     if (!targetSourceId) return;
 
+    session.sourceId = targetSourceId;
+    if (targetDisplayId) {
+      session.activeDisplayId = targetDisplayId;
+    }
+
+    if (session.nativeVideoActive && session.webrtcVideoSuspended) {
+      sendHostChannelMessage(session, {
+        type: "displays",
+        displays: session.displays,
+        activeDisplayId: session.activeDisplayId,
+      });
+      return;
+    }
+
     try {
       const ok = await replaceVideoTrackSeamless(session, { sourceId: targetSourceId, displayId: targetDisplayId });
       if (!ok || session.closed) return;
-      if (targetDisplayId) {
-        session.activeDisplayId = targetDisplayId;
-      }
       sendHostChannelMessage(session, {
         type: "displays",
         displays: session.displays,
@@ -621,8 +1017,9 @@
     session.quality = nextQuality;
     session.customMaxFps = nextMaxFps;
     session.customMaxBitrateKbps = nextMaxBitrateKbps;
+    const autoRange = resolveAutoBitrateRange(session.transportMode);
     if (nextQuality === "auto" && nextMaxBitrateKbps === null) {
-      session.autoBitrateKbps = Math.max(AUTO_MIN_BITRATE_KBPS, Math.min(AUTO_MAX_BITRATE_KBPS, session.autoBitrateKbps));
+      session.autoBitrateKbps = Math.max(autoRange.min, Math.min(autoRange.max, session.autoBitrateKbps));
     }
 
     if (cmd.codecPreference !== undefined || cmd.codec_preference !== undefined) {
@@ -633,6 +1030,10 @@
           prioritizeVideoCodec(session.pc, session.videoSender, session.codecPreference);
         }
       }
+    }
+
+    if (session.nativeVideoActive && session.webrtcVideoSuspended) {
+      return;
     }
 
     const params = resolveQualityParams(session);
@@ -653,7 +1054,12 @@
   }
 
   async function handleRequestKeyframe(session) {
-    if (!session || session.closed || !session.videoSender) return;
+    if (!session || session.closed) return;
+    if (session.nativeVideoActive) {
+      sendVideoFeedback(session, { type: "keyframe" });
+      return;
+    }
+    if (!session.videoSender) return;
     const params = resolveQualityParams(session);
     const nudgedKbps = Math.max(250, Math.round(params.maxBitrateKbps * 0.99));
     const nudgedParams = Object.assign({}, params, {
@@ -789,6 +1195,17 @@
     }
   }
 
+  function detectTransportMode(stats, activePair) {
+    if (!activePair || !stats || typeof stats.get !== "function") return null;
+    const localCand = activePair.localCandidateId ? stats.get(activePair.localCandidateId) : null;
+    const remoteCand = activePair.remoteCandidateId ? stats.get(activePair.remoteCandidateId) : null;
+    const localType = localCand && typeof localCand.candidateType === "string" ? localCand.candidateType.toLowerCase() : "";
+    const remoteType = remoteCand && typeof remoteCand.candidateType === "string" ? remoteCand.candidateType.toLowerCase() : "";
+    if (localType === "relay" || remoteType === "relay") return "turn";
+    if (localType || remoteType) return "p2p";
+    return null;
+  }
+
   function startStatsLoop(session) {
     if (session.statsTimer) clearInterval(session.statsTimer);
     session.statsTimer = setInterval(async () => {
@@ -812,10 +1229,100 @@
           }
         });
 
-        if (!outboundVideo) return;
-
         const now = Date.now();
         const dtMs = session.prevStatsAt > 0 ? Math.max(250, now - session.prevStatsAt) : STATS_INTERVAL_MS;
+
+        let transportChanged = false;
+        const detectedMode = detectTransportMode(stats, activePair);
+        if (detectedMode && detectedMode !== session.transportMode) {
+          session.transportMode = detectedMode;
+          transportChanged = true;
+          sendVideoFeedback(session, { type: "transport_mode", transportMode: detectedMode });
+          const nextRange = resolveAutoBitrateRange(detectedMode);
+          if (detectedMode === "turn") {
+            session.autoBitrateKbps = Math.max(
+              nextRange.min,
+              Math.min(nextRange.max, session.autoBitrateKbps > nextRange.max ? nextRange.initial : session.autoBitrateKbps),
+            );
+            session.nativeBitrateKbps = Math.max(
+              nextRange.min,
+              Math.min(nextRange.max, session.nativeBitrateKbps > nextRange.max ? nextRange.initial : session.nativeBitrateKbps),
+            );
+          } else {
+            session.autoBitrateKbps = Math.max(nextRange.min, Math.min(nextRange.max, session.autoBitrateKbps));
+          }
+        }
+
+        const autoRange = resolveAutoBitrateRange(session.transportMode);
+
+        // Native GPU pipeline telemetry & transport-aware ABR
+        if (session.nativeVideoActive) {
+          const deltaNativeFrames = Math.max(0, session.nativeFramesSent - (session.prevNativeFramesSent || 0));
+          const deltaNativeBytes = Math.max(0, session.nativeBytesSent - (session.prevNativeBytesSent || 0));
+          const nativeFps = Math.round((deltaNativeFrames * 1000) / dtMs);
+          const nativeBitrateKbps = Math.round((deltaNativeBytes * 8) / dtMs);
+          const avgNativeEncodeMs =
+            session.nativeEncodeMsCount > 0
+              ? Math.round((session.nativeEncodeMsSum / session.nativeEncodeMsCount) * 10) / 10
+              : undefined;
+
+          session.prevStatsAt = now;
+          session.prevNativeFramesSent = session.nativeFramesSent;
+          session.prevNativeBytesSent = session.nativeBytesSent;
+          session.nativeEncodeMsSum = 0;
+          session.nativeEncodeMsCount = 0;
+
+          const ch = session.videoChannel;
+          const buffered = ch ? Number(ch.bufferedAmount) || 0 : 0;
+          const rawRttSec =
+            activePair && typeof activePair.currentRoundTripTime === "number" ? activePair.currentRoundTripTime : null;
+          const rttMs = rawRttSec !== null && Number.isFinite(rawRttSec) && rawRttSec > 0 ? rawRttSec * 1000 : 0;
+          let rttInflationMs = 0;
+          if (rttMs > 0) {
+            if (session.baselineRttMs <= 0 || rttMs < session.baselineRttMs) {
+              session.baselineRttMs = rttMs;
+            } else {
+              rttInflationMs = Math.max(0, rttMs - session.baselineRttMs);
+              session.baselineRttMs = session.baselineRttMs * 0.985 + rttMs * 0.015;
+            }
+          }
+
+          if (
+            session.quality === "auto" &&
+            session.customMaxBitrateKbps === null &&
+            !session.nativeAwaitingKeyframe &&
+            buffered < VIDEO_BUFFER_SOFT_BYTES &&
+            rttInflationMs < 30
+          ) {
+            const currentNativeKbps = session.nativeBitrateKbps || autoRange.initial;
+            const targetKbps = Math.min(autoRange.max, currentNativeKbps + autoRange.rampStep);
+            if (targetKbps !== currentNativeKbps) {
+              session.nativeBitrateKbps = targetKbps;
+              sendVideoFeedback(session, { type: "bitrate", bitrateKbps: targetKbps });
+            }
+          }
+
+          sendHostChannelMessage(session, {
+            type: "stats",
+            stats: {
+              fps: nativeFps,
+              bitrateKbps: nativeBitrateKbps,
+              width: session.nativeWidth || undefined,
+              height: session.nativeHeight || undefined,
+              codec: (session.nativeCodec || "h264").toUpperCase(),
+              quality: session.quality,
+              encoder: session.nativeEncoder || "Native HW",
+              pipeline: "native",
+              qualityLimitationReason: session.nativeAwaitingKeyframe ? "bandwidth" : "none",
+              ...(avgNativeEncodeMs !== undefined ? { encodeMs: avgNativeEncodeMs } : {}),
+              transportMode: session.transportMode,
+            },
+          });
+          return;
+        }
+
+        if (!outboundVideo) return;
+
         const bytesSent = typeof outboundVideo.bytesSent === "number" ? outboundVideo.bytesSent : 0;
         const packetsSent = typeof outboundVideo.packetsSent === "number" ? outboundVideo.packetsSent : 0;
         const framesEncoded = typeof outboundVideo.framesEncoded === "number" ? outboundVideo.framesEncoded : 0;
@@ -824,6 +1331,10 @@
           typeof outboundVideo.qualityLimitationReason === "string"
             ? outboundVideo.qualityLimitationReason.toLowerCase()
             : "none";
+        const encoderImpl =
+          typeof outboundVideo.encoderImplementation === "string" && outboundVideo.encoderImplementation.trim()
+            ? outboundVideo.encoderImplementation.trim()
+            : undefined;
         const deltaFrames = session.prevStatsAt > 0 ? Math.max(0, framesEncoded - session.prevFramesEncoded) : 0;
         const deltaEncodeSec =
           session.prevStatsAt > 0 && totalEncodeTime >= (session.prevTotalEncodeTime || 0)
@@ -903,26 +1414,30 @@
 
         if (session.quality === "auto" && session.customMaxBitrateKbps === null) {
           let nextBitrate = session.autoBitrateKbps;
-          if (lossRate > 0.04 || rttInflationMs > 150) {
-            nextBitrate = Math.max(AUTO_MIN_BITRATE_KBPS, Math.round(nextBitrate * 0.80));
-          } else if (lossRate > 0.015 || rttInflationMs > 80) {
-            nextBitrate = Math.max(AUTO_MIN_BITRATE_KBPS, Math.round(nextBitrate * 0.92));
-          } else if (lossRate < 0.005 && rttInflationMs < 35) {
-            nextBitrate = Math.min(AUTO_MAX_BITRATE_KBPS, nextBitrate + 2000);
+          if (!transportChanged) {
+            if (lossRate > 0.04 || rttInflationMs > 150) {
+              nextBitrate = Math.max(autoRange.min, Math.round(nextBitrate * 0.8));
+            } else if (lossRate > 0.015 || rttInflationMs > 80) {
+              nextBitrate = Math.max(autoRange.min, Math.round(nextBitrate * 0.92));
+            } else if (lossRate < 0.005 && rttInflationMs < 30) {
+              nextBitrate = Math.min(autoRange.max, nextBitrate + autoRange.rampStep);
+            }
           }
+          nextBitrate = Math.max(autoRange.min, Math.min(autoRange.max, nextBitrate));
 
-          const minDelta = nextBitrate < session.autoBitrateKbps ? 250 : 1000;
+          const minDelta = nextBitrate < session.autoBitrateKbps ? 200 : session.transportMode === "turn" ? 150 : 1000;
           if (
+            transportChanged ||
             cpuPrefChanged ||
             (nextBitrate !== session.autoBitrateKbps &&
               (Math.abs(nextBitrate - session.autoBitrateKbps) >= minDelta ||
-                nextBitrate === AUTO_MIN_BITRATE_KBPS ||
-                nextBitrate === AUTO_MAX_BITRATE_KBPS))
+                nextBitrate === autoRange.min ||
+                nextBitrate === autoRange.max))
           ) {
             session.autoBitrateKbps = nextBitrate;
             await applyVideoSenderParameters(session.videoSender, session.videoTrack, resolveQualityParams(session));
           }
-        } else if (cpuPrefChanged) {
+        } else if (transportChanged || cpuPrefChanged) {
           await applyVideoSenderParameters(session.videoSender, session.videoTrack, resolveQualityParams(session));
         }
 
@@ -935,10 +1450,62 @@
             height: typeof outboundVideo.frameHeight === "number" ? outboundVideo.frameHeight : undefined,
             codec: codecName,
             quality: session.quality,
+            ...(encoderImpl ? { encoder: encoderImpl } : {}),
+            pipeline: "webrtc",
+            qualityLimitationReason: qualityLimitReason,
+            ...(deltaFrames > 0 ? { encodeMs: Math.round(avgEncodeMs * 10) / 10 } : {}),
+            transportMode: session.transportMode,
           },
         });
       } catch (_) {}
     }, STATS_INTERVAL_MS);
+  }
+
+  function bindMouseChannel(session, channel) {
+    session.mouseChannel = channel;
+    channel.onmessage = (event) => {
+      if (session.closed) return;
+      const msg = parseChannelPayload(event.data);
+      if (!msg || msg.type !== "mouse_move") return;
+      bridge.sendInput(session.sessionId, msg);
+    };
+  }
+
+  function bindVideoChannel(session, channel) {
+    session.videoChannel = channel;
+    try {
+      channel.binaryType = "arraybuffer";
+    } catch (_) {}
+    try {
+      channel.bufferedAmountLowThreshold = VIDEO_BUFFER_RESUME_BYTES;
+    } catch (_) {}
+
+    channel.onbufferedamountlow = () => {
+      checkAndRequestNativeKeyframeAfterDrain(session);
+    };
+
+    const onOpen = () => {
+      if (session.closed) return;
+      if (session.nativeVideoActive) {
+        void suspendWebRtcVideoTrack(session);
+        sendVideoFeedback(session, { type: "keyframe" });
+      }
+    };
+    channel.onopen = onOpen;
+    if (channel.readyState === "open") {
+      onOpen();
+    }
+
+    channel.onclose = () => {
+      if (!session.closed && session.nativeVideoActive) {
+        sendVideoFeedback(session, { type: "fallback", reason: "video_channel_closed" });
+      }
+    };
+    channel.onerror = () => {
+      if (!session.closed && session.nativeVideoActive) {
+        sendVideoFeedback(session, { type: "fallback", reason: "video_channel_error" });
+      }
+    };
   }
 
   function bindControlChannel(session, channel) {
@@ -988,6 +1555,7 @@
 
       if (msg.type === "request_keyframe") {
         void handleRequestKeyframe(session);
+        bridge.sendInput(session.sessionId, msg);
         return;
       }
 
@@ -1025,8 +1593,8 @@
 
     const safeOpts = opts && typeof opts === "object" ? opts : {};
     const maxKbps = Math.max(500, Math.min(25000, Math.round(Number(safeOpts.maxBitrateKbps) || 8000)));
-    const minKbps = Math.max(300, Math.min(maxKbps, Math.round(Number(safeOpts.minBitrateKbps) || 2500)));
-    const startKbps = Math.max(minKbps, Math.min(maxKbps, Math.round(Number(safeOpts.startBitrateKbps) || 5000)));
+    const minKbps = Math.max(300, Math.min(maxKbps, Math.round(Number(safeOpts.minBitrateKbps) || 1200)));
+    const startKbps = Math.max(minKbps, Math.min(maxKbps, Math.round(Number(safeOpts.startBitrateKbps) || 4500)));
 
     const videoCodecPts = new Set();
     let inVideo = false;
@@ -1193,7 +1761,9 @@
         await existing.pc.setLocalDescription(answer);
         if (existing.closed) return;
 
-        await applyVideoSenderParameters(existing.videoSender, existing.videoTrack, resolveQualityParams(existing));
+        if (!existing.webrtcVideoSuspended) {
+          await applyVideoSenderParameters(existing.videoSender, existing.videoTrack, resolveQualityParams(existing));
+        }
 
         bridge.sendAnswer(existing.sessionId, {
           ok: true,
@@ -1228,7 +1798,8 @@
       codecPreference,
       customMaxFps,
       customMaxBitrateKbps,
-      autoBitrateKbps: AUTO_INITIAL_BITRATE_KBPS,
+      autoBitrateKbps: P2P_AUTO_INITIAL_BITRATE_KBPS,
+      transportMode: "p2p",
       baselineRttMs: 0,
       audioEnabled: Boolean(cmd.audio),
       displays: Array.isArray(cmd.displays) ? cmd.displays : [],
@@ -1244,6 +1815,26 @@
       videoSender: null,
       audioSender: null,
       controlChannel: null,
+      mouseChannel: null,
+      videoChannel: null,
+      nativeVideoActive: false,
+      webrtcVideoSuspended: false,
+      nativeCodec: "h264",
+      nativeEncoder: "",
+      nativeWidth: 0,
+      nativeHeight: 0,
+      nativeFps: 60,
+      nativeBitrateKbps: P2P_AUTO_INITIAL_BITRATE_KBPS,
+      nativeAwaitingKeyframe: false,
+      nativeKeyframeRequested: false,
+      nativeLastThrottleAt: 0,
+      nativeResumeTimer: null,
+      nativeFramesSent: 0,
+      nativeBytesSent: 0,
+      prevNativeFramesSent: 0,
+      prevNativeBytesSent: 0,
+      nativeEncodeMsSum: 0,
+      nativeEncodeMsCount: 0,
       pendingIce: [],
       pendingHostMessages: [],
       remoteDescReady: false,
@@ -1255,6 +1846,7 @@
       prevStatsAt: 0,
       prevBytesSent: 0,
       prevFramesEncoded: 0,
+      prevTotalEncodeTime: 0,
       prevPacketsSent: 0,
       prevPacketsLost: 0,
       closed: false,
@@ -1279,7 +1871,7 @@
 
       session.stream = captured.stream;
       session.videoTrack = captured.stream.getVideoTracks()[0] || null;
-      session.audioTrack = captured.stream.getAudioTracks()[0] || null;
+      session.audioTrack = session.audioEnabled ? (captured.stream.getAudioTracks()[0] || null) : null;
       session.audioEnabled = Boolean(session.audioTrack);
       session.lastCaptureWidth = params.maxWidth;
       session.lastCaptureHeight = params.maxHeight;
@@ -1294,7 +1886,7 @@
       } catch (_) {}
 
       session.videoTrack.onended = () => {
-        if (active === session && !session.closed) {
+        if (active === session && !session.closed && !session.webrtcVideoSuspended) {
           cleanupSession(session, { notifyEnded: true, reason: "capture_ended" });
         }
       };
@@ -1312,7 +1904,16 @@
 
       pc.ondatachannel = (event) => {
         if (session.closed || !event.channel) return;
-        if (event.channel.label === CONTROL_CHANNEL || !session.controlChannel) {
+        const label = event.channel.label || "";
+        if (label === MOUSE_CHANNEL) {
+          bindMouseChannel(session, event.channel);
+          return;
+        }
+        if (label === VIDEO_CHANNEL) {
+          bindVideoChannel(session, event.channel);
+          return;
+        }
+        if (label === CONTROL_CHANNEL || !session.controlChannel) {
           bindControlChannel(session, event.channel);
         }
       };
@@ -1439,6 +2040,10 @@
     } catch (_) {}
   }
 
+  if (typeof bridge.onVideoFrame === "function") {
+    bridge.onVideoFrame(handleIncomingNativeVideoFrame);
+  }
+
   bridge.onCommand((rawCmd) => {
     if (!rawCmd || typeof rawCmd !== "object") return;
     const type = rawCmd.type;
@@ -1471,6 +2076,12 @@
     if (type === "request_keyframe") {
       if (active && (!rawCmd.sessionId || rawCmd.sessionId === active.sessionId)) {
         void handleRequestKeyframe(active);
+      }
+      return;
+    }
+    if (type === "native_video_mode") {
+      if (active && (!rawCmd.sessionId || rawCmd.sessionId === active.sessionId)) {
+        void handleNativeVideoMode(active, rawCmd);
       }
       return;
     }

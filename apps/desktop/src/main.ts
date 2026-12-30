@@ -18,7 +18,11 @@ app.setName("Memento");
 // GPU/renderer crashes on this version; expires after 7 days or app upgrade).
 const startupGraphics = applyStartupHardwareAccelerationPolicy(app);
 if (!startupGraphics.softwareFallback) {
-  app.commandLine.appendSwitch("enable-features", "WebRTC-H264HardwareEncode");
+  app.commandLine.appendSwitch("ignore-gpu-blocklist");
+  app.commandLine.appendSwitch("enable-gpu-rasterization");
+  app.commandLine.appendSwitch("enable-zero-copy");
+  app.commandLine.appendSwitch("disable-background-timer-throttling");
+  app.commandLine.appendSwitch("disable-renderer-backgrounding");
 }
 
 // Local-only Crashpad minidumps (zero network upload, pruned to latest 5 files) for native crash forensics.

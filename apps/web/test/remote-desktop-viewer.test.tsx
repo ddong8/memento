@@ -74,6 +74,10 @@ function createFakeClient(
       connectionType: "p2p" | "turn" | "unknown";
       width?: number;
       height?: number;
+      pipeline?: "native" | "webrtc";
+      encoder?: string | null;
+      qualityLimitationReason?: string | null;
+      encodeMs?: number | null;
     };
     fsMap?: Record<string, { parentPath?: string; roots?: RemoteDesktopFsRoot[]; entries: RemoteDesktopFsEntry[] }>;
     onDownloadFile?: (
@@ -99,6 +103,15 @@ function createFakeClient(
   const uploadTargetDirs: Array<string | undefined> = [];
   const listedPaths: Array<string | undefined> = [];
   const downloadedPaths: string[] = [];
+  const nativeAcks: Array<{
+    frameId: number;
+    renderFps: number;
+    decodeMs: number;
+    queueSize: number;
+    droppedFrames?: number;
+  }> = [];
+  const nativeFallbacks: string[] = [];
+  const nativeRenderStats: Array<{ fps: number; width: number; height: number }> = [];
   let wakeCount = 0;
   let lockCount = 0;
   let keyframeCount = 0;
@@ -119,6 +132,10 @@ function createFakeClient(
         width: overrides?.telemetry?.width ?? 1920,
         height: overrides?.telemetry?.height ?? 1080,
         dataChannelOpen: true,
+        pipeline: overrides?.telemetry?.pipeline ?? "webrtc",
+        encoder: overrides?.telemetry?.encoder ?? null,
+        qualityLimitationReason: overrides?.telemetry?.qualityLimitationReason ?? null,
+        encodeMs: overrides?.telemetry?.encodeMs ?? null,
       });
     }),
     disconnect: vi.fn(async () => {
@@ -285,6 +302,15 @@ function createFakeClient(
       return true;
     }),
     releaseAllKeys: vi.fn(() => true),
+    sendNativeVideoAck: vi.fn((ack) => {
+      nativeAcks.push(ack);
+    }),
+    requestNativeVideoFallback: vi.fn((reason: string) => {
+      nativeFallbacks.push(reason);
+    }),
+    reportNativeRenderStats: vi.fn((stats) => {
+      nativeRenderStats.push(stats);
+    }),
   };
 
   return {
@@ -306,6 +332,9 @@ function createFakeClient(
     uploadTargetDirs,
     listedPaths,
     downloadedPaths,
+    nativeAcks,
+    nativeFallbacks,
+    nativeRenderStats,
     getWakeCount: () => wakeCount,
     getLockCount: () => lockCount,
     getKeyframeCount: () => keyframeCount,
@@ -1189,9 +1218,11 @@ describe("RemoteDesktopClient V2 Auto-Reconnect, App Resume & File Transfer", ()
       public onconnectionstatechange: (() => void) | null = null;
       public addTransceiver = vi.fn(() => ({ setCodecPreferences: vi.fn() }));
       public restartIce = vi.fn();
-      public createDataChannel = vi.fn(() => {
+      public createDataChannel = vi.fn((label?: string) => {
         const dc = createFakeDc();
-        dcs.push(dc);
+        if (!label || label === "rd-control") {
+          dcs.push(dc);
+        }
         return dc;
       });
       public createOffer = vi.fn(async (_options?: RTCOfferOptions) => ({ type: "offer", sdp: "v=0-offer" }));
@@ -2550,6 +2581,7 @@ describe("RemoteDesktopClient V4 Clarity Engine: VP9/AV1 Codec Ranking, SDP Bitr
       x: 0.1235,
       y: 0.6543,
       displayId: "d1",
+      seq: expect.any(Number),
     });
     expect(env.codecPreferenceCalls).toHaveLength(1);
     expect(env.codecPreferenceCalls[0]!.map((c) => c.mimeType)).toEqual([
@@ -2560,19 +2592,19 @@ describe("RemoteDesktopClient V4 Clarity Engine: VP9/AV1 Codec Ranking, SDP Bitr
       "video/rtx",
     ]);
 
-    // 2) Outgoing offer carries codec_preference="compat" and enhanced bitrate hints (auto: 3000 / 8000 / 16000 kbps)
+    // 2) Outgoing offer carries codec_preference="compat" and enhanced bitrate hints (auto: 600 / 4000 / 16000 kbps)
     expect(env.offerPayloads).toHaveLength(1);
     expect(env.offerPayloads[0]!.codec_preference).toBe("compat");
     const sentOfferSdp = String(env.offerPayloads[0]!.sdp);
     expect(sentOfferSdp).toContain("b=AS:16000");
-    expect(sentOfferSdp).toContain("x-google-start-bitrate=8000");
-    expect(sentOfferSdp).toContain("x-google-min-bitrate=3000");
+    expect(sentOfferSdp).toContain("x-google-start-bitrate=4000");
+    expect(sentOfferSdp).toContain("x-google-min-bitrate=600");
     expect(sentOfferSdp).toContain("x-google-max-bitrate=16000");
 
     // 3) Incoming answer SDP applied to pc.setRemoteDescription is also enhanced with bitrate hints
     expect(env.remoteDescriptionSdps).toHaveLength(1);
     expect(env.remoteDescriptionSdps[0]).toContain("b=AS:16000");
-    expect(env.remoteDescriptionSdps[0]).toContain("x-google-start-bitrate=8000");
+    expect(env.remoteDescriptionSdps[0]).toContain("x-google-start-bitrate=4000");
 
     // 4) setQuality forwards current codecPreference
     env.dcMessages.length = 0;
@@ -2612,9 +2644,9 @@ describe("RemoteDesktopClient V4 Clarity Engine: VP9/AV1 Codec Ranking, SDP Bitr
       codec_preference: "sharp",
       quality: "ultra",
     });
-    // Ultra preset bitrate hints (5000 / 10000 / 20000 kbps)
-    expect(String(env.offerPayloads[1]!.sdp)).toContain("b=AS:20000");
-    expect(String(env.offerPayloads[1]!.sdp)).toContain("x-google-start-bitrate=10000");
+    // Ultra preset bitrate hints (1500 / 8000 / 22000 kbps)
+    expect(String(env.offerPayloads[1]!.sdp)).toContain("b=AS:22000");
+    expect(String(env.offerPayloads[1]!.sdp)).toContain("x-google-start-bitrate=8000");
     // Zero reconnect flicker: never entered "reconnecting"
     expect(stateHistory).not.toContain("reconnecting");
     expect(client.getState()).toBe("connected");
@@ -3144,5 +3176,338 @@ describe("RemoteDesktopViewer Mobile Touchscreen Polish (Portrait 1:1 Trackpad, 
     expect(wheels).toHaveLength(2);
     expect(wheels[0]).toMatchObject({ type: "mouse_wheel", deltaY: -240 });
     expect(wheels[1]).toMatchObject({ type: "mouse_wheel", deltaY: 240 });
+  });
+});
+
+describe("RemoteDesktopViewer V5 HyperStream Dual-Engine Canvas/Video Switching & Hardware Encoder Telemetry", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  const origInnerWidth = window.innerWidth;
+  const origInnerHeight = window.innerHeight;
+
+  beforeEach(() => {
+    __resetMobileOverlayForTest();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    act(() => root.unmount());
+    container.remove();
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: origInnerWidth });
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: origInnerHeight });
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    __resetMobileOverlayForTest();
+  });
+
+  function mockV5DeviceStatus() {
+    mockStatusResponse({
+      device_id: "mac-v5",
+      device_name: "Mac Studio M4 (Darwin)",
+      online: true,
+      supported: true,
+      platform: "darwin",
+      displays: [
+        { id: "d1", label: "Pro Display", width: 2560, height: 1440, x: 0, y: 0, scaleFactor: 2, primary: true },
+      ],
+      permissions: { screenRecording: "granted", accessibility: true, inputSupported: true },
+      ice_servers: [],
+      has_turn: false,
+    });
+  }
+
+  it("switches seamlessly between <canvas> (native GPU WebCodecs) and <video> (WebRTC), maps canvas coordinates accurately, emits 500ms acks, and falls back on decoder error", async () => {
+    vi.useFakeTimers();
+    mockV5DeviceStatus();
+
+    let decoderErrorCb: ((err: DOMException) => void) | null = null;
+    let decoderOutputCb: ((frame: VideoFrame) => void) | null = null;
+    const drawImageSpy = vi.fn();
+
+    class FakeChunk {
+      constructor(public init: EncodedVideoChunkInit) {}
+    }
+    class FakeDecoder {
+      public state: CodecState = "unconfigured";
+      public decodeQueueSize = 0;
+      public configure = vi.fn(() => {
+        this.state = "configured";
+      });
+      public decode = vi.fn();
+      public close = vi.fn(() => {
+        this.state = "closed";
+      });
+      constructor(init: VideoDecoderInit) {
+        decoderOutputCb = init.output;
+        decoderErrorCb = init.error;
+      }
+    }
+
+    vi.stubGlobal("EncodedVideoChunk", FakeChunk);
+    vi.stubGlobal("VideoDecoder", FakeDecoder);
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(performance.now());
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+
+    let fake: ReturnType<typeof createFakeClient> | null = null;
+    await act(async () => {
+      root.render(
+        <RemoteDesktopViewer
+          deviceId="mac-v5"
+          initialTouchMode={false}
+          clientFactory={(opts) => {
+            fake = createFakeClient(opts, {
+              telemetry: {
+                rttMs: 12,
+                fps: 60,
+                bitrateKbps: 6500,
+                codec: "H.264",
+                connectionType: "p2p",
+                width: 2560,
+                height: 1440,
+                pipeline: "webrtc",
+                encoder: "libx264",
+              },
+            });
+            return fake.client;
+          }}
+        />,
+      );
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    const video = container.querySelector('[data-testid="rd-video"]') as HTMLVideoElement;
+    const canvas = container.querySelector('[data-testid="rd-native-canvas"]') as HTMLCanvasElement;
+    expect(video).toBeTruthy();
+    expect(canvas).toBeTruthy();
+
+    // Initially in WebRTC mode -> <video> visible, <canvas> hidden
+    expect(video.style.display).toBe("block");
+    expect(canvas.style.display).toBe("none");
+
+    // Mock 2D context & bounding rect on native canvas
+    vi.spyOn(canvas, "getContext").mockReturnValue({
+      drawImage: drawImageSpy,
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      width: 1280,
+      height: 720,
+      right: 1280,
+      bottom: 720,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    // Activate native GPU pipeline -> <canvas> visible, <video> hidden, GPU硬编 badge displayed
+    await act(async () => {
+      fake!.options.callbacks?.onNativeVideoState?.({
+        active: true,
+        codec: "h264",
+        encoder: "VideoToolbox",
+        width: 2560,
+        height: 1440,
+        fps: 60,
+      });
+    });
+
+    expect(canvas.style.display).toBe("block");
+    expect(video.style.display).toBe("none");
+    const engineBadge = container.querySelector('[data-testid="rd-engine-badge"]');
+    expect(engineBadge?.textContent).toContain("GPU硬编 · VideoToolbox H.264");
+
+    // Feed an Annex-B H.264 IDR frame & emit decoded VideoFrame onto canvas
+    const idrBytes = new Uint8Array([
+      0x00, 0x00, 0x00, 0x01, 0x67, 0x4d, 0x00, 0x32,
+      0x00, 0x00, 0x00, 0x01, 0x68, 0xee, 0x3c, 0x80,
+      0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x00,
+    ]);
+    const closeSpy = vi.fn();
+    await act(async () => {
+      fake!.options.callbacks?.onNativeVideoFrame?.({
+        codec: "h264",
+        isKeyFrame: true,
+        isAnnexB: true,
+        width: 2560,
+        height: 1440,
+        frameId: 7,
+        timestampUs: 100_000,
+        data: idrBytes,
+      });
+      decoderOutputCb?.({
+        displayWidth: 2560,
+        displayHeight: 1440,
+        codedWidth: 2560,
+        codedHeight: 1440,
+        timestamp: 100_000,
+        close: closeSpy,
+      } as unknown as VideoFrame);
+    });
+    expect(drawImageSpy).toHaveBeenCalledTimes(1);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    expect(canvas.width).toBe(2560);
+    expect(canvas.height).toBe(1440);
+
+    // Pointer click on stage maps through active <canvas> with 0px error (clientX=320 / 1280 = 0.25, clientY=360 / 720 = 0.5)
+    const stage = container.querySelector('[data-testid="rd-video-stage"]') as HTMLDivElement;
+    fake!.sentInputs.length = 0;
+    await act(async () => {
+      const evt = new PointerEvent("pointerdown", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 320,
+        clientY: 360,
+        button: 0,
+        pointerType: "mouse",
+      });
+      stage.dispatchEvent(evt);
+    });
+    expect(fake!.sentInputs).toContainEqual({
+      type: "mouse_down",
+      x: 0.25,
+      y: 0.5,
+      button: "left",
+      displayId: "d1",
+    });
+
+    // Advance 500ms -> periodic native_video_ack and reportNativeRenderStats fire
+    await act(async () => {
+      vi.advanceTimersByTime(520);
+    });
+    expect(fake!.nativeAcks).toHaveLength(1);
+    expect(fake!.nativeAcks[0]).toMatchObject({ frameId: 7, renderFps: 1 });
+    expect(fake!.nativeRenderStats).toEqual([{ fps: 1, width: 2560, height: 1440 }]);
+
+    // Fatal WebCodecs decoder error -> auto-fallback to WebRTC <video> and notify host
+    await act(async () => {
+      decoderErrorCb?.(new DOMException("GPU context lost", "AbortError"));
+    });
+    expect(fake!.nativeFallbacks).toHaveLength(1);
+    expect(fake!.nativeFallbacks[0]).toContain("GPU context lost");
+    expect(video.style.display).toBe("block");
+    expect(canvas.style.display).toBe("none");
+  });
+
+  it("renders HW GPU badge in en-US with zero CJK, WebRTC CPU/bandwidth limitation hints, and compact mobile GPU chip", async () => {
+    mockV5DeviceStatus();
+    const enContext = {
+      locale: "en-US" as const,
+      t: createSafeTranslationsProxy({}),
+      setLocale: () => {},
+    };
+
+    let fake: ReturnType<typeof createFakeClient> | null = null;
+    await act(async () => {
+      root.render(
+        <I18nContext.Provider value={enContext}>
+          <RemoteDesktopViewer
+            deviceId="mac-v5"
+            initialTouchMode={false}
+            clientFactory={(opts) => {
+              fake = createFakeClient(opts, {
+                telemetry: {
+                  rttMs: 14,
+                  fps: 60,
+                  bitrateKbps: 7200,
+                  codec: "H.264",
+                  connectionType: "p2p",
+                  width: 2560,
+                  height: 1440,
+                  pipeline: "native",
+                  encoder: "VideoToolbox",
+                },
+              });
+              return fake.client;
+            }}
+          />
+        </I18nContext.Provider>,
+      );
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    const enBadge = container.querySelector('[data-testid="rd-telemetry-badge"]');
+    expect(enBadge?.textContent).toContain("HW GPU · VideoToolbox H.264");
+    expect(enBadge?.textContent).toContain("P2P Direct");
+    expect(enBadge?.textContent).toContain("7.2Mbps");
+    expect(container.textContent).not.toMatch(/[\u4e00-\u9fff]/);
+
+    // Switch to WebRTC with CPU limitation in zh-CN
+    await act(async () => {
+      root.render(
+        <RemoteDesktopViewer
+          key="zh-limit"
+          deviceId="mac-v5"
+          initialTouchMode={false}
+          clientFactory={(opts) => {
+            fake = createFakeClient(opts, {
+              telemetry: {
+                rttMs: 42,
+                fps: 28,
+                bitrateKbps: 2400,
+                codec: "VP9",
+                connectionType: "turn",
+                width: 1920,
+                height: 1080,
+                pipeline: "webrtc",
+                encoder: "libvpx",
+                qualityLimitationReason: "cpu",
+              },
+            });
+            return fake.client;
+          }}
+        />,
+      );
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    expect(container.querySelector('[data-testid="rd-engine-badge"]')?.textContent).toContain("WebRTC · libvpx VP9");
+    expect(container.querySelector('[data-testid="rd-limitation-badge"]')?.textContent).toContain("CPU受限");
+
+    // Compact mobile width (390px) with native GPU -> shows compact GPU硬编 badge cleanly
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 390 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 844 });
+    await act(async () => {
+      root.render(
+        <RemoteDesktopViewer
+          key="mobile-gpu"
+          deviceId="mac-v5"
+          initialTouchMode={true}
+          clientFactory={(opts) =>
+            createFakeClient(opts, {
+              telemetry: {
+                rttMs: 18,
+                fps: 60,
+                bitrateKbps: 5200,
+                codec: "H.264",
+                connectionType: "p2p",
+                width: 1920,
+                height: 1080,
+                pipeline: "native",
+                encoder: "h264_nvenc",
+              },
+            }).client
+          }
+        />,
+      );
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    expect(container.querySelector('[data-testid="rd-toolbar-expanded"][data-compact-mobile="1"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="rd-engine-badge"]')?.textContent).toContain("GPU硬编");
   });
 });

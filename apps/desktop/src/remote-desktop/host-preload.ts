@@ -7,12 +7,34 @@ export const REMOTE_HOST_IPC_CHANNELS = {
   input: "remote-host:input",
   state: "remote-host:state",
   ended: "remote-host:ended",
+  videoFrame: "remote-host:video-frame",
+  videoFeedback: "remote-host:video-feedback",
   hudState: "remote-hud:state",
   hudDisconnect: "remote-hud:disconnect",
   hudOpenPermission: "remote-hud:open-permission",
 } as const;
 
 export type RemoteHostPermissionKind = "screen" | "accessibility";
+
+export interface RemoteHostVideoFramePacket {
+  sessionId?: string;
+  codec: "h264" | "hevc";
+  isKeyFrame: boolean;
+  width: number;
+  height: number;
+  frameId: number;
+  timestampUs: number;
+  encodeMs: number;
+  payload: Uint8Array;
+}
+
+export interface RemoteHostVideoFeedback {
+  type: "frame_sent" | "bitrate" | "keyframe" | "transport_mode" | "fallback";
+  frameId?: number;
+  bitrateKbps?: number;
+  transportMode?: "p2p" | "turn";
+  reason?: string;
+}
 
 export interface RemoteHostBridge {
   onCommand: (cb: (command: unknown) => void) => () => void;
@@ -21,6 +43,8 @@ export interface RemoteHostBridge {
   sendInput: (sessionId: string, rawMessage: unknown) => void;
   sendState: (sessionId: string, state: string, detail?: string) => void;
   sendEnded: (sessionId: string, reason: string) => void;
+  onVideoFrame: (cb: (frame: RemoteHostVideoFramePacket) => void) => () => void;
+  sendVideoFeedback: (sessionId: string, feedback: RemoteHostVideoFeedback) => void;
   onHudState: (cb: (state: unknown) => void) => () => void;
   requestDisconnect: () => void;
   openPermissionSettings: (kind: RemoteHostPermissionKind) => void;
@@ -56,6 +80,13 @@ const bridge: RemoteHostBridge = {
   },
   sendEnded: (sessionId, reason) => {
     ipcRenderer.send(REMOTE_HOST_IPC_CHANNELS.ended, { sessionId, reason });
+  },
+  onVideoFrame: (cb) =>
+    subscribeChannel(REMOTE_HOST_IPC_CHANNELS.videoFrame, (payload) => {
+      cb(payload as RemoteHostVideoFramePacket);
+    }),
+  sendVideoFeedback: (sessionId, feedback) => {
+    ipcRenderer.send(REMOTE_HOST_IPC_CHANNELS.videoFeedback, { sessionId, ...feedback });
   },
   onHudState: (cb) => subscribeChannel(REMOTE_HOST_IPC_CHANNELS.hudState, cb),
   requestDisconnect: () => {

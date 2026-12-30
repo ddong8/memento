@@ -16,6 +16,7 @@ import {
   REMOTE_DESKTOP_FILE_CHUNK_BYTES,
   REMOTE_DESKTOP_MAX_CLIPBOARD_IMAGE_B64,
   REMOTE_DESKTOP_MAX_FILE_BYTES,
+  RemoteDesktopVideoFrameAssembler,
   type RemoteDesktopCursorShape,
   type RemoteDesktopDisplayInfo,
   type RemoteDesktopInputMessage,
@@ -93,12 +94,14 @@ import {
   normalizeSdp,
   REMOTE_HOST_IPC_CHANNELS,
   RemoteDesktopHostManager,
+  type NativeCaptureControllerLike,
   type RemoteDesktopClipboardLike,
   type RemoteDesktopDaemonBridge,
   type RemoteDesktopInputInjectorLike,
   type RemoteDesktopNativeImageLike,
 } from "../src/remote-desktop/host-manager";
 import type { RemoteHostPermissionKind } from "../src/remote-desktop/host-preload";
+import type { NativeCaptureFrame, NativeCaptureStartOptions } from "../src/remote-desktop/native-capture";
 
 type DisplayMediaHandler = (
   request: { videoRequested?: boolean; audioRequested?: boolean },
@@ -283,6 +286,8 @@ describe("RemoteDesktopHostManager", () => {
       homeDir?: string;
       clipboard?: RemoteDesktopClipboardLike;
       createNativeImageFromBuffer?: (buf: Buffer) => RemoteDesktopNativeImageLike;
+      getDesktopSources?: (opts: Electron.SourcesOptions) => Promise<DesktopCapturerSource[]>;
+      createNativeCapture?: () => NativeCaptureControllerLike;
     },
   ): RemoteDesktopHostManager {
     const displays = makeFakeDisplays();
@@ -307,7 +312,7 @@ describe("RemoteDesktopHostManager", () => {
       },
       getAllDisplays: () => displays,
       getPrimaryDisplay: () => displays[0],
-      getDesktopSources: async () => sources,
+      getDesktopSources: extraOpts?.getDesktopSources ?? (async () => sources),
       powerSaveBlocker: {
         start: powerSaveStart as unknown as (type: "prevent-app-suspension" | "prevent-display-sleep") => number,
         stop: powerSaveStop as unknown as (id: number) => void,
@@ -317,6 +322,7 @@ describe("RemoteDesktopHostManager", () => {
         writeText: clipboardWrite as unknown as (text: string) => void,
       },
       createNativeImageFromBuffer: extraOpts?.createNativeImageFromBuffer,
+      createNativeCapture: extraOpts?.createNativeCapture,
       ipcMain: ipcMainFake,
       screenEvents: screenEventsFake as unknown as typeof import("electron").screen,
       createBrowserWindow: (opts) => {
@@ -1297,7 +1303,7 @@ describe("RemoteDesktopHostManager", () => {
     const secondBitrate = (videoSender.setParameters.mock.calls[1]?.[0] as { encodings: Array<{ maxBitrate: number }> })
       .encodings[0]?.maxBitrate;
     expect(firstBitrate).toBeLessThan(secondBitrate!);
-    expect(secondBitrate).toBe(10_000_000);
+    expect(secondBitrate).toBe(14_000_000);
 
     // 4) When getDisplayMedia fails on a fresh session, captureDesktopStream gracefully falls back to getUserMedia
     getDisplayMediaImpl = vi.fn(async () => {
@@ -1402,8 +1408,12 @@ describe("RemoteDesktopHostManager", () => {
 
     const hotAudioTrack = makeTrack("audio", "hot-loopback-audio-1");
     const hotDummyVideo = makeTrack("video", "hot-dummy-video");
-    const getDisplayMediaImpl = vi.fn(async () => makeStream([hotDummyVideo], [hotAudioTrack]));
-    const getUserMediaImpl = vi.fn(async () => makeStream([makeTrack("video", "main-video-1")], []));
+    const getDisplayMediaImpl = vi.fn(async (constraints?: { audio?: boolean }) =>
+      constraints?.audio
+        ? makeStream([hotDummyVideo], [hotAudioTrack])
+        : makeStream([makeTrack("video", "main-video-1")], []),
+    );
+    const getUserMediaImpl = vi.fn(async () => makeStream([makeTrack("video", "main-video-fallback")], []));
 
     const sandbox: Record<string, unknown> = {
       window: {
@@ -1509,7 +1519,11 @@ describe("RemoteDesktopHostManager", () => {
     const origGetTransceivers = FakeRTCPeerConnection.prototype;
     expect(origGetTransceivers).toBeDefined();
     const fallbackHotAudio = makeTrack("audio", "fallback-hot-audio");
-    getDisplayMediaImpl.mockImplementationOnce(async () => makeStream([], [fallbackHotAudio]));
+    getDisplayMediaImpl.mockImplementation(async (constraints?: { audio?: boolean }) =>
+      constraints?.audio
+        ? makeStream([], [fallbackHotAudio])
+        : makeStream([makeTrack("video", "fallback-main-video")], []),
+    );
     sandbox.RTCPeerConnection = class extends FakeRTCPeerConnection {
       override getTransceivers = vi.fn(() => [{ kind: "audio", sender: transceiverSender }]);
     };
@@ -2101,7 +2115,12 @@ describe("RemoteDesktopHostManager", () => {
     expect(buildMjs).toContain("remote-host-preload.cjs");
 
     const mainTs = readFileSync(join(desktopRoot, "src/main.ts"), "utf8");
-    expect(mainTs).toContain("WebRTC-H264HardwareEncode");
+    expect(mainTs).not.toContain("WebRTC-H264HardwareEncode");
+    expect(mainTs).toContain("ignore-gpu-blocklist");
+    expect(mainTs).toContain("enable-gpu-rasterization");
+    expect(mainTs).toContain("enable-zero-copy");
+    expect(mainTs).toContain("disable-background-timer-throttling");
+    expect(mainTs).toContain("disable-renderer-backgrounding");
     expect(mainTs).toContain("RemoteDesktopHostManager");
     expect(mainTs).toContain('daemon.on("remote_desktop"');
 
@@ -2257,14 +2276,14 @@ describe("RemoteDesktopHostManager", () => {
       expect(answers).toHaveLength(1);
     });
 
-    // Initial auto bitrate starts at 10000 kbps with scaleResolutionDownBy=1.0 & balanced 60fps smoothness
+    // Initial auto bitrate starts at 4500 kbps (P2P default) with scaleResolutionDownBy=1.0 & balanced 60fps smoothness
     expect(setParametersCalls).toHaveLength(1);
     expect(setParametersCalls[0]).toMatchObject({
       degradationPreference: "balanced",
       encodings: [
         expect.objectContaining({
           scaleResolutionDownBy: 1,
-          maxBitrate: 10_000_000,
+          maxBitrate: 4_500_000,
           priority: "high",
           networkPriority: "high",
         }),
@@ -2293,8 +2312,8 @@ describe("RemoteDesktopHostManager", () => {
       return last.encodings[0]!.maxBitrate;
     };
 
-    // 1) Steady 200ms RTT with 0% loss MUST ramp UP smoothly (+2000 kbps/tick) from 10000 all the way to 16000 kbps
-    const expectedRamp = [12_000_000, 14_000_000, 16_000_000];
+    // 1) Steady 200ms RTT with 0% loss MUST ramp UP smoothly (+2000 kbps/tick) from 4500 up to 16000 kbps on P2P
+    const expectedRamp = [6_500_000, 8_500_000, 10_500_000, 12_500_000, 14_500_000, 16_000_000];
     for (const expectedBps of expectedRamp) {
       fakeNow += 2000;
       statsSample.bytesSent += 1_500_000;
@@ -2323,8 +2342,8 @@ describe("RemoteDesktopHostManager", () => {
     await runStatsTick();
     expect(latestBitrateBps()).toBe(11_776_000);
 
-    // 4) Sustained heavy packet loss (>4%) steps down repeatedly and never drops below 3000 kbps floor
-    for (let i = 0; i < 12; i++) {
+    // 4) Sustained heavy packet loss (>4%) steps down repeatedly and never drops below P2P 1200 kbps floor
+    for (let i = 0; i < 16; i++) {
       fakeNow += 2000;
       statsSample.bytesSent += 400_000;
       statsSample.packetsSent += 900;
@@ -2333,7 +2352,7 @@ describe("RemoteDesktopHostManager", () => {
       statsSample.rttSec = 0.2;
       await runStatsTick();
     }
-    expect(latestBitrateBps()).toBe(3_000_000);
+    expect(latestBitrateBps()).toBe(1_200_000);
 
     onCmdCb!({ type: "stop", sessionId: "vm-abr" });
   });
@@ -2526,13 +2545,13 @@ describe("RemoteDesktopHostManager", () => {
     const appliedOfferSdp = remoteDescs[0]!;
     expect(appliedOfferSdp.endsWith("\r\n")).toBe(true);
     expect(appliedOfferSdp.replace(/\r\n/g, "")).not.toContain("\n");
-    expect(appliedOfferSdp).toContain("b=AS:10000\r\nb=TIAS:10000000\r\n");
+    expect(appliedOfferSdp).toContain("b=AS:14000\r\nb=TIAS:14000000\r\n");
     expect(appliedOfferSdp).toContain(
-      "a=fmtp:98 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f;x-google-min-bitrate=3000;x-google-start-bitrate=6500;x-google-max-bitrate=10000\r\n",
+      "a=fmtp:98 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f;x-google-min-bitrate=1000;x-google-start-bitrate=5500;x-google-max-bitrate=14000\r\n",
     );
-    expect(appliedOfferSdp).toContain("a=fmtp:96 x-google-min-bitrate=3000;x-google-start-bitrate=6500;x-google-max-bitrate=10000\r\n");
-    expect(appliedOfferSdp).toContain("a=fmtp:97 x-google-min-bitrate=3000;x-google-start-bitrate=6500;x-google-max-bitrate=10000\r\n");
-    expect(appliedOfferSdp).toContain("a=fmtp:99 x-google-min-bitrate=3000;x-google-start-bitrate=6500;x-google-max-bitrate=10000\r\n");
+    expect(appliedOfferSdp).toContain("a=fmtp:96 x-google-min-bitrate=1000;x-google-start-bitrate=5500;x-google-max-bitrate=14000\r\n");
+    expect(appliedOfferSdp).toContain("a=fmtp:97 x-google-min-bitrate=1000;x-google-start-bitrate=5500;x-google-max-bitrate=14000\r\n");
+    expect(appliedOfferSdp).toContain("a=fmtp:99 x-google-min-bitrate=1000;x-google-start-bitrate=5500;x-google-max-bitrate=14000\r\n");
     expect(appliedOfferSdp).toContain("a=fmtp:100 apt=98\r\n"); // RTX untouched
     // Audio section must NOT get video b=AS
     const audioPart = appliedOfferSdp.split("m=audio")[1] ?? "";
@@ -2545,9 +2564,9 @@ describe("RemoteDesktopHostManager", () => {
     const outgoingAnswerSdp = String(answers[0]!.payload.sdp);
     expect(outgoingAnswerSdp.endsWith("\r\n")).toBe(true);
     expect(outgoingAnswerSdp.replace(/\r\n/g, "")).not.toContain("\n");
-    expect(outgoingAnswerSdp).toContain("b=AS:10000\r\nb=TIAS:10000000\r\n");
+    expect(outgoingAnswerSdp).toContain("b=AS:14000\r\nb=TIAS:14000000\r\n");
     expect(outgoingAnswerSdp).toContain(
-      "a=fmtp:98 profile-level-id=42e01f;x-google-min-bitrate=3000;x-google-start-bitrate=6500;x-google-max-bitrate=10000\r\n",
+      "a=fmtp:98 profile-level-id=42e01f;x-google-min-bitrate=1000;x-google-start-bitrate=5500;x-google-max-bitrate=14000\r\n",
     );
 
     // 2) Mid-session in-place codec switch ("compat" -> "sharp") reuses RTCPeerConnection and ranks VP9 -> AV1 first
@@ -2594,7 +2613,7 @@ describe("RemoteDesktopHostManager", () => {
     expect(answers[2]!.payload).toMatchObject({ ok: true, codecPreference: "compat" });
     expect(codecPrefHistory[3]).toEqual(["video/H264", "video/VP9", "video/AV1", "video/VP8", "video/rtx"]);
     expect(String(answers[2]!.payload.sdp)).toContain("b=AS:16000\r\nb=TIAS:16000000\r\n");
-    expect(String(answers[2]!.payload.sdp)).toContain("x-google-min-bitrate=3000;x-google-start-bitrate=8000;x-google-max-bitrate=16000");
+    expect(String(answers[2]!.payload.sdp)).toContain("x-google-min-bitrate=1200;x-google-start-bitrate=4500;x-google-max-bitrate=16000");
 
     onCmdCb!({ type: "stop", sessionId: "vm-codec-2" });
   });
@@ -2749,7 +2768,7 @@ describe("RemoteDesktopHostManager", () => {
           scaleResolutionDownBy: 1,
           priority: "high",
           networkPriority: "high",
-          maxBitrate: 10_000_000,
+          maxBitrate: 14_000_000,
         }),
       ],
     });
@@ -2758,7 +2777,7 @@ describe("RemoteDesktopHostManager", () => {
       encodings: [
         expect.objectContaining({
           scaleResolutionDownBy: 1,
-          maxBitrate: 10_000_000,
+          maxBitrate: 14_000_000,
         }),
       ],
     });
@@ -2919,6 +2938,673 @@ describe("RemoteDesktopHostManager", () => {
         answer_sdp: "v=0\r\nanswer-reneg\r\n",
       },
     });
+  });
+
+  it("HyperStream V5 requests zero-thumbnail desktopCapturer sources and filters out-of-order mouse_move seq packets", async () => {
+    const sourceOptionCalls: Electron.SourcesOptions[] = [];
+    await manager.dispose();
+    manager = buildManager("darwin", {
+      withWindowSession: true,
+      getDesktopSources: async (opts) => {
+        sourceOptionCalls.push(opts);
+        return makeFakeSources();
+      },
+    });
+
+    const offerPromise = manager.handleDaemonCommand({
+      type: "rd_offer",
+      req_id: "req-v5-seq",
+      session_id: "sess-v5-seq",
+      sdp: "v=0\r\noffer",
+      view_only: false,
+    });
+    await vi.waitFor(() => {
+      expect(createdWindows).toHaveLength(2);
+    });
+    const hostWin = createdWindows[0]!;
+    const injector = createdInjectors[0]!;
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.answer, hostWin.webContents, {
+      sessionId: "sess-v5-seq",
+      payload: { ok: true, sdp: "v=0\r\nanswer", type: "answer" },
+    });
+    await offerPromise;
+
+    // listDisplaysWithSources MUST use thumbnailSize: { width: 0, height: 0 }
+    expect(sourceOptionCalls.length).toBeGreaterThanOrEqual(1);
+    expect(sourceOptionCalls[0]).toEqual({ types: ["screen"], thumbnailSize: { width: 0, height: 0 } });
+
+    // displayMediaRequestHandler MUST also use thumbnailSize: { width: 0, height: 0 }
+    const handler = hostWin.webContents.session?.displayMediaHandler;
+    expect(handler).toBeTypeOf("function");
+    await new Promise<void>((resolve) => {
+      handler!({ videoRequested: true, audioRequested: false }, () => resolve());
+    });
+    expect(sourceOptionCalls[sourceOptionCalls.length - 1]).toEqual({
+      types: ["screen"],
+      thumbnailSize: { width: 0, height: 0 },
+    });
+
+    // Out-of-order & duplicate mouse_move seq packets from unordered rd-mouse channel are strictly dropped
+    const sendMouse = (x: number, y: number, seq?: number) => {
+      ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.input, hostWin.webContents, {
+        sessionId: "sess-v5-seq",
+        rawMessage: { type: "mouse_move", x, y, ...(seq !== undefined ? { seq } : {}) },
+      });
+    };
+
+    sendMouse(0.1, 0.1, 1);
+    sendMouse(0.5, 0.5, 5);
+    sendMouse(0.2, 0.2, 3); // stale -> dropped
+    sendMouse(0.4, 0.4, 5); // duplicate -> dropped
+    sendMouse(0.8, 0.8, 6);
+    sendMouse(0.9, 0.9); // legacy message without seq -> still accepted
+
+    await vi.waitFor(() => {
+      expect(injector.inputs).toHaveLength(4);
+    });
+    expect(injector.inputs).toEqual([
+      { type: "mouse_move", x: 0.1, y: 0.1, seq: 1 },
+      { type: "mouse_move", x: 0.5, y: 0.5, seq: 5 },
+      { type: "mouse_move", x: 0.8, y: 0.8, seq: 6 },
+      { type: "mouse_move", x: 0.9, y: 0.9 },
+    ]);
+  });
+
+  it("HyperStream V5 orchestrates native_video_hello -> IPC backpressure -> ack ABR -> reconfigure -> fallback & cleanup (including viewOnly)", async () => {
+    let activeStartOpts: NativeCaptureStartOptions | null = null;
+    const fakeNativeCapture = {
+      probe: vi.fn(async () => ({
+        available: true,
+        backend: "sidecar" as const,
+        binaryPath: "/app/resources/native/memento-capture",
+        codecs: ["h264" as const],
+        encoder: "VideoToolbox H.264 HW",
+      })),
+      start: vi.fn(async (opts: NativeCaptureStartOptions) => {
+        activeStartOpts = opts;
+        return {
+          codec: opts.codec,
+          encoder: "VideoToolbox H.264 HW",
+          width: opts.width,
+          height: opts.height,
+          fps: opts.fps,
+        };
+      }),
+      setBitrate: vi.fn(),
+      requestKeyframe: vi.fn(),
+      reconfigure: vi.fn(),
+      stop: vi.fn(async () => undefined),
+    };
+
+    await manager.dispose();
+    manager = buildManager("darwin", {
+      createNativeCapture: () => fakeNativeCapture,
+    });
+
+    // Start in viewOnly=true to verify spectators ALSO enjoy native 60fps GPU streaming
+    const offerPromise = manager.handleDaemonCommand({
+      type: "rd_offer",
+      req_id: "req-v5-native",
+      session_id: "sess-v5-native",
+      sdp: "v=0\r\noffer",
+      quality: "auto",
+      view_only: true,
+    });
+    await vi.waitFor(() => {
+      expect(createdWindows).toHaveLength(2);
+    });
+    const hostWin = createdWindows[0]!;
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.answer, hostWin.webContents, {
+      sessionId: "sess-v5-native",
+      payload: { ok: true, sdp: "v=0\r\nanswer", type: "answer" },
+    });
+    await offerPromise;
+
+    const getHostChannelMessages = () =>
+      hostWin.webContents.sent
+        .filter(
+          (item) =>
+            item.channel === REMOTE_HOST_IPC_CHANNELS.command &&
+            (item.payload as { type?: string })?.type === "send_host_message",
+        )
+        .map((item) => (item.payload as { message: Record<string, unknown> }).message);
+
+    // 1) Viewer sends native_video_hello -> launches native GPU sidecar & notifies host + viewer
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.input, hostWin.webContents, {
+      sessionId: "sess-v5-native",
+      rawMessage: { type: "native_video_hello", codecs: ["hevc", "h264"], maxWidth: 2560, maxHeight: 1600, maxFps: 60 },
+    });
+    await vi.waitFor(() => {
+      expect(fakeNativeCapture.start).toHaveBeenCalledTimes(1);
+    });
+    expect(activeStartOpts?.codec).toBe("h264");
+    expect(hostWin.webContents.sent).toContainEqual(
+      expect.objectContaining({
+        channel: REMOTE_HOST_IPC_CHANNELS.command,
+        payload: expect.objectContaining({
+          type: "native_video_mode",
+          sessionId: "sess-v5-native",
+          active: true,
+          codec: "h264",
+          encoder: "VideoToolbox H.264 HW",
+        }),
+      }),
+    );
+    expect(getHostChannelMessages()).toContainEqual(
+      expect.objectContaining({
+        type: "native_video_state",
+        active: true,
+        codec: "h264",
+        encoder: "VideoToolbox H.264 HW",
+      }),
+    );
+
+    // 2) Main-process IPC backpressure: >2 in-flight frames drops non-keyframe P-frames; draining to 0 requests keyframe
+    const makeFrame = (frameId: number, isKeyFrame: boolean): NativeCaptureFrame => ({
+      codec: "h264",
+      isKeyFrame,
+      width: 1920,
+      height: 1080,
+      frameId,
+      timestampUs: frameId * 16_666,
+      encodeMs: 2.1,
+      payload: new Uint8Array([0, 0, 0, 1, isKeyFrame ? 0x65 : 0x41, frameId]),
+    });
+    activeStartOpts!.onFrame(makeFrame(1, true));
+    activeStartOpts!.onFrame(makeFrame(2, false));
+    activeStartOpts!.onFrame(makeFrame(3, false));
+    activeStartOpts!.onFrame(makeFrame(4, false)); // nativeInFlightFrames=3 (>2) -> dropped & awaitingNativeKeyframe=true
+
+    const sentVideoFrames = () =>
+      hostWin.webContents.sent.filter((item) => item.channel === REMOTE_HOST_IPC_CHANNELS.videoFrame);
+    expect(sentVideoFrames()).toHaveLength(3);
+
+    // Drain in-flight frames back to 0 via frame_sent feedback -> triggers immediate keyframe request
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.videoFeedback, hostWin.webContents, {
+      sessionId: "sess-v5-native",
+      type: "frame_sent",
+      frameId: 1,
+    });
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.videoFeedback, hostWin.webContents, {
+      sessionId: "sess-v5-native",
+      type: "frame_sent",
+      frameId: 2,
+    });
+    expect(fakeNativeCapture.requestKeyframe).not.toHaveBeenCalled();
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.videoFeedback, hostWin.webContents, {
+      sessionId: "sess-v5-native",
+      type: "frame_sent",
+      frameId: 3,
+    });
+    expect(fakeNativeCapture.requestKeyframe).toHaveBeenCalledTimes(1);
+
+    // Next IDR clears awaitingNativeKeyframe and passes through
+    activeStartOpts!.onFrame(makeFrame(5, true));
+    expect(sentVideoFrames()).toHaveLength(4);
+
+    // 3) switch_display, set_quality, request_keyframe, and native_video_ack congestion drive native encoder
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-v5-native",
+      command: { type: "switch_display", displayId: "202" },
+    });
+    expect(fakeNativeCapture.reconfigure).toHaveBeenCalledWith(expect.objectContaining({ displayId: "202" }));
+
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-v5-native",
+      command: { type: "set_quality", quality: "smooth" },
+    });
+    expect(fakeNativeCapture.reconfigure).toHaveBeenCalledTimes(2);
+
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-v5-native",
+      command: { type: "request_keyframe" },
+    });
+    expect(fakeNativeCapture.requestKeyframe).toHaveBeenCalledTimes(2);
+
+    // Heavy decoder queue triggers bitrate step-down via native_video_ack
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.input, hostWin.webContents, {
+      sessionId: "sess-v5-native",
+      rawMessage: { type: "native_video_ack", frameId: 5, renderFps: 30, decodeMs: 45, queueSize: 7, droppedFrames: 2 },
+    });
+    expect(fakeNativeCapture.setBitrate).toHaveBeenCalled();
+
+    // 4) Viewer native_video_fallback stops sidecar & switches host window back to WebRTC seamlessly
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.input, hostWin.webContents, {
+      sessionId: "sess-v5-native",
+      rawMessage: { type: "native_video_fallback", reason: "webcodecs_error" },
+    });
+    await vi.waitFor(() => {
+      expect(fakeNativeCapture.stop).toHaveBeenCalledTimes(1);
+    });
+    expect(hostWin.webContents.sent).toContainEqual(
+      expect.objectContaining({
+        channel: REMOTE_HOST_IPC_CHANNELS.command,
+        payload: expect.objectContaining({
+          type: "native_video_mode",
+          sessionId: "sess-v5-native",
+          active: false,
+          reason: "webcodecs_error",
+        }),
+      }),
+    );
+    expect(getHostChannelMessages()).toContainEqual({
+      type: "native_video_state",
+      active: false,
+      reason: "webcodecs_error",
+    });
+
+    // 5) Restart native mode then verify closeActiveSession 100% cleans up nativeCapture subprocess
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.input, hostWin.webContents, {
+      sessionId: "sess-v5-native",
+      rawMessage: { type: "native_video_hello", codecs: ["h264"] },
+    });
+    await vi.waitFor(() => {
+      expect(fakeNativeCapture.start).toHaveBeenCalledTimes(2);
+    });
+    await manager.closeActiveSession("done");
+    expect(fakeNativeCapture.stop).toHaveBeenCalledTimes(2);
+  });
+
+  it("HyperStream V5 remote-host.html prefers getDisplayMedia even muted, routes rd-mouse & MRV1 rd-video with backpressure, toggles dual-track exclusivity, and enforces 600-2400kbps TURN cap", async () => {
+    const hostHtml = readFileSync(join(desktopRoot, "static/remote-host.html"), "utf8");
+    const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(hostHtml);
+    expect(scriptMatch).not.toBeNull();
+
+    type CmdCb = (cmd: Record<string, unknown>) => void;
+    type FrameCb = (frame: Record<string, unknown>) => void;
+    let onCmdCb: CmdCb | null = null;
+    let onFrameCb: FrameCb | null = null;
+    const answers: Array<{ sessionId: string; payload: Record<string, unknown> }> = [];
+    const inputMessages: Array<{ sessionId: string; rawMessage: unknown }> = [];
+    const feedbackEvents: Array<{ sessionId: string; feedback: Record<string, unknown> }> = [];
+    const scheduledIntervals: Array<() => Promise<void> | void> = [];
+    const sentControlMessages: Array<Record<string, unknown>> = [];
+    const sentVideoPackets: Uint8Array[] = [];
+
+    const createdTracks: Array<{
+      kind: string;
+      readyState: string;
+      enabled: boolean;
+      contentHint: string;
+      onended: (() => void) | null;
+      stop: ReturnType<typeof vi.fn>;
+    }> = [];
+    const makeTrack = (kind: "video" | "audio") => {
+      const t = {
+        kind,
+        readyState: "live",
+        enabled: true,
+        contentHint: "",
+        onended: null as (() => void) | null,
+        stop: vi.fn(function (this: { readyState: string }) {
+          this.readyState = "ended";
+        }),
+      };
+      createdTracks.push(t);
+      return t;
+    };
+
+    const getDisplayMediaMock = vi.fn(async () => {
+      const vt = makeTrack("video");
+      return {
+        getVideoTracks: () => [vt],
+        getAudioTracks: () => [],
+        getTracks: () => [vt],
+      };
+    });
+    const getUserMediaMock = vi.fn(async () => {
+      const vt = makeTrack("video");
+      return {
+        getVideoTracks: () => [vt],
+        getAudioTracks: () => [],
+        getTracks: () => [vt],
+      };
+    });
+
+    let fakeNow = 2_000_000;
+    let candidateType: "host" | "relay" = "relay";
+    const setParamsHistory: Array<Record<string, unknown>> = [];
+    const replaceTrackHistory: unknown[] = [];
+
+    const createdPcs: FakeRTCPeerConnection[] = [];
+    class FakeRTCPeerConnection {
+      signalingState = "stable";
+      connectionState = "connected";
+      iceConnectionState = "connected";
+      ondatachannel: ((ev: { channel: Record<string, unknown> }) => void) | null = null;
+      onconnectionstatechange: (() => void) | null = null;
+      oniceconnectionstatechange: (() => void) | null = null;
+      onicecandidate: ((ev: { candidate: unknown }) => void) | null = null;
+
+      setRemoteDescription = vi.fn(async () => undefined);
+      createAnswer = vi.fn(async () => ({ type: "answer", sdp: "v=0\r\nanswer\r\n" }));
+      setLocalDescription = vi.fn(async () => undefined);
+      addIceCandidate = vi.fn(async () => undefined);
+      getTransceivers = vi.fn(() => []);
+      close = vi.fn();
+      getStats = vi.fn(async () => {
+        const map = new Map<string, Record<string, unknown>>();
+        map.set("local-c", { type: "local-candidate", candidateType });
+        map.set("remote-c", { type: "remote-candidate", candidateType });
+        map.set("pair-1", {
+          type: "candidate-pair",
+          selected: true,
+          nominated: true,
+          state: "succeeded",
+          localCandidateId: "local-c",
+          remoteCandidateId: "remote-c",
+          currentRoundTripTime: 0.045,
+        });
+        map.set("outbound-v", {
+          type: "outbound-rtp",
+          kind: "video",
+          bytesSent: 800_000,
+          packetsSent: 1000,
+          framesEncoded: 120,
+          totalEncodeTime: 0.36,
+          framesPerSecond: 60,
+          frameWidth: 1920,
+          frameHeight: 1080,
+          encoderImplementation: "VideoToolbox",
+          qualityLimitationReason: "none",
+        });
+        map.set("remote-in-v", {
+          type: "remote-inbound-rtp",
+          kind: "video",
+          packetsLost: 0,
+          roundTripTime: 0.045,
+        });
+        return map;
+      });
+      addTrack = vi.fn(() => ({
+        getParameters: vi.fn(() => ({ encodings: [{}] })),
+        setParameters: vi.fn(async (p: Record<string, unknown>) => {
+          setParamsHistory.push(JSON.parse(JSON.stringify(p)) as Record<string, unknown>);
+        }),
+        replaceTrack: vi.fn(async (track: unknown) => {
+          replaceTrackHistory.push(track);
+        }),
+      }));
+
+      constructor() {
+        createdPcs.push(this);
+      }
+    }
+
+    const sandbox: Record<string, unknown> = {
+      window: {
+        mementoRemoteHost: {
+          onCommand: (cb: CmdCb) => {
+            onCmdCb = cb;
+          },
+          onVideoFrame: (cb: FrameCb) => {
+            onFrameCb = cb;
+          },
+          sendVideoFeedback: (sessionId: string, feedback: Record<string, unknown>) => {
+            feedbackEvents.push({ sessionId, feedback });
+          },
+          sendAnswer: (sessionId: string, payload: Record<string, unknown>) => {
+            answers.push({ sessionId, payload });
+          },
+          sendIce: vi.fn(),
+          sendInput: (sessionId: string, rawMessage: unknown) => {
+            inputMessages.push({ sessionId, rawMessage });
+          },
+          sendState: vi.fn(),
+          sendEnded: vi.fn(),
+        },
+      },
+      navigator: {
+        mediaDevices: {
+          getDisplayMedia: getDisplayMediaMock,
+          getUserMedia: getUserMediaMock,
+        },
+      },
+      RTCPeerConnection: FakeRTCPeerConnection,
+      RTCRtpSender: {},
+      TextDecoder,
+      setTimeout,
+      clearTimeout,
+      setInterval: (fn: () => Promise<void> | void) => {
+        scheduledIntervals.push(fn);
+        return scheduledIntervals.length;
+      },
+      clearInterval: vi.fn(),
+      Date: { now: () => fakeNow },
+      Math,
+      JSON,
+      Object,
+      Array,
+      Number,
+      String,
+      Boolean,
+      Error,
+      Uint8Array,
+      ArrayBuffer,
+    };
+
+    runInNewContext(scriptMatch![1]!, sandbox);
+    expect(onCmdCb).toBeTypeOf("function");
+    expect(onFrameCb).toBeTypeOf("function");
+
+    // 1) Even with audio: false, captureDesktopStream prefers modern getDisplayMedia over legacy chromeMediaSource
+    onCmdCb!({
+      type: "start_offer",
+      sessionId: "vm-v5-1",
+      sdp: "v=0\r\noffer\r\n",
+      sourceId: "screen:101:0",
+      quality: "auto",
+      audio: false,
+    });
+    await vi.waitFor(() => {
+      expect(answers).toHaveLength(1);
+    });
+    expect(getDisplayMediaMock).toHaveBeenCalledTimes(1);
+    expect(getUserMediaMock).not.toHaveBeenCalled();
+
+    // 2) Bind all three channels: rd-control, rd-mouse, rd-video
+    const controlChannel = {
+      label: "rd-control",
+      readyState: "open",
+      send: vi.fn((raw: string) => sentControlMessages.push(JSON.parse(raw) as Record<string, unknown>)),
+      close: vi.fn(),
+      onopen: null as (() => void) | null,
+      onmessage: null as ((e: { data: string }) => void) | null,
+      onclose: null as (() => void) | null,
+      onerror: null as (() => void) | null,
+    };
+    const mouseChannel = {
+      label: "rd-mouse",
+      readyState: "open",
+      send: vi.fn(),
+      close: vi.fn(),
+      onmessage: null as ((e: { data: string }) => void) | null,
+    };
+    const videoChannel = {
+      label: "rd-video",
+      readyState: "open",
+      binaryType: "",
+      bufferedAmount: 0,
+      bufferedAmountLowThreshold: 0,
+      onbufferedamountlow: null as (() => void) | null,
+      onopen: null as (() => void) | null,
+      onclose: null as (() => void) | null,
+      onerror: null as (() => void) | null,
+      send: vi.fn((pkt: Uint8Array) => sentVideoPackets.push(new Uint8Array(pkt))),
+      close: vi.fn(),
+    };
+
+    const pc = createdPcs[0]!;
+    pc.ondatachannel?.({ channel: controlChannel });
+    pc.ondatachannel?.({ channel: mouseChannel });
+    pc.ondatachannel?.({ channel: videoChannel });
+    controlChannel.onopen?.();
+    expect(videoChannel.binaryType).toBe("arraybuffer");
+
+    // rd-mouse forwards mouse_move directly to bridge.sendInput
+    mouseChannel.onmessage?.({ data: JSON.stringify({ type: "mouse_move", x: 0.42, y: 0.68, seq: 9 }) });
+    expect(inputMessages).toContainEqual({
+      sessionId: "vm-v5-1",
+      rawMessage: { type: "mouse_move", x: 0.42, y: 0.68, seq: 9 },
+    });
+
+    // 3) TURN relay detection locks WebRTC auto bitrate into 600-2400 kbps & reports full telemetry
+    const statsTick = scheduledIntervals[0]!;
+    candidateType = "relay";
+    fakeNow += 2000;
+    await statsTick();
+    expect(feedbackEvents).toContainEqual({
+      sessionId: "vm-v5-1",
+      feedback: { type: "transport_mode", transportMode: "turn" },
+    });
+    const turnParams = setParamsHistory[setParamsHistory.length - 1] as { encodings: Array<{ maxBitrate: number }> };
+    expect(turnParams.encodings[0]!.maxBitrate).toBeLessThanOrEqual(2_400_000);
+    expect(turnParams.encodings[0]!.maxBitrate).toBeGreaterThanOrEqual(600_000);
+
+    // Repeated good ticks on TURN NEVER exceed 2400 kbps ceiling
+    for (let i = 0; i < 6; i++) {
+      fakeNow += 2000;
+      await statsTick();
+    }
+    const afterRampTurn = setParamsHistory[setParamsHistory.length - 1] as { encodings: Array<{ maxBitrate: number }> };
+    expect(afterRampTurn.encodings[0]!.maxBitrate).toBe(2_400_000);
+
+    const webrtcStatsMsg = sentControlMessages.find((m) => m.type === "stats") as {
+      stats: Record<string, unknown>;
+    };
+    expect(webrtcStatsMsg.stats).toMatchObject({
+      pipeline: "webrtc",
+      encoder: "VideoToolbox",
+      qualityLimitationReason: "none",
+      transportMode: "turn",
+    });
+
+    // 4) Dual-track exclusivity: native_video_mode { active: true } suspends WebRTC track (replaceTrack(null) + stop)
+    const initialVideoTrack = createdTracks[0]!;
+    onCmdCb!({
+      type: "native_video_mode",
+      sessionId: "vm-v5-1",
+      active: true,
+      codec: "h264",
+      encoder: "VideoToolbox H.264 HW",
+      width: 1920,
+      height: 1080,
+      fps: 60,
+      bitrateKbps: 2000,
+    });
+    await vi.waitFor(() => {
+      expect(replaceTrackHistory).toContain(null);
+      expect(initialVideoTrack.stop).toHaveBeenCalledTimes(1);
+    });
+
+    // 5) Native video chunking is byte-exact with @memento/core RemoteDesktopVideoFrameAssembler
+    const bigIdr = new Uint8Array(35_000);
+    for (let i = 0; i < bigIdr.length; i++) bigIdr[i] = (i * 17) & 0xff;
+    onFrameCb!({
+      sessionId: "vm-v5-1",
+      codec: "h264",
+      isKeyFrame: true,
+      width: 1920,
+      height: 1080,
+      frameId: 10,
+      timestampUs: 500_000,
+      encodeMs: 2.6,
+      payload: bigIdr,
+    });
+    expect(sentVideoPackets).toHaveLength(3);
+    const assembler = new RemoteDesktopVideoFrameAssembler();
+    expect(assembler.push(sentVideoPackets[0]!)).toBeNull();
+    expect(assembler.push(sentVideoPackets[1]!)).toBeNull();
+    const reassembled = assembler.push(sentVideoPackets[2]!);
+    expect(reassembled).not.toBeNull();
+    expect(reassembled!.frameId).toBe(10);
+    expect(reassembled!.isKeyFrame).toBe(true);
+    expect(reassembled!.data).toEqual(bigIdr);
+    expect(feedbackEvents).toContainEqual({
+      sessionId: "vm-v5-1",
+      feedback: { type: "frame_sent", frameId: 10 },
+    });
+
+    // 6) RustDesk-grade backpressure:
+    // 64..192 KB sends frame & throttles bitrate by -20%
+    videoChannel.bufferedAmount = 96 * 1024;
+    fakeNow += 500;
+    const pktCountBeforeSoft = sentVideoPackets.length;
+    onFrameCb!({
+      sessionId: "vm-v5-1",
+      codec: "h264",
+      isKeyFrame: false,
+      width: 1920,
+      height: 1080,
+      frameId: 11,
+      timestampUs: 516_666,
+      encodeMs: 1.9,
+      payload: new Uint8Array([0, 0, 0, 1, 0x41, 0xaa]),
+    });
+    expect(sentVideoPackets.length).toBe(pktCountBeforeSoft + 1);
+    expect(feedbackEvents).toContainEqual({
+      sessionId: "vm-v5-1",
+      feedback: { type: "bitrate", bitrateKbps: 1600 },
+    });
+
+    // >= 192 KB drops non-keyframe P-frame & cuts bitrate by -35% (>=600 kbps)
+    videoChannel.bufferedAmount = 220 * 1024;
+    const pktCountBeforeHard = sentVideoPackets.length;
+    onFrameCb!({
+      sessionId: "vm-v5-1",
+      codec: "h264",
+      isKeyFrame: false,
+      width: 1920,
+      height: 1080,
+      frameId: 12,
+      timestampUs: 533_333,
+      encodeMs: 1.8,
+      payload: new Uint8Array([0, 0, 0, 1, 0x41, 0xbb]),
+    });
+    expect(sentVideoPackets.length).toBe(pktCountBeforeHard); // P-frame dropped!
+    expect(feedbackEvents).toContainEqual({
+      sessionId: "vm-v5-1",
+      feedback: { type: "bitrate", bitrateKbps: 1040 },
+    });
+
+    // Once bufferedAmount drains < 32 KB, immediately requests fresh IDR keyframe
+    feedbackEvents.length = 0;
+    videoChannel.bufferedAmount = 16 * 1024;
+    videoChannel.onbufferedamountlow?.();
+    expect(feedbackEvents).toContainEqual({
+      sessionId: "vm-v5-1",
+      feedback: { type: "keyframe" },
+    });
+
+    // Native mode telemetry emits pipeline="native" & real hardware encoder name
+    sentControlMessages.length = 0;
+    fakeNow += 2000;
+    await statsTick();
+    const nativeStats = sentControlMessages.find((m) => m.type === "stats") as { stats: Record<string, unknown> };
+    expect(nativeStats.stats).toMatchObject({
+      pipeline: "native",
+      encoder: "VideoToolbox H.264 HW",
+      codec: "H264",
+      transportMode: "turn",
+    });
+
+    // 7) Fallback mode: native_video_mode { active: false } seamlessly recaptures via getDisplayMedia & replaceTrack
+    onCmdCb!({
+      type: "native_video_mode",
+      sessionId: "vm-v5-1",
+      active: false,
+      reason: "test_fallback",
+    });
+    await vi.waitFor(() => {
+      expect(getDisplayMediaMock).toHaveBeenCalledTimes(2);
+      expect(replaceTrackHistory.length).toBeGreaterThanOrEqual(2);
+    });
+    expect(replaceTrackHistory[replaceTrackHistory.length - 1]).toBe(createdTracks[createdTracks.length - 1]);
+
+    onCmdCb!({ type: "stop", sessionId: "vm-v5-1" });
   });
 });
 

@@ -1,15 +1,22 @@
 import { describe, expect, it } from "vitest";
 import {
   clampNormalizedCoord,
+  decodeRemoteDesktopVideoChunk,
+  encodeRemoteDesktopVideoChunks,
   enhanceRemoteDesktopVideoSdp,
   normalizeRemoteDesktopCodecPreference,
   normalizeRemoteDesktopCursorShape,
   normalizeRemoteDesktopQuality,
   parseRemoteDesktopInputMessage,
   projectDisplayCoords,
+  REMOTE_DESKTOP_CONTROL_CHANNEL,
   REMOTE_DESKTOP_MAX_CLIPBOARD_IMAGE_B64,
   REMOTE_DESKTOP_MAX_FILE_BYTES,
+  REMOTE_DESKTOP_MOUSE_CHANNEL,
   REMOTE_DESKTOP_QUALITY_PRESETS,
+  REMOTE_DESKTOP_VIDEO_CHANNEL,
+  REMOTE_DESKTOP_VIDEO_HEADER_BYTES,
+  RemoteDesktopVideoFrameAssembler,
   sanitizeRemoteDesktopFileName,
 } from "../src/remote-desktop.js";
 
@@ -71,16 +78,19 @@ describe("remote-desktop core protocol", () => {
     expect(normalizeRemoteDesktopCodecPreference("unknown")).toBe("compat");
 
     expect(REMOTE_DESKTOP_QUALITY_PRESETS.hd.maxWidth).toBe(2560);
-    expect(REMOTE_DESKTOP_QUALITY_PRESETS.hd.maxBitrateKbps).toBe(10000);
+    expect(REMOTE_DESKTOP_QUALITY_PRESETS.hd.maxBitrateKbps).toBe(14000);
     expect(REMOTE_DESKTOP_QUALITY_PRESETS.hd.maxFps).toBe(60);
     expect(REMOTE_DESKTOP_QUALITY_PRESETS.auto.maxWidth).toBe(2560);
     expect(REMOTE_DESKTOP_QUALITY_PRESETS.auto.maxFps).toBe(60);
+    expect(REMOTE_DESKTOP_QUALITY_PRESETS.auto.minBitrateKbps).toBe(600);
     expect(REMOTE_DESKTOP_QUALITY_PRESETS.auto.maxBitrateKbps).toBe(16000);
     expect(REMOTE_DESKTOP_QUALITY_PRESETS.auto.contentHint).toBe("motion");
     expect(REMOTE_DESKTOP_QUALITY_PRESETS.ultra.maxWidth).toBe(3840);
-    expect(REMOTE_DESKTOP_QUALITY_PRESETS.ultra.maxBitrateKbps).toBe(20000);
+    expect(REMOTE_DESKTOP_QUALITY_PRESETS.ultra.maxBitrateKbps).toBe(22000);
     expect(REMOTE_DESKTOP_QUALITY_PRESETS.ultra.maxFps).toBe(60);
     expect(REMOTE_DESKTOP_QUALITY_PRESETS.ultra.contentHint).toBe("motion");
+    expect(REMOTE_DESKTOP_QUALITY_PRESETS.smooth.maxFps).toBe(60);
+    expect(REMOTE_DESKTOP_QUALITY_PRESETS.smooth.minBitrateKbps).toBe(400);
 
     expect(
       parseRemoteDesktopInputMessage({ type: "set_quality", quality: "ultra", codecPreference: "compat" }),
@@ -242,5 +252,116 @@ describe("remote-desktop core protocol", () => {
     expect(normalizeRemoteDesktopCursorShape("text")).toBe("text");
     expect(normalizeRemoteDesktopCursorShape("ew-resize")).toBe("ew-resize");
     expect(normalizeRemoteDesktopCursorShape("evil-url")).toBe("default");
+  });
+
+  it("parses native video handshake/ack/fallback messages, mouse seq, and round-trips MRV1 binary video chunks", () => {
+    expect(REMOTE_DESKTOP_CONTROL_CHANNEL).toBe("rd-control");
+    expect(REMOTE_DESKTOP_MOUSE_CHANNEL).toBe("rd-mouse");
+    expect(REMOTE_DESKTOP_VIDEO_CHANNEL).toBe("rd-video");
+
+    expect(parseRemoteDesktopInputMessage({ type: "mouse_move", x: 0.25, y: 0.75, seq: 42 })).toEqual({
+      type: "mouse_move",
+      x: 0.25,
+      y: 0.75,
+      seq: 42,
+    });
+    expect(
+      parseRemoteDesktopInputMessage({
+        type: "native_video_hello",
+        codecs: ["H264", "hevc", "vp9", "h264"],
+        maxWidth: 2560,
+        maxHeight: 1600,
+        maxFps: 60,
+      }),
+    ).toEqual({
+      type: "native_video_hello",
+      codecs: ["h264", "hevc"],
+      maxWidth: 2560,
+      maxHeight: 1600,
+      maxFps: 60,
+    });
+    expect(
+      parseRemoteDesktopInputMessage({
+        type: "native_video_ack",
+        frameId: 120,
+        renderFps: 60,
+        decodeMs: 1.84,
+        queueSize: 1,
+        droppedFrames: 0,
+      }),
+    ).toEqual({
+      type: "native_video_ack",
+      frameId: 120,
+      renderFps: 60,
+      decodeMs: 1.8,
+      queueSize: 1,
+      droppedFrames: 0,
+    });
+    expect(parseRemoteDesktopInputMessage({ type: "native_video_fallback", reason: "decoder_error" })).toEqual({
+      type: "native_video_fallback",
+      reason: "decoder_error",
+    });
+
+    // Multi-chunk IDR frame round-trip
+    const payload = new Uint8Array(40_000);
+    for (let i = 0; i < payload.length; i++) payload[i] = (i * 31) & 0xff;
+    const chunks = encodeRemoteDesktopVideoChunks(
+      {
+        codec: "h264",
+        isKeyFrame: true,
+        isAnnexB: true,
+        width: 1920,
+        height: 1080,
+        frameId: 7,
+        timestampUs: 123_456,
+        data: payload,
+      },
+      16_000,
+    );
+    expect(chunks).toHaveLength(3);
+    expect(chunks[0]!.byteLength).toBe(REMOTE_DESKTOP_VIDEO_HEADER_BYTES + 16_000);
+    expect(chunks[2]!.byteLength).toBe(REMOTE_DESKTOP_VIDEO_HEADER_BYTES + 8_000);
+
+    const firstDecoded = decodeRemoteDesktopVideoChunk(chunks[0]!);
+    expect(firstDecoded).toMatchObject({
+      codec: "h264",
+      isKeyFrame: true,
+      isEndOfFrame: false,
+      isAnnexB: true,
+      chunkIndex: 0,
+      chunkCount: 3,
+      width: 1920,
+      height: 1080,
+      frameId: 7,
+      timestampUs: 123_456,
+    });
+
+    const assembler = new RemoteDesktopVideoFrameAssembler();
+    expect(assembler.push(chunks[0]!)).toBeNull();
+    expect(assembler.push(chunks[1]!)).toBeNull();
+    const full = assembler.push(chunks[2]!);
+    expect(full).not.toBeNull();
+    expect(full!.frameId).toBe(7);
+    expect(full!.width).toBe(1920);
+    expect(full!.height).toBe(1080);
+    expect(full!.isKeyFrame).toBe(true);
+    expect(full!.data).toEqual(payload);
+
+    // Single-chunk fast path & invalid magic rejection
+    const small = new Uint8Array([0, 0, 0, 1, 0x41, 0x9a, 0x22]);
+    const singleChunks = encodeRemoteDesktopVideoChunks({
+      codec: "hevc",
+      isKeyFrame: false,
+      width: 1920,
+      height: 1080,
+      frameId: 8,
+      timestampUs: 140_000,
+      data: small,
+    });
+    expect(singleChunks).toHaveLength(1);
+    const fast = assembler.push(singleChunks[0]!);
+    expect(fast).toMatchObject({ codec: "hevc", isKeyFrame: false, frameId: 8 });
+    expect(fast!.data).toEqual(small);
+    expect(decodeRemoteDesktopVideoChunk(new Uint8Array([1, 2, 3, 4]))).toBeNull();
   });
 });

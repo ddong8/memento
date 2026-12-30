@@ -228,17 +228,19 @@ async function getDocWithPermission(
 
   if (slice) {
     const start1 = slice.offsetChars + 1;
+    // Keep the ::int casts: untyped parameters resolve to substring(text FROM pattern FOR escape), a regex match.
     const slicedExpr =
       slice.maxChars !== null
-        ? sql<string | null>`substring(${documents.content} FROM ${start1} FOR ${slice.maxChars})`
-        : sql<string | null>`substring(${documents.content} FROM ${start1})`;
+        ? sql<string | null>`substring(${documents.content} FROM ${start1}::int FOR ${slice.maxChars}::int)`
+        : sql<string | null>`substring(${documents.content} FROM ${start1}::int)`;
     const [row] = await db
       .select({
         ...baseCols,
         metadata: documents.metadata,
         totalChars: sql<number>`coalesce(char_length(${documents.content}), 0)::int`,
         content: slicedExpr,
-        hasPending: sql<boolean>`CASE WHEN ${documents.category} = 'conversation' THEN exists(SELECT 1 FROM document_pending_deltas WHERE document_id = ${documents.id}) ELSE false END`,
+        // Bind docId: in a select field drizzle writes ${documents.id} as a bare "id", which here means document_pending_deltas.id.
+        hasPending: sql<boolean>`CASE WHEN ${documents.category} = 'conversation' THEN exists(SELECT 1 FROM document_pending_deltas WHERE document_id = ${docId}) ELSE false END`,
       })
       .from(documents)
       .where(eq(documents.id, docId))

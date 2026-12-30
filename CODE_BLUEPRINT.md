@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `5399323a` · Updated: `2026-12-30`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `55491a33` · Updated: `2026-12-30`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 51 组 API 路由 / 444 个接口 · 40 个前端页面 · 49 个数据模型 · 100 个服务模块 · 499 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `6122d22e` (2026-12-30): fix(server): 按 offset_chars / max_chars 分段读取文档不再 500，也不再返回空内容
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-PUSH-PUBLIC-ONLY`, `R-AGY-APP-CSRF`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
+- 最近改动 (Latest): `762b9ceb` (2026-12-31): feat(remote-desktop): 新增原生GPU采集硬编侧车引擎(ScreenCaptureKit+VideoToolbox/DXGI+MFT)、WebCodecs零拷贝画布、无序鼠标通道与3M中转感知ABR (v1.0.297)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-PUSH-PUBLIC-ONLY`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L815-L832 |
 | 9. Recent Architectural Evolutions | L834-L841 |
 | 10. Key Environment Variables & Configuration | L843-L855 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L857-L866 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L857-L865 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -802,14 +802,14 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (14 commits)
-- [`apps/web/src/components/devices/RemoteDesktopViewer.tsx`](apps/web/src/components/devices/RemoteDesktopViewer.tsx) (9 commits)
-- [`apps/web/test/remote-desktop-viewer.test.tsx`](apps/web/test/remote-desktop-viewer.test.tsx) (8 commits)
-- [`apps/desktop/src/remote-desktop/host-manager.ts`](apps/desktop/src/remote-desktop/host-manager.ts) (7 commits)
-- [`apps/desktop/static/remote-host.html`](apps/desktop/static/remote-host.html) (7 commits)
-- [`apps/desktop/test/remote-desktop-host.test.ts`](apps/desktop/test/remote-desktop-host.test.ts) (7 commits)
-- [`apps/web/src/lib/remote-desktop/client.ts`](apps/web/src/lib/remote-desktop/client.ts) (7 commits)
-- [`packages/core/src/remote-desktop.ts`](packages/core/src/remote-desktop.ts) (6 commits)
-- [`packages/core/test/remote-desktop.test.ts`](packages/core/test/remote-desktop.test.ts) (6 commits)
+- [`apps/web/src/components/devices/RemoteDesktopViewer.tsx`](apps/web/src/components/devices/RemoteDesktopViewer.tsx) (10 commits)
+- [`apps/web/test/remote-desktop-viewer.test.tsx`](apps/web/test/remote-desktop-viewer.test.tsx) (9 commits)
+- [`apps/desktop/src/remote-desktop/host-manager.ts`](apps/desktop/src/remote-desktop/host-manager.ts) (8 commits)
+- [`apps/desktop/static/remote-host.html`](apps/desktop/static/remote-host.html) (8 commits)
+- [`apps/desktop/test/remote-desktop-host.test.ts`](apps/desktop/test/remote-desktop-host.test.ts) (8 commits)
+- [`apps/web/src/lib/remote-desktop/client.ts`](apps/web/src/lib/remote-desktop/client.ts) (8 commits)
+- [`packages/core/src/remote-desktop.ts`](packages/core/src/remote-desktop.ts) (7 commits)
+- [`packages/core/test/remote-desktop.test.ts`](packages/core/test/remote-desktop.test.ts) (7 commits)
 - [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (5 commits)
 
 ## 8. Development & Verification Commands
@@ -833,12 +833,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `762b9ceb` (2026-12-31): feat(remote-desktop): 新增原生GPU采集硬编侧车引擎(ScreenCaptureKit+VideoToolbox/DXGI+MFT)、WebCodecs零拷贝画布、无序鼠标通道与3M中转感知ABR (v1.0.297)
 - `6122d22e` (2026-12-30): fix(server): 按 offset_chars / max_chars 分段读取文档不再 500，也不再返回空内容
 - `4c0aad9d` (2026-12-30): test(daemon): 修复 Antigravity 测试 mock 未回传 task_finished_ack 且未校验 task_id 导致的端口复用串台
 - `72c39f68` (2026-12-30): perf(remote-desktop): 默认切换硬件H.264稳锁60fps、解除5fps降帧、20ms抗抖动缓冲并修复手机端快连弹层左缘裁切 (v1.0.296)
 - `160e7680` (2026-12-30): fix(remote-desktop): 消除双鼠标重影（控制时默认隐藏本地指针）并将手机触屏默认改为直点模式
 - `316d8d49` (2026-12-30): feat(remote-desktop): 工作区一键直达、去除常驻圆形准星、手机零发送实时直输键盘与P2P零迟滞优化 (v1.0.295)
-- `a90f5e78` (2026-12-30): fix(remote-desktop): 完善手机触屏操控体验（竖屏1:1等速触控板、直点长按右键与精准起手拖拽、防误触双击、iOS防缩放与点击波纹）
 
 ## 10. Key Environment Variables & Configuration
 
@@ -861,9 +861,8 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `762b9ceb` feat(remote-desktop): 新增原生GPU采集硬编侧车引擎(ScreenCaptureKit+VideoToolbox/DXGI+MFT)、We → `R-ENT-DEVICE-POLICY`, `R-ENT-DEPLOY`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 - `6122d22e` fix(server): 按 offset_chars / max_chars 分段读取文档不再 500，也不再返回空内容 → `R-PUSH-PUBLIC-ONLY`
-- `4c0aad9d` test(daemon): 修复 Antigravity 测试 mock 未回传 task_finished_ack 且未校验 task_id 导致的端口复用串 → `R-AGY-APP-CSRF`
-- `72c39f68` perf(remote-desktop): 默认切换硬件H.264稳锁60fps、解除5fps降帧、20ms抗抖动缓冲并修复手机端快连弹层左缘裁切 (v1.0. → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

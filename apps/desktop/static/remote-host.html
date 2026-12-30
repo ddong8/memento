@@ -390,25 +390,40 @@
     return mandatory;
   }
 
+  function withCaptureTimeout(promise, ms) {
+    let timer = null;
+    return Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("getDisplayMedia timeout")), ms);
+      }),
+    ]).finally(() => {
+      if (timer !== null) clearTimeout(timer);
+    });
+  }
+
   /**
    * Captures the desktop stream preferring modern zero-copy `getDisplayMedia`
    * (ScreenCaptureKit on macOS / WGC on Windows) for BOTH audio=true and audio=false.
-   * Only falls back to legacy `chromeMediaSource: "desktop"` when `getDisplayMedia`
-   * is unavailable or rejects.
+   * Guarded by a 4s timeout so any OS picker/handler stall falls back cleanly to legacy
+   * `chromeMediaSource: "desktop"` instead of timing out the entire WebRTC offer.
    */
   async function captureDesktopStream(opts) {
     const wantAudio = Boolean(opts.audio);
 
     if (navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === "function") {
       try {
-        const displayStream = await navigator.mediaDevices.getDisplayMedia({
-          video: {
-            width: { ideal: opts.maxWidth, max: opts.maxWidth },
-            height: { ideal: opts.maxHeight, max: opts.maxHeight },
-            frameRate: { ideal: opts.maxFps, max: opts.maxFps },
-          },
-          audio: wantAudio,
-        });
+        const displayStream = await withCaptureTimeout(
+          navigator.mediaDevices.getDisplayMedia({
+            video: {
+              width: { ideal: opts.maxWidth, max: opts.maxWidth },
+              height: { ideal: opts.maxHeight, max: opts.maxHeight },
+              frameRate: { ideal: opts.maxFps, max: opts.maxFps },
+            },
+            audio: wantAudio,
+          }),
+          4000,
+        );
         if (displayStream && displayStream.getVideoTracks().length > 0) {
           if (!wantAudio) {
             for (const at of displayStream.getAudioTracks()) {
@@ -475,14 +490,17 @@
     let stream = null;
     if (navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === "function") {
       try {
-        const displayStream = await navigator.mediaDevices.getDisplayMedia({
-          video: {
-            width: { ideal: opts.maxWidth, max: opts.maxWidth },
-            height: { ideal: opts.maxHeight, max: opts.maxHeight },
-            frameRate: { ideal: opts.maxFps, max: opts.maxFps },
-          },
-          audio: false,
-        });
+        const displayStream = await withCaptureTimeout(
+          navigator.mediaDevices.getDisplayMedia({
+            video: {
+              width: { ideal: opts.maxWidth, max: opts.maxWidth },
+              height: { ideal: opts.maxHeight, max: opts.maxHeight },
+              frameRate: { ideal: opts.maxFps, max: opts.maxFps },
+            },
+            audio: false,
+          }),
+          4000,
+        );
         if (displayStream && displayStream.getVideoTracks().length > 0) {
           for (const at of displayStream.getAudioTracks()) {
             try {

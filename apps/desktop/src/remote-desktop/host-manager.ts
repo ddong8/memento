@@ -14,6 +14,7 @@ import {
   type Display,
   type IpcMainEvent,
 } from "electron";
+import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import { access, mkdir, open, readdir, rename, stat, unlink, type FileHandle } from "node:fs/promises";
@@ -170,6 +171,8 @@ export interface RemoteDesktopHostManagerDeps {
   screenEvents?: Pick<typeof electronScreen, "on" | "removeListener">;
   createBrowserWindow?: (opts: BrowserWindowConstructorOptions) => BrowserWindow;
   createNativeCapture?: () => NativeCaptureControllerLike;
+  wakeDisplay?: () => void | Promise<void>;
+  displayWakeRetryDelayMs?: number;
   isDarkTheme?: () => boolean;
 }
 
@@ -430,6 +433,8 @@ export class RemoteDesktopHostManager {
   private readonly screenEventsApi: Pick<typeof electronScreen, "on" | "removeListener"> | null;
   private readonly createBrowserWindowFn: (opts: BrowserWindowConstructorOptions) => BrowserWindow;
   private readonly createNativeCaptureFn: () => NativeCaptureControllerLike;
+  private readonly wakeDisplayFn: () => void | Promise<void>;
+  private readonly displayWakeRetryDelayMs: number;
   private readonly isDarkThemeFn: () => boolean;
 
   private activeSession: ActiveRemoteDesktopSession | null = null;
@@ -492,6 +497,23 @@ export class RemoteDesktopHostManager {
     this.createBrowserWindowFn = deps.createBrowserWindow ?? ((opts) => new BrowserWindow(opts));
     this.createNativeCaptureFn =
       deps.createNativeCapture ?? (() => new NativeCaptureController({ platform: this.platform, log: this.log }));
+    this.wakeDisplayFn =
+      deps.wakeDisplay ??
+      (() => {
+        if (this.platform !== "darwin" || process.env.VITEST) return;
+        try {
+          const child = spawn("/usr/bin/caffeinate", ["-u", "-t", "5"], {
+            stdio: "ignore",
+            windowsHide: true,
+          });
+          child.on("error", () => {});
+          child.unref();
+        } catch {
+          // Best-effort display wake on unattended Macs
+        }
+      });
+    this.displayWakeRetryDelayMs =
+      deps.displayWakeRetryDelayMs !== undefined ? Math.max(0, deps.displayWakeRetryDelayMs) : 450;
     this.isDarkThemeFn = deps.isDarkTheme ?? (() => Boolean(nativeTheme?.shouldUseDarkColors));
 
     this.bindIpcHandlers();
@@ -549,6 +571,44 @@ export class RemoteDesktopHostManager {
   }
 
   /**
+   * Enumerates desktop screen sources safely across Electron/macOS versions.
+   * Never passes `{ width: 0, height: 0 }` because Electron 45 on macOS hits a Chromium
+   * SharedImage VideoFrame error that stalls for ~3s and returns `[]`. Uses minimal `1x1`
+   * first and retries once with `150x150` if an OS/driver rejects tiny thumbnails.
+   */
+  private async fetchScreenSourcesSafe(): Promise<DesktopCapturerSource[]> {
+    let sources: DesktopCapturerSource[] = [];
+    try {
+      sources = await this.getDesktopSourcesFn({
+        types: ["screen"],
+        thumbnailSize: { width: 1, height: 1 },
+      });
+    } catch (err) {
+      logDesktopDiagIfUnexpected("remote_desktop.get_desktop_sources", err);
+    }
+    if (sources.length === 0) {
+      try {
+        sources = await this.getDesktopSourcesFn({
+          types: ["screen"],
+          thumbnailSize: { width: 150, height: 150 },
+        });
+      } catch (err) {
+        logDesktopDiagIfUnexpected("remote_desktop.get_desktop_sources_retry", err);
+      }
+    }
+    return sources;
+  }
+
+  private async wakeDisplayBestEffort(): Promise<void> {
+    if (this.platform !== "darwin") return;
+    try {
+      await Promise.resolve(this.wakeDisplayFn());
+    } catch (err) {
+      logDesktopDiagIfUnexpected("remote_desktop.wake_display", err);
+    }
+  }
+
+  /**
    * Pairs Electron physical displays with `desktopCapturer` screen sources using
    * exact `display_id` match first, `screen:<id>:<idx>` extraction second, and index fallback last.
    */
@@ -570,15 +630,7 @@ export class RemoteDesktopHostManager {
       logDesktopDiagIfUnexpected("remote_desktop.get_primary_display", err);
     }
 
-    let sources: DesktopCapturerSource[] = [];
-    try {
-      sources = await this.getDesktopSourcesFn({
-        types: ["screen"],
-        thumbnailSize: { width: 0, height: 0 },
-      });
-    } catch (err) {
-      logDesktopDiagIfUnexpected("remote_desktop.get_desktop_sources", err);
-    }
+    const sources = await this.fetchScreenSourcesSafe();
 
     const displays: RemoteDesktopDisplayInfo[] = rawDisplays.map((d, idx) => {
       const id = String(d.id);
@@ -865,13 +917,27 @@ export class RemoteDesktopHostManager {
       return;
     }
 
-    const { displays, sourceIdMap } = await this.listDisplaysWithSources();
+    if (this.platform === "darwin") {
+      await this.wakeDisplayBestEffort();
+    }
+
+    let { displays, sourceIdMap } = await this.listDisplaysWithSources();
+    if (this.platform === "darwin" && Object.keys(sourceIdMap).length === 0) {
+      await this.wakeDisplayBestEffort();
+      if (this.displayWakeRetryDelayMs > 0) {
+        await new Promise((r) => setTimeout(r, this.displayWakeRetryDelayMs));
+      }
+      ({ displays, sourceIdMap } = await this.listDisplaysWithSources());
+    }
     const activeDisplay =
       (requestedDisplayId ? displays.find((d) => d.id === requestedDisplayId && Boolean(sourceIdMap[d.id])) : undefined) ??
       displays.find((d) => d.primary && Boolean(sourceIdMap[d.id])) ??
       displays.find((d) => Boolean(sourceIdMap[d.id]));
 
     if (!activeDisplay || !sourceIdMap[activeDisplay.id]) {
+      this.log(
+        `Remote desktop offer aborted (no_capture_source): session=${sessionId}, platform=${this.platform}, displays=${displays.length}, sources=${Object.keys(sourceIdMap).length}, screenRecording=${permissions.screenRecording}`,
+      );
       const permissionHint =
         this.platform === "darwin" && permissions.screenRecording !== "granted"
           ? "未获取到屏幕捕获源，请先在「系统设置 → 隐私与安全性 → 屏幕录制」授权 Memento。"
@@ -2415,10 +2481,7 @@ export class RemoteDesktopHostManager {
         hostSession.setDisplayMediaRequestHandler((request, callback) => {
           void (async () => {
             try {
-              const sources = await this.getDesktopSourcesFn({
-                types: ["screen"],
-                thumbnailSize: { width: 0, height: 0 },
-              });
+              const sources = await this.fetchScreenSourcesSafe();
               const expectedSourceId = session.sourceIdMap[session.activeDisplay.id];
               const matchedSource =
                 (expectedSourceId ? sources.find((src) => src.id === expectedSourceId) : undefined) ??

@@ -288,6 +288,8 @@ describe("RemoteDesktopHostManager", () => {
       createNativeImageFromBuffer?: (buf: Buffer) => RemoteDesktopNativeImageLike;
       getDesktopSources?: (opts: Electron.SourcesOptions) => Promise<DesktopCapturerSource[]>;
       createNativeCapture?: () => NativeCaptureControllerLike;
+      wakeDisplay?: () => void | Promise<void>;
+      displayWakeRetryDelayMs?: number;
     },
   ): RemoteDesktopHostManager {
     const displays = makeFakeDisplays();
@@ -323,6 +325,8 @@ describe("RemoteDesktopHostManager", () => {
       },
       createNativeImageFromBuffer: extraOpts?.createNativeImageFromBuffer,
       createNativeCapture: extraOpts?.createNativeCapture,
+      wakeDisplay: extraOpts?.wakeDisplay,
+      displayWakeRetryDelayMs: extraOpts?.displayWakeRetryDelayMs,
       ipcMain: ipcMainFake,
       screenEvents: screenEventsFake as unknown as typeof import("electron").screen,
       createBrowserWindow: (opts) => {
@@ -2969,11 +2973,12 @@ describe("RemoteDesktopHostManager", () => {
     });
     await offerPromise;
 
-    // listDisplaysWithSources MUST use thumbnailSize: { width: 0, height: 0 }
+    // listDisplaysWithSources MUST use minimal non-zero thumbnailSize { width: 1, height: 1 }
+    // (0x0 hits Electron 45 macOS SharedImage bug that stalls 3s and returns [])
     expect(sourceOptionCalls.length).toBeGreaterThanOrEqual(1);
-    expect(sourceOptionCalls[0]).toEqual({ types: ["screen"], thumbnailSize: { width: 0, height: 0 } });
+    expect(sourceOptionCalls[0]).toEqual({ types: ["screen"], thumbnailSize: { width: 1, height: 1 } });
 
-    // displayMediaRequestHandler MUST also use thumbnailSize: { width: 0, height: 0 }
+    // displayMediaRequestHandler MUST also use minimal non-zero thumbnailSize { width: 1, height: 1 }
     const handler = hostWin.webContents.session?.displayMediaHandler;
     expect(handler).toBeTypeOf("function");
     await new Promise<void>((resolve) => {
@@ -2981,7 +2986,7 @@ describe("RemoteDesktopHostManager", () => {
     });
     expect(sourceOptionCalls[sourceOptionCalls.length - 1]).toEqual({
       types: ["screen"],
-      thumbnailSize: { width: 0, height: 0 },
+      thumbnailSize: { width: 1, height: 1 },
     });
 
     // Out-of-order & duplicate mouse_move seq packets from unordered rd-mouse channel are strictly dropped
@@ -3008,6 +3013,54 @@ describe("RemoteDesktopHostManager", () => {
       { type: "mouse_move", x: 0.8, y: 0.8, seq: 6 },
       { type: "mouse_move", x: 0.9, y: 0.9 },
     ]);
+  });
+
+  it("wakes asleep macOS displays and retries 1x1 -> 150x150 screen source enumeration before failing offer", async () => {
+    let wakeCalls = 0;
+    const sourceOpts: Electron.SourcesOptions[] = [];
+    let attempt = 0;
+    await manager.dispose();
+    manager = buildManager("darwin", {
+      withWindowSession: true,
+      wakeDisplay: () => {
+        wakeCalls += 1;
+      },
+      displayWakeRetryDelayMs: 0,
+      getDesktopSources: async (opts) => {
+        sourceOpts.push(opts);
+        attempt += 1;
+        // First 2 calls (1x1 + 150x150 before display finishes waking) return []; after wake retry, 1x1 succeeds!
+        if (attempt <= 2) return [];
+        return makeFakeSources();
+      },
+    });
+
+    const offerPromise = manager.handleDaemonCommand({
+      type: "rd_offer",
+      req_id: "req-wake-mac",
+      session_id: "sess-wake-mac",
+      sdp: "v=0\r\noffer",
+      view_only: false,
+    });
+    await vi.waitFor(() => {
+      expect(createdWindows).toHaveLength(2);
+    });
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.answer, createdWindows[0]!.webContents, {
+      sessionId: "sess-wake-mac",
+      payload: { ok: true, sdp: "v=0\r\nanswer", type: "answer" },
+    });
+    await offerPromise;
+
+    expect(wakeCalls).toBe(2);
+    expect(sourceOpts).toEqual([
+      { types: ["screen"], thumbnailSize: { width: 1, height: 1 } },
+      { types: ["screen"], thumbnailSize: { width: 150, height: 150 } },
+      { types: ["screen"], thumbnailSize: { width: 1, height: 1 } },
+    ]);
+    const reply = daemonCalls.find(
+      (c) => c.path === "/remote-desktop/reply" && (c.body as { req_id?: string })?.req_id === "req-wake-mac",
+    );
+    expect((reply?.body as { payload?: { ok?: boolean } })?.payload?.ok).toBe(true);
   });
 
   it("HyperStream V5 orchestrates native_video_hello -> IPC backpressure -> ack ABR -> reconfigure -> fallback & cleanup (including viewOnly)", async () => {

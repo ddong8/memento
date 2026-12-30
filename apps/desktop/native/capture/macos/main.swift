@@ -868,8 +868,29 @@ private actor CaptureController {
         return sc
     }
 
+    private func wakeAsleepDisplayBestEffort() {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/caffeinate")
+        proc.arguments = ["-u", "-t", "5"]
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        try? proc.run()
+    }
+
     private func resolveDisplay(wantedId: String) async throws -> (SCDisplay, String) {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        if content.displays.isEmpty {
+            wakeAsleepDisplayBestEffort()
+            for _ in 0..<4 {
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                if let retried = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
+                   !retried.displays.isEmpty
+                {
+                    content = retried
+                    break
+                }
+            }
+        }
         guard !content.displays.isEmpty else {
             throw NSError(
                 domain: "MementoCapture",

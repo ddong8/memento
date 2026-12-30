@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type ChangeEvent as ReactChangeEvent,
+  type CompositionEvent as ReactCompositionEvent,
   type CSSProperties,
   type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -244,9 +245,10 @@ interface ViewerCopy {
   arrowDown: string;
   arrowLeft: string;
   arrowRight: string;
-  imePlaceholder: string;
-  imeSend: string;
-  imeHint: string;
+  imeLiveHint: string;
+  imeLiveBadge: string;
+  imeSentEchoPrefix: string;
+  imeCloseAria: string;
   resetZoom: string;
   draggingBadge: string;
   viewOnlyBanner: string;
@@ -398,9 +400,10 @@ const ZH_COPY: ViewerCopy = {
   arrowDown: "方向下",
   arrowLeft: "方向左",
   arrowRight: "方向右",
-  imePlaceholder: "输入中文或英文后点击发送...",
-  imeSend: "发送",
-  imeHint: "支持系统拼音输入法，直接发送原文到远端光标处",
+  imeLiveHint: "直接打字即可实时输入到远端（无需点发送）",
+  imeLiveBadge: "直输中",
+  imeSentEchoPrefix: "已输入",
+  imeCloseAria: "收起键盘",
   resetZoom: "重置缩放",
   draggingBadge: "拖拽框选中",
   viewOnlyBanner: "仅观看模式",
@@ -552,9 +555,10 @@ const EN_COPY: ViewerCopy = {
   arrowDown: "Arrow Down",
   arrowLeft: "Arrow Left",
   arrowRight: "Arrow Right",
-  imePlaceholder: "Type text with native keyboard and send...",
-  imeSend: "Send",
-  imeHint: "Supports native IME input and sends UTF-8 text directly to host",
+  imeLiveHint: "Type directly — streams live to remote (no Send needed)",
+  imeLiveBadge: "Live",
+  imeSentEchoPrefix: "Typed",
+  imeCloseAria: "Hide keyboard",
   resetZoom: "Reset Zoom",
   draggingBadge: "Dragging",
   viewOnlyBanner: "View Only",
@@ -588,6 +592,7 @@ const WIN_SHORTCUTS: ShortcutPreset[] = [
 const QUICK_COMBO_LETTERS = ["C", "V", "A", "X", "Z", "S", "W", "R"] as const;
 const FULLSCREEN_LOCK_KEYS = ["Escape", "Tab", "KeyW", "KeyR", "KeyT", "KeyN"];
 const CODEC_PREF_STORAGE_KEY = "memento_rd_codec_pref";
+const IME_SENTINEL = "\u200B";
 
 function readStoredCodecPreference(): RemoteDesktopCodecPreference {
   if (typeof window === "undefined") return "sharp";
@@ -866,8 +871,8 @@ export function RemoteDesktopViewer({
   const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [latchedModifiers, setLatchedModifiers] = useState<LatchedModifiers>(EMPTY_LATCH);
   const [imeOpen, setImeOpen] = useState(false);
-  const [imeText, setImeText] = useState("");
   const [imeComposing, setImeComposing] = useState(false);
+  const [imeLiveEcho, setImeLiveEcho] = useState<string | null>(null);
 
   const [pulledClipboard, setPulledClipboard] = useState<string | null>(null);
   const [pulledClipboardImage, setPulledClipboardImage] = useState<PulledClipboardImageState | null>(null);
@@ -879,6 +884,7 @@ export function RemoteDesktopViewer({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const dragRingRef = useRef<HTMLDivElement | null>(null);
   const imeInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const clientRef = useRef<RemoteDesktopClientLike | null>(null);
@@ -888,6 +894,10 @@ export function RemoteDesktopViewer({
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchRippleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchRippleSeqRef = useRef(0);
+  const imeEchoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const imeOpenRef = useRef(false);
+  const imeComposingRef = useRef(false);
+  const lastImeFlushRef = useRef<{ text: string; at: number }>({ text: "", at: 0 });
   const fileClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const zoomScaleRef = useRef(1);
   const panOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -1010,6 +1020,7 @@ export function RemoteDesktopViewer({
     return () => {
       if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
       if (touchRippleTimerRef.current !== null) clearTimeout(touchRippleTimerRef.current);
+      if (imeEchoTimerRef.current !== null) clearTimeout(imeEchoTimerRef.current);
       if (fileClearTimerRef.current !== null) clearTimeout(fileClearTimerRef.current);
     };
   }, []);
@@ -1118,6 +1129,11 @@ export function RemoteDesktopViewer({
       setLatchedModifiers(EMPTY_LATCH);
       setIsTrackpadDragging(false);
       setTouchRipple(null);
+      imeOpenRef.current = false;
+      imeComposingRef.current = false;
+      setImeOpen(false);
+      setImeComposing(false);
+      setImeLiveEcho(null);
       setIsFileDragActive(false);
       setFileTransfer(null);
       setPrivacyScreenEnabled(false);
@@ -1763,6 +1779,48 @@ export function RemoteDesktopViewer({
     [fitMode, telemetry.height, telemetry.width, updateZoomPan],
   );
 
+  const syncDragRingPosition = useCallback(
+    (x: number, y: number) => {
+      const ring = dragRingRef.current;
+      if (!ring) return;
+      const video = videoRef.current;
+      const boxW =
+        video?.clientWidth ||
+        videoMetrics.width ||
+        (virtualLandscape ? viewportSize.height : viewportSize.width) ||
+        1920;
+      const boxH =
+        video?.clientHeight ||
+        videoMetrics.height ||
+        (virtualLandscape ? viewportSize.width : viewportSize.height) ||
+        1080;
+      const vw = video?.videoWidth || videoMetrics.videoWidth || telemetry.width || boxW;
+      const vh = video?.videoHeight || videoMetrics.videoHeight || telemetry.height || boxH;
+      const pct = mapVideoNormalizedToElementPercent(
+        x,
+        y,
+        { left: 0, top: 0, width: boxW, height: boxH },
+        vw,
+        vh,
+        fitMode,
+      );
+      ring.style.left = `${pct.leftPct.toFixed(3)}%`;
+      ring.style.top = `${pct.topPct.toFixed(3)}%`;
+    },
+    [
+      fitMode,
+      telemetry.height,
+      telemetry.width,
+      videoMetrics.height,
+      videoMetrics.videoHeight,
+      videoMetrics.videoWidth,
+      videoMetrics.width,
+      viewportSize.height,
+      viewportSize.width,
+      virtualLandscape,
+    ],
+  );
+
   // Desktop mouse / pen pointer handlers
   const handleStagePointerDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -1780,7 +1838,6 @@ export function RemoteDesktopViewer({
         // Synthetic pointer events in tests may not support capture
       }
       virtualCursorRef.current = { x: mapped.x, y: mapped.y };
-      setVirtualCursor({ x: mapped.x, y: mapped.y });
       clientRef.current?.sendInput({
         type: "mouse_down",
         x: mapped.x,
@@ -1887,9 +1944,10 @@ export function RemoteDesktopViewer({
             g.longPressTimer = null;
             if (g.mode === "single" && !g.moved) {
               g.dragging = true;
+              const cur = virtualCursorRef.current;
+              setVirtualCursor({ x: cur.x, y: cur.y });
               setIsTrackpadDragging(true);
               triggerHaptic("medium");
-              const cur = virtualCursorRef.current;
               clientRef.current?.sendInput({
                 type: "mouse_down",
                 x: cur.x,
@@ -1906,7 +1964,6 @@ export function RemoteDesktopViewer({
           g.startInside = mapped.inside;
           if (mapped.inside) {
             virtualCursorRef.current = { x: mapped.x, y: mapped.y };
-            setVirtualCursor({ x: mapped.x, y: mapped.y });
             clientRef.current?.sendInput({
               type: "mouse_move",
               x: mapped.x,
@@ -2031,7 +2088,9 @@ export function RemoteDesktopViewer({
           const nextX = Math.max(0, Math.min(1, virtualCursorRef.current.x + accel.dx / (effectiveW * zoomDamping)));
           const nextY = Math.max(0, Math.min(1, virtualCursorRef.current.y + accel.dy / (effectiveH * zoomDamping)));
           virtualCursorRef.current = { x: nextX, y: nextY };
-          setVirtualCursor({ x: nextX, y: nextY });
+          if (g.dragging) {
+            syncDragRingPosition(nextX, nextY);
+          }
           clientRef.current?.sendInput({
             type: "mouse_move",
             x: nextX,
@@ -2056,7 +2115,6 @@ export function RemoteDesktopViewer({
               });
             }
             virtualCursorRef.current = { x: mapped.x, y: mapped.y };
-            setVirtualCursor({ x: mapped.x, y: mapped.y });
             clientRef.current?.sendInput({
               type: "mouse_move",
               x: mapped.x,
@@ -2125,6 +2183,7 @@ export function RemoteDesktopViewer({
       connectionState,
       fitMode,
       mapClientPoint,
+      syncDragRingPosition,
       telemetry.height,
       telemetry.width,
       touchInputMode,
@@ -2171,7 +2230,6 @@ export function RemoteDesktopViewer({
 
           if (point.inside) {
             virtualCursorRef.current = { x: point.x, y: point.y };
-            setVirtualCursor({ x: point.x, y: point.y });
             const isSameSpot = Math.hypot(g.startX - g.lastTapX, g.startY - g.lastTapY) <= 36;
             if (now - g.lastTapTime < 320 && isSameSpot) {
               g.lastTapTime = 0;
@@ -2215,7 +2273,6 @@ export function RemoteDesktopViewer({
             if (mappedMid.inside) {
               target = { x: mappedMid.x, y: mappedMid.y };
               virtualCursorRef.current = target;
-              setVirtualCursor(target);
             }
           }
           showTouchRipple(target.x, target.y, "right");
@@ -2351,36 +2408,155 @@ export function RemoteDesktopViewer({
     [latchedModifiers, viewOnly],
   );
 
-  const handleImeSubmit = useCallback(() => {
-    const trimmed = imeText;
-    if (!trimmed || viewOnly || !clientRef.current) return;
-    if (hasAnyLatch && trimmed.length === 1) {
-      sendTouchKey(trimmed);
-    } else {
-      clientRef.current.sendText(trimmed);
+  const resetImeInputElement = useCallback((el: HTMLInputElement | null) => {
+    if (!el) return;
+    el.value = IME_SENTINEL;
+    try {
+      el.setSelectionRange(IME_SENTINEL.length, IME_SENTINEL.length);
+    } catch {
+      // Some environments do not support setSelectionRange on unfocused inputs
     }
-    setImeText("");
-  }, [hasAnyLatch, imeText, sendTouchKey, viewOnly]);
+  }, []);
+
+  const flashImeEcho = useCallback((text: string) => {
+    const compact = text.length > 18 ? `${text.slice(0, 18)}…` : text;
+    setImeLiveEcho(compact);
+    if (imeEchoTimerRef.current !== null) clearTimeout(imeEchoTimerRef.current);
+    imeEchoTimerRef.current = setTimeout(() => {
+      imeEchoTimerRef.current = null;
+      setImeLiveEcho(null);
+    }, 1400);
+  }, []);
+
+  const flushDirectImeText = useCallback(
+    (rawText: string, source: "change" | "compositionend") => {
+      const cleaned = rawText.replace(/\u200B/g, "");
+      if (!cleaned) return;
+      const now = Date.now();
+      if (
+        source === "change" &&
+        cleaned === lastImeFlushRef.current.text &&
+        now - lastImeFlushRef.current.at < 80
+      ) {
+        return;
+      }
+      lastImeFlushRef.current = { text: cleaned, at: now };
+
+      if (viewOnly || !clientRef.current) return;
+      if (cleaned === "\n" || cleaned === "\r\n") {
+        sendTouchKey("Enter", "Enter");
+        return;
+      }
+      if (hasAnyLatch && cleaned.length === 1) {
+        sendTouchKey(cleaned);
+        flashImeEcho(cleaned);
+        return;
+      }
+      clientRef.current.sendText(cleaned);
+      flashImeEcho(cleaned);
+    },
+    [flashImeEcho, hasAnyLatch, sendTouchKey, viewOnly],
+  );
+
+  const openDirectKeyboard = useCallback(() => {
+    imeOpenRef.current = true;
+    imeComposingRef.current = false;
+    setImeOpen(true);
+    setImeComposing(false);
+    const el = imeInputRef.current;
+    if (el) {
+      resetImeInputElement(el);
+      try {
+        el.focus({ preventScroll: true });
+      } catch {
+        el.focus();
+      }
+      try {
+        el.setSelectionRange(IME_SENTINEL.length, IME_SENTINEL.length);
+      } catch {
+        // Ignore selection error
+      }
+    }
+  }, [resetImeInputElement]);
+
+  const closeDirectKeyboard = useCallback(() => {
+    imeOpenRef.current = false;
+    imeComposingRef.current = false;
+    setImeOpen(false);
+    setImeComposing(false);
+    setImeLiveEcho(null);
+    const el = imeInputRef.current;
+    if (el) {
+      resetImeInputElement(el);
+      el.blur();
+    }
+  }, [resetImeInputElement]);
+
+  const handleImeChange = useCallback(
+    (e: ReactChangeEvent<HTMLInputElement>) => {
+      const el = e.currentTarget;
+      if (!imeOpenRef.current) {
+        resetImeInputElement(el);
+        return;
+      }
+      if (imeComposingRef.current) {
+        return;
+      }
+      const raw = el.value;
+      if (raw.length === 0) {
+        // Mobile soft keyboard Backspace deleted the sentinel character
+        resetImeInputElement(el);
+        sendTouchKey("Backspace", "Backspace");
+        return;
+      }
+      const cleaned = raw.replace(/\u200B/g, "");
+      resetImeInputElement(el);
+      if (cleaned.length > 0) {
+        flushDirectImeText(cleaned, "change");
+      }
+    },
+    [flushDirectImeText, resetImeInputElement, sendTouchKey],
+  );
+
+  const handleImeCompositionStart = useCallback(() => {
+    imeComposingRef.current = true;
+    setImeComposing(true);
+  }, []);
+
+  const handleImeCompositionEnd = useCallback(
+    (e: ReactCompositionEvent<HTMLInputElement>) => {
+      imeComposingRef.current = false;
+      setImeComposing(false);
+      const el = e.currentTarget;
+      const fromValue = el.value.replace(/\u200B/g, "");
+      const fromData = (e.data || "").replace(/\u200B/g, "");
+      const committed = fromValue || fromData;
+      resetImeInputElement(el);
+      if (committed.length > 0) {
+        flushDirectImeText(committed, "compositionend");
+      }
+    },
+    [flushDirectImeText, resetImeInputElement],
+  );
 
   const handleImeKeyDown = useCallback(
     (e: ReactKeyboardEvent<HTMLInputElement>) => {
-      if (imeComposing) return;
+      if (imeComposingRef.current || e.nativeEvent.isComposing) return;
       if (e.key === "Enter") {
         e.preventDefault();
-        if (imeText.length > 0) {
-          handleImeSubmit();
-        } else {
-          sendTouchKey("Enter", "Enter");
-        }
-      } else if (e.key === "Backspace" && imeText.length === 0) {
+        sendTouchKey("Enter", "Enter");
+      } else if (e.key === "Backspace") {
         e.preventDefault();
         sendTouchKey("Backspace", "Backspace");
+      } else if (e.key === "Tab") {
+        e.preventDefault();
+        sendTouchKey("Tab", "Tab");
       } else if (e.key === "Escape") {
         e.preventDefault();
-        setImeOpen(false);
+        closeDirectKeyboard();
       }
     },
-    [handleImeSubmit, imeComposing, imeText.length, sendTouchKey],
+    [closeDirectKeyboard, sendTouchKey],
   );
 
   const handleToggleOrientation = useCallback(() => {
@@ -4591,9 +4767,10 @@ export function RemoteDesktopViewer({
             </div>
           )}
 
-          {/* Zero-misalignment virtual trackpad cursor indicator */}
-          {connectionState === "connected" && touchBarEnabled && touchInputMode === "trackpad" && !viewOnly && (
+          {/* Active drag-lock indicator only during long-press trackpad drag (no permanent reticle knob over the real host cursor) */}
+          {connectionState === "connected" && touchBarEnabled && touchInputMode === "trackpad" && isTrackpadDragging && !viewOnly && (
             <div
+              ref={dragRingRef}
               aria-hidden="true"
               data-testid="rd-virtual-cursor"
               className="pointer-events-none absolute z-20"
@@ -4604,15 +4781,13 @@ export function RemoteDesktopViewer({
               }}
             >
               <div
-                className="w-4 h-4 rounded-full flex items-center justify-center"
+                className="w-5 h-5 rounded-full flex items-center justify-center"
                 style={{
-                  border: `2px solid ${isTrackpadDragging ? "var(--aurora-accent)" : "#FFFFFF"}`,
-                  backgroundColor: isTrackpadDragging ? "var(--aurora-accent-soft)" : "rgba(0, 0, 0, 0.35)",
-                  boxShadow: "0 0 0 1px rgba(0, 0, 0, 0.65), 0 2px 8px rgba(0, 0, 0, 0.5)",
+                  border: "2px solid var(--aurora-accent)",
+                  backgroundColor: "var(--aurora-accent-soft)",
+                  boxShadow: "0 0 0 1px rgba(0, 0, 0, 0.55), 0 2px 10px rgba(0, 0, 0, 0.45)",
                 }}
-              >
-                <span className="w-1 h-1 rounded-full" style={{ backgroundColor: "#FFFFFF" }} />
-              </div>
+              />
             </div>
           )}
         </div>
@@ -4963,53 +5138,88 @@ export function RemoteDesktopViewer({
                 boxShadow: "0 -6px 28px rgba(0, 0, 0, 0.45)",
               }}
             >
-              {/* Native IME Chinese / UTF-8 Input Strip */}
-              {imeOpen && (
-                <div className="flex flex-col gap-1 pb-1 border-b" style={{ borderColor: "rgba(255,255,255,0.10)" }}>
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      ref={imeInputRef}
-                      type="text"
-                      value={imeText}
-                      data-testid="rd-ime-input"
-                      placeholder={copy.imePlaceholder}
-                      onChange={(e) => setImeText(e.target.value)}
-                      onCompositionStart={() => setImeComposing(true)}
-                      onCompositionEnd={() => setImeComposing(false)}
-                      onKeyDown={handleImeKeyDown}
-                      autoComplete="off"
-                      autoCorrect="off"
-                      className="flex-1 min-w-0 rounded-xl px-3 py-1.5 text-[16px] sm:text-[14px] outline-none"
-                      style={{
-                        backgroundColor: "rgba(255, 255, 255, 0.08)",
-                        border: "1px solid rgba(255, 255, 255, 0.16)",
-                        color: "#F5F5F7",
-                      }}
+              {/* Direct Real-Time Mobile Keyboard Bridge (always mounted for synchronous 1-tap iOS/Android focus; zero Send button needed) */}
+              <div
+                data-testid="rd-ime-strip"
+                onClick={() => {
+                  if (imeOpen) openDirectKeyboard();
+                }}
+                className={
+                  imeOpen
+                    ? "flex items-center gap-2 pb-1.5 border-b"
+                    : "sr-only"
+                }
+                style={imeOpen ? { borderColor: "rgba(255,255,255,0.10)" } : undefined}
+              >
+                {imeOpen && (
+                  <span
+                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0"
+                    style={{
+                      backgroundColor: "rgba(48, 209, 88, 0.14)",
+                      color: "#30D158",
+                      border: "1px solid rgba(48, 209, 88, 0.28)",
+                    }}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="w-1.5 h-1.5 rounded-full"
+                      style={{ backgroundColor: "#30D158" }}
                     />
-                    <button
-                      type="button"
-                      data-testid="rd-ime-send-btn"
-                      onClick={handleImeSubmit}
-                      className="aurora-btn aurora-btn-sm shrink-0"
+                    <span>{copy.imeLiveBadge}</span>
+                  </span>
+                )}
+                <div className="relative flex-1 min-w-0 flex items-center">
+                  <input
+                    ref={imeInputRef}
+                    type="text"
+                    defaultValue={IME_SENTINEL}
+                    data-testid="rd-ime-input"
+                    aria-label={copy.touchKeyboard}
+                    aria-hidden={!imeOpen}
+                    tabIndex={imeOpen ? 0 : -1}
+                    onChange={handleImeChange}
+                    onCompositionStart={handleImeCompositionStart}
+                    onCompositionEnd={handleImeCompositionEnd}
+                    onKeyDown={handleImeKeyDown}
+                    enterKeyHint="enter"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    className="w-full min-w-0 bg-transparent rounded-lg px-2 py-1 text-[16px] sm:text-[13.5px] outline-none"
+                    style={{
+                      color: imeComposing ? "#F5F5F7" : "transparent",
+                      caretColor: imeComposing ? "var(--aurora-accent)" : "transparent",
+                    }}
+                  />
+                  {imeOpen && !imeComposing && (
+                    <span
+                      data-testid="rd-ime-live-status"
+                      className="pointer-events-none absolute inset-0 flex items-center px-2 text-[12px] truncate"
+                      style={{ color: imeLiveEcho ? "#E5E5EA" : "#A1A1AA" }}
                     >
-                      <Icon name="send" size={12} />
-                      <span>{copy.imeSend}</span>
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={copy.collapseTouchBar}
-                      onClick={() => setImeOpen(false)}
-                      className="inline-flex items-center justify-center w-8 h-8 rounded-lg shrink-0 cursor-pointer"
-                      style={{ backgroundColor: "rgba(255,255,255,0.08)", color: "#E5E5EA" }}
-                    >
-                      <Icon name="close" size={14} />
-                    </button>
-                  </div>
-                  <div className="text-[10.5px] px-1" style={{ color: "#A1A1AA" }}>
-                    {copy.imeHint}
-                  </div>
+                      {imeLiveEcho
+                        ? `${copy.imeSentEchoPrefix}: ${imeLiveEcho}`
+                        : copy.imeLiveHint}
+                    </span>
+                  )}
                 </div>
-              )}
+                {imeOpen && (
+                  <button
+                    type="button"
+                    data-testid="rd-ime-close-btn"
+                    aria-label={copy.imeCloseAria}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      closeDirectKeyboard();
+                    }}
+                    className="inline-flex items-center justify-center w-7 h-7 rounded-lg shrink-0 cursor-pointer"
+                    style={{ backgroundColor: "rgba(255,255,255,0.08)", color: "#E5E5EA" }}
+                  >
+                    <Icon name="close" size={13} />
+                  </button>
+                )}
+              </div>
 
               {/* Quick combo letter keys shown whenever Ctrl / Cmd / Alt / Shift is latched */}
               {hasAnyLatch && (
@@ -5043,13 +5253,11 @@ export function RemoteDesktopViewer({
                   active={imeOpen}
                   testId="rd-touch-keyboard-btn"
                   onClick={() => {
-                    setImeOpen((v) => {
-                      const next = !v;
-                      if (next) {
-                        setTimeout(() => imeInputRef.current?.focus(), 20);
-                      }
-                      return next;
-                    });
+                    if (imeOpenRef.current) {
+                      closeDirectKeyboard();
+                    } else {
+                      openDirectKeyboard();
+                    }
                   }}
                 />
                 <TouchKeyButton

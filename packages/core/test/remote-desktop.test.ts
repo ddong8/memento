@@ -71,7 +71,9 @@ describe("remote-desktop core protocol", () => {
 
     expect(REMOTE_DESKTOP_QUALITY_PRESETS.hd.maxWidth).toBe(2560);
     expect(REMOTE_DESKTOP_QUALITY_PRESETS.hd.maxBitrateKbps).toBe(8000);
+    expect(REMOTE_DESKTOP_QUALITY_PRESETS.hd.maxFps).toBe(60);
     expect(REMOTE_DESKTOP_QUALITY_PRESETS.auto.maxWidth).toBe(2560);
+    expect(REMOTE_DESKTOP_QUALITY_PRESETS.auto.maxFps).toBe(60);
     expect(REMOTE_DESKTOP_QUALITY_PRESETS.auto.contentHint).toBe("detail");
     expect(REMOTE_DESKTOP_QUALITY_PRESETS.ultra.maxWidth).toBe(3840);
     expect(REMOTE_DESKTOP_QUALITY_PRESETS.ultra.maxBitrateKbps).toBe(20000);

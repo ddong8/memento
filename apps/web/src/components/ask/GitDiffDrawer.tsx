@@ -312,6 +312,28 @@ export function GitDiffDrawer({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
+              {deviceId && deviceId !== "auto" && deviceId !== "ask_only" && (
+                <Btn
+                  variant="glass"
+                  size="sm"
+                  icon="devices"
+                  data-testid="git-open-remote-desktop-btn"
+                  onClick={() => {
+                    const href = `/devices/${encodeURIComponent(deviceId)}/remote${
+                      deviceName ? `?name=${encodeURIComponent(deviceName)}` : ""
+                    }`;
+                    onClose();
+                    if (typeof window.__memento_navigate === "function") {
+                      window.__memento_navigate(href);
+                    } else if (typeof window !== "undefined") {
+                      window.location.assign(new URL(href, window.location.origin).toString());
+                    }
+                  }}
+                  aria-label={isZh ? "打开远程桌面" : "Open Remote Desktop"}
+                  title={isZh ? "打开远程桌面" : "Open Remote Desktop"}
+                  style={{ width: 32, padding: 0 }}
+                />
+              )}
               <Btn variant="glass" size="sm" icon="refresh" onClick={() => void data.fetchDiff(baseRef, targetRef)} disabled={data.loading} aria-label={gd.refreshAria} style={{ width: 32, padding: 0 }} />
               <Btn variant="glass" size="sm" icon="close" onClick={onClose} aria-label={gd.closeAria} style={{ width: 32, padding: 0 }} />
             </div>

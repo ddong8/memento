@@ -80,9 +80,17 @@ export const MACOS_INPUT_JXA_SCRIPT = `
         try {
           const cur = $.NSCursor[specs[i][1]];
           const img = cur ? cur.image : null;
-          const tiff = img ? img.TIFFRepresentation : null;
-          if (tiff) {
-            cursorCache.push({ shape: specs[i][0], tiff: tiff });
+          if (cur && img) {
+            const hs = cur.hotSpot;
+            const sz = img.size;
+            cursorCache.push({
+              shape: specs[i][0],
+              cur: cur,
+              hx: Math.round((Number(hs.x) || 0) * 10),
+              hy: Math.round((Number(hs.y) || 0) * 10),
+              w: Math.round((Number(sz.width) || 0) * 10),
+              h: Math.round((Number(sz.height) || 0) * 10)
+            });
           }
         } catch (_curErr) {}
       }
@@ -99,12 +107,22 @@ export const MACOS_INPUT_JXA_SCRIPT = `
       if (!cache || cache.length === 0) return "default";
       const cur = $.NSCursor.currentSystemCursor;
       if (!cur) return "default";
+      // Fast O(1) NSCursor equality check first — avoids expensive TIFF bitmap encoding on the mouse worker thread
+      for (let i = 0; i < cache.length; i++) {
+        if (cur.isEqual(cache[i].cur)) {
+          return cache[i].shape;
+        }
+      }
       const img = cur.image;
       if (!img) return "default";
-      const tiff = img.TIFFRepresentation;
-      if (!tiff) return "default";
+      const hs = cur.hotSpot;
+      const sz = img.size;
+      const hx = Math.round((Number(hs.x) || 0) * 10);
+      const hy = Math.round((Number(hs.y) || 0) * 10);
+      const w = Math.round((Number(sz.width) || 0) * 10);
+      const h = Math.round((Number(sz.height) || 0) * 10);
       for (let i = 0; i < cache.length; i++) {
-        if (tiff.isEqualToData(cache[i].tiff)) {
+        if (cache[i].hx === hx && cache[i].hy === hy && cache[i].w === w && cache[i].h === h) {
           return cache[i].shape;
         }
       }
@@ -326,6 +344,7 @@ export const MACOS_INPUT_JXA_SCRIPT = `
     }
     pending.appendData(chunk);
 
+    const batch = [];
     while (true) {
       const totalLen = Number(pending.length);
       if (totalLen === 0) break;
@@ -357,11 +376,26 @@ export const MACOS_INPUT_JXA_SCRIPT = `
           break;
         }
         if (cmd && typeof cmd.t === "string") {
-          handleCommand(cmd);
+          batch.push(cmd);
         }
       } catch (_parseErr) {
         // Ignore malformed command line without terminating worker
       }
+    }
+
+    // Coalesce consecutive queued mouse moves and duplicate cursor polls inside the same read chunk
+    // so brief host CPU spikes never cause trailing/rubber-banding cursor lag.
+    let sawCursorInBatch = false;
+    for (let i = 0; i < batch.length; i++) {
+      const cmd = batch[i];
+      if (cmd.t === "move" && i + 1 < batch.length && batch[i + 1].t === "move") {
+        continue;
+      }
+      if (cmd.t === "cursor") {
+        if (sawCursorInBatch) continue;
+        sawCursorInBatch = true;
+      }
+      handleCommand(cmd);
     }
   }
 })();
@@ -926,6 +960,18 @@ export class RemoteDesktopInputInjector {
   }
 
   /**
+   * Pre-warms the persistent OS input worker (osascript / powershell / xdotool) when an
+   * interactive session connects so the very first mouse movement has zero cold-start lag.
+   */
+  warmup(): Promise<boolean> {
+    if (this.disposed || this.viewOnly) return Promise.resolve(false);
+    if (this.platform === "darwin" || this.platform === "win32" || (this.platform === "linux" && this.getLinuxTool() === "xdotool")) {
+      return this.ensurePersistentWorker();
+    }
+    return Promise.resolve(false);
+  }
+
+  /**
    * Requests the current OS cursor shape from an already-running persistent worker.
    * Never spawns a subprocess when idle; the worker replies asynchronously via `CURSOR:<shape>`.
    */
@@ -1176,6 +1222,11 @@ export class RemoteDesktopInputInjector {
   private async dispatchMove(x: number, y: number): Promise<void> {
     this.lastMousePos = { x, y };
     if (this.platform === "darwin" || this.platform === "win32") {
+      // Fast zero-hop synchronous pipe write once persistent worker is warm
+      if (this.ready && this.child && !this.child.killed) {
+        this.writeRawLineToActiveChild(JSON.stringify({ t: "move", x, y }));
+        return;
+      }
       await this.sendJsonWorkerCommand({ t: "move", x, y });
       return;
     }

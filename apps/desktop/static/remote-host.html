@@ -34,7 +34,7 @@
       id: "hd",
       maxWidth: 2560,
       maxHeight: 1600,
-      maxFps: 30,
+      maxFps: 60,
       maxBitrateKbps: 8000,
       minBitrateKbps: 2500,
       startBitrateKbps: 5000,
@@ -54,7 +54,7 @@
       id: "auto",
       maxWidth: 2560,
       maxHeight: 1600,
-      maxFps: 45,
+      maxFps: 60,
       maxBitrateKbps: 12000,
       minBitrateKbps: 2500,
       startBitrateKbps: 5000,
@@ -141,6 +141,7 @@
       minBitrateKbps: preset.minBitrateKbps,
       startBitrateKbps: preset.startBitrateKbps,
       contentHint: preset.contentHint,
+      degradationPreference: state.cpuStressed ? "balanced" : "maintain-resolution",
     };
   }
 
@@ -430,6 +431,7 @@
     if (!sender || typeof sender.getParameters !== "function" || typeof sender.setParameters !== "function") return;
     const maxBitrateBps = Math.max(250_000, Math.round(params.maxBitrateKbps * 1000));
     const maxFramerate = Math.max(5, Math.min(60, Math.round(params.maxFps)));
+    const degPref = params.degradationPreference || "maintain-resolution";
 
     try {
       const rtpParams = sender.getParameters() || {};
@@ -441,7 +443,7 @@
       rtpParams.encodings[0].maxFramerate = maxFramerate;
       rtpParams.encodings[0].priority = "high";
       rtpParams.encodings[0].networkPriority = "high";
-      rtpParams.degradationPreference = "maintain-resolution";
+      rtpParams.degradationPreference = degPref;
       await sender.setParameters(rtpParams);
       return;
     } catch (_) {
@@ -456,7 +458,7 @@
       midParams.encodings[0].scaleResolutionDownBy = 1.0;
       midParams.encodings[0].maxBitrate = maxBitrateBps;
       midParams.encodings[0].maxFramerate = maxFramerate;
-      midParams.degradationPreference = "maintain-resolution";
+      midParams.degradationPreference = degPref;
       await sender.setParameters(midParams);
       return;
     } catch (_) {
@@ -812,6 +814,17 @@
         const bytesSent = typeof outboundVideo.bytesSent === "number" ? outboundVideo.bytesSent : 0;
         const packetsSent = typeof outboundVideo.packetsSent === "number" ? outboundVideo.packetsSent : 0;
         const framesEncoded = typeof outboundVideo.framesEncoded === "number" ? outboundVideo.framesEncoded : 0;
+        const totalEncodeTime = typeof outboundVideo.totalEncodeTime === "number" ? outboundVideo.totalEncodeTime : 0;
+        const qualityLimitReason =
+          typeof outboundVideo.qualityLimitationReason === "string"
+            ? outboundVideo.qualityLimitationReason.toLowerCase()
+            : "none";
+        const deltaFrames = session.prevStatsAt > 0 ? Math.max(0, framesEncoded - session.prevFramesEncoded) : 0;
+        const deltaEncodeSec =
+          session.prevStatsAt > 0 && totalEncodeTime >= (session.prevTotalEncodeTime || 0)
+            ? totalEncodeTime - (session.prevTotalEncodeTime || 0)
+            : 0;
+        const avgEncodeMs = deltaFrames > 0 ? (deltaEncodeSec / deltaFrames) * 1000 : 0;
         const packetsLost =
           remoteInboundVideo && typeof remoteInboundVideo.packetsLost === "number"
             ? remoteInboundVideo.packetsLost
@@ -859,8 +872,21 @@
         session.prevStatsAt = now;
         session.prevBytesSent = bytesSent;
         session.prevFramesEncoded = framesEncoded;
+        session.prevTotalEncodeTime = totalEncodeTime;
         session.prevPacketsSent = packetsSent;
         session.prevPacketsLost = packetsLost;
+
+        // Protect interactive cursor smoothness if software VP9/AV1 CPU encoding exceeds 22ms/frame
+        let cpuPrefChanged = false;
+        const prevCpuStressed = Boolean(session.cpuStressed);
+        if (qualityLimitReason === "cpu" || avgEncodeMs > 22) {
+          session.cpuStressed = true;
+        } else if (prevCpuStressed && qualityLimitReason !== "cpu" && (deltaFrames === 0 || avgEncodeMs < 14)) {
+          session.cpuStressed = false;
+        }
+        if (Boolean(session.cpuStressed) !== prevCpuStressed) {
+          cpuPrefChanged = true;
+        }
 
         let codecName;
         if (outboundVideo.codecId) {
@@ -881,14 +907,17 @@
           }
 
           if (
-            nextBitrate !== session.autoBitrateKbps &&
-            (Math.abs(nextBitrate - session.autoBitrateKbps) >= 150 ||
-              nextBitrate === AUTO_MIN_BITRATE_KBPS ||
-              nextBitrate === AUTO_MAX_BITRATE_KBPS)
+            cpuPrefChanged ||
+            (nextBitrate !== session.autoBitrateKbps &&
+              (Math.abs(nextBitrate - session.autoBitrateKbps) >= 150 ||
+                nextBitrate === AUTO_MIN_BITRATE_KBPS ||
+                nextBitrate === AUTO_MAX_BITRATE_KBPS))
           ) {
             session.autoBitrateKbps = nextBitrate;
             await applyVideoSenderParameters(session.videoSender, session.videoTrack, resolveQualityParams(session));
           }
+        } else if (cpuPrefChanged) {
+          await applyVideoSenderParameters(session.videoSender, session.videoTrack, resolveQualityParams(session));
         }
 
         sendHostChannelMessage(session, {

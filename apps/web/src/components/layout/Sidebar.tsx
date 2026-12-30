@@ -251,7 +251,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
       void api.getTodos().catch((err) => { logWebDiagIfUnexpected("Sidebar:handleItemHover:L255", err); });
     } else if (targetHref === "/projects") {
       void api.listProjects().catch((err) => { logWebDiagIfUnexpected("Sidebar:handleItemHover:L257", err); });
-    } else if (targetHref === "/app") {
+    } else if (targetHref === "/app" || targetHref === "/devices") {
       void api.getDevices().catch((err) => { logWebDiagIfUnexpected("Sidebar:handleItemHover:L259", err); });
     }
   };
@@ -322,6 +322,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
   const isProjectsActive = effectivePath === "/projects" || effectivePath.startsWith("/projects/");
   const isInboxActive = effectivePath === "/inbox" || effectivePath.startsWith("/inbox/");
   const isPlansActive = effectivePath === "/plans" || effectivePath.startsWith("/plans/");
+  const isDevicesActive = effectivePath === "/devices" || effectivePath.startsWith("/devices/");
   const isPluginsActive = effectivePath === "/plugins" || effectivePath.startsWith("/plugins/");
 
   return (
@@ -548,6 +549,16 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
             label="协作任务"
             icon="layers"
             active={isPlansActive}
+            collapsed={collapsed}
+            onNavigate={handleItemClick}
+            onHover={handleItemHover}
+          />
+          <NavRow
+            href="/devices"
+            label={locale.startsWith("zh") ? "远程桌面" : "Remote Desktop"}
+            icon="devices"
+            active={isDevicesActive}
+            badge={onlineCount > 0 ? String(onlineCount) : undefined}
             collapsed={collapsed}
             onNavigate={handleItemClick}
             onHover={handleItemHover}

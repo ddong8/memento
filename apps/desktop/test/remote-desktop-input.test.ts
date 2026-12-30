@@ -868,6 +868,22 @@ describe("RemoteDesktopInputInjector", () => {
     expect(MACOS_INPUT_JXA_SCRIPT).toContain("closedHandCursor");
     expect(MACOS_INPUT_JXA_SCRIPT).toContain("crosshairCursor");
     expect(MACOS_INPUT_JXA_SCRIPT).toContain("operationNotAllowedCursor");
+    // Fast O(1) cursor matching must NEVER invoke slow TIFF bitmap encoding on the single-threaded mouse worker
+    expect(MACOS_INPUT_JXA_SCRIPT).not.toContain("TIFFRepresentation");
+    expect(MACOS_INPUT_JXA_SCRIPT).toContain("cur.isEqual");
+    // Consecutive queued mouse moves in the same stdin read chunk are coalesced
+    expect(MACOS_INPUT_JXA_SCRIPT).toContain('batch[i + 1].t === "move"');
+
+    // warmup() pre-spawns the persistent worker before the first mouse move arrives
+    const warmFake = createFakeSpawn();
+    const warmInj = new RemoteDesktopInputInjector({
+      platform: "darwin",
+      getDisplay: () => display,
+      spawnFn: warmFake.spawnFn,
+    });
+    expect(await warmInj.warmup()).toBe(true);
+    expect(warmFake.mock).toHaveBeenCalledTimes(1);
+    warmInj.dispose();
 
     const shapes: string[] = [];
     const fake = createFakeSpawn();

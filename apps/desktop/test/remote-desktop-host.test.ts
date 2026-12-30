@@ -2736,7 +2736,7 @@ describe("RemoteDesktopHostManager", () => {
       minHeight: 720,
       maxWidth: 2474,
       maxHeight: 1600,
-      maxFrameRate: 30,
+      maxFrameRate: 60,
     });
     // contentHint="detail" MUST be set BEFORE pc.addTrack()
     expect(addTrackContentHints).toEqual(["detail"]);
@@ -2781,7 +2781,7 @@ describe("RemoteDesktopHostManager", () => {
       minHeight: 720,
       maxWidth: 2560,
       maxHeight: 1440,
-      maxFrameRate: 30,
+      maxFrameRate: 60,
     });
 
     onCmdCb!({

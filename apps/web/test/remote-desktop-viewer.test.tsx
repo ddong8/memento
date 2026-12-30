@@ -769,25 +769,56 @@ describe("RemoteDesktopViewer", () => {
     expect(fake!.shortcuts).toContainEqual(["Control", "c"]);
     expect(ctrlBtn.getAttribute("aria-pressed")).toBe("false");
 
-    // Open IME keyboard input, type Chinese text, send -> sendText("你好世界")
+    // Open real-time direct keyboard (zero Send button): typing Chinese / English streams immediately to host
     const kbBtn = container.querySelector('[data-testid="rd-touch-keyboard-btn"]') as HTMLButtonElement;
     await act(async () => {
       kbBtn.click();
     });
     const imeInput = container.querySelector('[data-testid="rd-ime-input"]') as HTMLInputElement;
     expect(imeInput).toBeTruthy();
+    expect(container.querySelector('[data-testid="rd-ime-send-btn"]')).toBeNull();
+    expect(document.activeElement).toBe(imeInput);
+
+    // 1) Chinese Pinyin composition: intermediate pinyin letters are NOT sent; candidate commit streams instantly on compositionend
+    await act(async () => {
+      imeInput.dispatchEvent(new Event("compositionstart", { bubbles: true }));
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+      setter?.call(imeInput, "\u200Bnihao");
+      imeInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(fake!.texts).toEqual([]);
 
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
-      setter?.call(imeInput, "你好世界");
+      setter?.call(imeInput, "\u200B你好世界");
+      const compEnd = new Event("compositionend", { bubbles: true });
+      Object.defineProperty(compEnd, "data", { value: "你好世界" });
+      imeInput.dispatchEvent(compEnd);
+      // Trailing duplicate input event emitted by some Android keyboards must be ignored
       imeInput.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    const sendBtn = container.querySelector('[data-testid="rd-ime-send-btn"]') as HTMLButtonElement;
-    await act(async () => {
-      sendBtn.click();
-    });
-
     expect(fake!.texts).toEqual(["你好世界"]);
+    expect(imeInput.value).toBe("\u200B");
+
+    // 2) Direct English typing streams character-by-character immediately with zero Send tap
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+      setter?.call(imeInput, "\u200Ba");
+      imeInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(fake!.texts).toEqual(["你好世界", "a"]);
+    expect(imeInput.value).toBe("\u200B");
+
+    // 3) Mobile soft-keyboard Backspace deleting sentinel immediately sends Backspace keystroke and restores sentinel
+    fake!.sentInputs.length = 0;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+      setter?.call(imeInput, "");
+      imeInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(fake!.sentInputs).toContainEqual({ type: "key_down", code: "Backspace", key: "Backspace" });
+    expect(fake!.sentInputs).toContainEqual({ type: "key_up", code: "Backspace", key: "Backspace" });
+    expect(imeInput.value).toBe("\u200B");
   });
 });
 
@@ -2357,6 +2388,7 @@ describe("RemoteDesktopClient V4 Clarity Engine: VP9/AV1 Codec Ranking, SDP Bitr
     const codecPreferenceCalls: Array<Array<{ mimeType: string }>> = [];
     const remoteDescriptionSdps: string[] = [];
     const createOfferOptions: Array<RTCOfferOptions | undefined> = [];
+    const videoReceivers: Array<{ playoutDelayHint?: number; jitterBufferTarget?: number }> = [];
     let rejectedOnce = false;
 
     const fakeDc = {
@@ -2392,11 +2424,19 @@ describe("RemoteDesktopClient V4 Clarity Engine: VP9/AV1 Codec Ranking, SDP Bitr
       public onicecandidate: ((ev: unknown) => void) | null = null;
       public oniceconnectionstatechange: (() => void) | null = null;
       public onconnectionstatechange: (() => void) | null = null;
-      public addTransceiver = vi.fn(() => ({
-        setCodecPreferences: vi.fn((ordered: Array<{ mimeType: string }>) => {
-          codecPreferenceCalls.push(ordered);
-        }),
-      }));
+      public addTransceiver = vi.fn((kind: string) => {
+        const receiver: { playoutDelayHint?: number; jitterBufferTarget?: number } = {
+          playoutDelayHint: 0.2,
+          jitterBufferTarget: 120,
+        };
+        if (kind === "video") videoReceivers.push(receiver);
+        return {
+          receiver,
+          setCodecPreferences: vi.fn((ordered: Array<{ mimeType: string }>) => {
+            codecPreferenceCalls.push(ordered);
+          }),
+        };
+      });
       public createDataChannel = vi.fn(() => fakeDc);
       public createOffer = vi.fn(async (offerOpts?: RTCOfferOptions) => {
         createOfferOptions.push(offerOpts);
@@ -2464,7 +2504,7 @@ describe("RemoteDesktopClient V4 Clarity Engine: VP9/AV1 Codec Ranking, SDP Bitr
       });
     });
 
-    return { dcMessages, offerPayloads, codecPreferenceCalls, remoteDescriptionSdps, createOfferOptions };
+    return { dcMessages, fakeDc, videoReceivers, offerPayloads, codecPreferenceCalls, remoteDescriptionSdps, createOfferOptions };
   }
 
   it("defaults to sharp mode (VP9 -> AV1 -> H.264), injects SDP bitrate hints, sends codec_preference, and switches to compat in-place with zero reconnect flicker", async () => {
@@ -2483,7 +2523,24 @@ describe("RemoteDesktopClient V4 Clarity Engine: VP9/AV1 Codec Ranking, SDP Bitr
     expect(client.getCodecPreference()).toBe("sharp");
     expect(client.getState()).toBe("connected");
 
-    // 1) Initial codec ranking prefers VP9 -> AV1 -> H.264 -> VP8 -> others
+    // 1) Initial codec ranking prefers VP9 -> AV1 -> H.264 -> VP8 -> others, and low-latency video receiver hints are applied
+    expect(env.videoReceivers[0]?.playoutDelayHint).toBe(0);
+    expect(env.videoReceivers[0]?.jitterBufferTarget).toBe(0);
+    // DataChannel backpressure skips stale mouse_move frames when bufferedAmount > 8192
+    env.dcMessages.length = 0;
+    env.fakeDc.bufferedAmount = 16384;
+    client.sendInput({ type: "mouse_move", x: 0.123456, y: 0.654321 });
+    expect(env.dcMessages).toHaveLength(0);
+    env.fakeDc.bufferedAmount = 0;
+    client.sendInput({ type: "mouse_move", x: 0.123456, y: 0.654321 });
+    // Flushing via a click immediately emits the coalesced, 4-decimal-rounded mouse_move before mouse_down
+    client.sendInput({ type: "mouse_down", x: 0.123456, y: 0.654321, button: "left" });
+    expect(env.dcMessages.map((m) => JSON.parse(m))).toContainEqual({
+      type: "mouse_move",
+      x: 0.1235,
+      y: 0.6543,
+      displayId: "d1",
+    });
     expect(env.codecPreferenceCalls).toHaveLength(1);
     expect(env.codecPreferenceCalls[0]!.map((c) => c.mimeType)).toEqual([
       "video/VP9",
@@ -2894,9 +2951,12 @@ describe("RemoteDesktopViewer Mobile Touchscreen Polish (Portrait 1:1 Trackpad, 
     return { fake: fake!, stage, video };
   }
 
-  it("normalizes portrait trackpad X/Y speed against painted video sub-rect (1:1 physical feel) and releases stuck drag on touchcancel", async () => {
+  it("normalizes portrait trackpad X/Y speed against painted video sub-rect (1:1 physical feel), hides reticle when idle, and releases stuck drag on touchcancel", async () => {
     vi.useFakeTimers();
     const { fake, stage } = await mountMobileViewer();
+
+    // No permanent circular knob/reticle sits on top of the controlled screen when idle
+    expect(container.querySelector('[data-testid="rd-virtual-cursor"]')).toBeNull();
 
     // 390x844 portrait container showing 16:9 video -> painted sub-rect is 390 x 219.375
     // Drag +10px right and +10px down -> visual displacement deltaX * 390 should equal deltaY * 219.375!
@@ -2905,6 +2965,7 @@ describe("RemoteDesktopViewer Mobile Touchscreen Polish (Portrait 1:1 Trackpad, 
       dispatchTouch(stage, "touchmove", [{ clientX: 152, clientY: 402 }]);
       dispatchTouch(stage, "touchend", []);
     });
+    expect(container.querySelector('[data-testid="rd-virtual-cursor"]')).toBeNull();
 
     const move = fake.sentInputs.find((m) => m.type === "mouse_move");
     expect(move).toBeTruthy();
@@ -2914,18 +2975,20 @@ describe("RemoteDesktopViewer Mobile Touchscreen Polish (Portrait 1:1 Trackpad, 
       expect(dxNorm * 390).toBeCloseTo(dyNorm * (390 * (1080 / 1920)), 3);
     }
 
-    // Long-press drag in trackpad mode -> touchcancel MUST emit mouse_up so button never sticks
+    // Long-press drag in trackpad mode shows active drag ring and touchcancel MUST emit mouse_up & hide ring
     fake.sentInputs.length = 0;
     await act(async () => {
       dispatchTouch(stage, "touchstart", [{ clientX: 180, clientY: 400 }]);
       vi.advanceTimersByTime(400);
     });
     expect(fake.sentInputs.some((m) => m.type === "mouse_down" && m.button === "left")).toBe(true);
+    expect(container.querySelector('[data-testid="rd-virtual-cursor"]')).toBeTruthy();
 
     await act(async () => {
       dispatchTouch(stage, "touchcancel", []);
     });
     expect(fake.sentInputs.some((m) => m.type === "mouse_up" && m.button === "left")).toBe(true);
+    expect(container.querySelector('[data-testid="rd-virtual-cursor"]')).toBeNull();
   });
 
   it("supports direct-touch long-press right-click with ripple, exact start-point drag, and 2-finger midpoint right-click", async () => {

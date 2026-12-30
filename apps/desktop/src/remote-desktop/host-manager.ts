@@ -67,7 +67,7 @@ const DEFAULT_OFFER_TIMEOUT_MS = 18_000;
 const REGISTER_RETRY_DELAYS_MS = [2_000, 5_000, 10_000] as const;
 const DISPLAY_REFRESH_DEBOUNCE_MS = 300;
 const DEFAULT_CLIPBOARD_POLL_INTERVAL_MS = 900;
-const DEFAULT_CURSOR_POLL_INTERVAL_MS = 250;
+const DEFAULT_CURSOR_POLL_INTERVAL_MS = 400;
 const MAX_CONCURRENT_FILE_TRANSFERS = 2;
 const MAX_CONCURRENT_FS_DOWNLOADS = 2;
 const FS_DOWNLOAD_CHUNK_YIELD_MS = 4;
@@ -89,6 +89,7 @@ export interface RemoteDesktopInputInjectorLike {
   releaseAllKeys(): unknown;
   lockScreen(): unknown;
   dispose(): unknown;
+  warmup?: () => unknown;
   requestCursorShape?: () => boolean;
 }
 
@@ -836,6 +837,11 @@ export class RemoteDesktopHostManager {
     });
     inputInjector.setViewOnly(viewOnly);
     inputInjector.setActiveDisplay(activeDisplay);
+    if (!viewOnly && typeof inputInjector.warmup === "function") {
+      void Promise.resolve(inputInjector.warmup()).catch((err) => {
+        logDesktopDiagIfUnexpected("remote_desktop.input_warmup", err);
+      });
+    }
 
     const session: ActiveRemoteDesktopSession = {
       sessionId,

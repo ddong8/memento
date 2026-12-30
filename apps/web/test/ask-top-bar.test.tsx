@@ -208,4 +208,61 @@ describe("AskTopBar button placement", () => {
     expect(css).toContain("max(calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 10px), 148px)");
     expect(css).toContain('html[data-client="desktop"][data-os="windows"] [data-window-controls-top]');
   });
+
+  it("exposes an always-visible Remote Desktop button & quick-connect popover in the workspace top bar", async () => {
+    const navigated: string[] = [];
+    (window as unknown as { __memento_navigate?: (href: string) => void }).__memento_navigate = (href) => {
+      navigated.push(href);
+    };
+
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(
+        <I18nProvider>
+          <AskTopBar
+            conversationCount={3}
+            turnCount={1}
+            activeConversationId="conv-rd"
+            title="远程操控"
+            agent={{ id: "claude_code", name: "Claude Code", brandId: "claude_code" }}
+            agentColor="#D97757"
+            executionMode="claude"
+            selectedDevice="mac-mini"
+            quotasData={null}
+            selecting={false}
+            onOpenHistory={vi.fn()}
+            onOpenQuota={vi.fn()}
+            onNewChat={vi.fn()}
+            onToggleSelectTurns={vi.fn()}
+            onExportMarkdown={vi.fn()}
+            onShare={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    // Always directly visible in top bar (never hidden behind askbar-show-520 on phones)
+    const rdWrap = host.querySelector('[data-ask-remote-desktop-wrap="true"]');
+    expect(rdWrap).not.toBeNull();
+    expect(rdWrap?.className).not.toContain("askbar-show-520");
+
+    const rdBtn = host.querySelector('[data-testid="ask-remote-desktop-btn"]') as HTMLButtonElement | null;
+    expect(rdBtn).not.toBeNull();
+    expect(rdBtn?.textContent).toContain("远程桌面");
+
+    await act(async () => {
+      rdBtn?.click();
+    });
+    const popover = host.querySelector('[data-testid="ask-remote-desktop-popover"]');
+    expect(popover).not.toBeNull();
+
+    const manageAllBtn = host.querySelector('[data-testid="ask-rd-manage-all"]') as HTMLButtonElement | null;
+    expect(manageAllBtn).not.toBeNull();
+    await act(async () => {
+      manageAllBtn?.click();
+    });
+    expect(navigated).toEqual(["/devices"]);
+
+    delete (window as unknown as { __memento_navigate?: (href: string) => void }).__memento_navigate;
+  });
 });

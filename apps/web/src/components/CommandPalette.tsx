@@ -88,7 +88,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
   const pathname = usePathname();
   const router = useRouter();
   const { t, locale } = useI18n();
-  const { selectedDeviceId } = useDevice();
+  const { devices, selectedDeviceId } = useDevice();
   const { theme, skin, setSkin, toggleTheme } = useTheme();
   const isZh = locale === "zh-CN";
 
@@ -207,6 +207,31 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
         run: () => {
           closePalette();
           window.dispatchEvent(new CustomEvent("memento:open-quota"));
+        },
+      },
+      {
+        id: "action_remote_desktop",
+        category: "action",
+        title: isZh ? "打开远程桌面" : "Open Remote Desktop",
+        subtitle: isZh ? "一键远程控制在线 Mac / Windows / Linux 设备" : "Remotely control your online Mac, Windows, or Linux devices",
+        icon: "devices",
+        badge: isZh ? "远控" : "Remote",
+        keywords: ["remote", "desktop", "rd", "rustdesk", "screen", "control", "远程", "桌面", "远控", "屏幕", "控制"],
+        run: () => {
+          const onlineDevices = (Array.isArray(devices) ? devices : []).filter((d) => Boolean(d.online));
+          const preferred =
+            (selectedDeviceId
+              ? onlineDevices.find((d) => d.device_id === selectedDeviceId || d.id === selectedDeviceId)
+              : null) ?? (onlineDevices.length === 1 ? onlineDevices[0] : null);
+          closePalette();
+          if (preferred) {
+            const targetId = preferred.device_id || preferred.id;
+            router.push(
+              `/devices/${encodeURIComponent(targetId)}/remote?name=${encodeURIComponent(preferred.name || targetId)}`,
+            );
+          } else {
+            router.push("/devices");
+          }
         },
       },
       {
@@ -438,7 +463,7 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
         run: () => go("/profile"),
       },
     ];
-  }, [isZh, theme, skin, setSkin, toggleTheme, go, closePalette, pathname, router]);
+  }, [isZh, theme, skin, setSkin, toggleTheme, go, closePalette, pathname, router, devices, selectedDeviceId]);
 
   /* ── Filter actions & jump items based on query ───────────────────────── */
   const cleanQ = query.trim().toLowerCase();

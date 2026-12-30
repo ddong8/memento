@@ -804,6 +804,24 @@ function rankVideoCodec(mimeType: string, codecPreference: RemoteDesktopCodecPre
   return 4;
 }
 
+function applyLowLatencyVideoReceiver(receiver: RTCRtpReceiver | undefined | null): void {
+  if (!receiver) return;
+  const r = receiver as RTCRtpReceiver & {
+    playoutDelayHint?: number;
+    jitterBufferTarget?: number | null;
+  };
+  try {
+    r.playoutDelayHint = 0;
+  } catch {
+    // Ignore runtimes that disallow playoutDelayHint
+  }
+  try {
+    r.jitterBufferTarget = 0;
+  } catch {
+    // Ignore runtimes that disallow jitterBufferTarget
+  }
+}
+
 function preferVideoCodec(
   transceiver: RTCRtpTransceiver,
   codecPreference: RemoteDesktopCodecPreference,
@@ -915,8 +933,20 @@ export class RemoteDesktopClient {
     this.callbacks = options.callbacks ?? {};
 
     this.mouseCoalescer = createMouseMoveCoalescer((msg) => {
-      this.transmitRaw(msg, false);
-    }, 16);
+      // Skip intermediate mouse_move frames when the DataChannel send buffer is congested
+      // (e.g. during a concurrent file or clipboard image transfer); clicks/wheels always flush cleanly.
+      if (this.dc && typeof this.dc.bufferedAmount === "number" && this.dc.bufferedAmount > 8192) {
+        return;
+      }
+      this.transmitRaw(
+        {
+          ...msg,
+          x: Math.round(msg.x * 10000) / 10000,
+          y: Math.round(msg.y * 10000) / 10000,
+        },
+        false,
+      );
+    }, 8);
   }
 
   public getState(): RemoteDesktopConnectionState {
@@ -1338,6 +1368,7 @@ export class RemoteDesktopClient {
 
       const videoTransceiver = pc.addTransceiver("video", { direction: "recvonly" });
       this.videoTransceiver = videoTransceiver;
+      applyLowLatencyVideoReceiver(videoTransceiver.receiver);
       pc.addTransceiver("audio", { direction: "recvonly" });
       preferVideoCodec(videoTransceiver, this.codecPreference);
 
@@ -1349,6 +1380,9 @@ export class RemoteDesktopClient {
 
       this.mediaStream = typeof MediaStream !== "undefined" ? new MediaStream() : null;
       pc.ontrack = (event) => {
+        if (event.track?.kind === "video") {
+          applyLowLatencyVideoReceiver(event.receiver);
+        }
         if (event.streams && event.streams[0]) {
           this.mediaStream = event.streams[0];
           this.callbacks.onStream?.(event.streams[0]);

@@ -38,6 +38,7 @@ describe("web view props", () => {
     expect(typeof MEMENTO_WEBVIEW_STATIC_PROPS.decelerationRate).toBe("number");
     expect(typeof MEMENTO_WEBVIEW_STATIC_PROPS.textZoom).toBe("number");
     expect(MEMENTO_WEBVIEW_STATIC_PROPS.startInLoadingState).toBe(true);
+    expect(MEMENTO_WEBVIEW_STATIC_PROPS.mediaPlaybackRequiresUserAction).toBe(false);
     expect(MEMENTO_WEBVIEW_STATIC_PROPS.mediaCapturePermissionGrantType).toBe("prompt");
   });
 

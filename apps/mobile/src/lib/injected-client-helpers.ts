@@ -140,17 +140,21 @@ const THEME_AND_OVERLAY_BRIDGE = `
   postTheme();
   let lastOverlayActive = false;
   let lastOverlayBg = "";
+  let lastOverlayImmersive = false;
   const syncOverlay = () => {
     const root = document.documentElement;
     const val = (root.getAttribute("data-overlay") || "").trim().toLowerCase();
     const active = val === "1" || val === "true" || val === "dim" || val === "dark";
     const rawBg = active ? (root.getAttribute("data-overlay-bg") || "").trim() : "";
-    if (active === lastOverlayActive && rawBg === lastOverlayBg) return;
+    const rawImmersive = active ? (root.getAttribute("data-overlay-immersive") || "").trim().toLowerCase() : "";
+    const immersive = rawImmersive === "1" || rawImmersive === "true";
+    if (active === lastOverlayActive && rawBg === lastOverlayBg && immersive === lastOverlayImmersive) return;
     lastOverlayActive = active;
     lastOverlayBg = rawBg;
+    lastOverlayImmersive = immersive;
     const bg = rawBg || undefined;
     if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
-      window.ReactNativeWebView.postMessage(JSON.stringify({ type: "overlay", active, dark: active ? true : undefined, bg }));
+      window.ReactNativeWebView.postMessage(JSON.stringify({ type: "overlay", active, dark: active ? true : undefined, bg, immersive }));
     }
   };
   syncOverlay();
@@ -159,7 +163,7 @@ const THEME_AND_OVERLAY_BRIDGE = `
   }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-skin", "data-glass", "data-route-surface"] });
   new MutationObserver(() => {
     syncOverlay();
-  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-overlay", "data-overlay-bg"] });
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-overlay", "data-overlay-bg", "data-overlay-immersive"] });
 `;
 
 const HAPTIC_AND_SHARE_BRIDGE = `
@@ -168,6 +172,15 @@ const HAPTIC_AND_SHARE_BRIDGE = `
     try {
       if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
         window.ReactNativeWebView.postMessage(JSON.stringify({ type: "haptic", style: style || "light" }));
+      }
+    } catch (e) { void e; }
+  };
+
+  // 2b. Native Screen Orientation Bridge (Remote Desktop landscape / auto / portrait lock)
+  window.__memento_set_orientation = function(mode) {
+    try {
+      if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: "orientation", mode: mode || "portrait" }));
       }
     } catch (e) { void e; }
   };
@@ -321,7 +334,15 @@ ${HAPTIC_AND_SHARE_BRIDGE}
   if (document.addEventListener) {
     document.addEventListener("DOMContentLoaded", enforceViewport, { once: true });
     const blockPinchGesture = (ev) => {
-      if (document.documentElement && document.documentElement.getAttribute && document.documentElement.getAttribute("data-overlay") === "1") return;
+      if (
+        document.documentElement &&
+        document.documentElement.getAttribute &&
+        (document.documentElement.getAttribute("data-overlay") === "1" ||
+          document.documentElement.getAttribute("data-overlay-immersive") === "1" ||
+          document.documentElement.getAttribute("data-overlay-immersive") === "true")
+      ) {
+        return;
+      }
       if (ev && ev.cancelable) ev.preventDefault();
     };
     document.addEventListener("gesturestart", blockPinchGesture, { passive: false });

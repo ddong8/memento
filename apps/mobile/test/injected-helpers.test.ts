@@ -297,28 +297,29 @@ describe("native shell helpers injected into the web view", () => {
     (win.alert as (msg: string) => void)("配置已保存");
     expect(posted).toContainEqual({ type: "alert", title: "Memento 提示", body: "配置已保存" });
 
-    // MutationObserver watches both data-overlay and data-overlay-bg
+    // MutationObserver watches data-overlay, data-overlay-bg, and data-overlay-immersive
     expect(observers.some((o) => o.options?.attributeFilter?.includes("data-overlay-bg"))).toBe(true);
+    expect(observers.some((o) => o.options?.attributeFilter?.includes("data-overlay-immersive"))).toBe(true);
 
     // data-overlay + data-overlay-bg attribute syncs overlay darkening state and explicit fullscreen bg
     attrs.set("data-overlay", "dark");
     observers.forEach((o) => o.cb());
-    expect(posted.at(-1)).toEqual({ type: "overlay", active: true, dark: true });
+    expect(posted.at(-1)).toEqual({ type: "overlay", active: true, dark: true, immersive: false });
 
     // Updating data-overlay-bg while data-overlay remains active posts the explicit backdrop color
     attrs.set("data-overlay-bg", "#000000");
     observers.forEach((o) => o.cb());
-    expect(posted.at(-1)).toEqual({ type: "overlay", active: true, dark: true, bg: "#000000" });
+    expect(posted.at(-1)).toEqual({ type: "overlay", active: true, dark: true, bg: "#000000", immersive: false });
 
     // Removing data-overlay-bg while data-overlay remains active falls back to dimmed surface (bg omitted)
     attrs.delete("data-overlay-bg");
     observers.forEach((o) => o.cb());
-    expect(posted.at(-1)).toEqual({ type: "overlay", active: true, dark: true });
+    expect(posted.at(-1)).toEqual({ type: "overlay", active: true, dark: true, immersive: false });
 
     // Removing data-overlay clears native overlay state
     attrs.delete("data-overlay");
     observers.forEach((o) => o.cb());
-    expect(posted.at(-1)).toEqual({ type: "overlay", active: false });
+    expect(posted.at(-1)).toEqual({ type: "overlay", active: false, immersive: false });
 
     // Native App shell viewport locks 1.0 scale so iOS WKWebView never auto-zooms chrome off-screen
     const viewportMeta = createdElements.find((el) => el.tag === "meta" && el.name === "viewport");
@@ -764,7 +765,8 @@ describe("native shell helpers injected into the web view", () => {
     expect(overlayObserver).toBeDefined();
     expect(themeObserver!.filter).not.toContain("data-overlay");
     expect(themeObserver!.filter).not.toContain("data-overlay-bg");
-    expect(overlayObserver!.filter.sort()).toEqual(["data-overlay", "data-overlay-bg"]);
+    expect(themeObserver!.filter).not.toContain("data-overlay-immersive");
+    expect(overlayObserver!.filter.sort()).toEqual(["data-overlay", "data-overlay-bg", "data-overlay-immersive"]);
 
     // Initial mount posted theme once
     expect(posted.filter((m) => m.type === "theme")).toHaveLength(1);
@@ -788,9 +790,9 @@ describe("native shell helpers injected into the web view", () => {
     expect(getComputedStyleSpy).not.toHaveBeenCalled();
     expect(posted.filter((m) => m.type === "theme")).toHaveLength(1);
     expect(posted.filter((m) => m.type === "overlay")).toEqual([
-      { type: "overlay", active: true, dark: true },
-      { type: "overlay", active: true, dark: true, bg: "#000000" },
-      { type: "overlay", active: false },
+      { type: "overlay", active: true, dark: true, immersive: false },
+      { type: "overlay", active: true, dark: true, bg: "#000000", immersive: false },
+      { type: "overlay", active: false, immersive: false },
     ]);
 
     // 3) Navigating to a grouped route (/profile) changes topBarBg -> posts updated theme once

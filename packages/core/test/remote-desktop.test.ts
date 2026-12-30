@@ -4,7 +4,9 @@ import {
   normalizeRemoteDesktopQuality,
   parseRemoteDesktopInputMessage,
   projectDisplayCoords,
+  REMOTE_DESKTOP_MAX_FILE_BYTES,
   REMOTE_DESKTOP_QUALITY_PRESETS,
+  sanitizeRemoteDesktopFileName,
 } from "../src/remote-desktop.js";
 
 describe("remote-desktop core protocol", () => {
@@ -60,5 +62,64 @@ describe("remote-desktop core protocol", () => {
     expect(normalizeRemoteDesktopQuality("bogus")).toBe("auto");
     expect(REMOTE_DESKTOP_QUALITY_PRESETS.hd.maxBitrateKbps).toBe(4000);
     expect(REMOTE_DESKTOP_QUALITY_PRESETS.ultra.maxFps).toBe(60);
+  });
+
+  it("parses lock_screen, clipboard sync, keyframe, and file transfer messages safely", () => {
+    expect(parseRemoteDesktopInputMessage({ type: "lock_screen" })).toEqual({ type: "lock_screen" });
+    expect(parseRemoteDesktopInputMessage({ type: "set_auto_lock", enabled: true })).toEqual({
+      type: "set_auto_lock",
+      enabled: true,
+    });
+    expect(parseRemoteDesktopInputMessage({ type: "set_clipboard_sync", enabled: false })).toEqual({
+      type: "set_clipboard_sync",
+      enabled: false,
+    });
+    expect(parseRemoteDesktopInputMessage({ type: "request_keyframe" })).toEqual({ type: "request_keyframe" });
+    expect(
+      parseRemoteDesktopInputMessage({
+        type: "file_start",
+        transferId: "tx_01",
+        name: "../../etc/passwd?bad.pdf",
+        size: 1024,
+        mime: "application/pdf",
+      }),
+    ).toEqual({
+      type: "file_start",
+      transferId: "tx_01",
+      name: "passwd_bad.pdf",
+      size: 1024,
+      mime: "application/pdf",
+    });
+    expect(
+      parseRemoteDesktopInputMessage({
+        type: "file_start",
+        transferId: "tx_huge",
+        name: "huge.bin",
+        size: REMOTE_DESKTOP_MAX_FILE_BYTES + 1,
+      }),
+    ).toBeNull();
+    expect(
+      parseRemoteDesktopInputMessage({
+        type: "file_chunk",
+        transferId: "tx_01",
+        index: 0,
+        data: "SGVsbG8=",
+      }),
+    ).toEqual({
+      type: "file_chunk",
+      transferId: "tx_01",
+      index: 0,
+      data: "SGVsbG8=",
+    });
+    expect(parseRemoteDesktopInputMessage({ type: "file_end", transferId: "tx_01" })).toEqual({
+      type: "file_end",
+      transferId: "tx_01",
+    });
+    expect(parseRemoteDesktopInputMessage({ type: "file_cancel", transferId: "tx_01" })).toEqual({
+      type: "file_cancel",
+      transferId: "tx_01",
+    });
+    expect(sanitizeRemoteDesktopFileName("../../../..")).toBe("memento-transfer.bin");
+    expect(sanitizeRemoteDesktopFileName("报告:2026*.pdf")).toBe("报告_2026_.pdf");
   });
 });

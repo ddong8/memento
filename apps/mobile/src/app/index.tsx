@@ -10,6 +10,7 @@ import {
   type KeyboardEvent,
   Platform,
   StyleSheet,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { BlurTargetView } from "expo-blur";
@@ -70,6 +71,7 @@ import {
   computeTabBarBottom,
   computeTabBarInset,
   handleWebShellForegroundResume,
+  isRemoteDesktopPath,
   isTabBarHidden,
   isTrackableLastKnownUrl,
   isTrustedWebViewOrigin,
@@ -85,10 +87,12 @@ import {
   startOfflineRecoveryTimer,
   type MobileTabId,
   type OfflineSnapshotItem,
+  type OrientationMode,
   type PersistedThemeSnapshot,
   type WebViewBridgeMessage,
 } from "../lib/webview-bridge";
 import {
+  applyNativeOrientationMode,
   buildPendingUrlNavigationScript,
   dispatchWebViewBridgeMessage,
   getLastLiveActivitySeq,
@@ -105,23 +109,12 @@ const USER_AGENT_SUFFIX = `MementoMobile/${Constants.expoConfig?.version ?? "0"}
 export default function WebShell() {
   const t = useTheme();
   const insets = useSafeAreaInsets();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const isLandscape = windowWidth > windowHeight;
   const {
-    ready,
-    server,
-    apiBase,
-    customApiBase,
-    routeMode,
-    standaloneProfile,
-    token,
-    refreshToken,
-    tokenUpdatedAt,
-    signOut,
-    expireAuthSession,
-    switchServer,
-    reprobeRoute,
-    subscribeImmediateForeground,
-    subscribeForegroundResume,
-    subscribeAppBackground,
+    ready, server, apiBase, customApiBase, routeMode, standaloneProfile,
+    token, refreshToken, tokenUpdatedAt, signOut, expireAuthSession, switchServer, reprobeRoute,
+    subscribeImmediateForeground, subscribeForegroundResume, subscribeAppBackground,
   } = useSession();
 
   const web = useRef<WebView<object>>(null);
@@ -169,6 +162,16 @@ export default function WebShell() {
   const liveThemeReceivedRef = useRef(false);
   const lastPersistedThemeRef = useRef<PersistedThemeSnapshot | null>(initialThemeSnapshot ?? null);
   const [activeTab, setActiveTab] = useState<MobileTabId | null>("ask");
+  const [isRemoteRoute, setIsRemoteRoute] = useState(false);
+  const [orientationMode, setOrientationMode] = useState<OrientationMode>("portrait");
+  const prevRemoteImmersiveRef = useRef(false);
+  const syncRemoteRoute = useCallback((url: string | null | undefined) => {
+    if (url) setIsRemoteRoute(isRemoteDesktopPath(url));
+  }, []);
+  const resetOrientationToPortrait = useCallback(() => {
+    setOrientationMode("portrait");
+    applyNativeOrientationMode("portrait");
+  }, []);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const keyboardVisibleRef = useRef(false);
   keyboardVisibleRef.current = keyboardVisible;
@@ -216,6 +219,7 @@ export default function WebShell() {
     return () => {
       clearReconnectTimer();
       syncWebSseHealthToNative(false);
+      applyNativeOrientationMode("portrait");
     };
   }, [clearReconnectTimer, syncWebSseHealthToNative]);
 
@@ -310,51 +314,19 @@ export default function WebShell() {
   }, [initialLoaded, token, refreshToken, customApiBase]);
 
   const {
-    onNavigation,
-    onShouldStart,
-    onOpenWindow,
-    recoverWebViewProcess,
-    reconnectWebView,
-    handleEscapeToLogin,
-    clearProcessRecoveryTimer,
+    onNavigation, onShouldStart, onOpenWindow, recoverWebViewProcess,
+    reconnectWebView, handleEscapeToLogin, clearProcessRecoveryTimer,
   } = useWebViewNavigationAndRecovery({
-    origin,
-    originRef,
-    web,
-    canGoBack,
-    mainNavigationUrlRef,
-    pendingUrlRef,
-    lastKnownUrlRef,
-    initialLoadedRef,
-    webViewErroredRef,
-    loadHadErrorRef,
-    webSseHealthyRef,
-    pendingProcessRecoveryRef,
-    recoveringWebViewRef,
-    processRecoveringRef,
-    reconnectTimerRef,
-    rescheduleFeedPollRef,
-    bootstrappedSnapshotRef,
-    prevCustomApiBaseRef,
-    lastInjectedAuthRef,
-    lastInjectedTabBarKeyRef,
-    tokenRef,
-    refreshTokenRef,
-    tokenUpdatedAtRef,
-    customApiBaseRef,
-    standaloneProfile,
-    reconnecting,
-    setInitialLoaded,
-    setWebViewErrored,
-    setProcessRecovering,
-    setReconnecting,
-    clearOverlayState,
-    clearReconnectTimer,
-    onRecordLastKnownUrl: recordLastKnownUrl,
-    syncWebSseHealthToNative,
-    reprobeRoute,
-    expireAuthSession,
-    signOut,
+    origin, originRef, web, canGoBack, mainNavigationUrlRef, pendingUrlRef, lastKnownUrlRef,
+    initialLoadedRef, webViewErroredRef, loadHadErrorRef, webSseHealthyRef,
+    pendingProcessRecoveryRef, recoveringWebViewRef, processRecoveringRef,
+    reconnectTimerRef, rescheduleFeedPollRef, bootstrappedSnapshotRef,
+    prevCustomApiBaseRef, lastInjectedAuthRef, lastInjectedTabBarKeyRef,
+    tokenRef, refreshTokenRef, tokenUpdatedAtRef, customApiBaseRef,
+    standaloneProfile, reconnecting, setInitialLoaded, setWebViewErrored,
+    setProcessRecovering, setReconnecting, clearOverlayState, clearReconnectTimer,
+    onRecordLastKnownUrl: recordLastKnownUrl, syncWebSseHealthToNative,
+    reprobeRoute, expireAuthSession, signOut,
   });
 
   const recoverWebViewProcessRef = useRef(recoverWebViewProcess);
@@ -363,13 +335,8 @@ export default function WebShell() {
   const handleReconnect = useCallback(() => reconnectWebView(), [reconnectWebView]);
 
   const { startLivenessProbe, cancelLivenessProbe, markBridgeAlive } = useWebViewLivenessProbe({
-    web,
-    initialLoadedRef,
-    webViewErroredRef,
-    pendingProcessRecoveryRef,
-    recoveringWebViewRef,
-    processRecoveringRef,
-    recoverWebViewProcessRef,
+    web, initialLoadedRef, webViewErroredRef, pendingProcessRecoveryRef,
+    recoveringWebViewRef, processRecoveringRef, recoverWebViewProcessRef,
   });
 
   useEffect(() => {
@@ -391,7 +358,9 @@ export default function WebShell() {
     setProcessRecovering(false);
     setReconnecting(false);
     setOverlayState(null);
-  }, [origin, clearReconnectTimer, clearProcessRecoveryTimer, cancelLivenessProbe, syncWebSseHealthToNative]);
+    setIsRemoteRoute(false);
+    resetOrientationToPortrait();
+  }, [origin, clearReconnectTimer, clearProcessRecoveryTimer, cancelLivenessProbe, syncWebSseHealthToNative, resetOrientationToPortrait]);
 
   useEffect(() => {
     if (Platform.OS !== "android") return;
@@ -524,13 +493,9 @@ export default function WebShell() {
         webViewErrored: webViewErroredRef.current,
         currentOrigin: originRef.current,
         nextRouteWebOrigin: event.route?.webOrigin,
-        clearPendingProcessRecovery: () => {
-          pendingProcessRecoveryRef.current = false;
-        },
+        clearPendingProcessRecovery: () => { pendingProcessRecoveryRef.current = false; },
         recoverWebViewProcess: () => recoverWebViewProcessRef.current(),
-        resetRecoveryAttempts: () => {
-          recoveryAttempts.current = 0;
-        },
+        resetRecoveryAttempts: () => { recoveryAttempts.current = 0; },
         reconnect: () => reconnectWebViewRef.current({ force: true }),
       });
       const routeOrigin = event.route?.webOrigin
@@ -581,19 +546,7 @@ export default function WebShell() {
       unsubResume();
       unsubBackground();
     };
-  }, [
-    ready,
-    hasToken,
-    subscribeImmediateForeground,
-    subscribeForegroundResume,
-    subscribeAppBackground,
-    fetchFeedRef,
-    scheduleNextRef,
-    stopTimerRef,
-    startLivenessProbe,
-    cancelLivenessProbe,
-    resetKeyboardState,
-  ]);
+  }, [ready, hasToken, subscribeImmediateForeground, subscribeForegroundResume, subscribeAppBackground, fetchFeedRef, scheduleNextRef, stopTimerRef, startLivenessProbe, cancelLivenessProbe, resetKeyboardState]);
 
   const onMessage = useCallback(
     (e: WebViewMessageEvent) => {
@@ -627,6 +580,7 @@ export default function WebShell() {
             }
           },
           onOverlayChange: setOverlayState,
+          onOrientationChange: setOrientationMode,
           onGlassChange: (enabled) => {
             setGlassEnabled(enabled);
             if (lastPersistedThemeRef.current && lastPersistedThemeRef.current.glass !== enabled) {
@@ -637,6 +591,7 @@ export default function WebShell() {
           },
           onRouteChange: setActiveTab,
           onRouteHrefChange: (href) => {
+            syncRemoteRoute(href);
             recordLastKnownUrl(href.startsWith("/") ? `${originRef.current}${href}` : href);
           },
           onPong: cancelLivenessProbe,
@@ -654,7 +609,7 @@ export default function WebShell() {
         logMobileDiagIfUnexpected("webview.bridge_message", err, undefined, { ignoreSyntaxError: true });
       }
     },
-    [activeApiBase, origin, switchServer, syncWebSseHealthToNative, cancelLivenessProbe, markBridgeAlive, recordLastKnownUrl],
+    [activeApiBase, origin, switchServer, syncWebSseHealthToNative, cancelLivenessProbe, markBridgeAlive, recordLastKnownUrl, syncRemoteRoute],
   );
 
   useEffect(() => {
@@ -665,12 +620,8 @@ export default function WebShell() {
     if (reconnecting) return;
     const stopRecovery = startOfflineRecoveryTimer({
       getRecoveryAttempts: () => recoveryAttempts.current,
-      incrementRecoveryAttempts: () => {
-        recoveryAttempts.current += 1;
-      },
-      resetRecoveryAttempts: () => {
-        recoveryAttempts.current = 0;
-      },
+      incrementRecoveryAttempts: () => { recoveryAttempts.current += 1; },
+      resetRecoveryAttempts: () => { recoveryAttempts.current = 0; },
       isForegroundActive: () => AppState.currentState === "active",
       isErrored: () => webViewErroredRef.current,
       isRecovering: () => recoveringWebViewRef.current,
@@ -686,13 +637,19 @@ export default function WebShell() {
       reconnect: handleReconnect,
     });
     const unsubBg = subscribeAppBackground(() => stopRecovery());
-    return () => {
-      stopRecovery();
-      unsubBg();
-    };
+    return () => { stopRecovery(); unsubBg(); };
   }, [webViewErrored, reconnecting, handleReconnect, subscribeAppBackground, standaloneProfile]);
 
-  const overlayActive = Boolean(overlayState?.active);
+  const isRemoteImmersive = Boolean(overlayState?.immersive) || isRemoteRoute;
+  useEffect(() => {
+    const wasRemote = prevRemoteImmersiveRef.current;
+    prevRemoteImmersiveRef.current = isRemoteImmersive;
+    if (webViewErrored || (wasRemote && !isRemoteImmersive) || (!isRemoteImmersive && orientationMode !== "portrait")) {
+      resetOrientationToPortrait();
+    }
+  }, [isRemoteImmersive, webViewErrored, orientationMode, resetOrientationToPortrait]);
+
+  const overlayActive = Boolean(overlayState?.active) || isRemoteRoute;
   const tabBarBottom = computeTabBarBottom(insets.bottom, Platform.OS);
   const tabBarHidden = isTabBarHidden({ keyboardVisible, webViewErrored, overlayActive });
   const tabBarLayout = useMemo<TabBarLayout>(
@@ -767,12 +724,24 @@ export default function WebShell() {
   const effectiveTheme = getTheme(dark ? "dark" : "light");
   const pageBg = page?.pageBg ?? effectiveTheme.bg;
   const baseTopBarBg = webViewErrored ? pageBg : (page?.topBarBg ?? pageBg);
-  const { bg: topBarBg, statusBarIsLight } = resolveStatusBarSpacerBg({ baseTopBarBg, dark, overlayState });
+  const { bg: resolvedTopBarBg, statusBarIsLight: resolvedStatusBarIsLight } = resolveStatusBarSpacerBg({
+    baseTopBarBg,
+    dark,
+    overlayState,
+  });
+  const hideStatusBar = isRemoteImmersive && isLandscape;
+  const topBarBg = isRemoteImmersive && !webViewErrored ? (overlayState?.bg ?? "#0B0D10") : resolvedTopBarBg;
+  const statusBarIsLight = isRemoteImmersive && !webViewErrored ? true : resolvedStatusBarIsLight;
+  const shellBg = isRemoteImmersive && !webViewErrored ? "#0B0D10" : pageBg;
   const desiredStatusBarStyle: "light" | "dark" =
     !ready || !themeHydrated ? (dark ? "light" : "dark") : statusBarIsLight ? "light" : "dark";
-  const stackScreenOptions = useMemo(
+  const bootStackScreenOptions = useMemo(
     () => ({ statusBarStyle: desiredStatusBarStyle, statusBarHidden: false }),
     [desiredStatusBarStyle],
+  );
+  const stackScreenOptions = useMemo(
+    () => ({ statusBarStyle: desiredStatusBarStyle, statusBarHidden: hideStatusBar }),
+    [desiredStatusBarStyle, hideStatusBar],
   );
 
   if (ready && (!token || !start)) return <Redirect href="/login" />;
@@ -781,7 +750,7 @@ export default function WebShell() {
     const bootAccent = page?.accent ?? effectiveTheme.accent;
     return (
       <View style={{ flex: 1, backgroundColor: bootBg }}>
-        <Stack.Screen options={stackScreenOptions} />
+        <Stack.Screen options={bootStackScreenOptions} />
         <StatusBar style={desiredStatusBarStyle} hidden={false} />
         <SplashHandoffView bg={bootBg} accent={bootAccent} labelColor={effectiveTheme.fg3} dark={dark} />
       </View>
@@ -812,29 +781,36 @@ export default function WebShell() {
     cancelLivenessProbe();
     setReconnecting(false);
     setOverlayState(null);
+    setIsRemoteRoute(false);
+    resetOrientationToPortrait();
     rescheduleFeedPollRef.current?.();
     hideSplashOnce();
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: pageBg }}>
+    <View style={{ flex: 1, backgroundColor: shellBg }}>
       <Stack.Screen options={stackScreenOptions} />
-      <StatusBar style={desiredStatusBarStyle} hidden={false} />
-      <View style={{ height: insets.top, backgroundColor: topBarBg }} />
+      <StatusBar style={desiredStatusBarStyle} hidden={hideStatusBar} />
+      <View style={{ height: hideStatusBar ? 0 : insets.top, backgroundColor: topBarBg }} />
       <View style={{ flex: 1, marginBottom: Platform.OS === "ios" ? iosKeyboardHeight : 0 }}>
         <BlurTargetView ref={blurTargetRef} style={{ flex: 1 }}>
           <WebView<object>
             {...MEMENTO_WEBVIEW_STATIC_PROPS}
-            pullToRefreshEnabled={activeTab !== "ask" && activeTab !== "memory"}
+            pullToRefreshEnabled={!isRemoteImmersive && activeTab !== "ask" && activeTab !== "memory"}
+            bounces={!isRemoteImmersive}
+            allowsBackForwardNavigationGestures={!isRemoteImmersive}
             key={origin}
             ref={web}
             source={{ uri: start }}
-            containerStyle={{ flex: 1, backgroundColor: pageBg }}
-            style={{ flex: 1, backgroundColor: pageBg }}
+            containerStyle={{ flex: 1, backgroundColor: shellBg }}
+            style={{ flex: 1, backgroundColor: shellBg }}
             applicationNameForUserAgent={USER_AGENT_SUFFIX}
             injectedJavaScriptBeforeContentLoaded={frozenBeforeContentLoadedScript}
             onMessage={onMessage}
-            onNavigationStateChange={onNavigation}
+            onNavigationStateChange={(nav) => {
+              onNavigation(nav);
+              if (nav.url && sameOrigin(nav.url, originRef.current)) syncRemoteRoute(nav.url);
+            }}
             onShouldStartLoadWithRequest={onShouldStart}
             onOpenWindow={(e) => onOpenWindow(e.nativeEvent.targetUrl)}
             onContentProcessDidTerminate={recoverWebViewProcess}
@@ -847,6 +823,7 @@ export default function WebShell() {
               if (nextUrl && sameOrigin(nextUrl, originRef.current)) {
                 mainNavigationUrlRef.current = nextUrl;
                 recordLastKnownUrl(nextUrl);
+                syncRemoteRoute(nextUrl);
               }
               setOverlayState(null);
             }}
@@ -888,6 +865,7 @@ export default function WebShell() {
               if (loadedUrl && sameOrigin(loadedUrl, originRef.current)) {
                 mainNavigationUrlRef.current = loadedUrl;
                 recordLastKnownUrl(loadedUrl);
+                syncRemoteRoute(loadedUrl);
               }
               initialLoadedRef.current = true;
               webViewErroredRef.current = false;

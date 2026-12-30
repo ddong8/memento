@@ -165,6 +165,41 @@ export type RemoteDesktopInputMessage =
       type: "wake_display";
     }
   | {
+      type: "lock_screen";
+    }
+  | {
+      type: "set_auto_lock";
+      enabled: boolean;
+    }
+  | {
+      type: "set_clipboard_sync";
+      enabled: boolean;
+    }
+  | {
+      type: "request_keyframe";
+    }
+  | {
+      type: "file_start";
+      transferId: string;
+      name: string;
+      size: number;
+      mime?: string;
+    }
+  | {
+      type: "file_chunk";
+      transferId: string;
+      index: number;
+      data: string;
+    }
+  | {
+      type: "file_end";
+      transferId: string;
+    }
+  | {
+      type: "file_cancel";
+      transferId: string;
+    }
+  | {
       type: "release_all";
     }
   | {
@@ -210,6 +245,14 @@ export type RemoteDesktopHostMessage =
       message: string;
     }
   | {
+      type: "file_ack";
+      transferId: string;
+      status: "ready" | "progress" | "done" | "error";
+      receivedBytes?: number;
+      savedPath?: string;
+      error?: string;
+    }
+  | {
       type: "ended";
       reason: string;
     };
@@ -217,6 +260,34 @@ export type RemoteDesktopHostMessage =
 export const REMOTE_DESKTOP_CONTROL_CHANNEL = "rd-control";
 export const REMOTE_DESKTOP_MAX_TEXT_CHARS = 8192;
 export const REMOTE_DESKTOP_MAX_CLIPBOARD_CHARS = 262_144;
+export const REMOTE_DESKTOP_MAX_FILE_BYTES = 50 * 1024 * 1024;
+export const REMOTE_DESKTOP_FILE_CHUNK_BYTES = 32 * 1024;
+export const REMOTE_DESKTOP_MAX_FILE_CHUNK_B64 = 65_536;
+
+/**
+ * Sanitizes an untrusted filename for remote desktop file drop transfers:
+ * strips directory components, path traversal segments, null/control characters,
+ * and Windows/POSIX illegal filename characters.
+ */
+export function sanitizeRemoteDesktopFileName(raw: unknown): string {
+  const s = typeof raw === "string" ? raw : "";
+  const base = s.split(/[\\/]/).pop() ?? "";
+  let cleaned = "";
+  for (let i = 0; i < base.length; i++) {
+    const code = base.charCodeAt(i);
+    const ch = base[i]!;
+    if (code < 0x20 || code === 0x7f || '<>:"|?*'.includes(ch)) {
+      cleaned += "_";
+    } else {
+      cleaned += ch;
+    }
+  }
+  cleaned = cleaned.replace(/^\.+/, "").trim().slice(0, 128);
+  if (!cleaned || cleaned === "." || cleaned === "..") {
+    return "memento-transfer.bin";
+  }
+  return cleaned;
+}
 
 export function clampNormalizedCoord(value: unknown): number {
   const n = typeof value === "number" ? value : Number(value);
@@ -351,6 +422,44 @@ export function parseRemoteDesktopInputMessage(raw: unknown): RemoteDesktopInput
       return { type: "set_audio", enabled: Boolean(m.enabled) };
     case "wake_display":
       return { type: "wake_display" };
+    case "lock_screen":
+      return { type: "lock_screen" };
+    case "set_auto_lock":
+      return { type: "set_auto_lock", enabled: Boolean(m.enabled) };
+    case "set_clipboard_sync":
+      return { type: "set_clipboard_sync", enabled: Boolean(m.enabled) };
+    case "request_keyframe":
+      return { type: "request_keyframe" };
+    case "file_start": {
+      const transferId = typeof m.transferId === "string" ? m.transferId.trim().slice(0, 64) : "";
+      if (!transferId || !/^[A-Za-z0-9_-]+$/.test(transferId)) return null;
+      const size = typeof m.size === "number" && Number.isFinite(m.size) ? Math.floor(m.size) : -1;
+      if (size < 0 || size > REMOTE_DESKTOP_MAX_FILE_BYTES) return null;
+      const name = sanitizeRemoteDesktopFileName(m.name);
+      const mime = typeof m.mime === "string" && m.mime.trim() ? m.mime.trim().slice(0, 128) : undefined;
+      return {
+        type: "file_start",
+        transferId,
+        name,
+        size,
+        ...(mime ? { mime } : {}),
+      };
+    }
+    case "file_chunk": {
+      const transferId = typeof m.transferId === "string" ? m.transferId.trim().slice(0, 64) : "";
+      if (!transferId || !/^[A-Za-z0-9_-]+$/.test(transferId)) return null;
+      const index = typeof m.index === "number" && Number.isInteger(m.index) && m.index >= 0 ? m.index : -1;
+      if (index < 0) return null;
+      const data = typeof m.data === "string" ? m.data : "";
+      if (data.length === 0 || data.length > REMOTE_DESKTOP_MAX_FILE_CHUNK_B64) return null;
+      return { type: "file_chunk", transferId, index, data };
+    }
+    case "file_end":
+    case "file_cancel": {
+      const transferId = typeof m.transferId === "string" ? m.transferId.trim().slice(0, 64) : "";
+      if (!transferId || !/^[A-Za-z0-9_-]+$/.test(transferId)) return null;
+      return { type, transferId };
+    }
     case "release_all":
       return { type: "release_all" };
     case "ping": {

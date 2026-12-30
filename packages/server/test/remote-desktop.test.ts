@@ -1098,4 +1098,63 @@ describe("3. Multi-replica Redis session/ICE relay & device WebSocket rd_* anti-
       await wsManager.unregister("dev-bob-ws", wsB);
     }
   });
+
+  it("forwards ice_restart on offer renegotiation and enforces view_only on lock_screen/file_start while allowing request_keyframe", async () => {
+    const settings = makeSettings();
+    const alice = makeUser({ id: ALICE_ID, email: "alice@example.com", name: "Alice", role: "viewer" });
+    const aliceMac = makeMachine({ id: MACHINE_A_ID, collectorTokenHash: "dev-alice-v2", userId: ALICE_ID });
+    const { db } = makeStatefulMockDb([alice], [aliceMac]);
+    const app = createApp({ settings, db, redis: () => null });
+    const aliceTok = await createAccessToken(alice.id, alice.role, settings.secretKey, 60);
+    const headers = { authorization: `Bearer ${aliceTok}`, "content-type": "application/json" };
+
+    vi.spyOn(wsManager, "isOnline").mockImplementation((id) => id === "dev-alice-v2");
+    const sentPayloads: Record<string, unknown>[] = [];
+    vi.spyOn(wsManager, "requestDevice").mockImplementation(async (_id, payload) => {
+      sentPayloads.push(payload);
+      if (payload.type === "rd_probe") {
+        return { ok: true, supported: true, platform: "darwin", displays: [] };
+      }
+      return { ok: true, answer_sdp: "v=0\r\nanswer-ice-restart\r\n", displays: [] };
+    });
+    vi.spyOn(wsManager, "sendToDevice").mockResolvedValue(true);
+
+    const createRes = await app.request("/api/remote-desktop/sessions", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ device_id: "dev-alice-v2", view_only: true }),
+    });
+    expect(createRes.status).toBe(200);
+    const { session_id: sid } = (await createRes.json()) as { session_id: string };
+
+    const restartRes = await app.request(`/api/remote-desktop/sessions/${sid}/offer`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ sdp: "v=0\r\nrestart-offer\r\n", ice_restart: true }),
+    });
+    expect(restartRes.status).toBe(200);
+    const offerSent = sentPayloads.find((p) => p.type === "rd_offer");
+    expect(offerSent?.ice_restart).toBe(true);
+
+    const keyframeRes = await app.request(`/api/remote-desktop/sessions/${sid}/control`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ type: "request_keyframe" }),
+    });
+    expect(keyframeRes.status).toBe(200);
+
+    const lockRes = await app.request(`/api/remote-desktop/sessions/${sid}/control`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ type: "lock_screen" }),
+    });
+    expect(lockRes.status).toBe(403);
+
+    const fileRes = await app.request(`/api/remote-desktop/sessions/${sid}/control`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ type: "file_start", transferId: "tx1", name: "a.txt", size: 10 }),
+    });
+    expect(fileRes.status).toBe(403);
+  });
 });

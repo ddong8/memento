@@ -1,4 +1,4 @@
-import { Alert, Platform, Settings, Share } from "react-native";
+import { Alert, NativeModules, Platform, Settings, Share } from "react-native";
 import * as Haptics from "expo-haptics";
 
 import { logMobileDiagIfUnexpected } from "./diag-log";
@@ -9,9 +9,11 @@ import { saveLocalSnapshot, SNAPSHOT_CONVOS_KEY } from "./session";
 import {
   matchTabForPath,
   nextMonotonicLiveActivitySeq,
+  normalizeOrientationMode,
   normalizeThemeSnapshot,
   type MobileTabId,
   type OfflineSnapshotItem,
+  type OrientationMode,
   type PersistedThemeSnapshot,
   type WebViewBridgeMessage,
 } from "./webview-bridge";
@@ -94,10 +96,33 @@ export function pushLiveActivityCommandToNative(
   }
 }
 
+export function applyNativeOrientationMode(mode: OrientationMode): void {
+  const safeMode = normalizeOrientationMode(mode);
+  if (Platform.OS === "ios") {
+    try {
+      Settings.set({ memento_orientation_mode: safeMode });
+    } catch (err) {
+      logMobileDiagIfUnexpected("webview.orientation_sync", err);
+    }
+    return;
+  }
+  if (Platform.OS === "android") {
+    try {
+      const nativeOrientation = (
+        NativeModules as { MementoOrientation?: { setMode?: (nextMode: string) => void } } | undefined
+      )?.MementoOrientation;
+      nativeOrientation?.setMode?.(safeMode);
+    } catch (err) {
+      logMobileDiagIfUnexpected("webview.orientation_sync", err);
+    }
+  }
+}
+
 export interface WebViewOverlayState {
   active: boolean;
   bg?: string;
   dark?: boolean;
+  immersive?: boolean;
 }
 
 export interface WebViewBridgeDispatchContext {
@@ -109,6 +134,7 @@ export interface WebViewBridgeDispatchContext {
   liveActivityQueueRef: { current: Array<Record<string, unknown>> };
   onThemeSnapshot: (snapshot: PersistedThemeSnapshot, explicitGlass?: boolean) => void;
   onOverlayChange: (overlay: WebViewOverlayState | null) => void;
+  onOrientationChange?: (mode: OrientationMode) => void;
   onGlassChange: (enabled: boolean) => void;
   onRouteChange: (tab: MobileTabId | null) => void;
   onRouteHrefChange?: (href: string) => void;
@@ -155,10 +181,21 @@ export function dispatchWebViewBridgeMessage(msg: WebViewBridgeMessage, ctx: Web
             : msg.statusBarStyle === "dark"
               ? false
               : true;
-      ctx.onOverlayChange({ active: true, bg, dark: darkOverlay });
+      const nextOverlay: WebViewOverlayState = { active: true, bg, dark: darkOverlay };
+      if (typeof msg.immersive === "boolean") {
+        nextOverlay.immersive = msg.immersive;
+      }
+      ctx.onOverlayChange(nextOverlay);
     } else {
       ctx.onOverlayChange(null);
     }
+    return;
+  }
+
+  if (msg.type === "orientation") {
+    const nextMode = normalizeOrientationMode(msg.mode);
+    applyNativeOrientationMode(nextMode);
+    ctx.onOrientationChange?.(nextMode);
     return;
   }
 

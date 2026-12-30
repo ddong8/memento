@@ -1,4 +1,5 @@
 import {
+  app,
   BrowserWindow,
   clipboard as electronClipboard,
   desktopCapturer as electronDesktopCapturer,
@@ -12,14 +13,18 @@ import {
   type IpcMainEvent,
 } from "electron";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { access, mkdir, open, rename, unlink, type FileHandle } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, join, parse as parsePath } from "node:path";
 
 import {
   normalizeRemoteDesktopQuality,
   parseRemoteDesktopInputMessage,
   REMOTE_DESKTOP_CONTROL_CHANNEL,
   REMOTE_DESKTOP_MAX_CLIPBOARD_CHARS,
+  REMOTE_DESKTOP_MAX_FILE_BYTES,
   REMOTE_DESKTOP_QUALITY_PRESETS,
+  sanitizeRemoteDesktopFileName,
   type RemoteDesktopDisplayInfo,
   type RemoteDesktopHostMessage,
   type RemoteDesktopIceServer,
@@ -48,6 +53,11 @@ export const REMOTE_HOST_IPC_CHANNELS = {
 const DEFAULT_OFFER_TIMEOUT_MS = 18_000;
 const REGISTER_RETRY_DELAYS_MS = [2_000, 5_000, 10_000] as const;
 const DISPLAY_REFRESH_DEBOUNCE_MS = 300;
+const DEFAULT_CLIPBOARD_POLL_INTERVAL_MS = 900;
+const MAX_CONCURRENT_FILE_TRANSFERS = 2;
+const FILE_PROGRESS_ACK_CHUNK_INTERVAL = 4;
+const FILE_PROGRESS_ACK_BYTE_INTERVAL = 256 * 1024;
+const REMOTE_HOST_SESSION_PARTITION = "memento-rd-host";
 const HUD_HEIGHT = 46;
 const HUD_TOP_MARGIN = 10;
 
@@ -61,6 +71,7 @@ export interface RemoteDesktopInputInjectorLike {
   setActiveDisplay(display: RemoteDesktopDisplayInfo): void;
   handleInput(msg: RemoteDesktopInputMessage): unknown;
   releaseAllKeys(): unknown;
+  lockScreen(): unknown;
   dispose(): unknown;
 }
 
@@ -76,6 +87,8 @@ export interface RemoteDesktopHostManagerDeps {
   platform?: NodeJS.Platform;
   log?: (line: string) => void;
   offerTimeoutMs?: number;
+  downloadsDir?: string;
+  clipboardPollIntervalMs?: number;
   probePermissions?: () => RemoteDesktopPermissions | Promise<RemoteDesktopPermissions>;
   openPermissionSettings?: (kind: RemoteHostPermissionKind) => unknown;
   createInputInjector?: (opts: {
@@ -86,7 +99,10 @@ export interface RemoteDesktopHostManagerDeps {
   getPrimaryDisplay?: () => Display | undefined;
   getDesktopSources?: (opts: Electron.SourcesOptions) => Promise<DesktopCapturerSource[]>;
   powerSaveBlocker?: Pick<typeof electronPowerSaveBlocker, "start" | "stop">;
-  clipboard?: Pick<typeof electronClipboard, "readText" | "writeText">;
+  clipboard?: {
+    readText: () => string | Promise<string>;
+    writeText: (text: string) => void | Promise<void>;
+  };
   ipcMain?: Pick<typeof electronIpcMain, "on" | "removeListener">;
   screenEvents?: Pick<typeof electronScreen, "on" | "removeListener">;
   createBrowserWindow?: (opts: BrowserWindowConstructorOptions) => BrowserWindow;
@@ -108,6 +124,18 @@ interface PendingOfferHandle {
   timer: ReturnType<typeof setTimeout>;
 }
 
+interface ActiveFileTransfer {
+  name: string;
+  expectedSize: number;
+  receivedBytes: number;
+  lastAckBytes: number;
+  chunksSinceAck: number;
+  tempPath: string;
+  finalPath: string;
+  fd: FileHandle;
+  nextIndex: number;
+}
+
 interface ActiveRemoteDesktopSession {
   sessionId: string;
   viewerName: string;
@@ -125,6 +153,13 @@ interface ActiveRemoteDesktopSession {
   hostReady: boolean;
   earlyIce: unknown[];
   pendingOffer: PendingOfferHandle | null;
+  clipboardSyncEnabled: boolean;
+  lastClipboardText: string;
+  clipboardEpoch: number;
+  clipboardPollTimer: ReturnType<typeof setInterval> | null;
+  autoLockOnDisconnect: boolean;
+  activeTransfers: Map<string, ActiveFileTransfer>;
+  fileOpChain: Promise<void>;
   closing: boolean;
 }
 
@@ -196,12 +231,28 @@ function extractDisplayIdFromSourceId(sourceId: string): string | null {
   return match?.[1] ?? null;
 }
 
+function resolveDefaultDownloadsDir(): string {
+  try {
+    if (app && typeof app.getPath === "function") {
+      const downloads = app.getPath("downloads");
+      if (typeof downloads === "string" && downloads.trim()) {
+        return join(downloads, "Memento Transfers");
+      }
+    }
+  } catch (err) {
+    logDesktopDiagIfUnexpected("remote_desktop.downloads_dir", err);
+  }
+  return join(homedir(), "Memento Transfers");
+}
+
 function isViewOnlyPermittedMessage(msg: RemoteDesktopInputMessage): boolean {
   return (
     msg.type === "ping" ||
     msg.type === "switch_display" ||
     msg.type === "set_quality" ||
     msg.type === "set_audio" ||
+    msg.type === "set_clipboard_sync" ||
+    msg.type === "request_keyframe" ||
     msg.type === "release_all"
   );
 }
@@ -221,6 +272,8 @@ export class RemoteDesktopHostManager {
   private readonly platform: NodeJS.Platform;
   private readonly log: (line: string) => void;
   private readonly offerTimeoutMs: number;
+  private readonly downloadsDir: string;
+  private readonly clipboardPollIntervalMs: number;
   private readonly probePermissionsFn: () => RemoteDesktopPermissions | Promise<RemoteDesktopPermissions>;
   private readonly openPermissionSettingsFn: (kind: RemoteHostPermissionKind) => unknown;
   private readonly createInputInjectorFn: (opts: {
@@ -231,7 +284,10 @@ export class RemoteDesktopHostManager {
   private readonly getPrimaryDisplayFn: () => Display | undefined;
   private readonly getDesktopSourcesFn: (opts: Electron.SourcesOptions) => Promise<DesktopCapturerSource[]>;
   private readonly powerSaveBlockerApi: Pick<typeof electronPowerSaveBlocker, "start" | "stop">;
-  private readonly clipboardApi: Pick<typeof electronClipboard, "readText" | "writeText">;
+  private readonly clipboardApi: {
+    readText: () => string | Promise<string>;
+    writeText: (text: string) => void | Promise<void>;
+  };
   private readonly ipcMainApi: Pick<typeof electronIpcMain, "on" | "removeListener">;
   private readonly screenEventsApi: Pick<typeof electronScreen, "on" | "removeListener"> | null;
   private readonly createBrowserWindowFn: (opts: BrowserWindowConstructorOptions) => BrowserWindow;
@@ -251,6 +307,8 @@ export class RemoteDesktopHostManager {
     this.platform = deps.platform ?? process.platform;
     this.log = deps.log ?? (() => {});
     this.offerTimeoutMs = Math.max(1_000, deps.offerTimeoutMs ?? DEFAULT_OFFER_TIMEOUT_MS);
+    this.downloadsDir = deps.downloadsDir?.trim() || resolveDefaultDownloadsDir();
+    this.clipboardPollIntervalMs = Math.max(50, deps.clipboardPollIntervalMs ?? DEFAULT_CLIPBOARD_POLL_INTERVAL_MS);
     this.probePermissionsFn = deps.probePermissions ?? (() => probeRemoteDesktopPermissions());
     this.openPermissionSettingsFn = deps.openPermissionSettings ?? ((kind) => openSystemPermissionSettings(kind));
     this.createInputInjectorFn =
@@ -483,8 +541,103 @@ export class RemoteDesktopHostManager {
     const fps = rawFps !== undefined ? Math.max(5, Math.min(60, Math.round(rawFps))) : undefined;
     const audio = Boolean(cmd.audio);
     const viewOnly = Boolean(cmd.view_only ?? cmd.viewOnly);
+    const iceRestart = cmd.ice_restart === true || cmd.iceRestart === true;
     const viewerName =
       readString(cmd, "viewer_name", "viewerName", "viewer", "user_name", "client_name") || "远程端";
+
+    // Zero-flicker in-place ICE restart: reuse the existing session, capture window, HUD, and injector.
+    if (
+      iceRestart &&
+      this.activeSession &&
+      this.activeSession.sessionId === sessionId &&
+      !this.activeSession.closing &&
+      this.activeSession.hostWindow &&
+      !this.activeSession.hostWindow.isDestroyed()
+    ) {
+      const session = this.activeSession;
+      if (session.pendingOffer) {
+        clearTimeout(session.pendingOffer.timer);
+        const stalePending = session.pendingOffer;
+        session.pendingOffer = null;
+        stalePending.resolve({ ok: false, error: "ICE 重连已被新请求替代" });
+      }
+
+      try {
+        const effectiveQuality = cmd.quality !== undefined ? quality : session.quality;
+        const effectiveAudio = cmd.audio !== undefined ? audio : session.audio;
+        const preset = REMOTE_DESKTOP_QUALITY_PRESETS[effectiveQuality];
+        const answerPromise = this.waitForOfferAnswer(session);
+        this.sendToHostWindow(session, {
+          type: "start_offer",
+          iceRestart: true,
+          sessionId,
+          sdp,
+          iceServers,
+          sourceId: session.sourceIdMap[session.activeDisplay.id],
+          quality: effectiveQuality,
+          fps: fps ?? preset.maxFps,
+          audio: effectiveAudio,
+          displays: session.displays,
+          activeDisplayId: session.activeDisplay.id,
+          displaySources: session.sourceIdMap,
+          controlChannel: REMOTE_DESKTOP_CONTROL_CHANNEL,
+        });
+
+        const answer = await answerPromise;
+        if (this.activeSession !== session || session.closing) {
+          await this.replyToDaemon(reqId, { ok: false, error: "远程桌面会话已取消" });
+          return;
+        }
+
+        const normalizedAnswerSdp = normalizeSdp(answer.sdp);
+        if (!answer.ok || !normalizedAnswerSdp) {
+          const errMsg = answer.error || "被控端 ICE 重连创建 Answer 失败";
+          await this.closeActiveSession("offer_failed", { silentEmit: true });
+          await this.replyToDaemon(reqId, {
+            ok: false,
+            platform: this.platform,
+            permissions: session.permissions,
+            error: errMsg,
+          });
+          return;
+        }
+
+        session.quality = effectiveQuality;
+        if (typeof answer.audio === "boolean") {
+          session.audio = answer.audio;
+        }
+        this.log(`Remote desktop ICE restart answered: ${sessionId}`);
+
+        await this.replyToDaemon(reqId, {
+          ok: true,
+          session_id: sessionId,
+          sdp: normalizedAnswerSdp,
+          answer_sdp: normalizedAnswerSdp,
+          type: answer.type || "answer",
+          ice_restart: true,
+          displays: session.displays,
+          active_display_id: session.activeDisplay.id,
+          platform: this.platform,
+          permissions: session.permissions,
+          view_only: session.viewOnly,
+          audio: session.audio,
+        });
+        return;
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        logDesktopDiagIfUnexpected("remote_desktop.ice_restart_error", err, { sessionId });
+        if (this.activeSession === session) {
+          await this.closeActiveSession("offer_error", { silentEmit: true });
+        }
+        await this.replyToDaemon(reqId, {
+          ok: false,
+          platform: this.platform,
+          permissions: session.permissions,
+          error: errMsg,
+        });
+        return;
+      }
+    }
 
     // Only one active host session at a time to prevent display/input contention.
     if (this.activeSession) {
@@ -554,6 +707,13 @@ export class RemoteDesktopHostManager {
       hostReady: false,
       earlyIce: [],
       pendingOffer: null,
+      clipboardSyncEnabled: !viewOnly,
+      lastClipboardText: "",
+      clipboardEpoch: 0,
+      clipboardPollTimer: null,
+      autoLockOnDisconnect: false,
+      activeTransfers: new Map<string, ActiveFileTransfer>(),
+      fileOpChain: Promise.resolve(),
       closing: false,
     };
     this.activeSession = session;
@@ -651,6 +811,9 @@ export class RemoteDesktopHostManager {
           message: "当前设备不支持桌面音频捕获，已自动切换为仅视频传输。",
         });
       }
+      if (session.clipboardSyncEnabled && !session.closing) {
+        this.startClipboardPoller(session);
+      }
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
       logDesktopDiagIfUnexpected("remote_desktop.offer_error", err, { sessionId });
@@ -714,6 +877,19 @@ export class RemoteDesktopHostManager {
     if (this.activeSession !== session || session.closing) return;
 
     if (session.viewOnly && !isViewOnlyPermittedMessage(msg)) {
+      if (
+        msg.type === "file_start" ||
+        msg.type === "file_chunk" ||
+        msg.type === "file_end" ||
+        msg.type === "file_cancel"
+      ) {
+        this.sendHostChannelMessage(session, {
+          type: "file_ack",
+          transferId: msg.transferId,
+          status: "error",
+          error: "仅观看模式禁止传输文件",
+        });
+      }
       return;
     }
 
@@ -754,13 +930,77 @@ export class RemoteDesktopHostManager {
         }
         return;
       }
+      case "request_keyframe": {
+        if (!opts.fromHostWindow) {
+          this.sendToHostWindow(session, {
+            type: "request_keyframe",
+            sessionId: session.sessionId,
+          });
+        }
+        return;
+      }
+      case "set_clipboard_sync": {
+        session.clipboardSyncEnabled = msg.enabled;
+        if (msg.enabled) {
+          this.startClipboardPoller(session);
+        } else {
+          this.stopClipboardPoller(session);
+        }
+        return;
+      }
+      case "clipboard_set": {
+        const clipped = msg.text.slice(0, REMOTE_DESKTOP_MAX_CLIPBOARD_CHARS);
+        session.clipboardEpoch += 1;
+        session.lastClipboardText = clipped;
+        try {
+          await Promise.resolve(this.clipboardApi.writeText(clipped));
+        } catch (err) {
+          logDesktopDiagIfUnexpected("remote_desktop.clipboard_set", err);
+        }
+        return;
+      }
       case "clipboard_get": {
         try {
-          const text = String(this.clipboardApi.readText() ?? "").slice(0, REMOTE_DESKTOP_MAX_CLIPBOARD_CHARS);
+          const raw = await Promise.resolve(this.clipboardApi.readText());
+          const text = typeof raw === "string" ? raw.slice(0, REMOTE_DESKTOP_MAX_CLIPBOARD_CHARS) : "";
+          session.lastClipboardText = text;
           this.sendHostChannelMessage(session, { type: "clipboard", text });
         } catch (err) {
           logDesktopDiagIfUnexpected("remote_desktop.clipboard_get", err);
         }
+        return;
+      }
+      case "lock_screen": {
+        try {
+          await Promise.resolve(session.inputInjector.lockScreen());
+          this.sendHostChannelMessage(session, {
+            type: "notice",
+            level: "info",
+            message: "已锁定远端设备屏幕",
+          });
+        } catch (err) {
+          logDesktopDiagIfUnexpected("remote_desktop.lock_screen", err);
+        }
+        return;
+      }
+      case "set_auto_lock": {
+        session.autoLockOnDisconnect = msg.enabled;
+        return;
+      }
+      case "file_start": {
+        await this.enqueueFileOp(session, () => this.handleFileStart(session, msg));
+        return;
+      }
+      case "file_chunk": {
+        await this.enqueueFileOp(session, () => this.handleFileChunk(session, msg));
+        return;
+      }
+      case "file_end": {
+        await this.enqueueFileOp(session, () => this.handleFileEnd(session, msg));
+        return;
+      }
+      case "file_cancel": {
+        await this.enqueueFileOp(session, () => this.handleFileCancel(session, msg.transferId));
         return;
       }
       case "release_all": {
@@ -832,6 +1072,14 @@ export class RemoteDesktopHostManager {
     this.activeSession = null;
 
     this.unbindScreenListeners();
+    this.stopClipboardPoller(session);
+
+    try {
+      await session.fileOpChain;
+    } catch (err) {
+      logDesktopDiagIfUnexpected("remote_desktop.close_file_chain", err);
+    }
+    await this.abortAllFileTransfers(session);
 
     if (session.pendingOffer) {
       clearTimeout(session.pendingOffer.timer);
@@ -855,6 +1103,13 @@ export class RemoteDesktopHostManager {
     } catch (err) {
       logDesktopDiagIfUnexpected("remote_desktop.close_release_keys", err);
     }
+    if (session.autoLockOnDisconnect && !session.viewOnly) {
+      try {
+        await Promise.resolve(session.inputInjector.lockScreen());
+      } catch (err) {
+        logDesktopDiagIfUnexpected("remote_desktop.close_auto_lock", err);
+      }
+    }
     try {
       await Promise.resolve(session.inputInjector.dispose());
     } catch (err) {
@@ -864,6 +1119,14 @@ export class RemoteDesktopHostManager {
     const hostWindow = session.hostWindow;
     session.hostWindow = null;
     if (hostWindow && !hostWindow.isDestroyed()) {
+      const hostSession = (hostWindow.webContents as { session?: Electron.Session } | undefined)?.session;
+      if (hostSession && typeof hostSession.setDisplayMediaRequestHandler === "function") {
+        try {
+          hostSession.setDisplayMediaRequestHandler(null);
+        } catch (err) {
+          logDesktopDiagIfUnexpected("remote_desktop.clear_display_media_handler", err);
+        }
+      }
       try {
         hostWindow.webContents.send(REMOTE_HOST_IPC_CHANNELS.command, {
           type: "stop",
@@ -908,6 +1171,325 @@ export class RemoteDesktopHostManager {
       });
   }
 
+  private startClipboardPoller(session: ActiveRemoteDesktopSession): void {
+    if (session.closing || !session.clipboardSyncEnabled || session.clipboardPollTimer) return;
+    let polling = false;
+    const timer = setInterval(() => {
+      if (this.activeSession !== session || session.closing || !session.clipboardSyncEnabled) {
+        this.stopClipboardPoller(session);
+        return;
+      }
+      if (polling) return;
+      polling = true;
+      const epoch = session.clipboardEpoch;
+      void Promise.resolve()
+        .then(() => this.clipboardApi.readText())
+        .then((raw) => {
+          if (
+            this.activeSession !== session ||
+            session.closing ||
+            !session.clipboardSyncEnabled ||
+            epoch !== session.clipboardEpoch
+          ) {
+            return;
+          }
+          const text = typeof raw === "string" ? raw.slice(0, REMOTE_DESKTOP_MAX_CLIPBOARD_CHARS) : "";
+          if (text.length > 0 && text !== session.lastClipboardText) {
+            session.lastClipboardText = text;
+            this.sendHostChannelMessage(session, { type: "clipboard", text });
+          }
+        })
+        .catch((err) => {
+          logDesktopDiagIfUnexpected("remote_desktop.clipboard_poll", err);
+        })
+        .finally(() => {
+          polling = false;
+        });
+    }, this.clipboardPollIntervalMs);
+    timer.unref?.();
+    session.clipboardPollTimer = timer;
+  }
+
+  private stopClipboardPoller(session: ActiveRemoteDesktopSession): void {
+    if (session.clipboardPollTimer) {
+      clearInterval(session.clipboardPollTimer);
+      session.clipboardPollTimer = null;
+    }
+  }
+
+  private enqueueFileOp(session: ActiveRemoteDesktopSession, fn: () => Promise<void>): Promise<void> {
+    const next = session.fileOpChain.then(fn, fn);
+    session.fileOpChain = next.catch(() => {
+      /* individual file transfer errors are already handled and reported via file_ack */
+    });
+    return next;
+  }
+
+  private async pickUniqueFinalPath(
+    session: ActiveRemoteDesktopSession,
+    dir: string,
+    safeName: string,
+  ): Promise<string> {
+    const parsed = parsePath(safeName);
+    const stem = parsed.name || "memento-transfer";
+    const ext = parsed.ext || "";
+    const reserved = new Set<string>();
+    for (const transfer of session.activeTransfers.values()) {
+      reserved.add(transfer.finalPath);
+    }
+
+    for (let idx = 0; idx < 10_000; idx++) {
+      const candidateName = idx === 0 ? safeName : `${stem} (${idx})${ext}`;
+      const candidatePath = join(dir, candidateName);
+      if (reserved.has(candidatePath)) continue;
+      try {
+        await access(candidatePath);
+      } catch {
+        return candidatePath;
+      }
+    }
+    return join(dir, `${stem} (${Date.now()})${ext}`);
+  }
+
+  private async cleanupTransferFile(transfer: ActiveFileTransfer): Promise<void> {
+    try {
+      await transfer.fd.close();
+    } catch {
+      /* ignore already-closed handle */
+    }
+    try {
+      await unlink(transfer.tempPath);
+    } catch {
+      /* ignore missing temp part file */
+    }
+  }
+
+  private async abortAllFileTransfers(session: ActiveRemoteDesktopSession): Promise<void> {
+    const entries = [...session.activeTransfers.values()];
+    session.activeTransfers.clear();
+    for (const transfer of entries) {
+      await this.cleanupTransferFile(transfer);
+    }
+  }
+
+  private async handleFileStart(
+    session: ActiveRemoteDesktopSession,
+    msg: Extract<RemoteDesktopInputMessage, { type: "file_start" }>,
+  ): Promise<void> {
+    if (this.activeSession !== session || session.closing) return;
+    if (session.activeTransfers.has(msg.transferId)) {
+      this.sendHostChannelMessage(session, {
+        type: "file_ack",
+        transferId: msg.transferId,
+        status: "error",
+        error: "传输任务已存在",
+      });
+      return;
+    }
+    if (session.activeTransfers.size >= MAX_CONCURRENT_FILE_TRANSFERS) {
+      this.sendHostChannelMessage(session, {
+        type: "file_ack",
+        transferId: msg.transferId,
+        status: "error",
+        error: `同时最多传输 ${MAX_CONCURRENT_FILE_TRANSFERS} 个文件，请稍后重试`,
+      });
+      return;
+    }
+    if (!Number.isFinite(msg.size) || msg.size < 0 || msg.size > REMOTE_DESKTOP_MAX_FILE_BYTES) {
+      this.sendHostChannelMessage(session, {
+        type: "file_ack",
+        transferId: msg.transferId,
+        status: "error",
+        error: "文件大小超出限制（最大 50 MB）",
+      });
+      return;
+    }
+
+    const safeName = sanitizeRemoteDesktopFileName(msg.name);
+    let fd: FileHandle | null = null;
+    let tempPath = "";
+    try {
+      await mkdir(this.downloadsDir, { recursive: true });
+      const finalPath = await this.pickUniqueFinalPath(session, this.downloadsDir, safeName);
+      tempPath = `${finalPath}.${msg.transferId}.part`;
+      fd = await open(tempPath, "w");
+
+      if (this.activeSession !== session || session.closing) {
+        await fd.close().catch(() => {
+          /* ignore */
+        });
+        await unlink(tempPath).catch(() => {
+          /* ignore */
+        });
+        return;
+      }
+
+      session.activeTransfers.set(msg.transferId, {
+        name: basename(finalPath),
+        expectedSize: msg.size,
+        receivedBytes: 0,
+        lastAckBytes: 0,
+        chunksSinceAck: 0,
+        tempPath,
+        finalPath,
+        fd,
+        nextIndex: 0,
+      });
+
+      this.sendHostChannelMessage(session, {
+        type: "file_ack",
+        transferId: msg.transferId,
+        status: "ready",
+        receivedBytes: 0,
+      });
+    } catch (err) {
+      if (fd) {
+        await fd.close().catch(() => {
+          /* ignore */
+        });
+      }
+      if (tempPath) {
+        await unlink(tempPath).catch(() => {
+          /* ignore */
+        });
+      }
+      const errMsg = err instanceof Error ? err.message : String(err);
+      logDesktopDiagIfUnexpected("remote_desktop.file_start", err, { transferId: msg.transferId });
+      this.sendHostChannelMessage(session, {
+        type: "file_ack",
+        transferId: msg.transferId,
+        status: "error",
+        error: `准备接收文件失败：${errMsg}`,
+      });
+    }
+  }
+
+  private async handleFileChunk(
+    session: ActiveRemoteDesktopSession,
+    msg: Extract<RemoteDesktopInputMessage, { type: "file_chunk" }>,
+  ): Promise<void> {
+    if (this.activeSession !== session || session.closing) return;
+    const transfer = session.activeTransfers.get(msg.transferId);
+    if (!transfer) {
+      this.sendHostChannelMessage(session, {
+        type: "file_ack",
+        transferId: msg.transferId,
+        status: "error",
+        error: "未找到对应的文件传输任务",
+      });
+      return;
+    }
+
+    if (msg.index !== transfer.nextIndex) {
+      session.activeTransfers.delete(msg.transferId);
+      await this.cleanupTransferFile(transfer);
+      this.sendHostChannelMessage(session, {
+        type: "file_ack",
+        transferId: msg.transferId,
+        status: "error",
+        error: `文件分片顺序异常（期望 ${transfer.nextIndex}，收到 ${msg.index}）`,
+      });
+      return;
+    }
+
+    const buf = Buffer.from(msg.data, "base64");
+    if (transfer.receivedBytes + buf.length > REMOTE_DESKTOP_MAX_FILE_BYTES) {
+      session.activeTransfers.delete(msg.transferId);
+      await this.cleanupTransferFile(transfer);
+      this.sendHostChannelMessage(session, {
+        type: "file_ack",
+        transferId: msg.transferId,
+        status: "error",
+        error: "文件大小超出限制（最大 50 MB）",
+      });
+      return;
+    }
+
+    try {
+      await transfer.fd.write(buf);
+      transfer.receivedBytes += buf.length;
+      transfer.nextIndex += 1;
+      transfer.chunksSinceAck += 1;
+
+      if (
+        transfer.chunksSinceAck >= FILE_PROGRESS_ACK_CHUNK_INTERVAL ||
+        transfer.receivedBytes - transfer.lastAckBytes >= FILE_PROGRESS_ACK_BYTE_INTERVAL
+      ) {
+        transfer.chunksSinceAck = 0;
+        transfer.lastAckBytes = transfer.receivedBytes;
+        this.sendHostChannelMessage(session, {
+          type: "file_ack",
+          transferId: msg.transferId,
+          status: "progress",
+          receivedBytes: transfer.receivedBytes,
+        });
+      }
+    } catch (err) {
+      session.activeTransfers.delete(msg.transferId);
+      await this.cleanupTransferFile(transfer);
+      const errMsg = err instanceof Error ? err.message : String(err);
+      logDesktopDiagIfUnexpected("remote_desktop.file_chunk", err, { transferId: msg.transferId });
+      this.sendHostChannelMessage(session, {
+        type: "file_ack",
+        transferId: msg.transferId,
+        status: "error",
+        error: `写入文件失败：${errMsg}`,
+      });
+    }
+  }
+
+  private async handleFileEnd(
+    session: ActiveRemoteDesktopSession,
+    msg: Extract<RemoteDesktopInputMessage, { type: "file_end" }>,
+  ): Promise<void> {
+    if (this.activeSession !== session || session.closing) return;
+    const transfer = session.activeTransfers.get(msg.transferId);
+    if (!transfer) {
+      this.sendHostChannelMessage(session, {
+        type: "file_ack",
+        transferId: msg.transferId,
+        status: "error",
+        error: "未找到对应的文件传输任务",
+      });
+      return;
+    }
+    session.activeTransfers.delete(msg.transferId);
+
+    try {
+      await transfer.fd.close();
+      await rename(transfer.tempPath, transfer.finalPath);
+      this.sendHostChannelMessage(session, {
+        type: "file_ack",
+        transferId: msg.transferId,
+        status: "done",
+        receivedBytes: transfer.receivedBytes,
+        savedPath: transfer.finalPath,
+      });
+      this.sendHostChannelMessage(session, {
+        type: "notice",
+        level: "info",
+        message: `已接收文件：${transfer.name}`,
+      });
+    } catch (err) {
+      await this.cleanupTransferFile(transfer);
+      const errMsg = err instanceof Error ? err.message : String(err);
+      logDesktopDiagIfUnexpected("remote_desktop.file_end", err, { transferId: msg.transferId });
+      this.sendHostChannelMessage(session, {
+        type: "file_ack",
+        transferId: msg.transferId,
+        status: "error",
+        error: `保存文件失败：${errMsg}`,
+      });
+    }
+  }
+
+  private async handleFileCancel(session: ActiveRemoteDesktopSession, transferId: string): Promise<void> {
+    const transfer = session.activeTransfers.get(transferId);
+    if (!transfer) return;
+    session.activeTransfers.delete(transferId);
+    await this.cleanupTransferFile(transfer);
+  }
+
   private async createHiddenHostWindow(session: ActiveRemoteDesktopSession): Promise<BrowserWindow> {
     const hostWindow = this.createBrowserWindowFn({
       width: 320,
@@ -919,9 +1501,48 @@ export class RemoteDesktopHostManager {
         contextIsolation: true,
         nodeIntegration: false,
         backgroundThrottling: false,
+        partition: REMOTE_HOST_SESSION_PARTITION,
         preload: this.preloadPath,
       },
     });
+    const hostSession = (hostWindow.webContents as { session?: Electron.Session } | undefined)?.session;
+    if (hostSession && typeof hostSession.setDisplayMediaRequestHandler === "function") {
+      try {
+        hostSession.setDisplayMediaRequestHandler((request, callback) => {
+          void (async () => {
+            try {
+              const sources = await this.getDesktopSourcesFn({
+                types: ["screen"],
+                thumbnailSize: { width: 1, height: 1 },
+              });
+              const expectedSourceId = session.sourceIdMap[session.activeDisplay.id];
+              const matchedSource =
+                (expectedSourceId ? sources.find((src) => src.id === expectedSourceId) : undefined) ??
+                sources.find((src) => String(src.display_id ?? "").trim() === session.activeDisplay.id) ??
+                sources[0];
+
+              if (!matchedSource) {
+                callback({});
+                return;
+              }
+
+              const allowLoopbackAudio =
+                Boolean(request?.audioRequested ?? true) &&
+                (this.platform === "darwin" || this.platform === "win32");
+              callback({
+                video: matchedSource,
+                ...(allowLoopbackAudio ? { audio: "loopback" as const } : {}),
+              });
+            } catch (err) {
+              logDesktopDiagIfUnexpected("remote_desktop.display_media_handler", err);
+              callback({});
+            }
+          })();
+        });
+      } catch (err) {
+        logDesktopDiagIfUnexpected("remote_desktop.set_display_media_handler", err);
+      }
+    }
     hostWindow.once("closed", () => {
       if (this.activeSession === session && !session.closing) {
         void this.closeActiveSession("host_window_closed");

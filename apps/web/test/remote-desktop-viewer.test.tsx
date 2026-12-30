@@ -5,10 +5,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RemoteDesktopDeviceStatus, RemoteDesktopDisplayInfo, RemoteDesktopInputMessage } from "@memento/core";
 import {
   RemoteDesktopClient,
+  computeAutoFollowPan,
+  computeRenderedVideoSubRect,
   createMouseMoveCoalescer,
   mapPointerToVideoNormalized,
+  mapPointerToVideoNormalizedRotated,
+  mapVideoNormalizedToElementPercent,
+  remapCrossOsKeyModifiers,
+  rotateTrackpadDelta,
   type MouseMoveMessage,
   type RemoteDesktopClientOptions,
+  type RemoteDesktopFileProgress,
   type RemoteDesktopTelemetry,
 } from "../src/lib/remote-desktop/client";
 import {
@@ -20,7 +27,11 @@ import ExecutionCard, {
   type ToolCallItem,
 } from "../src/components/ExecutionCard";
 import { I18nContext, createSafeTranslationsProxy } from "../src/lib/i18n";
-import { __resetMobileOverlayForTest } from "../src/lib/mobile-overlay";
+import {
+  __resetMobileOverlayForTest,
+  acquireMobileOverlay,
+  setMobileOrientation,
+} from "../src/lib/mobile-overlay";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -57,7 +68,12 @@ function createFakeClient(
   const texts: string[] = [];
   const switchedDisplays: string[] = [];
   const qualityChanges: string[] = [];
+  const autoLockChanges: boolean[] = [];
+  const clipboardSyncChanges: boolean[] = [];
+  const uploadedFiles: File[] = [];
   let wakeCount = 0;
+  let lockCount = 0;
+  let keyframeCount = 0;
   let disconnectCount = 0;
 
   const client: RemoteDesktopClientLike = {
@@ -101,6 +117,52 @@ function createFakeClient(
       wakeCount += 1;
       return true;
     }),
+    lockScreen: vi.fn(() => {
+      lockCount += 1;
+      return true;
+    }),
+    setAutoLock: vi.fn((enabled: boolean) => {
+      autoLockChanges.push(enabled);
+      return true;
+    }),
+    setClipboardSync: vi.fn((enabled: boolean) => {
+      clipboardSyncChanges.push(enabled);
+      return true;
+    }),
+    requestKeyframe: vi.fn(() => {
+      keyframeCount += 1;
+      return true;
+    }),
+    sendFile: vi.fn((file: File, onProgress?: (p: RemoteDesktopFileProgress) => void) => {
+      uploadedFiles.push(file);
+      const transferId = `mock-ft-${uploadedFiles.length}`;
+      onProgress?.({
+        transferId,
+        name: file.name,
+        sentBytes: Math.floor(file.size / 2),
+        totalBytes: file.size,
+        status: "sending",
+      });
+      const promise = Promise.resolve({
+        ok: true,
+        savedPath: `/Users/demo/Downloads/${file.name}`,
+      }).then((res) => {
+        onProgress?.({
+          transferId,
+          name: file.name,
+          sentBytes: file.size,
+          totalBytes: file.size,
+          status: "done",
+          savedPath: res.savedPath,
+        });
+        return res;
+      });
+      return {
+        transferId,
+        cancel: vi.fn(),
+        promise,
+      };
+    }),
     sendShortcut: vi.fn((keys: string[]) => {
       shortcuts.push(keys);
       return true;
@@ -119,7 +181,12 @@ function createFakeClient(
     texts,
     switchedDisplays,
     qualityChanges,
+    autoLockChanges,
+    clipboardSyncChanges,
+    uploadedFiles,
     getWakeCount: () => wakeCount,
+    getLockCount: () => lockCount,
+    getKeyframeCount: () => keyframeCount,
     getDisconnectCount: () => disconnectCount,
     options: opts,
   };
@@ -779,5 +846,581 @@ describe("RemoteDesktopClient WebRTC telemetry & blur release_all", () => {
     expect(dcMessages.some((m) => JSON.parse(m).type === "release_all")).toBe(true);
 
     await client.disconnect({ notifyServer: true });
+  });
+});
+
+describe("V2 Geometry, Rotation, Auto-Follow Pan & Cross-OS Modifier Helpers", () => {
+  it("projects normalized cursor onto 16:9 video letterboxed inside a 390x844 portrait phone with 0px vertical error", () => {
+    const phoneRect = { left: 0, top: 0, width: 390, height: 844 };
+    const sub = computeRenderedVideoSubRect(phoneRect, 1920, 1080, "contain");
+    expect(sub.width).toBeCloseTo(390, 5);
+    expect(sub.height).toBeCloseTo(219.375, 5);
+    expect(sub.top).toBeCloseTo(312.3125, 5);
+
+    const topEdge = mapVideoNormalizedToElementPercent(0.5, 0, phoneRect, 1920, 1080, "contain");
+    expect(topEdge.leftPct).toBeCloseTo(50, 5);
+    expect((topEdge.topPct / 100) * phoneRect.height).toBeCloseTo(sub.top, 5);
+
+    const center = mapVideoNormalizedToElementPercent(0.5, 0.5, phoneRect, 1920, 1080, "contain");
+    expect(center.leftPct).toBeCloseTo(50, 5);
+    expect(center.topPct).toBeCloseTo(50, 5);
+
+    const bottomEdge = mapVideoNormalizedToElementPercent(1, 1, phoneRect, 1920, 1080, "contain");
+    expect(bottomEdge.leftPct).toBeCloseTo(100, 5);
+    expect((bottomEdge.topPct / 100) * phoneRect.height).toBeCloseTo(sub.top + sub.height, 5);
+
+    // Actual 1:1 mode maps directly to 0%..100%
+    const actualPt = mapVideoNormalizedToElementPercent(0.25, 0.75, phoneRect, 1920, 1080, "actual");
+    expect(actualPt).toEqual({ leftPct: 25, topPct: 75 });
+  });
+
+  it("maps virtual 90° CW landscape touches and trackpad deltas accurately", () => {
+    // Portrait phone screen 390x844 showing a rotated 844x390 landscape stage with 16:9 video (1920x1080)
+    // Unrotated local container is 844x390 -> video 16:9 fits height=390, width=693.333, leftBar=75.333
+    const rotatedRect = { left: 0, top: 0, width: 390, height: 844 };
+
+    // Center of rotated screen -> exact center (0.5, 0.5)
+    const center = mapPointerToVideoNormalizedRotated(195, 422, rotatedRect, 1920, 1080, "contain", true);
+    expect(center.inside).toBe(true);
+    expect(center.x).toBeCloseTo(0.5, 5);
+    expect(center.y).toBeCloseTo(0.5, 5);
+
+    // In 1:1 actual mode (fills 844x390 completely), verify all 4 corners of rotate(90deg) CW:
+    // Top-right of portrait screen (x=390, y=0) -> remote top-left (0, 0)
+    const tl = mapPointerToVideoNormalizedRotated(390, 0, rotatedRect, 1920, 1080, "actual", true);
+    expect(tl.inside).toBe(true);
+    expect(tl.x).toBeCloseTo(0, 5);
+    expect(tl.y).toBeCloseTo(0, 5);
+
+    // Bottom-right of portrait screen (x=390, y=844) -> remote top-right (1, 0)
+    const tr = mapPointerToVideoNormalizedRotated(390, 844, rotatedRect, 1920, 1080, "actual", true);
+    expect(tr.inside).toBe(true);
+    expect(tr.x).toBeCloseTo(1, 5);
+    expect(tr.y).toBeCloseTo(0, 5);
+
+    // Top-left of portrait screen (x=0, y=0) -> remote bottom-left (0, 1)
+    const bl = mapPointerToVideoNormalizedRotated(0, 0, rotatedRect, 1920, 1080, "actual", true);
+    expect(bl.inside).toBe(true);
+    expect(bl.x).toBeCloseTo(0, 5);
+    expect(bl.y).toBeCloseTo(1, 5);
+
+    // Bottom-left of portrait screen (x=0, y=844) -> remote bottom-right (1, 1)
+    const br = mapPointerToVideoNormalizedRotated(0, 844, rotatedRect, 1920, 1080, "actual", true);
+    expect(br.inside).toBe(true);
+    expect(br.x).toBeCloseTo(1, 5);
+    expect(br.y).toBeCloseTo(1, 5);
+
+    // Trackpad delta rotation: 90° CW -> remoteDx = dy, remoteDy = -dx
+    expect(rotateTrackpadDelta(12, 25, true)).toEqual({ dx: 25, dy: -12 });
+    expect(rotateTrackpadDelta(12, 25, false)).toEqual({ dx: 12, dy: 25 });
+    expect(rotateTrackpadDelta(0, 0, true)).toEqual({ dx: 0, dy: 0 });
+  });
+
+  it("keeps cursor inside zoomed viewport via computeAutoFollowPan and strictly clamps pan bounds", () => {
+    const stage = { width: 400, height: 800 };
+
+    // Below 1.05x zoom always resets pan to origin
+    expect(computeAutoFollowPan({ x: 0.9, y: 0.9 }, 1.0, { x: 50, y: -40 }, stage)).toEqual({ x: 0, y: 0 });
+
+    // Cursor inside safe inner zone (within 36% of center) leaves pan unchanged
+    expect(computeAutoFollowPan({ x: 0.55, y: 0.5 }, 2, { x: 0, y: 0 }, stage)).toEqual({ x: 0, y: 0 });
+
+    // Cursor near right edge (x=0.9 at 2x zoom: visX = 0.4 * 400 * 2 = 320 > safeHalfW 144 -> panX = -176)
+    const nearRight = computeAutoFollowPan({ x: 0.9, y: 0.5 }, 2, { x: 0, y: 0 }, stage);
+    expect(nearRight.x).toBeCloseTo(-176, 5);
+    expect(nearRight.y).toBe(0);
+
+    // Cursor at extreme edge (x=1, y=0) strictly clamps pan within [-maxPan, +maxPan] = [-200..200, -400..400]
+    const extreme = computeAutoFollowPan({ x: 1, y: 0 }, 2, { x: 0, y: 0 }, stage);
+    expect(extreme.x).toBe(-200);
+    expect(extreme.y).toBe(400);
+  });
+
+  it("swaps Meta <-> Control codes, keys, and modifier flags cleanly when remapCrossOsKeyModifiers is enabled", () => {
+    expect(
+      remapCrossOsKeyModifiers("MetaLeft", "Meta", { meta: true, ctrl: false, alt: false, shift: false }, true),
+    ).toEqual({
+      code: "ControlLeft",
+      key: "Control",
+      modifiers: { meta: false, ctrl: true, alt: false, shift: false },
+    });
+
+    expect(
+      remapCrossOsKeyModifiers("ControlRight", "Control", { meta: false, ctrl: true, alt: true, shift: false }, true),
+    ).toEqual({
+      code: "MetaRight",
+      key: "Meta",
+      modifiers: { meta: true, ctrl: false, alt: true, shift: false },
+    });
+
+    expect(
+      remapCrossOsKeyModifiers("KeyC", "c", { meta: true, ctrl: false, alt: false, shift: false }, true),
+    ).toEqual({
+      code: "KeyC",
+      key: "c",
+      modifiers: { meta: false, ctrl: true, alt: false, shift: false },
+    });
+
+    // Disabled returns original untouched
+    expect(
+      remapCrossOsKeyModifiers("MetaLeft", "Meta", { meta: true, ctrl: false }, false),
+    ).toEqual({
+      code: "MetaLeft",
+      key: "Meta",
+      modifiers: { meta: true, ctrl: false },
+    });
+  });
+
+  it("manages data-overlay-immersive and invokes mobile orientation bridge cleanly", () => {
+    __resetMobileOverlayForTest();
+    const release = acquireMobileOverlay({ bg: "#0B0D10", immersive: true });
+    expect(document.documentElement.getAttribute("data-overlay")).toBe("1");
+    expect(document.documentElement.getAttribute("data-overlay-bg")).toBe("#0B0D10");
+    expect(document.documentElement.getAttribute("data-overlay-immersive")).toBe("1");
+
+    const orientationSpy = vi.fn();
+    (window as Window & { __memento_set_orientation?: (m: string) => void }).__memento_set_orientation = orientationSpy;
+    setMobileOrientation("landscape");
+    expect(orientationSpy).toHaveBeenCalledWith("landscape");
+    delete (window as Window & { __memento_set_orientation?: (m: string) => void }).__memento_set_orientation;
+
+    const postSpy = vi.fn();
+    window.ReactNativeWebView = { postMessage: postSpy };
+    setMobileOrientation("portrait");
+    expect(postSpy).toHaveBeenCalledWith(JSON.stringify({ type: "orientation", mode: "portrait" }));
+    delete window.ReactNativeWebView;
+
+    release();
+    expect(document.documentElement.getAttribute("data-overlay-immersive")).toBeNull();
+    __resetMobileOverlayForTest();
+  });
+});
+
+describe("RemoteDesktopClient V2 Auto-Reconnect, App Resume & File Transfer", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  function setupMockWebRtcEnv(opts?: { failIceRestartOffers?: boolean }) {
+    const dcMessages: string[] = [];
+    const offerPayloads: Array<Record<string, unknown>> = [];
+    const createdSessions: Array<Record<string, unknown>> = [];
+    let sessionSeq = 0;
+
+    const createFakeDc = () => ({
+      readyState: "open" as string,
+      bufferedAmount: 0,
+      bufferedAmountLowThreshold: 0,
+      send: vi.fn((payload: string) => {
+        dcMessages.push(payload);
+      }),
+      close: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      onopen: null as null | (() => void),
+      onclose: null as null | (() => void),
+      onmessage: null as null | ((ev: { data: string }) => void),
+    });
+
+    const pcs: FakePc[] = [];
+    const dcs: ReturnType<typeof createFakeDc>[] = [];
+
+    class FakePc {
+      public iceConnectionState = "connected";
+      public connectionState = "connected";
+      public ontrack: ((ev: unknown) => void) | null = null;
+      public onicecandidate: ((ev: unknown) => void) | null = null;
+      public oniceconnectionstatechange: (() => void) | null = null;
+      public onconnectionstatechange: (() => void) | null = null;
+      public addTransceiver = vi.fn(() => ({ setCodecPreferences: vi.fn() }));
+      public restartIce = vi.fn();
+      public createDataChannel = vi.fn(() => {
+        const dc = createFakeDc();
+        dcs.push(dc);
+        return dc;
+      });
+      public createOffer = vi.fn(async (_options?: RTCOfferOptions) => ({ type: "offer", sdp: "v=0-offer" }));
+      public setLocalDescription = vi.fn(async () => {});
+      public setRemoteDescription = vi.fn(async () => {});
+      public addIceCandidate = vi.fn(async () => {});
+      public getStats = vi.fn(async () => new Map());
+      public close = vi.fn();
+
+      constructor() {
+        pcs.push(this);
+      }
+    }
+
+    vi.stubGlobal("RTCPeerConnection", FakePc);
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/remote-desktop/sessions")) {
+        sessionSeq += 1;
+        if (typeof init?.body === "string") {
+          createdSessions.push(JSON.parse(init.body) as Record<string, unknown>);
+        }
+        return new Response(
+          JSON.stringify({
+            session_id: `sess-${sessionSeq}`,
+            device_id: "dev-v2",
+            ice_servers: [{ urls: "stun:stun.example.com:3478" }],
+            has_turn: true,
+            displays: [{ id: "d1", label: "Main", width: 1920, height: 1080, x: 0, y: 0, scaleFactor: 1, primary: true }],
+            platform: "darwin",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/offer")) {
+        const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+        offerPayloads.push(body);
+        if (opts?.failIceRestartOffers && body.ice_restart === true) {
+          return new Response(JSON.stringify({ detail: "session expired" }), {
+            status: 404,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            answer_sdp: "v=0-answer",
+            displays: [{ id: "d1", label: "Main", width: 1920, height: 1080, x: 0, y: 0, scaleFactor: 1, primary: true }],
+            active_display_id: "d1",
+            platform: "darwin",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/events")) {
+        return new Response("", { status: 200, headers: { "Content-Type": "text/event-stream" } });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+
+    return { pcs, dcs, dcMessages, offerPayloads, createdSessions };
+  }
+
+  it("performs automatic ICE restart on disconnected state and rebuilds session preserving preferences if ICE restarts fail", async () => {
+    vi.useFakeTimers();
+    const env = setupMockWebRtcEnv({ failIceRestartOffers: true });
+    const states: string[] = [];
+
+    const client = new RemoteDesktopClient({
+      deviceId: "dev-v2",
+      displayId: "d1",
+      quality: "hd",
+      audio: true,
+      autoLock: true,
+      clipboardSync: true,
+      callbacks: {
+        onStateChange: (s) => states.push(s),
+      },
+    });
+
+    await client.connect();
+    expect(client.getState()).toBe("connected");
+    expect(env.createdSessions).toHaveLength(1);
+
+    // Simulate WebRTC network drop -> enters reconnecting (NOT failed)
+    const pc1 = env.pcs[0]!;
+    pc1.iceConnectionState = "disconnected";
+    pc1.connectionState = "disconnected";
+    pc1.oniceconnectionstatechange?.();
+    expect(client.getState()).toBe("reconnecting");
+
+    // 800ms -> ICE restart attempt #1 (fails with 404)
+    await vi.advanceTimersByTimeAsync(850);
+    expect(pc1.createOffer).toHaveBeenCalledWith({ iceRestart: true });
+    expect(env.offerPayloads.some((p) => p.ice_restart === true)).toBe(true);
+
+    // 3000ms -> ICE restart attempt #2 (fails with 404) -> triggers seamless 1x full session rebuild
+    await vi.advanceTimersByTimeAsync(3100);
+    await flushMicrotasks(10);
+
+    expect(env.createdSessions).toHaveLength(2);
+    expect(env.createdSessions[1]).toMatchObject({
+      device_id: "dev-v2",
+      display_id: "d1",
+      quality: "hd",
+      audio: true,
+      view_only: false,
+    });
+    expect(client.getSessionId()).toBe("sess-2");
+    expect(client.getState()).toBe("connected");
+
+    // When rebuilt DataChannel opens, autoLock and clipboardSync are restored automatically
+    env.dcMessages.length = 0;
+    env.dcs[1]!.onopen?.();
+    const parsedRebuiltMsgs = env.dcMessages.map((m) => JSON.parse(m) as { type: string; enabled?: boolean });
+    expect(parsedRebuiltMsgs).toContainEqual({ type: "set_auto_lock", enabled: true });
+    expect(parsedRebuiltMsgs).toContainEqual({ type: "set_clipboard_sync", enabled: true });
+    expect(states).not.toContain("failed");
+
+    await client.disconnect({ notifyServer: true });
+  });
+
+  it("probes ping + request_keyframe on memento:app-active and triggers ICE restart if no pong arrives within 2000ms", async () => {
+    vi.useFakeTimers();
+    const env = setupMockWebRtcEnv();
+
+    const client = new RemoteDesktopClient({ deviceId: "dev-v2" });
+    await client.connect();
+
+    env.dcMessages.length = 0;
+    window.dispatchEvent(new Event("memento:app-active"));
+
+    const sentTypes = env.dcMessages.map((m) => (JSON.parse(m) as { type: string }).type);
+    expect(sentTypes).toContain("ping");
+    expect(sentTypes).toContain("request_keyframe");
+
+    // No pong arrives within 2000ms -> automatic ICE restart fires
+    await vi.advanceTimersByTimeAsync(2050);
+    await flushMicrotasks(8);
+
+    expect(env.pcs[0]!.createOffer).toHaveBeenCalledWith({ iceRestart: true });
+    expect(env.offerPayloads.some((p) => p.ice_restart === true)).toBe(true);
+
+    await client.disconnect({ notifyServer: true });
+  });
+
+  it("streams multi-chunk files over DataChannel with base64 encoding and resolves on host file_ack", async () => {
+    const env = setupMockWebRtcEnv();
+    const acks: Array<{ transferId: string; status: string }> = [];
+
+    const client = new RemoteDesktopClient({
+      deviceId: "dev-v2",
+      callbacks: {
+        onFileAck: (ack) => acks.push({ transferId: ack.transferId, status: ack.status }),
+      },
+    });
+    await client.connect();
+
+    // 70 KB file -> 3 chunks (32KB + 32KB + 6KB)
+    const payloadBytes = new Uint8Array(70 * 1024);
+    for (let i = 0; i < payloadBytes.length; i++) {
+      payloadBytes[i] = i % 251;
+    }
+    const file = new File([payloadBytes], "../secret/report.bin", { type: "application/octet-stream" });
+
+    const progressUpdates: RemoteDesktopFileProgress[] = [];
+    const handle = client.sendFile(file, (p) => progressUpdates.push(p));
+
+    // Wait for async chunk loop to emit file_start, 3x file_chunk, file_end
+    for (let i = 0; i < 30; i++) {
+      await flushMicrotasks(4);
+      if (env.dcMessages.some((m) => (JSON.parse(m) as { type: string }).type === "file_end")) break;
+    }
+
+    const parsed = env.dcMessages.map((m) => JSON.parse(m) as Record<string, unknown>);
+    const startMsg = parsed.find((m) => m.type === "file_start");
+    const chunkMsgs = parsed.filter((m) => m.type === "file_chunk");
+    const endMsg = parsed.find((m) => m.type === "file_end");
+
+    expect(startMsg).toMatchObject({
+      type: "file_start",
+      transferId: handle.transferId,
+      name: "report.bin",
+      size: 70 * 1024,
+    });
+    expect(chunkMsgs).toHaveLength(3);
+    expect(chunkMsgs.map((c) => c.index)).toEqual([0, 1, 2]);
+    expect(endMsg).toEqual({ type: "file_end", transferId: handle.transferId });
+
+    // Host sends file_ack done -> promise resolves cleanly with savedPath
+    env.dcs[0]!.onmessage?.({
+      data: JSON.stringify({
+        type: "file_ack",
+        transferId: handle.transferId,
+        status: "done",
+        savedPath: "/Users/demo/Downloads/report.bin",
+      }),
+    });
+
+    const result = await handle.promise;
+    expect(result).toEqual({ ok: true, savedPath: "/Users/demo/Downloads/report.bin" });
+    expect(acks).toEqual([{ transferId: handle.transferId, status: "done" }]);
+    expect(progressUpdates[progressUpdates.length - 1]).toMatchObject({
+      status: "done",
+      sentBytes: 70 * 1024,
+      savedPath: "/Users/demo/Downloads/report.bin",
+    });
+
+    await client.disconnect({ notifyServer: true });
+  });
+});
+
+describe("RemoteDesktopViewer V2 Mobile Compact Bar, Rotation, Security & File Drop UI", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  const origInnerWidth = window.innerWidth;
+  const origInnerHeight = window.innerHeight;
+
+  beforeEach(() => {
+    __resetMobileOverlayForTest();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: origInnerWidth });
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: origInnerHeight });
+    delete (window as Window & { __memento_set_orientation?: unknown }).__memento_set_orientation;
+    vi.restoreAllMocks();
+    __resetMobileOverlayForTest();
+  });
+
+  it("renders compact mobile top bar on 390x844 phones, toggles virtual 90° landscape, and wires More sheet security & Shift latch", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 390 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 844 });
+    const orientationSpy = vi.fn();
+    (window as Window & { __memento_set_orientation?: (m: string) => void }).__memento_set_orientation = orientationSpy;
+
+    mockStatusResponse({
+      device_id: "mac-mobile",
+      device_name: "Studio Mac (Darwin)",
+      online: true,
+      supported: true,
+      platform: "darwin",
+      displays: [{ id: "d1", label: "Main", width: 1920, height: 1080, x: 0, y: 0, scaleFactor: 2, primary: true }],
+      permissions: { screenRecording: "granted", accessibility: true, inputSupported: true },
+      ice_servers: [],
+      has_turn: false,
+    });
+
+    let fake: ReturnType<typeof createFakeClient> | null = null;
+    await act(async () => {
+      root.render(
+        <RemoteDesktopViewer
+          deviceId="mac-mobile"
+          initialTouchMode={true}
+          clientFactory={(opts) => {
+            fake = createFakeClient(opts);
+            return fake.client;
+          }}
+        />,
+      );
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    // Mobile immersion attribute & auto orientation enabled on mount
+    expect(document.documentElement.getAttribute("data-overlay-immersive")).toBe("1");
+    expect(orientationSpy).toHaveBeenCalledWith("auto");
+
+    // Compact mobile header rendered without cramming desktop controls
+    const compactBar = container.querySelector('[data-testid="rd-toolbar-expanded"][data-compact-mobile="1"]');
+    expect(compactBar).toBeTruthy();
+
+    // Auto-clipboard sync enabled automatically on connect in control mode
+    expect(fake!.clipboardSyncChanges).toContain(true);
+
+    // Open More popover -> trigger Lock Screen, Auto-Lock toggle, and Refresh Screen
+    const moreBtn = container.querySelector('[data-testid="rd-more-btn"]') as HTMLButtonElement;
+    expect(moreBtn).toBeTruthy();
+    await act(async () => {
+      moreBtn.click();
+    });
+    expect(container.querySelector('[data-testid="rd-popover-more"]')).toBeTruthy();
+
+    const autoLockBtn = container.querySelector('[data-testid="rd-auto-lock-toggle"]') as HTMLButtonElement;
+    await act(async () => {
+      autoLockBtn.click();
+    });
+    expect(fake!.autoLockChanges).toEqual([true]);
+
+    const lockBtn = container.querySelector('[data-testid="rd-lock-screen-btn"]') as HTMLButtonElement;
+    await act(async () => {
+      lockBtn.click();
+    });
+    expect(fake!.getLockCount()).toBe(1);
+
+    // Toggle Virtual 90° Landscape mode via rotate button
+    const rotateBtn = container.querySelector('[data-testid="rd-rotate-btn"]') as HTMLButtonElement;
+    expect(rotateBtn).toBeTruthy();
+    await act(async () => {
+      rotateBtn.click();
+    });
+    expect(orientationSpy).toHaveBeenCalledWith("landscape");
+    expect(container.querySelector('[data-testid="remote-desktop-viewer"]')?.getAttribute("data-virtual-landscape")).toBe("1");
+
+    // Shift modifier latch + quick 1x/2x zoom button in touch bar
+    const shiftBtn = container.querySelector('[data-testid="rd-mod-shift"]') as HTMLButtonElement;
+    expect(shiftBtn).toBeTruthy();
+    await act(async () => {
+      shiftBtn.click();
+    });
+    const zBtn = container.querySelector('[data-testid="rd-combo-key-Z"]') as HTMLButtonElement;
+    await act(async () => {
+      zBtn.click();
+    });
+    expect(fake!.shortcuts).toContainEqual(["Shift", "z"]);
+
+    const zoomBtn = container.querySelector('[data-testid="rd-touch-zoom-btn"]') as HTMLButtonElement;
+    expect(zoomBtn.textContent).toContain("1x");
+    await act(async () => {
+      zoomBtn.click();
+    });
+    expect(zoomBtn.textContent).toContain("2x");
+  });
+
+  it("supports file upload via hidden input and displays live transfer progress & saved path toast", async () => {
+    mockStatusResponse({
+      device_id: "mac-files",
+      device_name: "Work Mac (Darwin)",
+      online: true,
+      supported: true,
+      platform: "darwin",
+      displays: [{ id: "d1", label: "Main", width: 1920, height: 1080, x: 0, y: 0, scaleFactor: 2, primary: true }],
+      permissions: { screenRecording: "granted", accessibility: true, inputSupported: true },
+      ice_servers: [],
+      has_turn: false,
+    });
+
+    let fake: ReturnType<typeof createFakeClient> | null = null;
+    await act(async () => {
+      root.render(
+        <RemoteDesktopViewer
+          deviceId="mac-files"
+          initialTouchMode={false}
+          clientFactory={(opts) => {
+            fake = createFakeClient(opts);
+            return fake.client;
+          }}
+        />,
+      );
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    // Trigger file selection on hidden input
+    const input = container.querySelector('[data-testid="rd-file-input"]') as HTMLInputElement;
+    expect(input).toBeTruthy();
+    const demoFile = new File(["hello remote desktop"], "notes.txt", { type: "text/plain" });
+    Object.defineProperty(input, "files", { configurable: true, value: [demoFile] });
+
+    await act(async () => {
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      await flushMicrotasks();
+    });
+
+    expect(fake!.uploadedFiles).toHaveLength(1);
+    expect(fake!.uploadedFiles[0]!.name).toBe("notes.txt");
+    expect(container.querySelector('[data-testid="rd-file-transfer-pill"]')).toBeTruthy();
+    expect(container.textContent).toContain("/Users/demo/Downloads/notes.txt");
+
+    // Manual keyframe refresh button on desktop toolbar
+    const refreshBtn = container.querySelector('[data-testid="rd-refresh-frame-btn"]') as HTMLButtonElement;
+    await act(async () => {
+      refreshBtn.click();
+    });
+    expect(fake!.getKeyframeCount()).toBe(1);
   });
 });

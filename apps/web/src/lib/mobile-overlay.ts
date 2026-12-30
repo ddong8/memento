@@ -1,11 +1,19 @@
 "use client";
 
 import { useEffect } from "react";
+import type { LockableOrientation } from "./vendor-dom";
+
+export type MobileOrientationMode = "portrait" | "landscape" | "auto";
 
 interface OverlayEntry {
   id: number;
   bg?: string;
+  immersive?: boolean;
 }
+
+type OrientationWindow = Window & {
+  __memento_set_orientation?: (mode: MobileOrientationMode) => void;
+};
 
 let nextId = 1;
 const activeEntries: OverlayEntry[] = [];
@@ -70,6 +78,7 @@ function syncDocumentOverlay(): void {
   if (activeEntries.length === 0) {
     root.removeAttribute("data-overlay");
     root.removeAttribute("data-overlay-bg");
+    root.removeAttribute("data-overlay-immersive");
     notifyDesktopOverlayDark(false);
     return;
   }
@@ -80,6 +89,11 @@ function syncDocumentOverlay(): void {
   } else {
     root.removeAttribute("data-overlay-bg");
   }
+  if (activeEntries.some((entry) => entry.immersive)) {
+    root.setAttribute("data-overlay-immersive", "1");
+  } else {
+    root.removeAttribute("data-overlay-immersive");
+  }
   notifyDesktopOverlayDark(isDarkOverlayColor(top?.bg));
 }
 
@@ -88,9 +102,9 @@ function syncDocumentOverlay(): void {
  * drawer, or fullscreen media viewer is currently covering the viewport so it
  * can dim the native status bar and hide the floating bottom TabBar cleanly.
  */
-export function acquireMobileOverlay(opts?: { bg?: string }): () => void {
+export function acquireMobileOverlay(opts?: { bg?: string; immersive?: boolean }): () => void {
   const id = nextId++;
-  activeEntries.push({ id, bg: opts?.bg });
+  activeEntries.push({ id, bg: opts?.bg, immersive: opts?.immersive });
   syncDocumentOverlay();
   let released = false;
   return () => {
@@ -102,12 +116,55 @@ export function acquireMobileOverlay(opts?: { bg?: string }): () => void {
   };
 }
 
-export function useMobileOverlay(active: boolean, opts?: { bg?: string }): void {
+export function useMobileOverlay(
+  active: boolean,
+  opts?: { bg?: string; immersive?: boolean },
+): void {
   const bg = opts?.bg;
+  const immersive = opts?.immersive;
   useEffect(() => {
     if (!active) return;
-    return acquireMobileOverlay(bg ? { bg } : undefined);
-  }, [active, bg]);
+    const nextOpts: { bg?: string; immersive?: boolean } = {};
+    if (bg) nextOpts.bg = bg;
+    if (immersive) nextOpts.immersive = true;
+    return acquireMobileOverlay(Object.keys(nextOpts).length > 0 ? nextOpts : undefined);
+  }, [active, bg, immersive]);
+}
+
+/**
+ * Requests screen orientation preference from the mobile native shell (iOS/Android WebView)
+ * and gracefully attempts the standard Screen Orientation API when supported.
+ */
+export function setMobileOrientation(mode: MobileOrientationMode): void {
+  if (typeof window === "undefined") return;
+  try {
+    const win = window as OrientationWindow;
+    if (typeof win.__memento_set_orientation === "function") {
+      win.__memento_set_orientation(mode);
+    } else if (typeof window.ReactNativeWebView?.postMessage === "function") {
+      window.ReactNativeWebView.postMessage(JSON.stringify({ type: "orientation", mode }));
+    }
+  } catch {
+    // Ignore native orientation bridge errors
+  }
+
+  try {
+    const orientation =
+      typeof screen !== "undefined"
+        ? (screen.orientation as LockableOrientation | undefined)
+        : undefined;
+    if (!orientation) return;
+    if (mode === "auto") {
+      orientation.unlock?.();
+    } else if (typeof orientation.lock === "function") {
+      const target = mode === "landscape" ? "landscape" : "portrait";
+      void Promise.resolve(orientation.lock(target)).catch(() => {
+        // Screen orientation lock may be rejected outside fullscreen or on iOS
+      });
+    }
+  } catch {
+    // Screen orientation API unavailable in this environment
+  }
 }
 
 /** Test-only helper to clear any leaked entries between unit tests. */

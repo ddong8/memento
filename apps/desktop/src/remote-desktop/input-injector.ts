@@ -635,8 +635,8 @@ function scrollClicksFromDelta(delta: number): number {
 }
 
 interface ElectronClipboardLike {
-  readText?: () => string;
-  writeText?: (text: string) => void;
+  readText?: () => string | Promise<string>;
+  writeText?: (text: string) => void | Promise<void>;
 }
 
 function getElectronClipboard(): ElectronClipboardLike | undefined {
@@ -652,9 +652,10 @@ export interface RemoteDesktopInputInjectorOptions {
   viewOnly?: boolean;
   getDisplay?: (displayId?: string) => RemoteDesktopDisplayInfo | undefined;
   dipToScreenPoint?: (point: { x: number; y: number }) => { x: number; y: number };
-  readClipboard?: () => string;
-  writeClipboard?: (text: string) => void;
+  readClipboard?: () => string | Promise<string>;
+  writeClipboard?: (text: string) => void | Promise<void>;
   wakeDisplay?: () => void;
+  lockScreen?: () => void | Promise<void>;
   spawnFn?: typeof spawn;
   linuxTool?: LinuxInputTool;
   whichSync?: (binary: string) => boolean;
@@ -687,9 +688,10 @@ export class RemoteDesktopInputInjector {
   private readonly platform: NodeJS.Platform;
   private readonly getDisplayFn?: (displayId?: string) => RemoteDesktopDisplayInfo | undefined;
   private readonly dipToScreenPointFn?: (point: { x: number; y: number }) => { x: number; y: number };
-  private readonly readClipboardFn: () => string;
-  private readonly writeClipboardFn: (text: string) => void;
+  private readonly readClipboardFn: () => string | Promise<string>;
+  private readonly writeClipboardFn: (text: string) => void | Promise<void>;
   private readonly wakeDisplayFn?: () => void;
+  private readonly lockScreenFn?: () => void | Promise<void>;
   private readonly spawnFn: typeof spawn;
   private readonly explicitLinuxTool?: LinuxInputTool;
   private readonly whichSync?: (binary: string) => boolean;
@@ -722,6 +724,7 @@ export class RemoteDesktopInputInjector {
     this.getDisplayFn = opts.getDisplay;
     this.dipToScreenPointFn = opts.dipToScreenPoint;
     this.wakeDisplayFn = opts.wakeDisplay;
+    this.lockScreenFn = opts.lockScreen;
     this.spawnFn = opts.spawnFn ?? spawn;
     this.explicitLinuxTool = opts.linuxTool;
     this.whichSync = opts.whichSync;
@@ -744,11 +747,11 @@ export class RemoteDesktopInputInjector {
 
     this.writeClipboardFn =
       opts.writeClipboard ??
-      ((text: string) => {
+      (async (text: string) => {
         try {
           const clip = getElectronClipboard();
           if (typeof clip?.writeText === "function") {
-            clip.writeText(text);
+            await Promise.resolve(clip.writeText(text));
           }
         } catch (err) {
           logDesktopDiagIfUnexpected("remote_desktop.clipboard_write", err);
@@ -1198,12 +1201,76 @@ export class RemoteDesktopInputInjector {
     }
   }
 
+  private runOneShotCommand(cmd: string, args: readonly string[], timeoutMs = 3_000): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      let proc: ChildProcess;
+      try {
+        proc = this.spawnFn(cmd, [...args], { windowsHide: true, stdio: "ignore" });
+      } catch (err) {
+        logDesktopDiagIfUnexpected("remote_desktop.oneshot_spawn", err, { cmd });
+        resolve(false);
+        return;
+      }
+      let done = false;
+      const finish = (ok: boolean) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve(ok);
+      };
+      const timer = setTimeout(() => {
+        try {
+          if (!proc.killed) proc.kill();
+        } catch (err) {
+          logDesktopDiagIfUnexpected("remote_desktop.oneshot_kill", err, { cmd });
+        }
+        finish(false);
+      }, timeoutMs);
+      timer.unref?.();
+      proc.once("error", () => finish(false));
+      proc.once("exit", (code) => finish(code === 0));
+    });
+  }
+
+  /**
+   * Locks the host OS screen / workstation. Hard-blocked in viewOnly mode or after dispose().
+   */
+  async lockScreen(): Promise<void> {
+    if (this.disposed || this.viewOnly) return;
+    if (this.lockScreenFn) {
+      await Promise.resolve(this.lockScreenFn());
+      return;
+    }
+    if (this.platform === "darwin") {
+      const ok = await this.runOneShotCommand("pmset", ["displaysleepnow"], 3_000);
+      if (!ok && !this.disposed) {
+        await this.runOneShotCommand(
+          "osascript",
+          ["-e", 'tell application "System Events" to keystroke "q" using {control down, command down}'],
+          3_000,
+        );
+      }
+      return;
+    }
+    if (this.platform === "win32") {
+      await this.runOneShotCommand("rundll32.exe", ["user32.dll,LockWorkStation"], 3_000);
+      return;
+    }
+    if (this.platform === "linux") {
+      const ok = await this.runOneShotCommand("loginctl", ["lock-session"], 3_000);
+      if (!ok && !this.disposed) {
+        await this.runOneShotCommand("xdg-screensaver", ["lock"], 3_000);
+      }
+    }
+  }
+
   async handleInput(msg: RemoteDesktopInputMessage): Promise<{ clipboardText?: string } | void> {
     if (this.disposed) return;
 
     // Non-input / read-only messages allowed even in viewOnly mode
     if (msg.type === "clipboard_get") {
-      return { clipboardText: this.readClipboardFn() };
+      const text = await Promise.resolve(this.readClipboardFn());
+      return { clipboardText: typeof text === "string" ? text : "" };
     }
     if (msg.type === "release_all") {
       await this.releaseAllKeys();
@@ -1213,7 +1280,14 @@ export class RemoteDesktopInputInjector {
       msg.type === "ping" ||
       msg.type === "switch_display" ||
       msg.type === "set_quality" ||
-      msg.type === "set_audio"
+      msg.type === "set_audio" ||
+      msg.type === "set_clipboard_sync" ||
+      msg.type === "set_auto_lock" ||
+      msg.type === "request_keyframe" ||
+      msg.type === "file_start" ||
+      msg.type === "file_chunk" ||
+      msg.type === "file_end" ||
+      msg.type === "file_cancel"
     ) {
       return;
     }
@@ -1321,12 +1395,17 @@ export class RemoteDesktopInputInjector {
       }
 
       case "clipboard_set": {
-        this.writeClipboardFn(msg.text);
+        await Promise.resolve(this.writeClipboardFn(msg.text));
         return;
       }
 
       case "wake_display": {
         await this.dispatchWake();
+        return;
+      }
+
+      case "lock_screen": {
+        await this.lockScreen();
         return;
       }
     }

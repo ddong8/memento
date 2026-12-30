@@ -6,31 +6,42 @@ import {
   useMemo,
   useRef,
   useState,
+  type ChangeEvent as ReactChangeEvent,
+  type CSSProperties,
+  type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type TouchEvent as ReactTouchEvent,
 } from "react";
 import Link from "next/link";
-import type {
-  RemoteDesktopDeviceStatus,
-  RemoteDesktopDisplayInfo,
-  RemoteDesktopInputMessage,
-  RemoteDesktopMouseButton,
-  RemoteDesktopPermissions,
-  RemoteDesktopQuality,
+import {
+  REMOTE_DESKTOP_MAX_FILE_BYTES,
+  type RemoteDesktopDeviceStatus,
+  type RemoteDesktopDisplayInfo,
+  type RemoteDesktopInputMessage,
+  type RemoteDesktopMouseButton,
+  type RemoteDesktopPermissions,
+  type RemoteDesktopQuality,
 } from "@memento/core";
 import { useI18n } from "@/lib/i18n";
-import { useMobileOverlay } from "@/lib/mobile-overlay";
+import { setMobileOrientation, useMobileOverlay } from "@/lib/mobile-overlay";
 import { triggerHaptic } from "@/lib/haptics";
+import type { VendorDocument, VendorElement } from "@/lib/vendor-dom";
 import { Icon, PlatformGlyph, type IconName } from "@/components/aurora/Icon";
 import { Btn, Glass } from "@/components/aurora/primitives";
 import { getRemoteDesktopDeviceStatus } from "@/lib/api/remote-desktop";
 import {
   RemoteDesktopClient,
   applyTrackpadAcceleration,
-  mapPointerToVideoNormalized,
+  computeAutoFollowPan,
+  mapPointerToVideoNormalizedRotated,
+  mapVideoNormalizedToElementPercent,
+  remapCrossOsKeyModifiers,
+  rotateTrackpadDelta,
   type RemoteDesktopClientOptions,
   type RemoteDesktopConnectionState,
+  type RemoteDesktopFileProgress,
+  type RemoteDesktopFileTransferHandle,
   type RemoteDesktopTelemetry,
 } from "@/lib/remote-desktop/client";
 
@@ -48,6 +59,14 @@ export interface RemoteDesktopClientLike {
   sendShortcut: (keys: string[]) => boolean;
   sendText: (text: string) => boolean;
   releaseAllKeys: () => boolean;
+  lockScreen?: () => boolean;
+  setAutoLock?: (enabled: boolean) => boolean;
+  setClipboardSync?: (enabled: boolean) => boolean;
+  requestKeyframe?: () => boolean;
+  sendFile?: (
+    file: File,
+    onProgress?: (progress: RemoteDesktopFileProgress) => void,
+  ) => RemoteDesktopFileTransferHandle;
 }
 
 export interface RemoteDesktopViewerProps {
@@ -58,6 +77,13 @@ export interface RemoteDesktopViewerProps {
   initialTouchMode?: boolean;
   clientFactory?: (options: RemoteDesktopClientOptions) => RemoteDesktopClientLike;
 }
+
+type NavigatorWithKeyboardLock = Navigator & {
+  keyboard?: {
+    lock?: (keyCodes?: string[]) => Promise<void>;
+    unlock?: () => void;
+  };
+};
 
 interface ViewerCopy {
   backToDevices: string;
@@ -105,6 +131,9 @@ interface ViewerCopy {
   audioOn: string;
   audioOff: string;
   clipboard: string;
+  autoClipboardSync: string;
+  autoClipboardEnabled: string;
+  autoClipboardDisabled: string;
   pushClipboard: string;
   pullClipboard: string;
   clipboardPushed: string;
@@ -113,8 +142,31 @@ interface ViewerCopy {
   clipboardPulledEmpty: string;
   copyPulled: string;
   shortcuts: string;
+  swapCmdCtrl: string;
+  swapCmdCtrlEnabled: string;
+  swapCmdCtrlDisabled: string;
   wakeDisplay: string;
   wakeSent: string;
+  refreshScreen: string;
+  refreshSent: string;
+  lockScreen: string;
+  lockScreenSent: string;
+  autoLockOnDisconnect: string;
+  autoLockEnabled: string;
+  autoLockDisabled: string;
+  sendFile: string;
+  dropFileTitle: string;
+  dropFileHint: string;
+  fileTooLarge: string;
+  fileSent: string;
+  fileSendFailed: string;
+  cancelTransfer: string;
+  landscape: string;
+  portrait: string;
+  rotateScreen: string;
+  moreActions: string;
+  quickControlsSection: string;
+  securitySection: string;
   fullscreenEnter: string;
   fullscreenExit: string;
   touchBarToggle: string;
@@ -124,6 +176,7 @@ interface ViewerCopy {
   touchKeyboard: string;
   touchTrackpad: string;
   touchDirect: string;
+  zoomQuickToggle: string;
   leftClick: string;
   rightClick: string;
   keyCopy: string;
@@ -198,6 +251,9 @@ const ZH_COPY: ViewerCopy = {
   audioOn: "开启系统声音",
   audioOff: "静音",
   clipboard: "剪贴板",
+  autoClipboardSync: "双向剪贴板自动同步",
+  autoClipboardEnabled: "已开启剪贴板自动同步",
+  autoClipboardDisabled: "已关闭剪贴板自动同步",
   pushClipboard: "推送本机剪贴板到远端",
   pullClipboard: "拉取远端剪贴板",
   clipboardPushed: "已推送剪贴板到远端",
@@ -206,8 +262,31 @@ const ZH_COPY: ViewerCopy = {
   clipboardPulledEmpty: "远端剪贴板为空",
   copyPulled: "复制到本机",
   shortcuts: "快捷键",
+  swapCmdCtrl: "跨系统 Cmd/Ctrl 互换",
+  swapCmdCtrlEnabled: "已开启跨系统 Cmd/Ctrl 互换",
+  swapCmdCtrlDisabled: "已关闭跨系统 Cmd/Ctrl 互换",
   wakeDisplay: "唤醒屏幕",
   wakeSent: "已发送唤醒屏幕指令",
+  refreshScreen: "刷新画面",
+  refreshSent: "已请求刷新远端画面",
+  lockScreen: "锁定远端屏幕",
+  lockScreenSent: "已发送锁屏指令",
+  autoLockOnDisconnect: "断开时自动锁屏",
+  autoLockEnabled: "已开启断开时自动锁屏",
+  autoLockDisabled: "已关闭断开时自动锁屏",
+  sendFile: "发送文件",
+  dropFileTitle: "松开上传文件至远端电脑",
+  dropFileHint: "支持最大 50 MB，自动保存到远端下载目录",
+  fileTooLarge: "文件超过 50 MB 上限",
+  fileSent: "文件已发送至远端",
+  fileSendFailed: "文件发送失败",
+  cancelTransfer: "取消",
+  landscape: "横屏",
+  portrait: "竖屏",
+  rotateScreen: "切换横竖屏",
+  moreActions: "更多功能",
+  quickControlsSection: "控制与视图",
+  securitySection: "画面与安全",
   fullscreenEnter: "进入全屏",
   fullscreenExit: "退出全屏",
   touchBarToggle: "切换触屏快捷栏",
@@ -217,6 +296,7 @@ const ZH_COPY: ViewerCopy = {
   touchKeyboard: "键盘",
   touchTrackpad: "触控板",
   touchDirect: "直点",
+  zoomQuickToggle: "快速缩放",
   leftClick: "左键",
   rightClick: "右键",
   keyCopy: "复制",
@@ -291,6 +371,9 @@ const EN_COPY: ViewerCopy = {
   audioOn: "Unmute remote audio",
   audioOff: "Mute remote audio",
   clipboard: "Clipboard",
+  autoClipboardSync: "Auto Clipboard Sync",
+  autoClipboardEnabled: "Auto clipboard sync enabled",
+  autoClipboardDisabled: "Auto clipboard sync disabled",
   pushClipboard: "Push local clipboard to host",
   pullClipboard: "Pull clipboard from host",
   clipboardPushed: "Local clipboard sent to host",
@@ -299,8 +382,31 @@ const EN_COPY: ViewerCopy = {
   clipboardPulledEmpty: "Remote clipboard is empty",
   copyPulled: "Copy locally",
   shortcuts: "Shortcuts",
+  swapCmdCtrl: "Smart Cmd/Ctrl Swap",
+  swapCmdCtrlEnabled: "Cross-OS Cmd/Ctrl swap enabled",
+  swapCmdCtrlDisabled: "Cross-OS Cmd/Ctrl swap disabled",
   wakeDisplay: "Wake Display",
   wakeSent: "Wake display command sent",
+  refreshScreen: "Refresh Screen",
+  refreshSent: "Screen refresh requested",
+  lockScreen: "Lock Remote Screen",
+  lockScreenSent: "Lock screen command sent",
+  autoLockOnDisconnect: "Auto-lock on Disconnect",
+  autoLockEnabled: "Auto-lock on disconnect enabled",
+  autoLockDisabled: "Auto-lock on disconnect disabled",
+  sendFile: "Send File",
+  dropFileTitle: "Drop file to send to remote computer",
+  dropFileHint: "Up to 50 MB, saved to remote Downloads folder",
+  fileTooLarge: "File exceeds 50 MB limit",
+  fileSent: "File sent to remote computer",
+  fileSendFailed: "File transfer failed",
+  cancelTransfer: "Cancel",
+  landscape: "Landscape",
+  portrait: "Portrait",
+  rotateScreen: "Toggle Orientation",
+  moreActions: "More Options",
+  quickControlsSection: "Controls & View",
+  securitySection: "Display & Security",
   fullscreenEnter: "Enter fullscreen",
   fullscreenExit: "Exit fullscreen",
   touchBarToggle: "Toggle touch control bar",
@@ -310,6 +416,7 @@ const EN_COPY: ViewerCopy = {
   touchKeyboard: "Keyboard",
   touchTrackpad: "Trackpad",
   touchDirect: "Direct",
+  zoomQuickToggle: "Quick Zoom",
   leftClick: "L-Click",
   rightClick: "R-Click",
   keyCopy: "Copy",
@@ -354,21 +461,33 @@ const WIN_SHORTCUTS: ShortcutPreset[] = [
 ];
 
 const QUICK_COMBO_LETTERS = ["C", "V", "A", "X", "Z", "S", "W", "R"] as const;
+const FULLSCREEN_LOCK_KEYS = ["Escape", "Tab", "KeyW", "KeyR", "KeyT", "KeyN"];
 
-type ToolbarPopover = "display" | "quality" | "clipboard" | "shortcuts" | null;
+type ToolbarPopover = "display" | "quality" | "clipboard" | "shortcuts" | "more" | null;
 type TouchInputMode = "trackpad" | "direct";
 
 interface LatchedModifiers {
   ctrl: boolean;
   meta: boolean;
   alt: boolean;
+  shift: boolean;
 }
 
-const EMPTY_LATCH: LatchedModifiers = { ctrl: false, meta: false, alt: false };
+const EMPTY_LATCH: LatchedModifiers = { ctrl: false, meta: false, alt: false, shift: false };
+
+interface ActiveFileUiState extends RemoteDesktopFileProgress {
+  cancel: () => void;
+}
 
 function isMacPlatform(platform?: string, deviceName?: string): boolean {
   const src = `${platform ?? ""} ${deviceName ?? ""}`.toLowerCase();
   return src.includes("darwin") || src.includes("mac");
+}
+
+function detectViewerIsMac(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const src = `${navigator.platform || ""} ${navigator.userAgent || ""}`.toLowerCase();
+  return src.includes("mac") && !src.includes("iphone") && !src.includes("ipad");
 }
 
 function mouseButtonFromNumber(btn: number): RemoteDesktopMouseButton {
@@ -427,8 +546,31 @@ export function RemoteDesktopViewer({
   const isEn = locale === "en-US";
   const copy = isEn ? EN_COPY : ZH_COPY;
 
-  // Hide mobile native TabBar and use dark status bar while viewing remote desktop
-  useMobileOverlay(true, { bg: "#0B0D10" });
+  // Hide mobile native TabBar, dim status bar, and enable edge-to-edge immersive shell
+  useMobileOverlay(true, { bg: "#0B0D10", immersive: true });
+
+  const isTouchDevice = useMemo(
+    () => (initialTouchMode !== undefined ? initialTouchMode : detectTouchDevice()),
+    [initialTouchMode],
+  );
+  const viewerIsMac = useMemo(() => detectViewerIsMac(), []);
+
+  // Allow free rotation on mobile while viewer is mounted, restore portrait on unmount
+  useEffect(() => {
+    if (!isTouchDevice) return;
+    setMobileOrientation("auto");
+    return () => {
+      setMobileOrientation("portrait");
+    };
+  }, [isTouchDevice]);
+
+  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(() =>
+    typeof window !== "undefined"
+      ? { width: window.innerWidth, height: window.innerHeight }
+      : { width: 1024, height: 768 },
+  );
+  const [virtualLandscape, setVirtualLandscape] = useState(false);
+  const [keyboardInsetPx, setKeyboardInsetPx] = useState(0);
 
   const [statusLoading, setStatusLoading] = useState(true);
   const [statusError, setStatusError] = useState<string | null>(null);
@@ -457,9 +599,14 @@ export function RemoteDesktopViewer({
   const [fitMode, setFitMode] = useState<"contain" | "actual">("contain");
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [immersiveFullscreen, setImmersiveFullscreen] = useState(false);
   const [activePopover, setActivePopover] = useState<ToolbarPopover>(null);
   const [toolbarCollapsed, setToolbarCollapsed] = useState(false);
   const [toolbarHovered, setToolbarHovered] = useState(false);
+
+  const [clipboardSyncEnabled, setClipboardSyncEnabled] = useState<boolean>(!initialViewOnly);
+  const [autoLockEnabled, setAutoLockEnabled] = useState(false);
+  const [swapCmdCtrlOverride, setSwapCmdCtrlOverride] = useState<boolean | null>(null);
 
   const [touchBarEnabled, setTouchBarEnabled] = useState<boolean>(() =>
     initialTouchMode !== undefined ? initialTouchMode : detectTouchDevice(),
@@ -467,6 +614,12 @@ export function RemoteDesktopViewer({
   const [touchBarCollapsed, setTouchBarCollapsed] = useState(false);
   const [touchInputMode, setTouchInputMode] = useState<TouchInputMode>("trackpad");
   const [virtualCursor, setVirtualCursor] = useState<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
+  const [videoMetrics, setVideoMetrics] = useState<{
+    width: number;
+    height: number;
+    videoWidth: number;
+    videoHeight: number;
+  }>({ width: 0, height: 0, videoWidth: 0, videoHeight: 0 });
   const [isTrackpadDragging, setIsTrackpadDragging] = useState(false);
   const [zoomScale, setZoomScale] = useState(1);
   const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -477,18 +630,24 @@ export function RemoteDesktopViewer({
 
   const [pulledClipboard, setPulledClipboard] = useState<string | null>(null);
   const [toast, setToast] = useState<{ level: "info" | "warn" | "error"; text: string } | null>(null);
+  const [isFileDragActive, setIsFileDragActive] = useState(false);
+  const [fileTransfer, setFileTransfer] = useState<ActiveFileUiState | null>(null);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const imeInputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const clientRef = useRef<RemoteDesktopClientLike | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const virtualCursorRef = useRef<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
   const autoConnectStartedRef = useRef(false);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fileClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const zoomScaleRef = useRef(1);
   const panOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const dragDepthRef = useRef(0);
+  const lastSyncedClipboardRef = useRef<string | null>(null);
 
   const touchGestureRef = useRef<{
     mode: "none" | "single" | "pinch";
@@ -532,14 +691,28 @@ export function RemoteDesktopViewer({
   const effectivePlatform = platform || deviceStatus?.platform;
   const hostIsMac = isMacPlatform(effectivePlatform, displayName);
   const effectivePermissions = permissions ?? deviceStatus?.permissions;
+  const effectiveFullscreen = isFullscreen || immersiveFullscreen;
+
+  const swapCmdCtrl =
+    swapCmdCtrlOverride !== null
+      ? swapCmdCtrlOverride
+      : Boolean(effectivePlatform && viewerIsMac !== hostIsMac);
+
+  const isRealLandscape = viewportSize.width > viewportSize.height;
+  const isEffectiveLandscape = virtualLandscape || isRealLandscape;
+  const isCompactTopBar = !virtualLandscape && viewportSize.width > 0 && viewportSize.width < 640;
 
   const missingScreenRecording = Boolean(
     hostIsMac && effectivePermissions && effectivePermissions.screenRecording !== "granted",
   );
   const missingAccessibility = Boolean(
-    hostIsMac && effectivePermissions && effectivePermissions.screenRecording === "granted" && !effectivePermissions.accessibility,
+    hostIsMac &&
+      effectivePermissions &&
+      effectivePermissions.screenRecording === "granted" &&
+      !effectivePermissions.accessibility,
   );
-  const hasAnyLatch = latchedModifiers.ctrl || latchedModifiers.meta || latchedModifiers.alt;
+  const hasAnyLatch =
+    latchedModifiers.ctrl || latchedModifiers.meta || latchedModifiers.alt || latchedModifiers.shift;
 
   const showToast = useCallback((level: "info" | "warn" | "error", text: string) => {
     setToast({ level, text });
@@ -553,8 +726,75 @@ export function RemoteDesktopViewer({
   useEffect(() => {
     return () => {
       if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
+      if (fileClearTimerRef.current !== null) clearTimeout(fileClearTimerRef.current);
     };
   }, []);
+
+  // Track viewport size and clear virtual 90° rotation automatically if OS enters native landscape
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleViewportChange = () => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      setViewportSize({ width: w, height: h });
+      if (w > h) {
+        setVirtualLandscape(false);
+      }
+    };
+    window.addEventListener("resize", handleViewportChange);
+    window.addEventListener("orientationchange", handleViewportChange);
+    return () => {
+      window.removeEventListener("resize", handleViewportChange);
+      window.removeEventListener("orientationchange", handleViewportChange);
+    };
+  }, []);
+
+  // Track mobile soft keyboard height via VisualViewport so touch bar docks flush above keyboard
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.visualViewport) return;
+    const vv = window.visualViewport;
+    const syncKeyboardInset = () => {
+      const inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      setKeyboardInsetPx(inset >= 80 ? inset : 0);
+    };
+    vv.addEventListener("resize", syncKeyboardInset);
+    vv.addEventListener("scroll", syncKeyboardInset);
+    return () => {
+      vv.removeEventListener("resize", syncKeyboardInset);
+      vv.removeEventListener("scroll", syncKeyboardInset);
+    };
+  }, []);
+
+  // Measure live <video> element layout box & media dimensions for 0px-error virtual cursor placement
+  const syncVideoMetrics = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const width = video.clientWidth || 0;
+    const height = video.clientHeight || 0;
+    const videoWidth = video.videoWidth || 0;
+    const videoHeight = video.videoHeight || 0;
+    setVideoMetrics((prev) => {
+      if (
+        prev.width === width &&
+        prev.height === height &&
+        prev.videoWidth === videoWidth &&
+        prev.videoHeight === videoHeight
+      ) {
+        return prev;
+      }
+      return { width, height, videoWidth, videoHeight };
+    });
+  }, []);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      syncVideoMetrics();
+    });
+    ro.observe(video);
+    return () => ro.disconnect();
+  }, [connectionState, fitMode, syncVideoMetrics, virtualLandscape]);
 
   const updateZoomPan = useCallback((nextScale: number, nextPan: { x: number; y: number }) => {
     zoomScaleRef.current = nextScale;
@@ -563,33 +803,42 @@ export function RemoteDesktopViewer({
     setPanOffset(nextPan);
   }, []);
 
-  const attachStreamToVideo = useCallback((stream: MediaStream | null) => {
-    streamRef.current = stream;
-    const video = videoRef.current;
-    if (!video) return;
-    if (video.srcObject !== stream) {
-      video.srcObject = stream;
-    }
-    if (stream && typeof video.play === "function") {
-      void video.play().catch(() => {
-        // Autoplay may wait for user gesture when audio is enabled
-      });
-    }
-  }, []);
+  const attachStreamToVideo = useCallback(
+    (stream: MediaStream | null) => {
+      streamRef.current = stream;
+      const video = videoRef.current;
+      if (!video) return;
+      if (video.srcObject !== stream) {
+        video.srcObject = stream;
+      }
+      if (stream && typeof video.play === "function") {
+        void video.play().catch(() => {
+          // Autoplay may wait for user gesture when audio is enabled
+        });
+      }
+      syncVideoMetrics();
+    },
+    [syncVideoMetrics],
+  );
 
-  const disconnectSession = useCallback(async (notifyServer = true) => {
-    const active = clientRef.current;
-    clientRef.current = null;
-    if (active) {
-      await active.disconnect({ notifyServer });
-    }
-    attachStreamToVideo(null);
-    setActivePopover(null);
-    setToolbarCollapsed(false);
-    setLatchedModifiers(EMPTY_LATCH);
-    setIsTrackpadDragging(false);
-    updateZoomPan(1, { x: 0, y: 0 });
-  }, [attachStreamToVideo, updateZoomPan]);
+  const disconnectSession = useCallback(
+    async (notifyServer = true) => {
+      const active = clientRef.current;
+      clientRef.current = null;
+      if (active) {
+        await active.disconnect({ notifyServer });
+      }
+      attachStreamToVideo(null);
+      setActivePopover(null);
+      setToolbarCollapsed(false);
+      setLatchedModifiers(EMPTY_LATCH);
+      setIsTrackpadDragging(false);
+      setIsFileDragActive(false);
+      setFileTransfer(null);
+      updateZoomPan(1, { x: 0, y: 0 });
+    },
+    [attachStreamToVideo, updateZoomPan],
+  );
 
   const startConnection = useCallback(
     async (overrideViewOnly?: boolean, overrideDisplayId?: string) => {
@@ -615,6 +864,8 @@ export function RemoteDesktopViewer({
         quality,
         audio: audioEnabled,
         viewOnly: targetViewOnly,
+        autoLock: autoLockEnabled,
+        clipboardSync: !targetViewOnly && clipboardSyncEnabled,
         callbacks: {
           onStateChange: (nextState, detail) => {
             setConnectionState(nextState);
@@ -635,6 +886,7 @@ export function RemoteDesktopViewer({
           },
           onClipboard: (text) => {
             setPulledClipboard(text);
+            lastSyncedClipboardRef.current = text;
             if (!text) {
               showToast("info", copy.clipboardPulledEmpty);
               return;
@@ -686,7 +938,9 @@ export function RemoteDesktopViewer({
       activeDisplayId,
       attachStreamToVideo,
       audioEnabled,
+      autoLockEnabled,
       clientFactory,
+      clipboardSyncEnabled,
       copy.clipboardPulled,
       copy.clipboardPulledEmpty,
       copy.endedByHost,
@@ -786,14 +1040,69 @@ export function RemoteDesktopViewer({
     }
   }, [audioEnabled]);
 
-  // Fullscreen listener
+  // Push auto-clipboard sync state to host whenever connected in control mode
+  useEffect(() => {
+    if (connectionState !== "connected") return;
+    const enabled = !viewOnly && clipboardSyncEnabled;
+    clientRef.current?.setClipboardSync?.(enabled);
+  }, [clipboardSyncEnabled, connectionState, viewOnly]);
+
+  // Silently push local clipboard to host on window focus when auto-clipboard sync is ON
+  const syncLocalClipboardSilently = useCallback(() => {
+    if (viewOnly || !clipboardSyncEnabled || connectionState !== "connected") return;
+    const client = clientRef.current;
+    if (!client) return;
+    if (typeof navigator === "undefined" || typeof navigator.clipboard?.readText !== "function") {
+      return;
+    }
+    void navigator.clipboard
+      .readText()
+      .then((text) => {
+        if (!text || text === lastSyncedClipboardRef.current) return;
+        lastSyncedClipboardRef.current = text;
+        void client.syncClipboardToHost(text).catch(() => {
+          // Ignore transient clipboard push errors
+        });
+      })
+      .catch(() => {
+        // Browser may require explicit user gesture for clipboard read
+      });
+  }, [clipboardSyncEnabled, connectionState, viewOnly]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || connectionState !== "connected" || viewOnly || !clipboardSyncEnabled) {
+      return;
+    }
+    const onFocus = () => {
+      syncLocalClipboardSilently();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [clipboardSyncEnabled, connectionState, syncLocalClipboardSilently, viewOnly]);
+
+  // Fullscreen listener + Chromium Keyboard Lock cleanup on exit
   useEffect(() => {
     if (typeof document === "undefined") return;
     const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      const vdoc = document as VendorDocument;
+      const active = Boolean(
+        document.fullscreenElement || vdoc.webkitFullscreenElement || vdoc.mozFullScreenElement,
+      );
+      setIsFullscreen(active);
+      if (!active && typeof navigator !== "undefined") {
+        try {
+          (navigator as NavigatorWithKeyboardLock).keyboard?.unlock?.();
+        } catch {
+          // Keyboard unlock unsupported
+        }
+      }
     };
     document.addEventListener("fullscreenchange", onFsChange);
-    return () => document.removeEventListener("fullscreenchange", onFsChange);
+    document.addEventListener("webkitfullscreenchange", onFsChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFsChange);
+      document.removeEventListener("webkitfullscreenchange", onFsChange);
+    };
   }, []);
 
   // Auto-collapse top toolbar after 4s of inactivity while connected
@@ -819,9 +1128,17 @@ export function RemoteDesktopViewer({
       if (!video || !client) return;
 
       const rect = video.getBoundingClientRect();
-      const vw = video.videoWidth || telemetry.width || rect.width;
-      const vh = video.videoHeight || telemetry.height || rect.height;
-      const mapped = mapPointerToVideoNormalized(e.clientX, e.clientY, rect, vw, vh, fitMode);
+      const vw = video.videoWidth || telemetry.width || (virtualLandscape ? rect.height : rect.width);
+      const vh = video.videoHeight || telemetry.height || (virtualLandscape ? rect.width : rect.height);
+      const mapped = mapPointerToVideoNormalizedRotated(
+        e.clientX,
+        e.clientY,
+        rect,
+        vw,
+        vh,
+        fitMode,
+        virtualLandscape,
+      );
       if (!mapped.inside) return;
 
       e.preventDefault();
@@ -837,9 +1154,9 @@ export function RemoteDesktopViewer({
 
     stage.addEventListener("wheel", handleWheel, { passive: false });
     return () => stage.removeEventListener("wheel", handleWheel);
-  }, [activeDisplayId, connectionState, fitMode, telemetry.height, telemetry.width, viewOnly]);
+  }, [activeDisplayId, connectionState, fitMode, telemetry.height, telemetry.width, viewOnly, virtualLandscape]);
 
-  // Keyboard pass-through when stage is focused or in fullscreen
+  // Keyboard pass-through with smart Cross-OS Cmd/Ctrl swap & pre-paste clipboard sync
   useEffect(() => {
     if (connectionState !== "connected" || viewOnly) return;
 
@@ -847,7 +1164,7 @@ export function RemoteDesktopViewer({
       if (imeOpen) return false;
       const active = document.activeElement;
       if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) return false;
-      return Boolean(document.fullscreenElement) || active === stageRef.current;
+      return Boolean(document.fullscreenElement) || immersiveFullscreen || active === stageRef.current;
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -857,16 +1174,31 @@ export function RemoteDesktopViewer({
       if (shouldInterceptRemoteKey(e)) {
         e.preventDefault();
       }
-      client.sendInput({
-        type: "key_down",
-        code: e.code || e.key,
-        key: e.key,
-        modifiers: {
+      const remapped = remapCrossOsKeyModifiers(
+        e.code || e.key,
+        e.key,
+        {
           shift: e.shiftKey,
           ctrl: e.ctrlKey,
           alt: e.altKey,
           meta: e.metaKey,
         },
+        swapCmdCtrl,
+      );
+
+      // Keep host clipboard fresh right before forwarding Cmd+V / Ctrl+V
+      if (
+        clipboardSyncEnabled &&
+        ((remapped.modifiers?.meta || remapped.modifiers?.ctrl) && remapped.key.toLowerCase() === "v")
+      ) {
+        syncLocalClipboardSilently();
+      }
+
+      client.sendInput({
+        type: "key_down",
+        code: remapped.code,
+        key: remapped.key,
+        modifiers: remapped.modifiers,
       });
     };
 
@@ -877,16 +1209,22 @@ export function RemoteDesktopViewer({
       if (shouldInterceptRemoteKey(e)) {
         e.preventDefault();
       }
-      client.sendInput({
-        type: "key_up",
-        code: e.code || e.key,
-        key: e.key,
-        modifiers: {
+      const remapped = remapCrossOsKeyModifiers(
+        e.code || e.key,
+        e.key,
+        {
           shift: e.shiftKey,
           ctrl: e.ctrlKey,
           alt: e.altKey,
           meta: e.metaKey,
         },
+        swapCmdCtrl,
+      );
+      client.sendInput({
+        type: "key_up",
+        code: remapped.code,
+        key: remapped.key,
+        modifiers: remapped.modifiers,
       });
     };
 
@@ -896,18 +1234,65 @@ export function RemoteDesktopViewer({
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
     };
-  }, [connectionState, imeOpen, viewOnly]);
+  }, [
+    clipboardSyncEnabled,
+    connectionState,
+    imeOpen,
+    immersiveFullscreen,
+    swapCmdCtrl,
+    syncLocalClipboardSilently,
+    viewOnly,
+  ]);
 
   const mapClientPoint = useCallback(
     (clientX: number, clientY: number) => {
       const video = videoRef.current;
       if (!video) return { x: 0.5, y: 0.5, inside: false };
       const rect = video.getBoundingClientRect();
-      const vw = video.videoWidth || telemetry.width || rect.width;
-      const vh = video.videoHeight || telemetry.height || rect.height;
-      return mapPointerToVideoNormalized(clientX, clientY, rect, vw, vh, fitMode);
+      const vw = video.videoWidth || telemetry.width || (virtualLandscape ? rect.height : rect.width);
+      const vh = video.videoHeight || telemetry.height || (virtualLandscape ? rect.width : rect.height);
+      return mapPointerToVideoNormalizedRotated(
+        clientX,
+        clientY,
+        rect,
+        vw,
+        vh,
+        fitMode,
+        virtualLandscape,
+      );
     },
-    [fitMode, telemetry.height, telemetry.width],
+    [fitMode, telemetry.height, telemetry.width, virtualLandscape],
+  );
+
+  // Helper to get stage-local dimensions and project cursor norm to stage-relative [0..1] for auto-follow pan
+  const applyAutoFollowForCursor = useCallback(
+    (cursorNorm: { x: number; y: number }, scale: number, basePan: { x: number; y: number }) => {
+      if (scale <= 1.05) return;
+      const video = videoRef.current;
+      const stage = stageRef.current;
+      const stageW = Math.max(240, video?.clientWidth || stage?.clientWidth || 360);
+      const stageH = Math.max(180, video?.clientHeight || stage?.clientHeight || 640);
+      const vw = video?.videoWidth || telemetry.width || stageW;
+      const vh = video?.videoHeight || telemetry.height || stageH;
+      const pct = mapVideoNormalizedToElementPercent(
+        cursorNorm.x,
+        cursorNorm.y,
+        { left: 0, top: 0, width: stageW, height: stageH },
+        vw,
+        vh,
+        fitMode,
+      );
+      const nextPan = computeAutoFollowPan(
+        { x: pct.leftPct / 100, y: pct.topPct / 100 },
+        scale,
+        basePan,
+        { width: stageW, height: stageH },
+      );
+      if (nextPan.x !== basePan.x || nextPan.y !== basePan.y || scale !== zoomScaleRef.current) {
+        updateZoomPan(scale, nextPan);
+      }
+    },
+    [fitMode, telemetry.height, telemetry.width, updateZoomPan],
   );
 
   // Desktop mouse / pen pointer handlers
@@ -998,7 +1383,7 @@ export function RemoteDesktopViewer({
     [activeDisplayId, connectionState, mapClientPoint, viewOnly],
   );
 
-  // Mobile touch gesture recognizer (virtual trackpad + direct tap + pinch zoom + 2-finger scroll/right-click)
+  // Mobile touch gesture recognizer (virtual trackpad + direct tap + 1x-4x pinch zoom + auto-follow pan + 2-finger pan/scroll/right-click)
   const clearLongPressTimer = useCallback(() => {
     const g = touchGestureRef.current;
     if (g.longPressTimer !== null) {
@@ -1087,6 +1472,8 @@ export function RemoteDesktopViewer({
     (e: ReactTouchEvent<HTMLDivElement>) => {
       if (connectionState !== "connected") return;
       const g = touchGestureRef.current;
+      const stageW = Math.max(240, videoRef.current?.clientWidth || stageRef.current?.clientWidth || 360);
+      const stageH = Math.max(180, videoRef.current?.clientHeight || stageRef.current?.clientHeight || 240);
 
       if (g.mode === "single" && e.touches.length === 1) {
         const t0 = e.touches[0]!;
@@ -1100,23 +1487,26 @@ export function RemoteDesktopViewer({
         g.lastX = t0.clientX;
         g.lastY = t0.clientY;
 
+        const rotDelta = rotateTrackpadDelta(rawDx, rawDy, virtualLandscape);
+
         if (viewOnly) {
-          if (zoomScaleRef.current > 1.02) {
+          if (zoomScaleRef.current > 1.05) {
+            const maxPanX = Math.max(0, ((zoomScaleRef.current - 1) * stageW) / 2);
+            const maxPanY = Math.max(0, ((zoomScaleRef.current - 1) * stageH) / 2);
             updateZoomPan(zoomScaleRef.current, {
-              x: Math.max(-600, Math.min(600, panOffsetRef.current.x + rawDx)),
-              y: Math.max(-400, Math.min(400, panOffsetRef.current.y + rawDy)),
+              x: Math.max(-maxPanX, Math.min(maxPanX, panOffsetRef.current.x + rotDelta.dx)),
+              y: Math.max(-maxPanY, Math.min(maxPanY, panOffsetRef.current.y + rotDelta.dy)),
             });
           }
           return;
         }
 
         if (touchInputMode === "trackpad") {
-          const rect = videoRef.current?.getBoundingClientRect();
-          const refW = Math.max(240, rect?.width || stageRef.current?.clientWidth || 360);
-          const refH = Math.max(180, rect?.height || stageRef.current?.clientHeight || 240);
-          const accel = applyTrackpadAcceleration(rawDx, rawDy);
-          const nextX = Math.max(0, Math.min(1, virtualCursorRef.current.x + accel.dx / refW));
-          const nextY = Math.max(0, Math.min(1, virtualCursorRef.current.y + accel.dy / refH));
+          const accel = applyTrackpadAcceleration(rotDelta.dx, rotDelta.dy);
+          // Scale movement inversely with zoom so close-up clicking stays ultra-precise
+          const zoomDamping = zoomScaleRef.current > 1.05 ? zoomScaleRef.current : 1;
+          const nextX = Math.max(0, Math.min(1, virtualCursorRef.current.x + accel.dx / (stageW * zoomDamping)));
+          const nextY = Math.max(0, Math.min(1, virtualCursorRef.current.y + accel.dy / (stageH * zoomDamping)));
           virtualCursorRef.current = { x: nextX, y: nextY };
           setVirtualCursor({ x: nextX, y: nextY });
           clientRef.current?.sendInput({
@@ -1125,6 +1515,9 @@ export function RemoteDesktopViewer({
             y: nextY,
             displayId: activeDisplayId,
           });
+          if (zoomScaleRef.current > 1.05) {
+            applyAutoFollowForCursor({ x: nextX, y: nextY }, zoomScaleRef.current, panOffsetRef.current);
+          }
         } else {
           const mapped = mapClientPoint(t0.clientX, t0.clientY);
           if (mapped.inside) {
@@ -1159,8 +1552,9 @@ export function RemoteDesktopViewer({
         g.pinchLastMidX = midX;
         g.pinchLastMidY = midY;
 
+        const rotMid = rotateTrackpadDelta(midDx, midDy, virtualLandscape);
         const distDelta = Math.abs(dist - g.pinchStartDist);
-        if (distDelta > 16 || Math.hypot(midDx, midDy) > 6) {
+        if (distDelta > 16 || Math.hypot(rotMid.dx, rotMid.dy) > 6) {
           g.twoFingerMoved = true;
         }
         if (distDelta > 18) {
@@ -1168,29 +1562,49 @@ export function RemoteDesktopViewer({
         }
 
         if (g.twoFingerIsZoom && g.pinchStartDist > 0) {
-          const nextScale = Math.max(1, Math.min(3.5, g.pinchStartScale * (dist / g.pinchStartDist)));
+          const nextScale = Math.max(1, Math.min(4, g.pinchStartScale * (dist / g.pinchStartDist)));
+          const maxPanX = Math.max(0, ((nextScale - 1) * stageW) / 2);
+          const maxPanY = Math.max(0, ((nextScale - 1) * stageH) / 2);
           const nextPan =
-            nextScale <= 1.02
+            nextScale <= 1.05
               ? { x: 0, y: 0 }
               : {
-                  x: Math.max(-600, Math.min(600, panOffsetRef.current.x + midDx)),
-                  y: Math.max(-400, Math.min(400, panOffsetRef.current.y + midDy)),
+                  x: Math.max(-maxPanX, Math.min(maxPanX, panOffsetRef.current.x + rotMid.dx)),
+                  y: Math.max(-maxPanY, Math.min(maxPanY, panOffsetRef.current.y + rotMid.dy)),
                 };
           updateZoomPan(nextScale, nextPan);
+        } else if (zoomScaleRef.current > 1.05 && g.twoFingerMoved) {
+          // While zoomed in, two-finger drag pans the viewport smoothly without fighting wheel scroll
+          const maxPanX = Math.max(0, ((zoomScaleRef.current - 1) * stageW) / 2);
+          const maxPanY = Math.max(0, ((zoomScaleRef.current - 1) * stageH) / 2);
+          updateZoomPan(zoomScaleRef.current, {
+            x: Math.max(-maxPanX, Math.min(maxPanX, panOffsetRef.current.x + rotMid.dx)),
+            y: Math.max(-maxPanY, Math.min(maxPanY, panOffsetRef.current.y + rotMid.dy)),
+          });
         } else if (!viewOnly && g.twoFingerMoved) {
           const cur = virtualCursorRef.current;
           clientRef.current?.sendInput({
             type: "mouse_wheel",
             x: cur.x,
             y: cur.y,
-            deltaX: Math.round(-midDx * 3),
-            deltaY: Math.round(-midDy * 3),
+            deltaX: Math.round(-rotMid.dx * 3),
+            deltaY: Math.round(-rotMid.dy * 3),
             displayId: activeDisplayId,
           });
         }
       }
     },
-    [activeDisplayId, clearLongPressTimer, connectionState, mapClientPoint, touchInputMode, updateZoomPan, viewOnly],
+    [
+      activeDisplayId,
+      applyAutoFollowForCursor,
+      clearLongPressTimer,
+      connectionState,
+      mapClientPoint,
+      touchInputMode,
+      updateZoomPan,
+      viewOnly,
+      virtualLandscape,
+    ],
   );
 
   const handleStageTouchEnd = useCallback(
@@ -1285,6 +1699,17 @@ export function RemoteDesktopViewer({
     setLatchedModifiers((prev) => ({ ...prev, [mod]: !prev[mod] }));
   }, []);
 
+  const handleQuickZoomToggle = useCallback(() => {
+    triggerHaptic("light");
+    if (zoomScaleRef.current > 1.05) {
+      updateZoomPan(1, { x: 0, y: 0 });
+      return;
+    }
+    const targetScale = 2;
+    updateZoomPan(targetScale, { x: 0, y: 0 });
+    applyAutoFollowForCursor(virtualCursorRef.current, targetScale, { x: 0, y: 0 });
+  }, [applyAutoFollowForCursor, updateZoomPan]);
+
   const sendVirtualMouseClick = useCallback(
     (button: RemoteDesktopMouseButton) => {
       if (viewOnly || !clientRef.current) return;
@@ -1316,6 +1741,7 @@ export function RemoteDesktopViewer({
       if (latchedModifiers.ctrl) mods.push("Control");
       if (latchedModifiers.meta) mods.push("Meta");
       if (latchedModifiers.alt) mods.push("Alt");
+      if (latchedModifiers.shift) mods.push("Shift");
 
       if (mods.length > 0) {
         const normalizedKey = keyToken.length === 1 ? keyToken.toLowerCase() : keyToken;
@@ -1363,18 +1789,77 @@ export function RemoteDesktopViewer({
     [handleImeSubmit, imeComposing, imeText.length, sendTouchKey],
   );
 
+  const handleToggleOrientation = useCallback(() => {
+    triggerHaptic("light");
+    setActivePopover(null);
+    updateZoomPan(1, { x: 0, y: 0 });
+    if (virtualLandscape) {
+      setVirtualLandscape(false);
+      setMobileOrientation("portrait");
+      return;
+    }
+    if (typeof window !== "undefined" && window.innerWidth > window.innerHeight) {
+      setMobileOrientation("portrait");
+      return;
+    }
+    setMobileOrientation("landscape");
+    if (typeof window === "undefined" || window.innerHeight >= window.innerWidth) {
+      setVirtualLandscape(true);
+    }
+  }, [updateZoomPan, virtualLandscape]);
+
   const handleToggleFullscreen = useCallback(async () => {
     if (typeof document === "undefined") return;
-    try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
-      } else if (rootRef.current && typeof rootRef.current.requestFullscreen === "function") {
-        await rootRef.current.requestFullscreen();
+    const vdoc = document as VendorDocument;
+    const fsActive = Boolean(
+      document.fullscreenElement || vdoc.webkitFullscreenElement || vdoc.mozFullScreenElement,
+    );
+
+    if (fsActive) {
+      try {
+        (navigator as NavigatorWithKeyboardLock).keyboard?.unlock?.();
+      } catch {
+        // Ignore unlock error
       }
-    } catch {
-      // Fullscreen API unavailable in this WebView
+      try {
+        if (typeof document.exitFullscreen === "function") {
+          await document.exitFullscreen();
+        } else if (typeof vdoc.webkitExitFullscreen === "function") {
+          await vdoc.webkitExitFullscreen();
+        }
+      } catch {
+        setImmersiveFullscreen(false);
+      }
+      return;
     }
-  }, []);
+
+    if (immersiveFullscreen) {
+      setImmersiveFullscreen(false);
+      return;
+    }
+
+    const rootEl = rootRef.current as VendorElement | null;
+    if (rootEl) {
+      try {
+        if (typeof rootEl.requestFullscreen === "function") {
+          await rootEl.requestFullscreen();
+          try {
+            await (navigator as NavigatorWithKeyboardLock).keyboard?.lock?.(FULLSCREEN_LOCK_KEYS);
+          } catch {
+            // Keyboard Lock API only supported on Chromium desktop
+          }
+          return;
+        }
+        if (typeof rootEl.webkitRequestFullscreen === "function") {
+          await rootEl.webkitRequestFullscreen();
+          return;
+        }
+      } catch {
+        // Fall through to pseudo-fullscreen on iOS Safari / WKWebView
+      }
+    }
+    setImmersiveFullscreen(true);
+  }, [immersiveFullscreen]);
 
   const handlePushClipboard = useCallback(async () => {
     setActivePopover(null);
@@ -1402,10 +1887,186 @@ export function RemoteDesktopViewer({
     }
   }, [copy.clipboardPulled, pulledClipboard, showToast]);
 
+  const handleToggleAutoClipboard = useCallback(() => {
+    const next = !clipboardSyncEnabled;
+    setClipboardSyncEnabled(next);
+    clientRef.current?.setClipboardSync?.(next && !viewOnly);
+    showToast("info", next ? copy.autoClipboardEnabled : copy.autoClipboardDisabled);
+  }, [clipboardSyncEnabled, copy.autoClipboardDisabled, copy.autoClipboardEnabled, showToast, viewOnly]);
+
+  const handleToggleSwapCmdCtrl = useCallback(() => {
+    const next = !swapCmdCtrl;
+    setSwapCmdCtrlOverride(next);
+    showToast("info", next ? copy.swapCmdCtrlEnabled : copy.swapCmdCtrlDisabled);
+  }, [copy.swapCmdCtrlDisabled, copy.swapCmdCtrlEnabled, showToast, swapCmdCtrl]);
+
+  const handleRefreshScreen = useCallback(() => {
+    clientRef.current?.requestKeyframe?.();
+    showToast("info", copy.refreshSent);
+    setActivePopover(null);
+  }, [copy.refreshSent, showToast]);
+
+  const handleLockScreen = useCallback(() => {
+    if (viewOnly) return;
+    clientRef.current?.lockScreen?.();
+    showToast("info", copy.lockScreenSent);
+    setActivePopover(null);
+  }, [copy.lockScreenSent, showToast, viewOnly]);
+
+  const handleToggleAutoLock = useCallback(() => {
+    if (viewOnly) return;
+    const next = !autoLockEnabled;
+    setAutoLockEnabled(next);
+    clientRef.current?.setAutoLock?.(next);
+    showToast("info", next ? copy.autoLockEnabled : copy.autoLockDisabled);
+  }, [autoLockEnabled, copy.autoLockDisabled, copy.autoLockEnabled, showToast, viewOnly]);
+
+  const startFileTransfer = useCallback(
+    (file: File) => {
+      if (viewOnly || connectionState !== "connected") return;
+      if (file.size > REMOTE_DESKTOP_MAX_FILE_BYTES) {
+        showToast("warn", copy.fileTooLarge);
+        return;
+      }
+      const client = clientRef.current;
+      if (!client?.sendFile) {
+        showToast("warn", copy.fileSendFailed);
+        return;
+      }
+      if (fileClearTimerRef.current !== null) {
+        clearTimeout(fileClearTimerRef.current);
+        fileClearTimerRef.current = null;
+      }
+      let cancelFn = () => {
+        // Bound after handle returns
+      };
+      const handle = client.sendFile(file, (progress) => {
+        setFileTransfer({ ...progress, cancel: cancelFn });
+      });
+      cancelFn = handle.cancel;
+      setFileTransfer((prev) =>
+        prev && prev.transferId === handle.transferId
+          ? { ...prev, cancel: handle.cancel }
+          : {
+              transferId: handle.transferId,
+              name: file.name,
+              sentBytes: 0,
+              totalBytes: file.size,
+              status: "sending",
+              cancel: handle.cancel,
+            },
+      );
+      void handle.promise.then((res) => {
+        if (res.ok) {
+          const suffix = res.savedPath ? ` (${res.savedPath})` : "";
+          showToast("info", `${copy.fileSent}${suffix}`);
+          fileClearTimerRef.current = setTimeout(() => {
+            fileClearTimerRef.current = null;
+            setFileTransfer((cur) => (cur?.transferId === handle.transferId ? null : cur));
+          }, 2500);
+        } else {
+          showToast("warn", res.error || copy.fileSendFailed);
+          setFileTransfer((cur) => (cur?.transferId === handle.transferId ? null : cur));
+        }
+      });
+    },
+    [connectionState, copy.fileSendFailed, copy.fileSent, copy.fileTooLarge, showToast, viewOnly],
+  );
+
+  const handleOpenFilePicker = useCallback(() => {
+    setActivePopover(null);
+    fileInputRef.current?.click();
+  }, []);
+
+  const handleFileInputChange = useCallback(
+    (e: ReactChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (file) {
+        startFileTransfer(file);
+      }
+    },
+    [startFileTransfer],
+  );
+
+  const handleStageDragEnter = useCallback(
+    (e: ReactDragEvent<HTMLDivElement>) => {
+      if (viewOnly || connectionState !== "connected") return;
+      const hasFiles = Array.from(e.dataTransfer?.types ?? []).includes("Files");
+      if (!hasFiles) return;
+      e.preventDefault();
+      dragDepthRef.current += 1;
+      setIsFileDragActive(true);
+    },
+    [connectionState, viewOnly],
+  );
+
+  const handleStageDragOver = useCallback(
+    (e: ReactDragEvent<HTMLDivElement>) => {
+      if (viewOnly || connectionState !== "connected") return;
+      const hasFiles = Array.from(e.dataTransfer?.types ?? []).includes("Files");
+      if (!hasFiles) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+    },
+    [connectionState, viewOnly],
+  );
+
+  const handleStageDragLeave = useCallback((e: ReactDragEvent<HTMLDivElement>) => {
+    if (!isFileDragActive) return;
+    e.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsFileDragActive(false);
+    }
+  }, [isFileDragActive]);
+
+  const handleStageDrop = useCallback(
+    (e: ReactDragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      dragDepthRef.current = 0;
+      setIsFileDragActive(false);
+      if (viewOnly || connectionState !== "connected") return;
+      const file = e.dataTransfer?.files?.[0];
+      if (file) {
+        startFileTransfer(file);
+      }
+    },
+    [connectionState, startFileTransfer, viewOnly],
+  );
+
   const shortcutsList = useMemo(
     () => (hostIsMac ? MAC_SHORTCUTS : WIN_SHORTCUTS),
     [hostIsMac],
   );
+
+  const cursorPositionPct = useMemo(() => {
+    const boxW = videoMetrics.width || (virtualLandscape ? viewportSize.height : viewportSize.width) || 1920;
+    const boxH = videoMetrics.height || (virtualLandscape ? viewportSize.width : viewportSize.height) || 1080;
+    const vw = videoMetrics.videoWidth || telemetry.width || boxW;
+    const vh = videoMetrics.videoHeight || telemetry.height || boxH;
+    return mapVideoNormalizedToElementPercent(
+      virtualCursor.x,
+      virtualCursor.y,
+      { left: 0, top: 0, width: boxW, height: boxH },
+      vw,
+      vh,
+      fitMode,
+    );
+  }, [
+    fitMode,
+    telemetry.height,
+    telemetry.width,
+    videoMetrics.height,
+    videoMetrics.videoHeight,
+    videoMetrics.videoWidth,
+    videoMetrics.width,
+    viewportSize.height,
+    viewportSize.width,
+    virtualCursor.x,
+    virtualCursor.y,
+    virtualLandscape,
+  ]);
 
   const connectionRouteLabel =
     telemetry.connectionType === "p2p"
@@ -1427,20 +2088,72 @@ export function RemoteDesktopViewer({
   const showGuidanceScreen =
     connectionState === "idle" || connectionState === "disconnected" || connectionState === "failed";
 
+  const rootStyle: CSSProperties = virtualLandscape
+    ? {
+        position: "fixed",
+        top: "50%",
+        left: "50%",
+        width: `${viewportSize.height}px`,
+        height: `${viewportSize.width}px`,
+        transform: "translate(-50%, -50%) rotate(90deg)",
+        transformOrigin: "center center",
+        zIndex: 50,
+        backgroundColor: "#0B0D10",
+        color: "#F5F5F7",
+      }
+    : immersiveFullscreen
+      ? {
+          position: "fixed",
+          inset: 0,
+          zIndex: 50,
+          backgroundColor: "#0B0D10",
+          color: "#F5F5F7",
+        }
+      : {
+          backgroundColor: "#0B0D10",
+          color: "#F5F5F7",
+        };
+
+  const topSafePaddingLeft = virtualLandscape
+    ? "max(8px, env(safe-area-inset-top, 0px))"
+    : "max(8px, env(safe-area-inset-left, 0px))";
+  const topSafePaddingRight = virtualLandscape
+    ? "max(8px, env(safe-area-inset-bottom, 0px))"
+    : "max(8px, env(safe-area-inset-right, 0px))";
+  const topBarOffset = virtualLandscape ? "8px" : "calc(8px + env(safe-area-inset-top, 0px))";
+  const popoverTopOffset = virtualLandscape ? "56px" : "calc(60px + env(safe-area-inset-top, 0px))";
+
+  const transferPercent =
+    fileTransfer && fileTransfer.totalBytes > 0
+      ? Math.min(100, Math.round((fileTransfer.sentBytes / fileTransfer.totalBytes) * 100))
+      : 100;
+
   return (
     <div
       ref={rootRef}
       data-testid="remote-desktop-viewer"
+      data-virtual-landscape={virtualLandscape ? "1" : "0"}
+      data-immersive-fullscreen={effectiveFullscreen ? "1" : "0"}
       className="relative w-full h-[100dvh] overflow-hidden select-none flex flex-col"
-      style={{
-        backgroundColor: "#0B0D10",
-        color: "#F5F5F7",
-      }}
+      style={rootStyle}
+      onDragEnter={handleStageDragEnter}
+      onDragOver={handleStageDragOver}
+      onDragLeave={handleStageDragLeave}
+      onDrop={handleStageDrop}
     >
+      {/* Hidden File Input for manual file upload */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        data-testid="rd-file-input"
+        className="hidden"
+        onChange={handleFileInputChange}
+      />
+
       {/* Top hover trigger strip to reveal collapsed floating toolbar */}
       {connectionState === "connected" && toolbarCollapsed && (
         <div
-          className="fixed top-0 left-0 right-0 h-7 z-20"
+          className="absolute top-0 left-0 right-0 h-7 z-20"
           onMouseEnter={() => {
             setToolbarCollapsed(false);
             setToolbarHovered(true);
@@ -1451,11 +2164,11 @@ export function RemoteDesktopViewer({
       {/* Floating Glass Top Toolbar */}
       {connectionState === "connected" || connectionState === "connecting" || connectionState === "reconnecting" ? (
         <div
-          className="fixed left-0 right-0 z-30 flex justify-center pointer-events-none px-2"
+          className="absolute left-0 right-0 z-30 flex justify-center pointer-events-none px-2"
           style={{
-            top: "calc(8px + env(safe-area-inset-top, 0px))",
-            paddingLeft: "max(8px, env(safe-area-inset-left, 0px))",
-            paddingRight: "max(8px, env(safe-area-inset-right, 0px))",
+            top: topBarOffset,
+            paddingLeft: topSafePaddingLeft,
+            paddingRight: topSafePaddingRight,
           }}
         >
           {toolbarCollapsed && connectionState === "connected" ? (
@@ -1468,7 +2181,7 @@ export function RemoteDesktopViewer({
                 setToolbarCollapsed(false);
                 setToolbarHovered(true);
               }}
-              className="pointer-events-auto inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[12px] font-medium transition-transform active:scale-95 cursor-pointer"
+              className="pointer-events-auto inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[12px] font-medium transition-transform active:scale-95 cursor-pointer max-w-full"
               style={{
                 backgroundColor: "rgba(22, 24, 29, 0.84)",
                 backdropFilter: "blur(20px) saturate(160%)",
@@ -1485,17 +2198,93 @@ export function RemoteDesktopViewer({
               />
               <span className="truncate max-w-[110px]">{displayName}</span>
               <span className="opacity-50">|</span>
-              <span>{connectionRouteLabel}</span>
-              {telemetry.rttMs !== null && <span>{telemetry.rttMs}ms</span>}
-              {telemetry.fps !== null && <span>{telemetry.fps}fps</span>}
+              <span className="shrink-0">{connectionRouteLabel}</span>
+              {telemetry.rttMs !== null && <span className="shrink-0">{telemetry.rttMs}ms</span>}
+              {telemetry.fps !== null && <span className="hidden sm:inline shrink-0">{telemetry.fps}fps</span>}
               <Icon name="chevron_down" size={13} />
             </button>
+          ) : isCompactTopBar ? (
+            /* Compact Mobile Header (< 640px): zero horizontal scroll overflow down to 320px */
+            <div
+              data-testid="rd-toolbar-expanded"
+              data-compact-mobile="1"
+              className="pointer-events-auto w-full rounded-2xl px-2 py-1.5 flex items-center gap-1.5 overflow-hidden"
+              style={{
+                backgroundColor: "rgba(22, 24, 29, 0.88)",
+                backdropFilter: "blur(24px) saturate(170%)",
+                WebkitBackdropFilter: "blur(24px) saturate(170%)",
+                border: "1px solid rgba(255, 255, 255, 0.14)",
+                color: "#F5F5F7",
+                boxShadow: "0 12px 36px rgba(0, 0, 0, 0.44)",
+              }}
+            >
+              <Link
+                href="/devices"
+                aria-label={copy.backToDevices}
+                onClick={() => {
+                  void disconnectSession(true);
+                }}
+                className="inline-flex items-center justify-center w-8 h-8 rounded-lg shrink-0 transition-colors hover:bg-white/10"
+                style={{ color: "#E5E5EA" }}
+              >
+                <Icon name="arrow_left" size={16} />
+              </Link>
+
+              <div className="flex flex-col min-w-0 flex-1 leading-tight">
+                <span className="text-[12.5px] font-semibold truncate" style={{ color: "#F5F5F7" }}>
+                  {displayName}
+                </span>
+                <div
+                  data-testid="rd-telemetry-badge"
+                  className="inline-flex items-center gap-1 text-[10.5px] font-medium truncate"
+                  style={{ color: "#D4D4D8", fontVariantNumeric: "tabular-nums" }}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: statusDotColor }}
+                  />
+                  <span className="truncate">{connectionRouteLabel}</span>
+                  <span className="opacity-45">·</span>
+                  <span className="shrink-0">{telemetry.rttMs !== null ? `${telemetry.rttMs}ms` : "--ms"}</span>
+                </div>
+              </div>
+
+              <ToolbarButton
+                icon="rotate"
+                active={isEffectiveLandscape}
+                ariaLabel={copy.rotateScreen}
+                testId="rd-rotate-btn"
+                onClick={handleToggleOrientation}
+              />
+
+              <ToolbarButton
+                icon="more"
+                active={activePopover === "more"}
+                ariaLabel={copy.moreActions}
+                testId="rd-more-btn"
+                onClick={() => setActivePopover((p) => (p === "more" ? null : "more"))}
+              />
+
+              <button
+                type="button"
+                data-testid="rd-disconnect-btn"
+                aria-label={copy.disconnect}
+                onClick={() => {
+                  void disconnectSession(true);
+                }}
+                className="aurora-btn aurora-btn-sm aurora-btn-danger shrink-0 px-2"
+              >
+                <Icon name="close" size={13} />
+              </button>
+            </div>
           ) : (
+            /* Full Desktop / Landscape Header (>= 640px) */
             <div
               data-testid="rd-toolbar-expanded"
               onMouseEnter={() => setToolbarHovered(true)}
               onMouseLeave={() => setToolbarHovered(false)}
-              className="pointer-events-auto w-full max-w-[1040px] rounded-2xl px-2.5 py-1.5 flex items-center gap-1.5 sm:gap-2 overflow-x-auto"
+              className="pointer-events-auto w-full max-w-[1140px] rounded-2xl px-2.5 py-1.5 flex items-center gap-1.5 sm:gap-2 overflow-x-auto"
               style={{
                 backgroundColor: "rgba(22, 24, 29, 0.86)",
                 backdropFilter: "blur(24px) saturate(170%)",
@@ -1520,7 +2309,7 @@ export function RemoteDesktopViewer({
 
               {/* Device identity + live telemetry pill */}
               <div className="flex items-center gap-2 min-w-0 shrink-0 pr-1">
-                <span className="text-[13px] font-semibold truncate max-w-[110px] sm:max-w-[170px]" style={{ color: "#F5F5F7" }}>
+                <span className="text-[13px] font-semibold truncate max-w-[110px] sm:max-w-[165px]" style={{ color: "#F5F5F7" }}>
                   {displayName}
                 </span>
                 <div
@@ -1619,7 +2408,17 @@ export function RemoteDesktopViewer({
                 onClick={() => setActivePopover((p) => (p === "clipboard" ? null : "clipboard"))}
               />
 
-              {/* Shortcuts & Wake menu */}
+              {/* File transfer trigger */}
+              {!viewOnly && (
+                <ToolbarButton
+                  icon="upload"
+                  ariaLabel={copy.sendFile}
+                  testId="rd-upload-file-btn"
+                  onClick={handleOpenFilePicker}
+                />
+              )}
+
+              {/* Shortcuts & Security menu */}
               <ToolbarButton
                 icon="command"
                 active={activePopover === "shortcuts"}
@@ -1627,7 +2426,27 @@ export function RemoteDesktopViewer({
                 onClick={() => setActivePopover((p) => (p === "shortcuts" ? null : "shortcuts"))}
               />
 
-              {/* Touch control bar toggle (auto on mobile, previewable on desktop) */}
+              {/* Manual keyframe refresh */}
+              <ToolbarButton
+                icon="refresh"
+                ariaLabel={copy.refreshScreen}
+                testId="rd-refresh-frame-btn"
+                onClick={handleRefreshScreen}
+              />
+
+              {/* Orientation toggle in touch/mobile landscape mode */}
+              {(touchBarEnabled || virtualLandscape) && (
+                <ToolbarButton
+                  icon="rotate"
+                  label={isEffectiveLandscape ? copy.portrait : copy.landscape}
+                  active={virtualLandscape}
+                  ariaLabel={copy.rotateScreen}
+                  testId="rd-rotate-btn"
+                  onClick={handleToggleOrientation}
+                />
+              )}
+
+              {/* Touch control bar toggle */}
               <ToolbarButton
                 icon="smartphone"
                 active={touchBarEnabled}
@@ -1640,9 +2459,9 @@ export function RemoteDesktopViewer({
 
               {/* Fullscreen toggle */}
               <ToolbarButton
-                icon={isFullscreen ? "minimize" : "maximize"}
-                active={isFullscreen}
-                ariaLabel={isFullscreen ? copy.fullscreenExit : copy.fullscreenEnter}
+                icon={effectiveFullscreen ? "minimize" : "maximize"}
+                active={effectiveFullscreen}
+                ariaLabel={effectiveFullscreen ? copy.fullscreenExit : copy.fullscreenEnter}
                 onClick={() => {
                   void handleToggleFullscreen();
                 }}
@@ -1668,12 +2487,12 @@ export function RemoteDesktopViewer({
       {/* Toolbar Popover Panels (rendered safely inside viewport bounds for 320px+ mobile & desktop) */}
       {activePopover && connectionState === "connected" && (
         <div
-          className="fixed left-2 right-2 z-40 flex justify-center pointer-events-none"
-          style={{ top: "calc(60px + env(safe-area-inset-top, 0px))" }}
+          className="absolute left-2 right-2 z-40 flex justify-center pointer-events-none"
+          style={{ top: popoverTopOffset }}
         >
           <div
             data-testid={`rd-popover-${activePopover}`}
-            className="pointer-events-auto w-full max-w-[340px] rounded-2xl p-3 flex flex-col gap-1.5"
+            className="pointer-events-auto w-full max-w-[360px] max-h-[72dvh] overflow-y-auto rounded-2xl p-3 flex flex-col gap-1.5"
             style={{
               backgroundColor: "rgba(24, 27, 33, 0.96)",
               backdropFilter: "blur(24px) saturate(170%)",
@@ -1763,6 +2582,15 @@ export function RemoteDesktopViewer({
                 <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-1" style={{ color: "#A1A1AA" }}>
                   {copy.clipboard}
                 </div>
+                <PopoverToggleRow
+                  icon="repeat"
+                  label={copy.autoClipboardSync}
+                  checked={clipboardSyncEnabled && !viewOnly}
+                  disabled={viewOnly}
+                  testId="rd-auto-clipboard-toggle"
+                  onClick={handleToggleAutoClipboard}
+                />
+                <div className="h-px my-0.5" style={{ backgroundColor: "rgba(255,255,255,0.08)" }} />
                 <button
                   type="button"
                   disabled={viewOnly}
@@ -1839,6 +2667,18 @@ export function RemoteDesktopViewer({
                   ))}
                 </div>
                 <div className="h-px my-1" style={{ backgroundColor: "rgba(255,255,255,0.10)" }} />
+                <PopoverToggleRow
+                  icon="command"
+                  label={copy.swapCmdCtrl}
+                  checked={swapCmdCtrl}
+                  disabled={viewOnly}
+                  testId="rd-swap-cmd-ctrl-toggle"
+                  onClick={handleToggleSwapCmdCtrl}
+                />
+                <div className="h-px my-1" style={{ backgroundColor: "rgba(255,255,255,0.10)" }} />
+                <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5" style={{ color: "#A1A1AA" }}>
+                  {copy.securitySection}
+                </div>
                 <button
                   type="button"
                   onClick={() => {
@@ -1852,27 +2692,335 @@ export function RemoteDesktopViewer({
                   <Icon name="sun" size={14} />
                   <span>{copy.wakeDisplay}</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={handleRefreshScreen}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left text-[12.5px] hover:bg-white/10 cursor-pointer"
+                  style={{ color: "#F5F5F7" }}
+                >
+                  <Icon name="refresh" size={14} />
+                  <span>{copy.refreshScreen}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="rd-lock-screen-btn"
+                  disabled={viewOnly}
+                  onClick={handleLockScreen}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left text-[12.5px] hover:bg-white/10 disabled:opacity-40 cursor-pointer"
+                  style={{ color: "#F5F5F7" }}
+                >
+                  <Icon name="lock" size={14} />
+                  <span>{copy.lockScreen}</span>
+                </button>
+                <PopoverToggleRow
+                  icon="lock"
+                  label={copy.autoLockOnDisconnect}
+                  checked={autoLockEnabled}
+                  disabled={viewOnly}
+                  testId="rd-auto-lock-toggle"
+                  onClick={handleToggleAutoLock}
+                />
+              </>
+            )}
+
+            {activePopover === "more" && (
+              <>
+                {displays.length > 1 && (
+                  <>
+                    <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5" style={{ color: "#A1A1AA" }}>
+                      {copy.displayLabel}
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      {displays.map((d) => {
+                        const selected = d.id === activeDisplayId;
+                        return (
+                          <button
+                            key={d.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveDisplayId(d.id);
+                              clientRef.current?.switchDisplay(d.id);
+                              setActivePopover(null);
+                            }}
+                            className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl text-left text-[12px] cursor-pointer"
+                            style={{
+                              backgroundColor: selected ? "var(--aurora-accent-soft)" : "rgba(255,255,255,0.05)",
+                              color: selected ? "var(--aurora-accent)" : "#F5F5F7",
+                              border: selected ? "1px solid var(--aurora-accent-border)" : "1px solid transparent",
+                            }}
+                          >
+                            <span className="truncate font-medium">{d.label}</span>
+                            <span className="text-[10.5px] font-mono shrink-0" style={{ color: "#A1A1AA" }}>
+                              {d.width}x{d.height}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="h-px my-1" style={{ backgroundColor: "rgba(255,255,255,0.10)" }} />
+                  </>
+                )}
+
+                <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5" style={{ color: "#A1A1AA" }}>
+                  {copy.qualityMenuAria}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(["auto", "smooth", "hd", "ultra"] as RemoteDesktopQuality[]).map((q) => {
+                    const selected = q === quality;
+                    return (
+                      <button
+                        key={q}
+                        type="button"
+                        onClick={() => {
+                          setQuality(q);
+                          clientRef.current?.setQuality(q);
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl text-[12px] font-medium text-center cursor-pointer"
+                        style={{
+                          backgroundColor: selected ? "var(--aurora-accent-soft)" : "rgba(255,255,255,0.06)",
+                          color: selected ? "var(--aurora-accent)" : "#F5F5F7",
+                          border: selected ? "1px solid var(--aurora-accent-border)" : "1px solid rgba(255,255,255,0.08)",
+                        }}
+                      >
+                        {formatQualityLabel(q, copy)}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="h-px my-1" style={{ backgroundColor: "rgba(255,255,255,0.10)" }} />
+                <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5" style={{ color: "#A1A1AA" }}>
+                  {copy.quickControlsSection}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <CompactActionTile
+                    icon={viewOnly ? "eye" : "unlock"}
+                    label={viewOnly ? copy.modeViewOnly : copy.modeControl}
+                    active={viewOnly}
+                    onClick={() => {
+                      const next = !viewOnly;
+                      setViewOnly(next);
+                      clientRef.current?.setViewOnly(next);
+                    }}
+                  />
+                  <CompactActionTile
+                    icon={fitMode === "contain" ? "minimize" : "zoom_in"}
+                    label={fitMode === "contain" ? copy.fitContain : copy.fitActual}
+                    active={fitMode === "actual"}
+                    onClick={() => {
+                      setFitMode((m) => (m === "contain" ? "actual" : "contain"));
+                      updateZoomPan(1, { x: 0, y: 0 });
+                    }}
+                  />
+                  <CompactActionTile
+                    icon={audioEnabled ? "volume" : "volume_off"}
+                    label={audioEnabled ? copy.audioOff : copy.audioOn}
+                    active={audioEnabled}
+                    onClick={() => {
+                      const next = !audioEnabled;
+                      setAudioEnabled(next);
+                      clientRef.current?.setAudio(next);
+                    }}
+                  />
+                  <CompactActionTile
+                    icon="upload"
+                    label={copy.sendFile}
+                    disabled={viewOnly}
+                    testId="rd-upload-file-btn"
+                    onClick={handleOpenFilePicker}
+                  />
+                  <CompactActionTile
+                    icon="smartphone"
+                    label={copy.touchBarToggle}
+                    active={touchBarEnabled}
+                    onClick={() => {
+                      setTouchBarEnabled((v) => !v);
+                      setTouchBarCollapsed(false);
+                    }}
+                  />
+                  <CompactActionTile
+                    icon={effectiveFullscreen ? "minimize" : "maximize"}
+                    label={effectiveFullscreen ? copy.fullscreenExit : copy.fullscreenEnter}
+                    active={effectiveFullscreen}
+                    onClick={() => {
+                      setActivePopover(null);
+                      void handleToggleFullscreen();
+                    }}
+                  />
+                </div>
+
+                <div className="h-px my-1" style={{ backgroundColor: "rgba(255,255,255,0.10)" }} />
+                <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5" style={{ color: "#A1A1AA" }}>
+                  {copy.clipboard}
+                </div>
+                <PopoverToggleRow
+                  icon="repeat"
+                  label={copy.autoClipboardSync}
+                  checked={clipboardSyncEnabled && !viewOnly}
+                  disabled={viewOnly}
+                  testId="rd-auto-clipboard-toggle"
+                  onClick={handleToggleAutoClipboard}
+                />
+                <div className="grid grid-cols-2 gap-1.5">
+                  <CompactActionTile
+                    icon="upload"
+                    label={copy.pushClipboard}
+                    disabled={viewOnly}
+                    onClick={() => {
+                      void handlePushClipboard();
+                    }}
+                  />
+                  <CompactActionTile
+                    icon="download"
+                    label={copy.pullClipboard}
+                    onClick={handlePullClipboard}
+                  />
+                </div>
+
+                <div className="h-px my-1" style={{ backgroundColor: "rgba(255,255,255,0.10)" }} />
+                <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5" style={{ color: "#A1A1AA" }}>
+                  {copy.shortcuts}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {shortcutsList.map((sc) => (
+                    <button
+                      key={sc.id}
+                      type="button"
+                      disabled={viewOnly}
+                      onClick={() => {
+                        clientRef.current?.sendShortcut(sc.keys);
+                        setActivePopover(null);
+                      }}
+                      className="px-2 py-1.5 rounded-xl text-[11.5px] font-mono font-medium text-center hover:bg-white/15 disabled:opacity-40 cursor-pointer"
+                      style={{
+                        backgroundColor: "rgba(255,255,255,0.07)",
+                        border: "1px solid rgba(255,255,255,0.10)",
+                        color: "#F5F5F7",
+                      }}
+                    >
+                      {sc.label}
+                    </button>
+                  ))}
+                </div>
+                <PopoverToggleRow
+                  icon="command"
+                  label={copy.swapCmdCtrl}
+                  checked={swapCmdCtrl}
+                  disabled={viewOnly}
+                  testId="rd-swap-cmd-ctrl-toggle"
+                  onClick={handleToggleSwapCmdCtrl}
+                />
+
+                <div className="h-px my-1" style={{ backgroundColor: "rgba(255,255,255,0.10)" }} />
+                <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5" style={{ color: "#A1A1AA" }}>
+                  {copy.securitySection}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <CompactActionTile
+                    icon="sun"
+                    label={copy.wakeDisplay}
+                    onClick={() => {
+                      clientRef.current?.wakeDisplay();
+                      showToast("info", copy.wakeSent);
+                      setActivePopover(null);
+                    }}
+                  />
+                  <CompactActionTile
+                    icon="refresh"
+                    label={copy.refreshScreen}
+                    testId="rd-refresh-frame-btn"
+                    onClick={handleRefreshScreen}
+                  />
+                  <CompactActionTile
+                    icon="lock"
+                    label={copy.lockScreen}
+                    disabled={viewOnly}
+                    testId="rd-lock-screen-btn"
+                    onClick={handleLockScreen}
+                  />
+                  <CompactActionTile
+                    icon="lock"
+                    label={copy.autoLockOnDisconnect}
+                    active={autoLockEnabled}
+                    disabled={viewOnly}
+                    testId="rd-auto-lock-toggle"
+                    onClick={handleToggleAutoLock}
+                  />
+                </div>
               </>
             )}
           </div>
         </div>
       )}
 
-      {/* Subtle status badges (view-only / dragging / zoom reset / toast) */}
+      {/* Subtle status badges (file transfer / toast / dragging / zoom reset) */}
       <div
-        className="fixed right-3 z-30 flex flex-col items-end gap-2 pointer-events-none"
+        className="absolute right-3 z-30 flex flex-col items-end gap-2 pointer-events-none max-w-[calc(100%-24px)]"
         style={{
           bottom:
             touchBarEnabled && connectionState === "connected"
-              ? "calc(86px + env(safe-area-inset-bottom, 0px))"
+              ? `calc(${virtualLandscape ? 0 : keyboardInsetPx}px + 86px + env(safe-area-inset-bottom, 0px))`
               : "calc(16px + env(safe-area-inset-bottom, 0px))",
         }}
       >
+        {fileTransfer && connectionState === "connected" && (
+          <div
+            data-testid="rd-file-transfer-pill"
+            className="pointer-events-auto rounded-2xl px-3.5 py-2 text-[12px] flex items-center gap-2.5 max-w-[300px]"
+            style={{
+              backgroundColor: "rgba(24, 27, 33, 0.94)",
+              backdropFilter: "blur(20px) saturate(160%)",
+              WebkitBackdropFilter: "blur(20px) saturate(160%)",
+              border: "1px solid rgba(255, 255, 255, 0.16)",
+              color: "#F5F5F7",
+              boxShadow: "0 8px 24px rgba(0, 0, 0, 0.45)",
+            }}
+          >
+            <Icon name={fileTransfer.status === "done" ? "check_circle" : "upload"} size={14} />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2 text-[11.5px] font-medium">
+                <span className="truncate">{fileTransfer.name}</span>
+                <span className="shrink-0 font-mono" style={{ color: "#D4D4D8" }}>
+                  {transferPercent}%
+                </span>
+              </div>
+              <div className="mt-1 h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: "rgba(255,255,255,0.12)" }}>
+                <div
+                  className="h-full rounded-full transition-all"
+                  style={{
+                    width: `${transferPercent}%`,
+                    backgroundColor:
+                      fileTransfer.status === "done"
+                        ? "var(--aurora-success)"
+                        : fileTransfer.status === "error"
+                          ? "var(--aurora-danger)"
+                          : "var(--aurora-accent)",
+                  }}
+                />
+              </div>
+            </div>
+            {fileTransfer.status === "sending" && (
+              <button
+                type="button"
+                data-testid="rd-file-cancel-btn"
+                onClick={() => fileTransfer.cancel()}
+                className="px-2 py-0.5 rounded-lg text-[11px] font-medium cursor-pointer shrink-0"
+                style={{
+                  backgroundColor: "rgba(255, 255, 255, 0.10)",
+                  color: "#F5F5F7",
+                }}
+              >
+                {copy.cancelTransfer}
+              </button>
+            )}
+          </div>
+        )}
+
         {toast && (
           <div
             role="status"
             aria-live="polite"
-            className="pointer-events-auto rounded-full px-3.5 py-1.5 text-[12px] font-medium flex items-center gap-2"
+            className="pointer-events-auto rounded-full px-3.5 py-1.5 text-[12px] font-medium flex items-center gap-2 max-w-full"
             style={{
               backgroundColor: "rgba(24, 27, 33, 0.92)",
               border: `1px solid ${
@@ -1898,7 +3046,7 @@ export function RemoteDesktopViewer({
                       : "var(--aurora-success)",
               }}
             />
-            <span>{toast.text}</span>
+            <span className="truncate">{toast.text}</span>
           </div>
         )}
 
@@ -1933,6 +3081,43 @@ export function RemoteDesktopViewer({
           </button>
         )}
       </div>
+
+      {/* Drag-and-Drop File Transfer Glass Overlay */}
+      {isFileDragActive && connectionState === "connected" && !viewOnly && (
+        <div
+          data-testid="rd-file-drop-overlay"
+          className="absolute inset-0 z-40 flex items-center justify-center p-6 pointer-events-none"
+          style={{
+            backgroundColor: "rgba(11, 13, 16, 0.68)",
+            backdropFilter: "blur(8px)",
+            WebkitBackdropFilter: "blur(8px)",
+          }}
+        >
+          <div
+            className="rounded-3xl px-8 py-7 text-center max-w-[360px] w-full flex flex-col items-center gap-2.5"
+            style={{
+              backgroundColor: "rgba(24, 27, 33, 0.92)",
+              border: "1.5px dashed var(--aurora-accent)",
+              color: "#F5F5F7",
+              boxShadow: "0 20px 56px rgba(0, 0, 0, 0.55)",
+            }}
+          >
+            <div
+              className="w-12 h-12 rounded-2xl flex items-center justify-center"
+              style={{
+                backgroundColor: "var(--aurora-accent-soft)",
+                color: "var(--aurora-accent)",
+              }}
+            >
+              <Icon name="upload" size={22} />
+            </div>
+            <div className="text-[15px] font-semibold">{copy.dropFileTitle}</div>
+            <div className="text-[12px]" style={{ color: "#A1A1AA" }}>
+              {copy.dropFileHint}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Main Video Stage */}
       <div
@@ -1976,6 +3161,8 @@ export function RemoteDesktopViewer({
             playsInline
             muted={!audioEnabled}
             data-testid="rd-video"
+            onLoadedMetadata={syncVideoMetrics}
+            onResize={syncVideoMetrics}
             className={
               fitMode === "contain"
                 ? "w-full h-full object-contain block"
@@ -1987,15 +3174,15 @@ export function RemoteDesktopViewer({
             }}
           />
 
-          {/* Virtual trackpad cursor indicator */}
+          {/* Zero-misalignment virtual trackpad cursor indicator */}
           {connectionState === "connected" && touchBarEnabled && touchInputMode === "trackpad" && !viewOnly && (
             <div
               aria-hidden="true"
               data-testid="rd-virtual-cursor"
               className="pointer-events-none absolute z-20"
               style={{
-                left: `${(virtualCursor.x * 100).toFixed(2)}%`,
-                top: `${(virtualCursor.y * 100).toFixed(2)}%`,
+                left: `${cursorPositionPct.leftPct.toFixed(3)}%`,
+                top: `${cursorPositionPct.topPct.toFixed(3)}%`,
                 transform: "translate(-50%, -50%)",
               }}
             >
@@ -2318,11 +3505,15 @@ export function RemoteDesktopViewer({
       {connectionState === "connected" && touchBarEnabled && (
         <div
           data-testid="rd-touch-bar"
-          className="fixed left-0 right-0 bottom-0 z-30 flex flex-col items-center pointer-events-none"
+          className="absolute left-0 right-0 z-30 flex flex-col items-center pointer-events-none"
           style={{
-            paddingLeft: "max(6px, env(safe-area-inset-left, 0px))",
-            paddingRight: "max(6px, env(safe-area-inset-right, 0px))",
-            paddingBottom: "max(8px, env(safe-area-inset-bottom, 0px))",
+            bottom: virtualLandscape ? 0 : `${keyboardInsetPx}px`,
+            paddingLeft: topSafePaddingLeft,
+            paddingRight: topSafePaddingRight,
+            paddingBottom:
+              keyboardInsetPx > 0 || virtualLandscape
+                ? "6px"
+                : "max(8px, env(safe-area-inset-bottom, 0px))",
           }}
         >
           {/* Collapse / Expand handle */}
@@ -2343,7 +3534,7 @@ export function RemoteDesktopViewer({
 
           {!touchBarCollapsed && (
             <div
-              className="pointer-events-auto w-full max-w-[780px] rounded-2xl p-2 flex flex-col gap-1.5"
+              className="pointer-events-auto w-full max-w-[820px] rounded-2xl p-2 flex flex-col gap-1.5"
               style={{
                 backgroundColor: "rgba(20, 22, 27, 0.92)",
                 backdropFilter: "blur(22px) saturate(160%)",
@@ -2400,7 +3591,7 @@ export function RemoteDesktopViewer({
                 </div>
               )}
 
-              {/* Quick combo letter keys shown whenever Ctrl / Cmd / Alt is latched */}
+              {/* Quick combo letter keys shown whenever Ctrl / Cmd / Alt / Shift is latched */}
               {hasAnyLatch && (
                 <div
                   data-testid="rd-combo-strip"
@@ -2445,6 +3636,14 @@ export function RemoteDesktopViewer({
                   onClick={() => setTouchInputMode((m) => (m === "trackpad" ? "direct" : "trackpad"))}
                 />
                 <TouchKeyButton
+                  icon={zoomScale > 1.05 ? "zoom_out" : "zoom_in"}
+                  label={zoomScale > 1.05 ? `${zoomScale.toFixed(1).replace(/\.0$/, "")}x` : "1x"}
+                  active={zoomScale > 1.05}
+                  ariaLabel={copy.zoomQuickToggle}
+                  testId="rd-touch-zoom-btn"
+                  onClick={handleQuickZoomToggle}
+                />
+                <TouchKeyButton
                   label={copy.leftClick}
                   disabled={viewOnly}
                   onClick={() => sendVirtualMouseClick("left")}
@@ -2463,6 +3662,13 @@ export function RemoteDesktopViewer({
                   label="Tab"
                   disabled={viewOnly}
                   onClick={() => sendTouchKey("Tab", "Tab")}
+                />
+                <TouchKeyButton
+                  label="Shift"
+                  active={latchedModifiers.shift}
+                  disabled={viewOnly}
+                  testId="rd-mod-shift"
+                  onClick={() => toggleModifierLatch("shift")}
                 />
                 <TouchKeyButton
                   label="Ctrl"
@@ -2519,7 +3725,10 @@ export function RemoteDesktopViewer({
                   label={copy.keyPaste}
                   disabled={viewOnly}
                   testId="rd-touch-paste-btn"
-                  onClick={() => clientRef.current?.sendShortcut([hostIsMac ? "Meta" : "Control", "v"])}
+                  onClick={() => {
+                    syncLocalClipboardSilently();
+                    clientRef.current?.sendShortcut([hostIsMac ? "Meta" : "Control", "v"]);
+                  }}
                 />
                 <TouchKeyButton
                   label={copy.keyEnter}
@@ -2545,17 +3754,20 @@ function ToolbarButton({
   label,
   active,
   ariaLabel,
+  testId,
   onClick,
 }: {
   icon: IconName;
   label?: string;
   active?: boolean;
   ariaLabel: string;
+  testId?: string;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
+      data-testid={testId}
       aria-label={ariaLabel}
       aria-pressed={active}
       onClick={onClick}
@@ -2568,6 +3780,90 @@ function ToolbarButton({
     >
       <Icon name={icon} size={13.5} />
       {label && <span className="hidden md:inline whitespace-nowrap">{label}</span>}
+    </button>
+  );
+}
+
+function PopoverToggleRow({
+  icon,
+  label,
+  checked,
+  disabled,
+  testId,
+  onClick,
+}: {
+  icon: IconName;
+  label: string;
+  checked: boolean;
+  disabled?: boolean;
+  testId?: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={onClick}
+      className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-left text-[12.5px] hover:bg-white/10 disabled:opacity-40 cursor-pointer"
+      style={{ color: "#F5F5F7" }}
+    >
+      <span className="flex items-center gap-2.5 min-w-0">
+        <Icon name={icon} size={14} />
+        <span className="truncate">{label}</span>
+      </span>
+      <span
+        aria-hidden="true"
+        className="w-8 h-4.5 rounded-full relative transition-colors shrink-0 flex items-center px-0.5"
+        style={{
+          backgroundColor: checked ? "var(--aurora-accent)" : "rgba(255, 255, 255, 0.18)",
+        }}
+      >
+        <span
+          className="w-3.5 h-3.5 rounded-full transition-transform"
+          style={{
+            backgroundColor: "#FFFFFF",
+            transform: checked ? "translateX(14px)" : "translateX(0px)",
+          }}
+        />
+      </span>
+    </button>
+  );
+}
+
+function CompactActionTile({
+  icon,
+  label,
+  active,
+  disabled,
+  testId,
+  onClick,
+}: {
+  icon: IconName;
+  label: string;
+  active?: boolean;
+  disabled?: boolean;
+  testId?: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      aria-pressed={active}
+      disabled={disabled}
+      onClick={onClick}
+      className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-[11.5px] font-medium text-left disabled:opacity-40 cursor-pointer min-w-0"
+      style={{
+        backgroundColor: active ? "var(--aurora-accent-soft)" : "rgba(255, 255, 255, 0.06)",
+        color: active ? "var(--aurora-accent)" : "#F5F5F7",
+        border: active ? "1px solid var(--aurora-accent-border)" : "1px solid rgba(255, 255, 255, 0.08)",
+      }}
+    >
+      <Icon name={icon} size={13.5} />
+      <span className="truncate">{label}</span>
     </button>
   );
 }

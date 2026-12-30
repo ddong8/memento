@@ -6,10 +6,11 @@ import type {
   IpcMainEvent,
 } from "electron";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RemoteDesktopDisplayInfo, RemoteDesktopInputMessage, RemoteDesktopPermissions } from "@memento/core";
 
@@ -64,10 +65,19 @@ import {
 } from "../src/remote-desktop/host-manager";
 import type { RemoteHostPermissionKind } from "../src/remote-desktop/host-preload";
 
+type DisplayMediaHandler = (
+  request: { videoRequested?: boolean; audioRequested?: boolean },
+  callback: (streams: { video?: unknown; audio?: unknown } | null) => void,
+) => void;
+
 interface FakeWebContents {
   id: number;
   sent: Array<{ channel: string; payload: unknown }>;
   send: ReturnType<typeof vi.fn>;
+  session?: {
+    displayMediaHandler: DisplayMediaHandler | null;
+    setDisplayMediaRequestHandler: ReturnType<typeof vi.fn>;
+  };
 }
 
 class FakeBrowserWindow extends EventEmitter {
@@ -80,7 +90,7 @@ class FakeBrowserWindow extends EventEmitter {
   bounds: { x?: number; y?: number; width?: number; height?: number } = {};
   alwaysOnTopArgs: unknown[] = [];
 
-  constructor(options: BrowserWindowConstructorOptions) {
+  constructor(options: BrowserWindowConstructorOptions, opts?: { withSession?: boolean }) {
     super();
     this.options = options;
     this.bounds = {
@@ -90,12 +100,21 @@ class FakeBrowserWindow extends EventEmitter {
       height: options.height,
     };
     const sent: Array<{ channel: string; payload: unknown }> = [];
+    const sessionObj = opts?.withSession
+      ? {
+          displayMediaHandler: null as DisplayMediaHandler | null,
+          setDisplayMediaRequestHandler: vi.fn((handler: DisplayMediaHandler | null) => {
+            sessionObj.displayMediaHandler = handler;
+          }),
+        }
+      : undefined;
     this.webContents = {
       id: FakeBrowserWindow.seq++,
       sent,
       send: vi.fn((channel: string, payload: unknown) => {
         sent.push({ channel, payload });
       }),
+      ...(sessionObj ? { session: sessionObj } : {}),
     };
   }
 
@@ -180,6 +199,7 @@ class FakeInputInjector implements RemoteDesktopInputInjectorLike {
   activeDisplay: RemoteDesktopDisplayInfo | null = null;
   inputs: RemoteDesktopInputMessage[] = [];
   releaseAllKeys = vi.fn();
+  lockScreen = vi.fn();
   dispose = vi.fn();
 
   setViewOnly(viewOnly: boolean): void {
@@ -209,9 +229,13 @@ describe("RemoteDesktopHostManager", () => {
   let clipboardWrite: ReturnType<typeof vi.fn>;
   let openPermSettings: ReturnType<typeof vi.fn>;
   let currentPermissions: RemoteDesktopPermissions;
+  let downloadsDir: string;
   let manager: RemoteDesktopHostManager;
 
-  function buildManager(platform: NodeJS.Platform = "darwin"): RemoteDesktopHostManager {
+  function buildManager(
+    platform: NodeJS.Platform = "darwin",
+    extraOpts?: { withWindowSession?: boolean; clipboardPollIntervalMs?: number; downloadsDir?: string },
+  ): RemoteDesktopHostManager {
     const displays = makeFakeDisplays();
     const sources = makeFakeSources();
     return new RemoteDesktopHostManager({
@@ -220,6 +244,8 @@ describe("RemoteDesktopHostManager", () => {
       staticDir: "/app/dist/static",
       platform,
       offerTimeoutMs: 2_000,
+      downloadsDir: extraOpts?.downloadsDir ?? downloadsDir,
+      clipboardPollIntervalMs: extraOpts?.clipboardPollIntervalMs,
       probePermissions: () => currentPermissions,
       openPermissionSettings: (kind: RemoteHostPermissionKind) => openPermSettings(kind),
       createInputInjector: () => {
@@ -241,7 +267,7 @@ describe("RemoteDesktopHostManager", () => {
       ipcMain: ipcMainFake,
       screenEvents: screenEventsFake as unknown as typeof import("electron").screen,
       createBrowserWindow: (opts) => {
-        const w = new FakeBrowserWindow(opts);
+        const w = new FakeBrowserWindow(opts, { withSession: extraOpts?.withWindowSession });
         createdWindows.push(w);
         return w as unknown as BrowserWindow;
       },
@@ -255,6 +281,7 @@ describe("RemoteDesktopHostManager", () => {
     ipcMainFake = new FakeIpcMain();
     screenEventsFake = new EventEmitter();
     daemonCalls = [];
+    downloadsDir = mkdtempSync(join(tmpdir(), "memento-rd-dl-"));
     daemonBridge = {
       call: vi.fn(async (method: "GET" | "POST", path: string, bodyOrTimeout?: unknown) => {
         daemonCalls.push({
@@ -277,6 +304,7 @@ describe("RemoteDesktopHostManager", () => {
 
   afterEach(async () => {
     await manager.dispose();
+    rmSync(downloadsDir, { recursive: true, force: true });
   });
 
   it("rd_probe pairs multi-monitor displays with desktopCapturer sources and reports permissions", async () => {
@@ -573,6 +601,671 @@ describe("RemoteDesktopHostManager", () => {
     expect(first.hudWin.isDestroyed()).toBe(true);
     expect(manager.currentSessionId).toBe("sess-next");
     expect(second.hostWin.isDestroyed()).toBe(false);
+  });
+
+  it("reuses active session, windows, and injector on in-place ICE restart rd_offer", async () => {
+    const startOfferPromise = manager.handleDaemonCommand({
+      type: "rd_offer",
+      req_id: "req-init",
+      session_id: "sess-ice",
+      sdp: "v=0\r\noffer-initial\r\n",
+      quality: "hd",
+      view_only: false,
+    });
+    await vi.waitFor(() => {
+      expect(createdWindows).toHaveLength(2);
+    });
+    const hostWin = createdWindows[0]!;
+    const hudWin = createdWindows[1]!;
+    const injector = createdInjectors[0]!;
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.answer, hostWin.webContents, {
+      sessionId: "sess-ice",
+      payload: { ok: true, sdp: "v=0\r\nanswer-initial", type: "answer", audio: false },
+    });
+    await startOfferPromise;
+
+    // Trigger in-place ICE restart for the same sessionId
+    const restartPromise = manager.handleDaemonCommand({
+      type: "rd_offer",
+      req_id: "req-restart",
+      session_id: "sess-ice",
+      ice_restart: true,
+      sdp: "v=0\r\noffer-ice-restart\r\n",
+      ice_servers: [{ urls: "turn:turn.example.com:3478" }],
+    });
+
+    await vi.waitFor(() => {
+      const restartCmd = hostWin.webContents.sent.find(
+        (item) =>
+          item.channel === REMOTE_HOST_IPC_CHANNELS.command &&
+          (item.payload as { type?: string; iceRestart?: boolean })?.type === "start_offer" &&
+          (item.payload as { iceRestart?: boolean })?.iceRestart === true,
+      );
+      expect(restartCmd).toBeDefined();
+    });
+
+    // Session resources must remain untouched during ICE restart
+    expect(createdWindows).toHaveLength(2);
+    expect(hostWin.isDestroyed()).toBe(false);
+    expect(hudWin.isDestroyed()).toBe(false);
+    expect(injector.dispose).not.toHaveBeenCalled();
+    expect(powerSaveStop).not.toHaveBeenCalled();
+
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.answer, hostWin.webContents, {
+      sessionId: "sess-ice",
+      payload: { ok: true, sdp: "v=0\r\nanswer-ice-restart", type: "answer", audio: false },
+    });
+    await restartPromise;
+
+    const restartReply = daemonCalls.find(
+      (c) => c.path === "/remote-desktop/reply" && (c.body as { req_id?: string })?.req_id === "req-restart",
+    );
+    expect(restartReply?.body).toMatchObject({
+      req_id: "req-restart",
+      payload: {
+        ok: true,
+        session_id: "sess-ice",
+        ice_restart: true,
+        answer_sdp: "v=0\r\nanswer-ice-restart\r\n",
+      },
+    });
+    expect(manager.currentSessionId).toBe("sess-ice");
+  });
+
+  it("isolates hostWindow in memento-rd-host partition and configures loopback audio handler per platform", async () => {
+    await manager.dispose();
+    manager = buildManager("darwin", { withWindowSession: true });
+
+    const startAndAnswer = async (mgr: RemoteDesktopHostManager, sessionId: string) => {
+      const idxBefore = createdWindows.length;
+      const promise = mgr.handleDaemonCommand({
+        type: "rd_offer",
+        req_id: `req-${sessionId}`,
+        session_id: sessionId,
+        sdp: "v=0\r\noffer",
+        audio: true,
+        view_only: false,
+      });
+      await vi.waitFor(() => {
+        expect(createdWindows.length).toBeGreaterThanOrEqual(idxBefore + 2);
+      });
+      const hostWin = createdWindows[idxBefore]!;
+      ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.answer, hostWin.webContents, {
+        sessionId,
+        payload: { ok: true, sdp: "v=0\r\nanswer", type: "answer", audio: true },
+      });
+      await promise;
+      return hostWin;
+    };
+
+    const macHostWin = await startAndAnswer(manager, "sess-mac-audio");
+    expect(macHostWin.options.webPreferences?.partition).toBe("memento-rd-host");
+    const macHandler = macHostWin.webContents.session?.displayMediaHandler;
+    expect(macHandler).toBeTypeOf("function");
+
+    const macResult = await new Promise<{ video?: unknown; audio?: unknown } | null>((resolve) => {
+      macHandler!({ videoRequested: true, audioRequested: true }, resolve);
+    });
+    expect(macResult).toEqual({
+      video: expect.objectContaining({ id: "screen:101:0" }),
+      audio: "loopback",
+    });
+
+    // Switch active display and verify handler dynamically tracks display 202
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-mac-audio",
+      command: { type: "switch_display", displayId: "202" },
+    });
+    const macDisplay2Result = await new Promise<{ video?: unknown; audio?: unknown } | null>((resolve) => {
+      macHandler!({ videoRequested: true, audioRequested: true }, resolve);
+    });
+    expect(macDisplay2Result).toEqual({
+      video: expect.objectContaining({ id: "screen:202:1" }),
+      audio: "loopback",
+    });
+
+    await manager.closeActiveSession("done");
+    expect(macHostWin.webContents.session?.setDisplayMediaRequestHandler).toHaveBeenLastCalledWith(null);
+
+    // Linux must NOT request loopback audio
+    await manager.dispose();
+    manager = buildManager("linux", { withWindowSession: true });
+    const linuxHostWin = await startAndAnswer(manager, "sess-linux-audio");
+    const linuxHandler = linuxHostWin.webContents.session?.displayMediaHandler;
+    const linuxResult = await new Promise<{ video?: unknown; audio?: unknown } | null>((resolve) => {
+      linuxHandler!({ videoRequested: true, audioRequested: true }, resolve);
+    });
+    expect(linuxResult).toEqual({
+      video: expect.objectContaining({ id: "screen:101:0" }),
+    });
+  });
+
+  it("polls host clipboard automatically without echo loops and respects set_clipboard_sync", async () => {
+    await manager.dispose();
+    let clipText = "initial-mac-copy";
+    clipboardRead = vi.fn(() => clipText);
+    clipboardWrite = vi.fn((text: string) => {
+      clipText = text;
+    });
+    manager = buildManager("darwin", { clipboardPollIntervalMs: 50 });
+
+    const offerPromise = manager.handleDaemonCommand({
+      type: "rd_offer",
+      req_id: "req-clip",
+      session_id: "sess-clip",
+      sdp: "v=0\r\noffer",
+      view_only: false,
+    });
+    await vi.waitFor(() => {
+      expect(createdWindows).toHaveLength(2);
+    });
+    const hostWin = createdWindows[0]!;
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.answer, hostWin.webContents, {
+      sessionId: "sess-clip",
+      payload: { ok: true, sdp: "v=0\r\nanswer", type: "answer" },
+    });
+    await offerPromise;
+
+    const getClipboardMessages = () =>
+      hostWin.webContents.sent
+        .filter(
+          (item) =>
+            item.channel === REMOTE_HOST_IPC_CHANNELS.command &&
+            (item.payload as { type?: string; message?: { type?: string } })?.type === "send_host_message" &&
+            (item.payload as { message?: { type?: string } })?.message?.type === "clipboard",
+        )
+        .map((item) => (item.payload as { message: { text: string } }).message.text);
+
+    // Poller emits initial non-empty clipboard value once
+    await vi.waitFor(() => {
+      expect(getClipboardMessages()).toEqual(["initial-mac-copy"]);
+    });
+
+    // Incoming clipboard_set writes host clipboard and MUST NOT echo back to viewer
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-clip",
+      command: { type: "clipboard_set", text: "from-viewer-phone" },
+    });
+    expect(clipboardWrite).toHaveBeenCalledWith("from-viewer-phone");
+    await new Promise((r) => setTimeout(r, 140));
+    expect(getClipboardMessages()).toEqual(["initial-mac-copy"]);
+
+    // Subsequent host-side change IS pushed automatically
+    clipText = "mac-copied-second";
+    await vi.waitFor(() => {
+      expect(getClipboardMessages()).toEqual(["initial-mac-copy", "mac-copied-second"]);
+    });
+
+    // Disabling sync pauses automatic pushes
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-clip",
+      command: { type: "set_clipboard_sync", enabled: false },
+    });
+    clipText = "while-sync-disabled";
+    await new Promise((r) => setTimeout(r, 140));
+    expect(getClipboardMessages()).toEqual(["initial-mac-copy", "mac-copied-second"]);
+
+    // Re-enabling sync resumes pushing changes
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-clip",
+      command: { type: "set_clipboard_sync", enabled: true },
+    });
+    await vi.waitFor(() => {
+      expect(getClipboardMessages()).toEqual(["initial-mac-copy", "mac-copied-second", "while-sync-disabled"]);
+    });
+  });
+
+  it("handles chunked P2P file drop reception, collision suffixing, cancellation, close cleanup, and viewOnly rejection", async () => {
+    const startSession = async (sessionId: string, viewOnly: boolean) => {
+      const idxBefore = createdWindows.length;
+      const promise = manager.handleDaemonCommand({
+        type: "rd_offer",
+        req_id: `req-${sessionId}`,
+        session_id: sessionId,
+        sdp: "v=0\r\noffer",
+        view_only: viewOnly,
+      });
+      await vi.waitFor(() => {
+        expect(createdWindows.length).toBeGreaterThanOrEqual(idxBefore + 2);
+      });
+      const hostWin = createdWindows[idxBefore]!;
+      ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.answer, hostWin.webContents, {
+        sessionId,
+        payload: { ok: true, sdp: "v=0\r\nanswer", type: "answer" },
+      });
+      await promise;
+      return hostWin;
+    };
+
+    const getHostMessages = (hostWin: FakeBrowserWindow) =>
+      hostWin.webContents.sent
+        .filter(
+          (item) =>
+            item.channel === REMOTE_HOST_IPC_CHANNELS.command &&
+            (item.payload as { type?: string })?.type === "send_host_message",
+        )
+        .map((item) => (item.payload as { message: Record<string, unknown> }).message);
+
+    // 1) Interactive session: full 5-chunk transfer -> ready, progress (at chunk 4), done + notice
+    const hostWin = await startSession("sess-file", false);
+    const chunks = [
+      Buffer.from("Chunk-0-Hello-"),
+      Buffer.from("Chunk-1-Memento-"),
+      Buffer.from("Chunk-2-Remote-"),
+      Buffer.from("Chunk-3-Desktop-"),
+      Buffer.from("Chunk-4-中文测试!"),
+    ];
+    const fullBytes = Buffer.concat(chunks);
+
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-file",
+      command: { type: "file_start", transferId: "tx-1", name: "../escape/notes.txt", size: fullBytes.length },
+    });
+    for (let i = 0; i < chunks.length; i++) {
+      await manager.handleDaemonCommand({
+        type: "rd_control",
+        session_id: "sess-file",
+        command: { type: "file_chunk", transferId: "tx-1", index: i, data: chunks[i]!.toString("base64") },
+      });
+    }
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-file",
+      command: { type: "file_end", transferId: "tx-1" },
+    });
+
+    const savedPath1 = join(downloadsDir, "notes.txt");
+    expect(existsSync(savedPath1)).toBe(true);
+    expect(readFileSync(savedPath1).equals(fullBytes)).toBe(true);
+
+    const tx1Acks = getHostMessages(hostWin).filter((m) => m.type === "file_ack" && m.transferId === "tx-1");
+    expect(tx1Acks).toEqual([
+      { type: "file_ack", transferId: "tx-1", status: "ready", receivedBytes: 0 },
+      {
+        type: "file_ack",
+        transferId: "tx-1",
+        status: "progress",
+        receivedBytes: chunks[0]!.length + chunks[1]!.length + chunks[2]!.length + chunks[3]!.length,
+      },
+      { type: "file_ack", transferId: "tx-1", status: "done", receivedBytes: fullBytes.length, savedPath: savedPath1 },
+    ]);
+    expect(getHostMessages(hostWin)).toContainEqual({
+      type: "notice",
+      level: "info",
+      message: "已接收文件：notes.txt",
+    });
+
+    // 2) Collision suffixing: sending notes.txt again writes "notes (1).txt"
+    const payload2 = Buffer.from("second-version");
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-file",
+      command: { type: "file_start", transferId: "tx-2", name: "notes.txt", size: payload2.length },
+    });
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-file",
+      command: { type: "file_chunk", transferId: "tx-2", index: 0, data: payload2.toString("base64") },
+    });
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-file",
+      command: { type: "file_end", transferId: "tx-2" },
+    });
+    const savedPath2 = join(downloadsDir, "notes (1).txt");
+    expect(existsSync(savedPath2)).toBe(true);
+    expect(readFileSync(savedPath2).equals(payload2)).toBe(true);
+    expect(readFileSync(savedPath1).equals(fullBytes)).toBe(true);
+
+    // 3) file_cancel deletes incomplete .part file
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-file",
+      command: { type: "file_start", transferId: "tx-cancel", name: "cancelled.bin", size: 100 },
+    });
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-file",
+      command: { type: "file_chunk", transferId: "tx-cancel", index: 0, data: Buffer.from("partial").toString("base64") },
+    });
+    expect(readdirSync(downloadsDir).some((f) => f.endsWith(".part"))).toBe(true);
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-file",
+      command: { type: "file_cancel", transferId: "tx-cancel" },
+    });
+    expect(readdirSync(downloadsDir).some((f) => f.endsWith(".part"))).toBe(false);
+    expect(existsSync(join(downloadsDir, "cancelled.bin"))).toBe(false);
+
+    // 4) Incomplete transfer cleaned up automatically on closeActiveSession
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-file",
+      command: { type: "file_start", transferId: "tx-orphan", name: "orphan.bin", size: 100 },
+    });
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-file",
+      command: { type: "file_chunk", transferId: "tx-orphan", index: 0, data: Buffer.from("abc").toString("base64") },
+    });
+    expect(readdirSync(downloadsDir).some((f) => f.endsWith(".part"))).toBe(true);
+    await manager.closeActiveSession("remote_closed");
+    expect(readdirSync(downloadsDir).some((f) => f.endsWith(".part"))).toBe(false);
+
+    // 5) viewOnly mode hard-blocks file transfers with explicit file_ack error
+    const viewOnlyWin = await startSession("sess-file-ro", true);
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-file-ro",
+      command: { type: "file_start", transferId: "tx-ro", name: "blocked.txt", size: 10 },
+    });
+    expect(getHostMessages(viewOnlyWin)).toContainEqual({
+      type: "file_ack",
+      transferId: "tx-ro",
+      status: "error",
+      error: "仅观看模式禁止传输文件",
+    });
+    expect(existsSync(join(downloadsDir, "blocked.txt"))).toBe(false);
+  });
+
+  it("handles lock_screen and set_auto_lock on disconnect while blocking both in viewOnly mode", async () => {
+    const startSession = async (sessionId: string, viewOnly: boolean) => {
+      const idxBefore = createdWindows.length;
+      const promise = manager.handleDaemonCommand({
+        type: "rd_offer",
+        req_id: `req-${sessionId}`,
+        session_id: sessionId,
+        sdp: "v=0\r\noffer",
+        view_only: viewOnly,
+      });
+      await vi.waitFor(() => {
+        expect(createdWindows.length).toBeGreaterThanOrEqual(idxBefore + 2);
+      });
+      const hostWin = createdWindows[idxBefore]!;
+      ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.answer, hostWin.webContents, {
+        sessionId,
+        payload: { ok: true, sdp: "v=0\r\nanswer", type: "answer" },
+      });
+      await promise;
+      return { hostWin, injector: createdInjectors[createdInjectors.length - 1]! };
+    };
+
+    // viewOnly blocks both lock_screen and set_auto_lock
+    const ro = await startSession("sess-lock-ro", true);
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-lock-ro",
+      command: { type: "lock_screen" },
+    });
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-lock-ro",
+      command: { type: "set_auto_lock", enabled: true },
+    });
+    await manager.closeActiveSession("remote_closed");
+    expect(ro.injector.lockScreen).not.toHaveBeenCalled();
+
+    // Interactive mode invokes lockScreen on lock_screen and before dispose() when auto-lock enabled
+    const callOrder: string[] = [];
+    const rw = await startSession("sess-lock-rw", false);
+    rw.injector.releaseAllKeys.mockImplementation(() => {
+      callOrder.push("releaseAllKeys");
+    });
+    rw.injector.lockScreen.mockImplementation(() => {
+      callOrder.push("lockScreen");
+    });
+    rw.injector.dispose.mockImplementation(() => {
+      callOrder.push("dispose");
+    });
+
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-lock-rw",
+      command: { type: "lock_screen" },
+    });
+    expect(rw.injector.lockScreen).toHaveBeenCalledTimes(1);
+    expect(rw.hostWin.webContents.sent).toContainEqual({
+      channel: REMOTE_HOST_IPC_CHANNELS.command,
+      payload: {
+        type: "send_host_message",
+        sessionId: "sess-lock-rw",
+        message: { type: "notice", level: "info", message: "已锁定远端设备屏幕" },
+      },
+    });
+
+    callOrder.length = 0;
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-lock-rw",
+      command: { type: "set_auto_lock", enabled: true },
+    });
+    await manager.closeActiveSession("remote_closed");
+    expect(callOrder).toEqual(["releaseAllKeys", "lockScreen", "dispose"]);
+  });
+
+  it("remote-host.html uses >=30s disconnect grace, getDisplayMedia loopback audio + fallback, in-place ICE restart, and keyframe recovery", async () => {
+    const hostHtml = readFileSync(join(desktopRoot, "static/remote-host.html"), "utf8");
+    const graceMatch = /const\s+DISCONNECT_GRACE_MS\s*=\s*(\d+)/.exec(hostHtml);
+    expect(graceMatch).not.toBeNull();
+    expect(Number(graceMatch?.[1])).toBeGreaterThanOrEqual(30_000);
+
+    const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(hostHtml);
+    expect(scriptMatch).not.toBeNull();
+
+    type CmdCb = (cmd: Record<string, unknown>) => void;
+    let onCmdCb: CmdCb | null = null;
+    const answers: Array<{ sessionId: string; payload: Record<string, unknown> }> = [];
+    const endedCalls: Array<{ sessionId: string; reason: string }> = [];
+
+    const makeTrack = (kind: "video" | "audio") => ({
+      kind,
+      readyState: "live",
+      enabled: true,
+      contentHint: "",
+      onended: null as (() => void) | null,
+      stop: vi.fn(),
+    });
+    const makeStream = (videoTracks: ReturnType<typeof makeTrack>[], audioTracks: ReturnType<typeof makeTrack>[]) => ({
+      getVideoTracks: () => videoTracks,
+      getAudioTracks: () => audioTracks,
+      getTracks: () => [...videoTracks, ...audioTracks],
+    });
+
+    const createdPcs: Array<{
+      signalingState: string;
+      connectionState: string;
+      iceConnectionState: string;
+      setRemoteDescription: ReturnType<typeof vi.fn>;
+      createAnswer: ReturnType<typeof vi.fn>;
+      setLocalDescription: ReturnType<typeof vi.fn>;
+      addIceCandidate: ReturnType<typeof vi.fn>;
+      addTrack: ReturnType<typeof vi.fn>;
+      getTransceivers: ReturnType<typeof vi.fn>;
+      setConfiguration: ReturnType<typeof vi.fn>;
+      close: ReturnType<typeof vi.fn>;
+      videoSender: {
+        getParameters: ReturnType<typeof vi.fn>;
+        setParameters: ReturnType<typeof vi.fn>;
+        replaceTrack: ReturnType<typeof vi.fn>;
+      } | null;
+      audioSender: {
+        replaceTrack: ReturnType<typeof vi.fn>;
+      } | null;
+      ondatachannel: ((ev: { channel: Record<string, unknown> }) => void) | null;
+      onconnectionstatechange: (() => void) | null;
+    }> = [];
+
+    class FakeRTCPeerConnection {
+      signalingState = "stable";
+      connectionState = "connected";
+      iceConnectionState = "connected";
+      ondatachannel: ((ev: { channel: Record<string, unknown> }) => void) | null = null;
+      onconnectionstatechange: (() => void) | null = null;
+      oniceconnectionstatechange: (() => void) | null = null;
+      onicecandidate: ((ev: { candidate: unknown }) => void) | null = null;
+      videoSender: {
+        getParameters: ReturnType<typeof vi.fn>;
+        setParameters: ReturnType<typeof vi.fn>;
+        replaceTrack: ReturnType<typeof vi.fn>;
+      } | null = null;
+      audioSender: { replaceTrack: ReturnType<typeof vi.fn> } | null = null;
+
+      setRemoteDescription = vi.fn(async () => undefined);
+      createAnswer = vi.fn(async () => ({ type: "answer", sdp: "v=0\r\nfake-answer\r\n" }));
+      setLocalDescription = vi.fn(async () => undefined);
+      addIceCandidate = vi.fn(async () => undefined);
+      getTransceivers = vi.fn(() => []);
+      setConfiguration = vi.fn();
+      close = vi.fn(() => {
+        this.signalingState = "closed";
+        this.connectionState = "closed";
+      });
+      addTrack = vi.fn((track: { kind: string }) => {
+        if (track.kind === "video") {
+          const sender = {
+            getParameters: vi.fn(() => ({ encodings: [{}] })),
+            setParameters: vi.fn(async () => undefined),
+            replaceTrack: vi.fn(async () => undefined),
+          };
+          this.videoSender = sender;
+          return sender;
+        }
+        const audioSender = { replaceTrack: vi.fn(async () => undefined) };
+        this.audioSender = audioSender;
+        return audioSender;
+      });
+
+      constructor() {
+        createdPcs.push(this);
+      }
+    }
+
+    let getDisplayMediaImpl = vi.fn(async () => makeStream([makeTrack("video")], [makeTrack("audio")]));
+    const getUserMediaImpl = vi.fn(async () => makeStream([makeTrack("video")], []));
+
+    const sandbox: Record<string, unknown> = {
+      window: {
+        mementoRemoteHost: {
+          onCommand: (cb: CmdCb) => {
+            onCmdCb = cb;
+          },
+          sendAnswer: (sessionId: string, payload: Record<string, unknown>) => {
+            answers.push({ sessionId, payload });
+          },
+          sendIce: vi.fn(),
+          sendInput: vi.fn(),
+          sendState: vi.fn(),
+          sendEnded: (sessionId: string, reason: string) => {
+            endedCalls.push({ sessionId, reason });
+          },
+        },
+      },
+      navigator: {
+        mediaDevices: {
+          getDisplayMedia: (...args: unknown[]) => getDisplayMediaImpl(...(args as [])),
+          getUserMedia: (...args: unknown[]) => getUserMediaImpl(...(args as [])),
+        },
+      },
+      RTCPeerConnection: FakeRTCPeerConnection,
+      RTCRtpSender: {},
+      TextDecoder,
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+      Date,
+      Math,
+      JSON,
+      Object,
+      Array,
+      Number,
+      String,
+      Boolean,
+      Error,
+      Uint8Array,
+      ArrayBuffer,
+    };
+
+    runInNewContext(scriptMatch![1]!, sandbox);
+    expect(onCmdCb).toBeTypeOf("function");
+
+    // 1) Initial offer with audio=true prefers getDisplayMedia loopback capture
+    onCmdCb!({
+      type: "start_offer",
+      sessionId: "vm-sess-1",
+      sdp: "v=0\r\noffer-1\r\n",
+      sourceId: "screen:101:0",
+      quality: "hd",
+      audio: true,
+    });
+
+    await vi.waitFor(() => {
+      expect(answers).toHaveLength(1);
+    });
+    expect(getDisplayMediaImpl).toHaveBeenCalledTimes(1);
+    expect(getUserMediaImpl).not.toHaveBeenCalled();
+    expect(answers[0]?.payload).toMatchObject({ ok: true, audio: true, audioDegraded: false });
+    expect(createdPcs).toHaveLength(1);
+
+    // 2) In-place ICE restart reuses the exact same RTCPeerConnection without recapturing media
+    onCmdCb!({
+      type: "start_offer",
+      iceRestart: true,
+      sessionId: "vm-sess-1",
+      sdp: "v=0\r\noffer-ice-restart\r\n",
+      sourceId: "screen:101:0",
+      quality: "hd",
+      audio: true,
+    });
+    await vi.waitFor(() => {
+      expect(answers).toHaveLength(2);
+    });
+    expect(createdPcs).toHaveLength(1);
+    expect(getDisplayMediaImpl).toHaveBeenCalledTimes(1);
+    expect(createdPcs[0]!.setRemoteDescription).toHaveBeenCalledTimes(2);
+    expect(answers[1]?.payload).toMatchObject({ ok: true, iceRestart: true });
+
+    // 3) request_keyframe nudges maxBitrate by ~1% and restores original target bitrate
+    const videoSender = createdPcs[0]!.videoSender!;
+    videoSender.setParameters.mockClear();
+    onCmdCb!({ type: "request_keyframe", sessionId: "vm-sess-1" });
+    await vi.waitFor(() => {
+      expect(videoSender.setParameters).toHaveBeenCalledTimes(2);
+    });
+    const firstBitrate = (videoSender.setParameters.mock.calls[0]?.[0] as { encodings: Array<{ maxBitrate: number }> })
+      .encodings[0]?.maxBitrate;
+    const secondBitrate = (videoSender.setParameters.mock.calls[1]?.[0] as { encodings: Array<{ maxBitrate: number }> })
+      .encodings[0]?.maxBitrate;
+    expect(firstBitrate).toBeLessThan(secondBitrate!);
+    expect(secondBitrate).toBe(4_000_000);
+
+    // 4) When getDisplayMedia fails on a fresh session, captureDesktopStream gracefully falls back to getUserMedia
+    getDisplayMediaImpl = vi.fn(async () => {
+      throw new Error("not supported");
+    });
+    onCmdCb!({
+      type: "start_offer",
+      sessionId: "vm-sess-2",
+      sdp: "v=0\r\noffer-2\r\n",
+      sourceId: "screen:101:0",
+      quality: "hd",
+      audio: true,
+    });
+    await vi.waitFor(() => {
+      expect(answers).toHaveLength(3);
+    });
+    expect(getDisplayMediaImpl).toHaveBeenCalledTimes(1);
+    expect(getUserMediaImpl).toHaveBeenCalled();
+    expect(answers[2]?.payload).toMatchObject({ ok: true, audio: false, audioDegraded: true });
+
+    // Stop cleanly so no timers linger
+    onCmdCb!({ type: "stop", sessionId: "vm-sess-2" });
+    expect(endedCalls).toHaveLength(0);
   });
 
   it("registers remote desktop support with daemon via POST /remote-desktop/register", async () => {

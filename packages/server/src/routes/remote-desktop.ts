@@ -48,6 +48,7 @@ const VIEW_ONLY_ALLOWED_COMMANDS = new Set<RemoteDesktopInputMessage["type"]>([
   "set_quality",
   "set_audio",
   "wake_display",
+  "request_keyframe",
   "ping",
 ]);
 
@@ -66,6 +67,7 @@ const offerBodySchema = z.object({
   fps: z.number().int().min(5).max(60).optional().nullable(),
   audio: z.boolean().optional(),
   view_only: z.boolean().optional(),
+  ice_restart: z.boolean().optional(),
 });
 
 const iceBodySchema = z.object({
@@ -434,6 +436,7 @@ remoteDesktopRoutes.post("/sessions/:sessionId/offer", async (c) => {
     ...(body.display_id ? { display_id: body.display_id } : {}),
     ...(typeof body.fps === "number" ? { fps: body.fps } : {}),
     ...(typeof body.audio === "boolean" ? { audio: body.audio } : {}),
+    ...(body.ice_restart === true ? { ice_restart: true } : {}),
   };
 
   const resp = await requestSessionDevice(session, offerPayload, 20);

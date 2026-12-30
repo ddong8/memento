@@ -25,6 +25,8 @@ export interface WebViewBridgeMessage {
   dimmed?: boolean;
   visible?: boolean;
   open?: boolean;
+  immersive?: boolean;
+  mode?: string;
   backdrop?: string;
   topBarBg?: string;
   statusBarStyle?: "light" | "dark";
@@ -67,10 +69,44 @@ export const PRIVILEGED_BRIDGE_TYPES = new Set<string>([
   "theme",
   "glass",
   "overlay",
+  "orientation",
   "snapshot",
   "sse_status",
   "pong",
 ]);
+
+export type OrientationMode = "portrait" | "landscape" | "auto";
+
+const REMOTE_DESKTOP_PATH_RE = /^\/devices\/[^/]+\/remote(?:\/|$)/;
+
+/** Match `/devices/:id/remote` safely on full URLs or relative paths (ignoring query/hash). */
+export function isRemoteDesktopPath(pathOrUrl: string): boolean {
+  if (typeof pathOrUrl !== "string") return false;
+  const trimmed = pathOrUrl.trim();
+  if (!trimmed) return false;
+  let pathname = trimmed;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+      pathname = parsed.pathname;
+    } catch {
+      return false;
+    }
+  } else {
+    pathname = trimmed.split(/[?#]/)[0] ?? "";
+    if (!pathname.startsWith("/")) return false;
+  }
+  return REMOTE_DESKTOP_PATH_RE.test(pathname);
+}
+
+/** Validate and normalize native screen orientation bridge commands (defaults safely to portrait). */
+export function normalizeOrientationMode(raw: unknown): OrientationMode {
+  if (typeof raw !== "string") return "portrait";
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "landscape" || normalized === "auto") return normalized;
+  return "portrait";
+}
 
 export type MobileTabId = "ask" | "memory" | "daily" | "inbox" | "profile";
 
@@ -225,6 +261,7 @@ export const MEMENTO_WEBVIEW_STATIC_PROPS = {
   keyboardDisplayRequiresUserAction: false,
   hideKeyboardAccessoryView: true,
   allowsInlineMediaPlayback: true,
+  mediaPlaybackRequiresUserAction: false,
   injectedJavaScriptBeforeContentLoadedForMainFrameOnly: true,
   mediaCapturePermissionGrantType: "prompt" as const,
 };

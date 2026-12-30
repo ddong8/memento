@@ -386,6 +386,8 @@ describe("RemoteDesktopInputInjector", () => {
     await injector.handleInput({ type: "text", text: "你好" });
     await injector.handleInput({ type: "clipboard_set", text: "blocked" });
     await injector.handleInput({ type: "wake_display" });
+    await injector.handleInput({ type: "lock_screen" });
+    await injector.lockScreen();
 
     expect(fake.mock).not.toHaveBeenCalled();
     expect(writeClipboard).not.toHaveBeenCalled();
@@ -744,6 +746,13 @@ describe("RemoteDesktopInputInjector", () => {
     // Non-input protocol messages are benign no-ops
     await injector.handleInput({ type: "ping", ts: 12345 });
     await injector.handleInput({ type: "set_quality", quality: "hd" });
+    await injector.handleInput({ type: "set_auto_lock", enabled: true });
+    await injector.handleInput({ type: "set_clipboard_sync", enabled: true });
+    await injector.handleInput({ type: "request_keyframe" });
+    await injector.handleInput({ type: "file_start", transferId: "t1", name: "a.txt", size: 1 });
+    await injector.handleInput({ type: "file_chunk", transferId: "t1", index: 0, data: "YQ==" });
+    await injector.handleInput({ type: "file_end", transferId: "t1" });
+    await injector.handleInput({ type: "file_cancel", transferId: "t1" });
 
     const parsed = fake.spawned[0]!.proc.lines.map((l) => JSON.parse(l) as Record<string, unknown>);
     expect(parsed).toEqual([
@@ -759,5 +768,83 @@ describe("RemoteDesktopInputInjector", () => {
     await injector.handleInput({ type: "mouse_move", x: 0.1, y: 0.1 });
     expect(fake.mock).toHaveBeenCalledTimes(1);
     expect(fake.spawned[0]!.proc.lines.length).toBe(linesBefore);
+  });
+
+  it("locks OS screen per platform with fallbacks and respects injected lockScreen hook and viewOnly", async () => {
+    // 1) Injected lockScreen override
+    const customLock = vi.fn();
+    const customInj = new RemoteDesktopInputInjector({
+      platform: "darwin",
+      lockScreen: customLock,
+    });
+    await customInj.handleInput({ type: "lock_screen" });
+    expect(customLock).toHaveBeenCalledTimes(1);
+    customInj.setViewOnly(true);
+    await customInj.handleInput({ type: "lock_screen" });
+    await customInj.lockScreen();
+    expect(customLock).toHaveBeenCalledTimes(1);
+    customInj.dispose();
+
+    // 2) macOS: pmset displaysleepnow, falling back to osascript Ctrl+Cmd+Q on non-zero exit
+    const macCalls: Array<{ cmd: string; args: readonly string[] }> = [];
+    let macPmsetExit = 0;
+    const macSpawn = vi.fn((cmd: string, args: readonly string[]) => {
+      macCalls.push({ cmd, args });
+      const proc = new FakeWorkerProcess();
+      const code = cmd === "pmset" ? macPmsetExit : 0;
+      queueMicrotask(() => proc.emit("exit", code));
+      return proc as unknown as ChildProcess;
+    });
+    const macInj = new RemoteDesktopInputInjector({
+      platform: "darwin",
+      spawnFn: macSpawn as unknown as typeof spawn,
+    });
+    await macInj.lockScreen();
+    expect(macCalls).toEqual([{ cmd: "pmset", args: ["displaysleepnow"] }]);
+
+    macCalls.length = 0;
+    macPmsetExit = 1;
+    await macInj.lockScreen();
+    expect(macCalls).toEqual([
+      { cmd: "pmset", args: ["displaysleepnow"] },
+      { cmd: "osascript", args: ["-e", 'tell application "System Events" to keystroke "q" using {control down, command down}'] },
+    ]);
+    macInj.dispose();
+
+    // 3) Windows: rundll32.exe user32.dll,LockWorkStation
+    const winCalls: Array<{ cmd: string; args: readonly string[] }> = [];
+    const winSpawn = vi.fn((cmd: string, args: readonly string[]) => {
+      winCalls.push({ cmd, args });
+      const proc = new FakeWorkerProcess();
+      queueMicrotask(() => proc.emit("exit", 0));
+      return proc as unknown as ChildProcess;
+    });
+    const winInj = new RemoteDesktopInputInjector({
+      platform: "win32",
+      spawnFn: winSpawn as unknown as typeof spawn,
+    });
+    await winInj.handleInput({ type: "lock_screen" });
+    expect(winCalls).toEqual([{ cmd: "rundll32.exe", args: ["user32.dll,LockWorkStation"] }]);
+    winInj.dispose();
+
+    // 4) Linux: loginctl lock-session, falling back to xdg-screensaver lock
+    const linuxCalls: Array<{ cmd: string; args: readonly string[] }> = [];
+    const linuxSpawn = vi.fn((cmd: string, args: readonly string[]) => {
+      linuxCalls.push({ cmd, args });
+      const proc = new FakeWorkerProcess();
+      const code = cmd === "loginctl" ? 1 : 0;
+      queueMicrotask(() => proc.emit("exit", code));
+      return proc as unknown as ChildProcess;
+    });
+    const linuxInj = new RemoteDesktopInputInjector({
+      platform: "linux",
+      spawnFn: linuxSpawn as unknown as typeof spawn,
+    });
+    await linuxInj.lockScreen();
+    expect(linuxCalls).toEqual([
+      { cmd: "loginctl", args: ["lock-session"] },
+      { cmd: "xdg-screensaver", args: ["lock"] },
+    ]);
+    linuxInj.dispose();
   });
 });

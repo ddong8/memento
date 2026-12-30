@@ -40,6 +40,7 @@ export interface SendRemoteDesktopOfferRequest {
   fps?: number;
   audio?: boolean;
   view_only?: boolean;
+  ice_restart?: boolean;
 }
 
 export interface SendRemoteDesktopOfferResponse {

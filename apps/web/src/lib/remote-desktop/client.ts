@@ -1,11 +1,15 @@
 import {
   REMOTE_DESKTOP_CONTROL_CHANNEL,
+  REMOTE_DESKTOP_FILE_CHUNK_BYTES,
+  REMOTE_DESKTOP_MAX_FILE_BYTES,
   clampNormalizedCoord,
+  sanitizeRemoteDesktopFileName,
   type RemoteDesktopDisplayInfo,
   type RemoteDesktopHostMessage,
   type RemoteDesktopHostStats,
   type RemoteDesktopIceServer,
   type RemoteDesktopInputMessage,
+  type RemoteDesktopModifiers,
   type RemoteDesktopPermissions,
   type RemoteDesktopQuality,
 } from "@memento/core";
@@ -29,6 +33,63 @@ export interface MappedVideoPoint {
   x: number;
   y: number;
   inside: boolean;
+}
+
+/**
+ * Computes the exact painted video rectangle inside the `<video>` element
+ * (excluding letterbox top/bottom or pillarbox left/right black bars in `"contain"` mode).
+ */
+export function computeRenderedVideoSubRect(
+  videoRect: VideoRectLike,
+  videoWidth: number,
+  videoHeight: number,
+  fitMode: "contain" | "actual",
+): VideoRectLike {
+  const safeLeft = Number.isFinite(videoRect.left) ? videoRect.left : 0;
+  const safeTop = Number.isFinite(videoRect.top) ? videoRect.top : 0;
+  const safeWidth = Number.isFinite(videoRect.width) && videoRect.width > 0 ? videoRect.width : 0;
+  const safeHeight = Number.isFinite(videoRect.height) && videoRect.height > 0 ? videoRect.height : 0;
+
+  if (
+    safeWidth <= 0 ||
+    safeHeight <= 0 ||
+    !Number.isFinite(videoWidth) ||
+    !Number.isFinite(videoHeight) ||
+    videoWidth <= 0 ||
+    videoHeight <= 0 ||
+    fitMode === "actual"
+  ) {
+    return {
+      left: safeLeft,
+      top: safeTop,
+      width: safeWidth,
+      height: safeHeight,
+    };
+  }
+
+  const containerAspect = safeWidth / safeHeight;
+  const videoAspect = videoWidth / videoHeight;
+  if (videoAspect > containerAspect) {
+    // Letterboxing: black bars on top & bottom
+    const renderWidth = safeWidth;
+    const renderHeight = safeWidth / videoAspect;
+    return {
+      left: safeLeft,
+      top: safeTop + (safeHeight - renderHeight) / 2,
+      width: renderWidth,
+      height: renderHeight,
+    };
+  }
+
+  // Pillarboxing: black bars on left & right
+  const renderHeight = safeHeight;
+  const renderWidth = safeHeight * videoAspect;
+  return {
+    left: safeLeft + (safeWidth - renderWidth) / 2,
+    top: safeTop,
+    width: renderWidth,
+    height: renderHeight,
+  };
 }
 
 /**
@@ -59,38 +120,226 @@ export function mapPointerToVideoNormalized(
     return { x: 0, y: 0, inside: false };
   }
 
-  let renderLeft = videoRect.left;
-  let renderTop = videoRect.top;
-  let renderWidth = videoRect.width;
-  let renderHeight = videoRect.height;
-
-  if (fitMode === "contain") {
-    const containerAspect = videoRect.width / videoRect.height;
-    const videoAspect = videoWidth / videoHeight;
-    if (videoAspect > containerAspect) {
-      // Letterboxing: black bars on top & bottom
-      renderWidth = videoRect.width;
-      renderHeight = videoRect.width / videoAspect;
-      renderLeft = videoRect.left;
-      renderTop = videoRect.top + (videoRect.height - renderHeight) / 2;
-    } else {
-      // Pillarboxing: black bars on left & right
-      renderHeight = videoRect.height;
-      renderWidth = videoRect.height * videoAspect;
-      renderLeft = videoRect.left + (videoRect.width - renderWidth) / 2;
-      renderTop = videoRect.top;
-    }
+  const sub = computeRenderedVideoSubRect(videoRect, videoWidth, videoHeight, fitMode);
+  if (sub.width <= 0 || sub.height <= 0) {
+    return { x: 0, y: 0, inside: false };
   }
 
-  const relX = clientX - renderLeft;
-  const relY = clientY - renderTop;
-  const inside = relX >= 0 && relX <= renderWidth && relY >= 0 && relY <= renderHeight;
+  const relX = clientX - sub.left;
+  const relY = clientY - sub.top;
+  const inside = relX >= 0 && relX <= sub.width && relY >= 0 && relY <= sub.height;
 
   return {
-    x: clampNormalizedCoord(relX / renderWidth),
-    y: clampNormalizedCoord(relY / renderHeight),
+    x: clampNormalizedCoord(relX / sub.width),
+    y: clampNormalizedCoord(relY / sub.height),
     inside,
   };
+}
+
+/**
+ * Projects a normalized [0..1] remote cursor position onto CSS percentage offsets
+ * (`leftPct`, `topPct`) relative to the `<video>` element box so virtual cursors
+ * align with 0px error even when letterboxed on tall portrait phones.
+ */
+export function mapVideoNormalizedToElementPercent(
+  normX: number,
+  normY: number,
+  videoRect: VideoRectLike,
+  videoWidth: number,
+  videoHeight: number,
+  fitMode: "contain" | "actual",
+): { leftPct: number; topPct: number } {
+  const cx = clampNormalizedCoord(normX);
+  const cy = clampNormalizedCoord(normY);
+
+  if (
+    !Number.isFinite(videoRect.width) ||
+    !Number.isFinite(videoRect.height) ||
+    videoRect.width <= 0 ||
+    videoRect.height <= 0 ||
+    !Number.isFinite(videoWidth) ||
+    !Number.isFinite(videoHeight) ||
+    videoWidth <= 0 ||
+    videoHeight <= 0
+  ) {
+    return { leftPct: cx * 100, topPct: cy * 100 };
+  }
+
+  const sub = computeRenderedVideoSubRect(videoRect, videoWidth, videoHeight, fitMode);
+  const leftPx = sub.left - videoRect.left + cx * sub.width;
+  const topPx = sub.top - videoRect.top + cy * sub.height;
+  return {
+    leftPct: (leftPx / videoRect.width) * 100,
+    topPct: (topPx / videoRect.height) * 100,
+  };
+}
+
+/**
+ * Maps screen pointer coordinates to normalized [0..1] remote display coordinates,
+ * supporting CSS `rotate(90deg)` CW virtual landscape mode on portrait screens.
+ */
+export function mapPointerToVideoNormalizedRotated(
+  clientX: number,
+  clientY: number,
+  videoRect: VideoRectLike,
+  videoWidth: number,
+  videoHeight: number,
+  fitMode: "contain" | "actual",
+  rotated90Cw: boolean,
+): MappedVideoPoint {
+  if (!rotated90Cw) {
+    return mapPointerToVideoNormalized(clientX, clientY, videoRect, videoWidth, videoHeight, fitMode);
+  }
+  if (
+    !Number.isFinite(clientX) ||
+    !Number.isFinite(clientY) ||
+    !Number.isFinite(videoRect.left) ||
+    !Number.isFinite(videoRect.top) ||
+    !Number.isFinite(videoRect.width) ||
+    !Number.isFinite(videoRect.height) ||
+    videoRect.width <= 0 ||
+    videoRect.height <= 0 ||
+    !Number.isFinite(videoWidth) ||
+    !Number.isFinite(videoHeight) ||
+    videoWidth <= 0 ||
+    videoHeight <= 0
+  ) {
+    return { x: 0, y: 0, inside: false };
+  }
+
+  // For CSS rotate(90deg) CW:
+  // Local +X points along screen +Y (top -> bottom of videoRect)
+  // Local +Y points along screen -X (right -> left of videoRect)
+  const localWidth = videoRect.height;
+  const localHeight = videoRect.width;
+  const localX = clientY - videoRect.top;
+  const localY = videoRect.left + videoRect.width - clientX;
+
+  return mapPointerToVideoNormalized(
+    localX,
+    localY,
+    { left: 0, top: 0, width: localWidth, height: localHeight },
+    videoWidth,
+    videoHeight,
+    fitMode,
+  );
+}
+
+/**
+ * Converts portrait screen touch deltas into remote landscape trackpad deltas
+ * when virtual 90° CW landscape mode is active (`remoteDx = dy`, `remoteDy = -dx`).
+ */
+export function rotateTrackpadDelta(
+  dx: number,
+  dy: number,
+  rotated90Cw: boolean,
+): { dx: number; dy: number } {
+  const safeDx = Number.isFinite(dx) ? dx : 0;
+  const safeDy = Number.isFinite(dy) ? dy : 0;
+  if (!rotated90Cw) {
+    return {
+      dx: safeDx === 0 ? 0 : safeDx,
+      dy: safeDy === 0 ? 0 : safeDy,
+    };
+  }
+  return {
+    dx: safeDy === 0 ? 0 : safeDy,
+    dy: safeDx === 0 ? 0 : -safeDx,
+  };
+}
+
+/**
+ * Smoothly shifts `panOffset` whenever the virtual cursor approaches within 14%
+ * of the visible edge while zoomed (`zoomScale > 1.05`), keeping the cursor
+ * inside the screen and clamping pan strictly within zoomed viewport bounds.
+ */
+export function computeAutoFollowPan(
+  cursorNorm: { x: number; y: number },
+  zoomScale: number,
+  currentPan: { x: number; y: number },
+  stageSize: { width: number; height: number },
+): { x: number; y: number } {
+  if (
+    !Number.isFinite(zoomScale) ||
+    zoomScale <= 1.05 ||
+    !Number.isFinite(stageSize.width) ||
+    !Number.isFinite(stageSize.height) ||
+    stageSize.width <= 0 ||
+    stageSize.height <= 0
+  ) {
+    return { x: 0, y: 0 };
+  }
+
+  const maxPanX = Math.max(0, ((zoomScale - 1) * stageSize.width) / 2);
+  const maxPanY = Math.max(0, ((zoomScale - 1) * stageSize.height) / 2);
+  const clamp = (val: number, min: number, max: number) => Math.max(min, Math.min(max, val));
+
+  let panX = clamp(Number.isFinite(currentPan.x) ? currentPan.x : 0, -maxPanX, maxPanX);
+  let panY = clamp(Number.isFinite(currentPan.y) ? currentPan.y : 0, -maxPanY, maxPanY);
+
+  const cx = clampNormalizedCoord(cursorNorm.x);
+  const cy = clampNormalizedCoord(cursorNorm.y);
+  const edgeMarginRatio = 0.14;
+  const safeHalfW = stageSize.width * (0.5 - edgeMarginRatio);
+  const safeHalfH = stageSize.height * (0.5 - edgeMarginRatio);
+
+  const visX = (cx - 0.5) * stageSize.width * zoomScale + panX;
+  const visY = (cy - 0.5) * stageSize.height * zoomScale + panY;
+
+  if (visX > safeHalfW) {
+    panX += safeHalfW - visX;
+  } else if (visX < -safeHalfW) {
+    panX += -safeHalfW - visX;
+  }
+
+  if (visY > safeHalfH) {
+    panY += safeHalfH - visY;
+  } else if (visY < -safeHalfH) {
+    panY += -safeHalfH - visY;
+  }
+
+  const finalX = clamp(panX, -maxPanX, maxPanX);
+  const finalY = clamp(panY, -maxPanY, maxPanY);
+  return {
+    x: finalX === 0 ? 0 : finalX,
+    y: finalY === 0 ? 0 : finalY,
+  };
+}
+
+/**
+ * Transparently swaps Meta (Cmd/Win) <-> Control keys and modifier flags when
+ * cross-OS modifier swapping is enabled (e.g. Windows/Linux controlling macOS or vice versa).
+ */
+export function remapCrossOsKeyModifiers(
+  code: string,
+  key: string,
+  modifiers: RemoteDesktopModifiers | undefined,
+  swapCmdCtrl: boolean,
+): { code: string; key: string; modifiers?: RemoteDesktopModifiers } {
+  if (!swapCmdCtrl) {
+    return modifiers !== undefined ? { code, key, modifiers } : { code, key };
+  }
+
+  let nextCode = code;
+  if (code === "MetaLeft") nextCode = "ControlLeft";
+  else if (code === "MetaRight") nextCode = "ControlRight";
+  else if (code === "ControlLeft") nextCode = "MetaLeft";
+  else if (code === "ControlRight") nextCode = "MetaRight";
+
+  let nextKey = key;
+  if (key === "Meta" || key === "OS") nextKey = "Control";
+  else if (key === "Control") nextKey = "Meta";
+
+  if (modifiers === undefined) {
+    return { code: nextCode, key: nextKey };
+  }
+
+  const nextModifiers: RemoteDesktopModifiers = {
+    ...modifiers,
+    ctrl: Boolean(modifiers.meta),
+    meta: Boolean(modifiers.ctrl),
+  };
+  return { code: nextCode, key: nextKey, modifiers: nextModifiers };
 }
 
 export type MouseMoveMessage = Extract<RemoteDesktopInputMessage, { type: "mouse_move" }>;
@@ -210,6 +459,30 @@ export interface RemoteDesktopTelemetry {
   dataChannelOpen: boolean;
 }
 
+export interface RemoteDesktopFileProgress {
+  transferId: string;
+  name: string;
+  sentBytes: number;
+  totalBytes: number;
+  status: "sending" | "done" | "error";
+  savedPath?: string;
+  error?: string;
+}
+
+export interface RemoteDesktopFileTransferResult {
+  ok: boolean;
+  savedPath?: string;
+  error?: string;
+}
+
+export interface RemoteDesktopFileTransferHandle {
+  transferId: string;
+  cancel: () => void;
+  promise: Promise<RemoteDesktopFileTransferResult>;
+}
+
+export type RemoteDesktopFileAckMessage = Extract<RemoteDesktopHostMessage, { type: "file_ack" }>;
+
 export interface RemoteDesktopClientCallbacks {
   onStateChange?: (state: RemoteDesktopConnectionState, detail?: string) => void;
   onStream?: (stream: MediaStream) => void;
@@ -218,6 +491,7 @@ export interface RemoteDesktopClientCallbacks {
   onPermissions?: (permissions: RemoteDesktopPermissions) => void;
   onClipboard?: (text: string) => void;
   onNotice?: (level: "info" | "warn" | "error", message: string) => void;
+  onFileAck?: (ack: RemoteDesktopFileAckMessage) => void;
   onEnded?: (reason: string) => void;
 }
 
@@ -227,6 +501,8 @@ export interface RemoteDesktopClientOptions {
   quality?: RemoteDesktopQuality;
   audio?: boolean;
   viewOnly?: boolean;
+  autoLock?: boolean;
+  clipboardSync?: boolean;
   callbacks?: RemoteDesktopClientCallbacks;
 }
 
@@ -236,6 +512,7 @@ const VIEW_ONLY_ALLOWED_TYPES = new Set<RemoteDesktopInputMessage["type"]>([
   "set_audio",
   "clipboard_get",
   "wake_display",
+  "request_keyframe",
   "release_all",
   "ping",
 ]);
@@ -247,10 +524,64 @@ const HTTP_CONTROL_FALLBACK_TYPES = new Set<RemoteDesktopInputMessage["type"]>([
   "clipboard_set",
   "clipboard_get",
   "wake_display",
+  "lock_screen",
+  "set_auto_lock",
+  "set_clipboard_sync",
+  "request_keyframe",
   "release_all",
   "shortcut",
   "text",
 ]);
+
+const FILE_BACKPRESSURE_LIMIT_BYTES = 256 * 1024;
+const FILE_BACKPRESSURE_LOW_BYTES = 64 * 1024;
+const LIVENESS_WATCHDOG_MS = 2000;
+const ICE_RESTART_DELAYS_MS = [800, 3000] as const;
+const MAX_ICE_RESTART_ATTEMPTS = 2;
+const MAX_SESSION_REBUILD_ATTEMPTS = 1;
+
+function uint8ArrayToBase64(bytes: Uint8Array): string {
+  const SLICE = 8192;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += SLICE) {
+    const end = Math.min(bytes.length, i + SLICE);
+    let chunk = "";
+    for (let j = i; j < end; j++) {
+      chunk += String.fromCharCode(bytes[j]!);
+    }
+    binary += chunk;
+  }
+  return btoa(binary);
+}
+
+async function readBlobBytes(blob: Blob): Promise<Uint8Array> {
+  if (typeof blob.arrayBuffer === "function") {
+    return new Uint8Array(await blob.arrayBuffer());
+  }
+  return new Promise<Uint8Array>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (reader.result instanceof ArrayBuffer) {
+        resolve(new Uint8Array(reader.result));
+      } else {
+        reject(new Error("Failed to read file slice"));
+      }
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("Failed to read file slice"));
+    reader.readAsArrayBuffer(blob);
+  });
+}
+
+interface ActiveFileTransfer {
+  transferId: string;
+  name: string;
+  totalBytes: number;
+  sentBytes: number;
+  cancelled: boolean;
+  settled: boolean;
+  onProgress?: (progress: RemoteDesktopFileProgress) => void;
+  resolve: (result: RemoteDesktopFileTransferResult) => void;
+}
 
 function normalizeCodecName(mimeType: string | undefined): string | null {
   if (!mimeType) return null;
@@ -306,6 +637,10 @@ export class RemoteDesktopClient {
   private quality: RemoteDesktopQuality;
   private audio: boolean;
   private viewOnly: boolean;
+  private autoLock: boolean;
+  private autoLockConfigured: boolean;
+  private clipboardSync: boolean;
+  private clipboardSyncConfigured: boolean;
 
   private sessionId: string | null = null;
   private platform: string | undefined;
@@ -341,7 +676,20 @@ export class RemoteDesktopClient {
   private readonly mouseCoalescer: MouseMoveCoalescer;
   private boundBlur: (() => void) | null = null;
   private boundVisibility: (() => void) | null = null;
+  private boundOnline: (() => void) | null = null;
+  private boundAppActive: (() => void) | null = null;
   private closed = false;
+
+  private iceRestartAttempts = 0;
+  private sessionRebuildAttempts = 0;
+  private recoveryInFlight = false;
+  private recoveryTimer: ReturnType<typeof setTimeout> | null = null;
+  private iceVerifyTimer: ReturnType<typeof setTimeout> | null = null;
+  private livenessTimer: ReturnType<typeof setTimeout> | null = null;
+  private awaitingLivenessPong = false;
+
+  private fileTransferSeq = 0;
+  private readonly activeFileTransfers = new Map<string, ActiveFileTransfer>();
 
   constructor(options: RemoteDesktopClientOptions) {
     this.deviceId = options.deviceId;
@@ -349,6 +697,10 @@ export class RemoteDesktopClient {
     this.quality = options.quality ?? "auto";
     this.audio = options.audio ?? false;
     this.viewOnly = options.viewOnly ?? false;
+    this.autoLock = options.autoLock ?? false;
+    this.autoLockConfigured = options.autoLock !== undefined;
+    this.clipboardSync = options.clipboardSync ?? false;
+    this.clipboardSyncConfigured = options.clipboardSync !== undefined;
     this.callbacks = options.callbacks ?? {};
 
     this.mouseCoalescer = createMouseMoveCoalescer((msg) => {
@@ -394,6 +746,22 @@ export class RemoteDesktopClient {
     this.callbacks.onStateChange?.(next, detail);
   }
 
+  private clearRecoveryTimers(): void {
+    if (this.recoveryTimer !== null) {
+      clearTimeout(this.recoveryTimer);
+      this.recoveryTimer = null;
+    }
+    if (this.iceVerifyTimer !== null) {
+      clearTimeout(this.iceVerifyTimer);
+      this.iceVerifyTimer = null;
+    }
+    if (this.livenessTimer !== null) {
+      clearTimeout(this.livenessTimer);
+      this.livenessTimer = null;
+    }
+    this.awaitingLivenessPong = false;
+  }
+
   private installFocusGuards(): void {
     if (typeof window === "undefined") return;
     this.removeFocusGuards();
@@ -401,37 +769,262 @@ export class RemoteDesktopClient {
       this.releaseAllKeys();
     };
     this.boundVisibility = () => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      if (typeof document === "undefined") return;
+      if (document.visibilityState === "hidden") {
         this.releaseAllKeys();
+      } else if (document.visibilityState === "visible") {
+        this.handleForegroundResume();
       }
     };
+    this.boundOnline = () => {
+      this.handleForegroundResume();
+    };
+    this.boundAppActive = () => {
+      this.handleForegroundResume();
+    };
     window.addEventListener("blur", this.boundBlur);
+    window.addEventListener("online", this.boundOnline);
+    window.addEventListener("memento:app-active", this.boundAppActive);
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", this.boundVisibility);
     }
   }
 
   private removeFocusGuards(): void {
-    if (typeof window !== "undefined" && this.boundBlur) {
-      window.removeEventListener("blur", this.boundBlur);
+    if (typeof window !== "undefined") {
+      if (this.boundBlur) window.removeEventListener("blur", this.boundBlur);
+      if (this.boundOnline) window.removeEventListener("online", this.boundOnline);
+      if (this.boundAppActive) window.removeEventListener("memento:app-active", this.boundAppActive);
     }
     if (typeof document !== "undefined" && this.boundVisibility) {
       document.removeEventListener("visibilitychange", this.boundVisibility);
     }
     this.boundBlur = null;
     this.boundVisibility = null;
+    this.boundOnline = null;
+    this.boundAppActive = null;
+  }
+
+  private handleForegroundResume(): void {
+    if (this.closed || !this.sessionId) return;
+    if (this.state === "idle" || this.state === "disconnected" || this.state === "connecting") return;
+
+    const pc = this.pc;
+    const ice = pc?.iceConnectionState;
+    const conn = pc?.connectionState;
+    const isBroken =
+      !pc ||
+      conn === "disconnected" ||
+      conn === "failed" ||
+      conn === "closed" ||
+      ice === "disconnected" ||
+      ice === "failed" ||
+      ice === "closed";
+
+    if (isBroken) {
+      if (this.recoveryTimer !== null) {
+        clearTimeout(this.recoveryTimer);
+        this.recoveryTimer = null;
+      }
+      this.scheduleRecovery(true);
+      return;
+    }
+
+    const isConnected = conn === "connected" || ice === "connected" || ice === "completed";
+    if (isConnected && this.dc?.readyState === "open") {
+      this.transmitRaw({ type: "ping", ts: Date.now() }, false);
+      this.transmitRaw({ type: "request_keyframe" }, true);
+      this.awaitingLivenessPong = true;
+      if (this.livenessTimer !== null) {
+        clearTimeout(this.livenessTimer);
+      }
+      this.livenessTimer = setTimeout(() => {
+        this.livenessTimer = null;
+        if (this.closed || !this.awaitingLivenessPong) return;
+        this.awaitingLivenessPong = false;
+        this.scheduleRecovery(true);
+      }, LIVENESS_WATCHDOG_MS);
+    } else if (isConnected) {
+      this.scheduleRecovery(true);
+    }
+  }
+
+  private scheduleRecovery(immediate: boolean): void {
+    if (this.closed || this.recoveryInFlight) return;
+    if (this.iceVerifyTimer !== null) {
+      clearTimeout(this.iceVerifyTimer);
+      this.iceVerifyTimer = null;
+    }
+
+    if (this.iceRestartAttempts < MAX_ICE_RESTART_ATTEMPTS) {
+      if (this.recoveryTimer !== null) {
+        if (!immediate) return;
+        clearTimeout(this.recoveryTimer);
+        this.recoveryTimer = null;
+      }
+      this.setState("reconnecting");
+      const delay = immediate ? 0 : (ICE_RESTART_DELAYS_MS[this.iceRestartAttempts] ?? 3000);
+      if (delay <= 0) {
+        void this.attemptIceRestart();
+      } else {
+        this.recoveryTimer = setTimeout(() => {
+          this.recoveryTimer = null;
+          void this.attemptIceRestart();
+        }, delay);
+      }
+      return;
+    }
+
+    if (this.sessionRebuildAttempts < MAX_SESSION_REBUILD_ATTEMPTS) {
+      if (this.recoveryTimer !== null) {
+        clearTimeout(this.recoveryTimer);
+        this.recoveryTimer = null;
+      }
+      this.setState("reconnecting");
+      void this.attemptSessionRebuild();
+      return;
+    }
+
+    this.setState("failed", "WebRTC peer connection failed");
+  }
+
+  private async attemptIceRestart(): Promise<void> {
+    if (this.closed || this.recoveryInFlight) return;
+    const pc = this.pc;
+    const sessionId = this.sessionId;
+    if (!pc || !sessionId) {
+      await this.attemptSessionRebuild();
+      return;
+    }
+
+    this.recoveryInFlight = true;
+    this.iceRestartAttempts += 1;
+    this.setState("reconnecting");
+
+    try {
+      if (typeof pc.restartIce === "function") {
+        pc.restartIce();
+      }
+      const offer = await pc.createOffer({ iceRestart: true });
+      if (this.closed || this.pc !== pc) {
+        this.recoveryInFlight = false;
+        return;
+      }
+      await pc.setLocalDescription(offer);
+
+      const answer = await sendRemoteDesktopOffer(sessionId, {
+        sdp: normalizeSdp(offer.sdp),
+        ...(this.displayId ? { display_id: this.displayId } : {}),
+        quality: this.quality,
+        audio: this.audio,
+        view_only: this.viewOnly,
+        ice_restart: true,
+      });
+
+      if (this.closed || this.pc !== pc) {
+        this.recoveryInFlight = false;
+        return;
+      }
+
+      if (answer.platform) this.platform = answer.platform;
+      if (Array.isArray(answer.displays) && answer.displays.length > 0) {
+        this.displays = answer.displays;
+        if (answer.active_display_id) this.displayId = answer.active_display_id;
+        this.callbacks.onDisplays?.(this.displays, this.displayId);
+      }
+      if (answer.permissions) {
+        this.permissions = answer.permissions;
+        this.callbacks.onPermissions?.(answer.permissions);
+      }
+
+      await pc.setRemoteDescription({ type: "answer", sdp: normalizeSdp(answer.answer_sdp) });
+      this.remoteDescriptionApplied = true;
+      this.recoveryInFlight = false;
+
+      if (this.closed || this.pc !== pc) return;
+      const connectedNow =
+        pc.connectionState === "connected" ||
+        pc.iceConnectionState === "connected" ||
+        pc.iceConnectionState === "completed";
+      if (connectedNow) {
+        this.iceRestartAttempts = 0;
+        this.sessionRebuildAttempts = 0;
+        this.setState("connected");
+      } else {
+        this.iceVerifyTimer = setTimeout(() => {
+          this.iceVerifyTimer = null;
+          if (this.closed || this.pc !== pc) return;
+          const stillNotConnected =
+            pc.connectionState !== "connected" &&
+            pc.iceConnectionState !== "connected" &&
+            pc.iceConnectionState !== "completed";
+          if (stillNotConnected) {
+            this.scheduleRecovery(false);
+          }
+        }, 3500);
+      }
+    } catch {
+      this.recoveryInFlight = false;
+      if (this.closed) return;
+      if (this.iceRestartAttempts < MAX_ICE_RESTART_ATTEMPTS) {
+        this.scheduleRecovery(false);
+      } else if (this.sessionRebuildAttempts < MAX_SESSION_REBUILD_ATTEMPTS) {
+        await this.attemptSessionRebuild();
+      } else {
+        this.setState("failed", "WebRTC peer connection failed");
+      }
+    }
+  }
+
+  private async attemptSessionRebuild(): Promise<void> {
+    if (this.closed || this.recoveryInFlight) return;
+    if (this.sessionRebuildAttempts >= MAX_SESSION_REBUILD_ATTEMPTS) {
+      this.setState("failed", "WebRTC peer connection failed");
+      return;
+    }
+
+    this.recoveryInFlight = true;
+    this.sessionRebuildAttempts += 1;
+    this.setState("reconnecting");
+
+    const oldSessionId = this.sessionId;
+    this.sessionId = null;
+    this.cleanupLocalResources();
+    if (oldSessionId) {
+      void closeRemoteDesktopSession(oldSessionId).catch(() => {
+        // Old session may already have expired on host/server
+      });
+    }
+
+    this.iceRestartAttempts = 0;
+    try {
+      await this.connectInternal(true);
+      this.recoveryInFlight = false;
+    } catch (err) {
+      this.recoveryInFlight = false;
+      if (this.closed) return;
+      const msg = err instanceof Error ? err.message : String(err);
+      this.setState("failed", msg);
+    }
   }
 
   public async connect(): Promise<void> {
     if (this.closed) {
       this.closed = false;
     }
+    this.iceRestartAttempts = 0;
+    this.sessionRebuildAttempts = 0;
+    this.recoveryInFlight = false;
+    await this.connectInternal(false);
+  }
+
+  private async connectInternal(isRebuild: boolean): Promise<void> {
     if (typeof RTCPeerConnection === "undefined") {
       this.setState("failed", "WebRTC is not supported in this browser");
       throw new Error("WebRTC is not supported in this browser");
     }
 
-    this.setState("connecting");
+    this.setState(isRebuild ? "reconnecting" : "connecting");
     this.remoteDescriptionApplied = false;
     this.pendingRemoteIce = [];
 
@@ -547,11 +1140,13 @@ export class RemoteDesktopClient {
         const ice = pc.iceConnectionState;
         const conn = pc.connectionState;
         if (conn === "connected" || ice === "connected" || ice === "completed") {
+          this.clearRecoveryTimers();
+          this.iceRestartAttempts = 0;
+          this.sessionRebuildAttempts = 0;
+          this.recoveryInFlight = false;
           this.setState("connected");
-        } else if (conn === "disconnected" || ice === "disconnected") {
-          this.setState("reconnecting");
-        } else if (conn === "failed" || ice === "failed") {
-          this.setState("failed", "WebRTC peer connection failed");
+        } else if (conn === "disconnected" || ice === "disconnected" || conn === "failed" || ice === "failed") {
+          this.scheduleRecovery(false);
         } else if (conn === "closed" || ice === "closed") {
           this.setState("disconnected");
         }
@@ -594,11 +1189,20 @@ export class RemoteDesktopClient {
 
       this.installFocusGuards();
       this.startTelemetryLoop();
+      if (
+        pc.connectionState === "connected" ||
+        pc.iceConnectionState === "connected" ||
+        pc.iceConnectionState === "completed"
+      ) {
+        syncConnectionState();
+      }
     } catch (err) {
       if (this.closed) return;
       const msg = err instanceof Error ? err.message : String(err);
       this.cleanupLocalResources();
-      this.setState("failed", msg);
+      if (!isRebuild) {
+        this.setState("failed", msg);
+      }
       throw err;
     }
   }
@@ -626,6 +1230,12 @@ export class RemoteDesktopClient {
       this.lastTelemetry = { ...this.lastTelemetry, dataChannelOpen: true };
       this.callbacks.onTelemetry?.(this.lastTelemetry);
       this.transmitRaw({ type: "ping", ts: Date.now() }, false);
+      if (this.autoLockConfigured) {
+        this.transmitRaw({ type: "set_auto_lock", enabled: this.autoLock }, false);
+      }
+      if (this.clipboardSyncConfigured) {
+        this.transmitRaw({ type: "set_clipboard_sync", enabled: this.clipboardSync }, false);
+      }
     };
 
     dc.onclose = () => {
@@ -645,6 +1255,11 @@ export class RemoteDesktopClient {
       if (!parsed || typeof parsed !== "object") return;
       switch (parsed.type) {
         case "pong": {
+          this.awaitingLivenessPong = false;
+          if (this.livenessTimer !== null) {
+            clearTimeout(this.livenessTimer);
+            this.livenessTimer = null;
+          }
           if (typeof parsed.ts === "number" && Number.isFinite(parsed.ts)) {
             this.lastPongRttMs = Math.max(1, Math.round(Date.now() - parsed.ts));
           }
@@ -683,6 +1298,11 @@ export class RemoteDesktopClient {
           }
           break;
         }
+        case "file_ack": {
+          this.callbacks.onFileAck?.(parsed);
+          this.handleFileAck(parsed);
+          break;
+        }
         case "ended": {
           const reason = parsed.reason || "Session ended by remote host";
           this.callbacks.onEnded?.(reason);
@@ -692,6 +1312,55 @@ export class RemoteDesktopClient {
         }
       }
     };
+  }
+
+  private handleFileAck(ack: RemoteDesktopFileAckMessage): void {
+    const transfer = this.activeFileTransfers.get(ack.transferId);
+    if (!transfer || transfer.settled) return;
+
+    if (ack.status === "progress") {
+      const received = typeof ack.receivedBytes === "number" ? ack.receivedBytes : transfer.sentBytes;
+      transfer.sentBytes = Math.min(transfer.totalBytes, Math.max(transfer.sentBytes, received));
+      transfer.onProgress?.({
+        transferId: transfer.transferId,
+        name: transfer.name,
+        sentBytes: transfer.sentBytes,
+        totalBytes: transfer.totalBytes,
+        status: "sending",
+      });
+      return;
+    }
+
+    if (ack.status === "done") {
+      transfer.settled = true;
+      transfer.sentBytes = transfer.totalBytes;
+      this.activeFileTransfers.delete(ack.transferId);
+      transfer.onProgress?.({
+        transferId: transfer.transferId,
+        name: transfer.name,
+        sentBytes: transfer.totalBytes,
+        totalBytes: transfer.totalBytes,
+        status: "done",
+        savedPath: ack.savedPath,
+      });
+      transfer.resolve({ ok: true, savedPath: ack.savedPath });
+      return;
+    }
+
+    if (ack.status === "error") {
+      transfer.settled = true;
+      this.activeFileTransfers.delete(ack.transferId);
+      const errMsg = ack.error || "File transfer failed on host";
+      transfer.onProgress?.({
+        transferId: transfer.transferId,
+        name: transfer.name,
+        sentBytes: transfer.sentBytes,
+        totalBytes: transfer.totalBytes,
+        status: "error",
+        error: errMsg,
+      });
+      transfer.resolve({ ok: false, error: errMsg });
+    }
   }
 
   private startTelemetryLoop(): void {
@@ -912,6 +1581,220 @@ export class RemoteDesktopClient {
     return this.sendInput({ type: "wake_display" });
   }
 
+  public lockScreen(): boolean {
+    return this.sendInput({ type: "lock_screen" });
+  }
+
+  public setAutoLock(enabled: boolean): boolean {
+    this.autoLock = enabled;
+    this.autoLockConfigured = true;
+    return this.sendInput({ type: "set_auto_lock", enabled });
+  }
+
+  public setClipboardSync(enabled: boolean): boolean {
+    this.clipboardSync = enabled;
+    this.clipboardSyncConfigured = true;
+    return this.sendInput({ type: "set_clipboard_sync", enabled });
+  }
+
+  public requestKeyframe(): boolean {
+    return this.sendInput({ type: "request_keyframe" });
+  }
+
+  private async waitForDataChannelDrain(
+    dc: RTCDataChannel,
+    shouldAbort: () => boolean,
+  ): Promise<void> {
+    while (
+      !shouldAbort() &&
+      !this.closed &&
+      dc.readyState === "open" &&
+      typeof dc.bufferedAmount === "number" &&
+      dc.bufferedAmount >= FILE_BACKPRESSURE_LIMIT_BYTES
+    ) {
+      try {
+        dc.bufferedAmountLowThreshold = FILE_BACKPRESSURE_LOW_BYTES;
+      } catch {
+        // Some WebRTC shims expose read-only bufferedAmountLowThreshold
+      }
+      await new Promise<void>((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          if (typeof dc.removeEventListener === "function") {
+            dc.removeEventListener("bufferedamountlow", finish);
+          }
+          resolve();
+        };
+        const timer = setTimeout(finish, 20);
+        if (typeof dc.addEventListener === "function") {
+          dc.addEventListener("bufferedamountlow", finish, { once: true });
+        }
+      });
+    }
+  }
+
+  public sendFile(
+    file: File,
+    onProgress?: (progress: RemoteDesktopFileProgress) => void,
+  ): RemoteDesktopFileTransferHandle {
+    const transferId = `ft_${Date.now().toString(36)}_${(++this.fileTransferSeq).toString(36)}`;
+    const safeName = sanitizeRemoteDesktopFileName(file.name);
+    const totalBytes = Math.max(0, Math.floor(file.size || 0));
+
+    const failImmediate = (error: string): RemoteDesktopFileTransferHandle => {
+      onProgress?.({
+        transferId,
+        name: safeName,
+        sentBytes: 0,
+        totalBytes,
+        status: "error",
+        error,
+      });
+      return {
+        transferId,
+        cancel: () => {
+          // Already failed immediately
+        },
+        promise: Promise.resolve({ ok: false, error }),
+      };
+    };
+
+    if (this.closed) return failImmediate("Connection closed");
+    if (this.viewOnly) return failImmediate("File transfer disabled in view-only mode");
+    if (totalBytes > REMOTE_DESKTOP_MAX_FILE_BYTES) {
+      return failImmediate("File exceeds 50 MB limit");
+    }
+    const dc = this.dc;
+    if (!dc || dc.readyState !== "open") {
+      return failImmediate("Control channel is not open");
+    }
+
+    let resolvePromise!: (res: RemoteDesktopFileTransferResult) => void;
+    const promise = new Promise<RemoteDesktopFileTransferResult>((resolve) => {
+      resolvePromise = resolve;
+    });
+
+    const entry: ActiveFileTransfer = {
+      transferId,
+      name: safeName,
+      totalBytes,
+      sentBytes: 0,
+      cancelled: false,
+      settled: false,
+      onProgress,
+      resolve: resolvePromise,
+    };
+    this.activeFileTransfers.set(transferId, entry);
+
+    const settleError = (error: string, sendCancel: boolean) => {
+      if (entry.settled) return;
+      entry.settled = true;
+      entry.cancelled = true;
+      this.activeFileTransfers.delete(transferId);
+      if (sendCancel && this.dc?.readyState === "open") {
+        this.transmitRaw({ type: "file_cancel", transferId }, false);
+      }
+      entry.onProgress?.({
+        transferId,
+        name: safeName,
+        sentBytes: entry.sentBytes,
+        totalBytes,
+        status: "error",
+        error,
+      });
+      entry.resolve({ ok: false, error });
+    };
+
+    const cancel = () => {
+      if (entry.settled) return;
+      settleError("Transfer cancelled", true);
+    };
+
+    void (async () => {
+      try {
+        const started = this.transmitRaw(
+          {
+            type: "file_start",
+            transferId,
+            name: safeName,
+            size: totalBytes,
+            ...(file.type ? { mime: file.type } : {}),
+          },
+          false,
+        );
+        if (!started) {
+          settleError("Failed to start file transfer", false);
+          return;
+        }
+
+        entry.onProgress?.({
+          transferId,
+          name: safeName,
+          sentBytes: 0,
+          totalBytes,
+          status: "sending",
+        });
+
+        let offset = 0;
+        let index = 0;
+        while (offset < totalBytes) {
+          if (entry.cancelled || entry.settled || this.closed) return;
+          if (!this.dc || this.dc.readyState !== "open") {
+            settleError("Control channel closed during transfer", false);
+            return;
+          }
+
+          await this.waitForDataChannelDrain(this.dc, () => entry.cancelled || entry.settled);
+          if (entry.cancelled || entry.settled || this.closed) return;
+
+          const end = Math.min(totalBytes, offset + REMOTE_DESKTOP_FILE_CHUNK_BYTES);
+          const bytes = await readBlobBytes(file.slice(offset, end));
+          if (entry.cancelled || entry.settled || this.closed) return;
+
+          const b64 = uint8ArrayToBase64(bytes);
+          const ok = this.transmitRaw(
+            {
+              type: "file_chunk",
+              transferId,
+              index,
+              data: b64,
+            },
+            false,
+          );
+          if (!ok) {
+            settleError("Failed to send file chunk", false);
+            return;
+          }
+
+          offset = end;
+          index += 1;
+          entry.sentBytes = offset;
+          entry.onProgress?.({
+            transferId,
+            name: safeName,
+            sentBytes: offset,
+            totalBytes,
+            status: "sending",
+          });
+        }
+
+        if (entry.cancelled || entry.settled || this.closed) return;
+        const ended = this.transmitRaw({ type: "file_end", transferId }, false);
+        if (!ended) {
+          settleError("Failed to finalize file transfer", false);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        settleError(msg, true);
+      }
+    })();
+
+    return { transferId, cancel, promise };
+  }
+
   public sendShortcut(keys: string[]): boolean {
     if (!keys.length) return false;
     return this.sendInput({ type: "shortcut", keys });
@@ -928,8 +1811,25 @@ export class RemoteDesktopClient {
   }
 
   private cleanupLocalResources(): void {
+    this.clearRecoveryTimers();
     this.removeFocusGuards();
     this.mouseCoalescer.cancel();
+    for (const transfer of this.activeFileTransfers.values()) {
+      if (!transfer.settled) {
+        transfer.settled = true;
+        transfer.cancelled = true;
+        transfer.onProgress?.({
+          transferId: transfer.transferId,
+          name: transfer.name,
+          sentBytes: transfer.sentBytes,
+          totalBytes: transfer.totalBytes,
+          status: "error",
+          error: "Connection closed",
+        });
+        transfer.resolve({ ok: false, error: "Connection closed" });
+      }
+    }
+    this.activeFileTransfers.clear();
     if (this.statsTimer !== null) {
       clearInterval(this.statsTimer);
       this.statsTimer = null;

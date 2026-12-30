@@ -14,7 +14,7 @@
 
   const CONTROL_CHANNEL = "rd-control";
   const STATS_INTERVAL_MS = 2000;
-  const DISCONNECT_GRACE_MS = 8000;
+  const DISCONNECT_GRACE_MS = 30000;
   const AUTO_MIN_BITRATE_KBPS = 1200;
   const AUTO_MAX_BITRATE_KBPS = 8000;
   const AUTO_INITIAL_BITRATE_KBPS = 4500;
@@ -124,6 +124,28 @@
     };
 
     if (opts.audio) {
+      if (navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === "function") {
+        try {
+          const displayStream = await navigator.mediaDevices.getDisplayMedia({
+            video: {
+              width: { max: opts.maxWidth },
+              height: { max: opts.maxHeight },
+              frameRate: { max: opts.maxFps },
+            },
+            audio: true,
+          });
+          if (displayStream && displayStream.getVideoTracks().length > 0) {
+            return {
+              stream: displayStream,
+              audioDegraded: displayStream.getAudioTracks().length === 0,
+            };
+          }
+          stopTracks(displayStream);
+        } catch (_) {
+          // Fall back to legacy chromeMediaSource desktop capture below.
+        }
+      }
+
       try {
         const withAudio = await navigator.mediaDevices.getUserMedia({
           audio: {
@@ -135,7 +157,7 @@
             mandatory: videoMandatory,
           },
         });
-        return { stream: withAudio, audioDegraded: false };
+        return { stream: withAudio, audioDegraded: withAudio.getAudioTracks().length === 0 };
       } catch (_) {
         // Silent fallback to video-only capture so desktop audio issues never block connection.
       }
@@ -380,6 +402,18 @@
     await applyVideoSenderParameters(session.videoSender, session.videoTrack, params);
   }
 
+  async function handleRequestKeyframe(session) {
+    if (!session || session.closed || !session.videoSender) return;
+    const params = resolveQualityParams(session);
+    const nudgedKbps = Math.max(250, Math.round(params.maxBitrateKbps * 0.99));
+    const nudgedParams = Object.assign({}, params, {
+      maxBitrateKbps: nudgedKbps === params.maxBitrateKbps ? params.maxBitrateKbps + 25 : nudgedKbps,
+    });
+    await applyVideoSenderParameters(session.videoSender, session.videoTrack, nudgedParams);
+    if (session.closed) return;
+    await applyVideoSenderParameters(session.videoSender, session.videoTrack, resolveQualityParams(session));
+  }
+
   async function handleSetAudio(session, enabled) {
     if (!session || session.closed) return;
     const wantAudio = Boolean(enabled);
@@ -417,29 +451,68 @@
       return;
     }
 
-    try {
-      const captured = await navigator.mediaDevices.getUserMedia({
-        audio: { mandatory: { chromeMediaSource: "desktop" } },
-        video: {
-          mandatory: {
-            chromeMediaSource: "desktop",
-            chromeMediaSourceId: session.sourceId,
-            maxWidth: 64,
-            maxHeight: 64,
-            maxFrameRate: 1,
-          },
-        },
-      });
-      for (const vt of captured.getVideoTracks()) {
-        try {
-          vt.stop();
-        } catch (_) {}
+    let captured = null;
+    if (navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === "function") {
+      try {
+        const displayStream = await navigator.mediaDevices.getDisplayMedia({
+          video: true,
+          audio: true,
+        });
+        for (const vt of displayStream.getVideoTracks()) {
+          try {
+            vt.stop();
+          } catch (_) {}
+        }
+        if (displayStream.getAudioTracks().length > 0) {
+          captured = displayStream;
+        } else {
+          stopTracks(displayStream);
+        }
+      } catch (_) {
+        // Fall back to legacy getUserMedia desktop audio capture below.
       }
-      const nextAudio = captured.getAudioTracks()[0] || null;
+    }
+
+    if (!captured) {
+      try {
+        captured = await navigator.mediaDevices.getUserMedia({
+          audio: { mandatory: { chromeMediaSource: "desktop" } },
+          video: {
+            mandatory: {
+              chromeMediaSource: "desktop",
+              chromeMediaSourceId: session.sourceId,
+              maxWidth: 64,
+              maxHeight: 64,
+              maxFrameRate: 1,
+            },
+          },
+        });
+        for (const vt of captured.getVideoTracks()) {
+          try {
+            vt.stop();
+          } catch (_) {}
+        }
+      } catch (_) {
+        captured = null;
+      }
+    }
+
+    try {
+      const nextAudio = captured ? captured.getAudioTracks()[0] || null : null;
       if (!nextAudio) {
+        if (captured) stopTracks(captured);
         throw new Error("未检测到桌面音频源");
       }
+      if (session.closed) {
+        stopTracks(captured);
+        return;
+      }
       await session.audioSender.replaceTrack(nextAudio);
+      if (session.extraAudioTrack && session.extraAudioTrack !== nextAudio) {
+        try {
+          session.extraAudioTrack.stop();
+        } catch (_) {}
+      }
       session.audioTrack = nextAudio;
       session.extraAudioTrack = nextAudio;
       session.audioEnabled = true;
@@ -603,6 +676,11 @@
         return;
       }
 
+      if (msg.type === "request_keyframe") {
+        void handleRequestKeyframe(session);
+        return;
+      }
+
       bridge.sendInput(session.sessionId, msg);
     };
     channel.onclose = () => {
@@ -633,6 +711,59 @@
         bridge.sendAnswer(sessionId, { ok: false, error: "缺少有效的会话编号或 Offer SDP" });
       }
       return;
+    }
+
+    if (
+      active &&
+      !active.closed &&
+      active.sessionId === sessionId &&
+      cmd.iceRestart &&
+      active.pc &&
+      active.pc.signalingState !== "closed" &&
+      active.pc.connectionState !== "closed"
+    ) {
+      const existing = active;
+      if (existing.disconnectTimer) {
+        clearTimeout(existing.disconnectTimer);
+        existing.disconnectTimer = null;
+      }
+      try {
+        if (Array.isArray(cmd.iceServers) && cmd.iceServers.length > 0 && typeof existing.pc.setConfiguration === "function") {
+          try {
+            existing.pc.setConfiguration({ iceServers: cmd.iceServers });
+          } catch (_) {}
+        }
+        existing.remoteDescReady = false;
+        await existing.pc.setRemoteDescription({ type: "offer", sdp: offerSdp });
+        if (existing.closed) return;
+        existing.remoteDescReady = true;
+
+        for (const candidate of existing.pendingIce.splice(0, existing.pendingIce.length)) {
+          try {
+            await existing.pc.addIceCandidate(candidate);
+          } catch (_) {}
+        }
+
+        const answer = await existing.pc.createAnswer();
+        await existing.pc.setLocalDescription(answer);
+        if (existing.closed) return;
+
+        await applyVideoSenderParameters(existing.videoSender, existing.videoTrack, resolveQualityParams(existing));
+
+        bridge.sendAnswer(existing.sessionId, {
+          ok: true,
+          sdp: normalizeSdp(answer.sdp),
+          type: answer.type || "answer",
+          displays: existing.displays,
+          activeDisplayId: existing.activeDisplayId,
+          audio: existing.audioEnabled,
+          audioDegraded: false,
+          iceRestart: true,
+        });
+        return;
+      } catch (_) {
+        // In-place ICE restart failed; fall through to full fresh capture & PC creation below.
+      }
     }
 
     if (active) {
@@ -849,6 +980,12 @@
     if (type === "set_audio") {
       if (active && (!rawCmd.sessionId || rawCmd.sessionId === active.sessionId)) {
         void handleSetAudio(active, Boolean(rawCmd.enabled));
+      }
+      return;
+    }
+    if (type === "request_keyframe") {
+      if (active && (!rawCmd.sessionId || rawCmd.sessionId === active.sessionId)) {
+        void handleRequestKeyframe(active);
       }
       return;
     }

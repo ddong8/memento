@@ -2,8 +2,10 @@ import {
   app,
   BrowserWindow,
   clipboard as electronClipboard,
+  ClipboardItem as ElectronClipboardItem,
   desktopCapturer as electronDesktopCapturer,
   ipcMain as electronIpcMain,
+  nativeImage as electronNativeImage,
   nativeTheme,
   powerSaveBlocker as electronPowerSaveBlocker,
   screen as electronScreen,
@@ -12,20 +14,29 @@ import {
   type Display,
   type IpcMainEvent,
 } from "electron";
-import { randomUUID } from "node:crypto";
-import { access, mkdir, open, rename, unlink, type FileHandle } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { constants as fsConstants } from "node:fs";
+import { access, mkdir, open, readdir, rename, stat, unlink, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join, parse as parsePath } from "node:path";
+import { basename, dirname, extname, join, parse as parsePath, resolve as resolvePath } from "node:path";
 
 import {
+  normalizeRemoteDesktopCursorShape,
   normalizeRemoteDesktopQuality,
   parseRemoteDesktopInputMessage,
   REMOTE_DESKTOP_CONTROL_CHANNEL,
+  REMOTE_DESKTOP_FILE_CHUNK_BYTES,
   REMOTE_DESKTOP_MAX_CLIPBOARD_CHARS,
+  REMOTE_DESKTOP_MAX_CLIPBOARD_IMAGE_B64,
   REMOTE_DESKTOP_MAX_FILE_BYTES,
+  REMOTE_DESKTOP_MAX_FS_ENTRIES,
   REMOTE_DESKTOP_QUALITY_PRESETS,
   sanitizeRemoteDesktopFileName,
+  type RemoteDesktopClipboardImageMime,
+  type RemoteDesktopCursorShape,
   type RemoteDesktopDisplayInfo,
+  type RemoteDesktopFsEntry,
+  type RemoteDesktopFsRoot,
   type RemoteDesktopHostMessage,
   type RemoteDesktopIceServer,
   type RemoteDesktopInputMessage,
@@ -54,7 +65,10 @@ const DEFAULT_OFFER_TIMEOUT_MS = 18_000;
 const REGISTER_RETRY_DELAYS_MS = [2_000, 5_000, 10_000] as const;
 const DISPLAY_REFRESH_DEBOUNCE_MS = 300;
 const DEFAULT_CLIPBOARD_POLL_INTERVAL_MS = 900;
+const DEFAULT_CURSOR_POLL_INTERVAL_MS = 250;
 const MAX_CONCURRENT_FILE_TRANSFERS = 2;
+const MAX_CONCURRENT_FS_DOWNLOADS = 2;
+const FS_DOWNLOAD_CHUNK_YIELD_MS = 4;
 const FILE_PROGRESS_ACK_CHUNK_INTERVAL = 4;
 const FILE_PROGRESS_ACK_BYTE_INTERVAL = 256 * 1024;
 const REMOTE_HOST_SESSION_PARTITION = "memento-rd-host";
@@ -73,6 +87,22 @@ export interface RemoteDesktopInputInjectorLike {
   releaseAllKeys(): unknown;
   lockScreen(): unknown;
   dispose(): unknown;
+  requestCursorShape?: () => boolean;
+}
+
+export interface RemoteDesktopNativeImageLike {
+  isEmpty(): boolean;
+  toPNG(): Buffer;
+  toJPEG(quality: number): Buffer;
+  getSize(): { width: number; height: number };
+  resize(options: { width?: number; height?: number }): RemoteDesktopNativeImageLike;
+}
+
+export interface RemoteDesktopClipboardLike {
+  readText: () => string | Promise<string>;
+  writeText: (text: string) => void | Promise<void>;
+  readImage?: () => RemoteDesktopNativeImageLike | Promise<RemoteDesktopNativeImageLike>;
+  writeImage?: (image: RemoteDesktopNativeImageLike) => void | Promise<void>;
 }
 
 export interface RemoteDesktopDisplaysResult {
@@ -88,21 +118,22 @@ export interface RemoteDesktopHostManagerDeps {
   log?: (line: string) => void;
   offerTimeoutMs?: number;
   downloadsDir?: string;
+  homeDir?: string;
   clipboardPollIntervalMs?: number;
+  cursorPollIntervalMs?: number;
   probePermissions?: () => RemoteDesktopPermissions | Promise<RemoteDesktopPermissions>;
   openPermissionSettings?: (kind: RemoteHostPermissionKind) => unknown;
   createInputInjector?: (opts: {
     viewOnly: boolean;
     activeDisplay: RemoteDesktopDisplayInfo;
+    onCursorShape?: (shape: RemoteDesktopCursorShape) => void;
   }) => RemoteDesktopInputInjectorLike;
   getAllDisplays?: () => Display[];
   getPrimaryDisplay?: () => Display | undefined;
   getDesktopSources?: (opts: Electron.SourcesOptions) => Promise<DesktopCapturerSource[]>;
   powerSaveBlocker?: Pick<typeof electronPowerSaveBlocker, "start" | "stop">;
-  clipboard?: {
-    readText: () => string | Promise<string>;
-    writeText: (text: string) => void | Promise<void>;
-  };
+  clipboard?: RemoteDesktopClipboardLike;
+  createNativeImageFromBuffer?: (buffer: Buffer) => RemoteDesktopNativeImageLike;
   ipcMain?: Pick<typeof electronIpcMain, "on" | "removeListener">;
   screenEvents?: Pick<typeof electronScreen, "on" | "removeListener">;
   createBrowserWindow?: (opts: BrowserWindowConstructorOptions) => BrowserWindow;
@@ -155,10 +186,17 @@ interface ActiveRemoteDesktopSession {
   pendingOffer: PendingOfferHandle | null;
   clipboardSyncEnabled: boolean;
   lastClipboardText: string;
+  lastClipboardImageHash: string;
   clipboardEpoch: number;
   clipboardPollTimer: ReturnType<typeof setInterval> | null;
+  lastCursorShape: RemoteDesktopCursorShape | null;
+  cursorPollTimer: ReturnType<typeof setInterval> | null;
+  privacyEnabled: boolean;
+  privacyEpoch: number;
+  privacyWindows: BrowserWindow[];
   autoLockOnDisconnect: boolean;
   activeTransfers: Map<string, ActiveFileTransfer>;
+  activeDownloads: Map<string, { cancelled: boolean }>;
   fileOpChain: Promise<void>;
   closing: boolean;
 }
@@ -257,6 +295,33 @@ function isViewOnlyPermittedMessage(msg: RemoteDesktopInputMessage): boolean {
   );
 }
 
+const MIME_BY_EXT: Readonly<Record<string, string>> = {
+  ".txt": "text/plain; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
+  ".json": "application/json",
+  ".csv": "text/csv; charset=utf-8",
+  ".html": "text/html; charset=utf-8",
+  ".htm": "text/html; charset=utf-8",
+  ".xml": "application/xml",
+  ".pdf": "application/pdf",
+  ".zip": "application/zip",
+  ".gz": "application/gzip",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+  ".mp4": "video/mp4",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+};
+
+function guessMimeFromName(fileName: string): string {
+  const ext = extname(fileName).toLowerCase();
+  return MIME_BY_EXT[ext] ?? "application/octet-stream";
+}
+
 /**
  * Manages Memento Desktop's WebRTC Remote Desktop host lifecycle:
  * - Display/source enumeration & hot-plug updates
@@ -273,21 +338,22 @@ export class RemoteDesktopHostManager {
   private readonly log: (line: string) => void;
   private readonly offerTimeoutMs: number;
   private readonly downloadsDir: string;
+  private readonly homeDir: string;
   private readonly clipboardPollIntervalMs: number;
+  private readonly cursorPollIntervalMs: number;
   private readonly probePermissionsFn: () => RemoteDesktopPermissions | Promise<RemoteDesktopPermissions>;
   private readonly openPermissionSettingsFn: (kind: RemoteHostPermissionKind) => unknown;
   private readonly createInputInjectorFn: (opts: {
     viewOnly: boolean;
     activeDisplay: RemoteDesktopDisplayInfo;
+    onCursorShape?: (shape: RemoteDesktopCursorShape) => void;
   }) => RemoteDesktopInputInjectorLike;
   private readonly getAllDisplaysFn: () => Display[];
   private readonly getPrimaryDisplayFn: () => Display | undefined;
   private readonly getDesktopSourcesFn: (opts: Electron.SourcesOptions) => Promise<DesktopCapturerSource[]>;
   private readonly powerSaveBlockerApi: Pick<typeof electronPowerSaveBlocker, "start" | "stop">;
-  private readonly clipboardApi: {
-    readText: () => string | Promise<string>;
-    writeText: (text: string) => void | Promise<void>;
-  };
+  private readonly clipboardApi: RemoteDesktopClipboardLike;
+  private readonly createNativeImageFromBufferFn: (buffer: Buffer) => RemoteDesktopNativeImageLike;
   private readonly ipcMainApi: Pick<typeof electronIpcMain, "on" | "removeListener">;
   private readonly screenEventsApi: Pick<typeof electronScreen, "on" | "removeListener"> | null;
   private readonly createBrowserWindowFn: (opts: BrowserWindowConstructorOptions) => BrowserWindow;
@@ -308,7 +374,9 @@ export class RemoteDesktopHostManager {
     this.log = deps.log ?? (() => {});
     this.offerTimeoutMs = Math.max(1_000, deps.offerTimeoutMs ?? DEFAULT_OFFER_TIMEOUT_MS);
     this.downloadsDir = deps.downloadsDir?.trim() || resolveDefaultDownloadsDir();
+    this.homeDir = deps.homeDir?.trim() || homedir();
     this.clipboardPollIntervalMs = Math.max(50, deps.clipboardPollIntervalMs ?? DEFAULT_CLIPBOARD_POLL_INTERVAL_MS);
+    this.cursorPollIntervalMs = Math.max(50, deps.cursorPollIntervalMs ?? DEFAULT_CURSOR_POLL_INTERVAL_MS);
     this.probePermissionsFn = deps.probePermissions ?? (() => probeRemoteDesktopPermissions());
     this.openPermissionSettingsFn = deps.openPermissionSettings ?? ((kind) => openSystemPermissionSettings(kind));
     this.createInputInjectorFn =
@@ -317,6 +385,7 @@ export class RemoteDesktopHostManager {
         const injector = new RemoteDesktopInputInjector({
           platform: this.platform,
           viewOnly: opts.viewOnly,
+          onCursorShape: opts.onCursorShape,
           getDisplay: (displayId) => {
             if (!this.activeSession) return opts.activeDisplay;
             if (displayId) {
@@ -341,7 +410,10 @@ export class RemoteDesktopHostManager {
     this.getDesktopSourcesFn =
       deps.getDesktopSources ?? ((opts) => electronDesktopCapturer.getSources(opts));
     this.powerSaveBlockerApi = deps.powerSaveBlocker ?? electronPowerSaveBlocker;
-    this.clipboardApi = deps.clipboard ?? electronClipboard;
+    this.createNativeImageFromBufferFn =
+      deps.createNativeImageFromBuffer ??
+      ((buf: Buffer) => electronNativeImage.createFromBuffer(buf) as unknown as RemoteDesktopNativeImageLike);
+    this.clipboardApi = deps.clipboard ?? this.createDefaultElectronClipboard();
     this.ipcMainApi = deps.ipcMain ?? electronIpcMain;
     this.screenEventsApi = deps.screenEvents === undefined ? electronScreen : deps.screenEvents;
     this.createBrowserWindowFn = deps.createBrowserWindow ?? ((opts) => new BrowserWindow(opts));
@@ -352,6 +424,53 @@ export class RemoteDesktopHostManager {
 
   get currentSessionId(): string | null {
     return this.activeSession && !this.activeSession.closing ? this.activeSession.sessionId : null;
+  }
+
+  private createDefaultElectronClipboard(): RemoteDesktopClipboardLike {
+    const legacyClip = electronClipboard as unknown as {
+      readImage?: () => RemoteDesktopNativeImageLike | Promise<RemoteDesktopNativeImageLike>;
+      writeImage?: (img: RemoteDesktopNativeImageLike) => void | Promise<void>;
+    };
+    return {
+      readText: () => electronClipboard.readText(),
+      writeText: (text: string) => electronClipboard.writeText(text),
+      readImage: async (): Promise<RemoteDesktopNativeImageLike> => {
+        if (typeof legacyClip.readImage === "function") {
+          return Promise.resolve(legacyClip.readImage());
+        }
+        if (typeof electronClipboard.read === "function") {
+          const items = await electronClipboard.read();
+          for (const item of items) {
+            const imgMime =
+              item.types.find((t) => t === "image/png") ??
+              item.types.find((t) => t === "image/jpeg" || t === "image/webp");
+            if (!imgMime) continue;
+            const blob = await item.getType(imgMime);
+            if (blob && typeof (blob as Blob).arrayBuffer === "function") {
+              const ab = await (blob as Blob).arrayBuffer();
+              if (ab.byteLength > 0) {
+                return this.createNativeImageFromBufferFn(Buffer.from(ab));
+              }
+            }
+          }
+        }
+        return this.createNativeImageFromBufferFn(Buffer.alloc(0));
+      },
+      writeImage: async (img: RemoteDesktopNativeImageLike): Promise<void> => {
+        if (typeof legacyClip.writeImage === "function") {
+          await Promise.resolve(legacyClip.writeImage(img));
+          return;
+        }
+        if (typeof electronClipboard.write === "function" && typeof ElectronClipboardItem === "function") {
+          const pngBuf = img.toPNG();
+          if (pngBuf.length === 0) return;
+          const item = new ElectronClipboardItem({
+            "image/png": new Blob([new Uint8Array(pngBuf)], { type: "image/png" }),
+          });
+          await electronClipboard.write([item]);
+        }
+      },
+    };
   }
 
   /**
@@ -686,7 +805,18 @@ export class RemoteDesktopHostManager {
       logDesktopDiagIfUnexpected("remote_desktop.power_save_start", err);
     }
 
-    const inputInjector = this.createInputInjectorFn({ viewOnly, activeDisplay });
+    const inputInjector = this.createInputInjectorFn({
+      viewOnly,
+      activeDisplay,
+      onCursorShape: (rawShape) => {
+        const current = this.activeSession;
+        if (!current || current.sessionId !== sessionId || current.closing || current.viewOnly) return;
+        const shape = normalizeRemoteDesktopCursorShape(rawShape);
+        if (shape === current.lastCursorShape) return;
+        current.lastCursorShape = shape;
+        this.sendHostChannelMessage(current, { type: "cursor_shape", shape });
+      },
+    });
     inputInjector.setViewOnly(viewOnly);
     inputInjector.setActiveDisplay(activeDisplay);
 
@@ -709,10 +839,17 @@ export class RemoteDesktopHostManager {
       pendingOffer: null,
       clipboardSyncEnabled: !viewOnly,
       lastClipboardText: "",
+      lastClipboardImageHash: "",
       clipboardEpoch: 0,
       clipboardPollTimer: null,
+      lastCursorShape: null,
+      cursorPollTimer: null,
+      privacyEnabled: false,
+      privacyEpoch: 0,
+      privacyWindows: [],
       autoLockOnDisconnect: false,
       activeTransfers: new Map<string, ActiveFileTransfer>(),
+      activeDownloads: new Map<string, { cancelled: boolean }>(),
       fileOpChain: Promise.resolve(),
       closing: false,
     };
@@ -889,6 +1026,29 @@ export class RemoteDesktopHostManager {
           status: "error",
           error: "仅观看模式禁止传输文件",
         });
+      } else if (msg.type === "fs_list") {
+        this.sendHostChannelMessage(session, {
+          type: "fs_list_result",
+          reqId: msg.reqId,
+          path: msg.path ?? "",
+          entries: [],
+          error: "仅观看模式禁止浏览远端文件",
+        });
+      } else if (msg.type === "fs_download_start") {
+        this.sendHostChannelMessage(session, {
+          type: "fs_download_meta",
+          transferId: msg.transferId,
+          name: basename(msg.path) || "file",
+          size: 0,
+          error: "仅观看模式禁止下载远端文件",
+        });
+      } else if (msg.type === "set_privacy_screen") {
+        this.sendHostChannelMessage(session, {
+          type: "privacy_state",
+          enabled: false,
+          supported: this.platform === "darwin" || this.platform === "win32",
+          message: "仅观看模式禁止开启防窥黑屏",
+        });
       }
       return;
     }
@@ -959,6 +1119,10 @@ export class RemoteDesktopHostManager {
         }
         return;
       }
+      case "clipboard_set_image": {
+        await this.handleClipboardSetImage(session, msg);
+        return;
+      }
       case "clipboard_get": {
         try {
           const raw = await Promise.resolve(this.clipboardApi.readText());
@@ -987,6 +1151,10 @@ export class RemoteDesktopHostManager {
         session.autoLockOnDisconnect = msg.enabled;
         return;
       }
+      case "set_privacy_screen": {
+        await this.handleSetPrivacyScreen(session, msg.enabled);
+        return;
+      }
       case "file_start": {
         await this.enqueueFileOp(session, () => this.handleFileStart(session, msg));
         return;
@@ -1001,6 +1169,18 @@ export class RemoteDesktopHostManager {
       }
       case "file_cancel": {
         await this.enqueueFileOp(session, () => this.handleFileCancel(session, msg.transferId));
+        return;
+      }
+      case "fs_list": {
+        await this.handleFsList(session, msg);
+        return;
+      }
+      case "fs_download_start": {
+        this.handleFsDownloadStart(session, msg);
+        return;
+      }
+      case "fs_download_cancel": {
+        this.handleFsDownloadCancel(session, msg.transferId);
         return;
       }
       case "release_all": {
@@ -1073,6 +1253,12 @@ export class RemoteDesktopHostManager {
 
     this.unbindScreenListeners();
     this.stopClipboardPoller(session);
+    this.stopCursorPoller(session);
+    this.destroyPrivacyWindows(session);
+    for (const dl of session.activeDownloads.values()) {
+      dl.cancelled = true;
+    }
+    session.activeDownloads.clear();
 
     try {
       await session.fileOpChain;
@@ -1171,6 +1357,74 @@ export class RemoteDesktopHostManager {
       });
   }
 
+  private encodeClipboardImage(
+    img: RemoteDesktopNativeImageLike,
+  ): { mime: RemoteDesktopClipboardImageMime; data: string; hash: string } | null {
+    try {
+      if (!img || img.isEmpty()) return null;
+      const pngBuf = img.toPNG();
+      const pngB64 = pngBuf.toString("base64");
+      if (pngB64.length > 0 && pngB64.length <= REMOTE_DESKTOP_MAX_CLIPBOARD_IMAGE_B64) {
+        return {
+          mime: "image/png",
+          data: pngB64,
+          hash: createHash("sha256").update(pngBuf).digest("hex"),
+        };
+      }
+
+      const jpegBuf = img.toJPEG(82);
+      const jpegB64 = jpegBuf.toString("base64");
+      if (jpegB64.length > 0 && jpegB64.length <= REMOTE_DESKTOP_MAX_CLIPBOARD_IMAGE_B64) {
+        return {
+          mime: "image/jpeg",
+          data: jpegB64,
+          hash: createHash("sha256").update(jpegBuf).digest("hex"),
+        };
+      }
+
+      const size = img.getSize();
+      let targetWidth = Math.min(1280, Math.max(64, size?.width || 1280));
+      for (let attempt = 0; attempt < 5 && targetWidth >= 64; attempt++) {
+        const resized = img.resize({ width: targetWidth });
+        const resizedBuf = resized.toJPEG(72);
+        const resizedB64 = resizedBuf.toString("base64");
+        if (resizedB64.length > 0 && resizedB64.length <= REMOTE_DESKTOP_MAX_CLIPBOARD_IMAGE_B64) {
+          return {
+            mime: "image/jpeg",
+            data: resizedB64,
+            hash: createHash("sha256").update(resizedBuf).digest("hex"),
+          };
+        }
+        const nextWidth = Math.floor(targetWidth * 0.7);
+        if (nextWidth >= targetWidth) break;
+        targetWidth = nextWidth;
+      }
+    } catch (err) {
+      logDesktopDiagIfUnexpected("remote_desktop.clipboard_encode_image", err);
+    }
+    return null;
+  }
+
+  private async handleClipboardSetImage(
+    session: ActiveRemoteDesktopSession,
+    msg: Extract<RemoteDesktopInputMessage, { type: "clipboard_set_image" }>,
+  ): Promise<void> {
+    if (typeof this.clipboardApi.writeImage !== "function") return;
+    const buf = Buffer.from(msg.data, "base64");
+    if (buf.length === 0) return;
+    try {
+      const img = this.createNativeImageFromBufferFn(buf);
+      if (!img || img.isEmpty()) return;
+      const encoded = this.encodeClipboardImage(img);
+      session.clipboardEpoch += 1;
+      session.lastClipboardImageHash =
+        encoded?.hash ?? createHash("sha256").update(buf).digest("hex");
+      await Promise.resolve(this.clipboardApi.writeImage(img));
+    } catch (err) {
+      logDesktopDiagIfUnexpected("remote_desktop.clipboard_set_image", err);
+    }
+  }
+
   private startClipboardPoller(session: ActiveRemoteDesktopSession): void {
     if (session.closing || !session.clipboardSyncEnabled || session.clipboardPollTimer) return;
     let polling = false;
@@ -1182,9 +1436,9 @@ export class RemoteDesktopHostManager {
       if (polling) return;
       polling = true;
       const epoch = session.clipboardEpoch;
-      void Promise.resolve()
-        .then(() => this.clipboardApi.readText())
-        .then((raw) => {
+      void (async () => {
+        try {
+          const raw = await Promise.resolve(this.clipboardApi.readText());
           if (
             this.activeSession !== session ||
             session.closing ||
@@ -1197,14 +1451,37 @@ export class RemoteDesktopHostManager {
           if (text.length > 0 && text !== session.lastClipboardText) {
             session.lastClipboardText = text;
             this.sendHostChannelMessage(session, { type: "clipboard", text });
+            return;
           }
-        })
-        .catch((err) => {
+
+          if (typeof this.clipboardApi.readImage === "function") {
+            const img = await Promise.resolve(this.clipboardApi.readImage());
+            if (
+              this.activeSession !== session ||
+              session.closing ||
+              !session.clipboardSyncEnabled ||
+              epoch !== session.clipboardEpoch
+            ) {
+              return;
+            }
+            if (img && !img.isEmpty()) {
+              const encoded = this.encodeClipboardImage(img);
+              if (encoded && encoded.hash !== session.lastClipboardImageHash) {
+                session.lastClipboardImageHash = encoded.hash;
+                this.sendHostChannelMessage(session, {
+                  type: "clipboard_image",
+                  mime: encoded.mime,
+                  data: encoded.data,
+                });
+              }
+            }
+          }
+        } catch (err) {
           logDesktopDiagIfUnexpected("remote_desktop.clipboard_poll", err);
-        })
-        .finally(() => {
+        } finally {
           polling = false;
-        });
+        }
+      })();
     }, this.clipboardPollIntervalMs);
     timer.unref?.();
     session.clipboardPollTimer = timer;
@@ -1214,6 +1491,441 @@ export class RemoteDesktopHostManager {
     if (session.clipboardPollTimer) {
       clearInterval(session.clipboardPollTimer);
       session.clipboardPollTimer = null;
+    }
+  }
+
+  private startCursorPoller(session: ActiveRemoteDesktopSession): void {
+    if (session.closing || session.viewOnly || session.cursorPollTimer) return;
+    if (typeof session.inputInjector.requestCursorShape !== "function") return;
+    const timer = setInterval(() => {
+      if (this.activeSession !== session || session.closing || session.viewOnly) {
+        this.stopCursorPoller(session);
+        return;
+      }
+      try {
+        session.inputInjector.requestCursorShape?.();
+      } catch (err) {
+        logDesktopDiagIfUnexpected("remote_desktop.cursor_poll", err);
+      }
+    }, this.cursorPollIntervalMs);
+    timer.unref?.();
+    session.cursorPollTimer = timer;
+  }
+
+  private stopCursorPoller(session: ActiveRemoteDesktopSession): void {
+    if (session.cursorPollTimer) {
+      clearInterval(session.cursorPollTimer);
+      session.cursorPollTimer = null;
+    }
+  }
+
+  private destroyPrivacyWindows(session: ActiveRemoteDesktopSession): void {
+    session.privacyEpoch += 1;
+    session.privacyEnabled = false;
+    const wins = session.privacyWindows.splice(0, session.privacyWindows.length);
+    for (const win of wins) {
+      this.destroyWindowSafely(win);
+    }
+    const hud = session.hudWindow;
+    if (hud && !hud.isDestroyed() && typeof hud.setAlwaysOnTop === "function") {
+      try {
+        hud.setAlwaysOnTop(true, "floating");
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  private async handleSetPrivacyScreen(session: ActiveRemoteDesktopSession, enabled: boolean): Promise<void> {
+    if (this.activeSession !== session || session.closing) return;
+    const supported = this.platform === "darwin" || this.platform === "win32";
+
+    if (!enabled) {
+      this.destroyPrivacyWindows(session);
+      this.sendHostChannelMessage(session, {
+        type: "privacy_state",
+        enabled: false,
+        supported,
+      });
+      return;
+    }
+
+    if (!supported) {
+      this.destroyPrivacyWindows(session);
+      this.sendHostChannelMessage(session, {
+        type: "privacy_state",
+        enabled: false,
+        supported: false,
+        message: "当前系统暂不支持防窥黑屏（仅支持 macOS 与 Windows）",
+      });
+      return;
+    }
+
+    this.destroyPrivacyWindows(session);
+    const epoch = ++session.privacyEpoch;
+    session.privacyEnabled = true;
+
+    const displays = session.displays.length > 0 ? session.displays : [session.activeDisplay];
+    const created: BrowserWindow[] = [];
+
+    try {
+      for (const display of displays) {
+        if (this.activeSession !== session || session.closing || epoch !== session.privacyEpoch) {
+          for (const w of created) this.destroyWindowSafely(w);
+          return;
+        }
+        const win = this.createBrowserWindowFn({
+          x: display.x,
+          y: display.y,
+          width: display.width,
+          height: display.height,
+          frame: false,
+          backgroundColor: "#000000",
+          alwaysOnTop: true,
+          skipTaskbar: true,
+          focusable: false,
+          resizable: false,
+          movable: false,
+          minimizable: false,
+          maximizable: false,
+          fullscreenable: false,
+          hasShadow: false,
+          show: false,
+          webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+          },
+        });
+        created.push(win);
+        try {
+          if (typeof win.setContentProtection === "function") {
+            win.setContentProtection(true);
+          }
+          if (typeof win.setIgnoreMouseEvents === "function") {
+            win.setIgnoreMouseEvents(true);
+          }
+          if (typeof win.setAlwaysOnTop === "function") {
+            win.setAlwaysOnTop(true, "screen-saver");
+          }
+          win.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true });
+        } catch (err) {
+          logDesktopDiagIfUnexpected("remote_desktop.privacy_window_flags", err);
+        }
+
+        await win.loadFile(join(this.staticDir, "remote-privacy.html"));
+        if (this.activeSession !== session || session.closing || epoch !== session.privacyEpoch) {
+          for (const w of created) this.destroyWindowSafely(w);
+          return;
+        }
+
+        if (typeof win.showInactive === "function") {
+          win.showInactive();
+        } else {
+          win.show();
+        }
+      }
+
+      session.privacyWindows = created;
+
+      // Ensure local user can still see and click the Disconnect HUD above the privacy shield.
+      const hud = session.hudWindow;
+      if (hud && !hud.isDestroyed()) {
+        try {
+          hud.setAlwaysOnTop?.(true, "screen-saver");
+          if (typeof hud.moveTop === "function") {
+            hud.moveTop();
+          } else if (typeof hud.showInactive === "function") {
+            hud.showInactive();
+          }
+        } catch (err) {
+          logDesktopDiagIfUnexpected("remote_desktop.privacy_hud_raise", err);
+        }
+      }
+
+      this.sendHostChannelMessage(session, {
+        type: "privacy_state",
+        enabled: true,
+        supported: true,
+      });
+    } catch (err) {
+      for (const w of created) this.destroyWindowSafely(w);
+      session.privacyEnabled = false;
+      const errMsg = err instanceof Error ? err.message : String(err);
+      logDesktopDiagIfUnexpected("remote_desktop.privacy_enable", err);
+      this.sendHostChannelMessage(session, {
+        type: "privacy_state",
+        enabled: false,
+        supported: true,
+        message: `开启防窥黑屏失败：${errMsg}`,
+      });
+    }
+  }
+
+  private async resolveQuickRoots(): Promise<RemoteDesktopFsRoot[]> {
+    const candidates: RemoteDesktopFsRoot[] = [
+      { label: "主目录", path: resolvePath(this.homeDir) },
+      { label: "桌面", path: resolvePath(join(this.homeDir, "Desktop")) },
+      { label: "下载", path: resolvePath(join(this.homeDir, "Downloads")) },
+      { label: "文档", path: resolvePath(join(this.homeDir, "Documents")) },
+    ];
+    const seen = new Set<string>();
+    const roots: RemoteDesktopFsRoot[] = [];
+    for (const item of candidates) {
+      if (seen.has(item.path)) continue;
+      seen.add(item.path);
+      try {
+        const st = await stat(item.path);
+        if (st.isDirectory()) {
+          roots.push(item);
+        }
+      } catch {
+        /* root directory does not exist on this device */
+      }
+    }
+    return roots;
+  }
+
+  private resolveRemoteFsPath(rawPath?: string): string {
+    if (!rawPath || !rawPath.trim()) {
+      return resolvePath(this.homeDir);
+    }
+    const trimmed = rawPath.trim();
+    if (trimmed === "~") {
+      return resolvePath(this.homeDir);
+    }
+    if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
+      return resolvePath(join(this.homeDir, trimmed.slice(2)));
+    }
+    return resolvePath(trimmed);
+  }
+
+  private async handleFsList(
+    session: ActiveRemoteDesktopSession,
+    msg: Extract<RemoteDesktopInputMessage, { type: "fs_list" }>,
+  ): Promise<void> {
+    if (this.activeSession !== session || session.closing) return;
+    const resolvedDir = this.resolveRemoteFsPath(msg.path);
+    const parent = dirname(resolvedDir);
+    const parentPath = parent !== resolvedDir ? parent : undefined;
+    const roots = await this.resolveQuickRoots();
+
+    if (this.activeSession !== session || session.closing) return;
+
+    try {
+      const dirents = await readdir(resolvedDir, { withFileTypes: true });
+      if (this.activeSession !== session || session.closing) return;
+
+      // For very large directories, pre-order dirents (dirs first, then name) before statting.
+      const orderedDirents =
+        dirents.length > REMOTE_DESKTOP_MAX_FS_ENTRIES * 2
+          ? [...dirents]
+              .sort((a, b) => {
+                const aDir = a.isDirectory() ? 0 : 1;
+                const bDir = b.isDirectory() ? 0 : 1;
+                if (aDir !== bDir) return aDir - bDir;
+                return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+              })
+              .slice(0, REMOTE_DESKTOP_MAX_FS_ENTRIES + 100)
+          : dirents;
+
+      const entries: RemoteDesktopFsEntry[] = [];
+      const batchSize = 64;
+      for (let i = 0; i < orderedDirents.length; i += batchSize) {
+        if (this.activeSession !== session || session.closing) return;
+        const batch = orderedDirents.slice(i, i + batchSize);
+        const batchResults = await Promise.all(
+          batch.map(async (dirent): Promise<RemoteDesktopFsEntry | null> => {
+            const entryPath = join(resolvedDir, dirent.name);
+            try {
+              const st = await stat(entryPath);
+              const isDir = st.isDirectory();
+              return {
+                name: dirent.name,
+                path: entryPath,
+                isDir,
+                size: isDir ? 0 : st.size,
+                mtimeMs: Math.round(st.mtimeMs),
+              };
+            } catch {
+              return null;
+            }
+          }),
+        );
+        for (const item of batchResults) {
+          if (item) entries.push(item);
+        }
+      }
+
+      if (this.activeSession !== session || session.closing) return;
+
+      entries.sort((a, b) => {
+        if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+        return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+      });
+
+      this.sendHostChannelMessage(session, {
+        type: "fs_list_result",
+        reqId: msg.reqId,
+        path: resolvedDir,
+        ...(parentPath ? { parentPath } : {}),
+        roots,
+        entries: entries.slice(0, REMOTE_DESKTOP_MAX_FS_ENTRIES),
+      });
+    } catch (err) {
+      if (this.activeSession !== session || session.closing) return;
+      const errMsg = err instanceof Error ? err.message : String(err);
+      logDesktopDiagIfUnexpected("remote_desktop.fs_list", err, { path: resolvedDir });
+      this.sendHostChannelMessage(session, {
+        type: "fs_list_result",
+        reqId: msg.reqId,
+        path: resolvedDir,
+        ...(parentPath ? { parentPath } : {}),
+        roots,
+        entries: [],
+        error: `读取目录失败：${errMsg}`,
+      });
+    }
+  }
+
+  private handleFsDownloadStart(
+    session: ActiveRemoteDesktopSession,
+    msg: Extract<RemoteDesktopInputMessage, { type: "fs_download_start" }>,
+  ): void {
+    if (this.activeSession !== session || session.closing) return;
+    const resolvedPath = this.resolveRemoteFsPath(msg.path);
+    const fileName = basename(resolvedPath) || "download.bin";
+
+    if (session.activeDownloads.has(msg.transferId)) {
+      this.sendHostChannelMessage(session, {
+        type: "fs_download_meta",
+        transferId: msg.transferId,
+        name: fileName,
+        size: 0,
+        error: "下载任务已存在",
+      });
+      return;
+    }
+
+    if (session.activeDownloads.size >= MAX_CONCURRENT_FS_DOWNLOADS) {
+      this.sendHostChannelMessage(session, {
+        type: "fs_download_meta",
+        transferId: msg.transferId,
+        name: fileName,
+        size: 0,
+        error: `同时最多下载 ${MAX_CONCURRENT_FS_DOWNLOADS} 个文件，请稍后重试`,
+      });
+      return;
+    }
+
+    const dlState = { cancelled: false };
+    session.activeDownloads.set(msg.transferId, dlState);
+    void this.streamFsDownload(session, msg.transferId, resolvedPath, fileName, dlState);
+  }
+
+  private async streamFsDownload(
+    session: ActiveRemoteDesktopSession,
+    transferId: string,
+    resolvedPath: string,
+    fileName: string,
+    dlState: { cancelled: boolean },
+  ): Promise<void> {
+    let fd: FileHandle | null = null;
+    try {
+      const st = await stat(resolvedPath);
+      if (dlState.cancelled || session.closing || this.activeSession !== session) return;
+
+      if (!st.isFile()) {
+        this.sendHostChannelMessage(session, {
+          type: "fs_download_meta",
+          transferId,
+          name: fileName,
+          size: 0,
+          error: "仅支持下载普通文件",
+        });
+        return;
+      }
+
+      if (st.size > REMOTE_DESKTOP_MAX_FILE_BYTES) {
+        this.sendHostChannelMessage(session, {
+          type: "fs_download_meta",
+          transferId,
+          name: fileName,
+          size: st.size,
+          error: "文件大小超出限制（最大 50 MB）",
+        });
+        return;
+      }
+
+      const mime = guessMimeFromName(fileName);
+      fd = await open(resolvedPath, "r");
+      if (dlState.cancelled || session.closing || this.activeSession !== session) return;
+
+      this.sendHostChannelMessage(session, {
+        type: "fs_download_meta",
+        transferId,
+        name: fileName,
+        size: st.size,
+        mime,
+      });
+
+      const chunkBuf = Buffer.allocUnsafe(REMOTE_DESKTOP_FILE_CHUNK_BYTES);
+      let index = 0;
+      let totalBytes = 0;
+
+      while (true) {
+        if (dlState.cancelled || session.closing || this.activeSession !== session) {
+          return;
+        }
+        const { bytesRead } = await fd.read(chunkBuf, 0, REMOTE_DESKTOP_FILE_CHUNK_BYTES, null);
+        if (bytesRead <= 0) break;
+        if (dlState.cancelled || session.closing || this.activeSession !== session) {
+          return;
+        }
+        this.sendHostChannelMessage(session, {
+          type: "fs_download_chunk",
+          transferId,
+          index,
+          data: chunkBuf.subarray(0, bytesRead).toString("base64"),
+        });
+        index += 1;
+        totalBytes += bytesRead;
+        await new Promise<void>((r) => setTimeout(r, FS_DOWNLOAD_CHUNK_YIELD_MS));
+      }
+
+      if (dlState.cancelled || session.closing || this.activeSession !== session) {
+        return;
+      }
+      this.sendHostChannelMessage(session, {
+        type: "fs_download_end",
+        transferId,
+        totalBytes,
+      });
+    } catch (err) {
+      if (!dlState.cancelled && !session.closing && this.activeSession === session) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        logDesktopDiagIfUnexpected("remote_desktop.fs_download", err, { transferId, path: resolvedPath });
+        this.sendHostChannelMessage(session, {
+          type: "fs_download_meta",
+          transferId,
+          name: fileName,
+          size: 0,
+          error: `读取文件失败：${errMsg}`,
+        });
+      }
+    } finally {
+      if (fd) {
+        await fd.close().catch(() => {
+          /* ignore */
+        });
+      }
+      session.activeDownloads.delete(transferId);
+    }
+  }
+
+  private handleFsDownloadCancel(session: ActiveRemoteDesktopSession, transferId: string): void {
+    const dl = session.activeDownloads.get(transferId);
+    if (dl) {
+      dl.cancelled = true;
     }
   }
 
@@ -1309,8 +2021,23 @@ export class RemoteDesktopHostManager {
     let fd: FileHandle | null = null;
     let tempPath = "";
     try {
-      await mkdir(this.downloadsDir, { recursive: true });
-      const finalPath = await this.pickUniqueFinalPath(session, this.downloadsDir, safeName);
+      let destDir = this.downloadsDir;
+      if (msg.targetDir) {
+        const candidateDir = this.resolveRemoteFsPath(msg.targetDir);
+        try {
+          const st = await stat(candidateDir);
+          if (st.isDirectory()) {
+            await access(candidateDir, fsConstants.W_OK);
+            destDir = candidateDir;
+          }
+        } catch {
+          // Non-existent or non-writable targetDir falls back safely to default downloadsDir.
+        }
+      }
+      if (destDir === this.downloadsDir) {
+        await mkdir(this.downloadsDir, { recursive: true });
+      }
+      const finalPath = await this.pickUniqueFinalPath(session, destDir, safeName);
       tempPath = `${finalPath}.${msg.transferId}.part`;
       fd = await open(tempPath, "w");
 
@@ -1793,6 +2520,11 @@ export class RemoteDesktopHostManager {
     const state = readString(rec, "state");
     if (!state) return;
     const detail = typeof rec.detail === "string" ? rec.detail : undefined;
+    if (state === "connected" || state === "completed") {
+      this.startCursorPoller(session);
+    } else if (state === "disconnected" || state === "failed" || state === "closed") {
+      this.stopCursorPoller(session);
+    }
     this.pushHudState(session, state);
     void this.emitToDaemon({
       type: "rd_state",
@@ -1874,6 +2606,10 @@ export class RemoteDesktopHostManager {
         displays: refreshed.displays,
         activeDisplayId: session.activeDisplay.id,
       });
+    }
+
+    if (session.privacyEnabled) {
+      await this.handleSetPrivacyScreen(session, true);
     }
 
     await this.emitToDaemon({

@@ -55,6 +55,53 @@
     };
   }
 
+  function createSilentAudioTrack() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (typeof AudioCtx !== "function") return null;
+      const ctx = new AudioCtx();
+      if (!ctx || typeof ctx.createMediaStreamDestination !== "function") {
+        try {
+          if (ctx && typeof ctx.close === "function") void ctx.close();
+        } catch (_) {}
+        return null;
+      }
+      const dest = ctx.createMediaStreamDestination();
+      const track =
+        dest && dest.stream && typeof dest.stream.getAudioTracks === "function"
+          ? dest.stream.getAudioTracks()[0] || null
+          : null;
+      if (!track) {
+        try {
+          if (typeof ctx.close === "function") void ctx.close();
+        } catch (_) {}
+        return null;
+      }
+      track.enabled = false;
+      return { track, ctx };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function findAudioSenderFromTransceivers(pc) {
+    if (!pc || typeof pc.getTransceivers !== "function") return null;
+    try {
+      const transceiver = pc.getTransceivers().find((t) => {
+        if (!t || !t.sender) return false;
+        const kind =
+          (t.receiver && t.receiver.track && t.receiver.track.kind) ||
+          (t.sender && t.sender.track && t.sender.track.kind) ||
+          t.kind ||
+          "";
+        return kind === "audio";
+      });
+      return transceiver && transceiver.sender ? transceiver.sender : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   function stopTracks(stream) {
     if (!stream) return;
     try {
@@ -103,11 +150,31 @@
     }
     stopTracks(session.stream);
     session.stream = null;
+    if (session.audioTrack) {
+      try {
+        session.audioTrack.stop();
+      } catch (_) {}
+      session.audioTrack = null;
+    }
     if (session.extraAudioTrack) {
       try {
         session.extraAudioTrack.stop();
       } catch (_) {}
       session.extraAudioTrack = null;
+    }
+    if (session.silentAudioTrack) {
+      try {
+        session.silentAudioTrack.stop();
+      } catch (_) {}
+      session.silentAudioTrack = null;
+    }
+    if (session.silentAudioContext) {
+      try {
+        if (typeof session.silentAudioContext.close === "function") {
+          void session.silentAudioContext.close();
+        }
+      } catch (_) {}
+      session.silentAudioContext = null;
     }
     if (opts && opts.notifyEnded) {
       bridge.sendEnded(session.sessionId, opts.reason || "closed");
@@ -423,14 +490,23 @@
       }
       if (session.audioSender && typeof session.audioSender.replaceTrack === "function") {
         try {
-          await session.audioSender.replaceTrack(null);
+          if (session.silentAudioTrack && session.silentAudioTrack.readyState !== "ended") {
+            session.silentAudioTrack.enabled = false;
+            await session.audioSender.replaceTrack(session.silentAudioTrack);
+          } else {
+            await session.audioSender.replaceTrack(null);
+          }
         } catch (_) {}
       }
       if (session.audioTrack) {
-        try {
-          session.audioTrack.stop();
-        } catch (_) {}
+        const prevAudio = session.audioTrack;
         session.audioTrack = null;
+        if (session.extraAudioTrack === prevAudio) {
+          session.extraAudioTrack = null;
+        }
+        try {
+          prevAudio.stop();
+        } catch (_) {}
       }
       session.audioEnabled = false;
       return;
@@ -440,6 +516,10 @@
       session.audioTrack.enabled = true;
       session.audioEnabled = true;
       return;
+    }
+
+    if (!session.audioSender && session.pc) {
+      session.audioSender = findAudioSenderFromTransceivers(session.pc);
     }
 
     if (!session.audioSender) {
@@ -790,6 +870,8 @@
       videoTrack: null,
       audioTrack: null,
       extraAudioTrack: null,
+      silentAudioTrack: null,
+      silentAudioContext: null,
       videoSender: null,
       audioSender: null,
       controlChannel: null,
@@ -909,6 +991,28 @@
       session.videoSender = pc.addTrack(session.videoTrack, session.stream);
       if (session.audioTrack) {
         session.audioSender = pc.addTrack(session.audioTrack, session.stream);
+      } else {
+        const silent = createSilentAudioTrack();
+        if (silent && silent.track) {
+          silent.track.enabled = false;
+          session.silentAudioTrack = silent.track;
+          session.silentAudioContext = silent.ctx;
+          try {
+            session.audioSender = pc.addTrack(silent.track, session.stream);
+          } catch (_) {
+            try {
+              silent.track.stop();
+            } catch (_) {}
+            try {
+              if (silent.ctx && typeof silent.ctx.close === "function") void silent.ctx.close();
+            } catch (_) {}
+            session.silentAudioTrack = null;
+            session.silentAudioContext = null;
+          }
+        }
+        if (!session.audioSender) {
+          session.audioSender = findAudioSenderFromTransceivers(pc);
+        }
       }
 
       prioritizeH264Codec(pc, session.videoSender);

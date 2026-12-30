@@ -117,29 +117,48 @@ describe("mobile native Remote Desktop shell (orientation plugin, immersion brid
   it("withRemoteDesktopOrientation idempotently patches iOS Info.plist, AppDelegate.swift, and Android MainApplication/Kotlin modules", () => {
     const plugin = require("../plugins/withRemoteDesktopOrientation.js") as OrientationPluginModule;
 
-    // 1) Info.plist adds portrait + landscape left/right without duplicating existing entries
+    // 1) Info.plist adds iPhone orientations AND all 4 iPad orientations without duplicating existing entries
+    const expectedIosOrientations = [
+      "UIInterfaceOrientationPortrait",
+      "UIInterfaceOrientationLandscapeLeft",
+      "UIInterfaceOrientationLandscapeRight",
+    ];
+    const expectedIpadOrientations = [
+      "UIInterfaceOrientationPortrait",
+      "UIInterfaceOrientationPortraitUpsideDown",
+      "UIInterfaceOrientationLandscapeLeft",
+      "UIInterfaceOrientationLandscapeRight",
+    ];
+
     const plistFromPortrait = plugin.modifyInfoPlist({
       UISupportedInterfaceOrientations: ["UIInterfaceOrientationPortrait"],
     });
-    expect(plistFromPortrait.UISupportedInterfaceOrientations).toEqual([
-      "UIInterfaceOrientationPortrait",
-      "UIInterfaceOrientationLandscapeLeft",
-      "UIInterfaceOrientationLandscapeRight",
-    ]);
+    expect(plistFromPortrait.UISupportedInterfaceOrientations).toEqual(expectedIosOrientations);
+    expect(plistFromPortrait["UISupportedInterfaceOrientations~ipad"]).toEqual(expectedIpadOrientations);
+
     // Idempotent when called repeatedly
     const plistSecondPass = plugin.modifyInfoPlist(plistFromPortrait);
-    expect(plistSecondPass.UISupportedInterfaceOrientations).toEqual([
-      "UIInterfaceOrientationPortrait",
+    expect(plistSecondPass.UISupportedInterfaceOrientations).toEqual(expectedIosOrientations);
+    expect(plistSecondPass["UISupportedInterfaceOrientations~ipad"]).toEqual(expectedIpadOrientations);
+
+    // Preserves partial existing UISupportedInterfaceOrientations~ipad entries without duplicating
+    const plistFromPartialIpad = plugin.modifyInfoPlist({
+      "UISupportedInterfaceOrientations~ipad": [
+        "UIInterfaceOrientationLandscapeLeft",
+        "UIInterfaceOrientationPortrait",
+      ],
+    });
+    expect(plistFromPartialIpad["UISupportedInterfaceOrientations~ipad"]).toEqual([
       "UIInterfaceOrientationLandscapeLeft",
+      "UIInterfaceOrientationPortrait",
+      "UIInterfaceOrientationPortraitUpsideDown",
       "UIInterfaceOrientationLandscapeRight",
     ]);
-    // Handles missing UISupportedInterfaceOrientations cleanly
+
+    // Handles missing orientation keys cleanly
     const plistFromEmpty = plugin.modifyInfoPlist({});
-    expect(plistFromEmpty.UISupportedInterfaceOrientations).toEqual([
-      "UIInterfaceOrientationPortrait",
-      "UIInterfaceOrientationLandscapeLeft",
-      "UIInterfaceOrientationLandscapeRight",
-    ]);
+    expect(plistFromEmpty.UISupportedInterfaceOrientations).toEqual(expectedIosOrientations);
+    expect(plistFromEmpty["UISupportedInterfaceOrientations~ipad"]).toEqual(expectedIpadOrientations);
 
     // 2) AppDelegate.swift injection: installs MementoOrientationController + supportedInterfaceOrientationsFor inside AppDelegate (before ReactNativeDelegate)
     const sampleAppDelegate = [
@@ -164,9 +183,23 @@ describe("mobile native Remote Desktop shell (orientation plugin, immersion brid
     expect(patchedAppDelegate).toContain('private static let defaultsKey = "memento_orientation_mode"');
     expect(patchedAppDelegate).toContain('private var currentMode: String = "portrait"');
     expect(patchedAppDelegate).toContain("UserDefaults.didChangeNotification");
+    // iPad allows all 4 orientations for portrait/auto/default and .landscape for landscape
+    expect(patchedAppDelegate).toContain("if UIDevice.current.userInterfaceIdiom == .pad {");
+    expect(patchedAppDelegate).toContain('case "portrait", "auto":\n        return .all');
+    expect(patchedAppDelegate).toContain("return .all");
+    // iPhone preserves portrait default, landscape override, and allButUpsideDown auto
     expect(patchedAppDelegate).toContain("return .portrait");
     expect(patchedAppDelegate).toContain("return .landscape");
     expect(patchedAppDelegate).toContain("return .allButUpsideDown");
+    // iPad branch appears inside maskForMode before the iPhone fallback switch
+    expect(patchedAppDelegate.indexOf("UIDevice.current.userInterfaceIdiom == .pad")).toBeLessThan(
+      patchedAppDelegate.indexOf("return .allButUpsideDown"),
+    );
+    expect(patchedAppDelegate.indexOf("return .all")).toBeLessThan(
+      patchedAppDelegate.indexOf("return .portrait"),
+    );
+    // Pre-iOS 16 fallback never forces an iPad back to portrait
+    expect(patchedAppDelegate).toContain('else if mode == "portrait" && !isPad');
     expect(patchedAppDelegate).toContain("windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: mask))");
     expect(patchedAppDelegate).toContain("setNeedsUpdateOfSupportedInterfaceOrientations()");
     expect(patchedAppDelegate).toContain("UIViewController.attemptRotationToDeviceOrientation()");

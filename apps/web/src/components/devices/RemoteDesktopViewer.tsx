@@ -16,9 +16,14 @@ import {
 import Link from "next/link";
 import {
   REMOTE_DESKTOP_MAX_FILE_BYTES,
+  type RemoteDesktopClipboardImageMime,
+  type RemoteDesktopCursorShape,
   type RemoteDesktopDeviceStatus,
   type RemoteDesktopDisplayInfo,
+  type RemoteDesktopFsEntry,
+  type RemoteDesktopFsRoot,
   type RemoteDesktopInputMessage,
+  type RemoteDesktopModifiers,
   type RemoteDesktopMouseButton,
   type RemoteDesktopPermissions,
   type RemoteDesktopQuality,
@@ -33,6 +38,7 @@ import { getRemoteDesktopDeviceStatus } from "@/lib/api/remote-desktop";
 import {
   RemoteDesktopClient,
   applyTrackpadAcceleration,
+  base64ToUint8Array,
   computeAutoFollowPan,
   mapPointerToVideoNormalizedRotated,
   mapVideoNormalizedToElementPercent,
@@ -40,8 +46,12 @@ import {
   rotateTrackpadDelta,
   type RemoteDesktopClientOptions,
   type RemoteDesktopConnectionState,
+  type RemoteDesktopDownloadHandle,
+  type RemoteDesktopDownloadProgress,
   type RemoteDesktopFileProgress,
   type RemoteDesktopFileTransferHandle,
+  type RemoteDesktopFsListResult,
+  type RemoteDesktopSendFileOptions,
   type RemoteDesktopTelemetry,
 } from "@/lib/remote-desktop/client";
 
@@ -54,6 +64,7 @@ export interface RemoteDesktopClientLike {
   setAudio: (enabled: boolean) => boolean;
   setViewOnly: (viewOnly: boolean) => void;
   syncClipboardToHost: (text?: string) => Promise<boolean>;
+  syncClipboardImageToHost?: (blob: Blob) => Promise<boolean>;
   pullClipboardFromHost: () => boolean;
   wakeDisplay: () => boolean;
   sendShortcut: (keys: string[]) => boolean;
@@ -61,12 +72,20 @@ export interface RemoteDesktopClientLike {
   releaseAllKeys: () => boolean;
   lockScreen?: () => boolean;
   setAutoLock?: (enabled: boolean) => boolean;
+  setPrivacyScreen?: (enabled: boolean) => boolean;
   setClipboardSync?: (enabled: boolean) => boolean;
   requestKeyframe?: () => boolean;
   sendFile?: (
     file: File,
-    onProgress?: (progress: RemoteDesktopFileProgress) => void,
+    onProgressOrOpts?:
+      | ((progress: RemoteDesktopFileProgress) => void)
+      | RemoteDesktopSendFileOptions,
   ) => RemoteDesktopFileTransferHandle;
+  listRemoteDirectory?: (path?: string) => Promise<RemoteDesktopFsListResult>;
+  downloadRemoteFile?: (
+    remotePath: string,
+    onProgress?: (progress: RemoteDesktopDownloadProgress) => void,
+  ) => RemoteDesktopDownloadHandle;
 }
 
 export interface RemoteDesktopViewerProps {
@@ -137,10 +156,15 @@ interface ViewerCopy {
   pushClipboard: string;
   pullClipboard: string;
   clipboardPushed: string;
+  clipboardImagePushed: string;
   clipboardPushFailed: string;
   clipboardPulled: string;
+  clipboardImagePulled: string;
   clipboardPulledEmpty: string;
   copyPulled: string;
+  copyPulledImage: string;
+  clipboardImageCopyFailed: string;
+  clipboardImagePreviewAlt: string;
   shortcuts: string;
   swapCmdCtrl: string;
   swapCmdCtrlEnabled: string;
@@ -154,7 +178,29 @@ interface ViewerCopy {
   autoLockOnDisconnect: string;
   autoLockEnabled: string;
   autoLockDisabled: string;
+  privacyScreen: string;
+  privacyScreenEnabled: string;
+  privacyScreenDisabled: string;
+  privacyScreenUnsupported: string;
+  privacyScreenActiveBadge: string;
   sendFile: string;
+  remoteFiles: string;
+  fsParentDir: string;
+  fsRefresh: string;
+  fsUploadHere: string;
+  fsSearchPlaceholder: string;
+  fsDownload: string;
+  fsLoading: string;
+  fsEmpty: string;
+  fsNoMatches: string;
+  fsUnsupported: string;
+  fsDownloadDone: string;
+  fsDownloadFailed: string;
+  fsRootHome: string;
+  fsRootDesktop: string;
+  fsRootDownloads: string;
+  fsRootDocuments: string;
+  close: string;
   dropFileTitle: string;
   dropFileHint: string;
   fileTooLarge: string;
@@ -257,10 +303,15 @@ const ZH_COPY: ViewerCopy = {
   pushClipboard: "推送本机剪贴板到远端",
   pullClipboard: "拉取远端剪贴板",
   clipboardPushed: "已推送剪贴板到远端",
+  clipboardImagePushed: "已推送剪贴板图片到远端",
   clipboardPushFailed: "无法读取本机剪贴板（请确认浏览器权限）",
   clipboardPulled: "已同步远端剪贴板内容",
+  clipboardImagePulled: "已同步远端剪贴板图片",
   clipboardPulledEmpty: "远端剪贴板为空",
   copyPulled: "复制到本机",
+  copyPulledImage: "复制图片到本机",
+  clipboardImageCopyFailed: "当前浏览器暂不支持写入图片剪贴板",
+  clipboardImagePreviewAlt: "远端剪贴板图片预览",
   shortcuts: "快捷键",
   swapCmdCtrl: "跨系统 Cmd/Ctrl 互换",
   swapCmdCtrlEnabled: "已开启跨系统 Cmd/Ctrl 互换",
@@ -274,7 +325,29 @@ const ZH_COPY: ViewerCopy = {
   autoLockOnDisconnect: "断开时自动锁屏",
   autoLockEnabled: "已开启断开时自动锁屏",
   autoLockDisabled: "已关闭断开时自动锁屏",
+  privacyScreen: "隐私黑屏",
+  privacyScreenEnabled: "已开启远端隐私黑屏",
+  privacyScreenDisabled: "已关闭远端隐私黑屏",
+  privacyScreenUnsupported: "当前远端设备暂不支持隐私黑屏",
+  privacyScreenActiveBadge: "隐私黑屏中",
   sendFile: "发送文件",
+  remoteFiles: "远端文件",
+  fsParentDir: "上一级",
+  fsRefresh: "刷新目录",
+  fsUploadHere: "上传到此目录",
+  fsSearchPlaceholder: "搜索当前目录文件...",
+  fsDownload: "下载",
+  fsLoading: "正在读取远端目录...",
+  fsEmpty: "当前目录为空",
+  fsNoMatches: "没有匹配的文件或文件夹",
+  fsUnsupported: "当前远端客户端暂不支持远程文件浏览",
+  fsDownloadDone: "文件下载完成",
+  fsDownloadFailed: "文件下载失败",
+  fsRootHome: "主目录",
+  fsRootDesktop: "桌面",
+  fsRootDownloads: "下载",
+  fsRootDocuments: "文档",
+  close: "关闭",
   dropFileTitle: "松开上传文件至远端电脑",
   dropFileHint: "支持最大 50 MB，自动保存到远端下载目录",
   fileTooLarge: "文件超过 50 MB 上限",
@@ -377,10 +450,15 @@ const EN_COPY: ViewerCopy = {
   pushClipboard: "Push local clipboard to host",
   pullClipboard: "Pull clipboard from host",
   clipboardPushed: "Local clipboard sent to host",
+  clipboardImagePushed: "Clipboard image sent to host",
   clipboardPushFailed: "Unable to read local clipboard (check browser permissions)",
   clipboardPulled: "Remote clipboard synced",
+  clipboardImagePulled: "Remote clipboard image synced",
   clipboardPulledEmpty: "Remote clipboard is empty",
   copyPulled: "Copy locally",
+  copyPulledImage: "Copy image locally",
+  clipboardImageCopyFailed: "Browser does not allow writing image to clipboard",
+  clipboardImagePreviewAlt: "Remote clipboard image preview",
   shortcuts: "Shortcuts",
   swapCmdCtrl: "Smart Cmd/Ctrl Swap",
   swapCmdCtrlEnabled: "Cross-OS Cmd/Ctrl swap enabled",
@@ -394,7 +472,29 @@ const EN_COPY: ViewerCopy = {
   autoLockOnDisconnect: "Auto-lock on Disconnect",
   autoLockEnabled: "Auto-lock on disconnect enabled",
   autoLockDisabled: "Auto-lock on disconnect disabled",
+  privacyScreen: "Privacy Screen",
+  privacyScreenEnabled: "Remote privacy screen enabled",
+  privacyScreenDisabled: "Remote privacy screen disabled",
+  privacyScreenUnsupported: "Privacy screen is not supported on this host",
+  privacyScreenActiveBadge: "Privacy Screen On",
   sendFile: "Send File",
+  remoteFiles: "Remote Files",
+  fsParentDir: "Up",
+  fsRefresh: "Refresh",
+  fsUploadHere: "Upload Here",
+  fsSearchPlaceholder: "Filter files in this folder...",
+  fsDownload: "Download",
+  fsLoading: "Loading remote directory...",
+  fsEmpty: "This folder is empty",
+  fsNoMatches: "No matching files or folders",
+  fsUnsupported: "Remote file browsing is unavailable on this host",
+  fsDownloadDone: "Download complete",
+  fsDownloadFailed: "Download failed",
+  fsRootHome: "Home",
+  fsRootDesktop: "Desktop",
+  fsRootDownloads: "Downloads",
+  fsRootDocuments: "Documents",
+  close: "Close",
   dropFileTitle: "Drop file to send to remote computer",
   dropFileHint: "Up to 50 MB, saved to remote Downloads folder",
   fileTooLarge: "File exceeds 50 MB limit",
@@ -475,8 +575,66 @@ interface LatchedModifiers {
 
 const EMPTY_LATCH: LatchedModifiers = { ctrl: false, meta: false, alt: false, shift: false };
 
-interface ActiveFileUiState extends RemoteDesktopFileProgress {
+interface ActiveFileUiState {
+  transferId: string;
+  direction: "upload" | "download";
+  name: string;
+  transferredBytes: number;
+  totalBytes: number;
+  status: "active" | "done" | "error";
+  savedPath?: string;
+  error?: string;
   cancel: () => void;
+}
+
+interface PulledClipboardImageState {
+  mime: RemoteDesktopClipboardImageMime;
+  dataUrl: string;
+  b64: string;
+}
+
+function computeBytesDigest(bytes: Uint8Array, mime: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i]!;
+    h1 = Math.imul(h1 ^ b, 0x01000193);
+    h2 = Math.imul(h2 ^ b, 0x85ebca6b);
+  }
+  return `${mime}:${bytes.length}:${(h1 >>> 0).toString(16)}:${(h2 >>> 0).toString(16)}`;
+}
+
+async function computeBlobDigest(blob: Blob, mime: string): Promise<string | null> {
+  try {
+    if (typeof blob.arrayBuffer === "function") {
+      const buf = await blob.arrayBuffer();
+      return computeBytesDigest(new Uint8Array(buf), mime);
+    }
+    return `${mime}:${blob.size}`;
+  } catch {
+    return null;
+  }
+}
+
+function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${Math.floor(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function formatFsRootLabel(label: string, copy: ViewerCopy): string {
+  const normalized = label.trim().toLowerCase();
+  if (normalized === "home" || normalized === "主目录") return copy.fsRootHome;
+  if (normalized === "desktop" || normalized === "桌面") return copy.fsRootDesktop;
+  if (normalized === "downloads" || normalized === "download" || normalized === "下载") {
+    return copy.fsRootDownloads;
+  }
+  if (normalized === "documents" || normalized === "document" || normalized === "文档") {
+    return copy.fsRootDocuments;
+  }
+  return label;
 }
 
 function isMacPlatform(platform?: string, deviceName?: string): boolean {
@@ -606,7 +764,18 @@ export function RemoteDesktopViewer({
 
   const [clipboardSyncEnabled, setClipboardSyncEnabled] = useState<boolean>(!initialViewOnly);
   const [autoLockEnabled, setAutoLockEnabled] = useState(false);
+  const [privacyScreenEnabled, setPrivacyScreenEnabled] = useState(false);
+  const [remoteCursorShape, setRemoteCursorShape] = useState<RemoteDesktopCursorShape>("default");
   const [swapCmdCtrlOverride, setSwapCmdCtrlOverride] = useState<boolean | null>(null);
+
+  const [fsBrowserOpen, setFsBrowserOpen] = useState(false);
+  const [fsLoading, setFsLoading] = useState(false);
+  const [fsError, setFsError] = useState<string | null>(null);
+  const [fsCurrentPath, setFsCurrentPath] = useState("");
+  const [fsParentPath, setFsParentPath] = useState<string | undefined>(undefined);
+  const [fsRoots, setFsRoots] = useState<RemoteDesktopFsRoot[]>([]);
+  const [fsEntries, setFsEntries] = useState<RemoteDesktopFsEntry[]>([]);
+  const [fsSearch, setFsSearch] = useState("");
 
   const [touchBarEnabled, setTouchBarEnabled] = useState<boolean>(() =>
     initialTouchMode !== undefined ? initialTouchMode : detectTouchDevice(),
@@ -629,6 +798,7 @@ export function RemoteDesktopViewer({
   const [imeComposing, setImeComposing] = useState(false);
 
   const [pulledClipboard, setPulledClipboard] = useState<string | null>(null);
+  const [pulledClipboardImage, setPulledClipboardImage] = useState<PulledClipboardImageState | null>(null);
   const [toast, setToast] = useState<{ level: "info" | "warn" | "error"; text: string } | null>(null);
   const [isFileDragActive, setIsFileDragActive] = useState(false);
   const [fileTransfer, setFileTransfer] = useState<ActiveFileUiState | null>(null);
@@ -648,6 +818,16 @@ export function RemoteDesktopViewer({
   const panOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const dragDepthRef = useRef(0);
   const lastSyncedClipboardRef = useRef<string | null>(null);
+  const lastSyncedClipboardImageRef = useRef<string | null>(null);
+  const prePasteInFlightRef = useRef(false);
+  const pendingPasteCodeRef = useRef<string | null>(null);
+  const pendingPasteKeyUpRef = useRef<{
+    code: string;
+    key: string;
+    modifiers?: RemoteDesktopModifiers;
+  } | null>(null);
+  const uploadTargetDirRef = useRef<string | undefined>(undefined);
+  const fsListReqSeqRef = useRef(0);
 
   const touchGestureRef = useRef<{
     mode: "none" | "single" | "pinch";
@@ -835,6 +1015,13 @@ export function RemoteDesktopViewer({
       setIsTrackpadDragging(false);
       setIsFileDragActive(false);
       setFileTransfer(null);
+      setPrivacyScreenEnabled(false);
+      setRemoteCursorShape("default");
+      setFsBrowserOpen(false);
+      setFsError(null);
+      prePasteInFlightRef.current = false;
+      pendingPasteCodeRef.current = null;
+      pendingPasteKeyUpRef.current = null;
       updateZoomPan(1, { x: 0, y: 0 });
     },
     [attachStreamToVideo, updateZoomPan],
@@ -857,6 +1044,9 @@ export function RemoteDesktopViewer({
       setConnectionState("connecting");
       setActivePopover(null);
       setToolbarCollapsed(false);
+      setPrivacyScreenEnabled(false);
+      setRemoteCursorShape("default");
+      setFsBrowserOpen(false);
 
       const options: RemoteDesktopClientOptions = {
         deviceId,
@@ -900,11 +1090,48 @@ export function RemoteDesktopViewer({
               showToast("info", copy.clipboardPulled);
             }
           },
+          onClipboardImage: (mime, data) => {
+            const dataUrl = `data:${mime};base64,${data}`;
+            setPulledClipboardImage({ mime, dataUrl, b64: data });
+            try {
+              const bytes = base64ToUint8Array(data);
+              lastSyncedClipboardImageRef.current = computeBytesDigest(bytes, mime);
+              if (
+                typeof navigator !== "undefined" &&
+                typeof navigator.clipboard?.write === "function" &&
+                typeof ClipboardItem !== "undefined"
+              ) {
+                const blob = new Blob([bytes], { type: mime });
+                void navigator.clipboard
+                  .write([new ClipboardItem({ [mime]: blob })])
+                  .catch(() => {
+                    // Browser may require explicit gesture for clipboard image write
+                  });
+              }
+            } catch {
+              // Ignore decode/clipboard errors while preserving preview
+            }
+            showToast("info", copy.clipboardImagePulled);
+          },
+          onPrivacyState: (state) => {
+            setPrivacyScreenEnabled(state.enabled);
+            if (state.message) {
+              showToast(state.supported ? "info" : "warn", state.message);
+            } else if (!state.supported) {
+              showToast("warn", copy.privacyScreenUnsupported);
+            }
+          },
+          onCursorShape: (shape) => {
+            setRemoteCursorShape(shape);
+          },
           onNotice: (level, message) => {
             showToast(level, message);
           },
           onEnded: (reason) => {
             setConnectionDetail(reason || copy.endedByHost);
+            setPrivacyScreenEnabled(false);
+            setRemoteCursorShape("default");
+            setFsBrowserOpen(false);
             attachStreamToVideo(null);
           },
         },
@@ -941,9 +1168,11 @@ export function RemoteDesktopViewer({
       autoLockEnabled,
       clientFactory,
       clipboardSyncEnabled,
+      copy.clipboardImagePulled,
       copy.clipboardPulled,
       copy.clipboardPulledEmpty,
       copy.endedByHost,
+      copy.privacyScreenUnsupported,
       deviceId,
       quality,
       showToast,
@@ -1047,27 +1276,84 @@ export function RemoteDesktopViewer({
     clientRef.current?.setClipboardSync?.(enabled);
   }, [clipboardSyncEnabled, connectionState, viewOnly]);
 
+  // Read & push local clipboard (images via clipboard.read() first, else text via clipboard.readText())
+  const readAndPushLocalClipboard = useCallback(async (): Promise<boolean> => {
+    if (viewOnly || !clipboardSyncEnabled || connectionState !== "connected") return false;
+    const client = clientRef.current;
+    if (!client) return false;
+    if (typeof navigator === "undefined" || !navigator.clipboard) return false;
+
+    if (
+      typeof navigator.clipboard.read === "function" &&
+      typeof client.syncClipboardImageToHost === "function"
+    ) {
+      try {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          const imageMime = item.types?.find(
+            (t) => t === "image/png" || t === "image/jpeg" || t === "image/webp",
+          );
+          if (imageMime) {
+            const blob = await item.getType(imageMime);
+            if (blob && blob.size > 0) {
+              const digest = await computeBlobDigest(blob, imageMime);
+              if (digest && digest === lastSyncedClipboardImageRef.current) {
+                return true;
+              }
+              const pushed = await client.syncClipboardImageToHost(blob);
+              if (pushed && digest) {
+                lastSyncedClipboardImageRef.current = digest;
+              }
+              if (pushed) return true;
+            }
+          }
+        }
+      } catch {
+        // Fall back to readText() when clipboard.read() is unsupported or denied
+      }
+    }
+
+    if (typeof navigator.clipboard.readText === "function") {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text && text !== lastSyncedClipboardRef.current) {
+          const pushed = await client.syncClipboardToHost(text);
+          if (pushed) {
+            lastSyncedClipboardRef.current = text;
+            return true;
+          }
+        }
+      } catch {
+        // Browser may require explicit user gesture for clipboard read
+      }
+    }
+    return false;
+  }, [clipboardSyncEnabled, connectionState, viewOnly]);
+
+  const syncLocalClipboardWithTimeout = useCallback(
+    async (timeoutMs = 140): Promise<void> => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const delay = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+      });
+      try {
+        await Promise.race([
+          readAndPushLocalClipboard().then(() => undefined),
+          delay,
+        ]);
+      } finally {
+        if (timer !== null) clearTimeout(timer);
+      }
+    },
+    [readAndPushLocalClipboard],
+  );
+
   // Silently push local clipboard to host on window focus when auto-clipboard sync is ON
   const syncLocalClipboardSilently = useCallback(() => {
-    if (viewOnly || !clipboardSyncEnabled || connectionState !== "connected") return;
-    const client = clientRef.current;
-    if (!client) return;
-    if (typeof navigator === "undefined" || typeof navigator.clipboard?.readText !== "function") {
-      return;
-    }
-    void navigator.clipboard
-      .readText()
-      .then((text) => {
-        if (!text || text === lastSyncedClipboardRef.current) return;
-        lastSyncedClipboardRef.current = text;
-        void client.syncClipboardToHost(text).catch(() => {
-          // Ignore transient clipboard push errors
-        });
-      })
-      .catch(() => {
-        // Browser may require explicit user gesture for clipboard read
-      });
-  }, [clipboardSyncEnabled, connectionState, viewOnly]);
+    void readAndPushLocalClipboard().catch(() => {
+      // Ignore transient clipboard push errors
+    });
+  }, [readAndPushLocalClipboard]);
 
   useEffect(() => {
     if (typeof window === "undefined" || connectionState !== "connected" || viewOnly || !clipboardSyncEnabled) {
@@ -1156,12 +1442,12 @@ export function RemoteDesktopViewer({
     return () => stage.removeEventListener("wheel", handleWheel);
   }, [activeDisplayId, connectionState, fitMode, telemetry.height, telemetry.width, viewOnly, virtualLandscape]);
 
-  // Keyboard pass-through with smart Cross-OS Cmd/Ctrl swap & pre-paste clipboard sync
+  // Keyboard pass-through with smart Cross-OS Cmd/Ctrl swap & zero-race pre-paste clipboard sync
   useEffect(() => {
     if (connectionState !== "connected" || viewOnly) return;
 
     const isRemoteKeyTarget = () => {
-      if (imeOpen) return false;
+      if (imeOpen || fsBrowserOpen) return false;
       const active = document.activeElement;
       if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) return false;
       return Boolean(document.fullscreenElement) || immersiveFullscreen || active === stageRef.current;
@@ -1186,12 +1472,54 @@ export function RemoteDesktopViewer({
         swapCmdCtrl,
       );
 
-      // Keep host clipboard fresh right before forwarding Cmd+V / Ctrl+V
-      if (
+      // Zero-race pre-paste: await fresh text/image clipboard push (<=140ms) BEFORE sending KeyV
+      const isPasteCombo =
         clipboardSyncEnabled &&
-        ((remapped.modifiers?.meta || remapped.modifiers?.ctrl) && remapped.key.toLowerCase() === "v")
-      ) {
-        syncLocalClipboardSilently();
+        !viewOnly &&
+        Boolean(remapped.modifiers?.meta || remapped.modifiers?.ctrl) &&
+        !remapped.modifiers?.alt &&
+        (remapped.key.toLowerCase() === "v" || remapped.code === "KeyV");
+
+      if (isPasteCombo && !e.repeat) {
+        e.preventDefault();
+        if (prePasteInFlightRef.current) return;
+        prePasteInFlightRef.current = true;
+        pendingPasteCodeRef.current = remapped.code;
+        pendingPasteKeyUpRef.current = null;
+        const activeClient = client;
+        const pasteCode = remapped.code;
+        const pasteKey = remapped.key;
+        const pasteModifiers = remapped.modifiers;
+
+        void syncLocalClipboardWithTimeout(140)
+          .catch(() => undefined)
+          .finally(() => {
+            const queuedUp = pendingPasteKeyUpRef.current;
+            pendingPasteKeyUpRef.current = null;
+            pendingPasteCodeRef.current = null;
+            prePasteInFlightRef.current = false;
+            if (clientRef.current !== activeClient) return;
+            activeClient.sendInput({
+              type: "key_down",
+              code: pasteCode,
+              key: pasteKey,
+              modifiers: pasteModifiers,
+            });
+            if (queuedUp) {
+              activeClient.sendInput({
+                type: "key_up",
+                code: queuedUp.code,
+                key: queuedUp.key,
+                modifiers: queuedUp.modifiers,
+              });
+            }
+          });
+        return;
+      }
+
+      if (isPasteCombo && e.repeat && prePasteInFlightRef.current) {
+        e.preventDefault();
+        return;
       }
 
       client.sendInput({
@@ -1220,6 +1548,20 @@ export function RemoteDesktopViewer({
         },
         swapCmdCtrl,
       );
+
+      // Queue matching key_up if user released V during <=140ms pre-paste sync so keys never stick
+      if (
+        prePasteInFlightRef.current &&
+        (remapped.code === pendingPasteCodeRef.current || remapped.key.toLowerCase() === "v")
+      ) {
+        pendingPasteKeyUpRef.current = {
+          code: remapped.code,
+          key: remapped.key,
+          modifiers: remapped.modifiers,
+        };
+        return;
+      }
+
       client.sendInput({
         type: "key_up",
         code: remapped.code,
@@ -1237,10 +1579,11 @@ export function RemoteDesktopViewer({
   }, [
     clipboardSyncEnabled,
     connectionState,
+    fsBrowserOpen,
     imeOpen,
     immersiveFullscreen,
     swapCmdCtrl,
-    syncLocalClipboardSilently,
+    syncLocalClipboardWithTimeout,
     viewOnly,
   ]);
 
@@ -1861,16 +2204,82 @@ export function RemoteDesktopViewer({
     setImmersiveFullscreen(true);
   }, [immersiveFullscreen]);
 
+  const handleToggleAudio = useCallback(() => {
+    const next = !audioEnabled;
+    setAudioEnabled(next);
+    if (videoRef.current) {
+      videoRef.current.muted = !next;
+      if (next) {
+        void videoRef.current.play?.().catch(() => {
+          // Ignore playback error if media track is still negotiating
+        });
+      }
+    }
+    clientRef.current?.setAudio(next);
+  }, [audioEnabled]);
+
   const handlePushClipboard = useCallback(async () => {
     setActivePopover(null);
-    if (!clientRef.current) return;
+    const client = clientRef.current;
+    if (!client || viewOnly) return;
     try {
-      const ok = await clientRef.current.syncClipboardToHost();
-      showToast(ok ? "info" : "warn", ok ? copy.clipboardPushed : copy.clipboardPushFailed);
+      const hasReadText =
+        typeof navigator !== "undefined" && typeof navigator.clipboard?.readText === "function";
+      const hasRead =
+        typeof navigator !== "undefined" && typeof navigator.clipboard?.read === "function";
+
+      if (hasReadText) {
+        try {
+          const text = await navigator.clipboard.readText();
+          if (text) {
+            const ok = await client.syncClipboardToHost(text);
+            if (ok) {
+              lastSyncedClipboardRef.current = text;
+              showToast("info", copy.clipboardPushed);
+              return;
+            }
+          }
+        } catch {
+          // Fall through to image read when text read fails or is empty
+        }
+      }
+
+      if (hasRead && typeof client.syncClipboardImageToHost === "function") {
+        try {
+          const items = await navigator.clipboard.read();
+          for (const item of items) {
+            const imageMime = item.types?.find(
+              (t) => t === "image/png" || t === "image/jpeg" || t === "image/webp",
+            );
+            if (imageMime) {
+              const blob = await item.getType(imageMime);
+              if (blob && blob.size > 0) {
+                const ok = await client.syncClipboardImageToHost(blob);
+                if (ok) {
+                  const digest = await computeBlobDigest(blob, imageMime);
+                  if (digest) lastSyncedClipboardImageRef.current = digest;
+                  showToast("info", copy.clipboardImagePushed);
+                  return;
+                }
+              }
+            }
+          }
+        } catch {
+          // Fall through
+        }
+      }
+
+      if (!hasReadText && !hasRead) {
+        const ok = await client.syncClipboardToHost();
+        showToast(ok ? "info" : "warn", ok ? copy.clipboardPushed : copy.clipboardPushFailed);
+        return;
+      }
+
+      showToast("warn", copy.clipboardPushFailed);
     } catch {
       showToast("warn", copy.clipboardPushFailed);
     }
-  }, [copy.clipboardPushFailed, copy.clipboardPushed, showToast]);
+  }, [copy.clipboardImagePushed, copy.clipboardPushFailed, copy.clipboardPushed, showToast, viewOnly]);
 
   const handlePullClipboard = useCallback(() => {
     if (!clientRef.current) return;
@@ -1886,6 +2295,26 @@ export function RemoteDesktopViewer({
       // Clipboard write blocked
     }
   }, [copy.clipboardPulled, pulledClipboard, showToast]);
+
+  const handleCopyPulledImageLocally = useCallback(async () => {
+    if (!pulledClipboardImage) return;
+    if (
+      typeof navigator === "undefined" ||
+      typeof navigator.clipboard?.write !== "function" ||
+      typeof ClipboardItem === "undefined"
+    ) {
+      showToast("warn", copy.clipboardImageCopyFailed);
+      return;
+    }
+    try {
+      const bytes = base64ToUint8Array(pulledClipboardImage.b64);
+      const blob = new Blob([bytes], { type: pulledClipboardImage.mime });
+      await navigator.clipboard.write([new ClipboardItem({ [pulledClipboardImage.mime]: blob })]);
+      showToast("info", copy.clipboardImagePulled);
+    } catch {
+      showToast("warn", copy.clipboardImageCopyFailed);
+    }
+  }, [copy.clipboardImageCopyFailed, copy.clipboardImagePulled, pulledClipboardImage, showToast]);
 
   const handleToggleAutoClipboard = useCallback(() => {
     const next = !clipboardSyncEnabled;
@@ -1921,8 +2350,69 @@ export function RemoteDesktopViewer({
     showToast("info", next ? copy.autoLockEnabled : copy.autoLockDisabled);
   }, [autoLockEnabled, copy.autoLockDisabled, copy.autoLockEnabled, showToast, viewOnly]);
 
+  const handleTogglePrivacyScreen = useCallback(() => {
+    if (viewOnly) return;
+    const next = !privacyScreenEnabled;
+    setPrivacyScreenEnabled(next);
+    const sent = clientRef.current?.setPrivacyScreen?.(next);
+    if (sent === false) {
+      setPrivacyScreenEnabled(!next);
+      showToast("warn", copy.privacyScreenUnsupported);
+      return;
+    }
+    showToast("info", next ? copy.privacyScreenEnabled : copy.privacyScreenDisabled);
+  }, [
+    copy.privacyScreenDisabled,
+    copy.privacyScreenEnabled,
+    copy.privacyScreenUnsupported,
+    privacyScreenEnabled,
+    showToast,
+    viewOnly,
+  ]);
+
+  const loadRemoteDirectory = useCallback(
+    async (targetPath?: string) => {
+      const client = clientRef.current;
+      if (!client?.listRemoteDirectory) {
+        setFsLoading(false);
+        setFsError(copy.fsUnsupported);
+        return;
+      }
+      const reqSeq = ++fsListReqSeqRef.current;
+      setFsLoading(true);
+      setFsError(null);
+      try {
+        const res = await client.listRemoteDirectory(targetPath);
+        if (reqSeq !== fsListReqSeqRef.current) return;
+        setFsCurrentPath(res.path || targetPath || "");
+        setFsParentPath(res.parentPath);
+        if (Array.isArray(res.roots) && res.roots.length > 0) {
+          setFsRoots(res.roots);
+        }
+        setFsEntries(Array.isArray(res.entries) ? res.entries : []);
+        setFsError(res.error || null);
+      } catch (err) {
+        if (reqSeq !== fsListReqSeqRef.current) return;
+        setFsError(err instanceof Error ? err.message : copy.fsUnsupported);
+      } finally {
+        if (reqSeq === fsListReqSeqRef.current) {
+          setFsLoading(false);
+        }
+      }
+    },
+    [copy.fsUnsupported],
+  );
+
+  const handleOpenFileBrowser = useCallback(() => {
+    if (viewOnly || connectionState !== "connected") return;
+    setActivePopover(null);
+    setFsSearch("");
+    setFsBrowserOpen(true);
+    void loadRemoteDirectory(fsCurrentPath || undefined);
+  }, [connectionState, fsCurrentPath, loadRemoteDirectory, viewOnly]);
+
   const startFileTransfer = useCallback(
-    (file: File) => {
+    (file: File, targetDir?: string) => {
       if (viewOnly || connectionState !== "connected") return;
       if (file.size > REMOTE_DESKTOP_MAX_FILE_BYTES) {
         showToast("warn", copy.fileTooLarge);
@@ -1940,19 +2430,33 @@ export function RemoteDesktopViewer({
       let cancelFn = () => {
         // Bound after handle returns
       };
-      const handle = client.sendFile(file, (progress) => {
-        setFileTransfer({ ...progress, cancel: cancelFn });
-      });
+      const onProgress = (progress: RemoteDesktopFileProgress) => {
+        setFileTransfer({
+          transferId: progress.transferId,
+          direction: "upload",
+          name: progress.name,
+          transferredBytes: progress.sentBytes,
+          totalBytes: progress.totalBytes,
+          status: progress.status === "sending" ? "active" : progress.status,
+          savedPath: progress.savedPath,
+          error: progress.error,
+          cancel: cancelFn,
+        });
+      };
+      const handle = targetDir
+        ? client.sendFile(file, { onProgress, targetDir })
+        : client.sendFile(file, onProgress);
       cancelFn = handle.cancel;
       setFileTransfer((prev) =>
         prev && prev.transferId === handle.transferId
           ? { ...prev, cancel: handle.cancel }
           : {
               transferId: handle.transferId,
+              direction: "upload",
               name: file.name,
-              sentBytes: 0,
+              transferredBytes: 0,
               totalBytes: file.size,
-              status: "sending",
+              status: "active",
               cancel: handle.cancel,
             },
       );
@@ -1960,6 +2464,9 @@ export function RemoteDesktopViewer({
         if (res.ok) {
           const suffix = res.savedPath ? ` (${res.savedPath})` : "";
           showToast("info", `${copy.fileSent}${suffix}`);
+          if (targetDir && fsBrowserOpen && targetDir === fsCurrentPath) {
+            void loadRemoteDirectory(targetDir);
+          }
           fileClearTimerRef.current = setTimeout(() => {
             fileClearTimerRef.current = null;
             setFileTransfer((cur) => (cur?.transferId === handle.transferId ? null : cur));
@@ -1970,20 +2477,128 @@ export function RemoteDesktopViewer({
         }
       });
     },
-    [connectionState, copy.fileSendFailed, copy.fileSent, copy.fileTooLarge, showToast, viewOnly],
+    [
+      connectionState,
+      copy.fileSendFailed,
+      copy.fileSent,
+      copy.fileTooLarge,
+      fsBrowserOpen,
+      fsCurrentPath,
+      loadRemoteDirectory,
+      showToast,
+      viewOnly,
+    ],
+  );
+
+  const handleDownloadRemoteFile = useCallback(
+    (entry: RemoteDesktopFsEntry) => {
+      if (viewOnly || connectionState !== "connected" || entry.isDir) return;
+      if (entry.size > REMOTE_DESKTOP_MAX_FILE_BYTES) {
+        showToast("warn", copy.fileTooLarge);
+        return;
+      }
+      const client = clientRef.current;
+      if (!client?.downloadRemoteFile) {
+        showToast("warn", copy.fsDownloadFailed);
+        return;
+      }
+      if (fileClearTimerRef.current !== null) {
+        clearTimeout(fileClearTimerRef.current);
+        fileClearTimerRef.current = null;
+      }
+      let cancelFn = () => {
+        // Bound after handle returns
+      };
+      const handle = client.downloadRemoteFile(entry.path, (progress) => {
+        setFileTransfer({
+          transferId: progress.transferId,
+          direction: "download",
+          name: progress.name || entry.name,
+          transferredBytes: progress.receivedBytes,
+          totalBytes: progress.totalBytes || entry.size,
+          status: progress.status === "downloading" ? "active" : progress.status,
+          error: progress.error,
+          cancel: cancelFn,
+        });
+      });
+      cancelFn = handle.cancel;
+      setFileTransfer((prev) =>
+        prev && prev.transferId === handle.transferId
+          ? { ...prev, cancel: handle.cancel }
+          : {
+              transferId: handle.transferId,
+              direction: "download",
+              name: entry.name,
+              transferredBytes: 0,
+              totalBytes: entry.size,
+              status: "active",
+              cancel: handle.cancel,
+            },
+      );
+      void handle.promise.then((res) => {
+        if (res.ok) {
+          if (
+            typeof document !== "undefined" &&
+            typeof URL !== "undefined" &&
+            typeof URL.createObjectURL === "function"
+          ) {
+            const blobUrl = URL.createObjectURL(res.blob);
+            const anchor = document.createElement("a");
+            anchor.href = blobUrl;
+            anchor.download = res.name || entry.name;
+            anchor.style.display = "none";
+            document.body.appendChild(anchor);
+            anchor.click();
+            anchor.remove();
+            setTimeout(() => {
+              try {
+                URL.revokeObjectURL(blobUrl);
+              } catch {
+                // Ignore revoke errors
+              }
+            }, 2000);
+          }
+          showToast("info", `${copy.fsDownloadDone}: ${res.name || entry.name}`);
+          fileClearTimerRef.current = setTimeout(() => {
+            fileClearTimerRef.current = null;
+            setFileTransfer((cur) => (cur?.transferId === handle.transferId ? null : cur));
+          }, 2500);
+        } else {
+          showToast("warn", res.error || copy.fsDownloadFailed);
+          setFileTransfer((cur) => (cur?.transferId === handle.transferId ? null : cur));
+        }
+      });
+    },
+    [
+      connectionState,
+      copy.fileTooLarge,
+      copy.fsDownloadDone,
+      copy.fsDownloadFailed,
+      showToast,
+      viewOnly,
+    ],
   );
 
   const handleOpenFilePicker = useCallback(() => {
     setActivePopover(null);
+    uploadTargetDirRef.current = undefined;
     fileInputRef.current?.click();
   }, []);
+
+  const handleUploadToCurrentRemoteDir = useCallback(() => {
+    if (viewOnly) return;
+    uploadTargetDirRef.current = fsCurrentPath || undefined;
+    fileInputRef.current?.click();
+  }, [fsCurrentPath, viewOnly]);
 
   const handleFileInputChange = useCallback(
     (e: ReactChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
       e.target.value = "";
+      const targetDir = uploadTargetDirRef.current;
+      uploadTargetDirRef.current = undefined;
       if (file) {
-        startFileTransfer(file);
+        startFileTransfer(file, targetDir);
       }
     },
     [startFileTransfer],
@@ -2039,6 +2654,17 @@ export function RemoteDesktopViewer({
     () => (hostIsMac ? MAC_SHORTCUTS : WIN_SHORTCUTS),
     [hostIsMac],
   );
+
+  const visibleFsEntries = useMemo(() => {
+    const q = fsSearch.trim().toLowerCase();
+    const filtered = q
+      ? fsEntries.filter((entry) => entry.name.toLowerCase().includes(q))
+      : fsEntries;
+    return [...filtered].sort((a, b) => {
+      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+    });
+  }, [fsEntries, fsSearch]);
 
   const cursorPositionPct = useMemo(() => {
     const boxW = videoMetrics.width || (virtualLandscape ? viewportSize.height : viewportSize.width) || 1920;
@@ -2125,7 +2751,7 @@ export function RemoteDesktopViewer({
 
   const transferPercent =
     fileTransfer && fileTransfer.totalBytes > 0
-      ? Math.min(100, Math.round((fileTransfer.sentBytes / fileTransfer.totalBytes) * 100))
+      ? Math.min(100, Math.round((fileTransfer.transferredBytes / fileTransfer.totalBytes) * 100))
       : 100;
 
   return (
@@ -2393,11 +3019,8 @@ export function RemoteDesktopViewer({
                 icon={audioEnabled ? "volume" : "volume_off"}
                 active={audioEnabled}
                 ariaLabel={audioEnabled ? copy.audioOff : copy.audioOn}
-                onClick={() => {
-                  const next = !audioEnabled;
-                  setAudioEnabled(next);
-                  clientRef.current?.setAudio(next);
-                }}
+                testId="rd-audio-toggle-btn"
+                onClick={handleToggleAudio}
               />
 
               {/* Clipboard menu */}
@@ -2407,6 +3030,18 @@ export function RemoteDesktopViewer({
                 ariaLabel={copy.clipboard}
                 onClick={() => setActivePopover((p) => (p === "clipboard" ? null : "clipboard"))}
               />
+
+              {/* Remote File Browser */}
+              {!viewOnly && (
+                <ToolbarButton
+                  icon="folder"
+                  label={copy.remoteFiles}
+                  active={fsBrowserOpen}
+                  ariaLabel={copy.remoteFiles}
+                  testId="rd-remote-files-btn"
+                  onClick={handleOpenFileBrowser}
+                />
+              )}
 
               {/* File transfer trigger */}
               {!viewOnly && (
@@ -2593,6 +3228,7 @@ export function RemoteDesktopViewer({
                 <div className="h-px my-0.5" style={{ backgroundColor: "rgba(255,255,255,0.08)" }} />
                 <button
                   type="button"
+                  data-testid="rd-push-clipboard-btn"
                   disabled={viewOnly}
                   onClick={() => {
                     void handlePushClipboard();
@@ -2634,6 +3270,36 @@ export function RemoteDesktopViewer({
                     >
                       <Icon name="copy" size={12} />
                       <span>{copy.copyPulled}</span>
+                    </button>
+                  </div>
+                )}
+                {pulledClipboardImage && (
+                  <div
+                    data-testid="rd-pulled-clipboard-image"
+                    className="mt-1 p-2.5 rounded-xl flex flex-col gap-2"
+                    style={{ backgroundColor: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.10)" }}
+                  >
+                    <img
+                      src={pulledClipboardImage.dataUrl}
+                      alt={copy.clipboardImagePreviewAlt}
+                      className="max-h-32 w-auto max-w-full rounded-lg object-contain mx-auto"
+                      style={{ backgroundColor: "rgba(0,0,0,0.35)" }}
+                    />
+                    <button
+                      type="button"
+                      data-testid="rd-copy-pulled-image-btn"
+                      onClick={() => {
+                        void handleCopyPulledImageLocally();
+                      }}
+                      className="self-end inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--aurora-accent-soft)",
+                        color: "var(--aurora-accent)",
+                        border: "1px solid var(--aurora-accent-border)",
+                      }}
+                    >
+                      <Icon name="image" size={12} />
+                      <span>{copy.copyPulledImage}</span>
                     </button>
                   </div>
                 )}
@@ -2719,6 +3385,14 @@ export function RemoteDesktopViewer({
                   disabled={viewOnly}
                   testId="rd-auto-lock-toggle"
                   onClick={handleToggleAutoLock}
+                />
+                <PopoverToggleRow
+                  icon="moon"
+                  label={copy.privacyScreen}
+                  checked={privacyScreenEnabled}
+                  disabled={viewOnly}
+                  testId="rd-privacy-screen-toggle"
+                  onClick={handleTogglePrivacyScreen}
                 />
               </>
             )}
@@ -2816,11 +3490,16 @@ export function RemoteDesktopViewer({
                     icon={audioEnabled ? "volume" : "volume_off"}
                     label={audioEnabled ? copy.audioOff : copy.audioOn}
                     active={audioEnabled}
-                    onClick={() => {
-                      const next = !audioEnabled;
-                      setAudioEnabled(next);
-                      clientRef.current?.setAudio(next);
-                    }}
+                    testId="rd-audio-toggle-btn"
+                    onClick={handleToggleAudio}
+                  />
+                  <CompactActionTile
+                    icon="folder"
+                    label={copy.remoteFiles}
+                    active={fsBrowserOpen}
+                    disabled={viewOnly}
+                    testId="rd-remote-files-btn"
+                    onClick={handleOpenFileBrowser}
                   />
                   <CompactActionTile
                     icon="upload"
@@ -2866,6 +3545,7 @@ export function RemoteDesktopViewer({
                     icon="upload"
                     label={copy.pushClipboard}
                     disabled={viewOnly}
+                    testId="rd-push-clipboard-btn"
                     onClick={() => {
                       void handlePushClipboard();
                     }}
@@ -2876,6 +3556,36 @@ export function RemoteDesktopViewer({
                     onClick={handlePullClipboard}
                   />
                 </div>
+                {pulledClipboardImage && (
+                  <div
+                    data-testid="rd-pulled-clipboard-image"
+                    className="mt-1 p-2 rounded-xl flex flex-col gap-1.5"
+                    style={{ backgroundColor: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.10)" }}
+                  >
+                    <img
+                      src={pulledClipboardImage.dataUrl}
+                      alt={copy.clipboardImagePreviewAlt}
+                      className="max-h-24 w-auto max-w-full rounded-lg object-contain mx-auto"
+                      style={{ backgroundColor: "rgba(0,0,0,0.35)" }}
+                    />
+                    <button
+                      type="button"
+                      data-testid="rd-copy-pulled-image-btn"
+                      onClick={() => {
+                        void handleCopyPulledImageLocally();
+                      }}
+                      className="self-end inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--aurora-accent-soft)",
+                        color: "var(--aurora-accent)",
+                        border: "1px solid var(--aurora-accent-border)",
+                      }}
+                    >
+                      <Icon name="image" size={12} />
+                      <span>{copy.copyPulledImage}</span>
+                    </button>
+                  </div>
+                )}
 
                 <div className="h-px my-1" style={{ backgroundColor: "rgba(255,255,255,0.10)" }} />
                 <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5" style={{ color: "#A1A1AA" }}>
@@ -2947,6 +3657,14 @@ export function RemoteDesktopViewer({
                     onClick={handleToggleAutoLock}
                   />
                 </div>
+                <PopoverToggleRow
+                  icon="moon"
+                  label={copy.privacyScreen}
+                  checked={privacyScreenEnabled}
+                  disabled={viewOnly}
+                  testId="rd-privacy-screen-toggle"
+                  onClick={handleTogglePrivacyScreen}
+                />
               </>
             )}
           </div>
@@ -2976,7 +3694,16 @@ export function RemoteDesktopViewer({
               boxShadow: "0 8px 24px rgba(0, 0, 0, 0.45)",
             }}
           >
-            <Icon name={fileTransfer.status === "done" ? "check_circle" : "upload"} size={14} />
+            <Icon
+              name={
+                fileTransfer.status === "done"
+                  ? "check_circle"
+                  : fileTransfer.direction === "download"
+                    ? "download"
+                    : "upload"
+              }
+              size={14}
+            />
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-2 text-[11.5px] font-medium">
                 <span className="truncate">{fileTransfer.name}</span>
@@ -2999,7 +3726,7 @@ export function RemoteDesktopViewer({
                 />
               </div>
             </div>
-            {fileTransfer.status === "sending" && (
+            {fileTransfer.status === "active" && (
               <button
                 type="button"
                 data-testid="rd-file-cancel-btn"
@@ -3013,6 +3740,22 @@ export function RemoteDesktopViewer({
                 {copy.cancelTransfer}
               </button>
             )}
+          </div>
+        )}
+
+        {privacyScreenEnabled && connectionState === "connected" && (
+          <div
+            data-testid="rd-privacy-screen-badge"
+            className="pointer-events-auto rounded-full px-3 py-1 text-[11.5px] font-medium flex items-center gap-1.5"
+            style={{
+              backgroundColor: "rgba(24, 27, 33, 0.92)",
+              border: "1px solid var(--aurora-accent-border)",
+              color: "var(--aurora-accent)",
+              boxShadow: "0 8px 24px rgba(0, 0, 0, 0.42)",
+            }}
+          >
+            <Icon name="moon" size={12} />
+            <span>{copy.privacyScreenActiveBadge}</span>
           </div>
         )}
 
@@ -3082,6 +3825,296 @@ export function RemoteDesktopViewer({
         )}
       </div>
 
+      {/* Remote File Browser Glass Modal/Sheet */}
+      {fsBrowserOpen && connectionState === "connected" && !viewOnly && (
+        <div
+          className="absolute inset-0 z-40 flex items-center justify-center p-2 sm:p-4"
+          style={{
+            backgroundColor: "rgba(11, 13, 16, 0.72)",
+            backdropFilter: "blur(10px)",
+            WebkitBackdropFilter: "blur(10px)",
+            paddingTop: "calc(12px + env(safe-area-inset-top, 0px))",
+            paddingBottom: "calc(12px + env(safe-area-inset-bottom, 0px))",
+          }}
+          onClick={() => setFsBrowserOpen(false)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              setFsBrowserOpen(false);
+            }
+          }}
+        >
+          <div
+            data-testid="rd-file-browser"
+            role="dialog"
+            aria-modal="true"
+            aria-label={copy.remoteFiles}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[620px] max-h-[82dvh] rounded-2xl flex flex-col overflow-hidden"
+            style={{
+              backgroundColor: "rgba(22, 25, 31, 0.96)",
+              backdropFilter: "blur(24px) saturate(170%)",
+              WebkitBackdropFilter: "blur(24px) saturate(170%)",
+              border: "1px solid rgba(255, 255, 255, 0.16)",
+              color: "#F5F5F7",
+              boxShadow: "0 24px 60px rgba(0, 0, 0, 0.60)",
+            }}
+          >
+            {/* Header */}
+            <div
+              className="flex items-center justify-between gap-2 px-3.5 py-3 border-b"
+              style={{ borderColor: "rgba(255, 255, 255, 0.10)" }}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Icon name="folder" size={16} />
+                <span className="text-[14px] font-semibold truncate">{copy.remoteFiles}</span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  data-testid="rd-fs-upload-here-btn"
+                  disabled={viewOnly}
+                  onClick={handleUploadToCurrentRemoteDir}
+                  className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-medium cursor-pointer disabled:opacity-40"
+                  style={{
+                    backgroundColor: "var(--aurora-accent-soft)",
+                    color: "var(--aurora-accent)",
+                    border: "1px solid var(--aurora-accent-border)",
+                  }}
+                >
+                  <Icon name="upload" size={13} />
+                  <span>{copy.fsUploadHere}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="rd-fs-close-btn"
+                  aria-label={copy.close}
+                  onClick={() => setFsBrowserOpen(false)}
+                  className="inline-flex items-center justify-center w-8 h-8 rounded-lg cursor-pointer hover:bg-white/10"
+                  style={{ color: "#D4D4D8" }}
+                >
+                  <Icon name="close" size={15} />
+                </button>
+              </div>
+            </div>
+
+            {/* Quick Root Pills */}
+            {fsRoots.length > 0 && (
+              <div
+                className="flex items-center gap-1.5 flex-wrap px-3.5 py-2 border-b"
+                style={{ borderColor: "rgba(255, 255, 255, 0.08)" }}
+              >
+                {fsRoots.map((root) => {
+                  const active = fsCurrentPath === root.path;
+                  return (
+                    <button
+                      key={root.path}
+                      type="button"
+                      data-testid="rd-fs-root-pill"
+                      onClick={() => {
+                        setFsSearch("");
+                        void loadRemoteDirectory(root.path);
+                      }}
+                      className="px-2.5 py-1 rounded-full text-[11.5px] font-medium cursor-pointer transition-colors"
+                      style={{
+                        backgroundColor: active ? "var(--aurora-accent-soft)" : "rgba(255, 255, 255, 0.07)",
+                        color: active ? "var(--aurora-accent)" : "#E5E5EA",
+                        border: active
+                          ? "1px solid var(--aurora-accent-border)"
+                          : "1px solid rgba(255, 255, 255, 0.10)",
+                      }}
+                    >
+                      {formatFsRootLabel(root.label, copy)}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Path Navigation + Search */}
+            <div
+              className="flex flex-col gap-2 px-3.5 py-2.5 border-b"
+              style={{ borderColor: "rgba(255, 255, 255, 0.08)" }}
+            >
+              <div className="flex items-center gap-1.5 min-w-0">
+                <button
+                  type="button"
+                  data-testid="rd-fs-up-btn"
+                  disabled={!fsParentPath || fsLoading}
+                  onClick={() => {
+                    if (!fsParentPath) return;
+                    setFsSearch("");
+                    void loadRemoteDirectory(fsParentPath);
+                  }}
+                  className="inline-flex items-center gap-1 h-7 px-2 rounded-lg text-[11.5px] font-medium shrink-0 cursor-pointer disabled:opacity-35"
+                  style={{
+                    backgroundColor: "rgba(255, 255, 255, 0.07)",
+                    border: "1px solid rgba(255, 255, 255, 0.10)",
+                    color: "#E5E5EA",
+                  }}
+                >
+                  <Icon name="arrow_up" size={12} />
+                  <span>{copy.fsParentDir}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="rd-fs-refresh-btn"
+                  aria-label={copy.fsRefresh}
+                  disabled={fsLoading}
+                  onClick={() => {
+                    void loadRemoteDirectory(fsCurrentPath || undefined);
+                  }}
+                  className="inline-flex items-center justify-center w-7 h-7 rounded-lg shrink-0 cursor-pointer disabled:opacity-35 hover:bg-white/10"
+                  style={{
+                    backgroundColor: "rgba(255, 255, 255, 0.07)",
+                    border: "1px solid rgba(255, 255, 255, 0.10)",
+                    color: "#E5E5EA",
+                  }}
+                >
+                  <Icon name="refresh" size={12} />
+                </button>
+                <div
+                  data-testid="rd-fs-current-path"
+                  className="min-w-0 flex-1 truncate text-[11.5px] font-mono px-2 py-1 rounded-lg"
+                  style={{
+                    backgroundColor: "rgba(255, 255, 255, 0.05)",
+                    color: "#D4D4D8",
+                  }}
+                >
+                  {fsCurrentPath || "/"}
+                </div>
+              </div>
+
+              <div
+                className="flex items-center gap-2 px-2.5 h-8 rounded-xl"
+                style={{
+                  backgroundColor: "rgba(255, 255, 255, 0.06)",
+                  border: "1px solid rgba(255, 255, 255, 0.10)",
+                }}
+              >
+                <Icon name="search" size={13} style={{ color: "#A1A1AA" }} />
+                <input
+                  type="text"
+                  value={fsSearch}
+                  data-testid="rd-fs-search-input"
+                  placeholder={copy.fsSearchPlaceholder}
+                  onChange={(e) => setFsSearch(e.target.value)}
+                  className="flex-1 min-w-0 bg-transparent text-[12.5px] outline-none"
+                  style={{ color: "#F5F5F7" }}
+                />
+                {fsSearch && (
+                  <button
+                    type="button"
+                    aria-label={copy.close}
+                    onClick={() => setFsSearch("")}
+                    className="inline-flex items-center justify-center w-5 h-5 rounded cursor-pointer"
+                    style={{ color: "#A1A1AA" }}
+                  >
+                    <Icon name="close" size={12} />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Directory Entries */}
+            <div className="flex-1 min-h-[180px] overflow-y-auto px-2 py-1.5">
+              {fsLoading ? (
+                <div className="py-10 flex flex-col items-center gap-2.5 text-[12.5px]" style={{ color: "#A1A1AA" }}>
+                  <div
+                    className="w-6 h-6 rounded-full border-2 animate-spin"
+                    style={{
+                      borderColor: "rgba(255, 255, 255, 0.16)",
+                      borderTopColor: "var(--aurora-accent)",
+                    }}
+                  />
+                  <span>{copy.fsLoading}</span>
+                </div>
+              ) : fsError ? (
+                <div className="py-8 px-4 flex flex-col items-center gap-2.5 text-center">
+                  <Icon name="alert_circle" size={20} style={{ color: "var(--aurora-warn)" }} />
+                  <div className="text-[12.5px]" style={{ color: "#E5E5EA" }}>
+                    {fsError}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void loadRemoteDirectory(fsCurrentPath || undefined);
+                    }}
+                    className="px-3 py-1 rounded-lg text-[12px] font-medium cursor-pointer"
+                    style={{
+                      backgroundColor: "rgba(255, 255, 255, 0.10)",
+                      color: "#F5F5F7",
+                    }}
+                  >
+                    {copy.fsRefresh}
+                  </button>
+                </div>
+              ) : visibleFsEntries.length === 0 ? (
+                <div className="py-10 text-center text-[12.5px]" style={{ color: "#A1A1AA" }}>
+                  {fsEntries.length > 0 ? copy.fsNoMatches : copy.fsEmpty}
+                </div>
+              ) : (
+                <div className="flex flex-col gap-0.5">
+                  {visibleFsEntries.map((entry) =>
+                    entry.isDir ? (
+                      <button
+                        key={entry.path}
+                        type="button"
+                        data-testid="rd-fs-folder-row"
+                        onClick={() => {
+                          setFsSearch("");
+                          void loadRemoteDirectory(entry.path);
+                        }}
+                        className="w-full min-w-0 flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left hover:bg-white/10 cursor-pointer transition-colors"
+                        style={{ color: "#F5F5F7" }}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <Icon name="folder" size={15} style={{ color: "var(--aurora-accent)" }} />
+                          <span className="text-[13px] font-medium truncate">{entry.name}</span>
+                        </span>
+                        <Icon name="chevron_right" size={14} style={{ color: "#71717A" }} />
+                      </button>
+                    ) : (
+                      <div
+                        key={entry.path}
+                        data-testid="rd-fs-file-row"
+                        className="w-full min-w-0 flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl hover:bg-white/5"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <Icon name="file_text" size={15} style={{ color: "#A1A1AA" }} />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[12.5px] font-medium truncate" style={{ color: "#F5F5F7" }}>
+                              {entry.name}
+                            </div>
+                            <div className="text-[11px] font-mono" style={{ color: "#A1A1AA" }}>
+                              {formatFileSize(entry.size)}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          data-testid="rd-fs-download-btn"
+                          onClick={() => handleDownloadRemoteFile(entry)}
+                          className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-[11.5px] font-medium shrink-0 cursor-pointer hover:bg-white/15"
+                          style={{
+                            backgroundColor: "rgba(255, 255, 255, 0.08)",
+                            border: "1px solid rgba(255, 255, 255, 0.12)",
+                            color: "#F5F5F7",
+                          }}
+                        >
+                          <Icon name="download" size={12} />
+                          <span>{copy.fsDownload}</span>
+                        </button>
+                      </div>
+                    ),
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Drag-and-Drop File Transfer Glass Overlay */}
       {isFileDragActive && connectionState === "connected" && !viewOnly && (
         <div
@@ -3138,7 +4171,11 @@ export function RemoteDesktopViewer({
         }`}
         style={{
           touchAction: "none",
-          cursor: viewOnly ? "default" : touchBarEnabled && touchInputMode === "trackpad" ? "none" : "crosshair",
+          cursor: viewOnly
+            ? "default"
+            : touchBarEnabled && touchInputMode === "trackpad"
+              ? "none"
+              : remoteCursorShape,
         }}
       >
         <div
@@ -3726,8 +4763,14 @@ export function RemoteDesktopViewer({
                   disabled={viewOnly}
                   testId="rd-touch-paste-btn"
                   onClick={() => {
-                    syncLocalClipboardSilently();
-                    clientRef.current?.sendShortcut([hostIsMac ? "Meta" : "Control", "v"]);
+                    const activeClient = clientRef.current;
+                    if (!activeClient) return;
+                    void syncLocalClipboardWithTimeout(140)
+                      .catch(() => undefined)
+                      .finally(() => {
+                        if (clientRef.current !== activeClient) return;
+                        activeClient.sendShortcut([hostIsMac ? "Meta" : "Control", "v"]);
+                      });
                   }}
                 />
                 <TouchKeyButton

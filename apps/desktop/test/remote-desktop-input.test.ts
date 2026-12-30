@@ -785,13 +785,13 @@ describe("RemoteDesktopInputInjector", () => {
     expect(customLock).toHaveBeenCalledTimes(1);
     customInj.dispose();
 
-    // 2) macOS: pmset displaysleepnow, falling back to osascript Ctrl+Cmd+Q on non-zero exit
+    // 2) macOS: true Lock Screen via osascript Ctrl+Cmd+Q FIRST, falling back to pmset displaysleepnow on failure
     const macCalls: Array<{ cmd: string; args: readonly string[] }> = [];
-    let macPmsetExit = 0;
+    let macOsascriptExit = 0;
     const macSpawn = vi.fn((cmd: string, args: readonly string[]) => {
       macCalls.push({ cmd, args });
       const proc = new FakeWorkerProcess();
-      const code = cmd === "pmset" ? macPmsetExit : 0;
+      const code = cmd === "osascript" ? macOsascriptExit : 0;
       queueMicrotask(() => proc.emit("exit", code));
       return proc as unknown as ChildProcess;
     });
@@ -800,14 +800,16 @@ describe("RemoteDesktopInputInjector", () => {
       spawnFn: macSpawn as unknown as typeof spawn,
     });
     await macInj.lockScreen();
-    expect(macCalls).toEqual([{ cmd: "pmset", args: ["displaysleepnow"] }]);
+    expect(macCalls).toEqual([
+      { cmd: "osascript", args: ["-e", 'tell application "System Events" to keystroke "q" using {control down, command down}'] },
+    ]);
 
     macCalls.length = 0;
-    macPmsetExit = 1;
+    macOsascriptExit = 1;
     await macInj.lockScreen();
     expect(macCalls).toEqual([
-      { cmd: "pmset", args: ["displaysleepnow"] },
       { cmd: "osascript", args: ["-e", 'tell application "System Events" to keystroke "q" using {control down, command down}'] },
+      { cmd: "pmset", args: ["displaysleepnow"] },
     ]);
     macInj.dispose();
 
@@ -847,4 +849,114 @@ describe("RemoteDesktopInputInjector", () => {
     ]);
     linuxInj.dispose();
   });
+
+  it("queries OS cursor shape only on active workers, emits only on change, and embeds cursor probes in macOS/Windows scripts", async () => {
+    // Verify Windows & macOS worker scripts include zero-subprocess cursor shape detection
+    expect(WINDOWS_INPUT_PS_SCRIPT).toContain("GetCursorInfo");
+    expect(WINDOWS_INPUT_PS_SCRIPT).toContain("LoadCursor");
+    expect(WINDOWS_INPUT_PS_SCRIPT).toContain("GetCursorShape");
+    for (const idc of ["32513", "32649", "32644", "32645", "32642", "32643", "32646", "32514", "32648", "32515"]) {
+      expect(WINDOWS_INPUT_PS_SCRIPT).toContain(idc);
+    }
+    expect(MACOS_INPUT_JXA_SCRIPT).toContain('ObjC.import("AppKit")');
+    expect(MACOS_INPUT_JXA_SCRIPT).toContain("currentSystemCursor");
+    expect(MACOS_INPUT_JXA_SCRIPT).toContain("IBeamCursor");
+    expect(MACOS_INPUT_JXA_SCRIPT).toContain("pointingHandCursor");
+    expect(MACOS_INPUT_JXA_SCRIPT).toContain("resizeLeftRightCursor");
+    expect(MACOS_INPUT_JXA_SCRIPT).toContain("resizeUpDownCursor");
+    expect(MACOS_INPUT_JXA_SCRIPT).toContain("openHandCursor");
+    expect(MACOS_INPUT_JXA_SCRIPT).toContain("closedHandCursor");
+    expect(MACOS_INPUT_JXA_SCRIPT).toContain("crosshairCursor");
+    expect(MACOS_INPUT_JXA_SCRIPT).toContain("operationNotAllowedCursor");
+
+    const shapes: string[] = [];
+    const fake = createFakeSpawn();
+    const injector = new RemoteDesktopInputInjector({
+      platform: "darwin",
+      getDisplay: () => display,
+      spawnFn: fake.spawnFn,
+      onCursorShape: (shape) => shapes.push(shape),
+    });
+
+    // Must NOT spawn a subprocess when worker is idle
+    expect(injector.requestCursorShape()).toBe(false);
+    expect(fake.mock).not.toHaveBeenCalled();
+
+    // Activate worker with a normal move event
+    await injector.handleInput({ type: "mouse_move", x: 0.5, y: 0.5 });
+    expect(fake.mock).toHaveBeenCalledTimes(1);
+
+    // Now cursor query writes {"t":"cursor"} to active worker stdin
+    expect(injector.requestCursorShape()).toBe(true);
+    const lastSent = JSON.parse(fake.spawned[0]!.proc.lines[fake.spawned[0]!.proc.lines.length - 1]!) as Record<string, unknown>;
+    expect(lastSent).toEqual({ t: "cursor" });
+
+    // Worker stdout emits CURSOR:<shape>; duplicates are deduplicated, unknown normalizes to "default"
+    fake.spawned[0]!.proc.stdout.write("CURSOR:text\nCURSOR:text\nCURSOR:pointer\nCURSOR:bogus-shape\nCURSOR:default\n");
+    await vi.waitFor(() => {
+      expect(shapes).toEqual(["text", "pointer", "default"]);
+    });
+
+    // New V3 control-only messages are benign no-ops in handleInput
+    await injector.handleInput({ type: "set_privacy_screen", enabled: true });
+    await injector.handleInput({ type: "clipboard_set_image", mime: "image/png", data: "AAAA" });
+    await injector.handleInput({ type: "fs_list", reqId: "r1" });
+    await injector.handleInput({ type: "fs_download_start", transferId: "d1", path: "/tmp/a.txt" });
+    await injector.handleInput({ type: "fs_download_cancel", transferId: "d1" });
+
+    // Switching to viewOnly disables requestCursorShape
+    injector.setViewOnly(true);
+    expect(injector.requestCursorShape()).toBe(false);
+    injector.dispose();
+  });
+
+  it.skipIf(process.platform !== "darwin")(
+    "real macOS JXA worker responds to cursor query with CURSOR:<shape> and zero stderr",
+    async () => {
+      const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+        const proc = spawn("osascript", ["-l", "JavaScript", "-e", MACOS_INPUT_JXA_SCRIPT], {
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+        let stdout = "";
+        let stderr = "";
+        let sentCursor = false;
+        let sentExit = false;
+
+        const timer = setTimeout(() => {
+          proc.kill("SIGKILL");
+          reject(new Error(`JXA cursor test timed out. stdout=${JSON.stringify(stdout)} stderr=${JSON.stringify(stderr)}`));
+        }, 8_000);
+
+        proc.stdout.on("data", (chunk: Buffer) => {
+          stdout += chunk.toString("utf8");
+          if (!sentCursor && stdout.includes("READY")) {
+            sentCursor = true;
+            proc.stdin.write('{"t":"cursor"}\n');
+          }
+          if (!sentExit && stdout.includes("CURSOR:")) {
+            sentExit = true;
+            proc.stdin.write("EXIT\n");
+            proc.stdin.end();
+          }
+        });
+        proc.stderr.on("data", (chunk: Buffer) => {
+          stderr += chunk.toString("utf8");
+        });
+        proc.once("error", (err) => {
+          clearTimeout(timer);
+          reject(err);
+        });
+        proc.once("exit", (code) => {
+          clearTimeout(timer);
+          resolve({ code, stdout, stderr });
+        });
+      });
+
+      expect(result.code).toBe(0);
+      expect(result.stderr.trim()).toBe("");
+      const lines = result.stdout.trim().split(/\r?\n/);
+      expect(lines[0]).toBe("READY");
+      expect(lines[1]).toMatch(/^CURSOR:[a-z-]+$/);
+    },
+  );
 });

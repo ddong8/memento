@@ -2,7 +2,9 @@ import * as electron from "electron";
 import { spawn, type ChildProcess } from "node:child_process";
 import {
   clampNormalizedCoord,
+  normalizeRemoteDesktopCursorShape,
   projectDisplayCoords,
+  type RemoteDesktopCursorShape,
   type RemoteDesktopDisplayInfo,
   type RemoteDesktopInputMessage,
   type RemoteDesktopModifiers,
@@ -41,7 +43,74 @@ export const MACOS_INPUT_JXA_SCRIPT = `
   ObjC.import("CoreGraphics");
   ObjC.import("Foundation");
 
+  let hasAppKit = false;
+  try {
+    ObjC.import("AppKit");
+    hasAppKit = true;
+  } catch (_appKitErr) {
+    hasAppKit = false;
+  }
+
   ObjC.bindFunction("CGEventKeyboardSetUnicodeString", ["void", ["^{__CGEvent=}", "unsigned long", "^v"]]);
+
+  const stdin = $.NSFileHandle.fileHandleWithStandardInput;
+  const stdout = $.NSFileHandle.fileHandleWithStandardOutput;
+
+  let cursorCache = null;
+  function ensureCursorCache() {
+    if (cursorCache !== null) return cursorCache;
+    cursorCache = [];
+    if (!hasAppKit) return cursorCache;
+    try {
+      const app = $.NSApplication.sharedApplication;
+      if (app && app.setActivationPolicy) {
+        app.setActivationPolicy($.NSApplicationActivationPolicyProhibited);
+      }
+      const specs = [
+        ["text", "IBeamCursor"],
+        ["pointer", "pointingHandCursor"],
+        ["ew-resize", "resizeLeftRightCursor"],
+        ["ns-resize", "resizeUpDownCursor"],
+        ["grab", "openHandCursor"],
+        ["grabbing", "closedHandCursor"],
+        ["crosshair", "crosshairCursor"],
+        ["not-allowed", "operationNotAllowedCursor"]
+      ];
+      for (let i = 0; i < specs.length; i++) {
+        try {
+          const cur = $.NSCursor[specs[i][1]];
+          const img = cur ? cur.image : null;
+          const tiff = img ? img.TIFFRepresentation : null;
+          if (tiff) {
+            cursorCache.push({ shape: specs[i][0], tiff: tiff });
+          }
+        } catch (_curErr) {}
+      }
+    } catch (_cacheErr) {
+      cursorCache = [];
+    }
+    return cursorCache;
+  }
+
+  function getCursorShape() {
+    if (!hasAppKit) return "default";
+    try {
+      const cache = ensureCursorCache();
+      if (!cache || cache.length === 0) return "default";
+      const cur = $.NSCursor.currentSystemCursor;
+      if (!cur) return "default";
+      const img = cur.image;
+      if (!img) return "default";
+      const tiff = img.TIFFRepresentation;
+      if (!tiff) return "default";
+      for (let i = 0; i < cache.length; i++) {
+        if (tiff.isEqualToData(cache[i].tiff)) {
+          return cache[i].shape;
+        }
+      }
+    } catch (_shapeErr) {}
+    return "default";
+  }
 
   const TAP = 0; // kCGHIDEventTap
   const EV_LEFT_DOWN = 1;
@@ -234,11 +303,15 @@ export const MACOS_INPUT_JXA_SCRIPT = `
       } catch (_wakeErr) {
         // Fallback: subtle relative wake handled cleanly if caffeinate unavailable
       }
+      return;
+    }
+
+    if (t === "cursor") {
+      const shape = getCursorShape();
+      stdout.writeData($("CURSOR:" + shape + "\\n").dataUsingEncoding($.NSUTF8StringEncoding));
     }
   }
 
-  const stdin = $.NSFileHandle.fileHandleWithStandardInput;
-  const stdout = $.NSFileHandle.fileHandleWithStandardOutput;
   const nlData = $("\\n").dataUsingEncoding($.NSUTF8StringEncoding);
 
   stdout.writeData($("READY\\n").dataUsingEncoding($.NSUTF8StringEncoding));
@@ -351,8 +424,28 @@ public static class MementoWin32Input {
     public ushort wParamH;
   }
 
+  [StructLayout(LayoutKind.Sequential)]
+  public struct POINT {
+    public int x;
+    public int y;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  public struct CURSORINFO {
+    public int cbSize;
+    public int flags;
+    public IntPtr hCursor;
+    public POINT ptScreenPos;
+  }
+
   [DllImport("user32.dll", SetLastError = true)]
   public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+  [DllImport("user32.dll")]
+  public static extern bool GetCursorInfo(ref CURSORINFO pci);
+
+  [DllImport("user32.dll")]
+  public static extern IntPtr LoadCursor(IntPtr hInstance, IntPtr lpCursorName);
 
   [DllImport("user32.dll")]
   public static extern int GetSystemMetrics(int nIndex);
@@ -500,6 +593,45 @@ public static class MementoWin32Input {
     inp[0].u.mi.dwFlags = MOUSEEVENTF_MOVE;
     Send(inp);
   }
+
+  private static bool _cursorsLoaded = false;
+  private static IntPtr _hIbeam, _hHand, _hSizeWE, _hSizeNS, _hSizeNWSE, _hSizeNESW, _hSizeAll, _hWait, _hNo, _hCross;
+
+  private static void EnsureCursors() {
+    if (_cursorsLoaded) return;
+    _cursorsLoaded = true;
+    _hIbeam = LoadCursor(IntPtr.Zero, (IntPtr)32513);
+    _hHand = LoadCursor(IntPtr.Zero, (IntPtr)32649);
+    _hSizeWE = LoadCursor(IntPtr.Zero, (IntPtr)32644);
+    _hSizeNS = LoadCursor(IntPtr.Zero, (IntPtr)32645);
+    _hSizeNWSE = LoadCursor(IntPtr.Zero, (IntPtr)32642);
+    _hSizeNESW = LoadCursor(IntPtr.Zero, (IntPtr)32643);
+    _hSizeAll = LoadCursor(IntPtr.Zero, (IntPtr)32646);
+    _hWait = LoadCursor(IntPtr.Zero, (IntPtr)32514);
+    _hNo = LoadCursor(IntPtr.Zero, (IntPtr)32648);
+    _hCross = LoadCursor(IntPtr.Zero, (IntPtr)32515);
+  }
+
+  public static string GetCursorShape() {
+    try {
+      EnsureCursors();
+      CURSORINFO ci = new CURSORINFO();
+      ci.cbSize = Marshal.SizeOf(typeof(CURSORINFO));
+      if (!GetCursorInfo(ref ci) || ci.hCursor == IntPtr.Zero) return "default";
+      IntPtr h = ci.hCursor;
+      if (h == _hIbeam) return "text";
+      if (h == _hHand) return "pointer";
+      if (h == _hSizeWE) return "ew-resize";
+      if (h == _hSizeNS) return "ns-resize";
+      if (h == _hSizeNWSE) return "nwse-resize";
+      if (h == _hSizeNESW) return "nesw-resize";
+      if (h == _hSizeAll) return "move";
+      if (h == _hWait) return "wait";
+      if (h == _hNo) return "not-allowed";
+      if (h == _hCross) return "crosshair";
+    } catch {}
+    return "default";
+  }
 }
 "@
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
@@ -525,6 +657,10 @@ while ($null -ne ($rawLine = [Console]::In.ReadLine())) {
       "keyup" { [MementoWin32Input]::Key([uint16]$cmdObj.k, $false, [bool]$cmdObj.e) }
       "text" { [MementoWin32Input]::Text([string]$cmdObj.s) }
       "wake" { [MementoWin32Input]::Wake() }
+      "cursor" {
+        [Console]::Out.WriteLine("CURSOR:" + [MementoWin32Input]::GetCursorShape())
+        [Console]::Out.Flush()
+      }
     }
   } catch {
     # Ignore malformed single command without exiting worker
@@ -656,6 +792,7 @@ export interface RemoteDesktopInputInjectorOptions {
   writeClipboard?: (text: string) => void | Promise<void>;
   wakeDisplay?: () => void;
   lockScreen?: () => void | Promise<void>;
+  onCursorShape?: (shape: RemoteDesktopCursorShape) => void;
   spawnFn?: typeof spawn;
   linuxTool?: LinuxInputTool;
   whichSync?: (binary: string) => boolean;
@@ -674,6 +811,7 @@ type WorkerCommand =
   | { t: "keyup"; k: number; f?: number; e?: boolean }
   | { t: "text"; s: string }
   | { t: "wake" }
+  | { t: "cursor" }
   | { t: "exit" };
 
 /**
@@ -692,6 +830,7 @@ export class RemoteDesktopInputInjector {
   private readonly writeClipboardFn: (text: string) => void | Promise<void>;
   private readonly wakeDisplayFn?: () => void;
   private readonly lockScreenFn?: () => void | Promise<void>;
+  private readonly onCursorShapeFn?: (shape: RemoteDesktopCursorShape) => void;
   private readonly spawnFn: typeof spawn;
   private readonly explicitLinuxTool?: LinuxInputTool;
   private readonly whichSync?: (binary: string) => boolean;
@@ -713,6 +852,7 @@ export class RemoteDesktopInputInjector {
   private readyPromise: Promise<boolean> | null = null;
   private readyResolve: ((ok: boolean) => void) | null = null;
   private lineBuf = "";
+  private lastCursorShape: RemoteDesktopCursorShape | null = null;
   private crashCount = 0;
   private cooldownUntil = 0;
   private disposed = false;
@@ -725,6 +865,7 @@ export class RemoteDesktopInputInjector {
     this.dipToScreenPointFn = opts.dipToScreenPoint;
     this.wakeDisplayFn = opts.wakeDisplay;
     this.lockScreenFn = opts.lockScreen;
+    this.onCursorShapeFn = opts.onCursorShape;
     this.spawnFn = opts.spawnFn ?? spawn;
     this.explicitLinuxTool = opts.linuxTool;
     this.whichSync = opts.whichSync;
@@ -784,6 +925,17 @@ export class RemoteDesktopInputInjector {
     return this.pressedButtons;
   }
 
+  /**
+   * Requests the current OS cursor shape from an already-running persistent worker.
+   * Never spawns a subprocess when idle; the worker replies asynchronously via `CURSOR:<shape>`.
+   */
+  requestCursorShape(): boolean {
+    if (this.disposed || this.viewOnly) return false;
+    if (this.platform !== "darwin" && this.platform !== "win32") return false;
+    if (!this.ready || !this.child || this.child.killed) return false;
+    return this.writeRawLineToActiveChild(JSON.stringify({ t: "cursor" }));
+  }
+
   private getLinuxTool(): LinuxInputTool {
     if (this.resolvedLinuxTool !== null) return this.resolvedLinuxTool;
     if (this.explicitLinuxTool) {
@@ -812,6 +964,7 @@ export class RemoteDesktopInputInjector {
     this.child = null;
     this.ready = false;
     this.lineBuf = "";
+    this.lastCursorShape = null;
     if (this.readyResolve) {
       const done = this.readyResolve;
       this.readyResolve = null;
@@ -931,12 +1084,19 @@ export class RemoteDesktopInputInjector {
       const lines = this.lineBuf.split(/\r?\n/);
       this.lineBuf = lines.pop() ?? "";
       for (const raw of lines) {
-        if (raw.trim() === "READY") {
+        const trimmed = raw.trim();
+        if (trimmed === "READY") {
           this.ready = true;
           this.crashCount = 0;
           const done = this.readyResolve;
           this.readyResolve = null;
           done?.(true);
+        } else if (trimmed.startsWith("CURSOR:")) {
+          const shape = normalizeRemoteDesktopCursorShape(trimmed.slice("CURSOR:".length).trim());
+          if (shape !== this.lastCursorShape) {
+            this.lastCursorShape = shape;
+            this.onCursorShapeFn?.(shape);
+          }
         }
       }
     });
@@ -1242,13 +1402,13 @@ export class RemoteDesktopInputInjector {
       return;
     }
     if (this.platform === "darwin") {
-      const ok = await this.runOneShotCommand("pmset", ["displaysleepnow"], 3_000);
+      const ok = await this.runOneShotCommand(
+        "osascript",
+        ["-e", 'tell application "System Events" to keystroke "q" using {control down, command down}'],
+        3_000,
+      );
       if (!ok && !this.disposed) {
-        await this.runOneShotCommand(
-          "osascript",
-          ["-e", 'tell application "System Events" to keystroke "q" using {control down, command down}'],
-          3_000,
-        );
+        await this.runOneShotCommand("pmset", ["displaysleepnow"], 3_000);
       }
       return;
     }
@@ -1283,11 +1443,16 @@ export class RemoteDesktopInputInjector {
       msg.type === "set_audio" ||
       msg.type === "set_clipboard_sync" ||
       msg.type === "set_auto_lock" ||
+      msg.type === "set_privacy_screen" ||
+      msg.type === "clipboard_set_image" ||
       msg.type === "request_keyframe" ||
       msg.type === "file_start" ||
       msg.type === "file_chunk" ||
       msg.type === "file_end" ||
-      msg.type === "file_cancel"
+      msg.type === "file_cancel" ||
+      msg.type === "fs_list" ||
+      msg.type === "fs_download_start" ||
+      msg.type === "fs_download_cancel"
     ) {
       return;
     }

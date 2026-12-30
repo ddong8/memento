@@ -104,6 +104,36 @@ export interface RemoteDesktopModifiers {
   meta?: boolean;
 }
 
+export type RemoteDesktopCursorShape =
+  | "default"
+  | "pointer"
+  | "text"
+  | "move"
+  | "ew-resize"
+  | "ns-resize"
+  | "nesw-resize"
+  | "nwse-resize"
+  | "grab"
+  | "grabbing"
+  | "not-allowed"
+  | "wait"
+  | "crosshair";
+
+export type RemoteDesktopClipboardImageMime = "image/png" | "image/jpeg" | "image/webp";
+
+export interface RemoteDesktopFsEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  size: number;
+  mtimeMs: number;
+}
+
+export interface RemoteDesktopFsRoot {
+  label: string;
+  path: string;
+}
+
 export type RemoteDesktopInputMessage =
   | {
       type: "mouse_move";
@@ -145,6 +175,11 @@ export type RemoteDesktopInputMessage =
       text: string;
     }
   | {
+      type: "clipboard_set_image";
+      mime: RemoteDesktopClipboardImageMime;
+      data: string;
+    }
+  | {
       type: "clipboard_get";
     }
   | {
@@ -172,6 +207,10 @@ export type RemoteDesktopInputMessage =
       enabled: boolean;
     }
   | {
+      type: "set_privacy_screen";
+      enabled: boolean;
+    }
+  | {
       type: "set_clipboard_sync";
       enabled: boolean;
     }
@@ -184,6 +223,7 @@ export type RemoteDesktopInputMessage =
       name: string;
       size: number;
       mime?: string;
+      targetDir?: string;
     }
   | {
       type: "file_chunk";
@@ -197,6 +237,20 @@ export type RemoteDesktopInputMessage =
     }
   | {
       type: "file_cancel";
+      transferId: string;
+    }
+  | {
+      type: "fs_list";
+      reqId: string;
+      path?: string;
+    }
+  | {
+      type: "fs_download_start";
+      transferId: string;
+      path: string;
+    }
+  | {
+      type: "fs_download_cancel";
       transferId: string;
     }
   | {
@@ -225,6 +279,49 @@ export type RemoteDesktopHostMessage =
   | {
       type: "clipboard";
       text: string;
+    }
+  | {
+      type: "clipboard_image";
+      mime: RemoteDesktopClipboardImageMime;
+      data: string;
+    }
+  | {
+      type: "privacy_state";
+      enabled: boolean;
+      supported: boolean;
+      message?: string;
+    }
+  | {
+      type: "cursor_shape";
+      shape: RemoteDesktopCursorShape;
+    }
+  | {
+      type: "fs_list_result";
+      reqId: string;
+      path: string;
+      parentPath?: string;
+      roots?: RemoteDesktopFsRoot[];
+      entries: RemoteDesktopFsEntry[];
+      error?: string;
+    }
+  | {
+      type: "fs_download_meta";
+      transferId: string;
+      name: string;
+      size: number;
+      mime?: string;
+      error?: string;
+    }
+  | {
+      type: "fs_download_chunk";
+      transferId: string;
+      index: number;
+      data: string;
+    }
+  | {
+      type: "fs_download_end";
+      transferId: string;
+      totalBytes: number;
     }
   | {
       type: "displays";
@@ -260,9 +357,40 @@ export type RemoteDesktopHostMessage =
 export const REMOTE_DESKTOP_CONTROL_CHANNEL = "rd-control";
 export const REMOTE_DESKTOP_MAX_TEXT_CHARS = 8192;
 export const REMOTE_DESKTOP_MAX_CLIPBOARD_CHARS = 262_144;
+export const REMOTE_DESKTOP_MAX_CLIPBOARD_IMAGE_B64 = 196_608;
 export const REMOTE_DESKTOP_MAX_FILE_BYTES = 50 * 1024 * 1024;
 export const REMOTE_DESKTOP_FILE_CHUNK_BYTES = 32 * 1024;
 export const REMOTE_DESKTOP_MAX_FILE_CHUNK_B64 = 65_536;
+export const REMOTE_DESKTOP_MAX_FS_ENTRIES = 500;
+export const REMOTE_DESKTOP_MAX_FS_PATH_CHARS = 1024;
+
+const VALID_CURSOR_SHAPES = new Set<RemoteDesktopCursorShape>([
+  "default",
+  "pointer",
+  "text",
+  "move",
+  "ew-resize",
+  "ns-resize",
+  "nesw-resize",
+  "nwse-resize",
+  "grab",
+  "grabbing",
+  "not-allowed",
+  "wait",
+  "crosshair",
+]);
+
+export function normalizeRemoteDesktopCursorShape(raw: unknown): RemoteDesktopCursorShape {
+  if (typeof raw === "string" && VALID_CURSOR_SHAPES.has(raw as RemoteDesktopCursorShape)) {
+    return raw as RemoteDesktopCursorShape;
+  }
+  return "default";
+}
+
+function normalizeClipboardImageMime(raw: unknown): RemoteDesktopClipboardImageMime | null {
+  if (raw === "image/png" || raw === "image/jpeg" || raw === "image/webp") return raw;
+  return null;
+}
 
 /**
  * Sanitizes an untrusted filename for remote desktop file drop transfers:
@@ -398,6 +526,13 @@ export function parseRemoteDesktopInputMessage(raw: unknown): RemoteDesktopInput
       if (typeof m.text !== "string") return null;
       return { type: "clipboard_set", text: m.text.slice(0, REMOTE_DESKTOP_MAX_CLIPBOARD_CHARS) };
     }
+    case "clipboard_set_image": {
+      const mime = normalizeClipboardImageMime(m.mime);
+      const data = typeof m.data === "string" ? m.data.trim() : "";
+      if (!mime || !data || data.length > REMOTE_DESKTOP_MAX_CLIPBOARD_IMAGE_B64) return null;
+      if (!/^[A-Za-z0-9+/=]+$/.test(data)) return null;
+      return { type: "clipboard_set_image", mime, data };
+    }
     case "clipboard_get":
       return { type: "clipboard_get" };
     case "switch_display": {
@@ -426,6 +561,8 @@ export function parseRemoteDesktopInputMessage(raw: unknown): RemoteDesktopInput
       return { type: "lock_screen" };
     case "set_auto_lock":
       return { type: "set_auto_lock", enabled: Boolean(m.enabled) };
+    case "set_privacy_screen":
+      return { type: "set_privacy_screen", enabled: Boolean(m.enabled) };
     case "set_clipboard_sync":
       return { type: "set_clipboard_sync", enabled: Boolean(m.enabled) };
     case "request_keyframe":
@@ -437,12 +574,17 @@ export function parseRemoteDesktopInputMessage(raw: unknown): RemoteDesktopInput
       if (size < 0 || size > REMOTE_DESKTOP_MAX_FILE_BYTES) return null;
       const name = sanitizeRemoteDesktopFileName(m.name);
       const mime = typeof m.mime === "string" && m.mime.trim() ? m.mime.trim().slice(0, 128) : undefined;
+      const rawTargetDir =
+        typeof m.targetDir === "string" && m.targetDir.trim() && !m.targetDir.includes("\0")
+          ? m.targetDir.trim().slice(0, REMOTE_DESKTOP_MAX_FS_PATH_CHARS)
+          : undefined;
       return {
         type: "file_start",
         transferId,
         name,
         size,
         ...(mime ? { mime } : {}),
+        ...(rawTargetDir ? { targetDir: rawTargetDir } : {}),
       };
     }
     case "file_chunk": {
@@ -459,6 +601,31 @@ export function parseRemoteDesktopInputMessage(raw: unknown): RemoteDesktopInput
       const transferId = typeof m.transferId === "string" ? m.transferId.trim().slice(0, 64) : "";
       if (!transferId || !/^[A-Za-z0-9_-]+$/.test(transferId)) return null;
       return { type, transferId };
+    }
+    case "fs_list": {
+      const reqId = typeof m.reqId === "string" ? m.reqId.trim().slice(0, 64) : "";
+      if (!reqId || !/^[A-Za-z0-9_-]+$/.test(reqId)) return null;
+      const rawPath =
+        typeof m.path === "string" && m.path.trim() && !m.path.includes("\0")
+          ? m.path.trim().slice(0, REMOTE_DESKTOP_MAX_FS_PATH_CHARS)
+          : undefined;
+      return {
+        type: "fs_list",
+        reqId,
+        ...(rawPath ? { path: rawPath } : {}),
+      };
+    }
+    case "fs_download_start": {
+      const transferId = typeof m.transferId === "string" ? m.transferId.trim().slice(0, 64) : "";
+      if (!transferId || !/^[A-Za-z0-9_-]+$/.test(transferId)) return null;
+      const rawPath = typeof m.path === "string" ? m.path.trim() : "";
+      if (!rawPath || rawPath.length > REMOTE_DESKTOP_MAX_FS_PATH_CHARS || rawPath.includes("\0")) return null;
+      return { type: "fs_download_start", transferId, path: rawPath };
+    }
+    case "fs_download_cancel": {
+      const transferId = typeof m.transferId === "string" ? m.transferId.trim().slice(0, 64) : "";
+      if (!transferId || !/^[A-Za-z0-9_-]+$/.test(transferId)) return null;
+      return { type: "fs_download_cancel", transferId };
     }
     case "release_all":
       return { type: "release_all" };

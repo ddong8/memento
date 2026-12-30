@@ -1156,5 +1156,19 @@ describe("3. Multi-replica Redis session/ICE relay & device WebSocket rd_* anti-
       body: JSON.stringify({ type: "file_start", transferId: "tx1", name: "a.txt", size: 10 }),
     });
     expect(fileRes.status).toBe(403);
+
+    for (const blockedCmd of [
+      { type: "set_privacy_screen", enabled: true },
+      { type: "clipboard_set_image", mime: "image/png", data: "iVBORw0KGgo=" },
+      { type: "fs_list", reqId: "req_1" },
+      { type: "fs_download_start", transferId: "dl_1", path: "/tmp/a.txt" },
+    ]) {
+      const blockedRes = await app.request(`/api/remote-desktop/sessions/${sid}/control`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(blockedCmd),
+      });
+      expect(blockedRes.status).toBe(403);
+    }
   });
 });

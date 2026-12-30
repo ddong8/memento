@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `711622e7` · Updated: `2026-12-30`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `7cb891f4` · Updated: `2026-12-30`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 51 组 API 路由 / 444 个接口 · 40 个前端页面 · 49 个数据模型 · 100 个服务模块 · 495 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `f932f436` (2026-12-30): fix(remote-desktop): 修复 WebRTC SDP 换行截断与 Unified Plan 顺序并接入 Cloudflare Realtime TURN (v1.0.291)
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-WS-EXEC-REMIND`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-ASK-ANY-ATTACHMENT`, `R-CONVERSATION-DATA-PERMANENT`, `F-BLUEPRINT`, `R-ENT-DEVICE-POLICY`
+- 最近改动 (Latest): `eaa133c8` (2026-12-30): feat(remote-desktop): 全终端远控极致优化（手机原生横屏与防误触、光标零偏移与自动跟随缩放、30秒原地ICE自愈、双向自动剪贴板、文件传输与锁屏）(v1.0.292)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-WS-EXEC-REMIND`, `R-ASK-ANY-ATTACHMENT`, `R-CONVERSATION-DATA-PERMANENT`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -803,14 +803,14 @@ flowchart TD
 
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (16 commits)
 - [`apps/mobile/src/lib/injected-client-helpers.ts`](apps/mobile/src/lib/injected-client-helpers.ts) (6 commits)
-- [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (6 commits)
 - [`apps/mobile/src/app/index.tsx`](apps/mobile/src/app/index.tsx) (5 commits)
 - [`packages/daemon/assets/agy_acp.mjs`](packages/daemon/assets/agy_acp.mjs) (5 commits)
 - [`packages/daemon/assets/codex_app.mjs`](packages/daemon/assets/codex_app.mjs) (5 commits)
 - [`packages/server/src/routes/tasks.ts`](packages/server/src/routes/tasks.ts) (5 commits)
-- [`packages/server/test/backend-hardening-20261218.test.ts`](packages/server/test/backend-hardening-20261218.test.ts) (5 commits)
-- [`packages/server/test/perf-p0-p2-20261220.test.ts`](packages/server/test/perf-p0-p2-20261220.test.ts) (5 commits)
-- [`packages/server/test/perf-round3-20261221.test.ts`](packages/server/test/perf-round3-20261221.test.ts) (5 commits)
+- [`packages/server/src/services/ingest-service.ts`](packages/server/src/services/ingest-service.ts) (5 commits)
+- [`apps/mobile/test/injected-helpers.test.ts`](apps/mobile/test/injected-helpers.test.ts) (4 commits)
+- [`apps/web/src/app/ask/page.tsx`](apps/web/src/app/ask/page.tsx) (4 commits)
+- [`apps/web/src/app/globals.css`](apps/web/src/app/globals.css) (4 commits)
 
 ## 8. Development & Verification Commands
 
@@ -833,11 +833,11 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `eaa133c8` (2026-12-30): feat(remote-desktop): 全终端远控极致优化（手机原生横屏与防误触、光标零偏移与自动跟随缩放、30秒原地ICE自愈、双向自动剪贴板、文件传输与锁屏）(v1.0.292)
 - `f932f436` (2026-12-30): fix(remote-desktop): 修复 WebRTC SDP 换行截断与 Unified Plan 顺序并接入 Cloudflare Realtime TURN (v1.0.291)
 - `b2806357` (2026-12-30): feat(remote-desktop): 新增全栈内置 WebRTC 远程桌面（H.264 硬件推屏、跨平台零依赖键鼠注入、多屏自适应、移动端触控板、TURN 临时凭证与 AI 联动）(v1.0.290)
 - `13184cd9` (2026-12-30): perf(daemon): 静默自愈 Antigravity 与 Codex 首次瞬时波动、缓存不可达桌面探测并过滤预期超时诊断 (v1.0.289)
 - `5875339a` (2026-12-30): fix(web): 模型超时重试恢复后立即清除外层重试横幅并按轮次重置计数
-- `f441187c` (2026-12-30): feat(reliability,inbox,ask): 新增任务结果落盘回执、桌面退出守卫、PR 持久盯控、统一等我处理中心与跨智能体交接证据 (v1.0.288)
 
 ## 10. Key Environment Variables & Configuration
 
@@ -860,8 +860,8 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `eaa133c8` feat(remote-desktop): 全终端远控极致优化（手机原生横屏与防误触、光标零偏移与自动跟随缩放、30秒原地ICE自愈、双向自动剪贴板、文件传输与 → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 - `f932f436` fix(remote-desktop): 修复 WebRTC SDP 换行截断与 Unified Plan 顺序并接入 Cloudflare Realtime  → `R-WS-EXEC-REMIND`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-ASK-ANY-ATTACHMENT`, `R-CONVERSATION-DATA-PERMANENT`
-- `b2806357` feat(remote-desktop): 新增全栈内置 WebRTC 远程桌面（H.264 硬件推屏、跨平台零依赖键鼠注入、多屏自适应、移动端触控板、TURN → `F-BLUEPRINT`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-WS-EXEC-REMIND`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-EXEC-KEY-PER-SERVER`, `R-DAEMON-FOLLOWS-SERVER`, `R-DEVICE-LIVE-STATUS`, `R-GZIP-UPLOAD`, `R-ALL-TYPESCRIPT`, `R-UI-COMMERCIAL`, `R-ASK-ANY-ATTACHMENT`, `R-STANDALONE-DISCOVERY-SYNC`, `R-SERVER-SECURITY-HARDENING`, `R-CONVERSATION-DATA-PERMANENT`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

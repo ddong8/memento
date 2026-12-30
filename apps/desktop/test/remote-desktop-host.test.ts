@@ -12,7 +12,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { RemoteDesktopDisplayInfo, RemoteDesktopInputMessage, RemoteDesktopPermissions } from "@memento/core";
+import {
+  REMOTE_DESKTOP_FILE_CHUNK_BYTES,
+  REMOTE_DESKTOP_MAX_CLIPBOARD_IMAGE_B64,
+  REMOTE_DESKTOP_MAX_FILE_BYTES,
+  type RemoteDesktopCursorShape,
+  type RemoteDesktopDisplayInfo,
+  type RemoteDesktopInputMessage,
+  type RemoteDesktopPermissions,
+} from "@memento/core";
 
 class FakeUtilityChild extends EventEmitter {
   static nextPid = 9100;
@@ -39,7 +47,32 @@ vi.mock("electron", () => ({
     },
   },
   BrowserWindow: vi.fn(),
-  clipboard: { readText: vi.fn(() => ""), writeText: vi.fn() },
+  ClipboardItem: vi.fn(),
+  clipboard: {
+    readText: vi.fn(() => ""),
+    writeText: vi.fn(),
+    readImage: vi.fn(() => ({
+      isEmpty: () => true,
+      toPNG: () => Buffer.alloc(0),
+      toJPEG: () => Buffer.alloc(0),
+      getSize: () => ({ width: 0, height: 0 }),
+      resize: function () {
+        return this;
+      },
+    })),
+    writeImage: vi.fn(),
+  },
+  nativeImage: {
+    createFromBuffer: vi.fn((buf: Buffer) => ({
+      isEmpty: () => buf.length === 0,
+      toPNG: () => buf,
+      toJPEG: () => buf,
+      getSize: () => ({ width: 100, height: 100 }),
+      resize: function () {
+        return this;
+      },
+    })),
+  },
   desktopCapturer: { getSources: vi.fn(async () => []) },
   ipcMain: new EventEmitter(),
   nativeTheme: { shouldUseDarkColors: false },
@@ -60,8 +93,10 @@ import {
   normalizeSdp,
   REMOTE_HOST_IPC_CHANNELS,
   RemoteDesktopHostManager,
+  type RemoteDesktopClipboardLike,
   type RemoteDesktopDaemonBridge,
   type RemoteDesktopInputInjectorLike,
+  type RemoteDesktopNativeImageLike,
 } from "../src/remote-desktop/host-manager";
 import type { RemoteHostPermissionKind } from "../src/remote-desktop/host-preload";
 
@@ -139,6 +174,9 @@ class FakeBrowserWindow extends EventEmitter {
   }
 
   setVisibleOnAllWorkspaces = vi.fn();
+  setContentProtection = vi.fn();
+  setIgnoreMouseEvents = vi.fn();
+  moveTop = vi.fn();
 
   setBounds(next: { x: number; y: number; width: number; height: number }): void {
     this.bounds = next;
@@ -198,9 +236,11 @@ class FakeInputInjector implements RemoteDesktopInputInjectorLike {
   viewOnly = false;
   activeDisplay: RemoteDesktopDisplayInfo | null = null;
   inputs: RemoteDesktopInputMessage[] = [];
+  onCursorShape?: (shape: RemoteDesktopCursorShape) => void;
   releaseAllKeys = vi.fn();
   lockScreen = vi.fn();
   dispose = vi.fn();
+  requestCursorShape = vi.fn(() => false);
 
   setViewOnly(viewOnly: boolean): void {
     this.viewOnly = viewOnly;
@@ -230,11 +270,20 @@ describe("RemoteDesktopHostManager", () => {
   let openPermSettings: ReturnType<typeof vi.fn>;
   let currentPermissions: RemoteDesktopPermissions;
   let downloadsDir: string;
+  let homeDir: string;
   let manager: RemoteDesktopHostManager;
 
   function buildManager(
     platform: NodeJS.Platform = "darwin",
-    extraOpts?: { withWindowSession?: boolean; clipboardPollIntervalMs?: number; downloadsDir?: string },
+    extraOpts?: {
+      withWindowSession?: boolean;
+      clipboardPollIntervalMs?: number;
+      cursorPollIntervalMs?: number;
+      downloadsDir?: string;
+      homeDir?: string;
+      clipboard?: RemoteDesktopClipboardLike;
+      createNativeImageFromBuffer?: (buf: Buffer) => RemoteDesktopNativeImageLike;
+    },
   ): RemoteDesktopHostManager {
     const displays = makeFakeDisplays();
     const sources = makeFakeSources();
@@ -245,11 +294,14 @@ describe("RemoteDesktopHostManager", () => {
       platform,
       offerTimeoutMs: 2_000,
       downloadsDir: extraOpts?.downloadsDir ?? downloadsDir,
+      homeDir: extraOpts?.homeDir ?? homeDir,
       clipboardPollIntervalMs: extraOpts?.clipboardPollIntervalMs,
+      cursorPollIntervalMs: extraOpts?.cursorPollIntervalMs,
       probePermissions: () => currentPermissions,
       openPermissionSettings: (kind: RemoteHostPermissionKind) => openPermSettings(kind),
-      createInputInjector: () => {
+      createInputInjector: (opts) => {
         const inj = new FakeInputInjector();
+        inj.onCursorShape = opts.onCursorShape;
         createdInjectors.push(inj);
         return inj;
       },
@@ -260,10 +312,11 @@ describe("RemoteDesktopHostManager", () => {
         start: powerSaveStart as unknown as (type: "prevent-app-suspension" | "prevent-display-sleep") => number,
         stop: powerSaveStop as unknown as (id: number) => void,
       },
-      clipboard: {
+      clipboard: extraOpts?.clipboard ?? {
         readText: clipboardRead as unknown as () => string,
         writeText: clipboardWrite as unknown as (text: string) => void,
       },
+      createNativeImageFromBuffer: extraOpts?.createNativeImageFromBuffer,
       ipcMain: ipcMainFake,
       screenEvents: screenEventsFake as unknown as typeof import("electron").screen,
       createBrowserWindow: (opts) => {
@@ -282,6 +335,7 @@ describe("RemoteDesktopHostManager", () => {
     screenEventsFake = new EventEmitter();
     daemonCalls = [];
     downloadsDir = mkdtempSync(join(tmpdir(), "memento-rd-dl-"));
+    homeDir = mkdtempSync(join(tmpdir(), "memento-rd-home-"));
     daemonBridge = {
       call: vi.fn(async (method: "GET" | "POST", path: string, bodyOrTimeout?: unknown) => {
         daemonCalls.push({
@@ -305,6 +359,7 @@ describe("RemoteDesktopHostManager", () => {
   afterEach(async () => {
     await manager.dispose();
     rmSync(downloadsDir, { recursive: true, force: true });
+    rmSync(homeDir, { recursive: true, force: true });
   });
 
   it("rd_probe pairs multi-monitor displays with desktopCapturer sources and reports permissions", async () => {
@@ -1266,6 +1321,736 @@ describe("RemoteDesktopHostManager", () => {
     // Stop cleanly so no timers linger
     onCmdCb!({ type: "stop", sessionId: "vm-sess-2" });
     expect(endedCalls).toHaveLength(0);
+  });
+
+  it("remote-host.html pre-attaches silent audio track when starting muted and hot-unmutes mid-session without reconnect", async () => {
+    const hostHtml = readFileSync(join(desktopRoot, "static/remote-host.html"), "utf8");
+    const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(hostHtml);
+    expect(scriptMatch).not.toBeNull();
+
+    type CmdCb = (cmd: Record<string, unknown>) => void;
+    let onCmdCb: CmdCb | null = null;
+    const answers: Array<{ sessionId: string; payload: Record<string, unknown> }> = [];
+    const sentChannelMessages: Array<Record<string, unknown>> = [];
+
+    const makeTrack = (kind: "video" | "audio", id: string) => ({
+      id,
+      kind,
+      readyState: "live",
+      enabled: true,
+      contentHint: "",
+      onended: null as (() => void) | null,
+      stop: vi.fn(function (this: { readyState: string }) {
+        this.readyState = "ended";
+      }),
+    });
+    const makeStream = (videoTracks: ReturnType<typeof makeTrack>[], audioTracks: ReturnType<typeof makeTrack>[]) => ({
+      getVideoTracks: () => videoTracks,
+      getAudioTracks: () => audioTracks,
+      getTracks: () => [...videoTracks, ...audioTracks],
+    });
+
+    const silentAudioTrack = makeTrack("audio", "silent-audio-1");
+    const audioCtxClose = vi.fn(async () => undefined);
+    class FakeAudioContext {
+      createMediaStreamDestination = vi.fn(() => ({
+        stream: makeStream([], [silentAudioTrack]),
+      }));
+      close = audioCtxClose;
+    }
+
+    const createdPcs: Array<{
+      createAnswer: ReturnType<typeof vi.fn>;
+      addTrack: ReturnType<typeof vi.fn>;
+      audioSender: { replaceTrack: ReturnType<typeof vi.fn> } | null;
+      ondatachannel: ((ev: { channel: Record<string, unknown> }) => void) | null;
+    }> = [];
+
+    class FakeRTCPeerConnection {
+      signalingState = "stable";
+      connectionState = "connected";
+      iceConnectionState = "connected";
+      ondatachannel: ((ev: { channel: Record<string, unknown> }) => void) | null = null;
+      onconnectionstatechange: (() => void) | null = null;
+      oniceconnectionstatechange: (() => void) | null = null;
+      onicecandidate: ((ev: { candidate: unknown }) => void) | null = null;
+      audioSender: { replaceTrack: ReturnType<typeof vi.fn> } | null = null;
+
+      setRemoteDescription = vi.fn(async () => undefined);
+      createAnswer = vi.fn(async () => ({ type: "answer", sdp: "v=0\r\nfake-answer\r\n" }));
+      setLocalDescription = vi.fn(async () => undefined);
+      addIceCandidate = vi.fn(async () => undefined);
+      getTransceivers = vi.fn(() => []);
+      close = vi.fn();
+      addTrack = vi.fn((track: { kind: string }) => {
+        if (track.kind === "video") {
+          return {
+            getParameters: vi.fn(() => ({ encodings: [{}] })),
+            setParameters: vi.fn(async () => undefined),
+            replaceTrack: vi.fn(async () => undefined),
+          };
+        }
+        const sender = { replaceTrack: vi.fn(async () => undefined) };
+        this.audioSender = sender;
+        return sender;
+      });
+
+      constructor() {
+        createdPcs.push(this);
+      }
+    }
+
+    const hotAudioTrack = makeTrack("audio", "hot-loopback-audio-1");
+    const hotDummyVideo = makeTrack("video", "hot-dummy-video");
+    const getDisplayMediaImpl = vi.fn(async () => makeStream([hotDummyVideo], [hotAudioTrack]));
+    const getUserMediaImpl = vi.fn(async () => makeStream([makeTrack("video", "main-video-1")], []));
+
+    const sandbox: Record<string, unknown> = {
+      window: {
+        AudioContext: FakeAudioContext,
+        mementoRemoteHost: {
+          onCommand: (cb: CmdCb) => {
+            onCmdCb = cb;
+          },
+          sendAnswer: (sessionId: string, payload: Record<string, unknown>) => {
+            answers.push({ sessionId, payload });
+          },
+          sendIce: vi.fn(),
+          sendInput: vi.fn(),
+          sendState: vi.fn(),
+          sendEnded: vi.fn(),
+        },
+      },
+      navigator: {
+        mediaDevices: {
+          getDisplayMedia: (...args: unknown[]) => getDisplayMediaImpl(...(args as [])),
+          getUserMedia: (...args: unknown[]) => getUserMediaImpl(...(args as [])),
+        },
+      },
+      RTCPeerConnection: FakeRTCPeerConnection,
+      RTCRtpSender: {},
+      TextDecoder,
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+      Date,
+      Math,
+      JSON,
+      Object,
+      Array,
+      Number,
+      String,
+      Boolean,
+      Error,
+      Uint8Array,
+      ArrayBuffer,
+    };
+
+    runInNewContext(scriptMatch![1]!, sandbox);
+
+    // 1) Connect muted (audio: false): silent audio track is pre-attached with enabled=false
+    onCmdCb!({
+      type: "start_offer",
+      sessionId: "vm-hot-audio",
+      sdp: "v=0\r\noffer-muted\r\n",
+      sourceId: "screen:101:0",
+      quality: "hd",
+      audio: false,
+    });
+    await vi.waitFor(() => {
+      expect(answers).toHaveLength(1);
+    });
+    expect(answers[0]?.payload).toMatchObject({ ok: true, audio: false, audioDegraded: false });
+    expect(createdPcs).toHaveLength(1);
+    expect(silentAudioTrack.enabled).toBe(false);
+    expect(createdPcs[0]!.addTrack).toHaveBeenCalledWith(silentAudioTrack, expect.anything());
+    expect(createdPcs[0]!.audioSender).not.toBeNull();
+
+    // Attach fake control channel to capture any error notices
+    const fakeChannel = {
+      label: "rd-control",
+      readyState: "open",
+      send: vi.fn((raw: string) => sentChannelMessages.push(JSON.parse(raw) as Record<string, unknown>)),
+      close: vi.fn(),
+      onopen: null as (() => void) | null,
+      onmessage: null as ((e: { data: string }) => void) | null,
+      onclose: null as (() => void) | null,
+      onerror: null as (() => void) | null,
+    };
+    createdPcs[0]!.ondatachannel?.({ channel: fakeChannel });
+
+    // 2) Hot mid-session unmute: captures loopback audio and calls audioSender.replaceTrack without renegotiation
+    onCmdCb!({ type: "set_audio", sessionId: "vm-hot-audio", enabled: true });
+    await vi.waitFor(() => {
+      expect(createdPcs[0]!.audioSender!.replaceTrack).toHaveBeenCalledWith(hotAudioTrack);
+    });
+    expect(createdPcs).toHaveLength(1);
+    expect(createdPcs[0]!.createAnswer).toHaveBeenCalledTimes(1);
+    expect(hotDummyVideo.stop).toHaveBeenCalledTimes(1);
+    expect(sentChannelMessages.filter((m) => m.type === "notice")).toHaveLength(0);
+
+    // 3) Mute again: swaps back to disabled silentAudioTrack and stops live loopback track
+    onCmdCb!({ type: "set_audio", sessionId: "vm-hot-audio", enabled: false });
+    await vi.waitFor(() => {
+      expect(createdPcs[0]!.audioSender!.replaceTrack).toHaveBeenCalledWith(silentAudioTrack);
+      expect(hotAudioTrack.stop).toHaveBeenCalledTimes(1);
+    });
+    expect(silentAudioTrack.enabled).toBe(false);
+
+    // 4) Cleanup stops silentAudioTrack and closes AudioContext
+    onCmdCb!({ type: "stop", sessionId: "vm-hot-audio" });
+    expect(silentAudioTrack.stop).toHaveBeenCalledTimes(1);
+    expect(audioCtxClose).toHaveBeenCalledTimes(1);
+
+    // 5) Fallback when AudioContext is unavailable: binds existing audio transceiver sender for hot unmute
+    delete (sandbox.window as Record<string, unknown>).AudioContext;
+    const transceiverSender = { replaceTrack: vi.fn(async () => undefined) };
+    const origGetTransceivers = FakeRTCPeerConnection.prototype;
+    expect(origGetTransceivers).toBeDefined();
+    const fallbackHotAudio = makeTrack("audio", "fallback-hot-audio");
+    getDisplayMediaImpl.mockImplementationOnce(async () => makeStream([], [fallbackHotAudio]));
+    sandbox.RTCPeerConnection = class extends FakeRTCPeerConnection {
+      override getTransceivers = vi.fn(() => [{ kind: "audio", sender: transceiverSender }]);
+    };
+    onCmdCb!({
+      type: "start_offer",
+      sessionId: "vm-hot-audio-fallback",
+      sdp: "v=0\r\noffer-muted-fallback\r\n",
+      sourceId: "screen:101:0",
+      quality: "hd",
+      audio: false,
+    });
+    await vi.waitFor(() => {
+      expect(answers).toHaveLength(2);
+    });
+    onCmdCb!({ type: "set_audio", sessionId: "vm-hot-audio-fallback", enabled: true });
+    await vi.waitFor(() => {
+      expect(transceiverSender.replaceTrack).toHaveBeenCalledWith(fallbackHotAudio);
+    });
+    onCmdCb!({ type: "stop", sessionId: "vm-hot-audio-fallback" });
+  });
+
+  it("manages privacy black screen windows with content protection & click-through on macOS/Windows, rejects Linux & viewOnly, and cleans up on close", async () => {
+    const privacyHtml = readFileSync(join(desktopRoot, "static/remote-privacy.html"), "utf8");
+    expect(privacyHtml).toContain("#000000");
+    expect(privacyHtml).toContain("远程会话隐私保护中");
+    expect(/\p{Extended_Pictographic}/u.test(privacyHtml)).toBe(false);
+
+    const startSession = async (mgr: RemoteDesktopHostManager, sessionId: string, viewOnly: boolean) => {
+      const idxBefore = createdWindows.length;
+      const promise = mgr.handleDaemonCommand({
+        type: "rd_offer",
+        req_id: `req-${sessionId}`,
+        session_id: sessionId,
+        sdp: "v=0\r\noffer",
+        view_only: viewOnly,
+      });
+      await vi.waitFor(() => {
+        expect(createdWindows.length).toBeGreaterThanOrEqual(idxBefore + 2);
+      });
+      const hostWin = createdWindows[idxBefore]!;
+      const hudWin = createdWindows[idxBefore + 1]!;
+      ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.answer, hostWin.webContents, {
+        sessionId,
+        payload: { ok: true, sdp: "v=0\r\nanswer", type: "answer" },
+      });
+      await promise;
+      return { hostWin, hudWin };
+    };
+
+    const getHostMessages = (hostWin: FakeBrowserWindow) =>
+      hostWin.webContents.sent
+        .filter(
+          (item) =>
+            item.channel === REMOTE_HOST_IPC_CHANNELS.command &&
+            (item.payload as { type?: string })?.type === "send_host_message",
+        )
+        .map((item) => (item.payload as { message: Record<string, unknown> }).message);
+
+    // 1) macOS interactive session: enables 2 pitch-black privacy windows across 2 displays
+    const mac = await startSession(manager, "sess-priv-mac", false);
+    const winCountBefore = createdWindows.length;
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-priv-mac",
+      command: { type: "set_privacy_screen", enabled: true },
+    });
+
+    expect(createdWindows.length).toBe(winCountBefore + 2);
+    const privWins = createdWindows.slice(winCountBefore);
+    for (const w of privWins) {
+      expect(w.options.frame).toBe(false);
+      expect(w.options.backgroundColor).toBe("#000000");
+      expect(w.options.alwaysOnTop).toBe(true);
+      expect(w.options.skipTaskbar).toBe(true);
+      expect(w.options.focusable).toBe(false);
+      expect(w.setContentProtection).toHaveBeenCalledWith(true);
+      expect(w.setIgnoreMouseEvents).toHaveBeenCalledWith(true);
+      expect(w.alwaysOnTopArgs).toEqual([true, "screen-saver"]);
+      expect(w.loadedFile?.path).toContain("remote-privacy.html");
+      expect(w.shown).toBe(true);
+    }
+    expect(getHostMessages(mac.hostWin)).toContainEqual({
+      type: "privacy_state",
+      enabled: true,
+      supported: true,
+    });
+
+    // Disabling destroys all privacy windows
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-priv-mac",
+      command: { type: "set_privacy_screen", enabled: false },
+    });
+    expect(privWins.every((w) => w.isDestroyed())).toBe(true);
+    expect(getHostMessages(mac.hostWin)).toContainEqual({
+      type: "privacy_state",
+      enabled: false,
+      supported: true,
+    });
+
+    // Re-enable and verify HUD disconnect destroys all privacy windows immediately
+    const winCountBefore2 = createdWindows.length;
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-priv-mac",
+      command: { type: "set_privacy_screen", enabled: true },
+    });
+    const privWins2 = createdWindows.slice(winCountBefore2);
+    expect(privWins2).toHaveLength(2);
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.hudDisconnect, mac.hudWin.webContents);
+    await vi.waitFor(() => {
+      expect(manager.currentSessionId).toBeNull();
+    });
+    expect(privWins2.every((w) => w.isDestroyed())).toBe(true);
+
+    // 2) Windows supports privacy screen identically
+    await manager.dispose();
+    manager = buildManager("win32");
+    const winSess = await startSession(manager, "sess-priv-win", false);
+    const winIdx = createdWindows.length;
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-priv-win",
+      command: { type: "set_privacy_screen", enabled: true },
+    });
+    const winPrivWins = createdWindows.slice(winIdx);
+    expect(winPrivWins).toHaveLength(2);
+    expect(winPrivWins[0]!.setContentProtection).toHaveBeenCalledWith(true);
+    expect(winPrivWins[0]!.setIgnoreMouseEvents).toHaveBeenCalledWith(true);
+    expect(getHostMessages(winSess.hostWin)).toContainEqual({
+      type: "privacy_state",
+      enabled: true,
+      supported: true,
+    });
+    await manager.closeActiveSession("done");
+    expect(winPrivWins.every((w) => w.isDestroyed())).toBe(true);
+
+    // 3) Linux declines privacy screen gracefully without blacking out capture
+    await manager.dispose();
+    manager = buildManager("linux");
+    const linuxSess = await startSession(manager, "sess-priv-linux", false);
+    const linuxIdx = createdWindows.length;
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-priv-linux",
+      command: { type: "set_privacy_screen", enabled: true },
+    });
+    expect(createdWindows.length).toBe(linuxIdx);
+    expect(getHostMessages(linuxSess.hostWin)).toContainEqual({
+      type: "privacy_state",
+      enabled: false,
+      supported: false,
+      message: "当前系统暂不支持防窥黑屏（仅支持 macOS 与 Windows）",
+    });
+
+    // 4) viewOnly hard-blocks set_privacy_screen
+    await manager.dispose();
+    manager = buildManager("darwin");
+    const roSess = await startSession(manager, "sess-priv-ro", true);
+    const roIdx = createdWindows.length;
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-priv-ro",
+      command: { type: "set_privacy_screen", enabled: true },
+    });
+    expect(createdWindows.length).toBe(roIdx);
+    expect(getHostMessages(roSess.hostWin)).toContainEqual(
+      expect.objectContaining({ type: "privacy_state", enabled: false }),
+    );
+  });
+
+  it("syncs clipboard images bidirectionally with echo-loop suppression and oversized JPEG resize fallback", async () => {
+    await manager.dispose();
+
+    const makeFakeImage = (opts: {
+      png: Buffer;
+      jpeg82?: Buffer;
+      resizedJpeg72?: Buffer;
+      width?: number;
+      height?: number;
+    }): RemoteDesktopNativeImageLike => ({
+      isEmpty: () => opts.png.length === 0,
+      toPNG: () => opts.png,
+      toJPEG: (q: number) => (q <= 72 ? (opts.resizedJpeg72 ?? opts.jpeg82 ?? opts.png) : (opts.jpeg82 ?? opts.png)),
+      getSize: () => ({ width: opts.width ?? 1920, height: opts.height ?? 1080 }),
+      resize: ({ width }) =>
+        makeFakeImage({
+          png: opts.png,
+          jpeg82: opts.jpeg82,
+          resizedJpeg72: opts.resizedJpeg72,
+          width: width ?? 1280,
+          height: opts.height ?? 720,
+        }),
+    });
+
+    const emptyImg = makeFakeImage({ png: Buffer.alloc(0) });
+    let currentClipImage: RemoteDesktopNativeImageLike = makeFakeImage({ png: Buffer.from("host-screenshot-1") });
+    const writeImageMock = vi.fn((img: RemoteDesktopNativeImageLike) => {
+      currentClipImage = img;
+    });
+
+    manager = buildManager("darwin", {
+      clipboardPollIntervalMs: 50,
+      clipboard: {
+        readText: () => "",
+        writeText: vi.fn(),
+        readImage: () => currentClipImage,
+        writeImage: writeImageMock,
+      },
+      createNativeImageFromBuffer: (buf: Buffer) => makeFakeImage({ png: buf }),
+    });
+
+    const offerPromise = manager.handleDaemonCommand({
+      type: "rd_offer",
+      req_id: "req-clip-img",
+      session_id: "sess-clip-img",
+      sdp: "v=0\r\noffer",
+      view_only: false,
+    });
+    await vi.waitFor(() => {
+      expect(createdWindows).toHaveLength(2);
+    });
+    const hostWin = createdWindows[0]!;
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.answer, hostWin.webContents, {
+      sessionId: "sess-clip-img",
+      payload: { ok: true, sdp: "v=0\r\nanswer", type: "answer" },
+    });
+    await offerPromise;
+
+    const getImageMessages = () =>
+      hostWin.webContents.sent
+        .filter(
+          (item) =>
+            item.channel === REMOTE_HOST_IPC_CHANNELS.command &&
+            (item.payload as { type?: string; message?: { type?: string } })?.type === "send_host_message" &&
+            (item.payload as { message?: { type?: string } })?.message?.type === "clipboard_image",
+        )
+        .map((item) => (item.payload as { message: { mime: string; data: string } }).message);
+
+    // 1) Poller pushes initial host clipboard image once (PNG)
+    await vi.waitFor(() => {
+      expect(getImageMessages()).toEqual([
+        { type: "clipboard_image", mime: "image/png", data: Buffer.from("host-screenshot-1").toString("base64") },
+      ]);
+    });
+
+    // 2) Viewer writes image -> writeImage called and MUST NOT echo back to viewer
+    const viewerImgB64 = Buffer.from("viewer-pasted-image").toString("base64");
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-clip-img",
+      command: { type: "clipboard_set_image", mime: "image/png", data: viewerImgB64 },
+    });
+    expect(writeImageMock).toHaveBeenCalledTimes(1);
+    await new Promise((r) => setTimeout(r, 140));
+    expect(getImageMessages()).toHaveLength(1);
+
+    // 3) Oversized PNG (>196,608 b64 chars) falls back to resized JPEG(72)
+    const oversizedBuf = Buffer.alloc(REMOTE_DESKTOP_MAX_CLIPBOARD_IMAGE_B64, 0xab);
+    const compactJpeg = Buffer.from("compact-jpeg-bytes");
+    currentClipImage = makeFakeImage({
+      png: oversizedBuf,
+      jpeg82: oversizedBuf,
+      resizedJpeg72: compactJpeg,
+      width: 2560,
+      height: 1440,
+    });
+    await vi.waitFor(() => {
+      expect(getImageMessages()).toHaveLength(2);
+    });
+    expect(getImageMessages()[1]).toEqual({
+      type: "clipboard_image",
+      mime: "image/jpeg",
+      data: compactJpeg.toString("base64"),
+    });
+
+    // Empty clipboard image sends nothing further
+    currentClipImage = emptyImg;
+    await new Promise((r) => setTimeout(r, 100));
+    expect(getImageMessages()).toHaveLength(2);
+  });
+
+  it("handles bidirectional file browser (fs_list), chunked download (meta/chunks/end, cancel, >50MB, viewOnly), and upload to targetDir", async () => {
+    // Prepare fixture files in temp homeDir
+    mkdirSync(join(homeDir, "Desktop"), { recursive: true });
+    mkdirSync(join(homeDir, "Documents"), { recursive: true });
+    mkdirSync(join(homeDir, "alpha-dir"), { recursive: true });
+    const smallFilePath = join(homeDir, "report.txt");
+    const multiChunkPayload = Buffer.alloc(REMOTE_DESKTOP_FILE_CHUNK_BYTES * 2 + 1234, 0x42);
+    writeFileSync(smallFilePath, multiChunkPayload);
+
+    const cancelFilePath = join(homeDir, "cancel-me.bin");
+    writeFileSync(cancelFilePath, Buffer.alloc(REMOTE_DESKTOP_FILE_CHUNK_BYTES * 16, 0x55));
+
+    // Sparse >50MB file (zero disk cost, real stat.size > REMOTE_DESKTOP_MAX_FILE_BYTES)
+    const hugeFilePath = join(homeDir, "huge.bin");
+    const hugeFd = await import("node:fs/promises").then((fs) => fs.open(hugeFilePath, "w"));
+    await hugeFd.truncate(REMOTE_DESKTOP_MAX_FILE_BYTES + 1024);
+    await hugeFd.close();
+
+    const startSession = async (sessionId: string, viewOnly: boolean) => {
+      const idxBefore = createdWindows.length;
+      const promise = manager.handleDaemonCommand({
+        type: "rd_offer",
+        req_id: `req-${sessionId}`,
+        session_id: sessionId,
+        sdp: "v=0\r\noffer",
+        view_only: viewOnly,
+      });
+      await vi.waitFor(() => {
+        expect(createdWindows.length).toBeGreaterThanOrEqual(idxBefore + 2);
+      });
+      const hostWin = createdWindows[idxBefore]!;
+      ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.answer, hostWin.webContents, {
+        sessionId,
+        payload: { ok: true, sdp: "v=0\r\nanswer", type: "answer" },
+      });
+      await promise;
+      return hostWin;
+    };
+
+    const getHostMessages = (hostWin: FakeBrowserWindow) =>
+      hostWin.webContents.sent
+        .filter(
+          (item) =>
+            item.channel === REMOTE_HOST_IPC_CHANNELS.command &&
+            (item.payload as { type?: string })?.type === "send_host_message",
+        )
+        .map((item) => (item.payload as { message: Record<string, unknown> }).message);
+
+    // 1) fs_list returns quick roots, parentPath, and dirs sorted before files
+    const hostWin = await startSession("sess-fs", false);
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-fs",
+      command: { type: "fs_list", reqId: "list-1" },
+    });
+    const listRes = getHostMessages(hostWin).find((m) => m.type === "fs_list_result" && m.reqId === "list-1") as {
+      path: string;
+      parentPath?: string;
+      roots?: Array<{ label: string; path: string }>;
+      entries: Array<{ name: string; isDir: boolean; size: number }>;
+    };
+    expect(listRes).toBeDefined();
+    expect(listRes.path).toBe(homeDir);
+    expect(listRes.parentPath).toBeTruthy();
+    expect(listRes.roots?.map((r) => r.label)).toEqual(["主目录", "桌面", "文档"]);
+    // Directories come before files
+    const firstFileIdx = listRes.entries.findIndex((e) => !e.isDir);
+    const lastDirIdx = listRes.entries.map((e) => e.isDir).lastIndexOf(true);
+    expect(lastDirIdx).toBeLessThan(firstFileIdx);
+    expect(listRes.entries.some((e) => e.name === "report.txt" && !e.isDir && e.size === multiChunkPayload.length)).toBe(true);
+
+    // 2) fs_download_start streams meta -> 3 chunks -> end with exact bytes
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-fs",
+      command: { type: "fs_download_start", transferId: "dl-1", path: smallFilePath },
+    });
+    await vi.waitFor(() => {
+      expect(getHostMessages(hostWin).some((m) => m.type === "fs_download_end" && m.transferId === "dl-1")).toBe(true);
+    });
+    const dl1Meta = getHostMessages(hostWin).find((m) => m.type === "fs_download_meta" && m.transferId === "dl-1");
+    expect(dl1Meta).toEqual({
+      type: "fs_download_meta",
+      transferId: "dl-1",
+      name: "report.txt",
+      size: multiChunkPayload.length,
+      mime: "text/plain; charset=utf-8",
+    });
+    const dl1Chunks = getHostMessages(hostWin)
+      .filter((m) => m.type === "fs_download_chunk" && m.transferId === "dl-1")
+      .sort((a, b) => Number(a.index) - Number(b.index));
+    expect(dl1Chunks).toHaveLength(3);
+    const reassembled = Buffer.concat(dl1Chunks.map((c) => Buffer.from(String(c.data), "base64")));
+    expect(reassembled.equals(multiChunkPayload)).toBe(true);
+    expect(getHostMessages(hostWin)).toContainEqual({
+      type: "fs_download_end",
+      transferId: "dl-1",
+      totalBytes: multiChunkPayload.length,
+    });
+
+    // 3) fs_download_cancel aborts in-flight download without emitting fs_download_end
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-fs",
+      command: { type: "fs_download_start", transferId: "dl-cancel", path: cancelFilePath },
+    });
+    await vi.waitFor(() => {
+      expect(getHostMessages(hostWin).some((m) => m.type === "fs_download_meta" && m.transferId === "dl-cancel")).toBe(true);
+    });
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-fs",
+      command: { type: "fs_download_cancel", transferId: "dl-cancel" },
+    });
+    await new Promise((r) => setTimeout(r, 80));
+    expect(getHostMessages(hostWin).some((m) => m.type === "fs_download_end" && m.transferId === "dl-cancel")).toBe(false);
+
+    // 4) >50MB file rejected with clear error in fs_download_meta
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-fs",
+      command: { type: "fs_download_start", transferId: "dl-huge", path: hugeFilePath },
+    });
+    await vi.waitFor(() => {
+      expect(getHostMessages(hostWin).some((m) => m.type === "fs_download_meta" && m.transferId === "dl-huge")).toBe(true);
+    });
+    expect(getHostMessages(hostWin)).toContainEqual(
+      expect.objectContaining({
+        type: "fs_download_meta",
+        transferId: "dl-huge",
+        error: "文件大小超出限制（最大 50 MB）",
+      }),
+    );
+
+    // 5) Upload to explicit targetDir saves directly into that directory
+    const targetDir = join(homeDir, "Documents");
+    const uploadBytes = Buffer.from("uploaded-to-documents");
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-fs",
+      command: {
+        type: "file_start",
+        transferId: "up-target",
+        name: "draft.md",
+        size: uploadBytes.length,
+        targetDir,
+      },
+    });
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-fs",
+      command: { type: "file_chunk", transferId: "up-target", index: 0, data: uploadBytes.toString("base64") },
+    });
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-fs",
+      command: { type: "file_end", transferId: "up-target" },
+    });
+    const savedInTarget = join(targetDir, "draft.md");
+    expect(existsSync(savedInTarget)).toBe(true);
+    expect(readFileSync(savedInTarget).equals(uploadBytes)).toBe(true);
+    expect(getHostMessages(hostWin)).toContainEqual(
+      expect.objectContaining({
+        type: "file_ack",
+        transferId: "up-target",
+        status: "done",
+        savedPath: savedInTarget,
+      }),
+    );
+
+    // 6) viewOnly mode hard-blocks fs_list & fs_download_start
+    const roWin = await startSession("sess-fs-ro", true);
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-fs-ro",
+      command: { type: "fs_list", reqId: "list-ro" },
+    });
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-fs-ro",
+      command: { type: "fs_download_start", transferId: "dl-ro", path: smallFilePath },
+    });
+    expect(getHostMessages(roWin)).toContainEqual(
+      expect.objectContaining({
+        type: "fs_list_result",
+        reqId: "list-ro",
+        entries: [],
+        error: "仅观看模式禁止浏览远端文件",
+      }),
+    );
+    expect(getHostMessages(roWin)).toContainEqual(
+      expect.objectContaining({
+        type: "fs_download_meta",
+        transferId: "dl-ro",
+        error: "仅观看模式禁止下载远端文件",
+      }),
+    );
+  });
+
+  it("polls OS cursor shape while connected in interactive mode, emits cursor_shape only on change, and stops on close", async () => {
+    await manager.dispose();
+    manager = buildManager("darwin", { cursorPollIntervalMs: 50 });
+
+    const offerPromise = manager.handleDaemonCommand({
+      type: "rd_offer",
+      req_id: "req-cursor",
+      session_id: "sess-cursor",
+      sdp: "v=0\r\noffer",
+      view_only: false,
+    });
+    await vi.waitFor(() => {
+      expect(createdWindows).toHaveLength(2);
+    });
+    const hostWin = createdWindows[0]!;
+    const injector = createdInjectors[0]!;
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.answer, hostWin.webContents, {
+      sessionId: "sess-cursor",
+      payload: { ok: true, sdp: "v=0\r\nanswer", type: "answer" },
+    });
+    await offerPromise;
+
+    const sequence: RemoteDesktopCursorShape[] = ["text", "text", "pointer", "pointer", "ew-resize"];
+    let idx = 0;
+    injector.requestCursorShape.mockImplementation(() => {
+      const next = sequence[Math.min(idx, sequence.length - 1)]!;
+      idx += 1;
+      injector.onCursorShape?.(next);
+      return true;
+    });
+
+    // Does not poll before connected state
+    await new Promise((r) => setTimeout(r, 80));
+    expect(injector.requestCursorShape).not.toHaveBeenCalled();
+
+    // Transition to connected triggers cursor polling
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.state, hostWin.webContents, {
+      sessionId: "sess-cursor",
+      state: "connected",
+    });
+
+    const getCursorShapes = () =>
+      hostWin.webContents.sent
+        .filter(
+          (item) =>
+            item.channel === REMOTE_HOST_IPC_CHANNELS.command &&
+            (item.payload as { type?: string; message?: { type?: string } })?.type === "send_host_message" &&
+            (item.payload as { message?: { type?: string } })?.message?.type === "cursor_shape",
+        )
+        .map((item) => (item.payload as { message: { shape: string } }).message.shape);
+
+    await vi.waitFor(() => {
+      expect(getCursorShapes()).toEqual(["text", "pointer", "ew-resize"]);
+    });
+
+    // Closing session stops cursor poller immediately
+    await manager.closeActiveSession("done");
+    const callsAfterClose = injector.requestCursorShape.mock.calls.length;
+    await new Promise((r) => setTimeout(r, 120));
+    expect(injector.requestCursorShape.mock.calls.length).toBe(callsAfterClose);
   });
 
   it("registers remote desktop support with daemon via POST /remote-desktop/register", async () => {

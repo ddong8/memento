@@ -1,9 +1,13 @@
 import {
   REMOTE_DESKTOP_CONTROL_CHANNEL,
   REMOTE_DESKTOP_FILE_CHUNK_BYTES,
+  REMOTE_DESKTOP_MAX_CLIPBOARD_IMAGE_B64,
   REMOTE_DESKTOP_MAX_FILE_BYTES,
   clampNormalizedCoord,
+  normalizeRemoteDesktopCursorShape,
   sanitizeRemoteDesktopFileName,
+  type RemoteDesktopClipboardImageMime,
+  type RemoteDesktopCursorShape,
   type RemoteDesktopDisplayInfo,
   type RemoteDesktopHostMessage,
   type RemoteDesktopHostStats,
@@ -481,6 +485,38 @@ export interface RemoteDesktopFileTransferHandle {
   promise: Promise<RemoteDesktopFileTransferResult>;
 }
 
+export interface RemoteDesktopSendFileOptions {
+  onProgress?: (progress: RemoteDesktopFileProgress) => void;
+  targetDir?: string;
+}
+
+export interface RemoteDesktopPrivacyState {
+  enabled: boolean;
+  supported: boolean;
+  message?: string;
+}
+
+export type RemoteDesktopFsListResult = Extract<RemoteDesktopHostMessage, { type: "fs_list_result" }>;
+
+export interface RemoteDesktopDownloadProgress {
+  transferId: string;
+  name: string;
+  receivedBytes: number;
+  totalBytes: number;
+  status: "downloading" | "done" | "error";
+  error?: string;
+}
+
+export type RemoteDesktopDownloadResult =
+  | { ok: true; name: string; blob: Blob; mime: string }
+  | { ok: false; error: string };
+
+export interface RemoteDesktopDownloadHandle {
+  transferId: string;
+  cancel: () => void;
+  promise: Promise<RemoteDesktopDownloadResult>;
+}
+
 export type RemoteDesktopFileAckMessage = Extract<RemoteDesktopHostMessage, { type: "file_ack" }>;
 
 export interface RemoteDesktopClientCallbacks {
@@ -490,6 +526,9 @@ export interface RemoteDesktopClientCallbacks {
   onDisplays?: (displays: RemoteDesktopDisplayInfo[], activeDisplayId?: string) => void;
   onPermissions?: (permissions: RemoteDesktopPermissions) => void;
   onClipboard?: (text: string) => void;
+  onClipboardImage?: (mime: RemoteDesktopClipboardImageMime, data: string) => void;
+  onPrivacyState?: (state: RemoteDesktopPrivacyState) => void;
+  onCursorShape?: (shape: RemoteDesktopCursorShape) => void;
   onNotice?: (level: "info" | "warn" | "error", message: string) => void;
   onFileAck?: (ack: RemoteDesktopFileAckMessage) => void;
   onEnded?: (reason: string) => void;
@@ -503,6 +542,7 @@ export interface RemoteDesktopClientOptions {
   viewOnly?: boolean;
   autoLock?: boolean;
   clipboardSync?: boolean;
+  privacyScreen?: boolean;
   callbacks?: RemoteDesktopClientCallbacks;
 }
 
@@ -526,6 +566,7 @@ const HTTP_CONTROL_FALLBACK_TYPES = new Set<RemoteDesktopInputMessage["type"]>([
   "wake_display",
   "lock_screen",
   "set_auto_lock",
+  "set_privacy_screen",
   "set_clipboard_sync",
   "request_keyframe",
   "release_all",
@@ -536,6 +577,11 @@ const HTTP_CONTROL_FALLBACK_TYPES = new Set<RemoteDesktopInputMessage["type"]>([
 const FILE_BACKPRESSURE_LIMIT_BYTES = 256 * 1024;
 const FILE_BACKPRESSURE_LOW_BYTES = 64 * 1024;
 const LIVENESS_WATCHDOG_MS = 2000;
+const FS_LIST_TIMEOUT_MS = 10_000;
+const DOWNLOAD_INACTIVITY_TIMEOUT_MS = 20_000;
+const DEFAULT_CLIPBOARD_IMAGE_MAX_B64 = 184_320;
+const CLIPBOARD_IMAGE_SCALE_WIDTHS = [1280, 960, 720] as const;
+const CLIPBOARD_IMAGE_JPEG_QUALITIES = [0.82, 0.65] as const;
 const ICE_RESTART_DELAYS_MS = [800, 3000] as const;
 const MAX_ICE_RESTART_ATTEMPTS = 2;
 const MAX_SESSION_REBUILD_ATTEMPTS = 1;
@@ -554,6 +600,20 @@ function uint8ArrayToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+/**
+ * Decodes a base64 string into a Uint8Array backed by a clean ArrayBuffer.
+ */
+export function base64ToUint8Array(b64: string): Uint8Array<ArrayBuffer> {
+  const cleaned = b64.replace(/\s+/g, "");
+  if (!cleaned) return new Uint8Array(new ArrayBuffer(0));
+  const binary = atob(cleaned);
+  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
 async function readBlobBytes(blob: Blob): Promise<Uint8Array> {
   if (typeof blob.arrayBuffer === "function") {
     return new Uint8Array(await blob.arrayBuffer());
@@ -570,6 +630,122 @@ async function readBlobBytes(blob: Blob): Promise<Uint8Array> {
     reader.onerror = () => reject(reader.error ?? new Error("Failed to read file slice"));
     reader.readAsArrayBuffer(blob);
   });
+}
+
+function normalizeSupportedImageMime(raw: string | undefined): RemoteDesktopClipboardImageMime | null {
+  const cleaned = (raw ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  if (cleaned === "image/png" || cleaned === "image/jpeg" || cleaned === "image/webp") {
+    return cleaned;
+  }
+  return null;
+}
+
+/**
+ * Encodes an image Blob as base64 within `maxB64Len` (defaults to 184,320,
+ * strictly below `REMOTE_DESKTOP_MAX_CLIPBOARD_IMAGE_B64`).
+ * If raw bytes exceed the limit or use an unsupported image MIME, progressively
+ * downscales & re-encodes via canvas JPEG (1280 -> 960 -> 720, quality 0.82 -> 0.65).
+ */
+export async function encodeImageBlobWithinLimit(
+  blob: Blob,
+  maxB64Len = DEFAULT_CLIPBOARD_IMAGE_MAX_B64,
+): Promise<{ mime: RemoteDesktopClipboardImageMime; data: string } | null> {
+  const effectiveMax = Math.min(
+    REMOTE_DESKTOP_MAX_CLIPBOARD_IMAGE_B64,
+    Math.max(0, Math.floor(maxB64Len)),
+  );
+  if (effectiveMax <= 0) return null;
+
+  const supportedMime = normalizeSupportedImageMime(blob.type);
+  try {
+    const rawBytes = await readBlobBytes(blob);
+    if (rawBytes.length === 0) return null;
+    if (supportedMime) {
+      const rawB64 = uint8ArrayToBase64(rawBytes);
+      if (rawB64.length > 0 && rawB64.length <= effectiveMax) {
+        return { mime: supportedMime, data: rawB64 };
+      }
+    }
+  } catch {
+    return null;
+  }
+
+  if (
+    typeof createImageBitmap !== "function" ||
+    typeof document === "undefined" ||
+    typeof document.createElement !== "function"
+  ) {
+    return null;
+  }
+
+  let bitmap: ImageBitmap | null = null;
+  try {
+    bitmap = await createImageBitmap(blob);
+    const srcW = bitmap.width;
+    const srcH = bitmap.height;
+    if (!Number.isFinite(srcW) || !Number.isFinite(srcH) || srcW <= 0 || srcH <= 0) {
+      return null;
+    }
+
+    const canvas = document.createElement("canvas");
+    if (typeof canvas.getContext !== "function" || typeof canvas.toDataURL !== "function") {
+      return null;
+    }
+
+    for (const maxWidth of CLIPBOARD_IMAGE_SCALE_WIDTHS) {
+      const scale = Math.min(1, maxWidth / Math.max(srcW, srcH));
+      const targetW = Math.max(1, Math.round(srcW * scale));
+      const targetH = Math.max(1, Math.round(srcH * scale));
+      canvas.width = targetW;
+      canvas.height = targetH;
+
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(0, 0, targetW, targetH);
+      ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+
+      for (const quality of CLIPBOARD_IMAGE_JPEG_QUALITIES) {
+        const dataUrl = canvas.toDataURL("image/jpeg", quality);
+        const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+        if (match?.[1] && match[2] && match[2].length <= effectiveMax) {
+          return {
+            mime: match[1] as RemoteDesktopClipboardImageMime,
+            data: match[2],
+          };
+        }
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    try {
+      bitmap?.close?.();
+    } catch {
+      // Ignore bitmap close errors
+    }
+  }
+}
+
+interface PendingFsListWaiter {
+  reqId: string;
+  path: string;
+  timer: ReturnType<typeof setTimeout>;
+  resolve: (result: RemoteDesktopFsListResult) => void;
+}
+
+interface ActiveDownloadTransfer {
+  transferId: string;
+  name: string;
+  mime: string;
+  totalBytes: number;
+  receivedBytes: number;
+  chunks: Map<number, Uint8Array<ArrayBuffer>>;
+  settled: boolean;
+  timer: ReturnType<typeof setTimeout>;
+  onProgress?: (progress: RemoteDesktopDownloadProgress) => void;
+  resolve: (result: RemoteDesktopDownloadResult) => void;
 }
 
 interface ActiveFileTransfer {
@@ -641,6 +817,8 @@ export class RemoteDesktopClient {
   private autoLockConfigured: boolean;
   private clipboardSync: boolean;
   private clipboardSyncConfigured: boolean;
+  private privacyScreen: boolean;
+  private privacyScreenConfigured: boolean;
 
   private sessionId: string | null = null;
   private platform: string | undefined;
@@ -690,6 +868,10 @@ export class RemoteDesktopClient {
 
   private fileTransferSeq = 0;
   private readonly activeFileTransfers = new Map<string, ActiveFileTransfer>();
+  private fsReqSeq = 0;
+  private readonly pendingFsLists = new Map<string, PendingFsListWaiter>();
+  private downloadSeq = 0;
+  private readonly activeDownloads = new Map<string, ActiveDownloadTransfer>();
 
   constructor(options: RemoteDesktopClientOptions) {
     this.deviceId = options.deviceId;
@@ -701,6 +883,8 @@ export class RemoteDesktopClient {
     this.autoLockConfigured = options.autoLock !== undefined;
     this.clipboardSync = options.clipboardSync ?? false;
     this.clipboardSyncConfigured = options.clipboardSync !== undefined;
+    this.privacyScreen = options.privacyScreen ?? false;
+    this.privacyScreenConfigured = options.privacyScreen !== undefined;
     this.callbacks = options.callbacks ?? {};
 
     this.mouseCoalescer = createMouseMoveCoalescer((msg) => {
@@ -1236,6 +1420,9 @@ export class RemoteDesktopClient {
       if (this.clipboardSyncConfigured) {
         this.transmitRaw({ type: "set_clipboard_sync", enabled: this.clipboardSync }, false);
       }
+      if (this.privacyScreenConfigured && this.privacyScreen && !this.viewOnly) {
+        this.transmitRaw({ type: "set_privacy_screen", enabled: true }, false);
+      }
     };
 
     dc.onclose = () => {
@@ -1269,6 +1456,50 @@ export class RemoteDesktopClient {
           if (typeof parsed.text === "string") {
             this.callbacks.onClipboard?.(parsed.text);
           }
+          break;
+        }
+        case "clipboard_image": {
+          const mime = normalizeSupportedImageMime(parsed.mime);
+          if (
+            mime &&
+            typeof parsed.data === "string" &&
+            parsed.data.length > 0 &&
+            parsed.data.length <= REMOTE_DESKTOP_MAX_CLIPBOARD_IMAGE_B64
+          ) {
+            this.callbacks.onClipboardImage?.(mime, parsed.data);
+          }
+          break;
+        }
+        case "privacy_state": {
+          const enabled = Boolean(parsed.enabled);
+          const supported = Boolean(parsed.supported);
+          this.privacyScreen = enabled;
+          this.privacyScreenConfigured = true;
+          this.callbacks.onPrivacyState?.({
+            enabled,
+            supported,
+            ...(typeof parsed.message === "string" ? { message: parsed.message } : {}),
+          });
+          break;
+        }
+        case "cursor_shape": {
+          this.callbacks.onCursorShape?.(normalizeRemoteDesktopCursorShape(parsed.shape));
+          break;
+        }
+        case "fs_list_result": {
+          this.handleFsListResult(parsed);
+          break;
+        }
+        case "fs_download_meta": {
+          this.handleFsDownloadMeta(parsed);
+          break;
+        }
+        case "fs_download_chunk": {
+          this.handleFsDownloadChunk(parsed);
+          break;
+        }
+        case "fs_download_end": {
+          this.handleFsDownloadEnd(parsed);
           break;
         }
         case "displays": {
@@ -1361,6 +1592,148 @@ export class RemoteDesktopClient {
       });
       transfer.resolve({ ok: false, error: errMsg });
     }
+  }
+
+  private handleFsListResult(msg: RemoteDesktopFsListResult): void {
+    const waiter = this.pendingFsLists.get(msg.reqId);
+    if (!waiter) return;
+    clearTimeout(waiter.timer);
+    this.pendingFsLists.delete(msg.reqId);
+    waiter.resolve(msg);
+  }
+
+  private refreshDownloadTimeout(entry: ActiveDownloadTransfer): void {
+    clearTimeout(entry.timer);
+    entry.timer = setTimeout(() => {
+      this.failDownload(entry, "Download timed out", true);
+    }, DOWNLOAD_INACTIVITY_TIMEOUT_MS);
+  }
+
+  private failDownload(entry: ActiveDownloadTransfer, error: string, sendCancel: boolean): void {
+    if (entry.settled) return;
+    entry.settled = true;
+    clearTimeout(entry.timer);
+    this.activeDownloads.delete(entry.transferId);
+    if (sendCancel && this.dc?.readyState === "open") {
+      this.transmitRaw({ type: "fs_download_cancel", transferId: entry.transferId }, false);
+    }
+    entry.onProgress?.({
+      transferId: entry.transferId,
+      name: entry.name,
+      receivedBytes: entry.receivedBytes,
+      totalBytes: entry.totalBytes,
+      status: "error",
+      error,
+    });
+    entry.resolve({ ok: false, error });
+  }
+
+  private handleFsDownloadMeta(
+    meta: Extract<RemoteDesktopHostMessage, { type: "fs_download_meta" }>,
+  ): void {
+    const entry = this.activeDownloads.get(meta.transferId);
+    if (!entry || entry.settled) return;
+    if (meta.error) {
+      this.failDownload(entry, meta.error, false);
+      return;
+    }
+    const size = typeof meta.size === "number" && Number.isFinite(meta.size) ? Math.max(0, Math.floor(meta.size)) : 0;
+    if (size > REMOTE_DESKTOP_MAX_FILE_BYTES) {
+      this.failDownload(entry, "File exceeds 50 MB limit", true);
+      return;
+    }
+    if (typeof meta.name === "string" && meta.name.trim()) {
+      entry.name = sanitizeRemoteDesktopFileName(meta.name);
+    }
+    entry.totalBytes = size;
+    if (typeof meta.mime === "string" && meta.mime.trim()) {
+      entry.mime = meta.mime.trim();
+    }
+    this.refreshDownloadTimeout(entry);
+    entry.onProgress?.({
+      transferId: entry.transferId,
+      name: entry.name,
+      receivedBytes: entry.receivedBytes,
+      totalBytes: entry.totalBytes,
+      status: "downloading",
+    });
+  }
+
+  private handleFsDownloadChunk(
+    chunk: Extract<RemoteDesktopHostMessage, { type: "fs_download_chunk" }>,
+  ): void {
+    const entry = this.activeDownloads.get(chunk.transferId);
+    if (!entry || entry.settled) return;
+    if (!Number.isInteger(chunk.index) || chunk.index < 0 || typeof chunk.data !== "string") {
+      this.failDownload(entry, "Invalid download chunk", true);
+      return;
+    }
+    let bytes: Uint8Array<ArrayBuffer>;
+    try {
+      bytes = base64ToUint8Array(chunk.data);
+    } catch {
+      this.failDownload(entry, "Failed to decode download chunk", true);
+      return;
+    }
+    const prev = entry.chunks.get(chunk.index);
+    const nextReceived = entry.receivedBytes - (prev?.byteLength ?? 0) + bytes.byteLength;
+    if (nextReceived > REMOTE_DESKTOP_MAX_FILE_BYTES) {
+      this.failDownload(entry, "File exceeds 50 MB limit", true);
+      return;
+    }
+    entry.chunks.set(chunk.index, bytes);
+    entry.receivedBytes = nextReceived;
+    this.refreshDownloadTimeout(entry);
+    entry.onProgress?.({
+      transferId: entry.transferId,
+      name: entry.name,
+      receivedBytes: entry.receivedBytes,
+      totalBytes: Math.max(entry.totalBytes, entry.receivedBytes),
+      status: "downloading",
+    });
+  }
+
+  private handleFsDownloadEnd(
+    endMsg: Extract<RemoteDesktopHostMessage, { type: "fs_download_end" }>,
+  ): void {
+    const entry = this.activeDownloads.get(endMsg.transferId);
+    if (!entry || entry.settled) return;
+
+    const indices = [...entry.chunks.keys()].sort((a, b) => a - b);
+    for (let i = 0; i < indices.length; i++) {
+      if (indices[i] !== i) {
+        this.failDownload(entry, "Incomplete download (missing chunks)", false);
+        return;
+      }
+    }
+
+    const parts: Uint8Array<ArrayBuffer>[] = [];
+    let assembledBytes = 0;
+    for (const idx of indices) {
+      const part = entry.chunks.get(idx)!;
+      parts.push(part);
+      assembledBytes += part.byteLength;
+    }
+
+    entry.settled = true;
+    clearTimeout(entry.timer);
+    this.activeDownloads.delete(entry.transferId);
+
+    const finalBytes = Math.max(assembledBytes, Number.isFinite(endMsg.totalBytes) ? endMsg.totalBytes : 0);
+    const blob = new Blob(parts, { type: entry.mime });
+    entry.onProgress?.({
+      transferId: entry.transferId,
+      name: entry.name,
+      receivedBytes: finalBytes,
+      totalBytes: finalBytes,
+      status: "done",
+    });
+    entry.resolve({
+      ok: true,
+      name: entry.name,
+      blob,
+      mime: entry.mime,
+    });
   }
 
   private startTelemetryLoop(): void {
@@ -1573,6 +1946,17 @@ export class RemoteDesktopClient {
     return this.sendInput({ type: "clipboard_set", text });
   }
 
+  public async syncClipboardImageToHost(blob: Blob): Promise<boolean> {
+    if (this.closed || this.viewOnly) return false;
+    const encoded = await encodeImageBlobWithinLimit(blob);
+    if (!encoded) return false;
+    return this.sendInput({
+      type: "clipboard_set_image",
+      mime: encoded.mime,
+      data: encoded.data,
+    });
+  }
+
   public pullClipboardFromHost(): boolean {
     return this.sendInput({ type: "clipboard_get" });
   }
@@ -1591,10 +1975,187 @@ export class RemoteDesktopClient {
     return this.sendInput({ type: "set_auto_lock", enabled });
   }
 
+  public setPrivacyScreen(enabled: boolean): boolean {
+    if (this.viewOnly) return false;
+    this.privacyScreen = Boolean(enabled);
+    this.privacyScreenConfigured = true;
+    return this.sendInput({ type: "set_privacy_screen", enabled: this.privacyScreen });
+  }
+
   public setClipboardSync(enabled: boolean): boolean {
     this.clipboardSync = enabled;
     this.clipboardSyncConfigured = true;
     return this.sendInput({ type: "set_clipboard_sync", enabled });
+  }
+
+  public listRemoteDirectory(path?: string): Promise<RemoteDesktopFsListResult> {
+    const reqId = `fs_${Date.now().toString(36)}_${(++this.fsReqSeq).toString(36)}`;
+    const cleanPath =
+      typeof path === "string" && path.trim() && !path.includes("\0") ? path.trim() : undefined;
+
+    if (this.closed) {
+      return Promise.resolve({
+        type: "fs_list_result",
+        reqId,
+        path: cleanPath ?? "",
+        entries: [],
+        error: "Connection closed",
+      });
+    }
+    if (this.viewOnly) {
+      return Promise.resolve({
+        type: "fs_list_result",
+        reqId,
+        path: cleanPath ?? "",
+        entries: [],
+        error: "File browsing disabled in view-only mode",
+      });
+    }
+    if (!this.dc || this.dc.readyState !== "open") {
+      return Promise.resolve({
+        type: "fs_list_result",
+        reqId,
+        path: cleanPath ?? "",
+        entries: [],
+        error: "Control channel is not open",
+      });
+    }
+
+    return new Promise<RemoteDesktopFsListResult>((resolve) => {
+      const timer = setTimeout(() => {
+        if (!this.pendingFsLists.has(reqId)) return;
+        this.pendingFsLists.delete(reqId);
+        resolve({
+          type: "fs_list_result",
+          reqId,
+          path: cleanPath ?? "",
+          entries: [],
+          error: "Directory listing timed out",
+        });
+      }, FS_LIST_TIMEOUT_MS);
+
+      this.pendingFsLists.set(reqId, {
+        reqId,
+        path: cleanPath ?? "",
+        timer,
+        resolve,
+      });
+
+      const sent = this.transmitRaw(
+        {
+          type: "fs_list",
+          reqId,
+          ...(cleanPath ? { path: cleanPath } : {}),
+        },
+        false,
+      );
+      if (!sent) {
+        clearTimeout(timer);
+        this.pendingFsLists.delete(reqId);
+        resolve({
+          type: "fs_list_result",
+          reqId,
+          path: cleanPath ?? "",
+          entries: [],
+          error: "Failed to request directory listing",
+        });
+      }
+    });
+  }
+
+  public downloadRemoteFile(
+    remotePath: string,
+    onProgress?: (progress: RemoteDesktopDownloadProgress) => void,
+  ): RemoteDesktopDownloadHandle {
+    const transferId = `dl_${Date.now().toString(36)}_${(++this.downloadSeq).toString(36)}`;
+    const cleanPath = typeof remotePath === "string" ? remotePath.trim() : "";
+    const fallbackName = sanitizeRemoteDesktopFileName(cleanPath);
+
+    const failImmediate = (error: string): RemoteDesktopDownloadHandle => {
+      onProgress?.({
+        transferId,
+        name: fallbackName,
+        receivedBytes: 0,
+        totalBytes: 0,
+        status: "error",
+        error,
+      });
+      return {
+        transferId,
+        cancel: () => {
+          // Already failed immediately
+        },
+        promise: Promise.resolve({ ok: false, error }),
+      };
+    };
+
+    if (this.closed) return failImmediate("Connection closed");
+    if (this.viewOnly) return failImmediate("File download disabled in view-only mode");
+    if (!cleanPath || cleanPath.includes("\0")) return failImmediate("Invalid remote file path");
+    if (!this.dc || this.dc.readyState !== "open") {
+      return failImmediate("Control channel is not open");
+    }
+
+    let resolvePromise!: (result: RemoteDesktopDownloadResult) => void;
+    const promise = new Promise<RemoteDesktopDownloadResult>((resolve) => {
+      resolvePromise = resolve;
+    });
+
+    const timer = setTimeout(() => {
+      const current = this.activeDownloads.get(transferId);
+      if (current) {
+        this.failDownload(current, "Download timed out", true);
+      }
+    }, DOWNLOAD_INACTIVITY_TIMEOUT_MS);
+
+    const entry: ActiveDownloadTransfer = {
+      transferId,
+      name: fallbackName,
+      mime: "application/octet-stream",
+      totalBytes: 0,
+      receivedBytes: 0,
+      chunks: new Map(),
+      settled: false,
+      timer,
+      onProgress,
+      resolve: resolvePromise,
+    };
+    this.activeDownloads.set(transferId, entry);
+
+    const started = this.transmitRaw(
+      {
+        type: "fs_download_start",
+        transferId,
+        path: cleanPath,
+      },
+      false,
+    );
+    if (!started) {
+      this.failDownload(entry, "Failed to start remote download", false);
+      return {
+        transferId,
+        cancel: () => {
+          // Already failed
+        },
+        promise,
+      };
+    }
+
+    onProgress?.({
+      transferId,
+      name: fallbackName,
+      receivedBytes: 0,
+      totalBytes: 0,
+      status: "downloading",
+    });
+
+    return {
+      transferId,
+      cancel: () => {
+        this.failDownload(entry, "Download cancelled", true);
+      },
+      promise,
+    };
   }
 
   public requestKeyframe(): boolean {
@@ -1638,8 +2199,18 @@ export class RemoteDesktopClient {
 
   public sendFile(
     file: File,
-    onProgress?: (progress: RemoteDesktopFileProgress) => void,
+    onProgressOrOpts?:
+      | ((progress: RemoteDesktopFileProgress) => void)
+      | RemoteDesktopSendFileOptions,
   ): RemoteDesktopFileTransferHandle {
+    const onProgress =
+      typeof onProgressOrOpts === "function" ? onProgressOrOpts : onProgressOrOpts?.onProgress;
+    const rawTargetDir =
+      typeof onProgressOrOpts === "function" ? undefined : onProgressOrOpts?.targetDir;
+    const targetDir =
+      typeof rawTargetDir === "string" && rawTargetDir.trim() && !rawTargetDir.includes("\0")
+        ? rawTargetDir.trim()
+        : undefined;
     const transferId = `ft_${Date.now().toString(36)}_${(++this.fileTransferSeq).toString(36)}`;
     const safeName = sanitizeRemoteDesktopFileName(file.name);
     const totalBytes = Math.max(0, Math.floor(file.size || 0));
@@ -1722,6 +2293,7 @@ export class RemoteDesktopClient {
             name: safeName,
             size: totalBytes,
             ...(file.type ? { mime: file.type } : {}),
+            ...(targetDir ? { targetDir } : {}),
           },
           false,
         );
@@ -1830,6 +2402,33 @@ export class RemoteDesktopClient {
       }
     }
     this.activeFileTransfers.clear();
+    for (const waiter of this.pendingFsLists.values()) {
+      clearTimeout(waiter.timer);
+      waiter.resolve({
+        type: "fs_list_result",
+        reqId: waiter.reqId,
+        path: waiter.path,
+        entries: [],
+        error: "Connection closed",
+      });
+    }
+    this.pendingFsLists.clear();
+    for (const dl of this.activeDownloads.values()) {
+      if (!dl.settled) {
+        dl.settled = true;
+        clearTimeout(dl.timer);
+        dl.onProgress?.({
+          transferId: dl.transferId,
+          name: dl.name,
+          receivedBytes: dl.receivedBytes,
+          totalBytes: dl.totalBytes,
+          status: "error",
+          error: "Connection closed",
+        });
+        dl.resolve({ ok: false, error: "Connection closed" });
+      }
+    }
+    this.activeDownloads.clear();
     if (this.statsTimer !== null) {
       clearInterval(this.statsTimer);
       this.statsTimer = null;

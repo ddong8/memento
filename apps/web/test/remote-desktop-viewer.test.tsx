@@ -2,12 +2,20 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { RemoteDesktopDeviceStatus, RemoteDesktopDisplayInfo, RemoteDesktopInputMessage } from "@memento/core";
+import type {
+  RemoteDesktopDeviceStatus,
+  RemoteDesktopDisplayInfo,
+  RemoteDesktopFsEntry,
+  RemoteDesktopFsRoot,
+  RemoteDesktopInputMessage,
+} from "@memento/core";
 import {
   RemoteDesktopClient,
+  base64ToUint8Array,
   computeAutoFollowPan,
   computeRenderedVideoSubRect,
   createMouseMoveCoalescer,
+  encodeImageBlobWithinLimit,
   mapPointerToVideoNormalized,
   mapPointerToVideoNormalizedRotated,
   mapVideoNormalizedToElementPercent,
@@ -15,7 +23,10 @@ import {
   rotateTrackpadDelta,
   type MouseMoveMessage,
   type RemoteDesktopClientOptions,
+  type RemoteDesktopDownloadProgress,
   type RemoteDesktopFileProgress,
+  type RemoteDesktopFsListResult,
+  type RemoteDesktopSendFileOptions,
   type RemoteDesktopTelemetry,
 } from "../src/lib/remote-desktop/client";
 import {
@@ -61,16 +72,29 @@ function createFakeClient(
       codec: string;
       connectionType: "p2p" | "turn" | "unknown";
     };
+    fsMap?: Record<string, { parentPath?: string; roots?: RemoteDesktopFsRoot[]; entries: RemoteDesktopFsEntry[] }>;
+    onDownloadFile?: (
+      remotePath: string,
+      onProgress?: (p: RemoteDesktopDownloadProgress) => void,
+    ) => { transferId: string; cancel: () => void; promise: Promise<{ ok: true; name: string; blob: Blob; mime: string } | { ok: false; error: string }> };
   },
 ) {
   const sentInputs: RemoteDesktopInputMessage[] = [];
+  const eventTimeline: string[] = [];
   const shortcuts: string[][] = [];
   const texts: string[] = [];
   const switchedDisplays: string[] = [];
   const qualityChanges: string[] = [];
+  const audioChanges: boolean[] = [];
   const autoLockChanges: boolean[] = [];
+  const privacyScreenChanges: boolean[] = [];
   const clipboardSyncChanges: boolean[] = [];
+  const pushedClipboardTexts: Array<string | undefined> = [];
+  const pushedClipboardImages: Blob[] = [];
   const uploadedFiles: File[] = [];
+  const uploadTargetDirs: Array<string | undefined> = [];
+  const listedPaths: Array<string | undefined> = [];
+  const downloadedPaths: string[] = [];
   let wakeCount = 0;
   let lockCount = 0;
   let keyframeCount = 0;
@@ -99,6 +123,11 @@ function createFakeClient(
     }),
     sendInput: vi.fn((msg: RemoteDesktopInputMessage) => {
       sentInputs.push(msg);
+      if (msg.type === "key_down" || msg.type === "key_up") {
+        eventTimeline.push(`${msg.type}:${msg.code}`);
+      } else {
+        eventTimeline.push(msg.type);
+      }
       return true;
     }),
     switchDisplay: vi.fn((displayId: string) => {
@@ -109,9 +138,21 @@ function createFakeClient(
       qualityChanges.push(quality);
       return true;
     }),
-    setAudio: vi.fn(() => true),
+    setAudio: vi.fn((enabled: boolean) => {
+      audioChanges.push(enabled);
+      return true;
+    }),
     setViewOnly: vi.fn(),
-    syncClipboardToHost: vi.fn(async () => true),
+    syncClipboardToHost: vi.fn(async (text?: string) => {
+      pushedClipboardTexts.push(text);
+      eventTimeline.push(`clipboard_set:${text ?? ""}`);
+      return true;
+    }),
+    syncClipboardImageToHost: vi.fn(async (blob: Blob) => {
+      pushedClipboardImages.push(blob);
+      eventTimeline.push(`clipboard_set_image:${blob.type}`);
+      return true;
+    }),
     pullClipboardFromHost: vi.fn(() => true),
     wakeDisplay: vi.fn(() => {
       wakeCount += 1;
@@ -125,6 +166,10 @@ function createFakeClient(
       autoLockChanges.push(enabled);
       return true;
     }),
+    setPrivacyScreen: vi.fn((enabled: boolean) => {
+      privacyScreenChanges.push(enabled);
+      return true;
+    }),
     setClipboardSync: vi.fn((enabled: boolean) => {
       clipboardSyncChanges.push(enabled);
       return true;
@@ -133,27 +178,87 @@ function createFakeClient(
       keyframeCount += 1;
       return true;
     }),
-    sendFile: vi.fn((file: File, onProgress?: (p: RemoteDesktopFileProgress) => void) => {
-      uploadedFiles.push(file);
-      const transferId = `mock-ft-${uploadedFiles.length}`;
-      onProgress?.({
-        transferId,
-        name: file.name,
-        sentBytes: Math.floor(file.size / 2),
-        totalBytes: file.size,
-        status: "sending",
-      });
-      const promise = Promise.resolve({
-        ok: true,
-        savedPath: `/Users/demo/Downloads/${file.name}`,
-      }).then((res) => {
+    sendFile: vi.fn(
+      (
+        file: File,
+        onProgressOrOpts?: ((p: RemoteDesktopFileProgress) => void) | RemoteDesktopSendFileOptions,
+      ) => {
+        const onProgress =
+          typeof onProgressOrOpts === "function" ? onProgressOrOpts : onProgressOrOpts?.onProgress;
+        const targetDir =
+          typeof onProgressOrOpts === "function" ? undefined : onProgressOrOpts?.targetDir;
+        uploadedFiles.push(file);
+        uploadTargetDirs.push(targetDir);
+        const transferId = `mock-ft-${uploadedFiles.length}`;
         onProgress?.({
           transferId,
           name: file.name,
-          sentBytes: file.size,
+          sentBytes: Math.floor(file.size / 2),
           totalBytes: file.size,
+          status: "sending",
+        });
+        const baseDir = targetDir || "/Users/demo/Downloads";
+        const promise = Promise.resolve({
+          ok: true,
+          savedPath: `${baseDir}/${file.name}`,
+        }).then((res) => {
+          onProgress?.({
+            transferId,
+            name: file.name,
+            sentBytes: file.size,
+            totalBytes: file.size,
+            status: "done",
+            savedPath: res.savedPath,
+          });
+          return res;
+        });
+        return {
+          transferId,
+          cancel: vi.fn(),
+          promise,
+        };
+      },
+    ),
+    listRemoteDirectory: vi.fn(async (path?: string): Promise<RemoteDesktopFsListResult> => {
+      listedPaths.push(path);
+      const key = path ?? "__default__";
+      const match = overrides?.fsMap?.[key] ?? overrides?.fsMap?.["__default__"];
+      return {
+        type: "fs_list_result",
+        reqId: `req-${listedPaths.length}`,
+        path: path || "/Users/demo",
+        parentPath: match?.parentPath,
+        roots: match?.roots,
+        entries: match?.entries ?? [],
+      };
+    }),
+    downloadRemoteFile: vi.fn((remotePath: string, onProgress?: (p: RemoteDesktopDownloadProgress) => void) => {
+      downloadedPaths.push(remotePath);
+      if (overrides?.onDownloadFile) {
+        return overrides.onDownloadFile(remotePath, onProgress);
+      }
+      const name = remotePath.split("/").pop() || "file.bin";
+      const transferId = `mock-dl-${downloadedPaths.length}`;
+      const blob = new Blob(["downloaded-payload"], { type: "text/plain" });
+      onProgress?.({
+        transferId,
+        name,
+        receivedBytes: 9,
+        totalBytes: 18,
+        status: "downloading",
+      });
+      const promise = Promise.resolve({
+        ok: true as const,
+        name,
+        blob,
+        mime: "text/plain",
+      }).then((res) => {
+        onProgress?.({
+          transferId,
+          name,
+          receivedBytes: 18,
+          totalBytes: 18,
           status: "done",
-          savedPath: res.savedPath,
         });
         return res;
       });
@@ -177,13 +282,21 @@ function createFakeClient(
   return {
     client,
     sentInputs,
+    eventTimeline,
     shortcuts,
     texts,
     switchedDisplays,
     qualityChanges,
+    audioChanges,
     autoLockChanges,
+    privacyScreenChanges,
     clipboardSyncChanges,
+    pushedClipboardTexts,
+    pushedClipboardImages,
     uploadedFiles,
+    uploadTargetDirs,
+    listedPaths,
+    downloadedPaths,
     getWakeCount: () => wakeCount,
     getLockCount: () => lockCount,
     getKeyframeCount: () => keyframeCount,
@@ -1422,5 +1535,771 @@ describe("RemoteDesktopViewer V2 Mobile Compact Bar, Rotation, Security & File D
       refreshBtn.click();
     });
     expect(fake!.getKeyframeCount()).toBe(1);
+  });
+});
+
+describe("RemoteDesktopClient V3 Clipboard Image, Privacy Screen, Cursor Shape & Remote File Browser", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  function setupV3MockEnv() {
+    const dcMessages: string[] = [];
+    const fakeDc = {
+      readyState: "open" as string,
+      bufferedAmount: 0,
+      bufferedAmountLowThreshold: 0,
+      send: vi.fn((payload: string) => dcMessages.push(payload)),
+      close: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      onopen: null as null | (() => void),
+      onclose: null as null | (() => void),
+      onmessage: null as null | ((ev: { data: string }) => void),
+    };
+
+    class FakePc {
+      public iceConnectionState = "connected";
+      public connectionState = "connected";
+      public ontrack: ((ev: unknown) => void) | null = null;
+      public onicecandidate: ((ev: unknown) => void) | null = null;
+      public oniceconnectionstatechange: (() => void) | null = null;
+      public onconnectionstatechange: (() => void) | null = null;
+      public addTransceiver = vi.fn(() => ({ setCodecPreferences: vi.fn() }));
+      public createDataChannel = vi.fn(() => fakeDc);
+      public createOffer = vi.fn(async () => ({ type: "offer", sdp: "v=0-offer" }));
+      public setLocalDescription = vi.fn(async () => {});
+      public setRemoteDescription = vi.fn(async () => {});
+      public addIceCandidate = vi.fn(async () => {});
+      public getStats = vi.fn(async () => new Map());
+      public close = vi.fn();
+    }
+
+    vi.stubGlobal("RTCPeerConnection", FakePc);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/remote-desktop/sessions")) {
+        return new Response(
+          JSON.stringify({
+            session_id: "sess-v3",
+            device_id: "dev-v3",
+            ice_servers: [{ urls: "stun:stun.example.com:3478" }],
+            has_turn: false,
+            displays: [{ id: "d1", label: "Main", width: 1920, height: 1080, x: 0, y: 0, scaleFactor: 1, primary: true }],
+            platform: "darwin",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/offer")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            answer_sdp: "v=0-answer",
+            displays: [{ id: "d1", label: "Main", width: 1920, height: 1080, x: 0, y: 0, scaleFactor: 1, primary: true }],
+            active_display_id: "d1",
+            platform: "darwin",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/events")) {
+        return new Response("", { status: 200, headers: { "Content-Type": "text/event-stream" } });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+
+    return { fakeDc, dcMessages };
+  }
+
+  it("encodes clipboard images within limit directly or via progressive canvas downscale, and decodes base64 cleanly", async () => {
+    const raw = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]);
+    const pngBlob = new Blob([raw], { type: "image/png" });
+    const direct = await encodeImageBlobWithinLimit(pngBlob);
+    expect(direct).not.toBeNull();
+    expect(direct!.mime).toBe("image/png");
+    expect(Array.from(base64ToUint8Array(direct!.data))).toEqual(Array.from(raw));
+    expect(base64ToUint8Array("")).toHaveLength(0);
+
+    // Oversized image triggers progressive canvas scale + JPEG quality fallback
+    const bigBytes = new Uint8Array(400).fill(7);
+    const bigBlob = new Blob([bigBytes], { type: "image/png" });
+    const closeSpy = vi.fn();
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(async () => ({ width: 2560, height: 1440, close: closeSpy })),
+    );
+    const origCreateElement = document.createElement.bind(document);
+    const drawCalls: Array<{ w: number; h: number; q?: number }> = [];
+    vi.spyOn(document, "createElement").mockImplementation(((tag: string) => {
+      if (tag === "canvas") {
+        const fakeCanvas = {
+          width: 0,
+          height: 0,
+          getContext: () => ({
+            fillStyle: "",
+            fillRect: vi.fn(),
+            drawImage: vi.fn(),
+          }),
+          toDataURL: (_mime: string, q?: number) => {
+            drawCalls.push({ w: fakeCanvas.width, h: fakeCanvas.height, q });
+            // Fit once scaled down to 960px & quality 0.65
+            if (fakeCanvas.width <= 960 && q === 0.65) {
+              return "data:image/jpeg;base64,AAAA";
+            }
+            return `data:image/jpeg;base64,${"A".repeat(300)}`;
+          },
+        };
+        return fakeCanvas as unknown as HTMLCanvasElement;
+      }
+      return origCreateElement(tag);
+    }) as typeof document.createElement);
+
+    const scaled = await encodeImageBlobWithinLimit(bigBlob, 64);
+    expect(scaled).toEqual({ mime: "image/jpeg", data: "AAAA" });
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    expect(drawCalls.map((c) => `${c.w}x${c.h}@${c.q}`)).toEqual([
+      "1280x720@0.82",
+      "1280x720@0.65",
+      "960x540@0.82",
+      "960x540@0.65",
+    ]);
+  });
+
+  it("handles V3 DataChannel messages: clipboard_image, privacy_state, cursor_shape, fs_list, streaming download, cancel & targetDir upload", async () => {
+    const { fakeDc, dcMessages } = setupV3MockEnv();
+    const receivedImages: Array<{ mime: string; data: string }> = [];
+    const privacyStates: Array<{ enabled: boolean; supported: boolean; message?: string }> = [];
+    const cursorShapes: string[] = [];
+
+    const client = new RemoteDesktopClient({
+      deviceId: "dev-v3",
+      callbacks: {
+        onClipboardImage: (mime, data) => receivedImages.push({ mime, data }),
+        onPrivacyState: (state) => privacyStates.push(state),
+        onCursorShape: (shape) => cursorShapes.push(shape),
+      },
+    });
+    await client.connect();
+
+    // 1) Outgoing & incoming clipboard image
+    const imgBlob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: "image/png" });
+    expect(await client.syncClipboardImageToHost(imgBlob)).toBe(true);
+    expect(dcMessages.map((m) => JSON.parse(m))).toContainEqual({
+      type: "clipboard_set_image",
+      mime: "image/png",
+      data: "AQIDBA==",
+    });
+
+    fakeDc.onmessage?.({
+      data: JSON.stringify({ type: "clipboard_image", mime: "image/webp", data: "AQIDBA==" }),
+    });
+    expect(receivedImages).toEqual([{ mime: "image/webp", data: "AQIDBA==" }]);
+
+    // 2) Privacy screen command, reconnect preservation, and incoming privacy_state
+    dcMessages.length = 0;
+    expect(client.setPrivacyScreen(true)).toBe(true);
+    expect(dcMessages.map((m) => JSON.parse(m))).toContainEqual({
+      type: "set_privacy_screen",
+      enabled: true,
+    });
+    dcMessages.length = 0;
+    fakeDc.onopen?.();
+    expect(dcMessages.map((m) => JSON.parse(m))).toContainEqual({
+      type: "set_privacy_screen",
+      enabled: true,
+    });
+
+    fakeDc.onmessage?.({
+      data: JSON.stringify({ type: "privacy_state", enabled: true, supported: true }),
+    });
+    expect(privacyStates).toEqual([{ enabled: true, supported: true }]);
+
+    // 3) Cursor shape normalization
+    fakeDc.onmessage?.({ data: JSON.stringify({ type: "cursor_shape", shape: "ew-resize" }) });
+    fakeDc.onmessage?.({ data: JSON.stringify({ type: "cursor_shape", shape: "invalid-cursor" }) });
+    expect(cursorShapes).toEqual(["ew-resize", "default"]);
+
+    // 4) Remote directory listing
+    dcMessages.length = 0;
+    const listPromise = client.listRemoteDirectory("/Users/demo/Desktop");
+    const fsReq = JSON.parse(dcMessages[0]!) as { type: string; reqId: string; path: string };
+    expect(fsReq.type).toBe("fs_list");
+    expect(fsReq.path).toBe("/Users/demo/Desktop");
+
+    fakeDc.onmessage?.({
+      data: JSON.stringify({
+        type: "fs_list_result",
+        reqId: fsReq.reqId,
+        path: "/Users/demo/Desktop",
+        parentPath: "/Users/demo",
+        roots: [{ label: "Home", path: "/Users/demo" }],
+        entries: [{ name: "spec.pdf", path: "/Users/demo/Desktop/spec.pdf", isDir: false, size: 1024, mtimeMs: 1 }],
+      }),
+    });
+    const listResult = await listPromise;
+    expect(listResult.entries).toHaveLength(1);
+    expect(listResult.entries[0]!.name).toBe("spec.pdf");
+
+    // 5) Streaming remote file download with out-of-order chunk reassembly
+    dcMessages.length = 0;
+    const dlProgress: RemoteDesktopDownloadProgress[] = [];
+    const dlHandle = client.downloadRemoteFile("/Users/demo/Desktop/hello.txt", (p) => dlProgress.push(p));
+    const dlStart = JSON.parse(dcMessages[0]!) as { type: string; transferId: string; path: string };
+    expect(dlStart).toEqual({
+      type: "fs_download_start",
+      transferId: dlHandle.transferId,
+      path: "/Users/demo/Desktop/hello.txt",
+    });
+
+    fakeDc.onmessage?.({
+      data: JSON.stringify({
+        type: "fs_download_meta",
+        transferId: dlHandle.transferId,
+        name: "hello.txt",
+        size: 11,
+        mime: "text/plain",
+      }),
+    });
+    // Deliver chunk 1 before chunk 0 to verify deterministic ordered reassembly
+    fakeDc.onmessage?.({
+      data: JSON.stringify({
+        type: "fs_download_chunk",
+        transferId: dlHandle.transferId,
+        index: 1,
+        data: btoa("world!"),
+      }),
+    });
+    fakeDc.onmessage?.({
+      data: JSON.stringify({
+        type: "fs_download_chunk",
+        transferId: dlHandle.transferId,
+        index: 0,
+        data: btoa("Hello "),
+      }),
+    });
+    fakeDc.onmessage?.({
+      data: JSON.stringify({
+        type: "fs_download_end",
+        transferId: dlHandle.transferId,
+        totalBytes: 12,
+      }),
+    });
+
+    const dlRes = await dlHandle.promise;
+    expect(dlRes.ok).toBe(true);
+    if (dlRes.ok) {
+      expect(dlRes.name).toBe("hello.txt");
+      expect(dlRes.mime).toBe("text/plain");
+      expect(await dlRes.blob.text()).toBe("Hello world!");
+    }
+    expect(dlProgress[dlProgress.length - 1]?.status).toBe("done");
+
+    // 6) Cancel in-flight download sends fs_download_cancel
+    dcMessages.length = 0;
+    const cancelHandle = client.downloadRemoteFile("/Users/demo/Desktop/big.zip");
+    cancelHandle.cancel();
+    expect(dcMessages.map((m) => JSON.parse(m))).toContainEqual({
+      type: "fs_download_cancel",
+      transferId: cancelHandle.transferId,
+    });
+    expect(await cancelHandle.promise).toEqual({ ok: false, error: "Download cancelled" });
+
+    // 7) Upload with targetDir passes targetDir straight into file_start
+    dcMessages.length = 0;
+    const uploadFile = new File(["abc"], "upload.txt", { type: "text/plain" });
+    const uploadHandle = client.sendFile(uploadFile, {
+      targetDir: "/Users/demo/Desktop",
+      onProgress: () => {},
+    });
+    for (let i = 0; i < 15; i++) {
+      await flushMicrotasks(4);
+      if (dcMessages.some((m) => (JSON.parse(m) as { type: string }).type === "file_end")) break;
+    }
+    const startPayload = dcMessages
+      .map((m) => JSON.parse(m) as Record<string, unknown>)
+      .find((m) => m.type === "file_start");
+    expect(startPayload).toMatchObject({
+      type: "file_start",
+      name: "upload.txt",
+      targetDir: "/Users/demo/Desktop",
+    });
+
+    // Disconnect cleanly settles pending fsList and active uploads
+    const pendingList = client.listRemoteDirectory("/Users/demo");
+    await client.disconnect({ notifyServer: true });
+    expect((await pendingList).error).toBe("Connection closed");
+    expect(await uploadHandle.promise).toEqual({ ok: false, error: "Connection closed" });
+  });
+});
+
+describe("RemoteDesktopViewer V3 Zero-Race Pre-Paste, Image Clipboard, Hot Audio, Privacy, Cursor & File Browser", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    __resetMobileOverlayForTest();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    __resetMobileOverlayForTest();
+  });
+
+  function mockConnectedStatus(platform = "darwin") {
+    mockStatusResponse({
+      device_id: "mac-v3",
+      device_name: platform === "darwin" ? "Studio Mac (Darwin)" : "Work PC (Windows)",
+      online: true,
+      supported: true,
+      platform,
+      displays: [{ id: "d1", label: "Main", width: 1920, height: 1080, x: 0, y: 0, scaleFactor: 2, primary: true }],
+      permissions: { screenRecording: "granted", accessibility: true, inputSupported: true },
+      ice_servers: [],
+      has_turn: false,
+    });
+  }
+
+  it("syncs clipboard text BEFORE sending KeyV on Cmd+V and flushes queued key_up without stuck keys", async () => {
+    mockConnectedStatus("darwin");
+
+    let resolveReadText!: (value: string) => void;
+    const readTextPromise = new Promise<string>((resolve) => {
+      resolveReadText = resolve;
+    });
+    const origClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        readText: vi.fn(() => readTextPromise),
+        writeText: vi.fn(async () => {}),
+      },
+    });
+
+    let fake: ReturnType<typeof createFakeClient> | null = null;
+    try {
+      await act(async () => {
+        root.render(
+          <RemoteDesktopViewer
+            deviceId="mac-v3"
+            initialTouchMode={false}
+            clientFactory={(opts) => {
+              fake = createFakeClient(opts);
+              return fake.client;
+            }}
+          />,
+        );
+      });
+      await act(async () => {
+        await flushMicrotasks();
+      });
+
+      const stage = container.querySelector('[data-testid="rd-video-stage"]') as HTMLDivElement;
+      expect(stage).toBeTruthy();
+      stage.focus();
+
+      // Press Cmd+V, then release V BEFORE readText() finishes
+      await act(async () => {
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "v", code: "KeyV", metaKey: true, bubbles: true, cancelable: true }),
+        );
+        window.dispatchEvent(
+          new KeyboardEvent("keyup", { key: "v", code: "KeyV", metaKey: true, bubbles: true, cancelable: true }),
+        );
+      });
+
+      // KeyV must NOT have been forwarded yet while clipboard push is pending
+      expect(fake!.eventTimeline).toEqual([]);
+
+      // Now clipboard text finishes reading -> clipboard_set sent FIRST, then key_down, then queued key_up
+      await act(async () => {
+        resolveReadText("zero-race clipboard");
+        await flushMicrotasks(12);
+      });
+
+      expect(fake!.eventTimeline).toEqual([
+        "clipboard_set:zero-race clipboard",
+        "key_down:KeyV",
+        "key_up:KeyV",
+      ]);
+    } finally {
+      if (origClipboard) {
+        Object.defineProperty(navigator, "clipboard", origClipboard);
+      } else {
+        delete (navigator as unknown as Record<string, unknown>).clipboard;
+      }
+    }
+  });
+
+  it("syncs clipboard images on pre-paste and renders incoming host clipboard image preview in Clipboard popover", async () => {
+    mockConnectedStatus("darwin");
+
+    const pngBlob = new Blob([new Uint8Array([137, 80, 78, 71, 5, 6])], { type: "image/png" });
+    const origClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const writeSpy = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        read: vi.fn(async () => [
+          {
+            types: ["image/png"],
+            getType: vi.fn(async () => pngBlob),
+          },
+        ]),
+        readText: vi.fn(async () => ""),
+        write: writeSpy,
+        writeText: vi.fn(async () => {}),
+      },
+    });
+    vi.stubGlobal(
+      "ClipboardItem",
+      class FakeClipboardItem {
+        public items: Record<string, Blob>;
+        constructor(items: Record<string, Blob>) {
+          this.items = items;
+        }
+      },
+    );
+
+    let fake: ReturnType<typeof createFakeClient> | null = null;
+    try {
+      await act(async () => {
+        root.render(
+          <RemoteDesktopViewer
+            deviceId="mac-v3"
+            initialTouchMode={false}
+            clientFactory={(opts) => {
+              fake = createFakeClient(opts);
+              return fake.client;
+            }}
+          />,
+        );
+      });
+      await act(async () => {
+        await flushMicrotasks();
+      });
+
+      const stage = container.querySelector('[data-testid="rd-video-stage"]') as HTMLDivElement;
+      stage.focus();
+
+      // Pre-paste with screenshot image in clipboard pushes image BEFORE KeyV
+      await act(async () => {
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "v", code: "KeyV", metaKey: true, bubbles: true, cancelable: true }),
+        );
+        await flushMicrotasks(12);
+      });
+      expect(fake!.pushedClipboardImages).toHaveLength(1);
+      expect(fake!.eventTimeline.slice(0, 2)).toEqual([
+        "clipboard_set_image:image/png",
+        "key_down:KeyV",
+      ]);
+
+      // Host pushes incoming clipboard image -> preview thumbnail & copy button appear in Clipboard popover
+      await act(async () => {
+        fake!.options.callbacks?.onClipboardImage?.("image/png", "iVBORw0KGgo=");
+        await flushMicrotasks();
+      });
+
+      const clipBtn = container.querySelector('button[aria-label="剪贴板"]') as HTMLButtonElement;
+      await act(async () => {
+        clipBtn.click();
+      });
+
+      const previewBox = container.querySelector('[data-testid="rd-pulled-clipboard-image"]');
+      expect(previewBox).toBeTruthy();
+      const img = previewBox!.querySelector("img") as HTMLImageElement;
+      expect(img.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgo=");
+
+      const copyImgBtn = container.querySelector('[data-testid="rd-copy-pulled-image-btn"]') as HTMLButtonElement;
+      expect(copyImgBtn).toBeTruthy();
+      await act(async () => {
+        copyImgBtn.click();
+        await flushMicrotasks();
+      });
+      expect(writeSpy).toHaveBeenCalled();
+
+      // Manual push button pushes clipboard image when text clipboard is empty
+      const pushBtn = container.querySelector('[data-testid="rd-push-clipboard-btn"]') as HTMLButtonElement;
+      await act(async () => {
+        pushBtn.click();
+        await flushMicrotasks(8);
+      });
+      expect(fake!.pushedClipboardImages).toHaveLength(2);
+    } finally {
+      if (origClipboard) {
+        Object.defineProperty(navigator, "clipboard", origClipboard);
+      } else {
+        delete (navigator as unknown as Record<string, unknown>).clipboard;
+      }
+    }
+  });
+
+  it("hot-unmutes synchronously inside click gesture, toggles privacy screen with badge, and syncs remote cursor shape", async () => {
+    mockConnectedStatus("darwin");
+
+    let fake: ReturnType<typeof createFakeClient> | null = null;
+    await act(async () => {
+      root.render(
+        <RemoteDesktopViewer
+          deviceId="mac-v3"
+          initialTouchMode={false}
+          clientFactory={(opts) => {
+            fake = createFakeClient(opts);
+            return fake.client;
+          }}
+        />,
+      );
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    // 1) Hot audio unmute inside synchronous user gesture
+    const video = container.querySelector('[data-testid="rd-video"]') as HTMLVideoElement;
+    const playSpy = vi.fn(async () => {});
+    video.play = playSpy;
+    expect(video.muted).toBe(true);
+
+    const audioBtn = container.querySelector('[data-testid="rd-audio-toggle-btn"]') as HTMLButtonElement;
+    expect(audioBtn).toBeTruthy();
+    await act(async () => {
+      audioBtn.click();
+    });
+    expect(video.muted).toBe(false);
+    expect(playSpy).toHaveBeenCalledTimes(1);
+    expect(fake!.audioChanges).toEqual([true]);
+
+    // 2) Remote OS cursor shape updates stage style.cursor dynamically
+    const stage = container.querySelector('[data-testid="rd-video-stage"]') as HTMLDivElement;
+    expect(stage.style.cursor).toBe("default");
+    await act(async () => {
+      fake!.options.callbacks?.onCursorShape?.("text");
+    });
+    expect(stage.style.cursor).toBe("text");
+    await act(async () => {
+      fake!.options.callbacks?.onCursorShape?.("ew-resize");
+    });
+    expect(stage.style.cursor).toBe("ew-resize");
+    await act(async () => {
+      fake!.options.callbacks?.onCursorShape?.("pointer");
+    });
+    expect(stage.style.cursor).toBe("pointer");
+
+    // 3) Privacy screen toggle + active status pill badge + onPrivacyState sync
+    const shortcutBtn = container.querySelector('button[aria-label="快捷键"]') as HTMLButtonElement;
+    await act(async () => {
+      shortcutBtn.click();
+    });
+    const privacyToggle = container.querySelector('[data-testid="rd-privacy-screen-toggle"]') as HTMLButtonElement;
+    expect(privacyToggle).toBeTruthy();
+    await act(async () => {
+      privacyToggle.click();
+    });
+    expect(fake!.privacyScreenChanges).toEqual([true]);
+    const badge = container.querySelector('[data-testid="rd-privacy-screen-badge"]');
+    expect(badge).toBeTruthy();
+    expect(badge!.textContent).toContain("隐私黑屏中");
+
+    // Host reports unsupported -> turns off cleanly and removes badge
+    await act(async () => {
+      fake!.options.callbacks?.onPrivacyState?.({
+        enabled: false,
+        supported: false,
+        message: "Monitor privacy unavailable",
+      });
+    });
+    expect(container.querySelector('[data-testid="rd-privacy-screen-badge"]')).toBeNull();
+  });
+
+  it("browses remote directories, downloads files to browser, and uploads directly into current targetDir", async () => {
+    mockConnectedStatus("darwin");
+
+    const createObjectUrlSpy = vi.fn(() => "blob:mock-remote-download");
+    const revokeObjectUrlSpy = vi.fn();
+    const origCreateObjectUrl = URL.createObjectURL;
+    const origRevokeObjectUrl = URL.revokeObjectURL;
+    URL.createObjectURL = createObjectUrlSpy;
+    URL.revokeObjectURL = revokeObjectUrlSpy;
+
+    const fsMap: Record<string, { parentPath?: string; roots?: RemoteDesktopFsRoot[]; entries: RemoteDesktopFsEntry[] }> = {
+      __default__: {
+        parentPath: "/Users",
+        roots: [
+          { label: "Home", path: "/Users/demo" },
+          { label: "Desktop", path: "/Users/demo/Desktop" },
+        ],
+        entries: [
+          { name: "report.pdf", path: "/Users/demo/report.pdf", isDir: false, size: 2048, mtimeMs: 10 },
+          { name: "Desktop", path: "/Users/demo/Desktop", isDir: true, size: 0, mtimeMs: 20 },
+        ],
+      },
+      "/Users/demo/Desktop": {
+        parentPath: "/Users/demo",
+        roots: [
+          { label: "Home", path: "/Users/demo" },
+          { label: "Desktop", path: "/Users/demo/Desktop" },
+        ],
+        entries: [
+          { name: "design.png", path: "/Users/demo/Desktop/design.png", isDir: false, size: 4096, mtimeMs: 30 },
+          { name: "notes.md", path: "/Users/demo/Desktop/notes.md", isDir: false, size: 512, mtimeMs: 40 },
+        ],
+      },
+    };
+
+    let fake: ReturnType<typeof createFakeClient> | null = null;
+    try {
+      await act(async () => {
+        root.render(
+          <RemoteDesktopViewer
+            deviceId="mac-v3"
+            initialTouchMode={false}
+            clientFactory={(opts) => {
+              fake = createFakeClient(opts, { fsMap });
+              return fake.client;
+            }}
+          />,
+        );
+      });
+      await act(async () => {
+        await flushMicrotasks();
+      });
+
+      // Open Remote File Browser
+      const filesBtn = container.querySelector('[data-testid="rd-remote-files-btn"]') as HTMLButtonElement;
+      expect(filesBtn).toBeTruthy();
+      await act(async () => {
+        filesBtn.click();
+        await flushMicrotasks();
+      });
+
+      const browser = container.querySelector('[data-testid="rd-file-browser"]');
+      expect(browser).toBeTruthy();
+      expect(fake!.listedPaths).toEqual([undefined]);
+
+      // Folders must sort before files
+      const rows = [...browser!.querySelectorAll('[data-testid="rd-fs-folder-row"], [data-testid="rd-fs-file-row"]')];
+      expect(rows).toHaveLength(2);
+      expect(rows[0]!.getAttribute("data-testid")).toBe("rd-fs-folder-row");
+      expect(rows[0]!.textContent).toContain("Desktop");
+      expect(rows[1]!.textContent).toContain("report.pdf");
+      expect(rows[1]!.textContent).toContain("2.0 KB");
+
+      // Tap folder row to navigate into /Users/demo/Desktop
+      await act(async () => {
+        (rows[0] as HTMLButtonElement).click();
+        await flushMicrotasks();
+      });
+      expect(fake!.listedPaths).toEqual([undefined, "/Users/demo/Desktop"]);
+      expect(browser!.querySelector('[data-testid="rd-fs-current-path"]')?.textContent).toBe("/Users/demo/Desktop");
+
+      // Search filters visible files
+      const searchInput = browser!.querySelector('[data-testid="rd-fs-search-input"]') as HTMLInputElement;
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+        setter?.call(searchInput, "design");
+        searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const filteredFiles = browser!.querySelectorAll('[data-testid="rd-fs-file-row"]');
+      expect(filteredFiles).toHaveLength(1);
+      expect(filteredFiles[0]!.textContent).toContain("design.png");
+
+      // 1-click download invokes downloadRemoteFile & triggers Blob download
+      const downloadBtn = filteredFiles[0]!.querySelector('[data-testid="rd-fs-download-btn"]') as HTMLButtonElement;
+      await act(async () => {
+        downloadBtn.click();
+        await flushMicrotasks(8);
+      });
+      expect(fake!.downloadedPaths).toEqual(["/Users/demo/Desktop/design.png"]);
+      expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+      expect(container.textContent).toContain("文件下载完成");
+
+      // Upload into current remote directory passes targetDir = /Users/demo/Desktop
+      const uploadHereBtn = browser!.querySelector('[data-testid="rd-fs-upload-here-btn"]') as HTMLButtonElement;
+      const hiddenInput = container.querySelector('[data-testid="rd-file-input"]') as HTMLInputElement;
+      const clickSpy = vi.spyOn(hiddenInput, "click").mockImplementation(() => {});
+      await act(async () => {
+        uploadHereBtn.click();
+      });
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+
+      const uploadFile = new File(["payload"], "local-upload.txt", { type: "text/plain" });
+      Object.defineProperty(hiddenInput, "files", { configurable: true, value: [uploadFile] });
+      await act(async () => {
+        hiddenInput.dispatchEvent(new Event("change", { bubbles: true }));
+        await flushMicrotasks(8);
+      });
+      expect(fake!.uploadedFiles).toHaveLength(1);
+      expect(fake!.uploadTargetDirs).toEqual(["/Users/demo/Desktop"]);
+    } finally {
+      URL.createObjectURL = origCreateObjectUrl;
+      URL.revokeObjectURL = origRevokeObjectUrl;
+    }
+  });
+
+  it("keeps zero Chinese characters in en-US locale across V3 File Browser, Privacy Screen badge, and Clipboard Image preview", async () => {
+    const enContext = {
+      locale: "en-US" as const,
+      t: createSafeTranslationsProxy({}),
+      setLocale: () => {},
+    };
+    mockConnectedStatus("darwin");
+
+    let fake: ReturnType<typeof createFakeClient> | null = null;
+    await act(async () => {
+      root.render(
+        <I18nContext.Provider value={enContext}>
+          <RemoteDesktopViewer
+            deviceId="mac-v3"
+            initialTouchMode={false}
+            clientFactory={(opts) => {
+              fake = createFakeClient(opts, {
+                fsMap: {
+                  __default__: {
+                    parentPath: "/Users",
+                    roots: [
+                      { label: "主目录", path: "/Users/demo" },
+                      { label: "桌面", path: "/Users/demo/Desktop" },
+                    ],
+                    entries: [
+                      { name: "spec.txt", path: "/Users/demo/spec.txt", isDir: false, size: 64, mtimeMs: 1 },
+                    ],
+                  },
+                },
+              });
+              return fake.client;
+            }}
+          />
+        </I18nContext.Provider>,
+      );
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    await act(async () => {
+      fake!.options.callbacks?.onPrivacyState?.({ enabled: true, supported: true });
+      fake!.options.callbacks?.onClipboardImage?.("image/png", "iVBORw0KGgo=");
+      await flushMicrotasks();
+    });
+
+    const filesBtn = container.querySelector('[data-testid="rd-remote-files-btn"]') as HTMLButtonElement;
+    await act(async () => {
+      filesBtn.click();
+      await flushMicrotasks();
+    });
+    expect(container.querySelector('[data-testid="rd-file-browser"]')).toBeTruthy();
+    expect(container.textContent).toContain("Home");
+    expect(container.textContent).toContain("Desktop");
+    expect(container.textContent).toContain("Privacy Screen On");
+    expect(container.textContent).not.toMatch(/[\u4e00-\u9fff]/);
   });
 });

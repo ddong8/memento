@@ -17,11 +17,20 @@ const REQUIRED_IOS_ORIENTATIONS = [
   "UIInterfaceOrientationLandscapeRight",
 ];
 
+const REQUIRED_IPAD_ORIENTATIONS = [
+  "UIInterfaceOrientationPortrait",
+  "UIInterfaceOrientationPortraitUpsideDown",
+  "UIInterfaceOrientationLandscapeLeft",
+  "UIInterfaceOrientationLandscapeRight",
+];
+
 /**
  * Native iOS orientation controller injected into AppDelegate.swift.
- * Keeps Memento locked to portrait by default, while allowing Remote Desktop
+ * Keeps iPhone locked to portrait by default, while allowing Remote Desktop
  * sessions to dynamically switch to landscape or sensor auto-rotation via
  * UserDefaults ("memento_orientation_mode") without needing native third-party pods.
+ * On iPad (userInterfaceIdiom == .pad), supports all 4 orientations (.all) by default
+ * across every screen and only narrows to .landscape when explicitly requested.
  */
 const ORIENTATION_CONTROLLER_SWIFT = `@objc public final class MementoOrientationController: NSObject {
   @objc public static let shared = MementoOrientationController()
@@ -43,6 +52,16 @@ const ORIENTATION_CONTROLLER_SWIFT = `@objc public final class MementoOrientatio
   }
 
   private static func maskForMode(_ mode: String) -> UIInterfaceOrientationMask {
+    if UIDevice.current.userInterfaceIdiom == .pad {
+      switch mode {
+      case "landscape":
+        return .landscape
+      case "portrait", "auto":
+        return .all
+      default:
+        return .all
+      }
+    }
     switch mode {
     case "landscape":
       return .landscape
@@ -70,7 +89,8 @@ const ORIENTATION_CONTROLLER_SWIFT = `@objc public final class MementoOrientatio
     currentMode = "portrait"
     lock.unlock()
 
-    // Always launch cleanly in portrait so a prior force-kill in landscape never sticks.
+    // Always launch cleanly in default mode ("portrait" on iPhone, .all on iPad)
+    // so a prior force-kill in landscape never sticks.
     UserDefaults.standard.set("portrait", forKey: Self.defaultsKey)
     NotificationCenter.default.addObserver(
       self,
@@ -93,8 +113,8 @@ const ORIENTATION_CONTROLLER_SWIFT = `@objc public final class MementoOrientatio
   }
 
   private func applyOrientation(mode: String) {
-    let mask = Self.maskForMode(mode)
     let update = {
+      let mask = Self.maskForMode(mode)
       if #available(iOS 16.0, *) {
         for scene in UIApplication.shared.connectedScenes {
           guard let windowScene = scene as? UIWindowScene else { continue }
@@ -108,9 +128,10 @@ const ORIENTATION_CONTROLLER_SWIFT = `@objc public final class MementoOrientatio
           windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
         }
       } else {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
         if mode == "landscape" {
           UIDevice.current.setValue(UIInterfaceOrientation.landscapeRight.rawValue, forKey: "orientation")
-        } else if mode == "portrait" {
+        } else if mode == "portrait" && !isPad {
           UIDevice.current.setValue(UIInterfaceOrientation.portrait.rawValue, forKey: "orientation")
         }
         UIViewController.attemptRotationToDeviceOrientation()
@@ -177,16 +198,25 @@ class MementoOrientationPackage : ReactPackage {
 }
 `;
 
-function modifyInfoPlist(infoPlist) {
-  const existing = Array.isArray(infoPlist.UISupportedInterfaceOrientations)
-    ? [...infoPlist.UISupportedInterfaceOrientations]
-    : [];
-  for (const orientation of REQUIRED_IOS_ORIENTATIONS) {
+function mergeOrientations(current, required) {
+  const existing = Array.isArray(current) ? [...current] : [];
+  for (const orientation of required) {
     if (!existing.includes(orientation)) {
       existing.push(orientation);
     }
   }
-  infoPlist.UISupportedInterfaceOrientations = existing;
+  return existing;
+}
+
+function modifyInfoPlist(infoPlist) {
+  infoPlist.UISupportedInterfaceOrientations = mergeOrientations(
+    infoPlist.UISupportedInterfaceOrientations,
+    REQUIRED_IOS_ORIENTATIONS
+  );
+  infoPlist["UISupportedInterfaceOrientations~ipad"] = mergeOrientations(
+    infoPlist["UISupportedInterfaceOrientations~ipad"],
+    REQUIRED_IPAD_ORIENTATIONS
+  );
   return infoPlist;
 }
 

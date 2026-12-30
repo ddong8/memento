@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   clampNormalizedCoord,
+  normalizeRemoteDesktopCursorShape,
   normalizeRemoteDesktopQuality,
   parseRemoteDesktopInputMessage,
   projectDisplayCoords,
+  REMOTE_DESKTOP_MAX_CLIPBOARD_IMAGE_B64,
   REMOTE_DESKTOP_MAX_FILE_BYTES,
   REMOTE_DESKTOP_QUALITY_PRESETS,
   sanitizeRemoteDesktopFileName,
@@ -121,5 +123,74 @@ describe("remote-desktop core protocol", () => {
     });
     expect(sanitizeRemoteDesktopFileName("../../../..")).toBe("memento-transfer.bin");
     expect(sanitizeRemoteDesktopFileName("报告:2026*.pdf")).toBe("报告_2026_.pdf");
+  });
+
+  it("parses privacy screen, clipboard images, cursor shapes, and bidirectional remote file messages safely", () => {
+    expect(parseRemoteDesktopInputMessage({ type: "set_privacy_screen", enabled: true })).toEqual({
+      type: "set_privacy_screen",
+      enabled: true,
+    });
+    expect(
+      parseRemoteDesktopInputMessage({
+        type: "clipboard_set_image",
+        mime: "image/png",
+        data: "iVBORw0KGgo=",
+      }),
+    ).toEqual({
+      type: "clipboard_set_image",
+      mime: "image/png",
+      data: "iVBORw0KGgo=",
+    });
+    expect(
+      parseRemoteDesktopInputMessage({
+        type: "clipboard_set_image",
+        mime: "image/svg+xml",
+        data: "PHN2Zz4=",
+      }),
+    ).toBeNull();
+    expect(
+      parseRemoteDesktopInputMessage({
+        type: "clipboard_set_image",
+        mime: "image/png",
+        data: "A".repeat(REMOTE_DESKTOP_MAX_CLIPBOARD_IMAGE_B64 + 4),
+      }),
+    ).toBeNull();
+    expect(parseRemoteDesktopInputMessage({ type: "fs_list", reqId: "req_1", path: "/Users/alice/Desktop" })).toEqual({
+      type: "fs_list",
+      reqId: "req_1",
+      path: "/Users/alice/Desktop",
+    });
+    expect(
+      parseRemoteDesktopInputMessage({ type: "fs_download_start", transferId: "dl_1", path: "/tmp/report.pdf" }),
+    ).toEqual({
+      type: "fs_download_start",
+      transferId: "dl_1",
+      path: "/tmp/report.pdf",
+    });
+    expect(
+      parseRemoteDesktopInputMessage({ type: "fs_download_start", transferId: "dl_bad", path: "bad\0path" }),
+    ).toBeNull();
+    expect(parseRemoteDesktopInputMessage({ type: "fs_download_cancel", transferId: "dl_1" })).toEqual({
+      type: "fs_download_cancel",
+      transferId: "dl_1",
+    });
+    expect(
+      parseRemoteDesktopInputMessage({
+        type: "file_start",
+        transferId: "up_2",
+        name: "notes.txt",
+        size: 64,
+        targetDir: "/Users/alice/Desktop",
+      }),
+    ).toEqual({
+      type: "file_start",
+      transferId: "up_2",
+      name: "notes.txt",
+      size: 64,
+      targetDir: "/Users/alice/Desktop",
+    });
+    expect(normalizeRemoteDesktopCursorShape("text")).toBe("text");
+    expect(normalizeRemoteDesktopCursorShape("ew-resize")).toBe("ew-resize");
+    expect(normalizeRemoteDesktopCursorShape("evil-url")).toBe("default");
   });
 });

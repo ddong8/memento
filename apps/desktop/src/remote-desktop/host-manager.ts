@@ -141,6 +141,24 @@ function readString(rec: Record<string, unknown>, ...keys: string[]): string {
   return "";
 }
 
+/**
+ * Normalizes an SDP string for Chromium/WebRTC's RFC 4566 parser:
+ * enforces CRLF (`\r\n`) line endings and guarantees a trailing `\r\n`
+ * (stripping trailing `\r\n` via `.trim()` causes Chromium `setRemoteDescription`
+ * to reject the last line such as `a=max-message-size:262144` as an invalid SDP line).
+ */
+export function normalizeSdp(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  const lines = raw
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+$/, ""))
+    .filter((line) => line.length > 0);
+  if (lines.length === 0) return "";
+  return `${lines.join("\r\n")}\r\n`;
+}
+
 function readOptionalFiniteNumber(val: unknown): number | undefined {
   if (typeof val === "number" && Number.isFinite(val)) return val;
   return undefined;
@@ -452,7 +470,7 @@ export class RemoteDesktopHostManager {
     const reqId = readString(cmd, "req_id", "reqId");
     const sessionId = readString(cmd, "session_id", "sessionId") || randomUUID();
     const offerObj = asRecord(cmd.offer);
-    const sdp = readString(cmd, "sdp", "offer_sdp") || (offerObj ? readString(offerObj, "sdp") : "");
+    const sdp = normalizeSdp(cmd.sdp ?? cmd.offer_sdp ?? offerObj?.sdp);
     if (!sdp) {
       await this.replyToDaemon(reqId, { ok: false, error: "缺少有效的 WebRTC Offer SDP" });
       return;
@@ -585,7 +603,8 @@ export class RemoteDesktopHostManager {
         return;
       }
 
-      if (!answer.ok || !answer.sdp) {
+      const normalizedAnswerSdp = normalizeSdp(answer.sdp);
+      if (!answer.ok || !normalizedAnswerSdp) {
         const errMsg = answer.error || "被控端创建 WebRTC Answer 失败";
         await this.closeActiveSession("offer_failed", { silentEmit: true });
         await this.replyToDaemon(reqId, {
@@ -603,8 +622,8 @@ export class RemoteDesktopHostManager {
       await this.replyToDaemon(reqId, {
         ok: true,
         session_id: sessionId,
-        sdp: answer.sdp,
-        answer_sdp: answer.sdp,
+        sdp: normalizedAnswerSdp,
+        answer_sdp: normalizedAnswerSdp,
         type: answer.type || "answer",
         displays,
         active_display_id: activeDisplay.id,

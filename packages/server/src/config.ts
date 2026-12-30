@@ -203,6 +203,8 @@ export function loadSettings(env: Env = process.env) {
     turnUsername: s("turn_username", "").trim(),
     turnCredential: s("turn_credential", "").trim(),
     turnTtlSec: Math.max(300, Math.min(86_400, parseIntStrict(s("turn_ttl_sec"), 3600, "TURN_TTL_SEC"))),
+    cfTurnKeyId: s("cf_turn_key_id", "").trim(),
+    cfTurnApiToken: s("cf_turn_api_token", "").trim(),
     apnsAuthKey: s("apns_auth_key"),
     apnsKeyId: s("apns_key_id", "JMF779PKS9"),
     apnsTeamId: s("apns_team_id", "WHNZV34GK4"),
@@ -271,7 +273,14 @@ export type Settings = ReturnType<typeof loadSettings>;
 
 export type RemoteDesktopIceSettings = Pick<
   Settings,
-  "stunUrls" | "turnUrls" | "turnSecret" | "turnUsername" | "turnCredential" | "turnTtlSec"
+  | "stunUrls"
+  | "turnUrls"
+  | "turnSecret"
+  | "turnUsername"
+  | "turnCredential"
+  | "turnTtlSec"
+  | "cfTurnKeyId"
+  | "cfTurnApiToken"
 >;
 
 function splitCsvUrls(raw: string | undefined): string[] {

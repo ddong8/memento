@@ -1,6 +1,44 @@
-# Memento 自建 WebRTC TURN 中继部署指南（coturn）
+# Memento WebRTC TURN 中继部署指南（Cloudflare Realtime TURN / 自建 coturn）
 
 Memento 内置的 WebRTC 远程桌面默认优先通过 STUN 建立点对点（P2P）直连。当双方处于对称型 NAT（Symmetric NAT）、4G/5G 移动网络或严格企业防火墙环境下导致直连打洞失败时，需要通过 TURN 服务器完成媒体流加密中继（WebRTC DTLS-SRTP 端到端加密，TURN 节点无法解密画面与控制信令）。
+
+Memento 服务端同时原生支持两种 TURN 中继方案（可二选一，也可同时配置互为兜底）：
+
+| 方案 | 运维成本 | 费用与流量 | 特点与适用场景 |
+| --- | --- | --- | --- |
+| 方案 A：Cloudflare Realtime TURN（推荐上手） | 零运维（只需配置两个环境变量） | 每月 1 TB 免费流量，超出 0.05 美元/GB | 全球 Anycast 节点，自带 3478/5349/80/443 多端口穿透企业防火墙；国内网络走中继时延迟通常 100–200ms，适合零部署快速开启与海外/跨境连接 |
+| 方案 B：自建 coturn（国内低延迟首选） | 需一台公网云服务器运行容器 | 仅付云主机/带宽费用 | 国内阿里云/腾讯云节点中继延迟可压到 20–40ms，适合国内跨运营商高频高清操作 |
+
+说明：无论选择哪种方案，同一局域网或普通宽带下双方仍优先建立 P2P 直连（零中继流量、最低延迟），仅在 P2P 打洞失败时自动切换到 TURN 中继。
+
+---
+
+## 方案 A：使用 Cloudflare Realtime TURN（零运维，1 TB/月免费）
+
+1) 登录 Cloudflare Dashboard，进入 `Realtime` -> `TURN Server`（旧称 Calls TURN），点击 `Create` 创建一个 TURN Token，记下生成的 `TURN Token ID` 和 `API Token`。
+
+2) 在 Kubernetes 的 `memento-secret` 中注入两个环境变量（不需要部署任何额外部件）：
+
+```bash
+kubectl -n memento patch secret memento-secret --type merge -p '{
+  "stringData": {
+    "MEMENTO_CF_TURN_KEY_ID": "替换为你的 TURN Token ID",
+    "MEMENTO_CF_TURN_API_TOKEN": "替换为你的 TURN API Token",
+    "MEMENTO_TURN_TTL_SEC": "3600"
+  }
+}'
+kubectl -n memento rollout restart deployment/api-ts
+kubectl -n memento rollout status deployment/api-ts
+```
+
+3) 生效原理与安全保障：
+- Memento 服务端在收到远程桌面连接请求时，通过 `POST https://rtc.live.cloudflare.com/v1/turn/keys/<KEY_ID>/credentials/generate-ice-servers` 为当前用户动态申请短期临时凭证并做内存 TTL 缓存。
+- `MEMENTO_CF_TURN_API_TOKEN` 仅留在服务端，浏览器和桌面端永远只能拿到短期临时凭证。
+- 若 Cloudflare API 临时不可达，服务端会自动降级回 STUN / 自建 coturn，不影响局域网与 P2P 正常直连。
+
+---
+
+## 方案 B：自建生产级 coturn 中继服务器
 
 本目录提供生产级 coturn 部署模板，内置以下安全特性：
 1) 采用 `use-auth-secret`（RFC REST API HMAC-SHA1 短期临时凭证），Memento 服务端按用户与 TTL 动态签发临时账号密码，浏览器永远拿不到永久密钥。

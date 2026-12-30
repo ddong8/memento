@@ -613,9 +613,22 @@
     };
   }
 
+  function normalizeSdp(raw) {
+    if (typeof raw !== "string") return "";
+    const lines = raw
+      .replace(/\r\n/g, "\n")
+      .replace(/\r/g, "\n")
+      .split("\n")
+      .map((line) => line.replace(/[ \t]+$/, ""))
+      .filter((line) => line.length > 0);
+    if (lines.length === 0) return "";
+    return lines.join("\r\n") + "\r\n";
+  }
+
   async function handleStartOffer(cmd) {
     const sessionId = String(cmd.sessionId || "");
-    if (!sessionId || typeof cmd.sdp !== "string" || !cmd.sdp) {
+    const offerSdp = normalizeSdp(cmd.sdp);
+    if (!sessionId || !offerSdp) {
       if (sessionId) {
         bridge.sendAnswer(sessionId, { ok: false, error: "缺少有效的会话编号或 Offer SDP" });
       }
@@ -756,16 +769,18 @@
         }
       };
 
+      // RFC 8829 Unified Plan answerer order: apply remote offer FIRST so addTrack attaches
+      // to the offer's recvonly video/audio transceivers cleanly without duplicate m-lines.
+      await pc.setRemoteDescription({ type: "offer", sdp: offerSdp });
+      if (session.closed) return;
+      session.remoteDescReady = true;
+
       session.videoSender = pc.addTrack(session.videoTrack, session.stream);
       if (session.audioTrack) {
         session.audioSender = pc.addTrack(session.audioTrack, session.stream);
       }
 
       prioritizeH264Codec(pc, session.videoSender);
-
-      await pc.setRemoteDescription({ type: "offer", sdp: cmd.sdp });
-      if (session.closed) return;
-      session.remoteDescReady = true;
 
       for (const candidate of session.pendingIce.splice(0, session.pendingIce.length)) {
         try {
@@ -781,7 +796,7 @@
 
       bridge.sendAnswer(session.sessionId, {
         ok: true,
-        sdp: answer.sdp,
+        sdp: normalizeSdp(answer.sdp),
         type: answer.type || "answer",
         displays: session.displays,
         activeDisplayId: session.activeDisplayId,

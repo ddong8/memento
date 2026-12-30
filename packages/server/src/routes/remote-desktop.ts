@@ -17,7 +17,7 @@ import {
   userFromToken,
   type UserRow,
 } from "../auth/current-user";
-import { buildRemoteDesktopIceServers, type Settings } from "../config";
+import { type Settings } from "../config";
 import { auditRequest, type AppEnv } from "../context";
 import type { Db } from "../db/client";
 import { logServerDiagIfUnexpected } from "../diag-log";
@@ -28,6 +28,7 @@ import type { MachineRow } from "../services/device-merge";
 import { deviceHasFeature } from "../services/device-reports";
 import {
   remoteDesktopService,
+  resolveRemoteDesktopIceServers,
   type RemoteDesktopHostEvent,
   type RemoteDesktopSession,
 } from "../services/remote-desktop-service";
@@ -232,7 +233,7 @@ remoteDesktopRoutes.get("/devices/:deviceId/status", async (c) => {
   const { db, settings } = c.var.deps;
   const rawDeviceId = c.req.param("deviceId");
   const { machine, candidates } = await resolveOwnedDevice(db, settings, rawDeviceId, user);
-  const { iceServers, hasTurn } = buildRemoteDesktopIceServers(settings, user.id);
+  const { iceServers, hasTurn } = await resolveRemoteDesktopIceServers(settings, user.id);
   const canonicalDeviceId = machine.collectorTokenHash || String(machine.id);
 
   if (!settings.remoteExec) {
@@ -364,7 +365,7 @@ remoteDesktopRoutes.post("/sessions", async (c) => {
     permissions = parsePermissions(probe.permissions);
   }
 
-  const { iceServers, hasTurn } = buildRemoteDesktopIceServers(settings, user.id);
+  const { iceServers, hasTurn } = await resolveRemoteDesktopIceServers(settings, user.id);
   const session = await remoteDesktopService.createSession({
     ownerUserId: user.id,
     deviceId: activeId,
@@ -420,7 +421,7 @@ remoteDesktopRoutes.post("/sessions/:sessionId/offer", async (c) => {
   }
   const effectiveViewOnly = session.viewOnly || Boolean(body.view_only);
 
-  const { iceServers } = buildRemoteDesktopIceServers(settings, user.id);
+  const { iceServers } = await resolveRemoteDesktopIceServers(settings, user.id);
   const viewerName = (user.name || user.email || "Memento").slice(0, 64);
   const offerPayload: Record<string, unknown> = {
     type: "rd_offer",

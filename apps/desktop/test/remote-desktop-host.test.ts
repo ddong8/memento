@@ -56,6 +56,7 @@ vi.mock("electron", () => ({
 
 import { DaemonHost, parseDaemonSseFrame } from "../src/daemon-host";
 import {
+  normalizeSdp,
   REMOTE_HOST_IPC_CHANNELS,
   RemoteDesktopHostManager,
   type RemoteDesktopDaemonBridge,
@@ -403,7 +404,7 @@ describe("RemoteDesktopHostManager", () => {
       payload: {
         ok: true,
         session_id: "sess-1",
-        answer_sdp: "v=0\r\nanswer-sdp",
+        answer_sdp: "v=0\r\nanswer-sdp\r\n",
         active_display_id: "101",
         view_only: true,
       },
@@ -593,6 +594,16 @@ describe("RemoteDesktopHostManager", () => {
     expect(hostHtml).toContain("replaceTrack");
     expect(hostHtml).toContain("getStats");
     expect(hostHtml).toContain('"pong"');
+    // RFC 8829 Unified Plan: setRemoteDescription(offer) MUST precede addTrack on the answerer
+    expect(hostHtml.indexOf('setRemoteDescription({ type: "offer"')).toBeGreaterThan(-1);
+    expect(hostHtml.indexOf('setRemoteDescription({ type: "offer"')).toBeLessThan(
+      hostHtml.indexOf("session.videoSender = pc.addTrack("),
+    );
+    // RFC 4566: SDP MUST always preserve CRLF line endings including trailing \r\n on the final line
+    expect(normalizeSdp("v=0\no=- 1 2 IN IP4 127.0.0.1\na=max-message-size:262144")).toBe(
+      "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\na=max-message-size:262144\r\n",
+    );
+    expect(normalizeSdp("v=0\r\na=max-message-size:262144\r\n")).toBe("v=0\r\na=max-message-size:262144\r\n");
 
     const hudHtml = readFileSync(join(desktopRoot, "static/remote-hud.html"), "utf8");
     expect(hudHtml).toContain("正在被远程控制");

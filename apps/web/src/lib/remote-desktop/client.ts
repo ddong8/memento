@@ -264,6 +264,18 @@ function normalizeCodecName(mimeType: string | undefined): string | null {
   return parts[1]?.toUpperCase() ?? mimeType;
 }
 
+function normalizeSdp(raw: string | undefined | null): string {
+  if (typeof raw !== "string") return "";
+  const lines = raw
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+$/, ""))
+    .filter((line) => line.length > 0);
+  if (lines.length === 0) return "";
+  return `${lines.join("\r\n")}\r\n`;
+}
+
 function preferH264Codec(transceiver: RTCRtpTransceiver): void {
   if (typeof transceiver.setCodecPreferences !== "function") return;
   if (typeof RTCRtpReceiver === "undefined" || typeof RTCRtpReceiver.getCapabilities !== "function") return;
@@ -498,7 +510,6 @@ export class RemoteDesktopClient {
 
       const dc = pc.createDataChannel(REMOTE_DESKTOP_CONTROL_CHANNEL, {
         ordered: true,
-        maxRetransmits: 3,
       });
       this.dc = dc;
       this.bindDataChannel(dc);
@@ -553,7 +564,7 @@ export class RemoteDesktopClient {
       await pc.setLocalDescription(offer);
 
       const answer = await sendRemoteDesktopOffer(session.session_id, {
-        sdp: offer.sdp ?? "",
+        sdp: normalizeSdp(offer.sdp),
         ...(this.displayId ? { display_id: this.displayId } : {}),
         quality: this.quality,
         audio: this.audio,
@@ -573,7 +584,7 @@ export class RemoteDesktopClient {
         this.callbacks.onPermissions?.(answer.permissions);
       }
 
-      await pc.setRemoteDescription({ type: "answer", sdp: answer.answer_sdp });
+      await pc.setRemoteDescription({ type: "answer", sdp: normalizeSdp(answer.answer_sdp) });
       this.remoteDescriptionApplied = true;
 
       const queued = this.pendingRemoteIce.splice(0);

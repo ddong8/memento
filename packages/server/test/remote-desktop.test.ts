@@ -21,6 +21,8 @@ import {
   RD_SESSION_KEY_PREFIX,
   RemoteDesktopService,
   remoteDesktopService,
+  resetCloudflareTurnCacheForTests,
+  resolveRemoteDesktopIceServers,
 } from "../src/services/remote-desktop-service";
 import { invalidateUserMachineIdsCache } from "../src/services/visibility";
 import { wsManager } from "../src/services/ws-manager";
@@ -388,6 +390,124 @@ describe("1. TURN HMAC-SHA1 ephemeral credentials & ICE configuration", () => {
     expect(stunOnlyRes.hasTurn).toBe(false);
     expect(stunOnlyRes.iceServers.length).toBeGreaterThan(0);
     expect(stunOnlyRes.iceServers.every((s) => s.username === undefined && s.credential === undefined)).toBe(true);
+  });
+
+  it("fetches and caches dynamic ephemeral TURN credentials from Cloudflare Realtime TURN API", async () => {
+    resetCloudflareTurnCacheForTests();
+    const cfSettings = makeSettings({
+      MEMENTO_STUN_URLS: "stun:stun.miwifi.com:3478,stun:stun.cloudflare.com:3478",
+      MEMENTO_TURN_URLS: "",
+      MEMENTO_TURN_SECRET: "",
+      MEMENTO_CF_TURN_KEY_ID: "cf-key-abc123",
+      MEMENTO_CF_TURN_API_TOKEN: "cf-secret-api-token-never-leak",
+      MEMENTO_TURN_TTL_SEC: "3600",
+    });
+
+    const calls: { url: string; init?: RequestInit }[] = [];
+    const mockFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(input), init });
+      return new Response(
+        JSON.stringify({
+          iceServers: [
+            { urls: ["stun:stun.cloudflare.com:3478", "stun:stun.cloudflare.com:53"] },
+            {
+              urls: [
+                "turn:turn.cloudflare.com:3478?transport=udp",
+                "turn:turn.cloudflare.com:3478?transport=tcp",
+                "turns:turn.cloudflare.com:5349?transport=tcp",
+              ],
+              username: "cf-ephemeral-user",
+              credential: "cf-ephemeral-pass",
+            },
+          ],
+        }),
+        { status: 201, headers: { "content-type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const nowMs = 1_767_000_000_000;
+    const [res1, res2] = await Promise.all([
+      resolveRemoteDesktopIceServers(cfSettings, ALICE_ID, { fetchFn: mockFetch, nowMs }),
+      resolveRemoteDesktopIceServers(cfSettings, ALICE_ID, { fetchFn: mockFetch, nowMs }),
+    ]);
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe("https://rtc.live.cloudflare.com/v1/turn/keys/cf-key-abc123/credentials/generate-ice-servers");
+    expect((calls[0]!.init?.headers as Record<string, string>)?.Authorization).toBe("Bearer cf-secret-api-token-never-leak");
+    expect(JSON.parse(String(calls[0]!.init?.body))).toEqual({ ttl: 3600, customIdentifier: ALICE_ID });
+
+    expect(res1.hasTurn).toBe(true);
+    expect(res2.hasTurn).toBe(true);
+    expect(JSON.stringify(res1.iceServers)).not.toContain("cf-secret-api-token-never-leak");
+    // Deduplicated stun:stun.cloudflare.com:3478, kept stun:53 + TURN entry
+    expect(res1.iceServers).toEqual([
+      { urls: "stun:stun.miwifi.com:3478" },
+      { urls: "stun:stun.cloudflare.com:3478" },
+      { urls: "stun:stun.cloudflare.com:53" },
+      {
+        urls: [
+          "turn:turn.cloudflare.com:3478?transport=udp",
+          "turn:turn.cloudflare.com:3478?transport=tcp",
+          "turns:turn.cloudflare.com:5349?transport=tcp",
+        ],
+        username: "cf-ephemeral-user",
+        credential: "cf-ephemeral-pass",
+      },
+    ]);
+
+    // Subsequent call within TTL reuses cache without hitting Cloudflare again
+    const res3 = await resolveRemoteDesktopIceServers(cfSettings, ALICE_ID, {
+      fetchFn: mockFetch,
+      nowMs: nowMs + 60_000,
+    });
+    expect(calls).toHaveLength(1);
+    expect(res3.hasTurn).toBe(true);
+
+    // After half-TTL expiry (>1800s), refreshes credentials
+    await resolveRemoteDesktopIceServers(cfSettings, ALICE_ID, {
+      fetchFn: mockFetch,
+      nowMs: nowMs + 1_801_000,
+    });
+    expect(calls).toHaveLength(2);
+  });
+
+  it("supports single-object Cloudflare iceServers payload and gracefully falls back to STUN on Cloudflare errors", async () => {
+    resetCloudflareTurnCacheForTests();
+    const cfSettings = makeSettings({
+      MEMENTO_TURN_URLS: "",
+      MEMENTO_TURN_SECRET: "",
+      MEMENTO_CF_TURN_KEY_ID: "cf-key-single",
+      MEMENTO_CF_TURN_API_TOKEN: "cf-token-single",
+    });
+
+    const singleObjFetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          iceServers: {
+            urls: ["turn:turn.cloudflare.com:3478?transport=udp"],
+            username: "u-single",
+            credential: "p-single",
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    ) as unknown as typeof fetch;
+
+    const okRes = await resolveRemoteDesktopIceServers(cfSettings, ALICE_ID, { fetchFn: singleObjFetch });
+    expect(okRes.hasTurn).toBe(true);
+    expect(okRes.iceServers.some((s) => s.username === "u-single" && s.credential === "p-single")).toBe(true);
+
+    resetCloudflareTurnCacheForTests();
+    const errFetch = vi.fn(async () => new Response("upstream error", { status: 503 })) as unknown as typeof fetch;
+    const fallbackRes = await resolveRemoteDesktopIceServers(cfSettings, BOB_ID, { fetchFn: errFetch });
+    expect(fallbackRes.hasTurn).toBe(false);
+    expect(fallbackRes.iceServers.length).toBeGreaterThan(0);
+
+    const netErrFetch = vi.fn(async () => {
+      throw new Error("network timeout");
+    }) as unknown as typeof fetch;
+    const netFallback = await resolveRemoteDesktopIceServers(cfSettings, BOB_ID, { fetchFn: netErrFetch });
+    expect(netFallback.hasTurn).toBe(false);
   });
 });
 

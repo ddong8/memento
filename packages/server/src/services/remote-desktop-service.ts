@@ -5,8 +5,10 @@
 // so candidates arriving before the viewer's SSE stream attaches are never lost.
 import { randomUUID } from "node:crypto";
 
+import type { RemoteDesktopIceServer } from "@memento/core";
+
 import type { UserRow } from "../auth/current-user";
-import type { Settings } from "../config";
+import { buildRemoteDesktopIceServers, type RemoteDesktopIceSettings, type Settings } from "../config";
 import { logServerDiagIfUnexpected } from "../diag-log";
 import { HttpError } from "../http";
 import { Cluster, cluster } from "./cluster";
@@ -496,6 +498,7 @@ export class RemoteDesktopService {
     this.lastRedisTouch.clear();
     this.eventBuffers.clear();
     this.subscribers.clear();
+    resetCloudflareTurnCacheForTests();
     if (this.disposed) {
       this.disposed = false;
       this.startSweepTimer();
@@ -517,3 +520,186 @@ export class RemoteDesktopService {
 }
 
 export const remoteDesktopService = new RemoteDesktopService();
+
+// ============================================================================
+// Cloudflare Realtime TURN (Calls TURN) Dynamic ICE Credential Resolver
+// ============================================================================
+
+const CF_TURN_API_BASE = "https://rtc.live.cloudflare.com/v1/turn/keys";
+const CF_TURN_FETCH_TIMEOUT_MS = 4000;
+const CF_TURN_CACHE_MAX = 512;
+const CF_TURN_CACHE_MAX_TTL_MS = 1800 * 1000;
+
+interface CachedCloudflareIceEntry {
+  servers: RemoteDesktopIceServer[];
+  expiresAtMs: number;
+}
+
+const cfTurnCache = new Map<string, CachedCloudflareIceEntry>();
+const cfTurnInFlight = new Map<string, Promise<RemoteDesktopIceServer[]>>();
+
+export function resetCloudflareTurnCacheForTests(): void {
+  cfTurnCache.clear();
+  cfTurnInFlight.clear();
+}
+
+function normalizeCloudflareIceEntry(raw: unknown): RemoteDesktopIceServer | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  let urls: string | string[] | null = null;
+  if (typeof r.urls === "string" && r.urls.trim()) {
+    urls = r.urls.trim();
+  } else if (Array.isArray(r.urls)) {
+    const cleaned = r.urls
+      .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+      .map((u) => u.trim());
+    if (cleaned.length > 0) urls = cleaned;
+  }
+  if (!urls) return null;
+  const entry: RemoteDesktopIceServer = { urls };
+  if (typeof r.username === "string" && r.username.trim()) {
+    entry.username = r.username.trim();
+  }
+  if (typeof r.credential === "string" && r.credential.trim()) {
+    entry.credential = r.credential.trim();
+  }
+  return entry;
+}
+
+function parseCloudflareIceResponse(payload: unknown): RemoteDesktopIceServer[] {
+  if (!payload || typeof payload !== "object") return [];
+  const rawIce = (payload as Record<string, unknown>).iceServers;
+  const list = Array.isArray(rawIce) ? rawIce : rawIce ? [rawIce] : [];
+  const out: RemoteDesktopIceServer[] = [];
+  for (const item of list) {
+    const parsed = normalizeCloudflareIceEntry(item);
+    if (parsed) out.push(parsed);
+  }
+  return out;
+}
+
+function entryHasTurnUrl(entry: RemoteDesktopIceServer): boolean {
+  const list = Array.isArray(entry.urls) ? entry.urls : [entry.urls];
+  return list.some((u) => /^turns?:/i.test(u));
+}
+
+function setCachedCloudflareIce(key: string, servers: RemoteDesktopIceServer[], expiresAtMs: number, nowMs: number): void {
+  if (!cfTurnCache.has(key) && cfTurnCache.size >= CF_TURN_CACHE_MAX) {
+    for (const [k, v] of cfTurnCache.entries()) {
+      if (v.expiresAtMs <= nowMs) cfTurnCache.delete(k);
+    }
+    while (cfTurnCache.size >= CF_TURN_CACHE_MAX) {
+      const oldest = cfTurnCache.keys().next().value;
+      if (oldest === undefined) break;
+      cfTurnCache.delete(oldest);
+    }
+  }
+  cfTurnCache.delete(key);
+  cfTurnCache.set(key, { servers, expiresAtMs });
+}
+
+function mergeIceServers(
+  base: { iceServers: RemoteDesktopIceServer[]; hasTurn: boolean },
+  extra: RemoteDesktopIceServer[],
+): { iceServers: RemoteDesktopIceServer[]; hasTurn: boolean } {
+  if (extra.length === 0) return base;
+  const existingStunUrls = new Set<string>();
+  for (const s of base.iceServers) {
+    if (!s.username && !s.credential) {
+      const urls = Array.isArray(s.urls) ? s.urls : [s.urls];
+      for (const u of urls) existingStunUrls.add(u);
+    }
+  }
+  const merged: RemoteDesktopIceServer[] = [...base.iceServers];
+  let hasTurn = base.hasTurn;
+  for (const entry of extra) {
+    if (!entry.username && !entry.credential) {
+      const urls = (Array.isArray(entry.urls) ? entry.urls : [entry.urls]).filter((u) => !existingStunUrls.has(u));
+      if (urls.length === 0) continue;
+      for (const u of urls) existingStunUrls.add(u);
+      merged.push({ urls: urls.length === 1 ? urls[0]! : urls });
+    } else {
+      merged.push(entry);
+      if (entryHasTurnUrl(entry)) hasTurn = true;
+    }
+  }
+  return { iceServers: merged, hasTurn };
+}
+
+/**
+ * Resolves WebRTC ICE servers for Remote Desktop sessions.
+ * Combines configured STUN / self-hosted coturn credentials with dynamic ephemeral TURN
+ * credentials from Cloudflare Realtime TURN when `MEMENTO_CF_TURN_KEY_ID` and
+ * `MEMENTO_CF_TURN_API_TOKEN` are set. Caches per-user credentials in memory and degrades
+ * gracefully to STUN / coturn if Cloudflare is unreachable.
+ */
+export async function resolveRemoteDesktopIceServers(
+  settings: RemoteDesktopIceSettings,
+  userId: string,
+  opts?: { fetchFn?: typeof fetch; nowMs?: number },
+): Promise<{ iceServers: RemoteDesktopIceServer[]; hasTurn: boolean }> {
+  const nowMs = opts?.nowMs ?? Date.now();
+  const base = buildRemoteDesktopIceServers(settings, userId, Math.floor(nowMs / 1000));
+  const keyId = (settings.cfTurnKeyId || "").trim();
+  const apiToken = (settings.cfTurnApiToken || "").trim();
+  if (!keyId || !apiToken) return base;
+
+  const ttlSec = Number.isFinite(settings.turnTtlSec)
+    ? Math.max(300, Math.min(86_400, Math.floor(settings.turnTtlSec)))
+    : 3600;
+  const customIdentifier = (userId || "anon").replace(/[^a-zA-Z0-9._:-]/g, "").slice(0, 64) || "anon";
+  const cacheKey = `${keyId}:${customIdentifier}:${ttlSec}`;
+
+  const cached = cfTurnCache.get(cacheKey);
+  if (cached && cached.expiresAtMs > nowMs) {
+    return mergeIceServers(base, cached.servers);
+  }
+  if (cached) cfTurnCache.delete(cacheKey);
+
+  const fetchImpl = opts?.fetchFn ?? globalThis.fetch;
+  if (typeof fetchImpl !== "function") return base;
+
+  let pending = cfTurnInFlight.get(cacheKey);
+  if (!pending) {
+    pending = (async (): Promise<RemoteDesktopIceServer[]> => {
+      try {
+        const url = `${CF_TURN_API_BASE}/${encodeURIComponent(keyId)}/credentials/generate-ice-servers`;
+        const resp = await fetchImpl(url, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ ttl: ttlSec, customIdentifier }),
+          signal: AbortSignal.timeout(CF_TURN_FETCH_TIMEOUT_MS),
+        });
+        if (!resp.ok) {
+          logServerDiagIfUnexpected(
+            "remote-desktop.cloudflare_turn.http",
+            new Error(`Cloudflare TURN API HTTP ${resp.status}`),
+            { status: resp.status },
+          );
+          return [];
+        }
+        const json: unknown = await resp.json();
+        const servers = parseCloudflareIceResponse(json);
+        if (servers.length > 0) {
+          const cacheTtlMs = Math.min(Math.floor(ttlSec / 2) * 1000, CF_TURN_CACHE_MAX_TTL_MS);
+          setCachedCloudflareIce(cacheKey, servers, nowMs + cacheTtlMs, nowMs);
+        }
+        return servers;
+      } catch (err) {
+        logServerDiagIfUnexpected("remote-desktop.cloudflare_turn.fetch", err, undefined, {
+          extraExpectedCodes: ["ETIMEDOUT", "ECONNRESET", "ABORT_ERR", "TimeoutError", "AbortError"],
+        });
+        return [];
+      } finally {
+        cfTurnInFlight.delete(cacheKey);
+      }
+    })();
+    cfTurnInFlight.set(cacheKey, pending);
+  }
+
+  const cfServers = await pending;
+  return mergeIceServers(base, cfServers);
+}

@@ -664,7 +664,20 @@ export function RemoteDesktopViewer({
       try {
         await client.connect();
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
+        const rawMsg = err instanceof Error ? err.message : String(err);
+        let msg = rawMsg;
+        const jsonMatch = /^API\s+\d+:\s*(\{[\s\S]*\})$/.exec(rawMsg.trim());
+        if (jsonMatch?.[1]) {
+          try {
+            const parsed = JSON.parse(jsonMatch[1]) as { detail?: unknown; error?: unknown; message?: unknown };
+            const extracted = parsed.detail ?? parsed.error ?? parsed.message;
+            if (typeof extracted === "string" && extracted.trim()) {
+              msg = extracted.trim();
+            }
+          } catch {
+            // Keep rawMsg if not valid JSON
+          }
+        }
         setConnectionDetail(msg);
         setConnectionState("failed");
       }

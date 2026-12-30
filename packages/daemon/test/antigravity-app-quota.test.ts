@@ -57,12 +57,17 @@ async function runTask(taskId: string, payload: Record<string, unknown>) {
     ws.on("message", (raw) => {
       const msg = JSON.parse(raw.toString()) as Record<string, unknown>;
       if (msg.type === "task_chunk") chunks.push(String(msg.content ?? msg.text ?? ""));
-      if (msg.type === "task_finished") resolveDone(msg);
+      if (msg.type === "task_finished") {
+        if (typeof msg.task_id === "string") {
+          ws.send(JSON.stringify({ type: "task_finished_ack", task_id: msg.task_id }));
+        }
+        if (msg.task_id === taskId) resolveDone(msg);
+      }
     });
   });
   await new Promise((r) => wss.once("listening", r));
   const port = (wss.address() as { port: number }).port;
-  const client = new WsTaskClient({ serverUrl: `http://127.0.0.1:${port}`, token: "t", deviceId: "dev", deviceName: "test", platform: "test", extraWatchDirs: [] });
+  const client = new WsTaskClient({ serverUrl: `http://127.0.0.1:${port}`, token: "t", deviceId: `dev-${taskId}`, deviceName: "test", platform: "test", extraWatchDirs: [] });
   void client.start();
   const done = await finished;
   client.dispose();

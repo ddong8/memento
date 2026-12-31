@@ -8,7 +8,9 @@ import {
   type RemoteDesktopEncodedVideoFrame,
 } from "@memento/core";
 import {
+  createMouseWheelCoalescer,
   RemoteDesktopClient,
+  type MouseWheelMessage,
   type RemoteDesktopNativeVideoState,
   type RemoteDesktopTelemetry,
 } from "../src/lib/remote-desktop/client";
@@ -405,5 +407,70 @@ describe("RemoteDesktopClient V5 HyperStream Tri-Channel & Native GPU Video", ()
     });
 
     await client.disconnect({ notifyServer: true });
+  });
+
+  it("coalesces high-frequency mouse_wheel ticks into summed per-frame packets and caps 3x mobile DPR negotiation to 2x", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-31T12:00:00Z"));
+
+    // 1) Unit test createMouseWheelCoalescer: leading-edge immediate send + summed burst + flush
+    const sentWheels: MouseWheelMessage[] = [];
+    const coalescer = createMouseWheelCoalescer((msg) => sentWheels.push(msg), 16);
+    coalescer.push(0.5, 0.5, 0, 12, "d1");
+    expect(sentWheels).toHaveLength(1);
+    expect(sentWheels[0]).toEqual({ type: "mouse_wheel", x: 0.5, y: 0.5, deltaX: 0, deltaY: 12, displayId: "d1" });
+
+    // Rapid 120Hz ticks within the 16ms window merge into ONE summed packet
+    coalescer.push(0.5, 0.5, 2, 10, "d1");
+    coalescer.push(0.5, 0.5, -1, 15, "d1");
+    coalescer.push(0.5, 0.5, 3, 20, "d1");
+    expect(sentWheels).toHaveLength(1);
+    expect(coalescer.hasPending()).toBe(true);
+
+    vi.advanceTimersByTime(16);
+    expect(sentWheels).toHaveLength(2);
+    expect(sentWheels[1]).toEqual({ type: "mouse_wheel", x: 0.5, y: 0.5, deltaX: 4, deltaY: 45, displayId: "d1" });
+    expect(coalescer.hasPending()).toBe(false);
+
+    // 2) Mobile 3x Retina screen (390x844 @ dpr=3) caps auto negotiation to 2x (1920x1080) instead of 2532x1170
+    const origScreen = window.screen;
+    const origDpr = window.devicePixelRatio;
+    Object.defineProperty(window, "screen", {
+      configurable: true,
+      value: { width: 390, height: 844 },
+    });
+    Object.defineProperty(window, "devicePixelRatio", {
+      configurable: true,
+      value: 3,
+    });
+    try {
+      const env = setupV5MockWebRtc({
+        controlReadyState: "open",
+        videoReadyState: "open",
+        webCodecsSupported: true,
+      });
+      const client = new RemoteDesktopClient({
+        deviceId: "dev-mobile-dpr",
+        quality: "auto",
+      });
+      await client.connect();
+      await flushMicrotasks();
+
+      const controlDc = env.channels.get(REMOTE_DESKTOP_CONTROL_CHANNEL)!;
+      const hello = controlDc.sent
+        .map((m) => JSON.parse(String(m)) as Record<string, unknown>)
+        .find((m) => m.type === "native_video_hello");
+      expect(hello).toEqual({
+        type: "native_video_hello",
+        codecs: ["h264"],
+        maxWidth: 1920,
+        maxHeight: 1080,
+        maxFps: 60,
+      });
+      await client.disconnect({ notifyServer: true });
+    } finally {
+      Object.defineProperty(window, "screen", { configurable: true, value: origScreen });
+      Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: origDpr });
+    }
   });
 });

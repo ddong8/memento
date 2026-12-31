@@ -3304,6 +3304,57 @@ describe("RemoteDesktopViewer Mobile Touchscreen Polish (Portrait 1:1 Trackpad, 
     });
     expect(fake.sentInputs.some((m) => m.type === "mouse_down" && m.button === "left")).toBe(true);
     expect(fake.sentInputs.some((m) => m.type === "mouse_up" && m.button === "left")).toBe(true);
+
+    // 5) Momentum inertia scrolling: a fast flick continues emitting decaying wheel ticks via rAF and brakes on next touchstart
+    const rafQueue: Array<(ts: number) => void> = [];
+    const origRaf = window.requestAnimationFrame;
+    const origCaf = window.cancelAnimationFrame;
+    let nextRafId = 1;
+    const cancelledIds = new Set<number>();
+    window.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      rafQueue.push((ts) => {
+        if (!cancelledIds.has(id)) cb(ts);
+      });
+      return id;
+    });
+    window.cancelAnimationFrame = vi.fn((id: number) => {
+      cancelledIds.add(id);
+    });
+    try {
+      fake.sentInputs.length = 0;
+      await act(async () => {
+        dispatchTouch(stage, "touchstart", [{ clientX: 195, clientY: 480 }]);
+        dispatchTouch(stage, "touchmove", [{ clientX: 195, clientY: 440 }]);
+        dispatchTouch(stage, "touchmove", [{ clientX: 195, clientY: 380 }]);
+        dispatchTouch(stage, "touchend", []);
+      });
+      const countAtRelease = fake.sentInputs.filter((m) => m.type === "mouse_wheel").length;
+      expect(rafQueue.length).toBeGreaterThanOrEqual(1);
+
+      // Step 2 animation frames -> inertia emits additional decaying scroll events
+      const nowBase = performance.now();
+      await act(async () => {
+        rafQueue.shift()?.(nowBase + 16);
+        rafQueue.shift()?.(nowBase + 32);
+      });
+      const countAfterGlide = fake.sentInputs.filter((m) => m.type === "mouse_wheel").length;
+      expect(countAfterGlide).toBeGreaterThan(countAtRelease);
+
+      // Touching screen again immediately brakes active inertia via cancelAnimationFrame
+      await act(async () => {
+        dispatchTouch(stage, "touchstart", [{ clientX: 195, clientY: 420 }]);
+      });
+      expect(window.cancelAnimationFrame).toHaveBeenCalled();
+
+      // 6) Mobile overlay disables heavy backdrop-filter blur over 60fps video
+      const toolbar = container.querySelector('[data-testid="rd-toolbar-expanded"]') as HTMLElement | null;
+      expect(toolbar).not.toBeNull();
+      expect(toolbar?.style.backdropFilter || "").toBe("");
+    } finally {
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCaf;
+    }
   });
 });
 

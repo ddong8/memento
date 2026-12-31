@@ -89,7 +89,13 @@ const MeasuredTurnSlot = memo(function MeasuredTurnSlot({
   }, [turnKey, turnIndex, applyIntrinsicHeight, observeSlot, unobserveSlot]);
 
   return (
-    <div ref={slotRef} data-turn-index={turnIndex} data-virtual-mounted="true" className="min-w-0 max-w-full">
+    <div
+      ref={slotRef}
+      data-turn-index={turnIndex}
+      data-virtual-mounted="true"
+      className="min-w-0 max-w-full"
+      style={applyIntrinsicHeight ? { contain: "layout style" } : undefined}
+    >
       {children}
     </div>
   );

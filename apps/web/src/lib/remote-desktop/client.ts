@@ -358,9 +358,18 @@ export function remapCrossOsKeyModifiers(
 }
 
 export type MouseMoveMessage = Extract<RemoteDesktopInputMessage, { type: "mouse_move" }>;
+export type MouseWheelMessage = Extract<RemoteDesktopInputMessage, { type: "mouse_wheel" }>;
 
 export interface MouseMoveCoalescer {
   push: (x: number, y: number, displayId?: string) => void;
+  flush: () => void;
+  cancel: () => void;
+  hasPending: () => boolean;
+  setIntervalMs: (nextMs: number) => void;
+}
+
+export interface MouseWheelCoalescer {
+  push: (x: number, y: number, deltaX: number, deltaY: number, displayId?: string) => void;
   flush: () => void;
   cancel: () => void;
   hasPending: () => boolean;
@@ -446,6 +455,104 @@ export function createMouseMoveCoalescer(
     }
     pending = null;
     lastSent = null;
+  };
+
+  const setIntervalMs = (nextMs: number) => {
+    if (Number.isFinite(nextMs) && nextMs >= 1) {
+      stepMs = Math.max(1, Math.round(nextMs));
+    }
+  };
+
+  return {
+    push,
+    flush,
+    cancel,
+    hasPending: () => pending !== null,
+    setIntervalMs,
+  };
+}
+
+/**
+ * Coalesces high-frequency touch/trackpad wheel ticks (8ms on P2P, 16ms on TURN)
+ * by summing `deltaX`/`deltaY` within each frame window so 120Hz mobile swipes never
+ * flood the WebRTC DataChannel with redundant micro-packets while preserving exact
+ * cumulative scroll distance and 0ms leading-edge responsiveness.
+ */
+export function createMouseWheelCoalescer(
+  sendFn: (msg: MouseWheelMessage) => unknown,
+  intervalMs = 16,
+): MouseWheelCoalescer {
+  let stepMs = Math.max(1, intervalMs);
+  let lastSentAt = -Infinity;
+  let pending: { x: number; y: number; deltaX: number; deltaY: number; displayId?: string } | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const emit = (item: { x: number; y: number; deltaX: number; deltaY: number; displayId?: string }) => {
+    const dx = Math.round(item.deltaX);
+    const dy = Math.round(item.deltaY);
+    if (dx === 0 && dy === 0) return;
+    lastSentAt = Date.now();
+    sendFn({
+      type: "mouse_wheel",
+      x: clampNormalizedCoord(item.x),
+      y: clampNormalizedCoord(item.y),
+      deltaX: dx,
+      deltaY: dy,
+      ...(item.displayId ? { displayId: item.displayId } : {}),
+    });
+  };
+
+  const flush = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (!pending) return;
+    const next = pending;
+    pending = null;
+    emit(next);
+  };
+
+  const push = (x: number, y: number, deltaX: number, deltaY: number, displayId?: string) => {
+    if (!Number.isFinite(deltaX) || !Number.isFinite(deltaY) || (deltaX === 0 && deltaY === 0)) {
+      return;
+    }
+    const now = Date.now();
+    const elapsed = now - lastSentAt;
+    if (!pending && elapsed >= stepMs && timer === null) {
+      emit({ x, y, deltaX, deltaY, displayId });
+      return;
+    }
+    if (pending) {
+      pending.x = clampNormalizedCoord(x);
+      pending.y = clampNormalizedCoord(y);
+      pending.deltaX += deltaX;
+      pending.deltaY += deltaY;
+      if (displayId) pending.displayId = displayId;
+    } else {
+      pending = {
+        x: clampNormalizedCoord(x),
+        y: clampNormalizedCoord(y),
+        deltaX,
+        deltaY,
+        ...(displayId ? { displayId } : {}),
+      };
+    }
+    if (timer === null) {
+      const wait = Math.max(1, stepMs - Math.max(0, elapsed));
+      timer = setTimeout(() => {
+        timer = null;
+        flush();
+      }, wait);
+    }
+  };
+
+  const cancel = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    pending = null;
   };
 
   const setIntervalMs = (nextMs: number) => {
@@ -966,6 +1073,7 @@ export class RemoteDesktopClient {
   };
 
   private readonly mouseCoalescer: MouseMoveCoalescer;
+  private readonly wheelCoalescer: MouseWheelCoalescer;
   private boundBlur: (() => void) | null = null;
   private boundVisibility: (() => void) | null = null;
   private boundOnline: (() => void) | null = null;
@@ -1010,6 +1118,17 @@ export class RemoteDesktopClient {
         y: Math.round(msg.y * 10000) / 10000,
         seq,
       });
+    }, 8);
+
+    this.wheelCoalescer = createMouseWheelCoalescer((msg) => {
+      return this.transmitRaw(
+        {
+          ...msg,
+          x: Math.round(msg.x * 10000) / 10000,
+          y: Math.round(msg.y * 10000) / 10000,
+        },
+        true,
+      );
     }, 8);
   }
 
@@ -1678,9 +1797,13 @@ export class RemoteDesktopClient {
       window.screen.width > 0 &&
       window.screen.height > 0
     ) {
+      const isMobileViewport =
+        Math.min(window.screen.width, window.screen.height) <= 520 ||
+        (typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches);
+      const maxDpr = isMobileViewport ? 2 : 3;
       const dpr =
         typeof window.devicePixelRatio === "number" && Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0
-          ? Math.min(3, window.devicePixelRatio)
+          ? Math.min(maxDpr, window.devicePixelRatio)
           : 1;
       const physLong = Math.round(Math.max(window.screen.width, window.screen.height) * dpr);
       const physShort = Math.round(Math.min(window.screen.width, window.screen.height) * dpr);
@@ -1841,6 +1964,7 @@ export class RemoteDesktopClient {
                 : {}),
             };
             this.mouseCoalescer.setIntervalMs(nextConnectionType === "turn" ? 16 : 8);
+            this.wheelCoalescer.setIntervalMs(nextConnectionType === "turn" ? 16 : 8);
             this.callbacks.onTelemetry?.(this.lastTelemetry);
           }
           break;
@@ -2297,6 +2421,7 @@ export class RemoteDesktopClient {
     };
     this.lastTelemetry = snapshot;
     this.mouseCoalescer.setIntervalMs(connectionType === "turn" ? 16 : 8);
+    this.wheelCoalescer.setIntervalMs(connectionType === "turn" ? 16 : 8);
     this.callbacks.onTelemetry?.(snapshot);
     return snapshot;
   }
@@ -2427,13 +2552,21 @@ export class RemoteDesktopClient {
       return true;
     }
 
+    if (msg.type === "mouse_wheel") {
+      this.mouseCoalescer.flush();
+      this.wheelCoalescer.push(msg.x, msg.y, msg.deltaX, msg.deltaY, msg.displayId ?? this.displayId);
+      return true;
+    }
+
     if (
       msg.type === "mouse_down" ||
       msg.type === "mouse_up" ||
       msg.type === "mouse_dblclick" ||
-      msg.type === "mouse_wheel"
+      msg.type === "key_down" ||
+      msg.type === "key_up"
     ) {
       this.mouseCoalescer.flush();
+      this.wheelCoalescer.flush();
     }
 
     const enriched: RemoteDesktopInputMessage =
@@ -3005,6 +3138,7 @@ export class RemoteDesktopClient {
 
   public releaseAllKeys(): boolean {
     this.mouseCoalescer.cancel();
+    this.wheelCoalescer.cancel();
     return this.transmitRaw({ type: "release_all" }, true);
   }
 
@@ -3012,6 +3146,7 @@ export class RemoteDesktopClient {
     this.clearRecoveryTimers();
     this.removeFocusGuards();
     this.mouseCoalescer.cancel();
+    this.wheelCoalescer.cancel();
     for (const transfer of this.activeFileTransfers.values()) {
       if (!transfer.settled) {
         transfer.settled = true;

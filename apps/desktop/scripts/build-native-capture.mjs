@@ -102,6 +102,39 @@ function buildMacOS() {
 
   verifyProbe(outBin);
   console.log(`[build-native-capture] built ${outBin}`);
+
+  // Also compile the native Swift CoreGraphics input injector (<0.05ms per event, zero JXA overhead)
+  const srcInputSwift = join(root, "native/input/macos/main.swift");
+  const outInputBin = join(distNative, "memento-input");
+  if (existsSync(srcInputSwift)) {
+    console.log(`[build-native-capture] compiling macOS native input (${target})...`);
+    const inputArgs = [
+      "-O",
+      "-parse-as-library",
+      "-target",
+      target,
+      "-framework",
+      "Foundation",
+      "-framework",
+      "CoreGraphics",
+      "-framework",
+      "AppKit",
+      srcInputSwift,
+      "-o",
+      outInputBin,
+    ];
+    const inputCompile = spawnSync("swiftc", inputArgs, { stdio: "inherit" });
+    if (inputCompile.status !== 0) {
+      failOrWarn(`swiftc (memento-input) failed with exit code ${inputCompile.status}`);
+    }
+    chmodSync(outInputBin, 0o755);
+    const inputSign = spawnSync("codesign", ["--force", "--sign", "-", outInputBin], { stdio: "inherit" });
+    if (inputSign.status !== 0) {
+      failOrWarn(`codesign ad-hoc signing (memento-input) failed with exit code ${inputSign.status}`);
+    }
+    verifyProbe(outInputBin);
+    console.log(`[build-native-capture] built ${outInputBin}`);
+  }
 }
 
 function findVsDevBatch() {
@@ -146,6 +179,7 @@ function buildWindows() {
 
   const libs = [
     "d3d11.lib",
+    "d3dcompiler.lib",
     "dxgi.lib",
     "mfplat.lib",
     "mfuuid.lib",
@@ -210,6 +244,39 @@ function buildWindows() {
 
   verifyProbe(outBin);
   console.log(`[build-native-capture] built ${outBin}`);
+
+  // Also compile the native Swift CoreGraphics input injector (<0.05ms per event, zero JXA overhead)
+  const srcInputSwift = join(root, "native/input/macos/main.swift");
+  const outInputBin = join(distNative, "memento-input");
+  if (existsSync(srcInputSwift)) {
+    console.log(`[build-native-capture] compiling macOS native input (${target})...`);
+    const inputArgs = [
+      "-O",
+      "-parse-as-library",
+      "-target",
+      target,
+      "-framework",
+      "Foundation",
+      "-framework",
+      "CoreGraphics",
+      "-framework",
+      "AppKit",
+      srcInputSwift,
+      "-o",
+      outInputBin,
+    ];
+    const inputCompile = spawnSync("swiftc", inputArgs, { stdio: "inherit" });
+    if (inputCompile.status !== 0) {
+      failOrWarn(`swiftc (memento-input) failed with exit code ${inputCompile.status}`);
+    }
+    chmodSync(outInputBin, 0o755);
+    const inputSign = spawnSync("codesign", ["--force", "--sign", "-", outInputBin], { stdio: "inherit" });
+    if (inputSign.status !== 0) {
+      failOrWarn(`codesign ad-hoc signing (memento-input) failed with exit code ${inputSign.status}`);
+    }
+    verifyProbe(outInputBin);
+    console.log(`[build-native-capture] built ${outInputBin}`);
+  }
 }
 
 function buildLinux() {

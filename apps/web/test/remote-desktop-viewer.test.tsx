@@ -459,6 +459,32 @@ describe("createMouseMoveCoalescer", () => {
     vi.advanceTimersByTime(32);
     expect(sent).toHaveLength(2);
   });
+
+  it("adapts sampling interval dynamically (P2P 8ms vs TURN 16ms) and deduplicates identical coordinates", () => {
+    const sent: MouseMoveMessage[] = [];
+    const coalescer = createMouseMoveCoalescer((msg) => sent.push(msg), 8);
+
+    coalescer.push(0.25, 0.25, "disp-1");
+    // Identical coordinate emits zero redundant packets
+    coalescer.push(0.25, 0.25, "disp-1");
+    expect(sent).toHaveLength(1);
+    expect(coalescer.hasPending()).toBe(false);
+
+    // P2P 8ms pacing
+    coalescer.push(0.3, 0.3, "disp-1");
+    vi.advanceTimersByTime(8);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual({ type: "mouse_move", x: 0.3, y: 0.3, displayId: "disp-1" });
+
+    // Switch dynamically to TURN 16ms pacing
+    coalescer.setIntervalMs(16);
+    coalescer.push(0.4, 0.4, "disp-1");
+    vi.advanceTimersByTime(8);
+    expect(sent).toHaveLength(2);
+    vi.advanceTimersByTime(8);
+    expect(sent).toHaveLength(3);
+    expect(sent[2]).toEqual({ type: "mouse_move", x: 0.4, y: 0.4, displayId: "disp-1" });
+  });
 });
 
 describe("RemoteDesktopViewer", () => {

@@ -11,6 +11,7 @@
 #include <windows.h>
 #include <d3d11.h>
 #include <d3d11_4.h>
+#include <d3dcompiler.h>
 #include <dxgi1_2.h>
 #include <mfapi.h>
 #include <mfidl.h>
@@ -38,6 +39,7 @@
 #include <vector>
 
 #pragma comment(lib, "d3d11.lib")
+#pragma comment(lib, "d3dcompiler.lib")
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "mfplat.lib")
 #pragma comment(lib, "mfuuid.lib")
@@ -56,6 +58,57 @@ constexpr uint32_t kMaxPayloadBytes = 4u * 1024u * 1024u;
 constexpr size_t kHeaderSize = 24;
 constexpr uint8_t kStartCode[4] = {0x00, 0x00, 0x00, 0x01};
 constexpr uint32_t kNv12PoolSize = 3;
+
+// Zero-readback GPU cursor compositing shader (handles DXGI COLOR, MONOCHROME AND/XOR, MASKED_COLOR)
+constexpr const char* kCursorCompositeHlsl = R"HLSL(
+Texture2D<float4> tDesktop : register(t0);
+Texture2D<float4> tCursor : register(t1);
+cbuffer CursorCB : register(b0) {
+    int2 cursorOrigin;
+    uint cursorMode;
+    uint pad0;
+};
+struct VSOut {
+    float4 pos : SV_Position;
+};
+VSOut VSMain(uint vid : SV_VertexID) {
+    float2 p = float2((vid & 1u) ? 1.0 : -1.0, (vid & 2u) ? -1.0 : 1.0);
+    VSOut o;
+    o.pos = float4(p, 0.0, 1.0);
+    return o;
+}
+float4 PSMain(VSOut inp) : SV_Target {
+    int2 dstPx = int2(inp.pos.xy);
+    int2 curPx = dstPx - cursorOrigin;
+    float4 bg = tDesktop.Load(int3(dstPx, 0));
+    float4 cur = tCursor.Load(int3(curPx, 0));
+    if (cursorMode == 0u) {
+        float3 rgb = lerp(bg.rgb, cur.rgb, cur.a);
+        return float4(rgb, 1.0);
+    }
+    if (cursorMode == 1u) {
+        float andM = cur.b;
+        float xorM = cur.g;
+        float3 masked = bg.rgb * andM;
+        float3 rgb = (xorM > 0.5) ? (1.0 - masked) : masked;
+        return float4(rgb, 1.0);
+    }
+    if (cur.a < 0.002) {
+        return float4(cur.rgb, 1.0);
+    }
+    uint3 bgU = uint3(round(saturate(bg.rgb) * 255.0));
+    uint3 curU = uint3(round(saturate(cur.rgb) * 255.0));
+    float3 xorRgb = float3(bgU ^ curU) / 255.0;
+    return float4(xorRgb, 1.0);
+}
+)HLSL";
+
+struct alignas(16) CursorConstants {
+    int32_t cursorOriginX;
+    int32_t cursorOriginY;
+    uint32_t cursorMode;
+    uint32_t pad0;
+};
 
 enum class VideoCodec : uint8_t {
     H264 = 1,
@@ -1404,6 +1457,7 @@ public:
                         nextShape.resize(requiredSize);
                         cursorShapeBuf_ = std::move(nextShape);
                         cursorShapeInfo_ = shapeInfo;
+                        cursorShapeDirty_ = true;
                         gotCursorUpdate = true;
                     }
                 }
@@ -1540,6 +1594,8 @@ private:
         UINT deskW = static_cast<UINT>(std::max<LONG>(2, deskRect_.right - deskRect_.left));
         UINT deskH = static_cast<UINT>(std::max<LONG>(2, deskRect_.bottom - deskRect_.top));
 
+        initGpuCursorPipeline();
+
         hr = recreateDuplication();
         if (FAILED(hr)) return hr;
 
@@ -1562,6 +1618,7 @@ private:
         cursorVisible_ = false;
         cursorShapeBuf_.clear();
         cursorShapeInfo_ = {};
+        cursorShapeDirty_ = true;
         if (!output_ || !device_) {
             auto candidates = enumerateAttachedOutputs();
             if (candidates.empty()) return DXGI_ERROR_NOT_FOUND;
@@ -1678,6 +1735,7 @@ private:
                 cursorX_ = relX;
                 cursorY_ = relY;
                 cursorVisible_ = true;
+                cursorShapeDirty_ = true;
             }
 
             SelectObject(dcBlack, oldB);
@@ -1690,6 +1748,148 @@ private:
         if (dcWhite) DeleteDC(dcWhite);
     }
 
+    void initGpuCursorPipeline() {
+        gpuCursorReady_ = false;
+        cursorVs_.Reset();
+        cursorPs_.Reset();
+        cursorRasterState_.Reset();
+        cursorConstBuf_.Reset();
+        cursorShapeTex_.Reset();
+        cursorShapeSrv_.Reset();
+        if (!device_) return;
+
+        ComPtr<ID3DBlob> vsBlob;
+        ComPtr<ID3DBlob> psBlob;
+        if (FAILED(D3DCompile(
+                kCursorCompositeHlsl,
+                std::strlen(kCursorCompositeHlsl),
+                nullptr,
+                nullptr,
+                nullptr,
+                "VSMain",
+                "vs_4_0",
+                D3DCOMPILE_OPTIMIZATION_LEVEL3,
+                0,
+                vsBlob.GetAddressOf(),
+                nullptr))) {
+            return;
+        }
+        if (FAILED(D3DCompile(
+                kCursorCompositeHlsl,
+                std::strlen(kCursorCompositeHlsl),
+                nullptr,
+                nullptr,
+                nullptr,
+                "PSMain",
+                "ps_4_0",
+                D3DCOMPILE_OPTIMIZATION_LEVEL3,
+                0,
+                psBlob.GetAddressOf(),
+                nullptr))) {
+            return;
+        }
+
+        if (FAILED(device_->CreateVertexShader(
+                vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), nullptr, cursorVs_.GetAddressOf()))) {
+            return;
+        }
+        if (FAILED(device_->CreatePixelShader(
+                psBlob->GetBufferPointer(), psBlob->GetBufferSize(), nullptr, cursorPs_.GetAddressOf()))) {
+            return;
+        }
+
+        D3D11_RASTERIZER_DESC rDesc = {};
+        rDesc.FillMode = D3D11_FILL_SOLID;
+        rDesc.CullMode = D3D11_CULL_NONE;
+        rDesc.DepthClipEnable = FALSE;
+        rDesc.ScissorEnable = FALSE;
+        if (FAILED(device_->CreateRasterizerState(&rDesc, cursorRasterState_.GetAddressOf()))) {
+            return;
+        }
+
+        D3D11_BUFFER_DESC cbDesc = {};
+        cbDesc.ByteWidth = sizeof(CursorConstants);
+        cbDesc.Usage = D3D11_USAGE_DYNAMIC;
+        cbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        cbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        if (FAILED(device_->CreateBuffer(&cbDesc, nullptr, cursorConstBuf_.GetAddressOf()))) {
+            return;
+        }
+
+        D3D11_TEXTURE2D_DESC curTexDesc = {};
+        curTexDesc.Width = kMaxCursorPatchDim;
+        curTexDesc.Height = kMaxCursorPatchDim;
+        curTexDesc.MipLevels = 1;
+        curTexDesc.ArraySize = 1;
+        curTexDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        curTexDesc.SampleDesc.Count = 1;
+        curTexDesc.Usage = D3D11_USAGE_DYNAMIC;
+        curTexDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        curTexDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        if (FAILED(device_->CreateTexture2D(&curTexDesc, nullptr, cursorShapeTex_.GetAddressOf()))) {
+            return;
+        }
+        if (FAILED(device_->CreateShaderResourceView(cursorShapeTex_.Get(), nullptr, cursorShapeSrv_.GetAddressOf()))) {
+            return;
+        }
+
+        cursorShapeDirty_ = true;
+        gpuCursorReady_ = true;
+    }
+
+    bool uploadCursorTextureIfDirty(uint32_t shapeW, uint32_t shapeH) {
+        if (!cursorShapeDirty_) return true;
+        if (!cursorShapeTex_ || cursorShapeBuf_.empty()) return false;
+
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        if (FAILED(context_->Map(cursorShapeTex_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+            return false;
+        }
+
+        const uint32_t uploadW = std::min<uint32_t>(shapeW, kMaxCursorPatchDim);
+        const uint32_t uploadH = std::min<uint32_t>(shapeH, kMaxCursorPatchDim);
+        const uint32_t pitch = cursorShapeInfo_.Pitch;
+        const size_t shapeSize = cursorShapeBuf_.size();
+        uint8_t* dstBase = static_cast<uint8_t*>(mapped.pData);
+
+        if (cursorShapeInfo_.Type == DXGI_OUTDUPL_POINTER_SHAPE_TYPE_MONOCHROME) {
+            for (uint32_t y = 0; y < uploadH; ++y) {
+                uint8_t* dstRow = dstBase + static_cast<size_t>(y) * mapped.RowPitch;
+                for (uint32_t x = 0; x < uploadW; ++x) {
+                    const uint8_t maskBit = static_cast<uint8_t>(0x80u >> (x & 7u));
+                    const size_t andIdx = static_cast<size_t>(y) * pitch + (x >> 3);
+                    const size_t xorIdx = static_cast<size_t>(y + shapeH) * pitch + (x >> 3);
+                    uint8_t andByte = 0xFFu;
+                    uint8_t xorByte = 0x00u;
+                    if (andIdx < shapeSize && xorIdx < shapeSize) {
+                        andByte = (cursorShapeBuf_[andIdx] & maskBit) ? 0xFFu : 0x00u;
+                        xorByte = (cursorShapeBuf_[xorIdx] & maskBit) ? 0xFFu : 0x00u;
+                    }
+                    uint8_t* px = dstRow + x * 4u;
+                    px[0] = andByte; // .b = AND mask
+                    px[1] = xorByte; // .g = XOR mask
+                    px[2] = 0x00u;
+                    px[3] = 0xFFu;
+                }
+            }
+        } else {
+            const size_t rowBytes = static_cast<size_t>(uploadW) * 4u;
+            for (uint32_t y = 0; y < uploadH; ++y) {
+                uint8_t* dstRow = dstBase + static_cast<size_t>(y) * mapped.RowPitch;
+                const size_t srcOffset = static_cast<size_t>(y) * pitch;
+                if (srcOffset + rowBytes <= shapeSize) {
+                    std::memcpy(dstRow, cursorShapeBuf_.data() + srcOffset, rowBytes);
+                } else {
+                    std::memset(dstRow, 0, rowBytes);
+                }
+            }
+        }
+
+        context_->Unmap(cursorShapeTex_.Get(), 0);
+        cursorShapeDirty_ = false;
+        return true;
+    }
+
     HRESULT recreateVideoProcessor(UINT srcWidth, UINT srcHeight) {
         const bool preserveCachedBgra = (srcWidth == srcWidth_ && srcHeight == srcHeight_ && cachedBgraTex_ != nullptr);
         srcWidth_ = srcWidth;
@@ -1697,9 +1897,12 @@ private:
         if (!preserveCachedBgra) {
             hasCachedDesktopFrame_ = false;
             cachedBgraTex_.Reset();
+            cachedBgraSrv_.Reset();
             compositedBgraTex_.Reset();
+            compositedBgraRtv_.Reset();
         }
-        vpInputView_.Reset();
+        vpInputViewClean_.Reset();
+        vpInputViewComposited_.Reset();
         videoProcessor_.Reset();
         videoEnum_.Reset();
         videoContext_.Reset();
@@ -1742,8 +1945,14 @@ private:
             hr = device_->CreateTexture2D(&compDesc, nullptr, compositedBgraTex_.GetAddressOf());
             if (FAILED(hr)) return hr;
         }
-        if (!cursorPatchStagingTex_) {
-            // Tiny 256x256 staging texture used strictly for sub-0.05ms cursor patch blending
+        if (cachedBgraTex_ && !cachedBgraSrv_) {
+            device_->CreateShaderResourceView(cachedBgraTex_.Get(), nullptr, cachedBgraSrv_.GetAddressOf());
+        }
+        if (compositedBgraTex_ && !compositedBgraRtv_) {
+            device_->CreateRenderTargetView(compositedBgraTex_.Get(), nullptr, compositedBgraRtv_.GetAddressOf());
+        }
+        if (!gpuCursorReady_ && !cursorPatchStagingTex_) {
+            // Tiny 256x256 staging texture used only as CPU fallback if D3DCompile shader init fails
             D3D11_TEXTURE2D_DESC patchDesc = {};
             patchDesc.Width = kMaxCursorPatchDim;
             patchDesc.Height = kMaxCursorPatchDim;
@@ -1799,11 +2008,19 @@ private:
                 inViewDesc.Texture2D.MipSlice = 0;
                 inViewDesc.Texture2D.ArraySlice = 0;
                 hr = videoDevice_->CreateVideoProcessorInputView(
-                    compositedBgraTex_.Get(),
+                    cachedBgraTex_.Get(),
                     videoEnum_.Get(),
                     &inViewDesc,
-                    vpInputView_.GetAddressOf()
+                    vpInputViewClean_.GetAddressOf()
                 );
+                if (SUCCEEDED(hr)) {
+                    hr = videoDevice_->CreateVideoProcessorInputView(
+                        compositedBgraTex_.Get(),
+                        videoEnum_.Get(),
+                        &inViewDesc,
+                        vpInputViewComposited_.GetAddressOf()
+                    );
+                }
 
                 if (SUCCEEDED(hr)) {
                     D3D11_TEXTURE2D_DESC nv12Desc = {};
@@ -1876,14 +2093,13 @@ private:
         return device_->CreateTexture2D(&stDesc, nullptr, stagingNv12Tex_.GetAddressOf());
     }
 
-    void composeDesktopWithCursor() {
-        if (!cachedBgraTex_ || !compositedBgraTex_) return;
-
-        // 1) Fast GPU VRAM copy of the clean desktop surface (never leaves cursor trails)
-        context_->CopyResource(compositedBgraTex_.Get(), cachedBgraTex_.Get());
-
-        if (!cursorVisible_ || cursorShapeBuf_.empty() || !cursorPatchStagingTex_) {
-            return;
+    // Composites the DXGI hardware cursor onto compositedBgraTex_ on the GPU with ZERO CPU readback.
+    // Returns true if compositedBgraTex_ holds the final frame, or false if cursor is hidden/off-screen
+    // (allowing buildNv12Sample to feed cachedBgraTex_ straight into VideoProcessorBlt with zero copy).
+    bool composeDesktopWithCursor() {
+        if (!cachedBgraTex_ || !compositedBgraTex_) return false;
+        if (!cursorVisible_ || cursorShapeBuf_.empty()) {
+            return false;
         }
 
         const uint32_t shapeW = cursorShapeInfo_.Width;
@@ -1892,7 +2108,7 @@ private:
                 ? (cursorShapeInfo_.Height / 2u)
                 : cursorShapeInfo_.Height;
         if (shapeW == 0 || shapeH == 0 || cursorShapeInfo_.Pitch == 0) {
-            return;
+            return false;
         }
 
         // DXGI PointerPosition.Position is already top-left of the cursor bitmap in output coords
@@ -1901,15 +2117,88 @@ private:
         const int32_t right = std::min<int32_t>(static_cast<int32_t>(srcWidth_), cursorX_ + static_cast<int32_t>(shapeW));
         const int32_t bottom = std::min<int32_t>(static_cast<int32_t>(srcHeight_), cursorY_ + static_cast<int32_t>(shapeH));
         if (left >= right || top >= bottom) {
-            return;
+            return false;
         }
 
         const uint32_t drawW = std::min<uint32_t>(static_cast<uint32_t>(right - left), kMaxCursorPatchDim);
         const uint32_t drawH = std::min<uint32_t>(static_cast<uint32_t>(bottom - top), kMaxCursorPatchDim);
+
+        // 1) Fast VRAM-to-VRAM DMA copy of the clean desktop surface (never leaves cursor trails)
+        context_->CopyResource(compositedBgraTex_.Get(), cachedBgraTex_.Get());
+
+        // 2) Pure GPU HLSL shader composite (zero GPU->CPU Map readback, zero pipeline stall)
+        if (gpuCursorReady_ && cachedBgraSrv_ && compositedBgraRtv_ && uploadCursorTextureIfDirty(shapeW, shapeH)) {
+            uint32_t mode = 0u;
+            if (cursorShapeInfo_.Type == DXGI_OUTDUPL_POINTER_SHAPE_TYPE_MONOCHROME) {
+                mode = 1u;
+            } else if (cursorShapeInfo_.Type == DXGI_OUTDUPL_POINTER_SHAPE_TYPE_MASKED_COLOR) {
+                mode = 2u;
+            }
+
+            D3D11_MAPPED_SUBRESOURCE cbMap = {};
+            if (SUCCEEDED(context_->Map(cursorConstBuf_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &cbMap))) {
+                auto* cb = static_cast<CursorConstants*>(cbMap.pData);
+                cb->cursorOriginX = cursorX_;
+                cb->cursorOriginY = cursorY_;
+                cb->cursorMode = mode;
+                cb->pad0 = 0u;
+                context_->Unmap(cursorConstBuf_.Get(), 0);
+
+                D3D11_VIEWPORT vp = {};
+                vp.TopLeftX = static_cast<FLOAT>(left);
+                vp.TopLeftY = static_cast<FLOAT>(top);
+                vp.Width = static_cast<FLOAT>(drawW);
+                vp.Height = static_cast<FLOAT>(drawH);
+                vp.MinDepth = 0.0f;
+                vp.MaxDepth = 1.0f;
+
+                ID3D11RenderTargetView* rtv = compositedBgraRtv_.Get();
+                ID3D11ShaderResourceView* srvs[2] = {cachedBgraSrv_.Get(), cursorShapeSrv_.Get()};
+                ID3D11Buffer* cbs[1] = {cursorConstBuf_.Get()};
+
+                context_->IASetInputLayout(nullptr);
+                context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+                context_->VSSetShader(cursorVs_.Get(), nullptr, 0);
+                context_->PSSetShader(cursorPs_.Get(), nullptr, 0);
+                context_->PSSetConstantBuffers(0, 1, cbs);
+                context_->PSSetShaderResources(0, 2, srvs);
+                context_->RSSetState(cursorRasterState_.Get());
+                context_->RSSetViewports(1, &vp);
+                context_->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
+                context_->OMSetDepthStencilState(nullptr, 0);
+                context_->OMSetRenderTargets(1, &rtv, nullptr);
+
+                context_->Draw(4, 0);
+
+                // Unbind immediately so compositedBgraTex_ has zero RTV/SRV hazard before VideoProcessorBlt
+                ID3D11RenderTargetView* nullRtv = nullptr;
+                ID3D11ShaderResourceView* nullSrvs[2] = {nullptr, nullptr};
+                context_->OMSetRenderTargets(1, &nullRtv, nullptr);
+                context_->PSSetShaderResources(0, 2, nullSrvs);
+                return true;
+            }
+        }
+
+        // 3) Safety fallback: tiny cursor patch CPU blend if GPU shader path is unavailable
+        if (!cursorPatchStagingTex_) {
+            D3D11_TEXTURE2D_DESC patchDesc = {};
+            patchDesc.Width = kMaxCursorPatchDim;
+            patchDesc.Height = kMaxCursorPatchDim;
+            patchDesc.MipLevels = 1;
+            patchDesc.ArraySize = 1;
+            patchDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            patchDesc.SampleDesc.Count = 1;
+            patchDesc.Usage = D3D11_USAGE_STAGING;
+            patchDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            device_->CreateTexture2D(&patchDesc, nullptr, cursorPatchStagingTex_.GetAddressOf());
+        }
+        if (!cursorPatchStagingTex_) {
+            return true;
+        }
+
         const uint32_t skipX = static_cast<uint32_t>(left - cursorX_);
         const uint32_t skipY = static_cast<uint32_t>(top - cursorY_);
 
-        // 2) Copy ONLY the tiny cursor bounding box (typically 32x32 = 4 KB) to staging for blending
         D3D11_BOX srcBox = {};
         srcBox.left = static_cast<UINT>(left);
         srcBox.top = static_cast<UINT>(top);
@@ -1930,7 +2219,7 @@ private:
 
         D3D11_MAPPED_SUBRESOURCE mapped = {};
         if (FAILED(context_->Map(cursorPatchStagingTex_.Get(), 0, D3D11_MAP_READ, 0, &mapped))) {
-            return;
+            return true;
         }
 
         const size_t patchBytes = static_cast<size_t>(drawW) * static_cast<size_t>(drawH) * 4u;
@@ -1967,7 +2256,6 @@ private:
                         std::memcpy(dst, bg, 4);
                     }
                 } else if (cursorShapeInfo_.Type == DXGI_OUTDUPL_POINTER_SHAPE_TYPE_COLOR) {
-                    // Microsoft DXGI COLOR pointers use 32-bpp BGRA Straight Alpha
                     const size_t srcIdx = static_cast<size_t>(sy) * pitch + static_cast<size_t>(sx) * 4u;
                     if (srcIdx + 3 < shapeSize) {
                         const uint32_t a = cursorShapeBuf_[srcIdx + 3];
@@ -2013,8 +2301,6 @@ private:
         }
 
         context_->Unmap(cursorPatchStagingTex_.Get(), 0);
-
-        // 3) Upload blended cursor patch back onto compositedBgraTex_
         context_->UpdateSubresource(
             compositedBgraTex_.Get(),
             0,
@@ -2023,6 +2309,7 @@ private:
             drawW * 4u,
             0
         );
+        return true;
     }
 
     HRESULT buildNv12Sample(
@@ -2032,7 +2319,7 @@ private:
         const std::chrono::steady_clock::time_point& now,
         ComPtr<IMFSample>& outSample
     ) {
-        composeDesktopWithCursor();
+        const bool hasCompositedCursor = composeDesktopWithCursor();
 
         ComPtr<IMFSample> sample;
         HRESULT hr = MFCreateSample(sample.GetAddressOf());
@@ -2052,7 +2339,7 @@ private:
             stream.Enable = TRUE;
             stream.OutputIndex = 0;
             stream.InputFrameOrField = 0;
-            stream.pInputSurface = vpInputView_.Get();
+            stream.pInputSurface = hasCompositedCursor ? vpInputViewComposited_.Get() : vpInputViewClean_.Get();
 
             hr = videoContext_->VideoProcessorBlt(
                 videoProcessor_.Get(),
@@ -2127,7 +2414,10 @@ private:
         }
 
         // Pure CPU BGRA -> NV12 fallback (only if GPU lacks ID3D11VideoProcessor)
-        context_->CopyResource(stagingBgraTex_.Get(), compositedBgraTex_.Get());
+        context_->CopyResource(
+            stagingBgraTex_.Get(),
+            hasCompositedCursor ? compositedBgraTex_.Get() : cachedBgraTex_.Get()
+        );
         D3D11_MAPPED_SUBRESOURCE mapped = {};
         hr = context_->Map(stagingBgraTex_.Get(), 0, D3D11_MAP_READ, 0, &mapped);
         if (FAILED(hr)) return hr;
@@ -2252,7 +2542,8 @@ private:
     void teardownAll() {
         encoder_.shutdown();
         duplication_.Reset();
-        vpInputView_.Reset();
+        vpInputViewClean_.Reset();
+        vpInputViewComposited_.Reset();
         for (uint32_t i = 0; i < kNv12PoolSize; ++i) {
             vpOutputViews_[i].Reset();
             nv12Pool_[i].Reset();
@@ -2260,6 +2551,14 @@ private:
         stagingNv12Tex_.Reset();
         stagingBgraTex_.Reset();
         cursorPatchStagingTex_.Reset();
+        cursorShapeSrv_.Reset();
+        cursorShapeTex_.Reset();
+        cursorConstBuf_.Reset();
+        cursorRasterState_.Reset();
+        cursorPs_.Reset();
+        cursorVs_.Reset();
+        cachedBgraSrv_.Reset();
+        compositedBgraRtv_.Reset();
         compositedBgraTex_.Reset();
         cachedBgraTex_.Reset();
         videoProcessor_.Reset();
@@ -2272,6 +2571,8 @@ private:
         adapter_.Reset();
         hasCachedDesktopFrame_ = false;
         needsStaticRefine_ = false;
+        gpuCursorReady_ = false;
+        cursorShapeDirty_ = true;
         cursorVisible_ = false;
         cursorShapeBuf_.clear();
         cursorShapeInfo_ = {};
@@ -2292,6 +2593,8 @@ private:
     bool hasCachedDesktopFrame_ = false;
     bool hasEncodedAtLeastOne_ = false;
     bool needsStaticRefine_ = false;
+    bool gpuCursorReady_ = false;
+    bool cursorShapeDirty_ = true;
     int32_t cursorX_ = 0;
     int32_t cursorY_ = 0;
     bool cursorVisible_ = false;
@@ -2313,9 +2616,18 @@ private:
     ComPtr<ID3D11VideoProcessorEnumerator> videoEnum_;
     ComPtr<ID3D11VideoProcessor> videoProcessor_;
     ComPtr<ID3D11Texture2D> cachedBgraTex_;
+    ComPtr<ID3D11ShaderResourceView> cachedBgraSrv_;
     ComPtr<ID3D11Texture2D> compositedBgraTex_;
+    ComPtr<ID3D11RenderTargetView> compositedBgraRtv_;
     ComPtr<ID3D11Texture2D> cursorPatchStagingTex_;
-    ComPtr<ID3D11VideoProcessorInputView> vpInputView_;
+    ComPtr<ID3D11VertexShader> cursorVs_;
+    ComPtr<ID3D11PixelShader> cursorPs_;
+    ComPtr<ID3D11RasterizerState> cursorRasterState_;
+    ComPtr<ID3D11Buffer> cursorConstBuf_;
+    ComPtr<ID3D11Texture2D> cursorShapeTex_;
+    ComPtr<ID3D11ShaderResourceView> cursorShapeSrv_;
+    ComPtr<ID3D11VideoProcessorInputView> vpInputViewClean_;
+    ComPtr<ID3D11VideoProcessorInputView> vpInputViewComposited_;
     ComPtr<ID3D11Texture2D> nv12Pool_[kNv12PoolSize];
     ComPtr<ID3D11VideoProcessorOutputView> vpOutputViews_[kNv12PoolSize];
     ComPtr<ID3D11Texture2D> stagingNv12Tex_;

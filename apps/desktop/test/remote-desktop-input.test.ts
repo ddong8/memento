@@ -41,6 +41,7 @@ import {
   MACOS_INPUT_JXA_SCRIPT,
   projectPlatformCoords,
   RemoteDesktopInputInjector,
+  resolveMacOsNativeInputBinary,
   WINDOWS_INPUT_PS_SCRIPT,
 } from "../src/remote-desktop/input-injector";
 
@@ -403,6 +404,7 @@ describe("RemoteDesktopInputInjector", () => {
     let clipStore = "initial";
     const injector = new RemoteDesktopInputInjector({
       platform: "darwin",
+      macNativeInputBinary: null,
       getDisplay: () => display,
       readClipboard: () => clipStore,
       writeClipboard: (t) => {
@@ -951,6 +953,115 @@ describe("RemoteDesktopInputInjector", () => {
           proc.kill("SIGKILL");
           reject(new Error(`JXA cursor test timed out. stdout=${JSON.stringify(stdout)} stderr=${JSON.stringify(stderr)}`));
         }, 8_000);
+
+        proc.stdout.on("data", (chunk: Buffer) => {
+          stdout += chunk.toString("utf8");
+          if (!sentCursor && stdout.includes("READY")) {
+            sentCursor = true;
+            proc.stdin.write('{"t":"cursor"}\n');
+          }
+          if (!sentExit && stdout.includes("CURSOR:")) {
+            sentExit = true;
+            proc.stdin.write("EXIT\n");
+            proc.stdin.end();
+          }
+        });
+        proc.stderr.on("data", (chunk: Buffer) => {
+          stderr += chunk.toString("utf8");
+        });
+        proc.once("error", (err) => {
+          clearTimeout(timer);
+          reject(err);
+        });
+        proc.once("exit", (code) => {
+          clearTimeout(timer);
+          resolve({ code, stdout, stderr });
+        });
+      });
+
+      expect(result.code).toBe(0);
+      expect(result.stderr.trim()).toBe("");
+      const lines = result.stdout.trim().split(/\r?\n/);
+      expect(lines[0]).toBe("READY");
+      expect(lines[1]).toMatch(/^CURSOR:[a-z-]+$/);
+    },
+  );
+
+  it("prefers compiled macOS native Swift input binary over JXA when available and resolves priority cleanly", async () => {
+    const existing = new Set<string>([
+      "/custom/memento-input",
+      "/app/Resources/native/memento-input",
+      "/repo/apps/desktop/dist-native/memento-input",
+    ]);
+    const existsSync = (p: string) => existing.has(p);
+
+    expect(
+      resolveMacOsNativeInputBinary({
+        platform: "win32",
+        env: { MEMENTO_NATIVE_INPUT_BIN: "/custom/memento-input" },
+        existsSync,
+      }),
+    ).toBeNull();
+    expect(
+      resolveMacOsNativeInputBinary({
+        platform: "darwin",
+        env: { MEMENTO_NATIVE_INPUT_BIN: "/custom/memento-input" },
+        resourcesPath: "/app/Resources",
+        appRoot: "/repo/apps/desktop",
+        existsSync,
+      }),
+    ).toBe("/custom/memento-input");
+    expect(
+      resolveMacOsNativeInputBinary({
+        platform: "darwin",
+        env: {},
+        resourcesPath: "/app/Resources",
+        appRoot: "/repo/apps/desktop",
+        existsSync,
+      }),
+    ).toBe("/app/Resources/native/memento-input");
+    expect(
+      resolveMacOsNativeInputBinary({
+        platform: "darwin",
+        env: {},
+        resourcesPath: "/missing",
+        appRoot: "/repo/apps/desktop",
+        existsSync,
+      }),
+    ).toBe("/repo/apps/desktop/dist-native/memento-input");
+
+    const fake = createFakeSpawn();
+    const nativeInj = new RemoteDesktopInputInjector({
+      platform: "darwin",
+      macNativeInputBinary: "/app/Resources/native/memento-input",
+      getDisplay: () => display,
+      spawnFn: fake.spawnFn,
+    });
+    expect(nativeInj.getActiveDarwinBackend()).toBe("swift-native");
+    await nativeInj.handleInput({ type: "mouse_move", x: 0.5, y: 0.5 });
+    expect(fake.spawned[0]!.cmd).toBe("/app/Resources/native/memento-input");
+    expect(fake.spawned[0]!.args).toEqual([]);
+    expect(JSON.parse(fake.spawned[0]!.proc.lines[0]!)).toEqual({ t: "move", x: 500, y: 250 });
+    nativeInj.dispose();
+  });
+
+  it.skipIf(process.platform !== "darwin")(
+    "real compiled macOS Swift memento-input worker (when built) responds READY + CURSOR:<shape> and exits cleanly",
+    async () => {
+      const nativeBin = resolveMacOsNativeInputBinary({ platform: "darwin" });
+      if (!nativeBin) return;
+
+      const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+        const proc = spawn(nativeBin, [], { stdio: ["pipe", "pipe", "pipe"] });
+        let stdout = "";
+        let stderr = "";
+        let sentCursor = false;
+        let sentExit = false;
+
+        const timer = setTimeout(() => {
+          proc.kill("SIGKILL");
+          reject(new Error(`Swift memento-input test timed out. stdout=${JSON.stringify(stdout)} stderr=${JSON.stringify(stderr)}`));
+        }, 5_000);
 
         proc.stdout.on("data", (chunk: Buffer) => {
           stdout += chunk.toString("utf8");

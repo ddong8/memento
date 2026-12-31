@@ -1,5 +1,7 @@
 import * as electron from "electron";
 import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync as nodeExistsSync, statSync as nodeStatSync } from "node:fs";
+import { join, resolve as resolvePath } from "node:path";
 import {
   clampNormalizedCoord,
   normalizeRemoteDesktopCursorShape,
@@ -994,6 +996,72 @@ function getElectronClipboard(): ElectronClipboardLike | undefined {
   return undefined;
 }
 
+export interface ResolveMacOsNativeInputBinaryOptions {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  resourcesPath?: string;
+  appRoot?: string;
+  existsSync?: (path: string) => boolean;
+}
+
+function isRegularFile(filePath: string, customExists?: (p: string) => boolean): boolean {
+  if (!filePath) return false;
+  if (customExists) return customExists(filePath);
+  try {
+    if (!nodeExistsSync(filePath)) return false;
+    return nodeStatSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Locates the compiled macOS native Swift CoreGraphics input injector (`memento-input`) in priority order:
+ * 1. `process.env.MEMENTO_NATIVE_INPUT_BIN`
+ * 2. `<resourcesPath>/native/memento-input` (packaged Electron extraResources)
+ * 3. `<appRoot>/dist-native/memento-input` (local build output)
+ */
+export function resolveMacOsNativeInputBinary(opts: ResolveMacOsNativeInputBinaryOptions = {}): string | null {
+  const platform = opts.platform ?? process.platform;
+  if (platform !== "darwin") return null;
+
+  const env = opts.env ?? process.env;
+  const customExists = opts.existsSync;
+
+  const envBin = typeof env.MEMENTO_NATIVE_INPUT_BIN === "string" ? env.MEMENTO_NATIVE_INPUT_BIN.trim() : "";
+  if (envBin && isRegularFile(envBin, customExists)) {
+    return envBin;
+  }
+
+  const resourcesPath =
+    opts.resourcesPath !== undefined
+      ? opts.resourcesPath
+      : typeof (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath === "string"
+        ? (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+        : "";
+  if (resourcesPath) {
+    const packagedCandidate = join(resourcesPath, "native", "memento-input");
+    if (isRegularFile(packagedCandidate, customExists)) {
+      return packagedCandidate;
+    }
+  }
+
+  const appRoots: string[] = [];
+  if (opts.appRoot) {
+    appRoots.push(opts.appRoot);
+  } else if (typeof __dirname === "string" && __dirname.length > 0) {
+    appRoots.push(resolvePath(__dirname, ".."), resolvePath(__dirname, "../.."));
+  }
+  for (const root of [...new Set(appRoots)]) {
+    const devCandidate = join(root, "dist-native", "memento-input");
+    if (isRegularFile(devCandidate, customExists)) {
+      return devCandidate;
+    }
+  }
+
+  return null;
+}
+
 export interface RemoteDesktopInputInjectorOptions {
   platform?: NodeJS.Platform;
   viewOnly?: boolean;
@@ -1006,6 +1074,7 @@ export interface RemoteDesktopInputInjectorOptions {
   onCursorShape?: (shape: RemoteDesktopCursorShape) => void;
   spawnFn?: typeof spawn;
   linuxTool?: LinuxInputTool;
+  macNativeInputBinary?: string | null;
   whichSync?: (binary: string) => boolean;
   now?: () => number;
   readyTimeoutMs?: number;
@@ -1044,6 +1113,8 @@ export class RemoteDesktopInputInjector {
   private readonly onCursorShapeFn?: (shape: RemoteDesktopCursorShape) => void;
   private readonly spawnFn: typeof spawn;
   private readonly explicitLinuxTool?: LinuxInputTool;
+  private readonly explicitMacNativeInputBinary?: string | null;
+  private resolvedMacNativeInputBinary: string | null | undefined = undefined;
   private readonly whichSync?: (binary: string) => boolean;
   private readonly now: () => number;
   private readonly readyTimeoutMs: number;
@@ -1082,6 +1153,7 @@ export class RemoteDesktopInputInjector {
     this.onCursorShapeFn = opts.onCursorShape;
     this.spawnFn = opts.spawnFn ?? spawn;
     this.explicitLinuxTool = opts.linuxTool;
+    this.explicitMacNativeInputBinary = opts.macNativeInputBinary;
     this.whichSync = opts.whichSync;
     this.now = opts.now ?? Date.now;
     this.readyTimeoutMs = opts.readyTimeoutMs ?? 12_000;
@@ -1162,6 +1234,21 @@ export class RemoteDesktopInputInjector {
     return this.writeRawLineToActiveChild(JSON.stringify({ t: "cursor" }));
   }
 
+  private getMacNativeInputBinary(): string | null {
+    if (this.platform !== "darwin") return null;
+    if (this.resolvedMacNativeInputBinary !== undefined) return this.resolvedMacNativeInputBinary;
+    if (this.explicitMacNativeInputBinary !== undefined) {
+      this.resolvedMacNativeInputBinary = this.explicitMacNativeInputBinary;
+      return this.resolvedMacNativeInputBinary;
+    }
+    this.resolvedMacNativeInputBinary = resolveMacOsNativeInputBinary({ platform: this.platform });
+    return this.resolvedMacNativeInputBinary;
+  }
+
+  getActiveDarwinBackend(): "swift-native" | "jxa-osascript" {
+    return this.getMacNativeInputBinary() ? "swift-native" : "jxa-osascript";
+  }
+
   private getLinuxTool(): LinuxInputTool {
     if (this.resolvedLinuxTool !== null) return this.resolvedLinuxTool;
     if (this.explicitLinuxTool) {
@@ -1218,8 +1305,14 @@ export class RemoteDesktopInputInjector {
     let expectsReadyLine = true;
 
     if (this.platform === "darwin") {
-      cmd = "osascript";
-      args = ["-l", "JavaScript", "-e", MACOS_INPUT_JXA_SCRIPT];
+      const nativeBin = this.getMacNativeInputBinary();
+      if (nativeBin) {
+        cmd = nativeBin;
+        args = [];
+      } else {
+        cmd = "osascript";
+        args = ["-l", "JavaScript", "-e", MACOS_INPUT_JXA_SCRIPT];
+      }
     } else if (this.platform === "win32") {
       cmd = "powershell.exe";
       args = [

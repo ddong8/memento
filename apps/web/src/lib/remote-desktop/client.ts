@@ -364,30 +364,41 @@ export interface MouseMoveCoalescer {
   flush: () => void;
   cancel: () => void;
   hasPending: () => boolean;
+  setIntervalMs: (nextMs: number) => void;
 }
 
 /**
- * Coalesces high-frequency pointer moves to ~60Hz (default 16ms) so slow networks
- * never accumulate stale cursor queues. Call `flush()` immediately before clicks
- * or button releases so they always land on the exact latest pointer position.
+ * Coalesces high-frequency pointer moves (8ms / 120Hz on P2P, 16ms / 60Hz on TURN)
+ * and skips zero-change duplicate coordinates so slow networks never accumulate stale
+ * cursor queues. Call `flush()` immediately before clicks or button releases so they
+ * always land on the exact latest pointer position.
  */
 export function createMouseMoveCoalescer(
-  sendFn: (msg: MouseMoveMessage) => void,
+  sendFn: (msg: MouseMoveMessage) => unknown,
   intervalMs = 16,
 ): MouseMoveCoalescer {
-  const stepMs = Math.max(1, intervalMs);
+  let stepMs = Math.max(1, intervalMs);
   let lastSentAt = -Infinity;
+  let lastSent: { x: number; y: number; displayId?: string } | null = null;
   let pending: { x: number; y: number; displayId?: string } | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
+  const isSamePoint = (
+    a: { x: number; y: number; displayId?: string } | null,
+    b: { x: number; y: number; displayId?: string },
+  ) => Boolean(a && a.x === b.x && a.y === b.y && a.displayId === b.displayId);
+
   const emit = (point: { x: number; y: number; displayId?: string }) => {
     lastSentAt = Date.now();
-    sendFn({
+    const delivered = sendFn({
       type: "mouse_move",
       x: clampNormalizedCoord(point.x),
       y: clampNormalizedCoord(point.y),
       ...(point.displayId ? { displayId: point.displayId } : {}),
     });
+    if (delivered !== false) {
+      lastSent = point;
+    }
   };
 
   const flush = () => {
@@ -398,6 +409,7 @@ export function createMouseMoveCoalescer(
     if (!pending) return;
     const next = pending;
     pending = null;
+    if (isSamePoint(lastSent, next)) return;
     emit(next);
   };
 
@@ -407,6 +419,9 @@ export function createMouseMoveCoalescer(
       y: clampNormalizedCoord(y),
       ...(displayId ? { displayId } : {}),
     };
+    if (!pending && isSamePoint(lastSent, point)) {
+      return;
+    }
     const now = Date.now();
     const elapsed = now - lastSentAt;
     if (elapsed >= stepMs && timer === null) {
@@ -430,6 +445,13 @@ export function createMouseMoveCoalescer(
       timer = null;
     }
     pending = null;
+    lastSent = null;
+  };
+
+  const setIntervalMs = (nextMs: number) => {
+    if (Number.isFinite(nextMs) && nextMs >= 1) {
+      stepMs = Math.max(1, Math.round(nextMs));
+    }
   };
 
   return {
@@ -437,6 +459,7 @@ export function createMouseMoveCoalescer(
     flush,
     cancel,
     hasPending: () => pending !== null,
+    setIntervalMs,
   };
 }
 
@@ -980,7 +1003,7 @@ export class RemoteDesktopClient {
 
     this.mouseCoalescer = createMouseMoveCoalescer((msg) => {
       const seq = (this.mouseMoveSeq = (this.mouseMoveSeq + 1) >>> 0);
-      this.transmitMouseMove({
+      return this.transmitMouseMove({
         ...msg,
         x: Math.round(msg.x * 10000) / 10000,
         y: Math.round(msg.y * 10000) / 10000,
@@ -1791,6 +1814,7 @@ export class RemoteDesktopClient {
                 ? { codec: normalizeCodecName(parsed.stats.codec) ?? this.lastTelemetry.codec }
                 : {}),
             };
+            this.mouseCoalescer.setIntervalMs(nextConnectionType === "turn" ? 16 : 8);
             this.callbacks.onTelemetry?.(this.lastTelemetry);
           }
           break;
@@ -2243,6 +2267,7 @@ export class RemoteDesktopClient {
       encodeMs,
     };
     this.lastTelemetry = snapshot;
+    this.mouseCoalescer.setIntervalMs(connectionType === "turn" ? 16 : 8);
     this.callbacks.onTelemetry?.(snapshot);
     return snapshot;
   }

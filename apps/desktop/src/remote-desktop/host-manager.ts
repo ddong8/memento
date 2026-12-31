@@ -2790,7 +2790,6 @@ export class RemoteDesktopHostManager {
   };
 
   private async canUseNativeFastConnect(session: ActiveRemoteDesktopSession): Promise<boolean> {
-    if (session.audio) return false;
     if (process.env.VITEST && !this.customNativeCaptureProvided) {
       return false;
     }

@@ -1442,7 +1442,8 @@
             rttInflationMs < 30
           ) {
             const currentNativeKbps = session.nativeBitrateKbps || autoRange.initial;
-            const targetKbps = Math.min(autoRange.max, currentNativeKbps + autoRange.rampStep);
+            const nativeRampStep = session.transportMode === "p2p" ? 3500 : autoRange.rampStep;
+            const targetKbps = Math.min(autoRange.max, currentNativeKbps + nativeRampStep);
             if (targetKbps !== currentNativeKbps) {
               session.nativeBitrateKbps = targetKbps;
               sendVideoFeedback(session, { type: "bitrate", bitrateKbps: targetKbps });
@@ -2008,15 +2009,17 @@
     try {
       const params = resolveQualityParams(session);
       const sdpBitrateOpts = resolveSdpBitrateOpts(session, params);
+      const requestedAudio = Boolean(session.audioEnabled);
       let captured = null;
       let usedPlaceholder = false;
-      if (cmd.preferNativeFastConnect === true && !session.audioEnabled) {
+      if (cmd.preferNativeFastConnect === true) {
         const placeholderStream = createPlaceholderVideoStream();
         if (placeholderStream) {
           captured = { stream: placeholderStream, audioDegraded: false };
           usedPlaceholder = true;
         }
       }
+      const deferAudioAttach = Boolean(usedPlaceholder && requestedAudio);
       if (!captured) {
         try {
           captured = await captureDesktopStream({
@@ -2210,10 +2213,16 @@
         type: answer.type || "answer",
         displays: session.displays,
         activeDisplayId: session.activeDisplayId,
-        audio: session.audioEnabled,
+        audio: session.audioEnabled || deferAudioAttach,
         audioDegraded: captured.audioDegraded,
         codecPreference: session.codecPreference,
       });
+
+      if (deferAudioAttach && !session.closed) {
+        // Decouple desktop loopback audio capture from 300ms video fast-connect:
+        // attach real 128kbps stereo audio asynchronously via audioSender.replaceTrack().
+        void handleSetAudio(session, true);
+      }
     } catch (err) {
       const message = err && err.message ? err.message : String(err);
       cleanupSession(session, { notifyEnded: false });

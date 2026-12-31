@@ -851,7 +851,7 @@ public:
         VARIANT vMaxQp = {};
         vMaxQp.vt = VT_UI4;
         vMaxQp.ulVal = (config_.kbps >= 8000u) ? 28u : (config_.kbps >= 3000u ? 33u : 38u);
-        codecApi_->SetValue(&CODECAPI_AVEncVideoMaxQp, &vMaxQp);
+        codecApi_->SetValue(&CODECAPI_AVEncVideoMaxQP, &vMaxQp);
     }
 
     void forceKeyframe() {
@@ -1108,12 +1108,12 @@ private:
         VARIANT vMinQp = {};
         vMinQp.vt = VT_UI4;
         vMinQp.ulVal = 12u;
-        codecApi_->SetValue(&CODECAPI_AVEncVideoMinQp, &vMinQp);
+        codecApi_->SetValue(&CODECAPI_AVEncVideoMinQP, &vMinQp);
 
         VARIANT vMaxQp = {};
         vMaxQp.vt = VT_UI4;
         vMaxQp.ulVal = (kbps >= 8000u) ? 28u : (kbps >= 3000u ? 33u : 38u);
-        codecApi_->SetValue(&CODECAPI_AVEncVideoMaxQp, &vMaxQp);
+        codecApi_->SetValue(&CODECAPI_AVEncVideoMaxQP, &vMaxQp);
 
         // 30-second long GOP (on-demand IDR via forceKeyframe eliminates periodic keyframe stutter)
         VARIANT vGop = {};

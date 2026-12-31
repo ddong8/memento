@@ -33,6 +33,11 @@ import { useAskConversationLoader } from "@/hooks/ask/useAskConversationLoader";
 import { stripAskNewQueryParam } from "@/hooks/ask/useAskNavigation";
 import { useAskStreamRunner } from "@/hooks/ask/useAskStreamRunner";
 import { useAskAttachments, useDesktopSnapshots } from "@/hooks/ask/useAskAttachments";
+import {
+  consumePendingRemoteAskPayload,
+  REMOTE_ASK_BRIDGE_EVENT,
+  type RemoteAskBridgePayload,
+} from "@/lib/remote-desktop/ask-bridge";
 import { useAskAiCompaction } from "@/hooks/ask/useAskAiCompaction";
 import { useAskFollowUpQueue } from "@/hooks/ask/useAskFollowUpQueue";
 import { useAskComposerDraft } from "@/hooks/ask/useAskComposerDraft";
@@ -247,6 +252,35 @@ function AskPageContent() {
     getAskCache,
     onAutoSubmit: (text) => void sendWithTextRef.current(text),
   });
+
+  // Receive Remote Desktop "Ask AI" screenshot + contextual prompt without auto-submitting
+  useEffect(() => {
+    const applyPayload = (payload: RemoteAskBridgePayload | null) => {
+      if (!payload || !payload.files.length) return;
+      void attachments.addFiles(payload.files);
+      if (payload.text) {
+        const currentText = (composerRef.current?.getValue?.() || inputCacheRef.current || "").trim();
+        if (!currentText) {
+          setInput(payload.text);
+        } else if (!currentText.includes(payload.text)) {
+          setInput(`${currentText}\n${payload.text}`);
+        }
+      }
+      composerRef.current?.focus();
+    };
+
+    const queued = consumePendingRemoteAskPayload();
+    if (queued) applyPayload(queued);
+
+    const onBridgeEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<RemoteAskBridgePayload>).detail;
+      // Consume the module slot as well so a later remount does not duplicate the attachment
+      consumePendingRemoteAskPayload();
+      applyPayload(detail ?? null);
+    };
+    window.addEventListener(REMOTE_ASK_BRIDGE_EVENT, onBridgeEvent);
+    return () => window.removeEventListener(REMOTE_ASK_BRIDGE_EVENT, onBridgeEvent);
+  }, [attachments, composerRef, inputCacheRef, setInput]);
   const { patchLast, cancelScheduledTurnFlush } = useAskStreamingFlush({
     turnsRef: rt.turnsRef,
     streamingTurnStoreRef,

@@ -2065,6 +2065,26 @@ describe("RemoteDesktopHostManager", () => {
       expect(getCursorShapes()).toEqual(["text", "pointer", "ew-resize"]);
     });
 
+    // Background PiP throttle (maxFps <= 12) pauses 400ms OS cursor polling to save host CPU
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-cursor",
+      command: { type: "set_quality", quality: "auto", maxFps: 10 },
+    });
+    const callsWhileBackgrounded = injector.requestCursorShape.mock.calls.length;
+    await new Promise((r) => setTimeout(r, 120));
+    expect(injector.requestCursorShape.mock.calls.length).toBe(callsWhileBackgrounded);
+
+    // Restoring fullscreen (maxFps > 12) automatically resumes cursor polling
+    await manager.handleDaemonCommand({
+      type: "rd_control",
+      session_id: "sess-cursor",
+      command: { type: "set_quality", quality: "auto", maxFps: 60 },
+    });
+    await vi.waitFor(() => {
+      expect(injector.requestCursorShape.mock.calls.length).toBeGreaterThan(callsWhileBackgrounded);
+    });
+
     // Closing session stops cursor poller immediately
     await manager.closeActiveSession("done");
     const callsAfterClose = injector.requestCursorShape.mock.calls.length;

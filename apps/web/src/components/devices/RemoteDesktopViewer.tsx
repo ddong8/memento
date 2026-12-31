@@ -67,6 +67,7 @@ import {
   type RemoteDesktopTelemetry,
 } from "@/lib/remote-desktop/client";
 import { WebCodecsVideoPipeline } from "@/lib/remote-desktop/webcodecs-player";
+import { sendRemoteScreenshotToAskAi } from "@/lib/remote-desktop/ask-bridge";
 
 export interface RemoteDesktopClientLike {
   connect: () => Promise<void>;
@@ -128,7 +129,7 @@ export interface RemoteDesktopViewerProps {
   backHref?: string;
   backgroundMode?: boolean;
   portalManaged?: boolean;
-  onMinimizeToBackground?: () => void;
+  onMinimizeToBackground?: (targetHref?: string) => void;
   onRestoreFromBackground?: () => void;
   onSwitchDevice?: (nextDeviceId: string, nextDeviceName?: string) => void;
   onExitSession?: () => void;
@@ -202,6 +203,15 @@ interface ViewerCopy {
   pipExpandPreview: string;
   pipCollapsePill: string;
   pipCloseDisconnect: string;
+  pipEnlarge: string;
+  pipShrink: string;
+  askAiScreen: string;
+  askAiScreenAria: string;
+  askAiPromptTemplate: string;
+  askAiSentToast: string;
+  saveScreenshot: string;
+  screenshotSavedToast: string;
+  screenshotFailedToast: string;
   switchDeviceTitle: string;
   currentDeviceBadge: string;
   offlineDeviceBadge: string;
@@ -482,6 +492,15 @@ const ZH_COPY: ViewerCopy = {
   pipExpandPreview: "展开画面",
   pipCollapsePill: "折叠为胶囊",
   pipCloseDisconnect: "断开连接",
+  pipEnlarge: "放大画中画",
+  pipShrink: "标准画中画",
+  askAiScreen: "问 AI",
+  askAiScreenAria: "截屏并发送给 AI 执事",
+  askAiPromptTemplate: "请帮我看看「{device}」当前屏幕上的画面：",
+  askAiSentToast: "已将当前画面附加到 AI 执事",
+  saveScreenshot: "保存截屏",
+  screenshotSavedToast: "远程截屏已保存",
+  screenshotFailedToast: "暂无法截取画面，请稍后重试",
   switchDeviceTitle: "切换远程设备",
   currentDeviceBadge: "当前",
   offlineDeviceBadge: "离线",
@@ -658,6 +677,15 @@ const EN_COPY: ViewerCopy = {
   pipExpandPreview: "Show preview",
   pipCollapsePill: "Collapse",
   pipCloseDisconnect: "Disconnect",
+  pipEnlarge: "Larger PiP",
+  pipShrink: "Standard PiP",
+  askAiScreen: "Ask AI",
+  askAiScreenAria: "Capture screen and ask AI Butler",
+  askAiPromptTemplate: "Please inspect this screenshot from \"{device}\":",
+  askAiSentToast: "Current screen attached to AI Butler",
+  saveScreenshot: "Save Screenshot",
+  screenshotSavedToast: "Remote screenshot saved",
+  screenshotFailedToast: "Unable to capture frame right now",
   switchDeviceTitle: "Switch Remote Device",
   currentDeviceBadge: "Active",
   offlineDeviceBadge: "Offline",
@@ -1070,6 +1098,7 @@ export function RemoteDesktopViewer({
   );
   const sharpnessPresetRef = useRef<SharpnessPreset>(sharpnessPreset);
   const [pipCollapsed, setPipCollapsed] = useState<boolean>(() => isTouchDevice);
+  const [pipLarge, setPipLarge] = useState<boolean>(false);
   const [pipPos, setPipPos] = useState<{ x: number; y: number } | null>(null);
   const pipDragRef = useRef<{
     pointerId: number;
@@ -1917,15 +1946,135 @@ export function RemoteDesktopViewer({
   // Clamp dragged PiP coordinates purely from viewport size (zero cascading setState renders)
   const effectivePipPos = useMemo(() => {
     if (!backgroundMode || !pipPos) return null;
-    const pipW = pipCollapsed ? 228 : isCompactTopBar ? 236 : 320;
-    const pipH = pipCollapsed ? 40 : isCompactTopBar ? 162 : 212;
+    const pipW = pipCollapsed ? 228 : isCompactTopBar ? 236 : pipLarge ? 480 : 320;
+    const pipH = pipCollapsed ? 40 : isCompactTopBar ? 162 : pipLarge ? 310 : 212;
     const maxX = Math.max(8, viewportSize.width - pipW - 8);
     const maxY = Math.max(8, viewportSize.height - pipH - 8);
     return {
       x: Math.max(8, Math.min(maxX, pipPos.x)),
       y: Math.max(8, Math.min(maxY, pipPos.y)),
     };
-  }, [backgroundMode, isCompactTopBar, pipCollapsed, pipPos, viewportSize.height, viewportSize.width]);
+  }, [backgroundMode, isCompactTopBar, pipCollapsed, pipLarge, pipPos, viewportSize.height, viewportSize.width]);
+
+  const captureCurrentScreenBlob = useCallback(async (): Promise<Blob | null> => {
+    if (nativeVideoActiveRef.current && webCodecsPipelineRef.current) {
+      const nativeBlob = await webCodecsPipelineRef.current.captureSnapshotBlob({
+        mime: "image/png",
+        timeoutMs: 450,
+      });
+      if (nativeBlob) return nativeBlob;
+    }
+    const video = videoRef.current;
+    if (video && video.videoWidth > 0 && video.videoHeight > 0 && typeof document !== "undefined") {
+      const canvas = document.createElement("canvas");
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        try {
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const videoBlob = await new Promise<Blob | null>((resolve) => {
+            if (typeof canvas.toBlob === "function") {
+              canvas.toBlob((b) => resolve(b), "image/png");
+            } else {
+              resolve(null);
+            }
+          });
+          if (videoBlob) return videoBlob;
+        } catch {
+          // Ignore tainted/unready frame errors
+        }
+      }
+    }
+    const nativeCanvas = nativeCanvasRef.current;
+    if (nativeCanvas && nativeCanvas.width > 0 && nativeCanvas.height > 0 && typeof nativeCanvas.toBlob === "function") {
+      return await new Promise<Blob | null>((resolve) => {
+        try {
+          nativeCanvas.toBlob((b) => resolve(b), "image/png");
+        } catch {
+          resolve(null);
+        }
+      });
+    }
+    return null;
+  }, []);
+
+  const buildScreenshotFilename = useCallback(() => {
+    const safeName = displayName.replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]+/g, "-").replace(/^-+|-+$/g, "") || "remote";
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    return `memento-${safeName}-${stamp}.png`;
+  }, [displayName]);
+
+  const handleSaveScreenshot = useCallback(async () => {
+    setActivePopover(null);
+    const blob = await captureCurrentScreenBlob();
+    if (!blob) {
+      showToast("warn", copy.screenshotFailedToast);
+      return;
+    }
+    const filename = buildScreenshotFilename();
+    if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function" && typeof document !== "undefined") {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    }
+    showToast("info", copy.screenshotSavedToast);
+  }, [buildScreenshotFilename, captureCurrentScreenBlob, copy.screenshotFailedToast, copy.screenshotSavedToast, showToast]);
+
+  const handleAskAiWithScreenshot = useCallback(async () => {
+    setActivePopover(null);
+    const blob = await captureCurrentScreenBlob();
+    if (!blob) {
+      showToast("warn", copy.screenshotFailedToast);
+      return;
+    }
+    const filename = buildScreenshotFilename();
+    const file =
+      typeof File !== "undefined"
+        ? new File([blob], filename, { type: blob.type || "image/png" })
+        : (Object.assign(blob, { name: filename, lastModified: Date.now() }) as unknown as File);
+    const promptText = copy.askAiPromptTemplate.replace("{device}", displayName);
+    sendRemoteScreenshotToAskAi(file, promptText);
+    showToast("info", copy.askAiSentToast);
+    if (!backgroundMode) {
+      setFsBrowserOpen(false);
+      setToolbarCollapsed(false);
+      setPipCollapsed(isTouchDevice);
+      if (onMinimizeToBackground) {
+        onMinimizeToBackground("/ask");
+      } else if (typeof window !== "undefined") {
+        if (typeof window.__memento_navigate === "function") {
+          window.__memento_navigate("/ask");
+        } else {
+          window.location.assign(new URL("/ask", window.location.origin).toString());
+        }
+      }
+    } else if (typeof window !== "undefined" && !window.location.pathname.startsWith("/ask")) {
+      if (onMinimizeToBackground) {
+        onMinimizeToBackground("/ask");
+      } else if (typeof window.__memento_navigate === "function") {
+        window.__memento_navigate("/ask");
+      }
+    }
+  }, [
+    backgroundMode,
+    buildScreenshotFilename,
+    captureCurrentScreenBlob,
+    copy.askAiPromptTemplate,
+    copy.askAiSentToast,
+    copy.screenshotFailedToast,
+    displayName,
+    isTouchDevice,
+    onMinimizeToBackground,
+    showToast,
+  ]);
 
   const handleSelectSharpness = useCallback((next: SharpnessPreset) => {
     sharpnessPresetRef.current = next;
@@ -3725,8 +3874,8 @@ export function RemoteDesktopViewer({
   const showGuidanceScreen =
     connectionState === "idle" || connectionState === "disconnected" || connectionState === "failed";
 
-  const pipWidthPx = pipCollapsed ? undefined : isCompactTopBar ? 236 : 320;
-  const pipHeightPx = pipCollapsed ? undefined : isCompactTopBar ? 162 : 212;
+  const pipWidthPx = pipCollapsed ? undefined : isCompactTopBar ? 236 : pipLarge ? 480 : 320;
+  const pipHeightPx = pipCollapsed ? undefined : isCompactTopBar ? 162 : pipLarge ? 310 : 212;
   const defaultPipStyle: CSSProperties = isCompactTopBar
     ? {
         top: "calc(10px + env(safe-area-inset-top, 0px))",
@@ -3884,6 +4033,44 @@ export function RemoteDesktopViewer({
           </div>
 
           <div className="flex items-center gap-0.5 shrink-0">
+            {connectionState === "connected" && (
+              <>
+                <button
+                  type="button"
+                  data-testid="rd-pip-ask-ai-btn"
+                  aria-label={copy.askAiScreenAria}
+                  onClick={() => {
+                    void handleAskAiWithScreenshot();
+                  }}
+                  className="inline-flex items-center justify-center w-6 h-6 rounded-lg hover:bg-white/12 cursor-pointer"
+                  style={{ color: "#E5E5EA" }}
+                >
+                  <Icon name="sparkles" size={13} />
+                </button>
+                <button
+                  type="button"
+                  data-testid="rd-pip-mute-btn"
+                  aria-label={audioEnabled ? copy.audioOff : copy.audioOn}
+                  onClick={handleToggleAudio}
+                  className="inline-flex items-center justify-center w-6 h-6 rounded-lg hover:bg-white/12 cursor-pointer"
+                  style={{ color: audioEnabled ? "var(--aurora-accent)" : "#A1A1AA" }}
+                >
+                  <Icon name={audioEnabled ? "volume" : "volume_off"} size={13} />
+                </button>
+              </>
+            )}
+            {!isCompactTopBar && !pipCollapsed && (
+              <button
+                type="button"
+                data-testid="rd-pip-size-btn"
+                aria-label={pipLarge ? copy.pipShrink : copy.pipEnlarge}
+                onClick={() => setPipLarge((v) => !v)}
+                className="inline-flex items-center justify-center w-6 h-6 rounded-lg hover:bg-white/12 cursor-pointer"
+                style={{ color: "#E5E5EA" }}
+              >
+                <Icon name={pipLarge ? "zoom_out" : "zoom_in"} size={13} />
+              </button>
+            )}
             <button
               type="button"
               data-testid="rd-pip-toggle-collapse-btn"
@@ -4087,6 +4274,17 @@ export function RemoteDesktopViewer({
                   )}
                 </div>
               </div>
+
+              {connectionState === "connected" && (
+                <ToolbarButton
+                  icon="sparkles"
+                  ariaLabel={copy.askAiScreenAria}
+                  testId="rd-ask-ai-btn"
+                  onClick={() => {
+                    void handleAskAiWithScreenshot();
+                  }}
+                />
+              )}
 
               {onMinimizeToBackground && (
                 <ToolbarButton
@@ -4372,6 +4570,19 @@ export function RemoteDesktopViewer({
                   setTouchBarCollapsed(false);
                 }}
               />
+
+              {/* Capture current remote screen & send to AI Butler */}
+              {connectionState === "connected" && (
+                <ToolbarButton
+                  icon="sparkles"
+                  label={copy.askAiScreen}
+                  ariaLabel={copy.askAiScreenAria}
+                  testId="rd-ask-ai-btn"
+                  onClick={() => {
+                    void handleAskAiWithScreenshot();
+                  }}
+                />
+              )}
 
               {/* Minimize to Background PiP */}
               {onMinimizeToBackground && (
@@ -4741,6 +4952,18 @@ export function RemoteDesktopViewer({
                 </button>
                 <button
                   type="button"
+                  data-testid="rd-save-screenshot-btn"
+                  onClick={() => {
+                    void handleSaveScreenshot();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left text-[12.5px] hover:bg-white/10 cursor-pointer"
+                  style={{ color: "#F5F5F7" }}
+                >
+                  <Icon name="camera" size={14} />
+                  <span>{copy.saveScreenshot}</span>
+                </button>
+                <button
+                  type="button"
                   data-testid="rd-lock-screen-btn"
                   disabled={viewOnly}
                   onClick={handleLockScreen}
@@ -4919,6 +5142,14 @@ export function RemoteDesktopViewer({
                     onClick={() => {
                       setTouchBarEnabled((v) => !v);
                       setTouchBarCollapsed(false);
+                    }}
+                  />
+                  <CompactActionTile
+                    icon="camera"
+                    label={copy.saveScreenshot}
+                    testId="rd-save-screenshot-btn"
+                    onClick={() => {
+                      void handleSaveScreenshot();
                     }}
                   />
                   <CompactActionTile

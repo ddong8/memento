@@ -45,7 +45,7 @@ export interface RemoteDesktopPortalContextValue {
   session: RemoteDesktopPortalSession | null;
   backgrounded: boolean;
   activateSession: (next: Omit<RemoteDesktopPortalSession, "remoteHref"> & { remoteHref?: string }) => void;
-  minimizeToBackground: () => void;
+  minimizeToBackground: (targetHref?: string) => void;
   restoreFullscreen: () => void;
   switchDevice: (nextDeviceId: string, nextDeviceName?: string) => void;
   closeSession: (opts?: { navigateBack?: boolean }) => void;
@@ -126,11 +126,17 @@ export function RemoteDesktopPortalProvider({ children }: { children: ReactNode 
     [],
   );
 
-  const minimizeToBackground = useCallback(() => {
-    const current = sessionRef.current;
-    if (!current) return;
-    router.push(resolveSafeRemoteBackHref(current.backHref));
-  }, [router]);
+  const minimizeToBackground = useCallback(
+    (targetHref?: string) => {
+      const current = sessionRef.current;
+      if (!current) return;
+      const dest = targetHref
+        ? resolveSafeRemoteBackHref(targetHref)
+        : resolveSafeRemoteBackHref(current.backHref);
+      router.push(dest);
+    },
+    [router],
+  );
 
   const restoreFullscreen = useCallback(() => {
     const current = sessionRef.current;

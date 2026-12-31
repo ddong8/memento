@@ -1273,6 +1273,13 @@ export class RemoteDesktopHostManager {
         if (msg.codecPreference !== undefined) {
           session.codecPreference = normalizeRemoteDesktopCodecPreference(msg.codecPreference);
         }
+        // Background PiP power-saving: pause 400ms OS cursor shape polling when viewer throttles <=12fps,
+        // and resume immediately when viewer returns to foreground fullscreen (>12fps).
+        if (msg.maxFps !== undefined && msg.maxFps <= 12) {
+          this.stopCursorPoller(session);
+        } else if (!session.viewOnly && !session.closing) {
+          this.startCursorPoller(session);
+        }
         if (session.nativeVideoActive && session.nativeCapture) {
           this.reconfigureNativeCapture(session);
         }

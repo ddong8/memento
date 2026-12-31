@@ -726,4 +726,41 @@ describe("WebCodecsVideoPipeline", () => {
     expect(deleteProgram).toHaveBeenCalledTimes(1);
     expect(listeners.size).toBe(0);
   });
+
+  it("captures a non-black PNG snapshot directly from the live VideoFrame on demand", async () => {
+    const { canvas } = createMockCanvas();
+    const fakeBlob = new Blob(["fake-png-bytes"], { type: "image/png" });
+    const offscreenDrawImage = vi.fn();
+    const mockOffscreenCanvas = {
+      width: 0,
+      height: 0,
+      getContext: vi.fn(() => ({ drawImage: offscreenDrawImage })),
+      toBlob: vi.fn((cb: (b: Blob | null) => void) => cb(fakeBlob)),
+    };
+    const origDocument = globalThis.document;
+    vi.stubGlobal("document", {
+      createElement: vi.fn((tag: string) => (tag === "canvas" ? mockOffscreenCanvas : null)),
+    });
+
+    try {
+      const pipeline = new WebCodecsVideoPipeline({ canvas });
+      pipeline.feedFrame(makeIdrFrame(1, SAMPLE_SPS_HIGH, 1920, 1080));
+      const dec = decoders[0]!;
+
+      const snapPromise = pipeline.captureSnapshotBlob({ mime: "image/png", timeoutMs: 500 });
+      const frame = createMockVideoFrame(1920, 1080, 16_667);
+      dec.emitFrame(frame);
+      flushRaf();
+
+      const blob = await snapPromise;
+      expect(blob).toBe(fakeBlob);
+      expect(offscreenDrawImage).toHaveBeenCalledWith(frame, 0, 0, 1920, 1080);
+      expect(frame.close).toHaveBeenCalledTimes(1);
+      pipeline.dispose();
+    } finally {
+      if (origDocument !== undefined) {
+        vi.stubGlobal("document", origDocument);
+      }
+    }
+  });
 });

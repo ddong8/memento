@@ -16,6 +16,7 @@ import { useSidebar } from "@/lib/sidebar-context";
 import { useIsDesktopApp, useIsMacDesktop } from "@/hooks/useClientEnv";
 import { hasNativeMenu, popupNativeMenu, type NativeMenuItem } from "@/lib/native-menu";
 import { buildRemoteDesktopHref, getCurrentRelativeHref } from "@/lib/remote-desktop/navigation";
+import { useRemoteDesktopPortalOptional } from "@/lib/remote-desktop/portal-context";
 import type { ExecutionMode } from "@/lib/ask/turns";
 import type { ModelQuota } from "@/lib/ask/model-limits";
 
@@ -73,6 +74,8 @@ export const AskTopBar = memo(function AskTopBar({
   const isZh = locale.startsWith("zh");
   const tb = t.askTopBar;
   const inspector = useMediaInspector();
+  const remotePortal = useRemoteDesktopPortalOptional();
+  const bgRemoteSession = remotePortal?.backgrounded ? remotePortal.session : null;
   const { devices } = useDevice();
   const { isPluginReady } = usePlugins();
   const studioReady = isPluginReady("studio");
@@ -401,26 +404,34 @@ export const AskTopBar = memo(function AskTopBar({
             data-testid="ask-remote-desktop-btn"
             className="memento-touch-target !px-1.5 sm:!px-2"
             style={
-              remoteMenuOpen
+              bgRemoteSession
                 ? {
-                    background: "var(--aurora-nav-active-bg, var(--aurora-chip))",
-                    color: "var(--aurora-nav-active-fg, var(--aurora-fg1))",
+                    background: "var(--aurora-success-soft)",
+                    color: "var(--aurora-success)",
+                    border: "1px solid rgba(48, 209, 88, 0.35)",
                   }
-                : undefined
+                : remoteMenuOpen
+                  ? {
+                      background: "var(--aurora-nav-active-bg, var(--aurora-chip))",
+                      color: "var(--aurora-nav-active-fg, var(--aurora-fg1))",
+                    }
+                  : undefined
             }
           >
             <span className="flex items-center gap-1">
               <span className="relative inline-flex items-center shrink-0">
                 <Icon name="devices" size={14} />
-                {onlineRemoteCount > 0 && (
+                {(bgRemoteSession || onlineRemoteCount > 0) && (
                   <span
                     aria-hidden="true"
-                    className="absolute -right-0.5 -top-0.5 w-1.5 h-1.5 rounded-full"
+                    className={`absolute -right-0.5 -top-0.5 rounded-full ${bgRemoteSession ? "w-2 h-2 animate-pulse" : "w-1.5 h-1.5"}`}
                     style={{ background: "var(--aurora-success)" }}
                   />
                 )}
               </span>
-              <span className="askbar-show-1020 text-xs font-medium">{remoteDesktopLabel}</span>
+              <span className="askbar-show-1020 text-xs font-medium">
+                {bgRemoteSession ? (isZh ? "远程后台" : "Remote Live") : remoteDesktopLabel}
+              </span>
             </span>
           </Btn>
 
@@ -464,6 +475,58 @@ export const AskTopBar = memo(function AskTopBar({
                         : `${onlineRemoteCount} online`}
                     </span>
                   </div>
+
+                  {bgRemoteSession && remotePortal && (
+                    <div
+                      data-testid="ask-rd-resume-active"
+                      className="mx-2 mt-1.5 mb-0.5 p-2.5 rounded-xl flex items-center justify-between gap-2"
+                      style={{
+                        background: "var(--aurora-success-soft)",
+                        border: "1px solid rgba(48, 209, 88, 0.30)",
+                      }}
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="ask-rd-resume-btn"
+                        onClick={() => {
+                          setRemoteMenuOpen(false);
+                          remotePortal.restoreFullscreen();
+                        }}
+                        className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ background: "var(--aurora-success)" }}
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span
+                            className="block text-[11px] font-semibold"
+                            style={{ color: "var(--aurora-success)" }}
+                          >
+                            {isZh ? "后台运行中 · 点击恢复" : "Running in Background · Restore"}
+                          </span>
+                          <span className="block text-[12.5px] font-semibold truncate text-[var(--aurora-fg1)]">
+                            {bgRemoteSession.deviceName || bgRemoteSession.deviceId}
+                          </span>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="ask-rd-close-bg-btn"
+                        aria-label={isZh ? "断开后台远程会话" : "Disconnect background session"}
+                        onClick={() => {
+                          setRemoteMenuOpen(false);
+                          remotePortal.closeSession({ navigateBack: false });
+                        }}
+                        className="inline-flex items-center justify-center w-7 h-7 rounded-lg shrink-0 hover:bg-black/10 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                        style={{ color: "var(--aurora-danger)" }}
+                      >
+                        <Icon name="close" size={13} />
+                      </button>
+                    </div>
+                  )}
 
                   {remoteDevices.length === 0 ? (
                     <div className="px-3.5 py-4 text-[12.5px] text-[var(--aurora-fg3)] text-center">

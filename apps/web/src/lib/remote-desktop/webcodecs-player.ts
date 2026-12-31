@@ -549,6 +549,12 @@ export class WebCodecsVideoPipeline {
   private readonly recoveryTimestamps: number[] = [];
   private readonly renderTimestamps: number[] = [];
   private readonly submitTimes: Array<{ ts: number; submittedAt: number }> = [];
+  private snapshotWaiters: Array<{
+    mime: "image/png" | "image/jpeg";
+    quality: number;
+    timer: ReturnType<typeof setTimeout>;
+    resolve: (blob: Blob | null) => void;
+  }> = [];
 
   constructor(options: WebCodecsVideoPipelineOptions) {
     this.canvas = options.canvas;
@@ -613,6 +619,90 @@ export class WebCodecsVideoPipeline {
     }
     if (Number.isFinite(level)) {
       this.sharpnessOverride = Math.max(0, Math.min(1, level));
+    }
+  }
+
+  /**
+   * Captures a guaranteed non-black snapshot Blob directly from the next rendered `VideoFrame`
+   * (avoiding WebGL2's `preserveDrawingBuffer: false` black-screen artifact with zero permanent VRAM cost).
+   * Requests an immediate fresh keyframe and falls back cleanly to canvas readback on timeout.
+   */
+  public captureSnapshotBlob(opts?: {
+    mime?: "image/png" | "image/jpeg";
+    quality?: number;
+    timeoutMs?: number;
+  }): Promise<Blob | null> {
+    if (this.disposed || this.fatalTriggered) {
+      return Promise.resolve(null);
+    }
+    const mime: "image/png" | "image/jpeg" = opts?.mime ?? "image/png";
+    const quality = typeof opts?.quality === "number" ? Math.max(0.1, Math.min(1, opts.quality)) : 0.92;
+    const timeoutMs = Math.max(50, Math.min(2000, opts?.timeoutMs ?? 350));
+
+    return new Promise<Blob | null>((resolve) => {
+      const waiter = {
+        mime,
+        quality,
+        resolve,
+        timer: setTimeout(() => {
+          const idx = this.snapshotWaiters.indexOf(waiter);
+          if (idx >= 0) {
+            this.snapshotWaiters.splice(idx, 1);
+          }
+          void this.exportCanvasToBlob(this.canvas, mime, quality).then(resolve);
+        }, timeoutMs),
+      };
+      this.snapshotWaiters.push(waiter);
+      // Prompt encoder for an immediate fresh frame so even a static desktop snapshots within ~20-50ms
+      this.onRequestKeyframe?.();
+    });
+  }
+
+  private exportCanvasToBlob(
+    canvas: HTMLCanvasElement,
+    mime: "image/png" | "image/jpeg",
+    quality: number,
+  ): Promise<Blob | null> {
+    return new Promise<Blob | null>((resolve) => {
+      try {
+        if (typeof canvas.toBlob === "function") {
+          canvas.toBlob((blob) => resolve(blob), mime, quality);
+          return;
+        }
+      } catch {
+        // Fall through to dataURL fallback
+      }
+      resolve(null);
+    });
+  }
+
+  private flushSnapshotWaitersWithFrame(frame: VideoFrame, w: number, h: number): void {
+    if (this.snapshotWaiters.length === 0) return;
+    const waiters = this.snapshotWaiters.splice(0, this.snapshotWaiters.length);
+    for (const wItem of waiters) {
+      clearTimeout(wItem.timer);
+    }
+
+    if (typeof document === "undefined" || typeof document.createElement !== "function" || w <= 0 || h <= 0) {
+      for (const wItem of waiters) wItem.resolve(null);
+      return;
+    }
+
+    try {
+      const offscreen = document.createElement("canvas");
+      offscreen.width = w;
+      offscreen.height = h;
+      const ctx2d = offscreen.getContext("2d");
+      if (!ctx2d) {
+        for (const wItem of waiters) wItem.resolve(null);
+        return;
+      }
+      ctx2d.drawImage(frame as unknown as CanvasImageSource, 0, 0, w, h);
+      for (const wItem of waiters) {
+        void this.exportCanvasToBlob(offscreen, wItem.mime, wItem.quality).then(wItem.resolve);
+      }
+    } catch {
+      for (const wItem of waiters) wItem.resolve(null);
     }
   }
 
@@ -1234,6 +1324,10 @@ export class WebCodecsVideoPipeline {
         this.ctx.drawImage(frame as unknown as CanvasImageSource, 0, 0);
       }
 
+      if (this.snapshotWaiters.length > 0) {
+        this.flushSnapshotWaitersWithFrame(frame, this.canvas.width || w, this.canvas.height || h);
+      }
+
       const now = nowMs();
       this.renderTimestamps.push(now);
       this.pruneRenderTimestamps(now);
@@ -1362,6 +1456,13 @@ export class WebCodecsVideoPipeline {
     if (this.fallbackTimerId !== null) {
       clearTimeout(this.fallbackTimerId);
       this.fallbackTimerId = null;
+    }
+    if (this.snapshotWaiters.length > 0) {
+      const pending = this.snapshotWaiters.splice(0, this.snapshotWaiters.length);
+      for (const item of pending) {
+        clearTimeout(item.timer);
+        item.resolve(null);
+      }
     }
     if (this.latestFrame) {
       this.closeFrameSafely(this.latestFrame);

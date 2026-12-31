@@ -10,11 +10,42 @@ import {
   resolveSafeRemoteBackHref,
 } from "@/lib/remote-desktop/navigation";
 import {
+  consumePendingRemoteAskPayload,
+  REMOTE_ASK_BRIDGE_EVENT,
+  sendRemoteScreenshotToAskAi,
+  type RemoteAskBridgePayload,
+} from "@/lib/remote-desktop/ask-bridge";
+import {
   RemoteDesktopViewer,
   type RemoteDesktopClientLike,
 } from "@/components/devices/RemoteDesktopViewer";
+import { AskTopBar } from "@/components/ask/AskTopBar";
+import { I18nProvider } from "@/lib/i18n";
+import type { RemoteDesktopPortalContextValue } from "@/lib/remote-desktop/portal-context";
 import type { RemoteDesktopClientOptions } from "@/lib/remote-desktop/client";
 import { __resetMobileOverlayForTest } from "@/lib/mobile-overlay";
+
+const portalMockRef: { current: RemoteDesktopPortalContextValue | null } = { current: null };
+
+vi.mock("@/lib/remote-desktop/portal-context", () => ({
+  useRemoteDesktopPortalOptional: () => portalMockRef.current,
+}));
+
+vi.mock("@/lib/theme-context", () => ({
+  useTheme: () => ({ theme: "light", toggleTheme: vi.fn() }),
+}));
+
+vi.mock("@/lib/sidebar-context", () => ({
+  useSidebar: () => ({ collapsed: false, toggleCollapsed: vi.fn() }),
+}));
+
+vi.mock("@/lib/plugins-context", () => ({
+  usePlugins: () => ({ isPluginReady: () => false }),
+}));
+
+vi.mock("@/lib/device-context", () => ({
+  useDevice: () => ({ devices: [] }),
+}));
 
 vi.mock("@/lib/api/remote-desktop", () => ({
   getRemoteDesktopDeviceStatus: vi.fn(),
@@ -52,15 +83,18 @@ function makeFakeClient(opts: RemoteDesktopClientOptions): RemoteDesktopClientLi
   sendInputSpy: ReturnType<typeof vi.fn>;
   disconnectSpy: ReturnType<typeof vi.fn>;
   setBackgroundThrottleSpy: ReturnType<typeof vi.fn>;
+  setAudioSpy: ReturnType<typeof vi.fn>;
 } {
   const sendInputSpy = vi.fn(() => true);
   const disconnectSpy = vi.fn(async () => undefined);
   const setBackgroundThrottleSpy = vi.fn(() => true);
+  const setAudioSpy = vi.fn(() => true);
 
   return {
     sendInputSpy,
     disconnectSpy,
     setBackgroundThrottleSpy,
+    setAudioSpy,
     connect: async () => {
       opts.callbacks?.onStateChange?.("connected");
       opts.callbacks?.onTelemetry?.({
@@ -83,7 +117,7 @@ function makeFakeClient(opts: RemoteDesktopClientOptions): RemoteDesktopClientLi
     switchDisplay: () => true,
     setQuality: () => true,
     setBackgroundThrottle: setBackgroundThrottleSpy,
-    setAudio: () => true,
+    setAudio: setAudioSpy,
     setViewOnly: () => undefined,
     syncClipboardToHost: async () => true,
     pullClipboardFromHost: () => true,
@@ -267,5 +301,175 @@ describe("RemoteDesktopViewer back-to-origin, background PiP, device switcher & 
       winOpt.click();
     });
     expect(onSwitchDevice).toHaveBeenCalledWith("win-2", "Windows Workstation");
+  });
+
+  it("supports Ask AI screenshot bridge, PiP size/mute toggles, and AskTopBar active background session resume card", async () => {
+    // 1) ask-bridge dispatches CustomEvent and queues payload once for cold-mount consumers
+    const receivedEvents: RemoteAskBridgePayload[] = [];
+    const listener = (ev: Event) => {
+      receivedEvents.push((ev as CustomEvent<RemoteAskBridgePayload>).detail);
+    };
+    window.addEventListener(REMOTE_ASK_BRIDGE_EVENT, listener);
+    const sampleFile = new File([new Uint8Array([137, 80, 78, 71])], "snap.png", { type: "image/png" });
+    sendRemoteScreenshotToAskAi(sampleFile, "看看报错");
+    expect(receivedEvents).toHaveLength(1);
+    expect(receivedEvents[0]?.files[0]?.name).toBe("snap.png");
+    expect(receivedEvents[0]?.text).toBe("看看报错");
+    expect(consumePendingRemoteAskPayload()?.text).toBe("看看报错");
+    expect(consumePendingRemoteAskPayload()).toBeNull();
+    window.removeEventListener(REMOTE_ASK_BRIDGE_EVENT, listener);
+
+    // 2) RemoteDesktopViewer Ask AI button captures current video frame, fires ask-bridge event, and minimizes to /ask
+    let createdClient: ReturnType<typeof makeFakeClient> | null = null;
+    const onMinimize = vi.fn();
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    const origToBlob = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
+      drawImage: vi.fn(),
+    })) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.toBlob = vi.fn((cb: BlobCallback) => {
+      cb(new Blob(["png"], { type: "image/png" }));
+    }) as unknown as typeof HTMLCanvasElement.prototype.toBlob;
+
+    const bridgeEvents: RemoteAskBridgePayload[] = [];
+    const onBridge = (ev: Event) => bridgeEvents.push((ev as CustomEvent<RemoteAskBridgePayload>).detail);
+    window.addEventListener(REMOTE_ASK_BRIDGE_EVENT, onBridge);
+
+    try {
+      const renderViewer = async (backgroundMode: boolean) => {
+        await act(async () => {
+          root.render(
+            <RemoteDesktopViewer
+              deviceId="mac-1"
+              initialDeviceName="MacBook Pro"
+              initialTouchMode={false}
+              backHref="/devices"
+              backgroundMode={backgroundMode}
+              portalManaged
+              onMinimizeToBackground={onMinimize}
+              clientFactory={(opts) => {
+                createdClient = makeFakeClient(opts);
+                return createdClient;
+              }}
+            />,
+          );
+        });
+      };
+
+      await renderViewer(false);
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const videoEl = container.querySelector('[data-testid="rd-video"]') as HTMLVideoElement;
+      Object.defineProperty(videoEl, "videoWidth", { configurable: true, value: 1920 });
+      Object.defineProperty(videoEl, "videoHeight", { configurable: true, value: 1080 });
+
+      const askAiBtn = container.querySelector('[data-testid="rd-ask-ai-btn"]') as HTMLButtonElement | null;
+      expect(askAiBtn).not.toBeNull();
+      await act(async () => {
+        askAiBtn?.click();
+        await Promise.resolve();
+      });
+
+      expect(bridgeEvents).toHaveLength(1);
+      expect(bridgeEvents[0]?.files[0]?.type).toBe("image/png");
+      expect(bridgeEvents[0]?.text).toContain("MacBook Pro");
+      expect(onMinimize).toHaveBeenCalledWith("/ask");
+      expect(createdClient!.disconnectSpy).not.toHaveBeenCalled();
+
+      // 3) PiP header supports desktop size toggle (320px -> 480px) & quick audio mute toggle
+      await renderViewer(true);
+      const viewerRoot = container.querySelector('[data-testid="remote-desktop-viewer"]') as HTMLElement;
+      expect(viewerRoot.style.width).toBe("320px");
+
+      const pipSizeBtn = container.querySelector('[data-testid="rd-pip-size-btn"]') as HTMLButtonElement | null;
+      expect(pipSizeBtn).not.toBeNull();
+      await act(async () => {
+        pipSizeBtn?.click();
+      });
+      expect(viewerRoot.style.width).toBe("480px");
+      expect(viewerRoot.style.height).toBe("310px");
+
+      const pipMuteBtn = container.querySelector('[data-testid="rd-pip-mute-btn"]') as HTMLButtonElement | null;
+      expect(pipMuteBtn).not.toBeNull();
+      await act(async () => {
+        pipMuteBtn?.click();
+      });
+      expect(createdClient!.setAudioSpy).toHaveBeenCalledWith(true);
+
+      // 4) AskTopBar highlights Remote Desktop button and renders active background resume & disconnect controls
+      const restoreFullscreen = vi.fn();
+      const closeSession = vi.fn();
+      portalMockRef.current = {
+        session: {
+          deviceId: "mac-1",
+          deviceName: "MacBook Pro",
+          backHref: "/ask",
+          remoteHref: "/devices/mac-1/remote?from=%2Fask",
+        },
+        backgrounded: true,
+        activateSession: vi.fn(),
+        minimizeToBackground: vi.fn(),
+        restoreFullscreen,
+        switchDevice: vi.fn(),
+        closeSession,
+      };
+
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <AskTopBar
+              conversationCount={1}
+              turnCount={1}
+              activeConversationId="conv-1"
+              title="测试对话"
+              agent={{ id: "claude_code", name: "Claude Code", brandId: "claude_code" }}
+              agentColor="#D97757"
+              executionMode="claude"
+              selectedDevice="mac-1"
+              quotasData={null}
+              selecting={false}
+              onOpenHistory={vi.fn()}
+              onOpenQuota={vi.fn()}
+              onNewChat={vi.fn()}
+              onToggleSelectTurns={vi.fn()}
+              onExportMarkdown={vi.fn()}
+              onShare={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+      });
+
+      const topBarRdBtn = container.querySelector('[data-testid="ask-remote-desktop-btn"]') as HTMLButtonElement;
+      expect(topBarRdBtn.textContent).toContain("远程后台");
+      await act(async () => {
+        topBarRdBtn.click();
+      });
+      const resumeCard = document.body.querySelector('[data-testid="ask-rd-resume-active"]');
+      expect(resumeCard).not.toBeNull();
+      expect(resumeCard?.textContent).toContain("MacBook Pro");
+
+      const resumeBtn = document.body.querySelector('[data-testid="ask-rd-resume-btn"]') as HTMLButtonElement;
+      await act(async () => {
+        resumeBtn.click();
+      });
+      expect(restoreFullscreen).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        topBarRdBtn.click();
+      });
+      const closeBgBtn = document.body.querySelector('[data-testid="ask-rd-close-bg-btn"]') as HTMLButtonElement;
+      await act(async () => {
+        closeBgBtn.click();
+      });
+      expect(closeSession).toHaveBeenCalledWith({ navigateBack: false });
+    } finally {
+      portalMockRef.current = null;
+      window.removeEventListener(REMOTE_ASK_BRIDGE_EVENT, onBridge);
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+      HTMLCanvasElement.prototype.toBlob = origToBlob;
+      consumePendingRemoteAskPayload();
+    }
   });
 });

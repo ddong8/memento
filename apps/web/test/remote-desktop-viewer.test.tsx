@@ -3203,6 +3203,108 @@ describe("RemoteDesktopViewer Mobile Touchscreen Polish (Portrait 1:1 Trackpad, 
     expect(wheels[0]).toMatchObject({ type: "mouse_wheel", deltaY: -240 });
     expect(wheels[1]).toMatchObject({ type: "mouse_wheel", deltaY: 240 });
   });
+
+  it("handles smooth 120Hz two-finger vertical scrolling without accidental pinch-zoom hijack, scrolls while zoomed, and supports 1-finger scroll lock", async () => {
+    const { fake, stage } = await mountMobileViewer();
+
+    // 1) Smooth 120Hz two-finger vertical scroll: tiny 3px/frame moves + 24px natural finger spacing drift
+    //    MUST lock intent to scroll (emitting positive deltaY to scroll down when swiping up) and NEVER zoom!
+    fake.sentInputs.length = 0;
+    await act(async () => {
+      dispatchTouch(stage, "touchstart", [
+        { clientX: 150, clientY: 450 },
+        { clientX: 230, clientY: 450 },
+      ]);
+      for (let step = 1; step <= 12; step++) {
+        // Vertical travel = 36px (3px/frame); spacing widens by 24px (> old 18px hijack threshold!)
+        dispatchTouch(stage, "touchmove", [
+          { clientX: 150 - step, clientY: 450 - step * 3 },
+          { clientX: 230 + step, clientY: 450 - step * 3 },
+        ]);
+      }
+      dispatchTouch(stage, "touchend", []);
+    });
+    const scrollEvents = fake.sentInputs.filter((m) => m.type === "mouse_wheel");
+    expect(scrollEvents.length).toBeGreaterThanOrEqual(5);
+    const totalDeltaY = scrollEvents.reduce((acc, ev) => acc + (ev.type === "mouse_wheel" ? ev.deltaY : 0), 0);
+    expect(totalDeltaY).toBeGreaterThan(40);
+    // Zoom button must remain at 1x (zero accidental zoom hijack)
+    const zoomBtn = container.querySelector('[data-testid="rd-touch-zoom-btn"]') as HTMLButtonElement;
+    expect(zoomBtn.textContent).toContain("1x");
+
+    // 2) Two-finger vertical scrolling STILL works even when zoomed in (2x)
+    await act(async () => {
+      zoomBtn.click();
+    });
+    expect(zoomBtn.textContent).toContain("2x");
+    fake.sentInputs.length = 0;
+    await act(async () => {
+      dispatchTouch(stage, "touchstart", [
+        { clientX: 150, clientY: 400 },
+        { clientX: 230, clientY: 400 },
+      ]);
+      dispatchTouch(stage, "touchmove", [
+        { clientX: 150, clientY: 420 },
+        { clientX: 230, clientY: 420 },
+      ]);
+      dispatchTouch(stage, "touchmove", [
+        { clientX: 150, clientY: 445 },
+        { clientX: 230, clientY: 445 },
+      ]);
+      dispatchTouch(stage, "touchend", []);
+    });
+    const zoomedWheels = fake.sentInputs.filter((m) => m.type === "mouse_wheel");
+    expect(zoomedWheels.length).toBeGreaterThanOrEqual(1);
+    expect(zoomedWheels.reduce((acc, ev) => acc + (ev.type === "mouse_wheel" ? ev.deltaY : 0), 0)).toBeLessThan(-30);
+
+    // 3) Reset zoom and verify intentional pinch-zoom (spread fingers apart without sliding) zooms without scrolling
+    await act(async () => {
+      zoomBtn.click();
+    });
+    expect(zoomBtn.textContent).toContain("1x");
+    fake.sentInputs.length = 0;
+    await act(async () => {
+      dispatchTouch(stage, "touchstart", [
+        { clientX: 160, clientY: 420 },
+        { clientX: 220, clientY: 420 },
+      ]);
+      dispatchTouch(stage, "touchmove", [
+        { clientX: 100, clientY: 420 },
+        { clientX: 280, clientY: 420 },
+      ]);
+      dispatchTouch(stage, "touchend", []);
+    });
+    expect(fake.sentInputs.filter((m) => m.type === "mouse_wheel")).toHaveLength(0);
+    expect(zoomBtn.textContent).not.toContain("1x");
+
+    // 4) One-handed "单指滑屏" lock: single-finger vertical swipe scrolls page, while single tap still clicks
+    const scrollLockBtn = container.querySelector('[data-testid="rd-touch-scroll-lock-btn"]') as HTMLButtonElement;
+    expect(scrollLockBtn).not.toBeNull();
+    await act(async () => {
+      scrollLockBtn.click();
+    });
+    expect(scrollLockBtn.getAttribute("aria-pressed")).toBe("true");
+    fake.sentInputs.length = 0;
+    await act(async () => {
+      dispatchTouch(stage, "touchstart", [{ clientX: 195, clientY: 460 }]);
+      dispatchTouch(stage, "touchmove", [{ clientX: 195, clientY: 440 }]);
+      dispatchTouch(stage, "touchmove", [{ clientX: 195, clientY: 410 }]);
+      dispatchTouch(stage, "touchend", []);
+    });
+    expect(fake.sentInputs.filter((m) => m.type === "mouse_down")).toHaveLength(0);
+    const singleFingerWheels = fake.sentInputs.filter((m) => m.type === "mouse_wheel");
+    expect(singleFingerWheels.length).toBeGreaterThanOrEqual(1);
+    expect(singleFingerWheels.reduce((acc, ev) => acc + (ev.type === "mouse_wheel" ? ev.deltaY : 0), 0)).toBeGreaterThan(30);
+
+    // Quick single tap while scroll-lock is enabled still sends a left click
+    fake.sentInputs.length = 0;
+    await act(async () => {
+      dispatchTouch(stage, "touchstart", [{ clientX: 195, clientY: 422 }]);
+      dispatchTouch(stage, "touchend", []);
+    });
+    expect(fake.sentInputs.some((m) => m.type === "mouse_down" && m.button === "left")).toBe(true);
+    expect(fake.sentInputs.some((m) => m.type === "mouse_up" && m.button === "left")).toBe(true);
+  });
 });
 
 describe("RemoteDesktopViewer V5 HyperStream Dual-Engine Canvas/Video Switching & Hardware Encoder Telemetry", () => {

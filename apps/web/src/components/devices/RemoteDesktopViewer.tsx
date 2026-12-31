@@ -307,6 +307,8 @@ interface ViewerCopy {
   touchKeyboard: string;
   touchTrackpad: string;
   touchDirect: string;
+  touchScrollLock: string;
+  touchScrollLockAria: string;
   zoomQuickToggle: string;
   leftClick: string;
   rightClick: string;
@@ -479,6 +481,8 @@ const ZH_COPY: ViewerCopy = {
   touchKeyboard: "键盘",
   touchTrackpad: "触控板",
   touchDirect: "直点",
+  touchScrollLock: "单指滑屏",
+  touchScrollLockAria: "开启或关闭单指上下滑动滚动远端页面",
   zoomQuickToggle: "快速缩放",
   leftClick: "左键",
   rightClick: "右键",
@@ -674,6 +678,8 @@ const EN_COPY: ViewerCopy = {
   touchKeyboard: "Keyboard",
   touchTrackpad: "Trackpad",
   touchDirect: "Direct",
+  touchScrollLock: "1-Finger Scroll",
+  touchScrollLockAria: "Toggle one-finger page scrolling",
   zoomQuickToggle: "Quick Zoom",
   leftClick: "L-Click",
   rightClick: "R-Click",
@@ -1171,6 +1177,7 @@ export function RemoteDesktopViewer({
   );
   const [touchBarCollapsed, setTouchBarCollapsed] = useState(false);
   const [touchInputMode, setTouchInputMode] = useState<TouchInputMode>(() => readStoredTouchInputMode());
+  const [touchScrollLock, setTouchScrollLock] = useState(false);
   const [virtualCursor, setVirtualCursor] = useState<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
   const [videoMetrics, setVideoMetrics] = useState<{
     width: number;
@@ -1257,6 +1264,9 @@ export function RemoteDesktopViewer({
     twoFingerMoved: boolean;
     twoFingerStartTime: number;
     twoFingerIsZoom: boolean;
+    twoFingerIntent: "pending" | "scroll" | "zoom";
+    scrollAccumX: number;
+    scrollAccumY: number;
   }>({
     mode: "none",
     startX: 0,
@@ -1284,6 +1294,9 @@ export function RemoteDesktopViewer({
     twoFingerMoved: false,
     twoFingerStartTime: 0,
     twoFingerIsZoom: false,
+    twoFingerIntent: "pending",
+    scrollAccumX: 0,
+    scrollAccumY: 0,
   });
 
   const displayName = deviceStatus?.device_name || initialDeviceName || deviceId.slice(0, 12);
@@ -1538,6 +1551,7 @@ export function RemoteDesktopViewer({
       setToolbarCollapsed(false);
       setLatchedModifiers(EMPTY_LATCH);
       setIsTrackpadDragging(false);
+      setTouchScrollLock(false);
       setTouchRipple(null);
       imeOpenRef.current = false;
       imeComposingRef.current = false;
@@ -2623,8 +2637,24 @@ export function RemoteDesktopViewer({
         g.dragging = false;
         g.longPressTriggered = false;
         g.startInside = false;
+        g.scrollAccumX = 0;
+        g.scrollAccumY = 0;
 
-        if (!viewOnly && touchInputMode === "trackpad") {
+        if (!viewOnly && touchScrollLock) {
+          const mapped = mapClientPoint(t0.clientX, t0.clientY);
+          g.startNormX = mapped.x;
+          g.startNormY = mapped.y;
+          g.startInside = mapped.inside;
+          if (mapped.inside) {
+            virtualCursorRef.current = { x: mapped.x, y: mapped.y };
+            clientRef.current?.sendInput({
+              type: "mouse_move",
+              x: mapped.x,
+              y: mapped.y,
+              displayId: activeDisplayId,
+            });
+          }
+        } else if (!viewOnly && touchInputMode === "trackpad") {
           g.longPressTimer = setTimeout(() => {
             g.longPressTimer = null;
             if (g.mode === "single" && !g.moved) {
@@ -2706,6 +2736,9 @@ export function RemoteDesktopViewer({
         g.pinchLastMidY = startMidY;
         g.twoFingerMoved = false;
         g.twoFingerIsZoom = false;
+        g.twoFingerIntent = "pending";
+        g.scrollAccumX = 0;
+        g.scrollAccumY = 0;
         g.twoFingerStartTime = Date.now();
       }
     },
@@ -2716,6 +2749,7 @@ export function RemoteDesktopViewer({
       mapClientPoint,
       showTouchRipple,
       touchInputMode,
+      touchScrollLock,
       viewOnly,
     ],
   );
@@ -2752,6 +2786,31 @@ export function RemoteDesktopViewer({
               x: Math.max(-maxPanX, Math.min(maxPanX, panOffsetRef.current.x + rotDelta.dx)),
               y: Math.max(-maxPanY, Math.min(maxPanY, panOffsetRef.current.y + rotDelta.dy)),
             });
+          }
+          return;
+        }
+
+        if (touchScrollLock) {
+          if (g.moved) {
+            const scrollTarget = g.startInside
+              ? { x: g.startNormX, y: g.startNormY }
+              : virtualCursorRef.current;
+            g.scrollAccumX += -rotDelta.dx * 3;
+            g.scrollAccumY += -rotDelta.dy * 3;
+            const emitX = Math.trunc(g.scrollAccumX);
+            const emitY = Math.trunc(g.scrollAccumY);
+            if (emitX !== 0 || emitY !== 0) {
+              g.scrollAccumX -= emitX;
+              g.scrollAccumY -= emitY;
+              clientRef.current?.sendInput({
+                type: "mouse_wheel",
+                x: scrollTarget.x,
+                y: scrollTarget.y,
+                deltaX: emitX,
+                deltaY: emitY,
+                displayId: activeDisplayId,
+              });
+            }
           }
           return;
         }
@@ -2822,15 +2881,39 @@ export function RemoteDesktopViewer({
 
         const rotMid = rotateTrackpadDelta(midDx, midDy, virtualLandscape);
         const distDelta = Math.abs(dist - g.pinchStartDist);
-        if (distDelta > 16 || Math.hypot(rotMid.dx, rotMid.dy) > 6) {
+        // Use cumulative displacement from gesture start (NOT single-frame delta) so smooth 60Hz/120Hz
+        // ProMotion two-finger swipes (~2-5px/frame) trigger scrolling immediately and reliably.
+        const totalMidMove = Math.hypot(midX - g.pinchStartMidX, midY - g.pinchStartMidY);
+        if (distDelta > 14 || totalMidMove > 6) {
           g.twoFingerMoved = true;
         }
-        if (distDelta > 18) {
-          g.twoFingerIsZoom = true;
+
+        // Three-finger drag while zoomed in pans the viewport without fighting two-finger wheel scroll
+        if (e.touches.length >= 3 && zoomScaleRef.current > 1.05) {
+          const maxPanX = Math.max(0, ((zoomScaleRef.current - 1) * stageW) / 2);
+          const maxPanY = Math.max(0, ((zoomScaleRef.current - 1) * stageH) / 2);
+          updateZoomPan(zoomScaleRef.current, {
+            x: Math.max(-maxPanX, Math.min(maxPanX, panOffsetRef.current.x + rotMid.dx)),
+            y: Math.max(-maxPanY, Math.min(maxPanY, panOffsetRef.current.y + rotMid.dy)),
+          });
+          return;
         }
 
-        if (g.twoFingerIsZoom && g.pinchStartDist > 0) {
-          const nextScale = Math.max(1, Math.min(4, g.pinchStartScale * (dist / g.pinchStartDist)));
+        // Lock gesture intent between parallel two-finger scroll vs pinch-zoom so natural finger spacing
+        // drift (18-35px during a vertical swipe) never hijacks page scrolling into accidental zoom.
+        if (g.twoFingerIntent === "pending") {
+          if (totalMidMove >= 8 && totalMidMove >= distDelta * 1.15) {
+            g.twoFingerIntent = "scroll";
+            g.twoFingerIsZoom = false;
+          } else if (distDelta >= 26 && distDelta > totalMidMove * 1.1) {
+            g.twoFingerIntent = "zoom";
+            g.twoFingerIsZoom = true;
+          }
+        }
+
+        if (g.twoFingerIntent === "zoom" && g.pinchStartDist > 0) {
+          const rawScale = Math.max(1, Math.min(4, g.pinchStartScale * (dist / g.pinchStartDist)));
+          const nextScale = rawScale <= 1.06 ? 1 : rawScale;
           const maxPanX = Math.max(0, ((nextScale - 1) * stageW) / 2);
           const maxPanY = Math.max(0, ((nextScale - 1) * stageH) / 2);
           const nextPan =
@@ -2841,15 +2924,14 @@ export function RemoteDesktopViewer({
                   y: Math.max(-maxPanY, Math.min(maxPanY, panOffsetRef.current.y + rotMid.dy)),
                 };
           updateZoomPan(nextScale, nextPan);
-        } else if (zoomScaleRef.current > 1.05 && g.twoFingerMoved) {
-          // While zoomed in, two-finger drag pans the viewport smoothly without fighting wheel scroll
+        } else if (viewOnly && zoomScaleRef.current > 1.05 && g.twoFingerMoved) {
           const maxPanX = Math.max(0, ((zoomScaleRef.current - 1) * stageW) / 2);
           const maxPanY = Math.max(0, ((zoomScaleRef.current - 1) * stageH) / 2);
           updateZoomPan(zoomScaleRef.current, {
             x: Math.max(-maxPanX, Math.min(maxPanX, panOffsetRef.current.x + rotMid.dx)),
             y: Math.max(-maxPanY, Math.min(maxPanY, panOffsetRef.current.y + rotMid.dy)),
           });
-        } else if (!viewOnly && g.twoFingerMoved) {
+        } else if (!viewOnly && g.twoFingerIntent === "scroll") {
           let scrollTarget = virtualCursorRef.current;
           if (touchInputMode === "direct") {
             const mappedMid = mapClientPoint(g.pinchStartMidX, g.pinchStartMidY);
@@ -2858,14 +2940,22 @@ export function RemoteDesktopViewer({
               virtualCursorRef.current = scrollTarget;
             }
           }
-          clientRef.current?.sendInput({
-            type: "mouse_wheel",
-            x: scrollTarget.x,
-            y: scrollTarget.y,
-            deltaX: Math.round(-rotMid.dx * 3),
-            deltaY: Math.round(-rotMid.dy * 3),
-            displayId: activeDisplayId,
-          });
+          g.scrollAccumX += -rotMid.dx * 3;
+          g.scrollAccumY += -rotMid.dy * 3;
+          const emitX = Math.trunc(g.scrollAccumX);
+          const emitY = Math.trunc(g.scrollAccumY);
+          if (emitX !== 0 || emitY !== 0) {
+            g.scrollAccumX -= emitX;
+            g.scrollAccumY -= emitY;
+            clientRef.current?.sendInput({
+              type: "mouse_wheel",
+              x: scrollTarget.x,
+              y: scrollTarget.y,
+              deltaX: emitX,
+              deltaY: emitY,
+              displayId: activeDisplayId,
+            });
+          }
         }
       }
     },
@@ -2882,6 +2972,7 @@ export function RemoteDesktopViewer({
       telemetry.height,
       telemetry.width,
       touchInputMode,
+      touchScrollLock,
       updateZoomPan,
       viewOnly,
       virtualLandscape,
@@ -2988,6 +3079,9 @@ export function RemoteDesktopViewer({
           triggerHaptic("medium");
         }
         g.mode = "none";
+        g.twoFingerIntent = "pending";
+        g.scrollAccumX = 0;
+        g.scrollAccumY = 0;
       }
     },
     [
@@ -3018,6 +3112,9 @@ export function RemoteDesktopViewer({
       });
     }
     g.longPressTriggered = false;
+    g.twoFingerIntent = "pending";
+    g.scrollAccumX = 0;
+    g.scrollAccumY = 0;
     g.mode = "none";
   }, [activeDisplayId, clearLongPressTimer]);
 
@@ -6564,6 +6661,14 @@ export function RemoteDesktopViewer({
                       return next;
                     });
                   }}
+                />
+                <TouchKeyButton
+                  label={copy.touchScrollLock}
+                  active={touchScrollLock}
+                  disabled={viewOnly}
+                  ariaLabel={copy.touchScrollLockAria}
+                  testId="rd-touch-scroll-lock-btn"
+                  onClick={() => setTouchScrollLock((v) => !v)}
                 />
                 <TouchKeyButton
                   icon={zoomScale > 1.05 ? "zoom_out" : "zoom_in"}

@@ -512,4 +512,14 @@ describe("UI polish guard", () => {
       /@layer\s+components\s*\{[\s\S]*?@media\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\.memento-touch-target:not\(\.absolute\):not\(\.fixed\):not\(\.sticky\)\s*\{\s*position:\s*relative;/,
     );
   });
+
+  it("reserves >= 2em left padding on Markdown <ol> across desktop and mobile so multi-digit numbers (10.-99.) never clip", () => {
+    const css = readFileSync(join(SRC, "app/globals.css"), "utf8");
+    const mdComponents = readFileSync(join(SRC, "components/viewers/markdown/components.tsx"), "utf8");
+    expect(css).toContain(":is(.prose, .prose-ask-mobile) ol { padding-left: 2.25em; }");
+    expect(css).not.toContain(":is(.prose, .prose-ask-mobile) :is(ol, ul) { padding-left: 1.05rem; }");
+    expect(mdComponents).toContain("list-decimal pl-[2.25em]");
+    expect(mdComponents).not.toContain("list-decimal pl-5");
+    expect(mdComponents).not.toContain("list-decimal pl-4");
+  });
 });

@@ -167,10 +167,10 @@ export function buildMarkdownComponents({
         <ol
           className={
             inheritFontSize
-              ? "list-decimal pl-5 my-1.5 space-y-1 text-[1em] leading-[1.7]"
+              ? "list-decimal pl-[2.25em] my-1.5 space-y-1 text-[1em] leading-[1.7]"
               : compactText
-              ? "list-decimal pl-4 my-1 space-y-0.5 text-[13px] leading-[1.5]"
-              : "list-decimal pl-5 my-1.5 space-y-1 text-[14px] leading-[1.625]"
+              ? "list-decimal pl-[2.1em] my-1 space-y-0.5 text-[13px] leading-[1.5]"
+              : "list-decimal pl-[2.25em] my-1.5 space-y-1 text-[14px] leading-[1.625]"
           }
           {...props}
         >

@@ -414,8 +414,19 @@ export const MACOS_INPUT_JXA_SCRIPT = `
  * - Supports mouse buttons, vertical (`MOUSEEVENTF_WHEEL`) + horizontal (`MOUSEEVENTF_HWHEEL`) wheel,
  *   Win32 keyboard (`KEYEVENTF_EXTENDEDKEY` + scan codes), and batched `KEYEVENTF_UNICODE` UTF-16 input.
  */
+export const WINDOWS_INPUT_SCRIPT_ENV_VAR = "MEMENTO_WIN_INPUT_SCRIPT";
+
+/**
+ * Tiny bootstrap executed via `-EncodedCommand` (~390 chars total command line, 80x below
+ * Windows `CreateProcessW`'s 32,767-char limit). Loads the C# Win32 SendInput worker from
+ * `MEMENTO_WIN_INPUT_SCRIPT`, immediately clears the env var, and runs it without touching disk
+ * or PowerShell ExecutionPolicy.
+ */
+export const WINDOWS_INPUT_BOOTSTRAP_PS =
+  "$s=$env:MEMENTO_WIN_INPUT_SCRIPT;Remove-Item Env:MEMENTO_WIN_INPUT_SCRIPT -ErrorAction SilentlyContinue;Invoke-Expression $s";
+
 export const WINDOWS_INPUT_PS_SCRIPT = `
-Add-Type @"
+Add-Type @'
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
@@ -872,7 +883,7 @@ public static class MementoWin32Input {
     }
   }
 }
-"@
+'@
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 [MementoWin32Input]::InitDpi()
@@ -1303,6 +1314,7 @@ export class RemoteDesktopInputInjector {
     let cmd: string;
     let args: string[];
     let expectsReadyLine = true;
+    let spawnEnv: NodeJS.ProcessEnv | undefined;
 
     if (this.platform === "darwin") {
       const nativeBin = this.getMacNativeInputBinary();
@@ -1322,8 +1334,12 @@ export class RemoteDesktopInputInjector {
         "-WindowStyle",
         "Hidden",
         "-EncodedCommand",
-        encodePowerShellCommand(WINDOWS_INPUT_PS_SCRIPT),
+        encodePowerShellCommand(WINDOWS_INPUT_BOOTSTRAP_PS),
       ];
+      spawnEnv = {
+        ...process.env,
+        [WINDOWS_INPUT_SCRIPT_ENV_VAR]: WINDOWS_INPUT_PS_SCRIPT.replace(/\r?\n/g, "\r\n"),
+      };
     } else if (this.platform === "linux") {
       const tool = this.getLinuxTool();
       if (tool !== "xdotool") {
@@ -1340,7 +1356,8 @@ export class RemoteDesktopInputInjector {
     try {
       proc = this.spawnFn(cmd, args, {
         windowsHide: true,
-        stdio: ["pipe", expectsReadyLine ? "pipe" : "ignore", "ignore"],
+        ...(spawnEnv ? { env: spawnEnv } : {}),
+        stdio: ["pipe", expectsReadyLine ? "pipe" : "ignore", expectsReadyLine ? "pipe" : "ignore"],
       });
     } catch (err) {
       logDesktopDiagIfUnexpected("remote_desktop.spawn_worker", err, { platform: this.platform, cmd });
@@ -1351,6 +1368,12 @@ export class RemoteDesktopInputInjector {
     this.child = proc;
     this.ready = !expectsReadyLine;
     this.lineBuf = "";
+    let stderrTail = "";
+    proc.stderr?.on("data", (chunk: Buffer | string) => {
+      if (stderrTail.length >= 2048) return;
+      stderrTail += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      if (stderrTail.length > 2048) stderrTail = stderrTail.slice(0, 2048);
+    });
 
     proc.stdin?.on("error", (err) => {
       logDesktopDiagIfUnexpected("remote_desktop.worker_stdin_error", err, { platform: this.platform });
@@ -1366,8 +1389,15 @@ export class RemoteDesktopInputInjector {
       }
     });
 
-    proc.once("exit", () => {
+    proc.once("exit", (code) => {
       if (this.child === proc) {
+        if (!this.ready && !this.disposed) {
+          logDesktopDiagIfUnexpected(
+            "remote_desktop.worker_exit_unready",
+            new Error(`Input worker exited before READY (code=${String(code)}): ${stderrTail.trim() || "no stderr"}`),
+            { platform: this.platform },
+          );
+        }
         this.cleanupChild(!this.disposed);
       }
     });

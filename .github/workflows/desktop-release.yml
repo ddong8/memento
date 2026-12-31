@@ -285,6 +285,14 @@ jobs:
           Enter-VsDevShell -VsInstallPath $vsPath -HostArch amd64 -Arch amd64 -SkipAutomaticLocation
           node apps/desktop/scripts/build-native-capture.mjs --strict
 
+      - name: Verify real Windows Win32 SendInput worker compilation & handshake
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run build -w @memento/core
+          npx -w @memento/desktop vitest run test/remote-desktop-input.test.ts
+
       # Reuse prebuilt Next.js standalone extracted from `build-web` above; build @memento/core + sibling
       # workspaces + @memento/desktop and assemble the zero-Docker standalone archive.
       - name: Build bundled desktop & standalone single-installer

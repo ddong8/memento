@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `712c32dc` · Updated: `2026-12-31`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `ed94c1be` · Updated: `2026-12-31`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 51 组 API 路由 / 444 个接口 · 40 个前端页面 · 49 个数据模型 · 100 个服务模块 · 501 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `b523506e` (2026-12-31): feat(remote-desktop): 新增一键截屏问 AI 与保存截屏、AI 执事后台联动、画中画尺寸与静音控制及主机省电(v1.0.307)
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-ASK-ESC-NO-STOP`
+- 最近改动 (Latest): `f606ea11` (2026-12-31): fix(remote-desktop): 自动识别旧版 Windows 主机保留本机光标并加固 DXGI 光标位图补种(v1.0.308)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ASK-ESC-NO-STOP`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L815-L832 |
 | 9. Recent Architectural Evolutions | L834-L841 |
 | 10. Key Environment Variables & Configuration | L843-L855 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L857-L864 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L857-L865 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -801,16 +801,16 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`apps/desktop/src/remote-desktop/host-manager.ts`](apps/desktop/src/remote-desktop/host-manager.ts) (14 commits)
-- [`apps/web/src/components/devices/RemoteDesktopViewer.tsx`](apps/web/src/components/devices/RemoteDesktopViewer.tsx) (14 commits)
+- [`apps/desktop/src/remote-desktop/host-manager.ts`](apps/desktop/src/remote-desktop/host-manager.ts) (15 commits)
+- [`apps/web/src/components/devices/RemoteDesktopViewer.tsx`](apps/web/src/components/devices/RemoteDesktopViewer.tsx) (15 commits)
 - [`apps/desktop/static/remote-host.html`](apps/desktop/static/remote-host.html) (12 commits)
 - [`apps/desktop/test/remote-desktop-host.test.ts`](apps/desktop/test/remote-desktop-host.test.ts) (12 commits)
+- [`apps/web/src/lib/remote-desktop/client.ts`](apps/web/src/lib/remote-desktop/client.ts) (12 commits)
 - [`apps/web/test/remote-desktop-viewer.test.tsx`](apps/web/test/remote-desktop-viewer.test.tsx) (12 commits)
-- [`apps/web/src/lib/remote-desktop/client.ts`](apps/web/src/lib/remote-desktop/client.ts) (11 commits)
 - [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (9 commits)
-- [`packages/core/src/remote-desktop.ts`](packages/core/src/remote-desktop.ts) (8 commits)
+- [`packages/core/src/remote-desktop.ts`](packages/core/src/remote-desktop.ts) (9 commits)
 - [`packages/core/test/remote-desktop.test.ts`](packages/core/test/remote-desktop.test.ts) (8 commits)
-- [`apps/desktop/test/remote-desktop-input.test.ts`](apps/desktop/test/remote-desktop-input.test.ts) (7 commits)
+- [`apps/desktop/native/capture/windows/main.cpp`](apps/desktop/native/capture/windows/main.cpp) (7 commits)
 
 ## 8. Development & Verification Commands
 
@@ -833,12 +833,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `f606ea11` (2026-12-31): fix(remote-desktop): 自动识别旧版 Windows 主机保留本机光标并加固 DXGI 光标位图补种(v1.0.308)
 - `b523506e` (2026-12-31): feat(remote-desktop): 新增一键截屏问 AI 与保存截屏、AI 执事后台联动、画中画尺寸与静音控制及主机省电(v1.0.307)
 - `d93aa012` (2026-12-31): chore(security): 将SHARPNESS_STORAGE_KEY本地存储键名误报加入gitleaksignore
 - `38b1712c` (2026-12-31): feat(remote-desktop): 新增后台挂起与画中画小窗、精准退回来源页、顶栏切设备与文字锐化三档(v1.0.306)
 - `4b64cb8e` (2026-12-31): fix(build): 移除buildWindows中误插的macOS编译片段并升版至v1.0.305
 - `d1eef352` (2026-12-31): test(desktop): 适配Windows路径分隔符修复macOS原生输入路径解析单测
-- `1ea04ed2` (2026-12-31): perf(remote-desktop): 实现Windows纯GPU零回读光标合成、macOS原生Swift极速输入、P2P 120Hz自适应鼠标与音频秒连解耦(v1.0.304)
 
 ## 10. Key Environment Variables & Configuration
 
@@ -861,6 +861,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `f606ea11` fix(remote-desktop): 自动识别旧版 Windows 主机保留本机光标并加固 DXGI 光标位图补种(v1.0.308) → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 - `b523506e` feat(remote-desktop): 新增一键截屏问 AI 与保存截屏、AI 执事后台联动、画中画尺寸与静音控制及主机省电(v1.0.307) → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-ASK-ESC-NO-STOP`
 
 ---

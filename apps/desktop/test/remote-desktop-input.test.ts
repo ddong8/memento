@@ -43,7 +43,9 @@ import {
   projectPlatformCoords,
   RemoteDesktopInputInjector,
   resolveMacOsNativeInputBinary,
+  WINDOWS_INPUT_BOOTSTRAP_PS,
   WINDOWS_INPUT_PS_SCRIPT,
+  WINDOWS_INPUT_SCRIPT_ENV_VAR,
 } from "../src/remote-desktop/input-injector";
 
 class FakeWorkerProcess extends EventEmitter {
@@ -547,10 +549,18 @@ describe("RemoteDesktopInputInjector", () => {
     expect(fake.spawned[0]!.args).toContain("Hidden");
     expect(fake.spawned[0]!.opts?.windowsHide).toBe(true);
 
-    // Verify UTF-16LE Base64 encoded script roundtrip & key Win32 primitives
+    // Verify tiny bootstrap command stays strictly under Windows CreateProcessW 32,767-char limit
+    // and delivers the full C# Win32 worker via MEMENTO_WIN_INPUT_SCRIPT env var with CRLF line endings
     const encIdx = fake.spawned[0]!.args.indexOf("-EncodedCommand");
+    const fullCmdLineLen = [fake.spawned[0]!.cmd, ...fake.spawned[0]!.args].join(" ").length;
+    expect(fullCmdLineLen).toBeLessThan(4096);
     const decoded = Buffer.from(fake.spawned[0]!.args[encIdx + 1]!, "base64").toString("utf16le");
-    expect(decoded).toBe(WINDOWS_INPUT_PS_SCRIPT);
+    expect(decoded).toBe(WINDOWS_INPUT_BOOTSTRAP_PS);
+    const envScript = fake.spawned[0]!.opts?.env?.[WINDOWS_INPUT_SCRIPT_ENV_VAR];
+    expect(typeof envScript).toBe("string");
+    expect(envScript!.length).toBeLessThan(30_000);
+    expect(envScript!.replace(/\r\n/g, "\n")).toBe(WINDOWS_INPUT_PS_SCRIPT);
+    expect(WINDOWS_INPUT_PS_SCRIPT).toContain("Add-Type @'");
     expect(WINDOWS_INPUT_PS_SCRIPT).toContain("SetProcessDpiAwarenessContext((IntPtr)(-4))");
     expect(WINDOWS_INPUT_PS_SCRIPT).toContain("GetSystemMetrics(76)");
     expect(WINDOWS_INPUT_PS_SCRIPT).toContain("GetSystemMetrics(79)");
@@ -561,7 +571,7 @@ describe("RemoteDesktopInputInjector", () => {
     expect(WINDOWS_INPUT_PS_SCRIPT).toContain("RunStdinLoop()");
     expect(WINDOWS_INPUT_PS_SCRIPT).not.toContain("ConvertFrom-Json");
     expect(WINDOWS_INPUT_PS_SCRIPT).not.toMatch(/\$pid\s*=/i);
-    expect(encodePowerShellCommand(WINDOWS_INPUT_PS_SCRIPT)).toBe(fake.spawned[0]!.args[encIdx + 1]);
+    expect(encodePowerShellCommand(WINDOWS_INPUT_BOOTSTRAP_PS)).toBe(fake.spawned[0]!.args[encIdx + 1]);
 
     // Verify smooth accumulation for small Mac trackpad micro-deltas (<40px) on Windows
     const beforeTrackpad = fake.spawned[0]!.proc.lines.length;
@@ -585,6 +595,32 @@ describe("RemoteDesktopInputInjector", () => {
 
     injector.dispose();
   });
+
+  it.skipIf(process.platform !== "win32")(
+    "real Windows PowerShell 5.1 compiles MementoWin32Input, reaches READY, responds to cursor query, and exits cleanly",
+    async () => {
+      const shapes: string[] = [];
+      const injector = new RemoteDesktopInputInjector({
+        platform: "win32",
+        readyTimeoutMs: 20_000,
+        onCursorShape: (shape) => shapes.push(shape),
+      });
+      try {
+        const ready = await injector.warmup();
+        expect(ready).toBe(true);
+        expect(injector.requestCursorShape()).toBe(true);
+        await vi.waitFor(
+          () => {
+            expect(shapes.length).toBeGreaterThanOrEqual(1);
+          },
+          { timeout: 5_000 },
+        );
+      } finally {
+        injector.dispose();
+      }
+    },
+    25_000,
+  );
 
   it("supports persistent Linux xdotool stdin worker and ydotool fallback", async () => {
     const xdoFake = createFakeSpawn(false);

@@ -1,24 +1,24 @@
 {
-  "version": "1.0.303",
-  "title": "Memento v1.0.303",
+  "version": "1.0.305",
+  "title": "Memento v1.0.305",
   "platforms": {
     "windows": {
-      "asset_name": "Memento-1.0.303-win-x64.zip",
-      "size": 199819861,
-      "sha256": "109250d194e1ef990d5270e4a255cbe8ddf3e0eb96b3633d601ca634c3d3f567",
-      "sha512": "z6RZCVsV8tx5TnQ8cwG34WvKQuLZT4ugtNjQcqtE/wLff1GCgHA/hWR4dpDlJAk45VwD0JeoTXzXIgBiZVOEww=="
+      "asset_name": "Memento-1.0.305-win-x64.zip",
+      "size": 199822862,
+      "sha256": "f710d90dc2bc7ea67bd6a3847e49f7947a39532dd8712e99d81e8cc215b38b5e",
+      "sha512": "mBAN/miqYPJfae7rReBfp18vvVgp3TBfPdqRZxL4NKt93KGI3/EnDhARH/a0o5HUKiSt30vLcPx6Q+f6MTydXw=="
     },
     "macos": {
-      "asset_name": "Memento-1.0.303-mac-arm64.zip",
-      "size": 183866240,
-      "sha256": "41c54ef47abe929487f0d043069ea90ab9874ae422c62596dac7687186235397",
-      "sha512": "gQKoDiJ9dqxIy2GtDyoZk8fqVSSTarQqmI00UO+xo9U1zj/gwI20gpiMztJHbT9v0q/UpkQHyzLh2GhJFB/gAA=="
+      "asset_name": "Memento-1.0.305-mac-arm64.zip",
+      "size": 183888497,
+      "sha256": "5f9940186db44bdb465af3658945464ac210381f56e12da4d3054e488611087b",
+      "sha512": "UJJOydsWewc+QMHRpEQ3KEeWgiiFEDSLT3cp8eDfD1nmk4IRV8fN2aGk9zJQnLUMLCp8naZjO6NVnAkHJN4DAw=="
     },
     "linux": {
-      "asset_name": "Memento-1.0.303-linux-x64.tar.gz",
-      "size": 157891468,
-      "sha256": "3e2167f04f0811a98e2c083b2dd48d8612e42760764d04820102b7b57087e543",
-      "sha512": "MAklZopisQw0ZAFPEKz1Kwwcqi7tZS0BxcdMfdZNhrbpnBUqhafJj09jC7OJzDRnbYZPbJofenSgIbrv1G4iCg=="
+      "asset_name": "Memento-1.0.305-linux-x64.tar.gz",
+      "size": 157891049,
+      "sha256": "525988c6715d3383bc72fceb4ef0526fc4dc82e8b98565ce9b7fc0a2bcffcfac",
+      "sha512": "NY4bGomKtCGdWvLMZ592H2rwHjvbJtweUtSY/0TTHQa+IJx8isFGrwjag0VEMi31xdVgRejaBWC3+QSwUjGhIQ=="
     }
   }
 }

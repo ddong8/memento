@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `4e4639a4` · Updated: `2026-12-31`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `0bf3eddd` · Updated: `2026-12-31`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 51 组 API 路由 / 444 个接口 · 40 个前端页面 · 49 个数据模型 · 100 个服务模块 · 501 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `4e4639a4` (2026-12-31): fix(remote-desktop): 修复 Windows 原生输入引擎 LoadCursor 类型匹配并升版 v1.0.314
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-LATEX-MATH`
+- 最近改动 (Latest): `0bf3eddd` (2026-12-31): fix(web): 按最大序号动态调整有序列表左内边距，使 1-9 与无序列表对齐且两位数不裁切
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-LATEX-MATH`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L815-L832 |
 | 9. Recent Architectural Evolutions | L834-L841 |
 | 10. Key Environment Variables & Configuration | L843-L855 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L857-L866 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L857-L867 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -833,12 +833,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `0bf3eddd` (2026-12-31): fix(web): 按最大序号动态调整有序列表左内边距，使 1-9 与无序列表对齐且两位数不裁切
 - `4e4639a4` (2026-12-31): fix(remote-desktop): 修复 Windows 原生输入引擎 LoadCursor 类型匹配并升版 v1.0.314
 - `289d07cb` (2026-12-31): fix(remote-desktop): 修复手机端高刷屏双指手势滚屏误判与放大锁死并新增单指滑屏开关
 - `4fae6de5` (2026-12-31): test(remote-desktop): 对齐 Windows PowerShell 回退后端断言名称 (powershell-sendinput)
 - `ea9c471f` (2026-12-31): perf(remote-desktop): 新增 Windows 原生 C++ 输入引擎、60KB 动态分片、HEVC 优先与性能诊断 HUD (v1.0.313)
 - `78f4a414` (2026-12-31): fix(web): 扩大有序列表左内边距至 2.25em 修复手机端两位数序号左侧裁切
-- `0dd411e4` (2026-12-31): perf(remote-desktop): 优化 macOS ScreenCaptureKit 缓冲与实时硬编、按控制端物理屏匹配分辨率并放宽 Windows 解码队列稳锁 60fps(v1.0.312)
 
 ## 10. Key Environment Variables & Configuration
 
@@ -861,6 +861,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `0bf3eddd` fix(web): 按最大序号动态调整有序列表左内边距，使 1-9 与无序列表对齐且两位数不裁切 → `R-LATEX-MATH`
 - `4e4639a4` fix(remote-desktop): 修复 Windows 原生输入引擎 LoadCursor 类型匹配并升版 v1.0.314 → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 - `ea9c471f` perf(remote-desktop): 新增 Windows 原生 C++ 输入引擎、60KB 动态分片、HEVC 优先与性能诊断 HUD (v1.0.31 → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 - `78f4a414` fix(web): 扩大有序列表左内边距至 2.25em 修复手机端两位数序号左侧裁切 → `R-LATEX-MATH`

@@ -513,15 +513,17 @@ describe("UI polish guard", () => {
     );
   });
 
-  it("sizes Markdown <ol> left padding dynamically so 1-9 align with <ul> while multi-digit numbers (10.-999.) never clip", () => {
+  it("renders Markdown <ol>/<ul> markers in-flow via CSS flex + counters so numbers never clip and <ul>/<ol> align cleanly", () => {
     const css = readFileSync(join(SRC, "app/globals.css"), "utf8");
     const mdComponents = readFileSync(join(SRC, "components/viewers/markdown/components.tsx"), "utf8");
-    expect(css).toContain(":is(.prose, .prose-ask-mobile) ul { padding-left: 1.35em; }");
-    expect(css).toContain(":is(.prose, .prose-ask-mobile) ol { padding-left: 1.35em; }");
-    expect(css).toContain(":is(.prose, .prose-ask-mobile) ol:has(> li:nth-child(10))");
+    expect(css).toContain("ol.memento-md-ol > li.memento-md-li::before");
+    expect(css).toContain("ul.memento-md-ul > li.memento-md-li::before");
+    expect(css).toContain('content: counter(memento-ol) "."');
+    expect(css).toContain("flex-shrink: 0;");
     expect(css).not.toContain(":is(.prose, .prose-ask-mobile) :is(ol, ul) { padding-left: 1.05rem; }");
-    expect(mdComponents).toContain('pl-[1.35em]');
-    expect(mdComponents).toContain('pl-[2.1em]');
-    expect(mdComponents).toContain('pl-[2.7em]');
+    expect(mdComponents).toContain("memento-md-ol");
+    expect(mdComponents).toContain("memento-md-ul");
+    expect(mdComponents).toContain("memento-md-li");
+    expect(mdComponents).not.toContain("list-decimal");
   });
 });

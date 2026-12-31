@@ -1165,15 +1165,49 @@ html[data-theme="dark"] ::-webkit-scrollbar-thumb:hover { background: rgba(255, 
   .prose h3 { font-size: 1rem; font-weight: 600; color: var(--aurora-fg1); margin: 0.75rem 0 0.25rem; line-height: 1.45; }
   .prose h4, .prose h5, .prose h6 { font-size: 0.875rem; font-weight: 600; color: var(--aurora-fg2); margin: 0.625rem 0 0.25rem; line-height: 1.5; }
   .prose p { margin: 0.375rem 0; }
-  .prose ul { padding-left: 1.35em; margin: 0.375rem 0; }
-  .prose ol { padding-left: 1.35em; margin: 0.375rem 0; }
-  .prose ol:has(> li:nth-child(10)),
-  .prose ol[start]:not([start="1"]):not([start="2"]):not([start="3"]):not([start="4"]):not([start="5"]):not([start="6"]):not([start="7"]):not([start="8"]):not([start="9"]) {
+  .prose ul:not(.memento-md-ul) { padding-left: 1.35em; margin: 0.375rem 0; }
+  .prose ol:not(.memento-md-ol) { padding-left: 1.35em; margin: 0.375rem 0; }
+  .prose ol:not(.memento-md-ol):has(> li:nth-child(10)),
+  .prose ol:not(.memento-md-ol)[start]:not([start="1"]):not([start="2"]):not([start="3"]):not([start="4"]):not([start="5"]):not([start="6"]):not([start="7"]):not([start="8"]):not([start="9"]) {
     padding-left: 2.1em;
   }
   .prose ol > li::marker,
   .prose-compact ol > li::marker,
   .prose-ask-mobile ol > li::marker { font-variant-numeric: tabular-nums; }
+  /* In-flow flex markers for Markdown lists: immune to left-edge clipping on any font/OS/screen width */
+  :is(.prose, .prose-compact, .prose-ask-mobile) :is(ul.memento-md-ul, ol.memento-md-ol),
+  ul.memento-md-ul,
+  ol.memento-md-ol {
+    list-style: none;
+    padding-left: 0;
+  }
+  ol.memento-md-ol {
+    counter-reset: memento-ol 0;
+  }
+  :is(ul.memento-md-ul, ol.memento-md-ol) > li.memento-md-li {
+    display: flex;
+    align-items: baseline;
+    gap: 0.45em;
+  }
+  ol.memento-md-ol > li.memento-md-li {
+    counter-increment: memento-ol;
+  }
+  ol.memento-md-ol > li.memento-md-li::before {
+    content: counter(memento-ol) ".";
+    flex-shrink: 0;
+    min-width: var(--ol-marker-w, 1.25em);
+    font-variant-numeric: tabular-nums;
+    color: var(--aurora-fg2);
+    user-select: none;
+  }
+  ul.memento-md-ul > li.memento-md-li::before {
+    content: "\2022";
+    flex-shrink: 0;
+    min-width: 1.25em;
+    text-align: center;
+    color: var(--aurora-fg2);
+    user-select: none;
+  }
   .prose li { margin: 0.15rem 0; }
   .prose blockquote {
     margin: 0.75rem 0;
@@ -2181,10 +2215,10 @@ html[data-theme="dark"] .workspace-mark-emblem::after {
     padding: 6px 8px !important;
   }
   @layer components {
-    :is(.prose, .prose-ask-mobile) ul { padding-left: 1.35em; }
-    :is(.prose, .prose-ask-mobile) ol { padding-left: 1.35em; }
-    :is(.prose, .prose-ask-mobile) ol:has(> li:nth-child(10)),
-    :is(.prose, .prose-ask-mobile) ol[start]:not([start="1"]):not([start="2"]):not([start="3"]):not([start="4"]):not([start="5"]):not([start="6"]):not([start="7"]):not([start="8"]):not([start="9"]) {
+    :is(.prose, .prose-ask-mobile) ul:not(.memento-md-ul) { padding-left: 1.35em; }
+    :is(.prose, .prose-ask-mobile) ol:not(.memento-md-ol) { padding-left: 1.35em; }
+    :is(.prose, .prose-ask-mobile) ol:not(.memento-md-ol):has(> li:nth-child(10)),
+    :is(.prose, .prose-ask-mobile) ol:not(.memento-md-ol)[start]:not([start="1"]):not([start="2"]):not([start="3"]):not([start="4"]):not([start="5"]):not([start="6"]):not([start="7"]):not([start="8"]):not([start="9"]) {
       padding-left: 2.1em;
     }
     :is(.prose, .prose-ask-mobile) li { margin: 0.15rem 0; }

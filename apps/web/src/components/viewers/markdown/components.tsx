@@ -1,6 +1,6 @@
 "use client";
 
-import type { ComponentProps } from "react";
+import type { ComponentProps, CSSProperties } from "react";
 import type { Components, ExtraProps } from "react-markdown";
 import type { Translations } from "@/lib/i18n/zh-CN";
 import type { MediaInspectorActions } from "../MediaInspectorContext";
@@ -144,16 +144,20 @@ export function buildMarkdownComponents({
         </p>
       );
     },
-    ul: ({ node: _n, children, ...props }) => {
+    ul: ({ node: _n, children, className, ...props }) => {
       void _n;
+      const isTaskList = typeof className === "string" && className.includes("contains-task-list");
+      const baseClass = inheritFontSize
+        ? "my-1.5 space-y-1 text-[1em] leading-[1.7]"
+        : compactText
+        ? "my-1 space-y-0.5 text-[13px] leading-[1.5]"
+        : "my-1.5 space-y-1 text-[14px] leading-[1.625]";
       return (
         <ul
           className={
-            inheritFontSize
-              ? "list-disc pl-[1.35em] my-1.5 space-y-1 text-[1em] leading-[1.7]"
-              : compactText
-              ? "list-disc pl-[1.25em] my-1 space-y-0.5 text-[13px] leading-[1.5]"
-              : "list-disc pl-[1.35em] my-1.5 space-y-1 text-[14px] leading-[1.625]"
+            isTaskList
+              ? `list-none pl-0 ${baseClass}${className ? ` ${className}` : ""}`
+              : `memento-md-ul ${baseClass}${className ? ` ${className}` : ""}`
           }
           {...props}
         >
@@ -161,7 +165,7 @@ export function buildMarkdownComponents({
         </ul>
       );
     },
-    ol: ({ node, children, start, ...props }) => {
+    ol: ({ node, children, start, className, style, ...props }) => {
       const startNum = typeof start === "number" && Number.isFinite(start) && start > 0 ? Math.floor(start) : 1;
       const liCount = Array.isArray(node?.children)
         ? node.children.filter(
@@ -175,37 +179,51 @@ export function buildMarkdownComponents({
           ).length
         : 0;
       const maxNum = startNum + Math.max(1, liCount) - 1;
-      const padClass = maxNum >= 100 ? "pl-[2.7em]" : maxNum >= 10 ? "pl-[2.1em]" : "pl-[1.35em]";
+      const markerWidth = maxNum >= 100 ? "2.45em" : maxNum >= 10 ? "1.85em" : "1.25em";
+      const baseClass = inheritFontSize
+        ? "my-1.5 space-y-1 text-[1em] leading-[1.7]"
+        : compactText
+        ? "my-1 space-y-0.5 text-[13px] leading-[1.5]"
+        : "my-1.5 space-y-1 text-[14px] leading-[1.625]";
+      const mergedStyle = {
+        ...style,
+        counterReset: `memento-ol ${startNum - 1}`,
+        "--ol-marker-w": markerWidth,
+      } as CSSProperties;
       return (
         <ol
           start={start}
-          className={
-            inheritFontSize
-              ? `list-decimal ${padClass} my-1.5 space-y-1 text-[1em] leading-[1.7]`
-              : compactText
-              ? `list-decimal ${padClass} my-1 space-y-0.5 text-[13px] leading-[1.5]`
-              : `list-decimal ${padClass} my-1.5 space-y-1 text-[14px] leading-[1.625]`
-          }
+          style={mergedStyle}
+          className={`memento-md-ol ${baseClass}${className ? ` ${className}` : ""}`}
           {...props}
         >
           {children}
         </ol>
       );
     },
-    li: ({ node: _n, children, ...props }) => {
+    li: ({ node: _n, children, className, ...props }) => {
       void _n;
+      const isTaskItem = typeof className === "string" && className.includes("task-list-item");
+      const textClass = inheritFontSize
+        ? "text-[1em] leading-[1.7]"
+        : compactText
+        ? "text-[13px] leading-[1.5]"
+        : "text-[14px] leading-[1.625]";
+      if (isTaskItem) {
+        return (
+          <li className={`${textClass} break-words ${className}`} {...props}>
+            {children}
+          </li>
+        );
+      }
       return (
         <li
-          className={
-            inheritFontSize
-              ? "text-[1em] leading-[1.7] break-words"
-              : compactText
-              ? "text-[13px] leading-[1.5] break-words"
-              : "text-[14px] leading-[1.625] break-words"
-          }
+          className={`memento-md-li ${textClass}${className ? ` ${className}` : ""}`}
           {...props}
         >
-          {children}
+          <div className="min-w-0 flex-1 break-words [&>p:first-child]:mt-0 [&>p:last-child]:mb-0">
+            {children}
+          </div>
         </li>
       );
     },

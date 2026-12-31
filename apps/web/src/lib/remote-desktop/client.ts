@@ -1664,12 +1664,37 @@ export class RemoteDesktopClient {
 
     this.nativeHelloSentForDc = this.dc;
     const preset = REMOTE_DESKTOP_QUALITY_PRESETS[this.quality] ?? REMOTE_DESKTOP_QUALITY_PRESETS.auto;
+    // Match the viewer display's actual physical pixels in auto/hd mode (clamped [1920..3840] x [1080..2160])
+    // so a 1080p/2K Windows monitor controlling a 3.5K/5K Retina Mac does not waste 3x GPU/network/decode
+    // bandwidth encoding pixels that get downscaled away, while 4K monitors & explicit `ultra` still get full 4K.
+    let targetMaxWidth = Math.max(3840, preset.maxWidth);
+    let targetMaxHeight = Math.max(2160, preset.maxHeight);
+    if (
+      this.quality !== "ultra" &&
+      typeof window !== "undefined" &&
+      window.screen &&
+      Number.isFinite(window.screen.width) &&
+      Number.isFinite(window.screen.height) &&
+      window.screen.width > 0 &&
+      window.screen.height > 0
+    ) {
+      const dpr =
+        typeof window.devicePixelRatio === "number" && Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0
+          ? Math.min(3, window.devicePixelRatio)
+          : 1;
+      const physLong = Math.round(Math.max(window.screen.width, window.screen.height) * dpr);
+      const physShort = Math.round(Math.min(window.screen.width, window.screen.height) * dpr);
+      const clampedW = Math.max(1920, Math.min(3840, physLong)) & ~1;
+      const clampedH = Math.max(1080, Math.min(2160, physShort)) & ~1;
+      targetMaxWidth = clampedW;
+      targetMaxHeight = clampedH;
+    }
     this.transmitRaw(
       {
         type: "native_video_hello",
         codecs: [...this.probedNativeCodecs],
-        maxWidth: Math.max(3840, preset.maxWidth),
-        maxHeight: Math.max(2160, preset.maxHeight),
+        maxWidth: targetMaxWidth,
+        maxHeight: targetMaxHeight,
         maxFps: 60,
       },
       false,

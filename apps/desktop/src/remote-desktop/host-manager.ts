@@ -2834,14 +2834,15 @@ export class RemoteDesktopHostManager {
       !isTurn && session.quality === "auto"
         ? Math.max(preset.maxHeight, P2P_NATIVE_AUTO_MAX_HEIGHT)
         : preset.maxHeight;
+    const enforceViewerCap = session.quality !== "ultra";
     const maxWidthCap = Math.min(
       presetNativeMaxW,
-      session.nativeViewerMaxWidth ?? presetNativeMaxW,
+      enforceViewerCap ? (session.nativeViewerMaxWidth ?? presetNativeMaxW) : presetNativeMaxW,
       isTurn ? TURN_TARGET_MAX_WIDTH : presetNativeMaxW,
     );
     const maxHeightCap = Math.min(
       presetNativeMaxH,
-      session.nativeViewerMaxHeight ?? presetNativeMaxH,
+      enforceViewerCap ? (session.nativeViewerMaxHeight ?? presetNativeMaxH) : presetNativeMaxH,
       isTurn ? TURN_TARGET_MAX_HEIGHT : presetNativeMaxH,
     );
 

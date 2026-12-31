@@ -488,7 +488,8 @@ private final class VTEncoder: @unchecked Sendable {
         let targetHeight = self.height
         let activeCodec = self.codec
         let activeFps = self.fps
-        let shouldForceKey = self.forceNextKeyframe
+        let activeKbps = self.kbps
+        let shouldForceKey = self.forceNextKeyframe || (isStaticRefine && activeKbps >= 6000)
         let pbWidth = CVPixelBufferGetWidth(pixelBuffer)
         let pbHeight = CVPixelBufferGetHeight(pixelBuffer)
         // Skip transient frames whose dimensions do not yet match a freshly reconfigured encoder
@@ -496,13 +497,13 @@ private final class VTEncoder: @unchecked Sendable {
             lock.unlock()
             return
         }
-        if shouldForceKey {
+        if self.forceNextKeyframe {
             self.forceNextKeyframe = false
         }
         let encodeStartNs = DispatchTime.now().uptimeNanoseconds
         self.lastFrameEncodedNs = encodeStartNs
 
-        // Schedule a single post-motion static refinement frame 250ms after screen activity stops
+        // Schedule a single post-motion static refinement frame 220ms after screen activity stops
         if !isStaticRefine {
             self.lastPixelBuffer = pixelBuffer
             self.lastPTS = presentationTimeStamp
@@ -512,10 +513,14 @@ private final class VTEncoder: @unchecked Sendable {
                 self?.encodeStaticRefinementFrame()
             }
             self.refineWorkItem = item
-            self.refineQueue.asyncAfter(deadline: .now() + .milliseconds(250), execute: item)
+            self.refineQueue.asyncAfter(deadline: .now() + .milliseconds(220), execute: item)
         } else {
             self.needsStaticRefine = false
         }
+
+        // Release lock BEFORE calling VTCompressionSessionEncodeFrame so hardware encode wait
+        // never blocks bitrate/keyframe control updates or static refinement scheduling.
+        lock.unlock()
 
         var frameProperties: CFDictionary?
         if shouldForceKey {
@@ -542,7 +547,6 @@ private final class VTEncoder: @unchecked Sendable {
             sourceFrameRefcon: refCon,
             infoFlagsOut: &infoFlags
         )
-        lock.unlock()
 
         if status != noErr {
             Unmanaged<FrameEncodeContext>.fromOpaque(refCon).release()
@@ -555,10 +559,13 @@ private final class VTEncoder: @unchecked Sendable {
     private func encodeStaticRefinementFrame() {
         lock.lock()
         guard self.session != nil, self.needsStaticRefine, let pb = self.lastPixelBuffer else {
+            self.lastPixelBuffer = nil
             lock.unlock()
             return
         }
         let pts = self.lastPTS
+        // Immediately drop strong reference so ScreenCaptureKit's IOSurface pool is never starved
+        self.lastPixelBuffer = nil
         self.needsStaticRefine = false
         lock.unlock()
         encode(pixelBuffer: pb, presentationTimeStamp: pts, isStaticRefine: true)
@@ -638,8 +645,8 @@ private final class VTEncoder: @unchecked Sendable {
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: fps))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: fps * 30))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: 30.0))
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanFalse)
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxAllowedFrameQP, value: NSNumber(value: kbps >= 8000 ? 28 : 34))
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanTrue)
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxAllowedFrameQP, value: NSNumber(value: kbps >= 8000 ? 30 : 34))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ColorPrimaries, value: kCVImageBufferColorPrimaries_ITU_R_709_2)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_TransferFunction, value: kCVImageBufferTransferFunction_ITU_R_709_2)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_YCbCrMatrix, value: kCVImageBufferYCbCrMatrix_ITU_R_709_2)
@@ -662,7 +669,7 @@ private final class VTEncoder: @unchecked Sendable {
         let clampedKbps = max(400, min(35_000, kbps))
         let bitsPerSec = clampedKbps * 1000
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bitsPerSec))
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxAllowedFrameQP, value: NSNumber(value: clampedKbps >= 8000 ? 28 : 34))
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxAllowedFrameQP, value: NSNumber(value: clampedKbps >= 8000 ? 30 : 34))
         // Peak 2.0x ceiling (bytes per second, 1.0 second window) so keyframes & fast scrolling stay sharp
         let peakBytesPerSec = max(100_000, Int(Double(bitsPerSec) * 2.0 / 8.0))
         let limits: [NSNumber] = [NSNumber(value: peakBytesPerSec), NSNumber(value: 1.0)]
@@ -913,8 +920,11 @@ private actor CaptureController {
         sc.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         sc.colorSpaceName = CGColorSpace.sRGB
         sc.colorMatrix = kCVImageBufferYCbCrMatrix_ITU_R_709_2
-        sc.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(cfg.fps))
-        sc.queueDepth = 3
+        // Use 64Hz floor at 60fps so 60Hz DisplayLink micro-jitter (16.5ms vs 16.67ms) never drops frames to 30-48fps,
+        // and queueDepth=6 so ScreenCaptureKit's IOSurface pool never starves during active 3K/4K 60fps motion.
+        let intervalRate = cfg.fps >= 60 ? 64 : cfg.fps
+        sc.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(intervalRate))
+        sc.queueDepth = 6
         sc.showsCursor = true
         sc.capturesAudio = false
         sc.scalesToFit = true

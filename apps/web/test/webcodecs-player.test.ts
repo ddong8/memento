@@ -438,7 +438,7 @@ describe("WebCodecsVideoPipeline", () => {
     pipeline.dispose();
   });
 
-  it("drops delta frames and requests keyframe when decodeQueueSize > 3 to prevent latency buildup", () => {
+  it("allows natural 4-frame HW decode pipeline and drops delta frames when decodeQueueSize > 5 to prevent latency buildup", () => {
     const { canvas } = createMockCanvas();
     const onRequestKeyframe = vi.fn();
     const pipeline = new WebCodecsVideoPipeline({
@@ -451,22 +451,28 @@ describe("WebCodecsVideoPipeline", () => {
     const dec = decoders[0]!;
     expect(dec.decodedChunks).toHaveLength(1);
 
-    // Simulate decoder congestion (decodeQueueSize = 4 > 3)
+    // Windows D3D11 HW decoders naturally pipeline 3-4 frames -> must NOT trigger false drops
     dec.decodeQueueSize = 4;
     pipeline.feedFrame(makeDeltaFrame(2));
-    expect(dec.decodedChunks).toHaveLength(1); // Dropped!
+    expect(dec.decodedChunks).toHaveLength(2);
+    expect(onRequestKeyframe).not.toHaveBeenCalled();
+
+    // Simulate real decoder congestion (decodeQueueSize = 6 > 5)
+    dec.decodeQueueSize = 6;
+    pipeline.feedFrame(makeDeltaFrame(3));
+    expect(dec.decodedChunks).toHaveLength(2); // Dropped!
     expect(onRequestKeyframe).toHaveBeenCalledTimes(1);
     expect(pipeline.getMetrics().droppedFrames).toBe(1);
 
     // Even after queue drains, delta frames stay dropped until fresh keyframe arrives
     dec.decodeQueueSize = 0;
-    pipeline.feedFrame(makeDeltaFrame(3));
-    expect(dec.decodedChunks).toHaveLength(1);
+    pipeline.feedFrame(makeDeltaFrame(4));
+    expect(dec.decodedChunks).toHaveLength(2);
     expect(pipeline.getMetrics().droppedFrames).toBe(2);
 
     // New IDR arrives -> resumes decoding immediately
-    pipeline.feedFrame(makeIdrFrame(4));
-    expect(dec.decodedChunks).toHaveLength(2);
+    pipeline.feedFrame(makeIdrFrame(5));
+    expect(dec.decodedChunks).toHaveLength(3);
     pipeline.feedFrame(makeDeltaFrame(5));
     expect(dec.decodedChunks).toHaveLength(3);
 

@@ -277,11 +277,12 @@ describe("RemoteDesktopClient V5 HyperStream Tri-Channel & Native GPU Video", ()
       .map((m) => JSON.parse(String(m)) as Record<string, unknown>)
       .filter((m) => m.type === "native_video_hello");
     expect(helloMsgs).toHaveLength(1);
+    // Matches viewer display physical pixels (happy-dom 1024x768 -> 1920x1080 floor; 4K screens & ultra unlock 3840x2160)
     expect(helloMsgs[0]).toEqual({
       type: "native_video_hello",
       codecs: ["h264"],
-      maxWidth: 3840,
-      maxHeight: 2160,
+      maxWidth: 1920,
+      maxHeight: 1080,
       maxFps: 60,
     });
 

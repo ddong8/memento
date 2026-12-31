@@ -3115,6 +3115,7 @@ export class RemoteDesktopHostManager {
         width: readyInfo.width,
         height: readyInfo.height,
         fps: readyInfo.fps,
+        cursorEmbedded: true,
       });
     } catch (err) {
       session.nativeVideoStarting = false;

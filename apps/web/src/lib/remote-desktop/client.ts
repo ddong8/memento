@@ -508,6 +508,7 @@ export interface RemoteDesktopNativeVideoState {
   width?: number;
   height?: number;
   fps?: number;
+  cursorEmbedded?: boolean;
   reason?: string;
 }
 
@@ -1870,6 +1871,9 @@ export class RemoteDesktopClient {
             ...(typeof parsed.width === "number" ? { width: parsed.width } : {}),
             ...(typeof parsed.height === "number" ? { height: parsed.height } : {}),
             ...(typeof parsed.fps === "number" ? { fps: parsed.fps } : {}),
+            ...(typeof parsed.cursorEmbedded === "boolean"
+              ? { cursorEmbedded: parsed.cursorEmbedded }
+              : {}),
             ...(typeof parsed.reason === "string" ? { reason: parsed.reason } : {}),
           });
           break;

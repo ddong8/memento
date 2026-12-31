@@ -399,6 +399,8 @@ export type RemoteDesktopHostMessage =
       width?: number;
       height?: number;
       fps?: number;
+      /** True when the native capture pipeline composites the OS hardware cursor directly into video frames. */
+      cursorEmbedded?: boolean;
       reason?: string;
     }
   | {

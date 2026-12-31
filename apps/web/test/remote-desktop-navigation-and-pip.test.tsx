@@ -472,4 +472,60 @@ describe("RemoteDesktopViewer back-to-origin, background PiP, device switcher & 
       consumePendingRemoteAskPayload();
     }
   });
+
+  it("auto-shows local OS cursor for legacy Windows native hosts lacking cursorEmbedded, and hides it when cursorEmbedded=true", async () => {
+    mockedGetStatus.mockResolvedValue({
+      ...makeOnlineStatus("win-legacy", "DESKTOP-KR9IPP4"),
+      platform: "win32",
+    });
+
+    let capturedCallbacks: RemoteDesktopClientOptions["callbacks"] | undefined;
+    await act(async () => {
+      root.render(
+        <RemoteDesktopViewer
+          deviceId="win-legacy"
+          initialDeviceName="DESKTOP-KR9IPP4"
+          initialTouchMode={false}
+          clientFactory={(opts) => {
+            capturedCallbacks = opts.callbacks;
+            return makeFakeClient(opts);
+          }}
+        />,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const stage = container.querySelector('[data-testid="rd-video-stage"]') as HTMLElement;
+    expect(stage).not.toBeNull();
+
+    // Legacy Windows host (e.g. v1.0.299) enters native GPU mode WITHOUT cursorEmbedded: true -> local cursor MUST stay visible
+    await act(async () => {
+      capturedCallbacks?.onNativeVideoState?.({
+        active: true,
+        codec: "h264",
+        encoder: "NVIDIA H.264 Encoder MFT",
+        width: 1920,
+        height: 1080,
+        fps: 60,
+      });
+      capturedCallbacks?.onCursorShape?.("pointer");
+    });
+    expect(stage.style.cursor).toBe("pointer");
+
+    // Upgraded Windows host (v1.0.308+) advertises cursorEmbedded: true -> local cursor hides automatically (single remote cursor)
+    await act(async () => {
+      capturedCallbacks?.onNativeVideoState?.({
+        active: true,
+        codec: "h264",
+        encoder: "NVIDIA H.264 Encoder MFT",
+        width: 1920,
+        height: 1080,
+        fps: 60,
+        cursorEmbedded: true,
+      });
+    });
+    expect(stage.style.cursor).toBe("none");
+  });
 });

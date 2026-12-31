@@ -1460,6 +1460,18 @@ public:
                         cursorShapeDirty_ = true;
                         gotCursorUpdate = true;
                     }
+                } else if (cursorVisible_ && cursorShapeBuf_.empty()) {
+                    // Driver reported a visible pointer before emitting a shape packet (e.g. wake/re-attach):
+                    // seed the shape via Win32 GDI while preserving the exact DXGI pointer coordinates.
+                    const int32_t dxgiX = cursorX_;
+                    const int32_t dxgiY = cursorY_;
+                    seedInitialCursorFromWin32();
+                    if (!cursorShapeBuf_.empty()) {
+                        cursorX_ = dxgiX;
+                        cursorY_ = dxgiY;
+                        cursorVisible_ = true;
+                        gotCursorUpdate = true;
+                    }
                 }
 
                 // 3b) Copy clean desktop GPU texture immediately and release DXGI frame lock right away

@@ -1087,6 +1087,7 @@ export function RemoteDesktopViewer({
   const [nativeVideoInfo, setNativeVideoInfo] = useState<{
     codec?: RemoteDesktopNativeVideoCodec;
     encoder?: string;
+    cursorEmbedded?: boolean;
   } | null>(null);
 
   const [quality, setQuality] = useState<RemoteDesktopQuality>("auto");
@@ -1121,7 +1122,7 @@ export function RemoteDesktopViewer({
   const [clipboardSyncEnabled, setClipboardSyncEnabled] = useState<boolean>(!initialViewOnly);
   const [autoLockEnabled, setAutoLockEnabled] = useState(false);
   const [privacyScreenEnabled, setPrivacyScreenEnabled] = useState(false);
-  const [showLocalCursor, setShowLocalCursor] = useState(false);
+  const [showLocalCursorOverride, setShowLocalCursorOverride] = useState<boolean | null>(null);
   const [remoteCursorShape, setRemoteCursorShape] = useState<RemoteDesktopCursorShape>("default");
   const [swapCmdCtrlOverride, setSwapCmdCtrlOverride] = useState<boolean | null>(null);
 
@@ -1264,6 +1265,18 @@ export function RemoteDesktopViewer({
     swapCmdCtrlOverride !== null
       ? swapCmdCtrlOverride
       : Boolean(effectivePlatform && viewerIsMac !== hostIsMac);
+
+  // Legacy Windows native-capture hosts (<= v1.0.301, e.g. v1.0.299) do not composite the DXGI hardware
+  // cursor into video frames and do not advertise `cursorEmbedded: true`. Automatically keep the local OS
+  // cursor visible (synced to remoteCursorShape) so controlling those hosts never has an invisible mouse,
+  // while seamlessly hiding it once the host upgrades to v1.0.308+ (`cursorEmbedded: true`).
+  const autoLocalCursorForLegacyNativeHost = Boolean(
+    nativeVideoActive && !hostIsMac && nativeVideoInfo?.cursorEmbedded !== true,
+  );
+  const showLocalCursor =
+    showLocalCursorOverride !== null
+      ? showLocalCursorOverride
+      : autoLocalCursorForLegacyNativeHost;
 
   const isRealLandscape = viewportSize.width > viewportSize.height;
   const isEffectiveLandscape = virtualLandscape || isRealLandscape;
@@ -1625,6 +1638,9 @@ export function RemoteDesktopViewer({
               setNativeVideoInfo({
                 ...(state.codec ? { codec: state.codec } : {}),
                 ...(state.encoder ? { encoder: state.encoder } : {}),
+                ...(typeof state.cursorEmbedded === "boolean"
+                  ? { cursorEmbedded: state.cursorEmbedded }
+                  : {}),
               });
               if (!webCodecsPipelineRef.current) {
                 startNativePipeline();
@@ -3405,7 +3421,7 @@ export function RemoteDesktopViewer({
 
   const handleToggleLocalCursor = useCallback(() => {
     const next = !showLocalCursor;
-    setShowLocalCursor(next);
+    setShowLocalCursorOverride(next);
     showToast("info", next ? copy.showLocalCursorEnabled : copy.showLocalCursorDisabled);
   }, [copy.showLocalCursorDisabled, copy.showLocalCursorEnabled, showLocalCursor, showToast]);
 

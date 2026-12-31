@@ -259,6 +259,8 @@ interface ActiveRemoteDesktopSession {
   transportMode: "p2p" | "turn";
   nativeLastBitrateAdjustAt: number;
   nativeDroppedAckCount: number;
+  nativeFpsStressActive: boolean;
+  nativeLastFpsAdjustAt: number;
   videoPort: MessagePortMain | null;
   closing: boolean;
 }
@@ -437,6 +439,8 @@ export class RemoteDesktopHostManager {
   private readonly screenEventsApi: Pick<typeof electronScreen, "on" | "removeListener"> | null;
   private readonly createBrowserWindowFn: (opts: BrowserWindowConstructorOptions) => BrowserWindow;
   private readonly createNativeCaptureFn: () => NativeCaptureControllerLike;
+  private readonly customNativeCaptureProvided: boolean;
+  private cachedFastConnectProbe: boolean | null = null;
   private readonly wakeDisplayFn: () => void | Promise<void>;
   private readonly displayWakeRetryDelayMs: number;
   private readonly isDarkThemeFn: () => boolean;
@@ -499,6 +503,7 @@ export class RemoteDesktopHostManager {
     this.ipcMainApi = deps.ipcMain ?? electronIpcMain;
     this.screenEventsApi = deps.screenEvents === undefined ? electronScreen : deps.screenEvents;
     this.createBrowserWindowFn = deps.createBrowserWindow ?? ((opts) => new BrowserWindow(opts));
+    this.customNativeCaptureProvided = Boolean(deps.createNativeCapture);
     this.createNativeCaptureFn =
       deps.createNativeCapture ?? (() => new NativeCaptureController({ platform: this.platform, log: this.log }));
     this.wakeDisplayFn =
@@ -850,6 +855,7 @@ export class RemoteDesktopHostManager {
         const normalizedAnswerSdp = normalizeSdp(answer.sdp);
         if (!answer.ok || !normalizedAnswerSdp) {
           const errMsg = answer.error || (iceRestart ? "被控端 ICE 重连创建 Answer 失败" : "被控端重协商创建 Answer 失败");
+          this.log(`Remote desktop offer failed: ${sessionId} (iceRestart=${iceRestart}, error=${errMsg})`);
           await this.closeActiveSession("offer_failed", { silentEmit: true });
           await this.replyToDaemon(reqId, {
             ok: false,
@@ -1037,6 +1043,8 @@ export class RemoteDesktopHostManager {
       transportMode: "p2p",
       nativeLastBitrateAdjustAt: 0,
       nativeDroppedAckCount: 0,
+      nativeFpsStressActive: false,
+      nativeLastFpsAdjustAt: 0,
       videoPort: null,
       closing: false,
     };
@@ -1061,6 +1069,7 @@ export class RemoteDesktopHostManager {
 
       const answerPromise = this.waitForOfferAnswer(session);
       const preset = REMOTE_DESKTOP_QUALITY_PRESETS[quality];
+      const preferNativeFastConnect = await this.canUseNativeFastConnect(session);
       this.sendToHostWindow(session, {
         type: "start_offer",
         sessionId,
@@ -1075,6 +1084,7 @@ export class RemoteDesktopHostManager {
         activeDisplayId: activeDisplay.id,
         displaySources: sourceIdMap,
         controlChannel: REMOTE_DESKTOP_CONTROL_CHANNEL,
+        ...(preferNativeFastConnect ? { preferNativeFastConnect: true } : {}),
       });
 
       // Flush any remote ICE candidates that arrived while the hidden host window was loading.
@@ -1091,6 +1101,7 @@ export class RemoteDesktopHostManager {
       const normalizedAnswerSdp = normalizeSdp(answer.sdp);
       if (!answer.ok || !normalizedAnswerSdp) {
         const errMsg = answer.error || "被控端创建 WebRTC Answer 失败";
+        this.log(`Remote desktop offer failed: ${sessionId} (error=${errMsg})`);
         await this.closeActiveSession("offer_failed", { silentEmit: true });
         await this.replyToDaemon(reqId, {
           ok: false,
@@ -2778,6 +2789,25 @@ export class RemoteDesktopHostManager {
     void this.dispatchControlMessage(session, parsed, { fromHostWindow: true });
   };
 
+  private async canUseNativeFastConnect(session: ActiveRemoteDesktopSession): Promise<boolean> {
+    if (session.audio) return false;
+    if (process.env.VITEST && !this.customNativeCaptureProvided) {
+      return false;
+    }
+    if (this.cachedFastConnectProbe !== null) {
+      return this.cachedFastConnectProbe;
+    }
+    try {
+      const controller = session.nativeCapture ?? this.createNativeCaptureFn();
+      session.nativeCapture = controller;
+      const probe = await controller.probe();
+      this.cachedFastConnectProbe = Boolean(probe.available && probe.codecs.length > 0);
+      return this.cachedFastConnectProbe;
+    } catch {
+      return false;
+    }
+  }
+
   private resolveNativeVideoBounds(session: ActiveRemoteDesktopSession): {
     width: number;
     height: number;
@@ -2810,10 +2840,14 @@ export class RemoteDesktopHostManager {
     const width = toEvenDimension(physW * scale, maxWidthCap);
     const height = toEvenDimension(physH * scale, maxHeightCap);
 
-    const fps = Math.max(
+    const baseFps = Math.max(
       5,
       Math.min(60, Math.min(session.nativeCustomMaxFps ?? preset.maxFps, session.nativeViewerMaxFps ?? 60)),
     );
+    const fps =
+      session.nativeFpsStressActive && session.quality === "auto" && session.nativeCustomMaxFps === null
+        ? Math.min(baseFps, 30)
+        : baseFps;
 
     let minBitrateKbps: number;
     let maxBitrateKbps: number;
@@ -2932,6 +2966,12 @@ export class RemoteDesktopHostManager {
     session.nativeViewerMaxFps = msg.maxFps ?? null;
 
     if (msg.codecs.length === 0) {
+      this.sendToHostWindow(session, {
+        type: "native_video_mode",
+        sessionId: session.sessionId,
+        active: false,
+        reason: "no_client_codecs",
+      });
       this.sendHostChannelMessage(session, {
         type: "native_video_state",
         active: false,
@@ -2971,10 +3011,17 @@ export class RemoteDesktopHostManager {
 
       if (!probe.available || probe.codecs.length === 0) {
         session.nativeVideoStarting = false;
+        const reason = probe.reason || "native_capture_unavailable";
+        this.sendToHostWindow(session, {
+          type: "native_video_mode",
+          sessionId: session.sessionId,
+          active: false,
+          reason,
+        });
         this.sendHostChannelMessage(session, {
           type: "native_video_state",
           active: false,
-          reason: probe.reason || "native_capture_unavailable",
+          reason,
         });
         return;
       }
@@ -2982,6 +3029,12 @@ export class RemoteDesktopHostManager {
       const selectedCodec = msg.codecs.find((c) => probe.codecs.includes(c));
       if (!selectedCodec) {
         session.nativeVideoStarting = false;
+        this.sendToHostWindow(session, {
+          type: "native_video_mode",
+          sessionId: session.sessionId,
+          active: false,
+          reason: "no_matching_native_codec",
+        });
         this.sendHostChannelMessage(session, {
           type: "native_video_state",
           active: false,
@@ -3069,6 +3122,12 @@ export class RemoteDesktopHostManager {
         if (session.nativeCapture === controller) {
           session.nativeCapture = null;
         }
+        this.sendToHostWindow(session, {
+          type: "native_video_mode",
+          sessionId: session.sessionId,
+          active: false,
+          reason,
+        });
         this.sendHostChannelMessage(session, {
           type: "native_video_state",
           active: false,
@@ -3117,6 +3176,24 @@ export class RemoteDesktopHostManager {
       session.nativeBitrateKbps = nextBitrate;
       session.nativeLastBitrateAdjustAt = now;
       session.nativeCapture.setBitrate(nextBitrate);
+    }
+
+    // Dynamic FPS adaptation under sustained decoder/WAN stress (60fps -> 30fps doubles bits per frame!)
+    if (session.quality === "auto" && session.nativeCustomMaxFps === null) {
+      if ((msg.queueSize >= 4 || msg.decodeMs > 28) && !session.nativeFpsStressActive && now - session.nativeLastFpsAdjustAt >= 4000) {
+        session.nativeFpsStressActive = true;
+        session.nativeLastFpsAdjustAt = now;
+        this.reconfigureNativeCapture(session);
+      } else if (
+        msg.queueSize <= 1 &&
+        msg.decodeMs < 14 &&
+        session.nativeFpsStressActive &&
+        now - session.nativeLastFpsAdjustAt >= 6000
+      ) {
+        session.nativeFpsStressActive = false;
+        session.nativeLastFpsAdjustAt = now;
+        this.reconfigureNativeCapture(session);
+      }
     }
   }
 
@@ -3222,6 +3299,23 @@ export class RemoteDesktopHostManager {
         } else {
           session.nativeCapture.setBitrate(clampedBitrate);
         }
+      }
+      return;
+    }
+
+    if (type === "network_stress") {
+      if (!session.nativeVideoActive || !session.nativeCapture) return;
+      if (session.quality !== "auto" || session.nativeCustomMaxFps !== null) return;
+      const stressed = rec.stressed === true;
+      const now = Date.now();
+      if (stressed && !session.nativeFpsStressActive && now - session.nativeLastFpsAdjustAt >= 4000) {
+        session.nativeFpsStressActive = true;
+        session.nativeLastFpsAdjustAt = now;
+        this.reconfigureNativeCapture(session);
+      } else if (!stressed && session.nativeFpsStressActive && now - session.nativeLastFpsAdjustAt >= 6000) {
+        session.nativeFpsStressActive = false;
+        session.nativeLastFpsAdjustAt = now;
+        this.reconfigureNativeCapture(session);
       }
       return;
     }

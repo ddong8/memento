@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   encodeMfv1Frame,
   H264AnnexBAccessUnitSplitter,
+  HevcAnnexBAccessUnitSplitter,
   MFV1_HEADER_BYTES,
   MFV1_MAGIC,
   MFV1_MAX_PAYLOAD_BYTES,
@@ -451,7 +452,7 @@ describe("NativeCaptureController", () => {
     expect(headlessRes).toMatchObject({ available: false, backend: "none", reason: "linux_no_x11_display" });
     expect(spawnSpy).not.toHaveBeenCalled();
 
-    // 2) X11 DISPLAY + ffmpeg with h264_nvenc & /dev/nvidia0 selects NVENC
+    // 2) X11 DISPLAY + ffmpeg with hevc_nvenc & h264_nvenc & /dev/nvidia0 selects NVENC HEVC/H.264
     const nvencLinux = new NativeCaptureController({
       platform: "linux",
       env: { DISPLAY: ":0" },
@@ -460,7 +461,9 @@ describe("NativeCaptureController", () => {
       spawn: (_cmd, _args) => {
         const proc = new FakeChildProcess();
         queueMicrotask(() => {
-          proc.stdout.write(" V..... h264_nvenc           NVIDIA NVENC H.264 encoder\n V..... libx264\n");
+          proc.stdout.write(
+            " V..... hevc_nvenc           NVIDIA NVENC hevc encoder\n V..... h264_nvenc           NVIDIA NVENC H.264 encoder\n V..... libx264\n",
+          );
           proc.exitCode = 0;
           proc.emit("close", 0, null);
         });
@@ -471,8 +474,25 @@ describe("NativeCaptureController", () => {
     expect(nvencRes).toMatchObject({
       available: true,
       backend: "linux-ffmpeg",
-      codecs: ["h264"],
+      codecs: ["hevc", "h264"],
       ffmpegEncoder: "h264_nvenc",
+      ffmpegHevcEncoder: "hevc_nvenc",
     });
+
+    // 3) HevcAnnexBAccessUnitSplitter splits HEVC VPS/SPS/PPS + IDR/P units cleanly
+    const hevcSplitter = new HevcAnnexBAccessUnitSplitter();
+    const vps = Buffer.from([0, 0, 0, 1, 0x40, 0x01, 0x0c, 0x01]);
+    const sps = Buffer.from([0, 0, 0, 1, 0x42, 0x01, 0x01, 0x01]);
+    const pps = Buffer.from([0, 0, 0, 1, 0x44, 0x01, 0xc1, 0x72]);
+    const idr1 = Buffer.from([0, 0, 0, 1, 0x26, 0x01, 0xaf, 0x11]);
+    const p1 = Buffer.from([0, 0, 0, 1, 0x02, 0x01, 0xaa, 0xbb]);
+    const idr2 = Buffer.from([0, 0, 0, 1, 0x26, 0x01, 0xaf, 0x22]);
+    const aud = Buffer.from([0, 0, 0, 1, 0x46, 0x01, 0x50, 0, 0, 0, 1]);
+    const hevcFrames = hevcSplitter.push(Buffer.concat([vps, sps, pps, idr1, p1, idr2, aud]));
+    expect(hevcFrames).toHaveLength(3);
+    expect(hevcFrames[0]!.isKeyFrame).toBe(true);
+    expect(hevcFrames[1]!.isKeyFrame).toBe(false);
+    expect(hevcFrames[2]!.isKeyFrame).toBe(true);
+    expect(Buffer.from(hevcFrames[2]!.payload).equals(Buffer.concat([vps, sps, pps, idr2]))).toBe(true);
   });
 });

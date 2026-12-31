@@ -48,19 +48,27 @@
   const TURN_TARGET_MAX_WIDTH = 1920;
   const TURN_TARGET_MAX_HEIGHT = 1080;
 
-  function resolveVideoBufferLimits(transportMode) {
-    if (transportMode === "turn") {
+  function resolveVideoBufferLimits(transportMode, stressed) {
+    const base =
+      transportMode === "turn"
+        ? {
+            soft: TURN_VIDEO_BUFFER_SOFT_BYTES,
+            hard: TURN_VIDEO_BUFFER_HARD_BYTES,
+            resume: TURN_VIDEO_BUFFER_RESUME_BYTES,
+          }
+        : {
+            soft: P2P_VIDEO_BUFFER_SOFT_BYTES,
+            hard: P2P_VIDEO_BUFFER_HARD_BYTES,
+            resume: P2P_VIDEO_BUFFER_RESUME_BYTES,
+          };
+    if (stressed) {
       return {
-        soft: TURN_VIDEO_BUFFER_SOFT_BYTES,
-        hard: TURN_VIDEO_BUFFER_HARD_BYTES,
-        resume: TURN_VIDEO_BUFFER_RESUME_BYTES,
+        soft: Math.min(base.soft, 192 * 1024),
+        hard: Math.min(base.hard, 384 * 1024),
+        resume: Math.min(base.resume, 64 * 1024),
       };
     }
-    return {
-      soft: P2P_VIDEO_BUFFER_SOFT_BYTES,
-      hard: P2P_VIDEO_BUFFER_HARD_BYTES,
-      resume: P2P_VIDEO_BUFFER_RESUME_BYTES,
-    };
+    return base;
   }
 
   const QUALITY_PRESETS = {
@@ -248,6 +256,55 @@
     };
   }
 
+  function createPlaceholderVideoStream() {
+    try {
+      if (typeof document === "undefined" || typeof document.createElement !== "function") return null;
+      const canvas = document.createElement("canvas");
+      if (!canvas || typeof canvas.captureStream !== "function") return null;
+      canvas.width = 2;
+      canvas.height = 2;
+      try {
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.fillStyle = "#000000";
+          ctx.fillRect(0, 0, 2, 2);
+        }
+      } catch (_) {}
+      const stream = canvas.captureStream(1);
+      if (!stream || typeof stream.getVideoTracks !== "function" || stream.getVideoTracks().length === 0) {
+        return null;
+      }
+      return stream;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function configureAudioTrackForDesktop(track) {
+    if (!track || typeof track.applyConstraints !== "function") return;
+    try {
+      void Promise.resolve(
+        track.applyConstraints({
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        }),
+      ).catch(() => {});
+    } catch (_) {}
+  }
+
+  async function applyAudioSenderParameters(sender) {
+    if (!sender || typeof sender.getParameters !== "function" || typeof sender.setParameters !== "function") return;
+    try {
+      const rtpParams = sender.getParameters() || {};
+      if (!Array.isArray(rtpParams.encodings) || rtpParams.encodings.length === 0) {
+        rtpParams.encodings = [{}];
+      }
+      rtpParams.encodings[0].maxBitrate = 128000;
+      await sender.setParameters(rtpParams);
+    } catch (_) {}
+  }
+
   function createSilentAudioTrack() {
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -336,6 +393,10 @@
     if (session.nativeResumeTimer) {
       clearInterval(session.nativeResumeTimer);
       session.nativeResumeTimer = null;
+    }
+    if (session.nativeFastConnectTimer) {
+      clearTimeout(session.nativeFastConnectTimer);
+      session.nativeFastConnectTimer = null;
     }
     closeChannelSafely(session.controlChannel);
     session.controlChannel = null;
@@ -766,7 +827,7 @@
     }
     const ch = session.videoChannel;
     if (!ch || ch.readyState !== "open") return;
-    const limits = resolveVideoBufferLimits(session.transportMode);
+    const limits = resolveVideoBufferLimits(session.transportMode, session.nativeNetworkStressed);
     const buffered = Number(ch.bufferedAmount) || 0;
     if (buffered < limits.resume) {
       clearNativeResumeTimer(session);
@@ -801,7 +862,7 @@
       return;
     }
 
-    const limits = resolveVideoBufferLimits(session.transportMode);
+    const limits = resolveVideoBufferLimits(session.transportMode, session.nativeNetworkStressed);
     const buffered = Number(ch.bufferedAmount) || 0;
     const now = Date.now();
     const isKeyFrame = Boolean(frame.isKeyFrame);
@@ -829,6 +890,7 @@
       if (!isKeyFrame) {
         session.nativeAwaitingKeyframe = true;
         session.nativeKeyframeRequested = false;
+        session.nativeLastHardDropAt = now;
         const nextBitrate = Math.max(NATIVE_MIN_BITRATE_KBPS, Math.round((session.nativeBitrateKbps || 2400) * 0.65));
         session.nativeBitrateKbps = nextBitrate;
         session.nativeLastThrottleAt = now;
@@ -924,8 +986,13 @@
 
   async function handleNativeVideoMode(session, cmd) {
     if (!session || session.closed) return;
+    if (session.nativeFastConnectTimer) {
+      clearTimeout(session.nativeFastConnectTimer);
+      session.nativeFastConnectTimer = null;
+    }
     const enable = Boolean(cmd.active);
     if (enable) {
+      session.placeholderVideoActive = false;
       session.nativeVideoActive = true;
       session.nativeCodec = typeof cmd.codec === "string" ? cmd.codec : "h264";
       session.nativeEncoder = typeof cmd.encoder === "string" ? cmd.encoder : "Native HW";
@@ -953,7 +1020,12 @@
     session.nativeVideoActive = false;
     session.nativeAwaitingKeyframe = false;
     session.nativeKeyframeRequested = false;
+    const hadPlaceholder = Boolean(session.placeholderVideoActive);
+    session.placeholderVideoActive = false;
     clearNativeResumeTimer(session);
+    if (hadPlaceholder) {
+      session.webrtcVideoSuspended = true;
+    }
     await resumeWebRtcVideoTrack(session);
   }
 
@@ -1161,10 +1233,13 @@
     let captured = null;
     if (navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === "function") {
       try {
-        const displayStream = await navigator.mediaDevices.getDisplayMedia({
-          video: true,
-          audio: true,
-        });
+        const displayStream = await withCaptureTimeout(
+          navigator.mediaDevices.getDisplayMedia({
+            video: true,
+            audio: true,
+          }),
+          4000,
+        );
         for (const vt of displayStream.getVideoTracks()) {
           try {
             vt.stop();
@@ -1214,7 +1289,9 @@
         stopTracks(captured);
         return;
       }
+      configureAudioTrackForDesktop(nextAudio);
       await session.audioSender.replaceTrack(nextAudio);
+      await applyAudioSenderParameters(session.audioSender);
       if (session.extraAudioTrack && session.extraAudioTrack !== nextAudio) {
         try {
           session.extraAudioTrack.stop();
@@ -1330,7 +1407,33 @@
             }
           }
 
-          const nativeLimits = resolveVideoBufferLimits(session.transportMode);
+          const nativeLimits = resolveVideoBufferLimits(session.transportMode, session.nativeNetworkStressed);
+          const stressedNow =
+            rttInflationMs >= 45 ||
+            buffered >= nativeLimits.soft ||
+            (session.nativeLastHardDropAt > 0 && now - session.nativeLastHardDropAt < 4000);
+          if (stressedNow) {
+            session.nativeHealthyStreak = 0;
+            if (!session.nativeNetworkStressed) {
+              session.nativeNetworkStressed = true;
+              sendVideoFeedback(session, {
+                type: "network_stress",
+                stressed: true,
+                rttInflationMs: Math.round(rttInflationMs),
+              });
+            }
+          } else if (rttInflationMs < 25 && buffered < nativeLimits.resume) {
+            session.nativeHealthyStreak = (session.nativeHealthyStreak || 0) + 1;
+            if (session.nativeNetworkStressed && session.nativeHealthyStreak >= 3) {
+              session.nativeNetworkStressed = false;
+              sendVideoFeedback(session, {
+                type: "network_stress",
+                stressed: false,
+                rttInflationMs: Math.round(rttInflationMs),
+              });
+            }
+          }
+
           if (
             session.quality === "auto" &&
             session.customMaxBitrateKbps === null &&
@@ -1872,6 +1975,11 @@
       nativeAwaitingKeyframe: false,
       nativeKeyframeRequested: false,
       nativeLastThrottleAt: 0,
+      nativeLastHardDropAt: 0,
+      nativeNetworkStressed: false,
+      nativeHealthyStreak: 0,
+      placeholderVideoActive: false,
+      nativeFastConnectTimer: null,
       nativeResumeTimer: null,
       nativeFramesSent: 0,
       nativeBytesSent: 0,
@@ -1900,19 +2008,43 @@
     try {
       const params = resolveQualityParams(session);
       const sdpBitrateOpts = resolveSdpBitrateOpts(session, params);
-      const captured = await captureDesktopStream({
-        sourceId: session.sourceId,
-        audio: session.audioEnabled,
-        maxWidth: params.maxWidth,
-        maxHeight: params.maxHeight,
-        maxFps: params.maxFps,
-      });
+      let captured = null;
+      let usedPlaceholder = false;
+      if (cmd.preferNativeFastConnect === true && !session.audioEnabled) {
+        const placeholderStream = createPlaceholderVideoStream();
+        if (placeholderStream) {
+          captured = { stream: placeholderStream, audioDegraded: false };
+          usedPlaceholder = true;
+        }
+      }
+      if (!captured) {
+        try {
+          captured = await captureDesktopStream({
+            sourceId: session.sourceId,
+            audio: session.audioEnabled,
+            maxWidth: params.maxWidth,
+            maxHeight: params.maxHeight,
+            maxFps: params.maxFps,
+          });
+        } catch (captureErr) {
+          // Safety net: if Chromium screen capture fails (e.g. asleep/locked macOS display),
+          // keep WebRTC + DataChannels alive with a 0ms placeholder track so native GPU sidecar can wake & stream!
+          const fallbackPlaceholder = createPlaceholderVideoStream();
+          if (fallbackPlaceholder) {
+            captured = { stream: fallbackPlaceholder, audioDegraded: session.audioEnabled };
+            usedPlaceholder = true;
+          } else {
+            throw captureErr;
+          }
+        }
+      }
 
       if (session.closed) {
         stopTracks(captured.stream);
         return;
       }
 
+      session.placeholderVideoActive = usedPlaceholder;
       session.stream = captured.stream;
       session.videoTrack = captured.stream.getVideoTracks()[0] || null;
       session.audioTrack = session.audioEnabled ? (captured.stream.getAudioTracks()[0] || null) : null;
@@ -1920,6 +2052,21 @@
       session.lastCaptureWidth = params.maxWidth;
       session.lastCaptureHeight = params.maxHeight;
       session.lastCaptureFps = params.maxFps;
+
+      if (session.audioTrack) {
+        configureAudioTrackForDesktop(session.audioTrack);
+      }
+
+      if (usedPlaceholder) {
+        session.nativeFastConnectTimer = setTimeout(() => {
+          session.nativeFastConnectTimer = null;
+          if (!session.closed && session.placeholderVideoActive && !session.nativeVideoActive) {
+            session.placeholderVideoActive = false;
+            session.webrtcVideoSuspended = true;
+            void resumeWebRtcVideoTrack(session);
+          }
+        }, 2500);
+      }
 
       if (!session.videoTrack) {
         throw new Error("屏幕捕获未返回可用视频轨道");
@@ -2053,6 +2200,9 @@
       if (session.closed) return;
 
       await applyVideoSenderParameters(session.videoSender, session.videoTrack, params);
+      if (session.audioTrack && session.audioSender) {
+        await applyAudioSenderParameters(session.audioSender);
+      }
 
       bridge.sendAnswer(session.sessionId, {
         ok: true,

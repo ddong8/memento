@@ -45,6 +45,7 @@ export interface NativeCaptureProbeResult {
   codecs: RemoteDesktopNativeVideoCodec[];
   encoder?: string;
   ffmpegEncoder?: "h264_nvenc" | "h264_vaapi" | "libx264";
+  ffmpegHevcEncoder?: "hevc_nvenc" | "hevc_vaapi";
   reason?: string;
 }
 
@@ -454,6 +455,141 @@ export class H264AnnexBAccessUnitSplitter {
   }
 }
 
+/**
+ * Splits a raw HEVC (H.265) Annex-B byte stream (from Linux ffmpeg `hevc_nvenc`/`hevc_vaapi`)
+ * into individual Access Units, caching VPS/SPS/PPS and prepending them to IDR/CRA keyframes.
+ */
+export class HevcAnnexBAccessUnitSplitter {
+  private readonly maxBufferBytes: number;
+  private pending: Buffer = Buffer.alloc(0);
+  private cachedVps: Buffer | null = null;
+  private cachedSps: Buffer | null = null;
+  private cachedPps: Buffer | null = null;
+  private currentNals: Buffer[] = [];
+  private currentBytes = 0;
+  private currentHasVcl = false;
+  private currentIsKeyFrame = false;
+
+  constructor(maxBufferBytes = MFV1_MAX_PAYLOAD_BYTES) {
+    this.maxBufferBytes = Math.max(65_536, maxBufferBytes);
+  }
+
+  reset(): void {
+    this.pending = Buffer.alloc(0);
+    this.currentNals = [];
+    this.currentBytes = 0;
+    this.currentHasVcl = false;
+    this.currentIsKeyFrame = false;
+  }
+
+  push(chunk: Buffer | Uint8Array): Array<{ isKeyFrame: boolean; payload: Uint8Array }> {
+    if (chunk.byteLength === 0) return [];
+    const incoming = Buffer.isBuffer(chunk)
+      ? chunk
+      : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+    const work = this.pending.byteLength === 0 ? incoming : Buffer.concat([this.pending, incoming]);
+    const frames: Array<{ isKeyFrame: boolean; payload: Uint8Array }> = [];
+
+    const positions: Array<{ offset: number; len: number }> = [];
+    for (let i = 0; i < work.byteLength - 2; i++) {
+      if (work[i] === 0 && work[i + 1] === 0) {
+        if (work[i + 2] === 1) {
+          positions.push({ offset: i, len: 3 });
+          i += 2;
+        } else if (i + 3 < work.byteLength && work[i + 2] === 0 && work[i + 3] === 1) {
+          positions.push({ offset: i, len: 4 });
+          i += 3;
+        }
+      }
+    }
+
+    if (positions.length === 0) {
+      this.pending = work.byteLength > this.maxBufferBytes ? Buffer.alloc(0) : work;
+      return frames;
+    }
+
+    for (let p = 0; p < positions.length - 1; p++) {
+      const start = positions[p]!;
+      const next = positions[p + 1]!;
+      const nalWithStartCode = work.subarray(start.offset, next.offset);
+      const nalHeaderOffset = start.len;
+      if (nalWithStartCode.byteLength <= nalHeaderOffset + 1) continue;
+      const nalType = (nalWithStartCode[nalHeaderOffset]! >> 1) & 0x3f;
+      const nalCopy = Buffer.from(nalWithStartCode);
+
+      if (nalType === 32) {
+        this.cachedVps = nalCopy;
+      } else if (nalType === 33) {
+        this.cachedSps = nalCopy;
+      } else if (nalType === 34) {
+        this.cachedPps = nalCopy;
+      }
+
+      const isDelimiter = nalType === 35 || nalType === 32 || nalType === 33 || nalType === 34 || nalType === 39;
+      const isVcl = nalType <= 31;
+      const isIdr = nalType === 19 || nalType === 20 || nalType === 21;
+
+      if (this.currentHasVcl && (isDelimiter || isVcl)) {
+        const flushed = this.flushCurrentAu();
+        if (flushed) frames.push(flushed);
+      }
+
+      if (this.currentBytes + nalCopy.byteLength > this.maxBufferBytes) {
+        this.currentNals = [];
+        this.currentBytes = 0;
+        this.currentHasVcl = false;
+        this.currentIsKeyFrame = false;
+      }
+      this.currentNals.push(nalCopy);
+      this.currentBytes += nalCopy.byteLength;
+      if (isVcl) this.currentHasVcl = true;
+      if (isIdr) this.currentIsKeyFrame = true;
+    }
+
+    const lastStart = positions[positions.length - 1]!;
+    const tail = work.subarray(lastStart.offset);
+    this.pending = tail.byteLength > this.maxBufferBytes ? Buffer.alloc(0) : Buffer.from(tail);
+    return frames;
+  }
+
+  private flushCurrentAu(): { isKeyFrame: boolean; payload: Uint8Array } | null {
+    if (!this.currentHasVcl || this.currentNals.length === 0) {
+      this.currentNals = [];
+      this.currentBytes = 0;
+      this.currentHasVcl = false;
+      this.currentIsKeyFrame = false;
+      return null;
+    }
+
+    const parts: Buffer[] = [];
+    if (this.currentIsKeyFrame) {
+      const hasVps = this.currentNals.some((n) => ((n[n[2] === 1 ? 3 : 4]! >> 1) & 0x3f) === 32);
+      const hasSps = this.currentNals.some((n) => ((n[n[2] === 1 ? 3 : 4]! >> 1) & 0x3f) === 33);
+      const hasPps = this.currentNals.some((n) => ((n[n[2] === 1 ? 3 : 4]! >> 1) & 0x3f) === 34);
+      if (!hasVps && this.cachedVps) parts.push(this.cachedVps);
+      if (!hasSps && this.cachedSps) parts.push(this.cachedSps);
+      if (!hasPps && this.cachedPps) parts.push(this.cachedPps);
+    }
+    for (const nal of this.currentNals) parts.push(nal);
+
+    let total = 0;
+    for (const part of parts) total += part.byteLength;
+    const payload = new Uint8Array(total);
+    let offset = 0;
+    for (const part of parts) {
+      payload.set(part, offset);
+      offset += part.byteLength;
+    }
+
+    const isKeyFrame = this.currentIsKeyFrame;
+    this.currentNals = [];
+    this.currentBytes = 0;
+    this.currentHasVcl = false;
+    this.currentIsKeyFrame = false;
+    return { isKeyFrame, payload };
+  }
+}
+
 function parseCodecsList(raw: unknown): RemoteDesktopNativeVideoCodec[] {
   if (!Array.isArray(raw)) return [];
   const out: RemoteDesktopNativeVideoCodec[] = [];
@@ -516,7 +652,7 @@ export class NativeCaptureController {
     codec: RemoteDesktopNativeVideoCodec;
   } | null = null;
   private parser: Mfv1StreamParser | null = null;
-  private annexBSplitter: H264AnnexBAccessUnitSplitter | null = null;
+  private annexBSplitter: H264AnnexBAccessUnitSplitter | HevcAnnexBAccessUnitSplitter | null = null;
   private readyTimer: ReturnType<typeof setTimeout> | null = null;
   private stopping = false;
   private isReady = false;
@@ -806,24 +942,28 @@ export class NativeCaptureController {
         };
 
         if (/\bh264_nvenc\b/.test(stdout) && hasDevice("/dev/nvidia0")) {
+          const hasHevcNvenc = /\bhevc_nvenc\b/.test(stdout);
           finish({
             available: true,
             backend: "linux-ffmpeg",
             binaryPath: "ffmpeg",
-            codecs: ["h264"],
-            encoder: "NVENC H.264 (FFmpeg)",
+            codecs: hasHevcNvenc ? ["hevc", "h264"] : ["h264"],
+            encoder: hasHevcNvenc ? "NVENC HEVC/H.264 (FFmpeg)" : "NVENC H.264 (FFmpeg)",
             ffmpegEncoder: "h264_nvenc",
+            ...(hasHevcNvenc ? { ffmpegHevcEncoder: "hevc_nvenc" } : {}),
           });
           return;
         }
         if (/\bh264_vaapi\b/.test(stdout) && hasDevice("/dev/dri/renderD128")) {
+          const hasHevcVaapi = /\bhevc_vaapi\b/.test(stdout);
           finish({
             available: true,
             backend: "linux-ffmpeg",
             binaryPath: "ffmpeg",
-            codecs: ["h264"],
-            encoder: "VAAPI H.264 (FFmpeg)",
+            codecs: hasHevcVaapi ? ["hevc", "h264"] : ["h264"],
+            encoder: hasHevcVaapi ? "VAAPI HEVC/H.264 (FFmpeg)" : "VAAPI H.264 (FFmpeg)",
             ffmpegEncoder: "h264_vaapi",
+            ...(hasHevcVaapi ? { ffmpegHevcEncoder: "hevc_vaapi" } : {}),
           });
           return;
         }
@@ -1079,10 +1219,13 @@ export class NativeCaptureController {
   ): Promise<NativeCaptureReadyInfo> {
     const cfg = this.currentConfig!;
     const displayEnv = typeof this.env.DISPLAY === "string" && this.env.DISPLAY.trim() ? this.env.DISPLAY.trim() : ":0";
-    const encoderKind = probe.ffmpegEncoder ?? "libx264";
+    const useHevc = cfg.codec === "hevc" && Boolean(probe.ffmpegHevcEncoder);
+    const activeCodec: RemoteDesktopNativeVideoCodec = useHevc ? "hevc" : "h264";
+    const encoderKind = useHevc ? probe.ffmpegHevcEncoder! : (probe.ffmpegEncoder ?? "libx264");
     const inputTarget = `${displayEnv}+${Math.max(0, cfg.x)},${Math.max(0, cfg.y)}`;
-    const gop = Math.max(30, cfg.fps * 2);
-    const bufKbps = Math.max(300, Math.round(cfg.bitrateKbps / 2));
+    const gop = Math.max(60, cfg.fps * 15);
+    const maxrateKbps = Math.round(cfg.bitrateKbps * 1.8);
+    const bufKbps = Math.max(600, cfg.bitrateKbps);
 
     const args: string[] = [
       "-hide_banner",
@@ -1098,39 +1241,50 @@ export class NativeCaptureController {
       inputTarget,
     ];
 
-    if (encoderKind === "h264_nvenc") {
+    if (encoderKind === "hevc_nvenc" || encoderKind === "h264_nvenc") {
       args.push(
         "-c:v",
-        "h264_nvenc",
+        encoderKind,
         "-preset",
-        "p1",
+        "p4",
         "-tune",
         "ull",
+        ...(encoderKind === "h264_nvenc" ? ["-profile:v", "high"] : ["-profile:v", "main"]),
         "-rc",
-        "cbr",
+        "vbr",
         "-b:v",
         `${cfg.bitrateKbps}k`,
         "-maxrate",
-        `${cfg.bitrateKbps}k`,
+        `${maxrateKbps}k`,
         "-bufsize",
         `${bufKbps}k`,
         "-g",
         String(gop),
         "-bf",
         "0",
+        "-colorspace",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
       );
-    } else if (encoderKind === "h264_vaapi") {
+    } else if (encoderKind === "hevc_vaapi" || encoderKind === "h264_vaapi") {
       args.push(
         "-vaapi_device",
         "/dev/dri/renderD128",
         "-vf",
         "format=nv12,hwupload",
         "-c:v",
-        "h264_vaapi",
+        encoderKind,
         "-rc_mode",
-        "CBR",
+        "VBR",
         "-b:v",
         `${cfg.bitrateKbps}k`,
+        "-maxrate",
+        `${maxrateKbps}k`,
+        "-bufsize",
+        `${bufKbps}k`,
         "-g",
         String(gop),
         "-bf",
@@ -1144,21 +1298,29 @@ export class NativeCaptureController {
         "ultrafast",
         "-tune",
         "zerolatency",
+        "-profile:v",
+        "high",
         "-pix_fmt",
         "yuv420p",
         "-b:v",
         `${cfg.bitrateKbps}k`,
         "-maxrate",
-        `${cfg.bitrateKbps}k`,
+        `${maxrateKbps}k`,
         "-bufsize",
         `${bufKbps}k`,
         "-g",
         String(gop),
         "-bf",
         "0",
+        "-colorspace",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
       );
     }
-    args.push("-f", "h264", "pipe:1");
+    args.push("-f", activeCodec === "hevc" ? "hevc" : "h264", "pipe:1");
 
     return new Promise<NativeCaptureReadyInfo>((resolve, reject) => {
       let settled = false;
@@ -1177,14 +1339,14 @@ export class NativeCaptureController {
         this.clearReadyTimer();
         this.isReady = true;
         const info: NativeCaptureReadyInfo = {
-          codec: "h264",
+          codec: activeCodec,
           encoder: probe.encoder || `FFmpeg ${encoderKind}`,
           width: cfg.width,
           height: cfg.height,
           fps: cfg.fps,
         };
         this.encoderName = info.encoder;
-        this.activeCodec = "h264";
+        this.activeCodec = activeCodec;
         opts.onReady?.(info);
         resolve(info);
       };
@@ -1208,7 +1370,8 @@ export class NativeCaptureController {
       this.child = proc;
       this.linuxFrameCounter = 0;
       this.linuxStartTimeNs = process.hrtime.bigint();
-      this.annexBSplitter = new H264AnnexBAccessUnitSplitter();
+      this.annexBSplitter =
+        activeCodec === "hevc" ? new HevcAnnexBAccessUnitSplitter() : new H264AnnexBAccessUnitSplitter();
 
       proc.stdout?.on("data", (chunk: Buffer | Uint8Array) => {
         if (this.stopping || this.child !== proc || !this.annexBSplitter) return;
@@ -1220,7 +1383,7 @@ export class NativeCaptureController {
           const elapsedUs = Number((process.hrtime.bigint() - this.linuxStartTimeNs) / 1000n) >>> 0;
           this.linuxFrameCounter = (this.linuxFrameCounter + 1) >>> 0;
           opts.onFrame({
-            codec: "h264",
+            codec: activeCodec,
             isKeyFrame: au.isKeyFrame,
             width: cfg.width,
             height: cfg.height,

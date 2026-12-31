@@ -30,10 +30,12 @@ export interface RemoteHostVideoFramePacket {
 }
 
 export interface RemoteHostVideoFeedback {
-  type: "frame_sent" | "bitrate" | "keyframe" | "transport_mode" | "fallback";
+  type: "frame_sent" | "bitrate" | "keyframe" | "transport_mode" | "network_stress" | "fallback";
   frameId?: number;
   bitrateKbps?: number;
   transportMode?: "p2p" | "turn";
+  stressed?: boolean;
+  rttInflationMs?: number;
   reason?: string;
 }
 

@@ -8,16 +8,10 @@ import {
   type RemoteDesktopInputMessage,
   type RemoteDesktopPermissions,
 } from "@memento/core";
-import { Hono, type Context } from "hono";
+import { Hono } from "hono";
 
 import { record as recordAudit } from "../audit";
-import {
-  currentUser,
-  currentUserMedia,
-  MAIN_JWT_QUERY_REJECTED_MSG,
-  userFromToken,
-  type UserRow,
-} from "../auth/current-user";
+import { currentUser, currentUserMedia, type UserRow } from "../auth/current-user";
 import { type Settings } from "../config";
 import { auditRequest, type AppEnv } from "../context";
 import type { Db } from "../db/client";
@@ -204,29 +198,6 @@ async function requestSessionDevice(
     if (resp.code !== "offline") return resp;
   }
   return lastResp;
-}
-
-/**
- * Authenticates SSE event stream requests via:
- * - Authorization: Bearer <jwt | stream_ticket | media_ticket> (fetch-stream)
- * - Cookie: memento_media_ticket=<ticket> / ?ticket=<ticket> / ?token=<ticket> (EventSource)
- * - ?token=<jwt> fallback for browser EventSource callers
- */
-async function authenticateSseUser(c: Context<AppEnv>): Promise<UserRow> {
-  try {
-    return await currentUserMedia(c);
-  } catch (err) {
-    const queryToken = (c.req.query("token") || c.req.query("access_token") || "").trim();
-    if (
-      queryToken &&
-      err instanceof HttpError &&
-      err.status === 401 &&
-      err.detail === MAIN_JWT_QUERY_REJECTED_MSG
-    ) {
-      return userFromToken(c, queryToken);
-    }
-    throw err;
-  }
 }
 
 export const remoteDesktopRoutes = new Hono<AppEnv>();
@@ -498,7 +469,7 @@ remoteDesktopRoutes.post("/sessions/:sessionId/ice", async (c) => {
 
 // e) GET /api/remote-desktop/sessions/:sessionId/events (SSE)
 remoteDesktopRoutes.get("/sessions/:sessionId/events", async (c) => {
-  const user = await authenticateSseUser(c);
+  const user = await currentUserMedia(c);
   const { settings } = c.var.deps;
   assertRemoteExec(settings);
 

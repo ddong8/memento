@@ -189,8 +189,8 @@ function dispatchSsePayload(rawJson: string, handlers: RemoteDesktopSseHandlers)
 
 /**
  * Subscribe to the signaling SSE stream for an active Remote Desktop session.
- * Carries JWT authentication in both Authorization header and `?token=` query param
- * for full proxy/server compatibility, and supports clean AbortController teardown.
+ * Authenticates with the Authorization header only: a login JWT in the URL would end up in
+ * proxy access logs. Supports clean AbortController teardown.
  */
 export function subscribeRemoteDesktopEvents(
   sessionId: string,
@@ -215,11 +215,7 @@ export function subscribeRemoteDesktopEvents(
     opts.signal.addEventListener("abort", onExternalAbort, { once: true });
   }
 
-  const buildUrl = (jwt: string | null) => {
-    const base = getApiBase().replace(/\/+$/, "");
-    const query = jwt ? `?token=${encodeURIComponent(jwt)}` : "";
-    return `${base}/api/remote-desktop/sessions/${encodeURIComponent(sessionId)}/events${query}`;
-  };
+  const url = `${getApiBase().replace(/\/+$/, "")}/api/remote-desktop/sessions/${encodeURIComponent(sessionId)}/events`;
 
   const openStream = async () => {
     try {
@@ -230,7 +226,7 @@ export function subscribeRemoteDesktopEvents(
           "Cache-Control": "no-cache",
         };
         if (tok) headers.Authorization = `Bearer ${tok}`;
-        return fetch(buildUrl(tok), {
+        return fetch(url, {
           method: "GET",
           headers,
           signal: controller.signal,

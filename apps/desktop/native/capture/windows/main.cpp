@@ -152,7 +152,7 @@ struct CaptureConfig {
         width = clampEven(static_cast<int>(width), 320, 3840);
         height = clampEven(static_cast<int>(height), 240, 2160);
         fps = static_cast<uint32_t>(std::max(15, std::min(60, static_cast<int>(fps))));
-        kbps = static_cast<uint32_t>(std::max(400, std::min(25000, static_cast<int>(kbps))));
+        kbps = static_cast<uint32_t>(std::max(400, std::min(35000, static_cast<int>(kbps))));
         if (displayId.empty()) displayId = "0";
     }
 };
@@ -830,7 +830,7 @@ public:
     }
 
     void updateBitrate(uint32_t kbps) {
-        config_.kbps = std::max(400u, std::min(25000u, kbps));
+        config_.kbps = std::max(400u, std::min(35000u, kbps));
         if (!codecApi_) return;
 
         VARIANT vMean = {};
@@ -840,8 +840,18 @@ public:
 
         VARIANT vMax = {};
         vMax.vt = VT_UI4;
-        vMax.ulVal = static_cast<ULONG>(config_.kbps * 1800u); // 1.8x peak ceiling for sharp scroll & IDR
+        vMax.ulVal = static_cast<ULONG>(config_.kbps * 2000u); // 2.0x peak ceiling for sharp scroll & IDR
         codecApi_->SetValue(&CODECAPI_AVEncCommonMaxBitRate, &vMax);
+
+        VARIANT vBuf = {};
+        vBuf.vt = VT_UI4;
+        vBuf.ulVal = static_cast<ULONG>(std::max<uint64_t>(256000ull, static_cast<uint64_t>(config_.kbps) * 500ull));
+        codecApi_->SetValue(&CODECAPI_AVEncCommonBufferSize, &vBuf);
+
+        VARIANT vMaxQp = {};
+        vMaxQp.vt = VT_UI4;
+        vMaxQp.ulVal = (config_.kbps >= 8000u) ? 28u : (config_.kbps >= 3000u ? 33u : 38u);
+        codecApi_->SetValue(&CODECAPI_AVEncVideoMaxQp, &vMaxQp);
     }
 
     void forceKeyframe() {
@@ -1069,7 +1079,7 @@ private:
             }
         }
 
-        // Mean & Max bitrate (peak 1.8x)
+        // Mean & Max bitrate (peak 2.0x) + VBV buffer & QP ceiling for crisp CJK/UI text
         VARIANT vMean = {};
         vMean.vt = VT_UI4;
         vMean.ulVal = kbps * 1000u;
@@ -1077,8 +1087,33 @@ private:
 
         VARIANT vMax = {};
         vMax.vt = VT_UI4;
-        vMax.ulVal = static_cast<ULONG>(kbps * 1800u);
+        vMax.ulVal = static_cast<ULONG>(kbps * 2000u);
         codecApi_->SetValue(&CODECAPI_AVEncCommonMaxBitRate, &vMax);
+
+        VARIANT vBuf = {};
+        vBuf.vt = VT_UI4;
+        vBuf.ulVal = static_cast<ULONG>(std::max<uint64_t>(256000ull, static_cast<uint64_t>(kbps) * 500ull));
+        codecApi_->SetValue(&CODECAPI_AVEncCommonBufferSize, &vBuf);
+
+        VARIANT vQual = {};
+        vQual.vt = VT_UI4;
+        vQual.ulVal = 85u;
+        codecApi_->SetValue(&CODECAPI_AVEncCommonQuality, &vQual);
+
+        VARIANT vQvs = {};
+        vQvs.vt = VT_UI4;
+        vQvs.ulVal = 65u;
+        codecApi_->SetValue(&CODECAPI_AVEncCommonQualityVsSpeed, &vQvs);
+
+        VARIANT vMinQp = {};
+        vMinQp.vt = VT_UI4;
+        vMinQp.ulVal = 12u;
+        codecApi_->SetValue(&CODECAPI_AVEncVideoMinQp, &vMinQp);
+
+        VARIANT vMaxQp = {};
+        vMaxQp.vt = VT_UI4;
+        vMaxQp.ulVal = (kbps >= 8000u) ? 28u : (kbps >= 3000u ? 33u : 38u);
+        codecApi_->SetValue(&CODECAPI_AVEncVideoMaxQp, &vMaxQp);
 
         // 30-second long GOP (on-demand IDR via forceKeyframe eliminates periodic keyframe stutter)
         VARIANT vGop = {};
@@ -1379,7 +1414,7 @@ public:
                 applyHotReconfigure(reconf);
                 forceKey = true;
             } else if (needBitrateUpdate) {
-                config_.kbps = std::max(400u, std::min(25000u, newKbps));
+                config_.kbps = std::max(400u, std::min(35000u, newKbps));
                 encoder_.updateBitrate(config_.kbps);
                 emitStatusEvent("reconfigured", encoder_.encoderName(), config_, resolvedDisplayId_);
             }
@@ -1396,10 +1431,10 @@ public:
                 forceKey = true;
             }
 
-            // 3) Frame pacing & Desktop Duplication AcquireNextFrame(16)
+            // 3) Low-latency frame pacing & Desktop Duplication AcquireNextFrame(8)
             DXGI_OUTDUPL_FRAME_INFO frameInfo = {};
             ComPtr<IDXGIResource> desktopRes;
-            HRESULT hrAcq = duplication_->AcquireNextFrame(16, &frameInfo, desktopRes.GetAddressOf());
+            HRESULT hrAcq = duplication_->AcquireNextFrame(8, &frameInfo, desktopRes.GetAddressOf());
 
             bool gotNewDesktopFrame = false;
             bool gotCursorUpdate = false;
@@ -1408,15 +1443,18 @@ public:
                 std::this_thread::sleep_for(std::chrono::milliseconds(80));
                 continue;
             } else if (hrAcq == DXGI_ERROR_WAIT_TIMEOUT) {
-                // Static screen: emit ONE post-motion refinement frame after 250ms idle so text snaps sharp,
-                // then stay 100% idle until screen changes or a keyframe is explicitly requested.
+                // Static screen: emit ONE crisp post-motion refinement frame after 200ms idle so text snaps sharp
+                // (force clean intra refresh on high-bitrate P2P links), then stay 100% idle until screen changes.
                 bool triggerStaticRefine = false;
                 if (!forceKey && hasCachedDesktopFrame_ && needsStaticRefine_) {
                     auto nowIdle = std::chrono::steady_clock::now();
                     auto idleMs = std::chrono::duration_cast<std::chrono::milliseconds>(nowIdle - lastDesktopUpdateTime_).count();
-                    if (idleMs >= 250) {
+                    if (idleMs >= 200) {
                         triggerStaticRefine = true;
                         needsStaticRefine_ = false;
+                        if (config_.kbps >= 6000u) {
+                            forceKey = true;
+                        }
                     }
                 }
                 if (!forceKey && !triggerStaticRefine) {
@@ -1509,12 +1547,14 @@ public:
                 }
             }
 
-            // Enforce target FPS ceiling (do not encode faster than requested fps unless forced keyframe)
+            // Enforce target FPS ceiling with 4ms VSync jitter tolerance at 60fps so 60Hz DWM frames
+            // never get randomly dropped down to ~50fps while still capping 120Hz/144Hz monitors cleanly.
             auto now = std::chrono::steady_clock::now();
             const int64_t minFrameIntervalUs = 1000000ll / static_cast<int64_t>(config_.fps);
+            const int64_t jitterMarginUs = (config_.fps >= 60u) ? 4000ll : 1500ll;
             if (!forceKey && hasEncodedAtLeastOne_) {
                 auto elapsedUs = std::chrono::duration_cast<std::chrono::microseconds>(now - lastEncodeTime_).count();
-                if (elapsedUs < minFrameIntervalUs - 1500) {
+                if (elapsedUs < minFrameIntervalUs - jitterMarginUs) {
                     continue;
                 }
             }
@@ -1988,9 +2028,14 @@ private:
             contentDesc.OutputFrameRate = {config_.fps, 1};
             contentDesc.OutputWidth = config_.width;
             contentDesc.OutputHeight = config_.height;
-            contentDesc.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
+            contentDesc.Usage = D3D11_VIDEO_USAGE_OPTIMAL_QUALITY;
 
-            if (SUCCEEDED(videoDevice_->CreateVideoProcessorEnumerator(&contentDesc, videoEnum_.GetAddressOf())) &&
+            HRESULT hrEnum = videoDevice_->CreateVideoProcessorEnumerator(&contentDesc, videoEnum_.GetAddressOf());
+            if (FAILED(hrEnum)) {
+                contentDesc.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
+                hrEnum = videoDevice_->CreateVideoProcessorEnumerator(&contentDesc, videoEnum_.GetAddressOf());
+            }
+            if (SUCCEEDED(hrEnum) &&
                 SUCCEEDED(videoDevice_->CreateVideoProcessor(videoEnum_.Get(), 0, videoProcessor_.GetAddressOf()))) {
                 videoContext_->VideoProcessorSetStreamAutoProcessingMode(videoProcessor_.Get(), 0, FALSE);
 
@@ -2689,7 +2734,7 @@ void stdinControlLoop(ControlState* control) {
             int kbps = 0;
             if (extractJsonInt(line, "kbps", kbps) || extractJsonInt(line, "bitrate", kbps)) {
                 std::lock_guard<std::mutex> lk(control->mutex);
-                control->targetKbps = static_cast<uint32_t>(std::max(400, std::min(25000, kbps)));
+                control->targetKbps = static_cast<uint32_t>(std::max(400, std::min(35000, kbps)));
                 control->bitrateDirty = true;
             }
         } else if (cmd == "reconfigure") {

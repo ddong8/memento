@@ -56,7 +56,7 @@ private struct CaptureConfig: Sendable, Equatable {
         width = CaptureConfig.clampEven(width, min: 320, max: 3840)
         height = CaptureConfig.clampEven(height, min: 240, max: 2160)
         fps = max(15, min(60, fps))
-        kbps = max(400, min(25000, kbps))
+        kbps = max(400, min(35000, kbps))
         if displayId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             displayId = "primary"
         }
@@ -453,7 +453,7 @@ private final class VTEncoder: @unchecked Sendable {
     }
 
     func updateBitrate(kbps newKbps: Int) {
-        let clamped = max(400, min(25000, newKbps))
+        let clamped = max(400, min(35000, newKbps))
         lock.lock()
         defer { lock.unlock() }
         self.kbps = clamped
@@ -639,7 +639,7 @@ private final class VTEncoder: @unchecked Sendable {
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: fps * 30))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: 30.0))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanFalse)
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxAllowedFrameQP, value: NSNumber(value: 36))
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxAllowedFrameQP, value: NSNumber(value: kbps >= 8000 ? 28 : 34))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ColorPrimaries, value: kCVImageBufferColorPrimaries_ITU_R_709_2)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_TransferFunction, value: kCVImageBufferTransferFunction_ITU_R_709_2)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_YCbCrMatrix, value: kCVImageBufferYCbCrMatrix_ITU_R_709_2)
@@ -659,10 +659,12 @@ private final class VTEncoder: @unchecked Sendable {
     }
 
     private func applyBitrateProperties(session: VTCompressionSession, kbps: Int) {
-        let bitsPerSec = kbps * 1000
+        let clampedKbps = max(400, min(35_000, kbps))
+        let bitsPerSec = clampedKbps * 1000
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bitsPerSec))
-        // Peak 1.8x ceiling (bytes per second, 1.0 second window) so keyframes & fast scrolling stay sharp
-        let peakBytesPerSec = max(100_000, Int(Double(bitsPerSec) * 1.8 / 8.0))
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxAllowedFrameQP, value: NSNumber(value: clampedKbps >= 8000 ? 28 : 34))
+        // Peak 2.0x ceiling (bytes per second, 1.0 second window) so keyframes & fast scrolling stay sharp
+        let peakBytesPerSec = max(100_000, Int(Double(bitsPerSec) * 2.0 / 8.0))
         let limits: [NSNumber] = [NSNumber(value: peakBytesPerSec), NSNumber(value: 1.0)]
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits, value: limits as CFArray)
     }
@@ -793,7 +795,7 @@ private actor CaptureController {
 
     func handleBitrate(kbps: Int, alreadyApplied: Bool = false) {
         guard !stopped else { return }
-        let clamped = max(400, min(25000, kbps))
+        let clamped = max(400, min(35000, kbps))
         config.kbps = clamped
         if !alreadyApplied {
             encoder.updateBitrate(kbps: clamped)

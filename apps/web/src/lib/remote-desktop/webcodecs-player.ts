@@ -87,7 +87,7 @@ void main() {
   vec3 mn = min(min(min(b, d), min(f, h)), e);
   vec3 mx = max(max(max(b, d), max(f, h)), e);
   vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(0.0001)), 0.0, 1.0));
-  float peak = -mix(0.125, 0.2, clamp(u_sharpness, 0.0, 1.0));
+  float peak = -mix(0.14, 0.22, clamp(u_sharpness, 0.0, 1.0));
   vec3 w = amp * peak;
   vec3 sharpened = clamp((e + (b + d + f + h) * w) / (1.0 + 4.0 * w), 0.0, 1.0);
   outColor = vec4(sharpened, 1.0);
@@ -1248,9 +1248,9 @@ export class WebCodecsVideoPipeline {
       const displayPhysW = cssW * dpr;
       const displayPhysH = cssH * dpr;
       const isScaled = Math.abs(displayPhysW - videoWidth) > 24 || Math.abs(displayPhysH - videoHeight) > 24;
-      return isScaled ? 0.45 : 0.25;
+      return isScaled ? 0.55 : 0.35;
     }
-    return 0.35;
+    return 0.45;
   }
 
   private scheduleRender(): void {

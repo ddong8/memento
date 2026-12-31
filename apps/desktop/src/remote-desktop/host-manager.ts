@@ -95,9 +95,11 @@ const NATIVE_MAX_INFLIGHT_IPC_FRAMES = 6;
 const TURN_AUTO_MIN_BITRATE_KBPS = 600;
 const TURN_AUTO_MAX_BITRATE_KBPS = 2500;
 const TURN_AUTO_INITIAL_BITRATE_KBPS = 2000;
-const P2P_AUTO_MIN_BITRATE_KBPS = 2500;
-const P2P_AUTO_MAX_BITRATE_KBPS = 22_000;
-const P2P_AUTO_INITIAL_BITRATE_KBPS = 8000;
+const P2P_AUTO_MIN_BITRATE_KBPS = 4000;
+const P2P_AUTO_MAX_BITRATE_KBPS = 32_000;
+const P2P_AUTO_INITIAL_BITRATE_KBPS = 14_000;
+const P2P_NATIVE_AUTO_MAX_WIDTH = 3840;
+const P2P_NATIVE_AUTO_MAX_HEIGHT = 2160;
 const TURN_TARGET_MAX_WIDTH = 1920;
 const TURN_TARGET_MAX_HEIGHT = 1080;
 
@@ -2824,15 +2826,23 @@ export class RemoteDesktopHostManager {
   } {
     const preset = REMOTE_DESKTOP_QUALITY_PRESETS[session.quality];
     const isTurn = session.transportMode === "turn";
+    const presetNativeMaxW =
+      !isTurn && session.quality === "auto"
+        ? Math.max(preset.maxWidth, P2P_NATIVE_AUTO_MAX_WIDTH)
+        : preset.maxWidth;
+    const presetNativeMaxH =
+      !isTurn && session.quality === "auto"
+        ? Math.max(preset.maxHeight, P2P_NATIVE_AUTO_MAX_HEIGHT)
+        : preset.maxHeight;
     const maxWidthCap = Math.min(
-      preset.maxWidth,
-      session.nativeViewerMaxWidth ?? preset.maxWidth,
-      isTurn ? TURN_TARGET_MAX_WIDTH : preset.maxWidth,
+      presetNativeMaxW,
+      session.nativeViewerMaxWidth ?? presetNativeMaxW,
+      isTurn ? TURN_TARGET_MAX_WIDTH : presetNativeMaxW,
     );
     const maxHeightCap = Math.min(
-      preset.maxHeight,
-      session.nativeViewerMaxHeight ?? preset.maxHeight,
-      isTurn ? TURN_TARGET_MAX_HEIGHT : preset.maxHeight,
+      presetNativeMaxH,
+      session.nativeViewerMaxHeight ?? presetNativeMaxH,
+      isTurn ? TURN_TARGET_MAX_HEIGHT : presetNativeMaxH,
     );
 
     const display = session.activeDisplay;
@@ -3174,7 +3184,7 @@ export class RemoteDesktopHostManager {
       msg.decodeMs < 12 &&
       now - session.nativeLastBitrateAdjustAt >= 1500
     ) {
-      const step = session.transportMode === "turn" ? 200 : 2000;
+      const step = session.transportMode === "turn" ? 200 : 4000;
       nextBitrate = Math.min(bounds.maxBitrateKbps, nextBitrate + step);
     }
 
@@ -3185,9 +3195,16 @@ export class RemoteDesktopHostManager {
       session.nativeCapture.setBitrate(nextBitrate);
     }
 
-    // Dynamic FPS adaptation under sustained decoder/WAN stress (60fps -> 30fps doubles bits per frame!)
+    // Dynamic FPS adaptation under sustained decoder/WAN stress (60fps -> 30fps doubles bits per frame!).
+    // On P2P LAN/direct links, require heavier sustained decoder backlog so normal 4K scrolling stays locked at 60fps.
     if (session.quality === "auto" && session.nativeCustomMaxFps === null) {
-      if ((msg.queueSize >= 4 || msg.decodeMs > 28) && !session.nativeFpsStressActive && now - session.nativeLastFpsAdjustAt >= 4000) {
+      const stressQueueLimit = session.transportMode === "turn" ? 4 : 6;
+      const stressDecodeLimitMs = session.transportMode === "turn" ? 28 : 35;
+      if (
+        (msg.queueSize >= stressQueueLimit || msg.decodeMs > stressDecodeLimitMs) &&
+        !session.nativeFpsStressActive &&
+        now - session.nativeLastFpsAdjustAt >= 4000
+      ) {
         session.nativeFpsStressActive = true;
         session.nativeLastFpsAdjustAt = now;
         this.reconfigureNativeCapture(session);
@@ -3314,8 +3331,11 @@ export class RemoteDesktopHostManager {
       if (!session.nativeVideoActive || !session.nativeCapture) return;
       if (session.quality !== "auto" || session.nativeCustomMaxFps !== null) return;
       const stressed = rec.stressed === true;
+      const rttInflationMs = readOptionalFiniteNumber(rec.rttInflationMs) ?? 0;
       const now = Date.now();
-      if (stressed && !session.nativeFpsStressActive && now - session.nativeLastFpsAdjustAt >= 4000) {
+      // On P2P links, never halve 60fps -> 30fps for momentary IDR buffer bursts; only adapt under real RTT congestion.
+      const allowFpsStepDown = session.transportMode === "turn" || rttInflationMs >= 80;
+      if (stressed && allowFpsStepDown && !session.nativeFpsStressActive && now - session.nativeLastFpsAdjustAt >= 4000) {
         session.nativeFpsStressActive = true;
         session.nativeLastFpsAdjustAt = now;
         this.reconfigureNativeCapture(session);

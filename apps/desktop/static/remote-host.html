@@ -26,14 +26,15 @@
   const VIDEO_CODEC_H264 = 1;
   const VIDEO_CODEC_HEVC = 2;
 
-  const P2P_VIDEO_BUFFER_SOFT_BYTES = 512 * 1024;
-  const P2P_VIDEO_BUFFER_HARD_BYTES = 1536 * 1024;
-  const P2P_VIDEO_BUFFER_RESUME_BYTES = 128 * 1024;
+  const P2P_VIDEO_BUFFER_SOFT_BYTES = 1536 * 1024;
+  const P2P_VIDEO_BUFFER_HARD_BYTES = 3584 * 1024;
+  const P2P_VIDEO_BUFFER_RESUME_BYTES = 384 * 1024;
   const TURN_VIDEO_BUFFER_SOFT_BYTES = 256 * 1024;
   const TURN_VIDEO_BUFFER_HARD_BYTES = 640 * 1024;
   const TURN_VIDEO_BUFFER_RESUME_BYTES = 96 * 1024;
   const NATIVE_MIN_BITRATE_KBPS = 600;
   const NATIVE_SOFT_THROTTLE_COOLDOWN_MS = 400;
+  const P2P_NATIVE_MAX_BITRATE_KBPS = 32000;
 
   const STATS_INTERVAL_MS = 2000;
   const DISCONNECT_GRACE_MS = 30000;
@@ -62,10 +63,17 @@
             resume: P2P_VIDEO_BUFFER_RESUME_BYTES,
           };
     if (stressed) {
+      if (transportMode === "turn") {
+        return {
+          soft: Math.min(base.soft, 192 * 1024),
+          hard: Math.min(base.hard, 384 * 1024),
+          resume: Math.min(base.resume, 64 * 1024),
+        };
+      }
       return {
-        soft: Math.min(base.soft, 192 * 1024),
-        hard: Math.min(base.hard, 384 * 1024),
-        resume: Math.min(base.resume, 64 * 1024),
+        soft: Math.min(base.soft, 768 * 1024),
+        hard: Math.min(base.hard, 1536 * 1024),
+        resume: Math.min(base.resume, 256 * 1024),
       };
     }
     return base;
@@ -1408,8 +1416,9 @@
           }
 
           const nativeLimits = resolveVideoBufferLimits(session.transportMode, session.nativeNetworkStressed);
+          const rttStressThresholdMs = session.transportMode === "turn" ? 45 : 70;
           const stressedNow =
-            rttInflationMs >= 45 ||
+            rttInflationMs >= rttStressThresholdMs ||
             buffered >= nativeLimits.soft ||
             (session.nativeLastHardDropAt > 0 && now - session.nativeLastHardDropAt < 4000);
           if (stressedNow) {
@@ -1442,8 +1451,9 @@
             rttInflationMs < 30
           ) {
             const currentNativeKbps = session.nativeBitrateKbps || autoRange.initial;
-            const nativeRampStep = session.transportMode === "p2p" ? 3500 : autoRange.rampStep;
-            const targetKbps = Math.min(autoRange.max, currentNativeKbps + nativeRampStep);
+            const nativeRampStep = session.transportMode === "p2p" ? 4000 : autoRange.rampStep;
+            const nativeMaxKbps = session.transportMode === "p2p" ? P2P_NATIVE_MAX_BITRATE_KBPS : autoRange.max;
+            const targetKbps = Math.min(nativeMaxKbps, currentNativeKbps + nativeRampStep);
             if (targetKbps !== currentNativeKbps) {
               session.nativeBitrateKbps = targetKbps;
               sendVideoFeedback(session, { type: "bitrate", bitrateKbps: targetKbps });

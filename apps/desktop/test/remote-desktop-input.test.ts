@@ -43,6 +43,7 @@ import {
   projectPlatformCoords,
   RemoteDesktopInputInjector,
   resolveMacOsNativeInputBinary,
+  resolveWindowsNativeInputBinary,
   WINDOWS_INPUT_BOOTSTRAP_PS,
   WINDOWS_INPUT_PS_SCRIPT,
   WINDOWS_INPUT_SCRIPT_ENV_VAR,
@@ -532,6 +533,7 @@ describe("RemoteDesktopInputInjector", () => {
     };
     const injector = new RemoteDesktopInputInjector({
       platform: "win32",
+      winNativeInputBinary: null,
       getDisplay: () => winDisplay,
       spawnFn: fake.spawnFn,
     });
@@ -602,10 +604,12 @@ describe("RemoteDesktopInputInjector", () => {
       const shapes: string[] = [];
       const injector = new RemoteDesktopInputInjector({
         platform: "win32",
+        winNativeInputBinary: null,
         readyTimeoutMs: 20_000,
         onCursorShape: (shape) => shapes.push(shape),
       });
       try {
+        expect(injector.getActiveWindowsBackend()).toBe("powershell");
         const ready = await injector.warmup();
         expect(ready).toBe(true);
         expect(injector.requestCursorShape()).toBe(true);
@@ -620,6 +624,101 @@ describe("RemoteDesktopInputInjector", () => {
       }
     },
     25_000,
+  );
+
+  it("prefers compiled Windows native C++ memento-input.exe over PowerShell when available and resolves priority cleanly", async () => {
+    const envBin = join("C:\\custom", "memento-input.exe");
+    const pkgBin = join("C:\\Program Files\\Memento\\resources", "native", "memento-input.exe");
+    const devBin = join("C:\\repo\\apps\\desktop", "dist-native", "memento-input.exe");
+    const existing = new Set<string>([envBin, pkgBin, devBin]);
+    const existsSync = (p: string) => existing.has(p);
+
+    expect(
+      resolveWindowsNativeInputBinary({
+        platform: "darwin",
+        env: { MEMENTO_NATIVE_INPUT_BIN: envBin },
+        existsSync,
+      }),
+    ).toBeNull();
+    expect(
+      resolveWindowsNativeInputBinary({
+        platform: "win32",
+        env: { MEMENTO_NATIVE_INPUT_BIN: envBin },
+        resourcesPath: "C:\\Program Files\\Memento\\resources",
+        appRoot: "C:\\repo\\apps\\desktop",
+        existsSync,
+      }),
+    ).toBe(envBin);
+    expect(
+      resolveWindowsNativeInputBinary({
+        platform: "win32",
+        env: {},
+        resourcesPath: "C:\\Program Files\\Memento\\resources",
+        appRoot: "C:\\repo\\apps\\desktop",
+        existsSync,
+      }),
+    ).toBe(pkgBin);
+    expect(
+      resolveWindowsNativeInputBinary({
+        platform: "win32",
+        env: {},
+        resourcesPath: "C:\\missing",
+        appRoot: "C:\\repo\\apps\\desktop",
+        existsSync,
+      }),
+    ).toBe(devBin);
+
+    const fake = createFakeSpawn();
+    const nativeInj = new RemoteDesktopInputInjector({
+      platform: "win32",
+      winNativeInputBinary: pkgBin,
+      getDisplay: () => ({ ...display, scaleFactor: 1.5 }),
+      spawnFn: fake.spawnFn,
+    });
+    expect(nativeInj.getActiveWindowsBackend()).toBe("cpp-native");
+    await nativeInj.handleInput({ type: "mouse_move", x: 0.5, y: 0.5 });
+    await nativeInj.handleInput({ type: "key_down", code: "KeyA" });
+    expect(fake.spawned[0]!.cmd).toBe(pkgBin);
+    expect(fake.spawned[0]!.args).toEqual([]);
+    expect(fake.spawned[0]!.opts?.windowsHide).toBe(true);
+    expect(fake.spawned[0]!.proc.lines.map((l) => JSON.parse(l) as Record<string, unknown>)).toEqual([
+      { t: "move", x: 750, y: 375 },
+      { t: "keydown", k: 0x41 },
+    ]);
+    nativeInj.dispose();
+  });
+
+  it.skipIf(process.platform !== "win32")(
+    "real compiled Windows C++ memento-input.exe (when built) responds READY + CURSOR:<shape> in <2s and exits cleanly",
+    async () => {
+      const nativeBin = resolveWindowsNativeInputBinary({ platform: "win32" });
+      if (!nativeBin) return;
+
+      const shapes: string[] = [];
+      const injector = new RemoteDesktopInputInjector({
+        platform: "win32",
+        winNativeInputBinary: nativeBin,
+        readyTimeoutMs: 3_000,
+        onCursorShape: (shape) => shapes.push(shape),
+      });
+      try {
+        expect(injector.getActiveWindowsBackend()).toBe("cpp-native");
+        const startedAt = Date.now();
+        const ready = await injector.warmup();
+        expect(ready).toBe(true);
+        expect(Date.now() - startedAt).toBeLessThan(2_000);
+        expect(injector.requestCursorShape()).toBe(true);
+        await vi.waitFor(
+          () => {
+            expect(shapes.length).toBeGreaterThanOrEqual(1);
+          },
+          { timeout: 2_000 },
+        );
+      } finally {
+        injector.dispose();
+      }
+    },
+    10_000,
   );
 
   it("supports persistent Linux xdotool stdin worker and ydotool fallback", async () => {

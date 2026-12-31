@@ -19,6 +19,7 @@
   const VIDEO_MAGIC = 0x4d525631; // "MRV1"
   const VIDEO_HEADER_BYTES = 24;
   const VIDEO_CHUNK_PAYLOAD_BYTES = 16000;
+  const VIDEO_CHUNK_MAX_PAYLOAD_BYTES = 60000;
   const VIDEO_MAX_FRAME_BYTES = 4 * 1024 * 1024;
   const VIDEO_FLAG_KEYFRAME = 0x01;
   const VIDEO_FLAG_END_OF_FRAME = 0x02;
@@ -772,7 +773,21 @@
     return null;
   }
 
-  function encodeMrv1Chunks(frame) {
+  function resolveVideoChunkPayloadBytes(session) {
+    try {
+      const maxMsg = Number(session && session.pc && session.pc.sctp && session.pc.sctp.maxMessageSize);
+      if (Number.isFinite(maxMsg) && maxMsg > 0) {
+        if (maxMsg >= 65536) return VIDEO_CHUNK_MAX_PAYLOAD_BYTES;
+        const usable = Math.floor(maxMsg - VIDEO_HEADER_BYTES - 1024);
+        if (usable > VIDEO_CHUNK_PAYLOAD_BYTES) {
+          return Math.min(VIDEO_CHUNK_MAX_PAYLOAD_BYTES, usable);
+        }
+      }
+    } catch (_) {}
+    return VIDEO_CHUNK_PAYLOAD_BYTES;
+  }
+
+  function encodeMrv1Chunks(frame, maxChunkPayloadBytes) {
     const rawPayload = frame && frame.payload;
     let payload;
     if (rawPayload instanceof Uint8Array) {
@@ -787,7 +802,11 @@
     if (payload.byteLength === 0 || payload.byteLength > VIDEO_MAX_FRAME_BYTES) {
       return [];
     }
-    const chunkCount = Math.ceil(payload.byteLength / VIDEO_CHUNK_PAYLOAD_BYTES);
+    const chunkPayloadBytes = Math.max(
+      1024,
+      Math.min(VIDEO_CHUNK_MAX_PAYLOAD_BYTES, Math.floor(Number(maxChunkPayloadBytes) || VIDEO_CHUNK_PAYLOAD_BYTES)),
+    );
+    const chunkCount = Math.ceil(payload.byteLength / chunkPayloadBytes);
     if (chunkCount > 65535) return [];
 
     const codecId = frame.codec === "hevc" ? VIDEO_CODEC_HEVC : VIDEO_CODEC_H264;
@@ -797,26 +816,30 @@
     const timestampUs = (Number(frame.timestampUs) || 0) >>> 0;
     const baseFlags = (frame.isKeyFrame ? VIDEO_FLAG_KEYFRAME : 0) | VIDEO_FLAG_ANNEXB;
 
+    // Single contiguous per-frame slab allocation -> zero per-chunk heap churn & non-overlapping views
+    const slab = new Uint8Array(chunkCount * VIDEO_HEADER_BYTES + payload.byteLength);
+    const slabView = new DataView(slab.buffer, slab.byteOffset, slab.byteLength);
     const chunks = new Array(chunkCount);
+    let slabOffset = 0;
     for (let i = 0; i < chunkCount; i++) {
-      const start = i * VIDEO_CHUNK_PAYLOAD_BYTES;
-      const end = Math.min(payload.byteLength, start + VIDEO_CHUNK_PAYLOAD_BYTES);
+      const start = i * chunkPayloadBytes;
+      const end = Math.min(payload.byteLength, start + chunkPayloadBytes);
       const len = end - start;
-      const packet = new Uint8Array(VIDEO_HEADER_BYTES + len);
-      const view = new DataView(packet.buffer, packet.byteOffset, VIDEO_HEADER_BYTES);
+      const packetLen = VIDEO_HEADER_BYTES + len;
       const flags = baseFlags | (i === chunkCount - 1 ? VIDEO_FLAG_END_OF_FRAME : 0);
-      view.setUint32(0, VIDEO_MAGIC, false);
-      view.setUint8(4, flags);
-      view.setUint8(5, codecId);
-      view.setUint16(6, i, false);
-      view.setUint16(8, chunkCount, false);
-      view.setUint16(10, width, false);
-      view.setUint16(12, height, false);
-      view.setUint32(14, frameId, false);
-      view.setUint32(18, timestampUs, false);
-      view.setUint16(22, len, false);
-      packet.set(payload.subarray(start, end), VIDEO_HEADER_BYTES);
-      chunks[i] = packet;
+      slabView.setUint32(slabOffset, VIDEO_MAGIC, false);
+      slabView.setUint8(slabOffset + 4, flags);
+      slabView.setUint8(slabOffset + 5, codecId);
+      slabView.setUint16(slabOffset + 6, i, false);
+      slabView.setUint16(slabOffset + 8, chunkCount, false);
+      slabView.setUint16(slabOffset + 10, width, false);
+      slabView.setUint16(slabOffset + 12, height, false);
+      slabView.setUint32(slabOffset + 14, frameId, false);
+      slabView.setUint32(slabOffset + 18, timestampUs, false);
+      slabView.setUint16(slabOffset + 22, len, false);
+      slab.set(payload.subarray(start, end), slabOffset + VIDEO_HEADER_BYTES);
+      chunks[i] = slab.subarray(slabOffset, slabOffset + packetLen);
+      slabOffset += packetLen;
     }
     return chunks;
   }
@@ -916,7 +939,7 @@
       }
     }
 
-    const chunks = encodeMrv1Chunks(frame);
+    const chunks = encodeMrv1Chunks(frame, resolveVideoChunkPayloadBytes(session));
     if (chunks.length > 0) {
       let bytesOut = 0;
       try {

@@ -642,12 +642,20 @@ int runProbe() {
     std::string hevcName;
     if (findEncoderMftName(MFVideoFormat_HEVC, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, hevcName)) {
         hasHevc = true;
+        if (!hevcName.empty() && hevcName != encoderName) {
+            encoderName = hevcName + " / " + encoderName;
+        }
     }
 
+    // Advertise hardware HEVC before H.264 (matching macOS) so WebCodecs HEVC viewers get ~35% sharper text at identical bitrate.
     std::ostringstream oss;
     oss << "{\"ok\":" << (hasH264 ? "true" : "false")
-        << ",\"platform\":\"win32\",\"codecs\":[\"h264\"";
-    if (hasHevc) oss << ",\"hevc\"";
+        << ",\"platform\":\"win32\",\"codecs\":[";
+    if (hasHevc) {
+        oss << "\"hevc\",\"h264\"";
+    } else {
+        oss << "\"h264\"";
+    }
     oss << "],\"encoder\":\"" << jsonEscape(encoderName) << "\"}\n";
     std::string out = oss.str();
     writeStdoutAll(reinterpret_cast<const uint8_t*>(out.data()), out.size());

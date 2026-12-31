@@ -528,4 +528,52 @@ describe("RemoteDesktopViewer back-to-origin, background PiP, device switcher & 
     });
     expect(stage.style.cursor).toBe("none");
   });
+
+  it("toggles non-intrusive Live Performance Diagnostics HUD when clicking telemetry badge", async () => {
+    await act(async () => {
+      root.render(
+        <RemoteDesktopViewer
+          deviceId="mac-1"
+          initialDeviceName="MacBook Pro"
+          initialTouchMode={false}
+          clientFactory={(opts) => makeFakeClient(opts)}
+        />,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Hidden by default
+    expect(container.querySelector('[data-testid="rd-perf-hud"]')).toBeNull();
+
+    const badge = container.querySelector('[data-testid="rd-telemetry-badge"]') as HTMLButtonElement | null;
+    expect(badge).not.toBeNull();
+    expect(badge?.tagName).toBe("BUTTON");
+    expect(badge?.getAttribute("aria-pressed")).toBe("false");
+
+    // Click badge -> opens diagnostics HUD showing live encoder, resolution/FPS, bitrate, RTT, encodeMs, healthy status
+    await act(async () => {
+      badge?.click();
+    });
+    expect(badge?.getAttribute("aria-pressed")).toBe("true");
+    const hud = container.querySelector('[data-testid="rd-perf-hud"]') as HTMLElement | null;
+    expect(hud).not.toBeNull();
+    expect(hud?.textContent).toContain("实时性能诊断");
+    expect(hud?.textContent).toContain("VideoToolbox HEVC HW");
+    expect(hud?.textContent).toContain("1920×1080");
+    expect(hud?.textContent).toContain("60fps");
+    expect(hud?.textContent).toContain("9ms");
+    expect(hud?.textContent).toContain("2.1ms");
+    expect(hud?.textContent).toContain("正常");
+
+    // Close button hides HUD cleanly
+    const closeBtn = container.querySelector('[data-testid="rd-perf-hud-close"]') as HTMLButtonElement | null;
+    expect(closeBtn).not.toBeNull();
+    await act(async () => {
+      closeBtn?.click();
+    });
+    expect(container.querySelector('[data-testid="rd-perf-hud"]')).toBeNull();
+    expect(badge?.getAttribute("aria-pressed")).toBe("false");
+  });
 });

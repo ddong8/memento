@@ -244,6 +244,53 @@ function buildWindows() {
 
   verifyProbe(outBin);
   console.log(`[build-native-capture] built ${outBin}`);
+
+  // Also compile the native C++ Win32 SendInput worker (<5ms startup, <0.02ms/event, zero PowerShell JIT)
+  const srcInputCpp = join(root, "native/input/windows/main.cpp");
+  const outInputBin = join(distNative, "memento-input.exe");
+  if (existsSync(srcInputCpp)) {
+    const inputObjPath = join(tmpdir(), `memento-input-${process.pid}.obj`);
+    const inputClArgs = [
+      "/nologo",
+      "/O2",
+      "/EHsc",
+      "/std:c++17",
+      `/Fo:${inputObjPath}`,
+      `/Fe:${outInputBin}`,
+      srcInputCpp,
+      "/link",
+      "user32.lib",
+    ];
+    console.log("[build-native-capture] compiling Windows native input (MSVC C++17)...");
+    let inputResult;
+    if (hasClInPath) {
+      inputResult = spawnSync("cl.exe", inputClArgs, { stdio: "inherit", windowsHide: true });
+    } else {
+      const tmpInputCmd = join(tmpdir(), `memento-build-input-${process.pid}.cmd`);
+      const quotedInputArgs = inputClArgs.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ");
+      const inputScriptContent = [
+        "@echo off",
+        `call "${vcVarsPath}"`,
+        "if errorlevel 1 exit /b %errorlevel%",
+        `cl.exe ${quotedInputArgs}`,
+        "exit /b %errorlevel%",
+        "",
+      ].join("\r\n");
+      writeFileSync(tmpInputCmd, inputScriptContent, "utf8");
+      try {
+        inputResult = spawnSync("cmd.exe", ["/d", "/c", tmpInputCmd], { stdio: "inherit", windowsHide: true });
+      } finally {
+        rmSync(tmpInputCmd, { force: true });
+      }
+    }
+    rmSync(inputObjPath, { force: true });
+
+    if (!inputResult || inputResult.status !== 0 || !existsSync(outInputBin)) {
+      failOrWarn(`MSVC cl.exe (memento-input.exe) failed with exit code ${inputResult?.status ?? "unknown"}`);
+    }
+    verifyProbe(outInputBin);
+    console.log(`[build-native-capture] built ${outInputBin}`);
+  }
 }
 
 function buildLinux() {

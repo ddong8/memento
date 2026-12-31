@@ -1170,6 +1170,7 @@ describe("RemoteDesktopHostManager", () => {
       signalingState = "stable";
       connectionState = "connected";
       iceConnectionState = "connected";
+      sctp: { maxMessageSize: number } | undefined = undefined;
       ondatachannel: ((ev: { channel: Record<string, unknown> }) => void) | null = null;
       onconnectionstatechange: (() => void) | null = null;
       oniceconnectionstatechange: (() => void) | null = null;
@@ -1381,6 +1382,7 @@ describe("RemoteDesktopHostManager", () => {
       signalingState = "stable";
       connectionState = "connected";
       iceConnectionState = "connected";
+      sctp: { maxMessageSize: number } | undefined = undefined;
       ondatachannel: ((ev: { channel: Record<string, unknown> }) => void) | null = null;
       onconnectionstatechange: (() => void) | null = null;
       oniceconnectionstatechange: (() => void) | null = null;
@@ -2200,6 +2202,7 @@ describe("RemoteDesktopHostManager", () => {
       signalingState = "stable";
       connectionState = "connected";
       iceConnectionState = "connected";
+      sctp: { maxMessageSize: number } | undefined = undefined;
       ondatachannel: ((ev: { channel: Record<string, unknown> }) => void) | null = null;
       onconnectionstatechange: (() => void) | null = null;
       oniceconnectionstatechange: (() => void) | null = null;
@@ -2463,6 +2466,7 @@ describe("RemoteDesktopHostManager", () => {
       signalingState = "stable";
       connectionState = "connected";
       iceConnectionState = "connected";
+      sctp: { maxMessageSize: number } | undefined = undefined;
       ondatachannel: ((ev: { channel: Record<string, unknown> }) => void) | null = null;
       onconnectionstatechange: (() => void) | null = null;
       oniceconnectionstatechange: (() => void) | null = null;
@@ -3349,6 +3353,7 @@ describe("RemoteDesktopHostManager", () => {
       signalingState = "stable";
       connectionState = "connected";
       iceConnectionState = "connected";
+      sctp: { maxMessageSize: number } | undefined = undefined;
       ondatachannel: ((ev: { channel: Record<string, unknown> }) => void) | null = null;
       onconnectionstatechange: (() => void) | null = null;
       oniceconnectionstatechange: (() => void) | null = null;
@@ -3602,6 +3607,61 @@ describe("RemoteDesktopHostManager", () => {
       sessionId: "vm-v5-1",
       feedback: { type: "frame_sent", frameId: 10 },
     });
+
+    // 5b) Dynamic SCTP 60KB chunking + single-slab allocation when pc.sctp.maxMessageSize >= 65536
+    const pcBefore = createdPcs[0]!;
+    pcBefore.sctp = { maxMessageSize: 262_144 };
+    const sentBefore60k = sentVideoPackets.length;
+    onFrameCb!({
+      sessionId: "vm-v5-1",
+      codec: "hevc",
+      isKeyFrame: true,
+      width: 3840,
+      height: 2160,
+      frameId: 105,
+      timestampUs: 505_000,
+      encodeMs: 2.1,
+      payload: bigIdr,
+    });
+    // 35 KB fits into ONE single 60KB chunk instead of 3 x 16KB chunks
+    expect(sentVideoPackets.length - sentBefore60k).toBe(1);
+    const singleChunkReassembled = assembler.push(sentVideoPackets[sentBefore60k]!);
+    expect(singleChunkReassembled).not.toBeNull();
+    expect(singleChunkReassembled!.codec).toBe("hevc");
+    expect(singleChunkReassembled!.frameId).toBe(105);
+    expect(singleChunkReassembled!.data).toEqual(bigIdr);
+
+    // Multi-chunk 130 KB frame uses 3 non-overlapping views backed by ONE single contiguous slab
+    const huge4kIdr = new Uint8Array(130_000);
+    for (let i = 0; i < huge4kIdr.length; i++) huge4kIdr[i] = (i * 31 + 7) & 0xff;
+    const sentBeforeSlab = sentVideoPackets.length;
+    onFrameCb!({
+      sessionId: "vm-v5-1",
+      codec: "hevc",
+      isKeyFrame: true,
+      width: 3840,
+      height: 2160,
+      frameId: 106,
+      timestampUs: 510_000,
+      encodeMs: 2.4,
+      payload: huge4kIdr,
+    });
+    const slabChunks = sentVideoPackets.slice(sentBeforeSlab);
+    expect(slabChunks).toHaveLength(3);
+    const rawSlabArgs = videoChannel.send.mock.calls.slice(sentBeforeSlab).map((c) => c[0] as Uint8Array);
+    expect(rawSlabArgs).toHaveLength(3);
+    expect(rawSlabArgs[0]!.buffer).toBe(rawSlabArgs[1]!.buffer);
+    expect(rawSlabArgs[1]!.buffer).toBe(rawSlabArgs[2]!.buffer);
+    expect(rawSlabArgs[0]!.byteOffset).toBe(0);
+    expect(rawSlabArgs[1]!.byteOffset).toBe(rawSlabArgs[0]!.byteLength);
+    expect(rawSlabArgs[2]!.byteOffset).toBe(rawSlabArgs[0]!.byteLength + rawSlabArgs[1]!.byteLength);
+    expect(assembler.push(slabChunks[0]!)).toBeNull();
+    expect(assembler.push(slabChunks[1]!)).toBeNull();
+    const slabReassembled = assembler.push(slabChunks[2]!);
+    expect(slabReassembled).not.toBeNull();
+    expect(slabReassembled!.frameId).toBe(106);
+    expect(slabReassembled!.data).toEqual(huge4kIdr);
+    pcBefore.sctp = undefined;
 
     // 6) Transport-aware RustDesk-grade backpressure (TURN limits: soft=256KB, hard=640KB, resume=96KB):
     // 256..640 KB sends frame & throttles bitrate by -20%

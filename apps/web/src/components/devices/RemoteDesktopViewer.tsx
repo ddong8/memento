@@ -180,6 +180,16 @@ interface ViewerCopy {
   webrtcBadge: string;
   limitCpu: string;
   limitBandwidth: string;
+  perfHudToggleAria: string;
+  perfHudTitle: string;
+  perfHudCloseAria: string;
+  perfHudPipeline: string;
+  perfHudResolutionFps: string;
+  perfHudBitrate: string;
+  perfHudRouteRtt: string;
+  perfHudEncodeLatency: string;
+  perfHudStatus: string;
+  perfHudStatusHealthy: string;
   displayLabel: string;
   primaryBadge: string;
   qualityAuto: string;
@@ -365,6 +375,16 @@ const ZH_COPY: ViewerCopy = {
   webrtcBadge: "WebRTC",
   limitCpu: "CPU受限",
   limitBandwidth: "带宽受限",
+  perfHudToggleAria: "显示或隐藏实时性能诊断面板",
+  perfHudTitle: "实时性能诊断",
+  perfHudCloseAria: "关闭性能诊断面板",
+  perfHudPipeline: "视频管线",
+  perfHudResolutionFps: "分辨率与帧率",
+  perfHudBitrate: "实时码率",
+  perfHudRouteRtt: "通道与延迟",
+  perfHudEncodeLatency: "主机编码耗时",
+  perfHudStatus: "链路状态",
+  perfHudStatusHealthy: "正常",
   displayLabel: "显示器",
   primaryBadge: "主屏",
   qualityAuto: "智能 (最高 3K)",
@@ -550,6 +570,16 @@ const EN_COPY: ViewerCopy = {
   webrtcBadge: "WebRTC",
   limitCpu: "CPU Limited",
   limitBandwidth: "BW Limited",
+  perfHudToggleAria: "Toggle live performance diagnostics",
+  perfHudTitle: "Live Performance",
+  perfHudCloseAria: "Close performance panel",
+  perfHudPipeline: "Pipeline",
+  perfHudResolutionFps: "Resolution / FPS",
+  perfHudBitrate: "Bitrate",
+  perfHudRouteRtt: "Route / RTT",
+  perfHudEncodeLatency: "Host Encode",
+  perfHudStatus: "Link Status",
+  perfHudStatusHealthy: "Healthy",
   displayLabel: "Display",
   primaryBadge: "Primary",
   qualityAuto: "Auto (up to 3K)",
@@ -1116,6 +1146,7 @@ export function RemoteDesktopViewer({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [immersiveFullscreen, setImmersiveFullscreen] = useState(false);
   const [activePopover, setActivePopover] = useState<ToolbarPopover>(null);
+  const [perfHudOpen, setPerfHudOpen] = useState(false);
   const [toolbarCollapsed, setToolbarCollapsed] = useState(false);
   const [toolbarHovered, setToolbarHovered] = useState(false);
 
@@ -1503,6 +1534,7 @@ export function RemoteDesktopViewer({
       }
       attachStreamToVideo(null);
       setActivePopover(null);
+      setPerfHudOpen(false);
       setToolbarCollapsed(false);
       setLatchedModifiers(EMPTY_LATCH);
       setIsTrackpadDragging(false);
@@ -4243,9 +4275,13 @@ export function RemoteDesktopViewer({
                     {displayName}
                   </span>
                 )}
-                <div
+                <button
+                  type="button"
                   data-testid="rd-telemetry-badge"
-                  className="inline-flex items-center gap-1 text-[10.5px] font-medium min-w-0 overflow-hidden"
+                  aria-label={copy.perfHudToggleAria}
+                  aria-pressed={perfHudOpen}
+                  onClick={() => setPerfHudOpen((v) => !v)}
+                  className="inline-flex items-center gap-1 text-[10.5px] font-medium min-w-0 overflow-hidden text-left cursor-pointer rounded hover:bg-white/10 transition-colors"
                   style={{ color: "#D4D4D8", fontVariantNumeric: "tabular-nums" }}
                 >
                   <span
@@ -4288,7 +4324,7 @@ export function RemoteDesktopViewer({
                       <span className="shrink-0">{telemetry.fps}fps</span>
                     </>
                   )}
-                </div>
+                </button>
               </div>
 
               {connectionState === "connected" && (
@@ -4393,12 +4429,18 @@ export function RemoteDesktopViewer({
                     {displayName}
                   </span>
                 )}
-                <div
+                <button
+                  type="button"
                   data-testid="rd-telemetry-badge"
-                  className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium shrink-0"
+                  aria-label={copy.perfHudToggleAria}
+                  aria-pressed={perfHudOpen}
+                  onClick={() => setPerfHudOpen((v) => !v)}
+                  className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium shrink-0 cursor-pointer hover:bg-white/15 transition-colors"
                   style={{
-                    backgroundColor: "rgba(255, 255, 255, 0.08)",
-                    border: "1px solid rgba(255, 255, 255, 0.10)",
+                    backgroundColor: perfHudOpen ? "rgba(255, 255, 255, 0.16)" : "rgba(255, 255, 255, 0.08)",
+                    border: perfHudOpen
+                      ? "1px solid rgba(255, 255, 255, 0.28)"
+                      : "1px solid rgba(255, 255, 255, 0.10)",
                     color: "#E5E5EA",
                     fontVariantNumeric: "tabular-nums",
                   }}
@@ -4459,7 +4501,7 @@ export function RemoteDesktopViewer({
                       <span className="hidden lg:inline">{bitrateCompact}</span>
                     </>
                   )}
-                </div>
+                </button>
               </div>
 
               <div className="flex-1 min-w-[4px]" />
@@ -5807,6 +5849,78 @@ export function RemoteDesktopViewer({
             <div className="text-[12px]" style={{ color: "#A1A1AA" }}>
               {copy.dropFileHint}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Non-intrusive Live Performance Diagnostics HUD (toggled via telemetry pill) */}
+      {perfHudOpen && !backgroundMode && connectionState === "connected" && (
+        <div
+          data-testid="rd-perf-hud"
+          className="absolute z-20 pointer-events-auto rounded-2xl px-3.5 py-2.5 text-[11.5px] leading-snug w-[264px] max-w-[calc(100vw-24px)]"
+          style={{
+            top: `calc(${topBarOffset} + 52px)`,
+            left: `calc(${topSafePaddingLeft} + 8px)`,
+            backgroundColor: "rgba(18, 20, 26, 0.86)",
+            backdropFilter: "blur(20px) saturate(160%)",
+            WebkitBackdropFilter: "blur(20px) saturate(160%)",
+            border: "1px solid rgba(255, 255, 255, 0.14)",
+            boxShadow: "0 12px 32px rgba(0, 0, 0, 0.44)",
+            color: "#F5F5F7",
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          <div className="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-white/10">
+            <span className="font-semibold text-[12px] tracking-tight">{copy.perfHudTitle}</span>
+            <button
+              type="button"
+              data-testid="rd-perf-hud-close"
+              aria-label={copy.perfHudCloseAria}
+              onClick={() => setPerfHudOpen(false)}
+              className="inline-flex items-center justify-center w-5 h-5 rounded-md hover:bg-white/10 transition-colors cursor-pointer"
+              style={{ color: "#A1A1AA" }}
+            >
+              <Icon name="close" size={12} />
+            </button>
+          </div>
+          <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px]">
+            <span style={{ color: "#A1A1AA" }}>{copy.perfHudPipeline}</span>
+            <span className="text-right font-medium truncate">
+              {engineBadgeText}
+              {nativeVideoInfo?.encoder || telemetry.encoder
+                ? ` (${nativeVideoInfo?.encoder ?? telemetry.encoder})`
+                : ""}
+            </span>
+
+            <span style={{ color: "#A1A1AA" }}>{copy.perfHudResolutionFps}</span>
+            <span className="text-right font-medium">
+              {liveResolutionText ?? "--"} · {telemetry.fps !== null ? `${telemetry.fps}fps` : "--fps"}
+            </span>
+
+            <span style={{ color: "#A1A1AA" }}>{copy.perfHudBitrate}</span>
+            <span className="text-right font-medium">
+              {formatBitrateMbps(telemetry.bitrateKbps) ?? bitrateCompact ?? "--"}
+            </span>
+
+            <span style={{ color: "#A1A1AA" }}>{copy.perfHudRouteRtt}</span>
+            <span className="text-right font-medium">
+              {connectionRouteLabel} · {telemetry.rttMs !== null ? `${telemetry.rttMs}ms` : "--ms"}
+            </span>
+
+            <span style={{ color: "#A1A1AA" }}>{copy.perfHudEncodeLatency}</span>
+            <span className="text-right font-medium">
+              {telemetry.encodeMs !== null && telemetry.encodeMs !== undefined
+                ? `${telemetry.encodeMs.toFixed(1)}ms`
+                : "--"}
+            </span>
+
+            <span style={{ color: "#A1A1AA" }}>{copy.perfHudStatus}</span>
+            <span
+              className="text-right font-semibold"
+              style={{ color: qualityLimitationLabel ? "#FBBF24" : "#4ADE80" }}
+            >
+              {qualityLimitationLabel ?? copy.perfHudStatusHealthy}
+            </span>
           </div>
         </div>
       )}

@@ -1073,6 +1073,53 @@ export function resolveMacOsNativeInputBinary(opts: ResolveMacOsNativeInputBinar
   return null;
 }
 
+/**
+ * Locates the compiled Windows native C++ Win32 SendInput worker (`memento-input.exe`) in priority order:
+ * 1. `process.env.MEMENTO_NATIVE_INPUT_BIN`
+ * 2. `<resourcesPath>/native/memento-input.exe` (packaged Electron extraResources)
+ * 3. `<appRoot>/dist-native/memento-input.exe` (local build output)
+ */
+export function resolveWindowsNativeInputBinary(opts: ResolveMacOsNativeInputBinaryOptions = {}): string | null {
+  const platform = opts.platform ?? process.platform;
+  if (platform !== "win32") return null;
+
+  const env = opts.env ?? process.env;
+  const customExists = opts.existsSync;
+
+  const envBin = typeof env.MEMENTO_NATIVE_INPUT_BIN === "string" ? env.MEMENTO_NATIVE_INPUT_BIN.trim() : "";
+  if (envBin && isRegularFile(envBin, customExists)) {
+    return envBin;
+  }
+
+  const resourcesPath =
+    opts.resourcesPath !== undefined
+      ? opts.resourcesPath
+      : typeof (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath === "string"
+        ? (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+        : "";
+  if (resourcesPath) {
+    const packagedCandidate = join(resourcesPath, "native", "memento-input.exe");
+    if (isRegularFile(packagedCandidate, customExists)) {
+      return packagedCandidate;
+    }
+  }
+
+  const appRoots: string[] = [];
+  if (opts.appRoot) {
+    appRoots.push(opts.appRoot);
+  } else if (typeof __dirname === "string" && __dirname.length > 0) {
+    appRoots.push(resolvePath(__dirname, ".."), resolvePath(__dirname, "../.."));
+  }
+  for (const root of [...new Set(appRoots)]) {
+    const devCandidate = join(root, "dist-native", "memento-input.exe");
+    if (isRegularFile(devCandidate, customExists)) {
+      return devCandidate;
+    }
+  }
+
+  return null;
+}
+
 export interface RemoteDesktopInputInjectorOptions {
   platform?: NodeJS.Platform;
   viewOnly?: boolean;
@@ -1086,6 +1133,7 @@ export interface RemoteDesktopInputInjectorOptions {
   spawnFn?: typeof spawn;
   linuxTool?: LinuxInputTool;
   macNativeInputBinary?: string | null;
+  winNativeInputBinary?: string | null;
   whichSync?: (binary: string) => boolean;
   now?: () => number;
   readyTimeoutMs?: number;
@@ -1126,6 +1174,8 @@ export class RemoteDesktopInputInjector {
   private readonly explicitLinuxTool?: LinuxInputTool;
   private readonly explicitMacNativeInputBinary?: string | null;
   private resolvedMacNativeInputBinary: string | null | undefined = undefined;
+  private readonly explicitWinNativeInputBinary?: string | null;
+  private resolvedWinNativeInputBinary: string | null | undefined = undefined;
   private readonly whichSync?: (binary: string) => boolean;
   private readonly now: () => number;
   private readonly readyTimeoutMs: number;
@@ -1165,6 +1215,7 @@ export class RemoteDesktopInputInjector {
     this.spawnFn = opts.spawnFn ?? spawn;
     this.explicitLinuxTool = opts.linuxTool;
     this.explicitMacNativeInputBinary = opts.macNativeInputBinary;
+    this.explicitWinNativeInputBinary = opts.winNativeInputBinary;
     this.whichSync = opts.whichSync;
     this.now = opts.now ?? Date.now;
     this.readyTimeoutMs = opts.readyTimeoutMs ?? 12_000;
@@ -1260,6 +1311,21 @@ export class RemoteDesktopInputInjector {
     return this.getMacNativeInputBinary() ? "swift-native" : "jxa-osascript";
   }
 
+  private getWindowsNativeInputBinary(): string | null {
+    if (this.platform !== "win32") return null;
+    if (this.resolvedWinNativeInputBinary !== undefined) return this.resolvedWinNativeInputBinary;
+    if (this.explicitWinNativeInputBinary !== undefined) {
+      this.resolvedWinNativeInputBinary = this.explicitWinNativeInputBinary;
+      return this.resolvedWinNativeInputBinary;
+    }
+    this.resolvedWinNativeInputBinary = resolveWindowsNativeInputBinary({ platform: this.platform });
+    return this.resolvedWinNativeInputBinary;
+  }
+
+  getActiveWindowsBackend(): "cpp-native" | "powershell-sendinput" {
+    return this.getWindowsNativeInputBinary() ? "cpp-native" : "powershell-sendinput";
+  }
+
   private getLinuxTool(): LinuxInputTool {
     if (this.resolvedLinuxTool !== null) return this.resolvedLinuxTool;
     if (this.explicitLinuxTool) {
@@ -1326,20 +1392,26 @@ export class RemoteDesktopInputInjector {
         args = ["-l", "JavaScript", "-e", MACOS_INPUT_JXA_SCRIPT];
       }
     } else if (this.platform === "win32") {
-      cmd = "powershell.exe";
-      args = [
-        "-NoProfile",
-        "-NoLogo",
-        "-NonInteractive",
-        "-WindowStyle",
-        "Hidden",
-        "-EncodedCommand",
-        encodePowerShellCommand(WINDOWS_INPUT_BOOTSTRAP_PS),
-      ];
-      spawnEnv = {
-        ...process.env,
-        [WINDOWS_INPUT_SCRIPT_ENV_VAR]: WINDOWS_INPUT_PS_SCRIPT.replace(/\r?\n/g, "\r\n"),
-      };
+      const nativeWinBin = this.getWindowsNativeInputBinary();
+      if (nativeWinBin) {
+        cmd = nativeWinBin;
+        args = [];
+      } else {
+        cmd = "powershell.exe";
+        args = [
+          "-NoProfile",
+          "-NoLogo",
+          "-NonInteractive",
+          "-WindowStyle",
+          "Hidden",
+          "-EncodedCommand",
+          encodePowerShellCommand(WINDOWS_INPUT_BOOTSTRAP_PS),
+        ];
+        spawnEnv = {
+          ...process.env,
+          [WINDOWS_INPUT_SCRIPT_ENV_VAR]: WINDOWS_INPUT_PS_SCRIPT.replace(/\r?\n/g, "\r\n"),
+        };
+      }
     } else if (this.platform === "linux") {
       const tool = this.getLinuxTool();
       if (tool !== "xdotool") {

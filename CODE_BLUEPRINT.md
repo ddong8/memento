@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `4fae6de5` · Updated: `2026-12-31`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `289d07cb` · Updated: `2026-12-31`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 51 组 API 路由 / 444 个接口 · 40 个前端页面 · 49 个数据模型 · 100 个服务模块 · 501 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `4fae6de5` (2026-12-31): test(remote-desktop): 对齐 Windows PowerShell 回退后端断言名称 (powershell-sendinput)
+- 最近改动 (Latest): `289d07cb` (2026-12-31): fix(remote-desktop): 修复手机端高刷屏双指手势滚屏误判与放大锁死并新增单指滑屏开关
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-LATEX-MATH`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L815-L832 |
 | 9. Recent Architectural Evolutions | L834-L841 |
 | 10. Key Environment Variables & Configuration | L843-L855 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L857-L866 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L857-L865 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -802,11 +802,11 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`apps/desktop/src/remote-desktop/host-manager.ts`](apps/desktop/src/remote-desktop/host-manager.ts) (17 commits)
-- [`apps/web/src/components/devices/RemoteDesktopViewer.tsx`](apps/web/src/components/devices/RemoteDesktopViewer.tsx) (16 commits)
+- [`apps/web/src/components/devices/RemoteDesktopViewer.tsx`](apps/web/src/components/devices/RemoteDesktopViewer.tsx) (17 commits)
 - [`apps/desktop/static/remote-host.html`](apps/desktop/static/remote-host.html) (14 commits)
 - [`apps/desktop/test/remote-desktop-host.test.ts`](apps/desktop/test/remote-desktop-host.test.ts) (13 commits)
 - [`apps/web/src/lib/remote-desktop/client.ts`](apps/web/src/lib/remote-desktop/client.ts) (13 commits)
-- [`apps/web/test/remote-desktop-viewer.test.tsx`](apps/web/test/remote-desktop-viewer.test.tsx) (12 commits)
+- [`apps/web/test/remote-desktop-viewer.test.tsx`](apps/web/test/remote-desktop-viewer.test.tsx) (13 commits)
 - [`apps/desktop/native/capture/windows/main.cpp`](apps/desktop/native/capture/windows/main.cpp) (10 commits)
 - [`apps/desktop/test/remote-desktop-input.test.ts`](apps/desktop/test/remote-desktop-input.test.ts) (10 commits)
 - [`packages/core/src/remote-desktop.ts`](packages/core/src/remote-desktop.ts) (9 commits)
@@ -833,12 +833,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `289d07cb` (2026-12-31): fix(remote-desktop): 修复手机端高刷屏双指手势滚屏误判与放大锁死并新增单指滑屏开关
 - `4fae6de5` (2026-12-31): test(remote-desktop): 对齐 Windows PowerShell 回退后端断言名称 (powershell-sendinput)
 - `ea9c471f` (2026-12-31): perf(remote-desktop): 新增 Windows 原生 C++ 输入引擎、60KB 动态分片、HEVC 优先与性能诊断 HUD (v1.0.313)
 - `78f4a414` (2026-12-31): fix(web): 扩大有序列表左内边距至 2.25em 修复手机端两位数序号左侧裁切
 - `0dd411e4` (2026-12-31): perf(remote-desktop): 优化 macOS ScreenCaptureKit 缓冲与实时硬编、按控制端物理屏匹配分辨率并放宽 Windows 解码队列稳锁 60fps(v1.0.312)
 - `e9e31597` (2026-12-31): fix(remote-desktop): 修正 Windows SDK CODECAPI_AVEncVideoMinQP/MaxQP 大小写以通过 MSVC 编译(v1.0.311)
-- `d54b63a5` (2026-12-31): perf(remote-desktop): 放开 P2P 原生 4K 与 32Mbps 带宽、消除 60fps 抖动丢帧与误降帧并增强 Windows/macOS 硬编与 CAS 锐化(v1.0.310)
 
 ## 10. Key Environment Variables & Configuration
 
@@ -863,7 +863,6 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 - `ea9c471f` perf(remote-desktop): 新增 Windows 原生 C++ 输入引擎、60KB 动态分片、HEVC 优先与性能诊断 HUD (v1.0.31 → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 - `78f4a414` fix(web): 扩大有序列表左内边距至 2.25em 修复手机端两位数序号左侧裁切 → `R-LATEX-MATH`
-- `0dd411e4` perf(remote-desktop): 优化 macOS ScreenCaptureKit 缓冲与实时硬编、按控制端物理屏匹配分辨率并放宽 Windows  → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

@@ -177,16 +177,16 @@ CursorHandles g_cursors;
 void ensureCursors() {
     if (g_cursors.loaded) return;
     g_cursors.loaded = true;
-    g_cursors.ibeam = LoadCursorW(nullptr, IDC_IBEAM);
-    g_cursors.hand = LoadCursorW(nullptr, IDC_HAND);
-    g_cursors.sizeWE = LoadCursorW(nullptr, IDC_SIZEWE);
-    g_cursors.sizeNS = LoadCursorW(nullptr, IDC_SIZENS);
-    g_cursors.sizeNWSE = LoadCursorW(nullptr, IDC_SIZENWSE);
-    g_cursors.sizeNESW = LoadCursorW(nullptr, IDC_SIZENESW);
-    g_cursors.sizeAll = LoadCursorW(nullptr, IDC_SIZEALL);
-    g_cursors.wait = LoadCursorW(nullptr, IDC_WAIT);
-    g_cursors.no = LoadCursorW(nullptr, IDC_NO);
-    g_cursors.cross = LoadCursorW(nullptr, IDC_CROSS);
+    g_cursors.ibeam = LoadCursor(nullptr, IDC_IBEAM);
+    g_cursors.hand = LoadCursor(nullptr, IDC_HAND);
+    g_cursors.sizeWE = LoadCursor(nullptr, IDC_SIZEWE);
+    g_cursors.sizeNS = LoadCursor(nullptr, IDC_SIZENS);
+    g_cursors.sizeNWSE = LoadCursor(nullptr, IDC_SIZENWSE);
+    g_cursors.sizeNESW = LoadCursor(nullptr, IDC_SIZENESW);
+    g_cursors.sizeAll = LoadCursor(nullptr, IDC_SIZEALL);
+    g_cursors.wait = LoadCursor(nullptr, IDC_WAIT);
+    g_cursors.no = LoadCursor(nullptr, IDC_NO);
+    g_cursors.cross = LoadCursor(nullptr, IDC_CROSS);
 }
 
 const char* getCursorShape() {

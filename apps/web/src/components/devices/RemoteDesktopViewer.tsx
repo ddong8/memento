@@ -34,12 +34,18 @@ import {
   type RemoteDesktopQuality,
 } from "@memento/core";
 import { useI18n } from "@/lib/i18n";
+import { useDevice } from "@/lib/device-context";
 import { setMobileOrientation, useMobileOverlay } from "@/lib/mobile-overlay";
 import { triggerHaptic } from "@/lib/haptics";
 import type { VendorDocument, VendorElement } from "@/lib/vendor-dom";
 import { Icon, PlatformGlyph, type IconName } from "@/components/aurora/Icon";
 import { Btn, Glass } from "@/components/aurora/primitives";
 import { getRemoteDesktopDeviceStatus } from "@/lib/api/remote-desktop";
+import {
+  buildRemoteDesktopHref,
+  formatRemoteBackLabel,
+  resolveSafeRemoteBackHref,
+} from "@/lib/remote-desktop/navigation";
 import {
   RemoteDesktopClient,
   applyTrackpadAcceleration,
@@ -68,6 +74,7 @@ export interface RemoteDesktopClientLike {
   sendInput: (msg: RemoteDesktopInputMessage) => boolean;
   switchDisplay: (displayId: string) => boolean;
   setQuality: (quality: RemoteDesktopQuality) => boolean;
+  setBackgroundThrottle?: (throttled: boolean) => boolean;
   setCodecPreference?: (pref: RemoteDesktopCodecPreference) => Promise<boolean> | boolean;
   setAudio: (enabled: boolean) => boolean;
   setViewOnly: (viewOnly: boolean) => void;
@@ -105,12 +112,27 @@ export interface RemoteDesktopClientLike {
   reportNativeRenderStats?: (stats: { fps: number; width: number; height: number }) => void;
 }
 
+export interface RemoteDesktopSwitchableDevice {
+  id: string;
+  device_id?: string;
+  name: string;
+  online?: boolean;
+}
+
 export interface RemoteDesktopViewerProps {
   deviceId: string;
   initialDeviceName?: string;
   initialViewOnly?: boolean;
   autoConnect?: boolean;
   initialTouchMode?: boolean;
+  backHref?: string;
+  backgroundMode?: boolean;
+  portalManaged?: boolean;
+  onMinimizeToBackground?: () => void;
+  onRestoreFromBackground?: () => void;
+  onSwitchDevice?: (nextDeviceId: string, nextDeviceName?: string) => void;
+  onExitSession?: () => void;
+  availableDevices?: RemoteDesktopSwitchableDevice[];
   clientFactory?: (options: RemoteDesktopClientOptions) => RemoteDesktopClientLike;
 }
 
@@ -169,6 +191,20 @@ interface ViewerCopy {
   codecCompatLabel: string;
   codecSwitchedSharp: string;
   codecSwitchedCompat: string;
+  sharpnessTitle: string;
+  sharpnessOff: string;
+  sharpnessStandard: string;
+  sharpnessCrisp: string;
+  minimizeToBg: string;
+  minimizeToBgAria: string;
+  pipRunningLabel: string;
+  pipRestoreLabel: string;
+  pipExpandPreview: string;
+  pipCollapsePill: string;
+  pipCloseDisconnect: string;
+  switchDeviceTitle: string;
+  currentDeviceBadge: string;
+  offlineDeviceBadge: string;
   modeControl: string;
   modeViewOnly: string;
   fitContain: string;
@@ -435,6 +471,20 @@ const ZH_COPY: ViewerCopy = {
   viewOnlyBanner: "仅观看模式",
   comboHint: "已锁存修饰键，点选下方字母发送组合键",
   endedByHost: "远端主机已结束本次会话",
+  sharpnessTitle: "文字锐化（WebGL2 CAS）",
+  sharpnessOff: "关闭",
+  sharpnessStandard: "标准",
+  sharpnessCrisp: "极锐",
+  minimizeToBg: "后台",
+  minimizeToBgAria: "挂后台运行（保持连接）",
+  pipRunningLabel: "后台运行",
+  pipRestoreLabel: "恢复全屏",
+  pipExpandPreview: "展开画面",
+  pipCollapsePill: "折叠为胶囊",
+  pipCloseDisconnect: "断开连接",
+  switchDeviceTitle: "切换远程设备",
+  currentDeviceBadge: "当前",
+  offlineDeviceBadge: "离线",
 };
 
 const EN_COPY: ViewerCopy = {
@@ -597,6 +647,20 @@ const EN_COPY: ViewerCopy = {
   viewOnlyBanner: "View Only",
   comboHint: "Modifier latched: tap a key below to send shortcut",
   endedByHost: "Session ended by remote host",
+  sharpnessTitle: "Text Sharpness (WebGL2 CAS)",
+  sharpnessOff: "Off",
+  sharpnessStandard: "Standard",
+  sharpnessCrisp: "Crisp",
+  minimizeToBg: "Background",
+  minimizeToBgAria: "Run in background (keep connected)",
+  pipRunningLabel: "Background",
+  pipRestoreLabel: "Restore",
+  pipExpandPreview: "Show preview",
+  pipCollapsePill: "Collapse",
+  pipCloseDisconnect: "Disconnect",
+  switchDeviceTitle: "Switch Remote Device",
+  currentDeviceBadge: "Active",
+  offlineDeviceBadge: "Offline",
 };
 
 interface ShortcutPreset {
@@ -625,8 +689,37 @@ const WIN_SHORTCUTS: ShortcutPreset[] = [
 const QUICK_COMBO_LETTERS = ["C", "V", "A", "X", "Z", "S", "W", "R"] as const;
 const FULLSCREEN_LOCK_KEYS = ["Escape", "Tab", "KeyW", "KeyR", "KeyT", "KeyN"];
 const CODEC_PREF_STORAGE_KEY = "memento_rd_codec_pref_v2";
+const SHARPNESS_STORAGE_KEY = "memento_rd_sharpness_v1";
 const TOUCH_MODE_STORAGE_KEY = "memento_rd_touch_mode";
 const IME_SENTINEL = "\u200B";
+
+type SharpnessPreset = "off" | "standard" | "crisp";
+
+function sharpnessPresetToLevel(preset: SharpnessPreset): number | null {
+  if (preset === "off") return 0;
+  if (preset === "crisp") return 0.85;
+  return null;
+}
+
+function readStoredSharpnessPreset(): SharpnessPreset {
+  if (typeof window === "undefined") return "standard";
+  try {
+    const raw = window.localStorage?.getItem(SHARPNESS_STORAGE_KEY);
+    if (raw === "off" || raw === "standard" || raw === "crisp") return raw;
+    return "standard";
+  } catch {
+    return "standard";
+  }
+}
+
+function writeStoredSharpnessPreset(preset: SharpnessPreset): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage?.setItem(SHARPNESS_STORAGE_KEY, preset);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function readStoredTouchInputMode(): TouchInputMode {
   if (typeof window === "undefined") return "direct";
@@ -736,7 +829,7 @@ function formatQualityLimitationLabel(
   return null;
 }
 
-type ToolbarPopover = "display" | "quality" | "clipboard" | "shortcuts" | "more" | null;
+type ToolbarPopover = "display" | "devices" | "quality" | "clipboard" | "shortcuts" | "more" | null;
 type TouchInputMode = "trackpad" | "direct";
 
 interface LatchedModifiers {
@@ -879,14 +972,37 @@ export function RemoteDesktopViewer({
   initialViewOnly = false,
   autoConnect = true,
   initialTouchMode,
+  backHref,
+  backgroundMode = false,
+  portalManaged = false,
+  onMinimizeToBackground,
+  onRestoreFromBackground,
+  onSwitchDevice,
+  onExitSession,
+  availableDevices,
   clientFactory,
 }: RemoteDesktopViewerProps) {
   const { locale } = useI18n();
+  const { devices: contextDevices } = useDevice();
   const isEn = locale === "en-US";
   const copy = isEn ? EN_COPY : ZH_COPY;
 
-  // Hide mobile native TabBar, dim status bar, and enable edge-to-edge immersive shell
-  useMobileOverlay(true, { bg: "#0B0D10", immersive: true });
+  const safeBackHref = useMemo(() => resolveSafeRemoteBackHref(backHref), [backHref]);
+  const backLabel = useMemo(() => formatRemoteBackLabel(safeBackHref, isEn), [isEn, safeBackHref]);
+  const switcherDevices = useMemo(
+    () => (availableDevices ?? contextDevices ?? []),
+    [availableDevices, contextDevices],
+  );
+  const canSwitchDevices = useMemo(
+    () =>
+      switcherDevices.length > 1 ||
+      (switcherDevices.length === 1 &&
+        (switcherDevices[0]!.device_id || switcherDevices[0]!.id) !== deviceId),
+    [deviceId, switcherDevices],
+  );
+
+  // Hide mobile native TabBar, dim status bar, and enable edge-to-edge immersive shell ONLY when foregrounded
+  useMobileOverlay(!backgroundMode, { bg: "#0B0D10", immersive: true });
 
   const isTouchDevice = useMemo(
     () => (initialTouchMode !== undefined ? initialTouchMode : detectTouchDevice()),
@@ -894,14 +1010,17 @@ export function RemoteDesktopViewer({
   );
   const viewerIsMac = useMemo(() => detectViewerIsMac(), []);
 
-  // Allow free rotation on mobile while viewer is mounted, restore portrait on unmount
+  // Allow free rotation on mobile while viewer is foregrounded, restore portrait when backgrounded or unmounted
   useEffect(() => {
-    if (!isTouchDevice) return;
+    if (!isTouchDevice || backgroundMode) {
+      if (isTouchDevice) setMobileOrientation("portrait");
+      return;
+    }
     setMobileOrientation("auto");
     return () => {
       setMobileOrientation("portrait");
     };
-  }, [isTouchDevice]);
+  }, [backgroundMode, isTouchDevice]);
 
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(() =>
     typeof window !== "undefined"
@@ -946,6 +1065,21 @@ export function RemoteDesktopViewer({
   const [codecPreference, setCodecPreferenceState] = useState<RemoteDesktopCodecPreference>(() =>
     readStoredCodecPreference(),
   );
+  const [sharpnessPreset, setSharpnessPreset] = useState<SharpnessPreset>(() =>
+    readStoredSharpnessPreset(),
+  );
+  const sharpnessPresetRef = useRef<SharpnessPreset>(sharpnessPreset);
+  const [pipCollapsed, setPipCollapsed] = useState<boolean>(() => isTouchDevice);
+  const [pipPos, setPipPos] = useState<{ x: number; y: number } | null>(null);
+  const pipDragRef = useRef<{
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    originX: number;
+    originY: number;
+    moved: boolean;
+  } | null>(null);
+  const prevBackgroundModeRef = useRef<boolean>(backgroundMode);
   const [viewOnly, setViewOnly] = useState<boolean>(initialViewOnly);
   const [fitMode, setFitMode] = useState<"contain" | "actual">("contain");
   const [audioEnabled, setAudioEnabled] = useState(false);
@@ -1250,8 +1384,10 @@ export function RemoteDesktopViewer({
     const canvas = nativeCanvasRef.current;
     if (!canvas) return;
     teardownNativePipeline();
+    const initialSharpness = sharpnessPresetToLevel(sharpnessPresetRef.current);
     const pipeline = new WebCodecsVideoPipeline({
       canvas,
+      ...(initialSharpness !== null ? { sharpness: initialSharpness } : {}),
       onRequestKeyframe: () => {
         clientRef.current?.requestKeyframe?.();
       },
@@ -1761,10 +1897,102 @@ export function RemoteDesktopViewer({
     return () => clearTimeout(timer);
   }, [activePopover, connectionState, toolbarCollapsed, toolbarHovered]);
 
+  // Sync background PiP low-power throttling & release held keys cleanly on mode transitions
+  useEffect(() => {
+    const wasBg = prevBackgroundModeRef.current;
+    prevBackgroundModeRef.current = backgroundMode;
+    if (backgroundMode && !wasBg) {
+      clientRef.current?.releaseAllKeys();
+      if (connectionState === "connected" || connectionState === "reconnecting") {
+        clientRef.current?.setBackgroundThrottle?.(true);
+      }
+    } else if (!backgroundMode && wasBg) {
+      if (connectionState === "connected" || connectionState === "reconnecting") {
+        clientRef.current?.setBackgroundThrottle?.(false);
+      }
+      syncVideoMetrics();
+    }
+  }, [backgroundMode, connectionState, syncVideoMetrics]);
+
+  // Clamp dragged PiP coordinates purely from viewport size (zero cascading setState renders)
+  const effectivePipPos = useMemo(() => {
+    if (!backgroundMode || !pipPos) return null;
+    const pipW = pipCollapsed ? 228 : isCompactTopBar ? 236 : 320;
+    const pipH = pipCollapsed ? 40 : isCompactTopBar ? 162 : 212;
+    const maxX = Math.max(8, viewportSize.width - pipW - 8);
+    const maxY = Math.max(8, viewportSize.height - pipH - 8);
+    return {
+      x: Math.max(8, Math.min(maxX, pipPos.x)),
+      y: Math.max(8, Math.min(maxY, pipPos.y)),
+    };
+  }, [backgroundMode, isCompactTopBar, pipCollapsed, pipPos, viewportSize.height, viewportSize.width]);
+
+  const handleSelectSharpness = useCallback((next: SharpnessPreset) => {
+    sharpnessPresetRef.current = next;
+    setSharpnessPreset(next);
+    writeStoredSharpnessPreset(next);
+    webCodecsPipelineRef.current?.setSharpness(sharpnessPresetToLevel(next));
+  }, []);
+
+  const handlePipDragStart = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest("button")) return;
+      const box = rootRef.current?.getBoundingClientRect();
+      if (!box) return;
+      pipDragRef.current = {
+        pointerId: e.pointerId,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        originX: box.left,
+        originY: box.top,
+        moved: false,
+      };
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture errors in synthetic events
+      }
+    },
+    [],
+  );
+
+  const handlePipDragMove = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      const drag = pipDragRef.current;
+      if (!drag || drag.pointerId !== e.pointerId) return;
+      const dx = e.clientX - drag.startClientX;
+      const dy = e.clientY - drag.startClientY;
+      if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+      drag.moved = true;
+      const box = rootRef.current?.getBoundingClientRect();
+      const w = box?.width || (pipCollapsed ? 228 : 320);
+      const h = box?.height || (pipCollapsed ? 40 : 212);
+      const maxX = Math.max(8, window.innerWidth - w - 8);
+      const maxY = Math.max(8, window.innerHeight - h - 8);
+      setPipPos({
+        x: Math.max(8, Math.min(maxX, Math.round(drag.originX + dx))),
+        y: Math.max(8, Math.min(maxY, Math.round(drag.originY + dy))),
+      });
+    },
+    [pipCollapsed],
+  );
+
+  const handlePipDragEnd = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = pipDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    pipDragRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore release errors
+    }
+  }, []);
+
   // Non-passive wheel listener on video stage for reliable remote scrolling (including horizontal scroll)
   useEffect(() => {
     const stage = stageRef.current;
-    if (!stage || connectionState !== "connected") return;
+    if (!stage || connectionState !== "connected" || backgroundMode) return;
 
     const handleWheel = (e: WheelEvent) => {
       if (viewOnly) return;
@@ -1808,6 +2036,7 @@ export function RemoteDesktopViewer({
     return () => stage.removeEventListener("wheel", handleWheel);
   }, [
     activeDisplayId,
+    backgroundMode,
     connectionState,
     fitMode,
     getActiveMediaElement,
@@ -1821,7 +2050,7 @@ export function RemoteDesktopViewer({
   // Prevent iOS Safari / WKWebView native viewport pinch-zoom gestures from hijacking 1x-4x canvas pinch
   useEffect(() => {
     const stage = stageRef.current;
-    if (!stage || connectionState !== "connected") return;
+    if (!stage || connectionState !== "connected" || backgroundMode) return;
 
     const blockBrowserGesture = (e: Event) => {
       e.preventDefault();
@@ -1834,11 +2063,11 @@ export function RemoteDesktopViewer({
       stage.removeEventListener("gesturechange", blockBrowserGesture);
       stage.removeEventListener("gestureend", blockBrowserGesture);
     };
-  }, [connectionState]);
+  }, [backgroundMode, connectionState]);
 
   // Keyboard pass-through with smart Cross-OS Cmd/Ctrl swap & zero-race pre-paste clipboard sync
   useEffect(() => {
-    if (connectionState !== "connected" || viewOnly) return;
+    if (connectionState !== "connected" || viewOnly || backgroundMode) return;
 
     const isRemoteKeyTarget = () => {
       if (imeOpen || fsBrowserOpen) return false;
@@ -1971,6 +2200,7 @@ export function RemoteDesktopViewer({
       window.removeEventListener("keyup", handleKeyUp);
     };
   }, [
+    backgroundMode,
     clipboardSyncEnabled,
     connectionState,
     fsBrowserOpen,
@@ -3495,31 +3725,90 @@ export function RemoteDesktopViewer({
   const showGuidanceScreen =
     connectionState === "idle" || connectionState === "disconnected" || connectionState === "failed";
 
-  const rootStyle: CSSProperties = virtualLandscape
+  const pipWidthPx = pipCollapsed ? undefined : isCompactTopBar ? 236 : 320;
+  const pipHeightPx = pipCollapsed ? undefined : isCompactTopBar ? 162 : 212;
+  const defaultPipStyle: CSSProperties = isCompactTopBar
+    ? {
+        top: "calc(10px + env(safe-area-inset-top, 0px))",
+        right: "10px",
+      }
+    : {
+        bottom: "18px",
+        right: "18px",
+      };
+
+  const rootStyle: CSSProperties = backgroundMode
     ? {
         position: "fixed",
-        top: "50%",
-        left: "50%",
-        width: `${viewportSize.height}px`,
-        height: `${viewportSize.width}px`,
-        transform: "translate(-50%, -50%) rotate(90deg)",
-        transformOrigin: "center center",
-        zIndex: 50,
-        backgroundColor: "#0B0D10",
+        zIndex: 45,
+        ...(effectivePipPos
+          ? { left: `${effectivePipPos.x}px`, top: `${effectivePipPos.y}px` }
+          : defaultPipStyle),
+        ...(pipWidthPx ? { width: `${pipWidthPx}px` } : { maxWidth: "calc(100vw - 20px)" }),
+        ...(pipHeightPx ? { height: `${pipHeightPx}px` } : {}),
+        borderRadius: pipCollapsed ? "9999px" : "16px",
+        backgroundColor: "rgba(18, 20, 25, 0.94)",
+        backdropFilter: "blur(24px) saturate(170%)",
+        WebkitBackdropFilter: "blur(24px) saturate(170%)",
+        border: "1px solid rgba(255, 255, 255, 0.16)",
+        boxShadow: "0 16px 44px rgba(0, 0, 0, 0.52)",
         color: "#F5F5F7",
       }
-    : immersiveFullscreen
+    : virtualLandscape
       ? {
           position: "fixed",
-          inset: 0,
+          top: "50%",
+          left: "50%",
+          width: `${viewportSize.height}px`,
+          height: `${viewportSize.width}px`,
+          transform: "translate(-50%, -50%) rotate(90deg)",
+          transformOrigin: "center center",
           zIndex: 50,
           backgroundColor: "#0B0D10",
           color: "#F5F5F7",
         }
-      : {
-          backgroundColor: "#0B0D10",
-          color: "#F5F5F7",
-        };
+      : immersiveFullscreen || portalManaged
+        ? {
+            position: "fixed",
+            inset: 0,
+            zIndex: 50,
+            backgroundColor: "#0B0D10",
+            color: "#F5F5F7",
+          }
+        : {
+            backgroundColor: "#0B0D10",
+            color: "#F5F5F7",
+          };
+
+  const handleBackClick = useCallback(
+    (e: { preventDefault: () => void }) => {
+      void disconnectSession(true);
+      if (onExitSession) {
+        e.preventDefault();
+        onExitSession();
+      }
+    },
+    [disconnectSession, onExitSession],
+  );
+
+  const handleSelectSwitchDevice = useCallback(
+    (targetId: string, devName: string) => {
+      setActivePopover(null);
+      if (targetId === deviceId) return;
+      void disconnectSession(true);
+      if (onSwitchDevice) {
+        onSwitchDevice(targetId, devName);
+      } else if (typeof window !== "undefined") {
+        const nextHref = buildRemoteDesktopHref(targetId, {
+          name: devName,
+          from: safeBackHref,
+          viewOnly,
+        });
+        window.location.assign(nextHref);
+      }
+    },
+    [deviceId, disconnectSession, onSwitchDevice, safeBackHref, viewOnly],
+  );
 
   const topSafePaddingLeft = virtualLandscape
     ? "max(8px, env(safe-area-inset-top, 0px))"
@@ -3539,15 +3828,99 @@ export function RemoteDesktopViewer({
     <div
       ref={rootRef}
       data-testid="remote-desktop-viewer"
+      data-background-mode={backgroundMode ? "1" : "0"}
       data-virtual-landscape={virtualLandscape ? "1" : "0"}
       data-immersive-fullscreen={effectiveFullscreen ? "1" : "0"}
-      className="relative w-full h-[100dvh] overflow-hidden select-none flex flex-col"
+      className={
+        backgroundMode
+          ? "overflow-hidden select-none flex flex-col"
+          : "relative w-full h-[100dvh] overflow-hidden select-none flex flex-col"
+      }
       style={rootStyle}
-      onDragEnter={handleStageDragEnter}
-      onDragOver={handleStageDragOver}
-      onDragLeave={handleStageDragLeave}
-      onDrop={handleStageDrop}
+      onDragEnter={backgroundMode ? undefined : handleStageDragEnter}
+      onDragOver={backgroundMode ? undefined : handleStageDragOver}
+      onDragLeave={backgroundMode ? undefined : handleStageDragLeave}
+      onDrop={backgroundMode ? undefined : handleStageDrop}
     >
+      {/* Background PiP Header / Compact Draggable Pill */}
+      {backgroundMode && (
+        <div
+          data-testid={pipCollapsed ? "rd-pip-pill" : "rd-pip-header"}
+          onPointerDown={handlePipDragStart}
+          onPointerMove={handlePipDragMove}
+          onPointerUp={handlePipDragEnd}
+          onPointerCancel={handlePipDragEnd}
+          className={
+            pipCollapsed
+              ? "flex items-center gap-1.5 px-3 py-1.5 cursor-grab active:cursor-grabbing"
+              : "flex items-center justify-between gap-1.5 px-2.5 py-1.5 border-b cursor-grab active:cursor-grabbing shrink-0"
+          }
+          style={{
+            borderColor: pipCollapsed ? undefined : "rgba(255, 255, 255, 0.10)",
+            touchAction: "none",
+          }}
+        >
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            <span
+              aria-hidden="true"
+              className="inline-block w-2 h-2 rounded-full shrink-0"
+              style={{ backgroundColor: statusDotColor }}
+            />
+            <span className="text-[12px] font-semibold truncate max-w-[110px]" style={{ color: "#F5F5F7" }}>
+              {displayName}
+            </span>
+            <span
+              className="text-[10px] font-medium px-1.5 py-0.5 rounded-full shrink-0"
+              style={{
+                backgroundColor: "rgba(255, 255, 255, 0.08)",
+                color: "#D4D4D8",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {telemetry.fps !== null && connectionState === "connected"
+                ? `${telemetry.fps}fps`
+                : copy.pipRunningLabel}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              data-testid="rd-pip-toggle-collapse-btn"
+              aria-label={pipCollapsed ? copy.pipExpandPreview : copy.pipCollapsePill}
+              onClick={() => setPipCollapsed((v) => !v)}
+              className="inline-flex items-center justify-center w-6 h-6 rounded-lg hover:bg-white/12 cursor-pointer"
+              style={{ color: "#E5E5EA" }}
+            >
+              <Icon name={pipCollapsed ? "chevron_up" : "chevron_down"} size={13} />
+            </button>
+            <button
+              type="button"
+              data-testid="rd-pip-restore-btn"
+              aria-label={copy.pipRestoreLabel}
+              onClick={() => onRestoreFromBackground?.()}
+              className="inline-flex items-center justify-center w-6 h-6 rounded-lg hover:bg-white/12 cursor-pointer"
+              style={{ color: "var(--aurora-accent)" }}
+            >
+              <Icon name="maximize" size={13} />
+            </button>
+            <button
+              type="button"
+              data-testid="rd-pip-close-btn"
+              aria-label={copy.pipCloseDisconnect}
+              onClick={() => {
+                void disconnectSession(true);
+                onExitSession?.();
+              }}
+              className="inline-flex items-center justify-center w-6 h-6 rounded-lg hover:bg-white/12 cursor-pointer"
+              style={{ color: "#FF6961" }}
+            >
+              <Icon name="close" size={13} />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Hidden File Input for manual file upload */}
       <input
         ref={fileInputRef}
@@ -3558,7 +3931,7 @@ export function RemoteDesktopViewer({
       />
 
       {/* Top hover trigger strip to reveal collapsed floating toolbar */}
-      {connectionState === "connected" && toolbarCollapsed && (
+      {!backgroundMode && connectionState === "connected" && toolbarCollapsed && (
         <div
           className="absolute top-0 left-0 right-0 h-7 z-20"
           onMouseEnter={() => {
@@ -3569,7 +3942,8 @@ export function RemoteDesktopViewer({
       )}
 
       {/* Floating Glass Top Toolbar */}
-      {connectionState === "connected" || connectionState === "connecting" || connectionState === "reconnecting" ? (
+      {!backgroundMode &&
+      (connectionState === "connected" || connectionState === "connecting" || connectionState === "reconnecting") ? (
         <div
           className="absolute left-0 right-0 z-30 flex justify-center pointer-events-none px-2"
           style={{
@@ -3639,11 +4013,10 @@ export function RemoteDesktopViewer({
               }}
             >
               <Link
-                href="/devices"
-                aria-label={copy.backToDevices}
-                onClick={() => {
-                  void disconnectSession(true);
-                }}
+                href={safeBackHref}
+                data-testid="rd-back-link"
+                aria-label={backLabel}
+                onClick={handleBackClick}
                 className="inline-flex items-center justify-center w-8 h-8 rounded-lg shrink-0 transition-colors hover:bg-white/10"
                 style={{ color: "#E5E5EA" }}
               >
@@ -3651,9 +4024,22 @@ export function RemoteDesktopViewer({
               </Link>
 
               <div className="flex flex-col min-w-0 flex-1 leading-tight">
-                <span className="text-[12.5px] font-semibold truncate" style={{ color: "#F5F5F7" }}>
-                  {displayName}
-                </span>
+                {canSwitchDevices ? (
+                  <button
+                    type="button"
+                    data-testid="rd-switch-device-btn"
+                    onClick={() => setActivePopover((p) => (p === "devices" ? null : "devices"))}
+                    className="inline-flex items-center gap-1 min-w-0 text-left cursor-pointer"
+                    style={{ color: "#F5F5F7" }}
+                  >
+                    <span className="text-[12.5px] font-semibold truncate">{displayName}</span>
+                    <Icon name="chevron_down" size={12} />
+                  </button>
+                ) : (
+                  <span className="text-[12.5px] font-semibold truncate" style={{ color: "#F5F5F7" }}>
+                    {displayName}
+                  </span>
+                )}
                 <div
                   data-testid="rd-telemetry-badge"
                   className="inline-flex items-center gap-1 text-[10.5px] font-medium min-w-0 overflow-hidden"
@@ -3702,6 +4088,21 @@ export function RemoteDesktopViewer({
                 </div>
               </div>
 
+              {onMinimizeToBackground && (
+                <ToolbarButton
+                  icon="pin"
+                  ariaLabel={copy.minimizeToBgAria}
+                  testId="rd-background-btn"
+                  onClick={() => {
+                    setActivePopover(null);
+                    setFsBrowserOpen(false);
+                    setToolbarCollapsed(false);
+                    setPipCollapsed(isTouchDevice);
+                    onMinimizeToBackground();
+                  }}
+                />
+              )}
+
               <ToolbarButton
                 icon="rotate"
                 active={isEffectiveLandscape}
@@ -3748,22 +4149,36 @@ export function RemoteDesktopViewer({
             >
               {/* Back link */}
               <Link
-                href="/devices"
-                aria-label={copy.backToDevices}
-                onClick={() => {
-                  void disconnectSession(true);
-                }}
+                href={safeBackHref}
+                data-testid="rd-back-link"
+                aria-label={backLabel}
+                onClick={handleBackClick}
                 className="inline-flex items-center justify-center w-8 h-8 rounded-lg shrink-0 transition-colors hover:bg-white/10"
                 style={{ color: "#E5E5EA" }}
               >
                 <Icon name="arrow_left" size={16} />
               </Link>
 
-              {/* Device identity + live telemetry pill */}
+              {/* Device identity (clickable switcher when >=2 devices) + live telemetry pill */}
               <div className="flex items-center gap-2 min-w-0 shrink-0 pr-1">
-                <span className="text-[13px] font-semibold truncate max-w-[110px] sm:max-w-[165px]" style={{ color: "#F5F5F7" }}>
-                  {displayName}
-                </span>
+                {canSwitchDevices ? (
+                  <button
+                    type="button"
+                    data-testid="rd-switch-device-btn"
+                    onClick={() => setActivePopover((p) => (p === "devices" ? null : "devices"))}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg hover:bg-white/10 transition-colors cursor-pointer min-w-0"
+                    style={{ color: "#F5F5F7" }}
+                  >
+                    <span className="text-[13px] font-semibold truncate max-w-[110px] sm:max-w-[165px]">
+                      {displayName}
+                    </span>
+                    <Icon name="chevron_down" size={12} />
+                  </button>
+                ) : (
+                  <span className="text-[13px] font-semibold truncate max-w-[110px] sm:max-w-[165px]" style={{ color: "#F5F5F7" }}>
+                    {displayName}
+                  </span>
+                )}
                 <div
                   data-testid="rd-telemetry-badge"
                   className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium shrink-0"
@@ -3958,6 +4373,23 @@ export function RemoteDesktopViewer({
                 }}
               />
 
+              {/* Minimize to Background PiP */}
+              {onMinimizeToBackground && (
+                <ToolbarButton
+                  icon="pin"
+                  label={copy.minimizeToBg}
+                  ariaLabel={copy.minimizeToBgAria}
+                  testId="rd-background-btn"
+                  onClick={() => {
+                    setActivePopover(null);
+                    setFsBrowserOpen(false);
+                    setToolbarCollapsed(false);
+                    setPipCollapsed(isTouchDevice);
+                    onMinimizeToBackground();
+                  }}
+                />
+              )}
+
               {/* Fullscreen toggle */}
               <ToolbarButton
                 icon={effectiveFullscreen ? "minimize" : "maximize"}
@@ -3986,7 +4418,7 @@ export function RemoteDesktopViewer({
       ) : null}
 
       {/* Toolbar Popover Panels (rendered safely inside viewport bounds for 320px+ mobile & desktop) */}
-      {activePopover && connectionState === "connected" && (
+      {!backgroundMode && activePopover && connectionState === "connected" && (
         <div
           className="absolute left-2 right-2 z-40 flex justify-center pointer-events-none"
           style={{ top: popoverTopOffset }}
@@ -4003,6 +4435,56 @@ export function RemoteDesktopViewer({
               boxShadow: "0 16px 40px rgba(0, 0, 0, 0.55)",
             }}
           >
+            {activePopover === "devices" && (
+              <>
+                <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-1" style={{ color: "#A1A1AA" }}>
+                  {copy.switchDeviceTitle}
+                </div>
+                {switcherDevices.map((dev) => {
+                  const targetId = dev.device_id || dev.id;
+                  const devName = dev.name || targetId;
+                  const isCurrent = targetId === deviceId || dev.id === deviceId;
+                  const isOnline = Boolean(dev.online);
+                  return (
+                    <button
+                      key={dev.id || targetId}
+                      type="button"
+                      data-testid={`rd-switch-device-option-${targetId}`}
+                      disabled={!isOnline && !isCurrent}
+                      onClick={() => handleSelectSwitchDevice(targetId, devName)}
+                      className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-left text-[12.5px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors hover:bg-white/10"
+                      style={{
+                        backgroundColor: isCurrent ? "var(--aurora-accent-soft)" : "transparent",
+                        color: isCurrent ? "var(--aurora-accent)" : "#F5F5F7",
+                        border: isCurrent ? "1px solid var(--aurora-accent-border)" : "1px solid transparent",
+                      }}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <PlatformGlyph name={devName} size={20} />
+                        <span className="truncate font-medium">{devName}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 shrink-0 text-[11px]">
+                        {isCurrent ? (
+                          <>
+                            <span>{copy.currentDeviceBadge}</span>
+                            <Icon name="check" size={13} />
+                          </>
+                        ) : isOnline ? (
+                          <span
+                            aria-hidden="true"
+                            className="w-2 h-2 rounded-full"
+                            style={{ backgroundColor: "var(--aurora-success)" }}
+                          />
+                        ) : (
+                          <span style={{ color: "#A1A1AA" }}>{copy.offlineDeviceBadge}</span>
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </>
+            )}
+
             {activePopover === "display" && (
               <>
                 <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-1" style={{ color: "#A1A1AA" }}>
@@ -4090,6 +4572,14 @@ export function RemoteDesktopViewer({
                   compatLabel={copy.codecCompatLabel}
                   value={codecPreference}
                   onChange={handleSelectCodecPreference}
+                />
+                <SharpnessToggleSection
+                  title={copy.sharpnessTitle}
+                  offLabel={copy.sharpnessOff}
+                  standardLabel={copy.sharpnessStandard}
+                  crispLabel={copy.sharpnessCrisp}
+                  value={sharpnessPreset}
+                  onChange={handleSelectSharpness}
                 />
               </>
             )}
@@ -4366,6 +4856,14 @@ export function RemoteDesktopViewer({
                   compatLabel={copy.codecCompatLabel}
                   value={codecPreference}
                   onChange={handleSelectCodecPreference}
+                />
+                <SharpnessToggleSection
+                  title={copy.sharpnessTitle}
+                  offLabel={copy.sharpnessOff}
+                  standardLabel={copy.sharpnessStandard}
+                  crispLabel={copy.sharpnessCrisp}
+                  value={sharpnessPreset}
+                  onChange={handleSelectSharpness}
                 />
 
                 <div className="h-px my-1" style={{ backgroundColor: "rgba(255,255,255,0.10)" }} />
@@ -5066,32 +5564,38 @@ export function RemoteDesktopViewer({
         </div>
       )}
 
-      {/* Main Video Stage */}
+      {/* Main Video Stage (remains mounted identically across fullscreen & background PiP for 0ms resume) */}
       <div
         ref={stageRef}
-        tabIndex={0}
+        tabIndex={backgroundMode ? -1 : 0}
         data-testid="rd-video-stage"
         data-remote-cursor-shape={remoteCursorShape}
         onContextMenu={(e) => e.preventDefault()}
-        onPointerDown={handleStagePointerDown}
-        onPointerMove={handleStagePointerMove}
-        onPointerUp={handleStagePointerUp}
-        onDoubleClick={handleStageDoubleClick}
-        onTouchStart={handleStageTouchStart}
-        onTouchMove={handleStageTouchMove}
-        onTouchEnd={handleStageTouchEnd}
-        onTouchCancel={handleStageTouchCancel}
-        className={`relative flex-1 w-full h-full flex items-center justify-center outline-none ${
-          fitMode === "actual" ? "overflow-auto" : "overflow-hidden"
-        }`}
+        onClick={backgroundMode ? () => onRestoreFromBackground?.() : undefined}
+        onPointerDown={backgroundMode ? undefined : handleStagePointerDown}
+        onPointerMove={backgroundMode ? undefined : handleStagePointerMove}
+        onPointerUp={backgroundMode ? undefined : handleStagePointerUp}
+        onDoubleClick={backgroundMode ? undefined : handleStageDoubleClick}
+        onTouchStart={backgroundMode ? undefined : handleStageTouchStart}
+        onTouchMove={backgroundMode ? undefined : handleStageTouchMove}
+        onTouchEnd={backgroundMode ? undefined : handleStageTouchEnd}
+        onTouchCancel={backgroundMode ? undefined : handleStageTouchCancel}
+        className={
+          backgroundMode && pipCollapsed
+            ? "w-0 h-0 overflow-hidden opacity-0 pointer-events-none absolute"
+            : `relative flex-1 w-full h-full flex items-center justify-center outline-none ${
+                !backgroundMode && fitMode === "actual" ? "overflow-auto" : "overflow-hidden"
+              }`
+        }
         style={{
           touchAction: "none",
           overscrollBehavior: "none",
           WebkitTouchCallout: "none",
           WebkitUserSelect: "none",
           userSelect: "none",
-          cursor:
-            viewOnly || connectionState !== "connected"
+          cursor: backgroundMode
+            ? "pointer"
+            : viewOnly || connectionState !== "connected"
               ? "default"
               : showLocalCursor && !(touchBarEnabled && touchInputMode === "trackpad")
                 ? remoteCursorShape
@@ -5217,7 +5721,7 @@ export function RemoteDesktopViewer({
         </div>
 
         {/* Connecting / Reconnecting overlay */}
-        {(connectionState === "connecting" || connectionState === "reconnecting") && (
+        {!backgroundMode && (connectionState === "connecting" || connectionState === "reconnecting") && (
           <div className="absolute inset-0 z-20 flex items-center justify-center p-4" style={{ backgroundColor: "rgba(11, 13, 16, 0.72)" }}>
             <Glass
               padding={24}
@@ -5245,7 +5749,7 @@ export function RemoteDesktopViewer({
         )}
 
         {/* Pre-connect / Permission Guidance / Offline / Error Card */}
-        {showGuidanceScreen && (
+        {!backgroundMode && showGuidanceScreen && (
           <div
             className="absolute inset-0 z-20 flex items-center justify-center p-4 overflow-y-auto"
             style={{
@@ -5270,12 +5774,14 @@ export function RemoteDesktopViewer({
                   </div>
                 </div>
                 <Link
-                  href="/devices"
+                  href={safeBackHref}
+                  data-testid="rd-back-link"
+                  onClick={handleBackClick}
                   className="aurora-btn aurora-btn-sm aurora-btn-ghost shrink-0"
                   style={{ textDecoration: "none" }}
                 >
                   <Icon name="arrow_left" size={13} />
-                  <span>{copy.backToDevices}</span>
+                  <span>{backLabel}</span>
                 </Link>
               </div>
 
@@ -5345,12 +5851,13 @@ export function RemoteDesktopViewer({
                       {copy.retryCheck}
                     </Btn>
                     <Link
-                      href="/devices"
+                      href={safeBackHref}
+                      onClick={handleBackClick}
                       className="aurora-btn aurora-btn-sm aurora-btn-glass"
                       style={{ textDecoration: "none" }}
                     >
                       <Icon name="arrow_left" size={13} />
-                      <span>{copy.backToDevices}</span>
+                      <span>{backLabel}</span>
                     </Link>
                   </div>
                 </GuidanceBlock>
@@ -5372,12 +5879,13 @@ export function RemoteDesktopViewer({
                       <span>{copy.openRemoteTerminal}</span>
                     </Link>
                     <Link
-                      href="/devices"
+                      href={safeBackHref}
+                      onClick={handleBackClick}
                       className="aurora-btn aurora-btn-sm aurora-btn-glass"
                       style={{ textDecoration: "none" }}
                     >
                       <Icon name="arrow_left" size={13} />
-                      <span>{copy.backToDevices}</span>
+                      <span>{backLabel}</span>
                     </Link>
                   </div>
                 </GuidanceBlock>
@@ -5518,7 +6026,7 @@ export function RemoteDesktopViewer({
       </div>
 
       {/* Collapsible Bottom Touch Shortcut Bar (Mobile / Tablet / Desktop Preview) */}
-      {connectionState === "connected" && touchBarEnabled && (
+      {!backgroundMode && connectionState === "connected" && touchBarEnabled && (
         <div
           data-testid="rd-touch-bar"
           className="absolute left-0 right-0 z-30 flex flex-col items-center pointer-events-none"
@@ -6136,6 +6644,57 @@ function TouchKeyButton({
       {icon && <Icon name={icon} size={13.5} />}
       {label && <span className="whitespace-nowrap">{label}</span>}
     </button>
+  );
+}
+
+function SharpnessToggleSection({
+  title,
+  offLabel,
+  standardLabel,
+  crispLabel,
+  value,
+  onChange,
+}: {
+  title: string;
+  offLabel: string;
+  standardLabel: string;
+  crispLabel: string;
+  value: SharpnessPreset;
+  onChange: (next: SharpnessPreset) => void;
+}) {
+  const options: Array<{ id: SharpnessPreset; label: string }> = [
+    { id: "off", label: offLabel },
+    { id: "standard", label: standardLabel },
+    { id: "crisp", label: crispLabel },
+  ];
+  return (
+    <div className="mt-1.5 pt-2 border-t flex flex-col gap-1.5" style={{ borderColor: "rgba(255,255,255,0.08)" }}>
+      <div className="text-[10.5px] font-semibold uppercase tracking-wider px-1" style={{ color: "#A1A1AA" }}>
+        {title}
+      </div>
+      <div className="grid grid-cols-3 gap-1.5">
+        {options.map((opt) => {
+          const active = value === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              data-testid={`rd-sharpness-${opt.id}`}
+              aria-pressed={active}
+              onClick={() => onChange(opt.id)}
+              className="px-2 py-1.5 rounded-xl text-[11.5px] font-medium text-center cursor-pointer transition-colors"
+              style={{
+                backgroundColor: active ? "var(--aurora-accent-soft)" : "rgba(255,255,255,0.06)",
+                color: active ? "var(--aurora-accent)" : "#F5F5F7",
+                border: active ? "1px solid var(--aurora-accent-border)" : "1px solid rgba(255,255,255,0.08)",
+              }}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 

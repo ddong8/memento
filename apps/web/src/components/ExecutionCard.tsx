@@ -10,6 +10,7 @@ import type { TaskEvent } from "@memento/core";
 import TaskTimeline from "./TaskTimeline";
 import { useMediaInspector, extractMediaFromMarkdown } from "./viewers/MediaInspectorContext";
 import { deviceOfCall } from "@/lib/file-devices";
+import { buildRemoteDesktopHref, getCurrentRelativeHref } from "@/lib/remote-desktop/navigation";
 import {
   formatToolArgsSummary,
   formatToolResultMarkdown,
@@ -1210,7 +1211,10 @@ const ExecutionCard = memo(function ExecutionCard({
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 {isAuthExpiredError && targetDeviceId && (
                   <Link
-                    href={`/devices/${encodeURIComponent(targetDeviceId)}/remote${machineName && machineName !== targetDeviceId ? `?name=${encodeURIComponent(machineName)}` : ""}`}
+                    href={buildRemoteDesktopHref(targetDeviceId, {
+                      name: machineName && machineName !== targetDeviceId ? machineName : undefined,
+                      from: getCurrentRelativeHref(),
+                    })}
                     data-testid="execution-open-remote-desktop"
                     onClick={(e) => e.stopPropagation()}
                     style={{

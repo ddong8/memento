@@ -13,6 +13,7 @@ import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { useDialogFocusTrap } from "@/lib/dialog-focus-trap";
 import { fmt, useI18n } from "@/lib/i18n";
 import { showInAppToast } from "@/lib/native-notify";
+import { buildRemoteDesktopHref, getCurrentRelativeHref } from "@/lib/remote-desktop/navigation";
 import { GitDeliverTab } from "./git-diff/GitDeliverTab";
 import { GitDiffViewTab } from "./git-diff/GitDiffViewTab";
 import { GitScopeAndWorktreeBars } from "./git-diff/GitScopeAndWorktreeBars";
@@ -319,9 +320,10 @@ export function GitDiffDrawer({
                   icon="devices"
                   data-testid="git-open-remote-desktop-btn"
                   onClick={() => {
-                    const href = `/devices/${encodeURIComponent(deviceId)}/remote${
-                      deviceName ? `?name=${encodeURIComponent(deviceName)}` : ""
-                    }`;
+                    const href = buildRemoteDesktopHref(deviceId, {
+                      name: deviceName || undefined,
+                      from: getCurrentRelativeHref() || "/ask",
+                    });
                     onClose();
                     if (typeof window.__memento_navigate === "function") {
                       window.__memento_navigate(href);

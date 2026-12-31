@@ -9,6 +9,7 @@ import { useDialogFocusTrap } from "@/lib/dialog-focus-trap";
 import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { useI18n } from "@/lib/i18n";
 import { useDevice } from "@/lib/device-context";
+import { buildRemoteDesktopHref, getCurrentRelativeHref } from "@/lib/remote-desktop/navigation";
 import { useTheme } from "@/lib/theme-context";
 import { Icon, ToolGlyph, type IconName } from "@/components/aurora/Icon";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
@@ -227,7 +228,10 @@ export default function CommandPalette({ initialOpen = false }: { initialOpen?: 
           if (preferred) {
             const targetId = preferred.device_id || preferred.id;
             router.push(
-              `/devices/${encodeURIComponent(targetId)}/remote?name=${encodeURIComponent(preferred.name || targetId)}`,
+              buildRemoteDesktopHref(targetId, {
+                name: preferred.name || targetId,
+                from: getCurrentRelativeHref() || pathname || "/devices",
+              }),
             );
           } else {
             router.push("/devices");

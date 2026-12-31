@@ -11,6 +11,7 @@ import {
 } from "@/lib/build-update";
 import { PluginProvider } from "@/lib/plugins-context";
 import { DeviceProvider, useDevice } from "@/lib/device-context";
+import { RemoteDesktopPortalProvider } from "@/lib/remote-desktop/portal-context";
 import { I18nProvider } from "@/lib/i18n/provider";
 import { useI18n } from "@/lib/i18n";
 import zhCNCore, { zhCNCoreRaw } from "@/lib/i18n/zh-CN-core";
@@ -291,7 +292,9 @@ export default function AuthenticatedAppShell({
       <PluginProvider>
         <SidebarProvider>
           <DeviceProvider>
-            <AuthenticatedShellOverlaysAndChrome>{children}</AuthenticatedShellOverlaysAndChrome>
+            <RemoteDesktopPortalProvider>
+              <AuthenticatedShellOverlaysAndChrome>{children}</AuthenticatedShellOverlaysAndChrome>
+            </RemoteDesktopPortalProvider>
           </DeviceProvider>
         </SidebarProvider>
       </PluginProvider>

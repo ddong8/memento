@@ -15,6 +15,7 @@ import { useTheme } from "@/lib/theme-context";
 import { useSidebar } from "@/lib/sidebar-context";
 import { useIsDesktopApp, useIsMacDesktop } from "@/hooks/useClientEnv";
 import { hasNativeMenu, popupNativeMenu, type NativeMenuItem } from "@/lib/native-menu";
+import { buildRemoteDesktopHref, getCurrentRelativeHref } from "@/lib/remote-desktop/navigation";
 import type { ExecutionMode } from "@/lib/ask/turns";
 import type { ModelQuota } from "@/lib/ask/model-limits";
 
@@ -477,7 +478,10 @@ export const AskTopBar = memo(function AskTopBar({
                           selectedDevice && (dev.device_id === selectedDevice || dev.id === selectedDevice),
                         );
                         const isOnline = Boolean(dev.online);
-                        const href = `/devices/${encodeURIComponent(targetId)}/remote?name=${encodeURIComponent(devName)}`;
+                        const href = buildRemoteDesktopHref(targetId, {
+                          name: devName,
+                          from: getCurrentRelativeHref() || "/ask",
+                        });
                         return (
                           <button
                             key={dev.id || targetId}

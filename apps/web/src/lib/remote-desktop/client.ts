@@ -2429,6 +2429,25 @@ export class RemoteDesktopClient {
     });
   }
 
+  /**
+   * Lowers capture/stream frame rate to 10fps when the viewer is minimized into background PiP
+   * (saving ~80% CPU and bandwidth while keeping the live preview smooth), and immediately restores
+   * full 60fps + fresh keyframe on resume.
+   */
+  public setBackgroundThrottle(throttled: boolean): boolean {
+    if (this.closed) return false;
+    const sent = this.sendInput({
+      type: "set_quality",
+      quality: this.quality,
+      maxFps: throttled ? 10 : 60,
+      codecPreference: this.codecPreference,
+    });
+    if (!throttled) {
+      this.requestKeyframe();
+    }
+    return sent;
+  }
+
   public async setCodecPreference(pref: RemoteDesktopCodecPreference): Promise<boolean> {
     this.codecPreference = normalizeRemoteDesktopCodecPreference(pref);
     if (this.closed) return false;

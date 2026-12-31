@@ -15,6 +15,7 @@ import { Btn, Glass, Skeleton, TopBar } from "@/components/aurora/primitives";
 import { alertDialog } from "@/components/ui/ConfirmDialog";
 import { useDialogFocusTrap } from "@/lib/dialog-focus-trap";
 import { useMobileOverlay } from "@/lib/mobile-overlay";
+import { buildRemoteDesktopHref } from "@/lib/remote-desktop/navigation";
 import { ExecutorGuide } from "./ExecutorGuide";
 import { AgentLoginModal } from "./AgentLogin";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
@@ -591,7 +592,10 @@ node packages/daemon/dist/cli.js install-service`}
                       const isEn = locale === "en-US";
                       const hasDesktopClient = !(d.collector_version && d.collector_version.startsWith("node-"));
                       const remoteTargetId = d.device_id || d.id;
-                      const remoteHref = `/devices/${encodeURIComponent(remoteTargetId)}/remote?name=${encodeURIComponent(d.name)}`;
+                      const remoteHref = buildRemoteDesktopHref(remoteTargetId, {
+                        name: d.name,
+                        from: "/devices",
+                      });
                       if (isOnline && hasDesktopClient) {
                         return (
                           <Link

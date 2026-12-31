@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `d1eef352` · Updated: `2026-12-31`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `26e12e5d` · Updated: `2026-12-31`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,10 +13,10 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 51 组 API 路由 / 444 个接口 · 40 个前端页面 · 49 个数据模型 · 100 个服务模块 · 500 个测试文件
+- 规模 (Scale): 9 个子系统 · 51 组 API 路由 / 444 个接口 · 40 个前端页面 · 49 个数据模型 · 100 个服务模块 · 501 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `d1eef352` (2026-12-31): test(desktop): 适配Windows路径分隔符修复macOS原生输入路径解析单测
+- 最近改动 (Latest): `4b64cb8e` (2026-12-31): fix(build): 移除buildWindows中误插的macOS编译片段并升版至v1.0.305
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -788,7 +788,7 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 169 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 170 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
 | packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 142 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
 | packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 118 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 28 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server-modular-20261228.test.ts`, `embedded-server.test.ts` |
@@ -806,8 +806,8 @@ flowchart TD
 - [`apps/web/src/components/devices/RemoteDesktopViewer.tsx`](apps/web/src/components/devices/RemoteDesktopViewer.tsx) (12 commits)
 - [`apps/web/test/remote-desktop-viewer.test.tsx`](apps/web/test/remote-desktop-viewer.test.tsx) (12 commits)
 - [`apps/desktop/test/remote-desktop-host.test.ts`](apps/desktop/test/remote-desktop-host.test.ts) (11 commits)
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (11 commits)
 - [`apps/web/src/lib/remote-desktop/client.ts`](apps/web/src/lib/remote-desktop/client.ts) (10 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (10 commits)
 - [`packages/core/src/remote-desktop.ts`](packages/core/src/remote-desktop.ts) (8 commits)
 - [`packages/core/test/remote-desktop.test.ts`](packages/core/test/remote-desktop.test.ts) (8 commits)
 - [`apps/desktop/test/remote-desktop-input.test.ts`](apps/desktop/test/remote-desktop-input.test.ts) (7 commits)
@@ -833,12 +833,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `4b64cb8e` (2026-12-31): fix(build): 移除buildWindows中误插的macOS编译片段并升版至v1.0.305
 - `d1eef352` (2026-12-31): test(desktop): 适配Windows路径分隔符修复macOS原生输入路径解析单测
 - `1ea04ed2` (2026-12-31): perf(remote-desktop): 实现Windows纯GPU零回读光标合成、macOS原生Swift极速输入、P2P 120Hz自适应鼠标与音频秒连解耦(v1.0.304)
 - `02ead2ea` (2026-12-30): fix(remote-desktop): 事件流不再把登录 token 放进网址
 - `4ba136b8` (2026-12-31): perf(remote-desktop): 重构Windows C#原生输入循环提速100倍、优化Mac触控板跨系统滚轮与首帧光标兜底(v1.0.303)
 - `126e57c2` (2026-12-31): fix(remote-desktop): 修复Windows原生DXGI硬编未合成硬件鼠标光标导致远程无光标问题(v1.0.302)
-- `e2bd3a50` (2026-12-31): perf(remote-desktop): 新增原生秒连防offer_failed、弱网动态帧率保清晰、高保真桌面音频与Linux硬编HEVC(v1.0.301)
 
 ## 10. Key Environment Variables & Configuration
 
@@ -861,8 +861,8 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `4b64cb8e` fix(build): 移除buildWindows中误插的macOS编译片段并升版至v1.0.305 → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 - `1ea04ed2` perf(remote-desktop): 实现Windows纯GPU零回读光标合成、macOS原生Swift极速输入、P2P 120Hz自适应鼠标与音频秒连解 → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
-- `4ba136b8` perf(remote-desktop): 重构Windows C#原生输入循环提速100倍、优化Mac触控板跨系统滚轮与首帧光标兜底(v1.0.303) → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

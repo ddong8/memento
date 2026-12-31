@@ -3115,7 +3115,13 @@ describe("RemoteDesktopViewer Mobile Touchscreen Polish (Portrait 1:1 Trackpad, 
     });
     expect(fake.sentInputs.length).toBe(countBeforeLift);
 
-    // 2) Direct drag (>8px) emits mouse_down at initial start point (clientX=195 -> x=0.5), NOT at moved point (clientX=273 -> x=0.7)
+    // 2) Direct drag (>8px) after toggling off default 1-finger scroll emits mouse_down at initial start point (clientX=195 -> x=0.5), NOT at moved point (clientX=273 -> x=0.7)
+    const scrollLockToggle = container.querySelector('[data-testid="rd-touch-scroll-lock-btn"]') as HTMLButtonElement;
+    expect(scrollLockToggle.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => {
+      scrollLockToggle.click();
+    });
+    expect(scrollLockToggle.getAttribute("aria-pressed")).toBe("false");
     fake.sentInputs.length = 0;
     await act(async () => {
       dispatchTouch(stage, "touchstart", [{ clientX: 195, clientY: 422 }]);
@@ -3277,12 +3283,9 @@ describe("RemoteDesktopViewer Mobile Touchscreen Polish (Portrait 1:1 Trackpad, 
     expect(fake.sentInputs.filter((m) => m.type === "mouse_wheel")).toHaveLength(0);
     expect(zoomBtn.textContent).not.toContain("1x");
 
-    // 4) One-handed "单指滑屏" lock: single-finger vertical swipe scrolls page, while single tap still clicks
+    // 4) One-handed "单指滑屏" lock is ON by default: single-finger vertical swipe scrolls page, while single tap still clicks
     const scrollLockBtn = container.querySelector('[data-testid="rd-touch-scroll-lock-btn"]') as HTMLButtonElement;
     expect(scrollLockBtn).not.toBeNull();
-    await act(async () => {
-      scrollLockBtn.click();
-    });
     expect(scrollLockBtn.getAttribute("aria-pressed")).toBe("true");
     fake.sentInputs.length = 0;
     await act(async () => {

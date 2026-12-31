@@ -656,8 +656,13 @@ describe("RemoteDesktopViewer back-to-origin, background PiP, device switcher & 
     });
     expect(sendShortcutSpy).toHaveBeenCalledWith(["Meta", "Tab"]);
 
-    // 4) Toggling scroll lock persists in localStorage
+    // 4) Single-finger scroll lock defaults to ON and toggling persists in localStorage
     const scrollLockBtn = container.querySelector('[data-testid="rd-touch-scroll-lock-btn"]') as HTMLButtonElement;
+    expect(scrollLockBtn.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => {
+      scrollLockBtn.click();
+    });
+    expect(window.localStorage.getItem("memento_rd_scroll_lock_v1")).toBe("0");
     await act(async () => {
       scrollLockBtn.click();
     });

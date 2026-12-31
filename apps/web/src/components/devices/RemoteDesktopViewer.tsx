@@ -2940,21 +2940,7 @@ export function RemoteDesktopViewer({
         g.scrollVelY = 0;
         g.lastScrollAt = 0;
 
-        if (!viewOnly && touchScrollLock) {
-          const mapped = mapClientPoint(t0.clientX, t0.clientY);
-          g.startNormX = mapped.x;
-          g.startNormY = mapped.y;
-          g.startInside = mapped.inside;
-          if (mapped.inside) {
-            virtualCursorRef.current = { x: mapped.x, y: mapped.y };
-            clientRef.current?.sendInput({
-              type: "mouse_move",
-              x: mapped.x,
-              y: mapped.y,
-              displayId: activeDisplayId,
-            });
-          }
-        } else if (!viewOnly && touchInputMode === "trackpad") {
+        if (!viewOnly && touchInputMode === "trackpad") {
           g.longPressTimer = setTimeout(() => {
             g.longPressTimer = null;
             if (g.mode === "single" && !g.moved) {
@@ -3053,7 +3039,6 @@ export function RemoteDesktopViewer({
       showTouchRipple,
       stopScrollInertia,
       touchInputMode,
-      touchScrollLock,
       viewOnly,
     ],
   );
@@ -3098,7 +3083,7 @@ export function RemoteDesktopViewer({
           return;
         }
 
-        if (touchScrollLock) {
+        if (touchScrollLock && touchInputMode === "direct") {
           if (g.moved) {
             const scrollTarget = g.startInside
               ? { x: g.startNormX, y: g.startNormY }
@@ -3391,7 +3376,7 @@ export function RemoteDesktopViewer({
             }
             triggerHaptic("light");
           }
-        } else if (touchScrollLock && g.moved && !viewOnly && g.lastScrollAt > 0 && Date.now() - g.lastScrollAt < 95) {
+        } else if (touchScrollLock && touchInputMode === "direct" && g.moved && !viewOnly && g.lastScrollAt > 0 && Date.now() - g.lastScrollAt < 95) {
           startScrollInertia(g.scrollVelX, g.scrollVelY, g.lastScrollTarget, activeDisplayId);
         }
         if (g.zoomPanDirty) {
@@ -6991,17 +6976,24 @@ export function RemoteDesktopViewer({
                 />
                 <TouchKeyButton
                   label={copy.touchScrollLock}
-                  active={touchScrollLock}
+                  active={touchScrollLock && touchInputMode === "direct"}
                   disabled={viewOnly}
                   ariaLabel={copy.touchScrollLockAria}
                   testId="rd-touch-scroll-lock-btn"
-                  onClick={() =>
+                  onClick={() => {
+                    if (touchInputMode === "trackpad") {
+                      setTouchInputMode("direct");
+                      writeStoredTouchInputMode("direct");
+                      setTouchScrollLock(true);
+                      writeStoredTouchScrollLock(true);
+                      return;
+                    }
                     setTouchScrollLock((v) => {
                       const next = !v;
                       writeStoredTouchScrollLock(next);
                       return next;
-                    })
-                  }
+                    });
+                  }}
                 />
                 <TouchKeyButton
                   label={touchInputMode === "trackpad" ? copy.touchTrackpad : copy.touchDirect}

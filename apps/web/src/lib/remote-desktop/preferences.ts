@@ -71,11 +71,14 @@ export function writeStoredAudioEnabled(enabled: boolean): void {
 }
 
 export function readStoredTouchScrollLock(): boolean {
-  if (typeof window === "undefined") return false;
+  if (typeof window === "undefined") return true;
   try {
-    return window.localStorage?.getItem(SCROLL_LOCK_STORAGE_KEY) === "1";
+    const raw = window.localStorage?.getItem(SCROLL_LOCK_STORAGE_KEY);
+    if (raw === "0") return false;
+    if (raw === "1") return true;
+    return true;
   } catch {
-    return false;
+    return true;
   }
 }
 

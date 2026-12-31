@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `4945f14b` · Updated: `2026-12-31`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `1f7e164e` · Updated: `2026-12-31`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,11 +13,11 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 51 组 API 路由 / 444 个接口 · 40 个前端页面 · 49 个数据模型 · 100 个服务模块 · 501 个测试文件
+- 规模 (Scale): 9 个子系统 · 51 组 API 路由 / 444 个接口 · 40 个前端页面 · 49 个数据模型 · 100 个服务模块 · 502 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `8a303ac5` (2026-12-31): fix(remote-desktop): 将远程桌面顶部栏「后台」按钮前移至返回键旁与移动端功能区首位
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-LATEX-MATH`
+- 最近改动 (Latest): `616e5ca0` (2026-12-31): feat(remote-desktop): 6 项便捷性体验升级（触控栏高频重排、偏好持久化、后台一键恢复、一键切屏、前台秒重连与本地热键）
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L815-L832 |
 | 9. Recent Architectural Evolutions | L834-L841 |
 | 10. Key Environment Variables & Configuration | L843-L855 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L857-L864 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L857-L860 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -788,7 +788,7 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 170 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 171 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
 | packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 142 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
 | packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 118 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 28 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server-modular-20261228.test.ts`, `embedded-server.test.ts` |
@@ -801,11 +801,11 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`apps/web/src/components/devices/RemoteDesktopViewer.tsx`](apps/web/src/components/devices/RemoteDesktopViewer.tsx) (19 commits)
+- [`apps/web/src/components/devices/RemoteDesktopViewer.tsx`](apps/web/src/components/devices/RemoteDesktopViewer.tsx) (20 commits)
 - [`apps/desktop/src/remote-desktop/host-manager.ts`](apps/desktop/src/remote-desktop/host-manager.ts) (17 commits)
+- [`apps/web/src/lib/remote-desktop/client.ts`](apps/web/src/lib/remote-desktop/client.ts) (15 commits)
+- [`apps/web/test/remote-desktop-viewer.test.tsx`](apps/web/test/remote-desktop-viewer.test.tsx) (15 commits)
 - [`apps/desktop/static/remote-host.html`](apps/desktop/static/remote-host.html) (14 commits)
-- [`apps/web/src/lib/remote-desktop/client.ts`](apps/web/src/lib/remote-desktop/client.ts) (14 commits)
-- [`apps/web/test/remote-desktop-viewer.test.tsx`](apps/web/test/remote-desktop-viewer.test.tsx) (14 commits)
 - [`apps/desktop/test/remote-desktop-host.test.ts`](apps/desktop/test/remote-desktop-host.test.ts) (13 commits)
 - [`apps/desktop/native/capture/windows/main.cpp`](apps/desktop/native/capture/windows/main.cpp) (10 commits)
 - [`apps/desktop/test/remote-desktop-input.test.ts`](apps/desktop/test/remote-desktop-input.test.ts) (10 commits)
@@ -833,12 +833,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `616e5ca0` (2026-12-31): feat(remote-desktop): 6 项便捷性体验升级（触控栏高频重排、偏好持久化、后台一键恢复、一键切屏、前台秒重连与本地热键）
 - `8a303ac5` (2026-12-31): fix(remote-desktop): 将远程桌面顶部栏「后台」按钮前移至返回键旁与移动端功能区首位
 - `2f98166d` (2026-12-31): perf(web): 手机端远程与长对话流畅度 5 项全链路优化（零重渲染 GPU 缩放/水波纹、阻尼惯性滑屏、滚轮合并、移动端去视频毛玻璃与 2x DPR 收敛）
 - `80a81f2f` (2026-12-31): fix(web): 改用流内 flex + CSS 计数器渲染 Markdown 列表序号，彻底杜绝裁切与错位
 - `0bf3eddd` (2026-12-31): fix(web): 按最大序号动态调整有序列表左内边距，使 1-9 与无序列表对齐且两位数不裁切
 - `4e4639a4` (2026-12-31): fix(remote-desktop): 修复 Windows 原生输入引擎 LoadCursor 类型匹配并升版 v1.0.314
-- `289d07cb` (2026-12-31): fix(remote-desktop): 修复手机端高刷屏双指手势滚屏误判与放大锁死并新增单指滑屏开关
 
 ## 10. Key Environment Variables & Configuration
 
@@ -858,10 +858,6 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 - 业务蓝图：[BUSINESS_BLUEPRINT.md](BUSINESS_BLUEPRINT.md) · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 结论：✅ 没有失效或违规
-
-### 最近提交碰到的业务条目（改动后复查它们还成不成立）
-
-- `80a81f2f` fix(web): 改用流内 flex + CSS 计数器渲染 Markdown 列表序号，彻底杜绝裁切与错位 → `R-LATEX-MATH`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

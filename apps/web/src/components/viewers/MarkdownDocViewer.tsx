@@ -15,6 +15,7 @@ import { useMediaInspector, type MediaItem } from "./MediaInspectorContext";
 import { dirOfPath, getFilenameFromUrl, isLocalFilePath, resolveMediaUrl, safeDecodePath } from "./media-utils";
 import { fetchExternalText } from "./doc-fetch";
 import type { WeChatPluginConfig } from "./WeChatPublishModal";
+import { prepareMarkdownImagesForWeChat, resolveWorkbenchImageUrl } from "./wechat-images";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 const WeChatPublishModal = dynamic(
@@ -370,11 +371,12 @@ export function MarkdownDocViewer({
     try {
       setCopyingRich(true);
       const siteOrigin = (wechatConfig.official_site_url || (typeof window !== "undefined" ? window.location.origin : "")).replace(/\/+$/, "");
-      const normalizedContent = siteOrigin
-        ? content
-            .replace(/\((?:https?:\/\/[^/]+)?(?:\.\/|\.\.\/)?assets\/([^)]+)\)/g, `(${siteOrigin}/article/$1)`)
-            .replace(/\(\/article\/([^)]+)\)/g, `(${siteOrigin}/article/$1)`)
-        : content;
+      const normalizedContent = await prepareMarkdownImagesForWeChat(content, {
+        wxApiBase: wechatApiBase,
+        baseDir: docDir,
+        siteOrigin,
+        preferHostedUrl: true,
+      });
       const res = await fetch(`${wechatApiBase}/api/convert`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -762,7 +764,7 @@ export function MarkdownDocViewer({
             {/* 2.35:1 官方首图卡片 */}
             {(() => {
               const coverMatch = content.match(/!\[.*?\]\((https?:\/\/[^\s)]+|\/article\/[^\s)]+|[^\s)]+\.(?:png|jpg|jpeg|webp))\)/i);
-              const coverUrl = coverMatch ? resolveMediaUrl(coverMatch[1]).playUrl : null;
+              const coverUrl = coverMatch ? resolveWorkbenchImageUrl(coverMatch[1], docDir) : null;
               return (
                 <div
                   className="mx-5 my-2 rounded-2xl overflow-hidden shadow-md relative text-white p-4 min-h-[140px] flex flex-col justify-end shrink-0 border border-black/5"
@@ -849,6 +851,7 @@ export function MarkdownDocViewer({
           defaultTitle={item.title}
           initialThemeId={themeId}
           pluginConfig={wechatConfig}
+          baseDir={docDir}
         />
       )}
     </div>

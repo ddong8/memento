@@ -7,6 +7,7 @@ import { SiWechat, SiZhihu, SiSinaweibo, SiXiaohongshu } from "@/components/icon
 import { useDialogFocusTrap } from "@/lib/dialog-focus-trap";
 import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
+import { fetchWorkbenchImageBlob, prepareMarkdownImagesForWeChat, resolveWorkbenchImageUrl } from "./wechat-images";
 
 export interface WeChatPluginConfig {
   api_base_url?: string;
@@ -22,6 +23,7 @@ export interface WeChatPublishModalProps {
   defaultTitle?: string;
   initialThemeId?: string;
   pluginConfig?: WeChatPluginConfig;
+  baseDir?: string | null;
 }
 
 const THEMES = [
@@ -31,7 +33,7 @@ const THEMES = [
   { id: "red", name: "中国红韵", color: "#D70015", desc: "喜庆醒目，适合重要通告与节日" },
 ];
 
-function extractTitleAndDigest(md: string, fallbackTitle?: string, siteOrigin?: string): { title: string; digest: string; firstImage?: string } {
+function extractTitleAndDigest(md: string, fallbackTitle?: string, siteOrigin?: string, baseDir?: string | null): { title: string; digest: string; firstImage?: string } {
   const lines = md.split("\n");
   let foundTitle = "";
   const digestCandidates: string[] = [];
@@ -45,12 +47,9 @@ function extractTitleAndDigest(md: string, fallbackTitle?: string, siteOrigin?: 
       continue;
     }
     if (!firstImage) {
-      const imgMatch = trimmed.match(/!\[.*?\]\((https?:\/\/[^\s)]+|\/[^\s)]+|\.\/[^\s)]+)\)/);
+      const imgMatch = trimmed.match(/!\[.*?\]\((<[^>]+>|[^)\s]+)(?:\s+"[^"]*")?\)/);
       if (imgMatch && imgMatch[1]) {
-        let u = imgMatch[1];
-        if (u.startsWith("/article/") && originBase) u = `${originBase}${u}`;
-        else if (u.includes("assets/") && originBase) u = u.replace(/^.*assets\//, `${originBase}/article/`);
-        firstImage = u;
+        firstImage = resolveWorkbenchImageUrl(imgMatch[1], baseDir, originBase);
       }
     }
     if (trimmed && !trimmed.startsWith("#") && !trimmed.startsWith("!") && !trimmed.startsWith("```") && !trimmed.startsWith(">")) {
@@ -74,6 +73,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
   defaultTitle,
   initialThemeId,
   pluginConfig,
+  baseDir,
 }: WeChatPublishModalProps) {
   const wxApiBase = (pluginConfig?.api_base_url || "").trim().replace(/\/+$/, "");
   const configuredDefaultAuthor = (pluginConfig?.default_author || "Memento").trim() || "Memento";
@@ -113,7 +113,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
 
   useEffect(() => {
     if (isOpen) {
-      const extracted = extractTitleAndDigest(markdown, defaultTitle, configuredOfficialSite);
+      const extracted = extractTitleAndDigest(markdown, defaultTitle, configuredOfficialSite, baseDir);
       setTitle(extracted.title);
       setAuthor(configuredDefaultAuthor);
       setDigest(extracted.digest);
@@ -131,7 +131,7 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
       revokeCoverObjectUrl();
       setCoverPreviewUrl(null);
     }
-  }, [isOpen, markdown, defaultTitle, initialThemeId, configuredDefaultAuthor, configuredDefaultCoverId, configuredOfficialSite, revokeCoverObjectUrl]);
+  }, [isOpen, markdown, defaultTitle, initialThemeId, configuredDefaultAuthor, configuredDefaultCoverId, configuredOfficialSite, baseDir, revokeCoverObjectUrl]);
 
   useMobileOverlay(isOpen);
   useDialogFocusTrap(dialogRef, isOpen);
@@ -188,11 +188,9 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
     setCoverUploading(true);
     setError(null);
     try {
-      const resp = await fetch(imgUrl);
-      if (!resp.ok) throw new Error("获取正文配图失败");
-      const blob = await resp.blob();
+      const { blob, filename } = await fetchWorkbenchImageBlob(imgUrl);
       const formData = new FormData();
-      formData.append("file", blob, "article_cover.png");
+      formData.append("file", blob, filename || "article_cover.png");
       const res = await fetch(`${wxApiBase}/api/wechat/upload-cover`, {
         method: "POST",
         body: formData,
@@ -236,15 +234,18 @@ export const WeChatPublishModal = memo(function WeChatPublishModal({
     setSuccessMediaId(null);
 
     try {
-      // 1. 样式转换与微信特化内联，按插件配置追加官网链接
-      setStepStatus("正在进行微信专属排版与内联样式编译...");
+      // 1. 自动上传本地与相对路径配图，再进行微信专属排版与内联样式编译
       const siteOrigin = configuredOfficialSite || (typeof window !== "undefined" ? window.location.origin : "");
-      let normalizedMarkdown = markdown;
-      if (siteOrigin) {
-        normalizedMarkdown = normalizedMarkdown
-          .replace(/\((?:https?:\/\/[^/]+)?(?:\.\/|\.\.\/)?assets\/([^)]+)\)/g, `(${siteOrigin}/article/$1)`)
-          .replace(/\(\/article\/([^)]+)\)/g, `(${siteOrigin}/article/$1)`);
-      }
+      setStepStatus("正在检查并上传正文配图...");
+      let normalizedMarkdown = await prepareMarkdownImagesForWeChat(markdown, {
+        wxApiBase,
+        baseDir,
+        siteOrigin,
+        onProgress: (done, total) => {
+          setStepStatus(`正在上传正文配图 (${done}/${total})...`);
+        },
+      });
+      setStepStatus("正在进行微信专属排版与内联样式编译...");
 
       if (configuredOfficialSite && !normalizedMarkdown.includes(configuredOfficialSite)) {
         normalizedMarkdown = `${normalizedMarkdown.trimEnd()}\n\n---\n\n> **官方网址**：[${configuredOfficialSite}](${configuredOfficialSite})\n> **关于 Memento**：具备跨设备生命节律与持续进化的个人 AI 数字心智体，让技术思考与业务智慧终身沉淀。`;

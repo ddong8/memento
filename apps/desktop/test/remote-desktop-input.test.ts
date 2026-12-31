@@ -609,7 +609,7 @@ describe("RemoteDesktopInputInjector", () => {
         onCursorShape: (shape) => shapes.push(shape),
       });
       try {
-        expect(injector.getActiveWindowsBackend()).toBe("powershell");
+        expect(injector.getActiveWindowsBackend()).toBe("powershell-sendinput");
         const ready = await injector.warmup();
         expect(ready).toBe(true);
         expect(injector.requestCursorShape()).toBe(true);

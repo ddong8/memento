@@ -8,6 +8,7 @@ export const REMOTE_HOST_IPC_CHANNELS = {
   state: "remote-host:state",
   ended: "remote-host:ended",
   videoFrame: "remote-host:video-frame",
+  videoPort: "remote-host:video-port",
   videoFeedback: "remote-host:video-feedback",
   hudState: "remote-hud:state",
   hudDisconnect: "remote-hud:disconnect",
@@ -50,6 +51,40 @@ export interface RemoteHostBridge {
   openPermissionSettings: (kind: RemoteHostPermissionKind) => void;
 }
 
+const videoFrameListeners = new Set<(frame: RemoteHostVideoFramePacket) => void>();
+let activeVideoPort: MessagePort | null = null;
+
+function dispatchVideoFrame(payload: unknown): void {
+  const frame = payload as RemoteHostVideoFramePacket;
+  for (const cb of videoFrameListeners) {
+    try {
+      cb(frame);
+    } catch {
+      // Isolate individual listener errors
+    }
+  }
+}
+
+ipcRenderer.on(REMOTE_HOST_IPC_CHANNELS.videoPort, (event: IpcRendererEvent) => {
+  const nextPort = event.ports?.[0] ?? null;
+  if (!nextPort) return;
+  if (activeVideoPort && activeVideoPort !== nextPort) {
+    try {
+      activeVideoPort.onmessage = null;
+      activeVideoPort.close();
+    } catch {
+      // Ignore cleanup errors on superseded port
+    }
+  }
+  activeVideoPort = nextPort;
+  nextPort.onmessage = (msgEvent: MessageEvent) => {
+    dispatchVideoFrame(msgEvent.data);
+  };
+  if (typeof nextPort.start === "function") {
+    nextPort.start();
+  }
+});
+
 function subscribeChannel(channel: string, cb: (payload: unknown) => void): () => void {
   const listener = (_event: IpcRendererEvent, payload: unknown) => {
     cb(payload);
@@ -81,10 +116,16 @@ const bridge: RemoteHostBridge = {
   sendEnded: (sessionId, reason) => {
     ipcRenderer.send(REMOTE_HOST_IPC_CHANNELS.ended, { sessionId, reason });
   },
-  onVideoFrame: (cb) =>
-    subscribeChannel(REMOTE_HOST_IPC_CHANNELS.videoFrame, (payload) => {
+  onVideoFrame: (cb) => {
+    videoFrameListeners.add(cb);
+    const unsubIpc = subscribeChannel(REMOTE_HOST_IPC_CHANNELS.videoFrame, (payload) => {
       cb(payload as RemoteHostVideoFramePacket);
-    }),
+    });
+    return () => {
+      videoFrameListeners.delete(cb);
+      unsubIpc();
+    };
+  },
   sendVideoFeedback: (sessionId, feedback) => {
     ipcRenderer.send(REMOTE_HOST_IPC_CHANNELS.videoFeedback, { sessionId, ...feedback });
   },

@@ -5,6 +5,7 @@ import {
   ClipboardItem as ElectronClipboardItem,
   desktopCapturer as electronDesktopCapturer,
   ipcMain as electronIpcMain,
+  MessageChannelMain,
   nativeImage as electronNativeImage,
   nativeTheme,
   powerSaveBlocker as electronPowerSaveBlocker,
@@ -13,6 +14,7 @@ import {
   type DesktopCapturerSource,
   type Display,
   type IpcMainEvent,
+  type MessagePortMain,
 } from "electron";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -69,6 +71,7 @@ export const REMOTE_HOST_IPC_CHANNELS = {
   state: "remote-host:state",
   ended: "remote-host:ended",
   videoFrame: "remote-host:video-frame",
+  videoPort: "remote-host:video-port",
   videoFeedback: "remote-host:video-feedback",
   hudState: "remote-hud:state",
   hudDisconnect: "remote-hud:disconnect",
@@ -256,6 +259,7 @@ interface ActiveRemoteDesktopSession {
   transportMode: "p2p" | "turn";
   nativeLastBitrateAdjustAt: number;
   nativeDroppedAckCount: number;
+  videoPort: MessagePortMain | null;
   closing: boolean;
 }
 
@@ -1033,6 +1037,7 @@ export class RemoteDesktopHostManager {
       transportMode: "p2p",
       nativeLastBitrateAdjustAt: 0,
       nativeDroppedAckCount: 0,
+      videoPort: null,
       closing: false,
     };
     this.activeSession = session;
@@ -1543,6 +1548,16 @@ export class RemoteDesktopHostManager {
       await Promise.resolve(session.inputInjector.dispose());
     } catch (err) {
       logDesktopDiagIfUnexpected("remote_desktop.close_dispose_injector", err);
+    }
+
+    const videoPort = session.videoPort;
+    session.videoPort = null;
+    if (videoPort) {
+      try {
+        videoPort.close();
+      } catch {
+        // Ignore MessagePortMain close errors
+      }
     }
 
     const hostWindow = session.hostWindow;
@@ -2516,6 +2531,20 @@ export class RemoteDesktopHostManager {
       }
     });
     await hostWindow.loadFile(join(this.staticDir, "remote-host.html"));
+    try {
+      if (
+        typeof MessageChannelMain === "function" &&
+        typeof hostWindow.webContents.postMessage === "function"
+      ) {
+        const { port1, port2 } = new MessageChannelMain();
+        port1.start();
+        session.videoPort = port1;
+        hostWindow.webContents.postMessage(REMOTE_HOST_IPC_CHANNELS.videoPort, null, [port2]);
+      }
+    } catch (err) {
+      session.videoPort = null;
+      logDesktopDiagIfUnexpected("remote_desktop.init_video_port", err);
+    }
     return hostWindow;
   }
 
@@ -2870,18 +2899,23 @@ export class RemoteDesktopHostManager {
     }
 
     session.nativeInFlightFrames += 1;
+    const packet = {
+      sessionId: session.sessionId,
+      codec: frame.codec,
+      isKeyFrame: frame.isKeyFrame,
+      width: frame.width,
+      height: frame.height,
+      frameId: frame.frameId,
+      timestampUs: frame.timestampUs,
+      encodeMs: frame.encodeMs,
+      payload: frame.payload,
+    };
     try {
-      hostWin.webContents.send(REMOTE_HOST_IPC_CHANNELS.videoFrame, {
-        sessionId: session.sessionId,
-        codec: frame.codec,
-        isKeyFrame: frame.isKeyFrame,
-        width: frame.width,
-        height: frame.height,
-        frameId: frame.frameId,
-        timestampUs: frame.timestampUs,
-        encodeMs: frame.encodeMs,
-        payload: frame.payload,
-      });
+      if (session.videoPort) {
+        session.videoPort.postMessage(packet);
+      } else {
+        hostWin.webContents.send(REMOTE_HOST_IPC_CHANNELS.videoFrame, packet);
+      }
     } catch (err) {
       session.nativeInFlightFrames = Math.max(0, session.nativeInFlightFrames - 1);
       logDesktopDiagIfUnexpected("remote_desktop.send_native_video_frame", err);

@@ -4,8 +4,11 @@ import type { RemoteDesktopEncodedVideoFrame } from "@memento/core";
 import {
   WebCodecsVideoPipeline,
   buildAvcCDescription,
+  buildHvcCDescription,
+  codecStringFromHevcSps,
   codecStringFromSps,
   extractH264ParamSets,
+  extractHevcParamSets,
   nalusToAvcc,
   parseAnnexBNalus,
   probeNativeVideoCapabilities,
@@ -190,8 +193,9 @@ describe("probeNativeVideoCapabilities", () => {
     });
 
     const codecs = await probeNativeVideoCapabilities();
-    expect(codecs).toEqual(["h264", "hevc"]);
-    expect(calls[0]).toEqual({ codec: "avc1.4d0032", hardwareAcceleration: "prefer-hardware" });
+    expect(codecs).toEqual(["hevc", "h264"]);
+    expect(calls[0]).toEqual({ codec: "hvc1.1.6.L150.90", hardwareAcceleration: "prefer-hardware" });
+    expect(calls.some((c) => c.codec === "hvc1.1.6.L120.90" && c.hardwareAcceleration === "prefer-hardware")).toBe(true);
     expect(calls.some((c) => c.codec === "avc1.640032" && c.hardwareAcceleration === "no-preference")).toBe(true);
   });
 
@@ -469,26 +473,53 @@ describe("WebCodecsVideoPipeline", () => {
     pipeline.dispose();
   });
 
-  it("cleans up queued VideoFrame and decoder and notifies onFatalError on VideoDecoder error", () => {
+  it("self-heals transient VideoDecoder errors via decoder rebuild + IDR request and escalates to onFatalError after repeated failures", () => {
     const { canvas } = createMockCanvas();
     const onFatalError = vi.fn();
-    const pipeline = new WebCodecsVideoPipeline({ canvas, onFatalError });
+    const onRequestKeyframe = vi.fn();
+    const pipeline = new WebCodecsVideoPipeline({
+      canvas,
+      onFatalError,
+      onRequestKeyframe,
+      maxRecoveriesBeforeFatal: 2,
+    });
 
     pipeline.feedFrame(makeIdrFrame(1));
-    const dec = decoders[0]!;
+    const dec1 = decoders[0]!;
     const pendingFrame = createMockVideoFrame(1920, 1080, 16_667);
-    dec.emitFrame(pendingFrame);
+    dec1.emitFrame(pendingFrame);
 
-    // Trigger asynchronous VideoDecoder error
-    dec.emitError("Hardware decode session lost");
+    // 1st transient VideoDecoder error -> cleans up frame & broken decoder, requests fresh IDR, NO fatal fallback!
+    dec1.emitError("Decoder failure");
     expect(pendingFrame.close).toHaveBeenCalledTimes(1);
-    expect(dec.close).toHaveBeenCalledTimes(1);
+    expect(dec1.close).toHaveBeenCalledTimes(1);
+    expect(onFatalError).not.toHaveBeenCalled();
+    expect(onRequestKeyframe).toHaveBeenCalledTimes(1);
+    expect(pipeline.getMetrics().recoveries).toBe(1);
+
+    // Feeding a fresh IDR seamlessly rebuilds VideoDecoder and resumes decoding!
+    pipeline.feedFrame(makeIdrFrame(2));
+    expect(decoders).toHaveLength(2);
+    const dec2 = decoders[1]!;
+    expect(dec2.configuredConfigs[0]!.hardwareAcceleration).toBe("prefer-hardware");
+
+    // 2nd transient error switches to no-preference automatically before giving up
+    dec2.emitError("Hardware decode session lost");
+    expect(onFatalError).not.toHaveBeenCalled();
+    expect(pipeline.getMetrics().recoveries).toBe(2);
+    pipeline.feedFrame(makeIdrFrame(3));
+    expect(decoders).toHaveLength(3);
+    const dec3 = decoders[2]!;
+    expect(dec3.configuredConfigs[0]!.hardwareAcceleration).toBe("no-preference");
+
+    // 3rd error within 15s exceeds maxRecoveriesBeforeFatal (2) -> escalates cleanly to onFatalError
+    dec3.emitError("Persistent decode failure");
     expect(onFatalError).toHaveBeenCalledTimes(1);
-    expect(onFatalError.mock.calls[0]![0]).toContain("Hardware decode session lost");
+    expect(onFatalError.mock.calls[0]![0]).toContain("Persistent decode failure");
 
     // Subsequent frames are ignored safely after fatal error
-    pipeline.feedFrame(makeIdrFrame(2));
-    expect(decoders).toHaveLength(1);
+    pipeline.feedFrame(makeIdrFrame(4));
+    expect(decoders).toHaveLength(3);
 
     // Missing Canvas 2D context also triggers onFatalError cleanly so caller falls back to WebRTC
     const nullCtxCanvas = {
@@ -504,6 +535,70 @@ describe("WebCodecsVideoPipeline", () => {
     brokenPipeline.feedFrame(makeIdrFrame(3));
     expect(onCtxError).toHaveBeenCalledTimes(1);
     expect(onCtxError.mock.calls[0]![0]).toContain("Canvas 2D context");
+  });
+
+  it("blocks orphaned delta frames on frameId discontinuity and builds ISO hvcC description for HEVC", () => {
+    const { canvas } = createMockCanvas();
+    const onRequestKeyframe = vi.fn();
+    const pipeline = new WebCodecsVideoPipeline({ canvas, onRequestKeyframe, keyframeRequestIntervalMs: 50 });
+
+    // Sequence gap guard: IDR #1 -> delta #2 OK -> delta #4 (missing #3!) MUST be blocked + request IDR
+    pipeline.feedFrame(makeIdrFrame(1));
+    pipeline.feedFrame(makeDeltaFrame(2));
+    const dec = decoders[0]!;
+    expect(dec.decodedChunks).toHaveLength(2);
+
+    pipeline.feedFrame(makeDeltaFrame(4));
+    expect(dec.decodedChunks).toHaveLength(2); // Orphaned P-frame NOT fed to VideoDecoder!
+    expect(onRequestKeyframe).toHaveBeenCalledTimes(1);
+    expect(pipeline.getMetrics().droppedFrames).toBe(1);
+
+    // Build realistic HEVC VPS (32), SPS (33, Main L5.0 = 150, compat 0x60000000, constraint 0x90), PPS (34), IDR (19)
+    const hevcVps = new Uint8Array([0x40, 0x01, 0x0c, 0x01, 0xff, 0xff, 0x01, 0x60]);
+    const hevcSps = new Uint8Array([
+      0x42, 0x01, // NAL header (type 33)
+      0x01, // vps_id=0, max_sub_layers=0, temporal_nesting=1
+      0x01, // profile_space=0, tier=0 (L), profile_idc=1 (Main)
+      0x60, 0x00, 0x00, 0x00, // profile_compatibility_flags -> reversed = 6
+      0x90, 0x00, 0x00, 0x00, 0x00, 0x00, // constraint_indicator_flags -> 90
+      0x96, // level_idc = 150 (Level 5.0)
+      0xaa, 0xbb,
+    ]);
+    const hevcPps = new Uint8Array([0x44, 0x01, 0xc1, 0x72, 0xb4, 0x62, 0x40]);
+    const hevcIdr = new Uint8Array([0x26, 0x01, 0xaf, 0x11, 0x22]);
+
+    const extractedHevc = extractHevcParamSets([hevcVps, hevcSps, hevcPps, hevcIdr]);
+    expect(extractedHevc.hasIdr).toBe(true);
+    expect(extractedHevc.vps).toEqual(hevcVps);
+    expect(extractedHevc.sps).toEqual(hevcSps);
+    expect(extractedHevc.pps).toEqual(hevcPps);
+    expect(extractedHevc.vclNalus).toEqual([hevcIdr]);
+
+    expect(codecStringFromHevcSps(hevcSps)).toBe("hvc1.1.6.L150.90");
+    const hvcC = buildHvcCDescription(hevcVps, hevcSps, hevcPps);
+    expect(hvcC[0]).toBe(0x01); // configurationVersion
+    expect(hvcC[21]).toBe(0x0f); // lengthSizeMinusOne = 3 (4-byte lengths)
+    expect(hvcC[22]).toBe(0x03); // 3 arrays: VPS, SPS, PPS
+
+    pipeline.feedFrame({
+      codec: "hevc",
+      isKeyFrame: true,
+      isAnnexB: true,
+      width: 3008,
+      height: 1692,
+      frameId: 5,
+      timestampUs: 5 * 16_667,
+      data: concatBytes(SC4, hevcVps, SC4, hevcSps, SC4, hevcPps, SC4, hevcIdr),
+    });
+
+    const latestCfg = dec.configuredConfigs[dec.configuredConfigs.length - 1]!;
+    expect(latestCfg.codec).toBe("hvc1.1.6.L150.90");
+    expect(latestCfg.description).toBeInstanceOf(Uint8Array);
+    expect((latestCfg.description as Uint8Array)[0]).toBe(0x01);
+    expect(dec.decodedChunks).toHaveLength(3);
+    expect(dec.decodedChunks[2]!.type).toBe("key");
+
+    pipeline.dispose();
   });
 
   it("falls back to annexb format when H.264 IDR has no inline SPS/PPS and supports HEVC", () => {
@@ -546,6 +641,7 @@ describe("WebCodecsVideoPipeline", () => {
     const viewport = vi.fn();
     const deleteTexture = vi.fn();
     const deleteProgram = vi.fn();
+    const uniform1f = vi.fn();
     const listeners = new Map<string, EventListener>();
 
     const mockGl = {
@@ -580,8 +676,9 @@ describe("WebCodecsVideoPipeline", () => {
       activeTexture: vi.fn(),
       bindTexture: vi.fn(),
       texParameteri: vi.fn(),
-      getUniformLocation: vi.fn(() => ({ id: "u_tex" })),
+      getUniformLocation: vi.fn((_prog: unknown, name: string) => ({ id: name })),
       uniform1i: vi.fn(),
+      uniform1f,
       viewport,
       texImage2D,
       drawArrays,
@@ -609,6 +706,7 @@ describe("WebCodecsVideoPipeline", () => {
     expect(canvas.width).toBe(3008);
     expect(canvas.height).toBe(1692);
     expect(viewport).toHaveBeenCalledWith(0, 0, 3008, 1692);
+    expect(uniform1f).toHaveBeenCalledWith({ id: "u_sharpness" }, expect.any(Number));
     expect(texImage2D).toHaveBeenCalledWith(mockGl.TEXTURE_2D, 0, mockGl.RGBA, mockGl.RGBA, mockGl.UNSIGNED_BYTE, frame);
     expect(drawArrays).toHaveBeenCalledWith(mockGl.TRIANGLE_STRIP, 0, 4);
     expect(frame.close).toHaveBeenCalledTimes(1);

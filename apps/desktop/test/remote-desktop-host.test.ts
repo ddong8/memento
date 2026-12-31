@@ -48,6 +48,7 @@ vi.mock("electron", () => ({
     },
   },
   BrowserWindow: vi.fn(),
+  MessageChannelMain: undefined,
   ClipboardItem: vi.fn(),
   clipboard: {
     readText: vi.fn(() => ""),

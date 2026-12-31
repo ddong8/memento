@@ -2787,9 +2787,9 @@ describe("RemoteDesktopViewer V4 Clarity UI: 2K/4K Labels, Live Metrics, Codec S
     });
     const qualityPopover = container.querySelector('[data-testid="rd-popover-quality"]');
     expect(qualityPopover).toBeTruthy();
-    expect(qualityPopover!.textContent).toContain("智能 (最高 2K)");
+    expect(qualityPopover!.textContent).toContain("智能 (最高 3K)");
     expect(qualityPopover!.textContent).toContain("流畅 900p");
-    expect(qualityPopover!.textContent).toContain("高清 2K");
+    expect(qualityPopover!.textContent).toContain("高清 3K");
     expect(qualityPopover!.textContent).toContain("原画 4K · 60fps");
 
     const metricsHeader = qualityPopover!.querySelector('[data-testid="rd-live-stream-metrics"]');
@@ -2800,7 +2800,7 @@ describe("RemoteDesktopViewer V4 Clarity UI: 2K/4K Labels, Live Metrics, Codec S
     const compatBtn = qualityPopover!.querySelector('[data-testid="rd-codec-compat"]') as HTMLButtonElement;
     expect(sharpBtn).toBeTruthy();
     expect(compatBtn).toBeTruthy();
-    expect(compatBtn.textContent).toContain("极速 60fps (硬件 H.264)");
+    expect(compatBtn.textContent).toContain("极速 60fps (硬件 HEVC/H.264)");
     expect(sharpBtn.textContent).toContain("低码率文字 (VP9/AV1)");
     expect(compatBtn.getAttribute("aria-pressed")).toBe("true");
     expect(sharpBtn.getAttribute("aria-pressed")).toBe("false");
@@ -2822,7 +2822,7 @@ describe("RemoteDesktopViewer V4 Clarity UI: 2K/4K Labels, Live Metrics, Codec S
     });
     expect(fake!.codecChanges).toEqual(["sharp", "compat"]);
     expect(window.localStorage.getItem("memento_rd_codec_pref_v2")).toBe("compat");
-    expect(container.textContent).toContain("已切换为硬件加速 H.264 极速 60fps");
+    expect(container.textContent).toContain("已切换为硬件加速 60fps (HEVC/H.264)");
   });
 
   it("exposes live stream metrics and codec toggle inside Mobile More popover and keeps zero Chinese characters in en-US locale", async () => {
@@ -2873,13 +2873,13 @@ describe("RemoteDesktopViewer V4 Clarity UI: 2K/4K Labels, Live Metrics, Codec S
 
     const morePopover = container.querySelector('[data-testid="rd-popover-more"]');
     expect(morePopover).toBeTruthy();
-    expect(morePopover!.textContent).toContain("Auto (up to 2K)");
+    expect(morePopover!.textContent).toContain("Auto (up to 3K)");
     expect(morePopover!.textContent).toContain("Smooth 900p");
-    expect(morePopover!.textContent).toContain("HD 2K");
+    expect(morePopover!.textContent).toContain("HD 3K");
     expect(morePopover!.textContent).toContain("Ultra 4K · 60fps");
     expect(morePopover!.textContent).toContain("2560×1600 · AV1 · 6.2 Mbps");
     expect(morePopover!.textContent).toContain("Codec Mode");
-    expect(morePopover!.textContent).toContain("Smooth 60fps (HW H.264)");
+    expect(morePopover!.textContent).toContain("Smooth 60fps (HW HEVC/H.264)");
     expect(morePopover!.textContent).toContain("Low-Bitrate Text (VP9/AV1)");
 
     const sharpBtn = morePopover!.querySelector('[data-testid="rd-codec-sharp"]') as HTMLButtonElement;
@@ -3387,8 +3387,17 @@ describe("RemoteDesktopViewer V5 HyperStream Dual-Engine Canvas/Video Switching 
     expect(fake!.nativeAcks[0]).toMatchObject({ frameId: 7, renderFps: 1 });
     expect(fake!.nativeRenderStats).toEqual([{ fps: 1, width: 2560, height: 1440 }]);
 
-    // Fatal WebCodecs decoder error -> auto-fallback to WebRTC <video> and notify host
+    // 1st transient WebCodecs decoder error self-heals (requests fresh IDR, stays on native <canvas>)
     await act(async () => {
+      decoderErrorCb?.(new DOMException("GPU context lost", "AbortError"));
+    });
+    expect(fake!.nativeFallbacks).toHaveLength(0);
+    expect(canvas.style.display).toBe("block");
+
+    // Repeated WebCodecs decoder errors (>3 within 15s) escalate cleanly to WebRTC <video> fallback
+    await act(async () => {
+      decoderErrorCb?.(new DOMException("GPU context lost", "AbortError"));
+      decoderErrorCb?.(new DOMException("GPU context lost", "AbortError"));
       decoderErrorCb?.(new DOMException("GPU context lost", "AbortError"));
     });
     expect(fake!.nativeFallbacks).toHaveLength(1);

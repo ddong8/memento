@@ -386,6 +386,7 @@ private func vtCompressionOutputCallback(
 private final class VTEncoder: @unchecked Sendable {
     private let lock = NSLock()
     private let writer: MFV1FrameWriter
+    private let refineQueue = DispatchQueue(label: "com.memento.capture.refine", qos: .utility)
     private var session: VTCompressionSession?
     private var width: Int = 0
     private var height: Int = 0
@@ -395,6 +396,10 @@ private final class VTEncoder: @unchecked Sendable {
     private var forceNextKeyframe: Bool = true
     private var encoderName: String = "VideoToolbox H.264 HW"
     private var lastFrameEncodedNs: UInt64 = 0
+    private var lastPixelBuffer: CVPixelBuffer?
+    private var lastPTS: CMTime = .invalid
+    private var needsStaticRefine: Bool = false
+    private var refineWorkItem: DispatchWorkItem?
 
     init(writer: MFV1FrameWriter) {
         self.writer = writer
@@ -419,6 +424,10 @@ private final class VTEncoder: @unchecked Sendable {
         lock.lock()
         let oldSession = self.session
         self.session = nil
+        self.refineWorkItem?.cancel()
+        self.refineWorkItem = nil
+        self.lastPixelBuffer = nil
+        self.needsStaticRefine = false
         lock.unlock()
 
         if let oldSession {
@@ -469,7 +478,7 @@ private final class VTEncoder: @unchecked Sendable {
         lock.unlock()
     }
 
-    func encode(pixelBuffer: CVPixelBuffer, presentationTimeStamp: CMTime) {
+    func encode(pixelBuffer: CVPixelBuffer, presentationTimeStamp: CMTime, isStaticRefine: Bool = false) {
         lock.lock()
         guard let session = self.session else {
             lock.unlock()
@@ -478,6 +487,7 @@ private final class VTEncoder: @unchecked Sendable {
         let targetWidth = self.width
         let targetHeight = self.height
         let activeCodec = self.codec
+        let activeFps = self.fps
         let shouldForceKey = self.forceNextKeyframe
         let pbWidth = CVPixelBufferGetWidth(pixelBuffer)
         let pbHeight = CVPixelBufferGetHeight(pixelBuffer)
@@ -492,6 +502,21 @@ private final class VTEncoder: @unchecked Sendable {
         let encodeStartNs = DispatchTime.now().uptimeNanoseconds
         self.lastFrameEncodedNs = encodeStartNs
 
+        // Schedule a single post-motion static refinement frame 250ms after screen activity stops
+        if !isStaticRefine {
+            self.lastPixelBuffer = pixelBuffer
+            self.lastPTS = presentationTimeStamp
+            self.needsStaticRefine = true
+            self.refineWorkItem?.cancel()
+            let item = DispatchWorkItem { [weak self] in
+                self?.encodeStaticRefinementFrame()
+            }
+            self.refineWorkItem = item
+            self.refineQueue.asyncAfter(deadline: .now() + .milliseconds(250), execute: item)
+        } else {
+            self.needsStaticRefine = false
+        }
+
         var frameProperties: CFDictionary?
         if shouldForceKey {
             let dict: [CFString: Any] = [
@@ -500,6 +525,10 @@ private final class VTEncoder: @unchecked Sendable {
             frameProperties = dict as CFDictionary
         }
 
+        let ptsToUse = isStaticRefine
+            ? CMTimeAdd(presentationTimeStamp, CMTime(value: 1, timescale: CMTimeScale(max(15, activeFps))))
+            : presentationTimeStamp
+
         let ctx = FrameEncodeContext(writer: writer, codec: activeCodec, encodeStartNs: encodeStartNs)
         let refCon = Unmanaged.passRetained(ctx).toOpaque()
         var infoFlags = VTEncodeInfoFlags()
@@ -507,7 +536,7 @@ private final class VTEncoder: @unchecked Sendable {
         let status = VTCompressionSessionEncodeFrame(
             session,
             imageBuffer: pixelBuffer,
-            presentationTimeStamp: presentationTimeStamp,
+            presentationTimeStamp: ptsToUse,
             duration: .invalid,
             frameProperties: frameProperties,
             sourceFrameRefcon: refCon,
@@ -523,10 +552,26 @@ private final class VTEncoder: @unchecked Sendable {
         }
     }
 
+    private func encodeStaticRefinementFrame() {
+        lock.lock()
+        guard self.session != nil, self.needsStaticRefine, let pb = self.lastPixelBuffer else {
+            lock.unlock()
+            return
+        }
+        let pts = self.lastPTS
+        self.needsStaticRefine = false
+        lock.unlock()
+        encode(pixelBuffer: pb, presentationTimeStamp: pts, isStaticRefine: true)
+    }
+
     func shutdown() {
         lock.lock()
         let active = self.session
         self.session = nil
+        self.refineWorkItem?.cancel()
+        self.refineWorkItem = nil
+        self.lastPixelBuffer = nil
+        self.needsStaticRefine = false
         lock.unlock()
 
         if let active {
@@ -955,7 +1000,7 @@ private func runProbe() -> Never {
     }
 
     var hasH264HW = false
-    var hasHEVC = false
+    var hasHEVCHW = false
     var encoderListRef: CFArray?
     if VTCopyVideoEncoderList(nil, &encoderListRef) == noErr,
        let list = encoderListRef as? [[String: Any]]
@@ -965,17 +1010,20 @@ private func runProbe() -> Never {
             let isHW = (entry[kVTVideoEncoderList_IsHardwareAccelerated as String] as? NSNumber)?.boolValue ?? false
             if codecNum == kCMVideoCodecType_H264 && isHW {
                 hasH264HW = true
-            } else if codecNum == kCMVideoCodecType_HEVC {
-                hasHEVC = true
+            } else if codecNum == kCMVideoCodecType_HEVC && isHW {
+                hasHEVCHW = true
             }
         }
     }
 
-    var codecs: [String] = ["h264"]
-    if hasHEVC {
+    var codecs: [String] = []
+    if hasHEVCHW {
         codecs.append("hevc")
     }
-    let encoderLabel = hasH264HW ? "VideoToolbox H.264 HW" : "VideoToolbox H.264 SW"
+    codecs.append("h264")
+    let encoderLabel = hasHEVCHW
+        ? "VideoToolbox HEVC/H.264 HW"
+        : (hasH264HW ? "VideoToolbox H.264 HW" : "VideoToolbox H.264 SW")
 
     writeStdoutJSONLine([
         "ok": true,

@@ -1352,8 +1352,21 @@ public:
                 std::this_thread::sleep_for(std::chrono::milliseconds(80));
                 continue;
             } else if (hrAcq == DXGI_ERROR_WAIT_TIMEOUT) {
-                // Static screen: skip encoding unless a keyframe was explicitly requested
-                if (!forceKey || !hasCachedDesktopFrame_) {
+                // Static screen: emit ONE post-motion refinement frame after 250ms idle so text snaps sharp,
+                // then stay 100% idle until screen changes or a keyframe is explicitly requested.
+                bool triggerStaticRefine = false;
+                if (!forceKey && hasCachedDesktopFrame_ && needsStaticRefine_) {
+                    auto nowIdle = std::chrono::steady_clock::now();
+                    auto idleMs = std::chrono::duration_cast<std::chrono::milliseconds>(nowIdle - lastDesktopUpdateTime_).count();
+                    if (idleMs >= 250) {
+                        triggerStaticRefine = true;
+                        needsStaticRefine_ = false;
+                    }
+                }
+                if (!forceKey && !triggerStaticRefine) {
+                    continue;
+                }
+                if (!hasCachedDesktopFrame_) {
                     continue;
                 }
             } else if (FAILED(hrAcq)) {
@@ -1381,6 +1394,8 @@ public:
                         context_->CopyResource(cachedBgraTex_.Get(), desktopTex.Get());
                         hasCachedDesktopFrame_ = true;
                         gotNewDesktopFrame = true;
+                        needsStaticRefine_ = true;
+                        lastDesktopUpdateTime_ = std::chrono::steady_clock::now();
                     }
                 }
                 duplication_->ReleaseFrame();
@@ -1920,6 +1935,7 @@ private:
         output_.Reset();
         adapter_.Reset();
         hasCachedDesktopFrame_ = false;
+        needsStaticRefine_ = false;
     }
 
     CaptureConfig config_;
@@ -1933,8 +1949,10 @@ private:
     bool useHardwareVideoProcessor_ = false;
     bool hasCachedDesktopFrame_ = false;
     bool hasEncodedAtLeastOne_ = false;
+    bool needsStaticRefine_ = false;
     uint32_t nv12RingCursor_ = 0;
     std::chrono::steady_clock::time_point lastEncodeTime_{};
+    std::chrono::steady_clock::time_point lastDesktopUpdateTime_{};
 
     ComPtr<IDXGIAdapter1> adapter_;
     ComPtr<IDXGIOutput> output_;

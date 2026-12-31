@@ -3238,7 +3238,8 @@ describe("RemoteDesktopViewer Mobile Touchscreen Polish (Portrait 1:1 Trackpad, 
     const zoomBtn = container.querySelector('[data-testid="rd-touch-zoom-btn"]') as HTMLButtonElement;
     expect(zoomBtn.textContent).toContain("1x");
 
-    // 2) Two-finger vertical scrolling STILL works even when zoomed in (2x)
+    // 2) While zoomed in (2x), two-finger drag pans the zoomed canvas (no 3-finger needed, zero accidental wheel),
+    //    while single-finger swipe still scrolls the remote page!
     await act(async () => {
       zoomBtn.click();
     });
@@ -3250,18 +3251,29 @@ describe("RemoteDesktopViewer Mobile Touchscreen Polish (Portrait 1:1 Trackpad, 
         { clientX: 230, clientY: 400 },
       ]);
       dispatchTouch(stage, "touchmove", [
-        { clientX: 150, clientY: 420 },
-        { clientX: 230, clientY: 420 },
+        { clientX: 170, clientY: 425 },
+        { clientX: 250, clientY: 425 },
       ]);
       dispatchTouch(stage, "touchmove", [
-        { clientX: 150, clientY: 445 },
-        { clientX: 230, clientY: 445 },
+        { clientX: 190, clientY: 450 },
+        { clientX: 270, clientY: 450 },
       ]);
       dispatchTouch(stage, "touchend", []);
     });
-    const zoomedWheels = fake.sentInputs.filter((m) => m.type === "mouse_wheel");
-    expect(zoomedWheels.length).toBeGreaterThanOrEqual(1);
-    expect(zoomedWheels.reduce((acc, ev) => acc + (ev.type === "mouse_wheel" ? ev.deltaY : 0), 0)).toBeLessThan(-30);
+    expect(fake.sentInputs.filter((m) => m.type === "mouse_wheel")).toHaveLength(0);
+    const zoomWrapper = stage.firstElementChild as HTMLElement;
+    expect(zoomWrapper.style.transform).toContain("translate3d(");
+    expect(zoomWrapper.style.transform).toContain("scale(2)");
+    expect(zoomWrapper.style.transform).not.toContain("translate3d(0px, 0px, 0)");
+
+    // Single-finger vertical swipe while zoomed in (2x) still scrolls the remote page smoothly
+    fake.sentInputs.length = 0;
+    await act(async () => {
+      dispatchTouch(stage, "touchstart", [{ clientX: 195, clientY: 450 }]);
+      dispatchTouch(stage, "touchmove", [{ clientX: 195, clientY: 420 }]);
+      dispatchTouch(stage, "touchend", []);
+    });
+    expect(fake.sentInputs.filter((m) => m.type === "mouse_wheel").length).toBeGreaterThanOrEqual(1);
 
     // 3) Reset zoom and verify intentional pinch-zoom (spread fingers apart without sliding) zooms without scrolling
     await act(async () => {

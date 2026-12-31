@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `d920cd31` · Updated: `2026-12-31`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `893125f4` · Updated: `2026-12-31`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 51 组 API 路由 / 444 个接口 · 40 个前端页面 · 49 个数据模型 · 100 个服务模块 · 502 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `d920cd31` (2026-12-31): fix(web): 修复工作台公众号预览与推送本地图片丢失
+- 最近改动 (Latest): `a5c2ed76` (2027-01-01): feat(remote-desktop): 手机端默认开启单指滑屏，保留轻点/双击/长按右键且切触控板自动恢复光标模式
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-WECHAT-DRAFT`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -801,10 +801,10 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`apps/web/src/components/devices/RemoteDesktopViewer.tsx`](apps/web/src/components/devices/RemoteDesktopViewer.tsx) (20 commits)
+- [`apps/web/src/components/devices/RemoteDesktopViewer.tsx`](apps/web/src/components/devices/RemoteDesktopViewer.tsx) (21 commits)
 - [`apps/desktop/src/remote-desktop/host-manager.ts`](apps/desktop/src/remote-desktop/host-manager.ts) (17 commits)
+- [`apps/web/test/remote-desktop-viewer.test.tsx`](apps/web/test/remote-desktop-viewer.test.tsx) (16 commits)
 - [`apps/web/src/lib/remote-desktop/client.ts`](apps/web/src/lib/remote-desktop/client.ts) (15 commits)
-- [`apps/web/test/remote-desktop-viewer.test.tsx`](apps/web/test/remote-desktop-viewer.test.tsx) (15 commits)
 - [`apps/desktop/static/remote-host.html`](apps/desktop/static/remote-host.html) (14 commits)
 - [`apps/desktop/test/remote-desktop-host.test.ts`](apps/desktop/test/remote-desktop-host.test.ts) (13 commits)
 - [`apps/desktop/native/capture/windows/main.cpp`](apps/desktop/native/capture/windows/main.cpp) (10 commits)
@@ -833,12 +833,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `a5c2ed76` (2027-01-01): feat(remote-desktop): 手机端默认开启单指滑屏，保留轻点/双击/长按右键且切触控板自动恢复光标模式
 - `d920cd31` (2026-12-31): fix(web): 修复工作台公众号预览与推送本地图片丢失
 - `616e5ca0` (2026-12-31): feat(remote-desktop): 6 项便捷性体验升级（触控栏高频重排、偏好持久化、后台一键恢复、一键切屏、前台秒重连与本地热键）
 - `8a303ac5` (2026-12-31): fix(remote-desktop): 将远程桌面顶部栏「后台」按钮前移至返回键旁与移动端功能区首位
 - `2f98166d` (2026-12-31): perf(web): 手机端远程与长对话流畅度 5 项全链路优化（零重渲染 GPU 缩放/水波纹、阻尼惯性滑屏、滚轮合并、移动端去视频毛玻璃与 2x DPR 收敛）
 - `80a81f2f` (2026-12-31): fix(web): 改用流内 flex + CSS 计数器渲染 Markdown 列表序号，彻底杜绝裁切与错位
-- `0bf3eddd` (2026-12-31): fix(web): 按最大序号动态调整有序列表左内边距，使 1-9 与无序列表对齐且两位数不裁切
 
 ## 10. Key Environment Variables & Configuration
 

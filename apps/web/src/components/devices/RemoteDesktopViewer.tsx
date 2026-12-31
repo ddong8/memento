@@ -3194,23 +3194,34 @@ export function RemoteDesktopViewer({
           g.twoFingerMoved = true;
         }
 
-        // Three-finger drag while zoomed in pans the viewport without fighting two-finger wheel scroll
-        if (e.touches.length >= 3 && zoomScaleRef.current > 1.05) {
-          const maxPanX = Math.max(0, ((zoomScaleRef.current - 1) * stageW) / 2);
-          const maxPanY = Math.max(0, ((zoomScaleRef.current - 1) * stageH) / 2);
-          updateZoomPan(
-            zoomScaleRef.current,
-            {
-              x: Math.max(-maxPanX, Math.min(maxPanX, panOffsetRef.current.x + rotMid.dx)),
-              y: Math.max(-maxPanY, Math.min(maxPanY, panOffsetRef.current.y + rotMid.dy)),
-            },
-            false,
-          );
+        // While zoomed in (> 1.05x), two-finger drag naturally pans the zoomed viewport (and seamlessly
+        // pinch-zooms when finger distance changes >= 22px) — single-finger scroll handles remote page
+        // scrolling, eliminating the need for awkward three-finger gestures on iOS/Android.
+        if (zoomScaleRef.current > 1.05 && g.twoFingerMoved && g.pinchStartDist > 0) {
+          const isPinching = g.twoFingerIntent === "zoom" || distDelta >= 22;
+          if (isPinching) {
+            g.twoFingerIntent = "zoom";
+            g.twoFingerIsZoom = true;
+          }
+          const rawScale = isPinching
+            ? Math.max(1, Math.min(4, g.pinchStartScale * (dist / g.pinchStartDist)))
+            : zoomScaleRef.current;
+          const nextScale = rawScale <= 1.06 ? 1 : rawScale;
+          const maxPanX = Math.max(0, ((nextScale - 1) * stageW) / 2);
+          const maxPanY = Math.max(0, ((nextScale - 1) * stageH) / 2);
+          const nextPan =
+            nextScale <= 1.05
+              ? { x: 0, y: 0 }
+              : {
+                  x: Math.max(-maxPanX, Math.min(maxPanX, panOffsetRef.current.x + rotMid.dx)),
+                  y: Math.max(-maxPanY, Math.min(maxPanY, panOffsetRef.current.y + rotMid.dy)),
+                };
+          updateZoomPan(nextScale, nextPan, false);
           return;
         }
 
-        // Lock gesture intent between parallel two-finger scroll vs pinch-zoom so natural finger spacing
-        // drift (18-35px during a vertical swipe) never hijacks page scrolling into accidental zoom.
+        // At 1x scale: lock gesture intent between parallel two-finger scroll vs pinch-zoom so natural
+        // finger spacing drift (18-35px during a vertical swipe) never hijacks scrolling into zoom.
         if (g.twoFingerIntent === "pending") {
           if (totalMidMove >= 8 && totalMidMove >= distDelta * 1.15) {
             g.twoFingerIntent = "scroll";
@@ -3234,17 +3245,6 @@ export function RemoteDesktopViewer({
                   y: Math.max(-maxPanY, Math.min(maxPanY, panOffsetRef.current.y + rotMid.dy)),
                 };
           updateZoomPan(nextScale, nextPan, false);
-        } else if (viewOnly && zoomScaleRef.current > 1.05 && g.twoFingerMoved) {
-          const maxPanX = Math.max(0, ((zoomScaleRef.current - 1) * stageW) / 2);
-          const maxPanY = Math.max(0, ((zoomScaleRef.current - 1) * stageH) / 2);
-          updateZoomPan(
-            zoomScaleRef.current,
-            {
-              x: Math.max(-maxPanX, Math.min(maxPanX, panOffsetRef.current.x + rotMid.dx)),
-              y: Math.max(-maxPanY, Math.min(maxPanY, panOffsetRef.current.y + rotMid.dy)),
-            },
-            false,
-          );
         } else if (!viewOnly && g.twoFingerIntent === "scroll") {
           let scrollTarget = virtualCursorRef.current;
           if (touchInputMode === "direct") {

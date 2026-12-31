@@ -473,4 +473,38 @@ describe("RemoteDesktopClient V5 HyperStream Tri-Channel & Native GPU Video", ()
       Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: origDpr });
     }
   });
+
+  it("triggers immediate foreground recovery on pageshow when returning from mobile background", async () => {
+    vi.useFakeTimers();
+    const env = setupV5MockWebRtc({
+      controlReadyState: "open",
+      videoReadyState: "open",
+      webCodecsSupported: false,
+    });
+    const states: string[] = [];
+    const client = new RemoteDesktopClient({
+      deviceId: "dev-pageshow",
+      callbacks: {
+        onStateChange: (s) => states.push(s),
+      },
+    });
+    await client.connect();
+    await flushMicrotasks();
+
+    const controlDc = env.channels.get(REMOTE_DESKTOP_CONTROL_CHANNEL)!;
+    controlDc.sent.length = 0;
+
+    // Returning from mobile background (pageshow) immediately probes liveness & requests fresh keyframe
+    window.dispatchEvent(new Event("pageshow"));
+    const sentTypes = controlDc.sent.map((m) => (JSON.parse(String(m)) as { type: string }).type);
+    expect(sentTypes).toContain("ping");
+    expect(sentTypes).toContain("request_keyframe");
+
+    // If no pong arrives within the tight 1500ms foreground probe window, automatically enters reconnecting
+    vi.advanceTimersByTime(1600);
+    await flushMicrotasks();
+    expect(states).toContain("reconnecting");
+
+    await client.disconnect({ notifyServer: true });
+  });
 });

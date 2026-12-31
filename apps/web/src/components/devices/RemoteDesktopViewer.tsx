@@ -47,6 +47,20 @@ import {
   resolveSafeRemoteBackHref,
 } from "@/lib/remote-desktop/navigation";
 import {
+  readRecentRemoteDeviceIds,
+  readStoredAudioEnabled,
+  readStoredDisplayForDevice,
+  readStoredFitMode,
+  readStoredRemoteQuality,
+  readStoredTouchScrollLock,
+  recordRecentRemoteDevice,
+  writeStoredAudioEnabled,
+  writeStoredDisplayForDevice,
+  writeStoredFitMode,
+  writeStoredRemoteQuality,
+  writeStoredTouchScrollLock,
+} from "@/lib/remote-desktop/preferences";
+import {
   RemoteDesktopClient,
   applyTrackpadAcceleration,
   base64ToUint8Array,
@@ -309,6 +323,9 @@ interface ViewerCopy {
   touchDirect: string;
   touchScrollLock: string;
   touchScrollLockAria: string;
+  switchDisplayShort: string;
+  switchAppShort: string;
+  switchedDisplayToast: string;
   zoomQuickToggle: string;
   leftClick: string;
   rightClick: string;
@@ -483,6 +500,9 @@ const ZH_COPY: ViewerCopy = {
   touchDirect: "直点",
   touchScrollLock: "单指滑屏",
   touchScrollLockAria: "开启或关闭单指上下滑动滚动远端页面",
+  switchDisplayShort: "切屏",
+  switchAppShort: "切窗",
+  switchedDisplayToast: "已切换至显示器",
   zoomQuickToggle: "快速缩放",
   leftClick: "左键",
   rightClick: "右键",
@@ -680,6 +700,9 @@ const EN_COPY: ViewerCopy = {
   touchDirect: "Direct",
   touchScrollLock: "1-Finger Scroll",
   touchScrollLockAria: "Toggle one-finger page scrolling",
+  switchDisplayShort: "Screen",
+  switchAppShort: "Switch",
+  switchedDisplayToast: "Switched to display",
   zoomQuickToggle: "Quick Zoom",
   leftClick: "L-Click",
   rightClick: "R-Click",
@@ -1046,10 +1069,25 @@ export function RemoteDesktopViewer({
 
   const safeBackHref = useMemo(() => resolveSafeRemoteBackHref(backHref), [backHref]);
   const backLabel = useMemo(() => formatRemoteBackLabel(safeBackHref, isEn), [isEn, safeBackHref]);
-  const switcherDevices = useMemo(
-    () => (availableDevices ?? contextDevices ?? []),
-    [availableDevices, contextDevices],
-  );
+  const switcherDevices = useMemo(() => {
+    const raw = availableDevices ?? contextDevices ?? [];
+    const recentOrder = readRecentRemoteDeviceIds();
+    const recentRank = new Map<string, number>();
+    recentOrder.forEach((id, idx) => recentRank.set(id, idx));
+    return [...raw].sort((a, b) => {
+      const aId = a.device_id || a.id;
+      const bId = b.device_id || b.id;
+      if (aId === deviceId && bId !== deviceId) return -1;
+      if (bId === deviceId && aId !== deviceId) return 1;
+      const aOn = Boolean(a.online);
+      const bOn = Boolean(b.online);
+      if (aOn !== bOn) return aOn ? -1 : 1;
+      const aRank = recentRank.get(aId) ?? Number.MAX_SAFE_INTEGER;
+      const bRank = recentRank.get(bId) ?? Number.MAX_SAFE_INTEGER;
+      if (aRank !== bRank) return aRank - bRank;
+      return (a.name || aId).localeCompare(b.name || bId);
+    });
+  }, [availableDevices, contextDevices, deviceId]);
   const canSwitchDevices = useMemo(
     () =>
       switcherDevices.length > 1 ||
@@ -1119,7 +1157,7 @@ export function RemoteDesktopViewer({
     cursorEmbedded?: boolean;
   } | null>(null);
 
-  const [quality, setQuality] = useState<RemoteDesktopQuality>("auto");
+  const [quality, setQuality] = useState<RemoteDesktopQuality>(() => readStoredRemoteQuality());
   const [codecPreference, setCodecPreferenceState] = useState<RemoteDesktopCodecPreference>(() =>
     readStoredCodecPreference(),
   );
@@ -1140,8 +1178,8 @@ export function RemoteDesktopViewer({
   } | null>(null);
   const prevBackgroundModeRef = useRef<boolean>(backgroundMode);
   const [viewOnly, setViewOnly] = useState<boolean>(initialViewOnly);
-  const [fitMode, setFitMode] = useState<"contain" | "actual">("contain");
-  const [audioEnabled, setAudioEnabled] = useState(false);
+  const [fitMode, setFitMode] = useState<"contain" | "actual">(() => readStoredFitMode());
+  const [audioEnabled, setAudioEnabled] = useState<boolean>(() => readStoredAudioEnabled());
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [immersiveFullscreen, setImmersiveFullscreen] = useState(false);
   const [activePopover, setActivePopover] = useState<ToolbarPopover>(null);
@@ -1170,7 +1208,7 @@ export function RemoteDesktopViewer({
   );
   const [touchBarCollapsed, setTouchBarCollapsed] = useState(false);
   const [touchInputMode, setTouchInputMode] = useState<TouchInputMode>(() => readStoredTouchInputMode());
-  const [touchScrollLock, setTouchScrollLock] = useState(false);
+  const [touchScrollLock, setTouchScrollLock] = useState<boolean>(() => readStoredTouchScrollLock());
   const [virtualCursor, setVirtualCursor] = useState<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
   const [videoMetrics, setVideoMetrics] = useState<{
     width: number;
@@ -1753,7 +1791,6 @@ export function RemoteDesktopViewer({
       setToolbarCollapsed(false);
       setLatchedModifiers(EMPTY_LATCH);
       setIsTrackpadDragging(false);
-      setTouchScrollLock(false);
       hideTouchRipple();
       stopScrollInertia();
       imeOpenRef.current = false;
@@ -1922,6 +1959,7 @@ export function RemoteDesktopViewer({
 
       const client = clientFactory ? clientFactory(options) : new RemoteDesktopClient(options);
       clientRef.current = client;
+      recordRecentRemoteDevice(deviceId);
 
       try {
         await client.connect();
@@ -1993,7 +2031,11 @@ export function RemoteDesktopViewer({
         let primaryDisplayId: string | undefined;
         if (Array.isArray(status.displays) && status.displays.length > 0) {
           setDisplays(status.displays);
-          const primary = status.displays.find((d) => d.primary) ?? status.displays[0];
+          const rememberedDisplayId = readStoredDisplayForDevice(deviceId);
+          const remembered = rememberedDisplayId
+            ? status.displays.find((d) => d.id === rememberedDisplayId)
+            : undefined;
+          const primary = remembered ?? status.displays.find((d) => d.primary) ?? status.displays[0];
           if (primary) {
             primaryDisplayId = primary.id;
             setActiveDisplayId(primary.id);
@@ -2479,6 +2521,21 @@ export function RemoteDesktopViewer({
     };
   }, [backgroundMode, connectionState]);
 
+  const handleCycleDisplay = useCallback(() => {
+    if (displays.length < 2) return;
+    const curIdx = displays.findIndex((d) => d.id === activeDisplayId);
+    const nextIdx = curIdx >= 0 ? (curIdx + 1) % displays.length : 0;
+    const nextDisplay = displays[nextIdx];
+    if (!nextDisplay) return;
+    setActiveDisplayId(nextDisplay.id);
+    writeStoredDisplayForDevice(deviceId, nextDisplay.id);
+    clientRef.current?.switchDisplay(nextDisplay.id);
+    showToast(
+      "info",
+      `${copy.switchedDisplayToast} ${nextIdx + 1}/${displays.length}${nextDisplay.label ? ` · ${nextDisplay.label}` : ""}`,
+    );
+  }, [activeDisplayId, copy.switchedDisplayToast, deviceId, displays, showToast]);
+
   // Keyboard pass-through with smart Cross-OS Cmd/Ctrl swap & zero-race pre-paste clipboard sync
   useEffect(() => {
     if (connectionState !== "connected" || viewOnly || backgroundMode) return;
@@ -2492,6 +2549,37 @@ export function RemoteDesktopViewer({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!isRemoteKeyTarget()) return;
+      // Non-conflicting desktop local hotkeys (Ctrl+Alt+Shift + B/A/D/P) for hands-on-keyboard control
+      if (e.ctrlKey && e.altKey && e.shiftKey && !e.metaKey && !e.repeat) {
+        if (e.code === "KeyB" && onMinimizeToBackground) {
+          e.preventDefault();
+          e.stopPropagation();
+          setActivePopover(null);
+          setFsBrowserOpen(false);
+          setToolbarCollapsed(false);
+          setPipCollapsed(isTouchDevice);
+          onMinimizeToBackground();
+          return;
+        }
+        if (e.code === "KeyA") {
+          e.preventDefault();
+          e.stopPropagation();
+          void handleAskAiWithScreenshot();
+          return;
+        }
+        if (e.code === "KeyD" && displays.length > 1) {
+          e.preventDefault();
+          e.stopPropagation();
+          handleCycleDisplay();
+          return;
+        }
+        if (e.code === "KeyP") {
+          e.preventDefault();
+          e.stopPropagation();
+          setPerfHudOpen((v) => !v);
+          return;
+        }
+      }
       const client = clientRef.current;
       if (!client) return;
       if (shouldInterceptRemoteKey(e)) {
@@ -2617,9 +2705,14 @@ export function RemoteDesktopViewer({
     backgroundMode,
     clipboardSyncEnabled,
     connectionState,
+    displays.length,
     fsBrowserOpen,
+    handleAskAiWithScreenshot,
+    handleCycleDisplay,
     imeOpen,
     immersiveFullscreen,
+    isTouchDevice,
+    onMinimizeToBackground,
     swapCmdCtrl,
     syncLocalClipboardWithTimeout,
     viewOnly,
@@ -3706,6 +3799,7 @@ export function RemoteDesktopViewer({
   const handleToggleAudio = useCallback(() => {
     const next = !audioEnabled;
     setAudioEnabled(next);
+    writeStoredAudioEnabled(next);
     if (videoRef.current) {
       videoRef.current.muted = !next;
       if (next) {
@@ -4908,7 +5002,11 @@ export function RemoteDesktopViewer({
                 active={fitMode === "actual"}
                 ariaLabel={fitMode === "contain" ? copy.fitContain : copy.fitActual}
                 onClick={() => {
-                  setFitMode((m) => (m === "contain" ? "actual" : "contain"));
+                  setFitMode((m) => {
+                    const next = m === "contain" ? "actual" : "contain";
+                    writeStoredFitMode(next);
+                    return next;
+                  });
                   updateZoomPan(1, { x: 0, y: 0 });
                 }}
               />
@@ -5112,6 +5210,7 @@ export function RemoteDesktopViewer({
                       type="button"
                       onClick={() => {
                         setActiveDisplayId(d.id);
+                        writeStoredDisplayForDevice(deviceId, d.id);
                         clientRef.current?.switchDisplay(d.id);
                         setActivePopover(null);
                       }}
@@ -5165,6 +5264,7 @@ export function RemoteDesktopViewer({
                       type="button"
                       onClick={() => {
                         setQuality(q);
+                        writeStoredRemoteQuality(q);
                         clientRef.current?.setQuality(q);
                         setActivePopover(null);
                       }}
@@ -5462,6 +5562,7 @@ export function RemoteDesktopViewer({
                         type="button"
                         onClick={() => {
                           setQuality(q);
+                          writeStoredRemoteQuality(q);
                           clientRef.current?.setQuality(q);
                         }}
                         className="px-2.5 py-1.5 rounded-xl text-[12px] font-medium text-center cursor-pointer"
@@ -5512,7 +5613,11 @@ export function RemoteDesktopViewer({
                     label={fitMode === "contain" ? copy.fitContain : copy.fitActual}
                     active={fitMode === "actual"}
                     onClick={() => {
-                      setFitMode((m) => (m === "contain" ? "actual" : "contain"));
+                      setFitMode((m) => {
+                        const next = m === "contain" ? "actual" : "contain";
+                        writeStoredFitMode(next);
+                        return next;
+                      });
                       updateZoomPan(1, { x: 0, y: 0 });
                     }}
                   />
@@ -6866,7 +6971,7 @@ export function RemoteDesktopViewer({
                 </div>
               )}
 
-              {/* Main Touch Shortcut Keys Row */}
+              {/* Main Touch Shortcut Keys Row (ordered by real daily frequency on mobile) */}
               <div
                 className="flex items-center gap-1.5 overflow-x-auto py-0.5"
                 style={{ touchAction: "pan-x" }}
@@ -6885,6 +6990,20 @@ export function RemoteDesktopViewer({
                   }}
                 />
                 <TouchKeyButton
+                  label={copy.touchScrollLock}
+                  active={touchScrollLock}
+                  disabled={viewOnly}
+                  ariaLabel={copy.touchScrollLockAria}
+                  testId="rd-touch-scroll-lock-btn"
+                  onClick={() =>
+                    setTouchScrollLock((v) => {
+                      const next = !v;
+                      writeStoredTouchScrollLock(next);
+                      return next;
+                    })
+                  }
+                />
+                <TouchKeyButton
                   label={touchInputMode === "trackpad" ? copy.touchTrackpad : copy.touchDirect}
                   active={touchInputMode === "direct"}
                   testId="rd-touch-mode-btn"
@@ -6897,14 +7016,6 @@ export function RemoteDesktopViewer({
                   }}
                 />
                 <TouchKeyButton
-                  label={copy.touchScrollLock}
-                  active={touchScrollLock}
-                  disabled={viewOnly}
-                  ariaLabel={copy.touchScrollLockAria}
-                  testId="rd-touch-scroll-lock-btn"
-                  onClick={() => setTouchScrollLock((v) => !v)}
-                />
-                <TouchKeyButton
                   icon={zoomScale > 1.05 ? "zoom_out" : "zoom_in"}
                   label={zoomScale > 1.05 ? `${zoomScale.toFixed(1).replace(/\.0$/, "")}x` : "1x"}
                   active={zoomScale > 1.05}
@@ -6912,29 +7023,50 @@ export function RemoteDesktopViewer({
                   testId="rd-touch-zoom-btn"
                   onClick={handleQuickZoomToggle}
                 />
+                {displays.length > 1 && (
+                  <TouchKeyButton
+                    icon="devices"
+                    label={`${copy.switchDisplayShort} ${Math.max(1, displays.findIndex((d) => d.id === activeDisplayId) + 1)}/${displays.length}`}
+                    testId="rd-touch-switch-display-btn"
+                    onClick={handleCycleDisplay}
+                  />
+                )}
                 <TouchKeyButton
-                  label={copy.leftClick}
+                  label={copy.keyPaste}
                   disabled={viewOnly}
-                  onClick={() => sendVirtualMouseClick("left")}
+                  testId="rd-touch-paste-btn"
+                  onClick={() => {
+                    const activeClient = clientRef.current;
+                    if (!activeClient) return;
+                    void syncLocalClipboardWithTimeout(140)
+                      .catch(() => undefined)
+                      .finally(() => {
+                        if (clientRef.current !== activeClient) return;
+                        activeClient.sendShortcut([hostIsMac ? "Meta" : "Control", "v"]);
+                      });
+                  }}
                 />
                 <TouchKeyButton
-                  label={copy.rightClick}
+                  label={copy.keyCopy}
                   disabled={viewOnly}
-                  onClick={() => sendVirtualMouseClick("right")}
+                  testId="rd-touch-copy-btn"
+                  onClick={() => clientRef.current?.sendShortcut([hostIsMac ? "Meta" : "Control", "c"])}
                 />
                 <TouchKeyButton
-                  icon="chevron_up"
-                  label={copy.scrollUp}
+                  label={copy.keyEnter}
                   disabled={viewOnly}
-                  testId="rd-touch-scroll-up"
-                  onClick={() => sendTouchScroll(-240)}
+                  onClick={() => sendTouchKey("Enter", "Enter")}
                 />
                 <TouchKeyButton
-                  icon="chevron_down"
-                  label={copy.scrollDown}
+                  label={copy.keyBackspace}
                   disabled={viewOnly}
-                  testId="rd-touch-scroll-down"
-                  onClick={() => sendTouchScroll(240)}
+                  onClick={() => sendTouchKey("Backspace", "Backspace")}
+                />
+                <TouchKeyButton
+                  label={copy.switchAppShort}
+                  disabled={viewOnly}
+                  testId="rd-touch-switch-app-btn"
+                  onClick={() => clientRef.current?.sendShortcut([hostIsMac ? "Meta" : "Alt", "Tab"])}
                 />
                 <TouchKeyButton
                   label="Esc"
@@ -6999,35 +7131,28 @@ export function RemoteDesktopViewer({
                   onClick={() => sendTouchKey("ArrowRight", "ArrowRight")}
                 />
                 <TouchKeyButton
-                  label={copy.keyCopy}
+                  icon="chevron_up"
+                  label={copy.scrollUp}
                   disabled={viewOnly}
-                  testId="rd-touch-copy-btn"
-                  onClick={() => clientRef.current?.sendShortcut([hostIsMac ? "Meta" : "Control", "c"])}
+                  testId="rd-touch-scroll-up"
+                  onClick={() => sendTouchScroll(-240)}
                 />
                 <TouchKeyButton
-                  label={copy.keyPaste}
+                  icon="chevron_down"
+                  label={copy.scrollDown}
                   disabled={viewOnly}
-                  testId="rd-touch-paste-btn"
-                  onClick={() => {
-                    const activeClient = clientRef.current;
-                    if (!activeClient) return;
-                    void syncLocalClipboardWithTimeout(140)
-                      .catch(() => undefined)
-                      .finally(() => {
-                        if (clientRef.current !== activeClient) return;
-                        activeClient.sendShortcut([hostIsMac ? "Meta" : "Control", "v"]);
-                      });
-                  }}
+                  testId="rd-touch-scroll-down"
+                  onClick={() => sendTouchScroll(240)}
                 />
                 <TouchKeyButton
-                  label={copy.keyEnter}
+                  label={copy.leftClick}
                   disabled={viewOnly}
-                  onClick={() => sendTouchKey("Enter", "Enter")}
+                  onClick={() => sendVirtualMouseClick("left")}
                 />
                 <TouchKeyButton
-                  label={copy.keyBackspace}
+                  label={copy.rightClick}
                   disabled={viewOnly}
-                  onClick={() => sendTouchKey("Backspace", "Backspace")}
+                  onClick={() => sendVirtualMouseClick("right")}
                 />
               </div>
             </div>

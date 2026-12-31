@@ -441,8 +441,17 @@ describe("RemoteDesktopViewer back-to-origin, background PiP, device switcher & 
         );
       });
 
+      const quickRestoreBtn = container.querySelector('[data-testid="ask-rd-quick-restore-btn"]') as HTMLButtonElement;
+      expect(quickRestoreBtn).not.toBeNull();
+      expect(quickRestoreBtn.textContent).toContain("远程后台");
+      // Clicking the primary background pill immediately restores fullscreen in 1 tap (no dropdown required)
+      await act(async () => {
+        quickRestoreBtn.click();
+      });
+      expect(restoreFullscreen).toHaveBeenCalledTimes(1);
+
+      // Adjacent chevron button still opens the dropdown menu with active resume & disconnect controls
       const topBarRdBtn = container.querySelector('[data-testid="ask-remote-desktop-btn"]') as HTMLButtonElement;
-      expect(topBarRdBtn.textContent).toContain("远程后台");
       await act(async () => {
         topBarRdBtn.click();
       });
@@ -454,7 +463,7 @@ describe("RemoteDesktopViewer back-to-origin, background PiP, device switcher & 
       await act(async () => {
         resumeBtn.click();
       });
-      expect(restoreFullscreen).toHaveBeenCalledTimes(1);
+      expect(restoreFullscreen).toHaveBeenCalledTimes(2);
 
       await act(async () => {
         topBarRdBtn.click();
@@ -575,5 +584,111 @@ describe("RemoteDesktopViewer back-to-origin, background PiP, device switcher & 
     });
     expect(container.querySelector('[data-testid="rd-perf-hud"]')).toBeNull();
     expect(badge?.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("persists quality/fit/audio/scrollLock/display preferences, reorders mobile touch bar with 1-tap display cycle, and handles local desktop hotkeys", async () => {
+    mockedGetStatus.mockResolvedValue({
+      ...makeOnlineStatus("mac-multi", "Studio Mac"),
+      displays: [
+        { id: "d1", label: "Built-in", x: 0, y: 0, width: 1920, height: 1080, scaleFactor: 2, primary: true },
+        { id: "d2", label: "4K Monitor", x: 1920, y: 0, width: 3840, height: 2160, scaleFactor: 2, primary: false },
+      ],
+    });
+    const switchDisplaySpy = vi.fn(() => true);
+    const sendShortcutSpy = vi.fn(() => true);
+    const sendInputSpy = vi.fn(() => true);
+    const onMinimize = vi.fn();
+
+    await act(async () => {
+      root.render(
+        <RemoteDesktopViewer
+          deviceId="mac-multi"
+          initialDeviceName="Studio Mac"
+          initialTouchMode={true}
+          onMinimizeToBackground={onMinimize}
+          clientFactory={(opts) => {
+            const base = makeFakeClient(opts);
+            return {
+              ...base,
+              switchDisplay: switchDisplaySpy,
+              sendShortcut: sendShortcutSpy,
+              sendInput: sendInputSpy,
+            };
+          }}
+        />,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // 1) Mobile touch bar puts high-frequency keys (Keyboard, ScrollLock, Mode, Zoom, SwitchDisplay, Paste, Copy) up front
+    const touchBar = container.querySelector('[data-testid="rd-touch-bar"]') as HTMLElement;
+    const orderedTestIds = Array.from(touchBar.querySelectorAll("button[data-testid]")).map((b) =>
+      b.getAttribute("data-testid"),
+    );
+    const idxScrollLock = orderedTestIds.indexOf("rd-touch-scroll-lock-btn");
+    const idxSwitchDisplay = orderedTestIds.indexOf("rd-touch-switch-display-btn");
+    const idxPaste = orderedTestIds.indexOf("rd-touch-paste-btn");
+    const idxCopy = orderedTestIds.indexOf("rd-touch-copy-btn");
+    const idxSwitchApp = orderedTestIds.indexOf("rd-touch-switch-app-btn");
+    const idxScrollUp = orderedTestIds.indexOf("rd-touch-scroll-up");
+    expect(idxScrollLock).toBeGreaterThan(0);
+    expect(idxSwitchDisplay).toBeGreaterThan(idxScrollLock);
+    expect(idxPaste).toBeGreaterThan(idxSwitchDisplay);
+    expect(idxCopy).toBeGreaterThan(idxPaste);
+    expect(idxSwitchApp).toBeGreaterThan(idxCopy);
+    expect(idxScrollUp).toBeGreaterThan(idxSwitchApp);
+
+    // 2) Clicking 1-tap Switch Display cycles d1 -> d2 and persists per-device display preference
+    const switchDisplayBtn = container.querySelector('[data-testid="rd-touch-switch-display-btn"]') as HTMLButtonElement;
+    expect(switchDisplayBtn.textContent).toContain("1/2");
+    await act(async () => {
+      switchDisplayBtn.click();
+    });
+    expect(switchDisplaySpy).toHaveBeenCalledWith("d2");
+    expect(switchDisplayBtn.textContent).toContain("2/2");
+
+    // 3) Clicking 1-tap Switch App sends Meta+Tab on macOS host
+    const switchAppBtn = container.querySelector('[data-testid="rd-touch-switch-app-btn"]') as HTMLButtonElement;
+    await act(async () => {
+      switchAppBtn.click();
+    });
+    expect(sendShortcutSpy).toHaveBeenCalledWith(["Meta", "Tab"]);
+
+    // 4) Toggling scroll lock persists in localStorage
+    const scrollLockBtn = container.querySelector('[data-testid="rd-touch-scroll-lock-btn"]') as HTMLButtonElement;
+    await act(async () => {
+      scrollLockBtn.click();
+    });
+    expect(window.localStorage.getItem("memento_rd_scroll_lock_v1")).toBe("1");
+
+    // 5) Desktop local hotkeys (Ctrl+Alt+Shift + P / D / B) work without leaking keys to remote host
+    const stage = container.querySelector('[data-testid="rd-video-stage"]') as HTMLElement;
+    stage.focus();
+    sendInputSpy.mockClear();
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { code: "KeyP", key: "P", ctrlKey: true, altKey: true, shiftKey: true, bubbles: true }),
+      );
+    });
+    expect(container.querySelector('[data-testid="rd-perf-hud"]')).not.toBeNull();
+    expect(sendInputSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { code: "KeyD", key: "D", ctrlKey: true, altKey: true, shiftKey: true, bubbles: true }),
+      );
+    });
+    expect(switchDisplaySpy).toHaveBeenCalledWith("d1");
+    expect(sendInputSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { code: "KeyB", key: "B", ctrlKey: true, altKey: true, shiftKey: true, bubbles: true }),
+      );
+    });
+    expect(onMinimize).toHaveBeenCalledTimes(1);
+    expect(sendInputSpy).not.toHaveBeenCalled();
   });
 });

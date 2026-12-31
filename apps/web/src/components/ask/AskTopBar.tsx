@@ -17,6 +17,7 @@ import { useIsDesktopApp, useIsMacDesktop } from "@/hooks/useClientEnv";
 import { hasNativeMenu, popupNativeMenu, type NativeMenuItem } from "@/lib/native-menu";
 import { buildRemoteDesktopHref, getCurrentRelativeHref } from "@/lib/remote-desktop/navigation";
 import { useRemoteDesktopPortalOptional } from "@/lib/remote-desktop/portal-context";
+import { readRecentRemoteDeviceIds, recordRecentRemoteDevice } from "@/lib/remote-desktop/preferences";
 import type { ExecutionMode } from "@/lib/ask/turns";
 import type { ModelQuota } from "@/lib/ask/model-limits";
 
@@ -117,18 +118,32 @@ export const AskTopBar = memo(function AskTopBar({
       window.removeEventListener("orientationchange", syncPos);
     };
   }, [remoteMenuOpen]);
+  const recentRemoteIds = useMemo(() => {
+    void remoteMenuOpen;
+    return readRecentRemoteDeviceIds();
+  }, [remoteMenuOpen]);
+  const recentRemoteRank = useMemo(() => {
+    const map = new Map<string, number>();
+    recentRemoteIds.forEach((id, idx) => map.set(id, idx));
+    return map;
+  }, [recentRemoteIds]);
   const remoteDevices = useMemo(() => {
     const list = Array.isArray(devices) ? devices : [];
     return [...list].sort((a, b) => {
+      const aId = a.device_id || a.id;
+      const bId = b.device_id || b.id;
       const aSel = Boolean(selectedDevice && (a.device_id === selectedDevice || a.id === selectedDevice));
       const bSel = Boolean(selectedDevice && (b.device_id === selectedDevice || b.id === selectedDevice));
       if (aSel !== bSel) return aSel ? -1 : 1;
       const aOn = Boolean(a.online);
       const bOn = Boolean(b.online);
       if (aOn !== bOn) return aOn ? -1 : 1;
-      return (a.name || a.device_id).localeCompare(b.name || b.device_id);
+      const aRank = recentRemoteRank.get(aId) ?? Number.MAX_SAFE_INTEGER;
+      const bRank = recentRemoteRank.get(bId) ?? Number.MAX_SAFE_INTEGER;
+      if (aRank !== bRank) return aRank - bRank;
+      return (a.name || aId).localeCompare(b.name || bId);
     });
-  }, [devices, selectedDevice]);
+  }, [devices, recentRemoteRank, selectedDevice]);
   const onlineRemoteCount = useMemo(
     () => remoteDevices.filter((d) => Boolean(d.online)).length,
     [remoteDevices],
@@ -387,53 +402,99 @@ export const AskTopBar = memo(function AskTopBar({
 
         {/* 工作区常驻：远程桌面一键直达（全端可见，手机端居中自适应防裁切弹层，桌面端防越界锚定） */}
         <div ref={remoteBtnWrapRef} className="relative shrink-0" data-ask-remote-desktop-wrap="true">
-          <Btn
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setMoreMenuOpen(false);
-              setRemoteMenuOpen((v) => {
-                const next = !v;
-                if (next) setRemotePopoverPos(computeRemotePopoverPos());
-                return next;
-              });
-            }}
-            aria-label={remoteDesktopAria}
-            aria-expanded={remoteMenuOpen}
-            aria-haspopup="menu"
-            data-testid="ask-remote-desktop-btn"
-            className="memento-touch-target !px-1.5 sm:!px-2"
-            style={
-              bgRemoteSession
-                ? {
-                    background: "var(--aurora-success-soft)",
-                    color: "var(--aurora-success)",
-                    border: "1px solid rgba(48, 209, 88, 0.35)",
-                  }
-                : remoteMenuOpen
+          {bgRemoteSession && remotePortal ? (
+            <div
+              className="inline-flex items-center rounded-xl overflow-hidden"
+              style={{
+                background: "var(--aurora-success-soft)",
+                border: "1px solid rgba(48, 209, 88, 0.35)",
+              }}
+            >
+              <button
+                type="button"
+                data-testid="ask-rd-quick-restore-btn"
+                aria-label={isZh ? "一键恢复后台远程桌面" : "Resume background remote desktop"}
+                onClick={() => {
+                  setRemoteMenuOpen(false);
+                  remotePortal.restoreFullscreen();
+                }}
+                className="memento-touch-target inline-flex items-center gap-1.5 px-2 py-1 text-xs font-medium cursor-pointer hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+                style={{ color: "var(--aurora-success)" }}
+              >
+                <span className="relative inline-flex items-center shrink-0">
+                  <Icon name="devices" size={14} />
+                  <span
+                    aria-hidden="true"
+                    className="absolute -right-0.5 -top-0.5 w-2 h-2 rounded-full animate-pulse"
+                    style={{ background: "var(--aurora-success)" }}
+                  />
+                </span>
+                <span className="askbar-show-1020">{isZh ? "远程后台" : "Remote Live"}</span>
+              </button>
+              <button
+                type="button"
+                aria-label={remoteDesktopAria}
+                aria-expanded={remoteMenuOpen}
+                aria-haspopup="menu"
+                data-testid="ask-remote-desktop-btn"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  setRemoteMenuOpen((v) => {
+                    const next = !v;
+                    if (next) setRemotePopoverPos(computeRemotePopoverPos());
+                    return next;
+                  });
+                }}
+                className="memento-touch-target inline-flex items-center justify-center px-1.5 py-1 cursor-pointer hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+                style={{
+                  color: "var(--aurora-success)",
+                  borderLeft: "1px solid rgba(48, 209, 88, 0.25)",
+                }}
+              >
+                <Icon name="chevron_down" size={12} />
+              </button>
+            </div>
+          ) : (
+            <Btn
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setMoreMenuOpen(false);
+                setRemoteMenuOpen((v) => {
+                  const next = !v;
+                  if (next) setRemotePopoverPos(computeRemotePopoverPos());
+                  return next;
+                });
+              }}
+              aria-label={remoteDesktopAria}
+              aria-expanded={remoteMenuOpen}
+              aria-haspopup="menu"
+              data-testid="ask-remote-desktop-btn"
+              className="memento-touch-target !px-1.5 sm:!px-2"
+              style={
+                remoteMenuOpen
                   ? {
                       background: "var(--aurora-nav-active-bg, var(--aurora-chip))",
                       color: "var(--aurora-nav-active-fg, var(--aurora-fg1))",
                     }
                   : undefined
-            }
-          >
-            <span className="flex items-center gap-1">
-              <span className="relative inline-flex items-center shrink-0">
-                <Icon name="devices" size={14} />
-                {(bgRemoteSession || onlineRemoteCount > 0) && (
-                  <span
-                    aria-hidden="true"
-                    className={`absolute -right-0.5 -top-0.5 rounded-full ${bgRemoteSession ? "w-2 h-2 animate-pulse" : "w-1.5 h-1.5"}`}
-                    style={{ background: "var(--aurora-success)" }}
-                  />
-                )}
+              }
+            >
+              <span className="flex items-center gap-1">
+                <span className="relative inline-flex items-center shrink-0">
+                  <Icon name="devices" size={14} />
+                  {onlineRemoteCount > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -right-0.5 -top-0.5 w-1.5 h-1.5 rounded-full"
+                      style={{ background: "var(--aurora-success)" }}
+                    />
+                  )}
+                </span>
+                <span className="askbar-show-1020 text-xs font-medium">{remoteDesktopLabel}</span>
               </span>
-              <span className="askbar-show-1020 text-xs font-medium">
-                {bgRemoteSession ? (isZh ? "远程后台" : "Remote Live") : remoteDesktopLabel}
-              </span>
-            </span>
-          </Btn>
+            </Btn>
+          )}
 
           {remoteMenuOpen &&
             typeof document !== "undefined" &&
@@ -540,6 +601,7 @@ export const AskTopBar = memo(function AskTopBar({
                         const isCurrent = Boolean(
                           selectedDevice && (dev.device_id === selectedDevice || dev.id === selectedDevice),
                         );
+                        const isRecent = recentRemoteRank.has(targetId);
                         const isOnline = Boolean(dev.online);
                         const href = buildRemoteDesktopHref(targetId, {
                           name: devName,
@@ -553,6 +615,7 @@ export const AskTopBar = memo(function AskTopBar({
                             data-testid={`ask-rd-device-${targetId}`}
                             disabled={!isOnline}
                             onClick={() => {
+                              recordRecentRemoteDevice(targetId);
                               setRemoteMenuOpen(false);
                               navigateToPath(href);
                             }}
@@ -563,11 +626,15 @@ export const AskTopBar = memo(function AskTopBar({
                               <PlatformGlyph name={devName} size={24} />
                               <span className="min-w-0 flex-1">
                                 <span className="block font-medium truncate">{devName}</span>
-                                {isCurrent && (
+                                {isCurrent ? (
                                   <span className="block text-[10.5px]" style={{ color: "var(--aurora-accent)" }}>
                                     {isZh ? "当前会话设备" : "Current device"}
                                   </span>
-                                )}
+                                ) : isRecent ? (
+                                  <span className="block text-[10.5px]" style={{ color: "var(--aurora-fg3)" }}>
+                                    {isZh ? "最近远程" : "Recent"}
+                                  </span>
+                                ) : null}
                               </span>
                             </span>
                             <span

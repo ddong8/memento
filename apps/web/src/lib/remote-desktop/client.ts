@@ -1078,6 +1078,8 @@ export class RemoteDesktopClient {
   private boundVisibility: (() => void) | null = null;
   private boundOnline: (() => void) | null = null;
   private boundAppActive: (() => void) | null = null;
+  private boundPageShow: (() => void) | null = null;
+  private boundConnectionChange: (() => void) | null = null;
   private closed = false;
 
   private iceRestartAttempts = 0;
@@ -1230,12 +1232,28 @@ export class RemoteDesktopClient {
     this.boundAppActive = () => {
       this.handleForegroundResume();
     };
+    this.boundPageShow = () => {
+      this.handleForegroundResume();
+    };
+    this.boundConnectionChange = () => {
+      this.handleForegroundResume();
+    };
     window.addEventListener("blur", this.boundBlur);
     window.addEventListener("online", this.boundOnline);
     window.addEventListener("memento:app-active", this.boundAppActive);
+    window.addEventListener("pageshow", this.boundPageShow);
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", this.boundVisibility);
     }
+    const navConn = (
+      navigator as Navigator & {
+        connection?: {
+          addEventListener?: (type: string, listener: () => void) => void;
+          removeEventListener?: (type: string, listener: () => void) => void;
+        };
+      }
+    ).connection;
+    navConn?.addEventListener?.("change", this.boundConnectionChange);
   }
 
   private removeFocusGuards(): void {
@@ -1243,14 +1261,27 @@ export class RemoteDesktopClient {
       if (this.boundBlur) window.removeEventListener("blur", this.boundBlur);
       if (this.boundOnline) window.removeEventListener("online", this.boundOnline);
       if (this.boundAppActive) window.removeEventListener("memento:app-active", this.boundAppActive);
+      if (this.boundPageShow) window.removeEventListener("pageshow", this.boundPageShow);
     }
     if (typeof document !== "undefined" && this.boundVisibility) {
       document.removeEventListener("visibilitychange", this.boundVisibility);
+    }
+    if (typeof navigator !== "undefined" && this.boundConnectionChange) {
+      const navConn = (
+        navigator as Navigator & {
+          connection?: {
+            removeEventListener?: (type: string, listener: () => void) => void;
+          };
+        }
+      ).connection;
+      navConn?.removeEventListener?.("change", this.boundConnectionChange);
     }
     this.boundBlur = null;
     this.boundVisibility = null;
     this.boundOnline = null;
     this.boundAppActive = null;
+    this.boundPageShow = null;
+    this.boundConnectionChange = null;
   }
 
   private handleForegroundResume(): void {
@@ -1261,6 +1292,7 @@ export class RemoteDesktopClient {
     const ice = pc?.iceConnectionState;
     const conn = pc?.connectionState;
     const isBroken =
+      this.state === "failed" ||
       !pc ||
       conn === "disconnected" ||
       conn === "failed" ||
@@ -1270,6 +1302,9 @@ export class RemoteDesktopClient {
       ice === "closed";
 
     if (isBroken) {
+      // Fresh foreground resume or Wi-Fi<->5G switch resets retry budget so returning from mobile background reconnects immediately
+      this.iceRestartAttempts = 0;
+      this.sessionRebuildAttempts = 0;
       if (this.recoveryTimer !== null) {
         clearTimeout(this.recoveryTimer);
         this.recoveryTimer = null;
@@ -1286,13 +1321,18 @@ export class RemoteDesktopClient {
       if (this.livenessTimer !== null) {
         clearTimeout(this.livenessTimer);
       }
+      const foregroundProbeMs = Math.min(1500, LIVENESS_WATCHDOG_MS);
       this.livenessTimer = setTimeout(() => {
         this.livenessTimer = null;
         if (this.closed || !this.awaitingLivenessPong) return;
         this.awaitingLivenessPong = false;
+        this.iceRestartAttempts = 0;
+        this.sessionRebuildAttempts = 0;
         this.scheduleRecovery(true);
-      }, LIVENESS_WATCHDOG_MS);
+      }, foregroundProbeMs);
     } else if (isConnected) {
+      this.iceRestartAttempts = 0;
+      this.sessionRebuildAttempts = 0;
       this.scheduleRecovery(true);
     }
   }

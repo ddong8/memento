@@ -2927,7 +2927,7 @@ describe("RemoteDesktopViewer Mobile Touchscreen Polish (Portrait 1:1 Trackpad, 
   beforeEach(() => {
     __resetMobileOverlayForTest();
     try {
-      window.localStorage.removeItem("memento_rd_touch_mode");
+      window.localStorage.clear();
     } catch {
       // Ignore storage cleanup error
     }
@@ -2941,7 +2941,7 @@ describe("RemoteDesktopViewer Mobile Touchscreen Polish (Portrait 1:1 Trackpad, 
     act(() => root.unmount());
     container.remove();
     try {
-      window.localStorage.removeItem("memento_rd_touch_mode");
+      window.localStorage.clear();
     } catch {
       // Ignore storage cleanup error
     }

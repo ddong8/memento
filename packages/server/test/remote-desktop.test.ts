@@ -799,6 +799,14 @@ describe("2. Cross-user isolation, offline handling, view_only guard & full sign
       20,
     );
 
+    // The login JWT is only accepted in the Authorization header, never in the URL
+    for (const param of ["token", "access_token"]) {
+      const jwtInUrl = await app.request(
+        `/api/remote-desktop/sessions/${sid}/events?${param}=${encodeURIComponent(aliceTok)}`,
+      );
+      expect(jwtInUrl.status).toBe(401);
+    }
+
     // 4) Open SSE via query ?token=<stream_ticket> (EventSource mode): receives buffered early candidates + live events + closes on rd_ended
     const sseRes = await app.request(
       `/api/remote-desktop/sessions/${sid}/events?token=${encodeURIComponent(streamTicket)}`,

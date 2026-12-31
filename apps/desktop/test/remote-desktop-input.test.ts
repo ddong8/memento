@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import type { RemoteDesktopDisplayInfo } from "@memento/core";
@@ -988,29 +989,28 @@ describe("RemoteDesktopInputInjector", () => {
   );
 
   it("prefers compiled macOS native Swift input binary over JXA when available and resolves priority cleanly", async () => {
-    const existing = new Set<string>([
-      "/custom/memento-input",
-      "/app/Resources/native/memento-input",
-      "/repo/apps/desktop/dist-native/memento-input",
-    ]);
+    const envBin = join("/custom", "memento-input");
+    const pkgBin = join("/app/Resources", "native", "memento-input");
+    const devBin = join("/repo/apps/desktop", "dist-native", "memento-input");
+    const existing = new Set<string>([envBin, pkgBin, devBin]);
     const existsSync = (p: string) => existing.has(p);
 
     expect(
       resolveMacOsNativeInputBinary({
         platform: "win32",
-        env: { MEMENTO_NATIVE_INPUT_BIN: "/custom/memento-input" },
+        env: { MEMENTO_NATIVE_INPUT_BIN: envBin },
         existsSync,
       }),
     ).toBeNull();
     expect(
       resolveMacOsNativeInputBinary({
         platform: "darwin",
-        env: { MEMENTO_NATIVE_INPUT_BIN: "/custom/memento-input" },
+        env: { MEMENTO_NATIVE_INPUT_BIN: envBin },
         resourcesPath: "/app/Resources",
         appRoot: "/repo/apps/desktop",
         existsSync,
       }),
-    ).toBe("/custom/memento-input");
+    ).toBe(envBin);
     expect(
       resolveMacOsNativeInputBinary({
         platform: "darwin",
@@ -1019,7 +1019,7 @@ describe("RemoteDesktopInputInjector", () => {
         appRoot: "/repo/apps/desktop",
         existsSync,
       }),
-    ).toBe("/app/Resources/native/memento-input");
+    ).toBe(pkgBin);
     expect(
       resolveMacOsNativeInputBinary({
         platform: "darwin",
@@ -1028,18 +1028,18 @@ describe("RemoteDesktopInputInjector", () => {
         appRoot: "/repo/apps/desktop",
         existsSync,
       }),
-    ).toBe("/repo/apps/desktop/dist-native/memento-input");
+    ).toBe(devBin);
 
     const fake = createFakeSpawn();
     const nativeInj = new RemoteDesktopInputInjector({
       platform: "darwin",
-      macNativeInputBinary: "/app/Resources/native/memento-input",
+      macNativeInputBinary: pkgBin,
       getDisplay: () => display,
       spawnFn: fake.spawnFn,
     });
     expect(nativeInj.getActiveDarwinBackend()).toBe("swift-native");
     await nativeInj.handleInput({ type: "mouse_move", x: 0.5, y: 0.5 });
-    expect(fake.spawned[0]!.cmd).toBe("/app/Resources/native/memento-input");
+    expect(fake.spawned[0]!.cmd).toBe(pkgBin);
     expect(fake.spawned[0]!.args).toEqual([]);
     expect(JSON.parse(fake.spawned[0]!.proc.lines[0]!)).toEqual({ t: "move", x: 500, y: 250 });
     nativeInj.dispose();

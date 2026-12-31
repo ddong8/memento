@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `1ea04ed2` · Updated: `2026-12-31`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `d1eef352` · Updated: `2026-12-31`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 51 组 API 路由 / 444 个接口 · 40 个前端页面 · 49 个数据模型 · 100 个服务模块 · 500 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `1ea04ed2` (2026-12-31): perf(remote-desktop): 实现Windows纯GPU零回读光标合成、macOS原生Swift极速输入、P2P 120Hz自适应鼠标与音频秒连解耦(v1.0.304)
+- 最近改动 (Latest): `d1eef352` (2026-12-31): test(desktop): 适配Windows路径分隔符修复macOS原生输入路径解析单测
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -805,12 +805,12 @@ flowchart TD
 - [`apps/desktop/static/remote-host.html`](apps/desktop/static/remote-host.html) (12 commits)
 - [`apps/web/src/components/devices/RemoteDesktopViewer.tsx`](apps/web/src/components/devices/RemoteDesktopViewer.tsx) (12 commits)
 - [`apps/web/test/remote-desktop-viewer.test.tsx`](apps/web/test/remote-desktop-viewer.test.tsx) (12 commits)
-- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (12 commits)
 - [`apps/desktop/test/remote-desktop-host.test.ts`](apps/desktop/test/remote-desktop-host.test.ts) (11 commits)
+- [`deploy/k8s/studio.yaml`](deploy/k8s/studio.yaml) (11 commits)
 - [`apps/web/src/lib/remote-desktop/client.ts`](apps/web/src/lib/remote-desktop/client.ts) (10 commits)
 - [`packages/core/src/remote-desktop.ts`](packages/core/src/remote-desktop.ts) (8 commits)
 - [`packages/core/test/remote-desktop.test.ts`](packages/core/test/remote-desktop.test.ts) (8 commits)
-- [`apps/desktop/native/capture/windows/main.cpp`](apps/desktop/native/capture/windows/main.cpp) (6 commits)
+- [`apps/desktop/test/remote-desktop-input.test.ts`](apps/desktop/test/remote-desktop-input.test.ts) (7 commits)
 
 ## 8. Development & Verification Commands
 
@@ -833,12 +833,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `d1eef352` (2026-12-31): test(desktop): 适配Windows路径分隔符修复macOS原生输入路径解析单测
 - `1ea04ed2` (2026-12-31): perf(remote-desktop): 实现Windows纯GPU零回读光标合成、macOS原生Swift极速输入、P2P 120Hz自适应鼠标与音频秒连解耦(v1.0.304)
 - `02ead2ea` (2026-12-30): fix(remote-desktop): 事件流不再把登录 token 放进网址
 - `4ba136b8` (2026-12-31): perf(remote-desktop): 重构Windows C#原生输入循环提速100倍、优化Mac触控板跨系统滚轮与首帧光标兜底(v1.0.303)
 - `126e57c2` (2026-12-31): fix(remote-desktop): 修复Windows原生DXGI硬编未合成硬件鼠标光标导致远程无光标问题(v1.0.302)
 - `e2bd3a50` (2026-12-31): perf(remote-desktop): 新增原生秒连防offer_failed、弱网动态帧率保清晰、高保真桌面音频与Linux硬编HEVC(v1.0.301)
-- `406ff5ae` (2026-12-31): perf(remote-desktop): 新增WebCodecs自愈与断帧拦截、优先硬件HEVC与hvcC、WebGL2 CAS锐化、静止精修帧与零拷贝通道(v1.0.300)
 
 ## 10. Key Environment Variables & Configuration
 

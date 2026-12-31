@@ -60,3 +60,5 @@ bde294461dcb664280e9ce5dd23b36fe2a1ed4ab:mobile/test/collector/sanitizer_test.da
 # --- Public non-secret OAuth 2.0 PKCE client_id in historical commit (removed from HEAD) ---
 # Claude Code CLI public OAuth PKCE client_id
 c2e9c38b67ef620d6f1067b80b84296cddda2c09:packages/daemon/src/quotas.ts:generic-api-key:211
+
+38b1712c7f817f0687f14d987b2731f38056ffdd:apps/web/src/components/devices/RemoteDesktopViewer.tsx:generic-api-key:692

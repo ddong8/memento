@@ -4673,17 +4673,6 @@ export function RemoteDesktopViewer({
                 </button>
               </div>
 
-              {connectionState === "connected" && (
-                <ToolbarButton
-                  icon="sparkles"
-                  ariaLabel={copy.askAiScreenAria}
-                  testId="rd-ask-ai-btn"
-                  onClick={() => {
-                    void handleAskAiWithScreenshot();
-                  }}
-                />
-              )}
-
               {onMinimizeToBackground && (
                 <ToolbarButton
                   icon="pin"
@@ -4695,6 +4684,17 @@ export function RemoteDesktopViewer({
                     setToolbarCollapsed(false);
                     setPipCollapsed(isTouchDevice);
                     onMinimizeToBackground();
+                  }}
+                />
+              )}
+
+              {connectionState === "connected" && (
+                <ToolbarButton
+                  icon="sparkles"
+                  ariaLabel={copy.askAiScreenAria}
+                  testId="rd-ask-ai-btn"
+                  onClick={() => {
+                    void handleAskAiWithScreenshot();
                   }}
                 />
               )}
@@ -4753,6 +4753,23 @@ export function RemoteDesktopViewer({
               >
                 <Icon name="arrow_left" size={16} />
               </Link>
+
+              {/* Minimize to Background PiP (front-left primary navigation action) */}
+              {onMinimizeToBackground && (
+                <ToolbarButton
+                  icon="pin"
+                  label={copy.minimizeToBg}
+                  ariaLabel={copy.minimizeToBgAria}
+                  testId="rd-background-btn"
+                  onClick={() => {
+                    setActivePopover(null);
+                    setFsBrowserOpen(false);
+                    setToolbarCollapsed(false);
+                    setPipCollapsed(isTouchDevice);
+                    onMinimizeToBackground();
+                  }}
+                />
+              )}
 
               {/* Device identity (clickable switcher when >=2 devices) + live telemetry pill */}
               <div className="flex items-center gap-2 min-w-0 shrink-0 pr-1">
@@ -4983,23 +5000,6 @@ export function RemoteDesktopViewer({
                   testId="rd-ask-ai-btn"
                   onClick={() => {
                     void handleAskAiWithScreenshot();
-                  }}
-                />
-              )}
-
-              {/* Minimize to Background PiP */}
-              {onMinimizeToBackground && (
-                <ToolbarButton
-                  icon="pin"
-                  label={copy.minimizeToBg}
-                  ariaLabel={copy.minimizeToBgAria}
-                  testId="rd-background-btn"
-                  onClick={() => {
-                    setActivePopover(null);
-                    setFsBrowserOpen(false);
-                    setToolbarCollapsed(false);
-                    setPipCollapsed(isTouchDevice);
-                    onMinimizeToBackground();
                   }}
                 />
               )}

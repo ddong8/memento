@@ -150,10 +150,10 @@ export function buildMarkdownComponents({
         <ul
           className={
             inheritFontSize
-              ? "list-disc pl-5 my-1.5 space-y-1 text-[1em] leading-[1.7]"
+              ? "list-disc pl-[1.35em] my-1.5 space-y-1 text-[1em] leading-[1.7]"
               : compactText
-              ? "list-disc pl-4 my-1 space-y-0.5 text-[13px] leading-[1.5]"
-              : "list-disc pl-5 my-1.5 space-y-1 text-[14px] leading-[1.625]"
+              ? "list-disc pl-[1.25em] my-1 space-y-0.5 text-[13px] leading-[1.5]"
+              : "list-disc pl-[1.35em] my-1.5 space-y-1 text-[14px] leading-[1.625]"
           }
           {...props}
         >
@@ -161,16 +161,30 @@ export function buildMarkdownComponents({
         </ul>
       );
     },
-    ol: ({ node: _n, children, ...props }) => {
-      void _n;
+    ol: ({ node, children, start, ...props }) => {
+      const startNum = typeof start === "number" && Number.isFinite(start) && start > 0 ? Math.floor(start) : 1;
+      const liCount = Array.isArray(node?.children)
+        ? node.children.filter(
+            (child) =>
+              child &&
+              typeof child === "object" &&
+              "type" in child &&
+              child.type === "element" &&
+              "tagName" in child &&
+              child.tagName === "li",
+          ).length
+        : 0;
+      const maxNum = startNum + Math.max(1, liCount) - 1;
+      const padClass = maxNum >= 100 ? "pl-[2.7em]" : maxNum >= 10 ? "pl-[2.1em]" : "pl-[1.35em]";
       return (
         <ol
+          start={start}
           className={
             inheritFontSize
-              ? "list-decimal pl-[2.25em] my-1.5 space-y-1 text-[1em] leading-[1.7]"
+              ? `list-decimal ${padClass} my-1.5 space-y-1 text-[1em] leading-[1.7]`
               : compactText
-              ? "list-decimal pl-[2.1em] my-1 space-y-0.5 text-[13px] leading-[1.5]"
-              : "list-decimal pl-[2.25em] my-1.5 space-y-1 text-[14px] leading-[1.625]"
+              ? `list-decimal ${padClass} my-1 space-y-0.5 text-[13px] leading-[1.5]`
+              : `list-decimal ${padClass} my-1.5 space-y-1 text-[14px] leading-[1.625]`
           }
           {...props}
         >

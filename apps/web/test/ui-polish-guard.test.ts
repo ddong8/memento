@@ -513,13 +513,15 @@ describe("UI polish guard", () => {
     );
   });
 
-  it("reserves >= 2em left padding on Markdown <ol> across desktop and mobile so multi-digit numbers (10.-99.) never clip", () => {
+  it("sizes Markdown <ol> left padding dynamically so 1-9 align with <ul> while multi-digit numbers (10.-999.) never clip", () => {
     const css = readFileSync(join(SRC, "app/globals.css"), "utf8");
     const mdComponents = readFileSync(join(SRC, "components/viewers/markdown/components.tsx"), "utf8");
-    expect(css).toContain(":is(.prose, .prose-ask-mobile) ol { padding-left: 2.25em; }");
+    expect(css).toContain(":is(.prose, .prose-ask-mobile) ul { padding-left: 1.35em; }");
+    expect(css).toContain(":is(.prose, .prose-ask-mobile) ol { padding-left: 1.35em; }");
+    expect(css).toContain(":is(.prose, .prose-ask-mobile) ol:has(> li:nth-child(10))");
     expect(css).not.toContain(":is(.prose, .prose-ask-mobile) :is(ol, ul) { padding-left: 1.05rem; }");
-    expect(mdComponents).toContain("list-decimal pl-[2.25em]");
-    expect(mdComponents).not.toContain("list-decimal pl-5");
-    expect(mdComponents).not.toContain("list-decimal pl-4");
+    expect(mdComponents).toContain('pl-[1.35em]');
+    expect(mdComponents).toContain('pl-[2.1em]');
+    expect(mdComponents).toContain('pl-[2.7em]');
   });
 });

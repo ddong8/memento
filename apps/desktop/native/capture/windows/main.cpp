@@ -43,6 +43,8 @@
 #pragma comment(lib, "mfuuid.lib")
 #pragma comment(lib, "mf.lib")
 #pragma comment(lib, "mfreadwrite.lib")
+#pragma comment(lib, "user32.lib")
+#pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "strmiids.lib")
 #pragma comment(lib, "ole32.lib")
 
@@ -1534,9 +1536,9 @@ private:
             mt->SetMultithreadProtected(TRUE);
         }
 
-        const RECT& deskRect = chosen.desc.DesktopCoordinates;
-        UINT deskW = static_cast<UINT>(std::max<LONG>(2, deskRect.right - deskRect.left));
-        UINT deskH = static_cast<UINT>(std::max<LONG>(2, deskRect.bottom - deskRect.top));
+        deskRect_ = chosen.desc.DesktopCoordinates;
+        UINT deskW = static_cast<UINT>(std::max<LONG>(2, deskRect_.right - deskRect_.left));
+        UINT deskH = static_cast<UINT>(std::max<LONG>(2, deskRect_.bottom - deskRect_.top));
 
         hr = recreateDuplication();
         if (FAILED(hr)) return hr;
@@ -1565,13 +1567,127 @@ private:
             if (candidates.empty()) return DXGI_ERROR_NOT_FOUND;
             size_t chosenIdx = selectDisplayIndex(candidates, config_.displayId, config_.hasDisplayCoords, config_.displayX, config_.displayY);
             output_ = candidates[chosenIdx].output;
+            deskRect_ = candidates[chosenIdx].desc.DesktopCoordinates;
             resolvedDisplayId_ = std::to_string(candidates[chosenIdx].globalIndex);
         }
 
         ComPtr<IDXGIOutput1> output1;
         HRESULT hr = output_.As(&output1);
         if (FAILED(hr)) return hr;
-        return output1->DuplicateOutput(device_.Get(), duplication_.GetAddressOf());
+        hr = output1->DuplicateOutput(device_.Get(), duplication_.GetAddressOf());
+        if (SUCCEEDED(hr)) {
+            seedInitialCursorFromWin32();
+        }
+        return hr;
+    }
+
+    // Seeds initial cursor position & shape via Win32 GDI so Frame #1 shows the cursor immediately
+    // even before the user moves the mouse (DXGI hardware pointer updates take over on first motion).
+    void seedInitialCursorFromWin32() {
+        CURSORINFO ci = {};
+        ci.cbSize = sizeof(ci);
+        if (!GetCursorInfo(&ci) || (ci.flags & CURSOR_SHOWING) == 0 || !ci.hCursor) {
+            return;
+        }
+        ICONINFO ii = {};
+        if (!GetIconInfo(ci.hCursor, &ii)) {
+            return;
+        }
+
+        BITMAP bmMask = {};
+        UINT w = 32;
+        UINT h = 32;
+        if (ii.hbmMask && GetObject(ii.hbmMask, sizeof(bmMask), &bmMask) > 0) {
+            w = static_cast<UINT>(std::max<LONG>(1, std::min<LONG>(static_cast<LONG>(kMaxCursorPatchDim), bmMask.bmWidth)));
+            LONG rawH = ii.hbmColor ? bmMask.bmHeight : (bmMask.bmHeight / 2);
+            if (rawH < 0) rawH = -rawH;
+            h = static_cast<UINT>(std::max<LONG>(1, std::min<LONG>(static_cast<LONG>(kMaxCursorPatchDim), rawH)));
+        }
+
+        const int32_t relX = static_cast<int32_t>(ci.ptScreenPos.x - deskRect_.left) - static_cast<int32_t>(ii.xHotspot);
+        const int32_t relY = static_cast<int32_t>(ci.ptScreenPos.y - deskRect_.top) - static_cast<int32_t>(ii.yHotspot);
+
+        if (ii.hbmMask) DeleteObject(ii.hbmMask);
+        if (ii.hbmColor) DeleteObject(ii.hbmColor);
+
+        HDC screenDc = GetDC(nullptr);
+        if (!screenDc) return;
+        HDC dcBlack = CreateCompatibleDC(screenDc);
+        HDC dcWhite = CreateCompatibleDC(screenDc);
+        ReleaseDC(nullptr, screenDc);
+
+        BITMAPINFO bmi = {};
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = static_cast<LONG>(w);
+        bmi.bmiHeader.biHeight = -static_cast<LONG>(h); // top-down DIB
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+
+        void* bitsBlack = nullptr;
+        void* bitsWhite = nullptr;
+        HBITMAP bmpBlack = dcBlack ? CreateDIBSection(dcBlack, &bmi, DIB_RGB_COLORS, &bitsBlack, nullptr, 0) : nullptr;
+        HBITMAP bmpWhite = dcWhite ? CreateDIBSection(dcWhite, &bmi, DIB_RGB_COLORS, &bitsWhite, nullptr, 0) : nullptr;
+
+        if (dcBlack && dcWhite && bmpBlack && bmpWhite && bitsBlack && bitsWhite) {
+            HGDIOBJ oldB = SelectObject(dcBlack, bmpBlack);
+            HGDIOBJ oldW = SelectObject(dcWhite, bmpWhite);
+            const size_t totalBytes = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
+            std::memset(bitsBlack, 0x00, totalBytes);
+            std::memset(bitsWhite, 0xFF, totalBytes);
+
+            DrawIconEx(dcBlack, 0, 0, ci.hCursor, static_cast<int>(w), static_cast<int>(h), 0, nullptr, DI_NORMAL);
+            DrawIconEx(dcWhite, 0, 0, ci.hCursor, static_cast<int>(w), static_cast<int>(h), 0, nullptr, DI_NORMAL);
+
+            // Recover exact straight-alpha BGRA from dual black/white background rendering
+            std::vector<uint8_t> out(totalBytes, 0);
+            const uint8_t* pB = static_cast<const uint8_t*>(bitsBlack);
+            const uint8_t* pW = static_cast<const uint8_t*>(bitsWhite);
+            bool anyOpaque = false;
+            for (size_t i = 0; i < totalBytes; i += 4) {
+                if (pB[i] > pW[i] || pB[i + 1] > pW[i + 1] || pB[i + 2] > pW[i + 2]) {
+                    // Inverted monochrome XOR pixel (e.g. I-beam): draw crisp solid black/white until DXGI takes over
+                    out[i + 0] = pB[i + 0];
+                    out[i + 1] = pB[i + 1];
+                    out[i + 2] = pB[i + 2];
+                    out[i + 3] = 0xFFu;
+                    anyOpaque = true;
+                    continue;
+                }
+                const int d0 = static_cast<int>(pW[i + 0]) - static_cast<int>(pB[i + 0]);
+                const int d1 = static_cast<int>(pW[i + 1]) - static_cast<int>(pB[i + 1]);
+                const int d2 = static_cast<int>(pW[i + 2]) - static_cast<int>(pB[i + 2]);
+                const int maxDiff = std::max(d0, std::max(d1, d2));
+                const int alpha = std::max(0, std::min(255, 255 - maxDiff));
+                if (alpha > 0) {
+                    out[i + 0] = static_cast<uint8_t>(std::min(255, (static_cast<int>(pB[i + 0]) * 255 + alpha / 2) / alpha));
+                    out[i + 1] = static_cast<uint8_t>(std::min(255, (static_cast<int>(pB[i + 1]) * 255 + alpha / 2) / alpha));
+                    out[i + 2] = static_cast<uint8_t>(std::min(255, (static_cast<int>(pB[i + 2]) * 255 + alpha / 2) / alpha));
+                    out[i + 3] = static_cast<uint8_t>(alpha);
+                    anyOpaque = true;
+                }
+            }
+
+            if (anyOpaque) {
+                cursorShapeBuf_ = std::move(out);
+                cursorShapeInfo_.Type = DXGI_OUTDUPL_POINTER_SHAPE_TYPE_COLOR;
+                cursorShapeInfo_.Width = w;
+                cursorShapeInfo_.Height = h;
+                cursorShapeInfo_.Pitch = w * 4u;
+                cursorShapeInfo_.HotSpot = {0, 0};
+                cursorX_ = relX;
+                cursorY_ = relY;
+                cursorVisible_ = true;
+            }
+
+            SelectObject(dcBlack, oldB);
+            SelectObject(dcWhite, oldW);
+        }
+
+        if (bmpBlack) DeleteObject(bmpBlack);
+        if (bmpWhite) DeleteObject(bmpWhite);
+        if (dcBlack) DeleteDC(dcBlack);
+        if (dcWhite) DeleteDC(dcWhite);
     }
 
     HRESULT recreateVideoProcessor(UINT srcWidth, UINT srcHeight) {
@@ -2169,6 +2285,7 @@ private:
     MFVideoEncoder encoder_;
 
     std::string resolvedDisplayId_ = "0";
+    RECT deskRect_{0, 0, 1920, 1080};
     UINT srcWidth_ = 1920;
     UINT srcHeight_ = 1080;
     bool useHardwareVideoProcessor_ = false;

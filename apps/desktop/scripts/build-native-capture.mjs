@@ -153,6 +153,8 @@ function buildWindows() {
     "mfreadwrite.lib",
     "strmiids.lib",
     "ole32.lib",
+    "user32.lib",
+    "gdi32.lib",
   ];
 
   const hasClInPath = spawnSync("where.exe", ["cl.exe"], { encoding: "utf8", windowsHide: true }).status === 0;

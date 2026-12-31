@@ -1788,12 +1788,18 @@ export function RemoteDesktopViewer({
       if (!mapped.inside) return;
 
       e.preventDefault();
+      // Normalize WheelEvent.deltaMode (0=pixel, 1=line -> 40px, 2=page -> 360px) so cross-OS scrolling is consistent
+      const modeMultiplier = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 360 : 1;
+      const clampDelta = (v: number) => Math.max(-2400, Math.min(2400, Math.round(v * modeMultiplier)));
+      const normDx = clampDelta(e.deltaX);
+      const normDy = clampDelta(e.deltaY);
+      if (normDx === 0 && normDy === 0) return;
       client.sendInput({
         type: "mouse_wheel",
         x: mapped.x,
         y: mapped.y,
-        deltaX: Math.round(e.deltaX),
-        deltaY: Math.round(e.deltaY),
+        deltaX: normDx,
+        deltaY: normDy,
         displayId: activeDisplayId,
       });
     };

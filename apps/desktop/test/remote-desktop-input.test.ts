@@ -555,10 +555,19 @@ describe("RemoteDesktopInputInjector", () => {
     expect(WINDOWS_INPUT_PS_SCRIPT).toContain("MOUSEEVENTF_HWHEEL");
     expect(WINDOWS_INPUT_PS_SCRIPT).toContain("KEYEVENTF_UNICODE");
     expect(WINDOWS_INPUT_PS_SCRIPT).toContain("KEYEVENTF_EXTENDEDKEY");
+    expect(WINDOWS_INPUT_PS_SCRIPT).toContain("RunStdinLoop()");
+    expect(WINDOWS_INPUT_PS_SCRIPT).not.toContain("ConvertFrom-Json");
     expect(WINDOWS_INPUT_PS_SCRIPT).not.toMatch(/\$pid\s*=/i);
     expect(encodePowerShellCommand(WINDOWS_INPUT_PS_SCRIPT)).toBe(fake.spawned[0]!.args[encIdx + 1]);
 
-    const parsed = fake.spawned[0]!.proc.lines.map((l) => JSON.parse(l) as Record<string, unknown>);
+    // Verify smooth accumulation for small Mac trackpad micro-deltas (<40px) on Windows
+    const beforeTrackpad = fake.spawned[0]!.proc.lines.length;
+    await injector.handleInput({ type: "mouse_wheel", x: 0.5, y: 0.5, deltaX: 0, deltaY: 5 }); // 5*2.4 = 12 (<24 held)
+    await injector.handleInput({ type: "mouse_wheel", x: 0.5, y: 0.5, deltaX: 0, deltaY: 6 }); // 12+14.4 = 26.4 -> emits -26
+    const afterTrackpad = fake.spawned[0]!.proc.lines.slice(beforeTrackpad).map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(afterTrackpad).toEqual([{ t: "wheel", x: 750, y: 375, dx: 0, dy: -26 }]);
+
+    const parsed = fake.spawned[0]!.proc.lines.slice(0, beforeTrackpad).map((l) => JSON.parse(l) as Record<string, unknown>);
     expect(parsed).toEqual([
       { t: "move", x: 1499, y: 749 }, // 1000*1.5-1, 500*1.5-1
       { t: "wheel", x: 750, y: 375, dx: 60, dy: -120 }, // Win32 HWHEEL keeps +dx, WHEEL inverts dy

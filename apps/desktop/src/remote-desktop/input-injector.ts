@@ -417,6 +417,7 @@ Add-Type @"
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Text;
 
 public static class MementoWin32Input {
   [StructLayout(LayoutKind.Sequential)]
@@ -666,6 +667,208 @@ public static class MementoWin32Input {
     } catch {}
     return "default";
   }
+
+  private static bool TryFindJsonValueStart(string json, string key, out int valueStart) {
+    valueStart = -1;
+    int len = json.Length;
+    int depth = 0;
+    int i = 0;
+    while (i < len) {
+      char c = json[i];
+      if (c == '{') {
+        depth++;
+        i++;
+        continue;
+      }
+      if (c == '}') {
+        depth--;
+        i++;
+        continue;
+      }
+      if (c == '"') {
+        int strStart = i + 1;
+        int j = strStart;
+        bool escaped = false;
+        while (j < len) {
+          char ch = json[j];
+          if (escaped) {
+            escaped = false;
+          } else if (ch == '\\\\') {
+            escaped = true;
+          } else if (ch == '"') {
+            break;
+          }
+          j++;
+        }
+        int strEnd = j;
+        i = j + 1;
+        if (depth == 1) {
+          int k = i;
+          while (k < len && (json[k] == ' ' || json[k] == '\\t')) k++;
+          if (k < len && json[k] == ':') {
+            bool match = (strEnd - strStart) == key.Length;
+            if (match) {
+              for (int m = 0; m < key.Length; m++) {
+                if (json[strStart + m] != key[m]) {
+                  match = false;
+                  break;
+                }
+              }
+            }
+            if (match) {
+              k++;
+              while (k < len && (json[k] == ' ' || json[k] == '\\t')) k++;
+              valueStart = k;
+              return k < len;
+            }
+            i = k + 1;
+          }
+        }
+        continue;
+      }
+      i++;
+    }
+    return false;
+  }
+
+  private static string ExtractJsonString(string json, string key) {
+    int pos;
+    if (!TryFindJsonValueStart(json, key, out pos) || pos >= json.Length || json[pos] != '"') {
+      return null;
+    }
+    pos++;
+    int len = json.Length;
+    StringBuilder sb = new StringBuilder();
+    while (pos < len) {
+      char ch = json[pos++];
+      if (ch == '"') {
+        return sb.ToString();
+      }
+      if (ch == '\\\\' && pos < len) {
+        char esc = json[pos++];
+        switch (esc) {
+          case '"': sb.Append('"'); break;
+          case '\\\\': sb.Append('\\\\'); break;
+          case '/': sb.Append('/'); break;
+          case 'b': sb.Append('\\b'); break;
+          case 'f': sb.Append('\\f'); break;
+          case 'n': sb.Append('\\n'); break;
+          case 'r': sb.Append('\\r'); break;
+          case 't': sb.Append('\\t'); break;
+          case 'u':
+            if (pos + 4 <= len) {
+              int code = 0;
+              bool ok = true;
+              for (int h = 0; h < 4; h++) {
+                char hc = json[pos + h];
+                int d;
+                if (hc >= '0' && hc <= '9') d = hc - '0';
+                else if (hc >= 'a' && hc <= 'f') d = 10 + (hc - 'a');
+                else if (hc >= 'A' && hc <= 'F') d = 10 + (hc - 'A');
+                else { ok = false; break; }
+                code = (code << 4) | d;
+              }
+              if (ok) {
+                sb.Append((char)code);
+                pos += 4;
+              }
+            }
+            break;
+          default:
+            sb.Append(esc);
+            break;
+        }
+      } else {
+        sb.Append(ch);
+      }
+    }
+    return sb.ToString();
+  }
+
+  private static int ExtractJsonInt(string json, string key, int fallback) {
+    int pos;
+    if (!TryFindJsonValueStart(json, key, out pos) || pos >= json.Length) {
+      return fallback;
+    }
+    int len = json.Length;
+    bool neg = false;
+    if (json[pos] == '-') {
+      neg = true;
+      pos++;
+    }
+    if (pos >= len || json[pos] < '0' || json[pos] > '9') {
+      return fallback;
+    }
+    long val = 0;
+    while (pos < len && json[pos] >= '0' && json[pos] <= '9') {
+      val = val * 10 + (json[pos] - '0');
+      pos++;
+    }
+    if (neg) val = -val;
+    if (val > int.MaxValue) return int.MaxValue;
+    if (val < int.MinValue) return int.MinValue;
+    return (int)val;
+  }
+
+  private static bool ExtractJsonBool(string json, string key, bool fallback) {
+    int pos;
+    if (!TryFindJsonValueStart(json, key, out pos) || pos >= json.Length) {
+      return fallback;
+    }
+    if (pos + 4 <= json.Length && json[pos] == 't' && json[pos + 1] == 'r' && json[pos + 2] == 'u' && json[pos + 3] == 'e') {
+      return true;
+    }
+    if (pos + 5 <= json.Length && json[pos] == 'f' && json[pos + 1] == 'a' && json[pos + 2] == 'l' && json[pos + 3] == 's' && json[pos + 4] == 'e') {
+      return false;
+    }
+    return fallback;
+  }
+
+  public static void RunStdinLoop() {
+    string rawLine;
+    while ((rawLine = Console.In.ReadLine()) != null) {
+      string line = rawLine.Trim();
+      if (line.Length == 0) continue;
+      if (line == "EXIT") break;
+      try {
+        string op = ExtractJsonString(line, "t");
+        if (string.IsNullOrEmpty(op)) continue;
+        if (op == "exit") break;
+        switch (op) {
+          case "move":
+            Move(ExtractJsonInt(line, "x", 0), ExtractJsonInt(line, "y", 0));
+            break;
+          case "mousedown":
+            MouseButton(ExtractJsonInt(line, "x", 0), ExtractJsonInt(line, "y", 0), ExtractJsonString(line, "b") ?? "left", true);
+            break;
+          case "mouseup":
+            MouseButton(ExtractJsonInt(line, "x", 0), ExtractJsonInt(line, "y", 0), ExtractJsonString(line, "b") ?? "left", false);
+            break;
+          case "wheel":
+            Wheel(ExtractJsonInt(line, "x", 0), ExtractJsonInt(line, "y", 0), ExtractJsonInt(line, "dx", 0), ExtractJsonInt(line, "dy", 0));
+            break;
+          case "keydown":
+            Key((ushort)ExtractJsonInt(line, "k", 0), true, ExtractJsonBool(line, "e", false));
+            break;
+          case "keyup":
+            Key((ushort)ExtractJsonInt(line, "k", 0), false, ExtractJsonBool(line, "e", false));
+            break;
+          case "text":
+            Text(ExtractJsonString(line, "s"));
+            break;
+          case "wake":
+            Wake();
+            break;
+          case "cursor":
+            Console.Out.WriteLine("CURSOR:" + GetCursorShape());
+            Console.Out.Flush();
+            break;
+        }
+      } catch {
+        // Ignore malformed single command without exiting worker
+      }
+    }
+  }
 }
 "@
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
@@ -673,33 +876,7 @@ public static class MementoWin32Input {
 [MementoWin32Input]::InitDpi()
 [Console]::Out.WriteLine("READY")
 [Console]::Out.Flush()
-while ($null -ne ($rawLine = [Console]::In.ReadLine())) {
-  $trimmed = $rawLine.Trim()
-  if (-not $trimmed) { continue }
-  if ($trimmed -eq "EXIT") { break }
-  try {
-    $cmdObj = ConvertFrom-Json -InputObject $trimmed
-    if ($null -eq $cmdObj) { continue }
-    $op = [string]$cmdObj.t
-    if ($op -eq "exit") { break }
-    switch ($op) {
-      "move" { [MementoWin32Input]::Move([int]$cmdObj.x, [int]$cmdObj.y) }
-      "mousedown" { [MementoWin32Input]::MouseButton([int]$cmdObj.x, [int]$cmdObj.y, [string]$cmdObj.b, $true) }
-      "mouseup" { [MementoWin32Input]::MouseButton([int]$cmdObj.x, [int]$cmdObj.y, [string]$cmdObj.b, $false) }
-      "wheel" { [MementoWin32Input]::Wheel([int]$cmdObj.x, [int]$cmdObj.y, [int]$cmdObj.dx, [int]$cmdObj.dy) }
-      "keydown" { [MementoWin32Input]::Key([uint16]$cmdObj.k, $true, [bool]$cmdObj.e) }
-      "keyup" { [MementoWin32Input]::Key([uint16]$cmdObj.k, $false, [bool]$cmdObj.e) }
-      "text" { [MementoWin32Input]::Text([string]$cmdObj.s) }
-      "wake" { [MementoWin32Input]::Wake() }
-      "cursor" {
-        [Console]::Out.WriteLine("CURSOR:" + [MementoWin32Input]::GetCursorShape())
-        [Console]::Out.Flush()
-      }
-    }
-  } catch {
-    # Ignore malformed single command without exiting worker
-  }
-}
+[MementoWin32Input]::RunStdinLoop()
 `.trim();
 
 /**
@@ -880,6 +1057,9 @@ export class RemoteDesktopInputInjector {
   private readonly pressedKeys = new Set<string>();
   private readonly pressedButtons = new Set<RemoteDesktopMouseButton>();
   private lastMousePos: { x: number; y: number } = { x: 0, y: 0 };
+  private winWheelAccumX = 0;
+  private winWheelAccumY = 0;
+  private winWheelLastAt = 0;
 
   private child: ChildProcess | null = null;
   private ready = false;
@@ -1011,6 +1191,9 @@ export class RemoteDesktopInputInjector {
     this.ready = false;
     this.lineBuf = "";
     this.lastCursorShape = null;
+    this.winWheelAccumX = 0;
+    this.winWheelAccumY = 0;
+    this.winWheelLastAt = 0;
     if (this.readyResolve) {
       const done = this.readyResolve;
       this.readyResolve = null;
@@ -1287,12 +1470,50 @@ export class RemoteDesktopInputInjector {
     if (this.platform === "win32") {
       // Win32 MOUSEEVENTF_WHEEL: positive = up (invert browser deltaY).
       // Win32 MOUSEEVENTF_HWHEEL: positive = right (same sign as browser deltaX).
+      // Standard mouse wheels send >= 40px per notch -> pass through unchanged.
+      // High-precision trackpads (e.g. Mac controlling Windows) send 1..39px micro-deltas ->
+      // scale 2.4x and accumulate until >= 24 (1/5 of WHEEL_DELTA=120) so scrolling feels silky
+      // smooth instead of stalling in Windows apps that ignore tiny <15 wheel deltas.
+      const now = this.now();
+      if (now - this.winWheelLastAt > 400) {
+        this.winWheelAccumX = 0;
+        this.winWheelAccumY = 0;
+      }
+      this.winWheelLastAt = now;
+
+      const computeWinAxis = (raw: number, axis: "x" | "y"): number => {
+        if (!Number.isFinite(raw) || raw === 0) return 0;
+        if (Math.abs(raw) >= 40) {
+          if (axis === "x") this.winWheelAccumX = 0;
+          else this.winWheelAccumY = 0;
+          return Math.round(raw);
+        }
+        const scaled = raw * 2.4;
+        let accum = axis === "x" ? this.winWheelAccumX : this.winWheelAccumY;
+        if (accum !== 0 && Math.sign(accum) !== Math.sign(scaled)) {
+          accum = 0;
+        }
+        accum += scaled;
+        let emitted = 0;
+        if (Math.abs(accum) >= 24) {
+          emitted = Math.trunc(accum);
+          accum -= emitted;
+        }
+        if (axis === "x") this.winWheelAccumX = accum;
+        else this.winWheelAccumY = accum;
+        return emitted;
+      };
+
+      const dx = computeWinAxis(deltaX, "x");
+      const dy = computeWinAxis(-deltaY, "y");
+      if (dx === 0 && dy === 0) return;
+
       await this.sendJsonWorkerCommand({
         t: "wheel",
         x,
         y,
-        dx: Math.round(deltaX),
-        dy: Math.round(-deltaY),
+        dx,
+        dy,
       });
       return;
     }

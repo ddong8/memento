@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `893125f4` · Updated: `2026-12-31`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `36b3c6b1` · Updated: `2026-12-31`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,10 +13,10 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 51 组 API 路由 / 444 个接口 · 40 个前端页面 · 49 个数据模型 · 100 个服务模块 · 502 个测试文件
+- 规模 (Scale): 9 个子系统 · 51 组 API 路由 / 444 个接口 · 40 个前端页面 · 49 个数据模型 · 100 个服务模块 · 504 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `a5c2ed76` (2027-01-01): feat(remote-desktop): 手机端默认开启单指滑屏，保留轻点/双击/长按右键且切触控板自动恢复光标模式
+- 最近改动 (Latest): `30dd31fb` (2027-01-01): feat(remote-desktop): 手机端放大画布后改为双指直接平移视野，单指继续惯性滚页
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-WECHAT-DRAFT`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -788,11 +788,11 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 171 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 172 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
 | packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 142 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
 | packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 118 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 28 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server-modular-20261228.test.ts`, `embedded-server.test.ts` |
-| apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 15 | `capstone-infra-release-20261225.test.ts`, `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts` |
+| apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 16 | `capstone-infra-release-20261225.test.ts`, `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts` |
 | apps/web/e2e (vitest / jest) | [`apps/web/e2e`](apps/web/e2e) | 9 | `ask-streaming-virtualization.spec.ts`, `auth-lifecycle.spec.ts`, `embedded-lifecycle.spec.ts`, `memory-and-quota.spec.ts`, `mobile-viewport-overflow.spec.ts` |
 | packages/mcp/test (vitest / jest) | [`packages/mcp/test`](packages/mcp/test) | 9 | `archive-chat-and-fetch.test.ts`, `diag-log.test.ts`, `hardening.test.ts`, `mcp-modular-20261228.test.ts`, `perf-and-resilience.test.ts` |
 | packages/core/test (vitest / jest) | [`packages/core/test`](packages/core/test) | 5 | `ask-stream.test.ts`, `contracts.test.ts`, `diag-log.test.ts`, `remote-desktop.test.ts`, `task-events.test.ts` |
@@ -801,9 +801,9 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`apps/web/src/components/devices/RemoteDesktopViewer.tsx`](apps/web/src/components/devices/RemoteDesktopViewer.tsx) (21 commits)
+- [`apps/web/src/components/devices/RemoteDesktopViewer.tsx`](apps/web/src/components/devices/RemoteDesktopViewer.tsx) (22 commits)
 - [`apps/desktop/src/remote-desktop/host-manager.ts`](apps/desktop/src/remote-desktop/host-manager.ts) (17 commits)
-- [`apps/web/test/remote-desktop-viewer.test.tsx`](apps/web/test/remote-desktop-viewer.test.tsx) (16 commits)
+- [`apps/web/test/remote-desktop-viewer.test.tsx`](apps/web/test/remote-desktop-viewer.test.tsx) (17 commits)
 - [`apps/web/src/lib/remote-desktop/client.ts`](apps/web/src/lib/remote-desktop/client.ts) (15 commits)
 - [`apps/desktop/static/remote-host.html`](apps/desktop/static/remote-host.html) (14 commits)
 - [`apps/desktop/test/remote-desktop-host.test.ts`](apps/desktop/test/remote-desktop-host.test.ts) (13 commits)
@@ -833,12 +833,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `30dd31fb` (2027-01-01): feat(remote-desktop): 手机端放大画布后改为双指直接平移视野，单指继续惯性滚页
 - `a5c2ed76` (2027-01-01): feat(remote-desktop): 手机端默认开启单指滑屏，保留轻点/双击/长按右键且切触控板自动恢复光标模式
 - `d920cd31` (2026-12-31): fix(web): 修复工作台公众号预览与推送本地图片丢失
 - `616e5ca0` (2026-12-31): feat(remote-desktop): 6 项便捷性体验升级（触控栏高频重排、偏好持久化、后台一键恢复、一键切屏、前台秒重连与本地热键）
 - `8a303ac5` (2026-12-31): fix(remote-desktop): 将远程桌面顶部栏「后台」按钮前移至返回键旁与移动端功能区首位
 - `2f98166d` (2026-12-31): perf(web): 手机端远程与长对话流畅度 5 项全链路优化（零重渲染 GPU 缩放/水波纹、阻尼惯性滑屏、滚轮合并、移动端去视频毛玻璃与 2x DPR 收敛）
-- `80a81f2f` (2026-12-31): fix(web): 改用流内 flex + CSS 计数器渲染 Markdown 列表序号，彻底杜绝裁切与错位
 
 ## 10. Key Environment Variables & Configuration
 

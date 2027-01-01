@@ -4,6 +4,7 @@ import { markProgrammaticScroll, recordProgrammaticScrollTop } from "@/lib/ask/s
 import type { ActiveStreamingTurnStore } from "@/lib/ask/streaming-turn-store";
 import type { Turn } from "@/lib/ask/turns";
 import { APP_ACTIVE_EVENT, APP_BACKGROUND_EVENT, parseAppActiveEvent } from "@/lib/mobile-lifecycle";
+import { isMobileStreamingViewport, MOBILE_STREAM_FLUSH_INTERVAL_MS } from "@/hooks/ask/useAskStreamingFlush";
 
 export interface UseAskScrollGesturesParams {
   chatScrollRef: MutableRefObject<HTMLDivElement | null>;
@@ -38,6 +39,8 @@ export function useAskScrollGestures({
   const touchInteractionTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollRafRef = useRef<number>(0);
   const streamFollowRafRef = useRef<number>(0);
+  const streamFollowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastStreamFollowAtRef = useRef<number>(0);
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isInitialScrollMountRef = useRef<boolean>(true);
   const touchStartY = useRef<number | null>(null);
@@ -120,18 +123,18 @@ export function useAskScrollGestures({
   );
 
   // Direct subscription to ActiveStreamingTurnStore: token chunks bypass top-level `turns` state,
-  // so subscribe here and coalesce auto-follow to one rAF per frame while the user stays at bottom.
+  // so subscribe here and coalesce auto-follow to one rAF per frame on desktop (or ~40ms on mobile
+  // to avoid per-frame forced synchronous layout reads during 120Hz streaming) while at bottom.
   useEffect(() => {
     if (!streamingTurnStore) return;
-    const unsubscribe = streamingTurnStore.subscribe((turn) => {
-      if (!turn) return;
-      if (!streamingRef.current || isUserInteractingRef.current || userScrolledAwayRef.current) return;
+    const scheduleFollowRaf = () => {
       if (streamFollowRafRef.current) return;
       streamFollowRafRef.current = requestAnimationFrame(() => {
         streamFollowRafRef.current = 0;
         if (!streamingRef.current || isUserInteractingRef.current || userScrolledAwayRef.current) return;
         const el = chatScrollRef.current;
         if (!el) return;
+        lastStreamFollowAtRef.current = Date.now();
         const sh = el.scrollHeight;
         const maxTop = sh - el.clientHeight;
         if (maxTop > 0 && (maxTop - el.scrollTop > 1 || sh > lastFollowedScrollHeightRef.current)) {
@@ -145,12 +148,34 @@ export function useAskScrollGestures({
           }
         }
       });
+    };
+
+    const unsubscribe = streamingTurnStore.subscribe((turn) => {
+      if (!turn) return;
+      if (!streamingRef.current || isUserInteractingRef.current || userScrolledAwayRef.current) return;
+      if (streamFollowRafRef.current || streamFollowTimerRef.current) return;
+      if (isMobileStreamingViewport()) {
+        const elapsed = Date.now() - lastStreamFollowAtRef.current;
+        const remaining = MOBILE_STREAM_FLUSH_INTERVAL_MS - elapsed;
+        if (remaining > 4) {
+          streamFollowTimerRef.current = setTimeout(() => {
+            streamFollowTimerRef.current = null;
+            scheduleFollowRaf();
+          }, remaining);
+          return;
+        }
+      }
+      scheduleFollowRaf();
     });
     return () => {
       unsubscribe();
       if (streamFollowRafRef.current) {
         cancelAnimationFrame(streamFollowRafRef.current);
         streamFollowRafRef.current = 0;
+      }
+      if (streamFollowTimerRef.current) {
+        clearTimeout(streamFollowTimerRef.current);
+        streamFollowTimerRef.current = null;
       }
     };
   }, [
@@ -193,6 +218,7 @@ export function useAskScrollGestures({
       scrollSettleTimersRef.current.forEach(clearTimeout);
       if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
       if (streamFollowRafRef.current) cancelAnimationFrame(streamFollowRafRef.current);
+      if (streamFollowTimerRef.current) clearTimeout(streamFollowTimerRef.current);
       if (touchInteractionTimeoutRef.current) clearTimeout(touchInteractionTimeoutRef.current);
       if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
     };

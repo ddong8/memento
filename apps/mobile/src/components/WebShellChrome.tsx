@@ -216,6 +216,7 @@ export function FloatingTabBar({
   activeTab,
   tabBarHidden,
   tabBarBottom,
+  transitionDurationMs = 180,
   glassEnabled,
   dark,
   surface,
@@ -230,6 +231,7 @@ export function FloatingTabBar({
   activeTab: MobileTabId | null;
   tabBarHidden: boolean;
   tabBarBottom: number;
+  transitionDurationMs?: number;
   glassEnabled: boolean;
   dark: boolean;
   surface: string;
@@ -300,12 +302,12 @@ export function FloatingTabBar({
     ]).start();
   }, [activeTabIndex, tabItemWidth, indicatorX, indicatorOpacity]);
 
-  // Smooth fade + translateY dock transition when keyboard / overlay / offline state toggles
+  // Smooth fade + translateY dock transition synchronized with native keyboard timing
   useEffect(() => {
     if (tabBarHidden) {
       Animated.timing(tabBarVisibility, {
         toValue: 0,
-        duration: 180,
+        duration: transitionDurationMs,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }).start();
@@ -318,7 +320,7 @@ export function FloatingTabBar({
         useNativeDriver: true,
       }).start();
     }
-  }, [tabBarHidden, tabBarVisibility]);
+  }, [tabBarHidden, tabBarVisibility, transitionDurationMs]);
 
   const tabBarTranslateY = tabBarVisibility.interpolate({
     inputRange: [0, 1],
@@ -352,11 +354,11 @@ export function FloatingTabBar({
         ]}
       >
         <GlassSurface
-          enabled={glassEnabled}
+          enabled={glassEnabled && (Platform.OS !== "android" || !tabBarHidden)}
           dark={dark}
           surfaceColor={surface}
           borderColor={tabBorder}
-          blurTarget={blurTargetRef}
+          blurTarget={Platform.OS === "android" && !tabBarHidden ? blurTargetRef : undefined}
           variant="tabbar"
           style={styles.tabBarDock}
         >

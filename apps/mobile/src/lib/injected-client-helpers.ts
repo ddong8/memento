@@ -158,8 +158,20 @@ const THEME_AND_OVERLAY_BRIDGE = `
     }
   };
   syncOverlay();
-  new MutationObserver(() => {
+  let themeRafId = 0;
+  const schedulePostTheme = () => {
+    if (typeof window.requestAnimationFrame === "function") {
+      if (themeRafId) return;
+      themeRafId = window.requestAnimationFrame(() => {
+        themeRafId = 0;
+        postTheme();
+      });
+      return;
+    }
     postTheme();
+  };
+  new MutationObserver(() => {
+    schedulePostTheme();
   }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-skin", "data-glass", "data-route-surface"] });
   new MutationObserver(() => {
     syncOverlay();
@@ -244,12 +256,20 @@ const ROUTE_AND_ALERT_BRIDGE = `
   };
   postRoute();
 
+  let lastThemePathname = window.location ? window.location.pathname : "";
+  const syncThemeOnPathChange = () => {
+    const nextPath = window.location ? window.location.pathname : "";
+    if (nextPath !== lastThemePathname) {
+      lastThemePathname = nextPath;
+      schedulePostTheme();
+    }
+  };
   const wrapHistory = (method) => {
     const orig = history[method];
     return function(...args) {
       const ret = orig.apply(this, args);
       postRoute();
-      postTheme();
+      syncThemeOnPathChange();
       return ret;
     };
   };
@@ -257,7 +277,7 @@ const ROUTE_AND_ALERT_BRIDGE = `
   history.replaceState = wrapHistory("replaceState");
   window.addEventListener("popstate", () => {
     postRoute();
-    postTheme();
+    syncThemeOnPathChange();
   });
 
   // 8. Robust Alert Fallback Bridge: forward to native Alert directly so original message is never swallowed when notification permission is off
@@ -355,10 +375,32 @@ ${HAPTIC_AND_SHARE_BRIDGE}
     }, { passive: true });
   }
   if (typeof MutationObserver === "function") {
+    const hasMetaMutation = (muts) => {
+      if (!muts || !muts.length) return true;
+      for (let i = 0; i < muts.length; i += 1) {
+        const r = muts[i];
+        if (!r) continue;
+        if (r.type === "attributes") {
+          const t = r.target;
+          if (!t || !t.nodeName || String(t.nodeName).toUpperCase() === "META") return true;
+          continue;
+        }
+        const added = r.addedNodes;
+        if (added && added.length) {
+          for (let j = 0; j < added.length; j += 1) {
+            const n = added[j];
+            if (n && n.nodeName && String(n.nodeName).toUpperCase() === "META") return true;
+          }
+        }
+      }
+      return false;
+    };
     const observeHead = () => {
       const headEl = document.head;
       if (!headEl) return false;
-      new MutationObserver(() => enforceViewport()).observe(headEl, {
+      new MutationObserver((muts) => {
+        if (hasMetaMutation(muts)) enforceViewport();
+      }).observe(headEl, {
         childList: true,
         attributes: true,
         attributeFilter: ["content"],

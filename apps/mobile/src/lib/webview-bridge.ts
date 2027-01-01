@@ -286,6 +286,18 @@ export function computeTabBarBottom(insetBottom: number, platform: string = "ios
 }
 
 /**
+ * Normalize an iOS/Android keyboard event duration (ms) for native-driver UI transitions
+ * (e.g. FloatingTabBar hide/show) so chrome glides in lockstep with the OS keyboard without
+ * ever using Fabric-incompatible `LayoutAnimation` or JS-driven `useNativeDriver: false`.
+ */
+export function resolveKeyboardTransitionDurationMs(duration?: number, fallback = 220): number {
+  if (typeof duration !== "number" || !Number.isFinite(duration) || duration <= 0) {
+    return fallback;
+  }
+  return Math.min(Math.max(Math.round(duration), 150), 340);
+}
+
+/**
  * Decide whether the floating native bottom TabBar should be hidden.
  * Hidden whenever the software keyboard is open, the WebView error screen is active,
  * or a Web overlay / fullscreen viewer / modal sheet is covering the viewport (`overlayActive`).

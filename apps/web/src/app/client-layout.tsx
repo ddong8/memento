@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { startTransition, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { AuthProvider, useAuth } from "@/lib/auth-context";
@@ -341,7 +341,9 @@ function AppShell({
       }
       const targetUrl = `/ask?id=${encodeURIComponent(convId)}&scroll=bottom`;
       if (!window.location.pathname.startsWith("/ask")) {
-        router.push(targetUrl);
+        startTransition(() => {
+          router.push(targetUrl);
+        });
       } else {
         window.history.pushState(null, "", targetUrl);
       }
@@ -355,7 +357,9 @@ function AppShell({
     const clientPush = (path: string) => {
       const safePath = resolveSafeInternalUrl(path, window.location.origin);
       if (!safePath) return;
-      router.push(safePath);
+      startTransition(() => {
+        router.push(safePath);
+      });
     };
 
     const navigate = (url: string) => {
@@ -369,10 +373,14 @@ function AppShell({
             openAskChat(id);
             return;
           }
-          router.push("/ask");
+          startTransition(() => {
+            router.push("/ask");
+          });
           return;
         }
-        router.push(parsed.pathname + parsed.search + parsed.hash);
+        startTransition(() => {
+          router.push(parsed.pathname + parsed.search + parsed.hash);
+        });
       } catch (err) {
         logWebDiag("layout.navigate_parse_failed", err, { safePath });
       }

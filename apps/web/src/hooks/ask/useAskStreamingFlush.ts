@@ -5,10 +5,31 @@ import type { ActiveStreamingTurnStore } from "@/components/ask/ActiveStreamingT
 import type { Turn } from "@/lib/ask/turns";
 import { APP_ACTIVE_EVENT } from "@/lib/mobile-lifecycle";
 
+/** Minimum interval between non-urgent streaming UI flushes on mobile/coarse-pointer screens. */
+export const MOBILE_STREAM_FLUSH_INTERVAL_MS = 40;
+
+export function isMobileStreamingViewport(): boolean {
+  if (typeof window === "undefined") return false;
+  if (typeof document !== "undefined" && document.documentElement?.getAttribute("data-client") === "mobile") {
+    return true;
+  }
+  if (typeof window.matchMedia === "function") {
+    try {
+      if (window.matchMedia("(max-width: 768px), (pointer: coarse)").matches) {
+        return true;
+      }
+    } catch {
+      // Ignore matchMedia errors in minimal test environments
+    }
+  }
+  return false;
+}
+
 /**
  * RAF-batched streaming updater: mutates turnsRef in place and publishes into the decoupled
- * ActiveStreamingTurnStore once per animation frame (or throttled to 200ms while the tab is hidden),
- * avoiding top-level AskPage re-renders on every streamed token.
+ * ActiveStreamingTurnStore once per animation frame on desktop, or coalesced to ~40ms on mobile
+ * (aligned with MarkdownViewer's 50ms incremental parse throttle) to prevent 120Hz full-bubble
+ * re-renders and layout thrashing on phones. Urgent/immediate flushes still publish synchronously.
  */
 export function useAskStreamingFlush(params: {
   turnsRef: MutableRefObject<Turn[]>;
@@ -18,12 +39,18 @@ export function useAskStreamingFlush(params: {
 }) {
   const { turnsRef, streamingTurnStoreRef, streamingRef, hiddenFlushTimerRef } = params;
   const rafIdRef = useRef<number>(0);
+  const mobileThrottleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastFlushAtRef = useRef<number>(0);
   const turnsDirtyRef = useRef(false);
 
   const cancelScheduledTurnFlush = useCallback(() => {
     if (rafIdRef.current) {
       window.cancelAnimationFrame(rafIdRef.current);
       rafIdRef.current = 0;
+    }
+    if (mobileThrottleTimerRef.current) {
+      clearTimeout(mobileThrottleTimerRef.current);
+      mobileThrottleTimerRef.current = null;
     }
     if (hiddenFlushTimerRef.current) {
       clearTimeout(hiddenFlushTimerRef.current);
@@ -47,6 +74,7 @@ export function useAskStreamingFlush(params: {
 
       if (immediate) {
         cancelScheduledTurnFlush();
+        lastFlushAtRef.current = Date.now();
         streamingTurnStoreRef.current.set(activeTurn);
         return;
       }
@@ -57,11 +85,16 @@ export function useAskStreamingFlush(params: {
           window.cancelAnimationFrame(rafIdRef.current);
           rafIdRef.current = 0;
         }
+        if (mobileThrottleTimerRef.current) {
+          clearTimeout(mobileThrottleTimerRef.current);
+          mobileThrottleTimerRef.current = null;
+        }
         if (!hiddenFlushTimerRef.current) {
           turnsDirtyRef.current = true;
           hiddenFlushTimerRef.current = setTimeout(() => {
             hiddenFlushTimerRef.current = null;
             turnsDirtyRef.current = false;
+            lastFlushAtRef.current = Date.now();
             const currentLast = turnsRef.current[turnsRef.current.length - 1];
             if (currentLast?.role === "assistant") {
               streamingTurnStoreRef.current.set(currentLast);
@@ -79,14 +112,30 @@ export function useAskStreamingFlush(params: {
 
       if (!turnsDirtyRef.current) {
         turnsDirtyRef.current = true;
-        rafIdRef.current = window.requestAnimationFrame(() => {
-          rafIdRef.current = 0;
-          turnsDirtyRef.current = false;
-          const currentLast = turnsRef.current[turnsRef.current.length - 1];
-          if (currentLast?.role === "assistant") {
-            streamingTurnStoreRef.current.set(currentLast);
+        const scheduleRafPublish = () => {
+          rafIdRef.current = window.requestAnimationFrame(() => {
+            rafIdRef.current = 0;
+            turnsDirtyRef.current = false;
+            lastFlushAtRef.current = Date.now();
+            const currentLast = turnsRef.current[turnsRef.current.length - 1];
+            if (currentLast?.role === "assistant") {
+              streamingTurnStoreRef.current.set(currentLast);
+            }
+          });
+        };
+
+        if (isMobileStreamingViewport()) {
+          const elapsed = Date.now() - lastFlushAtRef.current;
+          const remaining = MOBILE_STREAM_FLUSH_INTERVAL_MS - elapsed;
+          if (remaining > 4) {
+            mobileThrottleTimerRef.current = setTimeout(() => {
+              mobileThrottleTimerRef.current = null;
+              scheduleRafPublish();
+            }, remaining);
+            return;
           }
-        });
+        }
+        scheduleRafPublish();
       }
     },
     [cancelScheduledTurnFlush, hiddenFlushTimerRef, streamingTurnStoreRef, turnsRef],
@@ -96,9 +145,10 @@ export function useAskStreamingFlush(params: {
   useEffect(() => {
     if (typeof document === "undefined") return;
     const flushDeferred = () => {
-      if (hiddenFlushTimerRef.current || turnsDirtyRef.current) {
+      if (hiddenFlushTimerRef.current || mobileThrottleTimerRef.current || turnsDirtyRef.current) {
         cancelScheduledTurnFlush();
         if (streamingRef.current) {
+          lastFlushAtRef.current = Date.now();
           const currentLast = turnsRef.current[turnsRef.current.length - 1];
           if (currentLast?.role === "assistant") {
             streamingTurnStoreRef.current.set(currentLast);

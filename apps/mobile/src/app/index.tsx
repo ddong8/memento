@@ -14,6 +14,8 @@ import {
   View,
 } from "react-native";
 import { BlurTargetView } from "expo-blur";
+
+const WebViewBlurHost = Platform.OS === "android" ? BlurTargetView : View;
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
@@ -81,6 +83,7 @@ import {
   parseDeepLinkNavigation,
   PRIVILEGED_BRIDGE_TYPES,
   probeOriginReachable,
+  resolveKeyboardTransitionDurationMs,
   resolveStatusBarSpacerBg,
   shouldIgnoreWebViewError,
   shouldTreatHttpErrorAsFatal,
@@ -225,37 +228,48 @@ export default function WebShell() {
 
   useOfflineConversationSnapshot(token, setOfflineSnapshot);
 
+  const keyboardDurationRef = useRef<number>(220);
+  const keyboardRafRef = useRef<number | null>(null);
   useEffect(() => {
-    const applyIosKeyboardHeight = (nextHeight: number) => {
+    const cancelKeyboardRaf = () => {
+      if (keyboardRafRef.current !== null) {
+        cancelAnimationFrame(keyboardRafRef.current);
+        keyboardRafRef.current = null;
+      }
+    };
+    const scheduleIosKeyboardUpdate = (nextHeight: number, duration?: number) => {
       if (Platform.OS !== "ios") return;
       const clamped = Math.max(0, nextHeight);
+      keyboardDurationRef.current = resolveKeyboardTransitionDurationMs(duration, 220);
       if (clamped === lastKeyboardHeightRef.current) return;
-      lastKeyboardHeightRef.current = clamped;
-      setIosKeyboardHeight(clamped);
+      cancelKeyboardRaf();
+      keyboardRafRef.current = requestAnimationFrame(() => {
+        keyboardRafRef.current = null;
+        if (clamped === lastKeyboardHeightRef.current) return;
+        lastKeyboardHeightRef.current = clamped;
+        setKeyboardVisible(clamped > 0);
+        setIosKeyboardHeight(clamped);
+      });
     };
-    const showEvt = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
-    const hideEvt = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
-    const showSub = Keyboard.addListener(showEvt, (e: KeyboardEvent) => {
-      const nextHeight =
-        Platform.OS === "ios"
-          ? computeIosKeyboardHeight(e.endCoordinates, Dimensions.get("window").height)
-          : Math.max(0, Math.round(e.endCoordinates.height));
-      setKeyboardVisible(nextHeight > 0);
-      applyIosKeyboardHeight(nextHeight);
+    const showSub = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow", (e: KeyboardEvent) => {
+      if (Platform.OS === "ios") {
+        scheduleIosKeyboardUpdate(computeIosKeyboardHeight(e.endCoordinates, Dimensions.get("window").height), e.duration);
+      } else {
+        setKeyboardVisible(Math.max(0, Math.round(e.endCoordinates.height)) > 0);
+      }
     });
     const frameSub =
       Platform.OS === "ios"
-        ? Keyboard.addListener("keyboardWillChangeFrame", (e: KeyboardEvent) => {
-            const nextHeight = computeIosKeyboardHeight(e.endCoordinates, Dimensions.get("window").height);
-            setKeyboardVisible(nextHeight > 0);
-            applyIosKeyboardHeight(nextHeight);
-          })
+        ? Keyboard.addListener("keyboardWillChangeFrame", (e: KeyboardEvent) =>
+            scheduleIosKeyboardUpdate(computeIosKeyboardHeight(e.endCoordinates, Dimensions.get("window").height), e.duration),
+          )
         : null;
-    const hideSub = Keyboard.addListener(hideEvt, () => {
-      setKeyboardVisible(false);
-      applyIosKeyboardHeight(0);
+    const hideSub = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide", (e: KeyboardEvent) => {
+      if (Platform.OS === "ios") scheduleIosKeyboardUpdate(0, e?.duration);
+      else setKeyboardVisible(false);
     });
     return () => {
+      cancelKeyboardRaf();
       showSub.remove();
       frameSub?.remove();
       hideSub.remove();
@@ -793,7 +807,7 @@ export default function WebShell() {
       <StatusBar style={desiredStatusBarStyle} hidden={hideStatusBar} />
       <View style={{ height: hideStatusBar ? 0 : insets.top, backgroundColor: topBarBg }} />
       <View style={{ flex: 1, marginBottom: Platform.OS === "ios" ? iosKeyboardHeight : 0 }}>
-        <BlurTargetView ref={blurTargetRef} style={{ flex: 1 }}>
+        <WebViewBlurHost ref={Platform.OS === "android" ? blurTargetRef : undefined} style={{ flex: 1 }}>
           <WebView<object>
             {...MEMENTO_WEBVIEW_STATIC_PROPS}
             pullToRefreshEnabled={!isRemoteImmersive && activeTab !== "ask" && activeTab !== "memory"}
@@ -944,12 +958,13 @@ export default function WebShell() {
               onEscapeToLogin={handleEscapeToLogin}
             />
           ) : null}
-        </BlurTargetView>
+        </WebViewBlurHost>
       </View>
       <FloatingTabBar
         activeTab={activeTab}
         tabBarHidden={tabBarHidden}
         tabBarBottom={tabBarBottom}
+        transitionDurationMs={keyboardDurationRef.current}
         glassEnabled={glassEnabled}
         dark={dark}
         surface={surface}

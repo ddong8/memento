@@ -1372,17 +1372,21 @@ export function RemoteDesktopViewer({
       ? swapCmdCtrlOverride
       : Boolean(effectivePlatform && viewerIsMac !== hostIsMac);
 
-  // Legacy Windows native-capture hosts (<= v1.0.301, e.g. v1.0.299) do not composite the DXGI hardware
-  // cursor into video frames and do not advertise `cursorEmbedded: true`. Automatically keep the local OS
-  // cursor visible (synced to remoteCursorShape) so controlling those hosts never has an invisible mouse,
-  // while seamlessly hiding it once the host upgrades to v1.0.308+ (`cursorEmbedded: true`).
-  const autoLocalCursorForLegacyNativeHost = Boolean(
-    nativeVideoActive && !hostIsMac && nativeVideoInfo?.cursorEmbedded !== true,
+  // Show the 0ms native local OS cursor (synced to remoteCursorShape) whenever:
+  // 1. A v1.0.315+ Windows/macOS host negotiated `hideHostCursor: true` and advertises `cursorEmbedded: false`
+  //    (zero double cursor + zero video round-trip cursor lag, matching RustDesk/Parsec); OR
+  // 2. A legacy Windows native-capture host (<= v1.0.301) does not composite cursors and omits `cursorEmbedded`.
+  // When `cursorEmbedded === true` (mobile touch, view-only, or older hosts that bake cursor into video),
+  // keep the local cursor hidden so there is never a double-cursor ghost.
+  const autoLocalCursorForNativeHost = Boolean(
+    nativeVideoActive &&
+      (nativeVideoInfo?.cursorEmbedded === false ||
+        (!hostIsMac && nativeVideoInfo?.cursorEmbedded !== true)),
   );
   const showLocalCursor =
     showLocalCursorOverride !== null
       ? showLocalCursorOverride
-      : autoLocalCursorForLegacyNativeHost;
+      : autoLocalCursorForNativeHost;
 
   const isRealLandscape = viewportSize.width > viewportSize.height;
   const isEffectiveLandscape = virtualLandscape || isRealLandscape;
@@ -2718,11 +2722,51 @@ export function RemoteDesktopViewer({
     viewOnly,
   ]);
 
+  const cachedMediaRectRef = useRef<{ el: HTMLElement | null; rect: DOMRect | null; updatedAt: number }>({
+    el: null,
+    rect: null,
+    updatedAt: 0,
+  });
+
+  const invalidateMediaRectCache = useCallback(() => {
+    cachedMediaRectRef.current.rect = null;
+    cachedMediaRectRef.current.updatedAt = 0;
+  }, []);
+
+  useEffect(() => {
+    invalidateMediaRectCache();
+  }, [fitMode, invalidateMediaRectCache, nativeVideoActive, panOffset.x, panOffset.y, viewportSize.height, viewportSize.width, virtualLandscape, zoomScale]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.addEventListener("resize", invalidateMediaRectCache, { passive: true });
+    window.addEventListener("scroll", invalidateMediaRectCache, { passive: true, capture: true });
+    const stageEl = stageRef.current;
+    let ro: ResizeObserver | null = null;
+    if (stageEl && typeof ResizeObserver === "function") {
+      ro = new ResizeObserver(invalidateMediaRectCache);
+      ro.observe(stageEl);
+    }
+    return () => {
+      window.removeEventListener("resize", invalidateMediaRectCache);
+      window.removeEventListener("scroll", invalidateMediaRectCache, true);
+      ro?.disconnect();
+    };
+  }, [invalidateMediaRectCache]);
+
   const mapClientPoint = useCallback(
     (clientX: number, clientY: number) => {
       const media = getActiveMediaElement();
       if (!media) return { x: 0.5, y: 0.5, inside: false };
-      const rect = media.getBoundingClientRect();
+      const now = Date.now();
+      const cache = cachedMediaRectRef.current;
+      let rect = cache.el === media && cache.rect && now - cache.updatedAt < 400 ? cache.rect : null;
+      if (!rect || rect.width <= 0 || rect.height <= 0) {
+        rect = media.getBoundingClientRect();
+        cache.el = media;
+        cache.rect = rect;
+        cache.updatedAt = now;
+      }
       const intrinsic = getMediaIntrinsicSize(media);
       const vw = intrinsic.width || telemetry.width || (virtualLandscape ? rect.height : rect.width);
       const vh = intrinsic.height || telemetry.height || (virtualLandscape ? rect.width : rect.height);
@@ -2849,7 +2893,10 @@ export function RemoteDesktopViewer({
       if (e.pointerType === "touch") return;
       if (viewOnly || connectionState !== "connected") return;
       const mapped = mapClientPoint(e.clientX, e.clientY);
-      if (!mapped.inside) return;
+      // During an active mouse drag (buttons held with pointer capture), keep streaming clamped [0..1]
+      // coordinates even when the pointer crosses the video border so dragging windows to screen edges never stalls.
+      const isDragging = (e.buttons ?? 0) !== 0;
+      if (!mapped.inside && !isDragging) return;
 
       virtualCursorRef.current = { x: mapped.x, y: mapped.y };
       clientRef.current?.sendInput({

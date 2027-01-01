@@ -51,6 +51,7 @@ private struct CaptureConfig: Sendable, Equatable {
     var fps: Int = 60
     var kbps: Int = 4000
     var codec: VideoCodec = .h264
+    var hideCursor: Bool = false
 
     mutating func sanitize() {
         width = CaptureConfig.clampEven(width, min: 320, max: 3840)
@@ -835,7 +836,8 @@ private actor CaptureController {
         height: Int?,
         fps: Int?,
         kbps: Int?,
-        codec: VideoCodec?
+        codec: VideoCodec?,
+        hideCursor: Bool?
     ) async {
         guard !stopped, let stream else { return }
         let prev = config
@@ -846,12 +848,17 @@ private actor CaptureController {
         if let fps { next.fps = fps }
         if let kbps { next.kbps = kbps }
         if let codec { next.codec = codec }
+        if let hideCursor { next.hideCursor = hideCursor }
         next.sanitize()
 
         do {
             let displayChanged = next.displayId != prev.displayId
             let dimsOrCodecChanged = (next.width != prev.width) || (next.height != prev.height) || (next.codec != prev.codec)
-            let streamConfigChanged = (next.width != prev.width) || (next.height != prev.height) || (next.fps != prev.fps)
+            let streamConfigChanged =
+                (next.width != prev.width) ||
+                (next.height != prev.height) ||
+                (next.fps != prev.fps) ||
+                (next.hideCursor != prev.hideCursor)
 
             if displayChanged {
                 let (display, actualDisplayId) = try await resolveDisplay(wantedId: next.displayId)
@@ -925,7 +932,7 @@ private actor CaptureController {
         let intervalRate = cfg.fps >= 60 ? 64 : cfg.fps
         sc.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(intervalRate))
         sc.queueDepth = 6
-        sc.showsCursor = true
+        sc.showsCursor = !cfg.hideCursor
         sc.capturesAudio = false
         sc.scalesToFit = true
         return sc
@@ -1135,6 +1142,7 @@ private func processControlLine(lineData: Data, controller: CaptureController, e
         let kbps = parseIntField(dict, keys: ["kbps", "bitrate"])
         let codecStr = parseStringField(dict, key: "codec")
         let codec = codecStr.map { VideoCodec.parse($0) }
+        let hideCursor = dict["hideCursor"] as? Bool
         Task {
             await controller.handleReconfigure(
                 displayId: displayId,
@@ -1142,7 +1150,8 @@ private func processControlLine(lineData: Data, controller: CaptureController, e
                 height: height,
                 fps: fps,
                 kbps: kbps,
-                codec: codec
+                codec: codec,
+                hideCursor: hideCursor
             )
         }
     case "stop":
@@ -1199,6 +1208,8 @@ struct MementoCaptureMain {
                     config.codec = VideoCodec.parse(args[i + 1])
                     i += 1
                 }
+            case "--hide-cursor":
+                config.hideCursor = true
             default:
                 break
             }

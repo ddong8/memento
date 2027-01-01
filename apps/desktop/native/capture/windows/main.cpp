@@ -147,6 +147,7 @@ struct CaptureConfig {
     uint32_t fps = 60;
     uint32_t kbps = 4000;
     VideoCodec codec = VideoCodec::H264;
+    bool hideCursor = false;
 
     void sanitize() {
         width = clampEven(static_cast<int>(width), 320, 3840);
@@ -173,6 +174,8 @@ struct PendingReconfigure {
     uint32_t kbps = 0;
     bool hasCodec = false;
     VideoCodec codec = VideoCodec::H264;
+    bool hasHideCursor = false;
+    bool hideCursor = false;
 };
 
 // MARK: - String & JSON Utilities
@@ -290,6 +293,29 @@ bool extractJsonInt(const std::string& json, const std::string& key, int& outVal
                         return true;
                     }
                 }
+            }
+        }
+        pos = json.find(pattern, pos + pattern.size());
+    }
+    return false;
+}
+
+bool extractJsonBool(const std::string& json, const std::string& key, bool& outValue) {
+    const std::string pattern = "\"" + key + "\"";
+    size_t pos = json.find(pattern);
+    while (pos != std::string::npos) {
+        size_t i = pos + pattern.size();
+        while (i < json.size() && std::isspace(static_cast<unsigned char>(json[i]))) ++i;
+        if (i < json.size() && json[i] == ':') {
+            ++i;
+            while (i < json.size() && std::isspace(static_cast<unsigned char>(json[i]))) ++i;
+            if (i + 4 <= json.size() && std::memcmp(json.data() + i, "true", 4) == 0) {
+                outValue = true;
+                return true;
+            }
+            if (i + 5 <= json.size() && std::memcmp(json.data() + i, "false", 5) == 0) {
+                outValue = false;
+                return true;
             }
         }
         pos = json.find(pattern, pos + pattern.size());
@@ -1439,10 +1465,26 @@ public:
                 forceKey = true;
             }
 
-            // 3) Low-latency frame pacing & Desktop Duplication AcquireNextFrame(8)
+            // 3) Low-latency frame pacing & Desktop Duplication AcquireNextFrame
+            const int64_t minFrameIntervalUs = 1000000ll / static_cast<int64_t>(config_.fps);
+            const int64_t jitterMarginUs = (config_.fps >= 60u) ? 4000ll : 1500ll;
+            const int64_t encodeGateUs = std::max<int64_t>(1000ll, minFrameIntervalUs - jitterMarginUs);
+            UINT acquireTimeoutMs = 8u;
+            if (hasPendingUnencodedFrame_ && hasEncodedAtLeastOne_) {
+                auto elapsedBeforeAcqUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now() - lastEncodeTime_
+                ).count();
+                if (elapsedBeforeAcqUs >= encodeGateUs) {
+                    acquireTimeoutMs = 0u;
+                } else {
+                    int64_t remainMs = (encodeGateUs - elapsedBeforeAcqUs + 999ll) / 1000ll;
+                    acquireTimeoutMs = static_cast<UINT>(std::max<int64_t>(1ll, std::min<int64_t>(4ll, remainMs)));
+                }
+            }
+
             DXGI_OUTDUPL_FRAME_INFO frameInfo = {};
             ComPtr<IDXGIResource> desktopRes;
-            HRESULT hrAcq = duplication_->AcquireNextFrame(8, &frameInfo, desktopRes.GetAddressOf());
+            HRESULT hrAcq = duplication_->AcquireNextFrame(acquireTimeoutMs, &frameInfo, desktopRes.GetAddressOf());
 
             bool gotNewDesktopFrame = false;
             bool gotCursorUpdate = false;
@@ -1451,10 +1493,25 @@ public:
                 std::this_thread::sleep_for(std::chrono::milliseconds(80));
                 continue;
             } else if (hrAcq == DXGI_ERROR_WAIT_TIMEOUT) {
+                // If an earlier DXGI update was skipped due to the FPS ceiling, flush it immediately
+                // once the frame boundary arrives so mouse drags never stall for 200ms!
+                bool flushPendingFrame = false;
+                if (hasPendingUnencodedFrame_ && hasCachedDesktopFrame_) {
+                    if (!hasEncodedAtLeastOne_) {
+                        flushPendingFrame = true;
+                    } else {
+                        auto elapsedUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                            std::chrono::steady_clock::now() - lastEncodeTime_
+                        ).count();
+                        if (elapsedUs >= encodeGateUs) {
+                            flushPendingFrame = true;
+                        }
+                    }
+                }
                 // Static screen: emit ONE crisp post-motion refinement frame after 200ms idle so text snaps sharp
                 // (force clean intra refresh on high-bitrate P2P links), then stay 100% idle until screen changes.
                 bool triggerStaticRefine = false;
-                if (!forceKey && hasCachedDesktopFrame_ && needsStaticRefine_) {
+                if (!forceKey && !flushPendingFrame && hasCachedDesktopFrame_ && needsStaticRefine_) {
                     auto nowIdle = std::chrono::steady_clock::now();
                     auto idleMs = std::chrono::duration_cast<std::chrono::milliseconds>(nowIdle - lastDesktopUpdateTime_).count();
                     if (idleMs >= 200) {
@@ -1465,7 +1522,7 @@ public:
                         }
                     }
                 }
-                if (!forceKey && !triggerStaticRefine) {
+                if (!forceKey && !flushPendingFrame && !triggerStaticRefine) {
                     continue;
                 }
                 if (!hasCachedDesktopFrame_) {
@@ -1544,25 +1601,26 @@ public:
                 }
                 duplication_->ReleaseFrame();
 
-                if (gotNewDesktopFrame || gotCursorUpdate) {
+                const bool effectiveCursorUpdate = (!config_.hideCursor) && gotCursorUpdate;
+                if (gotNewDesktopFrame || effectiveCursorUpdate) {
+                    hasPendingUnencodedFrame_ = true;
                     needsStaticRefine_ = true;
                     lastDesktopUpdateTime_ = std::chrono::steady_clock::now();
                 }
 
-                // Skip encoding only if neither desktop pixels nor hardware cursor changed (and no keyframe forced)
-                if (!hasCachedDesktopFrame_ || (!gotNewDesktopFrame && !gotCursorUpdate && !forceKey)) {
+                // Skip encoding only if neither desktop pixels nor visible cursor changed (and no pending frame/keyframe)
+                if (!hasCachedDesktopFrame_ || (!gotNewDesktopFrame && !effectiveCursorUpdate && !hasPendingUnencodedFrame_ && !forceKey)) {
                     continue;
                 }
             }
 
             // Enforce target FPS ceiling with 4ms VSync jitter tolerance at 60fps so 60Hz DWM frames
             // never get randomly dropped down to ~50fps while still capping 120Hz/144Hz monitors cleanly.
+            // Any skipped update stays marked in `hasPendingUnencodedFrame_` and flushes immediately at gate boundary.
             auto now = std::chrono::steady_clock::now();
-            const int64_t minFrameIntervalUs = 1000000ll / static_cast<int64_t>(config_.fps);
-            const int64_t jitterMarginUs = (config_.fps >= 60u) ? 4000ll : 1500ll;
             if (!forceKey && hasEncodedAtLeastOne_) {
                 auto elapsedUs = std::chrono::duration_cast<std::chrono::microseconds>(now - lastEncodeTime_).count();
-                if (elapsedUs < minFrameIntervalUs - jitterMarginUs) {
+                if (elapsedUs < encodeGateUs) {
                     continue;
                 }
             }
@@ -1582,11 +1640,16 @@ public:
             if (FAILED(hrEnc)) {
                 // Re-initialize encoder once on transient GPU device/encoder error
                 if (SUCCEEDED(encoder_.initialize(device_.Get(), config_))) {
-                    encoder_.encodeSample(mfSample.Get(), true, writer_);
+                    if (SUCCEEDED(encoder_.encodeSample(mfSample.Get(), true, writer_))) {
+                        lastEncodeTime_ = now;
+                        hasEncodedAtLeastOne_ = true;
+                        hasPendingUnencodedFrame_ = false;
+                    }
                 }
             } else {
                 lastEncodeTime_ = now;
                 hasEncodedAtLeastOne_ = true;
+                hasPendingUnencodedFrame_ = false;
             }
         }
 
@@ -2384,7 +2447,7 @@ private:
         const std::chrono::steady_clock::time_point& now,
         ComPtr<IMFSample>& outSample
     ) {
-        const bool hasCompositedCursor = composeDesktopWithCursor();
+        const bool hasCompositedCursor = (!config_.hideCursor) && composeDesktopWithCursor();
 
         ComPtr<IMFSample> sample;
         HRESULT hr = MFCreateSample(sample.GetAddressOf());
@@ -2565,6 +2628,7 @@ private:
         if (reconf.hasFps) next.fps = reconf.fps;
         if (reconf.hasKbps) next.kbps = reconf.kbps;
         if (reconf.hasCodec) next.codec = reconf.codec;
+        if (reconf.hasHideCursor) next.hideCursor = reconf.hideCursor;
         next.sanitize();
 
         const bool coordsChanged =
@@ -2635,6 +2699,7 @@ private:
         output_.Reset();
         adapter_.Reset();
         hasCachedDesktopFrame_ = false;
+        hasPendingUnencodedFrame_ = false;
         needsStaticRefine_ = false;
         gpuCursorReady_ = false;
         cursorShapeDirty_ = true;
@@ -2657,6 +2722,7 @@ private:
     bool useHardwareVideoProcessor_ = false;
     bool hasCachedDesktopFrame_ = false;
     bool hasEncodedAtLeastOne_ = false;
+    bool hasPendingUnencodedFrame_ = false;
     bool needsStaticRefine_ = false;
     bool gpuCursorReady_ = false;
     bool cursorShapeDirty_ = true;
@@ -2779,6 +2845,11 @@ void stdinControlLoop(ControlState* control) {
                 reconf.hasCodec = true;
                 reconf.codec = parseCodec(strVal);
             }
+            bool boolVal = false;
+            if (extractJsonBool(line, "hideCursor", boolVal)) {
+                reconf.hasHideCursor = true;
+                reconf.hideCursor = boolVal;
+            }
 
             std::lock_guard<std::mutex> lk(control->mutex);
             control->pendingReconf = reconf;
@@ -2812,6 +2883,8 @@ int main(int argc, char** argv) {
             config.kbps = static_cast<uint32_t>(std::max(1, std::atoi(argv[++i])));
         } else if (arg == "--codec" && i + 1 < argc) {
             config.codec = parseCodec(argv[++i]);
+        } else if (arg == "--hide-cursor") {
+            config.hideCursor = true;
         }
     }
 

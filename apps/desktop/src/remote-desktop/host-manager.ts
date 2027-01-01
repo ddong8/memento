@@ -82,7 +82,7 @@ const DEFAULT_OFFER_TIMEOUT_MS = 18_000;
 const REGISTER_RETRY_DELAYS_MS = [2_000, 5_000, 10_000] as const;
 const DISPLAY_REFRESH_DEBOUNCE_MS = 300;
 const DEFAULT_CLIPBOARD_POLL_INTERVAL_MS = 900;
-const DEFAULT_CURSOR_POLL_INTERVAL_MS = 400;
+const DEFAULT_CURSOR_POLL_INTERVAL_MS = 120;
 const MAX_CONCURRENT_FILE_TRANSFERS = 2;
 const MAX_CONCURRENT_FS_DOWNLOADS = 2;
 const FS_DOWNLOAD_CHUNK_YIELD_MS = 4;
@@ -258,6 +258,7 @@ interface ActiveRemoteDesktopSession {
   nativeViewerMaxWidth: number | null;
   nativeViewerMaxHeight: number | null;
   nativeViewerMaxFps: number | null;
+  nativeHideHostCursor: boolean;
   transportMode: "p2p" | "turn";
   nativeLastBitrateAdjustAt: number;
   nativeDroppedAckCount: number;
@@ -1042,6 +1043,7 @@ export class RemoteDesktopHostManager {
       nativeViewerMaxWidth: null,
       nativeViewerMaxHeight: null,
       nativeViewerMaxFps: null,
+      nativeHideHostCursor: false,
       transportMode: "p2p",
       nativeLastBitrateAdjustAt: 0,
       nativeDroppedAckCount: 0,
@@ -2906,6 +2908,7 @@ export class RemoteDesktopHostManager {
     session.nativeHeight = target.height;
     session.nativeFps = target.fps;
     session.nativeBitrateKbps = nextBitrate;
+    const supportsCursorSuppression = this.platform === "win32" || this.platform === "darwin";
     session.nativeCapture.reconfigure({
       displayId: session.activeDisplay.id,
       x: session.activeDisplay.x,
@@ -2914,6 +2917,7 @@ export class RemoteDesktopHostManager {
       height: target.height,
       fps: target.fps,
       bitrateKbps: nextBitrate,
+      ...(supportsCursorSuppression ? { hideCursor: session.nativeHideHostCursor } : {}),
     });
     if (session.nativeVideoCodec) {
       this.sendHostChannelMessage(session, {
@@ -2924,6 +2928,7 @@ export class RemoteDesktopHostManager {
         width: target.width,
         height: target.height,
         fps: target.fps,
+        cursorEmbedded: !(supportsCursorSuppression && session.nativeHideHostCursor),
       });
     }
   }
@@ -2978,9 +2983,11 @@ export class RemoteDesktopHostManager {
     msg: Extract<RemoteDesktopInputMessage, { type: "native_video_hello" }>,
   ): Promise<void> {
     if (this.activeSession !== session || session.closing) return;
+    const supportsCursorSuppression = this.platform === "win32" || this.platform === "darwin";
     session.nativeViewerMaxWidth = msg.maxWidth ?? null;
     session.nativeViewerMaxHeight = msg.maxHeight ?? null;
     session.nativeViewerMaxFps = msg.maxFps ?? null;
+    session.nativeHideHostCursor = Boolean(msg.hideHostCursor && supportsCursorSuppression && !session.viewOnly);
 
     if (msg.codecs.length === 0) {
       this.sendToHostWindow(session, {
@@ -3076,6 +3083,7 @@ export class RemoteDesktopHostManager {
         fps: target.fps,
         bitrateKbps: target.initialBitrateKbps,
         codec: selectedCodec,
+        ...(supportsCursorSuppression ? { hideCursor: session.nativeHideHostCursor } : {}),
         onFrame: (frame) => {
           this.forwardNativeVideoFrame(session, frame);
         },
@@ -3126,7 +3134,7 @@ export class RemoteDesktopHostManager {
         width: readyInfo.width,
         height: readyInfo.height,
         fps: readyInfo.fps,
-        cursorEmbedded: true,
+        cursorEmbedded: !(supportsCursorSuppression && session.nativeHideHostCursor),
       });
     } catch (err) {
       session.nativeVideoStarting = false;

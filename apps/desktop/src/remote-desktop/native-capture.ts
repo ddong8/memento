@@ -66,6 +66,7 @@ export interface NativeCaptureStartOptions {
   fps: number;
   bitrateKbps: number;
   codec: RemoteDesktopNativeVideoCodec;
+  hideCursor?: boolean;
   onFrame: (frame: NativeCaptureFrame) => void;
   onReady?: (info: NativeCaptureReadyInfo) => void;
   onReconfigured?: (info: Record<string, unknown>) => void;
@@ -81,6 +82,7 @@ export interface NativeCaptureReconfigureOptions {
   fps?: number;
   bitrateKbps?: number;
   codec?: RemoteDesktopNativeVideoCodec;
+  hideCursor?: boolean;
 }
 
 export interface NativeCaptureControllerDeps {
@@ -650,6 +652,7 @@ export class NativeCaptureController {
     fps: number;
     bitrateKbps: number;
     codec: RemoteDesktopNativeVideoCodec;
+    hideCursor: boolean;
   } | null = null;
   private parser: Mfv1StreamParser | null = null;
   private annexBSplitter: H264AnnexBAccessUnitSplitter | HevcAnnexBAccessUnitSplitter | null = null;
@@ -1023,6 +1026,7 @@ export class NativeCaptureController {
       fps,
       bitrateKbps,
       codec,
+      hideCursor: Boolean(opts.hideCursor),
     };
 
     if (probe.backend === "linux-ffmpeg") {
@@ -1047,6 +1051,7 @@ export class NativeCaptureController {
       String(cfg.bitrateKbps),
       "--codec",
       cfg.codec,
+      ...((this.platform === "win32" || this.platform === "darwin") && cfg.hideCursor ? ["--hide-cursor"] : []),
     ];
 
     return new Promise<NativeCaptureReadyInfo>((resolve, reject) => {
@@ -1477,6 +1482,12 @@ export class NativeCaptureController {
     if (opts.codec !== undefined) {
       this.currentConfig.codec = opts.codec;
       payload.codec = opts.codec;
+    }
+    if (opts.hideCursor !== undefined) {
+      this.currentConfig.hideCursor = Boolean(opts.hideCursor);
+      if (this.platform === "win32" || this.platform === "darwin") {
+        payload.hideCursor = this.currentConfig.hideCursor;
+      }
     }
 
     if (this.activeBackend === "sidecar") {

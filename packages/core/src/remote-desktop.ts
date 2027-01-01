@@ -284,6 +284,7 @@ export type RemoteDesktopInputMessage =
       maxWidth?: number;
       maxHeight?: number;
       maxFps?: number;
+      hideHostCursor?: boolean;
     }
   | {
       type: "native_video_ack";
@@ -853,12 +854,14 @@ export function parseRemoteDesktopInputMessage(raw: unknown): RemoteDesktopInput
         typeof m.maxFps === "number" && Number.isFinite(m.maxFps)
           ? Math.max(15, Math.min(120, Math.round(m.maxFps)))
           : undefined;
+      const hideHostCursor = typeof m.hideHostCursor === "boolean" ? m.hideHostCursor : undefined;
       return {
         type: "native_video_hello",
         codecs,
         ...(maxWidth !== undefined ? { maxWidth } : {}),
         ...(maxHeight !== undefined ? { maxHeight } : {}),
         ...(maxFps !== undefined ? { maxFps } : {}),
+        ...(hideHostCursor !== undefined ? { hideHostCursor } : {}),
       };
     }
     case "native_video_ack": {

@@ -1611,6 +1611,11 @@ export class RemoteDesktopInputInjector {
     if (this.platform === "linux") {
       const tool = this.getLinuxTool();
       if (tool === "xdotool") {
+        // Fast zero-hop synchronous pipe write once persistent xdotool worker is warm
+        if (this.ready && this.child && !this.child.killed) {
+          this.writeRawLineToActiveChild(`mousemove ${x} ${y}`);
+          return;
+        }
         await this.sendXdotoolLines([`mousemove ${x} ${y}`]);
       } else if (tool === "ydotool") {
         await this.enqueueYdotool(["mousemove", "--absolute", "-x", String(x), "-y", String(y)]);

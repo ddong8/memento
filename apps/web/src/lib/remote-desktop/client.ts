@@ -1120,7 +1120,7 @@ export class RemoteDesktopClient {
         y: Math.round(msg.y * 10000) / 10000,
         seq,
       });
-    }, 8);
+    }, 4);
 
     this.wheelCoalescer = createMouseWheelCoalescer((msg) => {
       return this.transmitRaw(
@@ -1828,30 +1828,32 @@ export class RemoteDesktopClient {
     // bandwidth encoding pixels that get downscaled away, while 4K monitors & explicit `ultra` still get full 4K.
     let targetMaxWidth = Math.max(3840, preset.maxWidth);
     let targetMaxHeight = Math.max(2160, preset.maxHeight);
-    if (
-      this.quality !== "ultra" &&
-      typeof window !== "undefined" &&
-      window.screen &&
-      Number.isFinite(window.screen.width) &&
-      Number.isFinite(window.screen.height) &&
-      window.screen.width > 0 &&
-      window.screen.height > 0
-    ) {
-      const isMobileViewport =
-        Math.min(window.screen.width, window.screen.height) <= 520 ||
+    let isMobileViewport = false;
+    if (typeof window !== "undefined") {
+      const hasScreen =
+        Boolean(window.screen) &&
+        Number.isFinite(window.screen.width) &&
+        Number.isFinite(window.screen.height) &&
+        window.screen.width > 0 &&
+        window.screen.height > 0;
+      isMobileViewport =
+        (hasScreen && Math.min(window.screen.width, window.screen.height) <= 520) ||
         (typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches);
-      const maxDpr = isMobileViewport ? 2 : 3;
-      const dpr =
-        typeof window.devicePixelRatio === "number" && Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0
-          ? Math.min(maxDpr, window.devicePixelRatio)
-          : 1;
-      const physLong = Math.round(Math.max(window.screen.width, window.screen.height) * dpr);
-      const physShort = Math.round(Math.min(window.screen.width, window.screen.height) * dpr);
-      const clampedW = Math.max(1920, Math.min(3840, physLong)) & ~1;
-      const clampedH = Math.max(1080, Math.min(2160, physShort)) & ~1;
-      targetMaxWidth = clampedW;
-      targetMaxHeight = clampedH;
+      if (this.quality !== "ultra" && hasScreen) {
+        const maxDpr = isMobileViewport ? 2 : 3;
+        const dpr =
+          typeof window.devicePixelRatio === "number" && Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0
+            ? Math.min(maxDpr, window.devicePixelRatio)
+            : 1;
+        const physLong = Math.round(Math.max(window.screen.width, window.screen.height) * dpr);
+        const physShort = Math.round(Math.min(window.screen.width, window.screen.height) * dpr);
+        const clampedW = Math.max(1920, Math.min(3840, physLong)) & ~1;
+        const clampedH = Math.max(1080, Math.min(2160, physShort)) & ~1;
+        targetMaxWidth = clampedW;
+        targetMaxHeight = clampedH;
+      }
     }
+    const hideHostCursor = !this.viewOnly && !isMobileViewport;
     this.transmitRaw(
       {
         type: "native_video_hello",
@@ -1859,6 +1861,7 @@ export class RemoteDesktopClient {
         maxWidth: targetMaxWidth,
         maxHeight: targetMaxHeight,
         maxFps: 60,
+        ...(hideHostCursor ? { hideHostCursor: true } : {}),
       },
       false,
     );
@@ -2460,7 +2463,7 @@ export class RemoteDesktopClient {
       encodeMs,
     };
     this.lastTelemetry = snapshot;
-    this.mouseCoalescer.setIntervalMs(connectionType === "turn" ? 16 : 8);
+    this.mouseCoalescer.setIntervalMs(connectionType === "turn" ? 16 : 4);
     this.wheelCoalescer.setIntervalMs(connectionType === "turn" ? 16 : 8);
     this.callbacks.onTelemetry?.(snapshot);
     return snapshot;

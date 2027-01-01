@@ -506,5 +506,41 @@ describe("RemoteDesktopClient V5 HyperStream Tri-Channel & Native GPU Video", ()
     expect(states).toContain("reconnecting");
 
     await client.disconnect({ notifyServer: true });
+    vi.useRealTimers();
+  });
+
+  it("negotiates hideHostCursor: true on interactive desktop sessions for 0ms local hardware cursor", async () => {
+    const origScreen = window.screen;
+    Object.defineProperty(window, "screen", {
+      configurable: true,
+      value: { width: 1512, height: 982 },
+    });
+    try {
+      const env = setupV5MockWebRtc({
+        controlReadyState: "open",
+        videoReadyState: "open",
+        webCodecsSupported: true,
+      });
+      const client = new RemoteDesktopClient({
+        deviceId: "dev-win-desktop",
+        quality: "auto",
+        viewOnly: false,
+      });
+      await client.connect();
+      await flushMicrotasks();
+
+      const controlDc = env.channels.get(REMOTE_DESKTOP_CONTROL_CHANNEL)!;
+      const hello = controlDc.sent
+        .map((m) => JSON.parse(String(m)) as Record<string, unknown>)
+        .find((m) => m.type === "native_video_hello");
+      expect(hello).toMatchObject({
+        type: "native_video_hello",
+        codecs: ["h264"],
+        hideHostCursor: true,
+      });
+      await client.disconnect({ notifyServer: true });
+    } finally {
+      Object.defineProperty(window, "screen", { configurable: true, value: origScreen });
+    }
   });
 });

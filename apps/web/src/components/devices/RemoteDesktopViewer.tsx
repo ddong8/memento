@@ -1670,6 +1670,7 @@ export function RemoteDesktopViewer({
     if (!video && !canvas) return;
     const ro = new ResizeObserver(() => {
       syncVideoMetrics();
+      webCodecsPipelineRef.current?.refreshViewportSize();
     });
     if (video) ro.observe(video);
     if (canvas) ro.observe(canvas);
@@ -1694,6 +1695,7 @@ export function RemoteDesktopViewer({
     const initialSharpness = sharpnessPresetToLevel(sharpnessPresetRef.current);
     const pipeline = new WebCodecsVideoPipeline({
       canvas,
+      zoomScale: zoomScaleRef.current,
       ...(initialSharpness !== null ? { sharpness: initialSharpness } : {}),
       onRequestKeyframe: () => {
         clientRef.current?.requestKeyframe?.();
@@ -1749,6 +1751,7 @@ export function RemoteDesktopViewer({
       panOffsetRef.current = nextPan;
       applyZoomPanToDom(nextScale, nextPan);
       const crossedZoomBoundary = (prevScale > 1.05) !== (nextScale > 1.05);
+      webCodecsPipelineRef.current?.setZoomScale(nextScale, commitState || crossedZoomBoundary);
       if (commitState || crossedZoomBoundary) {
         touchGestureRef.current.zoomPanDirty = false;
         setZoomScale(nextScale);

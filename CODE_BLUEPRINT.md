@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `171354ef` · Updated: `2027-01-01`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `dd87a71a` · Updated: `2027-01-01`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 51 组 API 路由 / 444 个接口 · 40 个前端页面 · 49 个数据模型 · 100 个服务模块 · 509 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `6c426483` (2027-01-01): perf(remote-desktop): 5-tap 硬件双线性双三次着色器与 Windows 4K60 高速低延迟编码调优 (v1.0.318)
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
+- 最近改动 (Latest): `089aa3b8` (2027-01-01): perf(mobile): 手机端全链路性能优化与 iOS/Android 原生壳加速 (v1.0.319)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-ASK`, `R-ISLAND-CLEANUP`, `R-QUOTA-PER-MODEL`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -30,9 +30,9 @@
 | 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L679-L759 |
 | 7. CI/CD Pipelines, Code Hotspots & Test Suites | L761-L813 |
 | 8. Development & Verification Commands | L815-L832 |
-| 9. Recent Architectural Evolutions | L834-L840 |
-| 10. Key Environment Variables & Configuration | L842-L854 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L856-L863 |
+| 9. Recent Architectural Evolutions | L834-L839 |
+| 10. Key Environment Variables & Configuration | L841-L853 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L855-L863 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -833,11 +833,10 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `089aa3b8` (2027-01-01): perf(mobile): 手机端全链路性能优化与 iOS/Android 原生壳加速 (v1.0.319)
 - `6c426483` (2027-01-01): perf(remote-desktop): 5-tap 硬件双线性双三次着色器与 Windows 4K60 高速低延迟编码调优 (v1.0.318)
 - `4c9e199b` (2027-01-01): perf(remote-desktop): 消除高分屏双重缩放发糊，新增 1:1 Retina 双三次采样与静态阅读 QP16 超清精修 (v1.0.317)
 - `e70318be` (2027-01-01): feat(mobile): 发送自动收起键盘、抽屉跟手滑动关闭与无白屏下拉软刷新 (v1.0.316)
-- `6239d468` (2027-01-01): chore(k8s): bump filmkit image to v6.3.0
-- `b8fbeae8` (2027-01-01): perf(remote-desktop): 全平台根治鼠标拖动迟滞与 0ms 本地硬件光标协商 (v1.0.315)
 
 ## 10. Key Environment Variables & Configuration
 
@@ -860,6 +859,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `089aa3b8` perf(mobile): 手机端全链路性能优化与 iOS/Android 原生壳加速 (v1.0.319) → `F-ASK`, `R-ISLAND-CLEANUP`, `R-QUOTA-PER-MODEL`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-RUN-STATE-ACROSS-REPLICAS`, `R-ALL-TYPESCRIPT`, `R-MENU-KEEPALIVE`, `R-LATEX-MATH`, `R-PLUGIN-MARKETPLACE`, `R-TOPBAR-WIN-CLEARANCE`, `R-ASK-ESC-NO-STOP`, `S-RUN-STATE`
 - `6c426483` perf(remote-desktop): 5-tap 硬件双线性双三次着色器与 Windows 4K60 高速低延迟编码调优 (v1.0.318) → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 ---

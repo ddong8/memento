@@ -852,7 +852,7 @@ describe("WebCodecsVideoPipeline", () => {
       expect(desktop.uniform1f).toHaveBeenCalledWith({ id: "u_bicubic" }, 1.0);
       desktopPipeline.dispose();
 
-      // (b) Mobile iPhone 3x DPR (pointer: coarse) in landscape (844x390) viewing 1080p: caps to 2x (1387x780), NOT 3x (1920x1080)
+      // (b) Mobile iPhone 3x DPR (pointer: coarse) in landscape (844x390) viewing 1080p keeps full 1920x1080 native pixels
       Object.defineProperty(window, "devicePixelRatio", { value: 3, configurable: true });
       window.matchMedia = vi.fn((q: string) => ({ matches: q === "(pointer: coarse)" }) as MediaQueryList);
       Object.defineProperty(navigator, "userAgent", {
@@ -866,29 +866,42 @@ describe("WebCodecsVideoPipeline", () => {
       decoders[decoders.length - 1]!.emitFrame(createMockVideoFrame(1920, 1080, 16_667));
       flushRaf();
 
-      expect(mobileLandscape.canvas.width).toBe(1387);
-      expect(mobileLandscape.canvas.height).toBe(780);
-      expect(mobileLandscape.viewport).toHaveBeenCalledWith(0, 0, 1387, 780);
+      expect(mobileLandscape.canvas.width).toBe(1920);
+      expect(mobileLandscape.canvas.height).toBe(1080);
+      expect(mobileLandscape.viewport).toHaveBeenCalledWith(0, 0, 1920, 1080);
       mobileLandscapePipeline.dispose();
 
-      // (c) Mobile iPhone 3x DPR in portrait (390x844) viewing 1080p: caps cleanly below 3x (499x281 vs 1170x658)
+      // (c) Mobile iPhone 3x DPR in portrait (390x844) viewing 4K: renders full 3x physical Retina pixels (1170x658)
+      // at 1x zoom, AND instantaneously expands + redraws from existing GPU texture up to 3840x2160 when zoomed 4x!
       const mobilePortrait = createGlHarness(390, 844);
       const mobilePortraitPipeline = new WebCodecsVideoPipeline({ canvas: mobilePortrait.canvas });
-      mobilePortraitPipeline.feedFrame(makeIdrFrame(1, SAMPLE_SPS_HIGH, 1920, 1080));
-      decoders[decoders.length - 1]!.emitFrame(createMockVideoFrame(1920, 1080, 16_667));
+      mobilePortraitPipeline.feedFrame(makeIdrFrame(1, SAMPLE_SPS_HIGH, 3840, 2160));
+      decoders[decoders.length - 1]!.emitFrame(createMockVideoFrame(3840, 2160, 16_667));
       flushRaf();
 
-      expect(mobilePortrait.canvas.width).toBe(499);
-      expect(mobilePortrait.canvas.height).toBe(281);
+      expect(mobilePortrait.canvas.width).toBe(1170);
+      expect(mobilePortrait.canvas.height).toBe(658);
+
+      // Pinch-zooming 2x on a completely static screen immediately resizes & redraws to 2340x1316 without waiting for a new frame
+      mobilePortraitPipeline.setZoomScale(2, true);
+      expect(mobilePortrait.canvas.width).toBe(2340);
+      expect(mobilePortrait.canvas.height).toBe(1316);
+      expect(mobilePortrait.viewport).toHaveBeenLastCalledWith(0, 0, 2340, 1316);
+
+      // Zooming 3.5x unlocks full 1:1 native 4K 3840x2160 pixels with CAS sharpening
+      mobilePortraitPipeline.setZoomScale(3.5, true);
+      expect(mobilePortrait.canvas.width).toBe(3840);
+      expect(mobilePortrait.canvas.height).toBe(2160);
+      expect(mobilePortrait.uniform1f).toHaveBeenLastCalledWith({ id: "u_bicubic" }, 0.0);
       mobilePortraitPipeline.dispose();
 
-      // (d) Mobile 2D canvas fallback also caps backing pixels and scales drawImage to backing dimensions
+      // (d) Mobile 2D canvas fallback preserves full native decoded pixels (never shrinks bitmap before CSS zoom)
       const drawImage2d = vi.fn();
       const canvas2d = {
         width: 0,
         height: 0,
-        clientWidth: 844,
-        clientHeight: 390,
+        clientWidth: 390,
+        clientHeight: 844,
         getContext: vi.fn((type: string) => (type === "2d" ? { drawImage: drawImage2d } : null)),
       } as unknown as HTMLCanvasElement;
       const mobile2dPipeline = new WebCodecsVideoPipeline({ canvas: canvas2d });
@@ -897,9 +910,9 @@ describe("WebCodecsVideoPipeline", () => {
       decoders[decoders.length - 1]!.emitFrame(frame2d);
       flushRaf();
 
-      expect(canvas2d.width).toBe(1387);
-      expect(canvas2d.height).toBe(780);
-      expect(drawImage2d).toHaveBeenCalledWith(frame2d, 0, 0, 1387, 780);
+      expect(canvas2d.width).toBe(1920);
+      expect(canvas2d.height).toBe(1080);
+      expect(drawImage2d).toHaveBeenCalledWith(frame2d, 0, 0);
       mobile2dPipeline.dispose();
     } finally {
       if (origDpr) Object.defineProperty(window, "devicePixelRatio", origDpr);
@@ -970,32 +983,8 @@ describe("computeCanvasBackingScale & detectMobileViewport", () => {
     ).toBe(1);
   });
 
-  it("caps mobile 3x DPR to at most 2x and never supersamples past source video pixel density", () => {
-    // iPhone 3x landscape (844x390) viewing 1080p: source ratio > 2, caps at 2x (not 3x)
-    expect(
-      computeCanvasBackingScale({
-        rawDpr: 3,
-        isMobileViewport: true,
-        cssWidth: 844,
-        cssHeight: 390,
-        videoWidth: 1920,
-        videoHeight: 1080,
-      }),
-    ).toBe(2);
-
-    // iPhone 3x landscape (844x390) viewing 720p: videoWidth/cssWidth = 1280/844 ≈ 1.5166
-    expect(
-      computeCanvasBackingScale({
-        rawDpr: 3,
-        isMobileViewport: true,
-        cssWidth: 844,
-        cssHeight: 390,
-        videoWidth: 1280,
-        videoHeight: 720,
-      }),
-    ).toBeCloseTo(1280 / 844, 5);
-
-    // iPhone 3x portrait (390x844) viewing 1080p: videoHeight/cssHeight = 1080/844 ≈ 1.2796
+  it("preserves full native mobile Retina DPR and multiplies by pinch zoomScale for crisp zoomed text", () => {
+    // iPhone 3x portrait at 1x zoom keeps full 3x Retina DPR (never crushed to 1.28x or 2x)
     expect(
       computeCanvasBackingScale({
         rawDpr: 3,
@@ -1005,21 +994,35 @@ describe("computeCanvasBackingScale & detectMobileViewport", () => {
         videoWidth: 1920,
         videoHeight: 1080,
       }),
-    ).toBeCloseTo(1080 / 844, 5);
+    ).toBe(3);
 
-    // Zoomed-in mobile viewport or low-res source clamps safely at 1x
+    // Pinch-zooming 2.5x scales backing factor cleanly (clamped up to 8x)
     expect(
       computeCanvasBackingScale({
         rawDpr: 3,
         isMobileViewport: true,
-        cssWidth: 1920,
-        cssHeight: 1080,
-        videoWidth: 1280,
-        videoHeight: 720,
+        cssWidth: 390,
+        cssHeight: 844,
+        videoWidth: 3840,
+        videoHeight: 2160,
+        zoomScale: 2.5,
       }),
-    ).toBe(1);
+    ).toBe(7.5);
 
-    // Mobile device with native 1.5x DPR stays at 1.5x
+    // Extreme zoom clamps cleanly at 8x * dpr
+    expect(
+      computeCanvasBackingScale({
+        rawDpr: 3,
+        isMobileViewport: true,
+        cssWidth: 390,
+        cssHeight: 844,
+        videoWidth: 3840,
+        videoHeight: 2160,
+        zoomScale: 20,
+      }),
+    ).toBe(24);
+
+    // Mobile device with native 1.5x DPR stays at 1.5x at 1x zoom
     expect(
       computeCanvasBackingScale({
         rawDpr: 1.5,

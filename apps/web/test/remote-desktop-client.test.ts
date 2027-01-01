@@ -432,7 +432,8 @@ describe("RemoteDesktopClient V5 HyperStream Tri-Channel & Native GPU Video", ()
     expect(sentWheels[1]).toEqual({ type: "mouse_wheel", x: 0.5, y: 0.5, deltaX: 4, deltaY: 45, displayId: "d1" });
     expect(coalescer.hasPending()).toBe(false);
 
-    // 2) Mobile 3x Retina screen (390x844 @ dpr=3) caps auto negotiation to 2x (1920x1080) instead of 2532x1170
+    // 2) Mobile 3x Retina screen (390x844 @ dpr=3) requests up to 3840x2160 over P2P so pinch-zooming
+    // 2x-4x on 4K Windows / Retina Mac hosts shows crisp text (TURN relay still auto-clamps to 1920x1080 on host)
     const origScreen = window.screen;
     const origDpr = window.devicePixelRatio;
     Object.defineProperty(window, "screen", {
@@ -463,8 +464,8 @@ describe("RemoteDesktopClient V5 HyperStream Tri-Channel & Native GPU Video", ()
       expect(hello).toEqual({
         type: "native_video_hello",
         codecs: ["h264"],
-        maxWidth: 1920,
-        maxHeight: 1080,
+        maxWidth: 3840,
+        maxHeight: 2160,
         maxFps: 60,
       });
       await client.disconnect({ notifyServer: true });

@@ -1840,17 +1840,17 @@ export class RemoteDesktopClient {
         (hasScreen && Math.min(window.screen.width, window.screen.height) <= 520) ||
         (typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches);
       if (this.quality !== "ultra" && hasScreen) {
-        const maxDpr = isMobileViewport ? 2 : 3;
         const dpr =
           typeof window.devicePixelRatio === "number" && Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0
-            ? Math.min(maxDpr, window.devicePixelRatio)
+            ? Math.min(3, window.devicePixelRatio)
             : 1;
         const physLong = Math.round(Math.max(window.screen.width, window.screen.height) * dpr);
         const physShort = Math.round(Math.min(window.screen.width, window.screen.height) * dpr);
-        // On HiDPI / Retina desktop displays (e.g. Mac 3008x1692 @ 2x), avoid host-side fractional downscaling
-        // (e.g. Windows 4K 3840x2160 -> 3008x1692 via DXVA bilinear) which stacks with client window scaling to blur
-        // small CJK text. Request native 4K and let the client WebGL2 bicubic shader downsample once to exact 1:1 Retina pixels.
-        if (!isMobileViewport && dpr >= 1.5 && physLong >= 2560) {
+        // On HiDPI / Retina desktop displays (e.g. Mac 3008x1692 @ 2x) AND mobile phones (where users
+        // pinch-zoom 2x-4x to read small desktop code/UI fonts), avoid host-side downscaling to 1080p
+        // on P2P connections. Request up to native 4K (host-manager still caps TURN relay to 1920x1080
+        // and respects explicit `smooth`/`hd` presets) and let client WebGL2 bicubic/zoom render sharply.
+        if (isMobileViewport || (dpr >= 1.5 && physLong >= 2560)) {
           targetMaxWidth = 3840;
           targetMaxHeight = 2160;
         } else {

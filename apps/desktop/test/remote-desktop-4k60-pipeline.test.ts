@@ -781,7 +781,7 @@ describe("remote-host.html 4K60 transport: event-driven backpressure, buffer tun
     h.sendCommand({ type: "stop", sessionId: "sess-adaptive-chunk-1" });
   });
 
-  it("ensures Windows native capture excludes HEVCVideoExtensionEncoder, boosts 1ms timer, and guards Async MFT NV12 lifecycle", () => {
+  it("ensures Windows native capture excludes HEVCVideoExtensionEncoder, verifies ActivateObject in probe, tunes SW MFT for 60fps, and pipelines sync SW encoding", () => {
     const winCaptureSrc = readFileSync(join(desktopRoot, "native/capture/windows/main.cpp"), "utf8");
     expect(winCaptureSrc).toContain("isExtensionOrSoftwareEncoderName");
     expect(winCaptureSrc).toContain("isVendorHardwareEncoderName");
@@ -790,12 +790,27 @@ describe("remote-host.html 4K60 transport: event-driven backpressure, buffer tun
     expect(winCaptureSrc).toContain("timeEndPeriod(1)");
     expect(winCaptureSrc).toContain("kNv12PoolSize = 8");
     expect(winCaptureSrc).toContain("selectFreeNv12Slot()");
-    // Ensure applyHotReconfigure shuts down Async MFT BEFORE destroying NV12 pool
+    // Probe verifies ActivateObject() so orphaned GPU registry entries are skipped
+    const findIdx = winCaptureSrc.indexOf("bool findEncoderMftName(");
+    const probeActivateIdx = winCaptureSrc.indexOf("ActivateObject(IID_PPV_ARGS(testMft.GetAddressOf()))", findIdx);
+    expect(findIdx).toBeGreaterThan(-1);
+    expect(probeActivateIdx).toBeGreaterThan(findIdx);
+    // Actual fallback codec is synced back to WindowsCaptureEngine config_.codec
+    expect(winCaptureSrc).toContain("VideoCodec activeCodec() const");
+    expect(winCaptureSrc).toContain("config_.codec = encoder_.activeCodec();");
+    // Software CPU MFT uses QualityVsSpeed=0, multi-core worker threads, fast CBR, and dedicated parallel encode worker
+    expect(winCaptureSrc).toContain("vQvs.ulVal = 0u;");
+    expect(winCaptureSrc).toContain("CODECAPI_AVEncNumWorkerThreads");
+    expect(winCaptureSrc).toContain("syncSwEncodeWorkerState();");
+    expect(winCaptureSrc).toContain("enqueueSwEncodeSample(mfSample, forceKey);");
+    // Ensure applyHotReconfigure stops SW worker & shuts down Async MFT BEFORE destroying NV12 pool
     const reconfIdx = winCaptureSrc.indexOf("void applyHotReconfigure(");
+    const stopSwIdx = winCaptureSrc.indexOf("stopSwEncodeWorker();", reconfIdx);
     const shutdownIdx = winCaptureSrc.indexOf("encoder_.shutdown();", reconfIdx);
     const recreateIdx = winCaptureSrc.indexOf("recreateVideoProcessor(srcWidth_, srcHeight_);", reconfIdx);
     expect(reconfIdx).toBeGreaterThan(-1);
-    expect(shutdownIdx).toBeGreaterThan(reconfIdx);
+    expect(stopSwIdx).toBeGreaterThan(reconfIdx);
+    expect(shutdownIdx).toBeGreaterThan(stopSwIdx);
     expect(recreateIdx).toBeGreaterThan(shutdownIdx);
   });
 });

@@ -766,17 +766,39 @@ bool findEncoderMftName(const GUID& subtype, UINT32 flags, std::string& outName,
     }
 
     const bool hardwareQuery = (flags & MFT_ENUM_FLAG_HARDWARE) != 0;
-    int bestScore = -1;
-    std::string bestName;
-    bool found = false;
+    std::vector<std::pair<int, UINT32>> ranked;
+    ranked.reserve(count);
     for (UINT32 i = 0; i < count; ++i) {
         std::string candidateName = getFriendlyName(ppActivate[i], "");
         int score = hardwareQuery ? rankHardwareEncoderName(candidateName, requireVendorHardware) : 0;
-        if (score >= 0 && (!found || score > bestScore)) {
-            bestScore = score;
-            bestName = candidateName;
-            found = true;
+        if (score >= 0) {
+            ranked.push_back({score, i});
         }
+    }
+    std::stable_sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) {
+        return a.first > b.first;
+    });
+
+    std::string bestName;
+    bool found = false;
+    for (const auto& entry : ranked) {
+        UINT32 idx = entry.second;
+        if (!ppActivate[idx]) continue;
+        if (hardwareQuery) {
+            // Verify the hardware MFT can actually activate on the installed GPU; skips orphaned
+            // driver registry entries (e.g. leftover NVIDIA MFTs after switching to an AMD GPU).
+            ComPtr<IMFTransform> testMft;
+            if (FAILED(ppActivate[idx]->ActivateObject(IID_PPV_ARGS(testMft.GetAddressOf()))) || !testMft) {
+                continue;
+            }
+            testMft.Reset();
+        }
+        bestName = getFriendlyName(ppActivate[idx], "");
+        found = true;
+        break;
+    }
+
+    for (UINT32 i = 0; i < count; ++i) {
         if (ppActivate[i]) ppActivate[i]->Release();
     }
     CoTaskMemFree(ppActivate);
@@ -962,7 +984,10 @@ public:
     ~MFVideoEncoder() { shutdown(); }
 
     const std::string& encoderName() const { return encoderName_; }
+    VideoCodec activeCodec() const { return config_.codec; }
     bool usesDxgiSurfaces() const { return useDxgiInput_; }
+    bool isAsyncEncoder() const { return isAsync_; }
+    bool isHardwareEncoder() const { return isHardware_; }
     bool hasInFlightOutput() const {
         if (!isAsync_ || submitTimesNs_.empty()) return false;
         // Ignore stale timestamps (>250ms old) in case hardware MFT silently dropped a frame
@@ -1101,6 +1126,7 @@ public:
         mft_.Reset();
         dxgiManager_.Reset();
         isAsync_ = false;
+        isHardware_ = false;
         useDxgiInput_ = false;
         pendingNeedInput_ = 0;
         submitTimesNs_.clear();
@@ -1257,6 +1283,7 @@ private:
             dxgiManager_ = dxgiMgr;
             mft_.As(&codecApi_);
             isAsync_ = isAsync;
+            isHardware_ = preferHardware;
             useDxgiInput_ = dxgiBound;
             inStreamId_ = inId;
             outStreamId_ = outId;
@@ -1292,7 +1319,54 @@ private:
         vBFrames.ulVal = 0;
         codecApi_->SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &vBFrames);
 
-        // Rate control: prefer PeakConstrainedVBR for sharp desktop text + bounded peaks, fallback CBR -> Quality
+        if (!isHardware_) {
+            // Software CPU MFT (Microsoft H264 Encoder MFT): configure maximum encoding speed,
+            // fast single-pass CBR, CAVLC, and multi-core worker threads so 2560x1440/4K holds 60fps.
+            VARIANT vRc = {};
+            vRc.vt = VT_UI4;
+            vRc.ulVal = eAVEncCommonRateControlMode_CBR;
+            codecApi_->SetValue(&CODECAPI_AVEncCommonRateControlMode, &vRc);
+
+            VARIANT vMean = {};
+            vMean.vt = VT_UI4;
+            vMean.ulVal = kbps * 1000u;
+            codecApi_->SetValue(&CODECAPI_AVEncCommonMeanBitRate, &vMean);
+
+            VARIANT vMax = {};
+            vMax.vt = VT_UI4;
+            vMax.ulVal = static_cast<ULONG>(kbps * 2000u);
+            codecApi_->SetValue(&CODECAPI_AVEncCommonMaxBitRate, &vMax);
+
+            VARIANT vBuf = {};
+            vBuf.vt = VT_UI4;
+            vBuf.ulVal = static_cast<ULONG>(std::max<uint64_t>(256000ull, static_cast<uint64_t>(kbps) * 500ull));
+            codecApi_->SetValue(&CODECAPI_AVEncCommonBufferSize, &vBuf);
+
+            VARIANT vQvs = {};
+            vQvs.vt = VT_UI4;
+            vQvs.ulVal = 0u; // 0 = fastest speed on Microsoft SW H.264 MFT
+            codecApi_->SetValue(&CODECAPI_AVEncCommonQualityVsSpeed, &vQvs);
+
+            const unsigned int hwThreads = std::thread::hardware_concurrency();
+            const ULONG workerThreads = static_cast<ULONG>(std::max(4u, std::min(16u, hwThreads > 0 ? hwThreads : 8u)));
+            VARIANT vThreads = {};
+            vThreads.vt = VT_UI4;
+            vThreads.ulVal = workerThreads;
+            codecApi_->SetValue(&CODECAPI_AVEncNumWorkerThreads, &vThreads);
+
+            VARIANT vCabac = {};
+            vCabac.vt = VT_BOOL;
+            vCabac.boolVal = VARIANT_FALSE;
+            codecApi_->SetValue(&CODECAPI_AVEncH264CABACEnable, &vCabac);
+
+            VARIANT vGop = {};
+            vGop.vt = VT_UI4;
+            vGop.ulVal = fps * 30u;
+            codecApi_->SetValue(&CODECAPI_AVEncMPVGOPSize, &vGop);
+            return;
+        }
+
+        // Hardware GPU MFT (NVENC / Intel QSV / AMD AMF): sharp desktop text + fast low-latency preset
         VARIANT vRc = {};
         vRc.vt = VT_UI4;
         vRc.ulVal = eAVEncCommonRateControlMode_PeakConstrainedVBR;
@@ -1371,7 +1445,9 @@ private:
         MFSetAttributeRatio(outType.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
         outType->SetUINT32(
             MF_MT_MPEG2_PROFILE,
-            (config_.codec == VideoCodec::HEVC) ? eAVEncH265VProfile_Main_420_8 : eAVEncH264VProfile_High
+            (config_.codec == VideoCodec::HEVC)
+                ? eAVEncH265VProfile_Main_420_8
+                : (isHardware_ ? eAVEncH264VProfile_High : eAVEncH264VProfile_Main)
         );
 
         hr = mft_->SetOutputType(outStreamId_, outType.Get(), 0);
@@ -1579,6 +1655,7 @@ private:
     DWORD inStreamId_ = 0;
     DWORD outStreamId_ = 0;
     bool isAsync_ = false;
+    bool isHardware_ = false;
     bool useDxgiInput_ = false;
     int pendingNeedInput_ = 0;
     std::deque<uint64_t> submitTimesNs_;
@@ -1641,7 +1718,11 @@ public:
                 forceKey = true;
             } else if (needBitrateUpdate) {
                 config_.kbps = std::max(400u, std::min(35000u, newKbps));
-                encoder_.updateBitrate(config_.kbps);
+                if (swEncodeWorkerActive_) {
+                    enqueueSwBitrateUpdate(config_.kbps);
+                } else {
+                    encoder_.updateBitrate(config_.kbps);
+                }
                 emitStatusEvent("reconfigured", encoder_.encoderName(), config_, resolvedDisplayId_);
             }
 
@@ -1829,21 +1910,29 @@ public:
                 continue;
             }
 
-            // 5) Submit frame to MFT encoder (hardware GPU zero-copy or software fallback)
-            HRESULT hrEnc = encoder_.encodeSample(mfSample.Get(), forceKey, writer_);
-            if (FAILED(hrEnc)) {
-                // Re-initialize encoder once on transient GPU device/encoder error
-                if (SUCCEEDED(encoder_.initialize(device_.Get(), config_))) {
-                    if (SUCCEEDED(encoder_.encodeSample(mfSample.Get(), true, writer_))) {
-                        lastEncodeTime_ = now;
-                        hasEncodedAtLeastOne_ = true;
-                        hasPendingUnencodedFrame_ = false;
-                    }
-                }
-            } else {
+            // 5) Submit frame to MFT encoder (hardware GPU zero-copy or pipelined software worker)
+            if (swEncodeWorkerActive_) {
+                enqueueSwEncodeSample(mfSample, forceKey);
                 lastEncodeTime_ = now;
                 hasEncodedAtLeastOne_ = true;
                 hasPendingUnencodedFrame_ = false;
+            } else {
+                HRESULT hrEnc = encoder_.encodeSample(mfSample.Get(), forceKey, writer_);
+                if (FAILED(hrEnc)) {
+                    // Re-initialize encoder once on transient GPU device/encoder error
+                    if (SUCCEEDED(encoder_.initialize(device_.Get(), config_))) {
+                        config_.codec = encoder_.activeCodec();
+                        if (SUCCEEDED(encoder_.encodeSample(mfSample.Get(), true, writer_))) {
+                            lastEncodeTime_ = now;
+                            hasEncodedAtLeastOne_ = true;
+                            hasPendingUnencodedFrame_ = false;
+                        }
+                    }
+                } else {
+                    lastEncodeTime_ = now;
+                    hasEncodedAtLeastOne_ = true;
+                    hasPendingUnencodedFrame_ = false;
+                }
             }
         }
 
@@ -1921,11 +2010,13 @@ private:
 
         hr = encoder_.initialize(device_.Get(), config_);
         if (FAILED(hr)) return hr;
+        config_.codec = encoder_.activeCodec();
 
         if (!encoder_.usesDxgiSurfaces()) {
             hr = createStagingNv12Texture();
             if (FAILED(hr)) return hr;
         }
+        syncSwEncodeWorkerState();
 
         return S_OK;
     }
@@ -2835,6 +2926,114 @@ private:
         return fallbackIdx;
     }
 
+    void startSwEncodeWorker() {
+        stopSwEncodeWorker();
+        {
+            std::lock_guard<std::mutex> lk(swEncMutex_);
+            swEncStopping_ = false;
+            swEncQueue_.clear();
+            swEncBitrateDirty_ = false;
+        }
+        swEncodeWorkerActive_ = true;
+        swEncThread_ = std::thread([this]() { swEncodeLoop(); });
+    }
+
+    void stopSwEncodeWorker() {
+        if (!swEncodeWorkerActive_ && !swEncThread_.joinable()) return;
+        {
+            std::lock_guard<std::mutex> lk(swEncMutex_);
+            swEncStopping_ = true;
+            swEncQueue_.clear();
+        }
+        swEncCv_.notify_all();
+        if (swEncThread_.joinable()) {
+            swEncThread_.join();
+        }
+        swEncodeWorkerActive_ = false;
+    }
+
+    void syncSwEncodeWorkerState() {
+        // Pipeline synchronous CPU MFT encoding onto its own worker thread so DXGI capture +
+        // GPU NV12 readback run concurrently with multi-core H.264 CPU encoding (locked 60fps).
+        if (!encoder_.isAsyncEncoder()) {
+            startSwEncodeWorker();
+        } else {
+            stopSwEncodeWorker();
+        }
+    }
+
+    void enqueueSwBitrateUpdate(uint32_t kbps) {
+        {
+            std::lock_guard<std::mutex> lk(swEncMutex_);
+            swEncTargetKbps_ = kbps;
+            swEncBitrateDirty_ = true;
+        }
+        swEncCv_.notify_one();
+    }
+
+    void enqueueSwEncodeSample(const ComPtr<IMFSample>& sample, bool forceKey) {
+        {
+            std::lock_guard<std::mutex> lk(swEncMutex_);
+            if (swEncStopping_) return;
+            // Keep queue depth <= 2 so interactive latency never builds up; always preserve keyframes.
+            if (swEncQueue_.size() >= 2) {
+                bool dropped = false;
+                for (auto it = swEncQueue_.begin(); it != swEncQueue_.end(); ++it) {
+                    if (!it->forceKey) {
+                        swEncQueue_.erase(it);
+                        dropped = true;
+                        break;
+                    }
+                }
+                if (!dropped) {
+                    if (forceKey) {
+                        swEncQueue_.pop_front();
+                    } else {
+                        return;
+                    }
+                }
+            }
+            swEncQueue_.push_back(SwEncodeItem{sample, forceKey});
+        }
+        swEncCv_.notify_one();
+    }
+
+    void swEncodeLoop() {
+        HRESULT hrCom = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        while (true) {
+            SwEncodeItem item;
+            bool hasItem = false;
+            bool applyBitrate = false;
+            uint32_t nextKbps = 0;
+            {
+                std::unique_lock<std::mutex> lk(swEncMutex_);
+                swEncCv_.wait(lk, [this]() {
+                    return swEncStopping_ || !swEncQueue_.empty() || swEncBitrateDirty_;
+                });
+                if (swEncStopping_) break;
+                if (swEncBitrateDirty_) {
+                    applyBitrate = true;
+                    nextKbps = swEncTargetKbps_;
+                    swEncBitrateDirty_ = false;
+                }
+                if (!swEncQueue_.empty()) {
+                    item = std::move(swEncQueue_.front());
+                    swEncQueue_.pop_front();
+                    hasItem = true;
+                }
+            }
+            if (applyBitrate) {
+                encoder_.updateBitrate(nextKbps);
+            }
+            if (hasItem && item.sample) {
+                encoder_.encodeSample(item.sample.Get(), item.forceKey, writer_);
+            }
+        }
+        if (SUCCEEDED(hrCom)) {
+            CoUninitialize();
+        }
+    }
+
     void applyHotReconfigure(const PendingReconfigure& reconf) {
         CaptureConfig prev = config_;
         CaptureConfig next = config_;
@@ -2871,14 +3070,21 @@ private:
                 return;
             }
         } else if (dimsOrCodecOrFpsChanged) {
-            // CRITICAL: flush & shut down the Async MFT BEFORE destroying nv12Pool_ textures so
+            // CRITICAL: drain/stop SW worker & shut down the MFT BEFORE destroying nv12Pool_ textures so
             // in-flight encoder threads never dereference freed DXGI surfaces (prevents 0xC0000005).
+            stopSwEncodeWorker();
             encoder_.shutdown();
             HRESULT hr = recreateVideoProcessor(srcWidth_, srcHeight_);
             if (SUCCEEDED(hr)) {
                 hr = encoder_.initialize(device_.Get(), config_);
-                if (SUCCEEDED(hr) && !encoder_.usesDxgiSurfaces()) {
-                    hr = createStagingNv12Texture();
+                if (SUCCEEDED(hr)) {
+                    config_.codec = encoder_.activeCodec();
+                    if (!encoder_.usesDxgiSurfaces()) {
+                        hr = createStagingNv12Texture();
+                    }
+                    if (SUCCEEDED(hr)) {
+                        syncSwEncodeWorkerState();
+                    }
                 }
             }
             if (FAILED(hr)) {
@@ -2886,13 +3092,18 @@ private:
                 return;
             }
         } else if (next.kbps != prev.kbps) {
-            encoder_.updateBitrate(next.kbps);
+            if (swEncodeWorkerActive_) {
+                enqueueSwBitrateUpdate(next.kbps);
+            } else {
+                encoder_.updateBitrate(next.kbps);
+            }
         }
 
         emitStatusEvent("reconfigured", encoder_.encoderName(), config_, resolvedDisplayId_);
     }
 
     void teardownAll() {
+        stopSwEncodeWorker();
         encoder_.shutdown();
         duplication_.Reset();
         vpInputViewClean_.Reset();
@@ -2986,6 +3197,20 @@ private:
     ComPtr<ID3D11Texture2D> nv12Pool_[kNv12PoolSize];
     ComPtr<ID3D11VideoProcessorOutputView> vpOutputViews_[kNv12PoolSize];
     ULONG nv12BaseRefCount_[kNv12PoolSize] = {};
+    struct SwEncodeItem {
+        ComPtr<IMFSample> sample;
+        bool forceKey = false;
+    };
+
+    bool swEncodeWorkerActive_ = false;
+    std::mutex swEncMutex_;
+    std::condition_variable swEncCv_;
+    std::deque<SwEncodeItem> swEncQueue_;
+    bool swEncStopping_ = false;
+    bool swEncBitrateDirty_ = false;
+    uint32_t swEncTargetKbps_ = 4000;
+    std::thread swEncThread_;
+
     ComPtr<ID3D11Texture2D> stagingNv12Tex_;
     ComPtr<ID3D11Texture2D> stagingBgraTex_;
 };

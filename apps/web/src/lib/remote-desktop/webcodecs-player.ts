@@ -66,61 +66,57 @@ void main() {
 }
 `;
 
-// Single-pass 4x4 Catmull-Rom bicubic resampler (when downscaling 4K -> Retina physical pixels)
-// paired with gentle text-safe Contrast Adaptive Sharpening (FidelityFX CAS) for razor-sharp UI & CJK fonts.
+// Fast 5-tap hardware-bilinear Catmull-Rom bicubic resampler (4x fewer texture fetches than 16+4 tap)
+// for 60fps 4K -> 1:1 Retina downscaling, falling back to 5-tap CAS only when rendered 1:1 without downscaling.
 const WEBGL2_FRAGMENT_SHADER = `#version 300 es
-precision highp float;
+precision mediump float;
 uniform sampler2D u_tex;
 uniform float u_sharpness;
 uniform float u_bicubic;
 in vec2 v_uv;
 out vec4 outColor;
 
-vec4 catmullRomWeights(float f) {
-  float f2 = f * f;
-  float f3 = f2 * f;
-  return vec4(
-    -0.5 * f3 + f2 - 0.5 * f,
-     1.5 * f3 - 2.5 * f2 + 1.0,
-    -1.5 * f3 + 2.0 * f2 + 0.5 * f,
-     0.5 * f3 - 0.5 * f2
-  );
-}
+vec3 sampleCatmullRom5(vec2 uv, vec2 texSize, vec2 invTexSize) {
+  vec2 samplePos = uv * texSize;
+  vec2 texPos1 = floor(samplePos - 0.5) + 0.5;
+  vec2 f = samplePos - texPos1;
+  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+  vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+  vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+  vec2 w3 = f * f * (-0.5 + 0.5 * f);
+  vec2 w12 = w1 + w2;
+  vec2 offset12 = w2 / max(w12, vec2(0.0001));
 
-vec3 sampleBicubic(vec2 uv, ivec2 texDim) {
-  vec2 pos = uv * vec2(texDim) - 0.5;
-  ivec2 base = ivec2(floor(pos));
-  vec2 f = fract(pos);
-  vec4 wx = catmullRomWeights(f.x);
-  vec4 wy = catmullRomWeights(f.y);
-  ivec2 maxCoord = texDim - ivec2(1);
+  vec2 texPos0 = (texPos1 - 1.0) * invTexSize;
+  vec2 texPos3 = (texPos1 + 2.0) * invTexSize;
+  vec2 texPos12 = (texPos1 + offset12) * invTexSize;
 
-  vec3 sum = vec3(0.0);
-  for (int j = -1; j <= 2; j++) {
-    int sy = clamp(base.y + j, 0, maxCoord.y);
-    float wj = wy[j + 1];
-    vec3 row = vec3(0.0);
-    for (int i = -1; i <= 2; i++) {
-      int sx = clamp(base.x + i, 0, maxCoord.x);
-      row += texelFetch(u_tex, ivec2(sx, sy), 0).rgb * wx[i + 1];
-    }
-    sum += row * wj;
-  }
-  return clamp(sum, 0.0, 1.0);
+  vec3 result = vec3(0.0);
+  result += texture(u_tex, vec2(texPos12.x, texPos0.y)).rgb * (w12.x * w0.y);
+  result += texture(u_tex, vec2(texPos0.x, texPos12.y)).rgb * (w0.x * w12.y);
+  result += texture(u_tex, vec2(texPos12.x, texPos12.y)).rgb * (w12.x * w12.y);
+  result += texture(u_tex, vec2(texPos3.x, texPos12.y)).rgb * (w3.x * w12.y);
+  result += texture(u_tex, vec2(texPos12.x, texPos3.y)).rgb * (w12.x * w3.y);
+  float weightSum = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+  return clamp(result / max(weightSum, 0.0001), 0.0, 1.0);
 }
 
 void main() {
-  ivec2 texDim = max(textureSize(u_tex, 0), ivec2(1));
-  vec3 e = (u_bicubic > 0.5) ? sampleBicubic(v_uv, texDim) : texture(u_tex, v_uv).rgb;
+  vec2 texSize = max(vec2(textureSize(u_tex, 0)), vec2(1.0));
+  vec2 invTexSize = 1.0 / texSize;
+  if (u_bicubic > 0.5) {
+    outColor = vec4(sampleCatmullRom5(v_uv, texSize, invTexSize), 1.0);
+    return;
+  }
+  vec3 e = texture(u_tex, v_uv).rgb;
   if (u_sharpness <= 0.001) {
     outColor = vec4(e, 1.0);
     return;
   }
-  vec2 texel = 1.0 / vec2(texDim);
-  vec3 b = texture(u_tex, v_uv + vec2(0.0, -texel.y)).rgb;
-  vec3 d = texture(u_tex, v_uv + vec2(-texel.x, 0.0)).rgb;
-  vec3 f = texture(u_tex, v_uv + vec2(texel.x, 0.0)).rgb;
-  vec3 h = texture(u_tex, v_uv + vec2(0.0, texel.y)).rgb;
+  vec3 b = texture(u_tex, v_uv + vec2(0.0, -invTexSize.y)).rgb;
+  vec3 d = texture(u_tex, v_uv + vec2(-invTexSize.x, 0.0)).rgb;
+  vec3 f = texture(u_tex, v_uv + vec2(invTexSize.x, 0.0)).rgb;
+  vec3 h = texture(u_tex, v_uv + vec2(0.0, invTexSize.y)).rgb;
   vec3 mn = min(min(min(b, d), min(f, h)), e);
   vec3 mx = max(max(max(b, d), max(f, h)), e);
   vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(0.0001)), 0.0, 1.0));

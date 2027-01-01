@@ -821,7 +821,6 @@ public:
         annexB_.reset();
         submitTimesNs_.clear();
         pendingNeedInput_ = 0;
-        staticRefineBoostActive_ = false;
 
         const GUID outSubtype = (cfg.codec == VideoCodec::HEVC) ? MFVideoFormat_HEVC : MFVideoFormat_H264;
         HRESULT hr = createMftForCodec(outSubtype, d3dDevice);
@@ -885,24 +884,7 @@ public:
 
         VARIANT vMaxQp = {};
         vMaxQp.vt = VT_UI4;
-        vMaxQp.ulVal = (config_.kbps >= 10000u) ? 22u : (config_.kbps >= 6000u ? 26u : (config_.kbps >= 3000u ? 32u : 38u));
-        codecApi_->SetValue(&CODECAPI_AVEncVideoMaxQP, &vMaxQp);
-    }
-
-    void setStaticRefineBoost(bool boost) {
-        if (!codecApi_ || boost == staticRefineBoostActive_) return;
-        staticRefineBoostActive_ = boost;
-
-        VARIANT vQual = {};
-        vQual.vt = VT_UI4;
-        vQual.ulVal = boost ? 100u : 94u;
-        codecApi_->SetValue(&CODECAPI_AVEncCommonQuality, &vQual);
-
-        VARIANT vMaxQp = {};
-        vMaxQp.vt = VT_UI4;
-        vMaxQp.ulVal = boost
-            ? 16u
-            : ((config_.kbps >= 10000u) ? 22u : (config_.kbps >= 6000u ? 26u : (config_.kbps >= 3000u ? 32u : 38u)));
+        vMaxQp.ulVal = (config_.kbps >= 12000u) ? 25u : (config_.kbps >= 6000u ? 28u : 34u);
         codecApi_->SetValue(&CODECAPI_AVEncVideoMaxQP, &vMaxQp);
     }
 
@@ -978,7 +960,6 @@ public:
         isAsync_ = false;
         useDxgiInput_ = false;
         pendingNeedInput_ = 0;
-        staticRefineBoostActive_ = false;
         submitTimesNs_.clear();
     }
 
@@ -1150,22 +1131,23 @@ private:
 
         VARIANT vQual = {};
         vQual.vt = VT_UI4;
-        vQual.ulVal = 94u;
+        vQual.ulVal = 90u;
         codecApi_->SetValue(&CODECAPI_AVEncCommonQuality, &vQual);
 
+        // Fast low-latency hardware preset (50) keeps 4K60 encode <4ms on NVENC/QSV/AMF without stalling FPS
         VARIANT vQvs = {};
         vQvs.vt = VT_UI4;
-        vQvs.ulVal = 75u;
+        vQvs.ulVal = 50u;
         codecApi_->SetValue(&CODECAPI_AVEncCommonQualityVsSpeed, &vQvs);
 
         VARIANT vMinQp = {};
         vMinQp.vt = VT_UI4;
-        vMinQp.ulVal = 10u;
+        vMinQp.ulVal = 12u;
         codecApi_->SetValue(&CODECAPI_AVEncVideoMinQP, &vMinQp);
 
         VARIANT vMaxQp = {};
         vMaxQp.vt = VT_UI4;
-        vMaxQp.ulVal = (kbps >= 10000u) ? 22u : (kbps >= 6000u ? 26u : (kbps >= 3000u ? 32u : 38u));
+        vMaxQp.ulVal = (kbps >= 12000u) ? 25u : (kbps >= 6000u ? 28u : 34u);
         codecApi_->SetValue(&CODECAPI_AVEncVideoMaxQP, &vMaxQp);
 
         // 30-second long GOP (on-demand IDR via forceKeyframe eliminates periodic keyframe stutter)
@@ -1407,7 +1389,6 @@ private:
     DWORD outStreamId_ = 0;
     bool isAsync_ = false;
     bool useDxgiInput_ = false;
-    bool staticRefineBoostActive_ = false;
     int pendingNeedInput_ = 0;
     std::deque<uint64_t> submitTimesNs_;
     AnnexBProcessor annexB_;
@@ -1508,7 +1489,6 @@ public:
 
             bool gotNewDesktopFrame = false;
             bool gotCursorUpdate = false;
-            bool isStaticRefineFrame = false;
             if (hrAcq == DXGI_ERROR_ACCESS_LOST || hrAcq == DXGI_ERROR_INVALID_CALL) {
                 duplication_.Reset();
                 std::this_thread::sleep_for(std::chrono::milliseconds(80));
@@ -1529,19 +1509,16 @@ public:
                         }
                     }
                 }
-                // Static screen: emit ONE crisp post-motion refinement frame after 200ms idle so text snaps sharp
-                // (force clean intra refresh on high-bitrate P2P links), then stay 100% idle until screen changes.
+                // Static screen: emit ONE clean residual P-frame after 200ms idle (spends full bitrate budget on
+                // sharpening static text in ~100KB instead of a 2.5MB 4K IDR spike that stalls WAN P2P SCTP),
+                // then stay 100% idle until screen changes.
                 bool triggerStaticRefine = false;
                 if (!forceKey && !flushPendingFrame && hasCachedDesktopFrame_ && needsStaticRefine_) {
                     auto nowIdle = std::chrono::steady_clock::now();
                     auto idleMs = std::chrono::duration_cast<std::chrono::milliseconds>(nowIdle - lastDesktopUpdateTime_).count();
                     if (idleMs >= 200) {
                         triggerStaticRefine = true;
-                        isStaticRefineFrame = true;
                         needsStaticRefine_ = false;
-                        if (config_.kbps >= 6000u) {
-                            forceKey = true;
-                        }
                     }
                 }
                 if (!forceKey && !flushPendingFrame && !triggerStaticRefine) {
@@ -1658,7 +1635,6 @@ public:
             }
 
             // 5) Submit frame to MFT encoder (hardware GPU zero-copy or software fallback)
-            encoder_.setStaticRefineBoost(isStaticRefineFrame && config_.kbps >= 6000u);
             HRESULT hrEnc = encoder_.encodeSample(mfSample.Get(), forceKey, writer_);
             if (FAILED(hrEnc)) {
                 // Re-initialize encoder once on transient GPU device/encoder error

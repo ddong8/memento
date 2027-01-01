@@ -104,7 +104,7 @@ describe("remote desktop Windows drag & cursor latency optimizations", () => {
     expect(cppSrc).toContain("AcquireNextFrame(acquireTimeoutMs");
     expect(cppSrc).toContain('arg == "--hide-cursor"');
     expect(cppSrc).toContain("(!config_.hideCursor) && composeDesktopWithCursor()");
-    expect(cppSrc).toContain("setStaticRefineBoost");
+    expect(cppSrc).toContain("vQvs.ulVal = 50u;");
     expect(swiftSrc).toContain('case "--hide-cursor":');
     expect(swiftSrc).toContain("sc.showsCursor = !cfg.hideCursor");
     expect(hostSrc).toContain("const DEFAULT_CURSOR_POLL_INTERVAL_MS = 120;");

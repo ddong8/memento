@@ -3373,7 +3373,7 @@ describe("RemoteDesktopHostManager", () => {
           state: "succeeded",
           localCandidateId: "local-c",
           remoteCandidateId: "remote-c",
-          currentRoundTripTime: 0.045,
+          currentRoundTripTime: candidateType === "host" ? 0.01 : 0.045,
         });
         map.set("outbound-v", {
           type: "outbound-rtp",
@@ -3605,7 +3605,11 @@ describe("RemoteDesktopHostManager", () => {
       feedback: { type: "frame_sent", frameId: 10 },
     });
 
-    // 5b) Dynamic SCTP 60KB chunking + single-slab allocation when pc.sctp.maxMessageSize >= 65536
+    // 5b) Dynamic SCTP 60KB chunking + single-slab allocation on clean low-RTT P2P when pc.sctp.maxMessageSize >= 65536
+    // (on TURN relay, adaptive chunking intentionally stays at 16KB to minimize packet-loss head-of-line stalls)
+    candidateType = "host";
+    fakeNow += 2000;
+    await statsTick();
     const pcBefore = createdPcs[0]!;
     pcBefore.sctp = { maxMessageSize: 262_144 };
     const sentBefore60k = sentVideoPackets.length;
@@ -3659,6 +3663,11 @@ describe("RemoteDesktopHostManager", () => {
     expect(slabReassembled!.frameId).toBe(106);
     expect(slabReassembled!.data).toEqual(huge4kIdr);
     pcBefore.sctp = undefined;
+
+    // Switch back to TURN relay for step 6 TURN backpressure assertions
+    candidateType = "relay";
+    fakeNow += 2000;
+    await statsTick();
 
     // 6) Transport-aware RustDesk-grade backpressure (TURN limits: soft=256KB, hard=640KB, resume=96KB):
     // 256..640 KB sends frame & throttles bitrate by -20%

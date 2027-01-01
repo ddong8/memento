@@ -586,4 +586,209 @@ describe("WebCodecsWorkerPipeline", () => {
     expect(mockGl.deleteTexture).toHaveBeenCalledTimes(1);
     expect(mockGl.deleteProgram).toHaveBeenCalledTimes(1);
   });
+
+  it("pauses the 250ms metrics interval after 2s idle with one settled zero-FPS message and resumes immediately on next frame", () => {
+    vi.useFakeTimers();
+    try {
+      const outbound: Array<Record<string, unknown>> = [];
+      const rafQueue: Array<() => void> = [];
+      const createdDecoders: Array<{
+        state: string;
+        decodeQueueSize: number;
+        output: (frame: Record<string, unknown>) => void;
+        close: ReturnType<typeof vi.fn>;
+      }> = [];
+
+      let now = 10_000;
+      const fakePerformance = { now: () => now };
+      const intervals: Array<{ id: number; fn: () => void; ms: number; cleared: boolean }> = [];
+      let nextIntervalId = 1;
+      const fakeSetInterval = vi.fn((fn: () => void, ms: number) => {
+        const id = nextIntervalId++;
+        intervals.push({ id, fn, ms, cleared: false });
+        return id;
+      });
+      const fakeClearInterval = vi.fn((id: number) => {
+        const entry = intervals.find((it) => it.id === id);
+        if (entry) entry.cleared = true;
+      });
+
+      const tickIntervals = (stepMs: number) => {
+        now += stepMs;
+        for (const entry of [...intervals]) {
+          if (!entry.cleared) {
+            entry.fn();
+          }
+        }
+      };
+
+      class FakeChunk {
+        public readonly type: string;
+        public readonly timestamp: number;
+        public readonly data: Uint8Array;
+        constructor(init: { type: string; timestamp: number; data: Uint8Array }) {
+          this.type = init.type;
+          this.timestamp = init.timestamp;
+          this.data = init.data;
+        }
+      }
+
+      class FakeDecoder {
+        public state = "unconfigured";
+        public decodeQueueSize = 0;
+        public output: (frame: Record<string, unknown>) => void;
+        public close = vi.fn(() => {
+          this.state = "closed";
+        });
+        constructor(init: { output: (f: Record<string, unknown>) => void }) {
+          this.output = init.output;
+          createdDecoders.push(this);
+        }
+        configure() {
+          this.state = "configured";
+        }
+        decode() {
+          // handled via test output emission
+        }
+      }
+
+      const workerSelf: {
+        onmessage: ((ev: { data: Record<string, unknown> }) => void) | null;
+        postMessage: (msg: Record<string, unknown>) => void;
+        requestAnimationFrame: (cb: () => void) => number;
+        cancelAnimationFrame: ReturnType<typeof vi.fn>;
+      } = {
+        onmessage: null,
+        postMessage: (msg) => outbound.push(msg),
+        requestAnimationFrame: (cb) => {
+          rafQueue.push(cb);
+          return rafQueue.length;
+        },
+        cancelAnimationFrame: vi.fn(),
+      };
+
+      const runWorker = new Function(
+        "self",
+        "VideoDecoder",
+        "EncodedVideoChunk",
+        "performance",
+        "setInterval",
+        "clearInterval",
+        WEBCODECS_WORKER_SOURCE,
+      );
+      runWorker(
+        workerSelf,
+        FakeDecoder,
+        FakeChunk,
+        fakePerformance,
+        fakeSetInterval,
+        fakeClearInterval,
+      );
+
+      const offscreen = {
+        width: 0,
+        height: 0,
+        getContext: vi.fn((type: string) => (type === "2d" ? { drawImage: vi.fn() } : null)),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      };
+
+      workerSelf.onmessage!({
+        data: {
+          type: "init",
+          canvas: offscreen,
+          cssWidth: 1280,
+          cssHeight: 720,
+          dpr: 2,
+          isMobileViewport: false,
+          zoomScale: 1,
+          sharpness: null,
+        },
+      });
+      expect(fakeSetInterval).toHaveBeenCalledTimes(1);
+      expect(intervals[0]!.ms).toBe(250);
+      expect(intervals[0]!.cleared).toBe(false);
+
+      // Feed and render an IDR frame -> active metrics ticks emit normally
+      const idrData = concatBytes(SC4, SAMPLE_SPS_HIGH, SC4, SAMPLE_PPS, SC4, SAMPLE_IDR);
+      workerSelf.onmessage!({
+        data: {
+          type: "frame",
+          codec: "h264",
+          isKeyFrame: true,
+          isAnnexB: true,
+          width: 1920,
+          height: 1080,
+          frameId: 1,
+          timestampUs: 16_667,
+          buffer: idrData.buffer,
+        },
+      });
+      createdDecoders[0]!.output({
+        displayWidth: 1920,
+        displayHeight: 1080,
+        timestamp: 16_667,
+        close: vi.fn(),
+      });
+      rafQueue.shift()!();
+
+      // Active ticks (< 2000ms since last frame activity) emit normal live metrics
+      tickIntervals(250);
+      const metricsMsgsAfterActive = outbound.filter((m) => m.type === "metrics");
+      expect(metricsMsgsAfterActive).toHaveLength(1);
+      expect((metricsMsgsAfterActive[0]!.metrics as { renderFps: number }).renderFps).toBe(1);
+      expect(intervals[0]!.cleared).toBe(false);
+
+      // Reach 2000ms of screen idle -> emits exactly one settled { renderFps: 0, queueSize: 0 } and clears interval!
+      tickIntervals(1750);
+      const metricsAtIdle = outbound.filter((m) => m.type === "metrics");
+      expect(metricsAtIdle).toHaveLength(2);
+      expect(metricsAtIdle[1]!.metrics).toMatchObject({ renderFps: 0, queueSize: 0 });
+      expect(intervals[0]!.cleared).toBe(true);
+      expect(fakeClearInterval).toHaveBeenCalledWith(intervals[0]!.id);
+
+      // Stay idle for 10 more seconds -> 0 active intervals, 0 extra wakeups, 0 extra metrics messages!
+      for (let i = 0; i < 40; i++) {
+        tickIntervals(250);
+      }
+      expect(outbound.filter((m) => m.type === "metrics")).toHaveLength(2);
+
+      // New frame arrives -> immediately resumes 250ms metrics interval and emits live metrics again!
+      const idrData2 = concatBytes(SC4, SAMPLE_SPS_HIGH, SC4, SAMPLE_PPS, SC4, SAMPLE_IDR);
+      workerSelf.onmessage!({
+        data: {
+          type: "frame",
+          codec: "h264",
+          isKeyFrame: true,
+          isAnnexB: true,
+          width: 1920,
+          height: 1080,
+          frameId: 2,
+          timestampUs: 33_334,
+          buffer: idrData2.buffer,
+        },
+      });
+      expect(fakeSetInterval).toHaveBeenCalledTimes(2);
+      expect(intervals[1]!.ms).toBe(250);
+      expect(intervals[1]!.cleared).toBe(false);
+
+      createdDecoders[0]!.output({
+        displayWidth: 1920,
+        displayHeight: 1080,
+        timestamp: 33_334,
+        close: vi.fn(),
+      });
+      rafQueue.shift()!();
+
+      tickIntervals(250);
+      const metricsAfterResume = outbound.filter((m) => m.type === "metrics");
+      expect(metricsAfterResume).toHaveLength(3);
+      expect((metricsAfterResume[2]!.metrics as { renderFps: number }).renderFps).toBe(1);
+
+      workerSelf.onmessage!({ data: { type: "dispose" } });
+      expect(intervals[1]!.cleared).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

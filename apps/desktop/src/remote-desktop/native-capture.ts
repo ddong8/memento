@@ -46,6 +46,7 @@ export interface NativeCaptureProbeResult {
   encoder?: string;
   ffmpegEncoder?: "h264_nvenc" | "h264_vaapi" | "libx264";
   ffmpegHevcEncoder?: "hevc_nvenc" | "hevc_vaapi";
+  vaapiDevice?: string;
   reason?: string;
 }
 
@@ -63,6 +64,8 @@ export interface NativeCaptureStartOptions {
   y?: number;
   width: number;
   height: number;
+  sourceWidth?: number;
+  sourceHeight?: number;
   fps: number;
   bitrateKbps: number;
   codec: RemoteDesktopNativeVideoCodec;
@@ -79,6 +82,8 @@ export interface NativeCaptureReconfigureOptions {
   y?: number;
   width?: number;
   height?: number;
+  sourceWidth?: number;
+  sourceHeight?: number;
   fps?: number;
   bitrateKbps?: number;
   codec?: RemoteDesktopNativeVideoCodec;
@@ -649,6 +654,8 @@ export class NativeCaptureController {
     y: number;
     width: number;
     height: number;
+    sourceWidth?: number;
+    sourceHeight?: number;
     fps: number;
     bitrateKbps: number;
     codec: RemoteDesktopNativeVideoCodec;
@@ -665,6 +672,9 @@ export class NativeCaptureController {
   private stderrLineBuf = "";
   private linuxFrameCounter = 0;
   private linuxStartTimeNs = 0n;
+  private lastLinuxKeyframeAtMs = 0;
+  private lastLinuxRestartAtMs = 0;
+  private activeLinuxBitrateKbps = 0;
 
   constructor(deps: NativeCaptureControllerDeps = {}) {
     this.platform = deps.platform ?? process.platform;
@@ -957,18 +967,29 @@ export class NativeCaptureController {
           });
           return;
         }
-        if (/\bh264_vaapi\b/.test(stdout) && hasDevice("/dev/dri/renderD128")) {
-          const hasHevcVaapi = /\bhevc_vaapi\b/.test(stdout);
-          finish({
-            available: true,
-            backend: "linux-ffmpeg",
-            binaryPath: "ffmpeg",
-            codecs: hasHevcVaapi ? ["hevc", "h264"] : ["h264"],
-            encoder: hasHevcVaapi ? "VAAPI HEVC/H.264 (FFmpeg)" : "VAAPI H.264 (FFmpeg)",
-            ffmpegEncoder: "h264_vaapi",
-            ...(hasHevcVaapi ? { ffmpegHevcEncoder: "hevc_vaapi" } : {}),
-          });
-          return;
+        if (/\bh264_vaapi\b/.test(stdout)) {
+          let vaapiDevice: string | undefined;
+          for (let idx = 128; idx <= 135; idx++) {
+            const candidate = `/dev/dri/renderD${idx}`;
+            if (hasDevice(candidate)) {
+              vaapiDevice = candidate;
+              break;
+            }
+          }
+          if (vaapiDevice) {
+            const hasHevcVaapi = /\bhevc_vaapi\b/.test(stdout);
+            finish({
+              available: true,
+              backend: "linux-ffmpeg",
+              binaryPath: "ffmpeg",
+              codecs: hasHevcVaapi ? ["hevc", "h264"] : ["h264"],
+              encoder: hasHevcVaapi ? "VAAPI HEVC/H.264 (FFmpeg)" : "VAAPI H.264 (FFmpeg)",
+              ffmpegEncoder: "h264_vaapi",
+              vaapiDevice,
+              ...(hasHevcVaapi ? { ffmpegHevcEncoder: "hevc_vaapi" } : {}),
+            });
+            return;
+          }
         }
         if (/\blibx264\b/.test(stdout)) {
           finish({
@@ -1023,6 +1044,8 @@ export class NativeCaptureController {
       y: Math.round(opts.y ?? 0),
       width,
       height,
+      ...(opts.sourceWidth !== undefined ? { sourceWidth: toEvenDimension(opts.sourceWidth, width) } : {}),
+      ...(opts.sourceHeight !== undefined ? { sourceHeight: toEvenDimension(opts.sourceHeight, height) } : {}),
       fps,
       bitrateKbps,
       codec,
@@ -1228,32 +1251,53 @@ export class NativeCaptureController {
     const activeCodec: RemoteDesktopNativeVideoCodec = useHevc ? "hevc" : "h264";
     const encoderKind = useHevc ? probe.ffmpegHevcEncoder! : (probe.ffmpegEncoder ?? "libx264");
     const inputTarget = `${displayEnv}+${Math.max(0, cfg.x)},${Math.max(0, cfg.y)}`;
-    const gop = Math.max(60, cfg.fps * 15);
+    const captureW = cfg.sourceWidth !== undefined ? toEvenDimension(cfg.sourceWidth, cfg.width) : cfg.width;
+    const captureH = cfg.sourceHeight !== undefined ? toEvenDimension(cfg.sourceHeight, cfg.height) : cfg.height;
+    const needsScale = captureW !== cfg.width || captureH !== cfg.height;
+    const gop = Math.max(30, cfg.fps * 2);
     const maxrateKbps = Math.round(cfg.bitrateKbps * 1.8);
     const bufKbps = Math.max(600, cfg.bitrateKbps);
+    this.activeLinuxBitrateKbps = cfg.bitrateKbps;
 
     const args: string[] = [
       "-hide_banner",
       "-loglevel",
       "error",
+      "-fflags",
+      "nobuffer",
+      "-flags",
+      "low_delay",
+      "-probesize",
+      "32",
+      "-analyzeduration",
+      "0",
       "-f",
       "x11grab",
       "-framerate",
       String(cfg.fps),
       "-video_size",
-      `${cfg.width}x${cfg.height}`,
+      `${captureW}x${captureH}`,
+      "-draw_mouse",
+      cfg.hideCursor ? "0" : "1",
       "-i",
       inputTarget,
     ];
 
     if (encoderKind === "hevc_nvenc" || encoderKind === "h264_nvenc") {
       args.push(
+        ...(needsScale ? ["-vf", `scale=${cfg.width}:${cfg.height}:flags=lanczos`] : []),
         "-c:v",
         encoderKind,
         "-preset",
-        "p4",
+        "p3",
         "-tune",
         "ull",
+        "-zerolatency",
+        "1",
+        "-rc-lookahead",
+        "0",
+        "-repeat-headers",
+        "1",
         ...(encoderKind === "h264_nvenc" ? ["-profile:v", "high"] : ["-profile:v", "main"]),
         "-rc",
         "vbr",
@@ -1275,13 +1319,20 @@ export class NativeCaptureController {
         "bt709",
       );
     } else if (encoderKind === "hevc_vaapi" || encoderKind === "h264_vaapi") {
+      const vaapiFilter = needsScale
+        ? `format=nv12,hwupload,scale_vaapi=w=${cfg.width}:h=${cfg.height}`
+        : "format=nv12,hwupload";
       args.push(
         "-vaapi_device",
-        "/dev/dri/renderD128",
+        probe.vaapiDevice || "/dev/dri/renderD128",
         "-vf",
-        "format=nv12,hwupload",
+        vaapiFilter,
         "-c:v",
         encoderKind,
+        "-async_depth",
+        "1",
+        "-compression_level",
+        "1",
         "-rc_mode",
         "VBR",
         "-b:v",
@@ -1297,6 +1348,7 @@ export class NativeCaptureController {
       );
     } else {
       args.push(
+        ...(needsScale ? ["-vf", `scale=${cfg.width}:${cfg.height}:flags=fast_bilinear`] : []),
         "-c:v",
         "libx264",
         "-preset",
@@ -1325,7 +1377,7 @@ export class NativeCaptureController {
         "bt709",
       );
     }
-    args.push("-f", activeCodec === "hevc" ? "hevc" : "h264", "pipe:1");
+    args.push("-flush_packets", "1", "-f", activeCodec === "hevc" ? "hevc" : "h264", "pipe:1");
 
     return new Promise<NativeCaptureReadyInfo>((resolve, reject) => {
       let settled = false;
@@ -1385,6 +1437,9 @@ export class NativeCaptureController {
           markReady();
         }
         for (const au of frames) {
+          if (au.isKeyFrame) {
+            this.lastLinuxKeyframeAtMs = Date.now();
+          }
           const elapsedUs = Number((process.hrtime.bigint() - this.linuxStartTimeNs) / 1000n) >>> 0;
           this.linuxFrameCounter = (this.linuxFrameCounter + 1) >>> 0;
           opts.onFrame({
@@ -1431,20 +1486,70 @@ export class NativeCaptureController {
     });
   }
 
+  private buildLinuxRestartOpts(): NativeCaptureStartOptions | null {
+    if (!this.activeOpts || !this.currentConfig) return null;
+    return {
+      ...this.activeOpts,
+      displayId: this.currentConfig.displayId,
+      x: this.currentConfig.x,
+      y: this.currentConfig.y,
+      width: this.currentConfig.width,
+      height: this.currentConfig.height,
+      ...(this.currentConfig.sourceWidth !== undefined ? { sourceWidth: this.currentConfig.sourceWidth } : {}),
+      ...(this.currentConfig.sourceHeight !== undefined ? { sourceHeight: this.currentConfig.sourceHeight } : {}),
+      fps: this.currentConfig.fps,
+      bitrateKbps: this.currentConfig.bitrateKbps,
+      codec: this.currentConfig.codec,
+      hideCursor: this.currentConfig.hideCursor,
+    };
+  }
+
   /** Sends a dynamic bitrate update command to the running native encoder. */
   setBitrate(kbps: number): void {
     const clamped = clampBitrateKbps(kbps);
     if (this.currentConfig) {
       this.currentConfig.bitrateKbps = clamped;
     }
-    if (this.activeBackend !== "sidecar") return;
-    this.writeStdinCommand({ cmd: "bitrate", kbps: clamped });
+    if (this.activeBackend === "sidecar") {
+      this.writeStdinCommand({ cmd: "bitrate", kbps: clamped });
+      return;
+    }
+    if (
+      this.activeBackend === "linux-ffmpeg" &&
+      this.activeOpts &&
+      this.currentConfig &&
+      this.activeLinuxBitrateKbps > 0
+    ) {
+      const relativeChange = Math.abs(clamped - this.activeLinuxBitrateKbps) / this.activeLinuxBitrateKbps;
+      const now = Date.now();
+      if (relativeChange >= 0.3 && now - this.lastLinuxRestartAtMs >= 4000) {
+        const nextOpts = this.buildLinuxRestartOpts();
+        if (!nextOpts) return;
+        this.lastLinuxRestartAtMs = now;
+        void this.start(nextOpts).catch(() => {
+          /* start() already triggers onError on failure */
+        });
+      }
+    }
   }
 
   /** Requests an immediate IDR keyframe from the running native encoder. */
   requestKeyframe(): void {
-    if (this.activeBackend !== "sidecar") return;
-    this.writeStdinCommand({ cmd: "keyframe" });
+    if (this.activeBackend === "sidecar") {
+      this.writeStdinCommand({ cmd: "keyframe" });
+      return;
+    }
+    if (this.activeBackend === "linux-ffmpeg" && this.activeOpts && this.currentConfig) {
+      const now = Date.now();
+      if (now - this.lastLinuxKeyframeAtMs >= 1500 && now - this.lastLinuxRestartAtMs >= 3000) {
+        const nextOpts = this.buildLinuxRestartOpts();
+        if (!nextOpts) return;
+        this.lastLinuxRestartAtMs = now;
+        void this.start(nextOpts).catch(() => {
+          /* start() already triggers onError on failure */
+        });
+      }
+    }
   }
 
   /** Dynamically updates capture display, resolution, fps, bitrate, or codec. */
@@ -1471,6 +1576,12 @@ export class NativeCaptureController {
       this.currentConfig.height = toEvenDimension(opts.height, this.currentConfig.height);
       payload.height = this.currentConfig.height;
     }
+    if (opts.sourceWidth !== undefined) {
+      this.currentConfig.sourceWidth = toEvenDimension(opts.sourceWidth, this.currentConfig.width);
+    }
+    if (opts.sourceHeight !== undefined) {
+      this.currentConfig.sourceHeight = toEvenDimension(opts.sourceHeight, this.currentConfig.height);
+    }
     if (opts.fps !== undefined) {
       this.currentConfig.fps = clampFps(opts.fps);
       payload.fps = this.currentConfig.fps;
@@ -1485,7 +1596,7 @@ export class NativeCaptureController {
     }
     if (opts.hideCursor !== undefined) {
       this.currentConfig.hideCursor = Boolean(opts.hideCursor);
-      if (this.platform === "win32" || this.platform === "darwin") {
+      if (this.platform === "win32" || this.platform === "darwin" || this.platform === "linux") {
         payload.hideCursor = this.currentConfig.hideCursor;
       }
     }
@@ -1493,17 +1604,9 @@ export class NativeCaptureController {
     if (this.activeBackend === "sidecar") {
       this.writeStdinCommand(payload);
     } else if (this.activeBackend === "linux-ffmpeg" && this.activeOpts && this.cachedProbe) {
-      const nextOpts: NativeCaptureStartOptions = {
-        ...this.activeOpts,
-        displayId: this.currentConfig.displayId,
-        x: this.currentConfig.x,
-        y: this.currentConfig.y,
-        width: this.currentConfig.width,
-        height: this.currentConfig.height,
-        fps: this.currentConfig.fps,
-        bitrateKbps: this.currentConfig.bitrateKbps,
-        codec: this.currentConfig.codec,
-      };
+      const nextOpts = this.buildLinuxRestartOpts();
+      if (!nextOpts) return;
+      this.lastLinuxRestartAtMs = Date.now();
       void this.start(nextOpts).catch(() => {
         /* start() already triggers onError on failure */
       });

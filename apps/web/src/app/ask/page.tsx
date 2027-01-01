@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 import { clearRunningTurnSnapshot } from "@/lib/ask/run-snapshot";
@@ -16,13 +16,14 @@ import {
   useMediaInspectorActions,
 } from "@/components/viewers/MediaInspectorContext";
 import { OfflineCapsule } from "@/components/ask/StatusCapsules";
-import { ActiveStreamingTurnStore, findWaitingQuestionInTurns } from "@/lib/ask/streaming-turn-store";
-import { ActiveWaitingQuestionBanner, BackgroundTasksBanner } from "@/components/ask/AskInputBanners";
+import {
+  ActiveStreamingTurnStore,
+  findWaitingQuestionInTurns,
+  type ActiveWaitingQuestion,
+} from "@/lib/ask/streaming-turn-store";
 import { AskConfigSummaryBar } from "@/components/ask/AskConfigSummaryBar";
-import { AskFooterBanners } from "@/components/ask/AskFooterBanners";
 import { AskMainHeaderAndList, preloadAskMessageList } from "@/components/ask/AskMainHeaderAndList";
 import { AskComposerDock } from "@/components/ask/AskComposerDock";
-import { AskPageOverlaysSection } from "@/components/ask/AskPageOverlaysSection";
 import { AskPageSkeleton } from "@/components/ask/AskPageSkeleton";
 import { AskDragDropSurface, AskModeSelectorBar } from "@/components/ask/AskFooterParts";
 import { hydrateCachedConversationForLoad } from "@/components/ask/useAskConversationActions";
@@ -117,6 +118,63 @@ const SessionResumeBanner = dynamic(
   () => import("@/components/ask/SessionResumeBanner").then((m) => m.SessionResumeBanner),
   { ssr: false },
 );
+
+const BackgroundTasksBanner = dynamic(
+  () => import("@/components/ask/AskInputBanners").then((m) => m.BackgroundTasksBanner),
+  { ssr: false },
+);
+
+const ActiveWaitingQuestionBanner = dynamic(
+  () => import("@/components/ask/AskInputBanners").then((m) => m.ActiveWaitingQuestionBanner),
+  { ssr: false },
+);
+
+const AskFooterBanners = dynamic(
+  () => import("@/components/ask/AskFooterBanners").then((m) => m.AskFooterBanners),
+  { ssr: false },
+);
+
+const AskPageOverlaysSection = dynamic(
+  () => import("@/components/ask/AskPageOverlaysSection").then((m) => m.AskPageOverlaysSection),
+  { ssr: false },
+);
+
+const getServerWaitingQuestion = (): ActiveWaitingQuestion | null => null;
+
+/**
+ * Subscribes directly to the isolated ActiveStreamingTurnStore so live `kind: "question"` events
+ * trigger mounting the dynamic ActiveWaitingQuestionBanner chunk without re-rendering AskPageContent
+ * or downloading AskInputBanners during idle cold starts.
+ */
+const ConditionalWaitingQuestionBanner = memo(function ConditionalWaitingQuestionBanner({
+  store,
+  staticWaitingQuestion,
+  isZh,
+  bottomRef,
+}: {
+  store: ActiveStreamingTurnStore;
+  staticWaitingQuestion: ActiveWaitingQuestion | null;
+  isZh: boolean;
+  bottomRef: RefObject<HTMLDivElement | null>;
+}) {
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => store.subscribe(() => onStoreChange()),
+    [store],
+  );
+  const getSnapshot = useCallback(() => store.getWaitingQuestion(), [store]);
+  const liveWaitingQuestion = useSyncExternalStore(subscribe, getSnapshot, getServerWaitingQuestion);
+  const activeWaitingQuestion = liveWaitingQuestion ?? staticWaitingQuestion;
+
+  if (!activeWaitingQuestion) return null;
+  return (
+    <ActiveWaitingQuestionBanner
+      store={store}
+      staticWaitingQuestion={staticWaitingQuestion}
+      isZh={isZh}
+      bottomRef={bottomRef}
+    />
+  );
+});
 
 const AskEnvironmentToolbelt = dynamic(
   () => import("@/components/ask/AskEnvironmentToolbelt").then((m) => m.AskEnvironmentToolbelt),
@@ -1120,6 +1178,20 @@ function AskPageContent() {
     ],
   );
 
+  const hasFooterBanners =
+    waitingFollowUps.length > 0 ||
+    attachments.attachedImages.length > 0 ||
+    attachments.attachedFiles.length > 0 ||
+    (executionMode === "ai" && (turns.length > 0 || Boolean(aiComp.aiContext?.has_checkpoint)));
+
+  const hasOpenAskOverlay =
+    turnSel.shareModalOpen ||
+    selection.shortcutsOpen ||
+    workbench.gitDiffOpen ||
+    workbench.handoffOpen ||
+    selection.historyOpen ||
+    selection.sourcesOpen;
+
   return (
     <div
       data-ask-streaming={streaming ? "1" : undefined}
@@ -1176,34 +1248,38 @@ function AskPageContent() {
           }}
         >
           <div className="ask-content-column min-w-0 box-border">
-            <BackgroundTasksBanner streaming={streaming} backgroundTasks={backgroundTasks} isZh={isZh} />
+            {streaming && backgroundTasks.length > 0 && (
+              <BackgroundTasksBanner streaming={streaming} backgroundTasks={backgroundTasks} isZh={isZh} />
+            )}
             <AskDragDropSurface
               isDraggingOver={attachments.isDraggingOver}
               setIsDraggingOver={attachments.setIsDraggingOver}
               onDropFiles={(files) => void attachments.addFiles(files)}
               isZh={isZh}
             >
-              <AskFooterBanners
-                streaming={streaming}
-                waitingFollowUps={waitingFollowUps}
-                onRemoveFollowUp={fq.removeWaitingFollowUp}
-                attachedImages={attachments.attachedImages}
-                attachedFiles={attachments.attachedFiles}
-                onRemoveImage={attachments.removeAttachedImage}
-                onRemoveFile={attachments.removeAttachedFile}
-                onRetryFile={attachments.retryAttachedFile}
-                executionMode={executionMode}
-                aiContext={aiComp.aiContext}
-                turnCount={turns.length}
-                activeConversationId={activeConversationId}
-                isCompactingAi={aiComp.isCompactingAi}
-                aiCompactSavedText={aiComp.aiCompactSavedText}
-                onCompactAiNow={aiComp.handleCompactAiNow}
-                onResetAiCheckpoint={aiComp.handleResetAiCheckpoint}
-                isZh={isZh}
-              />
+              {hasFooterBanners && (
+                <AskFooterBanners
+                  streaming={streaming}
+                  waitingFollowUps={waitingFollowUps}
+                  onRemoveFollowUp={fq.removeWaitingFollowUp}
+                  attachedImages={attachments.attachedImages}
+                  attachedFiles={attachments.attachedFiles}
+                  onRemoveImage={attachments.removeAttachedImage}
+                  onRemoveFile={attachments.removeAttachedFile}
+                  onRetryFile={attachments.retryAttachedFile}
+                  executionMode={executionMode}
+                  aiContext={aiComp.aiContext}
+                  turnCount={turns.length}
+                  activeConversationId={activeConversationId}
+                  isCompactingAi={aiComp.isCompactingAi}
+                  aiCompactSavedText={aiComp.aiCompactSavedText}
+                  onCompactAiNow={aiComp.handleCompactAiNow}
+                  onResetAiCheckpoint={aiComp.handleResetAiCheckpoint}
+                  isZh={isZh}
+                />
+              )}
 
-              <ActiveWaitingQuestionBanner
+              <ConditionalWaitingQuestionBanner
                 store={streamingTurnStore}
                 staticWaitingQuestion={staticWaitingQuestion}
                 isZh={isZh}
@@ -1340,23 +1416,25 @@ function AskPageContent() {
         />
       )}
 
-      <AskPageOverlaysSection
-        selection={selection}
-        turnSel={turnSel}
-        workbench={workbench}
-        convActions={convActions}
-        turns={turns}
-        setTurns={setTurns}
-        onOpenFromHistory={openFromHistory}
-        onStartNewChat={startNewChat}
-        onDeleteConversation={deleteConversation}
-        onTogglePinConversation={togglePinConversation}
-        onRefreshConversations={refreshHistoryConversations}
-        loadConversation={loadConversation}
-        loadConversations={loadConversations}
-        isZh={isZh}
-        t={t}
-      />
+      {hasOpenAskOverlay && (
+        <AskPageOverlaysSection
+          selection={selection}
+          turnSel={turnSel}
+          workbench={workbench}
+          convActions={convActions}
+          turns={turns}
+          setTurns={setTurns}
+          onOpenFromHistory={openFromHistory}
+          onStartNewChat={startNewChat}
+          onDeleteConversation={deleteConversation}
+          onTogglePinConversation={togglePinConversation}
+          onRefreshConversations={refreshHistoryConversations}
+          loadConversation={loadConversation}
+          loadConversations={loadConversations}
+          isZh={isZh}
+          t={t}
+        />
+      )}
 
       <ConditionalMediaInspectorPanel />
     </div>

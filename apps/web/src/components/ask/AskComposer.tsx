@@ -19,7 +19,7 @@ import type { ExecutionMode, Turn } from "@/lib/ask/turns";
 import { isDeviceOnline } from "@/lib/ask/devices";
 import { Icon } from "@/components/aurora/Icon";
 import { triggerHaptic } from "@/lib/haptics";
-import { SuggestedDevicePill } from "@/components/ask/AskInputBanners";
+import { SuggestedDevicePill } from "@/components/ask/SuggestedDevicePill";
 
 export interface AskComposerHandle {
   getValue: () => string;

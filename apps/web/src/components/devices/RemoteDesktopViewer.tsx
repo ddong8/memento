@@ -108,6 +108,7 @@ export interface RemoteDesktopClientLike {
   switchDisplay: (displayId: string) => boolean;
   setQuality: (quality: RemoteDesktopQuality) => boolean;
   setBackgroundThrottle?: (throttled: boolean) => boolean;
+  setCustomFps?: (fps: number | null) => boolean;
   setCodecPreference?: (pref: RemoteDesktopCodecPreference) => Promise<boolean> | boolean;
   setAudio: (enabled: boolean) => boolean;
   setViewOnly: (viewOnly: boolean) => void;
@@ -220,6 +221,7 @@ interface ViewerCopy {
   perfHudBitrate: string;
   perfHudRouteRtt: string;
   perfHudEncodeLatency: string;
+  perfHudDecodeLatency: string;
   perfHudStatus: string;
   perfHudStatusHealthy: string;
   displayLabel: string;
@@ -420,6 +422,7 @@ const ZH_COPY: ViewerCopy = {
   perfHudBitrate: "实时码率",
   perfHudRouteRtt: "通道与延迟",
   perfHudEncodeLatency: "主机编码耗时",
+  perfHudDecodeLatency: "解码耗时",
   perfHudStatus: "链路状态",
   perfHudStatusHealthy: "正常",
   displayLabel: "显示器",
@@ -620,6 +623,7 @@ const EN_COPY: ViewerCopy = {
   perfHudBitrate: "Bitrate",
   perfHudRouteRtt: "Route / RTT",
   perfHudEncodeLatency: "Host Encode",
+  perfHudDecodeLatency: "Client Decode",
   perfHudStatus: "Link Status",
   perfHudStatusHealthy: "Healthy",
   displayLabel: "Display",
@@ -1195,6 +1199,12 @@ export function RemoteDesktopViewer({
     moved: boolean;
   } | null>(null);
   const prevBackgroundModeRef = useRef<boolean>(backgroundMode);
+  const preBackgroundCustomFpsRef = useRef<number | null | undefined>(undefined);
+  const customMaxFpsRef = useRef<number | null>(null);
+  const lastInteractionAtRef = useRef<number>(0);
+  const lastNativeAckSentAtRef = useRef<number>(0);
+  const [nativePipelineEngine, setNativePipelineEngine] = useState<"worker" | "main" | null>(null);
+  const [nativeDecodeMs, setNativeDecodeMs] = useState<number | null>(null);
   const [viewOnly, setViewOnly] = useState<boolean>(initialViewOnly);
   const [fitMode, setFitMode] = useState<"contain" | "actual">(() => readStoredFitMode());
   const [audioEnabled, setAudioEnabled] = useState<boolean>(() => readStoredAudioEnabled());
@@ -1224,6 +1234,7 @@ export function RemoteDesktopViewer({
   const [touchBarEnabled, setTouchBarEnabled] = useState<boolean>(() =>
     initialTouchMode !== undefined ? initialTouchMode : detectTouchDevice(),
   );
+  const touchBarEnabledRef = useRef<boolean>(touchBarEnabled);
   const [touchBarCollapsed, setTouchBarCollapsed] = useState(false);
   const [touchInputMode, setTouchInputMode] = useState<TouchInputMode>(() => readStoredTouchInputMode());
   const [touchScrollLock, setTouchScrollLock] = useState<boolean>(() => readStoredTouchScrollLock());
@@ -1715,10 +1726,13 @@ export function RemoteDesktopViewer({
       clearInterval(nativeAckTimerRef.current);
       nativeAckTimerRef.current = null;
     }
+    lastNativeAckSentAtRef.current = 0;
     if (webCodecsPipelineRef.current) {
       webCodecsPipelineRef.current.dispose();
       webCodecsPipelineRef.current = null;
     }
+    setNativePipelineEngine(null);
+    setNativeDecodeMs(null);
     const canvas = nativeCanvasRef.current;
     if (remountTransferredCanvas && canvas && transferredCanvasesRef.current?.has(canvas)) {
       setNativeCanvasKey((k) => k + 1);
@@ -1753,9 +1767,11 @@ export function RemoteDesktopViewer({
       },
     };
     let pipeline: NativeVideoPipelineLike;
+    let engineMode: "worker" | "main" = "main";
     if (canUseWebCodecsWorker()) {
       try {
         pipeline = new WebCodecsWorkerPipeline(pipelineOptions);
+        engineMode = "worker";
         if (!transferredCanvasesRef.current) {
           transferredCanvasesRef.current = new WeakSet();
         }
@@ -1766,17 +1782,37 @@ export function RemoteDesktopViewer({
     } else {
       pipeline = new WebCodecsVideoPipeline(pipelineOptions);
     }
+    setNativePipelineEngine(engineMode);
     const initialCssW = canvas.clientWidth;
     const initialCssH = canvas.clientHeight;
     if (initialCssW > 0 && initialCssH > 0) {
       pipeline.setViewportSize(initialCssW, initialCssH);
     }
     webCodecsPipelineRef.current = pipeline;
+    if (lastInteractionAtRef.current === 0) {
+      lastInteractionAtRef.current = Date.now();
+    }
+    lastNativeAckSentAtRef.current = 0;
     nativeAckTimerRef.current = setInterval(() => {
       const activePipeline = webCodecsPipelineRef.current;
       const activeClient = clientRef.current;
       if (!activePipeline || !activeClient || !nativeVideoActiveRef.current) return;
       const metrics = activePipeline.getMetrics();
+      const now = Date.now();
+      const mobileIdle =
+        touchBarEnabledRef.current &&
+        now - lastInteractionAtRef.current >= 5000 &&
+        metrics.renderFps <= 2 &&
+        metrics.queueSize === 0;
+      if (mobileIdle && lastNativeAckSentAtRef.current > 0 && now - lastNativeAckSentAtRef.current < 2000) {
+        return;
+      }
+      lastNativeAckSentAtRef.current = now;
+      const roundedDecodeMs =
+        Number.isFinite(metrics.decodeMs) && (metrics.decodeMs > 0 || metrics.lastFrameId > 0)
+          ? Math.round(metrics.decodeMs * 10) / 10
+          : null;
+      setNativeDecodeMs((prev) => (prev === roundedDecodeMs ? prev : roundedDecodeMs));
       activeClient.sendNativeVideoAck?.({
         frameId: metrics.lastFrameId,
         renderFps: metrics.renderFps,
@@ -2308,20 +2344,56 @@ export function RemoteDesktopViewer({
     return () => clearTimeout(timer);
   }, [activePopover, connectionState, toolbarCollapsed, toolbarHovered]);
 
+  useEffect(() => {
+    touchBarEnabledRef.current = touchBarEnabled;
+  }, [touchBarEnabled]);
+
+  useEffect(() => {
+    if (lastInteractionAtRef.current === 0) {
+      lastInteractionAtRef.current = Date.now();
+    }
+  }, []);
+
   // Sync background PiP low-power throttling & release held keys cleanly on mode transitions
   useEffect(() => {
     const wasBg = prevBackgroundModeRef.current;
     prevBackgroundModeRef.current = backgroundMode;
+    const isLive = connectionState === "connected" || connectionState === "reconnecting";
+
     if (backgroundMode && !wasBg) {
       clientRef.current?.releaseAllKeys();
-      if (connectionState === "connected" || connectionState === "reconnecting") {
+    }
+
+    if (backgroundMode && isLive) {
+      if (preBackgroundCustomFpsRef.current === undefined) {
+        preBackgroundCustomFpsRef.current = customMaxFpsRef.current;
         clientRef.current?.setBackgroundThrottle?.(true);
+        clientRef.current?.setCustomFps?.(10);
       }
-    } else if (!backgroundMode && wasBg) {
-      if (connectionState === "connected" || connectionState === "reconnecting") {
+      return;
+    }
+
+    if (!backgroundMode) {
+      if (preBackgroundCustomFpsRef.current !== undefined) {
+        const restoreFps = preBackgroundCustomFpsRef.current;
+        preBackgroundCustomFpsRef.current = undefined;
+        if (isLive) {
+          clientRef.current?.setBackgroundThrottle?.(false);
+        }
+        clientRef.current?.setCustomFps?.(restoreFps ?? null);
+      } else if (wasBg && isLive) {
         clientRef.current?.setBackgroundThrottle?.(false);
       }
-      syncVideoMetrics();
+      if (wasBg) {
+        syncVideoMetrics();
+      }
+      return;
+    }
+
+    if (!isLive && preBackgroundCustomFpsRef.current !== undefined) {
+      const restoreFps = preBackgroundCustomFpsRef.current;
+      preBackgroundCustomFpsRef.current = undefined;
+      clientRef.current?.setCustomFps?.(restoreFps ?? null);
     }
   }, [backgroundMode, connectionState, syncVideoMetrics]);
 
@@ -2624,6 +2696,7 @@ export function RemoteDesktopViewer({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!isRemoteKeyTarget()) return;
+      lastInteractionAtRef.current = Date.now();
       // Non-conflicting desktop local hotkeys (Ctrl+Alt+Shift + B/A/D/P) for hands-on-keyboard control
       if (e.ctrlKey && e.altKey && e.shiftKey && !e.metaKey && !e.repeat) {
         if (e.code === "KeyB" && onMinimizeToBackground) {
@@ -2732,6 +2805,7 @@ export function RemoteDesktopViewer({
 
     const handleKeyUp = (e: KeyboardEvent) => {
       if (!isRemoteKeyTarget()) return;
+      lastInteractionAtRef.current = Date.now();
       const client = clientRef.current;
       if (!client) return;
       if (shouldInterceptRemoteKey(e)) {
@@ -2934,6 +3008,7 @@ export function RemoteDesktopViewer({
   // Desktop mouse / pen pointer handlers
   const handleStagePointerDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
+      lastInteractionAtRef.current = Date.now();
       if (e.pointerType === "touch") return;
       setActivePopover(null);
       stageRef.current?.focus({ preventScroll: true });
@@ -2961,6 +3036,7 @@ export function RemoteDesktopViewer({
 
   const handleStagePointerMove = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
+      lastInteractionAtRef.current = Date.now();
       if (e.pointerType === "touch") return;
       if (viewOnly || connectionState !== "connected") return;
       const mapped = mapClientPoint(e.clientX, e.clientY);
@@ -2982,6 +3058,7 @@ export function RemoteDesktopViewer({
 
   const handleStagePointerUp = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
+      lastInteractionAtRef.current = Date.now();
       if (e.pointerType === "touch") return;
       if (viewOnly || connectionState !== "connected") return;
       try {
@@ -3034,6 +3111,7 @@ export function RemoteDesktopViewer({
 
   const handleStageTouchStart = useCallback(
     (e: ReactTouchEvent<HTMLDivElement>) => {
+      lastInteractionAtRef.current = Date.now();
       setActivePopover(null);
       stopScrollInertia();
       if (connectionState !== "connected") return;
@@ -3163,6 +3241,7 @@ export function RemoteDesktopViewer({
 
   const handleStageTouchMove = useCallback(
     (e: ReactTouchEvent<HTMLDivElement>) => {
+      lastInteractionAtRef.current = Date.now();
       if (connectionState !== "connected") return;
       const g = touchGestureRef.current;
       const media = getActiveMediaElement();
@@ -3426,6 +3505,7 @@ export function RemoteDesktopViewer({
 
   const handleStageTouchEnd = useCallback(
     (e: ReactTouchEvent<HTMLDivElement>) => {
+      lastInteractionAtRef.current = Date.now();
       clearLongPressTimer();
       const g = touchGestureRef.current;
       g.lastTouchEndAt = Date.now();
@@ -4440,6 +4520,12 @@ export function RemoteDesktopViewer({
     : effectiveEncoderLabel
       ? `${copy.webrtcBadge} · ${effectiveEncoderLabel}`
       : copy.webrtcBadge;
+  const nativeEngineModeLabel =
+    nativePipelineEngine === "worker"
+      ? "Worker GPU"
+      : nativePipelineEngine === "main"
+        ? "Main GPU"
+        : null;
 
   const liveStreamWidth = telemetry.width || videoMetrics.videoWidth || null;
   const liveStreamHeight = telemetry.height || videoMetrics.videoHeight || null;
@@ -5350,11 +5436,13 @@ export function RemoteDesktopViewer({
                 <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-1" style={{ color: "#A1A1AA" }}>
                   {copy.qualityMenuAria}
                 </div>
-                {liveStreamSummary && (
+                {(liveStreamSummary || nativeEngineModeLabel || nativeDecodeMs !== null) && (
                   <LiveStreamMetricsBanner
-                    summary={liveStreamSummary}
+                    summary={liveStreamSummary ?? engineBadgeText}
                     fps={telemetry.fps}
                     engineBadge={engineBadgeText}
+                    pipelineModeLabel={nativeEngineModeLabel}
+                    decodeMs={nativeDecodeMs}
                     isNative={isNativePipeline}
                     limitationLabel={qualityLimitationLabel}
                   />
@@ -5647,11 +5735,13 @@ export function RemoteDesktopViewer({
                 <div className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5" style={{ color: "#A1A1AA" }}>
                   {copy.qualityMenuAria}
                 </div>
-                {liveStreamSummary && (
+                {(liveStreamSummary || nativeEngineModeLabel || nativeDecodeMs !== null) && (
                   <LiveStreamMetricsBanner
-                    summary={liveStreamSummary}
+                    summary={liveStreamSummary ?? engineBadgeText}
                     fps={telemetry.fps}
                     engineBadge={engineBadgeText}
+                    pipelineModeLabel={nativeEngineModeLabel}
+                    decodeMs={nativeDecodeMs}
                     isNative={isNativePipeline}
                     limitationLabel={qualityLimitationLabel}
                   />
@@ -6437,8 +6527,9 @@ export function RemoteDesktopViewer({
           </div>
           <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px]">
             <span style={{ color: "#A1A1AA" }}>{copy.perfHudPipeline}</span>
-            <span className="text-right font-medium truncate">
+            <span data-testid="rd-perf-hud-pipeline" className="text-right font-medium truncate">
               {engineBadgeText}
+              {nativeEngineModeLabel ? ` · ${nativeEngineModeLabel}` : ""}
               {nativeVideoInfo?.encoder || telemetry.encoder
                 ? ` (${nativeVideoInfo?.encoder ?? telemetry.encoder})`
                 : ""}
@@ -6464,6 +6555,11 @@ export function RemoteDesktopViewer({
               {telemetry.encodeMs !== null && telemetry.encodeMs !== undefined
                 ? `${telemetry.encodeMs.toFixed(1)}ms`
                 : "--"}
+            </span>
+
+            <span style={{ color: "#A1A1AA" }}>{copy.perfHudDecodeLatency}</span>
+            <span data-testid="rd-perf-hud-decode-ms" className="text-right font-medium">
+              {nativeDecodeMs !== null ? `${nativeDecodeMs.toFixed(1)}ms` : "--"}
             </span>
 
             <span style={{ color: "#A1A1AA" }}>{copy.perfHudStatus}</span>
@@ -7278,12 +7374,16 @@ function LiveStreamMetricsBanner({
   summary,
   fps,
   engineBadge,
+  pipelineModeLabel,
+  decodeMs,
   isNative,
   limitationLabel,
 }: {
   summary: string;
   fps: number | null;
   engineBadge?: string;
+  pipelineModeLabel?: string | null;
+  decodeMs?: number | null;
   isNative?: boolean;
   limitationLabel?: string | null;
 }) {
@@ -7313,7 +7413,7 @@ function LiveStreamMetricsBanner({
           </span>
         )}
       </div>
-      {(engineBadge || limitationLabel) && (
+      {(engineBadge || pipelineModeLabel || (decodeMs !== null && decodeMs !== undefined) || limitationLabel) && (
         <div className="flex items-center gap-1.5 flex-wrap text-[10.5px]">
           {engineBadge && (
             <span
@@ -7334,6 +7434,32 @@ function LiveStreamMetricsBanner({
             >
               {isNative && <Icon name="zap" size={10} />}
               <span>{engineBadge}</span>
+            </span>
+          )}
+          {pipelineModeLabel && (
+            <span
+              data-testid="rd-pipeline-mode-badge"
+              className="inline-flex items-center rounded-full px-1.5 py-0.5 font-semibold"
+              style={{
+                backgroundColor: "rgba(10, 132, 255, 0.16)",
+                color: "#60A5FA",
+                border: "1px solid rgba(10, 132, 255, 0.30)",
+              }}
+            >
+              {pipelineModeLabel}
+            </span>
+          )}
+          {decodeMs !== null && decodeMs !== undefined && (
+            <span
+              data-testid="rd-decode-latency-badge"
+              className="inline-flex items-center rounded-full px-1.5 py-0.5 font-mono font-medium"
+              style={{
+                backgroundColor: "rgba(255, 255, 255, 0.08)",
+                color: "#D4D4D8",
+                border: "1px solid rgba(255, 255, 255, 0.12)",
+              }}
+            >
+              {decodeMs.toFixed(1)}ms
             </span>
           )}
           {limitationLabel && (

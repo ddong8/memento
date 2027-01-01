@@ -59,14 +59,16 @@ export const AskFooterBanners = memo(function AskFooterBanners({
         <QueuedFollowUpsTray items={waitingFollowUps} isZh={isZh} onRemove={onRemoveFollowUp} />
       )}
 
-      <AttachedImagesPreview
-        attachedImages={attachedImages}
-        attachedFiles={attachedFiles}
-        isZh={isZh}
-        onRemove={onRemoveImage}
-        onRemoveFile={onRemoveFile}
-        onRetryFile={onRetryFile}
-      />
+      {(attachedImages.length > 0 || attachedFiles.length > 0) && (
+        <AttachedImagesPreview
+          attachedImages={attachedImages}
+          attachedFiles={attachedFiles}
+          isZh={isZh}
+          onRemove={onRemoveImage}
+          onRemoveFile={onRemoveFile}
+          onRetryFile={onRetryFile}
+        />
+      )}
 
       {executionMode === "ai" && (turnCount > 0 || Boolean(aiContext?.has_checkpoint)) && (
         <AiContextBar

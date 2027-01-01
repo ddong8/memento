@@ -699,6 +699,90 @@ describe("remote-host.html 4K60 transport: event-driven backpressure, buffer tun
 
     h.sendCommand({ type: "stop", sessionId: "sess-slab-1" });
   });
+
+  it("adapts MRV1 chunk payload size between 60KB (clean LAN P2P) and 16KB (WAN RTT > 25ms, stressed P2P, or TURN)", async () => {
+    const h = await createHostHtmlHarness("sess-adaptive-chunk-1");
+    h.setSctpMaxMessageSize(262_144);
+    const assembler = new RemoteDesktopVideoFrameAssembler();
+
+    const makePayload = (size: number, seed: number) => {
+      const buf = new Uint8Array(size);
+      for (let i = 0; i < size; i++) buf[i] = (i * 19 + seed) & 0xff;
+      return buf;
+    };
+
+    const sendAndInspectChunks = (frameId: number, payload: Uint8Array) => {
+      const before = h.sentVideoPacketCopies.length;
+      h.sendFrame({
+        sessionId: "sess-adaptive-chunk-1",
+        codec: "hevc",
+        isKeyFrame: true,
+        width: 3840,
+        height: 2160,
+        frameId,
+        timestampUs: frameId * 16_666,
+        payload,
+      });
+      const packets = h.sentVideoPacketCopies.slice(before);
+      let assembledData: Uint8Array | null = null;
+      for (const pkt of packets) {
+        const out = assembler.push(pkt);
+        if (out) assembledData = out.data;
+      }
+      expect(assembledData).toEqual(payload);
+      return packets;
+    };
+
+    // 1) Clean LAN P2P (RTT 12ms <= 25ms, unstressed) -> full 60KB chunks (120KB => 2 packets)
+    h.setCandidateType("host");
+    h.setRttSec(0.012);
+    h.advanceTime(2000);
+    await h.runStatsTick();
+    const lanPackets = sendAndInspectChunks(1, makePayload(120_000, 1));
+    expect(lanPackets).toHaveLength(2);
+    expect(lanPackets[0]!.byteLength).toBe(60_024);
+    expect(lanPackets[1]!.byteLength).toBe(60_024);
+
+    // 2) WAN P2P (RTT 35ms > 25ms, not yet stressed) -> drops to 16KB chunks (120KB => 8 packets)
+    h.setRttSec(0.035);
+    h.advanceTime(2000);
+    await h.runStatsTick();
+    const wanPackets = sendAndInspectChunks(2, makePayload(120_000, 2));
+    expect(wanPackets).toHaveLength(8);
+    expect(wanPackets[0]!.byteLength).toBe(16_024);
+
+    // 3) Return to clean LAN RTT (15ms <= 25ms, unstressed) -> immediately restores 60KB chunks
+    h.setRttSec(0.015);
+    h.advanceTime(2000);
+    await h.runStatsTick();
+    const recoveredLanPackets = sendAndInspectChunks(3, makePayload(120_000, 3));
+    expect(recoveredLanPackets).toHaveLength(2);
+    expect(recoveredLanPackets[0]!.byteLength).toBe(60_024);
+
+    // 4) Stressed P2P (RTT inflation >= 70ms sets nativeNetworkStressed=true) -> stays at 16KB even when instant RTT drops <= 25ms before 3 healthy ticks
+    h.setRttSec(0.095);
+    h.advanceTime(2000);
+    await h.runStatsTick();
+    h.setRttSec(0.015);
+    h.advanceTime(2000);
+    await h.runStatsTick(); // healthy streak 1/3 -> still stressed
+    const stressedPackets = sendAndInspectChunks(4, makePayload(120_000, 4));
+    expect(stressedPackets).toHaveLength(8);
+    expect(stressedPackets[0]!.byteLength).toBe(16_024);
+
+    // 5) TURN relay -> always uses 16KB chunks even with low RTT and after stress clears
+    h.setCandidateType("relay");
+    h.setRttSec(0.010);
+    for (let i = 0; i < 4; i++) {
+      h.advanceTime(2000);
+      await h.runStatsTick();
+    }
+    const turnPackets = sendAndInspectChunks(5, makePayload(120_000, 5));
+    expect(turnPackets).toHaveLength(8);
+    expect(turnPackets[0]!.byteLength).toBe(16_024);
+
+    h.sendCommand({ type: "stop", sessionId: "sess-adaptive-chunk-1" });
+  });
 });
 
 describe("RemoteDesktopHostManager 4K60 anti-stall: 12-frame IPC depth & sustained-stress debounce", () => {

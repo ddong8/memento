@@ -18,6 +18,7 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
   var DECODER_RECOVERY_WINDOW_MS = 15000;
   var MAX_SUBMIT_TRACK_ENTRIES = 64;
   var METRICS_INTERVAL_MS = 250;
+  var IDLE_METRICS_PAUSE_MS = 2000;
 
   var WEBGL2_VERTEX_SHADER = [
     "#version 300 es",
@@ -399,6 +400,8 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
   var rafId = null;
   var fallbackTimerId = null;
   var metricsTimerId = null;
+  var lastFrameActivityAt = 0;
+  var idleMetricsSent = false;
   var disposed = false;
   var fatalTriggered = false;
 
@@ -459,6 +462,45 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
   function postMetrics() {
     if (disposed || fatalTriggered) return;
     self.postMessage({ type: "metrics", metrics: buildMetrics(), configured: configured });
+  }
+
+  function stopMetricsInterval() {
+    if (metricsTimerId !== null) {
+      clearInterval(metricsTimerId);
+      metricsTimerId = null;
+    }
+  }
+
+  function onMetricsTick() {
+    if (disposed || fatalTriggered) {
+      stopMetricsInterval();
+      return;
+    }
+    var now = nowMs();
+    if (lastFrameActivityAt > 0 && now - lastFrameActivityAt >= IDLE_METRICS_PAUSE_MS) {
+      if (!idleMetricsSent) {
+        idleMetricsSent = true;
+        renderTimestamps.length = 0;
+        var settled = buildMetrics();
+        settled.renderFps = 0;
+        settled.queueSize = 0;
+        self.postMessage({ type: "metrics", metrics: settled, configured: configured });
+      }
+      stopMetricsInterval();
+      return;
+    }
+    postMetrics();
+  }
+
+  function startMetricsInterval() {
+    if (disposed || fatalTriggered || metricsTimerId !== null) return;
+    metricsTimerId = setInterval(onMetricsTick, METRICS_INTERVAL_MS);
+  }
+
+  function markFrameActivity(nowOverride) {
+    lastFrameActivityAt = typeof nowOverride === "number" ? nowOverride : nowMs();
+    idleMetricsSent = false;
+    startMetricsInterval();
   }
 
   function requestKeyframeThrottled() {
@@ -853,6 +895,7 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
       var now = nowMs();
       renderTimestamps.push(now);
       pruneRenderTimestamps(now);
+      markFrameActivity(now);
 
       if (dimsChanged) {
         self.postMessage({ type: "dimensions", width: width, height: height, configured: configured });
@@ -918,6 +961,8 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
     if (disposed || fatalTriggered) return;
     var data = msg.buffer ? new Uint8Array(msg.buffer) : null;
     if (!data || data.byteLength === 0) return;
+
+    markFrameActivity();
 
     if (typeof VideoDecoder === "undefined" || typeof EncodedVideoChunk === "undefined") {
       handleFatalError("WebCodecs VideoDecoder is not available");
@@ -1236,10 +1281,9 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
   }
 
   function releaseResources() {
-    if (metricsTimerId !== null) {
-      clearInterval(metricsTimerId);
-      metricsTimerId = null;
-    }
+    stopMetricsInterval();
+    lastFrameActivityAt = 0;
+    idleMetricsSent = false;
     if (rafId !== null && typeof self.cancelAnimationFrame === "function") {
       try {
         self.cancelAnimationFrame(rafId);
@@ -1334,7 +1378,9 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
         canvas.addEventListener("webglcontextrestored", onContextRestored, false);
       }
 
-      metricsTimerId = setInterval(postMetrics, METRICS_INTERVAL_MS);
+      lastFrameActivityAt = nowMs();
+      idleMetricsSent = false;
+      startMetricsInterval();
       self.postMessage({ type: "ready" });
       return;
     }

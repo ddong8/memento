@@ -778,6 +778,16 @@
   }
 
   function resolveVideoChunkPayloadBytes(session) {
+    if (session) {
+      const rttMs = Number(session.lastRttMs);
+      if (
+        session.transportMode === "turn" ||
+        session.nativeNetworkStressed === true ||
+        (Number.isFinite(rttMs) && rttMs > 25)
+      ) {
+        return VIDEO_CHUNK_PAYLOAD_BYTES;
+      }
+    }
     try {
       const maxMsg = Number(session && session.pc && session.pc.sctp && session.pc.sctp.maxMessageSize);
       if (Number.isFinite(maxMsg) && maxMsg > 0) {
@@ -1483,6 +1493,9 @@
           const rawRttSec =
             activePair && typeof activePair.currentRoundTripTime === "number" ? activePair.currentRoundTripTime : null;
           const rttMs = rawRttSec !== null && Number.isFinite(rawRttSec) && rawRttSec > 0 ? rawRttSec * 1000 : 0;
+          if (rttMs > 0) {
+            session.lastRttMs = rttMs;
+          }
           let rttInflationMs = 0;
           if (rttMs > 0) {
             if (session.baselineRttMs <= 0 || rttMs < session.baselineRttMs) {
@@ -1608,6 +1621,9 @@
             : null) ??
           (activePair && typeof activePair.currentRoundTripTime === "number" ? activePair.currentRoundTripTime : null);
         const rttMs = rawRttSec !== null && Number.isFinite(rawRttSec) && rawRttSec > 0 ? rawRttSec * 1000 : 0;
+        if (rttMs > 0) {
+          session.lastRttMs = rttMs;
+        }
 
         let rttInflationMs = 0;
         if (rttMs > 0) {
@@ -1968,6 +1984,7 @@
         }
         if (cmd.iceRestart) {
           existing.baselineRttMs = 0;
+          existing.lastRttMs = 0;
         }
         if (Array.isArray(cmd.iceServers) && cmd.iceServers.length > 0 && typeof existing.pc.setConfiguration === "function") {
           try {
@@ -2043,6 +2060,7 @@
       autoBitrateKbps: P2P_AUTO_INITIAL_BITRATE_KBPS,
       transportMode: "p2p",
       baselineRttMs: 0,
+      lastRttMs: 0,
       audioEnabled: Boolean(cmd.audio),
       displays: Array.isArray(cmd.displays) ? cmd.displays : [],
       activeDisplayId: String(cmd.activeDisplayId || ""),

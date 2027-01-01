@@ -2827,6 +2827,8 @@ export class RemoteDesktopHostManager {
   private resolveNativeVideoBounds(session: ActiveRemoteDesktopSession): {
     width: number;
     height: number;
+    sourceWidth: number;
+    sourceHeight: number;
     fps: number;
     minBitrateKbps: number;
     maxBitrateKbps: number;
@@ -2900,7 +2902,16 @@ export class RemoteDesktopHostManager {
       );
     }
 
-    return { width, height, fps, minBitrateKbps, maxBitrateKbps, initialBitrateKbps };
+    return {
+      width,
+      height,
+      sourceWidth: physW,
+      sourceHeight: physH,
+      fps,
+      minBitrateKbps,
+      maxBitrateKbps,
+      initialBitrateKbps,
+    };
   }
 
   private reconfigureNativeCapture(session: ActiveRemoteDesktopSession): void {
@@ -2916,13 +2927,16 @@ export class RemoteDesktopHostManager {
     session.nativeBitrateKbps = nextBitrate;
     session.nativeFpsStressStrikes = 0;
     session.nativeModerateCongestionStrikes = 0;
-    const supportsCursorSuppression = this.platform === "win32" || this.platform === "darwin";
+    const supportsCursorSuppression =
+      this.platform === "win32" || this.platform === "darwin" || this.platform === "linux";
     session.nativeCapture.reconfigure({
       displayId: session.activeDisplay.id,
       x: session.activeDisplay.x,
       y: session.activeDisplay.y,
       width: target.width,
       height: target.height,
+      sourceWidth: target.sourceWidth,
+      sourceHeight: target.sourceHeight,
       fps: target.fps,
       bitrateKbps: nextBitrate,
       ...(supportsCursorSuppression ? { hideCursor: session.nativeHideHostCursor } : {}),
@@ -2991,7 +3005,8 @@ export class RemoteDesktopHostManager {
     msg: Extract<RemoteDesktopInputMessage, { type: "native_video_hello" }>,
   ): Promise<void> {
     if (this.activeSession !== session || session.closing) return;
-    const supportsCursorSuppression = this.platform === "win32" || this.platform === "darwin";
+    const supportsCursorSuppression =
+      this.platform === "win32" || this.platform === "darwin" || this.platform === "linux";
     session.nativeViewerMaxWidth = msg.maxWidth ?? null;
     session.nativeViewerMaxHeight = msg.maxHeight ?? null;
     session.nativeViewerMaxFps = msg.maxFps ?? null;
@@ -3090,6 +3105,8 @@ export class RemoteDesktopHostManager {
         y: session.activeDisplay.y,
         width: target.width,
         height: target.height,
+        sourceWidth: target.sourceWidth,
+        sourceHeight: target.sourceHeight,
         fps: target.fps,
         bitrateKbps: target.initialBitrateKbps,
         codec: selectedCodec,

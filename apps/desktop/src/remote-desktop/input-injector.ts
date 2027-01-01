@@ -1203,6 +1203,8 @@ export class RemoteDesktopInputInjector {
   private cooldownUntil = 0;
   private disposed = false;
   private ydotoolChain: Promise<void> = Promise.resolve();
+  private ydotoolPendingMove: { x: number; y: number } | null = null;
+  private ydotoolMoveFlushPromise: Promise<void> | null = null;
 
   constructor(opts: RemoteDesktopInputInjectorOptions = {}) {
     this.platform = opts.platform ?? process.platform;
@@ -1597,6 +1599,32 @@ export class RemoteDesktopInputInjector {
     return next;
   }
 
+  /**
+   * Single-flight latest-point coalescing for Wayland `ydotool` pointer moves:
+   * rapid drags overwrite the pending target instead of spawning a backlog of
+   * concurrent or stale `ydotool` subprocesses, while keeping strict serialization.
+   */
+  private enqueueYdotoolMove(x: number, y: number): Promise<void> {
+    if (this.disposed) return Promise.resolve();
+    this.ydotoolPendingMove = { x, y };
+    if (this.ydotoolMoveFlushPromise) {
+      return this.ydotoolMoveFlushPromise;
+    }
+    const flush = (async () => {
+      try {
+        while (!this.disposed && this.ydotoolPendingMove !== null) {
+          const next = this.ydotoolPendingMove;
+          this.ydotoolPendingMove = null;
+          await this.enqueueYdotool(["mousemove", "--absolute", "-x", String(next.x), "-y", String(next.y)]);
+        }
+      } finally {
+        this.ydotoolMoveFlushPromise = null;
+      }
+    })();
+    this.ydotoolMoveFlushPromise = flush;
+    return flush;
+  }
+
   private async dispatchMove(x: number, y: number): Promise<void> {
     this.lastMousePos = { x, y };
     if (this.platform === "darwin" || this.platform === "win32") {
@@ -1618,7 +1646,7 @@ export class RemoteDesktopInputInjector {
         }
         await this.sendXdotoolLines([`mousemove ${x} ${y}`]);
       } else if (tool === "ydotool") {
-        await this.enqueueYdotool(["mousemove", "--absolute", "-x", String(x), "-y", String(y)]);
+        await this.enqueueYdotoolMove(x, y);
       }
     }
   }
@@ -1647,6 +1675,7 @@ export class RemoteDesktopInputInjector {
         const btnNum = xdotoolButtonCode(button);
         await this.sendXdotoolLines([`mousemove ${x} ${y}`, `${down ? "mousedown" : "mouseup"} ${btnNum}`]);
       } else if (tool === "ydotool") {
+        this.ydotoolPendingMove = null;
         await this.enqueueYdotool(["mousemove", "--absolute", "-x", String(x), "-y", String(y)]);
         await this.enqueueYdotool(["click", ydotoolButtonFlag(button, down)]);
       }
@@ -1733,6 +1762,7 @@ export class RemoteDesktopInputInjector {
       } else if (tool === "ydotool") {
         const wy = Math.round(-deltaY / 40);
         const wx = Math.round(deltaX / 40);
+        this.ydotoolPendingMove = null;
         await this.enqueueYdotool(["mousemove", "--absolute", "-x", String(x), "-y", String(y)]);
         if (wx !== 0 || wy !== 0) {
           await this.enqueueYdotool(["mousemove", "--wheel", "--", "-x", String(wx), "-y", String(wy)]);
@@ -2106,6 +2136,7 @@ export class RemoteDesktopInputInjector {
     }
 
     this.disposed = true;
+    this.ydotoolPendingMove = null;
     this.cleanupChild(false);
     if (!proc) return;
 

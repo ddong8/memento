@@ -53,4 +53,4 @@ images:
   newTag: 93ba385afb47
 - name: ghcr.io/ddong8/memento-web
   newName: ghcr.io/ddong8/memento-web
-  newTag: 43ed6cbe733a
+  newTag: acc06b13c324

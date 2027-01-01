@@ -3,7 +3,7 @@
 import React, { Activity, createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { ErrorBoundary } from "@/components/aurora/ErrorBoundary";
-import { APP_BACKGROUND_EVENT } from "@/lib/mobile-lifecycle";
+import { APP_ACTIVE_EVENT, APP_BACKGROUND_EVENT } from "@/lib/mobile-lifecycle";
 import { LayoutRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import {
   NavigationPromisesContext,
@@ -153,6 +153,72 @@ interface RouteKeepAliveProps {
  */
 const WEBGL_HEAVY_ROUTES = new Set(["/memory", "/memory/persona", "/skills"]);
 
+export const DESKTOP_MAX_CACHED_ROUTES = 6;
+export const MOBILE_MAX_CACHED_ROUTES = 3;
+export const MOBILE_BACKGROUND_EVICT_DELAY_MS = 30_000;
+
+export function isMobileKeepAliveClient(): boolean {
+  if (typeof window === "undefined") return false;
+  if (typeof document !== "undefined" && document.documentElement?.getAttribute("data-client") === "mobile") {
+    return true;
+  }
+  return (
+    window.innerWidth < 768 ||
+    /Mobi|Android|iPhone/i.test(navigator.userAgent) ||
+    Boolean(window.ReactNativeWebView)
+  );
+}
+
+/**
+ * Computes the kept-alive route keys to retain after navigating to `currentKey`:
+ * 1) Isolates heavy WebGL routes so at most 1 stays mounted at a time.
+ * 2) Enforces platform LRU capacity (mobile: 3, desktop: 6), always pinning `currentKey` and `/ask`.
+ */
+export function computeRetainedKeepAliveKeys(
+  lruOrder: readonly string[],
+  currentKey: string,
+  isMobile: boolean,
+): string[] {
+  let updatedKeys = [...lruOrder];
+
+  if (WEBGL_HEAVY_ROUTES.has(currentKey)) {
+    updatedKeys = updatedKeys.filter((k) => k === currentKey || !WEBGL_HEAVY_ROUTES.has(k));
+  }
+
+  const maxCached = isMobile ? MOBILE_MAX_CACHED_ROUTES : DESKTOP_MAX_CACHED_ROUTES;
+  if (updatedKeys.length <= maxCached) {
+    return updatedKeys;
+  }
+
+  const pinned = new Set<string>([currentKey]);
+  if (updatedKeys.includes("/ask")) {
+    pinned.add("/ask");
+  }
+
+  const retained: string[] = [];
+  let nonPinnedBudget = Math.max(0, maxCached - pinned.size);
+  for (const k of updatedKeys) {
+    if (pinned.has(k)) {
+      retained.push(k);
+    } else if (nonPinnedBudget > 0) {
+      retained.push(k);
+      nonPinnedBudget -= 1;
+    }
+  }
+  return retained;
+}
+
+/**
+ * Computes the kept-alive route keys that remain after a sustained mobile background period
+ * (`MOBILE_BACKGROUND_EVICT_DELAY_MS`): evicts all dormant routes except `currentKey` and `/ask`.
+ */
+export function computeBackgroundEvictedKeepAliveKeys(
+  keys: readonly string[],
+  currentKey: string | null,
+): string[] {
+  return keys.filter((k) => k === currentKey || k === "/ask");
+}
+
 interface KeptEntry {
   children: React.ReactNode;
   router: RouterView;
@@ -245,30 +311,10 @@ export default function RouteKeepAlive({ children }: RouteKeepAliveProps) {
     if (!currentKey) return;
     let cancelled = false;
 
-    const isMobile =
-      typeof window !== "undefined" &&
-      (window.innerWidth < 768 ||
-        /Mobi|Android|iPhone/i.test(navigator.userAgent) ||
-        Boolean(window.ReactNativeWebView));
+    const isMobile = isMobileKeepAliveClient();
 
-    let updatedKeys = [...lruOrderRef.current];
-
-    // 1. WebGL heavy route isolation: keep at most 1 heavy 3D route mounted to prevent GPU memory exhaustion
-    if (WEBGL_HEAVY_ROUTES.has(currentKey)) {
-      updatedKeys = updatedKeys.filter((k) => k === currentKey || !WEBGL_HEAVY_ROUTES.has(k));
-    }
-
-    // 2. Platform LRU capacity bounds: always keep /ask, plus top frequent tabs (desktop 6, mobile 4)
-    const maxCached = isMobile ? 4 : 6;
-    if (updatedKeys.length > maxCached) {
-      const retained: string[] = [];
-      for (const k of updatedKeys) {
-        if (k === currentKey || k === "/ask" || retained.length < maxCached) {
-          retained.push(k);
-        }
-      }
-      updatedKeys = retained;
-    }
+    // 1. WebGL heavy route isolation & 2. Platform LRU capacity bounds (desktop 6, mobile 3)
+    const updatedKeys = computeRetainedKeepAliveKeys(lruOrderRef.current, currentKey, isMobile);
 
     lruOrderRef.current = updatedKeys;
 
@@ -351,6 +397,84 @@ export default function RouteKeepAlive({ children }: RouteKeepAliveProps) {
       window.removeEventListener(APP_BACKGROUND_EVENT, onAppBackground);
     };
   }, [currentKey]);
+
+  // Mobile sustained-background dormant-tab eviction:
+  // If the app remains hidden/backgrounded for 30s on mobile, evict all dormant kept-alive routes
+  // except `currentKey` and `/ask` to keep WKWebView resident DOM memory lean and avoid OS jetsam kills.
+  // Returning to foreground within 30s cancels the timer immediately so quick app-switching stays instant.
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof document === "undefined") return;
+    let bgEvictTimer: ReturnType<typeof setTimeout> | null = null;
+    let isBackgrounded = false;
+
+    const cancelBackgroundEvict = () => {
+      isBackgrounded = false;
+      if (bgEvictTimer !== null) {
+        clearTimeout(bgEvictTimer);
+        bgEvictTimer = null;
+      }
+    };
+
+    const evictDormantRoutes = () => {
+      bgEvictTimer = null;
+      if (!isBackgrounded) return;
+      const activeKey = activeKeyRef.current;
+      const nextOrder = computeBackgroundEvictedKeepAliveKeys(lruOrderRef.current, activeKey);
+      const currentKeys = Object.keys(keptEntriesRef.current);
+      const retainedKeys = computeBackgroundEvictedKeepAliveKeys(currentKeys, activeKey);
+      if (retainedKeys.length === currentKeys.length && nextOrder.length === lruOrderRef.current.length) {
+        return;
+      }
+      lruOrderRef.current = nextOrder;
+      for (const key of currentKeys) {
+        if (key !== activeKey && key !== "/ask") {
+          shownKeysRef.current.delete(key);
+          delete scrollMapRef.current[key];
+        }
+      }
+      setKeptEntries((prev) => {
+        const prevKeys = Object.keys(prev);
+        const kept = computeBackgroundEvictedKeepAliveKeys(prevKeys, activeKey);
+        if (kept.length === prevKeys.length) return prev;
+        const next: Record<string, KeptEntry> = {};
+        for (const k of kept) next[k] = prev[k]!;
+        return next;
+      });
+    };
+
+    const scheduleBackgroundEvict = () => {
+      if (!isMobileKeepAliveClient()) return;
+      isBackgrounded = true;
+      if (bgEvictTimer !== null) return;
+      bgEvictTimer = setTimeout(evictDormantRoutes, MOBILE_BACKGROUND_EVICT_DELAY_MS);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        scheduleBackgroundEvict();
+      } else {
+        cancelBackgroundEvict();
+      }
+    };
+
+    const onAppBackground = () => {
+      scheduleBackgroundEvict();
+    };
+
+    const onAppActive = () => {
+      cancelBackgroundEvict();
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener(APP_BACKGROUND_EVENT, onAppBackground);
+    window.addEventListener(APP_ACTIVE_EVENT, onAppActive);
+    return () => {
+      cancelBackgroundEvict();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener(APP_BACKGROUND_EVENT, onAppBackground);
+      window.removeEventListener(APP_ACTIVE_EVENT, onAppActive);
+    };
+  }, []);
 
   // Track window-level scroll position across route switches
   useIsomorphicLayoutEffect(() => {

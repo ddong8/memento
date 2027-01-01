@@ -15,19 +15,21 @@ export const DEFAULT_DARK_SURFACE = "#242426";
  * - User disabled glass -> solid
  * - iOS 26+ with Liquid Glass API -> native GlassView (UIVisualEffectView Liquid Glass)
  * - iOS 16-25 -> native BlurView
- * - Android -> BlurView with dimezisBlurViewSdk31Plus (hardware blur on Android 12+, clean tint on <=11)
+ * - Android -> BlurView with dimezisBlurViewSdk31Plus, or solid frosted tint while scrolling
+ *   (`suspendAndroidBlur: true`) to avoid continuous WebView GPU blur readback overhead.
  */
 export function resolveMobileGlassMode(
   platform: string,
   liquidGlassAvailable: boolean,
   enabled: boolean,
+  suspendAndroidBlur = false,
 ): MobileGlassMode {
   if (!enabled) return "solid";
   if (platform === "ios") {
     return liquidGlassAvailable ? "liquid-glass" : "ios-blur";
   }
   if (platform === "android") {
-    return "android-blur";
+    return suspendAndroidBlur ? "solid" : "android-blur";
   }
   return "solid";
 }
@@ -89,6 +91,8 @@ export interface GlassSurfaceProps {
   /** Exact border color synced from web `--aurora-border-strong`. */
   borderColor?: string;
   blurTarget?: RefObject<ComponentRef<typeof View> | null>;
+  /** Pause Android hardware BlurView readback during active scroll gestures using a translucent frosted tint. */
+  suspendAndroidBlur?: boolean;
   variant?: "tabbar" | "card";
   /** A small surface with text right behind it (the shrunk tab pill): denser veil so text underneath stays clean. */
   dense?: boolean;
@@ -102,12 +106,18 @@ export function GlassSurface({
   surfaceColor,
   borderColor: borderProp,
   blurTarget,
+  suspendAndroidBlur = false,
   variant = "tabbar",
   dense = false,
   style,
   children,
 }: GlassSurfaceProps) {
-  const mode = resolveMobileGlassMode(Platform.OS, enabled ? safeIsLiquidGlassAvailable() : false, enabled);
+  const mode = resolveMobileGlassMode(
+    Platform.OS,
+    enabled ? safeIsLiquidGlassAvailable() : false,
+    enabled,
+    suspendAndroidBlur,
+  );
   const baseSurface = surfaceColor || (dark ? DEFAULT_DARK_SURFACE : "#FFFFFF");
   const borderColor = borderProp || (dark ? "rgba(255, 255, 255, 0.18)" : "rgba(0, 0, 0, 0.145)");
   const cornerRadius = resolveCornerRadius(style, variant === "tabbar" ? 30 : 16);
@@ -121,13 +131,17 @@ export function GlassSurface({
   const blurVeil = withAlpha(baseSurface, blurVeilAlpha);
 
   if (mode === "solid") {
+    const solidBg =
+      Platform.OS === "android" && enabled && suspendAndroidBlur
+        ? withAlpha(baseSurface, dark ? 0.92 : 0.94)
+        : baseSurface;
     return (
       <View
         style={[
           styles.base,
           continuousCurve,
           {
-            backgroundColor: baseSurface,
+            backgroundColor: solidBg,
             borderColor,
           },
           style,

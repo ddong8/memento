@@ -288,6 +288,34 @@ const ROUTE_AND_ALERT_BRIDGE = `
       }
     } catch (e) { void e; }
   };
+
+  // 9. Android-only passive capture scroll listener: pauses native BlurView GPU readback during scroll gestures
+  if (typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent || "")) {
+    let scrollActive = false;
+    let scrollIdleTimer = 0;
+    const postScrollActivity = (active) => {
+      if (scrollActive === active) return;
+      scrollActive = active;
+      try {
+        if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+          window.ReactNativeWebView.postMessage(JSON.stringify({ type: "scroll_activity", active }));
+        }
+      } catch (e) { void e; }
+    };
+    const onScrollActivity = () => {
+      if (!scrollActive) postScrollActivity(true);
+      if (scrollIdleTimer && typeof clearTimeout === "function") clearTimeout(scrollIdleTimer);
+      if (typeof setTimeout === "function") {
+        scrollIdleTimer = setTimeout(() => {
+          scrollIdleTimer = 0;
+          postScrollActivity(false);
+        }, 220);
+      }
+    };
+    if (window.addEventListener) {
+      window.addEventListener("scroll", onScrollActivity, { passive: true, capture: true });
+    }
+  }
 `;
 
 /**

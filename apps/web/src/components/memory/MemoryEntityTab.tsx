@@ -1,10 +1,15 @@
 "use client";
 
+import type { CSSProperties } from "react";
 import dynamic from "next/dynamic";
 import type { EntityDetail } from "@/lib/memory-entity";
 import { Icon } from "@/components/aurora/Icon";
 import type { GalaxyNode } from "@/components/memory/MemoryGalaxy3D";
 import { TYPE_COLORS } from "@/components/memory/memory-types";
+
+const OFFSCREEN_RELATION_STYLE: CSSProperties = { contentVisibility: "auto", containIntrinsicSize: "auto 40px" };
+const OFFSCREEN_OBSERVATION_STYLE: CSSProperties = { contentVisibility: "auto", containIntrinsicSize: "auto 88px" };
+const OFFSCREEN_ENTITY_CARD_STYLE: CSSProperties = { contentVisibility: "auto", containIntrinsicSize: "auto 64px" };
 
 const MarkdownViewer = dynamic(
   () => import("@/components/viewers/MarkdownViewer"),
@@ -103,6 +108,7 @@ export function MemoryEntityTab({
                     <div
                       key={idx}
                       onClick={() => onJumpToEntity(rel.target_name)}
+                      style={selectedEntity.outgoing_relations.length > 8 ? OFFSCREEN_RELATION_STYLE : undefined}
                       className="p-2 rounded-xl bg-[var(--aurora-surface)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] cursor-pointer transition-[background-color,border-color] duration-150 flex items-center justify-between gap-2 text-xs group"
                     >
                       <div className="flex items-center gap-1.5 min-w-0 flex-1">
@@ -138,6 +144,7 @@ export function MemoryEntityTab({
                     <div
                       key={idx}
                       onClick={() => onJumpToEntity(rel.source_name)}
+                      style={selectedEntity.incoming_relations.length > 8 ? OFFSCREEN_RELATION_STYLE : undefined}
                       className="p-2 rounded-xl bg-[var(--aurora-surface)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] cursor-pointer transition-[background-color,border-color] duration-150 flex items-center justify-between gap-2 text-xs group"
                     >
                       <div className="flex items-center gap-1.5 min-w-0 flex-1">
@@ -178,6 +185,7 @@ export function MemoryEntityTab({
                 {selectedEntity.observations.map((obs, i) => (
                   <div
                     key={i}
+                    style={selectedEntity.observations.length > 8 ? OFFSCREEN_OBSERVATION_STYLE : undefined}
                     className="p-2.5 rounded-xl bg-[var(--aurora-surface)] border border-[var(--aurora-border)] text-xs text-[var(--aurora-fg2)] leading-relaxed space-y-1"
                   >
                     <MarkdownViewer content={obs.content} compactText />
@@ -259,6 +267,7 @@ export function MemoryEntityTab({
                   <div
                     key={node.id}
                     onClick={() => onSelectNode(node)}
+                    style={visibleEntityNodes.length > 8 ? OFFSCREEN_ENTITY_CARD_STYLE : undefined}
                     className="p-2.5 rounded-xl bg-[var(--aurora-surface-solid)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] hover:border-[var(--aurora-border-strong)] cursor-pointer transition-[background-color,border-color] duration-150 flex flex-col justify-between gap-1 group"
                   >
                     <div className="flex items-center justify-between gap-2">

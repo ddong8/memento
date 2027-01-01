@@ -1,5 +1,6 @@
 "use client";
 
+import type { CSSProperties } from "react";
 import { rememberPassage } from "@/lib/passage-anchor";
 import { recordTiming } from "@/lib/workspace-timing";
 import Link from "next/link";
@@ -7,6 +8,8 @@ import { useEffect, useRef, useState } from "react";
 import { authFetch, getApiBase } from "@/lib/api-client";
 import { Icon } from "@/components/aurora/Icon";
 import MarkdownViewer from "@/components/viewers/MarkdownViewer";
+
+const OFFSCREEN_SEARCH_CARD_STYLE: CSSProperties = { contentVisibility: "auto", containIntrinsicSize: "auto 96px" };
 
 type Entity = { id: string; name: string; type: string; entity_type?: string; summary?: string; content?: string };
 type Passage = { id: string; title: string; snippet: string; synced_at?: string; tool_id: string; happened_at?: string };
@@ -84,7 +87,7 @@ export default function MemorySearch({ onEntity }: { onEntity: (name: string) =>
         <h3 className={label}>记忆图谱{search.entities && ` · ${search.entities.length} 条`}</h3>
         {search.entities === null ? <p className={label}>图谱暂不可用，请稍后重试。</p> :
           search.entities?.length === 0 ? <p className={label}>没有匹配的记忆。</p> :
-          search.entities?.map(entity => <article key={entity.type + entity.id} className={card}>
+          search.entities?.map(entity => <article key={entity.type + entity.id} className={card} style={search.entities && search.entities.length > 8 ? OFFSCREEN_SEARCH_CARD_STYLE : undefined}>
             <button type="button" onClick={() => onEntity(entity.name)} className="max-w-full text-left font-semibold text-[var(--aurora-accent)] hover:underline">{entity.name}</button>
             <span className="ml-2 text-[var(--aurora-fg3)]">{entity.entity_type || "观察记录"}</span>
             <MarkdownViewer content={entity.summary || entity.content || ""} compactText />
@@ -92,7 +95,7 @@ export default function MemorySearch({ onEntity }: { onEntity: (name: string) =>
         <h3 className={label}>会话原文{passages && ` · ${passages.semantic_used ? "关键词与语义" : "关键词"}${passages.rerank_used ? " · 已重排" : ""}`}</h3>
         {passages === null ? <p className={label}>会话检索暂不可用，请稍后重试。</p> :
           passages?.results.length === 0 ? <p className={label}>没有匹配的会话。</p> :
-          passages?.results.map(hit => <article key={hit.id} className={card}>
+          passages?.results.map(hit => <article key={hit.id} className={card} style={passages.results.length > 8 ? OFFSCREEN_SEARCH_CARD_STYLE : undefined}>
             <div className="mb-1 flex flex-wrap justify-between gap-1">
               <Link href={`/documents/${encodeURIComponent(hit.id)}#passage`} onClick={() => rememberPassage(hit)} prefetch={false} className="min-w-0 font-semibold text-[var(--aurora-accent)] hover:underline">{hit.title || "打开原文"}</Link>
               <span className="text-[var(--aurora-fg3)]">{hit.tool_id} · {hit.happened_at?.slice(0, 10)} · 定位原文</span>

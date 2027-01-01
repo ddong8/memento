@@ -16,9 +16,27 @@ import { fmt, useI18n } from "@/lib/i18n";
 import zhAsk from "@/lib/i18n/zh-CN/ask";
 import { useDialogFocusTrap } from "@/lib/dialog-focus-trap";
 import { useMobileOverlay } from "@/lib/mobile-overlay";
+import { APP_ACTIVE_EVENT, APP_BACKGROUND_EVENT } from "@/lib/mobile-lifecycle";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
 
 const MAX_TRACKED_RUN_ENTRIES = 200;
+export const ACTIVE_RUNS_MOBILE_COLD_START_DELAY_MS = 650;
+export const ACTIVE_RUNS_MOBILE_IDLE_TIMEOUT_MS = 900;
+
+/**
+ * Returns true when the very first cold-start `listAskRuns()` fetch should yield briefly to
+ * primary `/ask` conversation loading on mobile networks:
+ * - Always on native mobile shells (`data-client="mobile"`).
+ * - On mobile web viewports (`innerWidth < 768`) when landing on `/ask` (or `/`).
+ */
+export function shouldDeferInitialRunsFetch(pathname: string | null | undefined): boolean {
+  if (typeof window === "undefined") return false;
+  if (typeof document !== "undefined" && document.documentElement?.getAttribute("data-client") === "mobile") {
+    return true;
+  }
+  if (window.innerWidth >= 768) return false;
+  return !pathname || pathname === "/" || pathname === "/ask" || pathname.startsWith("/ask/");
+}
 
 function addBoundedSet<T>(set: Set<T>, value: T, max = MAX_TRACKED_RUN_ENTRIES): void {
   if (set.has(value)) set.delete(value);
@@ -131,18 +149,29 @@ export default function ActiveRunsMonitor() {
   // Mirror active runs to iOS Dynamic Island from ANY page (even when user is outside /ask or task started on desktop)
   const syncedLiveActivitiesRef = useRef<Map<string, string>>(new Map());
   const pendingFetchTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const initialFetchDoneRef = useRef(false);
+  const cancelInitialDeferRef = useRef<(() => void) | null>(null);
+
+  const cancelInitialDefer = useCallback(() => {
+    const cancel = cancelInitialDeferRef.current;
+    if (cancel) {
+      cancelInitialDeferRef.current = null;
+      cancel();
+    }
+  }, []);
 
   // Clean up all completion notice timers and deferred fetch timers on unmount
   useEffect(() => {
     const noticeTimers = completedNoticeTimerRef.current;
     const fetchTimers = pendingFetchTimersRef.current;
     return () => {
+      cancelInitialDefer();
       for (const timer of noticeTimers.values()) clearTimeout(timer);
       noticeTimers.clear();
       for (const timer of fetchTimers) clearTimeout(timer);
       fetchTimers.clear();
     };
-  }, []);
+  }, [cancelInitialDefer]);
 
   const scheduleFetchRuns = useCallback((fn: () => void, delayMs: number) => {
     const timer = setTimeout(() => {
@@ -224,15 +253,20 @@ export default function ActiveRunsMonitor() {
 
   const hasActiveRuns = runs.some((r) => !r.done);
   const hasVisibleNotifications = runs.some(
-    (r) => r.done && !dismissedNotificationIds.has(r.conversation_id)
+    (r) =>
+      r.done &&
+      notifyingConvIds.has(r.conversation_id) &&
+      !dismissedNotificationIds.has(r.conversation_id),
   );
 
-  // Local ticker every 1000ms for smooth elapsed seconds updates (pauses cleanly while hidden)
+  // Local ticker every 1000ms for smooth elapsed seconds updates (pauses cleanly while hidden or in mobile background)
   useEffect(() => {
     if (!hasActiveRuns && !hasVisibleNotifications) return;
     let timer: ReturnType<typeof setInterval> | null = null;
+    let appBackgrounded = false;
     const isHidden = () =>
-      typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden");
+      appBackgrounded ||
+      (typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden"));
     const stop = () => {
       if (timer !== null) {
         clearInterval(timer);
@@ -254,9 +288,21 @@ export default function ActiveRunsMonitor() {
       }, 1000);
     };
     const onVisibilityChange = () => {
-      if (isHidden()) {
+      if (typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden")) {
         stop();
       } else {
+        appBackgrounded = false;
+        setNow(Date.now());
+        start();
+      }
+    };
+    const onAppBackground = () => {
+      appBackgrounded = true;
+      stop();
+    };
+    const onAppActive = () => {
+      appBackgrounded = false;
+      if (typeof document === "undefined" || (!document.hidden && document.visibilityState !== "hidden")) {
         setNow(Date.now());
         start();
       }
@@ -265,10 +311,18 @@ export default function ActiveRunsMonitor() {
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", onVisibilityChange);
     }
+    if (typeof window !== "undefined") {
+      window.addEventListener(APP_BACKGROUND_EVENT, onAppBackground);
+      window.addEventListener(APP_ACTIVE_EVENT, onAppActive);
+    }
     return () => {
       stop();
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener(APP_BACKGROUND_EVENT, onAppBackground);
+        window.removeEventListener(APP_ACTIVE_EVENT, onAppActive);
       }
     };
   }, [hasActiveRuns, hasVisibleNotifications]);
@@ -360,6 +414,8 @@ export default function ActiveRunsMonitor() {
   const fetchRuns = useCallback(async () => {
     if (!token) return;
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    cancelInitialDefer();
+    initialFetchDoneRef.current = true;
     if (fetchingRef.current) {
       refetchRef.current = true;
       return;
@@ -373,7 +429,7 @@ export default function ActiveRunsMonitor() {
     } finally {
       fetchingRef.current = false;
     }
-  }, [token, loadRuns]);
+  }, [token, loadRuns, cancelInitialDefer]);
 
   // 监听任务结束与启动事件，实现零延迟即时响应，打破 1.5s~4s 纯轮询固有滞后
   useEffect(() => {
@@ -464,6 +520,16 @@ export default function ActiveRunsMonitor() {
       if (d?.conversation_id && d.done === false) {
         locallyFinishedMapRef.current.delete(d.conversation_id);
       }
+      if (cancelInitialDeferRef.current) {
+        cancelInitialDefer();
+        initialFetchDoneRef.current = true;
+        if (pending) {
+          clearTimeout(pending);
+          pending = null;
+        }
+        void fetchRuns();
+        return;
+      }
       refresh();
     });
     // A run this tab hasn't listed yet keeps sending steps (or one it marked finished, whose server
@@ -474,6 +540,15 @@ export default function ActiveRunsMonitor() {
       const step = e.data as Partial<AskRunSummary> & { conversation_id?: string };
       const convId = step.conversation_id;
       if (!convId) return;
+      if (cancelInitialDeferRef.current) {
+        cancelInitialDefer();
+        initialFetchDoneRef.current = true;
+        if (pending) {
+          clearTimeout(pending);
+          pending = null;
+        }
+        void fetchRuns();
+      }
       setRuns((prev) => {
         const i = prev.findIndex((r) => r.conversation_id === convId && !r.done);
         if (i < 0) {
@@ -496,7 +571,11 @@ export default function ActiveRunsMonitor() {
       });
     });
     const offStatus = onLiveStatus((up) => {
-      if (up) refresh(); // catch up on what happened while it was down
+      // Do not prematurely cancel the mobile cold-start idle deferral on initial SSE handshake;
+      // only catch up when reconnecting after the initial fetch has already happened.
+      if (up && initialFetchDoneRef.current && !cancelInitialDeferRef.current) {
+        refresh();
+      }
     });
     return () => {
       offEvent();
@@ -504,11 +583,53 @@ export default function ActiveRunsMonitor() {
       offStatus();
       if (pending) clearTimeout(pending);
     };
-  }, [token, fetchRuns]);
+  }, [token, fetchRuns, cancelInitialDefer]);
 
   useEffect(() => {
-    if (token) void fetchRuns();
-  }, [token, fetchRuns]);
+    if (!token) {
+      cancelInitialDefer();
+      initialFetchDoneRef.current = false;
+      return;
+    }
+    if (initialFetchDoneRef.current || !shouldDeferInitialRunsFetch(pathnameRef.current)) {
+      initialFetchDoneRef.current = true;
+      void fetchRuns();
+      return;
+    }
+    cancelInitialDefer();
+    let cancelled = false;
+    let idleId: number | null = null;
+    let delayTimer: ReturnType<typeof setTimeout> | null = null;
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const runDeferred = () => {
+      if (cancelled) return;
+      cancelInitialDeferRef.current = null;
+      initialFetchDoneRef.current = true;
+      void fetchRuns();
+    };
+    if (typeof w.requestIdleCallback === "function") {
+      idleId = w.requestIdleCallback(runDeferred, { timeout: ACTIVE_RUNS_MOBILE_IDLE_TIMEOUT_MS });
+    } else {
+      delayTimer = setTimeout(runDeferred, ACTIVE_RUNS_MOBILE_COLD_START_DELAY_MS);
+    }
+    cancelInitialDeferRef.current = () => {
+      cancelled = true;
+      if (idleId !== null && typeof w.cancelIdleCallback === "function") {
+        w.cancelIdleCallback(idleId);
+        idleId = null;
+      }
+      if (delayTimer !== null) {
+        clearTimeout(delayTimer);
+        delayTimer = null;
+      }
+    };
+    return () => {
+      cancelInitialDefer();
+    };
+  }, [token, fetchRuns, cancelInitialDefer]);
 
   useEffect(() => {
     if (!token) return;
@@ -519,11 +640,74 @@ export default function ActiveRunsMonitor() {
     // connection up the poll is only a fallback: 45 s while a run is going, 2 minutes idle. Without
     // it, 2 s keeps a running run's step current and 30 s catches one starting.
     const intervalTime = hasActiveRuns ? (live ? 45_000 : 2000) : live ? 120_000 : 30000;
-    const interval = setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      void fetchRuns();
-    }, intervalTime);
-    return () => clearInterval(interval);
+    let interval: ReturnType<typeof setInterval> | null = null;
+    let appBackgrounded = false;
+
+    const isHidden = () =>
+      appBackgrounded ||
+      (typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden"));
+
+    const stop = () => {
+      if (interval !== null) {
+        clearInterval(interval);
+        interval = null;
+      }
+    };
+
+    const start = () => {
+      if (isHidden()) {
+        stop();
+        return;
+      }
+      if (interval !== null) return;
+      interval = setInterval(() => {
+        if (isHidden()) {
+          stop();
+          return;
+        }
+        void fetchRuns();
+      }, intervalTime);
+    };
+
+    const onVisibilityChange = () => {
+      if (typeof document !== "undefined" && (document.hidden || document.visibilityState === "hidden")) {
+        stop();
+      } else {
+        appBackgrounded = false;
+        start();
+      }
+    };
+
+    const onAppBackground = () => {
+      appBackgrounded = true;
+      stop();
+    };
+
+    const onAppActive = () => {
+      appBackgrounded = false;
+      if (typeof document === "undefined" || (!document.hidden && document.visibilityState !== "hidden")) {
+        start();
+      }
+    };
+
+    start();
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+    if (typeof window !== "undefined") {
+      window.addEventListener(APP_BACKGROUND_EVENT, onAppBackground);
+      window.addEventListener(APP_ACTIVE_EVENT, onAppActive);
+    }
+    return () => {
+      stop();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener(APP_BACKGROUND_EVENT, onAppBackground);
+        window.removeEventListener(APP_ACTIVE_EVENT, onAppActive);
+      }
+    };
   }, [token, fetchRuns, hasActiveRuns, live]);
 
   const lastHiddenAtRef = useRef<number>(0);
@@ -538,6 +722,10 @@ export default function ActiveRunsMonitor() {
       if (document.visibilityState === "hidden") {
         lastHiddenAtRef.current = Date.now();
         return;
+      }
+      if (cancelInitialDeferRef.current) {
+        cancelInitialDefer();
+        initialFetchDoneRef.current = true;
       }
       // Coming back fires visibilitychange, focus and the app's own wake events, on a phone spread over
       // a second or more: one sync, unless it couldn't reach the server or caller forced a route-return sync
@@ -641,7 +829,7 @@ export default function ActiveRunsMonitor() {
       window.removeEventListener("memento_app_active", onWake);
       window.removeEventListener("memento_wake_stream", onWake);
     };
-  }, [token, sanitizeRuns]);
+  }, [token, sanitizeRuns, cancelInitialDefer]);
 
   const activeRuns = runs.filter((r) => !r.done);
   // Only runs seen finishing while this page was open (they get the 6 s dismiss timer); runs that had

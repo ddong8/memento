@@ -18,6 +18,69 @@ export interface ExtractedHevcParamSets {
   hasIdr: boolean;
 }
 
+export interface CanvasBackingScaleInput {
+  rawDpr: number;
+  isMobileViewport: boolean;
+  cssWidth: number;
+  cssHeight: number;
+  videoWidth: number;
+  videoHeight: number;
+}
+
+/**
+ * Detects whether the current runtime is a touch/mobile viewport where 3x DPR supersampling
+ * wastes fragment shader power and thermal headroom without improving visual sharpness.
+ */
+export function detectMobileViewport(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    if (typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches) {
+      return true;
+    }
+  } catch {
+    // Ignore matchMedia errors in restricted environments
+  }
+  const ua = typeof navigator !== "undefined" && typeof navigator.userAgent === "string" ? navigator.userAgent : "";
+  return /Mobi|Android|iPhone/i.test(ua);
+}
+
+/**
+ * Computes the effective backing-buffer scale factor for Remote Desktop `<canvas>` rendering.
+ * - Desktop (`!isMobileViewport`): preserves exact full HiDPI backing resolution (`clamp(rawDpr, 1, 3)`),
+ *   so MacBook Pro Retina (2x) viewing 4K keeps 100% physical Retina pixel sharpness.
+ * - Mobile (`isMobileViewport`): caps DPR at 2x and never supersamples beyond the decoded video's
+ *   available pixel density (`clamp(min(videoWidth/cssWidth, videoHeight/cssHeight), 1, 2)`),
+ *   eliminating wasteful 3x GPU fragment shading on phones while preserving 1:1 source pixels.
+ */
+export function computeCanvasBackingScale({
+  rawDpr,
+  isMobileViewport,
+  cssWidth,
+  cssHeight,
+  videoWidth,
+  videoHeight,
+}: CanvasBackingScaleInput): number {
+  const safeDpr = Number.isFinite(rawDpr) && rawDpr > 0 ? rawDpr : 1;
+  if (!isMobileViewport) {
+    return Math.max(1, Math.min(3, safeDpr));
+  }
+  const mobileCap = Math.max(1, Math.min(2, safeDpr));
+  if (
+    !Number.isFinite(cssWidth) ||
+    !Number.isFinite(cssHeight) ||
+    !Number.isFinite(videoWidth) ||
+    !Number.isFinite(videoHeight) ||
+    cssWidth <= 0 ||
+    cssHeight <= 0 ||
+    videoWidth <= 0 ||
+    videoHeight <= 0
+  ) {
+    return mobileCap;
+  }
+  const sourcePixelCap = Math.max(1, Math.min(2, videoWidth / cssWidth, videoHeight / cssHeight));
+  return Math.max(1, Math.min(mobileCap, sourcePixelCap));
+}
+
 export interface WebCodecsPipelineMetrics {
   renderFps: number;
   decodeMs: number;
@@ -1275,10 +1338,17 @@ export class WebCodecsVideoPipeline {
   }
 
   /**
-   * Computes exact 1:1 physical Retina backing dimensions for the WebGL2 canvas so Chromium's
-   * compositor never performs a second blurry bilinear rescale over our bicubic + CAS output.
+   * Computes optimal backing dimensions for the canvas:
+   * - Desktop WebGL2: exact 1:1 physical Retina backing dimensions so Chromium's compositor never
+   *   performs a second blurry bilinear rescale over our bicubic + CAS output.
+   * - Mobile WebGL2/2D: caps backing scale via `computeCanvasBackingScale` to prevent wasteful
+   *   3x DPR GPU fragment shading on mobile phones.
    */
-  private computeWebGlBackingSize(videoWidth: number, videoHeight: number): { width: number; height: number; downscaled: boolean } {
+  private computeCanvasBackingSize(
+    videoWidth: number,
+    videoHeight: number,
+    isMobileViewport: boolean,
+  ): { width: number; height: number; downscaled: boolean } {
     if (videoWidth <= 0 || videoHeight <= 0) {
       return { width: videoWidth, height: videoHeight, downscaled: false };
     }
@@ -1291,7 +1361,14 @@ export class WebCodecsVideoPipeline {
       typeof window !== "undefined" && typeof window.devicePixelRatio === "number" && Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0
         ? window.devicePixelRatio
         : 1;
-    const dpr = Math.min(3, rawDpr);
+    const dpr = computeCanvasBackingScale({
+      rawDpr,
+      isMobileViewport,
+      cssWidth: cssW,
+      cssHeight: cssH,
+      videoWidth,
+      videoHeight,
+    });
     const fitScale = Math.min(cssW / videoWidth, cssH / videoHeight);
     const physW = Math.round(videoWidth * fitScale * dpr);
     const physH = Math.round(videoHeight * fitScale * dpr);
@@ -1307,7 +1384,12 @@ export class WebCodecsVideoPipeline {
     return { width: videoWidth, height: videoHeight, downscaled: false };
   }
 
-  private resolveEffectiveSharpness(videoWidth: number, videoHeight: number, bicubicDownscaled: boolean): number {
+  private resolveEffectiveSharpness(
+    videoWidth: number,
+    videoHeight: number,
+    bicubicDownscaled: boolean,
+    isMobileViewport: boolean,
+  ): number {
     if (this.sharpnessOverride !== null) {
       return this.sharpnessOverride;
     }
@@ -1317,7 +1399,15 @@ export class WebCodecsVideoPipeline {
     }
     const cssW = typeof this.canvas.clientWidth === "number" ? this.canvas.clientWidth : 0;
     const cssH = typeof this.canvas.clientHeight === "number" ? this.canvas.clientHeight : 0;
-    const dpr = typeof window !== "undefined" && typeof window.devicePixelRatio === "number" ? window.devicePixelRatio : 1;
+    const rawDpr = typeof window !== "undefined" && typeof window.devicePixelRatio === "number" ? window.devicePixelRatio : 1;
+    const dpr = computeCanvasBackingScale({
+      rawDpr,
+      isMobileViewport,
+      cssWidth: cssW,
+      cssHeight: cssH,
+      videoWidth,
+      videoHeight,
+    });
     if (cssW > 0 && cssH > 0 && videoWidth > 0 && videoHeight > 0) {
       const displayPhysW = cssW * dpr;
       const displayPhysH = cssH * dpr;
@@ -1358,9 +1448,11 @@ export class WebCodecsVideoPipeline {
       const h = frame.displayHeight || frame.codedHeight || this.configuredHeight || this.height;
       let dimsChanged = false;
       const useWebGl = Boolean(this.gl && this.glTexture && this.glProgram && !this.glContextLost);
-      const backing = useWebGl
-        ? this.computeWebGlBackingSize(w, h)
-        : { width: w, height: h, downscaled: false };
+      const isMobileViewport = detectMobileViewport();
+      const backing =
+        useWebGl || isMobileViewport
+          ? this.computeCanvasBackingSize(w, h, isMobileViewport)
+          : { width: w, height: h, downscaled: false };
 
       if (w > 0 && h > 0) {
         if (this.canvas.width !== backing.width || this.canvas.height !== backing.height) {
@@ -1383,7 +1475,7 @@ export class WebCodecsVideoPipeline {
         if (this.glSharpnessLoc !== null && typeof this.gl.uniform1f === "function") {
           this.gl.uniform1f(
             this.glSharpnessLoc,
-            this.resolveEffectiveSharpness(w, h, backing.downscaled),
+            this.resolveEffectiveSharpness(w, h, backing.downscaled, isMobileViewport),
           );
         }
         if (this.glBicubicLoc !== null && typeof this.gl.uniform1f === "function") {
@@ -1401,7 +1493,11 @@ export class WebCodecsVideoPipeline {
         );
         this.gl.drawArrays(this.gl.TRIANGLE_STRIP, 0, 4);
       } else if (this.ctx) {
-        this.ctx.drawImage(frame as unknown as CanvasImageSource, 0, 0);
+        if (backing.downscaled && backing.width > 0 && backing.height > 0 && (backing.width !== w || backing.height !== h)) {
+          this.ctx.drawImage(frame as unknown as CanvasImageSource, 0, 0, backing.width, backing.height);
+        } else {
+          this.ctx.drawImage(frame as unknown as CanvasImageSource, 0, 0);
+        }
       }
 
       if (this.snapshotWaiters.length > 0) {

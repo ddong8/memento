@@ -16,6 +16,58 @@ export const COLD_START_REFRESH_TIMEOUT_MS = 8_000;
 export const FOREGROUND_TOKEN_REFRESH_INTERVAL_MS = 30 * 60 * 1000;
 export const ROUTE_UPGRADE_POLL_INTERVAL_MS = 60_000;
 export const DEFAULT_TRANSIENT_OVERLAY_THRESHOLD_MS = 2_000;
+export const PREWARM_ORIGIN_TIMEOUT_MS = 2_500;
+export const PREWARM_ORIGIN_DEDUPE_MS = 30_000;
+
+const lastPrewarmAtByOrigin = new Map<string, number>();
+
+/** Reset per-origin preconnect dedupe timestamps (test helper). */
+export function resetPrewarmOriginCacheForTests(): void {
+  lastPrewarmAtByOrigin.clear();
+}
+
+/**
+ * Fire a lightweight non-blocking `HEAD ${origin}/build-id` request (2500ms AbortController timeout)
+ * to pre-warm DNS + TCP + TLS 1.3 session tickets in parallel with React Native / WebView mount.
+ * Deduped per normalized origin within 30s and silently swallows all errors.
+ */
+export async function prewarmOriginConnection(
+  origin: string,
+  fetchImpl: FetchLike = fetch,
+  opts: { timeoutMs?: number; nowMs?: number } = {},
+): Promise<boolean> {
+  if (!origin || typeof origin !== "string") return false;
+  const trimmed = origin.trim();
+  if (!trimmed) return false;
+  let normalizedOrigin: string;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    normalizedOrigin = parsed.origin;
+  } catch {
+    return false;
+  }
+
+  const nowMs = opts.nowMs ?? Date.now();
+  const prevAt = lastPrewarmAtByOrigin.get(normalizedOrigin);
+  if (prevAt !== undefined && nowMs - prevAt < PREWARM_ORIGIN_DEDUPE_MS) {
+    return false;
+  }
+  lastPrewarmAtByOrigin.set(normalizedOrigin, nowMs);
+
+  const timeoutMs = opts.timeoutMs ?? PREWARM_ORIGIN_TIMEOUT_MS;
+  try {
+    await fetchWithTimeout(
+      `${normalizedOrigin}/build-id`,
+      { method: "HEAD", cache: "no-store" },
+      timeoutMs,
+      fetchImpl,
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Dedicated Keychain service shared between Expo SecureStore (JS) and iOS Live Activity native code. */
 export const NATIVE_CREDENTIAL_KEYCHAIN_SERVICE = "com.ihasy.memento.native";

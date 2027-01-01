@@ -1,5 +1,6 @@
 "use client";
 
+import type { CSSProperties } from "react";
 import dynamic from "next/dynamic";
 import { parseScenario } from "@/lib/memory-entity";
 import { Icon } from "@/components/aurora/Icon";
@@ -9,6 +10,8 @@ import {
   countMemoryTreeLeaves,
   type MemoryTreeNode,
 } from "@/components/memory/memory-types";
+
+const OFFSCREEN_TREE_LEAF_STYLE: CSSProperties = { contentVisibility: "auto", containIntrinsicSize: "auto 112px" };
 
 const MarkdownViewer = dynamic(
   () => import("@/components/viewers/MarkdownViewer"),
@@ -148,6 +151,7 @@ export function MemoryTreeTab({
                         // Double synergy: jump & focus 3D
                         onJumpToEntity(child.name || child.key || child.tree_path);
                       }}
+                      style={rootNode.children && rootNode.children.length > 8 ? OFFSCREEN_TREE_LEAF_STYLE : undefined}
                       className="p-2.5 rounded-xl bg-[var(--aurora-surface)] hover:bg-[var(--aurora-chip)]/60 border border-[var(--aurora-border)] cursor-pointer transition-[background-color,border-color] duration-150 group flex flex-col gap-1.5 overflow-hidden min-w-0"
                     >
                       <div className="flex items-start justify-between gap-2 min-w-0">

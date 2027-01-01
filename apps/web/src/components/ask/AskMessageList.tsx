@@ -60,12 +60,15 @@ interface ObservedSlotMeta {
   turnKey: string;
   turnIndex: number;
   applyIntrinsicHeight: boolean;
+  deferOffscreenPaint: boolean;
 }
 
 interface MeasuredTurnSlotProps {
   turnKey: string;
   turnIndex: number;
   applyIntrinsicHeight: boolean;
+  deferOffscreenPaint: boolean;
+  intrinsicHeightPx: number;
   observeSlot: (el: HTMLDivElement, meta: ObservedSlotMeta) => void;
   unobserveSlot: (el: HTMLDivElement) => void;
   children: ReactNode;
@@ -75,6 +78,8 @@ const MeasuredTurnSlot = memo(function MeasuredTurnSlot({
   turnKey,
   turnIndex,
   applyIntrinsicHeight,
+  deferOffscreenPaint,
+  intrinsicHeightPx,
   observeSlot,
   unobserveSlot,
   children,
@@ -84,9 +89,19 @@ const MeasuredTurnSlot = memo(function MeasuredTurnSlot({
   useLayoutEffect(() => {
     const el = slotRef.current;
     if (!el) return;
-    observeSlot(el, { turnKey, turnIndex, applyIntrinsicHeight });
+    observeSlot(el, { turnKey, turnIndex, applyIntrinsicHeight, deferOffscreenPaint });
     return () => unobserveSlot(el);
-  }, [turnKey, turnIndex, applyIntrinsicHeight, observeSlot, unobserveSlot]);
+  }, [turnKey, turnIndex, applyIntrinsicHeight, deferOffscreenPaint, observeSlot, unobserveSlot]);
+
+  const slotStyle = useMemo(() => {
+    if (deferOffscreenPaint) {
+      return {
+        contentVisibility: "auto" as const,
+        containIntrinsicSize: `auto ${Math.max(56, Math.round(intrinsicHeightPx))}px`,
+      };
+    }
+    return applyIntrinsicHeight ? { contain: "layout style" as const } : undefined;
+  }, [deferOffscreenPaint, intrinsicHeightPx, applyIntrinsicHeight]);
 
   return (
     <div
@@ -94,7 +109,7 @@ const MeasuredTurnSlot = memo(function MeasuredTurnSlot({
       data-turn-index={turnIndex}
       data-virtual-mounted="true"
       className="min-w-0 max-w-full"
-      style={applyIntrinsicHeight ? { contain: "layout style" } : undefined}
+      style={slotStyle}
     >
       {children}
     </div>
@@ -531,7 +546,13 @@ export function AskMessageList({
         let scrollTopRect: number | null = null;
         let totalScrollDelta = 0;
         let heightsChanged = false;
-        const intrinsicWrites: Array<{ rowEl: HTMLElement; height: number }> = [];
+        const intrinsicWrites: Array<{
+          slotEl: HTMLDivElement;
+          rowEl: HTMLElement | null;
+          height: number;
+          applyIntrinsicHeight: boolean;
+          deferOffscreenPaint: boolean;
+        }> = [];
 
         for (const entry of entries) {
           const el = entry.target as HTMLDivElement;
@@ -567,19 +588,31 @@ export function AskMessageList({
             }
           }
 
-          if (meta.applyIntrinsicHeight && rounded > 20) {
-            const rowEl = el.firstElementChild as HTMLElement | null;
-            if (rowEl) {
-              intrinsicWrites.push({ rowEl, height: rounded });
-            }
+          if ((meta.applyIntrinsicHeight || meta.deferOffscreenPaint) && rounded > 20) {
+            const rowEl = meta.applyIntrinsicHeight ? (el.firstElementChild as HTMLElement | null) : null;
+            intrinsicWrites.push({
+              slotEl: el,
+              rowEl,
+              height: rounded,
+              applyIntrinsicHeight: meta.applyIntrinsicHeight,
+              deferOffscreenPaint: meta.deferOffscreenPaint,
+            });
           }
         }
 
-        // Phase 2 (writes only): apply containIntrinsicBlockSize styles and a single scrollTop compensation
-        for (const { rowEl, height } of intrinsicWrites) {
-          const nextValue = `${height}px`;
-          if (rowEl.style.containIntrinsicBlockSize !== nextValue) {
-            rowEl.style.containIntrinsicBlockSize = nextValue;
+        // Phase 2 (writes only): apply containIntrinsicSize/containIntrinsicBlockSize styles and a single scrollTop compensation
+        for (const { slotEl, rowEl, height, applyIntrinsicHeight, deferOffscreenPaint } of intrinsicWrites) {
+          if (applyIntrinsicHeight && rowEl) {
+            const nextValue = `${height}px`;
+            if (rowEl.style.containIntrinsicBlockSize !== nextValue) {
+              rowEl.style.containIntrinsicBlockSize = nextValue;
+            }
+          }
+          if (deferOffscreenPaint) {
+            const nextSlotSize = `auto ${height}px`;
+            if (slotEl.style.containIntrinsicSize !== nextSlotSize) {
+              slotEl.style.containIntrinsicSize = nextSlotSize;
+            }
           }
         }
         if (scrollEl && Math.abs(totalScrollDelta) >= 2) {
@@ -726,6 +759,12 @@ export function AskMessageList({
         turn.role === "assistant" && i > 0 && turns[i - 1]?.role === "user" ? turns[i - 1] : undefined;
       const isLast = i === turns.length - 1;
       const isNearEnd = i >= turns.length - 3;
+      const isPinnedTurn =
+        i === targetTurnIndex ||
+        Boolean(pinnedTurnIndices?.includes(i)) ||
+        hasPendingQuestionInTurn(turn);
+      const deferOffscreenPaint = !isNearEnd && !(isLast && streaming) && !isPinnedTurn;
+      const intrinsicHeightPx = Math.max(56, Math.round(turnHeights[offset] || estimateTurnHeight(turn)));
       const row = (
         <ConnectedAskTurnRow
           selectionStore={turnSelectionStore}
@@ -752,6 +791,8 @@ export function AskMessageList({
           turnKey={stableKey}
           turnIndex={i}
           applyIntrinsicHeight={!virtualized && !isNearEnd}
+          deferOffscreenPaint={deferOffscreenPaint}
+          intrinsicHeightPx={intrinsicHeightPx}
           observeSlot={observeSlot}
           unobserveSlot={unobserveSlot}
         >
@@ -766,6 +807,8 @@ export function AskMessageList({
     stableKeys,
     turnHeights,
     turns,
+    targetTurnIndex,
+    pinnedTurnIndices,
     streaming,
     isReconnecting,
     turnSelectionStore,

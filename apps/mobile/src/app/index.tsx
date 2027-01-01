@@ -165,6 +165,7 @@ export default function WebShell() {
   const liveThemeReceivedRef = useRef(false);
   const lastPersistedThemeRef = useRef<PersistedThemeSnapshot | null>(initialThemeSnapshot ?? null);
   const [activeTab, setActiveTab] = useState<MobileTabId | null>("ask");
+  const [androidScrolling, setAndroidScrolling] = useState(false);
   const [isRemoteRoute, setIsRemoteRoute] = useState(false);
   const [orientationMode, setOrientationMode] = useState<OrientationMode>("portrait");
   const prevRemoteImmersiveRef = useRef(false);
@@ -372,6 +373,7 @@ export default function WebShell() {
     setProcessRecovering(false);
     setReconnecting(false);
     setOverlayState(null);
+    setAndroidScrolling(false);
     setIsRemoteRoute(false);
     resetOrientationToPortrait();
   }, [origin, clearReconnectTimer, clearProcessRecoveryTimer, cancelLivenessProbe, syncWebSseHealthToNative, resetOrientationToPortrait]);
@@ -609,6 +611,7 @@ export default function WebShell() {
             recordLastKnownUrl(href.startsWith("/") ? `${originRef.current}${href}` : href);
           },
           onPong: cancelLivenessProbe,
+          onScrollActivityChange: Platform.OS === "android" ? setAndroidScrolling : undefined,
           onSseStatusChange: (connected) => {
             if (webSseHealthyRef.current !== connected) {
               webSseHealthyRef.current = connected;
@@ -795,6 +798,7 @@ export default function WebShell() {
     cancelLivenessProbe();
     setReconnecting(false);
     setOverlayState(null);
+    setAndroidScrolling(false);
     setIsRemoteRoute(false);
     resetOrientationToPortrait();
     rescheduleFeedPollRef.current?.();
@@ -840,6 +844,7 @@ export default function WebShell() {
                 syncRemoteRoute(nextUrl);
               }
               setOverlayState(null);
+              setAndroidScrolling(false);
             }}
             onError={(e) => {
               if (
@@ -966,6 +971,7 @@ export default function WebShell() {
         tabBarBottom={tabBarBottom}
         transitionDurationMs={keyboardDurationRef.current}
         glassEnabled={glassEnabled}
+        suspendAndroidBlur={androidScrolling}
         dark={dark}
         surface={surface}
         tabBorder={tabBorder}

@@ -20,7 +20,7 @@ import { ActiveStreamingTurnStore, findWaitingQuestionInTurns } from "@/lib/ask/
 import { ActiveWaitingQuestionBanner, BackgroundTasksBanner } from "@/components/ask/AskInputBanners";
 import { AskConfigSummaryBar } from "@/components/ask/AskConfigSummaryBar";
 import { AskFooterBanners } from "@/components/ask/AskFooterBanners";
-import { AskMainHeaderAndList } from "@/components/ask/AskMainHeaderAndList";
+import { AskMainHeaderAndList, preloadAskMessageList } from "@/components/ask/AskMainHeaderAndList";
 import { AskComposerDock } from "@/components/ask/AskComposerDock";
 import { AskPageOverlaysSection } from "@/components/ask/AskPageOverlaysSection";
 import { AskPageSkeleton } from "@/components/ask/AskPageSkeleton";
@@ -191,6 +191,15 @@ function AskPageContent() {
     activeConversationId,
     quotaOpen,
   } = selection;
+
+  // Download AskMessageList in parallel with conversation fetch instead of serially after turns arrive
+  const shouldPreloadMessageList = Boolean(
+    idParam || initSnap || activeConversationId || askCache?.turns?.length || turns.length > 0,
+  );
+  useEffect(() => {
+    if (!shouldPreloadMessageList) return;
+    void preloadAskMessageList().catch(() => {});
+  }, [shouldPreloadMessageList]);
 
   const rt = useAskRuntimeRefs(askCache);
   const chatScrollRef = useRef<HTMLDivElement>(null);

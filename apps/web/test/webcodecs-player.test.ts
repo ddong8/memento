@@ -7,6 +7,8 @@ import {
   buildHvcCDescription,
   codecStringFromHevcSps,
   codecStringFromSps,
+  computeCanvasBackingScale,
+  detectMobileViewport,
   extractH264ParamSets,
   extractHevcParamSets,
   nalusToAvcc,
@@ -767,6 +769,292 @@ describe("WebCodecsVideoPipeline", () => {
       if (origDocument !== undefined) {
         vi.stubGlobal("document", origDocument);
       }
+    }
+  });
+
+  it("preserves full 2x physical Retina backing buffer on Mac desktop viewing 4K, while capping mobile 3x DPR backing pixels", () => {
+    const createGlHarness = (clientWidth: number, clientHeight: number) => {
+      const viewport = vi.fn();
+      const uniform1f = vi.fn();
+      const mockGl = {
+        VERTEX_SHADER: 0x8b31,
+        FRAGMENT_SHADER: 0x8b30,
+        COMPILE_STATUS: 0x8b81,
+        LINK_STATUS: 0x8b82,
+        TEXTURE0: 0x84c0,
+        TEXTURE_2D: 0x0de1,
+        TEXTURE_WRAP_S: 0x2802,
+        TEXTURE_WRAP_T: 0x2803,
+        TEXTURE_MIN_FILTER: 0x2801,
+        TEXTURE_MAG_FILTER: 0x2800,
+        CLAMP_TO_EDGE: 0x812f,
+        LINEAR: 0x2601,
+        RGBA: 0x1908,
+        UNSIGNED_BYTE: 0x1401,
+        TRIANGLE_STRIP: 0x0005,
+        createShader: vi.fn(() => ({})),
+        shaderSource: vi.fn(),
+        compileShader: vi.fn(),
+        getShaderParameter: vi.fn(() => true),
+        deleteShader: vi.fn(),
+        createProgram: vi.fn(() => ({ id: "prog" })),
+        attachShader: vi.fn(),
+        linkProgram: vi.fn(),
+        getProgramParameter: vi.fn(() => true),
+        deleteProgram: vi.fn(),
+        createTexture: vi.fn(() => ({ id: "tex" })),
+        deleteTexture: vi.fn(),
+        useProgram: vi.fn(),
+        activeTexture: vi.fn(),
+        bindTexture: vi.fn(),
+        texParameteri: vi.fn(),
+        getUniformLocation: vi.fn((_prog: unknown, name: string) => ({ id: name })),
+        uniform1i: vi.fn(),
+        uniform1f,
+        viewport,
+        texImage2D: vi.fn(),
+        drawArrays: vi.fn(),
+      };
+      const canvas = {
+        width: 0,
+        height: 0,
+        clientWidth,
+        clientHeight,
+        getContext: vi.fn((type: string) => (type === "webgl2" ? mockGl : null)),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      } as unknown as HTMLCanvasElement;
+      return { canvas, viewport, uniform1f };
+    };
+
+    const origDpr = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
+    const origMatchMedia = window.matchMedia;
+    const origUa = Object.getOwnPropertyDescriptor(navigator, "userAgent");
+
+    try {
+      // (a) Desktop MacBook Pro Retina (CSS 1504x846 @ 2x -> 3008x1692 physical) viewing Windows 4K 3840x2160
+      Object.defineProperty(window, "devicePixelRatio", { value: 2, configurable: true });
+      window.matchMedia = vi.fn(() => ({ matches: false }) as MediaQueryList);
+      Object.defineProperty(navigator, "userAgent", {
+        value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36",
+        configurable: true,
+      });
+
+      const desktop = createGlHarness(1504, 846);
+      const desktopPipeline = new WebCodecsVideoPipeline({ canvas: desktop.canvas });
+      desktopPipeline.feedFrame(makeIdrFrame(1, SAMPLE_SPS_HIGH, 3840, 2160));
+      decoders[decoders.length - 1]!.emitFrame(createMockVideoFrame(3840, 2160, 16_667));
+      flushRaf();
+
+      expect(desktop.canvas.width).toBe(3008);
+      expect(desktop.canvas.height).toBe(1692);
+      expect(desktop.viewport).toHaveBeenCalledWith(0, 0, 3008, 1692);
+      expect(desktop.uniform1f).toHaveBeenCalledWith({ id: "u_bicubic" }, 1.0);
+      desktopPipeline.dispose();
+
+      // (b) Mobile iPhone 3x DPR (pointer: coarse) in landscape (844x390) viewing 1080p: caps to 2x (1387x780), NOT 3x (1920x1080)
+      Object.defineProperty(window, "devicePixelRatio", { value: 3, configurable: true });
+      window.matchMedia = vi.fn((q: string) => ({ matches: q === "(pointer: coarse)" }) as MediaQueryList);
+      Object.defineProperty(navigator, "userAgent", {
+        value: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148",
+        configurable: true,
+      });
+
+      const mobileLandscape = createGlHarness(844, 390);
+      const mobileLandscapePipeline = new WebCodecsVideoPipeline({ canvas: mobileLandscape.canvas });
+      mobileLandscapePipeline.feedFrame(makeIdrFrame(1, SAMPLE_SPS_HIGH, 1920, 1080));
+      decoders[decoders.length - 1]!.emitFrame(createMockVideoFrame(1920, 1080, 16_667));
+      flushRaf();
+
+      expect(mobileLandscape.canvas.width).toBe(1387);
+      expect(mobileLandscape.canvas.height).toBe(780);
+      expect(mobileLandscape.viewport).toHaveBeenCalledWith(0, 0, 1387, 780);
+      mobileLandscapePipeline.dispose();
+
+      // (c) Mobile iPhone 3x DPR in portrait (390x844) viewing 1080p: caps cleanly below 3x (499x281 vs 1170x658)
+      const mobilePortrait = createGlHarness(390, 844);
+      const mobilePortraitPipeline = new WebCodecsVideoPipeline({ canvas: mobilePortrait.canvas });
+      mobilePortraitPipeline.feedFrame(makeIdrFrame(1, SAMPLE_SPS_HIGH, 1920, 1080));
+      decoders[decoders.length - 1]!.emitFrame(createMockVideoFrame(1920, 1080, 16_667));
+      flushRaf();
+
+      expect(mobilePortrait.canvas.width).toBe(499);
+      expect(mobilePortrait.canvas.height).toBe(281);
+      mobilePortraitPipeline.dispose();
+
+      // (d) Mobile 2D canvas fallback also caps backing pixels and scales drawImage to backing dimensions
+      const drawImage2d = vi.fn();
+      const canvas2d = {
+        width: 0,
+        height: 0,
+        clientWidth: 844,
+        clientHeight: 390,
+        getContext: vi.fn((type: string) => (type === "2d" ? { drawImage: drawImage2d } : null)),
+      } as unknown as HTMLCanvasElement;
+      const mobile2dPipeline = new WebCodecsVideoPipeline({ canvas: canvas2d });
+      mobile2dPipeline.feedFrame(makeIdrFrame(1, SAMPLE_SPS_HIGH, 1920, 1080));
+      const frame2d = createMockVideoFrame(1920, 1080, 16_667);
+      decoders[decoders.length - 1]!.emitFrame(frame2d);
+      flushRaf();
+
+      expect(canvas2d.width).toBe(1387);
+      expect(canvas2d.height).toBe(780);
+      expect(drawImage2d).toHaveBeenCalledWith(frame2d, 0, 0, 1387, 780);
+      mobile2dPipeline.dispose();
+    } finally {
+      if (origDpr) Object.defineProperty(window, "devicePixelRatio", origDpr);
+      window.matchMedia = origMatchMedia;
+      if (origUa) Object.defineProperty(navigator, "userAgent", origUa);
+    }
+  });
+});
+
+describe("computeCanvasBackingScale & detectMobileViewport", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("keeps exact desktop DPR clamped to [1, 3] regardless of CSS/video dimensions", () => {
+    // MacBook Pro Retina 2x viewing 4K
+    expect(
+      computeCanvasBackingScale({
+        rawDpr: 2,
+        isMobileViewport: false,
+        cssWidth: 1504,
+        cssHeight: 846,
+        videoWidth: 3840,
+        videoHeight: 2160,
+      }),
+    ).toBe(2);
+
+    // 3x desktop monitor stays 3x; >3 clamps to 3; <1 or NaN clamps to 1
+    expect(
+      computeCanvasBackingScale({
+        rawDpr: 3,
+        isMobileViewport: false,
+        cssWidth: 1280,
+        cssHeight: 720,
+        videoWidth: 3840,
+        videoHeight: 2160,
+      }),
+    ).toBe(3);
+    expect(
+      computeCanvasBackingScale({
+        rawDpr: 4,
+        isMobileViewport: false,
+        cssWidth: 1280,
+        cssHeight: 720,
+        videoWidth: 3840,
+        videoHeight: 2160,
+      }),
+    ).toBe(3);
+    expect(
+      computeCanvasBackingScale({
+        rawDpr: 0.75,
+        isMobileViewport: false,
+        cssWidth: 1280,
+        cssHeight: 720,
+        videoWidth: 1920,
+        videoHeight: 1080,
+      }),
+    ).toBe(1);
+    expect(
+      computeCanvasBackingScale({
+        rawDpr: Number.NaN,
+        isMobileViewport: false,
+        cssWidth: 1280,
+        cssHeight: 720,
+        videoWidth: 1920,
+        videoHeight: 1080,
+      }),
+    ).toBe(1);
+  });
+
+  it("caps mobile 3x DPR to at most 2x and never supersamples past source video pixel density", () => {
+    // iPhone 3x landscape (844x390) viewing 1080p: source ratio > 2, caps at 2x (not 3x)
+    expect(
+      computeCanvasBackingScale({
+        rawDpr: 3,
+        isMobileViewport: true,
+        cssWidth: 844,
+        cssHeight: 390,
+        videoWidth: 1920,
+        videoHeight: 1080,
+      }),
+    ).toBe(2);
+
+    // iPhone 3x landscape (844x390) viewing 720p: videoWidth/cssWidth = 1280/844 ≈ 1.5166
+    expect(
+      computeCanvasBackingScale({
+        rawDpr: 3,
+        isMobileViewport: true,
+        cssWidth: 844,
+        cssHeight: 390,
+        videoWidth: 1280,
+        videoHeight: 720,
+      }),
+    ).toBeCloseTo(1280 / 844, 5);
+
+    // iPhone 3x portrait (390x844) viewing 1080p: videoHeight/cssHeight = 1080/844 ≈ 1.2796
+    expect(
+      computeCanvasBackingScale({
+        rawDpr: 3,
+        isMobileViewport: true,
+        cssWidth: 390,
+        cssHeight: 844,
+        videoWidth: 1920,
+        videoHeight: 1080,
+      }),
+    ).toBeCloseTo(1080 / 844, 5);
+
+    // Zoomed-in mobile viewport or low-res source clamps safely at 1x
+    expect(
+      computeCanvasBackingScale({
+        rawDpr: 3,
+        isMobileViewport: true,
+        cssWidth: 1920,
+        cssHeight: 1080,
+        videoWidth: 1280,
+        videoHeight: 720,
+      }),
+    ).toBe(1);
+
+    // Mobile device with native 1.5x DPR stays at 1.5x
+    expect(
+      computeCanvasBackingScale({
+        rawDpr: 1.5,
+        isMobileViewport: true,
+        cssWidth: 844,
+        cssHeight: 390,
+        videoWidth: 3840,
+        videoHeight: 2160,
+      }),
+    ).toBe(1.5);
+  });
+
+  it("detects mobile viewports via coarse pointer media query or mobile user agent", () => {
+    const origMatchMedia = window.matchMedia;
+    const origUa = Object.getOwnPropertyDescriptor(navigator, "userAgent");
+    try {
+      window.matchMedia = vi.fn(() => ({ matches: false }) as MediaQueryList);
+      Object.defineProperty(navigator, "userAgent", {
+        value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36",
+        configurable: true,
+      });
+      expect(detectMobileViewport()).toBe(false);
+
+      window.matchMedia = vi.fn((q: string) => ({ matches: q === "(pointer: coarse)" }) as MediaQueryList);
+      expect(detectMobileViewport()).toBe(true);
+
+      window.matchMedia = vi.fn(() => ({ matches: false }) as MediaQueryList);
+      Object.defineProperty(navigator, "userAgent", {
+        value: "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Mobile",
+        configurable: true,
+      });
+      expect(detectMobileViewport()).toBe(true);
+    } finally {
+      window.matchMedia = origMatchMedia;
+      if (origUa) Object.defineProperty(navigator, "userAgent", origUa);
     }
   });
 });

@@ -455,6 +455,9 @@ describe("RemoteDesktopViewer back-to-origin, background PiP, device switcher & 
       await act(async () => {
         topBarRdBtn.click();
       });
+      await vi.waitFor(() => {
+        expect(document.body.querySelector('[data-testid="ask-rd-resume-active"]')).not.toBeNull();
+      });
       const resumeCard = document.body.querySelector('[data-testid="ask-rd-resume-active"]');
       expect(resumeCard).not.toBeNull();
       expect(resumeCard?.textContent).toContain("MacBook Pro");
@@ -467,6 +470,9 @@ describe("RemoteDesktopViewer back-to-origin, background PiP, device switcher & 
 
       await act(async () => {
         topBarRdBtn.click();
+      });
+      await vi.waitFor(() => {
+        expect(document.body.querySelector('[data-testid="ask-rd-close-bg-btn"]')).not.toBeNull();
       });
       const closeBgBtn = document.body.querySelector('[data-testid="ask-rd-close-bg-btn"]') as HTMLButtonElement;
       await act(async () => {

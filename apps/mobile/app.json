@@ -2,7 +2,7 @@
   "expo": {
     "name": "Memento",
     "slug": "memento",
-    "version": "1.0.318",
+    "version": "1.0.319",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "primaryColor": "#0071E3",
@@ -10,7 +10,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.ihasy.memento",
-      "buildNumber": "104",
+      "buildNumber": "105",
       "appleTeamId": "WHNZV34GK4",
       "icon": {
         "light": "./assets/icon.png",
@@ -99,6 +99,7 @@
       ],
       "./plugins/withLiveActivity.js",
       "./plugins/withDisableWebViewZoom.js",
+      "./plugins/withIosUrlCacheOptimize.js",
       "./plugins/withRemoteDesktopOrientation.js",
       "./plugins/withAndroidSecurityAndQueries.js",
       "./plugins/withAndroidFileShare.js",

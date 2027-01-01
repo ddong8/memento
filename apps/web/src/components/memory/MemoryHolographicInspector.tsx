@@ -1,9 +1,13 @@
 "use client";
 
+import type { CSSProperties } from "react";
 import dynamic from "next/dynamic";
 import type { EntityDetail } from "@/lib/memory-entity";
 import { Icon } from "@/components/aurora/Icon";
 import { TYPE_COLORS } from "@/components/memory/memory-types";
+
+const OFFSCREEN_INSPECTOR_REL_STYLE: CSSProperties = { contentVisibility: "auto", containIntrinsicSize: "auto 38px" };
+const OFFSCREEN_INSPECTOR_OBS_STYLE: CSSProperties = { contentVisibility: "auto", containIntrinsicSize: "auto 84px" };
 
 const MarkdownViewer = dynamic(
   () => import("@/components/viewers/MarkdownViewer"),
@@ -116,6 +120,7 @@ export function MemoryHolographicInspector({
                   <div
                     key={idx}
                     onClick={() => onJumpToEntity(rel.target_name)}
+                    style={entity.outgoing_relations.length > 8 ? OFFSCREEN_INSPECTOR_REL_STYLE : undefined}
                     className="p-2 rounded-xl bg-[var(--aurora-surface)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] cursor-pointer transition-[background-color,border-color] duration-150 flex items-center justify-between gap-2 group"
                   >
                     <div className="flex items-center gap-1.5 min-w-0 flex-1">
@@ -151,6 +156,7 @@ export function MemoryHolographicInspector({
                   <div
                     key={idx}
                     onClick={() => onJumpToEntity(rel.source_name)}
+                    style={entity.incoming_relations.length > 8 ? OFFSCREEN_INSPECTOR_REL_STYLE : undefined}
                     className="p-2 rounded-xl bg-[var(--aurora-surface)] hover:bg-[var(--aurora-chip)] border border-[var(--aurora-border)] cursor-pointer transition-[background-color,border-color] duration-150 flex items-center justify-between gap-2 group"
                   >
                     <div className="flex items-center gap-1.5 min-w-0 flex-1">
@@ -187,6 +193,7 @@ export function MemoryHolographicInspector({
                 {entity.observations.map((obs, i) => (
                   <div
                     key={i}
+                    style={entity.observations.length > 8 ? OFFSCREEN_INSPECTOR_OBS_STYLE : undefined}
                     className="p-2.5 rounded-xl bg-[var(--aurora-surface)] border border-[var(--aurora-border)] text-[12px] text-[var(--aurora-fg1)] leading-relaxed space-y-1"
                   >
                     <MarkdownViewer content={obs.content} compactText />

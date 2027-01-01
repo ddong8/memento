@@ -253,7 +253,10 @@ describe("AskTopBar button placement", () => {
     await act(async () => {
       rdBtn?.click();
     });
-    // Popover portals to document.body with viewport-safe clamping so narrow phones NEVER clip the left edge
+    // Popover portals to document.body (lazy-loaded via AskTopBarRemoteMenu) with viewport-safe clamping so narrow phones NEVER clip the left edge
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('[data-testid="ask-remote-desktop-popover"]')).not.toBeNull();
+    });
     const popover = document.body.querySelector('[data-testid="ask-remote-desktop-popover"]') as HTMLElement | null;
     expect(popover).not.toBeNull();
     expect(popover?.className).toContain("fixed");

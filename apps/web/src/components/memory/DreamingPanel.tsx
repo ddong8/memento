@@ -267,7 +267,16 @@ export default function DreamingPanel({
           const id = str(j.id);
           const m = obj(j.stage_metrics);
           return (
-            <div key={id} style={{ borderTop: "1px solid var(--aurora-border)", padding: "10px 0" }}>
+            <div
+              key={id}
+              style={{
+                borderTop: "1px solid var(--aurora-border)",
+                padding: "10px 0",
+                ...(journals.length > 8 && openJournal !== id
+                  ? { contentVisibility: "auto", containIntrinsicSize: "auto 72px" }
+                  : null),
+              }}
+            >
               <button
                 type="button"
                 onClick={() => toggleJournal(id)}
@@ -319,7 +328,20 @@ export default function DreamingPanel({
           </button>
           {showInactive &&
             inactive.map((m) => (
-              <div key={str(m.id)} style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "10px 0", borderTop: "1px solid var(--aurora-border)", marginTop: 8 }}>
+              <div
+                key={str(m.id)}
+                style={{
+                  display: "flex",
+                  gap: 10,
+                  alignItems: "flex-start",
+                  padding: "10px 0",
+                  borderTop: "1px solid var(--aurora-border)",
+                  marginTop: 8,
+                  ...(inactive.length > 8
+                    ? { contentVisibility: "auto", containIntrinsicSize: "auto 84px" }
+                    : null),
+                }}
+              >
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                     <Chip tone="neutral">{statusLabel(m.status)}</Chip>

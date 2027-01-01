@@ -82,7 +82,22 @@ interface PluginContextValue {
   uninstallPlugin: (pluginId: string) => Promise<PluginsResponse>;
 }
 
-const CACHE_KEY = "memento_plugins_cache_v1";
+export const PLUGINS_CACHE_KEY = "memento_plugins_cache_v1";
+export const PLUGINS_MOBILE_IDLE_TIMEOUT_MS = 2500;
+export const PLUGINS_MOBILE_FALLBACK_DELAY_MS = 1600;
+const CACHE_KEY = PLUGINS_CACHE_KEY;
+
+export function isMobilePluginsViewport(): boolean {
+  if (typeof window === "undefined") return false;
+  if (typeof document !== "undefined" && document.documentElement?.getAttribute("data-client") === "mobile") {
+    return true;
+  }
+  return window.innerWidth < 768;
+}
+
+export function shouldDeferPluginsRevalidation(hasCached: boolean): boolean {
+  return hasCached && isMobilePluginsViewport();
+}
 
 function readCached(): PluginsResponse | null {
   if (typeof window === "undefined") return null;
@@ -202,8 +217,24 @@ export function PluginProvider({ children }: { children: React.ReactNode }) {
 
   const inflightRef = useRef<Promise<void> | null>(null);
   const lastFetchedAuthKeyRef = useRef<string | null>(null);
+  const deferredRevalidateCancelRef = useRef<(() => void) | null>(null);
+
+  const cancelDeferredRevalidation = useCallback(() => {
+    const cancel = deferredRevalidateCancelRef.current;
+    if (cancel) {
+      deferredRevalidateCancelRef.current = null;
+      cancel();
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      cancelDeferredRevalidation();
+    };
+  }, [cancelDeferredRevalidation]);
 
   const refreshPlugins = useCallback(async () => {
+    cancelDeferredRevalidation();
     if (!token && !user) return;
     if (inflightRef.current) return inflightRef.current;
     setLoading(true);
@@ -223,11 +254,17 @@ export function PluginProvider({ children }: { children: React.ReactNode }) {
     })();
     inflightRef.current = run;
     return run;
-  }, [token, user, applyPayload]);
+  }, [token, user, applyPayload, cancelDeferredRevalidation]);
+
+  const refreshPluginsRef = useRef(refreshPlugins);
+  useEffect(() => {
+    refreshPluginsRef.current = refreshPlugins;
+  }, [refreshPlugins]);
 
   useEffect(() => {
     if (!user && !token) {
       if (authLoading) return;
+      cancelDeferredRevalidation();
       lastFetchedAuthKeyRef.current = null;
       const cur = getClientPluginSnapshot();
       if (cur.plugins.length > 0 || Object.keys(cur.serverCapabilities).length > 0 || cur.loaded) {
@@ -243,10 +280,45 @@ export function PluginProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     lastFetchedAuthKeyRef.current = authKey;
+
+    cancelDeferredRevalidation();
+    const hasCached = Boolean(readCached());
+    if (shouldDeferPluginsRevalidation(hasCached)) {
+      let cancelled = false;
+      let idleId: number | null = null;
+      let delayTimer: ReturnType<typeof setTimeout> | null = null;
+      const w = window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+        cancelIdleCallback?: (id: number) => void;
+      };
+      const runDeferred = () => {
+        if (cancelled) return;
+        deferredRevalidateCancelRef.current = null;
+        void refreshPluginsRef.current();
+      };
+      if (typeof w.requestIdleCallback === "function") {
+        idleId = w.requestIdleCallback(runDeferred, { timeout: PLUGINS_MOBILE_IDLE_TIMEOUT_MS });
+      } else {
+        delayTimer = setTimeout(runDeferred, PLUGINS_MOBILE_FALLBACK_DELAY_MS);
+      }
+      deferredRevalidateCancelRef.current = () => {
+        cancelled = true;
+        if (idleId !== null && typeof w.cancelIdleCallback === "function") {
+          w.cancelIdleCallback(idleId);
+          idleId = null;
+        }
+        if (delayTimer !== null) {
+          clearTimeout(delayTimer);
+          delayTimer = null;
+        }
+      };
+      return;
+    }
+
     void refreshPlugins();
     // Keyed on the user's id: the user object itself is new on every auth refresh
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id, token, authLoading, refreshPlugins]);
+  }, [user?.id, token, authLoading, refreshPlugins, cancelDeferredRevalidation]);
 
   const installPlugin = useCallback(
     async (pluginId: string, config: Record<string, unknown> = {}, enabled = true) => {

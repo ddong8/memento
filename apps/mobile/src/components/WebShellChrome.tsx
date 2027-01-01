@@ -218,6 +218,7 @@ export function FloatingTabBar({
   tabBarBottom,
   transitionDurationMs = 180,
   glassEnabled,
+  suspendAndroidBlur = false,
   dark,
   surface,
   tabBorder,
@@ -233,6 +234,7 @@ export function FloatingTabBar({
   tabBarBottom: number;
   transitionDurationMs?: number;
   glassEnabled: boolean;
+  suspendAndroidBlur?: boolean;
   dark: boolean;
   surface: string;
   tabBorder: string;
@@ -359,6 +361,7 @@ export function FloatingTabBar({
           surfaceColor={surface}
           borderColor={tabBorder}
           blurTarget={Platform.OS === "android" && !tabBarHidden ? blurTargetRef : undefined}
+          suspendAndroidBlur={suspendAndroidBlur}
           variant="tabbar"
           style={styles.tabBarDock}
         >

@@ -101,6 +101,7 @@ export default function InboxPage() {
             display: "flex", alignItems: "center", gap: 12,
             padding: "14px 16px", flexWrap: "wrap",
             borderTop: i === 0 ? "none" : "1px solid var(--aurora-border)",
+            ...(items.length > 8 ? { contentVisibility: "auto", containIntrinsicSize: "auto 68px" } : null),
           }}>
             <div style={{ flex: 1, minWidth: 200 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>

@@ -7,8 +7,26 @@ export interface OfflineSnapshotItem {
   time?: string;
 }
 
+export type WebViewBridgeMessageType =
+  | "alert"
+  | "notify"
+  | "share"
+  | "share_file"
+  | "live_activity"
+  | "route"
+  | "server:switch"
+  | "haptic"
+  | "theme"
+  | "glass"
+  | "overlay"
+  | "orientation"
+  | "snapshot"
+  | "sse_status"
+  | "pong"
+  | "scroll_activity";
+
 export interface WebViewBridgeMessage {
-  type?: string;
+  type?: WebViewBridgeMessageType | (string & {});
   id?: string | number;
   bg?: string;
   pageBg?: string;
@@ -73,6 +91,7 @@ export const PRIVILEGED_BRIDGE_TYPES = new Set<string>([
   "snapshot",
   "sse_status",
   "pong",
+  "scroll_activity",
 ]);
 
 export type OrientationMode = "portrait" | "landscape" | "auto";
@@ -262,6 +281,8 @@ export const MEMENTO_WEBVIEW_STATIC_PROPS = {
   hideKeyboardAccessoryView: true,
   allowsInlineMediaPlayback: true,
   mediaPlaybackRequiresUserAction: false,
+  cacheEnabled: true,
+  domStorageEnabled: true,
   injectedJavaScriptBeforeContentLoadedForMainFrameOnly: true,
   mediaCapturePermissionGrantType: "prompt" as const,
 };

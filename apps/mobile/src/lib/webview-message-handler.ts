@@ -139,6 +139,7 @@ export interface WebViewBridgeDispatchContext {
   onRouteChange: (tab: MobileTabId | null) => void;
   onRouteHrefChange?: (href: string) => void;
   onPong?: (id: number) => void;
+  onScrollActivityChange?: (active: boolean) => void;
   onSseStatusChange: (connected: boolean) => void;
   onSwitchServer: (target: string, resetAuth: boolean) => void;
   onSnapshotUpdate: (items: OfflineSnapshotItem[]) => void;
@@ -214,10 +215,16 @@ export function dispatchWebViewBridgeMessage(msg: WebViewBridgeMessage, ctx: Web
   if (msg.type === "route") {
     const path = typeof msg.path === "string" ? msg.path : "";
     ctx.onRouteChange(matchTabForPath(path));
+    ctx.onScrollActivityChange?.(false);
     const rawHref = typeof msg.href === "string" && msg.href.trim() ? msg.href.trim() : path.trim();
     if (rawHref && ctx.onRouteHrefChange) {
       ctx.onRouteHrefChange(rawHref);
     }
+    return;
+  }
+
+  if (msg.type === "scroll_activity" && typeof msg.active === "boolean") {
+    ctx.onScrollActivityChange?.(msg.active);
     return;
   }
 

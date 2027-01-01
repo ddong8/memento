@@ -25,6 +25,7 @@ import {
   NATIVE_CREDENTIAL_KEYCHAIN_SERVICE,
   NATIVE_TOKEN_KEYCHAIN_KEY,
   pickOptimisticStandaloneRoute,
+  prewarmOriginConnection,
   REFRESH_TOKEN_KEY,
   refreshStoredToken,
   resolvePostSignOutServer,
@@ -369,6 +370,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         activeCustom = optimistic.customApiBase;
         activeMode = optimistic.mode;
       }
+
+      // Warm DNS + TCP + TLS 1.3 session tickets immediately while React Native & WebView mount in parallel.
+      void prewarmOriginConnection(activeWeb);
 
       setServer(activeWeb);
       setApiBase(activeApi);

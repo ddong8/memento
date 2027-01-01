@@ -21,6 +21,7 @@ import Sidebar from "@/components/layout/Sidebar";
 import Header from "@/components/layout/Header";
 import RouteKeepAlive from "@/components/layout/RouteKeepAlive";
 import { MobilePullToRefresh } from "@/components/layout/MobilePullToRefresh";
+import { MobileRoutePrewarmer } from "@/components/layout/MobileRoutePrewarmer";
 import { GlobalDialogHost } from "@/components/ui/ConfirmDialog";
 import { ErrorBoundary } from "@/components/aurora/ErrorBoundary";
 import { Icon } from "@/components/aurora/Icon";
@@ -40,6 +41,37 @@ export interface AuthenticatedAppShellProps {
   children: React.ReactNode;
 }
 
+const DESKTOP_SIDEBAR_MEDIA_QUERY = "(min-width: 1024px)";
+
+function subscribeDesktopViewport(onChange: () => void): () => void {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return () => {};
+  }
+  const mql = window.matchMedia(DESKTOP_SIDEBAR_MEDIA_QUERY);
+  const listener = () => onChange();
+  if (typeof mql.addEventListener === "function") {
+    mql.addEventListener("change", listener);
+    return () => mql.removeEventListener("change", listener);
+  }
+  if (typeof mql.addListener === "function") {
+    mql.addListener(listener);
+    return () => mql.removeListener(listener);
+  }
+  return () => {};
+}
+
+function getDesktopViewportSnapshot(): boolean {
+  if (typeof window === "undefined") return true;
+  if (typeof window.matchMedia === "function") {
+    return window.matchMedia(DESKTOP_SIDEBAR_MEDIA_QUERY).matches;
+  }
+  return typeof window.innerWidth === "number" ? window.innerWidth >= 1024 : true;
+}
+
+function getDesktopViewportServerSnapshot(): boolean {
+  return true;
+}
+
 function AppShellInner({
   sidebarOpen,
   setSidebarOpen,
@@ -53,9 +85,19 @@ function AppShellInner({
   const { user } = useAuth();
   const { locale } = useI18n();
   const pathname = usePathname();
+  const isDesktopViewport = useSyncExternalStore(
+    subscribeDesktopViewport,
+    getDesktopViewportSnapshot,
+    getDesktopViewportServerSnapshot,
+  );
+  const [sidebarEverOpened, setSidebarEverOpened] = useState(false);
+  if (sidebarOpen && !sidebarEverOpened) {
+    setSidebarEverOpened(true);
+  }
   const isAskRoute = Boolean(pathname && (pathname === "/ask" || pathname.startsWith("/ask/")));
   const isRemoteDesktopRoute = Boolean(pathname && /^\/devices\/[^/]+\/remote(?:\/|$)/.test(pathname));
   const isFullViewportRoute = isAskRoute || isRemoteDesktopRoute;
+  const shouldMountSidebar = !isRemoteDesktopRoute && (isDesktopViewport || sidebarOpen || sidebarEverOpened);
   const isStageRoute = Boolean(
     pathname &&
       (pathname === "/memory" ||
@@ -87,7 +129,7 @@ function AppShellInner({
 
   return (
     <div data-memento-shell="1" className={`min-h-dvh ${isFullViewportRoute ? "h-[100dvh] overflow-hidden" : ""}`}>
-      {!isRemoteDesktopRoute && (
+      {shouldMountSidebar && (
         <ErrorBoundary label="Sidebar" variant="inline" className="fixed left-3 top-3 z-40 max-w-xs">
           <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
         </ErrorBoundary>
@@ -267,6 +309,7 @@ function AuthenticatedShellOverlaysAndChrome({ children }: { children: React.Rea
         <ActiveRunsMonitor />
       </ErrorBoundary>
       <BuildUpdatePill />
+      <MobileRoutePrewarmer />
       <AppShellInner sidebarOpen={sidebarOpen} setSidebarOpen={setSidebarOpen}>
         {children}
       </AppShellInner>

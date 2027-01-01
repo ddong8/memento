@@ -5,8 +5,27 @@ import dynamic from "next/dynamic";
 import { AskEmptyState, insertShortcut } from "@/components/ask/AskEmptyState";
 import { AskTopBar } from "@/components/ask/AskTopBar";
 
+type AskMessageListModule = typeof import("@/components/ask/AskMessageList");
+
+let askMessageListPromise: Promise<AskMessageListModule> | null = null;
+
+export const loadAskMessageList = (): Promise<AskMessageListModule> => {
+  if (!askMessageListPromise) {
+    askMessageListPromise = import("@/components/ask/AskMessageList").catch((err) => {
+      askMessageListPromise = null;
+      throw err;
+    });
+  }
+  return askMessageListPromise;
+};
+
+/** Eagerly fetch the AskMessageList chunk in parallel with conversation fetch to eliminate serial waterfall. */
+export function preloadAskMessageList(): Promise<AskMessageListModule> {
+  return loadAskMessageList();
+}
+
 const AskMessageList = dynamic(
-  () => import("@/components/ask/AskMessageList").then((m) => m.AskMessageList),
+  () => loadAskMessageList().then((m) => m.AskMessageList),
   {
     ssr: false,
     loading: () => (

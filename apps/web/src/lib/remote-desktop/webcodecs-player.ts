@@ -581,6 +581,13 @@ export class WebCodecsVideoPipeline {
   private glBicubicLoc: WebGLUniformLocation | null = null;
   private glContextLost = false;
   private hasGlFrame = false;
+  private glStateBound = false;
+  private lastGlViewportWidth = 0;
+  private lastGlViewportHeight = 0;
+  private lastGlSharpness = Number.NaN;
+  private lastGlBicubic = Number.NaN;
+  private cachedCssWidth = 0;
+  private cachedCssHeight = 0;
   private zoomScale = 1;
   private sharpnessOverride: number | null = null;
   private ctx: CanvasRenderingContext2D | null = null;
@@ -664,6 +671,7 @@ export class WebCodecsVideoPipeline {
       }
       this.glContextLost = true;
       this.hasGlFrame = false;
+      this.resetGlStateCache();
     };
     this.onContextRestored = () => {
       if (this.disposed || this.fatalTriggered) return;
@@ -719,11 +727,56 @@ export class WebCodecsVideoPipeline {
   }
 
   /**
-   * Re-evaluates the WebGL2 backing buffer after canvas layout / orientation changes and redraws
-   * the latest GPU texture immediately if dimensions changed.
+   * Updates cached CSS viewport dimensions (typically from a ResizeObserver) and immediately
+   * resizes + redraws the WebGL2 backing buffer from the existing GPU texture without causing
+   * per-frame forced layout reads.
+   */
+  public setViewportSize(width: number, height: number): void {
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+      return;
+    }
+    this.cachedCssWidth = width;
+    this.cachedCssHeight = height;
+    this.syncBackingBufferAndRedraw(true);
+  }
+
+  /**
+   * Re-reads the canvas CSS viewport dimensions into cache and redraws the latest GPU texture
+   * immediately if backing dimensions changed.
    */
   public refreshViewportSize(): void {
+    const rawW = this.canvas.clientWidth;
+    const rawH = this.canvas.clientHeight;
+    const cssW = typeof rawW === "number" ? rawW : 0;
+    const cssH = typeof rawH === "number" ? rawH : 0;
+    if (cssW > 0 && cssH > 0) {
+      this.cachedCssWidth = cssW;
+      this.cachedCssHeight = cssH;
+    }
     this.syncBackingBufferAndRedraw(true);
+  }
+
+  private getEffectiveCssSize(): { width: number; height: number } {
+    if (this.cachedCssWidth > 0 && this.cachedCssHeight > 0) {
+      return { width: this.cachedCssWidth, height: this.cachedCssHeight };
+    }
+    const rawW = this.canvas.clientWidth;
+    const rawH = this.canvas.clientHeight;
+    const cssW = typeof rawW === "number" ? rawW : 0;
+    const cssH = typeof rawH === "number" ? rawH : 0;
+    if (cssW > 0 && cssH > 0) {
+      this.cachedCssWidth = cssW;
+      this.cachedCssHeight = cssH;
+    }
+    return { width: cssW, height: cssH };
+  }
+
+  private resetGlStateCache(): void {
+    this.glStateBound = false;
+    this.lastGlViewportWidth = 0;
+    this.lastGlViewportHeight = 0;
+    this.lastGlSharpness = Number.NaN;
+    this.lastGlBicubic = Number.NaN;
   }
 
   private syncBackingBufferAndRedraw(commit: boolean): void {
@@ -1352,6 +1405,8 @@ export class WebCodecsVideoPipeline {
       this.glSharpnessLoc = uSharpness;
       this.glBicubicLoc = uBicubic;
       this.glContextLost = false;
+      this.resetGlStateCache();
+      this.glStateBound = true;
       return true;
     } catch {
       this.disposeGlResources();
@@ -1378,6 +1433,7 @@ export class WebCodecsVideoPipeline {
     this.glSharpnessLoc = null;
     this.glBicubicLoc = null;
     this.hasGlFrame = false;
+    this.resetGlStateCache();
   }
 
   /**
@@ -1394,8 +1450,7 @@ export class WebCodecsVideoPipeline {
     if (videoWidth <= 0 || videoHeight <= 0) {
       return { width: videoWidth, height: videoHeight, downscaled: false };
     }
-    const cssW = typeof this.canvas.clientWidth === "number" ? this.canvas.clientWidth : 0;
-    const cssH = typeof this.canvas.clientHeight === "number" ? this.canvas.clientHeight : 0;
+    const { width: cssW, height: cssH } = this.getEffectiveCssSize();
     if (cssW <= 0 || cssH <= 0) {
       return { width: videoWidth, height: videoHeight, downscaled: false };
     }
@@ -1440,8 +1495,7 @@ export class WebCodecsVideoPipeline {
       // Catmull-Rom negative lobes already add crispness; keep CAS gentle so thin CJK strokes never ring/halo
       return 0.28;
     }
-    const cssW = typeof this.canvas.clientWidth === "number" ? this.canvas.clientWidth : 0;
-    const cssH = typeof this.canvas.clientHeight === "number" ? this.canvas.clientHeight : 0;
+    const { width: cssW, height: cssH } = this.getEffectiveCssSize();
     const rawDpr = typeof window !== "undefined" && typeof window.devicePixelRatio === "number" ? window.devicePixelRatio : 1;
     const effectiveScale = computeCanvasBackingScale({
       rawDpr,
@@ -1470,19 +1524,42 @@ export class WebCodecsVideoPipeline {
     isMobileViewport: boolean,
   ): void {
     if (!this.gl || !this.glTexture || !this.glProgram || this.glContextLost) return;
-    this.gl.viewport(0, 0, this.canvas.width || backingWidth || videoWidth, this.canvas.height || backingHeight || videoHeight);
-    this.gl.useProgram(this.glProgram);
-    if (this.glSharpnessLoc !== null && typeof this.gl.uniform1f === "function") {
-      this.gl.uniform1f(
-        this.glSharpnessLoc,
-        this.resolveEffectiveSharpness(videoWidth, videoHeight, downscaled, isMobileViewport),
-      );
+    if (!this.glStateBound) {
+      this.gl.useProgram(this.glProgram);
+      this.gl.activeTexture(this.gl.TEXTURE0);
+      this.gl.bindTexture(this.gl.TEXTURE_2D, this.glTexture);
+      this.glStateBound = true;
     }
-    if (this.glBicubicLoc !== null && typeof this.gl.uniform1f === "function") {
-      this.gl.uniform1f(this.glBicubicLoc, downscaled ? 1.0 : 0.0);
+    const vpW = this.canvas.width || backingWidth || videoWidth;
+    const vpH = this.canvas.height || backingHeight || videoHeight;
+    if (vpW !== this.lastGlViewportWidth || vpH !== this.lastGlViewportHeight) {
+      this.gl.viewport(0, 0, vpW, vpH);
+      this.lastGlViewportWidth = vpW;
+      this.lastGlViewportHeight = vpH;
     }
-    this.gl.activeTexture(this.gl.TEXTURE0);
-    this.gl.bindTexture(this.gl.TEXTURE_2D, this.glTexture);
+    const nextSharpness = this.resolveEffectiveSharpness(
+      videoWidth,
+      videoHeight,
+      downscaled,
+      isMobileViewport,
+    );
+    if (
+      this.glSharpnessLoc !== null &&
+      typeof this.gl.uniform1f === "function" &&
+      nextSharpness !== this.lastGlSharpness
+    ) {
+      this.gl.uniform1f(this.glSharpnessLoc, nextSharpness);
+      this.lastGlSharpness = nextSharpness;
+    }
+    const nextBicubic = downscaled ? 1.0 : 0.0;
+    if (
+      this.glBicubicLoc !== null &&
+      typeof this.gl.uniform1f === "function" &&
+      nextBicubic !== this.lastGlBicubic
+    ) {
+      this.gl.uniform1f(this.glBicubicLoc, nextBicubic);
+      this.lastGlBicubic = nextBicubic;
+    }
     this.gl.drawArrays(this.gl.TRIANGLE_STRIP, 0, 4);
   }
 
@@ -1539,8 +1616,12 @@ export class WebCodecsVideoPipeline {
         if (this.glContextLost) {
           return;
         }
-        this.gl.activeTexture(this.gl.TEXTURE0);
-        this.gl.bindTexture(this.gl.TEXTURE_2D, this.glTexture);
+        if (!this.glStateBound) {
+          this.gl.useProgram(this.glProgram);
+          this.gl.activeTexture(this.gl.TEXTURE0);
+          this.gl.bindTexture(this.gl.TEXTURE_2D, this.glTexture);
+          this.glStateBound = true;
+        }
         this.gl.texImage2D(
           this.gl.TEXTURE_2D,
           0,

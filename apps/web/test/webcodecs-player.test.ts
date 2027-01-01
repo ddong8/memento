@@ -920,6 +920,155 @@ describe("WebCodecsVideoPipeline", () => {
       if (origUa) Object.defineProperty(navigator, "userAgent", origUa);
     }
   });
+
+  it("caches viewport size to eliminate 60Hz clientWidth/clientHeight layout reads, updates immediately via setViewportSize, and eliminates redundant WebGL state churn", () => {
+    const origDpr = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
+    const origMatchMedia = window.matchMedia;
+    const origUa = Object.getOwnPropertyDescriptor(navigator, "userAgent");
+
+    try {
+      Object.defineProperty(window, "devicePixelRatio", { value: 2, configurable: true });
+      window.matchMedia = vi.fn(() => ({ matches: false }) as MediaQueryList);
+      Object.defineProperty(navigator, "userAgent", {
+        value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 Chrome/131.0.0.0",
+        configurable: true,
+      });
+
+      let widthReads = 0;
+      let heightReads = 0;
+      let backingCssW = 1504;
+      let backingCssH = 846;
+
+      const useProgram = vi.fn();
+      const activeTexture = vi.fn();
+      const bindTexture = vi.fn();
+      const viewport = vi.fn();
+      const uniform1f = vi.fn();
+      const texImage2D = vi.fn();
+      const drawArrays = vi.fn();
+      const mockGl = {
+        VERTEX_SHADER: 0x8b31,
+        FRAGMENT_SHADER: 0x8b30,
+        COMPILE_STATUS: 0x8b81,
+        LINK_STATUS: 0x8b82,
+        TEXTURE0: 0x84c0,
+        TEXTURE_2D: 0x0de1,
+        TEXTURE_WRAP_S: 0x2802,
+        TEXTURE_WRAP_T: 0x2803,
+        TEXTURE_MIN_FILTER: 0x2801,
+        TEXTURE_MAG_FILTER: 0x2800,
+        CLAMP_TO_EDGE: 0x812f,
+        LINEAR: 0x2601,
+        RGBA: 0x1908,
+        UNSIGNED_BYTE: 0x1401,
+        TRIANGLE_STRIP: 0x0005,
+        createShader: vi.fn(() => ({})),
+        shaderSource: vi.fn(),
+        compileShader: vi.fn(),
+        getShaderParameter: vi.fn(() => true),
+        deleteShader: vi.fn(),
+        createProgram: vi.fn(() => ({ id: "prog" })),
+        attachShader: vi.fn(),
+        linkProgram: vi.fn(),
+        getProgramParameter: vi.fn(() => true),
+        deleteProgram: vi.fn(),
+        createTexture: vi.fn(() => ({ id: "tex" })),
+        deleteTexture: vi.fn(),
+        useProgram,
+        activeTexture,
+        bindTexture,
+        texParameteri: vi.fn(),
+        getUniformLocation: vi.fn((_prog: unknown, name: string) => ({ id: name })),
+        uniform1i: vi.fn(),
+        uniform1f,
+        viewport,
+        texImage2D,
+        drawArrays,
+      };
+
+      const canvas = {
+        width: 0,
+        height: 0,
+        get clientWidth() {
+          widthReads += 1;
+          return backingCssW;
+        },
+        get clientHeight() {
+          heightReads += 1;
+          return backingCssH;
+        },
+        getContext: vi.fn((type: string) => (type === "webgl2" ? mockGl : null)),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      } as unknown as HTMLCanvasElement;
+
+      const pipeline = new WebCodecsVideoPipeline({ canvas });
+      // Seed viewport size from ResizeObserver -> zero layout reads on frame 1..N!
+      pipeline.setViewportSize(1504, 846);
+      expect(widthReads).toBe(0);
+      expect(heightReads).toBe(0);
+
+      // Reset init GL binding call counts to observe steady-state 60Hz frame churn
+      useProgram.mockClear();
+      activeTexture.mockClear();
+      bindTexture.mockClear();
+
+      pipeline.feedFrame(makeIdrFrame(1, SAMPLE_SPS_HIGH, 3840, 2160));
+      const dec = decoders[decoders.length - 1]!;
+      for (let i = 1; i <= 5; i++) {
+        dec.emitFrame(createMockVideoFrame(3840, 2160, i * 16_667));
+        flushRaf();
+      }
+
+      // Zero DOM layout reads across 5 rendered frames!
+      expect(widthReads).toBe(0);
+      expect(heightReads).toBe(0);
+      expect(canvas.width).toBe(3008);
+      expect(canvas.height).toBe(1692);
+
+      // Steady-state GL calls: zero redundant useProgram/activeTexture/bindTexture,
+      // viewport set once, uniforms set once, while all 5 frames uploaded & drawn
+      expect(useProgram).toHaveBeenCalledTimes(0);
+      expect(activeTexture).toHaveBeenCalledTimes(0);
+      expect(bindTexture).toHaveBeenCalledTimes(0);
+      expect(viewport).toHaveBeenCalledTimes(1);
+      expect(uniform1f).toHaveBeenCalledTimes(2); // u_sharpness + u_bicubic once
+      expect(texImage2D).toHaveBeenCalledTimes(5);
+      expect(drawArrays).toHaveBeenCalledTimes(5);
+
+      // setViewportSize immediately resizes & redraws from existing GPU texture without reading DOM getters
+      pipeline.setViewportSize(1920, 1080);
+      expect(widthReads).toBe(0);
+      expect(heightReads).toBe(0);
+      expect(canvas.width).toBe(3840);
+      expect(canvas.height).toBe(2160);
+      expect(viewport).toHaveBeenLastCalledWith(0, 0, 3840, 2160);
+      expect(uniform1f).toHaveBeenLastCalledWith({ id: "u_bicubic" }, 0.0);
+      expect(drawArrays).toHaveBeenCalledTimes(6);
+
+      // refreshViewportSize re-reads clientWidth/clientHeight into cache and redraws
+      backingCssW = 1280;
+      backingCssH = 720;
+      pipeline.refreshViewportSize();
+      expect(widthReads).toBe(1);
+      expect(heightReads).toBe(1);
+      expect(canvas.width).toBe(2560);
+      expect(canvas.height).toBe(1440);
+      expect(drawArrays).toHaveBeenCalledTimes(7);
+
+      // Subsequent frames continue using the refreshed cache with zero layout reads
+      dec.emitFrame(createMockVideoFrame(3840, 2160, 6 * 16_667));
+      flushRaf();
+      expect(widthReads).toBe(1);
+      expect(heightReads).toBe(1);
+
+      pipeline.dispose();
+    } finally {
+      if (origDpr) Object.defineProperty(window, "devicePixelRatio", origDpr);
+      window.matchMedia = origMatchMedia;
+      if (origUa) Object.defineProperty(navigator, "userAgent", origUa);
+    }
+  });
 });
 
 describe("computeCanvasBackingScale & detectMobileViewport", () => {

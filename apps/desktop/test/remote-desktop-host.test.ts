@@ -3177,7 +3177,7 @@ describe("RemoteDesktopHostManager", () => {
       }),
     );
 
-    // 2) Main-process IPC backpressure: >6 in-flight frames drops non-keyframe P-frames; draining to 0 requests keyframe
+    // 2) Main-process IPC backpressure: >12 in-flight frames drops non-keyframe P-frames; draining to 0 requests keyframe
     const makeFrame = (frameId: number, isKeyFrame: boolean): NativeCaptureFrame => ({
       codec: "h264",
       isKeyFrame,
@@ -3189,20 +3189,17 @@ describe("RemoteDesktopHostManager", () => {
       payload: new Uint8Array([0, 0, 0, 1, isKeyFrame ? 0x65 : 0x41, frameId]),
     });
     activeStartOpts!.onFrame(makeFrame(1, true));
-    activeStartOpts!.onFrame(makeFrame(2, false));
-    activeStartOpts!.onFrame(makeFrame(3, false));
-    activeStartOpts!.onFrame(makeFrame(4, false));
-    activeStartOpts!.onFrame(makeFrame(5, false));
-    activeStartOpts!.onFrame(makeFrame(6, false));
-    activeStartOpts!.onFrame(makeFrame(7, false));
-    activeStartOpts!.onFrame(makeFrame(8, false)); // nativeInFlightFrames=7 (>6) -> dropped & awaitingNativeKeyframe=true
+    for (let fid = 2; fid <= 13; fid++) {
+      activeStartOpts!.onFrame(makeFrame(fid, false));
+    }
+    activeStartOpts!.onFrame(makeFrame(14, false)); // nativeInFlightFrames=13 (>12) -> dropped & awaitingNativeKeyframe=true
 
     const sentVideoFrames = () =>
       hostWin.webContents.sent.filter((item) => item.channel === REMOTE_HOST_IPC_CHANNELS.videoFrame);
-    expect(sentVideoFrames()).toHaveLength(7);
+    expect(sentVideoFrames()).toHaveLength(13);
 
     // Drain in-flight frames back to 0 via frame_sent feedback -> triggers immediate keyframe request
-    for (let fid = 1; fid <= 6; fid++) {
+    for (let fid = 1; fid <= 12; fid++) {
       ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.videoFeedback, hostWin.webContents, {
         sessionId: "sess-v5-native",
         type: "frame_sent",
@@ -3213,13 +3210,13 @@ describe("RemoteDesktopHostManager", () => {
     ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.videoFeedback, hostWin.webContents, {
       sessionId: "sess-v5-native",
       type: "frame_sent",
-      frameId: 7,
+      frameId: 13,
     });
     expect(fakeNativeCapture.requestKeyframe).toHaveBeenCalledTimes(1);
 
     // Next IDR clears awaitingNativeKeyframe and passes through
-    activeStartOpts!.onFrame(makeFrame(9, true));
-    expect(sentVideoFrames()).toHaveLength(8);
+    activeStartOpts!.onFrame(makeFrame(15, true));
+    expect(sentVideoFrames()).toHaveLength(14);
 
     // 3) switch_display, set_quality, request_keyframe, and native_video_ack congestion drive native encoder
     await manager.handleDaemonCommand({
@@ -3246,7 +3243,7 @@ describe("RemoteDesktopHostManager", () => {
     // Heavy decoder queue triggers bitrate step-down via native_video_ack
     ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.input, hostWin.webContents, {
       sessionId: "sess-v5-native",
-      rawMessage: { type: "native_video_ack", frameId: 5, renderFps: 30, decodeMs: 45, queueSize: 7, droppedFrames: 2 },
+      rawMessage: { type: "native_video_ack", frameId: 5, renderFps: 30, decodeMs: 48, queueSize: 8, droppedFrames: 2 },
     });
     expect(fakeNativeCapture.setBitrate).toHaveBeenCalled();
 

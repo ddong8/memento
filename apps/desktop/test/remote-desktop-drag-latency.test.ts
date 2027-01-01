@@ -111,4 +111,50 @@ describe("remote desktop Windows drag & cursor latency optimizations", () => {
     expect(hostSrc).toContain("cursorEmbedded: !(supportsCursorSuppression && session.nativeHideHostCursor)");
     expect(inputSrc).toContain("this.writeRawLineToActiveChild(`mousemove ${x} ${y}`)");
   });
+
+  it("enforces dual-thread async pipe writer & pipelined GPU capture in Windows and macOS 4K60 sidecars", () => {
+    const cppSrc = readFileSync(join(__dirname, "../native/capture/windows/main.cpp"), "utf8");
+    const swiftSrc = readFileSync(join(__dirname, "../native/capture/macos/main.swift"), "utf8");
+
+    // Windows: headers, 256KB stdout buffer, NV12 surface pool = 4, and async MFV1Writer
+    expect(cppSrc).toContain("#include <condition_variable>");
+    expect(cppSrc).toContain("constexpr uint32_t kNv12PoolSize = 4;");
+    expect(cppSrc).toContain("std::setvbuf(stdout, nullptr, _IOFBF, 256 * 1024);");
+    expect(cppSrc).toContain("static constexpr size_t kMaxQueuedFrames = 8;");
+    expect(cppSrc).toContain("writerThread_ = std::thread([this]() { writerLoop(); });");
+    expect(cppSrc).toContain("writer.stop();");
+
+    // Windows: pipelined non-blocking async MFT submission & 1ms in-flight output drain
+    expect(cppSrc).not.toContain("while (!gotOutput && pendingNeedInput_ == 0");
+    expect(cppSrc).toContain("bool hasInFlightOutput() const");
+    expect(cppSrc).toContain("const bool inFlight = encoder_.hasInFlightOutput();");
+    expect(cppSrc).toContain("UINT acquireTimeoutMs = inFlight ? 1u : 8u;");
+
+    // Windows: preserve encoder quality & 200ms static residual refine invariants
+    expect(cppSrc).toContain("vQual.ulVal = 90u;");
+    expect(cppSrc).toContain("vMinQp.ulVal = 12u;");
+    expect(cppSrc).toContain("(config_.kbps >= 12000u) ? 25u : (config_.kbps >= 6000u ? 28u : 34u)");
+    expect(cppSrc).toContain("if (idleMs >= 200)");
+
+    // macOS: decouple blocking STDOUT pipe writes from vtCompressionOutputCallback via async writer queue
+    expect(swiftSrc).toContain('thread.name = "com.memento.capture.stdout"');
+    expect(swiftSrc).toContain("private static let maxQueuedFrames = 8");
+    expect(swiftSrc).toContain("private let condition = NSCondition()");
+    expect(swiftSrc).toContain("writer.shutdown()");
+
+    const writeSampleStart = swiftSrc.indexOf("func writeEncodedSample(");
+    const writeSampleEnd = swiftSrc.indexOf("private func appendAvccAsAnnexB(", writeSampleStart);
+    expect(writeSampleStart).toBeGreaterThan(-1);
+    expect(writeSampleEnd).toBeGreaterThan(writeSampleStart);
+    const writeSampleBody = swiftSrc.slice(writeSampleStart, writeSampleEnd);
+    expect(writeSampleBody).not.toContain("writeAllBytes(fd: STDOUT_FILENO");
+    expect(writeSampleBody).toContain("queue.append(QueuedFrame(");
+    expect(writeSampleBody).toContain("condition.signal()");
+
+    // macOS: preserve ScreenCaptureKit & VideoToolbox invariants
+    expect(swiftSrc).toContain("sc.queueDepth = 6");
+    expect(swiftSrc).toContain("let intervalRate = cfg.fps >= 60 ? 64 : cfg.fps");
+    expect(swiftSrc).toContain("kVTCompressionPropertyKey_MaxAllowedFrameQP");
+    expect(swiftSrc).toContain(".milliseconds(220)");
+  });
 });

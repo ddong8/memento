@@ -134,18 +134,97 @@ private func writeStdoutJSONLine(_ object: [String: Any]) {
 private final class MFV1FrameWriter: @unchecked Sendable {
     private static let maxPayloadBytes = 4 * 1024 * 1024
     private static let headerSize = 24
+    private static let maxQueuedFrames = 8
     private static let startCode: [UInt8] = [0x00, 0x00, 0x00, 0x01]
 
-    private let lock = NSLock()
+    private struct QueuedFrame {
+        let isKeyFrame: Bool
+        let packet: Data
+    }
+
+    private let condition = NSCondition()
     private let startTimeNs: UInt64 = DispatchTime.now().uptimeNanoseconds
     private var nextFrameId: UInt32 = 1
+    private var queue: [QueuedFrame] = []
     private var pipeBroken = false
+    private var stopping = false
+    private var writerExited = false
     private var onPipeBroken: (@Sendable () -> Void)?
+    private var writerThread: Thread?
+
+    init() {
+        let thread = Thread { [weak self] in
+            self?.writerLoop()
+        }
+        thread.name = "com.memento.capture.stdout"
+        thread.qualityOfService = .userInteractive
+        self.writerThread = thread
+        thread.start()
+    }
 
     func setOnPipeBroken(_ handler: @escaping @Sendable () -> Void) {
-        lock.lock()
+        condition.lock()
         onPipeBroken = handler
-        lock.unlock()
+        condition.unlock()
+    }
+
+    func shutdown() {
+        condition.lock()
+        stopping = true
+        condition.broadcast()
+        while !writerExited && writerThread != nil {
+            if !condition.wait(until: Date(timeIntervalSinceNow: 0.5)) {
+                break
+            }
+        }
+        writerThread = nil
+        condition.unlock()
+    }
+
+    private func writerLoop() {
+        defer {
+            condition.lock()
+            writerExited = true
+            condition.broadcast()
+            condition.unlock()
+        }
+
+        while true {
+            condition.lock()
+            while queue.isEmpty && !stopping && !pipeBroken {
+                condition.wait()
+            }
+            if pipeBroken {
+                queue.removeAll(keepingCapacity: false)
+                condition.unlock()
+                return
+            }
+            if queue.isEmpty {
+                if stopping {
+                    condition.unlock()
+                    return
+                }
+                condition.unlock()
+                continue
+            }
+            let frame = queue.removeFirst()
+            condition.unlock()
+
+            let ok = frame.packet.withUnsafeBytes { raw -> Bool in
+                guard let base = raw.baseAddress else { return false }
+                return writeAllBytes(fd: STDOUT_FILENO, pointer: base, count: raw.count)
+            }
+            if !ok {
+                condition.lock()
+                pipeBroken = true
+                queue.removeAll(keepingCapacity: false)
+                let handler = onPipeBroken
+                condition.broadcast()
+                condition.unlock()
+                handler?()
+                return
+            }
+        }
     }
 
     func writeEncodedSample(sampleBuffer: CMSampleBuffer, codec: VideoCodec, encodeStartNs: UInt64) {
@@ -281,11 +360,24 @@ private final class MFV1FrameWriter: @unchecked Sendable {
         let timestampUs = UInt32(truncatingIfNeeded: relUs)
         let flags: UInt8 = (isKeyFrame ? 0x01 : 0x00) | 0x04
 
-        lock.lock()
-        if pipeBroken {
-            lock.unlock()
+        condition.lock()
+        if pipeBroken || stopping {
+            condition.unlock()
             return
         }
+
+        if queue.count >= MFV1FrameWriter.maxQueuedFrames {
+            if let dropIdx = queue.firstIndex(where: { !$0.isKeyFrame }) {
+                queue.remove(at: dropIdx)
+            } else if isKeyFrame {
+                queue.removeFirst()
+            } else {
+                // Queue is full of keyframes; drop incoming non-keyframe to preserve queued keyframes.
+                condition.unlock()
+                return
+            }
+        }
+
         let currentFrameId = nextFrameId
         nextFrameId = nextFrameId &+ 1
         if nextFrameId == 0 {
@@ -319,18 +411,9 @@ private final class MFV1FrameWriter: @unchecked Sendable {
         packet[22] = UInt8((uPayloadLen >> 8) & 0xFF)
         packet[23] = UInt8(uPayloadLen & 0xFF)
 
-        let ok = packet.withUnsafeBytes { raw -> Bool in
-            guard let base = raw.baseAddress else { return false }
-            return writeAllBytes(fd: STDOUT_FILENO, pointer: base, count: raw.count)
-        }
-        if !ok {
-            pipeBroken = true
-            let handler = onPipeBroken
-            lock.unlock()
-            handler?()
-            return
-        }
-        lock.unlock()
+        queue.append(QueuedFrame(isKeyFrame: isKeyFrame, packet: packet))
+        condition.signal()
+        condition.unlock()
     }
 
     private func appendAvccAsAnnexB(bytes: UnsafePointer<UInt8>, totalLength: Int, headerLen: Int, into out: inout Data) {
@@ -746,17 +829,19 @@ private final class CaptureStreamOutput: NSObject, SCStreamOutput, SCStreamDeleg
 private actor CaptureController {
     private var config: CaptureConfig
     private let encoder: VTEncoder
+    private let writer: MFV1FrameWriter
     private let sampleQueue = DispatchQueue(label: "com.memento.capture.sample", qos: .userInteractive)
     private var stream: SCStream?
     private var streamOutput: CaptureStreamOutput?
     private var resolvedDisplayId: String = "primary"
     private var stopped = false
 
-    init(initialConfig: CaptureConfig, encoder: VTEncoder) {
+    init(initialConfig: CaptureConfig, encoder: VTEncoder, writer: MFV1FrameWriter) {
         var cfg = initialConfig
         cfg.sanitize()
         self.config = cfg
         self.encoder = encoder
+        self.writer = writer
     }
 
     func start() async {
@@ -917,6 +1002,7 @@ private actor CaptureController {
         }
         streamOutput = nil
         encoder.shutdown()
+        writer.shutdown()
         Darwin.exit(exitWithError ? 1 : 0)
     }
 
@@ -1232,7 +1318,8 @@ struct MementoCaptureMain {
         let encoder = VTEncoder(writer: writer)
         let controller = CaptureController(
             initialConfig: config,
-            encoder: encoder
+            encoder: encoder,
+            writer: writer
         )
         writer.setOnPipeBroken {
             Task { await controller.stop() }

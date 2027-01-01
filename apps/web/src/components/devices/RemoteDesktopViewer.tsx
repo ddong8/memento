@@ -81,7 +81,25 @@ import {
   type RemoteDesktopTelemetry,
 } from "@/lib/remote-desktop/client";
 import { WebCodecsVideoPipeline } from "@/lib/remote-desktop/webcodecs-player";
+import {
+  WebCodecsWorkerPipeline,
+  canUseWebCodecsWorker,
+} from "@/lib/remote-desktop/webcodecs-worker-pipeline";
 import { sendRemoteScreenshotToAskAi } from "@/lib/remote-desktop/ask-bridge";
+
+type NativeVideoPipelineLike = Pick<
+  WebCodecsVideoPipeline,
+  | "feedFrame"
+  | "isDisposed"
+  | "isConfigured"
+  | "setSharpness"
+  | "setZoomScale"
+  | "setViewportSize"
+  | "refreshViewportSize"
+  | "captureSnapshotBlob"
+  | "getMetrics"
+  | "dispose"
+>;
 
 export interface RemoteDesktopClientLike {
   connect: () => Promise<void>;
@@ -1230,13 +1248,15 @@ export function RemoteDesktopViewer({
   const [isFileDragActive, setIsFileDragActive] = useState(false);
   const [fileTransfer, setFileTransfer] = useState<ActiveFileUiState | null>(null);
 
+  const [nativeCanvasKey, setNativeCanvasKey] = useState(0);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const zoomLayerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const nativeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const transferredCanvasesRef = useRef<WeakSet<HTMLCanvasElement> | null>(null);
   const nativeVideoActiveRef = useRef(false);
-  const webCodecsPipelineRef = useRef<WebCodecsVideoPipeline | null>(null);
+  const webCodecsPipelineRef = useRef<NativeVideoPipelineLike | null>(null);
   const nativeAckTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const dragRingRef = useRef<HTMLDivElement | null>(null);
   const rippleOuterRef = useRef<HTMLDivElement | null>(null);
@@ -1636,6 +1656,12 @@ export function RemoteDesktopViewer({
         return { width: el.videoWidth || 0, height: el.videoHeight || 0 };
       }
       const canvas = el as HTMLCanvasElement;
+      if (canvas === nativeCanvasRef.current) {
+        const metrics = webCodecsPipelineRef.current?.getMetrics();
+        if (metrics && metrics.width > 0 && metrics.height > 0) {
+          return { width: metrics.width, height: metrics.height };
+        }
+      }
       return { width: canvas.width || 0, height: canvas.height || 0 };
     },
     [],
@@ -1670,14 +1696,21 @@ export function RemoteDesktopViewer({
     if (!video && !canvas) return;
     const ro = new ResizeObserver(() => {
       syncVideoMetrics();
-      webCodecsPipelineRef.current?.refreshViewportSize();
+      const activeCanvas = nativeCanvasRef.current;
+      const cssW = activeCanvas?.clientWidth ?? 0;
+      const cssH = activeCanvas?.clientHeight ?? 0;
+      if (cssW > 0 && cssH > 0) {
+        webCodecsPipelineRef.current?.setViewportSize(cssW, cssH);
+      } else {
+        webCodecsPipelineRef.current?.refreshViewportSize();
+      }
     });
     if (video) ro.observe(video);
     if (canvas) ro.observe(canvas);
     return () => ro.disconnect();
-  }, [connectionState, fitMode, nativeVideoActive, syncVideoMetrics, virtualLandscape]);
+  }, [connectionState, fitMode, nativeCanvasKey, nativeVideoActive, syncVideoMetrics, virtualLandscape]);
 
-  const teardownNativePipeline = useCallback(() => {
+  const teardownNativePipeline = useCallback((remountTransferredCanvas = true) => {
     if (nativeAckTimerRef.current !== null) {
       clearInterval(nativeAckTimerRef.current);
       nativeAckTimerRef.current = null;
@@ -1686,14 +1719,22 @@ export function RemoteDesktopViewer({
       webCodecsPipelineRef.current.dispose();
       webCodecsPipelineRef.current = null;
     }
+    const canvas = nativeCanvasRef.current;
+    if (remountTransferredCanvas && canvas && transferredCanvasesRef.current?.has(canvas)) {
+      setNativeCanvasKey((k) => k + 1);
+    }
   }, []);
 
   const startNativePipeline = useCallback(() => {
     const canvas = nativeCanvasRef.current;
     if (!canvas) return;
-    teardownNativePipeline();
+    teardownNativePipeline(false);
+    if (transferredCanvasesRef.current?.has(canvas)) {
+      setNativeCanvasKey((k) => k + 1);
+      return;
+    }
     const initialSharpness = sharpnessPresetToLevel(sharpnessPresetRef.current);
-    const pipeline = new WebCodecsVideoPipeline({
+    const pipelineOptions = {
       canvas,
       zoomScale: zoomScaleRef.current,
       ...(initialSharpness !== null ? { sharpness: initialSharpness } : {}),
@@ -1703,14 +1744,33 @@ export function RemoteDesktopViewer({
       onDimensionsChange: () => {
         syncVideoMetrics();
       },
-      onFatalError: (errMsg) => {
+      onFatalError: (errMsg: string) => {
         teardownNativePipeline();
         nativeVideoActiveRef.current = false;
         setNativeVideoActive(false);
         setNativeVideoInfo(null);
         clientRef.current?.requestNativeVideoFallback?.(errMsg);
       },
-    });
+    };
+    let pipeline: NativeVideoPipelineLike;
+    if (canUseWebCodecsWorker()) {
+      try {
+        pipeline = new WebCodecsWorkerPipeline(pipelineOptions);
+        if (!transferredCanvasesRef.current) {
+          transferredCanvasesRef.current = new WeakSet();
+        }
+        transferredCanvasesRef.current.add(canvas);
+      } catch {
+        pipeline = new WebCodecsVideoPipeline(pipelineOptions);
+      }
+    } else {
+      pipeline = new WebCodecsVideoPipeline(pipelineOptions);
+    }
+    const initialCssW = canvas.clientWidth;
+    const initialCssH = canvas.clientHeight;
+    if (initialCssW > 0 && initialCssH > 0) {
+      pipeline.setViewportSize(initialCssW, initialCssH);
+    }
     webCodecsPipelineRef.current = pipeline;
     nativeAckTimerRef.current = setInterval(() => {
       const activePipeline = webCodecsPipelineRef.current;
@@ -1731,6 +1791,14 @@ export function RemoteDesktopViewer({
       });
     }, 500);
   }, [syncVideoMetrics, teardownNativePipeline]);
+
+  useEffect(() => {
+    if (!nativeVideoActive || webCodecsPipelineRef.current) return;
+    const canvas = nativeCanvasRef.current;
+    if (!canvas || transferredCanvasesRef.current?.has(canvas)) return;
+    startNativePipeline();
+    clientRef.current?.requestKeyframe?.();
+  }, [nativeCanvasKey, nativeVideoActive, startNativePipeline]);
 
   const applyZoomPanToDom = useCallback((scale: number, pan: { x: number; y: number }) => {
     const el = zoomLayerRef.current;
@@ -2090,7 +2158,7 @@ export function RemoteDesktopViewer({
   // Ensure clean session & WebCodecs pipeline teardown on unmount
   useEffect(() => {
     return () => {
-      teardownNativePipeline();
+      teardownNativePipeline(false);
       nativeVideoActiveRef.current = false;
       const active = clientRef.current;
       clientRef.current = null;
@@ -6464,6 +6532,7 @@ export function RemoteDesktopViewer({
           }}
         >
           <canvas
+            key={nativeCanvasKey}
             ref={nativeCanvasRef}
             data-testid="rd-native-canvas"
             className={

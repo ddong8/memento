@@ -27,6 +27,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -57,7 +58,7 @@ namespace {
 constexpr uint32_t kMaxPayloadBytes = 4u * 1024u * 1024u;
 constexpr size_t kHeaderSize = 24;
 constexpr uint8_t kStartCode[4] = {0x00, 0x00, 0x00, 0x01};
-constexpr uint32_t kNv12PoolSize = 3;
+constexpr uint32_t kNv12PoolSize = 4;
 
 // Zero-readback GPU cursor compositing shader (handles DXGI COLOR, MONOCHROME AND/XOR, MASKED_COLOR)
 constexpr const char* kCursorCompositeHlsl = R"HLSL(
@@ -326,7 +327,6 @@ bool extractJsonBool(const std::string& json, const std::string& key, bool& outV
 // MARK: - Thread-Safe Stderr NDJSON & Stdout MFV1 Writer
 
 std::mutex g_stderrMutex;
-std::mutex g_stdoutMutex;
 std::atomic<bool> g_stopRequested{false};
 
 void emitStderrLine(const std::string& jsonLine) {
@@ -358,7 +358,7 @@ void emitStatusEvent(
     emitStderrLine(oss.str());
 }
 
-bool writeStdoutAll(const uint8_t* data, size_t len) {
+bool writeStdoutAll(const uint8_t* data, size_t len, bool flushNow = true) {
     size_t offset = 0;
     while (offset < len) {
         size_t written = std::fwrite(data + offset, 1, len - offset, stdout);
@@ -367,12 +367,42 @@ bool writeStdoutAll(const uint8_t* data, size_t len) {
         }
         offset += written;
     }
-    return std::fflush(stdout) == 0;
+    if (flushNow) {
+        return std::fflush(stdout) == 0;
+    }
+    return true;
 }
 
 class MFV1Writer {
+    struct QueuedFrame {
+        bool isKeyFrame = false;
+        std::vector<uint8_t> packet;
+    };
+
 public:
-    MFV1Writer() : startTime_(std::chrono::steady_clock::now()) {}
+    static constexpr size_t kMaxQueuedFrames = 8;
+
+    MFV1Writer() : startTime_(std::chrono::steady_clock::now()) {
+        writerThread_ = std::thread([this]() { writerLoop(); });
+    }
+
+    ~MFV1Writer() {
+        stop();
+    }
+
+    MFV1Writer(const MFV1Writer&) = delete;
+    MFV1Writer& operator=(const MFV1Writer&) = delete;
+
+    void stop() {
+        {
+            std::lock_guard<std::mutex> lk(mutex_);
+            stopping_ = true;
+        }
+        cv_.notify_all();
+        if (writerThread_.joinable()) {
+            writerThread_.join();
+        }
+    }
 
     bool writeFrame(
         bool isKeyFrame,
@@ -394,57 +424,116 @@ public:
         uint32_t tsUs = static_cast<uint32_t>(relUs & 0xFFFFFFFFull);
         uint8_t flags = static_cast<uint8_t>((isKeyFrame ? 0x01u : 0x00u) | 0x04u);
 
-        std::lock_guard<std::mutex> lk(g_stdoutMutex);
-        if (pipeBroken_) return false;
+        std::vector<uint8_t> packet;
+        packet.resize(kHeaderSize + payloadLen);
+        std::memcpy(packet.data() + kHeaderSize, payload, payloadLen);
 
-        uint32_t fid = nextFrameId_++;
-        if (nextFrameId_ == 0) nextFrameId_ = 1;
+        {
+            std::lock_guard<std::mutex> lk(mutex_);
+            if (pipeBroken_ || stopping_) return false;
 
-        uint8_t header[kHeaderSize];
-        header[0] = 0x4D; // 'M'
-        header[1] = 0x46; // 'F'
-        header[2] = 0x56; // 'V'
-        header[3] = 0x31; // '1'
-        header[4] = flags;
-        header[5] = static_cast<uint8_t>(codec);
-        header[6] = static_cast<uint8_t>((width >> 8) & 0xFF);
-        header[7] = static_cast<uint8_t>(width & 0xFF);
-        header[8] = static_cast<uint8_t>((height >> 8) & 0xFF);
-        header[9] = static_cast<uint8_t>(height & 0xFF);
-        header[10] = static_cast<uint8_t>((fid >> 24) & 0xFF);
-        header[11] = static_cast<uint8_t>((fid >> 16) & 0xFF);
-        header[12] = static_cast<uint8_t>((fid >> 8) & 0xFF);
-        header[13] = static_cast<uint8_t>(fid & 0xFF);
-        header[14] = static_cast<uint8_t>((tsUs >> 24) & 0xFF);
-        header[15] = static_cast<uint8_t>((tsUs >> 16) & 0xFF);
-        header[16] = static_cast<uint8_t>((tsUs >> 8) & 0xFF);
-        header[17] = static_cast<uint8_t>(tsUs & 0xFF);
-        header[18] = static_cast<uint8_t>((encodeMsX10 >> 8) & 0xFF);
-        header[19] = static_cast<uint8_t>(encodeMsX10 & 0xFF);
-        uint32_t uLen = static_cast<uint32_t>(payloadLen);
-        header[20] = static_cast<uint8_t>((uLen >> 24) & 0xFF);
-        header[21] = static_cast<uint8_t>((uLen >> 16) & 0xFF);
-        header[22] = static_cast<uint8_t>((uLen >> 8) & 0xFF);
-        header[23] = static_cast<uint8_t>(uLen & 0xFF);
+            if (queue_.size() >= kMaxQueuedFrames) {
+                auto evictOldestNonKey = [&]() -> bool {
+                    for (auto it = queue_.begin(); it != queue_.end(); ++it) {
+                        if (!it->isKeyFrame) {
+                            queue_.erase(it);
+                            return true;
+                        }
+                    }
+                    return false;
+                };
+                if (isKeyFrame) {
+                    // Always admit keyframes: drop oldest non-keyframe, or oldest keyframe if all queued are keyframes.
+                    if (!evictOldestNonKey() && !queue_.empty()) {
+                        queue_.pop_front();
+                    }
+                } else {
+                    if (!evictOldestNonKey()) {
+                        // Queue is full of keyframes; drop incoming non-keyframe to preserve queued keyframes.
+                        return true;
+                    }
+                }
+            }
 
-        packetBuf_.clear();
-        packetBuf_.reserve(kHeaderSize + payloadLen);
-        packetBuf_.insert(packetBuf_.end(), header, header + kHeaderSize);
-        packetBuf_.insert(packetBuf_.end(), payload, payload + payloadLen);
+            uint32_t fid = nextFrameId_++;
+            if (nextFrameId_ == 0) nextFrameId_ = 1;
 
-        if (!writeStdoutAll(packetBuf_.data(), packetBuf_.size())) {
-            pipeBroken_ = true;
-            g_stopRequested.store(true);
-            return false;
+            uint8_t* header = packet.data();
+            header[0] = 0x4D; // 'M'
+            header[1] = 0x46; // 'F'
+            header[2] = 0x56; // 'V'
+            header[3] = 0x31; // '1'
+            header[4] = flags;
+            header[5] = static_cast<uint8_t>(codec);
+            header[6] = static_cast<uint8_t>((width >> 8) & 0xFF);
+            header[7] = static_cast<uint8_t>(width & 0xFF);
+            header[8] = static_cast<uint8_t>((height >> 8) & 0xFF);
+            header[9] = static_cast<uint8_t>(height & 0xFF);
+            header[10] = static_cast<uint8_t>((fid >> 24) & 0xFF);
+            header[11] = static_cast<uint8_t>((fid >> 16) & 0xFF);
+            header[12] = static_cast<uint8_t>((fid >> 8) & 0xFF);
+            header[13] = static_cast<uint8_t>(fid & 0xFF);
+            header[14] = static_cast<uint8_t>((tsUs >> 24) & 0xFF);
+            header[15] = static_cast<uint8_t>((tsUs >> 16) & 0xFF);
+            header[16] = static_cast<uint8_t>((tsUs >> 8) & 0xFF);
+            header[17] = static_cast<uint8_t>(tsUs & 0xFF);
+            header[18] = static_cast<uint8_t>((encodeMsX10 >> 8) & 0xFF);
+            header[19] = static_cast<uint8_t>(encodeMsX10 & 0xFF);
+            uint32_t uLen = static_cast<uint32_t>(payloadLen);
+            header[20] = static_cast<uint8_t>((uLen >> 24) & 0xFF);
+            header[21] = static_cast<uint8_t>((uLen >> 16) & 0xFF);
+            header[22] = static_cast<uint8_t>((uLen >> 8) & 0xFF);
+            header[23] = static_cast<uint8_t>(uLen & 0xFF);
+
+            queue_.push_back(QueuedFrame{isKeyFrame, std::move(packet)});
         }
+
+        cv_.notify_one();
         return true;
     }
 
 private:
+    void writerLoop() {
+        while (true) {
+            QueuedFrame item;
+            bool shouldFlush = false;
+            {
+                std::unique_lock<std::mutex> lk(mutex_);
+                cv_.wait(lk, [this]() {
+                    return !queue_.empty() || stopping_ || pipeBroken_;
+                });
+                if (pipeBroken_) {
+                    queue_.clear();
+                    break;
+                }
+                if (queue_.empty()) {
+                    if (stopping_) break;
+                    continue;
+                }
+                item = std::move(queue_.front());
+                queue_.pop_front();
+                // Coalesce burst frames in the 256KB stdout buffer; flush immediately when queue drains.
+                shouldFlush = queue_.empty();
+            }
+
+            if (!writeStdoutAll(item.packet.data(), item.packet.size(), shouldFlush)) {
+                std::lock_guard<std::mutex> lk(mutex_);
+                pipeBroken_ = true;
+                queue_.clear();
+                g_stopRequested.store(true);
+                break;
+            }
+        }
+    }
+
     std::chrono::steady_clock::time_point startTime_;
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    std::deque<QueuedFrame> queue_;
     uint32_t nextFrameId_ = 1;
     bool pipeBroken_ = false;
-    std::vector<uint8_t> packetBuf_;
+    bool stopping_ = false;
+    std::thread writerThread_;
 };
 
 // MARK: - Control State (Updated by Stdin Thread)
@@ -814,6 +903,13 @@ public:
 
     const std::string& encoderName() const { return encoderName_; }
     bool usesDxgiSurfaces() const { return useDxgiInput_; }
+    bool hasInFlightOutput() const {
+        if (!isAsync_ || submitTimesNs_.empty()) return false;
+        // Ignore stale timestamps (>250ms old) in case hardware MFT silently dropped a frame
+        uint64_t newestNs = submitTimesNs_.back();
+        uint64_t nowNs = nowNanoseconds();
+        return nowNs >= newestNs && (nowNs - newestNs) < 250000000ull;
+    }
 
     HRESULT initialize(ID3D11Device* d3dDevice, const CaptureConfig& cfg) {
         shutdown();
@@ -926,13 +1022,8 @@ public:
 
         if (isAsync_) {
             if (pendingNeedInput_ > 0) --pendingNeedInput_;
-            // Wait until either encoded output arrives or MFT requests another input (pipelined startup)
-            bool gotOutput = false;
-            while (!gotOutput && pendingNeedInput_ == 0 && !g_stopRequested.load()) {
-                HRESULT hrEvt = pumpSingleAsyncEvent(false, writer, &gotOutput);
-                if (FAILED(hrEvt)) return hrEvt;
-            }
-            // Drain any remaining ready events without blocking
+            // Pipelined async submission: drain any ready outputs without blocking on this frame
+            // so capture immediately returns to AcquireNextFrame() for Frame N+1 while GPU encodes Frame N.
             drainAsyncEventsNoWait(writer);
             return S_OK;
         }
@@ -1470,7 +1561,8 @@ public:
             const int64_t minFrameIntervalUs = 1000000ll / static_cast<int64_t>(config_.fps);
             const int64_t jitterMarginUs = (config_.fps >= 60u) ? 4000ll : 1500ll;
             const int64_t encodeGateUs = std::max<int64_t>(1000ll, minFrameIntervalUs - jitterMarginUs);
-            UINT acquireTimeoutMs = 8u;
+            const bool inFlight = encoder_.hasInFlightOutput();
+            UINT acquireTimeoutMs = inFlight ? 1u : 8u;
             if (hasPendingUnencodedFrame_ && hasEncodedAtLeastOne_) {
                 auto elapsedBeforeAcqUs = std::chrono::duration_cast<std::chrono::microseconds>(
                     std::chrono::steady_clock::now() - lastEncodeTime_
@@ -1479,7 +1571,8 @@ public:
                     acquireTimeoutMs = 0u;
                 } else {
                     int64_t remainMs = (encodeGateUs - elapsedBeforeAcqUs + 999ll) / 1000ll;
-                    acquireTimeoutMs = static_cast<UINT>(std::max<int64_t>(1ll, std::min<int64_t>(4ll, remainMs)));
+                    int64_t maxWaitMs = inFlight ? 1ll : 4ll;
+                    acquireTimeoutMs = static_cast<UINT>(std::max<int64_t>(1ll, std::min<int64_t>(maxWaitMs, remainMs)));
                 }
             }
 
@@ -1494,6 +1587,9 @@ public:
                 std::this_thread::sleep_for(std::chrono::milliseconds(80));
                 continue;
             } else if (hrAcq == DXGI_ERROR_WAIT_TIMEOUT) {
+                // Drain in-flight async MFT outputs immediately on timeout so the last frame before idle emits in <1-2ms
+                encoder_.drainAsyncEventsNoWait(writer_);
+
                 // If an earlier DXGI update was skipped due to the FPS ceiling, flush it immediately
                 // once the frame boundary arrives so mouse drags never stall for 200ms!
                 bool flushPendingFrame = false;
@@ -2862,6 +2958,7 @@ void stdinControlLoop(ControlState* control) {
 int main(int argc, char** argv) {
     // CRITICAL: switch stdout to raw binary mode so 0x0A is never rewritten to 0x0D 0x0A
     _setmode(_fileno(stdout), _O_BINARY);
+    std::setvbuf(stdout, nullptr, _IOFBF, 256 * 1024);
 
     bool isProbe = false;
     CaptureConfig config;
@@ -2920,6 +3017,7 @@ int main(int argc, char** argv) {
     }
 
     g_stopRequested.store(true);
+    writer.stop();
     MFShutdown();
     CoUninitialize();
 

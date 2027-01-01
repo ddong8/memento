@@ -91,7 +91,7 @@ const FILE_PROGRESS_ACK_BYTE_INTERVAL = 256 * 1024;
 const REMOTE_HOST_SESSION_PARTITION = "memento-rd-host";
 const HUD_HEIGHT = 46;
 const HUD_TOP_MARGIN = 10;
-const NATIVE_MAX_INFLIGHT_IPC_FRAMES = 6;
+const NATIVE_MAX_INFLIGHT_IPC_FRAMES = 12;
 const TURN_AUTO_MIN_BITRATE_KBPS = 600;
 const TURN_AUTO_MAX_BITRATE_KBPS = 2500;
 const TURN_AUTO_INITIAL_BITRATE_KBPS = 2000;
@@ -264,6 +264,8 @@ interface ActiveRemoteDesktopSession {
   nativeDroppedAckCount: number;
   nativeFpsStressActive: boolean;
   nativeLastFpsAdjustAt: number;
+  nativeFpsStressStrikes: number;
+  nativeModerateCongestionStrikes: number;
   videoPort: MessagePortMain | null;
   closing: boolean;
 }
@@ -1049,6 +1051,8 @@ export class RemoteDesktopHostManager {
       nativeDroppedAckCount: 0,
       nativeFpsStressActive: false,
       nativeLastFpsAdjustAt: 0,
+      nativeFpsStressStrikes: 0,
+      nativeModerateCongestionStrikes: 0,
       videoPort: null,
       closing: false,
     };
@@ -1517,6 +1521,8 @@ export class RemoteDesktopHostManager {
     session.nativeInFlightFrames = 0;
     session.awaitingNativeKeyframe = false;
     session.nativeKeyframeRequested = false;
+    session.nativeFpsStressStrikes = 0;
+    session.nativeModerateCongestionStrikes = 0;
     if (nativeCapture) {
       try {
         await Promise.resolve(nativeCapture.stop());
@@ -2908,6 +2914,8 @@ export class RemoteDesktopHostManager {
     session.nativeHeight = target.height;
     session.nativeFps = target.fps;
     session.nativeBitrateKbps = nextBitrate;
+    session.nativeFpsStressStrikes = 0;
+    session.nativeModerateCongestionStrikes = 0;
     const supportsCursorSuppression = this.platform === "win32" || this.platform === "darwin";
     session.nativeCapture.reconfigure({
       displayId: session.activeDisplay.id,
@@ -3072,6 +3080,8 @@ export class RemoteDesktopHostManager {
       session.awaitingNativeKeyframe = false;
       session.nativeKeyframeRequested = false;
       session.nativeDroppedAckCount = 0;
+      session.nativeFpsStressStrikes = 0;
+      session.nativeModerateCongestionStrikes = 0;
       session.nativeBitrateKbps = target.initialBitrateKbps;
 
       const readyInfo = await controller.start({
@@ -3174,27 +3184,41 @@ export class RemoteDesktopHostManager {
     const hasNewDrops = droppedNow > session.nativeDroppedAckCount;
     session.nativeDroppedAckCount = droppedNow;
 
+    const isTurn = session.transportMode === "turn";
+    const severeQueueLimit = isTurn ? 6 : 8;
+    const severeDecodeLimitMs = isTurn ? 40 : 45;
     let nextBitrate = session.nativeBitrateKbps || bounds.initialBitrateKbps;
-    const severeCongestion = msg.queueSize >= 6 || msg.decodeMs > 40;
-    const moderateCongestion = msg.queueSize >= 3 || msg.decodeMs > 24 || hasNewDrops;
+    const severeCongestion = msg.queueSize >= severeQueueLimit || msg.decodeMs > severeDecodeLimitMs;
+    const moderateCongestion = !severeCongestion && (msg.queueSize >= 3 || msg.decodeMs > 24 || hasNewDrops);
 
     if (severeCongestion) {
+      session.nativeModerateCongestionStrikes = 0;
       if (now - session.nativeLastBitrateAdjustAt >= 300) {
         nextBitrate = Math.max(bounds.minBitrateKbps, Math.round(nextBitrate * 0.7));
       }
     } else if (moderateCongestion) {
-      if (now - session.nativeLastBitrateAdjustAt >= 600) {
-        nextBitrate = Math.max(bounds.minBitrateKbps, Math.round(nextBitrate * 0.85));
+      session.nativeModerateCongestionStrikes += 1;
+      const requiredModerateStrikes = isTurn ? 1 : 2;
+      const moderateFactor = isTurn ? 0.85 : 0.88;
+      if (
+        session.nativeModerateCongestionStrikes >= requiredModerateStrikes &&
+        now - session.nativeLastBitrateAdjustAt >= 600
+      ) {
+        nextBitrate = Math.max(bounds.minBitrateKbps, Math.round(nextBitrate * moderateFactor));
+        session.nativeModerateCongestionStrikes = 0;
       }
-    } else if (
-      session.quality === "auto" &&
-      session.nativeCustomMaxBitrateKbps === null &&
-      msg.queueSize <= 1 &&
-      msg.decodeMs < 12 &&
-      now - session.nativeLastBitrateAdjustAt >= 1500
-    ) {
-      const step = session.transportMode === "turn" ? 200 : 4000;
-      nextBitrate = Math.min(bounds.maxBitrateKbps, nextBitrate + step);
+    } else {
+      session.nativeModerateCongestionStrikes = 0;
+      if (
+        session.quality === "auto" &&
+        session.nativeCustomMaxBitrateKbps === null &&
+        msg.queueSize <= 1 &&
+        msg.decodeMs < 12 &&
+        now - session.nativeLastBitrateAdjustAt >= 1500
+      ) {
+        const step = isTurn ? 200 : 4000;
+        nextBitrate = Math.min(bounds.maxBitrateKbps, nextBitrate + step);
+      }
     }
 
     nextBitrate = Math.max(bounds.minBitrateKbps, Math.min(bounds.maxBitrateKbps, nextBitrate));
@@ -3205,28 +3229,39 @@ export class RemoteDesktopHostManager {
     }
 
     // Dynamic FPS adaptation under sustained decoder/WAN stress (60fps -> 30fps doubles bits per frame!).
-    // On P2P LAN/direct links, require heavier sustained decoder backlog so normal 4K scrolling stays locked at 60fps.
+    // On P2P LAN/direct links, require sustained consecutive stressed ACKs so normal 4K scrolling stays locked at 60fps.
     if (session.quality === "auto" && session.nativeCustomMaxFps === null) {
-      const stressQueueLimit = session.transportMode === "turn" ? 4 : 6;
-      const stressDecodeLimitMs = session.transportMode === "turn" ? 28 : 35;
-      if (
-        (msg.queueSize >= stressQueueLimit || msg.decodeMs > stressDecodeLimitMs) &&
-        !session.nativeFpsStressActive &&
-        now - session.nativeLastFpsAdjustAt >= 4000
-      ) {
-        session.nativeFpsStressActive = true;
-        session.nativeLastFpsAdjustAt = now;
-        this.reconfigureNativeCapture(session);
-      } else if (
-        msg.queueSize <= 1 &&
-        msg.decodeMs < 14 &&
-        session.nativeFpsStressActive &&
-        now - session.nativeLastFpsAdjustAt >= 6000
-      ) {
-        session.nativeFpsStressActive = false;
-        session.nativeLastFpsAdjustAt = now;
-        this.reconfigureNativeCapture(session);
+      const stressQueueLimit = isTurn ? 4 : 8;
+      const stressDecodeLimitMs = isTurn ? 28 : 45;
+      const requiredStressStrikes = isTurn ? 2 : 3;
+      const isStressedAck = msg.queueSize >= stressQueueLimit || msg.decodeMs > stressDecodeLimitMs;
+
+      if (isStressedAck) {
+        session.nativeFpsStressStrikes += 1;
+        if (
+          session.nativeFpsStressStrikes >= requiredStressStrikes &&
+          !session.nativeFpsStressActive &&
+          now - session.nativeLastFpsAdjustAt >= 4000
+        ) {
+          session.nativeFpsStressActive = true;
+          session.nativeLastFpsAdjustAt = now;
+          this.reconfigureNativeCapture(session);
+        }
+      } else {
+        session.nativeFpsStressStrikes = 0;
+        if (
+          msg.queueSize <= 1 &&
+          msg.decodeMs < 14 &&
+          session.nativeFpsStressActive &&
+          now - session.nativeLastFpsAdjustAt >= 6000
+        ) {
+          session.nativeFpsStressActive = false;
+          session.nativeLastFpsAdjustAt = now;
+          this.reconfigureNativeCapture(session);
+        }
       }
+    } else {
+      session.nativeFpsStressStrikes = 0;
     }
   }
 
@@ -3237,6 +3272,8 @@ export class RemoteDesktopHostManager {
     session.nativeInFlightFrames = 0;
     session.awaitingNativeKeyframe = false;
     session.nativeKeyframeRequested = false;
+    session.nativeFpsStressStrikes = 0;
+    session.nativeModerateCongestionStrikes = 0;
 
     const controller = session.nativeCapture;
     session.nativeCapture = null;

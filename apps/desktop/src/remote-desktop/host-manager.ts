@@ -3262,6 +3262,9 @@ export class RemoteDesktopHostManager {
         ) {
           session.nativeFpsStressActive = true;
           session.nativeLastFpsAdjustAt = now;
+          this.log(
+            `Remote desktop native FPS stepped down 60->30fps: ${session.sessionId} (transport=${session.transportMode}, queue=${msg.queueSize}, decodeMs=${msg.decodeMs})`,
+          );
           this.reconfigureNativeCapture(session);
         }
       } else {
@@ -3274,6 +3277,9 @@ export class RemoteDesktopHostManager {
         ) {
           session.nativeFpsStressActive = false;
           session.nativeLastFpsAdjustAt = now;
+          this.log(
+            `Remote desktop native FPS restored 30->60fps: ${session.sessionId} (transport=${session.transportMode}, queue=${msg.queueSize}, decodeMs=${msg.decodeMs})`,
+          );
           this.reconfigureNativeCapture(session);
         }
       }
@@ -3401,10 +3407,16 @@ export class RemoteDesktopHostManager {
       if (stressed && allowFpsStepDown && !session.nativeFpsStressActive && now - session.nativeLastFpsAdjustAt >= 4000) {
         session.nativeFpsStressActive = true;
         session.nativeLastFpsAdjustAt = now;
+        this.log(
+          `Remote desktop native FPS stepped down 60->30fps (network_stress): ${session.sessionId} (transport=${session.transportMode}, rttInflationMs=${rttInflationMs})`,
+        );
         this.reconfigureNativeCapture(session);
       } else if (!stressed && session.nativeFpsStressActive && now - session.nativeLastFpsAdjustAt >= 6000) {
         session.nativeFpsStressActive = false;
         session.nativeLastFpsAdjustAt = now;
+        this.log(
+          `Remote desktop native FPS restored 30->60fps (network_stress_cleared): ${session.sessionId} (transport=${session.transportMode})`,
+        );
         this.reconfigureNativeCapture(session);
       }
       return;

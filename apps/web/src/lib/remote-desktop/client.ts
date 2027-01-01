@@ -2562,12 +2562,23 @@ export class RemoteDesktopClient {
       this.nativeRenderHeight = Math.round(stats.height);
     }
     if (this.nativeVideoActive) {
+      const nextFps = this.nativeRenderFps ?? this.lastTelemetry.fps;
+      const nextWidth = this.nativeRenderWidth ?? this.lastTelemetry.width;
+      const nextHeight = this.nativeRenderHeight ?? this.lastTelemetry.height;
+      if (
+        this.lastTelemetry.pipeline === "native" &&
+        this.lastTelemetry.fps === nextFps &&
+        this.lastTelemetry.width === nextWidth &&
+        this.lastTelemetry.height === nextHeight
+      ) {
+        return;
+      }
       this.lastTelemetry = {
         ...this.lastTelemetry,
         pipeline: "native",
-        fps: this.nativeRenderFps ?? this.lastTelemetry.fps,
-        width: this.nativeRenderWidth ?? this.lastTelemetry.width,
-        height: this.nativeRenderHeight ?? this.lastTelemetry.height,
+        fps: nextFps,
+        width: nextWidth,
+        height: nextHeight,
       };
       this.callbacks.onTelemetry?.(this.lastTelemetry);
     }

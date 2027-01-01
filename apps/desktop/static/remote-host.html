@@ -780,10 +780,12 @@
   function resolveVideoChunkPayloadBytes(session) {
     if (session) {
       const rttMs = Number(session.lastRttMs);
+      // Keep full 60KB SCTP chunks on LAN / Wi-Fi / domestic P2P links (<= 80ms) to avoid 4x DataChannel
+      // message & IPC overhead that can drag 2.5K/4K60 down to 30-40fps; drop to 16KB only on TURN or
+      // true high-latency WAN (> 80ms RTT).
       if (
         session.transportMode === "turn" ||
-        session.nativeNetworkStressed === true ||
-        (Number.isFinite(rttMs) && rttMs > 25)
+        (Number.isFinite(rttMs) && rttMs > 80)
       ) {
         return VIDEO_CHUNK_PAYLOAD_BYTES;
       }

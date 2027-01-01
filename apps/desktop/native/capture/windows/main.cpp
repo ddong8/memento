@@ -9,6 +9,7 @@
 #endif
 
 #include <windows.h>
+#include <timeapi.h>
 #include <d3d11.h>
 #include <d3d11_4.h>
 #include <d3dcompiler.h>
@@ -37,6 +38,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #pragma comment(lib, "d3d11.lib")
@@ -50,6 +52,7 @@
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "strmiids.lib")
 #pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "winmm.lib")
 
 using Microsoft::WRL::ComPtr;
 
@@ -58,7 +61,7 @@ namespace {
 constexpr uint32_t kMaxPayloadBytes = 4u * 1024u * 1024u;
 constexpr size_t kHeaderSize = 24;
 constexpr uint8_t kStartCode[4] = {0x00, 0x00, 0x00, 0x01};
-constexpr uint32_t kNv12PoolSize = 4;
+constexpr uint32_t kNv12PoolSize = 8;
 
 // Zero-readback GPU cursor compositing shader (handles DXGI COLOR, MONOCHROME AND/XOR, MASKED_COLOR)
 constexpr const char* kCursorCompositeHlsl = R"HLSL(
@@ -703,7 +706,49 @@ std::string getFriendlyName(IMFActivate* activate, const char* fallback) {
     return fallback;
 }
 
-bool findEncoderMftName(const GUID& subtype, UINT32 flags, std::string& outName) {
+std::string toLowerAscii(const std::string& input) {
+    std::string out;
+    out.reserve(input.size());
+    for (unsigned char ch : input) {
+        out.push_back(static_cast<char>(std::tolower(ch)));
+    }
+    return out;
+}
+
+// Microsoft's Store `HEVCVideoExtensionEncoder` registers under MFT_ENUM_FLAG_HARDWARE on Windows 10/11
+// even when backed by slow hybrid/software paths, frequently caps 2K/4K at 30-40fps, and can raise
+// 0xC0000005 access violations during mid-stream async encoding. Never select it as a hardware encoder.
+bool isExtensionOrSoftwareEncoderName(const std::string& name) {
+    std::string lower = toLowerAscii(name);
+    return lower.find("videoextension") != std::string::npos ||
+           lower.find("hevcvideoextension") != std::string::npos ||
+           lower.find("microsoft") != std::string::npos ||
+           lower.find("software") != std::string::npos ||
+           lower.find(" sw") != std::string::npos;
+}
+
+bool isVendorHardwareEncoderName(const std::string& name) {
+    if (name.empty() || isExtensionOrSoftwareEncoderName(name)) return false;
+    std::string lower = toLowerAscii(name);
+    return lower.find("nvidia") != std::string::npos ||
+           lower.find("nvenc") != std::string::npos ||
+           lower.find("intel") != std::string::npos ||
+           lower.find("quick sync") != std::string::npos ||
+           lower.find("qsv") != std::string::npos ||
+           lower.find("amd") != std::string::npos ||
+           lower.find("amf") != std::string::npos ||
+           lower.find("ati ") != std::string::npos ||
+           lower.find("radeon") != std::string::npos ||
+           lower.find("qualcomm") != std::string::npos;
+}
+
+int rankHardwareEncoderName(const std::string& name, bool requireVendorHardware) {
+    if (isVendorHardwareEncoderName(name)) return 2;
+    if (isExtensionOrSoftwareEncoderName(name)) return -1;
+    return requireVendorHardware ? -1 : 1;
+}
+
+bool findEncoderMftName(const GUID& subtype, UINT32 flags, std::string& outName, bool requireVendorHardware = false) {
     MFT_REGISTER_TYPE_INFO outInfo = {MFMediaType_Video, subtype};
     IMFActivate** ppActivate = nullptr;
     UINT32 count = 0;
@@ -719,11 +764,24 @@ bool findEncoderMftName(const GUID& subtype, UINT32 flags, std::string& outName)
         if (ppActivate) CoTaskMemFree(ppActivate);
         return false;
     }
-    outName = getFriendlyName(ppActivate[0], "");
+
+    const bool hardwareQuery = (flags & MFT_ENUM_FLAG_HARDWARE) != 0;
+    int bestScore = -1;
+    std::string bestName;
+    bool found = false;
     for (UINT32 i = 0; i < count; ++i) {
+        std::string candidateName = getFriendlyName(ppActivate[i], "");
+        int score = hardwareQuery ? rankHardwareEncoderName(candidateName, requireVendorHardware) : 0;
+        if (score >= 0 && (!found || score > bestScore)) {
+            bestScore = score;
+            bestName = candidateName;
+            found = true;
+        }
         if (ppActivate[i]) ppActivate[i]->Release();
     }
     CoTaskMemFree(ppActivate);
+    if (!found) return false;
+    outName = bestName;
     return true;
 }
 
@@ -742,10 +800,10 @@ int runProbe() {
     bool hasH264 = false;
     bool hasHevc = false;
 
-    if (findEncoderMftName(MFVideoFormat_H264, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, encoderName)) {
+    if (findEncoderMftName(MFVideoFormat_H264, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, encoderName, false)) {
         hasH264 = true;
         if (encoderName.empty()) encoderName = "Windows H264 HW MFT";
-    } else if (findEncoderMftName(MFVideoFormat_H264, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER, encoderName)) {
+    } else if (findEncoderMftName(MFVideoFormat_H264, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER, encoderName, false)) {
         hasH264 = true;
         if (encoderName.empty()) encoderName = "Microsoft H264 SW";
     } else {
@@ -754,8 +812,10 @@ int runProbe() {
         encoderName = "Microsoft H264 SW";
     }
 
+    // Only advertise HEVC when a genuine GPU vendor hardware HEVC MFT (NVIDIA/Intel/AMD/Qualcomm)
+    // is present; exclude Microsoft's Store HEVCVideoExtensionEncoder to avoid 30-40fps & crashes.
     std::string hevcName;
-    if (findEncoderMftName(MFVideoFormat_HEVC, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, hevcName)) {
+    if (findEncoderMftName(MFVideoFormat_HEVC, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, hevcName, true)) {
         hasHevc = true;
         if (!hevcName.empty() && hevcName != encoderName) {
             encoderName = hevcName + " / " + encoderName;
@@ -963,6 +1023,8 @@ public:
         config_.kbps = std::max(400u, std::min(35000u, kbps));
         if (!codecApi_) return;
 
+        // Only update Mean/Max bitrate dynamically at runtime; mutating VBV BufferSize or MaxQP
+        // while async MFT frames are in flight triggers 0xC0000005 in certain Windows MFT drivers.
         VARIANT vMean = {};
         vMean.vt = VT_UI4;
         vMean.ulVal = config_.kbps * 1000u;
@@ -972,16 +1034,6 @@ public:
         vMax.vt = VT_UI4;
         vMax.ulVal = static_cast<ULONG>(config_.kbps * 2000u); // 2.0x peak ceiling for sharp scroll & IDR
         codecApi_->SetValue(&CODECAPI_AVEncCommonMaxBitRate, &vMax);
-
-        VARIANT vBuf = {};
-        vBuf.vt = VT_UI4;
-        vBuf.ulVal = static_cast<ULONG>(std::max<uint64_t>(256000ull, static_cast<uint64_t>(config_.kbps) * 500ull));
-        codecApi_->SetValue(&CODECAPI_AVEncCommonBufferSize, &vBuf);
-
-        VARIANT vMaxQp = {};
-        vMaxQp.vt = VT_UI4;
-        vMaxQp.ulVal = (config_.kbps >= 12000u) ? 25u : (config_.kbps >= 6000u ? 28u : 34u);
-        codecApi_->SetValue(&CODECAPI_AVEncVideoMaxQP, &vMaxQp);
     }
 
     void forceKeyframe() {
@@ -1064,15 +1116,44 @@ private:
     }
 
     HRESULT createMftForCodec(const GUID& outSubtype, ID3D11Device* d3dDevice) {
-        // 1) Prefer hardware MFT (NVENC / Intel QSV / AMD AMF)
-        if (SUCCEEDED(activateFirstMatchingMft(outSubtype, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER, d3dDevice, true))) {
+        if (outSubtype == MFVideoFormat_HEVC) {
+            // 1) For HEVC, only activate a genuine GPU vendor hardware MFT (NVIDIA/Intel/AMD/Qualcomm).
+            // Never pick Microsoft's Store HEVCVideoExtensionEncoder over hardware H.264.
+            if (SUCCEEDED(activateFirstMatchingMft(
+                    MFVideoFormat_HEVC,
+                    MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
+                    d3dDevice,
+                    true,
+                    true))) {
+                return S_OK;
+            }
+            config_.codec = VideoCodec::H264;
+        }
+        // 2) Prefer genuine GPU vendor hardware H.264 MFT (NVENC / Intel QSV / AMD AMF)
+        if (SUCCEEDED(activateFirstMatchingMft(
+                MFVideoFormat_H264,
+                MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
+                d3dDevice,
+                true,
+                false))) {
             return S_OK;
         }
-        // 2) Clean fallback to software MFT (Microsoft H264 Video Encoder MFT)
-        return activateFirstMatchingMft(outSubtype, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER, d3dDevice, false);
+        // 3) Clean fallback to software H.264 MFT (Microsoft H264 Video Encoder MFT)
+        return activateFirstMatchingMft(
+            MFVideoFormat_H264,
+            MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER,
+            d3dDevice,
+            false,
+            false);
     }
 
-    HRESULT activateFirstMatchingMft(const GUID& outSubtype, UINT32 flags, ID3D11Device* d3dDevice, bool preferHardware) {
+    HRESULT activateFirstMatchingMft(
+        const GUID& outSubtype,
+        UINT32 flags,
+        ID3D11Device* d3dDevice,
+        bool preferHardware,
+        bool requireVendorHardware
+    ) {
         MFT_REGISTER_TYPE_INFO outInfo = {MFMediaType_Video, outSubtype};
         IMFActivate** ppActivate = nullptr;
         UINT32 count = 0;
@@ -1089,8 +1170,27 @@ private:
             return E_FAIL;
         }
 
-        HRESULT lastHr = E_FAIL;
+        // Rank enumerated MFTs so genuine GPU vendor encoders (NVIDIA/Intel/AMD/Qualcomm) always precede
+        // generic/extension MFTs, and skip Microsoft Store VideoExtension/software MFTs in hardware mode.
+        std::vector<std::pair<int, UINT32>> ranked;
+        ranked.reserve(count);
         for (UINT32 i = 0; i < count; ++i) {
+            std::string candName = getFriendlyName(
+                ppActivate[i],
+                preferHardware ? "Windows Hardware Encoder MFT" : "Microsoft H264 SW"
+            );
+            int score = preferHardware ? rankHardwareEncoderName(candName, requireVendorHardware) : 0;
+            if (score >= 0) {
+                ranked.push_back({score, i});
+            }
+        }
+        std::stable_sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) {
+            return a.first > b.first;
+        });
+
+        HRESULT lastHr = E_FAIL;
+        for (const auto& entry : ranked) {
+            UINT32 i = entry.second;
             ComPtr<IMFTransform> candidate;
             lastHr = ppActivate[i]->ActivateObject(IID_PPV_ARGS(candidate.GetAddressOf()));
             if (FAILED(lastHr) || !candidate) continue;
@@ -1559,7 +1659,7 @@ public:
 
             // 3) Low-latency frame pacing & Desktop Duplication AcquireNextFrame
             const int64_t minFrameIntervalUs = 1000000ll / static_cast<int64_t>(config_.fps);
-            const int64_t jitterMarginUs = (config_.fps >= 60u) ? 4000ll : 1500ll;
+            const int64_t jitterMarginUs = (config_.fps >= 60u) ? 6000ll : 1500ll;
             const int64_t encodeGateUs = std::max<int64_t>(1000ll, minFrameIntervalUs - jitterMarginUs);
             const bool inFlight = encoder_.hasInFlightOutput();
             UINT acquireTimeoutMs = inFlight ? 1u : 8u;
@@ -1721,8 +1821,7 @@ public:
             }
 
             // 4) Hardware GPU BGRA -> NV12 conversion & scaling via ID3D11VideoProcessor
-            const uint32_t poolIdx = nv12RingCursor_ % kNv12PoolSize;
-            ++nv12RingCursor_;
+            const uint32_t poolIdx = selectFreeNv12Slot();
 
             ComPtr<IMFSample> mfSample;
             HRESULT hrSample = buildNv12Sample(poolIdx, sampleTimeHns, startClock, now, mfSample);
@@ -2262,6 +2361,7 @@ private:
 
                     bool poolOk = true;
                     for (uint32_t i = 0; i < kNv12PoolSize; ++i) {
+                        nv12BaseRefCount_[i] = 0;
                         HRESULT hrTex = device_->CreateTexture2D(&nv12Desc, nullptr, nv12Pool_[i].GetAddressOf());
                         if (FAILED(hrTex)) {
                             // Some WDDM drivers reject combined SHADER_RESOURCE + RENDER_TARGET on NV12
@@ -2274,6 +2374,7 @@ private:
                             poolOk = false;
                             break;
                         }
+                        nv12BaseRefCount_[i] = getComRefCount(nv12Pool_[i].Get());
                     }
                     useHardwareVideoProcessor_ = poolOk;
                 }
@@ -2709,6 +2810,31 @@ private:
         }
     }
 
+    static ULONG getComRefCount(IUnknown* obj) {
+        if (!obj) return 0;
+        obj->AddRef();
+        return obj->Release();
+    }
+
+    // Picks an NV12 pool slot that is not currently retained by an in-flight Async MFT sample,
+    // preventing GPU/driver race conditions (0xC0000005) when encoding at 60fps.
+    uint32_t selectFreeNv12Slot() {
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            for (uint32_t step = 0; step < kNv12PoolSize; ++step) {
+                const uint32_t idx = (nv12RingCursor_ + step) % kNv12PoolSize;
+                if (!nv12Pool_[idx] || nv12BaseRefCount_[idx] == 0 ||
+                    getComRefCount(nv12Pool_[idx].Get()) <= nv12BaseRefCount_[idx]) {
+                    nv12RingCursor_ = (idx + 1u) % kNv12PoolSize;
+                    return idx;
+                }
+            }
+            encoder_.drainAsyncEventsNoWait(writer_);
+        }
+        const uint32_t fallbackIdx = nv12RingCursor_ % kNv12PoolSize;
+        nv12RingCursor_ = (fallbackIdx + 1u) % kNv12PoolSize;
+        return fallbackIdx;
+    }
+
     void applyHotReconfigure(const PendingReconfigure& reconf) {
         CaptureConfig prev = config_;
         CaptureConfig next = config_;
@@ -2745,6 +2871,9 @@ private:
                 return;
             }
         } else if (dimsOrCodecOrFpsChanged) {
+            // CRITICAL: flush & shut down the Async MFT BEFORE destroying nv12Pool_ textures so
+            // in-flight encoder threads never dereference freed DXGI surfaces (prevents 0xC0000005).
+            encoder_.shutdown();
             HRESULT hr = recreateVideoProcessor(srcWidth_, srcHeight_);
             if (SUCCEEDED(hr)) {
                 hr = encoder_.initialize(device_.Get(), config_);
@@ -2856,6 +2985,7 @@ private:
     ComPtr<ID3D11VideoProcessorInputView> vpInputViewComposited_;
     ComPtr<ID3D11Texture2D> nv12Pool_[kNv12PoolSize];
     ComPtr<ID3D11VideoProcessorOutputView> vpOutputViews_[kNv12PoolSize];
+    ULONG nv12BaseRefCount_[kNv12PoolSize] = {};
     ComPtr<ID3D11Texture2D> stagingNv12Tex_;
     ComPtr<ID3D11Texture2D> stagingBgraTex_;
 };
@@ -3008,6 +3138,10 @@ int main(int argc, char** argv) {
     control.targetKbps = config.kbps;
     MFV1Writer writer;
 
+    // Request 1ms Windows multimedia timer resolution so AcquireNextFrame(1) & 60fps frame pacing
+    // do not quantize to the default 15.625ms OS tick (which caps 60Hz capture to ~35-45fps).
+    const bool timerBoosted = (timeBeginPeriod(1) == TIMERR_NOERROR);
+
     std::thread stdinThread(stdinControlLoop, &control);
 
     int exitCode = 0;
@@ -3018,6 +3152,9 @@ int main(int argc, char** argv) {
 
     g_stopRequested.store(true);
     writer.stop();
+    if (timerBoosted) {
+        timeEndPeriod(1);
+    }
     MFShutdown();
     CoUninitialize();
 

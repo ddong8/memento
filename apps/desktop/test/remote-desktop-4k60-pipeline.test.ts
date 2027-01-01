@@ -700,7 +700,7 @@ describe("remote-host.html 4K60 transport: event-driven backpressure, buffer tun
     h.sendCommand({ type: "stop", sessionId: "sess-slab-1" });
   });
 
-  it("adapts MRV1 chunk payload size between 60KB (clean LAN P2P) and 16KB (WAN RTT > 25ms, stressed P2P, or TURN)", async () => {
+  it("adapts MRV1 chunk payload size between 60KB (LAN/Wi-Fi/domestic P2P <= 80ms RTT) and 16KB (high-RTT WAN > 80ms or TURN)", async () => {
     const h = await createHostHtmlHarness("sess-adaptive-chunk-1");
     h.setSctpMaxMessageSize(262_144);
     const assembler = new RemoteDesktopVideoFrameAssembler();
@@ -733,7 +733,7 @@ describe("remote-host.html 4K60 transport: event-driven backpressure, buffer tun
       return packets;
     };
 
-    // 1) Clean LAN P2P (RTT 12ms <= 25ms, unstressed) -> full 60KB chunks (120KB => 2 packets)
+    // 1) Clean LAN P2P (RTT 12ms <= 80ms) -> full 60KB chunks (120KB => 2 packets)
     h.setCandidateType("host");
     h.setRttSec(0.012);
     h.advanceTime(2000);
@@ -743,34 +743,31 @@ describe("remote-host.html 4K60 transport: event-driven backpressure, buffer tun
     expect(lanPackets[0]!.byteLength).toBe(60_024);
     expect(lanPackets[1]!.byteLength).toBe(60_024);
 
-    // 2) WAN P2P (RTT 35ms > 25ms, not yet stressed) -> drops to 16KB chunks (120KB => 8 packets)
+    // 2) Normal Wi-Fi / cross-subnet P2P (RTT 35ms <= 80ms) -> STILL keeps full 60KB chunks (no 4x overhead drop!)
     h.setRttSec(0.035);
     h.advanceTime(2000);
     await h.runStatsTick();
-    const wanPackets = sendAndInspectChunks(2, makePayload(120_000, 2));
-    expect(wanPackets).toHaveLength(8);
-    expect(wanPackets[0]!.byteLength).toBe(16_024);
+    const wifiPackets = sendAndInspectChunks(2, makePayload(120_000, 2));
+    expect(wifiPackets).toHaveLength(2);
+    expect(wifiPackets[0]!.byteLength).toBe(60_024);
 
-    // 3) Return to clean LAN RTT (15ms <= 25ms, unstressed) -> immediately restores 60KB chunks
-    h.setRttSec(0.015);
-    h.advanceTime(2000);
-    await h.runStatsTick();
-    const recoveredLanPackets = sendAndInspectChunks(3, makePayload(120_000, 3));
-    expect(recoveredLanPackets).toHaveLength(2);
-    expect(recoveredLanPackets[0]!.byteLength).toBe(60_024);
-
-    // 4) Stressed P2P (RTT inflation >= 70ms sets nativeNetworkStressed=true) -> stays at 16KB even when instant RTT drops <= 25ms before 3 healthy ticks
+    // 3) High-latency WAN P2P (RTT 95ms > 80ms) -> drops to 16KB anti-loss chunks (120KB => 8 packets)
     h.setRttSec(0.095);
     h.advanceTime(2000);
     await h.runStatsTick();
+    const wanPackets = sendAndInspectChunks(3, makePayload(120_000, 3));
+    expect(wanPackets).toHaveLength(8);
+    expect(wanPackets[0]!.byteLength).toBe(16_024);
+
+    // 4) Return to clean P2P RTT (15ms <= 80ms) -> immediately restores 60KB chunks even before 3 stress-clear ticks
     h.setRttSec(0.015);
     h.advanceTime(2000);
-    await h.runStatsTick(); // healthy streak 1/3 -> still stressed
-    const stressedPackets = sendAndInspectChunks(4, makePayload(120_000, 4));
-    expect(stressedPackets).toHaveLength(8);
-    expect(stressedPackets[0]!.byteLength).toBe(16_024);
+    await h.runStatsTick();
+    const recoveredLanPackets = sendAndInspectChunks(4, makePayload(120_000, 4));
+    expect(recoveredLanPackets).toHaveLength(2);
+    expect(recoveredLanPackets[0]!.byteLength).toBe(60_024);
 
-    // 5) TURN relay -> always uses 16KB chunks even with low RTT and after stress clears
+    // 5) TURN relay -> always uses 16KB chunks even with low RTT
     h.setCandidateType("relay");
     h.setRttSec(0.010);
     for (let i = 0; i < 4; i++) {
@@ -782,6 +779,24 @@ describe("remote-host.html 4K60 transport: event-driven backpressure, buffer tun
     expect(turnPackets[0]!.byteLength).toBe(16_024);
 
     h.sendCommand({ type: "stop", sessionId: "sess-adaptive-chunk-1" });
+  });
+
+  it("ensures Windows native capture excludes HEVCVideoExtensionEncoder, boosts 1ms timer, and guards Async MFT NV12 lifecycle", () => {
+    const winCaptureSrc = readFileSync(join(desktopRoot, "native/capture/windows/main.cpp"), "utf8");
+    expect(winCaptureSrc).toContain("isExtensionOrSoftwareEncoderName");
+    expect(winCaptureSrc).toContain("isVendorHardwareEncoderName");
+    expect(winCaptureSrc).toContain("hevcvideoextension");
+    expect(winCaptureSrc).toContain("timeBeginPeriod(1)");
+    expect(winCaptureSrc).toContain("timeEndPeriod(1)");
+    expect(winCaptureSrc).toContain("kNv12PoolSize = 8");
+    expect(winCaptureSrc).toContain("selectFreeNv12Slot()");
+    // Ensure applyHotReconfigure shuts down Async MFT BEFORE destroying NV12 pool
+    const reconfIdx = winCaptureSrc.indexOf("void applyHotReconfigure(");
+    const shutdownIdx = winCaptureSrc.indexOf("encoder_.shutdown();", reconfIdx);
+    const recreateIdx = winCaptureSrc.indexOf("recreateVideoProcessor(srcWidth_, srcHeight_);", reconfIdx);
+    expect(reconfIdx).toBeGreaterThan(-1);
+    expect(shutdownIdx).toBeGreaterThan(reconfIdx);
+    expect(recreateIdx).toBeGreaterThan(shutdownIdx);
   });
 });
 

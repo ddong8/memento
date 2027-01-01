@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `d34ed4d7` · Updated: `2027-01-01`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `049ec782` · Updated: `2027-01-01`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 51 组 API 路由 / 444 个接口 · 40 个前端页面 · 49 个数据模型 · 100 个服务模块 · 514 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `acc06b13` (2027-01-01): perf(remote-desktop): 高分辨率 60fps 全链路流水线与 OffscreenCanvas Worker 渲染升级 (v1.0.320)
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
+- 最近改动 (Latest): `c969a26c` (2027-01-01): perf(remote-desktop): Linux 远控全链路升级、/ask 首屏瘦身与端到端节能自适应传输 (v1.0.321)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `F-DELETE`, `R-FOLLOWUP-NOT-LOST`, `R-NEWCHAT-WORKS`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -30,9 +30,9 @@
 | 6.5. AST Call Graph, DTO Schemas & CLI Entrypoints | L679-L759 |
 | 7. CI/CD Pipelines, Code Hotspots & Test Suites | L761-L813 |
 | 8. Development & Verification Commands | L815-L832 |
-| 9. Recent Architectural Evolutions | L834-L839 |
-| 10. Key Environment Variables & Configuration | L841-L853 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L855-L862 |
+| 9. Recent Architectural Evolutions | L834-L840 |
+| 10. Key Environment Variables & Configuration | L842-L854 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L856-L864 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -801,16 +801,16 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`apps/web/src/components/devices/RemoteDesktopViewer.tsx`](apps/web/src/components/devices/RemoteDesktopViewer.tsx) (25 commits)
-- [`apps/desktop/src/remote-desktop/host-manager.ts`](apps/desktop/src/remote-desktop/host-manager.ts) (19 commits)
+- [`apps/web/src/components/devices/RemoteDesktopViewer.tsx`](apps/web/src/components/devices/RemoteDesktopViewer.tsx) (26 commits)
+- [`apps/desktop/src/remote-desktop/host-manager.ts`](apps/desktop/src/remote-desktop/host-manager.ts) (20 commits)
 - [`apps/web/src/lib/remote-desktop/client.ts`](apps/web/src/lib/remote-desktop/client.ts) (18 commits)
 - [`apps/web/test/remote-desktop-viewer.test.tsx`](apps/web/test/remote-desktop-viewer.test.tsx) (17 commits)
-- [`apps/desktop/static/remote-host.html`](apps/desktop/static/remote-host.html) (15 commits)
+- [`apps/desktop/static/remote-host.html`](apps/desktop/static/remote-host.html) (16 commits)
+- [`apps/desktop/test/remote-desktop-host.test.ts`](apps/desktop/test/remote-desktop-host.test.ts) (15 commits)
 - [`apps/desktop/native/capture/windows/main.cpp`](apps/desktop/native/capture/windows/main.cpp) (14 commits)
-- [`apps/desktop/test/remote-desktop-host.test.ts`](apps/desktop/test/remote-desktop-host.test.ts) (14 commits)
 - [`apps/web/src/lib/remote-desktop/webcodecs-player.ts`](apps/web/src/lib/remote-desktop/webcodecs-player.ts) (11 commits)
+- [`apps/desktop/src/remote-desktop/input-injector.ts`](apps/desktop/src/remote-desktop/input-injector.ts) (10 commits)
 - [`apps/desktop/test/remote-desktop-input.test.ts`](apps/desktop/test/remote-desktop-input.test.ts) (10 commits)
-- [`packages/core/src/remote-desktop.ts`](packages/core/src/remote-desktop.ts) (10 commits)
 
 ## 8. Development & Verification Commands
 
@@ -833,6 +833,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `c969a26c` (2027-01-01): perf(remote-desktop): Linux 远控全链路升级、/ask 首屏瘦身与端到端节能自适应传输 (v1.0.321)
 - `acc06b13` (2027-01-01): perf(remote-desktop): 高分辨率 60fps 全链路流水线与 OffscreenCanvas Worker 渲染升级 (v1.0.320)
 - `43ed6cbe` (2027-01-01): fix(remote-desktop): 修复手机端远控画面与双指放大模糊问题
 - `089aa3b8` (2027-01-01): perf(mobile): 手机端全链路性能优化与 iOS/Android 原生壳加速 (v1.0.319)
@@ -859,6 +860,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `c969a26c` perf(remote-desktop): Linux 远控全链路升级、/ask 首屏瘦身与端到端节能自适应传输 (v1.0.321) → `F-DELETE`, `R-FOLLOWUP-NOT-LOST`, `R-NEWCHAT-WORKS`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-DEVICE-LIVE-STATUS`, `R-RUN-STALL-ENDS`, `R-ALL-TYPESCRIPT`, `R-ASK-ANY-ATTACHMENT`, `R-CONV-PIN-INSTANT`, `R-FULLSTACK-HARDENING-20261213`, `R-ASK-ESC-NO-STOP`
 - `acc06b13` perf(remote-desktop): 高分辨率 60fps 全链路流水线与 OffscreenCanvas Worker 渲染升级 (v1.0.320) → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 ---

@@ -1203,6 +1203,8 @@ export function RemoteDesktopViewer({
   const customMaxFpsRef = useRef<number | null>(null);
   const lastInteractionAtRef = useRef<number>(0);
   const lastNativeAckSentAtRef = useRef<number>(0);
+  const latestNativeDecodeMsRef = useRef<number | null>(null);
+  const decodeTelemetryVisibleRef = useRef<boolean>(false);
   const [nativePipelineEngine, setNativePipelineEngine] = useState<"worker" | "main" | null>(null);
   const [nativeDecodeMs, setNativeDecodeMs] = useState<number | null>(null);
   const [viewOnly, setViewOnly] = useState<boolean>(initialViewOnly);
@@ -1727,6 +1729,7 @@ export function RemoteDesktopViewer({
       nativeAckTimerRef.current = null;
     }
     lastNativeAckSentAtRef.current = 0;
+    latestNativeDecodeMsRef.current = null;
     if (webCodecsPipelineRef.current) {
       webCodecsPipelineRef.current.dispose();
       webCodecsPipelineRef.current = null;
@@ -1812,7 +1815,10 @@ export function RemoteDesktopViewer({
         Number.isFinite(metrics.decodeMs) && (metrics.decodeMs > 0 || metrics.lastFrameId > 0)
           ? Math.round(metrics.decodeMs * 10) / 10
           : null;
-      setNativeDecodeMs((prev) => (prev === roundedDecodeMs ? prev : roundedDecodeMs));
+      latestNativeDecodeMsRef.current = roundedDecodeMs;
+      if (decodeTelemetryVisibleRef.current) {
+        setNativeDecodeMs((prev) => (prev === roundedDecodeMs ? prev : roundedDecodeMs));
+      }
       activeClient.sendNativeVideoAck?.({
         frameId: metrics.lastFrameId,
         renderFps: metrics.renderFps,
@@ -2347,6 +2353,15 @@ export function RemoteDesktopViewer({
   useEffect(() => {
     touchBarEnabledRef.current = touchBarEnabled;
   }, [touchBarEnabled]);
+
+  useEffect(() => {
+    const visible = perfHudOpen || activePopover === "quality";
+    decodeTelemetryVisibleRef.current = visible;
+    if (visible) {
+      const latest = latestNativeDecodeMsRef.current;
+      setNativeDecodeMs((prev) => (prev === latest ? prev : latest));
+    }
+  }, [activePopover, perfHudOpen]);
 
   useEffect(() => {
     if (lastInteractionAtRef.current === 0) {

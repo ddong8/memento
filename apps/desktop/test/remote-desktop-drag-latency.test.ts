@@ -116,9 +116,9 @@ describe("remote desktop Windows drag & cursor latency optimizations", () => {
     const cppSrc = readFileSync(join(__dirname, "../native/capture/windows/main.cpp"), "utf8");
     const swiftSrc = readFileSync(join(__dirname, "../native/capture/macos/main.swift"), "utf8");
 
-    // Windows: headers, 256KB stdout buffer, NV12 surface pool = 4, and async MFV1Writer
+    // Windows: headers, 256KB stdout buffer, NV12 surface pool = 8, and async MFV1Writer
     expect(cppSrc).toContain("#include <condition_variable>");
-    expect(cppSrc).toContain("constexpr uint32_t kNv12PoolSize = 4;");
+    expect(cppSrc).toContain("constexpr uint32_t kNv12PoolSize = 8;");
     expect(cppSrc).toContain("std::setvbuf(stdout, nullptr, _IOFBF, 256 * 1024);");
     expect(cppSrc).toContain("static constexpr size_t kMaxQueuedFrames = 8;");
     expect(cppSrc).toContain("writerThread_ = std::thread([this]() { writerLoop(); });");
@@ -133,7 +133,7 @@ describe("remote desktop Windows drag & cursor latency optimizations", () => {
     // Windows: preserve encoder quality & 200ms static residual refine invariants
     expect(cppSrc).toContain("vQual.ulVal = 90u;");
     expect(cppSrc).toContain("vMinQp.ulVal = 12u;");
-    expect(cppSrc).toContain("(config_.kbps >= 12000u) ? 25u : (config_.kbps >= 6000u ? 28u : 34u)");
+    expect(cppSrc).toContain("(kbps >= 12000u) ? 25u : (kbps >= 6000u ? 28u : 34u)");
     expect(cppSrc).toContain("if (idleMs >= 200)");
 
     // macOS: decouple blocking STDOUT pipe writes from vtCompressionOutputCallback via async writer queue

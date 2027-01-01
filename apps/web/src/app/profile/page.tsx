@@ -6,6 +6,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { roleLabel } from "@/lib/role-label";
 import { useAuth } from "@/lib/auth-context";
+import { SOFT_REFRESH_EVENT, type SoftRefreshEventDetail } from "@/components/layout/MobilePullToRefresh";
 import { logWebDiag } from "@/lib/diag-log";
 import { fmt, useI18n } from "@/lib/i18n";
 import { api, getApiBase, openServerSwitchModal } from "@/lib/api-client";
@@ -86,6 +87,17 @@ function ProfileContent() {
   const { t } = useI18n();
   const searchParams = useSearchParams();
   const router = useRouter();
+
+  useEffect(() => {
+    const onSoftRefresh = (e: Event) => {
+      const detail = (e as CustomEvent<SoftRefreshEventDetail>).detail;
+      if (detail?.pathname && !detail.pathname.startsWith("/profile")) return;
+      detail?.register?.(api.getDevices().catch(() => undefined));
+      router.refresh();
+    };
+    window.addEventListener(SOFT_REFRESH_EVENT, onSoftRefresh);
+    return () => window.removeEventListener(SOFT_REFRESH_EVENT, onSoftRefresh);
+  }, [router]);
 
   const VALID_TABS: readonly TabKey[] = ["proactive", "llm", "life", "account", "devices", "collector", "health", "admin"];
   const paramTabRaw = searchParams.get("tab") as TabKey | null;

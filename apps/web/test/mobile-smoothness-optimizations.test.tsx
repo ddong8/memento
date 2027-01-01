@@ -11,6 +11,8 @@ import {
 } from "../src/hooks/ask/useAskStreamingFlush";
 import { getIdlePrewarmRoutes } from "../src/components/layout/Sidebar";
 import { PLATFORM_SCRIPT } from "../src/lib/platform-script";
+import { shouldDismissDrawerSwipe } from "../src/lib/mobile-drawer-gesture";
+import { computeRubberBandPull, SOFT_REFRESH_EVENT } from "../src/components/layout/MobilePullToRefresh";
 import type { Turn } from "../src/lib/ask/turns";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -174,5 +176,30 @@ describe("mobile smoothness optimizations (web)", () => {
     expect(withoutNative.getQueryCalls()).toBe(initialCalls);
     withoutNative.observers[0].cb([{ type: "childList", addedNodes: [{ nodeName: "META" }] }]);
     expect(withoutNative.getQueryCalls()).toBe(initialCalls + 1);
+  });
+
+  it("dismisses mobile keyboard on send, supports finger-tracking drawer swipe dismissal, and wires in-page soft pull-to-refresh", () => {
+    // 1) Pure swipe-to-dismiss decision helper (distance >= 28% OR flick velocity >= 0.45 px/ms)
+    expect(shouldDismissDrawerSwipe({ dragPx: 40, panelWidth: 360, velocityPxPerMs: 0.1 })).toBe(false);
+    expect(shouldDismissDrawerSwipe({ dragPx: 110, panelWidth: 360, velocityPxPerMs: 0.1 })).toBe(true);
+    expect(shouldDismissDrawerSwipe({ dragPx: 48, panelWidth: 360, velocityPxPerMs: 0.6 })).toBe(true);
+    expect(shouldDismissDrawerSwipe({ dragPx: 20, panelWidth: 360, velocityPxPerMs: 0.9 })).toBe(false);
+
+    // 2) Rubber-band pull curve stays bounded & monotonic
+    expect(computeRubberBandPull(0)).toBe(0);
+    expect(computeRubberBandPull(-10)).toBe(0);
+    expect(computeRubberBandPull(100)).toBe(48);
+    expect(computeRubberBandPull(500)).toBe(84);
+
+    // 3) Static contract checks: AskComposer blurs on mobile send, drawers wire useDrawerSwipeDismiss, pages listen for SOFT_REFRESH_EVENT
+    const composerSrc = readStatic("apps/web/src/components/ask/AskComposer.tsx");
+    expect(composerSrc).toContain("textareaRef.current?.blur()");
+    expect(readStatic("apps/web/src/components/ask/HistoryDrawer.tsx")).toContain("useDrawerSwipeDismiss");
+    expect(readStatic("apps/web/src/components/layout/Sidebar.tsx")).toContain("useDrawerSwipeDismiss");
+    expect(readStatic("apps/web/src/components/layout/AuthenticatedAppShell.tsx")).toContain("MobilePullToRefresh");
+    expect(readStatic("apps/web/src/app/daily/DailyClient.tsx")).toContain("SOFT_REFRESH_EVENT");
+    expect(readStatic("apps/web/src/app/inbox/InboxClient.tsx")).toContain("SOFT_REFRESH_EVENT");
+    expect(readStatic("apps/web/src/app/profile/page.tsx")).toContain("SOFT_REFRESH_EVENT");
+    expect(SOFT_REFRESH_EVENT).toBe("memento:soft-refresh");
   });
 });

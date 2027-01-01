@@ -258,6 +258,15 @@ export const AskComposer = memo(
       promptHistoryIdxRef.current = -1;
       promptDraftRef.current = "";
       applyValue("");
+      if (typeof window !== "undefined") {
+        const isMobileClient =
+          document.documentElement?.getAttribute("data-client") === "mobile" ||
+          window.innerWidth < 768 ||
+          (typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches);
+        if (isMobileClient) {
+          textareaRef.current?.blur();
+        }
+      }
       onSendText(trimmed);
     }, [isUploadingAttachments, totalAttachments, applyValue, onSendText]);
 

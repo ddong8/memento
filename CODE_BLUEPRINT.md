@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `ab1be83c` · Updated: `2027-01-01`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `b97da97e` · Updated: `2027-01-01`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,7 +16,7 @@
 - 规模 (Scale): 9 个子系统 · 51 组 API 路由 / 444 个接口 · 40 个前端页面 · 49 个数据模型 · 100 个服务模块 · 505 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `b8fbeae8` (2027-01-01): perf(remote-desktop): 全平台根治鼠标拖动迟滞与 0ms 本地硬件光标协商 (v1.0.315)
+- 最近改动 (Latest): `6239d468` (2027-01-01): chore(k8s): bump filmkit image to v6.3.0
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`, `R-DEVICE-LIVE-STATUS`, `R-MENU-KEEPALIVE`, `R-LATEX-MATH`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -833,12 +833,12 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `6239d468` (2027-01-01): chore(k8s): bump filmkit image to v6.3.0
 - `b8fbeae8` (2027-01-01): perf(remote-desktop): 全平台根治鼠标拖动迟滞与 0ms 本地硬件光标协商 (v1.0.315)
 - `91e2406a` (2027-01-01): perf(mobile): 全面优化手机端网页与原生壳交互流畅度
 - `30dd31fb` (2027-01-01): feat(remote-desktop): 手机端放大画布后改为双指直接平移视野，单指继续惯性滚页
 - `a5c2ed76` (2027-01-01): feat(remote-desktop): 手机端默认开启单指滑屏，保留轻点/双击/长按右键且切触控板自动恢复光标模式
 - `d920cd31` (2026-12-31): fix(web): 修复工作台公众号预览与推送本地图片丢失
-- `616e5ca0` (2026-12-31): feat(remote-desktop): 6 项便捷性体验升级（触控栏高频重排、偏好持久化、后台一键恢复、一键切屏、前台秒重连与本地热键）
 
 ## 10. Key Environment Variables & Configuration
 

@@ -20,6 +20,7 @@ import { SidebarProvider, useSidebar } from "@/lib/sidebar-context";
 import Sidebar from "@/components/layout/Sidebar";
 import Header from "@/components/layout/Header";
 import RouteKeepAlive from "@/components/layout/RouteKeepAlive";
+import { MobilePullToRefresh } from "@/components/layout/MobilePullToRefresh";
 import { GlobalDialogHost } from "@/components/ui/ConfirmDialog";
 import { ErrorBoundary } from "@/components/aurora/ErrorBoundary";
 import { Icon } from "@/components/aurora/Icon";
@@ -50,6 +51,7 @@ function AppShellInner({
 }) {
   const { collapsed } = useSidebar();
   const { user } = useAuth();
+  const { locale } = useI18n();
   const pathname = usePathname();
   const isAskRoute = Boolean(pathname && (pathname === "/ask" || pathname.startsWith("/ask/")));
   const isRemoteDesktopRoute = Boolean(pathname && /^\/devices\/[^/]+\/remote(?:\/|$)/.test(pathname));
@@ -98,6 +100,11 @@ function AppShellInner({
         <ErrorBoundary label="Header" variant="inline" className={isFullViewportRoute ? "hidden" : "mx-3 mt-2"}>
           <Header onMenuToggle={() => setSidebarOpen((v) => !v)} className={isFullViewportRoute ? "hidden" : "flex"} />
         </ErrorBoundary>
+        <MobilePullToRefresh
+          pathname={pathname || "/"}
+          enabled={!isFullViewportRoute && !isStageRoute}
+          isZh={locale.startsWith("zh")}
+        />
         <main
           className={
             isFullViewportRoute

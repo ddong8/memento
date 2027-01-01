@@ -4,6 +4,7 @@ import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "
 import { useIsMacDesktop } from "@/hooks/useClientEnv";
 import { useMobileOverlay } from "@/lib/mobile-overlay";
 import { useDialogFocusTrap } from "@/lib/dialog-focus-trap";
+import { useDrawerSwipeDismiss } from "@/lib/mobile-drawer-gesture";
 import {
   resolveConversationAgent,
   safeParseConversationTime,
@@ -61,8 +62,17 @@ export const HistoryDrawer = memo(function HistoryDrawer({
   const isMacDesktop = useIsMacDesktop();
   const [macNarrowNonFull, setMacNarrowNonFull] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const drawerPanelRef = useRef<HTMLDivElement>(null);
+  const drawerBackdropRef = useRef<HTMLDivElement>(null);
   useMobileOverlay(open);
   useDialogFocusTrap(dialogRef, open);
+  const swipeHandlers = useDrawerSwipeDismiss({
+    direction: "right",
+    enabled: open,
+    panelRef: drawerPanelRef,
+    backdropRef: drawerBackdropRef,
+    onDismiss: onClose,
+  });
 
   useEffect(() => {
     if (!isMacDesktop) return;
@@ -222,6 +232,7 @@ export const HistoryDrawer = memo(function HistoryDrawer({
       }}
     >
       <div
+        ref={drawerBackdropRef}
         onClick={onClose}
         className="memento-backdrop-scrim memento-fade-in"
         style={{
@@ -232,6 +243,8 @@ export const HistoryDrawer = memo(function HistoryDrawer({
       />
 
       <div
+        ref={drawerPanelRef}
+        {...swipeHandlers}
         className="memento-slide-in-right"
         style={{
           position: "relative",

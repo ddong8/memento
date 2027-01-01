@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { memo, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { preloadI18nNamespacesForPath, useI18n } from "@/lib/i18n";
 import { getApiBase, authFetch, api } from "@/lib/api-client";
 import { TODOS_CHANGED_EVENT } from "@/lib/api/memory";
@@ -19,6 +19,7 @@ import { UserMenu } from "@/components/UserMenu";
 import { desktop, type DesktopUpdateProgress } from "@/lib/desktop";
 import { useIsClient, useIsDesktopApp, useIsMacDesktop } from "@/hooks/useClientEnv";
 import { useMobileOverlay } from "@/lib/mobile-overlay";
+import { useDrawerSwipeDismiss } from "@/lib/mobile-drawer-gesture";
 import { useSidebar } from "@/lib/sidebar-context";
 import { version as WEB_PKG_VERSION } from "../../../package.json";
 import { logWebDiagIfUnexpected } from "@/lib/diag-log";
@@ -342,11 +343,29 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
   const isDevicesActive = effectivePath === "/devices" || effectivePath.startsWith("/devices/");
   const isPluginsActive = effectivePath === "/plugins" || effectivePath.startsWith("/plugins/");
 
+  const sidebarPanelRef = useRef<HTMLElement>(null);
+  const sidebarBackdropRef = useRef<HTMLDivElement>(null);
+  const sidebarSwipeHandlers = useDrawerSwipeDismiss({
+    direction: "left",
+    enabled: open,
+    panelRef: sidebarPanelRef,
+    backdropRef: sidebarBackdropRef,
+    onDismiss: onClose,
+  });
+
   return (
     <>
-      {open && <div className="memento-backdrop-scrim memento-fade-in fixed inset-0 bg-black/45 z-30 lg:hidden" onClick={onClose} />}
+      {open && (
+        <div
+          ref={sidebarBackdropRef}
+          className="memento-backdrop-scrim memento-fade-in fixed inset-0 bg-black/45 z-30 lg:hidden"
+          onClick={onClose}
+        />
+      )}
 
       <aside
+        ref={sidebarPanelRef}
+        {...sidebarSwipeHandlers}
         className={[
           "fixed left-0 top-0 z-40 flex flex-col h-dvh select-none",
           "transition-[width,transform] duration-200 ease-in-out",

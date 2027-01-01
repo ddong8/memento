@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useI18n } from "@/lib/i18n";
 import { authFetch, getApiBase } from "@/lib/api-client";
+import { TODOS_CHANGED_EVENT } from "@/lib/api/memory";
+import { SOFT_REFRESH_EVENT, type SoftRefreshEventDetail } from "@/components/layout/MobilePullToRefresh";
 import { Btn, Chip, Glass, Skeleton, TopBar } from "@/components/aurora/primitives";
 import AttentionPanel from "@/components/todos/AttentionPanel";
 import TodoPanel from "@/components/todos/TodoPanel";
@@ -26,11 +28,22 @@ export default function InboxPage() {
   const dateFmt = locale === "zh-CN" ? "zh-CN" : "en-US";
 
   useEffect(() => {
-    authFetch(`${getApiBase()}/api/share/inbox`)
-      .then((r) => r.json())
-      .then((rows: unknown) => setItems(Array.isArray(rows) ? (rows as InboxItem[]) : []))
-      .catch(() => setItems([]))
-      .finally(() => setLoaded(true));
+    const loadInbox = () =>
+      authFetch(`${getApiBase()}/api/share/inbox`)
+        .then((r) => r.json())
+        .then((rows: unknown) => setItems(Array.isArray(rows) ? (rows as InboxItem[]) : []))
+        .catch(() => setItems([]))
+        .finally(() => setLoaded(true));
+    void loadInbox();
+
+    const onSoftRefresh = (e: Event) => {
+      const detail = (e as CustomEvent<SoftRefreshEventDetail>).detail;
+      if (detail?.pathname && !detail.pathname.startsWith("/inbox")) return;
+      window.dispatchEvent(new Event(TODOS_CHANGED_EVENT));
+      detail?.register?.(loadInbox());
+    };
+    window.addEventListener(SOFT_REFRESH_EVENT, onSoftRefresh);
+    return () => window.removeEventListener(SOFT_REFRESH_EVENT, onSoftRefresh);
   }, []);
 
   const kindLabel = (k: string) =>

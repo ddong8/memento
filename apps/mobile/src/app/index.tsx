@@ -810,7 +810,7 @@ export default function WebShell() {
         <WebViewBlurHost ref={Platform.OS === "android" ? blurTargetRef : undefined} style={{ flex: 1 }}>
           <WebView<object>
             {...MEMENTO_WEBVIEW_STATIC_PROPS}
-            pullToRefreshEnabled={!isRemoteImmersive && activeTab !== "ask" && activeTab !== "memory"}
+            pullToRefreshEnabled={!isRemoteImmersive && false}
             bounces={!isRemoteImmersive}
             allowsBackForwardNavigationGestures={!isRemoteImmersive}
             key={origin}

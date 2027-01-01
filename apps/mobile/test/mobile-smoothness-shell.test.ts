@@ -21,6 +21,7 @@ describe("mobile native shell smoothness optimizations", () => {
     expect(indexSrc).toContain("<WebViewBlurHost");
     expect(indexSrc).toContain("resolveKeyboardTransitionDurationMs");
     expect(indexSrc).toContain("scheduleIosKeyboardUpdate");
+    expect(indexSrc).toContain("pullToRefreshEnabled={!isRemoteImmersive && false}");
     expect(indexSrc).not.toContain("LayoutAnimation");
     expect(chromeSrc).toContain('enabled={glassEnabled && (Platform.OS !== "android" || !tabBarHidden)}');
     expect(chromeSrc).toContain('blurTarget={Platform.OS === "android" && !tabBarHidden ? blurTargetRef : undefined}');

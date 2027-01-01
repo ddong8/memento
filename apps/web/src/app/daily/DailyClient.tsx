@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { api, DailyDate } from "@/lib/api-client";
+import { SOFT_REFRESH_EVENT, type SoftRefreshEventDetail } from "@/components/layout/MobilePullToRefresh";
 import { registerAskCacheCleanup } from "@/lib/ask/cache-reset";
 import { fmt, useI18n } from "@/lib/i18n";
 import { computeTokenCacheHitPct, formatTokenCompact, formatTokenReadable } from "@/lib/token-format";
@@ -130,22 +131,32 @@ export default function DailyPage() {
 
   useEffect(() => {
     let cancelled = false;
-    api
-      .getDailyDates(days)
-      .then((d) => {
-        if (!cancelled) {
-          const rows = Array.isArray(d) ? d : [];
-          cachedDailyDates = rows;
-          cachedDailyDays = days;
-          setAllDates(rows);
-        }
-      })
-      .catch(console.error)
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    const loadDates = () =>
+      api
+        .getDailyDates(days)
+        .then((d) => {
+          if (!cancelled) {
+            const rows = Array.isArray(d) ? d : [];
+            cachedDailyDates = rows;
+            cachedDailyDays = days;
+            setAllDates(rows);
+          }
+        })
+        .catch(console.error)
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    void loadDates();
+
+    const onSoftRefresh = (e: Event) => {
+      const detail = (e as CustomEvent<SoftRefreshEventDetail>).detail;
+      if (detail?.pathname && !detail.pathname.startsWith("/daily")) return;
+      detail?.register?.(loadDates());
+    };
+    window.addEventListener(SOFT_REFRESH_EVENT, onSoftRefresh);
     return () => {
       cancelled = true;
+      window.removeEventListener(SOFT_REFRESH_EVENT, onSoftRefresh);
     };
   }, [days]);
 

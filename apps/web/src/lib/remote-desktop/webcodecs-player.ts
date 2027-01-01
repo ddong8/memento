@@ -66,20 +66,57 @@ void main() {
 }
 `;
 
-// Single-pass 5-tap Contrast Adaptive Sharpening (FidelityFX CAS) for crisp UI text under scaling
+// Single-pass 4x4 Catmull-Rom bicubic resampler (when downscaling 4K -> Retina physical pixels)
+// paired with gentle text-safe Contrast Adaptive Sharpening (FidelityFX CAS) for razor-sharp UI & CJK fonts.
 const WEBGL2_FRAGMENT_SHADER = `#version 300 es
-precision mediump float;
+precision highp float;
 uniform sampler2D u_tex;
 uniform float u_sharpness;
+uniform float u_bicubic;
 in vec2 v_uv;
 out vec4 outColor;
+
+vec4 catmullRomWeights(float f) {
+  float f2 = f * f;
+  float f3 = f2 * f;
+  return vec4(
+    -0.5 * f3 + f2 - 0.5 * f,
+     1.5 * f3 - 2.5 * f2 + 1.0,
+    -1.5 * f3 + 2.0 * f2 + 0.5 * f,
+     0.5 * f3 - 0.5 * f2
+  );
+}
+
+vec3 sampleBicubic(vec2 uv, ivec2 texDim) {
+  vec2 pos = uv * vec2(texDim) - 0.5;
+  ivec2 base = ivec2(floor(pos));
+  vec2 f = fract(pos);
+  vec4 wx = catmullRomWeights(f.x);
+  vec4 wy = catmullRomWeights(f.y);
+  ivec2 maxCoord = texDim - ivec2(1);
+
+  vec3 sum = vec3(0.0);
+  for (int j = -1; j <= 2; j++) {
+    int sy = clamp(base.y + j, 0, maxCoord.y);
+    float wj = wy[j + 1];
+    vec3 row = vec3(0.0);
+    for (int i = -1; i <= 2; i++) {
+      int sx = clamp(base.x + i, 0, maxCoord.x);
+      row += texelFetch(u_tex, ivec2(sx, sy), 0).rgb * wx[i + 1];
+    }
+    sum += row * wj;
+  }
+  return clamp(sum, 0.0, 1.0);
+}
+
 void main() {
-  vec3 e = texture(u_tex, v_uv).rgb;
+  ivec2 texDim = max(textureSize(u_tex, 0), ivec2(1));
+  vec3 e = (u_bicubic > 0.5) ? sampleBicubic(v_uv, texDim) : texture(u_tex, v_uv).rgb;
   if (u_sharpness <= 0.001) {
     outColor = vec4(e, 1.0);
     return;
   }
-  vec2 texel = 1.0 / max(vec2(textureSize(u_tex, 0)), vec2(1.0));
+  vec2 texel = 1.0 / vec2(texDim);
   vec3 b = texture(u_tex, v_uv + vec2(0.0, -texel.y)).rgb;
   vec3 d = texture(u_tex, v_uv + vec2(-texel.x, 0.0)).rgb;
   vec3 f = texture(u_tex, v_uv + vec2(texel.x, 0.0)).rgb;
@@ -87,7 +124,7 @@ void main() {
   vec3 mn = min(min(min(b, d), min(f, h)), e);
   vec3 mx = max(max(max(b, d), max(f, h)), e);
   vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(0.0001)), 0.0, 1.0));
-  float peak = -mix(0.14, 0.22, clamp(u_sharpness, 0.0, 1.0));
+  float peak = -mix(0.08, 0.18, clamp(u_sharpness, 0.0, 1.0));
   vec3 w = amp * peak;
   vec3 sharpened = clamp((e + (b + d + f + h) * w) / (1.0 + 4.0 * w), 0.0, 1.0);
   outColor = vec4(sharpened, 1.0);
@@ -500,6 +537,7 @@ export class WebCodecsVideoPipeline {
   private glProgram: WebGLProgram | null = null;
   private glTexture: WebGLTexture | null = null;
   private glSharpnessLoc: WebGLUniformLocation | null = null;
+  private glBicubicLoc: WebGLUniformLocation | null = null;
   private glContextLost = false;
   private sharpnessOverride: number | null = null;
   private ctx: CanvasRenderingContext2D | null = null;
@@ -1205,11 +1243,13 @@ export class WebCodecsVideoPipeline {
         candidate.uniform1i(uTex, 0);
       }
       const uSharpness = candidate.getUniformLocation(program, "u_sharpness");
+      const uBicubic = candidate.getUniformLocation(program, "u_bicubic");
 
       this.gl = candidate;
       this.glProgram = program;
       this.glTexture = texture;
       this.glSharpnessLoc = uSharpness;
+      this.glBicubicLoc = uBicubic;
       this.glContextLost = false;
       return true;
     } catch {
@@ -1235,11 +1275,49 @@ export class WebCodecsVideoPipeline {
     this.glTexture = null;
     this.glProgram = null;
     this.glSharpnessLoc = null;
+    this.glBicubicLoc = null;
   }
 
-  private resolveEffectiveSharpness(videoWidth: number, videoHeight: number): number {
+  /**
+   * Computes exact 1:1 physical Retina backing dimensions for the WebGL2 canvas so Chromium's
+   * compositor never performs a second blurry bilinear rescale over our bicubic + CAS output.
+   */
+  private computeWebGlBackingSize(videoWidth: number, videoHeight: number): { width: number; height: number; downscaled: boolean } {
+    if (videoWidth <= 0 || videoHeight <= 0) {
+      return { width: videoWidth, height: videoHeight, downscaled: false };
+    }
+    const cssW = typeof this.canvas.clientWidth === "number" ? this.canvas.clientWidth : 0;
+    const cssH = typeof this.canvas.clientHeight === "number" ? this.canvas.clientHeight : 0;
+    if (cssW <= 0 || cssH <= 0) {
+      return { width: videoWidth, height: videoHeight, downscaled: false };
+    }
+    const rawDpr =
+      typeof window !== "undefined" && typeof window.devicePixelRatio === "number" && Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0
+        ? window.devicePixelRatio
+        : 1;
+    const dpr = Math.min(3, rawDpr);
+    const fitScale = Math.min(cssW / videoWidth, cssH / videoHeight);
+    const physW = Math.round(videoWidth * fitScale * dpr);
+    const physH = Math.round(videoHeight * fitScale * dpr);
+    // Only shrink backing buffer when the physical viewport is genuinely smaller than the decoded video
+    // (avoiding tiny transient layout collapse or unnecessary upscaling).
+    if (physW >= 64 && physH >= 64 && (physW + 8 < videoWidth || physH + 8 < videoHeight)) {
+      return {
+        width: Math.min(videoWidth, physW),
+        height: Math.min(videoHeight, physH),
+        downscaled: true,
+      };
+    }
+    return { width: videoWidth, height: videoHeight, downscaled: false };
+  }
+
+  private resolveEffectiveSharpness(videoWidth: number, videoHeight: number, bicubicDownscaled: boolean): number {
     if (this.sharpnessOverride !== null) {
       return this.sharpnessOverride;
+    }
+    if (bicubicDownscaled) {
+      // Catmull-Rom negative lobes already add crispness; keep CAS gentle so thin CJK strokes never ring/halo
+      return 0.28;
     }
     const cssW = typeof this.canvas.clientWidth === "number" ? this.canvas.clientWidth : 0;
     const cssH = typeof this.canvas.clientHeight === "number" ? this.canvas.clientHeight : 0;
@@ -1248,9 +1326,9 @@ export class WebCodecsVideoPipeline {
       const displayPhysW = cssW * dpr;
       const displayPhysH = cssH * dpr;
       const isScaled = Math.abs(displayPhysW - videoWidth) > 24 || Math.abs(displayPhysH - videoHeight) > 24;
-      return isScaled ? 0.55 : 0.35;
+      return isScaled ? 0.36 : 0.22;
     }
-    return 0.45;
+    return 0.28;
   }
 
   private scheduleRender(): void {
@@ -1283,12 +1361,15 @@ export class WebCodecsVideoPipeline {
       const w = frame.displayWidth || frame.codedWidth || this.configuredWidth || this.width;
       const h = frame.displayHeight || frame.codedHeight || this.configuredHeight || this.height;
       let dimsChanged = false;
+      const useWebGl = Boolean(this.gl && this.glTexture && this.glProgram && !this.glContextLost);
+      const backing = useWebGl
+        ? this.computeWebGlBackingSize(w, h)
+        : { width: w, height: h, downscaled: false };
 
       if (w > 0 && h > 0) {
-        if (this.canvas.width !== w || this.canvas.height !== h) {
-          this.canvas.width = w;
-          this.canvas.height = h;
-          dimsChanged = true;
+        if (this.canvas.width !== backing.width || this.canvas.height !== backing.height) {
+          this.canvas.width = backing.width;
+          this.canvas.height = backing.height;
         }
         if (this.width !== w || this.height !== h) {
           this.width = w;
@@ -1301,13 +1382,16 @@ export class WebCodecsVideoPipeline {
         if (this.glContextLost) {
           return;
         }
-        this.gl.viewport(0, 0, this.canvas.width || w, this.canvas.height || h);
+        this.gl.viewport(0, 0, this.canvas.width || backing.width || w, this.canvas.height || backing.height || h);
         this.gl.useProgram(this.glProgram);
         if (this.glSharpnessLoc !== null && typeof this.gl.uniform1f === "function") {
           this.gl.uniform1f(
             this.glSharpnessLoc,
-            this.resolveEffectiveSharpness(this.canvas.width || w, this.canvas.height || h),
+            this.resolveEffectiveSharpness(w, h, backing.downscaled),
           );
+        }
+        if (this.glBicubicLoc !== null && typeof this.gl.uniform1f === "function") {
+          this.gl.uniform1f(this.glBicubicLoc, backing.downscaled ? 1.0 : 0.0);
         }
         this.gl.activeTexture(this.gl.TEXTURE0);
         this.gl.bindTexture(this.gl.TEXTURE_2D, this.glTexture);

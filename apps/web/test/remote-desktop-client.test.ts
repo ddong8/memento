@@ -511,9 +511,14 @@ describe("RemoteDesktopClient V5 HyperStream Tri-Channel & Native GPU Video", ()
 
   it("negotiates hideHostCursor: true on interactive desktop sessions for 0ms local hardware cursor", async () => {
     const origScreen = window.screen;
+    const origDpr = window.devicePixelRatio;
     Object.defineProperty(window, "screen", {
       configurable: true,
-      value: { width: 1512, height: 982 },
+      value: { width: 1504, height: 846 },
+    });
+    Object.defineProperty(window, "devicePixelRatio", {
+      configurable: true,
+      value: 2,
     });
     try {
       const env = setupV5MockWebRtc({
@@ -533,14 +538,18 @@ describe("RemoteDesktopClient V5 HyperStream Tri-Channel & Native GPU Video", ()
       const hello = controlDc.sent
         .map((m) => JSON.parse(String(m)) as Record<string, unknown>)
         .find((m) => m.type === "native_video_hello");
+      // Mac Retina (3008x1692 @ 2x) requests full 3840x2160 native pixels (avoiding host-side DXVA fractional downscale blur)
       expect(hello).toMatchObject({
         type: "native_video_hello",
         codecs: ["h264"],
+        maxWidth: 3840,
+        maxHeight: 2160,
         hideHostCursor: true,
       });
       await client.disconnect({ notifyServer: true });
     } finally {
       Object.defineProperty(window, "screen", { configurable: true, value: origScreen });
+      Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: origDpr });
     }
   });
 });

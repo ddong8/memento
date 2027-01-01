@@ -1847,10 +1847,18 @@ export class RemoteDesktopClient {
             : 1;
         const physLong = Math.round(Math.max(window.screen.width, window.screen.height) * dpr);
         const physShort = Math.round(Math.min(window.screen.width, window.screen.height) * dpr);
-        const clampedW = Math.max(1920, Math.min(3840, physLong)) & ~1;
-        const clampedH = Math.max(1080, Math.min(2160, physShort)) & ~1;
-        targetMaxWidth = clampedW;
-        targetMaxHeight = clampedH;
+        // On HiDPI / Retina desktop displays (e.g. Mac 3008x1692 @ 2x), avoid host-side fractional downscaling
+        // (e.g. Windows 4K 3840x2160 -> 3008x1692 via DXVA bilinear) which stacks with client window scaling to blur
+        // small CJK text. Request native 4K and let the client WebGL2 bicubic shader downsample once to exact 1:1 Retina pixels.
+        if (!isMobileViewport && dpr >= 1.5 && physLong >= 2560) {
+          targetMaxWidth = 3840;
+          targetMaxHeight = 2160;
+        } else {
+          const clampedW = Math.max(1920, Math.min(3840, physLong)) & ~1;
+          const clampedH = Math.max(1080, Math.min(2160, physShort)) & ~1;
+          targetMaxWidth = clampedW;
+          targetMaxHeight = clampedH;
+        }
       }
     }
     const hideHostCursor = !this.viewOnly && !isMobileViewport;

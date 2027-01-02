@@ -389,31 +389,59 @@ describe("WebCodecsVideoPipeline", () => {
     expect(dec.decodedChunks).toHaveLength(2);
     expect(dec.decodedChunks[1]!.type).toBe("delta");
 
-    // Output two VideoFrames before rAF fires -> first frame MUST be closed immediately (zero VRAM leak!)
-    const staleFrame = createMockVideoFrame(1920, 1080, 2 * 16_667);
-    const latestFrame = createMockVideoFrame(1920, 1080, 3 * 16_667);
-    dec.emitFrame(staleFrame);
-    dec.emitFrame(latestFrame);
-    expect(staleFrame.close).toHaveBeenCalledTimes(1);
-    expect(latestFrame.close).toHaveBeenCalledTimes(0);
+    // Output two VideoFrames before rAF fires (normal WAN micro-jitter burst) -> BOTH are preserved in the
+    // 3-frame pacing FIFO and rendered smoothly across 2 consecutive VSyncs with ZERO dropped/coalesced frames!
+    const f1 = createMockVideoFrame(1920, 1080, 2 * 16_667);
+    const f2 = createMockVideoFrame(1920, 1080, 3 * 16_667);
+    dec.emitFrame(f1);
+    dec.emitFrame(f2);
+    expect(f1.close).toHaveBeenCalledTimes(0);
+    expect(f2.close).toHaveBeenCalledTimes(0);
 
-    // rAF draws ONLY latestFrame, resizes canvas once, and closes latestFrame immediately after drawImage
+    // First VSync draws f1 & schedules next VSync for f2; second VSync draws f2 & closes it
     flushRaf();
     expect(drawImage).toHaveBeenCalledTimes(1);
-    expect(drawImage).toHaveBeenCalledWith(latestFrame, 0, 0);
+    expect(drawImage).toHaveBeenCalledWith(f1, 0, 0);
     expect(canvas.width).toBe(1920);
     expect(canvas.height).toBe(1080);
     expect(onDimensionsChange).toHaveBeenCalledWith(1920, 1080);
-    expect(latestFrame.close).toHaveBeenCalledTimes(1);
+    expect(f1.close).toHaveBeenCalledTimes(1);
+    expect(f2.close).toHaveBeenCalledTimes(0);
+
+    flushRaf();
+    expect(drawImage).toHaveBeenCalledTimes(2);
+    expect(drawImage).toHaveBeenLastCalledWith(f2, 0, 0);
+    expect(f2.close).toHaveBeenCalledTimes(1);
+
+    // Real stall backlog (4 frames before rAF) trims oldest 2 down to newest 2 immediately (zero VRAM leak!)
+    const s1 = createMockVideoFrame(1920, 1080, 4 * 16_667);
+    const s2 = createMockVideoFrame(1920, 1080, 5 * 16_667);
+    const s3 = createMockVideoFrame(1920, 1080, 6 * 16_667);
+    const s4 = createMockVideoFrame(1920, 1080, 7 * 16_667);
+    dec.emitFrame(s1);
+    dec.emitFrame(s2);
+    dec.emitFrame(s3);
+    dec.emitFrame(s4);
+    expect(s1.close).toHaveBeenCalledTimes(1);
+    expect(s2.close).toHaveBeenCalledTimes(1);
+    expect(s3.close).toHaveBeenCalledTimes(0);
+    expect(s4.close).toHaveBeenCalledTimes(0);
+
+    flushRaf();
+    expect(drawImage).toHaveBeenLastCalledWith(s3, 0, 0);
+    expect(s3.close).toHaveBeenCalledTimes(1);
+    flushRaf();
+    expect(drawImage).toHaveBeenLastCalledWith(s4, 0, 0);
+    expect(s4.close).toHaveBeenCalledTimes(1);
 
     const metrics = pipeline.getMetrics();
-    expect(metrics.renderFps).toBe(1);
+    expect(metrics.renderFps).toBe(4);
     expect(metrics.width).toBe(1920);
     expect(metrics.height).toBe(1080);
     expect(metrics.lastFrameId).toBe(3);
-    // VSync phase coalescing before rAF MUST NOT inflate droppedFrames (prevents host ABR false bitrate crush!)
+    // Backlog coalescing before rAF MUST NOT inflate droppedFrames (prevents host ABR false bitrate crush!)
     expect(metrics.droppedFrames).toBe(1); // ONLY the 1 pre-IDR delta drop
-    expect(metrics.coalescedFrames).toBe(1); // 1 frame coalesced before rAF
+    expect(metrics.coalescedFrames).toBe(2); // 2 stale stall-backlog frames trimmed
 
     pipeline.dispose();
     expect(dec.close).toHaveBeenCalledTimes(1);

@@ -2502,6 +2502,7 @@ export class RemoteDesktopClient {
     decodeMs: number;
     queueSize: number;
     droppedFrames?: number;
+    coalescedFrames?: number;
   }): void {
     if (this.closed) return;
     this.transmitRaw(
@@ -2513,6 +2514,9 @@ export class RemoteDesktopClient {
         queueSize: Math.max(0, Math.round(ack.queueSize)),
         ...(ack.droppedFrames !== undefined
           ? { droppedFrames: Math.max(0, Math.floor(ack.droppedFrames)) }
+          : {}),
+        ...(ack.coalescedFrames !== undefined
+          ? { coalescedFrames: Math.max(0, Math.floor(ack.coalescedFrames)) }
           : {}),
       },
       false,

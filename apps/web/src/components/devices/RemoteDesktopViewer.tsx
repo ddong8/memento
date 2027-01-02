@@ -141,6 +141,7 @@ export interface RemoteDesktopClientLike {
     decodeMs: number;
     queueSize: number;
     droppedFrames?: number;
+    coalescedFrames?: number;
   }) => void;
   requestNativeVideoFallback?: (reason: string) => void;
   reportNativeRenderStats?: (stats: { fps: number; width: number; height: number }) => void;
@@ -1825,6 +1826,7 @@ export function RemoteDesktopViewer({
         decodeMs: metrics.decodeMs,
         queueSize: metrics.queueSize,
         droppedFrames: metrics.droppedFrames,
+        coalescedFrames: metrics.coalescedFrames,
       });
       activeClient.reportNativeRenderStats?.({
         fps: metrics.renderFps,

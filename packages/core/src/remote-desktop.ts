@@ -293,6 +293,7 @@ export type RemoteDesktopInputMessage =
       decodeMs: number;
       queueSize: number;
       droppedFrames?: number;
+      coalescedFrames?: number;
     }
   | {
       type: "native_video_fallback";
@@ -883,6 +884,10 @@ export function parseRemoteDesktopInputMessage(raw: unknown): RemoteDesktopInput
         typeof m.droppedFrames === "number" && Number.isInteger(m.droppedFrames) && m.droppedFrames >= 0
           ? m.droppedFrames
           : undefined;
+      const coalescedFrames =
+        typeof m.coalescedFrames === "number" && Number.isInteger(m.coalescedFrames) && m.coalescedFrames >= 0
+          ? m.coalescedFrames
+          : undefined;
       return {
         type: "native_video_ack",
         frameId,
@@ -890,6 +895,7 @@ export function parseRemoteDesktopInputMessage(raw: unknown): RemoteDesktopInput
         decodeMs,
         queueSize,
         ...(droppedFrames !== undefined ? { droppedFrames } : {}),
+        ...(coalescedFrames !== undefined ? { coalescedFrames } : {}),
       };
     }
     case "native_video_fallback": {

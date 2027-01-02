@@ -547,22 +547,31 @@ describe("WebCodecsWorkerPipeline", () => {
     expect(dec.configured[0]!.codec).toBe("avc1.640033");
     expect(dec.decoded).toHaveLength(1);
 
-    // Emit stale frame + latest frame before rAF -> stale frame closed immediately
-    const staleClose = vi.fn();
-    const latestClose = vi.fn();
-    dec.output({ displayWidth: 3840, displayHeight: 2160, timestamp: 16_667, close: staleClose });
-    dec.output({ displayWidth: 3840, displayHeight: 2160, timestamp: 33_334, close: latestClose });
-    expect(staleClose).toHaveBeenCalledTimes(1);
-    expect(latestClose).toHaveBeenCalledTimes(0);
+    // Emit 2 frames before rAF (normal WAN micro-jitter burst) -> both paced across consecutive VSyncs;
+    // emitting 4 frames (stall backlog) immediately trims oldest 2 down to newest 2 (zero VRAM leak!)
+    const f1Close = vi.fn();
+    const f2Close = vi.fn();
+    const f3Close = vi.fn();
+    const f4Close = vi.fn();
+    dec.output({ displayWidth: 3840, displayHeight: 2160, timestamp: 16_667, close: f1Close });
+    dec.output({ displayWidth: 3840, displayHeight: 2160, timestamp: 33_334, close: f2Close });
+    expect(f1Close).toHaveBeenCalledTimes(0);
+    expect(f2Close).toHaveBeenCalledTimes(0);
+    dec.output({ displayWidth: 3840, displayHeight: 2160, timestamp: 50_001, close: f3Close });
+    dec.output({ displayWidth: 3840, displayHeight: 2160, timestamp: 66_668, close: f4Close });
+    expect(f1Close).toHaveBeenCalledTimes(1);
+    expect(f2Close).toHaveBeenCalledTimes(1);
+    expect(f3Close).toHaveBeenCalledTimes(0);
+    expect(f4Close).toHaveBeenCalledTimes(0);
 
     // Queue snapshot before rAF -> resolves directly from live VideoFrame
     workerSelf.onmessage!({
       data: { type: "snapshot", id: 42, mime: "image/png", quality: 0.92, timeoutMs: 350 },
     });
 
-    // Flush rAF -> renders 4K -> 3008x1692 with 5-tap Catmull-Rom bicubic (u_bicubic = 1.0)
-    const cb = rafQueue.shift()!;
-    cb();
+    // Flush rAF #1 -> renders f3 (4K -> 3008x1692 Catmull-Rom bicubic) & schedules rAF #2 for f4
+    const cb1 = rafQueue.shift()!;
+    cb1();
     await Promise.resolve();
     await Promise.resolve();
 
@@ -570,7 +579,12 @@ describe("WebCodecsWorkerPipeline", () => {
     expect(offscreen.height).toBe(1692);
     expect(viewport).toHaveBeenCalledWith(0, 0, 3008, 1692);
     expect(uniform1f).toHaveBeenCalledWith({ id: "u_bicubic" }, 1.0);
-    expect(latestClose).toHaveBeenCalledTimes(1);
+    expect(f3Close).toHaveBeenCalledTimes(1);
+    expect(f4Close).toHaveBeenCalledTimes(0);
+    expect(rafQueue).toHaveLength(1);
+    const cb2 = rafQueue.shift()!;
+    cb2();
+    expect(f4Close).toHaveBeenCalledTimes(1);
     expect(outbound).toContainEqual({ type: "dimensions", width: 3840, height: 2160, configured: true });
     expect(outbound).toContainEqual({ type: "snapshot", id: 42, blob: fakeSnapshotBlob });
 

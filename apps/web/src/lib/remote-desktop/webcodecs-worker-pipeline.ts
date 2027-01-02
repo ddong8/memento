@@ -17,6 +17,8 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
 (function () {
   var DECODER_RECOVERY_WINDOW_MS = 15000;
   var MAX_SUBMIT_TRACK_ENTRIES = 64;
+  var MAX_PACING_QUEUE = 3;
+  var PACING_HIGH_WATER_TICKS = 6;
   var METRICS_INTERVAL_MS = 250;
   var IDLE_METRICS_PAUSE_MS = 2000;
 
@@ -396,7 +398,8 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
   var configuredWidth = 0;
   var configuredHeight = 0;
 
-  var latestFrame = null;
+  var frameQueue = [];
+  var pacingHighWaterTicks = 0;
   var rafId = null;
   var fallbackTimerId = null;
   var metricsTimerId = null;
@@ -847,9 +850,32 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
     }
   }
 
+  function clearFrameQueue() {
+    while (frameQueue.length > 0) {
+      closeFrameSafely(frameQueue.shift());
+    }
+    pacingHighWaterTicks = 0;
+  }
+
   function renderLatestFrame() {
-    var frame = latestFrame;
-    latestFrame = null;
+    if (frameQueue.length === 0) {
+      pacingHighWaterTicks = 0;
+      return;
+    }
+    // Self-draining anti-lag check: if host runs slightly faster than viewer VSync (e.g. 60.4Hz -> 60Hz)
+    // and pins the pacing queue at 3 frames for >=6 VSyncs (~100ms), shed 1 oldest frame so steady-state
+    // latency stays <= 1 frame (<= 16ms) while absorbing 1-2 frame WAN jitter bursts at locked 60fps.
+    if (frameQueue.length >= MAX_PACING_QUEUE) {
+      pacingHighWaterTicks += 1;
+      if (pacingHighWaterTicks >= PACING_HIGH_WATER_TICKS) {
+        closeFrameSafely(frameQueue.shift());
+        coalescedFrames += 1;
+        pacingHighWaterTicks = 0;
+      }
+    } else if (frameQueue.length <= 1) {
+      pacingHighWaterTicks = 0;
+    }
+    var frame = frameQueue.shift();
     if (!frame) return;
     try {
       if (disposed || fatalTriggered || !canvas) return;
@@ -905,6 +931,9 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
       handleFatalError("Canvas render error: " + msg);
     } finally {
       closeFrameSafely(frame);
+      if (frameQueue.length > 0 && !disposed && !fatalTriggered) {
+        scheduleRender();
+      }
     }
   }
 
@@ -914,11 +943,17 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
       return;
     }
     recordDecodeLatency(frame.timestamp);
-    if (latestFrame) {
-      closeFrameSafely(latestFrame);
-      coalescedFrames += 1;
+    frameQueue.push(frame);
+    // Keep up to 3 decoded frames (0-33ms micro-jitter cushion) so 20-50ms WAN SCTP bursts
+    // smooth into locked 60fps instead of throwing away 20-35% of frames on 1-slot overwrite;
+    // trim immediately down to 2 frames if a real stall piles up >=4 frames.
+    if (frameQueue.length > MAX_PACING_QUEUE) {
+      while (frameQueue.length > 2) {
+        closeFrameSafely(frameQueue.shift());
+        coalescedFrames += 1;
+      }
+      pacingHighWaterTicks = 0;
     }
-    latestFrame = frame;
     scheduleRender();
   }
 
@@ -1237,10 +1272,7 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
     }
     recoveryTimestamps.push(now);
 
-    if (latestFrame) {
-      closeFrameSafely(latestFrame);
-      latestFrame = null;
-    }
+    clearFrameQueue();
     if (decoder) {
       try {
         if (decoder.state !== "closed") decoder.close();
@@ -1303,10 +1335,7 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
         self.postMessage({ type: "snapshot", id: pending[i].id, blob: null });
       }
     }
-    if (latestFrame) {
-      closeFrameSafely(latestFrame);
-      latestFrame = null;
-    }
+    clearFrameQueue();
     if (decoder) {
       try {
         if (decoder.state !== "closed") decoder.close();

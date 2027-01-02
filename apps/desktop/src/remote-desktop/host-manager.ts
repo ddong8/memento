@@ -265,6 +265,7 @@ interface ActiveRemoteDesktopSession {
   transportMode: "p2p" | "turn";
   nativeLastBitrateAdjustAt: number;
   nativeDroppedAckCount: number;
+  nativeCoalescedAckCount: number;
   nativeFpsStressActive: boolean;
   nativeLastFpsAdjustAt: number;
   nativeFpsStressStrikes: number;
@@ -1064,6 +1065,7 @@ export class RemoteDesktopHostManager {
       transportMode: "p2p",
       nativeLastBitrateAdjustAt: 0,
       nativeDroppedAckCount: 0,
+      nativeCoalescedAckCount: 0,
       nativeFpsStressActive: false,
       nativeLastFpsAdjustAt: 0,
       nativeFpsStressStrikes: 0,
@@ -3241,7 +3243,7 @@ export class RemoteDesktopHostManager {
     const bufKb = Math.round(session.lastNativeBufferedBytes / 1024);
     const label = phase === "summary" ? "Remote desktop perf summary" : "Remote desktop perf";
     this.log(
-      `${label}: ${session.sessionId} (transport=${session.transportMode}, rtt=${session.lastNativeRttMs}ms, hostFps=${session.lastNativeHostFps}, renderFps=${rFps}, target=${session.nativeWidth}x${session.nativeHeight}@${session.nativeFps}fps, bitrate=${session.nativeBitrateKbps}kbps/wire=${session.lastNativeWireBitrateKbps}kbps, enc=${enc}, dec=${dec}, q=${session.lastDecodeQueueSize}, buf=${bufKb}KB, hardDrops=${session.nativeHardDropCount}, ipcDrops=${session.nativeIpcDropCount})`,
+      `${label}: ${session.sessionId} (transport=${session.transportMode}, rtt=${session.lastNativeRttMs}ms, hostFps=${session.lastNativeHostFps}, renderFps=${rFps}, target=${session.nativeWidth}x${session.nativeHeight}@${session.nativeFps}fps, bitrate=${session.nativeBitrateKbps}kbps/wire=${session.lastNativeWireBitrateKbps}kbps, enc=${enc}, dec=${dec}, q=${session.lastDecodeQueueSize}, buf=${bufKb}KB, hardDrops=${session.nativeHardDropCount}, ipcDrops=${session.nativeIpcDropCount}, cDrops=${session.nativeDroppedAckCount}, coal=${session.nativeCoalescedAckCount})`,
     );
   }
 
@@ -3256,6 +3258,9 @@ export class RemoteDesktopHostManager {
     const droppedNow = msg.droppedFrames ?? session.nativeDroppedAckCount;
     const hasNewDrops = droppedNow > session.nativeDroppedAckCount;
     session.nativeDroppedAckCount = droppedNow;
+    if (msg.coalescedFrames !== undefined) {
+      session.nativeCoalescedAckCount = msg.coalescedFrames;
+    }
     session.lastRenderFps = msg.renderFps;
     session.lastDecodeMs = msg.decodeMs;
     session.lastDecodeQueueSize = msg.queueSize;

@@ -329,6 +329,10 @@ export const MACOS_INPUT_JXA_SCRIPT = `
     if (t === "cursor") {
       const shape = getCursorShape();
       stdout.writeData($("CURSOR:" + shape + "\\n").dataUsingEncoding($.NSUTF8StringEncoding));
+      try {
+        const seq = $.NSPasteboard.generalPasteboard.changeCount;
+        stdout.writeData($("CLIPSEQ:" + seq + "\\n").dataUsingEncoding($.NSUTF8StringEncoding));
+      } catch (_clipSeqErr) {}
     }
   }
 
@@ -494,6 +498,9 @@ public static class MementoWin32Input {
 
   [DllImport("user32.dll")]
   public static extern IntPtr LoadCursor(IntPtr hInstance, IntPtr lpCursorName);
+
+  [DllImport("user32.dll")]
+  public static extern uint GetClipboardSequenceNumber();
 
   [DllImport("user32.dll")]
   public static extern int GetSystemMetrics(int nIndex);
@@ -874,6 +881,7 @@ public static class MementoWin32Input {
             break;
           case "cursor":
             Console.Out.WriteLine("CURSOR:" + GetCursorShape());
+            Console.Out.WriteLine("CLIPSEQ:" + GetClipboardSequenceNumber());
             Console.Out.Flush();
             break;
         }
@@ -1130,6 +1138,7 @@ export interface RemoteDesktopInputInjectorOptions {
   wakeDisplay?: () => void;
   lockScreen?: () => void | Promise<void>;
   onCursorShape?: (shape: RemoteDesktopCursorShape) => void;
+  onClipboardSeq?: (seq: number) => void;
   spawnFn?: typeof spawn;
   linuxTool?: LinuxInputTool;
   macNativeInputBinary?: string | null;
@@ -1170,6 +1179,7 @@ export class RemoteDesktopInputInjector {
   private readonly wakeDisplayFn?: () => void;
   private readonly lockScreenFn?: () => void | Promise<void>;
   private readonly onCursorShapeFn?: (shape: RemoteDesktopCursorShape) => void;
+  private readonly onClipboardSeqFn?: (seq: number) => void;
   private readonly spawnFn: typeof spawn;
   private readonly explicitLinuxTool?: LinuxInputTool;
   private readonly explicitMacNativeInputBinary?: string | null;
@@ -1199,6 +1209,7 @@ export class RemoteDesktopInputInjector {
   private readyResolve: ((ok: boolean) => void) | null = null;
   private lineBuf = "";
   private lastCursorShape: RemoteDesktopCursorShape | null = null;
+  private lastClipboardSeq: number | null = null;
   private crashCount = 0;
   private cooldownUntil = 0;
   private disposed = false;
@@ -1214,6 +1225,7 @@ export class RemoteDesktopInputInjector {
     this.wakeDisplayFn = opts.wakeDisplay;
     this.lockScreenFn = opts.lockScreen;
     this.onCursorShapeFn = opts.onCursorShape;
+    this.onClipboardSeqFn = opts.onClipboardSeq;
     this.spawnFn = opts.spawnFn ?? spawn;
     this.explicitLinuxTool = opts.linuxTool;
     this.explicitMacNativeInputBinary = opts.macNativeInputBinary;
@@ -1522,6 +1534,12 @@ export class RemoteDesktopInputInjector {
           if (shape !== this.lastCursorShape) {
             this.lastCursorShape = shape;
             this.onCursorShapeFn?.(shape);
+          }
+        } else if (trimmed.startsWith("CLIPSEQ:")) {
+          const parsedSeq = Number(trimmed.slice("CLIPSEQ:".length).trim());
+          if (Number.isInteger(parsedSeq) && parsedSeq >= 0 && parsedSeq !== this.lastClipboardSeq) {
+            this.lastClipboardSeq = parsedSeq;
+            this.onClipboardSeqFn?.(parsedSeq);
           }
         }
       }

@@ -2505,6 +2505,8 @@ export class RemoteDesktopClient {
     coalescedFrames?: number;
     rafHz?: number;
     maxBurst?: number;
+    rxGapMs?: number;
+    rafGapMs?: number;
   }): void {
     if (this.closed) return;
     this.transmitRaw(
@@ -2525,6 +2527,12 @@ export class RemoteDesktopClient {
           : {}),
         ...(ack.maxBurst !== undefined && Number.isFinite(ack.maxBurst)
           ? { maxBurst: Math.max(0, Math.floor(ack.maxBurst)) }
+          : {}),
+        ...(ack.rxGapMs !== undefined && Number.isFinite(ack.rxGapMs)
+          ? { rxGapMs: Math.max(0, Math.round(ack.rxGapMs)) }
+          : {}),
+        ...(ack.rafGapMs !== undefined && Number.isFinite(ack.rafGapMs)
+          ? { rafGapMs: Math.max(0, Math.round(ack.rafGapMs)) }
           : {}),
       },
       false,

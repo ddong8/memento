@@ -296,6 +296,8 @@ export type RemoteDesktopInputMessage =
       coalescedFrames?: number;
       rafHz?: number;
       maxBurst?: number;
+      rxGapMs?: number;
+      rafGapMs?: number;
     }
   | {
       type: "native_video_fallback";
@@ -898,6 +900,14 @@ export function parseRemoteDesktopInputMessage(raw: unknown): RemoteDesktopInput
         typeof m.maxBurst === "number" && Number.isInteger(m.maxBurst) && m.maxBurst >= 0
           ? Math.min(1000, m.maxBurst)
           : undefined;
+      const rxGapMs =
+        typeof m.rxGapMs === "number" && Number.isFinite(m.rxGapMs)
+          ? Math.max(0, Math.min(60_000, Math.round(m.rxGapMs)))
+          : undefined;
+      const rafGapMs =
+        typeof m.rafGapMs === "number" && Number.isFinite(m.rafGapMs)
+          ? Math.max(0, Math.min(60_000, Math.round(m.rafGapMs)))
+          : undefined;
       return {
         type: "native_video_ack",
         frameId,
@@ -908,6 +918,8 @@ export function parseRemoteDesktopInputMessage(raw: unknown): RemoteDesktopInput
         ...(coalescedFrames !== undefined ? { coalescedFrames } : {}),
         ...(rafHz !== undefined ? { rafHz } : {}),
         ...(maxBurst !== undefined ? { maxBurst } : {}),
+        ...(rxGapMs !== undefined ? { rxGapMs } : {}),
+        ...(rafGapMs !== undefined ? { rafGapMs } : {}),
       };
     }
     case "native_video_fallback": {

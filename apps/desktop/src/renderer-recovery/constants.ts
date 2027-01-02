@@ -34,3 +34,4 @@ export const STUCK_LOADING_SHELL_MS = 15_000;
 export const COMPOSITOR_PROBE_TIMEOUT_MS = 1_500;
 export const MAC_NORMAL_DISABLE_FEATURES = "MacWebContentsOcclusion";
 export const MAC_STABILIZED_DISABLE_FEATURES = "MacWebContentsOcclusion,SkiaGraphite";
+export const WIN_NORMAL_DISABLE_FEATURES = "CalculateNativeWinOcclusion";

@@ -23,6 +23,7 @@ if (!startupGraphics.softwareFallback) {
   app.commandLine.appendSwitch("enable-zero-copy");
   app.commandLine.appendSwitch("disable-background-timer-throttling");
   app.commandLine.appendSwitch("disable-renderer-backgrounding");
+  app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
 }
 
 // Local-only Crashpad minidumps (zero network upload, pruned to latest 5 files) for native crash forensics.

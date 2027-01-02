@@ -59,6 +59,7 @@ import {
   isUniformSolidBitmap,
   MAC_NORMAL_DISABLE_FEATURES,
   MAC_STABILIZED_DISABLE_FEATURES,
+  WIN_NORMAL_DISABLE_FEATURES,
   MAX_LOCAL_CRASH_DUMPS,
   pruneLocalCrashDumps,
   readGpuFallbackState,
@@ -266,7 +267,8 @@ describe("Desktop Electron white-screen & crash self-healing", () => {
         const res = applyStartupHardwareAccelerationPolicy(appMock, { now: trippedAt + 60_000, platform: "win32" });
         expect(res.softwareFallback).toBe(true);
         expect(disableSpy).toHaveBeenCalledTimes(1);
-        expect(switchSpy).not.toHaveBeenCalled();
+        expect(switchSpy).toHaveBeenCalledWith("disable-features", WIN_NORMAL_DISABLE_FEATURES);
+        expect(switchSpy).not.toHaveBeenCalledWith("use-angle", expect.anything());
       } finally {
         warnSpy.mockRestore();
       }
@@ -297,8 +299,9 @@ describe("Desktop Electron white-screen & crash self-healing", () => {
       const upgradedRes = applyStartupHardwareAccelerationPolicy(upgradedApp, { now: t0 + 20_000, platform: "win32" });
       expect(upgradedRes.softwareFallback).toBe(false);
       expect(disableSpy).not.toHaveBeenCalled();
-      // Uses Chromium's tested default hardware acceleration without forcing experimental zero-copy switches
-      expect(switchSpy).not.toHaveBeenCalled();
+      // Uses Chromium's tested default hardware acceleration (with Windows native occlusion fix) without experimental switches
+      expect(switchSpy).toHaveBeenCalledWith("disable-features", WIN_NORMAL_DISABLE_FEATURES);
+      expect(switchSpy).not.toHaveBeenCalledWith("use-angle", expect.anything());
       expect(existsSync(getGpuFallbackFilePath(userDataDir))).toBe(false);
     });
 
@@ -378,7 +381,7 @@ describe("Desktop Electron white-screen & crash self-healing", () => {
       const res = applyStartupHardwareAccelerationPolicy(brokenApp, { platform: "win32" });
       expect(res.softwareFallback).toBe(false);
       expect(disableSpy).not.toHaveBeenCalled();
-      expect(switchSpy).not.toHaveBeenCalled();
+      expect(switchSpy).toHaveBeenCalledWith("disable-features", WIN_NORMAL_DISABLE_FEATURES);
 
       // macOS normal launch disables MacWebContentsOcclusion even when userData read fails
       const macRes = applyStartupHardwareAccelerationPolicy(brokenApp, { platform: "darwin" });
@@ -1060,7 +1063,8 @@ describe("Desktop Electron white-screen & crash self-healing", () => {
         });
         expect(res2).toEqual({ softwareFallback: true, stabilityMode: "software" });
         expect(disableSpy).toHaveBeenCalledTimes(1);
-        expect(switchSpy).not.toHaveBeenCalled();
+        expect(switchSpy).toHaveBeenCalledWith("disable-features", WIN_NORMAL_DISABLE_FEATURES);
+        expect(switchSpy).not.toHaveBeenCalledWith("use-angle", expect.anything());
       } finally {
         warnSpy2.mockRestore();
       }
@@ -1198,6 +1202,23 @@ describe("Desktop Electron white-screen & crash self-healing", () => {
       } finally {
         warnSpy2.mockRestore();
       }
+    });
+
+    it("disables Windows native window occlusion tracking so hidden remote-desktop host windows are never throttled", () => {
+      const userDataDir = mkTmp();
+      const t0 = Date.parse("2026-12-23T08:00:00.000Z");
+      const disableSpy = vi.fn();
+      const switchSpy = vi.fn();
+      const appMock: StartupGpuAppLike = {
+        getPath: () => userDataDir,
+        getVersion: () => "1.0.327",
+        disableHardwareAcceleration: disableSpy,
+        commandLine: { appendSwitch: switchSpy },
+      };
+
+      const normalRes = applyStartupHardwareAccelerationPolicy(appMock, { now: t0, platform: "win32" });
+      expect(normalRes).toEqual({ softwareFallback: false, stabilityMode: "normal" });
+      expect(switchSpy).toHaveBeenCalledWith("disable-features", WIN_NORMAL_DISABLE_FEATURES);
     });
 
     it("detects uniform monochrome BGRA frames accurately while ignoring real UI bitmaps", () => {

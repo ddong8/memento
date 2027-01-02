@@ -144,6 +144,8 @@ export interface RemoteDesktopClientLike {
     coalescedFrames?: number;
     rafHz?: number;
     maxBurst?: number;
+    rxGapMs?: number;
+    rafGapMs?: number;
   }) => void;
   requestNativeVideoFallback?: (reason: string) => void;
   reportNativeRenderStats?: (stats: { fps: number; width: number; height: number }) => void;
@@ -1834,6 +1836,8 @@ export function RemoteDesktopViewer({
         coalescedFrames: metrics.coalescedFrames,
         ...(metrics.rafHz !== undefined ? { rafHz: metrics.rafHz } : {}),
         ...(metrics.maxBurst !== undefined ? { maxBurst: metrics.maxBurst } : {}),
+        ...(metrics.rxGapMs !== undefined ? { rxGapMs: metrics.rxGapMs } : {}),
+        ...(metrics.rafGapMs !== undefined ? { rafGapMs: metrics.rafGapMs } : {}),
       });
       activeClient.reportNativeRenderStats?.({
         fps: metrics.renderFps,

@@ -135,6 +135,7 @@ export interface RemoteDesktopNativeImageLike {
   isEmpty(): boolean;
   toPNG(): Buffer;
   toJPEG(quality: number): Buffer;
+  toBitmap?: () => Buffer;
   getSize(): { width: number; height: number };
   resize(options: { width?: number; height?: number }): RemoteDesktopNativeImageLike;
 }
@@ -142,6 +143,7 @@ export interface RemoteDesktopNativeImageLike {
 export interface RemoteDesktopClipboardLike {
   readText: () => string | Promise<string>;
   writeText: (text: string) => void | Promise<void>;
+  availableFormats?: () => string[];
   readImage?: () => RemoteDesktopNativeImageLike | Promise<RemoteDesktopNativeImageLike>;
   writeImage?: (image: RemoteDesktopNativeImageLike) => void | Promise<void>;
 }
@@ -168,6 +170,7 @@ export interface RemoteDesktopHostManagerDeps {
     viewOnly: boolean;
     activeDisplay: RemoteDesktopDisplayInfo;
     onCursorShape?: (shape: RemoteDesktopCursorShape) => void;
+    onClipboardSeq?: (seq: number) => void;
   }) => RemoteDesktopInputInjectorLike;
   getAllDisplays?: () => Display[];
   getPrimaryDisplay?: () => Display | undefined;
@@ -232,6 +235,9 @@ interface ActiveRemoteDesktopSession {
   clipboardSyncEnabled: boolean;
   lastClipboardText: string;
   lastClipboardImageHash: string;
+  lastClipboardImageFastSig: string;
+  lastClipboardSeq: number | null;
+  lastPolledClipboardSeq: number | null;
   clipboardEpoch: number;
   clipboardPollTimer: ReturnType<typeof setInterval> | null;
   lastCursorShape: RemoteDesktopCursorShape | null;
@@ -268,6 +274,9 @@ interface ActiveRemoteDesktopSession {
   nativeCoalescedAckCount: number;
   lastClientRafHz: number | null;
   lastClientMaxBurst: number | null;
+  lastHostMaxGapMs: number | null;
+  lastClientRxGapMs: number | null;
+  lastClientRafGapMs: number | null;
   nativeFpsStressActive: boolean;
   nativeLastFpsAdjustAt: number;
   nativeFpsStressStrikes: number;
@@ -451,6 +460,7 @@ export class RemoteDesktopHostManager {
     viewOnly: boolean;
     activeDisplay: RemoteDesktopDisplayInfo;
     onCursorShape?: (shape: RemoteDesktopCursorShape) => void;
+    onClipboardSeq?: (seq: number) => void;
   }) => RemoteDesktopInputInjectorLike;
   private readonly getAllDisplaysFn: () => Display[];
   private readonly getPrimaryDisplayFn: () => Display | undefined;
@@ -495,6 +505,7 @@ export class RemoteDesktopHostManager {
           platform: this.platform,
           viewOnly: opts.viewOnly,
           onCursorShape: opts.onCursorShape,
+          onClipboardSeq: opts.onClipboardSeq,
           getDisplay: (displayId) => {
             if (!this.activeSession) return opts.activeDisplay;
             if (displayId) {
@@ -557,12 +568,16 @@ export class RemoteDesktopHostManager {
 
   private createDefaultElectronClipboard(): RemoteDesktopClipboardLike {
     const legacyClip = electronClipboard as unknown as {
+      availableFormats?: () => string[];
       readImage?: () => RemoteDesktopNativeImageLike | Promise<RemoteDesktopNativeImageLike>;
       writeImage?: (img: RemoteDesktopNativeImageLike) => void | Promise<void>;
     };
     return {
       readText: () => electronClipboard.readText(),
       writeText: (text: string) => electronClipboard.writeText(text),
+      ...(typeof legacyClip.availableFormats === "function"
+        ? { availableFormats: () => legacyClip.availableFormats!() }
+        : {}),
       readImage: async (): Promise<RemoteDesktopNativeImageLike> => {
         if (typeof legacyClip.readImage === "function") {
           return Promise.resolve(legacyClip.readImage());
@@ -1004,6 +1019,11 @@ export class RemoteDesktopHostManager {
         current.lastCursorShape = shape;
         this.sendHostChannelMessage(current, { type: "cursor_shape", shape });
       },
+      onClipboardSeq: (seq) => {
+        const current = this.activeSession;
+        if (!current || current.sessionId !== sessionId || current.closing) return;
+        current.lastClipboardSeq = seq;
+      },
     });
     inputInjector.setViewOnly(viewOnly);
     inputInjector.setActiveDisplay(activeDisplay);
@@ -1034,6 +1054,9 @@ export class RemoteDesktopHostManager {
       clipboardSyncEnabled: !viewOnly,
       lastClipboardText: "",
       lastClipboardImageHash: "",
+      lastClipboardImageFastSig: "",
+      lastClipboardSeq: null,
+      lastPolledClipboardSeq: null,
       clipboardEpoch: 0,
       clipboardPollTimer: null,
       lastCursorShape: null,
@@ -1070,6 +1093,9 @@ export class RemoteDesktopHostManager {
       nativeCoalescedAckCount: 0,
       lastClientRafHz: null,
       lastClientMaxBurst: null,
+      lastHostMaxGapMs: null,
+      lastClientRxGapMs: null,
+      lastClientRafGapMs: null,
       nativeFpsStressActive: false,
       nativeLastFpsAdjustAt: 0,
       nativeFpsStressStrikes: 0,
@@ -1727,6 +1753,59 @@ export class RemoteDesktopHostManager {
     return null;
   }
 
+  /**
+   * Computes a sub-millisecond fingerprint of a clipboard image from its dimensions and 64 evenly-spaced
+   * 64-byte raw bitmap slices (<=4KB hashed) WITHOUT running synchronous CPU PNG/JPEG compression.
+   * Prevents 180-250ms main-process freezes every 900ms when a 2K/4K screenshot sits in the OS clipboard.
+   */
+  private computeFastClipboardImageSignature(img: RemoteDesktopNativeImageLike): string | null {
+    try {
+      if (!img || img.isEmpty() || typeof img.toBitmap !== "function") return null;
+      const bitmap = img.toBitmap();
+      if (!bitmap || bitmap.byteLength === 0) return null;
+      const size = img.getSize();
+      const w = size?.width ?? 0;
+      const h = size?.height ?? 0;
+      const hash = createHash("sha256");
+      hash.update(`${w}x${h}:${bitmap.byteLength}:`);
+      const sampleCount = 64;
+      const sliceLen = 64;
+      if (bitmap.byteLength <= sampleCount * sliceLen) {
+        hash.update(bitmap);
+      } else {
+        const stride = Math.floor((bitmap.byteLength - sliceLen) / (sampleCount - 1));
+        for (let i = 0; i < sampleCount; i++) {
+          const offset = i * stride;
+          hash.update(bitmap.subarray(offset, offset + sliceLen));
+        }
+      }
+      return hash.digest("hex");
+    } catch {
+      return null;
+    }
+  }
+
+  private hasClipboardImageFormat(): boolean {
+    if (typeof this.clipboardApi.availableFormats !== "function") return true;
+    try {
+      const formats = this.clipboardApi.availableFormats();
+      if (!Array.isArray(formats)) return true;
+      return formats.some((fmt) => {
+        const lower = typeof fmt === "string" ? fmt.toLowerCase() : "";
+        return (
+          lower.startsWith("image/") ||
+          lower.includes("png") ||
+          lower.includes("jpeg") ||
+          lower.includes("tiff") ||
+          lower.includes("bitmap") ||
+          lower.includes("dib")
+        );
+      });
+    } catch {
+      return true;
+    }
+  }
+
   private async handleClipboardSetImage(
     session: ActiveRemoteDesktopSession,
     msg: Extract<RemoteDesktopInputMessage, { type: "clipboard_set_image" }>,
@@ -1738,9 +1817,11 @@ export class RemoteDesktopHostManager {
       const img = this.createNativeImageFromBufferFn(buf);
       if (!img || img.isEmpty()) return;
       const encoded = this.encodeClipboardImage(img);
+      const fastSig = this.computeFastClipboardImageSignature(img);
       session.clipboardEpoch += 1;
       session.lastClipboardImageHash =
         encoded?.hash ?? createHash("sha256").update(buf).digest("hex");
+      session.lastClipboardImageFastSig = fastSig ?? "";
       await Promise.resolve(this.clipboardApi.writeImage(img));
     } catch (err) {
       logDesktopDiagIfUnexpected("remote_desktop.clipboard_set_image", err);
@@ -1756,8 +1837,18 @@ export class RemoteDesktopHostManager {
         return;
       }
       if (polling) return;
+      // Fast-path: when OS clipboard sequence number is reported by the native input worker and has
+      // not changed since the last poll, skip ALL synchronous Electron clipboard/image reads (0.00ms!).
+      if (
+        session.lastClipboardSeq !== null &&
+        session.lastPolledClipboardSeq !== null &&
+        session.lastClipboardSeq === session.lastPolledClipboardSeq
+      ) {
+        return;
+      }
       polling = true;
       const epoch = session.clipboardEpoch;
+      const seqSnapshot = session.lastClipboardSeq;
       void (async () => {
         try {
           const raw = await Promise.resolve(this.clipboardApi.readText());
@@ -1769,6 +1860,9 @@ export class RemoteDesktopHostManager {
           ) {
             return;
           }
+          if (seqSnapshot !== null) {
+            session.lastPolledClipboardSeq = seqSnapshot;
+          }
           const text = typeof raw === "string" ? raw.slice(0, REMOTE_DESKTOP_MAX_CLIPBOARD_CHARS) : "";
           if (text.length > 0 && text !== session.lastClipboardText) {
             session.lastClipboardText = text;
@@ -1776,7 +1870,7 @@ export class RemoteDesktopHostManager {
             return;
           }
 
-          if (typeof this.clipboardApi.readImage === "function") {
+          if (typeof this.clipboardApi.readImage === "function" && this.hasClipboardImageFormat()) {
             const img = await Promise.resolve(this.clipboardApi.readImage());
             if (
               this.activeSession !== session ||
@@ -1787,7 +1881,14 @@ export class RemoteDesktopHostManager {
               return;
             }
             if (img && !img.isEmpty()) {
+              const fastSig = this.computeFastClipboardImageSignature(img);
+              if (fastSig !== null && fastSig === session.lastClipboardImageFastSig) {
+                return;
+              }
               const encoded = this.encodeClipboardImage(img);
+              if (fastSig !== null) {
+                session.lastClipboardImageFastSig = fastSig;
+              }
               if (encoded && encoded.hash !== session.lastClipboardImageHash) {
                 session.lastClipboardImageHash = encoded.hash;
                 this.sendHostChannelMessage(session, {
@@ -1796,7 +1897,11 @@ export class RemoteDesktopHostManager {
                   data: encoded.data,
                 });
               }
+            } else {
+              session.lastClipboardImageFastSig = "";
             }
+          } else {
+            session.lastClipboardImageFastSig = "";
           }
         } catch (err) {
           logDesktopDiagIfUnexpected("remote_desktop.clipboard_poll", err);
@@ -3248,8 +3353,11 @@ export class RemoteDesktopHostManager {
     const label = phase === "summary" ? "Remote desktop perf summary" : "Remote desktop perf";
     const rafStr = session.lastClientRafHz !== null ? `, raf=${session.lastClientRafHz}Hz` : "";
     const burstStr = session.lastClientMaxBurst !== null ? `, burst=${session.lastClientMaxBurst}` : "";
+    const hGapStr = session.lastHostMaxGapMs !== null ? `, hGap=${session.lastHostMaxGapMs}ms` : "";
+    const rxGapStr = session.lastClientRxGapMs !== null ? `, rxGap=${session.lastClientRxGapMs}ms` : "";
+    const rafGapStr = session.lastClientRafGapMs !== null ? `, rafGap=${session.lastClientRafGapMs}ms` : "";
     this.log(
-      `${label}: ${session.sessionId} (transport=${session.transportMode}, rtt=${session.lastNativeRttMs}ms, hostFps=${session.lastNativeHostFps}, renderFps=${rFps}${rafStr}${burstStr}, target=${session.nativeWidth}x${session.nativeHeight}@${session.nativeFps}fps, bitrate=${session.nativeBitrateKbps}kbps/wire=${session.lastNativeWireBitrateKbps}kbps, enc=${enc}, dec=${dec}, q=${session.lastDecodeQueueSize}, buf=${bufKb}KB, hardDrops=${session.nativeHardDropCount}, ipcDrops=${session.nativeIpcDropCount}, cDrops=${session.nativeDroppedAckCount}, coal=${session.nativeCoalescedAckCount})`,
+      `${label}: ${session.sessionId} (transport=${session.transportMode}, rtt=${session.lastNativeRttMs}ms, hostFps=${session.lastNativeHostFps}, renderFps=${rFps}${rafStr}${burstStr}${hGapStr}${rxGapStr}${rafGapStr}, target=${session.nativeWidth}x${session.nativeHeight}@${session.nativeFps}fps, bitrate=${session.nativeBitrateKbps}kbps/wire=${session.lastNativeWireBitrateKbps}kbps, enc=${enc}, dec=${dec}, q=${session.lastDecodeQueueSize}, buf=${bufKb}KB, hardDrops=${session.nativeHardDropCount}, ipcDrops=${session.nativeIpcDropCount}, cDrops=${session.nativeDroppedAckCount}, coal=${session.nativeCoalescedAckCount})`,
     );
   }
 
@@ -3272,6 +3380,12 @@ export class RemoteDesktopHostManager {
     }
     if (msg.maxBurst !== undefined) {
       session.lastClientMaxBurst = msg.maxBurst;
+    }
+    if (msg.rxGapMs !== undefined) {
+      session.lastClientRxGapMs = msg.rxGapMs;
+    }
+    if (msg.rafGapMs !== undefined) {
+      session.lastClientRafGapMs = msg.rafGapMs;
     }
     session.lastRenderFps = msg.renderFps;
     session.lastDecodeMs = msg.decodeMs;
@@ -3487,12 +3601,14 @@ export class RemoteDesktopHostManager {
       const wireKbps = readOptionalFiniteNumber(rec.bitrateKbps);
       const encMs = readOptionalFiniteNumber(rec.encodeMs);
       const hardDrops = readOptionalFiniteNumber(rec.hardDrops);
+      const hostMaxGapMs = readOptionalFiniteNumber(rec.hostMaxGapMs);
       if (rtt !== undefined && rtt >= 0) session.lastNativeRttMs = Math.round(rtt);
       if (buf !== undefined && buf >= 0) session.lastNativeBufferedBytes = Math.round(buf);
       if (hostFps !== undefined && hostFps >= 0) session.lastNativeHostFps = Math.round(hostFps);
       if (wireKbps !== undefined && wireKbps >= 0) session.lastNativeWireBitrateKbps = Math.round(wireKbps);
       if (encMs !== undefined && encMs >= 0) session.lastNativeEncodeMs = encMs;
       if (hardDrops !== undefined && hardDrops >= 0) session.nativeHardDropCount = Math.round(hardDrops);
+      if (hostMaxGapMs !== undefined && hostMaxGapMs >= 0) session.lastHostMaxGapMs = Math.round(hostMaxGapMs);
       const now = Date.now();
       if (session.nativeVideoActive && now - session.lastPerfLogAt >= NATIVE_PERF_LOG_INTERVAL_MS) {
         session.lastPerfLogAt = now;

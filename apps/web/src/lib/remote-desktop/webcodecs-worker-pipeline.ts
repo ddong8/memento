@@ -405,6 +405,14 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
   var pacingHighWaterTicks = 0;
   var rafEmptyTicks = 0;
   var maxBurst = 0;
+  var prevMaxBurst = 0;
+  var lastFeedAt = 0;
+  var windowRxGapMs = 0;
+  var prevRxGapMs = 0;
+  var lastRafTickAt = 0;
+  var windowRafGapMs = 0;
+  var prevRafGapMs = 0;
+  var gapWindowResetAt = 0;
   var rafTimestamps = [];
   var rafId = null;
   var fallbackTimerId = null;
@@ -454,9 +462,26 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
     }
   }
 
+  function rotateGapWindowIfNeeded(now) {
+    if (gapWindowResetAt === 0) {
+      gapWindowResetAt = now;
+      return;
+    }
+    if (now - gapWindowResetAt >= 2000) {
+      prevMaxBurst = maxBurst;
+      maxBurst = 0;
+      prevRxGapMs = windowRxGapMs;
+      windowRxGapMs = 0;
+      prevRafGapMs = windowRafGapMs;
+      windowRafGapMs = 0;
+      gapWindowResetAt = now;
+    }
+  }
+
   function buildMetrics() {
     var now = nowMs();
     pruneRenderTimestamps(now);
+    rotateGapWindowIfNeeded(now);
     var queueSize = decoder && decoder.state === "configured" ? decoder.decodeQueueSize : 0;
     return {
       renderFps: renderTimestamps.length,
@@ -469,7 +494,9 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
       height: height,
       lastFrameId: lastFrameId,
       rafHz: rafTimestamps.length,
-      maxBurst: maxBurst
+      maxBurst: Math.max(prevMaxBurst, maxBurst),
+      rxGapMs: Math.round(Math.max(prevRxGapMs, windowRxGapMs)),
+      rafGapMs: Math.round(Math.max(prevRafGapMs, windowRafGapMs))
     };
   }
 
@@ -871,6 +898,14 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
 
   function renderLatestFrame() {
     var tickNow = nowMs();
+    rotateGapWindowIfNeeded(tickNow);
+    if (lastRafTickAt > 0 && frameQueue.length > 0) {
+      var rafGap = tickNow - lastRafTickAt;
+      if (rafGap >= 0 && rafGap < 1000 && rafGap > windowRafGapMs) {
+        windowRafGapMs = rafGap;
+      }
+    }
+    lastRafTickAt = tickNow;
     rafTimestamps.push(tickNow);
     pruneRenderTimestamps(tickNow);
 
@@ -1041,6 +1076,15 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
     }
 
     lastFrameId = msg.frameId;
+    var feedNow = nowMs();
+    rotateGapWindowIfNeeded(feedNow);
+    if (lastFeedAt > 0) {
+      var feedGap = feedNow - lastFeedAt;
+      if (feedGap >= 0 && feedGap < 1000 && feedGap > windowRxGapMs) {
+        windowRxGapMs = feedGap;
+      }
+    }
+    lastFeedAt = feedNow;
 
     if ((!configured || awaitingKeyFrame) && !msg.isKeyFrame) {
       droppedFrames += 1;
@@ -1402,6 +1446,14 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
     renderTimestamps.length = 0;
     rafTimestamps.length = 0;
     maxBurst = 0;
+    prevMaxBurst = 0;
+    lastFeedAt = 0;
+    windowRxGapMs = 0;
+    prevRxGapMs = 0;
+    lastRafTickAt = 0;
+    windowRafGapMs = 0;
+    prevRafGapMs = 0;
+    gapWindowResetAt = 0;
   }
 
   self.onmessage = function (event) {

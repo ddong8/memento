@@ -991,6 +991,13 @@
     const limits = resolveVideoBufferLimits(session.transportMode, session.nativeNetworkStressed);
     const buffered = Number(ch.bufferedAmount) || 0;
     const now = Date.now();
+    if (session.nativeLastFrameAt > 0) {
+      const gap = now - session.nativeLastFrameAt;
+      if (gap >= 0 && gap < 5000 && gap > (session.nativeHostMaxGapMs || 0)) {
+        session.nativeHostMaxGapMs = gap;
+      }
+    }
+    session.nativeLastFrameAt = now;
     const isKeyFrame = Boolean(frame.isKeyFrame);
 
     if (session.nativeAwaitingKeyframe) {
@@ -1137,6 +1144,8 @@
       session.prevNativeBytesSent = 0;
       session.nativeEncodeMsSum = 0;
       session.nativeEncodeMsCount = 0;
+      session.nativeLastFrameAt = 0;
+      session.nativeHostMaxGapMs = 0;
       if (session.videoChannel && session.videoChannel.readyState === "open") {
         await suspendWebRtcVideoTrack(session);
         sendVideoFeedback(session, { type: "keyframe" });
@@ -1543,11 +1552,13 @@
               ? Math.round((session.nativeEncodeMsSum / session.nativeEncodeMsCount) * 10) / 10
               : undefined;
 
+          const hostMaxGapMs = session.nativeHostMaxGapMs || 0;
           session.prevStatsAt = now;
           session.prevNativeFramesSent = session.nativeFramesSent;
           session.prevNativeBytesSent = session.nativeBytesSent;
           session.nativeEncodeMsSum = 0;
           session.nativeEncodeMsCount = 0;
+          session.nativeHostMaxGapMs = 0;
 
           const ch = session.videoChannel;
           const buffered = ch ? Number(ch.bufferedAmount) || 0 : 0;
@@ -1627,6 +1638,7 @@
             bitrateKbps: nativeBitrateKbps,
             ...(avgNativeEncodeMs !== undefined ? { encodeMs: avgNativeEncodeMs } : {}),
             hardDrops: session.nativeHardDropCount || 0,
+            ...(hostMaxGapMs > 0 ? { hostMaxGapMs: Math.round(hostMaxGapMs) } : {}),
           });
 
           sendHostChannelMessage(session, {
@@ -2180,6 +2192,8 @@
       prevNativeBytesSent: 0,
       nativeEncodeMsSum: 0,
       nativeEncodeMsCount: 0,
+      nativeLastFrameAt: 0,
+      nativeHostMaxGapMs: 0,
       pendingIce: [],
       pendingHostMessages: [],
       remoteDescReady: false,

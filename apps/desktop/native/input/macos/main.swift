@@ -315,6 +315,7 @@ private final class MacInputWorker {
 
         if t == "cursor" {
             writeStdoutLine("CURSOR:" + getCursorShape())
+            writeStdoutLine("CLIPSEQ:" + String(NSPasteboard.general.changeCount))
         }
     }
 

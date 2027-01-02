@@ -8,6 +8,7 @@ import {
   GPU_FALLBACK_TTL_MS,
   MAC_NORMAL_DISABLE_FEATURES,
   MAC_STABILIZED_DISABLE_FEATURES,
+  WIN_NORMAL_DISABLE_FEATURES,
   RENDERER_CRASH_WINDOW_MS,
   RENDERER_SOFTWARE_THRESHOLD,
   RENDERER_STABILIZE_THRESHOLD,
@@ -280,6 +281,8 @@ export function applyStartupHardwareAccelerationPolicy(
       appLike.disableHardwareAcceleration();
       if (plat === "darwin") {
         appLike.commandLine.appendSwitch("disable-features", MAC_NORMAL_DISABLE_FEATURES);
+      } else if (plat === "win32") {
+        appLike.commandLine.appendSwitch("disable-features", WIN_NORMAL_DISABLE_FEATURES);
       }
       console.warn("[desktop:recovery] Hardware acceleration disabled due to repeated GPU/renderer crashes on this version.");
     } catch (err) {
@@ -294,6 +297,7 @@ export function applyStartupHardwareAccelerationPolicy(
       appLike.commandLine.appendSwitch("disable-renderer-backgrounding");
       if (plat === "win32") {
         appLike.commandLine.appendSwitch("use-angle", "d3d11");
+        appLike.commandLine.appendSwitch("disable-features", WIN_NORMAL_DISABLE_FEATURES);
       } else if (plat === "darwin") {
         appLike.commandLine.appendSwitch("disable-features", MAC_STABILIZED_DISABLE_FEATURES);
       }
@@ -309,6 +313,12 @@ export function applyStartupHardwareAccelerationPolicy(
       appLike.commandLine.appendSwitch("disable-features", MAC_NORMAL_DISABLE_FEATURES);
     } catch (err) {
       logDesktopDiagIfUnexpected("recovery.apply_darwin_occlusion_fix", err);
+    }
+  } else if (plat === "win32") {
+    try {
+      appLike.commandLine.appendSwitch("disable-features", WIN_NORMAL_DISABLE_FEATURES);
+    } catch (err) {
+      logDesktopDiagIfUnexpected("recovery.apply_win32_occlusion_fix", err);
     }
   }
 

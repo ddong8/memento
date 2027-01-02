@@ -444,7 +444,8 @@ void handleLine(const std::string& raw, bool& running) {
         doWake();
     } else if (op == "cursor") {
         const char* shape = getCursorShape();
-        std::fprintf(stdout, "CURSOR:%s\n", shape);
+        const unsigned long clipSeq = static_cast<unsigned long>(GetClipboardSequenceNumber());
+        std::fprintf(stdout, "CURSOR:%s\nCLIPSEQ:%lu\n", shape, clipSeq);
         std::fflush(stdout);
     }
 }

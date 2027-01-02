@@ -74,6 +74,8 @@ export interface WebCodecsPipelineMetrics {
   lastFrameId: number;
   rafHz?: number;
   maxBurst?: number;
+  rxGapMs?: number;
+  rafGapMs?: number;
 }
 
 export interface WebCodecsVideoPipelineOptions {
@@ -630,6 +632,14 @@ export class WebCodecsVideoPipeline {
   private pacingHighWaterTicks = 0;
   private rafEmptyTicks = 0;
   private maxBurst = 0;
+  private prevMaxBurst = 0;
+  private lastFeedAt = 0;
+  private windowRxGapMs = 0;
+  private prevRxGapMs = 0;
+  private lastRafTickAt = 0;
+  private windowRafGapMs = 0;
+  private prevRafGapMs = 0;
+  private gapWindowResetAt = 0;
   private readonly rafTimestamps: number[] = [];
   private rafId: number | null = null;
   private fallbackTimerId: ReturnType<typeof setTimeout> | null = null;
@@ -915,6 +925,7 @@ export class WebCodecsVideoPipeline {
     const queueSize =
       this.decoder && this.decoder.state === "configured" ? this.decoder.decodeQueueSize : 0;
 
+    this.rotateGapWindowIfNeeded(now);
     return {
       renderFps: this.renderTimestamps.length,
       decodeMs: Math.round(this.decodeMs * 10) / 10,
@@ -926,7 +937,9 @@ export class WebCodecsVideoPipeline {
       height: this.height,
       lastFrameId: this.lastFrameId,
       rafHz: this.rafTimestamps.length,
-      maxBurst: this.maxBurst,
+      maxBurst: Math.max(this.prevMaxBurst, this.maxBurst),
+      rxGapMs: Math.round(Math.max(this.prevRxGapMs, this.windowRxGapMs)),
+      rafGapMs: Math.round(Math.max(this.prevRafGapMs, this.windowRafGapMs)),
     };
   }
 
@@ -944,6 +957,15 @@ export class WebCodecsVideoPipeline {
     }
 
     this.lastFrameId = frame.frameId;
+    const feedNow = nowMs();
+    this.rotateGapWindowIfNeeded(feedNow);
+    if (this.lastFeedAt > 0) {
+      const feedGap = feedNow - this.lastFeedAt;
+      if (feedGap >= 0 && feedGap < 1000 && feedGap > this.windowRxGapMs) {
+        this.windowRxGapMs = feedGap;
+      }
+    }
+    this.lastFeedAt = feedNow;
 
     // Drop delta frames until a valid keyframe has configured/synced the decoder
     if ((!this.configured || this.awaitingKeyFrame) && !frame.isKeyFrame) {
@@ -1612,6 +1634,14 @@ export class WebCodecsVideoPipeline {
 
   private renderLatestFrame(): void {
     const tickNow = nowMs();
+    this.rotateGapWindowIfNeeded(tickNow);
+    if (this.lastRafTickAt > 0 && this.frameQueue.length > 0) {
+      const rafGap = tickNow - this.lastRafTickAt;
+      if (rafGap >= 0 && rafGap < 1000 && rafGap > this.windowRafGapMs) {
+        this.windowRafGapMs = rafGap;
+      }
+    }
+    this.lastRafTickAt = tickNow;
     this.rafTimestamps.push(tickNow);
     this.pruneRenderTimestamps(tickNow);
 
@@ -1728,6 +1758,22 @@ export class WebCodecsVideoPipeline {
       this.submitTimes.splice(0, idx + 1);
       const elapsed = Math.max(0, now - entry.submittedAt);
       this.decodeMs = this.decodeMs === 0 ? elapsed : this.decodeMs * 0.8 + elapsed * 0.2;
+    }
+  }
+
+  private rotateGapWindowIfNeeded(now: number): void {
+    if (this.gapWindowResetAt === 0) {
+      this.gapWindowResetAt = now;
+      return;
+    }
+    if (now - this.gapWindowResetAt >= 2000) {
+      this.prevMaxBurst = this.maxBurst;
+      this.maxBurst = 0;
+      this.prevRxGapMs = this.windowRxGapMs;
+      this.windowRxGapMs = 0;
+      this.prevRafGapMs = this.windowRafGapMs;
+      this.windowRafGapMs = 0;
+      this.gapWindowResetAt = now;
     }
   }
 

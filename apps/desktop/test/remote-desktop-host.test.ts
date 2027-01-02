@@ -289,6 +289,7 @@ describe("RemoteDesktopHostManager", () => {
       createNativeImageFromBuffer?: (buf: Buffer) => RemoteDesktopNativeImageLike;
       getDesktopSources?: (opts: Electron.SourcesOptions) => Promise<DesktopCapturerSource[]>;
       createNativeCapture?: () => NativeCaptureControllerLike;
+      createInputInjector?: RemoteDesktopHostManagerDeps["createInputInjector"];
       wakeDisplay?: () => void | Promise<void>;
       displayWakeRetryDelayMs?: number;
     },
@@ -307,12 +308,14 @@ describe("RemoteDesktopHostManager", () => {
       cursorPollIntervalMs: extraOpts?.cursorPollIntervalMs,
       probePermissions: () => currentPermissions,
       openPermissionSettings: (kind: RemoteHostPermissionKind) => openPermSettings(kind),
-      createInputInjector: (opts) => {
-        const inj = new FakeInputInjector();
-        inj.onCursorShape = opts.onCursorShape;
-        createdInjectors.push(inj);
-        return inj;
-      },
+      createInputInjector:
+        extraOpts?.createInputInjector ??
+        ((opts) => {
+          const inj = new FakeInputInjector();
+          inj.onCursorShape = opts.onCursorShape;
+          createdInjectors.push(inj);
+          return inj;
+        }),
       getAllDisplays: () => displays,
       getPrimaryDisplay: () => displays[0],
       getDesktopSources: extraOpts?.getDesktopSources ?? (async () => sources),
@@ -1811,6 +1814,117 @@ describe("RemoteDesktopHostManager", () => {
     currentClipImage = emptyImg;
     await new Promise((r) => setTimeout(r, 100));
     expect(getImageMessages()).toHaveLength(2);
+  });
+
+  it("never re-runs synchronous PNG/JPEG compression on unchanged clipboard images and skips polling when OS clipboard sequence number is unchanged", async () => {
+    const pngSpy1 = vi.fn(() => Buffer.from("large-2560x1476-screenshot-1"));
+    const bitmap1 = Buffer.alloc(64 * 1024, 0x3a);
+    const pngSpy2 = vi.fn(() => Buffer.from("large-2560x1476-screenshot-2"));
+    const bitmap2 = Buffer.alloc(64 * 1024, 0x7c);
+
+    const img1: RemoteDesktopNativeImageLike = {
+      isEmpty: () => false,
+      toPNG: pngSpy1,
+      toJPEG: vi.fn(() => Buffer.from("jpeg-1")),
+      toBitmap: () => bitmap1,
+      getSize: () => ({ width: 2560, height: 1476 }),
+      resize: () => img1,
+    };
+    const img2: RemoteDesktopNativeImageLike = {
+      isEmpty: () => false,
+      toPNG: pngSpy2,
+      toJPEG: vi.fn(() => Buffer.from("jpeg-2")),
+      toBitmap: () => bitmap2,
+      getSize: () => ({ width: 2560, height: 1476 }),
+      resize: () => img2,
+    };
+
+    let currentImg: RemoteDesktopNativeImageLike = img1;
+    let currentFormats = ["image/png"];
+    let emitClipSeq: ((seq: number) => void) | undefined;
+    const readTextSpy = vi.fn(() => "");
+    const readImageSpy = vi.fn(() => currentImg);
+
+    manager = buildManager("win32", {
+      clipboardPollIntervalMs: 30,
+      clipboard: {
+        readText: readTextSpy,
+        writeText: vi.fn(),
+        availableFormats: () => currentFormats,
+        readImage: readImageSpy,
+        writeImage: vi.fn(),
+      },
+      createInputInjector: (opts) => {
+        emitClipSeq = opts.onClipboardSeq;
+        return {
+          setViewOnly: vi.fn(),
+          setActiveDisplay: vi.fn(),
+          handleInput: vi.fn(),
+          releaseAllKeys: vi.fn(),
+          lockScreen: vi.fn(),
+          dispose: vi.fn(),
+        };
+      },
+    });
+
+    const offerPromise = manager.handleDaemonCommand({
+      type: "rd_offer",
+      req_id: "req-clip-fast",
+      session_id: "sess-clip-fast",
+      sdp: "v=0\r\noffer",
+      view_only: false,
+    });
+    await vi.waitFor(() => {
+      expect(createdWindows).toHaveLength(2);
+    });
+    const hostWin = createdWindows[0]!;
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.answer, hostWin.webContents, {
+      sessionId: "sess-clip-fast",
+      payload: { ok: true, sdp: "v=0\r\nanswer", type: "answer" },
+    });
+    await offerPromise;
+
+    const getImageMessages = () =>
+      hostWin.webContents.sent
+        .filter(
+          (item) =>
+            item.channel === REMOTE_HOST_IPC_CHANNELS.command &&
+            (item.payload as { type?: string; message?: { type?: string } })?.type === "send_host_message" &&
+            (item.payload as { message?: { type?: string } })?.message?.type === "clipboard_image",
+        )
+        .map((item) => (item.payload as { message: { mime: string; data: string } }).message);
+
+    // 1) Initial screenshot encoded & sent ONCE; repeated polls MUST NOT re-invoke toPNG()!
+    await vi.waitFor(() => {
+      expect(getImageMessages()).toHaveLength(1);
+    });
+    await new Promise((r) => setTimeout(r, 140));
+    expect(pngSpy1).toHaveBeenCalledTimes(1);
+
+    // 2) Once OS clipboard sequence number is known and unchanged, poll skips readText/readImage completely (0ms!)
+    emitClipSeq?.(42);
+    await new Promise((r) => setTimeout(r, 80));
+    const readsAfterSeqLock = readTextSpy.mock.calls.length;
+    const imgReadsAfterSeqLock = readImageSpy.mock.calls.length;
+    await new Promise((r) => setTimeout(r, 130));
+    expect(readTextSpy.mock.calls.length).toBe(readsAfterSeqLock);
+    expect(readImageSpy.mock.calls.length).toBe(imgReadsAfterSeqLock);
+
+    // 3) When OS clipboard sequence increments with a new image, it encodes & pushes the new image once
+    currentImg = img2;
+    emitClipSeq?.(43);
+    await vi.waitFor(() => {
+      expect(getImageMessages()).toHaveLength(2);
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    expect(pngSpy2).toHaveBeenCalledTimes(1);
+
+    // 4) When availableFormats has no image format, readImage is not called even if sequence changes
+    currentFormats = ["text/plain"];
+    const imgReadsBeforeText = readImageSpy.mock.calls.length;
+    emitClipSeq?.(44);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(readImageSpy.mock.calls.length).toBe(imgReadsBeforeText);
   });
 
   it("handles bidirectional file browser (fs_list), chunked download (meta/chunks/end, cancel, >50MB, viewOnly), and upload to targetDir", async () => {

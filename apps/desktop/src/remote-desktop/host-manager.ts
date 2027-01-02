@@ -93,11 +93,14 @@ const HUD_HEIGHT = 46;
 const HUD_TOP_MARGIN = 10;
 const NATIVE_MAX_INFLIGHT_IPC_FRAMES = 12;
 const TURN_AUTO_MIN_BITRATE_KBPS = 600;
-const TURN_AUTO_MAX_BITRATE_KBPS = 2500;
-const TURN_AUTO_INITIAL_BITRATE_KBPS = 2000;
+const TURN_AUTO_MAX_BITRATE_KBPS = 4500;
+const TURN_AUTO_INITIAL_BITRATE_KBPS = 2500;
 const P2P_AUTO_MIN_BITRATE_KBPS = 4000;
 const P2P_AUTO_MAX_BITRATE_KBPS = 32_000;
+const P2P_WAN_AUTO_MAX_BITRATE_KBPS = 18_000;
+const P2P_HIGH_RTT_AUTO_MAX_BITRATE_KBPS = 12_000;
 const P2P_AUTO_INITIAL_BITRATE_KBPS = 14_000;
+const NATIVE_PERF_LOG_INTERVAL_MS = 15_000;
 const P2P_NATIVE_AUTO_MAX_WIDTH = 3840;
 const P2P_NATIVE_AUTO_MAX_HEIGHT = 2160;
 const TURN_TARGET_MAX_WIDTH = 1920;
@@ -266,6 +269,18 @@ interface ActiveRemoteDesktopSession {
   nativeLastFpsAdjustAt: number;
   nativeFpsStressStrikes: number;
   nativeModerateCongestionStrikes: number;
+  nativeNetworkStressStrikes: number;
+  nativeIpcDropCount: number;
+  nativeHardDropCount: number;
+  lastNativeRttMs: number;
+  lastNativeBufferedBytes: number;
+  lastNativeHostFps: number;
+  lastNativeWireBitrateKbps: number;
+  lastNativeEncodeMs: number | null;
+  lastRenderFps: number | null;
+  lastDecodeMs: number | null;
+  lastDecodeQueueSize: number;
+  lastPerfLogAt: number;
   videoPort: MessagePortMain | null;
   closing: boolean;
 }
@@ -1053,6 +1068,18 @@ export class RemoteDesktopHostManager {
       nativeLastFpsAdjustAt: 0,
       nativeFpsStressStrikes: 0,
       nativeModerateCongestionStrikes: 0,
+      nativeNetworkStressStrikes: 0,
+      nativeIpcDropCount: 0,
+      nativeHardDropCount: 0,
+      lastNativeRttMs: 0,
+      lastNativeBufferedBytes: 0,
+      lastNativeHostFps: 0,
+      lastNativeWireBitrateKbps: 0,
+      lastNativeEncodeMs: null,
+      lastRenderFps: null,
+      lastDecodeMs: null,
+      lastDecodeQueueSize: 0,
+      lastPerfLogAt: 0,
       videoPort: null,
       closing: false,
     };
@@ -1617,6 +1644,9 @@ export class RemoteDesktopHostManager {
       this.destroyWindowSafely(hudWindow);
     }
 
+    if (session.lastPerfLogAt > 0 || session.lastRenderFps !== null || session.lastNativeHostFps > 0) {
+      this.logNativePerfSummary(session, "summary");
+    }
     this.log(`Remote desktop session closed: ${session.sessionId} (reason=${reason})`);
 
     if (!opts?.silentEmit) {
@@ -2972,6 +3002,7 @@ export class RemoteDesktopHostManager {
       if (!frame.isKeyFrame) {
         session.awaitingNativeKeyframe = true;
         session.nativeKeyframeRequested = false;
+        session.nativeIpcDropCount += 1;
         return;
       }
     }
@@ -3190,16 +3221,44 @@ export class RemoteDesktopHostManager {
     }
   }
 
+  private resolveEffectiveNativeMaxBitrateKbps(session: ActiveRemoteDesktopSession, boundsMaxKbps: number): number {
+    if (session.transportMode !== "p2p" || session.quality !== "auto" || session.nativeCustomMaxBitrateKbps !== null) {
+      return boundsMaxKbps;
+    }
+    if (session.lastNativeRttMs > 45) {
+      return Math.min(boundsMaxKbps, P2P_HIGH_RTT_AUTO_MAX_BITRATE_KBPS);
+    }
+    if (session.lastNativeRttMs > 8) {
+      return Math.min(boundsMaxKbps, P2P_WAN_AUTO_MAX_BITRATE_KBPS);
+    }
+    return boundsMaxKbps;
+  }
+
+  private logNativePerfSummary(session: ActiveRemoteDesktopSession, phase: "periodic" | "summary"): void {
+    const enc = session.lastNativeEncodeMs !== null ? `${session.lastNativeEncodeMs.toFixed(1)}ms` : "--";
+    const dec = session.lastDecodeMs !== null ? `${session.lastDecodeMs.toFixed(1)}ms` : "--";
+    const rFps = session.lastRenderFps !== null ? String(session.lastRenderFps) : "--";
+    const bufKb = Math.round(session.lastNativeBufferedBytes / 1024);
+    const label = phase === "summary" ? "Remote desktop perf summary" : "Remote desktop perf";
+    this.log(
+      `${label}: ${session.sessionId} (transport=${session.transportMode}, rtt=${session.lastNativeRttMs}ms, hostFps=${session.lastNativeHostFps}, renderFps=${rFps}, target=${session.nativeWidth}x${session.nativeHeight}@${session.nativeFps}fps, bitrate=${session.nativeBitrateKbps}kbps/wire=${session.lastNativeWireBitrateKbps}kbps, enc=${enc}, dec=${dec}, q=${session.lastDecodeQueueSize}, buf=${bufKb}KB, hardDrops=${session.nativeHardDropCount}, ipcDrops=${session.nativeIpcDropCount})`,
+    );
+  }
+
   private handleNativeVideoAck(
     session: ActiveRemoteDesktopSession,
     msg: Extract<RemoteDesktopInputMessage, { type: "native_video_ack" }>,
   ): void {
     if (!session.nativeVideoActive || !session.nativeCapture || session.closing) return;
     const bounds = this.resolveNativeVideoBounds(session);
+    const effectiveMaxBitrateKbps = this.resolveEffectiveNativeMaxBitrateKbps(session, bounds.maxBitrateKbps);
     const now = Date.now();
     const droppedNow = msg.droppedFrames ?? session.nativeDroppedAckCount;
     const hasNewDrops = droppedNow > session.nativeDroppedAckCount;
     session.nativeDroppedAckCount = droppedNow;
+    session.lastRenderFps = msg.renderFps;
+    session.lastDecodeMs = msg.decodeMs;
+    session.lastDecodeQueueSize = msg.queueSize;
 
     const isTurn = session.transportMode === "turn";
     const severeQueueLimit = isTurn ? 6 : 8;
@@ -3226,19 +3285,27 @@ export class RemoteDesktopHostManager {
       }
     } else {
       session.nativeModerateCongestionStrikes = 0;
+      const sctpClearForRamp = session.lastNativeBufferedBytes < (isTurn ? 128 * 1024 : 256 * 1024);
       if (
         session.quality === "auto" &&
         session.nativeCustomMaxBitrateKbps === null &&
+        sctpClearForRamp &&
         msg.queueSize <= 1 &&
         msg.decodeMs < 12 &&
         now - session.nativeLastBitrateAdjustAt >= 1500
       ) {
-        const step = isTurn ? 200 : 4000;
-        nextBitrate = Math.min(bounds.maxBitrateKbps, nextBitrate + step);
+        const step = isTurn
+          ? 250
+          : session.lastNativeRttMs > 45
+            ? 1000
+            : session.lastNativeRttMs > 8
+              ? 1500
+              : 3000;
+        nextBitrate = Math.min(effectiveMaxBitrateKbps, nextBitrate + step);
       }
     }
 
-    nextBitrate = Math.max(bounds.minBitrateKbps, Math.min(bounds.maxBitrateKbps, nextBitrate));
+    nextBitrate = Math.max(bounds.minBitrateKbps, Math.min(effectiveMaxBitrateKbps, nextBitrate));
     if (nextBitrate !== session.nativeBitrateKbps) {
       session.nativeBitrateKbps = nextBitrate;
       session.nativeLastBitrateAdjustAt = now;
@@ -3396,28 +3463,59 @@ export class RemoteDesktopHostManager {
       return;
     }
 
+    if (type === "telemetry_sample") {
+      const rtt = readOptionalFiniteNumber(rec.rttMs);
+      const buf = readOptionalFiniteNumber(rec.bufferedBytes);
+      const hostFps = readOptionalFiniteNumber(rec.hostFps);
+      const wireKbps = readOptionalFiniteNumber(rec.bitrateKbps);
+      const encMs = readOptionalFiniteNumber(rec.encodeMs);
+      const hardDrops = readOptionalFiniteNumber(rec.hardDrops);
+      if (rtt !== undefined && rtt >= 0) session.lastNativeRttMs = Math.round(rtt);
+      if (buf !== undefined && buf >= 0) session.lastNativeBufferedBytes = Math.round(buf);
+      if (hostFps !== undefined && hostFps >= 0) session.lastNativeHostFps = Math.round(hostFps);
+      if (wireKbps !== undefined && wireKbps >= 0) session.lastNativeWireBitrateKbps = Math.round(wireKbps);
+      if (encMs !== undefined && encMs >= 0) session.lastNativeEncodeMs = encMs;
+      if (hardDrops !== undefined && hardDrops >= 0) session.nativeHardDropCount = Math.round(hardDrops);
+      const now = Date.now();
+      if (session.nativeVideoActive && now - session.lastPerfLogAt >= NATIVE_PERF_LOG_INTERVAL_MS) {
+        session.lastPerfLogAt = now;
+        this.logNativePerfSummary(session, "periodic");
+      }
+      return;
+    }
+
     if (type === "network_stress") {
       if (!session.nativeVideoActive || !session.nativeCapture) return;
       if (session.quality !== "auto" || session.nativeCustomMaxFps !== null) return;
       const stressed = rec.stressed === true;
       const rttInflationMs = readOptionalFiniteNumber(rec.rttInflationMs) ?? 0;
       const now = Date.now();
-      // On P2P links, never halve 60fps -> 30fps for momentary IDR buffer bursts; only adapt under real RTT congestion.
-      const allowFpsStepDown = session.transportMode === "turn" || rttInflationMs >= 80;
-      if (stressed && allowFpsStepDown && !session.nativeFpsStressActive && now - session.nativeLastFpsAdjustAt >= 4000) {
-        session.nativeFpsStressActive = true;
-        session.nativeLastFpsAdjustAt = now;
-        this.log(
-          `Remote desktop native FPS stepped down 60->30fps (network_stress): ${session.sessionId} (transport=${session.transportMode}, rttInflationMs=${rttInflationMs})`,
-        );
-        this.reconfigureNativeCapture(session);
-      } else if (!stressed && session.nativeFpsStressActive && now - session.nativeLastFpsAdjustAt >= 6000) {
-        session.nativeFpsStressActive = false;
-        session.nativeLastFpsAdjustAt = now;
-        this.log(
-          `Remote desktop native FPS restored 30->60fps (network_stress_cleared): ${session.sessionId} (transport=${session.transportMode})`,
-        );
-        this.reconfigureNativeCapture(session);
+      if (stressed) {
+        session.nativeNetworkStressStrikes += 1;
+        // Never halve 60->30fps for a single transient IDR buffer spike with 0ms RTT inflation!
+        // Require real RTT congestion (>=60ms on TURN, >=80ms on P2P) or sustained multi-tick TURN saturation.
+        const allowFpsStepDown =
+          session.transportMode === "turn"
+            ? rttInflationMs >= 60 || session.nativeNetworkStressStrikes >= 3
+            : rttInflationMs >= 80 && session.nativeNetworkStressStrikes >= 2;
+        if (allowFpsStepDown && !session.nativeFpsStressActive && now - session.nativeLastFpsAdjustAt >= 4000) {
+          session.nativeFpsStressActive = true;
+          session.nativeLastFpsAdjustAt = now;
+          this.log(
+            `Remote desktop native FPS stepped down 60->30fps (network_stress): ${session.sessionId} (transport=${session.transportMode}, rttInflationMs=${rttInflationMs}, strikes=${session.nativeNetworkStressStrikes})`,
+          );
+          this.reconfigureNativeCapture(session);
+        }
+      } else {
+        session.nativeNetworkStressStrikes = 0;
+        if (session.nativeFpsStressActive && now - session.nativeLastFpsAdjustAt >= 6000) {
+          session.nativeFpsStressActive = false;
+          session.nativeLastFpsAdjustAt = now;
+          this.log(
+            `Remote desktop native FPS restored 30->60fps (network_stress_cleared): ${session.sessionId} (transport=${session.transportMode})`,
+          );
+          this.reconfigureNativeCapture(session);
+        }
       }
       return;
     }

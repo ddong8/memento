@@ -3528,7 +3528,7 @@ describe("RemoteDesktopHostManager", () => {
       rawMessage: { type: "mouse_move", x: 0.42, y: 0.68, seq: 9 },
     });
 
-    // 3) TURN relay detection locks WebRTC auto bitrate into 600-2500 kbps & reports full telemetry
+    // 3) TURN relay detection locks WebRTC auto bitrate into 600-4500 kbps & reports full telemetry
     const statsTick = scheduledIntervals[0]!;
     candidateType = "relay";
     fakeNow += 2000;
@@ -3538,16 +3538,16 @@ describe("RemoteDesktopHostManager", () => {
       feedback: { type: "transport_mode", transportMode: "turn" },
     });
     const turnParams = setParamsHistory[setParamsHistory.length - 1] as { encodings: Array<{ maxBitrate: number }> };
-    expect(turnParams.encodings[0]!.maxBitrate).toBeLessThanOrEqual(2_500_000);
+    expect(turnParams.encodings[0]!.maxBitrate).toBeLessThanOrEqual(4_500_000);
     expect(turnParams.encodings[0]!.maxBitrate).toBeGreaterThanOrEqual(600_000);
 
-    // Repeated good ticks on TURN NEVER exceed 2500 kbps ceiling
-    for (let i = 0; i < 6; i++) {
+    // Repeated good ticks on TURN NEVER exceed 4500 kbps ceiling
+    for (let i = 0; i < 12; i++) {
       fakeNow += 2000;
       await statsTick();
     }
     const afterRampTurn = setParamsHistory[setParamsHistory.length - 1] as { encodings: Array<{ maxBitrate: number }> };
-    expect(afterRampTurn.encodings[0]!.maxBitrate).toBe(2_500_000);
+    expect(afterRampTurn.encodings[0]!.maxBitrate).toBe(4_500_000);
 
     const webrtcStatsMsg = sentControlMessages.find((m) => m.type === "stats") as {
       stats: Record<string, unknown>;
@@ -3669,9 +3669,9 @@ describe("RemoteDesktopHostManager", () => {
     fakeNow += 2000;
     await statsTick();
 
-    // 6) Transport-aware RustDesk-grade backpressure (TURN limits: soft=256KB, hard=640KB, resume=96KB):
-    // 256..640 KB sends frame & throttles bitrate by -20%
-    videoChannel.bufferedAmount = 320 * 1024;
+    // 6) Transport-aware IDR-safe backpressure (TURN limits: soft=512KB, hard=1280KB, resume=192KB):
+    // 512..1280 KB sends frame & throttles bitrate by -20% (3500 -> 2800 kbps)
+    videoChannel.bufferedAmount = 600 * 1024;
     fakeNow += 500;
     const pktCountBeforeSoft = sentVideoPackets.length;
     onFrameCb!({
@@ -3688,11 +3688,11 @@ describe("RemoteDesktopHostManager", () => {
     expect(sentVideoPackets.length).toBe(pktCountBeforeSoft + 1);
     expect(feedbackEvents).toContainEqual({
       sessionId: "vm-v5-1",
-      feedback: { type: "bitrate", bitrateKbps: 1600 },
+      feedback: { type: "bitrate", bitrateKbps: 2800 },
     });
 
-    // >= 640 KB drops non-keyframe P-frame & cuts bitrate by -35% (>=600 kbps)
-    videoChannel.bufferedAmount = 700 * 1024;
+    // >= 1280 KB drops non-keyframe P-frame & cuts bitrate by -35% (2800 -> 1820 kbps)
+    videoChannel.bufferedAmount = 1350 * 1024;
     const pktCountBeforeHard = sentVideoPackets.length;
     onFrameCb!({
       sessionId: "vm-v5-1",
@@ -3708,12 +3708,12 @@ describe("RemoteDesktopHostManager", () => {
     expect(sentVideoPackets.length).toBe(pktCountBeforeHard); // P-frame dropped!
     expect(feedbackEvents).toContainEqual({
       sessionId: "vm-v5-1",
-      feedback: { type: "bitrate", bitrateKbps: 1040 },
+      feedback: { type: "bitrate", bitrateKbps: 1820 },
     });
 
-    // Once bufferedAmount drains < 96 KB, immediately requests fresh IDR keyframe
+    // Once bufferedAmount drains < 192 KB, immediately requests fresh IDR keyframe
     feedbackEvents.length = 0;
-    videoChannel.bufferedAmount = 48 * 1024;
+    videoChannel.bufferedAmount = 128 * 1024;
     videoChannel.onbufferedamountlow?.();
     expect(feedbackEvents).toContainEqual({
       sessionId: "vm-v5-1",

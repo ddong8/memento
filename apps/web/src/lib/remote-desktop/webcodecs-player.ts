@@ -93,8 +93,8 @@ interface ExtendedVideoDecoderConfig extends VideoDecoderConfig {
 
 const H264_PROBE_CODECS = ["avc1.640032", "avc1.4d0032", "avc1.42e028"] as const;
 const HEVC_PROBE_CODECS = ["hvc1.1.6.L150.90", "hvc1.1.6.L120.90"] as const;
-const DEFAULT_MAX_DECODE_QUEUE = 5;
-const DEFAULT_KEYFRAME_THROTTLE_MS = 500;
+const DEFAULT_MAX_DECODE_QUEUE = 12;
+const DEFAULT_KEYFRAME_THROTTLE_MS = 250;
 const DEFAULT_MAX_RECOVERIES_BEFORE_FATAL = 3;
 const DECODER_RECOVERY_WINDOW_MS = 15_000;
 const MAX_SUBMIT_TRACK_ENTRIES = 64;

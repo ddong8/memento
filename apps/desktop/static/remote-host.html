@@ -30,14 +30,16 @@
   const P2P_VIDEO_BUFFER_SOFT_BYTES = 2560 * 1024;
   const P2P_VIDEO_BUFFER_HARD_BYTES = 6144 * 1024;
   const P2P_VIDEO_BUFFER_RESUME_BYTES = 768 * 1024;
-  const TURN_VIDEO_BUFFER_SOFT_BYTES = 256 * 1024;
-  const TURN_VIDEO_BUFFER_HARD_BYTES = 640 * 1024;
-  const TURN_VIDEO_BUFFER_RESUME_BYTES = 96 * 1024;
+  const TURN_VIDEO_BUFFER_SOFT_BYTES = 512 * 1024;
+  const TURN_VIDEO_BUFFER_HARD_BYTES = 1280 * 1024;
+  const TURN_VIDEO_BUFFER_RESUME_BYTES = 192 * 1024;
   const MRV1_SLAB_REUSE_CAP_BYTES = VIDEO_MAX_FRAME_BYTES + 4096;
   const NATIVE_RESUME_FALLBACK_INTERVAL_MS = 250;
   const NATIVE_MIN_BITRATE_KBPS = 600;
   const NATIVE_SOFT_THROTTLE_COOLDOWN_MS = 400;
   const P2P_NATIVE_MAX_BITRATE_KBPS = 32000;
+  const P2P_WAN_NATIVE_MAX_BITRATE_KBPS = 18000;
+  const P2P_HIGH_RTT_NATIVE_MAX_BITRATE_KBPS = 12000;
 
   const STATS_INTERVAL_MS = 2000;
   const DISCONNECT_GRACE_MS = 30000;
@@ -47,8 +49,8 @@
   const P2P_AUTO_INITIAL_BITRATE_KBPS = 8000;
 
   const TURN_AUTO_MIN_BITRATE_KBPS = 600;
-  const TURN_AUTO_MAX_BITRATE_KBPS = 2500;
-  const TURN_AUTO_INITIAL_BITRATE_KBPS = 2000;
+  const TURN_AUTO_MAX_BITRATE_KBPS = 4500;
+  const TURN_AUTO_INITIAL_BITRATE_KBPS = 2500;
   const TURN_TARGET_MAX_WIDTH = 1920;
   const TURN_TARGET_MAX_HEIGHT = 1080;
 
@@ -68,9 +70,9 @@
     if (stressed) {
       if (transportMode === "turn") {
         return {
-          soft: Math.min(base.soft, 192 * 1024),
-          hard: Math.min(base.hard, 384 * 1024),
-          resume: Math.min(base.resume, 64 * 1024),
+          soft: Math.min(base.soft, 320 * 1024),
+          hard: Math.min(base.hard, 768 * 1024),
+          resume: Math.min(base.resume, 128 * 1024),
         };
       }
       return {
@@ -80,6 +82,28 @@
       };
     }
     return base;
+  }
+
+  function resolveP2pNativeRampProfile(rttMs) {
+    if (Number.isFinite(rttMs) && rttMs > 45) {
+      return {
+        maxKbps: P2P_HIGH_RTT_NATIVE_MAX_BITRATE_KBPS,
+        stepKbps: 1000,
+        safeBufBytes: 128 * 1024,
+      };
+    }
+    if (Number.isFinite(rttMs) && rttMs > 8) {
+      return {
+        maxKbps: P2P_WAN_NATIVE_MAX_BITRATE_KBPS,
+        stepKbps: 1500,
+        safeBufBytes: 192 * 1024,
+      };
+    }
+    return {
+      maxKbps: P2P_NATIVE_MAX_BITRATE_KBPS,
+      stepKbps: 3000,
+      safeBufBytes: 256 * 1024,
+    };
   }
 
   const QUALITY_PRESETS = {
@@ -993,6 +1017,7 @@
         session.nativeAwaitingKeyframe = true;
         session.nativeKeyframeRequested = false;
         session.nativeLastHardDropAt = now;
+        session.nativeHardDropCount = (session.nativeHardDropCount || 0) + 1;
         const nextBitrate = Math.max(NATIVE_MIN_BITRATE_KBPS, Math.round((session.nativeBitrateKbps || 2400) * 0.65));
         session.nativeBitrateKbps = nextBitrate;
         session.nativeLastThrottleAt = now;
@@ -1423,6 +1448,59 @@
     return null;
   }
 
+  function applyDetectedTransportMode(session, detectedMode) {
+    if (!session || session.closed || !detectedMode || detectedMode === session.transportMode) {
+      return false;
+    }
+    session.transportMode = detectedMode;
+    sendVideoFeedback(session, { type: "transport_mode", transportMode: detectedMode });
+    syncVideoChannelLowThreshold(session);
+    const nextRange = resolveAutoBitrateRange(detectedMode);
+    if (detectedMode === "turn") {
+      session.autoBitrateKbps = Math.max(
+        nextRange.min,
+        Math.min(nextRange.max, session.autoBitrateKbps > nextRange.max ? nextRange.initial : session.autoBitrateKbps),
+      );
+      session.nativeBitrateKbps = Math.max(
+        nextRange.min,
+        Math.min(nextRange.max, session.nativeBitrateKbps > nextRange.max ? nextRange.initial : session.nativeBitrateKbps),
+      );
+    } else {
+      session.autoBitrateKbps = Math.max(nextRange.min, Math.min(nextRange.max, session.autoBitrateKbps));
+    }
+    return true;
+  }
+
+  async function probeTransportModeImmediate(session) {
+    if (!session || session.closed || !session.pc || typeof session.pc.getStats !== "function") return;
+    try {
+      const stats = await session.pc.getStats();
+      if (!session || session.closed) return;
+      let activePair = null;
+      stats.forEach((report) => {
+        if (
+          report.type === "candidate-pair" &&
+          (report.selected || (report.nominated && report.state === "succeeded"))
+        ) {
+          activePair = report;
+        }
+      });
+      const detectedMode = detectTransportMode(stats, activePair);
+      if (detectedMode) {
+        applyDetectedTransportMode(session, detectedMode);
+      }
+      const rawRttSec =
+        activePair && typeof activePair.currentRoundTripTime === "number" ? activePair.currentRoundTripTime : null;
+      if (rawRttSec !== null && Number.isFinite(rawRttSec) && rawRttSec > 0) {
+        const rttMs = rawRttSec * 1000;
+        session.lastRttMs = rttMs;
+        if (session.baselineRttMs <= 0 || rttMs < session.baselineRttMs) {
+          session.baselineRttMs = rttMs;
+        }
+      }
+    } catch (_) {}
+  }
+
   function startStatsLoop(session) {
     if (session.statsTimer) clearInterval(session.statsTimer);
     session.statsTimer = setInterval(async () => {
@@ -1449,27 +1527,8 @@
         const now = Date.now();
         const dtMs = session.prevStatsAt > 0 ? Math.max(250, now - session.prevStatsAt) : STATS_INTERVAL_MS;
 
-        let transportChanged = false;
         const detectedMode = detectTransportMode(stats, activePair);
-        if (detectedMode && detectedMode !== session.transportMode) {
-          session.transportMode = detectedMode;
-          transportChanged = true;
-          sendVideoFeedback(session, { type: "transport_mode", transportMode: detectedMode });
-          syncVideoChannelLowThreshold(session);
-          const nextRange = resolveAutoBitrateRange(detectedMode);
-          if (detectedMode === "turn") {
-            session.autoBitrateKbps = Math.max(
-              nextRange.min,
-              Math.min(nextRange.max, session.autoBitrateKbps > nextRange.max ? nextRange.initial : session.autoBitrateKbps),
-            );
-            session.nativeBitrateKbps = Math.max(
-              nextRange.min,
-              Math.min(nextRange.max, session.nativeBitrateKbps > nextRange.max ? nextRange.initial : session.nativeBitrateKbps),
-            );
-          } else {
-            session.autoBitrateKbps = Math.max(nextRange.min, Math.min(nextRange.max, session.autoBitrateKbps));
-          }
-        }
+        const transportChanged = applyDetectedTransportMode(session, detectedMode);
 
         const autoRange = resolveAutoBitrateRange(session.transportMode);
 
@@ -1538,22 +1597,37 @@
             }
           }
 
+          const rampProfile =
+            session.transportMode === "p2p"
+              ? resolveP2pNativeRampProfile(session.lastRttMs)
+              : { maxKbps: autoRange.max, stepKbps: autoRange.rampStep, safeBufBytes: nativeLimits.resume };
+
           if (
             session.quality === "auto" &&
             session.customMaxBitrateKbps === null &&
             !session.nativeAwaitingKeyframe &&
-            buffered < nativeLimits.soft &&
-            rttInflationMs < 30
+            buffered < Math.min(nativeLimits.soft, rampProfile.safeBufBytes) &&
+            rttInflationMs < 20
           ) {
             const currentNativeKbps = session.nativeBitrateKbps || autoRange.initial;
-            const nativeRampStep = session.transportMode === "p2p" ? 4000 : autoRange.rampStep;
-            const nativeMaxKbps = session.transportMode === "p2p" ? P2P_NATIVE_MAX_BITRATE_KBPS : autoRange.max;
-            const targetKbps = Math.min(nativeMaxKbps, currentNativeKbps + nativeRampStep);
-            if (targetKbps !== currentNativeKbps) {
+            const targetKbps = Math.min(rampProfile.maxKbps, currentNativeKbps + rampProfile.stepKbps);
+            if (targetKbps > currentNativeKbps) {
               session.nativeBitrateKbps = targetKbps;
               sendVideoFeedback(session, { type: "bitrate", bitrateKbps: targetKbps });
             }
           }
+
+          sendVideoFeedback(session, {
+            type: "telemetry_sample",
+            transportMode: session.transportMode,
+            rttMs: Math.round(rttMs),
+            rttInflationMs: Math.round(rttInflationMs),
+            bufferedBytes: buffered,
+            hostFps: nativeFps,
+            bitrateKbps: nativeBitrateKbps,
+            ...(avgNativeEncodeMs !== undefined ? { encodeMs: avgNativeEncodeMs } : {}),
+            hardDrops: session.nativeHardDropCount || 0,
+          });
 
           sendHostChannelMessage(session, {
             type: "stats",
@@ -1742,6 +1816,7 @@
 
     const onOpen = () => {
       if (session.closed) return;
+      void probeTransportModeImmediate(session);
       if (session.nativeVideoActive) {
         void suspendWebRtcVideoTrack(session);
         sendVideoFeedback(session, { type: "keyframe" });
@@ -2091,6 +2166,7 @@
       nativeKeyframeRequested: false,
       nativeLastThrottleAt: 0,
       nativeLastHardDropAt: 0,
+      nativeHardDropCount: 0,
       nativeNetworkStressed: false,
       nativeHealthyStreak: 0,
       placeholderVideoActive: false,
@@ -2232,6 +2308,7 @@
         if (session.closed) return;
         bridge.sendState(session.sessionId, state, detail);
         if (state === "connected" || state === "completed") {
+          void probeTransportModeImmediate(session);
           if (session.disconnectTimer) {
             clearTimeout(session.disconnectTimer);
             session.disconnectTimer = null;

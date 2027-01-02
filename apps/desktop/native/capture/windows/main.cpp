@@ -383,7 +383,7 @@ class MFV1Writer {
     };
 
 public:
-    static constexpr size_t kMaxQueuedFrames = 8;
+    static constexpr size_t kMaxQueuedFrames = 16;
 
     MFV1Writer() : startTime_(std::chrono::steady_clock::now()) {
         writerThread_ = std::thread([this]() { writerLoop(); });
@@ -435,26 +435,21 @@ public:
             std::lock_guard<std::mutex> lk(mutex_);
             if (pipeBroken_ || stopping_) return false;
 
+            if (droppingUntilKeyframe_) {
+                if (!isKeyFrame) return true;
+                droppingUntilKeyframe_ = false;
+            }
+
             if (queue_.size() >= kMaxQueuedFrames) {
-                auto evictOldestNonKey = [&]() -> bool {
-                    for (auto it = queue_.begin(); it != queue_.end(); ++it) {
-                        if (!it->isKeyFrame) {
-                            queue_.erase(it);
-                            return true;
-                        }
-                    }
-                    return false;
-                };
                 if (isKeyFrame) {
-                    // Always admit keyframes: drop oldest non-keyframe, or oldest keyframe if all queued are keyframes.
-                    if (!evictOldestNonKey() && !queue_.empty()) {
-                        queue_.pop_front();
-                    }
+                    // Fresh IDR cleanly supersedes stale queued frames without breaking GOP references.
+                    queue_.clear();
                 } else {
-                    if (!evictOldestNonKey()) {
-                        // Queue is full of keyframes; drop incoming non-keyframe to preserve queued keyframes.
-                        return true;
-                    }
+                    // Never evict a middle P-frame while leaving dependent P-frames queued (breaks HW decode!);
+                    // drop non-keyframe backlog and skip deltas until the next clean IDR.
+                    queue_.clear();
+                    droppingUntilKeyframe_ = true;
+                    return true;
                 }
             }
 
@@ -534,6 +529,7 @@ private:
     std::condition_variable cv_;
     std::deque<QueuedFrame> queue_;
     uint32_t nextFrameId_ = 1;
+    bool droppingUntilKeyframe_ = false;
     bool pipeBroken_ = false;
     bool stopping_ = false;
     std::thread writerThread_;
@@ -2809,13 +2805,17 @@ private:
                 BYTE* dst = nullptr;
                 if (SUCCEEDED(memBuf->Lock(&dst, nullptr, nullptr))) {
                     const uint8_t* srcY = static_cast<const uint8_t*>(mapped.pData);
-                    for (uint32_t y = 0; y < config_.height; ++y) {
-                        std::memcpy(dst + y * config_.width, srcY + y * mapped.RowPitch, config_.width);
-                    }
-                    uint8_t* dstUV = dst + config_.width * config_.height;
-                    const uint8_t* srcUV = srcY + config_.height * mapped.RowPitch;
-                    for (uint32_t y = 0; y < config_.height / 2; ++y) {
-                        std::memcpy(dstUV + y * config_.width, srcUV + y * mapped.RowPitch, config_.width);
+                    if (mapped.RowPitch == config_.width) {
+                        std::memcpy(dst, srcY, nv12Bytes);
+                    } else {
+                        for (uint32_t y = 0; y < config_.height; ++y) {
+                            std::memcpy(dst + y * config_.width, srcY + y * mapped.RowPitch, config_.width);
+                        }
+                        uint8_t* dstUV = dst + config_.width * config_.height;
+                        const uint8_t* srcUV = srcY + config_.height * mapped.RowPitch;
+                        for (uint32_t y = 0; y < config_.height / 2; ++y) {
+                            std::memcpy(dstUV + y * config_.width, srcUV + y * mapped.RowPitch, config_.width);
+                        }
                     }
                     memBuf->Unlock();
                     memBuf->SetCurrentLength(nv12Bytes);

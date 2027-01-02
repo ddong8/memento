@@ -134,7 +134,7 @@ private func writeStdoutJSONLine(_ object: [String: Any]) {
 private final class MFV1FrameWriter: @unchecked Sendable {
     private static let maxPayloadBytes = 4 * 1024 * 1024
     private static let headerSize = 24
-    private static let maxQueuedFrames = 8
+    private static let maxQueuedFrames = 16
     private static let startCode: [UInt8] = [0x00, 0x00, 0x00, 0x01]
 
     private struct QueuedFrame {
@@ -146,6 +146,7 @@ private final class MFV1FrameWriter: @unchecked Sendable {
     private let startTimeNs: UInt64 = DispatchTime.now().uptimeNanoseconds
     private var nextFrameId: UInt32 = 1
     private var queue: [QueuedFrame] = []
+    private var droppingUntilKeyframe = false
     private var pipeBroken = false
     private var stopping = false
     private var writerExited = false
@@ -366,13 +367,23 @@ private final class MFV1FrameWriter: @unchecked Sendable {
             return
         }
 
+        if droppingUntilKeyframe {
+            if !isKeyFrame {
+                condition.unlock()
+                return
+            }
+            droppingUntilKeyframe = false
+        }
+
         if queue.count >= MFV1FrameWriter.maxQueuedFrames {
-            if let dropIdx = queue.firstIndex(where: { !$0.isKeyFrame }) {
-                queue.remove(at: dropIdx)
-            } else if isKeyFrame {
-                queue.removeFirst()
+            if isKeyFrame {
+                // Fresh keyframe cleanly supersedes any stale queued frames without breaking GOP references.
+                queue.removeAll(keepingCapacity: true)
             } else {
-                // Queue is full of keyframes; drop incoming non-keyframe to preserve queued keyframes.
+                // Never evict a middle P-frame while keeping later dependent P-frames (breaks HW decode!);
+                // drop non-keyframe backlog and skip deltas until the next clean IDR.
+                queue.removeAll(keepingCapacity: true)
+                droppingUntilKeyframe = true
                 condition.unlock()
                 return
             }
@@ -572,8 +583,9 @@ private final class VTEncoder: @unchecked Sendable {
         let targetHeight = self.height
         let activeCodec = self.codec
         let activeFps = self.fps
-        let activeKbps = self.kbps
-        let shouldForceKey = self.forceNextKeyframe || (isStaticRefine && activeKbps >= 6000)
+        // Static refinement emits a crisp residual P-frame (~80KB) instead of a 1MB+ IDR burst
+        // that stalls WAN P2P SCTP queues every 220ms pause.
+        let shouldForceKey = self.forceNextKeyframe
         let pbWidth = CVPixelBufferGetWidth(pixelBuffer)
         let pbHeight = CVPixelBufferGetHeight(pixelBuffer)
         // Skip transient frames whose dimensions do not yet match a freshly reconfigured encoder

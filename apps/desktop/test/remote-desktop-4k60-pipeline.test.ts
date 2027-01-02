@@ -580,17 +580,18 @@ describe("remote-host.html 4K60 transport: event-driven backpressure, buffer tun
       payload: new Uint8Array(2048),
     });
 
-    // 5) Switch to TURN relay -> tight 96KB resume / 640KB hard cap (stressed 64KB / 384KB)
+    // 5) Switch to TURN relay -> IDR-safe 192KB resume / 1280KB hard cap (stressed 128KB / 768KB)
     h.setCandidateType("relay");
     h.setRttSec(0.01);
     for (let i = 0; i < 4; i++) {
       h.advanceTime(2000);
       await h.runStatsTick();
     }
-    expect(h.videoChannel.bufferedAmountLowThreshold).toBe(96 * 1024);
+    expect(h.videoChannel.bufferedAmountLowThreshold).toBe(192 * 1024);
 
+    // Single 471KB IDR burst (650KB < 1280KB hard) does NOT hard-drop on healthy TURN
     h.videoChannel.bufferedAmount = 650 * 1024;
-    const countBeforeTurnHard = h.sentVideoPacketCopies.length;
+    const countBeforeTurnMedium = h.sentVideoPacketCopies.length;
     h.sendFrame({
       sessionId: "sess-limits-1",
       codec: "hevc",
@@ -599,6 +600,21 @@ describe("remote-host.html 4K60 transport: event-driven backpressure, buffer tun
       height: 1080,
       frameId: 6,
       timestampUs: 100_000,
+      payload: new Uint8Array(1024),
+    });
+    expect(h.sentVideoPacketCopies).toHaveLength(countBeforeTurnMedium + 1);
+
+    // Real TURN congestion (>= 1280KB hard) hard-drops P-frames cleanly
+    h.videoChannel.bufferedAmount = 1300 * 1024;
+    const countBeforeTurnHard = h.sentVideoPacketCopies.length;
+    h.sendFrame({
+      sessionId: "sess-limits-1",
+      codec: "hevc",
+      isKeyFrame: false,
+      width: 1920,
+      height: 1080,
+      frameId: 7,
+      timestampUs: 116_666,
       payload: new Uint8Array(1024),
     });
     expect(h.sentVideoPacketCopies).toHaveLength(countBeforeTurnHard);
@@ -812,6 +828,42 @@ describe("remote-host.html 4K60 transport: event-driven backpressure, buffer tun
     expect(stopSwIdx).toBeGreaterThan(reconfIdx);
     expect(shutdownIdx).toBeGreaterThan(stopSwIdx);
     expect(recreateIdx).toBeGreaterThan(shutdownIdx);
+
+    // GOP-safe MFV1Writer queue (never evict a middle P-frame leaving orphaned deltas) + macOS static refine uses P-frame
+    expect(winCaptureSrc).toContain("kMaxQueuedFrames = 16");
+    expect(winCaptureSrc).toContain("droppingUntilKeyframe_");
+    const macCaptureSrc = readFileSync(join(desktopRoot, "native/capture/macos/main.swift"), "utf8");
+    expect(macCaptureSrc).toContain("maxQueuedFrames = 16");
+    expect(macCaptureSrc).toContain("droppingUntilKeyframe");
+    expect(macCaptureSrc).not.toContain("isStaticRefine && activeKbps >= 6000");
+  });
+
+  it("caps WAN P2P auto ramp by RTT and avoids blind 32Mbps ramp while SCTP buffer is non-empty", async () => {
+    const h = await createHostHtmlHarness("sess-wan-abr-1");
+    h.setCandidateType("host");
+    h.setRttSec(0.025); // 25ms WAN P2P -> max 18000kbps, step +1500kbps, safeBuf 192KB
+
+    // While bufferedAmount is 300KB (> 192KB safeBuf), do NOT ramp bitrate upward
+    h.videoChannel.bufferedAmount = 300 * 1024;
+    h.advanceTime(2000);
+    await h.runStatsTick();
+    expect(h.feedbackEvents.some((e) => e.feedback.type === "bitrate")).toBe(false);
+    expect(h.feedbackEvents.some((e) => e.feedback.type === "telemetry_sample")).toBe(true);
+
+    // When SCTP drains (< 192KB), WAN P2P ramps gently up to 18000kbps ceiling (never 32000kbps!)
+    h.feedbackEvents.length = 0;
+    h.videoChannel.bufferedAmount = 32 * 1024;
+    for (let i = 0; i < 6; i++) {
+      h.advanceTime(2000);
+      await h.runStatsTick();
+    }
+    const bitrates = h.feedbackEvents
+      .filter((e) => e.feedback.type === "bitrate")
+      .map((e) => Number(e.feedback.bitrateKbps));
+    expect(bitrates.length).toBeGreaterThan(0);
+    expect(Math.max(...bitrates)).toBe(18_000);
+
+    h.sendCommand({ type: "stop", sessionId: "sess-wan-abr-1" });
   });
 });
 
@@ -1105,5 +1157,87 @@ describe("RemoteDesktopHostManager 4K60 anti-stall: 12-frame IPC depth & sustain
     sendAck({ queueSize: 2, decodeMs: 30 });
     expect(fakeNativeCapture.reconfigure).toHaveBeenCalledTimes(reconfigCountAfterTurnSwitch + 1);
     expect(fakeNativeCapture.reconfigure).toHaveBeenLastCalledWith(expect.objectContaining({ fps: 30 }));
+  });
+
+  it("keeps healthy TURN sessions at 60fps on transient 0ms-RTT IDR buffer spikes and caps WAN P2P auto bitrate by RTT", () => {
+    // 1) Switch to TURN relay
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.videoFeedback, hostWin.webContents, {
+      sessionId,
+      type: "transport_mode",
+      transportMode: "turn",
+    });
+    const reconfigsAfterTurn = fakeNativeCapture.reconfigure.mock.calls.length;
+
+    // 1st & 2nd transient TURN network_stress with rttInflationMs=0 (single IDR burst) -> MUST stay 60fps!
+    vi.advanceTimersByTime(4500);
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.videoFeedback, hostWin.webContents, {
+      sessionId,
+      type: "network_stress",
+      stressed: true,
+      rttInflationMs: 0,
+    });
+    vi.advanceTimersByTime(2000);
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.videoFeedback, hostWin.webContents, {
+      sessionId,
+      type: "network_stress",
+      stressed: true,
+      rttInflationMs: 0,
+    });
+    expect(fakeNativeCapture.reconfigure).toHaveBeenCalledTimes(reconfigsAfterTurn);
+
+    // Real RTT inflation (>= 60ms) on TURN -> steps down cleanly to 30fps
+    vi.advanceTimersByTime(2000);
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.videoFeedback, hostWin.webContents, {
+      sessionId,
+      type: "network_stress",
+      stressed: true,
+      rttInflationMs: 65,
+    });
+    expect(fakeNativeCapture.reconfigure).toHaveBeenCalledTimes(reconfigsAfterTurn + 1);
+    expect(fakeNativeCapture.reconfigure).toHaveBeenLastCalledWith(expect.objectContaining({ fps: 30 }));
+
+    // Clear stress & switch back to WAN P2P (24ms RTT) -> caps ACK bitrate ramp at 18,000 kbps
+    vi.advanceTimersByTime(6500);
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.videoFeedback, hostWin.webContents, {
+      sessionId,
+      type: "network_stress",
+      stressed: false,
+      rttInflationMs: 0,
+    });
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.videoFeedback, hostWin.webContents, {
+      sessionId,
+      type: "transport_mode",
+      transportMode: "p2p",
+    });
+    ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.videoFeedback, hostWin.webContents, {
+      sessionId,
+      type: "telemetry_sample",
+      transportMode: "p2p",
+      rttMs: 24,
+      rttInflationMs: 2,
+      bufferedBytes: 16 * 1024,
+      hostFps: 60,
+      bitrateKbps: 10_000,
+      encodeMs: 2.1,
+      hardDrops: 0,
+    });
+
+    fakeNativeCapture.setBitrate.mockClear();
+    for (let i = 0; i < 12; i++) {
+      vi.advanceTimersByTime(1600);
+      ipcMainFake.emitFrom(REMOTE_HOST_IPC_CHANNELS.input, hostWin.webContents, {
+        sessionId,
+        rawMessage: {
+          type: "native_video_ack",
+          frameId: 300 + i,
+          renderFps: 60,
+          queueSize: 0,
+          decodeMs: 4.0,
+          droppedFrames: 0,
+        },
+      });
+    }
+    const maxRequested = Math.max(...fakeNativeCapture.setBitrate.mock.calls.map((c) => Number(c[0])));
+    expect(maxRequested).toBe(18_000);
   });
 });

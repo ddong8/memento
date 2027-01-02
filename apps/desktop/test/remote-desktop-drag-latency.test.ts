@@ -120,7 +120,7 @@ describe("remote desktop Windows drag & cursor latency optimizations", () => {
     expect(cppSrc).toContain("#include <condition_variable>");
     expect(cppSrc).toContain("constexpr uint32_t kNv12PoolSize = 8;");
     expect(cppSrc).toContain("std::setvbuf(stdout, nullptr, _IOFBF, 256 * 1024);");
-    expect(cppSrc).toContain("static constexpr size_t kMaxQueuedFrames = 8;");
+    expect(cppSrc).toContain("static constexpr size_t kMaxQueuedFrames = 16;");
     expect(cppSrc).toContain("writerThread_ = std::thread([this]() { writerLoop(); });");
     expect(cppSrc).toContain("writer.stop();");
 
@@ -138,7 +138,7 @@ describe("remote desktop Windows drag & cursor latency optimizations", () => {
 
     // macOS: decouple blocking STDOUT pipe writes from vtCompressionOutputCallback via async writer queue
     expect(swiftSrc).toContain('thread.name = "com.memento.capture.stdout"');
-    expect(swiftSrc).toContain("private static let maxQueuedFrames = 8");
+    expect(swiftSrc).toContain("private static let maxQueuedFrames = 16");
     expect(swiftSrc).toContain("private let condition = NSCondition()");
     expect(swiftSrc).toContain("writer.shutdown()");
 

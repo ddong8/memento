@@ -453,14 +453,14 @@ describe("WebCodecsVideoPipeline", () => {
     const dec = decoders[0]!;
     expect(dec.decodedChunks).toHaveLength(1);
 
-    // Windows D3D11 HW decoders naturally pipeline 3-4 frames -> must NOT trigger false drops
-    dec.decodeQueueSize = 4;
+    // Windows D3D11 HW decoders & WAN SCTP retransmit bursts naturally pipeline 4-10 frames -> must NOT trigger false drops
+    dec.decodeQueueSize = 8;
     pipeline.feedFrame(makeDeltaFrame(2));
     expect(dec.decodedChunks).toHaveLength(2);
     expect(onRequestKeyframe).not.toHaveBeenCalled();
 
-    // Simulate real decoder congestion (decodeQueueSize = 6 > 5)
-    dec.decodeQueueSize = 6;
+    // Simulate real decoder congestion (decodeQueueSize = 13 > 12)
+    dec.decodeQueueSize = 13;
     pipeline.feedFrame(makeDeltaFrame(3));
     expect(dec.decodedChunks).toHaveLength(2); // Dropped!
     expect(onRequestKeyframe).toHaveBeenCalledTimes(1);

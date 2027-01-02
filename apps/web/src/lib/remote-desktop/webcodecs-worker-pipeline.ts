@@ -5,8 +5,8 @@ import {
   type WebCodecsVideoPipelineOptions,
 } from "./webcodecs-player";
 
-const DEFAULT_MAX_DECODE_QUEUE = 5;
-const DEFAULT_KEYFRAME_THROTTLE_MS = 500;
+const DEFAULT_MAX_DECODE_QUEUE = 12;
+const DEFAULT_KEYFRAME_THROTTLE_MS = 250;
 const DEFAULT_MAX_RECOVERIES_BEFORE_FATAL = 3;
 
 /**
@@ -373,8 +373,8 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
   var isMobileViewport = false;
   var zoomScale = 1;
   var sharpnessOverride = null;
-  var maxQueueSize = 5;
-  var keyframeRequestIntervalMs = 500;
+  var maxQueueSize = 12;
+  var keyframeRequestIntervalMs = 250;
   var maxRecoveriesBeforeFatal = 3;
 
   var decoder = null;
@@ -1356,10 +1356,10 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
         typeof msg.sharpness === "number" && Number.isFinite(msg.sharpness)
           ? Math.max(0, Math.min(1, msg.sharpness))
           : null;
-      maxQueueSize = Math.max(1, typeof msg.maxQueueSize === "number" ? msg.maxQueueSize : 5);
+      maxQueueSize = Math.max(1, typeof msg.maxQueueSize === "number" ? msg.maxQueueSize : 12);
       keyframeRequestIntervalMs = Math.max(
         50,
-        typeof msg.keyframeRequestIntervalMs === "number" ? msg.keyframeRequestIntervalMs : 500
+        typeof msg.keyframeRequestIntervalMs === "number" ? msg.keyframeRequestIntervalMs : 250
       );
       maxRecoveriesBeforeFatal = Math.max(
         0,

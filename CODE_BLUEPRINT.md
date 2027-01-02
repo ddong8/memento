@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `3d7cad63` · Updated: `2027-01-02`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `849d2e99` · Updated: `2027-01-02`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -16,8 +16,8 @@
 - 规模 (Scale): 9 个子系统 · 51 组 API 路由 / 445 个接口 · 40 个前端页面 · 49 个数据模型 · 100 个服务模块 · 514 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `4cadd9d7` (2027-01-02): feat(remote-desktop): 控制台支持一键最小化与顶边可拖动防遮挡并按苹果控制中心风格全面美化功能面板 (v1.0.330)
-- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
+- 最近改动 (Latest): `26872b91` (2027-01-02): feat(llm): 支持免 API Key 自动复用本机 Agent 额度完成推理、执事问答与 Reranker 精排并简化配置面板 (v1.0.331)
+- 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-ENT-SECRETS`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-EXEC-KEY-PER-SERVER`, `R-AI-TARGET-DEVICE`
 
 | 章节 (Section) | 行号 (Lines) |
 | :--- | :--- |
@@ -801,16 +801,16 @@ flowchart TD
 
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
-- [`apps/web/src/components/devices/RemoteDesktopViewer.tsx`](apps/web/src/components/devices/RemoteDesktopViewer.tsx) (29 commits)
-- [`apps/desktop/src/remote-desktop/host-manager.ts`](apps/desktop/src/remote-desktop/host-manager.ts) (23 commits)
+- [`apps/web/src/components/devices/RemoteDesktopViewer.tsx`](apps/web/src/components/devices/RemoteDesktopViewer.tsx) (28 commits)
+- [`apps/desktop/src/remote-desktop/host-manager.ts`](apps/desktop/src/remote-desktop/host-manager.ts) (22 commits)
 - [`apps/desktop/native/capture/windows/main.cpp`](apps/desktop/native/capture/windows/main.cpp) (20 commits)
-- [`apps/web/src/lib/remote-desktop/client.ts`](apps/web/src/lib/remote-desktop/client.ts) (20 commits)
-- [`apps/desktop/static/remote-host.html`](apps/desktop/static/remote-host.html) (17 commits)
-- [`apps/web/test/remote-desktop-viewer.test.tsx`](apps/web/test/remote-desktop-viewer.test.tsx) (17 commits)
+- [`apps/web/src/lib/remote-desktop/client.ts`](apps/web/src/lib/remote-desktop/client.ts) (19 commits)
+- [`apps/desktop/static/remote-host.html`](apps/desktop/static/remote-host.html) (16 commits)
 - [`apps/web/src/lib/remote-desktop/webcodecs-player.ts`](apps/web/src/lib/remote-desktop/webcodecs-player.ts) (16 commits)
-- [`apps/desktop/test/remote-desktop-host.test.ts`](apps/desktop/test/remote-desktop-host.test.ts) (15 commits)
+- [`apps/web/test/remote-desktop-viewer.test.tsx`](apps/web/test/remote-desktop-viewer.test.tsx) (16 commits)
+- [`apps/desktop/test/remote-desktop-host.test.ts`](apps/desktop/test/remote-desktop-host.test.ts) (14 commits)
 - [`apps/web/test/webcodecs-player.test.ts`](apps/web/test/webcodecs-player.test.ts) (12 commits)
-- [`packages/core/src/remote-desktop.ts`](packages/core/src/remote-desktop.ts) (12 commits)
+- [`apps/desktop/native/capture/macos/main.swift`](apps/desktop/native/capture/macos/main.swift) (11 commits)
 
 ## 8. Development & Verification Commands
 
@@ -833,10 +833,10 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `26872b91` (2027-01-02): feat(llm): 支持免 API Key 自动复用本机 Agent 额度完成推理、执事问答与 Reranker 精排并简化配置面板 (v1.0.331)
 - `4cadd9d7` (2027-01-02): feat(remote-desktop): 控制台支持一键最小化与顶边可拖动防遮挡并按苹果控制中心风格全面美化功能面板 (v1.0.330)
 - `f5599e04` (2027-01-02): fix(remote-desktop): Windows 采集端改用 GPU HLSL 精确 BT.709 限幅色域转换绕过驱动忽略限幅参数导致的浅灰边框发白问题 (v1.0.329)
 - `dd9bc73c` (2027-01-02): fix(remote-desktop): 修复 Windows 远控色彩范围全幅输出未标记导致浅灰边框过曝变白问题并统一 BT.709 限幅色彩空间 (v1.0.328)
-- `7853e7ee` (2027-01-02): perf(remote-desktop): 消除剪贴板截图轮询900ms主线程PNG压缩冻结、禁用Windows窗口遮挡节流并补全端到端间隔遥测 (v1.0.327)
 
 ## 10. Key Environment Variables & Configuration
 
@@ -859,8 +859,8 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `26872b91` feat(llm): 支持免 API Key 自动复用本机 Agent 额度完成推理、执事问答与 Reranker 精排并简化配置面板 (v1.0.331) → `R-ENT-SECRETS`, `R-ENT-DEVICE-POLICY`, `R-WS-EXEC-STOP`, `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-OBSERVABILITY`, `R-EXEC-KEY-PER-SERVER`, `R-AI-TARGET-DEVICE`, `R-GZIP-UPLOAD`, `R-ALL-TYPESCRIPT`, `R-LLM-IN-PROFILE`, `R-GEMINI-CLI-QUOTA-AND-MANAGED-KEY`
 - `4cadd9d7` feat(remote-desktop): 控制台支持一键最小化与顶边可拖动防遮挡并按苹果控制中心风格全面美化功能面板 (v1.0.330) → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
-- `f5599e04` fix(remote-desktop): Windows 采集端改用 GPU HLSL 精确 BT.709 限幅色域转换绕过驱动忽略限幅参数导致的浅灰边框发白问 → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 ---
 _Auto-maintained by `scripts/project_blueprint.mjs` (v20261208) & `.git/hooks/(post-commit, post-merge, post-checkout)`. Updates automatically on code modifications, pulls, and branch switches._

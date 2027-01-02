@@ -2,7 +2,7 @@
 import type { Redis } from "ioredis";
 
 import type { Settings } from "../config";
-import { callPlainChat, getAiProviders } from "./ai-provider";
+import { callPlainChat, getAiProviders, hasLocalAgentBridgeAvailable } from "./ai-provider";
 
 const CONCURRENCY = 5;
 
@@ -33,7 +33,7 @@ export async function generateDailySummaryFromDigests(
   conversations: ConvDigest[],
   opts: { user?: { llmSettings?: unknown } | null; requireComplete?: boolean } = {},
 ): Promise<string | null> {
-  if (!getAiProviders(settings, { user: opts.user }).length) return null;
+  if (!getAiProviders(settings, { user: opts.user }).length && !hasLocalAgentBridgeAvailable(opts.user)) return null;
   const validConvs = conversations.filter((c) => (c.digest || "").trim());
   if (!validConvs.length) return null;
 

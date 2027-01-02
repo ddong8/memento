@@ -11,7 +11,7 @@ import type { Settings } from "../config";
 import { withoutNul, type Db } from "../db/client";
 import { dailySummaries, dreamJournals, knowledgeEntities, knowledgeRelations, userMemories, users } from "../db/pulled/schema";
 import * as aiHealth from "./ai-health";
-import { callPlainChat, getAiProviders } from "./ai-provider";
+import { callPlainChat, getAiProviders, hasLocalAgentBridgeAvailable } from "./ai-provider";
 import { fetchAskUserTurnsSince } from "./ask-store";
 import { cluster, PREFIX, type Mutex } from "./cluster";
 import { safeJsonLoads } from "./dreaming-core";
@@ -414,7 +414,7 @@ export async function runDreamingPipeline(
 
   let llmOutput: Record<string, unknown> = {};
   let llmStatus = "skipped";
-  if (getAiProviders(settings, { background: true, user }).length && scannedCount > 0) {
+  if ((getAiProviders(settings, { background: true, user }).length > 0 || hasLocalAgentBridgeAvailable(user)) && scannedCount > 0) {
     const daysSpan = Math.max(1, Math.round((Date.parse(untilDate) - Date.parse(sinceDate)) / 86400_000) + 1);
     try {
       const raw = await callPlainChat(
@@ -1004,7 +1004,10 @@ export async function bootstrapMemoriesFromKnowledgeGraph(
   const memoriesToPersist: { category: string; key: string; content: string; confidence: number; tree_path: string }[] = [];
   let summaryText = "启发式多维度规则自举：按项目、架构设计、开发规范、工具生态与个人习惯分层梳理记忆树。";
 
-  if (getAiProviders(settings, { background: true, user }).length && (canonicalProjects.length || techs.length || obs.length)) {
+  if (
+    (getAiProviders(settings, { background: true, user }).length > 0 || hasLocalAgentBridgeAvailable(user)) &&
+    (canonicalProjects.length || techs.length || obs.length)
+  ) {
     const prompt =
       "根据用户历史核心项目、技术栈与观察事实，输出五大维度记忆树 JSON：{\"summary\": \"...\", \"memories\": [{\"category\": \"project|architecture|rule|tools|preference\", \"tree_path\": \"/...\", \"key\": \"...\", \"content\": \"...\", \"confidence\": 0.95}]}\n\n" +
       "### 项目\n" +

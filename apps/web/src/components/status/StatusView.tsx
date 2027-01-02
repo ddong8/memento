@@ -502,9 +502,26 @@ function ReadinessAndGrowth({
     <Section title="自进化就绪与成长总览" trailing={standalone ? "本机单机模式" : "云端协同模式"}>
       {readiness && (
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: hints.length || growth || saturation ? 12 : 0 }}>
-          {pill("后台大模型", llmReady, llmReady ? `${num(readiness.llm_providers)} 路已配置` : "未配置")}
+          {pill(
+            "后台大模型",
+            llmReady,
+            llmReady
+              ? readiness.llm_mode === "local_agent"
+                ? "本机 Agent 免 Key"
+                : `${num(readiness.llm_providers)} 路已配置`
+              : "未配置",
+          )}
           {pill("语义向量检索", embReady, embReady ? String(readiness.embedding_model || readiness.embedding_provider || "已开启") : "未开启")}
-          {pill("记忆重排精排", rerankReady, rerankReady ? String(readiness.rerank_model || "已开启") : "默认关闭", true)}
+          {pill(
+            "记忆重排精排",
+            rerankReady,
+            rerankReady
+              ? readiness.rerank_model === "auto"
+                ? "本机 Agent 精排"
+                : String(readiness.rerank_model || "已开启")
+              : "默认关闭",
+            true,
+          )}
           {pill("定时进化引擎", schedReady, schedReady ? "运行中" : "已关闭")}
         </div>
       )}

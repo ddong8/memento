@@ -8,7 +8,7 @@ import type { Db } from "../db/client";
 import { conversationMessages, documents } from "../db/pulled/schema";
 import { normalizeUuid } from "../http";
 import { pgToIso, pgMs } from "../pytime";
-import { callPlainChat, getAiProviders } from "./ai-provider";
+import { callPlainChat, getAiProviders, hasLocalAgentBridgeAvailable } from "./ai-provider";
 import { resumeCost, sessionActivity } from "./claude-session";
 import { parseConversation } from "./conversation-parser";
 import { logServerDiagIfUnexpected } from "../diag-log";
@@ -312,7 +312,7 @@ export async function generateCheckpointSummary(
   const files = recentFiles(messages, earlierSummary);
   const fileHints = files.length ? files.join(", ") : "未显式指定";
 
-  if (getAiProviders(settings, { user }).length) {
+  if (getAiProviders(settings, { user }).length || hasLocalAgentBridgeAvailable(user)) {
     const sections: string[] = [];
     if (earlierSummary) {
       sections.push(`【第一部分：截至 ${earlierUntil || "压缩时"} 的早期历史摘要】\n${clipHeadTail(earlierSummary, EARLIER_SUMMARY_CHARS)}`);

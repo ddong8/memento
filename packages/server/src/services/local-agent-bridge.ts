@@ -123,6 +123,40 @@ export function resolveAgentBridgeConfig(
   };
 }
 
+/**
+ * Fast synchronous in-memory check used by background schedulers and readiness checks to determine
+ * whether the user currently has at least one online device with a quota-eligible local Agent CLI.
+ */
+export function hasEligibleLocalAgentBridgeSync(
+  user?: { id?: string; llmSettings?: unknown } | null,
+  settings?: Deps["settings"] | null,
+): boolean {
+  if (!user?.id) return false;
+  const cfg = resolveAgentBridgeConfig(user, settings);
+  if (!cfg.enabled) return false;
+
+  const onlineIds = wsManager.connectedIds();
+  if (!onlineIds.length) return false;
+
+  for (const devId of onlineIds) {
+    const caps = getCachedDeviceCapabilities(devId, null, user as UserRow, settings ?? undefined);
+    if (!caps) continue;
+    const quotas = getCachedDeviceQuotas(devId, user as UserRow, settings ?? undefined);
+    for (const agent of cfg.preferred_agents) {
+      const capEntry = findCapabilityAgentEntry(caps, agent);
+      if (!capEntry) continue;
+      const rawModels = Array.isArray(capEntry.models) ? capEntry.models.map(String).filter(Boolean) : [];
+      const defaultModel = typeof capEntry.default_model === "string" ? capEntry.default_model : "";
+      const quotaEntry = findQuotaAgentEntry(quotas, agent);
+      const roster = modelRoster(agent, rawModels, quotaEntry, { defaultModel });
+      const rem = typeof roster.remaining_percent === "number" ? roster.remaining_percent : null;
+      if (rem !== null && rem < cfg.min_quota_percent) continue;
+      if (agentUsable(roster)) return true;
+    }
+  }
+  return false;
+}
+
 /** Picks a fast, quota-friendly model for background/rerank inference so flagship coding quota stays protected. */
 export function pickLightweightModel(agent: InteractiveBridgeAgentId, usableModels: string[], fallbackModel: string): string {
   const models = usableModels.filter(Boolean);

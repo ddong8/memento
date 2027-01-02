@@ -8,7 +8,7 @@ import type { Db } from "../db/client";
 import { documents, dreamJournals, knowledgeEntities, machines, userProfiles } from "../db/pulled/schema";
 import { pgToIso } from "../pytime";
 import * as aiHealth from "./ai-health";
-import { getAiProviders } from "./ai-provider";
+import { getAiProviders, hasLocalAgentBridgeAvailable } from "./ai-provider";
 import { correctionStats } from "./correction-service";
 import { listActiveMachinesCached } from "./device-cache";
 import { isEmbeddingConfigured, resolveUserEmbeddingSettings } from "./embedding";
@@ -272,7 +272,9 @@ function buildReadiness(settings: Settings | undefined, user: UserRow) {
   if (!settings) return null;
   const fgProviders = getAiProviders(settings, { background: false, user });
   const bgProviders = getAiProviders(settings, { background: true, user });
-  const llmConfigured = fgProviders.length > 0 || bgProviders.length > 0;
+  const hasHttpLlm = fgProviders.length > 0 || bgProviders.length > 0;
+  const llmViaLocalAgent = !hasHttpLlm && hasLocalAgentBridgeAvailable(user);
+  const llmConfigured = hasHttpLlm || llmViaLocalAgent;
   const effEmb = resolveUserEmbeddingSettings(settings, user);
   const effRr = resolveUserRerankSettings(effEmb, user);
   const embProvider = effEmb.embeddingProvider || "none";
@@ -284,7 +286,7 @@ function buildReadiness(settings: Settings | undefined, user: UserRow) {
   const standaloneMode = !settings.redisUrl || settings.redisUrl === "none";
   const hints: string[] = [];
   if (!llmConfigured) {
-    hints.push("尚未配置大模型 API Key，做梦整理、纠偏提炼、技能挖掘与画像压缩无法自动运行；请到「个人设置 → 大模型」配置。");
+    hints.push("尚未配置大模型 API Key 且当前无在线设备的可用本机 Agent；保持一台已登录 Antigravity / Codex / Claude Code 的设备在线即可免 Key 自动运行，也可到「个人设置 → 大模型」填写 API Key。");
   }
   if (!embeddingConfigured) {
     hints.push("向量检索模型未配置，当前仅使用关键词检索；请到「个人设置 → 大模型」配置 Embedding 开启混合语义检索。");
@@ -294,6 +296,7 @@ function buildReadiness(settings: Settings | undefined, user: UserRow) {
   }
   return {
     llm_configured: llmConfigured,
+    llm_mode: hasHttpLlm ? "api" : llmViaLocalAgent ? "local_agent" : "none",
     llm_providers: fgProviders.length,
     embedding_provider: embeddingConfigured ? embProvider : "none",
     embedding_model: embeddingConfigured ? effEmb.embeddingModel : null,

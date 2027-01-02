@@ -19,7 +19,7 @@ import {
   users,
 } from "../db/pulled/schema";
 import { pgToIso } from "../pytime";
-import { callPlainChat, getAiProviders } from "./ai-provider";
+import { callPlainChat, getAiProviders, hasLocalAgentBridgeAvailable } from "./ai-provider";
 import { cluster } from "./cluster";
 import { safeJsonLoads } from "./dreaming-core";
 import { findEntity, isGone, mergeDuplicateEntities, summaryUpdate } from "./entity-canon";
@@ -235,7 +235,7 @@ export async function extractKnowledgeFromDocument(
       .set({ knowledgeAttempts: (doc.knowledgeAttempts ?? 0) + 1 })
       .where(eq(documents.id, doc.id));
 
-    if (!getAiProviders(settings, { background: true, user: userObj ?? null }).length) {
+    if (!getAiProviders(settings, { background: true, user: userObj ?? null }).length && !hasLocalAgentBridgeAvailable(userObj ?? null)) {
       await db.update(documents).set({ knowledgeStatus: "failed" }).where(eq(documents.id, doc.id));
       return 0;
     }

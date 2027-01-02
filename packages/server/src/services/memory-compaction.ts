@@ -9,7 +9,7 @@ import type { UserRow } from "../auth/current-user";
 import { loadSettings, type Settings } from "../config";
 import { withoutNul, type Db } from "../db/client";
 import { knowledgeEntities, knowledgeObservations, users } from "../db/pulled/schema";
-import { callPlainChat, getAiProviders } from "./ai-provider";
+import { callPlainChat, getAiProviders, hasLocalAgentBridgeAvailable } from "./ai-provider";
 import { invalidateGraphEntityCache } from "./mind-resonance/retrieval";
 import { logServerDiagIfUnexpected } from "../diag-log";
 
@@ -25,7 +25,7 @@ async function callCompactionLlm(
   prompt: string,
   user?: UserRow | null,
 ): Promise<{ summary?: unknown; compacted_observations?: unknown } | null> {
-  if (!getAiProviders(settings, { background: true, user: user ?? null }).length) return null;
+  if (!getAiProviders(settings, { background: true, user: user ?? null }).length && !hasLocalAgentBridgeAvailable(user ?? null)) return null;
   try {
     const raw = await callPlainChat(settings, redis, [{ role: "user", content: `${prompt}\n\nRespond with JSON only.` }], {
       maxTokens: 1500,

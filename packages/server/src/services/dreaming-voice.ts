@@ -5,7 +5,7 @@ import type { Redis } from "ioredis";
 
 import type { Settings } from "../config";
 import type { Db } from "../db/client";
-import { callPlainChat, getAiProviders } from "./ai-provider";
+import { callPlainChat, getAiProviders, hasLocalAgentBridgeAvailable } from "./ai-provider";
 import { safeJsonLoads } from "./dreaming-core";
 import { cleanDeviceName } from "./profile-scopes";
 
@@ -234,7 +234,7 @@ export async function renderUserVoice(
   batches: string[][],
 ): Promise<string> {
   if (!batches.length) return "";
-  if (batches.length === 1 || !getAiProviders(settings, { background: true, user }).length) {
+  if (batches.length === 1 || (!getAiProviders(settings, { background: true, user }).length && !hasLocalAgentBridgeAvailable(user))) {
     return batches[0]!.join("\n");
   }
 

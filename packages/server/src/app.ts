@@ -63,8 +63,12 @@ import { publicRoutes, toolRoutes } from "./routes/tools";
 import { updateRoutes } from "./routes/updates";
 import { accessLogEnabled, logLine, shouldLogRequest } from "./access-log";
 import type { UserRow } from "./auth/current-user";
-import { registerLocalAgentChatFallback } from "./services/ai-provider";
-import { callLocalAgentBridgeChat, rerankWithLocalAgent } from "./services/local-agent-bridge";
+import { registerLocalAgentBridgeAvailability, registerLocalAgentChatFallback } from "./services/ai-provider";
+import {
+  callLocalAgentBridgeChat,
+  hasEligibleLocalAgentBridgeSync,
+  rerankWithLocalAgent,
+} from "./services/local-agent-bridge";
 import { metrics } from "./services/metrics";
 import { registerLocalAgentRerankFallback } from "./services/rerank";
 import { logServerDiagIfUnexpected } from "./diag-log";
@@ -260,6 +264,7 @@ export function createApp(deps: Deps) {
     if (!res) return null;
     return { text: res.text, agent: res.agent, model: res.model, deviceName: res.deviceName };
   });
+  registerLocalAgentBridgeAvailability((user) => hasEligibleLocalAgentBridgeSync(user, deps.settings));
   registerLocalAgentRerankFallback(async (user, query, items, opts) => {
     if (!user?.id) return { items, scores: new Map(), used: false, degraded: true };
     return rerankWithLocalAgent(deps, user as UserRow, query, items, opts);

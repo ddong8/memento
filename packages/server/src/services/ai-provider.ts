@@ -28,10 +28,34 @@ export type LocalAgentChatFallbackFn = (
   opts: { background?: boolean; timeoutSec?: number; model?: string | null },
 ) => Promise<{ text: string; agent: string; model?: string; deviceName?: string } | null>;
 
+export type LocalAgentBridgeAvailabilityFn = (
+  user?: { id?: string; llmSettings?: unknown } | null,
+) => boolean;
+
 let localAgentChatFallback: LocalAgentChatFallbackFn | null = null;
+let localAgentBridgeAvailable: LocalAgentBridgeAvailabilityFn | null = null;
 
 export function registerLocalAgentChatFallback(fn: LocalAgentChatFallbackFn | null): void {
   localAgentChatFallback = fn;
+}
+
+export function registerLocalAgentBridgeAvailability(fn: LocalAgentBridgeAvailabilityFn | null): void {
+  localAgentBridgeAvailable = fn;
+}
+
+/** True when the user has an eligible online local Agent bridge registered for zero-key LLM inference. */
+export function hasLocalAgentBridgeAvailable(user?: { id?: string; llmSettings?: unknown } | null): boolean {
+  return Boolean(localAgentChatFallback && localAgentBridgeAvailable?.(user ?? null));
+}
+
+/** True when either an HTTP LLM provider is configured OR the user has an eligible online local Agent bridge. */
+export function hasAnyLlmProvider(
+  settings: Settings,
+  opts: { background?: boolean; user?: { id?: string; llmSettings?: unknown } | null; customSettings?: Record<string, unknown> | null } = {},
+  env?: Record<string, string | undefined>,
+): boolean {
+  if (getAiProviders(settings, opts, env).length > 0) return true;
+  return hasLocalAgentBridgeAvailable(opts.user ?? null);
 }
 
 export function getSystemDefaultLlmInfo(settingsOrEnv?: Partial<Settings> | Record<string, string | undefined>) {
@@ -368,7 +392,20 @@ export async function* streamChatCompletion(
   } = {},
 ): AsyncGenerator<{ type: "thinking" | "content"; text: string }, void, void> {
   let providers = getAiProviders(settings, { background: false, user: opts.user, customSettings: opts.customSettings });
-  if (!providers.length) throw new Error("No AI API providers configured (missing API keys)");
+  if (!providers.length) {
+    if (opts.user && localAgentChatFallback) {
+      const bridged = await localAgentChatFallback(opts.user, messages, {
+        background: false,
+        timeoutSec: opts.timeoutSec,
+        model: opts.model,
+      }).catch(() => null);
+      if (bridged?.text) {
+        yield { type: "content", text: bridged.text };
+        return;
+      }
+    }
+    throw new Error("No AI API providers configured (missing API keys)");
+  }
   const modelOverride = (opts.model ?? "").trim();
   if (modelOverride) {
     providers = [{ ...providers[0]!, model: modelOverride }, ...providers.slice(1)];

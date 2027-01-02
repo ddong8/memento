@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { loadSettings } from "../src/config";
-import { callChatCompletion, callPlainChat, registerLocalAgentChatFallback } from "../src/services/ai-provider";
+import {
+  callChatCompletion,
+  callPlainChat,
+  hasAnyLlmProvider,
+  registerLocalAgentBridgeAvailability,
+  registerLocalAgentChatFallback,
+  streamChatCompletion,
+} from "../src/services/ai-provider";
 import {
   flattenMessagesForBridge,
   parseRerankIndices,
@@ -22,6 +29,7 @@ import {
 describe("local-agent-bridge & zero-key LLM/Rerank fallback", () => {
   afterEach(() => {
     registerLocalAgentChatFallback(null);
+    registerLocalAgentBridgeAvailability(null);
     registerLocalAgentRerankFallback(null);
   });
 
@@ -100,6 +108,20 @@ describe("local-agent-bridge & zero-key LLM/Rerank fallback", () => {
       user: { llmSettings: {} },
     });
     expect(plain).toBe("本机代理回复成功");
+
+    // hasAnyLlmProvider unlocks background schedulers & health readiness when bridge is eligible
+    expect(hasAnyLlmProvider(emptySettings, { background: true, user: { id: "u1", llmSettings: {} } })).toBe(false);
+    registerLocalAgentBridgeAvailability(() => true);
+    expect(hasAnyLlmProvider(emptySettings, { background: true, user: { id: "u1", llmSettings: {} } })).toBe(true);
+
+    // streamChatCompletion also falls back cleanly when no HTTP API keys exist
+    const chunks: string[] = [];
+    for await (const ev of streamChatCompletion(emptySettings, null, [{ role: "user", content: "Hi" }], {
+      user: { llmSettings: {} },
+    })) {
+      if (ev.type === "content") chunks.push(ev.text);
+    }
+    expect(chunks.join("")).toBe("本机代理回复成功");
   });
 
   it("routes provider=local_agent rerank settings through localAgentRerankFallback with zero API key", async () => {

@@ -10,7 +10,7 @@ import type { Settings } from "../config";
 import type { Db } from "../db/client";
 import { documents, learningEvals, machines, projects, userMemories, userProfiles } from "../db/pulled/schema";
 import { pgMs } from "../pytime";
-import { callPlainChat, getAiProviders } from "./ai-provider";
+import { callPlainChat, getAiProviders, hasLocalAgentBridgeAvailable } from "./ai-provider";
 import { fetchUserVoiceRows, planUserVoiceBatches, renderUserVoice, SUBAGENT_PATH_REGEX } from "./dreaming-voice";
 import { getDraftProfile, getPublishedProfile, sanitizeProfileContent, type UserProfileRow } from "./profile-read";
 import { cleanDeviceName, normScopeName, PROFILE_MAX_CHARS, SCOPED_MAX_CHARS, splitProfileScopes } from "./profile-scopes";
@@ -252,7 +252,7 @@ export async function buildProfileDraft(
   user: UserRow,
   opts: { force?: boolean; nowMs?: number } = {},
 ): Promise<[UserProfileRow | null, string]> {
-  if (!getAiProviders(settings, { background: true, user }).length) return [null, "no_llm"];
+  if (!getAiProviders(settings, { background: true, user }).length && !hasLocalAgentBridgeAvailable(user)) return [null, "no_llm"];
   const draft = await getDraftProfile(db, user);
   const draftStats = draft?.stats && typeof draft.stats === "object" && !Array.isArray(draft.stats) ? (draft.stats as Record<string, unknown>) : {};
   if (draft && draftStats.edited_by_user) return [null, "user_editing"];

@@ -8,7 +8,8 @@ import { homeDir, mementoDir } from "./config.js";
 /**
  * Skill injection: keeps each published Memento skill as <skills dir>/<name>/SKILL.md
  * in the tools' personal skills folders — ~/.claude/skills for Claude Code,
- * ~/.agents/skills for Codex and Gemini CLI.
+ * ~/.agents/skills for Codex and Gemini CLI, ~/.config/alma/skills for Alma (which also
+ * reads the other two, and shows a skill found in several of them once, by name).
  *
  * It owns only what it wrote: a skill directory is ours while the state file
  * records it and its SKILL.md still hashes to what we wrote. A same-named skill
@@ -36,6 +37,7 @@ export function defaultSkillDirs(home = homeDir(), env: NodeJS.ProcessEnv = proc
     claude: { toolHomes: [join(home, ".claude")], dir: join(home, ".claude", "skills") },
     agents: { toolHomes: [codexHome, join(home, ".gemini"), join(home, ".agents")], dir: join(home, ".agents", "skills") },
     workbuddy: { toolHomes: [join(home, ".workbuddy")], dir: join(home, ".workbuddy", "skills") },
+    alma: { toolHomes: [join(home, ".config", "alma")], dir: join(home, ".config", "alma", "skills") },
   };
 }
 

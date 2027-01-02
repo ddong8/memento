@@ -3,7 +3,8 @@ import { existsSync } from "node:fs";
 import { open, stat, readFile } from "node:fs/promises";
 import { basename, dirname, extname } from "node:path";
 
-import { readKiroSessions, readOpenCodeSessions } from "../acp-sync.js";
+import { readKiroSessions, readOpenCodeSessions, type SqliteSessionToolId } from "../acp-sync.js";
+import { readAlmaSessions } from "../alma-sync.js";
 import { decompressCodexZstd, readCodexSqliteFallbackSessions } from "../codex-sqlite.js";
 import type { CollectorConfig } from "../config.js";
 import { cleanPath, isInvalidProjectName } from "../discovery.js";
@@ -381,10 +382,10 @@ function formatSqliteSyncStamp(updatedMs: number, hash: string, bytes: number, s
   return `${updatedMs}:${hash}:${bytes}:${sha256}`;
 }
 
-/** Reads changed sessions from a SQLite-backed store (OpenCode / Kiro / Codex fallback) and uploads normalized JSONL incrementally. */
+/** Reads changed sessions from a SQLite-backed store (OpenCode / Kiro / Alma / Codex fallback) and uploads normalized JSONL incrementally. */
 export async function syncSqliteAcpStore(
   ctx: SyncFilesContext,
-  toolId: "opencode" | "kiro" | "codex",
+  toolId: SqliteSessionToolId,
   dbPath: string,
   opts?: { force?: boolean },
 ): Promise<number> {
@@ -411,7 +412,9 @@ export async function syncSqliteAcpStore(
       ? readOpenCodeSessions(dbPath, knownUpdatedMs)
       : toolId === "kiro"
         ? readKiroSessions(dbPath, knownUpdatedMs)
-        : readCodexSqliteFallbackSessions(dirname(dbPath), knownUpdatedMs);
+        : toolId === "alma"
+          ? readAlmaSessions(dbPath, knownUpdatedMs, { home: ctx.home })
+          : readCodexSqliteFallbackSessions(dirname(dbPath), knownUpdatedMs);
   let uploaded = 0;
   let failed = 0;
   let skippedBackoff = false;

@@ -76,6 +76,7 @@ const TOOL_DEFAULTS: Record<string, string> = {
   obsidian: "Obsidian",
   cursor: "Cursor",
   hermes: "Hermes",
+  alma: "Alma",
 };
 
 export class ImportPackageError extends Error {

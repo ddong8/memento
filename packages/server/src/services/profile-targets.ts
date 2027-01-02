@@ -1,6 +1,6 @@
 // Which AI tools on a device carry the resident profile & skills (server/server/services/profile_targets.py).
 
-export const INJECTION_TARGETS = ["claude_code", "codex", "antigravity", "workbuddy", "openclaw", "hermes"] as const;
+export const INJECTION_TARGETS = ["claude_code", "codex", "antigravity", "workbuddy", "openclaw", "hermes", "alma"] as const;
 
 export function profileTargets(machine: { profileTargetsOff?: unknown } | null | undefined): string[] {
   const raw = machine?.profileTargetsOff;

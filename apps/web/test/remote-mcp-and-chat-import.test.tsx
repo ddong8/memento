@@ -620,7 +620,7 @@ describe("ToolsPage source filter", () => {
 });
 
 describe("BrandMark, desktop mcpSnippets & API contracts", () => {
-  it("renders claude_desktop, claude_web, gemini_app, gemini_cli, chatgpt, and external_chat without throwing", () => {
+  it("renders claude_desktop, claude_web, gemini_app, gemini_cli, chatgpt, external_chat, and alma without throwing", () => {
     const ids = [
       "claude_desktop",
       "claude_web",
@@ -628,6 +628,7 @@ describe("BrandMark, desktop mcpSnippets & API contracts", () => {
       "gemini_cli",
       "chatgpt",
       "external_chat",
+      "alma",
     ] as const;
 
     for (const id of ids) {

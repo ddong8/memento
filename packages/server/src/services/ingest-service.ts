@@ -373,7 +373,7 @@ async function tryFastPathDedup(opts: {
   if (
     validNew &&
     newTitle &&
-    (titleIsJunk || ["antigravity", "claude_code", "codex", "workbuddy", "cursor", "gemini", "opencode", "kiro", "copilot"].includes(toolId)) &&
+    (titleIsJunk || ["antigravity", "claude_code", "codex", "workbuddy", "cursor", "gemini", "opencode", "kiro", "copilot", "alma"].includes(toolId)) &&
     existingDoc.title !== newTitle
   ) {
     docPatch.title = newTitle;

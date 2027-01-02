@@ -19,7 +19,7 @@ export const publicRoutes = new Hono<AppEnv>();
 const TOOL_DISPLAY_NAMES: Record<string, string> = {
   claude_code: "Claude Code", openclaw: "OpenClaw", codex: "Codex", antigravity: "Antigravity", workbuddy: "WorkBuddy",
   obsidian: "Obsidian", cursor: "Cursor", gemini: "Gemini CLI", opencode: "OpenCode", kiro: "Kiro", copilot: "Copilot CLI",
-  windsurf: "Windsurf", vscode: "VS Code", hermes: "Hermes", workspace: "本地项目",
+  windsurf: "Windsurf", vscode: "VS Code", hermes: "Hermes", alma: "Alma", workspace: "本地项目",
 };
 
 const ofDevice = (db: Parameters<typeof userMachineIds>[0], deviceId: string) =>

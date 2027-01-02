@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 
 import {
   applyProfileInjection,
+  defaultProfileTargets,
   isValidProfileBlock,
   removeProfileBlock,
   upsertProfileBlock,
@@ -104,4 +105,27 @@ it("server-rendered block format is accepted", () => {
     "需要更多上下文时，用 memento-memory MCP 的 memory_search / memory_core 查询。\n" +
     "<!-- memento:end -->\n";
   expect(isValidProfileBlock(rendered)).toBe(true);
+});
+
+it("Alma: the block goes into ~/.config/alma/USER.md after the front matter and the user's own notes", async () => {
+  const almaTargets = defaultProfileTargets(tmp);
+  const almaRun = (block: string, targets: string[]) => applyProfileInjection({ version: 1, block, targets, files: almaTargets, statePath });
+  expect(await almaRun(blockV1, ["alma"])).toEqual({ alma: expect.stringMatching(/^skipped/) });
+  expect(existsSync(join(tmp, ".config", "alma"))).toBe(false);
+
+  const userMd = join(tmp, ".config", "alma", "USER.md");
+  mkdirSync(join(tmp, ".config", "alma"), { recursive: true });
+  const mine = "---\nname: Me\ntelegram_id: 42\n---\n\n# 我自己写的\n\n别动我\n";
+  writeFileSync(userMd, mine);
+  expect(await almaRun(blockV1, ["alma"])).toEqual({ alma: "written" });
+  expect(readFileSync(userMd, "utf8").startsWith(mine.trimEnd())).toBe(true);
+  expect(readFileSync(userMd, "utf8")).toContain("memento:begin");
+
+  expect(await almaRun(blockV2, ["alma"])).toEqual({ alma: "written" });
+  const updated = readFileSync(userMd, "utf8");
+  expect(updated.startsWith(mine.trimEnd())).toBe(true);
+  expect(updated.split("memento:begin").length - 1).toBe(1);
+
+  await almaRun(blockV2, []);
+  expect(readFileSync(userMd, "utf8")).toBe(mine);
 });

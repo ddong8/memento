@@ -170,11 +170,12 @@ sequenceDiagram
 | **Cursor** | sessions `~/.cursor/projects` | JSONL / JSON |
 | **Windsurf** | Cascade records `~/.codeium/windsurf/cascade` | JSON / Markdown |
 | **Cline / Roo Code** | `tasks` in VS Code `globalStorage` | JSON / Markdown |
+| **Alma** | conversation store `chat_threads.db` (read-only; turns run by Claude Code / Codex / Antigravity are left to their own collectors, incognito threads are never collected) | SQLite |
 | **Obsidian** | notes of every vault listed in Obsidian's own `obsidian.json` | Markdown |
 
 `extra_watch_dirs` in `~/.memento/collector.json` adds more Markdown directories to collect.
 
-OpenClaw and Hermes conversations are not collected; they only receive the persona. The persona is written into each tool's global instructions file: Claude Code `~/.claude/CLAUDE.md`, Codex `~/.codex/AGENTS.md`, Antigravity / Gemini `~/.gemini/GEMINI.md`, WorkBuddy `~/.workbuddy/MEMORY.md`, OpenClaw `~/.openclaw/workspace/USER.md`, Hermes `~/.hermes/SOUL.md`. Only the part between `<!-- memento:begin -->` and `<!-- memento:end -->` is touched; which tools get it is chosen per device in the app.
+OpenClaw and Hermes conversations are not collected; they only receive the persona. The persona is written into each tool's global instructions file: Claude Code `~/.claude/CLAUDE.md`, Codex `~/.codex/AGENTS.md`, Antigravity / Gemini `~/.gemini/GEMINI.md`, WorkBuddy `~/.workbuddy/MEMORY.md`, OpenClaw `~/.openclaw/workspace/USER.md`, Hermes `~/.hermes/SOUL.md`, Alma `~/.config/alma/USER.md`. Only the part between `<!-- memento:begin -->` and `<!-- memento:end -->` is touched; which tools get it is chosen per device in the app.
 
 ## 🚀 Quick start
 

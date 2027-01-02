@@ -3,16 +3,16 @@
 <!-- memento:business-index:start (自动生成，勿手改) -->
 > 先读这一段定位；要细节时按下表行号只读对应章节。改了「代码位置」里的文件，先看对应条目还成不成立。
 
-- 汇总：规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 137（✅ 137 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 - 核对：全部通过（详见末尾「自动核对」）
 
 | 章节 | 行号 |
 | :--- | :--- |
 | 1. 业务对象与术语 | L21-L69 |
 | 2. 关键流程 | L71-L128 |
-| 3. 业务规则 | L130-L1033 |
-| 4. 状态归属 | L1035-L1085 |
-| 自动核对 (Auto Check) | L1088-L1266 |
+| 3. 业务规则 | L130-L1040 |
+| 4. 状态归属 | L1042-L1092 |
+| 自动核对 (Auto Check) | L1095-L1274 |
 <!-- memento:business-index:end -->
 > 业务蓝图：memento 应该做成什么样，每一条落在哪段代码、由哪个测试或检查保证。和代码蓝图 [CODE_BLUEPRINT.md](CODE_BLUEPRINT.md)（代码长什么样）配合看：代码蓝图回答"在哪里"，这份回答"应该怎样、为什么"。
 > 规则来自用户的原话和纠正（CLAUDE.md、长期记忆、每晚复盘），不是从代码里反推的；代码和这里对不上，先当成代码的问题查。
@@ -1025,6 +1025,13 @@
 - 测试: `apps/web/test/office-online-privacy.test.tsx#blocks Windows local paths, file:// URLs, POSIX paths, and own/relay/ticket/LAN URLs in canUseOfficeOnlineViewer`, `apps/web/test/office-online-privacy.test.tsx#never renders the Microsoft Office Online button or iframe for Windows C:\\, file:///, POSIX, or /api/ device documents`, `apps/web/test/office-online-privacy.test.tsx#allows Microsoft Office Online viewer for a public external URL and immediately resets & unmounts iframe when switching to a local device file`, `apps/web/test/office-online-privacy.test.tsx#never shows the Microsoft Office button in fullscreen portal for local device files`
 - 要求: `canUseOfficeOnlineViewer(` @ `apps/web/src/components/viewers/OfficeDocViewer.tsx`; `isOwnUrl(opts.safePlayHref)` @ `apps/web/src/components/viewers/OfficeDocViewer.tsx`; `activeViewEngine === "office" && officeOnline && safePlayHref` @ `apps/web/src/components/viewers/OfficeDocViewer.tsx`
 
+### R-ALMA-COLLECT-ONCE Alma 的对话只入库一次，隐身对话不采集，画像和技能照常写进 Alma
+- 来源: 用户 2027-01-01「使 Alma 在对话采集、画像注入、技能注入三方面与 Claude Code / Codex 完全等同」「避免与底层已被 antigravity-cli / claude_code / codex 采集器采过的会话重复入库，同时确保 Alma 普通 API 模型及原生对话完整增量采集」
+- 说明: 1) Alma 可以自己调 API 模型回答，也可以经 ACP 交给本机的 Claude Code / Codex / Antigravity，后者自己的会话文件已由各自的采集器采走。按「轮」（一条提问和它的回答）去重：看 `usage_records` 里这一轮实际用的 provider，没有记录的轮跟后一轮，最后一轮看线程当前模型。2) 只有确认底层采集器采得到才跳过：命令认得出、该工具的会话目录在本机、不是远程主机、没有用环境变量改会话目录；拿不准的一律采集，宁可重复不可丢。3) 只读打开 `chat_threads.db`，不读出 API Key 和 `acp_env` 的值；隐身对话连标题都不上传；附件只记文件名。4) Alma 自己发起的提示（定时任务、智能体汇报等）存成 system 消息，不当成用户说的话。5) 画像写 `~/.config/alma/USER.md`（接在 frontmatter 和用户自己写的内容后面），技能写 `~/.config/alma/skills`，目录不存在就跳过。6) SQLite 库的监听不看 `-shm`：只读打开也会改它，看了会自己触发自己。
+- 代码: `packages/daemon/src/alma-sync.ts#readAlmaSessions`, `packages/daemon/src/alma-sync.ts#acpCollector`, `packages/daemon/src/alma-sync.ts#readAlmaTitles`, `packages/daemon/src/discovery.ts#discoverAlma`, `packages/daemon/src/profile-inject.ts#defaultProfileTargets`, `packages/daemon/src/skill-inject.ts#defaultSkillDirs`, `packages/server/src/services/profile-targets.ts#INJECTION_TARGETS`, `packages/server/src/services/conversation-parser.ts`
+- 测试: `packages/daemon/test/alma-sync.test.ts#decides turn by turn when the provider was switched mid-thread`, `packages/daemon/test/alma-sync.test.ts#collects them when that CLI's sessions aren't on this computer for its collector`, `packages/daemon/test/alma-sync.test.ts#never collects an incognito thread, its title included`, `packages/daemon/test/alma-sync.test.ts#a change of the -shm file alone, which our own reading causes, doesn't start another sync`, `packages/daemon/test/profile-inject.test.ts#Alma: the block goes into ~/.config/alma/USER.md after the front matter and the user's own notes`, `packages/daemon/test/skill-inject.test.ts#Alma: skills go to ~/.config/alma/skills, next to the user's own, only where Alma is installed`, `packages/server/test/acp-and-codex-sync.test.ts#keeps a prompt Alma wrote itself out of the user's turns`
+- 要求: `COALESCE(t.is_incognito, 0) = 0` @ `packages/daemon/src/alma-sync.ts`; `[findAlmaDb(this.home), "alma"]` @ `packages/daemon/src/watcher.ts`
+
 ### R-BUSINESS-CHECKED 业务规则挂到代码和测试上，每次提交自动核对
 - 来源: 用户 2026-11-14「是不是也要增加业务类似的蓝图才能更加准确的反映业务和代码之间的联系，甚至是否有bug，是否有优化的空间也可以从这两个之间找」「做详细，做到完美，一次性做完」
 - 说明: 本文件就是它。生成器随提交核对并写回结果，代码蓝图第 11 节列出最近提交碰到的条目，CI 有 ❌ 不部署；设备上传后项目页显示核对结果和还没写进来的项目规则，可以派智能体去写。
@@ -1089,7 +1096,7 @@
 
 > 生成器随每次提交核对：代码位置还在不在、测试还在不在、禁止 / 要求的写法满不满足。✅ 通过 · ⚠️ 缺代码位置、测试或来源 · ❌ 位置失效或违反规则（CI 会拦下）。
 
-- 汇总：规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
+- 汇总：规则 137（✅ 137 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10
 
 | 编号 | 名称 | 代码位置 | 测试 | 检查 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1249,6 +1256,7 @@
 | `R-GEMINI-CLI-QUOTA-AND-MANAGED-KEY` | Gemini CLI 独立额度追踪与网页端 Fernet 加密托管 GEMINI_API_KEY 自动同步至守护进程 0600 文件 | 8/8 | 7/7 | 5/5 | ✅ |
 | `R-CODEX-V2-FULL-ADAPTATION` | Codex 全量适配 app-server v2 流式协议、动态指令与原生看图、压缩会话采集、项目归属绑定及原地上下文压缩 | 9/9 | 9/9 | 10/10 | ✅ |
 | `R-OFFICE-ONLINE-NO-LOCAL-LEAK` | 微软云端文档预览严格限于公开外网地址，严禁外发本机路径、本站中转地址或媒体票据 | 2/2 | 4/4 | 3/3 | ✅ |
+| `R-ALMA-COLLECT-ONCE` | Alma 的对话只入库一次，隐身对话不采集，画像和技能照常写进 Alma | 8/8 | 7/7 | 2/2 | ✅ |
 | `R-BUSINESS-CHECKED` | 业务规则挂到代码和测试上，每次提交自动核对 | 6/6 | 3/3 | 1/1 | ✅ |
 | `S-CONV-LIST` | 对话列表 | 8/8 | — | — | ✅ |
 | `S-RUN-STATE` | 运行状态与灵动岛 | 5/5 | — | — | ✅ |

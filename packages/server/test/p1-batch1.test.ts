@@ -258,7 +258,7 @@ describe.skipIf(!TEST_DB)("P1 batch 1 routes (against Postgres)", () => {
     });
     expect(inj.status).toBe(200);
     const injBody = (await inj.json()) as { targets: string[]; skills: { slug: string; version: number }[] };
-    expect(injBody.targets).toEqual(["agents", "claude"]);
+    expect(injBody.targets).toEqual(["agents", "alma", "claude"]);
     expect(injBody.skills).toMatchObject([{ slug: "deploy-flow", version: 2 }]);
 
     const rep = await app.request("/api/skills/injection/status", {

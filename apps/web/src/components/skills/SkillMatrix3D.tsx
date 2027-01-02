@@ -80,6 +80,7 @@ const TERMINAL_TARGETS = [
   { id: "workbuddy", label: "WorkBuddy", color: 0x0d9488, colorHex: "#0D9488" },
   { id: "openclaw", label: "OpenClaw", color: 0x0071a4, colorHex: "#0071A4" },
   { id: "hermes", label: "Hermes", color: 0xd70015, colorHex: "#D70015" },
+  { id: "alma", label: "Alma", color: 0x9a6700, colorHex: "#9A6700" },
 ];
 
 // 模块级 2D Canvas 纹理 LRU 缓存池（有界上限 + 淘汰自动 dispose GPU 纹理）

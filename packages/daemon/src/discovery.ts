@@ -18,6 +18,7 @@ import {
   readOpenCodeDirectories,
   readOpenCodeSessions,
 } from "./acp-sync.js";
+import { findAlmaDb, readAlmaDirectories } from "./alma-sync.js";
 import {
   canDecompressZstd,
   decompressCodexZstd,
@@ -843,6 +844,22 @@ export async function discoverKiroCli(env = defaultEnv()): Promise<DiscoveredToo
   return { id: "kiro", name: "Kiro", root: dirname(dbPath), projects };
 }
 
+export async function discoverAlma(env = defaultEnv()): Promise<DiscoveredTool | null> {
+  const dbPath = findAlmaDb(env.home, env.platform);
+  if (!dbPath) return null;
+  const projects: DiscoveredProject[] = [];
+  const seen = new Set<string>();
+  for (const dir of readAlmaDirectories(dbPath) ?? []) {
+    const clean = cleanPath(dir, env.platform);
+    const name = basename(clean);
+    if (clean && isVolumeMounted(clean, env.platform) && !seen.has(clean) && !isInvalidProjectName(name)) {
+      seen.add(clean);
+      projects.push({ name, path: clean });
+    }
+  }
+  return { id: "alma", name: "Alma", root: dirname(dbPath), projects };
+}
+
 export async function discoverVsCode(env = defaultEnv()): Promise<DiscoveredTool | null> {
   const settings = appSettingsDir(env, "Code");
   const storage = settings ? join(settings, "User", "globalStorage") : undefined;
@@ -975,6 +992,7 @@ export async function discoverAll(env = defaultEnv()): Promise<Record<string, Di
     () => discoverCopilotCli(env),
     () => discoverOpenCode(env),
     () => discoverKiroCli(env),
+    () => discoverAlma(env),
     () => discoverWindsurf(env),
     () => discoverVsCode(env),
     () => discoverCline(env),

@@ -6,8 +6,11 @@ import { basename, dirname, join } from "node:path";
 import { homeDir } from "./config.js";
 import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 
+/** Tools whose sessions live in a SQLite store and go up as normalized JSONL (watcher/sync-files.ts). */
+export type SqliteSessionToolId = "opencode" | "kiro" | "codex" | "alma";
+
 export interface ExtractedAcpSession {
-  toolId: "opencode" | "kiro";
+  toolId: "opencode" | "kiro" | "alma";
   sessionId: string;
   relativePath: string;
   content: string;
@@ -17,7 +20,7 @@ export interface ExtractedAcpSession {
   project?: string;
 }
 
-interface SqliteDbLike {
+export interface SqliteDbLike {
   prepare: (sql: string) => {
     all: (...args: unknown[]) => Record<string, unknown>[];
     get: (...args: unknown[]) => Record<string, unknown> | undefined;
@@ -25,7 +28,7 @@ interface SqliteDbLike {
   close: () => void;
 }
 
-function openReadOnlySqlite(dbPath: string): SqliteDbLike | null {
+export function openReadOnlySqlite(dbPath: string): SqliteDbLike | null {
   if (!existsSync(dbPath)) return null;
   try {
     const sqlite = (
@@ -43,7 +46,7 @@ function openReadOnlySqlite(dbPath: string): SqliteDbLike | null {
   }
 }
 
-function tableSet(db: SqliteDbLike): Set<string> {
+export function tableSet(db: SqliteDbLike): Set<string> {
   try {
     const rows = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all();
     return new Set(rows.map((r) => String(r.name ?? "")));
@@ -53,7 +56,7 @@ function tableSet(db: SqliteDbLike): Set<string> {
   }
 }
 
-function columnSet(db: SqliteDbLike, table: string): Set<string> {
+export function columnSet(db: SqliteDbLike, table: string): Set<string> {
   if (!/^[a-zA-Z0-9_]+$/.test(table)) return new Set();
   try {
     const rows = db.prepare(`PRAGMA table_info(${table})`).all();
@@ -64,7 +67,7 @@ function columnSet(db: SqliteDbLike, table: string): Set<string> {
   }
 }
 
-function toIsoTimestamp(raw: unknown): string {
+export function toIsoTimestamp(raw: unknown): string {
   if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
     const ms = raw > 1e11 ? raw : raw * 1000;
     return new Date(ms).toISOString();
@@ -78,7 +81,7 @@ function toIsoTimestamp(raw: unknown): string {
   return "";
 }
 
-function toEpochMs(raw: unknown): number {
+export function toEpochMs(raw: unknown): number {
   if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
     return raw > 1e11 ? raw : raw * 1000;
   }
@@ -91,7 +94,7 @@ function toEpochMs(raw: unknown): number {
   return 0;
 }
 
-function parseJsonSafe(raw: unknown): Record<string, unknown> | null {
+export function parseJsonSafe(raw: unknown): Record<string, unknown> | null {
   if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw as Record<string, unknown>;
   if (typeof raw !== "string" || !raw.trim()) return null;
   try {
@@ -103,7 +106,7 @@ function parseJsonSafe(raw: unknown): Record<string, unknown> | null {
   }
 }
 
-function firstLineTitle(text: string): string | undefined {
+export function firstLineTitle(text: string): string | undefined {
   const cleaned = text.replace(/[\r\n\t]+/g, " ").trim();
   return cleaned ? cleaned.slice(0, 80) : undefined;
 }

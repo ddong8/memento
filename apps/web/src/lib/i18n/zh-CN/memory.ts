@@ -315,7 +315,7 @@ const memory = {
   },
   skills: {
     title: "技能",
-    subtitle: "每晚复盘你结束的会话，把做成过的多步骤流程总结成技能。发布后写进 Claude Code（~/.claude/skills）和 Codex / Gemini（~/.agents/skills），写进哪些工具跟「画像」里各设备的开关一致。",
+    subtitle: "每晚复盘你结束的会话，把做成过的多步骤流程总结成技能。发布后写进 Claude Code（~/.claude/skills）、Codex / Gemini（~/.agents/skills）和 Alma（~/.config/alma/skills），写进哪些工具跟「画像」里各设备的开关一致。",
     tooOld: "服务端版本太旧，还没有技能功能。",
     reviewNow: "立即复盘",
     reviewing: "复盘中…",

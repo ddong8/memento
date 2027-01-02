@@ -2,6 +2,7 @@ import { readdirSync, statSync } from "node:fs";
 import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
+import { findAlmaDb } from "../alma-sync.js";
 import { homeDir } from "../config.js";
 import { logDaemonDiagIfUnexpected } from "../diag-log.js";
 import { OFFSETS_SAVE_DEBOUNCE_MS } from "./constants.js";
@@ -66,6 +67,8 @@ export function nativeTitleStoreSignature(home = homeDir()): string {
     join(home, ".gemini", "antigravity-cli", "conversation_summaries.db"),
     join(home, ".gemini", "antigravity-cli", "conversation_summaries.db-wal"),
   ];
+  const almaDb = findAlmaDb(home);
+  if (almaDb) candidates.push(almaDb, `${almaDb}-wal`);
   const codexRoot = join(home, ".codex");
   try {
     const stateFiles = readdirSync(codexRoot)

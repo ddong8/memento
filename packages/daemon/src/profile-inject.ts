@@ -43,6 +43,8 @@ export function defaultProfileTargets(home = homeDir(), env: NodeJS.ProcessEnv =
     workbuddy: { toolHome: join(home, ".workbuddy"), file: join(home, ".workbuddy", "MEMORY.md") },
     openclaw: { toolHome: openclaw, file: join(openclaw, "USER.md") },
     hermes: { toolHome: join(home, ".hermes"), file: join(home, ".hermes", "SOUL.md") },
+    // Alma reads the front matter at the top of this file; the block goes after whatever is there
+    alma: { toolHome: join(home, ".config", "alma"), file: join(home, ".config", "alma", "USER.md") },
   };
 }
 

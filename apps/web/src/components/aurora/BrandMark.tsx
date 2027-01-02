@@ -27,6 +27,7 @@ export const BRAND_COLORS: Record<string, string> = {
   copilot:        "#6E40C9", // GitHub Copilot official purple
   openclaw:       "#FF4D4D", // OpenClaw official lobster red
   hermes:         "#0EA5E9",
+  alma:           "#B7791F",
   workspace:      "#0284C7",
   external_chat:  "#0EA5E9", // Neutral sky chat mark
   notes:          "#F59E0B",
@@ -228,6 +229,10 @@ const BRAND_PATHS: Record<BrandId, DrawFn> = {
     <g fill={fill}>
       <path d="M5.5 3.5h3.2v7.2l6.2-7.2h4l-6.6 7.5 7 9.5h-4l-5.3-7.3-1.3 1.4v5.9H5.5v-17z" />
     </g>
+  ),
+  alma: (fill) => (
+    /* Plain "A" monogram, not Alma's own logo */
+    <path fill={fill} fillRule="evenodd" clipRule="evenodd" d="M10.3 3.5h3.4L21 20.5h-3.6l-1.7-4.2H8.3l-1.7 4.2H3l7.3-17zm-.8 9.8h5L12 7.1l-2.5 6.2z" />
   ),
   copilot: (fill) => (
     /* GitHub Copilot visor silhouette */

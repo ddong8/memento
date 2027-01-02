@@ -24,6 +24,7 @@ export const SKILL_DIR_FOR_TARGET: Record<string, string> = {
   codex: "agents",
   antigravity: "agents",
   workbuddy: "workbuddy",
+  alma: "alma",
 };
 
 /** Python str[:n] slices by Unicode code points, not UTF-16 code units. */

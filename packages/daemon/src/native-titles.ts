@@ -1,13 +1,14 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
+import { readAlmaTitles } from "./alma-sync.js";
 import { isJunkAntigravityTitle } from "./antigravity.js";
 import { homeDir } from "./config.js";
 import { logDaemonDiagIfUnexpected } from "./diag-log.js";
 import { workbuddyCliDir } from "./workbuddy.js";
 
 export interface NativeSessionTitle {
-  tool: "codex" | "workbuddy" | "antigravity";
+  tool: "codex" | "workbuddy" | "antigravity" | "alma";
   session_id: string;
   title: string;
 }
@@ -406,7 +407,7 @@ export function readAntigravityNativeTitles(home = homeDir(), opts?: { force?: b
   return new Map(loadAntigravityNativeTitles(home, opts));
 }
 
-/** Collects all known native session titles across Codex, WorkBuddy, and Antigravity metadata stores. */
+/** Collects all known native session titles across Codex, WorkBuddy, Antigravity, and Alma metadata stores. */
 export function readAllNativeTitles(home = homeDir(), opts?: { force?: boolean }): NativeSessionTitle[] {
   const out: NativeSessionTitle[] = [];
   for (const [session_id, title] of loadCodexNativeTitles(home, opts)) {
@@ -417,6 +418,10 @@ export function readAllNativeTitles(home = homeDir(), opts?: { force?: boolean }
   }
   for (const [session_id, title] of loadAntigravityNativeTitles(home, opts)) {
     out.push({ tool: "antigravity", session_id, title });
+  }
+  for (const [session_id, raw] of readAlmaTitles(home)) {
+    const title = cleanNativeTitle(raw, session_id);
+    if (title) out.push({ tool: "alma", session_id, title });
   }
   return out;
 }

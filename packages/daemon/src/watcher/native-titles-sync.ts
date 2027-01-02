@@ -2,6 +2,7 @@ import { existsSync, type FSWatcher, type watch } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
+import { findAlmaDb } from "../alma-sync.js";
 import { logDaemonDiagIfUnexpected } from "../diag-log.js";
 import type { IngestClient } from "../ingest.js";
 import { readAllNativeTitles } from "../native-titles.js";
@@ -9,7 +10,7 @@ import { DEBOUNCE_MS } from "./constants.js";
 import { nativeTitleStoreSignature, writeWhole } from "./state-store.js";
 
 /**
- * Watches native metadata stores (Codex, WorkBuddy, Antigravity) so out-of-band Desktop renames
+ * Watches native metadata stores (Codex, WorkBuddy, Antigravity, Alma) so out-of-band Desktop renames
  * sync to Memento in real time without redundant SQLite scans during idle rescans.
  */
 export class NativeTitleSyncer {
@@ -64,6 +65,8 @@ export class NativeTitleSyncer {
         match: (n) => /^conversation_summaries\.db(?:-wal|-shm)?$/.test(n),
       },
     ];
+    const almaDb = findAlmaDb(this.home);
+    if (almaDb) specs.push({ dir: dirname(almaDb), match: (n) => /^chat_threads\.db(?:-wal)?$/.test(n) });
     for (const spec of specs) {
       if (this.dirs.has(spec.dir) || !existsSync(spec.dir)) continue;
       this.dirs.add(spec.dir);
@@ -91,7 +94,7 @@ export class NativeTitleSyncer {
     }
   }
 
-  /** Diffs Codex / WorkBuddy / Antigravity native session titles against the persisted baseline and pushes changes. */
+  /** Diffs Codex / WorkBuddy / Antigravity / Alma native session titles against the persisted baseline and pushes changes. */
   async sync(opts?: { initialPush?: boolean }): Promise<number> {
     if (this.isDisposed()) return 0;
     if (this.inFlight) {

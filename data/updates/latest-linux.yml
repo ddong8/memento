@@ -1,9 +1,9 @@
-version: 1.0.326
+version: 1.0.327
 files:
-  - url: Memento-1.0.326-linux-x86_64.AppImage
-    sha512: ZbSmt0nBasnyOrJ3ADYYV/IDYMnnv2jIhbPIDz/JJ/775kMsER1xiN5U/yWOMh9SiwG/7fkHG8AR/WUPpktbfw==
-    size: 167292071
-    blockMapSize: 175291
-path: Memento-1.0.326-linux-x86_64.AppImage
-sha512: ZbSmt0nBasnyOrJ3ADYYV/IDYMnnv2jIhbPIDz/JJ/775kMsER1xiN5U/yWOMh9SiwG/7fkHG8AR/WUPpktbfw==
-releaseDate: '2027-01-02T04:48:53.695Z'
+  - url: Memento-1.0.327-linux-x86_64.AppImage
+    sha512: tXKs+HgMDRzbhSaF7UheJApNLkMIfheTfogKryvV2d0XF+5DUsspu+inu0LKWeBkx+ySERUycX7EIdzD1h1vLQ==
+    size: 167292116
+    blockMapSize: 175336
+path: Memento-1.0.327-linux-x86_64.AppImage
+sha512: tXKs+HgMDRzbhSaF7UheJApNLkMIfheTfogKryvV2d0XF+5DUsspu+inu0LKWeBkx+ySERUycX7EIdzD1h1vLQ==
+releaseDate: '2027-01-02T05:25:18.264Z'

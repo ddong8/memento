@@ -22,6 +22,18 @@ const thinkingSwitchRejected = new Set<string>();
 const REASONING_RETRY_EXTRA_TOKENS = 8000;
 const CUT_RETRY_MAX_TOKENS = 8192;
 
+export type LocalAgentChatFallbackFn = (
+  user: { id?: string; llmSettings?: unknown },
+  messages: Record<string, unknown>[],
+  opts: { background?: boolean; timeoutSec?: number; model?: string | null },
+) => Promise<{ text: string; agent: string; model?: string; deviceName?: string } | null>;
+
+let localAgentChatFallback: LocalAgentChatFallbackFn | null = null;
+
+export function registerLocalAgentChatFallback(fn: LocalAgentChatFallbackFn | null): void {
+  localAgentChatFallback = fn;
+}
+
 export function getSystemDefaultLlmInfo(settingsOrEnv?: Partial<Settings> | Record<string, string | undefined>) {
   if (settingsOrEnv && "aiBaseUrl" in settingsOrEnv && typeof settingsOrEnv.aiBaseUrl === "string") {
     const s = settingsOrEnv as Settings;
@@ -183,7 +195,31 @@ export async function callChatCompletion(
   } = {},
 ): Promise<[Record<string, unknown>, AIProviderConfig]> {
   let providers = getAiProviders(settings, { background: opts.background, user: opts.user, customSettings: opts.customSettings });
-  if (!providers.length) throw new Error("No AI API providers configured (missing API keys)");
+  if (!providers.length) {
+    if (!opts.tools?.length && opts.user && localAgentChatFallback) {
+      const bridged = await localAgentChatFallback(opts.user, messages, {
+        background: opts.background,
+        timeoutSec: opts.timeoutSec,
+        model: opts.model,
+      }).catch(() => null);
+      if (bridged?.text) {
+        const synthProvider: AIProviderConfig = {
+          name: `local_agent:${bridged.agent}`,
+          baseUrl: "agent://local",
+          apiKey: "",
+          model: bridged.model || bridged.agent,
+          timeout: opts.timeoutSec ?? 60,
+        };
+        const synthResp: Record<string, unknown> = {
+          choices: [{ message: { role: "assistant", content: bridged.text }, finish_reason: "stop" }],
+          model: synthProvider.model,
+          provider: synthProvider.name,
+        };
+        return [synthResp, synthProvider];
+      }
+    }
+    throw new Error("No AI API providers configured (missing API keys)");
+  }
   const modelOverride = (opts.model ?? "").trim();
   if (modelOverride) {
     providers = [{ ...providers[0]!, model: modelOverride }, ...providers.slice(1)];

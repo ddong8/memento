@@ -122,6 +122,7 @@ const FILE_RESP_TYPES = new Set([
   "p2p_answer",
   "workspace_resp",
   "agent_login_resp",
+  "agent_llm_resp",
   "git_resp",
   "term_open_resp",
   "preview_resp",

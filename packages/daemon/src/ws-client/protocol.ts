@@ -41,6 +41,7 @@ export const NON_QUEUED_OFFLINE_TYPES = new Set([
   "git_resp",
   "term_open_resp",
   "agent_login_resp",
+  "agent_llm_resp",
   "agent_quotas",
   "agent_capabilities",
   "rd_reply",

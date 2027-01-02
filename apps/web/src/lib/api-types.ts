@@ -909,6 +909,46 @@ export interface LLMPreset {
   help_url: string;
 }
 
+export interface AgentBridgeConfigData {
+  enabled: boolean;
+  min_quota_percent: number;
+  preferred_agents: string[];
+  device_id?: string | null;
+}
+
+export interface AgentBridgeCandidate {
+  device_id: string;
+  device_name: string;
+  agent: string;
+  agent_label: string;
+  model: string;
+  remaining_percent: number | null;
+  usable: boolean;
+  quota_guarded: boolean;
+  reason?: string;
+}
+
+export interface AgentBridgeStatus {
+  enabled: boolean;
+  min_quota_percent: number;
+  preferred_agents: string[];
+  device_id: string | null;
+  online_devices: number;
+  active_target: AgentBridgeCandidate | null;
+  candidates: AgentBridgeCandidate[];
+}
+
+export interface AgentBridgeTestResponse {
+  ok?: boolean;
+  success: boolean;
+  latency_ms: number;
+  agent?: string;
+  model?: string;
+  device_name?: string;
+  reply?: string;
+  error?: string;
+}
+
 export interface LLMSettingsData {
   custom_enabled: boolean;
   provider: string;
@@ -920,10 +960,12 @@ export interface LLMSettingsData {
   fallback_model: string;
   temperature: number;
   max_tokens: number;
+  agent_bridge?: AgentBridgeConfigData;
 }
 
 export interface LLMProfileResponse {
   settings: LLMSettingsData;
+  agent_bridge_status?: AgentBridgeStatus;
   system_default: {
     base_url: string;
     model: string;
@@ -942,6 +984,7 @@ export interface LLMUpdateRequest {
   fallback_model?: string;
   temperature?: number;
   max_tokens?: number;
+  agent_bridge?: Partial<AgentBridgeConfigData>;
 }
 
 export interface LLMTestRequest {

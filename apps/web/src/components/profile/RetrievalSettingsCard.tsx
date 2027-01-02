@@ -137,11 +137,16 @@ export function RetrievalSettingsCard() {
 
   const currentRrPreset = rrPresets.find((p) => p.id === rrProvider);
   const currentEmbPreset = embPresets.find((p) => p.id === embProvider);
+  const isLocalAgentRerank = rrProvider === "local_agent" || rrUrl.trim().toLowerCase().startsWith("agent://");
 
   const selectRrPreset = (p: RerankPreset) => {
     setRrProvider(p.id);
     if (p.api_url) setRrUrl(p.api_url);
     if (p.default_model) setRrModel(p.default_model);
+    if (p.id === "local_agent") {
+      setRrTimeoutMs((prev) => (prev < 8000 ? 10000 : prev));
+      setRrCandidates((prev) => (prev > 20 ? 15 : prev));
+    }
     setRrTestResult(null);
   };
 
@@ -194,9 +199,10 @@ export function RetrievalSettingsCard() {
     setRrTestResult(null);
     try {
       const res = await api.testRerankConnection({
-        api_url: rrUrl.trim(),
-        api_key: rrKey.trim(),
-        model: rrModel.trim(),
+        provider: rrProvider,
+        api_url: isLocalAgentRerank ? "agent://local" : rrUrl.trim(),
+        api_key: isLocalAgentRerank ? "" : rrKey.trim(),
+        model: rrModel.trim() || (isLocalAgentRerank ? "auto" : ""),
         timeout_ms: rrTimeoutMs,
       });
       setRrTestResult({ ...res, success: Boolean(res.success ?? res.ok) });
@@ -304,7 +310,7 @@ export function RetrievalSettingsCard() {
               </span>
             </div>
             <p className="text-xs text-[var(--aurora-fg3)] mt-1 leading-relaxed">
-              对混合检索召回的候选原文段落做交叉编码精排，显著提高答案命中率。开启后会将候选原文发往所配接口（支持硅基流动、Jina、Cohere 或本地私有化服务），超时或限流时自动回退混合排序。
+              对混合检索召回的候选原文段落做语义精排，显著提高答案命中率。支持直接借用本机 Agent 额度（免 API Key），也支持硅基流动、Jina、Cohere 或本地私有化交叉编码服务，超时或限流时自动回退混合排序。
             </p>
           </div>
           <Switch checked={rrEnabled} onChange={setRrEnabled} label="开启记忆检索重排" />
@@ -337,89 +343,113 @@ export function RetrievalSettingsCard() {
 
         {/* Rerank Fields */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          <div className="min-w-0">
-            <label className="block text-xs font-medium text-[var(--aurora-fg2)] mb-1">
-              重排接口地址 (Rerank API URL)
-            </label>
-            <input
-              type="text"
-              value={rrUrl}
-              onChange={(e) => setRrUrl(e.target.value)}
-              placeholder="https://api.siliconflow.cn/v1/rerank"
-              className="w-full px-3 py-2 rounded-xl border text-xs font-mono outline-none"
+          {isLocalAgentRerank ? (
+            <div
+              data-testid="rerank-local-agent-banner"
+              className="md:col-span-2 p-3.5 rounded-xl border text-xs leading-relaxed flex items-start gap-2.5"
               style={{
-                background: "var(--aurora-bg)",
-                borderColor: "var(--aurora-border)",
-                color: "var(--aurora-fg1)",
+                background: "var(--aurora-success-soft)",
+                borderColor: "color-mix(in srgb, var(--aurora-success) 28%, transparent)",
+                color: "var(--aurora-fg2)",
               }}
-            />
-          </div>
-
-          <div className="min-w-0">
-            <label className="block text-xs font-medium text-[var(--aurora-fg2)] mb-1">
-              API Key {currentRrPreset?.no_key_required ? "（本地模型可留空）" : "（加密存储）"}
-            </label>
-            <div className="relative">
-              <input
-                type={showRrKey ? "text" : "password"}
-                value={rrKey}
-                onChange={(e) => setRrKey(e.target.value)}
-                placeholder={currentRrPreset?.no_key_required ? "本地模型无需填写" : "sk-...（留空保留已保存密钥）"}
-                className="w-full pl-3 pr-9 py-2 rounded-xl border text-xs font-mono outline-none"
-                style={{
-                  background: "var(--aurora-bg)",
-                  borderColor: "var(--aurora-border)",
-                  color: "var(--aurora-fg1)",
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => setShowRrKey((v) => !v)}
-                aria-label="切换重排密钥可见性"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--aurora-fg4)] cursor-pointer"
-              >
-                <Icon name="eye" size={14} />
-              </button>
-            </div>
-          </div>
-
-          <div className="min-w-0 md:col-span-2">
-            <label className="block text-xs font-medium text-[var(--aurora-fg2)] mb-1">
-              重排模型名称 (Model)
-            </label>
-            <input
-              type="text"
-              value={rrModel}
-              onChange={(e) => setRrModel(e.target.value)}
-              placeholder="BAAI/bge-reranker-v2-m3"
-              className="w-full px-3 py-2 rounded-xl border text-xs font-mono outline-none"
-              style={{
-                background: "var(--aurora-bg)",
-                borderColor: "var(--aurora-border)",
-                color: "var(--aurora-fg1)",
-              }}
-            />
-            {currentRrPreset && currentRrPreset.models.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 mt-2">
-                {currentRrPreset.models.map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => setRrModel(m)}
-                    className="px-2 py-0.5 rounded-lg text-[11px] font-mono cursor-pointer transition-colors"
-                    style={{
-                      background: rrModel === m ? "var(--aurora-nav-active-bg)" : "var(--aurora-chip)",
-                      color: rrModel === m ? "var(--aurora-nav-active-fg)" : "var(--aurora-fg3)",
-                      border: rrModel === m ? "1px solid var(--aurora-border-strong)" : "1px solid transparent",
-                      fontWeight: rrModel === m ? 600 : 400,
-                    }}
-                  >
-                    {m}
-                  </button>
-                ))}
+            >
+              <Icon name="sparkles" size={15} style={{ color: "var(--aurora-success)", flexShrink: 0, marginTop: 2 }} />
+              <div>
+                <div className="font-semibold text-[var(--aurora-fg1)]">
+                  免配置 API Key · 复用本机 Agent 额度精排
+                </div>
+                <div className="text-[11px] text-[var(--aurora-fg3)] mt-0.5">
+                  自动调用在线设备上的 Antigravity / Codex / Claude Code / Gemini CLI（受上方额度保护阈值约束，只读无工具、不落盘会话）。单次重排约 1.5–4 秒，超时或离线自动平滑回落本地混合排序。
+                </div>
               </div>
-            )}
-          </div>
+            </div>
+          ) : (
+            <>
+              <div className="min-w-0">
+                <label className="block text-xs font-medium text-[var(--aurora-fg2)] mb-1">
+                  重排接口地址 (Rerank API URL)
+                </label>
+                <input
+                  type="text"
+                  value={rrUrl}
+                  onChange={(e) => setRrUrl(e.target.value)}
+                  placeholder="https://api.siliconflow.cn/v1/rerank"
+                  className="w-full px-3 py-2 rounded-xl border text-xs font-mono outline-none"
+                  style={{
+                    background: "var(--aurora-bg)",
+                    borderColor: "var(--aurora-border)",
+                    color: "var(--aurora-fg1)",
+                  }}
+                />
+              </div>
+
+              <div className="min-w-0">
+                <label className="block text-xs font-medium text-[var(--aurora-fg2)] mb-1">
+                  API Key {currentRrPreset?.no_key_required ? "（本地模型可留空）" : "（加密存储）"}
+                </label>
+                <div className="relative">
+                  <input
+                    type={showRrKey ? "text" : "password"}
+                    value={rrKey}
+                    onChange={(e) => setRrKey(e.target.value)}
+                    placeholder={currentRrPreset?.no_key_required ? "本地模型无需填写" : "sk-...（留空保留已保存密钥）"}
+                    className="w-full pl-3 pr-9 py-2 rounded-xl border text-xs font-mono outline-none"
+                    style={{
+                      background: "var(--aurora-bg)",
+                      borderColor: "var(--aurora-border)",
+                      color: "var(--aurora-fg1)",
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowRrKey((v) => !v)}
+                    aria-label="切换重排密钥可见性"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--aurora-fg4)] cursor-pointer"
+                  >
+                    <Icon name="eye" size={14} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="min-w-0 md:col-span-2">
+                <label className="block text-xs font-medium text-[var(--aurora-fg2)] mb-1">
+                  重排模型名称 (Model)
+                </label>
+                <input
+                  type="text"
+                  value={rrModel}
+                  onChange={(e) => setRrModel(e.target.value)}
+                  placeholder="BAAI/bge-reranker-v2-m3"
+                  className="w-full px-3 py-2 rounded-xl border text-xs font-mono outline-none"
+                  style={{
+                    background: "var(--aurora-bg)",
+                    borderColor: "var(--aurora-border)",
+                    color: "var(--aurora-fg1)",
+                  }}
+                />
+                {currentRrPreset && currentRrPreset.models.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 mt-2">
+                    {currentRrPreset.models.map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setRrModel(m)}
+                        className="px-2 py-0.5 rounded-lg text-[11px] font-mono cursor-pointer transition-colors"
+                        style={{
+                          background: rrModel === m ? "var(--aurora-nav-active-bg)" : "var(--aurora-chip)",
+                          color: rrModel === m ? "var(--aurora-nav-active-fg)" : "var(--aurora-fg3)",
+                          border: rrModel === m ? "1px solid var(--aurora-border-strong)" : "1px solid transparent",
+                          fontWeight: rrModel === m ? 600 : 400,
+                        }}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
 
           {/* Sliders */}
           <div className="p-3 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-bg)]">
@@ -429,17 +459,17 @@ export function RetrievalSettingsCard() {
             </div>
             <input
               type="range"
-              min="500"
-              max="10000"
-              step="250"
+              min={isLocalAgentRerank ? "4000" : "500"}
+              max={isLocalAgentRerank ? "20000" : "10000"}
+              step="500"
               value={rrTimeoutMs}
               onChange={(e) => setRrTimeoutMs(parseInt(e.target.value, 10))}
               className="w-full accent-[var(--aurora-send-bg)] cursor-pointer"
             />
             <div className="flex justify-between text-[10px] text-[var(--aurora-fg4)] mt-1">
-              <span>500 ms</span>
-              <span>3000 ms (推荐)</span>
-              <span>10000 ms</span>
+              <span>{isLocalAgentRerank ? "4000 ms" : "500 ms"}</span>
+              <span>{isLocalAgentRerank ? "10000 ms (推荐)" : "3000 ms (推荐)"}</span>
+              <span>{isLocalAgentRerank ? "20000 ms" : "10000 ms"}</span>
             </div>
           </div>
 
@@ -450,17 +480,17 @@ export function RetrievalSettingsCard() {
             </div>
             <input
               type="range"
-              min="10"
-              max="80"
+              min="5"
+              max={isLocalAgentRerank ? "20" : "80"}
               step="5"
-              value={rrCandidates}
+              value={isLocalAgentRerank ? Math.min(20, rrCandidates) : rrCandidates}
               onChange={(e) => setRrCandidates(parseInt(e.target.value, 10))}
               className="w-full accent-[var(--aurora-send-bg)] cursor-pointer"
             />
             <div className="flex justify-between text-[10px] text-[var(--aurora-fg4)] mt-1">
-              <span>10 段 (最快)</span>
-              <span>40 段 (推荐)</span>
-              <span>80 段</span>
+              <span>5 段 (最快)</span>
+              <span>{isLocalAgentRerank ? "15 段 (推荐)" : "40 段 (推荐)"}</span>
+              <span>{isLocalAgentRerank ? "20 段" : "80 段"}</span>
             </div>
           </div>
         </div>

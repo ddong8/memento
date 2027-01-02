@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import WebSocket from "ws";
 
+import { handleAgentLlmRequest } from "./agent-llm-bridge.js";
 import { AgentLogins } from "./agent-login.js";
 import { probeCapabilities } from "./capabilities.js";
 import { serverOrigin, type CollectorConfig } from "./config.js";
@@ -648,6 +649,9 @@ export class WsTaskClient {
           break;
         case "session_rename":
           void handleSessionRename(this.handlerCtx, data);
+          break;
+        case "agent_llm_req":
+          void handleAgentLlmRequest(this.handlerCtx, data);
           break;
         case "agent_login_req":
           void handleAgentLogin(this.handlerCtx, this.logins, data);

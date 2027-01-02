@@ -26,6 +26,7 @@ import { directAgentStream, runResponse, SSE_HEADERS } from "../services/ask-str
 import { createSseRunStream } from "../services/ask-stream/persistence";
 import { getAiProviders, streamChatCompletion } from "../services/ai-provider";
 import { getCachedDeviceCapabilities, getCachedDeviceQuotas } from "../services/device-reports";
+import { inspectUserBridgeStatus } from "../services/local-agent-bridge";
 import { buildHandoffEvidenceBlock } from "../services/handoff-evidence";
 import {
   cleanGuardrailOutput,
@@ -778,8 +779,112 @@ askRoutes.post("/", async (c) => {
   }
 
   // Pre-check that either system AI or the user's own enabled model is configured before starting a run.
+  // When no HTTP API key is configured, automatically route `/ask` to the user's online device local agent
+  // (Antigravity / Claude Code / Codex / WorkBuddy / Gemini CLI) with quota protection.
   if (!getAiProviders(deps.settings, { user }).length) {
-    throw new HttpError(503, "AI provider not configured");
+    const bridge = await inspectUserBridgeStatus(deps, user, {
+      includeInteractiveAgents: true,
+      lightweightModel: false,
+    }).catch(() => null);
+    const target = bridge?.enabled ? bridge.active_target : null;
+    if (target) {
+      const bridgeMode = target.agent;
+      const bridgeDevice = target.device_id;
+      const bridgeModel =
+        (typeof body.model === "string" && body.model.trim() ? body.model.trim() : null) ||
+        target.model ||
+        null;
+      const bridgeCwd = typeof body.cwd === "string" && body.cwd.trim() ? body.cwd.trim() : null;
+      const bridgeSid = typeof body.session_id === "string" && body.session_id.trim() ? body.session_id.trim() : null;
+      const bridgeEffort = typeof body.effort === "string" && body.effort.trim() ? body.effort.trim() : null;
+      const userCreatedAt = new Date().toISOString();
+      const timeoutSeconds =
+        typeof body.timeout_seconds === "number" && Number.isFinite(body.timeout_seconds)
+          ? body.timeout_seconds
+          : undefined;
+
+      const factory: RunStreamFactory = async function* (runDeps, runUser, signal) {
+        yield `data: ${JSON.stringify({
+          type: "conversation_id",
+          id: convId,
+          title: convTitle,
+          execution_mode: bridgeMode,
+          user_created_at: userCreatedAt,
+        })}\n\n`;
+        yield `data: ${JSON.stringify({
+          type: "status",
+          stage: "local_agent_bridge",
+          message: `未配置大模型 API Key，已自动使用设备「${target.device_name}」的 ${target.agent_label} 额度回答`,
+        })}\n\n`;
+        for await (const frame of directAgentStream(
+          runDeps,
+          runUser,
+          {
+            convId,
+            convTitle,
+            question,
+            device: bridgeDevice,
+            executionMode: bridgeMode,
+            action: "agent",
+            cwd: bridgeCwd,
+            sessionId: bridgeSid,
+            permissionMode,
+            model: bridgeModel,
+            effort: bridgeEffort,
+            projectId,
+            fork: null,
+            compactMode: null,
+            sourceDeviceId: null,
+            worktree: false,
+            worktreePath: null,
+            worktreeBranch: null,
+            portableContext: "",
+            switchedFromMode: null,
+            timeoutSeconds,
+            images,
+            attachments,
+            liveRules,
+            checkpoint: { user_created_at: userCreatedAt },
+          },
+          signal,
+        )) {
+          yield frame;
+        }
+        await bustConvList(runDeps, runUser.id);
+      };
+
+      return runResponse(deps, convId, user, question, requestId, factory, {
+        executionMode: bridgeMode,
+        model: bridgeModel,
+        deviceName: target.device_name,
+        title: convTitle,
+        images,
+        attachments,
+        resume: {
+          kind: "direct_agent",
+          kwargs: {
+            conv_id: convId,
+            conv_title: convTitle,
+            question,
+            device: bridgeDevice,
+            execution_mode: bridgeMode,
+            cwd: bridgeCwd,
+            session_id: bridgeSid,
+            permission_mode: permissionMode,
+            model: bridgeModel,
+            effort: bridgeEffort,
+            project_id: projectId,
+            ...(timeoutSeconds !== undefined ? { timeout_seconds: timeoutSeconds } : {}),
+          },
+        },
+        signal: c.req.raw.signal,
+      });
+    }
+
+    throw new HttpError(
+      503,
+      "AI provider not configured（未配置大模型 API Key，且当前无在线设备可用 Agent；请保持一台已登录 Antigravity / Claude Code / Codex / WorkBuddy 的设备在线，或在设置中填写 API Key）",
+    );
   }
 
   // Mode 2: Multi-tool AI Orchestrator (default "ai" or "agent")

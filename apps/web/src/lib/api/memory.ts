@@ -1,4 +1,6 @@
 import type {
+  AgentBridgeConfigData,
+  AgentBridgeTestResponse,
   AgentMissionItem,
   AgentRunSettings,
   AvatarGenerateResult,
@@ -243,13 +245,18 @@ export const memoryApi = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  testAgentBridge: (body?: { agent_bridge?: Partial<AgentBridgeConfigData> }) =>
+    apiFetch<AgentBridgeTestResponse>("/api/profile/llm/test-agent-bridge", {
+      method: "POST",
+      body: JSON.stringify(body ?? {}),
+    }),
   getRetrievalSettings: () => fresh<RetrievalSettingsResponse>("/api/profile/llm/retrieval"),
   updateRetrievalSettings: (body: RetrievalUpdateRequest) =>
     apiFetch<RetrievalSettingsResponse>("/api/profile/llm/retrieval", {
       method: "PUT",
       body: JSON.stringify(body),
     }),
-  testRerankConnection: (body: { api_url: string; api_key?: string; model?: string; timeout_ms?: number }) =>
+  testRerankConnection: (body: { provider?: string; api_url: string; api_key?: string; model?: string; timeout_ms?: number }) =>
     apiFetch<RerankTestResponse>("/api/profile/llm/retrieval/test-rerank", {
       method: "POST",
       body: JSON.stringify(body),

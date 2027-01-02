@@ -15,8 +15,23 @@ import { HttpError, parseJsonObject } from "../http";
 import { getSystemDefaultLlmInfo } from "../services/ai-provider";
 import { embedPendingDocuments, embedTexts, isEmbeddingConfigured, markUserCustomEmbedding } from "../services/embedding";
 import { isExplicitlyAllowedModelHost, modelEndpointViolation } from "../services/enterprise-policy";
+import {
+  callLocalAgentBridgeChat,
+  inspectUserBridgeStatus,
+  normalizeBridgeAgentList,
+  resolveAgentBridgeConfig,
+} from "../services/local-agent-bridge";
 import { isSameOrigin, verifyPublicUrl } from "../services/public-address";
-import { isRerankConfigured, markUserCustomRerank, rerankPassages, resolveRerankApiKey, resolveRerankEndpoint } from "../services/rerank";
+import {
+  attachRerankUser,
+  isLocalAgentRerankUrl,
+  isRerankConfigured,
+  LOCAL_AGENT_RERANK_URL,
+  markUserCustomRerank,
+  rerankPassages,
+  resolveRerankApiKey,
+  resolveRerankEndpoint,
+} from "../services/rerank";
 import { isStandaloneMode, safeFetch, SsrfBlockedError, summarizeUpstreamStatus } from "../services/safe-fetch";
 import { maskSecret, revealLlmSettings, sealLlmSettings } from "../services/secret-box";
 import { wsManager } from "../services/ws-manager";
@@ -119,6 +134,15 @@ export const PRESETS = [
 ];
 
 export const RERANK_PRESETS = [
+  {
+    id: "local_agent",
+    name: "本机 Agent 智能重排（免 API Key）",
+    api_url: LOCAL_AGENT_RERANK_URL,
+    models: ["auto"],
+    default_model: "auto",
+    no_key_required: true,
+    help_url: "",
+  },
   {
     id: "siliconflow",
     name: "硅基流动 (SiliconFlow)",
@@ -250,6 +274,12 @@ llmRoutes.get("/", async (c) => {
   const rawFbKey = String(saved.fallback_api_key ?? "");
   const primary = String(saved.primary_model || saved.model || "");
   const sysDef = getSystemDefaultLlmInfo(settings);
+  const bridgeStatus = await inspectUserBridgeStatus(c.var.deps, user, { includeInteractiveAgents: true }).catch(() => ({
+    ...resolveAgentBridgeConfig(user, settings),
+    online_devices: 0,
+    active_target: null,
+    candidates: [],
+  }));
 
   const settingsData = {
     custom_enabled: Boolean(saved.custom_enabled ?? false),
@@ -267,12 +297,19 @@ llmRoutes.get("/", async (c) => {
     fallback_api_key_masked: maskKey(rawFbKey),
     has_fallback_api_key: Boolean(rawFbKey),
     fallback_model: String(saved.fallback_model ?? ""),
+    agent_bridge: {
+      enabled: bridgeStatus.enabled,
+      min_quota_percent: bridgeStatus.min_quota_percent,
+      preferred_agents: bridgeStatus.preferred_agents,
+      device_id: bridgeStatus.device_id,
+    },
   };
 
   return c.json({
     status: "ok",
     settings: settingsData,
     ...settingsData,
+    agent_bridge_status: bridgeStatus,
     system_default: sysDef,
     system_defaults: sysDef,
     presets: PRESETS,
@@ -320,6 +357,25 @@ llmRoutes.put("/", async (c) => {
   }
   if (existing.gemini_cli && typeof existing.gemini_cli === "object" && !Array.isArray(existing.gemini_cli)) {
     data.gemini_cli = existing.gemini_cli;
+  }
+  if (body.agent_bridge && typeof body.agent_bridge === "object" && !Array.isArray(body.agent_bridge)) {
+    const ab = body.agent_bridge as Record<string, unknown>;
+    const prevAb = resolveAgentBridgeConfig(user, settings);
+    const minRaw = ab.min_quota_percent === undefined ? prevAb.min_quota_percent : Number(ab.min_quota_percent);
+    const minQuota = Number.isFinite(minRaw) ? Math.max(5, Math.min(80, Math.round(minRaw))) : prevAb.min_quota_percent;
+    data.agent_bridge = {
+      enabled: ab.enabled === undefined ? prevAb.enabled : Boolean(ab.enabled),
+      min_quota_percent: minQuota,
+      preferred_agents: ab.preferred_agents === undefined ? prevAb.preferred_agents : normalizeBridgeAgentList(ab.preferred_agents),
+      device_id:
+        ab.device_id === undefined
+          ? prevAb.device_id
+          : typeof ab.device_id === "string" && ab.device_id.trim()
+            ? ab.device_id.trim()
+            : null,
+    };
+  } else if (existing.agent_bridge && typeof existing.agent_bridge === "object" && !Array.isArray(existing.agent_bridge)) {
+    data.agent_bridge = existing.agent_bridge;
   }
 
   if (!data.model && data.primary_model) data.model = data.primary_model;
@@ -421,6 +477,55 @@ llmRoutes.put("/agent", async (c) => {
   await db.update(users).set({ llmSettings: withoutNul(data) }).where(eq(users.id, user.id));
   invalidateUserCache(user.id);
   return c.json({ claude_memento_client: mementoClientFlag(data) });
+});
+
+llmRoutes.post("/test-agent-bridge", async (c) => {
+  const user = await currentUser(c);
+  const body = await parseJsonObject(c).catch(() => ({} as Record<string, unknown>));
+  const overrideCfg =
+    body.agent_bridge && typeof body.agent_bridge === "object" && !Array.isArray(body.agent_bridge)
+      ? {
+          enabled: true,
+          min_quota_percent: Number.isFinite(Number((body.agent_bridge as Record<string, unknown>).min_quota_percent))
+            ? Math.max(5, Math.min(80, Math.round(Number((body.agent_bridge as Record<string, unknown>).min_quota_percent))))
+            : undefined,
+          preferred_agents: Array.isArray((body.agent_bridge as Record<string, unknown>).preferred_agents)
+            ? normalizeBridgeAgentList((body.agent_bridge as Record<string, unknown>).preferred_agents)
+            : undefined,
+        }
+      : { enabled: true };
+
+  const start = performance.now();
+  const res = await callLocalAgentBridgeChat(
+    c.var.deps,
+    user,
+    [{ role: "user", content: "请只回复四个汉字：本机连通，不要输出任何多余内容。" }],
+    {
+      background: true,
+      timeoutSec: 30,
+      overrideConfig: overrideCfg,
+    },
+  );
+  const latencyMs = Math.floor(performance.now() - start);
+  if (!res) {
+    const status = await inspectUserBridgeStatus(c.var.deps, user).catch(() => null);
+    const reason =
+      !status || status.online_devices === 0
+        ? "当前没有在线设备，请先打开一台安装了 Memento 桌面端的电脑"
+        : !status.candidates.length
+          ? "在线设备上暂未检测到已登录的 Antigravity / Codex / Claude Code / Gemini CLI"
+          : "可用 Agent 额度低于保护阈值或执行超时，请检查设备额度状态";
+    return c.json({ ok: false, success: false, latency_ms: latencyMs, error: reason });
+  }
+  return c.json({
+    ok: true,
+    success: true,
+    latency_ms: res.latencyMs || latencyMs,
+    agent: res.agent,
+    model: res.model,
+    device_name: res.deviceName,
+    reply: res.text.slice(0, 120),
+  });
 });
 
 llmRoutes.post("/test", async (c) => {
@@ -592,28 +697,32 @@ llmRoutes.put("/retrieval", async (c) => {
       throw new HttpError(422, [{ type: "greater_than_equal", loc: ["body", "rerank", "candidates"], msg: "candidates must be 5..100", input: inp.candidates }]);
     }
     const enabled = Boolean(inp.enabled ?? false);
-    const apiUrl = String(inp.api_url ?? "").trim().replace(/\/+$/, "");
-    let apiKey = String(inp.api_key ?? "").trim();
-    if ((apiKey && apiKey.includes("****")) || (!apiKey && !enabled)) {
+    const provider = String(inp.provider || "custom").trim();
+    const isLocalAgentRr = provider === "local_agent" || isLocalAgentRerankUrl(String(inp.api_url ?? ""));
+    const apiUrl = isLocalAgentRr ? LOCAL_AGENT_RERANK_URL : String(inp.api_url ?? "").trim().replace(/\/+$/, "");
+    let apiKey = isLocalAgentRr ? "" : String(inp.api_key ?? "").trim();
+    if (!isLocalAgentRr && ((apiKey && apiKey.includes("****")) || (!apiKey && !enabled))) {
       apiKey = String(prevRr.api_key ?? "");
     }
-    const policyErr = modelEndpointViolation({ rerank_api_url: apiUrl }, settings);
-    if (policyErr) throw new HttpError(403, policyErr);
-    const standaloneMode = isStandaloneMode(settings);
-    const rerankEndpoint = apiUrl ? resolveRerankEndpoint(apiUrl) : "";
-    if (enabled && rerankEndpoint && !standaloneMode && !isExplicitlyAllowedModelHost(rerankEndpoint, settings)) {
-      const checked = await verifyPublicUrl(rerankEndpoint);
-      if (!checked.ok) {
-        throw new HttpError(403, `重排接口地址被安全策略拦截: ${checked.reason}（如需允许内网地址，请在 MEMENTO_ALLOWED_MODEL_HOSTS 中显式配置白名单）`);
+    if (!isLocalAgentRr) {
+      const policyErr = modelEndpointViolation({ rerank_api_url: apiUrl }, settings);
+      if (policyErr) throw new HttpError(403, policyErr);
+      const standaloneMode = isStandaloneMode(settings);
+      const rerankEndpoint = apiUrl ? resolveRerankEndpoint(apiUrl) : "";
+      if (enabled && rerankEndpoint && !standaloneMode && !isExplicitlyAllowedModelHost(rerankEndpoint, settings)) {
+        const checked = await verifyPublicUrl(rerankEndpoint);
+        if (!checked.ok) {
+          throw new HttpError(403, `重排接口地址被安全策略拦截: ${checked.reason}（如需允许内网地址，请在 MEMENTO_ALLOWED_MODEL_HOSTS 中显式配置白名单）`);
+        }
       }
     }
 
     nextData.rerank = {
       enabled,
-      provider: String(inp.provider || "custom").trim(),
+      provider: isLocalAgentRr ? "local_agent" : provider,
       api_url: apiUrl,
       api_key: apiKey,
-      model: String(inp.model ?? "").trim() || "BAAI/bge-reranker-v2-m3",
+      model: String(inp.model ?? "").trim() || (isLocalAgentRr ? "auto" : "BAAI/bge-reranker-v2-m3"),
       timeout_ms: timeoutMs,
       candidates,
     };
@@ -693,41 +802,48 @@ llmRoutes.post("/retrieval/test-rerank", async (c) => {
   const prevRr = objRec(saved.rerank);
 
   const rawUrl = String(body.api_url ?? "").trim().replace(/\/+$/, "") || String(prevRr.api_url ?? "").trim();
-  const model = String(body.model ?? "").trim() || String(prevRr.model ?? "").trim() || settings.rerankModel;
-  let apiKey = String(body.api_key ?? "").trim();
-  if (!apiKey || apiKey.includes("****")) apiKey = String(prevRr.api_key ?? "").trim();
+  const isLocalAgentRr = isLocalAgentRerankUrl(rawUrl) || String(body.provider ?? prevRr.provider ?? "").trim() === "local_agent";
+  const effectiveUrl = isLocalAgentRr ? LOCAL_AGENT_RERANK_URL : rawUrl;
+  const model = String(body.model ?? "").trim() || String(prevRr.model ?? "").trim() || (isLocalAgentRr ? "auto" : settings.rerankModel);
+  let apiKey = isLocalAgentRr ? "" : String(body.api_key ?? "").trim();
+  if (!isLocalAgentRr && (!apiKey || apiKey.includes("****"))) apiKey = String(prevRr.api_key ?? "").trim();
   const rawTimeout = Number(body.timeout_ms ?? prevRr.timeout_ms ?? settings.rerankTimeoutMs);
-  const timeoutMs = Number.isFinite(rawTimeout) ? Math.max(500, Math.min(30_000, Math.trunc(rawTimeout))) : 5000;
+  const timeoutMs = Number.isFinite(rawTimeout) ? Math.max(500, Math.min(30_000, Math.trunc(rawTimeout))) : (isLocalAgentRr ? 12_000 : 5000);
 
-  if (!rawUrl) {
+  if (!effectiveUrl) {
     return c.json({ ok: false, success: false, error: "请先填写重排 API 地址或选择上方服务商预设", latency_ms: 0 });
   }
-  const policyErr = modelEndpointViolation({ rerank_api_url: rawUrl }, settings);
-  if (policyErr) return c.json({ ok: false, success: false, error: policyErr, latency_ms: 0 });
+  const endpoint = resolveRerankEndpoint(effectiveUrl);
+  if (!isLocalAgentRr) {
+    const policyErr = modelEndpointViolation({ rerank_api_url: effectiveUrl }, settings);
+    if (policyErr) return c.json({ ok: false, success: false, error: policyErr, latency_ms: 0 });
 
-  const endpoint = resolveRerankEndpoint(rawUrl);
-  const standaloneMode = isStandaloneMode(settings);
-  if (!standaloneMode && !isExplicitlyAllowedModelHost(endpoint, settings)) {
-    const checked = await verifyPublicUrl(endpoint);
-    if (!checked.ok) {
-      return c.json({
-        ok: false,
-        success: false,
-        error: `目标端点被安全策略拦截: ${checked.reason}（如需允许内网地址，请在 MEMENTO_ALLOWED_MODEL_HOSTS 中显式配置白名单）`,
-        latency_ms: 0,
-      });
+    const standaloneMode = isStandaloneMode(settings);
+    if (!standaloneMode && !isExplicitlyAllowedModelHost(endpoint, settings)) {
+      const checked = await verifyPublicUrl(endpoint);
+      if (!checked.ok) {
+        return c.json({
+          ok: false,
+          success: false,
+          error: `目标端点被安全策略拦截: ${checked.reason}（如需允许内网地址，请在 MEMENTO_ALLOWED_MODEL_HOSTS 中显式配置白名单）`,
+          latency_ms: 0,
+        });
+      }
     }
   }
 
-  const testSettings = markUserCustomRerank({
-    ...settings,
-    rerankEnabled: true,
-    rerankApiUrl: rawUrl,
-    rerankApiKey: apiKey,
-    rerankModel: model,
-    rerankTimeoutMs: Math.max(timeoutMs, 5000),
-    rerankCandidates: 10,
-  });
+  const testSettings = attachRerankUser(
+    markUserCustomRerank({
+      ...settings,
+      rerankEnabled: true,
+      rerankApiUrl: effectiveUrl,
+      rerankApiKey: apiKey,
+      rerankModel: model,
+      rerankTimeoutMs: Math.max(timeoutMs, isLocalAgentRr ? 12_000 : 5000),
+      rerankCandidates: 10,
+    }),
+    user,
+  );
   const resolvedKey = resolveRerankApiKey(testSettings);
   const sampleItems = [
     { id: "noise", text: "今天下午三点在楼下咖啡厅喝了杯美式咖啡，天气非常晴朗。" },
@@ -735,9 +851,12 @@ llmRoutes.post("/retrieval/test-rerank", async (c) => {
   ];
 
   const start = performance.now();
-  const res = await rerankPassages(markUserCustomRerank({ ...testSettings, rerankApiKey: resolvedKey }), "如何触发 Fleet 强制重新同步", sampleItems, {
-    respectCooldown: false,
-  });
+  const res = await rerankPassages(
+    attachRerankUser(markUserCustomRerank({ ...testSettings, rerankApiKey: resolvedKey }), user),
+    "如何触发 Fleet 强制重新同步",
+    sampleItems,
+    { respectCooldown: false },
+  );
   const latencyMs = Math.floor(performance.now() - start);
   if (!res.used) {
     return c.json({

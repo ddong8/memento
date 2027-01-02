@@ -1,7 +1,7 @@
 # Code Blueprint: memento
 
 > [!NOTE]
-> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `437c1520` · Updated: `2027-01-02`
+> **Living Blueprint Auto-Generated** · Branch: `main` · Commit: `3d7cad63` · Updated: `2027-01-02`
 > An architectural map of the codebase for AI coding agents (Claude Code, Codex, Antigravity, Cursor, ...).
 > Read section 0 first; open other sections by the line ranges it lists instead of reading the whole file.
 
@@ -13,10 +13,10 @@
 - 类型 (Type): Monorepo (Workspaces)
 - 技术栈 (Stack): TypeScript/JavaScript, Python, Shell / Bash · React, Electron, Next.js, TailwindCSS, Model Context Protocol (MCP), Hono, Drizzle ORM, Docker
 - 基础设施 (Infra): PostgreSQL, pgvector (Vector DB), Redis, MinIO / S3 Object Storage
-- 规模 (Scale): 9 个子系统 · 51 组 API 路由 / 444 个接口 · 40 个前端页面 · 49 个数据模型 · 100 个服务模块 · 514 个测试文件
+- 规模 (Scale): 9 个子系统 · 51 组 API 路由 / 445 个接口 · 40 个前端页面 · 49 个数据模型 · 100 个服务模块 · 514 个测试文件
 - 子系统 (Subsystems): `apps/desktop`, `apps/mobile`, `apps/web`, `packages/core`, `packages/daemon`, `packages/mcp`, `packages/server`, `embedding`, `deploy`
 - 自测命令 (Verify): `npm run typecheck -w @memento/server && npm run lint -w @memento/server && npm test -w @memento/server` ; `npm run typecheck -w web && npm run lint -w web && npm test -w web` ; `npm run typecheck -w @memento/daemon && npm run lint -w @memento/daemon && npm test -w @memento/daemon` ; `npm run typecheck -w @memento/mcp && npm run lint -w @memento/mcp && npm test -w @memento/mcp`
-- 最近改动 (Latest): `f5599e04` (2027-01-02): fix(remote-desktop): Windows 采集端改用 GPU HLSL 精确 BT.709 限幅色域转换绕过驱动忽略限幅参数导致的浅灰边框发白问题 (v1.0.329)
+- 最近改动 (Latest): `4cadd9d7` (2027-01-02): feat(remote-desktop): 控制台支持一键最小化与顶边可拖动防遮挡并按苹果控制中心风格全面美化功能面板 (v1.0.330)
 - 业务蓝图 (Business): `BUSINESS_BLUEPRINT.md` · 规则 136（✅ 136 · ⚠️ 0 · ❌ 0）· 流程 9 · 术语 12 · 状态 10 · 最近提交碰到 `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 | 章节 (Section) | 行号 (Lines) |
@@ -32,7 +32,7 @@
 | 8. Development & Verification Commands | L815-L832 |
 | 9. Recent Architectural Evolutions | L834-L839 |
 | 10. Key Environment Variables & Configuration | L841-L853 |
-| 11. 业务蓝图核对 (Business Blueprint Check) | L855-L862 |
+| 11. 业务蓝图核对 (Business Blueprint Check) | L855-L863 |
 
 ## 1. Project Overview & Tech Stack
 
@@ -303,8 +303,8 @@ flowchart TD
 - `PUT /api/profile/llm`
 - `GET /api/profile/llm/agent`
 - `PUT /api/profile/llm/agent`
-- `POST /api/profile/llm/test`
-- _... (8 more endpoints)_
+- `POST /api/profile/llm/test-agent-bridge`
+- _... (9 more endpoints)_
 
 #### `/` (mcp-oauth.ts)
 
@@ -591,6 +591,7 @@ flowchart TD
 | `jobs` | [`packages/server/src/services/jobs.ts`](packages/server/src/services/jobs.ts) | Manually triggered long jobs (review now, run retrieval eval) with status in Redis (server/server/services/job |
 | `learning-eval-service` | [`packages/server/src/services/learning-eval-service.ts`](packages/server/src/services/learning-eval-service.ts) | Weekly learning evaluation (server/server/services/learning_eval_service.py). |
 | `life` | [`packages/server/src/services/life.ts`](packages/server/src/services/life.ts) | Daily life rhythm, sleep tracking, screen time & AI lifestyle advice (server/server/services/life_service.py). |
+| `local-agent-bridge` | [`packages/server/src/services/local-agent-bridge.ts`](packages/server/src/services/local-agent-bridge.ts) | Quota-aware server-side bridge that borrows an online device's installed local AI agent |
 | `mcp-oauth` | [`packages/server/src/services/mcp-oauth.ts`](packages/server/src/services/mcp-oauth.ts) | OAuth 2.1 (PKCE S256) + RFC 7591 stateless Dynamic Client Registration + domain-separated |
 | `media-ref-lookup` | [`packages/server/src/services/media-ref-lookup.ts`](packages/server/src/services/media-ref-lookup.ts) | Shared media object ownership & reference lookup (`storage_object_refs` PK fast-path + |
 | `memory-compaction` | [`packages/server/src/services/memory-compaction.ts`](packages/server/src/services/memory-compaction.ts) | Memory compaction: compress old observations (>7 days) into summaries & prune weak relations |
@@ -634,7 +635,6 @@ flowchart TD
 | `scheduler` | [`packages/server/src/services/scheduler.ts`](packages/server/src/services/scheduler.ts) | Scheduled job registry & multi-replica cron runner (Asia/Shanghai timezone + cluster mutex leasing). |
 | `secret-box` | [`packages/server/src/services/secret-box.ts`](packages/server/src/services/secret-box.ts) | Encrypt secrets users hand us before they go into the database (server/server/services/secret_box.py). |
 | `session-compactor` | [`packages/server/src/services/session-compactor.ts`](packages/server/src/services/session-compactor.ts) | Hierarchical sliding-window context compaction & session stats (server/server/services/session_compactor.py). |
-| `session-timeline` | [`packages/server/src/services/session-timeline.ts`](packages/server/src/services/session-timeline.ts) | Merge CLI/IDE transcripts (ConversationMessage) into AskConversation.turns |
 
 ## 6. MCP Tools, RPC Contracts & Real-Time WebSocket Protocols
 
@@ -788,9 +788,9 @@ flowchart TD
 
 | Suite | Directory | Files | Sample Tests |
 | :--- | :--- | :--- | :--- |
-| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 178 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
-| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 142 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
-| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 118 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-login.test.ts`, `agent-stream.test.ts` |
+| apps/web/test (vitest / jest) | [`apps/web/test`](apps/web/test) | 179 | `active-runs-chip.test.tsx`, `admin-elevation-and-error-guard.test.tsx`, `admin-metrics.test.tsx`, `admin-system-settings.test.tsx`, `agent-modes.test.ts` |
+| packages/server/test (vitest / jest) | [`packages/server/test`](packages/server/test) | 140 | `acp-and-codex-sync.test.ts`, `adversarial-and-protocol-db.test.ts`, `agent-login-routes.test.ts`, `agy-model-list.test.ts`, `ai-provider-calls.test.ts` |
+| packages/daemon/test (vitest / jest) | [`packages/daemon/test`](packages/daemon/test) | 119 | `acp-bidirectional-sync.test.ts`, `acp-runner.test.ts`, `agent-args.test.ts`, `agent-llm-bridge.test.ts`, `agent-login.test.ts` |
 | apps/desktop/test (vitest / jest) | [`apps/desktop/test`](apps/desktop/test) | 31 | `app-usage.test.ts`, `daemon-host.test.ts`, `embedded-e2e.test.ts`, `embedded-server-modular-20261228.test.ts`, `embedded-server.test.ts` |
 | apps/mobile/test (vitest / jest) | [`apps/mobile/test`](apps/mobile/test) | 17 | `capstone-infra-release-20261225.test.ts`, `deeplink.test.ts`, `file-share.test.ts`, `glass-surface.test.ts`, `injected-helpers.test.ts` |
 | apps/web/e2e (vitest / jest) | [`apps/web/e2e`](apps/web/e2e) | 9 | `ask-streaming-virtualization.spec.ts`, `auth-lifecycle.spec.ts`, `embedded-lifecycle.spec.ts`, `memory-and-quota.spec.ts`, `mobile-viewport-overflow.spec.ts` |
@@ -802,13 +802,13 @@ flowchart TD
 ### Architectural Hotspots (Top Modified Files in Recent 40 Commits)
 
 - [`apps/web/src/components/devices/RemoteDesktopViewer.tsx`](apps/web/src/components/devices/RemoteDesktopViewer.tsx) (29 commits)
-- [`apps/desktop/src/remote-desktop/host-manager.ts`](apps/desktop/src/remote-desktop/host-manager.ts) (24 commits)
-- [`apps/web/src/lib/remote-desktop/client.ts`](apps/web/src/lib/remote-desktop/client.ts) (21 commits)
+- [`apps/desktop/src/remote-desktop/host-manager.ts`](apps/desktop/src/remote-desktop/host-manager.ts) (23 commits)
 - [`apps/desktop/native/capture/windows/main.cpp`](apps/desktop/native/capture/windows/main.cpp) (20 commits)
-- [`apps/desktop/static/remote-host.html`](apps/desktop/static/remote-host.html) (18 commits)
-- [`apps/desktop/test/remote-desktop-host.test.ts`](apps/desktop/test/remote-desktop-host.test.ts) (16 commits)
+- [`apps/web/src/lib/remote-desktop/client.ts`](apps/web/src/lib/remote-desktop/client.ts) (20 commits)
+- [`apps/desktop/static/remote-host.html`](apps/desktop/static/remote-host.html) (17 commits)
+- [`apps/web/test/remote-desktop-viewer.test.tsx`](apps/web/test/remote-desktop-viewer.test.tsx) (17 commits)
 - [`apps/web/src/lib/remote-desktop/webcodecs-player.ts`](apps/web/src/lib/remote-desktop/webcodecs-player.ts) (16 commits)
-- [`apps/web/test/remote-desktop-viewer.test.tsx`](apps/web/test/remote-desktop-viewer.test.tsx) (16 commits)
+- [`apps/desktop/test/remote-desktop-host.test.ts`](apps/desktop/test/remote-desktop-host.test.ts) (15 commits)
 - [`apps/web/test/webcodecs-player.test.ts`](apps/web/test/webcodecs-player.test.ts) (12 commits)
 - [`packages/core/src/remote-desktop.ts`](packages/core/src/remote-desktop.ts) (12 commits)
 
@@ -833,10 +833,10 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ## 9. Recent Architectural Evolutions
 
+- `4cadd9d7` (2027-01-02): feat(remote-desktop): 控制台支持一键最小化与顶边可拖动防遮挡并按苹果控制中心风格全面美化功能面板 (v1.0.330)
 - `f5599e04` (2027-01-02): fix(remote-desktop): Windows 采集端改用 GPU HLSL 精确 BT.709 限幅色域转换绕过驱动忽略限幅参数导致的浅灰边框发白问题 (v1.0.329)
 - `dd9bc73c` (2027-01-02): fix(remote-desktop): 修复 Windows 远控色彩范围全幅输出未标记导致浅灰边框过曝变白问题并统一 BT.709 限幅色彩空间 (v1.0.328)
 - `7853e7ee` (2027-01-02): perf(remote-desktop): 消除剪贴板截图轮询900ms主线程PNG压缩冻结、禁用Windows窗口遮挡节流并补全端到端间隔遥测 (v1.0.327)
-- `30531614` (2027-01-02): perf(remote-desktop): 升级6帧平滑队列、VSync预热保活、消除视频层毛玻璃GPU回读并补全rAF与突发帧遥测 (v1.0.326)
 
 ## 10. Key Environment Variables & Configuration
 
@@ -859,6 +859,7 @@ npm --prefix apps/desktop run typecheck && npm --prefix apps/desktop test
 
 ### 最近提交碰到的业务条目（改动后复查它们还成不成立）
 
+- `4cadd9d7` feat(remote-desktop): 控制台支持一键最小化与顶边可拖动防遮挡并按苹果控制中心风格全面美化功能面板 (v1.0.330) → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 - `f5599e04` fix(remote-desktop): Windows 采集端改用 GPU HLSL 精确 BT.709 限幅色域转换绕过驱动忽略限幅参数导致的浅灰边框发白问 → `R-APP-NAME`, `R-LINT-EVERYWHERE`, `R-ALL-TYPESCRIPT`
 
 ---

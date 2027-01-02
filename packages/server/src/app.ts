@@ -62,7 +62,11 @@ import { todoRoutes } from "./routes/todos";
 import { publicRoutes, toolRoutes } from "./routes/tools";
 import { updateRoutes } from "./routes/updates";
 import { accessLogEnabled, logLine, shouldLogRequest } from "./access-log";
+import type { UserRow } from "./auth/current-user";
+import { registerLocalAgentChatFallback } from "./services/ai-provider";
+import { callLocalAgentBridgeChat, rerankWithLocalAgent } from "./services/local-agent-bridge";
 import { metrics } from "./services/metrics";
+import { registerLocalAgentRerankFallback } from "./services/rerank";
 import { logServerDiagIfUnexpected } from "./diag-log";
 
 export function skipStreamMiddleware(path: string): boolean {
@@ -250,6 +254,17 @@ function proxyToWebUpstream(req: Request, upstreamBase: string): Promise<Respons
 }
 
 export function createApp(deps: Deps) {
+  registerLocalAgentChatFallback(async (user, messages, opts) => {
+    if (!user?.id) return null;
+    const res = await callLocalAgentBridgeChat(deps, user as UserRow, messages, opts);
+    if (!res) return null;
+    return { text: res.text, agent: res.agent, model: res.model, deviceName: res.deviceName };
+  });
+  registerLocalAgentRerankFallback(async (user, query, items, opts) => {
+    if (!user?.id) return { items, scores: new Map(), used: false, degraded: true };
+    return rerankWithLocalAgent(deps, user as UserRow, query, items, opts);
+  });
+
   const app = new Hono<AppEnv>();
   const webUpstream = deps.settings.webUpstream;
   let originRe: RegExp;

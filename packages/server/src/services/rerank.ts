@@ -11,6 +11,42 @@ const userCustomRerankSettings = new WeakSet<object>();
 // Enumerable Symbol survives shallow object spread (`{ ...settings }`) and `Object.assign`,
 // while remaining invisible to `Object.keys`, `for..in`, and `JSON.stringify`.
 const USER_CUSTOM_RERANK_SYM = Symbol("memento.userCustomRerank");
+const RERANK_USER_SYM = Symbol("memento.rerankUser");
+
+export const LOCAL_AGENT_RERANK_URL = "agent://local";
+
+export function isLocalAgentRerankUrl(url: string | null | undefined): boolean {
+  return Boolean(url && url.trim().toLowerCase().startsWith("agent://"));
+}
+
+export type LocalAgentRerankFallbackFn = <T extends RerankItem>(
+  user: { id?: string; llmSettings?: unknown },
+  query: string,
+  items: T[],
+  opts: { maxCandidates?: number; timeoutMs?: number },
+) => Promise<RerankResult<T>>;
+
+let localAgentRerankFallback: LocalAgentRerankFallbackFn | null = null;
+
+export function registerLocalAgentRerankFallback(fn: LocalAgentRerankFallbackFn | null): void {
+  localAgentRerankFallback = fn;
+}
+
+export function attachRerankUser<T extends object>(settings: T, user?: { id?: string; llmSettings?: unknown } | null): T {
+  if (!user || !Object.isExtensible(settings)) return settings;
+  Object.defineProperty(settings, RERANK_USER_SYM, {
+    value: user,
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+  return settings;
+}
+
+export function getAttachedRerankUser(settings: object): { id?: string; llmSettings?: unknown } | null {
+  const u = (settings as Record<symbol, unknown>)[RERANK_USER_SYM];
+  return u && typeof u === "object" ? (u as { id?: string; llmSettings?: unknown }) : null;
+}
 
 export function markUserCustomRerank<T extends object>(settings: T): T {
   userCustomRerankSettings.add(settings);
@@ -33,7 +69,9 @@ export function isUserCustomRerank(settings: object): boolean {
 export function withRerankTimeout<T extends Pick<Settings, "rerankTimeoutMs">>(settings: T, timeoutMs: number): T {
   const clamped = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.max(1, Math.trunc(timeoutMs)) : settings.rerankTimeoutMs;
   const copy = { ...settings, rerankTimeoutMs: clamped };
-  return isUserCustomRerank(settings) ? markUserCustomRerank(copy) : copy;
+  const withFlag = isUserCustomRerank(settings) ? markUserCustomRerank(copy) : copy;
+  const attachedUser = getAttachedRerankUser(settings);
+  return attachedUser ? attachRerankUser(withFlag, attachedUser) : withFlag;
 }
 
 export const RERANK_MAX_DOC_CHARS = 2400;
@@ -106,7 +144,7 @@ function isAbortOrTimeoutError(err: unknown): boolean {
  */
 export function resolveUserRerankSettings(
   settings: Settings,
-  user?: { llmSettings?: unknown } | null,
+  user?: { id?: string; llmSettings?: unknown } | null,
 ): Settings {
   const raw = user?.llmSettings;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return settings;
@@ -115,21 +153,25 @@ export function resolveUserRerankSettings(
   if (!rr || typeof rr !== "object" || Array.isArray(rr)) return settings;
   const rec = rr as Record<string, unknown>;
   if (rec.enabled !== true) return settings;
-  const apiUrl = String(rec.api_url ?? "").trim().replace(/\/+$/, "");
+  const provider = String(rec.provider ?? "").trim().toLowerCase();
+  const apiUrl = provider === "local_agent"
+    ? LOCAL_AGENT_RERANK_URL
+    : String(rec.api_url ?? "").trim().replace(/\/+$/, "");
   if (!apiUrl) return settings;
-  if (modelEndpointViolation({ rerank_api_url: apiUrl }, settings)) return settings;
+  if (!isLocalAgentRerankUrl(apiUrl) && modelEndpointViolation({ rerank_api_url: apiUrl }, settings)) return settings;
 
   const rawTimeout = Number(rec.timeout_ms);
   const rawCandidates = Number(rec.candidates);
-  return markUserCustomRerank({
+  const resolved = markUserCustomRerank({
     ...settings,
     rerankEnabled: true,
     rerankApiUrl: apiUrl,
-    rerankApiKey: String(rec.api_key ?? "").trim(),
-    rerankModel: String(rec.model ?? "").trim() || settings.rerankModel,
+    rerankApiKey: isLocalAgentRerankUrl(apiUrl) ? "" : String(rec.api_key ?? "").trim(),
+    rerankModel: String(rec.model ?? "").trim() || (isLocalAgentRerankUrl(apiUrl) ? "auto" : settings.rerankModel),
     rerankTimeoutMs: Number.isFinite(rawTimeout) ? Math.max(500, Math.min(30_000, Math.trunc(rawTimeout))) : settings.rerankTimeoutMs,
     rerankCandidates: Number.isFinite(rawCandidates) ? Math.max(5, Math.min(100, Math.trunc(rawCandidates))) : settings.rerankCandidates,
   });
+  return attachRerankUser(resolved, user);
 }
 
 export function isRerankConfigured(settings: Pick<Settings, "rerankEnabled" | "rerankApiUrl">): boolean {
@@ -139,6 +181,7 @@ export function isRerankConfigured(settings: Pick<Settings, "rerankEnabled" | "r
 export function resolveRerankEndpoint(apiUrl: string): string {
   const clean = apiUrl.trim().replace(/\/+$/, "");
   if (!clean) return "";
+  if (isLocalAgentRerankUrl(clean)) return LOCAL_AGENT_RERANK_URL;
   return /\/rerank$/i.test(clean) ? clean : `${clean}/rerank`;
 }
 
@@ -212,6 +255,26 @@ export async function rerankPassages<T extends RerankItem>(
   const cleanQ = query.trim();
   if (!isRerankConfigured(settings) || !cleanQ || items.length <= 1) {
     return { items, scores: new Map(), used: false, degraded: false };
+  }
+
+  if (isLocalAgentRerankUrl(settings.rerankApiUrl)) {
+    const attachedUser = getAttachedRerankUser(settings);
+    if (!attachedUser || !localAgentRerankFallback) {
+      return { items, scores: new Map(), used: false, degraded: true };
+    }
+    const effectiveTimeoutMs =
+      typeof opts.timeoutMs === "number" && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0
+        ? Math.max(4_000, Math.trunc(opts.timeoutMs))
+        : Math.max(8_000, settings.rerankTimeoutMs);
+    try {
+      return await localAgentRerankFallback(attachedUser, cleanQ, items, {
+        maxCandidates: opts.maxCandidates ?? settings.rerankCandidates,
+        timeoutMs: effectiveTimeoutMs,
+      });
+    } catch (err) {
+      logServerDiagIfUnexpected("rerank.localAgentFallback", err);
+      return { items, scores: new Map(), used: false, degraded: true };
+    }
   }
 
   const endpoint = resolveRerankEndpoint(settings.rerankApiUrl);

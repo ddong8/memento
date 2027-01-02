@@ -3,6 +3,9 @@
 import { useEffect, useState } from "react";
 import {
   api,
+  type AgentBridgeConfigData,
+  type AgentBridgeStatus,
+  type AgentBridgeTestResponse,
   type LLMPreset,
   type LLMProfileResponse,
   type LLMSettingsData,
@@ -21,6 +24,20 @@ export function LLMSettingsView() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+
+  // Local Agent Zero-Key Bridge state
+  const [bridgeEnabled, setBridgeEnabled] = useState(true);
+  const [bridgeMinQuota, setBridgeMinQuota] = useState(20);
+  const [bridgePreferredAgents, setBridgePreferredAgents] = useState<string[]>([
+    "antigravity",
+    "codex",
+    "claude",
+    "gemini",
+  ]);
+  const [bridgeStatus, setBridgeStatus] = useState<AgentBridgeStatus | null>(null);
+  const [testingBridge, setTestingBridge] = useState(false);
+  const [bridgeTestResult, setBridgeTestResult] = useState<AgentBridgeTestResponse | null>(null);
+  const [showCustomApiForm, setShowCustomApiForm] = useState(false);
 
   // Settings data
   const [enabled, setEnabled] = useState(false);
@@ -58,7 +75,9 @@ export function LLMSettingsView() {
         const res = raw as Partial<LLMProfileResponse> &
           Partial<LLMSettingsData> & { model?: string; system_defaults?: LLMProfileResponse["system_default"] };
         const s: Partial<LLMSettingsData> & { model?: string } = res?.settings || res || {};
-        setEnabled(Boolean(s.custom_enabled));
+        const customOn = Boolean(s.custom_enabled);
+        setEnabled(customOn);
+        setShowCustomApiForm(customOn);
         setProvider(s.provider || "custom");
         setBaseUrl(s.base_url || "");
         setMaskedKey(s.api_key_masked || "");
@@ -68,6 +87,14 @@ export function LLMSettingsView() {
         setFallbackModel(s.fallback_model || "");
         setTemperature(s.temperature ?? 0.7);
         setMaxTokens(s.max_tokens ?? 4096);
+
+        const ab: Partial<AgentBridgeConfigData> = s.agent_bridge || res.agent_bridge_status || {};
+        setBridgeEnabled(ab.enabled !== false);
+        if (typeof ab.min_quota_percent === "number") setBridgeMinQuota(ab.min_quota_percent);
+        if (Array.isArray(ab.preferred_agents) && ab.preferred_agents.length > 0) {
+          setBridgePreferredAgents(ab.preferred_agents);
+        }
+        setBridgeStatus(res.agent_bridge_status || null);
 
         const presetList: LLMPreset[] = res.presets || [];
         setPresets(presetList);
@@ -116,6 +143,11 @@ export function LLMSettingsView() {
         fallback_model: fallbackModel,
         temperature,
         max_tokens: maxTokens,
+        agent_bridge: {
+          enabled: bridgeEnabled,
+          min_quota_percent: bridgeMinQuota,
+          preferred_agents: bridgePreferredAgents,
+        },
       })) as { settings?: LLMSettingsData } & Partial<LLMSettingsData>;
       const savedSettings = res.settings || res;
       setMaskedKey(savedSettings.api_key_masked || "");
@@ -128,6 +160,35 @@ export function LLMSettingsView() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleTestBridge = async () => {
+    if (testingBridge) return;
+    setTestingBridge(true);
+    setBridgeTestResult(null);
+    try {
+      const res = await api.testAgentBridge({
+        agent_bridge: {
+          enabled: true,
+          min_quota_percent: bridgeMinQuota,
+          preferred_agents: bridgePreferredAgents,
+        },
+      });
+      setBridgeTestResult({ ...res, success: Boolean(res.success ?? res.ok) });
+    } catch (e: unknown) {
+      setBridgeTestResult({
+        success: false,
+        latency_ms: 0,
+        error: e instanceof Error ? e.message : String(e),
+      });
+    } finally {
+      setTestingBridge(false);
+    }
+  };
+
+  const handleToggleCustomEnabled = (next: boolean) => {
+    setEnabled(next);
+    if (next) setShowCustomApiForm(true);
   };
 
   const handleTestConnection = async () => {
@@ -202,7 +263,202 @@ export function LLMSettingsView() {
 
   return (
     <div className="space-y-6">
-      {/* Top Banner & Main Toggle Card */}
+      {/* Zero-Key Local Agent Bridge Card (Primary Default Experience) */}
+      <div data-testid="llm-agent-bridge-card">
+      <Glass className="p-6 space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-start gap-4">
+            <div
+              style={{
+                width: 48,
+                height: 48,
+                borderRadius: 16,
+                background: bridgeEnabled ? "var(--aurora-success-soft)" : "var(--aurora-chip)",
+                border: bridgeEnabled
+                  ? "1px solid color-mix(in srgb, var(--aurora-success) 30%, transparent)"
+                  : "1px solid var(--aurora-border)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                color: bridgeEnabled ? "var(--aurora-success)" : "var(--aurora-fg3)",
+                flexShrink: 0,
+              }}
+            >
+              <Icon name="sparkles" size={22} />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-base font-semibold text-[var(--aurora-fg1)]">
+                  免 API Key · 本机 Agent 额度自动接管
+                </h3>
+                <span
+                  style={{
+                    fontSize: 11,
+                    padding: "2px 8px",
+                    borderRadius: 9999,
+                    fontWeight: 600,
+                    background:
+                      bridgeEnabled && bridgeStatus?.active_target
+                        ? "var(--aurora-success-soft)"
+                        : "var(--aurora-chip)",
+                    color:
+                      bridgeEnabled && bridgeStatus?.active_target
+                        ? "var(--aurora-success)"
+                        : "var(--aurora-fg4)",
+                    border:
+                      bridgeEnabled && bridgeStatus?.active_target
+                        ? "1px solid color-mix(in srgb, var(--aurora-success) 28%, transparent)"
+                        : "1px solid var(--aurora-border)",
+                  }}
+                >
+                  {!bridgeEnabled
+                    ? "已关闭"
+                    : bridgeStatus?.active_target
+                      ? `已就绪 · ${bridgeStatus.active_target.device_name} / ${bridgeStatus.active_target.agent_label}${
+                          bridgeStatus.active_target.remaining_percent !== null
+                            ? ` (${bridgeStatus.active_target.remaining_percent}%)`
+                            : ""
+                        }`
+                      : bridgeStatus && bridgeStatus.online_devices > 0
+                        ? "在线设备暂未检测到可用 Agent"
+                        : "等待设备上线"}
+                </span>
+              </div>
+              <p className="text-xs text-[var(--aurora-fg3)] mt-1.5 leading-relaxed max-w-2xl">
+                无需单独申请大模型 API Key：开启后，AI 执事对话、后台记忆提炼、知识图谱与每日复盘会自动借用在线设备上已登录的 Antigravity / Codex / Claude Code / Gemini CLI 闲置额度（只读无工具、不污染原工具会话列表）。
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 self-end md:self-center">
+            <SmoothToggle checked={bridgeEnabled} onChange={setBridgeEnabled} size="md" />
+          </div>
+        </div>
+
+        {/* Quota Guard + Detected Candidates + 1-Click Test */}
+        <div
+          className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-3 border-t"
+          style={{ borderColor: "var(--aurora-border)" }}
+        >
+          <div className="p-3.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-bg)] space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[var(--aurora-fg1)]">额度安全保护线</span>
+              <span className="text-xs font-mono font-semibold text-[var(--aurora-accent)]">
+                剩余 &lt; {bridgeMinQuota}% 自动暂停
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1.5">
+              {[10, 20, 30, 50].map((pct) => {
+                const active = bridgeMinQuota === pct;
+                return (
+                  <button
+                    key={pct}
+                    type="button"
+                    onClick={() => setBridgeMinQuota(pct)}
+                    className="py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors"
+                    style={{
+                      background: active ? "var(--aurora-nav-active-bg)" : "var(--aurora-chip)",
+                      color: active ? "var(--aurora-nav-active-fg)" : "var(--aurora-fg3)",
+                      border: active ? "1px solid var(--aurora-border-strong)" : "1px solid transparent",
+                    }}
+                  >
+                    {pct}%{pct === 20 ? " 推荐" : ""}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-[var(--aurora-fg4)] leading-relaxed">
+              优先选择轻量模型（Flash / Haiku / Mini），低于保护线自动切换下一个工具，不抢占主力编码配额。
+            </p>
+          </div>
+
+          <div className="p-3.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-bg)] flex flex-col justify-between gap-2.5">
+            <div>
+              <div className="text-xs font-semibold text-[var(--aurora-fg1)] mb-1.5">
+                在线设备已就绪 Agent
+              </div>
+              {bridgeStatus?.candidates?.length ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {bridgeStatus.candidates.slice(0, 6).map((c) => (
+                    <span
+                      key={`${c.device_id}:${c.agent}`}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium"
+                      style={{
+                        background: c.usable ? "var(--aurora-success-soft)" : "var(--aurora-chip)",
+                        color: c.usable ? "var(--aurora-success)" : "var(--aurora-fg4)",
+                        border: "1px solid var(--aurora-border)",
+                      }}
+                    >
+                      <span>{c.agent_label}</span>
+                      <span className="opacity-70">· {c.device_name}</span>
+                      {c.remaining_percent !== null && (
+                        <span className="font-mono">{c.remaining_percent}%</span>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[11px] text-[var(--aurora-fg4)]">
+                  暂未检测到在线设备的可用 Agent（请确认桌面端在线且至少登录一个 CLI 工具）。
+                </p>
+              )}
+            </div>
+            <div className="flex items-center justify-end">
+              <button
+                type="button"
+                data-testid="llm-test-agent-bridge-btn"
+                onClick={() => {
+                  void handleTestBridge();
+                }}
+                disabled={testingBridge}
+                className="px-3.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors flex items-center gap-1.5"
+                style={{
+                  background: testingBridge ? "var(--aurora-chip)" : "var(--aurora-nav-active-bg)",
+                  color: testingBridge ? "var(--aurora-fg4)" : "var(--aurora-fg1)",
+                  border: "1px solid var(--aurora-border-strong)",
+                }}
+              >
+                <Icon name="activity" size={13} />
+                <span>{testingBridge ? "正在调用本机 Agent..." : "测试本机免 Key 推理"}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {bridgeTestResult && (
+          <div
+            className="p-3 rounded-xl border text-xs leading-relaxed space-y-1"
+            style={{
+              background: bridgeTestResult.success ? "var(--aurora-success-soft)" : "var(--aurora-danger-soft)",
+              borderColor: bridgeTestResult.success
+                ? "color-mix(in srgb, var(--aurora-success) 28%, transparent)"
+                : "color-mix(in srgb, var(--aurora-danger) 28%, transparent)",
+            }}
+          >
+            <div className="flex items-center justify-between font-semibold">
+              <span className={bridgeTestResult.success ? "text-[var(--aurora-success)]" : "text-[var(--aurora-danger)]"}>
+                {bridgeTestResult.success
+                  ? `本机 Agent 推理连通成功（${bridgeTestResult.device_name || "在线设备"} · ${bridgeTestResult.agent || "auto"}）`
+                  : "本机 Agent 推理测试未通过"}
+              </span>
+              <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-[var(--aurora-chip)] text-[var(--aurora-fg2)]">
+                耗时: {bridgeTestResult.latency_ms} ms
+              </span>
+            </div>
+            {bridgeTestResult.reply && (
+              <div className="text-[11px] text-[var(--aurora-fg2)] font-mono">
+                返回内容：{bridgeTestResult.reply}
+              </div>
+            )}
+            {bridgeTestResult.error && (
+              <div className="text-[11px] text-[var(--aurora-danger)]">{bridgeTestResult.error}</div>
+            )}
+          </div>
+        )}
+      </Glass>
+      </div>
+
+      {/* Optional BYOK Banner & Collapsible Custom API Key Form */}
       <Glass className="p-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-start gap-4">
@@ -227,7 +483,7 @@ export function LLMSettingsView() {
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="text-base font-semibold text-[var(--aurora-fg1)]">
-                  个人专属大模型配置 (BYOK)
+                  自定义大模型 API Key（可选 · 独立高速直连）
                 </h3>
                 <span
                   style={{
@@ -244,21 +500,37 @@ export function LLMSettingsView() {
                       : "1px solid var(--aurora-border)",
                   }}
                 >
-                  {enabled ? "● 专属大模型运行中" : "回退系统默认底座"}
+                  {enabled ? "已启用 API Key 直连" : "未配置（使用免 Key 自动兜底）"}
                 </span>
               </div>
               <p className="text-xs text-[var(--aurora-fg3)] mt-1.5 leading-relaxed max-w-xl">
-                支持接入自定义 OpenAI 兼容接口（火山方舟、DeepSeek、阿里百炼、硅基流动、本地 Ollama）。开启后，对话问答、智能体调度、晨间简报与梦境复盘将优先走您的独立配置与模型配额。
+                追求更低首字延迟或独立并发时，可在此填写火山方舟、DeepSeek、阿里百炼、硅基流动或本地 Ollama 接口；留空也能直接通过上方本机 Agent 额度运行全部功能。
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 self-end md:self-center">
-            <SmoothToggle checked={enabled} onChange={setEnabled} size="md" />
+          <div className="flex items-center gap-2.5 self-end md:self-center">
+            <button
+              type="button"
+              data-testid="llm-toggle-custom-form-btn"
+              onClick={() => setShowCustomApiForm((v) => !v)}
+              className="px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors flex items-center gap-1"
+              style={{
+                background: "var(--aurora-chip)",
+                color: "var(--aurora-fg2)",
+                border: "1px solid var(--aurora-border)",
+              }}
+            >
+              <span>{showCustomApiForm ? "收起配置" : "展开配置"}</span>
+              <Icon name={showCustomApiForm ? "chevron_up" : "chevron_down"} size={13} />
+            </button>
+            <SmoothToggle checked={enabled} onChange={handleToggleCustomEnabled} size="md" />
           </div>
         </div>
       </Glass>
 
+      {showCustomApiForm && (
+      <>
       {/* Preset Providers */}
       <div>
         <div className="flex items-center justify-between mb-3 px-1">
@@ -610,6 +882,8 @@ export function LLMSettingsView() {
           )}
         </div>
       </Glass>
+      </>
+      )}
 
       {/* Save Action Bar & System Defaults Reference */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-2">

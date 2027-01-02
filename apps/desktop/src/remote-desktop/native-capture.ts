@@ -1317,6 +1317,8 @@ export class NativeCaptureController {
         "bt709",
         "-color_trc",
         "bt709",
+        "-color_range",
+        "tv",
       );
     } else if (encoderKind === "hevc_vaapi" || encoderKind === "h264_vaapi") {
       const vaapiFilter = needsScale
@@ -1375,6 +1377,8 @@ export class NativeCaptureController {
         "bt709",
         "-color_trc",
         "bt709",
+        "-color_range",
+        "tv",
       );
     }
     args.push("-flush_packets", "1", "-f", activeCodec === "hevc" ? "hevc" : "h264", "pipe:1");

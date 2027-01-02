@@ -371,6 +371,12 @@ describe("WebCodecsVideoPipeline", () => {
     expect(cfg.codec).toBe("avc1.4d0032");
     expect(cfg.hardwareAcceleration).toBe("prefer-hardware");
     expect(cfg.optimizeForLatency).toBe(true);
+    expect(cfg.colorSpace).toEqual({
+      primaries: "bt709",
+      transfer: "bt709",
+      matrix: "bt709",
+      fullRange: false,
+    });
     expect(cfg.description).toBeInstanceOf(Uint8Array);
     expect((cfg.description as Uint8Array)[0]).toBe(0x01);
 

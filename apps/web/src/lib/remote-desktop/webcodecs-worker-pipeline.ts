@@ -1040,16 +1040,27 @@ export const WEBCODECS_WORKER_SOURCE = `"use strict";
 
   function configureDecoder(baseConfig) {
     var dec = ensureDecoder();
+    var withColorSpace = Object.assign(
+      {
+        colorSpace: {
+          primaries: "bt709",
+          transfer: "bt709",
+          matrix: "bt709",
+          fullRange: false
+        }
+      },
+      baseConfig
+    );
     if (!preferHardwareFailed) {
       try {
-        dec.configure(Object.assign({}, baseConfig, { hardwareAcceleration: "prefer-hardware" }));
+        dec.configure(Object.assign({}, withColorSpace, { hardwareAcceleration: "prefer-hardware" }));
         return;
       } catch (_err) {
         preferHardwareFailed = true;
       }
     }
     var retryDec = ensureDecoder();
-    retryDec.configure(Object.assign({}, baseConfig, { hardwareAcceleration: "no-preference" }));
+    retryDec.configure(Object.assign({}, withColorSpace, { hardwareAcceleration: "no-preference" }));
   }
 
   function markConfigured() {

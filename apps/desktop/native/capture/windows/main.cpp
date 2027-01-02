@@ -1355,6 +1355,16 @@ private:
             vCabac.boolVal = VARIANT_FALSE;
             codecApi_->SetValue(&CODECAPI_AVEncH264CABACEnable, &vCabac);
 
+            VARIANT vMinQp = {};
+            vMinQp.vt = VT_UI4;
+            vMinQp.ulVal = 12u;
+            codecApi_->SetValue(&CODECAPI_AVEncVideoMinQP, &vMinQp);
+
+            VARIANT vMaxQp = {};
+            vMaxQp.vt = VT_UI4;
+            vMaxQp.ulVal = (kbps >= 12000u) ? 24u : (kbps >= 6000u ? 28u : 34u);
+            codecApi_->SetValue(&CODECAPI_AVEncVideoMaxQP, &vMaxQp);
+
             VARIANT vGop = {};
             vGop.vt = VT_UI4;
             vGop.ulVal = fps * 30u;
@@ -1445,8 +1455,20 @@ private:
                 ? eAVEncH265VProfile_Main_420_8
                 : (isHardware_ ? eAVEncH264VProfile_High : eAVEncH264VProfile_Main)
         );
+        outType->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);
+        outType->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
+        outType->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709);
+        outType->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709);
 
         hr = mft_->SetOutputType(outStreamId_, outType.Get(), 0);
+        if (FAILED(hr)) {
+            // Retry without explicit VUI color metadata if driver rejects color attributes on output type
+            outType->DeleteItem(MF_MT_YUV_MATRIX);
+            outType->DeleteItem(MF_MT_VIDEO_NOMINAL_RANGE);
+            outType->DeleteItem(MF_MT_VIDEO_PRIMARIES);
+            outType->DeleteItem(MF_MT_TRANSFER_FUNCTION);
+            hr = mft_->SetOutputType(outStreamId_, outType.Get(), 0);
+        }
         if (FAILED(hr)) {
             // Retry without explicit profile if driver rejects specific profile enum
             outType->DeleteItem(MF_MT_MPEG2_PROFILE);
@@ -1454,7 +1476,7 @@ private:
             if (FAILED(hr)) return hr;
         }
 
-        // Input media type: NV12 progressive BT.709 video range
+        // Input media type: NV12 progressive BT.709 video range (16..235 studio range)
         ComPtr<IMFMediaType> inType;
         hr = MFCreateMediaType(inType.GetAddressOf());
         if (FAILED(hr)) return hr;
@@ -1467,12 +1489,16 @@ private:
         MFSetAttributeRatio(inType.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
         inType->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);
         inType->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
+        inType->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709);
+        inType->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709);
 
         hr = mft_->SetInputType(inStreamId_, inType.Get(), 0);
         if (FAILED(hr)) {
             // Retry with minimal NV12 attributes for strict MFTs
             inType->DeleteItem(MF_MT_YUV_MATRIX);
             inType->DeleteItem(MF_MT_VIDEO_NOMINAL_RANGE);
+            inType->DeleteItem(MF_MT_VIDEO_PRIMARIES);
+            inType->DeleteItem(MF_MT_TRANSFER_FUNCTION);
             hr = mft_->SetInputType(inStreamId_, inType.Get(), 0);
         }
         return hr;
@@ -2406,10 +2432,26 @@ private:
 
                 D3D11_VIDEO_PROCESSOR_COLOR_SPACE outCs = {};
                 outCs.Usage = 0;
-                outCs.RGB_Range = 0;
+                outCs.RGB_Range = 1; // Limited 16..235 studio range (prevents highlight blowout when legacy API is used)
                 outCs.YCbCr_Matrix = 1; // BT.709
                 outCs.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
                 videoContext_->VideoProcessorSetOutputColorSpace(videoProcessor_.Get(), &outCs);
+
+                // Prefer D3D11.1 DXGI_COLOR_SPACE_TYPE API (exact RGB Full 0..255 -> YCbCr Studio 16..235 BT.709).
+                // Legacy VideoProcessorSetOutputColorSpace is ignored by several WDDM drivers, causing full-range
+                // Y=235..255 pixels (#EBEBEB..#FFFFFF light-gray UI borders) to hard-clip to pure #FFFFFF on decode!
+                ComPtr<ID3D11VideoContext1> videoContext1;
+                if (SUCCEEDED(videoContext_.As(&videoContext1)) && videoContext1) {
+                    videoContext1->VideoProcessorSetStreamColorSpace1(
+                        videoProcessor_.Get(),
+                        0,
+                        DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709
+                    );
+                    videoContext1->VideoProcessorSetOutputColorSpace1(
+                        videoProcessor_.Get(),
+                        DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709
+                    );
+                }
 
                 D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC inViewDesc = {};
                 inViewDesc.FourCC = 0;

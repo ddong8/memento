@@ -832,6 +832,10 @@ describe("remote-host.html 4K60 transport: event-driven backpressure, buffer tun
     // GOP-safe MFV1Writer queue (never evict a middle P-frame leaving orphaned deltas) + macOS static refine uses P-frame
     expect(winCaptureSrc).toContain("kMaxQueuedFrames = 16");
     expect(winCaptureSrc).toContain("droppingUntilKeyframe_");
+    // Studio-range BT.709 color conversion via D3D11.1 DXGI_COLOR_SPACE_TYPE prevents white/light-gray UI border clipping
+    expect(winCaptureSrc).toContain("DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709");
+    expect(winCaptureSrc).toContain("DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709");
+    expect(winCaptureSrc).toContain("outCs.RGB_Range = 1;");
     const macCaptureSrc = readFileSync(join(desktopRoot, "native/capture/macos/main.swift"), "utf8");
     expect(macCaptureSrc).toContain("maxQueuedFrames = 16");
     expect(macCaptureSrc).toContain("droppingUntilKeyframe");

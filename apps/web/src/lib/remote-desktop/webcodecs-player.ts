@@ -1318,11 +1318,20 @@ export class WebCodecsVideoPipeline {
 
   private configureDecoder(baseConfig: Omit<ExtendedVideoDecoderConfig, "hardwareAcceleration">): void {
     const decoder = this.ensureDecoder();
+    const withColorSpace: Omit<ExtendedVideoDecoderConfig, "hardwareAcceleration"> = {
+      colorSpace: {
+        primaries: "bt709",
+        transfer: "bt709",
+        matrix: "bt709",
+        fullRange: false,
+      },
+      ...baseConfig,
+    };
 
     if (!this.preferHardwareFailed) {
       try {
         decoder.configure({
-          ...baseConfig,
+          ...withColorSpace,
           hardwareAcceleration: "prefer-hardware",
         });
         return;
@@ -1333,7 +1342,7 @@ export class WebCodecsVideoPipeline {
 
     const retryDecoder = this.ensureDecoder();
     retryDecoder.configure({
-      ...baseConfig,
+      ...withColorSpace,
       hardwareAcceleration: "no-preference",
     });
   }
